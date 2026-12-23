@@ -5,12 +5,11 @@ the document named in the table describes. Run all of them from `web/`.
 
 ## Checks
 
-The pre-push hook checks web alongside the other changed packages. It runs
-the TypeScript check once, then uses `npm run build:vite` for the bundle and
-prerender. For a standalone build, use `npm run build` to include type checking.
+The pre-push hook runs ESLint and the TypeScript check; the tests and the
+bundle are left to CI. For a standalone build, use `npm run build` to include
+type checking.
 
-On macOS, start Docker before running `npm run test:checks` or pushing a
-web change. The teardown tests use Linux process IDs and executable paths
+On macOS, start Docker before running `npm run test:checks`. The teardown tests use Linux process IDs and executable paths
 from `/proc`. They run in the Node build image from `web/Dockerfile`, with
 the web folder mounted read-only and the network disabled.
 
@@ -36,6 +35,7 @@ the run included it (renamed or no longer reached; a filter such as
 | What                                                                              | For                                                                                                    | Described in                            |
 | --------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ | --------------------------------------- |
 | `npm run test:browser-smoke` (`smoke-two-browsers.mjs`, with `smoke-netem.mjs`)   | two accounts through a running Compose stack with TURN, before a deployment change                     | `deploy/README.md`                      |
+| `npm run test:whiteboard-smoke` (`smoke-whiteboard.mjs`)                          | two accounts on one server's whiteboard (GEL-284), against any local stack                             | the script's header                     |
 | `npm run measure:screen-sharpness` (`smoke-screen-sharpness.mjs`)                 | what a Live loses under a tight network (GEL-26): it measures and asserts nothing; needs root for `tc` | the script's header                     |
 | `npm run test:e2e-app` (`e2e/run.mjs`)                                            | one profile against a running stack while working on a scenario                                        | `e2e/README.md`                         |
 | `npm run test:e2e-held-renderer-control` (`e2e/held-renderer-native-control.mjs`) | the negative control of the held renderer                                                              | `e2e/README.md`                         |
@@ -43,7 +43,8 @@ the run included it (renamed or no longer reached; a filter such as
 | `audio/build-*.sh`, `audio/deepfilternet*`                                        | reproducible builds of the noise filters' WASM                                                         | `audio/README.md`                       |
 | `video/build-segmentation.sh`                                                     | build of the camera backgrounds' WASM from `desktop/background`                                        | `desktop/background`                    |
 | `parity/`                                                                         | the web reference pictures for the desktop app's parity comparison                                     | `.claude/skills/native-parity/SKILL.md` |
-| `landing/seed.mjs`, `landing/shot.mjs`, `landing/lan-map.py`                       | screenshots for the landing page's link preview and the README                                         | `docs/design/v0.10/README.md`           |
+| `generate-icon-variants.py`                                                       | the one-colour variants of the app icon (GEL-214), after `icon-192.png` changed                        | `src/pwa/ICONS.md`                      |
+| `landing/seed.mjs`, `landing/shot.mjs`, `landing/lan-map.py`                      | screenshots for the landing page's link preview and the README                                         | `docs/design/v0.10/README.md`           |
 | `landing/serve.mjs`                                                               | the landing page as the web container serves it, on this machine                                       | the script's header                     |
 | `landing/preview.mjs`                                                             | pictures of the landing page's parts, and checks of it in Chromium, Firefox and WebKit                 | the script's header                     |
 | `landing/posters.mjs`                                                             | the still pictures of the landing page's Lives                                                         | the script's header                     |

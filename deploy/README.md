@@ -49,6 +49,8 @@ gelabber.example.com {
 
 If the proxy in front instead writes a port into `Host` that the browser does not use, `/ws` answers 403 since v0.6 ("Cross-origin WebSocket is not allowed."). That happens with `proxy_set_header Host $host:$proxy_port;` (the upstream's port, 8088 above) and with `$host:$server_port` behind a port translation (443 outside, Nginx on 8443). Under 0.5.x such a configuration worked because the port was cut off. With the v0.6 Caddyfile, login and the REST API keep working, but chat no longer updates and voice does not connect. The remedy is the `Host` line on the proxy in front, not the Caddyfile.
 
+**Access logs.** The path of a webhook's address (`/api/webhooks/…`) holds its token. The bundled Caddy leaves the token out of its log, but a proxy in front with access logs writes the whole address to them: whoever reads those logs can post in the channel.
+
 **Client addresses.** Sign-in, registration, email verification and password reset share 20 requests per minute and client address. Other changes count per account when signed in (all sessions of one account share the windows) and per client address otherwise, also with a session cookie that matches no live session. Behind your proxy the bundled Caddy sees only that proxy, and without help every user would share its one window. Since v0.7.1 the bundled Caddy therefore believes `X-Forwarded-For` from the peers in `GELABBER_TRUSTED_PROXIES` (`.env`; unset means `private_ranges`, the loopback and private IPv4/IPv6 ranges). It reads the header right to left, skips trusted hops and hands the API the one address it resolved.
 
 - The default covers a proxy on the same host (it reaches the bundled Caddy through the Docker gateway) or on the LAN. The proxy in front must set or append `X-Forwarded-For`: Caddy does so by itself, Nginx needs `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;`.
@@ -88,8 +90,9 @@ Important: the Compose `.env` does **not** automatically export variables to an 
 3. With a changed `MINIO_API_PORT`, adjust the upstream; in the Docker network `gelabber` the upstream is `minio:9000` (no host port needed). App upstreams likewise: `web:80`, `api:8080`, `media:8081`.
 4. MinIO block: `header_up Host {hostport}` (keep the port, for example `:8443`), URI unchanged; presigns sign host and path.
 5. Behind a CDN or tunnel, add the global `servers { trusted_proxies … }` snippet from the top of `Caddyfile.homelab` to your Caddy, with the CDN's ranges; otherwise every client counts as the CDN (see "Client addresses"). Keep `GELABBER_API_BIND` and `GELABBER_MEDIA_BIND` on loopback: the API and media believe `X-Forwarded-For` from whoever reaches their ports.
-6. Validate the configuration (`caddy validate` / `caddy adapt`) and reload Caddy.
-7. With `.home.arpa`: make the browser clients trust the local CA ([Local HTTPS](https://caddyserver.com/docs/automatic-https#local-https)).
+6. Add the global `log` snippet from the same place, so that Caddy's log leaves out the addresses of webhooks.
+7. Validate the configuration (`caddy validate` / `caddy adapt`) and reload Caddy.
+8. With `.home.arpa`: make the browser clients trust the local CA ([Local HTTPS](https://caddyserver.com/docs/automatic-https#local-https)).
 
 Environment variables in Caddy: [Caddyfile environment variables](https://caddyserver.com/docs/caddyfile/concepts#environment-variables).
 
@@ -249,7 +252,7 @@ How the bytes travel: see "MinIO on 443" (`ATTACHMENT_DELIVERY=redirect`, the de
 
 A message carries up to 10 files, by default at most 25 MiB each and 100 MiB together.
 
-**File types.** Users can share files of any type, programs included. Gelabber does not scan them for viruses and has no setting to block a type. It shows pictures (JPEG, PNG, GIF, WebP), common audio and video formats and small text files in the chat. Every other file is only a download, shown with its full name and size. HTML, SVG and XML are never shown in the browser. Gelabber removes location and other metadata from JPEG, PNG, GIF, WebP and HEIC/HEIF pictures only; other formats, such as AVIF or TIFF, keep it.
+**File types.** Users can share files of any type, programs included. Gelabber does not scan them for viruses and has no setting to block a type. It shows pictures (JPEG, PNG, GIF, WebP), common audio and video formats and small text files in the chat. Every other file is only a download, shown with its full name and size. HTML, SVG and XML are never shown in the browser. Gelabber removes location and other metadata from JPEG, PNG, GIF, WebP, HEIC/HEIF and AVIF pictures only; other formats, such as TIFF, keep it.
 
 **Largest file.** `API_ATTACHMENT_MAX_MB` sets the largest file in MiB, from 1 to 1024 (default `25`; other values stop the API at start). A message may then hold 100 MiB or one file of that size, whichever is larger: with `API_ATTACHMENT_MAX_MB=500` a message takes up to 500 MiB. Change it in `.env` and recreate the API (`docker compose up -d --no-deps --force-recreate api`). The web and desktop apps read the limit from the server when a chat opens, refuse a larger file before uploading it and name the limit ("Die Datei ist zu groß (max. 500 MB)."); apps older than v0.20 still check against 25 MiB, so they refuse a larger file before the server is asked. Keep in mind:
 
@@ -703,7 +706,7 @@ Under Einstellungen → Sicherheit people see their signed-in devices, export th
 
 **Data export.** A request queues an archive (a ZIP) that the API builds in the background. The person chooses its parts, all of them at first, and `README.txt` in the archive lists what was chosen and what was not:
 
-- **Account and profile:** the account's details and settings, its profile images, the feedback it sent with the replies to it (`feedback.json`; replies read "operators", without names), the official messages the operators sent it (`operator_messages.json`, without names), and its requests to join a server (`join_requests.json`): those that wait, with their text, and those accepted or declined in the last 30 days, without who decided.
+- **Account and profile:** the account's details and settings, in which weeks it was active on which server, its profile images, the feedback it sent with the replies to it (`feedback.json`; replies read "operators", without names), the official messages the operators sent it (`operator_messages.json`, without names), and its requests to join a server (`join_requests.json`): those that wait, with their text, and those accepted or declined in the last 30 days, without who decided.
 - **Messages:** every message it wrote (in servers and DMs, also in servers it has left), the reactions it gave, its votes in polls, which messages it saved or pinned, and when it last opened the pin list of each channel. Without the files, a message still names its attachments.
 - **Files I sent:** the files in those messages, and the images of its feedback under `feedback/`.
 - **Servers I own:** one `servers/<id>.json` per server with its categories, channels and who has access, roles with their permissions, and the server settings. It says nothing about the members, only how many single members a limited channel is opened to.

@@ -1,7 +1,7 @@
 //! The server's front door, `/s/{id}` (pages/CommunityOverview.tsx,
 //! overview.css, GEL-69, GEL-75): the "Übersicht" bar with "Springen zu …",
-//! a greeting, the server's welcome text (GEL-156), who is in which call with the way in, who is live, what was
-//! missed per text channel and voice channel chat (GEL-512) and what was
+//! a greeting, the server's welcome text (GEL-156), who is in which call with the way in, who is live, the
+//! planned events (GEL-280), what was missed per text channel and voice channel chat (GEL-512) and what was
 //! shared, under the notices of the user's handled reports (GEL-136). Who
 //! is online stays the member panel's.
 
@@ -25,6 +25,7 @@ use super::first_steps::FirstSteps;
 use super::state::{self, Missed, SharedFiles};
 use super::welcome;
 use crate::app::AppCtx;
+use crate::bot_label::{self, BotLabel};
 use crate::icons::{self, Icon};
 use crate::images::{Fit, ImageState, cover_uv};
 use crate::platform::notify::rules as notify_rules;
@@ -32,13 +33,13 @@ use crate::screens::chat::emoji_codes::draft_to_wire;
 use crate::screens::chat::mentions::{self, Member};
 use crate::screens::chat::own_emoji::OwnEmoji;
 use crate::screens::chat::{self, attachments, content, pictures, poll, text_file, time};
-use crate::screens::settings::prefs;
+use crate::screens::settings::{prefs, themes};
 use crate::screens::voice;
 use crate::task::Pending;
 use crate::text::{self, Block, TextStyle};
 use crate::theme::{Theme, corner, mix};
 use crate::widgets::tooltip::{Side, Tooltip};
-use crate::widgets::{Button, hairline_h};
+use crate::widgets::{Button, IconButton, hairline_h};
 
 /// `.overview__body`: padding 24px 32px (GEL-75: compact).
 const PAD_Y: f32 = 24.0;
@@ -115,15 +116,18 @@ pub fn greeting(name: &str, hour: u32) -> String {
 pub struct Unread {
     pub channel: Uuid,
     pub name: String,
-    /// A voice channel's chat (GEL-512): its speaker, its name without
-    /// "#", and its way in opens the chat.
-    pub voice: bool,
+    /// A text channel, or a voice channel with its chat (GEL-512), whose way
+    /// in opens the chat.
+    pub kind: ChannelKind,
     /// Its place in the sidebar, for equal ones.
     pub place: usize,
     pub unread: i64,
     pub mentions: i64,
     pub latest: Option<i64>,
     pub read: Option<i64>,
+    /// Behind a content notice not confirmed yet (GEL-264): the card says
+    /// only that.
+    pub hidden: bool,
 }
 
 /// The cards: channels with a mention first, then the newest message
@@ -202,7 +206,10 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid) {
     if detail.is_none() && load_error(ui, app, rect, server) {
         return;
     }
-    bar(ui, &theme, rect);
+    let whiteboard = detail.as_ref().is_some_and(|d| d.server.whiteboard);
+    if bar(ui, &theme, rect, whiteboard) {
+        crate::screens::whiteboard::open(app, server);
+    }
     let Some(detail) = detail else {
         skeleton(ui, rect);
         return;
@@ -217,6 +224,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid) {
             .iter()
             .any(|ch| has_chat(ch.kind) && s.read.contains_key(&ch.id))
     });
+    let forums_read = forums_read(app, &detail);
     let unread = unread_channels(app, &detail);
     let single = unread.len() == 1;
     let (cards, more_channels) = cards(unread);
@@ -237,6 +245,9 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid) {
             let fetched: Vec<Option<Vec<Message>>> = cards
                 .iter()
                 .map(|card| {
+                    if card.hidden {
+                        return None;
+                    }
                     let (count, _) = card_look(card.unread, card.mentions, single);
                     let page = missed_messages(ui, app, card.channel, card.latest)?;
                     // As the chat folds them: whoever the user blocks is
@@ -250,14 +261,18 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid) {
                 })
                 .collect();
             let mut files = shared_files(ui, app, &detail);
-            files.retain(|f| !app.client.with_state(|s| s.blocks_user(f.author.id)));
+            files.retain(|f| {
+                app.client.with_state(|s| {
+                    !s.blocks_user(f.author.id) && !s.content_hidden(server, f.channel_id)
+                })
+            });
             let shared = shared_shown(&files, &in_cards);
             let two = body.width() >= TWO_COLUMNS;
             let left_w = if two { width - SIDE - GAP } else { width };
 
             // Nothing missed: "Alles gelesen" beside the greeting, no
             // "Verpasst" box (GEL-75).
-            let all_read = read_loaded && cards.is_empty();
+            let all_read = read_loaded && cards.is_empty() && forums_read;
             let top = notices(ui, app, &theme, (left, top, left_w));
             let top = join_requests(ui, app, &theme, server, (left, top, left_w));
             let steps = FirstSteps::of(ui, app, &detail);
@@ -267,7 +282,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid) {
             }
             if all_read
                 && steps.leave_the_hint()
-                && detail.members.len() == 1
+                && detail.people() == 1
                 && detail.server.may_invite()
             {
                 y = alone(ui, &theme, &detail, left, y + 10.0, left_w);
@@ -281,6 +296,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid) {
             if !streams.is_empty() {
                 y = streams_block(ui, app, &theme, server, (left, y + GAP, left_w), &streams);
             }
+            y = super::events::show(ui, app, &detail, (left, y, left_w), GAP);
             if !cards.is_empty() {
                 y = missed(
                     ui,
@@ -343,8 +359,9 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid) {
 }
 
 /// The bar: the chat icon and "Übersicht", then on the right the search
-/// field look-alike with the quick switcher's shortcut, which opens it.
-fn bar(ui: &mut Ui, theme: &Theme, rect: Rect) {
+/// field look-alike with the quick switcher's shortcut, which opens it, and
+/// the way to the whiteboard. Whether that was pressed.
+fn bar(ui: &mut Ui, theme: &Theme, rect: Rect, whiteboard: bool) -> bool {
     let c = theme.c;
     let painter = ui.painter().clone();
     // `.community-overview__bar`: 52 from the left, after the channel
@@ -377,11 +394,29 @@ fn bar(ui: &mut Ui, theme: &Theme, rect: Rect) {
         Vec2::splat(32.0),
     );
     chat::members_toggle(ui, toggle, Id::unique("overview-members"));
+    let mut right = toggle.left() - 10.0;
+    let start = title_left + title.width() + 16.0;
+    let mut opened = false;
+    if whiteboard {
+        let label = gelabber_i18n::whiteboard::title();
+        let button = || Button::new(label).small().icon(Icon::Whiteboard);
+        let width = button().natural_width(ui);
+        // Its label goes before the search field does.
+        let named = right - width - 10.0 - start >= 140.0;
+        let width = if named { width } else { 32.0 };
+        let at = Rect::from_min_size(pos2(right - width, toggle.top()), vec2(width, 32.0));
+        opened = if named {
+            ui.put(at, button())
+        } else {
+            ui.add(IconButton::new(Icon::Whiteboard, label).secondary().at(at))
+        }
+        .clicked();
+        right = at.left() - 10.0;
+    }
     // `.overview-jump`: 248 × 32, the panel's fill, a hairline.
-    let right = toggle.left() - 10.0;
-    let w = (right - (title_left + title.width() + 16.0)).min(248.0);
+    let w = (right - start).min(248.0);
     if w < 140.0 {
-        return;
+        return opened;
     }
     let field = Rect::from_min_size(pos2(right - w, rect.top() + 25.5 - 16.0), vec2(w, 32.0));
     let response = common::click(ui, field, Id::unique("overview-search"));
@@ -423,6 +458,7 @@ fn bar(ui: &mut Ui, theme: &Theme, rect: Rect) {
     if response.clicked() {
         super::overlays::open_switcher(ui.ctx());
     }
+    opened
 }
 
 /// A `<kbd>`: 500 11px, padding 3 5, a strong hairline, radius 5, its
@@ -1408,24 +1444,24 @@ fn has_chat(kind: ChannelKind) -> bool {
     matches!(kind, ChannelKind::Text | ChannelKind::Voice)
 }
 
-/// How the overview names a channel (`channelTag`): "#allgemein", a voice
-/// channel by its name alone, as the sidebar shows it.
-fn channel_tag(name: &str, voice: bool) -> String {
-    if voice {
-        name.to_owned()
-    } else {
-        format!("#{name}")
-    }
-}
-
 /// Where a card leads: the channel, a voice channel's page with its chat
 /// open (`voice::chat::path`).
 fn card_path(server: Uuid, card: &Unread) -> String {
-    if card.voice {
+    if card.kind == ChannelKind::Voice {
         voice::chat::path(server, card.channel)
     } else {
         format!("/s/{server}/c/{}", card.channel)
     }
+}
+
+/// Whether no followed post has unread replies: the sidebar counts them at
+/// their forum, no card does.
+fn forums_read(app: &AppCtx, detail: &ServerDetail) -> bool {
+    let now = Utc::now();
+    app.client.with_state(|s| {
+        let mut forums = detail.channels.iter().filter(|ch| ch.kind.holds_posts());
+        forums.all(|forum| s.channel_badge(forum.id, now).count == 0)
+    })
 }
 
 /// The server's unread text channels and voice channel chats, as the
@@ -1447,7 +1483,7 @@ fn unread_channels(app: &AppCtx, detail: &ServerDetail) -> Vec<Unread> {
                 Some(Unread {
                     channel: ch.id,
                     name: ch.name().to_owned(),
-                    voice: ch.kind == ChannelKind::Voice,
+                    kind: ch.kind,
                     place: order
                         .iter()
                         .position(|id| *id == ch.id)
@@ -1457,6 +1493,7 @@ fn unread_channels(app: &AppCtx, detail: &ServerDetail) -> Vec<Unread> {
                     mentions: badge.count,
                     latest: read.latest_order,
                     read: read.read_order,
+                    hidden: s.content_hidden(detail.server.id, ch.id),
                 })
             })
             .collect()
@@ -1711,6 +1748,18 @@ fn missed_card(
     paint_mid(ui.painter(), &new, x, cy);
     y += 42.0;
 
+    if card.hidden {
+        let words = servers::content_notice_hidden();
+        let width = inner_right - inner_left;
+        let block = Block::wrapped(ui, words, SMALL.weight(400.0), c.muted, width);
+        let rect = Rect::from_min_size(pos2(inner_left, y + 4.0), block.size());
+        block.paint(ui.painter(), rect.min);
+        let id = Id::unique(("overview-hidden", channel));
+        let line = ui.interact(rect, id, egui::Sense::hover());
+        crate::widgets::announce(&line, egui::Role::Label, words);
+        y = rect.bottom();
+    }
+
     // The messages, as the chat draws them.
     let shown = messages.map_or(0, |m| m.len().min(count));
     if let Some(messages) = messages {
@@ -1771,7 +1820,7 @@ fn missed_card(
     }
 
     // The first card answers in place: Enter sends.
-    if first {
+    if first && !card.hidden {
         y += 12.0;
         // Its people, roles, channels and emoji, as the chat names them: a
         // draft names people as the server does, never by the reader's own
@@ -1798,7 +1847,7 @@ fn missed_card(
                         id: *id,
                         name: channel.name.clone(),
                         kind: mentions::Kind::Channel {
-                            voice: channel.voice,
+                            channel: channel.kind,
                             category: None,
                         },
                     }),
@@ -1810,7 +1859,7 @@ fn missed_card(
             app,
             theme,
             (channel, &members),
-            &channel_tag(&card.name, card.voice),
+            &common::channel_tag(card.kind, &card.name),
             Rect::from_min_size(pos2(inner_left, y), vec2(inner_right - inner_left, 42.0)),
         );
     }
@@ -1950,15 +1999,11 @@ fn card_name(
     crate::widgets::announce(
         &response,
         egui::Role::Link,
-        &channel_tag(&card.name, card.voice),
+        &common::channel_tag(card.kind, &card.name),
     );
     icons::paint(
         ui.painter(),
-        if card.voice {
-            Icon::Speaker
-        } else {
-            Icon::Hash
-        },
+        common::channel_icon(card.kind),
         pos2(left, cy - 8.0),
         16.0,
         c.muted,
@@ -2020,19 +2065,36 @@ fn missed_line(
     paint_mid(ui.painter(), &new, x, cy);
     let x = x + new.width() + 8.0;
     let preview_w = actions_left - 8.0 - x;
-    if let Some(last) = messages.and_then(<[Message]>::last)
-        && preview_w > 40.0
+    if card.hidden && preview_w > 40.0 {
+        let style = TextStyle::new(13.0, 400.0, 1.3);
+        let hidden = servers::content_notice_hidden();
+        let words = line(ui, hidden, style, c.muted, preview_w);
+        paint_mid(ui.painter(), &words, x, cy);
+    }
+    let last = messages.and_then(<[Message]>::last);
+    let bot = last.and_then(|last| BotLabel::of(ui, last.author.kind()));
+    let bot_w = bot_label::width(bot.as_ref());
+    if let Some(last) = last
+        && preview_w > 40.0 + bot_w
     {
         let text = poll::one_line(last, names, channels);
         let preview = notify_rules::preview_text(&text, &last.attachments, last.gif.is_some());
         let style = TextStyle::new(13.0, 400.0, 1.3);
-        let author = format!("{}:", author_shown(app, last.channel_id, &last.author).0);
-        let who = line(ui, &author, style.weight(500.0), c.text, preview_w);
+        let (author, _) = author_shown(app, last.channel_id, &last.author);
+        let bold = style.weight(500.0);
+        let colon = Block::single(ui, ":", bold, c.text);
+        let after = bot_w + colon.width();
+        let who = line(ui, &author, bold, c.text, preview_w - after);
         paint_mid(ui.painter(), &who, x, cy);
-        let rest = preview_w - who.width() - 4.0;
+        if let Some(bot) = &bot {
+            bot.paint(ui, pos2(x + who.width(), cy));
+        }
+        let who = who.width() + after;
+        paint_mid(ui.painter(), &colon, x + who - colon.width(), cy);
+        let rest = preview_w - who - 4.0;
         if rest > 16.0 {
             let words = line(ui, &preview, style, c.muted, rest);
-            paint_mid(ui.painter(), &words, x + who.width() + 4.0, cy);
+            paint_mid(ui.painter(), &words, x + who + 4.0, cy);
         }
     }
     rect.bottom()
@@ -2072,12 +2134,18 @@ fn message_row(
     );
     let when = time::format_when(m.created_at, Utc::now());
     let stamp = Block::single(ui, &when, TextStyle::new(12.0, 400.0, 1.3), c.muted);
-    let name = line(ui, &author, NAME, c.text, col_w - stamp.width() - 8.0);
+    let bot = BotLabel::of(ui, m.author.kind());
+    let bot_w = bot_label::width(bot.as_ref());
+    let room = col_w - stamp.width() - 8.0 - bot_w;
+    let name = line(ui, &author, NAME, c.text, room);
     name.paint(ui.painter(), pos2(col_left, y));
+    if let Some(bot) = &bot {
+        bot.paint(ui, pos2(col_left + name.width(), y + name.height() / 2.0));
+    }
     stamp.paint(
         ui.painter(),
         pos2(
-            col_left + name.width() + 8.0,
+            col_left + name.width() + bot_w + 8.0,
             common::baseline_top(NAME, y, TextStyle::new(12.0, 400.0, 1.3)),
         ),
     );
@@ -2154,7 +2222,7 @@ fn message_row(
 
 /// What a card's picture or file asked for: a picture large, a download,
 /// a link in the browser.
-fn media_action(ui: &Ui, app: &AppCtx, action: attachments::MediaAction) {
+fn media_action(ui: &Ui, app: &mut AppCtx, action: attachments::MediaAction) {
     use attachments::MediaAction;
     let lightbox = match action {
         MediaAction::Open(view) => Some(view),
@@ -2185,6 +2253,14 @@ fn media_action(ui: &Ui, app: &AppCtx, action: attachments::MediaAction) {
         MediaAction::OpenText(att) => {
             let view = text_file::TextView::new(*att);
             state::with(ui.ctx(), |s| s.text_view = Some(view));
+            None
+        }
+        MediaAction::TryTheme(theme) => {
+            themes::try_on_file(ui.ctx(), *theme);
+            None
+        }
+        MediaAction::KeepTheme(theme) => {
+            themes::keep_file(ui.ctx(), app, *theme);
             None
         }
         MediaAction::Audio(id, action) => {
@@ -2470,7 +2546,7 @@ fn shared_column(
         .channels
         .iter()
         .filter(|ch| has_chat(ch.kind))
-        .map(|ch| (ch.id, channel_tag(ch.name(), ch.kind == ChannelKind::Voice)))
+        .map(|ch| (ch.id, common::channel_tag(ch.kind, ch.name())))
         .collect();
     let several = tags_channels(files);
     let channel_name = |id: Uuid| {
@@ -2509,7 +2585,7 @@ fn shared_column(
                     }),
             );
             if covered {
-                attachments::paint_spoiler(ui, tile);
+                attachments::paint_spoiler(ui, tile, attachments::RADIUS);
             } else {
                 picture(ui, app, theme, &f.attachment, tile, radius);
             }
@@ -2590,15 +2666,21 @@ fn shared_column(
         let style = TextStyle::new(12.0, 400.0, 1.0);
         let when = format!("· {}", time::format_when(f.created_at, now));
         let stamp = Block::single(ui, &when, style, c.muted);
+        let bot = BotLabel::of(ui, f.author.kind());
+        let bot_w = bot_label::width(bot.as_ref());
         let name = line(
             ui,
             &author,
             style.weight(600.0),
             c.text,
-            (TILE.x - 24.0 - 6.0 - stamp.width()).max(16.0),
+            (TILE.x - 24.0 - 6.0 - stamp.width() - bot_w).max(16.0),
         );
         paint_mid(ui.painter(), &name, at.x + 24.0, cy);
-        paint_mid(ui.painter(), &stamp, at.x + 24.0 + name.width() + 6.0, cy);
+        let end = at.x + 24.0 + name.width();
+        if let Some(bot) = &bot {
+            bot.paint(ui, pos2(end, cy));
+        }
+        paint_mid(ui.painter(), &stamp, end + bot_w + 6.0, cy);
         common::focus_visible(ui, &response, tile, radius);
         if response.clicked() {
             open_message(ui, app, server, f.channel_id, f.message_id);
@@ -2634,7 +2716,7 @@ fn failed_id(server: Uuid) -> Id {
 /// `LoadError` "Der Server konnte nicht geladen werden." with "Erneut
 /// versuchen" ("Wird geladen…" while it runs) at the page's 24px padding;
 /// false while the server just loads.
-fn load_error(ui: &mut Ui, app: &AppCtx, rect: Rect, server: Uuid) -> bool {
+pub(crate) fn load_error(ui: &mut Ui, app: &AppCtx, rect: Rect, server: Uuid) -> bool {
     let op = app
         .client
         .with_state(|s| s.op(&format!("server:{server}")).cloned());
@@ -2691,8 +2773,7 @@ fn load_error(ui: &mut Ui, app: &AppCtx, rect: Rect, server: Uuid) -> bool {
 /// `MainSkeleton kind="overview"` while the server loads: a few quiet bars.
 fn skeleton(ui: &Ui, rect: Rect) {
     let theme = Theme::of(ui.ctx());
-    let t = ui.input(|i| i.time) as f32;
-    let k = 0.75 + 0.25 * (t * std::f32::consts::PI).cos();
+    let k = crate::widgets::skeleton::pulse(ui);
     let left = rect.left() + 32.0;
     let bars = [
         (84.0, 260.0, 32.0),
@@ -2707,7 +2788,6 @@ fn skeleton(ui: &Ui, rect: Rect) {
             theme.c.surface.gamma_multiply(k),
         );
     }
-    ui.ctx().request_repaint();
 }
 
 #[cfg(test)]
@@ -2792,12 +2872,13 @@ mod tests {
         Unread {
             channel: Uuid::from_u128(n),
             name: format!("c{n}"),
-            voice: false,
+            kind: ChannelKind::Text,
             place: n as usize,
             unread: 3,
             mentions,
             latest: Some(latest),
             read: Some(0),
+            hidden: false,
         }
     }
 

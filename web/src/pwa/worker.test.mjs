@@ -22,9 +22,9 @@ const appPages = [
 const origin = "https://gelabber.example";
 // The cache name under which browsers keep their copy of offline.html, and
 // the page it was last raised for. See the test at the end of this file.
-const OFFLINE_CACHE = "gelabber-pwa-offline-v4";
+const OFFLINE_CACHE = "gelabber-pwa-offline-v5";
 const OFFLINE_PAGE_SHA256 =
-  "814eabd943459f9824abead24ac6b6ababa83973d948df51819e172dc65ebed3";
+  "b3baa70bcc8b9fccfbde47f945922448be8d99913011164b9ea13d2e223132a7";
 
 function appWindow(path, state = {}) {
   const client = {
@@ -282,6 +282,25 @@ describe("PWA offline worker", () => {
     expect(w.fetch).not.toHaveBeenCalled();
   });
 
+  it("takes what was shared, and nothing else that is posted (GEL-348)", async () => {
+    const app = worker();
+    // No IndexedDB here: stored shares are in share/store.browser.test.tsx.
+    const answer = await app.navigate("/share", "navigate", "POST");
+    expect(answer.status).toBe(303);
+    expect(answer.headers.get("Location")).toBe(`${origin}/share?failed=true`);
+    for (const [path, mode] of [
+      ["/share", "cors"],
+      ["https://other.example/share", "navigate"],
+      ["/share/more", "navigate"],
+      ["/api/share", "navigate"],
+      ["/", "navigate"],
+    ])
+      expect(app.navigate(path, mode, "POST"), `${path} ${mode}`).toBe(
+        undefined,
+      );
+    expect(app.fetch).not.toHaveBeenCalled();
+  });
+
   it("preserves HTTP failures instead of disguising them as offline success", async () => {
     const w = worker();
     const unavailable = new Response("upstream unavailable", { status: 503 });
@@ -391,7 +410,9 @@ describe("PWA notification taps", () => {
     const w = worker();
     for (const [path, target] of [
       ["/s/srv/c/lounge#ring", "/s/srv/c/lounge#ring"],
-      ["/d/dm-1#ring", "/d/dm-1"],
+      // A conversation's call (GEL-322); it has no chat to open.
+      ["/d/dm-1#ring", "/d/dm-1#ring"],
+      ["/d/dm-1#chat", "/d/dm-1"],
     ]) {
       await w.tap({ path, user: "user-1" });
       expect(w.openWindow, path).toHaveBeenLastCalledWith(target);
@@ -829,6 +850,7 @@ describe("PWA push: read elsewhere and mark as read", () => {
       headers: {
         "Content-Type": "application/json",
         "X-CSRF-Token": "token-1",
+        "X-Gelabber-Knows": "forums",
       },
       body: JSON.stringify({ message_id: "m2" }),
     });

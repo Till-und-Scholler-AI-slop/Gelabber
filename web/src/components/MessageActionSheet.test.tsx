@@ -1,6 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
+import type { ImageActions } from "./imageActions.ts";
 import { MessageActionItems } from "./MessageActionSheet.tsx";
 
 const noop = () => {};
@@ -98,5 +99,57 @@ describe("message action sheet", () => {
     );
     expect(html).toContain('aria-label="Reaktion 👍 entfernen"');
     expect(html).toContain('aria-label="Mit ❤️ reagieren"');
+  });
+
+  const link = "https://a.example/rules";
+  const picture: ImageActions = {
+    copyLink: async () => ({ text: "", failed: false }),
+    save: noop,
+    share: async () => "done",
+  };
+  const sheet = (props: Partial<Parameters<typeof MessageActionItems>[0]>) =>
+    renderToStaticMarkup(
+      <MessageActionItems
+        actions={{ react: noop, reply: noop, copyLink: noop }}
+        onDone={noop}
+        {...props}
+      />,
+    );
+
+  it("starts with a held link, above the message's own entries (GEL-343)", () => {
+    const html = sheet({ held: true, link });
+    expect(labels(html)).toEqual([
+      "Link kopieren",
+      "Link öffnen",
+      "Antworten",
+      "Nachrichtenlink kopieren",
+    ]);
+    expect(html.indexOf(link)).toBeLessThan(html.indexOf("Link kopieren"));
+    expect(html.indexOf("Link öffnen")).toBeLessThan(
+      html.indexOf("Mit 👍 reagieren"),
+    );
+  });
+
+  it("puts a held picture's entries before those of the link it stands for", () => {
+    const html = sheet({ held: true, link, image: picture });
+    expect(html.indexOf("Bild speichern")).toBeLessThan(
+      html.indexOf("Teilen…"),
+    );
+    expect(html.indexOf("Teilen…")).toBeLessThan(html.indexOf(link));
+    expect(html.indexOf(link)).toBeLessThan(html.indexOf("Link öffnen"));
+  });
+
+  it("keeps a right-clicked picture's entries below the reactions, without sharing", () => {
+    const html = sheet({ image: picture });
+    expect(labels(html)).toEqual([
+      "Link kopieren",
+      "Bild speichern",
+      "Antworten",
+      "Nachrichtenlink kopieren",
+    ]);
+    expect(html.indexOf("Mit 👍 reagieren")).toBeLessThan(
+      html.indexOf("Bild speichern"),
+    );
+    expect(html).not.toContain("Teilen…");
   });
 });

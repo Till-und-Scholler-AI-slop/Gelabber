@@ -82,6 +82,15 @@ export const notifications = defineCatalog(
       "Pro Nachricht höchstens alle 10 Minuten; weitere Reaktionen werden mitgezählt.",
     "reminder.sentence": "Erinnerung: Nachricht von {author}",
     "reminder.hidden": "Erinnerung an eine gespeicherte Nachricht",
+    // An event the user is going to (GEL-280), as the push says it
+    // (backend/api/src/i18n/push.rs).
+    "event.started": "{title} beginnt",
+    "event.moved": "{title} wurde verschoben",
+    "event.cancelled": "{title} wurde abgesagt",
+    "event.newTime": "Neue Zeit: {when}",
+    "event.startedHidden": "Ein Event beginnt",
+    "event.movedHidden": "Ein Event wurde verschoben",
+    "event.cancelledHidden": "Ein Event wurde abgesagt",
     "reaction.sentence": "{name} hat mit {emoji} auf deine Nachricht reagiert",
     "reaction.sentenceOthers": {
       one: "{name} und {count} weitere Person haben mit {emoji} auf deine Nachricht reagiert",
@@ -162,8 +171,8 @@ export const notifications = defineCatalog(
 
     "muted.until": "Stumm bis {until}",
     "muted.untilUnmuted": "Stumm, bis du es aufhebst",
-    "until.today": "{time} Uhr",
-    "until.later": "{date}, {time} Uhr",
+    "until.time": "{time} Uhr",
+    "until.later": "{date}, {time}",
 
     "row.levelNone": "Benachrichtigungen: Nichts",
 
@@ -246,6 +255,13 @@ export const notifications = defineCatalog(
       "At most once every 10 minutes per message; later reactions are counted in.",
     "reminder.sentence": "Reminder: message from {author}",
     "reminder.hidden": "Reminder of a saved message",
+    "event.started": "{title} is starting",
+    "event.moved": "{title} was moved",
+    "event.cancelled": "{title} was cancelled",
+    "event.newTime": "New time: {when}",
+    "event.startedHidden": "An event is starting",
+    "event.movedHidden": "An event was moved",
+    "event.cancelledHidden": "An event was cancelled",
     "reaction.sentence": "{name} reacted with {emoji} to your message",
     "reaction.sentenceOthers": {
       one: "{name} and {count} other reacted with {emoji} to your message",
@@ -324,7 +340,7 @@ export const notifications = defineCatalog(
 
     "muted.until": "Muted until {until}",
     "muted.untilUnmuted": "Muted until you unmute",
-    "until.today": "{time}",
+    "until.time": "{time}",
     "until.later": "{date}, {time}",
 
     "row.levelNone": "Notifications: Nothing",

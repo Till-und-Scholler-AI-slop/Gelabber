@@ -242,7 +242,7 @@ export const shell = defineCatalog(
     "switcher.label": "Server, Kanal, Person oder Einstellung",
     "switcher.placeholder": "Server, Kanal, Person oder Einstellung suchen",
     "switcher.prefixes":
-      "Beginne mit # für Textkanäle, ! für Sprachkanäle, * für Server oder @ für Personen.",
+      "Beginne mit # für Textkanäle und Foren, ! für Sprachkanäle, * für Server oder @ für Personen.",
     "switcher.empty": "Nichts gefunden für „{query}“.",
     "switcher.hint": "↑ ↓ auswählen · Enter öffnen · Esc schließen",
     "switcher.openInvite": "Einladung öffnen",
@@ -692,7 +692,7 @@ export const shell = defineCatalog(
     "switcher.label": "Server, channel, person or setting",
     "switcher.placeholder": "Search servers, channels, people or settings",
     "switcher.prefixes":
-      "Start with # for text channels, ! for voice channels, * for servers or @ for people.",
+      "Start with # for text channels and forums, ! for voice channels, * for servers or @ for people.",
     "switcher.empty": "Nothing found for “{query}”.",
     "switcher.hint": "↑ ↓ select · Enter open · Esc close",
     "switcher.openInvite": "Open invite",

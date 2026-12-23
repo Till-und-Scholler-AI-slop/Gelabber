@@ -913,9 +913,9 @@ fn subtitle(presence: crate::widgets::Presence, mode: ModeState, status: Option<
 /// When a mode or a status ends (`modeLabel`): "18:30" today, else
 /// "Mo., 09:00".
 pub(super) fn mode_end(until: chrono::DateTime<chrono::Utc>) -> String {
-    use chrono::{Datelike, Local, Timelike};
+    use chrono::{Datelike, Local};
     let local = until.with_timezone(&Local);
-    let time = format!("{:02}:{:02}", local.hour(), local.minute());
+    let time = crate::screens::chat::time::format_clock(until);
     if local.date_naive() == Local::now().date_naive() {
         time
     } else {
@@ -1131,8 +1131,6 @@ fn account_popover(
     entries: Entries,
 ) {
     use super::status_editor::{self, StatusEditor};
-    let theme = Theme::of(ui.ctx());
-    let c = theme.c;
     let (saved_user, saving) = app.client.with_state(|s| {
         (
             s.me().cloned(),
@@ -1196,6 +1194,8 @@ fn account_popover(
         .min_width(320.0)
         .also_inside(editor_busy.then(|| ui.ctx().content_rect()))
         .show(ui.ctx(), |ui| {
+            let theme = Theme::of(ui.ctx());
+            let c = theme.c;
             // The card: padding 4, a column with 12px gaps.
             let width = 320.0 - 18.0;
             // The InlineStatus keeps its 6px gap even while empty.

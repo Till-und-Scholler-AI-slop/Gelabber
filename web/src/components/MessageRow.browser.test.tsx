@@ -14,7 +14,10 @@ import { render } from "vitest-browser-react";
 const clipboard = vi.hoisted(() => ({
   copyText: vi.fn<(text: string) => Promise<boolean>>(async () => true),
 }));
-vi.mock("../servers/clipboard.ts", () => clipboard);
+vi.mock("../servers/clipboard.ts", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../servers/clipboard.ts")>()),
+  ...clipboard,
+}));
 const sent = vi.hoisted(() => ({ api: vi.fn() }));
 vi.mock("../api/client.ts", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../api/client.ts")>()),
@@ -43,6 +46,10 @@ import {
   useEmojiUsage,
 } from "../messages/emojiUsage.ts";
 import { resetQuickReactionsForTests } from "../messages/quickReactions.ts";
+import {
+  resetDisplaySettingsForTests,
+  useDisplaySettings,
+} from "../messages/displaySettings.ts";
 import { bindDraftAccount, loadDraft } from "../messages/drafts.ts";
 import { replyTo, type Message } from "../messages/types.ts";
 import {
@@ -1057,6 +1064,75 @@ describe("reactions (GEL-181)", () => {
     );
     await expect.element(dialog).not.toBeInTheDocument();
     expect(sent.api).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("what messages show (GEL-244)", () => {
+  beforeEach(() => {
+    sent.api.mockReset();
+    sent.api.mockImplementation(() => new Promise(() => {}));
+  });
+  afterEach(resetDisplaySettingsForTests);
+
+  it("without link previews keeps the links, also of a message that is only one", async () => {
+    const article = "https://a.example/artikel";
+    const picture = "https://pics.example/katze.png";
+    const card = { url: article, title: "Ein Artikel" };
+    const image = {
+      url: withPictures.attachments[0].preview_url!,
+      width: 120,
+      height: 80,
+    };
+    const { screen } = await renderRow({
+      ...message,
+      content: article,
+      previews: [card],
+    });
+    await expect.element(screen.getByText("Ein Artikel")).toBeVisible();
+    useDisplaySettings.setState({ link_previews: false });
+    await expect
+      .element(screen.getByText("Ein Artikel"))
+      .not.toBeInTheDocument();
+    await expect
+      .element(screen.getByRole("link", { name: article }))
+      .toBeVisible();
+
+    useDisplaySettings.setState({ link_previews: true });
+    await screen.rerender(
+      rowElement(
+        {
+          ...message,
+          content: picture,
+          previews: [{ url: picture, kind: "image", image }],
+        },
+        () => {},
+      ),
+    );
+    await expect
+      .element(page.getByRole("button", { name: "Bild vergrößern: katze.png" }))
+      .toBeVisible();
+    expect(screen.getByRole("link", { name: picture }).query()).toBeNull();
+    useDisplaySettings.setState({ link_previews: false });
+    await expect
+      .element(screen.getByRole("link", { name: picture }))
+      .toBeVisible();
+  });
+
+  it("without reactions hides them all, and the menu still reacts", async () => {
+    const { screen, more, menu } = await renderRow({
+      ...message,
+      reactions: [{ emoji: "🎉", user_ids: ["u1", "u2"] }],
+    });
+    const chip = screen.getByRole("button", { name: /^🎉/ });
+    await expect.element(chip).toBeVisible();
+    useDisplaySettings.setState({ reactions: false });
+    await expect.element(chip).not.toBeInTheDocument();
+    await userEvent.click(more);
+    await userEvent.click(
+      menu.getByRole("menuitem", { name: "Mit 👍 reagieren" }),
+    );
+    expect(sent.api.mock.calls[0][0]).toMatch(/\/reactions\/%F0%9F%91%8D$/);
+    expect(sent.api.mock.calls[0][1]).toEqual({ method: "PUT" });
   });
 });
 

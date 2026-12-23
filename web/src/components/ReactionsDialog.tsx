@@ -9,6 +9,7 @@ import { useT } from "../i18n/catalog.ts";
 import { chat } from "../i18n/catalogs/chat.ts";
 import { reactorsOf } from "../messages/reactions.ts";
 import { Avatar } from "./Avatar.tsx";
+import { BotLabel } from "./BotLabel.tsx";
 import { dialogFocusWhen } from "./dialogFocus.ts";
 import { useMentions } from "./mentionContext.ts";
 import { OpenProfile } from "./messagePaneContext.ts";
@@ -147,7 +148,10 @@ function Reactors({
                     decorative
                   />
                 )}
-                <span>{name ?? t("reactions.formerMember")}</span>
+                <span>
+                  {name ?? t("reactions.formerMember")}
+                  <BotLabel of={member} />
+                </span>
               </>
             );
             return (

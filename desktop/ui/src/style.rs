@@ -158,7 +158,7 @@ fn widget(fill: Color32, stroke: Color32, fg: Color32, radius: CornerRadius) -> 
     }
 }
 
-fn visuals(theme: &Theme) -> Visuals {
+pub(crate) fn visuals(theme: &Theme) -> Visuals {
     let c = &theme.c;
     let small = corner(theme.radius.sm);
     let base = if theme.is_dark() {

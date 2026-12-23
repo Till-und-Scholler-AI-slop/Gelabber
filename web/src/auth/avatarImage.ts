@@ -63,8 +63,9 @@ export function defaultView(
 }
 
 /**
- * The source rectangle `view` shows with the target's aspect ratio. It
- * always lies inside the source, whatever the view says.
+ * The source rectangle `view` shows with the target's aspect ratio, zoomed
+ * at most `zoomMax` times. It always lies inside the source, whatever the
+ * view says.
  */
 export function cropRect(
   sourceWidth: number,
@@ -72,13 +73,14 @@ export function cropRect(
   targetWidth: number,
   targetHeight: number,
   view: CropView = defaultView(sourceWidth, sourceHeight),
+  zoomMax = ZOOM_MAX,
 ): CropRect {
   const fullWidth = Math.min(
     sourceWidth,
     (sourceHeight * targetWidth) / targetHeight,
   );
   const fullHeight = (fullWidth * targetHeight) / targetWidth;
-  const zoom = clamp(view.zoom, ZOOM_MIN, ZOOM_MAX);
+  const zoom = clamp(view.zoom, ZOOM_MIN, zoomMax);
   const width = fullWidth / zoom;
   const height = fullHeight / zoom;
   return {
@@ -111,7 +113,7 @@ export function normaliseView(
   };
 }
 
-function clamp(value: number, min: number, max: number) {
+export function clamp(value: number, min: number, max: number) {
   return Math.min(Math.max(value, min), max);
 }
 
@@ -122,6 +124,11 @@ function clamp(value: number, min: number, max: number) {
  */
 export async function loadImage(file: Blob): Promise<ImageBitmap> {
   if (file.size > AVATAR_INPUT_MAX) throw new AvatarImageError("too_large");
+  return decodeImage(file);
+}
+
+/** `loadImage` for a file of any size. */
+export async function decodeImage(file: Blob): Promise<ImageBitmap> {
   try {
     return await createImageBitmap(file, { imageOrientation: "from-image" });
   } catch {
@@ -219,7 +226,9 @@ export function fallbackType(
   return "image/jpeg";
 }
 
-function toBlob(
+/** PNG where the browser cannot encode `type`; null where it could not draw
+ *  the canvas at all, such as one too large for it. */
+export function toBlob(
   canvas: HTMLCanvasElement,
   type: string,
   quality?: number,

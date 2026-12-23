@@ -37,14 +37,20 @@
 //!   diagnostics sent along and the replies to it in `feedback.json`,
 //!   the official messages the operators sent them in
 //!   `operator_messages.json` (GEL-191), and their requests to join a
-//!   server in `join_requests.json` (GEL-146, GEL-150);
+//!   server in `join_requests.json` (GEL-146, GEL-150), and the events they
+//!   planned and are going to in `events.json` (GEL-280);
 //! - **messages:** their own messages per channel under `messages/`, with
 //!   a file for every group they are a member of (GEL-707), those
 //!   not sent yet in `scheduled_messages.json` (GEL-96),
 //!   `reactions.json`, `poll_votes.json`, which messages they saved in
 //!   `bookmarks.json` (GEL-120), and which they pinned and when they last
-//!   opened a pin list in `pins.json` (GEL-673), and the DMs they pinned
-//!   or closed in their list in `dm_list.json` (GEL-282);
+//!   opened a pin list in `pins.json` (GEL-673), the forum posts they
+//!   follow in `followed_posts.json` (GEL-272), and the DMs they pinned
+//!   or closed in their list in `dm_list.json` (GEL-282). A post they opened
+//!   is a channel there, with its title. A call they started is a message of
+//!   theirs (GEL-322); the calls of others that they missed are in
+//!   `missed_calls.json`. What they drew on whiteboards is in
+//!   `whiteboard.json` (GEL-284);
 //! - **files:** the files they sent or scheduled under `files/` and the images of their
 //!   feedback under `feedback/` (#542);
 //! - **servers:** the servers they own under `servers/`
@@ -78,9 +84,9 @@ use zip::write::SimpleFileOptions;
 use crate::attachments::voice::{Voice, VoiceColumns};
 use crate::avatars::{self, ImageKind};
 use crate::error::ApiError;
-use crate::i18n::{self, Locale};
+use crate::i18n::{self, Locale, TimeFormat};
 use crate::mail::Mail;
-use crate::servers;
+use crate::servers::{self, content_warning::ContentWarning, whiteboard};
 use crate::state::{AppState, Worker};
 use crate::storage::{ObjectStore, StoreError};
 
@@ -566,6 +572,7 @@ struct AccountRow {
     card_friends_only: bool,
     operator_badge: Option<bool>,
     locale: Locale,
+    time_format: TimeFormat,
     avatar_url: Option<String>,
     banner_url: Option<String>,
     presence_mode: String,
@@ -634,6 +641,16 @@ struct ServerRow {
     banner_url: Option<String>,
 }
 
+/// A content notice the person confirmed (GEL-264): of a channel, with the
+/// warning it named, or of a server marked "18+".
+#[derive(Serialize, FromRow)]
+struct AcknowledgementRow {
+    server_id: Option<Uuid>,
+    channel_id: Option<Uuid>,
+    content_warning: Option<ContentWarning>,
+    created_at: DateTime<Utc>,
+}
+
 /// A friend, or the other side of a pending friend request (#563), and
 /// since when.
 #[derive(Serialize, FromRow)]
@@ -653,6 +670,16 @@ struct NicknameRow {
     updated_at: DateTime<Utc>,
 }
 
+/// One of `active_weeks` in `account.json` (GEL-288): the weeks, by their
+/// Monday, in which the person wrote or joined voice on a server, also one
+/// they left.
+#[derive(Serialize, FromRow)]
+struct ActiveWeeksRow {
+    server_id: Uuid,
+    server_name: String,
+    weeks: Vec<chrono::NaiveDate>,
+}
+
 #[derive(Serialize, FromRow)]
 struct InviteRow {
     code: String,
@@ -665,6 +692,27 @@ struct InviteRow {
     roles: sqlx::types::Json<Value>,
 }
 
+/// A bot the person created, with when its token was last used, to within
+/// minutes.
+#[derive(Serialize, FromRow)]
+struct BotRow {
+    id: Uuid,
+    name: String,
+    server_id: Uuid,
+    created_at: DateTime<Utc>,
+    token_last_used_at: Option<DateTime<Utc>>,
+}
+
+/// A webhook the person created (GEL-337).
+#[derive(Serialize, FromRow)]
+struct WebhookRow {
+    id: Uuid,
+    name: String,
+    server_id: Uuid,
+    channel_id: Uuid,
+    created_at: DateTime<Utc>,
+}
+
 #[derive(FromRow)]
 struct ChannelRow {
     id: Uuid,
@@ -674,6 +722,11 @@ struct ChannelRow {
     server_name: Option<String>,
     peer_id: Option<Uuid>,
     peer_name: Option<String>,
+    /// A post's forum.
+    forum_id: Option<Uuid>,
+    forum_name: Option<String>,
+    /// When the person opened the post; none for someone else's.
+    opened_at: Option<DateTime<Utc>>,
     /// A group's members while the person is one of them (GEL-311).
     members: Option<sqlx::types::Json<serde_json::Value>>,
 }
@@ -801,6 +854,7 @@ impl Archive {
             self.feedback(&images)?;
             self.operator_messages()?;
             self.join_requests()?;
+            self.events()?;
         }
         if self.options.messages || self.options.files {
             self.channels()?;
@@ -813,7 +867,10 @@ impl Archive {
             self.poll_votes()?;
             self.bookmarks()?;
             self.pins()?;
+            self.followed_posts()?;
             self.dm_list()?;
+            self.missed_calls()?;
+            self.whiteboard()?;
         }
         if self.options.servers {
             self.owned_servers()?;
@@ -866,7 +923,7 @@ impl Archive {
                         message_requests, friend_requests_from, card_friends_only, \
                         (SELECT profile_badge FROM operator_preferences p \
                          WHERE p.user_id = u.id) AS operator_badge, \
-                        locale, avatar_url, banner_url, presence_mode, presence_mode_until \
+                        locale, time_format, avatar_url, banner_url, presence_mode, presence_mode_until \
                  FROM users u WHERE id = $1"
             ))
             .bind(user_id)
@@ -909,6 +966,7 @@ impl Archive {
             .bind(user_id)
             .fetch_all(&db),
         )?;
+        let display_settings = self.wait(crate::display_settings::load(&db, user_id))?;
         let sessions: Vec<SessionRow> = self.wait(
             sqlx::query_as(
                 "SELECT device_client AS client, device_os AS os, device_version AS version, \
@@ -939,6 +997,15 @@ impl Archive {
             .bind(user_id)
             .fetch_all(&db),
         )?;
+        let acknowledgements: Vec<AcknowledgementRow> = self.wait(
+            sqlx::query_as(
+                "SELECT server_id, channel_id, content_warning, created_at \
+                 FROM content_acknowledgements WHERE user_id = $1 \
+                 ORDER BY created_at, COALESCE(channel_id, server_id)",
+            )
+            .bind(user_id)
+            .fetch_all(&db),
+        )?;
         let invites: Vec<InviteRow> = self.wait(
             sqlx::query_as(
                 "SELECT i.code, i.server_id, i.created_at, i.expires_at, i.max_uses, i.uses, \
@@ -947,6 +1014,37 @@ impl Archive {
                            FROM invite_roles ir JOIN server_roles r ON r.id = ir.role_id \
                           WHERE ir.invite_code = i.code) AS roles \
                  FROM invites i WHERE i.created_by = $1 ORDER BY i.created_at, i.code",
+            )
+            .bind(user_id)
+            .fetch_all(&db),
+        )?;
+        let active_weeks: Vec<ActiveWeeksRow> = self.wait(
+            sqlx::query_as(
+                "SELECT s.id AS server_id, s.name AS server_name, \
+                        array_agg(a.week ORDER BY a.week) AS weeks \
+                 FROM server_member_activity a JOIN servers s ON s.id = a.server_id \
+                 WHERE a.user_id = $1 GROUP BY s.id ORDER BY s.name, s.id",
+            )
+            .bind(user_id)
+            .fetch_all(&db),
+        )?;
+        // The bots the person created (GEL-292) that still exist.
+        let bots: Vec<BotRow> = self.wait(
+            sqlx::query_as(
+                "SELECT u.id, u.name, u.bot_server_id AS server_id, u.created_at, \
+                        t.last_used_at AS token_last_used_at \
+                 FROM bot_tokens t JOIN users u ON u.id = t.bot_id \
+                 WHERE t.created_by = $1 ORDER BY u.created_at, u.id",
+            )
+            .bind(user_id)
+            .fetch_all(&db),
+        )?;
+        // The webhooks they created (GEL-337), likewise.
+        let webhooks: Vec<WebhookRow> = self.wait(
+            sqlx::query_as(
+                "SELECT w.id, u.name, u.bot_server_id AS server_id, w.channel_id, w.created_at \
+                 FROM webhooks w JOIN users u ON u.id = w.id \
+                 WHERE w.created_by = $1 ORDER BY w.created_at, w.id",
             )
             .bind(user_id)
             .fetch_all(&db),
@@ -1052,15 +1150,22 @@ impl Archive {
                 "operator_badge": row.operator_badge,
                 "typing_style": row.typing_style,
                 "locale": row.locale,
+                "time_format": row.time_format,
                 // The manual presence (#590) as set, end included.
                 "presence_mode": row.presence_mode,
                 "presence_mode_until": row.presence_mode_until,
                 "themes": themes.map(|document| document.0),
                 "gif_favourites": gif_favourites,
                 "notification_settings": notification_settings,
+                // How the person's apps show messages (GEL-244).
+                "display_settings": display_settings,
                 "sessions": sessions,
                 "servers": servers,
+                "active_weeks": active_weeks,
+                "content_acknowledgements": acknowledgements,
                 "invites": invites,
+                "bots": bots,
+                "webhooks": webhooks,
                 "blocks": blocks,
                 "friend_code": friend_code,
                 "friends": friends,
@@ -1114,8 +1219,8 @@ impl Archive {
         self.bytes(&format!("{name}.{extension}"), &bytes)
     }
 
-    /// Every channel the person wrote in, and every group they are a member
-    /// of (GEL-707): the files they sent there and one entry with their
+    /// Every channel the person wrote in, every post they opened (GEL-272),
+    /// and every group they are a member of (GEL-707): the files they sent there and one entry with their
     /// messages, each if the request chose it.
     fn channels(&mut self) -> Result<(), ApiError> {
         let user_id = self.user_id;
@@ -1123,6 +1228,8 @@ impl Archive {
         let channels: Vec<Uuid> = self.wait(
             sqlx::query_scalar(
                 "SELECT channel_id FROM messages WHERE author_id = $1 \
+                 UNION \
+                 SELECT channel_id FROM posts WHERE author_id = $1 \
                  UNION \
                  SELECT m.channel_id FROM channel_members m \
                  JOIN channels c ON c.id = m.channel_id AND c.kind = 'group' \
@@ -1146,6 +1253,9 @@ impl Archive {
                 sqlx::query_as(
                     "SELECT c.id, c.name, c.kind, s.id AS server_id, s.name AS server_name, \
                             peer.id AS peer_id, peer.name AS peer_name, \
+                            f.id AS forum_id, f.name AS forum_name, \
+                            (SELECT p.created_at FROM posts p \
+                              WHERE p.channel_id = c.id AND p.author_id = $2) AS opened_at, \
                             CASE WHEN c.kind = 'group' AND EXISTS ( \
                                      SELECT 1 FROM channel_members me \
                                      WHERE me.channel_id = c.id AND me.user_id = $2) \
@@ -1157,6 +1267,7 @@ impl Archive {
                                        WHERE g.channel_id = c.id) END AS members \
                      FROM channels c \
                      LEFT JOIN servers s ON s.id = c.server_id \
+                     LEFT JOIN channels f ON f.id = c.parent_id \
                      LEFT JOIN LATERAL ( \
                          SELECT u.id, u.name FROM channel_members p JOIN users u ON u.id = p.user_id \
                          WHERE c.kind = 'dm' AND p.channel_id = c.id AND p.user_id <> $2 \
@@ -1190,6 +1301,14 @@ impl Archive {
                 "server": server,
                 "peer": peer,
             });
+            // A post's name is its title; `opened_at` says that the person
+            // gave it.
+            if let Some((id, name)) = channel.forum_id.zip(channel.forum_name) {
+                about["forum"] = json!({ "id": id, "name": name });
+                if let Some(at) = channel.opened_at {
+                    about["opened_at"] = json!(at);
+                }
+            }
             // A group names its members (GEL-311), and only to a member:
             // who left it learns neither its name nor its members now.
             if channel.kind == "group" {
@@ -1264,9 +1383,12 @@ impl Archive {
     /// it.
     fn scheduled_messages(&mut self) -> Result<(), ApiError> {
         let db = self.db.clone();
-        let scheduled =
-            self.handle
-                .block_on(crate::messages::scheduled::load(&db, self.user_id, None))?;
+        let scheduled = self.handle.block_on(crate::messages::scheduled::load(
+            &db,
+            self.user_id,
+            None,
+            true,
+        ))?;
         let mut copied = HashSet::new();
         if self.options.files {
             let files: Vec<StoredFile> = self.wait(
@@ -1382,6 +1504,25 @@ impl Archive {
         self.json("pins.json", &json!({ "pins": pins, "views": views }))
     }
 
+    /// `followed_posts.json`, only if there is any: the posts the person
+    /// follows, by id, or stopped following (GEL-272).
+    fn followed_posts(&mut self) -> Result<(), ApiError> {
+        let db = self.db.clone();
+        let posts: Vec<FollowedPostRow> = self.wait(
+            sqlx::query_as(
+                "SELECT f.post_id, p.forum_id, f.server_id, f.following \
+                 FROM post_follows f JOIN posts p ON p.channel_id = f.post_id \
+                 WHERE f.user_id = $1 ORDER BY f.server_id, p.forum_id, f.post_id",
+            )
+            .bind(self.user_id)
+            .fetch_all(&db),
+        )?;
+        if posts.is_empty() {
+            return Ok(());
+        }
+        self.json("followed_posts.json", &posts)
+    }
+
     /// `dm_list.json`, only if there is any: the DMs and groups the person
     /// pinned or closed in their list, newest first.
     fn dm_list(&mut self) -> Result<(), ApiError> {
@@ -1400,6 +1541,46 @@ impl Archive {
             return Ok(());
         }
         self.json("dm_list.json", &rows)
+    }
+
+    /// `missed_calls.json`, only if there is any: the calls in DMs and groups
+    /// of the person that rang them in vain (GEL-322). The line of such a
+    /// call is its caller's message, but names the person.
+    fn missed_calls(&mut self) -> Result<(), ApiError> {
+        let db = self.db.clone();
+        let rows: Vec<MissedCallRow> = self.wait(
+            sqlx::query_as(
+                "SELECT m.channel_id, m.created_at AS ended_at, \
+                        m.system->'params'->'by' AS by \
+                 FROM channel_members me \
+                 JOIN channels c ON c.id = me.channel_id AND c.kind IN ('dm', 'group') \
+                 JOIN messages m ON m.channel_id = c.id AND m.created_at >= me.joined_at \
+                 WHERE me.user_id = $1 AND m.system->>'kind' = 'call' \
+                   AND m.system->'params'->'missed' ? $1::text \
+                 ORDER BY m.created_at, m.id",
+            )
+            .bind(self.user_id)
+            .fetch_all(&db),
+        )?;
+        if rows.is_empty() {
+            return Ok(());
+        }
+        self.json("missed_calls.json", &rows)
+    }
+
+    /// `whiteboard.json`, only if there is any: what the person drew on the
+    /// whiteboards of servers (GEL-284).
+    fn whiteboard(&mut self) -> Result<(), ApiError> {
+        let elements = WhiteboardPages {
+            db: self.db.clone(),
+            handle: self.handle.clone(),
+            user_id: self.user_id,
+        };
+        let first = elements.page((Uuid::nil(), Uuid::nil()), 1);
+        if self.wait(first)?.is_empty() {
+            return Ok(());
+        }
+        self.json_stream("whiteboard.json", &elements)
     }
 
     /// `feedback.json`: the person's feedback and the replies to it.
@@ -1496,6 +1677,42 @@ impl Archive {
         }
         self.json("join_requests.json", &rows)
     }
+
+    /// `events.json`, only if there is any: the server events the person
+    /// planned, and those they are going to, by id and with the title while
+    /// they see the event's voice channel; each by start.
+    fn events(&mut self) -> Result<(), ApiError> {
+        let db = self.db.clone();
+        let created: Vec<CreatedEventRow> = self.wait(
+            sqlx::query_as(
+                "SELECT e.id, e.server_id, s.name AS server_name, e.channel_id, e.title, \
+                     e.description, e.starts_at, e.ends_at, e.created_at \
+                 FROM server_events e JOIN servers s ON s.id = e.server_id \
+                 WHERE e.created_by = $1 ORDER BY e.starts_at, e.id",
+            )
+            .bind(self.user_id)
+            .fetch_all(&db),
+        )?;
+        let going: Vec<GoingRow> = self.wait(
+            sqlx::query_as(
+                "SELECT e.id, e.server_id, s.name AS server_name, \
+                     CASE WHEN channel_visible_to(e.channel_id, $1) THEN e.title END AS title, \
+                     g.created_at AS marked_at \
+                 FROM server_event_going g JOIN server_events e ON e.id = g.event_id \
+                 JOIN servers s ON s.id = e.server_id \
+                 WHERE g.user_id = $1 ORDER BY e.starts_at, e.id",
+            )
+            .bind(self.user_id)
+            .fetch_all(&db),
+        )?;
+        if created.is_empty() && going.is_empty() {
+            return Ok(());
+        }
+        self.json(
+            "events.json",
+            &json!({ "created": created, "going": going }),
+        )
+    }
 }
 
 /// One entry of `bookmarks.json`; `channel_id` is none once the message is
@@ -1506,6 +1723,15 @@ struct BookmarkRow {
     channel_id: Option<Uuid>,
     remind_at: Option<DateTime<Utc>>,
     created_at: DateTime<Utc>,
+}
+
+/// One entry of `followed_posts.json`.
+#[derive(Serialize, FromRow)]
+struct FollowedPostRow {
+    post_id: Uuid,
+    forum_id: Uuid,
+    server_id: Uuid,
+    following: bool,
 }
 
 /// One entry of `pins` in `pins.json`.
@@ -1531,6 +1757,15 @@ struct DmListRow {
     closed_at: Option<DateTime<Utc>>,
 }
 
+/// One entry of `missed_calls.json`.
+#[derive(Serialize, FromRow)]
+struct MissedCallRow {
+    channel_id: Uuid,
+    ended_at: DateTime<Utc>,
+    /// Who called: `id` and the name they had.
+    by: sqlx::types::Json<Value>,
+}
+
 /// One entry of `operator_messages.json`.
 #[derive(Serialize, FromRow)]
 struct OperatorMessageRow {
@@ -1554,6 +1789,30 @@ struct JoinRequestRow {
     decision: Option<crate::directory::requests::Decision>,
     #[serde(skip_serializing_if = "Option::is_none")]
     decided_at: Option<DateTime<Utc>>,
+}
+
+/// One entry of `created` in `events.json`.
+#[derive(Serialize, FromRow)]
+struct CreatedEventRow {
+    id: Uuid,
+    server_id: Uuid,
+    server_name: String,
+    channel_id: Uuid,
+    title: String,
+    description: String,
+    starts_at: DateTime<Utc>,
+    ends_at: Option<DateTime<Utc>>,
+    created_at: DateTime<Utc>,
+}
+
+/// One entry of `going` in `events.json`.
+#[derive(Serialize, FromRow)]
+struct GoingRow {
+    id: Uuid,
+    server_id: Uuid,
+    server_name: String,
+    title: Option<String>,
+    marked_at: DateTime<Utc>,
 }
 
 /// Where a feedback image goes in the archive.
@@ -1859,6 +2118,45 @@ impl Serialize for ReactionPages {
             }
             if !full {
                 break;
+            }
+        }
+        seq.end()
+    }
+}
+
+/// Every whiteboard element of the person, read page by page while
+/// serialized.
+struct WhiteboardPages {
+    db: PgPool,
+    handle: Handle,
+    user_id: Uuid,
+}
+
+impl WhiteboardPages {
+    fn page(
+        &self,
+        after: (Uuid, Uuid),
+        limit: i64,
+    ) -> impl Future<Output = Result<Vec<whiteboard::Exported>, sqlx::Error>> {
+        whiteboard::drawn_by(&self.db, self.user_id, after, limit)
+    }
+}
+
+impl Serialize for WhiteboardPages {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let mut seq = serializer.serialize_seq(None)?;
+        let mut after = (Uuid::nil(), Uuid::nil());
+        loop {
+            let page = self
+                .handle
+                .block_on(self.page(after, PAGE))
+                .map_err(S::Error::custom)?;
+            for element in &page {
+                seq.serialize_element(element)?;
+            }
+            match page.last() {
+                Some(last) if page.len() as i64 == PAGE => after = (last.server_id, last.id),
+                _ => break,
             }
         }
         seq.end()

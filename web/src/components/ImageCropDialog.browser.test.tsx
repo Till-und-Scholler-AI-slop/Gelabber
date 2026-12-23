@@ -95,3 +95,27 @@ it("moves the image with the pointer", async () => {
     },
   ]);
 });
+
+// The mask is placed in the page's pixels, the pointer measured in the
+// window's; a larger text size makes them differ (GEL-259).
+it("keeps the mask in the middle and under the pointer at a larger text size", async () => {
+  document.documentElement.style.zoom = "1.25";
+  try {
+    const { dialog, stage, applied } = await show();
+    const box = stage.element().getBoundingClientRect();
+    const mask = () =>
+      document.querySelector(".image-crop__mask")!.getBoundingClientRect();
+    await expect
+      .poll(() => mask().x + mask().width / 2)
+      .toBeCloseTo(box.x + box.width / 2, 0);
+    const tenth = mask().width / 10;
+    await userEvent.dragAndDrop(stage, stage, {
+      sourcePosition: { x: box.width / 2, y: box.height / 2 },
+      targetPosition: { x: box.width / 2 - tenth, y: box.height / 2 },
+    });
+    await dialog.getByRole("button", { name: "Anwenden" }).click();
+    expect(Math.abs(applied[0]!.x - 80)).toBeLessThan(1);
+  } finally {
+    document.documentElement.style.zoom = "";
+  }
+});

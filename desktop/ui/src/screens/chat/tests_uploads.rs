@@ -270,7 +270,7 @@ fn an_upload_is_cancelled_into_the_composer() {
 }
 
 #[derive(Debug)]
-struct Dropped(std::path::PathBuf);
+pub(super) struct Dropped(pub std::path::PathBuf);
 
 impl egui::DroppedFile for Dropped {
     fn path(&self) -> &std::path::Path {

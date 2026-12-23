@@ -2,6 +2,7 @@ import { messageExcerpt, type Names } from "../messages/excerpt.ts";
 import type { Message } from "../messages/types.ts";
 import { useT } from "../i18n/catalog.ts";
 import { chat } from "../i18n/catalogs/chat.ts";
+import { BotLabel } from "./BotLabel.tsx";
 import { formatFull, formatWhen } from "./messageTime.ts";
 import { personName } from "./personName.ts";
 
@@ -20,7 +21,10 @@ function MessageExcerpt({
   return (
     <div className="lr-message-excerpt">
       <p>
-        <strong>{personName(message.author)}</strong>{" "}
+        <strong>
+          {personName(message.author)}
+          <BotLabel of={message.author} />
+        </strong>{" "}
         <time
           dateTime={message.created_at}
           title={formatFull(message.created_at)}

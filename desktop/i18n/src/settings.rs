@@ -115,15 +115,60 @@ crate::strings! {
     appearance_scale_150 = "150 %" | "150%";
     appearance_scale_175 = "175 %" | "175%";
     appearance_scale_200 = "200 %" | "200%";
-    appearance_compact_rooms = "Kompakte Sprachkanäle" | "Compact voice channels";
-    appearance_compact_rooms_hint = "Kleinere Avatare und weniger Abstand."
-        | "Smaller avatars and less spacing.";
+    appearance_message_display = "Nachrichtenanzeige" | "Message display";
+    appearance_message_display_cozy = "Gemütlich" | "Cozy";
+    appearance_message_display_cozy_hint = "Mit Avatar, Name und Zeit über dem Text."
+        | "With the avatar, and the name and time above the text.";
+    appearance_message_display_compact = "Kompakt" | "Compact";
+    appearance_message_display_compact_hint = "Zeit, Name und Text in einer Zeile, ohne Avatare."
+        | "Time, name and text on one line, without avatars.";
+    appearance_message_scale = "Textgröße der Nachrichten" | "Message text size";
+    appearance_message_scale_hint = "Gilt nur für den Text der Nachrichten, zusätzlich zur Textgröße der Oberfläche."
+        | "Applies only to the text of messages, on top of the interface’s text size.";
+    appearance_scale_87 = "87,5 %" | "87.5%";
+    appearance_density = "Dichte" | "Density";
+    appearance_density_hint = "Zeilenhöhe und Abstände der Server-, Kanal- und Mitgliederliste. „Kompakt“ macht auch Sprachkanäle enger."
+        | "Row height and spacing of the server, channel and member lists. “Compact” also tightens voice channels.";
+    appearance_density_compact = "Kompakt" | "Compact";
+    appearance_density_comfortable = "Komfortabel" | "Comfortable";
+    appearance_density_spacious = "Geräumig" | "Spacious";
     appearance_participant_names = "Teilnehmernamen immer anzeigen" | "Always show participant names";
     appearance_participant_names_hint = "Sonst zeigt die Kanalliste ab 9 Personen in einem Sprachkanal nur ihre Avatare."
         | "Otherwise the channel list shows only avatars once a voice channel has 9 people.";
+    appearance_saturation = "Farbsättigung" | "Colour saturation";
+    appearance_saturation_hint = "Macht die Farben jedes Themes blasser, auch die für Online, Warnungen, Fehler, Live und Rollen."
+        | "Makes the colours of every theme paler, including those for online, warnings, errors, Live and roles.";
+    appearance_saturation_s100 = "100 %" | "100%";
+    appearance_saturation_s75 = "75 %" | "75%";
+    appearance_saturation_s50 = "50 %" | "50%";
+    appearance_saturation_s0 = "0 % (Graustufen)" | "0% (greyscale)";
     appearance_reduced_motion = "Bewegung reduzieren" | "Reduce motion";
-    appearance_reduced_motion_hint = "Berücksichtigt auch die Einstellung deines Geräts."
-        | "Also follows your device’s setting.";
+    appearance_motion_system = "Dem System folgen" | "Follow system";
+    appearance_motion_reduce = "Reduzieren" | "Reduce";
+    appearance_motion_full = "Nicht reduzieren" | "Don’t reduce";
+    appearance_motion_system_hint = "Animationen richten sich nach der Einstellung deines Geräts."
+        | "Animations follow your device’s setting.";
+    appearance_motion_system_unknown_hint = "Gelabber kann die Einstellung deines Geräts hier nicht lesen, deshalb laufen Animationen."
+        | "Gelabber can’t read your device’s setting here, so animations play.";
+    appearance_motion_reduce_hint = "Animationen stehen still, auch wenn dein Gerät sie erlaubt."
+        | "Animations stay still, even if your device allows them.";
+    appearance_motion_full_hint = "Animationen laufen, auch wenn dein Gerät sie reduziert."
+        | "Animations play, even if your device reduces them.";
+    appearance_messages = "Nachrichten" | "Messages";
+    appearance_autoplay_gifs = "GIFs automatisch abspielen" | "Play GIFs automatically";
+    appearance_autoplay_gifs_hint = "Wenn aus, spielen GIFs und animierte Bilder erst, wenn du auf sie zeigst oder sie startest."
+        | "When off, GIFs and animated images play only when you point at them or start them.";
+    appearance_link_previews = "Link-Vorschauen anzeigen" | "Show link previews";
+    appearance_link_previews_hint = "Wenn aus, siehst du nur den Link." | "When off, you see only the link.";
+    appearance_show_reactions = "Reaktionen anzeigen" | "Show reactions";
+    appearance_show_reactions_hint = "Wenn aus, siehst du unter Nachrichten keine Reaktionen, auch deine eigenen nicht. Reagieren kannst du weiterhin."
+        | "When off, you see no reactions under messages, not even your own. You can still react.";
+    appearance_app_icon = "App-Symbol" | "App icon";
+    appearance_app_icon_amber = "Bernstein" | "Amber";
+    appearance_app_icon_light = "Hell" | "Light";
+    appearance_app_icon_dark = "Dunkel" | "Dark";
+    appearance_app_icon_hint = "Gilt für das Logo beim Start und beim Anmelden und, wo das System es zulässt, für das Fenster und den Infobereich."
+        | "Applies to the logo at the start and on the sign-in pages and, where the system allows it, to the window and the tray.";
     appearance_dm_preview = "Nachrichtenvorschau in der DM-Liste" | "Message preview in the DM list";
     appearance_dm_preview_hint = "Ohne sie zeigt die Liste unter dem Namen den Status der Person."
         | "Without it the list shows the person’s status under their name.";
@@ -310,6 +355,12 @@ crate::strings! {
     media_output_ducking_medium = "Mittel" | "Medium";
     media_output_ducking_strong = "Stark" | "Strong";
     media_output_ducking_own = "Auch wenn du selbst sprichst" | "Also when you speak yourself";
+    media_output_programs = "Andere Programme leiser stellen, wenn jemand spricht"
+        | "Turn other programs down when someone speaks";
+    media_output_programs_hint = "Spiele, Musik und andere Programme werden leiser, solange du jemanden im Anruf sprechen hörst. Danach sind sie wieder so laut wie vorher. Ein Programm, dessen Ton du in deinem Live zeigst, bleibt gleich laut."
+        | "Games, music and other programs get quieter while you hear someone speak in the call. Afterwards they are as loud as before. A program whose sound is in your Live keeps its volume.";
+    media_output_programs_missing = "Nicht verfügbar. Unter Linux muss dafür PipeWire laufen."
+        | "Not available. On Linux, PipeWire has to be running for this.";
     media_output_spatial = "Räumlicher Klang" | "Spatial audio";
     media_output_spatial_hint = "Jede Stimme kommt etwas von links oder rechts, passend zu ihrem Platz auf der Bühne. Mit einem Mono-Gerät hörst du keinen Unterschied."
         | "Each voice comes slightly from the left or right, matching its place on the stage. On a mono device you hear no difference.";
@@ -330,6 +381,16 @@ crate::strings! {
     media_advanced_echo = "Echo" | "Echo";
     media_advanced_echo_hint = "Echo-Unterdrückung (AEC). Bei Lautsprechern empfohlen. Für Musik mit Kopfhörern kannst du sie ausschalten."
         | "Echo cancellation (AEC). Recommended with speakers. For music on headphones, you can turn it off.";
+    media_advanced_system_echo = "Echo-Unterdrückung für den ganzen Systemton"
+        | "Echo cancellation for all system sound";
+    media_advanced_system_echo_hint = "Die Echo-Unterdrückung kennt dann alles, was aus dem Lautsprecher kommt, auch Spiele und Musik. Dieser Ton wird nur dafür benutzt und nicht gesendet oder gespeichert."
+        | "Echo cancellation then knows everything your speaker plays, games and music too. This sound is only used for that and is not sent or saved.";
+    media_advanced_system_echo_failed = "Der Systemton lässt sich gerade nicht lesen. Die Echo-Unterdrückung kennt deshalb nur den Ton von Gelabber."
+        | "System sound can’t be read right now, so echo cancellation only knows Gelabber’s own sound.";
+    media_advanced_raw = "System-Tonverarbeitung umgehen" | "Bypass system audio processing";
+    media_advanced_raw_hint = "Das Mikrofon kommt ohne die Filter von Windows und vom Hersteller an. Auch deren Rauschunterdrückung fällt dann weg."
+        | "Your microphone arrives without the filters of Windows and the manufacturer. Their noise suppression is gone too.";
+    media_advanced_raw_missing = "Für dieses Mikrofon nicht verfügbar." | "Not available for this microphone.";
     media_advanced_noise = "Rauschunterdrückung" | "Noise suppression";
     media_advanced_noise_hint = "Rauschunterdrückung von WebRTC." | "WebRTC’s noise suppression.";
     media_advanced_auto_gain = "Auto-Gain" | "Auto gain";

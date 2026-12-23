@@ -330,6 +330,23 @@ pub fn title_part(text: &str) -> String {
     }
 }
 
+/// Where a post is, for a title: "hilfe › Mein Mikrofon knackt", each part
+/// cut on its own; `None` for what is no post.
+pub fn post_label(state: &State, channel: Uuid) -> Option<String> {
+    let post = state.post_place(channel)?;
+    let title = title_part(&post.title);
+    Some(match state.forum(post.forum) {
+        Some(forum) => gelabber_i18n::forums::place(&title_part(forum.name()), &title),
+        None => title,
+    })
+}
+
+/// A new message in a post the account follows counts like a reply to one
+/// of its own (GEL-272).
+pub fn followed_post(state: &State, channel: Uuid) -> bool {
+    state.follows(channel)
+}
+
 /// What a message's notification says.
 #[derive(Debug, PartialEq, Eq)]
 pub struct NotificationText {
@@ -354,7 +371,8 @@ pub struct NotificationText {
 /// its author alone, a channel's message by author and place, a mention by
 /// the person ("Anna hat dich erwähnt") with the place as the text's first
 /// line; several of a channel by place. `label`'s parts are cut already
-/// ([`title_part`]); a direct message's is not used.
+/// ([`title_part`]); a direct message's is not used. `unconfirmed`, behind a
+/// content notice the user has not confirmed (GEL-264), it says only where.
 pub fn notification_text(
     hide: bool,
     author: &str,
@@ -362,6 +380,7 @@ pub fn notification_text(
     mentioned: bool,
     label: &str,
     preview: &str,
+    unconfirmed: bool,
 ) -> NotificationText {
     let author = title_part(author);
     if hide {
@@ -369,6 +388,15 @@ pub fn notification_text(
             title: gelabber_i18n::app::notify_new_message_from(&author),
             body: String::new(),
             title_many: Some(gelabber_i18n::app::notify_new_messages_from(&author)),
+            body_many: None,
+            no_count: true,
+        };
+    }
+    if unconfirmed {
+        return NotificationText {
+            title: gelabber_i18n::app::notify_new_message_in(label),
+            body: String::new(),
+            title_many: Some(gelabber_i18n::app::notify_new_messages_in(label)),
             body_many: None,
             no_count: true,
         };
@@ -523,10 +551,64 @@ pub fn reminder_text(hide: bool, notice: &gelabber_client::ReminderNotice) -> (S
     (title, notice.excerpt.clone())
 }
 
+/// What happened to an event the account is going to (GEL-280): title and
+/// text as its push has them, with the new time, which only the app knows
+/// in the reader's time zone.
+pub fn event_text(
+    hide: bool,
+    notice: &gelabber_client::EventNotice,
+    now: DateTime<Utc>,
+) -> (String, String) {
+    use gelabber_client::EventNews;
+    use gelabber_i18n::notifications as texts;
+    if hide {
+        let title = match notice.k {
+            EventNews::Started => texts::event_started_hidden(),
+            EventNews::Moved => texts::event_moved_hidden(),
+            EventNews::Cancelled => texts::event_cancelled_hidden(),
+        };
+        return (title.to_owned(), String::new());
+    }
+    let title = title_part(&notice.title);
+    match notice.k {
+        EventNews::Started => (
+            texts::event_started(&title),
+            format!("{} · {}", notice.voice, notice.server_name),
+        ),
+        EventNews::Moved => {
+            let when = crate::screens::chat::time::format_ahead(notice.starts_at, now);
+            (texts::event_moved(&title), texts::event_new_time(&when))
+        }
+        EventNews::Cancelled => (texts::event_cancelled(&title), notice.server_name.clone()),
+    }
+}
+
+/// Where a click on it leads: into the voice channel at the start, else to
+/// the server's overview.
+pub fn event_path(notice: &gelabber_client::EventNotice) -> String {
+    match notice.k {
+        gelabber_client::EventNews::Started => {
+            conversation_path(false, notice.server, notice.channel)
+        }
+        _ => format!("/s/{}", notice.server),
+    }
+}
+
+/// The tag of such a notice: each its own.
+pub fn event_tag(user: Uuid, notice: Uuid) -> String {
+    format!("{}event:{notice}", tag_of(user, None))
+}
+
 /// A ring's title and text (GEL-202), as its push has them.
 pub fn ring_text(hide: bool, rung: &gelabber_client::store::OpenRing) -> (String, String) {
     use gelabber_i18n::voice as texts;
     let name = title_part(rung.ring.from.shown_name());
+    if rung.ring.is_call() {
+        // A DM is named after who calls: only a group says where.
+        let place = title_part(&rung.channel_name);
+        let group = (!hide && place != name).then_some(place);
+        return (texts::call_notice(&name), group.unwrap_or_default());
+    }
     if hide {
         return (texts::ring_notice_hidden(&name), String::new());
     }
@@ -1501,7 +1583,15 @@ mod tests {
         // place the text's first line (F12); several of a channel are
         // titled by place, the author before the text (F13).
         assert_eq!(
-            notification_text(false, "Anna", false, true, "#allgemein · Runde", "hi"),
+            notification_text(
+                false,
+                "Anna",
+                false,
+                true,
+                "#allgemein · Runde",
+                "hi",
+                false
+            ),
             NotificationText {
                 title: "Anna hat dich erwähnt".into(),
                 body: "#allgemein · Runde\nhi".into(),
@@ -1511,7 +1601,15 @@ mod tests {
             }
         );
         assert_eq!(
-            notification_text(false, "Anna", false, false, "#allgemein · Runde", "hi"),
+            notification_text(
+                false,
+                "Anna",
+                false,
+                false,
+                "#allgemein · Runde",
+                "hi",
+                false
+            ),
             NotificationText {
                 title: "Anna · #allgemein · Runde".into(),
                 body: "hi".into(),
@@ -1522,7 +1620,7 @@ mod tests {
         );
         // A direct message: its author alone, also with a count.
         assert_eq!(
-            notification_text(false, "Anna", true, false, "Direktnachricht", "hi"),
+            notification_text(false, "Anna", true, false, "Direktnachricht", "hi", false),
             NotificationText {
                 title: "Anna".into(),
                 body: "hi".into(),
@@ -1534,7 +1632,7 @@ mod tests {
         // F14: hidden, only who wrote, no text and no count.
         for dm in [false, true] {
             assert_eq!(
-                notification_text(true, "Anna", dm, true, "#allgemein", "hi"),
+                notification_text(true, "Anna", dm, true, "#allgemein", "hi", false),
                 NotificationText {
                     title: "Neue Nachricht von Anna".into(),
                     body: String::new(),
@@ -1553,7 +1651,8 @@ mod tests {
                 false,
                 true,
                 "#allgemein",
-                "hi"
+                "hi",
+                false
             )
             .title,
             "Maximilian Alexander… hat dich erwähnt"
@@ -1667,6 +1766,8 @@ mod tests {
                     name: "Ada".into(),
                     avatar_url: None,
                     deleted: false,
+                    bot: false,
+                    webhook: false,
                 },
                 others,
                 excerpt: "hallo zusammen".into(),

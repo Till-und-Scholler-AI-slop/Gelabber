@@ -2,7 +2,9 @@
 // then its members. A virtual list mounts only the rows in view, so a
 // server with thousands of members online keeps a few dozen in the page.
 
+import type { ListSizes } from "../interface/density.ts";
 import { translate } from "../i18n/catalog.ts";
+import { members as membersCatalog } from "../i18n/catalogs/members.ts";
 import { shell } from "../i18n/catalogs/shell.ts";
 import { compareNames } from "../i18n/format.ts";
 import { groupRole, rolesInOrder } from "../servers/roles.ts";
@@ -15,18 +17,19 @@ import { presenceGroup, type PresenceGroup } from "../ws/live.ts";
 export type Listed<T> = { member: T; presence: PresenceGroup };
 
 export type MemberGroup<T> = {
-  /** `role:<id>` for a role shown apart, else the presence group. */
+  /** `role:<id>` for a role shown apart, `bots`, else the presence group. */
   key: string;
   label: string;
   members: Listed<T>[];
 };
 
-type Groupable = Pick<Member, "user_id" | "name" | "role_ids">;
+type Groupable = Pick<Member, "user_id" | "name" | "role_ids" | "bot">;
 
 /**
  * The member list's groups (GEL-321): first the roles shown apart, by
  * rank, each with the online and idle members whose highest such role it
- * is; then Online, Abwesend and Offline with everyone else. Do not disturb
+ * is; then Online, Abwesend, Bots (GEL-292: they have no presence and are
+ * listed under no role) and Offline with everyone else. Do not disturb
  * (#590) counts as online. Members are by the name the list shows
  * (`nameOf`, GEL-91) within a group; empty groups are left out.
  */
@@ -42,7 +45,12 @@ export function groupMembers<T extends Groupable>(
     i: [],
     x: [],
   };
+  const bots: Listed<T>[] = [];
   for (const member of members) {
+    if (member.bot) {
+      bots.push({ member, presence: "o" });
+      continue;
+    }
     const presence = presenceGroup(statusOf(member.user_id));
     const role = presence === "x" ? null : groupRole(member, server);
     const listed = { member, presence };
@@ -50,17 +58,25 @@ export function groupMembers<T extends Groupable>(
     else if (byRole.has(role.id)) byRole.get(role.id)!.push(listed);
     else byRole.set(role.id, [listed]);
   }
+  const presenceRows = (group: PresenceGroup) => ({
+    key: group,
+    label: translate(shell, `presence.${group}`),
+    members: byPresence[group],
+  });
   const groups: MemberGroup<T>[] = [
     ...rolesInOrder(server).map((role) => ({
       key: `role:${role.id}`,
       label: role.name,
       members: byRole.get(role.id) ?? [],
     })),
-    ...(["o", "i", "x"] as const).map((group) => ({
-      key: group,
-      label: translate(shell, `presence.${group}`),
-      members: byPresence[group],
-    })),
+    presenceRows("o"),
+    presenceRows("i"),
+    {
+      key: "bots",
+      label: translate(membersCatalog, "bot.group"),
+      members: bots,
+    },
+    presenceRows("x"),
   ];
   for (const group of groups)
     group.members.sort((a, b) =>
@@ -118,8 +134,9 @@ export function memberListRows<T extends { user_id: string }>(
  * taller and measured once mounted. */
 export function memberRowEstimate(
   row: MemberListRow<unknown> | undefined,
+  sizes: ListSizes,
 ): number {
   if (!row) return 0;
-  if (row.kind === "heading") return row.first ? 31 : 39;
-  return 44;
+  if (row.kind === "heading") return (row.first ? 8 : sizes.groupGap) + 23;
+  return sizes.member + sizes.rowGap;
 }

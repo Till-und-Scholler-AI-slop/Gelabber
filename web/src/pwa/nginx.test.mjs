@@ -303,6 +303,7 @@ describe("production nginx config", () => {
     const toShell = [
       "/",
       FRONT_MAP,
+      "= /share",
       "= /de/",
       "= /en/",
       "^~ /de/",
@@ -314,6 +315,16 @@ describe("production nginx config", () => {
       if (toShell.includes(name)) continue;
       expect(directives.join("\n"), name).not.toContain("/index.html");
     }
+  });
+
+  it("leads a share that no worker took to the start page, of any size (GEL-348)", () => {
+    expect(ownDirectives("= /share")).toEqual([
+      "client_max_body_size 0",
+      "try_files $uri /index.html",
+    ]);
+    expect(source).toMatch(
+      /location = \/share \{[^}]*if \(\$request_method = POST\) \{\s*return 303 \/;\s*\}/,
+    );
   });
 
   it("has no regex location that would outrank the rules above", () => {
@@ -376,6 +387,7 @@ describe("production nginx config", () => {
         "/images/",
         "/",
         "= /",
+        "= /share",
         "= /de/",
         "= /en/",
         "^~ /de/",

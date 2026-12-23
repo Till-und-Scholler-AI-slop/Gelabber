@@ -1,6 +1,7 @@
 //! Short SFU join tickets (issue 11). Session + `join_voice` + voice
-//! channel, then a 12-char code in Redis (`gb:mt:{code}`, 30 s). The
-//! media binary consumes it. Not a LiveKit/JWT token.
+//! channel, or a DM or group the caller may call in (GEL-322), then a
+//! 12-char code in Redis (`gb:mt:{code}`, 30 s). The media binary consumes
+//! it. Not a LiveKit/JWT token.
 //!
 //! The payload is [`gelabber_shared::ticket::TicketClaim`], including
 //! whether this caller may Go Live. The SFU refuses an `l` announce
@@ -51,8 +52,9 @@ async fn issue_ticket(
 ) -> Result<Json<MediaTicket>, ApiError> {
     let user = &session.user;
     let channel = load_channel(&state.db, channel_id).await?;
-    // DMs have no server — same 404 as `channel_for` / `messaging_channel`.
-    let server_id = channel.server_id.ok_or(ApiError::NotFound)?;
+    let Some(server_id) = channel.server_id else {
+        return conversation_ticket(&state, &session, channel_id).await;
+    };
     let mut session_guard = session
         .lock_live(&state.db)
         .await?
@@ -84,30 +86,68 @@ async fn issue_ticket(
     }
     // A moderator's mute and deafen for everyone (GEL-145).
     let moderated = voice_moderation::load(&mut session_guard, server_id, user.id).await?;
+    let claim = TicketClaim {
+        u: user.id,
+        s: server_id,
+        c: channel.id,
+        g: member.can(Permission::GoLive),
+        // The channel's "who speaks" list on top of the flag (GEL-92).
+        a: member.can(Permission::Speak) && member.talks_in(&channel) && !moderated.muted,
+        v: member.can(Permission::Camera),
+        h: !moderated.deafened,
+    };
+    hand_out(&state, &session, claim).await
+}
+
+/// The ticket for the call of a DM or group (GEL-322), which is its own
+/// "server": who may be in it may do everything there. The channel lock keeps
+/// a block or a leave, which end tickets, before or after this one.
+async fn conversation_ticket(
+    state: &AppState,
+    session: &CurrentSession,
+    channel_id: Uuid,
+) -> Result<Json<MediaTicket>, ApiError> {
+    let mut session_guard = session
+        .lock_live(&state.db)
+        .await?
+        .ok_or(ApiError::Unauthenticated)?;
+    crate::gateway::delivery::lock_channel(&mut session_guard, channel_id).await?;
+    let user = session.user.id;
+    crate::dms::calls::authorize(&mut session_guard, channel_id, user).await?;
+    let claim = TicketClaim {
+        u: user,
+        s: channel_id,
+        c: channel_id,
+        g: true,
+        a: true,
+        v: true,
+        h: true,
+    };
+    hand_out(state, session, claim).await
+}
+
+/// The caller holds the locks that [`mint`] relies on.
+async fn hand_out(
+    state: &AppState,
+    session: &CurrentSession,
+    claim: TicketClaim,
+) -> Result<Json<MediaTicket>, ApiError> {
+    let user = claim.u;
     let (ticket, expires_in) = mint(
         &state.redis,
-        TicketClaim {
-            u: user.id,
-            s: server_id,
-            c: channel.id,
-            g: member.can(Permission::GoLive),
-            // The channel's "who speaks" list on top of the flag (GEL-92).
-            a: member.can(Permission::Speak) && member.talks_in(&channel) && !moderated.muted,
-            v: member.can(Permission::Camera),
-            h: !moderated.deafened,
-        },
-        &session,
+        claim,
+        session,
         state.media_ticket_ttl,
         state.media_demand,
     )
     .await?;
 
-    maintain_session(&state, &session).await?;
+    maintain_session(state, session).await?;
     Ok(Json(MediaTicket {
         ticket,
         expires_in,
         media_path: "/media/ws",
-        ice_servers: state.ticket_ice_servers(user.id),
+        ice_servers: state.ticket_ice_servers(user),
     }))
 }
 
@@ -492,6 +532,7 @@ mod tests {
             expires_at,
             id: uuid::Uuid::nil(),
             use_unrecorded: false,
+            bot: None,
         };
         (state, session, conn)
     }

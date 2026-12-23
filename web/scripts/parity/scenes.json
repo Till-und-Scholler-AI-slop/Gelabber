@@ -17,9 +17,26 @@
       "user": "lena"
     },
     {
+      "name": "whiteboard",
+      "path": "/s/{home}/whiteboard",
+      "user": "lena"
+    },
+    {
       "name": "channel-allgemein",
       "path": "/s/{home}/c/{allgemein}",
       "user": "lena"
+    },
+    {
+      "name": "channel-allgemein-compact",
+      "path": "/s/{home}/c/{allgemein}",
+      "user": "lena",
+      "prefs": { "messageDisplay": "compact" }
+    },
+    {
+      "name": "channel-allgemein-large-text",
+      "path": "/s/{home}/c/{allgemein}",
+      "user": "lena",
+      "prefs": { "messageScale": "125" }
     },
     {
       "name": "channel-list-collapsed",
@@ -67,11 +84,42 @@
       ]
     },
     {
+      "name": "server-accent",
+      "path": "/s/{home}/c/{allgemein}",
+      "user": "lena",
+      "before": "accent lena home #3aa89f"
+    },
+    {
+      "name": "server-accent-settings",
+      "path": "/s/{home}/settings",
+      "user": "lena",
+      "before": "accent lena home #3aa89f"
+    },
+    {
       "name": "server-settings-emoji",
       "path": "/s/{home}/settings",
       "user": "lena",
       "before": "emoji lena home party",
       "actions": [{ "link": "Emoji" }, { "wait": 300 }]
+    },
+    {
+      "name": "server-settings-bots",
+      "path": "/s/{home}/settings",
+      "user": "lena",
+      "before": "bot lena home Wetterfrosch Morgen wird es sonnig.",
+      "actions": [{ "link": "Bots" }, { "wait": 300 }]
+    },
+    {
+      "name": "message-bot",
+      "path": "/s/{home}/c/{musik}",
+      "user": "lena",
+      "before": "bot lena home Wetterfrosch Morgen wird es sonnig."
+    },
+    {
+      "name": "message-webhook",
+      "path": "/s/{home}/c/{musik}",
+      "user": "lena",
+      "before": "webhook lena musik Build Version 0.32.0 ist **fertig**."
     },
     {
       "name": "message-formatted",
@@ -107,16 +155,89 @@
       "actions": [{ "click": "Mehr anzeigen" }, { "wait": 300 }]
     },
     {
+      "name": "server-overview-event",
+      "path": "/s/{home}",
+      "user": "lena",
+      "before": "event lena home jonas,mira,lena Filmabend"
+    },
+    {
       "name": "server-rules",
       "path": "/s/{evening}",
       "user": "lena",
       "actions": [{ "click": "Regeln" }, { "wait": 300 }]
     },
     {
+      "name": "content-notice-spoiler",
+      "path": "/s/{evening}",
+      "user": "lena",
+      "actions": [{ "link": "/^krimi/" }, { "wait": 300 }]
+    },
+    {
+      "name": "content-notice-adult",
+      "path": "/s/{evening}",
+      "user": "lena",
+      "actions": [{ "link": "/^nachtschicht/" }, { "wait": 300 }]
+    },
+    {
       "name": "channel-polls",
       "path": "/s/{evening}",
       "user": "lena",
       "actions": [{ "link": "allgemein" }, { "wait": 1500 }]
+    },
+    {
+      "name": "forum-list",
+      "path": "/s/{evening}",
+      "user": "lena",
+      "before": "posts-unread lena",
+      "actions": [{ "link": "/^hilfe/" }, { "wait": 1000 }]
+    },
+    {
+      "name": "forum-post",
+      "path": "/s/{evening}",
+      "user": "lena",
+      "before": "posts-unread lena",
+      "actions": [
+        { "link": "/^hilfe/" },
+        { "wait": 1000 },
+        { "link": "/^Mein Mikrofon knackt/" },
+        { "wait": 1500 }
+      ]
+    },
+    {
+      "name": "forum-new-post",
+      "path": "/s/{evening}",
+      "user": "lena",
+      "actions": [
+        { "link": "/^hilfe/" },
+        { "wait": 1000 },
+        { "click": "Neuer Beitrag" },
+        { "wait": 500 }
+      ]
+    },
+    {
+      "name": "forum-list-en",
+      "path": "/s/{evening}",
+      "user": "lena",
+      "locale": "en",
+      "before": "posts-unread lena",
+      "actions": [{ "link": "/^hilfe/" }, { "wait": 1000 }]
+    },
+    {
+      "name": "media-grid",
+      "path": "/s/{evening}",
+      "user": "lena",
+      "actions": [{ "link": "/^fotos/" }, { "wait": 1500 }]
+    },
+    {
+      "name": "media-post",
+      "path": "/s/{evening}",
+      "user": "lena",
+      "actions": [
+        { "link": "/^fotos/" },
+        { "wait": 1500 },
+        { "link": "/^Unser Wohnzimmer/" },
+        { "wait": 1500 }
+      ]
     },
     {
       "name": "dm-list",
@@ -227,6 +348,12 @@
           "wait": 300
         }
       ]
+    },
+    {
+      "name": "server-settings-statistik",
+      "path": "/s/{home}/settings",
+      "user": "lena",
+      "actions": [{ "link": "Statistik" }, { "wait": 300 }]
     },
     {
       "name": "server-settings-gefahrenzone",
@@ -1639,6 +1766,12 @@
       "before": "theme lena light"
     },
     {
+      "name": "light-dark-sidebars",
+      "path": "/s/{home}/c/{allgemein}",
+      "user": "lena",
+      "before": "theme lena light-dark-sidebars"
+    },
+    {
       "name": "light-dm",
       "path": "/d/{dm}",
       "user": "lena",
@@ -1755,6 +1888,24 @@
       "path": "/s/{home}/c/{allgemein}",
       "user": "lena",
       "before": "theme lena flexoki-light"
+    },
+    {
+      "name": "theme-high-contrast-light",
+      "path": "/s/{home}/c/{allgemein}",
+      "user": "lena",
+      "before": "theme lena high-contrast-light"
+    },
+    {
+      "name": "theme-high-contrast-dark",
+      "path": "/s/{home}/c/{allgemein}",
+      "user": "lena",
+      "before": "theme lena high-contrast-dark"
+    },
+    {
+      "name": "saturation-none",
+      "path": "/s/{home}/c/{allgemein}",
+      "user": "lena",
+      "prefs": { "saturation": "0" }
     },
     {
       "name": "theme-system-light",
@@ -2339,29 +2490,24 @@
     },
     {
       "name": "voice-compact",
-      "path": "/settings/appearance",
+      "path": "/s/{home}/c/{Sofa}",
       "user": "lena",
       "call": "Sofa jonas,mira:muted",
-      "actions": [
-        {
-          "clicktext": "/^Kompakte Sprachkanäle/"
-        },
-        {
-          "key": "Control+k"
-        },
-        {
-          "type": "sofa"
-        },
-        {
-          "wait": 500
-        },
-        {
-          "key": "Enter"
-        },
-        {
-          "wait": 500
-        }
-      ]
+      "prefs": { "density": "compact" }
+    },
+    {
+      "name": "density-compact",
+      "path": "/s/{home}/c/{allgemein}",
+      "user": "lena",
+      "call": "Sofa jonas,mira:muted",
+      "prefs": { "density": "compact" }
+    },
+    {
+      "name": "density-spacious",
+      "path": "/s/{home}/c/{allgemein}",
+      "user": "lena",
+      "call": "Sofa jonas,mira:muted",
+      "prefs": { "density": "spacious" }
     },
     {
       "name": "update-notice",

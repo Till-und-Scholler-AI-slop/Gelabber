@@ -335,6 +335,8 @@ pub struct Notifier {
     reaction_seen: u64,
     /// The last due reminder (`State::reminders_arrived`) handled.
     reminder_seen: u64,
+    /// The last news of an event (`State::event_notices`) handled.
+    event_seen: u64,
     /// The last notice of new requests to join
     /// (`State::join_requests_arrived`) handled.
     join_request_seen: u64,
@@ -386,6 +388,7 @@ impl Notifier {
             request_seen: 0,
             reaction_seen: 0,
             reminder_seen: 0,
+            event_seen: 0,
             join_request_seen: 0,
             decline_seen: 0,
             rings: Vec::new(),
@@ -538,6 +541,7 @@ impl Notifier {
             self.request_seen = state.request_arrived.last().map_or(0, |a| a.seq);
             self.reaction_seen = state.reactions_arrived.newest();
             self.reminder_seen = state.reminders_arrived.newest();
+            self.event_seen = state.event_notices.newest();
             self.join_request_seen = state.join_requests_arrived.newest();
             self.decline_seen = state.joins_declined.newest();
             self.waiting.clear();
@@ -616,6 +620,7 @@ impl Notifier {
         self.requests(state, me, cx, &mut out);
         self.reactions(state, me, cx, &mut out);
         self.reminders(state, me, cx, &mut out);
+        self.events(state, me, cx, &mut out);
         self.join_requests(state, me, cx, &mut out);
         self.declines(state, me, cx, &mut out);
         // The system holds notifications back (GEL-247): what they bring
@@ -969,6 +974,38 @@ impl Notifier {
         }
     }
 
+    /// News of events the account is going to (GEL-280), of the kind for
+    /// servers: out of front a system notification each, in front the cue
+    /// with the popup. A quiet one has only the popup.
+    fn events(&mut self, state: &State, me: Uuid, cx: Context, out: &mut Outcome) {
+        for news in state.event_notices.since(&mut self.event_seen) {
+            if news.q {
+                continue;
+            }
+            if cx.in_front {
+                if cx.toasts && self.sound.take(Uuid::nil(), cx.now_ms) {
+                    out.sound = true;
+                }
+                continue;
+            }
+            if !rules::wants_desktop(cx.desktop(Kind::Server), cx.in_front, false) {
+                continue;
+            }
+            let (title, body) = rules::event_text(hides_content(state), &news, cx.server_now);
+            let tag = rules::event_tag(me, news.id);
+            let Some(mut notice) = Notice::new(tag, title, body) else {
+                continue;
+            };
+            notice.no_count = true;
+            let shown = Shown {
+                path: rules::event_path(&news),
+                picture: Lookup::None,
+                missed: 0,
+            };
+            self.show(me, notice, shown, cx, out);
+        }
+    }
+
     /// New requests to join a server, for who answers them (GEL-146): a
     /// message of that server's kind, out of front a system notification,
     /// which a click opens at the queue, in front the cue with the popup.
@@ -1096,7 +1133,7 @@ impl Notifier {
                 continue;
             };
             let shown = Shown {
-                path: rules::conversation_path(false, rung.ring.server, channel),
+                path: rules::conversation_path(rung.ring.is_call(), rung.ring.server, channel),
                 picture: Lookup::None,
                 missed: 0,
             };
@@ -1142,8 +1179,7 @@ impl Notifier {
         }
         let dm = event.s == channel;
         let setting = state
-            .read
-            .get(&channel)
+            .notify_row(channel)
             .map(Setting::of_row)
             .unwrap_or_else(|| {
                 rules::conversation_setting(
@@ -1154,18 +1190,20 @@ impl Notifier {
                 )
             });
         let mentioned = !own
-            && rules::mentions_me(
-                &message,
-                me,
-                setting.suppress_everyone,
-                rules::my_roles(state, event.s, me),
-            );
+            && (event.personal
+                || rules::mentions_me(
+                    &message,
+                    me,
+                    setting.suppress_everyone,
+                    rules::my_roles(state, event.s, me),
+                ));
         // An edit is announced only as a new mention (GEL-217), and one
         // through an ignored `@everyone` or `@here` is none (GEL-207).
         if event.t == EventKind::E && !mentioned {
             return None;
         }
-        if !rules::wants_notification(Some(setting), dm, mentioned, cx.server_now) {
+        let addressed = mentioned || (!own && rules::followed_post(state, channel));
+        if !rules::wants_notification(Some(setting), dm, addressed, cx.server_now) {
             return None;
         }
         let live = (cx.server_now - at).num_milliseconds() < rules::LIVE_WINDOW_MS;
@@ -1194,7 +1232,7 @@ impl Notifier {
                 viewed(state, cx) == Some(channel),
                 cx.open_sound,
                 popup,
-                dm || mentioned,
+                dm || addressed,
                 elsewhere,
             );
             if !own && live && wanted && self.sound.take(Uuid::nil(), cx.now_ms) {
@@ -1234,13 +1272,22 @@ impl Notifier {
             .then(|| state.server_details.get(&event.s))
             .flatten()
             .and_then(|d| d.members.iter().find(|m| m.user_id == message.author.id));
+        let unconfirmed = !dm && state.content_hidden(event.s, channel);
+        let author = member.map_or(&*message.author.name, |m| m.server_name());
+        // Instead of the label, and in front: a long name is cut at its end.
+        let author = if message.author.webhook {
+            format!("{} {author}", gelabber_i18n::members::webhook())
+        } else {
+            author.to_owned()
+        };
         let text = rules::notification_text(
             hides_content(state),
-            member.map_or(&message.author.name, |m| m.server_name()),
+            &author,
             by_author,
             mentioned,
             &label,
             &preview,
+            unconfirmed,
         );
         let path = if !dm && voice_channel(state, event.s, channel).is_some() {
             // The voice channel's page, with its chat open (GEL-211).
@@ -1258,8 +1305,9 @@ impl Notifier {
             path,
             avatar: member
                 .and_then(|m| m.server_avatar_url.clone())
-                .or_else(|| message.author.avatar_url.clone()),
-            addressed: dm || mentioned,
+                .or_else(|| message.author.avatar_url.clone())
+                .filter(|_| !unconfirmed),
+            addressed: dm || addressed,
             missed,
         })
     }
@@ -1311,26 +1359,25 @@ fn label(state: &State, server: Uuid, channel: Uuid, dm: bool) -> String {
     let Some(d) = state.server_details.get(&server) else {
         return gelabber_i18n::app::notify_channel().into();
     };
-    // A channel the details do not list (yet) is "Kanal", still with its
-    // server, as the web titles it (GEL-514).
-    let place = d.channels.iter().find(|c| c.id == channel).map_or_else(
-        || gelabber_i18n::app::notify_channel().to_owned(),
-        |channel| {
-            if channel.kind == gelabber_client::ChannelKind::Voice {
-                // A voice channel's chat (GEL-211).
-                gelabber_i18n::chat::toast_voice_chat(channel.name())
-            } else {
-                format!("#{}", channel.name())
-            }
-        },
-    );
+    let place = rules::post_label(state, channel).unwrap_or_else(|| {
+        // A channel the details do not list (yet) is "Kanal", still with
+        // its server, as the web titles it (GEL-514).
+        let place = d.channels.iter().find(|c| c.id == channel).map_or_else(
+            || gelabber_i18n::app::notify_channel().to_owned(),
+            |channel| {
+                if channel.kind == gelabber_client::ChannelKind::Voice {
+                    // A voice channel's chat (GEL-211).
+                    gelabber_i18n::chat::toast_voice_chat(channel.name())
+                } else {
+                    format!("#{}", channel.name())
+                }
+            },
+        );
+        rules::title_part(&place)
+    });
     // Each part cut on its own: the server, added last, still shows where
     // the system clips a long title.
-    format!(
-        "{} · {}",
-        rules::title_part(&place),
-        rules::title_part(&d.server.name)
-    )
+    format!("{place} · {}", rules::title_part(&d.server.name))
 }
 
 /// The conversation in front of the user (`viewedConversation`): the one
@@ -1454,6 +1501,18 @@ mod tests {
             hide_content: false,
             ..NotificationPrivacy::default()
         });
+        // The unread rows are there: no content notice is in the way.
+        let elsewhere = Uuid::new_v4();
+        state.read.insert(
+            elsewhere,
+            serde_json::from_value(json!({
+                "channel_id": elsewhere, "server_id": Uuid::new_v4(), "read_message_id": null,
+                "read_at": null, "read_order": null,
+                "membership_at": "2026-01-01T00:00:00Z", "latest_order": null,
+                "unread_count": 0, "mention_count": 0, "suppress_everyone": false,
+            }))
+            .unwrap(),
+        );
         state
     }
 
@@ -1479,6 +1538,7 @@ mod tests {
             i: None,
             d: Some(message),
             r: None,
+            personal: false,
         }
     }
 
@@ -1663,6 +1723,8 @@ mod tests {
                     name: "Ada".into(),
                     avatar_url: None,
                     deleted: false,
+                    bot: false,
+                    webhook: false,
                 },
                 q: quiet,
             };
@@ -1729,6 +1791,69 @@ mod tests {
         assert_eq!(
             (hidden.title.as_str(), hidden.body.as_str()),
             ("Ada holt dich in einen Sprachkanal", "")
+        );
+    }
+
+    /// GEL-322: a call in a conversation notifies like a ring: titled who
+    /// calls, of a group its name too unless the content is hidden; a click
+    /// takes the call.
+    #[test]
+    fn a_conversations_call_notifies_like_a_ring() {
+        let (mut notifier, fake) = notifier();
+        let (me, group, ada) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+        let mut st = state(me);
+        let member = |id: Uuid, name: &str| {
+            serde_json::json!({"id": id, "name": name, "avatar_url": null,
+                "joined_at": "2026-12-01T00:00:00Z"})
+        };
+        st.dms = vec![
+            serde_json::from_value(serde_json::json!({
+                "id": group, "kind": "group", "created_at": "2026-12-01T00:00:00Z",
+                "name": "Wanderfreunde", "members": [member(me, "Ich"), member(ada, "Ada")],
+            }))
+            .unwrap(),
+        ];
+        let ring = |st: &mut State| {
+            let notice = gelabber_client::RingNotice {
+                id: Uuid::new_v4(),
+                at: Utc::now(),
+                u: gelabber_client::Author {
+                    id: ada,
+                    name: "Ada".into(),
+                    avatar_url: None,
+                    deleted: false,
+                    bot: false,
+                    webhook: false,
+                },
+                q: false,
+            };
+            st.ring_arrived(group, group, notice, Instant::now());
+        };
+        let at = |minute: i64| Context {
+            now_ms: minute * 60_000,
+            ..cx(false)
+        };
+        ring(&mut st);
+        let out = notifier.pass(&st, at(1));
+        assert!(out.sound && out.attention);
+        let shown = fake.shown.lock()[0].clone();
+        assert_eq!(
+            (shown.title.as_str(), shown.body.as_str()),
+            ("Ada ruft an", "Wanderfreunde")
+        );
+        notifier.clicks.lock().push(Report::Clicked {
+            tag: shown.tag,
+            activation: None,
+        });
+        assert_eq!(notifier.pass(&st, at(2)).join, Some((group, group)));
+
+        st.notification_privacy = None;
+        ring(&mut st);
+        notifier.pass(&st, at(3));
+        let hidden = fake.shown.lock()[1].clone();
+        assert_eq!(
+            (hidden.title.as_str(), hidden.body.as_str()),
+            ("Ada ruft an", "")
         );
     }
 
@@ -1865,6 +1990,8 @@ mod tests {
                     name: "Ada".into(),
                     avatar_url: None,
                     deleted: false,
+                    bot: false,
+                    webhook: false,
                 },
                 others,
                 excerpt: "hallo zusammen".into(),
@@ -2099,6 +2226,8 @@ mod tests {
                     name: "Ada".into(),
                     avatar_url: None,
                     deleted: false,
+                    bot: false,
+                    webhook: false,
                 },
                 excerpt: "hallo zusammen".into(),
                 at: Utc::now(),
@@ -2139,6 +2268,80 @@ mod tests {
         st.presence_mode = gelabber_client::ModeState::default();
         assert!(!notifier.pass(&st, without(Kind::Dm, false, 4)).sound);
         assert_eq!(fake.shown.lock().len(), 2);
+    }
+
+    /// GEL-280: the start of an event is a system notification that opens
+    /// its voice channel, a cancelled one opens the overview; a quiet one
+    /// shows none, and neither does one that came in "Nicht stören".
+    #[test]
+    fn news_of_an_event_notifies_and_opens_its_channel() {
+        use gelabber_client::{EventNews, EventNotice};
+
+        let (mut notifier, fake) = notifier();
+        let me = Uuid::new_v4();
+        let (server, channel) = (Uuid::new_v4(), Uuid::new_v4());
+        let mut st = state(me);
+        let tell = |st: &mut State, k: EventNews, q: bool| {
+            let id = Uuid::new_v4();
+            st.event_notices.push(EventNotice {
+                id,
+                k,
+                event: Uuid::new_v4(),
+                server,
+                channel,
+                title: "Spieleabend".into(),
+                server_name: "Runde".into(),
+                voice: "Lounge".into(),
+                starts_at: Utc::now(),
+                at: Utc::now(),
+                q,
+            });
+            format!("gelabber:{me}:event:{id}")
+        };
+        let target = |notifier: &Notifier, tag: &str| {
+            let (_, path) = notifier.targets.get(tag).cloned().unwrap();
+            path
+        };
+        let tag = tell(&mut st, EventNews::Started, false);
+        assert!(notifier.pass(&st, without(Kind::Dm, false, 0)).sound);
+        let shown = fake.shown.lock().last().cloned().unwrap();
+        assert_eq!(shown.title, "Spieleabend beginnt");
+        assert_eq!(shown.body, "Lounge · Runde");
+        assert_eq!(target(&notifier, &tag), format!("/s/{server}/c/{channel}"));
+
+        let tag = tell(&mut st, EventNews::Cancelled, false);
+        notifier.pass(&st, without(Kind::Dm, false, 1));
+        let shown = fake.shown.lock().last().cloned().unwrap();
+        assert_eq!(shown.title, "Spieleabend wurde abgesagt");
+        assert_eq!(target(&notifier, &tag), format!("/s/{server}"));
+
+        st.notification_privacy = Some(NotificationPrivacy {
+            hide_content: true,
+            ..NotificationPrivacy::default()
+        });
+        tell(&mut st, EventNews::Moved, false);
+        notifier.pass(&st, without(Kind::Dm, false, 2));
+        let shown = fake.shown.lock().last().cloned().unwrap();
+        assert_eq!(shown.title, "Ein Event wurde verschoben");
+        assert_eq!(shown.body, "");
+        assert_eq!(fake.shown.lock().len(), 3);
+
+        // In front only the cue, with the popup.
+        tell(&mut st, EventNews::Started, false);
+        assert!(notifier.pass(&st, without(Kind::Dm, true, 3)).sound);
+        tell(&mut st, EventNews::Started, true);
+        assert!(!notifier.pass(&st, without(Kind::Dm, false, 4)).sound);
+        tell(&mut st, EventNews::Started, false);
+        assert!(!notifier.pass(&st, without(Kind::Server, false, 5)).sound);
+        st.presence_mode = gelabber_client::ModeState {
+            mode: gelabber_client::PresenceMode::Dnd,
+            until: None,
+        };
+        tell(&mut st, EventNews::Started, false);
+        assert!(!notifier.pass(&st, without(Kind::Dm, false, 6)).sound);
+        st.presence_mode = gelabber_client::ModeState::default();
+        assert!(!notifier.pass(&st, without(Kind::Dm, false, 7)).sound);
+        assert_eq!(fake.shown.lock().len(), 3);
     }
 
     /// The server "Runde" with the voice channel "Lounge" I may join, and
@@ -2199,6 +2402,8 @@ mod tests {
                     name: "Ada".into(),
                     avatar_url: None,
                     deleted: false,
+                    bot: false,
+                    webhook: false,
                 },
                 others: 0,
                 excerpt: "hallo".into(),
@@ -2554,6 +2759,84 @@ mod tests {
             notifier.targets.get(&shown[0].tag).map(|(_, p)| p.clone()),
             Some(format!("/s/{server}/c/{lounge}#chat"))
         );
+    }
+
+    /// GEL-272: a reply in a followed post notifies like one to the
+    /// account's own message, also at "Nur @Erwähnungen", under its forum
+    /// and title; muted it does not.
+    #[test]
+    fn a_reply_in_a_followed_post_notifies_with_its_place() {
+        let (mut notifier, fake) = notifier();
+        let (me, anna, server) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+        let (forum, post) = (Uuid::new_v4(), Uuid::new_v4());
+        let mut st = state(me);
+        let mut detail = detail(server, forum);
+        detail.channels[0].kind = gelabber_client::ChannelKind::Forum;
+        detail.channels[0].stored_name = "hilfe".into();
+        st.server_details.insert(server, detail);
+        let row = |muted: bool| {
+            serde_json::from_value(json!({
+                "channel_id": post, "server_id": server, "forum_id": forum,
+                "title": "Mein Mikrofon knackt", "following": true,
+                "read_message_id": null, "read_at": null, "read_order": null,
+                "membership_at": "2026-01-01T00:00:00Z", "latest_order": null,
+                "unread_count": 0, "mention_count": 0, "level": "mentions",
+                "muted": muted, "muted_until": null, "suppress_everyone": false,
+            }))
+            .unwrap()
+        };
+        let tap = notifier.tap(Arc::new(|| {}));
+        st.read.insert(post, row(true));
+        tap(&created(server, post, anna, "bei mir auch", &[]));
+        notifier.pass(&st, cx(false));
+        assert!(fake.shown.lock().is_empty());
+
+        st.read.insert(post, row(false));
+        tap(&created(server, post, anna, "bei mir auch", &[]));
+        let mut later = cx(false);
+        later.now_ms += 60_000;
+        notifier.pass(&st, later);
+        let shown = fake.shown.lock().clone();
+        assert_eq!(shown.len(), 1);
+        assert_eq!(
+            shown[0].title,
+            "Anna · hilfe › Mein Mikrofon knackt · Runde"
+        );
+        assert_eq!(
+            notifier.targets.get(&shown[0].tag).map(|(_, p)| p.clone()),
+            Some(format!("/s/{server}/c/{post}"))
+        );
+    }
+
+    /// GEL-272: what came as `mp` names the account, also where nothing in
+    /// the message says so (a reply to it); the post's topic brings it a
+    /// second time without a second notification.
+    #[test]
+    fn a_reply_from_mp_notifies_where_only_mentions_do() {
+        let (mut notifier, fake) = notifier();
+        let (me, anna, server) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+        let post = Uuid::new_v4();
+        let mut st = state(me);
+        let row = json!({
+            "channel_id": post, "server_id": server, "read_message_id": null,
+            "read_at": null, "read_order": null, "membership_at": "2026-01-01T00:00:00Z",
+            "latest_order": null, "unread_count": 0, "mention_count": 0, "level": "mentions",
+            "muted": false, "muted_until": null, "suppress_everyone": true,
+        });
+        st.read.insert(post, serde_json::from_value(row).unwrap());
+        let tap = notifier.tap(Arc::new(|| {}));
+        let mut reply = created(server, post, anna, "Sieben sind es", &[me]);
+        tap(&reply);
+        notifier.pass(&st, cx(false));
+        assert!(fake.shown.lock().is_empty());
+
+        reply.d.as_mut().unwrap()["id"] = json!(Uuid::new_v4());
+        reply.personal = true;
+        tap(&reply);
+        reply.personal = false;
+        tap(&reply);
+        notifier.pass(&st, cx(false));
+        assert_eq!(fake.shown.lock().len(), 1);
     }
 
     /// GEL-514: a channel the server's details do not list yet is
@@ -2926,6 +3209,64 @@ mod tests {
         assert_eq!(shown.len(), 1);
         assert_eq!(shown[0].title, "Anna");
         assert_eq!(shown[0].body, "Film oder ▒▒▒?");
+    }
+
+    /// GEL-337: it can write under any name, also a member's.
+    #[test]
+    fn a_webhooks_notification_says_that_it_is_one() {
+        let (mut notifier, fake) = notifier();
+        let [me, hook, server, channel] = [(); 4].map(|()| Uuid::new_v4());
+        let mut st = state(me);
+        st.server_details.insert(server, detail(server, channel));
+        let mut posted = created(server, channel, hook, "fertig", &[me]);
+        let author = &mut posted.d.as_mut().unwrap()["author"];
+        author["bot"] = json!(true);
+        author["webhook"] = json!(true);
+        let tap = notifier.tap(Arc::new(|| {}));
+        tap(&posted);
+        notifier.pass(&st, cx(false));
+        let shown = fake.shown.lock().clone();
+        assert_eq!(shown[0].title, "Webhook Anna hat dich erwähnt");
+    }
+
+    /// Behind a content notice not confirmed yet a notification says only
+    /// where, without who and what (GEL-264).
+    #[test]
+    fn a_marked_channels_notification_says_only_where() {
+        let (mut notifier, fake) = notifier();
+        let [me, anna, server, channel] = [(); 4].map(|()| Uuid::new_v4());
+        let mut st = state(me);
+        let mut marked = detail(server, channel);
+        marked.channels[0].content_warning = Some(gelabber_client::ContentWarning::Spoiler);
+        marked.channel_notices = vec![channel];
+        st.server_details.insert(server, marked);
+        let tap = notifier.tap(Arc::new(|| {}));
+        let says = pictured(
+            created(server, channel, anna, "geheim", &[me]),
+            "/uploads/a.webp",
+        );
+        tap(&says);
+        notifier.pass(&st, cx(false));
+        let shown = fake.shown.lock().last().cloned().expect("a notification");
+        assert_eq!(shown.title, "Neue Nachricht in #allgemein · Runde");
+        assert_eq!(shown.body, "");
+        assert!(shown.picture.is_none());
+    }
+
+    /// Before the unread rows are loaded nobody knows whether a notice is in
+    /// front of the channel (GEL-264).
+    #[test]
+    fn a_message_before_the_unread_rows_says_only_where() {
+        let (mut notifier, fake) = notifier();
+        let [me, anna, server, channel] = [(); 4].map(|()| Uuid::new_v4());
+        let mut st = state(me);
+        st.read.clear();
+        let tap = notifier.tap(Arc::new(|| {}));
+        tap(&created(server, channel, anna, "geheim", &[me]));
+        notifier.pass(&st, cx(false));
+        let shown = fake.shown.lock().last().cloned().expect("a notification");
+        assert_eq!(shown.body, "");
+        assert!(!shown.title.contains("Anna"), "{}", shown.title);
     }
 
     /// Several servers have a "#allgemein": the title says which (GEL-201).

@@ -20,6 +20,7 @@ use gelabber_i18n::{app as texts, voice};
 use parking_lot::Mutex;
 
 use super::call_control::{CallAction, Control, InCall, Lock};
+use crate::app_icon::AppIcon;
 
 /// Red of the unread dot, the web client's badge red.
 pub const ALERT: [u8; 4] = [0xe5, 0x48, 0x4d, 0xff];
@@ -82,11 +83,12 @@ impl Unread {
         }
     }
 
-    pub fn dot(self) -> Option<[u8; 4]> {
+    /// The dot on the tray's `icon`.
+    pub fn dot(self, icon: AppIcon) -> Option<[u8; 4]> {
         if self.count > 0 {
             Some(ALERT)
         } else if self.any {
-            Some(UNREAD)
+            Some(icon.unread_dot())
         } else {
             None
         }
@@ -122,6 +124,7 @@ impl Unread {
 /// Everything the tray shows.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Shown {
+    pub icon: AppIcon,
     pub unread: Unread,
     pub call: Option<InCall>,
 }
@@ -262,6 +265,7 @@ pub fn compose(
 /// The tray icon's picture: the app icon, small, RGBA.
 #[cfg(any(windows, target_os = "linux"))]
 pub(crate) struct Picture {
+    icon: AppIcon,
     pub rgba: Vec<u8>,
     pub width: u32,
     pub height: u32,
@@ -269,25 +273,29 @@ pub(crate) struct Picture {
 
 #[cfg(any(windows, target_os = "linux"))]
 impl Picture {
-    pub fn app(size: u32) -> Option<Self> {
-        let image = image::load_from_memory(include_bytes!("../../../assets/images/icon-192.png"))
-            .ok()?
-            .resize_exact(size, size, image::imageops::FilterType::Lanczos3)
-            .to_rgba8();
+    pub fn app(icon: AppIcon, size: u32) -> Option<Self> {
+        let lanczos = image::imageops::FilterType::Lanczos3;
+        let image = image::imageops::resize(&icon.picture()?, size, size, lanczos);
         Some(Self {
+            icon,
             width: image.width(),
             height: image.height(),
             rgba: image.into_raw(),
         })
     }
 
-    pub fn composed(&self, shown: &Shown) -> Vec<u8> {
+    pub fn composed(&mut self, shown: &Shown) -> Vec<u8> {
+        if self.icon != shown.icon
+            && let Some(other) = Self::app(shown.icon, self.width)
+        {
+            *self = other;
+        }
         compose(
             &self.rgba,
             self.width,
             self.height,
             shown.mark(),
-            shown.unread.dot(),
+            shown.unread.dot(shown.icon),
         )
     }
 }
@@ -332,6 +340,14 @@ impl Tray {
         return self.inner.visible();
         #[cfg(not(any(windows, target_os = "linux")))]
         false
+    }
+
+    /// The app icon's variant (GEL-214).
+    pub fn set_icon(&mut self, icon: AppIcon) {
+        if icon != self.shown.icon {
+            self.shown.icon = icon;
+            self.show();
+        }
     }
 
     pub fn set_unread(&mut self, unread: Unread) {
@@ -524,13 +540,18 @@ mod tests {
             any: true,
         };
         assert_eq!(
-            Shown { unread, call: None }.tooltip(),
+            Shown {
+                unread,
+                ..Shown::default()
+            }
+            .tooltip(),
             ["Gelabber: 2 neue Nachrichten"]
         );
         let tip = |mic, headset| {
             Shown {
                 unread,
                 call: Some(joined(mic, headset)),
+                ..Shown::default()
             }
             .tooltip()
         };
@@ -561,7 +582,7 @@ mod tests {
         let off = Unread::of(plain, false);
         assert_eq!(off, Unread::default());
         assert_eq!(off.title(None), "Gelabber");
-        assert_eq!(off.dot(), None);
+        assert_eq!(off.dot(AppIcon::Amber), None);
         assert_eq!(Unread::of(plain, true).title(None), "• Gelabber");
         for dot in [true, false] {
             let counted = Unread::of(
@@ -587,15 +608,15 @@ mod tests {
             count: 2,
             any: true,
         };
-        assert_eq!(two.dot(), Some(ALERT));
+        assert_eq!(two.dot(AppIcon::Light), Some(ALERT));
         assert_eq!(two.tooltip(), "Gelabber: 2 neue Nachrichten");
         let quiet = Unread {
             count: 0,
             any: true,
         };
-        assert_eq!(quiet.dot(), Some(UNREAD));
+        assert_eq!(quiet.dot(AppIcon::Amber), Some(UNREAD));
         assert_eq!(quiet.tooltip(), "Gelabber: ungelesene Nachrichten");
-        assert_eq!(Unread::default().dot(), None);
+        assert_eq!(Unread::default().dot(AppIcon::Amber), None);
         assert_eq!(
             Unread {
                 count: 1,
@@ -623,19 +644,21 @@ mod tests {
         );
     }
 
+    /// GEL-214: also after the icon's variant changed while the app runs.
     #[cfg(any(windows, target_os = "linux"))]
     #[test]
-    fn the_tray_picture_is_the_app_icon_and_takes_the_dot() {
-        let picture = Picture::app(32).unwrap();
-        assert_eq!(picture.rgba.len(), 32 * 32 * 4);
-        let unread = Shown {
-            unread: Unread {
-                count: 1,
-                any: true,
-            },
-            call: None,
-        };
-        assert_ne!(picture.composed(&unread), picture.rgba);
-        assert_eq!(picture.composed(&Shown::default()), picture.rgba);
+    fn the_tray_picture_is_the_chosen_app_icon_and_takes_the_dot() {
+        let mut picture = Picture::app(AppIcon::Amber, 32).unwrap();
+        for icon in AppIcon::ALL {
+            let mut shown = Shown {
+                icon,
+                ..Shown::default()
+            };
+            let plain = picture.composed(&shown);
+            assert_eq!(plain.len(), 32 * 32 * 4);
+            assert_eq!(plain, Picture::app(icon, 32).unwrap().rgba, "{icon:?}");
+            shown.unread.any = true;
+            assert_ne!(picture.composed(&shown), plain, "{icon:?}");
+        }
     }
 }

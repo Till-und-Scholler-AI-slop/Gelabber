@@ -40,9 +40,10 @@ use super::personal_list::{Personal, PinMove};
 use super::{rail, state};
 use crate::app::AppCtx;
 use crate::icons::{self, Icon};
+use crate::screens::chat::forum::menu::{self as post_menu, PostAct};
 use crate::screens::server_settings::roles::{self, color_name};
 use crate::text::{self, Block};
-use crate::theme::{Theme, role_color};
+use crate::theme::Theme;
 use crate::widgets::{Popover, hairline_h, popover};
 
 /// Whose menu it is (state::RowMenu holds it with the anchor).
@@ -71,6 +72,8 @@ pub enum Owner {
     Listing(Uuid, String, bool),
     /// Someone (GEL-313): the person menu.
     Person(Box<Person>),
+    /// An open post (GEL-272).
+    Post(Uuid),
 }
 
 impl Owner {
@@ -85,7 +88,7 @@ impl Owner {
             | Owner::RailDm(id, _) => *id,
             Owner::AllDms => Uuid::nil(),
             Owner::Live { user, .. } => *user,
-            Owner::Listing(id, ..) => *id,
+            Owner::Listing(id, ..) | Owner::Post(id) => *id,
             Owner::Person(p) => p.user,
         }
     }
@@ -93,31 +96,25 @@ impl Owner {
     /// Its notification target, if it has notifications.
     fn target(&self) -> Option<Target> {
         match self {
-            Owner::Channel(server, ch) if ch.kind == ChannelKind::Text => {
-                Some(Target::channel(ch.id, *server, format!("#{}", ch.name())))
-            }
-            // A voice channel's notifications are those of its chat
-            // (GEL-211).
-            Owner::Channel(server, ch) => {
-                Some(Target::channel(ch.id, *server, ch.name().to_owned()).voice_chat())
-            }
+            Owner::Channel(server, ch) => Some(Target::of_channel(*server, ch)),
             Owner::Category(server, cat) => {
                 Some(Target::category(cat.id, *server, cat.name().to_owned()))
             }
             Owner::Server(id, name) => Some(Target::server(*id, name)),
             Owner::Dm(id, name) | Owner::RailDm(id, name) => Some(Target::dm(*id, name.clone())),
             Owner::AllDms => Some(Target::all_dms()),
-            Owner::RailFolder(..) | Owner::Live { .. } | Owner::Listing(..) | Owner::Person(_) => {
-                None
-            }
+            Owner::RailFolder(..)
+            | Owner::Live { .. }
+            | Owner::Listing(..)
+            | Owner::Person(_)
+            | Owner::Post(_) => None,
         }
     }
 
     /// The menu's name (`aria-label`).
     fn label(&self) -> String {
         match self {
-            Owner::Channel(_, ch) if ch.kind == ChannelKind::Text => format!("#{}", ch.name()),
-            Owner::Channel(_, ch) => ch.name().to_owned(),
+            Owner::Channel(_, ch) => common::channel_tag(ch.kind, ch.name()),
             Owner::Category(_, cat) => shell::row_menu_category_label(cat.name()),
             Owner::Server(_, name)
             | Owner::RailFolder(_, name)
@@ -127,6 +124,7 @@ impl Owner {
             Owner::AllDms => shell::rail_dms().into(),
             Owner::Listing(_, name, _) => gelabber_i18n::discovery::actions_more(name),
             Owner::Person(p) => voice::participant_options_label(&p.name),
+            Owner::Post(_) => gelabber_i18n::forums::post_menu().into(),
         }
     }
 }
@@ -246,6 +244,8 @@ enum Act {
     LeaveGroup,
     /// The person menu's (GEL-313).
     Person(person_menu::Act),
+    /// A post's (GEL-272).
+    Post(PostAct),
 }
 
 #[derive(Clone, Debug)]
@@ -903,6 +903,7 @@ fn entries(ctx: &egui::Context, app: &AppCtx, owner: &Owner) -> Vec<Entry> {
             }
         }
         Owner::Person(person) => out.extend(person_leaves(ctx, app, person)),
+        Owner::Post(post) => out.extend(post_leaves(ctx, app, *post)),
         // A conversation's menu: its own entries (GEL-282), then the
         // person's (GEL-313).
         Owner::Dm(id, _) | Owner::RailDm(id, _) => {
@@ -1026,6 +1027,28 @@ fn person_leaves(ctx: &egui::Context, app: &AppCtx, person: &Person) -> Vec<Entr
             })
         })
         .collect()
+}
+
+/// A post's entries as the menu's own.
+fn post_leaves(ctx: &egui::Context, app: &AppCtx, post: Uuid) -> Vec<Entry> {
+    let leaf = |entry| match entry {
+        post_menu::Entry::Separator => Leaf::Separator,
+        post_menu::Entry::Act {
+            act,
+            label,
+            icon,
+            disabled,
+        } => Leaf::Item {
+            label: label.to_owned(),
+            icon: Some(icon),
+            hint: None,
+            danger: act == PostAct::Delete,
+            disabled,
+            act: Act::Post(act),
+        },
+    };
+    let entries = post_menu::entries(ctx, app, post);
+    entries.into_iter().map(leaf).map(Entry::Leaf).collect()
 }
 
 /// The person a DM is with.
@@ -1540,6 +1563,7 @@ fn run(ctx: &egui::Context, app: &mut AppCtx, owner: &Owner, act: Act) {
             overlays::ask(ctx, overlays::confirm::Question::leave_group(*id, name));
         }
         (Owner::Person(person), Act::Person(act)) => person_menu::run(ctx, app, person, act),
+        (Owner::Post(post), Act::Post(act)) => post_menu::run(ctx, app, *post, act),
         (Owner::Dm(dm, _) | Owner::RailDm(dm, _), Act::Person(act)) => {
             if let Some(person) = dm_person(app, *dm) {
                 person_menu::run(ctx, app, &person, act);
@@ -1700,7 +1724,7 @@ pub(crate) fn row(ui: &mut Ui, id: Id, look: RowLook<'_>, width: f32) -> egui::R
     let mut x = rect.left() + label_inset(icon.is_some() || look.checked.is_some());
     if let Some(swatch) = look.swatch {
         let center = pos2(x + SWATCH / 2.0, rect.center().y);
-        roles::dot(painter, center, role_color(swatch), &theme);
+        roles::dot(painter, center, theme.role_color(swatch), &theme);
         x += SWATCH + 10.0;
     }
     match hint {
@@ -1944,8 +1968,10 @@ mod tests {
     #[test]
     fn a_voice_channels_chat_notifications_are_one_submenu() {
         let now = chrono::Utc::now();
-        let sofa =
-            Target::channel(Uuid::from_u128(2), Uuid::from_u128(1), "Sofa".into()).voice_chat();
+        let sofa = Target {
+            voice_chat: true,
+            ..Target::channel(Uuid::from_u128(2), Uuid::from_u128(1), "Sofa".into())
+        };
         let entries = notification_entries(
             &sofa,
             notify::Setting::default(),

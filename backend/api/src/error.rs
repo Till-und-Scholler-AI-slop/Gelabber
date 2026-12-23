@@ -107,6 +107,9 @@ pub enum ApiError {
     /// 409: the other person of this DM deleted their account (GEL-291):
     /// the conversation stays readable and takes nothing new.
     PeerDeleted,
+    /// 409: the server's whiteboard holds as many elements as it can
+    /// (GEL-284).
+    WhiteboardFull,
     /// 403: registration on an invitation-only instance without a beta
     /// invitation or a server invite (`operator::admission`).
     InvitationRequired,
@@ -196,9 +199,26 @@ pub enum ApiError {
     /// 409: the account saved as many messages as allowed
     /// (`messages::bookmarks::MAX`).
     BookmarksFull,
+    /// 409: the server plans as many events as allowed
+    /// (`servers::events::MAX`).
+    EventsFull,
     /// 409: the channel pins as many messages as allowed
     /// (`messages::pins::MAX`).
     PinsFull,
+    /// 409: a moderator closed the post (GEL-272), it takes no replies.
+    PostClosed,
+    /// 409: the forum has as many tags as allowed (`forums::tags::MAX`).
+    ForumTagsFull,
+    /// 409: the server has as many bots as allowed (`servers::bots::MAX`).
+    BotsFull,
+    /// 409: the channel or its server has as many webhooks as allowed
+    /// (`servers::webhooks`).
+    WebhooksFull,
+    /// 400 `bad_request` for what a service posts to a webhook
+    /// (`webhooks`): the message tells its author what is wrong.
+    InvalidPost(Cow<'static, str>),
+    /// 413, likewise.
+    TooLarge(Cow<'static, str>),
     /// 409: this browser has as many accounts signed in as allowed
     /// (`auth::accounts::MAX_ACCOUNTS`, GEL-281).
     AccountsFull,
@@ -250,6 +270,11 @@ pub enum ApiError {
     /// 403: a pause of a server the two share keeps a new DM or a message
     /// request from starting (GEL-157).
     DmsPaused,
+    /// 403: a call in a DM whose other side cannot be called now
+    /// (GEL-322), be it a block or a disabled account: it never says why.
+    CallUnavailable,
+    /// 409: the call to join in a conversation is over (GEL-322).
+    CallOver,
 }
 
 /// Why a `forbidden` keeps someone out of a voice channel (GEL-158), in the
@@ -259,6 +284,10 @@ pub const CHANNEL_FULL: &str = "channel_full";
 /// [`ApiError::RulesNotAccepted`] as an answer names it (`error`), and the
 /// gateway's `err` frame beside `forbidden` (`r`).
 pub const RULES_NOT_ACCEPTED: &str = "rules_not_accepted";
+
+/// [`ApiError::CallUnavailable`] and [`ApiError::CallOver`], likewise.
+pub const CALL_UNAVAILABLE: &str = "call_unavailable";
+pub const CALL_OVER: &str = "call_over";
 
 /// A server that keeps an account from being deleted (`owns_servers`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, sqlx::FromRow)]
@@ -309,7 +338,7 @@ impl ApiError {
     pub fn code(&self) -> &'static str {
         match self {
             Self::Validation(_) => "validation_failed",
-            Self::BadRequest(_) => "bad_request",
+            Self::BadRequest(_) | Self::InvalidPost(_) => "bad_request",
             Self::Unauthenticated => "unauthenticated",
             Self::InvalidCredentials => "invalid_credentials",
             Self::Csrf => "csrf_invalid",
@@ -332,6 +361,7 @@ impl ApiError {
             Self::AccountDeactivated { .. } => "account_deactivated",
             Self::UserDeactivated => "user_deactivated",
             Self::PeerDeleted => "peer_deleted",
+            Self::WhiteboardFull => "whiteboard_full",
             Self::InvitationRequired => "invitation_required",
             Self::InvitationInvalid => "invitation_invalid",
             Self::ServerBlocked => "server_blocked",
@@ -365,7 +395,13 @@ impl ApiError {
             Self::GifFavouritesFull => "gif_favourites_full",
             Self::ScheduledFull => "scheduled_full",
             Self::PinsFull => "pins_full",
+            Self::PostClosed => "post_closed",
+            Self::ForumTagsFull => "forum_tags_full",
+            Self::BotsFull => "bots_full",
+            Self::WebhooksFull => "webhooks_full",
+            Self::TooLarge(_) => "too_large",
             Self::BookmarksFull => "bookmarks_full",
+            Self::EventsFull => "events_full",
             Self::AccountsFull => "accounts_full",
             Self::TwoFactorOn => "two_factor_on",
             Self::PasskeyRejected => "passkey_rejected",
@@ -381,6 +417,8 @@ impl ApiError {
             Self::TimedOut { .. } => "timed_out",
             Self::WaitingPeriod { .. } => "waiting_period",
             Self::RulesNotAccepted => RULES_NOT_ACCEPTED,
+            Self::CallUnavailable => CALL_UNAVAILABLE,
+            Self::CallOver => CALL_OVER,
             Self::JoinsPaused => "joins_paused",
             Self::DmsPaused => "dms_paused",
         }
@@ -389,7 +427,7 @@ impl ApiError {
     pub fn status(&self) -> StatusCode {
         match self {
             Self::Validation(_) => StatusCode::UNPROCESSABLE_ENTITY,
-            Self::BadRequest(_) => StatusCode::BAD_REQUEST,
+            Self::BadRequest(_) | Self::InvalidPost(_) => StatusCode::BAD_REQUEST,
             Self::Unauthenticated | Self::InvalidCredentials => StatusCode::UNAUTHORIZED,
             Self::Csrf
             | Self::InsecureTransport
@@ -406,7 +444,9 @@ impl ApiError {
             Self::UpstreamQuota { .. } => StatusCode::SERVICE_UNAVAILABLE,
             Self::Internal(_) => StatusCode::INTERNAL_SERVER_ERROR,
             Self::AccountDisabled(_) | Self::AccountDeactivated { .. } => StatusCode::FORBIDDEN,
-            Self::UserDeactivated | Self::PeerDeleted => StatusCode::CONFLICT,
+            Self::UserDeactivated | Self::PeerDeleted | Self::CallOver | Self::WhiteboardFull => {
+                StatusCode::CONFLICT
+            }
             Self::InvitationRequired => StatusCode::FORBIDDEN,
             Self::InvitationInvalid => StatusCode::GONE,
             Self::ServerBlocked => StatusCode::FORBIDDEN,
@@ -439,8 +479,14 @@ impl ApiError {
             | Self::GifFavouritesFull
             | Self::ScheduledFull
             | Self::PinsFull
-            | Self::BookmarksFull => StatusCode::CONFLICT,
+            | Self::PostClosed
+            | Self::ForumTagsFull
+            | Self::BotsFull
+            | Self::WebhooksFull
+            | Self::BookmarksFull
+            | Self::EventsFull => StatusCode::CONFLICT,
             Self::AccountsFull => StatusCode::CONFLICT,
+            Self::TooLarge(_) => StatusCode::PAYLOAD_TOO_LARGE,
             Self::TwoFactorOn => StatusCode::CONFLICT,
             Self::PasskeyRejected => StatusCode::UNAUTHORIZED,
             Self::LastSignInMethod | Self::PasskeyLimit => StatusCode::CONFLICT,
@@ -454,13 +500,14 @@ impl ApiError {
             | Self::TimedOut { .. }
             | Self::WaitingPeriod { .. }
             | Self::RulesNotAccepted
+            | Self::CallUnavailable
             | Self::ChannelFull
             | Self::JoinsPaused
             | Self::DmsPaused => StatusCode::FORBIDDEN,
         }
     }
 
-    fn message(&self) -> Cow<'static, str> {
+    pub(crate) fn message(&self) -> Cow<'static, str> {
         let text = match self {
             Self::Validation(_) => "Some fields are invalid.",
             Self::BadRequest(_) => "Request body could not be read.",
@@ -495,6 +542,7 @@ impl ApiError {
                 "This account is deactivated."
             }
             Self::PeerDeleted => "This account was deleted.",
+            Self::WhiteboardFull => "This whiteboard is full.",
             Self::InvitationRequired => "Registration needs an invitation.",
             Self::InvitationInvalid => "This invitation is unknown, expired or already used.",
             Self::ServerBlocked => "This server has been blocked by the operator.",
@@ -551,7 +599,15 @@ impl ApiError {
                 "You already have 25 scheduled messages. Send or delete one first."
             }
             Self::PinsFull => "This channel already has 50 pinned messages. Unpin one first.",
+            Self::PostClosed => "This post is closed and takes no replies.",
+            Self::ForumTagsFull => "This forum already has 20 tags. Delete one first.",
+            Self::BotsFull => "This server already has 10 bots. Delete one first.",
+            Self::WebhooksFull => {
+                "A channel can have 10 webhooks and a server 50. Delete one first."
+            }
+            Self::InvalidPost(message) | Self::TooLarge(message) => return message.clone(),
             Self::BookmarksFull => "You can save up to 500 messages. Remove some first.",
+            Self::EventsFull => "This server already plans 100 events. Cancel one first.",
             Self::AccountsFull => "As many accounts as allowed are signed in here.",
             Self::TwoFactorOn => "Two-factor sign-in is already on.",
             Self::PasskeyRejected => "This passkey belongs to no account here or was removed.",
@@ -580,6 +636,8 @@ impl ApiError {
             Self::TimedOut { .. } => "You have a timeout in this server.",
             Self::WaitingPeriod { .. } => "You can write in this server soon.",
             Self::RulesNotAccepted => "Accept the rules of this server to take part.",
+            Self::CallUnavailable => "The call is not possible right now.",
+            Self::CallOver => "The call is over.",
             Self::ChannelFull => "This channel is full.",
             Self::JoinsPaused => "This server is not accepting new members right now.",
             Self::DmsPaused => "New direct messages are paused right now.",
@@ -856,7 +914,12 @@ mod tests {
             ApiError::GifFavouritesFull,
             ApiError::ScheduledFull,
             ApiError::PinsFull,
+            ApiError::PostClosed,
+            ApiError::ForumTagsFull,
+            ApiError::BotsFull,
+            ApiError::WebhooksFull,
             ApiError::BookmarksFull,
+            ApiError::EventsFull,
         ] {
             let json = serde_json::to_value(err.body()).unwrap();
             assert!(json.get("fields").is_none(), "{json}");

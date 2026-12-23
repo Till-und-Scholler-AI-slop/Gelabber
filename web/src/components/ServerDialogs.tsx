@@ -16,7 +16,7 @@ import {
 import { fieldMessage } from "../auth/rules.ts";
 import { useFormErrors } from "../auth/useFormErrors.ts";
 import { useDirectoryStatus, useOwnJoinRequests } from "../discover/queries.ts";
-import { useT } from "../i18n/catalog.ts";
+import { translate, useT } from "../i18n/catalog.ts";
 import { common } from "../i18n/catalogs/common.ts";
 import { servers } from "../i18n/catalogs/servers.ts";
 import {
@@ -25,7 +25,6 @@ import {
   parseInvite,
   type InviteInputError,
 } from "../servers/inviteCode.ts";
-import { memberPicture } from "../people/displayName.ts";
 import { copyName, nameInUse, showInList } from "../servers/newChannel.ts";
 import { useNewServer } from "../servers/newServer.ts";
 import {
@@ -53,17 +52,19 @@ import {
   sendAccessOf,
   type AccessSelection,
 } from "../servers/roles.ts";
+import { knowsWarnings } from "../servers/contentWarning.ts";
 import { knowsTopics, TOPIC_MAX } from "../servers/topic.ts";
 import type {
   Category,
   Channel,
   ChannelAudioQuality,
   ChannelKind,
+  ContentWarning,
   ServerDetail,
 } from "../servers/types.ts";
 import { ownOrigin } from "../messages/appLinks.ts";
 import { channelOptions } from "../messages/channelLinks.ts";
-import { mentionRoles } from "../messages/mentions.ts";
+import { mentionMembers, mentionRoles } from "../messages/mentions.ts";
 import { OWN_REQUESTS_PATH } from "../messages/notify.ts";
 import { serverSettingsSections } from "../pages/serverSettingsSections.ts";
 import {
@@ -74,13 +75,7 @@ import {
 import { CreateServerForm } from "./CreateServerForm.tsx";
 import { Field } from "./Field.tsx";
 import { FormError } from "./FormError.tsx";
-import {
-  ExternalIcon,
-  HashIcon,
-  LinkIcon,
-  PlusIcon,
-  SpeakerIcon,
-} from "./Icons.tsx";
+import { ExternalIcon, LinkIcon, PlusIcon } from "./Icons.tsx";
 import { MentionContext } from "./mentionContext.ts";
 import {
   MessageTextField,
@@ -98,6 +93,11 @@ import { RadioCard } from "./ui/RadioCard.tsx";
 import { Select } from "./ui/Select.tsx";
 import "./channelTopic.css";
 import "./invite.css";
+import { ChannelIcon } from "./ChannelIcon.tsx";
+import { lazyPart } from "./lazyPart.tsx";
+import { ForumTagsField } from "../forums/ForumTagsField.tsx";
+import { useForumFields } from "../forums/useForumFields.ts";
+import { holdsPosts } from "../servers/holdsPosts.ts";
 
 // ---------------------------------------------------------------------------
 
@@ -498,11 +498,7 @@ function CategoryForm({
           <ul id={listId} className="category-apply__channels">
             {differing.map((ch) => (
               <li key={ch.id}>
-                {ch.kind === "voice" ? (
-                  <SpeakerIcon size={12} />
-                ) : (
-                  <HashIcon size={12} />
-                )}
+                <ChannelIcon kind={ch.kind} size={12} />
                 {ch.name}
               </li>
             ))}
@@ -570,12 +566,7 @@ function NamesInTopic({
   children: ReactNode;
 }) {
   const mentions = useMemo(() => {
-    const members = server.members.map((m) => ({
-      id: m.user_id,
-      name: m.name,
-      username: m.username,
-      avatar_url: memberPicture(m),
-    }));
+    const members = mentionMembers(server.members);
     return {
       members,
       mentionable: members,
@@ -596,6 +587,15 @@ function NamesInTopic({
     </MentionContext.Provider>
   );
 }
+
+/** The channel's webhooks (GEL-337) come with the server settings' code. */
+const ChannelWebhooks = lazyPart(
+  () =>
+    import("../pages/ServerWebhooks.tsx").then(
+      (module) => module.ChannelWebhooks,
+    ),
+  () => translate(servers, "channel.webhooksFailed"),
+).Component;
 
 function ChannelForm({
   server,
@@ -668,21 +668,30 @@ function ChannelForm({
   const [quality, setQuality] = useState<ChannelAudioQuality>(
     voice?.quality ?? "standard",
   );
+  const forum = useForumFields(
+    source && holdsPosts(source.kind) ? source : null,
+    copied !== null,
+  );
+  const posts = holdsPosts(kind);
+  const [checked, setChecked] = useState(false);
   const [savedTopic] = useState(source?.topic ?? "");
+  const savedWarning = source?.content_warning ?? "";
+  const [warning, setWarning] = useState<ContentWarning | "">(savedWarning);
   const topicChanged = () => clearField("topic");
   const topic = useMessageText(savedTopic, TOPIC_MAX, topicChanged);
   const dirty =
     name !== initialName ||
     topic.dirty ||
+    warning !== savedWarning ||
     !sameAccess(access, baseline.access) ||
     !sameAccess(send, baseline.send) ||
+    (posts && forum.dirty) ||
     (voice !== null && (limit !== voice.limit || quality !== voice.quality));
   useReportDirty(onDirty, dirty);
   // The roles are made in Server settings > Rollen (GEL-99): one click
   // there for whoever sees that section, asking first about unsaved input.
-  const manageRoles = serverSettingsSections(server, undefined).includes(
-    "rollen",
-  )
+  const sections = serverSettingsSections(server, undefined);
+  const manageRoles = sections.includes("rollen")
     ? () =>
         void requestClose({ dirty, onClose }).then((closed) => {
           if (closed)
@@ -694,10 +703,12 @@ function ChannelForm({
         })
     : undefined;
 
-  const preview = kind === "text" ? slugifyChannelName(name) : name.trim();
+  const preview = kind === "voice" ? name.trim() : slugifyChannelName(name);
   const nameHint = [
-    kind === "text" && preview && preview !== name.trim()
-      ? t("channel.savedAs", { name: preview })
+    preview && preview !== name.trim()
+      ? t(posts ? "channel.savedAsForum" : "channel.savedAs", {
+          name: preview,
+        })
       : null,
     nameInUse(name, kind, server.channels, editing?.id)
       ? t("channel.nameInUse")
@@ -706,7 +717,7 @@ function ChannelForm({
     .filter(Boolean)
     .join(" · ");
 
-  /** A new text channel opens, a new voice channel is shown in the channel
+  /** A new text channel or forum opens, a new voice channel is shown in the channel
    * list; neither once the user has gone elsewhere. */
   const showCreated = (channel: Channel, from: string) => {
     if (window.location.pathname !== from) return;
@@ -721,7 +732,9 @@ function ChannelForm({
   const submit = useWhenTextReady(topic, () => {
     const code = validateChannelName(name, kind);
     const userLimit = voice ? parseUserLimit(limit) : null;
-    if (code || topic.code || userLimit === undefined) {
+    const tagsWrong = posts && !forum.valid;
+    setChecked(true);
+    if (code || topic.code || userLimit === undefined || tagsWrong) {
       setFields({
         ...(code && { name: fieldMessage("name", code) }),
         ...(topic.code && { topic: fieldMessage("topic", topic.code) }),
@@ -747,18 +760,30 @@ function ChannelForm({
           audio_quality: quality,
         }),
       },
+      ...(posts && { requireTag: forum.requireTag }),
       ...(topic.dirty
         ? { topic: topic.wire }
         : copied && savedTopic && { topic: savedTopic }),
+      ...((warning !== savedWarning || (copied && warning)) && {
+        contentWarning: warning,
+      }),
     });
     if (request.mode === "edit") {
       update.mutate({ id: request.id, patch: request.patch });
+      if (posts) void forum.save(server.id, request.id);
     } else {
       const from = window.location.pathname;
       // The form is gone by the time the server answers. A failure shows
       // its own toast.
       create.mutateAsync(request.input).then(
-        (channel) => showCreated(channel, from),
+        (channel) => {
+          showCreated(channel, from);
+          if (!holdsPosts(channel.kind)) return;
+          // A new forum takes neither with its other fields.
+          if (forum.requireTag)
+            update.mutate({ id: channel.id, patch: { require_tag: true } });
+          void forum.save(server.id, channel.id);
+        },
         () => undefined,
       );
     }
@@ -775,11 +800,26 @@ function ChannelForm({
         {!editing ? (
           <fieldset className="flex flex-col gap-2">
             <legend className="ui-label mb-2">{t("channel.kindLegend")}</legend>
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-2 gap-2 [&>:last-child:nth-child(odd)]:col-span-2">
               {(
                 [
                   ["text", t("channel.kindText"), t("channel.kindTextHint")],
                   ["voice", t("channel.kindVoice"), t("channel.kindVoiceHint")],
+                  // Servers older than v0.32 have none: remove in v0.33.
+                  ...(server.forums
+                    ? ([
+                        [
+                          "forum",
+                          t("channel.kindForum"),
+                          t("channel.kindForumHint"),
+                        ],
+                        [
+                          "media",
+                          t("channel.kindMedia"),
+                          t("channel.kindMediaHint"),
+                        ],
+                      ] as const)
+                    : []),
                 ] as const
               ).map(([value, label, hint]) => (
                 <RadioCard
@@ -790,11 +830,7 @@ function ChannelForm({
                   onChange={() => setKind(value)}
                   label={
                     <span className="flex items-center gap-1.5">
-                      {value === "text" ? (
-                        <HashIcon size={14} />
-                      ) : (
-                        <SpeakerIcon size={14} />
-                      )}
+                      <ChannelIcon kind={value} size={14} />
                       {label}
                     </span>
                   }
@@ -822,8 +858,8 @@ function ChannelForm({
           <div className="channel-topic-field">
             <MessageTextField
               text={topic}
-              label={t("channel.topicLabel")}
-              hint={t("channel.topicHint")}
+              label={t(posts ? "channel.guidelineLabel" : "channel.topicLabel")}
+              hint={t(posts ? "channel.guidelineHint" : "channel.topicHint")}
               error={
                 topic.code
                   ? fieldMessage("topic", topic.code)
@@ -834,6 +870,7 @@ function ChannelForm({
             />
           </div>
         ) : null}
+        {posts ? <ForumTagsField fields={forum} checked={checked} /> : null}
         <FormField id="channel-category" label={t("channel.categoryLabel")}>
           <Select
             id="channel-category"
@@ -848,6 +885,26 @@ function ChannelForm({
             ))}
           </Select>
         </FormField>
+        {knowsWarnings(server) ? (
+          <FormField
+            id="channel-warning"
+            label={t("channel.warningLabel")}
+            hint={t("channel.warningHint")}
+          >
+            <Select
+              id="channel-warning"
+              aria-describedby="channel-warning-hint"
+              value={warning}
+              onChange={(event) =>
+                setWarning(event.target.value as ContentWarning | "")
+              }
+            >
+              <option value="">{t("channel.warning.none")}</option>
+              <option value="spoiler">{t("channel.warning.spoiler")}</option>
+              <option value="adult">{t("channel.warning.adult")}</option>
+            </Select>
+          </FormField>
+        ) : null}
         {voice ? (
           <>
             <Field
@@ -917,6 +974,9 @@ function ChannelForm({
         </div>
       </form>
       {topic.suggestions.dialog}
+      {editing?.kind === "text" && sections.includes("integrationen") ? (
+        <ChannelWebhooks server={server} channel={editing} />
+      ) : null}
     </>
   );
 }

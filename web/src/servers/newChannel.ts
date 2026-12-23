@@ -23,13 +23,13 @@ export function nameInUse(
   );
 }
 
-/** The name a copy of `source` starts with: "-2" after a text channel's,
- * " 2" after a voice channel's, or the next number that is free. */
+/** The name a copy of `source` starts with: "-2" after a text channel's
+ * or a forum's, " 2" after a voice channel's, or the next number that is free. */
 export function copyName(
   source: Pick<Channel, "name" | "kind">,
   channels: readonly Named[],
 ): string {
-  const gap = source.kind === "text" ? "-" : " ";
+  const gap = source.kind === "voice" ? " " : "-";
   for (let n = 2; ; n += 1) {
     const end = `${gap}${n}`;
     const start = Array.from(source.name).slice(

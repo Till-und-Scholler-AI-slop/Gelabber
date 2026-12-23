@@ -3,6 +3,7 @@
 //! dots and the accent edge bars.
 
 use egui::{Color32, CornerRadius, Id, Painter, Pos2, Rect, Response, Sense, Ui, Vec2, pos2};
+use gelabber_client::ChannelKind;
 use gelabber_i18n::{chat, shell};
 use uuid::Uuid;
 
@@ -14,6 +15,25 @@ use crate::text::{Block, TextStyle};
 use crate::theme::{Theme, corner, mix};
 use crate::widgets::tooltip::Side;
 use crate::widgets::{Presence, Tooltip, keyboard_focus};
+
+/// The icon of a channel of a server; a post has its forum's.
+pub fn channel_icon(kind: ChannelKind) -> Icon {
+    match kind {
+        ChannelKind::Voice => Icon::Speaker,
+        ChannelKind::Forum | ChannelKind::Post => Icon::Forum,
+        ChannelKind::Media => Icon::Image,
+        _ => Icon::Hash,
+    }
+}
+
+/// How a line of text names a channel (`channelTag`): "#allgemein", any
+/// other than a text channel by its name alone.
+pub fn channel_tag(kind: ChannelKind, name: &str) -> String {
+    match kind {
+        ChannelKind::Text => format!("#{name}"),
+        _ => name.to_owned(),
+    }
+}
 
 /// What a screen reader hears for an unread badge (`unreadLabel` in
 /// messages/notifyLevel.ts): always the word "ungelesen", since the dot or
@@ -382,7 +402,7 @@ pub fn role_name_dot(
     center: Pos2,
     color: gelabber_client::RoleColor,
 ) {
-    let Some(fill) = crate::theme::role_color(color) else {
+    let Some(fill) = theme.role_color(color) else {
         return;
     };
     painter.circle_filled(center, 4.0, fill);

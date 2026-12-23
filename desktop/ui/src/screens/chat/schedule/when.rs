@@ -7,6 +7,7 @@ use egui::Ui;
 use gelabber_i18n::{chat as texts, common};
 
 use super::super::calendar;
+use super::super::time::format_clock;
 use super::presets;
 use crate::theme::space;
 use crate::widgets::{Button, Modal, TextField};
@@ -80,11 +81,10 @@ impl TimeDialog {
     }
 
     fn at(purpose: Purpose, at: DateTime<Utc>) -> Self {
-        let at = at.with_timezone(&Local);
         Self {
             purpose,
-            day: at.date_naive(),
-            time: at.format("%H:%M").to_string(),
+            day: at.with_timezone(&Local).date_naive(),
+            time: format_clock(at),
         }
     }
 
@@ -109,7 +109,7 @@ fn or_full_hour(at: Option<DateTime<Utc>>, now: DateTime<Utc>) -> DateTime<Utc> 
 
 /// The next full hour at least an hour ahead, on the local clock: some
 /// zones are half an hour off.
-fn full_hour(now: DateTime<Utc>) -> DateTime<Utc> {
+pub fn full_hour(now: DateTime<Utc>) -> DateTime<Utc> {
     let later = now + Duration::hours(1);
     let local = later.with_timezone(&Local);
     let past = i64::from(local.minute() * 60 + local.second());
@@ -151,7 +151,7 @@ pub fn show(
                 .label(texts::time_clock())
                 .error(error)
                 .alert(true)
-                .char_limit(5)
+                .char_limit(8)
                 .show(ui);
             if field.submitted {
                 submit.set(true);
@@ -205,6 +205,7 @@ fn reminders(ui: &mut Ui, now: DateTime<Utc>, pending: bool) -> Option<DateTime<
 mod tests {
     use super::*;
     use chrono::{Datelike, TimeZone};
+    use gelabber_i18n::intl;
 
     fn local(day: u32, hour: u32, minute: u32) -> DateTime<Utc> {
         Local
@@ -229,6 +230,25 @@ mod tests {
             start(TimeDialog::moving(local(14, 7, 5), now)),
             (16, "16:00".into())
         );
+    }
+
+    /// GEL-260: the field starts and is read on the account's clock.
+    #[test]
+    fn a_twelve_hour_clock_is_read_and_written() {
+        let _locale = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::En);
+        let _clock = intl::clock_on_this_thread(intl::TimeFormat::H12);
+        let now = local(16, 14, 20);
+        let mut dialog = TimeDialog::new(now);
+        assert_eq!(dialog.time, "4:00 pm");
+        assert_eq!(dialog.picked(now), Ok(local(16, 16, 0)));
+        dialog.time = "8:30".into();
+        assert_eq!(dialog.picked(now), Err(Wrong::NoTime), "am or pm?");
+        assert_eq!(
+            Wrong::NoTime.text(Purpose::New),
+            "Write the time like 8:00 pm."
+        );
+        dialog.time = "8:30PM".into();
+        assert_eq!(dialog.picked(now), Ok(local(16, 20, 30)));
     }
 
     #[test]

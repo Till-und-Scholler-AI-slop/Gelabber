@@ -202,6 +202,14 @@
   align-items: flex-start;
   gap: 10px;
 }
+.settings-app-icon {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.settings-app-icon img {
+  border-radius: var(--lr-radius-md);
+}
 .settings-hint {
   font: var(--lr-type-meta);
   line-height: 1.5;

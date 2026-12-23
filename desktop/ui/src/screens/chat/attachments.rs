@@ -18,15 +18,16 @@ use gelabber_call::Call;
 use gelabber_client::media_cache::safe_file_name;
 use gelabber_client::store::UploadState;
 use gelabber_client::{
-    Attachment, Author, DownloadError, FetchError, Gif, LinkPreview, Message, PreviewKind,
-    Progress, Timestamp,
+    Attachment, Author, AuthorKind, DownloadError, FetchError, Gif, LinkPreview, Message,
+    PreviewKind, Progress, Timestamp,
 };
 use gelabber_i18n::{chat as texts, common};
 use parking_lot::Mutex;
 use uuid::Uuid;
 
+use crate::bot_label::{self, BotLabel};
 use crate::icons::{self, Icon};
-use crate::images::{Fit, ImageState, Images, MAX_PIXELS, cover_uv};
+use crate::images::{Fit, INLINE, ImageState, Images, MAX_PIXELS, cover_uv};
 use crate::text::{Block, TextStyle};
 use crate::theme::{Colors, Theme, contrast, corner, mix};
 use crate::widgets::tooltip::{Side, Tooltip};
@@ -34,6 +35,7 @@ use crate::widgets::tooltip::{Side, Tooltip};
 use super::pictures::{self, PICTURE_BOX, UNKNOWN_BOX_HEIGHT};
 use super::player::{self, AudioAction, FilePlayer, VoiceRow};
 use super::text_file::{self, TextCard};
+use super::theme_card::ThemeCard;
 use super::video_player::{self, VideoRow};
 
 /// `DOWNLOAD_STARTED_MS`.
@@ -47,6 +49,10 @@ const FILE_PAD: f32 = FILE_H - 13.0 * 1.5;
 const PLAYER_INDENT: f32 = 6.0;
 pub(super) const FILE_STYLE: TextStyle = TextStyle::new(13.0, 600.0, 1.5);
 pub(super) const SIZE_STYLE: TextStyle = TextStyle::new(11.0, 400.0, 1.5);
+/// The corners of a picture.
+pub const RADIUS: f32 = 7.0;
+/// `.lr-attachment-play`.
+const PLAY_STYLE: TextStyle = TextStyle::new(11.0, 700.0, 1.5).tracking(0.04);
 /// `.lr-spoiler-label`.
 const SPOILER_STYLE: TextStyle = TextStyle::new(13.0, 700.0, 1.5);
 pub(super) const STATE_STYLE: TextStyle = TextStyle::new(12.0, 400.0, 1.5);
@@ -56,6 +62,15 @@ pub fn is_image(content_type: &str) -> bool {
         content_type,
         "image/jpeg" | "image/png" | "image/gif" | "image/webp"
     )
+}
+
+/// What a file is called: a voice message by what it is, any other by its
+/// name.
+pub(super) fn label(att: &Attachment) -> String {
+    match &att.voice {
+        Some(voice) => voice.name(),
+        None => att.filename.clone(),
+    }
 }
 
 /// `formatSize` ([`crate::rules::format_size`]) of a size the server sent.
@@ -184,16 +199,25 @@ pub enum MediaAction {
     /// Open in the browser (a link preview).
     External(String),
     /// Fetch through the app's session and save where the user says, as `name`.
-    Download { url: String, name: String },
+    Download {
+        url: String,
+        name: String,
+    },
     /// Fetch into the media cache and open in the system's program for it
     /// ([`open_outside`], GEL-271).
-    OpenOutside { id: Uuid, name: String },
+    OpenOutside {
+        id: Uuid,
+        name: String,
+    },
     /// Play, pause or go through an audio file.
     Audio(Uuid, AudioAction),
     /// Show more of a text file's lines in its card, or fewer again.
     ExpandText(Uuid, bool),
     /// Open a text file large.
     OpenText(Box<Attachment>),
+    /// Show the app in the theme of a file, or keep that theme (GEL-224).
+    TryTheme(Box<gelabber_client::Theme>),
+    KeepTheme(Box<gelabber_client::Theme>),
     /// Take every link preview off this message, for good.
     RemovePreviews(Uuid),
 }
@@ -242,6 +266,7 @@ pub struct Sender {
     pub message: Uuid,
     pub author: Uuid,
     pub name: String,
+    pub kind: AuthorKind,
     pub avatar: Option<String>,
     pub at: Timestamp,
 }
@@ -253,6 +278,7 @@ impl Sender {
             message,
             author: author.id,
             name: author.shown_name().to_owned(),
+            kind: author.kind(),
             avatar: author.avatar_url.clone(),
             at,
         }
@@ -598,6 +624,24 @@ enum Piece {
     Voice(Box<VoiceRow>),
     Video(Box<VideoRow>),
     Text(Box<TextCard>),
+    Theme(Box<ThemeCard>),
+}
+
+impl Piece {
+    fn width(&self) -> f32 {
+        match self {
+            Self::Image { size, .. }
+            | Self::Failed { size, .. }
+            | Self::CoveredPicture { size, .. } => size.x,
+            Self::Grid { cells, .. } => cells.iter().map(|c| c.rect.right()).fold(0.0, f32::max),
+            Self::CoveredFile(file) => file.size.x,
+            Self::File(file) => file.width,
+            Self::Voice(row) => row.width(),
+            Self::Video(row) => row.width(),
+            Self::Text(card) => card.size().x,
+            Self::Theme(card) => card.size().x,
+        }
+    }
 }
 
 struct Cell {
@@ -683,9 +727,18 @@ fn natural(ui: &Ui, images: &Images, url: &str) -> Option<Vec2> {
     images.natural(ui.ctx(), url, Fit::Inline)
 }
 
+/// How large a picture drawn `width` wide is decoded.
+fn decoded(width: f32) -> Fit {
+    if width > INLINE[0] {
+        Fit::Full
+    } else {
+        Fit::Inline
+    }
+}
+
 /// A picture that failed, not one still on its way up (`isPendingId`).
-fn failed(ui: &Ui, images: &Images, att: &Attachment, url: &str) -> bool {
-    !att.id.is_nil() && images.failed(ui.ctx(), url, Fit::Inline)
+pub(super) fn failed(ui: &Ui, images: &Images, att: &Attachment, url: &str, width: f32) -> bool {
+    !att.id.is_nil() && images.failed(ui.ctx(), url, decoded(width))
 }
 
 /// What the files' message and its reader add to them.
@@ -700,6 +753,8 @@ pub struct Around<'a> {
     /// A search hit's files: small pictures, and every other file as a row
     /// (`SmallAttachments`, GEL-141).
     pub small: bool,
+    /// A single file as large as the column is wide and this is high.
+    pub high: Option<f32>,
 }
 
 /// One picture of a message as a tile `size` large; the viewer steps through
@@ -732,6 +787,34 @@ pub(super) fn tile(
     }
 }
 
+/// The file `att` as large as `room`, and how wide that is; a picture opens
+/// with the others `among` its message's files.
+pub(super) fn large(
+    ui: &Ui,
+    images: &Images,
+    call: &Call,
+    (att, among): (&Attachment, &[Attachment]),
+    room: Vec2,
+    around: Around,
+) -> Option<(Media, f32)> {
+    let around = Around {
+        high: Some(room.y),
+        ..around
+    };
+    let mut media = layout(ui, images, call, std::slice::from_ref(att), room.x, around)?;
+    let (_, piece) = media.pieces.first_mut()?;
+    if let Piece::Image { gallery: open, .. } = piece {
+        let pictures: Vec<&Attachment> = among
+            .iter()
+            .filter(|a| is_image(&a.content_type))
+            .filter(|a| !covered(ui.ctx(), a, around.spoilers_shown))
+            .collect();
+        *open = gallery(&pictures);
+    }
+    let width = piece.width();
+    Some((media, width))
+}
+
 /// Lays out `attachments` in a column `width` wide.
 pub fn layout(
     ui: &Ui,
@@ -749,6 +832,7 @@ pub fn layout(
         editable,
         spoilers_shown,
         small,
+        high,
     } = around;
     let covered = |a: &Attachment| covered(ui.ctx(), a, spoilers_shown);
     let theme = Theme::of(ui.ctx());
@@ -771,7 +855,11 @@ pub fn layout(
         y += h;
     };
     let ppp = ui.ctx().pixels_per_point();
-    let image_box = |known| {
+    let image_box = |known: Option<Vec2>| {
+        if let Some(high) = high {
+            let size = known.unwrap_or(vec2(PICTURE_BOX, UNKNOWN_BOX_HEIGHT));
+            return (pictures::fit_large(size, vec2(width, high)), false);
+        }
         let (size, cropped) = image_box(known, width);
         let most = if small { SMALL_BOX } else { f32::INFINITY };
         (size * 1f32.min(most / size.max_elem()), cropped)
@@ -792,7 +880,7 @@ pub fn layout(
         let known = pictures::known_size(a);
         let (shape, _) = image_box(known);
         let url = pictures::inline_url(a, shape, ppp);
-        if failed(ui, images, a, &url) {
+        if failed(ui, images, a, &url, shape.x) {
             // The box the picture would have had.
             let (size, _) = image_box(known);
             push(
@@ -878,8 +966,12 @@ pub fn layout(
             continue;
         }
         if !small && video_player::plays(ui.ctx(), call, a) {
-            let row = VideoRow::layout(ui, call, a, width);
+            let row = VideoRow::layout(ui, call, a, width, high);
             push(&mut pieces, row.height(), Piece::Video(Box::new(row)));
+            continue;
+        }
+        if !small && let Some(card) = ThemeCard::layout(ui, images, a, width) {
+            push(&mut pieces, card.size().y, Piece::Theme(Box::new(card)));
             continue;
         }
         if !small && text_file::previews(a) {
@@ -983,24 +1075,25 @@ pub fn layout(
     })
 }
 
-fn paint_image(
+pub(super) fn paint_image(
     ui: &Ui,
     images: &Images,
     att: &Attachment,
     url: &str,
-    rect: Rect,
+    (rect, radius): (Rect, f32),
     cover: bool,
     play: bool,
 ) {
     let theme = Theme::of(ui.ctx());
     let painter = ui.painter();
-    let mut state = images.frame(ui.ctx(), url, play, Fit::Inline);
+    let fit = decoded(rect.width());
+    let mut state = images.frame(ui.ctx(), url, play, fit);
     // A fresh picture switches to its thumbnail once the server has made
     // it; the original already on screen stays until the thumbnail is in.
     let original = attachment_url(att.id);
     if !matches!(state, ImageState::Ready(_))
         && url != original
-        && let Some(texture) = images.peek(&original, Fit::Inline)
+        && let Some(texture) = images.peek(&original, fit)
     {
         state = ImageState::Ready(texture);
     }
@@ -1008,7 +1101,7 @@ fn paint_image(
         && let Some(color) = pictures::placeholder(att)
     {
         // The picture's average colour until it arrives (#574).
-        painter.rect_filled(rect.shrink(1.0), CornerRadius::same(6), color);
+        painter.rect_filled(rect.shrink(1.0), corner(radius - 1.0), color);
     }
     if let ImageState::Ready(texture) = state {
         let inner = rect.shrink(1.0);
@@ -1018,13 +1111,13 @@ fn paint_image(
             Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0))
         };
         painter.add(
-            egui::epaint::RectShape::filled(inner, CornerRadius::same(6), Color32::WHITE)
+            egui::epaint::RectShape::filled(inner, corner(radius - 1.0), Color32::WHITE)
                 .with_texture(texture.id(), uv),
         );
     }
     painter.rect_stroke(
         rect,
-        corner(7.0),
+        corner(radius),
         Stroke::new(1.0, theme.c.border),
         StrokeKind::Inside,
     );
@@ -1204,10 +1297,10 @@ fn cover_button(ui: &Ui, rect: Rect, id: egui::Id) -> bool {
 }
 
 /// A solid cover that says "Spoiler", in a picture's place.
-pub fn paint_spoiler(ui: &Ui, rect: Rect) {
+pub fn paint_spoiler(ui: &Ui, rect: Rect, radius: f32) {
     let c = Theme::of(ui.ctx()).c;
     ui.painter()
-        .rect_filled(rect, corner(7.0), mix(c.bg, c.text, 0.22));
+        .rect_filled(rect, corner(radius), mix(c.bg, c.text, 0.22));
     let label = Block::single(
         ui,
         texts::attachment_spoiler(),
@@ -1226,7 +1319,7 @@ pub fn paint_spoiler(ui: &Ui, rect: Rect) {
 /// [`paint_spoiler`] whose press reveals `files`. A file still on its way up
 /// has no id yet and stays covered.
 pub(super) fn paint_cover(ui: &Ui, rect: Rect, id: egui::Id, files: &[Uuid]) {
-    paint_spoiler(ui, rect);
+    paint_spoiler(ui, rect, RADIUS);
     if cover_button(ui, rect, id) {
         let sent = files.iter().filter(|file| !file.is_nil());
         reveal(ui.ctx(), sent.map(|file| spoiler_id(*file)));
@@ -1316,9 +1409,103 @@ fn picture_ring(ui: &Ui, response: &egui::Response, rect: Rect) {
     }
 }
 
-/// The browser animates pictures unless motion is reduced.
+/// Whether animated pictures play on their own; else they show a still that
+/// the reader starts (GEL-244).
 fn animate(ui: &Ui) -> bool {
-    !crate::screens::settings::prefs::get(ui.ctx()).reduced_motion
+    crate::theme::motion::autoplay(ui.ctx())
+}
+
+/// Whether an animated picture plays: the reader's choice, else on its own
+/// or while the pointer or the keyboard's focus is on it.
+fn picture_plays(chosen: Option<bool>, autoplay: bool, pointed: bool) -> bool {
+    chosen.unwrap_or(autoplay || pointed)
+}
+
+fn keyboard_focused(ui: &Ui, id: egui::Id) -> bool {
+    ui.memory(|m| m.has_focus(id)) && crate::widgets::keyboard_focus(ui.ctx())
+}
+
+/// An uploaded animation where nothing plays on its own: a still with a
+/// button that starts and stops it (`.lr-attachment-play`), as a click on
+/// the picture opens it large.
+struct Startable {
+    /// The picture's own widget.
+    picture: egui::Id,
+    playing: bool,
+}
+
+impl Startable {
+    fn new(
+        ui: &Ui,
+        images: &Images,
+        att: &Attachment,
+        url: &str,
+        rect: Rect,
+        picture: egui::Id,
+    ) -> Option<Self> {
+        let inline = att.animated && url == attachment_url(att.id);
+        if animate(ui) || !inline || images.capped(url, decoded(rect.width())) {
+            return None;
+        }
+        let chosen = shown(ui.ctx()).lock().pictures.get(&picture).copied();
+        let pointed = ui.rect_contains_pointer(rect)
+            || keyboard_focused(ui, picture)
+            || keyboard_focused(ui, Self::button(picture));
+        Some(Self {
+            picture,
+            playing: picture_plays(chosen, false, pointed),
+        })
+    }
+
+    fn button(picture: egui::Id) -> egui::Id {
+        picture.with("play")
+    }
+
+    fn paint(&self, ui: &Ui, att: &Attachment, rect: Rect) {
+        const ICON: f32 = 12.0;
+        let theme = Theme::of(ui.ctx());
+        let word = Block::single(ui, texts::attachment_animated(), PLAY_STYLE, Color32::WHITE);
+        let size = vec2(7.0 + ICON + 4.0 + word.width() + 7.0, 24.0);
+        let badge = Rect::from_min_size(rect.max - Vec2::splat(6.0) - size, size);
+        let response = ui.interact(badge, Self::button(self.picture), Sense::click());
+        let name = att.description.as_deref().unwrap_or(&att.filename);
+        response.widget_info(|| {
+            egui::WidgetInfo::selected(
+                egui::Role::Button,
+                true,
+                self.playing,
+                texts::gif_animation_label(name),
+            )
+        });
+        let painter = ui.painter();
+        painter.rect_filled(
+            badge,
+            corner(theme.radius.sm),
+            Color32::from_black_alpha(166),
+        );
+        let icon = if self.playing {
+            Icon::Pause
+        } else {
+            Icon::Play
+        };
+        let left = badge.left() + 7.0;
+        let at = pos2(left, badge.center().y - ICON / 2.0);
+        icons::paint(painter, icon, at, ICON, Color32::WHITE);
+        word.paint(
+            painter,
+            pos2(left + ICON + 4.0, badge.center().y - word.height() / 2.0),
+        );
+        if response.has_focus() && crate::widgets::keyboard_focus(ui.ctx()) {
+            crate::widgets::focus_ring(painter, badge, 3.0, &theme);
+        }
+        if response.hovered() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        }
+        if response.clicked() {
+            let state = shown(ui.ctx());
+            state.lock().pictures.insert(self.picture, !self.playing);
+        }
+    }
 }
 
 /// A 1px dashed rounded box (`border: 1px dashed`), dashes 3 and gaps 3.
@@ -1411,7 +1598,7 @@ fn paint_failed(
     );
     name_job.wrap.max_rows = 1;
     let name = Block::new(ui, name_job, TextStyle::new(13.0, 400.0, 1.5));
-    let said = if images.too_large(&attachment_url(att.id), Fit::Inline) {
+    let said = if images.too_large(&attachment_url(att.id), decoded(rect.width())) {
         texts::attachment_image_too_large(MAX_PIXELS / 1_000_000)
     } else {
         texts::attachment_image_failed().to_owned()
@@ -1558,7 +1745,7 @@ impl Media {
         id: egui::Id,
         text: &mut Option<egui::Response>,
     ) -> Option<MediaAction> {
-        let play = animate(ui);
+        let autoplay = animate(ui);
         let mut action = None;
         for (n, (y, piece)) in self.pieces.iter().enumerate() {
             let top = origin.y + y;
@@ -1572,12 +1759,15 @@ impl Media {
                     gallery,
                 } => {
                     let rect = Rect::from_min_size(pos2(origin.x, top), *size);
-                    paint_image(ui, images, att, url, rect, *cropped, play);
+                    let picture = id.with(("image", n));
+                    let start = Startable::new(ui, images, att, url, rect, picture);
+                    let play = start.as_ref().map_or(autoplay, |s| s.playing);
+                    paint_image(ui, images, att, url, (rect, RADIUS), *cropped, play);
                     paint_animated_badge(ui, att, url, rect);
-                    paint_capped_badge(ui, images, url, Fit::Inline, rect);
+                    paint_capped_badge(ui, images, url, decoded(rect.width()), rect);
                     let hovered = ui.rect_contains_pointer(rect);
                     paint_upload_badge(ui, rect, *upload);
-                    let response = ui.interact(rect, id.with(("image", n)), Sense::click());
+                    let response = ui.interact(rect, picture, Sense::click());
                     response.widget_info(|| {
                         egui::WidgetInfo::labeled(
                             egui::Role::Link,
@@ -1588,6 +1778,9 @@ impl Media {
                         )
                     });
                     picture_ring(ui, &response, rect);
+                    if let Some(start) = start {
+                        start.paint(ui, att, rect);
+                    }
                     if let Some(a) =
                         paint_alt_badge(ui, att, rect, id.with(("alt", n)), self.editable, hovered)
                     {
@@ -1649,7 +1842,7 @@ impl Media {
                             continue;
                         }
                         action = file_menu(ui, rect, att).or(action);
-                        if failed(ui, images, att, url) {
+                        if failed(ui, images, att, url, rect.width()) {
                             let cell_id = id.with(("cell-failed", n, i));
                             if let Some(a) = paint_failed(ui, images, att, rect, cell_id) {
                                 action = Some(a);
@@ -1661,7 +1854,13 @@ impl Media {
                             }
                             continue;
                         }
-                        paint_image(ui, images, att, url, rect, true, play);
+                        let picture = id.with(("cell", n, i));
+                        // Not under a "+N", which stands for more pictures.
+                        let start = (hidden == 0)
+                            .then(|| Startable::new(ui, images, att, url, rect, picture))
+                            .flatten();
+                        let play = start.as_ref().map_or(autoplay, |s| s.playing);
+                        paint_image(ui, images, att, url, (rect, RADIUS), true, play);
                         paint_animated_badge(ui, att, url, rect);
                         paint_capped_badge(ui, images, url, Fit::Inline, rect);
                         let hovered = ui.rect_contains_pointer(rect);
@@ -1669,7 +1868,7 @@ impl Media {
                             paint_more(ui, rect, hidden);
                         }
                         paint_upload_badge(ui, rect, *upload);
-                        let response = ui.interact(rect, id.with(("cell", n, i)), Sense::click());
+                        let response = ui.interact(rect, picture, Sense::click());
                         response.widget_info(|| {
                             let label = if hidden > 0 {
                                 texts::attachment_more(hidden)
@@ -1681,6 +1880,9 @@ impl Media {
                             egui::WidgetInfo::labeled(egui::Role::Link, true, label)
                         });
                         picture_ring(ui, &response, rect);
+                        if let Some(start) = start {
+                            start.paint(ui, att, rect);
+                        }
                         if let Some(a) = paint_alt_badge(
                             ui,
                             att,
@@ -1725,6 +1927,12 @@ impl Media {
                     }
                     let rect = Rect::from_min_size(at, card.size());
                     action = file_menu(ui, rect, card.att()).or(action);
+                }
+                Piece::Theme(card) => {
+                    let at = pos2(origin.x, top);
+                    let rect = Rect::from_min_size(at, card.size());
+                    let asked = card.paint(ui, at, id.with(("theme", n)));
+                    action = file_menu(ui, rect, card.att()).or(asked).or(action);
                 }
             }
         }
@@ -1936,7 +2144,7 @@ fn lightbox(
     ctx.memory_mut(|m| m.set_modal_layer(area.layer()));
     crate::widgets::opener::dialog_shown(ctx, area.layer());
     let first = crate::widgets::field::mounted(ctx, egui::Id::unique("gelabber-lightbox-open"));
-    let play = !crate::screens::settings::prefs::get(ctx).reduced_motion;
+    let play = !crate::theme::motion::reduced(ctx);
     area.show(ctx, |ui| {
         let backdrop = ui.allocate_rect(screen, Sense::click());
         ui.painter()
@@ -2156,12 +2364,19 @@ fn lightbox(
             let when = super::time::format_when(from.at, chrono::Utc::now());
             let when = Block::single(ui, &when, small, quiet);
             let name_style = TextStyle::new(14.0, 700.0, 1.35);
-            let name = line(&from.name, name_style, white, width - when.width() - 8.0);
+            let bot = BotLabel::of(ui, from.kind);
+            let bot_w = bot_label::width(bot.as_ref());
+            let room = width - when.width() - 8.0 - bot_w;
+            let name = line(&from.name, name_style, white, room);
             let file = line(&item.name, small, white, width);
             let top = bar.center().y - (name.height() + file.height()) / 2.0;
             name.paint(ui.painter(), pos2(left_edge, top));
+            if let Some(bot) = &bot {
+                let mid = top + name.height() / 2.0;
+                bot.paint(ui, pos2(left_edge + name.width(), mid));
+            }
             let beside = pos2(
-                left_edge + name.width() + 8.0,
+                left_edge + name.width() + bot_w + 8.0,
                 top + name.height() - when.height() - 1.0,
             );
             when.paint(ui.painter(), beside);
@@ -2169,7 +2384,8 @@ fn lightbox(
             let text = Rect::from_min_size(pos2(left_edge, top), vec2(width.max(10.0), 36.0));
             let sender = egui::Id::unique("gelabber-lightbox-sender");
             let response = ui.interact(text, sender, Sense::hover());
-            let said = format!("{}, {}", from.name, super::time::format_full(from.at));
+            let who = bot_label::spoken(&from.name, from.kind);
+            let said = format!("{who}, {}", super::time::format_full(from.at));
             crate::widgets::announce(&response, egui::Role::Label, &said);
         } else {
             let name = line(&item.name, style, white, title_right - left_edge);
@@ -2250,9 +2466,9 @@ pub fn gif_box(gif: &Gif) -> Vec2 {
     vec2((w * scale).round().max(1.0), (h * scale).round().max(1.0))
 }
 
-/// A GIF message (`GifMessageButton`): it plays, unless motion is reduced,
-/// then the still with the "GIF" badge plays while hovered; a click
-/// starts or stops it for good.
+/// A GIF message (`GifMessageButton`): it plays on its own ([`animate`]),
+/// else the still with the "GIF" badge plays while hovered or focused; a
+/// click starts or stops it for good.
 pub fn paint_gif(
     ui: &mut Ui,
     images: &Images,
@@ -2271,7 +2487,8 @@ pub fn paint_gif(
     });
     let state = shown(ui.ctx());
     let chosen = state.lock().gifs.get(&message).copied();
-    let playing = chosen.unwrap_or(animate(ui) || response.hovered());
+    let pointed = response.hovered() || keyboard_focused(ui, response.id);
+    let playing = picture_plays(chosen, animate(ui), pointed);
     if response.clicked() {
         state.lock().gifs.insert(message, !playing);
     }
@@ -2361,12 +2578,6 @@ pub fn hides_link_text(content: &str, previews: &[LinkPreview]) -> bool {
         ),
         _ => false,
     }
-}
-
-/// Whether an animated preview picture plays: the reader's choice, else
-/// unless motion is reduced, else while hovered (`GifMessageButton`).
-fn picture_plays(chosen: Option<bool>, reduced: bool, hovered: bool) -> bool {
-    chosen.unwrap_or(!reduced || hovered)
 }
 
 /// `linkFileName`: the last non-empty path segment, percent-decoded and
@@ -2929,7 +3140,8 @@ impl PictureCard {
         }
         let playing = self.animated && {
             let chosen = shown(ui.ctx()).lock().pictures.get(&id).copied();
-            picture_plays(chosen, !animate(ui), response.hovered())
+            let pointed = response.hovered() || keyboard_focused(ui, id);
+            picture_plays(chosen, animate(ui), pointed)
         };
         ui.painter().rect_filled(rect, corner(7.0), c.panel);
         if let ImageState::Ready(texture) =
@@ -3082,7 +3294,7 @@ impl MediaCard {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use egui_kittest::kittest::Queryable as _;
+    use egui_kittest::kittest::{NodeT as _, Queryable as _};
 
     /// "Öffnen" goes by the name the file is saved under: a name that
     /// loses its extension there is no video and no audio.
@@ -3221,6 +3433,52 @@ mod tests {
     }
 
     /// A GIF89a, 1×1, two frames (red, then blue), 10 s each, looping.
+    fn serve_attachment(id: Uuid, bytes: Vec<u8>) -> String {
+        let path: &'static str = attachment_url(id).leak();
+        crate::images::tests::serve(vec![(path, bytes)])
+    }
+
+    /// A theme file shows the theme (GEL-224) in the room its text had while
+    /// it loaded; one that is none, or is only called something else, stays
+    /// a text file.
+    #[test]
+    fn a_theme_file_shows_the_theme() {
+        const THEME: &str = r##"{"version":1,"id":"custom-1","name":"Strand","mode":"light",
+            "style":"soft","colors":{"background":"#fdf6e3","panel":"#f5ecd2",
+            "surface":"#ebe0c2","rail":"#e5d9b8","text":"#2b2a26","muted":"#5c5747",
+            "accent":"#0b6e99","border":"#cfc3a0"}}"##;
+        // Takes the request and never answers.
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a port");
+        let silent = format!("http://{}", listener.local_addr().expect("its address"));
+        let card = "Theme „Strand“";
+        for (name, text, shown) in [
+            ("Strand.gelabber-theme.json", THEME, true),
+            ("Strand.Gelabber-Theme.JSON", THEME, true),
+            ("Strand.gelabber-theme.json", r#"{"name":"Strand"}"#, false),
+            ("Strand.json", THEME, false),
+        ] {
+            let theme = attachment(1, name, "application/json");
+            let origin = serve_attachment(theme.id, text.into());
+            // Where the file under it starts tells how high it is.
+            let files = vec![theme, attachment(2, "danach.zip", "application/zip")];
+            let under = |h: &egui_kittest::Harness<'_>| {
+                let label = format!("danach.zip {}", format_size(2048));
+                h.get_by_label(&label).rect().top()
+            };
+            let (loading, _) = served_harness(files.clone(), None, &silent);
+            assert!(loading.query_by_label(card).is_none());
+            let (mut harness, images) = served_harness(files, None, &origin);
+            settle(&mut harness, &images);
+            assert_eq!(harness.query_by_label(card).is_some(), shown, "{name}");
+            let open = format!("Öffnen: {name}");
+            assert_eq!(harness.query_by_label(&open).is_none(), shown, "{name}");
+            if shown {
+                let moved = under(&harness) - under(&loading);
+                assert!(moved.abs() < 0.5, "{name} moves by {moved}");
+            }
+        }
+    }
+
     fn two_frames() -> Vec<u8> {
         crate::images::tests::animated_gif(1, 1, 2)
     }
@@ -3486,11 +3744,77 @@ mod tests {
 
     #[test]
     fn reduced_motion_waits_for_hover_or_click() {
-        assert!(!picture_plays(None, true, false));
-        assert!(picture_plays(None, true, true));
-        assert!(picture_plays(Some(true), true, false));
-        assert!(!picture_plays(Some(false), false, true));
-        assert!(picture_plays(None, false, false));
+        assert!(!picture_plays(None, false, false));
+        assert!(picture_plays(None, false, true));
+        assert!(picture_plays(Some(true), false, false));
+        assert!(!picture_plays(Some(false), true, true));
+        assert!(picture_plays(None, true, false));
+    }
+
+    /// What the mouse and the keyboard do to an upload where nothing plays
+    /// on its own (GEL-244).
+    fn an_upload_waits_to_be_started(stop: impl Fn(&egui::Context)) {
+        let of = Uuid::from_u128(1);
+        let origin = serve_attachment(of, two_frames());
+        let att = Attachment {
+            animated: true,
+            thumbnail: true,
+            width: Some(300),
+            height: Some(200),
+            ..attachment(1, "katze.gif", "image/gif")
+        };
+        let (mut harness, images) = served_harness(vec![att], None, &origin);
+        stop(&harness.ctx);
+        settle(&mut harness, &images);
+        let name = "katze.gif, Animation";
+        let plays = |h: &egui_kittest::Harness<'_>| {
+            let node = h.get_by_label(name).accesskit_node();
+            node.toggled() == Some(egui::accesskit::Toggled::True)
+        };
+        assert!(!plays(&harness), "at rest");
+
+        let picture = harness.get_by_label("katze.gif vergrößern").rect();
+        harness.hover_at(picture.left_top() + vec2(30.0, 30.0));
+        harness.run_steps(2);
+        assert!(plays(&harness), "under the pointer");
+        harness.hover_at(pos2(690.0, 490.0));
+        harness.run_steps(2);
+        assert!(!plays(&harness), "the pointer left");
+
+        harness.key_press(egui::Key::Tab);
+        harness.run_steps(3);
+        assert!(plays(&harness), "with the keyboard on it");
+
+        // As the button says: pressed while it plays, it stops for good.
+        let button = harness.get_by_label(name).rect().center();
+        for playing in [false, true] {
+            crate::app::testkit::press_at(&mut harness, button);
+            harness.run_steps(2);
+            assert_eq!(plays(&harness), playing);
+            harness.hover_at(pos2(690.0, 490.0));
+            harness.run_steps(2);
+            assert_eq!(plays(&harness), playing, "stays as chosen");
+        }
+    }
+
+    #[test]
+    fn an_upload_waits_with_autoplay_off() {
+        an_upload_waits_to_be_started(|ctx| {
+            crate::screens::settings::messages::show(
+                ctx,
+                gelabber_client::DisplaySettings {
+                    autoplay_gifs: false,
+                    ..Default::default()
+                },
+            );
+        });
+    }
+
+    #[test]
+    fn an_upload_waits_under_reduced_motion() {
+        use crate::screens::settings::prefs::{self, Motion};
+        let _config = crate::platform::paths::testing::TempConfig::new("upload-motion");
+        an_upload_waits_to_be_started(|ctx| prefs::update(ctx, |p| p.motion = Motion::Reduce));
     }
 
     #[test]

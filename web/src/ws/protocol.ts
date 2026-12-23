@@ -2,7 +2,7 @@
 // Chat events stay on `op: "e"`. Presence/typing are live-only (`p` / `y`).
 // Signaling is `op: "sig"` — live only.
 
-import type { Locale } from "../i18n/locale.ts";
+import type { Locale, TimeFormat } from "../i18n/locale.ts";
 
 export type EventType = "c" | "e" | "d";
 
@@ -64,6 +64,24 @@ export type LivePreviewFrame = {
   n?: number;
 };
 
+/** The whiteboard of server `s` (GEL-284): open on this socket (`on`), or its
+ * change `n`; checked in whiteboard/elements.ts. */
+export type WhiteboardFrame = {
+  op: "wb";
+  s: string;
+  [field: string]: unknown;
+};
+
+/** Where `u` points on the whiteboard of server `s`, in board units; without
+ * a place they closed it on that device. */
+export type WhiteboardCursorFrame = {
+  op: "wbc";
+  s: string;
+  u: string;
+  x?: number;
+  y?: number;
+};
+
 export type SigClientFrame = {
   op: "sig";
   t: Exclude<SigType, "r" | "sm" | "sd">;
@@ -76,6 +94,10 @@ export type SigClientFrame = {
   /** `t: "j"`: take the call over (GEL-304): every other device of the
    * account loses its seat. Only on the join the user chose it for. */
   x?: true;
+  /** `t: "j"`: "Anrufen" in a conversation (GEL-322): starts its call and
+   * rings the others. Only on that join; any other one joins a call that
+   * runs. */
+  ring?: true;
   /** `t: "seat"`: the seat to take in the room view (GEL-205). */
   seat?: number;
   /** `t: "q"`: what limits the own Live (GEL-226); `null` is nothing. */
@@ -106,6 +128,9 @@ export type ClientFrame =
    * `c`: the conversation it shows there, for the account's `nf` (GEL-125). */
   | { op: "f"; on: boolean; c?: string }
   | { op: "y"; s: string; c: string; on: boolean }
+  /** Opens or closes a server's whiteboard; the own pointer on it. */
+  | { op: "wb"; s: string; on: boolean }
+  | { op: "wbc"; s: string; x: number; y: number }
   | VoiceStatusFrame
   | SigClientFrame;
 
@@ -153,11 +178,16 @@ export type ErrFrame = {
   e: string;
   /** Why, where `e` alone does not say: "channel_full" (GEL-158). On a
    * refused `vst` "voice_status" (GEL-162), on a refused seat of the room view
-   * "voice_seat" (GEL-205): being in the call is not concerned. */
+   * "voice_seat" (GEL-205): being in the call is not concerned. On a
+   * whiteboard that was not opened "whiteboard" (GEL-284): the server's topic
+   * is not. */
   r?: string;
   s?: string;
   c?: string;
 };
+
+/** The `r` of an `err` about opening a whiteboard. */
+export const WHITEBOARD_REFUSED = "whiteboard";
 
 export type PresenceEntry = { u: string; st: PresenceStatus };
 
@@ -189,6 +219,17 @@ export type PinFrame = {
   on: boolean;
 };
 
+/** Post `p` of forum `c` is new or changed, or with `x` was deleted
+ * (GEL-272). To the subscribers of the forum and of the post; it is not
+ * replayed after a gap. */
+export type PostFrame = {
+  op: "po";
+  s: string;
+  c: string;
+  p: string;
+  x?: true;
+};
+
 /** Frames for every socket of the account, whatever it subscribed to. */
 export type AccountFrame =
   | {
@@ -203,6 +244,11 @@ export type AccountFrame =
       op: "ns";
     }
   | {
+      /** How the account's clients show messages changed on some device
+       * (GEL-244): fetch it again. */
+      op: "ds";
+    }
+  | {
       /** Read positions moved on some device (#244). */
       op: "rd";
       d: ReadSync[];
@@ -211,6 +257,11 @@ export type AccountFrame =
       /** The account's language changed on some device. */
       op: "lc";
       l: Locale;
+    }
+  | {
+      /** The account's time format changed on some device (GEL-260). */
+      op: "tf";
+      f: TimeFormat;
     }
   | {
       /** The account's manual presence (#590) changed on some device or
@@ -229,6 +280,14 @@ export type AccountFrame =
        * (GEL-160). */
       op: "ra";
       s: string;
+    }
+  | {
+      /** The account confirmed a content warning in server `s` on some
+       * device (GEL-264): that of channel `c`, or without `c` the 18+
+       * server's own. */
+      op: "ca";
+      s: string;
+      c?: string;
     }
   | {
       /** The account's request to join server `s`, named `n`, was declined;
@@ -290,6 +349,12 @@ export type AccountFrame =
       /** Who may send the account message and friend requests changed
        * (GEL-320): fetch `/api/privacy` again. */
       op: "pv";
+    }
+  | {
+      /** The account's themes changed on some device (GEL-220) and are at
+       * revision `n` now. */
+      op: "th";
+      n: number;
     }
   | {
       /** The account arranged its servers anew on some device (GEL-189,
@@ -361,6 +426,28 @@ export type AccountFrame =
       n?: unknown;
     }
   | {
+      /** With `n` someone calls in conversation `c` (GEL-322); `n` is
+       * checked where it is applied (voice/ring.ts). Without it the ring is
+       * over: answered on some device, or the call ended. */
+      op: "cr";
+      c: string;
+      n?: unknown;
+    }
+  | {
+      /** How the ring of the account's own call in conversation `c` goes
+       * (GEL-322), all of it each time; checked in voice/callRing.ts. */
+      op: "cs";
+      c: string;
+      left?: unknown;
+      people?: unknown;
+    }
+  | {
+      /** News of a server event the account is going to (GEL-280); `n` is
+       * checked where it is announced (events/notices.ts). */
+      op: "ev";
+      n: unknown;
+    }
+  | {
       /** The call moved to another device of the account (GEL-304), to
        * channel `c` of server `s`: this socket lost its seat. */
       op: "vm";
@@ -371,12 +458,27 @@ export type AccountFrame =
       /** A moderator took this socket's seat in channel `c` of server `s`
        * (GEL-145): disconnected it, or with `to` moved it to that channel
        * of the same server. `r: "afk"`: nobody did, the server moved an
-       * idle member to its AFK channel (GEL-198). */
+       * idle member to its AFK channel (GEL-198). `r: "call_closed"`: the
+       * user may no longer be in the conversation's call (GEL-322). */
       op: "vr";
       s: string;
       c: string;
       to?: string;
       r?: string;
+    }
+  | {
+      /** The forum posts the account follows changed (GEL-272): fetch the
+       * unread rows again. */
+      op: "fp";
+    }
+  | {
+      /** Message `d` mentions the account in post `t` of forum `c`, which it
+       * may not follow (GEL-272). Checked where it is applied. */
+      op: "mp";
+      s: string;
+      c: string;
+      t: string;
+      d: unknown;
     };
 
 /** A conversation's new read position, as `PUT …/read` answers it. */
@@ -415,8 +517,11 @@ export type ServerFrame =
   | PresenceFrame
   | TypingFrame
   | PinFrame
+  | PostFrame
   | VoiceStatusFrame
   | LivePreviewFrame
+  | WhiteboardFrame
+  | WhiteboardCursorFrame
   | AccountFrame;
 
 export function topicKey(topic: Topic): string {
@@ -450,16 +555,21 @@ export function decode(raw: string): ServerFrame | null {
     op === "pin" ||
     op === "vst" ||
     op === "lp" ||
+    op === "wb" ||
+    op === "wbc" ||
     op === "resync" ||
     op === "dm" ||
     op === "group" ||
     op === "ns" ||
+    op === "ds" ||
     op === "rd" ||
     op === "lc" ||
+    op === "tf" ||
     op === "pm" ||
     op === "jn" ||
     op === "jd" ||
     op === "ra" ||
+    op === "ca" ||
     op === "jq" ||
     op === "fl" ||
     op === "rh" ||
@@ -468,6 +578,7 @@ export function decode(raw: string): ServerFrame | null {
     op === "bl" ||
     op === "nn" ||
     op === "pv" ||
+    op === "th" ||
     op === "so" ||
     op === "sc" ||
     op === "bm" ||
@@ -478,8 +589,14 @@ export function decode(raw: string): ServerFrame | null {
     op === "om" ||
     op === "rx" ||
     op === "rg" ||
+    op === "cr" ||
+    op === "cs" ||
+    op === "ev" ||
     op === "vm" ||
-    op === "vr"
+    op === "vr" ||
+    op === "po" ||
+    op === "fp" ||
+    op === "mp"
   ) {
     if (op === "p") return presenceFrame(value as PresenceFrame);
     return value as ServerFrame;

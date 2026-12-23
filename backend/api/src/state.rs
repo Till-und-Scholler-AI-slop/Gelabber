@@ -132,13 +132,17 @@ pub struct AppState {
     pub(crate) measure_worker_started: Arc<AtomicBool>,
     pub(crate) server_tag_worker_started: Arc<AtomicBool>,
     pub(crate) join_request_worker_started: Arc<AtomicBool>,
+    pub(crate) stats_worker_started: Arc<AtomicBool>,
     pub(crate) presence_worker_started: Arc<AtomicBool>,
     pub(crate) afk_worker_started: Arc<AtomicBool>,
+    pub(crate) call_worker_started: Arc<AtomicBool>,
     /// The sending of scheduled messages (`messages::scheduled`).
     pub(crate) scheduled_worker_started: Arc<AtomicBool>,
     pub(crate) poll_worker_started: Arc<AtomicBool>,
     /// The reminders of saved messages (`messages::bookmarks`).
     pub(crate) reminder_worker_started: Arc<AtomicBool>,
+    /// The starts of server events (`servers::events`).
+    pub(crate) event_worker_started: Arc<AtomicBool>,
     /// How long one media ticket keeps the session's media authority
     /// renewed (`media::MEDIA_DEMAND`).
     pub media_demand: Duration,
@@ -199,13 +203,21 @@ pub struct Workers {
     pub polls: Option<Duration>,
     /// The reminders of saved messages (`messages::bookmarks`).
     pub reminders: Option<Duration>,
+    /// The starts of server events, and the end of old ones
+    /// (`servers::events`).
+    pub events: Option<Duration>,
     /// The moves of idle members to the AFK channel (`servers::afk`).
     pub afk: Option<Duration>,
+    /// The end of calls in conversations (`dms::calls`), between wakes.
+    pub calls: Option<Duration>,
     /// The announcements of changed server tags (`directory::tags`).
     pub server_tags: Option<Duration>,
     /// The trailing notices of new join requests, and the end of the
     /// history of decided ones (`directory::requests`).
     pub join_requests: Option<Duration>,
+    /// The writing of voice time and the end of old weeks
+    /// (`servers::stats`).
+    pub server_stats: Option<Duration>,
 }
 
 impl Workers {
@@ -228,9 +240,12 @@ impl Workers {
             scheduled_messages: None,
             polls: None,
             reminders: None,
+            events: None,
             afk: None,
+            calls: None,
             server_tags: None,
             join_requests: None,
+            server_stats: None,
         }
     }
 }
@@ -254,9 +269,12 @@ impl Default for Workers {
             scheduled_messages: Some(crate::messages::scheduled::TICK),
             polls: Some(crate::messages::polls::TICK),
             reminders: Some(crate::messages::bookmarks::TICK),
+            events: Some(crate::servers::events::TICK),
             afk: Some(crate::servers::afk::SWEEP_EVERY),
+            calls: Some(crate::dms::calls::TICK),
             server_tags: Some(crate::directory::tags::TICK),
             join_requests: Some(crate::directory::requests::SWEEP_EVERY),
+            server_stats: Some(crate::servers::stats::SWEEP_EVERY),
         }
     }
 }
@@ -283,9 +301,12 @@ pub enum Worker {
     ScheduledMessages,
     Polls,
     Reminders,
+    Events,
     Afk,
+    Calls,
     ServerTags,
     JoinRequests,
+    ServerStats,
 }
 
 /// The background workers that finished a pass in this process; a pass
@@ -473,11 +494,14 @@ impl AppState {
             measure_worker_started: Arc::new(AtomicBool::new(false)),
             server_tag_worker_started: Arc::new(AtomicBool::new(false)),
             join_request_worker_started: Arc::new(AtomicBool::new(false)),
+            stats_worker_started: Arc::new(AtomicBool::new(false)),
             presence_worker_started: Arc::new(AtomicBool::new(false)),
             afk_worker_started: Arc::new(AtomicBool::new(false)),
+            call_worker_started: Arc::new(AtomicBool::new(false)),
             scheduled_worker_started: Arc::new(AtomicBool::new(false)),
             poll_worker_started: Arc::new(AtomicBool::new(false)),
             reminder_worker_started: Arc::new(AtomicBool::new(false)),
+            event_worker_started: Arc::new(AtomicBool::new(false)),
             media_demand: crate::media::MEDIA_DEMAND,
             server_lock_wait: crate::servers::membership::SERVER_LOCK_WAIT,
             workers: Workers::default(),

@@ -344,6 +344,9 @@ export function isContinued(
   // from, so each starts a group.
   if (message.reply || message.forward) return false;
   if (previous.author.id !== message.author.id) return false;
+  // A webhook's message can go by a name of its own (GEL-337).
+  if (message.author.webhook && previous.author.name !== message.author.name)
+    return false;
   const delta =
     Date.parse(message.created_at) - Date.parse(previous.created_at);
   return delta >= 0 && delta < 5 * 60 * 1000;

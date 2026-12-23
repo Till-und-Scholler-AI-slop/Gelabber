@@ -153,8 +153,15 @@ function answer(path, count) {
     path === "/api/users/me/blocks"
   )
     return [];
-  if (path === "/api/me/themes")
-    return { version: 1, revision: 1, active: "dark", customThemes: [] };
+  if (path === "/api/me/themes/v2")
+    return {
+      version: 2,
+      revision: 1,
+      active: "dark",
+      system: { light: "light", dark: "dark" },
+      useServerAccents: true,
+      customThemes: [],
+    };
   if (path === "/api/friends")
     return { friends: [], incoming: [], outgoing: [] };
   const profile = /^\/api\/users\/([^/]+)$/.exec(path)?.[1];

@@ -8,6 +8,7 @@ pub mod call_bar;
 pub mod camera_preview;
 pub mod chat;
 pub mod chips;
+pub mod conversation;
 pub mod diagnostics;
 pub mod dialogs;
 pub(crate) mod entry;
@@ -41,3 +42,5 @@ pub use page::show;
 mod tests;
 #[cfg(test)]
 mod tests_chat;
+#[cfg(test)]
+mod tests_conversation;

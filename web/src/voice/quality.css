@@ -342,11 +342,6 @@
 .media-gate-state {
   grid-column: 1 / -1;
 }
-@media (prefers-reduced-motion: reduce) {
-  .media-gate-level {
-    transition: none;
-  }
-}
 /* A shortcut's buttons (ShortcutSettings.tsx). */
 .shortcut-buttons {
   display: flex;

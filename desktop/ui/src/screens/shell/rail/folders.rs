@@ -2,19 +2,19 @@
 //! components/RailFolder.tsx): the rows the rail shows, a folder's tile,
 //! and the panel behind an open folder's servers.
 
-use egui::{Id, Rect, Response, Ui, Vec2, pos2};
+use egui::{Id, Rangef, Rect, Response, Ui, Vec2};
 use gelabber_client::{Badge, RailFolder, RailItem, RailLayout};
 use gelabber_i18n::{intl, shell};
 use uuid::Uuid;
 
-use super::{ROW, Server};
+use super::Server;
 use crate::app::AppCtx;
 use crate::icons::{self, Icon};
 use crate::initials::tile_initials;
 use crate::screens::shell::common;
 use crate::screens::shell::row_menu::{self, Owner};
 use crate::text::TextStyle;
-use crate::theme::{Theme, corner, mix, role_color};
+use crate::theme::{Theme, corner, mix};
 use crate::widgets::count_badge;
 use crate::widgets::tooltip::{Side, Tooltip};
 
@@ -109,19 +109,16 @@ pub(in crate::screens::shell) fn label(look: &RailFolder, names: &[&str]) -> Str
     }
 }
 
-/// The panel behind the open folder's tile and those of its `servers`,
-/// from the row's upper edge on.
-pub(super) fn panel(ui: &Ui, theme: &Theme, look: &RailFolder, servers: usize, row: Rect) {
+/// The panel behind the open folder's tile and those of its servers, on the
+/// rail `x` wide.
+pub(super) fn panel(ui: &Ui, theme: &Theme, look: &RailFolder, x: Rangef, y: Rangef) {
     let c = theme.c;
-    let rect = Rect::from_min_max(
-        pos2(row.left() + 6.0, row.top() + 4.0),
-        // Up to the rail's border.
-        pos2(
-            row.right() - 1.0 - 6.0,
-            row.top() + ROW * (servers + 1) as f32 - 4.0,
-        ),
-    );
-    let color = look.role_color().and_then(role_color).unwrap_or(c.muted);
+    // Up to the rail's border.
+    let rect = Rect::from_x_y_ranges(x.min + 6.0..=x.max - 1.0 - 6.0, y);
+    let color = look
+        .role_color()
+        .and_then(|color| theme.role_color(color))
+        .unwrap_or(c.muted);
     ui.painter().rect_filled(
         rect,
         corner(theme.radius.lg + 4.0),
@@ -174,7 +171,10 @@ impl<'a> Folder<'a> {
     /// colour; open, a folder in it.
     pub fn face(&self, ui: &Ui, app: &AppCtx, theme: &Theme, tile: Rect) {
         let c = theme.c;
-        let color = self.look.role_color().and_then(role_color);
+        let color = self
+            .look
+            .role_color()
+            .and_then(|color| theme.role_color(color));
         if self.open {
             let ink = mix(c.text, color.unwrap_or(c.muted), 0.7);
             icons::paint_centered(ui.painter(), Icon::Folder, tile, 22.0, ink);

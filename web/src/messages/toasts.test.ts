@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { MENTION_HOLD_MS, TOAST_HOLD_MS } from "./notify.ts";
 import {
+  EVENT_START_HOLD_MS,
   RELEASE_MIN_MS,
   resetMessageToastsForTests,
   useMessageToasts,
@@ -69,6 +70,18 @@ describe("message toast store", () => {
       about: { ...reaction.about, kind: "reminder" },
     });
     expect(useMessageToasts.getState().toasts).toHaveLength(4);
+  });
+
+  it("keeps the start of an event for a minute (GEL-280)", () => {
+    vi.useFakeTimers();
+    useMessageToasts.getState().push({
+      ...sample,
+      event: { news: "started", channelId: "v1", voice: "Sofa" },
+    });
+    vi.advanceTimersByTime(EVENT_START_HOLD_MS - 1);
+    expect(useMessageToasts.getState().toasts).toHaveLength(1);
+    vi.advanceTimersByTime(1);
+    expect(useMessageToasts.getState().toasts).toHaveLength(0);
   });
 
   it("pauses while pointed at or focused, and resumes with time to read", () => {

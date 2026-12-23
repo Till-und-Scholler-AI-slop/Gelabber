@@ -151,7 +151,7 @@ it("explains the prefixes under the field and follows them", async () => {
   await expect
     .element(page.getByRole("combobox"))
     .toHaveAccessibleDescription(
-      "Beginne mit # für Textkanäle, ! für Sprachkanäle, * für Server oder @ für Personen.",
+      "Beginne mit # für Textkanäle und Foren, ! für Sprachkanäle, * für Server oder @ für Personen.",
     );
   await expect
     .element(page.getByRole("option", { name: /Jonas/ }))

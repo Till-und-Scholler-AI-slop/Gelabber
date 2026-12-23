@@ -57,6 +57,25 @@ describe("app shell", () => {
     });
   });
 
+  it("offers the app where text, links, pictures, videos and PDFs are shared", () => {
+    // GEL-348: the worker (public/sw.js) reads these fields.
+    expect(manifest.share_target).toEqual({
+      action: "/share",
+      method: "POST",
+      enctype: "multipart/form-data",
+      params: {
+        text: "text",
+        url: "url",
+        files: [
+          {
+            name: "files",
+            accept: ["image/*", "video/*", "application/pdf"],
+          },
+        ],
+      },
+    });
+  });
+
   it("names icons that exist at the size it states", () => {
     const icons = [...link("apple-touch-icon"), ...link("icon")];
     for (const icon of icons) {

@@ -12,19 +12,30 @@ vi.mock("@tanstack/react-router", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@tanstack/react-router")>()),
   useParams: () => route,
   useNavigate: () => () => Promise.resolve(),
+  useLocation: () => null,
 }));
 vi.mock("../components/MessagePane.tsx", () => ({
-  MessagePane: (props: { title: ReactNode; actions?: ReactNode }) => (
+  MessagePane: (props: {
+    title: ReactNode;
+    actions?: ReactNode;
+    notice?: ReactNode;
+  }) => (
     <>
       <header>
         {props.title}
         {props.actions}
       </header>
+      {props.notice}
       <textarea aria-label="Nachricht" />
     </>
   ),
 }));
 vi.mock("../components/TypingBar.tsx", () => ({ TypingBar: () => null }));
+const joinCall = vi.hoisted(() => vi.fn());
+vi.mock("../voice/joinChannel.ts", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../voice/joinChannel.ts")>()),
+  joinCall,
+}));
 vi.mock("../ws/useLive.ts", () => ({ useTypingInput: () => ({}) }));
 
 import "../index.css";
@@ -37,6 +48,9 @@ import { toggleDmProfile } from "../components/memberPanelState.ts";
 import { dmKeys } from "../dms/queries.ts";
 import type { DirectMessage } from "../dms/types.ts";
 import { friendKeys } from "../friends/queries.ts";
+import { applyCallStatus, forgetLeftCallRing } from "../voice/callRing.ts";
+import { applyVoiceJoin, resetVoiceRoster } from "../voice/roster.ts";
+import { IDLE_VOICE, useVoice } from "../voice/voiceStore.ts";
 import { DmChannelPage } from "./DmChannelPage.tsx";
 
 const created_at = "2026-12-01T00:00:00Z";
@@ -272,5 +286,103 @@ describe("the profile column next to a direct message", () => {
     } finally {
       await page.viewport(1280, 800);
     }
+  });
+});
+
+// GEL-322: calling from the conversation's page.
+describe("the call of a direct message", () => {
+  const start = () => page.getByRole("button", { name: "Anrufen" });
+  const set = (extra: Partial<DirectMessage>) =>
+    client.setQueryData(
+      key((u, g) => dmKeys.detail(u, g, "d1")),
+      { ...dm("d1", "Bea"), ...extra },
+    );
+
+  beforeEach(async () => {
+    joinCall.mockClear();
+    // Room for the messages beside the stage.
+    await page.viewport(1280, 800);
+  });
+  afterEach(() => {
+    useVoice.setState({ ...IDLE_VOICE }, true);
+    forgetLeftCallRing();
+    resetVoiceRoster();
+  });
+
+  it("offers „Anrufen“ only where the server says a call is possible", async () => {
+    await show("d1");
+    await expect.element(toggle()).toBeVisible();
+    // A server before v0.32 says nothing about calls.
+    expect(start().query()).toBeNull();
+    set({ callable: true });
+    await expect.element(start()).toBeVisible();
+    await start().click();
+    expect(joinCall.mock.calls).toEqual([
+      [{ serverId: "d1", channelId: "d1", channelName: "Bea", ring: true }],
+    ]);
+    set({ callable: false });
+    await expect.element(start()).not.toBeInTheDocument();
+    set({ callable: true, blocked: true });
+    await expect.element(toggle()).toBeVisible();
+    expect(start().query()).toBeNull();
+  });
+
+  it("says that a call runs, with how many, and joins it without a ring", async () => {
+    set({ callable: true });
+    applyVoiceJoin("d1", "bea", "d1");
+    await show("d1");
+    await expect
+      .element(page.getByText("Anruf läuft · 1 Person", { exact: true }))
+      .toBeVisible();
+    applyVoiceJoin("d1", "lena", "d1");
+    await expect
+      .element(page.getByText("Anruf läuft · 2 Personen", { exact: true }))
+      .toBeVisible();
+    expect(start().query()).toBeNull();
+    await page.getByRole("button", { name: "Beitreten" }).click();
+    expect(joinCall.mock.calls).toEqual([
+      [{ serverId: "d1", channelId: "d1", channelName: "Bea" }],
+    ]);
+  });
+
+  it("shows the stage beside the messages, and what became of the ring", async () => {
+    set({ callable: true });
+    applyVoiceJoin("d1", "lena", "d1");
+    useVoice.setState({
+      status: "joined",
+      serverId: "d1",
+      channelId: "d1",
+      channelName: "Bea",
+    });
+    applyCallStatus({
+      op: "cs",
+      c: "d1",
+      left: 30_000,
+      people: { bea: "ringing" },
+    });
+    await show("d1");
+    const called = page.getByRole("list", { name: "Angerufene Personen" });
+    await expect.element(called.getByText("Klingelt …")).toBeVisible();
+    await expect
+      .element(called.getByText("Bea", { exact: true }))
+      .toBeVisible();
+    await expect.element(page.getByLabelText("Nachricht")).toBeVisible();
+    expect(page.getByText("Anruf läuft").query()).toBeNull();
+
+    applyCallStatus({ op: "cs", c: "d1", left: 0, people: { bea: "ringing" } });
+    await expect.element(called.getByText("Keine Antwort")).toBeVisible();
+    applyCallStatus({
+      op: "cs",
+      c: "d1",
+      left: 0,
+      people: { bea: "declined" },
+    });
+    await expect.element(called.getByText("Abgelehnt")).toBeVisible();
+    await expect
+      .element(page.getByText("Im Anruf", { exact: true }))
+      .toBeVisible();
+    // Whoever comes is on the stage instead.
+    applyVoiceJoin("d1", "bea", "d1");
+    await expect.element(called).not.toBeInTheDocument();
   });
 });

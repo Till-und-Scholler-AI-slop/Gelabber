@@ -43,6 +43,8 @@ beforeEach(() => {
       onErr: () => () => {},
       onReady: () => () => {},
       onAccount: () => () => {},
+      silent: () => false,
+      reconnect: () => {},
     },
     getUserMedia: async ({ video }) => {
       if (refuse) throw refuse;

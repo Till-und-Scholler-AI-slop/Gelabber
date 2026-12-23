@@ -27,7 +27,7 @@ const animations = () =>
   page.getByTestId("card-effect").element().getAnimations({ subtree: true });
 
 afterEach(() => {
-  useInterfacePreferences.setState({ reducedMotion: false });
+  useInterfacePreferences.setState({ motion: "system" });
   useShownTheme.setState({ theme: null });
 });
 
@@ -54,7 +54,7 @@ describe("a profile effect", () => {
     const star = page.getByTestId("card-effect").element().firstElementChild!;
     expect(getComputedStyle(star).opacity).toBe("1");
     expect(star.getBoundingClientRect().width).toBeGreaterThan(0);
-    useInterfacePreferences.setState({ reducedMotion: true });
+    useInterfacePreferences.setState({ motion: "reduce" });
     await screen.rerender(card({ profile_effect: "stars" }));
     expect(animations()).toEqual([]);
   });

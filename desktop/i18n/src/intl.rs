@@ -7,7 +7,83 @@
 //! The functions take the calendar fields, not a time type, so this crate
 //! stays without dependencies; the caller converts to local time first.
 
+use std::cell::Cell;
+use std::sync::atomic::{AtomicU8, Ordering};
+
 use crate::{Locale, get};
+
+/// The clock the account reads times of day on (GEL-260).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum TimeFormat {
+    /// As the language has it: 24 hours in both.
+    #[default]
+    Auto,
+    H12,
+    H23,
+}
+
+impl TimeFormat {
+    pub const ALL: [TimeFormat; 3] = [TimeFormat::Auto, TimeFormat::H12, TimeFormat::H23];
+
+    /// As `users.time_format` and the `tf` frame write it.
+    pub fn parse(value: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|format| format.as_str() == value)
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::H12 => "h12",
+            Self::H23 => "h23",
+        }
+    }
+}
+
+static CLOCK: AtomicU8 = AtomicU8::new(0);
+
+thread_local! {
+    static THREAD_CLOCK: Cell<Option<TimeFormat>> = const { Cell::new(None) };
+}
+
+/// The clock the interface writes times on right now.
+pub fn time_format() -> TimeFormat {
+    THREAD_CLOCK
+        .with(Cell::get)
+        .unwrap_or_else(|| TimeFormat::ALL[usize::from(CLOCK.load(Ordering::Relaxed))])
+}
+
+/// Writes times on another clock from the next frame on.
+pub fn set_time_format(format: TimeFormat) {
+    if THREAD_CLOCK.with(Cell::get).is_some() {
+        THREAD_CLOCK.with(|t| t.set(Some(format)));
+    } else {
+        CLOCK.store(format as u8, Ordering::Relaxed);
+    }
+}
+
+/// Gives the calling thread a clock of its own until the guard drops, as
+/// [`crate::on_this_thread`] does with the language.
+#[cfg(any(test, feature = "testing"))]
+pub fn clock_on_this_thread(format: TimeFormat) -> ThreadClock {
+    let previous = THREAD_CLOCK.with(|t| t.replace(Some(format)));
+    ThreadClock { previous }
+}
+
+/// See [`clock_on_this_thread`].
+#[cfg(any(test, feature = "testing"))]
+#[must_use = "the thread's own clock ends when this drops"]
+pub struct ThreadClock {
+    previous: Option<TimeFormat>,
+}
+
+#[cfg(any(test, feature = "testing"))]
+impl Drop for ThreadClock {
+    fn drop(&mut self) {
+        THREAD_CLOCK.with(|t| t.set(self.previous));
+    }
+}
 
 /// A local date and time, as the caller's calendar has it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -34,6 +110,8 @@ pub enum DateStyle {
     /// `dateStyle: "full"`: "Donnerstag, 5. November 2026" /
     /// "Thursday, 5 November 2026".
     Full,
+    /// `day: "2-digit", month: "2-digit"`: "05.11." / "05/11".
+    DayMonth,
 }
 
 const MONTHS_DE: [&str; 12] = [
@@ -121,6 +199,8 @@ pub fn format_date(at: &DateTime, style: DateStyle) -> String {
         (Locale::En, DateStyle::Long) => format!("{day} {} {year}", month_name(month, false)),
         (Locale::De, DateStyle::Medium) => format!("{day:02}.{month:02}.{year}"),
         (Locale::En, DateStyle::Medium) => format!("{day} {} {year}", month_name(month, true)),
+        (Locale::De, DateStyle::DayMonth) => format!("{day:02}.{month:02}."),
+        (Locale::En, DateStyle::DayMonth) => format!("{day:02}/{month:02}"),
         (Locale::De, DateStyle::Full) => format!(
             "{}, {day}. {} {year}",
             weekday_name(at.weekday, false),
@@ -134,10 +214,53 @@ pub fn format_date(at: &DateTime, style: DateStyle) -> String {
     }
 }
 
-/// `formatTime`'s default (`hour` and `minute` 2-digit): "14:30" in both
-/// languages, which count the hours to 24.
+/// `formatTime`'s default (`hour` and `minute` 2-digit): "14:30", on a
+/// 12-hour clock "2:30 PM" / "2:30 pm".
 pub fn format_time(at: &DateTime) -> String {
-    format!("{:02}:{:02}", at.hour, at.minute)
+    if time_format() != TimeFormat::H12 {
+        return format!("{:02}:{:02}", at.hour, at.minute);
+    }
+    let half = match (get(), at.hour < 12) {
+        (Locale::De, true) => "AM",
+        (Locale::De, false) => "PM",
+        (Locale::En, true) => "am",
+        (Locale::En, false) => "pm",
+    };
+    format!("{}:{:02} {half}", (at.hour + 11) % 12 + 1, at.minute)
+}
+
+/// `formatOClock`, a time of day within a sentence: "14:30 Uhr", on a
+/// 12-hour clock "2:30 PM" ("14:30" and "2:30 pm" in English).
+pub fn format_o_clock(at: &DateTime) -> String {
+    let time = format_time(at);
+    match (get(), time_format()) {
+        (Locale::De, TimeFormat::Auto | TimeFormat::H23) => format!("{time} Uhr"),
+        _ => time,
+    }
+}
+
+/// The hour (0 to 23) and minute somebody typed: "20:00" or "8:00 pm". On a
+/// 12-hour clock "8:00" alone may mean either half of the day, so it is no
+/// time there.
+pub fn parse_time(text: &str) -> Option<(u32, u32)> {
+    let text = text.trim().to_ascii_lowercase();
+    let (clock, half) = match (text.strip_suffix("am"), text.strip_suffix("pm")) {
+        (Some(clock), _) => (clock.trim_end(), Some(0)),
+        (_, Some(clock)) => (clock.trim_end(), Some(12)),
+        _ => (text.as_str(), None),
+    };
+    let number = |digits: &str| {
+        let plain = matches!(digits.len(), 1 | 2) && digits.bytes().all(|b| b.is_ascii_digit());
+        plain.then(|| digits.parse::<u32>().ok()).flatten()
+    };
+    let (hour, minute) = clock.split_once(':')?;
+    let (hour, minute) = (number(hour)?, number(minute).filter(|m| *m < 60)?);
+    let hour = match half {
+        Some(half) => (1..=12).contains(&hour).then_some(hour % 12 + half)?,
+        None if time_format() == TimeFormat::H12 && (1..=12).contains(&hour) => return None,
+        None => Some(hour).filter(|h| *h < 24)?,
+    };
+    Some((hour, minute))
 }
 
 /// The units of `Intl.RelativeTimeFormat`.
@@ -401,6 +524,89 @@ mod tests {
         );
         assert_eq!(format_time(&THURSDAY), "09:07");
         assert_eq!(month_name(9, true), "Sept");
+    }
+
+    /// GEL-260: the cases of i18n/format.test.ts.
+    #[test]
+    fn times_are_written_on_the_account_s_clock() {
+        let at = |hour, minute| DateTime {
+            hour,
+            minute,
+            ..THURSDAY
+        };
+        let _clock = clock_on_this_thread(TimeFormat::Auto);
+        for (locale, format, times) in [
+            (
+                Locale::De,
+                TimeFormat::Auto,
+                ["14:30", "00:05", "14:30 Uhr"],
+            ),
+            (Locale::De, TimeFormat::H23, ["14:30", "00:05", "14:30 Uhr"]),
+            (
+                Locale::De,
+                TimeFormat::H12,
+                ["2:30 PM", "12:05 AM", "2:30 PM"],
+            ),
+            (Locale::En, TimeFormat::Auto, ["14:30", "00:05", "14:30"]),
+            (Locale::En, TimeFormat::H23, ["14:30", "00:05", "14:30"]),
+            (
+                Locale::En,
+                TimeFormat::H12,
+                ["2:30 pm", "12:05 am", "2:30 pm"],
+            ),
+        ] {
+            let _locale = on_this_thread(locale);
+            set_time_format(format);
+            let (afternoon, night) = (at(14, 30), at(0, 5));
+            assert_eq!(
+                [
+                    format_time(&afternoon),
+                    format_time(&night),
+                    format_o_clock(&afternoon)
+                ],
+                times,
+                "{locale:?} {format:?}"
+            );
+            assert_eq!(TimeFormat::parse(format.as_str()), Some(format));
+        }
+        assert_eq!(TimeFormat::parse("24"), None);
+    }
+
+    /// Whatever [`format_time`] writes can be typed back.
+    #[test]
+    fn a_typed_time_is_read_on_either_clock() {
+        let _clock = clock_on_this_thread(TimeFormat::Auto);
+        for format in TimeFormat::ALL {
+            set_time_format(format);
+            for minutes in 0..24 * 60 {
+                let (hour, minute) = (minutes / 60, minutes % 60);
+                let at = DateTime {
+                    hour,
+                    minute,
+                    ..THURSDAY
+                };
+                assert_eq!(parse_time(&format_time(&at)), Some((hour, minute)));
+            }
+            for (typed, read) in [
+                (" 8:05 PM ", Some((20, 5))),
+                ("12:00am", Some((0, 0))),
+                ("20:00", Some((20, 0))),
+                ("13:00 pm", None),
+                ("0:30 am", None),
+                ("24:00", None),
+                ("12:60", None),
+                ("8", None),
+                ("pm", None),
+                ("+8:00", None),
+                ("", None),
+            ] {
+                assert_eq!(parse_time(typed), read, "{typed:?} {format:?}");
+            }
+        }
+        set_time_format(TimeFormat::H12);
+        assert_eq!(parse_time("8:00"), None);
+        set_time_format(TimeFormat::H23);
+        assert_eq!(parse_time("8:00"), Some((8, 0)));
     }
 
     #[test]

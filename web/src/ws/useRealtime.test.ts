@@ -17,6 +17,7 @@ import {
   messageQueryOptions,
 } from "../messages/queries.ts";
 import { encodeCursor, flattenPages } from "../messages/pages.ts";
+import { readKey } from "../messages/readState.ts";
 import type { Message, MessagePage } from "../messages/types.ts";
 import { Gateway, type SocketLike } from "./client.ts";
 import {
@@ -29,6 +30,7 @@ import { serverKeys } from "../servers/queries.ts";
 import { directoryKeys } from "../discover/queries.ts";
 import { dmKeys } from "../dms/queries.ts";
 import type { DirectMessage } from "../dms/types.ts";
+import { postKeys } from "../forums/queries.ts";
 import { friendKeys } from "../friends/queries.ts";
 import type { FriendList } from "../friends/types.ts";
 import { profileKeys } from "../profile/queries.ts";
@@ -1443,6 +1445,27 @@ describe("a member's account deleted, and ownership moved (#519)", () => {
       pages([elsewhere]),
     );
 
+    // A post is in no channel list: its card or its unread row says whose
+    // it is.
+    const scope = { userId: "user-a", generation: 1 };
+    const post = (id: string, server_id: string) => {
+      queryClient.setQueryData(postKeys.card(scope, id), {
+        id,
+        server_id,
+        author: { id: "user-c", name: "C", avatar_url: null },
+      });
+    };
+    post("post", "s1");
+    post("other-server-post", "s2");
+    queryClient.setQueryData(readKey(scope), [
+      { channel_id: "followed", server_id: "s1", forum_id: "forum" },
+    ]);
+    for (const id of ["post", "other-server-post", "followed"])
+      queryClient.setQueryData(
+        messageKeys.channel("user-a", 1, id),
+        pages([{ ...byGone(first!), id: `${id}-1` }, second!]),
+      );
+
     applyAccountDeleted(queryClient, "user-a", 1, "s1", "gone");
 
     const detail = queryClient.getQueryData<{
@@ -1456,6 +1479,9 @@ describe("a member's account deleted, and ownership moved (#519)", () => {
         )!
         .pages.flatMap((page) => page.messages.map((m) => m.id));
     expect(left("channel")).toEqual([second!.id]);
+    expect(left("post")).toEqual([second!.id]);
+    expect(left("followed")).toEqual([second!.id]);
+    expect(left("other-server-post")).toHaveLength(2);
     // Only the server's own channels are touched.
     expect(left("other-server-channel")).toEqual(["elsewhere"]);
   });

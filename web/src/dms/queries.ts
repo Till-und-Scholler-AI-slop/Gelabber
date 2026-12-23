@@ -24,6 +24,7 @@ import {
 import { confirmWithUndo } from "../components/confirmedActions.ts";
 import { notifyError } from "../components/toasts.ts";
 import type { Message } from "../messages/types.ts";
+import { isSavedCopy } from "../saved/copy.ts";
 import type { ProfileChange } from "../profile/changes.ts";
 import * as remote from "./api.ts";
 import { lastMessageOf } from "./preview.ts";
@@ -84,6 +85,24 @@ export function prefetchDms(client: QueryClient, userId: string): void {
   void client.prefetchQuery({
     queryKey: dmKeys.list(userId, generation),
     queryFn: ({ signal }) => remote.listDms(signal),
+    staleTime: STALE_MS,
+  });
+}
+
+/** A conversation: the list's or the opened one where there is one, else
+ * read now. */
+export function ensureDm(
+  client: QueryClient,
+  stamp: { userId: string; generation: number },
+  id: string,
+): Promise<Conversation> {
+  const listed = client
+    .getQueryData<Conversation[]>(dmKeys.list(stamp.userId, stamp.generation))
+    ?.find((dm) => dm.id === id);
+  if (listed) return Promise.resolve(listed);
+  return client.ensureQueryData({
+    queryKey: dmKeys.detail(stamp.userId, stamp.generation, id),
+    queryFn: ({ signal }) => remote.getDm(id, signal),
     staleTime: STALE_MS,
   });
 }
@@ -225,6 +244,27 @@ export function applyPeerProfile(
   }
 }
 
+/** Puts `change`, from an event, into the list: at once, and again into the
+ *  answer of a read already on its way, which the server may have written
+ *  before (GEL-746). */
+function patchList(
+  client: QueryClient,
+  list: readonly unknown[],
+  change: (rows: Conversation[]) => Conversation[] | undefined,
+): void {
+  const query = client
+    .getQueryCache()
+    .find<Conversation[]>({ queryKey: list, exact: true });
+  if (!query) return;
+  const apply = () => {
+    const changed = query.state.data && change(query.state.data);
+    if (changed) client.setQueryData<Conversation[]>(list, changed);
+  };
+  apply();
+  if (query.state.fetchStatus !== "idle")
+    query.promise?.then(apply, () => undefined);
+}
+
 /**
  * A message `channelId` got, as this viewer received it (GEL-279): its row
  * in the list shows it and moves up to where the server would put it, the
@@ -238,25 +278,22 @@ export function applyDmMessageCreated(
   channelId: string,
   message: Message,
 ): void {
-  const list = dmKeys.list(userId, generation);
-  const rows = client.getQueryData<Conversation[]>(list);
-  const row = rows?.find((dm) => dm.id === channelId);
-  if (!rows || !row) return;
-  const last = row.last_message;
-  if (
-    last &&
-    last.id !== message.id &&
-    Date.parse(last.created_at) > Date.parse(message.created_at)
-  )
-    return;
-  client.setQueryData<Conversation[]>(
-    list,
-    inListOrder(
+  patchList(client, dmKeys.list(userId, generation), (rows) => {
+    const row = rows.find((dm) => dm.id === channelId);
+    if (!row) return undefined;
+    const last = row.last_message;
+    if (
+      last &&
+      last.id !== message.id &&
+      Date.parse(last.created_at) > Date.parse(message.created_at)
+    )
+      return undefined;
+    return inListOrder(
       rows.map((dm) =>
         dm === row ? { ...row, last_message: lastMessageOf(message) } : dm,
       ),
-    ),
-  );
+    );
+  });
 }
 
 /** An edit of the row's last message shows in the list (GEL-279). */
@@ -267,18 +304,15 @@ export function applyDmMessageEdited(
   channelId: string,
   message: Message,
 ): void {
-  const list = dmKeys.list(userId, generation);
-  const rows = client.getQueryData<Conversation[]>(list);
-  const row = rows?.find((dm) => dm.id === channelId);
-  const last = row?.last_message;
-  if (!rows || !last || last.id !== message.id) return;
-  const { excerpt, kind } = lastMessageOf(message);
-  client.setQueryData<Conversation[]>(
-    list,
-    rows.map((dm) =>
+  patchList(client, dmKeys.list(userId, generation), (rows) => {
+    const row = rows.find((dm) => dm.id === channelId);
+    const last = row?.last_message;
+    if (!last || last.id !== message.id) return undefined;
+    const { excerpt, kind } = lastMessageOf(message);
+    return rows.map((dm) =>
       dm === row ? { ...dm, last_message: { ...last, excerpt, kind } } : dm,
-    ),
-  );
+    );
+  });
 }
 
 /** The row's last message was deleted: only the server knows the one
@@ -384,6 +418,12 @@ export function useCloseDm() {
     // A list read still on its way would bring the row back.
     await client.cancelQueries({ queryKey: list, exact: true });
     if (!stampHolds(stamp)) return;
+    // That read may have been the one to replace what this device kept.
+    const before = client.getQueryState(list);
+    const readSavedList = () => {
+      if (before && isSavedCopy(before))
+        void client.invalidateQueries({ queryKey: list, exact: true });
+    };
     const shown = client.getQueryData<DirectMessage>(detail);
     client.setQueryData<Conversation[]>(list, (rows) =>
       rows?.filter((row) => row.id !== dm.id),
@@ -397,6 +437,7 @@ export function useCloseDm() {
     void remote.closeDm(dm.id).then(
       () => {
         if (!stampHolds(stamp)) return;
+        readSavedList();
         confirmWithUndo(translate(dms, "row.closed"), async () => {
           const opened = await remote.openDm(dm.peer.id);
           cacheOpenedDm(client, stamp, opened);
@@ -405,6 +446,7 @@ export function useCloseDm() {
       (error: unknown) => {
         if (!stampHolds(stamp)) return;
         remember(client, stamp.userId, stamp.generation, dm);
+        readSavedList();
         if (shown) client.setQueryData<Conversation>(detail, shown);
         notifyError(error, translate(dms, "row.notClosed"));
       },

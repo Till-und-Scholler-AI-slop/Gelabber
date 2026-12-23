@@ -3,12 +3,14 @@ import { api, ApiError } from "../api/client.ts";
 import {
   bindThemeAccount,
   changeTheme,
+  followThemes,
   retryThemes,
   syncThemes,
+  themesAnnounced,
   useAccountThemes,
 } from "./account.ts";
 import { importTheme, type ThemeDocument } from "./model.ts";
-import { BUILTIN_THEMES } from "./presets.ts";
+import { builtinTheme } from "./presets.ts";
 vi.mock("../api/client.ts", () => ({
   api: vi.fn(),
   ApiError: class extends Error {
@@ -23,9 +25,11 @@ vi.mock("../api/client.ts", () => ({
 }));
 const call = vi.mocked(api);
 const doc = (active = "dark", revision = 1): ThemeDocument => ({
-  version: 1,
+  version: 2,
   revision,
   active,
+  system: { light: "light", dark: "dark" },
+  useServerAccents: true,
   customThemes: [],
 });
 function deferred<T>() {
@@ -57,7 +61,7 @@ describe("account theme sync", () => {
       .mockResolvedValueOnce(doc("dark", 0))
       .mockResolvedValueOnce(doc("light", 1));
     await syncThemes();
-    expect(call).toHaveBeenLastCalledWith("/me/themes", {
+    expect(call).toHaveBeenLastCalledWith("/me/themes/v2", {
       method: "PUT",
       body: doc("light", 0),
     });
@@ -93,13 +97,13 @@ describe("account theme sync", () => {
       pending: { kind: "apply", id: "nord" },
       status: "error",
     });
-    const theme = importTheme(JSON.stringify(BUILTIN_THEMES[2]));
+    const theme = importTheme(JSON.stringify(builtinTheme("nord")));
     const remote = { ...doc("gruvbox", 4), customThemes: [theme] };
     call
       .mockResolvedValueOnce(remote)
       .mockResolvedValueOnce({ ...remote, active: "nord", revision: 5 });
     await retryThemes();
-    expect(call).toHaveBeenLastCalledWith("/me/themes", {
+    expect(call).toHaveBeenLastCalledWith("/me/themes/v2", {
       method: "PUT",
       body: { ...remote, active: "nord" },
     });
@@ -122,17 +126,108 @@ describe("account theme sync", () => {
     });
   });
   it("deletes an active custom theme and falls back to dark", async () => {
-    const theme = importTheme(JSON.stringify(BUILTIN_THEMES[0]));
+    const theme = importTheme(JSON.stringify(builtinTheme("dark")));
     bindThemeAccount("a");
     call.mockResolvedValueOnce({ ...doc(theme.id), customThemes: [theme] });
     await syncThemes();
     call.mockResolvedValueOnce(doc("dark", 2));
     await changeTheme({ kind: "delete", id: theme.id });
-    expect(call).toHaveBeenLastCalledWith("/me/themes", {
+    expect(call).toHaveBeenLastCalledWith("/me/themes/v2", {
       method: "PUT",
       body: doc("dark", 1),
     });
   });
+  it("switches server accents off for the account, and nothing else", async () => {
+    bindThemeAccount("u1");
+    call.mockResolvedValueOnce(doc("nord"));
+    await syncThemes();
+    const off = { ...doc("nord"), useServerAccents: false };
+    call.mockResolvedValueOnce({ ...off, revision: 2 });
+    await changeTheme({ kind: "serverAccents", on: false });
+    expect(call).toHaveBeenLastCalledWith("/me/themes/v2", {
+      method: "PUT",
+      body: off,
+    });
+    expect(useAccountThemes.getState().doc.useServerAccents).toBe(false);
+  });
+  it("falls back to the default pair when a theme of System is deleted", async () => {
+    const theme = importTheme(JSON.stringify(builtinTheme("nord")));
+    const system = { light: "rose-pine", dark: theme.id };
+    bindThemeAccount("a");
+    call.mockResolvedValueOnce({
+      ...doc("system"),
+      system,
+      customThemes: [theme],
+    });
+    await syncThemes();
+    const saved = { light: "rose-pine", dark: "dark" };
+    call.mockResolvedValueOnce({ ...doc("system", 2), system: saved });
+    await changeTheme({ kind: "delete", id: theme.id });
+    expect(call).toHaveBeenLastCalledWith("/me/themes/v2", {
+      method: "PUT",
+      body: { ...doc("system"), system: saved },
+    });
+  });
+  it("stores a theme without applying it while the device has its own", async () => {
+    const theme = importTheme(JSON.stringify(builtinTheme("nord")));
+    bindThemeAccount("a");
+    call.mockResolvedValueOnce(doc("light"));
+    await syncThemes();
+    const saved = { ...doc("light", 2), customThemes: [theme] };
+    call.mockResolvedValueOnce(saved);
+    await changeTheme({ kind: "save", theme, keepActive: true });
+    expect(call).toHaveBeenLastCalledWith("/me/themes/v2", {
+      method: "PUT",
+      body: { ...saved, revision: 1 },
+    });
+  });
+  it("reads a change that another device announces, and not its own", async () => {
+    bindThemeAccount("a");
+    call.mockResolvedValueOnce(doc());
+    await syncThemes();
+    call.mockResolvedValueOnce(doc("nord", 2));
+    await themesAnnounced(2);
+    expect(useAccountThemes.getState().doc.active).toBe("nord");
+    call.mockClear();
+    await themesAnnounced(2);
+    expect(call).not.toHaveBeenCalled();
+  });
+  it("does not lose an announcement that arrives during a save", async () => {
+    bindThemeAccount("a");
+    call.mockResolvedValueOnce(doc());
+    await syncThemes();
+    const pending = deferred<ThemeDocument>();
+    call.mockReturnValueOnce(pending.promise);
+    const save = changeTheme({ kind: "apply", id: "nord" });
+    await themesAnnounced(2);
+    await themesAnnounced(3);
+    call.mockClear();
+    call.mockResolvedValueOnce(doc("gruvbox", 3));
+    pending.resolve(doc("nord", 2));
+    await save;
+    expect(call).toHaveBeenCalledTimes(1);
+    expect(useAccountThemes.getState().doc).toEqual(doc("gruvbox", 3));
+  });
+  it.each(["ready", "resync"] as const)(
+    "shows a change missed while the socket was down after a %s",
+    async (event) => {
+      const on: Partial<Record<"ready" | "resync", () => void>> = {};
+      const stop = followThemes({
+        onAccount: () => () => {},
+        onReady: (listener) => ((on.ready = listener), () => {}),
+        onResync: (listener) => ((on.resync = listener), () => {}),
+      });
+      bindThemeAccount("a");
+      call.mockResolvedValueOnce(doc());
+      await syncThemes();
+      call.mockResolvedValueOnce(doc("nord", 2));
+      on[event]?.();
+      await vi.waitFor(() =>
+        expect(useAccountThemes.getState().doc).toEqual(doc("nord", 2)),
+      );
+      stop();
+    },
+  );
   it("adopts the account another tab initialised first", async () => {
     localStorage.setItem("gelabber.theme", "light");
     bindThemeAccount("a");
@@ -160,7 +255,7 @@ describe("account theme sync", () => {
       .mockResolvedValueOnce(doc("gruvbox", 4))
       .mockResolvedValueOnce(doc("nord", 5));
     await syncThemes();
-    expect(call).toHaveBeenLastCalledWith("/me/themes", {
+    expect(call).toHaveBeenLastCalledWith("/me/themes/v2", {
       method: "PUT",
       body: doc("nord", 4),
     });

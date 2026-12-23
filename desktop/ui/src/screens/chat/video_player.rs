@@ -51,6 +51,13 @@ const REDRAW: Duration = Duration::from_millis(33);
 /// The play button in the middle of a video not begun.
 const BIG_BUTTON: f32 = 56.0;
 
+/// The box of a video, with its caption as large as `room`.
+fn large_box(room: Vec2) -> Vec2 {
+    let high = (room.y - CAPTION_GAP - CAPTION.line_px()).max(0.0);
+    let w = room.x.min(high * 16.0 / 9.0);
+    vec2(w, w * 9.0 / 16.0).round()
+}
+
 /// The box of a video `width` wide at most: 16:9 as a player before it
 /// knows the video, so the list never jumps.
 fn box_size(width: f32) -> Vec2 {
@@ -243,15 +250,29 @@ impl Video<'_> {
         if !ui.is_rect_visible(rect) {
             return None;
         }
-        match self.call.video_poster(self.id) {
-            Poster::Picture { picture, .. } => Some((picture, Shows::Poster)),
-            Poster::Unplayable(why) => {
-                shown(ui.ctx()).lock().unplayable.insert(self.id, why);
-                ui.ctx().request_repaint();
-                None
-            }
-            Poster::Loading | Poster::Plain => None,
+        Some((poster(ui, self.call, self.id)?, Shows::Poster))
+    }
+}
+
+/// The first picture of the video `id`; one that shows it not to play here is
+/// remembered.
+fn poster(ui: &Ui, call: &Call, id: Uuid) -> Option<Arc<Frame>> {
+    match call.video_poster(id) {
+        Poster::Picture { picture, .. } => Some(picture),
+        Poster::Unplayable(why) => {
+            shown(ui.ctx()).lock().unplayable.insert(id, why);
+            ui.ctx().request_repaint();
+            None
         }
+        Poster::Loading | Poster::Plain => None,
+    }
+}
+
+/// The first picture of the video `id`, cut to `rect`, once it is there.
+pub(super) fn paint_poster(ui: &Ui, call: &Call, id: Uuid, rect: Rect, radius: f32) {
+    if let Some(picture) = poster(ui, call, id) {
+        let key = egui::Id::unique(("gelabber-video-poster", id));
+        pictures::paint(ui, key, rect, picture, Fit::Cover, false, radius);
     }
 }
 
@@ -276,10 +297,11 @@ pub(super) struct VideoRow {
 }
 
 impl VideoRow {
-    pub fn layout(ui: &Ui, call: &Call, att: &Attachment, width: f32) -> Self {
+    /// `high`: as high as that, where the row is not one of a message.
+    pub fn layout(ui: &Ui, call: &Call, att: &Attachment, width: f32, high: Option<f32>) -> Self {
         let c = Theme::of(ui.ctx()).c;
         apply(ui.ctx(), call);
-        let size = box_size(width);
+        let size = high.map_or_else(|| box_size(width), |high| large_box(vec2(width, high)));
         let started = attachments::download_started(ui.ctx(), att.id);
         let file_size = if started {
             Block::single(ui, texts::attachment_download_started(), CAPTION, c.muted)
@@ -304,6 +326,10 @@ impl VideoRow {
             open,
             started,
         }
+    }
+
+    pub fn width(&self) -> f32 {
+        self.size.x
     }
 
     pub fn height(&self) -> f32 {

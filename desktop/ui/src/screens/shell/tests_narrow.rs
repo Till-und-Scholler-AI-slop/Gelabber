@@ -4,7 +4,7 @@
 use egui::accesskit::Role;
 use egui::{Rect, pos2, vec2};
 use egui_kittest::kittest::{By, NodeT, Queryable};
-use gelabber_i18n::{chat, members, shell, voice, voice_settings};
+use gelabber_i18n::{chat, members, settings, shell, voice, voice_settings};
 
 use crate::app::testkit::{ALLGEMEIN, FakeApi, HOME, launcher, wait_until_idle, workspace};
 use crate::platform::paths::testing::TempConfig;
@@ -184,6 +184,17 @@ fn the_smallest_window_keeps_the_settings_controls_whole() {
     for (label, r) in &all {
         assert!(r.right() <= 320.0 + 0.5, "{label} {r:?} is cut off");
     }
+    // The density's chips take a second line, and the next row starts under
+    // it (GEL-236).
+    let control = |name: &str| {
+        let found = all.iter().find(|(label, _)| label.starts_with(name));
+        found.unwrap_or_else(|| panic!("{name} in {all:?}")).1
+    };
+    let first = control(settings::appearance_density_compact());
+    let last = control(settings::appearance_density_spacious());
+    let next = control(settings::appearance_participant_names());
+    assert!(first.bottom() < last.top(), "{first:?} {last:?}");
+    assert!(last.bottom() < next.top(), "{last:?} {next:?}");
 }
 
 /// A voice channel at 320 points: the buttons beside "Beitreten" go under

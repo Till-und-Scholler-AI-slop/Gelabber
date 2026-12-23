@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 
 import {
   drawnScale,
+  MESSAGE_SCALES,
+  messageScaleFactor,
   parsePreferences,
   scaleFactor,
   UI_SCALES,
@@ -10,7 +12,7 @@ import {
 describe("interface preferences", () => {
   it("keeps the compact text size unless another one was chosen", () => {
     expect(parsePreferences(null).uiScale).toBe("compact");
-    expect(parsePreferences({ compactRooms: true }).uiScale).toBe("compact");
+    expect(parsePreferences({ emoticons: false }).uiScale).toBe("compact");
     expect(parsePreferences({ uiScale: "huge" }).uiScale).toBe("compact");
     expect(parsePreferences({ uiScale: 200 }).uiScale).toBe("compact");
     expect(parsePreferences({ uiScale: "large" }).uiScale).toBe("large");
@@ -36,8 +38,15 @@ describe("interface preferences", () => {
 
   it("converts emoticons only once switched on (GEL-344)", () => {
     expect(parsePreferences(null).emoticons).toBe(false);
-    expect(parsePreferences({ compactRooms: true }).emoticons).toBe(false);
+    expect(parsePreferences({ emoticons: false }).emoticons).toBe(false);
     expect(parsePreferences({ emoticons: true }).emoticons).toBe(true);
+  });
+
+  it("sends pictures as they are until saving data is switched on (GEL-345)", () => {
+    expect(parsePreferences(null).uploadSaver).toBe(false);
+    expect(parsePreferences({ emoticons: true }).uploadSaver).toBe(false);
+    expect(parsePreferences({ uploadSaver: "yes" }).uploadSaver).toBe(false);
+    expect(parsePreferences({ uploadSaver: true }).uploadSaver).toBe(true);
   });
 
   it("shows spoilers on a click unless another choice was made (GEL-112)", () => {
@@ -48,10 +57,79 @@ describe("interface preferences", () => {
     );
   });
 
-  it("shortens busy voice channels until names are asked for (GEL-165)", () => {
-    expect(parsePreferences({ compactRooms: true }).participantNames).toBe(
-      false,
+  it("follows the system's motion until another choice is made (GEL-252)", () => {
+    expect(parsePreferences(null).motion).toBe("system");
+    expect(parsePreferences({ motion: "reduce" }).motion).toBe("reduce");
+    expect(parsePreferences({ motion: "full" }).motion).toBe("full");
+    expect(parsePreferences({ motion: "slow" }).motion).toBe("system");
+  });
+
+  it("shows full colours until another saturation is chosen (GEL-248)", () => {
+    expect(parsePreferences(null).saturation).toBe("100");
+    expect(parsePreferences({ saturation: "50" }).saturation).toBe("50");
+    expect(parsePreferences({ saturation: "0" }).saturation).toBe("0");
+    for (const saturation of ["60", 50, null])
+      expect(parsePreferences({ saturation }).saturation).toBe("100");
+  });
+
+  it("takes over the older switch for reduced motion (GEL-252)", () => {
+    expect(parsePreferences({ reducedMotion: true }).motion).toBe("reduce");
+    expect(parsePreferences({ reducedMotion: false }).motion).toBe("system");
+    expect(
+      parsePreferences({ motion: "full", reducedMotion: true }).motion,
+    ).toBe("full");
+  });
+
+  it("keeps the amber app icon unless another variant was chosen (GEL-214)", () => {
+    expect(parsePreferences(null).appIcon).toBe("amber");
+    expect(parsePreferences({ appIcon: "light" }).appIcon).toBe("light");
+    expect(parsePreferences({ appIcon: "dark" }).appIcon).toBe("dark");
+    expect(parsePreferences({ appIcon: "winter" }).appIcon).toBe("amber");
+    expect(parsePreferences({ appIcon: "toString" }).appIcon).toBe("amber");
+  });
+
+  it("lays messages out as before until Compact is chosen (GEL-240)", () => {
+    expect(parsePreferences(null).messageDisplay).toBe("cozy");
+    expect(parsePreferences({ messageDisplay: "tiny" }).messageDisplay).toBe(
+      "cozy",
     );
+    expect(parsePreferences({ messageDisplay: "compact" }).messageDisplay).toBe(
+      "compact",
+    );
+  });
+
+  it("offers message text from 87.5 to 125 % (GEL-240)", () => {
+    expect(MESSAGE_SCALES.map((step) => step.factor)).toEqual([
+      0.875, 1, 1.125, 1.25,
+    ]);
+    const factor = (saved: unknown) =>
+      messageScaleFactor(
+        parsePreferences({ messageScale: saved }).messageScale,
+      );
+    expect(factor("125")).toBe(1.25);
+    expect(factor("300")).toBe(1);
+    expect(factor(undefined)).toBe(1);
+  });
+
+  it("draws the lists comfortably until another density is chosen (GEL-236)", () => {
+    expect(parsePreferences(null).density).toBe("comfortable");
+    expect(parsePreferences({ density: "compact" }).density).toBe("compact");
+    expect(parsePreferences({ density: "spacious" }).density).toBe("spacious");
+    expect(parsePreferences({ density: "tiny" }).density).toBe("comfortable");
+  });
+
+  it("takes over the older switch for compact voice channels (GEL-236)", () => {
+    expect(parsePreferences({ compactRooms: true }).density).toBe("compact");
+    expect(parsePreferences({ compactRooms: false }).density).toBe(
+      "comfortable",
+    );
+    expect(
+      parsePreferences({ density: "spacious", compactRooms: true }).density,
+    ).toBe("spacious");
+  });
+
+  it("shortens busy voice channels until names are asked for (GEL-165)", () => {
+    expect(parsePreferences({ emoticons: false }).participantNames).toBe(false);
     expect(parsePreferences({ participantNames: true }).participantNames).toBe(
       true,
     );
@@ -59,7 +137,7 @@ describe("interface preferences", () => {
 
   it("shows message previews in the DM list until switched off (GEL-279)", () => {
     expect(parsePreferences(null).dmPreview).toBe(true);
-    expect(parsePreferences({ compactRooms: true }).dmPreview).toBe(true);
+    expect(parsePreferences({ emoticons: false }).dmPreview).toBe(true);
     expect(parsePreferences({ dmPreview: "no" }).dmPreview).toBe(true);
     expect(parsePreferences({ dmPreview: false }).dmPreview).toBe(false);
   });

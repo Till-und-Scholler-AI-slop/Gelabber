@@ -67,13 +67,18 @@ pub fn email(raw: &str, errors: &mut FieldErrors) -> Option<String> {
     Some(value)
 }
 
+/// The domain of a bot's address, `bot-<id>@bot.invalid` (GEL-292), which
+/// only keeps `users.email` filled: no mail reaches it (RFC 2606).
+pub const BOT_EMAIL_DOMAIN: &str = "bot.invalid";
+
 /// [`email`] for an address about to be stored (registration): it must also
 /// be one bare address as the mailer reads it, and is stored with the ASCII
 /// (IDNA) form of its domain. Display names (`a<x@y>`), quoted local parts
 /// (`"x"@y`, the same mailbox as `x@y`) and other spellings of a domain
 /// (`bücher.de` / `xn--bcher-kva.de`, fullwidth letters, `%61`) would give one
 /// inbox any number of accounts and per-address mail budgets. Sign-in keeps
-/// the lenient [`email`], so older accounts stay reachable.
+/// the lenient [`email`], so older accounts stay reachable. The addresses of
+/// bots ([`BOT_EMAIL_DOMAIN`]) are nobody's to register.
 pub fn new_email(raw: &str, errors: &mut FieldErrors) -> Option<String> {
     let value = email(raw, errors)?;
     let bare = !value.contains('"')
@@ -84,7 +89,11 @@ pub fn new_email(raw: &str, errors: &mut FieldErrors) -> Option<String> {
     // without an ASCII form would be stored as typed.
     let domain = value.rsplit_once('@').map_or("", |(_, domain)| domain);
     let ascii = ascii_domain(&value);
-    if !bare || domain.contains('%') || (!domain.is_ascii() && ascii.is_none()) {
+    if !bare
+        || domain == BOT_EMAIL_DOMAIN
+        || domain.contains('%')
+        || (!domain.is_ascii() && ascii.is_none())
+    {
         errors.insert("email", "invalid");
         return None;
     }

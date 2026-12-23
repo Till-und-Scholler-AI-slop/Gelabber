@@ -846,6 +846,7 @@ fn a_blocked_author_raises_no_notice() {
             "mention_everyone": true, "revision": 1, "created_order": n,
         })),
         r: None,
+        personal: false,
     };
     client.on_gateway(GatewayEvent::Event(created(1, blocked)));
     assert!(client.take_notices().is_empty());
@@ -882,6 +883,7 @@ fn an_edit_that_mentions_me_anew_raises_a_notice() {
             "mentioned_now": now,
         })),
         r: None,
+        personal: false,
     };
     client.on_gateway(GatewayEvent::Event(edited(1, &[Uuid::from_u128(4)])));
     assert!(client.take_notices().is_empty());
@@ -910,6 +912,7 @@ fn an_ownership_move_reads_the_server_again() {
         i: None,
         d: Some(serde_json::json!({"k": k, "owner_id": Uuid::from_u128(1)})),
         r: None,
+        personal: false,
     };
     client.on_gateway(GatewayEvent::Event(event("o")));
     let detail = format!("GET /api/servers/{home} HTTP/1.1");
@@ -1663,6 +1666,7 @@ fn a_profile_changed_while_it_is_read_is_read_again() {
         i: Some(Uuid::from_u128(2)),
         d: Some(serde_json::json!({"k": "m", "profile": change})),
         r: None,
+        personal: false,
     }));
 }
 
@@ -1955,11 +1959,11 @@ fn a_join_takes_the_mute_choice_under_deafen_along() {
         }
     };
     let (server, channel) = (Uuid::from_u128(1), Uuid::from_u128(2));
-    client.voice_join_flags(server, channel, Some((true, false)), false);
+    client.voice_join_flags(server, channel, Some((true, false)), false, false);
     client.voice_leave();
     wait_for(3);
     sent.lock().clear();
-    client.voice_join_flags(server, channel, Some((false, true)), false);
+    client.voice_join_flags(server, channel, Some((false, true)), false, false);
     client.set_voice_deafened(false);
     // The leave goes through the same queue: once it is sent, nothing
     // the join or the undeafen asked for is still on its way.
@@ -1993,7 +1997,7 @@ fn muted_while_deafened_stays_muted_after_undeafen() {
         }
     })));
     let (server, channel) = (Uuid::from_u128(1), Uuid::from_u128(2));
-    client.voice_join_flags(server, channel, Some((false, true)), false);
+    client.voice_join_flags(server, channel, Some((false, true)), false, false);
     client.set_voice_muted(true);
     client.set_voice_deafened(false);
     client.voice_leave();
@@ -2052,20 +2056,20 @@ fn a_microphone_test_mutes_the_seat_and_gives_it_back() {
     let muted = |on| (SigKind::M, Some(on));
     let deafened = |on| (SigKind::D, Some(on));
 
-    client.voice_join_flags(server, channel, Some((false, false)), false);
+    client.voice_join_flags(server, channel, Some((false, false)), false, false);
     client.set_voice_test_muted(true);
     assert_eq!(until_left(), [join, muted(true), leave]);
     assert!(!client.with_state(|s| s.voice_self.muted), "the own choice");
-    client.voice_join_flags(server, channel, None, false);
+    client.voice_join_flags(server, channel, None, false, false);
     client.set_voice_test_muted(false);
     assert_eq!(until_left(), [join, muted(true), muted(false), leave]);
 
-    client.voice_join_flags(server, channel, Some((true, false)), false);
+    client.voice_join_flags(server, channel, Some((true, false)), false, false);
     client.set_voice_test_muted(true);
     client.set_voice_test_muted(false);
     assert_eq!(until_left(), [join, muted(true), leave], "muted anyway");
 
-    client.voice_join_flags(server, channel, Some((false, true)), false);
+    client.voice_join_flags(server, channel, Some((false, true)), false, false);
     client.set_voice_test_muted(true);
     client.set_voice_deafened(false);
     client.set_voice_test_muted(false);
@@ -2118,7 +2122,7 @@ fn only_the_asked_join_takes_the_call_over_and_a_move_sends_no_leave() {
     }
     assert!(client.take_notices().is_empty());
 
-    client.voice_join_flags(server, sofa, None, true);
+    client.voice_join_flags(server, sofa, None, true, false);
     wait_for(1);
     client.on_gateway(GatewayEvent::Ready);
     wait_for(2);
@@ -2138,6 +2142,59 @@ fn only_the_asked_join_takes_the_call_over_and_a_move_sends_no_leave() {
     assert_eq!(
         client.take_notices(),
         [Notice::Info(gelabber_i18n::voice::call_moved_away().into())]
+    );
+}
+
+/// GEL-322: "Anrufen" rings with its own join frame only, not with the join
+/// a new socket sends again. How the others answer is kept for this call,
+/// and `call_closed` ends it without a leave and says so.
+#[test]
+fn a_call_rings_once_and_ends_when_the_server_closes_it() {
+    let client = Client::new("http://127.0.0.1:1").unwrap();
+    let sent = Arc::new(parking_lot::Mutex::new(Vec::new()));
+    let tap = sent.clone();
+    client.set_frame_tap(Some(Arc::new(move |frame: &ClientFrame| {
+        if let ClientFrame::Sig { t, s, c, ring, .. } = frame {
+            tap.lock().push((*t, *s, *c, *ring));
+        }
+    })));
+    let dm = Uuid::from_u128(1);
+    let answers = GatewayEvent::Frame(ServerFrame::CallAnswers {
+        c: dm,
+        left: 30_000,
+        people: [(Uuid::from_u128(2), CallAnswer::Ringing)].into(),
+    });
+    let answered = || client.with_state(|s| s.call_answers(dm).map(|a| a.people.len()));
+
+    client.voice_join_flags(dm, dm, None, false, true);
+    wait("the call", || sent.lock().len() == 1);
+    client.on_gateway(answers.clone());
+    assert_eq!(answered(), Some(1));
+    client.on_gateway(GatewayEvent::Ready);
+    wait("the seat again", || sent.lock().len() == 2);
+
+    client.on_gateway(GatewayEvent::Frame(ServerFrame::VoiceRemoved {
+        s: dm,
+        c: dm,
+        to: None,
+        r: Some(RemovalReason::CallClosed),
+    }));
+    wait("the end", || {
+        client.with_state(|s| s.voice_self.channel.is_none())
+    });
+    assert_eq!(answered(), None);
+    // Joined again without calling: the last call's answers are gone, and
+    // a seat still held would have been left first.
+    client.voice_join(dm, dm);
+    wait("the next join", || sent.lock().len() == 3);
+    assert_eq!(answered(), None);
+    assert_eq!(
+        *sent.lock(),
+        [true, false, false].map(|ring| (SigKind::J, dm, dm, ring))
+    );
+    assert_eq!(
+        client.take_notices(),
+        [Notice::Info(gelabber_i18n::voice::call_closed().into())]
     );
 }
 
@@ -2558,6 +2615,9 @@ fn a_refusal_for_a_deleted_role_reads_the_server_again() {
                     topic: None,
                     user_limit: None,
                     audio_quality: AudioQuality::Standard,
+                    content_warning: None,
+                    require_tag: false,
+                    tags: Default::default(),
                 };
                 c.spawn(async move {
                     client.create_channel(server, new).await;
@@ -2751,6 +2811,78 @@ fn recover(client: &Client) {
     client.spawn(async move {
         this.recover().await;
     });
+}
+
+const THEMES: &str = "/api/me/themes/v2";
+
+fn themes(revision: i64, active: &str) -> ThemeDocument {
+    ThemeDocument {
+        revision,
+        active: active.into(),
+        ..Default::default()
+    }
+}
+
+fn themes_json(revision: i64, active: &str) -> String {
+    serde_json::to_string(&themes(revision, active)).unwrap()
+}
+
+fn active_theme(client: &Client) -> String {
+    client.with_state(|s| s.themes.as_ref().unwrap().active.clone())
+}
+
+/// Another device changed the themes while the socket was down: its `th`
+/// reached nobody here, so the reconnect reads them (GEL-220).
+#[test]
+fn a_reconnect_shows_the_themes_changed_meanwhile() {
+    let (url, _held, release) =
+        holding_first_read(THEMES, themes_json(3, "nord"), themes_json(3, "nord"));
+    release.send(()).unwrap();
+    let client = Client::new(&url).unwrap();
+    client.write(|s| s.themes = Some(themes(2, "dark")));
+    recover(&client);
+    wait("the themes were not read again", || {
+        active_theme(&client) == "nord"
+    });
+}
+
+/// A reconnect during a save does not replace what is being saved; a save
+/// that fails, as on a conflict with the missed change, then shows it.
+#[test]
+fn a_reconnect_waits_for_a_themes_save_on_its_way() {
+    let (url, held, release) =
+        holding_first_read(THEMES, themes_json(3, "nord"), themes_json(3, "nord"));
+    release.send(()).unwrap();
+    let client = Client::new(&url).unwrap();
+    client.write(|s| {
+        s.themes = Some(themes(2, "dark"));
+        s.ops.insert("themes".into(), OpState::Pending);
+    });
+    recover(&client);
+    wait("the reconnect never ended", || !client.busy());
+    assert!(held.try_recv().is_err(), "read during the save");
+    assert_eq!(active_theme(&client), "dark");
+
+    // This server answers every PUT with an error.
+    client.save_themes(themes(2, "gruvbox"));
+    wait("the missed change was never read", || {
+        active_theme(&client) == "nord"
+    });
+}
+
+/// A save that ended while the reconnect's read was on its way stays.
+#[test]
+fn a_reconnects_late_themes_do_not_undo_a_newer_save() {
+    let (url, held, release) =
+        holding_first_read(THEMES, themes_json(2, "dark"), themes_json(3, "nord"));
+    let client = Client::new(&url).unwrap();
+    client.write(|s| s.themes = Some(themes(2, "dark")));
+    recover(&client);
+    held.recv_timeout(Duration::from_secs(5)).unwrap();
+    client.write(|s| s.themes = Some(themes(3, "nord")));
+    release.send(()).unwrap();
+    wait("the held read never ended", || !client.busy());
+    assert_eq!(active_theme(&client), "nord");
 }
 
 /// A read of the server list that left before a join and answers after

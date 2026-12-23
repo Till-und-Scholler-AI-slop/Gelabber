@@ -29,11 +29,13 @@ import {
   FolderIcon,
   GearIcon,
   LinkIcon,
+  LockIcon,
   PencilIcon,
   PhoneIcon,
   PinIcon,
   PlusIcon,
   SmileIcon,
+  TagIcon,
   TrashIcon,
   UsersIcon,
 } from "./Icons.tsx";
@@ -72,6 +74,8 @@ const ICONS = {
   pin: PinIcon,
   close: CloseIcon,
   folder: FolderIcon,
+  lock: LockIcon,
+  tag: TagIcon,
 } satisfies Record<MenuIcon, unknown>;
 
 function EntryIcon({ icon }: { icon: MenuIcon | undefined }) {

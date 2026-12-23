@@ -45,6 +45,10 @@ enum Kind {
     Server,
     Text,
     Voice,
+    Forum,
+    Media,
+    /// A followed post of a forum (GEL-272).
+    Post,
     Dm,
     /// Someone without a listed DM.
     Person,
@@ -56,7 +60,7 @@ impl Kind {
     /// What a query's first character narrows the switcher to.
     fn of_prefix(prefix: char) -> Option<&'static [Self]> {
         match prefix {
-            '#' => Some(&[Self::Text]),
+            '#' => Some(&[Self::Text, Self::Forum, Self::Media, Self::Post]),
             '!' => Some(&[Self::Voice]),
             '*' => Some(&[Self::Server]),
             '@' => Some(&[Self::Dm, Self::Person]),
@@ -139,9 +143,9 @@ fn entries(
     (entries, missing)
 }
 
-/// DMs, then per server its channels and the server; the conversation or
-/// server overview open now is left out, a conversation also from its
-/// server's badge. Also the servers whose details are missing.
+/// DMs, then per server its channels, its followed posts and the server; the
+/// conversation or server overview open now is left out, a conversation also
+/// from its server's badge. Also the servers whose details are missing.
 pub(crate) fn entries_of(
     s: &gelabber_client::State,
     current: Option<Uuid>,
@@ -172,6 +176,7 @@ pub(crate) fn entries_of(
             ..Entry::new(Kind::Dm, label, Target::Dm(id))
         });
     }
+    let posts = s.followed_posts();
     let mut missing = Vec::new();
     for server in &s.servers {
         let mut total = Badge::default();
@@ -186,10 +191,11 @@ pub(crate) fn entries_of(
                     };
                     let badge = s.channel_badge(id, now);
                     total = total + badge;
-                    let kind = if ch.kind == ChannelKind::Voice {
-                        Kind::Voice
-                    } else {
-                        Kind::Text
+                    let kind = match ch.kind {
+                        ChannelKind::Voice => Kind::Voice,
+                        ChannelKind::Forum => Kind::Forum,
+                        ChannelKind::Media => Kind::Media,
+                        _ => Kind::Text,
                     };
                     out.push(Entry {
                         detail: Some(server.name.clone()),
@@ -199,6 +205,21 @@ pub(crate) fn entries_of(
                 }
             }
             None => missing.push(server.id),
+        }
+        for (id, post) in posts.iter().filter(|(_, post)| post.server == server.id) {
+            if Some(*id) == current {
+                continue;
+            }
+            let forum = s.forum(post.forum).map(|forum| forum.name().to_owned());
+            let title = match &forum {
+                Some(forum) if post.title.is_empty() => forum.clone(),
+                _ => post.title.clone(),
+            };
+            out.push(Entry {
+                detail: forum.or_else(|| Some(server.name.clone())),
+                badge: s.channel_badge(*id, now),
+                ..Entry::new(Kind::Post, title, Target::Channel(server.id, *id))
+            });
         }
         if Some(server.id) == current {
             continue;
@@ -473,6 +494,8 @@ pub(crate) fn row_of(e: &Entry, theme: &Theme) -> Row {
                 url: e.avatar.clone(),
             },
             (Kind::Voice, _) => RowIcon::Glyph(Icon::Speaker),
+            (Kind::Forum | Kind::Post, _) => RowIcon::Glyph(Icon::Forum),
+            (Kind::Media, _) => RowIcon::Glyph(Icon::Image),
             (Kind::Action, _) => RowIcon::Glyph(Icon::CheckCheck),
             (Kind::Setting, _) => RowIcon::Glyph(Icon::Gear),
             _ => RowIcon::Glyph(Icon::Hash),

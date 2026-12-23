@@ -218,8 +218,15 @@ function answer(path, method, unread) {
   // The DM button counts the requests that wait (GEL-242).
   if (path === "/api/friends")
     return { friends: [], incoming: [], outgoing: [] };
-  if (path === "/api/me/themes")
-    return { version: 1, revision: 1, active: "dark", customThemes: [] };
+  if (path === "/api/me/themes/v2")
+    return {
+      version: 2,
+      revision: 1,
+      active: "dark",
+      system: { light: "light", dark: "dark" },
+      useServerAccents: true,
+      customThemes: [],
+    };
   if (path.endsWith("/read") || method !== "GET")
     return readRow({
       read_message_id: newest.at(-1).id,

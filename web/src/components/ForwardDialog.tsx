@@ -2,31 +2,21 @@
 // writes in, with a comment that follows the message as one of its own.
 
 import { useQueryClient } from "@tanstack/react-query";
-import {
-  useEffect,
-  useId,
-  useMemo,
-  useRef,
-  useState,
-  type FormEvent,
-} from "react";
+import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 
 import { fieldMessage } from "../auth/rules.ts";
-import { takeStamp, useUserId } from "../auth/scope.ts";
-import { useDms } from "../dms/queries.ts";
+import { takeStamp } from "../auth/scope.ts";
 import { useT } from "../i18n/catalog.ts";
 import { chat } from "../i18n/catalogs/chat.ts";
 import {
+  conversationTitle,
   deliver,
-  forwardConversations,
   MAX_FORWARD_TARGETS,
   newDelivery,
   type Conversation,
   type Delivery,
 } from "../messages/forward.ts";
-import { useReadState } from "../messages/readState.ts";
 import { normaliseContent, validateContent } from "../messages/rules.ts";
-import { useServerDetails, useServers } from "../servers/queries.ts";
 import { copyLink } from "./copyLink.ts";
 import {
   closeForward,
@@ -40,6 +30,7 @@ import { EntryIcon } from "./QuickSwitcher.tsx";
 import { rankEntries } from "./quickSwitch.ts";
 import { SubmitButton } from "./SubmitButton.tsx";
 import { notify, notifyError } from "./toasts.ts";
+import { useWritableConversations } from "./useWritableConversations.ts";
 import { Button } from "./ui/Button.tsx";
 import { fieldDescription } from "./ui/fieldDescription.ts";
 import { FormField } from "./ui/FormField.tsx";
@@ -74,9 +65,6 @@ export function ForwardDialog({
 
 type Chosen = { to: Conversation; delivery: Delivery };
 
-const nameOf = (entry: Conversation) =>
-  entry.kind === "text" ? `#${entry.label}` : entry.label;
-
 function ForwardForm({
   target,
   onClose,
@@ -87,7 +75,7 @@ function ForwardForm({
   const t = useT(chat);
   const client = useQueryClient();
   const commentId = useId();
-  const conversations = useConversations(target);
+  const conversations = useWritableConversations(target);
   const [query, setQuery] = useState("");
   const [chosen, setChosen] = useState<Chosen[]>([]);
   const [comment, setComment] = useState("");
@@ -104,7 +92,7 @@ function ForwardForm({
   const full = chosen.length >= MAX_FORWARD_TARGETS;
   const failureOf = ({ to, delivery }: Chosen) =>
     t(delivery.forwarded ? "forward.commentFailed" : "forward.failed", {
-      name: nameOf(to),
+      name: conversationTitle(to),
       reason: delivery.error ?? "",
     });
   const isChosen = (entry: Conversation) =>
@@ -123,7 +111,7 @@ function ForwardForm({
       return {
         id: entry.id,
         value: entry,
-        label: nameOf(entry),
+        label: conversationTitle(entry),
         detail: entry.detail,
         icon: <EntryIcon entry={entry} />,
         checked,
@@ -184,11 +172,11 @@ function ForwardForm({
         <ul className="forward-chosen" aria-label={t("forward.chosen")}>
           {chosen.map(({ to }) => (
             <li key={to.id}>
-              <span>{nameOf(to)}</span>
+              <span>{conversationTitle(to)}</span>
               <button
                 type="button"
                 disabled={sending}
-                aria-label={t("forward.drop", { name: nameOf(to) })}
+                aria-label={t("forward.drop", { name: conversationTitle(to) })}
                 onClick={() => drop(to)}
               >
                 <CloseIcon size={13} />
@@ -243,30 +231,5 @@ function ForwardForm({
         </SubmitButton>
       </div>
     </form>
-  );
-}
-
-/** Where the message can go, the conversation with the newest message
- * first. */
-function useConversations({ files, textOnly }: ForwardTarget): Conversation[] {
-  const userId = useUserId();
-  const { data: servers } = useServers();
-  const details = useServerDetails((servers ?? []).map((server) => server.id));
-  const { data: dms } = useDms();
-  const { data: read } = useReadState();
-  return useMemo(
-    () =>
-      forwardConversations({
-        servers: servers ?? [],
-        details,
-        dms: dms ?? [],
-        latest: new Map(
-          read?.map((row) => [row.channel_id, row.latest_order ?? -1]),
-        ),
-        userId,
-        files,
-        textOnly,
-      }),
-    [servers, details, dms, read, userId, files, textOnly],
   );
 }

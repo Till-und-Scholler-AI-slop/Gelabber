@@ -85,6 +85,12 @@ const SECTIONS: readonly Section[] = [
     keywords: "appearance.view",
   },
   {
+    area: "appearance",
+    section: "messages",
+    name: named(settings, "appearance.messages"),
+    keywords: "appearance.messages",
+  },
+  {
     area: "audio",
     section: "input",
     name: named(voiceSettings, "input.microphone"),
@@ -161,6 +167,12 @@ const SECTIONS: readonly Section[] = [
     section: "requests",
     name: named(settings, "privacy.requests.title"),
     keywords: "privacy.requests",
+  },
+  {
+    area: "privacy",
+    section: "saved-conversations",
+    name: named(settings, "privacy.saved.title"),
+    keywords: "privacy.savedConversations",
   },
   {
     area: "privacy",

@@ -1,6 +1,6 @@
 //! Issue #515: every account has a language. Registration picks it, the
 //! account changes it with `PUT /api/me/locale`, and the account's sockets
-//! hear about it (`lc`).
+//! hear about it (`lc`). The time format (GEL-260) goes the same way (`tf`).
 
 use crate::common;
 
@@ -101,7 +101,7 @@ async fn the_account_changes_its_language(pool: PgPool) {
 
     let res = put_locale(&mut ada, json!({ "locale": "en" })).await;
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
-    assert_eq!(res.body, json!({ "locale": "en" }));
+    assert_eq!(res.body, json!({ "locale": "en", "time_format": "auto" }));
     let session = ada.bootstrap().await;
     assert_eq!(session.body["user"]["locale"], "en");
     let me = ada.send(Method::GET, "/api/me", None).await;
@@ -116,7 +116,7 @@ async fn the_account_changes_its_language(pool: PgPool) {
     assert!(profile.body.get("locale").is_none(), "{}", profile.body);
 
     let res = put_locale(&mut ada, json!({ "locale": "de" })).await;
-    assert_eq!(res.body, json!({ "locale": "de" }));
+    assert_eq!(res.body, json!({ "locale": "de", "time_format": "auto" }));
     let session = ada.bootstrap().await;
     assert_eq!(session.body["user"]["locale"], "de");
 }
@@ -170,4 +170,64 @@ async fn the_account_sockets_hear_the_new_language(pool: PgPool) {
     assert_eq!(frame, json!({ "op": "lc", "l": "en" }));
     let heard = ws::within(&mut other, Duration::from_millis(200), |f| f["op"] == "lc").await;
     assert_eq!(heard, None, "language of another account");
+}
+
+/// GEL-260: the time format follows the language until the account picks a
+/// clock, and each of the two changes without the other.
+#[sqlx::test]
+async fn the_account_picks_its_time_format(pool: PgPool) {
+    let (mut ada, res) = register(&pool, "ada@example.com", Some("en"), None).await;
+    let (mut bob, _) = register(&pool, "bob@example.com", None, None).await;
+    assert_eq!(res.body["user"]["time_format"], "auto");
+
+    for format in ["h12", "h23", "auto", "h12"] {
+        let res = put_locale(&mut ada, json!({ "time_format": format })).await;
+        assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+        assert_eq!(res.body, json!({ "locale": "en", "time_format": format }));
+        let me = ada.send(Method::GET, "/api/me", None).await;
+        assert_eq!(me.body["time_format"], format);
+    }
+    // A v0.31 client knows only the language.
+    let res = put_locale(&mut ada, json!({ "locale": "de" })).await;
+    assert_eq!(res.body, json!({ "locale": "de", "time_format": "h12" }));
+    let res = put_locale(&mut ada, json!({ "locale": "en", "time_format": "h23" })).await;
+    assert_eq!(res.body, json!({ "locale": "en", "time_format": "h23" }));
+
+    let me = bob.send(Method::GET, "/api/me", None).await;
+    assert_eq!(me.body["time_format"], "auto", "another account's");
+    let profile = bob
+        .send(Method::GET, &format!("/api/users/{}", ada.user_id()), None)
+        .await;
+    assert!(
+        profile.body.get("time_format").is_none(),
+        "{}",
+        profile.body
+    );
+
+    // One bad field saves neither.
+    let res = put_locale(&mut ada, json!({ "locale": "de", "time_format": "24h" })).await;
+    assert_eq!(res.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", res.body);
+    assert_eq!(res.body["fields"], json!({ "time_format": "invalid" }));
+    let me = ada.send(Method::GET, "/api/me", None).await;
+    assert_eq!(me.body["locale"], "en");
+}
+
+#[sqlx::test]
+async fn the_account_sockets_hear_the_new_time_format(pool: PgPool) {
+    let (mut ada, _) = register(&pool, "ada@example.com", None, None).await;
+    let (bob, _) = register(&pool, "bob@example.com", None, None).await;
+    let (addr, _) = common::serve_ws(pool).await;
+    let mut first = connect(addr, &ada).await;
+    let mut other = connect(addr, &bob).await;
+    for ws in [&mut first, &mut other] {
+        ws::registered(ws).await;
+    }
+
+    let res = put_locale(&mut ada, json!({ "time_format": "h12" })).await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    // The language did not change, so nothing says it did.
+    let frame = until(&mut first, |f| f["op"] == "tf" || f["op"] == "lc").await;
+    assert_eq!(frame, json!({ "op": "tf", "f": "h12" }));
+    let heard = ws::within(&mut other, Duration::from_millis(200), |f| f["op"] == "tf").await;
+    assert_eq!(heard, None, "time format of another account");
 }

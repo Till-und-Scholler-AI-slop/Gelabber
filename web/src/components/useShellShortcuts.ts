@@ -6,6 +6,7 @@ import { useEffect, useRef } from "react";
 
 import { useUserId } from "../auth/scope.ts";
 import { useDms } from "../dms/queries.ts";
+import { isDmTopic } from "../messages/notify.ts";
 import { unreadKind } from "../messages/notifyLevel.ts";
 import { useBadges } from "../messages/useBadge.ts";
 import {
@@ -33,6 +34,7 @@ import {
   stepIndex,
   type ShellShortcut,
 } from "./shellShortcuts.ts";
+import { useListedChannelId } from "../forums/queries.ts";
 
 function modalOpen(): boolean {
   try {
@@ -108,7 +110,8 @@ export function useShellShortcuts({
   const { data: servers } = useServers();
   const { data: server } = useServer(serverId);
   // As the list shows them; a folded category's are among them.
-  const { rows: listed } = usePersonalRows(server, channelId);
+  const listedId = useListedChannelId(server, channelId);
+  const { rows: listed } = usePersonalRows(server, listedId);
   const { data: dms } = useDms();
   const badges = useBadges();
   const byUser = useLastChannel((s) => s.byUser);
@@ -133,14 +136,14 @@ export function useShellShortcuts({
       });
     if (shortcut.kind === "call") {
       const { status, serverId: server, channelId } = useVoice.getState();
-      if (status !== "joined" || !channelId) return;
-      return void (server
-        ? navigate({
+      if (status !== "joined" || !server || !channelId) return;
+      return void (isDmTopic(server, channelId)
+        ? // A call in a direct message or a group (GEL-322).
+          navigate({ to: "/d/$channelId", params: { channelId } })
+        : navigate({
             to: "/s/$serverId/c/$channelId",
             params: { serverId: server, channelId },
-          })
-        : // A call in a direct message or a group (GEL-322).
-          navigate({ to: "/d/$channelId", params: { channelId } }));
+          }));
     }
     if (shortcut.kind === "server") {
       const list = servers ?? [];
@@ -172,7 +175,7 @@ export function useShellShortcuts({
       : onDms
         ? (dms ?? []).map((dm) => dm.id)
         : [];
-    const index = channelId ? ids.indexOf(channelId) : -1;
+    const index = listedId ? ids.indexOf(listedId) : -1;
     const at =
       shortcut.kind === "channel"
         ? stepIndex(ids.length, index, shortcut.step)

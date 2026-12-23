@@ -105,3 +105,38 @@ describe("the line that someone joined", () => {
     expect(line("member_joined", {})).toBe("Ben joined the server.");
   });
 });
+
+// GEL-322: the line a call leaves in its conversation.
+describe("the line of a call", () => {
+  afterEach(() => setLocale("de"));
+  const anna = { id: "u-anna", name: "Anna" };
+  const call = (seconds: number | null, viewer?: string) =>
+    systemText(
+      {
+        system: { kind: "call", params: { by: anna, seconds, missed: [] } },
+        content: "from the server",
+        author,
+      },
+      undefined,
+      viewer,
+    );
+
+  it("says who called and for how long, or that nobody took it", () => {
+    expect(call(12 * 60 + 5, "u-ben")).toBe("Anruf von Anna · 12 Min.");
+    expect(call(3600 + 5 * 60, "u-ben")).toBe("Anruf von Anna · 1 Std. 5 Min.");
+    expect(call(7200, "u-ben")).toBe("Anruf von Anna · 2 Std.");
+    expect(call(45, "u-ben")).toBe("Anruf von Anna · 45 Sek.");
+    expect(call(null, "u-ben")).toBe("Verpasster Anruf von Anna");
+    setLocale("en");
+    expect(call(12 * 60, "u-ben")).toBe("Call from Anna · 12 min");
+    expect(call(null)).toBe("Missed call from Anna");
+  });
+
+  it("tells the caller about their own call", () => {
+    expect(call(12 * 60, "u-anna")).toBe("Du hast angerufen · 12 Min.");
+    expect(call(null, "u-anna")).toBe("Du hast angerufen · keine Antwort");
+    setLocale("en");
+    expect(call(12 * 60, "u-anna")).toBe("You called · 12 min");
+    expect(call(null, "u-anna")).toBe("You called · no answer");
+  });
+});

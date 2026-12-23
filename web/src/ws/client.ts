@@ -13,8 +13,11 @@ import {
   type SigEvent,
   type Topic,
   type PinFrame,
+  type PostFrame,
   type TypingFrame,
   type VoiceStatusFrame,
+  type WhiteboardCursorFrame,
+  type WhiteboardFrame,
   decode,
   encode,
   nextCursor,
@@ -73,13 +76,16 @@ const DEFAULT_DEAD_MS = 30_000;
 const DEFAULT_RETRY_MS = 200;
 const DEFAULT_MAX_RETRY_MS = 2_000;
 
-/** The gateway's address. */
+/** The gateway's address. It says that this client knows server events
+ * (GEL-280) and forums (GEL-272): without that the server sends none
+ * (remove in v0.33). */
 export function gatewayUrl(): string {
+  const path = "/ws?knows=events,forums";
   if (typeof location === "undefined") {
-    return "/ws";
+    return path;
   }
   const proto = location.protocol === "https:" ? "wss" : "ws";
-  return `${proto}://${location.host}/ws`;
+  return `${proto}://${location.host}${path}`;
 }
 
 export type GapNotice = Topic;
@@ -119,6 +125,9 @@ export class Gateway {
   private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
   private watchdogTimer: ReturnType<typeof setInterval> | null = null;
   private lastServerAt = 0;
+  /** When a frame last came, on whichever socket: `lastServerAt` starts over
+   * with each new one. */
+  private heardAt = 0;
   private stopped = true;
   private inFront = false;
   private showing: string | null = null;
@@ -144,8 +153,12 @@ export class Gateway {
   private accountListeners = new Set<(frame: AccountFrame) => void>();
   private typingListeners = new Set<(frame: TypingFrame) => void>();
   private pinListeners = new Set<(frame: PinFrame) => void>();
+  private postListeners = new Set<(frame: PostFrame) => void>();
   private voiceStatusListeners = new Set<(frame: VoiceStatusFrame) => void>();
   private livePreviewListeners = new Set<(frame: LivePreviewFrame) => void>();
+  private whiteboardListeners = new Set<
+    (frame: WhiteboardFrame | WhiteboardCursorFrame) => void
+  >();
   private statusListeners = new Set<(status: GatewayStatus) => void>();
   private currentStatus: GatewayStatus = "idle";
 
@@ -368,10 +381,26 @@ export class Gateway {
     };
   }
 
+  onWhiteboard(
+    listener: (frame: WhiteboardFrame | WhiteboardCursorFrame) => void,
+  ): () => void {
+    this.whiteboardListeners.add(listener);
+    return () => {
+      this.whiteboardListeners.delete(listener);
+    };
+  }
+
   onPin(listener: (frame: PinFrame) => void): () => void {
     this.pinListeners.add(listener);
     return () => {
       this.pinListeners.delete(listener);
+    };
+  }
+
+  onPost(listener: (frame: PostFrame) => void): () => void {
+    this.postListeners.add(listener);
+    return () => {
+      this.postListeners.delete(listener);
     };
   }
 
@@ -437,6 +466,15 @@ export class Gateway {
     return () => {
       this.statusListeners.delete(listener);
     };
+  }
+
+  /**
+   * Nothing came from the server for as long as a silent socket counts as
+   * dead, also across reconnects until the next frame: the network was away,
+   * or the system paused the page. What only the old socket was told is lost.
+   */
+  silent(): boolean {
+    return this.opts.now() - this.heardAt >= this.opts.deadMs;
   }
 
   private setStatus(status: GatewayStatus): void {
@@ -577,6 +615,7 @@ export class Gateway {
         this.connected();
         if (!live()) return;
       }
+      this.heardAt = this.lastServerAt;
       const frame = decode(event.data);
       if (frame) {
         this.onFrame(frame);
@@ -761,12 +800,15 @@ export class Gateway {
         return;
       case "group":
       case "ns":
+      case "ds":
       case "rd":
       case "lc":
+      case "tf":
       case "pm":
       case "jn":
       case "jd":
       case "ra":
+      case "ca":
       case "jq":
       case "fl":
       case "rh":
@@ -775,6 +817,7 @@ export class Gateway {
       case "bl":
       case "nn":
       case "pv":
+      case "th":
       case "so":
       case "sc":
       case "bm":
@@ -785,8 +828,13 @@ export class Gateway {
       case "om":
       case "rx":
       case "rg":
+      case "cr":
+      case "cs":
+      case "ev":
       case "vm":
       case "vr":
+      case "fp":
+      case "mp":
         for (const listener of this.accountListeners) {
           if (!alive()) return;
           listener(frame);
@@ -810,6 +858,12 @@ export class Gateway {
           listener(frame);
         }
         return;
+      case "po":
+        for (const listener of this.postListeners) {
+          if (!alive()) return;
+          listener(frame);
+        }
+        return;
       case "vst":
         for (const listener of this.voiceStatusListeners) {
           if (!alive()) return;
@@ -818,6 +872,13 @@ export class Gateway {
         return;
       case "lp":
         for (const listener of this.livePreviewListeners) {
+          if (!alive()) return;
+          listener(frame);
+        }
+        return;
+      case "wb":
+      case "wbc":
+        for (const listener of this.whiteboardListeners) {
           if (!alive()) return;
           listener(frame);
         }
@@ -870,7 +931,13 @@ export class Gateway {
 
   /** Back online: a socket still waiting to (re)connect tries now. */
   private readonly onOnline = (): void => {
-    if (this.stopped || this.currentStatus === "open") return;
+    if (this.currentStatus !== "open") this.reconnect();
+  };
+
+  /** A new socket now, without waiting for the old one's deadline or for the
+   * backoff. */
+  reconnect(): void {
+    if (this.stopped) return;
     const socket = this.socket;
     this.unbindSocket();
     this.socket = null;
@@ -880,7 +947,7 @@ export class Gateway {
       // Already gone.
     }
     this.open();
-  };
+  }
 
   private scheduleReconnect(): void {
     // First drop (of a session, or of a socket that stayed up): reconnect

@@ -11,6 +11,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
   type ReactNode,
 } from "react";
 import { BlockedFold } from "../blocks/BlockedFold.tsx";
@@ -23,16 +24,6 @@ import {
 } from "../bookmarks/queries.ts";
 import { useBlockedRuns } from "../blocks/useBlockedRuns.ts";
 import { MessageSearch, type WideSearch } from "../messages/MessageSearch.tsx";
-import {
-  rememberSearchesWide,
-  useSearchesWide,
-} from "../messages/searchScope.ts";
-import { looksFor, readSearch } from "../messages/searchFilters.ts";
-import {
-  clearSearchRequest,
-  peekSearchRequest,
-  useSearchRequest,
-} from "../messages/searchRequest.ts";
 import { MessageContextView } from "../messages/MessageContext.tsx";
 import {
   clearMessageJump,
@@ -51,7 +42,11 @@ import {
   useReadState,
 } from "../messages/readState.ts";
 import { useUnreadHeld } from "../messages/unreadHold.ts";
-import { useQueryClient, type QueryClient } from "@tanstack/react-query";
+import {
+  onlineManager,
+  useQueryClient,
+  type QueryClient,
+} from "@tanstack/react-query";
 import {
   scopeGeneration,
   stampHolds,
@@ -61,6 +56,7 @@ import {
 import { serverKeys } from "../servers/queries.ts";
 import type { Server } from "../servers/types.ts";
 import { notifications } from "../i18n/catalogs/notifications.ts";
+import { useInterfacePreferences } from "../interface/preferences.ts";
 import { confirmWithUndo } from "./confirmedActions.ts";
 import { useSession } from "../auth/session.ts";
 import { useLocalDay } from "../lib/localDay.ts";
@@ -89,6 +85,7 @@ import {
   useSendMessage,
   type MessageEdit,
 } from "../messages/queries.ts";
+import { isSavedCopy } from "../saved/copy.ts";
 import { isAudioType, isImageType, isVideoType } from "../messages/rules.ts";
 import type { Names } from "../messages/excerpt.ts";
 import {
@@ -164,14 +161,17 @@ import { useTextCommands } from "./useTextCommands.ts";
 import { useMessageScroll } from "./useMessageScroll.ts";
 import { useMessageListKeys } from "./messageListKeys.ts";
 import { SearchField } from "./SearchField.tsx";
-import { useDebouncedValue } from "./useDebouncedValue.ts";
-import { paneJump, searchKey } from "./shellShortcuts.ts";
+import { paneJump } from "./shellShortcuts.ts";
 import { holdsText } from "./composerFocus.ts";
+import { usePaneSearch } from "./usePaneSearch.ts";
 
 const NO_MEMBERS: readonly MentionMember[] = [];
 const NO_ROLES: readonly MentionRole[] = [];
 const NO_CHANNELS: readonly ChannelOption[] = [];
 const NO_PLACES: readonly Place[] = [];
+const subscribeOnline = (changed: () => void) =>
+  onlineManager.subscribe(changed);
+const isOnline = () => onlineManager.isOnline();
 /** Where "Neu" stands, to compare two marks. */
 const markKey = (mark: ReadMark | null) =>
   mark === null ? null : "id" in mark ? mark.id : mark.since;
@@ -184,14 +184,15 @@ export function MessagePane({
   channelName,
   about,
   path,
-  canSend,
+  canSend: maySend,
+  canEdit: mayEdit = maySend,
   readOnlyNote,
   preview,
-  canReact,
-  canSendFiles = false,
+  canReact: mayReact,
+  canSendFiles: maySendFiles = false,
   textOnly,
-  canModerate = false,
-  canPin = false,
+  canModerate: mayModerate = false,
+  canPin: mayPin = false,
   canMentionEveryone = false,
   mention = "#",
   voice = false,
@@ -202,6 +203,7 @@ export function MessagePane({
   notify,
   peer,
   start,
+  begin,
   wideSearch,
   footer,
   composer: composerSlot,
@@ -221,6 +223,9 @@ export function MessagePane({
   /** The conversation's address (`appLinks.conversationPath`). */
   path: string;
   canSend: boolean;
+  /** May edit their own messages; a closed post takes no new ones, but its
+   * edits (GEL-272). As `canSend` unless given. */
+  canEdit?: boolean;
   /** Why the user does not write here, where `canSend` is false and the
    * channel says why (GEL-92). */
   readOnlyNote?: string;
@@ -266,6 +271,9 @@ export function MessagePane({
    * and next step (GEL-103), a DM's relation and actions (GEL-289);
    * `empty` while it has no messages. */
   start?: (empty: boolean) => ReactNode;
+  /** In place of the lines where the history begins: a post's title
+   * (GEL-272). */
+  begin?: ReactNode;
   /** What the search covers beyond this conversation (GEL-137); without it
    * the search stays in the conversation. */
   wideSearch?: WideSearch;
@@ -279,34 +287,29 @@ export function MessagePane({
   const tc = useT(common);
   const user = useSession((s) => s.user);
   const query = useMessages(channelId, true);
+  // What this device kept of the conversation (GEL-339): to read, and not
+  // to answer or change until the server has said what is there now.
+  const saved = isSavedCopy(query);
+  const online = useSyncExternalStore(subscribeOnline, isOnline);
+  const canSend = maySend && !saved;
+  const canEdit = mayEdit && !saved;
+  const canReact = mayReact && !saved;
+  const canSendFiles = maySendFiles && !saved;
+  const canModerate = mayModerate && !saved;
+  const canPin = mayPin && !saved;
+  const readOnly = preview !== undefined || saved;
   const searchScope = `${user?.id ?? "anonymous"}:${channelId}`;
   // Open edits stay while their rows scroll out of view, not past the
   // conversation or the account.
   useEffect(() => () => clearEditDrafts(channelId), [channelId, user?.id]);
   useEffect(() => stopVoicePlayback, [channelId]);
-  // What the header's search field holds, per channel and account; the
-  // list shows its hits as soon as typing pauses (#377).
-  const [search, setSearch] = useState<{ scope: string; text: string }>(() => ({
+  const search = usePaneSearch({
+    channelId,
     scope: searchScope,
-    text: peekSearchRequest(channelId) ?? "",
-  }));
-  const searchText = search.scope === searchScope ? search.text : "";
-  const setSearchText = useCallback(
-    (text: string) => setSearch({ scope: searchScope, text }),
-    [searchScope],
-  );
-  const [askedWide, setAskedWide] = useState<boolean | null>(() =>
-    peekSearchRequest(channelId) === null ? null : true,
-  );
-  const rememberedWide = useSearchesWide();
-  const searchesWide =
-    wideSearch !== undefined && (askedWide ?? rememberedWide);
-  const typed = useDebouncedValue(search, 250);
-  const searched =
-    searchText.trim() && typed.scope === searchScope ? typed.text : "";
-  // The same people in either scope: changing it keeps the filters.
-  const searchPeople = wideSearch?.members ?? members;
-  const searching = looksFor(readSearch(searched, searchPeople));
+    wide: wideSearch,
+    members,
+  });
+  const { searching, setText: setSearchText } = search;
   // Per channel and account, like the search: a switch closes it.
   const [viewer, setViewer] = useState<{
     scope: string;
@@ -383,45 +386,6 @@ export function MessagePane({
     shows: "pins" | "details";
   } | null>(null);
   const [detailsTab, setDetailsTab] = useState<DetailsTab>("media");
-  const searchField = useRef<HTMLInputElement>(null);
-  const closeSearch = useCallback(() => {
-    setSearchText("");
-    searchField.current?.focus({ preventScroll: true });
-  }, [setSearchText]);
-  const writeSearch = useCallback(
-    (text: string) => {
-      setSearchText(text);
-      searchField.current?.focus();
-    },
-    [setSearchText],
-  );
-  const leaveSearchEmpty = () => {
-    if (!searchText) setAskedWide(null);
-  };
-  // Only a modal dialog blocks it: the desktop drawers are dialogs that
-  // stay open.
-  const searchByKey = useEffectEvent((event: globalThis.KeyboardEvent) => {
-    const field = searchField.current;
-    const asked = searchKey(event, {
-      modal: document.querySelector("dialog:modal") !== null,
-      inSearch:
-        document.activeElement !== field
-          ? null
-          : searchesWide
-            ? "wide"
-            : "conversation",
-    });
-    if (!asked || !field) return;
-    event.preventDefault();
-    field.focus();
-    field.select();
-    setAskedWide(asked === "wide");
-  });
-  useEffect(() => {
-    const onKey = (event: globalThis.KeyboardEvent) => searchByKey(event);
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, []);
   // Esc marks this conversation read, Shift+Esc its whole server (#245),
   // which says so with "Rückgängig" (GEL-225). Only an Esc nothing else
   // used: a dialog, a menu, the search, an edit or the mention list
@@ -657,29 +621,6 @@ export function MessagePane({
     jumpTo(id);
   });
   useEffect(() => useMessageJump.subscribe(() => takeJump()), []);
-  // A search asked for elsewhere (GEL-144): the pane opened with it, or is
-  // open already. The focus follows once the dialog or menu it was asked
-  // from has closed, and only once the pane holds the text: focusing the
-  // empty field drops the scope.
-  const [searchesTaken, setSearchesTaken] = useState(() =>
-    peekSearchRequest(channelId) === null ? 0 : 1,
-  );
-  useEffect(() => {
-    if (searchesTaken === 0) return;
-    clearSearchRequest(channelId);
-    const frame = requestAnimationFrame(() =>
-      searchField.current?.focus({ preventScroll: true }),
-    );
-    return () => cancelAnimationFrame(frame);
-  }, [channelId, searchesTaken]);
-  const takeSearch = useEffectEvent(() => {
-    const text = peekSearchRequest(channelId);
-    if (text === null) return;
-    setSearchText(text);
-    setAskedWide(true);
-    setSearchesTaken((n) => n + 1);
-  });
-  useEffect(() => useSearchRequest.subscribe(() => takeSearch()), []);
   const serverEmoji = useServerEmoji();
   // ↑ in the empty composer.
   const editLastOwn = () => {
@@ -746,11 +687,13 @@ export function MessagePane({
     onEdited: goTo,
     onReacted: toLatest,
   });
+  // A saved copy ends where it was stored: nothing newer to go to.
+  const awayFromLatest = !atLatest && !saved && items.length > 0;
   const overlay = searching || showingContext || Boolean(showing);
   const pills =
     !searching &&
     !showing &&
-    (places.length > 0 || showingContext || (!atLatest && items.length > 0));
+    (places.length > 0 || showingContext || awayFromLatest);
   // Umschalt+Bild↑ to the first unread message, as "Springen" does; with
   // nothing unread it does nothing. Umschalt+Bild↓ and Strg/⌘+Ende to the
   // newest, as its pill does (GEL-213).
@@ -828,7 +771,7 @@ export function MessagePane({
     channelId,
     latest?.id,
     atLatest && !searching && !showing,
-    !query.isFetching && (!query.error || query.isFetchNextPageError),
+    !saved && !query.isFetching && (!query.error || query.isFetchNextPageError),
   );
 
   useEffect(() => displayPending(channelId), [channelId]);
@@ -844,13 +787,17 @@ export function MessagePane({
   // Not while the history is read: an older page would cancel a read again
   // of the loaded pages (a gap, a reconnect), whose newest rows then stay
   // stale. The list asks once that read ended (GEL-507).
-  const reading = query.isFetching;
+  const reading = query.isFetching || saved;
   const onLoadOlder = useCallback(() => {
     if (hasNextPage && !reading && !query.isFetchNextPageError)
       void fetchNextPage();
   }, [hasNextPage, reading, fetchNextPage, query.isFetchNextPageError]);
   const muteNow = useMuteClock();
-  const muted = isMuted(readRow, muteNow);
+  // A post's bell is its forum's.
+  const muted = isMuted(
+    readRows?.find((row) => row.channel_id === notify?.id) ?? readRow,
+    muteNow,
+  );
   const mentions = useMemo(
     () => ({
       members,
@@ -858,17 +805,9 @@ export function MessagePane({
       roles,
       channels,
       me: user?.id,
-      keywords: mention === "#" && canMentionEveryone,
+      keywords: canMentionEveryone,
     }),
-    [
-      members,
-      mentionable,
-      roles,
-      channels,
-      user?.id,
-      mention,
-      canMentionEveryone,
-    ],
+    [members, mentionable, roles, channels, user?.id, canMentionEveryone],
   );
 
   const quoteFolds = useQuoteFolds(!peer);
@@ -891,15 +830,15 @@ export function MessagePane({
               {title}
             </ToggleDetails.Provider>
             <SearchField
-              field={searchField}
-              value={searchText}
+              field={search.field}
+              value={search.text}
               onChange={setSearchText}
-              people={searchPeople}
-              onLeaveEmpty={leaveSearchEmpty}
+              people={search.people}
+              onLeaveEmpty={search.onLeaveEmpty}
               label={t(
-                !searchesWide
+                !search.searchesWide
                   ? "pane.searchLabel"
-                  : wideSearch.scope.in === "dms"
+                  : wideSearch?.scope.in === "dms"
                     ? "pane.searchLabelDms"
                     : "pane.searchLabelServer",
               )}
@@ -1018,24 +957,28 @@ export function MessagePane({
                             attempts={attemptsById}
                             fold={!peer}
                             historyStart={
-                              <HistoryStart
-                                mention={mention}
-                                voice={voice}
-                                channelName={channelName}
-                                peer={peer}
-                              >
-                                {start?.(items.length === 0)}
-                              </HistoryStart>
+                              begin ?? (
+                                <HistoryStart
+                                  mention={mention}
+                                  voice={voice}
+                                  channelName={channelName}
+                                  peer={peer}
+                                >
+                                  {start?.(items.length === 0)}
+                                </HistoryStart>
+                              )
                             }
                             canModerate={canModerate}
-                            readOnly={preview !== undefined}
+                            readOnly={readOnly}
                             canSend={canSend}
+                            canEdit={canEdit}
                             canReact={canReact}
                             hasOlder={Boolean(hasNextPage)}
                             loadingOlder={isFetchingNextPage}
                             reading={reading}
                             onLoadOlder={onLoadOlder}
                             ready={!query.isPending}
+                            saved={saved}
                             loadError={
                               query.error
                                 ? query.isFetchNextPageError
@@ -1055,18 +998,15 @@ export function MessagePane({
                             <MessageSearch
                               key={searchScope}
                               channelId={channelId}
-                              text={searched}
-                              typed={searchText}
-                              onText={writeSearch}
-                              people={searchPeople}
+                              text={search.searched}
+                              typed={search.text}
+                              onText={search.write}
+                              people={search.people}
                               wide={wideSearch}
-                              searchesWide={searchesWide}
-                              onScope={(wide) => {
-                                setAskedWide(null);
-                                rememberSearchesWide(wide);
-                              }}
+                              searchesWide={search.searchesWide}
+                              onScope={search.onScope}
                               fold={!peer}
-                              onClose={closeSearch}
+                              onClose={search.close}
                               listed={listed}
                               onJoin={showInList}
                               renderMessage={(message) => (
@@ -1074,9 +1014,10 @@ export function MessagePane({
                                   message={message}
                                   meId={user?.id}
                                   canSend={canSend}
+                                  canEdit={canEdit}
                                   canReact={canReact}
                                   canModerate={canModerate}
-                                  readOnly={preview !== undefined}
+                                  readOnly={readOnly}
                                   edit={contextEdit.mutateAsync}
                                   remove={contextRemove.mutate}
                                 />
@@ -1122,9 +1063,10 @@ export function MessagePane({
                                   message={message}
                                   meId={user?.id}
                                   canSend={canSend}
+                                  canEdit={canEdit}
                                   canReact={canReact}
                                   canModerate={canModerate}
-                                  readOnly={preview !== undefined}
+                                  readOnly={readOnly}
                                   edit={contextEdit.mutateAsync}
                                   remove={contextRemove.mutate}
                                 />
@@ -1144,8 +1086,7 @@ export function MessagePane({
                                 {t("pane.toPrevious")}
                               </button>
                             ) : null}
-                            {showingContext ||
-                            (!atLatest && items.length > 0) ? (
+                            {showingContext || awayFromLatest ? (
                               <button
                                 type="button"
                                 onClick={toLatest}
@@ -1185,8 +1126,12 @@ export function MessagePane({
               channelId={channelId}
               channelName={channelName}
               canSend={canSend}
-              readOnlyNote={readOnlyNote}
-              preview={preview?.writes ?? false}
+              readOnlyNote={
+                saved
+                  ? t(online ? "pane.savedCopy" : "pane.savedCopyOffline")
+                  : readOnlyNote
+              }
+              preview={!saved && (preview?.writes ?? false)}
               canSendFiles={canSendFiles}
               textOnly={textOnly}
               mention={voice ? "" : mention}
@@ -1217,12 +1162,14 @@ export function MessageList({
   canModerate,
   readOnly = false,
   canSend,
+  canEdit,
   canReact,
   hasOlder,
   loadingOlder,
   reading,
   onLoadOlder,
   ready,
+  saved = false,
   loadError,
   onRetry,
   onAtLatest,
@@ -1248,6 +1195,7 @@ export function MessageList({
   /** A role preview (GEL-110): no row changes anything. */
   readOnly?: boolean;
   canSend: boolean;
+  canEdit?: boolean;
   canReact: boolean;
   hasOlder: boolean;
   loadingOlder: boolean;
@@ -1255,6 +1203,8 @@ export function MessageList({
   reading: boolean;
   onLoadOlder: () => void;
   ready: boolean;
+  /** The rows are what this device kept, not read from the server yet. */
+  saved?: boolean;
   loadError: "history" | "paging" | null;
   onRetry: () => void;
   onAtLatest: (value: boolean) => void;
@@ -1279,6 +1229,9 @@ export function MessageList({
   historyStart: ReactNode;
 }) {
   const t = useT(chat);
+  const display = useInterfacePreferences((s) => s.messageDisplay);
+  const textScale = useInterfacePreferences((s) => s.messageScale);
+  const compact = display === "compact";
   const runs = useBlockedRuns(items, fold);
   // Runs opened with "Anzeigen", by their first message, while the list is
   // shown.
@@ -1320,6 +1273,7 @@ export function MessageList({
     reading,
     onLoadOlder,
     ready,
+    saved,
     loadError,
     onAtLatest,
     latestRequest,
@@ -1328,6 +1282,7 @@ export function MessageList({
     placeRef,
     unreadJump,
     onOpened,
+    rowLook: `${display} ${textScale}`,
     estimateSize: (index) => {
       const message = items[index]!;
       const pictures = message.attachments.filter((a) =>
@@ -1356,7 +1311,8 @@ export function MessageList({
         (index === newIndex ? 28 : 0) +
         extra +
         ((message.reply || message.forward) && !message.system ? 22 : 0);
-      const head = isContinued(items[index - 1], message) ? 16 : 60;
+      const continued = isContinued(items[index - 1], message);
+      const head = continued ? 16 : compact ? 24 : 60;
       if (message.system) return breaks + 30;
       if (message.poll)
         return breaks + head + 70 + message.poll.answers.length * 45;
@@ -1369,7 +1325,7 @@ export function MessageList({
         const box = picturesHeight(pictures);
         return breaks + box + head;
       }
-      return breaks + (isContinued(items[index - 1], message) ? 28 : 72);
+      return breaks + (continued ? 28 : compact ? 24 : 72);
     },
   });
 
@@ -1388,6 +1344,7 @@ export function MessageList({
       role="log"
       aria-label={t("list.label")}
       aria-busy={!ready || undefined}
+      data-message-display={display}
       {...handlers}
       {...keys}
       style={{ overflowAnchor: "none", overscrollBehavior: "contain" }}
@@ -1480,6 +1437,7 @@ export function MessageList({
                     arrival={arrived.get(message.id)}
                     meId={meId}
                     canSend={canSend}
+                    canEdit={canEdit}
                     canReact={canReact}
                     canModerate={canModerate}
                     readOnly={readOnly}
@@ -1517,6 +1475,7 @@ const ListRow = memo(function ListRow(props: {
   arrival?: Arrival;
   meId: string | undefined;
   canSend: boolean;
+  canEdit?: boolean;
   canReact: boolean;
   canModerate: boolean;
   readOnly: boolean;
@@ -1537,6 +1496,7 @@ const ListRow = memo(function ListRow(props: {
       arrival={props.arrival}
       mine={mine}
       canSend={props.canSend}
+      canEdit={props.canEdit}
       canReact={props.canReact}
       canDelete={mine || canModerate}
       canModerate={canModerate}

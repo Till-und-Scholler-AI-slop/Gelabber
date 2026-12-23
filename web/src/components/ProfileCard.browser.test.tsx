@@ -8,7 +8,10 @@ import { ConfirmHost } from "./ConfirmHost.tsx";
 const clipboard = vi.hoisted(() => ({
   copyText: vi.fn(() => Promise.resolve(true)),
 }));
-vi.mock("../servers/clipboard.ts", () => clipboard);
+vi.mock("../servers/clipboard.ts", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../servers/clipboard.ts")>()),
+  ...clipboard,
+}));
 
 import { testGif } from "../auth/testImages.ts";
 import { useInterfacePreferences } from "../interface/preferences.ts";
@@ -151,7 +154,7 @@ describe("the picture on a profile card", () => {
     const viewer = page.getByRole("dialog", { name: "Profilbild von Lena" });
     const inViewer = viewer.getByRole("img", { name: "Profilbild von Lena" });
     afterEach(() => {
-      useInterfacePreferences.getState().patch({ reducedMotion: false });
+      useInterfacePreferences.getState().patch({ motion: "system" });
     });
 
     it("plays on the open card and in the viewer", async () => {
@@ -169,7 +172,7 @@ describe("the picture on a profile card", () => {
     });
 
     it("stays still everywhere with less motion", async () => {
-      useInterfacePreferences.getState().patch({ reducedMotion: true });
+      useInterfacePreferences.getState().patch({ motion: "reduce" });
       await commands.serveImages({ [ANIMATED]: GIF, [PLAYING]: GIF });
       await render(
         <ProfileCardView

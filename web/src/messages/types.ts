@@ -9,6 +9,11 @@ export type MessageAuthor = {
   avatar_url: string | null;
   /** The account was deleted (GEL-291); absent otherwise. */
   deleted?: boolean;
+  /** A bot (GEL-292); absent for a person. */
+  bot?: boolean;
+  /** A webhook (GEL-337), also `bot`: another service posted this, `name` is
+   * what the message goes by. Nobody's account, so nothing opens for it. */
+  webhook?: boolean;
 };
 
 /** What the sender's client says of a voice message (GEL-309). */
@@ -129,6 +134,8 @@ export type Forward = {
     channel_id: string;
     channel_name?: string;
     channel_starter_key?: string;
+    /** The forum of a post (GEL-272), whose title is `channel_name`. */
+    forum_name?: string;
     message_id: string;
   };
 };
@@ -151,6 +158,7 @@ export function asForward(value: unknown): Forward | null {
           channel_id: origin.channel_id,
           channel_name: text(origin.channel_name),
           channel_starter_key: text(origin.channel_starter_key),
+          forum_name: text(origin.forum_name),
           message_id: origin.message_id,
         },
       }
@@ -166,7 +174,7 @@ export type Reply = {
    *  older history (GEL-607). The server also says `deleted`. */
   unavailable?: boolean;
   /** `deleted`: the author's account was deleted (GEL-291). */
-  author?: { id: string; name: string; deleted?: boolean };
+  author?: Pick<MessageAuthor, "id" | "name" | "deleted" | "bot" | "webhook">;
   excerpt?: string;
   has_attachment?: boolean;
   /** The original is a voice message of this length. */
@@ -216,14 +224,23 @@ export function lineExcerpt(
 /** The preview of a message that is there: its author is known. */
 export type AnsweredMessage = Reply & Required<Pick<Reply, "author">>;
 
+/** An author as a reply names them: what is not true is left out. */
+const replyAuthor = (
+  author: NonNullable<Reply["author"]>,
+): NonNullable<Reply["author"]> => ({
+  id: author.id,
+  name: author.name,
+  ...(author.deleted === true && { deleted: true }),
+  ...(author.bot === true && { bot: true }),
+  ...(author.webhook === true && { webhook: true }),
+});
+
 /** The preview a reply to `original` shows before the server answers. */
 export function replyTo(original: Message): AnsweredMessage {
   return {
     id: original.id,
     deleted: false,
-    author: original.author.deleted
-      ? { id: original.author.id, name: original.author.name, deleted: true }
-      : { id: original.author.id, name: original.author.name },
+    author: replyAuthor(original.author),
     excerpt: lineExcerpt(original),
     has_attachment: original.attachments.length > 0,
     voice_ms: original.attachments[0]?.voice?.duration_ms,
@@ -247,9 +264,7 @@ export function asReply(value: unknown): Reply | null {
     reply.author &&
     typeof reply.author.id === "string" &&
     typeof reply.author.name === "string"
-      ? reply.author.deleted === true
-        ? { id: reply.author.id, name: reply.author.name, deleted: true }
-        : { id: reply.author.id, name: reply.author.name }
+      ? replyAuthor(reply.author)
       : undefined;
   return {
     id: reply.id,
@@ -433,7 +448,10 @@ export type Mention = {
   channel_name: string | null;
   /** As `Channel.starter_key`, beside the stored name. */
   channel_starter_key?: string | null;
-  channel_kind: "text" | "voice" | "dm" | "group";
+  /** The forum of a post (GEL-272), whose title is `channel_name`. */
+  forum_name?: string | null;
+  forum_id?: string | null;
+  channel_kind: "text" | "voice" | "post" | "dm" | "group";
 };
 
 /** A page of mentions, newest first. `next`: the `before` of the page

@@ -501,6 +501,11 @@ async fn the_purge_removes_messages_files_reactions_and_the_row(pool: PgPool) {
         .execute(&pool)
         .await
         .unwrap();
+    sqlx::query("INSERT INTO user_display_settings (user_id, reactions) VALUES ($1, false)")
+        .bind(ada_id)
+        .execute(&pool)
+        .await
+        .unwrap();
     sqlx::query("INSERT INTO gif_favourites (user_id, slug, gif) VALUES ($1, 'hammer', '{}')")
         .bind(ada_id)
         .execute(&pool)
@@ -517,6 +522,14 @@ async fn the_purge_removes_messages_files_reactions_and_the_row(pool: PgPool) {
     sqlx::query(
         "INSERT INTO bookmarks (user_id, message_id, created_at) \
          VALUES ($1, gen_random_uuid(), now())",
+    )
+    .bind(ada_id)
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO content_acknowledgements (user_id, server_id) \
+         SELECT $1, id FROM servers LIMIT 1",
     )
     .bind(ada_id)
     .execute(&pool)
@@ -585,6 +598,10 @@ async fn the_purge_removes_messages_files_reactions_and_the_row(pool: PgPool) {
             "report notices",
         ),
         (
+            "SELECT COUNT(*) FROM user_display_settings WHERE user_id = $1",
+            "display settings",
+        ),
+        (
             "SELECT COUNT(*) FROM gif_favourites WHERE user_id = $1",
             "favourite GIFs",
         ),
@@ -595,6 +612,10 @@ async fn the_purge_removes_messages_files_reactions_and_the_row(pool: PgPool) {
         (
             "SELECT COUNT(*) FROM bookmarks WHERE user_id = $1",
             "bookmarks",
+        ),
+        (
+            "SELECT COUNT(*) FROM content_acknowledgements WHERE user_id = $1",
+            "confirmed content notices",
         ),
         (
             "SELECT COUNT(*) FROM user_nicknames WHERE owner_id = $1 OR target_id = $1",
@@ -1701,4 +1722,52 @@ async fn a_deleted_account_leaves_its_groups(pool: PgPool) {
     ] {
         assert_eq!(count(&pool, sql, group_id).await, 0, "{sql}");
     }
+}
+
+/// GEL-272: with the messages a post nobody else wrote in goes too. One with
+/// replies stays for those who wrote them, under its title.
+#[sqlx::test]
+async fn the_posts_without_a_reply_go_with_the_messages(pool: PgPool) {
+    let state = state(pool.clone());
+    let mut ada = signed_up(&state, "ada@example.com", "Ada").await;
+    let mut bob = signed_up(&state, "bob@example.com", "Bob").await;
+    let server = id_of(&create_server(&mut bob, "Team").await);
+    let code = invite(&mut bob, &server).await;
+    join(&mut ada, &code).await;
+    let create = async |client: &mut Client, path: String, body: Value| {
+        let knows = |request: &mut axum::http::request::Builder| {
+            let known = std::mem::take(request);
+            *request = known.header("x-gelabber-knows", "forums");
+        };
+        let res = client
+            .send_with(Method::POST, &path, Some(body), knows)
+            .await;
+        assert_eq!(res.status, StatusCode::CREATED, "{path}: {}", res.body);
+        id_of(&res.body)
+    };
+    let forum = json!({ "name": "hilfe", "kind": "forum" });
+    let forum = create(&mut bob, format!("/api/servers/{server}/channels"), forum).await;
+    let posts = format!("/api/channels/{forum}/posts");
+    let alone = json!({ "title": "allein", "content": "x" });
+    create(&mut ada, posts.clone(), alone).await;
+    let answered = json!({ "title": "beantwortet", "content": "x" });
+    let answered = create(&mut ada, posts.clone(), answered).await;
+    let reply = json!({ "content": "so geht das" });
+    create(
+        &mut bob,
+        format!("/api/channels/{answered}/messages"),
+        reply,
+    )
+    .await;
+
+    let body = json!({ "password": PASSWORD, "keep_messages": false });
+    let res = delete_me(&mut ada, body).await;
+    assert_eq!(res.status, StatusCode::ACCEPTED, "{}", res.body);
+    purged(&state, Uuid::parse_str(ada.user_id()).unwrap()).await;
+
+    let left: Vec<String> = sqlx::query_scalar("SELECT name FROM channels WHERE kind = 'post'")
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+    assert_eq!(left, ["beantwortet"]);
 }

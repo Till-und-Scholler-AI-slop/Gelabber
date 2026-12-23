@@ -280,7 +280,7 @@ Row = flex row, `align-items: flex-start`, gap 12 (`gap-3`), `position: relative
 | (optional) Reply header, or the label of a forwarded message | §9, §9.1 |
 | Author line | flex, wrap, `align-items: baseline`, gap 8: author name + time |
 | Author name | 14px / 650, colour `--lr-text`, line h 21. Not truncated (wraps). |
-| Time | 11px / 400, `--lr-muted`, `formatWhen()`; tooltip `formatFull()` |
+| Time | 11px / 400, `--lr-muted`, `formatWhen()`; tooltip `formatFull()`, on the web's touch screens by a tap (v0.31, GEL-343) |
 | Body `.lr-message-text` | margin-top 1, 14.5px / 1.5 (21.75 line), weight 400, colour message-text mix (§1.3), `white-space: pre-wrap`, `overflow-wrap: anywhere`. Rendered markdown (§11) + edited marker |
 | Edited marker | span with text "(bearbeitet)" (NO leading space; the 4px gap is `margin-left: 4`), inline right after the last content glyph, 11px, muted; tooltip "Bearbeitet am {formatFull(edited_at)}" (`MessageRow.tsx:328-335`, `chat.css:396-400`). Shown in group heads and continued rows alike. |
 | Then | GIF (§14) → attachments (§13) → link previews (§15) → reactions (§16) → send failure (§18) |
@@ -294,6 +294,21 @@ If content is empty and there is no GIF, an empty `.lr-message-text` is still re
 - Padding **1 20 1**. Left column = `.lr-message-gutter`: width 36, padding-top 4, right-aligned, 10.5px, line height 18, muted; content `formatClock()` ("14:02"); `visibility: hidden` until the row is hovered or has focus. Hidden entirely (empty) while sending.
 - Content column: body (margin-top 1) + same attachments/previews/reactions; send status shown as its own line under the body (`.lr-message-status-line`, margin-top 2).
 - Single-line height = 1 + 1 + 21.75 + 1 = **23.75**.
+
+### 8.3.1 Compact display and message text size (v0.31, GEL-240)
+
+Two settings of the device change the conversation's rows ("Nachrichtenanzeige", "Textgröße der Nachrichten", see the settings). A message shown in its context (§4) keeps the cozy rows, as it has no day lines, and takes the text size.
+
+Text size: the factor times every size of the message text: body, emoji-only messages, headings, subtext, inline code, code blocks' lines, list indents and chips. The name, times, "(bearbeitet)", the code block's bar, reply headers, reactions, polls, system lines and the editor keep theirs.
+
+Compact, on the web by `data-message-display="compact"` on the list and the same DOM:
+- Every row: padding-y **1**; no avatar, its 36px column stays. Action bar at top −16, saved mark at top 7.
+- Reply header: margin-top 4. It stays above the line, as does the label of a forwarded message.
+- Then one line, margin-top 1: the name (14px / 650, role colour and marks), the server tag, the status of a send that waits or failed (§18), each followed by 8px, then the text, all on one baseline. The text's further lines start at the column's left edge.
+- A quote, heading, list, code block, poll, editor or picture starts on the next line; the name then has a line of its own.
+- Time: `formatClock()` right-aligned in the avatar column, 10.5px muted, on the line's baseline; tooltip `formatFull()`. While sending, the spinner stands there without words. Screen readers get the same name, time and text as in the cozy display.
+- Continued rows are those of §8.3.
+- Single-line height = 1 + 1 + 21.75 + 1 = **24.75**.
 
 ### 8.4 Row states
 
@@ -317,6 +332,8 @@ If content is empty and there is no GIF, an empty `.lr-message-text` is still re
 | `dayLabel` | §5 | "Heute", "Gestern", "Mittwoch, 21. Oktober", "Dienstag, 4. März 2025" |
 
 "today" in `formatWhen` = same local Y/M/D as now. Invalid dates render "".
+
+The clock is the account's (v0.32, GEL-260; `User.time_format`, `i18n/format.ts`, native `gelabber_i18n::intl::format_time`): `auto` and `h23` as above, with `h12` "2:02 PM" in German and "2:02 pm" in English, without a leading zero ("9:05 am", "12:05 am"). In the avatar's column (a continued row, and every row of the compact display) it stays on one line and runs left into the row's margin; the saved mark then stands in the 12px gap between the time and the text. German puts "Uhr" only after a 24-hour time (`formatOClock`). It holds for every time of day, in both clients; durations stay as they are. The desktop's time fields then take "8:00 pm" (or "20:00") and ask for am or pm when "8:00" lacks it; the web's native fields follow the browser.
 
 ---
 
@@ -370,7 +387,8 @@ A forwarded message always renders as a group head; the next message of its auth
   - Menu height with all parts: 8 + (2+36+8+1) + 4 + 3*32 + (4+1+4) + 32 + 8 + 2 = 206.
   - Items `.lr-message-menu-item`: flex, gap 10, min-height 32, padding 0 10, radius 5, 500 13px/1.35, colour text, icon 18 muted. Hover bg `--lr-hover`. Labels: "Antworten" (ReplyIcon), "Weiterleiten" (ForwardIcon, GEL-151, §9.1), "Bearbeiten" (PencilIcon), "Reaktionen ansehen" (SmileIcon; only with reactions, GEL-100, §16), "Text kopieren" (CopyIcon); after the message's link "Nachricht anpinnen" or, when it is pinned, "Nachricht abpinnen" (PinIcon, v0.24, GEL-116), for who may pin; then "Für später speichern" or "Aus „Gespeichert“ entfernen" (BookmarkIcon) and "Erinnern…" or "Erinnerung ändern…" (ClockIcon, v0.24, GEL-120, §24.4), not on a line the server wrote nor in a role preview.
   - Divider (margin 4 0, 1px top `--lr-border`), then "Löschen" `TrashIcon` 18 in `--lr-danger` (tooltip "Löschen (Umschalt: ohne Nachfrage)").
-- Right-click on a file of the message (GEL-132; the web: on a picture, also by a long press), on top with a divider below: "Bild kopieren" `CopyIcon` (the original; the web as PNG, and only where the browser can copy pictures), "Link kopieren" `LinkIcon` (`{instance}/api/attachments/{id}`, needs a session), "Original öffnen" `ExternalIcon`, "Bild speichern" `DownloadIcon`. The desktop app offers "Link kopieren" and "Speichern" for other files. The message's own entry is then called "Nachrichtenlink kopieren".
+- A finger held on a link, a picture or a GIF, web only (v0.31, GEL-343; `pressedOn.ts`): the sheet starts with its entries, above the quick reactions, with a divider below. A picture or GIF has the entries of the next point and "Teilen…" `ShareIcon` (the file, where the browser shares files; "Bild wird geladen…" meanwhile, "Zum Teilen noch einmal tippen" when the browser wants a fresh tap). A link has its address (three lines at most), "Link kopieren" `LinkIcon` and "Link öffnen" `ExternalIcon` (as a tap on the link, with the question before other sites). A link preview's picture has both, the picture's first.
+- Right-click on a file of the message (GEL-132; the web: on a picture), below the quick reactions with a divider below: "Bild kopieren" `CopyIcon` (the original; the web as PNG, and only where the browser can copy pictures), "Link kopieren" `LinkIcon` (`{instance}/api/attachments/{id}`, needs a session), "Original öffnen" `ExternalIcon`, "Bild speichern" `DownloadIcon`. The desktop app offers "Link kopieren" and "Speichern" for other files. The message's own entry is then called "Nachrichtenlink kopieren".
 - Copy toast: "Text kopiert." / error "Der Text konnte nicht kopiert werden."; "Bild kopiert." / "Das Bild konnte nicht kopiert werden."
 - Delete confirm dialog: title "Nachricht löschen?" (own) or "Nachricht von {name} löschen?", confirm "Löschen". Its body (v0.24, GEL-108; `MessageExcerpt.tsx`, `delete_question.rs`): a box (padding 10 12, radius 7, bg `--lr-surface`) with the author (600) and the time (12px muted), the message's first three lines as plain text, at most 200 characters, spoilers as ▒▒▒ (a voice message, GIF, poll or line of the server's by what it is), and "{n} Anhang/Anhänge" (12px muted); then "Das lässt sich nicht rückgängig machen." and "Halte Umschalt gedrückt, um diese Frage zu überspringen." (12px; not on touch-only devices).
 - Pin confirm dialog (v0.24, GEL-116): title "Nachricht anpinnen?", the same box, "Alle in dieser Unterhaltung finden sie dann unter „Angepinnte Nachrichten“.", confirm "Anpinnen" (primary). Unpinning asks nothing.
@@ -440,6 +458,8 @@ Container `.lr-attachments`: column, align start, gap 6, margin-top 6. Images fi
 Sizes are cached per attachment id (2000 entries) so re-mounted rows start at the final height (`imageBox.ts:20-50`).
 Example: 1920x1080 → s = min(1, 0.1865, 0.2204) = 0.18646 → 358 x 201.4 (+2 border = 360 x 203.4).
 
+Animated (GEL-244): an animation of at most 5 MiB plays in place while "GIFs automatisch abspielen" is on and motion is not reduced. Otherwise it rests on a still, the thumbnail on the web and the first frame in the desktop app, and plays under the pointer, with the keyboard's focus, or once started by its button; then the reader's choice holds. Without a thumbnail the web keeps the box empty. Button: right 6 bottom 6, 24 high, padding-x 7, radius 5, bg rgba(0,0,0,.65), white; `PlayIcon` / `PauseIcon` 12, gap 4, "GIF" 11px/700, letter-spacing 0.04em; label "{alt text or file name}, Animation", pressed while it plays. None on a "+N" tile. A click on the picture still opens it large.
+
 ### 13.2 Several images (grid)
 
 `.lr-attachment-grid`: 2 equal columns, gap 4, width min(100%, 400) → cells 198 x **160**; image fills cell (cover), border 1px, radius 7 (`chat.css:1196-1210`). 3 images → 2 rows (last cell empty). Row height for n images = ceil(n/2)*160 + (rows-1)*4.
@@ -470,6 +490,8 @@ Desktop (GEL-309, `chat/player.rs`): no video player. An audio file keeps the ro
 Expanding keeps the card in place, also at the end of the list, which then stops following new messages until it is at its end again.
 
 "Öffnen": a dialog (`TextFileDialog.tsx`, `ModalWidth::Page`), 1152px wide and as tall as the window, a bottom sheet on phones. The whole file with line numbers that are not part of the text; "Zeilenumbruch", on at first; "Herunterladen" in the footer. A `text/markdown` file opens as "Quelltext" and shows as a message reads with "Formatiert"; neither choice is remembered.
+
+Theme file (GEL-224; `components/AttachmentTheme.tsx`, native `chat/theme_card.rs`): a file named `*.gelabber-theme.json` of at most 64 KiB is read like any text file once it is in view; if it is a theme, the theme's gallery card takes the text's place, at most 320 wide and as high as the card was while loading. Under it, 12px muted: "Anprobieren", "Behalten" (§6.5 of ui-auth-settings-dialogs.md, preview bar), "Herunterladen". Name for screen readers "Theme „{name}“". Any other file stays the text card.
 
 ### 13.8 Lightbox
 
@@ -505,7 +527,7 @@ Expanding keeps the card in place, also at the end of the list, which then stops
 
 `components/GifPicker.tsx:61-100`, `gifs/api.ts:40-54`, `chat.css:1002-1043`.
 - Box = `gifBox`: scale = min(1, 320/w, 240/h), rounded, min 1 → width x height (border-box incl. 1px border). Margin-top 4, border 1px `--lr-border`, radius 7, bg `--lr-panel`, clip.
-- Plays automatically unless reduced motion (then still frame, animates on hover). Click toggles play/pause.
+- Plays automatically unless motion is reduced or "GIFs automatisch abspielen" is off (GEL-244); then a still frame that plays under the pointer and with the keyboard's focus. Click toggles play/pause.
 - Paused: badge "GIF" bottom-left 6/6, padding 1 6, radius 5, bg rgba(0,0,0,.65), white 11px/700, letter-spacing 0.04em.
 - No image URL: placeholder centred "GIF" 13px/700, letter-spacing 0.04em, muted (`chat.css:1036-1043`).
 - Keyboard focus: outline 2px `--lr-focus`, offset 2 (`chat.css:1018-1022`). Accessible label "GIF: {title}, Animation" (or "GIF, Animation"); tooltip = title.
@@ -533,6 +555,7 @@ Web `components/PollCard.tsx`; desktop `chat/poll.rs`. In place of the message t
 
 `components/LinkPreviews.tsx`, `chat.css:601-762`.
 - Container column gap 6, margin-top 6. Up to 3 cards (server decides).
+- "Link-Vorschauen anzeigen" off (GEL-244): none is drawn, direct pictures, videos and sounds (§15.1, §15.2) included. The links stay in the text, also in a message that is only a picture link. Invite cards stay.
 - Card `.lr-preview`: grid `[minmax(0,1fr) auto]`, gap 10, max-width 432, padding 10 12, border 1px `--lr-border` with left border **3px** `#b78f48`/`#e4b464`, radius 5, bg `--lr-panel`. The card is a stretched item of a flex column, so its width is **always min(432, text column)** = 432 at both viewports — not shrink-to-fit. Height = 20 + 2 + max(text column, 80 thumbnail).
 - Text line heights: site 12px → 18; title 14px → 21 per line; description 13px × 1.4 = 18.2 per line (max 4 lines = 72.8).
 - Text column: flex column gap 2: site name (`site_name` or host without `www.`) 12px muted; title (if any) 14px / 600, `--lr-accent-text`, wraps anywhere, hover underline, opens URL; description 13px / 1.4, colour text85 mix, clamp 4 lines.
@@ -551,7 +574,7 @@ Web `components/PollCard.tsx`; desktop `chat/poll.rs`. In place of the message t
 - No card and no text: the stored picture alone in the box of a single attachment (§13, `imageFit` / `pictures::fit`): at most 400×400, shape within 1:3, never enlarged; 1200×630 → 400×210. Radius 7, 1px `--lr-border` inside, cover.
 - Name = the link's file name (`linkFileName`), else its host.
 - Still picture: a button "Bild vergrößern: {name}" (native: "{name} vergrößern", `attachment_enlarge_label`), zoom-in cursor, opens the lightbox.
-- Animated (`image.animated`, GIF or animated WebP): the GIF message's toggle (§14): label "{name}, Animation", plays unless motion is reduced, then the first frame with the "GIF" badge bottom-left, playing while hovered; a click starts or stops it for good. The web draws the first frame on a canvas from the loaded picture; native uses the first decoded frame.
+- Animated (`image.animated`, GIF or animated WebP): the GIF message's toggle (§14): label "{name}, Animation", plays as a GIF message does, else the first frame with the "GIF" badge bottom-left, playing while hovered or focused; a click starts or stops it for good. The web draws the first frame on a canvas from the loaded picture; native uses the first decoded frame.
 - Picture not loaded: the address as a link in its place (13px, `--lr-accent-text`), opening the link; the message text does not show it.
 - A message whose whole text is that one link, as the only preview, hides its text (`hidesLinkText` / `hides_link_text`), as an image upload does.
 
@@ -569,6 +592,7 @@ Web `components/PollCard.tsx`; desktop `chat/poll.rs`. In place of the message t
 ## 16. Reactions bar
 
 `components/ReactionBar.tsx:50-161`, `messages/reactions.ts:20-60`, `chat.css:1758-1808`.
+- "Reaktionen anzeigen" off (GEL-244): no chips, my own included. Reacting from the hover bar and the menu goes on, as does the menu's list of who reacted.
 - Container `.lr-reactions`: flex wrap, align center, gap 6, margin-top 6. With no reactions it takes no space (the add button lives in the hover bar).
 - Chip `.lr-reaction`: inline-flex, align center, gap 4, min-height 26, padding 0 9, border 1px `--lr-border`, radius 13, bg `--lr-panel`, colour text, 13px. Content text "{emoji} {count}" (one space). Height 26. For a server's own emoji its picture, as large as the emoji beside it; in labels, menus and tooltips it is `:name:`. One the server does not have (deleted) is not shown (§20.1).
 - Hover: border `#575a5b`/`#b4b0a8`. Mine: border `#a38145`/`#e3b973`, bg `--lr-selected`. Disabled (cannot send & not mine)/busy: opacity 0.5.
@@ -591,6 +615,7 @@ Lines the server writes (v0.23, GEL-90): `system` of the message. One muted line
 - `member_joined` (v0.30, GEL-138): "{name} ist dem Server beigetreten.", the name (600, text colour) the author's as the reader sees them; a click on it or on the avatar (20, in place of the icon) opens the profile. A reply quotes it as the name and "ist dem Server beigetreten".
 - Behind it the link "Umfrage ansehen" jumps to the poll (as a reply header does); it is missing when the poll was deleted or is unavailable.
 - It counts as unread. It raises no toast, sound or system notification.
+- `call` (v0.32, GEL-322): see ui-voice §9.1; unread only for those who missed the call.
 
 ---
 
@@ -688,6 +713,12 @@ Files dragged over what does not take them (GEL-307): the hint "Zieh Dateien auf
 
 `Composer.tsx:384-410`, `chat.css:1509-1520,1563-1606`. List: flex wrap gap 8, margin 10 10 0. Item: inline-flex align center gap 10, max-width min(100%, 260), padding 8 12 8 8, radius 7, bg `--lr-surface`; image thumbnail 40x40 radius 5 cover (images only; desktop, GEL-267: decoded on the device, also for a spoiler, and any other file, or a picture too large or unreadable, shows the icon of its type there instead, `ImageIcon`, `MusicIcon`, `PlayIcon` for video or `FileIcon`, 18 muted on `--lr-hover`); text: name 13px/600 ellipsis, size 11px muted; remove 26x26 circle (margin-left 4) muted `CloseIcon` 14, hover `--lr-hover` + text, tooltip "Anhang entfernen". Before it, the same circle with `PencilIcon` 14, "Anhang bearbeiten" (GEL-307): a dialog with "Dateiname" and, for pictures, "Beschreibung (Alt-Text)", then the checkbox "Als Spoiler markieren" (v0.24, GEL-112; the chip then says "{size} · Spoiler"). A name without an extension keeps the old one, an empty name is refused, and the file's type never changes (`messages/fileName.ts`, `chat/files.rs` `typed_name`).
 
+Web only (v0.31, GEL-345):
+
+- **Menu of the paperclip on touch screens:** "Fotos & Videos", "Kamera", "Video aufnehmen" (the system camera in video mode), then "Datei" and "Umfrage".
+- **"Bild bearbeiten"** (`PictureEditor.tsx`): a tap on the picture in the tray, or "Zuschneiden und drehen" in the pencil's dialog. The stage of "Bild zuschneiden" (`ImageCropDialog.tsx`), here square and at most 50vh high; "Frei" (the crop's edges and corners move; the arrow keys move a focused edge by 5 %) or "Quadrat", "Um 90° drehen", "Zurücksetzen", zoom up to 10. "Anwenden" puts the edited picture in the original's place, with its name, alt text and spoiler mark. Opened again it shows the original with the last crop. JPEG, PNG and WebP keep their type (a WebP becomes JPEG or PNG where the browser writes none); a HEIC photo opens where the browser reads it and becomes a JPEG. GIFs, AVIF and animated pictures have no editor.
+- **"Datensparen beim Hochladen"** (ui-auth-settings-dialogs.md §6.4): pictures from "Fotos & Videos" and "Kamera" become at most 2048 px, JPEG at quality 80, or WebP where they are transparent; the original stays where that is not smaller, and for animated pictures. Meanwhile "Bilder werden verkleinert …" stands under the field and the message cannot be sent.
+
 ### 21.6 Command, mention and emoji suggestions (inline list, not a floating popup)
 
 `components/useSuggestions.tsx`, `messages/mentions.ts`, `messages/emojiCodes.ts`, `.lr-mention-list` in `chat.css`; desktop `chat/suggest.rs`, `chat/mentions.rs`, `chat/emoji_codes.rs`. A trigger is one entry in `useTrigger` (web) and `TRIGGERS` (desktop). The message editor has the same list, without the commands.
@@ -734,7 +765,7 @@ The composer and the message editor (§19, also in the list of §21.10) show the
 
 Web `scheduled/`; desktop `chat/schedule/`, `shell/overlays/scheduled.rs`, `commands/scheduled.rs`. Protocol: protocol-rest-auth.md §6.3a. Until `GET /api/me/scheduled` first answers, nothing of this shows.
 
-- **Menu:** the arrow, or a right click on "Senden". "In 1 Stunde", "Morgen um 9:00", "Montag um 9:00" (the next Monday after today; left out on a Sunday, where it is tomorrow), each with its day and time muted at the right ("Mo., 21. Dez., 09:00"), then "Datum und Uhrzeit wählen…". Times are by calendar day in the device's zone, so 9:00 stays 9:00 over a clock change.
+- **Menu:** the arrow, or a right click on "Senden". "In 1 Stunde", "Morgen um 09:00", "Montag um 09:00" (the next Monday after today; left out on a Sunday, where it is tomorrow), each with its day and time muted at the right ("Mo., 21. Dez., 09:00"), then "Datum und Uhrzeit wählen…". Times are by calendar day in the device's zone, so 9:00 stays 9:00 over a clock change.
 - **Time dialog** "Nachricht planen", from the list "Nachricht verschieben": web a `datetime-local` field, desktop the calendar and time field of "Zeit einfügen". Starts at the next full hour at least an hour ahead, or at the message's time while that is ahead. From 1 minute to 30 days ahead; otherwise the field says why.
 - **Scheduling:** text, files and reply, as a send would carry them. A slash command that writes a message ("/me", "/shrug") schedules that message; "/gif", "/msg" and the text commands (§21.6) turn the arrow off. Meanwhile the composer neither sends nor schedules; files show their progress with "Abbrechen". Then what was scheduled leaves the composer. On an error everything stays and the reason shows like a file error.
 - **Line above the composer**, also above the read-only note: this conversation's messages, "1 Nachricht geplant", and in danger "Geplant: 1 Nachricht konnte nicht gesendet werden", with "Anzeigen".
@@ -774,7 +805,7 @@ Emoji picker (`components/EmojiPicker.tsx`, titles "Emoji einfügen" / "Reaktion
 - Footer link "Unicode {version} / CLDR {cldr} – Lizenz" 12px muted underlined.
 - Emoji not supported by the local emoji font are hidden. Loading text "Emoji-Auswahl wird geladen…".
 
-GIF picker (`components/GifPicker.tsx:106-189`, title "GIF senden"): label "GIF suchen"; input placeholder "Search KLIPY" (max 100 chars, 550ms debounce); status 12px muted ("GIFs werden geladen …", "{n} angesagte GIFs", "{n} GIFs zu „{q}“", "Keine GIFs gefunden.", errors per `gifs/api.ts:63-91`); input like the emoji search (radius 4, border 1px light `#dcd6cc` / dark `#a4abb1`, padding 8); on an error with no GIFs a button "Erneut versuchen" (radius 4, border currentColor, padding 8 12, 14px); grid 3 columns (≥480px window), gap 6, max-height 50% window (400 @800, 450 @900), tiles (462-12)/3 = **150 x 112**, radius 7, bg panel, image cover, hover brightness 1.08, focus outline 2px `--lr-focus` offset 2; animates unless reduced motion (then only the hovered/focused tile); "Weitere GIFs anzeigen"/"Lädt …" (same button style); footer "Powered by KLIPY" 11px muted right-aligned. Column gap of the whole picker 12 (`GifPicker.tsx:122-189`, `chat.css:1044-1072`).
+GIF picker (`components/GifPicker.tsx:106-189`, title "GIF senden"): label "GIF suchen"; input placeholder "Search KLIPY" (max 100 chars, 550ms debounce); status 12px muted ("GIFs werden geladen …", "{n} angesagte GIFs", "{n} GIFs zu „{q}“", "Keine GIFs gefunden.", errors per `gifs/api.ts:63-91`); input like the emoji search (radius 4, border 1px light `#dcd6cc` / dark `#a4abb1`, padding 8); on an error with no GIFs a button "Erneut versuchen" (radius 4, border currentColor, padding 8 12, 14px); grid 3 columns (≥480px window), gap 6, max-height 50% window (400 @800, 450 @900), tiles (462-12)/3 = **150 x 112**, radius 7, bg panel, image cover, hover brightness 1.08, focus outline 2px `--lr-focus` offset 2; animates unless motion is reduced or "GIFs automatisch abspielen" is off (then only the hovered/focused tile); "Weitere GIFs anzeigen"/"Lädt …" (same button style); footer "Powered by KLIPY" 11px muted right-aligned. Column gap of the whole picker 12 (`GifPicker.tsx:122-189`, `chat.css:1044-1072`).
 With an empty search (GEL-351) three headed sections (13px/600) in that scroll area: "Favoriten" (if any; 6, then "Alle {n} Favoriten anzeigen" / "Weniger anzeigen"), "Themen" (8 tiles, 4 columns, 44 high, radius 7, `--lr-surface`, 14px/600; a click searches the word at once) and "Angesagt". Every tile has the star of §14.
 
 ---
@@ -820,7 +851,7 @@ Filters (GEL-141; `messages/searchFilters.ts`, `SearchFilterRow.tsx`, `component
 Web `bookmarks/`; desktop `shell/overlays/{saved,reminder}.rs`, `commands/bookmarks.rs`. Protocol: protocol-rest-auth.md §6.3c. Until the marks are read, and at a server without bookmarks, nothing of this shows.
 
 - **Mark:** a saved message has `BookmarkIcon` (`M6 3h12v18l-6-4-6 4Z`) **12** in `--lr-accent` in the row's left margin, 5 from the left, 9 from the top (7 in a continued row), tooltip "Gespeichert". It moves nothing.
-- **Reminder dialog** "Erinnerung": "In 30 Minuten", "In 1 Stunde", "In 3 Stunden", "Morgen um 9:00" (the next calendar day in the device's zone), then a date and time as in §21.10, confirm "Erinnern". From 1 minute to 366 days ahead; otherwise the field says why. It stays open until the server took the time and shows its refusal; then a toast "Erinnerung: {Zeit}". Reminding of a message that is not saved saves it.
+- **Reminder dialog** "Erinnerung": "In 30 Minuten", "In 1 Stunde", "In 3 Stunden", "Morgen um 09:00" (the next calendar day in the device's zone), then a date and time as in §21.10, confirm "Erinnern". From 1 minute to 366 days ahead; otherwise the field says why. It stays open until the server took the time and shows its refusal; then a toast "Erinnerung: {Zeit}". Reminding of a message that is not saved saves it.
 - **List** "Gespeichert", a large dialog from the user panel's button, the newest bookmark first. A row: "#channel · Server" or "@Name" and at the right the reminder with `ClockIcon` 13, "Erinnerung: {Zeit}" muted or "Fällig seit: {Zeit}" 600; the author and time; the excerpt of the delete question; the files by name, a spoiler file only as "Spoiler". Then "Springen", "Erledigt" (with a reminder: ends it, the bookmark stays), "Erinnern…" / "Erinnerung ändern…" and "Entfernen". A message that is gone or out of reach says only "Nachricht nicht mehr verfügbar" and its reminder, with "Entfernen". Empty: "Keine gespeicherten Nachrichten."
 - **Due reminder:** a toast of 12s, as a direct message's, also over its own conversation: where, "Erinnerung: Nachricht von {Name}", the excerpt. Out of front a system notification with that title, or "Erinnerung an eine gespeicherte Nachricht" alone while the content is hidden. A click opens the message.
 

@@ -27,7 +27,7 @@ use crate::text::{self, Block};
 use crate::theme::{Theme, corner};
 use crate::widgets::Popover;
 use crate::widgets::tooltip::{Side, Tooltip};
-use presets::{Preset, presets};
+use presets::presets;
 use when::{Outcome, TimeDialog};
 
 /// A composer's message on its way into the scheduled ones.
@@ -212,9 +212,9 @@ enum Menu {
 /// Uhrzeit wählen…".
 fn menu(ui: &Ui, anchor: Rect, now: DateTime<Utc>) -> Menu {
     let shown = |at| time::format_moment(at, TimeStyle::Date, now);
-    let offered: Vec<(Preset, String, DateTime<Utc>)> = presets(now, &Local)
+    let offered: Vec<(String, String, DateTime<Utc>)> = presets(now, &Local)
         .into_iter()
-        .map(|(preset, at)| (preset, shown(at.timestamp()), at.to_utc()))
+        .map(|(preset, at)| (preset.label(&at), shown(at.timestamp()), at.to_utc()))
         .collect();
     let indices: Vec<usize> = (0..=offered.len()).collect();
     row_menu::walk(ui, 0, &indices);
@@ -222,9 +222,7 @@ fn menu(ui: &Ui, anchor: Rect, now: DateTime<Utc>) -> Menu {
     let pick = texts::schedule_pick();
     let width = offered
         .iter()
-        .map(|(preset, shown, _)| {
-            measure(preset.label(), text::UI) + 24.0 + measure(shown, text::META)
-        })
+        .map(|(label, shown, _)| measure(label, text::UI) + 24.0 + measure(shown, text::META))
         .fold(measure(pick, text::UI), f32::max)
         + 20.0;
     let mut chosen = Menu::Open;
@@ -239,9 +237,9 @@ fn menu(ui: &Ui, anchor: Rect, now: DateTime<Utc>) -> Menu {
             );
             crate::widgets::announce(&name, egui::Role::Menu, texts::schedule_menu());
             ui.spacing_mut().item_spacing.y = 2.0;
-            for (i, (preset, shown, at)) in offered.iter().enumerate() {
+            for (i, (label, shown, at)) in offered.iter().enumerate() {
                 let look = RowLook {
-                    label: preset.label(),
+                    label,
                     aside: Some(shown),
                     ..RowLook::default()
                 };

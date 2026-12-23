@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import type { Conversation } from "../dms/types.ts";
 import { formatUntil } from "../i18n/format.ts";
 import { useLocale } from "../i18n/locale.ts";
 import type { ServerDetail } from "../servers/types.ts";
@@ -15,6 +16,7 @@ const fixture = vi.hoisted(() => ({
    * it out, `useRawServer` the server as the API sent it. */
   previewed: undefined as ServerDetail | undefined,
   requestedServer: undefined as string | undefined,
+  dms: [] as Conversation[],
   roster: {} as Record<string, Record<string, VoiceFlags>>,
   live: {} as Record<
     string,
@@ -63,8 +65,14 @@ vi.mock("../servers/queries.ts", () => ({
     return { data: fixture.server };
   },
 }));
+vi.mock("../dms/queries.ts", () => ({
+  useDms: () => ({ data: fixture.dms }),
+  useDm: () => ({ data: undefined }),
+}));
 vi.mock("@tanstack/react-router", () => ({
-  Link: ({ children }: { children: ReactNode }) => <a>{children}</a>,
+  Link: ({ children, to }: { children: ReactNode; to: string }) => (
+    <a href={to}>{children}</a>
+  ),
   // The ways to Settings → Audio (#570) navigate.
   useNavigate: () => () => Promise.resolve(),
 }));
@@ -247,6 +255,7 @@ beforeEach(() => {
   fixture.server = undefined;
   fixture.previewed = undefined;
   fixture.requestedServer = undefined;
+  fixture.dms = [];
   fixture.width = null;
   // A desktop browser: the capture controls depend on what the client can do.
   vi.stubGlobal("navigator", {
@@ -763,6 +772,28 @@ describe("active media UI", () => {
     expect(html).not.toContain('aria-label="Aktive Medien"');
     expect(html).not.toMatch(/zuschauen|Zuschauen/);
   });
+  it("names a conversation's call once and leads to the conversation (GEL-322)", () => {
+    Object.assign(fixture.voice, {
+      status: "joined",
+      serverId: "d1",
+      channelId: "d1",
+      channelName: "Ada",
+      connection: "connected",
+    });
+    fixture.dms = [
+      {
+        id: "d1",
+        kind: "dm",
+        created_at: "2026-12-01T00:00:00Z",
+        peer: { id: "ada", name: "Ada", avatar_url: null },
+      },
+    ];
+    const html = renderToStaticMarkup(<VoiceSessionControls />);
+    expect(html).toContain('<a href="/d/$channelId"><span>Ada</span></a>');
+    // Everyone in it may speak, show their camera and go live.
+    expect(html).toContain('aria-label="Kamera');
+    expect(fixture.requestedServer).toBeUndefined();
+  });
   it("uses active Voice server rights and always exposes Live stop and Leave", () => {
     Object.assign(fixture.voice, {
       status: "joined",
@@ -1106,7 +1137,9 @@ describe("active media UI", () => {
     expect(status?.[1]).toContain('class="voice-quality-bars"');
     expect(status?.[1]).toContain("<strong>Verbunden</strong>");
     expect(status?.[1]).not.toContain("Zocken");
-    expect(render()).toMatch(/<a><span>Zocken · Spieleabend<\/span><\/a>/);
+    expect(render()).toMatch(
+      /<a [^>]*><span>Zocken · Spieleabend<\/span><\/a>/,
+    );
     fixture.voice.connection = "connecting";
     expect(render()).toMatch(
       /class="voice-session-status"[^>]*>.*<strong>Verbinde …<\/strong><\/button>/,

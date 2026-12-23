@@ -28,6 +28,7 @@ fn event(message: &Message) -> EventFrame {
         i: Some(message.id),
         d: Some(serde_json::to_value(message).unwrap()),
         r: None,
+        personal: false,
     }
 }
 

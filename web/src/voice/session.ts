@@ -24,6 +24,7 @@ import { errorMessage } from "../auth/rules.ts";
 import { notify, notifyError } from "../components/toasts.ts";
 import { translate } from "../i18n/catalog.ts";
 import { voice as texts } from "../i18n/catalogs/voice.ts";
+import { isDmTopic } from "../messages/notify.ts";
 import { getGateway } from "../ws/client.ts";
 import type {
   AccountFrame,
@@ -174,6 +175,7 @@ import {
 } from "./sessionState.ts";
 
 import { keepCallIntent, takeCallIntent } from "./callIntent.ts";
+import { PageReturn } from "./pageReturn.ts";
 import { STATUS_REFUSED } from "./callStatus.ts";
 import { SEAT_REFUSED } from "./roomSeat.ts";
 export { retryMicrophone } from "./callMicrophone.ts";
@@ -213,9 +215,43 @@ export function retryPlayback(): void {
  * A phone call or the lock screen can pause call audio while the page is
  * hidden. Replay it once the page is back; where that needs a gesture, the
  * refused replay raises the "Ton starten" recovery instead of staying silent.
+ * The system may have ended the call's connections too (pageReturn.ts).
  */
-function resumePlayback(): void {
-  if (document.visibilityState === "visible") retryPlayback();
+function followVisibility(): void {
+  if (document.visibilityState !== "visible") {
+    voice.pageReturn?.hidden();
+    return;
+  }
+  retryPlayback();
+  voice.pageReturn?.shown();
+}
+
+function createPageReturn(): PageReturn {
+  return new PageReturn({
+    self: currentUserId,
+    gateway: () => voice.deps?.gateway ?? getGateway(),
+    resume: joinAgain,
+    rebuild: () => {
+      if (!seatNeedsRebuild()) return;
+      voice.seatRetry.cancel();
+      scheduleSeatRebuild(true);
+    },
+    rejoin: ({ serverId, channelId, channelName }) =>
+      joinVoice({
+        serverId,
+        channelId,
+        channelName,
+        // The lost call's own choice: another tab may have changed the
+        // device's since.
+        muted: voice.preDeafenMuted,
+      }),
+    movedAway: (seated) => {
+      if (useVoice.getState().status === "joined") endCall(seated);
+      else dismissLostCall();
+      notify(translate(texts, "call.movedAway"));
+    },
+    restored: () => noticeResumed(translate(texts, "call.interrupted")),
+  });
 }
 
 export function configureVoice(next: Partial<VoiceDeps>): void {
@@ -246,6 +282,7 @@ export function configureVoice(next: Partial<VoiceDeps>): void {
 function ensureBound(): void {
   if (voice.bound) return;
   const gateway = voice.deps?.gateway ?? getGateway();
+  voice.pageReturn = createPageReturn();
   if (!voice.deps) {
     voice.deps = {
       gateway,
@@ -313,6 +350,16 @@ function ensureBound(): void {
       next.deafened !== prev.deafened
     )
       syncCallIntent(next);
+    if (
+      next.status !== prev.status ||
+      next.channelId !== prev.channelId ||
+      next.connection !== prev.connection ||
+      next.lostCall !== prev.lostCall
+    ) {
+      // A call just lost is followed once it is left (rollbackSeat): joined
+      // again from here, its leave would take the new seat.
+      if (!next.lostCall) voice.pageReturn?.follow();
+    }
   });
   voice.unsubscribeVoicePolicy?.();
   voice.unsubscribeVoicePolicy = onServerCacheChange(() => {
@@ -322,8 +369,11 @@ function ensureBound(): void {
   });
   syncPushToTalk();
   // Re-adding the same listener after a rebind is a no-op.
-  if (typeof document !== "undefined")
-    document.addEventListener("visibilitychange", resumePlayback);
+  if (typeof document !== "undefined") {
+    document.addEventListener("visibilitychange", followVisibility);
+    // A reload in the background: the call it resumes is followed too.
+    if (document.visibilityState === "hidden") voice.pageReturn.hidden();
+  }
   if (typeof navigator !== "undefined")
     navigator.mediaDevices?.addEventListener?.("devicechange", onDeviceChange);
   voice.bound = true;
@@ -359,6 +409,7 @@ function onAccount(frame: AccountFrame): void {
     return;
   }
   if (frame.op !== "vm") return;
+  voice.pageReturn?.forget();
   if (useVoice.getState().status === "joined") {
     endCall(false);
     notify(translate(texts, "call.movedAway"));
@@ -371,7 +422,8 @@ function onAccount(frame: AccountFrame): void {
  * idle member to its AFK channel (GEL-198). The gateway dropped the seat
  * already, so the call ends here without a leave, and says so. Moved (`to`),
  * the call goes on in that channel at once, with the user's own microphone
- * and headset; disconnected, the user may join again.
+ * and headset; disconnected, the user may join again. In a conversation
+ * (GEL-322) a block or leaving the group takes the seat.
  */
 function followRemoval(frame: {
   s: string;
@@ -389,7 +441,11 @@ function followRemoval(frame: {
   const from = state.channelName ?? translate(texts, "call.voiceChannel");
   endCall(false);
   if (!frame.to) {
-    notify(translate(texts, "moderation.disconnected", { channel: from }));
+    notify(
+      isDmTopic(frame.s, frame.c)
+        ? translate(texts, "call.closed")
+        : translate(texts, "moderation.disconnected", { channel: from }),
+    );
     return;
   }
   const channelName = voiceChannelName(frame.s, frame.to);
@@ -465,7 +521,16 @@ export function resumeCall(userId: string): void {
     channelId: intent.channelId,
     channelName,
   });
-  notify(translate(texts, "call.resumed", { channel: channelName }), {
+  noticeResumed(
+    isDmTopic(intent.serverId, intent.channelId)
+      ? translate(texts, "call.resumedWith", { name: channelName })
+      : translate(texts, "call.resumed", { channel: channelName }),
+  );
+}
+
+/** Says that the call goes on without the user's doing, with a way out. */
+function noticeResumed(message: string): void {
+  notify(message, {
     action: { label: translate(texts, "call.leave"), onClick: leaveVoice },
     duration: RESUMED_NOTICE_MS,
   });
@@ -653,6 +718,7 @@ function othersIn(participants: Record<string, VoiceParticipant>): string[] {
 }
 
 function onSig(event: SigEvent): void {
+  voice.pageReturn?.onSig(event);
   const state = useVoice.getState();
   const inRoom =
     state.status === "joined" &&
@@ -837,12 +903,30 @@ const JOIN_REFUSALS: readonly ApiErrorCode[] = [
   "waiting_period",
 ];
 
+/** Why the server refuses a conversation's call (GEL-322): `r` of the
+ * gateway's refusal, the code of the media ticket's. */
+const CALL_REFUSALS: readonly ApiErrorCode[] = [
+  "call_over",
+  "call_unavailable",
+  "blocked",
+  "peer_deleted",
+];
+
+/** A refused join as the user is shown it: a block keeps from calling here,
+ * not from writing. */
+function joinError(code: ApiErrorCode, reason?: string): Error {
+  if (code === "blocked") return new Error(translate(texts, "call.blocked"));
+  return new ApiError(code, 0, errorMessage(code), {}, null, { reason });
+}
+
 function onErr(err: ErrFrame): void {
   // About the channel's status (callStatus.ts) or a seat of the room view
   // (roomSeat.ts), not the call.
   if (err.r === STATUS_REFUSED || err.r === SEAT_REFUSED) return;
   const pending = voice.awaitingJoin;
-  const refusal = JOIN_REFUSALS.find((code) => code === err.e);
+  const refusal =
+    CALL_REFUSALS.find((code) => code === err.r) ??
+    JOIN_REFUSALS.find((code) => code === err.e);
   if (
     pending &&
     err.s === pending.serverId &&
@@ -859,11 +943,7 @@ function onErr(err: ErrFrame): void {
         ...IDLE_VOICE,
         playbackBlocked: state.playbackBlocked,
       });
-      voice.deps?.onError?.(
-        new ApiError(refusal, 0, errorMessage(refusal), {}, null, {
-          reason: err.r,
-        }),
-      );
+      voice.deps?.onError?.(joinError(refusal, err.r));
     }
     return;
   }
@@ -884,12 +964,19 @@ function onErr(err: ErrFrame): void {
 function onReady(): void {
   voice.soundOnJoin = false;
   stopCallSounds();
+  if (!voice.pageReturn?.gatewayReady()) joinAgain();
+}
+
+/** The gateway is back: the call's seat again, and its media connection
+ * where that went too. */
+function joinAgain(): void {
   const state = useVoice.getState();
   if (state.status !== "joined" || !state.serverId || !state.channelId) {
     return;
   }
   const self = currentUserId();
-  const keepMedia = voice.seat.isOpen();
+  const rebuilds = seatNeedsRebuild();
+  const keepMedia = voice.seat.isOpen() && !rebuilds;
   voice.peers.clear();
   useVoice.setState({
     participants: self
@@ -911,12 +998,18 @@ function onReady(): void {
   });
   if (showsMuted(state)) sendFlag("m", state.serverId, state.channelId, true);
   if (state.deafened) sendFlag("d", state.serverId, state.channelId, true);
-  // Rebuild only when the media transport has actually closed or failed; a
-  // start still under way has no socket yet and is not one of those.
-  if (keepMedia) return;
-  if (voice.seatStarting !== 0 && voice.seatStarting === voice.seat.generation)
-    return;
-  scheduleSeatRebuild(true);
+  if (rebuilds) scheduleSeatRebuild(true);
+}
+
+/** Whether the media connection has actually closed or failed. An open
+ * socket whose rebuild was held back is one of those; a start still under
+ * way, which has no socket yet, is not. */
+function seatNeedsRebuild(): boolean {
+  const { generation } = voice.seat;
+  if (voice.heldRebuild === generation) return true;
+  const starting =
+    voice.seatStarting !== 0 && voice.seatStarting === generation;
+  return !voice.seat.isOpen() && !starting;
 }
 
 function diagnosticVideoSources(): Record<string, VideoSource> {
@@ -1294,6 +1387,7 @@ function rollbackSeat(error?: unknown, lost: LostCause | null = null): void {
   if (error !== undefined) {
     voice.deps?.onError?.(error);
   }
+  if (lost) voice.pageReturn?.follow();
 }
 
 /** Push-to-talk follows the call, the settings and the call's server: on
@@ -1628,7 +1722,10 @@ function onTransportState(
     slot.delete(direction);
     voice.seatRetry.cancel();
     voice.mediaPath = { ...voice.mediaPath, connected: true };
-    if (slot.size === 0) setConnection("connected");
+    if (slot.size === 0) {
+      voice.heldRebuild = null;
+      setConnection("connected");
+    }
     noteDiagnosticEvent({
       kind: "recovery",
       connection: "voice",
@@ -1742,11 +1839,15 @@ export function joinVoice(input: {
   /** "Hierher holen" (GEL-304): every other device of the account leaves
    * the call. Only this join frame says so, not one sent again later. */
   takeOver?: boolean;
+  /** "Anrufen" (GEL-322): starts the conversation's call and rings the
+   * others. Only this join frame says so, too. */
+  ring?: boolean;
 }): void {
   installDiagnosticsLogoutReset();
   ensureBound();
   const userId = currentUserId();
   if (!userId) return;
+  voice.pageReturn?.joins();
   const prev = useVoice.getState();
   voice.soundOnJoin =
     prev.serverId !== input.serverId || prev.channelId !== input.channelId;
@@ -1847,6 +1948,7 @@ export function joinVoice(input: {
     s: input.serverId,
     c: input.channelId,
     ...(input.takeOver ? { x: true as const } : {}),
+    ...(input.ring ? { ring: true as const } : {}),
   });
   // The join frame has no mute fields. Sync flags in socket order before media work.
   if (muted || testMuted) sendFlag("m", input.serverId, input.channelId, true);
@@ -2087,6 +2189,7 @@ export function resetVoiceForTests(): void {
   setCallSoundsDeafened(false);
   resetDiagnostics();
   clearSeatReconnectTimer();
+  voice.pageReturn?.forget();
   stopPeer();
   resetPlaybackBoostForTests();
   const previous = renewVoiceSession();
@@ -2345,6 +2448,12 @@ function scheduleSeatRebuild(now = false): void {
   if (state.status !== "joined" || !state.serverId || !state.channelId) return;
   setConnection("reconnecting");
   const mine = voice.seat.generation;
+  // Until the account's place is known, after the page was paused.
+  if (voice.pageReturn?.holds) {
+    voice.heldRebuild = mine;
+    return;
+  }
+  voice.heldRebuild = null;
   voice.seatRetry.schedule(
     () => {
       const current = useVoice.getState();
@@ -2355,6 +2464,10 @@ function scheduleSeatRebuild(now = false): void {
         current.status !== "joined"
       )
         return;
+      if (voice.pageReturn?.holds) {
+        voice.heldRebuild = mine;
+        return;
+      }
       void startPeer(state.serverId!, state.channelId!, true);
     },
     () => {
@@ -2494,7 +2607,11 @@ async function startPeer(
       return;
     }
     if (!retryableTicketError(error)) {
-      rollbackSeat(error);
+      rollbackSeat(
+        error instanceof ApiError && error.code === "blocked"
+          ? joinError(error.code)
+          : error,
+      );
       return;
     }
     // A first join does not retry: a media server that did not answer

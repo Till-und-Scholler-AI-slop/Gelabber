@@ -76,6 +76,7 @@ import { railCallLines, railCalls, railMarker } from "../voice/railCalls.ts";
 import { liveSentence } from "../voice/roomSummary.ts";
 import { useVoiceRoster } from "../voice/roster.ts";
 import { useVoice } from "../voice/session.ts";
+import { useListSizes } from "../interface/density.ts";
 import { useReducedMotion } from "../interface/useReducedMotion.ts";
 import {
   ArrowDownIcon,
@@ -111,7 +112,6 @@ import { useT } from "../i18n/catalog.ts";
 import { shell } from "../i18n/catalogs/shell.ts";
 import { voice } from "../i18n/catalogs/voice.ts";
 
-const ROW_PX = 60;
 /** A server tile, in the middle of its row. */
 const TILE_PX = 44;
 /** `.server-rail-scroll`'s padding above the first row. */
@@ -732,7 +732,9 @@ export function ServerList({
     [measure],
   );
   const rowsRef = useRef<HTMLDivElement | null>(null);
-  const order = useRailOrder(servers, rows, ROW_PX, (id, layout) => {
+  const { railGap } = useListSizes();
+  const rowPx = TILE_PX + railGap;
+  const order = useRailOrder(servers, rows, rowPx, (id, layout) => {
     // The tooltip hangs where the tile was.
     hide("once");
     const index = railRows(arranged(servers, layout), closed).findIndex(
@@ -750,7 +752,7 @@ export function ServerList({
   const virtualizer = useVirtualizer({
     count: rows.length,
     getScrollElement: () => scrollRef.current,
-    estimateSize: () => ROW_PX,
+    estimateSize: () => rowPx,
     getItemKey: (index) => rows[index]?.id ?? index,
     overscan: 6,
     // A dragged tile stays in the page however far the list scrolls: the
@@ -762,6 +764,8 @@ export function ServerList({
         : [...shown, draggedIndex].sort((a, b) => a - b);
     },
   });
+  // Cached row positions still use the previous pitch.
+  useLayoutEffect(() => virtualizer.measure(), [rowPx, virtualizer]);
   const items = virtualizer.getVirtualItems();
   // One Tab stop for the whole list; ↑ and ↓ move between the tiles.
   const stop = listStop(
@@ -785,7 +789,7 @@ export function ServerList({
   };
   const listView = {
     count: rows.length,
-    rowPx: ROW_PX,
+    rowPx,
     tilePx: TILE_PX,
     padPx: LIST_PAD_PX,
     top: view.top,
@@ -942,7 +946,7 @@ export function ServerList({
           role="list"
           style={{
             height:
-              virtualizer.getTotalSize() + (order.dropRoom ? ROW_PX / 2 : 0),
+              virtualizer.getTotalSize() + (order.dropRoom ? rowPx / 2 : 0),
           }}
           className="relative w-full"
           onKeyDown={(event) => {
@@ -960,8 +964,8 @@ export function ServerList({
                 className="server-folder-panel"
                 style={{
                   ...folderTint(row.group.folder),
-                  top: index * ROW_PX,
-                  height: (row.group.servers.length + 1) * ROW_PX - 8,
+                  top: index * rowPx,
+                  height: (row.group.servers.length + 1) * rowPx - railGap / 2,
                 }}
                 aria-hidden="true"
               />
@@ -1034,7 +1038,7 @@ export function ServerList({
           {dropGap === null ? null : (
             <div
               className={`server-rail-drop${dropGap.inFolder ? " is-in-folder" : ""}`}
-              style={{ top: dropGap.row * ROW_PX }}
+              style={{ top: dropGap.row * rowPx }}
               aria-hidden="true"
             />
           )}

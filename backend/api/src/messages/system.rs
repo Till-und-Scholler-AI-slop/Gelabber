@@ -4,7 +4,8 @@
 //! web/src/messages/system.ts, `screens/chat/system.rs` of the desktop app).
 //! `content` holds the same facts without words around them, for search,
 //! excerpts and clients that know no system line. A line is nobody's to
-//! edit, mentions nobody and is not pushed; it counts as unread.
+//! edit, mentions nobody and is not pushed; it counts as unread, a call's
+//! only for those who missed it.
 
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -25,6 +26,20 @@ pub enum SystemMessage {
     GroupAdded { by: Named, users: Vec<Named> },
     /// `user` left the group.
     GroupLeft { user: Named },
+    /// A call in the conversation ended (GEL-322, [`crate::dms::calls`]).
+    Call {
+        /// Who started it.
+        by: Named,
+        /// How long it lasted; null when nobody took it.
+        seconds: Option<i64>,
+        /// Whom it rang who did not answer: the line is unread for them
+        /// alone (`crate::messages::workflows`).
+        missed: Vec<Uuid>,
+        /// The line as a sentence in the caller's language, for `content`
+        /// only: a v0.31 client shows that.
+        #[serde(skip)]
+        text: String,
+    },
     /// The line's author joined the server (GEL-138,
     /// [`crate::servers::joins`]). The parameters hold no name: clients name
     /// them as the author of any message, so a new name shows at once.
@@ -59,6 +74,7 @@ impl SystemMessage {
                 format!("{}\n{}", by.name, users.join(", "))
             }
             Self::GroupLeft { user } => user.name.clone(),
+            Self::Call { text, .. } => text.clone(),
             Self::MemberJoined { name } => name.clone(),
         }
     }
@@ -137,6 +153,31 @@ mod tests {
             serde_json::json!({ "kind": "group_left", "params": { "user": { "id": ben.id, "name": "Ben" } } })
         );
         assert_eq!(left.plain(), "Ben");
+    }
+
+    #[test]
+    fn a_call_goes_out_with_who_missed_it() {
+        let anna = Uuid::from_u128(1);
+        let line = SystemMessage::Call {
+            by: Named {
+                id: anna,
+                name: "Anna".into(),
+            },
+            seconds: None,
+            missed: vec![Uuid::from_u128(2)],
+            text: "Verpasster Anruf von Anna".into(),
+        };
+        let json = serde_json::json!({
+            "kind": "call",
+            "params": {
+                "by": { "id": anna, "name": "Anna" },
+                "seconds": null,
+                "missed": [Uuid::from_u128(2)],
+            },
+        });
+        assert_eq!(serde_json::to_value(&line).unwrap(), json);
+        assert_eq!(line.plain(), "Verpasster Anruf von Anna");
+        serde_json::from_value::<SystemMessage>(json).unwrap();
     }
 
     /// GEL-138: `params` stays an object, which the clients ask for.

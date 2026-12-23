@@ -1,12 +1,12 @@
-use super::{SettingTarget, record_locale};
+use super::{AccountChoice, SettingTarget};
 use crate::Client;
 use crate::http::{ApiError, Download};
 use crate::models::{
-    AccountClosing, DeleteConfirmation, Deletion, EXPORT_DOWNLOAD_PATH, ExportOptions, Gif,
-    ModeDuration, ModeState, NotificationLevel, NotificationPrivacy, NotificationSettingBody,
-    PresenceMode, ProfilePatch, ThemeDocument, TypingStyle, base_slug,
+    AccountClosing, DeleteConfirmation, Deletion, DisplayChange, EXPORT_DOWNLOAD_PATH,
+    ExportOptions, Gif, ModeDuration, ModeState, NotificationLevel, NotificationPrivacy,
+    NotificationSettingBody, PresenceMode, ProfilePatch, ThemeDocument, TypingStyle, base_slug,
 };
-use crate::store::{AccountClosed, Notice, OpState, Session};
+use crate::store::{AccountClosed, Notice, OpState, Session, State};
 use std::sync::atomic::Ordering;
 use uuid::Uuid;
 
@@ -114,12 +114,59 @@ impl Client {
 
     /// Op key `themes`; `theme_conflict` when another device saved first.
     pub fn save_themes(&self, doc: ThemeDocument) {
-        let http = self.http().clone();
-        self.run(
-            "themes",
-            async move { http.put_themes(&doc).await },
-            |s, doc| s.themes = Some(doc),
-        );
+        let op = self.begin("themes");
+        let this = self.clone();
+        self.spawn(async move {
+            match this.http().put_themes(&doc).await {
+                Ok(doc) => {
+                    this.write_in(op.epoch, |s| {
+                        s.ops.insert(op.key, OpState::Done);
+                        s.themes = Some(doc);
+                    });
+                }
+                Err(error) if this.epoch() == op.epoch => this.fail_op(&op.key, error),
+                Err(_) => {}
+            }
+            this.catch_up_themes().await;
+        });
+    }
+
+    /// The gateway said the account's themes are at `revision` now.
+    pub(crate) fn themes_announced(&self, revision: i64) {
+        self.write(|s| s.themes_announced = s.themes_announced.max(revision));
+        let this = self.clone();
+        self.spawn(async move { this.catch_up_themes().await });
+    }
+
+    /// The socket is back: a `th` sent while it was down reached nobody
+    /// here, so the next revision counts as announced. A save on its way
+    /// brings that revision itself, or fails and reads the themes.
+    pub(super) fn themes_may_have_changed(&self) {
+        let next = self.with_state(|s| s.themes.as_ref().map_or(0, |t| t.revision + 1));
+        self.themes_announced(next);
+    }
+
+    /// Reads the themes again when another device changed them. The own
+    /// change is announced too, often before its answer: [`Self::save_themes`]
+    /// ends here, so a save on its way is waited for.
+    async fn catch_up_themes(&self) {
+        let behind = |s: &State| {
+            !matches!(s.ops.get("themes"), Some(OpState::Pending))
+                && s.themes
+                    .as_ref()
+                    .is_none_or(|t| t.revision < s.themes_announced)
+        };
+        let epoch = self.epoch();
+        if !self.with_state(behind) {
+            return;
+        }
+        if let Ok(doc) = self.http().themes().await {
+            self.write_in(epoch, |s| {
+                if behind(s) {
+                    s.themes = Some(doc);
+                }
+            });
+        }
     }
 
     /// Op key `notifications`; settings and unread levels are refetched.
@@ -286,6 +333,68 @@ impl Client {
         );
     }
 
+    pub(super) fn next_display_change(&self) -> u64 {
+        self.inner.display_change.fetch_add(1, Ordering::Relaxed) + 1
+    }
+
+    pub(super) fn newest_display_change(&self, change: u64) -> bool {
+        self.inner.display_change.load(Ordering::Relaxed) == change
+    }
+
+    /// How messages are shown, as the server has it now; without an answer
+    /// the last one stays.
+    pub(super) async fn reload_display_settings(&self) {
+        let http = self.http().clone();
+        let epoch = self.epoch();
+        let change = self.next_display_change();
+        if let Ok(shown) = http.display_settings().await {
+            self.write_in(epoch, |s| {
+                if self.newest_display_change(change) {
+                    s.display_settings = shown;
+                }
+            });
+        }
+    }
+
+    /// Changes how messages are shown (GEL-244): at once, then for the
+    /// account. On failure it goes back to what the server has. Op key
+    /// `set_display_settings`, the newest change's.
+    pub fn set_display_settings(&self, change: DisplayChange) {
+        let http = self.http().clone();
+        let epoch = self.epoch();
+        let this = self.clone();
+        let number = self.next_display_change();
+        let save = self.inner.display_save.fetch_add(1, Ordering::Relaxed) + 1;
+        let before = self.write(|s| {
+            s.ops
+                .insert("set_display_settings".into(), OpState::Pending);
+            let before = s.display_settings;
+            s.display_settings = Some(change.applied_to(before.unwrap_or_default()));
+            before
+        });
+        self.spawn(async move {
+            let result = http.set_display_settings(change).await;
+            let failed = result.is_err();
+            this.write_in(epoch, |s| {
+                let (shown, op) = match result {
+                    Ok(saved) => (Some(saved), OpState::Done),
+                    Err(error) => (before, OpState::Failed(error)),
+                };
+                // The server's `ds` about this change comes before its
+                // answer, and what was read for it is at least as new.
+                if this.newest_display_change(number) {
+                    s.display_settings = shown;
+                }
+                if this.inner.display_save.load(Ordering::Relaxed) == save {
+                    s.ops.insert("set_display_settings".into(), op);
+                }
+            });
+            if failed {
+                this.reload_display_settings().await;
+            }
+        });
+    }
+
     /// How the account's typing looks to others (GEL-81). Op key
     /// `typing_style`.
     pub fn load_typing_style(&self) {
@@ -375,38 +484,58 @@ impl Client {
     }
 
     /// Op key `locale`: saves the account's language, `de` or `en`, which
-    /// the interface shows already. Only the newest change speaks for the
-    /// account: an older answer that arrives late is not taken, and when
-    /// the newest fails the session user keeps what the server confirmed
-    /// last, an older change's or the one before.
+    /// the interface shows already.
     pub fn set_locale(&self, locale: &str) {
+        self.save_choice(AccountChoice::Locale, locale);
+    }
+
+    /// Op key `time-format`: saves the clock the account reads times on,
+    /// `auto`, `h12` or `h23` (GEL-260), which the interface shows already.
+    pub fn set_time_format(&self, format: &str) {
+        self.save_choice(AccountChoice::TimeFormat, format);
+    }
+
+    /// Only the newest change speaks for the account: an older answer that
+    /// arrives late is not taken, and when the newest fails the session user
+    /// keeps what the server confirmed last, an older change's or the one
+    /// before.
+    fn save_choice(&self, choice: AccountChoice, value: &str) {
         let this = self.clone();
-        let locale = locale.to_owned();
-        let change = self.inner.locale_change.fetch_add(1, Ordering::Relaxed) + 1;
+        let body = choice.body(value.to_owned());
+        let change = choice
+            .changes(&self.inner)
+            .newest
+            .fetch_add(1, Ordering::Relaxed)
+            + 1;
         let epoch = self.epoch();
         // At once, so the page never reads the last change's answer as this one's.
-        self.write(|s| s.ops.insert("locale".into(), OpState::Pending));
+        self.write(|s| s.ops.insert(choice.op().into(), OpState::Pending));
         self.spawn(async move {
-            let result = this.http().set_locale(&locale).await;
-            let newest = this.inner.locale_change.load(Ordering::Relaxed) == change;
+            let result = this.http().set_locale(&body).await;
+            let changes = choice.changes(&this.inner);
+            let newest = changes.newest.load(Ordering::Relaxed) == change;
             match result {
                 Ok(saved) if newest => {
-                    *this.inner.locale_meanwhile.lock() = None;
+                    *changes.meanwhile.lock() = None;
                     this.write_in(epoch, |s| {
-                        record_locale(s, saved.locale);
-                        s.ops.insert("locale".into(), OpState::Done)
+                        if let Some(saved) = choice.of(saved) {
+                            choice.record(s, saved);
+                        }
+                        s.ops.insert(choice.op().into(), OpState::Done)
                     });
                 }
-                Ok(saved) => *this.inner.locale_meanwhile.lock() = Some((epoch, saved.locale)),
+                Ok(saved) => {
+                    *changes.meanwhile.lock() = choice.of(saved).map(|saved| (epoch, saved));
+                }
                 Err(error) if newest => {
-                    let meanwhile = this.inner.locale_meanwhile.lock().take();
+                    let meanwhile = changes.meanwhile.lock().take();
                     this.write_in(epoch, |s| {
-                        if let Some((at, locale)) = meanwhile
+                        if let Some((at, saved)) = meanwhile
                             && at == epoch
                         {
-                            record_locale(s, locale);
+                            choice.record(s, saved);
                         }
-                        s.ops.insert("locale".into(), OpState::Failed(error))
+                        s.ops.insert(choice.op().into(), OpState::Failed(error))
                     });
                 }
                 Err(_) => {}

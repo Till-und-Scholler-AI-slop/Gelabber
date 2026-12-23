@@ -13,6 +13,7 @@ use super::own_emoji::{self, OwnEmoji};
 use super::pane::PaneState;
 use super::reactions::{self, Shown};
 use super::{ChatRequest, Conversation};
+use crate::bot_label::{self, BotLabel};
 use crate::images::{ImageState, Images};
 use crate::screens::shell::row_menu;
 use crate::text::{self, Block, TextStyle};
@@ -279,8 +280,10 @@ fn row(
         Some(member) => (member.name.as_str(), c.text, Sense::click()),
         None => (texts::reactions_former_member(), c.muted, Sense::hover()),
     };
+    let bot = BotLabel::of(ui, person.member.is_some_and(Member::is_bot));
     let width = ui.available_width();
-    let said = Block::wrapped(ui, name, text::BODY, color, width - before - after);
+    let room = width - before - after - bot_label::width(bot.as_ref());
+    let said = Block::wrapped(ui, name, text::BODY, color, room);
     let height = PERSON_HEIGHT.max(said.height() + 8.0);
     let (line, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
     let mut rect = line;
@@ -303,7 +306,8 @@ fn row(
         said.paint(ui.painter(), name_at);
         return;
     };
-    crate::widgets::announce(&response, egui::Role::Button, name);
+    let spoken = bot_label::spoken(name, bot.is_some());
+    crate::widgets::announce(&response, egui::Role::Button, &spoken);
     if response.hovered() {
         ui.painter().rect_filled(rect, corner(5.0), c.hover);
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
@@ -323,6 +327,9 @@ fn row(
             ),
         );
     said.paint(ui.painter(), name_at);
+    if let Some(bot) = &bot {
+        bot.paint(ui, pos2(name_at.x + said.width(), rect.center().y));
+    }
     if response.has_focus() && crate::widgets::keyboard_focus(ui.ctx()) {
         crate::widgets::focus_ring_edge(ui.painter(), rect, 5.0, &theme);
     }

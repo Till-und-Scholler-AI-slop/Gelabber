@@ -26,10 +26,11 @@ mod live;
 mod live_preview;
 pub mod protocol;
 mod signal;
+mod whiteboard;
 
 use axum::Router;
-use axum::extract::State;
 use axum::extract::ws::WebSocketUpgrade;
+use axum::extract::{RawQuery, State};
 use axum::http::HeaderMap;
 use axum::http::header::{HOST, ORIGIN};
 use axum::response::{IntoResponse, Response};
@@ -45,6 +46,7 @@ pub use hub::{ConnId, ConnTable, EventLog, Gateway, Recheck, VoiceRoster};
 pub use leases::{ROOM_SEATS, SEAT_CHANGES, STATUS_CHANGES, SeatChange, StatusChange, VoiceJoin};
 pub use live::{ModeCheck, Present};
 pub use live_preview::{PREVIEW_EVERY, PREVIEW_KEPT, PreviewUpload};
+pub use whiteboard::{WhiteboardChange, WhiteboardCursor, WhiteboardFrame};
 
 /// Sockets one account may hold on one API process: several tabs, a phone
 /// and the desktop app fit. Each socket can hold a pool connection while it
@@ -58,9 +60,11 @@ pub fn router() -> Router<AppState> {
 
 /// `GET /ws`. An upgrade over [`MAX_SOCKETS_PER_ACCOUNT`] is accepted and
 /// closed at once with [`conn::TOO_MANY_CONNECTIONS`] (GEL-541): a browser
-/// cannot read the status of a refused upgrade.
+/// cannot read the status of a refused upgrade. Of the query only `knows` is
+/// read ([`crate::knows`], remove in v0.33).
 async fn upgrade(
     State(state): State<AppState>,
+    RawQuery(query): RawQuery,
     session: CurrentSession,
     headers: HeaderMap,
     ws: WebSocketUpgrade,
@@ -101,8 +105,9 @@ async fn upgrade(
         tracing::warn!(user_id = %session.user.id, "refused WebSocket upgrade: socket limit");
         return Ok(ws.on_upgrade(conn::refuse_over_limit));
     };
+    let knows = crate::knows::Knows::from_query(query.as_deref());
     Ok(ws.on_upgrade(move |socket| async move {
-        conn::run(socket, state, session).await;
+        conn::run(socket, state, session, knows).await;
         drop(slot);
     }))
 }

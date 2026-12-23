@@ -12,6 +12,7 @@ import { notify } from "../components/toasts.ts";
 import { Button } from "../components/ui/Button.tsx";
 import { translate, useT } from "../i18n/catalog.ts";
 import { chat } from "../i18n/catalogs/chat.ts";
+import { formatTime } from "../i18n/format.ts";
 import { TimeForm } from "../scheduled/TimeDialog.tsx";
 import { formatSendAt } from "../scheduled/times.ts";
 import { closeReminder, useBookmarkDialogs } from "./dialogStore.ts";
@@ -108,7 +109,9 @@ function ReminderForm({
               disabled={busy !== null}
               onClick={() => void set(preset, presetTime(preset, new Date()))}
             >
-              {t(LABELS[preset])}
+              {t(LABELS[preset], {
+                time: formatTime(presetTime(preset, new Date())),
+              })}
             </Button>
           </li>
         ))}

@@ -1026,3 +1026,50 @@ async fn a_minimum_age_must_be_confirmed(pool: PgPool) {
     assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
     assert_eq!(consent_of(&pool, "ada@example.com").await, (true, true));
 }
+
+/// A bot (GEL-292) has an account row but no way in as a person: its
+/// address signs in nowhere, gets no reset mail and cannot be registered.
+#[sqlx::test]
+async fn bots_cannot_sign_in_with_a_password(pool: PgPool) {
+    let mut ada = Client::new(pool.clone());
+    ada.bootstrap().await;
+    ada.register("ada@example.com", "test-pass-123", "Ada")
+        .await;
+    let server = ada
+        .send(
+            Method::POST,
+            "/api/servers",
+            Some(json!({ "name": "Club" })),
+        )
+        .await;
+    let bots = format!("/api/servers/{}/bots", server.body["id"].as_str().unwrap());
+    let bot = ada
+        .send(Method::POST, &bots, Some(json!({ "name": "Wetter" })))
+        .await;
+    assert_eq!(bot.status, StatusCode::CREATED, "{}", bot.body);
+    let address = format!("bot-{}@bot.invalid", bot.body["user_id"].as_str().unwrap());
+    let stored: (String, Option<String>) =
+        sqlx::query_as("SELECT email, password_hash FROM users WHERE kind = 'bot'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(stored, (address.clone(), None));
+
+    let mut anyone = Client::new(pool.clone());
+    anyone.bootstrap().await;
+    for password in ["", bot.body["token"].as_str().unwrap()] {
+        let refused = anyone.login(&address, password).await;
+        assert!(refused.status.is_client_error(), "{}", refused.body);
+        assert!(!anyone.jar.contains_key(common::SESSION));
+    }
+    let taken = anyone
+        .register("bot-1@bot.invalid", "test-pass-123", "Mallory")
+        .await;
+    assert_eq!(taken.body["fields"]["email"], "invalid", "{}", taken.body);
+
+    // A bot's row given a password by hand is refused by the database.
+    let forced = sqlx::query("UPDATE users SET password_hash = 'x' WHERE kind = 'bot'")
+        .execute(&pool)
+        .await;
+    assert!(forced.is_err());
+}

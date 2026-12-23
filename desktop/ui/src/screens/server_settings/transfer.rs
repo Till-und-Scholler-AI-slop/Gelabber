@@ -23,10 +23,10 @@ use crate::widgets::{Avatar, Button, FormError, Modal};
 const LIST_MAX: f32 = 220.0;
 
 /// Whether the server can be handed to `member`: not to its owner, nor to a
-/// deactivated account, which the API refuses (serverSettingsSections.ts
-/// `canReceive`).
+/// deactivated account or a bot, which the API refuses
+/// (serverSettingsSections.ts `canReceive`).
 pub(crate) fn can_receive(detail: &ServerDetail, member: &Member) -> bool {
-    member.user_id != detail.server.owner_id && !member.deactivated
+    member.user_id != detail.server.owner_id && !member.deactivated && !member.is_bot()
 }
 
 /// Who the server can be handed to.

@@ -34,7 +34,9 @@
 //! recalls.
 //!
 //! An account that hides the content of its notifications (#268) gets only
-//! "Neue Nachricht von Ada": no preview, no conversation.
+//! "Neue Nachricht von Ada": no preview, no conversation. Until a person
+//! confirms the content notice of a channel or server (GEL-264), its
+//! messages push as "Neue Nachricht in #kanal".
 //!
 //! A deleted message is recalled (#277): each subscription that took its
 //! push gets another one under the same `Topic`. A push service still
@@ -51,6 +53,7 @@
 //! The words of a push come from `crate::i18n`, in each recipient's locale
 //! (#314).
 
+pub mod events;
 pub mod join_requests;
 pub mod last_call;
 pub mod reaction;
@@ -77,7 +80,7 @@ use crate::{
     auth::session::{CurrentSession, CurrentUser},
     config::PushConfig,
     error::{ApiError, FieldErrors},
-    i18n::{self, ChannelName, Locale, Starter},
+    i18n::{self, ChannelName, Locale, Starter, TimeFormat},
     json::Body,
     messages::{
         Message,
@@ -86,7 +89,7 @@ use crate::{
     operator::{self, messages::Arrived},
     previews::urls::{mask_spoilers, unmarked},
     servers::{
-        DefaultLevel,
+        DefaultLevel, content_warning,
         member_profile::Shown,
         permissions::{Permission, Permissions},
     },
@@ -108,7 +111,8 @@ pub enum Kind {
     /// A friend or message request, and its acceptance, and the decline of a
     /// request to join a server.
     Request,
-    /// A Live, a call that began, and a ring into a voice channel.
+    /// A Live, a call that began, a ring into a voice channel, and a call in
+    /// a DM or group.
     Voice,
 }
 
@@ -593,27 +597,78 @@ struct Target {
     auth: String,
     hide_content: bool,
     locale: Locale,
+    /// Read only for a push that shows a message's text, which may hold a
+    /// time.
+    #[sqlx(default)]
+    time_format: TimeFormat,
     /// The message is a direct message to them or names them; false for
     /// someone who only listens to every message of the channel.
     #[sqlx(default)]
     addressed: bool,
+    /// They have not confirmed the content notice in front of the message
+    /// (GEL-264).
+    #[sqlx(default)]
+    content_hidden: bool,
+}
+
+impl Target {
+    fn hides_text(&self) -> bool {
+        self.hide_content || self.content_hidden
+    }
+
+    /// The text of the message's push, from `preview`, or why it has none.
+    fn shown(&self, preview: impl FnOnce() -> String) -> Preview {
+        if self.hide_content {
+            Preview::Hidden
+        } else if self.content_hidden {
+            Preview::Unconfirmed
+        } else {
+            Preview::Text(preview())
+        }
+    }
+}
+
+/// What a message's notification may show of it.
+enum Preview {
+    Text(String),
+    /// The account hides the content of its notifications (#268).
+    Hidden,
+    /// The content notice in front of it is not confirmed (GEL-264).
+    Unconfirmed,
+}
+
+/// Whom a message goes to beside those it is addressed to by name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Reach {
+    Named,
+    /// Who listens to every message of its channel.
+    Listening,
+    /// Who follows the post it was written in (GEL-272): it is meant for them
+    /// as an answer would be.
+    Followers,
 }
 
 /// After a message is stored: push it in the background, unless
-/// [`MAX_DELIVERIES`] of its kind are under way already.
-pub fn announce(state: &AppState, message: &Message, server: Option<Uuid>) {
+/// [`MAX_DELIVERIES`] of its kind are under way already. `in_post`: it was
+/// written in a post of a forum.
+pub fn announce(state: &AppState, message: &Message, server: Option<Uuid>, in_post: bool) {
     let Some(push) = state.push.clone() else {
         return;
     };
-    let names_someone = message.mention_everyone || !message.mentioned().is_empty();
+    let names_someone = in_post || message.mention_everyone || !message.mentioned().is_empty();
     let Some((slot, ordinary)) = slot(state, &push, message.channel_id, server, names_someone)
     else {
         return;
     };
+    let reach = match (in_post, ordinary) {
+        (true, _) => Reach::Followers,
+        (false, true) => Reach::Listening,
+        (false, false) => Reach::Named,
+    };
     let state = state.clone();
     let message = message.clone();
     tokio::spawn(async move {
-        if let Err(err) = deliver(&state, &push, &message, server, ordinary).await {
+        if let Err(err) = deliver(&state, &push, &message, server, reach).await {
             debug!(error = err.code(), "push not sent");
         }
         drop(slot);
@@ -640,7 +695,7 @@ pub fn announce_mentions(state: &AppState, message: &Message, server: Uuid) {
     let state = state.clone();
     let message = message.clone();
     tokio::spawn(async move {
-        if let Err(err) = deliver(&state, &push, &message, Some(server), false).await {
+        if let Err(err) = deliver(&state, &push, &message, Some(server), Reach::Named).await {
             debug!(error = err.code(), "push not sent");
         }
         drop(slot);
@@ -682,7 +737,7 @@ async fn deliver(
     push: &Push,
     message: &Message,
     server: Option<Uuid>,
-    ordinary: bool,
+    reach: Reach,
 ) -> Result<(), ApiError> {
     let author = message.author.id;
     // Whom the message is for by name: the other side of a direct message,
@@ -726,8 +781,12 @@ async fn deliver(
     };
     // Who else may hear it.
     let listening = match server {
-        Some(server) if ordinary => listening(state, message, server).await?,
+        Some(server) if reach == Reach::Listening => listening(state, message, server).await?,
         _ => Vec::new(),
+    };
+    let followers = match reach {
+        Reach::Followers => followers(state, message).await?,
+        Reach::Named | Reach::Listening => Vec::new(),
     };
     let mentioned = message.mentioned();
     let crowd = match server {
@@ -750,6 +809,7 @@ async fn deliver(
         _ => Vec::new(),
     };
     addressed.retain(|id| !crowd.contains(id));
+    addressed.extend(&followers);
     let recipients: Vec<Uuid> = {
         let mut all = addressed.clone();
         all.extend(&listening);
@@ -763,20 +823,23 @@ async fn deliver(
     // Live sessions only, not from someone the recipient blocks (#565), and
     // not where the conversation is muted; the channel's own level wins
     // over its category's (GEL-171), that over its server's, and the
-    // server's default level over all missing (GEL-203); a DM has no server and "all". Someone addressed is left
-    // out only at "nothing", someone listening is in only at "all".
+    // server's default level over all missing (GEL-203); a DM has no server
+    // and "all", a post its forum's settings. Someone addressed is left out
+    // only at "nothing", someone listening is in only at "all".
     // Do not disturb (#590): no push of any kind while it lasts. Only to
     // devices that take this kind (GEL-235).
     let targets: Vec<Target> = sqlx::query_as(concat!(
         "SELECT p.endpoint, p.user_id, p.p256dh, p.auth,
-                u.notifications_hide_content AS hide_content, u.locale,
-                p.user_id=ANY($5) AS addressed
+                u.notifications_hide_content AS hide_content, u.locale, u.time_format,
+                p.user_id=ANY($5) AS addressed,
+                COALESCE(content_hidden_from($2, p.user_id), false) AS content_hidden
          FROM push_subscriptions p
          JOIN sessions s ON s.token_hash=p.session_hash AND s.expires_at>now()
          JOIN users u ON u.id=p.user_id
+         LEFT JOIN channels ch
+           ON ch.id=(SELECT COALESCE(parent_id, id) FROM channels WHERE id=$2)
          LEFT JOIN notification_settings cs ON cs.user_id=p.user_id
-           AND cs.scope_kind='channel' AND cs.scope_id=$2
-         LEFT JOIN channels ch ON ch.id=$2
+           AND cs.scope_kind='channel' AND cs.scope_id=ch.id
          LEFT JOIN notification_settings gs ON gs.user_id=p.user_id
            AND gs.scope_kind='category' AND gs.scope_id=ch.category_id
          LEFT JOIN notification_settings ss ON ss.user_id=p.user_id
@@ -814,7 +877,7 @@ async fn deliver(
         state,
         server,
         author,
-        &message.author.name,
+        &message.author.notified_name(),
         message.author.avatar_url.as_deref(),
     )
     .await?;
@@ -822,7 +885,7 @@ async fn deliver(
     let icon = shown.icon.as_deref();
     let link = navigate(state, &path);
     let link = link.as_str();
-    let named = if targets.iter().all(|t| t.hide_content) {
+    let named = if targets.iter().all(Target::hides_text) {
         Named::default()
     } else {
         with_names(state, message, server).await?
@@ -872,7 +935,7 @@ async fn deliver(
                     &author_name,
                     &place,
                     mentions(message.mention_everyone, &mentioned, &crowd, target.user_id),
-                    (!target.hide_content).then(|| preview(locale, message, &named)),
+                    target.shown(|| preview(locale, target.time_format, message, &named)),
                 );
                 let payload = Payload {
                     title: &shown.title,
@@ -891,17 +954,18 @@ async fn deliver(
                     },
                     recall: None,
                 };
-                // Who wrote is said either way, so the picture stays with
-                // the content hidden.
+                // Who wrote is said with the content hidden, so the picture
+                // stays; in front of an unconfirmed notice nobody is named.
+                let hidden = target.hides_text();
                 let extras = Extras {
-                    icon,
-                    more: Some(if target.hide_content {
+                    icon: icon.filter(|_| target.hide_content || !target.content_hidden),
+                    more: Some(if hidden {
                         ""
                     } else {
                         i18n::new_messages(locale)
                     }),
-                    many: shown.many.as_deref().filter(|_| target.hide_content),
-                    many_title: shown.many.as_deref().filter(|_| !target.hide_content),
+                    many: shown.many.as_deref().filter(|_| hidden),
+                    many_title: shown.many.as_deref().filter(|_| !hidden),
                     many_body: shown.many_body.as_deref(),
                     read_action: Some(i18n::mark_as_read(locale)),
                 };
@@ -1205,7 +1269,7 @@ async fn deliver_operator_message(
         let body = if target.hide_content {
             i18n::new_operator_message(locale).to_owned()
         } else {
-            cut(&readable(&message.content, locale))
+            cut(&readable(&message.content, locale, target.time_format))
         };
         let payload = Payload {
             title: &title,
@@ -1257,7 +1321,7 @@ async fn own_targets(
     }
     Ok(sqlx::query_as(concat!(
         "SELECT p.endpoint, p.user_id, p.p256dh, p.auth,
-                u.notifications_hide_content AS hide_content, u.locale
+                u.notifications_hide_content AS hide_content, u.locale, u.time_format
          FROM push_subscriptions p
          JOIN sessions s ON s.token_hash=p.session_hash AND s.expires_at>now()
          JOIN users u ON u.id=p.user_id
@@ -1296,7 +1360,7 @@ impl From<&Message> for Recalled {
             channel_id: message.channel_id,
             created_at: message.created_at,
             author_id: message.author.id,
-            author_name: message.author.name.clone(),
+            author_name: message.author.notified_name(),
             mention_everyone: message.mention_everyone,
             mentioned: message.mentioned(),
             content: message.content.clone(),
@@ -1346,10 +1410,12 @@ pub fn recall(state: &AppState, message: Recalled, server: Option<Uuid>) {
 async fn take_receipts(state: &AppState, message: Uuid) -> Result<Vec<Target>, ApiError> {
     Ok(sqlx::query_as(
         "WITH taken AS (
-            DELETE FROM push_receipts WHERE message_id=$1 RETURNING endpoint, sent_at
+            DELETE FROM push_receipts WHERE message_id=$1
+            RETURNING endpoint, channel_id, sent_at
          )
          SELECT p.endpoint, p.user_id, p.p256dh, p.auth,
-                u.notifications_hide_content AS hide_content, u.locale
+                u.notifications_hide_content AS hide_content, u.locale,
+                COALESCE(content_hidden_from(t.channel_id, p.user_id), false) AS content_hidden
          FROM taken t
          JOIN push_subscriptions p ON p.endpoint=t.endpoint
          JOIN users u ON u.id=p.user_id
@@ -1410,7 +1476,7 @@ async fn send_recall(
                 &crowd,
                 target.user_id,
             ),
-            (!target.hide_content).then(String::new),
+            target.shown(String::new),
         )
         .title;
         let payload = Payload {
@@ -1714,6 +1780,21 @@ async fn listening(
     Ok(chose)
 }
 
+/// Who follows the post `message` was written in and still sees it, without
+/// its author.
+async fn followers(state: &AppState, message: &Message) -> Result<Vec<Uuid>, ApiError> {
+    Ok(sqlx::query_scalar(
+        "SELECT user_id FROM post_follows \
+         WHERE post_id=$1 AND following AND user_id<>$2 AND channel_visible_to($1, user_id) \
+         LIMIT $3",
+    )
+    .bind(message.channel_id)
+    .bind(message.author.id)
+    .bind(MAX_RECIPIENTS as i64)
+    .fetch_all(&state.db)
+    .await?)
+}
+
 /// Whether this server's `@everyone` may still page its members by push.
 fn everyone_may_push(state: &AppState, server: Uuid) -> bool {
     let allowed = state
@@ -1822,6 +1903,8 @@ enum Place {
         /// The chat of a voice channel (GEL-211), named "Chat in Lounge" as
         /// the pages and the desktop app do (GEL-511).
         voice: bool,
+        /// The forum of a post (GEL-272): "hilfe › Wie geht das?".
+        forum: Option<String>,
         server: Option<String>,
     },
 }
@@ -1882,24 +1965,26 @@ async fn heading(
         name: Option<String>,
         starter_key: Option<Starter>,
         kind: Option<String>,
+        forum: Option<String>,
         server: String,
     }
     let names: Option<Names> = sqlx::query_as(
-        "SELECT c.name, c.starter_key, c.kind, s.name AS server FROM servers s
+        "SELECT c.name, c.starter_key, c.kind, f.name AS forum, s.name AS server FROM servers s
          LEFT JOIN channels c ON c.id=$1 AND c.server_id=s.id
+         LEFT JOIN channels f ON f.id=c.parent_id
          WHERE s.id=$2",
     )
     .bind(channel_id)
     .bind(server)
     .fetch_optional(&state.db)
     .await?;
-    let (channel, kind, server_name) = match names {
+    let (channel, kind, forum, server_name) = match names {
         Some(row) => {
             let starter_key = row.starter_key;
             let channel = row.name.map(|name| ChannelName { name, starter_key });
-            (channel, row.kind, Some(row.server))
+            (channel, row.kind, row.forum, Some(row.server))
         }
-        None => (None, None, None),
+        None => (None, None, None, None),
     };
     let voice = kind.as_deref() == Some("voice");
     let fragment = if voice { "#chat" } else { "" };
@@ -1907,6 +1992,7 @@ async fn heading(
         Place::Channel {
             channel,
             voice,
+            forum,
             server: server_name,
         },
         format!("/s/{server}/c/{channel_id}{fragment}"),
@@ -1926,31 +2012,40 @@ struct Texts {
 }
 
 impl Texts {
-    /// `preview` is None with the content hidden: then only who wrote, no
-    /// place and no text (#268).
+    /// With the content hidden only who wrote, no place and no text (#268);
+    /// in front of an unconfirmed content notice only where (GEL-264).
     ///  - A DM: "Ada", its text.
     ///  - A channel's message: "Ada · #allgemein · Runde", its text; two
     ///    servers may each have an #allgemein (GEL-201).
     ///  - A mention (F12): "Ada hat dich erwähnt", the place as the first
     ///    line of the text.
     ///  - Several of a channel (F13): titled by place, "Ada: hallo".
-    fn of(
-        locale: Locale,
-        author: &str,
-        place: &Place,
-        mentioned: bool,
-        preview: Option<String>,
-    ) -> Self {
+    fn of(locale: Locale, author: &str, place: &Place, mentioned: bool, preview: Preview) -> Self {
         let author = title_part(author);
-        let Some(preview) = preview else {
-            return Self {
-                title: i18n::new_message_from(locale, &author),
-                body: String::new(),
-                many: Some(i18n::new_messages_from(locale, &author)),
-                many_body: None,
-            };
+        let place = label(locale, place);
+        let without_text = |title, many| Self {
+            title,
+            body: String::new(),
+            many: Some(many),
+            many_body: None,
         };
-        let Some(label) = label(locale, place) else {
+        let preview = match (preview, &place) {
+            (Preview::Text(preview), _) => preview,
+            (Preview::Unconfirmed, Some(place)) => {
+                return without_text(
+                    i18n::new_message_in(locale, place),
+                    i18n::new_messages_in(locale, place),
+                );
+            }
+            // No DM has a content notice.
+            (Preview::Hidden | Preview::Unconfirmed, _) => {
+                return without_text(
+                    i18n::new_message_from(locale, &author),
+                    i18n::new_messages_from(locale, &author),
+                );
+            }
+        };
+        let Some(label) = place else {
             return Self {
                 title: author,
                 body: preview,
@@ -2024,13 +2119,14 @@ async fn crowd_only(
 }
 
 /// A channel's place, "#allgemein · Runde"; a voice channel's chat "Chat in
-/// Lounge · Runde" (GEL-511), as the pages and the desktop app name it
+/// Lounge · Runde" (GEL-511), a post "hilfe › Wie geht das? · Runde", as the pages and the desktop app name it
 /// (`channelLabel` in web/src/messages/useMessageToasts.ts). Each part is
 /// cut on its own ([`title_part`]). None for a DM: its author names it.
 fn label(locale: Locale, place: &Place) -> Option<String> {
     let Place::Channel {
         channel,
         voice,
+        forum,
         server,
     } = place
     else {
@@ -2040,7 +2136,14 @@ fn label(locale: Locale, place: &Place) -> Option<String> {
         Some(channel) => channel.shown(locale),
         None => i18n::unnamed_channel(locale),
     };
-    let channel = if *voice {
+    let channel = if let Some(forum) = forum {
+        // A media channel's post may have no title (GEL-276).
+        if channel.is_empty() {
+            title_part(forum)
+        } else {
+            format!("{} › {}", title_part(forum), title_part(channel))
+        }
+    } else if *voice {
         title_part(&i18n::voice_chat(locale, channel))
     } else {
         title_part(&format!("#{channel}"))
@@ -2139,7 +2242,8 @@ pub(crate) async fn with_names(
     {
         let rows: Vec<(Uuid, String, Option<Starter>)> = sqlx::query_as(
             "SELECT c.id, c.name, c.starter_key FROM channels c JOIN servers s ON s.id=c.server_id \
-             WHERE s.id=$1 AND NOT c.limited AND s.member_permissions & $2 <> 0 \
+             LEFT JOIN channels f ON f.id=c.parent_id \
+             WHERE s.id=$1 AND NOT COALESCE(f.limited, c.limited) AND s.member_permissions & $2 <> 0 \
                AND strpos(lower($3), '<#' || c.id::text || '>') > 0",
         )
         .bind(server)
@@ -2163,11 +2267,11 @@ pub(crate) async fn with_names(
 
 /// The text ([`with_names`]) cut short; a file, GIF or poll named as such in
 /// the recipient's language.
-fn preview(locale: Locale, message: &Message, named: &Named) -> String {
+fn preview(locale: Locale, clock: TimeFormat, message: &Message, named: &Named) -> String {
     if message.poll.is_some() {
         return cut(&i18n::poll(locale, &message.content));
     }
-    let text = readable(&named.shown(locale), locale);
+    let text = readable(&named.shown(locale), locale, clock);
     if !text.is_empty() {
         cut(&text)
     } else if message.gif.is_some() {
@@ -2183,15 +2287,22 @@ fn preview(locale: Locale, message: &Message, named: &Named) -> String {
     }
 }
 
-/// The text of `message` as its push previews it to a reader in `locale`.
+/// The text of `message` as its push previews it to `reader` in `locale`,
+/// its times on their `clock`; empty while they have not confirmed the
+/// content notice in front of it.
 pub(crate) async fn excerpt(
     state: &AppState,
     message: &Message,
     server: Option<Uuid>,
+    reader: Uuid,
     locale: Locale,
+    clock: TimeFormat,
 ) -> Result<String, ApiError> {
+    if content_warning::hidden_from(&state.db, message.channel_id, reader).await? {
+        return Ok(String::new());
+    }
     let named = with_names(state, message, server).await?;
-    Ok(preview(locale, message, &named))
+    Ok(preview(locale, clock, message, &named))
 }
 
 /// What [`with_names`] left: people no longer around as "@Unbekannt",
@@ -2199,13 +2310,13 @@ pub(crate) async fn excerpt(
 /// sees as "#unbekannter Kanal", and times in UTC, since no reader's time
 /// zone is known. Without line marks and addresses behind a link's text
 /// ([`unmarked`]), spoilers as ▒▒▒, whitespace folded.
-fn readable(text: &str, locale: Locale) -> String {
+fn readable(text: &str, locale: Locale, clock: TimeFormat) -> String {
     let words = tokens::replace(&mask_spoilers(&unmarked(text)), |token| {
         Some(match token {
             Token::User(_) => format!("@{}", i18n::unknown_user(locale)),
             Token::Role(_) => format!("@{}", i18n::unknown_role(locale)),
             Token::Channel(_) => format!("#{}", i18n::unknown_channel(locale)),
-            Token::Time(at) => i18n::time(locale, at),
+            Token::Time(at) => i18n::time(locale, clock, at),
             Token::Emoji { name, .. } => format!(":{name}:"),
         })
     });
@@ -2338,7 +2449,7 @@ mod tests {
 
     /// The title of one ordinary message.
     fn title(locale: Locale, author: &str, place: &Place) -> String {
-        Texts::of(locale, author, place, false, Some(String::new())).title
+        Texts::of(locale, author, place, false, Preview::Text(String::new())).title
     }
 
     fn channel(name: &str) -> Option<ChannelName> {
@@ -2352,8 +2463,27 @@ mod tests {
         Place::Channel {
             channel: channel("allgemein"),
             voice: false,
+            forum: None,
             server: Some("Runde".into()),
         }
+    }
+
+    /// GEL-337: it can write under any name, also a member's.
+    #[test]
+    fn a_title_says_that_a_webhook_wrote() {
+        let mut author = crate::messages::Author {
+            id: Uuid::new_v4(),
+            name: "Ada Lovelace aus Runde".into(),
+            avatar_url: None,
+            deleted: false,
+            bot: true,
+            webhook: true,
+        };
+        let shown =
+            |author: &crate::messages::Author| title(Locale::De, &author.notified_name(), &runde());
+        assert_eq!(shown(&author), "Webhook Ada Lovelace… · #allgemein · Runde");
+        author.webhook = false;
+        assert_eq!(shown(&author), "Ada Lovelace aus Run… · #allgemein · Runde");
     }
 
     /// GEL-201 design pass: one long name does not push the others out of
@@ -2363,6 +2493,7 @@ mod tests {
         let place = Place::Channel {
             channel: channel("ankündigungen-und-termine"),
             voice: false,
+            forum: None,
             server: Some("Die Wohnzimmer-Runde am Sonntag".into()),
         };
         assert_eq!(
@@ -2384,6 +2515,7 @@ mod tests {
         let lounge = |server: Option<&str>| Place::Channel {
             channel: channel("Lounge"),
             voice: true,
+            forum: None,
             server: server.map(Into::into),
         };
         for locale in [Locale::De, Locale::En] {
@@ -2396,6 +2528,7 @@ mod tests {
         let long = Place::Channel {
             channel: channel("Wohnzimmer-Sofa"),
             voice: true,
+            forum: None,
             server: Some("Runde".into()),
         };
         assert_eq!(
@@ -2404,13 +2537,40 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_posts_message_names_its_forum_and_title() {
+        let place = Place::Channel {
+            channel: channel("Wie richte ich mein Mikrofon ein?"),
+            voice: false,
+            forum: Some("hilfe".into()),
+            server: Some("Runde".into()),
+        };
+        assert_eq!(
+            title(Locale::De, "Ada", &place),
+            "Ada · hilfe › Wie richte ich mein… · Runde"
+        );
+        let untitled = Place::Channel {
+            channel: channel(""),
+            voice: false,
+            forum: Some("fotos".into()),
+            server: Some("Runde".into()),
+        };
+        assert_eq!(title(Locale::De, "Ada", &untitled), "Ada · fotos · Runde");
+    }
+
     /// GEL-514, Rafi's decisions: a mention's title is the person, the
     /// place the text's first line (F12); several of a channel are titled
     /// by place, the author before the text (F13); a DM by its author.
     #[test]
     fn a_notification_says_who_and_where_as_decided() {
         let text = |place: &Place, mentioned: bool| {
-            let t = Texts::of(Locale::De, "Ada", place, mentioned, Some("hallo".into()));
+            let t = Texts::of(
+                Locale::De,
+                "Ada",
+                place,
+                mentioned,
+                Preview::Text("hallo".into()),
+            );
             (t.title, t.body, t.many, t.many_body)
         };
         assert_eq!(
@@ -2436,7 +2596,13 @@ mod tests {
             text(&Place::Dm, true),
             ("Ada".into(), "hallo".into(), None, None)
         );
-        let en = Texts::of(Locale::En, "Ada", &runde(), true, Some("hi".into()));
+        let en = Texts::of(
+            Locale::En,
+            "Ada",
+            &runde(),
+            true,
+            Preview::Text("hi".into()),
+        );
         assert_eq!(en.title, "Ada mentioned you");
     }
 
@@ -2445,7 +2611,7 @@ mod tests {
     #[test]
     fn a_hidden_notification_names_only_who_wrote() {
         for (place, mentioned) in [(runde(), true), (runde(), false), (Place::Dm, true)] {
-            let t = Texts::of(Locale::De, "Ada", &place, mentioned, None);
+            let t = Texts::of(Locale::De, "Ada", &place, mentioned, Preview::Hidden);
             assert_eq!(t.title, "Neue Nachricht von Ada");
             assert_eq!(t.body, "");
             assert_eq!(t.many.as_deref(), Some("Neue Nachrichten von Ada"));
@@ -2454,42 +2620,90 @@ mod tests {
     }
 
     #[test]
+    fn a_notification_before_an_unconfirmed_notice_names_only_the_place() {
+        for mentioned in [true, false] {
+            let t = Texts::of(Locale::De, "Ada", &runde(), mentioned, Preview::Unconfirmed);
+            assert_eq!(t.title, "Neue Nachricht in #allgemein · Runde");
+            assert_eq!(t.body, "");
+            assert_eq!(
+                t.many.as_deref(),
+                Some("Neue Nachrichten in #allgemein · Runde")
+            );
+            assert_eq!(t.many_body, None);
+        }
+    }
+
+    #[test]
     fn previews_are_short_and_readable() {
         assert_eq!(
-            readable("hi  <@0190f7a2-0000-7000-8000-00000000000a>\n!", Locale::De),
+            readable(
+                "hi  <@0190f7a2-0000-7000-8000-00000000000a>\n!",
+                Locale::De,
+                TimeFormat::Auto
+            ),
             "hi @Unbekannt !"
         );
-        assert_eq!(readable("a <@x> b", Locale::De), "a <@x> b");
-        // GEL-112: a lock screen reveals no spoiler.
-        assert_eq!(readable("Ende: ||Snape||!", Locale::De), "Ende: ▒▒▒!");
         assert_eq!(
-            readable("## Plan\n1. [Regeln](https://a.example/r)", Locale::De),
+            readable("a <@x> b", Locale::De, TimeFormat::Auto),
+            "a <@x> b"
+        );
+        // GEL-112: a lock screen reveals no spoiler.
+        assert_eq!(
+            readable("Ende: ||Snape||!", Locale::De, TimeFormat::Auto),
+            "Ende: ▒▒▒!"
+        );
+        assert_eq!(
+            readable(
+                "## Plan\n1. [Regeln](https://a.example/r)",
+                Locale::De,
+                TimeFormat::Auto
+            ),
             "Plan Regeln"
         );
         // GEL-107: a role that is not the server's (any more).
         assert_eq!(
-            readable("an <@&0190f7a2-0000-7000-8000-00000000000a>", Locale::De),
+            readable(
+                "an <@&0190f7a2-0000-7000-8000-00000000000a>",
+                Locale::De,
+                TimeFormat::Auto
+            ),
             "an @unbekannte Rolle"
         );
         assert_eq!(
-            readable("to <@&0190f7a2-0000-7000-8000-00000000000a>", Locale::En),
+            readable(
+                "to <@&0190f7a2-0000-7000-8000-00000000000a>",
+                Locale::En,
+                TimeFormat::Auto
+            ),
             "to @unknown role"
         );
-        assert_eq!(readable("a <@&x> b", Locale::De), "a <@&x> b");
+        assert_eq!(
+            readable("a <@&x> b", Locale::De, TimeFormat::Auto),
+            "a <@&x> b"
+        );
         // GEL-338: a channel without a name for everyone, and a time.
         let both = "<#0190f7a2-0000-7000-8000-00000000000a> <t:1795287600:R>";
         assert_eq!(
-            readable(both, Locale::De),
+            readable(both, Locale::De, TimeFormat::Auto),
             "#unbekannter Kanal 21.11.2026, 19:00 UTC"
         );
         assert_eq!(
-            readable(both, Locale::En),
+            readable(both, Locale::En, TimeFormat::Auto),
             "#unknown channel 21/11/2026, 19:00 UTC"
         );
+        // GEL-260: on a 12-hour clock.
+        let time = "<t:1795287600:t>";
+        for (locale, text) in [
+            (Locale::De, "21.11.2026, 7:00 PM UTC"),
+            (Locale::En, "21/11/2026, 7:00 pm UTC"),
+        ] {
+            assert_eq!(readable(time, locale, TimeFormat::H12), text);
+        }
         assert_eq!(
             readable(
                 "Fest <:party:0190f7a2-0000-7000-8000-00000000000a>!",
-                Locale::De
+                Locale::De,
+                TimeFormat::Auto
             ),
             "Fest :party:!"
         );

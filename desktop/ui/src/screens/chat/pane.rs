@@ -16,6 +16,7 @@ use uuid::Uuid;
 use super::attachments::{self, MediaAction};
 use super::dm_note::{DmAction, DmNote};
 use super::draft_look::Names;
+use super::forum::chips;
 use super::hold::{self, UnreadHold};
 use super::list_keys::{self, Drawn, Keys, Scroll};
 use super::mentions::{self, Channels, Member};
@@ -28,7 +29,7 @@ use super::suggest::{Source, Suggestions};
 use super::time;
 use crate::icons::{self, Icon};
 use crate::images::Images;
-use crate::screens::settings::prefs;
+use crate::screens::settings::prefs::{self, MessageDisplay};
 use crate::text::{self, Block, TextStyle};
 use crate::theme::{Theme, corner, mix};
 use crate::widgets::{Button, ButtonVariant};
@@ -68,6 +69,14 @@ pub enum Start {
     },
     /// A group of friends (GEL-311), by what it is called.
     Group { name: String },
+    /// A post (GEL-272), with its tags as their chips say them.
+    Post { title: String, tags: Vec<String> },
+}
+
+/// A post's title over its first message, beside the forum's icon.
+fn post_title(ui: &Ui, title: &str, width: f32) -> Block {
+    let c = Theme::of(ui.ctx()).c;
+    Block::wrapped(ui, title, text::TITLE, c.text, width)
 }
 
 /// A line under the start's first one, as "Dieser Kanal ist für …"
@@ -184,7 +193,7 @@ impl Start {
                     .collect(),
                 greet: note.greet.then(|| note.busy(DmAction::Wave)),
             },
-            Start::Group { .. } => Below {
+            Start::Group { .. } | Start::Post { .. } => Below {
                 lines: Vec::new(),
                 actions: Vec::new(),
                 greet: None,
@@ -195,9 +204,16 @@ impl Start {
     /// Its height in a list whose rows are `width` wide inside their
     /// padding.
     fn height(&self, ui: &Ui, width: f32) -> f32 {
-        let lines = 25.0 + 4.0 + 17.55;
+        let mut lines = 25.0 + 4.0 + 17.55;
         let head = match self {
             Start::Channel { .. } | Start::Group { .. } => 24.0,
+            Start::Post { title, tags } => {
+                lines = post_title(ui, title, width).height();
+                if !tags.is_empty() {
+                    lines += 4.0 + chips::HEIGHT;
+                }
+                24.0
+            }
             Start::Dm { .. } => 24.0 + 64.0 + 8.0 + 4.0,
         };
         head + lines + self.below().height(ui, width) + 8.0
@@ -400,6 +416,7 @@ pub struct ListInput<'a> {
     /// The server's own emoji (GEL-349); none in a DM.
     pub own: OwnEmoji<'a>,
     pub can_send: bool,
+    pub can_edit: bool,
     pub can_react: bool,
     pub can_moderate: bool,
     /// The rows' bars, menus and reactions; off during a preview of the
@@ -433,6 +450,8 @@ pub struct ListInput<'a> {
     /// The rows' and the history start's inline padding (`row::PAD_X`, or
     /// `row::PAD_X_COLUMN` in a voice chat beside the stage).
     pub pad_x: f32,
+    /// The message whose files stand above the list (GEL-276).
+    pub files_above: Option<Uuid>,
 }
 
 /// What the list asks for once the state lock is released.
@@ -549,6 +568,10 @@ pub fn is_continued(previous: Option<&Message>, message: &Message) -> bool {
     if previous.author.id != message.author.id {
         return false;
     }
+    // A webhook's message can go by a name of its own (GEL-337).
+    if message.author.webhook && previous.author.name != message.author.name {
+        return false;
+    }
     let delta = message.created_at - previous.created_at;
     delta >= chrono::Duration::zero() && delta < chrono::Duration::minutes(5)
 }
@@ -630,6 +653,8 @@ fn pending_message(p: &gelabber_client::PendingMessage, state: &State) -> Messag
             name: me.map(|u| u.name.clone()).unwrap_or_default(),
             avatar_url: me.and_then(|u| u.avatar_url.clone()),
             deleted: false,
+            bot: false,
+            webhook: false,
         },
         content: p.content.clone(),
         created_at: p.created_at,
@@ -670,6 +695,8 @@ struct Snap {
     revealed: HashMap<Uuid, HashSet<usize>>,
     /// [`RowCx::spoilers_shown`].
     spoilers_shown: bool,
+    display: MessageDisplay,
+    text_scale: f32,
     editing: Option<(Uuid, String)>,
     /// Who was picked for the names of the draft being edited.
     edit_picked: HashMap<String, Uuid>,
@@ -704,6 +731,7 @@ fn make_cx<'a>(item: &'a Item<'a>, input: &'a ListInput<'a>, snap: &'a Snap) -> 
                 .is_some_and(|a| input.state.blocks_user(a.id)),
         send: item.send.clone(),
         can_send: input.can_send,
+        can_edit: input.can_edit,
         can_react: input.can_react,
         can_delete: mine || input.can_moderate,
         moderate_reactions: input.can_moderate,
@@ -762,6 +790,8 @@ fn make_cx<'a>(item: &'a Item<'a>, input: &'a ListInput<'a>, snap: &'a Snap) -> 
         actions: input.actions,
         quick: input.quick,
         shift: input.shift,
+        display: snap.display,
+        text_scale: snap.text_scale,
         pad_x: input.pad_x,
         // Not for a message still on its way, nor for plain text.
         invites: if item.send.is_none() && !m.is_plain() {
@@ -772,6 +802,7 @@ fn make_cx<'a>(item: &'a Item<'a>, input: &'a ListInput<'a>, snap: &'a Snap) -> 
         author_style: input.author_styles.get(&m.author.id),
         author_frame: input.author_frames.get(&m.author.id).copied(),
         saved: input.state.bookmark(m.id).is_some(),
+        files_above: input.files_above == Some(m.id) && !m.attachments.is_empty(),
         author: Some(input.state.shown(
             server,
             m.author.id,
@@ -791,6 +822,9 @@ fn row_key(ctx: &egui::Context, cx: &RowCx, item: &Item, width: f32) -> u64 {
     let mut h = std::collections::hash_map::DefaultHasher::new();
     width.to_bits().hash(&mut h);
     cx.pad_x.to_bits().hash(&mut h);
+    cx.display.hash(&mut h);
+    crate::screens::settings::messages::shown(ctx).hash(&mut h);
+    cx.text_scale.to_bits().hash(&mut h);
     item.continued.hash(&mut h);
     item.day.hash(&mut h);
     item.new_divider.hash(&mut h);
@@ -811,6 +845,7 @@ fn row_key(ctx: &egui::Context, cx: &RowCx, item: &Item, width: f32) -> u64 {
         cx.own.widths(ctx, &r.emoji).hash(&mut h);
     }
     cx.msg.attachments.len().hash(&mut h);
+    cx.files_above.hash(&mut h);
     for att in &cx.msg.attachments {
         // A file that plays is taller, and one that failed to play lower.
         (
@@ -972,6 +1007,8 @@ pub fn show(ui: &mut Ui, rect: Rect, input: &ListInput, pane: &mut PaneState) ->
         intents: pane.intents.clone(),
         revealed: pane.revealed.clone(),
         spoilers_shown: prefs::get(ui.ctx()).spoilers.shown(input.can_moderate),
+        display: prefs::get(ui.ctx()).message_display,
+        text_scale: prefs::get(ui.ctx()).message_scale.factor(),
         editing: pane.editing.clone(),
         edit_picked: pane.edit_ui.picked.clone(),
         edit_files: pane.edit_ui.files.clone(),
@@ -1270,7 +1307,7 @@ pub fn show(ui: &mut Ui, rect: Rect, input: &ListInput, pane: &mut PaneState) ->
         .map(|at| {
             refs[at + 1..]
                 .iter()
-                .filter(|m| m.author.id != input.me && m.nonce.is_none_or(|_| true))
+                .filter(|m| m.new_to(input.me) && m.nonce.is_none_or(|_| true))
                 .filter(|m| !history.pending.iter().any(|p| p.nonce == m.id))
                 .count()
         })
@@ -1787,6 +1824,17 @@ fn paint_start(ui: &mut Ui, at: egui::Pos2, width: f32, input: &ListInput) -> Op
             Block::single(ui, name, text::TITLE, c.text).paint(ui.painter(), pos2(x + 26.0, y));
             gelabber_i18n::dms::group_start()
         }
+        Start::Post { title, tags } => {
+            let title = post_title(ui, title, width - 2.0 * input.pad_x);
+            title.paint(ui.painter(), pos2(x, y));
+            y += title.height() - 25.0;
+            if !tags.is_empty() {
+                let mid = y + 25.0 + 4.0 + chips::HEIGHT / 2.0;
+                let id = egui::Id::unique("gelabber-post-start");
+                chips::line(ui, tags, (x, at.x + width - input.pad_x), mid, id);
+            }
+            return None;
+        }
     };
     y += 25.0 + 4.0;
     let first = Block::single(ui, label, text::UI.weight(400.0), c.muted);
@@ -2138,6 +2186,9 @@ pub fn context_rows(
         intents: HashMap::new(),
         revealed: revealed.clone(),
         spoilers_shown: prefs::get(ui.ctx()).spoilers.shown(input.can_moderate),
+        // These rows have no day lines, which "Kompakt" leaves the date to.
+        display: MessageDisplay::Cozy,
+        text_scale: prefs::get(ui.ctx()).message_scale.factor(),
         editing: None,
         edit_picked: HashMap::new(),
         edit_files: FileEdit::default(),
@@ -2354,6 +2405,20 @@ mod tests {
         assert!(is_continued(Some(&copy), &message(1, 2)));
     }
 
+    /// A webhook can give each message a name of its own (GEL-337).
+    #[test]
+    fn a_webhooks_other_name_starts_anew() {
+        let from = |name: &str, minute| {
+            let mut m = message(1, minute);
+            m.author.webhook = true;
+            m.author.name = name.into();
+            m
+        };
+        let first = from("Build", 0);
+        assert!(is_continued(Some(&first), &from("Build", 1)));
+        assert!(!is_continued(Some(&first), &from("Deploy", 1)));
+    }
+
     fn pressed(key: egui::Key) -> egui::InputState {
         let mut input = egui::InputState::default();
         input.events = vec![egui::Event::Key {
@@ -2485,6 +2550,10 @@ mod tests {
             muted: false,
             muted_until: None,
             suppress_everyone: false,
+            content_hidden: false,
+            forum_id: None,
+            title: None,
+            following: false,
         };
         let later = joined + chrono::Duration::minutes(5);
         let earlier = joined - chrono::Duration::minutes(5);

@@ -28,7 +28,7 @@ use super::MessagingChannel;
 use crate::{
     error::ApiError,
     previews::urls::prose,
-    servers::{channel::ChannelKind, membership::Membership, permissions::Permission},
+    servers::{channel::ChannelKind, permissions::Permission},
     state::AppState,
 };
 
@@ -265,124 +265,173 @@ pub(crate) async fn resolve(
             })
         }
         MessagingChannel::Server { member, channel } => {
-            // `@everyone` / `@here` need the right and stay within a few per
-            // window; otherwise the message goes out without the ping. The
-            // limiter is in memory, so with several API nodes it counts per
-            // node. An edit keeping a ping it already had is not counted.
-            let kept = if parsed.everyone {
-                granted.everyone
-            } else {
-                granted.here
+            let writer = ServerWriter {
+                server: member.server.id,
+                channel: channel.id,
+                author,
+                crowd: member.can(Permission::MentionEveryone),
             };
-            let wanted =
-                (parsed.everyone || parsed.here) && member.can(Permission::MentionEveryone);
-            let crowd = wanted
-                && (kept
-                    || state
-                        .limiter
-                        .hit(
-                            "mention-everyone",
-                            &format!("{}:{author}", member.server.id),
-                            EVERYONE_PER_WINDOW,
-                            EVERYONE_WINDOW,
-                        )
-                        .is_ok());
-            if wanted && !crowd {
-                dropped.push(Dropped::Everyone);
-            }
-            let everyone = crowd && parsed.everyone;
-            let here = crowd && parsed.here && !parsed.everyone;
-            let (roles, holders) =
-                reach_roles(state, member, channel.id, author, &parsed.roles).await?;
-            let mut reached = Vec::new();
-            let mut invisible = Vec::new();
-            if here && let Some(before) = &granted.here_users {
-                // An edit keeping `@here`: the same people as before.
-                reached.extend(before.iter().copied());
-                invisible = granted.hidden;
-            } else if here {
-                // Best effort: without Redis `@here` reaches nobody, the
-                // message itself still goes out. Invisible members (#590)
-                // are there all the same and are reached, and so are those
-                // who block the author, to whom they show offline (GEL-708).
-                match state.gateway.present_members(member.server.id).await {
-                    Ok(online) => {
-                        let blockers = crate::blocks::blockers_of(&state.db, author).await?;
-                        for entry in online
-                            .into_iter()
-                            .filter(|entry| entry.u != author)
-                            .take(MAX_HERE)
-                        {
-                            reached.push(entry.u);
-                            if entry.invisible || blockers.contains(&entry.u) {
-                                invisible.push(entry.u);
-                            }
-                        }
-                    }
-                    Err(error) => {
-                        tracing::debug!(error = error.code(), "@here without presence")
-                    }
-                }
-            }
-            // An invisible member the text names, or a role of theirs,
-            // counts as offline: the name reaches them, `@here` does not, so
-            // dropping the name later does not show that `@here` had reached
-            // them.
-            reached.retain(|id| {
-                !(invisible.contains(id) && (parsed.users.contains(id) || holders.contains(id)))
-            });
-            let mut wanted = parsed.users;
-            wanted.extend(holders);
-            wanted.extend(reached.iter().copied());
-            // Only members who see the channel: a limited one mentions nobody
-            // outside its roles.
-            let users: Vec<Uuid> = sqlx::query_scalar(
-                "SELECT m.user_id FROM server_members m \
-                 JOIN servers s ON s.id=m.server_id AND s.blocked_at IS NULL \
-                 WHERE m.server_id=$1 AND m.user_id=ANY($2) \
-                 AND m.user_id<>$3 AND channel_visible_to($4, m.user_id) ORDER BY m.user_id",
-            )
-            .bind(member.server.id)
-            .bind(&wanted)
-            .bind(author)
-            .bind(channel.id)
-            .fetch_all(&state.db)
-            .await?;
-            // Members who see the channel only: someone who left or lost
-            // sight since an earlier `@here` drops out.
-            let here_users = here.then(|| {
-                users
-                    .iter()
-                    .filter(|id| reached.contains(id))
-                    .copied()
-                    .collect()
-            });
-            let hidden = users
-                .iter()
-                .filter(|id| reached.contains(id) && invisible.contains(id))
-                .copied()
-                .collect();
-            Ok(Resolved {
-                users,
-                roles,
-                everyone,
-                here_users,
-                hidden,
-                dropped,
-            })
+            in_server(state, writer, parsed, granted, dropped).await
         }
     }
 }
 
-/// The roles among `tokens` that `member` mentions with effect, in text
-/// order: of this server, and mentionable or the author holds
-/// `mention_everyone`. With them the first [`MAX_HERE`] of their holders
-/// who see `channel`, never the author.
-async fn reach_roles(
+/// The members a webhook's message mentions (GEL-337). Unless its settings
+/// `allow` mentions, `@everyone`, `@here` and roles are plain text; people
+/// it names are mentioned as by anyone.
+pub(crate) async fn resolve_webhook(
     state: &AppState,
-    member: &Membership,
+    server: Uuid,
+    channel: Uuid,
+    webhook: Uuid,
+    content: &str,
+    allow: bool,
+) -> Result<Resolved, ApiError> {
+    let mut parsed = parse(content);
+    if !allow {
+        parsed.everyone = false;
+        parsed.here = false;
+        parsed.roles.clear();
+    }
+    let writer = ServerWriter {
+        server,
+        channel,
+        author: webhook,
+        crowd: allow,
+    };
+    in_server(state, writer, parsed, Granted::default(), Vec::new()).await
+}
+
+/// Who writes in a server channel, for whom their message reaches.
+#[derive(Clone, Copy)]
+struct ServerWriter {
+    server: Uuid,
     channel: Uuid,
     author: Uuid,
+    /// Reaches `@everyone`, `@here` and roles that are not mentionable:
+    /// `mention_everyone`, or a webhook's setting.
+    crowd: bool,
+}
+
+async fn in_server(
+    state: &AppState,
+    writer: ServerWriter,
+    parsed: Parsed,
+    granted: Granted,
+    mut dropped: Vec<Dropped>,
+) -> Result<Resolved, ApiError> {
+    // `@everyone` / `@here` need the right and stay within a few per
+    // window; otherwise the message goes out without the ping. The
+    // limiter is in memory, so with several API nodes it counts per
+    // node. An edit keeping a ping it already had is not counted.
+    let kept = if parsed.everyone {
+        granted.everyone
+    } else {
+        granted.here
+    };
+    let wanted = (parsed.everyone || parsed.here) && writer.crowd;
+    let crowd = wanted
+        && (kept
+            || state
+                .limiter
+                .hit(
+                    "mention-everyone",
+                    &format!("{}:{}", writer.server, writer.author),
+                    EVERYONE_PER_WINDOW,
+                    EVERYONE_WINDOW,
+                )
+                .is_ok());
+    if wanted && !crowd {
+        dropped.push(Dropped::Everyone);
+    }
+    let everyone = crowd && parsed.everyone;
+    let here = crowd && parsed.here && !parsed.everyone;
+    let (roles, holders) = reach_roles(state, writer, &parsed.roles).await?;
+    let mut reached = Vec::new();
+    let mut invisible = Vec::new();
+    if here && let Some(before) = &granted.here_users {
+        // An edit keeping `@here`: the same people as before.
+        reached.extend(before.iter().copied());
+        invisible = granted.hidden;
+    } else if here {
+        // Best effort: without Redis `@here` reaches nobody, the
+        // message itself still goes out. Invisible members (#590)
+        // are there all the same and are reached, and so are those
+        // who block the author, to whom they show offline (GEL-708).
+        match state.gateway.present_members(writer.server).await {
+            Ok(online) => {
+                let blockers = crate::blocks::blockers_of(&state.db, writer.author).await?;
+                for entry in online
+                    .into_iter()
+                    .filter(|entry| entry.u != writer.author)
+                    .take(MAX_HERE)
+                {
+                    reached.push(entry.u);
+                    if entry.invisible || blockers.contains(&entry.u) {
+                        invisible.push(entry.u);
+                    }
+                }
+            }
+            Err(error) => {
+                tracing::debug!(error = error.code(), "@here without presence")
+            }
+        }
+    }
+    // An invisible member the text names, or a role of theirs,
+    // counts as offline: the name reaches them, `@here` does not, so
+    // dropping the name later does not show that `@here` had reached
+    // them.
+    reached.retain(|id| {
+        !(invisible.contains(id) && (parsed.users.contains(id) || holders.contains(id)))
+    });
+    let mut wanted = parsed.users;
+    wanted.extend(holders);
+    wanted.extend(reached.iter().copied());
+    // Only members who see the channel: a limited one mentions nobody
+    // outside its roles.
+    let users: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT m.user_id FROM server_members m \
+         JOIN servers s ON s.id=m.server_id AND s.blocked_at IS NULL \
+         WHERE m.server_id=$1 AND m.user_id=ANY($2) \
+         AND m.user_id<>$3 AND channel_visible_to($4, m.user_id) ORDER BY m.user_id",
+    )
+    .bind(writer.server)
+    .bind(&wanted)
+    .bind(writer.author)
+    .bind(writer.channel)
+    .fetch_all(&state.db)
+    .await?;
+    // Members who see the channel only: someone who left or lost
+    // sight since an earlier `@here` drops out.
+    let here_users = here.then(|| {
+        users
+            .iter()
+            .filter(|id| reached.contains(id))
+            .copied()
+            .collect()
+    });
+    let hidden = users
+        .iter()
+        .filter(|id| reached.contains(id) && invisible.contains(id))
+        .copied()
+        .collect();
+    Ok(Resolved {
+        users,
+        roles,
+        everyone,
+        here_users,
+        hidden,
+        dropped,
+    })
+}
+
+/// The roles among `tokens` that `writer` mentions with effect, in text
+/// order: of this server, and mentionable or the writer reaches a crowd.
+/// With them the first [`MAX_HERE`] of their holders who see the channel,
+/// never the author.
+async fn reach_roles(
+    state: &AppState,
+    writer: ServerWriter,
     tokens: &[Uuid],
 ) -> Result<(Vec<Uuid>, Vec<Uuid>), ApiError> {
     if tokens.is_empty() {
@@ -393,9 +442,9 @@ async fn reach_roles(
          JOIN server_roles r ON r.id=t.id \
          WHERE r.server_id=$1 AND (r.mentionable OR $3) ORDER BY t.n",
     )
-    .bind(member.server.id)
+    .bind(writer.server)
     .bind(tokens)
-    .bind(member.can(Permission::MentionEveryone))
+    .bind(writer.crowd)
     .fetch_all(&state.db)
     .await?;
     if roles.is_empty() {
@@ -406,10 +455,10 @@ async fn reach_roles(
          WHERE server_id=$1 AND role_id=ANY($2) AND user_id<>$3 \
          AND channel_visible_to($4, user_id) ORDER BY user_id LIMIT $5",
     )
-    .bind(member.server.id)
+    .bind(writer.server)
     .bind(&roles)
-    .bind(author)
-    .bind(channel)
+    .bind(writer.author)
+    .bind(writer.channel)
     .bind(MAX_HERE as i64)
     .fetch_all(&state.db)
     .await?;

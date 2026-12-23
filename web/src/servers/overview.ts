@@ -14,9 +14,9 @@ export function hasChat(channel: Pick<Channel, "kind">): boolean {
 }
 
 /** How the overview names a channel: "#allgemein" for a text channel, a
- * voice channel by its name alone, as the sidebar shows it. */
+ * voice channel and a forum by its name alone, as the sidebar shows it. */
 export function channelTag(channel: Pick<Channel, "kind" | "name">): string {
-  return channel.kind === "voice" ? channel.name : `#${channel.name}`;
+  return channel.kind === "text" ? `#${channel.name}` : channel.name;
 }
 
 /** The fragment of a link to the channel's chat: a voice channel's page

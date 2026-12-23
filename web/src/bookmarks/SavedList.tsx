@@ -9,6 +9,7 @@ import { ApiError } from "../api/client.ts";
 import { apiErrorMessage } from "../auth/rules.ts";
 import { stampHolds, takeStamp } from "../auth/scope.ts";
 import { useSession } from "../auth/session.ts";
+import { BotLabel } from "../components/BotLabel.tsx";
 import { ClockIcon, PaperclipIcon } from "../components/Icons.tsx";
 import { LoadError } from "../components/LoadError.tsx";
 import { formatFull, formatWhen } from "../components/messageTime.ts";
@@ -20,9 +21,11 @@ import { useDms } from "../dms/queries.ts";
 import { useT } from "../i18n/catalog.ts";
 import { chat } from "../i18n/catalogs/chat.ts";
 import { common } from "../i18n/catalogs/common.ts";
+import { servers as serverTexts } from "../i18n/catalogs/servers.ts";
 import { useLocalDay } from "../lib/localDay.ts";
 import { channelOptions } from "../messages/channelLinks.ts";
 import { messageExcerpt, type Names } from "../messages/excerpt.ts";
+import { useContentHidden } from "../messages/hiddenContent.ts";
 import { mentionRoles } from "../messages/mentions.ts";
 import { useOpenMessage } from "../messages/messageNotices.ts";
 import { attachmentLabel } from "../messages/voiceMessage.ts";
@@ -38,6 +41,7 @@ import {
   type BookmarkChange,
 } from "./queries.ts";
 import "./bookmarks.css";
+import { postName } from "../forums/postName.ts";
 
 export function SavedList() {
   const t = useT(chat);
@@ -223,7 +227,11 @@ function placeName(saved: Saved, groupName: (saved: Saved) => string): string {
   if (saved.channel_kind === "group") return groupName(saved);
   if (saved.channel_kind === "dm")
     return saved.peer ? `@${personName(saved.peer)}` : "";
-  return `#${starterName(saved.channel_name ?? "", saved.channel_starter_key)} · ${saved.server_name}`;
+  const name = saved.channel_name ?? "";
+  const channel = saved.forum_name
+    ? postName(saved.forum_name, name)
+    : `#${starterName(name, saved.channel_starter_key)}`;
+  return `${channel} · ${saved.server_name}`;
 }
 
 /** Who wrote it and when, and the message in short. */
@@ -235,15 +243,23 @@ function SavedMessage({
   detail: ServerDetail | undefined;
 }) {
   const t = useT(chat);
+  const ts = useT(serverTexts);
   const names = useNames(saved, detail);
   const { message } = saved;
+  const hidden = useContentHidden(
+    saved.server_id && (saved.forum_id ?? message.channel_id),
+  );
+  if (hidden) return <p className="saved-text">{ts("contentNotice.hidden")}</p>;
   const text = messageExcerpt(message, names);
   // A voice message is named by its excerpt already.
   const files = message.attachments.filter((file) => !file.voice);
   return (
     <>
       <p className="saved-author">
-        <strong>{personName(message.author)}</strong>
+        <strong>
+          {personName(message.author)}
+          <BotLabel of={message.author} />
+        </strong>
         <time
           dateTime={message.created_at}
           title={formatFull(message.created_at)}

@@ -17,6 +17,7 @@ mod requests;
 mod rings;
 mod shared;
 mod voice;
+mod whiteboard;
 
 pub use active_calls::{ActiveCall, ActiveRow, CallPerson, PersonCall, fresh_rows, held_rows};
 pub use arrivals::Arrivals;
@@ -33,13 +34,16 @@ pub use outgoing::{
 };
 pub use presence::{MemberGroup, MemberHeading};
 pub use requests::{RequestArrival, RequestKind};
-pub use rings::{OpenRing, RING_FOR, Ring};
+pub use rings::{CALL_RINGS_FOR, CallAnswers, OpenRing, RING_FOR, Ring, conversation_call};
 pub use shared::{SharedList, SharedRead};
+pub(crate) use whiteboard::{BoardChange, BoardWriteKind};
+pub use whiteboard::{BoardCursor, CURSOR_KEPT, Whiteboard};
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use gelabber_i18n::{chat, dms, friends, polls, servers, settings, shell};
+use gelabber_i18n::{chat, dms, forums, friends, polls, servers, settings, shell};
 use uuid::Uuid;
 
 use crate::gateway::GatewayStatus;
@@ -130,8 +134,10 @@ pub fn failure_text(op: &str) -> Option<&'static str> {
         | "system_channel"
         | "welcome_text"
         | "rules_text"
-        | "rules_required" => servers::error_server_not_saved(),
+        | "rules_required"
+        | "adult" => servers::error_server_not_saved(),
         "accept_rules" => servers::error_rules_not_accepted(),
+        "acknowledge" => servers::error_content_not_confirmed(),
         "ask_rules_again" => servers::error_rules_not_asked_again(),
         "server_picture" => servers::error_picture_not_saved(),
         "delete_server" => servers::error_server_not_deleted(),
@@ -142,6 +148,11 @@ pub fn failure_text(op: &str) -> Option<&'static str> {
         "create_channel" => servers::error_channel_not_created(),
         "channel" => servers::error_channel_not_saved(),
         "delete_channel" => servers::error_channel_not_deleted(),
+        "forum_tags" => forums::tags_not_saved(),
+        "post_follow" | "post_pin" | "post_close" => forums::post_not_saved(),
+        "post_delete" => forums::post_not_deleted(),
+        // Creating a post and changing its title or tags fail in their
+        // dialogs.
         "revoke" => servers::error_invite_not_revoked(),
         "kick" => servers::error_member_not_kicked(),
         "ban" => servers::error_member_not_banned(),
@@ -149,6 +160,7 @@ pub fn failure_text(op: &str) -> Option<&'static str> {
         "timeout" => servers::error_member_not_timed_out(),
         "lift_timeout" => servers::error_timeout_not_lifted(),
         "nickname_reset" => servers::error_nickname_not_reset(),
+        "whiteboard_clear" => gelabber_i18n::whiteboard::not_cleared(),
         "pause_joins" => servers::error_joins_not_paused(),
         "resume_joins" => servers::error_joins_not_resumed(),
         "choose_role" => servers::error_member_roles_not_saved(),
@@ -166,6 +178,7 @@ pub fn failure_text(op: &str) -> Option<&'static str> {
         "unbookmark" => chat::bookmarks_not_removed(),
         // No `reminder`: setting one fails in its dialog.
         "reminder_done" => chat::bookmarks_reminder_not_done(),
+        "event_going" => servers::events_going_not_saved(),
         "react" => chat::reactions_not_saved(),
         "react_remove" => chat::reactions_not_removed(),
         "poll_vote" => polls::vote_failed(),
@@ -357,6 +370,8 @@ pub enum Notice {
     Message {
         server: Uuid,
         message: Box<Message>,
+        /// As [`crate::EventFrame::personal`].
+        personal: bool,
     },
     /// An operator blocked the server: like a kick it leaves the server's
     /// view, but the server stays listed, marked.
@@ -451,6 +466,9 @@ impl AccountClosed {
     }
 }
 
+/// A file's bytes and the id the server gave it.
+pub(crate) type UploadedFile = (Arc<Vec<u8>>, Uuid);
+
 #[derive(Debug, Default)]
 pub struct State {
     pub session: Session,
@@ -500,6 +518,12 @@ pub struct State {
     /// Numbered reads of both, as for `scheduled`.
     pub(crate) bookmark_reads_sent: u64,
     pub(crate) bookmark_read_written: u64,
+    /// The servers' events (GEL-280), read when a server's overview opens
+    /// and again while it shows; none from a server that knows no events.
+    pub events: HashMap<Uuid, Vec<ServerEvent>>,
+    /// Numbered reads of them, as for `scheduled`.
+    pub(crate) event_reads_sent: u64,
+    pub(crate) event_read_written: u64,
     /// What conversations share (GEL-148): the lists their open details
     /// have shown, see [`crate::Client::read_shared`].
     pub shared: HashMap<(Uuid, SharedKind), SharedList>,
@@ -518,6 +542,9 @@ pub struct State {
     /// v0.32).
     pub category_settings: bool,
     pub notification_privacy: Option<NotificationPrivacy>,
+    /// How the account wants messages shown (GEL-244); `None`, which means
+    /// everything on, until read and from a v0.31 server (remove in v0.33).
+    pub display_settings: Option<DisplaySettings>,
     /// How the account's typing looks to others; read when the settings
     /// show it.
     pub typing_style: Option<TypingStyle>,
@@ -527,6 +554,9 @@ pub struct State {
     /// socket hears otherwise.
     pub notifiers: Notifiers,
     pub themes: Option<ThemeDocument>,
+    /// The newest revision of them the gateway told of (GEL-220), or may
+    /// have told of while the socket was down.
+    pub(crate) themes_announced: i64,
     pub mail: Option<MailStatus>,
     pub gifs: Option<GifStatus>,
     /// The account's favourite GIFs; `None` until read, and from a server
@@ -646,6 +676,10 @@ pub struct State {
     pub(crate) server_list_read_written: u64,
     pub(crate) dm_list_reads_sent: u64,
     pub(crate) dm_list_read_written: u64,
+    /// Per DM the last message an event brought, with the number of reads of
+    /// the DM list sent by then: the answer to one of those may be older
+    /// than the message (GEL-746).
+    pub(crate) dm_list_news: HashMap<Uuid, (u64, LastMessage)>,
     /// Bumped by every account reset; answers started before are dropped.
     pub(crate) epoch: u64,
     /// The queued send the outbox's flush has on its way: a new send in its
@@ -690,9 +724,15 @@ pub struct State {
     /// The account's own requests to join that were declined (`jd`,
     /// GEL-150), as `reactions_arrived`.
     pub joins_declined: Arrivals<JoinDecline>,
+    /// News of events the account is going to (`ev`, GEL-280), as
+    /// `reactions_arrived`.
+    pub event_notices: Arrivals<EventNotice>,
     /// The rings into voice channels (`rg`, GEL-202), as
     /// [`State::open_rings`] reads them.
     pub(crate) rings: Vec<Ring>,
+    /// How the people this device called answer (`cs`, GEL-322), as
+    /// [`State::call_answers`] reads it.
+    pub(crate) call_answers: Option<CallAnswers>,
     /// Bumped by every `oc` and every recovery after a (re)connect: the
     /// operator counts on screen read themselves again (GEL-172).
     pub operator_changes: u64,
@@ -704,6 +744,26 @@ pub struct State {
     /// The answers the reader wants in a poll, by message, until the server
     /// has them all: what the poll shows meanwhile.
     pub(crate) poll_votes: HashMap<Uuid, Vec<usize>>,
+    /// The whiteboard on screen by server (GEL-284), and those that still
+    /// send the account's changes ([`State::whiteboard`]).
+    pub(crate) whiteboards: HashMap<Uuid, Whiteboard>,
+    /// The posts of forums (GEL-272) this client has read, by id.
+    pub posts: HashMap<Uuid, crate::PostCard>,
+    /// The list of each forum that was opened.
+    pub post_lists: HashMap<Uuid, crate::PostList>,
+    /// Posts the account does not follow and was named in (`mp`).
+    pub(crate) mentioned_posts: HashMap<Uuid, crate::PostPlace>,
+    /// Posts that are gone since this client held them, with their forum:
+    /// a page still on one goes there.
+    pub gone_posts: HashMap<Uuid, Uuid>,
+    /// The messages announced last, the newest first, with their revision.
+    pub(crate) announced: VecDeque<(Uuid, i64)>,
+    /// The nonce and the id of the post created last, for its dialog to
+    /// open; the dialog takes it.
+    pub created_post: Option<(Uuid, Uuid)>,
+    /// The files a new post that did not go through has uploaded, with its
+    /// nonce: a retry does not send them again.
+    pub(crate) post_uploads: Option<(Uuid, Vec<UploadedFile>)>,
 }
 
 impl State {
@@ -826,9 +886,54 @@ impl State {
         self.server_details.get(&id)
     }
 
+    /// Which read of the server's detail was written last: another number
+    /// means that it was read again, whether or not it differs.
+    pub fn detail_read(&self, id: Uuid) -> u64 {
+        self.server_read_written
+            .get(&id)
+            .copied()
+            .unwrap_or_default()
+    }
+
+    /// The notice the user still has to confirm before what is in `server`,
+    /// or in `channel` of it (GEL-264); the server's own comes first. Their
+    /// own, whatever a preview shows.
+    pub fn content_notice(&self, server: Uuid, channel: Option<Uuid>) -> Option<ContentNotice> {
+        let detail = self.raw_detail(server);
+        let entry = detail
+            .map(|d| &d.server)
+            .or_else(|| self.raw_server(server))?;
+        if entry.adult == Some(true) && entry.adult_notice {
+            return Some(ContentNotice::Server);
+        }
+        // A post has its forum's notice (GEL-272).
+        let (detail, channel) = (detail?, self.listed_channel(channel?));
+        if !detail.channel_notices.contains(&channel) {
+            return None;
+        }
+        let marked = detail.channels.iter().find(|c| c.id == channel)?;
+        Some(ContentNotice::Channel(channel, marked.content_warning?))
+    }
+
+    /// Whether previews leave out what is written in `channel` of `server`:
+    /// the user has not confirmed its notice or the server's (GEL-264). By
+    /// the unread rows while the server's detail is not loaded; before those
+    /// too, it is hidden.
+    pub fn content_hidden(&self, server: Uuid, channel: Uuid) -> bool {
+        if self.content_notice(server, Some(channel)).is_some() {
+            return true;
+        }
+        self.raw_detail(server).is_none()
+            && self
+                .read
+                .get(&self.listed_channel(channel))
+                .map_or(self.read.is_empty(), |row| row.content_hidden)
+    }
+
     /// The category `channel` of `server` is in, as far as the server's
     /// detail is loaded.
     pub fn category_of(&self, server: Uuid, channel: Uuid) -> Option<Uuid> {
+        let channel = self.listed_channel(channel);
         self.raw_detail(server)?
             .channels
             .iter()
@@ -911,8 +1016,10 @@ impl State {
         }
     }
 
-    /// A channel of any loaded server.
+    /// A channel of any loaded server; for a post its forum, whose rights
+    /// and settings it has.
     pub fn channel(&self, id: Uuid) -> Option<&Channel> {
+        let id = self.listed_channel(id);
         self.server_details
             .values()
             .flat_map(|d| d.channels.iter())
@@ -969,16 +1076,7 @@ impl State {
                 Conversation::Dm(dm) => add(dm.peer.clone()),
                 Conversation::Group(group) => {
                     for m in &group.members {
-                        add(Peer {
-                            id: m.id,
-                            name: m.name.clone(),
-                            avatar_url: m.avatar_url.clone(),
-                            style: m.style.clone(),
-                            frame: m.frame.clone(),
-                            deleted: m.deleted,
-                            status_text: None,
-                            status_emoji: None,
-                        });
+                        add(m.to_peer());
                     }
                 }
             }
@@ -1000,6 +1098,34 @@ impl State {
                 .map(|m| (m.id, m.shown_name().to_owned()))
                 .collect(),
         )
+    }
+
+    /// Someone in the DM or group `id` other than the user.
+    pub fn conversation_person(&self, id: Uuid, user: Uuid) -> Option<Peer> {
+        if let Some(dm) = self.dm(id) {
+            return (dm.peer.id == user).then(|| dm.peer.clone());
+        }
+        let member = self.group(id)?.members.iter().find(|m| m.id == user)?;
+        (self.me().map(|me| me.id) != Some(user)).then(|| member.to_peer())
+    }
+
+    /// What the call of `channel` on `server` is named after: the voice
+    /// channel, or the conversation (GEL-322). `None` while it is unknown.
+    pub fn call_name(&self, server: Uuid, channel: Uuid) -> Option<String> {
+        if conversation_call(server, channel) {
+            self.conversation_face(channel).map(|(name, _)| name)
+        } else {
+            self.channel(channel).map(|c| c.name().to_owned())
+        }
+    }
+
+    /// Whether "Anrufen" is offered in the conversation `id` (GEL-322): the
+    /// server says so, and the user does not block the peer meanwhile.
+    pub fn callable(&self, id: Uuid) -> bool {
+        match self.dm(id) {
+            Some(dm) => dm.callable && !self.blocks_user(dm.peer.id),
+            None => self.group(id).is_some_and(|group| group.callable),
+        }
     }
 
     /// How the DM, message request or group `id` shows in a list: a DM as
@@ -1255,6 +1381,9 @@ impl State {
                     && let Some(detail) = self.server_details.get_mut(&event.s)
                 {
                     detail.channels.retain(|c| c.id != channel);
+                    self.posts.retain(|_, post| post.forum_id != channel);
+                    self.read.retain(|_, row| row.forum_id != Some(channel));
+                    self.post_lists.remove(&channel);
                 }
             }
             // A profile change, or the nickname (GEL-91) or the picture
@@ -1318,6 +1447,10 @@ impl State {
                 friend.status_text.clone_from(&profile.status_text);
                 friend.status_emoji.clone_from(&profile.status_emoji);
             }
+        }
+        for card in self.posts.values_mut().filter(|c| c.author.id == user) {
+            card.author.name.clone_from(&profile.name);
+            card.author.avatar_url.clone_from(&profile.avatar_url);
         }
         for detail in self.server_details.values_mut() {
             for member in detail.members.iter_mut().filter(|m| m.user_id == user) {
@@ -1405,12 +1538,15 @@ impl State {
 
     /// A member's account was deleted (`k: "x"`): their messages leave the
     /// loaded histories of the server's channels, as deleted ones do; the
-    /// server removes them without an event per message.
+    /// server removes them without an event per message. A post that others
+    /// replied to stays, without its first message and its author's name.
     pub fn drop_author_messages(&mut self, server: Uuid, author: Uuid) {
         let Some(detail) = self.server_details.get(&server) else {
             return;
         };
-        let channels: Vec<Uuid> = detail.channels.iter().map(|c| c.id).collect();
+        let listed = detail.channels.iter().map(|c| c.id);
+        let posts = self.posts.values().filter(|p| p.server_id == server);
+        let channels: Vec<Uuid> = listed.chain(posts.map(|p| p.id)).collect();
         for channel in channels {
             let Some(history) = self.channels.get_mut(&channel) else {
                 continue;
@@ -1424,6 +1560,15 @@ impl State {
             for id in ids {
                 history.remove(id);
             }
+        }
+        let written = |p: &&mut crate::PostCard| p.server_id == server && p.author.id == author;
+        for post in self.posts.values_mut().filter(written) {
+            post.author.deleted = true;
+            post.author.avatar_url = None;
+            post.first_message_id = None;
+            post.excerpt = None;
+            post.media.clear();
+            post.files = 0;
         }
     }
 
@@ -1462,6 +1607,7 @@ impl State {
         self.dm_list_read_written = read;
         self.dms = list;
         self.dms_loaded = true;
+        self.keep_dm_news(read);
     }
 
     /// Kicked, banned, left or deleted: drop everything of that server.
@@ -1473,10 +1619,12 @@ impl State {
         self.server_fetched.remove(&server);
         self.server_names_asked.remove(&server);
         self.servers.retain(|s| s.id != server);
+        self.forget_posts(server);
         if let Some(detail) = self.server_details.remove(&server) {
             for channel in detail.channels {
                 self.channels.remove(&channel.id);
                 self.typing.remove(&channel.id);
+                self.post_lists.remove(&channel.id);
             }
         }
         self.read.retain(|_, r| r.server_id != Some(server));
@@ -1487,6 +1635,7 @@ impl State {
         self.lives_told(server, &began);
         self.watches.remove(&server);
         self.calls.remove(&server);
+        self.whiteboards.remove(&server);
         if self.view.server == Some(server) {
             self.view = View::default();
         }
@@ -1498,6 +1647,7 @@ impl State {
         }
         self.join_requests.remove(&server);
         self.flags.remove(&server);
+        self.events.remove(&server);
     }
 
     /// An operator blocked the server (`markServerBlocked`): everything of
@@ -1560,8 +1710,9 @@ impl State {
 
     /// The gateway topics the web subscribes (`useGateway.ts`): the open
     /// server and channel, every channel of the open (or last) server (a
-    /// voice channel has a chat too, GEL-211), every DM, the voice room
-    /// while in a call, and every listed server.
+    /// voice channel has a chat too, GEL-211) but its forums, which only
+    /// say something of posts on screen, every followed post, every DM, the
+    /// voice room while in a call, and every listed server.
     pub fn desired_topics(&self) -> Vec<Topic> {
         let mut topics = Vec::new();
         if let Some(server) = self.view.server {
@@ -1575,16 +1726,23 @@ impl State {
         if let Some(server) = self.view.server.or(self.last_server) {
             topics.push(Topic::server(server));
             if let Some(detail) = self.server_details.get(&server) {
-                for channel in &detail.channels {
+                let forum = |c: &&Channel| c.kind.holds_posts();
+                for channel in detail.channels.iter().filter(|c| !forum(c)) {
                     topics.push(Topic::channel(server, channel.id));
                 }
             }
+        }
+        for (post, place) in self.followed_posts() {
+            topics.push(Topic::channel(place.server, post));
         }
         for dm in &self.dms {
             topics.push(Topic::dm(dm.id()));
         }
         if let (Some(server), Some(channel)) = (self.voice_self.server, self.voice_self.channel) {
-            topics.push(Topic::server(server));
+            // A conversation has no server to subscribe to (GEL-322).
+            if !conversation_call(server, channel) {
+                topics.push(Topic::server(server));
+            }
             topics.push(Topic::channel(server, channel));
         }
         // Every listed server (`railTopics`, GEL-173): the gateway sends a
@@ -1638,3 +1796,5 @@ mod tests;
 mod tests_polls;
 #[cfg(test)]
 mod tests_server_nicknames;
+#[cfg(test)]
+mod tests_whiteboard;

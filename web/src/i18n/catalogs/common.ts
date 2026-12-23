@@ -31,6 +31,10 @@ export const common = defineCatalog(
     "crop.stageHint":
       "Ziehen oder Pfeiltasten verschieben das Bild, Plus und Minus zoomen, Enter wendet an.",
     "crop.zoom": "Zoom",
+    "crop.left": "Linker Rand",
+    "crop.right": "Rechter Rand",
+    "crop.top": "Oberer Rand",
+    "crop.bottom": "Unterer Rand",
   },
   {
     cancel: "Cancel",
@@ -58,5 +62,9 @@ export const common = defineCatalog(
     "crop.stageHint":
       "Drag or use the arrow keys to move the image, plus and minus to zoom, Enter to apply.",
     "crop.zoom": "Zoom",
+    "crop.left": "Left edge",
+    "crop.right": "Right edge",
+    "crop.top": "Top edge",
+    "crop.bottom": "Bottom edge",
   },
 );

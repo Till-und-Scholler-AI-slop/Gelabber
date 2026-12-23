@@ -30,7 +30,7 @@ pub(crate) use panel::swatches;
 use panel::{base_panel, custom_panel, owner_panel};
 pub(super) use picker::picker;
 pub(crate) use picker::{
-    Picked, RoleRow, chip, chip_line, chip_lines, chip_lines_height, chip_width, matches,
+    Picked, PickerAt, RoleRow, chip, chip_line, chip_lines, chip_lines_height, chip_width, matches,
     picker_popover,
 };
 pub(super) use writes::confirm_answers;
@@ -365,7 +365,7 @@ pub(crate) struct Roles {
     /// "Gespeichert" over it.
     unresolved: Option<Write>,
     /// The member whose picker is open.
-    picker: Option<Uuid>,
+    picker: Option<(PickerAt, Uuid)>,
     /// The picker's search, from [`SEARCH_FROM`] roles on.
     picker_query: String,
     /// The role list's filter, from [`FILTER_FROM`] roles on (GEL-323).
@@ -625,8 +625,8 @@ impl Roles {
     }
 
     /// Opens `user`'s role picker, or closes it, with an empty search.
-    pub(crate) fn toggle_picker(&mut self, user: Uuid) {
-        self.picker = (self.picker != Some(user)).then_some(user);
+    pub(crate) fn toggle_picker(&mut self, at: PickerAt, user: Uuid) {
+        self.picker = (self.picker != Some((at, user))).then_some((at, user));
         self.picker_query.clear();
     }
 

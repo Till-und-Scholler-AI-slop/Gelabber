@@ -21,6 +21,18 @@
 # publish their ports (GELABBER_API_BIND, GELABBER_MEDIA_BIND) beyond loopback
 # or a network only this Caddy uses.
 #
+# Caddy logs every request it cannot hand on, for example while the API
+# restarts. The address of a webhook is a password; to keep its token out of
+# the log, add this to the global options as well:
+#   {
+#       log {
+#           format filter {
+#               wrap json
+#               request>uri regexp ^(/api/webhooks/[^/]+/).* ${1}…
+#           }
+#       }
+#   }
+#
 # Caddy container on network `gelabber`:
 #   GELABBER_API_UPSTREAM=api:8080
 #   GELABBER_WEB_UPSTREAM=web:80

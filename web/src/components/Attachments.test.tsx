@@ -1,8 +1,18 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
+// Whether animations start on their own: the switch and reduced motion
+// (usePlayback.browser.test.tsx has the real ones).
+const starts = vi.hoisted(() => ({ autoplay: true }));
+vi.mock("../messages/displaySettings.ts", async (original) => ({
+  ...(await original<typeof import("../messages/displaySettings.ts")>()),
+  useAutoplay: () => starts.autoplay,
+}));
+
+import { scopeGeneration } from "../auth/scope.ts";
 import type { Attachment } from "../messages/types.ts";
+import { builtinTheme } from "../theme/presets.ts";
 import {
   AttachmentImageFailed,
   AttachmentList,
@@ -35,6 +45,7 @@ describe("attachment list (#255)", () => {
           file("z", "paket.zip", "application/zip"),
           file("x", "logo.svg", "application/octet-stream"),
           file("h", "IMG_1.heic", "image/heic"),
+          file("a", "bild.avif", "image/avif"),
         ]}
       />
     </QueryClientProvider>,
@@ -85,6 +96,7 @@ describe("attachment list (#255)", () => {
     for (const [id, name] of [
       ["x", "logo.svg"],
       ["h", "IMG_1.heic"],
+      ["a", "bild.avif"],
     ]) {
       const row = new RegExp(
         `<a href="/api/attachments/${id}\\?download=1"[^>]*>(.*?)</a>`,
@@ -185,6 +197,49 @@ describe("picture box", () => {
     );
     expect(large).toContain('src="/api/attachments/g2?size=400"');
     expect(large).toContain('<span class="lr-attachment-badge">GIF</span>');
+  });
+
+  describe("an animation that waits to be started (GEL-244)", () => {
+    const gif = (id: string, of: Partial<Attachment> = {}): Attachment => ({
+      ...file(id, `${id}.gif`, "image/gif"),
+      width: 100,
+      height: 100,
+      animated: true,
+      thumbnail: true,
+      ...of,
+    });
+    const drawn = (...attachments: Attachment[]) => {
+      starts.autoplay = false;
+      return renderToStaticMarkup(<AttachmentList attachments={attachments} />);
+    };
+    afterEach(() => {
+      starts.autoplay = true;
+    });
+
+    it("shows its thumbnail and a button that plays it", () => {
+      const html = drawn(gif("w1"));
+      expect(html).toContain('src="/api/attachments/w1?size=400"');
+      expect(html).not.toContain('src="/api/attachments/w1"');
+      expect(html).toMatch(
+        /<button[^>]*aria-label="w1.gif, Animation" aria-pressed="false"/,
+      );
+    });
+
+    it("keeps its box empty until the server has a thumbnail", () => {
+      const html = drawn(gif("w2", { thumbnail: false }));
+      expect(html).not.toContain("<img");
+      expect(html).toContain("aspect-ratio:100 / 100");
+      expect(html).toContain("lr-attachment-play");
+    });
+
+    it("has no button on a tile that stands for more pictures", () => {
+      const html = drawn(
+        ...Array.from({ length: 7 }, (_, i) => gif(`w3-${i}`)),
+      );
+      expect(html).toContain('aria-hidden="true">+1</span>');
+      expect(html.match(/lr-attachment-play/g)).toHaveLength(5);
+      expect(html).not.toMatch(/src="\/api\/attachments\/w3-\d"/);
+    });
   });
 
   it("lays out several pictures as a mosaic by count", () => {
@@ -357,5 +412,45 @@ describe("alt text (#575)", () => {
   it("goes with the picture to the lightbox", () => {
     expect(lightboxImage(described).alt).toBe(described.description);
     expect(lightboxImage(file("x", "x.png", "image/png")).alt).toBeUndefined();
+  });
+});
+
+describe("a theme file (GEL-224)", () => {
+  const nord = JSON.stringify(builtinTheme("nord"));
+  /** The markup once the file's text is here. */
+  const shows = (text: string, attachment: Attachment) => {
+    const client = new QueryClient();
+    client.setQueryData(
+      ["user", "", scopeGeneration(), "attachment-text", attachment.id],
+      text,
+    );
+    return renderToStaticMarkup(
+      <QueryClientProvider client={client}>
+        <AttachmentList attachments={[attachment]} />
+      </QueryClientProvider>,
+    );
+  };
+  const named = (filename: string, size = 400) =>
+    file("t", filename, "application/json", size);
+
+  it("shows as the theme, with what to do with it", () => {
+    const html = shows(nord, named("Nord.gelabber-theme.json"));
+    expect(html).toContain('aria-label="Theme „Nord“"');
+    expect(html).toContain("Dunkel · Klar");
+    expect(html).toContain("theme-swatches");
+    expect(html).toContain("Anprobieren");
+    expect(html).toContain("Behalten");
+    expect(html).toContain('href="/api/attachments/t?download=1"');
+  });
+
+  it.each([
+    ["no theme", "{}", named("Nord.gelabber-theme.json")],
+    ["no JSON", "Nord", named("Nord.gelabber-theme.json")],
+    ["another name", nord, named("Nord.json")],
+    ["too large", nord, named("Nord.gelabber-theme.json", 64 * 1024 + 1)],
+  ])("stays a file with %s", (_, text, attachment) => {
+    const html = shows(text, attachment);
+    expect(html).toContain(attachment.filename);
+    expect(html).not.toContain("Anprobieren");
   });
 });

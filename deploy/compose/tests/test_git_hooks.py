@@ -82,6 +82,13 @@ class Config(unittest.TestCase):
             self.assertLessEqual(set(package['commands']), set(hook.STEPS) | {'testFast'}, name)
 
 
+    def test_a_push_leaves_the_repositorys_test_suites_and_builds_to_ci(self):
+        config = json.loads((ROOT / '.agents/toolkit.json').read_text())
+        paths = {f"{package['path']}/x" for package in config['packages'].values()}
+        found = {(name, step) for name, step, _ in hook.steps(config, paths)[0]}
+        self.assertEqual(found, {('backend', 'lint'), ('web', 'lint'), ('web', 'typecheck'), ('desktop', 'lint')})
+
+
 class Pushed(unittest.TestCase):
     def test_deletions_and_tags_have_nothing_to_check(self):
         lines = [f'refs/heads/a {"1" * 40} refs/heads/a {ZERO}',

@@ -7,14 +7,15 @@ use std::collections::HashSet;
 use egui::{Align, Layout, Sense, Ui, Vec2, pos2, vec2};
 use gelabber_client::store::SavedView;
 use gelabber_client::{
-    BookmarkChange, ChannelKind, OpState, SavedMessage, SavedRow, State, Timestamp,
+    AuthorKind, BookmarkChange, ChannelKind, OpState, SavedMessage, SavedRow, State, Timestamp,
 };
-use gelabber_i18n::{blocks, chat as texts, common as words};
+use gelabber_i18n::{blocks, chat as texts, common as words, forums};
 use uuid::Uuid;
 
 use super::reminder::{self, ReminderDialog};
 use super::scheduled::{TEXT_ROWS, muted, rule, say, with_icon};
 use crate::app::AppCtx;
+use crate::bot_label::{self, BotLabel};
 use crate::icons::{self, Icon};
 use crate::platform::notify::rules;
 use crate::screens::chat::mentions::{self, Channels, Member};
@@ -41,10 +42,14 @@ struct Row {
 }
 
 struct Shown {
+    /// Behind a content notice not confirmed yet (GEL-264): only where it
+    /// is.
+    hidden: bool,
     place: String,
     /// Opens the conversation at the message.
     path: String,
     author: String,
+    kind: AuthorKind,
     written: String,
     text: String,
     files: Vec<String>,
@@ -90,6 +95,9 @@ impl Shown {
         };
         let files = message.attachments.iter().filter(|f| f.voice.is_none());
         Self {
+            hidden: saved.server_id.is_some_and(|server| {
+                s.content_hidden(server, saved.forum_id.unwrap_or(message.channel_id))
+            }),
             place: place(s, saved),
             path: rules::message_path(
                 saved.server_id,
@@ -98,6 +106,7 @@ impl Shown {
                 saved.channel_kind == ChannelKind::Voice,
             ),
             author: message.author.shown_name().to_owned(),
+            kind: message.author.kind(),
             written: time::format_when(message.created_at, now),
             text: delete_question::excerpt(message, &mentions::names(&members), channels),
             files: files
@@ -121,6 +130,9 @@ fn place(s: &State, saved: &SavedMessage) -> String {
             .unwrap_or_else(|| texts::schedule_group().to_owned());
     }
     match (&saved.stored_channel_name, &saved.server_name) {
+        (Some(title), Some(server)) if let Some(forum) = &saved.forum_name => {
+            format!("{} · {server}", forums::place(forum, title))
+        }
         (Some(_), Some(server)) => format!("#{} · {server}", saved.channel_name()),
         _ => saved
             .peer
@@ -214,7 +226,12 @@ fn show_row(ui: &mut Ui, row: &Row, act: &mut Option<Act>) {
     let c = Theme::of(ui.ctx()).c;
     let width = ui.available_width();
     head(ui, row);
-    if let Some(shown) = &row.shown {
+    if row.shown.as_ref().is_some_and(|shown| shown.hidden) {
+        ui.add_space(space::S1);
+        let hidden = gelabber_i18n::servers::content_notice_hidden();
+        let block = Block::wrapped(ui, hidden, text::BODY, c.text, width);
+        say(ui, &block, hidden);
+    } else if let Some(shown) = &row.shown {
         ui.add_space(space::S1);
         author(ui, shown);
         if !shown.text.is_empty() {
@@ -310,15 +327,21 @@ fn author(ui: &mut Ui, shown: &Shown) {
     let c = Theme::of(ui.ctx()).c;
     let width = ui.available_width();
     let written = common::line(ui, &shown.written, text::META, c.muted, width * 0.4);
-    let room = width - written.width() - 8.0;
+    let bot = BotLabel::of(ui, shown.kind);
+    let bot_w = bot_label::width(bot.as_ref());
+    let room = width - written.width() - 8.0 - bot_w;
     let name = common::line(ui, &shown.author, text::UI.weight(700.0), c.text, room);
     let (rect, response) = ui.allocate_exact_size(vec2(width, name.height()), Sense::hover());
     name.paint(ui.painter(), rect.min);
+    if let Some(bot) = &bot {
+        bot.paint(ui, pos2(rect.left() + name.width(), rect.center().y));
+    }
     let at = pos2(
-        rect.left() + name.width() + 8.0,
+        rect.left() + name.width() + bot_w + 8.0,
         rect.center().y - written.height() / 2.0,
     );
     written.paint(ui.painter(), at);
-    let words = format!("{}, {}", shown.author, shown.written);
+    let who = bot_label::spoken(&shown.author, shown.kind);
+    let words = format!("{who}, {}", shown.written);
     crate::widgets::announce(&response, egui::Role::Label, &words);
 }

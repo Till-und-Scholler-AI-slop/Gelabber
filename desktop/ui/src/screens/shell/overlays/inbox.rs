@@ -6,11 +6,12 @@
 use std::collections::HashMap;
 
 use egui::{Rect, Sense, Ui, Vec2, pos2, vec2};
-use gelabber_client::{ChannelKind, InboxMention, ReadTarget, State, Timestamp};
-use gelabber_i18n::{common as common_texts, notifications, shell};
+use gelabber_client::{AuthorKind, ChannelKind, InboxMention, ReadTarget, State, Timestamp};
+use gelabber_i18n::{common as common_texts, forums, notifications, shell};
 use uuid::Uuid;
 
 use crate::app::AppCtx;
+use crate::bot_label::{self, BotLabel};
 use crate::icons::{self, Icon};
 use crate::screens::chat::{mentions, poll, time};
 use crate::screens::shell::{channel_sidebar, common};
@@ -53,6 +54,8 @@ pub(crate) enum Place {
     Text(Uuid),
     /// A voice channel's chat (GEL-211).
     Voice(Uuid),
+    /// A followed post of a forum (GEL-272).
+    Post(Uuid),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -77,7 +80,8 @@ pub(crate) struct UnreadGroup {
 
 /// The conversations with unread messages, muted ones left out: the DMs
 /// first in their list's order, then each server in the rail's order with
-/// its channels in the sidebar's. `only` keeps one server (and no DMs).
+/// its channels in the sidebar's, a forum's followed posts in its place.
+/// `only` keeps one server (and no DMs).
 /// Also the servers whose details are missing, whose channels cannot be
 /// named yet.
 pub(crate) fn unread_groups(
@@ -121,6 +125,7 @@ pub(crate) fn unread_groups(
             groups.push(UnreadGroup { server: None, rows });
         }
     }
+    let posts = s.followed_posts();
     let mut missing = Vec::new();
     for server in s.servers.iter().filter(|v| only.is_none_or(|o| o == v.id)) {
         let Some(detail) = s.detail(server.id) else {
@@ -129,26 +134,37 @@ pub(crate) fn unread_groups(
             }
             continue;
         };
-        let rows: Vec<UnreadRow> = channel_sidebar::channel_order(detail)
-            .into_iter()
-            .filter_map(|id| {
-                let ch = detail.channels.iter().find(|c| c.id == id)?;
-                let (unread, mentions) = row_of(id)?;
-                Some(UnreadRow {
-                    channel: id,
-                    place: if ch.kind == ChannelKind::Voice {
-                        Place::Voice(server.id)
-                    } else {
-                        Place::Text(server.id)
-                    },
-                    name: ch.name().to_owned(),
-                    avatar: None,
-                    person: None,
-                    unread,
-                    mentions,
-                })
+        let row = |channel: Uuid, place: Place, name: String| {
+            let (unread, mentions) = row_of(channel)?;
+            Some(UnreadRow {
+                channel,
+                place,
+                name,
+                avatar: None,
+                person: None,
+                unread,
+                mentions,
             })
-            .collect();
+        };
+        let mut rows: Vec<UnreadRow> = Vec::new();
+        for id in channel_sidebar::channel_order(detail) {
+            let Some(ch) = detail.channels.iter().find(|c| c.id == id) else {
+                continue;
+            };
+            let place = match ch.kind {
+                ChannelKind::Voice => Place::Voice(server.id),
+                kind if kind.holds_posts() => {
+                    let of_forum = posts.iter().filter(|(_, post)| post.forum == id);
+                    rows.extend(of_forum.filter_map(|(id, post)| {
+                        let name = forums::place(ch.name(), &post.title);
+                        row(*id, Place::Post(server.id), name)
+                    }));
+                    continue;
+                }
+                _ => Place::Text(server.id),
+            };
+            rows.extend(row(id, place, ch.name().to_owned()));
+        }
         if !rows.is_empty() {
             groups.push(UnreadGroup {
                 server: Some((server.id, server.name.clone())),
@@ -162,7 +178,7 @@ pub(crate) fn unread_groups(
 fn unread_path(row: &UnreadRow) -> String {
     match row.place {
         Place::Dm => format!("/d/{}", row.channel),
-        Place::Text(server) => format!("/s/{server}/c/{}", row.channel),
+        Place::Text(server) | Place::Post(server) => format!("/s/{server}/c/{}", row.channel),
         Place::Voice(server) => crate::screens::voice::chat::path(server, row.channel),
     }
 }
@@ -177,16 +193,22 @@ pub(crate) fn mention_path(m: &InboxMention) -> String {
         (ChannelKind::Voice, Some(server)) => {
             format!("/s/{server}/c/{channel}?m={id}#chat")
         }
-        (ChannelKind::Text, Some(server)) => format!("/s/{server}/c/{channel}?m={id}"),
+        (_, Some(server)) => format!("/s/{server}/c/{channel}?m={id}"),
         _ => format!("/d/{channel}?m={id}"),
     }
 }
 
+struct Writer {
+    id: Uuid,
+    name: String,
+    kind: AuthorKind,
+    avatar: Option<String>,
+}
+
 struct MentionRow {
     path: String,
-    author_id: Uuid,
-    author: String,
-    avatar: Option<String>,
+    /// None before a content notice not confirmed yet (GEL-264).
+    author: Option<Writer>,
     place: String,
     when: String,
     text: String,
@@ -208,9 +230,12 @@ fn mention_rows(s: &State, now: Timestamp) -> Vec<MentionRow> {
                     "{server} · {}",
                     gelabber_i18n::chat::toast_voice_chat(m.channel_name())
                 ),
-                (Some(server), _) => {
-                    format!("{server} · #{}", m.channel_name())
-                }
+                (Some(server), _) => match &m.forum_name {
+                    Some(forum) => {
+                        format!("{server} · {}", forums::place(forum, m.channel_name()))
+                    }
+                    None => format!("{server} · #{}", m.channel_name()),
+                },
                 (None, _) => format!(
                     "{} · {}",
                     shell::switcher_dm_detail(),
@@ -232,6 +257,20 @@ fn mention_rows(s: &State, now: Timestamp) -> Vec<MentionRow> {
             {
                 names.insert(id.to_string(), name);
             }
+            // Behind a content notice not confirmed yet (GEL-264): only
+            // where it is.
+            let hidden = m.server_id.is_some_and(|server| {
+                s.content_hidden(server, m.forum_id.unwrap_or(message.channel_id))
+            });
+            if hidden {
+                return MentionRow {
+                    path: mention_path(m),
+                    author: None,
+                    place,
+                    when: time::format_when(message.created_at, now),
+                    text: gelabber_i18n::servers::content_notice_hidden().to_owned(),
+                };
+            }
             let readable = poll::one_line(message, &names, &channels);
             let text = super::message_toasts::preview_text(
                 &readable,
@@ -240,9 +279,12 @@ fn mention_rows(s: &State, now: Timestamp) -> Vec<MentionRow> {
             );
             MentionRow {
                 path: mention_path(m),
-                author_id: message.author.id,
-                author: message.author.name.clone(),
-                avatar: message.author.avatar_url.clone(),
+                author: Some(Writer {
+                    id: message.author.id,
+                    name: message.author.name.clone(),
+                    kind: message.author.kind(),
+                    avatar: message.author.avatar_url.clone(),
+                }),
                 place,
                 when: time::format_when(message.created_at, now),
                 text,
@@ -418,23 +460,28 @@ fn mention_row(ui: &mut Ui, app: &AppCtx, row: &MentionRow, act: &mut Option<Act
     let theme = Theme::of(ui.ctx());
     let c = theme.c;
     let width = ui.available_width();
-    let left = 12.0 + 36.0 + 12.0;
+    let writer = row.author.as_ref();
+    let left = 12.0 + writer.map_or(0.0, |_| 36.0 + 12.0);
     let inner = width - left - 12.0;
-    let author = common::line(ui, &row.author, text::UI.weight(700.0), c.text, inner * 0.6);
-    let when = common::line(
-        ui,
-        &row.when,
-        META_STYLE,
-        c.muted,
-        inner - author.width() - 8.0,
-    );
-    let place = common::line(ui, &row.place, META_STYLE, c.muted, inner);
+    let head = writer.map_or(&row.place, |writer| &writer.name);
+    let author = common::line(ui, head, text::UI.weight(700.0), c.text, inner * 0.6);
+    let bot = writer.and_then(|writer| BotLabel::of(ui, writer.kind));
+    let author_w = author.width() + bot_label::width(bot.as_ref());
+    let when = common::line(ui, &row.when, META_STYLE, c.muted, inner - author_w - 8.0);
+    let place = writer.map(|_| common::line(ui, &row.place, META_STYLE, c.muted, inner));
+    let place_h = place.as_ref().map_or(0.0, |place| 2.0 + place.height());
     let mut job = text::job(&row.text, text::BODY, c.text, Some(inner));
     job.wrap.max_rows = TEXT_ROWS;
     let body = Block::new(ui, job, text::BODY);
-    let h = 10.0 + author.height() + 2.0 + place.height() + 4.0 + body.height() + 10.0;
+    let h = 10.0 + author.height() + place_h + 4.0 + body.height() + 10.0;
     let (rect, response) = ui.allocate_exact_size(vec2(width, h), Sense::click());
-    let label = format!("{}, {}, {}: {}", row.author, row.when, row.place, row.text);
+    let label = match writer {
+        Some(writer) => {
+            let who = bot_label::spoken(&writer.name, writer.kind);
+            format!("{who}, {}, {}: {}", row.when, row.place, row.text)
+        }
+        None => format!("{}, {}: {}", row.place, row.when, row.text),
+    };
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &label));
     if ui.is_rect_visible(rect) {
         let painter = ui.painter();
@@ -443,26 +490,30 @@ fn mention_row(ui: &mut Ui, app: &AppCtx, row: &MentionRow, act: &mut Option<Act
             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
         }
         common::focus_visible(ui, &response, rect, theme.radius.md);
-        Avatar::new(Some(row.author_id), &row.author)
-            .image(row.avatar.as_deref(), app.images)
-            .size(AvatarSize::Md)
-            .paint(
-                ui,
-                Rect::from_min_size(rect.min + vec2(12.0, 10.0), Vec2::splat(36.0)),
-            );
+        if let Some(writer) = writer {
+            Avatar::new(Some(writer.id), &writer.name)
+                .image(writer.avatar.as_deref(), app.images)
+                .size(AvatarSize::Md)
+                .paint(
+                    ui,
+                    Rect::from_min_size(rect.min + vec2(12.0, 10.0), Vec2::splat(36.0)),
+                );
+        }
         let x = rect.left() + left;
         let mut y = rect.top() + 10.0;
         author.paint(painter, pos2(x, y));
+        if let Some(bot) = &bot {
+            bot.paint(ui, pos2(x + author.width(), y + author.height() / 2.0));
+        }
         when.paint(
             painter,
-            pos2(
-                x + author.width() + 8.0,
-                y + author.height() - when.height(),
-            ),
+            pos2(x + author_w + 8.0, y + author.height() - when.height()),
         );
-        y += author.height() + 2.0;
-        place.paint(painter, pos2(x, y));
-        y += place.height() + 4.0;
+        y += author.height();
+        if let Some(place) = &place {
+            place.paint(painter, pos2(x, y + 2.0));
+        }
+        y += place_h + 4.0;
         body.paint(painter, pos2(x, y));
     }
     if response.clicked() {
@@ -616,6 +667,7 @@ fn unread_row(ui: &mut Ui, app: &AppCtx, row: &UnreadRow, act: &mut Option<Act>)
             .paint(ui, sign),
         Place::Text(_) => icons::paint_centered(&painter, Icon::Hash, sign, 18.0, c.muted),
         Place::Voice(_) => icons::paint_centered(&painter, Icon::Speaker, sign, 18.0, c.muted),
+        Place::Post(_) => icons::paint_centered(&painter, Icon::Forum, sign, 18.0, c.muted),
     }
     if row.mentions > 0 {
         let badge = mention_badge(

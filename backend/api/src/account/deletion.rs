@@ -17,7 +17,9 @@
 //!    on them and their previews cascade). With `deletion_keep_messages`
 //!    only those nobody else reads (`sender_only`) and the lines that they
 //!    joined a server (GEL-138), which hold their name: the rest stays for
-//!    the others, under the tombstone of step 4;
+//!    the others, under the tombstone of step 4. A forum post it opened
+//!    (GEL-272) goes once no message is left in it; with replies of others
+//!    it stays with its title;
 //! 2. its DM channels whose other side is gone or under deletion too, and
 //!    message requests, with both sides' messages; the peer is told the way
 //!    a new DM is announced (`op: "dm"`), so its list reloads without it. A
@@ -60,11 +62,12 @@ use crate::avatars::{self, ImageKind};
 use crate::directory;
 use crate::error::{ApiError, OwnedServer};
 use crate::gateway::protocol::UserFrame;
-use crate::gateway::{Recheck, delivery};
+use crate::gateway::{Recheck, WhiteboardChange, delivery};
 use crate::i18n::Locale;
 use crate::mail::Mail;
 use crate::operator::servers::{mail_transferred, recipient};
-use crate::servers::{self, ServerRemoval, moderation};
+use crate::servers::stats::{self, Tally};
+use crate::servers::{self, ServerRemoval, membership, moderation, whiteboard};
 use crate::state::{AppState, Worker};
 
 /// How often the worker looks for deleted accounts without being woken.
@@ -97,8 +100,9 @@ pub async fn owned_servers(
     user_id: Uuid,
 ) -> Result<Vec<OwnedServer>, ApiError> {
     Ok(sqlx::query_as::<_, OwnedServer>(
-        "SELECT s.id, s.name, count(m.user_id) AS member_count \
+        "SELECT s.id, s.name, count(u.id) AS member_count \
          FROM servers s LEFT JOIN server_members m ON m.server_id = s.id \
+         LEFT JOIN users u ON u.id = m.user_id AND u.kind = 'person' \
          WHERE s.owner_id = $1 GROUP BY s.id, s.name ORDER BY s.created_at, s.id",
     )
     .bind(user_id)
@@ -314,6 +318,11 @@ pub async fn mark_deleted(
             .bind(user_id)
             .fetch_all(&mut *tx)
             .await?;
+    // What it is going to went with the memberships.
+    sqlx::query("UPDATE server_events SET created_by = NULL WHERE created_by = $1")
+        .bind(user_id)
+        .execute(&mut *tx)
+        .await?;
     let requests: Vec<Uuid> = sqlx::query_scalar(
         "DELETE FROM server_join_requests WHERE user_id = $1 AND status = 'pending' \
          RETURNING server_id",
@@ -322,6 +331,10 @@ pub async fn mark_deleted(
     .fetch_all(&mut *tx)
     .await?;
     sqlx::query("DELETE FROM server_join_decisions WHERE user_id = $1")
+        .bind(user_id)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("DELETE FROM server_member_activity WHERE user_id = $1")
         .bind(user_id)
         .execute(&mut *tx)
         .await?;
@@ -371,6 +384,11 @@ pub async fn mark_deleted(
 /// waited in and its friends' lists reload, and the purge starts.
 pub async fn finish(state: &AppState, user_id: Uuid, removed: &Removed) {
     session::disconnect(state, &removed.sessions, session::EndReason::Deleted).await;
+    for &server_id in &removed.servers {
+        if let Err(err) = count_leave(state, server_id).await {
+            warn!(error = err.code(), %server_id, "leave after account deletion not counted");
+        }
+    }
     if !removed.servers.is_empty() {
         match state.db.acquire().await {
             Ok(mut conn) => {
@@ -413,6 +431,16 @@ pub async fn finish(state: &AppState, user_id: Uuid, removed: &Removed) {
         servers = removed.servers.len(),
         "account deleted, purge queued"
     );
+}
+
+/// Counts the person as one who left. Not in [`mark_deleted`]'s transaction,
+/// which holds the memberships: a kick holds the server while it waits for
+/// one of them.
+async fn count_leave(state: &AppState, server_id: Uuid) -> Result<(), ApiError> {
+    let mut tx = membership::lock_server(&state.db, server_id, false).await?;
+    stats::count(&mut tx, server_id, Tally::Leave, 1).await?;
+    tx.commit().await?;
+    Ok(())
 }
 
 /// Starts the purge worker once per process (see the module comment).
@@ -533,6 +561,13 @@ pub async fn purge(state: &AppState, user_id: Uuid) -> Result<bool, ApiError> {
         }
     }
 
+    let Some((mut tx, _)) = begin(state, user_id).await? else {
+        return Ok(false);
+    };
+    let posts = crate::forums::posts::remove_empty(&mut tx, user_id, None).await?;
+    tx.commit().await?;
+    crate::forums::posts::announce_removed(state, &posts).await;
+
     // 2. DM channels nobody stays in, and message requests, one per
     // transaction.
     loop {
@@ -572,7 +607,7 @@ pub async fn purge(state: &AppState, user_id: Uuid) -> Result<bool, ApiError> {
             delivery::enqueue_dm(&mut tx, peer, channel_id).await?;
         }
         tx.commit().await?;
-        state.gateway.drop_channel_log(channel_id).await;
+        state.gateway.drop_channel_logs(&[channel_id]).await;
         state
             .gateway
             .announce_recheck(Recheck::Channel(channel_id))
@@ -596,10 +631,27 @@ pub async fn purge(state: &AppState, user_id: Uuid) -> Result<bool, ApiError> {
             tx.commit().await?;
             break;
         };
-        let left = crate::dms::group::leave_in(&mut tx, channel_id, user_id, None).await?;
+        let left = crate::dms::group::leave_in(state, &mut tx, channel_id, user_id, None).await?;
         tx.commit().await?;
         crate::dms::group::after_leaving(state, left).await;
         info!(%user_id, %channel_id, "deleted account left a group");
+    }
+
+    // What they drew on whiteboards (GEL-284), one board per transaction.
+    // Whoever has it open reads it again.
+    loop {
+        let Some((mut tx, _)) = begin(state, user_id).await? else {
+            return Ok(false);
+        };
+        let board = whiteboard::forget_author(&mut tx, user_id).await?;
+        tx.commit().await?;
+        let Some((server_id, revision)) = board else {
+            break;
+        };
+        state
+            .gateway
+            .publish_whiteboard(server_id, revision, WhiteboardChange::Reset(true))
+            .await;
     }
 
     // 3. Uploads not bound to a message.
@@ -748,11 +800,12 @@ const TOMBSTONE_KEEPS: &[&str] = &[
 ];
 
 /// The references to `users` that stay on a tombstone, as
-/// `(table, column)`: kept messages and their files, the memberships of
+/// `(table, column)`: kept messages, posts and their files, the memberships of
 /// kept DMs, and the owner of a server, which an account under deletion
 /// never is ([`mark_deleted`]).
 pub const KEPT_REFERENCES: &[(&str, &str)] = &[
     ("messages", "author_id"),
+    ("posts", "author_id"),
     ("attachments", "uploader_id"),
     ("channel_members", "user_id"),
     ("servers", "owner_id"),

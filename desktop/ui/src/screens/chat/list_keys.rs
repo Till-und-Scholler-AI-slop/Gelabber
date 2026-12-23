@@ -266,10 +266,11 @@ pub fn begin(ctx: &Context, layer: LayerId, keys: &mut Keys, items: &[Item], com
     // back to its message, from the message on to the composer, and neither
     // is also the page's Esc (marking the conversation read). Where no
     // composer is drawn the focus stays on the message and the page's Esc
-    // runs, as on the web.
+    // runs, as on the web. A theme tried on ends first.
     if focused.is_none()
         && let Some((row, id)) = keys.focused
         && pressed_plain(ctx, Key::Escape)
+        && !crate::screens::settings::themes::escape_preview(ctx)
     {
         let message = keys
             .rows

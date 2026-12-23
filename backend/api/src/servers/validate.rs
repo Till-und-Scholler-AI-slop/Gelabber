@@ -5,9 +5,10 @@ use uuid::Uuid;
 
 pub use crate::auth::validate::finish;
 use crate::error::FieldErrors;
-use crate::messages;
+use crate::{messages, themes};
 
 use super::channel::{AudioQuality, ChannelKind};
+use super::content_warning::ContentWarning;
 use super::permissions::Permissions;
 
 pub const NAME_MAX: usize = 100;
@@ -69,6 +70,19 @@ pub fn description(raw: &str, errors: &mut FieldErrors) -> Option<String> {
     line("description", raw, DESCRIPTION_MAX, errors)
 }
 
+/// The accent colour a server suggests (GEL-232): `#rrggbb`, kept in lower
+/// case, or `Some(None)` for none.
+pub fn accent(raw: &str, errors: &mut FieldErrors) -> Option<Option<String>> {
+    if raw.is_empty() {
+        return Some(None);
+    }
+    if !themes::is_color(raw) {
+        errors.insert("accent", "invalid");
+        return None;
+    }
+    Some(Some(raw.to_ascii_lowercase()))
+}
+
 /// One line of text a person typed: trimmed, no control characters (which
 /// includes line breaks; Postgres would also refuse NUL with a 500), at
 /// most `max` characters.
@@ -103,10 +117,10 @@ pub fn nickname(raw: Option<&str>, errors: &mut FieldErrors) -> Option<Option<St
     value.map(Some)
 }
 
-/// Channel names. Text channels are normalised the way people expect from
-/// `#channel` mentions: lower-cased, whitespace and underscores become `-`,
-/// runs of `-` collapse, no leading/trailing `-`. Voice channels keep their
-/// display name as typed.
+/// Channel names. Those of text channels, forums and media channels are normalised the way
+/// people expect from `#channel` mentions: lower-cased, whitespace and
+/// underscores become `-`, runs of `-` collapse, no leading/trailing `-`.
+/// Voice channels keep their display name as typed.
 pub fn channel_name(raw: &str, kind: ChannelKind, errors: &mut FieldErrors) -> Option<String> {
     let value = name(raw, errors)?;
     if kind == ChannelKind::Voice {
@@ -143,10 +157,14 @@ pub fn kind(raw: Option<&str>, errors: &mut FieldErrors) -> Option<ChannelKind> 
     match raw {
         None => Some(ChannelKind::Text),
         Some(raw) => match ChannelKind::from_name(raw) {
-            // DMs and groups are opened via `/api/dms`, not as a server
-            // channel kind.
-            Some(kind) if !kind.is_conversation() => Some(kind),
-            Some(_) | None => {
+            Some(
+                kind @ (ChannelKind::Text
+                | ChannelKind::Voice
+                | ChannelKind::Forum
+                | ChannelKind::Media),
+            ) => Some(kind),
+            // DMs and groups are opened via `/api/dms`, a post in its forum.
+            Some(ChannelKind::Dm | ChannelKind::Group | ChannelKind::Post) | None => {
                 errors.insert("kind", "invalid");
                 None
             }
@@ -239,6 +257,45 @@ pub fn voice_status(raw: &str) -> Option<Option<String>> {
 pub fn topic(raw: Option<&str>, errors: &mut FieldErrors) -> Option<Option<String>> {
     let value = messages::validate::text("topic", raw?, TOPIC_MAX, errors)?;
     Some((!value.is_empty()).then_some(value))
+}
+
+/// A channel's content warning by name (GEL-264): `None` = field absent,
+/// `Some(None)` for `""`, i.e. no warning.
+pub fn content_warning(
+    raw: Option<&str>,
+    errors: &mut FieldErrors,
+) -> Option<Option<ContentWarning>> {
+    let raw = raw?;
+    if raw.is_empty() {
+        return Some(None);
+    }
+    let warning = ContentWarning::from_name(raw);
+    if warning.is_none() {
+        errors.insert("content_warning", "invalid");
+    }
+    warning.map(Some)
+}
+
+/// Text of one line in the body field `field`, trimmed, with 1 to `max`
+/// characters.
+pub fn one_line(
+    field: &'static str,
+    raw: &str,
+    max: usize,
+    errors: &mut FieldErrors,
+) -> Option<String> {
+    let value = raw.trim();
+    let code = if value.is_empty() {
+        "required"
+    } else if value.chars().count() > max {
+        "too_long"
+    } else if value.chars().any(breaks_line) {
+        "invalid"
+    } else {
+        return Some(value.to_owned());
+    };
+    errors.insert(field, code);
+    None
 }
 
 fn breaks_line(c: char) -> bool {
@@ -355,6 +412,15 @@ pub fn gradient_fits(color: &str, color2: &str) -> bool {
 /// A role's icon (GEL-82): exactly one standard emoji, stored in its
 /// canonical form as a reaction is, or `""` for none (`Some(None)`).
 pub fn role_icon(raw: &str, errors: &mut FieldErrors) -> Option<Option<&'static str>> {
+    one_emoji("icon", raw, errors)
+}
+
+/// One standard emoji in the body field `field`, as [`role_icon`] has it.
+pub fn one_emoji(
+    field: &'static str,
+    raw: &str,
+    errors: &mut FieldErrors,
+) -> Option<Option<&'static str>> {
     let value = raw.trim();
     if value.is_empty() {
         return Some(None);
@@ -362,7 +428,7 @@ pub fn role_icon(raw: &str, errors: &mut FieldErrors) -> Option<Option<&'static 
     match crate::messages::reactions::canonical(value) {
         Some(emoji) => Some(Some(emoji)),
         None => {
-            errors.insert("icon", "invalid");
+            errors.insert(field, "invalid");
             None
         }
     }

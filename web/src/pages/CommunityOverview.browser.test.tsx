@@ -6,6 +6,7 @@ import {
   createRouter,
   RouterProvider,
 } from "@tanstack/react-router";
+import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
 import { render } from "vitest-browser-react";
@@ -24,6 +25,7 @@ import {
   JoinRequestsCard,
   MissedChannel,
   MoreChannels,
+  SharedItem,
   StreamVideo,
 } from "./CommunityOverview.tsx";
 
@@ -130,7 +132,13 @@ describe("screen wake lock of a Live's card", () => {
 
 /** A busy channel's card, one line (GEL-75), or the only card with its
  * messages; with the real router. */
-async function mountMissedCard(messages?: Message[]) {
+async function mountMissedCard(
+  messages?: Message[],
+  {
+    alone = messages !== undefined,
+    server: marks,
+  }: { alone?: boolean; server?: Partial<ServerDetail> } = {},
+) {
   const channel: Channel = {
     id: "c1",
     server_id: "s1",
@@ -151,20 +159,27 @@ async function mountMissedCard(messages?: Message[]) {
     readOrder: 0,
     busy: true,
   };
-  const server = { id: "s1" } as ServerDetail;
-  const root = createRootRoute({
-    component: () => (
-      <MissedChannel
-        server={server}
-        card={card}
-        messages={messages}
-        alone={messages !== undefined}
-        reply={null}
-        members={[]}
-        roles={[]}
-      />
-    ),
-  });
+  const server = {
+    id: "s1",
+    emoji: [],
+    channels: [channel],
+    ...marks,
+  } as unknown as ServerDetail;
+  return mountInRouter(() => (
+    <MissedChannel
+      server={server}
+      card={card}
+      messages={messages}
+      alone={alone}
+      reply={null}
+      members={[]}
+      roles={[]}
+    />
+  ));
+}
+
+async function mountInRouter(component: () => ReactNode) {
+  const root = createRootRoute({ component });
   const router = createRouter({
     routeTree: root.addChildren([
       createRoute({
@@ -225,7 +240,10 @@ describe("the join requests card", () => {
       .toBeVisible();
     await expect
       .element(card.getByRole("link", { name: "Ansehen" }))
-      .toHaveAttribute("href", "/s/s1/settings#server-settings-beitrittsanfragen");
+      .toHaveAttribute(
+        "href",
+        "/s/s1/settings#server-settings-beitrittsanfragen",
+      );
     client.setQueryData(count, 0);
     await expect.element(card).not.toBeInTheDocument();
   });
@@ -265,6 +283,21 @@ describe("a missed channel's card", () => {
       .not.toBeVisible();
   });
 
+  // GEL-264
+  it("says that the messages are hidden before a content warning is confirmed", async () => {
+    await mountMissedCard(undefined, {
+      server: {
+        channels: [{ id: "c1", content_warning: "spoiler" }],
+        channel_notices: ["c1"],
+      } as Partial<ServerDetail>,
+    });
+    await expect
+      .element(
+        page.getByText("Wird erst angezeigt, wenn du den Kanal öffnest."),
+      )
+      .toBeVisible();
+  });
+
   it("opens a text file whole, outside any conversation (GEL-128)", async () => {
     vi.stubGlobal("fetch", async () => new Response("eins\nzwei"));
     await mountMissedCard([
@@ -288,6 +321,62 @@ describe("a missed channel's card", () => {
     const dialog = page.getByRole("dialog", { name: "a.txt" });
     await expect.element(dialog).toBeVisible();
     expect(dialog.element().textContent).toContain("eins\nzwei");
+  });
+
+  // GEL-292: also where a narrow card cuts the name short.
+  it("labels a bot's message, on a card and on a busy channel's line", async () => {
+    await page.viewport(360, 800);
+    const name = "Der Bote aus dem Rechenzentrum, der alles weitersagt";
+    const message: Message = {
+      id: "m1",
+      channel_id: "c1",
+      author: { id: "relay", name, avatar_url: null, bot: true },
+      content: "Gebaut",
+      created_at: "2026-11-27T08:00:00.000Z",
+      edited_at: null,
+      attachments: [],
+      reactions: [],
+      mentions: [],
+      mention_everyone: false,
+      revision: 1,
+    };
+    const card = await mountMissedCard([message]);
+    const label = page.getByText("Bot", { exact: true });
+    await expect.element(label).toBeVisible();
+    const top = card.container.querySelector(".overview-message__top")!;
+    expect(label.element().getBoundingClientRect().right).toBeLessThanOrEqual(
+      top.getBoundingClientRect().right,
+    );
+    await card.unmount();
+
+    await page.viewport(1280, 800);
+    const line = await mountMissedCard([message], { alone: false });
+    await expect.element(label).toBeVisible();
+    expect(
+      line.container.querySelector(".overview-card__preview")!.textContent,
+    ).toBe(`${name}Bot: Gebaut`);
+  });
+
+  it("labels a bot's shared file", async () => {
+    await mountInRouter(() => (
+      <SharedItem
+        server={{ id: "s1", channels: [] } as unknown as ServerDetail}
+        file={{
+          id: "a1",
+          filename: "bericht.pdf",
+          content_type: "application/pdf",
+          size: 9,
+          message_id: "m1",
+          channel_id: "c1",
+          author: { id: "relay", name: "Relay", avatar_url: null, bot: true },
+          created_at: "2026-11-27T08:00:00.000Z",
+        }}
+        channel={null}
+      />
+    ));
+    await expect
+      .element(page.getByRole("button", { name: /Relay Bot/ }))
+      .toBeVisible();
   });
 
   it("shows the read button's words where there is room", async () => {

@@ -151,7 +151,10 @@ const PEOPLE = [
   { id: "p-cem", name: "Cem", username: "cem" },
 ];
 
-function renderPane(scope: WideSearch["scope"] | null) {
+function renderPane(
+  scope: WideSearch["scope"] | null,
+  hidden?: WideSearch["hidden"],
+) {
   open.mockClear();
   return render(
     <QueryClientProvider
@@ -179,6 +182,7 @@ function renderPane(scope: WideSearch["scope"] | null) {
                   place: (message) => `#${message.channel_id}`,
                   open,
                   members: PEOPLE,
+                  hidden,
                 }
               : undefined
           }
@@ -195,6 +199,27 @@ const hitOf = (message: Message) =>
 const scopeOf = (name: string) => page.getByRole("radio", { name });
 
 describe("search across conversations", () => {
+  // GEL-264
+  it("shows only where a hit behind an unconfirmed content warning is", async () => {
+    await renderPane(
+      { in: "server", serverId: "s1" },
+      (message) => message.channel_id === "c2",
+    );
+    await page
+      .getByRole("searchbox", { name: "Auf diesem Server suchen" })
+      .fill("snacks");
+    await expect.element(hitOf(here)).toBeVisible();
+    const hidden = page.getByRole("button", { name: /^#c2/ }).last();
+    await expect
+      .element(
+        hidden.getByText("Wird erst angezeigt, wenn du den Kanal öffnest."),
+      )
+      .toBeVisible();
+    expect(document.body.textContent).not.toContain(there.content);
+    await hidden.click();
+    expect(open).toHaveBeenCalledExactlyOnceWith(there);
+  });
+
   it("covers the server first, names each hit's channel and pages on", async () => {
     await renderPane({ in: "server", serverId: "s1" });
     await page

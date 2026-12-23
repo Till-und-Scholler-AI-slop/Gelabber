@@ -1147,6 +1147,116 @@ fn lowering_the_lives_is_switched_on_under_the_output() {
     });
 }
 
+/// GEL-263: turning other programs down is offered where the system has
+/// their volumes, is off until someone asks for it, and says when it cannot
+/// work.
+#[test]
+fn turning_other_programs_down_is_offered_where_it_works() {
+    use egui::accesskit::Role;
+    use gelabber_call::logic::DuckingStrength;
+    const NAME: &str = "Andere Programme leiser stellen, wenn jemand spricht";
+    const MISSING: &str = "Nicht verfügbar. Unter Linux muss dafür PipeWire laufen.";
+    with_config("program-ducking", || {
+        let (mut h, _world, _client, call) = harness("/settings/audio", settings_page("audio"));
+        h.set_size(vec2(1280.0, 3200.0));
+        h.run_steps(4);
+        let follows = |h: &H| {
+            let prefs = super::prefs::get(&h.ctx);
+            crate::screens::voice::sync::settings(&prefs).program_ducking
+        };
+        let is = |h: &mut H, works| {
+            let mut state = call.state();
+            state.devices.program_volumes = works;
+            call.set_state(state);
+            h.run_steps(4);
+        };
+        is(&mut h, None);
+        assert!(h.query_by_role_and_label(Role::Switch, NAME).is_none());
+        is(&mut h, Some(false));
+        let switch = h.get_by_role_and_label(Role::Switch, NAME);
+        assert!(switch.accesskit_node().is_disabled());
+        assert!(h.query_by_label(MISSING).is_some());
+
+        is(&mut h, Some(true));
+        assert!(h.query_by_label(MISSING).is_none());
+        assert_eq!(follows(&h), None);
+        h.get_by_role_and_label(Role::Switch, NAME).click();
+        h.run_steps(4);
+        assert_eq!(follows(&h), Some(DuckingStrength::Medium));
+        // The Lives' strength, off, stands above with the same names.
+        let strong = h.get_all_by_role_and_label(Role::RadioButton, "Stark");
+        strong.last().unwrap().click();
+        h.run_steps(4);
+        assert_eq!(follows(&h), Some(DuckingStrength::Strong));
+    });
+}
+
+/// GEL-263: the system's sound as the echo's reference and the raw
+/// microphone are offered on Windows only, off until someone asks for them,
+/// and say when they do not work.
+#[test]
+fn the_systems_sound_processing_is_chosen_on_windows() {
+    use egui::accesskit::Role;
+    const ECHO: &str = "Echo-Unterdrückung für den ganzen Systemton";
+    const RAW: &str = "System-Tonverarbeitung umgehen";
+    const NO_ECHO: &str = "Der Systemton lässt sich gerade nicht lesen. Die Echo-Unterdrückung kennt deshalb nur den Ton von Gelabber.";
+    const NO_RAW: &str = "Für dieses Mikrofon nicht verfügbar.";
+    with_config("system-sound", || {
+        let (mut h, _world, _client, call) = harness("/settings/audio", settings_page("audio"));
+        h.set_size(vec2(1280.0, 3200.0));
+        h.run_steps(4);
+        h.get_by_label_contains("Echo und WebRTC-Filter").click();
+        h.run_steps(20);
+        let is = |h: &mut H, change: &dyn Fn(&mut gelabber_call::CallState)| {
+            let mut state = call.state();
+            change(&mut state);
+            call.set_state(state);
+            h.run_steps(4);
+        };
+        let chosen = |h: &H| {
+            let prefs = super::prefs::get(&h.ctx);
+            let settings = crate::screens::voice::sync::settings(&prefs);
+            (settings.system_echo, settings.raw_microphone)
+        };
+        let press = |h: &mut H, name: &str| {
+            h.get_by_role_and_label(Role::Switch, name).click();
+            h.run_steps(4);
+        };
+        let disabled = |h: &H, name: &str| {
+            let switch = h.get_by_role_and_label(Role::Switch, name);
+            switch.accesskit_node().is_disabled()
+        };
+        is(&mut h, &|s| s.devices.raw_inputs = None);
+        assert!(h.query_by_role_and_label(Role::Switch, ECHO).is_none());
+        assert!(h.query_by_role_and_label(Role::Switch, RAW).is_none());
+
+        // Windows, whose own microphone has no raw mode.
+        is(&mut h, &|s| {
+            s.devices.raw_inputs = Some(vec!["headset".into()]);
+        });
+        assert_eq!(chosen(&h), (false, false));
+        press(&mut h, ECHO);
+        assert_eq!(chosen(&h), (true, false));
+        assert!(h.query_by_label(NO_ECHO).is_none());
+        is(&mut h, &|s| s.system_echo_failed = true);
+        assert!(h.query_by_label(NO_ECHO).is_some());
+        assert!(disabled(&h, RAW) && h.query_by_label(NO_RAW).is_some());
+
+        super::prefs::update(&h.ctx, |p| {
+            p.audio_input_id = "headset".into();
+            p.echo_cancellation = false;
+        });
+        h.run_steps(4);
+        assert!(disabled(&h, ECHO) && h.query_by_label(NO_ECHO).is_none());
+        assert!(h.query_by_label(NO_RAW).is_none());
+        press(&mut h, RAW);
+        assert_eq!(chosen(&h), (true, true));
+        // The system refused it when the microphone opened.
+        is(&mut h, &|s| s.raw_microphone_failed = true);
+        assert!(h.query_by_label(NO_RAW).is_some() && !disabled(&h, RAW));
+    });
+}
+
 /// GEL-222: new Lives wait for a click until someone asks for them; the
 /// call follows the switch.
 #[test]

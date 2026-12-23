@@ -4,7 +4,7 @@
 //! VoiceRoom.tsx state model, voice/roster.ts, voice/speaking.ts).
 
 use gelabber_call::{CallState, CallStatus, VideoKey};
-use gelabber_client::store::collation_key;
+use gelabber_client::store::{collation_key, conversation_call};
 use gelabber_client::{Permission, State, VoiceOccupant};
 use gelabber_i18n::voice as texts;
 use std::collections::HashMap;
@@ -12,6 +12,7 @@ use uuid::Uuid;
 
 use super::stage::{Kind, PicId};
 use crate::app::AppCtx;
+use crate::route::Route;
 use crate::widgets::AvatarFrame;
 
 /// The call's room while one runs (`voice.status === "joined"`).
@@ -96,8 +97,34 @@ pub fn retry(ctx: &egui::Context, app: &mut AppCtx, server: Uuid, channel: Uuid)
 /// page leaves the user there.
 pub fn join_and_open(ctx: &egui::Context, app: &mut AppCtx, server: Uuid, channel: Uuid) {
     if join(ctx, app, server, channel) {
-        app.nav.navigate(&format!("/s/{server}/c/{channel}"));
+        app.nav.navigate_route(&Route::of_call(server, channel));
     }
+}
+
+/// "Anrufen" in the conversation `id` (GEL-322): joins its call and rings
+/// the others there.
+pub fn call(ctx: &egui::Context, app: &mut AppCtx, id: Uuid) -> bool {
+    let way = Way::Call;
+    ask(
+        ctx,
+        app,
+        Join {
+            way,
+            ..Join::new(id, id)
+        },
+    )
+}
+
+/// How a conversation's call (GEL-322) is joined.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Way {
+    /// "Beitreten", as into any voice channel.
+    #[default]
+    Join,
+    /// "Anrufen": it rings the others there.
+    Call,
+    /// "Annehmen": it joins once the server says that it still rang.
+    Answer,
 }
 
 /// A join the person asked for.
@@ -108,6 +135,9 @@ pub struct Join {
     /// "Zuschauen" from outside a call: joined muted (GEL-114), these
     /// people's Lives watched from the start.
     pub watch: Option<Vec<Uuid>>,
+    pub way: Way,
+    /// Leaving the running call was confirmed.
+    pub switches: bool,
 }
 
 impl Join {
@@ -116,15 +146,19 @@ impl Join {
             server,
             channel,
             watch: None,
+            way: Way::Join,
+            switches: false,
         }
     }
 }
 
 /// Every join the person asks for goes through here (`joinCall`). It asks
-/// first when someone the person blocks is in the channel (GEL-155), then
-/// while the account sits in a call on another device (GEL-304): to move
-/// that call here, to join as well or not at all; otherwise the join
-/// starts. A rejoin nobody asked for (a start's, a new socket's) never
+/// first for a content notice not confirmed yet (GEL-264), then when someone
+/// the person blocks is in the channel (GEL-155), then before it leaves this
+/// device's call when either is a conversation's (GEL-322), then while the
+/// account sits in a call on another device (GEL-304): to move that call
+/// here, to join as well or not at all; otherwise the join starts. A rejoin
+/// nobody asked for (a start's, a new socket's) never
 /// asks. Whether the join goes on.
 pub fn ask(ctx: &egui::Context, app: &mut AppCtx, join: Join) -> bool {
     !app.client.with_state(|s| s.previewing(join.server)) && offer(ctx, app, join)
@@ -143,6 +177,15 @@ pub(super) fn offer(ctx: &egui::Context, app: &mut AppCtx, join: Join) -> bool {
     if let Some(hold) = hold {
         app.toasts.error(crate::timeout::sentence(hold, now));
         return false;
+    }
+    // The notice before the page of a marked channel or an 18+ server
+    // (GEL-264) comes before the call too, wherever it is joined from.
+    if let Some(notice) = app
+        .client
+        .with_state(|s| s.content_notice(join.server, Some(join.channel)))
+    {
+        super::dialogs::ask_content(ctx, join, notice);
+        return true;
     }
     // A full channel (GEL-158) says so; a running call stays where it is.
     if app
@@ -166,23 +209,45 @@ pub(super) fn offer(ctx: &egui::Context, app: &mut AppCtx, join: Join) -> bool {
         return true;
     }
     let here = app.call.with_state(joined);
+    if let Some(left) = here.filter(|_| !join.switches)
+        && left != (join.server, join.channel)
+        && (conversation_call(left.0, left.1) || conversation_call(join.server, join.channel))
+    {
+        let name = call_name(app, left);
+        super::dialogs::ask_switch(ctx, join, name);
+        return true;
+    }
     match app.client.with_state(|s| s.seat_elsewhere(here)) {
-        Some((_, channel)) => {
-            let name = app
-                .client
-                .with_state(|s| s.channel(channel).map(|c| c.name().to_owned()))
-                .unwrap_or_else(|| texts::call_voice_channel().to_owned());
-            super::dialogs::ask_move(ctx, join, texts::call_elsewhere(&name));
+        Some(seat) => {
+            let name = call_name(app, seat);
+            let sentence = if conversation_call(seat.0, seat.1) {
+                texts::call_elsewhere_conversation(&name)
+            } else {
+                texts::call_elsewhere(&name)
+            };
+            super::dialogs::ask_move(ctx, join, sentence);
         }
-        None => start(app, &join, false),
+        None => start(ctx, app, join, false),
     }
     true
 }
 
+/// The voice channel or the conversation whose call it is.
+fn call_name(app: &AppCtx, (server, channel): (Uuid, Uuid)) -> String {
+    app.client
+        .with_state(|s| s.call_name(server, channel))
+        .unwrap_or_else(|| texts::call_voice_channel().to_owned())
+}
+
 /// Starts `join`; `move_here` takes the call from the account's other
 /// devices ("Hierher holen").
-pub(super) fn start(app: &mut AppCtx, join: &Join, move_here: bool) {
+pub(super) fn start(ctx: &egui::Context, app: &mut AppCtx, join: Join, move_here: bool) {
     let (server, channel) = (join.server, join.channel);
+    match join.way {
+        Way::Join => {}
+        Way::Call => return app.call.start_call(channel, move_here),
+        Way::Answer => return super::ring::accept(ctx, app, join, move_here),
+    }
     let muted = join.watch.is_some();
     match (move_here, muted) {
         (true, _) => app.call.move_here(server, channel, muted),
@@ -237,13 +302,7 @@ pub fn occupants(
                 Some(entry) => entry.1 = own,
                 None => {
                     out.push((me, own));
-                    let name = |u: &Uuid| {
-                        s.detail(server)
-                            .and_then(|d| d.members.iter().find(|m| m.user_id == *u))
-                            .map(|m| collation_key(s.shown_member(m).name))
-                            .unwrap_or_default()
-                    };
-                    out.sort_by_cached_key(|(u, _)| (name(u), *u));
+                    out.sort_by_cached_key(|(u, _)| (s.voice_sort_key(server, *u), *u));
                 }
             }
         } else if !with_me || joined(call).is_some_and(|(sv, _)| sv == server) {
@@ -269,8 +328,11 @@ pub struct Person {
     /// Around the avatar while they do not speak (GEL-335).
     pub frame: Option<AvatarFrame>,
     pub me: bool,
-    /// A member record exists: the profile and "…" are offered.
+    /// A member record exists, or they are in the conversation: the profile
+    /// and "…" are offered.
     pub member: bool,
+    /// They are in the call of a conversation (GEL-322), not in a channel.
+    pub in_conversation: bool,
     pub muted: bool,
     pub deafened: bool,
     /// Muted or deafened for everyone by a moderator (GEL-145).
@@ -344,6 +406,8 @@ impl Person {
             texts::participant_muted()
         } else if self.speaking {
             texts::participant_speaking()
+        } else if self.in_conversation {
+            texts::participant_present_in_call()
         } else {
             texts::participant_present()
         }
@@ -429,9 +493,15 @@ impl Room {
         room
     }
 
+    /// The call of a DM or group (GEL-322): it has no roles, moderation,
+    /// status, seats or invites.
+    pub fn conversation(&self) -> bool {
+        conversation_call(self.server, self.channel)
+    }
+
     /// "Leute holen" is there: in the call, and not in a preview.
     pub fn can_ring(&self) -> bool {
-        self.here && !self.preview
+        self.here && !self.preview && !self.conversation()
     }
 
     /// How many cameras run, the hidden ones too.
@@ -468,7 +538,8 @@ impl Room {
     }
 }
 
-/// The room of `channel` on `server`, or `None` while the server loads.
+/// The room of `channel` on `server`, or `None` while the server (or the
+/// conversation whose call it is) loads.
 pub fn room(app: &AppCtx, server: Uuid, channel: Uuid) -> Option<Room> {
     let call = app.call.state();
     app.client.with_state(|s| build(s, &call, server, channel))
@@ -476,15 +547,19 @@ pub fn room(app: &AppCtx, server: Uuid, channel: Uuid) -> Option<Room> {
 
 /// [`room`] from the two states (tests build them by hand).
 pub fn build(s: &State, call: &CallState, server: Uuid, channel: Uuid) -> Option<Room> {
-    let detail = s.detail(server)?;
-    let found = detail.channels.iter().find(|c| c.id == channel);
-    let channel_name = found.map(|c| c.name().to_owned()).unwrap_or_default();
+    let detail = s.detail(server);
+    let channel_name = if conversation_call(server, channel) {
+        s.call_name(server, channel)?
+    } else {
+        let found = detail?.channels.iter().find(|c| c.id == channel);
+        found.map(|c| c.name().to_owned()).unwrap_or_default()
+    };
     let me_user = s.me();
     let me = me_user.map(|u| u.id);
     let current = joined(call);
     let here = current == Some((server, channel));
     let elsewhere = current.is_some() && !here;
-    let elsewhere_name = current.and_then(|(_, ch)| s.channel(ch).map(|c| c.name().to_owned()));
+    let elsewhere_name = current.and_then(|(server, channel)| s.call_name(server, channel));
     let view = s.server(server);
     let may_join = may_join(s, server);
     let full = may_join && !here && s.kept_out(server, channel);
@@ -503,8 +578,10 @@ pub fn build(s: &State, call: &CallState, server: Uuid, channel: Uuid) -> Option
     // Voice moderation (GEL-145) as kicking: only members ranked below
     // oneself.
     let moderates = |u: Uuid| {
-        detail.server.can(Permission::ModerateMembers)
-            && me.is_some_and(|me| gelabber_client::rank::outranks_member(me, u, detail))
+        detail.is_some_and(|detail| {
+            detail.server.can(Permission::ModerateMembers)
+                && me.is_some_and(|me| gelabber_client::rank::outranks_member(me, u, detail))
+        })
     };
     let mut room = Room {
         server,
@@ -522,16 +599,26 @@ pub fn build(s: &State, call: &CallState, server: Uuid, channel: Uuid) -> Option
         ..Room::default()
     };
     for (id, flags) in seats {
-        let member = detail.members.iter().find(|m| m.user_id == id);
+        let member = detail.and_then(|d| Some((d.members.iter().find(|m| m.user_id == id)?, d)));
         let own = Some(id) == me;
-        let name = member.map(|m| m.name.clone()).unwrap_or_else(|| {
+        // The others of a conversation, whose call it is.
+        let peer = s.conversation_person(channel, id);
+        let known = member.is_some() || peer.is_some() || (own && detail.is_none());
+        let member_name = member.map(|(m, _)| m.name.clone());
+        let peer_name = peer.as_ref().map(|p| p.shown_name().to_owned());
+        let name = member_name.or(peer_name).unwrap_or_else(|| {
             if own {
                 me_user.map_or(texts::names_you().into(), |u| u.name.clone())
             } else {
                 texts::people_member().into()
             }
         });
-        let avatar = member.and_then(|m| m.avatar_url.clone()).or_else(|| {
+        let avatar = match (member, &peer) {
+            (Some((m, _)), _) => m.avatar_url.clone(),
+            (None, Some(p)) => p.avatar_url.clone(),
+            (None, None) => None,
+        }
+        .or_else(|| {
             own.then(|| me_user.and_then(|u| u.avatar_url.clone()))
                 .flatten()
         });
@@ -560,12 +647,22 @@ pub fn build(s: &State, call: &CallState, server: Uuid, channel: Uuid) -> Option
             flags.muted || flags.moderator_muted,
             flags.deafened,
         );
-        let name_style = match member {
-            Some(m) => gelabber_client::NameStyle::member(m, detail),
-            None => me_user
-                .filter(|_| own)
+        let myself = me_user.filter(|_| own);
+        let name_style = match (member, &peer) {
+            (Some((m, detail)), _) => gelabber_client::NameStyle::member(m, detail),
+            (None, Some(p)) => gelabber_client::NameStyle::personal(&p.style),
+            (None, None) => myself
                 .map(|u| gelabber_client::NameStyle::personal(&u.style))
                 .unwrap_or_default(),
+        };
+        let frame = match (member, &peer) {
+            (Some((m, _)), _) => {
+                AvatarFrame::of(m.avatar_decoration.as_deref(), m.accent_color.as_deref())
+            }
+            (None, Some(p)) => AvatarFrame::styled(&p.frame),
+            (None, None) => myself.filter(|_| detail.is_none()).and_then(|u| {
+                AvatarFrame::of(u.avatar_decoration.as_deref(), u.accent_color.as_deref())
+            }),
         };
         room.occupants.push(Person {
             id,
@@ -573,11 +670,10 @@ pub fn build(s: &State, call: &CallState, server: Uuid, channel: Uuid) -> Option
             account: name,
             name_style,
             avatar,
-            frame: member.and_then(|m| {
-                AvatarFrame::of(m.avatar_decoration.as_deref(), m.accent_color.as_deref())
-            }),
+            frame,
             me: own,
-            member: member.is_some(),
+            member: known,
+            in_conversation: conversation_call(server, channel),
             muted: flags.muted,
             deafened: flags.deafened,
             moderator_muted: flags.moderator_muted,
@@ -590,8 +686,11 @@ pub fn build(s: &State, call: &CallState, server: Uuid, channel: Uuid) -> Option
             seat: flags.seat,
         });
         if !own {
-            let summary_name =
-                member.map_or(texts::people_someone().to_owned(), |_| shown_name.clone());
+            let summary_name = if known {
+                shown_name.clone()
+            } else {
+                texts::people_someone().to_owned()
+            };
             room.others.push(summary_name.clone());
             if live {
                 room.others_live.push(summary_name);
@@ -721,6 +820,7 @@ mod tests {
             frame: None,
             me: false,
             member: true,
+            in_conversation: false,
             muted: false,
             deafened: false,
             moderator_muted: false,

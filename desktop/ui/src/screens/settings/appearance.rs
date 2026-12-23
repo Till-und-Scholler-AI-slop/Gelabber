@@ -1,18 +1,21 @@
-//! "Darstellung" (pages/AppearanceSettings.tsx): the account's language,
-//! light, dark or system, text size, compact voice rooms, reduced motion
-//! and the DM list's message preview.
+//! "Darstellung" (pages/AppearanceSettings.tsx): the account's language and
+//! time format, light, dark or system, text size, how messages stand and
+//! their own text size, density, colour saturation, reduced motion, the DM list's message
+//! preview and the app icon.
 
 use egui::{Id, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
 use gelabber_client::OpState;
+use gelabber_i18n::intl::{self, TimeFormat};
 use gelabber_i18n::{Locale, Text, common, language, settings as texts};
 
 use super::Section;
 use super::controls::{self, Scope, Status};
-use super::prefs::{self, UiScale};
+use super::prefs::{self, Density, MessageDisplay, MessageScale, Motion, UiScale};
 use super::themes::{self, preset};
 use crate::app::AppCtx;
+use crate::app_icon::{self, AppIcon};
 use crate::text::{self, Block};
-use crate::theme::{BaseColors, Theme, corner};
+use crate::theme::{BaseColors, Definition, Saturation, Theme, corner};
 use crate::widgets::{Link, eased, focus_ring, keyboard_focus, link};
 
 /// Each mode: id, label, hint. Light and dark name their Gelabber preset.
@@ -34,6 +37,10 @@ const MODES: [(&str, Text, Text); 3] = [
     ),
 ];
 
+/// The client's op keys of the two account choices here.
+const LANGUAGE_OP: &str = "locale";
+const TIME_FORMAT_OP: &str = "time-format";
+
 #[derive(Default)]
 pub struct State {
     status: Status,
@@ -42,9 +49,20 @@ pub struct State {
     pub(super) navigate: Option<&'static str>,
     /// The language section's own status line.
     language_status: Status,
-    /// The language chosen last, until the server answers: for the status
-    /// line only; [`settle_language`] goes back on a failure.
-    language_saving: Option<Locale>,
+    /// The language or time format chosen last, until the server answers, by
+    /// op key: for the status line only; [`settle_language`] and
+    /// [`show_time_format`] go back on a failure.
+    language_saving: Vec<&'static str>,
+    messages: super::messages::State,
+}
+
+impl State {
+    /// Waits for the answer to the save `op` for the status line.
+    fn saves(&mut self, op: &'static str) {
+        self.language_saving.retain(|key| *key != op);
+        self.language_saving.push(op);
+        self.language_status.clear();
+    }
 }
 
 /// `ModeSwatch`: page, panel strip, a text bar and an accent bar.
@@ -154,7 +172,14 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
             Some(_) => s.status.error(ui, common::not_saved()),
         }
     }
-    let active = sync.doc.active.clone();
+    // This device's own theme, chosen in Themes, else the account's.
+    let own = themes::own_theme(ui.ctx(), &sync.doc);
+    let scope = if own.is_some() {
+        Scope::Device
+    } else {
+        Scope::Account
+    };
+    let active = own.unwrap_or_else(|| sync.doc.active.clone());
     // Not loaded yet, or stuck on a change the server did not take: the
     // cards cannot be chosen and say so (GEL-447), as the web's disabled
     // radios. Not while a choice saves: that would drop the keyboard focus
@@ -166,26 +191,17 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
         ui,
         Section::ColorScheme,
         texts::appearance_color_scheme(),
-        Scope::Account,
+        scope,
     );
     ui.add_space(4.0);
     let top = ui.cursor().min;
     let card_h = 126.3;
     let mut arrowed = None;
-    // "System" with the desktop theme's own palette shows that palette and
-    // where it comes from.
-    let (system, source) = themes::system_theme(ui.ctx());
-    let desktop = matches!(
-        source,
-        themes::SystemSource::Omarchy(_) | themes::SystemSource::Kde
-    );
+    let [light, dark] = themes::system_themes(&sync.doc);
+    let saturation = prefs::saturation(ui.ctx());
+    let faded = |theme: Definition| theme.faded(saturation).colors;
     for (i, (id, label, hint)) in MODES.iter().enumerate() {
-        let label = label();
-        let hint = match source {
-            themes::SystemSource::Scheme => hint().to_owned(),
-            _ if *id == "system" => source.hint(),
-            _ => hint().to_owned(),
-        };
+        let (label, hint) = (label(), hint());
         let rect = cards.rect(top, i, card_h);
         let wid = Id::unique(("gelabber-mode", *id));
         let checked = active == *id;
@@ -256,10 +272,7 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
             vec2(rect.width() - 26.0, 56.0),
         );
         let r = theme.radius.sm.round() as u8;
-        if *id == "system" && desktop {
-            swatch(ui, sw, &system.colors, corner(theme.radius.sm), [true; 4]);
-        } else if *id == "system" {
-            let (l, d) = (preset("light").colors, preset("dark").colors);
+        if *id == "system" {
             let half = sw.width() / 2.0;
             let left = Rect::from_min_size(sw.min, vec2(half, sw.height()));
             let right =
@@ -267,7 +280,7 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
             swatch(
                 ui,
                 left,
-                &l,
+                &faded(light.clone()),
                 egui::CornerRadius {
                     nw: r,
                     sw: r,
@@ -279,7 +292,7 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
             swatch(
                 ui,
                 right,
-                &d,
+                &faded(dark.clone()),
                 egui::CornerRadius {
                     nw: 0,
                     sw: 0,
@@ -292,7 +305,7 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
             swatch(
                 ui,
                 sw,
-                &preset(id).colors,
+                &faded(preset(id)),
                 corner(theme.radius.sm),
                 [true; 4],
             );
@@ -305,7 +318,7 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
         );
         let x = rect.left() + 43.0;
         Block::single(ui, label, text::UI, c.text).paint(ui.painter(), pos2(x, rect.top() + 77.0));
-        Block::single(ui, &hint, text::META, c.muted).paint(
+        Block::single(ui, hint, text::META, c.muted).paint(
             ui.painter(),
             pos2(x, rect.top() + 77.0 + text::UI.line_px() + 2.0),
         );
@@ -316,16 +329,16 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
                 egui::CursorIcon::PointingHand
             });
         }
-        if response.clicked() && !checked && !sync.saving && sync.ready {
-            themes::change(ui.ctx(), app, themes::Op::Apply(id.to_string()));
-            s.waiting = true;
+        if response.clicked() && !sync.saving && sync.ready {
+            themes::pick_theme(ui.ctx(), app, &sync.doc, id);
+            s.waiting |= !checked;
         }
     }
     if let Some(next) = arrowed {
         let id = MODES[next].0;
         ui.memory_mut(|m| m.request_focus(Id::unique(("gelabber-mode", id))));
         if active != id && !sync.saving && sync.ready {
-            themes::change(ui.ctx(), app, themes::Op::Apply(id.to_string()));
+            themes::pick_theme(ui.ctx(), app, &sync.doc, id);
             s.waiting = true;
         }
     }
@@ -389,75 +402,60 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
     let mut p = prefs::get(ui.ctx());
     let before = p.clone();
     controls::section_legend(ui, Section::View, texts::appearance_view(), Scope::Device);
-    // Stacked row: label, hint, the select and, in a narrow window, which
-    // size it draws meanwhile.
-    let row_top = ui.cursor().min;
-    ui.add_space(12.0);
-    controls::paint(
-        ui,
-        ui.cursor().min,
-        texts::appearance_text_size(),
-        text::UI,
-        c.text,
-    );
-    ui.add_space(text::UI.line_px() + 4.0);
-    controls::paint(
-        ui,
-        ui.cursor().min,
-        texts::appearance_text_size_hint(),
-        controls::HINT,
-        c.muted,
-    );
-    ui.add_space(18.0 + 10.0);
-    let options: Vec<(String, String)> = UiScale::ALL
-        .iter()
-        .map(|s| (s.key().to_owned(), s.label().to_owned()))
-        .collect();
-    // As wide as the longest step, as the web's select in a stacked row.
-    let widest = UiScale::ALL
-        .iter()
-        .map(|s| Block::single(ui, s.label(), text::BODY, c.text).width())
-        .fold(0.0, f32::max);
-    let mut key = p.ui_scale.key().to_owned();
+    // In a narrow window the row also says which size it draws meanwhile.
     let name = texts::appearance_text_size();
-    if controls::column(ui, widest + 12.0 + 34.0, |ui| {
-        controls::select_named(ui, "ui-scale", Some(name), &options, &mut key)
-    }) {
-        p.ui_scale = UiScale::parse(&key);
-    }
-    let drawn = prefs::drawn_scale(ui.ctx(), &p);
-    if drawn != p.ui_scale {
-        ui.add_space(10.0);
-        let said = super::text_size::said(p.ui_scale, drawn);
-        let w = ui.available_width();
-        let id = "gelabber-text-size-narrow";
-        controls::read_paragraph(
-            ui,
-            id,
-            egui::Role::Status,
-            &said,
-            controls::HINT,
-            c.muted,
-            w,
-        );
-    }
-    ui.add_space(12.0);
-    let bottom = ui.cursor().min.y;
-    crate::widgets::rule_h(
-        ui.painter(),
-        c.border,
-        row_top.x..=row_top.x + ui.available_width(),
-        bottom,
-    );
-    ui.add_space(1.0);
-    controls::switch_row(
-        ui,
-        "compact-rooms",
-        texts::appearance_compact_rooms(),
-        Some(texts::appearance_compact_rooms_hint()),
-        &mut p.compact_rooms,
-        false,
-    );
+    let hint = texts::appearance_text_size_hint();
+    stacked_row(ui, "text-size-hint", name, hint, |ui| {
+        let options = UiScale::ALL.map(|s| (s.key().to_owned(), s.label().to_owned()));
+        let mut key = p.ui_scale.key().to_owned();
+        if stacked_select(ui, "ui-scale", name, &options, &mut key) {
+            p.ui_scale = UiScale::parse(&key);
+        }
+        let drawn = prefs::drawn_scale(ui.ctx(), &p);
+        if drawn != p.ui_scale {
+            ui.add_space(10.0);
+            let said = super::text_size::said(p.ui_scale, drawn);
+            let w = ui.available_width();
+            let id = "gelabber-text-size-narrow";
+            controls::read_paragraph(
+                ui,
+                id,
+                egui::Role::Status,
+                &said,
+                controls::HINT,
+                c.muted,
+                w,
+            );
+        }
+    });
+    let name = texts::appearance_message_display();
+    let hint = p.message_display.hint();
+    stacked_row(ui, "message-display-hint", name, hint, |ui| {
+        let options = MessageDisplay::ALL.map(|d| (d.key().to_owned(), d.label().to_owned()));
+        let mut key = p.message_display.key().to_owned();
+        if stacked_select(ui, "message-display", name, &options, &mut key) {
+            p.message_display = MessageDisplay::parse(&key);
+        }
+    });
+    let name = texts::appearance_message_scale();
+    let hint = texts::appearance_message_scale_hint();
+    stacked_row(ui, "message-text-size-hint", name, hint, |ui| {
+        let options = MessageScale::ALL.map(|s| (s.key().to_owned(), s.label().to_owned()));
+        let mut key = p.message_scale.key().to_owned();
+        if stacked_select(ui, "message-text-size", name, &options, &mut key) {
+            p.message_scale = MessageScale::parse(&key);
+        }
+    });
+    let name = texts::appearance_density();
+    let hint = texts::appearance_density_hint();
+    stacked_row(ui, "density-hint", name, hint, |ui| {
+        let labels = Density::ALL.map(Density::label);
+        let chosen = Density::ALL.iter().position(|d| *d == p.density);
+        if let Some(i) = controls::chips_wrapped(ui, "density", &labels, chosen.unwrap_or(1), 32.0)
+        {
+            p.density = Density::ALL[i];
+        }
+    });
     controls::switch_row(
         ui,
         "participant-names",
@@ -466,14 +464,24 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
         &mut p.participant_names,
         false,
     );
-    controls::switch_row(
-        ui,
-        "reduced-motion",
-        texts::appearance_reduced_motion(),
-        Some(texts::appearance_reduced_motion_hint()),
-        &mut p.reduced_motion,
-        false,
-    );
+    let name = texts::appearance_saturation();
+    let hint = texts::appearance_saturation_hint();
+    stacked_row(ui, "saturation-hint", name, hint, |ui| {
+        let options = Saturation::ALL.map(|s| (s.key().to_owned(), s.label().to_owned()));
+        let mut key = p.saturation.key().to_owned();
+        if stacked_select(ui, "saturation", name, &options, &mut key) {
+            p.saturation = Saturation::from_key(&key).unwrap_or_default();
+        }
+    });
+    let name = texts::appearance_reduced_motion();
+    let hint = p.motion.hint(ui.ctx());
+    stacked_row(ui, "reduced-motion-hint", name, hint, |ui| {
+        let options = Motion::ALL.map(|m| (m.key().to_owned(), m.label().to_owned()));
+        let mut key = p.motion.key().to_owned();
+        if stacked_select(ui, "reduced-motion", name, &options, &mut key) {
+            p.motion = Motion::parse(&key);
+        }
+    });
     controls::switch_row(
         ui,
         "dm-preview",
@@ -482,9 +490,74 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
         &mut p.dm_preview,
         false,
     );
+    let name = texts::appearance_app_icon();
+    let hint = texts::appearance_app_icon_hint();
+    stacked_row(ui, "app-icon-hint", name, hint, |ui| {
+        controls::row(ui, 10.0, 37.0, |ui| {
+            let (rect, _) = ui.allocate_exact_size(egui::Vec2::splat(37.0), Sense::hover());
+            app_icon::paint(ui, rect, corner(Theme::of(ui.ctx()).radius.md));
+            let options = AppIcon::ALL.map(|i| (i.key().to_owned(), i.label().to_owned()));
+            let mut key = p.app_icon.key().to_owned();
+            if stacked_select(ui, "app-icon", name, &options, &mut key) {
+                p.app_icon = AppIcon::parse(&key);
+            }
+        });
+    });
     if p != before {
         prefs::update(ui.ctx(), |x| *x = p);
     }
+    super::messages::group(ui, app, &mut s.messages);
+}
+
+/// `.settings-row--stacked`: the name, its hint, the control below and the
+/// hairline.
+fn stacked_row(
+    ui: &mut Ui,
+    hint_id: &'static str,
+    name: &str,
+    hint: &str,
+    control: impl FnOnce(&mut Ui),
+) {
+    let c = Theme::of(ui.ctx()).c;
+    let width = ui.available_width();
+    let left = ui.cursor().left();
+    ui.add_space(12.0);
+    controls::paint(ui, ui.cursor().min, name, text::UI, c.text);
+    ui.add_space(text::UI.line_px() + 4.0);
+    controls::read_paragraph(
+        ui,
+        hint_id,
+        egui::Role::Label,
+        hint,
+        controls::HINT,
+        c.muted,
+        width,
+    );
+    ui.add_space(10.0);
+    control(ui);
+    ui.add_space(12.0);
+    let bottom = ui.cursor().min.y;
+    crate::widgets::rule_h(ui.painter(), c.border, left..=left + width, bottom);
+    ui.add_space(1.0);
+}
+
+/// The select of a [`stacked_row`], as wide as its longest option, as on the
+/// web.
+fn stacked_select(
+    ui: &mut Ui,
+    id: &str,
+    name: &str,
+    options: &[(String, String)],
+    key: &mut String,
+) -> bool {
+    let c = Theme::of(ui.ctx()).c;
+    let widest = options
+        .iter()
+        .map(|(_, label)| Block::single(ui, label, text::BODY, c.text).width())
+        .fold(0.0, f32::max);
+    controls::column(ui, widest + 12.0 + 34.0, |ui| {
+        controls::select_named(ui, id, Some(name), options, key)
+    })
 }
 
 /// The language a save is under way for (`changeAccountLocale`'s `next`).
@@ -509,7 +582,7 @@ pub fn settle_language(
     client: &gelabber_client::Client,
     confirmed: impl FnOnce() -> Option<String>,
 ) {
-    let op = client.with_state(|st| st.op("locale").cloned());
+    let op = client.with_state(|st| st.op(LANGUAGE_OP).cloned());
     settle_on(ctx, op.as_ref(), confirmed);
 }
 
@@ -548,21 +621,23 @@ fn language_section(ui: &mut Ui, app: &mut AppCtx, s: &mut State, cards: Cards) 
     // Again here, on the same reading as the status line: an answer that
     // came after the app's call this frame goes back before the status line
     // takes its words.
-    let op = app.client.with_state(|st| st.op("locale").cloned());
-    settle_on(ui.ctx(), op.as_ref(), || Some(confirmed));
-    if s.language_saving.is_some() {
+    let [language, clock] = app
+        .client
+        .with_state(|st| [LANGUAGE_OP, TIME_FORMAT_OP].map(|key| st.op(key).cloned()));
+    settle_on(ui.ctx(), language.as_ref(), || Some(confirmed));
+    s.language_saving.retain(|key| {
+        let op = if *key == LANGUAGE_OP {
+            &language
+        } else {
+            &clock
+        };
         match op {
-            Some(OpState::Done) => {
-                s.language_saving = None;
-                s.language_status.success(ui, common::saved());
-            }
-            Some(OpState::Failed(_)) => {
-                s.language_saving = None;
-                s.language_status.error(ui, common::not_saved());
-            }
-            _ => {}
+            Some(OpState::Done) => s.language_status.success(ui, common::saved()),
+            Some(OpState::Failed(_)) => s.language_status.error(ui, common::not_saved()),
+            _ => return true,
         }
-    }
+        false
+    });
     let theme = Theme::of(ui.ctx());
     let c = &theme.c;
     controls::section_legend(
@@ -673,26 +748,88 @@ fn language_section(ui: &mut Ui, app: &mut AppCtx, s: &mut State, cards: Cards) 
     // Not held back while a choice saves: the newest choice is the one kept.
     if let Some(next) = chosen {
         choose_language(ui.ctx(), app.client, next);
-        s.language_saving = Some(next);
-        s.language_status.clear();
+        s.saves(LANGUAGE_OP);
     }
     ui.add_space(10.0);
     controls::hint(ui, language::hint());
+    if crate::app::account_time_format(app.session, app.client).is_some() {
+        time_format_row(ui, app.client, s);
+    }
     let w = ui.available_width();
     s.language_status.ui(ui, w);
     ui.add_space(24.0 + 32.0);
 }
 
+/// "Zeitformat" (GEL-260): the clock every time of day is written on, with
+/// what it makes of an afternoon's.
+fn time_format_row(ui: &mut Ui, client: &gelabber_client::Client, s: &mut State) {
+    let afternoon = intl::DateTime {
+        year: 2026,
+        month: 1,
+        day: 1,
+        weekday: 3,
+        hour: 14,
+        minute: 30,
+    };
+    let name = language::time_label();
+    let example = language::time_example(&intl::format_time(&afternoon));
+    stacked_row(ui, "time-format-hint", name, &example, |ui| {
+        let options =
+            TimeFormat::ALL.map(|f| (f.as_str().to_owned(), language::time_format(f).to_owned()));
+        let mut key = intl::time_format().as_str().to_owned();
+        if stacked_select(ui, "time-format", name, &options, &mut key)
+            && let Some(next) = TimeFormat::parse(&key)
+        {
+            intl::set_time_format(next);
+            client.set_time_format(next.as_str());
+            ui.data_mut(|d| d.insert_temp(time_format_saving_id(), next));
+            s.saves(TIME_FORMAT_OP);
+        }
+    });
+}
+
+/// The time format a save is under way for, beside the app as
+/// [`language_saving_id`] is.
+fn time_format_saving_id() -> Id {
+    Id::unique("gelabber-time-format-saving")
+}
+
+/// Run by the app each frame: writes times on the clock being saved, else on
+/// the one the server last confirmed. Signing out keeps the last one.
+pub fn show_time_format(
+    ctx: &egui::Context,
+    client: &gelabber_client::Client,
+    session: &crate::app::Session,
+) {
+    if session.user().is_none() {
+        return;
+    }
+    let saving = client.with_state(|st| matches!(st.op(TIME_FORMAT_OP), Some(OpState::Pending)));
+    let chosen = ctx
+        .data(|d| d.get_temp(time_format_saving_id()))
+        .filter(|_| saving);
+    let format = chosen.or_else(|| crate::app::account_time_format(session, client));
+    intl::set_time_format(format.unwrap_or_default());
+}
+
 #[cfg(test)]
 mod tab_tests {
+    use egui::accesskit::Role;
     use egui_kittest::kittest::{NodeT, Queryable};
-    use gelabber_i18n::Locale;
+    use gelabber_i18n::intl::{self, TimeFormat};
+    use gelabber_i18n::{Locale, settings as texts};
     use serde_json::json;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
 
     use crate::app::testkit::{
-        FakeApi, Reply, click, focused_label, launcher, lena, wait_for, wait_for_label, workspace,
+        FakeApi, Reply, click, click_role, focused_label, launcher, lena, wait_for, wait_for_label,
+        wait_until_idle, workspace,
     };
+    use crate::app_icon::AppIcon;
     use crate::platform::paths::testing::TempConfig;
+    use crate::screens::settings::prefs::{self, MessageDisplay, MessageScale, Motion};
+    use crate::theme::{Saturation, Theme};
 
     /// Lena, German; `PUT /me/locale` saves or fails.
     fn language_api(saves: bool) -> FakeApi {
@@ -734,6 +871,85 @@ mod tab_tests {
             Some(Locale::En),
             "the next start shows it too"
         );
+    }
+
+    /// GEL-260: Lena, German, with a time format; `PUT /me/locale` waits for
+    /// `answer`, then saves or fails.
+    fn clock_api(saves: bool, answer: Arc<AtomicBool>) -> FakeApi {
+        let mut user = lena();
+        user["time_format"] = "auto".into();
+        FakeApi::with_gateway(true, move |method, path, body| match (method, path) {
+            ("GET", "/auth/session") => Some(Reply::json(
+                json!({"user": user, "csrf_token": "csrf", "operator": false}),
+            )),
+            ("GET", "/me") => Some(Reply::json(user.clone())),
+            ("PUT", "/me/locale") => {
+                while !answer.load(Ordering::Relaxed) {
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                }
+                if !saves {
+                    return Some(Reply::error(500, "internal"));
+                }
+                assert_eq!(body, r#"{"time_format":"h12"}"#);
+                Some(Reply::json(json!({"locale": "de", "time_format": "h12"})))
+            }
+            _ => workspace(method, path),
+        })
+    }
+
+    const EXAMPLE_24: &str = "Uhrzeiten sehen so aus: 14:30";
+    const EXAMPLE_12: &str = "Uhrzeiten sehen so aus: 2:30 PM";
+
+    /// A time format shows at once, before the server answers, and is saved
+    /// with the account; another device's choice shows without a reload.
+    #[test]
+    fn a_time_format_shows_at_once_is_saved_and_follows_other_devices() {
+        let _locale = gelabber_i18n::on_this_thread(Locale::De);
+        let _clock = intl::clock_on_this_thread(TimeFormat::Auto);
+        let _config = TempConfig::new("time-format-saved");
+        let answer = Arc::new(AtomicBool::new(false));
+        let api = clock_api(true, answer.clone());
+        let mut harness = launcher(&api, "/settings/appearance");
+        wait_for_label(&mut harness, EXAMPLE_24);
+        click_role(&mut harness, Role::ComboBox, "Zeitformat");
+        click_role(&mut harness, Role::ListBoxOption, "12 Stunden");
+        wait_for_label(&mut harness, EXAMPLE_12);
+        answer.store(true, Ordering::Relaxed);
+        wait_for_label(&mut harness, "Gespeichert.");
+        assert_eq!(intl::time_format(), TimeFormat::H12);
+        api.gateway.push(json!({"op": "tf", "f": "h23"}));
+        wait_for_label(&mut harness, EXAMPLE_24);
+        assert_eq!(intl::time_format(), TimeFormat::H23);
+    }
+
+    #[test]
+    fn a_failed_time_format_save_goes_back() {
+        let _locale = gelabber_i18n::on_this_thread(Locale::De);
+        let _clock = intl::clock_on_this_thread(TimeFormat::Auto);
+        let _config = TempConfig::new("time-format-failed");
+        let answer = Arc::new(AtomicBool::new(false));
+        let api = clock_api(false, answer.clone());
+        let mut harness = launcher(&api, "/settings/appearance");
+        wait_for_label(&mut harness, EXAMPLE_24);
+        click_role(&mut harness, Role::ComboBox, "Zeitformat");
+        click_role(&mut harness, Role::ListBoxOption, "12 Stunden");
+        wait_for_label(&mut harness, EXAMPLE_12);
+        answer.store(true, Ordering::Relaxed);
+        wait_for_label(&mut harness, "Nicht gespeichert – erneut versuchen");
+        assert!(harness.query_by_label(EXAMPLE_24).is_some());
+        assert_eq!(intl::time_format(), TimeFormat::Auto);
+    }
+
+    /// A v0.31 server knows no time format (remove in v0.33).
+    #[test]
+    fn a_server_without_time_formats_offers_none() {
+        let _locale = gelabber_i18n::on_this_thread(Locale::De);
+        let _config = TempConfig::new("time-format-unknown");
+        let api = language_api(true);
+        let mut harness = launcher(&api, "/settings/appearance");
+        wait_for_label(&mut harness, "Sprache");
+        wait_until_idle(&mut harness);
+        assert!(harness.query_by_label("Zeitformat").is_none());
     }
 
     /// A failed save goes back to the account's language and says so.
@@ -812,16 +1028,16 @@ mod tab_tests {
         let (held, loads) = (release.clone(), Arc::new(AtomicUsize::new(0)));
         let counted = loads.clone();
         let api = FakeApi::start(true, move |method, path, body| match (method, path) {
-            ("GET", "/me/themes") if counted.fetch_add(1, Ordering::SeqCst) == 0 => {
+            ("GET", "/me/themes/v2") if counted.fetch_add(1, Ordering::SeqCst) == 0 => {
                 Some(Reply::error(500, "internal"))
             }
-            ("GET", "/me/themes") => {
+            ("GET", "/me/themes/v2") => {
                 while !held.load(Ordering::Relaxed) {
                     std::thread::sleep(std::time::Duration::from_millis(5));
                 }
                 workspace(method, path)
             }
-            ("PUT", "/me/themes") => Some(Reply::json(serde_json::from_str(body).unwrap())),
+            ("PUT", "/me/themes/v2") => Some(Reply::json(serde_json::from_str(body).unwrap())),
             _ => workspace(method, path),
         });
         let mut harness = launcher(&api, "/settings/appearance");
@@ -871,7 +1087,109 @@ mod tab_tests {
         wait_for(&mut harness, "the document", |h| !light(h));
         click(&mut harness, "Hell");
         wait_for_label(&mut harness, "Gespeichert.");
-        assert!(api.saw("PUT /me/themes"));
+        assert!(api.saw("PUT /me/themes/v2"));
+    }
+
+    /// GEL-252: the hint under "Bewegung reduzieren" follows the choice, and
+    /// says when the system's own setting cannot be read.
+    #[test]
+    fn the_motion_setting_says_what_the_choice_does() {
+        use crate::platform::motion::set_system;
+        let _locale = gelabber_i18n::on_this_thread(Locale::De);
+        let _config = TempConfig::new("appearance-motion");
+        let api = FakeApi::start(true, |method, path, _| workspace(method, path));
+        let mut harness = launcher(&api, "/settings/appearance");
+        // Nothing tells the system's setting here yet.
+        wait_for_label(&mut harness, texts::appearance_motion_system_unknown_hint());
+        set_system(&harness.ctx, Some(true));
+        wait_for_label(&mut harness, texts::appearance_motion_system_hint());
+        let below = harness.query_all_by_label("Nachrichtenvorschau in der DM-Liste");
+        below.last().expect("the row below").scroll_to_me();
+        wait_until_idle(&mut harness);
+        for (choice, label, hint) in [
+            (
+                Motion::Reduce,
+                "Reduzieren",
+                "Animationen stehen still, auch wenn dein Gerät sie erlaubt.",
+            ),
+            (
+                Motion::Full,
+                "Nicht reduzieren",
+                "Animationen laufen, auch wenn dein Gerät sie reduziert.",
+            ),
+        ] {
+            click_role(&mut harness, Role::ComboBox, "Bewegung reduzieren");
+            click_role(&mut harness, Role::ListBoxOption, label);
+            wait_for_label(&mut harness, hint);
+            assert_eq!(prefs::get(&harness.ctx).motion, choice);
+        }
+    }
+
+    /// GEL-214: the choice is kept on this device.
+    #[test]
+    fn the_app_icon_is_chosen_from_its_variants() {
+        let _locale = gelabber_i18n::on_this_thread(Locale::De);
+        let _config = TempConfig::new("appearance-app-icon");
+        let api = FakeApi::start(true, |method, path, _| workspace(method, path));
+        let mut harness = launcher(&api, "/settings/appearance");
+        wait_for_label(&mut harness, texts::appearance_app_icon_hint());
+        harness
+            .get_by_role_and_label(Role::ComboBox, "App-Symbol")
+            .scroll_to_me();
+        wait_until_idle(&mut harness);
+        for (label, icon) in [("Hell", AppIcon::Light), ("Dunkel", AppIcon::Dark)] {
+            click_role(&mut harness, Role::ComboBox, "App-Symbol");
+            click_role(&mut harness, Role::ListBoxOption, label);
+            assert_eq!(prefs::app_icon(&harness.ctx), icon);
+        }
+    }
+
+    /// GEL-248: the choice shows at once and is kept on this device.
+    #[test]
+    fn the_colour_saturation_is_chosen_here() {
+        let _locale = gelabber_i18n::on_this_thread(Locale::De);
+        let _config = TempConfig::new("appearance-saturation");
+        let api = FakeApi::start(true, |method, path, _| workspace(method, path));
+        let mut harness = launcher(&api, "/settings/appearance");
+        wait_for_label(&mut harness, texts::appearance_saturation_hint());
+        harness
+            .get_by_role_and_label(Role::ComboBox, "Farbsättigung")
+            .scroll_to_me();
+        wait_until_idle(&mut harness);
+        let grey = |color: egui::Color32| color.r() == color.g() && color.g() == color.b();
+        assert!(!grey(Theme::of(&harness.ctx).c.accent));
+        click_role(&mut harness, Role::ComboBox, "Farbsättigung");
+        click_role(&mut harness, Role::ListBoxOption, "0 % (Graustufen)");
+        wait_for(&mut harness, "the grey theme", |h| {
+            grey(Theme::of(&h.ctx).c.accent)
+        });
+        assert_eq!(prefs::saturation(&harness.ctx), Saturation::None);
+    }
+
+    /// GEL-240: both are kept, and the hint says what the display does.
+    #[test]
+    fn the_message_display_and_text_size_are_chosen_here() {
+        let _locale = gelabber_i18n::on_this_thread(Locale::De);
+        let _config = TempConfig::new("appearance-messages");
+        let api = FakeApi::start(true, |method, path, _| workspace(method, path));
+        let mut harness = launcher(&api, "/settings/appearance");
+        wait_for_label(&mut harness, "Mit Avatar, Name und Zeit über dem Text.");
+        let below = harness.query_all_by_label("Textgröße der Nachrichten");
+        below.last().expect("the row below").scroll_to_me();
+        wait_until_idle(&mut harness);
+        click_role(&mut harness, Role::ComboBox, "Nachrichtenanzeige");
+        click_role(&mut harness, Role::ListBoxOption, "Kompakt");
+        wait_for_label(
+            &mut harness,
+            "Zeit, Name und Text in einer Zeile, ohne Avatare.",
+        );
+        click_role(&mut harness, Role::ComboBox, "Textgröße der Nachrichten");
+        click_role(&mut harness, Role::ListBoxOption, "87,5 %");
+        harness.run_steps(4);
+        let kept = prefs::get(&harness.ctx);
+        assert_eq!(kept.message_display, MessageDisplay::Compact);
+        assert_eq!(kept.message_scale, MessageScale::Percent87);
+        assert_eq!(harness.ctx.zoom_factor(), 1.0);
     }
 
     /// The area's heading holds the focus on arrival, then the controls
@@ -906,10 +1224,14 @@ mod tab_tests {
                 "Dunkel",
                 "Weitere Themes",
                 "Textgröße",
-                "Kompakte Sprachkanäle",
+                "Nachrichtenanzeige",
+                "Textgröße der Nachrichten",
+                "Komfortabel",
                 "Teilnehmernamen immer anzeigen",
+                "Farbsättigung",
                 "Bewegung reduzieren",
-                "Nachrichtenvorschau in der DM-Liste"
+                "Nachrichtenvorschau in der DM-Liste",
+                "App-Symbol"
             ]
         );
     }

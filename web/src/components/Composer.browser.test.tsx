@@ -55,12 +55,16 @@ import { ServerEmojiContext } from "./serverEmojiContext.ts";
 import { typed } from "./shortcutSheet.testing.ts";
 import type { ServerEmoji } from "../servers/types.ts";
 import type { ComposerHandle } from "./messagePaneContext.ts";
-// The field's height comes from the stylesheet, with the app's box model
-// (Tailwind's preflight).
+// The field's size comes from the stylesheet, with the app's box model
+// (Tailwind's preflight) and its `sr-only`: the paperclip's file inputs take
+// no room beside the field.
 import "./chat.css";
 
 const boxes = document.createElement("style");
-boxes.textContent = "*, ::before, ::after { box-sizing: border-box; }";
+boxes.textContent = `
+  *, ::before, ::after { box-sizing: border-box; }
+  .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; }
+`;
 document.head.append(boxes);
 
 let channel = 0;

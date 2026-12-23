@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { setLocale } from "../i18n/locale.ts";
+import { LIST_SIZES } from "../interface/density.ts";
 import type { ServerRole } from "../servers/types.ts";
 import type { PresenceStatus } from "../ws/protocol.ts";
 import {
@@ -62,6 +63,25 @@ describe("member groups", () => {
       ["Abwesend", ["Bob"]],
       ["Offline", ["Cy"]],
     ]);
+  });
+
+  it("lists bots apart, whatever role they hold, before who is offline (GEL-292)", () => {
+    const groups = groupMembers(
+      [
+        member("a", "Ada"),
+        { ...member("w", "Wetter", ["mods"]), bot: true },
+        member("c", "Cy"),
+      ],
+      status({ a: "o" }),
+      { roles: [role("mods", 0, true)] },
+    );
+    expect(shape(groups)).toEqual([
+      ["Online", ["Ada"]],
+      ["Bots", ["Wetter"]],
+      ["Offline", ["Cy"]],
+    ]);
+    // Not dimmed like someone offline.
+    expect(groups[1]!.members[0]!.presence).toBe("o");
   });
 
   it("lists do not disturb with the online members (#590)", () => {
@@ -168,7 +188,10 @@ describe("member list rows", () => {
       group("o", "a"),
       group("x", "b"),
     ]);
-    expect(memberRowEstimate(first)).toBeLessThan(memberRowEstimate(second));
-    expect(memberRowEstimate(undefined)).toBe(0);
+    const { comfortable } = LIST_SIZES;
+    expect(memberRowEstimate(first, comfortable)).toBeLessThan(
+      memberRowEstimate(second, comfortable),
+    );
+    expect(memberRowEstimate(undefined, comfortable)).toBe(0);
   });
 });

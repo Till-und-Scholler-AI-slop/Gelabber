@@ -5,6 +5,7 @@ import type { DmCandidate } from "../dms/people.ts";
 import type { Conversation } from "../dms/types.ts";
 import type { Friend } from "../friends/types.ts";
 import type { Badge } from "../messages/notifyLevel.ts";
+import type { ReadState } from "../messages/readState.ts";
 import type { Server, ServerDetail } from "../servers/types.ts";
 import { parseInvite, type ForeignInvite } from "../servers/inviteCode.ts";
 import { channelOrder } from "../servers/rows.ts";
@@ -39,6 +40,10 @@ export type SwitchEntry = {
     | "server"
     | "text"
     | "voice"
+    | "forum"
+    | "media"
+    /** A forum post the user follows (GEL-272). */
+    | "post"
     | "dm"
     | "person"
     | "setting"
@@ -46,8 +51,8 @@ export type SwitchEntry = {
     | "invite"
     | "external";
   label: string;
-  /** Where it is: the server of a channel, one a person shares, the area of
-   *  a setting. */
+  /** Where it is: the server of a channel, the forum of a post, a server a
+   *  person shares, the area of a setting. */
   detail: string | null;
   target: SwitchTarget;
   badge: Badge;
@@ -72,8 +77,8 @@ const SHOWN = 50;
 const NO_BADGE: Badge = { count: 0, dot: false };
 
 /**
- * Every server, the channels of the servers whose details are loaded and
- * every direct message. The conversation or server overview open right now is
+ * Every server, the channels and followed posts of the servers whose details
+ * are loaded and every direct message. The conversation or server overview open right now is
  * left out, a conversation also from its server's badge.
  */
 export function switchEntries({
@@ -86,6 +91,7 @@ export function switchEntries({
   viewer,
   nicknames = new Map(),
   people = [],
+  reads = [],
 }: {
   servers: readonly Server[];
   details: readonly ServerDetail[];
@@ -103,6 +109,8 @@ export function switchEntries({
   nicknames?: ReadonlyMap<string, string>;
   /** Whose other names find their direct message. */
   people?: readonly DmCandidate[];
+  /** The unread rows, for the posts the user follows. */
+  reads?: readonly ReadState[];
 }): SwitchEntry[] {
   const entries: SwitchEntry[] = [];
   const otherNames = new Map(people.map((one) => [one.id, one.otherNames]));
@@ -141,6 +149,29 @@ export function switchEntries({
             avatar: otherMembers(dm, viewer)[0]?.avatar_url ?? null,
           },
     );
+  }
+  const channels = details.flatMap((detail) => detail.channels);
+  for (const row of reads.toSorted(
+    (a, b) => (b.latest_order ?? 0) - (a.latest_order ?? 0),
+  )) {
+    const forum =
+      row.forum_id !== undefined &&
+      row.channel_id !== current &&
+      channels.find((channel) => channel.id === row.forum_id);
+    if (!forum || row.title === undefined) continue;
+    entries.push({
+      id: `channel:${row.channel_id}`,
+      kind: "post",
+      // A media channel's post may have no title (GEL-276).
+      label: row.title || forum.name,
+      detail: forum.name,
+      target: {
+        kind: "channel",
+        serverId: forum.server_id,
+        channelId: row.channel_id,
+      },
+      badge: badges.get(row.channel_id) ?? NO_BADGE,
+    });
   }
   for (const server of servers) {
     const detail = details.find((row) => row.id === server.id);
@@ -323,7 +354,7 @@ export function rankEntries<Entry extends SwitchEntry>(
 
 /** What a query's first character narrows the switcher to. */
 const PREFIXES: ReadonlyMap<string, readonly SwitchEntry["kind"][]> = new Map([
-  ["#", ["text"]],
+  ["#", ["text", "forum", "media", "post"]],
   ["!", ["voice"]],
   ["*", ["server"]],
   ["@", ["dm", "person"]],

@@ -29,8 +29,10 @@ const gif: LinkPreview = {
   image: { url: TWO_FRAMES, width: 120, height: 80, animated: true },
 };
 
-function reduceMotion(reducedMotion: boolean) {
-  useInterfacePreferences.getState().patch({ reducedMotion });
+function reduceMotion(reduce: boolean) {
+  useInterfacePreferences
+    .getState()
+    .patch({ motion: reduce ? "reduce" : "system" });
 }
 
 const toggle = () => page.getByRole("button", { name: "katze.gif, Animation" });

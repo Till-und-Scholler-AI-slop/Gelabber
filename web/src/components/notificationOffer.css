@@ -63,11 +63,6 @@
     translate: 0 6px;
   }
 }
-@media (prefers-reduced-motion: reduce) {
-  .gel-offer {
-    transition: none;
-  }
-}
 /* Says the sentence once to a screen reader, without the buttons. */
 .gel-offer__announce {
   position: absolute;

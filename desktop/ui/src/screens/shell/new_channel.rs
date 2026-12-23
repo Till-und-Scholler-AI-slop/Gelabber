@@ -37,11 +37,11 @@ pub struct NewInList {
 /// whatever its kind and case.
 pub(super) fn name_in_use(
     raw: &str,
-    voice: bool,
+    kind: ChannelKind,
     channels: &[Channel],
     except: Option<Uuid>,
 ) -> bool {
-    let name = if voice {
+    let name = if kind == ChannelKind::Voice {
         raw.trim().to_lowercase()
     } else {
         dialogs::slug(raw)
@@ -52,17 +52,19 @@ pub(super) fn name_in_use(
             .any(|ch| Some(ch.id) != except && ch.name().to_lowercase() == name)
 }
 
-/// The name a copy of `source` starts with: "-2" after a text channel's,
-/// " 2" after a voice channel's, or the next number that is free.
+/// The name a copy of `source` starts with: " 2" after a voice channel's,
+/// "-2" after any other's, or the next number that is free.
 pub(super) fn copy_name(source: &Channel, channels: &[Channel]) -> String {
-    let voice = source.kind == ChannelKind::Voice;
-    let gap = if voice { ' ' } else { '-' };
+    let gap = match source.kind {
+        ChannelKind::Voice => ' ',
+        _ => '-',
+    };
     let mut n = 2;
     loop {
         let end = format!("{gap}{n}");
         let start = source.name().chars().take(NAME_MAX - end.len());
         let name: String = start.chain(end.chars()).collect();
-        if !name_in_use(&name, voice, channels, None) {
+        if !name_in_use(&name, source.kind, channels, None) {
             return name;
         }
         n += 1;
@@ -82,7 +84,7 @@ pub(super) fn create(ctx: &egui::Context, app: &AppCtx, server: Uuid, new: NewCh
     state::with(ctx, |s| s.creating_channel = Some(creating));
 }
 
-/// Once the server has the new channel: a text channel opens, a voice
+/// Once the server has the new channel: a text channel or forum opens, a voice
 /// channel is to be shown in the channel list. Neither once the user has
 /// gone elsewhere, nor the row once a dialog has opened.
 pub(super) fn settle(ctx: &egui::Context, app: &mut AppCtx) {

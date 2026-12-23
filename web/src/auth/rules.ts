@@ -13,6 +13,7 @@ import { isUploadedAvatar } from "./avatarUrl.ts";
 import { translate } from "../i18n/catalog.ts";
 import { auth } from "../i18n/catalogs/auth.ts";
 import { chat } from "../i18n/catalogs/chat.ts";
+import { servers } from "../i18n/catalogs/servers.ts";
 import {
   formatDate,
   formatRelative,
@@ -27,6 +28,11 @@ import {
   statusPatch,
   type StatusDraft,
 } from "../profile/status.ts";
+import {
+  BOTS_MAX,
+  WEBHOOKS_PER_CHANNEL,
+  WEBHOOKS_PER_SERVER,
+} from "../servers/rules.ts";
 import { holdSentence } from "../servers/timeout.ts";
 import { PasskeyPromptError } from "./passkeys.ts";
 import { normaliseUsername, validateUsername } from "./username.ts";
@@ -39,6 +45,7 @@ import type {
   ProfilePatch,
   User,
 } from "./types.ts";
+import { forums } from "../i18n/catalogs/forums.ts";
 
 export const PASSWORD_MIN = 8;
 export const PASSWORD_MAX = 128;
@@ -405,6 +412,7 @@ export function validateCardForm(
 }
 
 type FieldName =
+  | "tag_ids"
   | "email"
   | "password"
   | "current_password"
@@ -463,7 +471,11 @@ type FieldName =
   | "role_ids"
   | "invitation"
   | "code"
-  | "blocked_name_words";
+  | "blocked_name_words"
+  | "title"
+  | "starts_at"
+  | "ends_at"
+  | "channel_id";
 
 type LabelKey = Extract<keyof typeof auth.de, `fieldLabel.${string}`>;
 
@@ -501,6 +513,7 @@ const FIELD_LABEL: Record<FieldName, LabelKey> = {
   reason: "fieldLabel.reason",
   description: "fieldLabel.description",
   topic: "fieldLabel.topic",
+  tag_ids: "fieldLabel.tagIds",
   welcome_text: "fieldLabel.welcomeText",
   rules_text: "fieldLabel.rulesText",
   tag: "fieldLabel.tag",
@@ -528,6 +541,10 @@ const FIELD_LABEL: Record<FieldName, LabelKey> = {
   invitation: "fieldLabel.invitation",
   code: "fieldLabel.code",
   blocked_name_words: "fieldLabel.blockedNameWords",
+  title: "fieldLabel.title",
+  starts_at: "fieldLabel.startsAt",
+  ends_at: "fieldLabel.endsAt",
+  channel_id: "fieldLabel.channelId",
 };
 
 /** The paging and filter fields of the lists the API pages: no form shows
@@ -666,8 +683,14 @@ export function fieldMessage(
         ? translate(auth, "fieldError.untilPast")
         : labelled(field, "fieldError.invalid");
     case "too_soon":
+      if (field === "starts_at")
+        return translate(servers, "events.startTooSoon");
+      if (field === "ends_at") return translate(servers, "events.endTooSoon");
       return translate(chat, "schedule.tooSoon");
     case "too_late":
+      if (field === "starts_at")
+        return translate(servers, "events.startTooLate");
+      if (field === "ends_at") return translate(servers, "events.endTooLate");
       return translate(
         chat,
         field === "remind_at" ? "bookmarks.tooLate" : "schedule.tooLate",
@@ -860,18 +883,33 @@ export function errorMessage(code: ApiErrorCode): string {
       return translate(auth, "error.blocksFull");
     case "gif_favourites_full":
       return translate(auth, "error.gifFavouritesFull");
+    case "whiteboard_full":
+      return translate(servers, "whiteboard.full");
     case "scheduled_full":
       return translate(chat, "error.scheduledFull");
     case "pins_full":
       return translate(chat, "error.pinsFull");
+    case "post_closed":
+      return translate(forums, "error.postClosed");
+    case "forum_tags_full":
+      return translate(forums, "error.tagsFull");
     case "bookmarks_full":
       return translate(chat, "error.bookmarksFull");
+    case "events_full":
+      return translate(servers, "error.eventsFull");
     case "accounts_full":
       return translate(auth, "error.accountsFull");
     case "role_hierarchy":
       return translate(auth, "error.roleHierarchy");
     case "permission_not_held":
       return translate(auth, "error.permissionNotHeld");
+    case "bots_full":
+      return translate(auth, "error.botsFull", { max: BOTS_MAX });
+    case "webhooks_full":
+      return translate(auth, "error.webhooksFull", {
+        channel: WEBHOOKS_PER_CHANNEL,
+        server: WEBHOOKS_PER_SERVER,
+      });
     case "own_manage_server":
       return translate(auth, "error.ownManageServer");
     case "administrator_owner_only":
@@ -892,6 +930,10 @@ export function errorMessage(code: ApiErrorCode): string {
       return translate(auth, "error.dmsPaused");
     case "group_full":
       return translate(auth, "error.groupFull");
+    case "call_unavailable":
+      return translate(auth, "error.callUnavailable");
+    case "call_over":
+      return translate(auth, "error.callOver");
     case "group_member_refused":
       return translate(auth, "error.groupMemberRefused");
   }

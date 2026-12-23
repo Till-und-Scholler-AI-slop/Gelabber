@@ -63,7 +63,7 @@ pub fn reach(
     let online = online.filter(|_| !everyone);
     let count = audience
         .iter()
-        .filter(|m| m.is_person() && Some(m.id) != me)
+        .filter(|m| m.is_person() && !m.is_bot() && Some(m.id) != me)
         .filter(|m| online.is_none_or(|online| online.contains(&m.id)))
         .count();
     (count > 0).then_some(Reach {
@@ -89,8 +89,8 @@ pub enum Answer {
     Edit,
 }
 
-/// The bar above the field, for this draft. It has the keyboard: Enter
-/// sends.
+/// The bar above the field, or in "Neuer Beitrag" above its buttons, for
+/// this draft. It has the keyboard: Enter sends.
 pub struct Question {
     pub draft: String,
     /// When the message is to go out; `None` sends it now.
@@ -100,6 +100,8 @@ pub struct Question {
     bar: f32,
     /// "Senden" ("Planen") takes the keyboard with the next frame.
     focus: bool,
+    /// One of its buttons has the keyboard, as the last frame drew it.
+    keyed: bool,
 }
 
 /// The space under the bar.
@@ -114,7 +116,13 @@ impl Question {
             reach,
             bar: control::SM + 2.0 * PAD,
             focus: true,
+            keyed: false,
         }
+    }
+
+    /// Esc is its answer, not the dialog's around it.
+    pub fn takes_esc(&self) -> bool {
+        self.keyed
     }
 
     /// The height it takes above the field.
@@ -196,8 +204,8 @@ impl Question {
             send.request_focus();
         }
         let has_keys = |id| ui.memory(|m| m.has_focus(id) || m.had_focus_last_frame(id));
-        let escaped = (has_keys(edit.id) || has_keys(send.id))
-            && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape));
+        self.keyed = has_keys(edit.id) || has_keys(send.id);
+        let escaped = self.keyed && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape));
         if send.clicked() {
             Some(Answer::Send)
         } else {

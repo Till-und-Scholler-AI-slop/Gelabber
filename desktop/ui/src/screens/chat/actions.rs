@@ -10,6 +10,7 @@ use super::{
     mentions, place, player, poll_dialogs, row, text_file,
 };
 use crate::app::AppCtx;
+use crate::screens::settings::themes;
 use crate::task::{Pending, poll};
 use egui::Ui;
 use gelabber_client::{Client, FileEdit, same_reaction};
@@ -406,6 +407,10 @@ pub(super) fn row_action(
             attachments::MediaAction::ExpandText(id, on) => text_file::expand(ui.ctx(), id, on),
             attachments::MediaAction::OpenText(att) => {
                 pane.text_view = Some(text_file::TextView::new(*att));
+            }
+            attachments::MediaAction::TryTheme(theme) => themes::try_on_file(ui.ctx(), *theme),
+            attachments::MediaAction::KeepTheme(theme) => {
+                themes::keep_file(ui.ctx(), app, *theme);
             }
             attachments::MediaAction::RemovePreviews(id) => client.suppress_previews(id),
         },

@@ -32,14 +32,14 @@ async function uploaded({ animationFails = false } = {}) {
 }
 
 beforeEach(() => {
-  useInterfacePreferences.getState().patch({ reducedMotion: false });
+  useInterfacePreferences.getState().patch({ motion: "system" });
 });
 // The mouse stays where a test left it, and a picture that appears under it
 // plays: move it away, and unmount before motion is allowed again.
 afterEach(async () => {
   if (picture.query()) await userEvent.unhover(picture);
   await cleanup();
-  useInterfacePreferences.getState().patch({ reducedMotion: false });
+  useInterfacePreferences.getState().patch({ motion: "system" });
 });
 
 describe("an uploaded animated avatar", () => {
@@ -65,7 +65,7 @@ describe("an uploaded animated avatar", () => {
   });
 
   it("never plays with less motion, not even under the mouse", async () => {
-    useInterfacePreferences.getState().patch({ reducedMotion: true });
+    useInterfacePreferences.getState().patch({ motion: "reduce" });
     const { still } = await uploaded();
     await render(<Avatar id={ADA} name="Ada" url={still} animate="always" />);
     await expect.element(picture).toHaveAttribute("src", still);

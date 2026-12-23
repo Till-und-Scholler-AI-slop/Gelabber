@@ -116,8 +116,6 @@
   /* Colours, radii, shadows and the font come from the active theme:
      themeVariables() in theme/model.ts, set on <html> by theme/startup.ts
      before the first render. index.html paints the page colour before that. */
-  /* Follows each theme's own green, which keeps its contrast (model.ts). */
-  --lr-speaking: var(--lr-online);
   --lr-media-space: 64px;
   /* Role colours (v0.10), the same in every theme, for dots and swatches,
      with an inset --lr-border ring on light themes. A name takes
@@ -147,6 +145,9 @@
   --lr-type-input-touch: 16px;
   /* The Textgröße drawn now, 0.75 to 2 (interface/preferences.ts). */
   --lr-ui-scale: 1;
+  /* The size of the messages' text, 0.875 to 1.25 (GEL-240). Only the
+     chat's rows read it (chat.css). */
+  --lr-message-font-scale: 1;
 
   /* 4px grid. */
   --lr-space-0_5: 2px;
@@ -191,6 +192,18 @@
   /* The bottom strip, its top line included: the user panel and the call
      bar beside it (room.css) share it on wide screens. */
   --lr-dock-height: 56px;
+
+  /* "Density" (GEL-236): row heights and gaps of the server rail, the
+     channel list and the member list. The virtual lists place their rows by
+     the same numbers (interface/density.ts), the desktop app draws by them
+     (theme.rs `ListSizes`). Under a finger a row is at least 44px. */
+  --lr-rail-gap: 16px;
+  --lr-list-row: 34px;
+  --lr-list-row-gap: 2px;
+  --lr-list-person: 28px;
+  --lr-list-member: 42px;
+  --lr-list-member-pad: 4px;
+  --lr-list-group-gap: 16px;
   /* Zero unless the screen has a notch or home indicator; index.html opts in
      with viewport-fit=cover. */
   --lr-safe-top: env(safe-area-inset-top, 0px);
@@ -207,20 +220,11 @@
     --lr-dock-height: 61px;
   }
 }
-/* Less motion, from the system or Gelabber's own switch: no durations and
-   no press scale. The kill switches further down also drop every running
-   transition and animation, and usePresence() unmounts at once. */
-@media (prefers-reduced-motion: reduce) {
-  :root {
-    --lr-dur-micro: 0ms;
-    --lr-dur-fast: 0ms;
-    --lr-dur: 0ms;
-    --lr-dur-large: 0ms;
-    --lr-dur-exit: 0ms;
-    --lr-dur-large-exit: 0ms;
-    --lr-press-scale: 1;
-  }
-}
+/* Less motion: no durations and no press scale. The kill switch further
+   down also drops every running transition and animation, and
+   usePresence() unmounts at once. `data-reduced-motion` is the choice in
+   the settings, else the system's (index.html, InterfacePreferences); a
+   media query would stop animations for someone who chose to keep them. */
 html[data-reduced-motion="true"] {
   --lr-dur-micro: 0ms;
   --lr-dur-fast: 0ms;
@@ -229,6 +233,24 @@ html[data-reduced-motion="true"] {
   --lr-dur-exit: 0ms;
   --lr-dur-large-exit: 0ms;
   --lr-press-scale: 1;
+}
+html[data-density="compact"] {
+  --lr-rail-gap: 12px;
+  --lr-list-row: 30px;
+  --lr-list-row-gap: 0px;
+  --lr-list-person: 24px;
+  --lr-list-member: 38px;
+  --lr-list-member-pad: 2px;
+  --lr-list-group-gap: 12px;
+}
+html[data-density="spacious"] {
+  --lr-rail-gap: 20px;
+  --lr-list-row: 38px;
+  --lr-list-row-gap: 4px;
+  --lr-list-person: 32px;
+  --lr-list-member: 46px;
+  --lr-list-member-pad: 6px;
+  --lr-list-group-gap: 20px;
 }
 html {
   zoom: var(--lr-ui-scale);
@@ -894,11 +916,11 @@ summary {
 }
 .server-rail-placeholder {
   position: static;
-  height: 60px;
+  height: calc(44px + var(--lr-rail-gap));
 }
 /* Unread direct messages above the servers (GEL-65): the person's avatar
    in a server tile, its count on the corner and the unread pill at the
-   edge. Rows of 60px as the servers', and a line before them, 16px from
+   edge. Rows as the servers', and a line before them, a tile's gap from
    the tiles on both sides. When the rail is short they give way first and
    scroll, down to one row, so the servers stay in reach (the much larger
    shrink factor; desktop rail.rs `rail_heights` splits it the same way). */
@@ -906,7 +928,7 @@ summary {
   display: flex;
   flex-direction: column;
   flex: 0 1000 auto;
-  min-height: 76px;
+  min-height: calc(60px + var(--lr-rail-gap));
   overflow-y: auto;
   overflow-x: hidden;
   width: 100%;
@@ -918,7 +940,7 @@ summary {
   flex-shrink: 0;
   align-items: center;
   justify-content: center;
-  height: 60px;
+  height: calc(44px + var(--lr-rail-gap));
 }
 /* A person stays round, also on hover: only the pill answers it. */
 .server-tile.server-dm-tile,
@@ -1013,7 +1035,7 @@ summary {
 .server-folder-panel {
   position: absolute;
   inset-inline: 6px;
-  margin-block: 4px;
+  margin-block: calc(var(--lr-rail-gap) / 4);
   border-radius: calc(var(--lr-radius-lg) + 4px);
   background: color-mix(
     in srgb,
@@ -1159,7 +1181,7 @@ html[data-reduced-motion="true"] .server-tile-placeholder {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 12px;
+  gap: calc(var(--lr-rail-gap) - 4px);
   width: 100%;
   flex-shrink: 0;
   padding: 5px 0 max(16px, var(--lr-safe-bottom));
@@ -1341,7 +1363,7 @@ html[data-reduced-motion="true"] .server-tile-placeholder {
   display: flex;
   align-items: center;
   flex-shrink: 0;
-  min-height: 34px;
+  min-height: var(--lr-list-row);
   margin: 10px 8px 2px;
   padding: 6px 10px;
   gap: 10px;
@@ -1432,7 +1454,7 @@ html[data-reduced-motion="true"] .server-tile-placeholder {
   pointer-events: none;
 }
 .sidebar-category-row {
-  height: 34px;
+  height: var(--lr-list-row);
   display: flex;
   align-items: flex-end;
   justify-content: space-between;
@@ -1487,7 +1509,7 @@ html[data-reduced-motion="true"] .server-tile-placeholder {
   color: var(--lr-muted);
   display: flex;
   align-items: flex-end;
-  height: 34px;
+  height: var(--lr-list-row);
   padding: 0 3px 7px 8px;
 }
 /* Between the pinned channels and those without a category (GEL-182). */
@@ -1505,7 +1527,7 @@ html[data-reduced-motion="true"] .server-tile-placeholder {
   position: relative;
   display: flex;
   align-items: center;
-  height: 34px;
+  height: var(--lr-list-row);
   gap: 2px;
   padding-right: 3px;
   border-radius: var(--lr-radius);
@@ -1569,6 +1591,10 @@ html[data-reduced-motion="true"] .server-tile-placeholder {
   display: inline-flex;
   flex-shrink: 0;
   color: var(--lr-muted);
+}
+/* What a marked channel warns of (GEL-264). */
+.channel-row-warning {
+  flex-shrink: 0;
 }
 /* A channel limited to roles (v0.10). */
 .channel-row-lock {
@@ -2114,7 +2140,7 @@ html[data-reduced-motion="true"] .server-tile-placeholder {
   position: relative;
   /* The glow sits outside the circle; the image keeps its own round edge. */
   overflow: visible;
-  box-shadow: 0 0 0 2px var(--lr-speaking);
+  box-shadow: 0 0 0 2px var(--lr-online);
 }
 .gel-avatar.is-speaking::after {
   content: "";
@@ -2123,19 +2149,14 @@ html[data-reduced-motion="true"] .server-tile-placeholder {
   border-radius: inherit;
   pointer-events: none;
   box-shadow:
-    0 0 0 4px color-mix(in srgb, var(--lr-speaking) 30%, transparent),
-    0 0 8px 4px color-mix(in srgb, var(--lr-speaking) 45%, transparent);
+    0 0 0 4px color-mix(in srgb, var(--lr-online) 30%, transparent),
+    0 0 8px 4px color-mix(in srgb, var(--lr-online) 45%, transparent);
   opacity: 0.45;
   animation: lr-speaking-glow 1.2s ease-in-out infinite;
 }
 @keyframes lr-speaking-glow {
   50% {
     opacity: 1;
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .gel-avatar.is-speaking::after {
-    animation: none;
   }
 }
 html[data-reduced-motion="true"] .gel-avatar.is-speaking::after {
@@ -2351,7 +2372,7 @@ html[data-reduced-motion="true"] .gel-avatar.is-speaking::after {
   inset-inline: 0;
 }
 .member-list-row.is-heading {
-  padding-top: 16px;
+  padding-top: var(--lr-list-group-gap);
   padding-bottom: 6px;
 }
 .member-list-row.is-heading.is-first {
@@ -2374,7 +2395,7 @@ html[data-reduced-motion="true"] .gel-avatar.is-speaking::after {
   opacity: 0.65;
 }
 .member-row {
-  padding-bottom: 2px;
+  padding-bottom: var(--lr-list-row-gap);
 }
 /* Offline people step back: a faded picture and a muted name, so who is
    around reads at a glance. The name keeps its 4.5:1 (--lr-muted). */
@@ -2390,15 +2411,16 @@ html[data-reduced-motion="true"] .gel-avatar.is-speaking::after {
   gap: 10px;
   width: 100%;
   min-width: 0;
-  min-height: 42px;
-  padding: 4px 6px;
+  min-height: var(--lr-list-member);
+  padding: var(--lr-list-member-pad) 6px;
   text-align: left;
   border-radius: var(--lr-radius);
 }
 .member-profile-button:hover {
   background: var(--lr-hover);
 }
-.member-presence-avatar .gel-avatar {
+.member-presence-avatar .gel-avatar,
+.member-presence-avatar.gel-avatar {
   --avatar-size: 32px;
   font-size: 13px;
 }
@@ -2861,20 +2883,11 @@ html[data-reduced-motion="true"] .gel-avatar.is-speaking::after {
   animation-duration: var(--lr-dur);
   animation-timing-function: var(--lr-ease-standard);
 }
-/* The kill switches: with less motion asked for, from the system or in the
-   app, nothing moves. */
-@media (prefers-reduced-motion: reduce) {
-  *,
-  *::before,
-  *::after {
-    animation: none !important;
-    transition: none !important;
-    scroll-behavior: auto !important;
-  }
-}
+/* The kill switch: with less motion asked for, nothing moves. */
 html[data-reduced-motion="true"] *,
 html[data-reduced-motion="true"] *::before,
-html[data-reduced-motion="true"] *::after {
+html[data-reduced-motion="true"] *::after,
+html[data-reduced-motion="true"] *::backdrop {
   animation: none !important;
   transition: none !important;
   scroll-behavior: auto !important;
@@ -2977,9 +2990,11 @@ html[data-reduced-motion="true"] *::after {
     user-select: text;
   }
   /* 44px targets in both drawers. */
-  .sidebar-overview,
-  .member-profile-button {
+  .sidebar-overview {
     min-height: 44px;
+  }
+  .member-profile-button {
+    min-height: max(44px, var(--lr-list-member));
   }
   .server-home-link,
   .server-inbox-button {
@@ -3012,9 +3027,6 @@ html[data-reduced-motion="true"] *::after {
   }
   .sidebar-category-chevron {
     margin-bottom: 0;
-  }
-  .sidebar-participant {
-    height: 40px;
   }
   .sidebar-action-small {
     width: 44px;
@@ -3097,7 +3109,7 @@ dialog:not(.gel-modal, .ui-sheet),
   align-items: center;
   gap: 8px;
   width: 100%;
-  height: 28px;
+  height: var(--lr-list-person);
   padding: 0 8px 0 36px;
   color: var(--lr-muted);
   font: inherit;
@@ -3107,6 +3119,12 @@ dialog:not(.gel-modal, .ui-sheet),
   border: 0;
   border-radius: var(--lr-radius);
   cursor: pointer;
+}
+/* Here, not with the other targets above: it has to follow the height. */
+@media (pointer: coarse) {
+  .sidebar-participant {
+    height: 44px;
+  }
 }
 .sidebar-participant-row {
   position: relative;
@@ -3142,7 +3160,7 @@ dialog:not(.gel-modal, .ui-sheet),
   flex-shrink: 0;
 }
 /* Three level bars beside a speaking name. With less motion (the kill
-   switches below stop the animation) they rest at three heights. */
+   switch above stops the animation) they rest at three heights. */
 .speaking-bars {
   display: inline-flex;
   align-items: center;
@@ -3153,7 +3171,7 @@ dialog:not(.gel-modal, .ui-sheet),
   width: 3px;
   height: 100%;
   border-radius: 1.5px;
-  background: var(--lr-speaking);
+  background: var(--lr-online);
   scale: 1 0.35;
   animation: lr-speaking-bars 0.9s ease-in-out infinite alternate;
 }
@@ -3166,17 +3184,6 @@ dialog:not(.gel-modal, .ui-sheet),
 @keyframes lr-speaking-bars {
   to {
     scale: 1 1;
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .speaking-bars > span {
-    scale: 1 0.5;
-  }
-  .speaking-bars > span:nth-child(2) {
-    scale: 1 1;
-  }
-  .speaking-bars > span:nth-child(3) {
-    scale: 1 0.7;
   }
 }
 html[data-reduced-motion="true"] .speaking-bars > span {

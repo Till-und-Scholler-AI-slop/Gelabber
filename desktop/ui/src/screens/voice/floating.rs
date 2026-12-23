@@ -461,7 +461,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, route: &Route, page: Rect) {
 /// Whether `route` is the page of the call's `channel`, where the stage
 /// has the pictures.
 pub(crate) fn on_call_page(route: &Route, channel: Uuid) -> bool {
-    matches!(route, Route::Channel(_, shown) if *shown == channel)
+    matches!(route, Route::Channel(_, shown) | Route::Dm(shown) if *shown == channel)
 }
 
 /// [`show`] for the call's `room` (tests build it by hand).
@@ -478,7 +478,7 @@ pub(super) fn draw(
     let all = lives(room);
     let mut float = load(&ctx);
     let settings = prefs::get(&ctx);
-    let reduced = settings.reduced_motion;
+    let reduced = settings.motion.reduced(&ctx);
     // "Ausblenden" played its way out: the picture goes for that Live.
     if let Some((owner, at)) = float.leaving
         && (reduced || now - at >= f64::from(motion::EXIT))
@@ -832,7 +832,7 @@ pub(super) fn draw(
     }
     if back {
         app.nav
-            .navigate_route(&Route::Channel(room.server, room.channel));
+            .navigate_route(&Route::of_call(room.server, room.channel));
     }
 }
 

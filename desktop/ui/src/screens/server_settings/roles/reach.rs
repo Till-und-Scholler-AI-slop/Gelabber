@@ -12,6 +12,7 @@ use super::panel::group_label;
 use crate::app::AppCtx;
 use crate::screens::settings::controls;
 use crate::screens::shell::channel_sidebar::channel_order;
+use crate::screens::shell::common::channel_tag;
 use crate::text;
 use crate::theme::Theme;
 use crate::widgets::{Button, ButtonVariant};
@@ -22,7 +23,7 @@ pub(crate) struct Reach {
     /// A custom role's: the channels it shows that "Alle Mitglieder" alone
     /// does not. "Alle Mitglieder"'s: the channels it shows.
     pub sees: Vec<Channel>,
-    /// The text channels that let only some roles write and admit this
+    /// The text channels and forums that let only some roles write and admit this
     /// one: it is named, or it holds `administrator`.
     pub writes: Vec<Channel>,
     /// The voice channels that let only some roles speak and admit it.
@@ -43,13 +44,15 @@ pub(crate) fn role_reach(detail: &ServerDetail, role: Option<Uuid>) -> Reach {
     };
     let view = preview_detail(detail, &[role], Uuid::nil());
     let administrator = view.server.can(Permission::Administrator);
-    let admits = |c: &Channel, kind: ChannelKind| {
-        c.kind == kind && c.send_limited && (administrator || c.send_role_ids.contains(&role))
+    let admits = |c: &Channel, voice: bool| {
+        (c.kind == ChannelKind::Voice) == voice
+            && c.send_limited
+            && (administrator || c.send_role_ids.contains(&role))
     };
     Reach {
         sees: in_order(&view, |c| !base.channels.iter().any(|b| b.id == c.id)),
-        writes: in_order(&view, |c| admits(c, ChannelKind::Text)),
-        speaks: in_order(&view, |c| admits(c, ChannelKind::Voice)),
+        writes: in_order(&view, |c| admits(c, false)),
+        speaks: in_order(&view, |c| admits(c, true)),
     }
 }
 
@@ -63,14 +66,11 @@ fn in_order(view: &ServerDetail, keep: impl Fn(&Channel) -> bool) -> Vec<Channel
         .collect()
 }
 
-/// "#allgemein, Lounge": text channels with their `#`.
+/// "#allgemein, Lounge": a text channel with its `#`.
 fn names(channels: &[Channel]) -> String {
     channels
         .iter()
-        .map(|c| match c.kind {
-            ChannelKind::Voice => c.name().to_owned(),
-            _ => format!("#{}", c.name()),
-        })
+        .map(|c| channel_tag(c.kind, c.name()))
         .collect::<Vec<_>>()
         .join(", ")
 }

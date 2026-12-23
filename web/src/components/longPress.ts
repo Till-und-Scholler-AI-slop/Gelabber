@@ -1,3 +1,5 @@
+import type { Pressed } from "./pressedOn.ts";
+
 // A long press on the app's own chrome opens no browser menu on a touch
 // screen. iOS takes that from -webkit-touch-callout in index.css; Android
 // only from a cancelled contextmenu event. Both name the same areas.
@@ -41,16 +43,15 @@ export function swallowNextClick(): void {
 /** How long a finger rests on a message before its actions open. */
 export const LONG_PRESS_MS = 450;
 /** How far it may drift meanwhile (px): further is a scroll. */
-const LONG_PRESS_SLOP = 10;
+export const LONG_PRESS_SLOP = 10;
 
 type Point = { x: number; y: number };
-/** The touch that may become a long press; `link` is the address behind a
- * pressed link's own text (GEL-333), `image` the id of a pressed picture. */
+/** The touch that may become a long press; `on` is what it rests on in a
+ * message. */
 type Press = Point & {
   pointerType: string;
   isPrimary: boolean;
-  link?: string;
-  image?: string;
+  on?: Pressed;
 };
 
 /** Two taps count as one double tap this close in time, from the first

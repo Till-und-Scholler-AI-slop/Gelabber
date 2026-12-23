@@ -5,7 +5,6 @@ import {
   useCallback,
   useEffect,
   useEffectEvent,
-  useId,
   useImperativeHandle,
   useLayoutEffect,
   useRef,
@@ -24,7 +23,8 @@ import {
   useReplyCheck,
   useReplyTarget,
 } from "../messages/replyTarget.ts";
-import { useChatDraft } from "../messages/drafts.ts";
+import { useAutoplay } from "../messages/displaySettings.ts";
+import { loadDraft, useChatDraft } from "../messages/drafts.ts";
 import {
   takeMention,
   useMentionRequest,
@@ -39,12 +39,13 @@ import {
   planDraft,
   type Plan,
 } from "../messages/commands.ts";
-import { massMentionReach, type Reach } from "../messages/massMention.ts";
+import type { Reach } from "../messages/massMention.ts";
 import { discardAttempt, type SendAttempt } from "../messages/pending.ts";
 import { useSendMessage } from "../messages/queries.ts";
+import { fitFiles } from "../messages/attachmentFit.ts";
 import { useAttachmentLimits } from "../messages/attachmentLimits.ts";
 import { fileNameOf } from "../messages/fileName.ts";
-import { isSpoiler } from "../messages/spoilers.ts";
+import { moveMarks, shrinkPicture } from "../messages/pictures.ts";
 import { AttachmentDialog } from "./AttachmentDialog.tsx";
 import {
   carriesFiles,
@@ -53,7 +54,6 @@ import {
 } from "../messages/clipboard.ts";
 import {
   CONTENT_MAX,
-  formatSize,
   validateAttachment,
   validateAttachmentSet,
   validateContent,
@@ -79,7 +79,6 @@ import {
   CloseIcon,
   FileIcon,
   PaperclipIcon,
-  PencilIcon,
   PollIcon,
   ReplyIcon,
   SendIcon,
@@ -105,17 +104,21 @@ import { Button } from "./ui/Button.tsx";
 import { Switch } from "./ui/Switch.tsx";
 import { FieldShell } from "./ui/FieldShell.tsx";
 import { Textarea } from "./ui/Textarea.tsx";
-import { useReducedMotion } from "../interface/useReducedMotion.ts";
+import { useInterfacePreferences } from "../interface/preferences.ts";
 import { useFormatting } from "./useFormatting.tsx";
+import { PictureEditor } from "./PictureEditor.tsx";
 import { useMediaQuery } from "./useMediaQuery.ts";
 import { useFileNote } from "./useFileNote.ts";
+import { MassMentionBar } from "./MassMentionBar.tsx";
+import { useMassMentionReach } from "./useMassMentionReach.ts";
 import type { TextCommands } from "./useTextCommands.ts";
-import { usePresenceStore } from "../ws/live.ts";
 import { useScheduling } from "../scheduled/schedule.ts";
+import { holdLongText, takeShare, useLanding } from "../share/landing.ts";
 import { ScheduleSend } from "../scheduled/ScheduleSend.tsx";
 import { TimeDialog as ScheduleDialog } from "../scheduled/TimeDialog.tsx";
 import { SchedulingProgress } from "../scheduled/SchedulingProgress.tsx";
 import { VoiceRecorder } from "./VoiceRecorder.tsx";
+import { AttachedFiles } from "./AttachedFiles.tsx";
 
 export function Composer({
   handle,
@@ -186,7 +189,7 @@ export function Composer({
   const draft = savedDraft.text;
   const files = savedDraft.files;
   const attachedGif = savedDraft.gif;
-  const reducedMotion = useReducedMotion();
+  const autoplay = useAutoplay();
   const setDraft = (text: string) => updateDraft({ text });
   const setFiles = (files: File[]) => updateDraft({ files });
   // The files left out last, and why (GEL-8: it does not stay for good).
@@ -309,14 +312,25 @@ export function Composer({
     };
   }, [canSend]);
   useLayoutEffect(() => draftHeight.current?.fit(), [draft, canSend]);
-  const { members, mentionable, roles, channels, me, keywords } = useMentions();
+  const { members, roles, channels } = useMentions();
   // A paste over the limit, held back until the user says what to do with
   // it. The next edit or send drops it, and so does another conversation.
   const [pasted, setPasted] = useState<{
     channelId: string;
     text: string;
   } | null>(null);
-  const longPaste = pasted?.channelId === channelId ? pasted.text : null;
+  // A shared text over the limit (GEL-348) waits the same way, but only the
+  // answer ends its wait.
+  const longShare = useLanding(({ long }) =>
+    long?.channelId === channelId && long.userId === author?.id
+      ? long.text
+      : null,
+  );
+  const longPaste = pasted?.channelId === channelId ? pasted.text : longShare;
+  const settleLongPaste = () => {
+    if (pasted?.channelId === channelId) setPasted(null);
+    else holdLongText(null);
+  };
   // The message that waits for "Senden" or "Planen" in the question whether
   // it should notify so many people; the next edit drops it.
   const [asked, setAsked] = useState<{
@@ -384,9 +398,14 @@ export function Composer({
         : null;
   const scheduling = useScheduling(channelId);
   const [pickingTime, setPickingTime] = useState(false);
+  /** The channels whose picked pictures are being made smaller, once for
+   *  each time some were picked. */
+  const [shrinking, setShrinking] = useState<readonly string[]>([]);
   const blocked = (plan: Plan) =>
     !canSend ||
     !author ||
+    // Its pictures are still to come.
+    shrinking.includes(channelId) ||
     // What is here is being scheduled: it must not go out as well.
     scheduling.running !== undefined ||
     plan.kind === "incomplete" ||
@@ -398,53 +417,51 @@ export function Composer({
   // Only a message can wait, not what a command does.
   const unschedulable = disabled || plan.kind !== "send";
 
-  /** Add files to the composer's files: empty and invalid ones are left
-   *  out, and so is whatever would go over the message's limits. One note
-   *  names every file left out, and the `folders` a drop brought along.
-   *  Returns the files the draft holds now. */
+  /** Add files to the composer's files, as far as they fit. One note names
+   *  every file left out, and the `folders` a drop brought along. Returns
+   *  the files the draft holds now. */
   const addFiles = (next: File[], folders = 0): File[] => {
     fileNote.close();
-    if (attachedGif) {
+    // As the draft is now: pictures made smaller first come later.
+    const { files, gif } = loadDraft(author?.id ?? "", channelId);
+    if (gif) {
       if (next.length > 0 || folders > 0)
         fileNote.show(t("composer.filesWithGif"));
       return files;
     }
-    let kept = [...files];
-    const notes: string[] = folders > 0 ? [t("composer.folder")] : [];
-    const over = new Map<string, string[]>();
-    for (const candidate of next) {
-      const name = fileNameOf(candidate);
-      // Before any upload: the server would refuse it as a missing size.
-      if (candidate.size === 0) {
-        notes.push(t("composer.empty", { name }));
-        continue;
-      }
-      const invalid = validateAttachment(
-        { name, size: candidate.size },
-        limits,
-      );
-      if (invalid) {
-        notes.push(
-          `${name}: ${fieldMessage(invalid.field, invalid.code, limits)}`,
-        );
-        continue;
-      }
-      // A smaller file further on may still fit under the size limit.
-      const limit = validateAttachmentSet([...kept, candidate], limits);
-      if (limit) {
-        const reason = fieldMessage(limit.field, limit.code, limits);
-        over.set(reason, [...(over.get(reason) ?? []), name]);
-        continue;
-      }
-      kept = [...kept, candidate];
-    }
-    for (const [reason, names] of over)
-      notes.push(
-        t("composer.notAttached", { names: names.join(", "), reason }),
-      );
+    const { kept, notes } = fitFiles(files, next, limits);
+    if (folders > 0) notes.unshift(t("composer.folder"));
     if (notes.length > 0) fileNote.show(notes.join(" "));
     setFiles(kept);
     return kept;
+  };
+  /** Pictures from the photo picker and the camera, made smaller first where
+   *  this device saves data. */
+  const addMedia = async (picked: File[]) => {
+    if (!useInterfacePreferences.getState().uploadSaver) {
+      addFiles(picked);
+      return;
+    }
+    setShrinking((channels) => [...channels, channelId]);
+    // One after the other: each is large in memory while it is open.
+    const smaller: File[] = [];
+    for (const file of picked) smaller.push(await shrinkPicture(file));
+    setShrinking((channels) =>
+      channels.toSpliced(channels.indexOf(channelId), 1),
+    );
+    addFiles(smaller);
+  };
+  /** Puts an edited picture in the place of `file`; says why it cannot. */
+  const replaceFile = (file: File, edited: File): string | null => {
+    const { files } = loadDraft(author?.id ?? "", channelId);
+    const next = files.map((other) => (other === file ? edited : other));
+    const over =
+      validateAttachment({ name: edited.name, size: edited.size }, limits) ??
+      validateAttachmentSet(next, limits);
+    if (over) return fieldMessage(over.field, over.code, limits);
+    moveMarks(file, edited);
+    setFiles(next);
+    return null;
   };
   const removeFile = (index: number) => {
     fileNote.close();
@@ -461,6 +478,8 @@ export function Composer({
   };
   // The file whose name or alt text is being written.
   const [editing, setEditing] = useState<File | null>(null);
+  // The picture being cropped or turned, straight from the tray.
+  const [cropping, setCropping] = useState<File | null>(null);
 
   // Files dropped anywhere on the conversation attach like the paperclip.
   const [dropping, setDropping] = useState(false);
@@ -514,19 +533,7 @@ export function Composer({
     };
   }, [canSend, canSendFiles]);
 
-  /** Whom `text` notifies all at once, where the user is asked first. Who
-   * will be online when it goes out `later` is not known. */
-  const reachOf = (text: string, later = false): Reach | null =>
-    keywords && serverId !== undefined
-      ? massMentionReach(text, {
-          memberCount: members.length,
-          audience: mentionable,
-          me,
-          online: later
-            ? undefined
-            : usePresenceStore.getState().byServer[serverId],
-        })
-      : null;
+  const reachOf = useMassMentionReach(serverId);
   const ask = (plan: Plan, reach: Reach, sendAt?: Date) =>
     setAsked((was) => ({
       channelId,
@@ -750,15 +757,43 @@ export function Composer({
 
   const pasteToFile = () => {
     if (longPaste === null) return;
-    addFiles([textFile(longPaste)]);
-    // A file has no room beside a GIF: the offer stays.
-    if (attachedGif) return;
-    setPasted(null);
+    const file = textFile(longPaste);
+    // Without room for it, as beside a GIF, the offer stays.
+    if (!addFiles([file]).includes(file)) return;
+    settleLongPaste();
     composerInput.current?.focus();
   };
   const insertPaste = () => {
-    if (longPaste !== null) insertText(longPaste);
+    if (longPaste === null) return;
+    insertText(longPaste);
+    settleLongPaste();
   };
+
+  // What another app shared for this conversation (GEL-348) goes behind the
+  // draft. Nothing is sent.
+  const given = useLanding((state) => state.given);
+  const landShare = useEffectEvent(() => {
+    const share = author && takeShare(author.id, channelId);
+    if (!share) return;
+    if (canSendFiles) {
+      if (share.files.length > 0) addFiles(share.files);
+    } else if (share.files.length > 0)
+      fileNote.show(
+        t("composer.notAttached", {
+          names: share.files.map(fileNameOf).join(", "),
+          reason: t("composer.noFilesHere"),
+        }),
+      );
+    if (!share.text) return;
+    const behind = draft.trim() ? `\n${share.text}` : literalDraft(share.text);
+    const tooLong = pasteTooLong(draft, draft.length, draft.length, behind);
+    if (tooLong && canSendFiles && !attachedGif)
+      holdLongText({ userId: author.id, channelId, text: share.text });
+    else setDraft(draft.trim() ? draft + behind : behind);
+  });
+  useEffect(() => {
+    if (given && canSend) landShare();
+  }, [given, canSend]);
 
   const formatting = useFormatting(composerInput);
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -926,7 +961,9 @@ export function Composer({
               <FileIcon size={14} />
               <p role="status">
                 {offer === "paste"
-                  ? t("composer.pasteTooLong")
+                  ? longPaste === longShare
+                    ? t("composer.shareTooLong")
+                    : t("composer.pasteTooLong")
                   : t("composer.draftTooLong")}
               </p>
               <div className="lr-composer-offer-actions">
@@ -950,48 +987,13 @@ export function Composer({
             </p>
           ) : null}
           {files.length > 0 ? (
-            <ul
-              className="lr-composer-attachments"
-              aria-label={t("composer.attachmentsLabel")}
-            >
-              {files.map((attached, index) => {
-                const preview = previews.get(attached);
-                const name = fileNameOf(attached);
-                return (
-                  <li
-                    key={`${index}:${attached.name}:${attached.size}:${attached.lastModified}`}
-                    className="lr-composer-attachment"
-                  >
-                    {preview ? <img src={preview} alt="" /> : null}
-                    <div>
-                      <p>{name}</p>
-                      <p>
-                        {formatSize(attached.size)}
-                        {isSpoiler(attached)
-                          ? ` · ${t("attachment.spoiler")}`
-                          : null}
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => setEditing(attached)}
-                      aria-label={`${t("composer.editFile")}: ${name}`}
-                      title={t("composer.editFile")}
-                    >
-                      <PencilIcon size={14} />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => removeFile(index)}
-                      aria-label={t("composer.removeFileLabel", { name })}
-                      title={t("composer.removeFile")}
-                    >
-                      <CloseIcon size={14} />
-                    </button>
-                  </li>
-                );
-              })}
-            </ul>
+            <AttachedFiles
+              files={files}
+              previews={previews}
+              onEdit={setEditing}
+              onCrop={setCropping}
+              onRemove={removeFile}
+            />
           ) : null}
           {attachedGif ? (
             <ul
@@ -1001,7 +1003,7 @@ export function Composer({
               <li className="lr-composer-attachment">
                 <GifImage
                   gif={attachedGif.gif}
-                  playing={!reducedMotion}
+                  playing={autoplay}
                   alt=""
                   width={64}
                   height={64}
@@ -1035,8 +1037,9 @@ export function Composer({
                 filesRef={attachInput}
                 onFiles={
                   canSendFiles
-                    ? (selected) => {
-                        addFiles(selected);
+                    ? (selected, media) => {
+                        if (media) void addMedia(selected);
+                        else addFiles(selected);
                         if (selected.length > 0) composerInput.current?.focus();
                       }
                     : undefined
@@ -1161,6 +1164,9 @@ export function Composer({
           </div>
         </FieldShell>
         <div className="lr-composer-status" role="status">
+          {shrinking.includes(channelId) ? (
+            <span>{t("composer.shrinking")}</span>
+          ) : null}
           {remaining < 200 ? (
             <span
               className={remaining < 0 ? "lr-field-error" : undefined}
@@ -1258,60 +1264,28 @@ export function Composer({
         <AttachmentDialog
           file={editing}
           preview={previews.get(editing)}
+          onReplace={(edited) => {
+            const refused = replaceFile(editing, edited);
+            if (refused === null) setEditing(edited);
+            return refused;
+          }}
           onClose={() => setEditing(null)}
         />
       ) : null}
+      {cropping ? (
+        <PictureEditor
+          file={cropping}
+          onApply={(edited) => {
+            const refused = replaceFile(cropping, edited);
+            // Its place in the tray is new, and what opened this gone.
+            if (refused === null)
+              requestAnimationFrame(() => composerInput.current?.focus());
+            return refused;
+          }}
+          onClose={() => setCropping(null)}
+        />
+      ) : null}
     </>
-  );
-}
-
-/** "This notifies 40 people." above the field, before an `@everyone` or
- * `@here` goes out (GEL-340) or is scheduled. It has the keyboard: Enter
- * sends. */
-function MassMentionBar({
-  reach,
-  later,
-  onSend,
-  onEdit,
-}: {
-  reach: Reach;
-  /** It is scheduled, not sent. */
-  later: boolean;
-  onSend: () => void;
-  onEdit: () => void;
-}) {
-  const t = useT(chat);
-  const textId = useId();
-  const { count } = reach;
-  return (
-    <div
-      className="lr-composer-ask"
-      onKeyDown={(event) => {
-        // The Enter that asked, held down, does not answer.
-        if (event.key === "Enter" && event.repeat) event.preventDefault();
-        if (event.key !== "Escape") return;
-        event.preventDefault();
-        onEdit();
-      }}
-    >
-      <p id={textId}>
-        {reach.exact
-          ? t("composer.notifies", { count })
-          : t("composer.notifiesUpTo", { count })}
-      </p>
-      <Button size="sm" variant="ghost" onClick={onEdit}>
-        {t("composer.notifiesEdit")}
-      </Button>
-      <Button
-        size="sm"
-        variant="primary"
-        autoFocus
-        aria-describedby={textId}
-        onClick={onSend}
-      >
-        {later ? t("schedule.confirm") : t("composer.notifiesSend")}
-      </Button>
-    </div>
   );
 }
 
@@ -1321,9 +1295,9 @@ function normalisedLength(raw: string): string {
 
 /** The paperclip (#574): a small menu. On touch screens "Fotos & Videos"
  *  opens the system photo picker (`image/*,video/*`, which Android gives
- *  its photo picker and not the file chooser) and "Kamera" takes one picture;
- *  "Datei" is the full list of types. With nothing else to offer, a mouse
- *  opens the file dialog at once. */
+ *  its photo picker and not the file chooser), "Kamera" takes one picture and
+ *  "Video aufnehmen" records one video; "Datei" is the full list of types.
+ *  With nothing else to offer, a mouse opens the file dialog at once. */
 function AttachPicker({
   filesRef: files,
   onFiles,
@@ -1331,7 +1305,8 @@ function AttachPicker({
 }: {
   /** The input of "Datei": its click opens the file dialog. */
   filesRef: RefObject<HTMLInputElement | null>;
-  onFiles?: (files: File[]) => void;
+  /** `media`: from the photo picker or the camera, not from "Datei". */
+  onFiles?: (files: File[], media: boolean) => void;
   onPoll?: () => void;
 }) {
   const t = useT(chat);
@@ -1340,6 +1315,7 @@ function AttachPicker({
   const [open, setOpen] = useState(false);
   const photos = useRef<HTMLInputElement>(null);
   const camera = useRef<HTMLInputElement>(null);
+  const video = useRef<HTMLInputElement>(null);
   const menu = useRef<HTMLDivElement>(null);
   const toggle = useRef<HTMLButtonElement>(null);
   useEffect(() => {
@@ -1357,7 +1333,7 @@ function AttachPicker({
   const picked = (event: ChangeEvent<HTMLInputElement>) => {
     const selected = Array.from(event.target.files ?? []);
     event.target.value = "";
-    onFiles?.(selected);
+    onFiles?.(selected, event.target !== files.current);
   };
   const choose = (input: RefObject<HTMLInputElement | null>) => {
     setOpen(false);
@@ -1387,6 +1363,16 @@ function AttachPicker({
         ref={camera}
         type="file"
         accept="image/*"
+        capture="environment"
+        className="sr-only"
+        tabIndex={-1}
+        aria-hidden="true"
+        onChange={picked}
+      />
+      <input
+        ref={video}
+        type="file"
+        accept="video/*"
         capture="environment"
         className="sr-only"
         tabIndex={-1}
@@ -1440,6 +1426,14 @@ function AttachPicker({
               >
                 <span aria-hidden="true">📷</span>
                 {t("composer.attachCamera")}
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => choose(video)}
+              >
+                <span aria-hidden="true">🎥</span>
+                {t("composer.attachVideo")}
               </button>
             </>
           ) : null}

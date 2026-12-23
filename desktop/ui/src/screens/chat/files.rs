@@ -34,6 +34,7 @@ fn content_type(name: &str) -> &'static str {
         "webp" => "image/webp",
         "heic" => "image/heic",
         "heif" => "image/heif",
+        "avif" => "image/avif",
         "pdf" => "application/pdf",
         "md" | "markdown" => "text/markdown",
         "csv" => "text/csv",
@@ -345,6 +346,7 @@ mod tests {
         assert_eq!(content_type("Foto.JPG"), "image/jpeg");
         assert_eq!(content_type("a.mov"), "video/quicktime");
         assert_eq!(content_type("IMG_1.HEIC"), "image/heic");
+        assert_eq!(content_type("bild.AVIF"), "image/avif");
     }
 
     /// GEL-307: the rule of messages/fileName.ts.
@@ -400,7 +402,6 @@ mod tests {
             "setup.exe",
             "brief.docx",
             "film.mkv",
-            "bild.avif",
             "seite.html",
             "logo.svg",
             "daten.xml",

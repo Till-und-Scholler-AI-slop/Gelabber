@@ -1,7 +1,8 @@
 //! What hangs under the top bar (components/topNotices.css): the
 //! connection pill ([`super::connection`]), the version notice
 //! ([`super::version_notice`]), the update notice, the operator's notice
-//! ([`super::operator_notice`], under the others) and, in a narrow window,
+//! ([`super::operator_notice`], under the others), the theme tried on (under
+//! them all) and, in a narrow window,
 //! the strip that says who is live (`voice::hint::strip`). Each reports
 //! where it is in the pass it draws; a new message's toast starts under
 //! one it would cover in a narrow window (GEL-513), as a phone's pop-up
@@ -16,6 +17,10 @@
 use std::collections::HashMap;
 
 use egui::{Context, Rangef, Rect, Ui, ViewportId, plugin::Plugin};
+
+/// The theme tried on (`settings::themes::preview_bar`) hangs under all the
+/// others, so none of them makes room for it.
+pub const THEME_BAR: &str = "gelabber-theme-bar";
 
 type Places = HashMap<&'static str, Rect>;
 
@@ -57,17 +62,21 @@ pub fn report(ctx: &Context, key: &'static str, rect: Rect) {
 /// The bottom of the lowest notice of the last pass whose width meets `x`;
 /// `None` without one.
 pub fn bottom_over(ctx: &Context, x: Rangef) -> Option<f32> {
-    bottom_over_others(ctx, x, "")
+    lowest(ctx, x, |_| true)
 }
 
-/// [`bottom_over`] without `own`'s place: where a notice that stacks under
-/// the others starts, wherever it was in the last pass.
+/// [`bottom_over`] without `own`'s place and [`THEME_BAR`]'s: where a notice
+/// that stacks under the others starts, wherever it was in the last pass.
 pub fn bottom_over_others(ctx: &Context, x: Rangef, own: &str) -> Option<f32> {
+    lowest(ctx, x, |key| key != own && key != THEME_BAR)
+}
+
+fn lowest(ctx: &Context, x: Rangef, counts: impl Fn(&str) -> bool) -> Option<f32> {
     let viewport = ctx.viewport_id();
     ctx.with_plugin(|p: &mut TopNotices| {
         p.viewports.get(&viewport).and_then(|(_, last)| {
             last.iter()
-                .filter(|(key, _)| **key != own)
+                .filter(|(key, _)| counts(key))
                 .map(|(_, rect)| rect)
                 .filter(|rect| rect.max.x > x.min && rect.min.x < x.max)
                 .map(|rect| rect.bottom())

@@ -716,7 +716,7 @@ pub fn export_row_for(status: &ExportStatus, now: DateTime<Utc>) -> ExportRowVie
                 Some(at) => {
                     let next = texts::export_hint_next(
                         &format_day(at),
-                        &crate::screens::chat::time::format_clock(at),
+                        &crate::screens::chat::time::format_o_clock(at),
                     );
                     (format!("{ready} {next}"), None)
                 }
@@ -1229,7 +1229,7 @@ fn owned_dialog(
                 // Its members, and whether anyone of them could take it.
                 let detail = app.client.with_state(|st| {
                     st.detail(server.id)
-                        .map(|d| (d.members.len() as u64, transfer::candidates(d).is_empty()))
+                        .map(|d| (d.people() as u64, transfer::candidates(d).is_empty()))
                 });
                 let count = server
                     .member_count

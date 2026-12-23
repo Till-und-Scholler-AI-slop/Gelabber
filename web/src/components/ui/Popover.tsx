@@ -20,6 +20,7 @@ import {
 } from "./popoverPosition.ts";
 import type { PresenceState } from "./presence.ts";
 import { useLastOpen, usePresence } from "./usePresence.ts";
+import { useSheetDrag } from "./useSheetDrag.ts";
 import "./ui.css";
 
 export type { PopoverPlacement };
@@ -47,6 +48,8 @@ type PopoverProps = {
   role?: "dialog" | "menu";
   children: ReactNode;
   className?: string;
+  /** False for a line to read, which stays at its anchor on a phone too. */
+  sheet?: boolean;
   /** As wide as the anchor at least, like a select's list. */
   matchAnchorWidth?: boolean;
   /** Esc inside: true when the content took it (a submenu closed), so the
@@ -63,11 +66,13 @@ type SurfaceProps = PopoverProps & {
 /**
  * A small panel attached to the control that opened it. Esc, a press
  * outside and tabbing away close it; focus starts inside and returns to the
- * opener. Under 640px or on a touch screen it is a bottom sheet. Closed, it
- * stays a moment for its exit, inert and showing what it showed.
+ * opener. Under 640px or on a touch screen it is a bottom sheet, unless
+ * `sheet` is false, which also closes when it is dragged down by its handle
+ * or title. Closed, it stays a moment for its exit, inert and showing what
+ * it showed.
  */
 export function Popover(props: PopoverProps) {
-  const sheet = useMediaQuery(POPOVER_SHEET_QUERY);
+  const narrow = useMediaQuery(POPOVER_SHEET_QUERY);
   const surface = useRef<HTMLElement>(null);
   const onSurface = useCallback((element: HTMLElement | null) => {
     surface.current = element;
@@ -78,7 +83,8 @@ export function Popover(props: PopoverProps) {
     props.children,
   ] as const);
   if (!mounted) return null;
-  const Surface = sheet ? PopoverSheet : AnchoredPopover;
+  const Surface =
+    narrow && props.sheet !== false ? PopoverSheet : AnchoredPopover;
   return (
     <Surface {...props} label={label} onSurface={onSurface} state={state}>
       {children}
@@ -244,6 +250,7 @@ function PopoverSheet({
     [onSurface],
   );
   const open = state === "open";
+  const drag = useSheetDrag(dialog, open, onClose);
   const [backdrop] = useState(backdropClicks);
   // Closed (or gone while open), it lets go of the page and focus at once,
   // so an entry that moves focus, like "Antworten" to the composer, keeps
@@ -279,7 +286,7 @@ function PopoverSheet({
           onClose();
       }}
     >
-      <div className="ui-sheet__grip" aria-hidden="true" />
+      <div className="ui-sheet__grip" aria-hidden="true" {...drag} />
       {/* Focus starts on the title, not on the first entry: on a phone that
           would open the keyboard for a text field or suggest a choice
           nobody made. */}
@@ -287,6 +294,7 @@ function PopoverSheet({
         className="ui-sheet__title"
         tabIndex={-1}
         {...dialogInitialFocus(true)}
+        {...drag}
       >
         {label}
       </h2>

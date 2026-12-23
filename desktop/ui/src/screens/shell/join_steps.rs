@@ -33,7 +33,8 @@ pub fn join_step(server: &ServerDetail) -> Option<JoinStep> {
 /// Opens the step on the server's pages, once the username question is
 /// answered and no other dialog is open.
 pub fn open(ctx: &egui::Context, app: &AppCtx, route: &Route) {
-    let (Route::Server(server) | Route::Channel(server, _)) = *route else {
+    let (Route::Server(server) | Route::Channel(server, _) | Route::Whiteboard(server)) = *route
+    else {
         return;
     };
     if modal::any_open(ctx) {

@@ -52,6 +52,27 @@
         }
       }
       document.documentElement.lang = locale;
+      // Less motion before the first paint: the choice this device stored
+      // (savedMotion in src/interface/preferences.ts), else the system's.
+      // The stylesheets ask this attribute alone. The splash's icon below
+      // follows the stored variant (APP_ICONS there) the same way.
+      let motion = "system";
+      try {
+        const saved = JSON.parse(
+          localStorage.getItem("gelabber.interface") ?? "null",
+        );
+        motion =
+          saved?.motion ?? (saved?.reducedMotion === true ? "reduce" : motion);
+        if (saved?.appIcon)
+          document.documentElement.dataset.appIcon = saved.appIcon;
+      } catch {
+        // Blocked storage: the system decides, and the icon stays amber.
+      }
+      document.documentElement.dataset.reducedMotion = String(
+        motion === "reduce" ||
+          (motion !== "full" &&
+            matchMedia("(prefers-reduced-motion: reduce)").matches),
+      );
       // The entry bundle failed to load or run before the first render: say
       // so instead of "Verbinde…" for ever. Load errors do not bubble.
       window.addEventListener(
@@ -102,11 +123,15 @@
         const cache = JSON.parse(
           localStorage.getItem("gelabber.theme.paint") ?? "null",
         );
-        const paint = cache?.theme ?? cache;
+        const systemDark = matchMedia("(prefers-color-scheme: dark)").matches;
+        const paint =
+          cache?.system?.[systemDark ? "dark" : "light"] ??
+          cache?.theme ??
+          cache;
         if (cache?.system === true) {
-          setInitialTheme(matchMedia("(prefers-color-scheme: dark)").matches);
+          setInitialTheme(systemDark);
         } else if (
-          paint?.version === 1 &&
+          [1, 2].includes(paint?.version) &&
           ["light", "dark"].includes(paint.mode) &&
           /^#[0-9a-f]{6}$/i.test(paint.colors?.background) &&
           /^#[0-9a-f]{6}$/i.test(paint.colors?.text)
@@ -139,8 +164,17 @@
           "Segoe UI",
           sans-serif;
       }
-      .boot-splash img {
+      .boot-splash-icon {
+        width: 48px;
+        height: 48px;
         border-radius: 12px;
+        background: url("/icons/icon-192.png") center / contain;
+      }
+      html[data-app-icon="light"] .boot-splash-icon {
+        background-image: url("/icons/icon-light-192.png");
+      }
+      html[data-app-icon="dark"] .boot-splash-icon {
+        background-image: url("/icons/icon-dark-192.png");
       }
       .boot-splash strong {
         font-size: 20px;
@@ -179,11 +213,9 @@
           opacity: 1;
         }
       }
-      @media (prefers-reduced-motion: reduce) {
-        .boot-splash-status {
-          opacity: 1;
-          animation: none;
-        }
+      html[data-reduced-motion="true"] .boot-splash-status {
+        opacity: 1;
+        animation: none;
       }
     </style>
     <title>Gelabber</title>
@@ -191,7 +223,7 @@
   <body>
     <div id="root">
       <div class="boot-splash">
-        <img src="/icons/icon-192.png" width="48" height="48" alt="" />
+        <span class="boot-splash-icon"></span>
         <strong>Gelabber</strong>
         <span class="boot-splash-status">
           <span lang="de">Verbinde…</span>

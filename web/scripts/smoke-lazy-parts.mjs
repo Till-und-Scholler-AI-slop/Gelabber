@@ -149,8 +149,15 @@ function answer(path) {
     return { friends: [], incoming: [], outgoing: [] };
   if (path === "/api/notification-privacy")
     return { hide_content: false, reactions: "dms", live_notices: true };
-  if (path === "/api/me/themes")
-    return { version: 1, revision: 1, active: "dark", customThemes: [] };
+  if (path === "/api/me/themes/v2")
+    return {
+      version: 2,
+      revision: 1,
+      active: "dark",
+      system: { light: "light", dark: "dark" },
+      useServerAccents: true,
+      customThemes: [],
+    };
   if (path.endsWith("/messages")) return { messages: [], has_more: false };
   if (
     path.endsWith("/invites") ||
@@ -270,7 +277,9 @@ try {
     await page.locator(".voice-room").waitFor();
     console.log("PASS: voice channel shows the voice room");
     await page.goto(`${ORIGIN}/settings/appearance`);
-    await page.getByRole("combobox", { name: /^Textgröße/ }).waitFor();
+    await page
+      .getByRole("combobox", { name: /^Textgröße(?! der Nachrichten)/ })
+      .waitFor();
     console.log("PASS: settings area renders");
     await page.goto(`${ORIGIN}/s/${SERVER}/settings`);
     await page
@@ -311,7 +320,9 @@ try {
     );
     blocked.on = false;
     await page.getByRole("button", { name: "Seite neu laden" }).click();
-    await page.getByRole("combobox", { name: /^Textgröße/ }).waitFor();
+    await page
+      .getByRole("combobox", { name: /^Textgröße(?! der Nachrichten)/ })
+      .waitFor();
     console.log(
       "PASS: a missing chunk shows the error in place, no automatic reload; the reload button recovers",
     );

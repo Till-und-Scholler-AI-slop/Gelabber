@@ -31,8 +31,13 @@ vi.mock("./MessageRow.tsx", async (importOriginal) => {
 });
 
 import { useSession } from "../auth/store.ts";
+import { InterfacePreferences } from "../interface/InterfacePreferences.tsx";
+import { useInterfacePreferences } from "../interface/preferences.ts";
 import { resetQuickReactionsForTests } from "../messages/quickReactions.ts";
 import type { Message } from "../messages/types.ts";
+import { builtinTheme } from "../theme/presets.ts";
+import { forgetThemePreview, useThemePreview } from "../theme/preview.ts";
+import { ThemePreviewBar } from "../theme/ThemePreviewBar.tsx";
 import { registerComposer } from "./composerFocus.ts";
 import { openEdit, resetEditDrafts } from "./editDrafts.ts";
 import { MentionContext } from "./mentionContext.ts";
@@ -693,4 +698,244 @@ describe("drawing the rows (GEL-659)", () => {
     document.dispatchEvent(new Event("visibilitychange"));
     await expect.poll(time).toMatch(/^\d\d\.\d\d\., \d\d:\d\d$/);
   });
+});
+
+describe("the message display and text size (GEL-240)", () => {
+  const { patch } = useInterfacePreferences.getState();
+  afterEach(() => {
+    patch({ messageDisplay: "cozy", messageScale: "100" });
+    document.documentElement.removeAttribute("style");
+  });
+
+  const code = "Mit `Code` und mehr";
+  // Bea twice within a minute, then Ada with a quote, a file and a reaction.
+  const talk: Message[] = [
+    message(1, "Bin gleich da"),
+    { ...message(1, "Noch fünf Minuten"), id: "m1b" },
+    {
+      ...message(2, code),
+      reply: {
+        id: "m1",
+        author: { id: "u2", name: "Bea" },
+        excerpt: "Bin gleich da",
+        deleted: false,
+      } as Message["reply"],
+      attachments: [
+        {
+          id: "a1",
+          filename: "plan.pdf",
+          content_type: "application/pdf",
+          size: 1000,
+        },
+      ],
+      reactions: [{ emoji: "👍", user_ids: ["u2"] }],
+    },
+  ];
+  async function renderTalk() {
+    queryClient = new QueryClient();
+    const screen = await render(
+      <>
+        <InterfacePreferences />
+        {tree(talk)}
+      </>,
+    );
+    const row = (text: string) =>
+      screen
+        .getByRole("article")
+        .filter({ has: page.getByText(text, { exact: true }) });
+    await expect.element(row("Bin gleich da").first()).toBeVisible();
+    return { screen, row };
+  }
+  const box = (element: Element | null) => element!.getBoundingClientRect();
+  const size = (element: Element | null) =>
+    parseFloat(getComputedStyle(element!).fontSize);
+
+  it("puts time, name and text on one line, without the avatar", async () => {
+    const { row } = await renderTalk();
+    const first = row("Bin gleich da").first().element();
+    const part = (selector: string) => first.querySelector(selector);
+    const cozy = first.getBoundingClientRect().height;
+    expect(box(part(".lr-message-text")).top).toBeGreaterThanOrEqual(
+      box(part(".lr-message-author")).bottom - 1,
+    );
+
+    patch({ messageDisplay: "compact" });
+    await expect
+      .poll(() => first.getBoundingClientRect().height)
+      .toBeLessThan(cozy / 1.5);
+    const time = box(part("time"));
+    const name = box(part(".lr-message-author"));
+    const text = box(part(".lr-message-text"));
+    expect(time.right).toBeLessThan(name.left);
+    expect(name.right).toBeLessThan(text.left);
+    for (const at of [time, name]) {
+      const middle = at.top + at.height / 2;
+      expect(middle).toBeGreaterThan(text.top);
+      expect(middle).toBeLessThan(text.bottom);
+    }
+    expect(getComputedStyle(part(".lr-message-avatar")!).visibility).toBe(
+      "hidden",
+    );
+    // The time of day, which the day line above the row gives its date.
+    expect(part("time")!.getAttribute("data-clock")).toMatch(/^\d\d:\d\d$/);
+  });
+
+  it("shows a continued message's time once the message has the focus", async () => {
+    patch({ messageDisplay: "compact" });
+    const { row } = await renderTalk();
+    const second = row("Noch fünf Minuten").element() as HTMLElement;
+    const time = second.querySelector("time")!;
+    expect(getComputedStyle(time).visibility).toBe("hidden");
+    second.focus();
+    expect(getComputedStyle(time).visibility).toBe("visible");
+  });
+
+  it("keeps the quote, the file and the reaction, around the line", async () => {
+    patch({ messageDisplay: "compact" });
+    const { screen } = await renderTalk();
+    const last = screen.getByRole("article").last();
+    const quote = last.getByRole("button", { name: /Bea/ }).first();
+    const file = last.getByText("plan.pdf");
+    // The first: the bar over the row offers the same emoji.
+    const reaction = last.getByRole("button", { name: /👍/ }).first();
+    for (const part of [quote, file, reaction])
+      await expect.element(part).toBeVisible();
+    // Measured at once: the list moves the row while it learns the heights.
+    const [above, line, ...below] = [
+      quote.element(),
+      last.element().querySelector(".lr-message-text"),
+      file.element(),
+      reaction.element(),
+    ].map(box);
+    expect(above.bottom).toBeLessThanOrEqual(line.top + 2);
+    for (const { top } of below)
+      expect(top).toBeGreaterThanOrEqual(line.bottom - 1);
+  });
+
+  it("reads the same to a screen reader", async () => {
+    const { screen } = await renderTalk();
+    const list = screen.getByRole("log").element();
+    const names = () =>
+      [...list.querySelectorAll("[role=article]")].map((article) =>
+        article
+          .getAttribute("aria-labelledby")!
+          .split(" ")
+          .map((id) => document.getElementById(id)!.textContent),
+      );
+    const cozy = { names: names(), text: list.textContent };
+    patch({ messageDisplay: "compact" });
+    await expect
+      .poll(() => list.getAttribute("data-message-display"))
+      .toBe("compact");
+    expect({ names: names(), text: list.textContent }).toEqual(cozy);
+    // Still there for a screen reader: neither hidden nor taken out.
+    const time = list.querySelector(".lr-message-time")!;
+    expect(time.checkVisibility({ visibilityProperty: true })).toBe(true);
+  });
+
+  it("scales the text, code and quotes of messages alone", async () => {
+    const { screen } = await renderTalk();
+    const last = screen.getByRole("article").last().element();
+    const text = last.querySelector(".lr-message-text");
+    const inline = last.querySelector(".lr-md-code");
+    const around = [".lr-message-author", ".lr-reply-header", ".lr-reaction"];
+    const sizes = () => around.map((one) => size(last.querySelector(one)));
+    const before = sizes();
+    expect(size(text)).toBe(14.5);
+    const codeSize = size(inline);
+    patch({ messageScale: "125" });
+    await expect.poll(() => size(text)).toBeCloseTo(14.5 * 1.25, 2);
+    expect(size(inline)).toBeCloseTo(codeSize * 1.25, 2);
+    expect(sizes()).toEqual(before);
+    patch({ messageScale: "87.5" });
+    await expect.poll(() => size(text)).toBeCloseTo(14.5 * 0.875, 2);
+  });
+
+  it.each([
+    { messageDisplay: "compact" } as const,
+    { messageScale: "125" } as const,
+  ])("keeps the row on top in place when %o is chosen", async (choice) => {
+    queryClient = new QueryClient();
+    const long = messages.map((one, i) => ({
+      ...one,
+      content: `${one.content} ${"und so weiter ".repeat((i % 4) * 12)}`,
+    }));
+    const screen = await render(
+      <>
+        <InterfacePreferences />
+        {tree(long)}
+      </>,
+    );
+    const list = screen.getByRole("log").element() as HTMLElement;
+    await expect.poll(() => stacked(list)).toBe(true);
+    list.dispatchEvent(new WheelEvent("wheel", { deltaY: -700 }));
+    list.scrollTop -= 700;
+    list.dispatchEvent(new Event("scroll"));
+    await expect.poll(() => stacked(list)).toBe(true);
+    const listTop = box(list).top;
+    // The rows begin below the line that says older ones load.
+    const above =
+      list.querySelector<HTMLElement>("[data-index]")!.parentElement!.offsetTop;
+    const top = [...list.querySelectorAll("[data-index]")].find(
+      (one) => box(one).bottom > listTop + above + 1,
+    )!;
+    const index = top.getAttribute("data-index");
+    const at = () => {
+      const now = list.querySelector(`[data-index="${index}"]`);
+      return now && box(now).top - listTop;
+    };
+    const before = at()!;
+    const height = list.scrollHeight;
+    patch(choice);
+    await expect.poll(() => list.scrollHeight).not.toBe(height);
+    await expect.poll(() => stacked(list)).toBe(true);
+    await expect.poll(() => Math.abs(at()! - before)).toBeLessThanOrEqual(1);
+  });
+});
+
+// GEL-224: the list's own Esc goes from a control to its message and on to
+// the composer.
+it("ends a theme tried on with the first Esc, from the card's button", async () => {
+  onTestFinished(() => {
+    forgetThemePreview();
+    vi.unstubAllGlobals();
+  });
+  vi.stubGlobal("fetch", async () =>
+    Promise.resolve(new Response(JSON.stringify(builtinTheme("nord")))),
+  );
+  const card = {
+    id: "nord",
+    filename: "Nord.gelabber-theme.json",
+    content_type: "application/json",
+    size: 400,
+  };
+  await render(
+    <>
+      <ThemePreviewBar />
+      {tree([message(0), { ...message(1), attachments: [card] }])}
+    </>,
+  );
+  const tried = () => useThemePreview.getState().preview !== null;
+  const button = page.getByRole("button", { name: "Anprobieren" });
+  await button.click();
+  await expect.element(button).toHaveFocus();
+  expect(tried()).toBe(true);
+  await userEvent.keyboard("{Escape}");
+  expect(tried()).toBe(false);
+  // The next one is the list's again.
+  await expect.element(button).toHaveFocus();
+  await userEvent.keyboard("{Escape}");
+  await expect
+    .element(page.getByRole("article").filter({ hasText: "Nachricht 1" }))
+    .toHaveFocus();
+
+  // A menu opened over the list has the key first.
+  await button.click();
+  await page.getByRole("button", { name: "Weitere Aktionen" }).last().click();
+  await expect.element(page.getByRole("menu")).toBeVisible();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(page.getByRole("menu")).not.toBeInTheDocument();
+  expect(tried()).toBe(true);
+  await userEvent.keyboard("{Escape}");
+  expect(tried()).toBe(false);
 });

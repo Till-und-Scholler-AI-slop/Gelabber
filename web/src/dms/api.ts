@@ -1,4 +1,4 @@
-import { api } from "../api/client.ts";
+import { ApiError, api } from "../api/client.ts";
 import type {
   Conversation,
   DirectMessage,
@@ -54,6 +54,21 @@ export const addGroupMembers = (id: string, userIds: readonly string[]) =>
     method: "POST",
     body: { user_ids: userIds },
   });
+
+/** Answers the call that rings in the conversation (GEL-322), for all of the
+ * account's devices. `false` when none rings any more: another device
+ * answered, or the call is over. */
+export const answerCall = (id: string, accept: boolean): Promise<boolean> =>
+  api<void>(`/dms/${id}/call/answer`, {
+    method: "POST",
+    body: { accept },
+  }).then(
+    () => true,
+    (error: unknown) => {
+      if (error instanceof ApiError && error.code === "not_found") return false;
+      throw error;
+    },
+  );
 
 /** The signed-in user leaves the group; the last one to leave ends it. */
 export const leaveGroup = (id: string) =>

@@ -1,6 +1,11 @@
 {
-  "version": 1,
+  "version": 2,
   "revision": 0,
   "active": "dark",
+  "system": {
+    "light": "light",
+    "dark": "dark"
+  },
+  "useServerAccents": true,
   "customThemes": []
 }

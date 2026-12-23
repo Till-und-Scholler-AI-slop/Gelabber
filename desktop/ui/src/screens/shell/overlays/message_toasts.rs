@@ -12,14 +12,14 @@ use std::time::Instant;
 use egui::{Id, Order, Rangef, Rect, Sense, Stroke, StrokeKind, Ui, Vec2, pos2};
 use gelabber_client::store::{OpenRing, RequestKind};
 use gelabber_client::{
-    Attachment, ChannelKind, FriendAction, Message, Notice, NotificationLevel, RequestEvent,
+    Attachment, ChannelKind, FriendAction, Message, Notice, NotificationLevel, RequestEvent, State,
 };
 use gelabber_i18n::{chat, shell, voice};
 use uuid::Uuid;
 
 use crate::app::AppCtx;
 use crate::icons::Icon;
-use crate::platform::notify::rules::{InServer, conversation_setting};
+use crate::platform::notify::rules::{self, InServer, conversation_setting};
 use crate::route::Route;
 use crate::screens::chat::mentions;
 use crate::screens::settings::prefs;
@@ -54,6 +54,10 @@ pub(crate) struct Countdown {
     held: Option<f64>,
 }
 
+/// The popup of an event that begins stays long enough to come back to the
+/// computer (`EVENT_START_HOLD_MS`).
+const EVENT_START_HOLD: f64 = 60.0;
+
 /// How long a toast of a message stays (`holdFor`).
 fn hold_for(mentioned: bool) -> f64 {
     if mentioned { MENTION_HOLD } else { HOLD }
@@ -81,6 +85,14 @@ impl Countdown {
         let hold = hold_for(mentioned);
         match self.held.as_mut() {
             Some(left) => *left = left.max(hold),
+            None => self.until = now + hold,
+        }
+    }
+
+    /// Stays `hold` seconds from `now` on.
+    fn stay(&mut self, now: f64, hold: f64) {
+        match self.held.as_mut() {
+            Some(left) => *left = hold,
             None => self.until = now + hold,
         }
     }
@@ -131,8 +143,12 @@ impl Toast {
     /// A request's card has a row of buttons under its text.
     fn height(&self) -> f32 {
         match self.source {
-            Source::Request(_) | Source::JoinRequests | Source::Ring(_) => HEIGHT + ACTIONS,
+            Source::Request(_) | Source::JoinRequests | Source::Ring(_) | Source::Event(_) => {
+                HEIGHT + ACTIONS
+            }
             Source::JoinDeclined => HEIGHT + ACTIONS + text::BODY.line_px(),
+            // Without the line of its text.
+            Source::Hidden => HEIGHT - text::BODY.line_px(),
             _ => HEIGHT,
         }
     }
@@ -142,7 +158,11 @@ impl Toast {
     fn asks(&self) -> bool {
         matches!(
             self.source,
-            Source::Request(_) | Source::JoinRequests | Source::JoinDeclined | Source::Ring(_)
+            Source::Request(_)
+                | Source::JoinRequests
+                | Source::JoinDeclined
+                | Source::Ring(_)
+                | Source::Event(_)
         )
     }
 
@@ -168,6 +188,8 @@ pub struct MessageToasts {
     reaction_seen: u64,
     /// The last due reminder (`State::reminders_arrived`) handled.
     reminder_seen: u64,
+    /// The last news of an event (`State::event_notices`) handled.
+    event_seen: u64,
     /// The last notice of new requests to join
     /// (`State::join_requests_arrived`) handled.
     join_request_seen: u64,
@@ -182,6 +204,9 @@ enum Source {
     /// A message in a channel or a DM, with its author's account name:
     /// the picture's initials keep it under a nickname (GEL-313).
     Message(String),
+    /// A message behind a content notice not confirmed yet (GEL-264): it
+    /// says only where, so there is no picture.
+    Hidden,
     /// An official message from the operators (GEL-191): their mark in
     /// place of a picture, and a click opens their conversation.
     Operator,
@@ -193,6 +218,9 @@ enum Source {
     /// opens its requests.
     JoinDeclined,
     AtMessage(AtMessage),
+    /// An event the account is going to begins, moved or was cancelled
+    /// (GEL-280): at its start with the way into the call.
+    Event(EventToast),
     /// Someone rings the account into a voice channel (GEL-202): the card
     /// stays until the ring is answered or over.
     Ring(Uuid),
@@ -205,6 +233,7 @@ impl Source {
         match self {
             Source::AtMessage(at) => at.key,
             Source::Ring(id) => *id,
+            Source::Event(event) => event.event,
             _ => channel,
         }
     }
@@ -222,6 +251,15 @@ struct AtMessage {
     name: String,
     /// A reminder comes once: it stays as long as a mention.
     reminder: bool,
+}
+
+/// News of an event (GEL-280).
+#[derive(Clone, Debug)]
+struct EventToast {
+    event: Uuid,
+    started: bool,
+    /// Where "Ansehen" leads.
+    path: String,
 }
 
 /// Someone went live (`MessageToast.live`): who, in which voice channel.
@@ -285,13 +323,19 @@ impl MessageToasts {
     fn push(&mut self, input: Incoming, now: f64) {
         // Same channel within the stack window: bump the count.
         let key = input.source.key(input.channel);
-        let long = input.mentioned || matches!(&input.source, Source::AtMessage(at) if at.reminder);
+        let long = input.mentioned
+            || matches!(&input.source, Source::AtMessage(at) if at.reminder)
+            || matches!(input.source, Source::Event(_));
+        let starts = matches!(&input.source, Source::Event(event) if event.started);
         if let Some(t) = self
             .items
             .iter_mut()
             .find(|t| t.key() == key && t.countdown.stacks(now))
         {
             t.countdown.bump(now, long);
+            if starts {
+                t.countdown.stay(now, EVENT_START_HOLD);
+            }
             t.voice_chat = input.voice_chat;
             t.label = input.label;
             t.author = input.author;
@@ -303,7 +347,10 @@ impl MessageToasts {
         }
         // A new burst replaces the channel's old card.
         self.items.retain(|t| t.key() != key);
-        let toast = self.toast(input, Countdown::new(now, long));
+        let mut toast = self.toast(input, Countdown::new(now, long));
+        if starts {
+            toast.countdown.stay(now, EVENT_START_HOLD);
+        }
         self.items.push(toast);
         // The oldest goes, but no ring.
         let rings = self.ring_count();
@@ -339,13 +386,18 @@ impl MessageToasts {
                         ..Countdown::new(now, false)
                     };
                     let name = ring.from.shown_name();
+                    let call = ring.is_call();
                     let incoming = Incoming {
                         channel: ring.channel,
                         server: ring.server,
-                        dm: false,
+                        dm: call,
                         voice_chat: false,
                         label: server_name,
-                        preview: voice::ring_notice(name, &channel_name),
+                        preview: if call {
+                            voice::call_notice(name)
+                        } else {
+                            voice::ring_notice(name, &channel_name)
+                        },
                         author: name.to_owned(),
                         avatar: avatar_url,
                         person: Some(ring.from.id),
@@ -433,13 +485,7 @@ pub fn collect(ctx: &egui::Context, app: &mut AppCtx, toasts: &mut MessageToasts
             | Notice::Banned { server, text }
             | Notice::Blocked { server, text } => {
                 app.toasts.notify(text);
-                let here = match app.nav.route() {
-                    Route::Server(s) | Route::Channel(s, _) | Route::ServerSettings(s) => {
-                        *s == server
-                    }
-                    _ => false,
-                };
-                if here {
+                if app.nav.route().server() == Some(server) {
                     app.nav.replace("/");
                 }
             }
@@ -451,7 +497,11 @@ pub fn collect(ctx: &egui::Context, app: &mut AppCtx, toasts: &mut MessageToasts
                 gone,
                 error,
             } => app.toasts.failure(failed, gone, &error),
-            Notice::Message { server, message } => {
+            Notice::Message {
+                server,
+                message,
+                personal,
+            } => {
                 let prefs = prefs::get(ctx);
                 let (place, enabled) = popup(
                     stage,
@@ -462,7 +512,7 @@ pub fn collect(ctx: &egui::Context, app: &mut AppCtx, toasts: &mut MessageToasts
                 if quiet || !enabled || viewing == Some(message.channel_id) {
                     continue;
                 }
-                let Some(incoming) = incoming(app, server, &message) else {
+                let Some(incoming) = incoming(app, server, &message, personal) else {
                     continue;
                 };
                 match place {
@@ -515,10 +565,11 @@ pub fn collect(ctx: &egui::Context, app: &mut AppCtx, toasts: &mut MessageToasts
         }
     }
     // Taken while quiet too, so they do not all come once it ends.
-    let (reactions, reminders, join_requests, declines) = app.client.with_state(|s| {
+    let (reactions, reminders, events, join_requests, declines) = app.client.with_state(|s| {
         (
             s.reactions_arrived.since(&mut toasts.reaction_seen),
             s.reminders_arrived.since(&mut toasts.reminder_seen),
+            s.event_notices.since(&mut toasts.event_seen),
             s.join_requests_arrived.since(&mut toasts.join_request_seen),
             s.joins_declined.since(&mut toasts.decline_seen),
         )
@@ -537,6 +588,14 @@ pub fn collect(ctx: &egui::Context, app: &mut AppCtx, toasts: &mut MessageToasts
     for notice in reminders {
         if let Some(incoming) = reminder_toast(app, &notice, device, quiet) {
             toasts.push(incoming, now);
+        }
+    }
+    // On "Nicht stören" too: the person said they are going, and such news
+    // is only this popup then.
+    if device.toasts {
+        let at = app.client.http().server_now();
+        for notice in events {
+            toasts.push(event_toast(&notice, at), now);
         }
     }
     for (server, new) in join_requests {
@@ -686,6 +745,38 @@ fn reminder_toast(
     })
 }
 
+/// News of an event (GEL-280) as a popup under its server's name.
+fn event_toast(
+    notice: &gelabber_client::EventNotice,
+    now: chrono::DateTime<chrono::Utc>,
+) -> Incoming {
+    use gelabber_client::EventNews;
+
+    use crate::platform::notify::rules;
+    let (title, body) = rules::event_text(false, notice, now);
+    Incoming {
+        channel: notice.channel,
+        server: notice.server,
+        dm: false,
+        voice_chat: false,
+        label: notice.server_name.clone(),
+        author: notice.server_name.clone(),
+        avatar: None,
+        person: Some(notice.server),
+        mentioned: false,
+        preview: if notice.k == EventNews::Moved {
+            format!("{title}. {body}")
+        } else {
+            title
+        },
+        source: Source::Event(EventToast {
+            event: notice.event,
+            started: notice.k == EventNews::Started,
+            path: rules::event_path(notice),
+        }),
+    }
+}
+
 /// The picture `author` has where the notice is from (GEL-94).
 fn picture_of(app: &AppCtx, channel: Uuid, author: &gelabber_client::Author) -> Option<String> {
     app.client.with_state(|s| {
@@ -699,20 +790,24 @@ fn picture_of(app: &AppCtx, channel: Uuid, author: &gelabber_client::Author) -> 
 fn place(app: &AppCtx, server: Option<Uuid>, channel: Uuid) -> (String, bool) {
     match server {
         None => (chat::toast_direct_message().to_owned(), false),
-        Some(server) => app.client.with_state(|s| {
-            let detail = s.detail(server);
-            let found = detail.and_then(|d| d.channels.iter().find(|c| c.id == channel));
-            let voice_chat = found.is_some_and(|c| c.kind == ChannelKind::Voice);
-            let place = found.map_or_else(
-                || chat::toast_channel().to_owned(),
-                |c| channel_label(c.name(), voice_chat),
-            );
-            (
-                with_server(&place, detail.map(|d| d.server.name.as_str())),
-                voice_chat,
-            )
-        }),
+        Some(server) => app.client.with_state(|s| server_place(s, server, channel)),
     }
+}
+
+/// As [`place`] for a channel of `server`.
+fn server_place(s: &State, server: Uuid, channel: Uuid) -> (String, bool) {
+    let detail = s.detail(server);
+    let server = detail.map(|d| d.server.name.as_str());
+    if let Some(post) = rules::post_label(s, channel) {
+        return (with_server(&post, server), false);
+    }
+    let found = detail.and_then(|d| d.channels.iter().find(|c| c.id == channel));
+    let voice_chat = found.is_some_and(|c| c.kind == ChannelKind::Voice);
+    let place = found.map_or_else(
+        || chat::toast_channel().to_owned(),
+        |c| channel_label(c.name(), voice_chat),
+    );
+    (with_server(&rules::title_part(&place), server), voice_chat)
 }
 
 /// The friend and message requests since `seen` (GEL-242): "{name} hat
@@ -912,7 +1007,8 @@ fn live_toasts(
 }
 
 /// Whether and how a message shows (`wantsNotification`, `channelLabel`).
-fn incoming(app: &AppCtx, server: Uuid, message: &Message) -> Option<Incoming> {
+/// `personal`: the server says that it names the account.
+fn incoming(app: &AppCtx, server: Uuid, message: &Message, personal: bool) -> Option<Incoming> {
     let channel = message.channel_id;
     let at = app.client.http().server_now();
     app.client.with_state(|s| {
@@ -922,7 +1018,7 @@ fn incoming(app: &AppCtx, server: Uuid, message: &Message) -> Option<Incoming> {
         }
         // A DM or a group (GEL-311): a conversation outside servers.
         let dm = s.conversation_people(channel);
-        let (level, muted, suppress_everyone) = match s.read.get(&channel) {
+        let (level, muted, suppress_everyone) = match s.notify_row(channel) {
             Some(row) => (row.level, row.is_muted(at), row.suppress_everyone),
             None => {
                 // A conversation too new for a row: as the server works it
@@ -933,8 +1029,9 @@ fn incoming(app: &AppCtx, server: Uuid, message: &Message) -> Option<Incoming> {
             }
         };
         let roles = crate::platform::notify::rules::my_roles(s, server, me);
-        let mentioned =
-            crate::platform::notify::rules::mentions_me(message, me, suppress_everyone, roles);
+        let mentioned = personal
+            || rules::followed_post(s, channel)
+            || rules::mentions_me(message, me, suppress_everyone, roles);
         let wanted = !muted
             && match level {
                 NotificationLevel::None => false,
@@ -964,18 +1061,29 @@ fn incoming(app: &AppCtx, server: Uuid, message: &Message) -> Option<Incoming> {
                 (label, names)
             }
             None => {
+                let label;
+                (label, voice_chat) = server_place(s, server, channel);
                 let detail = s.detail(server);
-                let found = detail.and_then(|d| d.channels.iter().find(|c| c.id == channel));
-                voice_chat = found.is_some_and(|c| c.kind == ChannelKind::Voice);
-                let place = found.map_or_else(
-                    || chat::toast_channel().to_owned(),
-                    |c| channel_label(c.name(), voice_chat),
-                );
-                let label = with_server(&place, detail.map(|d| d.server.name.as_str()));
                 let names = detail.map(mentions::server_names).unwrap_or_default();
                 (label, names)
             }
         };
+        // Behind a content notice not confirmed yet (GEL-264): only where.
+        if dm.is_none() && s.content_hidden(server, channel) {
+            return Some(Incoming {
+                channel,
+                server,
+                dm: false,
+                voice_chat,
+                label,
+                author: chat::notify_new_message().to_owned(),
+                avatar: None,
+                person: None,
+                mentioned: false,
+                preview: String::new(),
+                source: Source::Hidden,
+            });
+        }
         let preview = preview_text(
             &crate::screens::chat::poll::one_line(message, &names, &mentions::known_channels(s)),
             &message.attachments,
@@ -1016,13 +1124,12 @@ fn channel_label(name: &str, voice_chat: bool) -> String {
 
 /// The place with its server, as the system notification's title has them
 /// (`label` in platform/notify): two servers may each have an #allgemein
-/// (GEL-514). Each part cut on its own, as in the title; the popup's one
-/// line may still clip two long names.
+/// (GEL-514). `place` comes cut; the popup's one line may still clip two
+/// long names.
 fn with_server(place: &str, server: Option<&str>) -> String {
-    use crate::platform::notify::rules::title_part;
     match server {
-        Some(server) => format!("{} · {}", title_part(place), title_part(server)),
-        None => title_part(place),
+        Some(server) => format!("{place} · {}", rules::title_part(server)),
+        None => place.to_owned(),
     }
 }
 
@@ -1170,7 +1277,7 @@ pub fn show(ui: &Ui, app: &mut AppCtx, toasts: &mut MessageToasts) {
                 // can be answered from here.
                 let request = match toast.source {
                     Source::Request(request) => Some(request.event == RequestEvent::Incoming),
-                    Source::JoinRequests | Source::JoinDeclined => Some(false),
+                    Source::JoinRequests | Source::JoinDeclined | Source::Event(_) => Some(false),
                     _ => None,
                 };
                 // Each request is one, or its sentence counts: no count.
@@ -1211,9 +1318,10 @@ pub fn show(ui: &Ui, app: &mut AppCtx, toasts: &mut MessageToasts) {
                 let painter = ui.painter();
                 let fill = paint_card(painter, &theme, rect, hover, toast.mentioned);
                 let avatar = Rect::from_min_size(rect.min + Vec2::splat(13.0), Vec2::splat(32.0));
+                let hidden = matches!(toast.source, Source::Hidden);
                 if matches!(toast.source, Source::Operator) {
                     crate::screens::shell::operator_messages::paint_mark(ui, avatar);
-                } else {
+                } else if !hidden {
                     let name = match &toast.source {
                         Source::AtMessage(at) => &at.name,
                         Source::Message(account) | Source::Live(LiveToast { account, .. }) => {
@@ -1233,7 +1341,11 @@ pub fn show(ui: &Ui, app: &mut AppCtx, toasts: &mut MessageToasts) {
                         fill,
                     );
                 }
-                let left = avatar.right() + 12.0;
+                let left = if hidden {
+                    avatar.left()
+                } else {
+                    avatar.right() + 12.0
+                };
                 let max = rect.right() - 41.0 - left;
                 let mut ty = rect.top() + 13.0;
                 let w = line(ui, &where_, text::META, c.muted, max);
@@ -1296,12 +1408,24 @@ pub fn show(ui: &Ui, app: &mut AppCtx, toasts: &mut MessageToasts) {
                     watch_clicked = ui.put(r, Button::new(label).small()).clicked();
                 }
                 let (accept_clicked, view_clicked) = match request {
+                    Some(_) if matches!(&toast.source, Source::Event(event) if event.started) => {
+                        let here = joined == Some((toast.server, toast.channel));
+                        let join =
+                            (!here).then(|| Button::new(voice::ring_join()).small().primary());
+                        let view = Button::new(gelabber_i18n::friends::requests_open()).small();
+                        actions(ui, rect, join, view, &toast.preview)
+                    }
                     Some(answer) => request_actions(ui, rect, answer, &toast.preview),
                     None => (false, false),
                 };
                 if ring {
-                    let join = Button::new(voice::ring_join()).small().primary();
-                    let later = Button::new(voice::ring_later()).small();
+                    let (join, later) = if toast.dm {
+                        (voice::call_accept(), voice::call_decline())
+                    } else {
+                        (voice::ring_join(), voice::ring_later())
+                    };
+                    let join = Button::new(join).small().primary();
+                    let later = Button::new(later).small();
                     let (join, later) = actions(ui, rect, Some(join), later, &toast.preview);
                     if join || later {
                         rung = Some((toast.server, toast.channel, join));
@@ -1346,18 +1470,20 @@ pub fn show(ui: &Ui, app: &mut AppCtx, toasts: &mut MessageToasts) {
         toasts.items.retain(|x| x.id != t.id);
         hint::join_to_watch(ui.ctx(), app, t.server, t.channel, &[live.user]);
     }
-    if let Some(t) = accepted
-        && let Source::Request(request) = t.source
-    {
+    if let Some(t) = accepted {
         toasts.items.retain(|x| x.id != t.id);
-        match request.kind {
-            RequestKind::Friend => app.client.friend_action(FriendAction::Accept, request.user),
-            RequestKind::Message { channel } => app.client.accept_dm_request(channel),
+        match t.source {
+            Source::Request(request) => match request.kind {
+                RequestKind::Friend => app.client.friend_action(FriendAction::Accept, request.user),
+                RequestKind::Message { channel } => app.client.accept_dm_request(channel),
+            },
+            Source::Event(_) => session::join_and_open(&ctx, app, t.server, t.channel),
+            _ => {}
         }
     }
     match rung {
         Some((server, channel, true)) => ring::join(&ctx, app, server, channel),
-        Some((_, channel, false)) => app.client.answer_ring(channel),
+        Some((server, channel, false)) => ring::decline(app, server, channel),
         None => {}
     }
     if let Some(t) = opened {
@@ -1372,6 +1498,8 @@ pub fn show(ui: &Ui, app: &mut AppCtx, toasts: &mut MessageToasts) {
                     request.event,
                     request.kind,
                 ));
+        } else if let Source::Event(event) = &t.source {
+            app.nav.navigate(&event.path);
         } else if matches!(t.source, Source::JoinRequests) {
             app.nav
                 .navigate(&crate::platform::notify::rules::join_requests_path(
@@ -1382,6 +1510,10 @@ pub fn show(ui: &Ui, app: &mut AppCtx, toasts: &mut MessageToasts) {
         } else if matches!(t.source, Source::Operator) {
             app.nav.navigate(&Route::OperatorMessages.path());
         } else if t.dm {
+            // In its call the page is the stage: the message is beside it.
+            if session::in_own_call(app, t.channel, t.channel) {
+                chat_panel::ask(ui.ctx(), t.channel);
+            }
             app.nav.navigate(&format!("/d/{}{at}", t.channel));
         } else {
             // A message of a voice channel's chat opens that chat, not
@@ -1654,6 +1786,59 @@ mod tests {
                     l.contains("Erinnerung: Nachricht von Ada") && l.contains("hallo zusammen")
                 })
         });
+    }
+
+    /// GEL-280: an event that begins pops up with the way into its voice
+    /// channel, one that moved with the new time and the way to the
+    /// overview.
+    #[test]
+    fn news_of_an_event_pops_up_with_the_way_to_it() {
+        use egui::accesskit::Role;
+        use egui_kittest::kittest::Queryable;
+        use serde_json::json;
+
+        use crate::app::testkit::{
+            ALLGEMEIN, FakeApi, HOME, click_role, launcher, wait_for, wait_for_path, workspace,
+        };
+        use crate::platform::paths::testing::TempConfig;
+
+        let _config = TempConfig::new("event-popup");
+        let api = FakeApi::with_gateway(true, |method, path, _| workspace(method, path));
+        let mut h = launcher(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
+        wait_for(&mut h, "the channel's topic", |_| {
+            api.gateway.subscribed(HOME, Some(ALLGEMEIN))
+        });
+        let voice = "00000000-0000-4000-8000-0000000000c2";
+        let tell = |k: &str, id: &str| {
+            api.gateway.push(json!({"op": "ev", "n": {
+                "id": format!("00000000-0000-4000-8000-0000000000{id}"),
+                "k": k,
+                "event": format!("00000000-0000-4000-8000-0000000001{id}"),
+                "server": HOME, "channel": voice, "title": "Spieleabend",
+                "server_name": "Zuhause", "voice": "Wohnzimmer",
+                "starts_at": "2030-12-17T19:00:00Z", "at": "2026-12-17T10:00:00Z"}}));
+        };
+        tell("started", "b1");
+        wait_for(&mut h, "the popup", |h| {
+            h.query_by_role_and_label(Role::Button, "Beitreten")
+                .is_some()
+        });
+        assert!(
+            h.query_all_by_label_contains("Spieleabend beginnt")
+                .next()
+                .is_some()
+        );
+        click_role(&mut h, Role::Button, "Ansehen");
+        wait_for_path(&mut h, &format!("/s/{HOME}/c/{voice}"));
+
+        tell("moved", "b2");
+        wait_for(&mut h, "the news of its new time", |h| {
+            h.query_all_by_label_contains("Spieleabend wurde verschoben. Neue Zeit: ")
+                .next()
+                .is_some()
+        });
+        click_role(&mut h, Role::Button, "Ansehen");
+        wait_for_path(&mut h, &format!("/s/{HOME}"));
     }
 
     #[test]

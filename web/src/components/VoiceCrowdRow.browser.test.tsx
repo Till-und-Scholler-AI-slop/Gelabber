@@ -157,7 +157,7 @@ beforeEach(() => {
   useSpeakingStore.setState({ call: null, users: {} });
   useInterfacePreferences
     .getState()
-    .patch({ participantNames: false, reducedMotion: false });
+    .patch({ participantNames: false, motion: "system" });
 });
 
 describe("a person's camera in the channel list", () => {
@@ -238,7 +238,7 @@ describe("a busy voice channel in the channel list", () => {
         .element()
         .getAnimations({ subtree: true }).length;
     await expect.poll(moving).toBeGreaterThan(0);
-    useInterfacePreferences.getState().patch({ reducedMotion: true });
+    useInterfacePreferences.getState().patch({ motion: "reduce" });
     await expect.poll(moving).toBe(0);
   });
 

@@ -50,6 +50,14 @@ export const serverSettings = defineCatalog(
     "general.notifyLabel": "Standard-Benachrichtigungen",
     "general.notifyHint":
       "Für Mitglieder ohne eigene Einstellung für diesen Server: Push, Zähler und Hinweise folgen dieser Stufe.",
+    "adult.label": "18+-Server",
+    "adult.hint":
+      "Vor dem ersten Öffnen bestätigt jeder, 18 oder älter zu sein. Der Server steht nicht im Verzeichnis.",
+    "accent.label": "Server-Akzentfarbe",
+    "accent.hint":
+      "Ersetzt auf diesem Server die Akzentfarbe im Theme der Mitglieder. Jeder kann das für sich unter Einstellungen → Themes ausschalten.",
+    "accent.none": "Der Server hat keine eigene Farbe.",
+    "accent.remove": "Farbe entfernen",
     "afk.channelLabel": "AFK-Kanal",
     "afk.channelHint":
       "Wer in einem anderen Sprachkanal so lange nichts eingibt und nicht spricht, wird hierher verschoben. In diesem Kanal kann niemand sprechen.",
@@ -288,6 +296,86 @@ export const serverSettings = defineCatalog(
     "approval.admitsDirectly": "Direkter Beitritt",
 
     // Vorlagen: the server's structure as a link (GEL-142).
+    "section.bots": "Bots",
+    "bots.hint":
+      "Ein Bot ist ein Konto für ein Programm. Es liest und schreibt auf diesem Server, soweit seine Rollen es erlauben.",
+    "bots.docs": "Anleitung für Programme",
+    "bots.loading": "Bots werden geladen…",
+    "bots.loadFailed": "Bots nicht geladen.",
+    "bots.empty": "Dieser Server hat noch keine Bots.",
+    "bots.count": "{count} von {max}",
+    "bots.create": "Bot erstellen",
+    "bots.creating": "Wird erstellt…",
+    "bots.nameLabel": "Name",
+    "bots.createdBy": "Erstellt von {name} am {date}",
+    "bots.created": "Erstellt am {date}",
+    "bots.used": "Token zuletzt benutzt: {date}",
+    "bots.unused": "Token noch nicht benutzt",
+    "bots.edit": "Bot bearbeiten",
+    "bots.editLabel": "{name} bearbeiten",
+    "bots.pictureUpload": "Bild hochladen",
+    "bots.picturePick": "Bild für den Bot auswählen",
+    "bots.tokenLabel": "Neues Token für {name}",
+    "bots.tokenTitle": "Neues Token für {name}?",
+    "bots.tokenMessage":
+      "Das bisherige Token gilt sofort nicht mehr. Das Programm verbindet sich erst wieder mit dem neuen.",
+    "bots.tokenConfirm": "Neues Token",
+    "bots.tokenRefused":
+      "Dieser Bot darf mehr als du oder sieht Kanäle, die du nicht siehst. Ein neues Token bekommt nur, wer mindestens so viel darf.",
+    "bots.secretTitle": "Token von {name}",
+    "bots.secretLead":
+      "Kopiere das Token jetzt: Es wird nur dieses eine Mal angezeigt. Wer es hat, kann als dieser Bot lesen und schreiben.",
+    "bots.secretField": "Token",
+    "bots.secretCopy": "Token kopieren",
+    "bots.secretCopyFailed":
+      "Nicht kopiert. Markiere das Token und kopiere es.",
+    "bots.deleteLabel": "{name} löschen",
+    "bots.deleteTitle": "{name} löschen?",
+    "bots.deleteMessage":
+      "Das Token gilt sofort nicht mehr. Die Nachrichten des Bots bleiben stehen.",
+    "secret.done": "Fertig",
+
+    // Integrationen: addresses other services post to (GEL-337).
+    "section.integrations": "Integrationen",
+    "webhooks.hint":
+      "Über einen Webhook schreibt ein anderer Dienst in einen Textkanal, zum Beispiel wenn ein Build fertig ist.",
+    "webhooks.channelHint":
+      "Über einen Webhook schreibt ein anderer Dienst in diesen Kanal. Änderungen gelten sofort.",
+    "webhooks.docs": "Anleitung für Dienste",
+    "webhooks.loading": "Webhooks werden geladen…",
+    "webhooks.loadFailed": "Webhooks nicht geladen.",
+    "webhooks.empty": "Dieser Server hat noch keine Webhooks.",
+    "webhooks.emptyChannel": "Dieser Kanal hat noch keine Webhooks.",
+    "webhooks.count": "{count} von {max}",
+    "webhooks.create": "Webhook erstellen",
+    "webhooks.channelLabel": "Kanal",
+    "webhooks.addressEnd": "Adresse endet auf {end}",
+    "webhooks.edit": "Webhook bearbeiten",
+    "webhooks.editLabel": "{name} bearbeiten",
+    "webhooks.picturePick": "Bild für den Webhook auswählen",
+    "webhooks.mentions": "Erwähnungen erlauben",
+    "webhooks.mentionsHint":
+      "@everyone, @here und Rollen in seinen Nachrichten benachrichtigen Mitglieder. Einzelne Personen erreicht er immer.",
+    "webhooks.mentionsRefused":
+      "Das kann nur einschalten, wer selbst alle erwähnen darf.",
+    "webhooks.tokenLabel": "Neue Adresse für {name}",
+    "webhooks.tokenTitle": "Neue Adresse für {name}?",
+    "webhooks.tokenMessage":
+      "Die bisherige Adresse gilt sofort nicht mehr. Trag die neue in dem Dienst ein, der sie benutzt.",
+    "webhooks.tokenConfirm": "Neue Adresse",
+    "webhooks.tokenRefused":
+      "Dieser Webhook darf alle erwähnen. Eine neue Adresse bekommt nur, wer das selbst darf.",
+    "webhooks.secretTitle": "Adresse von {name}",
+    "webhooks.secretLead":
+      "Kopiere die Adresse jetzt: Sie wird nur dieses eine Mal angezeigt. Wer sie hat, kann in den Kanal schreiben.",
+    "webhooks.secretField": "Adresse",
+    "webhooks.secretCopy": "Adresse kopieren",
+    "webhooks.secretCopyFailed":
+      "Nicht kopiert. Markiere die Adresse und kopiere sie.",
+    "webhooks.deleteLabel": "{name} löschen",
+    "webhooks.deleteTitle": "{name} löschen?",
+    "webhooks.deleteMessage":
+      "Die Adresse gilt sofort nicht mehr. Die Nachrichten des Webhooks bleiben stehen.",
     "section.template": "Vorlagen",
     "template.hint":
       "Speichere Kanäle und Rollen dieses Servers als Link. Wer ihn öffnet, kann daraus einen eigenen Server erstellen.",
@@ -314,6 +402,36 @@ export const serverSettings = defineCatalog(
     "template.deleted": "Vorlagenlink gelöscht.",
     "template.deleteFailed": "Vorlagenlink nicht gelöscht.",
     "template.copyFailed": "Kopieren fehlgeschlagen. Kopiere den Link manuell.",
+
+    // Statistik: numbers per week (GEL-288).
+    "section.stats": "Statistik",
+    "stats.hint":
+      "Zahlen je Woche, Montag bis Sonntag (UTC). Gelabber zählt nur, wie viele es sind, und zeigt keine Namen.",
+    "stats.loading": "Lade die Statistik…",
+    "stats.loadFailed": "Die Statistik konnte nicht geladen werden.",
+    "stats.since":
+      "Gezählt wird seit dem {date}. Die letzte Woche läuft noch. „<3“ heißt weniger als 3: So kleine Zahlen könnten auf einzelne Personen hinweisen.",
+    "stats.active": "Aktive Mitglieder",
+    "stats.activeHint":
+      "Haben in der Woche geschrieben oder waren in einem Sprachkanal.",
+    "stats.joins": "Neue Mitglieder",
+    "stats.leaves": "Austritte",
+    "stats.leavesHint": "Auch entfernte und gesperrte Mitglieder.",
+    "stats.requests": "Beitrittsanfragen",
+    "stats.table": "Wochenzahlen als Tabelle",
+    "stats.week": "Woche ab",
+    "stats.fewer": "weniger als 3",
+    "stats.textChannels": "Aktivste Textkanäle der letzten 4 Wochen",
+    "stats.voiceChannels": "Aktivste Sprachkanäle der letzten 4 Wochen",
+    "stats.noMessages": "Noch keine Nachrichten.",
+    "stats.noVoice": "Noch keine Gespräche.",
+    "stats.messages": {
+      one: "{count} Nachricht",
+      other: "{count} Nachrichten",
+    },
+    "stats.fewMessages": "weniger als 3 Nachrichten",
+    "stats.minutes": { one: "{count} Minute", other: "{count} Minuten" },
+    "stats.fewMinutes": "weniger als 3 Minuten",
 
     // Sicherheit: the spam limits (GEL-154).
     "section.safety": "Sicherheit",
@@ -494,6 +612,10 @@ export const serverSettings = defineCatalog(
     "audit.action.channel.update": "{actor} hat den Kanal #{target} geändert",
     "audit.action.channel.move": "{actor} hat den Kanal #{target} verschoben",
     "audit.action.channel.delete": "{actor} hat den Kanal #{target} gelöscht",
+    "audit.action.channel.postDelete":
+      "{actor} hat den Beitrag „{target}“ von {user} gelöscht",
+    "audit.action.channel.postDeleteUntitled":
+      "{actor} hat einen Beitrag ohne Titel von {user} gelöscht",
     "audit.action.invite.create": "{actor} hat die Einladung {target} erstellt",
     "audit.action.invite.revoke":
       "{actor} hat die Einladung {target} widerrufen",
@@ -514,6 +636,7 @@ export const serverSettings = defineCatalog(
       "{actor} hat den Verzeichniseintrag geändert",
     "audit.action.server.safety":
       "{actor} hat die Sicherheitseinstellungen geändert",
+    "audit.action.server.whiteboardClear": "{actor} hat das Whiteboard geleert",
     "audit.action.message.reactionRemove":
       "{actor} hat die Reaktion {target} von {user} entfernt",
     "audit.action.message.reactionClear":
@@ -529,6 +652,23 @@ export const serverSettings = defineCatalog(
     "audit.action.server.joinsResume": "{actor} hat Beitritte fortgesetzt",
     "audit.action.server.rulesAskAgain":
       "{actor} hat alle Mitglieder die Regeln erneut akzeptieren lassen",
+    "audit.action.server.botCreate": "{actor} hat den Bot {user} erstellt",
+    "audit.action.server.botUpdate": "{actor} hat den Bot {user} bearbeitet",
+    "audit.action.server.botToken":
+      "{actor} hat dem Bot {user} ein neues Token gegeben",
+    "audit.action.server.botDelete": "{actor} hat den Bot {user} gelöscht",
+    "audit.renamed.bot": "{actor} hat den Bot {old} in {new} umbenannt",
+    "audit.action.server.webhookCreate":
+      "{actor} hat den Webhook {user} erstellt",
+    "audit.action.server.webhookUpdate":
+      "{actor} hat den Webhook {user} bearbeitet",
+    "audit.action.server.webhookToken":
+      "{actor} hat dem Webhook {user} eine neue Adresse gegeben",
+    "audit.action.server.webhookDelete":
+      "{actor} hat den Webhook {user} gelöscht",
+    "audit.renamed.webhook": "{actor} hat den Webhook {old} in {new} umbenannt",
+    "audit.field.picture": "Bild",
+    "audit.field.allowMentions": "Erwähnungen erlauben",
     "audit.action.server.templateCreate":
       "{actor} hat einen Vorlagenlink erstellt",
     "audit.action.server.templateSync":
@@ -557,9 +697,12 @@ export const serverSettings = defineCatalog(
     "audit.field.inviteRoles": "Rollen",
     "audit.field.sendRoles": "Rollen, die schreiben dürfen",
     "audit.field.members": "Einzelne Mitglieder",
+    "audit.field.tags": "Tags",
+    "audit.field.requireTag": "Neue Beiträge brauchen einen Tag",
     "audit.field.category": "Kategorie",
     "audit.field.userLimit": "Benutzerlimit",
     "audit.field.audioQuality": "Audioqualität",
+    "audit.field.contentWarning": "Inhaltswarnung",
     "audit.field.order": "Reihenfolge",
     "audit.field.listed": "Im Verzeichnis",
     "audit.field.description": "Beschreibung",
@@ -600,6 +743,8 @@ export const serverSettings = defineCatalog(
     "directory.loadFailed": "Der Eintrag konnte nicht geladen werden.",
     "directory.delisted":
       "Der Betreiber hat diesen Server aus dem Verzeichnis genommen.",
+    "directory.adult":
+      "Ein 18+-Server steht nicht im Verzeichnis. Schalte zuerst unter Allgemein „18+-Server“ aus.",
     "directory.listed": "Im Verzeichnis zeigen",
     "directory.description": "Beschreibung",
     "directory.descriptionHint": "Dieselbe wie unter Allgemein.",
@@ -757,6 +902,14 @@ export const serverSettings = defineCatalog(
     "general.notifyLabel": "Default notifications",
     "general.notifyHint":
       "For members without their own setting for this server: push, badges and pop-ups follow this level.",
+    "adult.label": "18+ server",
+    "adult.hint":
+      "Before they open it for the first time, everyone confirms they are 18 or older. The server is not in the directory.",
+    "accent.label": "Server accent colour",
+    "accent.hint":
+      "Replaces the accent colour of members' themes in this server. Everyone can turn that off for themselves under Settings → Themes.",
+    "accent.none": "The server has no colour of its own.",
+    "accent.remove": "Remove colour",
     "afk.channelLabel": "AFK channel",
     "afk.channelHint":
       "Anyone in another voice channel who doesn’t type, click or speak for this long is moved here. Nobody can speak in this channel.",
@@ -987,6 +1140,83 @@ export const serverSettings = defineCatalog(
       "Anyone who opens a link requests to join first. Only links from you and from members who may moderate members let people join straight away.",
     "approval.admitsDirectly": "Joins directly",
 
+    "section.bots": "Bots",
+    "bots.hint":
+      "A bot is an account for a program. It reads and writes on this server as far as its roles allow.",
+    "bots.docs": "Guide for programs",
+    "bots.loading": "Loading bots…",
+    "bots.loadFailed": "Bots not loaded.",
+    "bots.empty": "This server has no bots yet.",
+    "bots.count": "{count} of {max}",
+    "bots.create": "Create bot",
+    "bots.creating": "Creating…",
+    "bots.nameLabel": "Name",
+    "bots.createdBy": "Created by {name} on {date}",
+    "bots.created": "Created on {date}",
+    "bots.used": "Token last used: {date}",
+    "bots.unused": "Token not used yet",
+    "bots.edit": "Edit bot",
+    "bots.editLabel": "Edit {name}",
+    "bots.pictureUpload": "Upload picture",
+    "bots.picturePick": "Choose a picture for the bot",
+    "bots.tokenLabel": "New token for {name}",
+    "bots.tokenTitle": "New token for {name}?",
+    "bots.tokenMessage":
+      "The current token stops working at once. The program connects again only with the new one.",
+    "bots.tokenConfirm": "New token",
+    "bots.tokenRefused":
+      "This bot may do more than you, or sees channels you do not see. Only someone with at least its permissions gets a new token.",
+    "bots.secretTitle": "Token of {name}",
+    "bots.secretLead":
+      "Copy the token now: it is shown only this once. Whoever has it can read and write as this bot.",
+    "bots.secretField": "Token",
+    "bots.secretCopy": "Copy token",
+    "bots.secretCopyFailed": "Not copied. Select the token and copy it.",
+    "bots.deleteLabel": "Delete {name}",
+    "bots.deleteTitle": "Delete {name}?",
+    "bots.deleteMessage":
+      "The token stops working at once. The bot's messages stay.",
+    "secret.done": "Done",
+
+    "section.integrations": "Integrations",
+    "webhooks.hint":
+      "Through a webhook another service posts in a text channel, for example when a build is done.",
+    "webhooks.channelHint":
+      "Through a webhook another service posts in this channel. Changes apply at once.",
+    "webhooks.docs": "Guide for services",
+    "webhooks.loading": "Loading webhooks…",
+    "webhooks.loadFailed": "Webhooks not loaded.",
+    "webhooks.empty": "This server has no webhooks yet.",
+    "webhooks.emptyChannel": "This channel has no webhooks yet.",
+    "webhooks.count": "{count} of {max}",
+    "webhooks.create": "Create webhook",
+    "webhooks.channelLabel": "Channel",
+    "webhooks.addressEnd": "Address ends in {end}",
+    "webhooks.edit": "Edit webhook",
+    "webhooks.editLabel": "Edit {name}",
+    "webhooks.picturePick": "Choose a picture for the webhook",
+    "webhooks.mentions": "Allow mentions",
+    "webhooks.mentionsHint":
+      "@everyone, @here and roles in its messages notify members. It always reaches single people.",
+    "webhooks.mentionsRefused":
+      "Only someone who may mention everyone can turn this on.",
+    "webhooks.tokenLabel": "New address for {name}",
+    "webhooks.tokenTitle": "New address for {name}?",
+    "webhooks.tokenMessage":
+      "The current address stops working at once. Enter the new one in the service that uses it.",
+    "webhooks.tokenConfirm": "New address",
+    "webhooks.tokenRefused":
+      "This webhook may mention everyone. Only someone who may do that gets a new address.",
+    "webhooks.secretTitle": "Address of {name}",
+    "webhooks.secretLead":
+      "Copy the address now: it is shown only this once. Whoever has it can post in the channel.",
+    "webhooks.secretField": "Address",
+    "webhooks.secretCopy": "Copy address",
+    "webhooks.secretCopyFailed": "Not copied. Select the address and copy it.",
+    "webhooks.deleteLabel": "Delete {name}",
+    "webhooks.deleteTitle": "Delete {name}?",
+    "webhooks.deleteMessage":
+      "The address stops working at once. The webhook's messages stay.",
     "section.template": "Templates",
     "template.hint":
       "Save this server’s channels and roles as a link. Whoever opens it can create a server of their own from it.",
@@ -1013,6 +1243,31 @@ export const serverSettings = defineCatalog(
     "template.deleted": "Template link deleted.",
     "template.deleteFailed": "Template link not deleted.",
     "template.copyFailed": "Copying failed. Copy the link manually.",
+
+    "section.stats": "Statistics",
+    "stats.hint":
+      "Numbers per week, Monday to Sunday (UTC). Gelabber only counts how many there are and shows no names.",
+    "stats.loading": "Loading the statistics…",
+    "stats.loadFailed": "The statistics couldn’t be loaded.",
+    "stats.since":
+      "Counted since {date}. The last week is still running. “<3” means fewer than 3: numbers that small could point to individual people.",
+    "stats.active": "Active members",
+    "stats.activeHint": "Wrote or were in a voice channel that week.",
+    "stats.joins": "New members",
+    "stats.leaves": "Members who left",
+    "stats.leavesHint": "Removed and banned members too.",
+    "stats.requests": "Join requests",
+    "stats.table": "Weekly numbers as a table",
+    "stats.week": "Week from",
+    "stats.fewer": "fewer than 3",
+    "stats.textChannels": "Busiest text channels of the last 4 weeks",
+    "stats.voiceChannels": "Busiest voice channels of the last 4 weeks",
+    "stats.noMessages": "No messages yet.",
+    "stats.noVoice": "No calls yet.",
+    "stats.messages": { one: "{count} message", other: "{count} messages" },
+    "stats.fewMessages": "fewer than 3 messages",
+    "stats.minutes": { one: "{count} minute", other: "{count} minutes" },
+    "stats.fewMinutes": "fewer than 3 minutes",
 
     "section.safety": "Safety",
     "safety.loading": "Loading the safety settings…",
@@ -1172,6 +1427,10 @@ export const serverSettings = defineCatalog(
     "audit.action.channel.update": "{actor} changed the channel #{target}",
     "audit.action.channel.move": "{actor} moved the channel #{target}",
     "audit.action.channel.delete": "{actor} deleted the channel #{target}",
+    "audit.action.channel.postDelete":
+      "{actor} deleted the post “{target}” by {user}",
+    "audit.action.channel.postDeleteUntitled":
+      "{actor} deleted an untitled post by {user}",
     "audit.action.invite.create": "{actor} created the invite {target}",
     "audit.action.invite.revoke": "{actor} revoked the invite {target}",
     "audit.action.server.update": "{actor} changed the server",
@@ -1185,6 +1444,7 @@ export const serverSettings = defineCatalog(
     "audit.action.server.transfer": "{actor} transferred the server to {user}",
     "audit.action.server.listing": "{actor} changed the directory listing",
     "audit.action.server.safety": "{actor} changed the safety settings",
+    "audit.action.server.whiteboardClear": "{actor} cleared the whiteboard",
     "audit.action.message.reactionRemove":
       "{actor} removed {user}’s {target} reaction",
     "audit.action.message.reactionClear":
@@ -1199,6 +1459,19 @@ export const serverSettings = defineCatalog(
     "audit.action.server.joinsResume": "{actor} resumed joins",
     "audit.action.server.rulesAskAgain":
       "{actor} asked every member to accept the rules again",
+    "audit.action.server.botCreate": "{actor} created the bot {user}",
+    "audit.action.server.botUpdate": "{actor} edited the bot {user}",
+    "audit.action.server.botToken": "{actor} gave the bot {user} a new token",
+    "audit.action.server.botDelete": "{actor} deleted the bot {user}",
+    "audit.renamed.bot": "{actor} renamed the bot {old} to {new}",
+    "audit.action.server.webhookCreate": "{actor} created the webhook {user}",
+    "audit.action.server.webhookUpdate": "{actor} edited the webhook {user}",
+    "audit.action.server.webhookToken":
+      "{actor} gave the webhook {user} a new address",
+    "audit.action.server.webhookDelete": "{actor} deleted the webhook {user}",
+    "audit.renamed.webhook": "{actor} renamed the webhook {old} to {new}",
+    "audit.field.picture": "Picture",
+    "audit.field.allowMentions": "Allow mentions",
     "audit.action.server.templateCreate": "{actor} created a template link",
     "audit.action.server.templateSync": "{actor} synced the template link",
     "audit.action.server.templateDelete": "{actor} deleted the template link",
@@ -1223,9 +1496,12 @@ export const serverSettings = defineCatalog(
     "audit.field.inviteRoles": "Roles",
     "audit.field.sendRoles": "Roles that may write",
     "audit.field.members": "Individual members",
+    "audit.field.tags": "Tags",
+    "audit.field.requireTag": "New posts need a tag",
     "audit.field.category": "Category",
     "audit.field.userLimit": "User limit",
     "audit.field.audioQuality": "Audio quality",
+    "audit.field.contentWarning": "Content warning",
     "audit.field.order": "Order",
     "audit.field.listed": "In the directory",
     "audit.field.description": "Description",
@@ -1264,6 +1540,8 @@ export const serverSettings = defineCatalog(
     "directory.loadFailed": "The listing couldn’t be loaded.",
     "directory.delisted":
       "The operator has removed this server from the directory.",
+    "directory.adult":
+      "An 18+ server is not in the directory. Turn off “18+ server” under General first.",
     "directory.listed": "Show in the directory",
     "directory.description": "Description",
     "directory.descriptionHint": "The same as under General.",
