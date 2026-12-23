@@ -2,19 +2,19 @@
 /// a restart in `keep.blood`, moving around in `jump.blood`.
 namespace app.messages
 
-pub const UPLOAD: str = "messages.file."
-
 pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
     match move m {
         .Write { text } => {
-            change_draft(mut s, mut c) { mut d => d.text.typed(text) }
+            change_draft(mut s, mut c) { mut d =>
+                d.text.typed(text)
+                d.waits = false
+            }
             say_typing(mut s, mut c)
         }
-        .Send => send(mut s, mut c)
-        .Files { json } => attach(mut s, json, mut c)
-        .RemoveFile { file } => {
-            change_draft(mut s, mut c) { mut d => d.drop_file(file) }
-            c.fx.push(.Forget { file: move file })
+        .Send => { if c.room is .Some(room) { send(mut s, room, mut c) } }
+        .Files(x) => {
+            app.files.update(mut s.files, move x, mut c)
+            mark_drafts(s, mut c)
         }
         .Older => more(mut s, .Older, mut c)
         .Newer => more(mut s, .Newer, mut c)
@@ -41,10 +41,11 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
         }
         .CopyText(id) => { if message(c, id) is .Some(m) { c.to_clipboard(mark.with_names(mark.mask_spoilers(m.text), c)) } }
         .CopyLink(id) => { if c.room is .Some(r) { c.to_clipboard("${c.public}${c.room_path(r, .Some(id))}") } }
+        .DropCards(id) => c.ask(.Message(.DropCards { id }))
         .KeepUnread(id) => c.keep_unread(id)
         .Edit(id) => edit(mut s, id, mut c)
         .EditLast => {
-            if draft_of(s, c).is_empty() && last_own(c, { m => c.may(m.room, .Edit { yours: true, fixed: m.is_fixed() }) }) is .Some(m) { edit(mut s, m.id, mut c) }
+            if draft_of(s, c).is_empty() && !app.files.waits_in(s.files, c.room) && last_own(c, { m => c.may(m.room, .Edit { yours: true, fixed: m.is_fixed() }) }) is .Some(m) { edit(mut s, m.id, mut c) }
         }
         .EditText { id, text } => for e in mut s.edits { if e.id == id { e.text.typed(text); e.wrong = .None } }
         .EditFile(id, file) => for e in mut s.edits { if e.id == id { e.flip(file) } }
@@ -86,8 +87,6 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
         }
         .Stay => s.leaving = .None
         .Trust => { if s.leaving is .Some(l) { s.leaving = .Some((l.0.clone(), !l.1)) } }
-        .Picture(id, n) => { if message(c, id) is .Some(m) && n < m.files.len() { s.picture = .Some(m.files[n].clone()) } }
-        .ClosePicture => s.picture = .None
         .Retry => {
             s.failed = .None
             if c.room is .Some(r) { read(mut s, r, .Newest, mut c) }
@@ -242,6 +241,10 @@ fn passed(mut s: State, key: str, refusal: Option<model.Refusal>, mut c: app.bas
 }
 
 pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
+    // Before the files hear of it, because it throws away what an earlier account had.
+    if news is .Started { restore(mut s, mut c) }
+    app.files.hear(mut s.files, news, mut c)
+    if app.files.take_alone(mut s.files) is .Some(room) { send(mut s, room, mut c) }
     match news {
         .Opened(room) => {
             s.failed = .None
@@ -258,7 +261,6 @@ pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
         // An address that leads to a message is known before anything of the server is.
         .Jump { room, message: to } => if c.session is .In { if c.room_at(room).is_some() { jump(mut s, room, to, .None, mut c) } } else { s.later = .Some((room, to)) }
         .Started => {
-            restore(mut s, mut c)
             // Pages for the old state of the room are of no use; the new one comes with the newest page.
             s.loading.clear()
             if c.room is .Some(r) { read(mut s, r, .Newest, mut c) }
@@ -269,17 +271,11 @@ pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
         .No { command: .Message(cmd), refusal } => refused(mut s, cmd, refusal, mut c)
         .Event(.Message(e)) => happened(mut s, e, mut c)
         .Http { tag, status, body } => {
-            if tag.starts_with(UPLOAD) { uploaded(mut s, tag[UPLOAD.len()..tag.len()].clone(), status, body, c) }
             if tag == EMOJI && status == 200 {
                 c.emoji = .Some(mark.EmojiTable.read(body))
                 c.rev += 1
             }
-        }
-        .Progress { tag, sent } => {
-            if tag.starts_with(UPLOAD) {
-                let file = tag[UPLOAD.len()..tag.len()].clone()
-                s.drafts.for_each_mut { _, mut d => for f in mut d.files { if f.from.file == file { f.sent = sent } } }
-            }
+            send_waiting(mut s, mut c)
         }
         .Timer { tag } => {
             if tag == SAVE { keep(s, mut c) }

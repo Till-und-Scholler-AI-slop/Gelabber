@@ -34,8 +34,8 @@ pub fn tables() -> store.Tables {
             CREATE INDEX card_work_page ON card_work(page);
             CREATE INDEX card_work_age ON card_work(at_ms);
             CREATE INDEX card_work_free ON card_work(free_ms, id);
-            CREATE TABLE links(id INTEGER PRIMARY KEY, room INTEGER NOT NULL REFERENCES rooms(id) ON DELETE CASCADE, message INTEGER NOT NULL, author INTEGER NOT NULL, pos INTEGER NOT NULL, url TEXT NOT NULL);
-            CREATE INDEX links_room ON links(room, pos);
+            CREATE TABLE room_links(id INTEGER PRIMARY KEY, room INTEGER NOT NULL REFERENCES rooms(id) ON DELETE CASCADE, message INTEGER NOT NULL, author INTEGER NOT NULL, pos INTEGER NOT NULL, url TEXT NOT NULL);
+            CREATE INDEX room_links_pos ON room_links(room, pos);
             """
         ]
     }
@@ -67,7 +67,7 @@ pub fn follow(mut w: srv.live.World, m: model.Message, may: bool) -> Vec<model.C
     let links = doc.links(m.text, LISTED_MOST)
     for i in 0..links.len() {
         if !links[i].address.starts_with("http") { continue }
-        let _ = sql"INSERT INTO links(room, message, author, pos, url) VALUES(${m.room}, ${m.id}, ${m.author}, ${m.id.n * 16 + 15 - i.to_i64()}, ${links[i].address})".exec()?
+        let _ = sql"INSERT INTO room_links(room, message, author, pos, url) VALUES(${m.room}, ${m.id}, ${m.author}, ${m.id.n * 16 + 15 - i.to_i64()}, ${links[i].address})".exec()?
     }
     if bare || !may || !w.is_on(.LinkCards) { return [] }
     let now = srv.live.now_ms()
@@ -154,7 +154,7 @@ priv fn drop_cards(room: model.Id<model.Room>, message: model.Id<model.Message>)
 }
 
 priv fn drop_links(room: model.Id<model.Room>, message: model.Id<model.Message>) needs { sql.Db } fails { sql.Error } {
-    for id in store.ids<model.File.Link>(sql"SELECT id FROM links WHERE room = $room AND pos >= ${message.n * 16} AND pos <= ${message.n * 16 + 15}")? { let _ = sql"DELETE FROM links WHERE id = $id".exec()? }
+    for id in store.ids<model.File.Link>(sql"SELECT id FROM room_links WHERE room = $room AND pos >= ${message.n * 16} AND pos <= ${message.n * 16 + 15}")? { let _ = sql"DELETE FROM room_links WHERE id = $id".exec()? }
 }
 
 /// For a message that goes.
@@ -176,7 +176,7 @@ priv struct Listed { message: model.Id<model.Message>, author: model.Id<model.Us
 /// Links of a conversation, the newest first, from below `before` on and of messages from `since` on.
 pub fn listed(room: model.Id<model.Room>, before: i64, since: model.Id<model.Message>, most: i64) -> Vec<model.File.Link> needs { sql.Db } fails { sql.Error } {
     let out: Vec<model.File.Link> = []
-    for l in sql"SELECT message, author, pos, url FROM links WHERE room = $room AND pos < $before AND pos >= ${since.n * 16} ORDER BY pos DESC LIMIT $most".query_as<Listed>()? {
+    for l in sql"SELECT message, author, pos, url FROM room_links WHERE room = $room AND pos < $before AND pos >= ${since.n * 16} ORDER BY pos DESC LIMIT $most".query_as<Listed>()? {
         let title = ""
         if cards.allowed(l.url, []) is .Some(u) && last_good(page_of(u))? is .Some(card) {
             let body = sql"SELECT body FROM cards WHERE id = $card".scalar<str>()?

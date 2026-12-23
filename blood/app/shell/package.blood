@@ -13,6 +13,7 @@ Package {
         Dep { name: "app.text", caps: [.Clock] }
         Dep { name: "app.messages", caps: [.Clock] }
         Dep { name: "app.notify", caps: [.Clock] }
+        Dep { name: "app.files", caps: [.Clock] }
         Dep { name: "app.parts", caps: [.Clock] }
         Dep { name: "app.desktop", caps: [.Clock] }
         Dep { name: "app.settings", caps: [.Clock] }

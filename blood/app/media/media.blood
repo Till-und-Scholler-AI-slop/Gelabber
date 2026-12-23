@@ -1,0 +1,310 @@
+/// One player for sound files and voice messages, the speed of films, and the recorder.
+namespace app.media
+
+const JUMP_S: i32 = 5
+/// How far apart the recorder's levels are.
+const TICK_MS: i64 = 100
+/// The speeds of films, in percent.
+pub const RATES: [u32; 6] = [50, 75, 100, 125, 150, 200]
+const RATE: str = "film-rate"
+const UPLOAD: str = "media.voice"
+const HINT: str = "media.hint"
+
+/// What the player has. `of_ms` is what the message or the file itself says about its length.
+pub struct Now { file: model.Id<model.File>, ms: i64 = 0, of_ms: i64 = 0, runs: bool = true }
+
+@derive(Eq, Show)
+pub enum Phase {
+    /// The person is asked for the microphone, or it is still opening.
+    Opening
+    Runs
+    /// Ten minutes are full, or a call needs the microphone. What was said waits to be sent.
+    Full
+    /// The recorder closes the file.
+    Closing
+    Sending
+    Failed(str)
+}
+
+/// The voice message that somebody speaks in a room.
+pub struct Recording {
+    room: model.Id<model.Room>
+    phase: Phase = .Opening
+    levels: Vec<u8> = []
+    /// Send it as soon as the recorder is done.
+    goes: bool = false
+    file: Option<app.base.Picked> = .None
+    ms: i64 = 0
+}
+
+pub struct State {
+    now: Option<Now> = .None
+    /// Where somebody stopped listening.
+    places: Map<model.Id<model.File>, i64> = Map.new()
+    /// This host cannot play these.
+    failed: Set<model.Id<model.File>> = Set.new()
+    recording: Option<Recording> = .None
+    /// Somebody tapped a button that wants to be held.
+    hint: bool = false
+    /// A voice message that is with the server and can go.
+    sent: Option<(model.Id<model.Room>, model.File)> = .None
+    /// Changes with everything that a message shows.
+    rev: u64 = 0
+}
+
+@derive(Eq, Show)
+pub enum Msg {
+    Toggle(model.File)
+    Jump { file: model.File, text: str }
+    Rate(u32)
+    Record
+    Hold
+    /// The finger lets go. `text` is "away" when it does so somewhere else.
+    Free { text: str }
+    Send
+    Discard
+}
+
+impl view.Typed for Msg {
+    fn with_text(move m: Msg, text: str) -> Msg {
+        match m {
+            .Jump { file, .. } => .Jump { file: file.clone(), text: text.clone() }
+            .Free { .. } => .Free { text: text.clone() }
+            _ => m
+        }
+    }
+}
+
+fn address(id: model.Id<model.File>) -> str { "/api/files/${id.n}" }
+fn length(f: model.File) -> i64 { if f.voice is .Some(v) { v.ms } else { 0 } }
+
+pub fn State.place(s: State, id: model.Id<model.File>) -> i64 { match s.now { .Some(n) if n.file == id => n.ms, _ => s.places.lookup(id) ?? 0 } }
+pub fn State.runs(s: State, id: model.Id<model.File>) -> bool { match s.now { .Some(n) => n.file == id && n.runs, .None => false } }
+
+/// Whether somebody speaks a voice message in the open room.
+pub fn State.records(s: State, c: app.base.Core) -> bool { match s.recording { .Some(r) => c.room == .Some(r.room), .None => false } }
+
+/// The speed of all films on this device, in percent.
+pub fn rate(c: app.base.Core) -> u32 {
+    for r in RATES { if c.kept(RATE) == .Some("$r") { return r } }
+    100
+}
+
+pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
+    match move m {
+        .Toggle(f) => {
+            if s.runs(f.id) {
+                s.halt()
+                c.fx.push(.Player { order: .Pause })
+            } else { s.play(f, mut c) }
+        }
+        .Jump { file, text } => {
+            let to = (std.num.parse_i64(text) ?? 0) * 1000
+            if s.now is .Some(n) && n.file == file.id {
+                s.now = .Some(Now { file: n.file, ms: to, of_ms: n.of_ms, runs: n.runs })
+                c.fx.push(.Player { order: .Go { at_ms: to } })
+            } else { s.places.insert(file.id, to) }
+            s.rev += 1
+        }
+        .Rate(r) => {
+            c.save(RATE, "$r")
+            s.rev += 1
+        }
+        .Record | .Hold => {
+            let .Some(room) = c.room else { return }
+            if s.recording.is_some() { return }
+            s.hint = false
+            // It would be heard in the recording.
+            s.stop(mut c)
+            s.recording = .Some(Recording { room })
+            c.fx.push(.Recorder { order: .Start { microphone: c.kept(app.base.MICROPHONE) ?? "" } })
+        }
+        .Free { text } => {
+            let .Some(r) = s.recording else { return }
+            if !(r.phase is .Opening | .Runs) { return }
+            if text == "away" { s.discard(mut c) } else if spoken(r) < model.VOICE_MS_LEAST {
+                s.discard(mut c)
+                s.hint = true
+                c.fx.push(.After { tag: HINT.clone(), ms: 4000 })
+            } else { s.send(mut c) }
+        }
+        .Send => s.send(mut c)
+        .Discard => {
+            s.discard(mut c)
+            c.fx.push(.Write)
+        }
+    }
+}
+
+fn State.play(mut s: State, f: model.File, mut c: app.base.Core) {
+    s.halt()
+    let from = s.place(f.id)
+    let all = length(f)
+    // At its end it starts again.
+    if all > 0 && from >= all - 200 { from = 0 }
+    s.now = .Some(Now { file: f.id, ms: from, of_ms: all })
+    s.rev += 1
+    c.fx.push(.Player { order: .Play { path: address(f.id), at_ms: from, speaker: c.kept(app.base.SPEAKER) ?? "" } })
+}
+
+/// Remembers where the sound stands.
+fn State.halt(mut s: State) {
+    let .Some(n) = move std.mem.take(mut s.now) else { return }
+    s.places.insert(n.file, n.ms)
+    s.now = .Some(Now { file: n.file, ms: n.ms, of_ms: n.of_ms, runs: false })
+    s.rev += 1
+}
+
+/// Ends what plays.
+fn State.stop(mut s: State, mut c: app.base.Core) {
+    if s.now is .None { return }
+    s.halt()
+    s.now = .None
+    c.fx.push(.Player { order: .End })
+}
+
+fn spoken(r: Recording) -> i64 { r.levels.len().to_i64() * TICK_MS }
+
+fn State.discard(mut s: State, mut c: app.base.Core) {
+    let .Some(r) = move std.mem.take(mut s.recording) else { return }
+    if r.phase is .Opening | .Runs | .Closing { c.fx.push(.Recorder { order: .Drop }) }
+    if r.file is .Some(f) { c.fx.push(.Forget { file: f.file.clone() }) }
+}
+
+fn State.send(mut s: State, mut c: app.base.Core) {
+    let .Some(r) = move std.mem.take(mut s.recording) else { return }
+    r.goes = true
+    if r.phase is .Runs {
+        r.phase = .Closing
+        c.fx.push(.Recorder { order: .Stop })
+    } else if r.phase is .Full | .Failed(_) { r.upload(mut c) }
+    s.recording = .Some(move r)
+}
+
+fn Recording.upload(mut r: Recording, mut c: app.base.Core) {
+    let .Some(f) = r.file.clone() else { return }
+    r.phase = .Sending
+    c.fx.push(.Upload { tag: UPLOAD.clone(), file: f.file.clone(), path: "/api/files?name=${f.name}&voice=${r.ms}&bars=${bars(r.levels)}" })
+}
+
+/// A hundred bars out of the levels, the loudest of them full.
+pub fn bars(levels: Vec<u8>) -> str {
+    let most: u64 = 1
+    for l in levels { most = std.num.max(most, l.to_u64()) }
+    let out = std.bytes.Bytes.new()
+    for i in 0..model.VOICE_BARS {
+        let from = i * levels.len() / model.VOICE_BARS
+        let to = std.num.max((i + 1) * levels.len() / model.VOICE_BARS, from + 1)
+        let high: u64 = 0
+        for k in from..std.num.min(to, levels.len()) { high = std.num.max(high, levels[k].to_u64()) }
+        out.push_byte("0123456789abcdef".byte(high * 15 / most))
+    }
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
+    match news {
+        .Player(told) => s.told(told)
+        .Recorder(told) => s.taped(told, mut c)
+        .Went | .Opened(_) => {
+            // Whoever leaves the conversation leaves its sound and what they were saying.
+            if s.recording is .Some(r) && c.room != .Some(r.room) { s.discard(mut c) }
+            if news is .Opened(_) { s.stop(mut c) }
+        }
+        .Http { tag, status, body } => { if tag == UPLOAD { s.uploaded(status, body, mut c) } }
+        .Timer { tag } => { if tag == HINT { s.hint = false } }
+        .SignedOut => {
+            s.stop(mut c)
+            s.discard(mut c)
+            s = State {}
+        }
+        _ => {}
+    }
+}
+
+/// The file behind one of our addresses.
+fn id_of(path: str) -> Option<model.Id<model.File>> {
+    let at = "/api/files/"
+    if !path.starts_with(at) { return .None }
+    let n = std.num.parse_i64(path[at.len()..path.len()]) catch { std.Malformed { .. } => return .None, std.Overflow { .. } => return .None }
+    .Some(model.Id<model.File> { n })
+}
+
+fn State.told(mut s: State, told: app.base.PlayTold) {
+    // A film plays by itself in the page, so nothing of it is known before.
+    if told is .Failed { path } && id_of(path) is .Some(id) {
+        let _ = s.failed.insert(id)
+        s.rev += 1
+    }
+    let .Some(n) = move std.mem.take(mut s.now) else { return }
+    let mine = address(n.file)
+    s.rev += 1
+    match told {
+        .At { path, ms, of_ms } => { if path == mine { n = Now { file: n.file, ms, of_ms: if n.of_ms > 0 { n.of_ms } else { of_ms }, runs: n.runs } } }
+        .Paused { path } => {
+            if path == mine {
+                n.runs = false
+                s.places.insert(n.file, n.ms)
+            }
+        }
+        .Ended { path } => {
+            if path == mine {
+                let _ = s.places.remove(n.file)
+                return
+            }
+        }
+        .Failed { path } => { if path == mine { return } }
+    }
+    s.now = .Some(move n)
+}
+
+fn State.taped(mut s: State, told: app.base.RecordTold, mut c: app.base.Core) {
+    let .Some(r) = move std.mem.take(mut s.recording) else { return }
+    match told {
+        .Runs => { if r.phase is .Opening { r.phase = .Runs } }
+        .Loud { level } => {
+            r.levels.push(std.num.clamp(level, 0, 100).to_u8())
+            if r.phase is .Runs && spoken(r) >= model.VOICE_MS_MOST {
+                r.phase = .Closing
+                c.fx.push(.Recorder { order: .Stop })
+            }
+        }
+        .Done { file, ms } => {
+            if ms < model.VOICE_MS_LEAST {
+                c.fx.push(.Forget { file: file.file.clone() })
+                return
+            }
+            r.file = .Some(file.clone())
+            r.ms = std.num.min(ms, model.VOICE_MS_MOST)
+            r.phase = .Full
+            if r.goes { r.upload(mut c) }
+        }
+        .No { why } => {
+            c.say(c.t(match why { .Blocked => lang.media.BLOCKED, .NoMicrophone => lang.media.NO_MICROPHONE, .Broken => lang.media.NOT_RECORDED }))
+            return
+        }
+    }
+    s.recording = .Some(move r)
+}
+
+fn State.uploaded(mut s: State, status: i64, body: str, mut c: app.base.Core) {
+    let .Some(r) = move std.mem.take(mut s.recording) else { return }
+    if status / 100 == 2 && (try std.json.decode<model.File>(body)) is .Ok(f) {
+        if r.file is .Some(p) { c.fx.push(.Forget { file: p.file.clone() }) }
+        s.sent = .Some((r.room, f.clone()))
+        return
+    }
+    let why: Option<model.Refusal> = if status == 0 { .None } else { (try std.json.decode<model.Refusal>(body)).ok() }
+    r.phase = .Failed(match why { .Some(x) => lang.refusal(c.language, x), .None => c.t(lang.files.UPLOAD_BROKE) })
+    s.recording = .Some(move r)
+}
+
+/// Whether this host can play a sound file in the message.
+pub fn plays(s: State, c: app.base.Core, f: model.File) -> bool {
+    if !f.mime.starts_with("audio/") || s.failed.contains(f.id) { return false }
+    // Our own window brings its decoders along.
+    c.browser || f.mime == "audio/ogg" || f.mime == "audio/webm" || f.mime == "audio/wav" || f.mime == "audio/x-wav" || f.mime == "audio/flac"
+}
+
+/// Whether a film plays in the message. Our own window has no player for films.
+pub fn shows(s: State, c: app.base.Core, f: model.File) -> bool { c.browser && f.mime.starts_with("video/") && f.width > 0 && f.height > 0 && !s.failed.contains(f.id) }

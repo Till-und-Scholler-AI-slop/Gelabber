@@ -4,26 +4,19 @@ namespace app.messages
 @derive(Copy, Eq, Show)
 pub enum Side { Newest, Older, Newer }
 
-/// A file on its way to the server.
-pub struct Attached {
-    from: app.base.Picked
-    sent: i64 = 0
-    made: Option<model.File> = .None
-    failed: Option<str> = .None
-}
-
-/// What stands in the composer of one room.
+/// What stands in the composer of one room. Its files are with `app.files`.
 pub struct Draft {
     text: app.text.Written = app.text.Written {}
-    files: Vec<Attached> = []
     answers: Option<model.Message.Answer> = .None
     wrong: Option<model.Refusal> = .None
+    /// It goes as soon as its files are with the server.
+    waits: bool = false
     /// When it changed last. Text and answer are kept for a week from then.
     at_ms: i64 = 0
 }
 
 /// Whether there is something that must not get lost.
-pub fn Draft.is_empty(d: Draft) -> bool { d.text.is_empty() && d.files.is_empty() && d.answers.is_none() }
+pub fn Draft.is_empty(d: Draft) -> bool { d.text.is_empty() && d.answers.is_none() && !d.waits }
 
 /// A message that the server has not confirmed.
 @derive(Eq, Show, std.Json)
@@ -81,7 +74,7 @@ pub struct State {
     drafts: Map<model.Id<model.Room>, Draft> = Map.new()
     outgoing: Vec<Outgoing> = []
     edits: Vec<Editing> = []
-    picture: Option<model.File> = .None
+    files: app.files.State = app.files.State {}
     /// Pages we asked for and do not have yet.
     loading: Vec<(model.Id<model.Room>, Side)> = []
     /// Why the open room has no messages to show.
@@ -112,8 +105,7 @@ pub struct State {
 pub enum Msg {
     Write { text: str }
     Send
-    Files { json: str }
-    RemoveFile { file: str }
+    Files(app.files.Msg)
     Older
     Newer
     ToNewest
@@ -127,6 +119,7 @@ pub enum Msg {
     StopReply
     CopyText(model.Id<model.Message>)
     CopyLink(model.Id<model.Message>)
+    DropCards(model.Id<model.Message>)
     KeepUnread(model.Id<model.Message>)
     Edit(model.Id<model.Message>)
     EditText { id: model.Id<model.Message>, text: str }
@@ -159,8 +152,6 @@ pub enum Msg {
     Leave
     Stay
     Trust
-    Picture(model.Id<model.Message>, u64)
-    ClosePicture
     Retry
     More(Side)
     /// Two quick taps or clicks. `by` is `touch` for a finger.
@@ -174,7 +165,7 @@ impl view.Typed for Msg {
         match m {
             .Write { .. } => .Write { text: text.clone() }
             .EditText { id, .. } => .EditText { id, text: text.clone() }
-            .Files { .. } => .Files { json: text.clone() }
+            .Files(x) => .Files(view.Typed.with_text(x.clone(), text))
             .ForwardFind { .. } => .ForwardFind { text: text.clone() }
             .ForwardNote { .. } => .ForwardNote { text: text.clone() }
             .Twice { id, .. } => .Twice { id, by: text.clone() }

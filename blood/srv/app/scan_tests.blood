@@ -73,7 +73,7 @@ priv fn fill(server: i64, room: i64, user: i64) needs { sql.Db } fails { sql.Err
             let _ = tx.exec(sql"INSERT INTO keys(user, key, made, at_ms) VALUES($user, ${"old$n"}, $n, 9000000000000)")?
             let _ = tx.exec(sql"INSERT INTO cards(id, url, body, asked_ms, seen_ms, check_ms) VALUES($n, ${"https://$n.example/"}, '{}', $n, 9000000000000, 9000000000000)")?
             let _ = tx.exec(sql"INSERT INTO card_users(id, room, message, place, card, url, hidden) VALUES($n, $where, $n, 1, $n, $long, 0)")?
-            let _ = tx.exec(sql"INSERT INTO links(id, room, message, author, pos, url) VALUES($n, $where, $n, $user, ${n * 16}, ${"https://$n.example/"})")?
+            let _ = tx.exec(sql"INSERT INTO room_links(id, room, message, author, pos, url) VALUES($n, $where, $n, $user, ${n * 16}, ${"https://$n.example/"})")?
             let _ = tx.exec(sql"INSERT INTO gif_answers(question, body, until_ms) VALUES(${"medium $n x"}, ${"{\"gifs\":[],\"more\":true}"}, 9000000000000)")?
             if i <= 2000 { let _ = tx.exec(sql"INSERT INTO gifs_kept(id, user, slug, body) VALUES($n, $n, $long, $long)")? }
             let _ = tx.exec(sql"INSERT INTO calls(room, message, who, kind) VALUES($where, $n, ${if i % 9 == 0 { user } else { n }}, 0)")?

@@ -51,13 +51,15 @@ fn Flow.style(f: Flow, n: view.Node) -> kit.Style {
         if s.min_h > 0 { s.min_h = std.num.max(s.min_h, 44) }
     }
     // A picture keeps the size the client gave it unless its look says otherwise.
-    let sized = n.kind is .Icon | .Col && n.w > 0 || n.kind is .Image && s.w is .Auto
-    if sized {
+    if n.kind is .Icon && n.w > 0 || boxed(n) || n.kind is .Image && s.w is .Auto {
         s.w = .Px(n.w.to_u16())
         s.h = .Px(n.h.to_u16())
     }
     s
 }
+
+/// A box with a size of its own. Where there is less room it keeps its shape.
+fn boxed(n: view.Node) -> bool { n.w > 0 && n.kind is .Col | .Button }
 
 fn Env.enter(up: Env, n: view.Node, s: kit.Style) -> Env {
     let e = up
@@ -179,7 +181,7 @@ fn Flow.place(mut f: Flow, n: view.Node, up: Env, w: f32, h: f32) -> f32 needs {
     let e = up.enter(n, s)
     let (l, t, r, b) = insets(n, s)
     let iw = std.num.max<f32>(0.0, w - l - r)
-    let outer: f32 = if s.h is .Px(x) { x.to_f32() } else { h }
+    let outer: f32 = if boxed(n) && w < n.w.to_f32() { n.h.to_f32() * w / n.w.to_f32() } else if s.h is .Px(x) { x.to_f32() } else { h }
     let ih: f32 = if outer < 0.0 { -1.0 } else { std.num.max<f32>(0.0, outer - t - b) }
     let least = std.num.max<f32>(0.0, s.min_h.to_f32() - t - b)
     let content: f32 = 0.0
@@ -358,7 +360,7 @@ fn Flow.col(mut f: Flow, n: view.Node, s: kit.Style, e: Env, l: f32, t: f32, iw:
             .Fill => most(k.s, iw)
             .Auto => if s.align is .Stretch { most(k.s, iw) } else { std.num.min<f32>(f.wide(n.kids[k.i], e), iw) }
         }
-        if n.kids[k.i].kind is .Image { k.w = std.num.min<f32>(k.w, iw) }
+        if n.kids[k.i].kind is .Image || boxed(n.kids[k.i]) { k.w = std.num.min<f32>(k.w, iw) }
         if ih >= 0.0 && k.s.h is .Fill { fills += 1 } else {
             k.h = f.place(n.kids[k.i], e, k.w, -1.0)
             used += k.h

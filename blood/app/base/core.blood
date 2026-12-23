@@ -31,6 +31,8 @@ pub enum News {
     Http { tag: str, status: i64, body: str }
     Timer { tag: str }
     Progress { tag: str, sent: i64 }
+    Player(PlayTold)
+    Recorder(RecordTold)
     /// The window came to the front or left it; `Core.front` has it already.
     Front
     Desk(DeskNews)
@@ -64,6 +66,9 @@ pub enum Want {
     Layer { key: u64 }
 }
 
+/// The setting of this device under which moving pictures wait for a press.
+pub const STILL: str = "files.still"
+
 pub struct Core {
     link: Link = Link {}
     fx: Vec<Fx> = []
@@ -91,6 +96,8 @@ pub struct Core {
     servers: Vec<model.Server> = []
     rooms: Vec<model.Room> = []
     realms: Map<model.Id<model.Server>, Realm> = Map.new()
+    /// The installation has a search for moving pictures.
+    gifs: bool = false
     /// The address of the installation. Links to its servers and channels start with it.
     public: str = ""
     histories: Map<model.Id<model.Room>, History> = Map.new()
@@ -254,6 +261,8 @@ pub fn Core.input(mut c: Core, now: i64, move i: Input) {
             c.newest = newest
             c.news.push(.Newest)
         }
+        .Player { told } => c.news.push(.Player(move told))
+        .Recorder { told } => c.news.push(.Recorder(move told))
         .Went { path } => {
             let to = Address.of(path)
             // Back from an open pane closes it for good, also where it would stand by itself.
@@ -331,6 +340,7 @@ fn Core.begin(mut c: Core, move s: model.Start) {
     c.rev += 1
     c.me = s.accounts.me
     c.public = s.public.clone()
+    c.gifs = s.gifs.on
     c.people = Map.new()
     for u in s.accounts.people { c.people.insert(u.id, u.clone()) }
     c.servers = s.servers.servers.clone()
@@ -405,8 +415,8 @@ fn Core.apply(mut c: Core, e: model.Event) {
             }
         }
             .Notify(_) => {}
-            // The picker keeps them.
-            .Contact(_) | .Operator(_) | .Gif(.Kept(_)) => {}
+            // The picker keeps the GIFs, and a whiteboard its drawings.
+            .Contact(_) | .Operator(_) | .Gif(.Kept(_)) | .Drawing(_) => {}
     }
 }
 

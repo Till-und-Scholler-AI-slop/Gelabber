@@ -5,7 +5,6 @@ const NEXT: kit.Style = kit.Style { pad: kit.sides(16, 1), ..MESSAGE }
 const CHIP: kit.Style = kit.Style { row: true, h: .Px(24), pad: kit.sides(8, 0), gap: 4, align: .Center, radius: .Full, bg: .Field, text: .Small, ink: .Text, line: .Field, hover: kit.OVER, pressed: kit.DOWN }
 const QUICK: kit.Style = kit.Style { row: true, w: .Px(28), h: .Px(28), align: .Center, justify: .Center, radius: .Sm, text: .Read, hover: kit.OVER, pressed: kit.DOWN }
 const ATTACHED: kit.Style = kit.Style { row: true, w: .Px(280), h: .Px(64), pad: kit.all(8), gap: 8, align: .Center, radius: .Md, bg: .Panel, line: .Line }
-const VIEWER_BUTTON: kit.Style = kit.Style { row: true, w: .Px(36), h: .Px(36), align: .Center, justify: .Center, radius: .Md, ink: .OnMedia, hover: kit.Paint { toward: 16, bg: .Media } }
 
 pub fn looks() -> Vec<kit.Look> { [
     kit.Look { name: "talk", is: kit.Style { w: .Fill, h: .Fill } }
@@ -55,9 +54,6 @@ pub fn looks() -> Vec<kit.Look> { [
     kit.Look { name: "message-mark", is: kit.Style { text: .Small, ink: .Muted } }
     kit.Look { name: "message-waits", is: kit.Style { gap: 4, align: .Start, ink: .Muted } }
     kit.Look { name: "message-again", is: kit.Style { row: true, gap: 8, align: .Center } }
-    kit.Look { name: "picture", is: kit.Style { radius: .Lg, bg: .Field } }
-    kit.Look { name: "picture-image", is: kit.Style { radius: .Lg } }
-    kit.Look { name: "file", is: kit.Style { row: true, w: .Fill, max_w: 320, pad: kit.all(12), gap: 12, align: .Center, radius: .Lg, line: .Line, ink: .Text, hover: kit.OVER } }
     kit.Look { name: "file-name", is: kit.Style { w: .Fill, text: .Body, strong: true, cut: true } }
     kit.Look { name: "file-size", is: kit.Style { text: .Small, ink: .Muted } }
 
@@ -70,7 +66,6 @@ pub fn looks() -> Vec<kit.Look> { [
     kit.Look { name: "composer-files", is: kit.Style { row: true, w: .Fill, pad: kit.all(8), gap: 8, wrap: true } }
     kit.Look { name: "attached", is: ATTACHED }
     kit.Look { name: "attached-gone", is: kit.Style { ink: .Muted, line: .DangerText, ..ATTACHED } }
-    kit.Look { name: "attached-picture", is: kit.Style { radius: .Sm } }
 
     kit.Look { name: "composer-count", is: kit.Style { pad: kit.Pad { r: 12, b: 6, l: 12 }, text: .Small, ink: .Muted } }
     kit.Look { name: "composer-shut", is: kit.Style { w: .Fill, pad: kit.sides(12, 12), radius: .Lg, bg: .Field, text: .Body, ink: .Muted } }
@@ -88,9 +83,4 @@ pub fn looks() -> Vec<kit.Look> { [
     kit.Look { name: "pinned", is: kit.Style { w: .Fill, pad: kit.all(12), gap: 4, radius: .Lg, line: .Line } }
     kit.Look { name: "pinned-text", is: kit.Style { w: .Fill, text: .Body, ink: .Text } }
     kit.Look { name: "dialog-quote", is: kit.Style { w: .Fill, pad: kit.sides(12, 8), radius: .Md, bg: .Field, text: .Body, max_h: 120, scroll: true } }
-    kit.Look { name: "viewer", is: kit.Style { w: .Fill, h: .Fill, bg: .Media, ink: .OnMedia, align: .Center } }
-    kit.Look { name: "viewer-head", is: kit.Style { row: true, w: .Fill, h: .Px(48), pad: kit.sides(16, 0), gap: 8, align: .Center } }
-    kit.Look { name: "viewer-name", is: kit.Style { w: .Fill, text: .Body, strong: true, cut: true } }
-    kit.Look { name: "viewer-button", is: VIEWER_BUTTON }
-    kit.Look { name: "viewer-image", is: kit.Style { w: .Fill, h: .Fill } }
 ] }

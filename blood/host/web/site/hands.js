@@ -2,7 +2,7 @@
 import { off } from './dom.js'
 
 const INPUT = 1, SETTLE = 9, DROP = 10, LEFT = 12, RIGHT = 13, EDGE = 14, HOLD = 16, FREE = 17
-const GRIP = 45
+const GRIP = 45, AWAY = 40
 
 export function hands({ root, act, wants, opened }) {
   // ---- tooltips ----------------------------------------------------------------------------
@@ -159,7 +159,12 @@ export function hands({ root, act, wants, opened }) {
 
   // ---- holding down ------------------------------------------------------------------------
   let down = null
-  const free = () => { const el = down; down = null; if (el) act(el, FREE) }
+  // A finger that lets go elsewhere has thought better of it.
+  const free = e => {
+    const el = down, b = el?.getBoundingClientRect()
+    down = null
+    if (el) act(el, FREE, e?.type === 'pointercancel' || e?.type === 'pointerup' && (e.clientX < b.left - AWAY || e.clientX > b.right + AWAY || e.clientY < b.top - AWAY || e.clientY > b.bottom + AWAY) ? 'away' : '')
+  }
   const hold = el => { if (el && !off(el) && !down) { down = el; act(el, HOLD) } }
   root.addEventListener('pointerdown', e => { if (!e.button) hold(wants(e.target, HOLD)) })
   addEventListener('pointerup', free)

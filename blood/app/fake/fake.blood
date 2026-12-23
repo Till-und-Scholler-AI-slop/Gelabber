@@ -24,6 +24,10 @@ pub struct Fake {
     /// The client was there once.
     priv met: bool = false
     priv calls: Option<model.Message.Calls> = .None
+    /// What is on the whiteboards. The fake has one for all servers.
+    drawings: Vec<model.Drawing> = []
+    priv erased: Vec<model.Drawing> = []
+    board_full: bool = false
     /// Who put which emoji under which message, in the order in which they did.
     reactions: Vec<(model.Id<model.Message>, str, model.Id<model.User>)> = []
     /// How many people `@everyone` would call.
@@ -285,10 +289,12 @@ fn Fake.perform(mut f: Fake, x: app.base.Fx) {
 }
 
 fn Fake.upload(mut f: Fake, tag: str, file: str, path: str) {
-    let name = path.replace("/api/files?name=", "")
+    let asked = path.replace("/api/files?name=", "").split("&")
+    let name = asked[0].clone()
+    let voice: Option<model.Voice> = if asked.len() == 3 { .Some(model.Voice { ms: std.num.parse_i64(asked[1].replace("voice=", "")) ?? 0, bars: asked[2].replace("bars=", "") }) } else { .None }
     let done = if !f.up { app.base.Input.Http { tag: tag.clone(), status: 0, body: "" } } else {
         let picture = name.ends_with(".png") || name.ends_with(".jpg")
-        let made = model.File { id: model.Id<model.File> { n: f.id() }, name: name.replace("%20", " "), mime: if picture { "image/png" } else { "application/octet-stream" }, size: 48_200, width: if picture { 960 } else { 0 }, height: if picture { 600 } else { 0 } }
+        let made = model.File { id: model.Id<model.File> { n: f.id() }, name: name.replace("%20", " "), voice: voice.clone(), mime: if picture { "image/png" } else if voice.is_some() { "audio/webm" } else { "application/octet-stream" }, size: 48_200, width: if picture { 960 } else { 0 }, height: if picture { 600 } else { 0 } }
         f.files.push(made.clone())
         app.base.Input.Http { tag: tag.clone(), status: 200, body: std.json.encode(made) }
     }
@@ -518,6 +524,7 @@ fn Fake.act(mut f: Fake, c: model.Command) -> model.Reply fails { model.Refusal 
         .Contact(_) | .Operator(_) => fail .Missing
         .File(c) => .File(f.file_act(c)?)
         .Gif(c) => .Gif(f.gif_act(c)?)
+        .Drawing(c) => f.draw_act(c)?
     }
 }
 

@@ -20,6 +20,7 @@ pub fn scenes() -> Vec<str> {
         "talk", "talk-old", "empty-room", "write", "sending", "edit", "menu", "delete", "picture", "offline"
         "talk-more", "answer", "forward", "pins", "emoji", "leave", "reactors"
         "settings", "settings-list", "members", "lost"
+        "files", "cards", "sounds", "recorder", "files-pane", "links-pane", "attached", "file-edit", "viewer", "viewer-menu", "gifs", "gif-search"
         "parts", "parts-menu", "parts-select", "parts-ask", "parts-card"
         "unread"
     ]
@@ -36,6 +37,9 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
     if name == "talk-old" { s.fill(400) }
     if name == "unread" { s.leave_unread() }
     if name == "talk-more" || name == "pins" || name == "reactors" { s.liven() }
+    if name == "sounds" { s.show_sounds() }
+    if name.starts_with("files") || name.starts_with("viewer") { s.show_files() }
+    if name == "cards" || name == "links-pane" { s.show_cards() }
     if name == "join-card" {
         let id = s.fake.add_person("Jule", "jule")
         s.fake.me = .Some(id)
@@ -55,6 +59,14 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
         "emoji" => [.Menu { on: "Passt mir auch" }, .Press { name: "Reagieren" }]
         "reactors" => [.Menu { on: "Ich habe Platz" }, .Press { name: "Reaktionen ansehen" }]
         "picture" => [.Press { name: "Bild see.png" }]
+        "file-edit" => [.Press { name: "see.png bearbeiten" }]
+        "gifs" => [.Press { name: "GIF senden" }, .Press { name: "No way zu den Favoriten" }]
+        "gif-search" => [.Press { name: "GIF senden" }, .Press { name: "Party" }]
+        "files-pane" => [.Press { name: "Dateien anzeigen" }]
+        "links-pane" => [.Press { name: "Dateien anzeigen" }, .Press { name: "Links" }]
+        "sounds" => [.Press { name: "Abspielen: Sprachnachricht, 0:42" }]
+        "viewer" => [.Press { name: "Bild IMG_9101.jpg" }]
+        "viewer-menu" => [.Press { name: "Bild IMG_9101.jpg" }, .Press { name: "Aktionen zum Bild" }]
         "new-server" => [.Press { name: "Server hinzufügen" }, .Type { into: "Name des Servers", text: "Spieleabend" }]
         "new-room" => [.Press { name: "Textkanal erstellen" }, .Type { into: "Name des Kanals", text: "Neue Fotos" }]
         "talk-old" => [.Up]
@@ -75,6 +87,8 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
     if name == "talk-old" || name == "empty-room" { p.press("pläne") } else if phone && p.has("allgemein") && !on_lists.contains(name) { p.press("allgemein") }
     if name == "sending" { p.fake.refuse = .Some(.TooOften { wait_ms: 3000 }) }
     if name == "leave" { p.tell(.Follow { href: "https://bahn.example/see" }) }
+    if name == "attached" || name == "file-edit" { p.wait_with_files() }
+    if name == "recorder" { p.speak() }
     if name == "offline" {
         p.fake.cut(false)
         p.settle()

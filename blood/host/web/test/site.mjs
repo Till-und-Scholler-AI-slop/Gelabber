@@ -28,7 +28,7 @@ export async function open(browser, { width = 1280, height = 800, dark = true, t
   page.setDefaultTimeout(8000)
   await page.route('**/*', async route => {
     const { pathname } = new URL(route.request().url())
-    if (pathname.startsWith('/api/files/')) return route.fulfill({ contentType: 'image/svg+xml', body: await readFile(new URL('see.svg', HERE)) })
+    if (/^\/api\/(files|gifs)\//.test(pathname)) return route.fulfill({ contentType: 'image/svg+xml', body: await readFile(new URL('see.svg', HERE)) })
     const file = !extname(pathname) ? 'web/index.html' : pathname === '/demo.html' || pathname === '/demo.js' ? null : pathname === '/demo.wasm' ? 'demo.wasm' : `web${pathname}`
     try {
       const body = await readFile(file ? new URL(file, OUT) : new URL(`.${pathname}`, HERE))
@@ -63,7 +63,7 @@ export async function serve(page) {
   })
   const answer = async route => {
     const r = route.request(), url = new URL(r.url()), path = url.pathname + url.search
-    if (r.method() === 'GET' && path.startsWith('/api/files/')) return route.fallback()
+    if (r.method() === 'GET' && /^\/api\/(files|gifs)\//.test(path)) return route.fallback()
     const [{ Http }] = pass(ask(path.startsWith('/api/files?') ? { Upload: { tag: '', file: '', path } } : { Http: { tag: '', method: r.method(), path, body: r.postData() ?? '' } }))
     await route.fulfill({ status: Http.status, contentType: 'application/json', body: Http.body })
   }
@@ -103,5 +103,5 @@ export const focused = page => page.evaluate(() => { const e = document.activeEl
 
 /** The topmost control with this name. The tools of a message count only while the pointer is over it. */
 export const control = (page, name) => page.locator('button:not(article:not(:hover, :focus-within) .message-tools > *),a,input,textarea').and(page.getByRole('button', { name, exact: true })
-  .or(page.getByRole('menuitem', { name, exact: true })).or(page.getByRole('textbox', { name, exact: true })).or(page.getByRole('link', { name, exact: true }))
+  .or(page.getByRole('menuitem', { name, exact: true })).or(page.getByRole('tab', { name, exact: true })).or(page.getByRole('textbox', { name, exact: true })).or(page.getByRole('link', { name, exact: true }))
   .or(page.getByLabel(name, { exact: true }))).filter({ visible: true }).last()

@@ -32,6 +32,8 @@ pub fn request(mut w: srv.live.World, who: Option<srv.live.Actor>, r: srv.live.R
         let n = std.num.parse_i64(r.path["/api/files/".len()..]) ?? 0
         let held = visible(w, me, model.Id<model.File> { n })?
         let path = w.settings.file_path(held.body)
+        // A browser would play a sound or a film instead of keeping it.
+        if r.asked("save").is_some() { return .Some(.File { file: model.File { mime: "application/octet-stream", ..held.file.clone() }, path }) }
         let small: u64 = std.num.parse_u64(r.asked("small") ?? "") ?? 9
         // What is as small as this already has no smaller version.
         if small >= held.file.small.to_u64() { return .Some(.File { file: held.file.clone(), path }) }

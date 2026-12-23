@@ -2,6 +2,9 @@ namespace lang.messages
 
 pub const MESSAGES: lang.Text = lang.Text { de: "Nachrichten", en: "Messages" }
 pub const SEND: lang.Text = lang.Text { de: "Senden", en: "Send" }
+pub const SENDS_LATER: lang.Text = lang.Text { de: "Wird gesendet, sobald die Dateien hochgeladen sind", en: "Sends once the files are uploaded" }
+pub const TO_MESSAGE: lang.Text = lang.Text { de: "Zur Nachricht", en: "Go to message" }
+pub const DROP_CARDS: lang.Text = lang.Text { de: "Linkvorschau entfernen", en: "Remove link preview" }
 pub const ATTACH: lang.Text = lang.Text { de: "Datei anhängen", en: "Attach a file" }
 pub const REMOVE_FILE: lang.Text = lang.Text { de: "Datei entfernen", en: "Remove file" }
 pub const MORE: lang.Text = lang.Text { de: "Aktionen zur Nachricht", en: "Message actions" }
@@ -18,17 +21,13 @@ pub const WAITING: lang.Text = lang.Text { de: "Wartet auf die Verbindung", en: 
 pub const NOT_SENT: lang.Text = lang.Text { de: "Nicht gesendet", en: "Not sent" }
 pub const SEND_AGAIN: lang.Text = lang.Text { de: "Erneut senden", en: "Send again" }
 pub const NOT_LOADED: lang.Text = lang.Text { de: "Die Nachrichten wurden nicht geladen", en: "The messages did not load" }
-pub const DOWNLOAD: lang.Text = lang.Text { de: "Herunterladen", en: "Download" }
 pub const NOT_DOWNLOADED: lang.Text = lang.Text { de: "Die Datei wurde nicht heruntergeladen", en: "The file did not download" }
 pub const DISCARD: lang.Text = lang.Text { de: "Verwerfen", en: "Discard" }
 pub const SPOILER: lang.Text = lang.Text { de: "Spoiler anzeigen", en: "Show spoiler" }
 pub const TO_NEWEST: lang.Text = lang.Text { de: "Zu den neuesten Nachrichten", en: "Go to the newest messages" }
-pub const UPLOAD_FAILED: lang.Text = lang.Text { de: "Hochladen fehlgeschlagen", en: "Upload failed" }
 
 pub fn write_to(l: model.Language, room: str) -> str { match l { .German => "Nachricht an #$room", .English => "Message #$room" } }
 pub fn start(l: model.Language, room: str) -> str { match l { .German => "Hier beginnt #$room.", .English => "This is the start of #$room." } }
-pub fn picture(l: model.Language, name: str) -> str { match l { .German => "Bild $name", .English => "Picture $name" } }
-pub fn uploading(l: model.Language, percent: i64) -> str { match l { .German => "Wird hochgeladen, $percent %", .English => "Uploading, $percent%" } }
 
 pub const REPLY: lang.Text = lang.Text { de: "Antworten", en: "Reply" }
 pub const REPLY_QUIET: lang.Text = lang.Text { de: "Antworten, ohne zu benachrichtigen", en: "Reply without notifying" }

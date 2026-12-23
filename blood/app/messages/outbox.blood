@@ -19,12 +19,12 @@ fn change_draft(mut s: State, mut c: app.base.Core, change: (mut Draft) -> ()) {
     keep_soon(s, mut c)
 }
 
-fn Draft.drop_file(mut d: Draft, file: str) { d.files.retain { f => f.from.file != file } }
-
-/// Whether the button sends: there is something, it fits, and no file is still on its way.
-pub fn ready(d: Draft) -> bool {
-    for f in d.files { if f.made.is_none() { return false } }
-    (!d.text.is_empty() || !d.files.is_empty()) && kit.count(d.text.source()) <= model.MESSAGE_TEXT_MOST
+/// Whether there is something to send, and it fits. It waits for files on their way, but not for ones
+/// that failed.
+pub fn ready(s: State, room: model.Id<model.Room>) -> bool {
+    let files = app.files.pile(s.files, room)
+    let text = if s.drafts.get_view(room) is .Some(d) { d.text.source() } else { "" }
+    !app.files.broken(files) && (!text.trim().is_empty() || !files.is_empty()) && kit.count(text) <= model.MESSAGE_TEXT_MOST
 }
 
 /// The text as it goes out: names of emoji become emoji.
@@ -32,29 +32,43 @@ fn converted(c: app.base.Core, text: str) -> str {
     if c.emoji is .Some(t) { t.convert(text, c.language, [], c.chose("smileys", false)) } else { text.clone() }
 }
 
-fn send(mut s: State, mut c: app.base.Core) {
-    let .Some(room) = c.room else { return }
-    if !ready(draft_of(s, c)) || !may_write(c, room) { return }
+fn send(mut s: State, room: model.Id<model.Room>, mut c: app.base.Core) {
+    if !ready(s, room) || !may_write(c, room) { return }
     let d = s.drafts.remove(room) ?? Draft {}
-    let clean = try model.Message.clean(converted(c, d.text.source()), d.files.len())
+    let files = app.files.pile(s.files, room)
+    let clean = try model.Message.clean(converted(c, d.text.source()), files.len())
     match clean {
         .Err(r) => {
             d.wrong = .Some(r.clone())
+            d.waits = false
             s.drafts.insert(room, move d)
         }
         .Ok(text) => {
-            let files: Vec<model.File> = []
-            for f in d.files {
-                if f.made is .Some(x) { files.push(x.clone()) }
-                c.fx.push(.Forget { file: f.from.file.clone() })
+            if app.files.busy(files) {
+                d.wrong = .None
+                d.waits = true
+                s.drafts.insert(room, move d)
+                return
             }
-            s.outgoing.push(Outgoing { key: c.key(), room, text: text.clone(), files: move files, answers: d.answers.clone(), made_ms: c.now_ms })
+            s.outgoing.push(Outgoing { key: c.key(), room, text: text.clone(), files: app.files.take(mut s.files, room, mut c), answers: d.answers.clone(), made_ms: c.now_ms })
             s.said_ms = 0
             c.fx.push(.After { tag: SLOW.clone(), ms: SLOW_MS })
             pump(mut s, mut c)
             keep(s, mut c)
-            to_newest(mut s, mut c)
+            if c.room == .Some(room) { to_newest(mut s, mut c) }
         }
+    }
+}
+
+/// Sends the messages whose last file has arrived. One whose file failed waits for the person again.
+fn send_waiting(mut s: State, mut c: app.base.Core) {
+    let now: Vec<model.Id<model.Room>> = []
+    s.drafts.for_each { room, d => if d.waits { now.push(room) } }
+    for room in now {
+        let files = app.files.pile(s.files, room)
+        if app.files.busy(files) { continue }
+        let _ = s.drafts.modify(room, { mut d => d.waits = false })
+        send(mut s, room, mut c)
     }
 }
 
@@ -132,62 +146,9 @@ fn take_back(mut s: State, key: str, mut c: app.base.Core) {
         change_draft(mut s, mut c) { mut d =>
             d.text = text.clone()
             if o.answers.is_some() { d.answers = o.answers.clone() }
-            for f in o.files {
-                if d.files.len() < model.MESSAGE_FILES_MOST { d.files.push(Attached { from: app.base.Picked { file: "sent.${f.id.n}", name: f.name.clone(), size: f.size, mime: f.mime.clone() }, made: .Some(f.clone()) }) }
-            }
         }
+        app.files.give_back(mut s.files, o.room, o.files)
+        mark_drafts(s, mut c)
         c.fx.push(.Write)
-    }
-}
-
-fn attach(mut s: State, json: str, mut c: app.base.Core) {
-    let .Ok(picked) = try std.json.decode<Vec<app.base.Picked>>(json) else { return }
-    let start: Vec<app.base.Fx> = []
-    let over = false
-    change_draft(mut s, mut c) { mut d =>
-        for p in picked {
-            if d.files.len() >= model.MESSAGE_FILES_MOST {
-                over = true
-                start.push(.Forget { file: p.file.clone() })
-                continue
-            }
-            start.push(.Upload { tag: "$UPLOAD${p.file}", file: p.file.clone(), path: "/api/files?name=${query(p.name)}" })
-            d.files.push(Attached { from: p.clone() })
-        }
-    }
-    if over { if c.room is .Some(r) { let _ = s.drafts.modify(r, { mut d => d.wrong = .Some(.Bad { field: .Files, why: .Long }) }) } }
-    for x in start { c.fx.push(x.clone()) }
-    c.fx.push(.Write)
-}
-
-/// `s` as a value in an address.
-fn query(s: str) -> str {
-    let digits = "0123456789ABCDEF"
-    let out = ""
-    for i in 0..s.len() {
-        let x = s.byte(i)
-        if (x >= 'a' && x <= 'z') || (x >= 'A' && x <= 'Z') || (x >= '0' && x <= '9') || x == '-' || x == '_' || x == '.' { out.push(s[i..i + 1]) } else {
-            let hi = (x >> 4).to_u64()
-            let lo = (x & 15).to_u64()
-            out.push("%")
-            out.push(digits[hi..hi + 1])
-            out.push(digits[lo..lo + 1])
-        }
-    }
-    out
-}
-
-fn uploaded(mut s: State, file: str, status: i64, body: str, c: app.base.Core) {
-    let made: Option<model.File> = if status / 100 == 2 { (try std.json.decode<model.File>(body)).ok() } else { .None }
-    let why: Option<str> = if made.is_some() { .None } else if status == 0 { .Some(c.t(lang.messages.UPLOAD_FAILED)) } else {
-        .Some(match (try std.json.decode<model.Refusal>(body)).ok() { .Some(r) => lang.refusal(c.language, r), .None => c.t(lang.messages.UPLOAD_FAILED) })
-    }
-    s.drafts.for_each_mut { _, mut d =>
-        for f in mut d.files {
-            if f.from.file == file {
-                f.made = made.clone()
-                f.failed = why.clone()
-            }
-        }
     }
 }

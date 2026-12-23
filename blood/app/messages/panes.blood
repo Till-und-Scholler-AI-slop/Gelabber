@@ -1,29 +1,11 @@
-/// Dialogs, the viewer and the list of pinned messages.
+/// Dialogs and the list of pinned messages.
 namespace app.messages
 
 pub fn draw_layers(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
     if s.reactors is .Some(r) { reactors(c, r, mut b) }
     if s.forward is .Some(f) { forwarding(s, c, f, mut b) }
     if s.leaving is .Some(l) { leaving(c, l.0, l.1, mut b) }
-    if s.picture is .Some(f) { viewer(c, f, mut b) }
-}
-
-fn viewer(c: app.base.Core, f: model.File, mut b: view.Build<Msg>) {
-    let on = b.on(.Dismiss, Msg.ClosePicture)
-    let name = lang.messages.picture(c.language, f.name)
-    b.enter(view.Node { kind: .Dialog, look: "viewer", key: 6, label: name.clone(), on: [on] })
-    b.el(.Row, "viewer-head") { mut b =>
-        b.words(.Para, "viewer-name", f.name)
-        b.enter(view.Node { kind: .Link, look: "viewer-button", href: address(f), label: c.t(lang.messages.DOWNLOAD) })
-        kit.icon(mut b, "download", 20)
-        b.leave()
-        let close = b.on(.Press, Msg.ClosePicture)
-        b.enter(view.Node { kind: .Button, look: "viewer-button", label: c.t(lang.CLOSE), on: [close] })
-        kit.icon(mut b, "close", 20)
-        b.leave()
-    }
-    b.leaf(view.Node { kind: .Image, look: "viewer-image", href: address(f), label: move name, w: f.width.to_u32(), h: f.height.to_u32() })
-    b.leave()
+    b.part({ move x => Msg.Files(move x) }) { mut b => app.files.draw_layers(s.files, c, mut b) }
 }
 
 /// Who reacted, one tab for each emoji. Moderators take reactions away here.

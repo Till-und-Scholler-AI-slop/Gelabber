@@ -21,6 +21,8 @@ priv struct Session {
     servers: Set<model.Id<model.Server>>
     rooms: Map<model.Id<model.Room>, model.Id<model.Server>>
     holds: Map<model.Id<model.Server>, Vec<model.Hold>>
+    /// The server whose whiteboard is open there.
+    board: Option<model.Id<model.Server>> = .None
 }
 
 /// What a connection has to do. `conn` is the number that the caller of `connect` gave it.
@@ -118,13 +120,13 @@ priv fn deliver(mut w: World) {
         if t.passing {
             let event = std.json.encode(t.event)
             for i in 0..w.sessions.len() {
-                if w.sessions[i].conn is .Some(conn) && hears(w, w.sessions[i].who.user, t.audience) { w.out.push(.Text { conn, text: "{\"Passing\":{\"event\":$event}}" }) }
+                if w.sessions[i].conn is .Some(conn) && listens(w, i, t.audience) { w.out.push(.Text { conn, text: "{\"Passing\":{\"event\":$event}}" }) }
             }
             continue
         }
         let at: Option<u64> = .None
         for i in 0..w.sessions.len() {
-            if !hears(w, w.sessions[i].who.user, t.audience) { continue }
+            if !listens(w, i, t.audience) { continue }
             if at is .None { at = .Some(keep_event(mut w, t.event)) }
             hand(mut w, i, at ?? 0)
         }

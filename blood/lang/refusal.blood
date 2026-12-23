@@ -23,6 +23,7 @@ pub fn refusal(l: model.Language, r: model.Refusal) -> str {
         .Bad { field, why } => bad(field, why).to(l)
         .File(p) => lang.files.problem(l, p)
         .Gif(p) => lang.files.gif_problem(l, p)
+        .BoardFull => lang.whiteboard.FULL.to(l)
         .Broken => BROKEN.to(l)
     }
 }
@@ -56,6 +57,10 @@ fn bad(field: model.Field, why: model.Why) -> Text {
         (.Search, .Empty) => Text { de: "Gib ein Suchwort ein.", en: "Enter something to search for." }
         (.Search, .Long) => Text { de: "Der Suchtext ist zu lang. Höchstens 100 Zeichen.", en: "The search text is too long. At most 100 characters." }
         (.Search, _) => Text { de: "Der Suchtext enthält Zeichen, die nicht erlaubt sind.", en: "The search text contains characters that are not allowed." }
+        (.Note, .Empty) => Text { de: "Schreib etwas auf die Notiz.", en: "Write something on the note." }
+        (.Note, .Long) => Text { de: "Die Notiz ist zu lang. Höchstens 500 Zeichen.", en: "The note is too long. At most 500 characters." }
+        (.Note, _) => Text { de: "Die Notiz enthält Zeichen, die nicht erlaubt sind.", en: "The note contains characters that are not allowed." }
+        (.Drawing, _) => Text { de: "Das liegt außerhalb des Whiteboards.", en: "This is outside the whiteboard." }
         (.Room, _) => Text { de: "Dieser Kanal passt hier nicht.", en: "This channel does not fit here." }
         (.Emoji, _) => Text { de: "Darauf lässt sich nicht damit reagieren.", en: "This cannot be used as a reaction." }
         (.Hours, _) => Text { de: "Ein Link gilt zwischen 1 Stunde und einem Jahr.", en: "A link works for between 1 hour and a year." }

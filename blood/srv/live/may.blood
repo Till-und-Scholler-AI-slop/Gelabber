@@ -82,7 +82,7 @@ priv fn hears(w: World, who: model.Id<model.User>, audience: Audience) -> bool {
             for x in of { if !reads(w, who, x.room, x.made_ms) { return false } }
             true
         }
-        .Server(id) => is_member(w, who, id)
+        .Server(id) | .Watchers(id) => is_member(w, who, id)
         .Holders { server, any } => {
             let m: Option<rights.Member> = try seat_of(w, who, server)
             m is .Some(x) && !x.held.both(any).is_empty()
