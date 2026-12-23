@@ -105,7 +105,7 @@ pub fn handle(mut w: srv.live.World, who: srv.live.Actor, move cmd: model.Accoun
         .Disconnect { provider } => {
             if sql"SELECT id FROM identities WHERE user = ${who.user} AND provider = $provider".scalar_opt<i64>()? is .None { fail .Missing }
             if ways(a)? <= 1 { fail .Account(.LastWay) }
-            let _ = sql"DELETE FROM identities WHERE user = ${who.user} AND provider = $provider".exec()?
+            let _ = disconnect(who.user, provider)?
             changed(mut w, who)
         }
         .Rest { proof } => leave(mut w, who, a, proof, .None)?
@@ -130,7 +130,7 @@ priv fn security(w: srv.live.World, who: srv.live.Actor, a: Holder) -> model.Acc
         email: a.email.clone(), confirmed: a.confirmed_ms is .Some(_), password: !a.password.is_empty(), codes: !w.settings.accounts.key.is_empty()
         second: if a.second.is_empty() { .None } else { .Some(model.Account.Second { since_ms: a.second_ms, left }) }
         devices: devices(w, who)?, grace_days: w.settings.accounts.grace_days, mail: w.sends_mail()
-        passkeys_on: passkey_host(w.settings) is .Some(_), passkeys: sql"SELECT id, name, made_ms, used_ms FROM passkeys WHERE user = ${who.user} ORDER BY id".query_as<model.Account.Passkey>()?
+        passkeys_on: passkey_host(w.settings) is .Some(_), passkeys: sql"SELECT id, name, made_ms, used_ms FROM passkeys WHERE user = ${who.user}".query_as<model.Account.Passkey>()?
         providers: offered(w), connected: connected(w, who.user)?, recent: is_recent(who)?
     }
 }

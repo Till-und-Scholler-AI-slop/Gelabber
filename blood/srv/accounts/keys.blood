@@ -24,7 +24,7 @@ priv fn bytes_of(text: str) -> Vec<u8> fails { model.Refusal } {
 
 priv fn passkeys_of(user: model.Id<model.User>) -> Vec<str> needs { sql.Db } fails { sql.Error } {
     let out: Vec<str> = []
-    for k in sql"SELECT id, user, key, public, count FROM passkeys WHERE user = $user ORDER BY id".query_as<Kept>()? { out.push(k.key.clone()) }
+    for k in sql"SELECT id, user, key, public, count FROM passkeys WHERE user = $user".query_as<Kept>()? { out.push(k.key.clone()) }
     out
 }
 

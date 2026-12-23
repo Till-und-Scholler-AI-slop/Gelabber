@@ -195,11 +195,18 @@ priv fn connect(mut w: srv.live.World, user: model.Id<model.User>, c: Claims) ne
     let _ = sql"INSERT INTO identities(id, user, provider, subject, email, made_ms) VALUES($id, $user, ${c.provider}, ${c.subject}, ${c.email}, ${srv.live.now_ms()})".exec()?
 }
 
+/// Says whether there was a connection.
+priv fn disconnect(user: model.Id<model.User>, provider: str) -> bool needs { sql.Db } fails { sql.Error } {
+    let .Some(id) = store.ids<Identity>(sql"SELECT id FROM identities WHERE user = $user AND provider = $provider")?.get_cloned(0) else { return false }
+    let _ = sql"DELETE FROM identities WHERE id = $id".exec()?
+    true
+}
+
 /// Which account the person at the provider gets.
 priv fn enter(mut w: srv.live.World, r: srv.live.Request, c: Claims) -> srv.live.Response needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, model.Refusal } {
     if owner_of(c)? is .Some(user) {
         // The address follows the provider, because a reset asks whether it is that of the account.
-        if !c.email.is_empty() { let _ = sql"UPDATE identities SET email = ${c.email} WHERE user = $user AND provider = ${c.provider}".exec()? }
+        if !c.email.is_empty() { for id in store.ids<Identity>(sql"SELECT id FROM identities WHERE user = $user AND provider = ${c.provider}")? { let _ = sql"UPDATE identities SET email = ${c.email} WHERE id = $id".exec()? } }
         return go_in(mut w, r, account(user)? ?? fail .Account(.Old), .Mailbox, [])?
     }
     // A provider must not hand out somebody else's address.
@@ -241,7 +248,7 @@ priv fn cut_off(w: srv.live.World, a: Holder) -> Vec<str> needs { sql.Db } fails
     let out: Vec<str> = []
     for c in connected(w, a.user)? {
         if a.confirmed_ms is .Some(_) && c.email == a.email { continue }
-        let _ = sql"DELETE FROM identities WHERE user = ${a.user} AND provider = ${c.provider}".exec()?
+        let _ = disconnect(a.user, c.provider)?
         out.push(c.name.clone())
     }
     out
