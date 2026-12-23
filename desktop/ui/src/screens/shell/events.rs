@@ -459,10 +459,9 @@ struct When {
 
 impl When {
     fn at(at: DateTime<Utc>) -> Self {
-        let at = at.with_timezone(&Local);
         Self {
-            day: Some(at.date_naive()),
-            clock: at.format("%H:%M").to_string(),
+            day: Some(at.with_timezone(&Local).date_naive()),
+            clock: time::format_clock(at),
         }
     }
 }
@@ -761,7 +760,7 @@ impl EventDialog {
             .name(name)
             .placeholder("--:--") // i18n-ok
             .invalid(error.is_some())
-            .char_limit(5)
+            .char_limit(8)
             .show(&mut child);
         ui.advance_cursor_after_rect(row);
         if open {
@@ -928,6 +927,21 @@ mod tests {
                 ("ends_at", "clock")
             ]
         );
+    }
+
+    /// GEL-260: the form writes and reads times on the account's clock.
+    #[test]
+    fn times_are_set_on_a_twelve_hour_clock() {
+        let _locale = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::En);
+        let _clock = intl::clock_on_this_thread(intl::TimeFormat::H12);
+        let mut edit = dialog(None, at("2026-12-24", "8:00 pm"));
+        assert_eq!(edit.form.start.clock, "8:00 pm");
+        edit.form.end.clock = "10:30 pm".into();
+        let plan = edit.plan().unwrap();
+        assert_eq!(plan.starts_at, at("2026-12-24", "20:00"));
+        assert_eq!(plan.ends_at, Some(at("2026-12-24", "22:30")));
+        edit.form.end.clock = "10:30".into();
+        assert_eq!(edit.plan().unwrap_err(), [("ends_at", "clock")]);
     }
 
     /// A start with seconds, as another app may set it, does not move

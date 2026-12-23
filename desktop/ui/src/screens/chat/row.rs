@@ -8,6 +8,7 @@ use std::collections::{HashMap, HashSet};
 use chrono::{DateTime, Utc};
 use egui::{Color32, CornerRadius, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, Vec2, pos2, vec2};
 use gelabber_client::{Attachment, FileEdit, Forward, Message, Poll};
+use gelabber_i18n::intl::{self, TimeFormat};
 use gelabber_i18n::{chat as texts, common, polls};
 use uuid::Uuid;
 
@@ -1500,7 +1501,14 @@ pub fn paint(
         // In the row's margin, where it moves nothing.
         let head = layout.head.is_some() && !cx.compact();
         let down = if head { 9.0 } else { 7.0 };
-        let mark = Rect::from_min_size(rect.min + vec2(5.0, down), Vec2::splat(12.0));
+        // A 12-hour time in the avatar's column runs into the margin
+        // (GEL-260): the mark stands in the gap between the time and the text.
+        let left = if !head && intl::time_format() == TimeFormat::H12 {
+            cx.pad_x + AVATAR
+        } else {
+            5.0
+        };
+        let mark = Rect::from_min_size(rect.min + vec2(left, down), Vec2::splat(12.0));
         icons::paint(ui.painter(), Icon::Bookmark, mark.min, 12.0, c.accent);
         let label = texts::bookmarks_title();
         let response = ui.interact(mark, id.with("saved"), Sense::hover());
@@ -2219,6 +2227,65 @@ mod tests {
         revealed: HashSet<usize>,
         images: Images,
         quick: Vec<String>,
+    }
+
+    /// GEL-260: the saved mark is beside the time in the avatar's column on
+    /// either clock, not over it, and the row is equally tall.
+    #[test]
+    fn the_saved_mark_is_beside_the_time_on_either_clock() {
+        let _clock = intl::clock_on_this_thread(TimeFormat::Auto);
+        let draw = |clock, display, continued, saved| {
+            intl::set_time_format(clock);
+            let fixture = Fixture::new();
+            let mut harness = egui_kittest::Harness::builder()
+                .with_size(vec2(600.0, 60.0))
+                .renderer(crate::app::testkit::gpu_renderer())
+                .build_ui_state(
+                    move |ui, height: &mut f32| {
+                        crate::fonts::install(ui.ctx());
+                        crate::theme::ensure(ui.ctx());
+                        let cx = RowCx {
+                            display,
+                            continued,
+                            saved,
+                            ..fixture.cx()
+                        };
+                        let laid = layout(ui, &cx, 600.0);
+                        *height = laid.height;
+                        let rect = Rect::from_min_size(Pos2::ZERO, vec2(600.0, laid.height));
+                        let look = Look {
+                            hovered: true,
+                            menu_open: false,
+                        };
+                        paint(ui, &cx, &laid, rect, look, None);
+                    },
+                    0.0,
+                );
+            harness.run_steps(4);
+            (harness.render().expect("render"), *harness.state())
+        };
+        for (display, continued) in [
+            (MessageDisplay::Cozy, true),
+            (MessageDisplay::Compact, true),
+            (MessageDisplay::Compact, false),
+        ] {
+            let heights = [TimeFormat::H23, TimeFormat::H12].map(|clock| {
+                let (plain, height) = draw(clock, display, continued, false);
+                let (marked, _) = draw(clock, display, continued, true);
+                let ground = *plain.get_pixel(1, 12);
+                let mut mark = 0;
+                for (x, y, pixel) in marked.enumerate_pixels() {
+                    if pixel != plain.get_pixel(x, y) {
+                        mark += 1;
+                        let under = *plain.get_pixel(x, y);
+                        assert_eq!(under, ground, "{clock:?} {display:?} at {x}, {y}");
+                    }
+                }
+                assert!(mark > 0, "the mark shows");
+                height
+            });
+            assert_eq!(heights[0], heights[1]);
+        }
     }
 
     impl Fixture {

@@ -55,7 +55,7 @@ import { asForward, asGif, asPreviewList, asReply } from "../messages/types.ts";
 import { conversationPath, shareLink } from "../messages/appLinks.ts";
 import { useOpenInApp } from "../messages/useOpenInApp.ts";
 import { plainLine, pollLine } from "../messages/system.ts";
-import { useLocale } from "../i18n/locale.ts";
+import { currentTimeFormat, useLocale } from "../i18n/locale.ts";
 import { spokenExcerpt } from "../messages/excerpt.ts";
 import {
   attachmentLabel,
@@ -937,7 +937,7 @@ function MessageRowContent({
       role="img"
       aria-label={t("bookmarks.title")}
       title={t("bookmarks.title")}
-      className="lr-message-saved"
+      className={`lr-message-saved${currentTimeFormat() === "h12" ? " is-beside-time" : ""}`}
     >
       <BookmarkIcon size={12} />
     </span>
