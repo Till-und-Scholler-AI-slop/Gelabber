@@ -68,6 +68,28 @@ export const APP_ICONS = {
 } as const;
 export type AppIcon = keyof typeof APP_ICONS;
 
+/**
+ * How the chat lays out its messages (GEL-240). `cozy`: the avatar, with the
+ * name and the time above the text. `compact`: the time, the name and the
+ * text on one line, without avatars.
+ */
+export const MESSAGE_DISPLAYS = ["cozy", "compact"] as const;
+export type MessageDisplay = (typeof MESSAGE_DISPLAYS)[number];
+
+/** The sizes of the messages' text, smallest first (GEL-240). They multiply
+ * with the interface's text size. */
+export const MESSAGE_SCALES = [
+  { key: "87.5", factor: 0.875 },
+  { key: "100", factor: 1 },
+  { key: "112.5", factor: 1.125 },
+  { key: "125", factor: 1.25 },
+] as const;
+export type MessageScale = (typeof MESSAGE_SCALES)[number]["key"];
+
+export function messageScaleFactor(scale: MessageScale): number {
+  return MESSAGE_SCALES.find((step) => step.key === scale)?.factor ?? 1;
+}
+
 type Preferences = {
   /** The logo on the start screen and the sign-in pages (GEL-214). */
   appIcon: AppIcon;
@@ -79,6 +101,8 @@ type Preferences = {
   dmPreview: boolean;
   /** ":)" and its like are sent as emoji (GEL-344). */
   emoticons: boolean;
+  messageDisplay: MessageDisplay;
+  messageScale: MessageScale;
   motion: MotionChoice;
   /** The channel list names everyone in a busy voice channel too (GEL-165). */
   participantNames: boolean;
@@ -91,6 +115,8 @@ const defaults: Preferences = {
   defaultReaction: "👍",
   dmPreview: true,
   emoticons: false,
+  messageDisplay: "cozy",
+  messageScale: "100",
   motion: "system",
   participantNames: false,
   spoilers: "click",
@@ -103,6 +129,14 @@ export function isUiScale(value: unknown): value is UiScale {
 
 export function isAppIcon(value: unknown): value is AppIcon {
   return typeof value === "string" && Object.hasOwn(APP_ICONS, value);
+}
+
+export function isMessageDisplay(value: unknown): value is MessageDisplay {
+  return MESSAGE_DISPLAYS.some((display) => display === value);
+}
+
+export function isMessageScale(value: unknown): value is MessageScale {
+  return MESSAGE_SCALES.some((step) => step.key === value);
 }
 
 export function isMotionChoice(value: unknown): value is MotionChoice {
@@ -135,6 +169,14 @@ export function parsePreferences(saved: unknown): Preferences {
         : defaults.defaultReaction,
     dmPreview: !("dmPreview" in saved && saved.dmPreview === false),
     emoticons: "emoticons" in saved && saved.emoticons === true,
+    messageDisplay:
+      "messageDisplay" in saved && isMessageDisplay(saved.messageDisplay)
+        ? saved.messageDisplay
+        : defaults.messageDisplay,
+    messageScale:
+      "messageScale" in saved && isMessageScale(saved.messageScale)
+        ? saved.messageScale
+        : defaults.messageScale,
     motion: savedMotion(saved),
     participantNames:
       "participantNames" in saved && saved.participantNames === true,
@@ -171,6 +213,8 @@ export const useInterfacePreferences = create<
         defaultReaction: next.defaultReaction ?? current.defaultReaction,
         dmPreview: next.dmPreview ?? current.dmPreview,
         emoticons: next.emoticons ?? current.emoticons,
+        messageDisplay: next.messageDisplay ?? current.messageDisplay,
+        messageScale: next.messageScale ?? current.messageScale,
         motion: next.motion ?? current.motion,
         participantNames: next.participantNames ?? current.participantNames,
         spoilers: next.spoilers ?? current.spoilers,

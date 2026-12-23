@@ -1053,116 +1053,124 @@ function MessageRowContent({
       <div className="min-w-0 flex-1">
         {reply ? <ReplyHeader replyId={message.id} reply={reply} /> : null}
         {forward ? <ForwardHeader forward={forward} /> : null}
-        <div className="flex flex-wrap items-baseline gap-2">
-          <span id={whoId} className="lr-message-author">
-            <PersonButton person={message.author} known={message.author}>
-              <StyledName style={authorStyle}>{shownAuthor}</StyledName>
-            </PersonButton>
-          </span>
-          {authorStyle.tag ? (
-            <ServerTagChip tag={authorStyle.tag} tabIndex={-1} />
-          ) : null}
-          <span id={whenId} className="contents">
-            {status ?? (
-              <MessageTime at={message.created_at} className="lr-message-time">
-                {when}
-              </MessageTime>
-            )}
-          </span>
-        </div>
-        {editing ? (
-          <form
-            className="lr-message-edit"
-            onSubmit={(event) => {
-              event.preventDefault();
-              if (error) return;
-              saveReady();
-            }}
-          >
-            {editSuggestions.list}
-            {formatting.docked}
-            <DraftField
-              ref={editInput}
-              invalid={Boolean(error)}
-              value={draft}
-              named={named}
-              {...editSuggestions.fieldProps}
-              onChange={(e) => {
-                setDraft(e.target.value);
-                editSuggestions.track(e.target);
-                formatting.track(e.target);
-              }}
-              onSelect={(event) => {
-                editSuggestions.fieldProps.onSelect(event);
-                formatting.track(event.currentTarget);
-              }}
-              onBlur={(event) => {
-                editSuggestions.fieldProps.onBlur();
-                formatting.onBlur(event);
-              }}
-              onKeyDown={(event) => {
-                if (
-                  editSuggestions.onKeyDown(event) ||
-                  formatting.onKeyDown(event)
-                )
-                  return;
-                if (event.key === "Escape") {
-                  event.preventDefault();
-                  cancelEdit();
-                }
-                if (
-                  event.key === "Enter" &&
-                  !event.shiftKey &&
-                  !event.nativeEvent.isComposing
-                ) {
-                  event.preventDefault();
-                  if (!error) saveReady();
-                }
-              }}
-              rows={2}
-              aria-label={t("row.editLabel")}
-            />
-            {formatting.floating}
-            <EditAttachments
-              attachments={message.attachments}
-              edit={fileEdit}
-              onChange={(next) => setFileEdit(message.id, next)}
-            />
-            {error ? (
-              <p className="lr-field-error">{fieldMessage("content", error)}</p>
+        <div className="lr-message-line">
+          <div className="lr-message-head flex flex-wrap items-baseline gap-2">
+            <span id={whoId} className="lr-message-author">
+              <PersonButton person={message.author} known={message.author}>
+                <StyledName style={authorStyle}>{shownAuthor}</StyledName>
+              </PersonButton>
+            </span>
+            {authorStyle.tag ? (
+              <ServerTagChip tag={authorStyle.tag} tabIndex={-1} />
             ) : null}
-            <div className="lr-message-edit-actions">
-              <span>{t("row.editHint")}</span>
-              {formatting.button}
-              <button
-                type="button"
-                title={t("composer.insertEmoji")}
-                aria-label={t("composer.insertEmoji")}
-                onClick={() => setEditEmoji(true)}
-              >
-                <SmileIcon size={16} />
-              </button>
-              <button type="button" onClick={cancelEdit}>
-                {tc("cancel")}
-              </button>
-              <button type="submit" disabled={Boolean(error)}>
-                {tc("save")}
-              </button>
-            </div>
-          </form>
-        ) : poll ? (
-          poll
-        ) : (message.content || !gif) && !linkOnly ? (
-          <div id={textId} className="lr-message-text">
-            <MessageContent
-              content={message.content}
-              renderMention={renderMention}
-            />
-            {edited}
+            <span id={whenId} className="contents">
+              {status ?? (
+                <MessageTime
+                  at={message.created_at}
+                  className="lr-message-time"
+                  clock={formatClock(message.created_at)}
+                >
+                  {when}
+                </MessageTime>
+              )}
+            </span>
           </div>
-        ) : (
-          !editing && editedAlone
-        )}
+          {editing ? (
+            <form
+              className="lr-message-edit"
+              onSubmit={(event) => {
+                event.preventDefault();
+                if (error) return;
+                saveReady();
+              }}
+            >
+              {editSuggestions.list}
+              {formatting.docked}
+              <DraftField
+                ref={editInput}
+                invalid={Boolean(error)}
+                value={draft}
+                named={named}
+                {...editSuggestions.fieldProps}
+                onChange={(e) => {
+                  setDraft(e.target.value);
+                  editSuggestions.track(e.target);
+                  formatting.track(e.target);
+                }}
+                onSelect={(event) => {
+                  editSuggestions.fieldProps.onSelect(event);
+                  formatting.track(event.currentTarget);
+                }}
+                onBlur={(event) => {
+                  editSuggestions.fieldProps.onBlur();
+                  formatting.onBlur(event);
+                }}
+                onKeyDown={(event) => {
+                  if (
+                    editSuggestions.onKeyDown(event) ||
+                    formatting.onKeyDown(event)
+                  )
+                    return;
+                  if (event.key === "Escape") {
+                    event.preventDefault();
+                    cancelEdit();
+                  }
+                  if (
+                    event.key === "Enter" &&
+                    !event.shiftKey &&
+                    !event.nativeEvent.isComposing
+                  ) {
+                    event.preventDefault();
+                    if (!error) saveReady();
+                  }
+                }}
+                rows={2}
+                aria-label={t("row.editLabel")}
+              />
+              {formatting.floating}
+              <EditAttachments
+                attachments={message.attachments}
+                edit={fileEdit}
+                onChange={(next) => setFileEdit(message.id, next)}
+              />
+              {error ? (
+                <p className="lr-field-error">
+                  {fieldMessage("content", error)}
+                </p>
+              ) : null}
+              <div className="lr-message-edit-actions">
+                <span>{t("row.editHint")}</span>
+                {formatting.button}
+                <button
+                  type="button"
+                  title={t("composer.insertEmoji")}
+                  aria-label={t("composer.insertEmoji")}
+                  onClick={() => setEditEmoji(true)}
+                >
+                  <SmileIcon size={16} />
+                </button>
+                <button type="button" onClick={cancelEdit}>
+                  {tc("cancel")}
+                </button>
+                <button type="submit" disabled={Boolean(error)}>
+                  {tc("save")}
+                </button>
+              </div>
+            </form>
+          ) : poll ? (
+            poll
+          ) : (message.content || !gif) && !linkOnly ? (
+            <div id={textId} className="lr-message-text">
+              <MessageContent
+                content={message.content}
+                renderMention={renderMention}
+              />
+              {edited}
+            </div>
+          ) : (
+            !editing && editedAlone
+          )}
+        </div>
         {/* Outside the form: Enter in the picker's search would submit it
             and save the half-edited message. */}
         {editing ? (

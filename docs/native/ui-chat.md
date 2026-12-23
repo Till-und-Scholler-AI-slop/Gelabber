@@ -295,6 +295,21 @@ If content is empty and there is no GIF, an empty `.lr-message-text` is still re
 - Content column: body (margin-top 1) + same attachments/previews/reactions; send status shown as its own line under the body (`.lr-message-status-line`, margin-top 2).
 - Single-line height = 1 + 1 + 21.75 + 1 = **23.75**.
 
+### 8.3.1 Compact display and message text size (v0.31, GEL-240)
+
+Two settings of the device change the conversation's rows ("Nachrichtenanzeige", "Textgröße der Nachrichten", see the settings). A message shown in its context (§4) keeps the cozy rows, as it has no day lines, and takes the text size.
+
+Text size: the factor times every size of the message text: body, emoji-only messages, headings, subtext, inline code, code blocks' lines, list indents and chips. The name, times, "(bearbeitet)", the code block's bar, reply headers, reactions, polls, system lines and the editor keep theirs.
+
+Compact, on the web by `data-message-display="compact"` on the list and the same DOM:
+- Every row: padding-y **1**; no avatar, its 36px column stays. Action bar at top −16, saved mark at top 7.
+- Reply header: margin-top 4. It stays above the line, as does the label of a forwarded message.
+- Then one line, margin-top 1: the name (14px / 650, role colour and marks), the server tag, the status of a send that waits or failed (§18), each followed by 8px, then the text, all on one baseline. The text's further lines start at the column's left edge.
+- A quote, heading, list, code block, poll, editor or picture starts on the next line; the name then has a line of its own.
+- Time: `formatClock()` right-aligned in the avatar column, 10.5px muted, on the line's baseline; tooltip `formatFull()`. While sending, the spinner stands there without words. Screen readers get the same name, time and text as in the cozy display.
+- Continued rows are those of §8.3.
+- Single-line height = 1 + 1 + 21.75 + 1 = **24.75**.
+
 ### 8.4 Row states
 
 | State | Visual | Ref |

@@ -12,11 +12,14 @@ export function MessageTime({
   at,
   id,
   className,
+  clock,
   children,
 }: {
   at: string;
   id?: string;
   className?: string;
+  /** The time of day alone, for the compact display's column (chat.css). */
+  clock?: string;
   children: ReactNode;
 }) {
   const t = useT(chat);
@@ -32,6 +35,7 @@ export function MessageTime({
         dateTime={at}
         title={full}
         className={className}
+        data-clock={clock}
         data-tap
         {...fingerTap(() => setOpen((was) => !was))}
       >
