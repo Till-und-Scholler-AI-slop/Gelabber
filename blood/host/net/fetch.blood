@@ -31,7 +31,9 @@ pub fn fetch(at: Place, orders: std.sync.Channel<Order>, news: std.sync.Channel<
                         .Err(_) => .Answer { tag: move tag, status: 0, body: "", token: .None }
                     }
                 }
-                .Download { href, token, folder } => .Downloaded { path: download(at, href, token, folder) }
+                .Download { href, token, folder, goal } => .Downloaded { path: download(at, href, token, folder), goal }
+                .Newest { url, platform } => newest(url, platform)
+                .Installer { offer, folder } => installer(offer, folder, host.system.RELEASE_KEY, news, bell)
                 .Picture { href, token } => {
                     let picture = load(at, href, token)
                     .Picture { href: move href, picture: move picture }
@@ -93,30 +95,29 @@ fn download(at: Place, href: str, token: str, folder: str) -> Option<str> needs 
     let .Ok(a) = got else { return .None }
     if a.status != 200 { return .None }
     let name = file_name(a.header("Content-Disposition") ?? "")
-    for i in 0..1000 {
-        let path = if i == 0 { "$folder/$name" } else { "$folder/$i-$name" }
-        let made = try std.sys.Fs.open(path, .CreateNew)
-        let .Ok(fd) = move made else { continue }
-        let kept = try std.sys.Fs.write_all(fd, a.body.view_of())
-        std.sys.Fs.close_quiet(move fd)
-        return if kept is .Ok(_) { .Some(path) } else { .None }
+    host.system.make_room(folder, a.body.len(), host.system.LOADED_MOST)
+    // Each file lies alone, so that it keeps its own name.
+    for i in 0..100_000 {
+        let own = "$folder/$i"
+        let made = try std.sys.Fs.create_dir_mode(own, 0x1C0)
+        if made is .Err(why) { if why.kind is .Exists { continue } else { return .None } }
+        let kept = try std.sys.Fs.write_atomic("$own/$name", a.body.view_of())
+        return if kept is .Ok(_) { .Some("$own/$name") } else { .None }
     }
     .None
 }
 
-/// The name a file gets here. The server only suggests it: no folders, no hidden files.
+/// The name that the server gives the file, as far as it is one here.
 fn file_name(line: str) -> str {
     let mark = "filename*=UTF-8\'\'"
     let name = ""
     if (try line.find(mark)) is .Ok(i) { std.enc.push_percent_decode_lossy(mut name, line[i + mark.len()..]) }
-    let out = ""
-    for c in name.chars() { if c >= 32 && c != 127 && c != 0x2F && c != 0x5C && c != 0x3A && !(out.is_empty() && c == 0x2E) { std.text.push_char(mut out, c) } }
-    if out.is_empty() { "Datei" } else { out }
+    host.system.safe_name(name)
 }
 
 test "a download cannot leave its folder or hide" {
     assert file_name("attachment; filename*=UTF-8\'\'K%C3%A4se.gif") == "Käse.gif"
-    assert file_name("attachment; filename*=UTF-8\'\'..%2F..%2F.profile") == "profile"
+    assert file_name("attachment; filename*=UTF-8\'\'..%2F..%2F.profile") == "_.._.profile"
     assert file_name("attachment") == "Datei"
 }
 

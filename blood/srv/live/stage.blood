@@ -16,7 +16,7 @@ pub struct Stage {
 /// `own` are the tables of the subject under test.
 pub fn Stage.open(own: Vec<store.Tables>) -> Stage needs { sql.Db, sql.sqlite.Sqlite, std.sys.Clock, std.sys.Random } fails { sql.Error, store.Mismatch } {
     store.prepare()?
-    let all: Vec<store.Tables> = [store.tables(), tables()]
+    let all: Vec<store.Tables> = [store.tables(), setup_tables(), tables()]
     all.append_cloned(own)
     store.bring_up(all)?
     let w = World.open(Settings {})?
