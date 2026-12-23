@@ -35,6 +35,7 @@ describe("attachment list (#255)", () => {
           file("z", "paket.zip", "application/zip"),
           file("x", "logo.svg", "application/octet-stream"),
           file("h", "IMG_1.heic", "image/heic"),
+          file("a", "bild.avif", "image/avif"),
         ]}
       />
     </QueryClientProvider>,
@@ -85,6 +86,7 @@ describe("attachment list (#255)", () => {
     for (const [id, name] of [
       ["x", "logo.svg"],
       ["h", "IMG_1.heic"],
+      ["a", "bild.avif"],
     ]) {
       const row = new RegExp(
         `<a href="/api/attachments/${id}\\?download=1"[^>]*>(.*?)</a>`,

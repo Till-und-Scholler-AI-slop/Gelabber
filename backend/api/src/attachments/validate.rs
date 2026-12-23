@@ -69,6 +69,8 @@ const KNOWN_TYPES: &[&str] = &[
     // inline (no HEIF decoder), see `is_image`.
     "image/heic",
     "image/heif",
+    // The same for AVIF: `image` decodes it only with dav1d (GEL-346).
+    "image/avif",
     "application/pdf",
     "text/plain",
     "text/markdown",
@@ -290,10 +292,14 @@ mod tests {
             run(|e| content_type("audio/x-m4a", e)).0.as_deref(),
             Some("audio/mp4")
         );
+        assert_eq!(
+            run(|e| content_type("image/avif", e)).0.as_deref(),
+            Some("image/avif")
+        );
+        assert!(!is_inline("image/avif"));
         for other in [
             "application/x-msdownload",
             "video/x-matroska",
-            "image/avif",
             "text/html",
             "text/xml",
             "image/svg+xml",

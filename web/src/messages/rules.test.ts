@@ -5,6 +5,7 @@ import {
   DEFAULT_ATTACHMENT_LIMITS as limits,
   decodeText,
   inferContentType,
+  isImageType,
   normaliseContent,
   validateAttachment,
   validateAttachmentSet,
@@ -72,7 +73,6 @@ describe("attachment types and limits (#255)", () => {
     for (const file of [
       { name: "setup.exe", type: "application/x-msdownload" },
       { name: "film.mkv", type: "video/x-matroska" },
-      { name: "bild.avif", type: "image/avif" },
       { name: "notiz.xyz", type: "" },
       { name: "Makefile", type: "" },
       { name: "a.constructor", type: "" },
@@ -89,13 +89,18 @@ describe("attachment types and limits (#255)", () => {
     }
   });
 
-  it("names HEIC photos, also where the browser does not", () => {
+  it("names HEIC and AVIF photos, also where the browser does not", () => {
     expect(inferContentType({ name: "IMG_1.HEIC", type: "" })).toBe(
       "image/heic",
     );
     expect(inferContentType({ name: "a.heif", type: "image/heif" })).toBe(
       "image/heif",
     );
+    for (const type of ["", "image/avif"]) {
+      expect(inferContentType({ name: "bild.AVIF", type })).toBe("image/avif");
+    }
+    // Saved, not shown: the server has no thumbnail of them.
+    expect(isImageType("image/avif")).toBe(false);
   });
 
   it("limits a message to ten files and 100 MB together", () => {
