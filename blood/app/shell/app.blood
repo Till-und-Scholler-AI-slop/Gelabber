@@ -21,14 +21,52 @@ pub fn App.begin(b: app.base.Begin) -> App {
 }
 
 fn App.show(mut a: App) {
+    for f in a.s.core.fx { if f is .Newest { a.build.tree.feeds.newest() } }
     let title = name(a.s.core)
     if title != a.title {
         a.s.core.fx.push(.Title { text: title.clone() })
         a.title = move title
     }
+    a.build.tree.tongue = if a.s.core.language is .German { 0 } else { 1 }
+    a.build.tree.phone = a.s.core.shape is .Phone
     a.build.begin()
     draw(a.s, mut a.build)
+    // A row has to be mounted before anybody can scroll to it.
+    let far = false
+    for w in a.s.core.wants { if w is .Row { list, row } && a.build.tree.feeds.show(list, row) { far = true } }
+    if far {
+        a.build.again()
+        draw(a.s, mut a.build)
+    }
     a.screen.show(mut a.build)
+    a.want()
+}
+
+/// Turns what the subjects want to see into nodes. What is not on the screen is forgotten, so that it
+/// does not jump at the reader much later.
+fn App.want(mut a: App) {
+    let wants = std.mem.replace(mut a.s.core.wants, [])
+    for w in wants {
+        let (id, focus) = match w {
+            .Focus { mark } => (a.screen.root.marked(mark), true)
+            .Sight { mark } => (a.screen.root.marked(mark), false)
+            .Row { list, row } => (row_of(a.screen.root, list, row), false)
+        }
+        if id == 0 { continue }
+        a.s.core.fx.push(if focus { .Focus { node: id } } else { .Sight { node: id } })
+    }
+}
+
+fn row_of(n: view.Node, list: u64, row: u64) -> u32 {
+    if n.kind is .Feed {
+        if n.key == list { for k in n.kids { if k.key == row { return k.id } } }
+        return 0
+    }
+    for k in n.kids {
+        let id = row_of(k, list, row)
+        if id != 0 { return id }
+    }
+    0
 }
 
 /// The name of the window: what is open, then the app.
@@ -39,9 +77,22 @@ fn name(c: app.base.Core) -> str {
 
 /// The host tells something.
 pub fn App.input(mut a: App, now: i64, move i: app.base.Input) {
+    if i is .Went { .. } && a.top_layer() != 0 {
+        // Going back closes the topmost thing and nothing else; the address stays.
+        a.s.core.fx.push(.Go { path: a.s.core.address(), replace: false })
+        if a.act(now, a.top_layer(), .Dismiss, "") { return }
+    }
+    a.s.core.guard = !(draft(a.s) is .None)
     a.s.core.input(now, move i)
     hear(mut a.s)
     a.show()
+}
+
+/// The dialog, menu or popover over everything else, or 0.
+fn App.top_layer(a: App) -> u32 {
+    let id: u32 = 0
+    for n in a.screen.root.kids { if n.kind.is_layer() && !n.has(view.ASIDE) { id = n.id } }
+    id
 }
 
 /// The host itself has something to say for a few seconds.
@@ -55,26 +106,59 @@ pub fn App.act(mut a: App, now: i64, id: u32, e: view.Event, text: str) -> bool 
     a.s.core.clock(now)
     if e is .Older | .Newer {
         // Rows that we have come first; only then does the subject ask the server.
-        if a.build.tree.feeds.slide(0, e is .Older) {
+        let list: u64 = match a.screen.root.at(id) { .Some(n) => n.key, .None => 0 }
+        if a.build.tree.feeds.slide(list, e is .Older) {
             a.show()
             return true
         }
     }
-    let .Some(m) = a.screen.message(id, e, text) else { return false }
-    if m is .Messages(.ToNewest | .Send) { a.build.tree.feeds.to_end(0) }
-    update(mut a.s, move m)
+    let acts = a.screen.does(id, e, text)
+    if acts.is_empty() { return false }
+    // First what is open, so that a subject that opens or closes something has the last word.
+    for x in acts { a.build.tree.open_now.act(x, text) }
+    for x in acts { if x is .Tell(m) { update(mut a.s, m.clone()) } }
     a.show()
     true
+}
+
+/// A key that the focused control does not need. False if the app has no use for it. Over an open menu
+/// or dialog no shortcut works.
+pub fn App.key(mut a: App, now: i64, k: app.base.Key) -> bool {
+    if a.top_layer() != 0 { return false }
+    a.s.core.clock(now)
+    for x in shortcuts(a.s) {
+        if !x.key.hit(k) { continue }
+        update(mut a.s, x.msg.clone())
+        a.show()
+        return true
+    }
+    if k.key == "Escape" && !(k.repeat || k.shift || k.ctrl || k.meta || k.alt) && a.s.core.place.is_settings() {
+        update(mut a.s, .Up)
+        a.show()
+        return true
+    }
+    false
+}
+
+/// The keys of all shortcuts that work now, for a host that has to name them beforehand.
+pub fn App.keys(a: App) -> Vec<app.base.Key> {
+    let out: Vec<app.base.Key> = []
+    for x in shortcuts(a.s) { out.push(x.key.clone()) }
+    out
 }
 
 /// What the host has to do now. Every value is given once.
 pub fn App.effects(mut a: App) -> Vec<app.base.Fx> { std.mem.replace(mut a.s.core.fx, []) }
 
-/// The list on the screen with the keys of all its rows, for a host that places the rows itself.
-pub fn App.feed(a: App) -> Option<view view.Feed> { if a.build.tree.feeds.list.is_empty() { .None } else { .Some(a.build.tree.feeds.list[0]) } }
+/// The list whose node has the key `key`, with the keys of all its rows, for a host that places the
+/// rows itself.
+pub fn App.feed(a: App, key: u64) -> Option<view view.Feed> {
+    let .Some(at) = a.build.tree.feeds.at(key) else { return .None }
+    .Some(a.build.tree.feeds.list[at])
+}
 
 /// Draws exactly the rows `first..end` of that list.
-pub fn App.window(mut a: App, first: u64, end: u64) {
-    a.build.tree.feeds.set(0, first, end)
+pub fn App.window(mut a: App, key: u64, first: u64, end: u64) {
+    a.build.tree.feeds.set(key, first, end)
     a.show()
 }

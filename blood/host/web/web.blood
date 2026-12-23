@@ -41,6 +41,16 @@ pub fn act(at: u64, now: f64, id: u32, event: u32, text: [u8]) -> u32 {
     n
 }
 
+/// `json` is a `Key`. Answers 0 when the app does not use it, so that the browser may.
+@export("app_key")
+pub fn key(at: u64, now: f64, json: [u8]) -> u32 {
+    let .Ok(k) = try std.json.decode<app.base.Key>(std.text.from_utf8_lossy(json)) else { return 0 }
+    let .Some(h) = std.hot.try_box_take<Host>(at) else { return 0 }
+    let n: u32 = if h.app.key(now.to_i64(), k) { h.done() } else { 0 }
+    std.hot.box_put<Host>(at, move h)
+    n
+}
+
 /// Copies the patch of the last turn. With an empty `out` it answers its length.
 @export("app_patch")
 pub fn patch(at: u64, mut out: [u8]) -> u32 {
