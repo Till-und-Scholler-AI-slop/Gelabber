@@ -226,6 +226,16 @@ pub(super) fn hint(ui: &mut Ui, s: &str) {
     controls::paragraph(ui, s, HINT, theme.c.muted, w);
 }
 
+/// A [`hint`] on what a setting does not do right now, for screen readers
+/// too.
+fn status(ui: &mut Ui, id: &str, words: &str) {
+    let color = Theme::of(ui.ctx()).c.muted;
+    let w = ui.available_width();
+    let said = controls::paragraph(ui, words, HINT, color, w);
+    let status = ui.interact(said, Id::unique(id), Sense::hover());
+    crate::widgets::announce(&status, egui::Role::Status, words);
+}
+
 /// `Slider`: range + value, optional scale and hint.
 #[allow(clippy::too_many_arguments)]
 fn slider(
@@ -720,14 +730,7 @@ pub fn audio(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
             // Where another filter runs: which, why and what to do (GEL-233).
             if let Some(mismatch) = diagnostics::filter_mismatch(&p.processing_mode, &state) {
                 let words = mismatch.text(&p.processing_mode);
-                let w = ui.available_width();
-                let said = controls::paragraph(ui, &words, HINT, c.muted, w);
-                let status = ui.interact(
-                    said,
-                    Id::unique("gelabber-processing-mismatch"),
-                    Sense::hover(),
-                );
-                crate::widgets::announce(&status, egui::Role::Status, &words);
+                status(ui, "gelabber-processing-mismatch", &words);
                 if mismatch.retry() {
                     gap(ui);
                     if button(ui, gelabber_i18n::common::try_again(), false, false) {
@@ -805,29 +808,8 @@ pub fn audio(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
             switch.widget_info(|| egui::WidgetInfo::selected(egui::Role::Switch, true, *on, name));
             gap(ui);
             let off = !p.live_ducking;
-            let strengths = [
-                texts::media_output_ducking_light(),
-                texts::media_output_ducking_medium(),
-                texts::media_output_ducking_strong(),
-            ];
-            let chosen = DuckingStrength::ALL
-                .iter()
-                .position(|strength| *strength == p.live_ducking_strength);
-            let picked = ui
-                .add_enabled_ui(!off, |ui| {
-                    controls::chips(
-                        ui,
-                        "live-ducking-strength",
-                        &strengths,
-                        chosen.unwrap_or_default(),
-                        36.0,
-                        None,
-                    )
-                })
-                .inner;
-            if let Some(i) = picked {
-                p.live_ducking_strength = DuckingStrength::ALL[i];
-            }
+            let strength = &mut p.live_ducking_strength;
+            ducking_strength(ui, "live-ducking-strength", strength, off);
             gap(ui);
             toggle(
                 ui,
@@ -837,6 +819,11 @@ pub fn audio(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
                 off,
             );
         });
+        if let Some(works) = listed.program_volumes {
+            setting_row(ui, texts::media_output_programs(), false, |ui| {
+                programs_row(ui, &mut p, works);
+            });
+        }
         setting_row(ui, texts::media_output_spatial(), false, |ui| {
             let hint = texts::media_output_spatial_hint();
             let on = &mut p.spatial_audio;
@@ -907,7 +894,7 @@ pub fn audio(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
             texts::media_advanced_title(),
             Some(texts::media_advanced_subtitle()),
             &mut s.advanced_open,
-            |ui| filters(ui, &mut p),
+            |ui| filters(ui, app.call, &mut p),
         );
         ui.add_space(12.0);
         disclosure(
@@ -1101,23 +1088,87 @@ fn disclosure(
     );
 }
 
-fn filters(ui: &mut Ui, p: &mut Prefs) {
+/// How far something goes down while someone speaks.
+fn ducking_strength(ui: &mut Ui, id: &str, strength: &mut DuckingStrength, off: bool) {
+    let names = [
+        texts::media_output_ducking_light(),
+        texts::media_output_ducking_medium(),
+        texts::media_output_ducking_strong(),
+    ];
+    let chosen = DuckingStrength::ALL.iter().position(|s| s == strength);
+    let chips =
+        |ui: &mut Ui| controls::chips(ui, id, &names, chosen.unwrap_or_default(), 36.0, None);
+    if let Some(i) = ui.add_enabled_ui(!off, chips).inner {
+        *strength = DuckingStrength::ALL[i];
+    }
+}
+
+/// "Andere Programme leiser stellen, wenn jemand spricht" (GEL-263).
+fn programs_row(ui: &mut Ui, p: &mut Prefs, works: bool) {
+    let on = &mut p.program_ducking;
+    let explained = texts::media_output_programs_hint();
+    let name = texts::media_output_programs();
+    named_switch(ui, "program-ducking", name, explained, on, !works);
+    gap(ui);
+    if works {
+        let strength = &mut p.program_ducking_strength;
+        ducking_strength(ui, "program-ducking-strength", strength, !p.program_ducking);
+    } else {
+        let words = texts::media_output_programs_missing();
+        status(ui, "gelabber-program-ducking-missing", words);
+    }
+}
+
+/// [`switch_line`] that a screen reader calls by its row's name.
+fn named_switch(ui: &mut Ui, id: &str, name: &str, hint: &str, on: &mut bool, disabled: bool) {
+    let switch = switch_line(ui, id, hint, on, disabled);
+    switch.widget_info(|| egui::WidgetInfo::selected(egui::Role::Switch, !disabled, *on, name));
+}
+
+fn filters(ui: &mut Ui, call: &gelabber_call::Call, p: &mut Prefs) {
     let browser = p.processing_mode == "browser";
     let original = p.processing_mode == "original";
-    setting_row(
-        ui,
-        texts::media_advanced_echo(),
-        !browser && original,
-        |ui| {
-            switch_line(
-                ui,
-                "aec",
-                texts::media_advanced_echo_hint(),
-                &mut p.echo_cancellation,
-                false,
-            );
-        },
-    );
+    let (raw_inputs, echo_failed, raw_failed) = call.with_state(|s| {
+        let raw_inputs = s.devices.raw_inputs.clone();
+        (raw_inputs, s.system_echo_failed, s.raw_microphone_failed)
+    });
+    let last = original && raw_inputs.is_none();
+    setting_row(ui, texts::media_advanced_echo(), last, |ui| {
+        switch_line(
+            ui,
+            "aec",
+            texts::media_advanced_echo_hint(),
+            &mut p.echo_cancellation,
+            false,
+        );
+    });
+    if let Some(raw_inputs) = raw_inputs {
+        let name = texts::media_advanced_system_echo();
+        setting_row(ui, name, false, |ui| {
+            let off = !p.echo_cancellation;
+            let explained = texts::media_advanced_system_echo_hint();
+            named_switch(ui, "system-echo", name, explained, &mut p.system_echo, off);
+            if echo_failed && p.system_echo && !off {
+                gap(ui);
+                let words = texts::media_advanced_system_echo_failed();
+                status(ui, "gelabber-system-echo-failed", words);
+            }
+        });
+        let name = texts::media_advanced_raw();
+        setting_row(ui, name, original, |ui| {
+            let supported = raw_inputs.contains(&p.audio_input_id);
+            let on = &mut p.raw_microphone;
+            // One switched on for another microphone can still go off.
+            let off = !supported && !*on;
+            let explained = texts::media_advanced_raw_hint();
+            named_switch(ui, "raw-microphone", name, explained, on, off);
+            if !supported || (raw_failed && *on) {
+                gap(ui);
+                let words = texts::media_advanced_raw_missing();
+                status(ui, "gelabber-raw-missing", words);
+            }
+        });
+    }
     if browser {
         setting_row(ui, texts::media_advanced_noise(), false, |ui| {
             switch_line(

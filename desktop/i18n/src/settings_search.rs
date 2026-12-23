@@ -42,10 +42,10 @@ crate::strings! {
         | "Input, mic, headset, gain, sensitivity, noise filter, noise suppression";
     audio_push_to_talk = "PTT, Sprechtaste, Sprachaktivierung"
         | "PTT, voice activity";
-    audio_output = "Lautsprecher, Kopfhörer, Headset, Lautstärke, Signaltöne, Live-Ton"
-        | "Speakers, headphones, headset, volume, call sounds";
-    audio_voice_processing = "Echounterdrückung, Rauschunterdrückung, Automatische Verstärkung"
-        | "Echo cancellation, noise suppression, automatic gain";
+    audio_output = "Lautsprecher, Kopfhörer, Headset, Lautstärke, Signaltöne, Live-Ton, Andere Programme leiser"
+        | "Speakers, headphones, headset, volume, call sounds, turn other programs down";
+    audio_voice_processing = "Echounterdrückung, Rauschunterdrückung, Automatische Verstärkung, Systemton, System-Tonverarbeitung"
+        | "Echo cancellation, noise suppression, automatic gain, system sound, system audio processing";
     audio_diagnostics = "Fehlersuche, Verbindung"
         | "Troubleshooting, connection";
     video = "Bildqualität, Webcam, Bitrate, Upload"
