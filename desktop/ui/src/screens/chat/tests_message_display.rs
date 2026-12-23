@@ -135,6 +135,29 @@ fn compact_puts_the_name_and_the_text_on_one_line() {
     wait_for_label(&mut h, "Dein Profil");
 }
 
+/// GEL-292: a bot's text leaves room for "Bot" after its name, too.
+#[test]
+fn compact_leaves_the_bot_label_its_room() {
+    let _config = TempConfig::new("message-display-bot");
+    let mut from_bot = message(20, JONAS, "Gebaut");
+    from_bot["author"]["bot"] = json!(true);
+    let (_api, mut h) = open(vec![message(1, JONAS, "Wer baut?"), from_bot], "Gebaut");
+    show(&mut h, MessageDisplay::Compact, MessageScale::Percent100);
+    let gap = |name: &str, said: &str| text(&h, said).left() - names(&h, name)[0].right();
+    let label = {
+        let ui = egui::Ui::new(
+            h.ctx.clone(),
+            egui::Id::unique("bot-label"),
+            egui::UiBuilder::new(),
+        );
+        crate::bot_label::BotLabel::of(&ui, true)
+            .expect("a label")
+            .width()
+    };
+    let more = gap("Jonas, Bot", "Gebaut") - gap("Jonas", "Wer baut?");
+    assert!((more - label).abs() < 1.0, "{more} {label}");
+}
+
 /// A screen reader meets the same messages either way.
 #[test]
 fn both_displays_read_the_same() {

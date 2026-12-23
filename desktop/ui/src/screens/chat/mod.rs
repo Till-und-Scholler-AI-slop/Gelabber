@@ -1723,6 +1723,7 @@ fn search_people(client: &Client, conv: &Conversation) -> Vec<Member> {
                 avatar: peer.avatar_url,
                 nickname: None,
                 account: None,
+                bot: false,
             })
         });
         me.chain(peers).collect()

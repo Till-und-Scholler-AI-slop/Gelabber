@@ -3,6 +3,7 @@
 //! the audit log and the danger zone, each for whom [`sections`] shows it.
 
 mod audit;
+mod bots;
 mod bulk;
 mod description;
 mod directory;
@@ -162,11 +163,12 @@ pub(crate) fn permission_labels(permissions: &[Permission]) -> Vec<&'static str>
 }
 
 /// Each section's label; the ids stay German, as the web's URL fragments.
-const SECTIONS: [(&str, Text); 14] = [
+const SECTIONS: [(&str, Text); 15] = [
     ("allgemein", texts::section_general),
     ("regeln", servers::rules_label),
     ("emojis", texts::section_emoji),
     ("rollen", texts::section_roles),
+    ("bots", texts::section_bots),
     ("einladungen", texts::section_invites),
     ("sicherheit", texts::section_safety),
     ("vorlagen", texts::section_template),
@@ -228,7 +230,7 @@ fn sections(server: &Server, directory: Option<bool>) -> Vec<&'static str> {
     }
     out.push("emojis");
     if manage {
-        out.extend(["rollen", "einladungen", "sicherheit"]);
+        out.extend(["rollen", "bots", "einladungen", "sicherheit"]);
     }
     if server.role == Role::Owner {
         out.push("vorlagen");
@@ -287,6 +289,8 @@ struct State {
     emoji: emoji::Emoji,
     /// The Rollen editor, the member rows' chips and pickers.
     roles: roles::Roles,
+    /// Bots: the list, its dialogs and calls.
+    bots: bots::Bots,
     invites: Option<Result<Vec<Invite>, ApiError>>,
     invites_load: Load<Vec<Invite>>,
     invites_status: Status,
@@ -635,6 +639,9 @@ pub fn page(ui: &mut Ui, app: &mut AppCtx, server: Uuid) {
     if app.client.with_state(|s| s.previewing(server)) {
         shown.retain(|id| *id != "gefahrenzone");
     }
+    if !bots::known(&detail) {
+        shown.retain(|id| *id != "bots");
+    }
     let shows = |id: &str| shown.contains(&id);
     let languages = if directory_on && shows("verzeichnis") {
         crate::screens::discover::languages(&ctx, app)
@@ -651,6 +658,7 @@ pub fn page(ui: &mut Ui, app: &mut AppCtx, server: Uuid) {
     );
     // How members joined: for who sees the bans, the same right (GEL-166).
     members::poll_joins(app, &mut s.members, &detail, shows("sperren"));
+    s.bots.poll(ui, app, server, shows("bots"));
     let mut banned = s.members.bulk.poll(ui, app, &detail);
     roles::confirm_answers(ui, app, &mut s.roles, &detail);
     roles::poll(ui, app, &mut s.roles, &detail);
@@ -821,6 +829,13 @@ pub fn page(ui: &mut Ui, app: &mut AppCtx, server: Uuid) {
                 st,
             );
             roles::editor(&mut col, app, &mut st.roles, &detail, wide);
+        }
+        if shows("bots") {
+            let hint = Some(texts::bots_hint());
+            section(&mut col, "bots", texts::section_bots(), hint, st);
+            if bots::section(&mut col, app, &mut st.bots, &mut st.roles, &detail) {
+                st.scroll_to = Some("rollen");
+            }
         }
         if shows("einladungen") {
             section(
@@ -1012,6 +1027,7 @@ pub fn page(ui: &mut Ui, app: &mut AppCtx, server: Uuid) {
         st.prune = None;
     }
     st.emoji.dialog(&ctx, app, server);
+    st.bots.dialogs(&ctx, app, server);
     template::dialog(&ctx, app, &mut st.template, server);
     st.members.bulk.dialog(&ctx, app, &detail);
     app.nav.set_unsaved(st.unsaved(shows, &detail));
@@ -4375,6 +4391,7 @@ mod tests {
                 "regeln",
                 "emojis",
                 "rollen",
+                "bots",
                 "einladungen",
                 "sicherheit",
                 "gemeldet",
@@ -4391,6 +4408,7 @@ mod tests {
                 "regeln",
                 "emojis",
                 "rollen",
+                "bots",
                 "einladungen",
                 "sicherheit",
                 "verzeichnis",
@@ -4409,6 +4427,7 @@ mod tests {
                 "regeln",
                 "emojis",
                 "rollen",
+                "bots",
                 "einladungen",
                 "sicherheit",
                 "mitglieder",

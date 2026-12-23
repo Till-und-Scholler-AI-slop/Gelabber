@@ -196,6 +196,21 @@ impl Rich {
         self
     }
 
+    /// A run on a background of its own.
+    pub fn push_filled(
+        mut self,
+        text: &str,
+        style: TextStyle,
+        color: Color32,
+        fill: Color32,
+    ) -> Self {
+        let mut format = style.format(color);
+        format.line_height = Some(self.base.line_px());
+        format.background = fill;
+        self.job.append(text, 0.0, format);
+        self
+    }
+
     pub fn wrap(mut self, width: f32) -> Self {
         self.job.wrap.max_width = width;
         self

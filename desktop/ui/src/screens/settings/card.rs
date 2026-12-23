@@ -20,6 +20,7 @@ use super::profile::{
 use super::recent_avatars::{self, Pick};
 use super::{adopt_user, op_pending, settled};
 use crate::app::AppCtx;
+use crate::bot_label::{self, BotLabel};
 use crate::icons::Icon;
 use crate::images::{ImageState, Images};
 use crate::rules::{Failure, FormErrors, field_message, validate_name};
@@ -101,6 +102,8 @@ pub struct CardPerson {
     pub name_style: gelabber_client::NameStyle,
     /// The row under the name and its lines (GEL-106).
     pub badges: Vec<Badge>,
+    /// A bot (GEL-292), which has no presence.
+    pub bot: bool,
 }
 
 const NAME: TextStyle = TextStyle::new(22.0, 650.0, 1.5);
@@ -155,6 +158,7 @@ pub struct LaidCard<'a> {
     name: Block,
     /// The role's dot and icon after the name's last line.
     styled: crate::name::Name,
+    bot: Option<BotLabel>,
     tag: Option<Chip>,
     /// The lines under the name, each with its top below the name's.
     lines: Vec<(Block, f32)>,
@@ -185,7 +189,11 @@ pub fn lay_card<'a>(
     let styled = crate::name::Name::new(ui, &person.name_style, NAME);
     let tag = person.name_style.tag.as_ref();
     let tag = tag.map(|tag| Chip::new(ui, tag, chip::CARD));
-    let after = styled.marks_width() + tag.as_ref().map_or(0.0, |tag| 8.0 + tag.width());
+    let bot = BotLabel::of(ui, person.bot);
+    let presence = presence.filter(|_| !person.bot);
+    let after = styled.marks_width()
+        + bot_label::width(bot.as_ref())
+        + tag.as_ref().map_or(0.0, |tag| 8.0 + tag.width());
     let name = styled.wrapped(ui, title, c.text, inner_w - after);
     let mut lines: Vec<(Block, f32)> = Vec::new();
     let mut h = name.height();
@@ -247,6 +255,7 @@ pub fn lay_card<'a>(
         height: 1.0 + 96.0 + 46.0 + h + status_h + about_h + 18.0 + 1.0,
         name,
         styled,
+        bot,
         tag,
         lines,
         badges_top,
@@ -276,6 +285,7 @@ impl LaidCard<'_> {
             height,
             name,
             styled,
+            bot,
             tag,
             lines,
             badges_top,
@@ -395,7 +405,11 @@ impl LaidCard<'_> {
         let last = name.galley.rows.last().map_or(0.0, |r| r.size.x);
         let mid = y + (name.rows() as f32 - 0.5) * NAME.line_px();
         let end = x + last;
-        let end = end + styled.paint_marks(ui, ui.scope_id().with("card-name"), end, mid);
+        let mut end = end + styled.paint_marks(ui, ui.scope_id().with("card-name"), end, mid);
+        if let Some(bot) = &bot {
+            bot.paint(ui, pos2(end, mid));
+            end += bot.width();
+        }
         let tag = tag.filter(|tag| {
             let id = ui.scope_id().with("card-tag");
             tag.show(ui, id, pos2(end + 8.0, mid), Sense::click())
@@ -1400,6 +1414,7 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, user: &User, s: &mut CardState, viewp
         nickname: None,
         server_profile: false,
         name_style: gelabber_client::NameStyle::personal(&form.style),
+        bot: false,
         badges: BadgeFacts {
             created_at: Some(user.created_at),
             operator: app.client.with_state(|st| {

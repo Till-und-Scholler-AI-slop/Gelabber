@@ -46,6 +46,8 @@ pub struct Face {
     /// in the member's name: the suggestions find them by it too, and the
     /// initials come from it.
     pub account: Option<String>,
+    /// A bot (GEL-292).
+    pub bot: bool,
 }
 
 /// Someone, a role, a channel or a server's emoji a draft can name.
@@ -73,8 +75,13 @@ impl Member {
             avatar: member.server_avatar().map(str::to_owned),
             nickname: None,
             account: member.nickname.is_some().then(|| member.name.clone()),
+            bot: member.is_bot(),
         };
         Self::person(member.user_id, member.server_name()).with_face(face)
+    }
+
+    pub fn is_bot(&self) -> bool {
+        matches!(&self.kind, Kind::Person(face) if face.bot)
     }
 
     pub fn with_face(self, face: Face) -> Self {

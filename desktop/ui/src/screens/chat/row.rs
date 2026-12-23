@@ -23,6 +23,7 @@ use super::poll::{self, PollAction};
 use super::reactions::{self, ChipAction, Chips, Shown};
 use super::suggest::{self, Suggestions, Took};
 use super::{system, time};
+use crate::bot_label::{self, BotLabel};
 use crate::icons::{self, Icon};
 use crate::images::{Images, cover_uv};
 use crate::initials::{initials, person_tone};
@@ -329,6 +330,7 @@ struct Head {
     name: Block,
     /// The author's style: the role's dot and icon after the name.
     styled: crate::name::Name,
+    bot: Option<BotLabel>,
     tag: Option<Chip>,
     time: Block,
     status: Option<Block>,
@@ -365,7 +367,8 @@ impl Head {
             (Some(status), Some(SendState::Failed { .. })) => after(18.0 + status.width()),
             _ => 0.0,
         };
-        after(self.name.width() + self.styled.marks_width()) + tag + status
+        let bot = bot_label::width(self.bot.as_ref());
+        after(self.name.width() + self.styled.marks_width() + bot) + tag + status
     }
 }
 
@@ -375,6 +378,7 @@ struct ReplyLine {
     /// "Anzeigen" follows: the quote of someone the user blocks, folded.
     folded: bool,
     author: Option<Block>,
+    bot: Option<BotLabel>,
     excerpt: Block,
     clip: bool,
     target: Uuid,
@@ -572,6 +576,7 @@ pub fn layout(ui: &Ui, cx: &RowCx, width: f32) -> RowLayout {
                     jumps: false,
                     folded: false,
                     author: None,
+                    bot: None,
                     excerpt: Block::single(ui, texts::row_reply_deleted(), style, c.muted),
                     clip: false,
                     target: r.id,
@@ -582,6 +587,7 @@ pub fn layout(ui: &Ui, cx: &RowCx, width: f32) -> RowLayout {
                     jumps: false,
                     folded: true,
                     author: None,
+                    bot: None,
                     excerpt: Block::single(ui, &note, REPLY, c.muted),
                     clip: false,
                     target: r.id,
@@ -615,7 +621,9 @@ pub fn layout(ui: &Ui, cx: &RowCx, width: f32) -> RowLayout {
                 });
                 let author_block =
                     Block::single(ui, &author, REPLY.weight(600.0), mix(c.muted, c.text, 0.85));
-                let room = (column - 13.0 - 6.0 - author_block.width() - 6.0).max(10.0);
+                let bot = BotLabel::of(ui, r.author.as_ref().is_some_and(|a| a.bot));
+                let bot_w = bot_label::width(bot.as_ref());
+                let room = (column - 13.0 - 6.0 - author_block.width() - bot_w - 6.0).max(10.0);
                 let mut job = crate::text::job(&summary, REPLY, c.muted, Some(room));
                 job.wrap.max_rows = 1;
                 job.wrap.break_anywhere = true;
@@ -623,6 +631,7 @@ pub fn layout(ui: &Ui, cx: &RowCx, width: f32) -> RowLayout {
                     jumps: true,
                     folded: false,
                     author: Some(author_block),
+                    bot,
                     excerpt: Block::new(ui, job, REPLY),
                     clip: r.excerpt.is_some() && (r.has_attachment || r.has_gif),
                     target: r.id,
@@ -644,6 +653,7 @@ pub fn layout(ui: &Ui, cx: &RowCx, width: f32) -> RowLayout {
         out.head = Some(Head {
             name: styled.single(ui, cx.author_shown(), c.text),
             styled,
+            bot: BotLabel::of(ui, msg.author.bot),
             tag: cx
                 .author_style
                 .and_then(|style| style.tag.as_ref())
@@ -1382,7 +1392,12 @@ pub fn paint(
             let mut tx = x + 13.0 + 6.0;
             if let Some(author) = &reply.author {
                 author.paint(ui.painter(), pos2(tx, y));
-                tx += author.width() + 6.0;
+                tx += author.width();
+                if let Some(bot) = &reply.bot {
+                    bot.paint(ui, pos2(tx, y + REPLY.line_px() / 2.0));
+                    tx += bot.width();
+                }
+                tx += 6.0;
             }
             reply
                 .excerpt
@@ -1436,7 +1451,12 @@ pub fn paint(
         let name_end = x + head.name.width();
         let mid = y + NAME.line_px() / 2.0;
         let marks = head.styled.paint_marks(ui, id, name_end, mid);
-        let mut tx = name_end + marks + 8.0;
+        let mut tx = name_end + marks;
+        if let Some(bot) = &head.bot {
+            bot.paint(ui, pos2(tx, mid));
+            tx += bot.width();
+        }
+        tx += 8.0;
         if let Some(tag) = &head.tag {
             // No control of the message: the keyboard reaches the tag on
             // the profile card.
@@ -1740,10 +1760,10 @@ fn author_links(
     name: Rect,
 ) -> Option<RowAction> {
     let theme = Theme::of(ui.ctx());
-    let label = cx.author_shown();
+    let label = bot_label::spoken(cx.author_shown(), cx.msg.author.bot);
     let avatar = avatar.map(|at| ui.interact(at, id.with("author-avatar"), Sense::CLICK));
     let name = ui.interact(name.expand(2.0), id.with("author"), Sense::click());
-    name.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Link, true, label));
+    name.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Link, true, &*label));
     if name.has_focus() && crate::widgets::keyboard_focus(ui.ctx()) {
         crate::widgets::focus_ring(ui.painter(), name.rect, 2.0, &theme);
     }

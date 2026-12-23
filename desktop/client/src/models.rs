@@ -224,6 +224,9 @@ pub struct PublicProfile {
     pub card: CardStyle,
     /// The account is deactivated (GEL-287).
     pub deactivated: bool,
+    /// A bot of a server the viewer is in (GEL-292).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub bot: bool,
     /// An instance operator who shows it (GEL-106).
     pub operator: bool,
     /// The viewer may start a direct message with them (GEL-320).
@@ -1235,6 +1238,38 @@ pub struct Welcome {
     pub updated_at: Timestamp,
 }
 
+/// A bot as the server settings list it (GEL-292); its roles are its member
+/// row's.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct Bot {
+    pub user_id: Uuid,
+    pub name: String,
+    pub avatar_url: Option<String>,
+    /// `None` once the account of whoever created it is deleted.
+    pub created_by: Option<BotCreator>,
+    pub created_at: Timestamp,
+    /// To a few minutes; `None` before its token's first use.
+    pub last_used_at: Option<Timestamp>,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct BotCreator {
+    pub id: Uuid,
+    pub name: String,
+}
+
+/// A bot's token, which only the answer that makes it carries.
+#[derive(Clone, PartialEq, Eq, Deserialize)]
+pub struct BotToken {
+    pub token: String,
+}
+
+impl std::fmt::Debug for BotToken {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("BotToken(…)") // i18n-ok
+    }
+}
+
 /// A server's own emoji (GEL-349).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ServerEmoji {
@@ -1294,6 +1329,11 @@ impl ServerDetail {
 
     pub fn role(&self, id: Uuid) -> Option<&ServerRole> {
         self.roles.iter().find(|r| r.id == id)
+    }
+
+    /// How many people the server has: its members without its bots.
+    pub fn people(&self) -> usize {
+        self.members.iter().filter(|m| !m.is_bot()).count()
     }
 
     /// Whether `me`, the signed-in user, talks in `channel` (GEL-92, the
@@ -1897,9 +1937,17 @@ pub struct Member {
     /// of [`Self::avatar_url`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub server_avatar_url: Option<String>,
+    /// A bot of this server (GEL-292). `None` from a v0.31 server, which
+    /// has none (remove in v0.33).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bot: Option<bool>,
 }
 
 impl Member {
+    pub fn is_bot(&self) -> bool {
+        self.bot == Some(true)
+    }
+
     /// The name everyone in the server sees: the nickname there, else the
     /// account's. The viewer's own nickname for them comes on top
     /// ([`crate::State::shown_member`]).
@@ -2985,6 +3033,9 @@ pub struct Author {
     /// As [`Peer::deleted`].
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub deleted: bool,
+    /// As [`PublicProfile::bot`].
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub bot: bool,
 }
 
 impl Author {
@@ -3478,6 +3529,9 @@ pub struct ReplyAuthor {
     /// As [`Peer::deleted`].
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub deleted: bool,
+    /// As [`PublicProfile::bot`].
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub bot: bool,
 }
 
 impl ReplyAuthor {
