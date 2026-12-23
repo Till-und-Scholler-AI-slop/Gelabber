@@ -13,6 +13,8 @@ pub service System {
     fn size(path: str) -> i64;
     /// Asks where the file should stay and puts it there.
     fn put(path: str) -> Put;
+    /// Puts it there. With an empty `to` it goes where downloads go.
+    fn put_at(path: str, to: str) -> Put;
     /// Opens an address in the program that the system has for it. False when there is none.
     fn browse(href: str) -> bool;
     /// Opens a file in the program that the system has for it.
@@ -134,6 +136,8 @@ pub fn turn(mut r: ui.app.Runner<ui.app.Main, host.desk.Msg>, mut c: Client, mut
         if a.tend(mut c, now_ms(), clock, info is .Some(i) && i.focused) { tell(mut r, mut c, .Bell) }
         if c.tasks.is_empty() { break }
         serve(mut r, mut c, mut a)
+        // What came of it may have to be shown, and may ask for more.
+        tell(mut r, mut c, .Bell)
     }
     c.wind(clock)
     if a.raise && handle != 0 {
@@ -194,23 +198,31 @@ fn serve(mut r: ui.app.Runner<ui.app.Main, host.desk.Msg>, mut c: Client, mut a:
                 sign_in(mut c.kept, c.token)
                 keep = true
             }
-            .Show { path } => if !System.show(path) { save(mut c, path) }
-            .Save { path } => save(mut c, path)
+            .Show { path } => if !System.show(path) { save(mut c, mut a, path) }
+            .Save { path } => save(mut c, mut a, path)
+            .Put { path, to } => tell_put(mut c, System.put_at(path, to))
+            .Attach { id, paths } => attach(mut r, mut c, id, paths)
             .Install { path } => if System.install(path) { a.ends = .Some(.Quit) } else { c.app.input(now_ms(), .Desk(.Update(.Failed { why: .NotStored, detail: move path }))) }
-            .Choose { id } => {
-                let files: Vec<Chosen> = []
-                for path in System.choose() { files.push(Chosen { path: path.clone(), size: System.size(path) }) }
-                if files.is_empty() { continue }
-                let m = c.picked(id, files)
-                tell(mut r, mut c, move m)
-            }
+            .Choose { id } => if host.system.Outside.choose(c.app.s.core.t(lang.messages.ATTACH), "") { a.wishes.push(.Attach { id }) } else { attach(mut r, mut c, id, System.choose()) }
         }
     }
     if keep { System.keep(std.json.encode<Kept>(c.kept)) }
 }
 
-fn save(mut c: Client, path: str) needs { System, std.sys.Clock } {
-    match System.put(path) {
+fn attach(mut r: ui.app.Runner<ui.app.Main, host.desk.Msg>, mut c: Client, id: u32, paths: Vec<str>) needs { ui.WindowHost, System, std.sys.Clock } {
+    let files: Vec<Chosen> = []
+    for path in paths { files.push(Chosen { path: path.clone(), size: System.size(path) }) }
+    if files.is_empty() { return }
+    let m = c.picked(id, files)
+    tell(mut r, mut c, move m)
+}
+
+fn save(mut c: Client, mut a: Around, path: str) needs { System, host.system.Outside, std.sys.Clock } {
+    if host.system.Outside.choose(c.app.s.core.t(lang.desktop.SAVE_FILE), host.system.last_part(path)) { a.wishes.push(.Save { path: path.clone() }) } else { tell_put(mut c, System.put(path)) }
+}
+
+fn tell_put(mut c: Client, put: Put) needs { std.sys.Clock } {
+    match put {
         .At { path } => c.app.input(now_ms(), .Desk(.Saved { path: path.clone() }))
         .No => {}
         .Failed => c.app.input(now_ms(), .Desk(.NotSaved))

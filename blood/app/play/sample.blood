@@ -12,6 +12,8 @@ pub struct Sample {
     /// Voice channels.
     lounge: model.Id<model.Room>
     kitchen: model.Id<model.Room>
+    /// In the other server.
+    trips: model.Id<model.Room>
 }
 
 const MINUTE: i64 = 60_000
@@ -26,7 +28,8 @@ pub fn sample() -> Sample {
     let ada = f.add_person("Ada", "ada.b")
     let jo = f.add_person("Jo mit einem ziemlich langen Anzeigenamen", "jo")
     let sofa = f.add_server("Sofa", [rafi, mira, till, ada, jo])
-    let _ = f.add_server("Klettergruppe Nord", [mira, rafi])
+    let north = f.add_server("Klettergruppe Nord", [mira, rafi])
+    let trips = f.add_room(north, .Text, "touren")
     let general = f.add_room(sofa, .Text, "allgemein")
     let plans = f.add_room(sofa, .Text, "pläne")
     let _ = f.add_room(sofa, .Text, "fotos-vom-letzten-ausflug-ans-meer")
@@ -35,7 +38,7 @@ pub fn sample() -> Sample {
     f.me = .Some(rafi)
     talk(mut f, general, rafi, mira, till, ada)
     f.now_ms = NOW
-    Sample { fake: move f, rafi, mira, till, sofa, general, plans, lounge, kitchen }
+    Sample { fake: move f, rafi, mira, till, sofa, general, plans, lounge, kitchen, trips }
 }
 
 fn talk(mut f: app.fake.Fake, room: model.Id<model.Room>, rafi: model.Id<model.User>, mira: model.Id<model.User>, till: model.Id<model.User>, ada: model.Id<model.User>) {
@@ -60,6 +63,20 @@ fn talk(mut f: app.fake.Fake, room: model.Id<model.Room>, rafi: model.Id<model.U
     f.files.push(move list)
     f.now_ms = NOW - 4 * MINUTE
     let _ = f.write(rafi, room, "> vor zehn losfahren\n\nPasst mir auch. Dann um halb zehn bei Mira.")
+}
+
+/// Rafi was away: something new in every kind of row.
+fn Sample.leave_unread(mut s: Sample) {
+    let (mira, till, rafi) = (s.mira, s.till, s.rafi)
+    let old = s.fake.messages[4].id
+    s.fake.read(s.general, old)
+    for (room, calls) in [(s.plans, 3u64), (s.trips, 0u64)] {
+        s.fake.now_ms = NOW - 40 * MINUTE
+        let first = s.fake.write(mira, room, "Schaut mal hier.")
+        for _ in 0..calls { let _ = s.fake.write_to(till, room, "Rafi, passt dir das?", .Some(model.Message.Calls { people: [rafi] })) }
+        s.fake.read(room, model.Id<model.Message> { n: first.n - 1 })
+    }
+    s.fake.now_ms = NOW
 }
 
 /// Fills a room with `n` messages of two people, one per minute, that end now.

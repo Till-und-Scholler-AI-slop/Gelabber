@@ -38,6 +38,8 @@ pub enum News {
     Desk(DeskNews)
     /// Another room is on the screen.
     Opened(model.Id<model.Room>)
+    /// `Core.newest` changed.
+    Newest
     /// `Core.place` or `Core.side` is another one.
     Went
     /// The person pressed the button of a notice. `tag` is the one given to `Core.offer`.
@@ -89,6 +91,16 @@ pub struct Core {
     public: str = ""
     histories: Map<model.Id<model.Room>, History> = Map.new()
     calls: Calls = Calls {}
+
+    /// Only rooms with something new. `badge` says what a list shows.
+    unread: Map<model.Id<model.Room>, model.Unread> = Map.new()
+    notice: notice.Settings = notice.Settings {}
+    /// The open conversation is scrolled to its newest message.
+    newest: bool = true
+    /// The open conversation stays unread, because the person wants it.
+    held: bool = false
+    /// The new messages of the open room began behind this one, when it was opened.
+    line: Option<model.Id<model.Message>> = .None
 
     server: Option<model.Id<model.Server>> = .None
     room: Option<model.Id<model.Room>> = .None
@@ -229,6 +241,10 @@ pub fn Core.input(mut c: Core, now: i64, move i: Input) {
             c.calls.hear(t)
             c.news.push(.Call(move t))
         }
+        .Newest { newest } => {
+            c.newest = newest
+            c.news.push(.Newest)
+        }
         .Went { path } => {
             let to = Address.of(path)
             // Back from an open pane closes it for good, also where it would stand by itself.
@@ -265,7 +281,10 @@ fn Core.take(mut c: Core, move h: Heard) {
             c.apply(e)
             c.news.push(.Event(move e))
         }
-        .Yes { command, reply } => c.news.push(.Yes { command: move command, reply: move reply })
+        .Yes { command, reply } => {
+            if reply is .Notify(.Counted(u)) { c.note_unread(u) }
+            c.news.push(.Yes { command: move command, reply: move reply })
+        }
         .No { command, refusal } => c.news.push(.No { command: move command, refusal: move refusal })
         .SignedOut { why } => {
             c.forget()
@@ -284,6 +303,8 @@ pub fn Core.forget(mut c: Core) {
     c.realms = Map.new()
     c.histories = Map.new()
     c.calls = Calls {}
+    c.unread = Map.new()
+    c.notice = notice.Settings {}
     c.server = .None
     c.room = .None
     c.guard = false
@@ -306,6 +327,9 @@ fn Core.begin(mut c: Core, move s: model.Start) {
     c.servers = s.servers.servers.clone()
     c.rooms = s.servers.rooms.clone()
     c.calls.running = s.calls.calls.clone()
+    c.unread = Map.new()
+    for u in s.notify.unread { c.note_unread(u) }
+    c.notice = notice.Settings { choices: s.notify.choices.clone(), usual: s.notify.usual.clone(), prefs: s.notify.prefs }
     c.realms = Map.new()
     for i in 0..std.num.min(s.servers.boards.len(), s.servers.members.len()) {
         if c.server_at(s.servers.boards[i].server) is .Some(x) { c.found(x, s.servers.boards[i], s.servers.members[i]) }
@@ -321,6 +345,7 @@ fn Core.begin(mut c: Core, move s: model.Start) {
 
 /// What an event changes for all subjects.
 fn Core.apply(mut c: Core, e: model.Event) {
+    c.count(e)
     match e {
         .Account(.Changed(u)) => c.meet(u)
         .Account(.Security) => {}
@@ -373,6 +398,7 @@ fn Core.apply(mut c: Core, e: model.Event) {
             }
         }
         .Call(x) => c.calls.apply(x)
+        .Notify(_) => {}
         .Contact(_) | .Operator(_) => {}
     }
 }

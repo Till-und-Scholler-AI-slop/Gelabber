@@ -1,0 +1,123 @@
+/// What a person has not read yet, and what tells them of new things.
+namespace model
+
+/// Counting stops here; a badge then says 99+.
+pub const UNREAD_MOST: i64 = 100
+/// More places than this are not brought back by one `Restore`.
+pub const RESTORE_MOST: u64 = 500
+/// A mute without an end.
+pub const FOREVER_MS: i64 = 9_000_000_000_000_000
+pub const MUTE_MINUTES_MOST: i64 = 527_040
+
+/// What one room still has for one person. Everything up to `upto` is read.
+@derive(Eq, Show, std.Json)
+pub struct Unread {
+    room: Id<Room>
+    upto: Id<Message>
+    /// Messages of others behind it, at most `UNREAD_MOST`.
+    count: i64 = 0
+    /// Those among them that call this person.
+    calls: i64 = 0
+    /// When the first of them was written.
+    since_ms: i64 = 0
+}
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum Notify.Level { All, Mentions, Nothing }
+
+/// What can have a setting of its own. A category is a room too.
+@derive(Eq, Show, std.Json)
+pub enum Notify.Place { Server(Id<Server>), Room(Id<Room>) }
+
+/// The setting of one place. What is absent comes from the place around it.
+@derive(Eq, Show, std.Json)
+pub struct Notify.Choice {
+    place: Notify.Place
+    level: Option<Notify.Level> = .None
+    /// Muted until then, `FOREVER_MS` when there is no end.
+    muted_ms: Option<i64> = .None
+    // The rest is for servers only.
+    /// @everyone and @here do not count.
+    no_everyone: bool = false
+    /// Tell when a call begins in a voice channel.
+    calls: bool = false
+    /// Tell when somebody goes live; absent: as the account says.
+    lives: Option<bool> = .None
+}
+
+pub fn Notify.Choice.is_empty(c: Notify.Choice) -> bool {
+    c.level.is_none() && c.muted_ms.is_none() && !c.no_everyone && !c.calls && c.lives.is_none()
+}
+
+/// For which messages of their own somebody hears of a reaction.
+@derive(Copy, Eq, Show, std.Json)
+pub enum Notify.Reactions { Off, Direct, Everywhere }
+
+/// The settings of the account, the same on every device.
+@derive(Copy, Eq, Show, std.Json)
+pub struct Notify.Prefs {
+    /// Notices say only who wrote, neither what nor where.
+    hide: bool = false
+    reactions: Notify.Reactions = .Direct
+    lives: bool = true
+}
+
+@derive(Eq, Show, std.Json)
+pub struct Notify.Usual { server: Id<Server>, level: Notify.Level }
+
+/// Where somebody stood in a room.
+@derive(Eq, Show, std.Json)
+pub struct Notify.Mark { room: Id<Room>, upto: Id<Message> }
+
+/// What is marked as read at once.
+@derive(Eq, Show, std.Json)
+pub enum Notify.Area { Room(Id<Room>), Server(Id<Server>), Directs, All }
+
+@derive(Eq, Show, std.Json)
+pub enum Notify.Command {
+    /// Read up to this message. It never goes back.
+    Seen { room: Id<Room>, upto: Id<Message> }
+    /// A category means the channels in it. Answers `Marked` with where the person stood before.
+    ReadAll(Notify.Area)
+    Restore { marks: Vec<Notify.Mark> }
+    /// This message and all after it are new again.
+    Unread { id: Id<Message> }
+    /// Counts anew, after something was deleted or changed.
+    Count { room: Id<Room> }
+    /// One that says nothing goes away.
+    Choose(Notify.Choice)
+    Prefs(Notify.Prefs)
+    /// The level of members of a server who chose none.
+    Usual(Notify.Usual)
+    /// The newest unread lines of these rooms.
+    Peek { rooms: Vec<Id<Room>> }
+    /// Messages that called the person, newest first.
+    Mentions { before: Option<Id<Message>> }
+}
+
+@derive(Eq, Show, std.Json)
+pub enum Notify.Reply {
+    Marked(Vec<Notify.Mark>)
+    Counted(Unread)
+    Peeked { messages: Vec<Message>, people: Vec<User> }
+    Mentions { messages: Vec<Message>, people: Vec<User>, older: bool }
+}
+
+@derive(Eq, Show, std.Json)
+pub enum Notify.Event {
+    Unread(Unread)
+    /// An empty one: the place follows the one around it again.
+    Chosen(Notify.Choice)
+    Prefs(Notify.Prefs)
+    Usual(Notify.Usual)
+}
+
+@derive(Eq, Show, std.Json)
+pub struct Notify.Start {
+    /// Rooms that are not in the list are read up to their end.
+    unread: Vec<Unread> = []
+    choices: Vec<Notify.Choice> = []
+    /// Servers with another level than `All`.
+    usual: Vec<Notify.Usual> = []
+    prefs: Notify.Prefs = Notify.Prefs {}
+}

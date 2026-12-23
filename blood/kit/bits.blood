@@ -88,6 +88,12 @@ pub fn badge<Msg: std.Storable>(mut b: view.Build<Msg>, n: u64, what: str) {
     b.leave()
 }
 
+/// The dot at the left edge of a row. It takes its place also when nothing is unread, so that names
+/// stand below each other.
+pub fn dot<Msg: std.Storable>(mut b: view.Build<Msg>, on: bool) {
+    b.leaf(view.Node { kind: .Col, look: if on { "dot-on" } else { "dot" }, flags: view.QUIET })
+}
+
 pub fn live<Msg: std.Storable>(mut b: view.Build<Msg>) { b.words(.Para, "live", say(b, lang.kit.LIVE)) }
 
 /// A small fact. `Chip.off` is the name of the button that removes it: "Rolle Moderator entfernen".

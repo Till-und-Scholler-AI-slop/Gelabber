@@ -354,6 +354,17 @@ export async function start(root, wasm, { carry = {}, begin = {} } = {}) {
     el._stay = sticky(el) && atEnd(el) && !el._more?.[1]
     away(el)
     ask(el)
+    sight()
+  }
+  // Whether the person has the newest message in front of them. Told only when it changes.
+  const seen = { front: true, newest: true }
+  function sight() {
+    const now = { front: !document.hidden && document.hasFocus(), newest: feeds().some(f => sticky(f) && f._stay) }
+    // First where the conversation stands: a window that comes back scrolled up has read nothing.
+    for (const [key, input] of [['newest', 'Newest'], ['front', 'Front']]) if (now[key] !== seen[key]) {
+      seen[key] = now[key]
+      queueMicrotask(() => tell({ [input]: { [key]: now[key] } }))
+    }
   }
   // Asks for more rows near an end, once per state of the list.
   function ask(el) {
@@ -400,6 +411,7 @@ export async function start(root, wasm, { carry = {}, begin = {} } = {}) {
     if (n > 1) apply(take((p, size) => x.app_patch(handle, p, size)))
     tiles()
     for (const f of feeds()) { hold(f, held.get(f)); away(f); ask(f) }
+    sight()
     refocus(was)
     const fx = JSON.parse(text.decode(take((p, size) => x.app_effects(handle, p, size))))
     for (const f of fx) { const [name] = typeof f === 'string' ? [f] : Object.keys(f); effects[name](f[name] ?? {}) }
@@ -679,7 +691,9 @@ export async function start(root, wasm, { carry = {}, begin = {} } = {}) {
   addEventListener('popstate', () => tell({ Went: { path: here() } }))
   addEventListener('offline', () => tell({ Network: { up: false } }))
   addEventListener('online', () => tell({ Network: { up: true } }))
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) tell({ Network: { up: true } }) })
+  addEventListener('focus', sight)
+  addEventListener('blur', sight)
+  document.addEventListener('visibilitychange', () => { sight(); if (!document.hidden) tell({ Network: { up: true } }) })
 
   // ---- start -------------------------------------------------------------------------------
   const saved = []

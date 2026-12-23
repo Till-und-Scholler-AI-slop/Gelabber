@@ -34,13 +34,18 @@ pub fn Start.read(args: [str]) -> Start {
     s
 }
 
-/// The Arch package puts the program here and `gelabber` into the path.
-pub const PACKAGED: str = "/opt/gelabber/gelabber"
-const AGENT: str = "io.github.till-und-scholler-ai-slop.gelabber"
+/// What the program is called wherever a system keeps one entry per program. The name is its own, so
+/// that it lives next to the older Gelabber and touches none of its entries.
+pub const ID: str = "gelabber-blood"
+pub const FLATPAK_ID: str = "io.github.till_und_scholler_ai_slop.GelabberBlood"
+
+/// The Arch package puts the program here and `ID` into the path.
+pub const PACKAGED: str = "/opt/gelabber-blood/gelabber-blood"
+const AGENT: str = "io.github.till-und-scholler-ai-slop.gelabber-blood"
 
 /// The file that makes the system start the program at sign-in. `folder` is `~/.config` or `~/Library`.
 pub fn start_file(system: app.base.System, folder: str) -> str {
-    if system is .Mac { "$folder/LaunchAgents/$AGENT.plist" } else { "$folder/autostart/gelabber.desktop" }
+    if system is .Mac { "$folder/LaunchAgents/$AGENT.plist" } else { "$folder/autostart/$ID.desktop" }
 }
 
 pub fn start_text(system: app.base.System, program: str) -> str {
@@ -48,7 +53,7 @@ pub fn start_text(system: app.base.System, program: str) -> str {
         let p = program.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
         return "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\"><dict>\n<key>Label</key><string>$AGENT</string>\n<key>ProgramArguments</key><array><string>$p</string><string>$BY_SYSTEM</string></array>\n<key>RunAtLoad</key><true/>\n</dict></plist>\n"
     }
-    let command = "gelabber"
+    let command = ID.clone()
     if program != PACKAGED {
         // Escaped once for the quotes and once more for the file.
         command = "\""
@@ -63,7 +68,7 @@ pub fn start_text(system: app.base.System, program: str) -> str {
         }
         command.push("\"")
     }
-    "[Desktop Entry]\nType=Application\nName=Gelabber\nIcon=gelabber\nTerminal=false\nX-GNOME-Autostart-enabled=true\nExec=$command $BY_SYSTEM\n"
+    "[Desktop Entry]\nType=Application\nName=Gelabber\nIcon=$ID\nTerminal=false\nX-GNOME-Autostart-enabled=true\nExec=$command $BY_SYSTEM\n"
 }
 
 /// What the system has, also when the person switched it off in the desktop's own settings.

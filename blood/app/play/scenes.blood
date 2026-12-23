@@ -21,6 +21,7 @@ pub fn scenes() -> Vec<str> {
         "call-empty", "call-before", "call", "call-elsewhere"
         "settings", "settings-list", "members", "lost"
         "parts", "parts-menu", "parts-select", "parts-ask", "parts-card"
+        "unread"
     ]
 }
 
@@ -38,6 +39,7 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
         s.fake.sit(s.till, s.lounge, model.Call.State { muted: true, deafened: true })
         s.fake.sit(s.fake.people[3].user.id, s.lounge, model.Call.State { muted: true })
     }
+    if name == "unread" { s.leave_unread() }
     if name == "join-card" {
         let id = s.fake.add_person("Jule", "jule")
         s.fake.me = .Some(id)

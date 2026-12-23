@@ -173,9 +173,12 @@ pub fn Core.is_there(c: Core, p: Place) -> bool {
 fn Core.show(mut c: Core, room: Option<model.Id<model.Room>>) {
     if c.room == room { return }
     c.room = room
+    c.held = false
+    c.line = .None
     if room is .Some(id) {
         // Coming back to a server opens a conversation, not the page of a call.
         if c.room_at(id) is .Some(r) && r.server is .Some(s) && r.kind is .Text { c.save("room.${s.n}", "${id.n}") }
+        if c.unread.get_view(id) is .Some(u) { c.line = .Some(u.upto) }
         c.news.push(.Opened(id))
     }
 }

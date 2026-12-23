@@ -1,0 +1,95 @@
+/// Unread messages and notifications, as the server keeps them.
+namespace app.fake
+
+/// Sets up to where the client's person has read a room.
+pub fn Fake.read(mut f: Fake, room: model.Id<model.Room>, upto: model.Id<model.Message>) {
+    f.reads.retain { r => r.room != room }
+    f.reads.push(model.Notify.Mark { room, upto })
+}
+
+fn Fake.unread(f: Fake, me: model.Id<model.User>, room: model.Id<model.Room>) -> model.Unread {
+    let out = model.Unread { room, upto: model.Id<model.Message> { n: 0 } }
+    for r in f.reads { if r.room == room { out.upto = r.upto } }
+    for m in f.messages {
+        if m.room != room || m.id.n <= out.upto.n || m.author == me { continue }
+        if out.count == 0 { out.since_ms = m.made_ms }
+        if out.count < model.UNREAD_MOST { out.count += 1 }
+        if m.calls is .Some(x) && notice.calls_them(x, me, [], false) { out.calls += 1 }
+    }
+    out
+}
+
+fn Fake.notify_start(f: Fake, me: model.Id<model.User>) -> model.Notify.Start {
+    let unread: Vec<model.Unread> = []
+    for r in f.reads {
+        let u = f.unread(me, r.room)
+        if u.count > 0 { unread.push(move u) }
+    }
+    model.Notify.Start { unread: move unread, choices: f.notice.choices.clone(), usual: f.notice.usual.clone(), prefs: f.notice.prefs }
+}
+
+/// The person has read up to here on another device.
+pub fn Fake.stand(mut f: Fake, me: model.Id<model.User>, room: model.Id<model.Room>, upto: model.Id<model.Message>) {
+    f.read(room, upto)
+    f.tell(.Notify(.Unread(f.unread(me, room))))
+}
+
+fn Fake.notify(mut f: Fake, me: model.Id<model.User>, c: model.Notify.Command) -> model.Reply fails { model.Refusal } {
+    match c {
+        .Seen { room, upto } => {
+            if upto.n > f.unread(me, room).upto.n { f.stand(me, room, upto) }
+            .Done
+        }
+        .ReadAll(area) => {
+            let marks: Vec<model.Notify.Mark> = []
+            for r in f.rooms.clone() {
+                let inside = match area { .Room(id) => r.id == id || r.parent == .Some(id), .Server(id) => r.server == .Some(id), .Directs => r.server.is_none(), .All => true }
+                let u = f.unread(me, r.id)
+                if !inside || u.count == 0 { continue }
+                marks.push(model.Notify.Mark { room: r.id, upto: u.upto })
+                f.stand(me, r.id, f.messages[f.messages.len() - 1].id)
+            }
+            .Notify(.Marked(move marks))
+        }
+        .Restore { marks } => {
+            for m in marks { f.stand(me, m.room, m.upto) }
+            .Done
+        }
+        .Unread { id } => {
+            for m in f.messages.clone() { if m.id == id { f.stand(me, m.room, model.Id<model.Message> { n: id.n - 1 }) } }
+            .Done
+        }
+        .Count { room } => .Notify(.Counted(f.unread(me, room)))
+        .Choose(choice) => {
+            f.notice.put(choice)
+            f.tell(.Notify(.Chosen(choice.clone())))
+            .Done
+        }
+        .Prefs(p) => {
+            f.notice.prefs = p
+            f.tell(.Notify(.Prefs(p)))
+            .Done
+        }
+        .Usual(u) => {
+            f.notice.put_usual(u)
+            f.tell(.Notify(.Usual(u.clone())))
+            .Done
+        }
+        .Peek { rooms } => {
+            let out: Vec<model.Message> = []
+            for r in rooms {
+                let u = f.unread(me, r)
+                let new: Vec<model.Message> = []
+                for m in f.messages { if m.room == r && m.id.n > u.upto.n && m.author != me { new.push(m.clone()) } }
+                for i in (if new.len() > 3 { new.len() - 3 } else { 0 })..new.len() { out.push(new[i].clone()) }
+            }
+            .Notify(.Peeked { messages: move out, people: [] })
+        }
+        .Mentions { before } => {
+            let out: Vec<model.Message> = []
+            for m in f.messages { if m.calls is .Some(x) && notice.calls_them(x, me, [], false) && (before is .None || before is .Some(b) && m.id.n < b.n) { out.push(m.clone()) } }
+            out.reverse()
+            .Notify(.Mentions { messages: move out, people: [], older: false })
+        }
+    }
+}

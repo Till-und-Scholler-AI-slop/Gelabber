@@ -1,9 +1,14 @@
 namespace host.outside
 
-pub extern service Native {
+/// All but `open`, `log` and `alert` belong to the thread of the window.
+pub shareable extern service Native {
     priv fn log(path: [u8]) -> u32 = "gab_desk_log"
     priv fn open(path: [u8]) -> u32 = "gab_desk_open"
     priv fn run(path: [u8], line: [u8]) -> u32 = "gab_desk_run"
+    priv fn user() -> u32 = "gab_desk_user"
+    priv fn give_way() = "gab_desk_give_way"
+    priv fn starts() -> u32 = "gab_desk_starts"
+    priv fn start_with(line: [u8]) -> u32 = "gab_desk_start_with"
     priv fn alert(title: [u8], text: [u8]) = "gab_desk_alert"
     priv fn can_hide() -> u32 = "gab_desk_can_hide"
     priv fn can_draw_alone() -> u32 = "gab_desk_can_draw_alone"
@@ -29,11 +34,25 @@ pub fn begin(bell: i32) needs { Native } { Native.begin(bell) }
 /// Everything that goes to stderr, a crash too, lands at the end of this file from now on.
 pub fn log_to(file: str) -> bool needs { Native } { Native.log(std.bytes.of_str(file).view_of()) == 1 }
 
+pub fn user() -> u32 needs { Native } { Native.user() }
+
 /// Opens a file in the program that the system has for it.
 pub fn open_file(path: str) -> bool needs { Native } { Native.open(std.bytes.of_str(path).view_of()) == 1 }
 
 /// Starts a program with a command line of its own kind, and does not wait for it.
 pub fn run(path: str, line: str) -> bool needs { Native } { Native.run(std.bytes.of_str(path).view_of(), std.bytes.of_str(line).view_of()) == 1 }
+
+/// This start lets the copy that runs already come to the front.
+pub fn give_way() needs { Native } { Native.give_way() }
+
+/// What Windows has in its list of what starts by itself. The other systems keep it in files, see
+/// `host.system.starts_with`.
+pub fn starts() -> app.base.AutoStart needs { Native } {
+    match Native.starts() { 0 => .Off, 1 => .On, _ => .Blocked }
+}
+
+/// Puts this command into that list, or takes the program out when it is empty.
+pub fn start_with(line: str) -> bool needs { Native } { Native.start_with(std.bytes.of_str(line).view_of()) == 1 }
 
 /// Says something before there is a window.
 pub fn alert(title: str, text: str) needs { Native } { Native.alert(std.bytes.of_str(title).view_of(), std.bytes.of_str(text).view_of()) }
@@ -61,25 +80,15 @@ pub layer Live(system: app.base.System): host.system.Outside needs { Native } {
         .None
     }
     fn attach(window: u64) { Native.attach(window) }
-    fn tray(icon: host.system.Icon, tip: str, items: Vec<app.base.TrayItem>) -> bool {
-        Native.tray(icon.rgba.view_of(), icon.size, std.bytes.of_str(tip).view_of(), std.bytes.of_str(lines_of(items)).view_of()) == 1
+    fn tray(icon: host.system.Icon, tip: str, items: Vec<app.base.TrayItem>) -> Option<bool> {
+        .Some(Native.tray(icon.rgba.view_of(), icon.size, std.bytes.of_str(tip).view_of(), std.bytes.of_str(lines_of(items)).view_of()) == 1)
     }
     fn badge(text: str) { Native.badge(std.bytes.of_str(text).view_of()) }
     fn flash() { Native.flash() }
     fn raise() { Native.raise() }
-    fn place() -> Option<host.system.Place> {
-        let p: [f32; 5] = [0.0; 5]
-        if Native.place(mut p) != 5 { return .None }
-        .Some(host.system.Place { x: p[0], y: p[1], w: p[2], h: p[3], maximised: p[4] != 0.0 })
-    }
-    fn move_to(p: host.system.Place) { Native.move_to(p.x, p.y, p.w, p.h, if p.maximised { 1 } else { 0 }) }
-    fn screens() -> Vec<host.system.Rect> {
-        let r: [f32; 64] = [0.0; 64]
-        let n = Native.screens(mut r).to_u64() / 4
-        let all: Vec<host.system.Rect> = []
-        for i in 0..n { all.push(host.system.Rect { x: r[i * 4], y: r[i * 4 + 1], w: r[i * 4 + 2], h: r[i * 4 + 3] }) }
-        all
-    }
+    fn place() -> Option<host.system.Place> { place_of() }
+    fn move_to(p: host.system.Place) { move_window(p) }
+    fn screens() -> Vec<host.system.Rect> { all_screens() }
     fn secret(name: str) -> host.system.Secret {
         let buf: [u8; 4096] = [0; 4096]
         let len: u64 = 0
@@ -90,7 +99,7 @@ pub layer Live(system: app.base.System): host.system.Outside needs { Native } {
         }
     }
     fn keep_secret(name: str, text: str) -> bool { Native.secret_set(std.bytes.of_str(name).view_of(), std.bytes.of_str(text).view_of()) == 1 }
-    fn hotkeys(keys: Vec<app.base.Hotkey>) -> Vec<app.base.Bound> {
+    fn hotkeys(keys: Vec<app.base.Hotkey>) -> Option<Vec<app.base.Bound>> {
         let out: [u8; 64] = [0; 64]
         let _ = Native.keys(std.bytes.of_str(key_lines(system, keys)).view_of(), mut out)
         let all: Vec<app.base.Bound> = []
@@ -98,8 +107,27 @@ pub layer Live(system: app.base.System): host.system.Outside needs { Native } {
             let wrong: Option<app.base.Unbound> = match if i < 64 { out[i] } else { 0 } { '1' => .None, '2' => .Some(.Taken), _ => .Some(.Unsupported) }
             all.push(app.base.Bound { act: keys[i].act.clone(), shown: keys[i].keys.clone(), wrong })
         }
-        all
+        .Some(all)
     }
+    fn choose(title: str, save_as: str) -> bool { false }
+    fn reveal(path: str) -> bool { false }
+    fn start_with(on: bool, reason: str) -> bool { false }
+}
+
+fn place_of() -> Option<host.system.Place> needs { Native } {
+    let p: [f32; 5] = [0.0; 5]
+    if Native.place(mut p) != 5 { return .None }
+    .Some(host.system.Place { x: p[0], y: p[1], w: p[2], h: p[3], maximised: p[4] != 0.0 })
+}
+
+fn move_window(p: host.system.Place) needs { Native } { Native.move_to(p.x, p.y, p.w, p.h, if p.maximised { 1 } else { 0 }) }
+
+fn all_screens() -> Vec<host.system.Rect> needs { Native } {
+    let r: [f32; 64] = [0.0; 64]
+    let n = Native.screens(mut r).to_u64() / 4
+    let all: Vec<host.system.Rect> = []
+    for i in 0..n { all.push(host.system.Rect { x: r[i * 4], y: r[i * 4 + 1], w: r[i * 4 + 2], h: r[i * 4 + 3] }) }
+    all
 }
 
 fn sign(kind: u32, text: str) -> Option<host.system.Sign> {
