@@ -105,7 +105,7 @@ fn command(s: State, c: app.base.Core) -> model.Server.Command fails { model.Ref
     match s.form {
         .NewServer | .None => {
             model.check_line(.Name, s.name, model.SERVER_NAME_MOST)?
-            .Create { key: s.key.clone(), name: s.name.trim().clone() }
+            .Create { key: s.key.clone(), name: s.name.trim().clone(), language: c.language }
         }
         .Join => {
             let n = std.num.parse_i64(s.name.trim()) catch { _ => fail .Bad { field: .Name, why: .Wrong } }

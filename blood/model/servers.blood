@@ -33,11 +33,14 @@ priv const ROOM_KINDS: [(str, RoomKind); 7] = [
     ("text", .Text), ("voice", .Voice), ("forum", .Forum), ("post", .Post), ("category", .Category), ("direct", .Direct), ("group", .Group)
 ]
 
-impl sql.ToVal for RoomKind {
-    fn to_val(v: RoomKind) -> sql.Val fails { sql.Error } {
-        for (word, kind) in ROOM_KINDS { if kind == v { return .Text(word.clone()) } }
-        fail .Decode
-    }
+/// How the database spells it.
+priv fn word(kind: RoomKind) -> str {
+    for (word, k) in ROOM_KINDS { if k == kind { return word.clone() } }
+    ""
+}
+
+impl sql.Param for RoomKind {
+    fn write_sql(x: RoomKind, mut b: sql.QueryBuilder) { b.push_val(.Text(word(x))) }
 }
 
 impl sql.FromVal for RoomKind {
@@ -64,7 +67,8 @@ pub fn Room.clean_name(kind: RoomKind, name: str) -> str fails { Refusal } {
 /// `key` is made up by the client. The same command sent twice then acts once.
 @derive(Eq, Show, std.Json)
 pub enum Server.Command {
-    Create { key: str, name: str }
+    /// The first rooms are named in this language.
+    Create { key: str, name: str, language: Language = .German }
     /// Every signed-in person may. Joining again changes nothing.
     Join { server: Id<Server> }
     AddRoom { key: str, server: Id<Server>, kind: RoomKind, name: str, parent: Option<Id<Room>> }

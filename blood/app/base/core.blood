@@ -187,7 +187,7 @@ pub fn Core.input(mut c: Core, now: i64, move i: Input) {
         .Text { text } => c.link.text(now, text, mut c.fx, mut heard)
         .Closed => c.link.closed(now, mut c.fx)
         .Http { tag, status, body } => {
-            if tag == PROBE { c.link.probed(status, mut c.fx, mut heard) } else { c.news.push(.Http { tag: move tag, status, body: move body }) }
+            c.news.push(.Http { tag: move tag, status, body: move body })
         }
         .Timer { tag } => {
             if tag == TIMER { c.link.timer(now, mut c.fx) } else if tag == TOAST { c.toast = .None } else { c.news.push(.Timer { tag: move tag }) }

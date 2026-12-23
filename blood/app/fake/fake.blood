@@ -160,7 +160,7 @@ fn Fake.perform(mut f: Fake, x: app.base.Fx) {
     match x {
         .Open => {
             f.greeted = false
-            f.connected = f.up && f.me.is_some()
+            f.connected = f.up
             f.out.push(if f.connected { .Opened } else { .Closed })
         }
         .Say { text } => { if f.connected { f.hear(text) } }
@@ -197,7 +197,6 @@ fn no(status: i64, r: model.Refusal) -> (i64, str) { (status, std.json.encode(r)
 
 fn Fake.http(mut f: Fake, path: str, body: str) -> (i64, str) {
     if !f.up { return (0, "") }
-    if path == "/api/socket" { return if f.me.is_some() { (400, "") } else { no(401, .SignedOut) } }
     if path == "/api/sign-out" {
         f.me = .None
         f.cut(true)
@@ -211,22 +210,22 @@ fn Fake.http(mut f: Fake, path: str, body: str) -> (i64, str) {
                 return (200, "{\"id\":${p.user.id.n}}")
             }
         }
-        return no(400, .Bad { field: .Password, why: .Wrong })
+        return no(401, .Bad { field: .Password, why: .Wrong })
     }
     if path == "/api/register" {
         let .Ok(form) = try std.json.decode<model.Account.Register>(body) else { return no(400, .Broken) }
-        if (try model.Account.check(form)) is .Err(r) { return no(400, r) }
+        if (try model.Account.check(form)) is .Err(r) { return no(422, r) }
         let email = model.Account.plain_email(form.email)
         for p in f.people {
-            if p.email == email { return no(400, .Bad { field: .Email, why: .Taken }) }
-            if p.user.username == form.username { return no(400, .Bad { field: .Username, why: .Taken }) }
+            if p.email == email { return no(409, .Bad { field: .Email, why: .Taken }) }
+            if p.user.username == form.username { return no(409, .Bad { field: .Username, why: .Taken }) }
         }
         let id = f.add_person(form.name, form.username)
         let last = f.people.len() - 1
         f.people[last].email = move email
         f.people[last].password = form.password.clone()
         f.me = .Some(id)
-        return (200, "{\"id\":${id.n}}")
+        return (201, "{\"id\":${id.n}}")
     }
     (404, "")
 }
@@ -234,7 +233,14 @@ fn Fake.http(mut f: Fake, path: str, body: str) -> (i64, str) {
 fn Fake.hear(mut f: Fake, text: str) {
     let .Ok(m) = try std.json.decode<model.FromClient>(text) else { return }
     match m {
-        .Hello { after, .. } => f.greet(after)
+        .Hello { after, .. } => {
+            if f.me is .None {
+                f.push(.No { id: 0, refusal: .SignedOut })
+                f.cut(true)
+                return
+            }
+            f.greet(after)
+        }
         .Ask { id, command } => {
             f.asked.push(command.clone())
             let r = try f.obey(command)

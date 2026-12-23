@@ -35,7 +35,6 @@ pub struct Link {
 const ANSWER_MS: i64 = 10_000
 const PAUSES: [i64; 6] = [300, 1000, 2000, 4000, 8000, 15_000]
 pub const TIMER: str = "link"
-pub const PROBE: str = "link.probe"
 
 /// What the connection has to say to the rest of the client.
 @derive(Eq, Show)
@@ -94,8 +93,6 @@ pub fn Link.opened(mut l: Link, mut fx: Vec<Fx>) {
 
 pub fn Link.closed(mut l: Link, now: i64, mut fx: Vec<Fx>) {
     if l.phase is .SignedOut | .Outdated | .Off | .Waiting { .. } { return }
-    // A browser does not say why a connection was refused. A plain request does.
-    if l.phase is .Opening { fx.push(.Http { tag: PROBE.clone(), method: "GET", path: "/api/socket", body: "" }) }
     l.pause(now, mut fx)
 }
 
@@ -111,13 +108,6 @@ fn Link.pause(mut l: Link, now: i64, mut fx: Vec<Fx>) {
 fn Link.give_up(mut l: Link, now: i64, mut fx: Vec<Fx>) {
     fx.push(.Hang)
     l.pause(now, mut fx)
-}
-
-/// The answer to the plain request that asks why the connection was refused.
-pub fn Link.probed(mut l: Link, status: i64, mut fx: Vec<Fx>, mut out: Vec<Heard>) {
-    if status != 401 || !(l.phase is .Waiting { .. }) { return }
-    l.leave(mut fx)
-    out.push(.SignedOut)
 }
 
 pub fn Link.timer(mut l: Link, now: i64, mut fx: Vec<Fx>) {
@@ -151,6 +141,10 @@ pub fn Link.text(mut l: Link, now: i64, text: str, mut fx: Vec<Fx>, mut out: Vec
             l.phase = .Outdated
         }
         .Yes { id, reply } => { if l.take(id) is .Some(a) { out.push(.Yes { command: a.command.clone(), reply: move reply }) } }
+        .No { id: 0, .. } => {
+            l.leave(mut fx)
+            out.push(.SignedOut)
+        }
         .No { id, refusal } => {
             if l.take(id) is .Some(a) {
                 if refusal is .SignedOut {

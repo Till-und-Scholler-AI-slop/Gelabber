@@ -358,7 +358,7 @@ fn refused(mut s: State, cmd: model.Message.Command, r: model.Refusal, mut c: ap
 }
 
 fn uploaded(mut s: State, file: str, status: i64, body: str, c: app.base.Core) {
-    let made: Option<model.File> = if status == 200 { (try std.json.decode<model.File>(body)).ok() } else { .None }
+    let made: Option<model.File> = if status / 100 == 2 { (try std.json.decode<model.File>(body)).ok() } else { .None }
     let why: Option<str> = if made.is_some() { .None } else if status == 0 { .Some(c.t(lang.messages.UPLOAD_FAILED)) } else {
         .Some(match (try std.json.decode<model.Refusal>(body)).ok() { .Some(r) => lang.refusal(c.language, r), .None => c.t(lang.messages.UPLOAD_FAILED) })
     }
