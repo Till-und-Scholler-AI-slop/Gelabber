@@ -4,7 +4,12 @@
 
 import { create } from "zustand";
 import { changeTheme, useAccountThemes } from "./account.ts";
-import type { ThemeDefinition, ThemeDocument } from "./model.ts";
+import {
+  canSave,
+  fixContrast,
+  type ThemeDefinition,
+  type ThemeDocument,
+} from "./model.ts";
 import { BUILTIN_THEMES } from "./presets.ts";
 
 export const DEVICE_THEME_KEY = "gelabber.themes.device";
@@ -61,8 +66,10 @@ export async function chooseTheme(
   return true;
 }
 
-/** Saves a custom theme for the account and applies it, by the same rule. */
-export async function saveTheme(theme: ThemeDefinition): Promise<boolean> {
+/** Saves a custom theme for the account and applies it, by the same rule. One
+ * from a file, or tried on as a draft, gets the contrast the editor asks for. */
+export async function saveTheme(given: ThemeDefinition): Promise<boolean> {
+  const theme = canSave(given) ? given : fixContrast(given);
   const { doc } = useAccountThemes.getState();
   const here = ownThemeId(doc, useDeviceTheme.getState().id) !== null;
   const saved = await changeTheme({

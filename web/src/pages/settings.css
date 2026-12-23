@@ -585,7 +585,7 @@
   z-index: 3;
   margin-inline: -16px;
   padding: 8px 16px 10px;
-  background: var(--lr-bg);
+  background: var(--lr-bg-image, var(--lr-bg)) fixed;
   border-bottom: 1px solid var(--lr-border);
 }
 /* Folded, the card shrinks to a strip of about 120px: a thin banner, a
@@ -715,7 +715,7 @@
   padding: 8px 32px;
   overflow-x: auto;
   border-bottom: 1px solid var(--lr-border);
-  background: var(--lr-bg);
+  background: var(--lr-bg-image, var(--lr-bg)) fixed;
   scrollbar-width: none;
 }
 .server-settings-nav a {

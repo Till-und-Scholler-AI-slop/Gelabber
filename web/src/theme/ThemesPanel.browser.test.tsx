@@ -59,7 +59,7 @@ import { setDeviceTheme, useDeviceTheme } from "./device.ts";
 import { setLocale, setTimeFormat } from "../i18n/locale.ts";
 import { clearToasts, useToasts } from "../components/toasts.ts";
 import { keepFileTheme } from "./keep.ts";
-import { COLOR_KEYS, contrastIssues } from "./model.ts";
+import { COLOR_KEYS, contrast, contrastIssues } from "./model.ts";
 import { forgetThemePreview, useThemePreview } from "./preview.ts";
 import { ThemePreviewBar } from "./ThemePreviewBar.tsx";
 import { ThemesPanel } from "./ThemesPanel.tsx";
@@ -217,6 +217,36 @@ describe("themes panel", () => {
           },
         },
       }),
+    );
+  });
+
+  // GEL-229: text has to stay readable on every point of a gradient.
+  it("saves a gradient only once its contrast is right", async () => {
+    account.active = mine.id;
+    await render(shell(true));
+    await page.getByRole("button", { name: "Bearbeiten" }).click();
+    await page.getByRole("switch", { name: "Verlauf im Hintergrund" }).click();
+    const second = page.getByLabelText("Hintergrund: zweite Farbe Hexwert");
+    await expect.element(second).toBeVisible();
+    await page
+      .getByRole("combobox", { name: /Hintergrund: Richtung/ })
+      .selectOptions("Unten rechts");
+    const unreadable = contrast(mine.colors.text, "#ffffff") < 4.5;
+    await second.fill(unreadable ? "#ffffff" : "#000000");
+    const save = page.getByRole("button", { name: "Speichern und anwenden" });
+    await expect.element(save).toBeDisabled();
+    await expect
+      .element(
+        page.getByText(/Ein Theme mit Verlauf lässt sich erst speichern/),
+      )
+      .toBeVisible();
+    await page.getByRole("button", { name: "Kontraste verbessern" }).click();
+    const { theme } = useThemePreview.getState().draft!;
+    expect(contrastIssues(theme)).toEqual([]);
+    expect(theme.gradients).toMatchObject({ background: { angle: 135 } });
+    await save.click();
+    expect(account.change).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ kind: "save", theme }),
     );
   });
 

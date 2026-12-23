@@ -39,6 +39,7 @@ pub use typing::{TYPING_DOTS, typing_dots};
 
 use egui::{Color32, Painter, Rect, Stroke, StrokeKind};
 
+use crate::gradient::Fill;
 use crate::theme::{Theme, corner};
 
 /// Gives a drawn text its accessibility node (`role="alert"`, `"status"`,
@@ -153,6 +154,12 @@ pub fn eased(ctx: &egui::Context, id: egui::Id, on: bool, from: Color32, to: Col
         crate::theme::motion::time(ctx, crate::theme::motion::FAST),
     );
     lerp(from, to, t)
+}
+
+/// [`eased`] between two fills, each a colour or a gradient.
+pub fn eased_fill(ctx: &egui::Context, id: egui::Id, on: bool, from: Fill, to: Fill) -> Fill {
+    let time = crate::theme::motion::time(ctx, crate::theme::motion::FAST);
+    from.lerp(to, ctx.animate_bool_with_time(id, on, time))
 }
 
 /// Per-channel lerp including alpha (premultiplied).

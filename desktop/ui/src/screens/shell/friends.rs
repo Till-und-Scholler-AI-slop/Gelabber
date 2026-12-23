@@ -188,9 +188,7 @@ fn refresh(ui: &Ui, key: &'static str, load: impl FnOnce()) {
 }
 
 pub fn friends_page(ui: &mut Ui, app: &mut AppCtx, rect: Rect) {
-    let theme = Theme::of(ui.ctx());
-    let c = theme.c;
-    ui.painter().rect_filled(rect, 0.0, c.bg);
+    crate::gradient::paint_page(ui.painter(), rect);
     refresh(ui, "friends", || app.client.load_friends());
     controls::header(ui, rect, t::page_title(), None);
     let (list, op) = app
@@ -794,7 +792,7 @@ fn code_card(ui: &mut Ui, app: &mut AppCtx, qr: &mut bool, width: f32) {
 pub fn requests_page(ui: &mut Ui, app: &mut AppCtx, rect: Rect) {
     let theme = Theme::of(ui.ctx());
     let c = theme.c;
-    ui.painter().rect_filled(rect, 0.0, c.bg);
+    crate::gradient::paint_page(ui.painter(), rect);
     refresh(ui, "dm_requests", || app.client.load_dm_requests());
     open_accepted(ui, app);
     controls::header(ui, rect, t::requests_title(), None);
@@ -938,7 +936,7 @@ fn open_accepted(ui: &Ui, app: &mut AppCtx) {
 pub fn incoming_bar(ui: &mut Ui, app: &mut AppCtx, rect: Rect, dm: &DirectMessage) {
     let theme = Theme::of(ui.ctx());
     let c = theme.c;
-    ui.painter().rect_filled(rect, 0.0, c.bg);
+    crate::gradient::paint_page(ui.painter(), rect);
     hairline_h(ui.painter(), &theme, rect.x_range(), rect.top());
     let inner = rect.shrink2(vec2(16.0, 12.0));
     let accept = Button::new(t::action_accept())

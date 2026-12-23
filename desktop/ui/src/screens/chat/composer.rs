@@ -852,7 +852,7 @@ pub fn show(
     state.asked.take_if(|q| q.draft != state.draft);
     let h = height(ui.ctx(), state, input, pane.width());
     let area = Rect::from_min_max(pos2(pane.left(), pane.bottom() - h), pane.max);
-    ui.painter().rect_filled(area, 0.0, c.bg);
+    crate::gradient::paint_page(ui.painter(), area);
     if !input.can_send {
         let r = Rect::from_min_max(
             pos2(area.left() + 16.0, area.top()),
@@ -1508,16 +1508,18 @@ pub fn show(
     } else {
         let pressed = resp.is_pointer_button_down_on();
         let fill = if resp.hovered() {
-            crate::theme::brightness(c.accent, 1.08)
+            theme
+                .accent_fill()
+                .map(|c| crate::theme::brightness(c, 1.08))
         } else {
-            c.accent
+            theme.accent_fill()
         };
         let r = if pressed {
             Rect::from_center_size(send_rect.center(), send_rect.size() * 0.97)
         } else {
             send_rect
         };
-        ui.painter().rect_filled(r, corner(7.0), fill);
+        fill.paint(ui.painter(), r, corner(7.0), Stroke::NONE);
         icons::paint_centered(ui.painter(), Icon::Send, r, 17.0, c.accent_ink);
         if resp.has_focus() && crate::widgets::keyboard_focus(ui.ctx()) {
             crate::widgets::focus_ring_edge(ui.painter(), r, 7.0, &theme);

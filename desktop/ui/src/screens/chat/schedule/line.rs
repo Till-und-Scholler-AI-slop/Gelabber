@@ -61,8 +61,7 @@ impl Line {
 
     /// Draws it at the top of `rect`, [`Self::height`] tall.
     pub fn show(&self, ui: &mut Ui, rect: Rect, channel: Uuid) -> Option<Pressed> {
-        let c = Theme::of(ui.ctx()).c;
-        ui.painter().rect_filled(rect, 0.0, c.bg);
+        crate::gradient::paint_page(ui.painter(), rect);
         let mut row =
             Rect::from_min_size(rect.min + vec2(16.0, 0.0), vec2(rect.width() - 32.0, ROW));
         let id = egui::Id::unique(("gelabber-scheduled-line", channel));

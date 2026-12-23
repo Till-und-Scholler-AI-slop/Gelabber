@@ -20,7 +20,7 @@ use crate::widgets::{Button, hairline_h, load_error};
 pub fn closed_bar(ui: &mut Ui, app: &mut AppCtx, rect: Rect, dm: &DirectMessage) {
     let theme = Theme::of(ui.ctx());
     let c = theme.c;
-    ui.painter().rect_filled(rect, 0.0, c.bg);
+    crate::gradient::paint_page(ui.painter(), rect);
     hairline_h(ui.painter(), &theme, rect.x_range(), rect.top());
     let inner = rect.shrink2(vec2(16.0, 12.0));
     let user = dm.peer.id;
@@ -56,7 +56,7 @@ pub fn closed_bar(ui: &mut Ui, app: &mut AppCtx, rect: Rect, dm: &DirectMessage)
 pub fn peer_deleted_bar(ui: &mut Ui, rect: Rect) {
     let theme = Theme::of(ui.ctx());
     let c = theme.c;
-    ui.painter().rect_filled(rect, 0.0, c.bg);
+    crate::gradient::paint_page(ui.painter(), rect);
     hairline_h(ui.painter(), &theme, rect.x_range(), rect.top());
     let inner = rect.shrink2(vec2(16.0, 12.0));
     let words = gelabber_i18n::dms::composer_peer_deleted();

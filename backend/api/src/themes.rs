@@ -57,7 +57,7 @@ fn builtin_mode(id: &str) -> Option<Mode> {
     BUILTINS.iter().find(|(b, _)| *b == id).map(|(_, m)| *m)
 }
 
-/// Version 2 may carry sidebar colours, version 1 has none.
+/// Version 2 may carry sidebar colours and gradients, version 1 has neither.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Theme {
@@ -67,6 +67,8 @@ struct Theme {
     mode: Mode,
     style: String,
     colors: Colors,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    gradients: Option<Gradients>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -86,6 +88,39 @@ struct Colors {
     sidebar_text: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     sidebar_muted: Option<String>,
+}
+
+/// Where the colour of an area runs into a second one (GEL-229); at least one
+/// of the three. A client that knows no gradients draws the first colour.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Gradients {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    background: Option<Gradient>,
+    /// The channel list and the member list, from `panel`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    sidebar: Option<Gradient>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    accent: Option<Gradient>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Gradient {
+    to: String,
+    /// In degrees, as CSS counts them: 0 runs upwards, 90 to the right.
+    angle: u8,
+}
+
+impl Gradients {
+    fn is_valid(&self) -> bool {
+        let mut given = [&self.background, &self.sidebar, &self.accent]
+            .into_iter()
+            .flatten()
+            .peekable();
+        given.peek().is_some()
+            && given.all(|g| is_color(&g.to) && [0, 45, 90, 135, 180].contains(&g.angle))
+    }
 }
 
 /// The theme "System" shows while the device is light and while it is dark.
@@ -158,7 +193,12 @@ impl Theme {
             (Some(text), Some(muted)) => self.version == 2 && is_color(text) && is_color(muted),
             _ => false,
         };
+        let gradients = self
+            .gradients
+            .as_ref()
+            .is_none_or(|g| self.version == 2 && g.is_valid());
         sidebars
+            && gradients
             && id.is_some()
             && self.id.len() == 43
             && !self.name.trim().is_empty()
@@ -245,6 +285,7 @@ mod v1 {
             theme.version = 1;
             theme.colors.sidebar_text = None;
             theme.colors.sidebar_muted = None;
+            theme.gradients = None;
         }
         doc
     }
@@ -258,6 +299,7 @@ mod v1 {
                 theme.version = old.version;
                 theme.colors.sidebar_text = old.colors.sidebar_text.clone();
                 theme.colors.sidebar_muted = old.colors.sidebar_muted.clone();
+                theme.gradients = old.gradients.clone();
             }
         }
         // The client deleted a theme of the pair, or changed its mode.
@@ -313,8 +355,8 @@ async fn write_v1(
     CurrentUser(user): CurrentUser,
     Body(doc): Body<ThemeDocument>,
 ) -> Result<Json<ThemeDocument>, ApiError> {
-    // Version 1 has no pair, no switch for server accents, no sidebar colours
-    // and not the newer built-ins.
+    // Version 1 has no pair, no switch for server accents, no sidebar colours,
+    // no gradients and not the newer built-ins.
     if doc.system.is_some()
         || doc.use_server_accents.is_some()
         || v1::unknown_builtin(&doc.active).is_some()

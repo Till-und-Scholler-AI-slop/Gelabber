@@ -73,19 +73,23 @@ pub fn bar(ui: &Ui, list: Rect, hint: Hint, up: bool) -> bool {
     let rect = Rect::from_min_size(pos2(list.left() + 8.0, top), size);
     let response = common::click(ui, rect, Id::unique(("channel-edge-bar", up)));
     let (label, fill, ink) = match hint.kind {
-        Kind::Mention => (shell::channels_new_mentions(), c.accent, c.accent_ink),
-        Kind::Unread => (shell::channels_new_messages(), c.elevated, c.text),
+        Kind::Mention => (
+            shell::channels_new_mentions(),
+            theme.accent_fill(),
+            c.accent_ink,
+        ),
+        Kind::Unread => (shell::channels_new_messages(), c.elevated.into(), c.text),
     };
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
     let fill = if response.hovered() {
-        brightness(fill, 1.08)
+        fill.map(|c| brightness(c, 1.08))
     } else {
         fill
     };
     let radius = size.y / 2.0;
     let painter = ui.painter();
     painter.add(theme.shadow_1.as_shape(rect, corner(radius)));
-    painter.rect_filled(rect, corner(radius), fill);
+    fill.paint(painter, rect, corner(radius), egui::Stroke::NONE);
     let text = Block::single(ui, label, TextStyle::new(12.0, 600.0, 1.0), ink);
     let width = 12.0 + 6.0 + text.width();
     let left = rect.center().x - width / 2.0;

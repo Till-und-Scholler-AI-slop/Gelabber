@@ -19,16 +19,34 @@ type BaseColors = Record<(typeof COLOR_KEYS)[number], string>;
 type SidebarColors = Record<(typeof SIDEBAR_COLOR_KEYS)[number], string>;
 export type ThemeColors = BaseColors &
   (SidebarColors | { [key in keyof SidebarColors]?: undefined });
+/** The areas whose colour can run into a second one (GEL-229), with the colour
+ * each starts from. `sidebar` is the channel list and the member list. */
+export const GRADIENT_FROM = {
+  background: "background",
+  sidebar: "panel",
+  accent: "accent",
+} as const satisfies Record<string, keyof BaseColors>;
+export type GradientKey = keyof typeof GRADIENT_FROM;
+export const GRADIENT_KEYS = Object.keys(GRADIENT_FROM) as GradientKey[];
+/** In degrees, as CSS counts them: 0 runs upwards, 90 to the right. */
+export const GRADIENT_ANGLES = [0, 45, 90, 135, 180] as const;
+export type Gradient = {
+  to: string;
+  angle: (typeof GRADIENT_ANGLES)[number];
+};
+export type Gradients = { [key in GradientKey]?: Gradient };
 export type ThemeStyle = "clear" | "soft" | "terminal";
 export type ThemeMode = "light" | "dark";
 export type ThemeDefinition = {
-  /** 2 with sidebar colours, which version 1 does not know. */
+  /** 2 with sidebar colours or gradients, which version 1 does not know. */
   version: 1 | 2;
   id: string;
   name: string;
   mode: ThemeMode;
   style: ThemeStyle;
   colors: ThemeColors;
+  /** At least one, or none of them. */
+  gradients?: Gradients;
 };
 /** The theme "System" shows while the device is light and while it is dark. */
 export type SystemPair = Record<ThemeMode, string>;
@@ -53,12 +71,28 @@ const keysAre = (v: Record<string, unknown>, keys: readonly string[]) =>
 /** Only `#rrggbb` ever enters CSS. */
 export const isColor = (v: unknown): v is string =>
   typeof v === "string" && /^#[\da-f]{6}$/i.test(v);
+function isGradients(v: unknown): v is Gradients {
+  return (
+    object(v) &&
+    Object.keys(v).length > 0 &&
+    Object.entries(v).every(
+      ([key, gradient]) =>
+        (GRADIENT_KEYS as string[]).includes(key) &&
+        object(gradient) &&
+        keysAre(gradient, ["to", "angle"]) &&
+        isColor(gradient.to) &&
+        (GRADIENT_ANGLES as readonly unknown[]).includes(gradient.angle),
+    )
+  );
+}
 export function isTheme(v: unknown): v is ThemeDefinition {
-  if (
-    !object(v) ||
-    !keysAre(v, ["version", "id", "name", "mode", "style", "colors"])
-  )
-    return false;
+  if (!object(v)) return false;
+  const keys = ["version", "id", "name", "mode", "style", "colors"];
+  if ("gradients" in v) {
+    if (v.version !== 2 || !isGradients(v.gradients)) return false;
+    keys.push("gradients");
+  }
+  if (!keysAre(v, keys)) return false;
   // Version 1 has no sidebar colours; version 2 has both or neither.
   const colorKeys: readonly string[] =
     v.version === 2 && object(v.colors) && "sidebarText" in v.colors
@@ -165,10 +199,11 @@ export function contrast(a: string, b: string): number {
     y = luminance(b);
   return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
 }
-export function readableInk(background: string): string {
-  return contrast("#ffffff", background) > contrast("#111111", background)
-    ? "#ffffff"
-    : "#111111";
+/** White or near black, whichever reads better on the worst of them. */
+export function readableInk(...backgrounds: string[]): string {
+  const worst = (ink: string) =>
+    Math.min(...backgrounds.map((bg) => contrast(ink, bg)));
+  return worst("#ffffff") > worst("#111111") ? "#ffffff" : "#111111";
 }
 export function mix(a: string, b: string, amount: number): string {
   return (
@@ -336,6 +371,60 @@ function baseColors(colors: ThemeColors): BaseColors {
     COLOR_KEYS.map((key) => [key, colors[key]]),
   ) as BaseColors;
 }
+/** `theme` with these gradients, in the version its parts need. */
+function withGradients(
+  given: ThemeDefinition,
+  gradients: Gradients,
+): ThemeDefinition {
+  const theme = { ...given };
+  delete theme.gradients;
+  // Always in the same order, so that a draft compares equal.
+  const kept = GRADIENT_KEYS.filter((key) => gradients[key]);
+  theme.version = theme.colors.sidebarText || kept.length > 0 ? 2 : 1;
+  if (kept.length > 0)
+    theme.gradients = Object.fromEntries(
+      kept.map((key) => [key, gradients[key]]),
+    );
+  return theme;
+}
+/** `theme` with `gradient` on one area, or null for its flat colour. */
+export function withGradient(
+  theme: ThemeDefinition,
+  key: GradientKey,
+  gradient: Gradient | null,
+): ThemeDefinition {
+  return withGradients(theme, {
+    ...theme.gradients,
+    [key]: gradient ?? undefined,
+  });
+}
+/** What a gradient on `key` starts as in the editor: a tint of the accent, or
+ * the accent turned a little. */
+export function firstGradient(
+  { colors }: ThemeDefinition,
+  key: GradientKey,
+): Gradient {
+  if (key !== "accent")
+    return {
+      to: mix(colors[GRADIENT_FROM[key]], colors.accent, 0.2),
+      angle: 180,
+    };
+  const { h, s, l } = toHsl(colors.accent);
+  return { to: hsl((h + SECOND_HUE) % 360, s, l), angle: 90 };
+}
+/** Degrees between the hues of a gradient made up here. */
+const SECOND_HUE = 40;
+/** The gradients `theme` draws: a high-contrast one stays flat. */
+function gradientsShown(theme: ThemeDefinition): Gradients {
+  return theme.gradients && !isHighContrast(theme) ? theme.gradients : {};
+}
+/** The colours text on an area is checked against: its own, or both ends of
+ * its gradient and the middle. */
+function stops(theme: ThemeDefinition, key: GradientKey): string[] {
+  const from = theme.colors[GRADIENT_FROM[key]];
+  const to = gradientsShown(theme)[key]?.to;
+  return to ? [from, mix(from, to, 0.5), to] : [from];
+}
 /**
  * What a theme with its own sidebar text draws outside the sidebars: `panel`
  * and `rail` belong to the sidebars then, so cards, fields and menus take a
@@ -344,15 +433,18 @@ function baseColors(colors: ThemeColors): BaseColors {
 export function chatPalette(theme: ThemeDefinition): ThemeDefinition {
   if (!theme.colors.sidebarText) return theme;
   const colors = baseColors(theme.colors);
-  return {
-    ...theme,
-    version: 1,
-    colors: {
-      ...colors,
-      panel: mix(colors.background, colors.surface, 1 / 3),
-      rail: mix(colors.background, colors.surface, 2 / 3),
+  const { background, accent } = theme.gradients ?? {};
+  return withGradients(
+    {
+      ...theme,
+      colors: {
+        ...colors,
+        panel: mix(colors.background, colors.surface, 1 / 3),
+        rail: mix(colors.background, colors.surface, 2 / 3),
+      },
     },
-  };
+    { background, accent },
+  );
 }
 /**
  * The sidebars (server rail, channel and member list) of a theme with its own
@@ -363,21 +455,23 @@ export function sidebarPalette(theme: ThemeDefinition): ThemeDefinition | null {
   const { sidebarText: text, sidebarMuted: muted, ...colors } = theme.colors;
   if (!text || !muted) return null;
   const { panel, rail, accent } = colors;
-  return {
-    ...theme,
-    version: 1,
-    mode: readableInk(panel) === "#ffffff" ? "dark" : "light",
-    colors: {
-      background: rail,
-      panel,
-      surface: mix(panel, text, 0.05),
-      rail,
-      text,
-      muted,
-      accent,
-      border: mix(panel, text, 0.08),
+  return withGradients(
+    {
+      ...theme,
+      mode: readableInk(panel) === "#ffffff" ? "dark" : "light",
+      colors: {
+        background: rail,
+        panel,
+        surface: mix(panel, text, 0.05),
+        rail,
+        text,
+        muted,
+        accent,
+        border: mix(panel, text, 0.08),
+      },
     },
-  };
+    { sidebar: theme.gradients?.sidebar, accent: theme.gradients?.accent },
+  );
 }
 type Floors = {
   /** Text on what it stands on. */
@@ -426,7 +520,9 @@ export function derivedColors(
 ) {
   const theme = chatPalette(given);
   const c = theme.colors,
-    dark = theme.mode === "dark";
+    dark = theme.mode === "dark",
+    page = stops(theme, "background"),
+    panel = stops(theme, "sidebar");
   const floor = contrastFloors(theme);
   const own = (hex: string) => fade(hex, saturation);
   const elevated = dark
@@ -436,17 +532,17 @@ export function derivedColors(
   const hover = mix(c.panel, c.text, 0.08);
   const online = ensureContrast(
     own(dark ? "#85d69b" : "#287a45"),
-    [c.background, c.panel, c.surface],
+    [...page, ...panel, c.surface],
     floor.edge,
   );
   const accentText = ensureContrast(
     c.accent,
-    [c.background, c.panel, c.surface, selected],
+    [...page, ...panel, c.surface, selected],
     floor.text,
   );
   const muted = ensureContrast(
     c.muted,
-    [c.panel, c.surface, hover],
+    [...panel, c.surface, hover],
     floor.text,
   );
   // On air: a warm coral, apart from the danger red and the accent. The
@@ -454,7 +550,7 @@ export function derivedColors(
   // its ink 4.5:1; `liveText` is the coral for text and icons.
   const coral = own(liveApartFrom(dark ? "#ff7b5c" : "#db5b24", c.accent));
   const live = readableFill(
-    ensureContrast(coral, [c.background, c.panel, c.surface], floor.edge),
+    ensureContrast(coral, [...page, ...panel, c.surface], floor.edge),
     floor.text,
   );
   return {
@@ -466,28 +562,28 @@ export function derivedColors(
     // the page colour, lists and disabled buttons on `surface`, rows on hover.
     subtle: ensureContrast(
       mix(muted, c.background, 0.25),
-      [c.background, c.panel, c.surface, elevated, hover],
+      [...page, ...panel, c.surface, elevated, hover],
       floor.text,
     ),
     borderStrong: ensureContrast(
       mix(c.border, c.text, 0.35),
-      [c.background, c.panel, c.surface, elevated],
+      [...page, ...panel, c.surface, elevated],
       floor.edge,
     ),
-    accentInk: readableInk(c.accent),
+    accentInk: readableInk(...stops(theme, "accent")),
     accentText,
     online,
-    onlineText: ensureContrast(online, [c.panel, c.surface], floor.text),
+    onlineText: ensureContrast(online, [...panel, c.surface], floor.text),
     // Short texts take it too: a high-contrast theme keeps it at its floor
     // for text.
     warning: ensureContrast(
       own("#d8a657"),
-      [c.background, c.panel, c.surface],
+      [...page, ...panel, c.surface],
       floor === HIGH ? floor.text : floor.edge,
     ),
     danger: ensureContrast(
       own(dark ? "#f39b98" : "#a12b29"),
-      [c.background, c.panel, c.surface],
+      [...page, ...panel, c.surface],
       floor.text,
     ),
     dangerBg: ensureContrast(
@@ -497,11 +593,7 @@ export function derivedColors(
     ),
     live,
     onLive: readableInk(live),
-    liveText: ensureContrast(
-      live,
-      [c.background, c.panel, c.surface],
-      floor.text,
-    ),
+    liveText: ensureContrast(live, [...page, ...panel, c.surface], floor.text),
     roles: Object.fromEntries(
       Object.entries(ROLE_HEX).map(([color, hex]) => [color, own(hex)]),
     ) as Record<PaletteColor, string>,
@@ -511,7 +603,7 @@ export function derivedColors(
     roleNames: Object.fromEntries(
       Object.entries(ROLE_HEX).map(([color, hex]) => [
         color,
-        [c.background, c.panel, c.surface, hover].every(
+        [...page, ...panel, c.surface, hover].every(
           (bg) => contrast(own(hex), bg) >= floor.text,
         )
           ? own(hex)
@@ -534,9 +626,10 @@ export function derivedColors(
 }
 /** Where a theme's text sits: `text` on the chat's areas, and on the
  * sidebars too unless they have their own. */
-function textAreas({ colors: c }: ThemeDefinition) {
-  const chat = [c.background, c.surface],
-    sidebars = [c.panel, c.rail];
+function textAreas(theme: ThemeDefinition) {
+  const c = theme.colors;
+  const chat = [...stops(theme, "background"), c.surface],
+    sidebars = [...stops(theme, "sidebar"), c.rail];
   return c.sidebarText ? { chat, sidebars } : { chat: [...chat, ...sidebars] };
 }
 export function contrastIssues(theme: ThemeDefinition): string[] {
@@ -546,7 +639,14 @@ export function contrastIssues(theme: ThemeDefinition): string[] {
     backgrounds.some((bg) => contrast(color, bg) < ratio);
   const palettes = [chatPalette(theme), sidebarPalette(theme)]
     .filter((palette) => palette !== null)
-    .map((palette) => ({ c: palette.colors, d: derivedColors(palette) }));
+    .map((palette) => ({
+      areas: [
+        ...stops(palette, "background"),
+        ...stops(palette, "sidebar"),
+        palette.colors.surface,
+      ],
+      d: derivedColors(palette),
+    }));
   const issues = [];
   if (fails(c.text, areas.chat)) issues.push(translate(themes, "issue.text"));
   if (fails(c.muted, areas.chat)) issues.push(translate(themes, "issue.muted"));
@@ -556,40 +656,77 @@ export function contrastIssues(theme: ThemeDefinition): string[] {
     if (fails(c.sidebarMuted, areas.sidebars))
       issues.push(translate(themes, "issue.sidebarMuted"));
   }
-  if (fails(readableInk(c.accent), [c.accent]))
+  const accent = stops(theme, "accent");
+  if (fails(readableInk(...accent), accent))
     issues.push(translate(themes, "issue.accentInk"));
   if (
-    palettes.some(({ c, d }) =>
-      fails(d.accentText, [c.background, c.panel, c.surface, d.selected]),
-    )
+    palettes.some(({ areas, d }) => fails(d.accentText, [...areas, d.selected]))
   )
     issues.push(translate(themes, "issue.accentText"));
   if (
-    palettes.some(({ c, d }) =>
-      fails(d.borderStrong, [c.background, c.panel, c.surface, d.elevated], 3),
+    palettes.some(({ areas, d }) =>
+      fails(d.borderStrong, [...areas, d.elevated], 3),
     )
   )
     issues.push(translate(themes, "issue.border"));
   return issues;
 }
-/** `theme` with a server's accent colour (GEL-232), made readable as
+/** Whether a theme may be saved: one with a gradient only while everything on
+ * it can be read. A flat one is only warned about. */
+export function canSave(theme: ThemeDefinition): boolean {
+  return !theme.gradients || contrastIssues(theme).length === 0;
+}
+/** `theme` with a server's accent colour (GEL-232), flat and made readable as
  * `fixContrast` does; the rest of the theme stays as it is. */
 export function withAccent(
   theme: ThemeDefinition,
   accent: string,
 ): ThemeDefinition {
   const readable = readableFill(accent, contrastFloors(theme).text);
-  return { ...theme, colors: { ...theme.colors, accent: readable } };
+  const drawn = { ...theme, colors: { ...theme.colors, accent: readable } };
+  return theme.gradients?.accent ? withGradient(drawn, "accent", null) : drawn;
 }
+/** Steps in which `fixContrast` takes a gradient back to its first colour. */
+const PULLS = 20;
 /**
  * Raises text and secondary text to `floor`, and in a high-contrast theme the
  * borders. The accent is left alone unless neither dark nor light ink is
  * readable on it: it is a fill, and accent text gets its own derived colour.
+ * Where no text colour reads on all of a gradient, its second colour moves
+ * towards the first, no further than it has to.
  */
 export function fixContrast(
   theme: ThemeDefinition,
   floor = contrastFloors(theme),
 ): ThemeDefinition {
+  let fixed = raiseContrast(theme, floor);
+  // With the accent as it is raised: the end of the way reads.
+  const { colors } = fixed;
+  // The accent's ink is its own; the page and the sidebars share their text.
+  for (const keys of [["accent"], ["background", "sidebar"]] as const) {
+    if (!keys.some((key) => theme.gradients?.[key])) continue;
+    const start = fixed.gradients ?? {};
+    let issues = contrastIssues(fixed).length;
+    for (let step = 1; step <= PULLS && issues > 0; step++) {
+      const pulled: Gradients = { ...start };
+      for (const key of keys) {
+        const gradient = start[key];
+        const from = colors[GRADIENT_FROM[key]];
+        if (gradient)
+          pulled[key] = {
+            ...gradient,
+            to: mix(gradient.to, from, step / PULLS),
+          };
+      }
+      const next = raiseContrast({ ...theme, gradients: pulled }, floor);
+      const left = contrastIssues(next).length;
+      if (left < issues) [fixed, issues] = [next, left];
+    }
+  }
+  return fixed;
+}
+/** The part of `fixContrast` that leaves the gradients alone. */
+function raiseContrast(theme: ThemeDefinition, floor: Floors): ThemeDefinition {
   const colors = { ...theme.colors };
   const areas = textAreas(theme);
   colors.text = ensureContrast(colors.text, areas.chat, floor.text);
@@ -643,7 +780,8 @@ const RANDOM = {
 /**
  * `theme` with eight new colours that pass the contrast check: surfaces and
  * text in tones of one hue, the accent in another. Mode, style and name stay;
- * sidebar text of its own starts from the new text again.
+ * sidebar text of its own starts from the new text again, and a gradient ends
+ * a little further round the wheel.
  */
 export function randomColors(
   theme: ThemeDefinition,
@@ -670,7 +808,20 @@ export function randomColors(
     ),
     border: tone("border"),
   };
-  const next: ThemeDefinition = { ...theme, version: 1, colors };
+  const turned = (key: GradientKey) => {
+    const angle = theme.gradients?.[key]?.angle;
+    if (angle === undefined) return undefined;
+    const { h, s, l } = toHsl(colors[GRADIENT_FROM[key]]);
+    return { to: hsl((h + SECOND_HUE) % 360, s, l), angle };
+  };
+  const next = withGradients(
+    { ...theme, colors },
+    {
+      background: turned("background"),
+      sidebar: turned("sidebar"),
+      accent: turned("accent"),
+    },
+  );
   return fixContrast(
     theme.colors.sidebarText ? withSidebarColors(next, true) : next,
   );
@@ -691,7 +842,15 @@ export function fadeTheme(
       fade(hex, saturation),
     ]),
   ) as ThemeColors;
-  return fixContrast({ ...theme, colors }, contrastFloors(theme));
+  const faded: ThemeDefinition = { ...theme, colors };
+  if (theme.gradients)
+    faded.gradients = Object.fromEntries(
+      Object.entries(theme.gradients).map(([key, gradient]) => [
+        key,
+        { ...gradient, to: fade(gradient.to, saturation) },
+      ]),
+    );
+  return fixContrast(faded, contrastFloors(theme));
 }
 /** `theme` with its own sidebar text, starting from its text, or without. */
 export function withSidebarColors(
@@ -699,17 +858,15 @@ export function withSidebarColors(
   own: boolean,
 ): ThemeDefinition {
   const colors = baseColors(theme.colors);
-  return own
-    ? {
-        ...theme,
-        version: 2,
-        colors: {
-          ...colors,
-          sidebarText: colors.text,
-          sidebarMuted: colors.muted,
-        },
-      }
-    : { ...theme, version: 1, colors };
+  return withGradients(
+    {
+      ...theme,
+      colors: own
+        ? { ...colors, sidebarText: colors.text, sidebarMuted: colors.muted }
+        : colors,
+    },
+    theme.gradients ?? {},
+  );
 }
 const RADII: Record<ThemeStyle, number[]> = {
   clear: [3, 5, 7, 10, 14],
@@ -733,6 +890,16 @@ export function themeVariables(
       parseInt(fade(hex, saturation).slice(i, i + 2), 16),
     );
     return `rgb(${rgb.join(" ")} / ${alpha})`;
+  };
+  // `initial` leaves the flat colour a surface names as its fallback, also
+  // inside a page with a gradient of its own.
+  const shown = gradientsShown(theme);
+  const image = (key: GradientKey) => {
+    const gradient = shown[key];
+    const from = c[GRADIENT_FROM[key]];
+    return gradient
+      ? `linear-gradient(${gradient.angle}deg, ${from}, ${gradient.to}) border-box`
+      : "initial";
   };
   const neutral =
     theme.mode === "dark"
@@ -802,7 +969,11 @@ export function themeVariables(
     "--radius-2xl": "var(--lr-radius-xl)",
     "--radius-3xl": "var(--lr-radius-xl)",
     "--lr-bg": c.background,
+    "--lr-bg-image": image("background"),
+    // Surfaces on the page: nothing of their own over its gradient.
+    "--lr-page": shown.background ? "transparent" : "initial",
     "--lr-panel": c.panel,
+    "--lr-panel-image": image("sidebar"),
     "--lr-surface": c.surface,
     "--lr-rail": c.rail,
     "--lr-elevated": d.elevated,
@@ -812,6 +983,7 @@ export function themeVariables(
     "--lr-border": c.border,
     "--lr-border-strong": d.borderStrong,
     "--lr-accent": c.accent,
+    "--lr-accent-image": image("accent"),
     "--lr-accent-ink": d.accentInk,
     "--lr-accent-text": d.accentText,
     "--lr-focus": d.accentText,

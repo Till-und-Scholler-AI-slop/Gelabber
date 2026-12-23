@@ -102,7 +102,13 @@ fn paint(ui: &Ui, theme: &Theme, tip: Pos2, user: Uuid, name: Option<&str>, id: 
     }
     painter.line_segment([point, notch], Stroke::new(1.0, color));
     let Some(name) = name else { return };
-    let label = text::line(ui, name, text::META, readable_ink(color), NAME_MAX - 16.0);
+    let label = text::line(
+        ui,
+        name,
+        text::META,
+        readable_ink(&[color]),
+        NAME_MAX - 16.0,
+    );
     let pill = Rect::from_min_size(tip + vec2(12.0, 14.0), label.size() + vec2(16.0, 4.0));
     painter.rect_filled(pill, corner(theme.radius.full), color);
     label.paint(painter, pill.min + vec2(8.0, 2.0));

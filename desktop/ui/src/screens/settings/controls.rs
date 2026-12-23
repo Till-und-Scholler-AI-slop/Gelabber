@@ -95,7 +95,7 @@ pub fn header(ui: &Ui, page: Rect, title: &str, context: Option<&str>) {
     let c = &theme.c;
     let painter = ui.painter();
     let bar = Rect::from_min_size(page.min, vec2(page.width(), 52.0));
-    painter.rect_filled(bar, 0.0, c.bg);
+    crate::gradient::paint_page(painter, bar);
     crate::widgets::rule_h(painter, c.border, page.x_range(), page.top() + 51.0);
     let top = page.top() + 14.25;
     let left = page.left() + crate::screens::layout::HEADER_LEAD + 20.0;

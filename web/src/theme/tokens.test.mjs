@@ -14,6 +14,7 @@ import { describe, expect, it } from "vitest";
 import { themesCss } from "../public/themes.ts";
 import {
   fadeTheme,
+  fixContrast,
   SATURATIONS,
   sidebarPalette,
   themeVariables,
@@ -55,14 +56,47 @@ function drawn(theme, saturation) {
  * sidebars are the light and the dark palette. */
 const FADED = "light-dark-sidebars";
 
+/** Custom themes with a gradient (GEL-229). Both clients improve the contrast
+ * of `gradients-unreadable` in the same way. */
+const NORD = BUILTIN_THEMES.find(({ id }) => id === "nord");
+const GRADIENTS = [
+  {
+    ...NORD,
+    id: "gradients",
+    version: 2,
+    gradients: {
+      background: { to: "#3b4252", angle: 135 },
+      sidebar: { to: "#2f2a3a", angle: 180 },
+      accent: { to: "#b48ead", angle: 90 },
+    },
+  },
+  {
+    ...NORD,
+    id: "gradients-unreadable",
+    version: 2,
+    gradients: {
+      background: { to: "#ffffff", angle: 45 },
+      sidebar: { to: "#c0ffc0", angle: 0 },
+      accent: { to: "#101010", angle: 90 },
+    },
+  },
+];
+
 function tokens() {
   return Object.fromEntries(
-    BUILTIN_THEMES.map((theme) => [
+    [
+      ...BUILTIN_THEMES.map((theme) => [theme, theme]),
+      ...GRADIENTS.map((theme) => [theme, fixContrast(theme)]),
+    ].map(([given, theme]) => [
       theme.id,
       {
         mode: theme.mode,
         style: theme.style,
         colors: theme.colors,
+        ...(theme.gradients && {
+          given: given.gradients,
+          gradients: theme.gradients,
+        }),
         ...drawn(theme, "100"),
         ...(theme.id === FADED && {
           faded: Object.fromEntries(
