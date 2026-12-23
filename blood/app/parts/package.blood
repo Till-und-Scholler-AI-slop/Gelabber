@@ -1,0 +1,10 @@
+/// Every part of `kit` on one page, at the address `/parts`: to look up, for pictures and for tests.
+Package {
+    name: "app.parts"
+    deps: [
+        Dep { name: "lang", caps: [.Clock] }
+        Dep { name: "view" }
+        Dep { name: "kit", caps: [.Clock] }
+        Dep { name: "app.base", caps: [.Clock] }
+    ]
+}

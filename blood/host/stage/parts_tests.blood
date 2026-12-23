@@ -1,0 +1,138 @@
+/// The parts of `kit` in the window, on the page that shows them all.
+namespace host.stage
+
+fn parts(h: f32) -> Win { win("parts", 1280.0, h) }
+
+fn Win.middle(t: Win, role: str, name: str) -> (f32, f32) {
+    let r = t.find(role, name) ?? ui.Rect.zero()
+    assert r.w > 0.0
+    (r.x + r.w / 2.0, r.y + r.h / 2.0)
+}
+
+/// Time passes for what the window itself waits for.
+fn Win.ring(mut t: Win, tag: str) { t.tell(.Timer { tag: tag.clone() }) }
+
+/// The numbers of the rows that can be put in order, from top to bottom.
+fn Win.order(t: Win) -> str {
+    let out = ""
+    for n in t.seen() { if n.role == "button" && n.label.starts_with("Bausteine ") { out.push(n.label["Bausteine ".len()..n.label.len()]) } }
+    out
+}
+
+test "a control tells its name after the pointer has rested on it, and stops when it leaves" {
+    let t = parts(1800.0)
+    let (x, y) = t.middle("button", "Suchen")
+    t.feed(.Move { x, y })
+    assert t.s.desk.tip_at.w == 0.0
+    t.ring("desk.tip")
+    assert t.s.desk.tip == t.s.play.control("Suchen") && t.s.desk.tip_at.w > 0.0 && t.s.desk.tip_at.y > y
+    t.feed(.Move { x: 5.0, y: 5.0 })
+    assert t.s.desk.tip == 0
+}
+
+test "a control that is off says why" {
+    let t = parts(1800.0)
+    assert t.find("button", "Du brauchst das Recht dazu.") is .Some(r) && r.y == 60.0
+}
+
+test "a row is dragged to another place, and Escape puts it back" {
+    let t = parts(1800.0)
+    let (x, y) = t.middle("button", "Bausteine 1")
+    let (_, low) = t.middle("button", "Bausteine 3")
+    t.feed(.Move { x, y })
+    t.feed(.Down { x, y })
+    t.feed(.Move { x, y: y + 20.0 })
+    t.feed(.Move { x, y: low + 10.0 })
+    assert t.order() == "1234"
+    t.feed(.Up { x, y: low + 10.0 })
+    assert t.order() == "2314"
+    t.feed(.Down { x, y })
+    t.feed(.Move { x, y: low + 10.0 })
+    t.key(.Escape)
+    t.feed(.Up { x, y: low + 10.0 })
+    assert t.order() == "2314"
+}
+
+test "a row is put in another place with the keyboard" {
+    let t = parts(1800.0)
+    t.click("button", "Bausteine 1")
+    t.feed(.Key { key: .Down, mods: ui.Mods { shift: true, ctrl: true } })
+    assert t.order() == "2134"
+}
+
+test "a slider follows the pointer and the arrow keys" {
+    let t = parts(1800.0)
+    let (x, y) = t.middle("button", "Lautstärke")
+    t.click_at(x, y)
+    assert t.find("button", "100 %").is_some()
+    assert t.s.play.app.s.parts.kept == 100
+    t.key(.Right)
+    assert t.find("button", "105 %").is_some()
+    t.key(.Home)
+    assert t.find("button", "0 %").is_some()
+}
+
+test "an edge is pulled and follows the pointer" {
+    let t = parts(1800.0)
+    let (x, y) = t.middle("button", "Mehr")
+    let grip = ui.Rect.zero()
+    for n in t.seen() { if n.role == "button" && n.value == "200" { grip = n.at } }
+    let gx = grip.x + grip.w / 2.0
+    t.feed(.Move { x: gx, y: grip.y + 20.0 })
+    t.feed(.Down { x: gx, y: grip.y + 20.0 })
+    t.feed(.Move { x: gx + 60.0, y: grip.y + 20.0 })
+    t.feed(.Up { x: gx + 60.0, y: grip.y + 20.0 })
+    assert t.s.play.app.s.parts.width == 260
+    assert x > 0.0 && y > 0.0
+}
+
+test "arrow keys go through tabs and choices and pick them" {
+    let t = parts(1800.0)
+    t.click("button", "Felder")
+    t.key(.Right)
+    assert t.focused() == "Werte" && t.s.play.app.s.parts.tab == 2
+    t.click("button", "Moos")
+    t.key(.Down)
+    assert t.focused() == "Schiefer" && t.s.play.app.s.parts.colour == 2
+    t.key(.Down)
+    assert t.focused() == "Bernstein" && t.s.play.app.s.parts.colour == 0
+}
+
+test "a long select is searched, and Enter takes the first hit" {
+    let t = parts(1800.0)
+    t.click("button", "Land: Auswählen")
+    assert t.focused() == "Suchen"
+    t.type("schw")
+    assert t.find("button", "Schweden").is_some() && t.find("button", "Belgien") is .None
+    t.key(.Enter)
+    assert t.find("button", "Land: Schweden").is_some()
+    assert t.focused() == "Land: Schweden"
+}
+
+test "a page longer than the window scrolls, and Tab brings what it reaches into sight" {
+    let t = parts(600.0)
+    t.wheel(640.0, 300.0, 300.0)
+    assert t.find("button", "Land: Auswählen") is .Some(r) && std.f32.abs(r.y - 508.0) < 1.0
+    t.wheel(640.0, 300.0, -5000.0)
+    t.click("button", "Mira")
+    t.key(.Escape)
+    let bad = ""
+    for _ in 0..12 {
+        t.key(.Tab)
+        let name = t.focused()
+        let at = ui.Rect.zero()
+        for n in t.seen() { if n.id == t.w.focused().bits { at = n.at } }
+        bad.push(if !name.is_empty() && at.y >= 0.0 && at.y + at.h <= 600.0 { "" } else { "[$name ${at.y.to_i64()} ${at.h.to_i64()}] " })
+    }
+    assert bad == ""
+}
+
+test "a shortcut works wherever the focus is, but not under a dialog" {
+    let t = parts(1800.0)
+    let on = t.s.play.app.s.parts.sound
+    t.feed(.Key { key: .Char { ch: 'm' }, mods: ui.Mods { ctrl: true, shift: true } })
+    assert t.s.play.app.s.parts.sound != on
+    t.click("button", "Löschen")
+    t.feed(.Key { key: .Char { ch: 'm' }, mods: ui.Mods { ctrl: true, shift: true } })
+    assert t.s.play.app.s.parts.sound != on
+}
