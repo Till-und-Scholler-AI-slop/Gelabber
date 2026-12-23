@@ -1,0 +1,72 @@
+/// Days and times of day. All times are milliseconds since 1970 in UTC; `zone_min` is how many
+/// minutes the person's clock is ahead of it.
+namespace lang
+
+const DAY_MS: i64 = 86_400_000
+
+@derive(Copy, Eq, Show)
+pub struct Moment { year: i64, month: i64, day: i64, hour: i64, minute: i64, weekday: i64, day_number: i64 }
+
+/// The calendar of `ms`, after Howard Hinnant's `civil_from_days`.
+pub fn Moment.at(ms: i64, zone_min: i64) -> Moment {
+    let t = ms + zone_min * 60_000
+    let days = floor_div(t, DAY_MS)
+    let rest = (t - days * DAY_MS) / 60_000
+    let z = days + 719_468
+    let era = floor_div(z, 146_097)
+    let doe = z - era * 146_097
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100)
+    let mp = (5 * doy + 2) / 153
+    let month = if mp < 10 { mp + 3 } else { mp - 9 }
+    Moment {
+        year: yoe + era * 400 + (if month <= 2 { 1 } else { 0 }), month, day: doy - (153 * mp + 2) / 5 + 1
+        hour: rest / 60, minute: rest % 60, weekday: (days + 3) - floor_div(days + 3, 7) * 7, day_number: days
+    }
+}
+
+fn floor_div(a: i64, b: i64) -> i64 { if a >= 0 { a / b } else { 0 - (b - 1 - a) / b } }
+
+const MONTHS_DE: [str; 12] = ["Januar", "Februar", "März", "April", "Mai", "Juni", "Juli", "August", "September", "Oktober", "November", "Dezember"]
+const MONTHS_EN: [str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]
+const DAYS_DE: [str; 7] = ["Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag"]
+const DAYS_EN: [str; 7] = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
+
+pub fn Moment.clock(m: Moment) -> str { "${two(m.hour)}:${two(m.minute)}" }
+
+/// The day as the line between two days of a conversation says it.
+pub fn Moment.day_name(m: Moment, l: model.Language, today: Moment) -> str {
+    let ago = today.day_number - m.day_number
+    if ago == 0 { return match l { .German => "Heute", .English => "Today" } }
+    if ago == 1 { return match l { .German => "Gestern", .English => "Yesterday" } }
+    let mo = (m.month - 1).to_u64()
+    let wd = m.weekday.to_u64()
+    let year = if m.year == today.year { "" } else { " ${m.year}" }
+    match l {
+        .German => "${DAYS_DE[wd]}, ${m.day}. ${MONTHS_DE[mo]}$year"
+        .English => "${DAYS_EN[wd]}, ${m.day} ${MONTHS_EN[mo]}$year"
+    }
+}
+
+/// Day and time in full, for a tooltip and for screen readers.
+pub fn Moment.full(m: Moment, l: model.Language) -> str {
+    let mo = (m.month - 1).to_u64()
+    match l {
+        .German => "${m.day}. ${MONTHS_DE[mo]} ${m.year}, ${m.clock()} Uhr"
+        .English => "${m.day} ${MONTHS_EN[mo]} ${m.year}, ${m.clock()}"
+    }
+}
+
+/// `1,234` or `1.234`, and sizes of files.
+pub fn size(l: model.Language, bytes: i64) -> str {
+    let units: [str; 4] = ["B", "KB", "MB", "GB"]
+    let n = bytes * 10
+    let u: u64 = 0
+    while n >= 10_000 && u < 3 {
+        n = n / 1000
+        u += 1
+    }
+    if u == 0 || n >= 100 { return "${(n + 5) / 10} ${units[u]}" }
+    let dot = match l { .German => ",", .English => "." }
+    "${n / 10}$dot${n % 10} ${units[u]}"
+}

@@ -1,0 +1,132 @@
+/// The builder that a `draw` function writes into.
+namespace view
+
+/// Everything about the frame that does not depend on the message type, so that a part with its own
+/// messages can work on the same frame (`Build.part`).
+pub struct Tree {
+    priv open: Vec<Node> = []
+    priv path: Vec<u64> = []
+    priv memos: Map<u64, u64> = Map.new()
+    priv live: Map<u64, u64> = Map.new()
+    pub feeds: Feeds = Feeds {}
+    /// Rows and memos drawn, and those kept from the last frame.
+    pub built: u64 = 0
+    pub kept: u64 = 0
+}
+
+pub struct Build<Msg> {
+    pub tree: Tree = Tree {}
+    acts: Vec<Option<Msg>> = []
+    /// Messages of the frame that stand before `acts`.
+    priv base: u64 = 0
+}
+
+pub fn Build.new<Msg: std.Storable>() -> Build<Msg> { Build<Msg> {} }
+
+/// Opens a frame and forgets the memos that the last one did not use.
+pub fn Build.begin<Msg: std.Storable>(mut b: Build<Msg>) {
+    b.tree.memos = std.mem.replace(mut b.tree.live, Map.new())
+    b.tree.open.clear()
+    b.tree.path.clear()
+    b.tree.path.push(1)
+    b.tree.built = 0
+    b.tree.kept = 0
+    b.tree.feeds.begin()
+    b.tree.open.push(Node { kind: .Col })
+    b.acts.clear()
+}
+
+pub fn Build.finish<Msg: std.Storable>(mut b: Build<Msg>) -> Node {
+    b.tree.feeds.finish()
+    b.tree.open.pop() ?? Node.gone()
+}
+
+/// Opens a node by hand, for a parser that gives open and close events. Pair it with `leave`.
+pub fn Build.enter<Msg: std.Storable>(mut b: Build<Msg>, move n: Node) {
+    let up = b.tree.path[b.tree.path.len() - 1]
+    b.tree.path.push(mix(up, n.key))
+    b.tree.open.push(move n)
+}
+
+pub fn Build.leave<Msg: std.Storable>(mut b: Build<Msg>) {
+    b.tree.path.truncate(b.tree.path.len() - 1)
+    if b.tree.open.try_pop() is .Some(n) { b.leaf(move n) }
+}
+
+pub fn Build.leaf<Msg: std.Storable>(mut b: Build<Msg>, move n: Node) {
+    let last = b.tree.open.len() - 1
+    b.tree.open[last].kids.push(move n)
+}
+
+pub fn Build.node<Msg: std.Storable>(mut b: Build<Msg>, move n: Node, body: (mut Build<Msg>) -> ()) {
+    b.enter(move n)
+    body(mut b)
+    b.leave()
+}
+
+/// Adds a container.
+pub fn Build.el<Msg: std.Storable>(mut b: Build<Msg>, kind: Kind, look: str, body: (mut Build<Msg>) -> ()) {
+    b.enter(Node { kind, look: look.clone() })
+    body(mut b)
+    b.leave()
+}
+
+pub fn Build.run<Msg: std.Storable>(mut b: Build<Msg>, text: str) {
+    b.leaf(Node { kind: .Run, text: text.clone() })
+}
+
+/// Adds a node of `kind` that holds only `text`.
+pub fn Build.words<Msg: std.Storable>(mut b: Build<Msg>, kind: Kind, look: str, text: str) {
+    let n = Node { kind, look: look.clone() }
+    n.kids.push(Node { kind: .Run, text: text.clone() })
+    b.leaf(move n)
+}
+
+/// Registers `msg` and gives the reaction to put into a node's `on`.
+pub fn Build.on<Msg: std.Storable>(mut b: Build<Msg>, event: Event, move msg: Msg) -> On {
+    b.acts.push(.Some(move msg))
+    On { event, act: (b.base + b.acts.len() - 1).to_u32() }
+}
+
+/// Lets a part with its own messages draw into this frame. `wrap` turns its messages into ours.
+pub fn Build.part<Msg: std.Storable, In: std.Storable>(mut b: Build<Msg>, wrap: (move In) -> Msg, body: (mut Build<In>) -> ()) {
+    let inner = Build<In> { tree: std.mem.replace(mut b.tree, Tree {}), base: b.base + b.acts.len() }
+    body(mut inner)
+    b.tree = std.mem.replace(mut inner.tree, Tree {})
+    for a in mut inner.acts {
+        if move std.mem.take(mut a) is .Some(m) { b.acts.push(.Some(wrap(move m))) } else { b.acts.push(.None) }
+    }
+}
+
+/// Draws one node with the key `key`, or keeps the one of the last frame if `stamp` has not changed.
+/// `stamp` must cover everything that `draw` reads.
+pub fn Build.memo<Msg: std.Storable>(mut b: Build<Msg>, key: u64, stamp: u64, draw: (mut Build<Msg>) -> ()) {
+    let at = mix(b.tree.path[b.tree.path.len() - 1], key)
+    b.tree.live.insert(at, stamp)
+    if b.tree.memos.lookup(at) == .Some(stamp) {
+        b.tree.kept += 1
+        b.leaf(Node { kind: .Keep, key })
+        return
+    }
+    b.tree.built += 1
+    let up = b.tree.open.len() - 1
+    let before = b.tree.open[up].kids.len()
+    b.tree.path.push(at)
+    draw(mut b)
+    b.tree.path.truncate(b.tree.path.len() - 1)
+    assert b.tree.open[up].kids.len() == before + 1
+    b.tree.open[up].kids[before].key = key
+}
+
+/// Adds a list of `count` rows. `key` names a row for good and is never 0, `stamp` covers everything
+/// `draw` reads, and `draw` adds exactly one node. Only the rows of the feed's window are drawn.
+pub fn Build.feed<Msg: std.Storable>(mut b: Build<Msg>, move n: Node, count: u64, key: u64 -> u64, stamp: u64 -> u64, draw: (u64, mut Build<Msg>) -> ()) {
+    let at = mix(b.tree.path[b.tree.path.len() - 1], n.key)
+    let (first, end) = b.tree.feeds.open(at, count, n.flags & STICKY != 0, key, stamp)
+    // The host reads where the window stands from these two.
+    n.w = first.to_u32()
+    n.h = (count - end).to_u32()
+    b.enter(move n)
+    for i in first..end { b.memo(key(i), stamp(i)) { mut b => draw(i, mut b) } }
+    b.leave()
+}

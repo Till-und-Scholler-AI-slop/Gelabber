@@ -1,0 +1,90 @@
+/// How a node looks, in terms that CSS and `pkg/ui` both know. A screen names a look; only `kit` and
+/// the `look.blood` of a subject say what it is.
+namespace kit
+
+@derive(Copy, Eq, Show)
+pub enum Size {
+    /// As large as the content. In a column a node is as wide as the column.
+    Auto
+    /// All that the others leave.
+    Fill
+    Px(u16)
+}
+
+@derive(Copy, Eq, Show)
+pub enum Type { Inherit, Caps, Small, Label, Body, Read, Head, Title, Display }
+
+@derive(Copy, Eq, Show)
+pub enum Align { Stretch, Start, Center, End, Baseline }
+
+@derive(Copy, Eq, Show)
+pub enum Justify { Start, Center, End, Between }
+
+/// Where a node lies that takes no room in its parent.
+@derive(Copy, Eq, Show)
+pub enum Pin { No, TopEnd, BottomEnd, Bottom }
+
+/// What changes in a state. `toward` mixes the fill that many percent towards the ink.
+@derive(Copy, Eq, Show)
+pub struct Paint { bg: Color = .None, ink: Color = .None, toward: u8 = 0, strong: bool = false }
+
+@derive(Copy, Eq, Show)
+pub struct Pad { t: u16 = 0, r: u16 = 0, b: u16 = 0, l: u16 = 0 }
+
+pub fn all(n: u16) -> Pad { Pad { t: n, r: n, b: n, l: n } }
+pub fn sides(x: u16, y: u16) -> Pad { Pad { t: y, r: x, b: y, l: x } }
+
+@derive(Copy, Eq, Show)
+pub struct Style {
+    /// Children stand side by side. Without it they stand below each other.
+    row: bool = false
+    w: Size = .Auto
+    h: Size = .Auto
+    max_w: u16 = 0
+    min_h: u16 = 0
+    max_h: u16 = 0
+    pad: Pad = Pad {}
+    gap: u16 = 0
+    align: Align = .Stretch
+    justify: Justify = .Start
+    bg: Color = .None
+    ink: Color = .None
+    /// A border of 1 on all sides. A line on one side is a node of its own.
+    line: Color = .None
+    radius: Radius = .None
+    shadow: u8 = 0
+    text: Type = .Inherit
+    strong: bool = false
+    center: bool = false
+    /// The text stays on one line and ends in "…".
+    cut: bool = false
+    scroll: bool = false
+    pin: Pin = .No
+    /// Shows only while the row around it is under the pointer or has the focus; always under a finger.
+    reveal: bool = false
+    hover: Paint = Paint {}
+    pressed: Paint = Paint {}
+    selected: Paint = Paint {}
+}
+
+@derive(Copy, Eq, Show)
+pub enum Radius { None, Sm, Md, Lg, Xl, Full }
+
+pub fn Radius.px(r: Radius) -> u16 { match r { .None => 0, .Sm => 4, .Md => 6, .Lg => 10, .Xl => 14, .Full => 999 } }
+
+/// Size, line height and weight of a type (LOOK.md 1.3).
+pub fn Type.font(t: Type) -> (u16, u16, u16) {
+    match t {
+        .Inherit | .Body => (14, 20, 400)
+        .Caps => (11, 16, 600)
+        .Small => (12, 16, 400)
+        .Label => (13, 20, 500)
+        .Read => (15, 22, 400)
+        .Head => (16, 24, 600)
+        .Title => (20, 28, 600)
+        .Display => (28, 36, 700)
+    }
+}
+
+/// A look has a name of small letters and `-`, starting with the name of its package's subject.
+pub struct Look { name: str, is: Style }

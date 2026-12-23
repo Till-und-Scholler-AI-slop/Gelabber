@@ -1,0 +1,25 @@
+namespace lang.messages
+
+pub const MESSAGES: lang.Text = lang.Text { de: "Nachrichten", en: "Messages" }
+pub const SEND: lang.Text = lang.Text { de: "Senden", en: "Send" }
+pub const ATTACH: lang.Text = lang.Text { de: "Datei anhängen", en: "Attach a file" }
+pub const REMOVE_FILE: lang.Text = lang.Text { de: "Datei entfernen", en: "Remove file" }
+pub const MORE: lang.Text = lang.Text { de: "Aktionen zur Nachricht", en: "Message actions" }
+pub const COPY_TEXT: lang.Text = lang.Text { de: "Text kopieren", en: "Copy text" }
+pub const EDIT: lang.Text = lang.Text { de: "Bearbeiten", en: "Edit" }
+pub const EDITED: lang.Text = lang.Text { de: "(bearbeitet)", en: "(edited)" }
+pub const EDITING: lang.Text = lang.Text { de: "Nachricht bearbeiten", en: "Edit message" }
+pub const DELETE_TITLE: lang.Text = lang.Text { de: "Nachricht löschen?", en: "Delete message?" }
+pub const DELETE_TEXT: lang.Text = lang.Text { de: "Sie verschwindet für alle. Das lässt sich nicht rückgängig machen.", en: "It disappears for everyone. This cannot be undone." }
+pub const SENDING: lang.Text = lang.Text { de: "Wird gesendet …", en: "Sending…" }
+pub const WAITING: lang.Text = lang.Text { de: "Wartet auf die Verbindung", en: "Waiting for the connection" }
+pub const NOT_SENT: lang.Text = lang.Text { de: "Nicht gesendet", en: "Not sent" }
+pub const DISCARD: lang.Text = lang.Text { de: "Verwerfen", en: "Discard" }
+pub const SPOILER: lang.Text = lang.Text { de: "Spoiler anzeigen", en: "Show spoiler" }
+pub const TO_NEWEST: lang.Text = lang.Text { de: "Zu den neuesten Nachrichten", en: "Go to the newest messages" }
+pub const UPLOADING: lang.Text = lang.Text { de: "Wird hochgeladen …", en: "Uploading…" }
+pub const UPLOAD_FAILED: lang.Text = lang.Text { de: "Hochladen fehlgeschlagen", en: "Upload failed" }
+
+pub fn write_to(l: model.Language, room: str) -> str { match l { .German => "Nachricht an #$room", .English => "Message #$room" } }
+pub fn start(l: model.Language, room: str) -> str { match l { .German => "Hier beginnt #$room.", .English => "This is the start of #$room." } }
+pub fn picture(l: model.Language, name: str) -> str { match l { .German => "Bild $name", .English => "Picture $name" } }

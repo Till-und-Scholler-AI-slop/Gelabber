@@ -1,0 +1,110 @@
+/// Questions about a screen, so that a test reads and drives it without a browser or a window.
+namespace view
+
+/// All text below `n`, in reading order.
+pub fn Node.words(n: Node) -> str {
+    let out = ""
+    gather(n, mut out)
+    out
+}
+
+fn gather(n: Node, mut out: str) {
+    if n.kind is .Run { out.push(n.text) }
+    if n.kind is .Emoji { out.push(n.label) }
+    for kid in n.kids { gather(kid, mut out) }
+}
+
+/// The accessible name: the label, or the text inside.
+pub fn Node.name(n: Node) -> str { if n.label.is_empty() { n.words() } else { n.label.clone() } }
+
+/// The id of the first node of `kind` with the accessible name `name`, or 0. The topmost layer comes
+/// first, as for a person who sees a dialog over the rest.
+pub fn Node.find(n: Node, kind: Kind, name: str) -> u32 {
+    let layers: Vec<u32> = []
+    collect_layers(n, mut layers)
+    while layers.try_pop() is .Some(id) {
+        if n.at(id) is .Some(layer) {
+            let hit = find_in(layer, kind, name)
+            if hit != 0 { return hit }
+        }
+    }
+    find_in(n, kind, name)
+}
+
+priv fn collect_layers(n: Node, mut out: Vec<u32>) {
+    if n.kind is .Dialog | .Menu { out.push(n.id) }
+    for kid in n.kids { collect_layers(kid, mut out) }
+}
+
+priv fn find_in(n: Node, kind: Kind, name: str) -> u32 {
+    if n.kind == kind && n.name() == name { return n.id }
+    for kid in n.kids {
+        let id = find_in(kid, kind, name)
+        if id != 0 { return id }
+    }
+    0
+}
+
+/// The node with this id.
+pub fn Node.at(n: Node, id: u32) -> Option<view Node> {
+    if n.id == id { return .Some(n) }
+    for i in 0..n.kids.len() { if n.kids[i].at(id) is .Some(hit) { return .Some(hit) } }
+    .None
+}
+
+/// The nearest node around `id` that reacts to `e`, or 0: where an event of the browser ends up too.
+pub fn Node.hearer(n: Node, id: u32, e: Event) -> u32 {
+    if n.id == id { return if n.hears(e) { id } else { 0 } }
+    for kid in n.kids {
+        let hit = kid.hearer(id, e)
+        if hit != 0 { return hit }
+        if kid.holds(id) { return if n.hears(e) { n.id } else { 0 } }
+    }
+    0
+}
+
+pub fn Node.holds(n: Node, id: u32) -> bool {
+    if n.id == id { return true }
+    for kid in n.kids { if kid.holds(id) { return true } }
+    false
+}
+
+pub fn Node.count(n: Node, kind: Kind) -> u64 {
+    let c: u64 = if n.kind == kind { 1 } else { 0 }
+    for kid in n.kids { c += kid.count(kind) }
+    c
+}
+
+/// Every node that a keyboard or a screen reader cannot use because it has no name.
+pub fn Node.unnamed(n: Node) -> Vec<str> {
+    let out: Vec<str> = []
+    gather_unnamed(n, mut out)
+    out
+}
+
+priv fn gather_unnamed(n: Node, mut out: Vec<str>) {
+    let needs = n.kind is .Button | .Link | .Field | .Area | .Image | .Video | .Dialog | .Menu | .FilePick | .Feed | .Nav | .Form | .Emoji
+    if needs && n.name().trim().is_empty() { out.push("${n.kind} ${n.look}") }
+    for kid in n.kids { gather_unnamed(kid, mut out) }
+}
+
+/// The names of everything the Tab key visits, in order. An open dialog keeps the focus inside.
+pub fn Node.tabs(n: Node) -> Vec<str> {
+    let out: Vec<str> = []
+    let layers: Vec<u32> = []
+    collect_layers(n, mut layers)
+    if layers.try_pop() is .Some(id) && n.at(id) is .Some(layer) { gather_tabs(layer, mut out) } else { gather_tabs(n, mut out) }
+    out
+}
+
+priv fn gather_tabs(n: Node, mut out: Vec<str>) {
+    if n.kind is .Button | .Link | .Mention | .Field | .Area | .FilePick | .Feed && !n.has(DISABLED) { out.push(n.name()) }
+    if n.kind is .Spoiler && !n.has(SHOWN) { out.push(n.name()) }
+    for kid in n.kids { gather_tabs(kid, mut out) }
+}
+
+/// Every look the tree uses, for the test that each one is defined.
+pub fn Node.looks(n: Node, mut out: Set<str>) {
+    if !n.look.is_empty() { for l in n.look.split(" ") { let _ = out.insert(l.clone()) } }
+    for kid in n.kids { kid.looks(mut out) }
+}

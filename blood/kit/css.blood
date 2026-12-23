@@ -1,0 +1,118 @@
+/// The style sheet of the browser, written from the same looks that the desktop reads.
+namespace kit
+
+fn hex2(n: u32, mut out: str) {
+    let digits = "0123456789abcdef"
+    let hi = (n >> 4 & 15).to_u64()
+    let lo = (n & 15).to_u64()
+    out.push(digits[hi..hi + 1])
+    out.push(digits[lo..lo + 1])
+}
+
+pub fn hex(c: u32) -> str {
+    let out = "#"
+    hex2(c >> 16, mut out)
+    hex2(c >> 8, mut out)
+    hex2(c, mut out)
+    out
+}
+
+/// The custom properties of a theme, as `name` and value.
+pub fn Theme.vars(t: Theme) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    for i in 0..COLORS.len() {
+        let (c, name) = COLORS[i]
+        out.push(("--lr-$name", if c is .Scrim { "${hex(t.colors[i])}${if t.dark { "b8" } else { "73" }}" } else { hex(t.colors[i]) }))
+    }
+    let (a, b) = if t.dark { ("0.32", "0.5") } else { ("0.12", "0.18") }
+    out.push(("--lr-shadow-1", "0 8px 24px rgb(0 0 0 / $a)"))
+    out.push(("--lr-shadow-2", "0 16px 48px rgb(0 0 0 / $b)"))
+    out
+}
+
+fn var_of(c: Color) -> str { "var(--lr-${COLORS[place(c)].1})" }
+
+/// The whole sheet: both themes and every look.
+pub fn sheet(looks: Vec<Look>) -> str {
+    let out = "/* Written by host.web from the looks in Blood. Do not edit. */\n"
+    for (name, p) in [(":root", DARK), (":root[data-theme=light]", LIGHT)] {
+        out.push("$name{color-scheme:${if p.dark { "dark" } else { "light" }}")
+        for (key, value) in derive(p).vars() { out.push(";$key:$value") }
+        out.push("}\n")
+    }
+    for l in looks { l.is.css(l.name, mut out) }
+    out
+}
+
+fn px(n: u16) -> str { if n == 0 { "0" } else { "${n}px" } }
+
+fn size_css(axis: str, s: Size, mut out: str) {
+    match s {
+        .Auto => {}
+        .Fill => out.push("$axis:100%;flex-shrink:1;")
+        .Px(n) => out.push("$axis:${px(n)};")
+    }
+}
+
+fn Paint.css(p: Paint, s: Style, mut out: str) {
+    let bg = if p.bg is .None { s.bg } else { p.bg }
+    let ink = if p.ink is .None { s.ink } else { p.ink }
+    if p.toward > 0 { out.push("background:color-mix(in srgb,${var_of(bg)},${var_of(ink)} ${p.toward}%);") }
+    else if !(p.bg is .None) { out.push("background:${var_of(bg)};") }
+    if !(p.ink is .None) { out.push("color:${var_of(ink)};") }
+    if p.strong { out.push("font-weight:600;") }
+}
+
+fn state(name: str, on: str, p: Paint, s: Style, mut out: str) {
+    if p == (Paint {}) { return }
+    out.push(".$name$on{")
+    p.css(s, mut out)
+    out.push("}\n")
+}
+
+/// Writes the rules of one look.
+pub fn Style.css(s: Style, name: str, mut out: str) {
+    out.push(".$name{")
+    if s.row { out.push("display:flex;flex-direction:row;") }
+    size_css("width", s.w, mut out)
+    size_css("height", s.h, mut out)
+    if s.max_w > 0 { out.push("max-width:${px(s.max_w)};") }
+    if s.min_h > 0 { out.push("min-height:${px(s.min_h)};") }
+    if s.max_h > 0 { out.push("max-height:${px(s.max_h)};") }
+    if s.pad != (Pad {}) { out.push("padding:${px(s.pad.t)} ${px(s.pad.r)} ${px(s.pad.b)} ${px(s.pad.l)};") }
+    if s.gap > 0 { out.push("gap:${px(s.gap)};") }
+    match s.align { .Stretch => {}, .Start => out.push("align-items:flex-start;"), .Center => out.push("align-items:center;"), .End => out.push("align-items:flex-end;"), .Baseline => out.push("align-items:baseline;") }
+    match s.justify { .Start => {}, .Center => out.push("justify-content:center;"), .End => out.push("justify-content:flex-end;"), .Between => out.push("justify-content:space-between;") }
+    if !(s.bg is .None) { out.push("background:${var_of(s.bg)};") }
+    if !(s.ink is .None) { out.push("color:${var_of(s.ink)};") }
+    if !(s.line is .None) { out.push("border:1px solid ${var_of(s.line)};") }
+    if !(s.radius is .None) { out.push("border-radius:${px(s.radius.px())};") }
+    if s.shadow > 0 { out.push("box-shadow:var(--lr-shadow-${s.shadow});") }
+    if !(s.text is .Inherit) {
+        let (size, line, weight) = s.text.font()
+        out.push("font-size:${rem(size)};line-height:${rem(line)};font-weight:$weight;")
+        if s.text is .Caps { out.push("letter-spacing:.06em;text-transform:uppercase;") }
+    }
+    if s.strong { out.push("font-weight:600;") }
+    if s.center { out.push("text-align:center;") }
+    if s.cut { out.push("display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;") }
+    if s.scroll { out.push("overflow-y:auto;overscroll-behavior:contain;") }
+    match s.pin {
+        .No => {}
+        .TopEnd => out.push("position:absolute;top:0;inset-inline-end:0;")
+        .BottomEnd => out.push("position:absolute;bottom:0;inset-inline-end:0;")
+        .Bottom => out.push("position:absolute;bottom:0;inset-inline:0;margin-inline:auto;")
+    }
+    out.push("}\n")
+    if s.reveal { out.push("@media(hover:hover){.$name{opacity:0}:is(article,li):is(:hover,:focus-within) .$name,.$name:has([aria-expanded=true]){opacity:1}}\n") }
+    if s.hover != (Paint {}) {
+        out.push("@media(hover:hover){")
+        state(name, ":hover:not(:disabled)", s.hover, s, mut out)
+        out.push("}\n")
+    }
+    state(name, ":active:not(:disabled)", s.pressed, s, mut out)
+    state(name, ":is([aria-current],[aria-checked=true],[aria-expanded=true])", s.selected, s, mut out)
+}
+
+/// Sizes of text follow the size that the person set in the browser.
+fn rem(n: u16) -> str { "${n.to_f64() / 16.0}rem" }

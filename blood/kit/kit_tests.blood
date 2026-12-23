@@ -1,0 +1,53 @@
+namespace kit
+
+/// The colours of `docs/look/tokens.css`, which the designer's own script writes, in the order of `COLORS` without the scrim.
+const DARK_WANTED: [u32; 42] = [
+    0x17191a, 0x1d2021, 0x131617, 0x272b2d, 0x2a2c2d, 0x2e3131, 0x3a3d3e, 0x443b2a, 0x312c21, 0x311e1e, 0x332522, 0xeef0ee,
+    0xa4abb1, 0x5e6266, 0xf3b752, 0x111111, 0xf3b752, 0xf3b752, 0x8f302d, 0xffffff, 0xf39b98, 0x85d69b, 0xd8a657, 0xff7b5c,
+    0x111111, 0xff8264, 0x85d69b, 0xd8a657, 0xe5625e, 0x81878b, 0x2c3032, 0x737677, 0x0b0c0d, 0xffffff, 0x634336, 0x635636,
+    0x4e6336, 0x366349, 0x365d63, 0x364963, 0x433663, 0x633653
+]
+const LIGHT_WANTED: [u32; 42] = [
+    0xf8f5f0, 0xf4f0e9, 0xeee9e1, 0xece7df, 0xfcfbf9, 0xe3e0da, 0xd7d4ce, 0xf2e3c9, 0xf6ecda, 0xf0dfda, 0xf5e3d8, 0x252829,
+    0x565d64, 0xa7a9aa, 0xe8a638, 0x111111, 0x745623, 0xac7c2d, 0xb33b38, 0xffffff, 0xa12b29, 0x24683c, 0x75561d, 0xdb5b24,
+    0x111111, 0x96421e, 0x287a45, 0xa27e44, 0xc0392f, 0x808488, 0xdcd6cc, 0x86837e, 0x0b0c0d, 0xffffff, 0xead2c8, 0xeae0c8,
+    0xdaeac8, 0xc8ead6, 0xc8e5ea, 0xc8d6ea, 0xd2c8ea, 0xeac8dd
+]
+
+fn same(p: Palette, want: [u32]) {
+    let t = derive(p)
+    let i: u64 = 0
+    for (c, name) in COLORS {
+        if c is .Scrim { continue }
+        assert "$name ${hex(t.get(c))}" == "$name ${hex(want[i])}"
+        i += 1
+    }
+}
+
+test "both themes have the colours of the look" {
+    same(DARK, DARK_WANTED)
+    same(LIGHT, LIGHT_WANTED)
+}
+
+test "text can be read on every surface in any palette" {
+    let odd = Palette { dark: true, background: 0x3a2f55, panel: 0x4a3a60, surface: 0x5b4a70, rail: 0x2a2040, text: 0x9a90b0, muted: 0x7a7090, accent: 0x6a30c0, border: 0x504070 }
+    let t = derive(odd)
+    for on in [Color.Bg, .Panel, .Rail, .Field, .Raised, .Hover, .Selected] {
+        assert contrast(t.get(.Text), t.get(on)) >= 4.5
+        assert contrast(t.get(.Muted), t.get(on)) >= 4.5
+        assert contrast(t.get(.AccentText), t.get(on)) >= 4.5
+    }
+}
+
+test "a look becomes one rule per state" {
+    let out = ""
+    Style { row: true, w: .Fill, pad: sides(12, 8), bg: .Accent, ink: .OnAccent, radius: .Sm, hover: Paint { toward: 8 } }.css("button", mut out)
+    assert out == ".button{display:flex;flex-direction:row;width:100%;flex-shrink:1;padding:8px 12px 8px 12px;background:var(--lr-accent);color:var(--lr-on-accent);border-radius:4px;}\n@media(hover:hover){.button:hover:not(:disabled){background:color-mix(in srgb,var(--lr-accent),var(--lr-on-accent) 8%);}\n}\n"
+}
+
+test "every icon has an outline" {
+    for (name, d) in ICONS {
+        assert d.starts_with("M") || d.starts_with("m")
+        assert icon_svg(name, 0xffffff).contains(d)
+    }
+}

@@ -1,0 +1,17 @@
+namespace lang.accounts
+
+pub const SIGN_IN: lang.Text = lang.Text { de: "Anmelden", en: "Sign in" }
+pub const REGISTER: lang.Text = lang.Text { de: "Konto erstellen", en: "Create account" }
+pub const EMAIL: lang.Text = lang.Text { de: "E-Mail-Adresse", en: "Email address" }
+pub const PASSWORD: lang.Text = lang.Text { de: "Passwort", en: "Password" }
+pub const PASSWORD_HINT: lang.Text = lang.Text { de: "Mindestens 8 Zeichen", en: "At least 8 characters" }
+pub const NAME: lang.Text = lang.Text { de: "Anzeigename", en: "Display name" }
+pub const NAME_HINT: lang.Text = lang.Text { de: "So sehen dich andere. Du kannst ihn später ändern.", en: "This is how others see you. You can change it later." }
+pub const USERNAME: lang.Text = lang.Text { de: "Benutzername", en: "Username" }
+pub const USERNAME_HINT: lang.Text = lang.Text { de: "Kleine Buchstaben, Ziffern, Punkt und Unterstrich", en: "Lower-case letters, digits, full stop and underscore" }
+pub const NO_ACCOUNT: lang.Text = lang.Text { de: "Noch kein Konto?", en: "No account yet?" }
+pub const HAVE_ACCOUNT: lang.Text = lang.Text { de: "Schon ein Konto?", en: "Already have an account?" }
+pub const SIGN_OUT: lang.Text = lang.Text { de: "Abmelden", en: "Sign out" }
+/// Each language names itself, whatever the page speaks.
+pub const GERMAN: str = "Deutsch"
+pub const ENGLISH: str = "English"
