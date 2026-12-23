@@ -3,9 +3,9 @@
 namespace gelabber
 
 /// Every variable the program reads. `main` fetches them, so that this file needs no environment.
-pub const NAMES: [str; 9] = [
+pub const NAMES: [str; 11] = [
     "GELABBER_ADDRESS", "GELABBER_DATA", "GELABBER_PUBLIC", "GELABBER_WEB", "GELABBER_PROXIES", "GELABBER_LOG", "GELABBER_OPERATORS"
-    "GELABBER_MAIL", "GELABBER_MAIL_FROM"
+    "GELABBER_MAIL", "GELABBER_MAIL_FROM", "GELABBER_BACKUPS", "GELABBER_BACKUPS_KEEP"
 ]
 
 pub struct Settings {
@@ -14,6 +14,8 @@ pub struct Settings {
     /// Empty: no web client, only the desktop client can connect.
     web: str
     proxies: edge.Proxies
+    /// None: backups are made only by the command.
+    daily: Option<Daily>
     live: srv.live.Settings
 }
 
@@ -62,6 +64,9 @@ pub fn read(vars: Map<str, str>) -> Settings fails { Wrong } {
     let mail_from = of(vars, "GELABBER_MAIL_FROM") ?? "Gelabber <noreply@$host>"
     model.Account.check_email(jobs.bare(mail_from)) catch { _ => fail Wrong { name: "GELABBER_MAIL_FROM", advice: "write an address, such as Gelabber <noreply@example.org>" } }
     let web = of(vars, "GELABBER_WEB") ?? ""
+    let keep = std.num.parse_u64(of(vars, "GELABBER_BACKUPS_KEEP") ?? "14") ?? 0
+    if keep == 0 { fail Wrong { name: "GELABBER_BACKUPS_KEEP", advice: "write how many daily backups to keep, such as 14" } }
+    let daily: Option<Daily> = if of(vars, "GELABBER_BACKUPS") is .Some(folder) { .Some(Daily { folder, keep }) } else { .None }
     let fixed: Vec<model.Operator.Fixed> = []
     for name in NAMES {
         let value = match name {
@@ -73,11 +78,13 @@ pub fn read(vars: Map<str, str>) -> Settings fails { Wrong } {
             "GELABBER_LOG" => log.word()
             "GELABBER_OPERATORS" => std.text.join(operators, ", ")
             "GELABBER_MAIL" => plain_office(mail)
+            "GELABBER_BACKUPS" => of(vars, name) ?? ""
+            "GELABBER_BACKUPS_KEEP" => "$keep"
             _ => mail_from.clone()
         }
         fixed.push(model.Operator.Fixed { name: name.clone(), value, given: of(vars, name) is .Some(_) })
     }
-    Settings { address: at, data, web, proxies, live: srv.live.Settings { log, operators, mail, mail_from, fixed, ..live } }
+    Settings { address: at, data, web, proxies, daily, live: srv.live.Settings { log, operators, mail, mail_from, fixed, ..live } }
 }
 
 /// Where mail goes, without the name and the password.

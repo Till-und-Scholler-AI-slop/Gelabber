@@ -97,11 +97,12 @@ priv fn write_log(mut e: edge.Edge) needs { std.sys.Stdio } {
 
 /// A backup is done in small pieces between two turns, so nobody notices it.
 priv fn loop_until_stopped(mut e: edge.Edge, s: Settings, signals: std.sys.SignalWatcher) needs { sql.Db, sql.sqlite.Sqlite, jobs.Jobs, edge.Callers, Machine } fails { sql.Error, std.sys.IoError } {
-    let desk = new_desk(s.data)
+    let desk = new_desk(s)?
     defer close_desk(move desk)
     while !e.stopped() {
         e.turn(if e.app.backing_up { 0 } else { 1000 })?
         e.app.backing_up = work(mut desk)
+        report(mut desk, mut e.app.world)
         write_log(mut e)
         if std.sys.Signals.try_recv(signals)? is .Some(_) {
             say("stopping")
