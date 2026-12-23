@@ -78,6 +78,9 @@ fn second_life() -> Vec<Do> {
     ]
 }
 
+/// The first list on the screen, the conversation.
+fn list_of(c: host.window.Client) -> u32 { if c.desk.flow.feeds.is_empty() { 0 } else { c.desk.flow.feeds[0] } }
+
 fn done(mut r: ui.app.Runner<ui.app.Main, host.desk.Msg>, mut c: host.window.Client, folder: str, d: Do) -> bool needs { Needs } {
     let root: view view.Node = c.app.screen.root
     let m: host.desk.Msg = match d {
@@ -115,14 +118,15 @@ fn done(mut r: ui.app.Runner<ui.app.Main, host.desk.Msg>, mut c: host.window.Cli
             let hit = app.play.article(root, on)
             if hit == 0 { return false }
             let at = c.desk.rect_of(root, hit) ?? ui.Rect.zero()
-            let list = c.desk.rect_of(root, c.desk.flow.feed ?? 0) ?? ui.Rect.zero()
+            let list = list_of(c)
+            let box = c.desk.rect_of(root, list) ?? ui.Rect.zero()
             // A message has no menu before the server knows it.
-            host.window.tell(mut r, mut c, .Context { x: 200.0, y: at.y - list.y + 20.0 })
+            host.window.tell(mut r, mut c, .ContextRow { id: list, x: 200.0, y: at.y - box.y + 20.0 })
             return c.app.screen.root.count(.Menu) > 0
         }
         .Climb { until } => {
             if app.play.article(root, until) != 0 { return true }
-            host.window.tell(mut r, mut c, .Scroll { dy: -700.0 })
+            host.window.tell(mut r, mut c, .Scroll { id: list_of(c), dy: -700.0 })
             return false
         }
     }

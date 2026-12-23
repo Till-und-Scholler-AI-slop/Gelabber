@@ -14,6 +14,12 @@ struct Ctx {
     near: bool = false
     /// The name of the control around it says the words already.
     mute: bool = false
+    /// The pane or list around it that scrolls.
+    pane: u32 = 0
+    /// What somebody around it hears: the bits of `view.Event`, joined.
+    ears: u32 = 0
+    /// Inside a list, tabs or a group of choices, where the arrow keys walk.
+    walks: bool = false
 }
 
 fn Desk.ink(d: Desk, c: kit.Color) -> ui.Color {
@@ -33,16 +39,22 @@ fn radius(s: kit.Style, r: ui.Rect) -> f32 { std.num.min<f32>(s.radius.px().to_f
 
 /// Whether the node needs a box of its own.
 fn Desk.solid(d: Desk, n: view.Node, s: kit.Style) -> bool {
-    n.kind is .Button | .Link | .FilePick | .Field | .Area | .Image | .Icon | .Feed || s.scroll || s.shadow > 0 || !(s.pin is .No)
-        || n.kind is .Dialog | .Menu
+    button_like(n) || n.kind is .Field | .Area | .Image | .Icon | .Feed | .Slider | .Progress | .Grip || s.scroll || s.shadow > 0 || !(s.pin is .No)
+        || n.kind.is_layer() || n.id == d.seen || d.hides(n)
 }
 
-fn button_like(n: view.Node) -> bool { n.kind is .Button | .Link | .FilePick }
+/// Whether a row shows some of its controls only while the pointer is over it.
+fn Desk.hides(d: Desk, n: view.Node) -> bool { n.kind is .Item && d.reveals(n) }
+
+fn Desk.reveals(d: Desk, n: view.Node) -> bool {
+    for k in n.kids { if d.flow.style(k).reveal || d.reveals(k) { return true } }
+    false
+}
 
 /// The id that `pkg/ui` gives to the control `id`: the keys of the boxes around it.
 pub fn Desk.goal(d: Desk, root: view.Node, id: u32) -> Option<ui.Id> {
     for k in root.kids {
-        let from = if k.kind is .Dialog | .Menu { ui.key("root").index(k.id.to_u64()) } else { ui.key("root") }
+        let from = if k.kind.is_layer() { ui.key("root").index(k.id.to_u64()) } else { ui.key("root") }
         if d.path(k, id, from) is .Some(hit) { return .Some(hit) }
     }
     .None
@@ -53,18 +65,21 @@ fn Desk.path(d: Desk, n: view.Node, id: u32, from: ui.Id) -> Option<ui.Id> {
     let solid = d.solid(n, s)
     let at = from.index(n.id.to_u64())
     if n.id == id { return if solid { .Some(at.child("b")) } else { .None } }
-    let inner = if !solid { from } else if button_like(n) { at.child("c") } else if n.kind is .Feed { at.child("b").child("rows") } else if d.scrolls(n, s) { at.child("b").child("s").child("in") } else { at.child("b") }
+    if d.flow.texts.get_view(n.id) is .Some(p) {
+        let count: u64 = 0
+        for run in p.out.runs {
+            let tag = p.tag(run)
+            if tag & (T_LINK | T_MENTION | T_SPOILER | T_EMOJI) == 0 { continue }
+            count += 1
+            if tag & T_EMOJI == 0 && p.live[(tag >> 8).to_u64() - 1].id == id { return .Some((if solid { at.child("b") } else { from }).index(view.mix(n.id.to_u64(), count)).child("b")) }
+        }
+    }
+    let inner = if !solid { from } else if button_like(n) { at.child("c") } else if n.kind is .Feed { at.child("b").child("rows") } else { at.child("b") }
     for k in n.kids {
         let next = if n.kind is .Feed { inner.index(k.key).child("b") } else { inner }
         if d.path(k, id, next) is .Some(hit) { return .Some(hit) }
     }
     .None
-}
-
-fn Desk.scrolls(d: Desk, n: view.Node, s: kit.Style) -> bool {
-    if n.kind is .Feed { return false }
-    if !(s.scroll || n.kind is .Dialog | .Menu) { return false }
-    (d.flow.inner.lookup(n.id) ?? 0.0) > d.flow.at[n.id.to_u64()].h + 0.5
 }
 
 pub fn Desk.draw(d: Desk, a: app.shell.App, mut v: ui.View<Msg>) {
@@ -74,17 +89,25 @@ pub fn Desk.draw(d: Desk, a: app.shell.App, mut v: ui.View<Msg>) {
     // Before the window told its size nothing is laid out.
     if !d.flow.at.is_empty() {
         v.key(.Escape, ui.Mods {}, .Escape)
+        d.shortcuts(a, mut v)
         d.marks(root, Ctx {}, mut v)
         d.nodes(root, Ctx {}, mut v)
-        for k in root.kids { if k.kind is .Dialog | .Menu { d.layer(k, mut v) } }
+        for k in root.kids { if k.kind.is_layer() { d.layer(k, mut v) } }
+        d.over_all(root, mut v)
     }
     v.end(g)
 }
 
 fn Desk.layer(d: Desk, n: view.Node, mut v: ui.View<Msg>) {
     let s = d.flow.style(n)
+    if n.has(view.ASIDE) {
+        let g = v.open_stack_ix(n.id.to_u64(), ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { overlay: true, blocks_input: false }) })
+        d.box(n, s, Ctx {}, mut v)
+        v.end(g)
+        return
+    }
     let whole = s.w is .Fill && s.h is .Fill
-    let veil = v.style(ui.Style { overlay: true, blocks_input: true, bg: if n.kind is .Menu && d.w >= 720.0 || whole { .None } else { .Some(d.ink(.Scrim)) } })
+    let veil = v.style(ui.Style { overlay: true, blocks_input: true, bg: if n.kind is .Menu | .Popover && d.w >= 720.0 || whole { .None } else { .Some(d.ink(.Scrim)) } })
     let g = v.open_stack_ix(n.id.to_u64(), ui.Box { w: .Fill, h: .Fill, style: veil })
     v.rect("outside", ui.Box { w: .Fill, h: .Fill })
     v.on_click(.Escape)
@@ -93,12 +116,17 @@ fn Desk.layer(d: Desk, n: view.Node, mut v: ui.View<Msg>) {
     v.end(g)
 }
 
-fn Ctx.into(c: Ctx, n: view.Node, s: kit.Style, r: ui.Rect) -> Ctx { Ctx { e: c.e.enter(n, s), x: c.x + r.x, y: c.y + r.y, mute: c.mute || n.has(view.QUIET), ..c } }
+fn name_bit(n: view.Node) -> u32 {
+    for m in n.more { if m is .Drag { .. } { return DRAGS } }
+    0
+}
+
+fn Ctx.into(c: Ctx, n: view.Node, s: kit.Style, r: ui.Rect) -> Ctx { Ctx { e: c.e.enter(n, s), x: c.x + r.x, y: c.y + r.y, mute: c.mute || n.has(view.QUIET), ears: c.ears | n.bits | name_bit(n), walks: c.walks || n.kind is .Nav | .Group | .Tabs || n.kind is .List && !n.label.is_empty(), ..c } }
 
 /// Whether the node is out of sight for now: its row is not under the pointer, or the list is at its end.
 fn Desk.hidden(d: Desk, n: view.Node, s: kit.Style, c: Ctx) -> bool {
-    if n.kind is .Dialog | .Menu { return true }
-    if n.kind is .Button && s.pin is .Bottom { return !d.away }
+    if n.kind.is_layer() { return true }
+    if n.kind is .Button && s.pin is .Bottom { return !d.left }
     if !s.reveal { return false }
     if d.flow.coarse { return true }
     !c.near && !opened(n)
@@ -149,7 +177,8 @@ fn Desk.skin(d: Desk, n: view.Node, s: kit.Style, at: ui.Rect, c: Ctx, mut v: ui
 /// Width and colour of the border: thicker in the focus' colour around the text that is being written.
 fn Desk.border(d: Desk, n: view.Node, s: kit.Style) -> (f32, ui.Color) {
     let id = d.flow.editor.id
-    if id != 0 && !(s.line is .None) && (n.id == id || n.kind is .Form && n.at(id) is .Some(_)) { return (2.0, d.ink(.Focus)) }
+    if id != 0 && !(s.line is .None) && (n.id == id || (n.kind is .Form || n.look == "field-wrap") && n.at(id) is .Some(_)) { return (2.0, d.ink(.Focus)) }
+    if n.id == id && id != 0 && !(s.bg is .None) { return (2.0, d.ink(.Focus)) }
     if s.line is .None { return (0.0, ui.Color.clear()) }
     (1.0, d.ink(if n.has(view.INVALID) { .DangerText } else { s.line }))
 }
@@ -246,205 +275,16 @@ fn Desk.live(d: Desk, n: view.Node, p: Rich, c: Ctx, x: f32, y: f32, mut v: ui.V
 fn Desk.box(d: Desk, n: view.Node, s: kit.Style, up: Ctx, mut v: ui.View<Msg>) {
     let r = d.flow.at[n.id.to_u64()]
     let c = Ctx { x: 0.0, y: 0.0, ..up.into(n, s, r) }
-    // What stands over text must also be drawn over it.
-    let lifted = !(s.pin is .No) && !(n.kind is .Dialog | .Menu)
+    // What stands over text must also be drawn over it. A mark on a picture is only drawn after it.
+    let lifted = !(s.pin is .No) && !n.kind.is_layer() && !n.has(view.QUIET)
     let g = place_at(mut v, n.id.to_u64(), up.x + r.x, up.y + r.y, if lifted { v.style(ui.Style { overlay: true, blocks_input: false }) } else { v.style(ui.Style {}) })
     if n.kind is .Icon { d.icon(n, c, r, mut v) }
     else if n.kind is .Image { d.image(n, s, r, mut v) }
     else if button_like(n) { d.button(n, s, c, r, mut v) }
     else if n.kind is .Field | .Area { d.text_field(n, s, c, r, mut v) }
     else if n.kind is .Feed { d.list(n, c, r, mut v) }
+    else if n.kind is .Slider | .Grip { d.slider(n, s, c, r, mut v) }
+    else if n.kind is .Progress { d.progress(n, s, r, mut v) }
     else { d.panel(n, s, c, r, mut v) }
-    v.end(g)
-}
-
-fn Desk.icon(d: Desk, n: view.Node, c: Ctx, r: ui.Rect, mut v: ui.View<Msg>) {
-    let ink = if c.hot && !(c.e.over is .None) { c.e.over } else { c.e.ink }
-    match d.icons.lookup(icon_key(n.text, n.w, ink, d.dark)) {
-        .Some(id) => v.image("b", ui.Size { w: r.w, h: r.h }, id)
-        .None => v.rect("b", ui.Box { w: .Fixed { pt: r.w }, h: .Fixed { pt: r.h } })
-    }
-    v.decorative()
-}
-
-/// Names an uploaded icon.
-pub fn icon_key(name: str, size: u32, ink: kit.Color, dark: bool) -> u64 { view.mix(view.key_of(name), view.mix(size.to_u64(), ink.hash()) ^ (if dark { 1 } else { 0 })) }
-
-/// Names an uploaded picture. It is uploaded in the size it is shown in.
-pub fn picture_key(href: str, w: f32, h: f32) -> u64 { view.mix(view.key_of(href), view.mix(w.to_u64(), h.to_u64())) }
-
-fn Desk.image(d: Desk, n: view.Node, s: kit.Style, r: ui.Rect, mut v: ui.View<Msg>) {
-    let mask = v.style(ui.Style { bg: .Some(if s.h is .Fill { ui.Color.clear() } else { d.ink(.Field) }), radius: radius(s, r), clip_children: true, transition: .Snap })
-    let g = v.open_stack("b", ui.Box { w: .Fixed { pt: r.w }, h: .Fixed { pt: r.h }, style: mask })
-    if d.pictures.lookup(picture_key(n.href, r.w, r.h)) is .Some(id) {
-        v.image("i", ui.Size { w: r.w, h: r.h }, id)
-        v.describe(0, n.label)
-    }
-    v.end(g)
-}
-
-fn Desk.button(d: Desk, n: view.Node, s: kit.Style, c: Ctx, r: ui.Rect, mut v: ui.View<Msg>) {
-    let off = n.has(view.DISABLED)
-    let on = n.has(view.SELECTED) || n.has(view.EXPANDED)
-    let bg = if on { d.fill(s.selected, s) ?? d.ink(s.bg) } else { d.ink(s.bg) }
-    let (bw, line) = d.border(n, s)
-    let st = v.style(ui.Style {
-        bg: .Some(bg)
-        hover_bg: if off { .Some(bg) } else { .Some(d.fill(s.hover, s) ?? bg) }
-        pressed_bg: if off { .Some(bg) } else { .Some(d.fill(s.pressed, s) ?? d.fill(s.hover, s) ?? bg) }
-        border_w: bw, border: .Some(line), hover_border: .Some(line), pressed_border: .Some(line)
-        radius: radius(s, r), color: .Some(ui.Color.clear()), font: ui.Font.sized(1.0, ui.FACE_REGULAR), pad: ui.Insets.zero(), skip_text_measure: true, transition: .Snap
-    })
-    let me = v.scope_id().child("b")
-    let msg = if n.kind is .Link && !n.href.is_empty() { Msg.Open { href: n.href.clone() } } else { Msg.Press { id: n.id } }
-    v.button_box("b", n.name(), .Fixed { pt: r.w }, .Fixed { pt: r.h }, st, move msg)
-    v.describe((if on { ui.SELECTED } else { 0 }) | (if n.has(view.EXPANDED) { ui.EXPANDED } else { 0 }) | (if off { ui.DISABLED } else { 0 }), "")
-    let inner = Ctx { hot: !off && v.is_hovered(me), mute: true, ..c }
-    let over = v.style(ui.Style { clip_children: !(s.radius is .Full) })
-    let g = v.open_stack("c", ui.Box { w: .Fixed { pt: r.w }, h: .Fixed { pt: r.h }, style: over })
-    if n.has(view.BUSY) { d.spinner(s, inner, r, mut v) }
-    d.inside(n, s, inner, mut v)
-    d.nodes_inside(n, s, inner, mut v)
-    v.end(g)
-}
-
-/// Three dots for a control at work. They stand still, so that a waiting window needs no frames.
-fn Desk.spinner(d: Desk, s: kit.Style, c: Ctx, r: ui.Rect, mut v: ui.View<Msg>) {
-    let x = s.pad.l.to_f32() + 1.0
-    for i in 0..3u64 { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x + i.to_f32() * 5.0, (r.h - 4.0) / 2.0, 4.0, 4.0), fill: d.ink(c.e.ink), radius: 2.0 }) }
-}
-
-fn Desk.text_field(d: Desk, n: view.Node, s: kit.Style, c: Ctx, r: ui.Rect, mut v: ui.View<Msg>) {
-    let (bw, line) = d.border(n, s)
-    let st = v.style(ui.Style { bg: .Some(d.ink(s.bg)), border_w: bw, border: .Some(line), radius: radius(s, r), clip_children: true, transition: .Snap })
-    let g = v.open_stack("b", ui.Box { w: .Fixed { pt: r.w }, h: .Fixed { pt: r.h }, style: st })
-    v.describe_field(n.label, if n.has(view.SECRET) { dots(n.text) } else { n.text.clone() })
-    let (l, t, _, _) = insets(n, s)
-    let mine = d.flow.editor.id == n.id
-    let ed: view Editor = d.flow.editor
-    let x = if mine { l - ed.dx } else { l }
-    let y = if mine { t - ed.dy } else { t }
-    if d.flow.texts.get_view(n.id) is .Some(p) {
-        // One line stands in the middle of its field.
-        if n.kind is .Field { y = (r.h - p.field_h()) / 2.0 }
-        if mine { for m in ed.marks { let _ = v.paint_rect(ui.PaintRect { at: m.offset(x, y), fill: ui.Color { a: 0.35, ..d.ink(.Accent) } }) } }
-        let hint = n.kind is .Area && n.text.is_empty() && !(mine && !ed.preedit.is_empty())
-        let cc = if hint { Ctx { e: Env { ink: .Muted, ..c.e }, ..c } } else { c }
-        d.words(p, cc, x, y, false, mut v)
-        if mine { let _ = v.paint_rect(ui.PaintRect { at: ed.caret_box.offset(x, y), fill: d.ink(.Text) }) }
-        d.live(n, p, Ctx { mute: true, ..cc }, x, y, mut v)
-    }
-    v.end(g)
-    let id = n.id
-    let off = n.has(view.DISABLED)
-    let many = n.kind is .Area
-    v.on_input() { move e => if off { .Pass } else { typed(id, many, move e, x, y) } }
-}
-
-/// What an event means to a field. `x` and `y` are where its text starts.
-fn typed(id: u32, many: bool, move e: ui.InputEvent, x: f32, y: f32) -> ui.Reply<Msg> {
-    match e.kind {
-        .Down { button: .Left, clicks } => .Send(.Edit { id, op: .Click { x: e.x - x, y: e.y - y, extend: e.mods.shift, clicks } })
-        .Move => .Send(.Edit { id, op: .DragTo { x: e.x - x, y: e.y - y } })
-        .Text { text } => .Send(.Edit { id, op: .Type { text: text.clone() } })
-        .Composing { text, caret } => .Send(.Edit { id, op: .Preedit { text: text.clone(), caret } })
-        .Focus => .Send(.Focus { id })
-        .Blur => .Send(.Blur { id })
-        .Key { key, .. } => {
-            if key is .Enter { return if many && e.mods.shift { .Send(.Edit { id, op: .Type { text: "\n" } }) } else { .Send(.Enter { id }) } }
-            if key_edit(key, e.mods) is .Some(op) { .Send(.Edit { id, op: move op }) } else { .Pass }
-        }
-        _ => .Pass
-    }
-}
-
-fn Desk.list(d: Desk, n: view.Node, c: Ctx, r: ui.Rect, mut v: ui.View<Msg>) {
-    let clip = v.style(ui.Style { clip_children: true, transition: .Snap })
-    let g = v.open_stack("b", ui.Box { w: .Fixed { pt: r.w }, h: .Fixed { pt: r.h } })
-    v.describe(0, n.label)
-    let l = v.open_list("rows", ui.Box { w: .Fixed { pt: r.w }, h: .Fixed { pt: r.h }, style: clip }, ui.ListAt { first: d.first, end: d.first + n.kids.len(), anchor: d.first, top: d.top, sticky: .None, count: d.count })
-    for k in n.kids {
-        let at = d.flow.at[k.id.to_u64()]
-        let row = v.open_stack_ix(k.key, ui.Box { w: .Fixed { pt: r.w }, h: .Fixed { pt: at.h } })
-        let b = v.open_stack("b", ui.Box { w: .Fixed { pt: r.w }, h: .Fixed { pt: at.h } })
-        let inner = Ctx { x: -at.x, y: -at.y, near: k.key == d.over || k.key == d.cursor, ..c }
-        d.marks(k, inner, mut v)
-        d.nodes(k, inner, mut v)
-        v.end(b)
-        v.end(row)
-    }
-    v.end(l)
-    if d.total > r.h + 1.0 {
-        let len = std.num.max<f32>(32.0, r.h * r.h / d.total)
-        let top = (r.h - len) * d.above / (d.total - r.h)
-        let t = place_at(mut v, 1, r.w - 9.0, top, v.style(ui.Style { overlay: true, blocks_input: false }))
-        v.rect("thumb", ui.Box { w: .Fixed { pt: 6.0 }, h: .Fixed { pt: len }, style: v.style(ui.Style { bg: .Some(ui.Color { a: 0.5, ..d.ink(.Outline) }), radius: 3.0, transition: .Snap }) })
-        v.decorative()
-        v.end(t)
-    }
-    v.end(g)
-    let over = d.over
-    let root: view view.Node = n
-    v.on_input() { move e =>
-        match e.kind {
-            .Wheel { dy, .. } => .Send(.Scroll { dy })
-            .Move => if d.key_under(root, e.y) == over { .Pass } else { .Send(.Over { y: e.y }) }
-            .Leave => if over == 0 { .Pass } else { .Send(.Out) }
-            .Down { button: .Right, .. } => .Send(.Context { x: e.x, y: e.y })
-            .Key { key, .. } => match key {
-                .PageUp => .Send(.Pages { n: -1 })
-                .PageDown => .Send(.Pages { n: 1 })
-                .Home => .Send(.ToStart)
-                .End => .Send(.ToEnd)
-                .Up => .Send(.Walk { by: -1 })
-                .Down => .Send(.Walk { by: 1 })
-                .Enter => .Send(.Pick)
-                _ => .Pass
-            }
-            _ => .Pass
-        }
-    }
-}
-
-fn Desk.key_under(d: Desk, feed: view.Node, y: f32) -> u64 { key_at(d.row_at(feed, y)) }
-
-/// A box that only holds others: a pane that scrolls, a bar over text, a dialog or a menu.
-fn Desk.panel(d: Desk, n: view.Node, s: kit.Style, c: Ctx, r: ui.Rect, mut v: ui.View<Msg>) {
-    let (bw, line) = d.border(n, s)
-    let rad = radius(s, r)
-    // A sheet touches the lower edge of the window.
-    let low = n.kind is .Dialog | .Menu && r.y + r.h >= d.h - 0.5
-    let deep = s.shadow.to_f32()
-    let a: f32 = if d.dark { 0.3 } else { 0.14 }
-    let st = v.style(ui.Style {
-        bg: .Some(d.ink(s.bg)), border_w: bw, border: .Some(line), radius: rad
-        radii: if low { .Some(ui.CornerRadii { tl: rad, tr: rad }) } else { .None }
-        shadow_blur: 24.0 * deep, shadow_dy: 8.0 * deep, shadow_alpha: if deep > 0.0 { a } else { 0.0 }
-        clip_children: s.scroll || n.kind is .Dialog | .Menu, transition: .Snap
-    })
-    let g = v.open_stack("b", ui.Box { w: .Fixed { pt: r.w }, h: .Fixed { pt: r.h }, style: st })
-    if n.kind is .Dialog {
-        v.describe_dialog()
-        v.describe(0, n.label)
-    } else if !n.label.is_empty() { v.describe(0, n.label) }
-    if n.kind is .Dialog | .Menu { v.key(.Escape, ui.Mods {}, .Escape) }
-    if n.kind is .Menu {
-        v.key(.Down, ui.Mods {}, .Choose { by: 1 })
-        v.key(.Up, ui.Mods {}, .Choose { by: -1 })
-        v.key(.Home, ui.Mods {}, .ChooseEnd { last: false })
-        v.key(.End, ui.Mods {}, .ChooseEnd { last: true })
-    }
-    if d.scrolls(n, s) {
-        let high = d.flow.inner.lookup(n.id) ?? r.h
-        let sc = v.open_scroll("s", ui.Box { w: .Fill, h: .Fill })
-        let g2 = v.open_stack("in", ui.Box { w: .Fixed { pt: r.w }, h: .Fixed { pt: high } })
-        d.inside(n, s, c, mut v)
-        d.nodes_inside(n, s, c, mut v)
-        v.end(g2)
-        v.end(sc)
-    } else {
-        d.inside(n, s, c, mut v)
-        d.nodes_inside(n, s, c, mut v)
-    }
     v.end(g)
 }
