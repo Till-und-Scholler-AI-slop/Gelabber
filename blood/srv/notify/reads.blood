@@ -10,7 +10,7 @@ priv fn floor(w: srv.live.World, user: model.Id<model.User>, room: model.Id<mode
     let .Some(r) = w.rooms.get_view(room) else { return 0 }
     let .Some(server) = r.server else { return 0 }
     let .Some(c) = w.servers.get_view(server) else { return 0 }
-    if c.members.get_view(user) is .Some(since) { srv.live.first_id(since.to_owned()) } else { 0 }
+    if c.members.get_view(user) is .Some(seat) { model.first_id<model.Message>(seat.member.joined_ms).n } else { 0 }
 }
 
 priv fn upto(w: srv.live.World, user: model.Id<model.User>, room: model.Id<model.Room>) -> i64 needs { sql.Db } fails { sql.Error } {
@@ -97,7 +97,7 @@ priv fn put_back(mut w: srv.live.World, user: model.Id<model.User>, m: model.Not
 /// Every room with messages that this person sees.
 priv fn rooms_seen(w: srv.live.World, user: model.Id<model.User>) -> Vec<model.Room> {
     let out: Vec<model.Room> = []
-    for r in w.rooms.values_view() { if !(r.kind is .Category) && srv.live.may(w, user, .See, .Room(r.id)) { out.push(r.clone()) } }
+    for r in w.rooms.values_view() { if !(r.kind is .Category) && srv.live.sees(w, user, r.id) { out.push(r.clone()) } }
     out
 }
 

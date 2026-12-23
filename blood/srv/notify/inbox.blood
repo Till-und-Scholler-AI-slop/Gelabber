@@ -31,7 +31,7 @@ priv fn peek(w: srv.live.World, user: model.Id<model.User>, rooms: Vec<model.Id<
     if rooms.len() > PEEK_ROOMS { fail .Bad { field: .Room, why: .Long } }
     let out: Vec<model.Message> = []
     for room in rooms {
-        if !srv.live.may(w, user, .See, .Room(room)) { continue }
+        if !srv.live.sees(w, user, room) { continue }
         let after = upto(w, user, room)?
         let lines = sql"SELECT id, room, author, text, made_ms, edited_ms FROM messages WHERE room = $room AND pos > $after ORDER BY pos DESC LIMIT $PEEK_LOOK".query_as<Line>()?.filter { l => l.author != user }
         lines.truncate(PEEK_LINES)
@@ -45,7 +45,7 @@ priv fn peek(w: srv.live.World, user: model.Id<model.User>, rooms: Vec<model.Id<
 /// Messages of the last 30 days that called this person in a place they still see.
 priv fn mentions(w: srv.live.World, user: model.Id<model.User>, before: Option<model.Id<model.Message>>) -> model.Notify.Reply needs { sql.Db, std.sys.Clock } fails { sql.Error } {
     let end = match before { .Some(m) => m.n, .None => std.i64.MAX }
-    let first = srv.live.first_id(srv.live.now_ms() - MENTIONS_MS)
+    let first = model.first_id<model.Message>(srv.live.now_ms() - MENTIONS_MS).n
     // Everything that can stand for them, each a range of the index.
     let names: Vec<i64> = [user.n]
     for s in w.servers_of(user) {
@@ -68,7 +68,7 @@ priv fn mentions(w: srv.live.World, user: model.Id<model.User>, before: Option<m
             break
         }
         for l in sql"SELECT id, room, author, text, made_ms, edited_ms FROM messages WHERE id = $id".query_as<Line>()? {
-            if l.author != user && srv.live.may(w, user, .See, .Room(l.room)) { out.push(message_of(l)?) }
+            if l.author != user && srv.live.sees(w, user, l.room) { out.push(message_of(l)?) }
         }
     }
     let people = authors(w, out)

@@ -60,13 +60,13 @@ test "SRV-130 a manager sees all links that work, the newest first, and revokes 
         let rafis = link(mut s, rafi, model.Invite.Terms { uses: .Some(5) })?
         let .Yes(.Invite(.List(all))) = ask(mut s, till, .Invite(.List { server }))? else { assert false }
         assert all.len() == 2 && all[0].code == rafis && all[0].maker.id == rafi.user && all[0].terms.uses == .Some(5) && all[1].code == tills
-        assert (try ask(mut s, rafi, .Invite(.List { server }))) == .Err(.Forbidden)
-        assert (try ask(mut s, rafi, revoke_it(tills))) == .Err(.Forbidden)
+        assert (try ask(mut s, rafi, .Invite(.List { server }))) == .Err(.Denied(.Lacks(.ManageServer)))
+        assert (try ask(mut s, rafi, revoke_it(tills))) == .Err(.Denied(.Lacks(.ManageServer)))
         // Who is not in the server learns nothing about the link that they hold.
         assert (try ask(mut s, eva, revoke_it(tills))) == .Err(.Missing)
         assert ask(mut s, eva, take_it(rafis))? == .Yes(.Invite(.In(server)))
         assert ask(mut s, rafi, revoke_it(rafis))? == .Yes(.Done)
-        assert srv.live.may(s.world, eva.user, .See, .Server(server))
+        assert srv.live.is_member(s.world, eva.user, server)
         assert ask(mut s, till, revoke_it(tills))? == .Yes(.Done)
         assert ask(mut s, till, .Invite(.List { server }))? == .Yes(.Invite(.List([])))
         assert (try ask(mut s, till, revoke_it(old))).is_ok()
@@ -81,7 +81,7 @@ test "SRV-131 a manager revokes all links at once and hears how many" {
         let eva = s.eva.clone()
         let server = s.server
         let codes = [link(mut s, till, model.Invite.Terms {})?, link(mut s, rafi, model.Invite.Terms {})?]
-        assert (try ask(mut s, rafi, .Invite(.RevokeAll { server }))) == .Err(.Forbidden)
+        assert (try ask(mut s, rafi, .Invite(.RevokeAll { server }))) == .Err(.Denied(.Lacks(.ManageServer)))
         assert ask(mut s, till, .Invite(.RevokeAll { server }))? == .Yes(.Invite(.Revoked { count: 2 }))
         for code in codes { assert (try ask(mut s, eva, take_it(code))) == .Err(.Missing) }
         assert ask(mut s, till, .Invite(.RevokeAll { server }))? == .Yes(.Invite(.Revoked { count: 0 }))

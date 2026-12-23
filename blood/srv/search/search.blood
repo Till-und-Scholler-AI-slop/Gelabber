@@ -25,7 +25,10 @@ pub fn handle(mut w: srv.live.World, who: srv.live.Actor, move cmd: model.Search
 priv struct Area { room: model.Id<model.Room>, first: i64 }
 
 /// Where a room begins for somebody, or nothing when they may not read it.
-priv fn begins(w: srv.live.World, user: model.Id<model.User>, room: model.Id<model.Room>) -> Option<i64> { if srv.live.may(w, user, .See, .Room(room)) { .Some(0) } else { .None } }
+priv fn begins(w: srv.live.World, user: model.Id<model.User>, room: model.Id<model.Room>) -> Option<i64> {
+    let a: Option<rights.Access> = try srv.live.access(w, user, room)
+    match a { .Some(x) => .Some(srv.live.first_seen(x)), .None => .None }
+}
 
 priv fn areas(w: srv.live.World, user: model.Id<model.User>, place: model.Search.Place) -> Vec<Area> fails { model.Refusal } {
     let out: Vec<Area> = []
@@ -138,8 +141,8 @@ priv fn find(w: srv.live.World, user: model.Id<model.User>, q: model.Search) -> 
         if alternatives[i].is_empty() { alternatives[i].push(mark.Want { entries: [ALL.clone()], begins: "" }) }
     }
     let s = Span { above: 0, below: std.i64.MAX, oldest_first: q.oldest_first }
-    if q.since_ms is .Some(ms) { s.above = srv.live.first_id(ms) - 1 }
-    if q.until_ms is .Some(ms) { s.below = srv.live.first_id(ms) }
+    if q.since_ms is .Some(ms) { s.above = model.first_id<model.Message>(ms).n - 1 }
+    if q.until_ms is .Some(ms) { s.below = model.first_id<model.Message>(ms).n }
     if q.beyond is .Some(id) { if q.oldest_first { s.above = std.num.max(s.above, id.n) } else { s.below = std.num.min(s.below, id.n) } }
 
     let places: Vec<i64> = []
@@ -189,8 +192,8 @@ priv fn titled(w: srv.live.World, user: model.Id<model.User>, q: model.Search, w
     if words.is_empty() || q.from.is_some() || q.mentions.is_some() || !q.has.is_empty() { return out }
     for a in areas(w, user, q.place)? {
         let .Some(r) = w.rooms.get_view(a.room) else { continue }
-        let since = std.num.max(a.first, match q.since_ms { .Some(ms) => srv.live.first_id(ms), .None => 0 })
-        let until = match q.until_ms { .Some(ms) => srv.live.first_id(ms), .None => std.i64.MAX }
+        let since = std.num.max(a.first, match q.since_ms { .Some(ms) => model.first_id<model.Message>(ms).n, .None => 0 })
+        let until = match q.until_ms { .Some(ms) => model.first_id<model.Message>(ms).n, .None => std.i64.MAX }
         if r.kind == .Post && r.id.n >= since && r.id.n < until && words.finds(r.name) { out.push(r.id) }
     }
     out.sort_by { a, b => b.n.cmp(a.n) }

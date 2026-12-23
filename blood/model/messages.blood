@@ -4,6 +4,19 @@ namespace model
 pub const MESSAGE_TEXT_MOST: u64 = 2000
 pub const MESSAGE_FILES_MOST: u64 = 10
 pub const MESSAGE_PAGE: i64 = 50
+/// Messages to each side of the one that somebody jumps to.
+pub const MESSAGE_AROUND: i64 = 30
+
+/// Different emoji under one message.
+pub const REACTIONS_MOST: u64 = 20
+pub const PINS_MOST: u64 = 50
+/// Rooms that one message is forwarded to at once.
+pub const FORWARD_MOST: u64 = 5
+/// People that `@here` and the roles of one message reach, each.
+pub const CROWD_MOST: u64 = 250
+/// A person who stopped writing is no longer shown as writing after this.
+/// A client says at most this often that its person is writing.
+pub const TYPING_EVERY_MS: i64 = 3000
 
 @derive(Eq, Show, std.Json)
 pub struct Message {
@@ -11,11 +24,70 @@ pub struct Message {
     room: Id<Room>
     author: Id<User>
     text: str
+    @std.Json(omit_empty: true)
     files: Vec<File> = []
     made_ms: i64
+    @std.Json(omit_empty: true)
     edited_ms: Option<i64> = .None
     @std.Json(omit_empty: true)
+    answers: Option<Message.Original> = .None
+    @std.Json(omit_empty: true)
+    forwarded: Option<Message.Origin> = .None
+    /// The app wrote it. `author` is whom it is about.
+    @std.Json(omit_empty: true)
+    line: Option<Message.Line> = .None
+    @std.Json(omit_empty: true)
     calls: Option<Message.Calls> = .None
+    /// In the order in which each emoji was used first.
+    @std.Json(omit_empty: true)
+    reactions: Vec<Message.Reaction> = []
+    @std.Json(omit_empty: true)
+    pinned_ms: Option<i64> = .None
+}
+
+/// A poll, a forwarded message or a line of the app does not change.
+pub fn Message.is_fixed(m: Message) -> bool { m.line.is_some() || m.forwarded.is_some() }
+
+/// What a message answers, as this reader may know it. `text` is one line and may hold tokens.
+@derive(Eq, Show, std.Json)
+pub struct Message.Original {
+    id: Id<Message>
+    what: Message.Shape
+    @std.Json(omit_empty: true)
+    author: Option<Id<User>> = .None
+    @std.Json(omit_empty: true)
+    text: str = ""
+}
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum Message.Shape {
+    Text
+    Picture
+    File
+    /// A line of the app.
+    Line
+    Deleted
+    /// From before this reader came, where they may not read that.
+    Hidden
+}
+
+/// Where a message comes from. The place is named only to readers who can go there.
+@derive(Eq, Show, std.Json)
+pub enum Message.Origin {
+    Elsewhere
+    From { room: Id<Room>, message: Id<Message> }
+}
+
+@derive(Eq, Show, std.Json)
+pub enum Message.Line {
+    /// Somebody came to the server.
+    Joined
+    /// `lasted_ms` is absent for a call that nobody took.
+    Call { lasted_ms: Option<i64> }
+    PollEnded { poll: Id<Message>, question: str }
+    GroupNamed { name: str }
+    GroupAdded { by: Id<User> }
+    GroupLeft
 }
 
 /// Whom a message calls, after the server asked who may call and who can read it. Everybody else
@@ -33,31 +105,102 @@ pub struct Message.Calls {
     here: Vec<Id<User>> = []
 }
 
+pub fn Message.Calls.is_empty(c: Message.Calls) -> bool { c.people.is_empty() && c.roles.is_empty() && !c.everyone && c.here.is_empty() }
+
+/// `emoji` is one emoji, or the token of a server's own: `<:name:id>`.
+@derive(Eq, Show, std.Json)
+pub struct Message.Reaction {
+    emoji: str
+    count: i64
+    /// The reader is among them.
+    mine: bool
+    /// Some of them, the first ones where possible.
+    first: Vec<Id<User>>
+}
+
+/// How many names a reaction carries.
+pub const REACTION_NAMES: i64 = 3
+
+/// Notes a reaction that came or went. False if that changed nothing.
+pub fn Message.react(mut m: Message, emoji: str, user: Id<User>, me: Id<User>, on: bool) {
+    for i in 0..m.reactions.len() {
+        if m.reactions[i].emoji != emoji { continue }
+        if on {
+            m.reactions[i].count += 1
+            if m.reactions[i].first.len().to_i64() < REACTION_NAMES { m.reactions[i].first.push(user) }
+        } else {
+            m.reactions[i].count -= 1
+            let first: Vec<Id<User>> = []
+            for u in m.reactions[i].first { if u != user { first.push(u) } }
+            m.reactions[i].first = move first
+        }
+        if user == me { m.reactions[i].mine = on }
+        if m.reactions[i].count <= 0 { m.reactions.retain { r => r.emoji != emoji } }
+        return
+    }
+    if on { m.reactions.push(Message.Reaction { emoji: emoji.clone(), count: 1, mine: user == me, first: [user] }) }
+}
+
+/// Why a message went out with less than its author wrote.
+@derive(Copy, Eq, Show, std.Json)
+pub enum Message.Notice {
+    /// More people or roles were named than one message calls.
+    LeftOut
+    /// `@everyone` came too often and called nobody.
+    CrowdTooOften
+}
+
 /// Which part of a room's history. Pages run from old to new.
 @derive(Eq, Show, std.Json)
 pub enum Message.Part {
     Newest
     Before(Id<Message>)
     After(Id<Message>)
-    /// Half a page to each side of the message.
+    /// The message with those around it.
     Around(Id<Message>)
 }
 
 @derive(Eq, Show, std.Json)
 pub enum Message.Command {
     /// `key` is made up by the client. The same command sent twice then posts once.
-    Send { key: str, room: Id<Room>, text: str, files: Vec<Id<File>> = [] }
-    Edit { id: Id<Message>, text: str }
+    Send { key: str, room: Id<Room>, text: str, files: Vec<Id<File>> = [], answers: Option<Message.Answer> = .None }
+    /// Files that are not in `files` go for good. Without a list all stay.
+    Edit { id: Id<Message>, text: str, files: Option<Vec<Id<File>>> = .None }
     Delete { id: Id<Message> }
     Read { room: Id<Room>, part: Message.Part }
+    Forward { key: str, id: Id<Message>, room: Id<Room> }
+    React { id: Id<Message>, emoji: str }
+    /// One's own without `user`, else as a moderator.
+    Unreact { id: Id<Message>, emoji: str, user: Option<Id<User>> }
+    /// As a moderator: everybody's with this emoji.
+    ClearReaction { id: Id<Message>, emoji: str }
+    /// Who used the emoji.
+    Reactors { id: Id<Message>, emoji: str }
+    Pin { id: Id<Message> }
+    Unpin { id: Id<Message> }
+    /// The pinned messages, the newest pin first. The reader has seen them then.
+    Pins { room: Id<Room> }
+    /// This person is writing.
+    Typing { room: Id<Room> }
+    /// How many people `@everyone` would call here.
+    Crowd { room: Id<Room> }
 }
+
+/// The message that another one answers. `call` tells its author.
+@derive(Eq, Show, std.Json)
+pub struct Message.Answer { id: Id<Message>, call: bool = true }
 
 @derive(Eq, Show, std.Json)
 pub enum Message.Reply {
-    Sent(Message)
-    /// `older` and `newer` say whether the room has more in that direction.
-    Page { messages: Vec<Message>, people: Vec<User>, older: bool, newer: bool }
+    Sent { message: Message, notice: Option<Message.Notice> }
+    /// `older` and `newer` say whether the room has more in that direction, `new_pin` that the
+    /// reader has not looked at the newest pin.
+    Page { messages: Vec<Message>, people: Vec<User>, older: bool, newer: bool, new_pin: bool }
+    People(Vec<User>)
+    Pins { messages: Vec<Message>, people: Vec<User> }
+    Crowd(i64)
 }
+
 
 @derive(Eq, Show, std.Json)
 pub enum Message.Event {
@@ -65,6 +208,16 @@ pub enum Message.Event {
     New { message: Message, key: str }
     Edited(Message)
     Deleted { room: Id<Room>, id: Id<Message> }
+    /// Somebody added a reaction, or it is gone.
+    Reacted { room: Id<Room>, id: Id<Message>, emoji: str, user: Id<User>, on: bool }
+    /// Nobody has this emoji under the message any more.
+    ReactionCleared { room: Id<Room>, id: Id<Message>, emoji: str }
+    Pinned { room: Id<Room>, id: Id<Message>, at_ms: i64, by: Id<User> }
+    Unpinned { room: Id<Room>, id: Id<Message> }
+    /// The reader looked at the pins on another device.
+    PinsSeen(Id<Room>)
+    /// `for_ms` is how long to show it.
+    Typing { room: Id<Room>, user: Id<User>, for_ms: i64 }
 }
 
 /// The text as it is stored. A message needs text or a file.

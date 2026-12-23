@@ -12,7 +12,10 @@ pub fn Core.is_called(c: Core, m: model.Message) -> bool {
     m.author != c.me && notice.calls_them(calls, c.me, c.my_roles(room.server), c.rule(room).no_everyone)
 }
 
-fn Core.my_roles(c: Core, server: Option<model.Id<model.Server>>) -> Vec<model.Id<model.Role>> { [] }
+fn Core.my_roles(c: Core, server: Option<model.Id<model.Server>>) -> Vec<model.Id<model.Role>> {
+    let .Some(id) = server else { return [] }
+    match c.member(id, c.me) { .Some(m) => m.roles, .None => [] }
+}
 
 /// What the entry of a room shows. Nothing for the one that is being read.
 pub fn Core.badge(c: Core, room: model.Room) -> notice.Badge {

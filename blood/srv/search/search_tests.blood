@@ -3,7 +3,7 @@ namespace srv.search
 /// In 2027, because ids count from 2026.
 priv fn stage() -> srv.live.Stage needs { sql.Db, sql.sqlite.Sqlite, std.sys.Clock, std.sys.Clock.TestControl, std.sys.Random } fails { sql.Error, store.Mismatch } {
     std.sys.Clock.Test.advance(std.time.nanos(1_800_000_000_000_000_000))
-    srv.live.Stage.open([srv.messages.tables(), tables()])?
+    srv.live.Stage.open([srv.post.tables(), tables()])?
 }
 
 /// Runs a command, and this package hears what was told.

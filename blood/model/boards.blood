@@ -1,0 +1,88 @@
+/// Who belongs to a server, and what the server lets them do. `pkg rights` decides with exactly
+/// these values, on the server and in every client.
+namespace model
+
+pub const ROLE_NAME_MOST: u64 = 32
+pub const ROLE_ABOUT_MOST: u64 = 100
+/// Colours a role can have, counted from 1. Zero is no colour.
+pub const ROLE_COLOURS: u32 = 12
+pub const NICKNAME_MOST: u64 = 64
+
+/// Who a channel lets in to one thing. Without a list it is everyone. A list with nobody on it
+/// leaves the owner and the administrators.
+@derive(Eq, Show, std.Json)
+pub struct Admits { roles: Vec<Id<Role>> = [], people: Vec<Id<User>> = [] }
+
+impl sql.ToVal for Admits {
+    fn to_val(v: Admits) -> sql.Val fails { sql.Error } { sql.Val.Text(std.json.encode(v)) }
+}
+
+impl sql.FromVal for Admits {
+    fn from_val(v: sql.Val) -> Admits fails { sql.Error } {
+        let text: str = sql.FromVal.from_val(v)?
+        std.json.decode<Admits>(text) catch { std.json.Bad { .. } => fail .Decode }
+    }
+}
+
+/// What a server asks of people before they take part, and how it stands in a raid.
+@derive(Eq, Show, std.Json, sql.Row)
+pub struct Safety {
+    /// How long a new member only reads. Zero is off, as in the next two.
+    wait_ms: i64 = 0
+    /// How old an account has to be before it takes part.
+    account_age_ms: i64 = 0
+    /// People and roles that one message may mention.
+    mentions_most: i64 = 0
+    /// Nobody comes in until then. Zero is open, `FOR_EVER` until somebody opens it.
+    paused_until_ms: i64 = 0
+    /// While joins are paused, members who are no friends start no direct messages either.
+    talks_paused: bool = false
+    /// Members accept rules before they take part.
+    has_rules: bool = false
+    /// The operator of the installation closed the server.
+    closed: bool = false
+}
+
+/// The end of something that only a person ends.
+pub const FOR_EVER: i64 = 9_000_000_000_000_000
+
+/// Everything about a server that decides who may do what.
+@derive(Eq, Show, std.Json)
+pub struct Board {
+    server: Id<Server>
+    /// What every member may do.
+    base: Flags
+    /// The highest first.
+    roles: Vec<Role> = []
+    safety: Safety = Safety {}
+}
+
+/// A person on one server, as everybody there sees them.
+@derive(Eq, Show, std.Json)
+pub struct Member {
+    user: Id<User>
+    joined_ms: i64
+    roles: Vec<Id<Role>> = []
+    /// The name they have here instead of their own.
+    name: Option<str> = .None
+    picture: Option<Id<File>> = .None
+    /// By a moderator, in every voice channel of the server.
+    muted: bool = false
+    deafened: bool = false
+}
+
+/// What keeps a member from taking part. Only they and the moderators learn of it.
+@derive(Eq, Show, std.Json)
+pub struct Hold {
+    user: Id<User>
+    timeout_until_ms: i64 = 0
+    rules_open: bool = false
+}
+
+@derive(Eq, Show, std.Json)
+pub struct Server.Members {
+    server: Id<Server>
+    members: Vec<Member>
+    /// Those that this person may know of.
+    holds: Vec<Hold> = []
+}

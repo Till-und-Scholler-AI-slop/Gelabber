@@ -317,15 +317,16 @@ fn answered(mut s: State, cmd: model.Message.Command, reply: model.Reply, mut c:
     match cmd {
         .Read { room, part } => {
             s.loading.retain { l => l != (room, side_of(part)) }
-            if reply is .Message(.Page { messages, people, older, newer }) {
+            if reply is .Message(.Page { messages, people, older, newer, new_pin }) {
                 for u in people { c.meet(u) }
                 let h = c.histories.remove(room) ?? app.base.History {}
                 h.page(part, messages.clone(), older, newer)
+                h.new_pin = new_pin
                 c.histories.insert(room, move h)
             }
         }
         .Send { key, .. } => {
-            if reply is .Message(.Sent(m)) {
+            if reply is .Message(.Sent { message: m, .. }) {
                 s.outgoing.retain { o => o.key != key }
                 let h = c.histories.remove(m.room) ?? app.base.History {}
                 if !h.newer { h.put(m.clone()) }
@@ -338,7 +339,7 @@ fn answered(mut s: State, cmd: model.Message.Command, reply: model.Reply, mut c:
                 c.fx.push(.Write)
             }
         }
-        .Delete { .. } => {}
+        _ => {}
     }
 }
 
@@ -354,6 +355,8 @@ fn refused(mut s: State, cmd: model.Message.Command, r: model.Refusal, mut c: ap
         }
         // Somebody else was faster, or an answer got lost: it is gone, as asked.
         .Delete { .. } => { if !(r is .Missing) { c.say(lang.refusal(c.language, r)) } }
+        .Typing { .. } => {}
+        _ => c.say(lang.refusal(c.language, r))
     }
 }
 

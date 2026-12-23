@@ -30,27 +30,29 @@ pub fn tables() -> store.Tables {
     }
 }
 
+priv fn see(w: srv.live.World, who: srv.live.Actor, room: model.Id<model.Room>) fails { model.Refusal } { let _ = srv.live.access(w, who.user, room)? }
+
 pub fn handle(mut w: srv.live.World, who: srv.live.Actor, move cmd: model.Notify.Command) -> srv.live.Answer needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
     match move cmd {
         .Seen { room, upto } => {
-            srv.live.need(w, who, .See, .Room(room))?
+            see(w, who, room)?
             let _ = advance(mut w, who.user, room, upto)?
             .Yes(.Done)
         }
         .ReadAll(area) => .Yes(.Notify(.Marked(read_all(mut w, who.user, area)?)))
         .Restore { marks } => {
             if marks.len() > model.RESTORE_MOST { fail .Bad { field: .Room, why: .Long } }
-            for m in marks { if srv.live.may(w, who.user, .See, .Room(m.room)) { put_back(mut w, who.user, m)? } }
+            for m in marks { if srv.live.sees(w, who.user, m.room) { put_back(mut w, who.user, m)? } }
             .Yes(.Done)
         }
         .Unread { id } => {
             let .Some(room) = room_of(id)? else { fail .Missing }
-            srv.live.need(w, who, .See, .Room(room))?
+            if !srv.live.reads(w, who.user, room, id.made_ms()) { fail .Missing }
             put_back(mut w, who.user, model.Notify.Mark { room, upto: model.Id<model.Message> { n: id.n - 1 } })?
             .Yes(.Done)
         }
         .Count { room } => {
-            srv.live.need(w, who, .See, .Room(room))?
+            see(w, who, room)?
             .Yes(.Notify(.Counted(count(w, who.user, room, upto(w, who.user, room)?)?)))
         }
         .Choose(choice) => {
@@ -64,7 +66,7 @@ pub fn handle(mut w: srv.live.World, who: srv.live.Actor, move cmd: model.Notify
             .Yes(.Done)
         }
         .Usual(u) => {
-            srv.live.need(w, who, .Manage, .Server(u.server))?
+            let _ = srv.live.need_server(w, who, u.server, .Manage)?
             let text = std.json.encode(u.level)
             let _ = sql"INSERT INTO notify_usual(server, level) VALUES(${u.server}, $text) ON CONFLICT(server) DO UPDATE SET level = excluded.level".exec()?
             w.tell(.Server(u.server), .Notify(.Usual(move u)))
@@ -126,9 +128,9 @@ priv fn drop_choices(place: i64) needs { sql.Db } fails { sql.Error } {
 priv fn choose(mut w: srv.live.World, who: srv.live.Actor, choice: model.Notify.Choice) needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
     let place = match choice.place { .Server(id) => id.n, .Room(id) => id.n }
     match choice.place {
-        .Server(id) => srv.live.need(w, who, .See, .Server(id))?
+        .Server(id) => if !srv.live.is_member(w, who.user, id) { fail .Missing }
         .Room(id) => {
-            srv.live.need(w, who, .See, .Room(id))?
+            see(w, who, id)?
             if choice.no_everyone || choice.calls || choice.lives.is_some() { fail .Bad { field: .Room, why: .Wrong } }
         }
     }

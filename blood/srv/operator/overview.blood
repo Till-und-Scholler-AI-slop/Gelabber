@@ -6,17 +6,17 @@ priv struct InRoom { room: model.Id<model.Room>, n: i64 }
 
 priv fn overview(w: srv.live.World) -> model.Operator.Overview needs { sql.Db, std.sys.Clock } fails { sql.Error } {
     let now = srv.live.now_ms()
-    let week = srv.live.first_id(now - 7 * srv.live.DAY_MS)
-    let month = srv.live.first_id(now - 30 * srv.live.DAY_MS)
+    let week = model.first_id<model.Message>(now - 7 * srv.live.DAY_MS).n
+    let month = model.first_id<model.Message>(now - 30 * srv.live.DAY_MS).n
     let accounts = model.Operator.Accounts { signed_in: srv.accounts.count_signed_in()? }
     for id in w.people.keys_view() {
         accounts.all += 1
         if id.n >= week { accounts.week += 1 }
         if id.n >= month { accounts.month += 1 }
     }
-    let (day_all, _) = written_since(w, srv.live.first_id(now - srv.live.DAY_MS))?
+    let (day_all, _) = written_since(w, model.first_id<model.Message>(now - srv.live.DAY_MS).n)?
     let (week_all, direct_week) = written_since(w, week)?
-    let today = srv.live.first_id(now - now % srv.live.DAY_MS)
+    let today = model.first_id<model.Message>(now - now % srv.live.DAY_MS).n
     let warnings: Vec<model.Operator.Warning> = []
     if !w.sends_mail() { warnings.push(.NoMail) }
     if w.proxy_silent { warnings.push(.ProxySilent) }
