@@ -13,7 +13,7 @@ top=$(mktemp -d "${TMPDIR:-/tmp}/gelabber-all-XXXXXX"); trap 'rm -rf "$top"' EXI
 part() {
     name=$1; shift
     if [ "$(uname)" = Darwin ]; then cp -c -R . "$top/$name"; else cp --reflink=auto -R . "$top/$name"; fi
-    ( cd "$top/$name" && blood test "$@" > "$top/$name.log" 2>&1; echo $? > "$top/$name.code" ) &
+    ( cd "$top/$name" && blood test --timeout 120 "$@" > "$top/$name.log" 2>&1; echo $? > "$top/$name.code" ) &
 }
 part calls $calls
 part sim-a media/sim/long_tests.blood --seeds 0:4
