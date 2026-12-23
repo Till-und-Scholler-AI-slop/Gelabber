@@ -4,7 +4,8 @@ namespace call
 
 /// How often the mark is sent, 20 ms apart. One may get lost.
 priv const MARKS: u64 = 3
-const VOICE_BITS: i32 = 64_000
+/// A clear voice. More is for channels that ask for it: on a narrow line four voices share it.
+const VOICE_BITS: i32 = 40_000
 /// Music as it is, and the sound of a Live.
 priv const ORIGINAL_BITS: i32 = 510_000
 const LIVE_BITS: i32 = 256_000
