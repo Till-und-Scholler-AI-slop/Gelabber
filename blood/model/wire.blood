@@ -40,24 +40,32 @@ pub enum FromServer {
 pub enum Command {
     Account(Account.Command)
     Server(Server.Command)
+    Invite(Invite.Command)
     Message(Message.Command)
     Role(Role.Command)
     Member(Member.Command)
     Safety(Safety.Command)
     Report(Report.Command)
     Audit(Audit.Command)
+    Contact(Contact.Command)
+    Operator(Operator.Command)
+    File(File.Command)
 }
 
 @derive(Eq, Show, std.Json)
 pub enum Reply {
     Done
     Server(Server.Reply)
+    Invite(Invite.Reply)
     Message(Message.Reply)
     Role(Role.Reply)
     Member(Member.Reply)
     Safety(Safety.Reply)
     Report(Report.Reply)
     Audit(Audit.Reply)
+    Contact(Contact.Reply)
+    Operator(Operator.Reply)
+    File(File.Reply)
 }
 
 @derive(Eq, Show, std.Json)
@@ -66,13 +74,21 @@ pub enum Event {
     Server(Server.Event)
     Message(Message.Event)
     Report(Report.Event)
+    Contact(Contact.Event)
+    Operator(Operator.Event)
+    File(File.Event)
 }
 
 /// What a client needs before it can draw its first screen.
 @derive(Eq, Show, std.Json)
 pub struct Start {
+    /// The address of this installation, without a slash at the end. Links to it start with it.
+    public: str = ""
     accounts: Account.Start
     servers: Server.Start
+    contact: Contact.Start = Contact.Start {}
+    /// None for everybody who runs nothing here.
+    operator: Option<Operator.Start> = .None
 }
 
 /// Why the server did not do it. A client has a text for each.
@@ -89,6 +105,7 @@ pub enum Refusal {
     /// They see it, but may not do this.
     Denied(Denial)
     TooOften { wait_ms: u64 }
+    File(File.Problem)
     Bad { field: Field, why: Why }
     /// The server failed. Trying again may help.
     Broken
@@ -111,10 +128,15 @@ pub enum Field {
     Roles
     People
     Line
-    Reason
     Word
     Pronouns
     Choice
+    Alt
+    Hours
+    Uses
+    Reason
+    End
+    Setting(Setting)
 }
 
 @derive(Copy, Eq, Show, std.Json)

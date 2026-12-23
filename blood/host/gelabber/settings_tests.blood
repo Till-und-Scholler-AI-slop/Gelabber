@@ -70,12 +70,10 @@ test "OPS-251 mails come from an address the operator can choose" {
     assert blamed("GELABBER_MAIL_FROM=chat") == "GELABBER_MAIL_FROM"
 }
 
-test "how long a typing notice stays is a setting" {
-    assert from([])?.live.typing_ms == 6000 && from(["GELABBER_TYPING_MS=9000"])?.live.typing_ms == 9000
-    for bad in ["6 s", "2999", "60001", "-1"] { assert blamed("GELABBER_TYPING_MS=$bad") == "GELABBER_TYPING_MS" }
-}
-
-test "OPS-221 how many messages an account sends in a minute is a setting" {
-    assert from([])?.live.messages_per_minute == 60 && from(["GELABBER_MESSAGES_PER_MINUTE=5"])?.live.messages_per_minute == 5
-    assert blamed("GELABBER_MESSAGES_PER_MINUTE=0") == "GELABBER_MESSAGES_PER_MINUTE"
+test "the operator's page lists what the start fixed, and no password" {
+    let all = from(["GELABBER_PUBLIC=https://chat.example.org", "GELABBER_MAIL=smtp://me:geheim@mail.example.org"])?.live.fixed
+    assert all.len() == NAMES.len()
+    assert all.any({ f => f.name == "GELABBER_MAIL" && f.value == "mail.example.org:587" && f.given })
+    assert all.any({ f => f.name == "GELABBER_DATA" && f.value == "data" && !f.given })
+    assert !std.json.encode(all).contains("geheim")
 }

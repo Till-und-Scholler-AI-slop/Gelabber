@@ -1,0 +1,113 @@
+/// Links into a server. The address of one is `<public>/invite/<code>`.
+namespace model
+
+/// Without letters and digits that look alike, because people read links aloud and type them.
+pub const INVITE_LETTERS: str = "abcdefghjkmnpqrstuvwxyz23456789"
+pub const INVITE_LENGTH: u64 = 12
+pub const INVITE_HOURS_MOST: i64 = 8760
+pub const INVITE_USES_MOST: i64 = 10_000
+/// Links of one server that work at the same time.
+pub const INVITES_MOST: i64 = 500
+
+@derive(Eq, Show, std.Json)
+pub struct Invite {
+    code: str
+    server: Id<Server>
+    /// Who made it, also when they left the server meanwhile.
+    maker: User
+    made_ms: i64
+    terms: Invite.Terms
+    ends_ms: Option<i64>
+    uses: i64
+}
+
+/// None means without end, and as often as people like.
+@derive(Eq, Show, std.Json)
+pub struct Invite.Terms { hours: Option<i64> = .Some(168), uses: Option<i64> = .None, roles: Vec<Id<Role>> = [] }
+
+/// What somebody sees of a server before they are in it.
+@derive(Eq, Show, std.Json)
+pub struct Invite.Card {
+    code: str
+    server: Id<Server>
+    name: str
+    picture: Option<Id<File>> = .None
+    /// People, without bots.
+    members: i64
+    ends_ms: Option<i64>
+    /// Absent for somebody who is not signed in.
+    maker: Option<User> = .None
+    /// The person who asks is a member already.
+    inside: bool = false
+}
+
+@derive(Eq, Show, std.Json)
+pub enum Invite.Command {
+    /// Answers with a link of one's own that still works and has the same terms, and makes one only
+    /// if there is none, or for `another`.
+    Make { key: str, server: Id<Server>, terms: Invite.Terms, another: bool = false }
+    /// All links of a server that work, the newest first.
+    List { server: Id<Server> }
+    Revoke { code: str }
+    RevokeAll { server: Id<Server> }
+    Look { code: str }
+    /// Members get in again without using it up.
+    Take { code: str }
+}
+
+@derive(Eq, Show, std.Json)
+pub enum Invite.Reply {
+    /// `fresh`: it was made just now, so nobody else can have it.
+    Made { invite: Invite, fresh: bool }
+    List(Vec<Invite>)
+    Revoked { count: i64 }
+    Card(Invite.Card)
+    In(Id<Server>)
+}
+
+pub fn Invite.Terms.check(t: Invite.Terms) fails { Refusal } {
+    if t.hours is .Some(h) && (h < 1 || h > INVITE_HOURS_MOST) { fail .Bad { field: .Hours, why: .Wrong } }
+    if t.uses is .Some(n) && (n < 1 || n > INVITE_USES_MOST) { fail .Bad { field: .Uses, why: .Wrong } }
+    if t.roles.len() > ROLES_MOST { fail .Bad { field: .Roles, why: .Long } }
+}
+
+/// What somebody pasted as an invite.
+@derive(Eq, Show)
+pub enum Invite.Pasted {
+    Code(str)
+    /// A link to another installation. `address` can be opened in a browser.
+    Elsewhere { host: str, address: str }
+    Nothing
+}
+
+/// The code as it is stored, or none if this cannot be one.
+pub fn Invite.clean_code(s: str) -> Option<str> {
+    let code = std.text.ascii_lower_str(s.trim())
+    if code.len() != INVITE_LENGTH { return .None }
+    for c in code.chars() { if !INVITE_LETTERS.contains(std.text.from_scalar(c)) { return .None } }
+    .Some(code)
+}
+
+pub fn Invite.link(public: str, code: str) -> str { "$public/invite/$code" }
+
+/// Takes a link, a link without its `https://`, or a bare code. `public` is the address of this
+/// installation.
+pub fn Invite.read(public: str, pasted: str) -> Invite.Pasted {
+    let s = pasted.trim()
+    if Invite.clean_code(s) is .Some(code) { return .Code(code) }
+    let .Some(at) = (try s.find("/invite/")).ok() else { return .Nothing }
+    let rest = s[at + 8..].clone()
+    let end = rest.len()
+    for mark in ["/", "?", "#", " "] { end = std.num.min(end, rest.find(mark) ?? rest.len()) }
+    let .Some(code) = Invite.clean_code(rest[..end]) else { return .Nothing }
+    let host = bare_host(s[..at].clone())
+    if host.is_empty() || host == bare_host(public.clone()) { return .Code(code) }
+    if host.contains(" ") || host.contains("/") || host.contains("@") { return .Nothing }
+    .Elsewhere { host: host.clone(), address: "https://$host/invite/$code" }
+}
+
+priv fn bare_host(move address: str) -> str {
+    let s = std.text.ascii_lower_str(address)
+    for scheme in ["https://", "http://"] { if s.starts_with(scheme) { return s[scheme.len()..].clone() } }
+    s
+}

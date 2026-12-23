@@ -1,0 +1,330 @@
+// macOS: what `pkg/ui` leaves to the program. See gab_desk.h.
+#import <AppKit/AppKit.h>
+#import <Carbon/Carbon.h>
+#import <Security/Security.h>
+#import <objc/runtime.h>
+#include <fcntl.h>
+#include <pthread.h>
+#include <sys/socket.h>
+#include <unistd.h>
+#include "gab_desk.h"
+
+extern uint64_t blood_ui_post_event(uint64_t host, uint64_t kind, uint64_t mods, int64_t a, int64_t b);
+extern void *blood_mac_nswindow(uint64_t host);
+
+#define EV_DOWN 4u
+#define EV_UP 5u
+#define BUTTON_RIGHT (1u << 16)
+#define KEYS_MOST 32
+#define KEY_SIGNATURE 'GABD'
+
+static pthread_mutex_t g_mu = PTHREAD_MUTEX_INITIALIZER;
+static NSMutableArray<NSArray *> *g_news;
+static int32_t g_bell = -1;
+static uint64_t g_host;
+
+static NSString *text_of(const uint8_t *p, size_t n) {
+    return [[NSString alloc] initWithBytes:n ? (const void *)p : "" length:n encoding:NSUTF8StringEncoding] ?: @"";
+}
+
+static void put(uint32_t kind, NSString *text) {
+    pthread_mutex_lock(&g_mu);
+    if (!g_news) g_news = [NSMutableArray new];
+    [g_news addObject:@[@(kind), text]];
+    pthread_mutex_unlock(&g_mu);
+    if (g_bell >= 0) (void)send(g_bell, "!", 1, MSG_DONTWAIT);
+}
+
+uint32_t gab_desk_take(uint8_t *out, size_t cap, uint64_t *len) {
+    *len = 0;
+    for (;;) {
+        pthread_mutex_lock(&g_mu);
+        NSArray *e = g_news.firstObject;
+        if (e) [g_news removeObjectAtIndex:0];
+        pthread_mutex_unlock(&g_mu);
+        if (!e) return GAB_NEWS_NONE;
+        NSData *d = [e[1] dataUsingEncoding:NSUTF8StringEncoding];
+        if (d.length > cap) continue;
+        memcpy(out, d.bytes, d.length);
+        *len = d.length;
+        return [e[0] unsignedIntValue];
+    }
+}
+
+uint32_t gab_desk_log(const uint8_t *path, size_t len) {
+    int fd = open(text_of(path, len).fileSystemRepresentation, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0600);
+    if (fd < 0) return 0;
+    uint32_t ok = dup2(fd, STDERR_FILENO) >= 0;
+    close(fd);
+    return ok;
+}
+
+uint32_t gab_desk_open(const uint8_t *path, size_t len) { return [NSWorkspace.sharedWorkspace openURL:[NSURL fileURLWithPath:text_of(path, len)]]; }
+
+// Nothing installs itself on a Mac.
+uint32_t gab_desk_run(const uint8_t *path, size_t path_len, const uint8_t *line, size_t line_len) {
+    (void)path; (void)path_len; (void)line; (void)line_len;
+    return 0;
+}
+
+void gab_desk_alert(const uint8_t *title, size_t title_len, const uint8_t *text, size_t text_len) {
+    [NSApplication.sharedApplication setActivationPolicy:NSApplicationActivationPolicyRegular];
+    NSAlert *a = [NSAlert new];
+    a.messageText = text_of(title, title_len);
+    a.informativeText = text_of(text, text_len);
+    [NSApp activateIgnoringOtherApps:YES];
+    [a runModal];
+}
+
+uint32_t gab_desk_can_hide(void) { return 1; }
+// Metal has no device without a graphics card, and there is no Mac without one.
+uint32_t gab_desk_can_draw_alone(void) { return 0; }
+void gab_desk_draw_alone(void) {}
+
+static NSWindow *window(void) { return (__bridge NSWindow *)blood_mac_nswindow(g_host); }
+
+// ---- links, and the person coming back ----------------------------------------------------------
+@interface GabDesk : NSObject
+@end
+@implementation GabDesk
+- (void)address:(NSAppleEventDescriptor *)e reply:(NSAppleEventDescriptor *)r {
+    (void)r;
+    NSString *s = [e paramDescriptorForKeyword:keyDirectObject].stringValue;
+    if (s) put(GAB_NEWS_LINK, s);
+}
+- (void)active:(NSNotification *)n {
+    (void)n;
+    // A click on the Dock with the window in the tray: `pkg/ui` keeps hidden windows hidden.
+    NSWindow *w = window();
+    if (w && !w.isVisible && !w.isMiniaturized) put(GAB_NEWS_REOPEN, @"");
+}
+- (void)pick:(NSMenuItem *)i { put(GAB_NEWS_TRAY, [NSString stringWithFormat:@"%ld", (long)i.tag]); }
+@end
+static GabDesk *g_desk;
+
+void gab_desk_begin(int32_t bell) {
+    g_bell = bell;
+    if (g_desk) return;
+    g_desk = [GabDesk new];
+    [NSAppleEventManager.sharedAppleEventManager setEventHandler:g_desk andSelector:@selector(address:reply:) forEventClass:kInternetEventClass andEventID:kAEGetURL];
+    [NSNotificationCenter.defaultCenter addObserver:g_desk selector:@selector(active:) name:NSApplicationDidBecomeActiveNotification object:nil];
+}
+
+// ---- right clicks and dropped files -------------------------------------------------------------
+static id g_monitor;
+
+static NSPoint place_in(NSWindow *w, NSPoint in_window) {
+    NSView *v = w.contentView;
+    NSPoint p = [v convertPoint:in_window fromView:nil];
+    if (!v.isFlipped) p.y = v.bounds.size.height - p.y;
+    return p;
+}
+
+static NSDragOperation drag_entered(id self, SEL cmd, id<NSDraggingInfo> info) {
+    (void)self; (void)cmd;
+    return [info.draggingPasteboard canReadObjectForClasses:@[NSURL.class] options:@{NSPasteboardURLReadingFileURLsOnlyKey: @YES}] ? NSDragOperationCopy : NSDragOperationNone;
+}
+static BOOL drag_perform(id self, SEL cmd, id<NSDraggingInfo> info) {
+    (void)self; (void)cmd;
+    NSArray<NSURL *> *urls = [info.draggingPasteboard readObjectsForClasses:@[NSURL.class] options:@{NSPasteboardURLReadingFileURLsOnlyKey: @YES}];
+    NSWindow *w = window();
+    if (urls.count == 0 || !w) return NO;
+    NSPoint p = place_in(w, info.draggingLocation);
+    NSMutableString *s = [NSMutableString stringWithFormat:@"%.0f\t%.0f", p.x, p.y];
+    for (NSURL *u in urls) [s appendFormat:@"\n%@", u.path];
+    put(GAB_NEWS_DROP, s);
+    return YES;
+}
+
+void gab_desk_attach(uint64_t host) {
+    g_host = host;
+    NSWindow *w = window();
+    if (!w) return;
+    if (!g_monitor) {
+        g_monitor = [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskRightMouseDown | NSEventMaskRightMouseUp handler:^NSEvent *(NSEvent *e) {
+            if (e.window && e.window == window()) {
+                NSPoint p = place_in(e.window, e.locationInWindow);
+                blood_ui_post_event(g_host, e.type == NSEventTypeRightMouseDown ? EV_DOWN : EV_UP, BUTTON_RIGHT, (int64_t)lround(p.x * 16.0), (int64_t)lround(p.y * 16.0));
+            }
+            return e;
+        }];
+    }
+    // The window hands drags to its delegate, which is that of `pkg/ui` and knows nothing of them.
+    Class c = object_getClass(w.delegate);
+    class_addMethod(c, @selector(draggingEntered:), (IMP)drag_entered, "Q@:@");
+    class_addMethod(c, @selector(performDragOperation:), (IMP)drag_perform, "c@:@");
+    [w registerForDraggedTypes:@[NSPasteboardTypeFileURL]];
+}
+
+// ---- tray ---------------------------------------------------------------------------------------
+static NSStatusItem *g_item;
+
+uint32_t gab_desk_tray(const uint8_t *rgba, size_t rgba_len, uint32_t size, const uint8_t *tip, size_t tip_len, const uint8_t *items, size_t items_len) {
+    if ((size_t)size * size * 4u != rgba_len || size == 0) return 0;
+    if (!g_item) g_item = [NSStatusBar.systemStatusBar statusItemWithLength:NSSquareStatusItemLength];
+    NSBitmapImageRep *rep = [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL pixelsWide:size pixelsHigh:size bitsPerSample:8 samplesPerPixel:4 hasAlpha:YES isPlanar:NO colorSpaceName:NSDeviceRGBColorSpace bitmapFormat:NSBitmapFormatAlphaNonpremultiplied bytesPerRow:size * 4u bitsPerPixel:32];
+    memcpy(rep.bitmapData, rgba, rgba_len);
+    NSImage *image = [[NSImage alloc] initWithSize:NSMakeSize(18, 18)];
+    [image addRepresentation:rep];
+    g_item.button.image = image;
+    g_item.button.toolTip = text_of(tip, tip_len);
+    g_item.button.accessibilityLabel = text_of(tip, tip_len);
+    NSMenu *m = [NSMenu new];
+    m.autoenablesItems = NO;
+    NSInteger n = 0;
+    for (NSString *line in [text_of(items, items_len) componentsSeparatedByString:@"\n"]) {
+        if (line.length < 2) continue;
+        int flags = [line characterAtIndex:0] - '0';
+        NSMenuItem *i = [m addItemWithTitle:[line substringFromIndex:2] action:@selector(pick:) keyEquivalent:@""];
+        i.target = g_desk;
+        i.tag = n++;
+        i.enabled = (flags & 1) != 0;
+        i.state = (flags & 2) ? NSControlStateValueOn : NSControlStateValueOff;
+    }
+    g_item.menu = m;
+    return 1;
+}
+
+// ---- the window from outside ----------------------------------------------------------------------
+void gab_desk_badge(const uint8_t *text, size_t len) { NSApp.dockTile.badgeLabel = len ? text_of(text, len) : nil; }
+void gab_desk_flash(void) { if (!NSApp.isActive) [NSApp requestUserAttention:NSInformationalRequest]; }
+void gab_desk_raise(void) {
+    NSWindow *w = window();
+    if (!w) return;
+    if (w.isMiniaturized) [w deminiaturize:nil];
+    [w makeKeyAndOrderFront:nil];
+    [NSApp activateIgnoringOtherApps:YES];
+}
+
+static CGFloat first_height(void) { return NSScreen.screens.firstObject.frame.size.height; }
+
+uint32_t gab_desk_place(float *out, size_t n) {
+    NSWindow *w = window();
+    if (!w || n < 5 || (w.styleMask & NSWindowStyleMaskFullScreen)) return 0;
+    NSRect r = [w contentRectForFrameRect:w.frame];
+    out[0] = (float)w.frame.origin.x;
+    out[1] = (float)(first_height() - NSMaxY(w.frame));
+    out[2] = (float)r.size.width;
+    out[3] = (float)r.size.height;
+    out[4] = w.isZoomed ? 1.0f : 0.0f;
+    return 5;
+}
+
+void gab_desk_move(float x, float y, float w, float h, uint32_t maximised) {
+    NSWindow *win = window();
+    if (!win) return;
+    NSRect r = [win frameRectForContentRect:NSMakeRect(0, 0, w, h)];
+    r.origin = NSMakePoint(x, first_height() - y - r.size.height);
+    [win setFrame:r display:YES];
+    if (maximised && !win.isZoomed) [win zoom:nil];
+}
+
+uint32_t gab_desk_screens(float *out, size_t n) {
+    uint32_t at = 0;
+    for (NSScreen *s in NSScreen.screens) {
+        if (at + 4u > n) break;
+        NSRect r = s.visibleFrame;
+        out[at++] = (float)r.origin.x;
+        out[at++] = (float)(first_height() - NSMaxY(r));
+        out[at++] = (float)r.size.width;
+        out[at++] = (float)r.size.height;
+    }
+    return at;
+}
+
+// ---- passwords ------------------------------------------------------------------------------------
+// An entry of the login keychain belongs to the signature of the program that made it. Without a team's
+// signature every new version is a stranger to it and the person would be signed out, so such a build has
+// no store. A locked keychain asks the person; we would rather have no answer.
+static bool signed_by_team(void) {
+    static int known;
+    if (known) return known == 2;
+    known = 1;
+    SecCodeRef me = NULL;
+    SecStaticCodeRef code = NULL;
+    CFDictionaryRef info = NULL;
+    if (SecCodeCopySelf(kSecCSDefaultFlags, &me) == errSecSuccess && SecCodeCopyStaticCode(me, kSecCSDefaultFlags, &code) == errSecSuccess &&
+        SecCodeCopySigningInformation(code, kSecCSSigningInformation, &info) == errSecSuccess && CFDictionaryGetValue(info, kSecCodeInfoTeamIdentifier)) known = 2;
+    if (info) CFRelease(info);
+    if (code) CFRelease(code);
+    if (me) CFRelease(me);
+    return known == 2;
+}
+
+static OSStatus quietly(OSStatus (^work)(void)) {
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+    Boolean before = true;
+    SecKeychainGetUserInteractionAllowed(&before);
+    SecKeychainSetUserInteractionAllowed(false);
+    OSStatus s = work();
+    SecKeychainSetUserInteractionAllowed(before);
+#pragma clang diagnostic pop
+    return s;
+}
+
+static NSMutableDictionary *entry(const uint8_t *name, size_t name_len) {
+    return [@{(__bridge id)kSecClass: (__bridge id)kSecClassGenericPassword, (__bridge id)kSecAttrService: @"Gelabber", (__bridge id)kSecAttrAccount: text_of(name, name_len)} mutableCopy];
+}
+
+int32_t gab_desk_secret_get(const uint8_t *name, size_t name_len, uint8_t *out, size_t cap, uint64_t *len) {
+    *len = 0;
+    if (!signed_by_team()) return -1;
+    NSMutableDictionary *q = entry(name, name_len);
+    q[(__bridge id)kSecReturnData] = @YES;
+    __block CFTypeRef got = NULL;
+    OSStatus s = quietly(^{ return SecItemCopyMatching((__bridge CFDictionaryRef)q, &got); });
+    if (s == errSecItemNotFound) return 0;
+    if (s != errSecSuccess || !got) return -1;
+    NSData *d = (__bridge_transfer NSData *)got;
+    if (d.length > cap) return -1;
+    memcpy(out, d.bytes, d.length);
+    *len = d.length;
+    return 1;
+}
+
+int32_t gab_desk_secret_set(const uint8_t *name, size_t name_len, const uint8_t *secret, size_t secret_len) {
+    if (!signed_by_team()) return -1;
+    NSMutableDictionary *q = entry(name, name_len);
+    // An entry that another build made cannot be changed by this one, but it can be replaced.
+    OSStatus s = quietly(^{ return SecItemDelete((__bridge CFDictionaryRef)q); });
+    if (secret_len == 0) return s == errSecSuccess || s == errSecItemNotFound ? 1 : -1;
+    q[(__bridge id)kSecValueData] = [NSData dataWithBytes:secret length:secret_len];
+    return quietly(^{ return SecItemAdd((__bridge CFDictionaryRef)q, NULL); }) == errSecSuccess ? 1 : -1;
+}
+
+// ---- keys -----------------------------------------------------------------------------------------
+static EventHotKeyRef g_keys[KEYS_MOST];
+static NSString *g_acts[KEYS_MOST];
+static uint32_t g_key_count;
+
+static OSStatus on_key(EventHandlerCallRef next, EventRef e, void *ctx) {
+    (void)next; (void)ctx;
+    EventHotKeyID id;
+    if (GetEventParameter(e, kEventParamDirectObject, typeEventHotKeyID, NULL, sizeof id, NULL, &id) != noErr) return eventNotHandledErr;
+    if (id.signature != KEY_SIGNATURE || id.id >= g_key_count) return eventNotHandledErr;
+    put(GAB_NEWS_KEY, [NSString stringWithFormat:@"%d\t%@", GetEventKind(e) == kEventHotKeyPressed ? 1 : 0, g_acts[id.id]]);
+    return noErr;
+}
+
+uint32_t gab_desk_keys(const uint8_t *lines, size_t len, uint8_t *out, size_t cap) {
+    static EventHandlerRef handler;
+    if (!handler) {
+        EventTypeSpec what[2] = {{kEventClassKeyboard, kEventHotKeyPressed}, {kEventClassKeyboard, kEventHotKeyReleased}};
+        InstallApplicationEventHandler(NewEventHandlerUPP(on_key), 2, what, NULL, &handler);
+    }
+    for (uint32_t i = 0; i < g_key_count; i++) if (g_keys[i]) UnregisterEventHotKey(g_keys[i]);
+    g_key_count = 0;
+    for (NSString *line in [text_of(lines, len) componentsSeparatedByString:@"\n"]) {
+        NSArray<NSString *> *p = [line componentsSeparatedByString:@"\t"];
+        if (p.count != 3 || g_key_count >= KEYS_MOST || g_key_count >= cap) continue;
+        int m = p[1].intValue, code = p[2].intValue;
+        UInt32 mods = ((m & 1) ? controlKey : 0u) | ((m & 2) ? shiftKey : 0u) | ((m & 4) ? optionKey : 0u) | ((m & 8) ? cmdKey : 0u);
+        g_keys[g_key_count] = NULL;
+        g_acts[g_key_count] = p[0];
+        uint8_t how = 3;
+        if (code >= 0) how = RegisterEventHotKey((UInt32)code, mods, (EventHotKeyID){KEY_SIGNATURE, g_key_count}, GetApplicationEventTarget(), 0, &g_keys[g_key_count]) == noErr ? 1 : 2;
+        out[g_key_count++] = (uint8_t)('0' + how);
+    }
+    return g_key_count;
+}

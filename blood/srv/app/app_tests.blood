@@ -187,3 +187,37 @@ test "OPS-079 a mail that nobody takes is tried again later, and in the end give
         assert a.world.meters.of("gelabber_mail_failed_total{given_up=\"no\"}") == 6 && a.world.meters.of("gelabber_mail_failed_total{given_up=\"yes\"}") == 1 && sql"SELECT count(*) FROM mails".scalar<i64>()? == 0
     }
 }
+
+test "OPS-220 too many changes in a minute are refused for the whole account, and reading goes on" {
+    provide { std.sys.Clock.Test, srv.live.Dice, std.sys.MemFs, sql.sqlite.Memory, store.Single, jobs.Jobs.Inline } {
+        let a = open()?
+        let token = register(mut a, "anna")
+        let .Some(who) = a.who(token)? else { assert false }
+        for conn in [7u64, 8] {
+            a.connect(conn, who.clone())
+            a.hear(conn, hello(.None))
+        }
+        a.world.set(.ChangesPerMinute, "3")?
+        for n in 0u64..4 { a.hear(7 + n % 2, asked(n, .Account(.Rename { name: "Anna $n" }))) }
+        assert heard(mut a, 8).any({ t => t.contains("TooOften") })
+        a.hear(7, asked(9, .Message(.Read { room: model.Id<model.Room> { n: 1 }, part: .Newest })))
+        assert heard(mut a, 7) == [std.json.encode(model.FromServer.No { id: 9, refusal: .Missing })]
+    }
+}
+
+test "OPS-238 OPS-239 a connection that asks too fast has to come again later, and nothing it said is lost" {
+    provide { std.sys.Clock.Test, srv.live.Dice, std.sys.MemFs, sql.sqlite.Memory, store.Single, jobs.Jobs.Inline } {
+        let a = open()?
+        let token = register(mut a, "anna")
+        let .Some(who) = a.who(token)? else { assert false }
+        a.world.set(.FramesPerMinute, "60")?
+        a.world.set(.FramesBurst, "2")?
+        a.connect(7, who)
+        assert a.hear(7, hello(.None)) == 0 && a.hear(7, asked(1, .Account(.Rename { name: "A" }))) == 0
+        let _ = a.take_out()
+        let wait = a.hear(7, asked(2, .Account(.Rename { name: "B" })))
+        assert wait == 1000 && heard(mut a, 7).is_empty()
+        std.sys.Clock.Test.advance(std.time.nanos(wait * 1_000_000))
+        assert a.hear(7, asked(2, .Account(.Rename { name: "B" }))) == 0 && heard(mut a, 7).len() == 2
+    }
+}

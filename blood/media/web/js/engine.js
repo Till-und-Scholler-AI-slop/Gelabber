@@ -4,6 +4,7 @@ const LANES = ["Main", "Sound"];
 export const SLOTS = ["Voice", "Camera", "CameraSmall", "Live", "LiveSmall", "LiveSound"];
 export const CODECS = ["H264", "Vp8", "Vp9", "Av1", "Hevc"];
 const SOURCES = ["Camera", "Live"];
+export const MODELS = ["Standard", "Strong"];
 export const BLOCK = 480;
 
 // Microseconds since 1970 that never step back, so that all threads of a page share one clock.
@@ -77,7 +78,12 @@ export class Engine {
   up(lane) { return this.acts(this.wasm.call_up(this.call, LANES.indexOf(lane))); }
   down(lane) { return this.acts(this.wasm.call_down(this.call, LANES.indexOf(lane), now())); }
   receive(lane, object) { return this.acts(this.wasm.call_receive(this.call, LANES.indexOf(lane), this.bytes(object), object.length, now())); }
-  microphone(pcm) { return this.acts(this.wasm.call_microphone(this.call, this.samples(pcm), pcm.length, now())); }
+  microphone(pcm) {
+    const began = performance.now();
+    const length = this.wasm.call_microphone(this.call, this.samples(pcm), pcm.length, now(), this.took ?? 0);
+    this.took = (performance.now() - began) * 1000;
+    return this.acts(length);
+  }
   liveSound(pcm) { return this.acts(this.wasm.call_live_sound(this.call, this.samples(pcm), pcm.length, now())); }
   wantsPicture(slot) { return this.wasm.call_wants_picture(this.call, SLOTS.indexOf(slot), now()) !== 0; }
   picture(slot, codec, key, taken, data) {
@@ -85,11 +91,11 @@ export class Engine {
   }
   broke(seat, source) { return this.acts(this.wasm.call_broke(this.call, seat, SOURCES.indexOf(source), now())); }
   onTime() { return this.acts(this.wasm.call_on_time(this.call, now())); }
-  weights(data) { return this.wasm.call_weights(this.call, this.bytes(data), data.length) !== 0; }
+  loaded(model, data) { return this.acts(this.wasm.call_loaded(this.call, MODELS.indexOf(model), this.bytes(data), data.length, now())); }
 
   wish(wish) {
     const t = utf8.encode(JSON.stringify(wish));
-    return this.acts(this.wasm.call_wish(this.call, this.bytes(t), t.length));
+    return this.acts(this.wasm.call_wish(this.call, this.bytes(t), t.length, now()));
   }
 
   // The next 10 ms for the loudspeaker, left and right in turn.

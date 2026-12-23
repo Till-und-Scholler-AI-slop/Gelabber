@@ -1,7 +1,6 @@
 /// What people do with their own membership, and moderators with that of others.
 namespace model
 
-pub const REASON_MOST: u64 = 500
 pub const MEMBERS_AT_ONCE: u64 = 50
 pub const SERVER_ABOUT_MOST: u64 = 300
 pub const PRONOUNS_MOST: u64 = 40

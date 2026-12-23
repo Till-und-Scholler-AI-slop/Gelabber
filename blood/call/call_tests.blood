@@ -228,7 +228,7 @@ test "a voice is sent with its level, ends with three marks, and is silent while
         for _ in 0u64..100 {
             let pcm = tone(n, 0.3)
             n += 1
-            e.mic(mut pcm, n.to_i64() * 10 * SMS)?
+            e.mic(pcm, n.to_i64() * 10 * SMS)?
         }
         let talk = sounds(e.take())
         assert talk.len() >= 45 && talk[talk.len() - 1].has(media.wire.FLAG_LOUD)
@@ -237,7 +237,7 @@ test "a voice is sent with its level, ends with three marks, and is silent while
         for _ in 0u64..100 {
             let pcm = tone(n, 0.3)
             n += 1
-            e.mic(mut pcm, n.to_i64() * 10 * SMS)?
+            e.mic(pcm, n.to_i64() * 10 * SMS)?
         }
         let rest = sounds(e.take())
         assert rest.len() == 3 && rest.all { h => h.has(media.wire.FLAG_END) && h.time_us == talk[talk.len() - 1].time_us + 20_000 }
@@ -246,7 +246,7 @@ test "a voice is sent with its level, ends with three marks, and is silent while
         for _ in 0u64..50 {
             let pcm = tone(n, 0.3)
             n += 1
-            e.mic(mut pcm, n.to_i64() * 10 * SMS)?
+            e.mic(pcm, n.to_i64() * 10 * SMS)?
         }
         assert sounds(e.take()) == []
     }
@@ -262,7 +262,7 @@ test "after a standstill the voice goes on at its own time, without the sound th
             let wall = n.to_i64() * 10 * SMS + 10 * SMS
             let now = if n >= 100 && n < 300 { 3_010 * SMS } else { wall }
             let pcm = tone(n, 0.3)
-            e.mic(mut pcm, now)?
+            e.mic(pcm, now)?
             for h in sounds(e.take()) {
                 assert h.time_us.to_i64() <= now + 100 * SMS
                 stamps.push(h.time_us)
@@ -276,7 +276,7 @@ test "after a standstill the voice goes on at its own time, without the sound th
 
 test "a standstill here does not make the voices of the others late afterwards" {
     provide { opus.Native } {
-        let sender = Sender.open(1)?
+        let sender = Sender.open(Sort {}, VOICE_BITS)?
         defer sender.close()
         let e = joined(model.Call.Rights {})?
         defer e.close()
@@ -350,7 +350,7 @@ test "the end of a call stops everything, and says why" {
         e.receive(.Main, say(.Bye { why: .Removed }, 1), 0)?
         assert told(e.take()) == [.Ended { why: .Removed }]
         let pcm = tone(0, 0.3)
-        e.mic(mut pcm, 20 * SMS)?
+        e.mic(pcm, 20 * SMS)?
         e.on_time(1_000 * SMS)
         assert e.take().is_empty() && e.next_deadline() == std.i64.MAX
     }

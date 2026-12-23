@@ -61,6 +61,7 @@ enum { GAB_FROM_DISPLAY = 0, GAB_FROM_WINDOW = 1, GAB_FROM_OWN_WINDOW = 2, GAB_F
 typedef struct { uint32_t id, kind, width, height; char title[112]; } gab_source;   /* kind: 0 display, 1 window */
 typedef struct { uint32_t source, from, width, height, fps, sound; } gab_capture_config;
 typedef struct { uint64_t delivered, idle, replaced, sound_samples; int32_t stopped_with, reserved; } gab_capture_stats;
+uint64_t gab_clock_us(void);
 int32_t  gab_screen_allowed(void);                       /* never prompts */
 int32_t  gab_screen_list(uint32_t which, gab_source *out, size_t n);
 uint32_t gab_capture_open(gab_capture_config *c, int32_t *error, int32_t *system_error);

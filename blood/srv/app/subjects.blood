@@ -6,10 +6,14 @@ namespace srv.app
 priv fn tables() -> Vec<store.Tables> {
     let all: Vec<store.Tables> = []
     all.push(store.tables())
+    all.push(srv.live.setup_tables())
     all.push(srv.live.tables())
     all.push(srv.accounts.tables())
     all.push(srv.post.tables())
     all.push(srv.reports.tables())
+    all.push(srv.servers.invite_tables())
+    all.push(srv.contact.tables())
+    all.push(srv.operator.tables())
     all
 }
 
@@ -22,20 +26,30 @@ priv fn handle(mut w: srv.live.World, who: srv.live.Actor, move cmd: model.Comma
     match move cmd {
         .Account(c) => srv.accounts.handle(mut w, who, move c)?
         .Server(c) => srv.servers.handle(mut w, who, move c)?
+        .Invite(c) => srv.servers.handle_invite(mut w, who, move c)?
         .Message(c) => srv.messages.handle(mut w, who, move c)?
         .Role(c) => srv.roles.handle(mut w, who, move c)?
         .Member(c) => srv.moderation.handle(mut w, who, move c)?
         .Safety(c) => srv.moderation.handle_safety(mut w, who, move c)?
         .Report(c) => srv.reports.handle(mut w, who, move c)?
         .Audit(c) => srv.live.read_log(w, who, c)?
+        .Contact(c) => srv.contact.handle(mut w, who, move c)?
+        .Operator(c) => srv.operator.handle(mut w, who, move c)?
+        .File(c) => srv.files.handle(mut w, who, move c)?
     }
 }
 
+/// Reading is not limited by the number of changes.
+priv fn only_reads(cmd: model.Command) -> bool { cmd is .Message(.Read { .. }) | .Contact(.Official) | .Operator(_) }
+
 /// What a client needs for its first screen.
-priv fn start(mut w: srv.live.World, who: srv.live.Actor) -> model.Start {
+priv fn start(mut w: srv.live.World, who: srv.live.Actor) -> model.Start needs { sql.Db, std.sys.Clock } fails { sql.Error } {
     model.Start {
+        public: w.settings.public.clone()
         accounts: srv.accounts.start(w, who)
         servers: srv.servers.start(w, who)
+        contact: srv.contact.start(w, who)?
+        operator: srv.operator.start(w, who)?
     }
 }
 
@@ -49,6 +63,7 @@ priv fn plan(mut w: srv.live.World, who: Option<srv.live.Actor>, r: srv.live.Req
 priv fn request(mut w: srv.live.World, who: Option<srv.live.Actor>, r: srv.live.Request) -> Option<srv.live.Response> needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, model.Refusal } {
     if srv.accounts.request(mut w, who, r)? is .Some(a) { return .Some(a) }
     if srv.files.request(mut w, who, r)? is .Some(a) { return .Some(a) }
+    if srv.servers.request(w, who, r)? is .Some(a) { return .Some(a) }
     .None
 }
 
@@ -58,4 +73,6 @@ priv fn tick(mut w: srv.live.World) needs { sql.Db, std.sys.Clock, std.sys.Fs } 
     srv.files.tick(mut w)?
     srv.live.tick()?
     srv.post.wipe(mut w)?
+    srv.servers.tick()?
+    srv.contact.tick(mut w)?
 }

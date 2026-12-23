@@ -20,7 +20,7 @@ pub fn weigh(l: Letter) -> rights.Letter {
 /// Counts one more message of this account, or says how long to wait. Everything that somebody
 /// writes counts, wherever it comes from.
 pub fn count(mut w: srv.live.World, who: model.Id<model.User>) needs { std.sys.Clock } fails { model.Refusal } {
-    w.limit("messages", "${who.n}", srv.live.Rate { most: w.settings.messages_per_minute, per_ms: srv.live.MINUTE_MS })?
+    w.limit("messages", "${who.n}", w.per_minute(.MessagesPerMinute))?
 }
 
 /// Puts a letter into a room for its author. The caller has asked whether they may write there.
@@ -46,6 +46,7 @@ pub fn send(mut w: srv.live.World, author: model.Id<model.User>, room: model.Id<
     m.calls = reach.calls.clone()
     insert(m, .None)?
     m.files = store.attach(m.id, room, author, letter.files)?
+    model.File.check_together(m.files, m.text, w.settings.message_most().to_i64())?
     note_active(mut w, author, room)?
     tell_new(mut w, m, key, old)
     .Sent { message: m, notice: reach.notice }
@@ -85,13 +86,9 @@ pub fn forward(mut w: srv.live.World, who: model.Id<model.User>, m: model.Messag
     let now = srv.live.now_ms()
     let copy = model.Message { id: w.new_id(), room, author: who, text: m.text.clone(), made_ms: now, forwarded: .Some(.Elsewhere) }
     insert(copy, .Some(from.clone()))?
-    let files: Vec<model.Id<model.File>> = []
-    for f in m.files {
-        let id: model.Id<model.File> = w.new_id()
-        store.copy_file(f.id, id, who, now)?
-        files.push(id)
-    }
-    copy.files = store.attach(copy.id, room, who, files)?
+    let ids: Vec<model.Id<model.File>> = []
+    for _ in m.files { ids.push(w.new_id()) }
+    copy.files = store.attach_copies(m.files, ids, copy.id, room, who, now)?
     let place = srv.live.Written { room: from.room, made_ms: from.made_ms }
     let open = model.Message { forwarded: .Some(.From { room: from.room, message: from.message }), ..copy.clone() }
     w.tell(.Readers { room, of: [], not: .Some(place.clone()) }, .Message(.New { message: copy.clone(), key: key.clone() }))
@@ -112,6 +109,7 @@ pub fn change(mut w: srv.live.World, old: model.Message, text: str, keep: Option
     let files: Vec<model.File> = []
     for f in old.files { if keep is .Some(ids) && !ids.contains(f.id) { store.drop_file(f.id)? } else { files.push(f.clone()) } }
     let clean = model.Message.clean(text, files.len())?
+    model.File.check_together(files, clean, w.settings.message_most().to_i64())?
     if clean == old.text && files.len() == old.files.len() { return }
     let reach = reach_of(mut w, old.author, old.room, clean, answered(old)?, old.calls)?
     let now = srv.live.now_ms()
