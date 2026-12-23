@@ -1,0 +1,23 @@
+/// The settings of a person, a server, a channel and the operator are one frame. Each subject brings
+/// its own sections: `sections`, `draw_section` and `draft` in its folder and a line for each in
+/// `app/shell/subjects.blood`.
+namespace app.base
+
+/// One entry in the list of sections.
+pub struct Section {
+    /// In the address, so it never changes.
+    key: str
+    title: lang.Text
+    icon: str
+    /// The heading that it stands under, one of `GROUP_…` in `lang.settings`.
+    group: lang.Text
+    /// Where it stands among all sections, from small to large. Groups follow their first section.
+    rank: i64
+    /// The names of the settings in it, for the search.
+    holds: Vec<lang.Text> = []
+}
+
+/// Whether a subject has something typed that is not stored. While it is `Changed` a bar offers to store it
+/// (`News.Store`) or to forget it (`News.Discard`), and leaving the page asks first.
+@derive(Copy, Eq, Show)
+pub enum Draft { None, Changed, Storing }

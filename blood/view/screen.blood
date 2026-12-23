@@ -17,49 +17,50 @@ pub const OP_HINT: u8 = 11
 pub const OP_FILL: u8 = 12
 pub const OP_BITS: u8 = 13
 pub const OP_SIZE: u8 = 14
+pub const OP_MORE: u8 = 15
 
-pub struct Bound<Msg> { event: Event, msg: Msg }
+pub struct Bound<Msg> { event: Event, act: Act<Msg> }
 
 pub struct Screen<Msg> {
     pub root: Node
     /// The reactions of each node, by its id.
     priv on: Vec<Vec<Bound<Msg>>> = []
-    priv acts: Vec<Option<Msg>> = []
+    priv acts: Vec<Option<Act<Msg>>> = []
     priv free: Vec<u32> = []
     /// The patch of the last frame.
     pub out: std.bytes.Bytes
     pub ops: u64 = 0
 }
 
-pub fn Screen.new<Msg: std.Storable>() -> Screen<Msg> {
+pub fn Screen.new<Msg: std.Storable + std.Clone>() -> Screen<Msg> {
     let s = Screen<Msg> { root: Node { kind: .Col, id: 1 }, out: std.bytes.Bytes.new() }
     s.on.push([])
     s.on.push([])
     s
 }
 
-fn Screen.op<Msg: std.Storable>(mut s: Screen<Msg>, op: u8, id: u32) {
+fn Screen.op<Msg: std.Storable + std.Clone>(mut s: Screen<Msg>, op: u8, id: u32) {
     s.out.push_byte(op)
     s.out.push_u32_le(id)
     s.ops += 1
 }
 
-fn Screen.str<Msg: std.Storable>(mut s: Screen<Msg>, t: str) {
+fn Screen.str<Msg: std.Storable + std.Clone>(mut s: Screen<Msg>, t: str) {
     s.out.push_u32_le(t.len().to_u32())
     s.out.push_str(t)
 }
 
-fn Screen.op_str<Msg: std.Storable>(mut s: Screen<Msg>, op: u8, id: u32, t: str) {
+fn Screen.op_str<Msg: std.Storable + std.Clone>(mut s: Screen<Msg>, op: u8, id: u32, t: str) {
     s.op(op, id)
     s.str(t)
 }
 
-fn Screen.op_u32<Msg: std.Storable>(mut s: Screen<Msg>, op: u8, id: u32, v: u32) {
+fn Screen.op_u32<Msg: std.Storable + std.Clone>(mut s: Screen<Msg>, op: u8, id: u32, v: u32) {
     s.op(op, id)
     s.out.push_u32_le(v)
 }
 
-fn Screen.take_id<Msg: std.Storable>(mut s: Screen<Msg>, move on: Vec<Bound<Msg>>) -> u32 {
+fn Screen.take_id<Msg: std.Storable + std.Clone>(mut s: Screen<Msg>, move on: Vec<Bound<Msg>>) -> u32 {
     if s.free.try_pop() is .Some(id) {
         s.on[id.to_u64()] = move on
         return id
@@ -68,12 +69,11 @@ fn Screen.take_id<Msg: std.Storable>(mut s: Screen<Msg>, move on: Vec<Bound<Msg>
     (s.on.len() - 1).to_u32()
 }
 
-/// Takes the messages of `on` out of the frame's list.
-fn Screen.bind<Msg: std.Storable>(mut s: Screen<Msg>, on: Vec<On>) -> Vec<Bound<Msg>> {
+/// What the reactions of a node do.
+fn Screen.bind<Msg: std.Storable + std.Clone>(mut s: Screen<Msg>, on: Vec<On>) -> Vec<Bound<Msg>> {
     let out: Vec<Bound<Msg>> = []
-    for o in on {
-        if move std.mem.take(mut s.acts[o.act.to_u64()]) is .Some(msg) { out.push(Bound<Msg> { event: o.event, msg: move msg }) }
-    }
+    // Two nodes may share one.
+    for o in on { if s.acts[o.act.to_u64()] is .Some(act) { out.push(Bound<Msg> { event: o.event, act: act.clone() }) } }
     out
 }
 
@@ -84,7 +84,7 @@ fn bits_of(on: Vec<On>) -> u32 {
 }
 
 /// Writes the operations that build `n`, and gives every node its id.
-fn Screen.create<Msg: std.Storable>(mut s: Screen<Msg>, mut n: Node) {
+fn Screen.create<Msg: std.Storable + std.Clone>(mut s: Screen<Msg>, mut n: Node) {
     n.bits = bits_of(n.on)
     let on = s.bind(n.on)
     n.id = s.take_id(move on)
@@ -102,19 +102,54 @@ fn Screen.create<Msg: std.Storable>(mut s: Screen<Msg>, mut n: Node) {
     if !n.label.is_empty() { s.op_str(OP_LABEL, n.id, n.label) }
     if !n.hint.is_empty() { s.op_str(OP_HINT, n.id, n.hint) }
     if !n.href.is_empty() { s.op_str(OP_HREF, n.id, n.href) }
+    if !n.more.is_empty() { s.more(n) }
     if !n.text.is_empty() { s.op_str(OP_TEXT, n.id, n.text) }
     for kid in mut n.kids { s.create(mut kid) }
     s.op(OP_CLOSE, n.id)
 }
 
-fn Screen.size<Msg: std.Storable>(mut s: Screen<Msg>, n: Node) {
+fn Screen.size<Msg: std.Storable + std.Clone>(mut s: Screen<Msg>, n: Node) {
     s.op(OP_SIZE, n.id)
     s.out.push_u32_le(n.w)
     s.out.push_u32_le(n.h)
 }
 
+/// All of them each time: the few nodes that have some rarely change.
+fn Screen.more<Msg: std.Storable + std.Clone>(mut s: Screen<Msg>, n: Node) {
+    s.op(OP_MORE, n.id)
+    s.out.push_byte(n.more.len().to_u8())
+    for m in n.more {
+        match m {
+            .Tip { text, keys } => {
+                s.out.push_byte(0)
+                s.str(text)
+                s.str(keys)
+            }
+            .Range { least, most, value, step } => {
+                s.out.push_byte(1)
+                for x in [least, most, value, step] { s.out.push_u32_le(x.cast_unsigned()) }
+            }
+            .Drag { name } => {
+                s.out.push_byte(2)
+                s.str(name)
+            }
+            .Takes { kinds, into } => {
+                s.out.push_byte(3)
+                s.str(kinds)
+                s.out.push_byte(if into { 1 } else { 0 })
+            }
+            // Only `App` looks for marks.
+            .Mark { .. } => s.out.push_byte(4)
+            .Typing { kind } => {
+                s.out.push_byte(5)
+                s.str(kind)
+            }
+        }
+    }
+}
+
 /// Hands the ids of a removed subtree back.
-fn Screen.retire<Msg: std.Storable>(mut s: Screen<Msg>, n: Node) {
+fn Screen.retire<Msg: std.Storable + std.Clone>(mut s: Screen<Msg>, n: Node) {
     if n.id != 0 {
         s.on[n.id.to_u64()] = []
         s.free.push(n.id)
@@ -124,7 +159,7 @@ fn Screen.retire<Msg: std.Storable>(mut s: Screen<Msg>, n: Node) {
 
 /// Closes the frame in `b`, compares it with the tree on screen, writes the patch into `out` and
 /// keeps the new tree.
-pub fn Screen.show<Msg: std.Storable>(mut s: Screen<Msg>, mut b: Build<Msg>) {
+pub fn Screen.show<Msg: std.Storable + std.Clone>(mut s: Screen<Msg>, mut b: Build<Msg>) {
     let next = b.finish()
     s.acts = std.mem.take(mut b.acts)
     s.out.clear()
@@ -138,7 +173,7 @@ pub fn Screen.show<Msg: std.Storable>(mut s: Screen<Msg>, mut b: Build<Msg>) {
 fn same(a: Node, b: Node) -> bool { a.key == b.key && (a.kind == b.kind || b.kind is .Keep) }
 
 /// Changes `old` into `next` in place.
-fn Screen.patch<Msg: std.Storable>(mut s: Screen<Msg>, mut old: Node, move next: Node) {
+fn Screen.patch<Msg: std.Storable + std.Clone>(mut s: Screen<Msg>, mut old: Node, move next: Node) {
     if next.kind is .Keep { return }
     let id = old.id
     if next.text != old.text { s.op_str(OP_TEXT, id, next.text) }
@@ -155,6 +190,7 @@ fn Screen.patch<Msg: std.Storable>(mut s: Screen<Msg>, mut old: Node, move next:
     if next.hint != old.hint { s.op_str(OP_HINT, id, next.hint) }
     if next.href != old.href { s.op_str(OP_HREF, id, next.href) }
     if next.fill != old.fill { s.op_str(OP_FILL, id, next.fill) }
+    if next.more != old.more { next.id = id; s.more(next) }
     let on = s.bind(next.on)
     s.on[id.to_u64()] = move on
     let was = std.mem.take(mut old.kids)
@@ -167,7 +203,7 @@ fn Screen.patch<Msg: std.Storable>(mut s: Screen<Msg>, mut old: Node, move next:
 }
 
 /// Makes `was` into `now`. Every kept child moves from `was` to its place in `now`.
-fn Screen.kids<Msg: std.Storable>(mut s: Screen<Msg>, up: u32, mut was: Vec<Node>, mut now: Vec<Node>) {
+fn Screen.kids<Msg: std.Storable + std.Clone>(mut s: Screen<Msg>, up: u32, mut was: Vec<Node>, mut now: Vec<Node>) {
     let a: u64 = 0
     let was_end = was.len()
     let now_end = now.len()
@@ -207,7 +243,7 @@ fn Screen.kids<Msg: std.Storable>(mut s: Screen<Msg>, up: u32, mut was: Vec<Node
     }
 }
 
-fn Screen.place<Msg: std.Storable>(mut s: Screen<Msg>, id: u32, up: u32, before: u32) {
+fn Screen.place<Msg: std.Storable + std.Clone>(mut s: Screen<Msg>, id: u32, up: u32, before: u32) {
     s.op(OP_PLACE, id)
     s.out.push_u32_le(up)
     s.out.push_u32_le(before)
@@ -217,16 +253,27 @@ fn Screen.place<Msg: std.Storable>(mut s: Screen<Msg>, id: u32, up: u32, before:
 fn slot_key(n: Node, i: u64) -> u64 { if n.key != 0 { n.key } else { mix(i + 1, 7) } }
 
 /// Patches `was` with `now` and leaves the result in `now`.
-fn Screen.settle<Msg: std.Storable>(mut s: Screen<Msg>, mut was: Node, mut now: Node) {
+fn Screen.settle<Msg: std.Storable + std.Clone>(mut s: Screen<Msg>, mut was: Node, mut now: Node) {
     let kept = std.mem.replace(mut was, Node.gone())
     let next = std.mem.replace(mut now, Node.gone())
     s.patch(mut kept, move next)
     now = move kept
 }
 
-/// The message that the node `id` sends for `event`. `text` is what a field now holds.
+/// What the node `id` does on `event`, in order. `text` is what the event brings.
+pub fn Screen.does<Msg: std.Storable + std.Clone + Typed>(s: Screen<Msg>, id: u32, event: Event, text: str) -> Vec<Act<Msg>> {
+    let out: Vec<Act<Msg>> = []
+    if id.to_u64() >= s.on.len() { return out }
+    for o in s.on[id.to_u64()] {
+        if o.event != event { continue }
+        out.push(match o.act { .Tell(m) => .Tell(m.clone().with_text(text)), .Open { key, keep, from } => .Open { key, keep, from }, .Shut { keep } => .Shut { keep }, .Filter { key } => .Filter { key }, .Flip { key } => .Flip { key } })
+    }
+    out
+}
+
+/// The message that the node `id` sends for `event`.
 pub fn Screen.message<Msg: std.Storable + std.Clone + Typed>(s: Screen<Msg>, id: u32, event: Event, text: str) -> Option<Msg> {
     if id.to_u64() >= s.on.len() { return .None }
-    for o in s.on[id.to_u64()] { if o.event == event { return .Some(o.msg.clone().with_text(text)) } }
+    for o in s.on[id.to_u64()] { if o.event == event && o.act is .Tell(m) { return .Some(m.clone().with_text(text)) } }
     .None
 }
