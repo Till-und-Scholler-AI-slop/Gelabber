@@ -1,5 +1,5 @@
 /// Writes what the browser needs from the definitions in Blood: the style sheet and the icons.
 Package {
     name: "tools.site"
-    deps: [Dep { name: "kit" }, Dep { name: "app.shell", caps: [.Clock] }]
+    deps: [Dep { name: "kit", caps: [.Clock] }, Dep { name: "app.shell", caps: [.Clock] }]
 }

@@ -1,0 +1,150 @@
+/// What is open or folded on the screen and matters to nobody else: menus, selects, small questions,
+/// folded groups. A subject needs no state and no messages for them.
+namespace view
+
+/// What a reaction does: tell the subject, or change what is open.
+@derive(Eq, Show)
+pub enum Act<Msg> {
+    Tell(Msg)
+    /// Opens the layer `key` over the first `keep` open ones, or closes it if it is open.
+    /// `from` is the menu that gives way to it.
+    Open { key: u64, keep: u64, from: u64 = 0 }
+    /// Closes all but the first `keep` layers.
+    Shut { keep: u64 }
+    /// Keeps what is typed into the search field of the layer `key`.
+    Filter { key: u64 }
+    Flip { key: u64 }
+}
+
+struct Opened {
+    key: u64
+    text: str = ""
+    drawn: bool = false
+    /// The menus it was reached through. They are drawn on, but not shown, because they draw it.
+    through: Vec<u64> = []
+}
+
+pub struct Opens {
+    priv stack: Vec<Opened> = []
+    priv flips: Set<u64> = Set.new()
+    /// Around what is drawn now: how many layers stay when it opens another one, and when it closes its own.
+    priv keep_open: u64 = 0
+    priv keep_shut: Option<u64> = .None
+    priv inside: u64 = 0
+    changed: bool = false
+}
+
+fn Opens.begin(mut o: Opens) {
+    o.changed = false
+    o.keep_open = 0
+    o.keep_shut = .None
+    o.inside = 0
+    for x in mut o.stack { x.drawn = false }
+}
+
+/// Forgets a layer whose button is gone, with all above it, and answers those that are left.
+fn Opens.finish(mut o: Opens) -> Vec<u64> {
+    let keys: Vec<u64> = []
+    for x in o.stack { if x.drawn { keys.push(x.key) } else { break } }
+    o.stack.truncate(keys.len())
+    keys
+}
+
+pub fn Opens.place(o: Opens, key: u64) -> Option<u64> {
+    for i in 0..o.stack.len() { if o.stack[i].key == key { return .Some(i) } }
+    .None
+}
+
+pub fn Opens.any(o: Opens) -> bool { !o.stack.is_empty() }
+
+/// Closes the topmost layer, for a key or a button of the host that goes one step back.
+pub fn Opens.pop(mut o: Opens) -> bool {
+    if o.stack.is_empty() { return false }
+    o.stack.truncate(o.stack.len() - 1)
+    o.changed = true
+    true
+}
+
+pub fn Opens.clear(mut o: Opens) {
+    if o.stack.is_empty() { return }
+    o.stack.clear()
+    o.changed = true
+}
+
+/// Carries out an act that is not for the subject.
+pub fn Opens.act<Msg>(mut o: Opens, a: Act<Msg>, text: str) {
+    match a {
+        .Tell(_) => return
+        .Open { key, keep, from } => {
+            if o.place(key) is .Some(at) { o.stack.truncate(at) } else {
+                let through: Vec<u64> = []
+                if from != 0 && o.place(from) is .Some(at) && at >= keep {
+                    through = o.stack[at].through.clone()
+                    through.push(from)
+                }
+                o.stack.truncate(keep)
+                o.stack.push(Opened { key, through: move through })
+            }
+        }
+        .Shut { keep } => o.stack.truncate(keep)
+        .Filter { key } => { if o.place(key) is .Some(at) { o.stack[at].text = text.clone() } }
+        .Flip { key } => { if !o.flips.remove(key) { let _ = o.flips.insert(key) } }
+    }
+    o.changed = true
+}
+
+fn Opens.leads(o: Opens, key: u64) -> bool {
+    for x in o.stack { if x.through.contains(key) { return true } }
+    false
+}
+
+/// Whether the layer `key` is open.
+pub fn Build.is_open<Msg: std.Storable>(b: Build<Msg>, key: u64) -> bool { b.tree.open_now.place(key).is_some() }
+
+/// The reaction that opens the layer `key`, or closes it again.
+pub fn Build.opens<Msg: std.Storable>(mut b: Build<Msg>, event: Event, key: u64) -> On { b.reacts(event, .Open { key, keep: b.tree.open_now.keep_open, from: b.tree.open_now.inside }) }
+
+/// The reaction that closes the layer it stands in. In a layer that a subject holds open itself it does
+/// nothing.
+pub fn Build.shuts<Msg: std.Storable>(mut b: Build<Msg>, event: Event) -> On { b.reacts(event, .Shut { keep: b.tree.open_now.keep_shut ?? b.tree.open_now.stack.len() }) }
+
+/// Draws a dialog or a menu while `key` is open. A menu gives way to what is opened from it, a dialog
+/// stays below.
+pub fn Build.layer<Msg: std.Storable>(mut b: Build<Msg>, key: u64, move n: Node, body: (mut Build<Msg>) -> ()) {
+    let .Some(at) = b.tree.open_now.place(key) else {
+        if b.tree.open_now.leads(key) {
+            b.enter(Node { kind: .Col })
+            body(mut b)
+            b.tree.path.truncate(b.tree.path.len() - 1)
+            let _ = b.tree.open.pop() ?? Node.gone()
+        }
+        return
+    }
+    b.tree.open_now.stack[at].drawn = true
+    let open = b.tree.open_now.keep_open
+    let shut = b.tree.open_now.keep_shut
+    b.tree.open_now.keep_open = if n.kind is .Dialog { at + 1 } else { at }
+    b.tree.open_now.keep_shut = .Some(at)
+    let around = b.tree.open_now.inside
+    b.tree.open_now.inside = key
+    n.on.push(b.shuts(.Dismiss))
+    n.key = key
+    b.tree.path.push(key)
+    b.tree.open.push(move n)
+    body(mut b)
+    b.tree.path.truncate(b.tree.path.len() - 1)
+    if b.tree.open.try_pop() is .Some(done) { b.tree.layers.push((key, move done)) }
+    b.tree.open_now.keep_open = open
+    b.tree.open_now.keep_shut = shut
+    b.tree.open_now.inside = around
+}
+
+/// What was typed into the search field of the open layer `key`, and the reaction that keeps it.
+pub fn Build.filter<Msg: std.Storable>(b: Build<Msg>, key: u64) -> str {
+    match b.tree.open_now.place(key) { .Some(at) => b.tree.open_now.stack[at].text.clone(), .None => "" }
+}
+pub fn Build.filters<Msg: std.Storable>(mut b: Build<Msg>, key: u64) -> On { b.reacts(.Input, .Filter { key }) }
+
+/// A fold that stays as it is while the app runs. It starts as not flipped.
+pub fn Build.flipped<Msg: std.Storable>(b: Build<Msg>, key: u64) -> bool { b.tree.open_now.flips.contains(key) }
+pub fn Build.flips<Msg: std.Storable>(mut b: Build<Msg>, event: Event, key: u64) -> On { b.reacts(event, .Flip { key }) }

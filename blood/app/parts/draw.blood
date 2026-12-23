@@ -1,0 +1,118 @@
+namespace app.parts
+
+const COUNTRIES: [str; 12] = ["Belgien", "Dänemark", "Deutschland", "Finnland", "Frankreich", "Italien", "Niederlande", "Norwegen", "Österreich", "Polen", "Schweden", "Schweiz"]
+const COLOURS: [str; 3] = ["Bernstein", "Moos", "Schiefer"]
+
+pub const MENU: u64 = 901
+pub const ASK: u64 = 902
+pub const LAND: u64 = 903
+pub const CARD: u64 = 904
+
+fn group(c: app.base.Core, title: lang.Text, mut b: view.Build<Msg>, body: (mut view.Build<Msg>) -> ()) {
+    b.enter(view.Node { kind: .Section, look: "parts-group", label: c.t(title), key: view.key_of(title.en) })
+    b.words(.Heading, "parts-title", c.t(title))
+    body(mut b)
+    b.leave()
+}
+
+pub fn draw(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
+    b.enter(view.Node { kind: .Main, look: "parts", label: c.t(lang.parts.TITLE) })
+    b.el(.Col, "parts-page") { mut b =>
+        group(c, lang.parts.BUTTONS, mut b) { mut b => buttons(s, c, mut b) }
+        group(c, lang.parts.FIELDS, mut b) { mut b =>
+            kit.search(mut b, kit.Search { label: c.t(lang.parts.FIND), value: s.find.clone() }, .Find { text: "" })
+            kit.field(mut b, kit.Field { label: c.t(lang.parts.PASSWORD), value: s.secret.clone(), flags: view.SECRET, fill: "current-password", hint: c.t(lang.accounts.PASSWORD_HINT) }, .Secret { text: "" })
+            kit.field(mut b, kit.Field { label: c.t(lang.parts.ABOUT), value: s.about.clone(), lines: true, limit: 40, error: if kit.count(s.about) > 40 { .Some(c.t(lang.parts.WHY_OFF)) } else { .None } }, .About { text: "" })
+        }
+        group(c, lang.parts.VALUES, mut b) { mut b => values(s, c, mut b) }
+        group(c, lang.parts.SMALL, mut b) { mut b => small(s, c, mut b) }
+        group(c, lang.parts.ORDER, mut b) { mut b => order(s, c, mut b) }
+    }
+    b.leave()
+}
+
+fn buttons(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
+    b.el(.Row, "parts-row") { mut b =>
+        kit.button(mut b, kit.Button { label: c.t(lang.SAVE), tone: .Main, keys: "Strg+S" }, .Nothing)
+        kit.button(mut b, kit.Button { label: c.t(lang.CANCEL) }, .Nothing)
+        kit.button(mut b, kit.Button { label: c.t(lang.CLOSE), tone: .Bare }, .Nothing)
+        let ask = b.opens(.Press, ASK)
+        kit.button_on(mut b, kit.Button { label: c.t(lang.DELETE), tone: .Danger }, [ask])
+        kit.button(mut b, kit.Button { label: c.t(lang.parts.SEND_ALL), icon: "bell", flags: view.DISABLED, why: c.t(lang.parts.WHY_OFF) }, .Nothing)
+        kit.button(mut b, kit.Button { label: c.t(lang.LOADING), icon: "retry", flags: view.BUSY }, .Nothing)
+        let hold = b.on(.Hold, .Hold)
+        let free = b.on(.Free, .Free)
+        kit.button_on(mut b, kit.Button { label: c.t(lang.kit.SEARCH), icon: "search", words: false, tone: .Bare, flags: if s.held { view.SELECTED } else { 0 }, keys: "Strg+K" }, [hold, free])
+        kit.menu_button(mut b, kit.Button { label: c.t(lang.parts.MORE), icon: "more", words: false, tone: .Bare }, MENU) { mut b =>
+            kit.menu_row(mut b, kit.Item { icon: "edit", label: c.t(lang.SAVE), keys: "Strg+S" }, .Nothing)
+            kit.menu_row(mut b, kit.Item { icon: "bell", label: c.t(lang.parts.SOUND), on: .Some(s.sound) }, .Sound)
+            kit.menu_more(mut b, "palette", c.t(lang.parts.COLOUR), 905) { mut b =>
+                for i in 0..COLOURS.len() { kit.menu_row(mut b, kit.Item { label: COLOURS[i].clone(), on: .Some(s.colour == i), one_of: true }, .Colour(i)) }
+            }
+            kit.menu_line(mut b)
+            kit.menu_ask(mut b, "delete", c.t(lang.parts.GONE), 906, kit.Ask { title: c.t(lang.parts.GONE), text: c.t(lang.parts.GONE_TEXT), yes: c.t(lang.DELETE) }, .Gone)
+        }
+        kit.popover_button(mut b, kit.Button { label: "Mira", icon: "person" }, CARD) { mut b =>
+            kit.face(mut b, kit.Face { name: "Mira", id: 2, size: 80, presence: .Some(.Online), on: .Raised })
+            b.words(.Heading, "dialog-title", "Mira")
+        }
+    }
+    kit.ask(mut b, ASK, kit.Ask { title: c.t(lang.parts.GONE), text: c.t(lang.parts.GONE_TEXT), yes: c.t(lang.DELETE) }, .Gone)
+}
+
+fn values(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
+    kit.switch(mut b, kit.Switch { label: c.t(lang.parts.SOUND), hint: c.t(lang.parts.SOUND_HINT), on: s.sound }, .Sound)
+    kit.check(mut b, kit.Check { label: c.t(lang.parts.EVERYTHING), on: s.ticks[0], some: s.ticks[0] != s.ticks[1] }, .Tick(0))
+    kit.check(mut b, kit.Check { label: c.t(lang.parts.SEND_ALL), on: s.ticks[1] }, .Tick(1))
+    let colours: Vec<kit.Choice> = []
+    for x in COLOURS { colours.push(kit.Choice { label: x.clone() }) }
+    kit.radios(mut b, kit.Radios { label: c.t(lang.parts.COLOUR), of: move colours, at: .Some(s.colour) }) { i => Msg.Colour(i) }
+    let lands: Vec<kit.Choice> = []
+    for x in COUNTRIES { lands.push(kit.Choice { label: x.clone() }) }
+    kit.select(mut b, kit.Select { label: c.t(lang.parts.COUNTRY), of: move lands, at: s.country, key: LAND }) { i => Msg.Country(i) }
+    kit.slider(mut b, kit.Slider { label: c.t(lang.parts.VOLUME), value: s.volume, most: 200, step: 5, shown: "${s.volume} %" }, .Volume { text: "" }, .Keep { text: "" })
+    kit.progress(mut b, c.t(lang.LOADING), s.kept / 2, "${s.kept / 2} %")
+    let of: Vec<kit.Tab> = [kit.Tab { label: c.t(lang.parts.BUTTONS), count: 4 }, kit.Tab { label: c.t(lang.parts.FIELDS) }, kit.Tab { label: c.t(lang.parts.VALUES) }]
+    kit.tabs(mut b, c.t(lang.parts.TITLE), of, s.tab) { i => Msg.Tab(i) }
+}
+
+fn small(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
+    b.el(.Row, "parts-row") { mut b =>
+        for p in [kit.Presence.Online, .Away, .Busy, .Offline] { kit.face(mut b, kit.Face { name: "Lena", id: 3, size: 40, presence: .Some(p), on: .Bg }) }
+        kit.face(mut b, kit.Face { name: "Jonas", id: 4, size: 32, speaking: true, on: .Bg })
+        kit.face(mut b, kit.Face { name: "Kim", id: 5, size: 24, presence: .Some(.Away), on: .Bg })
+        kit.badge(mut b, 3, "3")
+        kit.badge(mut b, 250, "250")
+        kit.live(mut b)
+        kit.chip(mut b, "1080p")
+        if s.chip { kit.chip_off(mut b, "Moderator", c.t(lang.DELETE), .Chip) }
+        kit.chip_choice(mut b, c.t(lang.parts.SOUND), s.sound, .Sound)
+        kit.saved(mut b)
+    }
+    kit.notice(mut b, kit.Notice { text: c.t(lang.RECONNECTING), mood: .Danger, icon: "offline", inside: true }) { mut b => kit.button(mut b, kit.Button { label: c.t(lang.CONNECT_NOW), small: true }, .Nothing) }
+    kit.notice(mut b, kit.Notice { text: c.t(lang.OUTDATED), icon: "info", inside: true }) { mut _ => {} }
+    kit.skeleton(mut b, 2, true)
+}
+
+fn order(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
+    b.enter(view.Node { kind: .List, look: "parts-list", label: c.t(lang.parts.ORDER) })
+    for id in s.order {
+        let drop = b.on(.Drop, .Drop { on: id, text: "" })
+        let nudge = b.on(.Nudge, .Nudge { id, text: "" })
+        let left = b.on(.SwipeLeft, .Swiped)
+        let press = b.on(.Press, .Nothing)
+        b.enter(view.Node { kind: .Item, key: id.to_u64(), more: [.Takes { kinds: "part" }], on: [drop, nudge, left] })
+        b.enter(view.Node { kind: .Button, look: "parts-item", more: [.Drag { name: "part:$id" }, .Mark { name: "part:$id" }], on: [press] })
+        kit.icon(mut b, "drag", 16)
+        b.run("${c.t(lang.parts.TITLE)} $id")
+        b.leave()
+        b.leave()
+    }
+    b.leave()
+    b.words(.Para, "field-hint", "${s.swiped} ${c.t(lang.parts.SWIPED)}")
+    b.el(.Row, "parts-split") { mut b =>
+        b.leaf(view.Node { kind: .Col, look: "parts-list", w: s.width.to_u32(), h: 96 })
+        kit.grip(mut b, kit.Grip { label: c.t(lang.parts.MORE), least: 120, most: 400, value: s.width }, .Width { text: "" }, .Reset)
+        b.leaf(view.Node { kind: .Col, look: "parts-rest" })
+    }
+}
