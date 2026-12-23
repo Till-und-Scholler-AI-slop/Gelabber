@@ -557,6 +557,15 @@ pub fn unused_username(name: &str) -> String {
     format!("{base}{}", NEXT.fetch_add(1, Ordering::Relaxed))
 }
 
+/// The clock of the database, for a time it set: the one of this process may
+/// be seconds apart.
+pub async fn db_now(pool: &PgPool) -> chrono::DateTime<chrono::Utc> {
+    sqlx::query_scalar("SELECT now()")
+        .fetch_one(pool)
+        .await
+        .expect("the time")
+}
+
 /// Makes two accounts friends directly (#563), for tests about DMs that
 /// do not care how the two met.
 pub async fn befriend(pool: &PgPool, a: &str, b: &str) {
