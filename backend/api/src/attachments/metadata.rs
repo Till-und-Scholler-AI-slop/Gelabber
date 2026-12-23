@@ -20,12 +20,15 @@
 //! - WebP: every chunk but `VP8X`, `VP8 `, `VP8L`, `ALPH`, `ANIM`, `ANMF`
 //!   and `ICCP` (an allowlist); `EXIF` keeps only the orientation.
 //! - GIF: XMP application extensions. It has no EXIF.
-//! - HEIC/HEIF (stored, never decoded): the `Exif` item and XMP (`mime`
-//!   items of `application/rdf+xml`) are overwritten with zeros in place,
-//!   so no offset moves. Its orientation lives in `irot`/`imir`.
+//! - HEIC/HEIF and AVIF (stored, never decoded): the `Exif` item and XMP
+//!   (`mime` items of `application/rdf+xml`) are overwritten in place, so
+//!   no offset moves: XMP with zeros, `Exif` with an empty block and zeros.
+//!   Their orientation lives in `irot`/`imir`.
 //!
 //! A file these parsers do not understand is left as it is; the content
 //! check (`sniff`) already decided whether it may be attached at all.
+
+use std::ops::Range;
 
 /// EXIF orientation 1..=8 (1 = as stored), or 1 when there is none.
 pub fn orientation(content_type: &str, bytes: &[u8]) -> u8 {
@@ -102,7 +105,13 @@ pub fn strip(content_type: &str, bytes: &[u8]) -> Option<Vec<u8>> {
 pub fn strips(content_type: &str) -> bool {
     matches!(
         content_type,
-        "image/jpeg" | "image/png" | "image/webp" | "image/gif" | "image/heic" | "image/heif"
+        "image/jpeg"
+            | "image/png"
+            | "image/webp"
+            | "image/gif"
+            | "image/heic"
+            | "image/heif"
+            | "image/avif"
     )
 }
 
@@ -112,7 +121,7 @@ fn parsed_strip(content_type: &str, bytes: &[u8]) -> Option<Vec<u8>> {
         "image/png" => strip_png(bytes)?,
         "image/webp" => strip_webp(bytes)?,
         "image/gif" => strip_gif(bytes)?,
-        "image/heic" | "image/heif" => strip_heif(bytes)?,
+        "image/heic" | "image/heif" | "image/avif" => strip_heif(bytes)?,
         _ => return None,
     })
 }
@@ -626,12 +635,19 @@ fn be(bytes: &[u8], at: &mut usize, n: usize) -> Option<u64> {
     Some(value)
 }
 
-/// The ids of the `Exif` item and of XMP `mime` items, from `iinf`.
-fn heif_metadata_items(iinf: &[u8]) -> Option<Vec<u32>> {
+/// The items that hold privacy metadata, by id.
+#[derive(Default)]
+struct HeifMetadata {
+    exif: Vec<u32>,
+    xmp: Vec<u32>,
+}
+
+/// The `Exif` items and the XMP `mime` items, from `iinf`.
+fn heif_metadata_items(iinf: &[u8]) -> Option<HeifMetadata> {
     let version = *iinf.first()?;
     let mut at = 4;
     let _count = be(iinf, &mut at, if version == 0 { 2 } else { 4 })?;
-    let mut ids = Vec::new();
+    let mut items = HeifMetadata::default();
     for infe in iso_boxes(iinf, at, iinf.len())? {
         if &infe.kind != b"infe" {
             continue;
@@ -653,18 +669,21 @@ fn heif_metadata_items(iinf: &[u8]) -> Option<Vec<u32>> {
             let _name = parts.next();
             parts.next() == Some(b"application/rdf+xml".as_slice())
         };
-        if kind == b"Exif" || xmp {
-            ids.push(id);
+        if kind == b"Exif" {
+            items.exif.push(id);
+        } else if xmp {
+            items.xmp.push(id);
         }
     }
-    Some(ids)
+    Some(items)
 }
 
 /// More extents than any real metadata item has.
 const HEIF_EXTENTS_MAX: usize = 1024;
 
-/// The file ranges of `items`, from `iloc` (offsets into this file only).
-fn heif_extents(iloc: &[u8], items: &[u32]) -> Option<Vec<(usize, usize)>> {
+/// The file ranges of `items`, from `iloc` (offsets into this file only),
+/// each with its item's id; those of one item follow each other.
+fn heif_extents(iloc: &[u8], items: &[u32]) -> Option<Vec<(u32, Range<usize>)>> {
     let version = *iloc.first()?;
     if version > 2 {
         return None;
@@ -719,13 +738,15 @@ fn heif_extents(iloc: &[u8], items: &[u32]) -> Option<Vec<(usize, usize)>> {
             }
             let start = usize::try_from(base.checked_add(offset)?).ok()?;
             let len = usize::try_from(length).ok()?;
-            ranges.push((start, start.checked_add(len)?));
+            ranges.push((id, start..start.checked_add(len)?));
         }
     }
     Some(ranges)
 }
 
-/// The HEIF with its `Exif` and XMP items zeroed in place.
+/// The HEIF or AVIF with its `Exif` and XMP items overwritten in place.
+/// libavif refuses a picture whose `Exif` item holds no TIFF header
+/// ("Invalid Exif payload"), so zeros alone would make an AVIF unreadable.
 fn strip_heif(bytes: &[u8]) -> Option<Vec<u8>> {
     let top = iso_boxes(bytes, 0, bytes.len())?;
     if top.first().map(|b| &b.kind) != Some(b"ftyp") {
@@ -736,13 +757,26 @@ fn strip_heif(bytes: &[u8]) -> Option<Vec<u8>> {
     let children = iso_boxes(bytes, meta.start + 4, meta.start + meta.body.len())?;
     let iinf = children.iter().find(|b| &b.kind == b"iinf")?;
     let iloc = children.iter().find(|b| &b.kind == b"iloc")?;
-    let items = heif_metadata_items(iinf.body)?;
-    if items.is_empty() {
-        return Some(bytes.to_vec());
-    }
+    let HeifMetadata { exif, xmp } = heif_metadata_items(iinf.body)?;
     let mut out = bytes.to_vec();
-    for (start, end) in heif_extents(iloc.body, &items)? {
-        out.get_mut(start..end)?.fill(0);
+    if exif.is_empty() && xmp.is_empty() {
+        return Some(out);
+    }
+    let extents = heif_extents(iloc.body, &[&exif[..], &xmp].concat())?;
+    for (_, range) in &extents {
+        out.get_mut(range.clone())?.fill(0);
+    }
+    // The offset of the TIFF header, then the TIFF structure.
+    let empty = [&[0; 4], &orientation_tiff(1)[..]].concat();
+    for item in extents.chunk_by(|a, b| a.0 == b.0) {
+        if exif.contains(&item[0].0) {
+            let mut rest = empty.iter();
+            for (_, range) in item {
+                for (byte, value) in out[range.clone()].iter_mut().zip(&mut rest) {
+                    *byte = *value;
+                }
+            }
+        }
     }
     Some(out)
 }
@@ -1063,6 +1097,50 @@ mod tests {
         assert!(!out.windows(3).any(|w| w == b"GPS"));
         assert_eq!(out[pixels.clone()], source[pixels]);
         assert_eq!(strip("image/heic", &out), None);
+    }
+
+    /// The item's bytes, joined.
+    fn heif_item(file: &[u8], kind: &[u8; 4]) -> Vec<u8> {
+        let top = iso_boxes(file, 0, file.len()).unwrap();
+        let meta = top.iter().find(|b| &b.kind == b"meta").unwrap();
+        let children = iso_boxes(file, meta.start + 4, meta.start + meta.body.len()).unwrap();
+        let body = |kind| children.iter().find(|b| &b.kind == kind).unwrap().body;
+        let iinf = body(b"iinf");
+        let infe = iso_boxes(iinf, 6, iinf.len())
+            .unwrap()
+            .into_iter()
+            .find(|b| &b.body[8..12] == kind)
+            .unwrap();
+        let id = u16::from_be_bytes([infe.body[4], infe.body[5]]);
+        heif_extents(body(b"iloc"), &[u32::from(id)])
+            .unwrap()
+            .into_iter()
+            .flat_map(|(_, range)| file[range].to_vec())
+            .collect()
+    }
+
+    /// 64x48 pixels written by libavif, with Exif (camera and position) and
+    /// XMP.
+    const AVIF: &[u8] = include_bytes!("../../tests/common/photo.avif");
+
+    #[test]
+    fn avif_loses_exif_and_xmp_and_still_opens() {
+        assert!(super::super::sniff::matches("image/avif", AVIF));
+        let has = |file: &[u8], text: &[u8]| file.windows(text.len()).any(|w| w == text);
+        assert!(has(AVIF, b"GelabberCam") && has(AVIF, b"GPSLatitude"));
+        let out = strip("image/avif", AVIF).unwrap();
+        assert!(!has(&out, b"GelabberCam") && !has(&out, b"GPSLatitude"));
+        assert_eq!(out.len(), AVIF.len());
+        assert_eq!(heif_item(&out, b"av01"), heif_item(AVIF, b"av01"));
+        // libavif opens a picture only if the offset in front of its Exif
+        // leads to a TIFF header; nothing of the old one is left behind it.
+        let exif = heif_item(&out, b"Exif");
+        let (empty, rest) = exif.split_at(30);
+        assert_eq!(empty[..4], [0; 4]);
+        assert_eq!(tiff_orientation(&empty[4..]), Some(1));
+        assert!(rest.iter().all(|b| *b == 0));
+        assert!(heif_item(&out, b"mime").iter().all(|b| *b == 0));
+        assert_eq!(strip("image/avif", &out), None);
     }
 
     #[test]
