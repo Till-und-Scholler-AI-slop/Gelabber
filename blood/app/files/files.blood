@@ -64,6 +64,8 @@ pub enum Msg {
     Save
     StopEdit
     Uncover(u64)
+    /// Only in the desktop program: with the program that the system has for it.
+    Open(model.File)
     Play(u64)
     Look { message: model.Id<model.Message>, at: u64 }
     LookAt { all: Vec<Shown>, at: u64 }
@@ -179,6 +181,7 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
             let .Some(room) = c.room else { return }
             if one(s, file) is .Some(a) { s.edit = .Some(Edit { of: .Waiting { room, file: file.clone() }, was: a.from.name.clone(), name: a.name.clone(), alt: a.alt.clone(), spoiler: a.spoiler }) }
         }
+        .Open(f) => c.fx.push(.Desk(.OpenFile { href: address(f, 9), name: f.name.clone() }))
         .EditSent(f) => s.edit = .Some(Edit { of: .Sent(f.clone()), was: f.name.clone(), name: f.name.clone(), alt: f.alt.clone(), spoiler: f.spoiler })
         .Name { text } => { if move std.mem.take(mut s.edit) is .Some(e) { s.edit = .Some(Edit { name: text.clone(), wrong: .None, ..e }) } }
         .Alt { text } => { if move std.mem.take(mut s.edit) is .Some(e) { s.edit = .Some(Edit { alt: text.clone(), wrong: .None, ..e }) } }

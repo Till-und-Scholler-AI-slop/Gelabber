@@ -26,6 +26,8 @@ pub enum Msg {
     Shut
     SignOut
     Settings
+    /// To the new version of the program.
+    Newer
     Dark
     Language
 }
@@ -74,6 +76,7 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
             c.save("language", match c.language { .German => "de", .English => "en" })
             c.look()
         }
+        .Newer => c.go(.Settings { of: .You, section: "app" })
         .Settings => {
             s.menu = false
             c.go(.Settings { of: .You, section: "" })

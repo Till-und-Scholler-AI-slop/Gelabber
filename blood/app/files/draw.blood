@@ -124,14 +124,31 @@ fn file(s: State, c: app.base.Core, f: model.File, mut b: view.Build<Msg>) {
         b.part({ move x => Msg.Media(move x) }) { mut b => app.media.draw_film(s.media, c, f, w, h, mut b) }
         return
     }
-    b.enter(view.Node { kind: .Link, look: "files-card", key: key_of(f), label: "${f.name}, $size", href: address(f, 9) })
+    if c.desk is .None {
+        b.enter(view.Node { kind: .Link, look: "files-card", key: key_of(f), label: "${f.name}, $size", href: address(f, 9) })
+        card_words(f, size, mut b)
+        kit.icon(mut b, "download", 20)
+        b.leave()
+        return
+    }
+    // The system has a program for it, and saving it is still one press.
+    b.enter(view.Node { kind: .Row, look: "files-both", key: key_of(f) })
+    let on = b.on(.Press, Msg.Open(f.clone()))
+    b.enter(view.Node { kind: .Button, look: "files-card", label: "${f.name}, $size", on: [on] })
+    card_words(f, size, mut b)
+    b.leave()
+    b.enter(view.Node { kind: .Link, look: "icon-button", href: address(f, 9), label: "${c.t(lang.files.SAVE_AS)}: ${f.name}" })
+    kit.icon(mut b, "download", 20)
+    b.leave()
+    b.leave()
+}
+
+fn card_words(f: model.File, size: str, mut b: view.Build<Msg>) {
     kit.icon(mut b, icon_of(f), 24)
     b.el(.Col, "grow") { mut b =>
         b.words(.Para, "files-name", f.name)
         b.words(.Para, "files-size", size)
     }
-    kit.icon(mut b, "download", 20)
-    b.leave()
 }
 
 pub fn icon_of(f: model.File) -> str { if f.mime.starts_with("audio/") { "voice-room" } else if f.mime.starts_with("video/") { "play" } else if f.mime.starts_with("image/") { "picture" } else { "file" } }

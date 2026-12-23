@@ -110,12 +110,13 @@ pub fn hear(mut s: State) {
 struct Found { of: By, it: app.base.Section }
 
 @derive(Copy, Eq, Show)
-enum By { Settings }
+enum By { Settings, Desktop }
 
 /// The sections that this person may use, in their order.
 fn sections(s: State, of: app.base.Area) -> Vec<Found> {
     let out: Vec<Found> = []
     for x in app.settings.sections(s.core, of) { out.push(Found { of: .Settings, it: x.clone() }) }
+    for x in app.desktop.sections(s.core, of) { out.push(Found { of: .Desktop, it: x.clone() }) }
     out.sort_by { a, b => a.it.rank.cmp(b.it.rank) }
     out
 }
@@ -123,6 +124,7 @@ fn sections(s: State, of: app.base.Area) -> Vec<Found> {
 fn draw_section(s: State, by: By, of: app.base.Area, key: str, mut b: view.Build<Msg>) {
     match by {
         .Settings => b.part({ move x => Msg.Settings(move x) }) { mut b => app.settings.draw_section(s.settings, s.core, key, mut b) }
+        .Desktop => b.part({ move x => Msg.Desktop(move x) }) { mut b => app.desktop.draw_section(s.desktop, s.core, mut b) }
     }
 }
 

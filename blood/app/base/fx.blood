@@ -49,7 +49,7 @@ pub struct Begin {
     saved: Vec<Saved> = []
     /// Where the browser stands, such as `/s/12/c/34`.
     path: str = "/"
-    /// `mac`, `windows`, `linux` or `android`.
+    /// `mac`, `windows`, `linux`, `android`, or `other` for one that our own window does not run on.
     system: str = "linux"
     /// A browser, not our own window.
     browser: bool = false

@@ -23,6 +23,7 @@ fn own_looks() -> Vec<kit.Look> { [
     kit.Look { name: "files-alt", is: kit.Style { w: .Fill, text: .Read, max_h: 240, scroll: true } }
     kit.Look { name: "files-cover", is: COVER }
     kit.Look { name: "files-card", is: kit.Style { row: true, w: .Fill, max_w: 360, pad: kit.all(12), gap: 12, align: .Center, radius: .Lg, line: .Line, ink: .Text, hover: kit.OVER, pressed: kit.DOWN } }
+    kit.Look { name: "files-both", is: kit.Style { row: true, w: .Fill, max_w: 404, gap: 8, align: .Center } }
     kit.Look { name: "files-name", is: kit.Style { w: .Fill, text: .Body, strong: true, cut: true } }
     kit.Look { name: "files-size", is: kit.Style { w: .Fill, text: .Small, ink: .Muted, cut: true } }
 
