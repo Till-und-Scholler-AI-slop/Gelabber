@@ -52,7 +52,7 @@ test "with approval on, a link leads to a request, which a moderator accepts or 
         assert ask(mut s, till, .Join(.Decline { ids: [id] }))? == .Yes(.Join(.Declined { count: 1 }))
         assert s.heard(eva)?.any({ e => e is .Join(.Mine(a)) && a.state == .Declined && a.again_ms == srv.live.now_ms() + model.ASK_AGAIN_MS })
         assert (try ask(mut s, till, .Join(.Accept { id }))) == .Err(.Missing)
-        assert (try ask(mut s, eva, asks(server, code, "please"))) == .Err(.Denied(.AskedAlready { until_ms: srv.live.now_ms() + model.ASK_AGAIN_MS }))
+        assert (try ask(mut s, eva, asks(server, code, "please"))) == .Err(.Denied(.AskedLately { until_ms: srv.live.now_ms() + model.ASK_AGAIN_MS }))
         wait(model.ASK_AGAIN_MS - HOUR)
         let later = link(mut s, rafi, model.Invite.Terms { uses: .Some(1) })?
         wait(HOUR)

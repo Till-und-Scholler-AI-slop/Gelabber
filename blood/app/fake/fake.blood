@@ -14,6 +14,8 @@ pub struct Fake {
     boards: Vec<model.Board> = []
     rooms: Vec<model.Room> = []
     invites: Vec<model.Invite> = []
+    joins: Vec<model.Join> = []
+    directory: bool = false
     /// By the person who is signed in.
     confirmed: Vec<model.Confirmed> = []
     messages: Vec<model.Message> = []
@@ -305,6 +307,8 @@ fn Fake.greet(mut f: Fake, after: Option<model.Seen>) {
     }
     f.push(.Welcome { session: SESSION.clone(), seq: f.seq, release: f.release.clone(), start: model.Start {
         public: PUBLIC.clone()
+        directory: f.directory
+        joins: f.start_joins(me)
         accounts: model.Account.Start { me, people: move people }, servers: model.Server.Start { servers: move mine, rooms: move rooms, boards: move boards, members: move members, confirmed: f.confirmed.clone() }
     } })
 }
@@ -335,6 +339,8 @@ fn Fake.act(mut f: Fake, c: model.Command) -> model.Reply fails { model.Refusal 
         }
         .Account(.ChangePassword { .. }) => fail .Broken
         .Server(x) => f.server_act(me, x)?
+        .Join(x) => f.join_act(me, x)?
+        .Find(x) => f.find_act(me, x)?
         .Invite(x) => f.invite(me, x)?
         .Message(.Send { key, room, text, files }) => {
             let clean = model.Message.clean(text, files.len())?

@@ -40,7 +40,6 @@ priv fn handle(mut w: srv.live.World, who: srv.live.Actor, move cmd: model.Comma
 priv fn only_reads(cmd: model.Command) -> bool { cmd is .Message(.Read { .. }) | .Contact(.Official) | .Operator(_) }
 
 /// What a client needs for its first screen.
-priv fn start(mut w: srv.live.World, who: srv.live.Actor) -> model.Start needs { sql.Db } fails { sql.Error } {
 priv fn start(mut w: srv.live.World, who: srv.live.Actor) -> model.Start needs { sql.Db, std.sys.Clock } fails { sql.Error } {
     model.Start {
         public: w.settings.public.clone()
@@ -48,7 +47,6 @@ priv fn start(mut w: srv.live.World, who: srv.live.Actor) -> model.Start needs {
         joins: srv.servers.start_joins(w, who)?
         accounts: srv.accounts.start(w, who)
         servers: srv.servers.start(w, who)?
-        servers: srv.servers.start(w, who)
         contact: srv.contact.start(w, who)?
         operator: srv.operator.start(w, who)?
     }

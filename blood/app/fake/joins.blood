@@ -1,0 +1,109 @@
+/// The fake server's side of requests to join and of the directory.
+namespace app.fake
+
+/// Somebody asks to join a server of the person who is signed in.
+pub fn Fake.add_join(mut f: Fake, server: model.Id<model.Server>, person: model.Id<model.User>, text: str) -> model.Join {
+    let j = model.Join { id: model.Id<model.Join> { n: f.id() }, server, person: f.user(person), text: text.clone(), made_ms: f.now_ms }
+    f.joins.push(j.clone())
+    f.tell(.Join(.New(j.clone())))
+    j
+}
+
+fn Fake.start_joins(f: Fake, me: model.Id<model.User>) -> model.Join.Start {
+    let out = model.Join.Start {}
+    for j in f.joins {
+        if j.person.id == me && j.state != .Accepted { out.asked.push(f.asked(j)) }
+        if j.state == .Open && f.servers.any({ s => s.id == j.server && s.owner == me }) { out.open.push(j.clone()) }
+    }
+    out
+}
+
+fn Fake.asked(f: Fake, j: model.Join) -> model.Asked {
+    let name = ""
+    for s in f.servers { if s.id == j.server { name = s.name.clone() } }
+    model.Asked { id: j.id, server: j.server, name, picture: .None, made_ms: j.made_ms, state: j.state, again_ms: if j.state == .Declined { j.decided_ms + model.ASK_AGAIN_MS } else { 0 } }
+}
+
+fn Fake.join_act(mut f: Fake, me: model.Id<model.User>, c: model.Join.Command) -> model.Reply fails { model.Refusal } {
+    match c {
+        .Ask { server, text, .. } => {
+            for s in f.servers { if s.id == server && s.must_answer && text.trim().is_empty() { fail .Bad { field: .Text, why: .Empty } } }
+            let j = model.Join { id: model.Id<model.Join> { n: f.id() }, server, person: f.user(me), text: text.trim().clone(), made_ms: f.now_ms }
+            f.joins.push(j.clone())
+            f.tell(.Join(.Mine(f.asked(j))))
+            .Join(.Asked(f.asked(j)))
+        }
+        .Withdraw { id } => {
+            f.joins = f.joins.filter({ j => j.id != id })
+            f.tell(.Join(.Withdrawn(id)))
+            .Done
+        }
+        .Accept { id } => {
+            f.decide(me, id, .Accepted)?
+            .Done
+        }
+        .Decline { ids } => {
+            for id in ids { f.decide(me, id, .Declined)? }
+            .Join(.Declined { count: ids.len().to_i64() })
+        }
+        .Decided { server, .. } => {
+            let joins: Vec<model.Join> = []
+            for j in f.joins { if j.server == server && j.state != .Open { joins.push(j.clone()) } }
+            .Join(.Decided { joins, more: false })
+        }
+    }
+}
+
+fn Fake.decide(mut f: Fake, me: model.Id<model.User>, id: model.Id<model.Join>, state: model.JoinState) fails { model.Refusal } {
+    for i in 0..f.joins.len() {
+        let j = f.joins[i].clone()
+        if j.id != id { continue }
+        if j.state != .Open { fail .Missing }
+        f.joins[i] = model.Join { state, by: .Some(f.user(me)), decided_ms: f.now_ms, ..j.clone() }
+        f.tell(.Join(.Settled { server: j.server, id }))
+        if state != .Accepted { return }
+        for m in mut f.members { if m.server == j.server { m.members.push(model.Member { user: j.person.id, joined_ms: f.now_ms }) } }
+        f.tell(.Server(.Arrived { server: j.server, member: model.Member { user: j.person.id, joined_ms: f.now_ms }, user: j.person.clone() }))
+        return
+    }
+    fail .Missing
+}
+
+fn Fake.found(f: Fake, me: model.Id<model.User>, i: u64) -> Option<model.Found> {
+    let s = f.servers[i].clone()
+    let .Some(listing) = s.listing.clone() else { return .None }
+    .Some(model.Found {
+        server: s.id, name: s.name.clone(), about: s.about.clone(), picture: s.picture, banner: s.banner, accent: s.accent, members: f.members[i].members.len().to_i64()
+        asks: s.asks || !listing.open, question: s.question.clone(), must_answer: s.must_answer, inside: f.members[i].members.any({ m => m.user == me }), listing
+    })
+}
+
+fn Fake.find_act(mut f: Fake, me: model.Id<model.User>, c: model.Found.Command) -> model.Reply fails { model.Refusal } {
+    if !f.directory { fail .Missing }
+    match c {
+        .Find { text, tongue, theme, .. } => {
+            let servers: Vec<model.Found> = []
+            let tongues = Vec.filled(model.TONGUES.len(), 0u64)
+            let themes = Vec.filled(model.THEMES.len(), 0u64)
+            for i in 0..f.servers.len() {
+                let .Some(x) = f.found(me, i) else { continue }
+                if !std.text.lower(x.name).contains(std.text.lower(text)) { continue }
+                for n in 0..tongues.len() { if model.TONGUES[n] == x.listing.tongue { tongues[n] += 1 } }
+                for n in 0..themes.len() { if model.THEMES[n] == x.listing.theme { themes[n] += 1 } }
+                if tongue is .Some(t) && t != x.listing.tongue { continue }
+                if theme is .Some(t) && t != x.listing.theme { continue }
+                servers.push(x)
+            }
+            .Found(.Found { all: servers.len(), servers, tongues, themes })
+        }
+        .Look { server } => {
+            for i in 0..f.servers.len() { if f.servers[i].id == server && f.found(me, i) is .Some(x) { return .Found(.Server(x)) } }
+            fail .Missing
+        }
+        .Join { server } => {
+            f.join(me, server)
+            .Found(.In(server))
+        }
+        .Standing { .. } => .Found(.Standing(.None))
+    }
+}

@@ -73,6 +73,8 @@ pub struct Core {
     rooms: Vec<model.Room> = []
     /// The address of the installation. Links to its servers and channels start with it.
     public: str = ""
+    /// This installation has a public list of servers.
+    directory: bool = false
     realms: Map<model.Id<model.Server>, Realm> = Map.new()
     priv confirmed: Vec<model.Confirmed> = []
     histories: Map<model.Id<model.Room>, History> = Map.new()
@@ -274,6 +276,7 @@ fn Core.begin(mut c: Core, move s: model.Start) {
     c.rev += 1
     c.me = s.accounts.me
     c.public = s.public.clone()
+    c.directory = s.directory
     c.people = Map.new()
     for u in s.accounts.people { c.people.insert(u.id, u.clone()) }
     c.servers = s.servers.servers.clone()
@@ -356,7 +359,7 @@ fn Core.apply(mut c: Core, e: model.Event) {
                 c.histories.insert(room, move h)
             }
         }
-        .Contact(_) | .Operator(_) => {}
+        .Join(_) | .Contact(_) | .Operator(_) => {}
     }
 }
 

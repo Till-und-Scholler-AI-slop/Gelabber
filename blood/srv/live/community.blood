@@ -84,7 +84,7 @@ pub fn tables() -> store.Tables {
             ALTER TABLE rooms ADD COLUMN warning TEXT NOT NULL DEFAULT '';
             ALTER TABLE rooms ADD COLUMN starter TEXT;
             ALTER TABLE rooms ADD COLUMN gallery INTEGER NOT NULL DEFAULT 0;
-            CREATE INDEX rooms_gone ON rooms(kind) WHERE kind = 'gone';
+            CREATE TABLE graves(room INTEGER PRIMARY KEY REFERENCES rooms(id) ON DELETE CASCADE);
             CREATE TABLE confirmed(
                 user INTEGER NOT NULL REFERENCES people(id) ON DELETE CASCADE, server INTEGER NOT NULL REFERENCES servers(id) ON DELETE CASCADE,
                 room INTEGER NOT NULL, warning TEXT NOT NULL, PRIMARY KEY(user, server, room)
@@ -301,10 +301,11 @@ pub fn World.put_room(mut w: World, r: model.Room) needs { sql.Db } fails { sql.
 /// messages away bit by bit, so that nobody waits for it.
 priv fn bury(id: model.Id<model.Room>) needs { sql.Db } fails { sql.Error } {
     let _ = sql"UPDATE rooms SET kind = 'gone', name = '', topic = '', server = NULL, parent = NULL WHERE id = $id".exec()?
+    let _ = sql"INSERT INTO graves(room) VALUES($id)".exec()?
 }
 
 /// Rooms that are gone, with things in them that still have to go.
-pub fn buried() -> Vec<model.Id<model.Room>> needs { sql.Db } fails { sql.Error } { store.ids<model.Room>(sql"SELECT id FROM rooms WHERE kind = 'gone' LIMIT 100")? }
+pub fn buried() -> Vec<model.Id<model.Room>> needs { sql.Db } fails { sql.Error } { store.ids<model.Room>(sql"SELECT room AS id FROM graves LIMIT 100")? }
 
 /// Nothing is left of it.
 pub fn forget_room(id: model.Id<model.Room>) needs { sql.Db } fails { sql.Error } {

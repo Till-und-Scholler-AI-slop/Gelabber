@@ -146,7 +146,7 @@ priv fn use_up(r: InviteRow) needs { sql.Db, std.sys.Clock } fails { sql.Error }
 
 /// Whoever may answer requests lets people in with a link of theirs too.
 priv fn admits_directly(w: srv.live.World, r: InviteRow) -> bool {
-    let maker = srv.live.seat_of(w, r.maker, r.server) catch { _ => return false }
+    let .Some(maker) = (try srv.live.seat_of(w, r.maker, r.server)).ok() else { return false }
     maker.held.has(.ModerateMembers)
 }
 
@@ -160,7 +160,7 @@ priv fn check_given(w: srv.live.World, me: rights.Member, server: model.Id<model
 /// The roles of a link that its maker may still give away. The others are left out.
 priv fn given_now(w: srv.live.World, r: InviteRow) -> Vec<model.Id<model.Role>> needs { std.sys.Clock } fails { sql.Error } {
     let out: Vec<model.Id<model.Role>> = []
-    let maker = srv.live.seat_of(w, r.maker, r.server) catch { _ => return out }
+    let .Some(maker) = (try srv.live.seat_of(w, r.maker, r.server)).ok() else { return out }
     for id in r.role_ids()? { if (try check_given(w, maker, r.server, [id])).is_ok() { out.push(id) } }
     out
 }

@@ -28,6 +28,18 @@ fn Fake.server_act(mut f: Fake, me: model.Id<model.User>, c: model.Server.Comman
                     .Accent(colour) => s.accent = colour
                     .Adult(adult) => s.adult = adult
                     .Greet(room) => s.greet = room
+                    .Rules(text) => {
+                        if s.rules.is_empty() || text.trim().is_empty() { f.set_rules(server, !text.trim().is_empty()) }
+                        s.rules = text.trim().clone()
+                        s.rules_ms = f.now_ms
+                    }
+                    .MustAccept(on) => f.set_rules(server, on)
+                    .Asks(on) => s.asks = on
+                    .Question { text, must_answer } => {
+                        s.question = text.trim().clone()
+                        s.must_answer = must_answer
+                    }
+                    .Listing(listing) => s.listing = listing.clone()
                 }
             }
             f.keep_server(s)
@@ -93,6 +105,20 @@ fn Fake.server_act(mut f: Fake, me: model.Id<model.User>, c: model.Server.Comman
             f.tell(.Server(.RoomGone(room)))
             .Done
         }
+        .AcceptRules { server, rules_ms } => {
+            for s in f.servers { if s.id == server && s.rules_ms != rules_ms { fail .Denied(.RulesChanged) } }
+            f.hold(server, [])
+            .Done
+        }
+        .AskRulesAgain { server } => {
+            let _ = f.owned(me, server)?
+            let holds: Vec<model.Hold> = []
+            for i in 0..f.servers.len() {
+                if f.servers[i].id == server { for m in f.members[i].members { if m.user != me { holds.push(model.Hold { user: m.user, rules_open: true }) } } }
+            }
+            f.hold(server, holds)
+            .Done
+        }
         .Confirm { server, room, warning } => {
             let x = model.Confirmed { server, room, warning }
             f.confirmed.push(x.clone())
@@ -143,4 +169,18 @@ priv fn changed(mut r: model.Room, changes: Vec<model.Room.Change>) fails { mode
             .UsedBy(list) => r.used_by = list.clone()
         }
     }
+}
+
+fn Fake.set_rules(mut f: Fake, server: model.Id<model.Server>, on: bool) {
+    for i in 0..f.boards.len() {
+        if f.boards[i].server != server { continue }
+        f.boards[i].safety.has_rules = on
+        f.tell(.Server(.Board(f.boards[i].clone())))
+    }
+}
+
+/// Who may not take part yet, as the person who is signed in learns it.
+pub fn Fake.hold(mut f: Fake, server: model.Id<model.Server>, holds: Vec<model.Hold>) {
+    for m in mut f.members { if m.server == server { m.holds = holds.clone() } }
+    f.tell(.Server(.Holds { server, holds: holds.clone() }))
 }
