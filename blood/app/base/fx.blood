@@ -18,6 +18,10 @@ pub enum Input {
     Network { up: bool }
     /// A file that a `FilePick`, a drop or a paste brought is on its way: `sent` of `size` bytes.
     Progress { tag: str, sent: i64 }
+    /// The window came to the front, or something else did.
+    Front { front: bool }
+    /// Only the desktop program says this.
+    Desk(DeskNews)
 }
 
 /// Everything a host knows when the client starts.
@@ -70,4 +74,6 @@ pub enum Fx {
     /// Puts the cursor into the first text field of several lines.
     Write
     Reload
+    /// Only the desktop program is asked this.
+    Desk(DeskOrder)
 }

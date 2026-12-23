@@ -26,6 +26,7 @@ export class Call {
     c.sound = null;
     c.shared = {};
     c.settings = null;
+    c.voice = {};
     c.waiting = [];
     c.closed = new Promise((r) => (c.finished = r));
     c.worker = new Worker(new URL("./worker.js", import.meta.url), { type: "module" });
@@ -62,7 +63,7 @@ export class Call {
     this.settings = settings;
     await this.closeSound();
     const { microphone = {}, speaker = "" } = settings;
-    const wanted = { device: "", echo_cancellation: true, noise_suppression: false, gain_control: true, ...microphone };
+    const wanted = { device: "", ...this.processing(), ...microphone };
     const constraints = microphone && this.asks.constraints("microphone", wanted);
     const sound = (this.sound = new Sound((name, port) => this.send(name, { port }, [port]), (why) => this.lost(why)));
     try {
@@ -73,6 +74,11 @@ export class Call {
     } catch (e) {
       if (this.sound === sound) this.lost(e.message);
     }
+  }
+
+  // What the browser itself does with the microphone.
+  processing({ echo = true, filter = "Standard", system_filter = true } = this.voice) {
+    return { echo_cancellation: echo, noise_suppression: filter === "System" && system_filter, stereo: filter === "Original" };
   }
 
   // The device that was chosen may be gone, so the one the system prefers comes next.
@@ -168,15 +174,17 @@ export class Call {
 
   set({ muted, deafened }) { this.wish({ Set: { muted, deafened } }); }
   volume(user, gain) { this.wish({ Volume: { user, gain } }); }
-  gate(mode) { this.wish({ Gate: { mode } }); }
-  async filter(on) {
-    if (on && !this.weighed) {
-      this.weighed = true;
-      const bytes = await fetch(new URL("./noise.weights", import.meta.url)).then((r) => r.arrayBuffer());
-      this.send("Weights", { bytes }, [bytes]);
-    }
-    this.wish({ Filter: { on } });
+  liveVolume(user, gain) { this.wish({ LiveVolume: { user, gain } }); }
+  // `settings` is model.Voice.Settings; what is missing keeps its default.
+  tune(settings) {
+    const old = JSON.stringify(this.processing());
+    this.voice = settings;
+    this.wish({ Tune: { settings } });
+    if (this.sound && JSON.stringify(this.processing()) !== old) this.openSound(this.settings);
   }
+  talk(down) { this.wish({ Talk: { down } }); }
+  place(places) { this.wish({ Place: { places } }); }
+  retryFilter() { this.wish("RetryFilter"); }
 
   async leave() {
     await this.closeSound();

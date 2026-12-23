@@ -66,10 +66,12 @@ pub fn receive(h: u64, lane: u32, object: [u8], now: f64) -> u32 {
     waiting(h, move b)
 }
 
+/// `took` is how many microseconds the block before this one needed.
 @export("call_microphone")
-pub fn microphone(h: u64, mut pcm: [f32], now: f64) -> u32 {
+pub fn microphone(h: u64, pcm: [f32], now: f64, took: f64) -> u32 {
     let .Some(b) = std.hot.try_box_take<media.web.Bridge>(h) else { return 0 }
-    provide { opus.Native } { let _ = try b.microphone(mut pcm, now.to_i64()) }
+    b.took(std.f64.max(took, 0.0).to_u64())
+    provide { opus.Native } { let _ = try b.microphone(pcm, now.to_i64()) }
     waiting(h, move b)
 }
 
@@ -116,18 +118,19 @@ pub fn on_time(h: u64, now: f64) -> u32 {
     waiting(h, move b)
 }
 
-@export("call_weights")
-pub fn weights(h: u64, bytes: [u8]) -> u32 {
+/// A model that `Load` asked for: 0 is the standard filter, 1 the strong one. No bytes when it could
+/// not be fetched.
+@export("call_loaded")
+pub fn loaded(h: u64, model: u32, bytes: [u8], now: f64) -> u32 {
     let .Some(b) = std.hot.try_box_take<media.web.Bridge>(h) else { return 0 }
-    let good = b.weights(bytes)
-    std.hot.box_put<media.web.Bridge>(h, move b)
-    if good { 1 } else { 0 }
+    b.loaded(if model == 0 { .Standard } else { .Strong }, bytes, now.to_i64())
+    waiting(h, move b)
 }
 
 @export("call_wish")
-pub fn wish(h: u64, json: [u8]) -> u32 {
+pub fn wish(h: u64, json: [u8], now: f64) -> u32 {
     let .Some(b) = std.hot.try_box_take<media.web.Bridge>(h) else { return 0 }
-    provide { opus.Native } { let _ = b.wish(std.text.from_utf8_lossy(json)) }
+    provide { opus.Native } { b.wish(std.text.from_utf8_lossy(json), now.to_i64()) }
     waiting(h, move b)
 }
 

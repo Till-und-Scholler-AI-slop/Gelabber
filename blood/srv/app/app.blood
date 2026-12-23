@@ -85,7 +85,7 @@ priv fn App.greet(mut a: App, conn: u64, who: srv.live.Actor, version: u32, afte
     a.conns.insert(conn, Conn { who: who.clone(), greeted: true })
     if after is .Some(seen) && a.world.come_back(conn, who, seen) { return }
     let session = a.world.enter(conn, who.clone())
-    a.world.send(conn, .Welcome { session, seq: 0, start: start(mut a.world, who) })
+    a.world.send(conn, .Welcome { session, seq: 0, release: model.RELEASE.clone(), start: start(mut a.world, who) })
 }
 
 priv fn App.command(mut a: App, conn: u64, who: srv.live.Actor, id: u64, move command: model.Command, done: Option<jobs.Done>) needs { sql.Db, jobs.Jobs, std.sys.Clock, std.sys.Random } {
