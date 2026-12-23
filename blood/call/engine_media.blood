@@ -7,11 +7,11 @@ priv const LIVE_WAITS_MOST: i64 = 500
 
 // ---- sound ----
 
-/// 10 ms of the microphone, one channel, just recorded. The engine works on them in place.
-pub fn Engine.mic(mut e: Engine, mut pcm: [f32], now_us: i64) needs { opus.Native } fails { opus.Error } requires pcm.len() == dsp.BLOCK {
+/// 10 ms of the microphone, just recorded: one channel, or two in turn.
+pub fn Engine.mic(mut e: Engine, pcm: [f32], now_us: i64) needs { opus.Native } fails { opus.Error } requires pcm.len() == dsp.BLOCK || pcm.len() == 2 * dsp.BLOCK {
     let lane = e.sound_lane()
-    let open = !e.muted && e.rights.speak && lane.is_some()
-    let made = e.mic.take(mut pcm, open, media.wire.Track { seat: e.seat, slot: .Voice }, e.repeats, now_us)?
+    let open = !e.muted && !e.deafened && e.rights.speak && lane.is_some()
+    let made = e.mic.take(pcm, open, media.wire.Track { seat: e.seat, slot: .Voice }, e.repeats, now_us)?
     if made is .Some(object) && lane is .Some(l) { e.todo.push(.Send { lane: l, sure: false, object: object.clone() }) }
 }
 
@@ -19,6 +19,7 @@ pub fn Engine.mic(mut e: Engine, mut pcm: [f32], now_us: i64) needs { opus.Nativ
 pub fn Engine.live_sound(mut e: Engine, pcm: [f32], now_us: i64) needs { opus.Native } fails { opus.Error } requires pcm.len() == 2 * dsp.BLOCK {
     let lane = e.sound_lane()
     let open = lane.is_some() && e.live is .Some(s) && s.offer.sound && (s.small || s.large)
+    e.live_sound.set_bits(if e.settings.economy { LIVE_ECONOMY_BITS } else { LIVE_BITS })?
     let made = e.live_sound.take(pcm, open, media.wire.Track { seat: e.seat, slot: .LiveSound }, false, e.repeats, now_us)?
     if made is .Some(object) && lane is .Some(l) { e.todo.push(.Send { lane: l, sure: false, object: object.clone() }) }
 }
@@ -26,7 +27,9 @@ pub fn Engine.live_sound(mut e: Engine, pcm: [f32], now_us: i64) needs { opus.Na
 fn Engine.hears(mut e: Engine, h: media.wire.Header, object: [u8], now_us: i64) needs { opus.Native } fails { opus.Error } {
     if h.track.slot.is_picture() || !(e.people.any { p => p.seat == h.track.seat }) { return }
     if h.track.slot is .LiveSound && e.tile(h.track.seat, .Live) is .None { return }
-    if e.ear(h.track.seat, h.track.slot) is .None { e.ears.push_linear(Ear.open(h.track.seat, h.track.slot, h.seq, now_us)?) }
+    let stereo = media.wire.read_sound(h, object) is .Some(s) && s.now is .Some((at, _)) && (object[at] & 4) != 0
+    if stereo && e.ear(h.track.seat, h.track.slot) is .Some(i) && e.ears[i].channels() == 1 { e.drop_ear(h.track.seat, h.track.slot) }
+    if e.ear(h.track.seat, h.track.slot) is .None { e.ears.push_linear(Ear.open(h.track.seat, h.track.slot, if stereo { 2 } else { 1 }, h.seq, now_us)?) }
     let .Some(i) = e.ear(h.track.seat, h.track.slot) else { return }
     e.ears[i].buffer.trust(now_us >= e.stood_until)
     e.ears[i].put(h, object, now_us)
@@ -34,24 +37,51 @@ fn Engine.hears(mut e: Engine, h: media.wire.Header, object: [u8], now_us: i64) 
 
 /// The next 10 ms for the loudspeaker, left and right in turn. It has to be called every 10 ms.
 pub fn Engine.play(mut e: Engine, mut out: [f32], now_us: i64) needs { opus.Native } requires out.len() == 2 * dsp.BLOCK {
+    let silent = e.deafened || !e.rights.hear
+    let talk = e.settings.duck_for_me && e.mic.loud
     for i in 0..e.ears.len() {
         e.ears[i].play(now_us)
-        let loud = if e.deafened || !e.rights.hear { 0.0 } else { e.gain(e.ears[i].seat, e.ears[i].slot) }
-        let volume = dsp.Volume.even(loud)
-        if e.ears[i].slot is .LiveSound {
+        if e.ears[i].slot is .Voice && e.ears[i].speaking.now(e.ears[i].level) && !silent && e.gain(e.ears[i].seat, .Voice) > 0.0 { talk = true }
+    }
+    let quieter = e.ducker.now(e.settings.duck_db, talk)
+    let spread = e.settings.spatial && e.people.len() > 1
+    for i in 0..e.ears.len() {
+        let seat = e.ears[i].seat
+        let live = e.ears[i].slot is .LiveSound
+        let loud = if silent { 0.0 } else { e.gain(seat, e.ears[i].slot) * (if live { quieter } else { 1.0 }) }
+        let to: f32 = if spread && !live { e.places.lookup(seat) ?? 0.0 } else { 0.0 }
+        e.ears[i].side = e.ears[i].side + std.num.clamp(to - e.ears[i].side, -GLIDE, GLIDE)
+        let volume = dsp.Volume.at(loud, e.ears[i].side)
+        if e.ears[i].channels() == 2 {
             e.mixer.add_stereo(e.ears[i].block, e.ears[i].volume, volume)
         } else {
             e.mixer.add(e.ears[i].block, e.ears[i].volume, volume)
         }
         e.ears[i].volume = volume
     }
+    if e.chimed < e.chime.len() {
+        let block = Vec.filled(dsp.BLOCK, 0.0f32)
+        for i in 0..std.num.min(dsp.BLOCK, e.chime.len() - e.chimed) { block[i] = e.chime[e.chimed + i] }
+        e.chimed += dsp.BLOCK
+        e.mixer.add(block, dsp.Volume.even(1.0), dsp.Volume.even(1.0))
+    }
     e.mixer.finish(mut out)
 }
 
+/// A voice crosses the whole room in 200 ms.
+priv const GLIDE: f32 = 0.1
+priv const LOUDEST: f32 = 4.0
+
+/// What the person set for this one and for all of the kind, together.
 fn Engine.gain(e: Engine, seat: u16, slot: media.wire.Slot) -> f32 {
-    if slot is .LiveSound { return 1.0 }
-    for p in e.people { if p.seat == seat { return e.gains.lookup(p.user.n) ?? 1.0 } }
-    1.0
+    let live = slot is .LiveSound
+    let all = (if live { e.settings.lives } else { e.settings.voices }).to_f32() / 100.0
+    for p in e.people {
+        if p.seat != seat { continue }
+        let own = (if live { e.live_gains.lookup(p.user.n) } else { e.gains.lookup(p.user.n) }) ?? 1.0
+        return std.f32.min(own * all, LOUDEST)
+    }
+    all
 }
 
 /// The way of the sound that belongs to a picture, while there is any.

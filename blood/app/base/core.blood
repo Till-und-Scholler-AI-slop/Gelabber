@@ -35,6 +35,9 @@ pub enum News {
     Http { tag: str, status: i64, body: str }
     Timer { tag: str }
     Progress { tag: str, sent: i64 }
+    /// The window came to the front or left it; `Core.front` has it already.
+    Front
+    Desk(DeskNews)
     /// Another room is on the screen.
     Opened(model.Id<model.Room>)
     SignedOut
@@ -57,6 +60,11 @@ pub struct Core {
     system_dark: bool = true
     shape: Shape = .Wide
     coarse: bool = false
+
+    /// The person looks at the window.
+    front: bool = true
+    /// The program and system around the client. In a browser there is none.
+    desk: Option<Desk> = .None
 
     session: Session = .Unknown
     me: model.Id<model.User> = model.Id<model.User> { n: 0 }
@@ -102,6 +110,11 @@ pub fn Core.save(mut c: Core, key: str, value: str) {
     c.saved = move rest
     c.fx.push(.Save { key: key.clone(), value: value.clone() })
 }
+
+/// A choice between yes and no that this device keeps.
+pub fn Core.chose(c: Core, key: str, otherwise: bool) -> bool { match c.kept(key) { .Some(v) => v == "yes", .None => otherwise } }
+
+pub fn Core.choose(mut c: Core, key: str, on: bool) { c.save(key, if on { "yes" } else { "no" }) }
 
 /// Whether the screen is dark.
 pub fn Core.is_dark(c: Core) -> bool { c.dark ?? c.system_dark }
@@ -202,6 +215,15 @@ pub fn Core.input(mut c: Core, now: i64, move i: Input) {
         }
         .Network { up } => { if up { c.link.hurry(now, mut c.fx) } }
         .Progress { tag, sent } => c.news.push(.Progress { tag: move tag, sent })
+        .Front { front } => {
+            if front == c.front { return }
+            c.front = front
+            c.news.push(.Front)
+        }
+        .Desk(n) => {
+            if n is .Is(d) { c.desk = .Some(d.clone()) }
+            c.news.push(.Desk(move n))
+        }
     }
     for h in heard { c.take(h.clone()) }
 }

@@ -45,3 +45,25 @@ test "a cut or damaged model is refused" (at: u64) {
         assert (try NoiseModel.parse(file.view_of()[0..at * 131071 % file.len()])) is .Err(_)
     }
 }
+
+/// The strong filter on 16-bit samples, and the ratios it answered.
+priv fn strongly(model: StrongModel, sound: [f32]) -> (Vec<f32>, Vec<f32>) {
+    let d = Strong.new()
+    let out: Vec<f32> = [x / 32768.0 for x in sound]
+    let ratios: Vec<f32> = []
+    for f in 0..out.len() / BLOCK { ratios.push(d.process(model, mut out.items.slice_mut(f * BLOCK, (f + 1) * BLOCK))) }
+    for i in 0..out.len() { out[i] = out[i] * 32768.0 }
+    (out, ratios)
+}
+
+test "the strong filter gives what DeepFilterNet gives" {
+    provide { std.sys.Host } {
+        let model = StrongModel.parse(std.sys.Fs.read("dsp/strong.weights")?)?
+        let sound = recording("dsp/fixtures/noisy.f32")?
+        // Made by the program's own libDF, compiled to WebAssembly.
+        let theirs = recording("dsp/fixtures/cleaned_by_deepfilternet.f32")?
+        let (ours, ratios) = strongly(model, sound)
+        assert (ratios[0] + 7.39).abs() < 0.05 && (ratios[6] - 20.14).abs() < 0.05
+        assert agreement(theirs, ours) > 40.0
+    }
+}

@@ -15,6 +15,7 @@ pub enum Task {
     Browse { href: str }
     Choose { id: u32 }
     Reveal { path: str }
+    Order(app.base.DeskOrder)
 }
 
 /// Goes off `ms` after `Client.wind` set `at`, a time of the clock that never goes back, in milliseconds.
@@ -147,6 +148,7 @@ fn Client.perform(mut c: Client, move f: app.base.Fx) {
         .Title { text } => c.title = move text
         // A newer program is on the server's page.
         .Reload => c.tasks.push(.Browse { href: c.at.address() })
+        .Desk(o) => c.tasks.push(.Order(move o))
         // The window follows the system in this; `Desk` does the others.
         .Look { .. } | .Newest | .Write | .Copy { .. } => {}
     }

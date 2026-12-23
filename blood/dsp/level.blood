@@ -1,0 +1,75 @@
+/// Evens out how loud a voice is, and makes Lives quieter while somebody speaks.
+namespace dsp
+
+/// What a voice should be like, as root mean square: -20 dB of full scale.
+priv const WANTED: f32 = 0.1
+/// From 18 dB quieter to 24 dB louder.
+priv const EVEN_LEAST: f32 = 0.125
+priv const EVEN_MOST: f32 = 16.0
+/// Per block of voice: 6 dB a second up, 20 dB a second down.
+priv const RISES: f32 = 1.0069
+priv const FALLS: f32 = 0.977
+
+/// Automatic gain of one microphone.
+@derive(Copy)
+pub struct Evener { priv gain: f32, priv heard: f32, priv last: f32 }
+
+pub fn Evener.new() -> Evener { Evener { gain: 1.0, heard: 0.0, last: 1.0 } }
+
+/// The factor that voices get now.
+pub fn Evener.gain(e: Evener) -> f32 { e.gain }
+
+/// Brings 10 ms to an even level, in place, and then by `factor` louder. It learns only from
+/// blocks with a voice, so that a pause does not raise the noise. Nothing leaves above the ceiling.
+@budget(max_heap_allocs: 0)
+pub fn Evener.process(mut e: Evener, mut pcm: [f32], on: bool, voice: bool, factor: f32) {
+    if on && voice {
+        let level = rms(pcm)
+        // A syllable is loud at once, and the gaps between words count little.
+        e.heard = if level > e.heard { e.heard + (level - e.heard) * 0.2 } else { e.heard + (level - e.heard) * 0.01 }
+        let want = std.num.clamp(WANTED / std.f32.max(e.heard, 0.00001), EVEN_LEAST, EVEN_MOST)
+        e.gain = if want > e.gain { std.f32.min(want, e.gain * RISES) } else { std.f32.max(want, e.gain * FALLS) }
+    }
+    let peak: f32 = 0.0
+    for x in pcm { peak = std.f32.max(peak, x.abs()) }
+    let loud = (if on { e.gain } else { 1.0 }) * factor
+    let now = if peak * loud > CEILING { CEILING / peak } else { loud }
+    // Down within 1 ms, up over the block: a peak must not leave before the gain has fallen.
+    let ramp: u64 = if now < e.last { 48 } else { pcm.len() }
+    for i in 0..pcm.len() {
+        let g = if i < ramp { e.last + (now - e.last) * (i + 1).to_f32() / ramp.to_f32() } else { now }
+        pcm[i] = std.num.clamp(pcm[i] * g, -CEILING, CEILING)
+    }
+    e.last = now
+}
+
+/// How long the Lives stay quiet after the last word: 600 ms, in blocks.
+priv const DUCKS_FOR: u64 = 60
+/// Per block: 95 % of the way down after 50 ms, and up again as gently as nobody notices.
+priv const DUCKS: f32 = 0.45
+priv const RETURNS: f32 = 0.06
+
+/// The volume of Lives while people talk.
+@derive(Copy)
+pub struct Ducker { priv left: u64, priv gain: f32 }
+
+pub fn Ducker.new() -> Ducker { Ducker { left: 0, gain: 1.0 } }
+
+/// The factor for the next 10 ms. `db` is how much quieter they get, 0 for not at all.
+pub fn Ducker.now(mut d: Ducker, db: u32, talk: bool) -> f32 {
+    if talk { d.left = DUCKS_FOR } else if d.left > 0 { d.left -= 1 }
+    let low = std.f64.exp(-(db.to_f64()) / 20.0 * std.f64.ln(10.0)).to_f32()
+    d.gain = if d.left > 0 { d.gain + (low - d.gain) * DUCKS } else { d.gain + (1.0 - d.gain) * RETURNS }
+    d.gain
+}
+
+/// How far to the side a voice may come from.
+priv const SIDE_MOST: f32 = 0.6
+
+/// The volume of something at `x`, from -1 at the left to 1 at the right, as loud as in the middle.
+pub fn Volume.at(gain: f32, x: f32) -> Volume {
+    let side = std.num.clamp(x, -1.0, 1.0) * SIDE_MOST
+    let angle = (side.to_f64() + 1.0) * std.f64.PI / 4.0
+    let both = gain.to_f64() * std.f64.sqrt(2.0)
+    Volume { left: (both * std.f64.cos(angle)).to_f32(), right: (both * std.f64.sin(angle)).to_f32() }
+}
