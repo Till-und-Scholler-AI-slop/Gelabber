@@ -10,6 +10,7 @@ wins. The parity check in `desktop/parity` decides whether a screen matches.
 | `ui-tokens-shell.md` | theme tokens, fonts, rail, channel sidebar, header, member panel, user panel |
 | `ui-chat.md` | message pane, rows, markdown, attachments, reactions, composer |
 | `ui-voice.md` | voice room, stage views, tiles, call bar, native media calls |
+| `ui-whiteboard.md` | the server's whiteboard: elements, tools, how a client keeps its copy |
 | `ui-auth-settings-dialogs.md` | sign-in pages, overview, DMs, settings, dialogs, menus |
 | `protocol-rest-auth.md` | REST endpoints, cookies, CSRF, errors, native cookie mode |
 | `protocol-gateway.md` | `/ws` and `/media/ws` frames, timers, resume |
