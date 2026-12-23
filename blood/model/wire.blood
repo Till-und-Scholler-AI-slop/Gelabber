@@ -21,8 +21,8 @@ pub struct Seen { session: str, seq: u64 }
 
 @derive(Eq, Show, std.Json)
 pub enum FromServer {
-    /// The client starts from nothing.
-    Welcome { session: str, seq: u64, start: Start }
+    /// The client starts from nothing. `release` is the version of the server.
+    Welcome { session: str, seq: u64, release: str, start: Start }
     /// The client missed nothing that does not follow now as `Event`s.
     Back { seq: u64 }
     /// The client is too old and has to load anew.

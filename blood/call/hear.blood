@@ -16,6 +16,9 @@ linear struct Ear {
     block: Vec<f32>
     volume: dsp.Volume
     level: f32
+    speaking: dsp.Speaking
+    /// Where it sounds now, from -1 at the left to 1.
+    side: f32
     /// From the sender's clock to the moment it sounds here.
     offset: Option<i64>
     sounded_at: i64
@@ -29,11 +32,10 @@ linear struct Ear {
     damaged: u64
 }
 
-fn Ear.open(seat: u16, slot: media.wire.Slot, first: u32, now_us: i64) -> Ear needs { opus.Native } fails { opus.Error } {
-    let c: u64 = if slot is .LiveSound { 2 } else { 1 }
+fn Ear.open(seat: u16, slot: media.wire.Slot, c: u64, first: u32, now_us: i64) -> Ear needs { opus.Native } fails { opus.Error } {
     Ear {
         seat, slot, buffer: dsp.Jitter.new(c), decoder: opus.Decoder.open(c.to_u32())?, pcm: Vec.filled(dsp.PACKET * c, 0.0), block: Vec.filled(dsp.BLOCK * c, 0.0)
-        volume: dsp.Volume.even(0.0), level: 0.0, offset: .None, sounded_at: 0, waits_ms: 0
+        volume: dsp.Volume.even(0.0), level: 0.0, speaking: dsp.Speaking.new(), side: 0.0, offset: .None, sounded_at: 0, waits_ms: 0
         before: if first == 0 { 0 } else { first - 1 }, most: first, came: 0, reported_at: now_us, missed: 0, damaged: 0
     }
 }
@@ -42,6 +44,9 @@ fn Ear.close(move e: Ear) needs { opus.Native } {
     let Ear { decoder, .. } = move e
     opus.Decoder.close(move decoder)
 }
+
+/// 1, or 2 for a sound with a left and a right side.
+fn Ear.channels(e: Ear) -> u64 { e.block.len() / dsp.BLOCK }
 
 priv fn stamp(time_us: u64) -> i64 { (time_us * 48 / 1_000).to_i64() }
 

@@ -1,6 +1,6 @@
 #!/bin/sh
 # usage: tools/live.sh [web|desk] [SERVER] : the client at the real server program, `.out/gelabber` if absent; both hosts without a name.
-# Two people in two real browsers, and one in a desktop window that nobody sees. OUT=folder keeps pictures.
+# WINDOW=1 opens the desktop window on the screen for about 20 seconds. Two people in two real browsers, and one in a desktop window that nobody sees. OUT=folder keeps pictures.
 # Build first with `tools/build.sh gelabber.main`, `tools/web.sh` and `tools/build.sh tools.ride.main`. Ends within a minute.
 set -eu
 cd "$(dirname "$0")/.."
@@ -25,7 +25,7 @@ EOF
     trap '"$dir/stop" 2>/dev/null || true; rm -rf "$dir"' EXIT
     "$dir/start"
     ok=0
-    .out/tools.ride "http://localhost:$port" "$dir" || ok=1
+    .out/tools.ride "http://localhost:$port" "$dir" ${WINDOW:+window} || ok=1
     if [ -n "${OUT:-}" ]; then for f in picture gone back failed; do [ ! -f "$dir/$f.png" ] || cp "$dir/$f.png" "$OUT/desk-$f.png"; done; fi
     [ $ok = 0 ] || exit 1
 fi
