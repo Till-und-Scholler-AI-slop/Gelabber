@@ -1,0 +1,73 @@
+/// Files that come from other people: which of them may be opened, under which name, and how much of
+/// them is kept.
+namespace host.system
+
+/// Kinds that run something when the system opens them. In doubt a kind belongs here.
+const RUNS: str = " exe msi msix msixbundle appx appxbundle appinstaller application bat cmd com scr pif cpl msc msp mst ps1 psm1 psd1 ps1xml psc1 vb vbs vbe js jse ws wsf wsh hta lnk url reg inf scf gadget chm settingcontent-ms appref-ms diagcab xbap jar jnlp py pyw pyz pl rb php lua tcl sh bash zsh fish csh ksh run bin out elf appimage desktop deb rpm flatpakref flatpak snap apk app command tool terminal workflow action pkg mpkg dmg iso img vhd vhdx prefpane scpt scptd applescript osax mobileconfig webloc inetloc fileloc "
+
+/// Whether opening the file only shows it.
+pub fn may_open(name: str) -> bool {
+    // Windows ignores dots and spaces at the end of a name.
+    let end = name.len()
+    while end > 0 && (name.byte(end - 1) == '.' || name.byte(end - 1) == ' ') { end -= 1 }
+    let at = end
+    while at > 0 && name.byte(at - 1) != '.' { at -= 1 }
+    if at == 0 { return true }
+    let kind = std.text.ascii_lower_str(name[at..end].clone())
+    kind.contains(" ") || !RUNS.contains(" $kind ")
+}
+
+/// Names that Windows keeps for devices, whatever stands behind the dot.
+const DEVICES: str = " con prn aux nul com1 com2 com3 com4 com5 com6 com7 com8 com9 lpt1 lpt2 lpt3 lpt4 lpt5 lpt6 lpt7 lpt8 lpt9 "
+
+/// The name a file gets here. The server only suggests it: no folders, no hidden files, no devices.
+pub fn safe_name(suggested: str) -> str {
+    let out = ""
+    for c in suggested.chars() {
+        if c < 32 || c == 127 || (out.is_empty() && (c == '.' || c == ' ')) { continue }
+        // Text can be made to run backwards, which hides the kind of a file.
+        if (c >= 0x202A && c <= 0x202E) || (c >= 0x2066 && c <= 0x2069) || c == 0x200E || c == 0x200F { continue }
+        if out.len() >= 180 { break }
+        if c == '/' || c == '\\' || c == ':' || c == '*' || c == '?' || c == '"' || c == '<' || c == '>' || c == '|' { out.push("_") } else { std.text.push_char(mut out, c) }
+    }
+    while out.ends_with(".") || out.ends_with(" ") { out = out[..out.len() - 1].clone() }
+    if out.is_empty() { return "Datei" }
+    let dot = out.find(".") ?? out.len()
+    if DEVICES.contains(" ${std.text.ascii_lower_str(out[..dot].clone())} ") { "_$out" } else { out }
+}
+
+/// What the private folder for opened files keeps.
+pub const OPENED_MOST: u64 = 500 * 1024 * 1024
+
+struct Old { path: str, size: u64, at: i64 }
+
+/// Removes the files that were not used for longest, until `more` fits next to the others.
+pub fn make_room(folder: str, more: u64, most: u64) needs { std.sys.Fs } {
+    let all: Vec<Old> = []
+    let sum = more
+    for e in (try std.sys.Fs.list(folder)).ok() ?? [] {
+        let path = "$folder/${e.name}"
+        let .Ok(s) = (try std.sys.Fs.stat(path)) else { continue }
+        sum += s.len
+        all.push(Old { path, size: s.len, at: s.modified.ns })
+    }
+    all.sort_by { a, b => a.at.cmp(b.at) }
+    for o in all {
+        if sum <= most { return }
+        if (try std.sys.Fs.remove(o.path)).is_ok() { sum -= o.size }
+    }
+}
+
+/// A new, empty folder that only this person can read.
+pub fn empty(folder: str) needs { std.sys.Fs } {
+    let _ = try std.sys.Fs.remove_tree(folder)
+    let _ = try std.sys.Fs.create_dir_mode(folder, 0x1C0)
+}
+
+/// A log above this size is put aside at the start.
+pub const LOG_MOST: u64 = 1024 * 1024
+
+/// Puts a long log aside, over the one before.
+pub fn turn_log(file: str, most: u64) needs { std.sys.Fs } {
+    if (try std.sys.Fs.stat(file)) is .Ok(s) && s.len > most { let _ = try std.sys.Fs.rename(file, "$file.1") }
+}

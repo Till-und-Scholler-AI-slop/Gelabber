@@ -46,7 +46,7 @@ pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
             s.left = false
             read_on(mut s, mut c)
         }
-        .Sight => {
+        .Front | .Newest => {
             if c.held { settle(mut s, mut c) }
             read_on(mut s, mut c)
         }

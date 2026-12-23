@@ -3,7 +3,10 @@ namespace app.play
 
 const MINUTE_MS: i64 = 60_000
 
-fn sight(mut p: Play, front: bool, newest: bool) { p.tell(.Sight { front, newest }) }
+fn sight(mut p: Play, front: bool, newest: bool) {
+    p.tell(.Newest { newest })
+    p.tell(.Front { front })
+}
 
 /// Mira writes into a room and calls `calls`.
 fn says(mut p: Play, room: model.Id<model.Room>, who: model.Id<model.User>, text: str, calls: Option<model.Message.Calls>) {

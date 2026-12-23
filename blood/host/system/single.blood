@@ -1,0 +1,94 @@
+/// One running copy per folder of settings. The first one holds a lock and listens on a port of this
+/// computer; a second one finds the port and a password in the folder, says what it was started for
+/// and ends.
+namespace host.system
+
+@derive(Eq, Show)
+pub enum Call {
+    Show
+    Open { link: str }
+}
+
+/// Longer than a password and the longest link.
+const LINE_MOST: u64 = LINK_MOST + 128
+/// How long the running copy may take to answer, and a caller to say something.
+const PATIENCE_NS: u64 = 6_000_000_000
+const LOOPBACK: std.sys.Ipv4Addr = std.sys.Ipv4Addr { addr: 0x7F00_0001 }
+
+pub fn Call.line(c: Call, password: str) -> str {
+    match c {
+        .Show => "$password show\n"
+        .Open { link } => "$password open $link\n"
+    }
+}
+
+pub fn Call.read(line: str, password: str) -> Option<Call> {
+    if password.is_empty() || !line.starts_with("$password ") { return .None }
+    let rest = line[password.len() + 1..]
+    if rest == "show" { return .Some(.Show) }
+    if rest.starts_with("open ") { .Some(.Open { link: rest["open ".len()..].clone() }) } else { .None }
+}
+
+pub linear struct Door { fd: std.os.Fd, password: str }
+
+/// Opens the door of the first copy and writes down where it is.
+pub fn Door.open(folder: str) -> Door needs { std.sys.Fs, std.sys.Net, std.sys.Random } fails { std.sys.IoError, std.os.Errno } {
+    let password = std.enc.hex_str(std.sys.Random.bytes(16)?)
+    let fd = std.sys.Net.listen(.V4 { ip: LOOPBACK, port: 0 }, std.sys.ListenOptions {})?
+    errdefer std.sys.Net.close_quiet(move fd)
+    let port = std.sys.Net.local_port(fd)?
+    std.sys.Fs.write_atomic("$folder/running", std.bytes.of_str("$port $password"))?
+    Door { fd: move fd, password }
+}
+
+/// Waits for the next copy that is started. `.None` when one said nothing that makes sense.
+pub fn Door.next(d: Door) -> Option<Call> needs { std.sys.Net, std.sys.Poll } fails { std.sys.IoError } {
+    let fd = std.sys.Net.accept(d.fd)?
+    defer std.sys.Net.close_quiet(move fd)
+    let line = hear(fd)
+    let call = Call.read(line, d.password)
+    if call is .Some(_) { let _ = try std.sys.Net.send(fd, "ok\n") }
+    call
+}
+
+pub fn Door.close(move d: Door) needs { std.sys.Net } {
+    let Door { fd, .. } = move d
+    std.sys.Net.close_quiet(move fd)
+}
+
+/// Tells the running copy. False when it does not answer.
+pub fn knock(folder: str, call: Call) -> bool needs { std.sys.Fs, std.sys.Net, std.sys.Poll } {
+    let read: Option<str> = try std.sys.Fs.read_text("$folder/running")
+    let .Some(text) = read else { return false }
+    let parts = text.split(" ")
+    if parts.len() != 2 { return false }
+    let port: Option<u64> = try std.num.parse_u64(parts[0])
+    let .Some(n) = port else { return false }
+    if n == 0 || n > 65535 { return false }
+    let dialed = try std.sys.Net.connect(.V4 { ip: LOOPBACK, port: n.to_u16() }, .Some(std.os.Timespec { sec: 6, nsec: 0 }))
+    let .Ok(fd) = move dialed else { return false }
+    defer std.sys.Net.close_quiet(move fd)
+    if (try std.sys.Net.send(fd, call.line(parts[1]))) is .Err(_) { return false }
+    hear(fd) == "ok"
+}
+
+/// One line, or nothing when it does not come in time.
+fn hear(fd: std.os.Fd) -> str needs { std.sys.Net, std.sys.Poll } {
+    let got = std.bytes.Bytes.new()
+    while got.len() < LINE_MOST {
+        if !is_ready(fd) { return "" }
+        let n = (try std.sys.Net.recv_upto(fd, mut got, 1024)).ok() ?? 0
+        if n == 0 { return "" }
+        if got.view_of()[got.len() - 1] == '\n' { return std.text.from_utf8_lossy(got.view_of()[..got.len() - 1]) }
+    }
+    ""
+}
+
+fn is_ready(fd: std.os.Fd) -> bool needs { std.sys.Poll } {
+    let opened = try std.sys.Poll.open()
+    let .Ok(p) = move opened else { return false }
+    defer { let _ = try std.sys.Poll.close(mut p) }
+    if (try std.sys.Poll.register_fd(mut p, fd.borrow(), std.sys.Token { raw: 0 }, std.sys.Interest.of(.Readable))) is .Err(_) { return false }
+    let events: Vec<std.sys.PollEvent> = []
+    ((try std.sys.Poll.wait(mut p, mut events, .Some(PATIENCE_NS))).ok() ?? 0) > 0
+}

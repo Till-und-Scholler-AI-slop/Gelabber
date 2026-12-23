@@ -15,6 +15,7 @@ pub enum Task {
     Browse { href: str }
     Choose { id: u32 }
     Reveal { path: str }
+    Order(app.base.DeskOrder)
 }
 
 /// Goes off `ms` after `Client.wind` set `at`, a time of the clock that never goes back, in milliseconds.
@@ -30,9 +31,6 @@ pub struct Client {
     shown: bool = false
     /// The window is the one the person uses.
     pub front: bool = true
-    /// `front`, and whether the newest message is in sight, as the client was told.
-    told_front: bool = true
-    told_newest: bool = true
     pub alarms: Vec<Alarm> = []
     /// The window sends them on after each turn.
     pub orders: Vec<host.net.Order> = []
@@ -103,13 +101,10 @@ pub fn Client.hear(mut c: Client, move n: host.net.News, now: i64) {
 pub fn Client.calm(mut c: Client, now: i64, mut cmds: ui.Cmds<host.desk.Msg>) needs { host.desk.TextHost } {
     while true {
         c.desk.after(mut c.app, now)
+        // First where the conversation stands: a window that comes back scrolled up has read nothing.
         let newest = c.desk.spot is .End
-        if c.front != c.told_front || newest != c.told_newest {
-            c.told_front = c.front
-            c.told_newest = newest
-            c.app.input(now, .Sight { front: c.front, newest })
-            continue
-        }
+        if newest != c.app.s.core.newest { c.app.input(now, .Newest { newest }) }
+        if c.front != c.app.s.core.front { c.app.input(now, .Front { front: c.front }) }
         let fx = c.app.effects()
         if fx.is_empty() { break }
         for f in move fx { if !c.desk.effect(mut c.app, now, f) { c.perform(move f) } }
@@ -159,6 +154,7 @@ fn Client.perform(mut c: Client, move f: app.base.Fx) {
         .Title { text } => c.title = move text
         // A newer program is on the server's page.
         .Reload => c.tasks.push(.Browse { href: c.at.address() })
+        .Desk(o) => c.tasks.push(.Order(move o))
         // The window follows the system in this; `Desk` does the others.
         .Look { .. } | .Newest | .Write | .Copy { .. } => {}
     }

@@ -35,10 +35,13 @@ pub enum News {
     Http { tag: str, status: i64, body: str }
     Timer { tag: str }
     Progress { tag: str, sent: i64 }
+    /// The window came to the front or left it; `Core.front` has it already.
+    Front
+    Desk(DeskNews)
     /// Another room is on the screen.
     Opened(model.Id<model.Room>)
-    /// `Core.front` or `Core.newest` changed.
-    Sight
+    /// `Core.newest` changed.
+    Newest
     SignedOut
 }
 
@@ -60,6 +63,11 @@ pub struct Core {
     shape: Shape = .Wide
     coarse: bool = false
 
+    /// The person looks at the window.
+    front: bool = true
+    /// The program and system around the client. In a browser there is none.
+    desk: Option<Desk> = .None
+
     session: Session = .Unknown
     me: model.Id<model.User> = model.Id<model.User> { n: 0 }
     people: Map<model.Id<model.User>, model.User> = Map.new()
@@ -71,8 +79,7 @@ pub struct Core {
     /// Only rooms with something new. `badge` says what a list shows.
     unread: Map<model.Id<model.Room>, model.Unread> = Map.new()
     notice: notice.Settings = notice.Settings {}
-    /// The window is in front, and its conversation shows the newest message.
-    front: bool = true
+    /// The open conversation is scrolled to its newest message.
     newest: bool = true
     /// The open conversation stays unread, because the person wants it.
     held: bool = false
@@ -115,6 +122,11 @@ pub fn Core.save(mut c: Core, key: str, value: str) {
     c.saved = move rest
     c.fx.push(.Save { key: key.clone(), value: value.clone() })
 }
+
+/// A choice between yes and no that this device keeps.
+pub fn Core.chose(c: Core, key: str, otherwise: bool) -> bool { match c.kept(key) { .Some(v) => v == "yes", .None => otherwise } }
+
+pub fn Core.choose(mut c: Core, key: str, on: bool) { c.save(key, if on { "yes" } else { "no" }) }
 
 /// Whether the screen is dark.
 pub fn Core.is_dark(c: Core) -> bool { c.dark ?? c.system_dark }
@@ -215,10 +227,18 @@ pub fn Core.input(mut c: Core, now: i64, move i: Input) {
         }
         .Network { up } => { if up { c.link.hurry(now, mut c.fx) } }
         .Progress { tag, sent } => c.news.push(.Progress { tag: move tag, sent })
-        .Sight { front, newest } => {
-            c.front = front
+        .Newest { newest } => {
             c.newest = newest
-            c.news.push(.Sight)
+            c.news.push(.Newest)
+        }
+        .Front { front } => {
+            if front == c.front { return }
+            c.front = front
+            c.news.push(.Front)
+        }
+        .Desk(n) => {
+            if n is .Is(d) { c.desk = .Some(d.clone()) }
+            c.news.push(.Desk(move n))
         }
     }
     for h in heard { c.take(h.clone()) }

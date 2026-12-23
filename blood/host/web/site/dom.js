@@ -249,12 +249,14 @@ export async function start(root, wasm, { carry = {}, begin = {} } = {}) {
     sight()
   }
   // Whether the person has the newest message in front of them. Told only when it changes.
-  let seen = 'true true'
+  const seen = { front: true, newest: true }
   function sight() {
-    const front = !document.hidden && document.hasFocus(), newest = !!stay?.isConnected
-    if (`${front} ${newest}` === seen) return
-    seen = `${front} ${newest}`
-    queueMicrotask(() => tell({ Sight: { front, newest } }))
+    const now = { front: !document.hidden && document.hasFocus(), newest: !!stay?.isConnected }
+    // First where the conversation stands: a window that comes back scrolled up has read nothing.
+    for (const [key, input] of [['newest', 'Newest'], ['front', 'Front']]) if (now[key] !== seen[key]) {
+      seen[key] = now[key]
+      queueMicrotask(() => tell({ [input]: { [key]: now[key] } }))
+    }
   }
   // Asks for more rows near an end, once per state of the list.
   function ask(el) {
