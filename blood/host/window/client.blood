@@ -23,6 +23,8 @@ pub enum Task {
     /// Asks where the loaded file should stay.
     Save { path: str }
     Show { path: str }
+    /// Asks where this text should stay as a file.
+    Write { name: str, text: str }
     Call(host.system.Call)
     /// The installer lies there.
     Install { path: str }
@@ -67,6 +69,7 @@ pub struct Client {
 const PICTURES_MOST: u64 = 24
 
 pub fn Client.new(at: host.net.Place, move kept: Kept, token: str, move b: app.base.Begin, h: f32, loaded: str) -> Client {
+    b.home = at.address()
     b.saved = kept.saved.clone()
     let (w, dark) = (b.width.to_f32(), b.dark)
     Client { app: app.shell.App.begin(b), desk: host.desk.Desk.new(w, h, dark), at: at.clone(), kept: move kept, token: token.clone(), loaded: loaded.clone() }
@@ -187,6 +190,10 @@ fn Client.perform(mut c: Client, move f: app.base.Fx) {
             c.tasks.push(.Keep)
         }
         .Title { text } => c.title = move text
+        .Visit { address } => c.tasks.push(.Browse { href: move address })
+        .Keep { name, text } => c.tasks.push(.Write { name: move name, text: move text })
+        // Only a browser talks to passkeys, and `Begin.passkeys` said so.
+        .Passkey { .. } | .Scan { .. } => {}
         // A newer program is on the server's page.
         .Reload => c.tasks.push(.Browse { href: c.at.address() })
         .Desk(o) => c.tasks.push(.Order(move o))

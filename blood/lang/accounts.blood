@@ -28,3 +28,122 @@ pub fn device(l: model.Language, program: model.Program, system: model.System) -
     "$name $word $on"
 }
 pub const UNKNOWN_DEVICE: lang.Text = lang.Text { de: "Unbekanntes Gerät", en: "Unknown device" }
+
+// The card of somebody who is not signed in
+
+pub const OR: lang.Text = lang.Text { de: "oder", en: "or" }
+pub const FORGOT: lang.Text = lang.Text { de: "Passwort vergessen?", en: "Forgot your password?" }
+pub const WITH_PASSKEY: lang.Text = lang.Text { de: "Mit Passkey anmelden", en: "Sign in with a passkey" }
+pub const WITH_DEVICE: lang.Text = lang.Text { de: "Mit einem anderen Gerät anmelden", en: "Sign in with another device" }
+pub fn with_provider(l: model.Language, name: str) -> str { match l { .German => "Mit $name anmelden", .English => "Sign in with $name" } }
+/// The label of a button while a limit runs.
+pub fn wait(label: str, seconds: i64) -> str { "$label ($seconds s)" }
+
+pub const YOU_ARE_INVITED: lang.Text = lang.Text { de: "Du wurdest auf einen Server eingeladen. Melde dich an oder erstelle ein Konto, dann geht es dort weiter.", en: "You were invited to a server. Sign in or create an account to go on there." }
+pub fn also_here(l: model.Language, name: str) -> str { match l { .German => "Weiter als $name", .English => "Continue as $name" } }
+pub const INVITE: lang.Text = lang.Text { de: "Einladungscode", en: "Invitation code" }
+pub const INVITE_HINT: lang.Text = lang.Text { de: "Neue Konten gibt es hier nur mit einer Einladung.", en: "New accounts need an invitation here." }
+pub fn old_enough(l: model.Language, years: i64) -> str { match l { .German => "Ich bin mindestens $years Jahre alt.", .English => "I am at least $years years old." } }
+pub const NEW_PASSWORD: lang.Text = lang.Text { de: "Neues Passwort", en: "New password" }
+/// Before and between the links to them.
+pub const AGREE: lang.Text = lang.Text { de: "Mit dem Konto stimmst du zu:", en: "By creating an account you accept:" }
+pub const IMPRINT: lang.Text = lang.Text { de: "Impressum", en: "Imprint" }
+pub const PRIVACY: lang.Text = lang.Text { de: "Datenschutz", en: "Privacy policy" }
+pub const TERMS: lang.Text = lang.Text { de: "Nutzungsbedingungen", en: "Terms of use" }
+pub const TO_APP: lang.Text = lang.Text { de: "Desktop-App", en: "Desktop app" }
+pub const CONTACT: lang.Text = lang.Text { de: "Fragen dazu beantwortet:", en: "For questions, contact:" }
+
+pub const INBOX: lang.Text = lang.Text { de: "Sieh in dein Postfach", en: "Check your inbox" }
+pub fn inbox(l: model.Language, email: str) -> str { match l {
+    .German => "Wir haben einen Link an $email geschickt. Öffne ihn, um die Adresse zu bestätigen. Er gilt 24 Stunden."
+    .English => "We sent a link to $email. Open it to confirm the address. It works for 24 hours."
+} }
+pub fn mailed(l: model.Language, email: str) -> str { match l {
+    .German => "Wenn es zu $email ein Konto gibt, ist ein Link für ein neues Passwort unterwegs. Er gilt eine Stunde."
+    .English => "If there is an account for $email, a link for a new password is on its way. It works for one hour."
+} }
+pub const CONFIRMED: lang.Text = lang.Text { de: "Ich habe die Adresse bestätigt", en: "I have confirmed the address" }
+pub const NOT_YET: lang.Text = lang.Text { de: "Die Adresse ist noch nicht bestätigt.", en: "The address is not confirmed yet." }
+pub const SEND_AGAIN: lang.Text = lang.Text { de: "Erneut senden", en: "Send again" }
+pub const OTHER_ADDRESS: lang.Text = lang.Text { de: "Adresse ändern", en: "Change the address" }
+pub const NEW_LINK: lang.Text = lang.Text { de: "Neuen Link anfordern", en: "Ask for a new link" }
+pub const NO_MAIL: lang.Text = lang.Text { de: "Dieser Server verschickt keine Mails. Bitte die Person, die ihn betreibt, um ein neues Passwort.", en: "This server sends no email. Ask the person who runs it for a new password." }
+
+pub const FORGOT_TITLE: lang.Text = lang.Text { de: "Passwort vergessen", en: "Forgot password" }
+pub const FORGOT_TEXT: lang.Text = lang.Text { de: "Wir schicken dir einen Link, mit dem du ein neues Passwort festlegst.", en: "We will send you a link to set a new password." }
+pub const SEND_LINK: lang.Text = lang.Text { de: "Link senden", en: "Send link" }
+pub const RESET_TITLE: lang.Text = lang.Text { de: "Neues Passwort festlegen", en: "Set a new password" }
+pub const RESET_TEXT: lang.Text = lang.Text { de: "Alle anderen Geräte werden dabei abgemeldet.", en: "All other devices will be signed out." }
+pub const VERIFY_TITLE: lang.Text = lang.Text { de: "Adresse bestätigen", en: "Confirm your address" }
+pub const VERIFY_TEXT: lang.Text = lang.Text { de: "Gib das Passwort deines Kontos ein. Damit ist die Adresse bestätigt und du bist angemeldet.", en: "Enter the password of your account. That confirms the address and signs you in." }
+pub const VERIFY: lang.Text = lang.Text { de: "Bestätigen", en: "Confirm" }
+pub const MOVED_TITLE: lang.Text = lang.Text { de: "Neue Adresse bestätigt", en: "New address confirmed" }
+pub const MOVED_TEXT: lang.Text = lang.Text { de: "Ab jetzt meldest du dich mit dieser Adresse an.", en: "From now on you sign in with this address." }
+pub const MOVING: lang.Text = lang.Text { de: "Adresse wird bestätigt …", en: "Confirming the address…" }
+pub const COMING_BACK: lang.Text = lang.Text { de: "Du wirst angemeldet …", en: "Signing you in…" }
+pub const TO_SIGN_IN: lang.Text = lang.Text { de: "Zur Anmeldung", en: "To the sign-in page" }
+pub const GO_ON: lang.Text = lang.Text { de: "Weiter", en: "Continue" }
+
+pub const SECOND_TITLE: lang.Text = lang.Text { de: "Zweiter Schritt", en: "Second step" }
+pub const SECOND_TEXT: lang.Text = lang.Text { de: "Gib den Code aus deiner Authenticator-App ein. Ein Wiederherstellungscode geht auch.", en: "Enter the code from your authenticator app. A recovery code works too." }
+pub const CODE: lang.Text = lang.Text { de: "Code", en: "Code" }
+pub const TAKE_PASSKEY: lang.Text = lang.Text { de: "Stattdessen Passkey verwenden", en: "Use a passkey instead" }
+
+pub const LEAVING_TITLE: lang.Text = lang.Text { de: "Konto wiederherstellen?", en: "Restore your account?" }
+pub fn leaving(l: model.Language, date: Option<str>) -> str { match (l, date) {
+    (.German, .Some(d)) => "Dein Konto wird am $d gelöscht. Wenn du es wiederherstellst, bleibt alles, wie es war."
+    (.English, .Some(d)) => "Your account will be deleted on $d. If you restore it, everything stays as it was."
+    (.German, .None) => "Dein Konto ist deaktiviert. Wenn du es wiederherstellst, sehen dich andere wieder."
+    (.English, .None) => "Your account is deactivated. If you restore it, others can see you again."
+} }
+pub const RESTORE: lang.Text = lang.Text { de: "Wiederherstellen", en: "Restore" }
+
+pub const NAMES_TITLE: lang.Text = lang.Text { de: "Wie sollen andere dich sehen?", en: "How should others see you?" }
+pub fn names(l: model.Language, email: str) -> str { match l { .German => "Zu $email gibt es hier noch kein Konto. Mit diesen Angaben legst du eins an.", .English => "There is no account for $email yet. This creates one." } }
+
+pub const CODE_TITLE: lang.Text = lang.Text { de: "Mit einem anderen Gerät anmelden", en: "Sign in with another device" }
+pub const CODE_TEXT: lang.Text = lang.Text { de: "Scanne den QR-Code mit einem Gerät, auf dem du angemeldet bist. Oder öffne dort Einstellungen, Sicherheit, und gib diesen Code ein.", en: "Scan the QR code with a device that is signed in. Or open Settings, Security there and enter this code." }
+pub const CODE_LABEL: lang.Text = lang.Text { de: "QR-Code für das andere Gerät", en: "QR code for the other device" }
+pub fn code_until(l: model.Language, seconds: i64) -> str { match l { .German => "Neuer Code in $seconds s", .English => "New code in $seconds s" } }
+
+pub const BROWSER_TITLE: lang.Text = lang.Text { de: "Melde dich im Browser an", en: "Sign in with your browser" }
+pub fn browser(l: model.Language, mark: str) -> str { match l {
+    .German => "Dein Browser hat eine Seite geöffnet. Dort muss $mark stehen. Sobald du dich dort anmeldest, bist du auch hier angemeldet."
+    .English => "Your browser opened a page. It has to say $mark. Once you sign in there, you are signed in here too."
+} }
+pub const GUEST_TITLE: lang.Text = lang.Text { de: "Bei der App anmelden", en: "Sign in to the app" }
+pub fn guest(l: model.Language, app: str, mark: str) -> str { match l {
+    .German => "Du meldest damit $app an. In der App muss $mark stehen. Steht dort etwas anderes, schließe diese Seite."
+    .English => "This signs in $app. The app has to say $mark. If it says something else, close this page."
+} }
+pub const HANDED_TITLE: lang.Text = lang.Text { de: "Die App ist angemeldet", en: "The app is signed in" }
+pub const HANDED_TEXT: lang.Text = lang.Text { de: "Du kannst diese Seite schließen.", en: "You can close this page." }
+
+pub const CUT_TITLE: lang.Text = lang.Text { de: "Dein neues Passwort gilt", en: "Your new password is set" }
+pub fn cut(l: model.Language, names: str) -> str { match l {
+    .German => "Mit $names kannst du dich hier nicht mehr anmelden, weil die Verbindung nicht zu dieser E-Mail-Adresse gehörte. Du kannst sie unter Sicherheit neu einrichten."
+    .English => "You can no longer sign in with $names here, because the connection did not belong to this email address. You can set it up again under Security."
+} }
+pub const TO_SECURITY: lang.Text = lang.Text { de: "Sicherheit öffnen", en: "Open security" }
+pub fn connected(l: model.Language, name: str) -> str { match l { .German => "$name ist verbunden.", .English => "$name is connected." } }
+pub const BLOCKED: lang.Text = lang.Text { de: "Dieses Konto ist gesperrt", en: "This account is disabled" }
+pub const BLOCKED_FOREVER: lang.Text = lang.Text { de: "Die Sperre hat kein Ende.", en: "There is no end date." }
+pub fn blocked_until(l: model.Language, date: str) -> str { match l { .German => "Die Sperre endet am $date.", .English => "It ends on $date." } }
+pub fn blocked_because(l: model.Language, reason: str) -> str { match l { .German => "Grund: $reason", .English => "Reason: $reason" } }
+
+// Several accounts, and signing out
+
+pub const SWITCH: lang.Text = lang.Text { de: "Konten auf diesem Gerät", en: "Accounts on this device" }
+pub const ADD: lang.Text = lang.Text { de: "Konto hinzufügen", en: "Add an account" }
+pub const FULL: lang.Text = lang.Text { de: "Mehr als fünf Konten gehen nicht.", en: "Five accounts are the most." }
+pub const SIGN_OUT_ALL: lang.Text = lang.Text { de: "Alle Konten abmelden", en: "Sign out all accounts" }
+pub const SIGN_OUT_ASK: lang.Text = lang.Text { de: "Abmelden?", en: "Sign out?" }
+pub const SIGN_OUT_ALL_ASK: lang.Text = lang.Text { de: "Alle Konten abmelden?", en: "Sign out all accounts?" }
+pub fn switch_ask(l: model.Language, name: str) -> str { match l { .German => "Zu $name wechseln?", .English => "Switch to $name?" } }
+pub const LOSES: lang.Text = lang.Text { de: "Das geht dabei verloren:", en: "This will be lost:" }
+pub const LOSES_NOTHING: lang.Text = lang.Text { de: "Die Einstellungen dieses Geräts bleiben.", en: "The settings of this device stay." }
+pub const NOT_ASK: lang.Text = lang.Text { de: "Nicht mehr fragen, wenn nichts verloren geht", en: "Do not ask again when nothing is lost" }
+pub const SWITCH_YES: lang.Text = lang.Text { de: "Wechseln", en: "Switch" }
+pub const STILL_IN: lang.Text = lang.Text { de: "Der Server hat die Abmeldung nicht bestätigt. Du bist hier vielleicht noch angemeldet.", en: "The server did not confirm the sign-out. You may still be signed in here." }
+pub const NOT_HERE: lang.Text = lang.Text { de: "Dieses Konto ist hier nicht mehr angemeldet.", en: "This account is no longer signed in here." }
+pub const CONNECTING: lang.Text = lang.Text { de: "Verbinde …", en: "Connecting…" }

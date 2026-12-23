@@ -7,7 +7,7 @@ pub fn draw(s: State, mut b: view.Build<Msg>) {
         toasts(s.core, mut b)
         return
     }
-    if s.core.session is .In { draw_in(s, mut b) } else {
+    if !app.accounts.covers(s.core) { draw_in(s, mut b) } else {
         b.el(.Col, "app-out") { mut b =>
             notices(s, mut b)
             b.part({ move x => Msg.Accounts(move x) }) { mut b => app.accounts.draw(s.accounts, s.core, mut b) }

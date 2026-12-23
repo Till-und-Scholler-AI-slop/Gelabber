@@ -27,3 +27,8 @@ pub fn write_to(l: model.Language, room: str) -> str { match l { .German => "Nac
 pub fn start(l: model.Language, room: str) -> str { match l { .German => "Hier beginnt #$room.", .English => "This is the start of #$room." } }
 pub fn picture(l: model.Language, name: str) -> str { match l { .German => "Bild $name", .English => "Picture $name" } }
 pub fn uploading(l: model.Language, percent: i64) -> str { match l { .German => "Wird hochgeladen, $percent %", .English => "Uploading, $percent%" } }
+
+/// What a sign-out loses.
+pub const LOSE_UNSENT: lang.Text = lang.Text { de: "Nachrichten, die noch nicht angekommen sind", en: "Messages that have not arrived yet" }
+pub const LOSE_DRAFTS: lang.Text = lang.Text { de: "Angefangene Nachrichten", en: "Messages you have started" }
+pub const LOSE_EDIT: lang.Text = lang.Text { de: "Eine offene Bearbeitung", en: "An open edit" }

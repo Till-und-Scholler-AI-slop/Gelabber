@@ -1,30 +1,38 @@
 namespace app.accounts
 
 pub struct State {
-    /// The form makes a new account instead of signing in.
-    register: bool = false
-    email: str = ""
-    password: str = ""
-    name: str = ""
-    username: str = ""
-    busy: bool = false
-    /// What the server or the form itself did not like.
-    wrong: Option<model.Refusal> = .None
-    offline: bool = false
+    door: Door = Door {}
+    safe: Safe = Safe {}
     menu: bool = false
+    /// The card stands over the app because the person wants to add another account.
+    adding: bool = false
+    /// Who else is signed in on this browser, for the menu.
+    here: Vec<model.User> = []
+    /// The question before a sign-out or a change of the account.
+    leaving: Option<Leaving> = .None
 }
+
+/// What the person wants although something would be lost.
+@derive(Eq, Show)
+pub enum Going { Out, AllOut, To(model.Id<model.User>) }
+
+/// `failed`: the server did not answer, so the person may still be signed in.
+@derive(Eq, Show)
+pub struct Leaving { to: Going, busy: bool = false, failed: bool = false }
 
 @derive(Eq, Show)
 pub enum Msg {
-    Switch
-    Email { text: str }
-    Password { text: str }
-    Name { text: str }
-    Username { text: str }
-    Enter
+    Door(DoorMsg)
+    Safe(SafeMsg)
     Menu
     Shut
-    SignOut
+    /// Signs out or changes the account. Asks first if that loses something.
+    Go(Going)
+    GoNow
+    Quietly
+    Add
+    /// Back from adding an account.
+    NoAdd
     Settings
     Dark
     Language
@@ -32,36 +40,54 @@ pub enum Msg {
 
 impl view.Typed for Msg {
     fn with_text(move m: Msg, text: str) -> Msg {
-        match m {
-            .Email { .. } => .Email { text: text.clone() }
-            .Password { .. } => .Password { text: text.clone() }
-            .Name { .. } => .Name { text: text.clone() }
-            .Username { .. } => .Username { text: text.clone() }
-            _ => m
+        match move m {
+            .Door(x) => .Door(view.Typed.with_text(move x, text))
+            .Safe(x) => .Safe(view.Typed.with_text(move x, text))
+            other => other
         }
     }
 }
 
-const ENTER: str = "accounts.enter"
 const LEAVE: str = "accounts.leave"
+const HERE: str = "accounts.here"
+const CHANGE: str = "accounts.switch"
+/// "yes": sign out without asking when nothing is lost.
+const QUIETLY: str = "sign-out.quietly"
+
+/// Whether the card takes the place of the app although somebody is signed in: a link from a mail, or
+/// another account.
+pub fn covers(c: app.base.Core) -> bool { !(c.session is .In) || c.place is .Door(_) }
 
 pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
     match move m {
-        .Switch => {
-            s.register = !s.register
-            s.wrong = .None
-            s.offline = false
+        .Door(x) => s.door.update(move x, mut c)
+        .Safe(x) => s.safe.update(move x, mut c)
+        .Menu => {
+            s.menu = !s.menu
+            if s.menu { look_here(mut c) }
         }
-        .Email { text } => s.email = move text
-        .Password { text } => s.password = move text
-        .Name { text } => s.name = move text
-        .Username { text } => s.username = move text
-        .Enter => enter(mut s, mut c)
-        .Menu => s.menu = !s.menu
-        .Shut => s.menu = false
-        .SignOut => {
+        .Shut => {
             s.menu = false
-            c.fx.push(.Http { tag: LEAVE.clone(), method: "POST", path: "/api/sign-out", body: "" })
+            s.leaving = .None
+        }
+        .Go(to) => {
+            s.menu = false
+            if to is .To(user) && user == c.me { return }
+            let asks = !c.stakes.is_empty() || !(to is .To(_)) && !c.chose(QUIETLY, false)
+            s.leaving = .Some(Leaving { to })
+            if !asks { leave(mut s, mut c) }
+        }
+        .GoNow => leave(mut s, mut c)
+        .Quietly => c.choose(QUIETLY, !c.chose(QUIETLY, false))
+        .Add => {
+            s.menu = false
+            s.adding = true
+            s.door = Door {}
+            c.go(.Door(.SignIn))
+        }
+        .NoAdd => {
+            s.adding = false
+            c.back_to(.Start)
         }
         .Dark => {
             let dark = !c.is_dark()
@@ -81,49 +107,125 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
     }
 }
 
-fn enter(mut s: State, mut c: app.base.Core) {
-    if s.busy { return }
-    s.offline = false
-    let form = model.Account.Register { email: s.email.clone(), password: s.password.clone(), name: s.name.clone(), username: s.username.clone(), language: c.language }
-    let checked = if s.register { try model.Account.check(form) } else { try check_sign_in(form) }
-    s.wrong = checked.err()
-    if s.wrong.is_some() { return }
-    s.busy = true
-    let (path, body) = if s.register { ("/api/register", std.json.encode(form)) } else {
-        ("/api/sign-in", std.json.encode(model.Account.SignIn { email: s.email.clone(), password: s.password.clone() }))
-    }
-    c.fx.push(.Http { tag: ENTER.clone(), method: "POST", path, body: move body })
-}
+fn look_here(mut c: app.base.Core) { c.fx.push(.Http { tag: HERE.clone(), method: "POST", path: "/api/door", body: std.json.encode(model.Door.Ask.Look) }) }
 
-/// Only what is empty: a rule about good passwords helps nobody who already has one.
-fn check_sign_in(r: model.Account.Register) fails { model.Refusal } {
-    if r.email.trim().is_empty() { fail .Bad { field: .Email, why: .Empty } }
-    if r.password.is_empty() { fail .Bad { field: .Password, why: .Empty } }
+fn leave(mut s: State, mut c: app.base.Core) {
+    let .Some(l) = s.leaving.clone() else { return }
+    if l.busy { return }
+    s.leaving = .Some(Leaving { to: l.to.clone(), busy: true })
+    match l.to {
+        .Out => c.fx.push(.Http { tag: LEAVE.clone(), method: "POST", path: "/api/sign-out", body: "" })
+        .AllOut => c.fx.push(.Http { tag: LEAVE.clone(), method: "POST", path: "/api/door", body: std.json.encode(model.Door.Ask.SignOutAll) })
+        .To(user) => c.fx.push(.Http { tag: CHANGE.clone(), method: "POST", path: "/api/door", body: std.json.encode(model.Door.Ask.Switch { user }) })
+    }
 }
 
 pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
     match news {
         .Http { tag, status, body } => {
-            if tag == ENTER {
-                if status / 100 == 2 {
-                    c.link.open(c.now_ms, mut c.fx)
-                    return
+            if s.door.hear(tag, status, body, mut c) { return }
+            if s.safe.http(tag, status, body, mut c) { return }
+            match tag {
+                "accounts.leave" => {
+                    if status / 100 != 2 {
+                        if s.leaving is .Some(l) { s.leaving = .Some(Leaving { to: l.to.clone(), failed: true }) }
+                        return
+                    }
+                    c.save(ACCOUNT, "")
+                    c.link.leave(mut c.fx)
+                    c.forget()
                 }
-                s.busy = false
-                if status == 0 { s.offline = true } else { s.wrong = .Some((try std.json.decode<model.Refusal>(body)).ok() ?? model.Refusal.Broken) }
-            }
-            if tag == LEAVE {
-                if status == 0 {
-                    c.say(c.t(lang.OFFLINE))
-                    return
+                "accounts.here" => {
+                    if (try std.json.decode<model.Door.Reply>(body)) is .Ok(.Sight(x)) {
+                        s.here = x.here.clone()
+                        s.door.sight = .Some(x.clone())
+                    }
                 }
-                c.link.leave(mut c.fx)
-                c.forget()
+                "accounts.switch" => {
+                    s.leaving = .None
+                    if status / 100 == 2 { begin_anew(mut c) } else {
+                        // Its session ended meanwhile.
+                        look_here(mut c)
+                        c.fault(if status == 0 { c.t(lang.OFFLINE) } else { c.t(lang.accounts.NOT_HERE) })
+                    }
+                }
+                _ => {}
             }
         }
+        .Timer { tag } => { let _ = s.door.rang(tag, mut c) }
         // The password must not stay in memory once it has done its work.
-        .Started => s = State {}
-        .SignedOut => s = State { email: s.email.clone() }
+        .Started => {
+            let entered = s.door.entered
+            s.door = Door { sight: s.door.sight.clone() }
+            s.safe = Safe {}
+            s.menu = false
+            s.adding = false
+            c.save(ACCOUNT, "${c.me.n}")
+            if entered && c.place is .Door(_) { leave_door(mut c) } else { come_to_rest(mut s, mut c) }
+            if !(c.place is .Door(_)) { c.save(TARGET, "") }
+            s.safe.went(mut c)
+        }
+        .SignedOut => {
+            s = State { door: Door { email: s.door.email.clone() } }
+            if c.session is .Out { s.door.arrive(mut c) }
+        }
+        .Went => {
+            match c.session {
+                .Out => s.door.arrive(mut c)
+                .In => come_to_rest(mut s, mut c)
+                // The card waits until it is clear whether anybody is signed in.
+                .Unknown => {}
+            }
+            s.safe.went(mut c)
+        }
+        .Kept { key } => { if key == ACCOUNT { follow(c.kept(ACCOUNT) ?? "", mut c) } }
+        .Front => {
+            s.door.wake(mut c)
+            s.safe.wake(mut c)
+        }
+        .Yes { command: .Account(x), reply } => s.safe.yes(x, reply, mut c)
+        .No { command: .Account(x), refusal } => s.safe.no(x, refusal, mut c)
+        .Event(.Account(.Security)) => s.safe.look(mut c)
         _ => {}
     }
+}
+
+/// Somebody who is signed in stands at a page for those who are not.
+fn come_to_rest(mut s: State, mut c: app.base.Core) {
+    let .Door(w) = c.place else {
+        s.adding = false
+        return
+    }
+    match w {
+        .SignIn | .Register => {
+            if s.adding { s.door.arrive(mut c) } else { leave_door(mut c) }
+        }
+        .Forgot | .App | .Reset | .Verify | .Move | .Back => s.door.arrive(mut c)
+        .Device => {
+            let code = c.mark.clone()
+            c.turn(.Settings { of: .You, section: SECTION.clone() })
+            s.safe.open_stranger(code, mut c)
+        }
+    }
+}
+
+/// Another tab of this browser signed in, out or changed the account. All tabs share one session.
+fn follow(account: str, mut c: app.base.Core) {
+    if c.session is .In {
+        if account == "${c.me.n}" { return }
+        if !account.is_empty() {
+            begin_anew(mut c)
+            return
+        }
+        c.link.leave(mut c.fx)
+        c.forget()
+    } else if !account.is_empty() { c.link.open(c.now_ms, mut c.fx) }
+}
+
+/// The browser holds the session of somebody else now.
+pub fn begin_anew(mut c: app.base.Core) {
+    c.link.leave(mut c.fx)
+    c.forget()
+    c.session = .Unknown
+    c.link.open(c.now_ms, mut c.fx)
 }

@@ -1,0 +1,273 @@
+/// The page "Sicherheit" on the screen, and its dialogs.
+namespace app.accounts
+
+fn draw_safe(s: Safe, c: app.base.Core, mut b: view.Build<SafeMsg>) {
+    let .Some(x) = s.it else {
+        if s.failed { kit.message(mut b, "warning", c.t(lang.security.LOAD_FAILED), "") } else { kit.skeleton(mut b, 5, false) }
+        if s.failed { kit.button(mut b, kit.Button { label: c.t(lang.TRY_AGAIN) }, SafeMsg.Retry) }
+        return
+    }
+    kit.group(mut b, kit.Group { title: c.t(lang.accounts.EMAIL) }) { mut b =>
+        let note = if x.confirmed || !x.mail { "" } else { c.t(lang.security.UNCONFIRMED) }
+        row(mut b, 1, "", if s.shown { x.email.clone() } else { hidden(x.email) }, note) { mut b =>
+            kit.button(mut b, kit.Button { label: c.t(if s.shown { lang.security.HIDE } else { lang.security.SHOW }), tone: .Bare, small: true }, SafeMsg.Show)
+            kit.button(mut b, kit.Button { label: c.t(lang.security.CHANGE), small: true, mark: "safe.email" }, SafeMsg.Open(.Email))
+        }
+    }
+    kit.group(mut b, kit.Group { title: c.t(lang.accounts.PASSWORD) }) { mut b =>
+        if !x.password { b.words(.Para, "dialog-text", c.t(lang.security.PASSWORD_NONE)) }
+        b.el(.Row, "safe-end") { mut b => kit.button(mut b, kit.Button { label: c.t(if x.password { lang.security.PASSWORD_CHANGE } else { lang.security.PASSWORD_SET }) }, SafeMsg.Open(.Password)) }
+    }
+    if x.codes {
+        kit.group(mut b, kit.Group { title: c.t(lang.security.SECOND), text: c.t(lang.security.SECOND_TEXT) }) { mut b =>
+            if x.second is .Some(on) {
+                b.words(.Para, "", lang.security.second_on(c.language, day(c, on.since_ms), on.left))
+                b.el(.Row, "safe-end") { mut b =>
+                    kit.button(mut b, kit.Button { label: c.t(lang.security.CODES_NEW) }, SafeMsg.Open(.CodesAfresh))
+                    kit.button(mut b, kit.Button { label: c.t(lang.security.TURN_OFF) }, SafeMsg.Open(.CodesOff))
+                }
+            } else {
+                b.el(.Row, "safe-end") { mut b => kit.button(mut b, kit.Button { label: c.t(lang.security.TURN_ON) }, SafeMsg.Open(.CodesStart)) }
+            }
+        }
+    }
+    if x.passkeys_on || !x.passkeys.is_empty() { passkeys(x, c, mut b) }
+    if !x.providers.is_empty() || !x.connected.is_empty() { connections(x, c, mut b) }
+    devices(x, c, mut b)
+    kit.group(mut b, kit.Group { title: c.t(lang.security.END) }) { mut b =>
+        b.el(.Row, "safe-end") { mut b =>
+            kit.button(mut b, kit.Button { label: c.t(lang.security.REST) }, SafeMsg.Open(.Rest))
+            kit.button(mut b, kit.Button { label: c.t(lang.security.DELETE), tone: .Danger }, SafeMsg.Open(.Delete))
+        }
+    }
+}
+
+fn passkeys(x: model.Account.Security, c: app.base.Core, mut b: view.Build<SafeMsg>) {
+    kit.group(mut b, kit.Group { title: c.t(lang.security.PASSKEYS), text: c.t(lang.security.PASSKEYS_TEXT) }) { mut b =>
+        for p in x.passkeys {
+            let used: Option<str> = match p.used_ms { .Some(ms) => .Some(day(c, ms)), .None => .None }
+            row(mut b, p.id.n.to_u64(), "key", p.name, lang.security.passkey_line(c.language, day(c, p.made_ms), used)) { mut b =>
+                kit.button(mut b, kit.Button { label: c.t(lang.security.REMOVE), small: true }, SafeMsg.Open(.PasskeyDrop { id: p.id, name: p.name.clone() }))
+            }
+        }
+        if !x.passkeys_on { return }
+        let full = x.passkeys.len() >= model.PASSKEYS_MOST
+        b.el(.Row, "safe-end") { mut b =>
+            if c.browser {
+                let why = if full { c.t(lang.security.PASSKEY_FULL) } else if !c.passkeys { c.t(lang.security.PASSKEY_NOT_HERE) } else { "" }
+                kit.button(mut b, kit.Button { label: c.t(lang.security.PASSKEY_ADD), flags: if why.is_empty() { 0 } else { view.DISABLED }, why }, SafeMsg.Open(.PasskeyAdd))
+            } else { kit.button(mut b, kit.Button { label: c.t(lang.security.IN_BROWSER), icon: "globe" }, SafeMsg.InBrowser) }
+        }
+    }
+}
+
+fn connections(x: model.Account.Security, c: app.base.Core, mut b: view.Build<SafeMsg>) {
+    kit.group(mut b, kit.Group { title: c.t(lang.security.PROVIDERS), text: c.t(lang.security.PROVIDERS_TEXT) }) { mut b =>
+        for p in x.connected {
+            let name = provider_name(x, p.provider)
+            row(mut b, view.key_of(p.provider), "globe", name, p.email) { mut b =>
+                kit.button(mut b, kit.Button { label: c.t(lang.security.DISCONNECT), small: true }, SafeMsg.Open(.Disconnect { provider: p.provider.clone() }))
+            }
+        }
+        for p in x.providers {
+            if is_connected(x, p.id) { continue }
+            row(mut b, view.key_of(p.id), "globe", p.name, c.t(lang.security.NOT_CONNECTED)) { mut b =>
+                kit.button(mut b, kit.Button { label: c.t(lang.security.CONNECT), small: true }, if c.browser { SafeMsg.Open(.Connect { provider: p.id.clone() }) } else { SafeMsg.InBrowser })
+            }
+        }
+    }
+}
+
+fn devices(x: model.Account.Security, c: app.base.Core, mut b: view.Build<SafeMsg>) {
+    kit.group(mut b, kit.Group { title: c.t(lang.security.DEVICES) }) { mut b =>
+        for d in x.devices {
+            let name = device_name(d, c)
+            row_with(mut b, d.id.n.to_u64(), "screen", name, lang.security.device_line(c.language, day(c, d.made_ms), when(c, d.seen_ms)), { mut b =>
+                if d.here { kit.chip(mut b, c.t(lang.security.THIS_ONE)) } else if d.fresh { kit.chip(mut b, c.t(lang.security.FRESH)) }
+            }) { mut b =>
+                if !d.here { kit.button(mut b, kit.Button { label: c.t(lang.security.SIGN_OUT), small: true, why: lang.security.sign_out_button(c.language, name) }, SafeMsg.Open(.SignOut { id: d.id, name: name.clone() })) }
+            }
+        }
+        b.el(.Row, "safe-end") { mut b =>
+            kit.button(mut b, kit.Button { label: c.t(lang.security.LET_IN_TITLE), icon: "plus" }, SafeMsg.Open(.Code))
+            if x.devices.len() > 1 { kit.button(mut b, kit.Button { label: c.t(lang.security.SIGN_OUT_OTHERS) }, SafeMsg.Open(.SignOutOthers)) }
+        }
+    }
+}
+
+fn row(mut b: view.Build<SafeMsg>, key: u64, icon: str, name: str, text: str, end: (mut view.Build<SafeMsg>) -> ()) { row_with(mut b, key, icon, name, text, { mut b => }, end) }
+
+fn row_with(mut b: view.Build<SafeMsg>, key: u64, icon: str, name: str, text: str, mark: (mut view.Build<SafeMsg>) -> (), end: (mut view.Build<SafeMsg>) -> ()) {
+    b.enter(view.Node { kind: .Row, look: "safe-row", key, label: name.clone() })
+    if !icon.is_empty() { kit.icon(mut b, icon, 20) }
+    b.enter(view.Node { kind: .Col, look: "safe-words" })
+    b.enter(view.Node { kind: .Row, look: "safe-head" })
+    b.words(.Para, "safe-name", name)
+    mark(mut b)
+    b.leave()
+    if !text.is_empty() { b.words(.Para, "field-hint", text) }
+    b.leave()
+    end(mut b)
+    b.leave()
+}
+
+fn day(c: app.base.Core, ms: i64) -> str { lang.Moment.at(ms, c.zone_min).date(c.language) }
+fn when(c: app.base.Core, ms: i64) -> str { lang.Moment.at(ms, c.zone_min).full(c.language) }
+
+/// The first letter stays, and the part behind the `@`.
+pub fn hidden(email: str) -> str {
+    let at = email.find("@") catch { NotFound => return "•••" }
+    let end = 0
+    while end < at && (end == 0 || !email.is_char_boundary(end)) { end += 1 }
+    "${email[..end]}•••${email[at..]}"
+}
+
+fn is_connected(x: model.Account.Security, id: str) -> bool {
+    for k in x.connected { if k.provider == id { return true } }
+    false
+}
+
+fn provider_name(x: model.Account.Security, id: str) -> str {
+    for p in x.providers { if p.id == id { return p.name.clone() } }
+    id.clone()
+}
+
+pub fn device_name(d: model.Account.Device, c: app.base.Core) -> str {
+    let name = lang.accounts.device(c.language, d.program, d.system)
+    if d.program is .Desktop && !d.version.is_empty() { "$name (${d.version})" } else { name }
+}
+
+struct Page { title: str, yes: str, danger: bool = false, text: str = "" }
+
+fn page_of(s: Safe, d: Deed, c: app.base.Core) -> Page {
+    let l = c.language
+    match d {
+        .Password => {
+            let title = c.t(if s.has_password() { lang.security.PASSWORD_CHANGE } else { lang.security.PASSWORD_SET })
+            Page { title, yes: c.t(lang.SAVE), text: c.t(lang.security.PASSWORD_TEXT) }
+        }
+        .Email => Page { title: c.t(lang.security.EMAIL_CHANGE), yes: c.t(lang.accounts.GO_ON) }
+        .EmailTwice => Page { title: c.t(lang.security.EMAIL_TWICE), yes: c.t(lang.SAVE), text: lang.security.email_twice(l, s.email.trim()) }
+        .EmailMailed => Page { title: c.t(lang.security.EMAIL_MAILED), yes: c.t(lang.security.DONE), text: lang.security.email_mailed(l, s.email.trim()) }
+        .CodesStart => Page { title: c.t(lang.security.SECOND_ON), yes: c.t(lang.accounts.GO_ON) }
+        .CodesScan { .. } => Page { title: c.t(lang.security.SECOND_ON), yes: c.t(lang.security.TURN_ON), text: c.t(lang.security.SCAN_TEXT) }
+        .CodesOff => Page { title: c.t(lang.security.SECOND_OFF), yes: c.t(lang.security.TURN_OFF), danger: true, text: c.t(lang.security.SECOND_OFF_TEXT) }
+        .CodesAfresh => Page { title: c.t(lang.security.CODES_NEW_TITLE), yes: c.t(lang.security.CODES_NEW), text: c.t(lang.security.CODES_NEW_TEXT) }
+        .Codes(_) => Page { title: c.t(lang.security.CODES), yes: c.t(lang.security.DONE), text: c.t(lang.security.CODES_TEXT) }
+        .PasskeyAdd => Page { title: c.t(lang.security.PASSKEY_ADD), yes: c.t(lang.accounts.GO_ON) }
+        .PasskeyDrop { name, .. } => Page { title: lang.security.passkey_drop(l, name), yes: c.t(lang.security.REMOVE), danger: true, text: c.t(lang.security.PASSKEY_DROP_TEXT) }
+        .Connect { provider } => {
+            let name = named(s, provider)
+            Page { title: lang.security.connect(l, name), yes: c.t(lang.accounts.GO_ON), text: lang.security.connect_text(l, name) }
+        }
+        .Disconnect { provider } => {
+            let name = named(s, provider)
+            Page { title: lang.security.disconnect(l, name), yes: c.t(lang.security.DISCONNECT), danger: true, text: lang.security.disconnect_text(l, name) }
+        }
+        .SignOut { name, .. } => Page { title: lang.security.sign_out(l, name), yes: c.t(lang.security.SIGN_OUT) }
+        .SignOutOthers => Page { title: c.t(lang.security.SIGN_OUT_OTHERS_TITLE), yes: c.t(lang.security.SIGN_OUT_OTHERS), text: c.t(lang.security.SIGN_OUT_OTHERS_TEXT) }
+        .Code => Page { title: c.t(lang.security.LET_IN_TITLE), yes: c.t(lang.accounts.GO_ON), text: c.t(lang.security.LET_IN_TEXT) }
+        .LetIn { device, .. } => Page { title: c.t(lang.security.LET_IN_ASK), yes: c.t(lang.security.ALLOW), text: lang.security.let_in_ask(l, device_name(device, c), lang.Moment.at(device.made_ms, c.zone_min).clock()) }
+        .Rest => Page { title: c.t(lang.security.REST_ASK), yes: c.t(lang.security.REST_YES), danger: true, text: c.t(lang.security.REST_TEXT) }
+        .Delete => {
+            let days = if s.it is .Some(x) { x.grace_days } else { 0 }
+            let date: Option<str> = if days > 0 { .Some(day(c, c.now_ms + days * 86_400_000)) } else { .None }
+            Page { title: c.t(lang.security.DELETE_ASK), yes: c.t(lang.security.DELETE), danger: true, text: lang.security.delete_text(l, date) }
+        }
+    }
+}
+
+fn named(s: Safe, provider: str) -> str { if s.it is .Some(x) { provider_name(x, provider) } else { provider.clone() } }
+
+fn deed(s: Safe, d: Deed, c: app.base.Core, mut b: view.Build<SafeMsg>) {
+    let phone = c.shape is .Phone
+    let p = page_of(s, d, c)
+    kit.dialog(mut b, phone, p.title, SafeMsg.Shut) { mut b =>
+        if !p.text.is_empty() { b.words(.Para, "dialog-text", p.text) }
+        if s.is_stale(d) {
+            stale(s, c, phone, mut b)
+            return
+        }
+        let on = b.on(.Submit, SafeMsg.Do)
+        b.enter(view.Node { kind: .Form, look: "form", key: 1, label: p.title.clone(), on: [on] })
+        body(s, d, c, mut b)
+        proof_fields(s, d, c, mut b)
+        problem(s, d, c, mut b)
+        let yes = kit.Button { label: p.yes.clone(), tone: if p.danger { .Danger } else { .Main }, flags: view.SENDS | (if s.busy { view.BUSY } else { 0 }) }
+        if d is .Codes(_) | .EmailMailed {
+            b.el(.Row, if phone { "sheet-end" } else { "dialog-end" }) { mut b => kit.button(mut b, kit.Button { wide: phone, ..yes.clone() }, SafeMsg.Do) }
+        } else { kit.dialog_end(mut b, phone, c.t(lang.CANCEL), SafeMsg.Shut, yes, SafeMsg.Do) }
+        b.leave()
+    }
+}
+
+/// Without a password the sign-in has to be fresh: the providers of this account renew it.
+fn stale(s: Safe, c: app.base.Core, phone: bool, mut b: view.Build<SafeMsg>) {
+    b.words(.Para, "", c.t(lang.security.STALE))
+    if s.it is .Some(x) { for p in x.connected { kit.button(mut b, kit.Button { label: lang.accounts.with_provider(c.language, provider_name(x, p.provider)), icon: "globe", wide: true, flags: if s.busy { view.BUSY } else { 0 } }, SafeMsg.Renew(p.provider.clone())) } }
+    b.el(.Row, if phone { "sheet-end" } else { "dialog-end" }) { mut b => kit.button(mut b, kit.Button { label: c.t(lang.CANCEL), wide: phone }, SafeMsg.Shut) }
+}
+
+/// What the dialog is about, apart from the proof.
+fn body(s: Safe, d: Deed, c: app.base.Core, mut b: view.Build<SafeMsg>) {
+    match d {
+        .Password => kit.field(mut b, kit.Field { label: c.t(lang.accounts.NEW_PASSWORD), value: s.new.clone(), fill: "new-password", hint: c.t(lang.accounts.PASSWORD_HINT), error: none_if(s.password.is_empty() && s.has_password(), at_field(s, c, .Password)), flags: view.SECRET, key: 11 }, SafeMsg.New { text: "" })
+        .Email => kit.field(mut b, kit.Field { label: c.t(lang.security.EMAIL_NEW), value: s.email.clone(), fill: "email", error: at_field(s, c, .Email), flags: view.AUTOFOCUS, key: 12 }, SafeMsg.Email { text: "" })
+        .CodesScan { key, address } => {
+            b.el(.Col, "enter-code") { mut b => kit.qr(mut b, c.t(lang.security.SCAN_LABEL), address) }
+            b.el(.Row, "safe-row") { mut b =>
+                b.words(.Para, "safe-key", key)
+                kit.button(mut b, kit.Button { label: c.t(lang.security.COPY_KEY), icon: if s.kept { "check" } else { "copy" }, small: true }, SafeMsg.CopyKey)
+            }
+        }
+        .Codes(list) => {
+            b.enter(view.Node { kind: .List, look: "safe-codes", label: c.t(lang.security.CODES) })
+            for x in list { b.words(.Item, "safe-code", x) }
+            b.leave()
+            b.el(.Row, "safe-end") { mut b =>
+                kit.button(mut b, kit.Button { label: c.t(lang.security.COPY), icon: "copy" }, SafeMsg.CopyCodes)
+                kit.button(mut b, kit.Button { label: c.t(lang.security.STORE), icon: "download" }, SafeMsg.KeepCodes)
+            }
+            if s.warned && !s.kept { alert(mut b, c.t(lang.security.CODES_WARN)) }
+        }
+        .PasskeyAdd => kit.field(mut b, kit.Field { label: c.t(lang.security.PASSKEY_NAME), value: s.name.clone(), hint: c.t(lang.security.PASSKEY_NAME_HINT), error: at_field(s, c, .Name), flags: view.AUTOFOCUS, key: 13 }, SafeMsg.Name { text: "" })
+        .Code => if c.scans { kit.button(mut b, kit.Button { label: c.t(lang.security.LET_IN_SCAN), icon: "camera", wide: true }, SafeMsg.Scan) }
+        .Delete => {
+            kit.radios(mut b, kit.Radios { label: c.t(lang.security.MESSAGES), of: [kit.Choice { label: c.t(lang.security.KEEP) }, kit.Choice { label: c.t(lang.security.DROP) }], at: .Some(if s.keep { 0 } else { 1 }), key: 14 }) { i => SafeMsg.Keep(i == 0) }
+            kit.field(mut b, kit.Field { label: c.t(lang.security.TYPE_EMAIL), value: s.email.clone(), error: at_field(s, c, .Email), key: 15 }, SafeMsg.Email { text: "" })
+        }
+        _ => {}
+    }
+}
+
+fn proof_fields(s: Safe, d: Deed, c: app.base.Core, mut b: view.Build<SafeMsg>) {
+    if s.asks_password(d) { kit.field(mut b, kit.Field { label: c.t(lang.security.PASSWORD_NOW), value: s.password.clone(), fill: "current-password", error: if d is .Password { none_if(!s.password.is_empty(), at_field(s, c, .Password)) } else { at_field(s, c, .Password) }, flags: view.SECRET | (if d is .Email | .PasskeyAdd { 0 } else { view.AUTOFOCUS }), key: 21 }, SafeMsg.Password { text: "" }) }
+    if !s.asks_code(d) { return }
+    let (label, hint) = match d { .Code => (c.t(lang.security.LET_IN_CODE), ""), .CodesScan { .. } => (c.t(lang.security.CODE), ""), _ => (c.t(lang.security.CODE), c.t(lang.security.CODE_HINT)) }
+    kit.field(mut b, kit.Field { label, value: s.code.clone(), fill: if d is .Code { "" } else { "one-time-code" }, hint, error: at_field(s, c, .Code), flags: if s.asks_password(d) { 0 } else { view.AUTOFOCUS }, key: 22, mark: "safe.code" }, SafeMsg.Code { text: "" })
+    if !(d is .Code | .CodesScan { .. } | .CodesOff | .CodesAfresh) && c.passkeys && s.it is .Some(x) && !x.passkeys.is_empty() {
+        kit.button(mut b, kit.Button { label: c.t(lang.accounts.TAKE_PASSKEY), icon: "key", tone: .Bare, small: true }, SafeMsg.Passkey)
+    }
+}
+
+fn none_if(no: bool, x: Option<str>) -> Option<str> { if no { .None } else { x.clone() } }
+
+/// The sentence under `field`, if it is the one that is wrong.
+fn at_field(s: Safe, c: app.base.Core, field: model.Field) -> Option<str> {
+    if s.wrong is .Some(r) && r is .Bad { field: f, .. } && f == field { .Some(lang.refusal(c.language, r)) } else { .None }
+}
+
+/// What is wrong with no single field of this dialog.
+fn problem(s: Safe, d: Deed, c: app.base.Core, mut b: view.Build<SafeMsg>) {
+    let .Some(r) = s.wrong else { return }
+    if r is .Account(.Owner(servers)) {
+        alert(mut b, c.t(lang.security.OWNER))
+        for x in c.servers { if servers.contains(x.id) { kit.button(mut b, kit.Button { label: x.name.clone(), icon: "server", wide: true, key: x.id.n.to_u64() }, SafeMsg.Server(x.id)) } }
+        return
+    }
+    if d is .Code && r is .Forbidden {
+        alert(mut b, c.t(lang.security.NO_CAMERA))
+        return
+    }
+    if !(r is .Bad { field: .Password | .Email | .Name | .Code, .. }) { alert(mut b, lang.refusal(c.language, r)) }
+}

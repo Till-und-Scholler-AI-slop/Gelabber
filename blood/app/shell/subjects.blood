@@ -61,6 +61,7 @@ impl view.Typed for Msg {
 
 pub fn update(mut s: State, move m: Msg) {
     s.core.guard = !(draft(s) is .None)
+    s.core.stakes = stakes(s)
     match move m {
         .Accounts(x) => app.accounts.update(mut s.accounts, move x, mut s.core)
         .Servers(x) => app.servers.update(mut s.servers, move x, mut s.core)
@@ -105,11 +106,12 @@ pub fn hear(mut s: State) {
 struct Found { of: By, it: app.base.Section }
 
 @derive(Copy, Eq, Show)
-enum By { Settings }
+enum By { Settings, Security }
 
 /// The sections that this person may use, in their order.
 fn sections(s: State, of: app.base.Area) -> Vec<Found> {
     let out: Vec<Found> = []
+    for x in app.accounts.sections(s.core, of) { out.push(Found { of: .Security, it: x.clone() }) }
     for x in app.settings.sections(s.core, of) { out.push(Found { of: .Settings, it: x.clone() }) }
     out.sort_by { a, b => a.it.rank.cmp(b.it.rank) }
     out
@@ -117,6 +119,7 @@ fn sections(s: State, of: app.base.Area) -> Vec<Found> {
 
 fn draw_section(s: State, by: By, of: app.base.Area, key: str, mut b: view.Build<Msg>) {
     match by {
+        .Security => b.part({ move x => Msg.Accounts(move x) }) { mut b => app.accounts.draw_section(s.accounts, s.core, mut b) }
         .Settings => b.part({ move x => Msg.Settings(move x) }) { mut b => app.settings.draw_section(s.settings, s.core, key, mut b) }
     }
 }
@@ -126,6 +129,13 @@ fn draft(s: State) -> app.base.Draft {
     let all: Vec<app.base.Draft> = []
     for d in all { if !(d is .None) { return d } }
     .None
+}
+
+/// What is lost when the person signs out now, in whole sentences.
+fn stakes(s: State) -> Vec<str> {
+    let out: Vec<str> = []
+    for x in app.messages.stakes(s.messages, s.core) { out.push(x.clone()) }
+    out
 }
 
 /// The shortcuts that work now. Of two with the same key the first one counts.

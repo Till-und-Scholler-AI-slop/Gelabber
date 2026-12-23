@@ -32,6 +32,7 @@ pub fn field_on<Msg: std.Storable>(mut b: view.Build<Msg>, p: Field, on: Vec<vie
         let flip = b.flips(.Press, eye)
         button_on(mut b, Button { label: say(b, if shown { lang.kit.HIDE_SECRET } else { lang.kit.SHOW_SECRET }), tone: .Bare, icon: if shown { "eye-off" } else { "eye" }, words: false, small: true }, [flip])
         b.leave()
+        if b.tree.caps { b.words(.Status, "field-hint", say(b, lang.kit.CAPS)) }
     } else { b.leaf(move n) }
     let long = count(p.value)
     let near = p.limit > 0 && long * 5 >= p.limit * 4

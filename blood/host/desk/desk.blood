@@ -469,6 +469,14 @@ fn Desk.press(mut d: Desk, mut a: app.shell.App, now: i64, id: u32) {
     d.does(mut a, now, id, if sends { .Submit } else { .Press }, "")
 }
 
+/// The system does not say whether caps lock is on. A capital letter without the shift key does.
+fn tell_caps(mut a: app.shell.App, now: i64, typed: str, shift: bool) {
+    if shift || typed.len() != 1 { return }
+    let c = typed.byte(0)
+    let on = c >= 'A' && c <= 'Z'
+    if on != a.s.core.caps && (on || c >= 'a' && c <= 'z') { a.input(now, .Caps { on }) }
+}
+
 fn Desk.edit(mut d: Desk, mut a: app.shell.App, now: i64, id: u32, op: EditOp) needs { TextHost } {
     if op is .Paste {
         d.asks.push(.Paste { id })
@@ -476,11 +484,12 @@ fn Desk.edit(mut d: Desk, mut a: app.shell.App, now: i64, id: u32, op: EditOp) n
     }
     let (text, single, fixed) = match a.screen.root.at(id) { .Some(n) => (n.text.clone(), n.kind is .Field, n.has(view.FIXED)), .None => return }
     if fixed && op is .Type { .. } | .Cut | .Backspace | .Delete | .Undo | .Redo | .Preedit { .. } { return }
+    if op is .Type { text: typed, shift } && a.screen.root.at(id) is .Some(n) && n.has(view.SECRET) { tell_caps(mut a, now, typed, shift) }
     d.begin_edit(a.screen.root, id)
     let ed = std.mem.replace(mut d.flow.editor, Editor {})
     let done = Edited {}
     if d.flow.texts.get_view(id) is .Some(r) {
-        done = if op is .Type { text: typed } && single { ed.edit(text, r, .Type { text: typed.replace("\n", " ") }) } else { ed.edit(text, r, op) }
+        done = if op is .Type { text: typed, .. } && single { ed.edit(text, r, .Type { text: typed.replace("\n", " ") }) } else { ed.edit(text, r, op) }
     }
     d.flow.editor = move ed
     if done.copy is .Some(t) { d.asks.push(.Copy { text: t.clone() }) }

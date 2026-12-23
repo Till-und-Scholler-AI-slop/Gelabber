@@ -30,9 +30,25 @@ pub fn sample() -> Sample {
     let _ = f.add_room(sofa, .Voice, "Wohnzimmer")
     let _ = f.add_room(sofa, .Voice, "Küche")
     f.me = .Some(rafi)
+    f.door.here = [f.user(rafi), f.user(mira)]
+    f.security = .Some(security())
     talk(mut f, general, rafi, mira, till, ada)
     f.now_ms = NOW
     Sample { fake: move f, rafi, mira, till, sofa, general, plans }
+}
+
+/// The account of somebody who has set up everything there is.
+fn security() -> model.Account.Security {
+    model.Account.Security {
+        email: "rafi@example.test", confirmed: true, password: true, codes: true, second: .Some(model.Account.Second { since_ms: NOW - 40 * DAY, left: 9 }), grace_days: 14, mail: true, recent: true
+        devices: [model.Account.Device { here: true, ..device(1, .Firefox, .Linux, 30) }, model.Account.Device { fresh: true, ..device(2, .Safari, .Ios, 0) }, model.Account.Device { version: "0.4", ..device(3, .Desktop, .Windows, 12) }]
+        passkeys_on: true, passkeys: [model.Account.Passkey { id: model.Id<model.Passkey> { n: 1 }, name: "Laptop", made_ms: NOW - 20 * DAY, used_ms: .Some(NOW - DAY) }]
+        providers: [model.Door.Provider { id: "google", name: "Google" }], connected: [model.Account.Connected { provider: "google", name: "Rafi", email: "rafi@example.test", made_ms: NOW - 9 * DAY }]
+    }
+}
+
+fn device(n: i64, program: model.Program, system: model.System, days: i64) -> model.Account.Device {
+    model.Account.Device { id: model.Id<model.Account.SignIn> { n }, program, system, version: "141", made_ms: NOW - days * DAY, seen_ms: NOW - n * MINUTE }
 }
 
 fn talk(mut f: app.fake.Fake, room: model.Id<model.Room>, rafi: model.Id<model.User>, mira: model.Id<model.User>, till: model.Id<model.User>, ada: model.Id<model.User>) {

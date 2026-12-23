@@ -11,6 +11,8 @@ pub service System {
     /// Lets the person choose files. Empty when they changed their mind.
     fn choose() -> Vec<str>;
     fn size(path: str) -> i64;
+    /// Writes a small file into our own folder of loaded files.
+    fn write(path: str, text: str) -> bool;
     /// Asks where the file should stay and puts it there.
     fn put(path: str) -> Put;
     /// Opens an address in the program that the system has for it. False when there is none.
@@ -179,6 +181,10 @@ fn serve(mut r: ui.app.Runner<ui.app.Main, host.desk.Msg>, mut c: Client, mut a:
             }
             .Show { path } => if !System.show(path) { save(mut c, path) }
             .Save { path } => save(mut c, path)
+            .Write { name, text } => {
+                let path = "${c.loaded}/$name"
+                if System.write(path, text) { save(mut c, path) } else { c.app.input(now_ms(), .Desk(.NotSaved)) }
+            }
             .Install { path } => if System.install(path) { a.ends = .Some(.Quit) } else { c.app.input(now_ms(), .Desk(.Update(.Failed { why: .NotStored, detail: move path }))) }
             .Choose { id } => {
                 let files: Vec<Chosen> = []

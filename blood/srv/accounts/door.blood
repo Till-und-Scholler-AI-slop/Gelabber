@@ -247,6 +247,7 @@ priv fn sign_in(mut w: srv.live.World, r: srv.live.Request, s: model.Account.Sig
     let right = match compare(mut w, s.password, stored)? { .Later(job) => return .Later(job), .Is(yes) => yes }
     if !right { fail WRONG }
     forgive(mut w, email, r.from)
+    if s.quiet && w.sends_mail() && !(known is .Some(a) && a.confirmed_ms is .Some(_)) { return but_kept(.Account(.Unconfirmed)) }
     if known is .Some(a) { return go_in(mut w, r, a, .Password, [])? }
     let .Some(p) = new else { fail WRONG }
     remind(mut w, .Waiting(p.id), email, p.language)?

@@ -143,6 +143,15 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
     }
 }
 
+/// What is lost when the person signs out.
+pub fn stakes(s: State, c: app.base.Core) -> Vec<str> {
+    let out: Vec<str> = []
+    if !s.outgoing.is_empty() { out.push(c.t(lang.messages.LOSE_UNSENT)) }
+    if s.drafts.len() > 0 { out.push(c.t(lang.messages.LOSE_DRAFTS)) }
+    if s.editing.is_some() { out.push(c.t(lang.messages.LOSE_EDIT)) }
+    out
+}
+
 /// The draft of the open room. It is taken out, changed and put back.
 fn take_draft(mut s: State, c: app.base.Core) -> Draft {
     match c.room { .Some(r) => s.drafts.remove(r) ?? Draft {}, .None => Draft {} }

@@ -9,6 +9,7 @@ layer Pretend(folder: str): host.window.System needs { std.sys.Fs } {
     fn paste() -> Option<str> { try std.sys.Fs.read_text("$folder/clipboard") }
     fn choose() -> Vec<str> { ["$folder/bild.png"] }
     fn size(path: str) -> i64 { if (try std.sys.Fs.stat(path)) is .Ok(s) { s.len.to_i64() } else { 0 } }
+    fn write(path: str, text: str) -> bool { (try std.sys.write_text(path, text)).is_ok() }
     fn put(path: str) -> host.window.Put {
         let to = "$folder/${host.system.last_part(path)}"
         if (try std.sys.Fs.copy_file(path, to)) is .Ok(_) { .At { path: to } } else { .Failed }

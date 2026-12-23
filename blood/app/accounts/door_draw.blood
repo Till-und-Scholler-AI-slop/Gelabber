@@ -1,0 +1,295 @@
+namespace app.accounts
+
+/// The one card of LOOK.md 4.1, with what can be chosen before signing in under it.
+pub fn draw_door(s: Door, c: app.base.Core, mut b: view.Build<DoorMsg>) {
+    b.el(.Col, "enter-card") { mut b =>
+        b.words(.Heading, "enter-title", lang.APP)
+        if c.ended is .Some(why) && s.stage is .Form && s.wrong.is_none() { said(mut b, "info", c.t(lang.ended(why))) }
+        match s.stage {
+            .Form => form_page(s, c, mut b)
+            .Inbox => inbox(s, c, mut b)
+            .Mailed => {
+                told(mut b, c.t(lang.accounts.INBOX), lang.accounts.mailed(c.language, s.email.trim()))
+                kit.button(mut b, kit.Button { label: c.t(lang.accounts.TO_SIGN_IN), wide: true }, DoorMsg.To(.SignIn))
+            }
+            .Second { .. } => {
+                form(s, c, mut b, 5, c.t(lang.accounts.SECOND_TITLE), c.t(lang.accounts.SIGN_IN)) { mut b =>
+                    b.words(.Para, "dialog-text", c.t(lang.accounts.SECOND_TEXT))
+                    kit.field(mut b, kit.Field { label: c.t(lang.accounts.CODE), value: s.code.clone(), fill: "one-time-code", error: wrong(s, c, .Code), flags: view.AUTOFOCUS, key: 14, mark: "door.code" }, DoorMsg.Code { text: "" })
+                }
+                if c.passkeys && s.offers_passkeys() { kit.button(mut b, kit.Button { label: c.t(lang.accounts.TAKE_PASSKEY), icon: "key", wide: true, flags: resting(s) }, DoorMsg.Passkey) }
+                again_from_start(c, mut b)
+            }
+            .Leaving { gone_ms, .. } => {
+                let date: Option<str> = match gone_ms { .Some(ms) => .Some(lang.Moment.at(ms, c.zone_min).date(c.language)), .None => .None }
+                told(mut b, c.t(lang.accounts.LEAVING_TITLE), lang.accounts.leaving(c.language, date))
+                note(s, c, mut b)
+                kit.button(mut b, kit.Button { label: c.t(lang.accounts.RESTORE), tone: .Main, wide: true, flags: resting(s) }, DoorMsg.Restore)
+                kit.button(mut b, kit.Button { label: c.t(lang.CANCEL), wide: true }, DoorMsg.Restart)
+            }
+            .Names { email, .. } => {
+                form(s, c, mut b, 6, c.t(lang.accounts.NAMES_TITLE), c.t(lang.accounts.REGISTER)) { mut b =>
+                    b.words(.Para, "dialog-text", lang.accounts.names(c.language, email))
+                    name_fields(s, c, mut b)
+                    conditions(s, c, mut b)
+                }
+                again_from_start(c, mut b)
+            }
+            .Code { code, until_ms, .. } => {
+                told(mut b, c.t(lang.accounts.CODE_TITLE), c.t(lang.accounts.CODE_TEXT))
+                b.el(.Col, "enter-code") { mut b =>
+                    kit.qr(mut b, c.t(lang.accounts.CODE_LABEL), "${c.home}${app.base.Way.Device.path()}#$code")
+                    b.words(.Para, "enter-letters", "${code[..4]}-${code[4..]}")
+                    b.words(.Para, "field-hint", lang.accounts.code_until(c.language, std.num.max((until_ms - c.now_ms + 999) / 1000, 0)))
+                }
+                kit.button(mut b, kit.Button { label: c.t(lang.CANCEL), wide: true }, DoorMsg.Restart)
+            }
+            .Browser { code, .. } => {
+                told(mut b, c.t(lang.accounts.BROWSER_TITLE), lang.accounts.browser(c.language, model.Door.app_mark(code)))
+                kit.button(mut b, kit.Button { label: c.t(lang.CANCEL), wide: true }, DoorMsg.Restart)
+            }
+            .Cut { providers } => {
+                told(mut b, c.t(lang.accounts.CUT_TITLE), lang.accounts.cut(c.language, std.text.join(providers, ", ")))
+                kit.button(mut b, kit.Button { label: c.t(lang.accounts.GO_ON), tone: .Main, wide: true, flags: resting(s) }, DoorMsg.In { security: false })
+                kit.button(mut b, kit.Button { label: c.t(lang.accounts.TO_SECURITY), wide: true, flags: resting(s) }, DoorMsg.In { security: true })
+            }
+            .Handed => told(mut b, c.t(lang.accounts.HANDED_TITLE), c.t(lang.accounts.HANDED_TEXT))
+            .Moved => {
+                told(mut b, c.t(lang.accounts.MOVED_TITLE), c.t(lang.accounts.MOVED_TEXT))
+                kit.button(mut b, kit.Button { label: c.t(lang.accounts.GO_ON), tone: .Main, wide: true }, if c.session is .In { DoorMsg.As(c.me) } else { DoorMsg.Restart })
+            }
+        }
+    }
+}
+
+fn form_page(s: Door, c: app.base.Core, mut b: view.Build<DoorMsg>) {
+    match way(c) {
+        .SignIn | .Device | .App => sign_in(s, c, mut b)
+        .Register => {
+            invited_note(c, mut b)
+            form(s, c, mut b, 2, "", c.t(lang.accounts.REGISTER)) { mut b =>
+                name_fields(s, c, mut b)
+                kit.field(mut b, kit.Field { label: c.t(lang.accounts.EMAIL), value: s.email.clone(), fill: "email", error: wrong(s, c, .Email), key: 10 }, DoorMsg.Email { text: "" })
+                kit.field(mut b, kit.Field { label: c.t(lang.accounts.PASSWORD), value: s.password.clone(), fill: "new-password", hint: c.t(lang.accounts.PASSWORD_HINT), error: wrong(s, c, .Password), flags: view.SECRET, key: 13 }, DoorMsg.Password { text: "" })
+                conditions(s, c, mut b)
+            }
+            if s.sight is .Some(x) && !x.providers.is_empty() {
+                or(c, mut b)
+                providers(s, c, mut b)
+            }
+            other(mut b, c.t(lang.accounts.HAVE_ACCOUNT), c.t(lang.accounts.SIGN_IN), .SignIn)
+        }
+        .Forgot => {
+            if s.sight is .Some(x) && !x.mail { told(mut b, c.t(lang.accounts.FORGOT_TITLE), "${c.t(lang.accounts.NO_MAIL)}${whom(x, c)}") } else {
+                form(s, c, mut b, 3, c.t(lang.accounts.FORGOT_TITLE), c.t(lang.accounts.SEND_LINK)) { mut b =>
+                    b.words(.Para, "dialog-text", c.t(lang.accounts.FORGOT_TEXT))
+                    kit.field(mut b, kit.Field { label: c.t(lang.accounts.EMAIL), value: s.email.clone(), fill: "email", error: wrong(s, c, .Email), flags: view.AUTOFOCUS, key: 10 }, DoorMsg.Email { text: "" })
+                }
+            }
+            kit.button(mut b, kit.Button { label: c.t(lang.accounts.TO_SIGN_IN), tone: .Bare }, DoorMsg.To(.SignIn))
+        }
+        .Reset => {
+            if s.is_old() { old_link(s, c, mut b, .Forgot) } else {
+                form(s, c, mut b, 4, c.t(lang.accounts.RESET_TITLE), c.t(lang.SAVE)) { mut b =>
+                    b.words(.Para, "dialog-text", c.t(lang.accounts.RESET_TEXT))
+                    kit.field(mut b, kit.Field { label: c.t(lang.accounts.NEW_PASSWORD), value: s.password.clone(), fill: "new-password", hint: c.t(lang.accounts.PASSWORD_HINT), error: wrong(s, c, .Password), flags: view.SECRET | view.AUTOFOCUS, key: 13 }, DoorMsg.Password { text: "" })
+                }
+            }
+        }
+        .Verify => {
+            if s.is_old() { old_link(s, c, mut b, .SignIn) } else {
+                form(s, c, mut b, 7, c.t(lang.accounts.VERIFY_TITLE), c.t(lang.accounts.VERIFY)) { mut b =>
+                    b.words(.Para, "dialog-text", c.t(lang.accounts.VERIFY_TEXT))
+                    kit.field(mut b, kit.Field { label: c.t(lang.accounts.PASSWORD), value: s.password.clone(), fill: "current-password", error: wrong(s, c, .Password), flags: view.SECRET | view.AUTOFOCUS, key: 13 }, DoorMsg.Password { text: "" })
+                    // Somebody else took the name in the meantime.
+                    if wrong(s, c, .Username).is_some() || !s.username.is_empty() { username_field(s, c, mut b) }
+                }
+            }
+        }
+        .Move => {
+            if s.is_old() { old_link(s, c, mut b, .SignIn) } else if s.busy { waits(mut b, c.t(lang.accounts.MOVING)) } else {
+                note(s, c, mut b)
+                kit.button(mut b, kit.Button { label: c.t(lang.TRY_AGAIN), wide: true }, DoorMsg.Retry)
+            }
+        }
+        .Back => {
+            if s.busy || s.wrong.is_none() && !s.offline { waits(mut b, c.t(lang.accounts.COMING_BACK)) } else {
+                note(s, c, mut b)
+                if s.wrong is .Some(.Account(.Unproven)) { kit.button(mut b, kit.Button { label: c.t(lang.accounts.FORGOT), wide: true }, DoorMsg.To(.Forgot)) }
+                kit.button(mut b, kit.Button { label: c.t(lang.accounts.TO_SIGN_IN), tone: .Main, wide: true }, DoorMsg.Restart)
+            }
+        }
+    }
+}
+
+fn sign_in(s: Door, c: app.base.Core, mut b: view.Build<DoorMsg>) {
+    if way(c) is .App {
+        let name = if s.guest is .Some(d) { lang.accounts.device(c.language, d.program, d.system) } else { lang.APP.clone() }
+        told(mut b, c.t(lang.accounts.GUEST_TITLE), lang.accounts.guest(c.language, name, model.Door.app_mark(c.mark)))
+        if s.is_old() {
+            note(s, c, mut b)
+            return
+        }
+    } else { invited_note(c, mut b) }
+    if s.sight is .Some(x) && !(way(c) is .App) {
+        for u in x.here {
+            b.enter(view.Node { kind: .Button, look: "quiet-wide", key: u.id.n.to_u64(), flags: resting(s), on: [b.on(.Press, DoorMsg.As(u.id))] })
+            kit.avatar(mut b, u.name, u.id.n, 24)
+            b.run(lang.accounts.also_here(c.language, u.name))
+            b.leave()
+        }
+    }
+    if s.wrong is .Some(.Disabled { reason, until_ms }) {
+        blocked(s, c, mut b, reason, until_ms)
+        return
+    }
+    form(s, c, mut b, 1, "", c.t(lang.accounts.SIGN_IN)) { mut b =>
+        kit.field(mut b, kit.Field { label: c.t(lang.accounts.EMAIL), value: s.email.clone(), fill: "username", error: wrong(s, c, .Email), flags: view.AUTOFOCUS, key: 10 }, DoorMsg.Email { text: "" })
+        kit.field(mut b, kit.Field { label: c.t(lang.accounts.PASSWORD), value: s.password.clone(), fill: "current-password", error: wrong(s, c, .Password), flags: view.SECRET, key: 13 }, DoorMsg.Password { text: "" })
+    }
+    kit.button(mut b, kit.Button { label: c.t(lang.accounts.FORGOT), tone: .Bare, small: true }, DoorMsg.To(.Forgot))
+    or(c, mut b)
+    b.el(.Col, "enter-ways") { mut b =>
+        if s.offers_passkeys() && (c.passkeys || !c.browser) { kit.button(mut b, kit.Button { label: c.t(lang.accounts.WITH_PASSKEY), icon: "key", wide: true, flags: resting(s) }, DoorMsg.Passkey) }
+        providers(s, c, mut b)
+        if !(way(c) is .App) { kit.button(mut b, kit.Button { label: c.t(lang.accounts.WITH_DEVICE), icon: "screen", wide: true, flags: resting(s) }, DoorMsg.Device) }
+    }
+    other(mut b, c.t(lang.accounts.NO_ACCOUNT), c.t(lang.accounts.REGISTER), .Register)
+}
+
+/// A form with what is wrong with it above its button. While a limit runs, the button counts down.
+fn form(s: Door, c: app.base.Core, mut b: view.Build<DoorMsg>, key: u64, title: str, label: str, body: (mut view.Build<DoorMsg>) -> ()) {
+    let on = b.on(.Submit, DoorMsg.Enter)
+    b.enter(view.Node { kind: .Form, look: "form", key, label: if title.is_empty() { label.clone() } else { title.clone() }, on: [on] })
+    if !title.is_empty() { b.words(.Heading, "enter-name", title) }
+    body(mut b)
+    note(s, c, mut b)
+    let left = (s.until_ms - c.now_ms + 999) / 1000
+    let words = if left > 0 { lang.accounts.wait(label, left) } else { label.clone() }
+    kit.button(mut b, kit.Button { label: words, tone: .Main, wide: true, flags: view.SENDS | (if s.busy { view.BUSY } else if left > 0 { view.DISABLED } else { 0 }) }, DoorMsg.Enter)
+    b.leave()
+}
+
+fn name_fields(s: Door, c: app.base.Core, mut b: view.Build<DoorMsg>) {
+    kit.field(mut b, kit.Field { label: c.t(lang.accounts.NAME), value: s.name.clone(), fill: "name", hint: c.t(lang.accounts.NAME_HINT), error: wrong(s, c, .Name), flags: view.AUTOFOCUS, key: 11 }, DoorMsg.Name { text: "" })
+    username_field(s, c, mut b)
+}
+
+fn username_field(s: Door, c: app.base.Core, mut b: view.Build<DoorMsg>) {
+    kit.field(mut b, kit.Field { label: c.t(lang.accounts.USERNAME), value: s.username.clone(), fill: "nickname", hint: c.t(lang.accounts.USERNAME_HINT), error: wrong(s, c, .Username), key: 12 }, DoorMsg.Username { text: "" })
+}
+
+/// The invitation, the age and the terms, where this server asks for them.
+fn conditions(s: Door, c: app.base.Core, mut b: view.Build<DoorMsg>) {
+    let .Some(x) = s.sight else { return }
+    if x.invited_only && invited(c).is_empty() {
+        kit.field(mut b, kit.Field { label: c.t(lang.accounts.INVITE), value: s.invite.clone(), hint: c.t(lang.accounts.INVITE_HINT), error: invite_wrong(s, c), key: 15 }, DoorMsg.Invite { text: "" })
+    }
+    if x.least_age > 0 { kit.check(mut b, kit.Check { label: lang.accounts.old_enough(c.language, x.least_age), on: s.adult, key: 16 }, DoorMsg.Adult) }
+    let terms = x.pages.filter({ p => !(p is .Imprint) })
+    if terms.is_empty() { return }
+    b.el(.Row, "enter-terms") { mut b =>
+        b.words(.Para, "enter-note", c.t(lang.accounts.AGREE))
+        for p in terms { page_link(c, p, mut b) }
+    }
+}
+
+fn invite_wrong(s: Door, c: app.base.Core) -> Option<str> {
+    if s.wrong is .Some(r) && r is .Account(.InviteNeeded | .InviteBad) { .Some(lang.refusal(c.language, r)) } else { .None }
+}
+
+fn page_link<M: std.Storable>(c: app.base.Core, p: model.Door.Page, mut b: view.Build<M>) {
+    let (words, path) = match p { .Imprint => (lang.accounts.IMPRINT, "/imprint"), .Privacy => (lang.accounts.PRIVACY, "/privacy"), .Terms => (lang.accounts.TERMS, "/terms") }
+    link(mut b, c.t(words), "${c.home}$path")
+}
+
+fn link<M: std.Storable>(mut b: view.Build<M>, words: str, href: str) {
+    b.enter(view.Node { kind: .Link, look: "enter-link", href: href.clone() })
+    b.run(words)
+    b.leave()
+}
+
+fn Door.offers_passkeys(s: Door) -> bool { s.sight is .Some(x) && x.passkeys }
+fn Door.is_old(s: Door) -> bool { s.wrong is .Some(.Account(.Old)) }
+fn resting(s: Door) -> u32 { if s.busy { view.DISABLED } else { 0 } }
+
+fn providers(s: Door, c: app.base.Core, mut b: view.Build<DoorMsg>) {
+    let .Some(x) = s.sight else { return }
+    for p in x.providers { kit.button(mut b, kit.Button { label: lang.accounts.with_provider(c.language, p.name), icon: "globe", wide: true, flags: resting(s) }, DoorMsg.Provider(p.id.clone())) }
+}
+
+/// The sentence under `field`, if it is the one that is wrong.
+fn wrong(s: Door, c: app.base.Core, field: model.Field) -> Option<str> {
+    if s.wrong is .Some(r) && r is .Bad { field: f, .. } && f == field { .Some(lang.refusal(c.language, r)) } else { .None }
+}
+
+/// What is wrong with no single field.
+fn note(s: Door, c: app.base.Core, mut b: view.Build<DoorMsg>) {
+    let text = if s.offline { c.t(lang.OFFLINE) } else {
+        match s.wrong { .None | .Some(.Bad { field: .Email | .Password | .Name | .Username | .Code, .. }) | .Some(.Account(.InviteNeeded | .InviteBad)) => return, .Some(r) => lang.refusal(c.language, r) }
+    }
+    b.enter(view.Node { kind: .Alert, look: "error", key: 20 })
+    kit.icon(mut b, "warning", 16)
+    b.words(.Para, "grow", text)
+    b.leave()
+}
+
+fn said(mut b: view.Build<DoorMsg>, icon: str, text: str) { kit.notice(mut b, kit.Notice { icon: icon.clone(), text: text.clone(), inside: true }) { mut b => } }
+
+fn invited_note(c: app.base.Core, mut b: view.Build<DoorMsg>) { if !invited(c).is_empty() { said(mut b, "people", c.t(lang.accounts.YOU_ARE_INVITED)) } }
+
+/// A step that says something and has no field.
+fn told(mut b: view.Build<DoorMsg>, title: str, text: str) {
+    b.el(.Col, "enter-told") { mut b =>
+        b.words(.Heading, "enter-name", title)
+        b.words(.Para, "dialog-text", text)
+    }
+}
+
+fn waits(mut b: view.Build<DoorMsg>, text: str) { b.words(.Status, "dialog-text", text) }
+
+fn or(c: app.base.Core, mut b: view.Build<DoorMsg>) {
+    b.el(.Row, "enter-or") { mut b =>
+        kit.line(mut b)
+        b.words(.Para, "", c.t(lang.accounts.OR))
+        kit.line(mut b)
+    }
+}
+
+fn other(mut b: view.Build<DoorMsg>, text: str, label: str, to: app.base.Way) {
+    b.el(.Row, "enter-other") { mut b =>
+        b.words(.Para, "", text)
+        kit.button(mut b, kit.Button { label: label.clone(), tone: .Bare, small: true }, DoorMsg.To(to))
+    }
+}
+
+fn again_from_start(c: app.base.Core, mut b: view.Build<DoorMsg>) { kit.button(mut b, kit.Button { label: c.t(lang.accounts.TO_SIGN_IN), tone: .Bare }, DoorMsg.Restart) }
+
+fn old_link(s: Door, c: app.base.Core, mut b: view.Build<DoorMsg>, to: app.base.Way) {
+    b.words(.Heading, "enter-name", c.t(if to is .Forgot { lang.accounts.RESET_TITLE } else { lang.accounts.VERIFY_TITLE }))
+    note(s, c, mut b)
+    kit.button(mut b, kit.Button { label: c.t(if to is .Forgot { lang.accounts.NEW_LINK } else { lang.accounts.TO_SIGN_IN }), tone: .Main, wide: true }, DoorMsg.To(to))
+}
+
+fn inbox(s: Door, c: app.base.Core, mut b: view.Build<DoorMsg>) {
+    told(mut b, c.t(lang.accounts.INBOX), lang.accounts.inbox(c.language, s.email.trim()))
+    if s.wrong is .Some(.Account(.Unconfirmed)) { said(mut b, "info", c.t(lang.accounts.NOT_YET)) } else { note(s, c, mut b) }
+    if !s.password.is_empty() { kit.button(mut b, kit.Button { label: c.t(lang.accounts.CONFIRMED), tone: .Main, wide: true, flags: resting(s) }, DoorMsg.Confirmed) }
+    let left = (s.again_ms - c.now_ms + 999) / 1000
+    let label = c.t(lang.accounts.SEND_AGAIN)
+    kit.button(mut b, kit.Button { label: if left > 0 { lang.accounts.wait(label, left) } else { label }, wide: true, flags: if left > 0 || s.busy { view.DISABLED } else { 0 } }, DoorMsg.Again)
+    kit.button(mut b, kit.Button { label: c.t(lang.accounts.OTHER_ADDRESS), tone: .Bare }, DoorMsg.Restart)
+}
+
+/// In place of the form for an account that the operators have shut.
+fn blocked(s: Door, c: app.base.Core, mut b: view.Build<DoorMsg>, reason: str, until_ms: Option<i64>) {
+    let end = match until_ms { .Some(ms) => lang.accounts.blocked_until(c.language, lang.Moment.at(ms, c.zone_min).full(c.language)), .None => c.t(lang.accounts.BLOCKED_FOREVER) }
+    told(mut b, c.t(lang.accounts.BLOCKED), end)
+    if !reason.is_empty() { b.words(.Para, "dialog-text", lang.accounts.blocked_because(c.language, reason)) }
+    if s.sight is .Some(x) { b.words(.Para, "dialog-text", whom(x, c).trim()) }
+    if s.sight is .Some(x) && x.contact.is_empty() && x.pages.any({ p => p is .Imprint }) { page_link(c, .Imprint, mut b) }
+    kit.button(mut b, kit.Button { label: c.t(lang.accounts.TO_SIGN_IN), wide: true }, DoorMsg.Restart)
+}
+
+/// How to reach whoever runs this server.
+fn whom(x: model.Door.Sight, c: app.base.Core) -> str { if x.contact.is_empty() { "" } else { " ${c.t(lang.accounts.CONTACT)} ${x.contact}" } }

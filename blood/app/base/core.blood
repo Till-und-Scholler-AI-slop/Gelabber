@@ -31,6 +31,8 @@ pub enum News {
     Http { tag: str, status: i64, body: str }
     Timer { tag: str }
     Progress { tag: str, sent: i64 }
+    /// Another tab of this browser saved something under this key; `Core.kept` has it already.
+    Kept { key: str }
     /// The window came to the front or left it; `Core.front` has it already.
     Front
     Desk(DeskNews)
@@ -72,6 +74,8 @@ pub struct Core {
     shape: Shape = .Wide
     coarse: bool = false
 
+    caps: bool = false
+
     /// The person looks at the window.
     front: bool = true
     /// The program and system around the client. In a browser there is none.
@@ -85,6 +89,8 @@ pub struct Core {
     realms: Map<model.Id<model.Server>, Realm> = Map.new()
     /// The address of the installation. Links to its servers and channels start with it.
     public: str = ""
+    /// The same before the server said so: where the page came from, or what the desktop program is set to.
+    home: str = ""
     histories: Map<model.Id<model.Room>, History> = Map.new()
 
     server: Option<model.Id<model.Server>> = .None
@@ -93,15 +99,21 @@ pub struct Core {
     ended: Option<model.Account.End> = .None
     place: Place = .Start
     side: Option<Side> = .None
+    /// What stood behind `#` in the address. For a `Door` it is the secret of the link.
+    mark: str = ""
     /// The page under the settings.
     behind: Place = .Start
     /// Set by `app.shell` while something typed is not saved. `leaving` is where the person wants to go
     /// all the same.
     guard: bool = false
+    /// What a sign-out loses, one sentence each. Also set by `app.shell`.
+    stakes: Vec<str> = []
     leaving: Option<str> = .None
     /// `mac`, `windows`, `linux` or `android`, and whether this is a browser.
     system: str = "linux"
     browser: bool = false
+    passkeys: bool = false
+    scans: bool = false
     toasts: Vec<Toast> = []
     stored: Vec<str> = []
     /// `App` carries them out after the next frame.
@@ -111,12 +123,13 @@ pub struct Core {
 }
 
 pub fn Core.new(b: Begin) -> Core {
-    let c = Core { link: Link.new(b.seed.to_u64()), now_ms: b.now_ms, zone_min: b.zone_min, system_dark: b.dark, coarse: b.coarse, saved: b.saved.clone(), system: b.system.clone(), browser: b.browser }
+    let c = Core { link: Link.new(b.seed.to_u64()), now_ms: b.now_ms, zone_min: b.zone_min, system_dark: b.dark, coarse: b.coarse, saved: b.saved.clone(), system: b.system.clone(), browser: b.browser, passkeys: b.passkeys, scans: b.scans, home: b.home.clone() }
     c.shape = shape_of(b.width)
     let at = Address.of(b.path)
     c.place = at.place.clone()
     c.side = at.side
-    if !at.mark.is_empty() { c.sight(at.mark) }
+    c.mark = at.mark.clone()
+    if !(at.place is .Door(_)) && !at.mark.is_empty() { c.sight(at.mark) }
     c.language = if b.language.starts_with("de") { .German } else { .English }
     if c.kept("language") is .Some(l) { c.language = if l == "de" { .German } else { .English } }
     c.dark = match c.kept("dark") ?? "" { "yes" => .Some(true), "no" => .Some(false), _ => .None }
@@ -228,6 +241,13 @@ pub fn Core.input(mut c: Core, now: i64, move i: Input) {
             if to.side.is_none() && to.place == c.place && c.side.is_some() { c.keep_side("none") }
             c.travel(move to, .Told)
         }
+        .Kept { key, value } => {
+            // Another tab changed what all of them keep.
+            c.saved.retain { s => s.key != key }
+            c.saved.push(Saved { key: key.clone(), value: move value })
+            c.news.push(.Kept { key: move key })
+        }
+        .Caps { on } => c.caps = on
         .Front { front } => {
             if front == c.front { return }
             c.front = front
@@ -261,8 +281,8 @@ fn Core.take(mut c: Core, move h: Heard) {
         .Yes { command, reply } => c.news.push(.Yes { command: move command, reply: move reply })
         .No { command, refusal } => c.news.push(.No { command: move command, refusal: move refusal })
         .SignedOut { why } => {
-            c.forget()
             c.ended = why
+            c.forget()
         }
     }
 }
@@ -280,10 +300,11 @@ pub fn Core.forget(mut c: Core) {
     c.room = .None
     c.guard = false
     c.leaving = .None
-    // Somebody who opened a link without being signed in goes there after signing in.
-    if was is .In { c.turn(.Start) }
+    // Somebody who opened a link without being signed in goes there after signing in, and so does somebody
+    // whose session others ended.
+    if was is .In && c.ended.is_none() { c.turn(.Start) }
     c.save("signed-in", "no")
-    c.news.push(.SignedOut)
+    if !(was is .Out) { c.news.push(.SignedOut) }
 }
 
 fn Core.begin(mut c: Core, move s: model.Start) {
