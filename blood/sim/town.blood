@@ -43,6 +43,8 @@ pub linear struct Town {
     secrets: Secrets
     marks: u64
     weather: u64
+    /// How often people did what.
+    tried: Map<str, u64>
 }
 
 pub fn count(mut seen: Map<str, u64>, what: str) { seen.insert(what.clone(), (seen.lookup(what) ?? 0) + 1) }
@@ -66,7 +68,7 @@ pub fn live(seed: u64, deeds: Vec<Deed>) -> Report needs { std.sys.Fs, std.sys.C
     provide { Sims } {
         std.sim.Env.seed(seed)
         std.sim.ClockCtrl.set_wall_base(START_MS * 1_000_000)
-        let t = Town { people: [], devices: Vec.new_linear<Device>(), report: Report { bad: [], story: [], trace: 0, seen: Map.new() }, ledger: Ledger {}, secrets: Secrets {}, marks: 0, weather: 0 }
+        let t = Town { people: [], devices: Vec.new_linear<Device>(), report: Report { bad: [], story: [], trace: 0, seen: Map.new() }, ledger: Ledger {}, secrets: Secrets {}, marks: 0, weather: 0, tried: Map.new() }
         days(mut t, seed, deeds) catch {
             std.sys.IoError { kind, path } => t.report.bad.push("the server failed at $path: ${std.text.show(kind)}")
             store.Mismatch { subject, step } => t.report.bad.push("step $step of $subject does not fit the database")
@@ -208,6 +210,20 @@ fn settle_in(mut t: Town, mut e: edge.Edge, seed: u64) needs { Works, Fate } fai
     t.devices[2].app.s.core.ask(.Server(.Join { server: home }))
     t.devices[3].app.s.core.ask(.Server(.Join { server: club }))
     let _ = rest(mut t, mut e)?
+    // Every other town has a past, longer than what a client loads at once.
+    if seed % 2 == 1 {
+        for d in [0u64, 3] {
+            let .Some(room) = t.devices[d].app.s.core.room else { continue }
+            for n in 0..70 + seed % 60 {
+                let key = t.devices[d].app.s.core.key()
+                t.devices[d].app.s.core.ask(.Message(.Send { key, room, text: "earlier $n" }))
+            }
+        }
+        let _ = rest(mut t, mut e)?
+        // Whoever starts now has only the newest page.
+        for i in 0..t.devices.len() { t.devices[i].restart(srv.live.now_ms()) }
+        let _ = rest(mut t, mut e)?
+    }
     t.report.trace = 0
 }
 
@@ -231,7 +247,7 @@ fn happen(mut t: Town, mut e: edge.Edge, deed: Deed) needs { Works, Fate } fails
         .Write { device, .. } | .Use { device, .. } | .Scroll { device, .. } => {
             let i = device % t.devices.len()
             t.marks += 1
-            line = "${who(t, i)} ${use_hands(mut t.devices[i], now, deed, mark(t.marks))}"
+            line = "${who(t, i)} ${use_hands(mut t.devices[i], mut t.tried, now, deed, mark(t.marks))}"
             count(mut t.report.seen, "hands")
             if t.devices[i].app.s.core.session is .Out { come_home(mut t, mut e, i, t.marks)? }
         }

@@ -12,8 +12,31 @@ fn look(mut t: Town, mut e: edge.Edge) needs { Works, Fate } fails { sql.Error, 
     for i in 0..t.devices.len() {
         if t.devices[i].app.s.core.session is .In { check_device(mut t, mut e, i)? }
         if !t.report.bad.is_empty() { return }
+        try_out(mut t, mut e, i)?
     }
     std.sim.Env.set_net_faults(weather(t.weather))
+}
+
+/// Presses a few things one after the other while nobody else does anything. What the screen offers
+/// then must not be refused for want of a right, or because it is gone.
+fn try_out(mut t: Town, mut e: edge.Edge, i: u64) needs { Works, Fate } fails { std.sys.IoError } {
+    for _ in 0..4 {
+        let all: Vec<Chance> = []
+        chances(front(t.devices[i].app.screen.root), mut all)
+        all.retain { c => c.event is .Press | .Context }
+        if all.is_empty() || !(t.devices[i].app.s.core.session is .In) { return }
+        t.marks += 1
+        let c = choose(all, mut t.tried, t.marks * 31 + t.report.story.len())
+        t.report.story.push("in the quiet ${who(t, i)} does ${c.event} on ${c.name}")
+        count(mut t.report.seen, "tried in the quiet")
+        t.devices[i].refused.clear()
+        let _ = t.devices[i].act(srv.live.now_ms(), c.id, c.event, "")
+        if !rest(mut t, mut e)? { return }
+        for r in t.devices[i].refused {
+            if r is .Forbidden | .Missing | .Denied(_) { t.report.bad.push("the screen of ${who(t, i)} offers ${c.name}, and the server refuses: $r") }
+        }
+    }
+    t.devices[i].calm(srv.live.now_ms())
 }
 
 @derive(sql.Row)

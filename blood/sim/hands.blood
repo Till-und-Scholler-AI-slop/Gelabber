@@ -59,6 +59,26 @@ pub fn Deed.ends_the_server(d: Deed) -> bool { d is .Restart | .PowerCut }
 /// Something a person can do right now.
 pub struct Chance { id: u32, event: view.Event, name: str }
 
+/// What it would be to do this, whatever the text and the numbers on it are.
+fn Chance.act(c: Chance) -> str {
+    let kind = c.name.split(" ")[0]
+    if !marks_in(c.name).is_empty() { return "${c.event} $kind" }
+    let out = "${c.event} "
+    for ch in c.name.chars() { if ch < 48 || ch > 57 { std.text.push_scalar(mut out, ch) } }
+    out
+}
+
+/// Two times out of three something that was done least often so far. By chance alone nobody would find
+/// the way through a menu and a question often enough.
+fn choose(all: Vec<Chance>, mut tried: Map<str, u64>, which: u64) -> Chance {
+    let least = std.u64.MAX
+    for c in all { least = std.num.min(least, tried.lookup(c.act()) ?? 0) }
+    let rare = all.filter({ c => (tried.lookup(c.act()) ?? 0) == least })
+    let c = if which % 3 > 0 { rare[which / 3 % rare.len()].clone() } else { all[which / 3 % all.len()].clone() }
+    tried.insert(c.act(), (tried.lookup(c.act()) ?? 0) + 1)
+    c
+}
+
 /// The topmost layer: an open dialog or menu keeps everything else out of reach.
 pub fn front(root: view.Node) -> view view.Node {
     for i in 0..root.kids.len() {
@@ -110,7 +130,7 @@ priv fn type_into(mut d: Device, now: i64, id: u32, how: u64, mark: str) -> str 
 }
 
 /// What the person does, and in words what it was.
-pub fn use_hands(mut d: Device, now: i64, deed: Deed, mark: str) -> str needs { Air } {
+pub fn use_hands(mut d: Device, mut tried: Map<str, u64>, now: i64, deed: Deed, mark: str) -> str needs { Air } {
     match deed {
         .Write { how, .. } => {
             let area = writes_into(front(d.app.screen.root), .Area)
@@ -126,7 +146,7 @@ pub fn use_hands(mut d: Device, now: i64, deed: Deed, mark: str) -> str needs { 
             let all: Vec<Chance> = []
             chances(front(d.app.screen.root), mut all)
             if all.is_empty() { return "finds nothing to do" }
-            let c = all[which % all.len()]
+            let c = choose(all, mut tried, which)
             match c.event {
                 .Input => "types ${std.json.encode(type_into(mut d, now, c.id, how, mark))} into ${c.name}"
                 .Files => {

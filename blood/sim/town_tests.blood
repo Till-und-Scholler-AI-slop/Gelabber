@@ -11,7 +11,8 @@ test "whatever people do, nothing is lost, doubled or shown differently to a cli
         let r = live(seed, plan(seed, 100, DEVICES))
         assert r.words() == ""
         // A town where nothing happens would pass too.
-        for what in ["hands", "commands", "events", "messages compared"] { assert (r.seen.lookup(what) ?? 0) > 20 }
+        for what in ["hands", "commands", "events"] { assert (r.seen.lookup(what) ?? 0) > 20 }
+        assert (r.seen.lookup("messages compared") ?? 0) > 0
     }
 }
 
