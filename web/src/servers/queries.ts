@@ -32,6 +32,7 @@ import { formatUntil } from "../i18n/format.ts";
 import { useCurrentLocale } from "../i18n/locale.ts";
 import { servers } from "../i18n/catalogs/servers.ts";
 import type { PublicProfile } from "../auth/types.ts";
+import type { ListingSettings } from "../discover/types.ts";
 import type { ProfileChange } from "../profile/changes.ts";
 import { profileKeys } from "../profile/queries.ts";
 import { randomUuid } from "../lib/uuid.ts";
@@ -104,6 +105,9 @@ export const serverKeys = {
     ["user", userId, generation, "servers", "template", id] as const,
   stats: (userId: string, generation: number, id: string) =>
     ["user", userId, generation, "servers", "stats", id] as const,
+  /** Its entry in the directory, as its settings show it. */
+  listingSettings: (userId: string, generation: number, id: string) =>
+    ["user", userId, generation, "directory", "settings", id] as const,
   invitePreviews: (userId: string, generation: number) =>
     ["user", userId, generation, "invite"] as const,
   invite: (userId: string, generation: number, code: string) =>
@@ -928,6 +932,13 @@ export function useUpdateServer(serverId: string) {
           return next;
         },
       );
+      // Marked 18+ (GEL-264) it leaves the directory, and stays out when the
+      // mark goes.
+      if (patch.adult)
+        client.setQueryData<ListingSettings>(
+          serverKeys.listingSettings(stamp.userId, stamp.generation, serverId),
+          (listing) => listing && { ...listing, listed: false },
+        );
       return { ...stamp, snap };
     },
     onError: (error, _patch, ctx) => {
@@ -942,10 +953,12 @@ export function useUpdateServer(serverId: string) {
       if (lastInFlight())
         mergeServer(client, ctx.userId, ctx.generation, server);
     },
-    onSettled: (_data, _error, _patch, ctx) => {
+    onSettled: (_data, _error, patch, ctx) => {
       if (!stampHolds(ctx)) return;
       const failed = lastInFlight() && resync.current;
       if (failed) resync.current = false;
+      if (patch.adult !== undefined)
+        refetchListingSettings(client, ctx.userId, ctx.generation, serverId);
       settleBurst(client, ctx, serverId, failed);
     },
   });
@@ -2496,6 +2509,19 @@ function refetchServer(
   });
   void client.invalidateQueries({
     queryKey: serverKeys.list(userId, generation),
+  });
+  // Marked 18+ meanwhile, it left the directory (GEL-264).
+  refetchListingSettings(client, userId, generation, serverId);
+}
+
+function refetchListingSettings(
+  client: QueryClient,
+  userId: string,
+  generation: number,
+  serverId: string,
+): void {
+  void client.invalidateQueries({
+    queryKey: serverKeys.listingSettings(userId, generation, serverId),
   });
 }
 

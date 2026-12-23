@@ -2,14 +2,19 @@
 // listed server only, the question and the required message (GEL-150) to
 // one that takes requests.
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 
 import { scopeGeneration } from "../auth/scope.ts";
 import { useSession } from "../auth/store.ts";
 import type { ListingSettings } from "../discover/types.ts";
-import { serverKeys } from "../servers/queries.ts";
+import {
+  refetchOnAccessChange,
+  serverKeys,
+  useServer,
+  useUpdateServer,
+} from "../servers/queries.ts";
 import type { ServerDetail } from "../servers/types.ts";
 import { ListingSettingsPanel } from "./ServerDirectory.tsx";
 
@@ -105,6 +110,144 @@ it("says why an 18+ server cannot be listed", async () => {
   await expect
     .element(page.getByText(/Ein 18\+-Server steht nicht im Verzeichnis/))
     .toBeVisible();
+});
+
+// The server unlists a server marked 18+ and does not list it again
+// (GEL-264): the form must not send the old "listed" with the next save.
+describe("a listed server marked 18+ and unmarked again", () => {
+  let film: Record<string, unknown>;
+  const mark = (adult: boolean) => {
+    film = { ...film, adult };
+    if (adult) stored = { ...stored, listed: false };
+  };
+
+  function Settings() {
+    const { data } = useServer("s-film");
+    const update = useUpdateServer("s-film");
+    if (!data) return null;
+    return (
+      <>
+        <button onClick={() => update.mutate({ adult: !data.adult })}>
+          18+ {data.adult ? "an" : "aus"}
+        </button>
+        <ListingSettingsPanel
+          server={data}
+          languages={[
+            { code: "de", name: "Deutsch", listings: 1 },
+            { code: "en", name: "English", listings: 0 },
+          ]}
+        />
+      </>
+    );
+  }
+  const open = async () => {
+    const client = new QueryClient();
+    client.setQueryData(
+      serverKeys.detail("u-ada", scopeGeneration(), "s-film"),
+      film,
+    );
+    await render(
+      <QueryClientProvider client={client}>
+        <Settings />
+      </QueryClientProvider>,
+    );
+    await expect.element(listed()).toBeChecked();
+    return client;
+  };
+  const saveLanguage = async () => {
+    await userEvent.selectOptions(
+      page.getByRole("combobox", { name: "Sprache" }),
+      "en",
+    );
+    await userEvent.click(save());
+    await expect.poll(sent).toHaveLength(1);
+    expect(sent()[0]).toMatchObject({ language: "en", listed: false });
+  };
+
+  beforeEach(() => {
+    film = {
+      id: "s-film",
+      name: "Filmclub",
+      icon_url: null,
+      role: "owner",
+      owner_id: "u-ada",
+      created_at: "2026-01-01T00:00:00Z",
+      permissions: ["manage_server"],
+      member_permissions: [],
+      blocked: false,
+      timeout_until: null,
+      waiting_until: null,
+      joins_pause: null,
+      default_notify_level: "all",
+      afk_channel_id: null,
+      afk_timeout_s: 900,
+      system_channel_id: null,
+      banner_url: null,
+      description: "Jeden Freitag ein Film.",
+      role_choice: false,
+      join_approval: false,
+      join_request_prompt: null,
+      join_message_required: false,
+      needs_rules: false,
+      welcome: null,
+      directory_join_mode: null,
+      rules: null,
+      adult: false,
+      adult_notice: false,
+      members: [],
+      channels: [],
+      categories: [],
+      roles: [],
+      emoji: [],
+    };
+    const listing = remote.api.getMockImplementation()!;
+    remote.api.mockImplementation(
+      async (path: string, options?: { body?: { adult?: boolean } }) => {
+        if (path.endsWith("/listing")) return listing(path, options);
+        if (options?.body?.adult !== undefined) mark(options.body.adult);
+        return path.endsWith("/s-film") ? film : [film];
+      },
+    );
+  });
+
+  it("stays unlisted when it was switched here", async () => {
+    await open();
+    await userEvent.click(page.getByRole("button", { name: "18+ aus" }));
+    await userEvent.click(page.getByRole("button", { name: "18+ an" }));
+    await expect.element(listed()).toBeEnabled();
+    await expect.element(listed()).not.toBeChecked();
+    await saveLanguage();
+  });
+
+  it("stays unlisted when someone else did, both changes heard as one", async () => {
+    const client = await open();
+    mark(true);
+    mark(false);
+    refetchOnAccessChange(client, "u-ada", scopeGeneration(), "s-film");
+    await expect.element(listed()).not.toBeChecked();
+    await saveLanguage();
+  });
+
+  it("drops an unsaved wish to list it", async () => {
+    stored = { ...stored, listed: false };
+    const client = new QueryClient();
+    client.setQueryData(
+      serverKeys.detail("u-ada", scopeGeneration(), "s-film"),
+      film,
+    );
+    await render(
+      <QueryClientProvider client={client}>
+        <Settings />
+      </QueryClientProvider>,
+    );
+    await userEvent.click(listed());
+    await expect.element(listed()).toBeChecked();
+    await userEvent.click(page.getByRole("button", { name: "18+ aus" }));
+    await expect.element(listed()).not.toBeChecked();
+    await userEvent.click(page.getByRole("button", { name: "18+ an" }));
+    await expect.element(listed()).toBeEnabled();
+    await expect.element(listed()).not.toBeChecked();
+  });
 });
 
 it("saves the tag with its emoji", async () => {

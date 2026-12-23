@@ -86,7 +86,7 @@ type Form = {
 /** The description is the server's own, which "Allgemein" edits too, and so
  * is what a request is asked, which "Einladungen" does (GEL-153). */
 const formOf = (settings: ListingSettings, server: ServerDetail): Form => ({
-  // An 18+ server is never listed (GEL-264).
+  // An 18+ server is never listed (GEL-264), whatever was read before.
   listed: settings.listed && !server.adult,
   description: server.description,
   language: settings.language ?? "",
@@ -114,6 +114,12 @@ function ListingForm({
   const saved = formOf(settings, server);
   // What was edited; a field left alone follows what the server holds.
   const [draft, setDraft] = useState<Partial<Form>>({});
+  // Nor does the wish to list it outlast the mark.
+  if (server.adult && draft.listed) {
+    const rest = { ...draft };
+    delete rest.listed;
+    setDraft(rest);
+  }
   const form: Form = { ...saved, ...draft };
   const { errors, clear, clearField, setFields, fromError } =
     useFormErrors(formRef);

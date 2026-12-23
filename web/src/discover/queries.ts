@@ -75,8 +75,7 @@ export const directoryKeys = {
   /** `useServerTagChoices` (GEL-98). */
   tag: (userId: string, generation: number) =>
     ["user", userId, generation, "directory", "tag"] as const,
-  settings: (userId: string, generation: number, serverId: string) =>
-    ["user", userId, generation, "directory", "settings", serverId] as const,
+  settings: serverKeys.listingSettings,
   requests: (userId: string, generation: number, serverId: string) =>
     ["user", userId, generation, "directory", "requests", serverId] as const,
   requestCount: (userId: string, generation: number, serverId: string) =>
