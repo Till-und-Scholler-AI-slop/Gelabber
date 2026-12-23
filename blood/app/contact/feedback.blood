@@ -1,0 +1,76 @@
+/// The form for something new. The picture goes to the server as soon as it is chosen, and stays invisible
+/// for others until the entry is sent.
+namespace app.contact
+
+pub struct New {
+    kind: model.Feedback.Kind = .Idea
+    text: str = ""
+    picture: Option<Attached> = .None
+    /// About the picture alone.
+    picture_wrong: Option<lang.Text> = .None
+    wrong: Option<model.Refusal> = .None
+    busy: bool = false
+}
+
+pub struct Attached { from: app.base.Picked, made: Option<model.File> = .None }
+
+const UPLOAD: str = "feedback.upload:"
+
+fn attach(mut n: New, json: str, mut c: app.base.Core) {
+    let .Ok(picked) = try std.json.decode<Vec<app.base.Picked>>(json) else { return }
+    if picked.is_empty() { return }
+    for i in 1..picked.len() { c.fx.push(.Forget { file: picked[i].file.clone() }) }
+    let p = picked[0].clone()
+    let kind = p.mime == "image/png" || p.mime == "image/jpeg" || p.mime == "image/webp"
+    if !kind || p.size > model.FEEDBACK_PICTURE_MOST {
+        n.picture_wrong = .Some(if kind { lang.contact.PICTURE_LARGE } else { lang.contact.PICTURE_KIND })
+        c.fx.push(.Forget { file: p.file.clone() })
+        return
+    }
+    drop_picture(mut n, mut c)
+    let path = "/api/files?name="
+    std.enc.push_percent(mut path, p.name, .Component)
+    c.fx.push(.Upload { tag: "$UPLOAD${p.file}", file: p.file.clone(), path })
+    n.picture = .Some(Attached { from: p })
+}
+
+fn drop_picture(mut n: New, mut c: app.base.Core) {
+    if n.picture is .Some(p) { c.fx.push(.Forget { file: p.from.file.clone() }) }
+    n.picture = .None
+    n.picture_wrong = .None
+}
+
+fn uploaded(mut n: New, file: str, status: i64, body: str, c: app.base.Core) {
+    let .Some(p) = n.picture else { return }
+    if p.from.file != file { return }
+    let from = p.from.clone()
+    let made: Option<model.File> = try std.json.decode<model.File>(body)
+    if status >= 200 && status < 300 && made.is_some() {
+        n.picture = .Some(Attached { from, made })
+        return
+    }
+    n.picture = .None
+    n.picture_wrong = .Some(if status == 0 { lang.OFFLINE } else { lang.contact.PICTURE_BAD })
+}
+
+fn send(mut n: New, mut c: app.base.Core) {
+    if n.busy || n.picture is .Some(p) && p.made.is_none() { return }
+    let _ = model.Feedback.clean(n.text) catch { no => {
+        n.wrong = .Some(no)
+        return
+    } }
+    n.busy = true
+    n.wrong = .None
+    let picture: Option<model.Id<model.File>> = .None
+    if n.picture is .Some(p) && p.made is .Some(f) { picture = .Some(f.id) }
+    c.ask(.Contact(.Feedback(.Send { key: c.key(), kind: n.kind, text: n.text.clone(), about: about(c), picture })))
+}
+
+/// All that goes along. The form shows exactly this.
+fn about(c: app.base.Core) -> model.Feedback.About {
+    model.Feedback.About {
+        program: if c.browser { "web" } else { "desktop" }, system: c.system.clone()
+        version: match c.desk { .Some(d) => d.version.clone(), .None => model.RELEASE.clone() }
+        language: c.language, page: c.behind.path()
+    }
+}

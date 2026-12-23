@@ -1,0 +1,126 @@
+/// What people tell the operators: an idea, a problem or praise, and the answers to it.
+namespace model
+
+pub const FEEDBACK_MOST: u64 = 4000
+/// Answers to one entry, from both sides together.
+pub const FEEDBACK_ANSWERS_MOST: i64 = 200
+/// Entries on one page of a person's own list.
+pub const FEEDBACK_PAGE: i64 = 20
+pub const FEEDBACK_PICTURE_MOST: i64 = 5_242_880
+pub const FEEDBACK_PICTURE_EDGE: i64 = 8192
+/// The technical details of the last call, as a JSON file.
+pub const FEEDBACK_DETAILS_MOST: i64 = 262_144
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum Feedback.Kind { Idea, Problem, Praise }
+
+/// What the client sends along. It shows all of this before.
+@derive(Eq, Show, std.Json)
+pub struct Feedback.About {
+    /// `web` or `desktop`.
+    program: str = ""
+    system: str = ""
+    version: str = ""
+    language: Language = .German
+    /// The place in the app, without anything secret in it.
+    page: str = ""
+}
+
+@derive(Eq, Show, std.Json)
+pub struct Feedback {
+    id: Id<Feedback>
+    kind: Feedback.Kind
+    text: str
+    made_ms: i64
+    /// The last time somebody wrote.
+    active_ms: i64
+    done: bool = false
+    picture: Option<File> = .None
+    answers: Vec<Feedback.Line> = []
+    /// There is an answer that the person has not read.
+    fresh: bool = false
+    /// Only for operators.
+    inside: Option<Feedback.Inside> = .None
+}
+
+/// What operators see besides, and the person who wrote it does not need.
+@derive(Eq, Show, std.Json)
+pub struct Feedback.Inside {
+    /// None: the account is gone, or a visitor wrote it.
+    author: Option<User> = .None
+    email: str = ""
+    visitor: bool = false
+    about: Feedback.About
+    details: Option<File> = .None
+}
+
+@derive(Eq, Show, std.Json)
+pub struct Feedback.Line {
+    text: str
+    made_ms: i64
+    /// Otherwise the person who wrote the entry.
+    operator: bool
+    /// The address of the operator, for operators.
+    by: str = ""
+    /// For an answer to a visitor.
+    mail: Option<Feedback.Mail> = .None
+}
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum Feedback.Mail { Pending, Sent, Failed }
+
+/// For everybody who is signed in, about their own entries.
+@derive(Eq, Show, std.Json)
+pub enum Feedback.Command {
+    /// `picture` and `details` were uploaded before.
+    Send { key: str, kind: Feedback.Kind, text: str, about: Feedback.About, picture: Option<Id<File>> = .None, details: Option<Id<File>> = .None }
+    /// The latest activity first, `skip` entries later.
+    Mine { skip: i64 = 0 }
+    /// Writing to an entry that is done opens it again.
+    Answer { id: Id<Feedback>, text: str }
+    Seen { id: Id<Feedback> }
+}
+
+@derive(Eq, Show, std.Json)
+pub struct Feedback.Page {
+    entries: Vec<Feedback>
+    all: i64
+    /// There are more than `all`: nobody counted them.
+    more: bool = false
+}
+
+/// For operators, about all entries.
+@derive(Eq, Show, std.Json)
+pub enum Feedback.Work {
+    List { done: bool = false, kind: Option<Feedback.Kind> = .None, skip: i64 = 0 }
+    Open { id: Id<Feedback> }
+    Answer { id: Id<Feedback>, text: str }
+    Finish { id: Id<Feedback>, done: bool }
+    /// For good, with its picture.
+    Delete { id: Id<Feedback> }
+}
+
+pub fn Feedback.clean(text: str) -> str fails { Refusal } {
+    let out = clean_text(text, FEEDBACK_MOST)?
+    if out.is_empty() { fail .Bad { field: .Text, why: .Empty } }
+    out
+}
+
+/// Whatever a client says about itself, cut to what an operator can read.
+pub fn Feedback.About.clean(a: Feedback.About) -> Feedback.About {
+    // The query of an address can hold a code or a search.
+    let page = a.page.split("?")[0].split("#")[0].clone()
+    Feedback.About { program: short(a.program, 32), system: short(a.system, 64), version: short(a.version, 32), language: a.language, page: short(page, 300) }
+}
+
+priv fn short(s: str, most: u64) -> str {
+    let out = ""
+    let n: u64 = 0
+    for c in s.chars() {
+        if n == most { break }
+        if is_control(c) || is_direction(c) { continue }
+        std.text.push_char(mut out, c)
+        n += 1
+    }
+    out
+}

@@ -10,7 +10,7 @@ priv fn refused_step(move t: Tables) -> u64 needs { sql.Db } fails { sql.Error }
     0
 }
 
-test "each subject counts its own steps, and a step runs once" {
+test "OPS-173 each subject counts its own steps, and a step runs once" {
     provide { std.sys.Clock.Fixed, sql.sqlite.Memory, Single } {
         prepare()?
         let a = Tables { subject: "a", steps: ["CREATE TABLE a(n INTEGER); INSERT INTO a VALUES(1);"] }
@@ -24,7 +24,7 @@ test "each subject counts its own steps, and a step runs once" {
     }
 }
 
-test "a changed step and a database of a newer version are refused" {
+test "OPS-173 a changed step and a database of a newer version are refused" {
     provide { std.sys.Clock.Fixed, sql.sqlite.Memory, Single } {
         bring_up([Tables { subject: "a", steps: ["CREATE TABLE a(n INTEGER)", "INSERT INTO a VALUES(1)"] }])?
         assert refused_step(Tables { subject: "a", steps: ["CREATE TABLE a(n INTEGER)", "INSERT INTO a VALUES(7)"] })? == 2

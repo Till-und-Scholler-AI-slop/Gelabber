@@ -332,8 +332,9 @@ priv fn move_address(mut w: srv.live.World, r: srv.live.Request, link: str) -> s
 
 priv fn mail_moved(mut w: srv.live.World, a: Holder, to: str) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
     let contact = w.line(.Contact)
-    if contact.is_empty() { contact = "${w.settings.public}/imprint" }
-    w.mail(.Address { address: a.email.clone(), language: model.Language.read(a.language) }, lang.mail.moved(w.settings.public, w.settings.instance(), model.Account.masked(to), contact))?
+    let language = model.Language.read(a.language)
+    if contact.is_empty() { contact = "${w.settings.public}${if language is .German { "/de/impressum" } else { "/en/imprint" }}" }
+    w.mail(.Address { address: a.email.clone(), language }, lang.mail.moved(w.settings.public, w.settings.instance(), model.Account.masked(to), contact))?
 }
 
 // A device that shows a code

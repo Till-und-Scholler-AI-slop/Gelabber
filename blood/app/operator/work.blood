@@ -1,0 +1,168 @@
+/// Feedback as an operator works through it: a list, and one entry with its thread.
+namespace app.operator
+
+pub struct Work {
+    done: bool = false
+    kind: Option<model.Feedback.Kind> = .None
+    skip: i64 = 0
+    /// None: not here yet.
+    page: Option<model.Feedback.Page> = .None
+    entry: Option<model.Feedback> = .None
+    reply: str = ""
+    wrong: Option<model.Refusal> = .None
+    busy: bool = false
+}
+
+fn Work.leave(mut w: Work) {
+    w.entry = .None
+    w.reply = ""
+    w.wrong = .None
+    w.busy = false
+}
+
+fn answer(mut w: Work, mut c: app.base.Core) {
+    let .Some(e) = w.entry else { return }
+    if w.busy { return }
+    let text = model.Feedback.clean(w.reply) catch { no => {
+        w.wrong = .Some(no)
+        return
+    } }
+    w.busy = true
+    ask(mut c, .Feedback(.Answer { id: e.id, text }))
+}
+
+fn worked(mut w: Work, cmd: model.Feedback.Work, reply: model.Reply, mut c: app.base.Core) {
+    match cmd {
+        .List { done, kind, skip } => {
+            let .Operator(.Feedback(page)) = reply else { return }
+            // Somebody has chosen something else in the meantime.
+            if done != w.done || kind != w.kind || skip != w.skip { return }
+            if page.entries.is_empty() && skip > 0 {
+                w.skip = std.num.max(skip - model.OPERATOR_PAGE, 0)
+                ask(mut c, .Feedback(.List { done, kind, skip: w.skip }))
+                return
+            }
+            w.page = .Some(page.clone())
+        }
+        .Open { .. } | .Finish { .. } => { if reply is .Operator(.Entry(e)) { w.entry = .Some(e.clone()) } }
+        .Answer { .. } => {
+            if reply is .Operator(.Entry(e)) { w.entry = .Some(e.clone()) }
+            w.busy = false
+            w.reply = ""
+        }
+        .Delete { .. } => {
+            w.leave()
+            c.say(c.t(lang.operator.DELETED))
+            c.back_to(.Settings { of: .Operator, section: "feedback" })
+        }
+    }
+}
+
+const KINDS: [model.Feedback.Kind; 3] = [.Idea, .Problem, .Praise]
+
+fn draw_list(w: Work, failed: bool, c: app.base.Core, mut b: view.Build<Msg>) {
+    let waiting: u64 = match c.operator { .Some(o) => o.waiting.feedback.to_u64(), .None => 0 }
+    kit.tabs(mut b, c.t(lang.operator.STATE), [kit.Tab { label: c.t(lang.contact.OPEN), count: waiting }, kit.Tab { label: c.t(lang.contact.DONE) }], if w.done { 1 } else { 0 }) { i => Msg.Done(i == 1) }
+    b.enter(view.Node { kind: .Group, look: "op-row", label: c.t(lang.operator.KIND), key: 2 })
+    kit.chip_choice(mut b, c.t(lang.operator.EVERY_KIND), w.kind is .None, Msg.Filter(.None))
+    for k in KINDS { kit.chip_choice(mut b, c.t(app.contact.kind_name(k)), w.kind == .Some(k), Msg.Filter(.Some(k))) }
+    b.leave()
+    let .Some(page) = w.page else {
+        if !failed { kit.skeleton(mut b, 4, false) }
+        return
+    }
+    if page.entries.is_empty() {
+        b.el(.Col, "op-none") { mut b => kit.message(mut b, "chat", c.t(if w.done { lang.operator.NO_DONE } else { lang.operator.NO_OPEN }), c.t(lang.operator.NO_FEEDBACK_TEXT)) }
+        return
+    }
+    b.enter(view.Node { kind: .List, look: "op-list", key: 3 })
+    for e in page.entries {
+        b.enter(view.Node { kind: .Item, look: "op-item", key: e.id.n.to_u64() })
+        let on = b.on(.Press, Msg.Open(e.id))
+        b.enter(view.Node { kind: .Button, look: "op-entry", label: "${c.t(app.contact.kind_name(e.kind))}, ${author(e, c)}: ${e.text}", on: [on] })
+        b.el(.Row, "contact-head") { mut b =>
+            b.words(.Para, "contact-title", c.t(app.contact.kind_name(e.kind)))
+            b.words(.Para, "op-who", author(e, c))
+            b.words(.Para, "contact-when", lang.Moment.at(e.active_ms, c.zone_min).full(c.language))
+        }
+        b.words(.Para, "op-short", e.text)
+        b.leave()
+        b.leave()
+    }
+    b.leave()
+    let from = w.skip + 1
+    let to = w.skip + page.entries.len().to_i64()
+    b.enter(view.Node { kind: .Row, look: "op-end", key: 4 })
+    b.words(.Status, "grow", lang.operator.range(c.language, from, to, page.all, page.more))
+    if w.skip > 0 { kit.button(mut b, kit.Button { label: c.t(lang.operator.EARLIER), small: true }, Msg.Skip(std.num.max(w.skip - model.OPERATOR_PAGE, 0))) }
+    if page.more { kit.button(mut b, kit.Button { label: c.t(lang.operator.LATER), small: true }, Msg.Skip(w.skip + model.OPERATOR_PAGE)) }
+    b.leave()
+}
+
+fn author(e: model.Feedback, c: app.base.Core) -> str {
+    let .Some(i) = e.inside else { return "" }
+    if i.author is .Some(u) { return u.name.clone() }
+    if i.visitor { i.email.clone() } else { c.t(lang.operator.ACCOUNT_GONE) }
+}
+
+fn fact(what: str, value: str, mut b: view.Build<Msg>) {
+    b.el(.Item, "contact-fact") { mut b =>
+        b.words(.Para, "contact-what", what)
+        b.words(.Para, "grow", value)
+    }
+}
+
+fn draw_entry(w: Work, failed: bool, c: app.base.Core, mut b: view.Build<Msg>) {
+    // On a phone the arrow over the page does the same.
+    if !(c.shape is .Phone) { b.el(.Row, "op-row") { mut b => kit.button(mut b, kit.Button { label: c.t(lang.operator.ALL_ENTRIES), icon: "back", small: true }, Msg.List) } }
+    let .Some(e) = w.entry else {
+        if !failed { kit.skeleton(mut b, 3, false) }
+        return
+    }
+    let visitor = e.inside is .Some(i) && i.visitor
+    kit.group(mut b, kit.Group { title: c.t(app.contact.kind_name(e.kind)), key: 1 }) { mut b =>
+        b.el(.Row, "op-row") { mut b => kit.chip(mut b, c.t(if e.done { lang.contact.DONE } else { lang.contact.OPEN })) }
+        b.words(.Para, "op-text", e.text)
+        if e.picture is .Some(f) { b.leaf(view.Node { kind: .Image, look: "contact-shot", href: "/api/files/${f.id.n}", label: c.t(lang.contact.ATTACHED), w: f.width.to_u32(), h: f.height.to_u32() }) }
+        b.el(.List, "contact-about") { mut b =>
+            fact(c.t(lang.operator.SENT), lang.Moment.at(e.made_ms, c.zone_min).full(c.language), mut b)
+            if e.inside is .Some(i) {
+                fact(c.t(lang.operator.FROM), if i.author is .Some(u) { "${u.name} (@${u.username})" } else if i.visitor { c.t(lang.operator.VISITOR) } else { c.t(lang.operator.ACCOUNT_GONE) }, mut b)
+                if !i.email.is_empty() { fact(c.t(lang.operator.EMAIL), i.email, mut b) }
+            }
+        }
+        if e.inside is .Some(i) {
+            app.contact.draw_about(i.about, c, mut b)
+            if i.details is .Some(f) {
+                b.enter(view.Node { kind: .Link, look: "quiet-sm", href: "/api/files/${f.id.n}" })
+                kit.icon(mut b, "download", 16)
+                b.run(c.t(lang.operator.DETAILS))
+                b.leave()
+            }
+        }
+        let key = view.key_of("feedback.delete")
+        b.el(.Row, "op-row") { mut b =>
+            kit.button(mut b, kit.Button { label: c.t(if e.done { lang.operator.REOPEN } else { lang.operator.FINISH }) }, Msg.Finish(!e.done))
+            let open = b.opens(.Press, key)
+            kit.button_on(mut b, kit.Button { label: c.t(lang.DELETE), tone: .Danger }, [open])
+        }
+        kit.ask(mut b, key, kit.Ask { title: c.t(lang.operator.DELETE_ASK), text: c.t(lang.operator.DELETE_TEXT), yes: c.t(lang.DELETE) }, Msg.Delete)
+    }
+    kit.group(mut b, kit.Group { title: c.t(lang.operator.ANSWER), key: 2 }) { mut b =>
+        app.contact.draw_lines(e.answers, c, author(e, c), mut b)
+        if e.answers.len().to_i64() >= model.FEEDBACK_ANSWERS_MOST {
+            b.words(.Para, "field-hint", c.t(lang.contact.FULL))
+            return
+        }
+        if visitor && c.operator is .Some(o) && !o.mail {
+            b.words(.Para, "field-hint", c.t(lang.operator.NO_ANSWER))
+            return
+        }
+        let submit = b.on(.Submit, Msg.Answer)
+        b.enter(view.Node { kind: .Form, look: "op-form", label: c.t(lang.operator.ANSWER), on: [submit] })
+        let error: Option<str> = match w.wrong { .Some(no) => .Some(if no is .Bad { why: .Empty, .. } { c.t(lang.contact.EMPTY) } else { lang.refusal(c.language, no) }), .None => .None }
+        kit.field(mut b, kit.Field { label: c.t(lang.contact.YOUR_REPLY), value: w.reply.clone(), hint: c.t(if visitor { lang.operator.ANSWER_MAIL } else { lang.operator.ANSWER_APP }), error, limit: model.FEEDBACK_MOST, lines: true }, Msg.Reply { text: "" })
+        b.el(.Row, "op-end") { mut b => kit.button(mut b, kit.Button { label: c.t(lang.contact.REPLY), tone: .Main, flags: view.SENDS | (if w.busy { view.BUSY } else { 0 }) }, Msg.Answer) }
+        b.leave()
+    }
+}

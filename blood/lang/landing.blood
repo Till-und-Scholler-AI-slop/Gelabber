@@ -1,0 +1,101 @@
+/// The page that a visitor sees first.
+namespace lang.landing
+
+pub const SKIP: lang.Text = lang.Text { de: "Zum Inhalt springen", en: "Skip to content" }
+pub const NAV_LABEL: lang.Text = lang.Text { de: "Hauptnavigation", en: "Main navigation" }
+pub const NAV_FEATURES: lang.Text = lang.Text { de: "Funktionen", en: "Features" }
+pub const NAV_HOST: lang.Text = lang.Text { de: "Selbst hosten", en: "Self-hosting" }
+pub const NAV_SIGN_IN: lang.Text = lang.Text { de: "Anmelden", en: "Sign in" }
+pub const NAV_SCHEME: lang.Text = lang.Text { de: "Zwischen hellem und dunklem Design wechseln", en: "Switch between light and dark" }
+
+pub const HERO_TITLE: lang.Text = lang.Text { de: "Voicechat mit 4K‑Streams für alle.", en: "Voice chat with 4K streams for everyone." }
+pub const HERO_LEAD: lang.Text = lang.Text { de: "Alle im Kanal können gleichzeitig live sein, mit bis zu 60 FPS. Kostenlos, Open Source und noch in der Beta.", en: "Everyone in the channel can be live at the same time, at up to 60 FPS. Free, open source and still in beta." }
+pub const HERO_DOWNLOAD: lang.Text = lang.Text { de: "Herunterladen", en: "Download" }
+pub const HERO_DOWNLOAD_WINDOWS: lang.Text = lang.Text { de: "Für Windows herunterladen", en: "Download for Windows" }
+pub const HERO_DOWNLOAD_LINUX: lang.Text = lang.Text { de: "Für Linux herunterladen", en: "Download for Linux" }
+pub const HERO_BROWSER: lang.Text = lang.Text { de: "Im Browser öffnen", en: "Open in browser" }
+
+pub const DEMO_LABEL: lang.Text = lang.Text { de: "Gelabber zum Ausprobieren", en: "Gelabber to try out" }
+pub const DEMO_HINT: lang.Text = lang.Text { de: "Das ist die echte App mit erfundenen Leuten. Klick dich durch, nichts davon wird gespeichert.", en: "This is the real app with made-up people. Click around, nothing is saved." }
+pub const DEMO_CHAT_GENERAL1: lang.Text = lang.Text { de: "Wer ist heute Abend dabei?", en: "Who’s around tonight?" }
+pub const DEMO_ANSWER3: lang.Text = lang.Text { de: "Bin dabei!", en: "I’m in!" }
+
+pub const QUALITY_TITLE: lang.Text = lang.Text { de: "4K mit 60 FPS kostet nichts extra.", en: "4K at 60 FPS costs nothing extra." }
+pub const QUALITY_BODY: lang.Text = lang.Text { de: "Bei Discord brauchst du dafür Nitro. Ohne Nitro endet ein Stream bei 720p und 30 FPS.", en: "On Discord you need Nitro for that. Without Nitro, a stream stops at 720p and 30 FPS." }
+pub const QUALITY_SLIDER: lang.Text = lang.Text { de: "Trennlinie zwischen 720p und 4K verschieben", en: "Move the line between 720p and 4K" }
+pub const QUALITY_CLOSER: lang.Text = lang.Text { de: "Dreifach vergrößert.", en: "Magnified three times." }
+pub const QUALITY_NOTE: lang.Text = lang.Text { de: "Dein Browser hat beide Bilder gezeichnet: links mit so vielen Pixeln wie bei 720p, rechts in der Auflösung deines Bildschirms.", en: "Your browser drew both pictures: with as many pixels as at 720p on the left, in your screen’s own resolution on the right." }
+
+pub const THEMES_TITLE: lang.Text = lang.Text { de: "Hell oder dunkel.", en: "Light or dark." }
+pub const THEMES_DARK: lang.Text = lang.Text { de: "Dunkel", en: "Dark" }
+pub const THEMES_LIGHT: lang.Text = lang.Text { de: "Hell", en: "Light" }
+pub const THEMES_LABEL: lang.Text = lang.Text { de: "Themes", en: "Themes" }
+
+pub const PTT_TITLE: lang.Text = lang.Text { de: "Push‑to‑Talk, auch mitten im Spiel.", en: "Push-to-talk, even in the middle of a game." }
+pub const PTT_HOLD: lang.Text = lang.Text { de: "Halte V gedrückt", en: "Hold V" }
+pub const PTT_OPEN: lang.Text = lang.Text { de: "Alle hören dich", en: "Everyone hears you" }
+
+pub const NOISE_TITLE: lang.Text = lang.Text { de: "Rauschunterdrückung auf deinem Rechner.", en: "Noise suppression on your own computer." }
+pub const NOISE_TOGGLE: lang.Text = lang.Text { de: "Rauschunterdrückung", en: "Noise suppression" }
+
+pub const VOLUME_TITLE: lang.Text = lang.Text { de: "Jede Stimme hat ihren eigenen Regler.", en: "Every voice has its own slider." }
+pub const VOLUME_OF: lang.Text = lang.Text { de: "Lautstärke von {name}", en: "Volume of {name}" }
+
+pub const ACCESS_TITLE: lang.Text = lang.Text { de: "Du bestimmst, wer welchen Kanal sieht.", en: "You decide who sees which channel." }
+pub const ACCESS_AS: lang.Text = lang.Text { de: "Ansicht als", en: "View as" }
+pub const ACCESS_GUEST: lang.Text = lang.Text { de: "Mitglied", en: "Member" }
+pub const ACCESS_TEAM: lang.Text = lang.Text { de: "Team", en: "Team" }
+pub const ACCESS_OWNER: lang.Text = lang.Text { de: "Inhaber", en: "Owner" }
+pub const ACCESS_RULES: lang.Text = lang.Text { de: "regeln", en: "rules" }
+pub const ACCESS_CHAT: lang.Text = lang.Text { de: "plaudern", en: "chatter" }
+pub const ACCESS_PLANNING: lang.Text = lang.Text { de: "planung", en: "planning" }
+pub const ACCESS_RECORDINGS: lang.Text = lang.Text { de: "aufnahmen", en: "recordings" }
+pub const ACCESS_NOTES: lang.Text = lang.Text { de: "notizen", en: "notes" }
+
+pub const COMPARE_TITLE: lang.Text = lang.Text { de: "Gelabber und Discord ohne Nitro", en: "Gelabber and Discord without Nitro" }
+pub const COMPARE_WHAT: lang.Text = lang.Text { de: "Funktion", en: "Feature" }
+pub const COMPARE_DISCORD: lang.Text = lang.Text { de: "Discord ohne Nitro", en: "Discord without Nitro" }
+pub const COMPARE_STREAM: lang.Text = lang.Text { de: "Streamen", en: "Streaming" }
+pub const COMPARE_STREAM_US: lang.Text = lang.Text { de: "bis 4K mit 60 FPS", en: "up to 4K at 60 FPS" }
+pub const COMPARE_STREAM_THEM: lang.Text = lang.Text { de: "bis 720p mit 30 FPS", en: "up to 720p at 30 FPS" }
+pub const COMPARE_FILES: lang.Text = lang.Text { de: "Größte Datei im Chat", en: "Largest file in chat" }
+pub const COMPARE_FILES_US: lang.Text = lang.Text { de: "einstellbar", en: "customizable" }
+pub const COMPARE_FILES_THEM: lang.Text = lang.Text { de: "20 MB", en: "20 MB" }
+pub const COMPARE_THEMES: lang.Text = lang.Text { de: "Farbige Themes", en: "Colour themes" }
+pub const COMPARE_THEMES_US: lang.Text = lang.Text { de: "15 und ein Editor", en: "15 and an editor" }
+pub const COMPARE_THEMES_THEM: lang.Text = lang.Text { de: "nur mit Nitro", en: "only with Nitro" }
+pub const COMPARE_CODE: lang.Text = lang.Text { de: "Quellcode", en: "Source code" }
+pub const COMPARE_CODE_US: lang.Text = lang.Text { de: "offen, MIT‑Lizenz", en: "open, MIT licence" }
+pub const COMPARE_CODE_THEM: lang.Text = lang.Text { de: "nicht öffentlich", en: "not public" }
+pub const COMPARE_HOST: lang.Text = lang.Text { de: "Auf eigenem Server betreiben", en: "Run it on your own server" }
+pub const COMPARE_HOST_US: lang.Text = lang.Text { de: "ja, mit Docker", en: "yes, with Docker" }
+pub const COMPARE_HOST_THEM: lang.Text = lang.Text { de: "nein", en: "no" }
+pub const COMPARE_PHONE: lang.Text = lang.Text { de: "App für Mac und Handy", en: "App for Mac and phones" }
+pub const COMPARE_PHONE_US: lang.Text = lang.Text { de: "nein, dort läuft es im Browser", en: "no, it runs in the browser there" }
+pub const COMPARE_PHONE_THEM: lang.Text = lang.Text { de: "ja", en: "yes" }
+
+pub const OPEN_TITLE: lang.Text = lang.Text { de: "Open Source", en: "Open source" }
+pub const OPEN_LINK: lang.Text = lang.Text { de: "Code auf GitHub", en: "Code on GitHub" }
+pub const OPEN_BLOOD: lang.Text = lang.Text { de: "Blood", en: "Blood" }
+pub const OPEN_BLOOD_BODY: lang.Text = lang.Text { de: "Server, Browser und Desktop-App sind in Blood geschrieben.", en: "The server, the browser client and the desktop app are written in Blood." }
+pub const OPEN_NATIVE: lang.Text = lang.Text { de: "Kein Electron", en: "No Electron" }
+pub const OPEN_NATIVE_BODY: lang.Text = lang.Text { de: "Die Desktop‑App ist ein natives Programm. Darin steckt kein Browser.", en: "The desktop app is a native program. There is no browser inside it." }
+pub const OPEN_MEDIA: lang.Text = lang.Text { de: "Eigener Medienserver", en: "Its own media server" }
+pub const OPEN_MEDIA_BODY: lang.Text = lang.Text { de: "Stimme und Bild laufen über den Server, auf dem Gelabber läuft. Ein fremder Anrufdienst ist nicht beteiligt.", en: "Voice and video pass through the server that Gelabber runs on. No third-party call service is involved." }
+pub const OPEN_LICENCE: lang.Text = lang.Text { de: "MIT‑Lizenz", en: "MIT licence" }
+pub const OPEN_LICENCE_BODY: lang.Text = lang.Text { de: "Du darfst den Code benutzen, ändern und weitergeben.", en: "You may use, change and share the code." }
+
+pub const HOST_TITLE: lang.Text = lang.Text { de: "Auf deinem Server mit drei Befehlen.", en: "On your server with three commands." }
+pub const HOST_BODY: lang.Text = lang.Text { de: "Du brauchst Docker und eigene Passwörter in der Datei .env.", en: "You need Docker, and your own passwords in the .env file." }
+pub const HOST_COPY: lang.Text = lang.Text { de: "Kopieren", en: "Copy" }
+pub const HOST_COPIED: lang.Text = lang.Text { de: "Kopiert", en: "Copied" }
+pub const HOST_DOCS: lang.Text = lang.Text { de: "Dokumentation", en: "Documentation" }
+
+pub const NOTE_LABEL: lang.Text = lang.Text { de: "Quellen und Messungen", en: "Sources and measurements" }
+pub const NOTE_STREAMING: lang.Text = lang.Text { de: "<link>Discord‑Hilfe, „Go Live and Screen Share“</link>, abgerufen am 15. Dezember 2026.", en: "<link>Discord Help, “Go Live and Screen Share”</link>, read on 15 December 2026." }
+pub const NOTE_FILES: lang.Text = lang.Text { de: "<link>Discord‑Hilfe, „File Attachments FAQ“</link>, abgerufen am 15. Dezember 2026.", en: "<link>Discord Help, “File Attachments FAQ”</link>, read on 15 December 2026." }
+pub const NOTE_THEMES: lang.Text = lang.Text { de: "<link>Discord‑Hilfe, „What are Nitro & Nitro Basic?“</link>, abgerufen am 15. Dezember 2026.", en: "<link>Discord Help, “What are Nitro & Nitro Basic?”</link>, read on 15 December 2026." }
+pub const NOTE_MARKS: lang.Text = lang.Text { de: "Discord und Nitro sind Marken der Discord Inc. Gelabber gehört nicht zu Discord.", en: "Discord and Nitro are trademarks of Discord Inc. Gelabber is not affiliated with Discord." }
+
+pub const FOOTER_LABEL: lang.Text = lang.Text { de: "Rechtliches und Sprache", en: "Legal and language" }
+pub const FOOTER_LICENCE: lang.Text = lang.Text { de: "Gelabber · MIT‑Lizenz", en: "Gelabber · MIT licence" }

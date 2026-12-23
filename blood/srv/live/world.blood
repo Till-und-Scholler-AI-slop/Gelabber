@@ -6,6 +6,10 @@ pub struct Settings {
     public: str = "http://localhost:8080"
     /// The folder of the uploads.
     files: str = "files"
+    /// The folder of the operator's own legal texts.
+    legal: str = "legal"
+    /// The files of the web client contain the demo of the first page.
+    demo: bool = false
     upload_most: u64 = 26_214_400
     /// What one person may upload in a day and how often in an hour. Zero is no limit.
     upload_day_most: u64 = 1_073_741_824
@@ -88,6 +92,8 @@ pub struct World {
     priv setup: Map<model.Setting, str>
     /// Requests come through a proxy that does not say from whom.
     proxy_silent: bool
+    /// The operator's legal texts by the name of their file.
+    legal: Map<str, str>
     priv notes: Vec<str>
     priv sessions: Vec<Session>
     priv texts: Tail<str>
@@ -103,6 +109,8 @@ pub struct World {
     priv mail_at: i64
     /// When a mail last could not be sent, since the start.
     mail_broke_ms: Option<i64>
+    /// When a backup last failed, and none succeeded since.
+    backup_broke_ms: Option<i64>
     priv last_id: i64
     /// The one of `last_id` that is in the database.
     priv kept_id: i64
@@ -113,8 +121,11 @@ pub struct World {
 /// The server as the database knows it. Its tables have to be there already.
 pub fn World.open(move settings: Settings) -> World needs { sql.Db, std.sys.Random } fails { sql.Error } {
     let w = World {
-        settings, people: Map.new(), servers: Map.new(), rooms: Map.new(), bonds: Bonds.new(), circles: Map.new(), pairs: Map.new(), conn: 0, laws: 0, rules: Map.new(), stale: [], meters: Meters.new(), setup: Map.new(), proxy_silent: false, notes: [], sessions: [], texts: Tail.new(8192), out: [], told: [], done: .None, again: false
-        limits: Limits { salt: secret() }, mailing: Set.new(), mail_at: 0, mail_broke_ms: .None, last_id: 0, kept_id: 0, touched: false
+        settings, people: Map.new(), servers: Map.new(), rooms: Map.new()
+        bonds: Bonds.new(), circles: Map.new(), pairs: Map.new(), conn: 0
+        laws: 0, rules: Map.new(), stale: [], meters: Meters.new(), setup: Map.new(), proxy_silent: false, legal: Map.new()
+        notes: [], sessions: [], texts: Tail.new(8192), out: [], told: [], done: .None, again: false
+        limits: Limits { salt: secret() }, mailing: Set.new(), mail_at: 0, mail_broke_ms: .None, backup_broke_ms: .None, last_id: 0, kept_id: 0, touched: false
     }
     load(mut w)?
     w

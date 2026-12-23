@@ -7,15 +7,16 @@ priv const FREE: i64 = 0
 priv const ATTACHED: i64 = 1
 /// Nothing uses it any more. The bytes go with the next clean-up.
 priv const DROPPED: i64 = 2
-/// It waits in a message that goes out later.
-priv const HELD: i64 = 4
 /// A picture that stands for a person or a server. Everybody who is signed in may see it.
 priv const PUBLIC: i64 = 3
-
+/// Given to the operators. They and its owner see it.
+priv const KEPT: i64 = 4
 /// A picture that stood for a person before. Only they see it.
-priv const KEPT: i64 = 5
+priv const WORN: i64 = 5
 /// The banner of a card. Whoever sees the card sees it.
 priv const BANNER: i64 = 6
+/// It waits in a message that goes out later.
+priv const HELD: i64 = 7
 
 /// Which list of a conversation shows a file.
 priv const PICTURE: i64 = 1
@@ -33,10 +34,15 @@ pub struct Held {
     message: Option<model.Id<model.Message>>
     public: bool
     banner: bool = false
+    kept: bool
 }
 
 priv fn held_of(r: FileRow) -> Held {
-    Held { file: file_of(r), small_mime: r.small_mime.clone(), owner: r.owner, body: r.body, room: r.room, message: r.message, public: r.state == PUBLIC, banner: r.state == BANNER }
+    let about = file_of(r)
+    Held {
+        file: about, small_mime: r.small_mime.clone(), owner: r.owner, body: r.body, room: r.room, message: r.message
+        public: r.state == PUBLIC, banner: r.state == BANNER, kept: r.state == KEPT
+    }
 }
 
 @derive(sql.Row)
@@ -132,8 +138,15 @@ pub fn publish_banner(id: model.Id<model.File>, owner: model.Id<model.User>) nee
 
 /// Takes a picture back from everybody but its owner, or gives it to everybody again.
 pub fn put_away(id: model.Id<model.File>, away: bool) needs { sql.Db } fails { sql.Error } {
-    let (from, to) = if away { (PUBLIC, KEPT) } else { (KEPT, PUBLIC) }
+    let (from, to) = if away { (PUBLIC, WORN) } else { (WORN, PUBLIC) }
     let _ = sql"UPDATE files SET state = $to WHERE id = $id AND state = $from".exec()?
+}
+
+/// Gives a file to the operators. None when the owner has no such file.
+pub fn keep_file(id: model.Id<model.File>, owner: model.Id<model.User>) -> Option<model.File> needs { sql.Db } fails { sql.Error } {
+    if sql"UPDATE files SET state = $KEPT WHERE id = $id AND owner = $owner AND state = $FREE".exec()? != 1 { return .None }
+    let .Some(held) = find_file(id)? else { return .None }
+    .Some(held.file.clone())
 }
 
 /// Nobody uses this file any more. Its bytes go with the next clean-up.
