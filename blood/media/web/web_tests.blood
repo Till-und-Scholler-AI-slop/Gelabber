@@ -9,10 +9,10 @@ test "a microphone is asked for with echo cancellation on or off, and never \"al
             assert !std.json.Cursor.new(c).field("video")?.as_bool()?
         }
     }
-    assert Microphone {}.constraints() == "{\"audio\":{\"channelCount\":1,\"echoCancellation\":true,\"noiseSuppression\":false,\"autoGainControl\":true},\"video\":false}"
+    assert Microphone {}.constraints() == "{\"audio\":{\"channelCount\":1,\"echoCancellation\":true,\"noiseSuppression\":false,\"autoGainControl\":false},\"video\":false}"
     assert Microphone { device: "x\"y" }.constraints().contains("\"deviceId\":{\"exact\":\"x\\\"y\"},")
     // A script cannot say it either.
-    assert constraints(0, "{\"device\":\"\",\"echo_cancellation\":\"all\",\"noise_suppression\":false,\"gain_control\":true}") == ""
+    assert constraints(0, "{\"device\":\"\",\"echo_cancellation\":\"all\",\"noise_suppression\":false}") == ""
 }
 
 test "a camera is asked for without sound, and a screen with its sound as it is" {
@@ -59,9 +59,17 @@ test "a script gets what it has to do as records, and can say what the person wa
         b.receive(.Main, welcome.view_of(), 1_000)?
         assert split(b.records()).any { r => r.0 == "{\"Tell\":{\"event\":{\"Joined\":{\"seat\":7}}}}" }
         assert std.json.decode<State>(b.state())?.seat == 7
-        assert b.wish("{\"Set\":{\"muted\":true,\"deafened\":false}}", 0)
-        assert b.wish("{\"Tune\":{\"settings\":{\"by_key\":true,\"gate\":{\"Above\":{\"0\":-40}}}}}", 0)
-        assert b.wish("{\"Leave\":{}}", 0)
-        assert !b.wish("{\"Dance\":{}}", 0)
+        b.wish("{\"Set\":{\"muted\":true,\"deafened\":false}}", 0)
+        b.wish("{\"Tune\":{\"settings\":{\"by_key\":true,\"gate\":{\"Above\":{\"0\":-40}}}}}", 0)
+        b.wish("{\"Leave\":{}}", 0)
+        b.clear()
+        b.wish("{\"Dance\":{}}", 0)
+        assert std.text.from_utf8_lossy(b.records()).contains("Unknown")
     }
+}
+
+test "a page can say every setting of the voice" {
+    let s = model.Voice.Settings { filter: .System, gate: .Always, even_out: false }
+    let .Ok(Wish.Tune { settings }) = (try std.json.decode<Wish>("{\"Tune\":{\"settings\":{\"filter\":\"System\",\"gate\":\"Always\",\"even_out\":false}}}")) else { assert false }
+    assert settings == s
 }

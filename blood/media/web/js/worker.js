@@ -67,6 +67,7 @@ const DO = {
   },
   Key({ slot }) { const c = coders.get(slot); if (c) c.key = true; },
   Stop({ slot }) { coders.get(slot)?.shut(); coders.delete(slot); },
+  Unknown: ({ wish }) => tell("Trouble", { what: "wish", why: wish }),
   Load: ({ model }) => void load(model),
   Decode: (a, data) => tile(a.seat, a.source).decode(a, data),
   Blank({ seat, source }) { tiles.get(`${seat} ${source}`)?.shut(); tell("Blank", { seat, source }); },

@@ -16,6 +16,8 @@ pub enum Act {
     Load { model: call.Model }
     Blank { seat: u16, source: media.wire.Source }
     Tell { event: call.Event }
+    /// The last wish says nothing we know.
+    Unknown { wish: str }
 }
 
 /// What the person does, as JSON.
@@ -166,9 +168,12 @@ pub fn Bridge.loaded(mut b: Bridge, model: call.Model, bytes: [u8], now_us: i64)
     b.collect()
 }
 
-/// Does what the person wants. `false` when `json` says nothing we know.
-pub fn Bridge.wish(mut b: Bridge, json: str, now_us: i64) -> bool needs { opus.Native } {
-    let .Ok(w) = (try std.json.decode<Wish>(json)) else { return false }
+/// Does what the person wants.
+pub fn Bridge.wish(mut b: Bridge, json: str, now_us: i64) needs { opus.Native } {
+    let .Ok(w) = (try std.json.decode<Wish>(json)) else {
+        b.put(.Unknown { wish: json.clone() }, [])
+        return
+    }
     match w {
         .Set { muted, deafened } => b.engine.set(muted, deafened)
         .Volume { user, gain } => b.engine.volume(model.Id<model.User> { n: user }, gain)
@@ -186,7 +191,6 @@ pub fn Bridge.wish(mut b: Bridge, json: str, now_us: i64) -> bool needs { opus.N
         .Leave => b.engine.leave()
     }
     b.collect()
-    true
 }
 
 pub fn Bridge.state(b: Bridge) -> str {
