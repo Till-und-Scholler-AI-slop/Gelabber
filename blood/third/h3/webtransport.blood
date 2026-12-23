@@ -4,7 +4,7 @@
 /// `Event.Headers`; `accept_webtransport` answers it. Its streams then arrive as
 /// `Event.WebTransportStream` and `Event.WebTransportData`, its datagrams as `Event.Datagram`.
 /// A native client with `Config.raw_alpn` gets the same events without the HTTP/3 layer.
-namespace http.h3
+namespace h3
 
 /// First HTTP/3 error code that carries a WebTransport application error (section 4.4).
 priv const WT_ERROR_FIRST: u64 = 0x52e4a40fa8dbu64

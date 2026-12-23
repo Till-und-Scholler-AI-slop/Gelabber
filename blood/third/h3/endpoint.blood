@@ -3,7 +3,7 @@
 /// Shares 100% of the RFC 9114 + RFC 9204 + RFC 9297 protocol state machine (`State`) with
 /// sans-I/O `Connection`, adding batched UDP transport I/O, convenience synchronous/pipelined
 /// `request` / `recv_response` helpers, and multi-connection server event dispatch.
-namespace http.h3
+namespace h3
 
 priv const CL_RESERVE_THRESHOLD: u64 = 65_536u64
 priv const CL_RESERVE_MAX: u64 = 16_777_216u64

@@ -28,6 +28,7 @@ pub enum FromServer {
     /// The client is too old and has to load anew.
     Outdated { version: u32 }
     Yes { id: u64, reply: Reply }
+    /// With the id 0 and before anything else: there is no session behind the connection, and it ends.
     No { id: u64, refusal: Refusal }
     Event { seq: u64, event: Event }
 }
@@ -77,7 +78,7 @@ pub enum Refusal {
 
 /// The input a refusal is about.
 @derive(Copy, Eq, Show, std.Json)
-pub enum Field { Email, Password, Name, Username, Text, Files, Room }
+pub enum Field { Email, Password, Name, Username, Text, Files, Room, Key }
 
 @derive(Copy, Eq, Show, std.Json)
 pub enum Why { Empty, Short, Long, Letters, Taken, Common, Wrong }

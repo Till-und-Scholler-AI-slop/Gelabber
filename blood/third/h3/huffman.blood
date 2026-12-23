@@ -2,7 +2,7 @@
 ///
 /// Uses a 12-bit fast lookup table decoding up to 8 symbols per 64-bit load, with canonical
 /// fallback for 13..=30 bit codes. Rejects EOS and non-canonical trailing padding.
-namespace http.h3
+namespace h3
 
 /// Returns the exact Huffman-encoded byte length of `src`.
 @inline

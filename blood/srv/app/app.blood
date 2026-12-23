@@ -1,0 +1,177 @@
+/// The whole server without a socket. The edge hands in texts and requests and carries out what
+/// comes back.
+namespace srv.app
+
+/// More jobs than this wait for a thread, and the next command that needs one is refused.
+pub const JOBS_MOST: u64 = 64
+/// How long a key protects against acting twice.
+pub const KEYS_KEPT_MS: i64 = 604_800_000
+
+/// `who` is there from the greeting on.
+priv struct Conn { who: srv.live.Actor, greeted: bool }
+
+/// Who waits for a job, with all it takes to run them again.
+priv enum Waiting {
+    Command { conn: u64, who: srv.live.Actor, id: u64, command: model.Command }
+    Request { conn: u64, request: srv.live.Request }
+}
+
+pub struct App {
+    world: srv.live.World
+    /// While a backup runs, no upload may go away.
+    backing_up: bool
+    priv conns: Map<u64, Conn>
+    priv waiting: Map<u64, Waiting>
+    priv tickets: u64
+    priv answers: Vec<(u64, srv.live.Response)>
+}
+
+/// Brings the database up to date and reads what is needed all the time.
+pub fn App.open(move settings: srv.live.Settings) -> App needs { sql.Db, sql.sqlite.Sqlite, std.sys.Clock, std.sys.Fs } fails { sql.Error, store.Mismatch, std.sys.IoError } {
+    store.prepare()?
+    store.bring_up(tables())?
+    let w = srv.live.World.open(move settings)?
+    prepare(mut w)?
+    App { world: w, backing_up: false, conns: Map.new(), waiting: Map.new(), tickets: 0, answers: [] }
+}
+
+/// Who a session cookie stands for. The edge asks before it opens a connection.
+pub fn App.who(mut a: App, token: str) -> Option<srv.live.Actor> needs { sql.Db, std.sys.Clock } fails { model.Refusal } {
+    a.world.act<Option<srv.live.Actor>>(.None) { mut w => srv.accounts.who(w, token)? } ?? fail model.Refusal.Broken
+}
+
+/// A client's live connection is open. `conn` is the edge's number for it, never used twice.
+pub fn App.connect(mut a: App, conn: u64, who: srv.live.Actor) { a.conns.insert(conn, Conn { who: who.clone(), greeted: false }) }
+
+/// A live connection is gone.
+pub fn App.leave(mut a: App, conn: u64) needs { std.sys.Clock } {
+    if a.conns.remove(conn) is .Some(_) { a.world.leave(conn) }
+}
+
+/// What the live connections have to do now.
+pub fn App.take_out(mut a: App) -> Vec<srv.live.Out> { a.world.take_out() }
+
+/// Requests that are answered. Every request gets one answer, some of them later.
+pub fn App.take_answers(mut a: App) -> Vec<(u64, srv.live.Response)> { std.mem.replace(mut a.answers, []) }
+
+/// A text from a client. One that breaks the protocol loses its connection.
+pub fn App.hear(mut a: App, conn: u64, text: str) needs { sql.Db, jobs.Jobs, std.sys.Clock, std.sys.Random } {
+    let .Some(c) = a.conns.get_view(conn) else { return }
+    let who = c.who.clone()
+    let greeted = c.greeted
+    let got = try std.json.decode<model.FromClient>(text)
+    match move got {
+        .Ok(.Hello { version, after }) if !greeted => a.greet(conn, who, version, after)
+        .Ok(.Ask { id, command }) if greeted => a.command(conn, who, id, command.clone(), .None)
+        _ => a.world.close(conn)
+    }
+}
+
+priv fn App.greet(mut a: App, conn: u64, who: srv.live.Actor, version: u32, after: Option<model.Seen>) needs { std.sys.Random } {
+    if version != model.VERSION {
+        a.world.send(conn, .Outdated { version: model.VERSION })
+        a.world.close(conn)
+        return
+    }
+    a.conns.insert(conn, Conn { who: who.clone(), greeted: true })
+    if after is .Some(seen) && a.world.come_back(conn, who, seen) { return }
+    let session = a.world.enter(conn, who.clone())
+    a.world.send(conn, .Welcome { session, seq: 0, start: start(mut a.world, who) })
+}
+
+priv fn App.command(mut a: App, conn: u64, who: srv.live.Actor, id: u64, move command: model.Command, done: Option<jobs.Done>) needs { sql.Db, jobs.Jobs, std.sys.Clock, std.sys.Random } {
+    let got = try a.do_command(who, command, done)
+    // It may have ended its own sign-in or been cut off while the job ran.
+    if !a.conns.contains(conn) { return }
+    match got {
+        .Ok(.Yes(reply)) => a.world.send(conn, .Yes { id, reply: reply.clone() })
+        .Ok(.Later(job)) => {
+            let waits = Waiting.Command { conn, who: who.clone(), id, command }
+            if !a.submit(job, waits) { a.world.send(conn, .No { id, refusal: busy() }) }
+        }
+        .Err(no) => a.world.send(conn, .No { id, refusal: no.clone() })
+    }
+}
+
+/// What to do with the body of a request whose head has arrived.
+pub fn App.expect(mut a: App, r: srv.live.Request) -> srv.live.Plan needs { sql.Db, std.sys.Clock } fails { model.Refusal } {
+    a.world.act<srv.live.Plan>(.None) { mut w =>
+        let who = srv.accounts.who(w, r.token)?
+        plan(mut w, who, r)? ?? .Read { most: 65_536 }
+    } catch {
+        sql.Error.Connection | sql.Error.Busy | sql.Error.Timeout | sql.Error.UniqueViolation | sql.Error.ForeignKeyViolation | sql.Error.Constraint
+        | sql.Error.Syntax { .. } | sql.Error.NotFound | sql.Error.Decode | sql.Error.Transaction | sql.Error.MigrationMismatch { .. }
+        | sql.Error.Usage | sql.Error.Internal => fail model.Refusal.Broken
+        no => fail no
+    }
+}
+
+/// A whole request. `conn` is the number under which its answer appears in `take_answers`.
+pub fn App.receive(mut a: App, conn: u64, move r: srv.live.Request) needs { sql.Db, jobs.Jobs, std.sys.Clock, std.sys.Random } { a.answer(conn, move r, .None) }
+
+priv fn App.answer(mut a: App, conn: u64, move r: srv.live.Request, done: Option<jobs.Done>) needs { sql.Db, jobs.Jobs, std.sys.Clock, std.sys.Random } {
+    let got = try a.do_request(r, done)
+    match got {
+        .Ok(.Later(job)) => { if !a.submit(job, Waiting.Request { conn, request: r }) { a.answers.push((conn, refused(busy()))) } }
+        .Ok(answer) => a.answers.push((conn, answer.clone()))
+        .Err(no) => a.answers.push((conn, refused(no)))
+    }
+}
+
+priv fn App.do_command(mut a: App, who: srv.live.Actor, command: model.Command, done: Option<jobs.Done>) -> srv.live.Answer needs { sql.Db, std.sys.Clock, std.sys.Random } fails { model.Refusal } {
+    a.world.act<srv.live.Answer>(done) { mut w => handle(mut w, who, command.clone())? } catch {
+        sql.Error.Connection | sql.Error.Busy | sql.Error.Timeout | sql.Error.UniqueViolation | sql.Error.ForeignKeyViolation | sql.Error.Constraint
+        | sql.Error.Syntax { .. } | sql.Error.NotFound | sql.Error.Decode | sql.Error.Transaction | sql.Error.MigrationMismatch { .. }
+        | sql.Error.Usage | sql.Error.Internal => fail model.Refusal.Broken
+        no => fail no
+    }
+}
+
+priv fn App.do_request(mut a: App, r: srv.live.Request, done: Option<jobs.Done>) -> srv.live.Response needs { sql.Db, std.sys.Clock, std.sys.Random } fails { model.Refusal } {
+    a.world.act<srv.live.Response>(done) { mut w =>
+        let who = srv.accounts.who(w, r.token)?
+        let .Some(answer) = request(mut w, who, r)? else { fail model.Refusal.Missing }
+        answer
+    } catch {
+        sql.Error.Connection | sql.Error.Busy | sql.Error.Timeout | sql.Error.UniqueViolation | sql.Error.ForeignKeyViolation | sql.Error.Constraint
+        | sql.Error.Syntax { .. } | sql.Error.NotFound | sql.Error.Decode | sql.Error.Transaction | sql.Error.MigrationMismatch { .. }
+        | sql.Error.Usage | sql.Error.Internal => fail model.Refusal.Broken
+        no => fail no
+    }
+}
+
+/// The answer to a request that is not done.
+pub fn refused(no: model.Refusal) -> srv.live.Response { .Json { status: srv.live.status_of(no), body: std.json.encode(no) } }
+
+priv fn busy() -> model.Refusal { .TooOften { wait_ms: 1000 } }
+
+/// False when too much is waiting already.
+priv fn App.submit(mut a: App, job: jobs.Job, move who: Waiting) -> bool needs { jobs.Jobs } {
+    if a.waiting.len() >= JOBS_MOST { return false }
+    a.tickets += 1
+    a.waiting.insert(a.tickets, move who)
+    jobs.Jobs.submit(a.tickets, job.clone())
+    true
+}
+
+/// Goes on with everything whose job is finished.
+pub fn App.work_off(mut a: App) needs { sql.Db, jobs.Jobs, std.sys.Clock, std.sys.Random } {
+    while jobs.Jobs.finished() is .Some((ticket, done)) {
+        let .Some(waits) = a.waiting.remove(ticket) else { continue }
+        match move waits {
+            .Command { conn, who, id, command } => { if a.conns.contains(conn) { a.command(conn, who, id, command.clone(), .Some(done)) } }
+            .Request { conn, request } => a.answer(conn, request.clone(), .Some(done))
+        }
+    }
+}
+
+/// Clears up. The edge calls it once a minute.
+pub fn App.clear_up(mut a: App) needs { sql.Db, std.sys.Clock, std.sys.Fs } {
+    if a.backing_up { return }
+    a.world.forget_sessions()
+    // The next minute tries again; `store.Reported` says what was wrong.
+    let _: Option<()> = try a.world.act<()>(.None) { mut w =>
+        store.forget_keys(srv.live.now_ms() - KEYS_KEPT_MS)?
+        tick(mut w)?
+    }
+}

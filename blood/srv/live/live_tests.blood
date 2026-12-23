@@ -1,0 +1,211 @@
+namespace srv.live
+
+priv fn renamed(s: Stage, name: str) -> model.Event {
+    .Server(.Changed(model.Server { id: s.server, name: name.clone(), owner: s.till.user }))
+}
+
+priv fn refusal(w: World, who: Actor, place: Place) -> Option<model.Refusal> {
+    let got = try need(w, who, .Manage, place)
+    got.err()
+}
+
+test "members see and write, only the owner manages, and others see nothing" {
+    provide { std.sys.Clock.Test, Dice, sql.sqlite.Memory, store.Single } {
+        let s = Stage.open([])?
+        let w = s.world
+        for place in [Place.Server(s.server), Place.Room(s.text)] {
+            assert may(w, s.till.user, .Manage, place) && may(w, s.till.user, .Moderate, place)
+            assert may(w, s.rafi.user, .See, place) && !may(w, s.rafi.user, .Manage, place) && !may(w, s.rafi.user, .Moderate, place)
+            assert !may(w, s.eva.user, .See, place)
+        }
+        assert may(w, s.rafi.user, .Write, .Room(s.text)) && !may(w, s.eva.user, .Write, .Room(s.text))
+        assert refusal(w, s.till, .Server(s.server)) == .None
+        assert refusal(w, s.rafi, .Server(s.server)) == .Some(.Forbidden)
+        assert refusal(w, s.eva, .Server(s.server)) == .Some(.Missing)
+        assert !may(w, s.till.user, .See, .Room(model.Id<model.Room> { n: 5 }))
+    }
+}
+
+test "nobody writes into a category" {
+    provide { std.sys.Clock.Test, Dice, sql.sqlite.Memory, store.Single } {
+        let s = Stage.open([])?
+        let id: model.Id<model.Room> = s.world.new_id()
+        s.world.put_room(model.Room { id, kind: .Category, name: "Voice channels", server: .Some(s.server) })?
+        assert may(s.world, s.till.user, .See, .Room(id)) && !may(s.world, s.till.user, .Write, .Room(id))
+    }
+}
+
+priv fn tell(mut w: World, audience: Audience, event: model.Event) needs { sql.Db } fails { sql.Error } {
+    w.act<()>(.None) { mut w => w.tell(audience.clone(), event.clone()) }?
+}
+
+test "an event reaches those who may see its room, in order and once" {
+    provide { std.sys.Clock.Test, Dice, sql.sqlite.Memory, store.Single } {
+        let s = Stage.open([])?
+        let one = renamed(s, "One")
+        let two = renamed(s, "Two")
+        tell(mut s.world, .Server(s.server), one)?
+        tell(mut s.world, .User(s.eva.user), two)?
+        assert s.heard(s.till.clone())? == [one.clone()]
+        assert s.heard(s.rafi.clone())? == [move one]
+        assert s.heard(s.eva.clone())? == [move two]
+        assert s.heard(s.rafi.clone())?.is_empty()
+    }
+}
+
+test "a person's change reaches everybody who shares a server with them" {
+    provide { std.sys.Clock.Test, Dice, sql.sqlite.Memory, store.Single } {
+        let s = Stage.open([])?
+        let seen = renamed(s, "Seen")
+        tell(mut s.world, .Near(s.rafi.user), seen)?
+        assert s.heard(s.rafi.clone())?.len() == 1
+        assert s.heard(s.till.clone())?.len() == 1
+        assert s.heard(s.eva.clone())?.is_empty()
+    }
+}
+
+test "a command that fails leaves nothing in the database, in memory or with others" {
+    provide { std.sys.Clock.Test, Dice, sql.sqlite.Memory, store.Single } {
+        let s = Stage.open([])?
+        let id: model.Id<model.Room> = s.world.new_id()
+        let server = s.server
+        let event = renamed(s, "Gone")
+        let got: Option<()> = try s.world.act<()>(.None) { mut w =>
+            w.put_room(model.Room { id, kind: .Text, name: "gone", server: .Some(server) })?
+            w.tell(.Server(server), event.clone())
+            fail model.Refusal.Forbidden
+        }
+        assert got is .None
+        assert !s.world.rooms.contains(id)
+        assert s.world.rooms.len() == 2
+        assert sql"SELECT count(*) FROM rooms".scalar<i64>()? == 2
+        assert s.heard(s.till.clone())?.is_empty()
+    }
+}
+
+test "a new start reads the same community, and its ids go on growing when the clock stepped back" {
+    provide { std.sys.Clock.Test, Dice, sql.sqlite.Memory, store.Single } {
+        let s = Stage.open([])?
+        std.sys.Clock.Test.advance(std.time.nanos((EPOCH_MS + 7_200_000).to_u64() * 1_000_000))
+        for kind in [model.RoomKind.Forum, .Post, .Category, .Direct, .Group] {
+            let id: model.Id<model.Room> = s.world.new_id()
+            s.world.put_room(model.Room { id, kind, name: "x", server: .Some(s.server), place: id.n })?
+        }
+        let last: model.Id<model.Room> = s.world.act<model.Id<model.Room>>(.None) { mut w => w.new_id() }?
+        // A clock of its own, which stands at 1970.
+        provide { std.sys.Clock.Test } {
+            let again = World.open(Settings {})?
+            assert again.rooms_of(s.server) == s.world.rooms_of(s.server)
+            assert again.people_of([s.eva.user, s.till.user, s.eva.user]) == s.world.people_of([s.eva.user, s.till.user])
+            assert may(again, s.rafi.user, .See, .Room(s.text)) && !may(again, s.eva.user, .See, .Room(s.text))
+            let next: model.Id<model.Room> = again.new_id()
+            assert next.n == last.n + 1
+        }
+    }
+}
+
+priv fn say(mut s: Stage, name: str) needs { sql.Db } fails { sql.Error } {
+    let event = renamed(s, name)
+    tell(mut s.world, .Server(s.server), event)?
+}
+
+/// The texts for one connection, taken out of everything the server wants to send.
+priv fn texts_for(mut w: World, conn: u64) -> Vec<str> {
+    let mine: Vec<str> = []
+    for o in w.take_out() { if o is .Text { conn: c, text } && c == conn { mine.push(text.clone()) } }
+    mine
+}
+
+test "a client that comes back hears exactly what it missed" {
+    provide { std.sys.Clock.Test, Dice, sql.sqlite.Memory, store.Single } {
+        let s = Stage.open([])?
+        let session = s.world.enter(77, s.rafi.clone())
+        say(mut s, "One")?
+        say(mut s, "Two")?
+        let _ = s.world.take_out()
+        s.world.leave(77)
+        say(mut s, "Three")?
+        assert texts_for(mut s.world, 77).is_empty()
+        // It heard the first event before the connection broke, not the second one.
+        assert s.world.come_back(78, s.rafi, model.Seen { session: session.clone(), seq: 1 })
+        let got = texts_for(mut s.world, 78)
+        assert got == [
+            std.json.encode(model.FromServer.Back { seq: 1 })
+            std.json.encode(model.FromServer.Event { seq: 2, event: renamed(s, "Two") })
+            std.json.encode(model.FromServer.Event { seq: 3, event: renamed(s, "Three") })
+        ]
+        say(mut s, "Four")?
+        assert texts_for(mut s.world, 78) == [std.json.encode(model.FromServer.Event { seq: 4, event: renamed(s, "Four") })]
+    }
+}
+
+test "nobody comes back to a session that is not theirs, that is gone, or that missed too much" {
+    provide { std.sys.Clock.Test, Dice, sql.sqlite.Memory, store.Single } {
+        let s = Stage.open([])?
+        let session = s.world.enter(77, s.rafi.clone())
+        assert !s.world.come_back(78, s.till, model.Seen { session: session.clone(), seq: 0 })
+        assert !s.world.come_back(78, s.rafi, model.Seen { session: "made up", seq: 0 })
+        assert !s.world.come_back(78, s.rafi, model.Seen { session: session.clone(), seq: 9 })
+        s.world.leave(77)
+        for _ in 0..2 * EVENTS_KEPT + 1 { say(mut s, "x")? }
+        assert !s.world.come_back(78, s.rafi, model.Seen { session: session.clone(), seq: 0 })
+        assert s.world.come_back(78, s.rafi, model.Seen { session: session.clone(), seq: EVENTS_KEPT + 1 })
+        s.world.leave(78)
+        std.sys.Clock.Test.advance(std.time.nanos((SESSION_WAITS_MS + 1).to_u64() * 1_000_000))
+        s.world.forget_sessions()
+        assert !s.world.come_back(79, s.rafi, model.Seen { session: session.clone(), seq: EVENTS_KEPT + 1 })
+    }
+}
+
+test "a client that missed too many bytes starts afresh" {
+    provide { std.sys.Clock.Test, Dice, sql.sqlite.Memory, store.Single } {
+        let s = Stage.open([])?
+        let session = s.world.enter(77, s.rafi.clone())
+        s.world.leave(77)
+        let long = "x".repeat(100_000)
+        for _ in 0..11 { say(mut s, long)? }
+        assert !s.world.come_back(78, s.rafi, model.Seen { session: session.clone(), seq: 0 })
+        assert s.world.come_back(78, s.rafi, model.Seen { session, seq: 1 })
+    }
+}
+
+test "the end of a sign-in closes its connections and only those" {
+    provide { std.sys.Clock.Test, Dice, sql.sqlite.Memory, store.Single } {
+        let s = Stage.open([])?
+        s.world.end_sign_in(s.rafi.sign_in)
+        assert s.world.take_out() == [Out.Close { conn: conn_of(s.rafi) }]
+        assert s.world.connected() == [s.till.sign_in, s.eva.sign_in]
+    }
+}
+
+test "tape: a tail keeps its newest entries and forgets only older ones" (_seed: u64, mut t: std.Tape) {
+    let most = t.uint_span(1, 9)
+    let tail: Tail<u64> = Tail.new(most)
+    for n in 0..t.uint_span(0, 60) {
+        assert tail.end() == n
+        tail.push(n * 3)
+        for back in 0..n + 1 {
+            let got = tail.get(n - back)
+            if back < most { assert got == .Some((n - back) * 3) }
+            if back >= 2 * most { assert got == .None }
+            assert got is .None || got == .Some((n - back) * 3)
+        }
+    }
+    assert tail.get(tail.end()) == .None
+}
+
+test "only pages of this server are trusted, and on one's own computer all its names" {
+    let far = Settings { public: "https://chat.example.org" }
+    assert far.trusts("https://chat.example.org") && far.trusts("")
+    for origin in ["https://evil.example", "http://chat.example.org", "https://chat.example.org.evil.example", "null", "http://localhost:8080"] { assert !far.trusts(origin) }
+    let near = Settings { public: "http://localhost:8080" }
+    assert near.is_local() && near.trusts("http://127.0.0.1:8080") && near.trusts("http://[::1]:8080")
+    for origin in ["http://localhost:8081", "http://localhost", "http://localhost.evil.example:8080", "https://localhost:8080"] { assert !near.trusts(origin) }
+    assert !Settings { public: "http://chat.example.org" }.is_local()
+}
+
+test "a value of a query is read with its escapes" {
+    let r = Request { method: .Post, path: "/api/files", query: "x=1&name=M%C3%BCll%20a+b.png" }
+    assert r.asked("name") == .Some("Müll a b.png")
+    assert r.asked("nam") == .None
+}

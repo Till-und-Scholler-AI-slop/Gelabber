@@ -1,0 +1,227 @@
+/// From answers of the application to bytes, and the sending of them.
+namespace edge
+
+/// What the connection does once the answer is out.
+priv fn next_mode(p: Peer) -> Mode { if p.keep { .Sending } else { .Closing { linger: true } } }
+
+/// Refuses a request. If its body is still on the way, the connection cannot be used again.
+priv fn refuse(mut e: Edge, i: u64, no: model.Refusal) needs { std.sys.Fs } {
+    e.peers[i].keep = false
+    reply(mut e, i, srv.app.refused(no))
+}
+
+/// Writes the answer into the peer's buffer.
+priv fn reply(mut e: Edge, i: u64, r: srv.live.Response) needs { std.sys.Fs } {
+    close_file(mut e, i)
+    drop_part(mut e, i)
+    e.peers[i].until = e.now.ms + IDLE_MS
+    match r {
+        .Json { status, body, cookie } => {
+            start(mut e, i, status)
+            field(mut e.peers[i].tx, "Content-Type", "application/json")
+            field(mut e.peers[i].tx, "Cache-Control", "no-store")
+            if cookie is .Some(token) { field(mut e.peers[i].tx, "Set-Cookie", cookie_of(e.app.world.settings, token)) }
+            finish(mut e, i, body.len())
+            if !e.peers[i].head_only { e.peers[i].tx.push_str(body) }
+            e.peers[i].mode = next_mode(e.peers[i])
+        }
+        .File(f) => file(mut e, i, f)
+        // `srv.app` waits for jobs itself.
+        .Later(_) => refuse(mut e, i, .Broken)
+    }
+}
+
+/// The browser keeps the cookie for a year; the server decides how long it is worth something.
+priv fn cookie_of(s: srv.live.Settings, token: str) -> str {
+    let age: u64 = if token.is_empty() { 0 } else { 31_536_000 }
+    let secure = if s.is_local() { "" } else { "; Secure" }
+    "sid=$token; Path=/; Max-Age=$age; HttpOnly; SameSite=Lax$secure"
+}
+
+/// A file of the web client. Every other path without an ending is a page inside the client.
+priv fn page(mut e: Edge, i: u64, r: srv.live.Request) needs { std.sys.Fs } {
+    let found = e.web.find(r.path)
+    if !(r.method is .Get) || found is .None {
+        e.peers[i].keep = e.peers[i].keep && r.length == 0
+        reply(mut e, i, srv.app.refused(.Missing))
+        return
+    }
+    let at = found ?? 0
+    let known = e.peers[i].if_none_match == e.web.all[at].etag
+    start(mut e, i, if known { 304 } else { 200 })
+    field(mut e.peers[i].tx, "ETag", e.web.all[at].etag)
+    field(mut e.peers[i].tx, "Cache-Control", "no-cache")
+    // No other site may show this one in a frame and have people click into it.
+    field(mut e.peers[i].tx, "Content-Security-Policy", "frame-ancestors 'none'")
+    if known { e.peers[i].tx.push_str("\r\n") } else {
+        field(mut e.peers[i].tx, "Content-Type", e.web.all[at].mime)
+        finish(mut e, i, e.web.all[at].bytes.len())
+        if !e.peers[i].head_only { e.peers[i].tx.push_bytes(e.web.all[at].bytes) }
+    }
+    e.peers[i].keep = e.peers[i].keep && r.length == 0
+    e.peers[i].until = e.now.ms + IDLE_MS
+    e.peers[i].mode = next_mode(e.peers[i])
+}
+
+/// An upload. Its bytes never change, so its id is its version.
+priv fn file(mut e: Edge, i: u64, f: model.File) needs { std.sys.Fs } {
+    let etag = "\"${f.id.n}\""
+    if e.peers[i].if_none_match == etag {
+        start(mut e, i, 304)
+        field(mut e.peers[i].tx, "ETag", etag)
+        e.peers[i].tx.push_str("\r\n")
+        e.peers[i].mode = next_mode(e.peers[i])
+        return
+    }
+    let got = try std.sys.Fs.open(e.app.world.settings.file_path(f.id), .Read)
+    let .Ok(fd) = move got else {
+        reply(mut e, i, srv.app.refused(.Missing))
+        return
+    }
+    let size: u64 = std.sys.Fs.size(fd) ?? 0
+    let asked = range_of(e.peers[i].range, size)
+    let (from, to) = asked ?? (0, size)
+    let status: u16 = if asked is .None { 200 } else if from < to { 206 } else { 416 }
+    start(mut e, i, status)
+    if status == 416 { field(mut e.peers[i].tx, "Content-Range", "bytes */$size") }
+    if status == 206 { field(mut e.peers[i].tx, "Content-Range", "bytes $from-${to - 1}/$size") }
+    // `jobs` read the type from the bytes. Everything a browser could run comes as a download.
+    let shown = f.mime.starts_with("image/") || f.mime.starts_with("video/") || f.mime.starts_with("audio/")
+    field(mut e.peers[i].tx, "Content-Type", if shown { f.mime } else { "application/octet-stream" })
+    let name = ""
+    std.enc.push_percent(mut name, f.name, .Component)
+    field(mut e.peers[i].tx, "Content-Disposition", "${if shown { "inline" } else { "attachment" }}; filename*=UTF-8''$name")
+    field(mut e.peers[i].tx, "Accept-Ranges", "bytes")
+    field(mut e.peers[i].tx, "ETag", etag)
+    // Who may see it can change, so the browser asks again and gets a short 304.
+    field(mut e.peers[i].tx, "Cache-Control", "private, no-cache")
+    finish(mut e, i, to - from)
+    if e.peers[i].head_only || from == to {
+        std.sys.Fs.close_quiet(move fd)
+        e.peers[i].mode = next_mode(e.peers[i])
+        return
+    }
+    close_some(std.mem.replace(mut e.files[i], .Some(move fd)))
+    e.peers[i].mode = .Download { at: from, end: to }
+}
+
+priv fn start(mut e: Edge, i: u64, status: u16) {
+    e.peers[i].tx.push_str("HTTP/1.1 $status \r\n")
+    e.peers[i].tx.push_bytes(e.now.date)
+    e.peers[i].tx.push_str("X-Content-Type-Options: nosniff\r\n")
+    if !e.peers[i].keep { e.peers[i].tx.push_str("Connection: close\r\n") }
+}
+
+priv fn finish(mut e: Edge, i: u64, length: u64) { e.peers[i].tx.push_str("Content-Length: $length\r\n\r\n") }
+
+/// Leaves a field out rather than let a line break in a value start a new one.
+priv fn field(mut tx: std.bytes.Bytes, name: str, value: str) {
+    for k in 0..value.len() { if value.byte(k) < 32 || value.byte(k) == 127 { return } }
+    tx.push_str("$name: $value\r\n")
+}
+
+/// `bytes=10-19`, `bytes=10-` and `bytes=-5` as a half-open range of a file of `size` bytes, empty
+/// when it lies outside. More than one range, or anything odd, gives the whole file, as RFC 9110 allows.
+priv fn range_of(text: str, size: u64) -> Option<(u64, u64)> {
+    if !text.starts_with("bytes=") || text.contains(",") { return .None }
+    let spec: str = text[6..].clone()
+    let p = spec.split("-")
+    if p.len() != 2 { return .None }
+    let from: Option<u64> = try std.num.parse_u64(p[0])
+    let to: Option<u64> = try std.num.parse_u64(p[1])
+    if from is .Some(a) {
+        if p[1].len() > 0 && to is .None { return .None }
+        if a >= size { return .Some((0, 0)) }
+        let b = if to is .Some(last) && last < size { last + 1 } else { size }
+        return if a < b { .Some((a, b)) } else { .None }
+    }
+    if p[0].len() > 0 || to is .None { return .None }
+    .Some((size - std.num.min(to ?? 0, size), size))
+}
+
+/// Sends what is waiting, fetches the next piece of a download, and tells the poller what this
+/// connection waits for.
+priv fn settle(mut e: Edge, i: u64) needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock } {
+    if e.fds[i] is .None { return }
+    loop {
+        match push(mut e, i) {
+            .Failed => {
+                drop_peer(mut e, i)
+                return
+            }
+            .Full => break
+            .Empty => {}
+        }
+        match e.peers[i].mode {
+            .Sending => {
+                e.peers[i].mode = .Head
+                e.peers[i].until = e.now.ms + IDLE_MS
+                if e.peers[i].rx.len() > e.peers[i].at { e.ready.push(i) }
+                break
+            }
+            .Download { at, end } => {
+                if at == end {
+                    close_file(mut e, i)
+                    e.peers[i].mode = next_mode(e.peers[i])
+                    continue
+                }
+                let n: u64 = match e.files[i] { .Some(f) => std.sys.Fs.read_at(f, at, std.num.min(FILE_PIECE, end - at), mut e.peers[i].tx) ?? 0, .None => 0 }
+                // A file that got shorter cannot keep the promised length.
+                if n == 0 {
+                    drop_peer(mut e, i)
+                    return
+                }
+                e.peers[i].mode = .Download { at: at + n, end }
+                e.peers[i].until = e.now.ms + BODY_MS
+            }
+            .Closing { linger } => {
+                if !linger {
+                    drop_peer(mut e, i)
+                    return
+                }
+                e.peers[i].mode = .Lingering
+                e.peers[i].until = e.now.ms + CLOSE_MS
+                break
+            }
+            _ => break
+        }
+    }
+    arm(mut e, i)
+}
+
+@derive(Copy)
+priv enum Pushed { Empty, Full, Failed }
+
+priv fn push(mut e: Edge, i: u64) -> Pushed needs { std.sys.Net } {
+    while e.peers[i].sent < e.peers[i].tx.len() {
+        let got = match e.fds[i] { .Some(fd) => try std.sys.Net.send_from(fd, e.peers[i].tx, e.peers[i].sent), .None => return .Failed }
+        match got {
+            .Ok(n) => e.peers[i].sent += n
+            .Err(no) => return if no.kind is .WouldBlock { .Full } else { .Failed }
+        }
+    }
+    if e.peers[i].tx.cap() > 4096 { e.peers[i].tx = std.bytes.Bytes.new() } else { e.peers[i].tx.clear() }
+    e.peers[i].sent = 0
+    .Empty
+}
+
+priv fn arm(mut e: Edge, i: u64) needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock } {
+    let want = std.sys.Interest.empty()
+    if hungry(e.peers[i]) { want = want.with(.Readable) }
+    if e.peers[i].tx.len() > e.peers[i].sent { want = want.with(.Writable) }
+    let was = e.peers[i].armed
+    if want == was { return }
+    e.peers[i].armed = want
+    let t = std.sys.Token { raw: number(i, e.peers[i].gen) }
+    let ok = match e.fds[i] {
+        .None => true
+        .Some(fd) => {
+            // The poller refuses an empty interest, so a connection that waits for a job leaves it.
+            let done = if want.is_empty() { try std.sys.Poll.deregister_fd(mut e.poller, fd.borrow()) }
+                else if was.is_empty() { try std.sys.Poll.register_fd(mut e.poller, fd.borrow(), t, want) }
+                else { try std.sys.Poll.modify_fd(mut e.poller, fd.borrow(), t, want) }
+            done.is_ok()
+        }
+    }
+    if !ok { drop_peer(mut e, i) }
+}

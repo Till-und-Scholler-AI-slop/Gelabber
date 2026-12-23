@@ -1,0 +1,371 @@
+/// Requests, uploads, downloads and the ends of connections, on the same simulated computer as
+/// `edge_tests.blood`.
+namespace edge
+
+/// The first bytes of a picture two points wide and one high, as `jobs` wants them, and filler.
+priv fn picture(size: u64) -> Vec<u8> {
+    let bytes = std.enc.hex_decode_vec("47494638396102000100800000000000ffffff2c000000000200010000020204") ?? []
+    bytes.append_copy([0x0A, 0x00, 0x3B])
+    for i in bytes.len()..size { bytes.push((i * 7 % 251).to_u8()) }
+    bytes
+}
+
+test "a picture is uploaded over a bad network, sent, and loaded whole and in parts" (seed: u64) {
+    provide { Sims } {
+        std.sim.Env.seed(seed)
+        provide { Host, sql.sqlite.Memory } {
+            let e = open(options())?
+            defer e.close()
+            let token = register(mut e, "till")?
+            let till = edge.client.Person.new(PORT, token)
+            defer till.close()
+            let (_, room) = found(mut e, mut till)?
+            bad_network(0)
+            let w = edge.client.Wire.connect(PORT)?
+            defer w.close()
+            let bytes = picture(90_000)
+            let up = ask(mut e, mut w, "POST", "/api/files?name=K%C3%A4se.gif", token, "Content-Type: image/gif\r\n", bytes)?
+            assert up.status == 201
+            let f = std.json.decode<model.File>(up.text())?
+            assert f == model.File { id: f.id, name: "Käse.gif", mime: "image/gif", size: 90_000, width: 2, height: 1 }
+            let sent = done(mut e, mut till, .Message(.Send { key: "k", room, text: "", files: [f.id] }))?
+            assert sent is .Message(.Sent(m)) && m.files == [f.clone()]
+
+            let path = "/api/files/${f.id.n}"
+            let whole = ask(mut e, mut w, "GET", path, token, "", [])?
+            assert whole.status == 200 && whole.body == bytes && whole.field("Content-Type") == "image/gif"
+            assert whole.field("Content-Disposition") == "inline; filename*=UTF-8''K%C3%A4se.gif"
+            let part = ask(mut e, mut w, "GET", path, token, "Range: bytes=70000-79999\r\n", [])?
+            assert part.status == 206 && part.body == bytes.slice(70_000, 80_000) && part.field("Content-Range") == "bytes 70000-79999/90000"
+            assert ask(mut e, mut w, "GET", path, token, "Range: bytes=90000-\r\n", [])?.status == 416
+            assert ask(mut e, mut w, "GET", path, token, "If-None-Match: ${whole.field("ETag")}\r\n", [])?.status == 304
+            // Somebody who is not in the server does not learn that the file exists.
+            let eva = register(mut e, "eva")?
+            assert ask(mut e, mut w, "GET", path, eva, "", [])?.status == 404
+            assert ask(mut e, mut w, "GET", path, "", "", [])?.status == 401
+        }
+    }
+}
+
+test "what a browser could run comes as a download, and a lie about the type is refused" {
+    provide { Sims } {
+        std.sim.Env.seed(1)
+        provide { Host, sql.sqlite.Memory } {
+            let e = open(options())?
+            defer e.close()
+            let token = register(mut e, "till")?
+            let w = edge.client.Wire.connect(PORT)?
+            defer w.close()
+            let up = ask(mut e, mut w, "POST", "/api/files?name=a.html", token, "Content-Type: text/html\r\n", std.bytes.of_str("<script>alert(1)</script>"))?
+            let f = std.json.decode<model.File>(up.text())?
+            let got = ask(mut e, mut w, "GET", "/api/files/${f.id.n}", token, "", [])?
+            assert got.field("Content-Type") == "application/octet-stream" && got.field("X-Content-Type-Options") == "nosniff"
+            assert got.field("Content-Disposition") == "attachment; filename*=UTF-8''a.html"
+            let lie = ask(mut e, mut w, "POST", "/api/files?name=a.png", token, "Content-Type: image/png\r\n", std.bytes.of_str("<script>"))?
+            assert lie.status == 422 && std.json.decode<model.Refusal>(lie.text())? == .Bad { field: .Files, why: .Wrong }
+            // Nothing is left of the refused one.
+            assert std.sys.Fs.list("/data/files")?.len() == 1
+        }
+    }
+}
+
+test "an upload that breaks off leaves nothing, and a too large one is refused at its head" {
+    provide { Sims } {
+        std.sim.Env.seed(1)
+        provide { Host, sql.sqlite.Memory } {
+            let e = open(options())?
+            defer e.close()
+            let token = register(mut e, "till")?
+            if true {
+                let w = edge.client.Wire.connect(PORT)?
+                defer w.close()
+                w.talk.write(std.bytes.of_str("POST /api/files?name=x HTTP/1.1\r\nHost: test\r\nCookie: sid=$token\r\nContent-Length: 100\r\n\r\nhalf"))
+                for _ in 0..5 {
+                    w.pump()
+                    e.turn(5)?
+                }
+                assert std.sys.Fs.list("/data/files")?.len() == 1
+            }
+            for _ in 0..5 { e.turn(5)? }
+            assert std.sys.Fs.list("/data/files")?.is_empty()
+            let big = edge.client.Wire.connect(PORT)?
+            defer big.close()
+            big.talk.write(std.bytes.of_str("POST /api/files?name=x HTTP/1.1\r\nHost: test\r\nCookie: sid=$token\r\nContent-Length: 100001\r\n\r\n"))
+            assert answer(mut e, mut big)?.status == 422
+            assert std.sys.Fs.list("/data/files")?.is_empty()
+        }
+    }
+}
+
+test "after a power cut every upload that was answered is there, and no half of another" (seed: u64) {
+    provide { Sims } {
+        std.sim.Env.seed(seed)
+        provide { std.sim.SimClock, std.sys.SimFs } { std.sys.Fs.make_dir_all("/data")? }
+        let token = ""
+        let kept: Vec<(model.File, Vec<u8>)> = []
+        for boot in 0..3 {
+            provide { Host, sql.sqlite.Open("/data/gelabber.db", trusted: true) } {
+                let e = open(options())?
+                defer e.close()
+                if boot == 0 { token = register(mut e, "till")? }
+                let w = edge.client.Wire.connect(PORT)?
+                defer w.close()
+                for (f, bytes) in kept { assert ask(mut e, mut w, "GET", "/api/files/${f.id.n}", token, "", [])?.body == bytes }
+                // The cut may have come between the last step of an upload and its answer.
+                for f in std.sys.Fs.list("/data/files")? {
+                    let .Some(held) = store.find_file(model.Id<model.File> { n: std.num.parse_i64(f.name)? })? else { assert false }
+                    assert std.sys.Fs.read("/data/files/${f.name}")?.len() == held.file.size.to_u64()
+                }
+                for n in 0..1 + (seed + boot) % 4 {
+                    let bytes = picture(3000 + 1000 * n)
+                    let up = ask(mut e, mut w, "POST", "/api/files?name=x.gif", token, "", bytes)?
+                    assert up.status == 201
+                    kept.push((std.json.decode<model.File>(up.text())?, bytes))
+                }
+                w.talk.request("POST", "/api/files?name=y.gif", token, "", picture(50_000))
+                for _ in 0..(seed + boot) % 3 {
+                    w.pump()
+                    e.turn(5)?
+                }
+                std.sim.Env.disk_crash()
+            }
+        }
+    }
+}
+
+/// The status of a live connection and of a sign-out from a page at `origin`.
+priv fn from_page(mut e: Edge, origin: str, token: str) -> (u16, u16) needs { Works, std.test.Asserts } fails { std.sys.IoError } {
+    let w = edge.client.Wire.connect(PORT)?
+    defer w.close()
+    w.talk.upgrade(token, origin)
+    let upgraded = answer(mut e, mut w)?.status
+    let other = edge.client.Wire.connect(PORT)?
+    defer other.close()
+    (upgraded, ask(mut e, mut other, "POST", "/api/sign-out", token, "Origin: $origin\r\n", [])?.status)
+}
+
+test "OPS-098 another site can neither change anything nor listen" {
+    provide { Sims } {
+        std.sim.Env.seed(1)
+        provide { Host, sql.sqlite.Memory } {
+            let e = open(options())?
+            defer e.close()
+            let token = register(mut e, "till")?
+            for bad in ["https://evil.example", "http://localhost:8081", "https://localhost:8080"] { assert from_page(mut e, bad, token)? == (403, 403) }
+            // A program says no origin.
+            let w = edge.client.Wire.connect(PORT)?
+            defer w.close()
+            w.talk.upgrade(token, "")
+            assert answer(mut e, mut w)?.status == 101
+            assert from_page(mut e, "http://localhost:8080", token)? == (101, 200)
+        }
+    }
+}
+
+test "a live connection without a session says so and ends" {
+    provide { Sims } {
+        std.sim.Env.seed(1)
+        provide { Host, sql.sqlite.Memory } {
+            let e = open(options())?
+            defer e.close()
+            let w = edge.client.Wire.connect(PORT)?
+            defer w.close()
+            w.talk.upgrade("made-up", "")
+            assert answer(mut e, mut w)?.status == 101
+            for _ in 0..5 {
+                w.pump()
+                e.turn(5)?
+            }
+            assert w.talk.hear() == .Some(std.json.encode(model.FromServer.No { id: 0, refusal: .SignedOut }))
+            assert w.talk.hear() is .None && w.talk.over
+        }
+    }
+}
+
+test "signing out ends the live connection of that sign-in" {
+    provide { Sims } {
+        std.sim.Env.seed(1)
+        provide { Host, sql.sqlite.Memory } {
+            let e = open(options())?
+            defer e.close()
+            let token = register(mut e, "till")?
+            let till = edge.client.Person.new(PORT, token)
+            defer till.close()
+            settle_down(mut e, mut till)?
+            assert e.sockets() == 1
+            let w = edge.client.Wire.connect(PORT)?
+            defer w.close()
+            let out = ask(mut e, mut w, "POST", "/api/sign-out", token, "", [])?
+            assert out.status == 200 && out.field("Set-Cookie") == "sid=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax"
+            e.turn(5)?
+            assert e.sockets() == 0
+        }
+    }
+}
+
+/// The simulated network takes any amount of data, so this layer plays the full socket buffer of
+/// one connection.
+priv shareable service Stuck {
+    fn block(fd: i32)
+    fn blocked() -> i32
+}
+priv layer StuckFd(): Stuck {
+    let stuck: std.sync.Atomic<i32> = std.sync.Atomic.new<i32>(-1)
+    fn block(fd: i32) { stuck.store(fd, .Relaxed) }
+    fn blocked() -> i32 { stuck.load(.Relaxed) }
+}
+priv layer FullPipe: std.sys.Net needs { std.sys.Net, Stuck } {
+    fn send_from(fd: std.os.Fd, tx: std.bytes.Bytes, from: u64) -> u64 fails { std.sys.IoError } {
+        if fd.borrow().raw_fd() == Stuck.blocked() { fail std.sys.io(.WouldBlock, "") }
+        std.sys.Net.send_from(fd, tx, from)?
+    }
+    ..
+}
+
+test "a client that stops reading is cut off, the others hear everything, and it catches up later" {
+    provide { Sims } {
+        std.sim.Env.seed(1)
+        provide { std.sim.SimNet, StuckFd, FullPipe, std.sim.SimPoll, std.sim.SimClock, std.sim.SimRandom, std.sys.SimFs, store.Single, jobs.Jobs.Inline, sql.sqlite.Memory } {
+            let e = open(Options { behind_most: 50_000, ..options() })?
+            defer e.close()
+            let slow = edge.client.Person.new(PORT, register(mut e, "slow")?)
+            defer slow.close()
+            settle_down(mut e, mut slow)?
+            for i in 0..e.peers.len() { if e.peers[i].mode is .Socket { .. } && e.fds[i] is .Some(fd) { Stuck.block(fd.borrow().raw_fd()) } }
+            let till = edge.client.Person.new(PORT, register(mut e, "till")?)
+            defer till.close()
+            let (server, room) = found(mut e, mut till)?
+            let _ = slow.ask(.Server(.Join { server }))
+            slow.step()
+            let long = "x".repeat(1900)
+            for n in 0..60 { let _ = done(mut e, mut till, send("k$n", room, "$n $long"))? }
+            assert e.stats.cut_off == 1 && e.sockets() == 1 && heard(till).len() == 60
+            Stuck.block(-1)
+            settle_down(mut e, mut slow)?
+            for _ in 0..20 {
+                slow.step()
+                e.turn(5)?
+            }
+            assert slow.faults.is_empty() && slow.returns == 1 && heard(slow) == heard(till)
+        }
+    }
+}
+
+test "a silent client is asked, then dropped, and one that answers stays" {
+    provide { Sims } {
+        std.sim.Env.seed(1)
+        provide { Host, sql.sqlite.Memory } {
+            let e = open(options())?
+            defer e.close()
+            let alive = edge.client.Person.new(PORT, register(mut e, "alive")?)
+            defer alive.close()
+            let silent = edge.client.Person.new(PORT, register(mut e, "silent")?)
+            defer silent.close()
+            settle_down(mut e, mut alive)?
+            settle_down(mut e, mut silent)?
+            assert e.sockets() == 2
+            for _ in 0..600 {
+                e.turn(1000)?
+                alive.step()
+            }
+            assert e.sockets() == 1 && alive.welcomes == 1 && alive.returns == 0
+        }
+    }
+}
+
+priv fn is_open() -> bool needs { std.sys.Net } {
+    let got = try edge.client.Wire.connect(PORT)
+    match move got {
+        .Ok(w) => {
+            w.close()
+            true
+        }
+        .Err(_) => false
+    }
+}
+
+test "stopping says goodbye and lets a running answer finish" {
+    provide { Sims } {
+        std.sim.Env.seed(1)
+        provide { Host, sql.sqlite.Memory } {
+            let e = open(options())?
+            defer e.close()
+            let token = register(mut e, "till")?
+            let till = edge.client.Person.new(PORT, token)
+            defer till.close()
+            settle_down(mut e, mut till)?
+            let w = edge.client.Wire.connect(PORT)?
+            defer w.close()
+            w.talk.write(std.bytes.of_str("POST /api/files?name=x HTTP/1.1\r\nHost: test\r\nCookie: sid=$token\r\nContent-Length: 10\r\n\r\n01234"))
+            for _ in 0..3 {
+                w.pump()
+                e.turn(5)?
+            }
+            e.stop(5000)?
+            e.turn(5)?
+            assert !e.stopped() && e.sockets() == 0
+            assert !is_open()
+            w.talk.write(std.bytes.of_str("56789"))
+            let a = answer(mut e, mut w)?
+            assert a.status == 201 && a.field("Connection") == "close"
+            for _ in 0..700 { if !e.stopped() { e.turn(5)? } }
+            assert e.stopped()
+        }
+    }
+}
+
+test "the web client's files come with a type and a tag, and its pages are its index" {
+    provide { Sims } {
+        std.sim.Env.seed(1)
+        provide { Host, sql.sqlite.Memory } {
+            std.sys.Fs.make_dir_all("/web/js")?
+            std.sys.write_text("/web/index.html", "<!doctype html>")?
+            std.sys.write_text("/web/js/app.js", "start()")?
+            let e = Edge.open(srv.app.App.open(srv.live.Settings { files: "/data/files" })?, Assets.load("/web")?, options())?
+            defer e.close()
+            let w = edge.client.Wire.connect(PORT)?
+            defer w.close()
+            let js = ask(mut e, mut w, "GET", "/js/app.js", "", "", [])?
+            assert js.status == 200 && js.text() == "start()" && js.field("Content-Type") == "text/javascript"
+            assert ask(mut e, mut w, "GET", "/js/app.js", "", "If-None-Match: ${js.field("ETag")}\r\n", [])?.status == 304
+            for path in ["/", "/servers/12/rooms/13"] { assert ask(mut e, mut w, "GET", path, "", "", [])?.text() == "<!doctype html>" }
+            for path in ["/js/gone.js", "/api/gone", "/../data/gelabber.db"] { assert ask(mut e, mut w, "GET", path, "", "", [])?.status == 404 }
+        }
+    }
+}
+
+priv fn dice(sides: u64) -> u64 needs { std.sys.Random } fails { std.os.Errno } { std.sys.Random.bytes(1)?[0].to_u64() % sides }
+
+test "no bytes from a stranger stop the server" (seed: u64) {
+    provide { Sims } {
+        std.sim.Env.seed(seed)
+        provide { Host, sql.sqlite.Memory } {
+            let e = open(options())?
+            defer e.close()
+            let pieces = [
+                "GET / HTTP/1.1\r\n", "POST /api/register HTTP/1.1\r\n", "POST /api/files HTTP/1.1\r\n", "GET /api/socket HTTP/1.1\r\n", "Host: x\r\n", "\r\n", "\r\n\r\n", "Content-Length: 5\r\n",
+                "Content-Length: 99999999999999999999\r\n", "Content-Length: -1\r\n", "Transfer-Encoding: chunked\r\n", "Expect: 100-continue\r\n", "Range: bytes=9-1\r\n", "Cookie: sid=\r\n",
+                "Connection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n", "{\"email\"", "\u{0}\u{1}"
+            ]
+            for _ in 0..1 + dice(6)? {
+                let w = edge.client.Wire.connect(PORT)?
+                defer w.close()
+                for _ in 0..1 + dice(12)? {
+                    if dice(5)? == 0 { w.talk.write(std.sys.Random.bytes(3)?) } else { w.talk.write(std.bytes.of_str(pieces[dice(pieces.len())?])) }
+                }
+                for _ in 0..4 {
+                    w.pump()
+                    e.turn(5)?
+                }
+            }
+            let _ = register(mut e, "till")?
+        }
+    }
+}
+
+test "a part of a file is what RFC 9110 says" {
+    assert range_of("bytes=0-0", 10) == .Some((0, 1)) && range_of("bytes=5-", 10) == .Some((5, 10)) && range_of("bytes=-4", 10) == .Some((6, 10))
+    assert range_of("bytes=2-99", 10) == .Some((2, 10)) && range_of("bytes=-99", 10) == .Some((0, 10))
+    for odd in ["bytes=1-2,4-5", "bytes=x-2", "items=1-2", "bytes=5-2", "bytes=-", "bytes=1-x", ""] { assert range_of(odd, 10) is .None }
+    for outside in ["bytes=10-", "bytes=10-12", "bytes=-0"] { assert range_of(outside, 10) is .Some((a, b)) && a == b }
+}

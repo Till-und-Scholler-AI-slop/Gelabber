@@ -31,3 +31,9 @@ pub fn clean_text(s: str, most: u64) -> str fails { Refusal } {
     }
     out
 }
+
+/// The one-time key of a command that creates something, as the client made it up.
+pub fn check_key(key: str) fails { Refusal } {
+    if key.is_empty() { fail .Bad { field: .Key, why: .Empty } }
+    if key.len() > 64 { fail .Bad { field: .Key, why: .Long } }
+}

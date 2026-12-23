@@ -1,0 +1,107 @@
+/// Tables grow by numbered steps, and every subject counts its own.
+namespace store
+
+/// What one subject keeps. A step is SQL, its statements end with `;`, and once it is released it
+/// never changes: a new need is a new step at the end.
+pub struct Tables { subject: str, steps: Vec<str> }
+
+/// The file was written by a newer version, or a released step was changed.
+@derive(Eq, Show)
+pub struct Mismatch { subject: str, step: u64 }
+
+@derive(sql.Row)
+priv struct Done { step: i64, sum: str }
+
+/// Settings of the connection. `FULL` keeps every answered command through a power cut.
+pub fn prepare() needs { sql.sqlite.Sqlite } fails { sql.Error } {
+    sql.sqlite.Sqlite.pragma_exec("synchronous = FULL")?
+    sql.sqlite.Sqlite.pragma_exec("foreign_keys = ON")?
+}
+
+/// Runs the steps that this database has not seen, each one whole or not at all.
+pub fn bring_up(all: Vec<Tables>) needs { sql.Db } fails { sql.Error, Mismatch } {
+    sql.exec_script("CREATE TABLE IF NOT EXISTS steps(subject TEXT NOT NULL, step INTEGER NOT NULL, sum TEXT NOT NULL, PRIMARY KEY(subject, step)) WITHOUT ROWID")?
+    for t in all {
+        let done = sql"SELECT step, sum FROM steps WHERE subject = ${t.subject} ORDER BY step".query_as<Done>()?
+        if done.len() > t.steps.len() { fail Mismatch { subject: t.subject.clone(), step: done.len() } }
+        for i in 0..t.steps.len() {
+            let sum = std.enc.hex_32(std.crypto.sha256(t.steps[i]))
+            if i < done.len() {
+                if done[i].sum != sum { fail Mismatch { subject: t.subject.clone(), step: i + 1 } }
+                continue
+            }
+            run_step(t.subject, i + 1, t.steps[i], sum)?
+        }
+    }
+}
+
+priv fn run_step(subject: str, step: u64, text: str, sum: str) needs { sql.Db } fails { sql.Error } {
+    sql.tx_write<()> { mut tx =>
+        for statement in text.split(";") {
+            if statement.trim().is_empty() { continue }
+            let _ = tx.exec(sql.unsafe_raw(statement))?
+        }
+        let _ = tx.exec(sql"INSERT INTO steps(subject, step, sum) VALUES($subject, ${step.to_i64()}, $sum)")?
+    }?
+}
+
+/// While a transaction is open, every statement belongs to it. So a function that writes does not
+/// have to know whether somebody around it wants all or nothing.
+pub layer Single: sql.Db needs { sql.Db } {
+    let open: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
+    fn run(tx: sql.TxScope, kind: sql.BatchKind, s: str, params: [sql.Val], stmt_id: u64) -> sql.BatchOut fails { sql.Error } {
+        let now = open.load(.Relaxed)
+        if now != 0 && tx is .Auto { return sql.Db.run(.In(now), kind, s, params, stmt_id)? }
+        sql.Db.run(tx, kind, s, params, stmt_id)?
+    }
+    fn begin(mode: sql.TxMode) -> u64 fails { sql.Error } {
+        let id = sql.Db.begin(mode)?
+        open.store(id, .Relaxed)
+        id
+    }
+    fn commit(tx_id: u64) fails { sql.Error } {
+        sql.Db.commit(tx_id)?
+        open.store(0, .Relaxed)
+    }
+    fn rollback(tx_id: u64) fails { sql.Error } {
+        open.store(0, .Relaxed)
+        sql.Db.rollback(tx_id)?
+    }
+    ..
+}
+
+/// Runs `work` so that everything it writes is kept, or nothing if it fails.
+/// Needs the layer `Single`; without it the first statement fails with `Busy`.
+pub fn whole<T>(work: () -> T from { work } fails E) -> T needs { sql.Db } fails { sql.Error, E } {
+    let id = sql.Db.begin(.Deferred)?
+    let kept = false
+    defer { if !kept { let _ = (try sql.Db.rollback(id)).ok() } }
+    let out = work()?
+    sql.Db.commit(id)?
+    kept = true
+    out
+}
+
+/// Tells the operator which statement failed and how. A value that is taken is an answer, not a fault.
+pub layer Reported: sql.Db needs { sql.Db, std.sys.Stdio } {
+    fn run(tx: sql.TxScope, kind: sql.BatchKind, s: str, params: [sql.Val], stmt_id: u64) -> sql.BatchOut fails { sql.Error } {
+        let got = try sql.Db.run(tx, kind, s, params, stmt_id)
+        if got is .Err(e) && e != .UniqueViolation { std.sys.Stdio.eprintln("database: $e in $s") }
+        got?
+    }
+    ..
+}
+
+@derive(sql.Row)
+priv struct One { id: i64 }
+
+/// The database finds rows for a SELECT through any index, but for an UPDATE or DELETE often only by
+/// their primary key, and reads the whole table otherwise. So ask for the ids first.
+/// `srv/app/scan_tests.blood` finds a statement that forgot it.
+///
+/// The ids a query with one column named `id` finds.
+pub fn ids<K>(q: sql.Query) -> Vec<model.Id<K>> needs { sql.Db } fails { sql.Error } {
+    let out: Vec<model.Id<K>> = []
+    for r in q.query_as<One>()? { out.push(model.Id<K> { n: r.id }) }
+    out
+}

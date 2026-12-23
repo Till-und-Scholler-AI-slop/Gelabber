@@ -168,6 +168,7 @@ path, never through a new name for a part.
 | `f(mut if a { x } else { y })` | an `if` with two calls |
 | `loop { ...; next(n) }`: ends after one round | `let _ = next(n)` as last line, or `while true` |
 | `n.to_u64()` with a negative `n`: huge number | check the sign first |
+| `UPDATE` or `DELETE` whose `WHERE` needs another index than the primary key: right, but reads the whole table | `store.ids` finds the rows, then write by primary key |
 | a slice `[T]` or a closure stored in a struct (release note 61; I could not trigger it) | own the data: `Vec<T>` |
 
 **Old code in the program.** After two calls or two constants change places, `blood build`, `blood run` and
@@ -232,3 +233,39 @@ image; move our fork to the new tag if we have one; `tools/full.sh`; commit `wor
 | `view Vec<T>` to `[T]` compiles (announced for 0.0.21) | the extra `.view_of()` |
 | issue 2519 `fixed` | `BLOOD_QUERY_V2_COLD=1` in `tools/build.sh` |
 | `tools/deps.py` | stays until Blood refuses cycles and undeclared uses itself |
+
+## 8. How to add a subject to the server
+
+`srv/servers` is the smallest whole example, `srv/messages` the one with tables of its own. For a subject `polls`:
+
+1. **What both sides know:** `model/polls.blood` with `Command`, `Reply`, `Event`, `Start` and the limits. One line each in `model/wire.blood`.
+2. **The package** `srv/polls`, its `package.blood` copied from `srv/messages`. The workspace finds the folder by itself.
+3. **One line in each list it needs** in `srv/app/subjects.blood` (`tables`, `handle`, `start`, `request`, `tick`), and a `Dep` in
+   `srv/app/package.blood`. These lists merge by themselves when ten branches add a line. Edit nothing else outside your folder.
+
+```blood
+pub fn handle(mut w: srv.live.World, who: srv.live.Actor, move cmd: model.Server.Command) -> srv.live.Answer
+    needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    match cmd {
+        .AddRoom { key, server, kind, name, parent } => .Yes(.Server(.Added(add_room(mut w, who, key, server, kind, name, parent)?)))
+        ...
+// add_room, shortened
+srv.live.need(w, who, .Manage, .Server(server))?                              // 1. may they?
+if store.made_before(who.user, key)? is .Some(made) { ... }    // 2. sent twice? The same answer, if `made` is one of yours
+let clean = model.Room.clean_name(kind, name)?                                // 3. is the input right?
+w.put_room(room)?                                                             // 4. write
+store.remember(who.user, key, room.id.n, srv.live.now_ms())?
+w.tell(.Server(server), .Server(.Room(room.clone())))                         // 5. tell the others
+```
+
+- **All or nothing.** `fail .Missing` takes back every write and every `tell` of the command. No cleaning up by hand.
+- **Rights** are asked in `srv/live/may.blood` only. `need` says `Missing` to people who may not even see the place.
+- **`World`** holds what everybody needs without a query (people, servers, rooms, members). Change it through `put_…` only, which
+  write the table too. What only you need, read from your table.
+- **Slow work** (`jobs.Job`): answer `.Later(job)`. Then the same command runs again from its first line with `w.job_done()`
+  filled, because the world may have changed. `.ChangePassword` in `srv/accounts/accounts.blood` shows it.
+- **Migrations:** append a step to `tables().steps`. Never change one that is on the branch.
+- **SQL:** `UPDATE` and `DELETE` by primary key only; `store.ids` finds the rows first. Otherwise they read the whole table.
+- **Tests:** `srv.live.Stage` has a server with an owner, a member and a stranger. `ask` and `s.heard(who)` in
+  `srv/servers/servers_tests.blood` run a command and give what a person's client hears. Add your rows and commands to
+  `srv/app/scan_tests.blood`. A whole journey over a bad network goes into `edge/edge_tests.blood`.

@@ -1,0 +1,17 @@
+/// The one event loop: connections, HTTP, WebSockets, uploads, downloads and the web client's files.
+Package {
+    name: "edge"
+    deps: [
+        Dep { name: "model", caps: [.Clock] }
+        Dep { name: "store", caps: [.Clock, .Fs, .Stdio] }
+        Dep { name: "jobs", caps: [.Clock] }
+        Dep { name: "srv.live", caps: [.Clock, .Fs, .Stdio] }
+        Dep { name: "srv.app", caps: [.Clock, .Fs, .Stdio] }
+        Dep { name: "sql", source: .Blood, caps: [.Clock] }
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+    ]
+    test_deps: [
+        Dep { name: "edge.client", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "sql.sqlite", source: .Blood, caps: [.Clock, .Fs, .Stdio] }
+    ]
+}

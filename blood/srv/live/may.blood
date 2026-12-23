@@ -1,0 +1,51 @@
+/// The one place that knows who may do what.
+namespace srv.live
+
+@derive(Copy, Eq, Show)
+pub enum What {
+    See
+    /// Write into a room.
+    Write
+    /// Delete what others wrote.
+    Moderate
+    /// Change the server and its rooms.
+    Manage
+}
+
+@derive(Eq, Show)
+pub enum Place { Server(model.Id<model.Server>), Room(model.Id<model.Room>) }
+
+/// Members see and write, the owner may do everything.
+pub fn may(w: World, who: model.Id<model.User>, what: What, place: Place) -> bool {
+    let kind: Option<model.RoomKind> = .None
+    let server = match place {
+        .Server(id) => id
+        .Room(id) => {
+            let .Some(r) = w.rooms.get_view(id) else { return false }
+            kind = .Some(r.kind)
+            r.server ?? return false
+        }
+    }
+    let .Some(c) = w.servers.get_view(server) else { return false }
+    if !c.members.contains(who) { return false }
+    match what {
+        .See => true
+        .Write => kind is .Some(.Text | .Voice)
+        .Moderate | .Manage => c.server.owner == who
+    }
+}
+
+/// Refuses with `Missing` where even seeing is not allowed, so that nobody learns what exists.
+pub fn need(w: World, who: Actor, what: What, place: Place) fails { model.Refusal } {
+    if !may(w, who.user, .See, place) { fail .Missing }
+    if !may(w, who.user, what, place) { fail .Forbidden }
+}
+
+priv fn hears(w: World, who: model.Id<model.User>, audience: Audience) -> bool {
+    match audience {
+        .User(id) => who == id
+        .Room(id) => may(w, who, .See, .Room(id))
+        .Server(id) => may(w, who, .See, .Server(id))
+        .Near(id) => who == id || w.servers.values_view().any({ c => c.members.contains(id) && c.members.contains(who) })
+    }
+}

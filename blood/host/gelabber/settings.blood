@@ -1,0 +1,28 @@
+/// What an operator sets in the environment. Everything else has a page in the operator area.
+namespace gelabber
+
+pub struct Settings {
+    address: std.sys.SocketAddr
+    data: str
+    public: str
+    /// Empty: no web client, only the desktop client can connect.
+    web: str
+}
+
+/// A setting that cannot work, with what to do about it.
+@derive(Eq, Show)
+pub struct Wrong { name: str, advice: str }
+
+/// `var` looks a name up in the environment.
+pub fn read(address: Option<str>, data: Option<str>, public: Option<str>, web: Option<str>) -> Settings fails { Wrong } {
+    let text = address ?? "127.0.0.1:8080"
+    let at = std.sys.SocketAddr.parse(text) catch { std.Malformed { .. } => fail Wrong { name: "GELABBER_ADDRESS", advice: "write an IP address and a port, such as 0.0.0.0:8080" } }
+    let url = (public ?? "http://localhost:${at.port()}").clone()
+    if url.ends_with("/") { url = url[..url.len() - 1].clone() }
+    // Browsers send the cookie of a session only over HTTPS, except to one's own computer.
+    let s = srv.live.Settings { public: url.clone() }
+    if !s.is_local() && !(url.starts_with("https://") && !url[8..].contains("/") && url.len() > 8) {
+        fail Wrong { name: "GELABBER_PUBLIC", advice: "write the address people type, such as https://chat.example.org; plain http works only for localhost" }
+    }
+    Settings { address: at, data: data.clone() ?? "data", public: url, web: web.clone() ?? "" }
+}

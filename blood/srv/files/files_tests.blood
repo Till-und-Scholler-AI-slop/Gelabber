@@ -1,0 +1,92 @@
+namespace srv.files
+
+/// What `request` answers, or None if it refuses.
+priv fn ask(mut s: srv.live.Stage, who: Option<srv.live.Actor>, r: srv.live.Request, done: Option<jobs.Done>) -> Option<srv.live.Response> needs { sql.Db, std.sys.Clock } {
+    let got: Option<Option<srv.live.Response>> = try s.world.act<Option<srv.live.Response>>(done) { mut w => request(mut w, who, r)? }
+    got ?? .None
+}
+
+priv fn upload(id: i64) -> srv.live.Request {
+    srv.live.Request { method: .Post, path: "/api/files", query: "name=a%2Fcat.png", kind: "image/png", length: 5, stored: .Some(model.Id<model.File> { n: id }) }
+}
+
+priv fn load(id: i64) -> srv.live.Request { srv.live.Request { method: .Get, path: "/api/files/$id" } }
+
+test "an upload is looked into first, then only its owner sees it until it is sent" {
+    provide { std.sys.Clock.Test, srv.live.Dice, std.sys.MemFs, sql.sqlite.Memory, store.Single } {
+        let s = srv.live.Stage.open([])?
+        let rafi = s.rafi.clone()
+        let till = s.till.clone()
+        let eva = s.eva.clone()
+        let first = ask(mut s, .Some(rafi.clone()), upload(900), .None)
+        assert first == .Some(.Later(.Keep { part: "files/900.part", path: "files/900", claimed: "image/png" }))
+        let look = jobs.Done.Kept(jobs.Look { mime: "image/png", width: 2, height: 1 })
+        let file = model.File { id: model.Id<model.File> { n: 900 }, name: "cat.png", mime: "image/png", size: 5, width: 2, height: 1 }
+        assert ask(mut s, .Some(rafi.clone()), upload(900), .Some(look)) == .Some(.Json { status: 201, body: std.json.encode(file) })
+        let found: Option<srv.live.Response> = .Some(.File(file.clone()))
+        assert ask(mut s, .Some(rafi.clone()), load(900), .None) == found
+        assert ask(mut s, .Some(till.clone()), load(900), .None) is .None
+        let _ = store.attach(model.Id<model.Message> { n: 1 }, s.text, rafi.user, [file.id])?
+        assert ask(mut s, .Some(till.clone()), load(900), .None) == found
+        assert ask(mut s, .Some(eva), load(900), .None) is .None && ask(mut s, .None, load(900), .None) is .None
+        store.drop_files(s.text, model.Id<model.Message> { n: 1 })?
+        assert ask(mut s, .Some(rafi), load(900), .None) is .None
+    }
+}
+
+test "an upload is refused before its body when nobody is signed in or it is too large" {
+    provide { std.sys.Clock.Test, srv.live.Dice, std.sys.MemFs, sql.sqlite.Memory, store.Single } {
+        let s = srv.live.Stage.open([])?
+        let rafi = s.rafi.clone()
+        let most = s.world.settings.upload_most
+        let r = upload(1)
+        assert (try plan(mut s.world, .None, r)) == .Err(.SignedOut)
+        for (length, why) in [(most + 1, model.Why.Long), (0, .Empty)] {
+            assert (try plan(mut s.world, .Some(rafi.clone()), srv.live.Request { length, ..r.clone() })) == .Err(.Bad { field: .Files, why })
+        }
+        assert (try plan(mut s.world, .Some(rafi), srv.live.Request { length: most, ..r.clone() })) is .Ok(.Some(.Store { .. }))
+    }
+}
+
+test "files of deleted messages and unsent ones go away, sent ones stay" {
+    provide { std.sys.Clock.Test, srv.live.Dice, std.sys.MemFs, sql.sqlite.Memory, store.Single } {
+        let s = srv.live.Stage.open([])?
+        std.sys.Fs.make_dir_all("files")?
+        let rafi = s.rafi.clone()
+        for i in 1..=3 {
+            let n = i.to_i64()
+            store.add_file(model.File { id: model.Id<model.File> { n }, name: "x", mime: "image/png", size: 1 }, rafi.user, 0)?
+            std.sys.write_text("files/$n", "x")?
+        }
+        let (kept, gone) = (model.Id<model.Message> { n: 1 }, model.Id<model.Message> { n: 2 })
+        let _ = store.attach(kept, s.text, rafi.user, [model.Id<model.File> { n: 1 }])?
+        let _ = store.attach(gone, s.text, rafi.user, [model.Id<model.File> { n: 2 }])?
+        store.drop_files(s.text, gone)?
+        tick(mut s.world)?
+        assert std.sys.Fs.exists("files/1")? && !std.sys.Fs.exists("files/2")? && std.sys.Fs.exists("files/3")?
+        std.sys.Clock.Test.advance(std.time.nanos((UNSENT_MS + 1).to_u64() * 1_000_000))
+        tick(mut s.world)?
+        assert std.sys.Fs.exists("files/1")? && !std.sys.Fs.exists("files/3")?
+        assert store.find_file(model.Id<model.File> { n: 3 })? is .None
+    }
+}
+
+test "a start clears halves of uploads and bytes without an owner" {
+    provide { std.sys.Clock.Test, srv.live.Dice, std.sys.MemFs, sql.sqlite.Memory, store.Single } {
+        let s = srv.live.Stage.open([])?
+        sweep(s.world)?
+        store.add_file(model.File { id: model.Id<model.File> { n: 1 }, name: "x", mime: "image/png", size: 1 }, s.rafi.user, 0)?
+        for name in ["1", "2", "3.part"] { std.sys.write_text("files/$name", "x")? }
+        sweep(s.world)?
+        assert std.sys.Fs.exists("files/1")? && !std.sys.Fs.exists("files/2")? && !std.sys.Fs.exists("files/3.part")?
+    }
+}
+
+test "a file keeps a name that is safe to show and to save" {
+    assert clean_name("C:\\Users\\me\\Cat photo.png") == "Cat photo.png"
+    assert clean_name("../../etc/passwd") == "passwd"
+    assert clean_name("a\r\nb.txt") == "ab.txt"
+    for bad in ["", "  ", "x/", "gpj\u{202E}.exe"] { assert clean_name(bad) == "file" }
+    let long = "${"x".repeat(300)}.png"
+    assert clean_name(long).len() == NAME_MOST && clean_name(long).ends_with(".png")
+}

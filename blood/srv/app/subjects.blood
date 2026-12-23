@@ -1,0 +1,53 @@
+/// Every subject of the server, one line in each list. A new subject adds its lines here and
+/// nowhere else in this package. The order of the lines does not matter, except in `tables`.
+namespace srv.app
+
+/// Tables that others refer to come first.
+priv fn tables() -> Vec<store.Tables> {
+    let all: Vec<store.Tables> = []
+    all.push(store.tables())
+    all.push(srv.live.tables())
+    all.push(srv.accounts.tables())
+    all.push(srv.messages.tables())
+    all
+}
+
+/// Once, before the first client.
+priv fn prepare(mut w: srv.live.World) needs { sql.Db, std.sys.Clock, std.sys.Fs } fails { sql.Error, std.sys.IoError } {
+    srv.files.sweep(w)?
+}
+
+priv fn handle(mut w: srv.live.World, who: srv.live.Actor, move cmd: model.Command) -> srv.live.Answer needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, model.Refusal } {
+    match move cmd {
+        .Account(c) => srv.accounts.handle(mut w, who, move c)?
+        .Server(c) => srv.servers.handle(mut w, who, move c)?
+        .Message(c) => srv.messages.handle(mut w, who, move c)?
+    }
+}
+
+/// What a client needs for its first screen.
+priv fn start(mut w: srv.live.World, who: srv.live.Actor) -> model.Start {
+    model.Start {
+        accounts: srv.accounts.start(w, who)
+        servers: srv.servers.start(w, who)
+    }
+}
+
+/// What to do with the body of a request. None when no subject knows better.
+priv fn plan(mut w: srv.live.World, who: Option<srv.live.Actor>, r: srv.live.Request) -> Option<srv.live.Plan> needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    if srv.files.plan(mut w, who, r)? is .Some(p) { return .Some(p) }
+    .None
+}
+
+/// None when the path belongs to no subject.
+priv fn request(mut w: srv.live.World, who: Option<srv.live.Actor>, r: srv.live.Request) -> Option<srv.live.Response> needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, model.Refusal } {
+    if srv.accounts.request(mut w, who, r)? is .Some(a) { return .Some(a) }
+    if srv.files.request(mut w, who, r)? is .Some(a) { return .Some(a) }
+    .None
+}
+
+/// Once a minute.
+priv fn tick(mut w: srv.live.World) needs { sql.Db, std.sys.Clock, std.sys.Fs } fails { sql.Error } {
+    srv.accounts.tick(mut w)?
+    srv.files.tick(mut w)?
+}

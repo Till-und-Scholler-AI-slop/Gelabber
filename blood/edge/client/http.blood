@@ -1,0 +1,123 @@
+/// One connection of a client: plain HTTP/1.1, and a WebSocket after an upgrade.
+namespace edge.client
+
+/// What goes out and what came in. Nothing here waits: `pump` moves what can be moved.
+pub struct Talk {
+    priv tx: std.bytes.Bytes
+    priv rx: std.bytes.Bytes
+    /// The server closed the connection, or it broke.
+    over: bool
+}
+
+/// A socket with its talk.
+pub linear struct Wire { priv fd: std.os.Fd, talk: Talk }
+
+pub struct Answer { status: u16, head: str, body: Vec<u8> }
+
+pub fn Talk.new() -> Talk { Talk { tx: std.bytes.Bytes.new(), rx: std.bytes.Bytes.new(), over: false } }
+
+pub fn Wire.connect(port: u16) -> Wire needs { std.sys.Net } fails { std.sys.IoError } { Wire { fd: dial(port)?, talk: Talk.new() } }
+
+pub fn Wire.pump(mut w: Wire) needs { std.sys.Net } { w.talk.pump(w.fd) }
+
+/// Only ever this computer, or the simulated one.
+priv fn dial(port: u16) -> std.os.Fd needs { std.sys.Net } fails { std.sys.IoError } {
+    let fd = std.sys.Net.connect(std.sys.SocketAddr.v4(std.sys.Ipv4Addr.from_bits(0x7F00_0001), port), .None)?
+    errdefer std.sys.Net.close_quiet(move fd)
+    std.sys.Net.set_nonblocking(fd, true)?
+    fd
+}
+
+pub fn Wire.close(move w: Wire) needs { std.sys.Net } {
+    let Wire { fd, .. } = move w
+    std.sys.Net.close_quiet(move fd)
+}
+
+pub fn Talk.write(mut t: Talk, bytes: [u8]) { t.tx.push_bytes(bytes) }
+
+/// `extra` are whole header lines.
+pub fn Talk.request(mut t: Talk, method: str, path: str, token: str, extra: str, body: [u8]) {
+    t.tx.push_str("$method $path HTTP/1.1\r\nHost: test\r\nCookie: sid=$token\r\nContent-Length: ${body.len()}\r\n$extra\r\n")
+    t.tx.push_bytes(body)
+}
+
+pub fn Talk.upgrade(mut t: Talk, token: str, origin: str) {
+    let from = if origin.is_empty() { "" } else { "Origin: $origin\r\n" }
+    t.tx.push_str("GET /api/socket HTTP/1.1\r\nHost: test\r\n${from}Cookie: sid=$token\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n")
+}
+
+pub fn Talk.pump(mut t: Talk, fd: std.os.Fd) needs { std.sys.Net } {
+    while t.tx.len() > 0 {
+        let sent: Option<u64> = try std.sys.Net.send_from(fd, t.tx, 0)
+        t.tx.consume(sent ?? break)
+    }
+    loop {
+        let got = try std.sys.Net.recv_upto(fd, mut t.rx, 65_536)
+        match got {
+            .Ok(n) => {
+                if n == 0 {
+                    t.over = true
+                    break
+                }
+            }
+            .Err(no) => {
+                if !(no.kind is .WouldBlock) { t.over = true }
+                break
+            }
+        }
+    }
+}
+
+/// The next whole answer, if it is there.
+pub fn Talk.answer(mut t: Talk) -> Option<Answer> {
+    let end: u64 = 0
+    while !t.rx.view_of()[end..].starts_with(std.bytes.of_str("\r\n\r\n")) {
+        end += 1
+        if end + 4 > t.rx.len() { return .None }
+    }
+    let head = std.text.from_utf8_slice(t.rx.view_of()[..end + 2]) ?? ""
+    let status = (std.num.parse_u64(head[9..12]) ?? 0).to_u16()
+    let length: u64 = if status == 304 { 0 } else { std.num.parse_u64(line_of(head, "Content-Length")) ?? 0 }
+    if t.rx.len() < end + 4 + length { return .None }
+    let body = t.rx.view_of()[end + 4..end + 4 + length].to_vec()
+    t.rx.consume(end + 4 + length)
+    .Some(Answer { status, head, body })
+}
+
+pub fn Answer.text(a: Answer) -> str { std.text.from_utf8_slice(a.body) ?? "" }
+pub fn Answer.field(a: Answer, name: str) -> str { line_of(a.head, name) }
+
+/// The session cookie this answer sets.
+pub fn Answer.token(a: Answer) -> str {
+    let cookie = a.field("Set-Cookie")
+    if !cookie.starts_with("sid=") { return "" }
+    cookie[4..cookie.find(";") ?? cookie.len()].clone()
+}
+
+priv fn line_of(head: str, name: str) -> str {
+    for line in head.lines() { if line.starts_with("$name: ") { return line[name.len() + 2..].clone() } }
+    ""
+}
+
+pub fn Talk.say(mut t: Talk, text: str) { http.ws_encode_frame_into(mut t.tx, true, 1, text, .Some([1, 2, 3, 4])) }
+
+/// The next text of a WebSocket. Pings are answered on the way.
+pub fn Talk.hear(mut t: Talk) -> Option<str> {
+    loop {
+        match http.ws_decode_frame(t.rx.view_of(), 16_777_216) {
+            .Frame { frame, consumed } => {
+                t.rx.consume(consumed)
+                match frame.opcode {
+                    1 => return .Some(std.text.from_utf8_slice(frame.payload) ?? "")
+                    8 => {
+                        t.over = true
+                        return .None
+                    }
+                    9 => http.ws_encode_frame_into(mut t.tx, true, 10, frame.payload, .Some([1, 2, 3, 4]))
+                    _ => {}
+                }
+            }
+            _ => return .None
+        }
+    }
+}

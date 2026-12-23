@@ -1,0 +1,95 @@
+/// A copy of the running server's data. After a complete checkpoint the main file of the database
+/// changes only through the next checkpoint. With automatic checkpoints off, it can be copied
+/// piece by piece while new commits go to the file beside it.
+///
+/// A backup folder holds one database per backup and one folder `files` for all of them, because an
+/// upload never changes. To restore, stop the server, put one of the databases into the data folder
+/// as `gelabber.db` and `files` beside it.
+namespace store
+
+priv const PIECE: u64 = 1_048_576
+
+/// One file on its way. Under its last name it is whole.
+priv struct Way { from: str, to: str }
+
+/// One backup after the other, or none.
+pub linear struct Backup {
+    priv ways: Vec<Way>
+    priv at: u64
+    priv from: Option<std.os.Fd>
+    priv out: Option<std.os.Fd>
+    /// Automatic checkpoints are off until the database is copied.
+    priv held: bool
+}
+
+pub fn Backup.new() -> Backup { Backup { ways: [], at: 0, from: .None, out: .None, held: false } }
+pub fn Backup.is_running(b: Backup) -> bool { !b.ways.is_empty() }
+
+/// The copy holds everything that was answered before this call. The caller removes no uploads
+/// until it is done. `name` is the new database's.
+pub fn Backup.start(mut b: Backup, database: str, files: str, folder: str, name: str) needs { sql.sqlite.Sqlite, std.sys.Fs } fails { sql.Error, std.sys.IoError } {
+    std.sys.Fs.make_dir_all("$folder/files")?
+    b.held = true
+    sql.sqlite.Sqlite.pragma_exec("wal_autocheckpoint = 0")?
+    let c = sql.sqlite.Sqlite.wal_checkpoint_mode(.Truncate)?
+    if c.busy != 0 { fail sql.Error.Busy }
+    for f in std.sys.Fs.list(files)? {
+        if f.name.ends_with(".part") || std.sys.Fs.exists("$folder/files/${f.name}")? { continue }
+        b.ways.push(Way { from: "$files/${f.name}", to: "$folder/files/${f.name}" })
+    }
+    b.ways.push(Way { from: database.clone(), to: "$folder/$name" })
+}
+
+/// Copies the next piece; false when everything is there.
+pub fn Backup.step(mut b: Backup) -> bool needs { sql.sqlite.Sqlite, std.sys.Fs } fails { sql.Error, std.sys.IoError } {
+    if b.ways.is_empty() { return false }
+    let way = b.ways[b.ways.len() - 1].clone()
+    let part = "${way.to}.part"
+    if b.from is .None {
+        shut(std.mem.replace(mut b.from, .Some(std.sys.Fs.open(way.from, .Read)?)))
+        shut(std.mem.replace(mut b.out, .Some(std.sys.Fs.open(part, .ReadWriteCreateTrunc)?)))
+        b.at = 0
+    }
+    let buf = std.bytes.Bytes.new()
+    if b.from is .Some(f) {
+        let size = std.sys.Fs.size(f)?
+        if b.at < size { b.at += std.sys.Fs.read_at(f, b.at, std.num.min(PIECE, size - b.at), mut buf)? }
+    }
+    if b.out is .Some(o) {
+        std.sys.Fs.write_all(o, buf.view_of())?
+        if buf.is_empty() { std.sys.Fs.sync(o, .Stable)? }
+    }
+    if !buf.is_empty() { return true }
+    shut(std.mem.replace(mut b.from, .None))
+    shut(std.mem.replace(mut b.out, .None))
+    std.sys.Fs.rename(part, way.to)?
+    std.sys.Fs.sync_dir_os(std.path.OsPath.from_str(std.path.parent(way.to) ?? "."))?
+    b.ways.truncate(b.ways.len() - 1)
+    release(mut b)?
+    !b.ways.is_empty()
+}
+
+/// The database is always the first that is copied, from the end of the list.
+priv fn release(mut b: Backup) needs { sql.sqlite.Sqlite } fails { sql.Error } {
+    if !b.held { return }
+    b.held = false
+    sql.sqlite.Sqlite.pragma_exec("wal_autocheckpoint = 1000")?
+}
+
+/// Ends a backup that failed or is no longer wanted.
+pub fn Backup.give_up(mut b: Backup) needs { sql.sqlite.Sqlite, std.sys.Fs } fails { sql.Error } {
+    b.ways.clear()
+    shut(std.mem.replace(mut b.from, .None))
+    shut(std.mem.replace(mut b.out, .None))
+    release(mut b)?
+}
+
+pub fn Backup.close(move b: Backup) needs { std.sys.Fs } {
+    let Backup { from, out, .. } = move b
+    shut(move from)
+    shut(move out)
+}
+
+priv fn shut(move f: Option<std.os.Fd>) needs { std.sys.Fs } {
+    match move f { .Some(fd) => std.sys.Fs.close_quiet(move fd), .None => {} }
+}

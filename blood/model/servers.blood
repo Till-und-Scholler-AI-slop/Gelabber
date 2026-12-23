@@ -2,6 +2,7 @@
 namespace model
 
 pub const SERVER_NAME_MOST: u64 = 100
+pub const ROOM_NAME_MOST: u64 = 100
 
 @derive(Eq, Show, std.Json, sql.Row)
 pub struct Server {
@@ -13,7 +14,7 @@ pub struct Server {
 
 /// Every place where people write or talk: a channel of a server, a post in a forum, a direct
 /// conversation or a group. Messages, rights, notifications and calls all name a room.
-@derive(Eq, Show, std.Json)
+@derive(Eq, Show, std.Json, sql.Row)
 pub struct Room {
     id: Id<Room>
     kind: RoomKind
@@ -28,10 +29,48 @@ pub struct Room {
 @derive(Copy, Eq, Show, std.Json)
 pub enum RoomKind { Text, Voice, Forum, Post, Category, Direct, Group }
 
+priv const ROOM_KINDS: [(str, RoomKind); 7] = [
+    ("text", .Text), ("voice", .Voice), ("forum", .Forum), ("post", .Post), ("category", .Category), ("direct", .Direct), ("group", .Group)
+]
+
+/// How the database spells it.
+priv fn word(kind: RoomKind) -> str {
+    for (word, k) in ROOM_KINDS { if k == kind { return word.clone() } }
+    ""
+}
+
+impl sql.Param for RoomKind {
+    fn write_sql(x: RoomKind, mut b: sql.QueryBuilder) { b.push_val(.Text(word(x))) }
+}
+
+impl sql.FromVal for RoomKind {
+    fn from_val(v: sql.Val) -> RoomKind fails { sql.Error } {
+        let got: str = sql.FromVal.from_val(v)?
+        for (word, kind) in ROOM_KINDS { if word == got { return kind } }
+        fail .Decode
+    }
+}
+
+/// The name as it is stored. Text channels and forums are written small and with single dashes.
+pub fn Room.clean_name(kind: RoomKind, name: str) -> str fails { Refusal } {
+    let out = name.trim()
+    if kind is .Text | .Forum {
+        out = std.text.lower(out.replace("#", "").replace("_", " ").replace("-", " "))
+        let words: Vec<str> = []
+        for w in out.split(" ") { if !w.is_empty() { words.push(w.clone()) } }
+        out = std.text.join(words, "-")
+    }
+    check_line(.Name, out, ROOM_NAME_MOST)?
+    out
+}
+
 /// `key` is made up by the client. The same command sent twice then acts once.
 @derive(Eq, Show, std.Json)
 pub enum Server.Command {
-    Create { key: str, name: str }
+    /// The first rooms are named in this language.
+    Create { key: str, name: str, language: Language = .German }
+    /// Every signed-in person may. Joining again changes nothing.
+    Join { server: Id<Server> }
     AddRoom { key: str, server: Id<Server>, kind: RoomKind, name: str, parent: Option<Id<Room>> }
 }
 

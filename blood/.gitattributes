@@ -1,0 +1,4 @@
+# Lists where every subject has its own line. Two branches that add one each merge without a conflict.
+model/wire.blood merge=union
+srv/app/subjects.blood merge=union
+srv/app/package.blood merge=union

@@ -1,0 +1,201 @@
+/// The whole server on a simulated network, clock, disk and random source. A seed decides how the
+/// network stutters and where it breaks.
+namespace edge
+
+priv const MS: u64 = 1_000_000
+priv const PORT: u16 = 4000
+
+priv bundle Works = { sql.Db, sql.sqlite.Sqlite, jobs.Jobs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Fs }
+priv layer Sims = { std.sim.SimTapeStore, std.sim.SimClockStore, std.sim.SimNetStore, std.sim.SimDisk }
+priv layer Host = { std.sim.SimNet, std.sim.SimPoll, std.sim.SimClock, std.sim.SimRandom, std.sys.SimFs, store.Single, jobs.Jobs.Inline }
+
+priv fn open(options: Options) -> Edge needs { Works } fails { sql.Error, store.Mismatch, std.sys.IoError } {
+    let app = srv.app.App.open(srv.live.Settings { files: "/data/files", upload_most: 100_000 })?
+    Edge.open(move app, Assets.none(), options)?
+}
+
+priv fn options() -> Options { Options { address: std.sys.SocketAddr.v4(std.sys.Ipv4Addr.from_bits(0x7F00_0001), PORT) } }
+
+/// The answer to a request, with the server working meanwhile.
+priv fn ask(mut e: Edge, mut w: edge.client.Wire, method: str, path: str, token: str, extra: str, body: [u8]) -> edge.client.Answer needs { Works, std.test.Asserts } fails { std.sys.IoError } {
+    w.talk.request(method, path, token, extra, body)
+    answer(mut e, mut w)?
+}
+
+priv fn answer(mut e: Edge, mut w: edge.client.Wire) -> edge.client.Answer needs { Works, std.test.Asserts } fails { std.sys.IoError } {
+    for _ in 0..4000 {
+        w.pump()
+        if w.talk.answer() is .Some(a) { return a }
+        e.turn(5)?
+    }
+    assert false
+    edge.client.Answer { status: 0, head: "", body: [] }
+}
+
+/// A new person's session cookie.
+priv fn register(mut e: Edge, name: str) -> str needs { Works, std.test.Asserts } fails { std.sys.IoError } {
+    let w = edge.client.Wire.connect(PORT)?
+    defer w.close()
+    let body = std.json.encode(model.Account.Register { email: "$name@example.org", password: "right horse", name: name.clone(), username: name.clone() })
+    let a = ask(mut e, mut w, "POST", "/api/register", "", "", std.bytes.of_str(body))?
+    assert a.status == 201
+    a.token()
+}
+
+/// Until the person is connected and everything they asked is answered.
+priv fn settle_down(mut e: Edge, mut p: edge.client.Person) needs { Works, std.test.Asserts } fails { std.sys.IoError } {
+    for _ in 0..4000 {
+        p.step()
+        if p.is_idle() { return }
+        e.turn(5)?
+    }
+    assert false
+}
+
+/// The last thing the person asked, answered with yes.
+priv fn done(mut e: Edge, mut p: edge.client.Person, command: model.Command) -> model.Reply needs { Works, std.test.Asserts } fails { std.sys.IoError } {
+    let id = p.ask(command)
+    settle_down(mut e, mut p)?
+    let .Some(.Ok(r)) = p.answers.get_cloned(id) else {
+        assert false
+        return .Done
+    }
+    r
+}
+
+/// A new server with its text room.
+priv fn found(mut e: Edge, mut p: edge.client.Person) -> (model.Id<model.Server>, model.Id<model.Room>) needs { Works, std.test.Asserts } fails { std.sys.IoError } {
+    let made = done(mut e, mut p, .Server(.Create { key: "home", name: "Home" }))?
+    let server = match made { .Server(.Created(id)) => id, _ => model.Id<model.Server> { n: 0 } }
+    for ev in p.events {
+        if ev is .Server(.Joined { rooms, .. }) { for r in rooms { if r.kind is .Text { return (server, r.id) } } }
+    }
+    assert false
+    (server, model.Id<model.Room> { n: 0 })
+}
+
+priv fn send(key: str, room: model.Id<model.Room>, text: str) -> model.Command { .Message(.Send { key: key.clone(), room, text: text.clone() }) }
+
+/// What the room holds, from old to new.
+priv fn history(mut e: Edge, mut p: edge.client.Person, room: model.Id<model.Room>) -> Vec<str> needs { Works, std.test.Asserts } fails { std.sys.IoError } {
+    let texts: Vec<str> = []
+    let part = model.Message.Part.Newest
+    loop {
+        let r = done(mut e, mut p, .Message(.Read { room, part }))?
+        let .Message(.Page { messages, older, .. }) = r else {
+            assert false
+            return texts
+        }
+        let page: Vec<str> = []
+        for m in messages { page.push(m.text.clone()) }
+        page.append_move(move texts)
+        texts = move page
+        if !older { return texts }
+        part = .Before(messages[0].id)
+    }
+}
+
+/// The texts of all new messages this person's client was told of.
+priv fn heard(p: edge.client.Person) -> Vec<str> {
+    let out: Vec<str> = []
+    for ev in p.events { if ev is .Message(.New { message, .. }) { out.push(message.text.clone()) } }
+    out
+}
+
+/// Delays, splits and stutters, differently for every seed.
+priv fn bad_network(reset_one_in: u64) needs { std.sim.NetCtrl } {
+    std.sim.Env.set_net_faults(std.sim.NetFaults { short_io: true, eagain_one_in: 4, reset_one_in, base_delay_ns: MS, max_jitter_ns: 3 * MS })
+}
+
+test "two people write over a network that breaks, and both see every message once and in order" (seed: u64) {
+    provide { Sims } {
+        std.sim.Env.seed(seed)
+        provide { Host, sql.sqlite.Memory } {
+            let e = open(options())?
+            defer e.close()
+            let till = edge.client.Person.new(PORT, register(mut e, "till")?)
+            defer till.close()
+            let rafi = edge.client.Person.new(PORT, register(mut e, "rafi")?)
+            defer rafi.close()
+            let (server, room) = found(mut e, mut till)?
+            let _ = done(mut e, mut rafi, .Server(.Join { server }))?
+            settle_down(mut e, mut till)?
+
+            bad_network(150)
+            for n in 0..20 {
+                let _ = till.ask(send("t$n", room, "till $n"))
+                let _ = rafi.ask(send("r$n", room, "rafi $n"))
+                if n == 7 { till.cut() }
+                if n == 13 { rafi.cut() }
+                for _ in 0..6 {
+                    till.step()
+                    rafi.step()
+                    e.turn(5)?
+                }
+            }
+            std.sim.Env.set_net_faults(std.sim.NetFaults.none())
+            settle_down(mut e, mut till)?
+            settle_down(mut e, mut rafi)?
+            settle_down(mut e, mut till)?
+
+            assert till.faults.is_empty() && rafi.faults.is_empty()
+            assert till.returns > 0 && rafi.returns > 0 && till.welcomes == 1 && rafi.welcomes == 1
+            let texts = history(mut e, mut till, room)?
+            assert texts.len() == 40
+            let next: (u64, u64) = (0, 0)
+            for t in texts {
+                if t == "till ${next.0}" { next.0 += 1 } else {
+                    assert t == "rafi ${next.1}"
+                    next.1 += 1
+                }
+            }
+            assert heard(till) == texts && heard(rafi) == texts
+        }
+    }
+}
+
+test "a restart in the middle loses nothing that was answered and doubles nothing that is sent again" (seed: u64) {
+    provide { Sims } {
+        std.sim.Env.seed(seed)
+        provide { std.sim.SimClock, std.sys.SimFs } { std.sys.Fs.make_dir_all("/data")? }
+        let token = ""
+        let room = model.Id<model.Room> { n: 0 }
+        // The message each key was answered with.
+        let sent: Map<u64, model.Id<model.Message>> = Map.new()
+        for boot in 0..4 {
+            provide { Host, sql.sqlite.Open("/data/gelabber.db", trusted: true) } {
+                std.sim.Env.set_net_faults(std.sim.NetFaults.none())
+                let e = open(options())?
+                defer e.close()
+                if boot == 0 { token = register(mut e, "till")? }
+                let till = edge.client.Person.new(PORT, token)
+                defer till.close()
+                if boot == 0 { room = found(mut e, mut till)?.1 }
+                // Whatever the last run left unanswered is asked again under the same keys.
+                let asked: Vec<u64> = []
+                for n in 0..(boot + 1) * 10 { asked.push(till.ask(send("k$n", room, "nr $n"))) }
+                if boot == 3 {
+                    settle_down(mut e, mut till)?
+                    let texts = history(mut e, mut till, room)?
+                    assert texts.len() == 40
+                    for n in 0..40 { assert texts[n] == "nr $n" }
+                    assert sql.sqlite.Sqlite.pragma_str("integrity_check")? == "ok"
+                } else {
+                    bad_network(0)
+                    for _ in 0..20 + (seed * 7 + boot) % 40 {
+                        till.step()
+                        e.turn(5)?
+                    }
+                    // The power goes, with commands on the way in every state.
+                    std.sim.Env.disk_crash()
+                }
+                for n in 0..asked.len() {
+                    let .Some(.Ok(.Message(.Sent(m)))) = till.answers.get_cloned(asked[n]) else { continue }
+                    if sent.get_view(n) is .Some(id) { assert id == m.id }
+                    sent.insert(n, m.id)
+                }
+                assert till.faults.is_empty()
+            }
+        }
+    }
+}

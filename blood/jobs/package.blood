@@ -1,0 +1,8 @@
+/// Slow work outside the event loop: password hashes and taking in uploads.
+Package {
+    name: "jobs"
+    deps: [
+        Dep { name: "model", caps: [.Clock] }
+        Dep { name: "image", source: .Blood }
+    ]
+}

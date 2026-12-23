@@ -1,0 +1,118 @@
+/// The live connections of clients, and what each of them still has to hear.
+namespace srv.live
+
+/// How many events a client can miss and still catch up. The list of one session holds at least as many.
+pub const EVENTS_KEPT: u64 = 512
+/// A client that missed more bytes than this starts afresh. That is less to load, and it keeps a
+/// slow line from being cut off again and again while it catches up.
+pub const CATCH_UP_MOST: u64 = 1_048_576
+/// How long a session waits for its client to come back.
+pub const SESSION_WAITS_MS: i64 = 300_000
+
+/// One client from its first text until it is gone for good. It outlives its connections.
+priv struct Session {
+    name: str
+    who: Actor
+    conn: Option<u64>
+    /// The events it was sent, as numbers of `World.texts`.
+    events: Tail<u64>
+    left_ms: i64
+}
+
+/// What a connection has to do. `conn` is the number that the caller of `connect` gave it.
+@derive(Eq, Show)
+pub enum Out {
+    Text { conn: u64, text: str }
+    Close { conn: u64 }
+}
+
+pub fn World.take_out(mut w: World) -> Vec<Out> { std.mem.replace(mut w.out, []) }
+
+/// Sends a client one text of the protocol.
+pub fn World.send(mut w: World, conn: u64, text: model.FromServer) { w.out.push(.Text { conn, text: std.json.encode(text) }) }
+
+pub fn World.close(mut w: World, conn: u64) { w.out.push(.Close { conn }) }
+
+/// Starts a session on a connection. From here on it hears events, so its first picture of the
+/// world has to be made before the next command runs.
+pub fn World.enter(mut w: World, conn: u64, move who: Actor) -> str needs { std.sys.Random } {
+    let name = secret()
+    w.sessions.push(Session { name: name.clone(), who, conn: .Some(conn), events: Tail.new(EVENTS_KEPT), left_ms: 0 })
+    name
+}
+
+/// Goes on with a session on a new connection and sends what the client missed. False when that
+/// is not possible; the client then starts afresh.
+pub fn World.come_back(mut w: World, conn: u64, who: Actor, seen: model.Seen) -> bool {
+    let .Some(i) = w.sessions.find_index({ s => s.name == seen.session && s.who == who }) else { return false }
+    let missed: Vec<str> = []
+    let size: u64 = 0
+    let end = w.sessions[i].events.end()
+    if seen.seq > end { return false }
+    for n in seen.seq..end {
+        let .Some(at) = w.sessions[i].events.get(n) else { return false }
+        let .Some(event) = w.texts.get(at) else { return false }
+        size += event.len()
+        if size > CATCH_UP_MOST { return false }
+        missed.push(event_text(n + 1, event))
+    }
+    // The old connection may be dead without the server knowing yet.
+    if w.sessions[i].conn is .Some(old) { w.close(old) }
+    w.sessions[i].conn = .Some(conn)
+    w.send(conn, .Back { seq: seen.seq })
+    for text in move missed { w.out.push(.Text { conn, text: move text }) }
+    true
+}
+
+/// The connection is gone. Its session waits for the client.
+pub fn World.leave(mut w: World, conn: u64) needs { std.sys.Clock } {
+    let .Some(i) = w.sessions.find_index({ s => s.conn == .Some(conn) }) else { return }
+    w.sessions[i].conn = .None
+    w.sessions[i].left_ms = now_ms()
+}
+
+/// Ends every session of a sign-in and its connections.
+pub fn World.end_sign_in(mut w: World, sign_in: model.Id<model.Account.SignIn>) {
+    for s in w.sessions { if s.who.sign_in == sign_in && s.conn is .Some(conn) { w.out.push(.Close { conn }) } }
+    w.sessions.retain({ s => s.who.sign_in != sign_in })
+}
+
+pub fn World.forget_sessions(mut w: World) needs { std.sys.Clock } {
+    let now = now_ms()
+    w.sessions.retain({ s => s.conn is .Some(_) || now - s.left_ms < SESSION_WAITS_MS })
+}
+
+/// The sign-ins that have a connection right now.
+pub fn World.connected(w: World) -> Vec<model.Id<model.Account.SignIn>> {
+    let out: Vec<model.Id<model.Account.SignIn>> = []
+    for s in w.sessions { if s.conn is .Some(_) && !out.contains(s.who.sign_in) { out.push(s.who.sign_in) } }
+    out
+}
+
+/// Gives every session the events it may hear. The text of an event is made and kept once, its
+/// number is put around it for each session.
+priv fn deliver(mut w: World) {
+    for t in move std.mem.replace(mut w.told, []) {
+        let event = std.json.encode(t.event)
+        let at = w.texts.end()
+        let heard = false
+        for i in 0..w.sessions.len() {
+            if !hears(w, w.sessions[i].who.user, t.audience) { continue }
+            heard = true
+            w.sessions[i].events.push(at)
+            if w.sessions[i].conn is .Some(conn) { w.out.push(.Text { conn, text: event_text(w.sessions[i].events.end(), event) }) }
+        }
+        if heard { w.texts.push(move event) }
+    }
+}
+
+/// The same text as `std.json.encode(model.FromServer.Event { seq, event })`.
+priv fn event_text(seq: u64, event: str) -> str { "{\"Event\":{\"seq\":$seq,\"event\":$event}}" }
+
+/// 256 random bits as text that fits into a cookie.
+pub fn secret() -> str needs { std.sys.Random } { std.enc.base64_str(random(32), .UrlNoPad) }
+
+/// A server without randomness must not run on.
+pub fn random(n: u64) -> Vec<u8> needs { std.sys.Random } {
+    std.sys.Random.bytes(n) catch { std.os.Errno { .. } => { stop_unless(false); [] } }
+}

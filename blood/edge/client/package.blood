@@ -1,0 +1,8 @@
+/// A client for tests: HTTP and the protocol of `model.wire` over any `std.sys.Net`.
+Package {
+    name: "edge.client"
+    deps: [
+        Dep { name: "model", caps: [.Clock] }
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+    ]
+}
