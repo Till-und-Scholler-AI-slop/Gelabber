@@ -42,7 +42,8 @@ pub fn Talk.request(mut t: Talk, method: str, path: str, token: str, extra: str,
 }
 
 pub fn Talk.upgrade(mut t: Talk, token: str, origin: str) {
-    t.tx.push_str("GET /api/socket HTTP/1.1\r\nHost: test\r\nOrigin: $origin\r\nCookie: sid=$token\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n")
+    let from = if origin.is_empty() { "" } else { "Origin: $origin\r\n" }
+    t.tx.push_str("GET /api/socket HTTP/1.1\r\nHost: test\r\n${from}Cookie: sid=$token\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n")
 }
 
 pub fn Talk.pump(mut t: Talk, fd: std.os.Fd) needs { std.sys.Net } {

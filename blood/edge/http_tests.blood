@@ -144,15 +144,19 @@ priv fn from_page(mut e: Edge, origin: str, token: str) -> (u16, u16) needs { Wo
     (upgraded, ask(mut e, mut other, "POST", "/api/sign-out", token, "Origin: $origin\r\n", [])?.status)
 }
 
-test "another site can neither change anything nor listen" {
+test "OPS-098 another site can neither change anything nor listen" {
     provide { Sims } {
         std.sim.Env.seed(1)
         provide { Host, sql.sqlite.Memory } {
             let e = open(options())?
             defer e.close()
             let token = register(mut e, "till")?
-            let bad = "https://evil.example"
-            assert from_page(mut e, bad, token)? == (403, 403)
+            for bad in ["https://evil.example", "http://localhost:8081", "https://localhost:8080"] { assert from_page(mut e, bad, token)? == (403, 403) }
+            // A program says no origin.
+            let w = edge.client.Wire.connect(PORT)?
+            defer w.close()
+            w.talk.upgrade(token, "")
+            assert answer(mut e, mut w)?.status == 101
             assert from_page(mut e, "http://localhost:8080", token)? == (101, 200)
         }
     }

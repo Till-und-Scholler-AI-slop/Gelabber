@@ -11,3 +11,5 @@ Not reported yet. Each has a reproduction on 0.0.20.
 | compiler | a generic struct that contains itself passes `blood check` and does not link | no such type |
 | packages | a workspace member named `http.h3` together with the first-party `http` is refused, although the two share no name | the member is called `h3` |
 | `blood map --deps --json` | gives the 25 largest uses only, and neither `skipped` nor anything else says so | `--limit 1000000` in `tools/deps.py` |
+| `pkg/bsqlite` | `UPDATE` and `DELETE` do not use every index that a `SELECT` with the same `WHERE` uses, and read the whole table. `CREATE TABLE k(user INTEGER NOT NULL, key TEXT NOT NULL, at_ms INTEGER NOT NULL, PRIMARY KEY(user, key)) WITHOUT ROWID; CREATE INDEX age ON k(at_ms);` with 20,000 rows: `DELETE FROM k WHERE at_ms < 0` read 288 pages, the `SELECT` fewer than 70 | ids first (`store.ids`); `srv/app/scan_tests.blood` finds the rest |
+| compiler | `catch` cannot name all variants of a failure enum at once (`e: sql.Error` is refused), so code that treats them alike lists all 13 | the list, in `srv/app/app.blood` and in the tests' `ask` |

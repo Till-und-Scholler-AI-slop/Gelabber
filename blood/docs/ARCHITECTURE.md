@@ -58,17 +58,19 @@ ACME client.
 
 ### Protocol
 
-A client holds one WebSocket. It sends `{id, do: Command}` and gets `{re: id, ok: Reply}` or
-`{re: id, no: Refusal}`; the server also sends `{seq, on: Event}`. Every action of the app is a
-command, so there is no second REST API for the same things. HTTP stays where it is the right tool:
+A client holds one WebSocket. It sends `Ask { id, command }` and gets `Yes { id, reply }` or
+`No { id, refusal }`; the server also sends `Event { seq, event }` (`model/wire.blood`). Every action
+of the app is a command, so there is no second REST API for the same things. HTTP stays where it is the right tool:
 signing in (it sets the cookie), files, the bot API, webhooks and public pages. The bot API and
 webhooks translate into the same commands, so they get the same checks.
 
 After an interruption a client says the last `seq` it saw. The server sends what is missing from a
-buffer per session, or says that the client has to load afresh.
+buffer per session, or says that the client has to load afresh. A client that does not read is cut
+off, not waited for: it comes back the same way and gets what it missed. The buffers live in memory, so
+after a restart of the server every client loads afresh.
 
 A command that creates something carries a key made by the client. Sent twice, it answers twice with
-the same result and acts once.
+the same result and acts once, also after a restart: keys are rows, kept for a while.
 
 ### Ids
 
@@ -85,22 +87,31 @@ outgoing push. In tests `Jobs.Inline` runs it on the spot.
 `srv.<subject>` has one entry:
 
 ```blood
-pub fn handle(mut w: World, who: Actor, move cmd: model.messages.Command) -> Answer
-    needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error }
+pub fn handle(mut w: srv.live.World, who: srv.live.Actor, move cmd: model.Message.Command) -> srv.live.Answer
+    needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal }
 ```
 
-`Answer` is a reply, a refusal or a job to wait for. `World` holds what lives in memory only: open
-sessions, presence, typing, seats in calls, resolved rights. Events go into an outbox with an
-audience (`.User`, `.Channel`, `.Server`, `.Session`); `srv.live` finds the sessions and checks that
-each may see the event. No subject writes to a socket.
+`Answer` is a reply or a job to wait for; a refusal is a failure. `World.act` runs a command as one: the
+rows, the memory and the events of a refused command are taken back, and events go out only after the
+commit. After a job the same command runs again from its first line, so it decides on the world as it is
+then. `World` holds the open sessions and a copy of the people, servers, rooms and members, so that a
+right costs no query. Events go into an outbox with an audience (`.User`, `.Near`, `.Room`, `.Server`);
+`srv.live` finds the sessions and asks `may` for each. No subject writes to a socket.
+
+`srv.app` is the server without a socket: one line per subject in `srv/app/subjects.blood`. `edge` gives
+it texts and requests and carries out what comes back. Section 8 of the handbook says how to add a
+subject.
 
 **Database.** `pkg/bsqlite`, WAL, `synchronous = FULL`. Each subject numbers its own migrations, so
 two changes in different subjects never collide. Queries follow the rules for fast shapes in the
-prototype's report; `store` has a test that runs every query against a large file and refuses a full
-scan. All SQL goes through `sql.Db`, so Postgres stays possible.
+prototype's report; `srv/app/scan_tests.blood` runs the commands on a large file, counts the pages each
+statement reads and refuses a full scan. All SQL goes through `sql.Db`, so Postgres stays possible.
 
 **Files** are stored under their id in the data folder and served by the process itself, with Range
-and ETag. **Backup** is a command that copies the running database, and a schedule for it.
+and ETag. **Backup** is a command, `gelabber backup FOLDER`: it asks the running server, which copies the
+database and the uploads bit by bit between its other work. Each backup adds a `gelabber-DATE.db` and the
+uploads that FOLDER does not have yet. To restore, give the server a data folder with that file as
+`gelabber.db` and the `files` next to it. A schedule for it is still missing.
 
 **Settings** an operator changes at run time live in the database and have a page in the operator
 area. The environment holds only addresses, folders and secrets.
