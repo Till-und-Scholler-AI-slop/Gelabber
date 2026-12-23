@@ -43,6 +43,8 @@ pub enum Event {
     Rights(model.Call.Rights)
     /// Another noise filter runs than before, or the one that was chosen cannot.
     Cleaning(Cleaning)
+    /// The own pictures are coded in another way than before.
+    Coded(Coded)
     /// The connection broke, and the engine tries to get it back.
     Broken
     /// Over. With `Ticket` and `Lost` a new ticket opens a new call.
@@ -89,6 +91,11 @@ pub linear struct Engine {
     priv camera: Option<Sharing>
     priv live: Option<Sharing>
     priv layers: Vec<Layer>
+    priv look: model.Picture.Settings
+    priv gear: Gear
+    /// Ways to code that did not work.
+    priv failed: Vec<Coder>
+    priv coded: Coded
     priv uplink: Uplink
     priv next_tick: i64
     /// What arrives before this may have waited here and not on the way.
@@ -105,7 +112,7 @@ pub fn Engine.open(ticket: str, now_us: i64) -> Engine needs { opus.Native } fai
         ticket: ticket.clone(), main: Path { link: .Opening, ordered: media.wire.InOrder.new() }, sound: Path { link: .Opening, ordered: media.wire.InOrder.new() }
         seat: 0, rights: model.Call.Rights { hear: false, speak: false, camera: false, live: false }, ended: false, people: [], mic: move mic
         live_sound: move live_sound, cleaning: Cleaning {}, muted: false, deafened: false, repeats: false, ears: Vec.new_linear<Ear>(), gains: Map.new(), live_gains: Map.new(), settings: model.Voice.Settings {}, ducker: dsp.Ducker.new(), places: Map.new(), chime: [], chimed: 0, mixer: dsp.Mixer.new()
-        out_delay: 0, tiles: [], camera: .None, live: .None, layers: layers(), uplink: Uplink.new(), next_tick: now_us + TICK, stood_until: 0
+        out_delay: 0, tiles: [], camera: .None, live: .None, layers: layers(), look: model.Picture.Settings {}, gear: Gear {}, failed: [], coded: Coded {}, uplink: Uplink.new(), next_tick: now_us + TICK, stood_until: 0
         todo: [.Connect { lane: .Main }, .Connect { lane: .Sound }]
     }
 }
@@ -165,6 +172,24 @@ pub fn Engine.tune(mut e: Engine, settings: model.Voice.Settings) {
     e.mic.tune(e.settings)
     e.arrange()
 }
+
+/// Follows the picture settings of this device.
+pub fn Engine.look(mut e: Engine, look: model.Picture.Settings) {
+    if look.software != e.look.software || look.codec != e.look.codec { e.failed.clear() }
+    e.look = look.tidy()
+    e.arrange()
+}
+
+/// What this device can do with pictures. Until the host says it, no picture leaves.
+pub fn Engine.gear(mut e: Engine, move gear: Gear) {
+    e.gear = move gear
+    e.failed.clear()
+    e.say(.Shows { codecs: e.gear.shows.clone() })
+    e.arrange()
+}
+
+/// How the own pictures are coded.
+pub fn Engine.coded(e: Engine) -> Coded { e.coded }
 
 /// The key of push-to-talk went down or up. It counts only while `Settings.by_key` is on.
 pub fn Engine.talk(mut e: Engine, down: bool, now_us: i64) { e.mic.talk(down, now_us) }
@@ -371,8 +396,9 @@ fn Engine.welcome(mut e: Engine, seat: u16, rights: model.Call.Rights, people: V
     // Nobody looks at anything until the server says so again.
     if e.camera is .Some(s) { e.camera = .Some(Sharing { small: false, large: false, ..s }) }
     if e.live is .Some(s) { e.live = .Some(Sharing { small: false, large: false, ..s }) }
+    e.uplink.again()
     e.arrange()
-    e.uplink = Uplink.new()
+    e.say(.Shows { codecs: e.gear.shows.clone() })
     e.say(.Set { muted: e.muted, deafened: e.deafened })
     if e.camera is .Some(s) { e.say(.Share { source: .Camera, offer: .Some(s.offer) }) }
     if e.live is .Some(s) { e.say(.Share { source: .Live, offer: .Some(s.offer) }) }
@@ -391,6 +417,7 @@ fn Engine.meets(mut e: Engine, p: media.wire.Person) needs { opus.Native } {
     if !known { e.people.push(p.clone()) }
     if p.camera is .None { e.blank(p.seat, .Camera) }
     if p.live is .None { e.blank(p.seat, .Live) }
+    e.arrange()
     e.todo.push(.Tell(.Changed { seat: p.seat }))
 }
 
@@ -399,6 +426,7 @@ fn Engine.misses(mut e: Engine, seat: u16) needs { opus.Native } {
     e.blank(seat, .Live)
     e.drop_ear(seat, .Voice)
     e.people.retain() { p => p.seat != seat }
+    e.arrange()
     e.todo.push(.Tell(.Gone { seat }))
 }
 
@@ -457,6 +485,6 @@ pub fn Engine.on_time(mut e: Engine, now_us: i64) {
         e.todo.push(.Forget { slot })
         e.todo.push(.Key { slot })
     }
-    e.uplink.look(worth_of(e.camera, e.live), now_us)
+    e.uplink.look(worth_of(e.camera, e.live, e.thrift()), now_us)
     e.arrange()
 }

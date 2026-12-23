@@ -182,6 +182,8 @@ export class Call {
     this.wish({ Tune: { settings } });
     if (this.sound && JSON.stringify(this.processing()) !== old) this.openSound(this.settings);
   }
+  // `settings` is model.Picture.Settings.
+  look(settings) { this.wish({ Look: { settings } }); }
   talk(down) { this.wish({ Talk: { down } }); }
   place(places) { this.wish({ Place: { places } }); }
   retryFilter() { this.wish("RetryFilter"); }

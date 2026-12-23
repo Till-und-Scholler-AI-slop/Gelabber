@@ -24,11 +24,13 @@ pub linear struct Client {
 }
 
 /// Joins with what the main server gave out.
-pub fn Client.join(j: model.Call.Join, move address: Address, now_ns: u64) -> Client needs { quic.Native, opus.Native } fails { quic.Error, opus.Error } {
+pub fn Client.join(j: model.Call.Join, move address: Address, now_ns: u64) -> Client needs { quic.Native, opus.Native, media.host.Devices } fails { quic.Error, opus.Error } {
     let tls = media.line.trust(j.certificates)?
     errdefer tls.close()
+    let engine = call.Engine.open(j.ticket, us(now_ns))?
+    engine.gear(gear())
     Client {
-        engine: call.Engine.open(j.ticket, us(now_ns))?, desk: Desk.new(), tls: move tls, address: move address
+        engine: move engine, desk: Desk.new(), tls: move tls, address: move address
         cables: Vec.new_linear<Cable>(), last: [], events: [], loads: [], trouble: .None
     }
 }
@@ -50,6 +52,12 @@ pub fn Client.close(move c: Client) needs { quic.Native, opus.Native, media.host
 /// Opens the microphone and the loudspeaker. Without them the call goes on in silence, and
 /// `trouble` says why.
 pub fn Client.open_sound(mut c: Client, config: media.host.SoundConfig, now_ns: u64) needs { media.host.Devices } { c.desk.open_sound(config, us(now_ns)) }
+
+/// Follows the voice settings of this device, also where the system does the work.
+pub fn Client.tune(mut c: Client, settings: model.Voice.Settings, now_ns: u64) needs { media.host.Devices } {
+    c.engine.tune(settings)
+    c.desk.keep_echo(!settings.echo, us(now_ns))
+}
 
 pub fn Client.sound(c: Client) -> Option<u32> { c.desk.sound }
 pub fn Client.trouble(c: Client) -> Option<media.host.Trouble> { c.desk.trouble }
@@ -168,12 +176,16 @@ priv fn Client.obey(mut c: Client, now_ns: u64) needs { quic.Native, opus.Native
             .Disconnect { lane } => c.unplug(lane, .Some(now_ns))
             .Send { lane, sure, object } => if c.cable(lane) is .Some(i) { c.cables[i].line.send(sure, object.view_of()) }
             .Forget { slot } => if c.cable(.Main) is .Some(i) { c.cables[i].line.forget(slot) }
-            .Code { slot, coding } => c.desk.code(slot, coding)
+            .Code { slot, coding } => if !c.desk.code(slot, coding) { c.engine.cannot_code(coding.coder) }
             .Key { slot } => c.desk.key(slot)
             .Stop { slot } => c.desk.stop(slot)
             .Decode { seat, source, fresh, codec, time_us, show_at, object, .. } => {
                 let data = object.view_of()[media.wire.PICTURE_HEADER_LEN..object.len()]
-                if !c.desk.decode(seat, source, fresh, codec, time_us.to_i64(), show_at, data) { c.engine.broke(seat, source, us(now_ns)) }
+                match c.desk.decode(seat, source, fresh, codec, time_us.to_i64(), show_at, data) {
+                    .Fine => ()
+                    .Broken => c.engine.broke(seat, source, us(now_ns))
+                    .Never => c.engine.cannot_show(codec)
+                }
             }
             .Load { model } => c.loads.push(model)
             .Blank { seat, source } => c.desk.blank(seat, source)

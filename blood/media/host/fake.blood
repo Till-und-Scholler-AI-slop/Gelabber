@@ -9,12 +9,16 @@ pub shareable service World {
     fn pass_blocks(n: u64)
     /// What the microphone of `sound` hears from now on.
     fn speak(sound: u32, what: Utterance)
+    /// How much of what the speakers play the microphones hear, unless the system takes it out.
+    fn room(gain: f32)
     /// Takes what the speaker of `sound` played since the last call: left and right in turn.
     fn heard(sound: u32) -> Vec<f32>
     /// From now on every call about `sound` fails, as after pulling out a headset.
     fn unplug(sound: u32)
     /// The next `encoder_push` leaves its frame out.
     fn starve_encoder(encoder: u32)
+    /// The machine has lost its hardware for coding pictures: such an `encoder_open` fails.
+    fn break_hardware()
     /// The number of the picture in `frame`, counted from 1 by the camera or screen that made it.
     fn frame_step(frame: u32) -> u32
     /// The system answers no call that opens or closes something, until `wake`.
@@ -55,6 +59,7 @@ priv struct FakeSound {
     open: bool = true
     gone: bool = false
     loopback: bool
+    raw: bool
     channels: u64
     room: u64
     hears: Utterance = Utterance.Silence
@@ -89,7 +94,9 @@ pub const LIVE_RIGHT: f64 = 1_500.0
 
 priv struct Machine {
     hangs: bool = false
+    no_hardware: bool = false
     toil: u64 = 0
+    room: f32 = 0.0
     worked: u64 = 0
     blocks: u64 = 0
     sounds: Vec<FakeSound> = []
@@ -156,6 +163,7 @@ priv fn Machine.pass(mut m: Machine) {
         for i in 0..if m.sounds[k].loopback { have / c } else { BLOCK } {
             let t = (m.blocks * BLOCK + i).to_f64() / RATE.to_f64()
             let x = if m.sounds[k].loopback { m.sounds[k].queued[i * c] } else { m.sounds[k].hears.at(t) }
+            if m.sounds[k].raw && i < have / c { x = x + m.room * m.sounds[k].queued[i * c] }
             if m.sounds[k].captured.len() < m.sounds[k].room {
                 m.sounds[k].captured.push(x)
                 m.sounds[k].stats.captured += 1
@@ -258,7 +266,7 @@ pub layer Fake: Devices, World {
         shop.with_mutex { mut m =>
             m.answers()?
             m.sounds.push(FakeSound {
-                loopback: c.mode is .Loopback, channels: c.out_channels.to_u64(), room: c.ring_frames.to_u64(), stats: SoundStats { device_rate: 48000, device_frames: 480 }
+                loopback: c.mode is .Loopback, raw: c.raw, channels: c.out_channels.to_u64(), room: c.ring_frames.to_u64(), stats: SoundStats { device_rate: 48000, device_frames: 480 }
             })
             SOUND + (m.sounds.len() - 1).to_u32()
         }
@@ -326,6 +334,7 @@ pub layer Fake: Devices, World {
     fn encoder_open(c: VideoConfig) -> u32 fails { Trouble } {
         if c.fps == 0 || c.width == 0 || c.height == 0 { fail .BadArgument }
         shop.with_mutex { mut m =>
+            if m.no_hardware && !c.software { fail .Unsupported }
             m.encoders.push(FakeEncoder { c })
             ENCODER + (m.encoders.len() - 1).to_u32()
         }
@@ -345,6 +354,9 @@ pub layer Fake: Devices, World {
     }
     fn encoder_close(encoder: u32) {
         shop.with_mutex { mut m => if (try place(encoder, ENCODER, m.encoders.len())) is .Ok(i) { m.encoders[i].open = false } }
+    }
+    fn video_can(codec: VideoCodec) -> VideoCan {
+        match codec { .H264 => VideoCan { shows: true, codes: true, codes_in_hardware: true }, _ => VideoCan { shows: true } }
     }
     fn decoder_open(_codec: VideoCodec, _format: PixelFormat) -> u32 fails { Trouble } {
         shop.with_mutex { mut m =>
@@ -397,7 +409,9 @@ pub layer Fake: Devices, World {
     fn now_us() -> i64 { shop.with_mutex { mut m => m.now_us() } }
     fn pass_blocks(n: u64) { shop.with_mutex { mut m => for _ in 0..n { m.pass() } } }
     fn speak(sound: u32, what: Utterance) { shop.with_mutex { mut m => if (try m.sound(sound)) is .Ok(s) { m.sounds[s].hears = what } } }
+    fn room(gain: f32) { shop.with_mutex { mut m => m.room = gain } }
     fn hang() { shop.with_mutex { mut m => m.hangs = true } }
+    fn break_hardware() { shop.with_mutex { mut m => m.no_hardware = true } }
     fn wake() { shop.with_mutex { mut m => m.hangs = false } }
     fn heard(sound: u32) -> Vec<f32> {
         shop.with_mutex { mut m => if (try m.sound(sound)) is .Ok(s) { std.mem.take(mut m.sounds[s].heard) } else { [] } }

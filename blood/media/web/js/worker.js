@@ -2,7 +2,7 @@
 // page is in the background, and a busy page does not make a voice stutter.
 import { Engine, now } from "./engine.js";
 import { openWebTransport, openWebSocket } from "./link.js";
-import { Coder, Source, Tile, beginWith } from "./pictures.js";
+import { Coder, Source, Tile, gear } from "./pictures.js";
 
 const TURN = 5;
 let engine, join, url, wsUrl, blocked = false, over = false, timer = 0;
@@ -21,6 +21,9 @@ const codersOf = (source) => [...coders.values()].filter((c) => c.slot.startsWit
 function obey(acts) {
   for (const [name, a, data] of acts) DO[name](a, data);
 }
+
+// For what is found out while an act is done: the engine's memory still holds the acts after it.
+const soon = (ask) => queueMicrotask(() => { if (engine) obey(ask()); });
 
 async function connect(lane) {
   const mine = { ready: false, dead: false };
@@ -61,9 +64,9 @@ const DO = {
   },
   Send: ({ lane, sure, slot, picture }, data) => links[lane]?.link?.send(sure, slot, picture, data),
   Forget: ({ slot }) => links.Main?.link?.forget(slot),
-  Code({ slot, width, height, fps, bits }) {
-    if (!coders.has(slot)) coders.set(slot, new Coder(slot, (...picture) => { if (coders.has(slot)) obey(engine.picture(...picture)); }, (why) => tell("Trouble", { what: "encoder", why })));
-    coders.get(slot).code({ width, height, fps, bits });
+  Code({ slot, ...size }) {
+    if (!coders.has(slot)) coders.set(slot, new Coder(slot, (...picture) => { if (coders.has(slot)) obey(engine.picture(...picture)); }, (coder) => soon(() => engine.wish({ CannotCode: { coder } })), (why) => tell("Trouble", { what: "encoder", why })));
+    coders.get(slot).code(size);
   },
   Key({ slot }) { const c = coders.get(slot); if (c) c.key = true; },
   Stop({ slot }) { coders.get(slot)?.shut(); coders.delete(slot); },
@@ -76,7 +79,7 @@ const DO = {
     if (name === "Ended") end();
     // The server has ended what is not allowed any more; the devices have to go dark too.
     if (name === "Rights") { const r = fields[0]; if (!r.camera) drop("Camera"); if (!r.live) drop("Live"); }
-    tell(name, name === "Rights" || name === "Cleaning" ? fields[0] : fields);
+    tell(name, ["Rights", "Cleaning", "Coded"].includes(name) ? fields[0] : fields);
   },
 };
 
@@ -92,7 +95,7 @@ async function load(model) {
 
 function tile(seat, source) {
   const key = `${seat} ${source}`;
-  if (!tiles.has(key)) tiles.set(key, new Tile(() => obey(engine.broke(seat, source)), (why) => tell("Trouble", { what: "decoder", why }), synthetic && ((frame, taken, at) => synthetic.saw(seat, source, frame, taken, at))));
+  if (!tiles.has(key)) tiles.set(key, new Tile(() => soon(() => engine.broke(seat, source)), (codec) => soon(() => engine.wish({ CannotShow: { codec } })), (why) => tell("Trouble", { what: "decoder", why }), synthetic && ((frame, taken, at) => synthetic.saw(seat, source, frame, taken, at))));
   return tiles.get(key);
 }
 
@@ -143,10 +146,13 @@ const HEAR = {
     wsUrl = ws;
     blocked = Boolean(detour);
     engine = await Engine.load(module);
-    if (how?.codec) beginWith(how.codec);
     if (how) synthetic = (await import("./synthetic.js")).pretend(how, { engine, obey, pictures, tell });
     obey(engine.open(join.ticket));
     timer = setInterval(turn, TURN);
+    const can = await gear();
+    // A test takes a codec of its choice.
+    if (how?.codec) can.codes = can.codes.filter((c) => c.codec === how.codec);
+    if (engine) obey(engine.wish({ Gear: { gear: can } }));
   },
   Wish({ wish }) {
     if (wish.Share && !wish.Share.width) drop(wish.Share.source);

@@ -10,7 +10,7 @@ priv const REPEAT_AFTER: i64 = 900_000
 priv const PICTURE_MOST: u64 = 4_000_000
 
 /// An encoder for one size of one source.
-priv struct Coder { slot: media.wire.Slot, id: u32, coding: call.Coding, key: bool, codec: media.wire.Codec }
+priv struct Coder { slot: media.wire.Slot, id: u32, coding: call.Coding, key: bool }
 
 /// A camera or screen that is open.
 priv struct Source { source: media.wire.Source, id: u32, last: Option<u32>, last_at: i64 }
@@ -85,16 +85,24 @@ priv fn close_screen(s: Screen) needs { media.host.Devices } {
 fn Desk.open_sound(mut d: Desk, config: media.host.SoundConfig, now_us: i64) needs { media.host.Devices } {
     if d.sound is .Some(s) { media.host.Devices.sound_close(s) }
     d.sound = .None
-    d.config = config
+    d.config = media.host.SoundConfig { raw: d.config.raw, ..config }
     d.wants_sound = true
     d.written = 0
-    match (try media.host.Devices.sound_open(config)) {
+    match (try media.host.Devices.sound_open(d.config)) {
         .Ok(id) => {
             d.sound = .Some(id)
             d.trouble = .None
         }
         .Err(t) => d.lost_sound(t, now_us)
     }
+}
+
+/// Whether the microphone hears the speakers. That changes with the next opening of the sound.
+fn Desk.keep_echo(mut d: Desk, raw: bool, now_us: i64) needs { media.host.Devices } {
+    if d.config.raw == raw { return }
+    d.config.raw = raw
+    let config = d.config
+    if d.sound.is_some() { d.open_sound(config, now_us) }
 }
 
 priv fn Desk.lost_sound(mut d: Desk, t: media.host.Trouble, now_us: i64) needs { media.host.Devices } {
@@ -119,19 +127,27 @@ fn Desk.close_source(mut d: Desk, source: media.wire.Source) needs { media.host.
 
 // ---- what the engine asks for ----
 
-fn Desk.code(mut d: Desk, slot: media.wire.Slot, coding: call.Coding) needs { media.host.Devices } {
+/// Codes pictures like this from now on. `false` when the machine cannot.
+fn Desk.code(mut d: Desk, slot: media.wire.Slot, coding: call.Coding) -> bool needs { media.host.Devices } {
     for i in 0..d.coders.len() {
         let c = d.coders[i].coding
-        if d.coders[i].slot != slot || c.width != coding.width || c.height != coding.height || c.fps != coding.fps { continue }
+        if d.coders[i].slot != slot || c.width != coding.width || c.height != coding.height || c.fps != coding.fps || c.coder != coding.coder { continue }
         d.coders[i].coding = coding
         if (try media.host.Devices.encoder_bitrate(d.coders[i].id, coding.bits)) is .Err(t) { d.trouble = .Some(t) }
-        return
+        return true
     }
     d.stop(slot)
-    let config = media.host.VideoConfig { width: coding.width, height: coding.height, fps: coding.fps, bitrate: coding.bits }
+    let .Some(codec) = known(coding.coder.codec) else { return false }
+    let config = media.host.VideoConfig { codec, width: coding.width, height: coding.height, fps: coding.fps, bitrate: coding.bits, software: !coding.coder.hardware }
     match (try media.host.Devices.encoder_open(config)) {
-        .Ok(id) => d.coders.push(Coder { slot, id, coding, key: true, codec: .H264 })
-        .Err(t) => d.trouble = .Some(t)
+        .Ok(id) => {
+            d.coders.push(Coder { slot, id, coding, key: true })
+            true
+        }
+        .Err(t) => {
+            d.trouble = .Some(t)
+            false
+        }
     }
 }
 
@@ -142,8 +158,36 @@ fn Desk.stop(mut d: Desk, slot: media.wire.Slot) needs { media.host.Devices } {
     d.coders.retain() { c => c.slot != slot }
 }
 
-/// Decodes a picture. `false` when the decoder refuses it.
-fn Desk.decode(mut d: Desk, seat: u16, source: media.wire.Source, fresh: bool, codec: media.wire.Codec, time: i64, show_at: Option<i64>, data: [u8]) -> bool needs { media.host.Devices } {
+/// The codec as the machine calls it. `.None`: no machine has it.
+priv fn known(c: media.wire.Codec) -> Option<media.host.VideoCodec> {
+    match c { .H264 => .Some(.H264), .Hevc => .Some(.Hevc), .Av1 => .Some(.Av1), .Vp9 => .Some(.Vp9), .Vp8 => .None }
+}
+
+/// What this machine can do with pictures.
+fn gear() -> call.Gear needs { media.host.Devices } {
+    let g = call.Gear {}
+    for c in [media.wire.Codec.H264, .Av1, .Vp9, .Hevc] {
+        let .Some(codec) = known(c) else { continue }
+        let can = media.host.Devices.video_can(codec)
+        if can.shows { g.shows.push(c) }
+        if can.codes_in_hardware { g.codes.push(call.Coder { codec: c, hardware: true }) }
+        if can.codes { g.codes.push(call.Coder { codec: c }) }
+    }
+    g
+}
+
+/// How far a picture got.
+@derive(Copy, Eq)
+enum Taken {
+    Fine
+    /// A key frame helps.
+    Broken
+    /// Nothing helps: the machine does not know the codec.
+    Never
+}
+
+/// Decodes a picture.
+fn Desk.decode(mut d: Desk, seat: u16, source: media.wire.Source, fresh: bool, codec: media.wire.Codec, time: i64, show_at: Option<i64>, data: [u8]) -> Taken needs { media.host.Devices } {
     let at = d.screen(seat, source)
     if fresh || d.screens[at].decoder is .None {
         if d.screens[at].decoder is .Some(old) {
@@ -152,14 +196,14 @@ fn Desk.decode(mut d: Desk, seat: u16, source: media.wire.Source, fresh: bool, c
         }
         d.screens[at].decoder = .None
         d.screens[at].due.clear()
-        let kind: media.host.VideoCodec = match codec { .H264 => .H264, .Hevc => .Hevc, .Av1 => .Av1, .Vp8 | .Vp9 => return false }
-        let .Ok(id) = (try media.host.Devices.decoder_open(kind, .Bgra)) else { return false }
+        let .Some(kind) = known(codec) else { return .Never }
+        let .Ok(id) = (try media.host.Devices.decoder_open(kind, .Bgra)) else { return .Never }
         d.screens[at].decoder = .Some(id)
     }
-    let .Some(id) = d.screens[at].decoder else { return false }
-    if (try media.host.Devices.decoder_push(id, data, time)) is .Err(_) { return false }
+    let .Some(id) = d.screens[at].decoder else { return .Never }
+    if (try media.host.Devices.decoder_push(id, data, time)) is .Err(_) { return .Broken }
     if show_at is .Some(t) { d.screens[at].due.insert(time, t) }
-    true
+    .Fine
 }
 
 priv fn Desk.screen(mut d: Desk, seat: u16, source: media.wire.Source) -> u64 {
@@ -271,16 +315,16 @@ priv fn Desk.move_pictures(mut d: Desk, mut e: call.Engine, i: u64, now_us: i64)
             if d.sources[i].last is .Some(old) { media.host.Devices.frame_drop(old) }
             d.sources[i].last = .Some(p.frame)
             d.sources[i].last_at = now_us
-            d.push(e, source, p.frame, now_us - p.age_us, now_us)
+            d.push(mut e, source, p.frame, now_us - p.age_us, now_us)
         } else if d.sources[i].last is .Some(f) && now_us >= d.sources[i].last_at + REPEAT_AFTER {
             d.sources[i].last_at = now_us
-            d.push(e, source, f, now_us, now_us)
+            d.push(mut e, source, f, now_us, now_us)
         }
     }
 }
 
 /// Gives a picture to the encoders of its source.
-priv fn Desk.push(mut d: Desk, e: call.Engine, source: media.wire.Source, frame: u32, taken_us: i64, now_us: i64) needs { media.host.Devices } {
+priv fn Desk.push(mut d: Desk, mut e: call.Engine, source: media.wire.Source, frame: u32, taken_us: i64, now_us: i64) needs { media.host.Devices } {
     for i in 0..d.coders.len() {
         if d.coders[i].slot.source() != .Some(source) || !e.wants_picture(d.coders[i].slot, now_us) { continue }
         if (try media.host.Devices.encoder_push(d.coders[i].id, frame, taken_us, d.coders[i].key)) is .Err(t) { d.trouble = .Some(t) } else { d.coders[i].key = false }
@@ -292,7 +336,7 @@ priv fn Desk.collect_coded(mut d: Desk, mut e: call.Engine, now_us: i64) needs {
         while (try media.host.Devices.encoder_next(d.coders[i].id, mut d.bytes, 0)) is .Ok(next) && next is .Some(p) {
             // The encoder left the picture out to keep the bitrate.
             if p.len == 0 { continue }
-            e.picture(d.coders[i].slot, d.coders[i].codec, p.key, p.pts_us, d.bytes.view_of()[0..p.len], now_us)
+            e.picture(d.coders[i].slot, d.coders[i].coding.coder.codec, p.key, p.pts_us, d.bytes.view_of()[0..p.len], now_us)
         }
     }
 }

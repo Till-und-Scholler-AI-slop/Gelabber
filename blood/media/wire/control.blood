@@ -31,6 +31,8 @@ pub enum ToServer {
     Share { source: Source, offer: Option<Offer> }
     /// The size a viewer needs for the tile it shows.
     Want { seat: u16, source: Source, size: Size }
+    /// What this device can show.
+    Shows { codecs: Vec<Codec> }
     /// How much of the voice of `seat` got lost on the whole way, in thousandths.
     Missing { seat: u16, permille: u64 }
     Leave
@@ -46,6 +48,8 @@ pub struct Person {
     pub speaks: bool = false
     pub camera: Option<Offer> = .None
     pub live: Option<Offer> = .None
+    /// Empty until its client has said it.
+    pub shows: Vec<Codec> = []
 }
 
 @derive(Eq, Show, std.Json)
