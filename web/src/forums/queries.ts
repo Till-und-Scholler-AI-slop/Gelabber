@@ -19,7 +19,11 @@ import {
   type ScopeStamp,
 } from "../auth/scope.ts";
 import { sideViewKeys } from "../messages/sideViews.ts";
-import { useReadState } from "../messages/readState.ts";
+import {
+  readKey,
+  useReadState,
+  type ReadState,
+} from "../messages/readState.ts";
 import type { ServerDetail } from "../servers/types.ts";
 import { getGateway } from "../ws/client.ts";
 import type { PostFrame } from "../ws/protocol.ts";
@@ -73,19 +77,15 @@ export function useForumPosts(forumId: string, view: PostView) {
   });
 }
 
-function listedPost(
-  client: QueryClient,
-  stamp: ScopeStamp,
-  postId: string,
-): PostCard | undefined {
-  for (const [, data] of client.getQueriesData<Pages>({
-    queryKey: [...postKeys.all(stamp), "list"],
-  }))
-    for (const page of data?.pages ?? [])
-      for (const post of [...page.pinned, ...page.posts])
-        if (post.id === postId) return post;
-  return undefined;
-}
+/** The posts in the loaded lists, one in several of them more than once. */
+const listedCards = (client: QueryClient, stamp: ScopeStamp): PostCard[] =>
+  client
+    .getQueriesData<Pages>({ queryKey: [...postKeys.all(stamp), "list"] })
+    .flatMap(([, data]) => data?.pages ?? [])
+    .flatMap((page) => [...page.pinned, ...page.posts]);
+
+const listedPost = (client: QueryClient, stamp: ScopeStamp, postId: string) =>
+  listedCards(client, stamp).find((post) => post.id === postId);
 
 const postQuery = (stamp: ScopeStamp, postId: string) =>
   queryOptions({
@@ -183,6 +183,49 @@ export function dropPost(
   changeLists(client, stamp, forum_id, (pages) => withoutPost(pages, id));
   for (const queryKey of sideViewKeys(stamp, id))
     void client.invalidateQueries({ queryKey });
+}
+
+/** The posts of a server that something is cached of: no channel list has
+ * them. A followed one may have a history without its card. */
+export function knownPosts(
+  client: QueryClient,
+  stamp: ScopeStamp,
+  serverId: string,
+): string[] {
+  const rows = client.getQueryData<ReadState[]>(readKey(stamp)) ?? [];
+  const cards = client
+    .getQueriesData<PostCard>({ queryKey: postKeys.cards(stamp) })
+    .flatMap(([, post]) => post ?? []);
+  const ids = [
+    ...[...cards, ...listedCards(client, stamp)]
+      .filter((post) => post.server_id === serverId)
+      .map((post) => post.id),
+    ...rows
+      .filter((row) => row.forum_id && row.server_id === serverId)
+      .map((row) => row.channel_id),
+  ];
+  return [...new Set(ids)];
+}
+
+/** The account of `authorId` was deleted: a post others replied to stays,
+ * without its first message and the name of who wrote it. */
+export function dropPostAuthor(
+  client: QueryClient,
+  stamp: ScopeStamp,
+  serverId: string,
+  authorId: string,
+): void {
+  for (const id of knownPosts(client, stamp, serverId)) {
+    const post = cachedPost(client, stamp, id) ?? listedPost(client, stamp, id);
+    if (post?.author.id === authorId)
+      applyPost(client, stamp, {
+        ...post,
+        author: { ...post.author, avatar_url: null, deleted: true },
+        first_message_id: null,
+        excerpt: null,
+        files: 0,
+      });
+  }
 }
 
 const POST_QUIET_MS = 250;

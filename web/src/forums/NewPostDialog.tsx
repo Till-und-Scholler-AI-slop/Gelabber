@@ -16,6 +16,7 @@ import { AttachmentDialog } from "../components/AttachmentDialog.tsx";
 import { ChannelTopicDetails } from "../components/ChannelTopic.tsx";
 import { Field } from "../components/Field.tsx";
 import { FormError } from "../components/FormError.tsx";
+import { MassMentionBar } from "../components/MassMentionBar.tsx";
 import { PaperclipIcon, SmileIcon } from "../components/Icons.tsx";
 import {
   MessageTextField,
@@ -27,6 +28,7 @@ import { PictureEditor } from "../components/PictureEditor.tsx";
 import { EmojiPickerLoader } from "../components/ReactionBar.tsx";
 import { SubmitButton } from "../components/SubmitButton.tsx";
 import { Button } from "../components/ui/Button.tsx";
+import { useMassMentionReach } from "../components/useMassMentionReach.ts";
 import { useT } from "../i18n/catalog.ts";
 import { chat } from "../i18n/catalogs/chat.ts";
 import { common } from "../i18n/catalogs/common.ts";
@@ -37,6 +39,7 @@ import {
   droppedFiles,
   pastedFiles,
 } from "../messages/clipboard.ts";
+import type { Reach } from "../messages/massMention.ts";
 import { emojiForDraft } from "../messages/emojiCodes.ts";
 import { recordEmojiUse } from "../messages/emojiUsage.ts";
 import { CONTENT_MAX } from "../messages/rules.ts";
@@ -93,6 +96,15 @@ function NewPostForm({
   const picker = useRef<HTMLInputElement>(null);
   const { publish, percent } = usePublishPost(forum.id);
   const pending = percent !== null;
+  const reachOf = useMassMentionReach(server.id);
+  // The question whether the text should notify so many people; the next edit
+  // drops it. `n` counts the times it was asked.
+  const [asked, setAsked] = useState<{
+    draft: string;
+    reach: Reach;
+    n: number;
+  } | null>(null);
+  if (asked && asked.draft !== text.draft) setAsked(null);
   const tags = forum.tags ?? [];
   // One can be deleted while the dialog is open.
   const tagIds = chosen.filter((id) => tags.some((tag) => tag.id === id));
@@ -123,7 +135,7 @@ function NewPostForm({
     clearContent();
   };
 
-  const submit = useWhenTextReady(text, () => {
+  const send = (confirmed: boolean) => {
     if (pending) return;
     const wrong = {
       ...(!title.trim() && { title: fieldMessage("title", "required") }),
@@ -135,9 +147,16 @@ function NewPostForm({
         tagIds.length === 0 && { tag_ids: t("new.tagsRequired") }),
     };
     if (Object.keys(wrong).length > 0) {
+      setAsked(null);
       setFields(wrong);
       return;
     }
+    const reach = confirmed ? null : reachOf(text.wire);
+    if (reach) {
+      setAsked((was) => ({ draft: text.draft, reach, n: (was?.n ?? 0) + 1 }));
+      return;
+    }
+    setAsked(null);
     const post = { title: title.trim(), content: text.wire, tag_ids: tagIds };
     publish(post, files.files).then(
       (done) => {
@@ -154,7 +173,8 @@ function NewPostForm({
       },
       (error: unknown) => fromError(error),
     );
-  });
+  };
+  const submit = useWhenTextReady(text, () => send(false));
   const onSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     submit();
@@ -284,6 +304,18 @@ function NewPostForm({
           </div>
         ) : null}
         <FormError message={errors.form} reference={errors.reference} />
+        {asked ? (
+          <MassMentionBar
+            // Asked again, it takes the keyboard again.
+            key={asked.n}
+            reach={asked.reach}
+            onSend={() => send(true)}
+            onEdit={() => {
+              setAsked(null);
+              text.input.current?.focus();
+            }}
+          />
+        ) : null}
         <div className="new-post__end">
           <GhostButton onClick={onClose}>{tc("cancel")}</GhostButton>
           <SubmitButton

@@ -137,6 +137,18 @@ fn a_changed_pinned_post_keeps_its_place() {
 /// A post the list would show further down than it is read comes with its
 /// page; one that no longer has the chosen tag leaves.
 #[test]
+fn a_deleted_account_leaves_its_post_without_name_and_text() {
+    let mut state = listing(None);
+    state.drop_author_messages(SERVER, id(3));
+    assert_eq!(state.posts[&id(1)].excerpt.as_deref(), Some("Hallo"));
+    state.drop_author_messages(SERVER, id(2));
+    let post = &state.posts[&id(1)];
+    assert!(post.author.deleted);
+    assert_eq!((&post.excerpt, post.first_message_id), (&None, None));
+    assert_eq!(shown(&state).1, [1, 2, 3]);
+}
+
+#[test]
 fn a_changed_post_outside_the_list_stays_out() {
     let mut state = listing(Some("ts|id"));
     state.take_post(read(card(5, "Alt", 5)));

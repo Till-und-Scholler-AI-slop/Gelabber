@@ -86,6 +86,8 @@ pub(crate) struct Board {
     pub refuse: Option<Reply>,
     /// False: the detail of a v0.31 server.
     pub has_forums: bool,
+    /// This many members besides those the server has.
+    pub crowd: u8,
 }
 
 impl Board {
@@ -114,6 +116,7 @@ impl Board {
             writes: Vec::new(),
             refuse: None,
             has_forums: true,
+            crowd: 0,
         }
     }
 
@@ -286,6 +289,16 @@ impl Board {
             server["role"] = json!("member");
             server["permissions"] = json!(self.permissions);
         }
+        if let Some(members) = server.get_mut("members").and_then(Value::as_array_mut) {
+            for n in 0..self.crowd {
+                let mut member = members[0].clone();
+                member["user_id"] = json!(format!("00000000-0000-4000-8000-0000000010{n:02}"));
+                member["name"] = json!(format!("Person {n}"));
+                member["username"] = json!(format!("person{n}"));
+                member["role"] = json!("member");
+                members.push(member);
+            }
+        }
         if self.has_forums
             && let Some(channels) = server.get_mut("channels")
         {
@@ -428,9 +441,12 @@ fn the_cards_say_what_their_posts_are_and_pinned_ones_come_first() {
     let _config = TempConfig::new("forum-cards");
     let (_board, _api, harness) = three().open_forum(MICROPHONE);
     assert_eq!(titles(&harness), [RULES, MICROPHONE, CARDS]);
+    // By the calendar: 8 or 9 days, depending on the time of day.
+    let active = Utc::now() - Duration::hours(200) - Duration::minutes(5);
+    let age = super::time::format_from_now(active, Utc::now());
     assert_eq!(
         facts(&harness, RULES),
-        "Angepinnt, Jonas, 0 Antworten, vor 9 Tagen"
+        format!("Angepinnt, Jonas, 0 Antworten, {age}")
     );
     assert_eq!(
         facts(&harness, MICROPHONE),
@@ -491,6 +507,42 @@ fn an_empty_forum_shows_its_guideline_and_offers_the_first_post() {
     harness.get_by_label("Leitfaden");
     click(&mut harness, "Neuer Beitrag");
     wait_for_label(&mut harness, "Veröffentlichen");
+}
+
+/// Files go into a post, not into the list: nothing there takes them.
+#[test]
+fn files_over_the_list_outline_nothing() {
+    let _config = TempConfig::new("forum-drop");
+    let outlined = |harness: &mut Harness| {
+        let dashes = |h: &Harness| {
+            let shapes = h.output().shapes.iter();
+            let line = |s: &&egui::epaint::ClippedShape| match &s.shape {
+                egui::Shape::Vec(parts) => {
+                    parts
+                        .iter()
+                        .all(|p| matches!(p, egui::Shape::LineSegment { .. }))
+                        && parts.len() > 20
+                }
+                egui::Shape::LineSegment { .. } => true,
+                _ => false,
+            };
+            shapes.filter(line).count()
+        };
+        let before = dashes(harness);
+        harness.input_mut().hovered_files.push(egui::HoveredFile {
+            path: Some("liste.txt".into()),
+            mime: String::new(),
+        });
+        harness.run_steps(2);
+        dashes(harness) > before
+    };
+    let (_board, _api, mut harness) = three().open_forum(MICROPHONE);
+    assert!(!outlined(&mut harness));
+    drop(harness);
+    let (_board, _api, mut harness) = three().open(&page_of(1));
+    wait_for_label(&mut harness, BACK);
+    wait_until_idle(&mut harness);
+    assert!(outlined(&mut harness));
 }
 
 #[test]

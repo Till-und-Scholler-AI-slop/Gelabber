@@ -143,6 +143,40 @@ fn closing_asks_once_something_is_written() {
     harness.get_by_label(POST);
 }
 
+/// In a server of more than 25, as the composer asks (GEL-340).
+#[test]
+fn everyone_asks_before_the_post_goes_out() {
+    let _config = TempConfig::new("new-post-everyone");
+    let mut board = three().allowed("mention_everyone");
+    board.crowd = 26;
+    let (board, _api, mut harness) = open(board);
+    let asks = |h: &Harness| h.query_by_label_contains("Das benachrichtigt").is_some();
+    write_title(&mut harness, "Essen");
+    write_text(&mut harness, "Es gibt Suppe @everyone ");
+    click(&mut harness, POST);
+    wait_for_label(&mut harness, "Das benachrichtigt 26 Personen.");
+    // Esc answers the question alone; the dialog neither closes nor asks.
+    harness.key_press(Key::Escape);
+    harness.run_steps(3);
+    assert!(!asks(&harness));
+    assert!(harness.query_by_label("Änderungen verwerfen?").is_none());
+    // Writing on drops it.
+    click(&mut harness, POST);
+    harness.run_steps(3);
+    assert!(asks(&harness));
+    write_text(&mut harness, "da");
+    assert!(!asks(&harness));
+    assert!(sent(&board).is_none());
+
+    click(&mut harness, POST);
+    harness.run_steps(3);
+    assert!(asks(&harness));
+    harness.key_press(Key::Enter);
+    wait_for_path(&mut harness, &page_of(90));
+    let content = sent(&board).expect("the post")["content"].clone();
+    assert!(content.as_str().unwrap().contains("@everyone"));
+}
+
 /// A file alone is enough, and it goes to the forum the post is for.
 #[test]
 fn a_dropped_file_goes_with_the_post() {

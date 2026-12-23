@@ -1,8 +1,13 @@
 // The list of a forum's posts (GEL-272) on the real channel page.
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { afterEach, beforeEach, expect, it, onTestFinished } from "vitest";
 import { page, userEvent } from "vitest/browser";
 
-import { card, followed, World } from "./forumWorld.testing.tsx";
+import {
+  accountDeleted,
+  card,
+  followed,
+  World,
+} from "./forumWorld.testing.tsx";
 import type { PostCard } from "./types.ts";
 
 let world: World;
@@ -115,6 +120,24 @@ it("keeps the chosen tags while a post is open", async () => {
     .element(page.getByRole("button", { name: "Regeln", exact: true }))
     .toHaveAttribute("aria-pressed", "true");
   await expect.poll(listed).toEqual(["regel"]);
+});
+
+it("stands where it was left when a post leads back to it", async () => {
+  world.posts = Array.from({ length: 20 }, (_, n) => card(`p${n}`, n));
+  await world.open("hilfe");
+  // Tests have no Tailwind utilities, which give the list the page's height.
+  const scroller = () => list.element().closest<HTMLElement>(".forum-list")!;
+  await expect.poll(listed).toHaveLength(20);
+  const style = document.createElement("style");
+  style.textContent = ".forum-list { height: 400px }";
+  scroller().ownerDocument.body.append(style);
+  onTestFinished(() => style.remove());
+
+  scroller().scrollTop = 600;
+  await list.getByRole("link", { name: "p10", exact: true }).click();
+  await page.getByRole("link", { name: "Zurück zu hilfe" }).click();
+  await expect.poll(listed).toHaveLength(20);
+  expect(scroller().scrollTop).toBeGreaterThan(300);
 });
 
 it("says so when no post has the chosen tags", async () => {
@@ -342,6 +365,18 @@ it("follows what others do: a new post, a reply, a pin, a deletion", async () =>
 
   world.drop("b");
   await expect.poll(listed).toEqual(["a", "neu"]);
+});
+
+it("keeps a deleted account's post without its name and text", async () => {
+  world.posts = [card("frage", 1, { reply_count: 2 })];
+  await world.open("hilfe");
+  const post = list.getByRole("link", { name: "frage" });
+  await expect.element(post.getByText("Text von frage")).toBeVisible();
+  world.says(accountDeleted("tom"));
+  await expect.element(post.getByText("Gelöschtes Konto")).toBeVisible();
+  await expect
+    .element(post.getByText("Text von frage"))
+    .not.toBeInTheDocument();
 });
 
 it("reads the list again once the server follows the forum for it", async () => {

@@ -1475,7 +1475,8 @@ impl State {
 
     /// A member's account was deleted (`k: "x"`): their messages leave the
     /// loaded histories of the server's channels, as deleted ones do; the
-    /// server removes them without an event per message.
+    /// server removes them without an event per message. A post that others
+    /// replied to stays, without its first message and its author's name.
     pub fn drop_author_messages(&mut self, server: Uuid, author: Uuid) {
         let Some(detail) = self.server_details.get(&server) else {
             return;
@@ -1496,6 +1497,14 @@ impl State {
             for id in ids {
                 history.remove(id);
             }
+        }
+        let written = |p: &&mut crate::PostCard| p.server_id == server && p.author.id == author;
+        for post in self.posts.values_mut().filter(written) {
+            post.author.deleted = true;
+            post.author.avatar_url = None;
+            post.first_message_id = None;
+            post.excerpt = None;
+            post.files = 0;
         }
     }
 

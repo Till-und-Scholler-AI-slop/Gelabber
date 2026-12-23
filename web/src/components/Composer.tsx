@@ -5,7 +5,6 @@ import {
   useCallback,
   useEffect,
   useEffectEvent,
-  useId,
   useImperativeHandle,
   useLayoutEffect,
   useRef,
@@ -39,7 +38,7 @@ import {
   planDraft,
   type Plan,
 } from "../messages/commands.ts";
-import { massMentionReach, type Reach } from "../messages/massMention.ts";
+import type { Reach } from "../messages/massMention.ts";
 import { discardAttempt, type SendAttempt } from "../messages/pending.ts";
 import { useSendMessage } from "../messages/queries.ts";
 import { fitFiles } from "../messages/attachmentFit.ts";
@@ -110,8 +109,9 @@ import { useFormatting } from "./useFormatting.tsx";
 import { PictureEditor } from "./PictureEditor.tsx";
 import { useMediaQuery } from "./useMediaQuery.ts";
 import { useFileNote } from "./useFileNote.ts";
+import { MassMentionBar } from "./MassMentionBar.tsx";
+import { useMassMentionReach } from "./useMassMentionReach.ts";
 import type { TextCommands } from "./useTextCommands.ts";
-import { usePresenceStore } from "../ws/live.ts";
 import { useScheduling } from "../scheduled/schedule.ts";
 import { holdLongText, takeShare, useLanding } from "../share/landing.ts";
 import { ScheduleSend } from "../scheduled/ScheduleSend.tsx";
@@ -312,7 +312,7 @@ export function Composer({
     };
   }, [canSend]);
   useLayoutEffect(() => draftHeight.current?.fit(), [draft, canSend]);
-  const { members, mentionable, roles, channels, me, keywords } = useMentions();
+  const { members, roles, channels } = useMentions();
   // A paste over the limit, held back until the user says what to do with
   // it. The next edit or send drops it, and so does another conversation.
   const [pasted, setPasted] = useState<{
@@ -533,19 +533,7 @@ export function Composer({
     };
   }, [canSend, canSendFiles]);
 
-  /** Whom `text` notifies all at once, where the user is asked first. Who
-   * will be online when it goes out `later` is not known. */
-  const reachOf = (text: string, later = false): Reach | null =>
-    keywords && serverId !== undefined
-      ? massMentionReach(text, {
-          memberCount: members.length,
-          audience: mentionable,
-          me,
-          online: later
-            ? undefined
-            : usePresenceStore.getState().byServer[serverId],
-        })
-      : null;
+  const reachOf = useMassMentionReach(serverId);
   const ask = (plan: Plan, reach: Reach, sendAt?: Date) =>
     setAsked((was) => ({
       channelId,
@@ -1298,56 +1286,6 @@ export function Composer({
         />
       ) : null}
     </>
-  );
-}
-
-/** "This notifies 40 people." above the field, before an `@everyone` or
- * `@here` goes out (GEL-340) or is scheduled. It has the keyboard: Enter
- * sends. */
-function MassMentionBar({
-  reach,
-  later,
-  onSend,
-  onEdit,
-}: {
-  reach: Reach;
-  /** It is scheduled, not sent. */
-  later: boolean;
-  onSend: () => void;
-  onEdit: () => void;
-}) {
-  const t = useT(chat);
-  const textId = useId();
-  const { count } = reach;
-  return (
-    <div
-      className="lr-composer-ask"
-      onKeyDown={(event) => {
-        // The Enter that asked, held down, does not answer.
-        if (event.key === "Enter" && event.repeat) event.preventDefault();
-        if (event.key !== "Escape") return;
-        event.preventDefault();
-        onEdit();
-      }}
-    >
-      <p id={textId}>
-        {reach.exact
-          ? t("composer.notifies", { count })
-          : t("composer.notifiesUpTo", { count })}
-      </p>
-      <Button size="sm" variant="ghost" onClick={onEdit}>
-        {t("composer.notifiesEdit")}
-      </Button>
-      <Button
-        size="sm"
-        variant="primary"
-        autoFocus
-        aria-describedby={textId}
-        onClick={onSend}
-      >
-        {later ? t("schedule.confirm") : t("composer.notifiesSend")}
-      </Button>
-    </div>
   );
 }
 

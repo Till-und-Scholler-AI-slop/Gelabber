@@ -3,7 +3,13 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { page, userEvent } from "vitest/browser";
 
-import { card, followed, ME, World } from "./forumWorld.testing.tsx";
+import {
+  accountDeleted,
+  card,
+  followed,
+  ME,
+  World,
+} from "./forumWorld.testing.tsx";
 
 let world: World;
 beforeEach(() => {
@@ -136,6 +142,21 @@ describe("a closed post", () => {
     ]);
   });
 
+  it("offers no mention, which would go into its composer", async () => {
+    await world.open("frage");
+    const author = page.getByRole("button", { name: "Tom", exact: true });
+    await author.first().click({ button: "right" });
+    await expect.element(item("Erwähnen")).toBeVisible();
+    await userEvent.keyboard("{Escape}");
+    world.change("frage", { closed: true });
+    await expect
+      .element(page.getByText("Dieser Beitrag ist geschlossen."))
+      .toBeVisible();
+    await author.first().click({ button: "right" });
+    await expect.element(item("Profil")).toBeVisible();
+    await expect.element(item("Erwähnen")).not.toBeInTheDocument();
+  });
+
   it("is opened again by a moderator", async () => {
     world.allow("manage_messages");
     world.change("frage", { closed: true });
@@ -160,6 +181,18 @@ it("is marked unread only by someone who follows it", async () => {
   await openMessageMenu();
   await expect.element(item("Link kopieren")).toBeVisible();
   await expect.element(item("Als ungelesen markieren")).not.toBeInTheDocument();
+});
+
+it("loses the messages of a deleted account", async () => {
+  await world.open("frage");
+  await expect.element(page.getByText("Text von frage")).toBeVisible();
+  world.says(accountDeleted("tom"));
+  await expect
+    .element(page.getByText("Text von frage"))
+    .not.toBeInTheDocument();
+  await expect
+    .element(page.getByRole("heading", { level: 1, name: "frage" }))
+    .toBeVisible();
 });
 
 describe("the menu", () => {
