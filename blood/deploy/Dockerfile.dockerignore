@@ -1,0 +1,8 @@
+*
+!blood
+!web/src/fonts
+blood/.blood
+blood/.out
+blood/docs
+blood/deploy
+**/.env

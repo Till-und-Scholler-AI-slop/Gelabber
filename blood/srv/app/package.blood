@@ -11,6 +11,7 @@ Package {
         Dep { name: "srv.files", caps: [.Clock, .Fs, .Stdio] }
         Dep { name: "srv.post", caps: [.Clock, .Fs, .Stdio] }
         Dep { name: "srv.contact", caps: [.Clock, .Fs, .Stdio] }
+        Dep { name: "srv.pages", caps: [.Clock, .Fs, .Stdio] }
         Dep { name: "srv.operator", caps: [.Clock, .Fs, .Stdio] }
         Dep { name: "srv.messages", caps: [.Clock, .Fs, .Stdio] }
         Dep { name: "srv.moderation", caps: [.Clock, .Fs, .Stdio] }

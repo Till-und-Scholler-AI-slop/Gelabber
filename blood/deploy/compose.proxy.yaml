@@ -1,0 +1,9 @@
+# For a machine that has a web server or a proxy already: without our Caddy, and the server on a port that
+# only this machine reaches. Switched on in `.env`:
+#   COMPOSE_FILE=compose.yaml:compose.proxy.yaml
+services:
+  server:
+    ports:
+      - ${GELABBER_PORT:-127.0.0.1:8080}:8080
+  caddy:
+    profiles: [unused]

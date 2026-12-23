@@ -1,5 +1,6 @@
-/// How the command `backup` and the running server talk: through two small files in the data
-/// folder. Only the server touches its database.
+/// Backups: once a day into the folder of `GELABBER_BACKUPS`, and whenever the command `backup` asks. That
+/// command and the running server talk through two small files in the data folder. Only the server touches
+/// its database.
 namespace gelabber
 
 /// Holds the folder that the backup goes to.
@@ -9,10 +10,22 @@ priv fn finished(data: str) -> str { "$data/backup-finished" }
 
 priv const LOOK_EVERY_NS: u64 = 1_000_000_000
 
-/// The server's side.
-linear struct Desk { data: str, folder: str, backup: store.Backup, look_at: u64 }
+/// A failed backup is tried again after an hour.
+priv const AGAIN_MS: i64 = 3_600_000
+priv const DAY_MS: i64 = 86_400_000
 
-priv fn new_desk(data: str) -> Desk { Desk { data: data.clone(), folder: "", backup: store.Backup.new(), look_at: 0 } }
+/// `keep` backups stay in the folder; the older ones go.
+pub struct Daily { folder: str, keep: u64 }
+
+/// The server's side. `asked` is false for a backup of the day.
+linear struct Desk { data: str, folder: str, asked: bool, daily: Option<Daily>, due_ms: i64, news: Vec<str>, backup: store.Backup, look_at: u64 }
+
+priv fn new_desk(s: Settings) -> Desk needs { std.sys.Fs } fails { std.sys.IoError } {
+    // A computer that was off at the time of its backup makes it as soon as it is on.
+    let last: Option<i64> = if s.daily is .Some(d) { store.last_backup_ms(d.folder)? } else { .None }
+    let due_ms = if last is .Some(at) { at + DAY_MS } else { 0 }
+    Desk { data: s.data.clone(), folder: "", asked: false, daily: s.daily.clone(), due_ms, news: [], backup: store.Backup.new(), look_at: 0 }
+}
 
 priv fn close_desk(move d: Desk) needs { std.sys.Fs } {
     let Desk { backup, .. } = move d
@@ -39,22 +52,46 @@ priv fn step(mut d: Desk) needs { sql.sqlite.Sqlite, std.sys.Fs, std.sys.Clock, 
         if !d.backup.step()? { finish(mut d, "ok: ${d.folder}") }
         return
     }
-    if !std.sys.Fs.exists(wanted(d.data))? { return }
-    d.folder = std.sys.Fs.read_text(wanted(d.data))?
-    let day = std.time.format_rfc3339(std.time.Timestamp { ns: std.time.wall_ns() }).replace(":", "")
-    d.backup.start("${d.data}/gelabber.db", "${d.data}/files", d.folder, "gelabber-${day[..17]}.db")?
+    let now_ms = std.time.wall_ns() / 1_000_000
+    d.asked = std.sys.Fs.exists(wanted(d.data))?
+    if d.asked { d.folder = std.sys.Fs.read_text(wanted(d.data))? }
+    else if d.daily is .Some(daily) && d.due_ms <= now_ms {
+        d.folder = daily.folder.clone()
+        d.due_ms = now_ms + DAY_MS
+    }
+    else { return }
+    d.backup.start("${d.data}/gelabber.db", "${d.data}/files", d.folder, store.backup_name(now_ms))?
 }
 
-/// Tells the waiting command.
-priv fn finish(mut d: Desk, how: str) needs { sql.sqlite.Sqlite, std.sys.Fs, std.sys.Stdio } {
-    say("backup $how")
+/// Puts the folder in order after a backup of the day, or answers the waiting command.
+priv fn finish(mut d: Desk, how: str) needs { sql.sqlite.Sqlite, std.sys.Fs, std.sys.Clock, std.sys.Stdio } {
+    let ended: Option<()> = try { d.backup.give_up()? }
+    if ended is .None { say("the database keeps a backup open") }
+    d.news.push(how.clone())
+    if !d.asked {
+        if !how.starts_with("ok") { d.due_ms = std.time.wall_ns() / 1_000_000 + AGAIN_MS }
+        else if d.daily is .Some(daily) {
+            let tidied: Option<()> = try { store.tidy_backups(daily.folder, "${d.data}/files", daily.keep)? }
+            if tidied is .None { d.news.push("failed: cannot remove old backups from ${daily.folder}") }
+        }
+        return
+    }
     let told: Option<()> = try {
-        d.backup.give_up()?
         std.sys.write_text("${finished(d.data)}.part", how)?
         std.sys.Fs.rename("${finished(d.data)}.part", finished(d.data))?
         std.sys.Fs.remove(wanted(d.data))?
     }
-    if told is .None { say("cannot write into ${d.data}") }
+    if told is .None { d.news.push("failed: cannot write into ${d.data}") }
+}
+
+/// What the log, the numbers and the operator's page say about the backups that ended.
+priv fn report(mut d: Desk, mut w: srv.live.World) needs { std.sys.Clock } {
+    for how in std.mem.replace(mut d.news, []) {
+        let ok = how.starts_with("ok")
+        w.note(if ok { .Info } else { .Error }, "backup", [("how", how.clone())].to_vec())
+        w.meters.count(if ok { "gelabber_backups_total{ok=\"yes\"}" } else { "gelabber_backups_total{ok=\"no\"}" })
+        w.backup_broke_ms = if ok { .None } else { .Some(srv.live.now_ms()) }
+    }
 }
 
 /// The command's side: asks, and waits for as long as the server runs.
