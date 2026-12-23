@@ -10,8 +10,8 @@ pub struct Flow {
     texts: Map<u32, Rich> = Map.new()
     /// The height of what scrolls inside a node.
     inner: Map<u32, f32> = Map.new()
-    /// The list on the screen. Its rows have a height, and `Desk` places them.
-    feed: Option<u32> = .None
+    /// The lists on the screen. Their rows have a height, and `Desk` places them.
+    pub feeds: Vec<u32> = []
     pub editor: Editor = Editor {}
     turn: u64 = 0
     /// A finger points, so controls are larger and nothing waits for a hovering pointer.
@@ -28,7 +28,7 @@ pub fn Flow.new(looks: Vec<kit.Look>) -> Flow {
 
 /// Lays the whole screen out in a window of `w` by `h`, except for the layers over it.
 fn Flow.screen(mut f: Flow, root: view.Node, w: f32, h: f32) needs { TextHost } {
-    f.feed = .None
+    f.feeds.clear()
     f.inner.clear()
     f.icons.clear()
     f.turn += 1
@@ -45,7 +45,7 @@ fn Flow.tidy(mut f: Flow) {
 
 fn Flow.style(f: Flow, n: view.Node) -> kit.Style {
     let s = f.looks.lookup(n.look) ?? kit.Style {}
-    if f.coarse && n.kind is .Button | .FilePick && !(s.h is .Fill) {
+    if f.coarse && button_like(n) && !(n.kind is .Link) && !(s.h is .Fill) {
         if s.w == s.h { s.w = .Px(44) }
         s.h = if s.min_h > 0 { .Auto } else if s.h is .Px(h) && h > 44 { s.h } else { .Px(44) }
         if s.min_h > 0 { s.min_h = std.num.max(s.min_h, 44) }
@@ -71,29 +71,35 @@ fn Env.enter(up: Env, n: view.Node, s: kit.Style) -> Env {
         e.over = .None
     }
     if !(s.hover.ink is .None) { e.over = s.hover.ink }
-    if n.has(view.SELECTED) || n.has(view.EXPANDED) {
+    if chosen(n) {
         if !(s.selected.ink is .None) { e.ink = s.selected.ink }
         if s.selected.strong { e.strong = true }
     }
-    if n.kind is .Button && n.has(view.DISABLED) {
+    if button_like(n) && n.has(view.DISABLED) {
         e.ink = .Disabled
         e.over = .None
     }
-    if n.kind is .Button | .FilePick | .Menu { e.line = true }
+    if n.kind is .Button | .FilePick | .Menu | .Tab { e.line = true }
+    if n.kind is .Switch | .Check | .Radio { e.line = false }
     if s.center { e.center = true }
     if s.cut { e.cut = true }
     e
 }
 
+/// Whether the state of the node is the one that its look calls `selected`.
+fn chosen(n: view.Node) -> bool { n.has(view.SELECTED) || n.has(view.EXPANDED) || n.has(view.CHECKED) }
+
+fn button_like(n: view.Node) -> bool { n.kind is .Button | .Link | .FilePick | .Switch | .Check | .Radio | .Tab }
+
 /// Whether the node stands over the others and takes no room.
-fn floats(n: view.Node, s: kit.Style) -> bool { n.kind is .Dialog | .Menu || !(s.pin is .No) }
+fn floats(n: view.Node, s: kit.Style) -> bool { n.kind.is_layer() || !(s.pin is .No) }
 
 fn inline(k: view.Kind) -> bool { k is .Run | .Strong | .Em | .Strike | .Code | .Mention | .Spoiler | .Emoji }
 
 /// Whether the node is one paragraph.
 fn is_text(n: view.Node, s: kit.Style) -> bool {
     if n.kind is .Run { return true }
-    if s.row || n.kind is .Button | .Field | .Area | .Feed | .Image | .Icon || n.kids.is_empty() { return false }
+    if s.row || button_like(n) && !(n.kind is .Link) || n.kind is .Field | .Area | .Feed | .Image | .Icon | .Slider | .Progress | .Grip || n.kids.is_empty() { return false }
     for k in n.kids { if !(inline(k.kind) || k.kind is .Link && k.look.is_empty()) { return false } }
     true
 }
@@ -189,7 +195,7 @@ fn Flow.place(mut f: Flow, n: view.Node, up: Env, w: f32, h: f32) -> f32 needs {
     if n.kind is .Field | .Area {
         content = f.typed(n, s, e, iw, ih)
     } else if n.kind is .Feed {
-        f.feed = .Some(n.id)
+        f.feeds.push(n.id)
         for k in n.kids {
             let kh = f.place(k, e, iw, -1.0)
             f.put(k.id, ui.Rect.new(0.0, 0.0, iw, kh))
@@ -206,7 +212,7 @@ fn Flow.place(mut f: Flow, n: view.Node, up: Env, w: f32, h: f32) -> f32 needs {
     }
     let out = if outer >= 0.0 { outer } else { std.num.max<f32>(content + t + b, s.min_h.to_f32()) }
     if s.max_h > 0 && out > s.max_h.to_f32() { out = s.max_h.to_f32() }
-    if s.scroll || n.kind is .Dialog | .Menu { f.inner.insert(n.id, content + t + b) }
+    if s.scroll || n.kind.is_layer() { f.inner.insert(n.id, content + t + b) }
     f.pins(n, e, w, out)
     out
 }
@@ -221,7 +227,7 @@ fn Flow.typed(mut f: Flow, n: view.Node, s: kit.Style, up: Env, w: f32, h: f32) 
         ed.fit(n.text)
     }
     let none = Editor {}
-    let hint = n.text.is_empty() && n.kind is .Area && !n.hint.is_empty() && !(mine && !ed.preedit.is_empty())
+    let hint = n.text.is_empty() && says_hint(n) && !n.hint.is_empty() && !(mine && !ed.preedit.is_empty())
     let r = if hint { Rich.words(n.hint, Env { ink: .Muted, line: true, cut: true, ..e }) } else if mine { ed.rich(n.text, e, n.has(view.SECRET)) } else { none.rich(n.text, e, n.has(view.SECRET)) }
     r.turn = f.turn
     r.layout(if n.kind is .Field && !hint { 100_000.0 } else { w }, f.book)
@@ -235,6 +241,13 @@ fn Flow.typed(mut f: Flow, n: view.Node, s: kit.Style, up: Env, w: f32, h: f32) 
     f.editor = move ed
     f.texts.insert(n.id, move r)
     need
+}
+
+/// Whether the hint stands in the field while it is empty.
+fn says_hint(n: view.Node) -> bool {
+    if n.kind is .Area { return true }
+    for m in n.more { if m is .Typing { kind } && kind == "search" { return true } }
+    false
 }
 
 /// What a child of a row or column is: its number, its width and its height, below 0 while unknown.
@@ -370,12 +383,13 @@ fn Flow.col(mut f: Flow, n: view.Node, s: kit.Style, e: Env, l: f32, t: f32, iw:
 fn Flow.pins(mut f: Flow, n: view.Node, e: Env, w: f32, h: f32) needs { TextHost } {
     for k in n.kids {
         let s = f.style(k)
-        if s.pin is .No || k.kind is .Dialog | .Menu { continue }
+        if s.pin is .No || k.kind.is_layer() { continue }
         let kw = std.num.min<f32>(f.wide(k, e), w)
         let kh = f.place(k, e, kw, -1.0)
         let (x, y): (f32, f32) = match s.pin {
             .TopEnd => (w - kw, 0.0)
             .BottomEnd => (w - kw, h - kh)
+            .TopStart => (0.0, 0.0)
             _ => ((w - kw) / 2.0, h - kh - (if k.kind is .Status { TOAST_UP } else { PIN_UP }))
         }
         f.put(k.id, ui.Rect.new(x, y, kw, kh))

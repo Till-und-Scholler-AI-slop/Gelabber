@@ -12,7 +12,7 @@ const one = async ([name, phone, dark]) => {
     await scene(page, name, phone)
     await page.waitForFunction(() => [...document.images].every(i => i.complete))
     await page.mouse.move(phone ? 1 : 700, 2)
-    await page.evaluate(() => Promise.all(document.getAnimations().map(a => a.finished.catch(() => {}))))
+    await page.evaluate(() => Promise.all(document.getAnimations().filter(a => a.effect.getComputedTiming().endTime !== Infinity).map(a => a.finished.catch(() => {}))))
   } catch (e) { page.problems.push(String(e).split('\n')[0]) }
   const file = `${out}/${name}-web-${phone ? 'phone' : 'wide'}-${dark ? 'dark' : 'light'}.png`
   await page.screenshot({ path: file })

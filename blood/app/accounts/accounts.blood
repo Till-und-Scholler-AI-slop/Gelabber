@@ -25,6 +25,7 @@ pub enum Msg {
     Menu
     Shut
     SignOut
+    Settings
     Dark
     Language
 }
@@ -63,17 +64,19 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
             c.fx.push(.Http { tag: LEAVE.clone(), method: "POST", path: "/api/sign-out", body: "" })
         }
         .Dark => {
-            s.menu = false
             let dark = !c.is_dark()
             c.dark = .Some(dark)
             c.save("dark", if dark { "yes" } else { "no" })
             c.look()
         }
         .Language => {
-            s.menu = false
             c.language = match c.language { .German => .English, .English => .German }
             c.save("language", match c.language { .German => "de", .English => "en" })
             c.look()
+        }
+        .Settings => {
+            s.menu = false
+            c.go(.Settings { of: .You, section: "" })
         }
     }
 }
