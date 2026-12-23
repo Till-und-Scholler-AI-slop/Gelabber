@@ -66,5 +66,9 @@ fn bad(field: model.Field, why: model.Why) -> Text {
         (.People, _) => Text { de: "Eine Gruppe hat höchstens 10 Mitglieder.", en: "A group has at most 10 members." }
         (.Emoji, _) => Text { de: "Darauf lässt sich nicht damit reagieren.", en: "This cannot be used as a reaction." }
         (.Key, _) => BROKEN
+        (.Reason, .Long) => Text { de: "Höchstens 500 Zeichen.", en: "At most 500 characters." }
+        (.Reason, _) => Text { de: "Schreib eine Begründung.", en: "Write a reason." }
+        (.End, _) => Text { de: "Das Ende muss in der Zukunft und nach dem Beginn liegen.", en: "The end has to be in the future and after the start." }
+        (.Setting(s), _) => bad_setting(s, why)
     }
 }

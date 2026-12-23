@@ -130,6 +130,7 @@ priv fn load(mut w: World) needs { sql.Db } fails { sql.Error } {
     w.servers = Map.new()
     w.rooms = Map.new()
     w.rules = Map.new()
+    load_setup(mut w)?
     for u in move sql"SELECT id, name, username, picture, bot FROM people".query_as<model.User>()? { w.people.insert(u.id, move u) }
     for s in move sql"SELECT id, name, owner, picture FROM servers".query_as<model.Server>()? { w.servers.insert(s.id, empty(s)) }
     for b in sql"SELECT server, base, wait_ms, account_age_ms, mentions_most, paused_until_ms, talks_paused, has_rules, closed FROM boards".query_as<BoardRow>()? {

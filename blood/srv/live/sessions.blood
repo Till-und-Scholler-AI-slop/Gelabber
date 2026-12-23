@@ -105,6 +105,8 @@ pub fn World.connected(w: World) -> Vec<model.Id<model.Account.SignIn>> {
 
 /// Whether a client of this person is connected.
 pub fn World.is_here(w: World, user: model.Id<model.User>) -> bool { w.sessions.any({ s => s.who.user == user && s.conn is .Some(_) }) }
+/// Open live connections.
+pub fn World.connections(w: World) -> u64 { w.sessions.filter({ s => s.conn is .Some(_) }).len() }
 
 /// Gives every session the events it may hear. The text of an event is made and kept once, its
 /// number is put around it for each session.

@@ -71,7 +71,34 @@ pub fn read(vars: Map<str, str>) -> Settings fails { Wrong } {
     model.Account.check_email(jobs.bare(mail_from)) catch { _ => fail Wrong { name: "GELABBER_MAIL_FROM", advice: "write an address, such as Gelabber <noreply@example.org>" } }
     let messages_per_minute = number(vars, "GELABBER_MESSAGES_PER_MINUTE", live.messages_per_minute, 1, 6000)?
     let typing_ms = number(vars, "GELABBER_TYPING_MS", live.typing_ms.to_u64(), 3000, 60_000)?.to_i64()
-    Settings { address: at, data, web: of(vars, "GELABBER_WEB") ?? "", proxies, live: srv.live.Settings { log, operators, mail, mail_from, messages_per_minute, typing_ms, ..live } }
+    let web = of(vars, "GELABBER_WEB") ?? ""
+    let fixed: Vec<model.Operator.Fixed> = []
+    for name in NAMES {
+        let value = match name {
+            "GELABBER_ADDRESS" => at.text()
+            "GELABBER_DATA" => data.clone()
+            "GELABBER_PUBLIC" => url.clone()
+            "GELABBER_WEB" => web.clone()
+            "GELABBER_PROXIES" => of(vars, name) ?? "private_ranges"
+            "GELABBER_LOG" => log.word()
+            "GELABBER_OPERATORS" => std.text.join(operators, ", ")
+            "GELABBER_MAIL" => plain_office(mail)
+            "GELABBER_MESSAGES_PER_MINUTE" => "$messages_per_minute"
+            "GELABBER_TYPING_MS" => "$typing_ms"
+            _ => mail_from.clone()
+        }
+        fixed.push(model.Operator.Fixed { name: name.clone(), value, given: of(vars, name) is .Some(_) })
+    }
+    Settings { address: at, data, web, proxies, live: srv.live.Settings { log, operators, mail, mail_from, fixed, messages_per_minute, typing_ms, ..live } }
+}
+
+/// Where mail goes, without the name and the password.
+priv fn plain_office(m: Option<jobs.Office>) -> str {
+    match m {
+        .None => ""
+        .Some(.Folder { path }) => "folder:$path"
+        .Some(.Smtp(s)) => "${s.host}:${s.port}"
+    }
 }
 
 /// A name with or without a port, and nothing after it.

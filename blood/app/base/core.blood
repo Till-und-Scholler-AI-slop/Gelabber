@@ -358,6 +358,7 @@ fn Core.apply(mut c: Core, e: model.Event) {
             if !(p is .Shown(_)) { c.rev += 1 }
         }
         .Message(m) => c.apply_message(m)
+        .Contact(_) | .Operator(_) => {}
         .File(.Changed { room, message, file }) => {
             if c.histories.remove(room) is .Some(h) {
                 if h.at(message) is .Some(m) {

@@ -45,6 +45,8 @@ pub enum Command {
     Talk(Talk.Command)
     Poll(Poll.Command)
     Later(Later.Command)
+    Contact(Contact.Command)
+    Operator(Operator.Command)
     File(File.Command)
 }
 
@@ -57,6 +59,8 @@ pub enum Reply {
     Talk(Talk.Reply)
     Poll(Poll.Reply)
     Later(Later.Reply)
+    Contact(Contact.Reply)
+    Operator(Operator.Reply)
     File(File.Reply)
 }
 
@@ -69,6 +73,8 @@ pub enum Event {
     Talk(Talk.Event)
     Poll(Poll.Event)
     Later(Later.Event)
+    Contact(Contact.Event)
+    Operator(Operator.Event)
     File(File.Event)
 }
 
@@ -80,6 +86,9 @@ pub struct Start {
     social: People.Start = People.Start {}
     talks: Talk.Start = Talk.Start {}
     later: Later.Start = Later.Start {}
+    contact: Contact.Start = Contact.Start {}
+    /// None for everybody who runs nothing here.
+    operator: Option<Operator.Start> = .None
 }
 
 /// Why the server did not do it. A client has a text for each.
@@ -118,8 +127,10 @@ pub enum Field {
     People
     Question
     Option
-    Time
     Alt
+    Reason
+    End
+    Setting(Setting)
 }
 
 @derive(Copy, Eq, Show, std.Json)

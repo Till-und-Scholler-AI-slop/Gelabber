@@ -1,0 +1,46 @@
+/// How much the server is used, counted when an operator asks.
+namespace srv.operator
+
+@derive(sql.Row)
+priv struct InRoom { room: model.Id<model.Room>, n: i64 }
+
+priv fn overview(w: srv.live.World) -> model.Operator.Overview needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let now = srv.live.now_ms()
+    let week = model.first_id<model.User>(now - 7 * srv.live.DAY_MS).n
+    let month = model.first_id<model.User>(now - 30 * srv.live.DAY_MS).n
+    let accounts = model.Operator.Accounts { signed_in: srv.accounts.count_signed_in()? }
+    for id in w.people.keys_view() {
+        accounts.all += 1
+        if id.n >= week { accounts.week += 1 }
+        if id.n >= month { accounts.month += 1 }
+    }
+    let (day_all, _) = written_since(w, model.first_id<model.Message>(now - srv.live.DAY_MS).n)?
+    let (week_all, direct_week) = written_since(w, week)?
+    let today = model.first_id<model.File>(now - now % srv.live.DAY_MS).n
+    let warnings: Vec<model.Operator.Warning> = []
+    if !w.sends_mail() { warnings.push(.NoMail) }
+    if w.proxy_silent { warnings.push(.ProxySilent) }
+    model.Operator.Overview {
+        accounts
+        servers: model.Operator.Servers { all: w.servers.len().to_i64() }
+        messages: model.Operator.Messages { day: day_all, week: week_all, direct_week }
+        files: model.Operator.Files {
+            count: sql"SELECT COUNT(*) FROM files WHERE message IS NOT NULL".scalar<i64>()?
+            bytes: sql"SELECT COALESCE(SUM(size), 0) FROM files WHERE message IS NOT NULL".scalar<i64>()?
+            today: sql"SELECT COALESCE(SUM(size), 0) FROM files WHERE id >= $today".scalar<i64>()?
+        }
+        connections: w.connections().to_i64()
+        mail_broke_ms: w.mail_broke_ms, warnings
+    }
+}
+
+/// On servers, and in direct conversations and groups. Ids grow with time, so this reads only the new end
+/// of the table.
+priv fn written_since(w: srv.live.World, first: i64) -> (i64, i64) needs { sql.Db } fails { sql.Error } {
+    let servers: i64 = 0
+    let direct: i64 = 0
+    for r in sql"SELECT room, COUNT(*) AS n FROM messages WHERE id >= $first GROUP BY room".query_as<InRoom>()? {
+        if w.rooms.get_view(r.room) is .Some(room) && room.server is .None { direct += r.n } else { servers += r.n }
+    }
+    (servers, direct)
+}

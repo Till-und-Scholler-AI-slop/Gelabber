@@ -1,0 +1,296 @@
+/// Values and their types. A type is written as D-Bus does it: `a{sv}` is a map from text to anything.
+namespace host.dbus
+
+@derive(Eq, Show)
+pub enum Value {
+    Byte(u8)
+    Bool(bool)
+    I32(i32)
+    U32(u32)
+    I64(i64)
+    U64(u64)
+    F64(f64)
+    Str(str)
+    Path(str)
+    Signature(str)
+    /// `of` is the type of one element, so that an empty list has one too.
+    List { of: str, items: Vec<Value> }
+    /// Bytes on their own, because a picture has very many.
+    Bytes(Vec<u8>)
+    Struct(Vec<Value>)
+    Entry(Vec<Value>)
+    Any(Box<Value>)
+}
+
+pub fn Value.any(move v: Value) -> Value { .Any(Box.new(move v)) }
+
+pub fn Value.text(s: str) -> Value { .Str(s.clone()) }
+
+/// `a{sv}`, how D-Bus passes named options.
+pub fn options(move all: Vec<(str, Value)>) -> Value {
+    let items: Vec<Value> = []
+    for e in move all {
+        let (k, v) = move e
+        items.push(.Entry([.Str(move k), Value.any(move v)]))
+    }
+    .List { of: "{sv}", items }
+}
+
+pub fn Value.type_of(v: Value) -> str {
+    match v {
+        .Byte(_) => "y"
+        .Bool(_) => "b"
+        .I32(_) => "i"
+        .U32(_) => "u"
+        .I64(_) => "x"
+        .U64(_) => "t"
+        .F64(_) => "d"
+        .Str(_) => "s"
+        .Path(_) => "o"
+        .Signature(_) => "g"
+        .List { of, .. } => "a$of"
+        .Bytes(_) => "ay"
+        .Struct(items) => "(${types_of(items)})"
+        .Entry(items) => "{${types_of(items)}}"
+        .Any(_) => "v"
+    }
+}
+
+pub fn types_of(items: Vec<Value>) -> str {
+    let out = ""
+    for v in items { out.push(v.type_of()) }
+    out
+}
+
+/// The text in it, also when it is packed in `Any`.
+pub fn Value.str(v: Value) -> Option<str> {
+    match v {
+        .Str(s) => .Some(s.clone())
+        .Path(s) => .Some(s.clone())
+        .Any(inner) => inner.view().str()
+        _ => .None
+    }
+}
+
+pub fn Value.number(v: Value) -> Option<i64> {
+    match v {
+        .Byte(n) => .Some(n.to_i64())
+        .Bool(b) => .Some(if b { 1 } else { 0 })
+        .I32(n) => .Some(n.to_i64())
+        .U32(n) => .Some(n.to_i64())
+        .I64(n) => .Some(n)
+        .U64(n) => if n <= 0x7FFF_FFFF_FFFF_FFFF { .Some(n.to_i64()) } else { .None }
+        .Any(inner) => inner.view().number()
+        _ => .None
+    }
+}
+
+/// What stands under `key` in an `a{sv}`.
+pub fn Value.at(v: Value, key: str) -> Option<Value> {
+    match v {
+        .Any(inner) => inner.view().at(key)
+        .List { items, .. } => {
+            for e in items { if e is .Entry(kv) && kv.len() == 2 && kv[0] is .Str(k) && k == key { return .Some(kv[1].clone()) } }
+            .None
+        }
+        _ => .None
+    }
+}
+
+pub fn Value.items(v: Value) -> Vec<Value> {
+    match v {
+        .List { items, .. } => items.clone()
+        .Struct(items) => items.clone()
+        .Any(inner) => inner.view().items()
+        _ => []
+    }
+}
+
+/// Writes values one after the other, each at a place that is a multiple of its size. `at` counts from
+/// the start of the message.
+struct Writer { out: std.bytes.Bytes }
+
+fn Writer.align(mut w: Writer, to: u64) { while w.out.len() % to != 0 { w.out.push_byte(0) } }
+
+fn Writer.text(mut w: Writer, s: str) {
+    w.align(4)
+    w.out.push_u32_le(s.len().to_u32())
+    w.out.push_str(s)
+    w.out.push_byte(0)
+}
+
+fn Writer.type(mut w: Writer, s: str) {
+    w.out.push_byte(s.len().to_u8())
+    w.out.push_str(s)
+    w.out.push_byte(0)
+}
+
+fn Writer.put(mut w: Writer, v: Value) {
+    match v {
+        .Byte(n) => w.out.push_byte(n)
+        .Bool(b) => { w.align(4); w.out.push_u32_le(if b { 1 } else { 0 }) }
+        .I32(n) => { w.align(4); w.out.push_u32_le(n.cast_unsigned()) }
+        .U32(n) => { w.align(4); w.out.push_u32_le(n) }
+        .I64(n) => { w.align(8); w.out.push_u64_le(n.cast_unsigned()) }
+        .U64(n) => { w.align(8); w.out.push_u64_le(n) }
+        .F64(n) => { w.align(8); w.out.push_u64_le(n.to_bits()) }
+        .Str(s) => w.text(s)
+        .Path(s) => w.text(s)
+        .Signature(s) => w.type(s)
+        .Bytes(b) => {
+            w.align(4)
+            w.out.push_u32_le(b.len().to_u32())
+            w.out.push_bytes(b.view_of())
+        }
+        .List { of, items } => {
+            w.align(4)
+            let at = w.out.len()
+            w.out.push_u32_le(0)
+            // The gap up to the first element does not count.
+            w.align(align_of(of.byte(0)))
+            let from = w.out.len()
+            for i in items { w.put(i) }
+            let n = w.out.len() - from
+            let size = w.out.slice_mut(at, at + 4)
+            for i in 0..4 { size[i] = ((n >> (i * 8)) & 0xFF).to_u8() }
+        }
+        .Struct(items) | .Entry(items) => {
+            w.align(8)
+            for i in items { w.put(i) }
+        }
+        .Any(inner) => {
+            w.type(inner.view().type_of())
+            w.put(inner.view())
+        }
+    }
+}
+
+fn align_of(kind: u8) -> u64 {
+    match kind {
+        'y' | 'g' | 'v' => 1
+        'x' | 't' | 'd' | '(' | '{' => 8
+        _ => 4
+    }
+}
+
+/// Reads what somebody else wrote. Everything is checked, because any program can write to the bus.
+struct Reader { data: Vec<u8>, at: u64 }
+
+/// Nothing real is packed deeper.
+const DEEPEST: u64 = 24
+
+fn bad(at: u64) -> std.Malformed { std.Malformed { at } }
+
+fn Reader.align(mut r: Reader, to: u64) { while r.at % to != 0 { r.at += 1 } }
+
+fn Reader.u32(mut r: Reader) -> u32 fails { std.Malformed } {
+    r.align(4)
+    if r.at + 4 > r.data.len() { fail bad(r.at) }
+    let n: u32 = 0
+    for i in 0..4 { n = n | (r.data[r.at + i].to_u32() << (i * 8).to_u32()) }
+    r.at += 4
+    n
+}
+
+fn Reader.u64(mut r: Reader) -> u64 fails { std.Malformed } {
+    r.align(8)
+    let low = r.u32()?
+    let high = r.u32()?
+    (high.to_u64() << 32) | low.to_u64()
+}
+
+fn Reader.text(mut r: Reader, len: u64) -> str fails { std.Malformed } {
+    if r.at + len + 1 > r.data.len() { fail bad(r.at) }
+    let s = std.text.from_utf8_slice(r.data[r.at..r.at + len])?
+    r.at += len + 1
+    s
+}
+
+fn Reader.type(mut r: Reader) -> str fails { std.Malformed } {
+    if r.at >= r.data.len() { fail bad(r.at) }
+    let len = r.data[r.at].to_u64()
+    r.at += 1
+    r.text(len)?
+}
+
+/// Where the first whole type in `types` ends.
+fn end_of(types: str, from: u64) -> u64 fails { std.Malformed } {
+    let at = from
+    while at < types.len() && types.byte(at) == 'a' { at += 1 }
+    if at >= types.len() { fail bad(at) }
+    let open = types.byte(at)
+    if open != '(' && open != '{' { return at + 1 }
+    let deep: u64 = 0
+    while at < types.len() {
+        let b = types.byte(at)
+        if b == '(' || b == '{' { deep += 1 }
+        if b == ')' || b == '}' {
+            deep -= 1
+            if deep == 0 { return at + 1 }
+        }
+        at += 1
+    }
+    fail bad(at)
+}
+
+fn Reader.all(mut r: Reader, types: str, deep: u64) -> Vec<Value> fails { std.Malformed } {
+    let out: Vec<Value> = []
+    let at: u64 = 0
+    while at < types.len() {
+        let end = end_of(types, at)?
+        out.push(r.get(types[at..end], deep)?)
+        at = end
+    }
+    out
+}
+
+fn Reader.get(mut r: Reader, type: str, deep: u64) -> Value fails { std.Malformed } {
+    if deep > DEEPEST { fail bad(r.at) }
+    match type.byte(0) {
+        'y' => {
+            if r.at >= r.data.len() { fail bad(r.at) }
+            r.at += 1
+            .Byte(r.data[r.at - 1])
+        }
+        'b' => .Bool(r.u32()? != 0)
+        // A descriptor stands as its number in the list that travels beside the message.
+        'u' | 'h' => .U32(r.u32()?)
+        'i' => .I32(r.u32()?.cast_signed())
+        'x' => .I64(r.u64()?.cast_signed())
+        't' => .U64(r.u64()?)
+        'd' => .F64(std.f64.from_bits(r.u64()?))
+        's' => { let n = r.u32()?.to_u64(); .Str(r.text(n)?) }
+        'o' => { let n = r.u32()?.to_u64(); .Path(r.text(n)?) }
+        'g' => .Signature(r.type()?)
+        'v' => {
+            let inner = r.type()?
+            if inner.is_empty() || end_of(inner, 0)? != inner.len() { fail bad(r.at) }
+            Value.any(r.get(inner, deep + 1)?)
+        }
+        'a' => {
+            let of = type[1..].clone()
+            let n = r.u32()?.to_u64()
+            r.align(align_of(of.byte(0)))
+            if r.at + n > r.data.len() { fail bad(r.at) }
+            let end = r.at + n
+            if of == "y" {
+                let b = r.data.slice(r.at, end)
+                r.at = end
+                return .Bytes(move b)
+            }
+            let items: Vec<Value> = []
+            while r.at < end { items.push(r.get(of, deep + 1)?) }
+            if r.at != end { fail bad(r.at) }
+            .List { of, items }
+        }
+        '(' => {
+            r.align(8)
+            .Struct(r.all(type[1..type.len() - 1], deep + 1)?)
+        }
+        '{' => {
+            r.align(8)
+            .Entry(r.all(type[1..type.len() - 1], deep + 1)?)
+        }
+        _ => fail bad(r.at)
+    }
+}

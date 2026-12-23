@@ -77,6 +77,7 @@ pub fn World.readers(w: World, room: model.Id<model.Room>) -> Vec<model.Id<model
 
 priv fn hears(w: World, who: model.Id<model.User>, audience: Audience) -> bool {
     match audience {
+        .Everyone => true
         .User(id) => who == id
         .Near(id) => w.are_near(who, id)
         .Whole(id) => w.are_near(who, id) && rights.sees_whole_card(w.bond(who, id), w.doors(id))

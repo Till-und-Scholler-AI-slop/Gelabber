@@ -70,17 +70,10 @@ priv fn take_in(mut w: srv.live.World, me: srv.live.Actor, r: srv.live.Request) 
 /// Somebody else's unsent file and one that does not exist look the same.
 priv fn visible(w: srv.live.World, me: srv.live.Actor, id: model.Id<model.File>) -> store.Held needs { sql.Db } fails { sql.Error, model.Refusal } {
     let .Some(held) = store.find_file(id)? else { fail .Missing }
-<<<<<<< HEAD
     let sees = held.public || if held.room is .Some(room) {
         let a: Option<rights.Access> = try srv.live.access(w, me.user, room)
         a is .Some(x) && (held.message is .None || held.message is .Some(m) && m.n >= srv.live.first_seen(x))
     } else { held.owner == me.user }
-=======
-    let sees = held.public || (if held.room is .Some(room) {
-        let a: Option<rights.Access> = try srv.live.access(w, me.user, room)
-        a is .Some(x) && (held.message is .None || held.message is .Some(m) && m.n >= srv.live.first_seen(x))
-    } else { held.owner == me.user })
->>>>>>> o/blood-people
     if !sees { fail .Missing }
     held
 }
@@ -148,15 +141,9 @@ priv fn changed(mut w: srv.live.World, held: store.Held, file: model.File) -> sr
     .Yes(.File(.File(file.clone())))
 }
 
-<<<<<<< HEAD
 priv fn shared(w: srv.live.World, who: srv.live.Actor, room: model.Id<model.Room>, kind: model.File.Kind, before: i64) -> model.File.Reply needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
     let access = srv.live.need_room(w, who, room, .See)?
     let rows = store.files_shown(room, kind, before, model.Id<model.Message> { n: srv.live.first_seen(access) }, model.SHARED_PAGE + 1)?
-=======
-priv fn shared(w: srv.live.World, who: srv.live.Actor, room: model.Id<model.Room>, kind: model.File.Kind, before: i64) -> model.File.Reply needs { std.sys.Clock, sql.Db } fails { sql.Error, model.Refusal } {
-    let seen = srv.live.first_seen(srv.live.need_room(w, who, room, .See)?)
-    let rows = store.files_shown(room, kind, before, model.Id<model.Message> { n: seen }, model.SHARED_PAGE + 1)?
->>>>>>> o/blood-people
     let more = rows.len() > model.SHARED_PAGE.to_u64()
     rows.truncate(model.SHARED_PAGE.to_u64())
     let files: Vec<model.File.Shared> = []
