@@ -57,6 +57,9 @@ struct Scene {
     path: String,
     /// A page of the desktop app, e.g. "desktop/parity/reference/setup/index.html".
     page: Option<String>,
+    /// Settings of this device, under the keys that `gelabber.interface` in
+    /// the browser's storage and the app's settings.json share.
+    prefs: Option<serde_json::Value>,
     /// The page's query, e.g. "?server=…&error=…".
     #[serde(default)]
     query: String,
@@ -479,6 +482,11 @@ fn render(out: &Path, only: Option<Vec<String>>) {
         // A scene that fails is reported, and the others still render.
         let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             let _ = std::fs::remove_dir_all(&config);
+            if let Some(prefs) = &scene.prefs {
+                std::fs::create_dir_all(&config).expect("create the config directory");
+                std::fs::write(config.join("settings.json"), prefs.to_string())
+                    .expect("write the device's settings");
+            }
             // Opening a channel marks it read; every scene starts from the reference.
             reset();
             // `before` is undone once the scene ends, also when it fails, so the
