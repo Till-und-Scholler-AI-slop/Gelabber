@@ -10,7 +10,6 @@ pub struct Ledger {
     doomed: Set<model.Id<model.Message>> = Set.new()
 }
 
-@overflow(wrap)
 fn stir(h: u64, s: str) -> u64 { view.mix(h, view.key_of(s)) }
 
 /// Takes what device `i` said and heard since the last time.

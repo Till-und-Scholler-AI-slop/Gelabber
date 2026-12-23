@@ -4,7 +4,7 @@
 namespace sim
 
 /// Brings the town to rest and checks everything.
-fn look(mut t: Town, mut e: edge.Edge) needs { Works, Fate } fails { sql.Error, store.Mismatch, std.sys.IoError } {
+fn look(mut t: Town, mut e: edge.Edge) needs { Works, Fate } fails { sql.Error, std.sys.IoError } {
     if !rest(mut t, mut e)? { return }
     count(mut t.report.seen, "looks")
     check_store(mut t)?
@@ -37,7 +37,7 @@ fn check_store(mut t: Town) needs { sql.Db, sql.sqlite.Sqlite } fails { sql.Erro
 struct Only { id: model.Id<model.Message> }
 
 /// What the server holds in memory against what it would read now.
-fn check_memory(mut t: Town, e: edge.Edge) needs { sql.Db } fails { sql.Error } {
+fn check_memory(mut t: Town, e: edge.Edge) needs { sql.Db, std.sys.Random } fails { sql.Error } {
     let fresh = srv.live.World.open(srv.live.Settings {})?
     let live = e.app.world
     if std.text.show(sorted(live.people.values_view().to_vec(), { u => u.id.n })) != std.text.show(sorted(fresh.people.values_view().to_vec(), { u => u.id.n })) { t.report.bad.push("the server remembers other people than its database") }

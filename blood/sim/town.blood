@@ -8,10 +8,11 @@ const MS: u64 = 1_000_000
 /// After this long in peace everybody has everything, or never will.
 const REST_MS: i64 = 120_000
 
-pub bundle Works = { sql.Db, sql.sqlite.Sqlite, jobs.Jobs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Fs }
+/// All the server needs. What is new here needs its stand-in in `Machine`.
+pub bundle Works = { edge.Callers, sql.Db, sql.sqlite.Sqlite, jobs.Jobs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Fs }
 pub bundle Fate = { std.sim.NetCtrl, std.sim.TapeCtrl, std.sim.ClockCtrl, std.sim.Disk }
 layer Sims = { std.sim.SimTapeStore, std.sim.SimClockStore, std.sim.SimNetStore, std.sim.SimDisk }
-layer Machine = { std.sim.SimNet, std.sim.SimPoll, std.sim.SimClock, std.sim.SimRandom, std.sys.SimFs, store.Single, jobs.Jobs.Inline }
+layer Machine = { std.sim.SimNet, std.sim.SimPoll, std.sim.SimClock, std.sim.SimRandom, std.sys.SimFs, store.Single, jobs.Jobs.Inline, edge.Callers.Local }
 
 /// What came of a run.
 pub struct Report {
@@ -51,7 +52,7 @@ fn begin(seed: u64, width: i64, language: str) -> app.base.Begin {
 
 fn open() -> edge.Edge needs { Works } fails { sql.Error, store.Mismatch, std.sys.IoError } {
     let app = srv.app.App.open(srv.live.Settings { files: "/data/files", upload_most: 1_000_000 })?
-    edge.Edge.open(move app, edge.Assets.none(), edge.Options { address: std.sys.SocketAddr.v4(std.sys.Ipv4Addr.from_bits(0x7F00_0001), PORT) })?
+    edge.Edge.open(move app, edge.Assets.none(), edge.Options { proxies: edge.Proxies.private(), address: std.sys.SocketAddr.v4(std.sys.Ipv4Addr.from_bits(0x7F00_0001), PORT) })?
 }
 
 /// How many devices the town has.
@@ -220,7 +221,7 @@ fn server_named(t: Town, i: u64, name: str) -> model.Id<model.Server> {
 }
 
 /// Lets one deed happen, and what follows from it in the next moment.
-fn happen(mut t: Town, mut e: edge.Edge, deed: Deed) needs { Works, Fate } fails { sql.Error, store.Mismatch, std.sys.IoError } {
+fn happen(mut t: Town, mut e: edge.Edge, deed: Deed) needs { Works, Fate } fails { sql.Error, std.sys.IoError } {
     let now = srv.live.now_ms()
     let line = "$deed"
     match deed {
@@ -244,9 +245,10 @@ fn happen(mut t: Town, mut e: edge.Edge, deed: Deed) needs { Works, Fate } fails
             std.sim.Env.set_net_faults(weather(kind))
         }
         .Wait { ms } => {
-            // Nobody walks through a storm for a day; it would only play the same minute over and over.
-            if ms > 600_000 { std.sim.Env.set_net_faults(weather(1)) }
-            pass(mut t, mut e, ms.to_i64())?
+            // Everybody's computer sleeps through a long time and wakes up in another one.
+            let asleep: u64 = if ms > 100_000 { ms - 5000 } else { 0 }
+            std.sim.Env.advance_ns(asleep * MS)
+            pass(mut t, mut e, (ms - asleep).to_i64())?
         }
         .Look => look(mut t, mut e)?
         .Restart | .PowerCut => {}

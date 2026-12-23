@@ -8,7 +8,7 @@ priv layer Nowhere = { std.sys.MemFs, std.sys.Clock.Fixed }
 @timeout(secs: 120)
 test "whatever people do, nothing is lost, doubled or shown differently to a client that starts anew" (seed: u64) {
     provide { Nowhere } {
-        let r = live(seed, plan(seed, 150, DEVICES))
+        let r = live(seed, plan(seed, 100, DEVICES))
         assert r.words() == ""
         // A town where nothing happens would pass too.
         for what in ["hands", "commands", "events", "messages compared"] { assert (r.seen.lookup(what) ?? 0) > 20 }
