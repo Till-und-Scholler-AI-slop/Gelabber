@@ -1,0 +1,231 @@
+/// Roles, who holds them, and which channels they open.
+namespace srv.roles
+
+pub fn handle(mut w: srv.live.World, who: srv.live.Actor, move cmd: model.Role.Command) -> srv.live.Answer needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    match cmd {
+        .Add { key, server, name } => return .Yes(.Role(.Added(add(mut w, who, key, server, name, .None)?)))
+        .Copy { key, server, role } => return .Yes(.Role(.Added(add(mut w, who, key, server, "", .Some(role))?)))
+        .Change { server, role, edits } => change(mut w, who, server, role, edits)?
+        .Delete { server, role } => delete(mut w, who, server, role)?
+        .Order { server, roles } => order(mut w, who, server, roles)?
+        .AllowAll { server, flag, on } => allow_all(mut w, who, server, flag, on)?
+        .Members { server, role, add, remove } => members(mut w, who, server, role, add, remove)?
+        .Pick { server, role, on } => pick(mut w, who, server, role, on)?
+        .Chosen { server } => {
+            let _ = srv.live.seat_of(w, who.user, server)?
+            w.put_choosing(server, who.user, false)?
+        }
+        .Access { room, seen_by, used_by } => access(mut w, who, room, seen_by, used_by)?
+        .ShareAccess { category, rooms } => share_access(mut w, who, category, rooms)?
+    }
+    .Yes(.Done)
+}
+
+/// The server as it is, for a command that changes it.
+priv struct Scene { board: model.Board, law: rights.Server, me: rights.Member, now: i64 }
+
+priv fn scene(w: srv.live.World, who: srv.live.Actor, server: model.Id<model.Server>) -> Scene needs { std.sys.Clock } fails { model.Refusal } {
+    let me = srv.live.need_server(w, who, server, .Manage)?
+    let .Some(c) = w.servers.get_view(server) else { fail .Missing }
+    Scene { board: c.board.clone(), law: c.law.clone(), me, now: srv.live.now_ms() }
+}
+
+priv fn Scene.at(s: Scene, role: model.Id<model.Role>) -> u64 fails { model.Refusal } { s.board.roles.find_index({ r => r.id == role }) ?? fail model.Refusal.Missing }
+
+priv fn Scene.names(s: Scene, but: Option<model.Id<model.Role>>) -> Vec<str> {
+    let out: Vec<str> = []
+    for r in s.board.roles { if but != .Some(r.id) { out.push(r.name.clone()) } }
+    out
+}
+
+/// A new role below all others, or a copy right below its original.
+priv fn add(mut w: srv.live.World, who: srv.live.Actor, key: str, server: model.Id<model.Server>, name: str, of: Option<model.Id<model.Role>>) -> model.Id<model.Role> needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    let s = scene(w, who, server)?
+    if store.made_before(who.user, key)? is .Some(made) {
+        let id = model.Id<model.Role> { n: made }
+        let _ = s.at(id) catch { _ => fail .Bad { field: .Key, why: .Taken } }
+        return id
+    }
+    let id: model.Id<model.Role> = w.new_id()
+    let role = model.Role { id, server, name: "", flags: model.Flags.none() }
+    let place = s.board.roles.len()
+    if of is .Some(from) {
+        let at = s.at(from)?
+        role = model.Role { id, name: model.Role.copied_name(s.board.roles[at].name, s.names(.None)), ..s.board.roles[at].clone() }
+        place = at + 1
+        s.law.check_roles(s.me, .Copy { at }, s.now)?
+    } else {
+        role.name = model.Role.clean_name(name, s.names(.None))?
+        role.colour = 1 + (s.board.roles.len() % model.ROLE_COLOURS.to_u64()).to_u32()
+        s.law.check_roles(s.me, .Make { flags: role.flags, self_assignable: false }, s.now)?
+    }
+    let _ = try s.board.roles.insert(place, role.clone())
+    w.put_board(s.board)?
+    if of is .Some(from) { open_same(mut w, server, from, id)? }
+    store.remember(who.user, key, id.n, s.now)?
+    w.audit(who, server, .RoleAdded, srv.live.Entry { name: role.name })?
+    id
+}
+
+/// Puts a role on every list where another one stands.
+priv fn open_same(mut w: srv.live.World, server: model.Id<model.Server>, from: model.Id<model.Role>, to: model.Id<model.Role>) needs { sql.Db } fails { sql.Error } {
+    for r in w.rooms_of(server) {
+        let seen_by = beside(r.seen_by, from, to)
+        let used_by = beside(r.used_by, from, to)
+        if seen_by != r.seen_by || used_by != r.used_by { w.put_room(model.Room { seen_by, used_by, ..r.clone() })? }
+    }
+}
+
+priv fn beside(list: Option<model.Admits>, from: model.Id<model.Role>, to: model.Id<model.Role>) -> Option<model.Admits> {
+    let .Some(a) = list.clone() else { return .None }
+    if a.roles.contains(from) { a.roles.push(to) }
+    .Some(a)
+}
+
+priv fn change(mut w: srv.live.World, who: srv.live.Actor, server: model.Id<model.Server>, role: model.Id<model.Role>, edits: Vec<model.Role.Edit>) needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    let s = scene(w, who, server)?
+    let at = s.at(role)?
+    let old = s.board.roles[at].clone()
+    let new = old.edited(edits)
+    if edits.any({ e => e is .Name(_) }) { new.name = model.Role.clean_name(new.name, s.names(.Some(role)))? }
+    new.about = model.clean_line(.Line, new.about, model.ROLE_ABOUT_MOST)?
+    model.Role.check_colours(new.colour, new.second)?
+    if !new.icon.is_empty() && mark.emoji_end(new.icon, 0) != new.icon.len() { fail .Bad { field: .Icon, why: .Wrong } }
+    s.law.check_roles(s.me, .Edit { at, flags: new.flags, self_assignable: new.self_assignable }, s.now)?
+    if new == old { return }
+    s.board.roles[at] = new.clone()
+    w.put_board(s.board)?
+    let changes = srv.live.changed([
+        (.Name, text(old.name), text(new.name)), (.About, text(old.about), text(new.about)), (.Colour, colours(old), colours(new)), (.Icon, text(old.icon), text(new.icon))
+        (.Apart, .Is(old.apart), .Is(new.apart)), (.Mentionable, .Is(old.mentionable), .Is(new.mentionable))
+        (.SelfAssignable, .Is(old.self_assignable), .Is(new.self_assignable)), (.Rights, .Rights(old.flags), .Rights(new.flags))
+    ])
+    w.audit(who, server, .RoleChanged, srv.live.Entry { name: new.name, changes })?
+}
+
+priv fn text(s: str) -> model.Audit.Value { if s.is_empty() { .None } else { .Text(s.clone()) } }
+
+priv fn colours(r: model.Role) -> model.Audit.Value { .Colours { first: r.colour, second: r.second } }
+
+priv fn delete(mut w: srv.live.World, who: srv.live.Actor, server: model.Id<model.Server>, role: model.Id<model.Role>) needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    let s = scene(w, who, server)?
+    let at = s.at(role)?
+    s.law.check_roles(s.me, .Delete { at }, s.now)?
+    let name = s.board.roles[at].name.clone()
+    s.board.roles.retain({ r => r.id != role })
+    w.put_board(s.board)?
+    w.audit(who, server, .RoleDeleted, srv.live.Entry { name })?
+}
+
+priv fn order(mut w: srv.live.World, who: srv.live.Actor, server: model.Id<model.Server>, roles: Vec<model.Id<model.Role>>) needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    let s = scene(w, who, server)?
+    let from: Vec<u64> = []
+    let sorted: Vec<model.Role> = []
+    for id in roles {
+        let at = s.at(id)?
+        from.push(at)
+        sorted.push(s.board.roles[at].clone())
+    }
+    s.law.check_roles(s.me, .Reorder { from }, s.now)?
+    if sorted == s.board.roles { return }
+    let old = s.names(.None)
+    s.board.roles = sorted
+    w.put_board(s.board)?
+    let changes = srv.live.changed([(.Order, .List(old), .List(s.names(.None)))])
+    w.audit(who, server, .RolesOrdered, srv.live.Entry { changes })?
+}
+
+priv fn allow_all(mut w: srv.live.World, who: srv.live.Actor, server: model.Id<model.Server>, flag: model.Flag, on: bool) needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    let s = scene(w, who, server)?
+    let old = s.board.base
+    let flags = old.with(flag, on)
+    s.law.check_roles(s.me, .EditBase { flags }, s.now)?
+    if flags == old { return }
+    s.board.base = flags
+    w.put_board(s.board)?
+    w.audit(who, server, .RoleChanged, srv.live.Entry { changes: srv.live.changed([(.Rights, .Rights(old), .Rights(flags))]) })?
+}
+
+priv fn members(mut w: srv.live.World, who: srv.live.Actor, server: model.Id<model.Server>, role: model.Id<model.Role>, add: Vec<model.Id<model.User>>, remove: Vec<model.Id<model.User>>) needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    let s = scene(w, who, server)?
+    let at = s.at(role)?
+    if add.len() + remove.len() > model.ROLE_MEMBERS_MOST { fail .Bad { field: .People, why: .Long } }
+    for user in add { if remove.contains(user) { fail .Bad { field: .People, why: .Wrong } } }
+    let name = s.board.roles[at].name.clone()
+    for (list, on) in [(add.clone(), true), (remove.clone(), false)] {
+        for user in list {
+            let .Some(m) = w.member(server, user) else { fail .Missing }
+            if m.roles.contains(role) == on { continue }
+            let roles = m.roles.filter({ r => r != role })
+            if on { roles.push(role) }
+            let to = srv.live.seat_of(w, user, server)?
+            s.law.check_roles(s.me, .Give { to, roles: s.law.set_of(roles) }, s.now)?
+            w.change_member(server, model.Member { roles, ..m })?
+            w.audit(who, server, if on { .RoleGiven } else { .RoleTaken }, srv.live.Entry { user: .Some(user), name: name.clone() })?
+        }
+    }
+}
+
+priv fn pick(mut w: srv.live.World, who: srv.live.Actor, server: model.Id<model.Server>, role: model.Id<model.Role>, on: bool) needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    let me = srv.live.seat_of(w, who.user, server)?
+    let .Some(c) = w.servers.get_view(server) else { fail .Missing }
+    let at = c.board.roles.find_index({ r => r.id == role }) ?? fail model.Refusal.Missing
+    c.law.check_pick(me, at, srv.live.now_ms())?
+    let .Some(m) = w.member(server, who.user) else { fail .Missing }
+    if m.roles.contains(role) == on { return }
+    let roles = m.roles.filter({ r => r != role })
+    if on { roles.push(role) }
+    w.change_member(server, model.Member { roles, ..m })?
+}
+
+/// Roles and people of the server, each once.
+priv fn clean(w: srv.live.World, server: model.Id<model.Server>, list: Option<model.Admits>) -> Option<model.Admits> fails { model.Refusal } {
+    let .Some(a) = list.clone() else { return .None }
+    a.check()?
+    let .Some(c) = w.servers.get_view(server) else { fail .Missing }
+    let roles: Vec<model.Id<model.Role>> = []
+    for r in c.board.roles { if a.roles.contains(r.id) { roles.push(r.id) } }
+    let people: Vec<model.Id<model.User>> = []
+    for u in a.people { if !people.contains(u) { people.push(u) } }
+    for u in people { if !c.members.contains(u) { fail .Bad { field: .People, why: .Wrong } } }
+    if roles.len() != a.roles.len() { fail .Bad { field: .Roles, why: .Wrong } }
+    .Some(model.Admits { roles, people })
+}
+
+/// The list as the log keeps it. None is everyone.
+priv fn told(w: srv.live.World, server: model.Id<model.Server>, list: Option<model.Admits>) -> model.Audit.Value {
+    let .Some(a) = list else { return .None }
+    let names: Vec<str> = []
+    if w.servers.get_view(server) is .Some(c) { for r in c.board.roles { if a.roles.contains(r.id) { names.push(r.name.clone()) } } }
+    for u in w.people_of(a.people) { names.push(u.name.clone()) }
+    .List(names)
+}
+
+priv fn access(mut w: srv.live.World, who: srv.live.Actor, room: model.Id<model.Room>, seen_by: Option<model.Admits>, used_by: Option<model.Admits>) needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    let _ = srv.live.need_room(w, who, room, .ManageRoom)?
+    let .Some(r) = w.rooms.get_cloned(room) else { fail .Missing }
+    let .Some(server) = r.server else { fail .Missing }
+    if r.kind == .Post { fail .Denied(.WrongRoom) }
+    let new = model.Room { seen_by: clean(w, server, seen_by)?, used_by: clean(w, server, used_by)?, ..r.clone() }
+    if new.used_by is .Some(u) && !u.people.is_empty() { fail .Bad { field: .People, why: .Wrong } }
+    if new == r { return }
+    w.put_room(new)?
+    let changes = srv.live.changed([
+        (.SeenBy, told(w, server, r.seen_by), told(w, server, new.seen_by)), (.UsedBy, told(w, server, r.used_by), told(w, server, new.used_by))
+    ])
+    w.audit(who, server, if r.kind == .Category { .CategoryChanged } else { .RoomChanged }, srv.live.Entry { name: r.name, changes })?
+}
+
+priv fn share_access(mut w: srv.live.World, who: srv.live.Actor, category: model.Id<model.Room>, rooms: Vec<model.Id<model.Room>>) needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    let _ = srv.live.need_room(w, who, category, .ManageRoom)?
+    let .Some(from) = w.rooms.get_cloned(category) else { fail .Missing }
+    let .Some(server) = from.server else { fail .Missing }
+    if from.kind != .Category { fail .Denied(.WrongRoom) }
+    if rooms.is_empty() { return }
+    for id in rooms {
+        let .Some(r) = w.rooms.get_cloned(id) else { fail .Bad { field: .Room, why: .Wrong } }
+        if r.parent != .Some(category) || !srv.live.sees(w, who.user, id) { fail .Bad { field: .Room, why: .Wrong } }
+        w.put_room(model.Room { seen_by: from.seen_by.clone(), used_by: from.used_by.clone(), ..r })?
+    }
+    w.audit(who, server, .CategoryShared, srv.live.Entry { name: from.name.clone() })?
+}

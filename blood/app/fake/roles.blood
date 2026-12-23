@@ -1,0 +1,138 @@
+/// Roles and access, with the refusals of the real server: both ask `pkg rights`.
+namespace app.fake
+
+fn Fake.place(f: Fake, server: model.Id<model.Server>) -> u64 fails { model.Refusal } { f.servers.find_index({ s => s.id == server }) ?? fail model.Refusal.Missing }
+
+fn Fake.role_place(f: Fake, i: u64, role: model.Id<model.Role>) -> u64 fails { model.Refusal } { f.boards[i].roles.find_index({ r => r.id == role }) ?? fail model.Refusal.Missing }
+
+/// What the law of the server says about one of its members.
+fn Fake.seat(f: Fake, i: u64, user: model.Id<model.User>) -> rights.Member fails { model.Refusal } {
+    let law = rights.Server.of(f.servers[i], f.boards[i])
+    let at = f.members[i].members.find_index({ m => m.user == user }) ?? fail model.Refusal.Missing
+    let hold = model.Hold { user }
+    for h in f.members[i].holds { if h.user == user { hold = h.clone() } }
+    law.member_of(f.members[i].members[at], hold, f.user(user).bot)
+}
+
+fn Fake.tell_board(mut f: Fake, i: u64) { f.tell(.Server(.Board(f.boards[i].clone()))) }
+
+fn Fake.names(f: Fake, i: u64, but: Option<model.Id<model.Role>>) -> Vec<str> {
+    let out: Vec<str> = []
+    for r in f.boards[i].roles { if but != .Some(r.id) { out.push(r.name.clone()) } }
+    out
+}
+
+pub fn Fake.role(mut f: Fake, me: model.Id<model.User>, c: model.Role.Command) -> model.Reply fails { model.Refusal } {
+    let now = f.now_ms
+    match c {
+        .Add { server, name, .. } => {
+            let i = f.place(server)?
+            rights.Server.of(f.servers[i], f.boards[i]).check_roles(f.seat(i, me)?, .Make { flags: model.Flags.none(), self_assignable: false }, now)?
+            let clean = model.Role.clean_name(name, f.names(i, .None))?
+            let id = model.Id<model.Role> { n: f.id() }
+            let colour = 1 + (f.boards[i].roles.len() % model.ROLE_COLOURS.to_u64()).to_u32()
+            f.boards[i].roles.push(model.Role { id, server, name: clean, flags: model.Flags.none(), colour })
+            f.tell_board(i)
+            return .Role(.Added(id))
+        }
+        .Copy { server, role, .. } => {
+            let i = f.place(server)?
+            let at = f.role_place(i, role)?
+            rights.Server.of(f.servers[i], f.boards[i]).check_roles(f.seat(i, me)?, .Copy { at }, now)?
+            let id = model.Id<model.Role> { n: f.id() }
+            let old = f.boards[i].roles[at].clone()
+            let copy = model.Role { id, name: model.Role.copied_name(old.name, f.names(i, .None)), ..old }
+            let _ = try f.boards[i].roles.insert(at + 1, copy)
+            f.tell_board(i)
+            return .Role(.Added(id))
+        }
+        .Change { server, role, edits } => {
+            let i = f.place(server)?
+            let at = f.role_place(i, role)?
+            let new = f.boards[i].roles[at].edited(edits)
+            new.name = model.Role.clean_name(new.name, f.names(i, .Some(role)))?
+            model.Role.check_colours(new.colour, new.second)?
+            rights.Server.of(f.servers[i], f.boards[i]).check_roles(f.seat(i, me)?, .Edit { at, flags: new.flags, self_assignable: new.self_assignable }, now)?
+            f.boards[i].roles[at] = new
+            f.tell_board(i)
+        }
+        .Delete { server, role } => {
+            let i = f.place(server)?
+            let at = f.role_place(i, role)?
+            rights.Server.of(f.servers[i], f.boards[i]).check_roles(f.seat(i, me)?, .Delete { at }, now)?
+            f.boards[i].roles = f.boards[i].roles.filter({ r => r.id != role })
+            for at in 0..f.members[i].members.len() { f.members[i].members[at].roles = f.members[i].members[at].roles.filter({ r => r != role }) }
+            f.tell_board(i)
+        }
+        .Order { server, roles } => {
+            let i = f.place(server)?
+            let from: Vec<u64> = []
+            let sorted: Vec<model.Role> = []
+            for id in roles {
+                let at = f.role_place(i, id)?
+                from.push(at)
+                sorted.push(f.boards[i].roles[at].clone())
+            }
+            rights.Server.of(f.servers[i], f.boards[i]).check_roles(f.seat(i, me)?, .Reorder { from }, now)?
+            f.boards[i].roles = sorted
+            f.tell_board(i)
+        }
+        .AllowAll { server, flag, on } => {
+            let i = f.place(server)?
+            let flags = f.boards[i].base.with(flag, on)
+            rights.Server.of(f.servers[i], f.boards[i]).check_roles(f.seat(i, me)?, .EditBase { flags }, now)?
+            f.boards[i].base = flags
+            f.tell_board(i)
+        }
+        .Members { server, role, add, remove } => {
+            let i = f.place(server)?
+            let law = rights.Server.of(f.servers[i], f.boards[i])
+            for (list, on) in [(add.clone(), true), (remove.clone(), false)] {
+                for user in list {
+                    let at = f.members[i].members.find_index({ m => m.user == user }) ?? fail model.Refusal.Missing
+                    let roles = f.members[i].members[at].roles.filter({ r => r != role })
+                    if on { roles.push(role) }
+                    law.check_roles(f.seat(i, me)?, .Give { to: f.seat(i, user)?, roles: law.set_of(roles) }, now)?
+                    f.put_roles(i, at, roles)
+                }
+            }
+        }
+        .Pick { server, role, on } => {
+            let i = f.place(server)?
+            let law = rights.Server.of(f.servers[i], f.boards[i])
+            law.check_pick(f.seat(i, me)?, f.role_place(i, role)?, now)?
+            let at = f.members[i].members.find_index({ m => m.user == me }) ?? fail model.Refusal.Missing
+            let roles = f.members[i].members[at].roles.filter({ r => r != role })
+            if on { roles.push(role) }
+            f.put_roles(i, at, roles)
+        }
+        .Chosen { server } => {
+            let i = f.place(server)?
+            for h in mut f.members[i].holds { if h.user == me { h.choosing = false } }
+            f.tell(.Server(.Holds { server, holds: f.told_holds(i) }))
+        }
+        .Access { room, seen_by, used_by } => {
+            for i in 0..f.rooms.len() {
+                if f.rooms[i].id != room { continue }
+                f.rooms[i].seen_by = seen_by.clone()
+                f.rooms[i].used_by = used_by.clone()
+                f.tell(.Server(.Room(f.rooms[i].clone())))
+            }
+        }
+        .ShareAccess { category, rooms } => {
+            let from = f.rooms.find_index({ r => r.id == category }) ?? fail model.Refusal.Missing
+            for i in 0..f.rooms.len() {
+                if !rooms.contains(f.rooms[i].id) { continue }
+                f.rooms[i].seen_by = f.rooms[from].seen_by.clone()
+                f.rooms[i].used_by = f.rooms[from].used_by.clone()
+                f.tell(.Server(.Room(f.rooms[i].clone())))
+            }
+        }
+    }
+    .Done
+}
+
+fn Fake.put_roles(mut f: Fake, i: u64, at: u64, roles: Vec<model.Id<model.Role>>) {
+    f.members[i].members[at].roles = roles.clone()
+    f.tell(.Server(.Member { server: f.servers[i].id, member: f.members[i].members[at].clone() }))
+}
