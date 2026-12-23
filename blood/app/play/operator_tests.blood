@@ -6,7 +6,7 @@ fn office(path: str, move s: Sample) -> Play {
     visit(path, move s)
 }
 
-test "OPS-002 OPS-003 OPS-004 an operator gets to the operator area from the menu, sees what waits, and nobody else finds it" {
+test "an operator gets to the operator area from the menu, sees what waits, and nobody else finds it" {
     let none = visit("/operator/overview", sample())
     assert none.says("Kein Zugriff") && !none.says("Insgesamt")
     none.press("Dein Konto")
@@ -36,20 +36,10 @@ test "OPS-005 every section of the operator area shows what is wrong with the in
     }
 }
 
-test "OPS-008 OPS-009 an operator chooses mails about reports and the badge for themselves" {
-    let p = office("/operator/overview", sample())
-    p.press("Als Betreiber zu erkennen")
-    p.press("Mail bei neuen Meldungen")
-    assert p.fake.operator is .Some(o) && o.choices == model.Operator.Choices { report_mail: false, badge: true }
-    let s = sample()
-    s.fake.run_it()
-    s.fake.operator = .Some(model.Operator.Start { waiting: model.Operator.Waiting {}, choices: model.Operator.Choices {}, mail: false })
-    visit("/operator/overview", move s).press_disabled("Mail bei neuen Meldungen")
-}
-
-test "OPS-019 OPS-045 the overview shows how much the instance is used, and that a mail did not go out" {
+test "OPS-019 the overview shows how much the instance is used, leaves out what nobody counts, and says that a mail did not go out" {
     let p = office("/operator/overview", sample())
     for x in ["1.284", "38.204", "48 GB", "212 MB", "Leute in Anrufen", "ließ sich eine Mail nicht verschicken"] { assert p.says(x) }
+    assert p.says("Aus dem Verzeichnis genommen") && !p.says("Gesperrt")
     let en = Play.start({
         let s = sample()
         s.fake.run_it()

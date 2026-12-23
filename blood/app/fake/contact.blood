@@ -120,11 +120,11 @@ fn Fake.operate(mut f: Fake, c: model.Operator.Command) -> model.Reply fails { m
     let .Some(mine) = f.operator.clone() else { fail .Missing }
     match c {
         .Overview => .Operator(.Overview(model.Operator.Overview {
-            accounts: model.Operator.Accounts { all: 1284, pending: 3, disabled: 2, week: 17, month: 64, signed_in: 912 }
-            servers: model.Operator.Servers { all: 87, blocked: 1, unlisted: 2 }
+            accounts: model.Operator.Accounts { all: 1284, pending: 3, disabled: .None, week: 17, month: 64, signed_in: 912 }
+            servers: model.Operator.Servers { all: 87, blocked: .None, unlisted: .Some(2) }
             messages: model.Operator.Messages { day: 5310, week: 38_204, direct_week: 9120 }
             files: model.Operator.Files { count: 20_418, bytes: 48_300_000_000, today: 212_000_000 }
-            connections: 143, in_voice: 12, live: 2, mail_broke_ms: .Some(f.now_ms - 3_600_000)
+            connections: 143, in_voice: .Some(12), live: .Some(2), mail_broke_ms: .Some(f.now_ms - 3_600_000)
             warnings: f.warnings.clone()
         }))
         .Settings => .Operator(f.settings())

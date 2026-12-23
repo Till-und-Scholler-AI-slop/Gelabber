@@ -42,13 +42,6 @@ pub const BYTES: lang.Text = lang.Text { de: "Größe", en: "Size" }
 pub const TODAY: lang.Text = lang.Text { de: "Heute hochgeladen", en: "Uploaded today" }
 pub const REFRESH: lang.Text = lang.Text { de: "Aktualisieren", en: "Refresh" }
 
-pub const FOR_YOU: lang.Text = lang.Text { de: "Nur für dich", en: "Only for you" }
-pub const REPORT_MAIL: lang.Text = lang.Text { de: "Mail bei neuen Meldungen", en: "Email about new reports" }
-pub const REPORT_MAIL_HINT: lang.Text = lang.Text { de: "Höchstens alle 15 Minuten eine.", en: "At most one every 15 minutes." }
-pub const NEEDS_MAIL: lang.Text = lang.Text { de: "Dafür muss ein Mailserver eingerichtet sein.", en: "This needs a mail server." }
-pub const BADGE: lang.Text = lang.Text { de: "Als Betreiber zu erkennen", en: "Recognisable as an operator" }
-pub const BADGE_HINT: lang.Text = lang.Text { de: "In deinem Profil steht „Betreiber“.", en: "Your profile says “Operator”." }
-
 pub const NOTICE_NOW: lang.Text = lang.Text { de: "Zu sehen", en: "Shown now" }
 pub const NOTICE_NONE: lang.Text = lang.Text { de: "Zurzeit steht kein Hinweis über der App.", en: "There is no notice above the app at the moment." }
 pub const NOTICE_NEW: lang.Text = lang.Text { de: "Neuer Hinweis", en: "New notice" }

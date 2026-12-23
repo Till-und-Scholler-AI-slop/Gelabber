@@ -14,8 +14,6 @@ pub struct State {
 @derive(Eq, Show)
 pub enum Msg {
     Again
-    ReportMail
-    Badge
     Kind(model.Notice.Kind)
     Notice { of: Line, text: str }
     Publish
@@ -45,9 +43,6 @@ impl view.Typed for Msg {
     }
 }
 
-const REPORT_MAIL: str = "operator.mail"
-const BADGE: str = "operator.badge"
-
 /// The section of the operator area that is open, and its entry. Empty elsewhere.
 fn at(c: app.base.Core) -> (str, i64) {
     let .Settings { of: .Operator, section } = c.place else { return ("", 0) }
@@ -60,8 +55,6 @@ fn ask(mut c: app.base.Core, move cmd: model.Operator.Command) { c.ask(.Operator
 pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
     match move m {
         .Again => load(mut s, mut c)
-        .ReportMail => { if c.operator is .Some(o) { ask(mut c, .Choose(model.Operator.Choices { report_mail: !o.choices.report_mail, ..o.choices })) } }
-        .Badge => { if c.operator is .Some(o) { ask(mut c, .Choose(model.Operator.Choices { badge: !o.choices.badge, ..o.choices })) } }
         .Kind(k) => s.notice.kind = k
         .Notice { of, text } => s.notice.put(of, text)
         .Publish => publish(mut s.notice, mut c)
@@ -141,12 +134,6 @@ fn answered(mut s: State, cmd: model.Operator.Command, reply: model.Reply, mut c
                 c.say(c.t(lang.operator.STORED))
             }
         }
-        .Choose(new) => {
-            let .Some(o) = c.operator.clone() else { return }
-            if o.choices.report_mail != new.report_mail { c.done(REPORT_MAIL) }
-            if o.choices.badge != new.badge { c.done(BADGE) }
-            c.operator = .Some(model.Operator.Start { choices: new, ..o })
-        }
         .PutNotice(_) => {
             s.notice = Notice {}
             c.say(c.t(lang.operator.PUBLISHED))
@@ -183,7 +170,7 @@ pub fn sections(c: app.base.Core, of: app.base.Area) -> Vec<app.base.Section> {
     let holds: Vec<lang.Text> = []
     for x in model.SETTINGS { holds.push(lang.setting(x).name.clone()) }
     [
-        app.base.Section { key: "overview", title: lang.operator.OVERVIEW, icon: "info", group: lang.operator.INSTANCE, rank: 100, holds: [lang.operator.ACCOUNTS, lang.operator.SERVERS, lang.operator.FILES, lang.operator.REPORT_MAIL, lang.operator.BADGE] }
+        app.base.Section { key: "overview", title: lang.operator.OVERVIEW, icon: "info", group: lang.operator.INSTANCE, rank: 100, holds: [lang.operator.ACCOUNTS, lang.operator.SERVERS, lang.operator.FILES] }
         app.base.Section { key: "notice", title: lang.operator.NOTICE, icon: "bell", group: lang.operator.INSTANCE, rank: 110 }
         app.base.Section { key: "config", title: lang.operator.CONFIG, icon: "settings", group: lang.operator.INSTANCE, rank: 120, holds: move holds }
         app.base.Section { key: "feedback", title: lang.contact.FEEDBACK, icon: "chat", group: lang.operator.PEOPLE, rank: 240, count: o.waiting.feedback }

@@ -42,26 +42,24 @@ fn when(ms: i64, c: app.base.Core) -> str { lang.Moment.at(ms, c.zone_min).full(
 fn draw_overview(s: State, failed: bool, c: app.base.Core, mut b: view.Build<Msg>) {
     let .Some(o) = s.overview else {
         if !failed { kit.skeleton(mut b, 6, false) }
-        choices(c, mut b)
         return
     }
-    if o.mail_broke_ms is .Some(ms) { kit.notice(mut b, kit.Notice { mood: .Danger, text: lang.operator.mail_broke(c.language, when(ms, c)), inside: true, key: 3 }) { mut b => {} } }
+    if o.mail_broke_ms is .Some(ms) { kit.notice(mut b, kit.Notice { mood: .Danger, text: lang.operator.mail_broke(c.language, when(ms, c)), inside: true, key: 3 }) { mut _ => {} } }
     b.el(.Row, "op-end") { mut b =>
         b.words(.Status, "grow", when(s.seen_ms, c))
         kit.button(mut b, kit.Button { label: c.t(lang.operator.REFRESH), icon: "retry", small: true }, Msg.Again)
     }
-    numbers(lang.operator.NOW, [(lang.operator.CONNECTIONS, o.connections), (lang.operator.IN_VOICE, o.in_voice), (lang.operator.LIVE, o.live)], .None, c, mut b)
-    numbers(lang.operator.ACCOUNTS, [(lang.operator.ALL, o.accounts.all), (lang.operator.SIGNED_IN, o.accounts.signed_in), (lang.operator.NEW_WEEK, o.accounts.week), (lang.operator.NEW_MONTH, o.accounts.month), (lang.operator.PENDING, o.accounts.pending), (lang.operator.DISABLED, o.accounts.disabled)], .None, c, mut b)
-    numbers(lang.operator.SERVERS, [(lang.operator.ALL, o.servers.all), (lang.operator.BLOCKED, o.servers.blocked), (lang.operator.UNLISTED, o.servers.unlisted)], .None, c, mut b)
-    numbers(lang.operator.MESSAGES, [(lang.operator.DAY, o.messages.day), (lang.operator.WEEK, o.messages.week), (lang.operator.DIRECT_WEEK, o.messages.direct_week)], .None, c, mut b)
-    numbers(lang.operator.FILES, [(lang.operator.COUNT, o.files.count)], .Some([(lang.operator.BYTES, o.files.bytes), (lang.operator.TODAY, o.files.today)]), c, mut b)
-    choices(c, mut b)
+    numbers(lang.operator.NOW, [(lang.operator.CONNECTIONS, .Some(o.connections)), (lang.operator.IN_VOICE, o.in_voice), (lang.operator.LIVE, o.live)], .None, c, mut b)
+    numbers(lang.operator.ACCOUNTS, [(lang.operator.ALL, .Some(o.accounts.all)), (lang.operator.SIGNED_IN, .Some(o.accounts.signed_in)), (lang.operator.NEW_WEEK, .Some(o.accounts.week)), (lang.operator.NEW_MONTH, .Some(o.accounts.month)), (lang.operator.PENDING, .Some(o.accounts.pending)), (lang.operator.DISABLED, o.accounts.disabled)], .None, c, mut b)
+    numbers(lang.operator.SERVERS, [(lang.operator.ALL, .Some(o.servers.all)), (lang.operator.BLOCKED, o.servers.blocked), (lang.operator.UNLISTED, o.servers.unlisted)], .None, c, mut b)
+    numbers(lang.operator.MESSAGES, [(lang.operator.DAY, .Some(o.messages.day)), (lang.operator.WEEK, .Some(o.messages.week)), (lang.operator.DIRECT_WEEK, .Some(o.messages.direct_week))], .None, c, mut b)
+    numbers(lang.operator.FILES, [(lang.operator.COUNT, .Some(o.files.count))], .Some([(lang.operator.BYTES, o.files.bytes), (lang.operator.TODAY, o.files.today)]), c, mut b)
 }
 
-fn numbers(title: lang.Text, counts: Vec<(lang.Text, i64)>, sizes: Option<Vec<(lang.Text, i64)>>, c: app.base.Core, mut b: view.Build<Msg>) {
+fn numbers(title: lang.Text, counts: Vec<(lang.Text, Option<i64>)>, sizes: Option<Vec<(lang.Text, i64)>>, c: app.base.Core, mut b: view.Build<Msg>) {
     kit.group(mut b, kit.Group { title: c.t(title) }) { mut b =>
         b.enter(view.Node { kind: .List, look: "op-facts" })
-        for (what, n) in counts { number(c.t(what), lang.number(c.language, n), mut b) }
+        for (what, many) in counts { if many is .Some(n) { number(c.t(what), lang.number(c.language, n), mut b) } }
         for (what, n) in sizes ?? [] { number(c.t(what), lang.size(c.language, n), mut b) }
         b.leave()
     }
@@ -71,14 +69,5 @@ fn number(what: str, value: str, mut b: view.Build<Msg>) {
     b.el(.Item, "op-fact") { mut b =>
         b.words(.Para, "grow", what)
         b.words(.Para, "op-number", value)
-    }
-}
-
-fn choices(c: app.base.Core, mut b: view.Build<Msg>) {
-    let .Some(o) = c.operator else { return }
-    kit.group(mut b, kit.Group { title: c.t(lang.operator.FOR_YOU) }) { mut b =>
-        let why = if o.mail { "" } else { c.t(lang.operator.NEEDS_MAIL) }
-        kit.switch(mut b, kit.Switch { label: c.t(lang.operator.REPORT_MAIL), hint: if o.mail { c.t(lang.operator.REPORT_MAIL_HINT) } else { why.clone() }, on: o.mail && o.choices.report_mail, flags: if o.mail { 0 } else { view.DISABLED }, why, saved: c.is_done(REPORT_MAIL) }, Msg.ReportMail)
-        kit.switch(mut b, kit.Switch { label: c.t(lang.operator.BADGE), hint: c.t(lang.operator.BADGE_HINT), on: o.choices.badge, saved: c.is_done(BADGE) }, Msg.Badge)
     }
 }

@@ -84,17 +84,18 @@ pub struct Operator.Overview {
     files: Operator.Files
     /// Open live connections of clients.
     connections: i64
-    in_voice: i64 = 0
-    live: i64 = 0
+    /// None, here and below: this server cannot count it, so the page leaves it out.
+    in_voice: Option<i64> = .None
+    live: Option<i64> = .None
     /// When a mail could not be sent, and none was sent since.
     mail_broke_ms: Option<i64>
     warnings: Vec<Operator.Warning>
 }
 
 @derive(Copy, Eq, Show, std.Json)
-pub struct Operator.Accounts { all: i64 = 0, pending: i64 = 0, disabled: i64 = 0, week: i64 = 0, month: i64 = 0, signed_in: i64 = 0 }
+pub struct Operator.Accounts { all: i64 = 0, pending: i64 = 0, disabled: Option<i64> = .None, week: i64 = 0, month: i64 = 0, signed_in: i64 = 0 }
 @derive(Copy, Eq, Show, std.Json)
-pub struct Operator.Servers { all: i64 = 0, blocked: i64 = 0, unlisted: i64 = 0 }
+pub struct Operator.Servers { all: i64 = 0, blocked: Option<i64> = .None, unlisted: Option<i64> = .None }
 /// Written on servers and in direct conversations.
 @derive(Copy, Eq, Show, std.Json)
 pub struct Operator.Messages { day: i64 = 0, week: i64 = 0, direct_week: i64 = 0 }

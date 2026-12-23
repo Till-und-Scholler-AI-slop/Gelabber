@@ -124,15 +124,17 @@ fn times(n: Notice, c: app.base.Core, day: Line, time: Line, mut b: view.Build<M
 
 /// The notice as German and as English readers get it.
 fn both(n: model.Notice, c: app.base.Core, mut b: view.Build<Msg>) {
-    for l in [model.Language.German, .English] {
-        let text = if l is .German { n.german.clone() } else { n.english.clone() }
-        if text.trim().is_empty() { continue }
-        b.enter(view.Node { kind: .Row, look: if n.kind is .Outage { "notice-danger-in" } else { "notice-in" }, key: if l is .German { 1 } else { 2 } })
-        kit.icon(mut b, if n.kind is .Outage { "warning" } else { "clock" }, 16)
-        b.el(.Col, "contact-notice") { mut b =>
-            b.words(.Para, "contact-title", lang.contact.notice_title(l, n.kind, n.starts_ms, n.ends_ms, lang.Moment.at(c.now_ms, c.zone_min), c.zone_min))
-            b.words(.Para, "contact-text", text)
-        }
-        b.leave()
+    reading(n, .German, n.german, c, mut b)
+    reading(n, .English, n.english, c, mut b)
+}
+
+fn reading(n: model.Notice, l: model.Language, text: str, c: app.base.Core, mut b: view.Build<Msg>) {
+    if text.trim().is_empty() { return }
+    b.enter(view.Node { kind: .Row, look: if n.kind is .Outage { "notice-danger-in" } else { "notice-in" }, key: if l is .German { 1 } else { 2 } })
+    kit.icon(mut b, if n.kind is .Outage { "warning" } else { "clock" }, 16)
+    b.el(.Col, "contact-notice") { mut b =>
+        b.words(.Para, "contact-title", lang.contact.notice_title(l, n.kind, n.starts_ms, n.ends_ms, lang.Moment.at(c.now_ms, c.zone_min), c.zone_min))
+        b.words(.Para, "contact-text", text)
     }
+    b.leave()
 }

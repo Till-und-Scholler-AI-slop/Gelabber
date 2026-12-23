@@ -8,7 +8,7 @@ priv fn overview(w: srv.live.World) -> model.Operator.Overview needs { sql.Db, s
     let now = srv.live.now_ms()
     let week = model.first_id<model.Message>(now - 7 * srv.live.DAY_MS).n
     let month = model.first_id<model.Message>(now - 30 * srv.live.DAY_MS).n
-    let accounts = model.Operator.Accounts { signed_in: srv.accounts.count_signed_in()? }
+    let accounts = model.Operator.Accounts { signed_in: srv.accounts.count_signed_in()?, pending: srv.accounts.count_waiting()? }
     for id in w.people.keys_view() {
         accounts.all += 1
         if id.n >= week { accounts.week += 1 }

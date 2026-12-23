@@ -80,14 +80,15 @@ test "the overview counts accounts, servers, messages, files and connections" {
         let file: model.Id<model.File> = s.world.new_id()
         let _ = sql"INSERT INTO files(id, owner, name, mime, size, width, height, state, at_ms, room, message) VALUES($file, 1, 'a', 'b', 700, 1, 1, 1, 0, 1, 1)".exec()?
         let _ = sql"INSERT INTO sign_ins(id, user, token, made_ms, seen_ms) VALUES(1, ${s.till.user}, 'a', 0, 0), (2, ${s.till.user}, 'b', 0, 0)".exec()?
+        let _ = sql"INSERT INTO waiting(id, email, password, language, name, username, invite, made_ms) VALUES(1, 'neu@example.org', '', 'de', '', '', '', 0)".exec()?
         let .Operator(.Overview(o)) = ask(mut s, s.till.clone(), .Overview)? else { assert false }
-        assert o.accounts == model.Operator.Accounts { all: 3, week: 3, month: 3, signed_in: 1 }
+        assert o.accounts == model.Operator.Accounts { all: 3, week: 3, month: 3, signed_in: 1, pending: 1 }
         assert o.servers.all == 1 && o.connections == 3
         assert o.messages == model.Operator.Messages { day: 1, week: 2, direct_week: 1 }
         assert o.files == model.Operator.Files { count: 1, bytes: 700, today: 700 }
         std.sys.Clock.Test.advance(std.time.nanos(8 * 86_400_000_000_000))
         let .Operator(.Overview(later)) = ask(mut s, s.till.clone(), .Overview)? else { assert false }
-        assert later.accounts == model.Operator.Accounts { all: 3, week: 0, month: 3, signed_in: 1 }
+        assert later.accounts == model.Operator.Accounts { all: 3, week: 0, month: 3, signed_in: 1, pending: 1 }
         assert later.messages == model.Operator.Messages {} && later.files.today == 0
     }
 }
@@ -95,6 +96,7 @@ test "the overview counts accounts, servers, messages, files and connections" {
 test "the overview warns about what was set up badly" {
     provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
         let s = stage()?
+        let _ = sql"INSERT INTO waiting(id, email, password, language, name, username, invite, made_ms) VALUES(1, 'neu@example.org', '', 'de', '', '', '', 0)".exec()?
         let .Operator(.Overview(o)) = ask(mut s, s.till.clone(), .Overview)? else { assert false }
         assert o.warnings == [model.Operator.Warning.NoMail]
         s.world.settings.mail = .Some(.Folder { path: "/mail" })
