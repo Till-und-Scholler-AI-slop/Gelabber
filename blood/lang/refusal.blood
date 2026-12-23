@@ -52,6 +52,9 @@ fn bad(field: model.Field, why: model.Why) -> Text {
         (.Alt, .Long) => Text { de: "Die Beschreibung ist zu lang. Höchstens 1.000 Zeichen.", en: "The description is too long. At most 1,000 characters." }
         (.Alt, _) => Text { de: "Die Beschreibung enthält Zeichen, die nicht erlaubt sind.", en: "The description contains characters that are not allowed." }
         (.Room, _) => Text { de: "Dieser Kanal passt hier nicht.", en: "This channel does not fit here." }
+        (.Hours, _) => Text { de: "Ein Link gilt zwischen 1 Stunde und einem Jahr.", en: "A link works for between 1 hour and a year." }
+        (.Uses, _) => Text { de: "Ein Link gilt für 1 bis 10.000 Leute.", en: "A link works for 1 to 10,000 people." }
+        (.Roles, _) => Text { de: "Diese Rollen passen hier nicht.", en: "These roles do not fit here." }
         (.Key, _) => BROKEN
         (.Reason, .Long) => Text { de: "Höchstens 500 Zeichen.", en: "At most 500 characters." }
         (.Reason, _) => Text { de: "Schreib eine Begründung.", en: "Write a reason." }

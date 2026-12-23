@@ -1,0 +1,132 @@
+namespace srv.servers
+
+test "SRV-125 a member makes a link, gets the same one again for the same terms, and a new one on request" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = open()?
+        let rafi = s.rafi.clone()
+        let till = s.till.clone()
+        let server = s.server
+        let usual = model.Invite.Terms {}
+        assert usual == model.Invite.Terms { hours: .Some(168), uses: .None }
+        let .Yes(.Invite(.Made { invite, fresh: true })) = ask(mut s, rafi, .Invite(.Make { key: "a", server, terms: usual.clone() }))? else { assert false }
+        assert invite.maker.id == rafi.user && invite.server == server && invite.ends_ms == .Some(invite.made_ms + 168 * HOUR) && invite.uses == 0
+        assert model.Invite.clean_code(invite.code) == .Some(invite.code.clone())
+        assert ask(mut s, rafi, .Invite(.Make { key: "b", server, terms: usual.clone() }))? is .Yes(.Invite(.Made { invite: same, fresh: false })) && same == invite
+        // Lost answers ask again with the same key and make no second link.
+        let first = ask(mut s, rafi, .Invite(.Make { key: "c", server, terms: usual.clone(), another: true }))?
+        assert first is .Yes(.Invite(.Made { invite: other, fresh: true })) && other.code != invite.code
+        assert ask(mut s, rafi, .Invite(.Make { key: "c", server, terms: usual.clone(), another: true }))? == first
+        // Somebody else gets one of their own.
+        assert ask(mut s, till, .Invite(.Make { key: "a", server, terms: usual.clone() }))? is .Yes(.Invite(.Made { invite: tills, fresh: true })) && tills.maker.id == till.user
+        let eva = s.eva.clone()
+        assert (try ask(mut s, eva, .Invite(.Make { key: "a", server, terms: usual }))) == .Err(.Missing)
+    }
+}
+
+test "SRV-126 a link ends with its time and its uses, and takes only sensible limits" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = open()?
+        let till = s.till.clone()
+        let rafi = s.rafi.clone()
+        let eva = s.eva.clone()
+        let server = s.server
+        let short = link(mut s, till, model.Invite.Terms { hours: .Some(1) })?
+        let once = link(mut s, till, model.Invite.Terms { hours: .None, uses: .Some(1) })?
+        wait(HOUR - 1000)
+        assert ask(mut s, eva, look_at(short))? is .Yes(.Invite(.Card(_)))
+        wait(1000)
+        assert (try ask(mut s, eva, look_at(short))) == .Err(.Missing)
+        wait(100_000 * HOUR)
+        assert ask(mut s, eva, take_it(once))? == .Yes(.Invite(.In(server)))
+        let _ = ask(mut s, rafi, .Server(.Leave { server }))?
+        assert (try ask(mut s, rafi, take_it(once))) == .Err(.Missing)
+        for (hours, uses, field) in [(Option<i64>.Some(0), Option<i64>.None, model.Field.Hours), (.Some(8761), .None, .Hours), (.None, .Some(0), .Uses), (.None, .Some(10_001), .Uses)] {
+            assert (try ask(mut s, till, .Invite(.Make { key: "x", server, terms: model.Invite.Terms { hours, uses } }))) == .Err(.Bad { field, why: .Wrong })
+        }
+    }
+}
+
+test "SRV-130 a manager sees all links that work, the newest first, and revokes any, a member only their own" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = open()?
+        let till = s.till.clone()
+        let rafi = s.rafi.clone()
+        let eva = s.eva.clone()
+        let server = s.server
+        let old = link(mut s, till, model.Invite.Terms { hours: .Some(1) })?
+        wait(HOUR)
+        let tills = link(mut s, till, model.Invite.Terms {})?
+        wait(1)
+        let rafis = link(mut s, rafi, model.Invite.Terms { uses: .Some(5) })?
+        let .Yes(.Invite(.List(all))) = ask(mut s, till, .Invite(.List { server }))? else { assert false }
+        assert all.len() == 2 && all[0].code == rafis && all[0].maker.id == rafi.user && all[0].terms.uses == .Some(5) && all[1].code == tills
+        assert (try ask(mut s, rafi, .Invite(.List { server }))) == .Err(.Forbidden)
+        assert (try ask(mut s, rafi, revoke_it(tills))) == .Err(.Forbidden)
+        // Who is not in the server learns nothing about the link that they hold.
+        assert (try ask(mut s, eva, revoke_it(tills))) == .Err(.Missing)
+        assert ask(mut s, eva, take_it(rafis))? == .Yes(.Invite(.In(server)))
+        assert ask(mut s, rafi, revoke_it(rafis))? == .Yes(.Done)
+        assert srv.live.may(s.world, eva.user, .See, .Server(server))
+        assert ask(mut s, till, revoke_it(tills))? == .Yes(.Done)
+        assert ask(mut s, till, .Invite(.List { server }))? == .Yes(.Invite(.List([])))
+        assert (try ask(mut s, till, revoke_it(old))).is_ok()
+    }
+}
+
+test "SRV-131 a manager revokes all links at once and hears how many" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = open()?
+        let till = s.till.clone()
+        let rafi = s.rafi.clone()
+        let eva = s.eva.clone()
+        let server = s.server
+        let codes = [link(mut s, till, model.Invite.Terms {})?, link(mut s, rafi, model.Invite.Terms {})?]
+        assert (try ask(mut s, rafi, .Invite(.RevokeAll { server }))) == .Err(.Forbidden)
+        assert ask(mut s, till, .Invite(.RevokeAll { server }))? == .Yes(.Invite(.Revoked { count: 2 }))
+        for code in codes { assert (try ask(mut s, eva, take_it(code))) == .Err(.Missing) }
+        assert ask(mut s, till, .Invite(.RevokeAll { server }))? == .Yes(.Invite(.Revoked { count: 0 }))
+    }
+}
+
+test "SRV-134 a link that is unknown, over, used up or revoked gets one answer" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = open()?
+        let till = s.till.clone()
+        let eva = s.eva.clone()
+        let over = link(mut s, till, model.Invite.Terms { hours: .Some(1) })?
+        let revoked = link(mut s, till, model.Invite.Terms {})?
+        let _ = ask(mut s, till, revoke_it(revoked))?
+        wait(HOUR)
+        for code in [over.clone(), revoked, "aaaaaaaaaaaa", "", "../../../etc"] {
+            assert (try ask(mut s, eva, look_at(code))) == .Err(.Missing)
+            assert (try ask(mut s, eva, take_it(code))) == .Err(.Missing)
+            let seen: Option<model.Invite.Card> = try page(mut s, .None, code)
+            assert seen is .None
+        }
+        // Members still get in with an old one, until it is forgotten.
+        let server = s.server
+        assert ask(mut s, till, take_it(over))? == .Yes(.Invite(.In(server)))
+        wait(INVITE_KEPT_MS + 1)
+        tick()?
+        assert (try ask(mut s, till, take_it(over))) == .Err(.Missing)
+    }
+}
+
+priv fn page(mut s: srv.live.Stage, who: Option<srv.live.Actor>, code: str) -> model.Invite.Card needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal, std.json.Bad } {
+    let got = request(s.world, who, srv.live.Request { method: .Get, path: "/api/invites/$code" })?
+    let .Some(.Json { status: 200, body, .. }) = got else { fail .Broken }
+    std.json.decode<model.Invite.Card>(body)?
+}
+
+test "the page of a link names the server without an account, and who invites only with one" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = open()?
+        let rafi = s.rafi.clone()
+        let eva = s.eva.clone()
+        let code = link(mut s, rafi, model.Invite.Terms {})?
+        let card = page(mut s, .None, std.text.upper(code))?
+        assert card.name == "Home" && card.members == 2 && card.maker is .None && !card.inside && card.ends_ms.is_some() && card.code == code
+        assert page(mut s, .Some(eva), code)?.maker is .Some(u) && u.id == rafi.user
+        assert page(mut s, .Some(rafi), code)?.inside
+    }
+}
