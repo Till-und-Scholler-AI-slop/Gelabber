@@ -34,7 +34,8 @@ pub enum Plan {
 pub enum Response {
     /// `cookie` replaces the session cookie; an empty one ends it.
     Json { status: u16, body: str, cookie: Option<str> = .None }
-    File(model.File)
+    /// `path` is where its bytes lie, and `file.id` names them for ever.
+    File { file: model.File, path: str }
     /// As in `Answer`.
     Later(jobs.Job)
 }
@@ -56,6 +57,8 @@ pub fn Request.read<T: std.Json>(r: Request) -> T fails { model.Refusal } {
 
 /// Where an upload lies, while it arrives and afterwards.
 pub fn Settings.part_path(s: Settings, id: model.Id<model.File>) -> str { "${s.files}/${id.n}.part" }
+/// All files of one message together. One file may always be as large as a file may be.
+pub fn Settings.message_most(s: Settings) -> u64 { std.num.max(104_857_600, s.upload_most) }
 pub fn Settings.file_path(s: Settings, id: model.Id<model.File>) -> str { "${s.files}/${id.n}" }
 
 /// Only a browser on the operator's own computer may use plain HTTP.
@@ -92,7 +95,8 @@ pub fn status_of(r: model.Refusal) -> u16 {
         .Missing => 404
         .Bad { why: .Taken, .. } => 409
         .Bad { .. } => 422
-        .TooOften { .. } => 429
+        .TooOften { .. } | .File(.UsedUp { .. }) => 429
+        .File(_) => 422
         .Broken => 500
     }
 }

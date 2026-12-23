@@ -25,7 +25,7 @@ priv fn reply(mut e: Edge, i: u64, r: srv.live.Response) needs { std.sys.Fs } {
             if !e.peers[i].head_only { e.peers[i].tx.push_str(body) }
             e.peers[i].mode = next_mode(e.peers[i])
         }
-        .File(f) => file(mut e, i, f)
+        .File { file: f, path } => file(mut e, i, f, path)
         // `srv.app` waits for jobs itself.
         .Later(_) => refuse(mut e, i, .Broken)
     }
@@ -64,8 +64,8 @@ priv fn page(mut e: Edge, i: u64, r: srv.live.Request) needs { std.sys.Fs } {
 }
 
 /// An upload. Its bytes never change, so its id is its version.
-priv fn file(mut e: Edge, i: u64, f: model.File) needs { std.sys.Fs } {
-    let etag = "\"${f.id.n}\""
+priv fn file(mut e: Edge, i: u64, f: model.File, path: str) needs { std.sys.Fs } {
+    let etag = "\"${std.path.file_name(path) ?? ""}\""
     if e.peers[i].if_none_match == etag {
         start(mut e, i, 304)
         field(mut e.peers[i].tx, "ETag", etag)
@@ -73,7 +73,7 @@ priv fn file(mut e: Edge, i: u64, f: model.File) needs { std.sys.Fs } {
         e.peers[i].mode = next_mode(e.peers[i])
         return
     }
-    let got = try std.sys.Fs.open(e.app.world.settings.file_path(f.id), .Read)
+    let got = try std.sys.Fs.open(path, .Read)
     let .Ok(fd) = move got else {
         reply(mut e, i, srv.app.refused(.Missing))
         return

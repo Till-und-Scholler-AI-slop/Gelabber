@@ -9,7 +9,7 @@ pub fn length(s: str) -> u64 {
 }
 
 /// Turns the writing direction around or hides, so a name could pass for another one.
-priv fn is_direction(c: u32) -> bool {
+pub fn is_direction(c: u32) -> bool {
     c == 0x61C || c == 0x200E || c == 0x200F || (c >= 0x202A && c <= 0x202E) || (c >= 0x2066 && c <= 0x2069)
 }
 

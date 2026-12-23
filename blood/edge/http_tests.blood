@@ -2,11 +2,19 @@
 /// `edge_tests.blood`.
 namespace edge
 
-/// The first bytes of a picture two points wide and one high, as `jobs` wants them, and filler.
+/// A picture two points wide and one high, with `size` bytes.
 priv fn picture(size: u64) -> Vec<u8> {
-    let bytes = std.enc.hex_decode_vec("47494638396102000100800000000000ffffff2c000000000200010000020204") ?? []
-    bytes.append_copy([0x0A, 0x00, 0x3B])
-    for i in bytes.len()..size { bytes.push((i * 7 % 251).to_u8()) }
+    let bytes = std.enc.hex_decode_vec("47494638396102000100800000000000ffffff2c0000000002000100000202040a") ?? []
+    // Blocks of picture data up to the last byte but two, so all of it is a part of the picture.
+    let left = size - bytes.len() - 2
+    while left > 0 {
+        let n = std.num.min(left - 1, 255)
+        if left - 1 - n == 1 { n -= 1 }
+        bytes.push(n.to_u8())
+        for i in 0..n { bytes.push((i * 7 % 251).to_u8()) }
+        left -= n + 1
+    }
+    bytes.append_copy([0x00, 0x3B])
     bytes
 }
 
@@ -27,7 +35,7 @@ test "a picture is uploaded over a bad network, sent, and loaded whole and in pa
             let up = ask(mut e, mut w, "POST", "/api/files?name=K%C3%A4se.gif", token, "Content-Type: image/gif\r\n", bytes)?
             assert up.status == 201
             let f = std.json.decode<model.File>(up.text())?
-            assert f == model.File { id: f.id, name: "Käse.gif", mime: "image/gif", size: 90_000, width: 2, height: 1 }
+            assert f.name == "Käse.gif" && f.mime == "image/gif" && f.size == 90_000 && f.width == 2 && f.height == 1
             let sent = done(mut e, mut till, .Message(.Send { key: "k", room, text: "", files: [f.id] }))?
             assert sent is .Message(.Sent(m)) && m.files == [f.clone()]
 
@@ -62,7 +70,7 @@ test "what a browser could run comes as a download, and a lie about the type is 
             assert got.field("Content-Type") == "application/octet-stream" && got.field("X-Content-Type-Options") == "nosniff"
             assert got.field("Content-Disposition") == "attachment; filename*=UTF-8''a.html"
             let lie = ask(mut e, mut w, "POST", "/api/files?name=a.png", token, "Content-Type: image/png\r\n", std.bytes.of_str("<script>"))?
-            assert lie.status == 422 && std.json.decode<model.Refusal>(lie.text())? == .Bad { field: .Files, why: .Wrong }
+            assert lie.status == 422 && std.json.decode<model.Refusal>(lie.text())? == .File(.NotWhatItSays)
             // Nothing is left of the refused one.
             assert std.sys.Fs.list("/data/files")?.len() == 1
         }
