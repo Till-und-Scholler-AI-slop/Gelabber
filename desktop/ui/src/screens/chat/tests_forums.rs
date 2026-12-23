@@ -14,7 +14,7 @@ use crate::app::testkit::{
     wait_for, wait_for_label, wait_for_path, wait_for_text, wait_until_idle, workspace,
 };
 use crate::platform::paths::testing::TempConfig;
-use crate::screens::auth::tests::painted;
+use crate::screens::auth::tests::{painted, wait_for_painted};
 use crate::screens::settings::prefs;
 use crate::setup::Launcher;
 
@@ -690,7 +690,8 @@ fn a_posts_title_and_tags_are_changed_in_their_dialogs() {
         h.query_by_label("Speichern").is_none()
     });
     assert_eq!(patch(&board, 1), Some(json!({"title": longer})));
-    assert!(painted(&harness, &longer));
+    // The header may have been drawn before the answer that closed it.
+    wait_for_painted(&mut harness, &longer);
 
     board.lock().writes.clear();
     open_menu(&mut harness);
