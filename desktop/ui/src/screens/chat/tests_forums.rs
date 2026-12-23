@@ -92,6 +92,8 @@ pub(crate) struct Board {
     pub crowd: u8,
     /// Taken by a test, uploads are not answered until it lets go.
     pub uploads: Arc<Mutex<()>>,
+    /// Answers to other reads, by their path.
+    pub reads: Vec<(String, Value)>,
 }
 
 impl Board {
@@ -123,6 +125,7 @@ impl Board {
             unconfirmed: false,
             crowd: 0,
             uploads: Arc::default(),
+            reads: Vec::new(),
         }
     }
 
@@ -286,6 +289,12 @@ impl Board {
                 "posts": [self.posts[0]],
                 "places": {post_id(2): {"forum_id": HILFE, "title": CARDS}},
             })));
+        }
+        let mut reads = self.reads.iter();
+        if method == "GET"
+            && let Some((_, answer)) = reads.find(|(read, _)| read == path)
+        {
+            return Some(Reply::json(answer.clone()));
         }
         let mut reply = workspace(method, path)?;
         let server = match path {
@@ -982,6 +991,143 @@ fn a_post_of_another_server_leads_to_the_first_channel() {
     wait_for_path(&mut harness, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
 }
 
+/// Before the forum's content notice (GEL-264) is confirmed, what names a
+/// post elsewhere names its forum alone; confirmed, the title is there.
+#[test]
+fn a_post_is_named_elsewhere_only_after_its_forums_notice() {
+    let _config = TempConfig::new("post-notice");
+    let mut board = three();
+    board.forum["content_warning"] = json!("spoiler");
+    board.unconfirmed = true;
+    let message = |n: u8, channel: &str, more: Value| {
+        let mut message = json!({
+            "id": first_message(n), "channel_id": channel,
+            "author": {"id": JONAS, "name": "Jonas", "avatar_url": null},
+            "content": "Hallo Lena", "created_at": "2026-12-01T10:00:00Z", "edited_at": null,
+            "revision": 0, "created_order": n,
+        });
+        for (field, value) in more.as_object().unwrap() {
+            message[field] = value.clone();
+        }
+        message
+    };
+    let post = post_id(1);
+    let origin = json!({
+        "server_id": HOME, "channel_id": post, "channel_name": MICROPHONE,
+        "forum_name": "hilfe", "forum_id": HILFE, "message_id": first_message(1),
+    });
+    let forward = json!({"created_at": "2026-12-01T09:00:00Z", "origin": origin});
+    let place = json!({
+        "message": message(61, &post, json!({"mentions": [LENA]})),
+        "server_id": HOME, "server_name": "Wohnzimmer", "channel_name": MICROPHONE,
+        "channel_kind": "post", "forum_name": "hilfe", "forum_id": HILFE, "peer": null,
+    });
+    board.reads = vec![
+        (
+            format!("/channels/{ALLGEMEIN}/messages"),
+            json!({
+                "messages": [message(60, ALLGEMEIN, json!({"forward": forward}))],
+                "has_more": false,
+            }),
+        ),
+        (
+            "/me/mentions".into(),
+            json!({"mentions": [place], "has_more": false}),
+        ),
+        ("/me/bookmarks/marks".into(), json!({"marks": []})),
+        (
+            "/me/bookmarks".into(),
+            json!({"bookmarks": [{
+                "message_id": first_message(61), "remind_at": null, "due": false,
+                "created_at": "2026-12-19T08:00:00Z", "saved": place,
+            }]}),
+        ),
+        (
+            "/me/scheduled".into(),
+            json!({"max": 25, "messages": [{
+                "id": first_message(62), "channel_id": post,
+                "target": {"kind": "channel", "server_id": HOME, "server_name": "Wohnzimmer",
+                           "channel_name": MICROPHONE, "forum_name": "hilfe", "forum_id": HILFE},
+                "content": "Bis später", "attachments": [], "reply_to": null,
+                "send_at": Utc::now() + Duration::days(2),
+                "created_at": "2026-01-01T00:00:00Z", "failure": null,
+            }]}),
+        ),
+    ];
+    let (_board, api, mut harness) = board.open(&format!("/s/{HOME}/c/{ALLGEMEIN}"));
+    wait_for_painted(&mut harness, "Weitergeleitet · hilfe");
+    wait_until_idle(&mut harness);
+    api.gateway.push(json!({
+        "op": "mp", "s": HOME, "c": HILFE, "t": MICROPHONE,
+        "d": message(63, &post, json!({"mentions": [LENA], "created_at": Utc::now()})),
+    }));
+    wait_for_painted(&mut harness, "Neue Nachricht");
+
+    type Open = fn(&mut Harness);
+    use crate::screens::shell::overlays::{self, InboxView};
+    let places: [(&str, Open, &str); 5] = [
+        (
+            "the switcher",
+            |h| overlays::open_switcher(&h.ctx.clone()),
+            "hilfe",
+        ),
+        (
+            "the mentions",
+            |h| overlays::open_inbox(&h.ctx.clone(), InboxView::Mentions),
+            "Wohnzimmer · hilfe",
+        ),
+        (
+            "the unread ones",
+            |h| overlays::open_inbox(&h.ctx.clone(), InboxView::Unread { server: None }),
+            "hilfe",
+        ),
+        (
+            "the saved messages",
+            |h| {
+                let client = h.state_mut().app().unwrap().client().clone();
+                overlays::open_saved(&h.ctx.clone(), &client);
+            },
+            "hilfe",
+        ),
+        (
+            "the scheduled messages",
+            |h| overlays::open_scheduled(&h.ctx.clone()),
+            "hilfe",
+        ),
+    ];
+    let titled = |h: &Harness| {
+        let labels = h
+            .query_all(egui_kittest::kittest::By::new())
+            .filter_map(|n| n.accesskit_node().label());
+        painted(h, MICROPHONE) || labels.into_iter().any(|l| l.contains(MICROPHONE))
+    };
+    assert!(!titled(&harness), "the forwarded message and the popup");
+    for (what, open, forum) in places {
+        open(&mut harness);
+        wait_for_painted(&mut harness, forum);
+        wait_until_idle(&mut harness);
+        assert!(!titled(&harness), "{what}");
+        harness.key_press(egui::Key::Escape);
+        wait_until_idle(&mut harness);
+    }
+
+    api.gateway.push(json!({"op": "ca", "s": HOME, "c": HILFE}));
+    wait_for_painted(
+        &mut harness,
+        &format!("Weitergeleitet · hilfe › {MICROPHONE}"),
+    );
+    for (what, open, _) in places {
+        open(&mut harness);
+        let label = |h: &AnyHarness<'_>| {
+            let mut nodes = h.query_all_by_label_contains(MICROPHONE);
+            nodes.any(|n| n.accesskit_node().role() != Role::Unknown)
+        };
+        wait_for(&mut harness, what, |h| label(h));
+        harness.key_press(egui::Key::Escape);
+        wait_until_idle(&mut harness);
+    }
+}
+
 /// `mp` says that the message names the account; nothing in it has to, here
 /// a reply to it.
 #[test]
@@ -1009,4 +1155,34 @@ fn a_reply_from_mp_pops_up_where_only_mentions_do() {
         },
     }));
     wait_for_text(&mut harness, "Sieben sind es");
+}
+
+/// The popup of a reply does not say that it names the account.
+#[test]
+fn a_reply_in_a_followed_post_pops_up_as_a_reply() {
+    let _config = TempConfig::new("post-reply");
+    let mut board = three();
+    board.posts[0]["following"] = json!(true);
+    let (_board, api, mut harness) = board.open(&format!("/s/{HOME}/c/{ALLGEMEIN}"));
+    wait_for(&mut harness, "the socket", |_| {
+        api.gateway.subscribed(HOME, Some(ALLGEMEIN))
+    });
+    wait_until_idle(&mut harness);
+    // The first after a quiet time comes as `mp` to who follows the post.
+    api.gateway.push(json!({
+        "op": "mp", "s": HOME, "c": HILFE, "t": MICROPHONE,
+        "d": {
+            "id": first_message(71), "channel_id": post_id(1),
+            "author": {"id": JONAS, "name": "Jonas", "avatar_url": null},
+            "content": "Bei mir auch", "created_at": Utc::now(), "edited_at": null,
+            "revision": 1, "created_order": 1, "mentions": [],
+        },
+    }));
+    wait_for_text(&mut harness, "Bei mir auch");
+    assert!(
+        harness
+            .query_all_by_label_contains("erwähnt")
+            .next()
+            .is_none()
+    );
 }

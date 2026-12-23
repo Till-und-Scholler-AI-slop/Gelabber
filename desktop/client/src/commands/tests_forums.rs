@@ -86,6 +86,51 @@ fn a_forum_opens_with_its_posts_and_a_post_with_its_messages() {
     });
 }
 
+/// "Load more", a post, and back to the forum.
+#[test]
+fn a_forum_opened_again_keeps_the_pages_loaded_before() {
+    let (url, seen) = routes(|line| {
+        if line.starts_with(&format!("GET /api/channels/{FORUM}/posts")) {
+            let page = if line.contains("before=2026%7Cx ") {
+                serde_json::json!({"posts": [card(2, "Zwei", 20)], "next": "2026|y"})
+            } else {
+                serde_json::json!({
+                    "pinned": [], "posts": [card(1, "Eins", 30)], "next": "2026|x",
+                })
+            };
+            return ("200 OK", page.to_string());
+        }
+        posts(line)
+    });
+    let client = client(&url);
+    let listed = |len: usize| {
+        client.with_state(|s| {
+            let list = s.post_lists.get(&FORUM);
+            list.is_some_and(|l| l.loaded && !l.loading && l.posts.len() == len)
+        })
+    };
+    client.open_server_channel(SERVER, FORUM);
+    wait("the list", || listed(1));
+    client.load_more_posts(FORUM);
+    wait("the next page", || listed(2));
+
+    client.open_server_channel(SERVER, POST);
+    wait("the post", || {
+        client.with_state(|s| s.messages(POST).is_some_and(|h| h.loaded))
+    });
+    let first = format!("GET /api/channels/{FORUM}/posts?sort=activity&limit=30 ");
+    let before = count(&seen, &first);
+    client.open_server_channel(SERVER, FORUM);
+    wait("the list read again", || {
+        count(&seen, &first) > before && client.with_state(|s| !s.post_lists[&FORUM].loading)
+    });
+    client.with_state(|s| {
+        let list = &s.post_lists[&FORUM];
+        assert_eq!(list.posts, [Uuid::from_u128(1), Uuid::from_u128(2)]);
+        assert_eq!(list.next.as_deref(), Some("2026|y"));
+    });
+}
+
 /// From its forum, whose list has the card, while the card alone cannot be
 /// read again.
 #[test]
@@ -145,6 +190,29 @@ fn a_post_deleted_on_screen_says_so_and_leads_to_its_forum() {
         assert_eq!(s.gone_posts.get(&POST), Some(&FORUM));
         assert!(!s.posts.contains_key(&POST));
     });
+}
+
+/// Before the forum's content notice is confirmed (GEL-264) nothing says the
+/// title.
+#[test]
+fn a_post_deleted_behind_its_forums_notice_is_not_named() {
+    let (url, _) = routes(posts);
+    let client = client(&url);
+    client.write(|s| {
+        let detail = s.server_details.get_mut(&SERVER).unwrap();
+        detail.channel_notices = vec![FORUM];
+        let mut channels = detail.channels.iter_mut();
+        let forum = channels.find(|c| c.id == FORUM).unwrap();
+        forum.content_warning = Some(crate::ContentWarning::Spoiler);
+        s.take_post(serde_json::from_value(card(1, "Eins", 30)).unwrap());
+        s.view = crate::View {
+            server: Some(SERVER),
+            channel: Some(POST),
+        };
+    });
+    client.on_gateway(post_frame(true));
+    assert_eq!(client.take_notices(), []);
+    client.with_state(|s| assert_eq!(s.gone_posts.get(&POST), Some(&FORUM)));
 }
 
 fn naming() -> serde_json::Value {

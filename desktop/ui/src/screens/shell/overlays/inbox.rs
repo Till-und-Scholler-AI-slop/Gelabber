@@ -224,6 +224,12 @@ fn mention_rows(s: &State, now: Timestamp) -> Vec<MentionRow> {
         .filter(|m| !s.blocks_user(m.message.author.id))
         .map(|m| {
             let message = &m.message;
+            let listed = m.forum_id.unwrap_or(message.channel_id);
+            // Behind a content notice not confirmed yet (GEL-264): only
+            // where it is.
+            let hidden = m
+                .server_id
+                .is_some_and(|server| s.content_hidden(server, listed));
             let dm = s.conversation_face(message.channel_id);
             let place = match (m.server_name.as_deref(), m.channel_kind) {
                 (Some(server), ChannelKind::Voice) => format!(
@@ -231,6 +237,7 @@ fn mention_rows(s: &State, now: Timestamp) -> Vec<MentionRow> {
                     gelabber_i18n::chat::toast_voice_chat(m.channel_name())
                 ),
                 (Some(server), _) => match &m.forum_name {
+                    Some(forum) if hidden => format!("{server} · {forum}"),
                     Some(forum) => {
                         format!("{server} · {}", forums::place(forum, m.channel_name()))
                     }
@@ -257,11 +264,6 @@ fn mention_rows(s: &State, now: Timestamp) -> Vec<MentionRow> {
             {
                 names.insert(id.to_string(), name);
             }
-            // Behind a content notice not confirmed yet (GEL-264): only
-            // where it is.
-            let hidden = m.server_id.is_some_and(|server| {
-                s.content_hidden(server, m.forum_id.unwrap_or(message.channel_id))
-            });
             if hidden {
                 return MentionRow {
                     path: mention_path(m),

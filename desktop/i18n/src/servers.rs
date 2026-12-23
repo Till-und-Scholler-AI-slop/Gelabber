@@ -124,8 +124,9 @@ crate::strings! {
         | "Every member can pick this role.";
     /// The single members a limited channel is opened to (GEL-99).
     channel_members_label = "Einzelne Mitglieder" | "Individual members";
-    channel_members_hint = "Sehen den Kanal auch ohne eine der Rollen."
-        | "See the channel without holding one of the roles.";
+    channel_member_choose = "Mitglied hinzufügen" | "Add member";
+    channel_members_none = "Niemand gefunden, der den Kanal noch nicht sieht."
+        | "No one found who doesn’t see the channel yet.";
     /// Who sees the channel with the dialog's choice (GEL-99).
     channel_seen_by = "Sehen den Kanal" | "Can see the channel";
     /// Who writes in a text channel (GEL-92).

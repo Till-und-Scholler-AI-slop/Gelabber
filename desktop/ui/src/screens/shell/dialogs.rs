@@ -1413,6 +1413,7 @@ fn channel_dialog(
     // the access list's popover closes on its own Esc too.
     let select_id = Id::unique(("channel-category", server));
     let access_id = Id::unique(("channel-access", server));
+    let members_id = access_id.with("members");
     let talk_id = Id::unique(("channel-talk", server));
     let quality_id = Id::unique(("channel-quality", server));
     let warning_id = Id::unique(("channel-warning", server));
@@ -1432,7 +1433,9 @@ fn channel_dialog(
         webhooks.poll(ui, app, server);
     }
     let webhooks_open = webhooks.as_deref().is_some_and(|w| w.covers(&ctx));
-    for list in [select_id, access_id, talk_id, quality_id, warning_id] {
+    for list in [
+        select_id, access_id, members_id, talk_id, quality_id, warning_id,
+    ] {
         if ctx.data(|d| d.get_temp::<bool>(list)).unwrap_or(false)
             && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
         {
@@ -1537,7 +1540,7 @@ fn channel_dialog(
                 super::access::single_members(
                     ui,
                     app,
-                    access_id.with("members"),
+                    members_id,
                     &detail,
                     &mut access.value,
                     &mut access.member_query,
@@ -1720,8 +1723,9 @@ fn topic_field(
             false => servers::channel_topic_hint(),
         },
         max: 1024,
-        gap: 6.0,
-        min_height: 59.0,
+        // `.lr-message-edit`: 4 above it, and 3.5em high at least.
+        gap: 6.0 + 4.0,
+        min_height: 50.75,
         list_below: true,
     };
     let (me, members) = app.client.with_state(|s| {
@@ -3900,7 +3904,7 @@ mod tests {
         }))
         .expect("channel");
         open_channel(&harness.ctx.clone(), home, Some(&spiele), None);
-        wait_for_label(&mut harness, "Sehen den Kanal 2");
+        wait_for_label(&mut harness, "Sehen den Kanal (2)");
         harness.get_by_label("Lena, Inhaber");
         harness.get_by_label("Jonas");
         assert!(harness.query_by_label("Ada").is_none());
@@ -3917,10 +3921,12 @@ mod tests {
         assert!(!checked(&harness, "Alle Mitglieder"));
         harness.key_press(egui::Key::Escape);
         harness.run_steps(4);
-        wait_for_label(&mut harness, "Sehen den Kanal 1");
+        wait_for_label(&mut harness, "Sehen den Kanal (1)");
         assert!(harness.query_by_label("Jonas").is_none());
 
         // Ada, found by name, sees it as a single member.
+        click_role(&mut harness, Role::Button, "Mitglied hinzufügen");
+        wait_for_label(&mut harness, "Mitglieder suchen");
         harness
             .get_by_role_and_label(Role::TextInput, "Mitglieder suchen")
             .focus();
@@ -3931,9 +3937,15 @@ mod tests {
         harness.run_steps(4);
         assert!(harness.query_by_label("Jonas hinzufügen").is_none());
         click_role(&mut harness, Role::Button, "Ada hinzufügen");
-        wait_for_label(&mut harness, "Sehen den Kanal 2");
+        wait_for_label(&mut harness, "Sehen den Kanal (2)");
         harness.get_by_role_and_label(Role::Button, "Ada entfernen");
         harness.get_by_label("Ada");
+        // She is offered no more; Esc closes the search, not the dialog.
+        assert!(harness.query_by_label("Ada hinzufügen").is_none());
+        harness.key_press(egui::Key::Escape);
+        wait_for(&mut harness, "the closed search", |h| {
+            h.query_by_label("Mitglieder suchen").is_none()
+        });
         click_role(&mut harness, Role::Button, "Speichern");
         let patch = format!("PATCH /channels/{SPIELE}");
         wait_for(&mut harness, "the patch", |_| {

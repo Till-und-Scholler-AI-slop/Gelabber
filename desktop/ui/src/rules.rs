@@ -211,6 +211,7 @@ pub fn field_message(field: &str, code: &str) -> String {
             return server_settings::safety_words_too_long().into();
         }
         ("blocked_name_words", _) => return server_settings::safety_words_invalid().into(),
+        ("tag_ids", "invalid") => return forums::tags_gone().into(),
         ("username", "required") => return auth::field_error_username_required().into(),
         ("username", "too_short") => return auth::field_error_username_too_short().into(),
         ("username", "too_long") => return auth::field_error_username_too_long().into(),

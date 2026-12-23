@@ -913,17 +913,24 @@ impl State {
 
     /// Whether previews leave out what is written in `channel` of `server`:
     /// the user has not confirmed its notice or the server's (GEL-264). By
-    /// the unread rows while the server's detail is not loaded; before those
-    /// too, it is hidden.
+    /// the unread rows while the server's detail is not loaded. For a channel
+    /// without one the server's others decide; before all of them it is
+    /// hidden.
     pub fn content_hidden(&self, server: Uuid, channel: Uuid) -> bool {
         if self.content_notice(server, Some(channel)).is_some() {
             return true;
         }
-        self.raw_detail(server).is_none()
-            && self
-                .read
-                .get(&self.listed_channel(channel))
-                .map_or(self.read.is_empty(), |row| row.content_hidden)
+        if self.raw_detail(server).is_some() {
+            return false;
+        }
+        match self.read.get(&self.listed_channel(channel)) {
+            Some(row) => row.content_hidden,
+            None => {
+                let mut rows = self.read.values();
+                self.read.is_empty()
+                    || rows.any(|row| row.server_id == Some(server) && row.content_hidden)
+            }
+        }
     }
 
     /// The category `channel` of `server` is in, as far as the server's

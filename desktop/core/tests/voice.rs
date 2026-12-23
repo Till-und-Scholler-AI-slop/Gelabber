@@ -1506,6 +1506,15 @@ fn a_failed_device_switch_keeps_the_previous_device() {
     run_host_test("audio_device_switch_test", "device switching with rollback");
 }
 
+/// A raw microphone unplugged during a call (GEL-741):
+/// desktop/native/tests/raw_fallback_test.cc holds that the one that takes
+/// its place opens without raw mode when it has none, on every platform. The
+/// Windows capture that asks it is covered by the `core-windows` build only.
+#[test]
+fn an_unplugged_raw_microphone_gives_way_to_one_without_raw_mode() {
+    run_host_test("raw_fallback_test", "the raw microphone's fallback");
+}
+
 /// A device with a long name whose last character the module cuts in two
 /// (GEL-492): desktop/native/tests/audio_device_list_test.cc lists devices
 /// from a fake module and checks that every name and id is valid UTF-8,

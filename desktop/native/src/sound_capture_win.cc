@@ -11,6 +11,7 @@
 // A device that goes away or stops answering is opened again every few
 // seconds until the capture ends.
 
+#include "raw_fallback.h"
 #include "sound_capture.h"
 #include "win_com.h"
 
@@ -177,6 +178,8 @@ namespace gelabber
 				DWORD task             = 0;
 				const HANDLE realtime  = AvSetMmThreadCharacteristicsW(L"Pro Audio", &task);
 				bool told              = false;
+				RawFallback mode;
+				bool again             = false;
 				const auto tellOpened  = [&](bool ok) {
 					events.running(ok);
 					if (!told)
@@ -187,7 +190,10 @@ namespace gelabber
 				{
 					try
 					{
-						while (!Read([&] { tellOpened(true); }))
+						while (!Read(mode.Raw(), [&] {
+							mode.Opened();
+							tellOpened(mode.Raw());
+						}))
 							RTC_LOG(LS_INFO) << Name() << ": the default output changed";
 						break;
 					}
@@ -200,7 +206,8 @@ namespace gelabber
 						RTC_LOG(LS_WARNING) << Name() << ": " << error.what();
 					}
 					tellOpened(false);
-				} while (WaitForSingleObject(stop.handle, kReopenMs) == WAIT_TIMEOUT);
+					again = side == Side::RawMicrophone && mode.Failed();
+				} while (WaitForSingleObject(stop.handle, again ? 0 : kReopenMs) == WAIT_TIMEOUT);
 				if (realtime)
 					AvRevertMmThreadCharacteristics(realtime);
 				winrt::uninit_apartment();
@@ -213,9 +220,9 @@ namespace gelabber
 
 			// Opens the device and reads it until the capture ends, or, for
 			// false, until another output is the default; throws when Windows
-			// does not let it.
+			// does not let it. `raw`: a microphone in raw mode.
 			template <class Open>
-			bool Read(Open&& open)
+			bool Read(bool raw, Open&& open)
 			{
 				const auto device = FindEndpoint(side == Side::Loopback ? eRender : eCapture, id);
 				winrt::com_ptr<IAudioClient2> client;
@@ -224,7 +231,7 @@ namespace gelabber
 				DWORD flags = AUDCLNT_STREAMFLAGS_EVENTCALLBACK;
 				if (side == Side::Loopback)
 					flags |= AUDCLNT_STREAMFLAGS_LOOPBACK;
-				else
+				else if (raw)
 				{
 					if (!SupportsRaw(*device))
 						throw std::runtime_error("the device has no raw mode");
