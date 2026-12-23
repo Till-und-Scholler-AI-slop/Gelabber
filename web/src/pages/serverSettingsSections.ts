@@ -14,6 +14,7 @@ export type SectionId =
   | "einladungen"
   | "sicherheit"
   | "vorlagen"
+  | "statistik"
   | "mitglieder"
   | "sperren"
   | "protokoll"
@@ -33,10 +34,11 @@ export type SectionId =
  * directory: switched off, the section says so (GEL-219) and keeps the
  * requests. `directory` is that answer, `undefined` while unknown or after a
  * failed check. Flag moderators (`moderate_members` or `manage_messages`) see
- * the flagged messages after it (GEL-136).
+ * the flagged messages after it (GEL-136). `manage_server` reads the
+ * statistics (GEL-288; not on a v0.31 server, remove in v0.33).
  */
 export function serverSettingsSections(
-  server: Pick<ServerDetail, "role" | "permissions">,
+  server: Pick<ServerDetail, "role" | "permissions" | "stats_since">,
   directory: boolean | undefined,
 ): SectionId[] {
   const manage = can(server, "manage_server");
@@ -48,6 +50,9 @@ export function serverSettingsSections(
     ...(server.role === "owner" ? (["vorlagen"] as const) : []),
     ...(directory !== undefined && moderate ? (["verzeichnis"] as const) : []),
     ...(isFlagModerator(server) ? (["gemeldet"] as const) : []),
+    ...(manage && server.stats_since !== undefined
+      ? (["statistik"] as const)
+      : []),
     "mitglieder",
     ...(moderate ? (["sperren"] as const) : []),
     ...(manage || moderate ? (["protokoll"] as const) : []),

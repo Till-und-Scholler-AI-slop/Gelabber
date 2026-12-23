@@ -727,6 +727,11 @@ impl Http {
             .await
     }
 
+    /// The server's numbers per week, for `manage_server` (GEL-288).
+    pub async fn server_stats(&self, server: Uuid) -> Result<ServerStats> {
+        self.get(&format!("/servers/{server}/stats")).await
+    }
+
     /// The server's template link and its structure now, for the owner.
     pub async fn own_template(&self, server: Uuid) -> Result<OwnTemplate> {
         self.get(&format!("/servers/{server}/template")).await

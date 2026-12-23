@@ -22,6 +22,7 @@ pub(crate) mod roles;
 mod rules;
 mod safety;
 mod server_text;
+mod stats;
 mod template;
 pub(crate) mod transfer;
 pub(crate) mod typed_name;
@@ -161,7 +162,7 @@ pub(crate) fn permission_labels(permissions: &[Permission]) -> Vec<&'static str>
 }
 
 /// Each section's label; the ids stay German, as the web's URL fragments.
-const SECTIONS: [(&str, Text); 13] = [
+const SECTIONS: [(&str, Text); 14] = [
     ("allgemein", texts::section_general),
     ("regeln", servers::rules_label),
     ("emojis", texts::section_emoji),
@@ -171,6 +172,7 @@ const SECTIONS: [(&str, Text); 13] = [
     ("vorlagen", texts::section_template),
     ("verzeichnis", texts::section_directory),
     ("gemeldet", texts::section_flags),
+    ("statistik", texts::section_stats),
     ("mitglieder", texts::section_members),
     ("sperren", texts::section_bans),
     ("protokoll", texts::section_audit),
@@ -215,7 +217,8 @@ fn section_of(anchor: &'static str) -> &'static str {
 /// (GEL-136: the owner, `moderate_members` or `manage_messages`) see
 /// Gemeldete Nachrichten, after Verzeichnis. Every member sees the server's
 /// own emoji (GEL-349). The owner alone saves the server as a template link
-/// (GEL-142).
+/// (GEL-142). `manage_server` reads the statistics (GEL-288; not on a v0.31
+/// server, remove in v0.33).
 fn sections(server: &Server, directory: Option<bool>) -> Vec<&'static str> {
     let manage = server.can(Permission::ManageServer);
     let moderate = server.role == Role::Owner || server.can(Permission::ModerateMembers);
@@ -235,6 +238,9 @@ fn sections(server: &Server, directory: Option<bool>) -> Vec<&'static str> {
     }
     if server.moderates_flags() {
         out.push("gemeldet");
+    }
+    if manage && server.stats_since.is_some() {
+        out.push("statistik");
     }
     out.push("mitglieder");
     if moderate {
@@ -337,6 +343,8 @@ struct State {
     safety: safety::Safety,
     /// Vorlagen: the server's template link.
     template: template::Template,
+    /// Statistik (GEL-288).
+    stats: stats::Stats,
     /// Audit-Log: the entries read so far and the filters.
     audit: audit::Audit,
     /// Gemeldete Nachrichten (GEL-136).
@@ -678,6 +686,7 @@ pub fn page(ui: &mut Ui, app: &mut AppCtx, server: Uuid) {
     };
     safety::poll_loads(ui, app, &mut s.safety, server, manage || moderate || owner);
     template::poll_loads(ui, app, &mut s.template, server, shows("vorlagen"));
+    stats::poll_loads(app, &mut s.stats, server, shows("statistik"));
 
     // The anchor row: sticky at the top of the page's scroller, as the web's
     // `.server-settings-nav` in `.settings-scroll`, so a scroll offset, a
@@ -861,6 +870,11 @@ pub fn page(ui: &mut Ui, app: &mut AppCtx, server: Uuid) {
         if shows("gemeldet") {
             section(&mut col, "gemeldet", texts::section_flags(), None, st);
             flags::section(&mut col, app, &mut st.flags, &detail);
+        }
+        if shows("statistik") {
+            let hint = Some(texts::stats_hint());
+            section(&mut col, "statistik", texts::section_stats(), hint, st);
+            stats::section(&mut col, app, &mut st.stats, &detail);
         }
         let title = texts::members_title(detail.members.len());
         let hint = manage.then(texts::members_hint);

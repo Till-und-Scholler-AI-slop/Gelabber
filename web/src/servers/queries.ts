@@ -100,6 +100,8 @@ export const serverKeys = {
     ["user", userId, generation, "servers", "audit", id] as const,
   template: (userId: string, generation: number, id: string) =>
     ["user", userId, generation, "servers", "template", id] as const,
+  stats: (userId: string, generation: number, id: string) =>
+    ["user", userId, generation, "servers", "stats", id] as const,
   invitePreviews: (userId: string, generation: number) =>
     ["user", userId, generation, "invite"] as const,
   invite: (userId: string, generation: number, code: string) =>
@@ -774,6 +776,18 @@ export function useServerTemplate(serverId: string) {
   return useQuery({
     queryKey: serverKeys.template(userId, generation, serverId),
     queryFn: ({ signal }) => remote.getTemplate(serverId, signal),
+    enabled: userId.length > 0,
+    staleTime: STALE_MS,
+    refetchOnMount: "always",
+  });
+}
+
+export function useServerStats(serverId: string) {
+  const userId = useUserId();
+  const generation = scopeGeneration();
+  return useQuery({
+    queryKey: serverKeys.stats(userId, generation, serverId),
+    queryFn: ({ signal }) => remote.getStats(serverId, signal),
     enabled: userId.length > 0,
     staleTime: STALE_MS,
     refetchOnMount: "always",

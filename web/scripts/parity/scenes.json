@@ -247,6 +247,12 @@
       ]
     },
     {
+      "name": "server-settings-statistik",
+      "path": "/s/{home}/settings",
+      "user": "lena",
+      "actions": [{ "link": "Statistik" }, { "wait": 300 }]
+    },
+    {
       "name": "server-settings-gefahrenzone",
       "path": "/s/{home}/settings",
       "user": "lena",

@@ -315,6 +315,36 @@ export const serverSettings = defineCatalog(
     "template.deleteFailed": "Vorlagenlink nicht gelöscht.",
     "template.copyFailed": "Kopieren fehlgeschlagen. Kopiere den Link manuell.",
 
+    // Statistik: numbers per week (GEL-288).
+    "section.stats": "Statistik",
+    "stats.hint":
+      "Zahlen je Woche, Montag bis Sonntag (UTC). Gelabber zählt nur, wie viele es sind, und zeigt keine Namen.",
+    "stats.loading": "Lade die Statistik…",
+    "stats.loadFailed": "Die Statistik konnte nicht geladen werden.",
+    "stats.since":
+      "Gezählt wird seit dem {date}. Die letzte Woche läuft noch. „<3“ heißt weniger als 3: So kleine Zahlen könnten auf einzelne Personen hinweisen.",
+    "stats.active": "Aktive Mitglieder",
+    "stats.activeHint":
+      "Haben in der Woche geschrieben oder waren in einem Sprachkanal.",
+    "stats.joins": "Neue Mitglieder",
+    "stats.leaves": "Austritte",
+    "stats.leavesHint": "Auch entfernte und gesperrte Mitglieder.",
+    "stats.requests": "Beitrittsanfragen",
+    "stats.table": "Wochenzahlen als Tabelle",
+    "stats.week": "Woche ab",
+    "stats.fewer": "weniger als 3",
+    "stats.textChannels": "Aktivste Textkanäle der letzten 4 Wochen",
+    "stats.voiceChannels": "Aktivste Sprachkanäle der letzten 4 Wochen",
+    "stats.noMessages": "Noch keine Nachrichten.",
+    "stats.noVoice": "Noch keine Gespräche.",
+    "stats.messages": {
+      one: "{count} Nachricht",
+      other: "{count} Nachrichten",
+    },
+    "stats.fewMessages": "weniger als 3 Nachrichten",
+    "stats.minutes": { one: "{count} Minute", other: "{count} Minuten" },
+    "stats.fewMinutes": "weniger als 3 Minuten",
+
     // Sicherheit: the spam limits (GEL-154).
     "section.safety": "Sicherheit",
     "safety.loading": "Lade die Sicherheitseinstellungen…",
@@ -1013,6 +1043,31 @@ export const serverSettings = defineCatalog(
     "template.deleted": "Template link deleted.",
     "template.deleteFailed": "Template link not deleted.",
     "template.copyFailed": "Copying failed. Copy the link manually.",
+
+    "section.stats": "Statistics",
+    "stats.hint":
+      "Numbers per week, Monday to Sunday (UTC). Gelabber only counts how many there are and shows no names.",
+    "stats.loading": "Loading the statistics…",
+    "stats.loadFailed": "The statistics couldn’t be loaded.",
+    "stats.since":
+      "Counted since {date}. The last week is still running. “<3” means fewer than 3: numbers that small could point to individual people.",
+    "stats.active": "Active members",
+    "stats.activeHint": "Wrote or were in a voice channel that week.",
+    "stats.joins": "New members",
+    "stats.leaves": "Members who left",
+    "stats.leavesHint": "Removed and banned members too.",
+    "stats.requests": "Join requests",
+    "stats.table": "Weekly numbers as a table",
+    "stats.week": "Week from",
+    "stats.fewer": "fewer than 3",
+    "stats.textChannels": "Busiest text channels of the last 4 weeks",
+    "stats.voiceChannels": "Busiest voice channels of the last 4 weeks",
+    "stats.noMessages": "No messages yet.",
+    "stats.noVoice": "No calls yet.",
+    "stats.messages": { one: "{count} message", other: "{count} messages" },
+    "stats.fewMessages": "fewer than 3 messages",
+    "stats.minutes": { one: "{count} minute", other: "{count} minutes" },
+    "stats.fewMinutes": "fewer than 3 minutes",
 
     "section.safety": "Safety",
     "safety.loading": "Loading the safety settings…",

@@ -580,6 +580,9 @@ account.json                                { id, email, name, username (v0.22),
                                                                  nickname (GEL-91), bio and pronouns (GEL-94) v0.29: as set for that server, else null;
                                                                  roles v0.31 (GEL-729): the person's own there, by position;
                                                                  self_assignable: members pick the role themselves (§4.2a)
+                                              active_weeks: [ {server_id, server_name, weeks: ["YYYY-MM-DD"]} ],
+                                                                 v0.32 (GEL-288): the Mondays of the weeks, at most 13, in which the
+                                                                 person wrote or joined voice there; also servers they left
                                               invites: [ {code, server_id, created_at, expires_at, max_uses, uses,
                                                           roles: [ {id, name} ]} ],                 roles v0.30 (GEL-127)
                                               friend_code: string | null,                               v0.11
@@ -774,6 +777,7 @@ German labels (`web/src/servers/permissions.ts:6-51`):
 | `role_choice` | bool (v0.30, GEL-163): the caller has not yet closed the step "Rollen wählen" of their join (§4.2a). |
 | `needs_rules` | bool (v0.30, GEL-160): the caller has to accept the server's rules before they take part (§4.3); never for the owner. |
 | `rail_folder` | `null` or `{id: uuid, name: string\|null, color: string\|null}` (v0.31, GEL-192): the folder the caller keeps the server in on their own rail. `name` has up to 32 characters, without one the clients list the servers' names; `color` is a name of the role palette. `GET /api/servers` answers in the rail's order, a folder's servers next to each other, so a v0.30 client shows the order and no folders. A v0.30 server omits the key and keeps no arrangement, and the clients then offer none (remove in v0.32) |
+| `stats_since` | ts (v0.32, GEL-288): since when the server's statistics count (§4.4b). A v0.31 server omits it and has none, and the clients then hide "Statistik" (remove in v0.33) |
 
 `Category` (`servers/channel.rs`): `{id, server_id, name, starter_key?: string, created_at, limited: bool, role_ids: uuid[], send_limited: bool, send_role_ids: uuid[]}`. The two lists (v0.19, GEL-95) work as on a channel, without single members: `limited`/`role_ids` say who sees the category, `send_limited`/`send_role_ids` who writes or speaks in channels created in it; `limited: true` with `role_ids: []` is "Nur Inhaber". A new channel in the category starts with each list its create body gives none of the fields of; channels already in it keep their own lists until `apply-access`, and moving a channel in or deleting the category changes no channel's lists. The server detail lists a category that holds a channel the caller sees (single members of a channel included), or that holds no hidden channel and is open to the caller by its own list; a member without `view_channels` gets no category and no channel at all (GEL-103). A category without these fields (a server before v0.19) is open.
 `starter_key` (v0.30, GEL-115) marks the categories and channels a new server starts with, until they are renamed: `text_channels`, `voice_channels` on a category, `general`, `living_room` on a channel. `name` is what the server stores, in the language of whoever created it; a client shows its own reader's word for a key it knows and `name` for any other. A rename clears the key: `name` in a `PATCH` clears it when it differs from the stored name, and `starter_key: ""` clears it in any case. A client that shows the translated name sends `name` only when the user changed it, together with `starter_key: ""`. Servers created before v0.30 have no keys. The first channels have the `created_at` of their server (to the microsecond, the second one 1 µs later; a few milliseconds later on v0.29), so a channel made more than a second after the server is one somebody added. Push notifications name these channels in the recipient's language; the audit log and the data export keep the stored name.
@@ -949,6 +953,20 @@ v0.30 (GEL-142). A template link holds a server's structure as it was when the o
 | `DELETE /api/servers/{id}/template` | `deleteTemplate` | — | `204`, also without a link | owner only. Audit `server.template_delete` |
 
 The audit entries do not name the code. The template is deleted with its server; servers made from it stay and do not refer to it. Creating a server checks the layout again against the rules of the day, and makes all of it or nothing.
+
+### 4.4b Statistics (`servers/stats.rs`)
+
+v0.32 (GEL-288, migration 0152). `GET /api/servers/{id}/stats` (web `getStats`), for `manage_server`: `404` not a member, `403 forbidden` without the right. The answer:
+
+`{since: ts, weeks: [{week, joins, leaves, requests, active_members}], takes_requests: bool, text_channels: [{channel_id, count}], voice_channels: [{channel_id, count}]}`
+
+- A week runs from Monday to Sunday in UTC; `week` is its Monday, `YYYY-MM-DD`. `weeks` has up to twelve, oldest first, from the week of `since` on; the last one still runs.
+- **Every number is `null` for 1 or 2**, so that it points to nobody; `0` stays `0`. The clients say "weniger als 3".
+- `joins` counts everyone who became a member, but not who created the server. `leaves` also counts members who were removed, banned or pruned, and deleted accounts. `requests` counts requests to join, a new one after a withdrawal again. `active_members` counts each member once a week who wrote a message or joined a voice channel.
+- `takes_requests` is `false` when the server asks nobody for approval and had no request in these weeks; the clients then leave the requests out.
+- `text_channels` and `voice_channels` are the five busiest of the last four weeks, the running one included, by messages and by started minutes, busiest first. A limited channel is there only for a caller who sees it. A channel nobody used is missing.
+- Voice time counts when a person leaves the channel, in that week and once for all their devices; the AFK channel does not count. It is written once a minute and when the server shuts down.
+- `server_member_activity` holds who was active in which week, for 13 weeks and until the account is deleted; the counts stay for 53 weeks.
 
 ### 4.5 Blocked servers and reports (v0.10, `operator/servers.rs`, `operator/reports.rs`)
 
@@ -1714,6 +1732,7 @@ Set-Cookie: gelabber_csrf=c3…; Path=/; Max-Age=31536000; HttpOnly; SameSite=La
 | POST | /api/invites/{code}/join | yes | 4.4 |
 | POST | /api/invites/{code}/request | yes (v0.30) | 4.4 |
 | GET, POST, PUT, DELETE | /api/servers/{id}/template | yes (v0.30) | 4.4a |
+| GET | /api/servers/{id}/stats | yes (v0.32) | 4.4b |
 | GET | /api/templates | yes (v0.30) | 4.4a |
 | GET | /api/templates/{code} | yes (v0.30) | 4.4a |
 | POST | /api/servers/{id}/kick, /api/servers/{id}/ban | yes | 4.3 |

@@ -363,6 +363,20 @@ describe("server settings sections", () => {
       "mitglieder",
       "gefahrenzone",
     ]);
+    // The statistics need manage_server, and a v0.31 server has none
+    // (GEL-288, remove in v0.33): the lists above.
+    const stats = (permissions: Permission[]) =>
+      serverSettingsSections(
+        { role: "member", permissions, stats_since: "2026-12-21T00:00:00Z" },
+        undefined,
+      );
+    expect(stats(["manage_server"]).slice(-4)).toEqual([
+      "statistik",
+      "mitglieder",
+      "protokoll",
+      "gefahrenzone",
+    ]);
+    expect(stats(["moderate_members"])).not.toContain("statistik");
     // The template link is the owner's alone (GEL-142).
     expect(sections([], true)).toEqual([
       "allgemein",

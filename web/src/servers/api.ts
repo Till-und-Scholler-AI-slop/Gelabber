@@ -8,6 +8,7 @@ import {
   isRules,
   isServer,
   isServerDetail,
+  isServerStats,
   isStarterLayout,
   isTemplateLink,
   isTemplatePreview,
@@ -45,6 +46,7 @@ import type {
   ServerEmoji,
   ServerSafety,
   ServerSafetyInput,
+  ServerStats,
   TemplateLink,
   UpdateCategoryInput,
   UpdateChannelInput,
@@ -556,6 +558,15 @@ export const putSafety = (serverId: string, input: ServerSafetyInput) =>
     method: "PUT",
     body: input,
   });
+
+/** Needs `manage_server` (GEL-288). */
+export const getStats = (
+  serverId: string,
+  signal?: AbortSignal,
+): Promise<ServerStats> =>
+  api<unknown>(`/servers/${serverId}/stats`, { signal }).then((value) =>
+    whole(value, isServerStats, "server statistics"),
+  );
 
 /** The choices of "Zeit bis AFK" (GEL-198), in seconds. */
 export const AFK_TIMES = [300, 900, 1800, 3600] as const;

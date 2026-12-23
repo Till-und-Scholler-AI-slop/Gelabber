@@ -34,6 +34,8 @@ pub enum DateStyle {
     /// `dateStyle: "full"`: "Donnerstag, 5. November 2026" /
     /// "Thursday, 5 November 2026".
     Full,
+    /// `day: "2-digit", month: "2-digit"`: "05.11." / "05/11".
+    DayMonth,
 }
 
 const MONTHS_DE: [&str; 12] = [
@@ -121,6 +123,8 @@ pub fn format_date(at: &DateTime, style: DateStyle) -> String {
         (Locale::En, DateStyle::Long) => format!("{day} {} {year}", month_name(month, false)),
         (Locale::De, DateStyle::Medium) => format!("{day:02}.{month:02}.{year}"),
         (Locale::En, DateStyle::Medium) => format!("{day} {} {year}", month_name(month, true)),
+        (Locale::De, DateStyle::DayMonth) => format!("{day:02}.{month:02}."),
+        (Locale::En, DateStyle::DayMonth) => format!("{day:02}/{month:02}"),
         (Locale::De, DateStyle::Full) => format!(
             "{}, {day}. {} {year}",
             weekday_name(at.weekday, false),
