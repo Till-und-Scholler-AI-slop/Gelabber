@@ -74,6 +74,17 @@ export const settings = defineCatalog(
     "appearance.scale.size200": "200 %",
     "appearance.scaleNarrow":
       "Dieses Fenster ist zu schmal für {chosen}. Bis es breiter ist, gilt {drawn}.",
+    "appearance.messageDisplay": "Nachrichtenanzeige",
+    "appearance.messageDisplay.cozy": "Gemütlich",
+    "appearance.messageDisplay.compact": "Kompakt",
+    "appearance.messageDisplay.cozyHint":
+      "Mit Avatar, Name und Zeit über dem Text.",
+    "appearance.messageDisplay.compactHint":
+      "Zeit, Name und Text in einer Zeile, ohne Avatare.",
+    "appearance.messageScale": "Textgröße der Nachrichten",
+    "appearance.messageScaleHint":
+      "Gilt nur für den Text der Nachrichten, zusätzlich zur Textgröße der Oberfläche.",
+    "appearance.scale.size87": "87,5 %",
     "appearance.compactRooms": "Kompakte Sprachkanäle",
     "appearance.compactRoomsHint": "Kleinere Avatare und weniger Abstand.",
     "appearance.participantNames": "Teilnehmernamen immer anzeigen",
@@ -485,6 +496,17 @@ export const settings = defineCatalog(
     "appearance.scale.size200": "200%",
     "appearance.scaleNarrow":
       "This window is too narrow for {chosen}. Until it is wider, {drawn} is used.",
+    "appearance.messageDisplay": "Message display",
+    "appearance.messageDisplay.cozy": "Cozy",
+    "appearance.messageDisplay.compact": "Compact",
+    "appearance.messageDisplay.cozyHint":
+      "With the avatar, and the name and time above the text.",
+    "appearance.messageDisplay.compactHint":
+      "Time, name and text on one line, without avatars.",
+    "appearance.messageScale": "Message text size",
+    "appearance.messageScaleHint":
+      "Applies only to the text of messages, on top of the interface’s text size.",
+    "appearance.scale.size87": "87.5%",
     "appearance.compactRooms": "Compact voice channels",
     "appearance.compactRoomsHint": "Smaller avatars and less spacing.",
     "appearance.participantNames": "Always show participant names",

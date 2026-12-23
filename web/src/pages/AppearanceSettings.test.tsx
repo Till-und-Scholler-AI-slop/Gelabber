@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 const fixture = vi.hoisted(() => ({
   chosen: "compact",
   motion: "system",
+  messageDisplay: "cozy",
   /** Null draws the chosen text size. */
   drawn: null as string | null,
   themes: {
@@ -30,6 +31,7 @@ vi.mock("../interface/preferences.ts", async (actual) => {
       ...module.parsePreferences({
         uiScale: fixture.chosen,
         motion: fixture.motion,
+        messageDisplay: fixture.messageDisplay,
       }),
       patch: vi.fn(),
     }),
@@ -105,6 +107,32 @@ describe("appearance settings", () => {
     } finally {
       fixture.motion = "system";
     }
+  });
+
+  it.each([
+    ["cozy", "Gemütlich", "Mit Avatar, Name und Zeit über dem Text."],
+    ["compact", "Kompakt", "Zeit, Name und Text in einer Zeile, ohne Avatare."],
+  ])("says how %s lays out messages (GEL-240)", (display, name, hint) => {
+    fixture.messageDisplay = display;
+    try {
+      const html = renderToStaticMarkup(<AppearanceSettings />);
+      expect(html).toContain(`selected="">${name}</option>`);
+      expect(html).toContain(`Nachrichtenanzeige<small>${hint}</small>`);
+    } finally {
+      fixture.messageDisplay = "cozy";
+    }
+  });
+
+  it("offers the messages' own text sizes (GEL-240)", () => {
+    const select = renderToStaticMarkup(<AppearanceSettings />).match(
+      /<select[^>]*id="message-text-size"[^>]*>(.*?)<\/select>/,
+    );
+    expect(select?.[1].match(/>[^<]+</g)).toEqual([
+      ">87,5 %<",
+      ">Normal (100 %)<",
+      ">112,5 %<",
+      ">125 %<",
+    ]);
   });
 
   it("names the Gelabber presets in the interface language", () => {

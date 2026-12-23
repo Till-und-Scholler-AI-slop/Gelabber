@@ -66,6 +66,7 @@ import {
 import { serverKeys } from "../servers/queries.ts";
 import type { Server } from "../servers/types.ts";
 import { notifications } from "../i18n/catalogs/notifications.ts";
+import { useInterfacePreferences } from "../interface/preferences.ts";
 import { confirmWithUndo } from "./confirmedActions.ts";
 import { useSession } from "../auth/session.ts";
 import { useLocalDay } from "../lib/localDay.ts";
@@ -1307,6 +1308,9 @@ export function MessageList({
   historyStart: ReactNode;
 }) {
   const t = useT(chat);
+  const display = useInterfacePreferences((s) => s.messageDisplay);
+  const textScale = useInterfacePreferences((s) => s.messageScale);
+  const compact = display === "compact";
   const runs = useBlockedRuns(items, fold);
   // Runs opened with "Anzeigen", by their first message, while the list is
   // shown.
@@ -1357,6 +1361,7 @@ export function MessageList({
     placeRef,
     unreadJump,
     onOpened,
+    rowLook: `${display} ${textScale}`,
     estimateSize: (index) => {
       const message = items[index]!;
       const pictures = message.attachments.filter((a) =>
@@ -1385,7 +1390,8 @@ export function MessageList({
         (index === newIndex ? 28 : 0) +
         extra +
         ((message.reply || message.forward) && !message.system ? 22 : 0);
-      const head = isContinued(items[index - 1], message) ? 16 : 60;
+      const continued = isContinued(items[index - 1], message);
+      const head = continued ? 16 : compact ? 24 : 60;
       if (message.system) return breaks + 30;
       if (message.poll)
         return breaks + head + 70 + message.poll.answers.length * 45;
@@ -1398,7 +1404,7 @@ export function MessageList({
         const box = picturesHeight(pictures);
         return breaks + box + head;
       }
-      return breaks + (isContinued(items[index - 1], message) ? 28 : 72);
+      return breaks + (continued ? 28 : compact ? 24 : 72);
     },
   });
 
@@ -1417,6 +1423,7 @@ export function MessageList({
       role="log"
       aria-label={t("list.label")}
       aria-busy={!ready || undefined}
+      data-message-display={display}
       {...handlers}
       {...keys}
       style={{ overflowAnchor: "none", overscrollBehavior: "contain" }}

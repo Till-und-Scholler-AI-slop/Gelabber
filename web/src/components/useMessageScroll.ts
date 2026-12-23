@@ -54,6 +54,7 @@ export function useMessageScroll({
   placeRef,
   unreadJump,
   onOpened,
+  rowLook,
   estimateSize,
 }: {
   active: boolean;
@@ -83,6 +84,9 @@ export function useMessageScroll({
   placeRef?: { current: Anchor | null };
   unreadJump: number;
   onOpened: (atUnread: boolean) => void;
+  /** How the rows are drawn (the display and the text size): a change gives
+   * every row another height at once (GEL-240). */
+  rowLook?: string;
   /** A row's height before it is measured. */
   estimateSize: (index: number) => number;
 }) {
@@ -128,6 +132,10 @@ export function useMessageScroll({
   // (GEL-490). Not after a prepend or for the opening at the first unread
   // row: their clamp lasts only until the rows above are laid out.
   const heldAfterVanish = useRef(false);
+  // The hold that keeps a row in place while every row is drawn anew
+  // (GEL-240). The list may be too short for the held position until all are
+  // measured: where the browser clamps it, the reader moved nothing.
+  const lookHold = useRef<{ id: string; offset: number } | null>(null);
   // With unread messages the list opens at the first of them, which may
   // take older pages first. Until it settled it is not at the newest, so
   // nothing is marked read. `pending` waits for the read state.
@@ -136,6 +144,7 @@ export function useMessageScroll({
   const seekBudget = useRef(UNREAD_SEEK_PAGES);
   const wasSaved = useRef(saved);
   const lastJump = useRef(unreadJump);
+  const lastLook = useRef(rowLook);
   const handledRestore = useRef(restoreRequest?.n);
 
   // Not on the React Compiler; the warning is about memoising its return value.
@@ -289,8 +298,19 @@ export function useMessageScroll({
   // Any difference from where the hold put the list, unless the browser
   // clamped that position: the rows above were not laid out yet, and the
   // browser moves a clamped scrollTop on its own as they are.
-  const movedByReader = (top: number) =>
-    heldTop.current !== null && heldLanded.current && top !== heldTop.current;
+  const movedByReader = (top: number) => {
+    const list = scrollRef.current;
+    const clamped =
+      hold.current === lookHold.current &&
+      list !== null &&
+      list.scrollHeight - list.clientHeight - top < 1;
+    return (
+      heldTop.current !== null &&
+      heldLanded.current &&
+      top !== heldTop.current &&
+      !clamped
+    );
+  };
   useLayoutEffect(() => {
     if (latestRequest !== lastRequest.current) {
       stickToBottom.current = true;
@@ -378,6 +398,9 @@ export function useMessageScroll({
     const firstChanged =
       lastFirst.current !== undefined && items[0]?.id !== lastFirst.current;
 
+    const lookChanged = rowLook !== lastLook.current;
+    lastLook.current = rowLook;
+
     if (prepended) {
       // Keep the row that was on top at the same place, offset included,
       // also while the new rows above it are measured in later commits.
@@ -389,6 +412,10 @@ export function useMessageScroll({
       // measurement retries can otherwise pull a measured list back upwards.
       hold.current = null;
       heldTop.current = null;
+    } else if (lookChanged && pin.current) {
+      // Every row is measured again, the one on top too.
+      hold.current = lookHold.current = pin.current;
+      heldAfterVanish.current = false;
     } else if (
       (items.length < lastCount.current || firstChanged || confirmed) &&
       pin.current
@@ -457,6 +484,7 @@ export function useMessageScroll({
     hasOlder,
     loadError,
     onOpened,
+    rowLook,
   ]);
 
   // Older pages until the last read message is loaded, also when

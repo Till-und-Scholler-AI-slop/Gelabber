@@ -18,12 +18,17 @@ import { useDrawnScale } from "../interface/drawnScale.ts";
 import {
   APP_ICONS,
   isAppIcon,
+  isMessageDisplay,
+  isMessageScale,
   isMotionChoice,
   isUiScale,
+  MESSAGE_DISPLAYS,
+  MESSAGE_SCALES,
   MOTION_CHOICES,
   UI_SCALES,
   useInterfacePreferences,
   type AppIcon,
+  type MessageScale,
   type UiScale,
 } from "../interface/preferences.ts";
 import {
@@ -51,6 +56,13 @@ const ICON_LABELS = {
   light: "appearance.appIcon.light",
   dark: "appearance.appIcon.dark",
 } as const satisfies Record<AppIcon, string>;
+
+const MESSAGE_SCALE_LABELS = {
+  "87.5": "appearance.scale.size87",
+  "100": SCALE_LABELS.compact,
+  "112.5": SCALE_LABELS.standard,
+  "125": SCALE_LABELS.large,
+} as const satisfies Record<MessageScale, string>;
 
 // Under Hell and Dunkel, the theme's name, which stays as it is.
 const MODES = ["light", "dark", "system"] as const;
@@ -121,8 +133,9 @@ function LanguageSettings() {
   );
 }
 
-/** Settings area "Darstellung": light or dark, text size, room density,
- * the DM list's message preview. */
+/** Settings area "Darstellung": light or dark, text size, how messages are
+ * laid out and their own text size, room density, the DM list's message
+ * preview. */
 export function AppearanceSettings() {
   const t = useT(settings);
   const tc = useT(common);
@@ -245,6 +258,50 @@ export function AppearanceSettings() {
               })}
             </p>
           )}
+        </div>
+        <div className="settings-row settings-row--stacked">
+          <label htmlFor="message-display" className="ui-choice-text">
+            {t("appearance.messageDisplay")}
+            <small>
+              {t(`appearance.messageDisplay.${preferences.messageDisplay}Hint`)}
+            </small>
+          </label>
+          <Select
+            id="message-display"
+            value={preferences.messageDisplay}
+            onChange={(event) => {
+              const messageDisplay = event.target.value;
+              if (isMessageDisplay(messageDisplay))
+                preferences.patch({ messageDisplay });
+            }}
+          >
+            {MESSAGE_DISPLAYS.map((display) => (
+              <option key={display} value={display}>
+                {t(`appearance.messageDisplay.${display}`)}
+              </option>
+            ))}
+          </Select>
+        </div>
+        <div className="settings-row settings-row--stacked">
+          <label htmlFor="message-text-size" className="ui-choice-text">
+            {t("appearance.messageScale")}
+            <small>{t("appearance.messageScaleHint")}</small>
+          </label>
+          <Select
+            id="message-text-size"
+            value={preferences.messageScale}
+            onChange={(event) => {
+              const messageScale = event.target.value;
+              if (isMessageScale(messageScale))
+                preferences.patch({ messageScale });
+            }}
+          >
+            {MESSAGE_SCALES.map(({ key }) => (
+              <option key={key} value={key}>
+                {t(MESSAGE_SCALE_LABELS[key])}
+              </option>
+            ))}
+          </Select>
         </div>
         <Switch
           className="settings-row"
