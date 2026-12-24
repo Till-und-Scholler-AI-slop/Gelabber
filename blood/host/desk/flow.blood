@@ -104,13 +104,13 @@ fn button_like(n: view.Node) -> bool { n.kind is .Button | .Link | .FilePick | .
 /// Whether the node stands over the others and takes no room.
 fn floats(n: view.Node, s: kit.Style) -> bool { n.kind.is_layer() || !(s.pin is .No) }
 
-fn inline(k: view.Kind) -> bool { k is .Run | .Strong | .Em | .Strike | .Code | .Mention | .Spoiler | .Emoji }
+fn inline(k: view.Kind) -> bool { k is .Run | .Strong | .Em | .Strike | .Under | .Span | .Code | .Mention | .Spoiler | .Emoji }
 
 /// Whether the node is one paragraph.
 fn is_text(n: view.Node, s: kit.Style) -> bool {
     if n.kind is .Run { return true }
     if s.row || button_like(n) && !(n.kind is .Link) || n.kind is .Field | .Area | .Feed | .Image | .Icon | .Slider | .Progress | .Grip || n.kids.is_empty() { return false }
-    for k in n.kids { if !(inline(k.kind) || k.kind is .Link && k.look.is_empty()) { return false } }
+    for k in n.kids { if !(inline(k.kind) || k.kind is .Link | .Time && (k.look.is_empty() || k.look == "mention" || k.look == "time-tag")) { return false } }
     true
 }
 
@@ -139,7 +139,7 @@ fn Flow.rich(mut f: Flow, n: view.Node, e: Env) -> Rich {
         old.turn = f.turn
         return move old
     }
-    let r = Rich.of(n, e)
+    let r = Rich.of(n, e, f.looks)
     r.stamp = stamp
     r.turn = f.turn
     r
@@ -148,6 +148,7 @@ fn Flow.rich(mut f: Flow, n: view.Node, e: Env) -> Rich {
 fn stamp_of(n: view.Node) -> u64 {
     let h = view.mix(view.mix(n.kind.code().to_u64(), n.flags.to_u64()), view.mix(view.key_of(n.text), n.id.to_u64()))
     if !n.href.is_empty() { h = view.mix(h, view.key_of(n.href)) }
+    if !n.look.is_empty() { h = view.mix(h, view.key_of(n.look)) }
     if n.kind is .Emoji { h = view.mix(h, view.key_of(n.label)) }
     for k in n.kids { h = view.mix(h, stamp_of(k)) }
     h
@@ -236,11 +237,15 @@ fn Flow.typed(mut f: Flow, n: view.Node, s: kit.Style, up: Env, w: f32, h: f32) 
     let mine = ed.id == n.id
     if mine {
         ed.secret = n.has(view.SECRET)
-        ed.fit(n.text)
+        let told: Option<(u64, u64)> = .None
+        for m in n.more { if m is .Caret { from, to } { told = .Some((byte_at(n.text, from), byte_at(n.text, to))) } }
+        ed.fit(n.text, told)
     }
+    let inks: Vec<(u32, u32)> = []
+    for m in n.more { if m is .Inks { of } { inks = of.clone() } }
     let none = Editor {}
     let hint = n.text.is_empty() && says_hint(n) && !n.hint.is_empty() && !(mine && !ed.preedit.is_empty())
-    let r = if hint { Rich.words(n.hint, Env { ink: .Muted, line: true, cut: true, ..e }) } else if mine { ed.rich(n.text, e, n.has(view.SECRET)) } else { none.rich(n.text, e, n.has(view.SECRET)) }
+    let r = if hint { Rich.words(n.hint, Env { ink: .Muted, line: true, cut: true, ..e }) } else if mine { ed.rich(n.text, e, n.has(view.SECRET), inks) } else { none.rich(n.text, e, n.has(view.SECRET), inks) }
     r.turn = f.turn
     r.layout(if n.kind is .Field && !hint { 100_000.0 } else { w }, f.book)
     let (_, line, _) = e.text.font()

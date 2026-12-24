@@ -1,0 +1,176 @@
+/// A text while somebody writes it. The field shows names, such as `@Mira`, and what is sent holds the
+/// tokens behind them.
+namespace app.text
+
+/// `shown` stands at `from` and is sent as `token`.
+@derive(Eq, Show, std.Json)
+pub struct Unit { from: u64, shown: str, token: str }
+
+fn Unit.end(u: Unit) -> u64 { u.from + u.shown.len() }
+
+/// `from` and `to` are the ends of the selection, in bytes. They are the same without one.
+@derive(Eq, Show, std.Json)
+pub struct Written { text: str = "", units: Vec<Unit> = [], from: u64 = 0, to: u64 = 0 }
+
+/// A message as its author edits it.
+pub fn Written.of<N: mark.Names>(src: str, names: N) -> Written {
+    let out = Written {}
+    let at: u64 = 0
+    for n in mark.parse(src).nodes {
+        let shown = match n.kind {
+            .Person(id) => names.person(model.Id<model.User> { n: id })
+            .Role(id) => names.role(model.Id<model.Role> { n: id })
+            .Room(id) => names.room(model.Id<model.Room> { n: id })
+            .Time { at_s, style } => names.time(at_s, style)
+            .Emoji { id, name } => names.emoji(id, src[name.from..name.to].clone())
+            _ => continue
+        }
+        out.text.push(src[at..n.at.from])
+        out.units.push(Unit { from: out.text.len(), shown: shown.clone(), token: src[n.at.from..n.at.to].clone() })
+        out.text.push(shown)
+        at = n.at.to
+    }
+    out.text.push(src[at..src.len()])
+    out.from = out.text.len()
+    out.to = out.from
+    out
+}
+
+/// What is sent.
+pub fn Written.source(w: Written) -> str {
+    let out = ""
+    let at: u64 = 0
+    for u in w.units {
+        out.push(w.text[at..u.from])
+        out.push(u.token)
+        at = u.end()
+    }
+    out.push(w.text[at..w.text.len()])
+    out
+}
+
+pub fn Written.is_empty(w: Written) -> bool { w.text.trim().is_empty() }
+
+/// Takes what the field holds now. Deleting a part of a name deletes all of it.
+pub fn Written.typed(mut w: Written, new: str) {
+    let old = std.mem.replace(mut w.text, "")
+    let same: u64 = 0
+    let least = std.num.min(old.len(), new.len())
+    while same < least && old.byte(same) == new.byte(same) { same += 1 }
+    let tail: u64 = 0
+    while tail < least - same && old.byte(old.len() - 1 - tail) == new.byte(new.len() - 1 - tail) { tail += 1 }
+    while !old.is_char_boundary(same) || !new.is_char_boundary(same) { same -= 1 }
+    while !old.is_char_boundary(old.len() - tail) || !new.is_char_boundary(new.len() - tail) { tail -= 1 }
+    let old_end = old.len() - tail
+    let text = new.clone()
+    let end = new.len() - tail
+    let units: Vec<Unit> = []
+    let grown = new.len().to_i64() - old.len().to_i64()
+    for u in w.units {
+        if u.end() <= same { units.push(u.clone()) } else if u.from >= old_end { units.push(Unit { from: (u.from.to_i64() + grown).to_u64(), ..u.clone() }) } else if end == same && same > u.from && old_end == u.end() {
+            // Backspace behind it.
+            text = "${text[0..u.from]}${text[same..text.len()]}"
+            end = u.from
+            grown -= (same - u.from).to_i64()
+        }
+    }
+    w.units = units
+    w.text = text
+    w.from = end
+    w.to = end
+}
+
+/// The selection as the field counts it, in UTF-16.
+pub fn Written.caret(w: Written) -> (u64, u64) { (units16(w.text[0..w.from]), units16(w.text[0..w.to])) }
+
+/// `text` holds the two ends as the field counts them.
+pub fn Written.moved(mut w: Written, text: str) {
+    let parts = text.split(" ")
+    if parts.len() != 2 { return }
+    let a = std.num.parse_u64(parts[0]) catch { std.Malformed { .. } | std.Overflow { .. } => return }
+    let z = std.num.parse_u64(parts[1]) catch { std.Malformed { .. } | std.Overflow { .. } => return }
+    w.from = byte_at(w.text, a)
+    w.to = byte_at(w.text, z)
+}
+
+fn units16(s: str) -> u64 {
+    let n: u64 = 0
+    for c in s.chars() { n += if c > 0xFFFF { 2 } else { 1 } }
+    n
+}
+
+fn byte_at(s: str, units: u64) -> u64 {
+    let n: u64 = 0
+    let at: u64 = 0
+    for c in s.chars() {
+        if n >= units { return at }
+        n += if c > 0xFFFF { 2 } else { 1 }
+        at += if c < 0x80 { 1 } else if c < 0x800 { 2 } else if c < 0x10000 { 3 } else { 4 }
+    }
+    at
+}
+
+/// Puts `shown` in place of the bytes `from..to`, and the cursor behind it. With a token it is one
+/// piece.
+pub fn Written.put(mut w: Written, from: u64, to: u64, shown: str, token: str) {
+    let units: Vec<Unit> = []
+    let grown = shown.len().to_i64() - (to - from).to_i64()
+    for u in w.units {
+        if u.end() <= from { units.push(u.clone()) }
+    }
+    if !token.is_empty() { units.push(Unit { from, shown: shown.clone(), token: token.clone() }) }
+    for u in w.units { if u.from >= to { units.push(Unit { from: (u.from.to_i64() + grown).to_u64(), ..u.clone() }) } }
+    w.units = units
+    w.text = "${w.text[0..from]}$shown${w.text[to..w.text.len()]}"
+    w.from = from + shown.len()
+    w.to = w.from
+}
+
+/// Adds at the cursor, with a space before it where words would grow together.
+pub fn Written.add(mut w: Written, shown: str, token: str) {
+    let from = w.from
+    w.put(from, w.to, shown, token)
+}
+
+/// The cursor goes behind a space: the one that is there, or a new one.
+pub fn Written.space(mut w: Written) {
+    if w.from < w.text.len() && w.text.byte(w.from) == ' ' {
+        w.from += 1
+        w.to = w.from
+    } else { w.put(w.from, w.to, " ", "") }
+}
+
+/// Switches a format of the selection on or off.
+pub fn Written.toggle(mut w: Written, f: mark.Format) {
+    let new = mark.Selected { text: w.text.clone(), at: mark.Span { from: w.from, to: w.to } }.toggle(f)
+    let units = std.mem.replace(mut w.units, [])
+    // The marks around a name move it.
+    let from: u64 = 0
+    for u in units {
+        let at = new.text.find_from(u.shown, from) catch { NotFound { .. } => continue }
+        w.units.push(Unit { from: at, ..u.clone() })
+        from = at + u.shown.len()
+    }
+    w.text = new.text.clone()
+    w.from = new.at.from
+    w.to = new.at.to
+}
+
+pub fn Written.has(w: Written, f: mark.Format) -> bool { mark.Selected { text: w.text.clone(), at: mark.Span { from: w.from, to: w.to } }.has(f) }
+
+/// How the field looks: pieces of the text by their length in UTF-16.
+pub fn Written.strokes(w: Written, crowd: bool) -> Vec<(u32, mark.Look)> {
+    let names: Vec<mark.Span> = []
+    for u in w.units { names.push(mark.Span { from: u.from, to: u.end() }) }
+    let out: Vec<(u32, mark.Look)> = []
+    for s in mark.draft_look(w.text, names, crowd).strokes { out.push((units16(w.text[s.at.from..s.at.to]).to_u32(), s.look)) }
+    out
+}
+
+/// Whether the cursor stands in a code block that is still open, where Enter begins a new line.
+pub fn Written.in_code(w: Written) -> bool {
+    let n: u64 = 0
+    let before = w.text[0..w.from].clone()
+    for line in before.split("\n") { if line.trim().starts_with("```") { n += 1 } }
+    n % 2 == 1
+}

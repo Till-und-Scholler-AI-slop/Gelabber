@@ -38,6 +38,10 @@ pub enum News {
     /// The window came to the front or left it; `Core.front` has it already.
     Front
     Desk(DeskNews)
+    /// Somebody pressed a link that leads out of the app.
+    Follow { href: str }
+    /// Show this message in its place. `from` is the room that was open before.
+    Jump { room: model.Id<model.Room>, message: model.Id<model.Message>, from: Option<model.Id<model.Room>> }
     /// Another room is on the screen.
     Opened(model.Id<model.Room>)
     /// `Core.newest` changed.
@@ -78,6 +82,8 @@ pub enum Want {
     Focus { mark: str }
     Sight { mark: str }
     Row { list: u64, row: u64, still: bool = false }
+    /// The layer with this key, as if somebody had pressed its button.
+    Layer { key: u64 }
     /// Into sight as little as it takes, and the focus stays where it is.
     Near { mark: str }
 }
@@ -190,6 +196,10 @@ pub struct Core {
     dropper: bool = false
     toasts: Vec<Toast> = []
     stored: Vec<str> = []
+    /// Rooms in which something waits to be sent.
+    drafted: Vec<model.Id<model.Room>> = []
+    /// Names of emoji, as soon as they are here.
+    emoji: Option<mark.EmojiTable> = .None
     /// `App` carries them out after the next frame.
     wants: Vec<Want> = []
     /// Changes with everything that many rows of a list show: names, language, width, the day.
@@ -221,7 +231,7 @@ pub fn Core.new(b: Begin) -> Core {
     c.place = at.place.clone()
     c.side = at.side
     c.mark = at.mark.clone()
-    if !(at.place is .Door(_)) && !at.mark.is_empty() { c.sight(at.mark) }
+    c.point(at.mark, .None)
     if at.message is .Some(id) && at.place.room() is .Some(room) { c.aim = .Some(.At { room, id }) }
     c.language = if b.language.starts_with("de") { .German } else { .English }
     if c.kept("language") is .Some(l) { c.language = if l == "de" { .German } else { .English } }
@@ -287,6 +297,12 @@ pub fn Core.bring(mut c: Core, list: u64, row: u64) { c.wants.push(.Row { list, 
 
 /// Tells a screen reader what others see happen.
 pub fn Core.announce(mut c: Core, move text: str) { c.fx.push(.Announce { text: move text, now: false }) }
+
+/// Puts a text on the clipboard and says so.
+pub fn Core.to_clipboard(mut c: Core, move text: str) {
+    c.fx.push(.Copy { text: move text })
+    c.say(c.t(lang.COPIED))
+}
 
 /// Opens the search of the server for everything that somebody wrote there. The one who asks has it checked
 /// that the person may moderate.
@@ -396,6 +412,7 @@ pub fn Core.input(mut c: Core, now: i64, move i: Input) {
             if to.side.is_none() && to.place == c.place && c.side.is_some() { c.keep_side("none") }
             c.travel(move to, .Told)
         }
+        .Follow { href } => c.follow(move href)
         .Kept { key, value } => {
             // Another tab changed what all of them keep.
             c.saved.retain { s => s.key != key }

@@ -1,0 +1,10 @@
+#!/bin/sh
+# BLOOD_CC in the image of Dockerfile, whose Debian is older than what Blood and pkg/ui expect. Threads and dlopen are
+# libraries of their own in its glibc, and its wayland-client lacks a function.
+case " $* " in
+  *" --version "*|*" -dumpmachine "*) ;;
+  *" -c "*|*" -E "*|*" -S "*) case " $*" in *.c|*.c\ *) set -- -include "$(dirname "$(realpath "$0")")/old-wayland.h" "$@";; esac;;
+  *" --target=x86_64-"*) set -- -fuse-ld=lld -L/usr/local/lib/x86_64-linux-gnu "$@" -lpthread -ldl;;
+  *) set -- -fuse-ld=lld "$@" -lpthread -ldl;;
+esac
+exec clang-19 "$@"

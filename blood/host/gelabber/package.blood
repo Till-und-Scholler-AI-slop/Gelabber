@@ -5,6 +5,7 @@ Package {
     ffi: Ffi {}
     caps: [.Clock, .Fs, .Net, .Env, .Stdio, .Random, .Scheduler, .Process]
     deps: [
+        Dep { name: "mark", caps: [.Clock] }
         Dep { name: "model", caps: [.Clock] }
         Dep { name: "store", caps: [.Clock, .Fs, .Stdio] }
         Dep { name: "push", caps: [.Fs] }
