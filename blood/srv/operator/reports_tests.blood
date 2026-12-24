@@ -1,0 +1,95 @@
+namespace srv.operator
+
+/// Somebody reports, as the server takes it.
+priv fn report(mut s: srv.live.Stage, who: srv.live.Actor, about: model.Report.About) needs { sql.Db, std.sys.Clock } fails { model.Refusal } {
+    s.world.act<()>(.None) { mut w =>
+        let _ = srv.reports.handle(mut w, who, .Send { about: about.clone(), reason: .Spam, details: "Look" })?
+        report_came(mut w)?
+    } catch {
+        sql.Error.Connection | sql.Error.Busy | sql.Error.Timeout | sql.Error.UniqueViolation | sql.Error.ForeignKeyViolation | sql.Error.Constraint
+        | sql.Error.Syntax { .. } | sql.Error.NotFound | sql.Error.Decode | sql.Error.Transaction | sql.Error.MigrationMismatch { .. }
+        | sql.Error.Usage | sql.Error.Internal => fail model.Refusal.Broken
+        no => fail no
+    }
+}
+
+priv fn shown(mut s: srv.live.Stage, cmd: model.Operator.Command) -> (Vec<model.Operator.Report>, i64) needs { sql.Db, std.sys.Clock, std.sys.Random } fails { model.Refusal } {
+    let till = s.till.clone()
+    let .Operator(.Reports { rows, all, .. }) = ask(mut s, till, cmd)? else { fail .Broken }
+    (rows, all)
+}
+
+test "OPS-035 OPS-036 reports come from old to new with what was seen, close once, and the closed ones are listed from new to old" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = office()?
+        let rafi = s.rafi.clone()
+        report(mut s, rafi, .Server(s.server))?
+        later(1)
+        report(mut s, rafi, .Person { user: s.eva.user, on: .None })?
+        let eva = s.eva.clone()
+        report(mut s, eva, .Person { user: rafi.user, on: .None })?
+        let (open, all) = shown(mut s, .Reports {})?
+        assert all == 3 && open[0].about == .Server(s.server) && open[0].by.name == "rafi" && open[0].by_email == "rafi@example.org" && open[0].details == "Look" && open[0].there
+        assert open[0].seen is .Server { server, members } && server.name == "Home" && members == 2
+        assert start(s.world, s.till)? is .Some(x) && x.waiting.reports == 3
+        // Only what is about this server.
+        assert shown(mut s, .Reports { about: .Some(s.server) })?.0.len() == 1
+        let _ = s.heard(s.till.clone())?
+        let .Operator(.Report(closed)) = ask(mut s, s.till.clone(), .Close { id: open[1].id, acted: false, note: " Nothing there " })? else { assert false }
+        assert closed.done == .Some(model.Operator.Closed { at_ms: srv.live.now_ms(), by: "till@example.org", acted: false, note: "Nothing there" })
+        assert s.heard(s.till.clone())? == [model.Event.Operator(.Reports(2))]
+        assert s.heard(rafi)?.any({ e => e is .Report(.Notice(n)) && n.name == "eva" && n.by_operator })
+        assert (try ask(mut s, s.till.clone(), .Close { id: open[1].id, acted: true })) is .Err(.Operator(.Closed))
+        assert (try ask(mut s, s.till.clone(), .Close { id: open[2].id, acted: true, note: "x".repeat(501) })) is .Err(.Bad { field: .Reason, why: .Long })
+        later(1)
+        let _ = ask(mut s, s.till.clone(), .Close { id: open[2].id, acted: true })?
+        let (done, _) = shown(mut s, .Reports { done: true })?
+        assert done.len() == 2 && done[0].id == open[2].id && done[1].id == open[1].id
+        assert audited()?.any({ a => a.act == "reports.resolve" && a.target == open[1].id.n && a.detail == "dismissed: Nothing there" })
+    }
+}
+
+test "blocking a server closes the reports about it as acted on, and no others" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = office()?
+        let rafi = s.rafi.clone()
+        report(mut s, rafi, .Server(s.server))?
+        report(mut s, rafi, .Person { user: s.eva.user, on: .None })?
+        assert server_of(mut s, .Server { id: s.server })?.reports == 1
+        let .Operator(.Servers { rows, .. }) = ask(mut s, s.till.clone(), .Servers { which: .Reported })? else { assert false }
+        assert rows.len() == 1
+        assert server_of(mut s, .Block { server: s.server, bar: model.Bar { why: "Spam" } })?.reports == 0
+        let (done, _) = shown(mut s, .Reports { done: true })?
+        assert done.len() == 1 && done[0].done is .Some(d) && d.acted && d.note == "Spam"
+        assert shown(mut s, .Reports {})?.1 == 1
+    }
+}
+
+test "OPS-037 OPS-008 a new report goes to the operators by mail at once, the next ones after a quarter of an hour as one number, unless they do not want it" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = office()?
+        let rafi = s.rafi.clone()
+        report(mut s, rafi, .Server(s.server))?
+        let first = mailed()?
+        assert first.len() == 1 && first[0].user == .Some(s.till.user) && first[0].body_en.contains("One report is waiting")
+        std.sys.Clock.Test.advance(std.time.nanos(60_000_000_000))
+        report(mut s, rafi, .Person { user: s.eva.user, on: .None })?
+        report(mut s, s.eva.clone(), .Person { user: rafi.user, on: .None })?
+        tick(mut s.world)?
+        assert mailed()? == []
+        std.sys.Clock.Test.advance(std.time.nanos(840_000_000_000))
+        tick(mut s.world)?
+        let second = mailed()?
+        assert second.len() == 1 && second[0].body_en.contains("2 reports are waiting")
+        later(1)
+        tick(mut s.world)?
+        assert mailed()? == []
+        let _ = ask(mut s, s.till.clone(), .Choose(model.Operator.Choices { report_mail: false }))?
+        report(mut s, rafi, .Person { user: s.till.user, on: .None })?
+        assert mailed()? == []
+        // What came while they were off stays without a mail.
+        let _ = ask(mut s, s.till.clone(), .Choose(model.Operator.Choices {}))?
+        tick(mut s.world)?
+        assert mailed()? == []
+    }
+}

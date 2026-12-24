@@ -58,6 +58,8 @@ priv struct WsPeer { link: WsLink, ends: Option<u64> }
 pub struct Stats {
     pub udp_in: u64 = 0
     pub udp_out: u64 = 0
+    /// Over UDP and TCP together.
+    pub bytes_out: u64 = 0
     pub sounds_in: u64 = 0
     pub sounds_out: u64 = 0
     pub pictures_in: u64 = 0
@@ -484,6 +486,7 @@ pub fn Node.write_udp(mut n: Node, now_ns: u64) -> Option<media.line.Batch> need
         }
         if b.packet_count > 0 {
             n.stats.udp_out += b.packet_count
+            n.stats.bytes_out += b.total_bytes
             return .Some(media.line.Batch { remote: n.links[slot].remote, packets: b.packet_count, bytes: b.total_bytes })
         }
     }
@@ -556,14 +559,17 @@ pub fn Node.ws_waiting(n: Node, id: u64) -> u64 { if n.ws.get_view(id) is .Some(
 /// start, and answers how many it took.
 pub fn Node.ws_flush(mut n: Node, id: u64, send: |std.bytes.Bytes, u64| -> u64) {
     let since: Option<u64> = .None
+    let bytes: u64 = 0
     let _ = n.ws.modify(id) { mut w =>
         while w.link.backlog() > 0 {
             let took = send(w.link.outbox, w.link.sent)
             if took == 0 { break }
             w.link.left(took)
+            bytes += took
         }
         since = w.link.waits_since()
     }
+    n.stats.bytes_out += bytes
     n.rooms.waits(sfu.Line { id }, since)
 }
 

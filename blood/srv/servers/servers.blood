@@ -19,12 +19,14 @@ pub fn start(w: srv.live.World, who: srv.live.Actor) -> model.Server.Start {
     let rooms: Vec<model.Room> = []
     let boards: Vec<model.Board> = []
     let members: Vec<model.Server.Members> = []
+    let blocked: Vec<model.Server.Blocked> = []
     for s in servers {
         rooms.append_cloned(w.rooms_seen(who.user, s.id))
         if w.servers.get_view(s.id) is .Some(c) { boards.push(c.board.clone()) }
         members.push(w.members_seen(who.user, s.id))
+        if w.blocked(s.id) is .Some(bar) { blocked.push(model.Server.Blocked { server: s.id, bar }) }
     }
-    model.Server.Start { servers, rooms, boards, members }
+    model.Server.Start { servers, rooms, boards, members, blocked }
 }
 
 priv fn create(mut w: srv.live.World, who: srv.live.Actor, key: str, name: str, language: model.Language) -> model.Id<model.Server> needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
@@ -60,7 +62,7 @@ priv fn put_group(mut w: srv.live.World, server: model.Id<model.Server>, place: 
 priv fn admit(mut w: srv.live.World, user: model.Id<model.User>, server: model.Id<model.Server>) needs { sql.Db, std.sys.Clock } fails { sql.Error } { w.put_member(server, user, srv.live.now_ms())? }
 
 priv fn leave(mut w: srv.live.World, who: srv.live.Actor, server: model.Id<model.Server>) needs { sql.Db } fails { sql.Error, model.Refusal } {
-    if srv.live.seat_of(w, who.user, server)?.owner { fail .Denied(.TheOwner) }
+    if srv.live.any_seat_of(w, who.user, server)?.owner { fail .Denied(.TheOwner) }
     w.drop_member(server, who.user)?
 }
 
