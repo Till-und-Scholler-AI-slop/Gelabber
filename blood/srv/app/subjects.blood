@@ -230,6 +230,7 @@ priv fn every_second(mut w: srv.live.World, now_ms: i64) needs { sql.Db, std.sys
     srv.accounts.beat(mut w, now_ms)?
     srv.bots.beat(mut w, now_ms)?
     srv.servers.begin_plans(mut w, now_ms)?
+    srv.servers.beat_tags(mut w)?
 }
 
 /// What the archive of a person holds. A subject that keeps something of a person adds a line, and
@@ -242,6 +243,7 @@ priv fn shares(w: srv.live.World, user: model.Id<model.User>, p: model.Account.P
         all.append_cloned(srv.servers.share_invites(user))
         all.append_cloned(srv.servers.share_joins(user))
         all.append_cloned(srv.servers.share_plans(user))
+        all.append_cloned(srv.servers.share_tag(user))
         all.append_cloned(srv.people.share(user))
         all.append_cloned(srv.profile.share(user)?)
         all.append_cloned(srv.gifs.share(user))

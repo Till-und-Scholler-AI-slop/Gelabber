@@ -1,0 +1,121 @@
+namespace srv.servers
+
+priv const TAGGED: model.Listing = model.Listing { tongue: "de", theme: .Music, open: true, tag: "BACH", tag_icon: "🎻" }
+
+priv fn tag_as(tag: str, icon: str) -> model.Server.Change { .Listing(.Some(model.Listing { tag: tag.clone(), tag_icon: icon.clone(), ..TAGGED })) }
+
+/// Lists the server with its tag, and Rafi chooses it.
+priv fn tagged(mut s: srv.live.Stage) needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, model.Refusal } {
+    s.world.set(.Directory, "yes")?
+    set_all(mut s, [.About("Chess"), .Listing(.Some(TAGGED))])?
+    let user = s.rafi.user
+    let server = s.server
+    s.world.act<()>(.None) { mut w => wear(mut w, user, .Some(server))? }?
+}
+
+priv fn beat(mut s: srv.live.Stage) needs { sql.Db, std.sys.Clock } fails { sql.Error } { s.world.act<()>(.None) { mut w => beat_tags(mut w)? }? }
+
+priv fn tag_on(s: srv.live.Stage, user: model.Id<model.User>) -> str { match s.world.people.get_view(user) { .Some(u) => match u.tag { .Some(t) => "${t.icon}${t.text}", .None => "" }, .None => "?" } }
+
+test "SRV-154 the owner of a listed server gives it a tag of two to four letters or digits, with one emoji if they like" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = open()?
+        let server = s.server
+        let rafi = s.rafi.clone()
+        s.world.set(.Directory, "yes")?
+        set_all(mut s, [.About("Chess"), tag_as("B4", "")])?
+        assert tags_for(s.world, rafi.user)? == [model.User.Tag { server: server.n, text: "B4" }]
+        set_all(mut s, [tag_as("BACH", "🎻")])?
+        assert tags_for(s.world, rafi.user)? == [model.User.Tag { server: server.n, text: "BACH", icon: "🎻" }]
+        for (tag, icon) in [("A", ""), ("ABCDE", ""), ("A-B", ""), ("", "🎻"), ("BACH", "xy"), ("BACH", "🎻🎻")] { assert (try set_all(mut s, [tag_as(tag, icon)])).is_err() }
+        let _ = s.role("Manager", [.ManageServer], [rafi.clone()])?
+        assert (try ask(mut s, rafi, .Server(.Change { server, changes: [tag_as("MINE", "")] }))) == .Err(.Denied(.OwnerOnly))
+        // Without its listing the server has no tag to give.
+        set_all(mut s, [.Listing(.None)])?
+        assert tags_for(s.world, rafi.user)?.is_empty()
+    }
+}
+
+test "SRV-155 a member wears the tag of a server they chose, and nobody wears one without choosing" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = open()?
+        let server = s.server
+        let till = s.till.clone()
+        let rafi = s.rafi.clone()
+        let eva = s.eva.clone()
+        tagged(mut s)?
+        assert tag_on(s, rafi.user) == "🎻BACH" && tag_on(s, till.user) == "" && worn_by(rafi.user)? == .Some(server)
+        assert s.heard(till)?.any({ e => e is .Account(.Changed(u)) && u.id == rafi.user && u.tag == .Some(model.User.Tag { server: server.n, text: "BACH", icon: "🎻" }) })
+        // Neither a stranger's nor one of a server that has none.
+        let user = eva.user
+        let refused = try { s.world.act<bool>(.None) { mut w =>
+            wear(mut w, user, .Some(server))?
+            false
+        }? } catch {
+            model.Refusal.Missing => true
+            _ => ?
+        }
+        assert refused
+        let who = rafi.user
+        s.world.act<()>(.None) { mut w => wear(mut w, who, .None)? }?
+        assert tag_on(s, rafi.user) == "" && worn_by(rafi.user)? is .None
+    }
+}
+
+test "SRV-155 a tag follows its server within a second: another text, out of the directory, taken out for a while" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = open()?
+        let server = s.server
+        let rafi = s.rafi.clone()
+        tagged(mut s)?
+        set_all(mut s, [.Listing(.Some(model.Listing { tag: "JSB", ..TAGGED }))])?
+        beat(mut s)?
+        assert tag_on(s, rafi.user) == "🎻JSB"
+        set_all(mut s, [.Listing(.None)])?
+        let _ = s.heard(rafi)?
+        beat(mut s)?
+        assert tag_on(s, rafi.user) == "" && worn_by(rafi.user)? == .Some(server) && tags_for(s.world, rafi.user)?.is_empty()
+        assert s.heard(rafi)?.len() == 1
+        beat(mut s)?
+        assert s.heard(rafi)?.is_empty()
+        // The choice was never taken back, so it shows again with the server.
+        set_all(mut s, [.Listing(.Some(TAGGED))])?
+        beat(mut s)?
+        assert tag_on(s, rafi.user) == "🎻BACH"
+        s.world.act<()>(.None) { mut _ => delist(server, .Some(model.Delisted { reason: "Spam", until_ms: srv.live.now_ms() + HOUR }))? }?
+        beat(mut s)?
+        assert tag_on(s, rafi.user) == ""
+        wait(HOUR)
+        beat(mut s)?
+        assert tag_on(s, rafi.user) == "🎻BACH"
+        s.world.set(.Directory, "no")?
+        beat(mut s)?
+        assert tag_on(s, rafi.user) == ""
+    }
+}
+
+test "SRV-155 whoever leaves the server takes its tag off for good" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = open()?
+        let server = s.server
+        let till = s.till.clone()
+        let rafi = s.rafi.clone()
+        tagged(mut s)?
+        let code = link(mut s, till, model.Invite.Terms {})?
+        let _ = ask(mut s, rafi, .Server(.Leave { server }))?
+        beat(mut s)?
+        assert tag_on(s, rafi.user) == "" && worn_by(rafi.user)? is .None
+        let _ = ask(mut s, rafi, take_it(code))?
+        beat(mut s)?
+        assert tag_on(s, rafi.user) == ""
+    }
+}
+
+test "SRV-155 the tags survive a start of the server" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = open()?
+        tagged(mut s)?
+        let again = srv.live.World.open(s.world.settings.clone())?
+        assert again.people.get_view(s.rafi.user) is .Some(u) && u.tag is .Some(t) && t.text == "BACH"
+    }
+}

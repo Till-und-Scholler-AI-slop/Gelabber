@@ -1,0 +1,18 @@
+/// The emoji of servers, as this person has them.
+namespace app.base
+
+/// Those that work on a server. In a direct conversation there are none.
+pub fn Core.emoji_of(c: Core, server: Option<model.Id<model.Server>>) -> model.Emoji.Shelf {
+    if server is .Some(s) && c.realms.get_view(s) is .Some(r) { r.server.emoji.clone() } else { model.Emoji.Shelf {} }
+}
+
+pub fn Core.emoji_in(c: Core, room: model.Id<model.Room>) -> model.Emoji.Shelf { c.emoji_of(match c.room_at(room) { .Some(r) => r.server, .None => .None }) }
+
+/// What the emoji is called now, if a server of this person has it.
+fn Core.emoji_called(c: Core, id: i64, was: str) -> str {
+    for r in c.realms.values_view() { if r.server.emoji.find(id) is .Some(e) { return e.name } }
+    was.clone()
+}
+
+/// Where its picture is. One that moves stands still for whoever wants that.
+pub fn Core.emoji_path(c: Core, e: model.Emoji) -> str { if e.moves && c.at_rest() { "/api/files/${e.id.n}?small=0" } else { "/api/files/${e.id.n}" } }

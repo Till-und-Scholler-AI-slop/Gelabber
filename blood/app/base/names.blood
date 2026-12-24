@@ -13,7 +13,7 @@ impl mark.Names for Core {
             .Relative => lang.distance(n.language, at_s * 1000 - n.now_ms)
         }
     }
-    fn emoji(_n: Self, _id: i64, name: str) -> str { ":$name:" }
+    fn emoji(n: Self, id: i64, name: str) -> str { ":${n.emoji_called(id, name)}:" }
 }
 
 /// A role of the open server, or of another one that this person is on.
@@ -40,6 +40,9 @@ pub fn Core.room_path(c: Core, room: model.Id<model.Room>, message: Option<model
 
 /// The address of who somebody is, beside what is open.
 pub fn Core.person_path(c: Core, id: model.Id<model.User>) -> str { Address { place: c.place.clone(), side: .Some(.Profile(id)) }.path() }
+
+/// The address of a server as strangers find it, beside what is open.
+pub fn Core.listing_path(c: Core, id: model.Id<model.Server>) -> str { Address { place: c.place.clone(), side: .Some(.Listing(id)) }.path() }
 
 fn message_of(mark: str) -> Option<model.Id<model.Message>> {
     if !mark.starts_with("m") { return .None }

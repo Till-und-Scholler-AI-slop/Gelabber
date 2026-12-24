@@ -15,6 +15,7 @@ pub struct Finding {
     /// The server that the person is just joining.
     joining: Option<model.Id<model.Server>> = .None
     standing: Option<model.Delisted> = .None
+    seen: Seen = Seen {}
 }
 
 @derive(Eq, Show)
@@ -42,6 +43,7 @@ fn FindMsg.with_text(move m: FindMsg, text: str) -> FindMsg {
 
 fn Finding.at(f: Finding, id: model.Id<model.Server>) -> Option<model.Found> {
     for x in f.servers { if x.server == id { return .Some(x.clone()) } }
+    if f.seen.found is .Some(x) { if x.server == id { return .Some(x.clone()) } }
     .None
 }
 
@@ -117,6 +119,7 @@ fn hear_find(mut s: State, cmd: model.Found.Command, reply: model.Reply, mut c: 
             arrive(mut s, id, mut c)
         }
         .Found(.Standing(x)) => s.finding.standing = x.clone()
+        .Found(.Server(x)) => { if s.finding.seen.server == .Some(x.server) { s.finding.seen.found = .Some(x.clone()) } }
         _ => {}
     }
 }
@@ -131,6 +134,7 @@ fn hear_no_find(mut s: State, cmd: model.Found.Command, no: model.Refusal, mut c
             s.finding.joining = .None
             c.fault(lang.refusal(c.language, no))
         }
+        .Look { server } => { if s.finding.seen.server == .Some(server) { s.finding.seen.wrong = .Some(no.clone()) } }
         _ => {}
     }
 }
@@ -196,11 +200,18 @@ fn draw_card(s: State, c: app.base.Core, x: model.Found, mut b: view.Build<Msg>)
     b.el(.Col, "grow") { mut b =>
         b.el(.Row, "found-head") { mut b =>
             b.words(.Heading, "found-name", x.name)
-            if !x.listing.tag.is_empty() { kit.chip(mut b, "${x.listing.tag_icon}${x.listing.tag}") }
+            if !x.listing.tag.is_empty() { app.text.tag_chip(mut b, x.listing.tag_icon, x.listing.tag) }
         }
         b.words(.Para, "join-text", x.about)
-        b.words(.Para, "field-hint", "${lang.servers.member_count(c.language, x.members.to_u64())} · ${lang.joining.tongue(x.listing.tongue)} · ${lang.joining.theme(c.language, x.listing.theme)}")
+        b.words(.Para, "field-hint", facts(c, x))
     }
+    draw_entry(s, c, x, mut b)
+}
+
+fn facts(c: app.base.Core, x: model.Found) -> str { "${lang.servers.member_count(c.language, x.members.to_u64())} · ${lang.joining.tongue(x.listing.tongue)} · ${lang.joining.theme(c.language, x.listing.theme)}" }
+
+/// How this person gets into the server.
+fn draw_entry(s: State, c: app.base.Core, x: model.Found, mut b: view.Build<Msg>) {
     if x.inside || c.server_at(x.server).is_some() { kit.button(mut b, kit.Button { label: c.t(lang.invites.OPEN), small: true }, Msg.Find(.Open(x.server))) }
     else if asked_at(c, x.server) is .Some(a) && (a.state is .Open || a.again_ms > c.now_ms) { kit.chip(mut b, c.t(if a.state is .Open { lang.joining.WAITS } else { lang.joining.DECLINED })) }
     else if x.asks { kit.button(mut b, kit.Button { label: c.t(lang.joining.ASK), small: true }, Msg.Ask(.Found(x.server))) }
@@ -246,7 +257,7 @@ fn draw_listing(s: State, c: app.base.Core, h: model.Server, mut b: view.Build<M
             b.el(.Col, "grow") { mut b =>
                 b.el(.Row, "found-head") { mut b =>
                     b.words(.Heading, "found-name", h.name)
-                    if !s.edit.tag_of(c).is_empty() { kit.chip(mut b, "${s.edit.icon_of(c)}${s.edit.tag_of(c)}") }
+                    if !s.edit.tag_of(c).is_empty() { app.text.tag_chip(mut b, s.edit.icon_of(c), s.edit.tag_of(c)) }
                 }
                 b.words(.Para, "join-text", h.about)
                 b.words(.Para, "field-hint", "${lang.servers.member_count(c.language, c.members_of(h.id).len())} · ${lang.joining.tongue(now.tongue)} · ${lang.joining.theme(c.language, now.theme)}")

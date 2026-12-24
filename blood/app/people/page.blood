@@ -16,7 +16,10 @@ fn draw_page(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
     if held(e, c) is .Some(end) { kit.notice(mut b, kit.Notice { icon: "clock", inside: true, text: lang.profile.held(c.language, c.when(end)) }) { _ => } }
     pictures(e, c, mut b)
     words(e, c, mut b)
-    if e.server is .None { colours(e, c, mut b) }
+    if e.server is .None {
+        colours(e, c, mut b)
+        draw_tag(e, c, mut b)
+    }
     preview(s, c, mut b)
     if e.server is .None { all_badges(c, mut b) }
 }

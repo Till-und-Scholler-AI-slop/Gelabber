@@ -96,7 +96,11 @@ fn top(c: app.base.Core, f: Face, live: bool, mut b: view.Build<Msg>) {
         kit.face(mut b, face)
         b.leave()
     } else { kit.face(mut b, face) }
-    b.words(.Heading, "card-name", f.name)
+    b.el(.Row, "card-user") { mut b =>
+        b.words(.Heading, "card-name", f.name)
+        // Whoever shows somebody only the small card does not show them the tag on it either.
+        if f.profile.is_some() { app.text.server_tag(mut b, c, id) }
+    }
     if f.user.name != f.name { b.words(.Para, "friend-under", f.user.name) }
     if f.user.bot { b.el(.Row, "card-user") { mut b => kit.chip(mut b, c.t(lang.bots.BOT)) } }
     if !f.user.username.is_empty() && !f.user.bot {

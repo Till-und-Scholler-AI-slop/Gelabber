@@ -4,6 +4,7 @@ const TILE: kit.Style = kit.Style { row: true, w: .Px(44), h: .Px(44), align: .C
 const MARKED: kit.Style = kit.Style { row: true, w: .Px(18), h: .Px(18), align: .Center, justify: .Center, radius: .Full, bg: .Raised, line: .Line, ink: .Text }
 const MARK: kit.Style = kit.Style { w: .Px(4), h: .Px(24), radius: .Sm }
 const ROOM: kit.Style = kit.Style { row: true, w: .Fill, h: .Px(32), dense: true, pad: kit.Pad { r: 36 }, gap: 8, align: .Center, radius: .Md, text: .Body, ink: .Muted, hover: kit.Paint { bg: .Hover, ink: .Text }, pressed: kit.DOWN }
+const EMOJI_CARD: kit.Style = kit.Style { row: true, w: .Px(288), pad: kit.all(12), gap: 12, align: .Center, radius: .Lg, line: .Line }
 const CHOICE: kit.Style = kit.Style { row: true, w: .Fill, h: .Px(36), pad: kit.sides(4, 0), align: .Center, justify: .Center, radius: .Md, line: .Outline, text: .Label, ink: .Text, hover: kit.OVER, pressed: kit.DOWN }
 
 pub fn looks() -> Vec<kit.Look> {
@@ -126,7 +127,10 @@ fn own_looks() -> Vec<kit.Look> { [
     kit.Look { name: "people-list", is: kit.Style { w: .Fill, h: .Fill, pad: kit.sides(8, 0), scroll: true } }
     kit.Look { name: "people-groups", is: kit.Style { w: .Fill, h: .Fill, scroll: true } }
     kit.Look { name: "people-group", is: kit.Style { w: .Fill, pad: kit.sides(8, 0) } }
-    kit.Look { name: "person-item", is: kit.Style { w: .Fill } }
+    kit.Look { name: "person-item", is: kit.Style { row: true, w: .Fill, gap: 4, align: .Center } }
+    kit.Look { name: "seen", is: kit.Style { w: .Fill, pad: kit.all(16), gap: 12 } }
+    kit.Look { name: "seen-banner", is: kit.Style { w: .Fill, h: .Px(96), radius: .Md } }
+    kit.Look { name: "seen-way", is: kit.Style { row: true, wrap: true, w: .Fill, gap: 8, align: .Center } }
     kit.Look { name: "person", is: kit.Style { row: true, w: .Fill, h: .Px(44), dense: true, pad: kit.sides(8, 0), gap: 8, align: .Center, radius: .Md, hover: kit.OVER, pressed: kit.DOWN } }
     kit.Look { name: "person-name", is: kit.Style { w: .Fill, text: .Body, ink: .Text, cut: true } }
     kit.Look { name: "person-user", is: kit.Style { w: .Fill, text: .Small, ink: .Muted, cut: true } }
@@ -136,6 +140,16 @@ fn own_looks() -> Vec<kit.Look> { [
     kit.Look { name: "link-row", is: kit.Style { row: true, w: .Fill, gap: 8, align: .Center } }
     kit.Look { name: "link-box", is: kit.Style { w: .Fill, pad: kit.sides(12, 8), radius: .Md, bg: .Field, text: .Body, ink: .Text, cut: true } }
     kit.Look { name: "invite-card", is: kit.Style { row: true, w: .Fill, gap: 12, align: .Center } }
+    kit.Look { name: "emoji-top", is: kit.Style { row: true, w: .Fill, gap: 12, align: .Center, justify: .Between } }
+    kit.Look { name: "emoji-count", is: kit.Style { text: .Small, ink: .Muted } }
+    kit.Look { name: "emoji-all", is: kit.Style { row: true, wrap: true, w: .Fill, gap: 8 } }
+    kit.Look { name: "emoji-card", is: EMOJI_CARD }
+    kit.Look { name: "emoji-wide", is: kit.Style { w: .Fill, ..EMOJI_CARD } }
+    kit.Look { name: "emoji-box", is: kit.Style { w: .Px(40), h: .Px(40) } }
+    kit.Look { name: "emoji-picture", is: kit.Style { w: .Fill, h: .Fill } }
+    kit.Look { name: "emoji-words", is: kit.Style { w: .Fill, gap: 4 } }
+    kit.Look { name: "emoji-name", is: kit.Style { w: .Fill, text: .Body, strong: true, ink: .Text, cut: true } }
+    kit.Look { name: "emoji-by", is: kit.Style { w: .Fill, text: .Small, ink: .Muted, cut: true } }
     kit.Look { name: "give-part", is: kit.Style { w: .Fill, gap: 8 } }
     kit.Look { name: "give-roles", is: kit.Style { row: true, wrap: true, w: .Fill, gap: 8 } }
     kit.Look { name: "give-friends", is: kit.Style { w: .Fill, max_h: 220, pad: kit.Pad { r: 12 }, gap: 4, scroll: true } }

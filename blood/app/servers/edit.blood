@@ -250,7 +250,7 @@ pub fn sections(c: app.base.Core, of: app.base.Area) -> Vec<app.base.Section> {
             if c.can(server, .Manage) {
                 out.push(app.base.Section { key: "general", title: lang.community.GENERAL, icon: "settings", group: lang.community.GROUP_SERVER, rank: 10, holds: [lang.community.NAME, lang.server_look.PICTURE, lang.server_look.BANNER, lang.community.ACCENT, lang.community.ABOUT, lang.community.WELCOME, lang.community.GREET, lang.community.ADULT, lang.community.AWAY] })
                 out.push(app.base.Section { key: "rules", title: lang.community.RULES, icon: "check", group: lang.community.GROUP_SERVER, rank: 20, holds: [lang.community.MUST_ACCEPT, lang.community.ASK_AGAIN] })
-                out.push(app.base.Section { key: "stats", title: lang.stats.TITLE, icon: "signal", group: lang.community.GROUP_SERVER, rank: 90, holds: [lang.stats.ACTIVE, lang.stats.JOINED, lang.stats.LEFT, lang.stats.ASKED, lang.stats.TEXTS, lang.stats.VOICES] })
+                out.push(app.base.Section { key: "stats", title: lang.stats.TITLE, icon: "chart", group: lang.community.GROUP_SERVER, rank: 90, holds: [lang.stats.ACTIVE, lang.stats.JOINED, lang.stats.LEFT, lang.stats.ASKED, lang.stats.TEXTS, lang.stats.VOICES] })
             }
             if c.can(server, .Manage) { out.push(app.base.Section { key: "invites", title: lang.joining.INVITES, icon: "link", group: lang.community.GROUP_JOINING, rank: 300, holds: [lang.joining.REVOKE_ALL] }) }
             if c.can(server, .ManageJoins) { out.push(app.base.Section { key: "requests", title: lang.joining.REQUESTS, icon: "inbox", group: lang.community.GROUP_JOINING, rank: 320 }) }
@@ -260,6 +260,7 @@ pub fn sections(c: app.base.Core, of: app.base.Area) -> Vec<app.base.Section> {
             }
             if c.can(server, .ManageAsOwner) { out.push(app.base.Section { key: "template", title: lang.templates.TITLE, icon: "copy", group: lang.community.GROUP_OWNER, rank: 800, holds: [lang.templates.MAKE, lang.templates.SYNC, lang.templates.DROP] }) }
             if c.mine(server).is_some() {
+                out.push(app.base.Section { key: "emoji", title: lang.emoji.TITLE, icon: "react", group: lang.community.GROUP_SERVER, rank: 30, holds: [lang.emoji.ADD] })
                 let owner = c.can(server, .Delete)
                 out.push(app.base.Section { key: "danger", title: if owner { lang.community.DANGER } else { lang.community.LEAVING }, icon: if owner { "warning" } else { "sign-out" }, group: if owner { lang.community.GROUP_OWNER } else { lang.community.GROUP_SERVER }, rank: 900, holds: if owner { [lang.community.TRANSFER, lang.community.DELETE] } else { [] } })
             }
@@ -285,6 +286,7 @@ pub fn draw_section(s: State, c: app.base.Core, key: str, mut b: view.Build<Msg>
     match key {
         "general" => general(s, c, h, mut b)
         "rules" => rules_of(s, c, h, mut b)
+        "emoji" => draw_emojis(s, c, h, mut b)
         "approval" => approval(s, c, h, mut b)
         "requests" => draw_requests(s, c, h, mut b)
         "invites" => draw_links(s, c, mut b)

@@ -1,0 +1,20 @@
+/// The server tag that a person wears behind their name.
+namespace app.text
+
+/// A press on it shows the server beside what is open.
+pub fn server_tag<Msg: std.Storable>(mut b: view.Build<Msg>, c: app.base.Core, user: model.Id<model.User>) {
+    let .Some(u) = c.people.get_view(user) else { return }
+    let .Some(t) = u.tag.clone() else { return }
+    if !c.directory { return }
+    b.enter(view.Node { kind: .Link, look: "server-tag", label: lang.tags.opens(c.language, t.text), href: c.listing_path(t.home()) })
+    tag_words(mut b, t.icon, t.text)
+    b.leave()
+}
+
+fn tag_words<Msg: std.Storable>(mut b: view.Build<Msg>, icon: str, text: str) {
+    if !icon.is_empty() { b.words(.Span, "emoji", icon) }
+    b.run(text)
+}
+
+/// A tag beside the name of its server, where there is nothing to open.
+pub fn tag_chip<Msg: std.Storable>(mut b: view.Build<Msg>, icon: str, text: str) { b.el(.Row, "chip") { mut b => tag_words(mut b, icon, text) } }

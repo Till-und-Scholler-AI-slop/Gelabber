@@ -45,6 +45,16 @@ const T_FILL: u32 = 128
 const INK: u32 = 8
 const LIVE: u32 = 16
 
+/// The first of 256 characters that Unicode gives to nobody.
+const PICTURE: u32 = 0xE000
+
+/// The address of the picture that a run stands for.
+fn Rich.picture(r: Rich, run: ui.tokens.PositionedRun) -> Option<str> {
+    if r.pictures.is_empty() || r.tag(run) & T_EMOJI == 0 { return .None }
+    let c = std.text.decode_char(r.run(run), 0).c
+    if c < PICTURE { .None } else { r.pictures.get_cloned((c - PICTURE).to_u64()) }
+}
+
 /// A stretch of text that is a control of its own.
 pub struct Live {
     id: u32
@@ -61,6 +71,8 @@ pub struct Rich {
     out: ui.tokens.RichLayout
     /// The controls inside, by the number in the upper bits of a span's tag, less one.
     live: Vec<Live> = []
+    /// The pictures that stand in it like letters. The run of picture `i` is the character `PICTURE + i`.
+    pictures: Vec<str> = []
     /// Everything that `doc` was made from.
     stamp: u64 = 0
     /// The layout that used it last.
@@ -153,7 +165,15 @@ fn Rich.gather(mut r: Rich, n: view.Node, e: Env, up: Mark, looks: Map<str, kit.
             .Strike => r.gather(kid, e, Mark { strike: true, ..m }, looks)
             .Under => r.gather(kid, e, Mark { under: true, ..m }, looks)
             .Code => r.gather(kid, e, Mark { tag: m.tag | T_CODE, ..m }, looks)
-            .Emoji => r.add(e, kid.label, m)
+            .Emoji => {
+                if kid.href.is_empty() || r.pictures.len() >= 256 || m.tag & T_HIDDEN != 0 { r.add(e, kid.label, m) } else {
+                    let st = e.style(m)
+                    let letter = ""
+                    std.text.push_char(mut letter, std.text.Char(PICTURE + r.pictures.len().to_u32()))
+                    r.pictures.push(kid.href.clone())
+                    r.put(letter, ui.tokens.TextStyle { flags: st.flags | EMOJI, ..st }, m.tag | T_EMOJI)
+                }
+            }
             .Link => r.gather(kid, e, Mark { tag: r.part(kid, m) | (if kid.look.is_empty() { T_LINK } else { 0 }), ..m }, looks)
             .Mention => r.gather(kid, e, Mark { bold: true, tag: r.part(kid, m) | T_MENTION, ..m }, looks)
             .Spoiler => r.gather(kid, e, Mark { tag: r.part(kid, m) | T_SPOILER | (if kid.has(view.SHOWN) { 0 } else { T_HIDDEN }), ..m }, looks)

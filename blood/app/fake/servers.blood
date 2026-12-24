@@ -40,7 +40,10 @@ fn Fake.server_act(mut f: Fake, me: model.Id<model.User>, c: model.Server.Comman
                         s.question = text.trim().clone()
                         s.must_answer = must_answer
                     }
-                    .Listing(listing) => s.listing = listing.clone()
+                    .Listing(listing) => {
+                        if listing is .Some(l) && (!l.tag.is_empty() || !l.tag_icon.is_empty()) { model.check_tag(l.tag)? }
+                        s.listing = listing.clone()
+                    }
                 }
             }
             f.keep_server(s)
@@ -56,6 +59,25 @@ fn Fake.server_act(mut f: Fake, me: model.Id<model.User>, c: model.Server.Comman
         .NoPicture { server, part } => {
             let s = f.owned(me, server)?
             f.keep_server(if part is .Face { model.Server { picture: .None, ..s } } else { model.Server { banner: .None, ..s } })
+            .Done
+        }
+        .AddEmoji { server, name, file, .. } => {
+            let s = f.owned(me, server)?
+            let clean = f.free_emoji(s, name, 0)?
+            let raw = f.file(file)?
+            f.keep_server(model.Server { emoji: s.emoji.with(model.Emoji { id: model.Id<model.File> { n: f.id() }, name: clean, by: .Some(me), moves: raw.moves }), ..s })
+            .Done
+        }
+        .RenameEmoji { server, emoji, name } => {
+            let s = f.owned(me, server)?
+            let clean = f.free_emoji(s, name, emoji.n)?
+            let old = s.emoji.find(emoji.n) ?? fail .Missing
+            f.keep_server(model.Server { emoji: s.emoji.with(model.Emoji { name: clean, ..old }), ..s })
+            .Done
+        }
+        .DropEmoji { server, emoji } => {
+            let s = f.owned(me, server)?
+            f.keep_server(model.Server { emoji: s.emoji.without(emoji), ..s })
             .Done
         }
         .Transfer { server, to } => {
@@ -212,4 +234,10 @@ fn Fake.set_rules(mut f: Fake, server: model.Id<model.Server>, on: bool) {
 pub fn Fake.hold(mut f: Fake, server: model.Id<model.Server>, holds: Vec<model.Hold>) {
     for m in mut f.members { if m.server == server { m.holds = holds.clone() } }
     f.tell(.Server(.Holds { server, holds: holds.clone() }))
+}
+
+fn Fake.free_emoji(f: Fake, s: model.Server, name: str, but: i64) -> str fails { model.Refusal } {
+    let clean = model.Emoji.clean_name(name)?
+    if s.emoji.named(clean) is .Some(e) { if e.id.n != but { fail .Bad { field: .Name, why: .Taken } } }
+    clean
 }

@@ -1,0 +1,112 @@
+/// Emoji of a server's own. A text and a reaction name one as `<:name:id>`, and the id is that of its picture. The
+/// name in there is the one from when it was written; readers see what it is called now.
+namespace model
+
+pub const EMOJI_MOST: u64 = 50
+/// The longest side, in points. The picture keeps its proportions.
+pub const EMOJI_SIDE: u32 = 128
+pub const EMOJI_BYTES_MOST: i64 = 262_144
+pub const EMOJI_NAME_LEAST: u64 = 2
+pub const EMOJI_NAME_MOST: u64 = 32
+
+@derive(Eq, Show, std.Json)
+pub struct Emoji {
+    id: Id<File>
+    name: str
+    /// Who added it. None once they left the server.
+    by: Option<Id<User>> = .None
+    moves: bool = false
+}
+
+/// All of one server, by name.
+@derive(Eq, Show, std.Json)
+pub struct Emoji.Shelf { all: Vec<Emoji> = [] }
+
+impl sql.Param for Emoji.Shelf {
+    fn write_sql(x: Emoji.Shelf, mut b: sql.QueryBuilder) { b.push_val(.Text(std.json.encode(x))) }
+}
+
+impl sql.FromVal for Emoji.Shelf {
+    fn from_val(v: sql.Val) -> Emoji.Shelf fails { sql.Error } {
+        let text: str = sql.FromVal.from_val(v)?
+        std.json.decode<Emoji.Shelf>(text) catch { std.json.Bad { .. } => fail .Decode }
+    }
+}
+
+/// ASCII letters, digits and `_`, so that `:name:` can be typed on every keyboard.
+pub fn Emoji.clean_name(name: str) -> str fails { Refusal } {
+    let out = name.trim().clone()
+    if out.is_empty() { fail .Bad { field: .Name, why: .Empty } }
+    if out.len() > EMOJI_NAME_MOST { fail .Bad { field: .Name, why: .Long } }
+    if out.len() < EMOJI_NAME_LEAST { fail .Bad { field: .Name, why: .Short } }
+    for i in 0..out.len() { if !std.text.is_ascii_alnum(out.byte(i)) && out.byte(i) != '_' { fail .Bad { field: .Name, why: .Letters } } }
+    out
+}
+
+/// A name for a picture that is called so, as far as one can be made of it.
+pub fn Emoji.name_from(file: str) -> str {
+    let bare = file[0..file.len() - File.ending(file).len()].clone()
+    let out = ""
+    for i in 0..bare.len() {
+        let b = bare.byte(i)
+        if std.text.is_ascii_alnum(b) { out.push(bare[i..i + 1]) } else if !out.is_empty() && !out.ends_with("_") { out.push("_") }
+        if out.len() == EMOJI_NAME_MOST { break }
+    }
+    while out.ends_with("_") { out = out[0..out.len() - 1].clone() }
+    out
+}
+
+pub fn Emoji.token(e: Emoji) -> str { "<:${e.name}:${e.id.n}>" }
+
+/// The id in a token, or none for an emoji of Unicode.
+pub fn Emoji.id_in(token: str) -> Option<i64> {
+    if !token.starts_with("<:") || !token.ends_with(">") { return .None }
+    let parts = token[2..token.len() - 1].clone().split(":")
+    if parts.len() != 2 { return .None }
+    let n: Option<i64> = try std.num.parse_i64(parts[1])
+    n
+}
+
+/// Whether two reactions are the same emoji. A server's own may have been renamed in between.
+pub fn Emoji.same(a: str, b: str) -> bool { a == b || Emoji.id_in(a) is .Some(x) && Emoji.id_in(b) == .Some(x) }
+
+pub fn Emoji.Shelf.find(s: Emoji.Shelf, id: i64) -> Option<Emoji> {
+    for e in s.all { if e.id.n == id { return .Some(e.clone()) } }
+    .None
+}
+
+/// The one with this name, whatever the case of its letters.
+pub fn Emoji.Shelf.named(s: Emoji.Shelf, name: str) -> Option<Emoji> {
+    let low = std.text.lower(name)
+    for e in s.all { if std.text.lower(e.name) == low { return .Some(e.clone()) } }
+    .None
+}
+
+pub fn Emoji.Shelf.ids(s: Emoji.Shelf) -> Vec<i64> { [e.id.n for e in s.all] }
+
+/// With `e` added, or in place of the one with its id.
+pub fn Emoji.Shelf.with(s: Emoji.Shelf, e: Emoji) -> Emoji.Shelf {
+    let all = s.without(e.id).all
+    all.push(e.clone())
+    all.sort_by { a, b => std.text.lower(a.name).cmp(std.text.lower(b.name)).then(a.id.cmp(b.id)) }
+    Emoji.Shelf { all }
+}
+
+pub fn Emoji.Shelf.without(s: Emoji.Shelf, id: Id<File>) -> Emoji.Shelf { Emoji.Shelf { all: [e.clone() for e in s.all if e.id != id] } }
+
+test "SRV-206 the name of an emoji is short and can be typed everywhere" {
+    let bad: [(str, Why); 5] = [("", .Empty), ("a", .Short), ("a b", .Letters), ("käse", .Letters), ("abcdefghijklmnopqrstuvwxyz0123456", .Long)]
+    for (name, why) in bad { assert (try Emoji.clean_name(name)) == .Err(.Bad { field: .Name, why }) }
+    assert Emoji.clean_name(" Party_2 ")? == "Party_2"
+    assert Emoji.name_from("my  dancing-cat (1).png") == "my_dancing_cat_1"
+    assert Emoji.name_from("ß.png") == ""
+}
+
+test "MSG-099 a renamed emoji is still the same reaction" {
+    let cat = Emoji { id: Id<File> { n: 77 }, name: "cat" }
+    assert cat.token() == "<:cat:77>"
+    assert Emoji.same("<:cat:77>", "<:kitten:77>") && !Emoji.same("<:cat:77>", "<:cat:78>")
+    assert !Emoji.same("👍", "🎉") && Emoji.same("👍", "👍")
+    let set = (Emoji.Shelf {}).with(cat).with(Emoji { id: Id<File> { n: 5 }, name: "Ant" })
+    assert set.ids() == [5, 77] && set.named("CAT") == .Some(cat.clone()) && set.without(cat.id).ids() == [5]
+}

@@ -1,0 +1,22 @@
+/// The emoji of a server's own.
+namespace lang.emoji
+
+pub const TITLE: lang.Text = lang.Text { de: "Emojis", en: "Emoji" }
+pub const ADD: lang.Text = lang.Text { de: "Emoji hinzufügen", en: "Add emoji" }
+pub const ABOUT: lang.Text = lang.Text { de: "Alle auf diesem Server schreiben sie als :name: in Nachrichten oder reagieren damit.", en: "Everybody on this server writes them as :name: in messages or reacts with them." }
+pub const HOW: lang.Text = lang.Text { de: "PNG, JPEG, WebP oder GIF. Bilder werden auf 128 Pixel verkleinert. Bewegte müssen schon so klein sein und höchstens 256 KB groß.", en: "PNG, JPEG, WebP or GIF. Pictures are scaled down to 128 pixels. Moving ones have to be that small already, and at most 256 KB." }
+pub const NONE: lang.Text = lang.Text { de: "Noch kein Emoji", en: "No emoji yet" }
+pub const NONE_ABOUT: lang.Text = lang.Text { de: "Füge ein Bild hinzu, und alle hier können es in Nachrichten verwenden.", en: "Add a picture, and everybody here can use it in messages." }
+pub const NONE_YET: lang.Text = lang.Text { de: "Wer den Server verwaltet, kann welche hinzufügen.", en: "Whoever manages the server can add some." }
+pub const FULL: lang.Text = lang.Text { de: "Mehr als 50 Emojis gehen nicht. Lösche zuerst eins.", en: "A server can have 50 emoji. Delete one first." }
+pub const DROP_ABOUT: lang.Text = lang.Text { de: "Reaktionen damit verschwinden, und in Nachrichten steht nur noch sein Name.", en: "Reactions with it disappear, and messages only show its name." }
+pub const TAKEN: lang.Text = lang.Text { de: "Ein anderes Emoji heißt schon so.", en: "Another emoji already has this name." }
+pub const LETTERS: lang.Text = lang.Text { de: "2 bis 32 Zeichen: Buchstaben ohne Umlaute, Ziffern und _.", en: "2 to 32 characters: letters without accents, digits and _." }
+pub const MOVES: lang.Text = lang.Text { de: "Ein bewegtes Emoji darf höchstens 128 × 128 Pixel, 256 KB und 200 Einzelbilder haben.", en: "A moving emoji can have at most 128 × 128 pixels, 256 KB and 200 frames." }
+
+pub fn name_of(l: model.Language, name: str) -> str { match l { .German => "Name von :$name:", .English => "Name of :$name:" } }
+pub fn drop(l: model.Language, name: str) -> str { match l { .German => ":$name: löschen", .English => "Delete :$name:" } }
+pub fn drop_it(l: model.Language, name: str) -> str { match l { .German => ":$name: löschen?", .English => "Delete :$name:?" } }
+pub fn by(l: model.Language, who: str) -> str { match l { .German => "von $who", .English => "by $who" } }
+pub fn added(l: model.Language, name: str) -> str { match l { .German => ":$name: ist da.", .English => ":$name: is here." } }
+pub fn coming(l: model.Language, n: u64) -> str { match l { .German => if n == 1 { "Ein Bild wird hochgeladen." } else { "$n Bilder werden hochgeladen." }, .English => if n == 1 { "Uploading one picture." } else { "Uploading $n pictures." } } }

@@ -33,6 +33,7 @@ pub struct State {
     outline: model.Outline = .Empty
     edit: Edit = Edit {}
     face: Faces = Faces {}
+    emojis: Emojis = Emojis {}
     asking: Asking = Asking {}
     desk: Desk = Desk {}
     finding: Finding = Finding {}
@@ -89,6 +90,7 @@ pub enum Msg {
     List(ListMsg)
     Edit(EditMsg)
     Face(FaceMsg)
+    Emoji(EmojiMsg)
     Ask(AskMsg)
     Find(FindMsg)
     Home(HomeMsg)
@@ -111,7 +113,7 @@ pub enum Msg {
 }
 
 impl view.Typed for Msg {
-    fn with_text(move m: Msg, text: str) -> Msg { match move m { .Name { .. } => .Name { text: text.clone() }, .Invite(x) => .Invite(x.with_text(text)), .Give(x) => .Give(x.with_text(text)), .Call(x) => .Call(x.with_text(text)), .List(x) => .List(x.with_text(text)), .Template(x) => .Template(x.with_text(text)), .Plan(x) => .Plan(x.with_text(text)), .Rail(x) => .Rail(x.with_text(text)), .Edit(x) => .Edit(x.with_text(text)), .Face(x) => .Face(x.with_text(text)), .Ask(x) => .Ask(x.with_text(text)), .Find(x) => .Find(x.with_text(text)), .Home(x) => .Home(x.with_text(text)), other => other } }
+    fn with_text(move m: Msg, text: str) -> Msg { match move m { .Name { .. } => .Name { text: text.clone() }, .Invite(x) => .Invite(x.with_text(text)), .Give(x) => .Give(x.with_text(text)), .Call(x) => .Call(x.with_text(text)), .List(x) => .List(x.with_text(text)), .Template(x) => .Template(x.with_text(text)), .Plan(x) => .Plan(x.with_text(text)), .Rail(x) => .Rail(x.with_text(text)), .Edit(x) => .Edit(x.with_text(text)), .Face(x) => .Face(x.with_text(text)), .Emoji(x) => .Emoji(x.with_text(text)), .Ask(x) => .Ask(x.with_text(text)), .Find(x) => .Find(x.with_text(text)), .Home(x) => .Home(x.with_text(text)), other => other } }
 }
 
 pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
@@ -169,6 +171,7 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
         .Rail(x) => on_rail(mut s, move x, mut c)
         .Edit(x) => on_edit(mut s, move x, mut c)
         .Face(x) => on_face(mut s, move x, mut c)
+        .Emoji(x) => on_emoji(mut s, move x, mut c)
         .Ask(x) => on_ask(mut s, move x, mut c)
         .Find(x) => on_find(mut s, move x, mut c)
         .Home(x) => on_home(mut s, move x, mut c)
@@ -232,7 +235,7 @@ fn free_name(c: app.base.Core, r: model.Room) -> str {
 }
 
 pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
-    if hear_face(mut s, news, mut c) { return }
+    if hear_face(mut s, news, mut c) || hear_emoji(mut s, news, mut c) { return }
     match news {
         .Yes { command: .Server(cmd), reply } => {
             match reply {

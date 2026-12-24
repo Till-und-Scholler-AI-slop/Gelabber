@@ -24,10 +24,20 @@ priv fn keep(part: str, path: str, claimed: str) -> Kept needs { std.sys.Fs } fa
     }
 }
 
-priv fn cut_out(from: str, to: str, part: model.Profile.Part, cut: Option<model.Cut>) -> Kept needs { std.sys.Fs } fails { model.Refusal } {
+/// What becomes of a picture that is stored already.
+priv enum Remake {
+    Cut { part: model.Profile.Part, cut: Option<model.Cut> }
+    Shrink
+}
+
+/// Keeps what becomes of the file at `from`.
+priv fn remade(from: str, to: str, how: Remake) -> Kept needs { std.sys.Fs } fails { model.Refusal } {
     try {
         let bytes = std.sys.Fs.read(from)?
-        let got = upload.cut(bytes, part, cut)?
+        let got = match how {
+            .Cut { part, cut } => upload.cut(bytes, part, cut)?
+            .Shrink => upload.shrink(bytes)?
+        }
         write("$to.part", got.bytes)?
         finish("$to.part", to, got)?
     } catch {

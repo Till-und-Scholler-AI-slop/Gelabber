@@ -140,7 +140,7 @@ fn react_last(mut s: State, emoji: str, mut c: app.base.Core) {
     if c.room is .Some(r) && c.histories.get_view(r) is .Some(h) { for x in h.rows { if !c.folds(r, x.message.author, x.message.id) { last = .Some(x.message.clone()) } } }
     let .Some(m) = last else { return c.fault(c.t(lang.messages.NO_MESSAGE)) }
     if !may(c, m).react { return c.fault(c.t(lang.messages.NO_REACTING)) }
-    if !m.reactions.any({ r => r.emoji == emoji && r.mine }) { react(mut s, m.id, emoji, mut c) }
+    if !m.reactions.any({ r => model.Emoji.same(r.emoji, emoji) && r.mine }) { react(mut s, m.id, emoji, mut c) }
     clear_draft(mut s, mut c)
 }
 

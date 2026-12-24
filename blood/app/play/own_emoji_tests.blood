@@ -1,0 +1,135 @@
+/// The emoji of a server's own, from the settings to messages, reactions and suggestions.
+namespace app.play
+
+priv fn with_emoji() -> Sample {
+    let s = sample()
+    s.draw_emoji()
+    s
+}
+
+priv fn emoji_page(move s: Sample) -> Play {
+    let sofa = s.sofa
+    Play.start(move s.fake, app.base.Begin { path: "/s/${sofa.n}/settings/emoji", ..begin_wide() })
+}
+
+priv fn emoji_names(p: Play, id: model.Id<model.Server>) -> Vec<str> {
+    for s in p.fake.servers { if s.id == id { return [e.name.clone() for e in s.emoji.all] } }
+    []
+}
+
+/// How often the picture of this emoji stands in what people wrote or in a chip.
+priv fn drawn(n: view.Node, id: i64) -> u64 {
+    let out: u64 = if n.kind is .Emoji && n.href.starts_with("/api/files/$id") { 1 } else { 0 }
+    for k in n.kids { out += drawn(k, id) }
+    out
+}
+
+test "SRV-206 a manager adds an emoji, named after its file and different from the others" {
+    let s = with_emoji()
+    let sofa = s.sofa
+    let p = emoji_page(move s)
+    assert p.says("5 / 50")
+    p.pick("Emoji hinzufügen", "Katze.png")
+    assert emoji_names(p, sofa).contains("Katze_2") && p.says(":Katze_2: ist da.") && p.says("6 / 50")
+    p.pick("Emoji hinzufügen", "ß.png")
+    assert emoji_names(p, sofa).contains("emoji")
+    // What is no picture goes nowhere.
+    p.pick("Emoji hinzufügen", "liste.txt")
+    assert emoji_names(p, sofa).len() == 7
+}
+
+test "SRV-206 the page says why there is no room for another one" {
+    let s = with_emoji()
+    let sofa = s.sofa
+    for x in mut s.fake.servers {
+        if x.id == sofa { for n in 0i64..45 { x.emoji = x.emoji.with(model.Emoji { id: model.Id<model.File> { n: 9_400 + n }, name: "n$n" }) } }
+    }
+    let p = emoji_page(move s)
+    assert p.says("50 / 50") && p.says("Mehr als 50 Emojis gehen nicht.") && !p.has("Emoji hinzufügen")
+}
+
+test "SRV-207 a name is stored when its field is left, and a wrong one says why" {
+    let s = with_emoji()
+    let (sofa, general) = (s.sofa, s.general)
+    s.use_emoji()
+    let p = emoji_page(move s)
+    for (typed, why) in [("Party", "Ein anderes Emoji heißt schon so."), ("süß", "2 bis 32 Zeichen")] {
+        p.type_into("Name von :katze:", typed)
+        p.at(p.control("Name von :katze:"), .Settle, typed)
+        assert p.says(why) && emoji_names(p, sofa).contains("katze")
+    }
+    p.type_into("Name von :katze:", "kater")
+    p.at(p.control("Name von :katze:"), .Settle, "kater")
+    assert emoji_names(p, sofa).contains("kater") && !p.says("2 bis 32 Zeichen")
+    // An old message shows the picture under its new name.
+    go(mut p, "/s/${sofa.n}/c/${general.n}")
+    assert drawn(p.app.screen.root, CAT) == 3 && p.says(":kater:") && !p.says(":katze:")
+}
+
+test "SRV-208 deleting asks first, takes the reactions away, and messages keep the name" {
+    let s = with_emoji()
+    let (sofa, general) = (s.sofa, s.general)
+    s.use_emoji()
+    let p = emoji_page(move s)
+    p.press(":katze: löschen")
+    assert p.says("Reaktionen damit verschwinden") && emoji_names(p, sofa).contains("katze")
+    p.press("Löschen")
+    assert !emoji_names(p, sofa).contains("katze")
+    go(mut p, "/s/${sofa.n}/c/${general.n}")
+    assert drawn(p.app.screen.root, CAT) == 0 && p.says("danach schlafen :katze:, wie immer.")
+    assert looks_in(p.app.screen.root, "reaction-count") == 1
+}
+
+test "SRV-209 every member sees the emoji with who added them, and changes nothing" {
+    let s = with_emoji()
+    s.fake.me = .Some(s.till)
+    let p = emoji_page(move s)
+    assert p.says(":katze:") && p.says("von Mira Lang") && !p.has("Emoji hinzufügen") && !p.has(":katze: löschen") && !p.has("Name von :katze:")
+}
+
+test "MSG-095 own emoji come first after a colon, and their name becomes the emoji" {
+    let s = with_emoji()
+    let p = open(mut s)
+    draft(mut p, "Na :kat")
+    p.press("katze")
+    assert p.field(FIELD) == "Na :katze: "
+    p.press("Senden")
+    assert sent(p)[0].1 == "Na <:katze:$CAT>"
+    draft(mut p, "Und :PARTY: ganz ohne Liste")
+    p.press("Senden")
+    assert sent(p)[1].1 == "Und <:Party:$PARTY> ganz ohne Liste"
+}
+
+test "MSG-097 own emoji are pictures in messages and reactions of their server, large when they stand alone, and names elsewhere" {
+    let s = with_emoji()
+    let (mira, trips) = (s.mira, s.trips)
+    s.use_emoji()
+    let _ = s.fake.write(mira, trips, "Hier nicht: <:katze:$CAT>")
+    let p = open(mut s)
+    // Twice in texts and once under a message.
+    assert drawn(p.app.screen.root, CAT) == 3 && looks_in(p.app.screen.root, "text-big") == 1
+    p.press("Klettergruppe Nord")
+    p.press("touren")
+    assert p.says("Hier nicht: :katze:") && drawn(p.app.screen.root, CAT) == 0
+}
+
+test "MSG-097 the picker has the emoji of the server, for a reaction too" {
+    let s = with_emoji()
+    let p = open(mut s)
+    p.context("Passt mir auch")
+    p.press("Reagieren")
+    p.press(":Party:")
+    assert p.fake.asked.any({ x => x is .Message(.React { emoji, .. }) && emoji == "<:Party:$PARTY>" })
+    assert drawn(p.app.screen.root, PARTY) == 1
+}
+
+test "MSG-097 a moving emoji rests where somebody wants no movement" {
+    for plays in [true, false] {
+        let s = with_emoji()
+        s.use_emoji()
+        s.fake.taste.plays = plays
+        assert is_drawn(open(mut s).app.screen.root) == !plays
+    }
+}
+
+priv fn is_drawn(n: view.Node) -> bool { n.kind is .Emoji && n.href == "/api/files/$PARTY?small=0" || n.kids.any({ k => is_drawn(k) }) }

@@ -34,6 +34,7 @@ pub fn looks() -> Vec<kit.Look> {
         kit.Look { name: "spoiler-block", is: kit.Style { max_w: 720, pad: kit.sides(8, 4), radius: .Md, bg: .Field } }
         kit.Look { name: "spoiler-cover", is: kit.Style { h: .Px(32), pad: kit.sides(12, 0), radius: .Md, bg: .Field, ink: .Muted, text: .Label, reads: true, justify: .Center, hover: kit.OVER } }
         kit.Look { name: "emoji", is: kit.Style {} }
+        kit.Look { name: "own-emoji", is: kit.Style {} }
     ]
     for i in 0..kit.ROLES.len() { out.push(kit.Look { name: "mention-${i + 1}", is: kit.Style { radius: .Sm, bg: .TintAccent, ink: kit.ROLES[i], strong: true } }) }
     out

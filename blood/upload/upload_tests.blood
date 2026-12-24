@@ -237,6 +237,24 @@ test "ACC-132 ACC-138 a profile picture is the chosen square at 256 points, and 
     }
 }
 
+test "SRV-206 a picture becomes an emoji of 128 points at most in its own proportions, and one that moves is taken only when it is small" {
+    provide { std.sys.Host } {
+        let photo = fixture("photo.jpg")?
+        let raw = take(photo, "image/jpeg")?
+        let made = shrink(photo)?
+        let (w, h) = (made.look.width, made.look.height)
+        assert std.num.max(w, h) == std.num.min(std.num.max(raw.look.width, raw.look.height), 128) && (w * raw.look.height - h * raw.look.width).abs() <= std.num.max(raw.look.width, raw.look.height)
+        assert !made.look.moves && made.small.is_empty() && made.bytes.len().to_i64() <= model.EMOJI_BYTES_MOST
+        let film = fixture("moving.gif")?
+        let was = take(film, "image/gif")?
+        let got = try shrink(film)
+        if was.look.width <= 128 && was.look.height <= 128 {
+            assert got is .Ok(t) && t.look.moves && t.bytes == was.bytes && t.small.len() == 1 && mime_of(t.small[0]) != "image/gif"
+        } else { assert got is .Err(.File(.Moves)) }
+        assert (try shrink(std.bytes.of_str("no picture"))) is .Err(.File(.NotWhatItSays))
+    }
+}
+
 test "ACC-133 ACC-134 a small square that moves is kept as it is with its first frame beside it, any other is refused" {
     provide { std.sys.Host } {
         let b = fixture("moving.gif")?

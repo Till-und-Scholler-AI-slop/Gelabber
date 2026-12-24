@@ -58,7 +58,7 @@ fn tag_dialog(s: State, c: app.base.Core, t: Tagging, phone: bool, mut b: view.B
         b.el(.Row, "tags-pick") { mut b =>
             if !t.emoji.is_empty() { b.words(.Para, "tags-emoji", t.emoji) }
             let key = view.key_of("tags.emoji")
-            kit.popover_button(mut b, kit.Button { label: c.t(lang.forums.TAG_EMOJI), icon: "react" }, key) { mut b => app.text.picker(mut b, c, s.used, key) { emoji => Msg.TagEmoji(emoji.clone()) } }
+            kit.popover_button(mut b, kit.Button { label: c.t(lang.forums.TAG_EMOJI), icon: "react" }, key) { mut b => app.text.picker(mut b, c, s.used, .None, key) { emoji => Msg.TagEmoji(emoji.clone()) } }
             if !t.emoji.is_empty() { kit.button(mut b, kit.Button { label: c.t(lang.forums.TAG_NO_EMOJI), tone: .Bare, icon: "close", words: false }, Msg.TagEmoji("")) }
         }
         kit.dialog_end(mut b, phone, c.t(lang.CANCEL), Msg.Shut, kit.Button { label: c.t(lang.SAVE), tone: .Main, flags: view.SENDS | (if t.busy { view.BUSY } else { 0 }) }, Msg.PutTag)

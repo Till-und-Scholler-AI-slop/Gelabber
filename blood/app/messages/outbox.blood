@@ -27,9 +27,10 @@ pub fn ready(s: State, room: model.Id<model.Room>) -> bool {
     !app.files.broken(files) && (!text.trim().is_empty() || !files.is_empty()) && kit.count(text) <= model.MESSAGE_TEXT_MOST
 }
 
-/// The text as it goes out: names of emoji become emoji.
-fn converted(c: app.base.Core, text: str) -> str {
-    if c.emoji is .Some(t) { t.convert(text, c.language, [], c.chose("smileys", false)) } else { text.clone() }
+/// The text as it goes out: names of emoji become emoji, those of the server it goes to first.
+fn converted(c: app.base.Core, server: Option<model.Id<model.Server>>, text: str) -> str {
+    let own: Vec<mark.OwnEmoji> = [mark.OwnEmoji { id: e.id.n, name: e.name.clone() } for e in c.emoji_of(server).all]
+    if c.emoji is .Some(t) { t.convert(text, c.language, own, c.chose("smileys", false)) } else { text.clone() }
 }
 
 /// `sure` answers the question about `@everyone`.
@@ -38,7 +39,7 @@ fn send(mut s: State, room: model.Id<model.Room>, sure: bool, mut c: app.base.Co
     if !ready(s, room) || !may_write(c, room) { return }
     let now = s.drafts.lookup(room) ?? Draft {}
     let files = app.files.pile(s.files, room)
-    let what = plan(converted(c, now.text.source()), !files.is_empty(), ways(c))
+    let what = plan(converted(c, server_of(c, room), now.text.source()), !files.is_empty(), ways(c))
     if run(mut s, what, mut c) { return }
     let words = match what { .Say(x) => x.clone(), _ => "" }
     if !sure {
@@ -75,7 +76,7 @@ fn send(mut s: State, room: model.Id<model.Room>, sure: bool, mut c: app.base.Co
 /// Gives the text and the files of a new post to `app.forums`, as soon as every file is there.
 fn compose(mut s: State, room: model.Id<model.Room>, sure: bool, mut c: app.base.Core) {
     if app.files.broken(app.files.pile(s.files, room)) || !may_write(c, room) { return }
-    let words = converted(c, (s.drafts.lookup(room) ?? Draft {}).text.source())
+    let words = converted(c, server_of(c, room), (s.drafts.lookup(room) ?? Draft {}).text.source())
     if !sure {
         s.calling = crowd_of(c, room, words)
         if s.calling.is_some() { return }
