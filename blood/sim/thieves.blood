@@ -15,11 +15,17 @@ fn Ledger.remember(mut l: Ledger, by: str, c: model.Command) {
     l.loot.insert(kind, move some)
 }
 
-/// All numbers in a text that are long enough for an id.
+/// All numbers that are long enough for an id, without those in texts: a link that somebody writes
+/// names a room too.
 fn ids_in(json: str) -> Vec<i64> {
     let out: Vec<i64> = []
     let run = ""
+    let inside = false
+    let escaped = false
     for c in "$json ".chars() {
+        if c == '"' && !escaped { inside = !inside }
+        escaped = c == '\\' && !escaped
+        if inside { continue }
         if c >= 48 && c <= 57 {
             std.text.push_scalar(mut run, c)
             continue

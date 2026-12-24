@@ -309,6 +309,7 @@ priv fn Device.perform(mut d: Device, now: i64, move f: app.base.Fx) needs { Air
             let _ = d.files.remove(file)
             d.inputs.push(.Http { tag: move tag, status: if text.is_some() { 200 } else { 0 }, body: text ?? "" })
         }
+        .Note { file, name, text } => d.files.insert(move file, Pick { name: move name, mime: "text/plain", bytes: std.bytes.of_str(text) })
         // There is no key, no camera and nothing to take a colour from.
         .Passkey { tag, .. } | .Scan { tag, .. } | .Dropper { tag } => d.inputs.push(.Http { tag: move tag, status: 0, body: "" })
         .AskNotices => d.inputs.push(.Notices { may: .No })
@@ -360,8 +361,11 @@ pub fn Device.calm(mut d: Device, now: i64) needs { Air } {
     // A theme that somebody tries or edits, and whatever else is not stored yet.
     d.app.s.settings.trying = .None
     d.app.s.core.toasts = []
+    d.app.s.core.view_normally()
     d.app.s.core.news.push(.Discard)
     d.app.s.core.leaving = .None
+    // The list of devices says when each was used last. It is as old as the page.
+    d.app.s.core.news.push(.Event(.Account(.Security)))
     d.app.input(now, .Timer { tag: "sim" })
     d.app.s.settings.edit = .None
     d.app.s.settings.shown = 0
@@ -369,8 +373,11 @@ pub fn Device.calm(mut d: Device, now: i64) needs { Air } {
     d.app.s.calls.writes = .None
     d.app.s.calls.over = .None
     d.app.s.roles.undo = .None
+    d.app.s.roles.role = .None
+    d.app.s.roles.inside = false
     d.app.s.roles.ticked = []
     d.app.s.moderation.members = app.moderation.Members { came: d.app.s.moderation.members.came.clone() }
+    d.app.s.messages.back = []
     d.app.s.search = app.search.State { recent: d.app.s.search.recent.clone() }
     d.app.s.notify.inbox.tab = .Unread
     d.app.s.notify.telling.cards = []
@@ -426,8 +433,9 @@ fn Device.begins_early(d: Device) -> bool {
 }
 
 pub fn Device.to_newest(mut d: Device, now: i64) needs { Air } {
-    let id = with_look(d.app.screen.root, "to-newest")
-    if id != 0 { let _ = d.act(now, id, .Press, "") }
+    // The button back to where somebody came from has the same look and stands before it.
+    let row = with_look(d.app.screen.root, "to-newest")
+    if d.app.screen.root.at(row) is .Some(n) && !n.kids.is_empty() { let _ = d.act(now, n.kids[n.kids.len() - 1].id, .Press, "") }
 }
 
 priv fn with_look(n: view.Node, look: str) -> u32 {

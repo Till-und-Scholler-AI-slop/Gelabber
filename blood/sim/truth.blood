@@ -98,6 +98,7 @@ fn check_device(mut t: Town, mut e: edge.Edge, i: u64) needs { Works, Fate } fai
     if leads != path { t.report.bad.push("$me is at $path, and a new start at $from leads to $leads") }
     for d in [i, at] { t.devices[d].to_newest(srv.live.now_ms()) }
     if !rest(mut t, mut e)? { return }
+    if t.devices[i].app.s.core.room is .Some(id) && t.devices[i].app.s.core.room_at(id) is .Some(r) { compare_messages(mut t, i, at, r) }
     compare_screens(mut t, i, at, path)
     for r in t.devices[at].app.s.core.rooms.clone() {
         if !t.report.bad.is_empty() { break }
@@ -109,6 +110,7 @@ fn check_device(mut t: Town, mut e: edge.Edge, i: u64) needs { Works, Fate } fai
         for d in [i, at] { t.devices[d].to_newest(srv.live.now_ms()) }
         if !rest(mut t, mut e)? { break }
         compare_history(mut t, e, i, r)?
+        compare_messages(mut t, i, at, r)
         compare_screens(mut t, i, at, r.name)
     }
     for o in t.devices[i].app.s.messages.outgoing {
@@ -199,9 +201,29 @@ fn compare_history(mut t: Town, e: edge.Edge, i: u64, r: model.Room) needs { sql
     if h.newer || h.older != (first > 0) { t.report.bad.push("${who(t, i)} is wrong about what more there is in ${r.name}") }
 }
 
+/// The same about every message that both have: files, reactions, what it answers, whom it calls.
+fn compare_messages(mut t: Town, i: u64, at: u64, r: model.Room) {
+    let bad: Vec<str> = []
+    if t.devices[i].app.s.core.histories.get_view(r.id) is .Some(mine) && t.devices[at].app.s.core.histories.get_view(r.id) is .Some(fresh) {
+        for e in mine.rows {
+            if fresh.at(e.message.id) is .Some(m) && m != e.message { bad.push("${who(t, i)} has in ${r.name}\n    ${e.message}\n  and would have\n    $m") }
+        }
+    }
+    for b in bad { t.report.bad.push(b.clone()) }
+}
+
 fn compare_screens(mut t: Town, i: u64, at: u64, room: str) needs { Air } {
     // Where the new messages begin stays as it was when this person came, so a new start has its line elsewhere.
-    for d in [i, at] { t.devices[d].draw_line(srv.live.now_ms(), t.devices[i].app.s.core.line) }
+    for d in [i, at] {
+        // A card tells for some seconds what just happened.
+        t.devices[d].app.s.notify.telling.cards = []
+        t.devices[d].draw_line(srv.live.now_ms(), t.devices[i].app.s.core.line)
+    }
+    // The emoji beside a message follow what this device used last. The other one draws all anew for
+    // them, and this one does not, so that a row that it forgot to draw again shows.
+    t.devices[at].app.s.messages.quick = t.devices[i].app.s.messages.quick.clone()
+    t.devices[at].app.s.core.rev += 1
+    t.devices[at].draw_line(srv.live.now_ms(), t.devices[i].app.s.core.line)
     let (mine, fresh) = (Page.of(t.devices[i].app.screen.root), Page.of(t.devices[at].app.screen.root))
     let me = who(t, i)
     // Only the device itself shows its call.

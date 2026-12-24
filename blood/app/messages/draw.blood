@@ -74,6 +74,11 @@ fn top(s: State, c: app.base.Core, room: model.Room, h: app.base.History, mut b:
 fn stamp(s: State, c: app.base.Core, h: app.base.History, i: u64) -> u64 {
     let id = h.rows[i].message.id
     let x = view.mix(view.mix(c.rev, h.rows[i].rev), if follows(c, h, i) { 1 } else { 2 })
+    // A timeout ends without any news, and then the buttons come back.
+    let can = may(c, h.rows[i].message)
+    x = view.mix(x, (if can.write { 1 } else { 0 }) + (if can.edit { 2 } else { 0 }) + (if can.delete { 4 } else { 0 }) + (if can.react { 8 } else { 0 }))
+    // Somebody comes back to a conversation and the emoji beside its messages are others.
+    for emoji in s.quick { x = view.mix(x, view.key_of(emoji)) }
     if first_new(c, h, i) { x = view.mix(x, 6) }
     for e in s.edits {
         if e.id != id { continue }
@@ -339,7 +344,7 @@ fn outgoing(c: app.base.Core, o: Outgoing, joins: bool, mut b: view.Build<Msg>) 
         if o.failed is .Some(r) {
             b.words(.Alert, "field-error", "${c.t(lang.messages.NOT_SENT)}. ${c.why(r)}")
             b.el(.Row, "message-again") { mut b =>
-                if helps(r) { kit.button(mut b, kit.Button { label: c.t(lang.messages.SEND_AGAIN), small: true, icon: "retry" }, Msg.Again { key: key.clone() }) }
+                if helps(r) && may_send(c, o) { kit.button(mut b, kit.Button { label: c.t(lang.messages.SEND_AGAIN), small: true, icon: "retry" }, Msg.Again { key: key.clone() }) }
                 kit.button(mut b, kit.Button { label: c.t(lang.messages.EDIT), small: true, tone: .Bare, icon: "edit" }, Msg.TakeBack { key: key.clone() })
                 kit.button(mut b, kit.Button { label: c.t(lang.messages.DISCARD), tone: .Bare, small: true }, Msg.Discard { key: key.clone() })
             }

@@ -329,6 +329,7 @@ pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
             s.offers = false
             s.calling = .None
             settle_in(mut s, room, mut c)
+            follow_pins(mut s, mut c)
             // On a phone the cursor would bring up the keyboard over the messages.
             if !c.coarse { c.fx.push(.Write) }
         }
@@ -348,7 +349,7 @@ pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
         .No { command: .Message(cmd), refusal } => refused(mut s, cmd, refusal, mut c)
         .Event(.Message(e)) => happened(mut s, e, mut c)
         .Http { tag, status, body } => {
-            if tag.starts_with(UPLOAD) { uploaded(mut s, tag[UPLOAD.len()..tag.len()].clone(), status, body, c) }
+            if tag.starts_with(UPLOAD) { uploaded(mut s, tag[UPLOAD.len()..tag.len()].clone(), status, body, mut c) }
             if tag == EMOJI && status == 200 {
                 c.emoji = .Some(mark.EmojiTable.read(body))
                 c.rev += 1

@@ -14,6 +14,7 @@ fn change_draft(mut s: State, mut c: app.base.Core, change: (mut Draft) -> ()) {
     let d = s.drafts.remove(r) ?? Draft {}
     change(mut d)
     d.wrong = .None
+    d.leaves = false
     d.at_ms = c.now_ms
     if !d.is_empty() { s.drafts.insert(r, move d) }
     keep_soon(s, mut c)
@@ -40,12 +41,39 @@ fn send(mut s: State, sure: bool, mut c: app.base.Core) {
     let what = plan(converted(c, now.text.source()), !now.files.is_empty())
     if run(mut s, what, mut c) { return }
     let words = match what { .Say(x) => x.clone(), _ => "" }
-    if !sure && crowd_of(c, room, words) is .Some(n) {
-        s.calling = .Some(n)
-        return
+    if !sure {
+        s.calling = crowd_of(c, room, words)
+        if s.calling.is_some() { return }
     }
-    let d = s.drafts.remove(room) ?? Draft {}
     s.offers = false
+    if goes_up_again(mut s, room, mut c) { return }
+    depart(mut s, room, words, mut c)
+    if s.drafts.contains(room) { return }
+    to_newest(mut s, mut c)
+}
+
+/// The server has forgotten files that waited too long in the draft. They go up once more, and the
+/// message follows them.
+fn goes_up_again(mut s: State, room: model.Id<model.Room>, mut c: app.base.Core) -> bool {
+    let start: Vec<app.base.Fx> = []
+    let _ = s.drafts.modify(room) { mut d =>
+        for f in mut d.files {
+            if c.now_ms - f.made_ms < FILE_KEPT_MS { continue }
+            f.made = .None
+            f.sent = 0
+            d.leaves = true
+            start.push(upload_of(f.from))
+        }
+    }
+    for x in start { c.fx.push(x.clone()) }
+    !start.is_empty()
+}
+
+fn upload_of(p: app.base.Picked) -> app.base.Fx { .Upload { tag: "$UPLOAD${p.file}", file: p.file.clone(), path: "/api/files?name=${query(p.name)}" } }
+
+/// Makes a message of the draft and gives it to the server.
+fn depart(mut s: State, room: model.Id<model.Room>, words: str, mut c: app.base.Core) {
+    let d = s.drafts.remove(room) ?? Draft {}
     let clean = try model.Message.clean(words, d.files.len())
     match clean {
         .Err(r) => {
@@ -63,7 +91,6 @@ fn send(mut s: State, sure: bool, mut c: app.base.Core) {
             c.fx.push(.After { tag: SLOW.clone(), ms: SLOW_MS })
             pump(mut s, mut c)
             keep(s, mut c)
-            to_newest(mut s, mut c)
         }
     }
 }
@@ -140,6 +167,9 @@ fn not_sent(mut s: State, key: str, r: model.Refusal, mut c: app.base.Core) {
     keep(s, mut c)
 }
 
+/// Whether the person may write what this message holds now.
+fn may_send(c: app.base.Core, o: Outgoing) -> bool { c.may(o.room, .Write(rights.Letter { files: !o.files.is_empty() })) }
+
 /// Whether sending the same once more may work. A missing right or a wrong text stays wrong.
 pub fn helps(r: model.Refusal) -> bool { r is .TooOften { .. } | .Broken | .Denied(.TimedOut { .. }) | .Denied(.Waiting { .. }) }
 
@@ -172,11 +202,12 @@ fn take_back(mut s: State, key: str, mut c: app.base.Core) {
         c.open_room(o.room)
         let before = draft_of(s, c).text
         let text = app.text.Written.of(if before.is_empty() { o.text.clone() } else { "${o.text}\n${before.source()}" }, c)
+        let now = c.now_ms
         change_draft(mut s, mut c) { mut d =>
             d.text = text.clone()
             if o.answers.is_some() { d.answers = o.answers.clone() }
             for f in o.files {
-                if d.files.len() < model.MESSAGE_FILES_MOST { d.files.push(Attached { from: app.base.Picked { file: "sent.${f.id.n}", name: f.name.clone(), size: f.size, mime: f.mime.clone() }, made: .Some(f.clone()) }) }
+                if d.files.len() < model.MESSAGE_FILES_MOST { d.files.push(Attached { from: app.base.Picked { file: "sent.${f.id.n}", name: f.name.clone(), size: f.size, mime: f.mime.clone() }, made: .Some(f.clone()), made_ms: now }) }
             }
         }
         c.fx.push(.Write)
@@ -194,7 +225,7 @@ fn attach(mut s: State, json: str, mut c: app.base.Core) {
                 start.push(.Forget { file: p.file.clone() })
                 continue
             }
-            start.push(.Upload { tag: "$UPLOAD${p.file}", file: p.file.clone(), path: "/api/files?name=${query(p.name)}" })
+            start.push(upload_of(p))
             d.files.push(Attached { from: p.clone() })
         }
     }
@@ -220,7 +251,7 @@ fn query(s: str) -> str {
     out
 }
 
-fn uploaded(mut s: State, file: str, status: i64, body: str, c: app.base.Core) {
+fn uploaded(mut s: State, file: str, status: i64, body: str, mut c: app.base.Core) {
     let made: Option<model.File> = if status / 100 == 2 { (try std.json.decode<model.File>(body)).ok() } else { .None }
     let why: Option<str> = if made.is_some() { .None } else if status == 0 { .Some(c.t(lang.messages.UPLOAD_FAILED)) } else {
         .Some(match (try std.json.decode<model.Refusal>(body)).ok() { .Some(r) => lang.refusal(c.language, r), .None => c.t(lang.messages.UPLOAD_FAILED) })
@@ -229,8 +260,13 @@ fn uploaded(mut s: State, file: str, status: i64, body: str, c: app.base.Core) {
         for f in mut d.files {
             if f.from.file == file {
                 f.made = made.clone()
+                f.made_ms = c.now_ms
                 f.failed = why.clone()
             }
         }
+    }
+    for room in s.drafts.keys_view().to_vec() {
+        let d = s.drafts.lookup(room) ?? Draft {}
+        if d.leaves && ready(d) && plan(converted(c, d.text.source()), true) is .Say(words) { depart(mut s, room, words, mut c) }
     }
 }

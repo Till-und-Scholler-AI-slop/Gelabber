@@ -203,19 +203,12 @@ fn form(s: State, c: app.base.Core, phone: bool, label: str, hint: str, yes: str
     b.leave()
 }
 
-/// Whether members of this server give themselves roles.
-fn offers_roles(c: app.base.Core, id: model.Id<model.Server>) -> bool {
-    let .Some(r) = c.realms.get_view(id) else { return false }
-    for x in r.board.roles { if x.self_assignable { return c.viewed_as.is_none() } }
-    false
-}
-
 fn server_menu(c: app.base.Core, id: model.Id<model.Server>, mut b: view.Build<Msg>) {
     app.notify.rows(mut b, c, .Server(id)) { a => Msg.Notify(.Server(id), a) }
     kit.menu_line(mut b)
     if c.can(id, .ManageRooms) { kit.menu_item(mut b, "plus", c.t(lang.servers.NEW_ROOM), false, Msg.New(.NewRoom { kind: .Text })) }
     if c.can(id, .Invite) { kit.menu_item(mut b, "people", c.t(lang.invites.INVITE), false, Msg.Invite(.Give(id))) }
-    if offers_roles(c, id) { kit.menu_item(mut b, "shield", c.t(lang.roles.PICK_TITLE), false, Msg.PickRoles) }
+    if !c.pickable(id).is_empty() { kit.menu_item(mut b, "shield", c.t(lang.roles.PICK_TITLE), false, Msg.PickRoles) }
     if c.can(id, .Manage) || c.can(id, .ManageJoins) || c.can(id, .ReadSafety) { kit.menu_item(mut b, "settings", c.t(lang.servers.SETTINGS), false, Msg.Settings(id)) }
     if c.flags.lookup(id) is .Some(n) && n > 0 { kit.menu_item(mut b, "flag", lang.reports.open(c.language, n), false, Msg.Flags(id)) }
     if c.server_at(id) is .Some(s) && s.owner != c.me { kit.menu_item(mut b, "flag", "${c.t(lang.reports.SERVER)} …", false, Msg.Report(id)) }

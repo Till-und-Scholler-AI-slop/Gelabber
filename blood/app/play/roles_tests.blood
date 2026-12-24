@@ -352,3 +352,27 @@ test "SRV-101 SRV-102 a name in a conversation has the colour and the icon of th
     assert p.app.screen.root.find(.Heading, "Till 🎲") != 0 && p.app.screen.root.find(.Heading, "Ada") != 0
     assert r.games != r.moderation
 }
+
+test "roles to pick are offered to whoever may take one, not to the owner and not during a timeout" {
+    let (p, _) = open_roles(1280)
+    p.tell(.Went { path: "/" })
+    p.press("Servermenü")
+    assert !p.has("Rollen wählen")
+
+    let s = sample()
+    let r = s.roles()
+    s.fake.me = .Some(s.mira)
+    let (q, _) = open_with(move s, r.clone(), 1280)
+    q.tell(.Went { path: "/" })
+    q.press("Servermenü")
+    q.press("Rollen wählen")
+    q.press("Neuigkeiten")
+    assert q.is_on("Neuigkeiten")
+    let me = q.app.s.core.me
+    q.fake.put_timeout(0, me, NOW + 3_600_000)
+    q.tell(.Timer { tag: "" })
+    q.press_disabled("Neuigkeiten")
+    q.press("Fertig")
+    q.press("Servermenü")
+    assert !q.has("Rollen wählen")
+}

@@ -9,8 +9,13 @@ pub struct Attached {
     from: app.base.Picked
     sent: i64 = 0
     made: Option<model.File> = .None
+    /// When the server had it, by the clock of this device.
+    made_ms: i64 = 0
     failed: Option<str> = .None
 }
+
+/// The server deletes what nobody sends within an hour.
+const FILE_KEPT_MS: i64 = 50 * 60_000
 
 /// What stands in the composer of one room.
 pub struct Draft {
@@ -20,6 +25,8 @@ pub struct Draft {
     wrong: Option<model.Refusal> = .None
     /// When it changed last. Text and answer are kept for a week from then.
     at_ms: i64 = 0
+    /// Goes off by itself as soon as its files are there.
+    leaves: bool = false
 }
 
 /// Whether there is something that must not get lost.

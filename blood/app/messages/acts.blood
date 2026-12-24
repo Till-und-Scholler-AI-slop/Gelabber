@@ -12,11 +12,11 @@ fn reactions(s: State, c: app.base.Core, m: model.Message, mut b: view.Build<Msg
     for r in m.reactions {
         let names: Vec<str> = []
         for u in r.first { names.push(c.person(u)) }
-        let press = b.on(.Press, Msg.React { id: m.id, emoji: r.emoji.clone() })
-        let who = b.on(.Context, Msg.Reactors { id: m.id, emoji: r.emoji.clone() })
+        let on: Vec<view.On> = [b.on(.Context, Msg.Reactors { id: m.id, emoji: r.emoji.clone() })]
+        if r.mine || c.may(m.room, .React) { on.push(b.on(.Press, Msg.React { id: m.id, emoji: r.emoji.clone() })) }
         b.enter(view.Node {
             kind: .Button, look: if r.mine { "reaction-mine" } else { "reaction" }, key: view.key_of(r.emoji), flags: if r.mine { view.SELECTED } else { 0 }
-            label: lang.messages.reaction(c.language, emoji_name(c, r.emoji), r.count), more: [.Tip { text: lang.messages.reacted(c.language, names, r.count, emoji_name(c, r.emoji)) }], on: [press, who]
+            label: lang.messages.reaction(c.language, emoji_name(c, r.emoji), r.count), more: [.Tip { text: lang.messages.reacted(c.language, names, r.count, emoji_name(c, r.emoji)) }], on: move on
         })
         app.text.emoji(mut b, r.emoji)
         b.words(.Para, "reaction-count", "${r.count}")

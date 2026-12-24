@@ -81,8 +81,9 @@ priv fn forward(mut w: srv.live.World, who: srv.live.Actor, key: str, id: model.
 
 priv fn sent_before(w: srv.live.World, who: srv.live.Actor, key: str, room: model.Id<model.Room>) -> Option<model.Message> needs { sql.Db } fails { sql.Error, model.Refusal } {
     let .Some(made) = store.made_before(who.user, key)? else { return .None }
-    // Deleted meanwhile, or the key belongs to something else.
-    let .Some(m) = srv.post.find(model.Id<model.Message> { n: made })? else { fail .Bad { field: .Key, why: .Taken } }
+    // The client puts this in place of what it has, so nothing may be missing. No message: it was
+    // deleted meanwhile, or the key belongs to something else.
+    let .Some(m) = srv.post.shown(w, who.user, model.Id<model.Message> { n: made })? else { fail .Bad { field: .Key, why: .Taken } }
     if m.room != room { fail .Bad { field: .Key, why: .Taken } }
     .Some(m)
 }
