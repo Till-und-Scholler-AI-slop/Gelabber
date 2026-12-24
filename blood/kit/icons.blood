@@ -90,9 +90,34 @@ pub const ICONS: [(str, str); 85] = [
     ("upload", "M12 20V8M6 13l6-6 6 6M4 3h16")
 ]
 
+/// The app's mark, two speech bubbles on a tile, in the colourings that a person chooses from: the name,
+/// the tile, the bubble behind and the one in front.
+pub const LOGOS: [(str, str, str, str); 3] = [
+    ("amber", "#17191a", "#ea9d5d", "#f8f4ef")
+    ("light", "#f8f5f0", "#8d918e", "#17191a")
+    ("dark", "#17191a", "#8d918e", "#f8f5f0")
+]
+
+/// The mark in a field of 256 by 256. An unknown name gives the amber one.
+pub fn logo(which: str) -> str {
+    let at: u64 = 0
+    for i in 0..LOGOS.len() { if LOGOS[i].0 == which { at = i } }
+    let (tile, behind, front) = (LOGOS[at].1.clone(), LOGOS[at].2.clone(), LOGOS[at].3.clone())
+    "<rect x=\"8\" y=\"8\" width=\"240\" height=\"240\" rx=\"56\" fill=\"$tile\"/><path d=\"M76 52h69a32 32 0 0 1 32 32v24a32 32 0 0 1-32 32H85v30l-24-34a32 32 0 0 1-17-28V84a32 32 0 0 1 32-32z\" fill=\"$behind\"/><path d=\"M128 116h55a32 32 0 0 1 32 32v17a32 32 0 0 1-13 26l-22 32v-26h-52a32 32 0 0 1-32-32v-17a32 32 0 0 1 32-32z\" fill=\"$front\"/>"
+}
+
+/// The mark as an icon of the browser's sprite, `logo-amber` and so on.
+pub fn logo_symbol(which: str) -> str { "<symbol id=\"i-logo-$which\" viewBox=\"0 0 256 256\"><g stroke=\"none\">${logo(which)}</g></symbol>" }
+
 pub fn icon_path(name: str) -> Option<str> {
     for i in 0..ICONS.len() { if ICONS[i].0 == name { return .Some(ICONS[i].1.clone()) } }
     .None
+}
+
+/// Whether there is an icon or a colouring of the mark with this name.
+pub fn has_icon(name: str) -> bool {
+    for l in LOGOS { if name == "logo-${l.0}" { return true } }
+    icon_path(name).is_some()
 }
 
 /// The path of an icon in the browser's sprite and in the desktop's pictures.
@@ -100,6 +125,7 @@ pub fn icon_symbol(name: str, d: str) -> str { "<symbol id=\"i-$name\" viewBox=\
 
 /// A picture of one icon, for the desktop. `rgb` is the colour of its lines.
 pub fn icon_svg(name: str, rgb: u32) -> str {
+    if name.starts_with("logo-") { return "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 256 256\">${logo(name[5..])}</svg>" }
     let d = icon_path(name) ?? ""
     "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" width=\"24\" height=\"24\"><path d=\"$d\" fill=\"none\" stroke=\"${hex(rgb)}\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/></svg>"
 }

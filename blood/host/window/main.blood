@@ -157,7 +157,7 @@ fn run_with_devices(move l: Life, lock: std.os.Fd) needs { Machine, quic.Native,
     if std.sys.Env.var("GELABBER_SYNTHETIC") is .Some(_) {
         let stop: std.sync.Channel<bool> = std.sync.Channel.new(0)
         defer std.sync.Channel.release(move stop)
-        provide { media.host.Fake } {
+        provide { media.host.Fake, media.host.NoPrograms } {
             scope {
                 let time = fork { host.call.pretend(stop) }
                 defer {
@@ -167,7 +167,7 @@ fn run_with_devices(move l: Life, lock: std.os.Fd) needs { Machine, quic.Native,
                 provide { host.call.Pins, Glass.Plain } { run(move l, lock)? }
             }
         }
-    } else if std.os.target() is .MacOs { provide { media.mac.Mac } { provide { host.call.Pins, Glass.Mac } { run(move l, lock)? } } } else { provide { media.mac.Mac } { provide { host.call.Pins, Glass.Plain } { run(move l, lock)? } } }
+    } else if std.os.target() is .MacOs { provide { media.mac.Mac, media.mac.MacPrograms } { provide { host.call.Pins, Glass.Mac } { run(move l, lock)? } } } else { provide { media.mac.Mac, media.mac.MacPrograms } { provide { host.call.Pins, Glass.Plain } { run(move l, lock)? } } }
 }
 
 fn run(move l: Life, lock: std.os.Fd) needs { Machine, host.call.Machine, Glass } fails { std.sys.IoError, std.os.Errno } {
@@ -232,7 +232,7 @@ fn live(move l: Life, bells: Bells, lock: std.os.Fd) needs { Machine, host.call.
     if !start.link.is_empty() { let _ = news.try_send(.Called(.Open { link: start.link.clone() })) }
     bells.news.ring()
     scope {
-        let net = fork { network(at, orders, line, news, call, told, bells) }
+        let net = fork { network(at, folder, orders, line, news, call, told, bells) }
         let others = fork { listen("$folder/private", news, bells.news) }
         defer {
             hang_up(orders, line, call, bells)

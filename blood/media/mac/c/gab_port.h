@@ -43,6 +43,7 @@ static inline bool gab_signal_wait(gab_signal *g, uint64_t end_ns) {
 
 #elif defined(_WIN32)
 #define WIN32_LEAN_AND_MEAN
+#define COBJMACROS
 #include <windows.h>
 typedef SRWLOCK gab_lock;
 #define GAB_LOCK_INIT SRWLOCK_INIT

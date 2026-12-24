@@ -1,0 +1,65 @@
+/// The web client as an app of the system: what the person has to do for it in this browser.
+namespace app.desktop
+
+fn is_phone(c: app.base.Core, w: app.base.Web) -> bool { w.ios || c.system == "android" }
+
+/// Whether a page about something else should speak of it. A phone can always be told how; a browser on
+/// a computer is worth the room only while it offers to do it.
+fn worth_saying(c: app.base.Core) -> bool {
+    let .Some(w) = c.web else { return false }
+    !w.alone && (w.installed || is_phone(c, w) || w.secure && (w.can_ask || !(w.asked is .Not)))
+}
+
+/// The steps in this browser, one sentence each.
+fn ways(c: app.base.Core, w: app.base.Web) -> Vec<lang.Text> {
+    if w.installed || !w.secure || w.asked is .Yes | .Open { return [] }
+    if w.ios { return if w.engine is .Safari { [lang.install.SHARE, lang.install.ADD] } else { [lang.install.IN_SAFARI, lang.install.SHARE, lang.install.ADD] } }
+    if c.system == "android" { return [if w.can_ask { lang.install.ALSO_MENU } else { lang.install.IN_MENU }] }
+    if w.can_ask { return [] }
+    match w.engine {
+        .Chromium => [lang.install.ADDRESS_BAR]
+        .Safari => [lang.install.DOCK]
+        .Firefox => [if c.system == "windows" { lang.install.TASKBAR } else { lang.install.NO_FIREFOX }]
+        .Other => [lang.install.SOMEWHERE]
+    }
+}
+
+/// Everything about it: how it stands, the button, the steps.
+fn draw_install(c: app.base.Core, w: app.base.Web, mut b: view.Build<Msg>) {
+    let state: Option<lang.Text> = if w.installed { .Some(lang.install.DONE) } else if !w.secure { .Some(lang.install.NO_HTTPS) } else {
+        match w.asked { .Yes => .Some(lang.install.ACCEPTED), .No => .Some(lang.install.DECLINED), .Failed => .Some(lang.install.FAILED), .Open | .Not => .None }
+    }
+    if state is .Some(t) { b.words(.Status, "field-hint", c.t(t)) }
+    if !w.installed && w.secure && (w.can_ask || w.asked is .Open) {
+        b.el(.Row, "choices") { mut b => kit.button(mut b, kit.Button { label: c.t(lang.install.INSTALL), tone: .Main, icon: "download", flags: if w.asked is .Open { view.BUSY } else { 0 } }, Msg.ToSystem) }
+    }
+    let all = ways(c, w)
+    if all.is_empty() { return }
+    b.enter(view.Node { kind: .List, look: "steps", label: c.t(lang.install.TITLE) })
+    for i in 0..all.len() {
+        b.enter(view.Node { kind: .Item, look: "step", key: i + 1 })
+        b.run(if all.len() == 1 { c.t(all[i]) } else { "${i + 1}. ${c.t(all[i])}" })
+        b.leave()
+    }
+    b.leave()
+}
+
+/// The group in Settings, App.
+fn to_system(c: app.base.Core, w: app.base.Web, mut b: view.Build<Msg>) {
+    kit.group(mut b, kit.Group { title: c.t(lang.install.TITLE), text: c.t(if is_phone(c, w) { lang.install.WHY_PHONE } else { lang.install.WHY }), here: true }) { mut b => draw_install(c, w, mut b) }
+}
+
+/// The button on a page about something else, which opens the same in a dialog.
+pub fn draw_hint(c: app.base.Core, mut b: view.Build<Msg>) {
+    if worth_saying(c) { kit.button(mut b, kit.Button { label: c.t(lang.install.TITLE), tone: .Bare, small: true, icon: "download" }, Msg.Tell(true)) }
+}
+
+fn draw_telling(c: app.base.Core, mut b: view.Build<Msg>) {
+    let .Some(w) = c.web else { return }
+    let phone = c.shape is .Phone
+    kit.dialog(mut b, phone, c.t(lang.install.TITLE), Msg.Tell(false)) { mut b =>
+        b.words(.Para, "dialog-text", c.t(if is_phone(c, w) { lang.install.WHY_PHONE } else { lang.install.WHY }))
+        draw_install(c, w, mut b)
+        b.el(.Row, if phone { "sheet-end" } else { "dialog-end" }) { mut b => kit.button(mut b, kit.Button { label: c.t(lang.CLOSE), wide: phone }, Msg.Tell(false)) }
+    }
+}

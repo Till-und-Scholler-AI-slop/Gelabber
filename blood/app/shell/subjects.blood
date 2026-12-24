@@ -67,6 +67,8 @@ pub enum Msg {
     FinderTake(u64)
     OpenKeys
     OpenSettings
+    /// The channel of the own call.
+    OpenCall
     /// Folds the list of channels away, or brings it back.
     Fold
     NextRoom(i64)
@@ -150,7 +152,9 @@ pub fn update(mut s: State, move m: Msg) {
         }
         .FinderTake(i) => s.open_hit(i)
         .OpenKeys => s.core.go(.Settings { of: .You, section: "keys" })
-        .OpenSettings => s.core.open_settings()
+        // In a call it is the sound that somebody wants to change in a hurry.
+        .OpenSettings => if s.core.calls.place().is_some() { s.core.go(.Settings { of: .You, section: "audio" }) } else { s.core.open_settings() }
+        .OpenCall => { if s.core.calls.place() is .Some(room) { s.core.open_room(room) } }
         .Fold => s.core.fold()
         .NextRoom(by) => s.next_room(by)
         .NextUnread { by, called } => s.next_unread(by, called)
@@ -181,6 +185,7 @@ pub fn hear(mut s: State) {
             app.operator.hear(mut s.operator, n, mut s.core)
         }
     }
+    app.desktop.show(mut s.desktop, mut s.core)
 }
 
 /// What the frame itself does with a piece of news.
@@ -306,11 +311,11 @@ pub fn looks() -> Vec<kit.Look> {
     for l in app.text.looks() { out.push(l.clone()) }
     for l in app.messages.looks() { out.push(l.clone()) }
     for l in app.calls.looks() { out.push(l.clone()) }
+    for l in app.desktop.looks() { out.push(l.clone()) }
     for l in app.roles.looks() { out.push(l.clone()) }
     for l in app.moderation.looks() { out.push(l.clone()) }
     for l in app.reports.looks() { out.push(l.clone()) }
     for l in app.notify.looks() { out.push(l.clone()) }
-    for l in app.desktop.looks() { out.push(l.clone()) }
     for l in app.search.looks() { out.push(l.clone()) }
     for l in app.hits.looks() { out.push(l.clone()) }
     for l in app.parts.looks() { out.push(l.clone()) }

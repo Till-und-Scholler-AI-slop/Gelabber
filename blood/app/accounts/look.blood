@@ -3,6 +3,7 @@ namespace app.accounts
 pub fn looks() -> Vec<kit.Look> { [
     kit.Look { name: "enter", is: kit.Style { w: .Fill, h: .Fill, pad: kit.all(16), gap: 16, align: .Center, justify: .Center, scroll: true, bg: .Bg, ink: .Text, text: .Body } }
     kit.Look { name: "enter-card", is: kit.Style { w: .Fill, max_w: 400, gap: 16 } }
+    kit.Look { name: "enter-mark", is: kit.Style { row: true, w: .Fill, justify: .Center } }
     kit.Look { name: "enter-title", is: kit.Style { w: .Fill, text: .Display, center: true, pad: kit.Pad { b: 8 } } }
     kit.Look { name: "enter-name", is: kit.Style { w: .Fill, text: .Head } }
     kit.Look { name: "enter-told", is: kit.Style { w: .Fill, gap: 8 } }

@@ -35,6 +35,7 @@ pub const UNREAD_UP: lang.Text = lang.Text { de: "Voriger ungelesener Kanal", en
 pub const UNREAD_DOWN: lang.Text = lang.Text { de: "Nächster ungelesener Kanal", en: "Next unread channel" }
 pub const CALL_UP: lang.Text = lang.Text { de: "Voriger Kanal mit einer Erwähnung", en: "Previous channel with a mention" }
 pub const CALL_DOWN: lang.Text = lang.Text { de: "Nächster Kanal mit einer Erwähnung", en: "Next channel with a mention" }
+pub const TO_CALL: lang.Text = lang.Text { de: "Zum eigenen Anruf", en: "To your own call" }
 pub const SERVER_UP: lang.Text = lang.Text { de: "Voriger Server", en: "Previous server" }
 pub const SERVER_DOWN: lang.Text = lang.Text { de: "Nächster Server", en: "Next server" }
 pub const NEXT_PANE: lang.Text = lang.Text { de: "Zum nächsten Bereich des Fensters", en: "To the next pane of the window" }
@@ -61,3 +62,12 @@ pub const CONVERSATIONS: lang.Text = lang.Text { de: "Unterhaltungen", en: "Conv
 pub fn failed(l: model.Language, reference: str) -> str { match l { .German => "Der Server hatte einen Fehler. Wer ihn betreibt, findet ihn unter der Kennung $reference.", .English => "The server had an error. Whoever runs it finds it under the reference $reference." } }
 pub const COPY_REFERENCE: lang.Text = lang.Text { de: "Kennung kopieren", en: "Copy reference" }
 pub const NOTICES: lang.Text = lang.Text { de: "Hinweise", en: "Notices" }
+
+pub fn room_gone(l: model.Language, name: str) -> str { match l { .German => "Den Kanal #$name gibt es nicht mehr, oder du darfst ihn nicht mehr sehen.", .English => "The channel #$name is gone, or you may not see it any more." } }
+pub fn server_gone(l: model.Language, name: str) -> str { match l { .German => "Du bist nicht mehr auf $name, oder den Server gibt es nicht mehr.", .English => "You are no longer on $name, or the server is gone." } }
+pub fn put_out(l: model.Language, name: str, banned: bool) -> str {
+    match l {
+        .German => if banned { "Du wurdest von $name gebannt." } else { "Du wurdest von $name entfernt." }
+        .English => if banned { "You were banned from $name." } else { "You were removed from $name." }
+    }
+}

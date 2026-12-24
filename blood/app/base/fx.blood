@@ -32,6 +32,8 @@ pub enum Input {
     Newest { newest: bool }
     /// The window came to the front, or something else did.
     Front { front: bool }
+    /// Only a browser says this.
+    Web(Web)
     /// Whether the system shows notices of the program. Told when it changes.
     Notices { may: May }
     /// How the browser is signed up for pushes. Empty when it could not.
@@ -156,6 +158,8 @@ pub enum Fx {
     Call(CallOrder)
     /// Scrolls the node into sight as little as it takes, without giving it the focus.
     Near { node: u32 }
+    /// Opens the browser's question whether to install the page as an app. Only while `Web.can_ask` is true.
+    ToSystem
     /// A notice of the system. When several windows of a browser ask for the same, one of them shows it.
     Show(Banner)
     /// Lets the browser sign up for notices while the app is closed. Answers as `Input.Following`.

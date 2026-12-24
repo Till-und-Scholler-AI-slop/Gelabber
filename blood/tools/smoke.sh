@@ -51,7 +51,7 @@ rows=b"".join(b"\0"+random.randbytes(960) for _ in range(320))
 open(sys.argv[1],"wb").write(b"\x89PNG\r\n\x1a\n"+c(b"IHDR",struct.pack(">IIBBBBB",320,320,8,2,0,0,0))+c(b"IDAT",zlib.compress(rows))+c(b"IEND",b""))
 PY
 up=$(curl -s -b "$dir/till" -H 'Content-Type: image/png' --data-binary "@$dir/a.png" "$url/api/files?name=a.png")
-expect "upload" '{"id":*"mime":"image/png"*"width":320,"height":320}' "$up"
+expect "upload" '{"id":*"mime":"image/png"*"width":320,"height":320,*}' "$up"
 file=$(echo "$up" | python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])')
 curl -s -b "$dir/till" "$url/api/files/$file" | cmp - "$dir/a.png" && echo "ok: download"
 curl -s -b "$dir/till" -r 1000-1999 "$url/api/files/$file" | cmp - "$(tail -c +1001 "$dir/a.png" | head -c 1000 > "$dir/part"; echo "$dir/part")" && echo "ok: a part of it"

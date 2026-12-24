@@ -192,6 +192,7 @@ fn drawn(from: u32, mut v: veil.Veil, mut pixels: Vec<u8>) -> u32 needs { media.
 /// The devices as everything else sees them.
 layer Dressed: media.host.Devices needs { media.host.Devices, Wardrobe, std.sys.Clock } {
     fn list() -> Vec<media.host.Device> fails { media.host.Trouble } { media.host.Devices.list()? }
+    fn sound_can() -> media.host.SoundCan { media.host.Devices.sound_can() }
     fn sound_open(c: media.host.SoundConfig) -> u32 fails { media.host.Trouble } { media.host.Devices.sound_open(c)? }
     fn sound_write(sound: u32, pcm: [f32]) -> u64 fails { media.host.Trouble } { media.host.Devices.sound_write(sound, pcm)? }
     fn sound_read(sound: u32, mut pcm: [f32]) -> u64 fails { media.host.Trouble } { media.host.Devices.sound_read(sound, mut pcm)? }
@@ -221,6 +222,8 @@ layer Dressed: media.host.Devices needs { media.host.Devices, Wardrobe, std.sys.
     fn ask_for(what: media.host.Guarded) -> bool { media.host.Devices.ask_for(what) }
     fn screen_allowed() -> bool { media.host.Devices.screen_allowed() }
     fn screen_sources(own: bool) -> Vec<media.host.Source> fails { media.host.Trouble } { media.host.Devices.screen_sources(own)? }
+    fn screen_pick() -> media.host.Source fails { media.host.Trouble } { media.host.Devices.screen_pick()? }
+    fn screen_pick_end() { media.host.Devices.screen_pick_end() }
     fn capture_open(c: media.host.CaptureConfig) -> u32 fails { media.host.Trouble } {
         let id = media.host.Devices.capture_open(c)?
         if c.what is .Camera(_) { Wardrobe.on(id, now_us()) }
@@ -235,6 +238,7 @@ layer Dressed: media.host.Devices needs { media.host.Devices, Wardrobe, std.sys.
         }
     }
     fn capture_sound(screen: u32, mut stereo: [f32]) -> u64 fails { media.host.Trouble } { media.host.Devices.capture_sound(screen, mut stereo)? }
+    fn capture_hear(screen: u32, app: str) fails { media.host.Trouble } { media.host.Devices.capture_hear(screen, app)? }
     fn capture_stats(screen: u32) -> media.host.CaptureStats fails { media.host.Trouble } { media.host.Devices.capture_stats(screen)? }
     fn capture_close(screen: u32) {
         Wardrobe.off(screen)
