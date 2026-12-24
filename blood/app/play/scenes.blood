@@ -145,7 +145,7 @@ pub fn scenes() -> Vec<str> {
         "leave"
         "reactors"
         "files"
-        "cards"
+        "link-cards"
         "sounds"
         "recorder"
         "files-pane"
@@ -290,7 +290,7 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
     if name == "talk-old" { s.fill(400) }
     if name == "sounds" { s.show_sounds() }
     if name.starts_with("files") || name.starts_with("viewer") { s.show_files() }
-    if name == "cards" || name == "links-pane" { s.show_cards() }
+    if name == "link-cards" || name == "links-pane" { s.show_cards() }
     if name == "board" || name == "board-note" || name == "board-full" || name == "board-held" || name == "board-clear" { s.show_board() }
     if name == "board-full" { s.fake.board_full = true }
     if name == "board-held" {
@@ -440,7 +440,7 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
         "feedback-thread" => [.Press { name: "Verlauf ansehen" }]
         "members" => if b.width < 1120 { [.Press { name: "Mitglieder anzeigen" }] } else { [] }
         "call-person" => [.Press { name: "Mira Lang: Lautstärke und mehr" }]
-        "call-line" => [.Press { name: "Verbindung: gut · 53 ms · 0,4 % Verlust" }]
+        "call-line" => [.Press { name: "Verbindung: gut · 31 ms · 0,4 % Verlust" }]
         "call-pane" => if b.width < 720 { [] } else { [.Press { name: "Mikrofon einstellen" }] }
         "call-test" => [.Press { name: "Mikrofon testen" }]
         "unread-many" => [.Press { name: "pläne, ungelesen" }]
