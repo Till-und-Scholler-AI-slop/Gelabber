@@ -6,7 +6,7 @@
     const names = getComputedStyle(root).getPropertyValue('--lr-names').trim().split(' ')
     const hex = n => `#${n.toString(16).padStart(6, '0')}`, put = (name, value) => value ? root.style.setProperty(name, value) : root.style.removeProperty(name)
     names.forEach((name, i) => { put(`--lr-${name}`, dress.colors[i] === undefined ? '' : hex(dress.colors[i])); put(`--ls-${name}`, dress.side[i] === undefined ? '' : hex(dress.side[i])) })
-    const { size, dense, stripes } = dress, stripe = of => stripes.find(s => s.of === of)
+    const { size, dense, read, stripes } = dress, stripe = of => stripes.find(s => s.of === of)
     for (const [of, name] of [['bg', '--lr-fill-bg'], ['panel', '--lr-fill-panel'], ['accent', '--lr-fill-accent'], ['side', '--ls-fill-panel']]) {
       const s = stripe(of)
       put(name, s && `linear-gradient(${s.angle}deg, ${hex(s.from)}, ${hex(s.to)})`)
@@ -14,6 +14,7 @@
     // A person who chose larger text in the browser keeps it, and this comes on top.
     put('font-size', size === 1000 ? '' : `${size / 10}%`)
     put('--lr-dense', dense ? `${dense / 16}rem` : '')
+    put('--lr-read', read && read !== 1000 ? `${read / 1000}` : '')
     root.dataset.theme = dress.dark ? 'dark' : 'light'
     root.dataset.corners = dress.corners
     root.toggleAttribute('data-apart', dress.side.length > 0)

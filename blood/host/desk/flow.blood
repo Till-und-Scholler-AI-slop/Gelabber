@@ -20,6 +20,8 @@ pub struct Flow {
     icons: Set<(str, u32, kit.Color, bool)> = Set.new()
     /// How much higher the rows of lists are than usual.
     dense: i32 = 0
+    /// The size of what people wrote, in thousandths.
+    read: i64 = 1000
 }
 
 pub fn Flow.new(looks: Vec<kit.Look>) -> Flow {
@@ -35,7 +37,7 @@ fn Flow.screen(mut f: Flow, root: view.Node, w: f32, h: f32) needs { TextHost } 
     f.icons.clear()
     f.turn += 1
     f.put(root.id, ui.Rect.new(0.0, 0.0, w, h))
-    let _ = f.place(root, Env {}, w, h)
+    let _ = f.place(root, Env { read: f.read }, w, h)
 }
 
 /// Forgets the paragraphs of nodes that are gone.
@@ -69,6 +71,7 @@ fn Env.enter(up: Env, n: view.Node, s: kit.Style) -> Env {
     let e = up
     if !(s.text is .Inherit) {
         e.text = s.text
+        e.grown = if s.reads { up.read } else { 1000 }
         e.strong = false
     }
     if s.strong { e.strong = true }
@@ -248,8 +251,8 @@ fn Flow.typed(mut f: Flow, n: view.Node, s: kit.Style, up: Env, w: f32, h: f32) 
     let r = if hint { Rich.words(n.hint, Env { ink: .Muted, line: true, cut: true, ..e }) } else if mine { ed.rich(n.text, e, n.has(view.SECRET), inks) } else { none.rich(n.text, e, n.has(view.SECRET), inks) }
     r.turn = f.turn
     r.layout(if n.kind is .Field && !hint { 100_000.0 } else { w }, f.book)
-    let (_, line, _) = e.text.font()
-    let need = std.num.max<f32>(r.h(), line.to_f32())
+    let (_, line, _) = e.font()
+    let need = std.num.max<f32>(r.h(), line)
     if mine {
         let (_, t, _, b) = insets(n, s)
         let most = if h >= 0.0 { h } else if s.max_h > 0 { s.max_h.to_f32() - t - b } else { need }
