@@ -1,0 +1,81 @@
+/// The background behind the person, with a camera out of numbers.
+namespace host.call
+
+fn network() -> Vec<u8> needs { std.sys.Fs } fails { std.sys.IoError } { std.sys.Fs.read("veil/model/selfie_segmentation.tflite")? }
+
+fn whole(frame: u32) -> Vec<u8> needs { media.host.Devices } fails { media.host.Trouble } {
+    let (w, h) = media.host.Devices.frame_size(frame)?
+    let all: Vec<u8> = Vec.filled(w.to_u64() * h.to_u64() * 4, 0)
+    media.host.Devices.frame_read(frame, false, mut all)?
+    all
+}
+
+/// What the thread that draws does once.
+fn draw_one(file: Vec<u8>) needs { media.host.Devices, Wardrobe, std.sys.Clock } fails { veil.Broken } {
+    let .Some(f) = Wardrobe.job() else { return }
+    let v = veil.Veil.open(file, f.effect)?
+    let pixels: Vec<u8> = []
+    fit(f, mut v, mut pixels)
+}
+
+const LITTLE: media.host.CaptureConfig = media.host.CaptureConfig { what: .Camera(0), width: 320, height: 180, fps: 30, sound: false }
+
+test "VOX-080 on the desktop a camera gives nothing before the background stands behind the person" {
+    let file = provide { std.sys.Host } { network()? }
+    let wakes: std.sync.Channel<bool> = std.sync.Channel.new(0)
+    defer std.sync.Channel.release(move wakes)
+    provide { media.host.Fake, std.sys.Clock.Fixed } {
+        provide { Hooks(wakes) } {
+            let camera = provide { Dressed } { media.host.Devices.capture_open(LITTLE)? }
+            let .Some(plain) = provide { Dressed } { media.host.Devices.capture_next(camera, 0)? } else { assert false }
+            Wardrobe.choose(.Sea, 0)
+            assert provide { Dressed } { media.host.Devices.capture_next(camera, 0)? } is .None && Wardrobe.job() is .None
+            Wardrobe.file(.Some(file.clone()))
+            assert provide { Dressed } { media.host.Devices.capture_next(camera, 0)? } is .None
+            media.host.World.pass_blocks(10)
+            draw_one(file)?
+            let .Some(hidden) = provide { Dressed } { media.host.Devices.capture_next(camera, 0)? } else { assert false }
+            let (a, b) = (whole(plain.frame)?, whole(hidden.frame)?)
+            let same: u64 = 0
+            for i in 0..a.len() / 4 { if a[i * 4] == b[i * 4] && a[i * 4 + 2] == b[i * 4 + 2] { same += 1 } }
+            // There is no person in these pictures, so all of it is replaced.
+            assert same < a.len() / 400
+            media.host.Devices.frame_drop(plain.frame)
+            media.host.Devices.frame_drop(hidden.frame)
+            provide { Dressed } { media.host.Devices.capture_close(camera) }
+            assert media.host.Devices.frames_alive() == 0
+        }
+    }
+}
+
+test "VOX-080 on the desktop a background that does not come in 20 s, or whose file is missing, ends the camera and says which" {
+    let wakes: std.sync.Channel<bool> = std.sync.Channel.new(0)
+    defer std.sync.Channel.release(move wakes)
+    provide { media.host.Fake, std.sys.Clock.Fixed } {
+        provide { Hooks(wakes) } {
+            Wardrobe.choose(.Blur, 0)
+            Wardrobe.on(7, 0)
+            assert Wardrobe.look(7, 19_000_000) is .Nothing && Wardrobe.look(7, 20_000_000) is .Broke(.EffectLate)
+            Wardrobe.off(7)
+            Wardrobe.on(8, 0)
+            Wardrobe.file(.None)
+            assert Wardrobe.look(8, 1) is .Broke(.EffectBroken)
+        }
+    }
+}
+
+test "VOX-079 on the desktop choosing a background takes back the pictures that still show the room" {
+    let wakes: std.sync.Channel<bool> = std.sync.Channel.new(0)
+    defer std.sync.Channel.release(move wakes)
+    provide { media.host.Fake, Pins, std.sys.Clock.Fixed } {
+        provide { Hooks(wakes) } {
+            let s = Studio {}
+            s.order(camera(true))
+            s.turn()
+            assert s.out.hands[0] is .Give { .. }
+            s.out.hands.clear()
+            s.order(.Look { settings: model.Picture.Settings { background: .Forest } })
+            assert s.out.hands[0] is .End { source: .Camera } && s.out.wants[0] is .Person && s.out.wants[1] is .Camera { .. }
+        }
+    }
+}

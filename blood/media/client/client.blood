@@ -100,7 +100,7 @@ pub fn Client.live_sound(mut c: Client, offer: media.wire.Offer, fps: u32) {
 }
 
 /// Which of our sources ended by themselves since the last call.
-pub fn Client.lost(mut c: Client) -> Vec<media.wire.Source> { std.mem.take(mut c.desk.lost) }
+pub fn Client.lost(mut c: Client) -> Vec<(media.wire.Source, media.host.Trouble)> { std.mem.take(mut c.desk.lost) }
 
 pub fn Client.stop_sharing(mut c: Client, source: media.wire.Source) needs { media.host.Devices } {
     c.desk.close_source(source)

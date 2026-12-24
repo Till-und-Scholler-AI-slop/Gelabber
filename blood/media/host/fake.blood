@@ -80,7 +80,7 @@ priv struct FakeSound {
 }
 
 @derive(Copy)
-priv struct FakeFrame { open: bool = true, width: u32, height: u32, step: u32 }
+priv struct FakeFrame { open: bool = true, width: u32, height: u32, step: u32, paint: u32 = 0 }
 
 priv struct FakeEncoder {
     open: bool = true
@@ -117,6 +117,8 @@ priv struct Machine {
     blocks: u64 = 0
     sounds: Vec<FakeSound> = []
     frames: Vec<FakeFrame> = []
+    /// What was written into pictures. `FakeFrame.paint` counts from 1.
+    paints: Vec<Vec<u8>> = []
     encoders: Vec<FakeEncoder> = []
     decoders: Vec<FakeDecoder> = []
     captures: Vec<FakeCapture> = []
@@ -341,18 +343,41 @@ pub layer Fake: Devices, World {
     }
     fn frame_native(_frame: u32) -> u64 { 0 }
     fn frame_drop(frame: u32) {
-        shop.with_mutex { mut m => if (try place(frame, FRAME, m.frames.len())) is .Ok(i) { m.frames[i].open = false } }
+        shop.with_mutex { mut m => if (try place(frame, FRAME, m.frames.len())) is .Ok(i) {
+            m.frames[i].open = false
+            let paint = m.frames[i].paint
+            if paint > 0 && !m.frames.any({ f => f.open && f.paint == paint }) { m.paints[(paint - 1).to_u64()] = [] }
+        } }
     }
     fn frame_share(frame: u32) -> u32 fails { Trouble } {
         shop.with_mutex { mut m =>
             let f = m.frames[m.frame(frame)?]
-            m.draw(f.width, f.height, f.step)
+            let id = m.draw(f.width, f.height, f.step)
+            let last = m.frames.len() - 1
+            m.frames[last].paint = f.paint
+            id
+        }
+    }
+    fn frame_write(frame: u32, bgra: [u8]) fails { Trouble } {
+        shop.with_mutex { mut m =>
+            let i = m.frame(frame)?
+            if bgra.len() < m.frames[i].width.to_u64() * m.frames[i].height.to_u64() * 4 { fail .BadArgument }
+            m.paints.push(bgra.to_vec())
+            m.frames[i].paint = m.paints.len().to_u32()
         }
     }
     fn frame_read(frame: u32, mirrored: bool, mut bgra: [u8]) fails { Trouble } {
         let f = shop.with_mutex { mut m => m.frames[m.frame(frame)?] }
         let (w, h) = (f.width.to_u64(), f.height.to_u64())
         if bgra.len() < w * h * 4 { fail .BadArgument }
+        if f.paint > 0 {
+            let paint = shop.with_mutex { mut m => m.paints[(f.paint - 1).to_u64()].clone() }
+            for i in 0..w * h {
+                let from = if mirrored { i / w * w + w - 1 - i % w } else { i }
+                for k in 0..4 { bgra[i * 4 + k] = paint[from * 4 + k] }
+            }
+            return
+        }
         let bar = f.step.to_u64() * 8 % w
         for y in 0..h {
             for x in 0..w {

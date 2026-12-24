@@ -93,6 +93,17 @@ int32_t gab_frame_read(uint32_t id, uint32_t mirrored, uint8_t *out, size_t n) {
     }
     gab_table_done(&frames, id); return rc;
 }
+int32_t gab_frame_write(uint32_t id, const uint8_t *in, size_t n) {
+    CVPixelBufferRef pb = gab_table_use(&frames, id); if (!pb) return GAB_BAD_HANDLE;
+    size_t w = CVPixelBufferGetWidth(pb), h = CVPixelBufferGetHeight(pb); int32_t rc = GAB_OK;
+    if (n < w * h * 4 || CVPixelBufferIsPlanar(pb)) rc = GAB_BAD_ARGUMENT; else {
+        CVPixelBufferLockBaseAddress(pb, 0);
+        uint8_t *base = CVPixelBufferGetBaseAddress(pb); size_t row = CVPixelBufferGetBytesPerRow(pb);
+        for (size_t y = 0; y < h; y++) memcpy(base + y * row, in + y * w * 4, w * 4);
+        CVPixelBufferUnlockBaseAddress(pb, 0);
+    }
+    gab_table_done(&frames, id); return rc;
+}
 uint32_t gab_frames_alive(void) { return frames.alive; }
 CVPixelBufferRef gab_frame_use(uint32_t id) { return gab_table_use(&frames, id); }
 void gab_frame_done(uint32_t id) { gab_table_done(&frames, id); }
