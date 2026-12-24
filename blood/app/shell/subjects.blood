@@ -389,6 +389,7 @@ pub fn looks() -> Vec<kit.Look> {
     for l in app.reports.looks() { out.push(l.clone()) }
     for l in app.notify.looks() { out.push(l.clone()) }
     for l in app.files.looks() { out.push(l.clone()) }
+    for l in app.invites.looks() { out.push(l.clone()) }
     for l in app.search.looks() { out.push(l.clone()) }
     for l in app.hits.looks() { out.push(l.clone()) }
     for l in app.parts.looks() { out.push(l.clone()) }

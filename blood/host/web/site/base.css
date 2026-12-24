@@ -73,7 +73,7 @@ article[data-far]::after { background: var(--lr-accent-text) }
 [style*=aspect-ratio] { max-width: 100% }
 iframe { display: block; border: 0 }
 [role=feed] img { max-width: 100%; max-height: 100%; background: var(--lr-field) }
-[class^=files] img, [class^=gifs] img { object-fit: cover }
+[class^=files] img, [class^=gifs] img, img[class^=banner], img[class^=face] { object-fit: cover }
 article button { max-width: 100% }
 /* Large text on a phone breaks into lines instead of leaving the window. */
 [data-edge]:not([data-out]) { display: none }

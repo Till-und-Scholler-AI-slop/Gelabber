@@ -38,7 +38,7 @@ export async function open(browser, { width = 1280, height = 800, dark = true, t
     // What the scenes play, without a sound in it.
     const plays = pathname === '/api/files/9131' ? 'film' : /^\/api\/files\/913\d/.test(pathname) ? 'voice' : ''
     if (plays) return route.fulfill({ contentType: plays === 'film' ? 'video/webm' : 'audio/webm', body: await readFile(new URL(`${plays}.webm`, HERE)) })
-    if (/^\/api\/(files|gifs|stills)\//.test(pathname)) return route.fulfill({ contentType: 'image/svg+xml', body: await readFile(new URL('see.svg', HERE)) })
+    if (/^\/api\/(files|gifs|stills|invites\/\w+\/files)\//.test(pathname)) return route.fulfill({ contentType: 'image/svg+xml', body: await readFile(new URL('see.svg', HERE)) })
     const file = !extname(pathname) ? 'web/index.html' : pathname === '/demo.html' || pathname === '/demo.js' ? null : pathname === '/demo.wasm' ? 'demo.wasm' : `web${pathname}`
     try {
       const body = await readFile(file ? new URL(file, OUT) : new URL(`.${pathname}`, HERE))

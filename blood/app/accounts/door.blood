@@ -53,6 +53,9 @@ pub struct Door {
     asked_ms: i64 = 0
     /// The server let the person in, and the client connects.
     entered: bool = false
+    /// The code whose invitation was asked for, and what it is.
+    met: str = ""
+    invitation: Invitation = .Unknown
 }
 
 @derive(Eq, Show)
@@ -154,6 +157,7 @@ fn Door.arrive(mut s: Door, mut c: app.base.Core) {
     s.code = ""
     if !(c.place is .Door(_) | .Start | .Lost { .. } | .Parts) { c.save(TARGET, "${c.now_ms} ${c.place.path()}") }
     if s.sight is .None { send(mut s, mut c, LOOK, .Look) }
+    s.meet(mut c)
     match way(c) {
         .Register => { if !c.mark.is_empty() { s.invite = c.mark.clone() } else if s.invite.is_empty() { s.invite = invited(c) } }
         .App => {
@@ -342,6 +346,10 @@ pub fn leave_door(mut c: app.base.Core) {
 /// Whether the tag belongs to a request of the card.
 pub fn Door.hear(mut s: Door, tag: str, status: i64, body: str, mut c: app.base.Core) -> bool {
     if !tag.starts_with(TAG) { return false }
+    if tag == INVITE {
+        s.told(status, body)
+        return true
+    }
     if tag == KEY && status == 200 {
         s.busy = false
         let got = try std.json.decode<model.Passkey.Answer>(body)

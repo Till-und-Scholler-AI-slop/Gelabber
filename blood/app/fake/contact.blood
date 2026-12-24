@@ -132,7 +132,11 @@ fn Fake.operate(mut f: Fake, c: model.Operator.Command) -> model.Reply fails { m
         .Set { values } => {
             let clean: Vec<model.Setting.Value> = []
             for v in values { clean.push(model.Setting.Value { of: v.of, value: if v.value.trim().is_empty() { v.of.usual() } else { v.of.clean(v.value)? } }) }
-            for v in clean { f.setup.insert(v.of, v.value.clone()) }
+            for v in clean {
+                f.setup.insert(v.of, v.value.clone())
+                if v.of is .Directory { f.directory = v.value == "yes" }
+                if v.of is .Directory { f.tell(.Join(.Directory(v.value == "yes"))) }
+            }
             .Operator(f.settings())
         }
         .Choose(x) => {

@@ -17,8 +17,6 @@ pub struct Settings {
     /// The files of the web client contain the demo of the first page.
     demo: bool = false
     log: Level = .Info
-    /// People find servers in a public list.
-    directory: bool = false
     /// The addresses of the accounts that may use the operator area, written small.
     operators: Vec<str> = []
     /// None: this server sends no mail.

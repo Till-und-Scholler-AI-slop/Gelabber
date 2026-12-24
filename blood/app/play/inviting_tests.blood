@@ -1,0 +1,197 @@
+/// Handing out a link into a server, and what becomes of a link in a message.
+namespace app.play
+
+priv fn open_dialog(move s: Sample, b: app.base.Begin) -> Play {
+    let p = Play.start(move s.fake, b)
+    p.press("Servermenü")
+    p.press("Leute einladen")
+    p
+}
+
+/// What went out as a message, with its key.
+priv fn sent(p: Play) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    for x in p.fake.asked { if x is .Message(.Send { key, text, .. }) { out.push((key.clone(), text.clone())) } }
+    out
+}
+
+test "SRV-127 a manager puts roles on a link and is warned, and others are not asked" {
+    let s = sample()
+    let r = s.roles()
+    let mira = s.mira
+    let till = s.till
+    let _ = s.role("Hausmeister", [.Allow { flag: .Administrator, on: true }], [])
+    let p = open_dialog(move s, begin_wide())
+    // An administrator never comes in by a link, not even with one of the owner.
+    assert p.has("Musik") && p.has("Moderation") && !p.has("Hausmeister")
+    assert p.says("Ohne Auswahl bekommt niemand eine Rolle.")
+    p.press("Musik")
+    p.press("Spielleitung")
+    assert p.fake.invites.len() == 1 && p.fake.invites[0].terms.roles == [r.games, r.music]
+    assert p.says("Achtung: Jede Person mit diesem Link bekommt diese Rollen.")
+    p.press("Link kopieren")
+    p.press("Schließen")
+    p.settings("Einladungen")
+    assert p.says("Rollen: Spielleitung, Musik")
+
+    for (who, sees) in [(mira, true), (till, false)] {
+        let t = sample()
+        let _ = t.roles()
+        t.fake.me = .Some(who)
+        let q = open_dialog(move t, begin_wide())
+        // Mira manages, but her own role is not below her.
+        assert q.has("Musik") == sees && !q.has("Moderation")
+    }
+}
+
+test "SRV-128 the link goes to the share sheet of the system where the browser has one" {
+    let p = open_dialog(sample(), app.base.Begin { browser: true, shares: true, ..begin_wide() })
+    let code = p.fake.invites[0].code.clone()
+    p.press("Link teilen")
+    assert p.fake.done.contains(app.base.Fx.ShareLink { href: "https://chat.example/invite/$code" })
+    p.press("Schließen")
+    // Somebody may have it now.
+    assert p.fake.invites.len() == 1
+    assert !open_dialog(sample(), begin_wide()).has("Link teilen")
+}
+
+test "SRV-129 a friend gets the link as a message, and who is a member already is marked" {
+    let s = sample()
+    s.befriend()
+    let nele = s.fake.add_person("Nele Brandt", "nele.b")
+    s.fake.befriend(nele, false)
+    let p = open_dialog(move s, begin_wide())
+    assert p.says("Schon dabei") && !p.has("An Mira Lang senden")
+    let at = p.app.s.core.place.clone()
+    let code = p.fake.invites[0].code.clone()
+    p.press("An Nele Brandt senden")
+    assert sent(p).len() == 1 && sent(p)[0].1 == "https://chat.example/invite/$code"
+    assert p.says("Gesendet") && !p.has("An Nele Brandt senden")
+    // The dialog stays, and so does the page behind it.
+    assert p.app.s.core.place == at && p.has("Neuer Link")
+    p.press("Schließen")
+    assert p.fake.invites.len() == 1
+}
+
+test "SRV-129 MSG-177 another try after a failure sends the same message, and a closed dialog names the friend" {
+    let s = sample()
+    let nele = s.fake.add_person("Nele Brandt", "nele.b")
+    s.fake.befriend(nele, false)
+    let p = open_dialog(move s, begin_wide())
+    p.fake.refuse_texts = .Some(.Denied(.Blocked))
+    p.press("An Nele Brandt senden")
+    assert !p.says("Gesendet") && p.has("An Nele Brandt senden")
+    p.fake.refuse_texts = .None
+    p.press("An Nele Brandt senden")
+    assert p.says("Gesendet")
+    let all = sent(p)
+    assert all.len() == 2 && all[0] == all[1]
+
+    // Another link is another message.
+    p.press("Neuer Link")
+    p.fake.refuse_texts = .Some(.Denied(.Blocked))
+    p.fake.hold_texts = true
+    p.press("An Nele Brandt senden")
+    p.press("Schließen")
+    assert !p.says("Die Einladung ging nicht")
+    p.fake.give_texts()
+    p.wait(0)
+    assert p.says("Die Einladung ging nicht an Nele Brandt.")
+}
+
+test "SRV-129 from nine friends on there is a field to find one" {
+    let s = sample()
+    for i in 0..8 { s.fake.befriend(s.fake.add_person("Freund $i", "freund$i"), false) }
+    let few = open_dialog(move s, begin_wide())
+    assert !few.has("Freunde suchen")
+    let t = sample()
+    for i in 0..9 { t.fake.befriend(t.fake.add_person("Freund $i", "freund$i"), false) }
+    let p = open_dialog(move t, begin_wide())
+    p.type_into("Freunde suchen", "FREUND 7")
+    assert p.has("An Freund 7 senden") && !p.has("An Freund 6 senden")
+    p.type_into("Freunde suchen", "niemand")
+    assert p.says("Keine Treffer")
+}
+
+test "SRV-131 a manager revokes every link from the list of bans too, after a question" {
+    let s = sample()
+    let _ = s.fake.add_invite(s.sofa, s.mira, model.Invite.Terms {})
+    let _ = s.fake.add_invite(s.sofa, s.till, model.Invite.Terms {})
+    let p = Play.start(move s.fake, begin_wide())
+    p.settings("Sperren")
+    p.press("Alle Einladungslinks widerrufen")
+    assert p.fake.invites.len() == 2 && p.says("Danach kommt niemand mehr mit einem dieser Links herein.")
+    p.press("Alle widerrufen")
+    assert p.fake.invites.is_empty() && p.says("2 Links widerrufen.")
+}
+
+test "SRV-137 the page of a link leads into the desktop app where there is one, and only a click there joins" {
+    for (system, browser, there) in [("windows", true, true), ("linux", true, true), ("mac", true, false), ("ios", true, false), ("linux", false, false)] {
+        for signed_in in [true, false] {
+            let s = sample()
+            let nele = s.fake.add_person("Nele", "nele.b")
+            let code = s.fake.add_invite(s.sofa, s.mira, model.Invite.Terms {}).code
+            s.fake.me = if signed_in { .Some(nele) } else { .None }
+            let p = Play.start(move s.fake, app.base.Begin { path: "/invite/$code", home: "https://chat.example", system: system.clone(), browser, ..begin_wide() })
+            assert p.has("In der Desktop-App öffnen") == there
+            if there { assert p.link("In der Desktop-App öffnen") == "gelabber://chat.example/invite/$code" }
+            assert !p.fake.asked.any({ x => x is .Invite(.Take { .. }) })
+        }
+    }
+}
+
+/// Mira wrote this to Nele, who is on another server with her.
+priv fn with_text(mut s: Sample, text: str) -> Play {
+    let _ = s.fake.write(s.mira, s.trips, text)
+    s.fake.me = .Some(s.till)
+    s.fake.add_member(s.north(), s.till)
+    let path = "/s/${s.north().n}/c/${s.trips.n}"
+    Play.start(std.mem.replace(mut s.fake, app.fake.Fake.new(NOW)), app.base.Begin { path, ..begin_wide() })
+}
+
+priv fn Sample.north(s: Sample) -> model.Id<model.Server> {
+    for r in s.fake.rooms { if r.id == s.trips && r.server is .Some(x) { return x } }
+    model.Id<model.Server> { n: 0 }
+}
+
+test "MSG-047 a link in a message shows its server, and one press joins it" {
+    let s = sample()
+    let choir = s.fake.add_server("Chor am Hafen", [s.mira, s.rafi])
+    let _ = s.fake.add_room(choir, .Text, "proben")
+    let code = s.fake.add_invite(choir, s.mira, model.Invite.Terms {}).code
+    let p = with_text(mut s, "Kommst du auch? https://chat.example/invite/$code")
+    assert p.says("Chor am Hafen") && p.says("2 Mitglieder")
+    p.press("Beitreten: Chor am Hafen")
+    assert p.app.s.core.server == .Some(choir) && p.app.s.core.server_at(choir).is_some()
+    p.press("Klettergruppe Nord")
+    assert p.has("Zum Server: Chor am Hafen") && !p.has("Beitreten: Chor am Hafen")
+    p.press("Zum Server: Chor am Hafen")
+    assert p.app.s.core.server == .Some(choir)
+}
+
+test "MSG-047 three cards at most, one for each server link, and none for what a spoiler hides or another place" {
+    let s = sample()
+    let codes: Vec<str> = []
+    for name in ["Eins", "Zwei", "Drei", "Vier", "Geheim"] {
+        let id = s.fake.add_server(name, [s.mira])
+        codes.push(s.fake.add_invite(id, s.mira, model.Invite.Terms {}).code.clone())
+    }
+    let at = "https://chat.example/invite/"
+    let p = with_text(mut s, "||$at${codes[4]}|| https://anderswo.example/invite/${codes[3]} $at${codes[0]} $at${codes[0]} $at${codes[1]} $at${codes[2]} $at${codes[3]}")
+    assert p.has("Beitreten: Eins") && p.has("Beitreten: Zwei") && p.has("Beitreten: Drei")
+    assert !p.has("Beitreten: Vier") && !p.has("Beitreten: Geheim")
+    let looks: u64 = 0
+    for x in p.fake.asked { if x is .Invite(.Look { .. }) { looks += 1 } }
+    assert looks == 3
+}
+
+test "MSG-047 a dead link says so, and where members are let in one by one the card leads to the request" {
+    let s = sample()
+    let choir = s.fake.add_server("Chor am Hafen", [s.mira, s.rafi])
+    for x in mut s.fake.servers { if x.id == choir { x.asks = true } }
+    let code = s.fake.add_invite(choir, s.rafi, model.Invite.Terms {}).code
+    let p = with_text(mut s, "https://chat.example/invite/aaaaaaaaaaaa https://chat.example/invite/$code")
+    assert p.says("Diese Einladung gilt nicht mehr. Bitte um eine neue.")
+    p.press("Beitritt anfragen: Chor am Hafen")
+    assert p.app.s.core.place == .Invite { code } && p.has("Beitritt anfragen")
+}

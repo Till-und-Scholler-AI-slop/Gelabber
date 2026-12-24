@@ -212,7 +212,7 @@ fn draw_tile(c: app.base.Core, x: model.Server, mut b: view.Build<Msg>) {
     more.push(.Tip { text: "${x.name}\n${std.text.join(lines, "\n")}" })
     if badge.count > 0 || stir is .Live { more.push(.Calls { rank: 1 }) }
     b.enter(view.Node { kind: .Button, look: if here { "rail-here" } else if is_silenced(c, x.id) { "rail-dim" } else { "rail-tile" }, flags: if here { view.SELECTED } else { 0 }, label: named(c, x.name, badge), more, on: [on] })
-    b.run(letters(x.name))
+    if x.picture is .Some(f) { b.leaf(view.Node { kind: .Image, look: "face-square", href: app.people.picture_at(f, false), w: 44, h: 44, flags: view.QUIET }) } else { b.run(kit.initials(x.name)) }
     draw_stir(stir, mut b)
     draw_joins(asks_for(c, x.id), mut b)
     draw_count(badge, mut b)
@@ -287,6 +287,10 @@ fn draw_folder(c: app.base.Core, f: model.Rail.Folder, open: bool, mut b: view.B
         b.enter(view.Node { kind: .Row, look: "rail-faces", flags: view.QUIET })
         for i in 0..std.num.min<u64>(f.servers.len(), FACES) {
             if c.server_at(f.servers[i]) is .Some(x) {
+                if x.picture is .Some(p) {
+                    b.leaf(view.Node { kind: .Image, look: "rail-face-picture", key: i + 1, href: app.people.picture_at(p, false), w: 16, h: 16, flags: view.QUIET })
+                    continue
+                }
                 b.enter(view.Node { kind: .Col, look: "rail-face", key: i + 1 })
                 b.enter(view.Node { kind: .Para, look: if f.colour == 0 { "rail-face-text" } else { "tint-${f.colour}" } })
                 b.run(kit.initial(x.name))

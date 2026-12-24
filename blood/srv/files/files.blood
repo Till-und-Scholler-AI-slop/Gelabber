@@ -234,7 +234,7 @@ pub fn tick(mut w: srv.live.World) needs { sql.Db, std.sys.Clock, std.sys.Fs } f
 /// What somebody who is gone uploaded and never sent, and how much it was.
 pub fn forget(w: srv.live.World, user: model.Id<model.User>) needs { sql.Db } fails { sql.Error } {
     let used: Vec<model.Id<model.File>> = []
-    for c in w.servers.values_view() { if c.server.picture is .Some(p) { used.push(p) } }
+    for c in w.servers.values_view() { for x in [c.server.picture, c.server.banner] { if x is .Some(p) { used.push(p) } } }
     store.drop_files_of_person(user, used)?
     store.forget_uploads(user)?
 }
