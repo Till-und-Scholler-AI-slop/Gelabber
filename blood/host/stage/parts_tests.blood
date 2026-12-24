@@ -53,6 +53,16 @@ test "a row is dragged to another place, and Escape puts it back" {
     assert t.order() == "2314"
 }
 
+test "a click with a shaking hand on a row that can be dragged is a click" {
+    let t = win("talk", 1280.0, 800.0)
+    let (x, y) = t.middle("button", "pläne")
+    t.feed(.Move { x, y })
+    t.feed(.Down { x, y })
+    t.feed(.Move { x: x + 2.0, y: y + 1.0 })
+    t.feed(.Up { x: x + 2.0, y: y + 1.0 })
+    assert t.find("field", "Nachricht an #pläne").is_some()
+}
+
 test "a row is put in another place with the keyboard" {
     let t = parts(1800.0)
     t.click("button", "Bausteine 1")

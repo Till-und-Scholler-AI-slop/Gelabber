@@ -1,0 +1,52 @@
+/// Channels and categories in the list, and what one does with them.
+namespace lang.rooms
+
+pub const PINNED: lang.Text = lang.Text { de: "Angeheftet", en: "Pinned" }
+pub const NONE: lang.Text = lang.Text { de: "Noch keine Kanäle", en: "No channels yet" }
+pub const PIN: lang.Text = lang.Text { de: "Oben anheften", en: "Pin to the top" }
+pub const UNPIN: lang.Text = lang.Text { de: "Nicht mehr anheften", en: "Unpin" }
+pub const COPY_LINK: lang.Text = lang.Text { de: "Link zum Kanal kopieren", en: "Copy channel link" }
+pub const EDIT: lang.Text = lang.Text { de: "Kanal bearbeiten", en: "Edit channel" }
+pub const EDIT_CATEGORY: lang.Text = lang.Text { de: "Kategorie bearbeiten", en: "Edit category" }
+pub const DUPLICATE: lang.Text = lang.Text { de: "Kanal duplizieren", en: "Duplicate channel" }
+pub const UP: lang.Text = lang.Text { de: "Nach oben", en: "Move up" }
+pub const DOWN: lang.Text = lang.Text { de: "Nach unten", en: "Move down" }
+pub const MOVE_TO: lang.Text = lang.Text { de: "Verschieben nach …", en: "Move to…" }
+pub const NO_CATEGORY: lang.Text = lang.Text { de: "Ohne Kategorie", en: "No category" }
+pub const CATEGORY: lang.Text = lang.Text { de: "Kategorie", en: "Category" }
+pub const NEW_CATEGORY: lang.Text = lang.Text { de: "Kategorie erstellen", en: "Create category" }
+pub const CATEGORY_NAME: lang.Text = lang.Text { de: "Name der Kategorie", en: "Category name" }
+pub const DELETE: lang.Text = lang.Text { de: "Kanal löschen", en: "Delete channel" }
+pub const DELETE_TEXT: lang.Text = lang.Text { de: "Alle Nachrichten und Dateien darin gehen für immer verloren.", en: "All messages and files in it are lost for good." }
+pub const DELETE_CATEGORY: lang.Text = lang.Text { de: "Kategorie löschen", en: "Delete category" }
+pub const DELETE_CATEGORY_TEXT: lang.Text = lang.Text { de: "Ihre Kanäle bleiben, ohne Kategorie.", en: "Its channels stay, without a category." }
+pub const SAME_NAME: lang.Text = lang.Text { de: "Es gibt schon einen Kanal mit diesem Namen.", en: "There already is a channel with this name." }
+pub const TEXT_HINT: lang.Text = lang.Text { de: "Nachrichten, Bilder und Dateien", en: "Messages, pictures and files" }
+pub const VOICE_HINT: lang.Text = lang.Text { de: "Miteinander sprechen, mit Kamera und Bildschirm", en: "Talk to each other, with camera and screen" }
+
+pub const GENERAL: lang.Text = lang.Text { de: "Allgemein", en: "General" }
+pub const NAME: lang.Text = lang.Text { de: "Name", en: "Name" }
+pub const IDENTITY: lang.Text = lang.Text { de: "Name und Thema", en: "Name and topic" }
+pub const TOPIC: lang.Text = lang.Text { de: "Thema", en: "Topic" }
+pub const TOPIC_HINT: lang.Text = lang.Text { de: "Steht oben im Kanal.", en: "Shown at the top of the channel." }
+pub const GUIDELINES: lang.Text = lang.Text { de: "Richtlinien", en: "Guidelines" }
+pub const GUIDELINES_HINT: lang.Text = lang.Text { de: "Stehen über den Beiträgen und beim Schreiben eines neuen.", en: "Shown above the posts and while writing a new one." }
+pub const WARNING: lang.Text = lang.Text { de: "Inhaltswarnung", en: "Content warning" }
+pub const WARNING_TEXT: lang.Text = lang.Text { de: "Wer den Kanal zum ersten Mal öffnet, bestätigt die Warnung einmal.", en: "Whoever opens the channel for the first time confirms the warning once." }
+pub const WARN_NONE: lang.Text = lang.Text { de: "Keine", en: "None" }
+pub const WARN_SPOILER: lang.Text = lang.Text { de: "Spoiler", en: "Spoilers" }
+pub const WARN_ADULT: lang.Text = lang.Text { de: "Ab 18", en: "18+" }
+
+pub const VEIL_SPOILER: lang.Text = lang.Text { de: "Hier gibt es Spoiler", en: "There are spoilers here" }
+pub const VEIL_SPOILER_TEXT: lang.Text = lang.Text { de: "In diesem Kanal wird über Handlungen gesprochen, die du vielleicht noch nicht kennst.", en: "People in this channel talk about stories you may not know yet." }
+pub const VEIL_ADULT: lang.Text = lang.Text { de: "Nur für Erwachsene", en: "For adults only" }
+pub const VEIL_ADULT_TEXT: lang.Text = lang.Text { de: "Dieser Kanal ist für Menschen ab 18 Jahren.", en: "This channel is for people who are 18 or older." }
+pub const VEIL_SERVER_TEXT: lang.Text = lang.Text { de: "Dieser Server ist für Menschen ab 18 Jahren.", en: "This server is for people who are 18 or older." }
+pub const SHOW: lang.Text = lang.Text { de: "Kanal anzeigen", en: "Show channel" }
+pub const I_AM_ADULT: lang.Text = lang.Text { de: "Ich bin 18 oder älter", en: "I am 18 or older" }
+
+pub fn new_in(l: model.Language, name: str) -> str { match l { .German => "Kanal in „$name“ erstellen", .English => "Create channel in “$name”" } }
+pub fn menu_of(l: model.Language, name: str) -> str { match l { .German => "Menü von $name", .English => "Menu of $name" } }
+pub fn delete_title(l: model.Language, name: str) -> str { match l { .German => "„$name“ löschen?", .English => "Delete “$name”?" } }
+/// Read out after somebody moved it with the keyboard.
+pub fn place(l: model.Language, name: str, at: u64, of: u64) -> str { match l { .German => "$name, Platz $at von $of", .English => "$name, position $at of $of" } }

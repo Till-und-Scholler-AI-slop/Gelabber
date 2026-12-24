@@ -210,7 +210,7 @@ test "a member without rights finds no section of a server and none of its pages
     s.fake.me = .Some(s.till)
     let p = Play.start(std.mem.replace(mut s.fake, app.fake.Fake.new(NOW)), app.base.Begin { path: "/s/${s.sofa.n}/settings/members", ..begin_wide() })
     assert !p.says("Mitglieder suchen")
-    assert p.says("Kein Zugriff")
+    assert p.says("Seite nicht gefunden")
 }
 
 test "the pages of the moderators name every control and draw only icons that exist" {

@@ -1,0 +1,34 @@
+/// What stands between joining and taking part: the warning of a channel, and the rules.
+namespace app.servers
+
+/// In place of a conversation until the person confirms its warning.
+pub fn draw_veil(c: app.base.Core, room: model.Id<model.Room>, mut b: view.Build<Msg>) {
+    let warning = c.veil(room)
+    let adult = warning is .Adult
+    let whole = c.veil_is_server(room)
+    b.el(.Col, "state") { mut b =>
+        kit.message(mut b, "warning", c.t(if adult { lang.rooms.VEIL_ADULT } else { lang.rooms.VEIL_SPOILER }), c.t(if whole { lang.rooms.VEIL_SERVER_TEXT } else if adult { lang.rooms.VEIL_ADULT_TEXT } else { lang.rooms.VEIL_SPOILER_TEXT }))
+        kit.button(mut b, kit.Button { label: c.t(if adult { lang.rooms.I_AM_ADULT } else { lang.rooms.SHOW }), tone: .Main }, Msg.Confirm { room, warning, whole })
+    }
+}
+
+/// Over the conversations of a server whose rules the person has not accepted.
+pub fn draw_rules_notice(c: app.base.Core, mut b: view.Build<Msg>) {
+    let .Some(id) = c.server else { return }
+    if !c.my_hold(id).rules_open { return }
+    kit.notice(mut b, kit.Notice { text: c.t(lang.community.RULES_OPEN), icon: "info" }) { mut b => kit.button(mut b, kit.Button { label: c.t(lang.community.READ_RULES), small: true }, Msg.New(.Rules)) }
+}
+
+fn draw_rules(s: State, c: app.base.Core, phone: bool, mut b: view.Build<Msg>) {
+    let .Some(id) = c.server else { return }
+    let .Some(h) = c.server_at(id) else { return }
+    let open = c.my_hold(id).rules_open
+    kit.dialog(mut b, phone, c.t(lang.community.RULES), Msg.Shut) { mut b =>
+        b.enter(view.Node { kind: .Col, look: "rules", label: c.t(lang.community.RULES) })
+        for line in h.rules.lines() { b.words(.Para, "dialog-text", line) }
+        b.leave()
+        if s.wrong is .Some(r) { b.words(.Alert, "field-error", lang.refusal(c.language, r)) }
+        if open { kit.dialog_end(mut b, phone, c.t(lang.CANCEL), Msg.Shut, kit.Button { label: c.t(lang.community.ACCEPT), tone: .Main, flags: if s.busy { view.BUSY } else { 0 } }, Msg.Accept(h.rules_ms)) }
+        else { b.el(.Row, if phone { "sheet-end" } else { "dialog-end" }) { mut b => kit.button(mut b, kit.Button { label: c.t(lang.CLOSE), wide: phone }, Msg.Shut) } }
+    }
+}
