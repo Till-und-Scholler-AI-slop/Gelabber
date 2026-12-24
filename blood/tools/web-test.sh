@@ -1,5 +1,7 @@
 #!/bin/sh
 # usage: tools/web-test.sh : the DOM script in Chromium, Firefox and WebKit. Build first with `tools/web.sh demo`.
+# Not with GELABBER_QUICK=1: that build has functions with 20,000 locals, and the browsers and node need over 20 GB
+# to compile them. With the optimised one all three browsers need 4 GB and half the time.
 # WebKit draws no frame on a Mac whose screen is asleep. `IN_DOCKER=1` runs all three in Playwright's own image.
 set -eu
 cd "$(dirname "$0")/../host/web/test"
