@@ -1,0 +1,108 @@
+/// Who is rung into which call. The calls of conversations are in the database too, so that a restart of the
+/// server neither rings everybody again nor loses the line that a call leaves behind.
+namespace srv.live
+
+priv const SEEN_EVERY_MS: i64 = 30_000
+
+/// How somebody stands to the call of their conversation.
+@derive(Copy, Eq, Show, std.Json)
+pub enum Stance {
+    Rings
+    /// It rang long enough. They missed the call unless they still come.
+    Silent
+    Declined
+    /// They were rung a moment before, so nothing rang.
+    TooSoon
+    /// Took the call.
+    Came
+    /// One of the two blocked the other. Nothing rings, and the caller sees what they see of anybody who does
+    /// not answer.
+    Apart
+}
+
+@derive(Eq, Show, std.Json)
+pub struct Callee { user: model.Id<model.User>, stance: Stance }
+
+/// The call that runs in a conversation.
+@derive(Eq, Show, std.Json)
+pub struct TalkCall {
+    by: model.Id<model.User>
+    since_ms: i64
+    /// When somebody was last there.
+    seen_ms: i64
+    /// It has not rung long enough yet.
+    rings: bool = true
+    /// Somebody beside the caller came.
+    met: bool = false
+    callees: Vec<Callee> = []
+}
+
+pub struct Rings {
+    /// By the conversation.
+    talks: Map<model.Id<model.Room>, TalkCall> = Map.new()
+    /// Into voice channels. One for each person and channel, the last one.
+    asked: Map<(model.Id<model.User>, model.Id<model.Room>), model.Call.Ring> = Map.new()
+}
+
+pub fn ring_tables() -> store.Tables {
+    store.Tables {
+        subject: "rings"
+        steps: ["CREATE TABLE talk_calls(room INTEGER PRIMARY KEY REFERENCES rooms(id) ON DELETE CASCADE, state TEXT NOT NULL);"]
+    }
+}
+
+@derive(sql.Row)
+priv struct KeptTalk { room: model.Id<model.Room>, state: str }
+
+priv fn load_rings(mut w: World) needs { sql.Db } fails { sql.Error } {
+    w.rings.talks = Map.new()
+    for k in sql"SELECT room, state FROM talk_calls".query_as<KeptTalk>()? {
+        if (try std.json.decode<TalkCall>(k.state)) is .Ok(t) { w.rings.talks.insert(k.room, t.clone()) }
+    }
+}
+
+/// After a start of the server: the people of these calls have a while to come back, as after a lost connection.
+pub fn World.await_talks(mut w: World, now_ms: i64) {
+    for room in w.rings.talks.keys_view().to_vec() {
+        if w.rings.talks.get_view(room) is .Some(t) { w.seats.running.insert(room, Running { since_ms: t.since_ms, lost_ms: .Some(now_ms) }) }
+    }
+}
+
+pub fn World.put_talk_call(mut w: World, room: model.Id<model.Room>, t: TalkCall) needs { sql.Db } fails { sql.Error } {
+    let _ = sql"INSERT INTO talk_calls(room, state) VALUES($room, ${std.json.encode(t)}) ON CONFLICT(room) DO UPDATE SET state = excluded.state".exec()?
+    w.touched = true
+    w.rings.talks.insert(room, t.clone())
+}
+
+pub fn World.drop_talk_call(mut w: World, room: model.Id<model.Room>) needs { sql.Db } fails { sql.Error } {
+    let _ = sql"DELETE FROM talk_calls WHERE room = $room".exec()?
+    w.touched = true
+    let _ = w.rings.talks.remove(room)
+}
+
+/// Somebody is still there. The database hears it now and then, for a server that stops all at once.
+pub fn World.note_seen(mut w: World, room: model.Id<model.Room>, now_ms: i64) needs { sql.Db } fails { sql.Error } {
+    let .Some(t) = w.rings.talks.lookup(room) else { return }
+    let late = (now_ms - t.since_ms) / SEEN_EVERY_MS != (t.seen_ms - t.since_ms) / SEEN_EVERY_MS
+    t.seen_ms = now_ms
+    if late { w.put_talk_call(room, t)? } else { w.rings.talks.insert(room, t) }
+}
+
+/// Whether a call runs in a room, also while everybody has lost the connection to it for a moment.
+pub fn World.has_call(w: World, room: model.Id<model.Room>) -> bool { w.seats.running.contains(room) }
+
+/// Whether this person was rung into the room and can still answer. In a conversation that is as long as the call
+/// runs, because a push may be read when it rings no more.
+pub fn World.was_rung(w: World, room: model.Id<model.Room>, user: model.Id<model.User>, now_ms: i64) -> bool {
+    if w.rings.talks.get_view(room) is .Some(t) { return w.has_call(room) && t.callees.any({ c => c.user == user && c.stance is .Rings | .Silent }) }
+    w.rings.asked.lookup((user, room)) is .Some(r) && now_ms < r.at_ms + model.RING_ANSWER_MS
+}
+
+/// Whether it rings for them right now.
+pub fn World.rings_for(w: World, room: model.Id<model.Room>, user: model.Id<model.User>) -> bool {
+    if w.rings.asked.contains((user, room)) { return true }
+    w.rings.talks.get_view(room) is .Some(t) && t.callees.any({ c => c.user == user && c.stance is .Rings })
+}
+
+/// For the devices of this person whose app is closed.
+pub fn World.push_ring(mut w: World, room: model.Id<model.Room>, by: model.Id<model.User>, to: model.Id<model.User>) { w.seats.changes.push(.Push(.Rings { room, by, to })) }

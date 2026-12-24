@@ -1,0 +1,49 @@
+/// The call as a player, for a panel that is only written down here.
+namespace host.outside
+
+fn a_call(muted: bool) -> Option<app.base.CallCard> { .Some(app.base.CallCard { title: "Lounge", place: "Sofa", muted }) }
+
+fn asks_player(interface: str, member: str, move body: Vec<host.dbus.Value>) -> host.dbus.Message { host.dbus.Message { serial: 7, from: ":1.9", ..host.dbus.call(":1.42", PLAYER_AT, interface, member, move body) } }
+
+test "VOX-022 on Linux the call is a player for as long as it runs, and the panels hear of every change" {
+    let t = starting()
+    t.ask(.Card(a_call(false)))
+    assert said(t, "RequestName").body[0] == text("org.mpris.MediaPlayer2.${host.system.ID}")
+    let now = said(t, "PropertiesChanged").body[1]
+    assert now.at("PlaybackStatus") is .Some(s) && s.str() == .Some("Playing")
+    assert now.at("Metadata") is .Some(m) && m.at("xesam:title") is .Some(title) && title.str() == .Some("Lounge")
+    t.out.clear()
+    t.ask(.Card(a_call(true)))
+    assert said(t, "PropertiesChanged").body[1].at("PlaybackStatus") is .Some(s) && s.str() == .Some("Paused")
+    t.ask(.Card(.None))
+    assert said(t, "ReleaseName").body == [text("org.mpris.MediaPlayer2.${host.system.ID}")]
+}
+
+test "VOX-022 on Linux the keys of a headset or keyboard mute and hang up" {
+    let t = starting()
+    t.ask(.Card(a_call(false)))
+    t.hear(asks_player(PLAYER, "PlayPause", []))
+    t.hear(asks_player(PLAYER, "Pause", []))
+    // The microphone is on already.
+    t.hear(asks_player(PLAYER, "Play", []))
+    t.hear(asks_player(PLAYER, "Stop", []))
+    t.hear(asks_player(PLAYERS, "Raise", []))
+    assert takes(mut t) == [.Media { act: .Mute }, .Media { act: .Mute }, .Media { act: .Leave }, .Media { act: .Open }]
+    t.ask(.Card(.None))
+    t.hear(asks_player(PLAYER, "PlayPause", []))
+    assert takes(mut t).is_empty()
+}
+
+test "a panel reads all of the player at once or one part of it" {
+    let t = starting()
+    t.ask(.Card(a_call(false)))
+    t.out.clear()
+    t.hear(asks_player(PROPERTIES, "GetAll", [text(PLAYERS)]))
+    assert t.out[0].kind is .Reply && t.out[0].body[0].at("Identity") is .Some(n) && n.str() == .Some("Gelabber")
+    t.out.clear()
+    t.hear(asks_player(PROPERTIES, "Get", [text(PLAYER), text("CanPause")]))
+    assert t.out[0].body[0].number() == .Some(1)
+    t.out.clear()
+    t.hear(asks_player("org.example.Else", "Get", []))
+    assert t.out[0].kind is .Error
+}

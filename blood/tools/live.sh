@@ -1,6 +1,6 @@
 #!/bin/sh
 # usage: tools/live.sh [web|desk] [SERVER] : the client at the real server program, `.out/gelabber` if absent; both hosts without a name.
-# WINDOW=1 opens the desktop window on the screen for about 20 seconds. Two people in two real browsers, the account of a third, and one in a desktop window that nobody sees. OUT=folder keeps pictures.
+# WINDOW=1 opens the desktop window on the screen for about 20 seconds. Two people in two real browsers, the account of a third, and two in desktop windows that nobody sees. OUT=folder keeps pictures.
 # Build first with `tools/build.sh gelabber.main`, `tools/web.sh` and `tools/build.sh tools.ride.main`. Ends within two minutes.
 set -eu
 cd "$(dirname "$0")/.."
@@ -26,12 +26,24 @@ EOF
 #!/bin/sh
 exec "$PWD/.out/tools.ride" "http://localhost:$port" "$dir/guests" guest
 EOF
-    chmod +x "$dir/start" "$dir/stop" "$dir/guest"
+    mkdir "$dir/friends"
+    cat > "$dir/friend" <<EOF
+#!/bin/sh
+{ "$PWD/.out/tools.ride" "http://localhost:$port" "$dir/friends" friend; echo \$? > "$dir/friends/done"; } > "$dir/friends/log" 2>&1 < /dev/null &
+EOF
+    cat > "$dir/friend-gone" <<EOF
+#!/bin/sh
+i=0
+while [ ! -s "$dir/friends/done" ] && [ \$i -lt 100 ]; do sleep 0.1; i=\$((i + 1)); done
+cat "$dir/friends/log" >&2
+[ "\$(cat "$dir/friends/done")" = 0 ]
+EOF
+    chmod +x "$dir/start" "$dir/stop" "$dir/guest" "$dir/friend" "$dir/friend-gone"
     trap '"$dir/stop" 2>/dev/null || true; rm -rf "$dir"' EXIT
     "$dir/start"
     ok=0
     .out/tools.ride "http://localhost:$port" "$dir" ${WINDOW:+window} || ok=1
-    if [ -n "${OUT:-}" ]; then for f in picture call camera sea choose live gone back failed guests/watch guests/failed; do [ ! -f "$dir/$f.png" ] || cp "$dir/$f.png" "$OUT/desk-$(basename $f).png"; done; fi
+    if [ -n "${OUT:-}" ]; then for f in picture call camera sea choose live gone back failed guests/watch guests/failed friends/rung friends/failed talk; do [ ! -f "$dir/$f.png" ] || cp "$dir/$f.png" "$OUT/desk-$(basename $f).png"; done; fi
     [ $ok = 0 ] || exit 1
 fi
 if [ $which != desk ]; then

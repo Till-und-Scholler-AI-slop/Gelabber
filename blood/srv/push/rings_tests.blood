@@ -1,0 +1,91 @@
+/// Rings, told to people whose app is closed.
+namespace srv.push
+
+/// Till calls Rafi in their conversation, or it is over.
+priv fn calls(mut s: srv.live.Stage, room: model.Id<model.Room>, on: bool) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let (till, rafi, now) = (s.till.user, s.rafi.user, srv.live.now_ms())
+    s.world.act<()>(.None) { mut w =>
+        if on {
+            w.put_talk_call(room, srv.live.TalkCall { by: till, since_ms: now, seen_ms: now, callees: [srv.live.Callee { user: rafi, stance: .Rings }] })?
+            w.push_ring(room, till, rafi)
+        } else { w.drop_talk_call(room)? }
+    }?
+}
+
+/// Till wants Rafi in the voice channel, or Rafi has answered.
+priv fn fetches(mut s: srv.live.Stage, on: bool) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let (till, rafi, room, now) = (s.till.user, s.rafi.user, s.voice, srv.live.now_ms())
+    s.world.act<()>(.None) { mut w =>
+        if on {
+            w.rings.asked.insert((rafi, room), model.Call.Ring { room, by: till, at_ms: now })
+            w.push_ring(room, till, rafi)
+        } else { let _ = w.rings.asked.remove((rafi, room)) }
+    }?
+}
+
+test "VOX-216 MSG-216 a call in a conversation is pushed for thirty seconds, taken back when it is answered or over, and silent where the person wants nothing" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let (till, rafi) = (s.till.clone(), s.rafi.clone())
+        let room: model.Id<model.Room> = s.world.new_id()
+        s.world.act<()>(.None) { mut w =>
+            w.put_room(model.Room { id: room, kind: .Direct, name: "" })?
+            for p in [till.clone(), rafi.clone()] { w.put_chair(srv.live.Chair { room, user: p.user, added_ms: srv.live.now_ms() })? }
+        }?
+        follows(mut s, rafi, device("push.example.org/1"))?
+        calls(mut s, room, true)?
+        let got = out(mut s)?
+        assert got.len() == 1 && got[0].parcel.urgent && got[0].parcel.keep_s == 30
+        let tag = "ring.${room.n}"
+        assert says(got[0])? is .Show { tag: t, title, path, .. } && t == tag && title == "till is calling" && path == "/d/${room.n}?answer=1"
+        assert hears(mut s)?.is_empty()
+        calls(mut s, room, false)?
+        assert hears(mut s)? == [.Read { tag, upto: 0 }]
+        // Each choice against it, and the one that is none.
+        let here = model.Notify.Place.Room(room)
+        let rounds: Vec<(model.Notify.Choice, bool)> = [
+            (model.Notify.Choice { place: here.clone(), muted_ms: .Some(model.FOREVER_MS) }, false)
+            (model.Notify.Choice { place: here.clone(), level: .Some(.Nothing) }, false)
+            (model.Notify.Choice { place: here.clone() }, true)
+        ]
+        for (choice, told) in rounds {
+            chooses(mut s, rafi, .Choose(choice.clone()))?
+            calls(mut s, room, true)?
+            assert (hears(mut s)?.len() == 1) == told
+            calls(mut s, room, false)?
+            let _ = hears(mut s)?
+        }
+        // The window in front rings by itself.
+        looks(mut s, rafi, true, .None)
+        calls(mut s, room, true)?
+        assert hears(mut s)?.is_empty()
+    }
+}
+
+test "VOX-205 a ring into a voice channel is pushed for two minutes, leads to its answer, and not to who mutes the server or sits in a call there" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let (rafi, voice) = (s.rafi.clone(), s.voice)
+        let here = model.Notify.Place.Server(s.server)
+        follows(mut s, rafi, device("push.example.org/1"))?
+        fetches(mut s, true)?
+        let got = out(mut s)?
+        assert got.len() == 1 && got[0].parcel.keep_s == 120
+        assert says(got[0])? is .Show { tag, title, body, path, .. } && tag == "ring.${voice.n}" && title == "till wants you in a call" && body == "In the voice channel Living room" && path == "/s/${s.server.n}/c/${voice.n}?answer=1"
+        fetches(mut s, false)?
+        assert hears(mut s)? == [.Read { tag: "ring.${voice.n}", upto: 0 }]
+        chooses(mut s, rafi, .Choose(model.Notify.Choice { place: here.clone(), muted_ms: .Some(model.FOREVER_MS) }))?
+        fetches(mut s, true)?
+        assert hears(mut s)?.is_empty()
+        // Without any notices of ordinary messages a person is rung all the same.
+        chooses(mut s, rafi, .Choose(model.Notify.Choice { place: here.clone(), level: .Some(.Nothing) }))?
+        fetches(mut s, true)?
+        assert hears(mut s)?.len() == 1
+        fetches(mut s, false)?
+        let _ = hears(mut s)?
+        let mine = sit(mut s, rafi, voice)?
+        fetches(mut s, true)?
+        assert hears(mut s)?.is_empty()
+        rise(mut s, mine)?
+    }
+}
