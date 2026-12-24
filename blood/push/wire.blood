@@ -1,6 +1,6 @@
 /// What goes over the wire: a payload sealed for one browser (RFC 8291 with `aes128gcm` of RFC 8188)
 /// and the signature that tells the push service who sends (VAPID, RFC 8292).
-namespace srv.push
+namespace push
 
 const B64: std.enc.Base64 = .UrlNoPad
 
@@ -44,11 +44,11 @@ priv fn as_key(bytes: [u8]) -> Option<[u8; 32]> {
 
 /// A fresh private key.
 priv fn new_key() -> [u8; 32] needs { std.sys.Random } {
-    loop { if as_key(srv.live.random(32)) is .Some(d) { break d } }
+    loop { if as_key(random(32)) is .Some(d) { break d } }
 }
 
 /// None for a payload that is too long.
-pub fn Receiver.seal(to: Receiver, payload: [u8]) -> Option<Vec<u8>> needs { std.sys.Random } { to.seal_with(payload, new_key(), srv.live.random(16)) }
+pub fn Receiver.seal(to: Receiver, payload: [u8]) -> Option<Vec<u8>> needs { std.sys.Random } { to.seal_with(payload, new_key(), random(16)) }
 
 priv fn joined(a: [u8], b: [u8], c: [u8]) -> Vec<u8> {
     let out = std.bytes.Bytes.new()

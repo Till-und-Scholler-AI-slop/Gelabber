@@ -55,6 +55,8 @@ pub struct Fake {
     /// Up to where the client's person has read. Rooms without an entry are read.
     reads: Vec<model.Notify.Mark> = []
     notice: notice.Settings = notice.Settings {}
+    /// The key for pushes, as `Notify.Start.push`.
+    push: str = ""
     /// The client was there once.
     priv met: bool = false
     priv called: Option<model.Message.Calls> = .None
@@ -380,6 +382,11 @@ fn Fake.http(mut f: Fake, path: str, body: str) -> (i64, str) {
     if !f.up { return (0, "") }
     if path.starts_with("/api/") && std.mem.replace(mut f.breaks, .None) is .Some(reference) { return (500, std.json.encode(model.Failure { reference })) }
     if path == "/emoji.txt" { return (200, mark.EMOJI_DATA.clone()) }
+    if path.starts_with("/api/files?name=") {
+        let made = model.File { id: model.Id<model.File> { n: f.id() }, name: path.replace("/api/files?name=", ""), mime: "application/json", size: body.len().to_i64() }
+        f.files.push(made.clone())
+        return (200, std.json.encode(made))
+    }
     let look = path.starts_with("/api/door") && (try std.json.decode<model.Door.Ask>(body)) is .Ok(.Look)
     if !look && path != "/api/sign-out" && f.door_says.try_remove(0) is .Some(r) { return (200, std.json.encode(r)) }
     if !look && path != "/api/sign-out" && f.door_no is .Some(r) { return no(403, r) }

@@ -14,3 +14,13 @@ pub struct Rules {
 /// are what it calls this server.
 @derive(Eq, Show)
 pub struct Provider { id: str, name: str, issuer: str, client: str, secret: str }
+
+/// A sign-in ends this long after it was made, used or not; 0 for never.
+pub fn World.fixed_ms(w: World) -> i64 { w.number(.SignInEndsHours) * HOUR_MS }
+
+/// After how long without use a sign-in ends. It cannot outlast the end that every sign-in has.
+pub fn World.idle_ms(w: World) -> i64 {
+    let idle = w.number(.SignInHours) * HOUR_MS
+    let end = w.fixed_ms()
+    if end > 0 { std.num.min(idle, end) } else { idle }
+}

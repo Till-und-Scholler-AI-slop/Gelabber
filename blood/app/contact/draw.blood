@@ -93,6 +93,7 @@ fn draw_new(n: New, c: app.base.Core, mut b: view.Build<Msg>) {
     b.enter(view.Node { kind: .Col, look: "field", key: 4 })
     b.words(.Para, "field-label", c.t(lang.contact.ALONG))
     draw_about(about(c), c, mut b)
+    if n.kind is .Problem && c.calls.log.is_some() { kit.check(mut b, kit.Check { label: c.t(lang.contact.CALL_NUMBERS), hint: c.t(lang.quality.PRIVATE), on: n.details }, Msg.Details) }
     b.words(.Para, "field-hint", c.t(lang.contact.NOTHING_ELSE))
     b.leave()
     b.el(.Row, "contact-end") { mut b =>

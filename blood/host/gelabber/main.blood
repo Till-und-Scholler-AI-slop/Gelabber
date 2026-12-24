@@ -1,5 +1,5 @@
 /// The server program. `gelabber` serves, `gelabber backup FOLDER` lets the running server copy
-/// its data there.
+/// its data there, `gelabber push-key` makes the key for notices while the app is closed.
 namespace gelabber
 
 priv bundle Machine = { std.sys.Clock, std.sys.Dns, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Signals, std.sys.Stdio, std.sys.TlsRoots }
@@ -9,13 +9,14 @@ priv const DRAIN_MS: u64 = 5_000
 pub fn main() -> u8 {
     provide { std.sys.Host, std.os.Libc, std.tasks.PoolTasks, quic.Native, media.edge.Crypto, Callers } {
         let args = std.os.args()
+        if args.len() == 1 && args[0] == "push-key" { return tell_push_key() }
         let vars: Map<str, str> = Map.new()
         for name in NAMES { if std.sys.Env.var(name) is .Some(v) { vars.insert(name.clone(), v) } }
         try {
             let s = read(vars)?
             if args.is_empty() { return serve(s)? }
             if args.len() == 2 && args[0] == "backup" { return ask_for_backup(s, args[1])? }
-            say("usage: gelabber | gelabber backup FOLDER")
+            say("usage: gelabber | gelabber backup FOLDER | gelabber push-key")
             2
         } catch {
             Wrong { name, advice } => {
@@ -44,6 +45,13 @@ pub fn main() -> u8 {
 
 priv fn say(line: str) needs { std.sys.Stdio } { std.sys.Stdio.eprintln(line) }
 
+/// Prints the line for the settings. Whoever changes the key later ends all subscriptions.
+priv fn tell_push_key() -> u8 needs { std.sys.Random, std.sys.Stdio } {
+    let (private, _) = push.new_vapid()
+    let told: Option<()> = try std.sys.Stdio.write_out("GELABBER_PUSH_KEY=$private\n")
+    if told is .Some(_) { 0 } else { 1 }
+}
+
 /// Takes the lock that a running server holds on its data folder.
 priv fn is_free(lock: std.os.Fd) -> bool needs { std.sys.Fs } {
     let got: Option<()> = try std.sys.Fs.lock(lock, .ExclusiveNonBlocking)
@@ -60,15 +68,17 @@ priv fn serve(s: Settings) -> u8 needs { edge.Callers, Machine, quic.Native, med
     }
     let todo = std.sync.Channel.new<(u64, jobs.Job)>(0)
     defer std.sync.Channel.release(move todo)
+    let pushes = std.sync.Channel.new<(u64, jobs.Job)>(0)
+    defer std.sync.Channel.release(move pushes)
     let done = std.sync.Channel.new<(u64, jobs.Done)>(0)
     defer std.sync.Channel.release(move done)
-    provide { sql.sqlite.Open("${s.data}/gelabber.db", trusted: true), store.Reported, store.Single, jobs.Jobs.Threads(todo, done), outside.Internet } {
-        run(s, todo, done)?
+    provide { sql.sqlite.Open("${s.data}/gelabber.db", trusted: true), store.Reported, store.Single, jobs.Jobs.Threads(todo, pushes, done), outside.Internet } {
+        run(s, todo, pushes, done)?
     }
     0
 }
 
-priv fn run(s: Settings, todo: std.sync.Channel<(u64, jobs.Job)>, done: std.sync.Channel<(u64, jobs.Done)>) needs { sql.Db, sql.sqlite.Sqlite, jobs.Jobs, jobs.Outside, edge.Callers, Machine, quic.Native, media.edge.Crypto, std.tasks.Tasks } fails { sql.Error, store.Mismatch, std.sys.IoError, NoCalls } {
+priv fn run(s: Settings, todo: std.sync.Channel<(u64, jobs.Job)>, pushes: std.sync.Channel<(u64, jobs.Job)>, done: std.sync.Channel<(u64, jobs.Done)>) needs { sql.Db, sql.sqlite.Sqlite, jobs.Jobs, jobs.Outside, edge.Callers, Machine, quic.Native, media.edge.Crypto, std.tasks.Tasks } fails { sql.Error, store.Mismatch, std.sys.IoError, NoCalls } {
     let live = s.live.clone()
     if live.accounts.key.is_empty() { live.accounts.key = own_secret(s.data)? }
     let web = if s.web.is_empty() { edge.Assets.none() } else { edge.Assets.load(s.web)? }
@@ -88,8 +98,13 @@ priv fn run(s: Settings, todo: std.sync.Channel<(u64, jobs.Job)>, done: std.sync
         let first = fork { jobs.work(todo, done, waker) }
         let second = fork { jobs.work(todo, done, waker) }
         let third = fork { media.edge.run(worker)? }
+        let push_one = fork { jobs.work(pushes, done, waker) }
+        let push_two = fork { jobs.work(pushes, done, waker) }
         defer {
             std.sync.Channel.close(todo)
+            std.sync.Channel.close(pushes)
+            std.tasks.Task.join_ok(move push_one)
+            std.tasks.Task.join_ok(move push_two)
             std.tasks.Task.join_ok(move first)
             std.tasks.Task.join_ok(move second)
             calls.stop()

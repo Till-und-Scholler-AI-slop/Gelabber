@@ -38,7 +38,7 @@ fn tell(news: std.sync.Channel<News>, bell: Bell, turn: u64, move what: Line) ne
 
 /// One connection from its start to its end. Answers an order that came in between and is not for it.
 fn talk(at: Place, roots: tls.TrustStore, mut poller: std.sys.Poller, turn: u64, token: str, orders: std.sync.Channel<LineOrder>, hears: Bell, news: std.sync.Channel<News>, bell: Bell) -> Option<LineOrder> needs { Reach } {
-    let dialed = try dial(at, roots, mut poller, token)
+    let dialed = try dial(at, "/api/socket", roots, mut poller, token)
     let .Ok(c) = move dialed else { return .None }
     defer c.abort()
     tell(news, bell, turn, .Opened)
@@ -75,14 +75,14 @@ fn talk(at: Place, roots: tls.TrustStore, mut poller: std.sys.Poller, turn: u64,
     .None
 }
 
-fn dial(at: Place, roots: tls.TrustStore, mut poller: std.sys.Poller, token: str) -> http.WsConn needs { Reach } fails { http.WsConnError } {
+fn dial(at: Place, path: str, roots: tls.TrustStore, mut poller: std.sys.Poller, token: str) -> http.WsConn needs { Reach } fails { http.WsConnError } {
     let by = std.sys.Clock.now() + DIAL_MS * MS
     let noise = random() catch { why => fail .Transport(why) }
     let nonce: [u8; 16] = [0; 16]
     for i in 0..16 { nonce[i] = noise[i] }
     let cookie = "sid=$token"
     let headers: Vec<(str, str)> = if token.is_empty() { [] } else { [("Cookie", cookie)] }
-    let client = http.WsClient.connect("${at.host}:${at.port}", "/api/socket", nonce, headers, .None, http.WsClientConfig { max_frame_bytes: 16 * 1024 * 1024, max_message_bytes: 16 * 1024 * 1024 }) catch { why => fail .Protocol(why) }
+    let client = http.WsClient.connect("${at.host}:${at.port}", path, nonce, headers, .None, http.WsClientConfig { max_frame_bytes: 16 * 1024 * 1024, max_message_bytes: 16 * 1024 * 1024 }) catch { why => fail .Protocol(why) }
     let socket = open(at, roots, mut poller, by) catch { why => fail .Transport(why) }
     http.WsConn.from_socket(move socket, move client, by)?
 }

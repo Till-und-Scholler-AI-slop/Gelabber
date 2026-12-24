@@ -39,6 +39,8 @@ pub enum ToServer {
     /// notice when the way between them is gone.
     Here
     Leave
+    /// Asks for a `Pong` with the same number at once, to measure the way.
+    Ping { n: u32 }
 }
 
 /// Somebody in the call as the others see them.
@@ -69,6 +71,9 @@ pub enum ToClient {
     /// Whether each packet of the client's voice should carry the one before it again.
     Repeat { on: bool }
     Here
+    /// `lost`: thousandths of the client's voice that did not reach the server of late, if it spoke.
+    /// `passed`: how many sound objects the server has sent to this client so far.
+    Pong { n: u32, lost: Option<u64>, passed: u64 }
     /// The last word on a connection.
     Bye { why: model.Call.Why }
 }

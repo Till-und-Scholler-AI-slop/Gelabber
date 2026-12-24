@@ -127,6 +127,8 @@ await step('a call: join, hear, mute, leave', async () => {
   await hears(till, 'rafi')
   assert.equal(links.Main, 'webtransport')
   assert.equal(await till.getByRole('listitem', { name: 'Rafi, spricht' }).count(), 2)
+  // Both ends measure, over the same connection.
+  for (const [page, word] of [[till, /^Verbindung: gut · \d+ ms · /], [rafi, /^Connection: good · \d+ ms · /]]) await page.getByRole('button', { name: word }).first().waitFor()
   await picture(till, 'call')
   // Till shows himself and goes live; Rafi sees the camera at once and the Live after a press.
   await press(till, 'Kamera einschalten')
@@ -163,6 +165,45 @@ await step('a call: join, hear, mute, leave', async () => {
   await till.getByText('Noch niemand hier').waitFor()
   await press(till, 'neue-fotos')
   await press(rafi, 'neue-fotos')
+})
+await step('VOX-159 VOX-164 the browser asks before a call is closed, and a reload comes back into the call', async () => {
+  const asked = []
+  till.on('dialog', d => { asked.push(d.type()); d.accept() })
+  await press(till, 'Küche')
+  await press(till, 'Beitreten')
+  await press(rafi, 'Küche')
+  await press(rafi, 'Join')
+  // It stayed off since the last call.
+  await press(rafi, 'Turn microphone on')
+  await hears(till, 'rafi')
+  await press(rafi, 'neue-fotos')
+  // Whoever duplicates the tab now takes this along, and must not come into the call by it.
+  assert.deepEqual(await till.evaluate(() => [sessionStorage.getItem('g.tab.call') !== null, sessionStorage.getItem('gone')]), [true, null])
+  await till.reload()
+  await till.getByText('Wieder im Anruf in „Küche“').waitFor()
+  await hears(rafi, 'till')
+  await hears(till, 'rafi')
+  assert.deepEqual(asked, ['beforeunload'])
+  await press(rafi, 'Leave')
+  await control(till, 'Verlassen').first().click()
+  await till.getByText('Noch niemand hier').waitFor()
+  await till.reload()
+  await press(till, 'neue-fotos')
+  assert.equal(asked.length, 1)
+})
+await step('VOX-166 a call whose program does not load says so', async () => {
+  await till.route('**/calls/calls.js', r => r.abort())
+  await press(till, 'Küche')
+  await press(till, 'Beitreten')
+  await till.getByText('Der Teil für Anrufe ließ sich nicht laden', { exact: false }).waitFor()
+  await picture(till, 'call-not-loaded')
+  await till.unroute('**/calls/calls.js')
+  problems.splice(0, problems.length, ...problems.filter(p => !/ERR_FAILED/.test(p)))
+  await press(till, 'Neu laden')
+  await press(till, 'Beitreten')
+  await till.waitForFunction(() => globalThis.gelabberCall)
+  await press(till, 'Verlassen')
+  await press(till, 'neue-fotos')
 })
 await step('messages, edited and deleted', async () => {
   await write(till, 'Hallo **zusammen**')
@@ -217,6 +258,7 @@ await step('the server goes away and comes back, and a message written meanwhile
 await step('sign out', async () => {
   await press(till, 'Dein Konto')
   await press(till, 'Abmelden')
+  await till.getByRole('dialog').getByRole('button', { name: 'Abmelden', exact: true }).click()
   await control(till, 'Anmelden').waitFor()
 })
 assert.deepEqual(problems, [])

@@ -1,0 +1,5 @@
+/// A push as it goes to the push service of a browser: sealed and signed.
+Package {
+    name: "push"
+    deps: [Dep { name: "tls", source: .Blood, caps: [.Fs] }]
+}
