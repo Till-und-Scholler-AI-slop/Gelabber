@@ -4,6 +4,7 @@
 # Needs Docker, age and the image (tools/image.sh), and a folder that Docker can see: with
 # colima one in your home. Leaves nothing behind.
 set -eu
+command -v age-keygen >/dev/null || { echo "age is missing, see https://github.com/FiloSottile/age"; exit 2; }
 cd "$(dirname "$0")/../deploy"
 dir=$(mktemp -d); port=${PORT:-28443}
 cat > "$dir/ports.yaml" <<YAML
@@ -81,8 +82,9 @@ export COMPOSE_FILE="$COMPOSE_FILE:$PWD/compose.monitoring.yaml"
 expect "no dashboard without a password" '*GELABBER_GRAFANA_PASSWORD*' "$(docker compose config 2>&1 >/dev/null || :)"
 export GELABBER_GRAFANA_PASSWORD=pw GELABBER_GRAFANA_PORT="127.0.0.1:$((port + 1))"; up
 numbers() { docker compose exec -T prometheus wget -qO- "http://localhost:9090/api/v1/query?query=$1" 2>/dev/null || :; }
-for _ in $(seq 60); do case "$(numbers gelabber_people)" in *'"value":['*) break;; esac; sleep 1; done
 for n in gelabber_people gelabber_calls gelabber_call_people gelabber_call_sent_bytes_total gelabber_database_bytes gelabber_uploads_bytes gelabber_http_requests_total node_memory_MemTotal_bytes node_filesystem_avail_bytes; do
+    # Prometheus asks the server and the machine each at a time of its own.
+    for _ in $(seq 60); do case "$(numbers $n)" in *'"value":['*) break;; esac; sleep 1; done
     expect "Prometheus has $n" '*"value":[[]*' "$(numbers $n)"
 done
 for _ in $(seq 60); do get -o /dev/null "http://127.0.0.1:$((port + 1))/api/health" && break; sleep 1; done
