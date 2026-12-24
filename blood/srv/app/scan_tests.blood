@@ -355,7 +355,7 @@ test "no command reads a whole table" {
         }
         // One of these writes is where the journal goes back into the file.
         let _ = Meter.guilty()
-        a.world.settings.accounts.unused_days = 365
+        a.world.set(.UnusedDays, "365")?
         for _ in 0..3 { a.clear_up() }
         assert sql"SELECT count(*) FROM messages WHERE author >= 600 AND author <= 602".scalar<i64>()? < 120
         // Afterwards all people and rooms are read again, as at the start. The end of a person itself goes through

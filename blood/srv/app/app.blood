@@ -124,8 +124,7 @@ priv fn App.command(mut a: App, conn: u64, who: srv.live.Actor, id: u64, move co
             if !a.submit(job, waits) { a.world.send(conn, .No { id, refusal: busy() }) }
         }
         .Err(no) => {
-            let reference = if no is .Broken { srv.live.reference() } else { "" }
-            if no is .Broken { a.world.note(.Error, "a command failed", [("id", reference.clone()), ("command", kind_of(command))].to_vec()) }
+            let reference = if no is .Broken { a.failed(srv.live.reference(), "command", kind_of(command)) } else { "" }
             a.world.send(conn, .No { id, refusal: no.clone(), reference })
         }
     }
@@ -159,8 +158,20 @@ priv fn App.answer(mut a: App, conn: u64, move r: srv.live.Request, done: Option
     match got {
         .Ok(.Later(job)) => { if !a.submit(job, Waiting.Request { conn, request: r }) { a.answers.push((conn, refused(busy()))) } }
         .Ok(answer) => a.answers.push((conn, answer.clone()))
-        .Err(no) => a.answers.push((conn, refused(no)))
+        .Err(no) => a.answers.push((conn, a.decline(r, no)))
     }
+}
+
+/// Writes to the log that something failed, and returns what the person sees of it.
+priv fn App.failed(mut a: App, reference: str, what: str, which: str) -> str needs { std.sys.Clock } {
+    a.world.note(.Error, "a $what failed", [("id", reference.clone()), (what.clone(), which.clone())].to_vec())
+    reference.clone()
+}
+
+/// The answer to a request that is refused, or that the server failed at.
+pub fn App.decline(mut a: App, r: srv.live.Request, no: model.Refusal) -> srv.live.Response needs { std.sys.Clock, std.sys.Random } {
+    if !(no is .Broken) { return refused(no) }
+    .Json { status: 500, body: std.json.encode(model.Failure { reference: a.failed(if r.id.is_empty() { srv.live.reference() } else { r.id }, "request", srv.live.plain_path(r.path)) }) }
 }
 
 priv fn App.do_command(mut a: App, who: srv.live.Actor, command: model.Command, done: Option<jobs.Done>) -> srv.live.Answer needs { sql.Db, std.sys.Clock, std.sys.Random } fails { model.Refusal } {
@@ -273,7 +284,7 @@ priv fn App.mail_went(mut a: App, p: srv.live.Posted, done: jobs.Done) needs { s
     let kept: Option<()> = try a.world.act<()>(.None) { mut w =>
         match done {
             .Mailed(.Some(no)) => {
-                w.mail_failed(p, no.again)?
+                w.mail_failed(p, no.again, no.why)?
                 if !no.again { srv.contact.arrived(p.link, false)? }
             }
             _ => {

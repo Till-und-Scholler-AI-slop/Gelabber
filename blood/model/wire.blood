@@ -142,6 +142,10 @@ pub struct Start {
     operator: Option<Operator.Start> = .None
 }
 
+/// The body of an answer over HTTP when the server failed. The operator finds the same digits in the log.
+@derive(Eq, Show, std.Json)
+pub struct Failure { reference: str }
+
 /// Why the server did not do it. A client has a text for each.
 @derive(Eq, Show, std.Json)
 pub enum Refusal {

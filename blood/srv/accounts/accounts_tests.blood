@@ -155,7 +155,7 @@ test "half ACC-004 a second registration replaces one that nobody confirmed" {
 test "half ACC-006 ACC-007 an invitation lets in one person, and only the one it is for" {
     provide { std.sys.Clock.Test, srv.live.Dice, std.sys.MemFs, sql.sqlite.Memory, store.Single } {
         let s = srv.live.Stage.open([tables()])?
-        s.world.settings.accounts.invited_only = true
+        s.world.set(.InvitedOnly, "yes")?
         let till = s.till.user
         let now = srv.live.now_ms()
         let codes = s.world.act<Vec<Invitation>>(.None) { mut w =>
@@ -183,7 +183,7 @@ test "half ACC-007 of two people with one invitation the first to confirm is in"
     provide { std.sys.Clock.Test, srv.live.Dice, std.sys.MemFs, sql.sqlite.Memory, store.Single } {
         let s = srv.live.Stage.open([tables()])?
         with_mail(mut s)
-        s.world.settings.accounts.invited_only = true
+        s.world.set(.InvitedOnly, "yes")?
         let till = s.till.user
         let i = s.world.act<Invitation>(.None) { mut w => invite(mut w, till, "", "", .None)? }?
         for name in ["anna", "bert"] { assert enroll(mut s, model.Account.Register { invite: i.code.clone(), ..entry("$name@example.org", name) }).status == 202 }
@@ -197,7 +197,7 @@ test "half ACC-007 of two people with one invitation the first to confirm is in"
 test "half ACC-009 ACC-010 the age is asked for and its confirmation and that of the terms are kept" {
     provide { std.sys.Clock.Test, srv.live.Dice, std.sys.MemFs, sql.sqlite.Memory, store.Single } {
         let s = srv.live.Stage.open([tables()])?
-        s.world.settings.accounts.least_age = 16
+        s.world.set(.LeastAge, "16")?
         std.sys.Clock.Test.advance(after(5000))
         assert ask_door(mut s, "", .Look).reply()? == .Sight(model.Door.Sight { least_age: 16, passkeys: true })
         assert enroll(mut s, entry("anna@example.org", "anna")).no() == .Some(.Account(.TooYoung))
@@ -297,6 +297,34 @@ test "half ACC-019 a new link ends the older one once it is with the mail server
     }
 }
 
+test "OPS-126 one address gets five mails of a kind within an hour, who asks for more hears nothing about it, and an operator does" {
+    provide { std.sys.Clock.Test, srv.live.Dice, std.sys.MemFs, sql.sqlite.Memory, store.Single } {
+        let s = srv.live.Stage.open([tables()])?
+        with_mail(mut s)
+        let _ = enroll(mut s, entry("anna@example.org", "anna"))
+        let _ = mails(mut s)?
+        for n in 0..8 {
+            assert ask_door(mut s, "", .Again { email: "anna@example.org" }).status == 200
+            assert mails(mut s)?.len() == (if n < 4 { 1 } else { 0 })
+        }
+        assert enroll(mut s, entry("Anna@example.org", "other")).status == 202 && mails(mut s)?.is_empty()
+        assert log_in(mut s, "anna@example.org", "right horse").no() == .Some(.Account(.Unconfirmed)) && mails(mut s)?.is_empty()
+        let id = sql"SELECT id FROM waiting".scalar<i64>()?
+        let told: Option<()> = try s.world.act<()>(.None) { mut w => mail_again(mut w, model.Id<model.User> { n: id })? }
+        assert told is .None && mails(mut s)?.is_empty()
+        // Another kind and another address have their own count, and an hour later all begins again.
+        for n in 0..7 {
+            let _ = ask_door(mut s, "", .Forgot { email: "anna@example.org" })
+            assert mails(mut s)?.len() == (if n < 5 { 1 } else { 0 })
+        }
+        let _ = enroll(mut s, entry("bert@example.org", "bert"))
+        assert mails(mut s)?.len() == 1
+        std.sys.Clock.Test.advance(after(srv.live.HOUR_MS))
+        let _ = ask_door(mut s, "", .Again { email: "anna@example.org" })
+        assert mails(mut s)?.len() == 1
+    }
+}
+
 test "half ACC-020 the right password for an address nobody confirmed sends a new link" {
     provide { std.sys.Clock.Test, srv.live.Dice, std.sys.MemFs, sql.sqlite.Memory, store.Single } {
         let s = srv.live.Stage.open([tables()])?
@@ -330,8 +358,8 @@ test "ACC-024 a wrong password and an unknown address get the same answer after 
 test "ACC-025 OPS-225 wrong passwords block one place, and the owner's own place stays open" {
     provide { std.sys.Clock.Test, srv.live.Dice, std.sys.MemFs, sql.sqlite.Memory, store.Single } {
         let s = srv.live.Stage.open([tables()])?
-        s.world.settings.accounts.wrong_here = 3
-        s.world.settings.accounts.door_per_minute = 1000
+        s.world.set(.WrongPasswords, "3")?
+        s.world.set(.SignInsPerMinute, "1000")?
         let _ = anna(mut s)
         let bad = "198.51.100.7"
         for _ in 0..3 { assert send_from(mut s, bad, FIREFOX, "/api/sign-in", "", anna_with("wrong horse")).status == 401 }
@@ -346,7 +374,7 @@ test "ACC-025 OPS-225 wrong passwords block one place, and the owner's own place
 test "ACC-025 OPS-226 many places together are blocked too, except where the owner signed in before" {
     provide { std.sys.Clock.Test, srv.live.Dice, std.sys.MemFs, sql.sqlite.Memory, store.Single } {
         let s = srv.live.Stage.open([tables()])?
-        s.world.settings.accounts.wrong_everywhere = 5
+        s.world.set(.WrongPasswordsAll, "5")?
         let _ = anna(mut s)
         for i in 1..=5 { assert send_from(mut s, "198.51.100.$i", FIREFOX, "/api/sign-in", "", anna_with("wrong horse")).status == 401 }
         assert send_from(mut s, "198.51.100.9", FIREFOX, "/api/sign-in", "", anna_with("right horse")).status == 429

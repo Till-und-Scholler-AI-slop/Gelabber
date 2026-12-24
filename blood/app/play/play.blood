@@ -202,3 +202,9 @@ fn gather_text(n: view.Node, mut out: Vec<str>) {
     if n.look == "text" || n.look == "text-big" || n.look == "code" { out.push(n.words()) }
     for kid in n.kids { gather_text(kid, mut out) }
 }
+
+/// What stands in a field.
+pub fn Play.typed(p: Play, label: str) -> str { match p.app.screen.root.at(p.control(label)) { .Some(n) => n.text.clone(), .None => "" } }
+
+/// Where a link leads.
+pub fn Play.link(p: Play, label: str) -> str { match p.app.screen.root.at(p.control(label)) { .Some(n) => n.href.clone(), .None => "" } }

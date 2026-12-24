@@ -58,13 +58,6 @@ priv fn need_ordinary(w: srv.live.World, id: model.Id<model.User>) -> model.Oper
     a
 }
 
-/// Where somebody can object, as a mail names it.
-priv fn contact(w: srv.live.World, l: model.Language) -> str {
-    let line = w.line(.Contact)
-    if !line.is_empty() { return line }
-    "${w.settings.public}${match l { .German => "/de/impressum", .English => "/en/imprint" }}"
-}
-
 /// Who gets the answer to a mail about a decision.
 priv fn reply_to(w: srv.live.World) -> str {
     let line = w.line(.Contact)
@@ -73,7 +66,7 @@ priv fn reply_to(w: srv.live.World) -> str {
 
 /// Tells a person by mail what was decided, and also officially if the operator wants it.
 priv fn tell_person(mut w: srv.live.World, me: Operator, to: model.Id<model.User>, m: lang.mail.Measure, bar: model.Bar, officially: bool) needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
-    w.mail_with(.Person(to), lang.mail.measure(w.settings.instance(), m, bar, contact(w, srv.accounts.language_of(to)?)), reply_to(w), 0)?
+    w.mail_with(.Person(to), lang.mail.measure(w.settings.instance(), m, bar, w.whom_to_ask(srv.accounts.language_of(to)?)), reply_to(w), 0)?
     if officially {
         srv.contact.write(mut w, to, lang.mail.measure_message(srv.accounts.language_of(to)?, m, bar), .Some(me.email.clone()))?
         record(mut w, me, "accounts.message", to.n, "")?
@@ -87,6 +80,30 @@ priv fn disable(mut w: srv.live.World, me: Operator, id: model.Id<model.User>, w
     srv.accounts.bar(mut w, id, bar.why, bar.until_ms)?
     tell_person(mut w, me, id, .Disabled, bar, tell)?
     record(mut w, me, "accounts.disable", id.n, std.json.encode(bar))?
+}
+
+/// Ends an account at once. Somebody has decided about every server that belongs to it.
+priv fn delete(mut w: srv.live.World, me: Operator, id: model.Id<model.User>, email: str, note: str, fates: Vec<model.Operator.Fate>) needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    let a = need_ordinary(w, id)?
+    if srv.live.plain_email(email) != srv.live.plain_email(a.email) { fail .Bad { field: .Email, why: if email.trim().is_empty() { .Empty } else { .Wrong } } }
+    let why = model.Operator.reason(note, true)?
+    let owned: Vec<model.Server> = []
+    for s in w.servers_of(id) { if s.owner == id { owned.push(s.clone()) } }
+    if fates.len() != owned.len() || !owned.all({ s => fates.any({ f => f.server == s.id }) }) { fail .Operator(.Undecided) }
+    let what = why
+    for f in fates {
+        if f.to is .Some(to) {
+            hand(mut w, f.server, to)?
+            tell_owner(mut w, f.server, to, true)?
+            what = "$what; server ${f.server.n} to ${to.n}"
+        } else {
+            for r in w.rooms_of(f.server) { store.drop_files_of_room(r.id)? }
+            w.drop_server(f.server)?
+            what = "$what; server ${f.server.n} deleted"
+        }
+    }
+    srv.accounts.end_account(mut w, id)?
+    record(mut w, me, "accounts.delete", id.n, what)?
 }
 
 /// Once a minute: ends what had an end.

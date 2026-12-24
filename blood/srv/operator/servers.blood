@@ -68,15 +68,25 @@ priv fn heirs(w: srv.live.World, server: model.Id<model.Server>, find: str) -> m
     .Heirs { people, all }
 }
 
-/// Gives the server to another member and tells both owners.
-priv fn give(mut w: srv.live.World, id: model.Id<model.Server>, to: model.Id<model.User>) needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+/// Gives the server to another member. Returns who had it.
+priv fn hand(mut w: srv.live.World, id: model.Id<model.Server>, to: model.Id<model.User>) -> model.Id<model.User> needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
     let .Some(c) = w.servers.get_view(id) else { fail .Missing }
     let s = c.server.clone()
     if to == s.owner || !c.members.contains(to) || !srv.accounts.can_own(w, to)? { fail .Operator(.NoOwner) }
     w.put_server(model.Server { owner: to, ..s.clone() })?
-    for (who, yours) in [(s.owner, false), (to, true)] {
-        w.mail_with(.Person(who), lang.mail.server_moved(w.settings.public, w.settings.instance(), s.name, yours, contact(w, srv.accounts.language_of(who)?)), reply_to(w), 0)?
-    }
+    s.owner
+}
+
+priv fn tell_owner(mut w: srv.live.World, server: model.Id<model.Server>, who: model.Id<model.User>, yours: bool) needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    let name = match w.servers.get_view(server) { .Some(c) => c.server.name.clone(), .None => "" }
+    w.mail_with(.Person(who), lang.mail.server_moved(w.settings.public, w.settings.instance(), name, yours, w.whom_to_ask(srv.accounts.language_of(who)?)), reply_to(w), 0)?
+}
+
+/// Gives the server to another member and tells both owners.
+priv fn give(mut w: srv.live.World, id: model.Id<model.Server>, to: model.Id<model.User>) needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    let from = hand(mut w, id, to)?
+    tell_owner(mut w, id, from, false)?
+    tell_owner(mut w, id, to, true)?
 }
 
 priv fn block(mut w: srv.live.World, me: Operator, id: model.Id<model.Server>, wanted: model.Bar, tell: bool) needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {

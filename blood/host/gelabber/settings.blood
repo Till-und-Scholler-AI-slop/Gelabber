@@ -3,7 +3,7 @@
 namespace gelabber
 
 /// Every variable the program reads. `main` fetches them, so that this file needs no environment.
-pub const NAMES: [str; 29] = [
+pub const NAMES: [str; 21] = [
     "GELABBER_ADDRESS"
     "GELABBER_DATA"
     "GELABBER_PUBLIC"
@@ -16,16 +16,8 @@ pub const NAMES: [str; 29] = [
     "GELABBER_PUSH_KEY"
     "GELABBER_PUSH_CONTACT"
     "GELABBER_PUSH_HOSTS"
-    "GELABBER_REGISTRATION"
-    "GELABBER_LEAST_AGE"
     "GELABBER_SECRET"
     "GELABBER_PLAIN_HTTP"
-    "GELABBER_WRONG_PASSWORDS"
-    "GELABBER_WRONG_PASSWORDS_ALL"
-    "GELABBER_SIGN_IN_HOURS"
-    "GELABBER_SIGN_IN_ENDS_HOURS"
-    "GELABBER_DELETE_DAYS"
-    "GELABBER_UNUSED_DAYS"
     "GELABBER_GOOGLE_CLIENT"
     "GELABBER_GOOGLE_SECRET"
     "GELABBER_GOOGLE_ISSUER"
@@ -130,7 +122,7 @@ pub fn read(vars: Map<str, str>) -> Settings fails { Wrong } {
         }
         fixed.push(model.Operator.Fixed { name: name.clone(), value, given: of(vars, name) is .Some(_), hidden: name.ends_with("SECRET") || name.ends_with("KEY") })
     }
-    Settings { address: at, calls, data, web, proxies, daily, live: srv.live.Settings { log, operators, mail, mail_from, gif_key, push: push_to, fixed, accounts: rules(vars)?, idle_ms: idle_ms(vars)?, ..live } }
+    Settings { address: at, calls, data, web, proxies, daily, live: srv.live.Settings { log, operators, mail, mail_from, gif_key, push: push_to, fixed, accounts: rules(vars)?, ..live } }
 }
 
 /// The services of Chrome, Firefox, Edge and Safari.

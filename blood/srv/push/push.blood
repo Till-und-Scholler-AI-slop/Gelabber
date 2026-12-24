@@ -97,7 +97,7 @@ priv struct Target { id: model.Id<srv.live.PushDevice>, user: model.Id<model.Use
 
 /// The devices of a person whose sign-in still holds.
 priv fn targets(w: srv.live.World, user: model.Id<model.User>) -> Vec<Target> needs { sql.Db, std.sys.Clock } fails { sql.Error } {
-    let oldest = srv.live.now_ms() - w.settings.idle_ms
+    let oldest = srv.live.now_ms() - w.idle_ms()
     sql"SELECT d.id, d.user, d.endpoint, d.p256dh, d.auth, d.kinds, d.language, s.seen_ms, s.made_ms FROM push_devices d JOIN sign_ins s ON s.id = d.sign_in WHERE d.user = $user AND s.ended_ms IS NULL AND s.seen_ms > $oldest".query_as<Target>()?
 }
 
@@ -312,14 +312,14 @@ priv struct Old { user: i64, room: i64, message: i64, device: i64 }
 
 /// Tells devices whose sign-in ends soon for want of use, once until it is used again.
 priv fn last_call(mut w: srv.live.World, now: i64) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
-    let ahead = std.num.min(LAST_CALL_MS, w.settings.idle_ms / 4)
-    let (from, to) = (now - w.settings.idle_ms, now - w.settings.idle_ms + ahead)
+    let ahead = std.num.min(LAST_CALL_MS, w.idle_ms() / 4)
+    let (from, to) = (now - w.idle_ms(), now - w.idle_ms() + ahead)
     let due = sql"SELECT d.id, d.user, d.endpoint, d.p256dh, d.auth, d.kinds, d.language, s.seen_ms, s.made_ms FROM sign_ins s JOIN push_devices d ON d.sign_in = s.id WHERE s.seen_ms > $from AND s.seen_ms <= $to AND s.ended_ms IS NULL AND d.warned_ms <= s.seen_ms LIMIT 200".query_as<Target>()?
     for t in due {
         let l = model.Language.read(t.language)
-        let left = t.seen_ms + w.settings.idle_ms - now
+        let left = t.seen_ms + w.idle_ms() - now
         // Opening the app does not help a sign-in that has a fixed end.
-        let fixed = w.settings.accounts.fixed_ms
+        let fixed = w.fixed_ms()
         let last = fixed > 0 && t.made_ms + fixed <= now + ahead
         put(mut w, t, .Show { tag: "last-call", title: lang.notify.LAST_CALL.to(l), body: (if last { lang.notify.LAST_CALL_FIXED } else { lang.notify.LAST_CALL_TEXT }).to(l), path: "/" }, About { class: .Other, number: t.id.n, keep_s: std.num.max(left / 1000, 60), warns: true })
         let _ = sql"UPDATE push_devices SET warned_ms = $now WHERE id = ${t.id}".exec()?

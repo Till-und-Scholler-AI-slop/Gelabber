@@ -228,6 +228,7 @@ MSG-226	merged	OPS-229
 MSG-227	merged	OPS-235
 MSG-232	merged	APP-014
 MSG-233	merged	APP-316
+OPS-003	merged	OPS-004
 OPS-022	merged	ACC-006
 OPS-030	merged	ACC-029
 OPS-038	merged	SRV-193
@@ -244,6 +245,7 @@ OPS-071	merged	OPS-070
 OPS-072	merged	OPS-091
 OPS-081	merged	OPS-080
 OPS-083	merged	OPS-084
+OPS-084	manual	`tools/deploy-test.sh` starts deploy/compose.monitoring.yaml, asks Prometheus for the numbers and Grafana for the dashboard
 OPS-085	obsolete	No Postgres, so no read-only database user for monitoring
 OPS-086	obsolete	No mediasoup workers: one media service inside the one process
 OPS-087	obsolete	No mediasoup workers; calls that survive a restart are VOX-161
@@ -310,6 +312,7 @@ OPS-166	merged	SRV-212
 OPS-168	merged	SRV-155
 OPS-170	manual	`tools/deploy-test.sh` makes an encrypted backup with deploy/backup.sh and looks for what it left behind
 OPS-172	manual	`tools/deploy-test.sh` restores both kinds of backup as docs/HOSTING.md says
+OPS-174	manual	docs/HOSTING.md: build or pull, `GELABBER_IMAGE` pins a digest, going back restores a backup; `tools/deploy-test.sh` starts and restores that way
 OPS-175	obsolete	No Postgres, so no major version to move to
 OPS-176	merged	APP-020
 OPS-182	merged	ACC-010
@@ -344,6 +347,12 @@ OPS-216	obsolete	No MinIO
 OPS-217	obsolete	No MinIO
 OPS-218	obsolete	No MinIO: files always go through the app's own address
 OPS-219	merged	ACC-026
+OPS-240	merged	OPS-238
+OPS-241	merged	OPS-239
+OPS-242	merged	OPS-238
+OPS-243	merged	OPS-239
+OPS-244	merged	OPS-238
+OPS-245	merged	OPS-239
 OPS-254	merged	ACC-042
 OPS-256	merged	ACC-225
 OPS-257	merged	ACC-006
@@ -481,7 +490,7 @@ SRV-249	merged	VOX-233
 SRV-250	merged	VOX-202
 SRV-251	merged	VOX-105
 VOX-017	merged	SRV-067
-VOX-019	merged	OPS-242
+VOX-019	merged	OPS-238
 VOX-028	merged	SRV-065
 VOX-035	merged	APP-129
 VOX-036	merged	APP-130

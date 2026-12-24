@@ -66,13 +66,13 @@ priv fn person_or_waits(id: model.Id<model.User>) -> Holder needs { sql.Db } fai
 pub fn mail_again(mut w: srv.live.World, id: model.Id<model.User>) needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, model.Refusal } {
     if !w.sends_mail() { fail .Operator(.NoMail) }
     if waiting(model.Id<Waiting> { n: id.n })? is .Some(p) {
-        limit_mail(mut w, p.email)?
+        limit_mail(mut w, "confirm", p.email)?
         mail_confirm(mut w, .Waiting(p.id), p.email, model.Language.read(p.language))?
         return
     }
     let a = account(id)? ?? fail .Missing
     if a.confirmed_ms is .Some(_) { fail .Operator(.Confirmed) }
-    limit_mail(mut w, a.email)?
+    limit_mail(mut w, "confirm", a.email)?
     mail_confirm(mut w, .Person(id), a.email, model.Language.read(a.language))?
 }
 
