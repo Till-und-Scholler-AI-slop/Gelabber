@@ -233,7 +233,10 @@ test "somebody who manages nothing sees no way to change the list" {
     y.s.fake.me = .Some(y.s.mira)
     let p = y.play()
     p.press("Sofa")
-    assert !p.has("Kanal in „Projekte“ erstellen") && !p.has("Menü von Projekte")
+    assert !p.has("Kanal in „Projekte“ erstellen")
+    p.press("Menü von Projekte")
+    assert p.has("Stummschalten") && !p.has("Kategorie löschen") && !p.has("Nach unten")
+    p.key(escape(true))
     p.menu_on("garten")
     assert p.has("Link zum Kanal kopieren") && !p.has("Kanal löschen") && !p.has("Nach oben") && !p.has("Kanal bearbeiten")
 }

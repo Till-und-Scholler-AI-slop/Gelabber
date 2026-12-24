@@ -116,7 +116,7 @@ fn plain() -> Vec<Look> { [
     Look { name: "tabs-frame", is: Style { w: .Fill } }
     Look { name: "tabs", is: Style { row: true, w: .Fill, h: .Px(36), gap: 16 } }
     Look { name: "tab", is: Style { h: .Px(36), ink: .Muted, text: .Label, hover: Paint { ink: .Text }, selected: Paint { ink: .AccentText } } }
-    Look { name: "tab-words", is: Style { row: true, h: .Fill, gap: 4, align: .Center, pad: sides(4, 0) } }
+    Look { name: "tab-words", is: Style { row: true, h: .Px(34), gap: 4, align: .Center, pad: sides(4, 0) } }
     Look { name: "tab-count", is: Style { text: .Small } }
     Look { name: "tab-line", is: Style { w: .Fill, h: .Px(2) } }
     Look { name: "tab-line-on", is: Style { w: .Fill, h: .Px(2), bg: .AccentText, radius: .Full } }

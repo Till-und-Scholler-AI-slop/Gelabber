@@ -21,10 +21,15 @@ pub fn Stage.on(mut s: Stage, move m: host.desk.Msg, mut c: ui.Cmds<host.desk.Ms
 pub fn Stage.calm(mut s: Stage, mut c: ui.Cmds<host.desk.Msg>) needs { host.desk.TextHost } {
     s.play.settle()
     let now = s.play.fake.now_ms
-    s.desk.after(mut s.play.app, now)
-    s.play.settle()
-    for f in std.mem.replace(mut s.play.fake.done, []) { let _ = s.desk.effect(mut s.play.app, now, f) }
-    s.desk.after(mut s.play.app, now)
+    loop {
+        s.desk.after(mut s.play.app, now)
+        s.play.settle()
+        for f in std.mem.replace(mut s.play.fake.done, []) { let _ = s.desk.effect(mut s.play.app, now, f) }
+        s.desk.after(mut s.play.app, now)
+        let newest = !s.desk.away(s.play.app.screen.root)
+        if newest == s.play.app.s.core.newest { break }
+        s.play.tell(.Newest { newest })
+    }
     if s.desk.want != 0 && s.desk.goal(s.play.app.screen.root, s.desk.want) is .Some(id) { c.focus(id) }
     s.desk.want = 0
     for a in std.mem.replace(mut s.desk.asks, []) { s.asks.push(a.clone()) }

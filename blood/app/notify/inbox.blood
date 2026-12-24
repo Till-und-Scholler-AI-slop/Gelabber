@@ -1,0 +1,244 @@
+/// The side pane "Eingang": what is unread everywhere, and who mentioned the person.
+namespace app.notify
+
+@derive(Copy, Eq, Show)
+pub enum InboxTab { Unread, Mentions }
+
+/// Rooms of one question, and the lines that the server sends of each.
+const PEEK_ROOMS: u64 = 20
+const LINES: u64 = 3
+/// A hit shows this much of a message.
+const HIT_MOST: u64 = 240
+
+pub struct Inbox {
+    tab: InboxTab = .Unread
+    /// Only this server.
+    only: Option<model.Id<model.Server>> = .None
+    lines: Map<model.Id<model.Room>, Vec<model.Message>> = Map.new()
+    mentions: Vec<model.Message> = []
+    older: bool = false
+    /// The mentions are on their way, or could not come.
+    loading: bool = false
+    wrong: Option<model.Refusal> = .None
+}
+
+@derive(Eq, Show)
+pub enum InboxMsg {
+    Flip
+    Tab(InboxTab)
+    /// 0 is everything, then the servers with something new.
+    Only(u64)
+    Open(model.Id<model.Room>)
+    Message { room: model.Id<model.Room>, id: model.Id<model.Message> }
+    Older
+}
+
+fn on_inbox(mut s: Inbox, m: InboxMsg, mut c: app.base.Core) {
+    match m {
+        .Flip => c.flip_side(.Inbox)
+        .Tab(t) => {
+            s.tab = t
+            load(mut s, mut c)
+        }
+        .Only(i) => {
+            let all = with_news(c)
+            s.only = if i == 0 || i > all.len() { .None } else { .Some(all[i - 1]) }
+        }
+        .Open(room) => c.open_room(room)
+        .Message { room, id } => c.open_message(room, id)
+        .Older => ask_mentions(mut s, mut c)
+    }
+}
+
+/// The rooms that the tab lists: direct conversations first, then the servers in the person's order.
+/// What is quiet stays out.
+fn listed(c: app.base.Core, only: Option<model.Id<model.Server>>) -> Vec<model.Room> {
+    let out: Vec<model.Room> = []
+    let places: Vec<Option<model.Id<model.Server>>> = [.None]
+    for x in c.servers { places.push(.Some(x.id)) }
+    for p in places {
+        if only.is_some() && p != only { continue }
+        let of: Vec<model.Room> = []
+        for r in c.rooms { if r.server == p && c.unread.contains(r.id) && c.rule(r).muted_ms == 0 && !c.badge(r).is_empty() { of.push(r.clone()) } }
+        of.sort_by { a, b => if a.place == b.place { a.id.n.cmp(b.id.n) } else { a.place.cmp(b.place) } }
+        out.append_move(move of)
+    }
+    out
+}
+
+/// Servers with a room that the tab lists.
+fn with_news(c: app.base.Core) -> Vec<model.Id<model.Server>> {
+    let out: Vec<model.Id<model.Server>> = []
+    for r in listed(c, .None) { if r.server is .Some(s) && !out.contains(s) { out.push(s) } }
+    out
+}
+
+fn load(mut s: Inbox, mut c: app.base.Core) {
+    match s.tab {
+        .Unread => {
+            let need: Vec<model.Id<model.Room>> = []
+            for r in listed(c, .None) { if !s.lines.contains(r.id) { need.push(r.id) } }
+            let i: u64 = 0
+            while i < need.len() {
+                let end = std.num.min(i + PEEK_ROOMS, need.len())
+                c.ask(.Notify(.Peek { rooms: need.slice(i, end) }))
+                i = end
+            }
+        }
+        .Mentions => {
+            s.mentions.clear()
+            s.older = false
+            ask_mentions(mut s, mut c)
+        }
+    }
+}
+
+fn ask_mentions(mut s: Inbox, mut c: app.base.Core) {
+    if s.loading { return }
+    s.loading = true
+    s.wrong = .None
+    let before: Option<model.Id<model.Message>> = if s.mentions.is_empty() { .None } else { .Some(s.mentions[s.mentions.len() - 1].id) }
+    c.ask(.Notify(.Mentions { before }))
+}
+
+fn is_open(c: app.base.Core) -> bool { c.side == .Some(.Inbox) }
+
+fn hear_inbox(mut s: Inbox, news: app.base.News, mut c: app.base.Core) {
+    match news {
+        .Went => { if is_open(c) && s.lines.is_empty() && s.mentions.is_empty() { load(mut s, mut c) } }
+        .Started => {
+            s = Inbox { tab: s.tab }
+            if is_open(c) { load(mut s, mut c) }
+        }
+        .Event(.Message(.New { message: m, .. })) => {
+            if m.author == c.me { return }
+            if s.lines.remove(m.room) is .Some(old) {
+                old.push(m.clone())
+                while old.len() > LINES { let _ = old.try_remove(0) }
+                s.lines.insert(m.room, move old)
+            }
+            if !is_open(c) { return }
+            if s.tab is .Unread { load(mut s, mut c) } else if c.is_called(m) && !s.loading { let _ = try s.mentions.insert(0, m.clone()) }
+        }
+        // The rest has moved. What stands there now is asked anew.
+        .Event(.Notify(.Unread(u))) => {
+            let _ = s.lines.remove(u.room)
+            if is_open(c) && s.tab is .Unread { load(mut s, mut c) }
+        }
+        .Event(.Message(.Deleted { room, id })) => {
+            s.mentions.retain { m => m.id != id }
+            if s.lines.remove(room) is .Some(old) {
+                old.retain { m => m.id != id }
+                s.lines.insert(room, move old)
+            }
+        }
+        .Yes { command: .Notify(.Peek { rooms }), reply: .Notify(.Peeked { messages, people }) } => {
+            for u in people { c.meet(u) }
+            for r in rooms {
+                let mine: Vec<model.Message> = []
+                for m in messages { if m.room == r { mine.push(m.clone()) } }
+                s.lines.insert(r, move mine)
+            }
+        }
+        .Yes { command: .Notify(.Mentions { before }), reply: .Notify(.Mentions { messages, people, older }) } => {
+            for u in people { c.meet(u) }
+            s.loading = false
+            if before is .None { s.mentions.clear() }
+            for m in messages { s.mentions.push(m.clone()) }
+            s.older = older
+        }
+        .No { command: .Notify(.Mentions { .. }), refusal } => {
+            s.loading = false
+            s.wrong = .Some(refusal.clone())
+        }
+        .SignedOut => s = Inbox {}
+        _ => {}
+    }
+}
+
+/// The bell in the head of a conversation. Its number is what waits in other places.
+pub fn draw_inbox_button(c: app.base.Core, mut b: view.Build<Msg>) {
+    let open = is_open(c)
+    let label = c.t(if open { lang.notify.CLOSE_INBOX } else { lang.notify.OPEN_INBOX })
+    kit.button(mut b, kit.Button { label, tone: .Bare, icon: "inbox", words: false, keys: c.key_name(c.combo("i", false)), flags: if open { view.EXPANDED } else { 0 } }, Msg.Inbox(.Flip))
+}
+
+pub fn draw_inbox(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
+    let i = s.inbox
+    b.el(.Col, "inbox-tabs") { mut b =>
+        kit.tabs(mut b, c.t(lang.shell.INBOX), [kit.Tab { label: c.t(lang.notify.TAB_UNREAD), count: listed(c, .None).len() }, kit.Tab { label: c.t(lang.notify.MENTIONS) }], if i.tab is .Unread { 0 } else { 1 }) { n => Msg.Inbox(.Tab(if n == 0 { .Unread } else { .Mentions })) }
+    }
+    match i.tab { .Unread => unread_tab(i, c, mut b), .Mentions => mentions_tab(i, c, mut b) }
+}
+
+fn unread_tab(s: Inbox, c: app.base.Core, mut b: view.Build<Msg>) {
+    let servers = with_news(c)
+    // A server whose last news were read is no longer in the list.
+    let only: Option<model.Id<model.Server>> = if s.only is .Some(x) && servers.contains(x) { s.only } else { .None }
+    let rooms = listed(c, only)
+    if rooms.is_empty() {
+        b.el(.Col, "state") { mut b => kit.message(mut b, "check", c.t(lang.notify.ALL_READ), "") }
+        return
+    }
+    b.enter(view.Node { kind: .Col, look: "inbox", key: 1 })
+    b.el(.Row, "inbox-top") { mut b =>
+        if servers.len() > 1 || only.is_some() {
+            let of: Vec<kit.Choice> = [kit.Choice { label: c.t(lang.notify.ALL_PLACES) }]
+            let at: u64 = 0
+            for i in 0..servers.len() {
+                of.push(kit.Choice { label: c.place_name(.Server(servers[i])) })
+                if only == .Some(servers[i]) { at = i + 1 }
+            }
+            kit.select(mut b, kit.Select { label: c.t(lang.notify.SHOWN), of: move of, at: .Some(at), key: view.key_of("inbox-only"), shown: false }) { i => Msg.Inbox(.Only(i)) }
+        }
+        kit.button(mut b, kit.Button { label: c.t(lang.notify.MARK_ALL), icon: "check", small: true }, Msg.Read(match only { .Some(id) => .Server(id), .None => .All }))
+    }
+    for r in rooms {
+        let place = c.place_of(r.id)
+        let badge = c.badge(r)
+        b.enter(view.Node { kind: .Section, look: "inbox-room", key: view.mix(r.id.n.to_u64(), 11) | 1, label: place.clone() })
+        b.el(.Row, "inbox-place") { mut b =>
+            b.words(.Heading, "inbox-name", place)
+            kit.badge(mut b, badge.count.to_u64(), lang.notify.badge(c.language, badge.count, badge.dot))
+            kit.button(mut b, kit.Button { label: lang.notify.read_place(c.language, place), tone: .Bare, icon: "check", words: false, small: true }, Msg.Read(.Room(r.id)))
+        }
+        if s.lines.get_view(r.id) is .Some(lines) {
+            for m in lines.view_of() { hit(mut b, c, m, "", Msg.Inbox(.Message { room: r.id, id: m.id })) }
+        } else { kit.skeleton(mut b, 1, false) }
+        b.leave()
+    }
+    b.leave()
+}
+
+fn mentions_tab(s: Inbox, c: app.base.Core, mut b: view.Build<Msg>) {
+    if s.mentions.is_empty() {
+        b.el(.Col, "state") { mut b =>
+            if s.wrong is .Some(r) {
+                kit.message(mut b, "warning", lang.refusal(c.language, r), "")
+                kit.button(mut b, kit.Button { label: c.t(lang.TRY_AGAIN) }, Msg.Inbox(.Older))
+            } else if s.loading { b.words(.Status, "state-text", c.t(lang.LOADING)) } else { kit.message(mut b, "inbox", c.t(lang.notify.NO_MENTIONS), "") }
+        }
+        return
+    }
+    b.enter(view.Node { kind: .Col, look: "inbox", key: 2 })
+    for m in s.mentions { hit(mut b, c, m, c.place_of(m.room), Msg.Inbox(.Message { room: m.room, id: m.id })) }
+    if s.older { kit.button(mut b, kit.Button { label: c.t(lang.notify.OLDER), flags: if s.loading { view.BUSY } else { 0 } }, Msg.Inbox(.Older)) }
+    b.leave()
+}
+
+/// A message in a list of the side pane: who, when, where and how it begins. A press opens it.
+pub fn hit<Msg: std.Storable>(mut b: view.Build<Msg>, c: app.base.Core, m: model.Message, place: str, move open: Msg) {
+    let server: Option<model.Id<model.Server>> = match c.room_at(m.room) { .Some(r) => r.server, .None => .None }
+    let (who, when, text) = (c.person_in(server, m.author), c.soon(m.made_ms), mark.cut_line(c.line_of(m), HIT_MOST))
+    let on = b.on(.Press, move open)
+    b.enter(view.Node { kind: .Button, look: "hit", key: view.mix(m.id.n.to_u64(), 13) | 1, label: if place.is_empty() { "$who, $when: $text" } else { "$who, $place, $when: $text" }, on: [on] })
+    b.enter(view.Node { kind: .Row, look: "hit-head" })
+    b.words(.Para, "hit-name", who)
+    b.enter(view.Node { kind: .Time, look: "message-time", label: lang.Moment.at(m.made_ms, c.zone_min).full(c.language) })
+    b.run(when)
+    b.leave()
+    b.leave()
+    if !place.is_empty() { b.words(.Para, "hit-place", place) }
+    b.words(.Para, "hit-text", text)
+    b.leave()
+}

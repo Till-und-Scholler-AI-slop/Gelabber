@@ -243,11 +243,12 @@ fn draw_loose(c: app.base.Core, kind: model.RoomKind, manage: bool, mut b: view.
 fn draw_category(c: app.base.Core, x: model.Room, shut: bool, manage: bool, mut b: view.Build<Msg>) {
     let name = c.room_name(x)
     let key = view.mix(x.id.n.to_u64(), 72) | 1
-    let on: Vec<view.On> = []
+    let on: Vec<view.On> = [b.opens(.Context, key)]
     let more: Vec<view.More> = []
     let grip: Vec<view.More> = []
     if manage {
-        on = [b.opens(.Context, key), b.on(.Drop, Msg.List(.Drop { on: .Category(x.id), text: "" })), b.on(.Nudge, Msg.List(.Nudge { of: .Category(x.id), text: "" }))]
+        on.push(b.on(.Drop, Msg.List(.Drop { on: .Category(x.id), text: "" })))
+        on.push(b.on(.Nudge, Msg.List(.Nudge { of: .Category(x.id), text: "" })))
         more = [.Takes { kinds: "room category", into: true }]
         grip = [.Drag { name: spot_name(.Category(x.id)) }, .Mark { name: spot_name(.Category(x.id)) }]
     }
@@ -257,15 +258,18 @@ fn draw_category(c: app.base.Core, x: model.Room, shut: bool, manage: bool, mut 
     kit.icon(mut b, if shut { "next" } else { "chevron" }, 16)
     b.words(.Para, "group-name", name)
     b.leave()
+    b.el(.Row, "group-more") { mut b => kit.menu_button(mut b, kit.Button { label: lang.rooms.menu_of(c.language, name), tone: .Bare, icon: "more", words: false, small: true }, key) { mut b => category_menu(c, x, manage, mut b) } }
     if manage {
-        b.el(.Row, "group-more") { mut b => kit.menu_button(mut b, kit.Button { label: lang.rooms.menu_of(c.language, name), tone: .Bare, icon: "more", words: false, small: true }, key) { mut b => category_menu(c, x, mut b) } }
         kit.button(mut b, kit.Button { label: lang.rooms.new_in(c.language, name), tone: .Bare, icon: "plus", words: false, small: true }, Msg.New(.NewRoom { kind: .Text, parent: .Some(x.id), from: .None }))
     }
     b.leave()
 }
 
-fn category_menu(c: app.base.Core, x: model.Room, mut b: view.Build<Msg>) {
+fn category_menu(c: app.base.Core, x: model.Room, manage: bool, mut b: view.Build<Msg>) {
     let name = c.room_name(x)
+    app.notify.rows(mut b, c, .Room(x.id)) { a => Msg.Notify(.Room(x.id), a) }
+    if !manage { return }
+    kit.menu_line(mut b)
     kit.menu_item(mut b, "plus", c.t(lang.servers.NEW_ROOM), false, Msg.New(.NewRoom { kind: .Text, parent: .Some(x.id), from: .None }))
     kit.menu_item(mut b, "edit", c.t(lang.rooms.EDIT_CATEGORY), false, Msg.List(.Settings(x.id)))
     kit.menu_line(mut b)
@@ -317,6 +321,7 @@ fn draw_room(c: app.base.Core, r: model.Room, of: Spot, manage: bool, mut b: vie
 
 fn room_menu(c: app.base.Core, r: model.Room, of: Spot, manage: bool, mut b: view.Build<Msg>) {
     let pinned = r.server is .Some(server) && marked(c, PINS, server).contains(r.id)
+    notify_rows(c, .Room(r.id), mut b)
     kit.menu_item(mut b, "link", c.t(lang.rooms.COPY_LINK), false, Msg.List(.Link(r.id)))
     kit.menu_item(mut b, "pin", c.t(if pinned { lang.rooms.UNPIN } else { lang.rooms.PIN }), false, Msg.List(.Pin(r.id)))
     if of is .Pin(_) { draw_steps(c, of, mut b) }

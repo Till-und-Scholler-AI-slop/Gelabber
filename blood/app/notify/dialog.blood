@@ -1,0 +1,112 @@
+/// What notifies a person in one place: how long it is quiet, for which messages, and on a server for
+/// what else.
+namespace app.notify
+
+/// The choices of a level, the first follows the place around it.
+const LEVELS: [Option<model.Notify.Level>; 4] = [.None, .Some(.All), .Some(.Mentions), .Some(.Nothing)]
+
+fn dialog(place: model.Notify.Place, c: app.base.Core, mut b: view.Build<Msg>) {
+    let mine = c.notice.of(place)
+    let direct = place is .Room(id) && c.room_at(id) is .Some(r) && r.server.is_none()
+    kit.dialog(mut b, c.shape is .Phone, lang.notify.title_for(c.language, c.place_name(place)), Msg.Shut) { mut b =>
+        muting(place, direct, mine, c, mut b)
+        if !direct { levels(place, mine, c, mut b) }
+        if place is .Server(id) { of_server(id, mine, c, mut b) }
+        b.el(.Row, "dialog-end") { mut b =>
+            kit.button(mut b, kit.Button { label: c.t(lang.notify.ALL_SETTINGS), tone: .Bare }, Msg.Settings)
+            kit.button(mut b, kit.Button { label: c.t(lang.CLOSE), tone: .Main }, Msg.Shut)
+        }
+    }
+}
+
+fn muting(place: model.Notify.Place, direct: bool, mine: model.Notify.Choice, c: app.base.Core, mut b: view.Build<Msg>) {
+    kit.group(mut b, kit.Group { title: c.t(lang.notify.MUTE), text: c.t(if direct { lang.notify.MUTE_DIRECT } else { lang.notify.MUTE_ROOM }) }) { mut b =>
+        if mine.muted_ms is .Some(until) && until > c.now_ms {
+            b.el(.Row, "notify-line") { mut b =>
+                b.words(.Status, "grow", if until == model.FOREVER_MS { c.t(lang.notify.MUTED) } else { lang.notify.muted_until(c.language, c.soon(until)) })
+                kit.button(mut b, kit.Button { label: c.t(lang.notify.UNMUTE), small: true }, Msg.In(Ask { place: place.clone(), a: .Unmute }))
+            }
+        } else {
+            b.el(.Row, "notify-chips") { mut b =>
+                for m in lang.notify.MUTES { kit.button(mut b, kit.Button { label: c.t(lang.notify.mute_time(m)), small: true }, Msg.In(Ask { place: place.clone(), a: .Mute { minutes: m } })) }
+            }
+        }
+        if around(place, c) is .Some(t) { b.words(.Para, "field-hint", c.t(t)) }
+    }
+}
+
+/// Says when it is quiet here because of the place around it.
+fn around(place: model.Notify.Place, c: app.base.Core) -> Option<lang.Text> {
+    let .Room(id) = place else { return .None }
+    let .Some(r) = c.room_at(id) else { return .None }
+    if r.server is .Some(s) && c.notice.server_rule(s, c.now_ms).muted_ms > 0 { return .Some(lang.notify.SERVER_MUTED) }
+    if r.parent is .Some(p) && (c.notice.of(.Room(p)).muted_ms ?? 0) > c.now_ms { return .Some(lang.notify.CATEGORY_MUTED) }
+    .None
+}
+
+fn levels(place: model.Notify.Place, mine: model.Notify.Choice, c: app.base.Core, mut b: view.Build<Msg>) {
+    let at: u64 = 0
+    for i in 0..LEVELS.len() { if LEVELS[i] == mine.level { at = i } }
+    kit.group(mut b, kit.Group { title: c.t(lang.notify.LEVEL), saved: c.is_done(LEVEL) }) { mut b =>
+        let of: Vec<kit.Choice> = [kit.Choice { label: follows(place, c) }]
+        for l in [model.Notify.Level.All, .Mentions, .Nothing] { of.push(kit.Choice { label: c.t(lang.notify.level(l)), hint: c.t(lang.notify.level_hint(l)) }) }
+        kit.radios(mut b, kit.Radios { label: c.t(lang.notify.LEVEL), of: move of, at: .Some(at), shown: false }) { i => Msg.Level(Pick { place: place.clone(), i }) }
+    }
+}
+
+/// What holds without a choice of one's own, with where it comes from.
+fn follows(place: model.Notify.Place, c: app.base.Core) -> str {
+    match place {
+        .Server(id) => lang.notify.usual(c.language, c.t(lang.notify.level(c.notice.usual_of(id))))
+        .Room(id) => {
+            let .Some(r) = c.room_at(id) else { return "" }
+            let of_server: model.Notify.Level = match r.server { .Some(s) => c.notice.server_rule(s, c.now_ms).level, .None => .All }
+            if r.parent is .Some(p) && c.notice.of(.Room(p)).level is .Some(l) { return lang.notify.like_category(c.language, c.t(lang.notify.level(l))) }
+            lang.notify.like_server(c.language, c.t(lang.notify.level(of_server)))
+        }
+    }
+}
+
+fn of_server(id: model.Id<model.Server>, mine: model.Notify.Choice, c: app.base.Core, mut b: view.Build<Msg>) {
+    kit.group(mut b, kit.Group { title: c.t(lang.notify.MENTIONS) }) { mut b =>
+        kit.switch(mut b, kit.Switch { label: c.t(lang.notify.NO_EVERYONE), hint: c.t(lang.notify.NO_EVERYONE_HINT), on: mine.no_everyone, saved: c.is_done(EVERYONE) }, Msg.NoEveryone(id))
+    }
+    kit.group(mut b, kit.Group { title: c.t(lang.notify.VOICE) }) { mut b =>
+        kit.switch(mut b, kit.Switch { label: c.t(lang.notify.CALLS), hint: c.t(lang.notify.CALLS_HINT), on: mine.calls, saved: c.is_done(CALLS) }, Msg.Calls(id))
+        kit.switch(mut b, kit.Switch { label: c.t(lang.notify.LIVES), hint: c.t(lang.notify.LIVES_HERE), on: mine.lives ?? c.notice.prefs.lives, saved: c.is_done(LIVES) }, Msg.LivesOf(id))
+    }
+    kit.group(mut b, kit.Group { title: c.t(lang.notify.OWN) }) { mut b =>
+        let any = false
+        for x in c.notice.choices {
+            if x.place is .Room(r) && c.room_at(r) is .Some(room) && room.server == .Some(id) && says(x, c) is .Some(what) {
+                any = true
+                own_line(x.place, what, c, mut b)
+            }
+        }
+        if !any { b.words(.Para, "field-hint", c.t(lang.notify.OWN_NONE)) }
+    }
+}
+
+/// One place with a setting of its own, what it is, and the button that takes it back.
+fn own_line(place: model.Notify.Place, what: str, c: app.base.Core, mut b: view.Build<Msg>) {
+    let name = c.place_name(place)
+    b.enter(view.Node { kind: .Row, look: "notify-line", key: view.mix(number(place), 9) | 1 })
+    b.el(.Col, "grow") { mut b =>
+        b.words(.Para, "notify-name", name)
+        b.words(.Para, "field-hint", what)
+    }
+    kit.button(mut b, kit.Button { label: lang.notify.change_of(c.language, name), tone: .Bare, small: true, icon: "edit", words: false }, Msg.In(Ask { place: place.clone(), a: .More }))
+    kit.button(mut b, kit.Button { label: lang.notify.reset_of(c.language, name), tone: .Bare, small: true, icon: "close", words: false }, Msg.Reset(place.clone()))
+    b.leave()
+}
+
+/// What somebody chose for a place, in one line. None when all of it is over.
+fn says(x: model.Notify.Choice, c: app.base.Core) -> Option<str> {
+    let parts: Vec<str> = []
+    if x.level is .Some(l) { parts.push(c.t(lang.notify.level(l))) }
+    if x.muted_ms is .Some(until) && until > c.now_ms { parts.push(if until == model.FOREVER_MS { c.t(lang.notify.MUTED) } else { lang.notify.muted_until(c.language, c.soon(until)) }) }
+    if x.no_everyone { parts.push(c.t(lang.notify.NO_EVERYONE)) }
+    if x.calls { parts.push(c.t(lang.notify.CALLS)) }
+    if x.lives is .Some(on) { parts.push("${c.t(lang.notify.LIVES)}: ${c.t(if on { lang.notify.ON } else { lang.notify.OFF })}") }
+    if parts.is_empty() { .None } else { .Some(std.text.join(parts, " · ")) }
+}

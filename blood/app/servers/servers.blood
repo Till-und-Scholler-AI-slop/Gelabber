@@ -70,6 +70,8 @@ pub enum Msg {
     Find(FindMsg)
     Home(HomeMsg)
     Invite(InviteMsg)
+    /// What tells the person of new things in a place.
+    Notify(model.Notify.Place, app.notify.Act)
 }
 
 impl view.Typed for Msg {
@@ -123,6 +125,9 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
             c.ask(.Server(.Leave { server }))
         } }
         .Invite(x) => on_invite(mut s, move x, mut c)
+        .Notify(place, a) => {
+            app.notify.act(a, place, mut c)
+        }
     }
 }
 

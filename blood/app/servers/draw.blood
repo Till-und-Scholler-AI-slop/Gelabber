@@ -10,7 +10,7 @@ pub fn draw_rail(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
             b.enter(view.Node { kind: .Row, look: "rail-row", key: view.mix(x.id.n.to_u64(), 1) | 1 })
             let badge = c.server_badge(.Some(x.id))
             b.leaf(view.Node { kind: .Col, look: if here { "rail-mark-on" } else if badge.is_empty() { "rail-mark" } else { "rail-mark-new" }, flags: view.QUIET })
-            b.enter(view.Node { kind: .Button, look: if here { "rail-here" } else { "rail-tile" }, flags: if here { view.SELECTED } else { 0 }, label: named(c, x.name, badge), on: [on] })
+            b.enter(view.Node { kind: .Button, look: if here { "rail-here" } else { "rail-tile" }, flags: if here { view.SELECTED } else { 0 }, label: named(c, x.name, badge), on: [on, b.opens(.Context, menu_key(x.id.n))] })
             b.run(letters(x.name))
             if badge.count > 0 {
                 b.enter(view.Node { kind: .Col, look: "rail-badge", flags: view.QUIET })
@@ -18,6 +18,7 @@ pub fn draw_rail(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
                 b.leave()
             }
             b.leave()
+            place_menu(c, .Server(x.id), x.name, menu_key(x.id.n), mut b)
             b.leave()
         }
     }
@@ -39,6 +40,21 @@ pub fn draw_rail(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
         b.leave()
     }
     b.leave()
+}
+
+fn menu_key(n: i64) -> u64 { view.mix(n.to_u64(), 21) | 1 }
+
+/// The menu of a server or a channel, opened on its entry in the list.
+fn place_menu(c: app.base.Core, place: model.Notify.Place, name: str, key: u64, mut b: view.Build<Msg>) {
+    b.layer(key, view.Node { kind: .Menu, look: "menu", label: name.clone() }) { mut b =>
+        app.notify.rows(mut b, c, place) { a => Msg.Notify(place.clone(), a) }
+    }
+}
+
+/// How the menu of a server, a category or a channel begins: read, mute and what notifies.
+fn notify_rows(c: app.base.Core, place: model.Notify.Place, mut b: view.Build<Msg>) {
+    app.notify.rows(mut b, c, place) { a => Msg.Notify(place.clone(), a) }
+    kit.menu_line(mut b)
 }
 
 /// The name of a place and what is unread in it.
@@ -72,6 +88,7 @@ fn draw_head(c: app.base.Core, here: model.Server, mut b: view.Build<Msg>) {
 
 fn server_menu(c: app.base.Core, here: model.Server, mut b: view.Build<Msg>) {
     let id = here.id
+    notify_rows(c, .Server(id), mut b)
     if c.can(id, .Invite) { kit.menu_item(mut b, "people", c.t(lang.invites.INVITE), false, Msg.Invite(.Give(id))) }
     if c.can(id, .ManageRooms) {
         kit.menu_item(mut b, "plus", c.t(lang.servers.NEW_ROOM), false, Msg.New(.NewRoom { kind: .Text, parent: .None, from: .None }))
