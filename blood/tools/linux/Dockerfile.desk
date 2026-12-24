@@ -6,6 +6,8 @@ FROM blood-linux:0.0.21
 ENV WGPU=29.0.1.1
 RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends \
       libwayland-dev libfreetype-dev libharfbuzz-dev libfontconfig-dev libxkbcommon-dev libxcb1-dev libxcb-randr0-dev libdbus-1-dev libpulse-dev \
+      libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-plugins-ugly gstreamer1.0-libav gstreamer1.0-pipewire \
+      pulseaudio pulseaudio-utils \
       mesa-vulkan-drivers libvulkan1 fonts-inter fonts-noto-core fonts-noto-cjk fonts-noto-color-emoji fonts-jetbrains-mono \
       xvfb xauth x11-utils openbox xdotool wmctrl imagemagick dbus dbus-daemon python3 python3-dbus python3-gi \
       gnome-keyring libsecret-tools zenity xdg-utils unzip >/dev/null && rm -rf /var/lib/apt/lists/*

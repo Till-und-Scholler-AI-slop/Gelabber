@@ -42,12 +42,12 @@ fn Engine.hears(mut e: Engine, h: media.wire.Header, object: [u8], now_us: i64) 
 /// The next 10 ms for the loudspeaker, left and right in turn. It has to be called every 10 ms.
 pub fn Engine.play(mut e: Engine, mut out: [f32], now_us: i64) needs { opus.Native } requires out.len() == 2 * dsp.BLOCK {
     let silent = e.deafened || !e.rights.hear
-    let talk = e.settings.duck_for_me && e.mic.loud
+    e.spoken = false
     for i in 0..e.ears.len() {
         e.ears[i].play(now_us)
-        if e.ears[i].slot is .Voice && e.ears[i].speaking.now(e.ears[i].level) && !silent && e.gain(e.ears[i].seat, .Voice) > 0.0 { talk = true }
+        if e.ears[i].slot is .Voice && e.ears[i].speaking.now(e.ears[i].level) && !silent && e.gain(e.ears[i].seat, .Voice) > 0.0 { e.spoken = true }
     }
-    let quieter = e.ducker.now(e.settings.duck_db, talk)
+    let quieter = e.ducker.now(e.settings.duck_db, e.spoken || e.settings.duck_for_me && e.mic.loud)
     let spread = e.settings.spatial && e.people.len() > 1
     for i in 0..e.ears.len() {
         let seat = e.ears[i].seat

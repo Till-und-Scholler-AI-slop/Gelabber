@@ -1,0 +1,72 @@
+/// What only the desktop program can do with the sound of its system. A browser shows nothing of it.
+namespace app.calls
+
+/// The rows beside the noise filter.
+fn system_filters(c: app.base.Core, mut b: view.Build<Msg>) {
+    let can = c.calls.devices.can
+    let want = c.calls.setup.system
+    if can.all_echo {
+        let echo = c.calls.setup.settings.echo
+        kit.switch(mut b, kit.Switch { label: c.t(lang.sound.ALL_ECHO), hint: c.t(lang.sound.ALL_ECHO_HINT), on: want.all_echo && echo, flags: if echo { 0 } else { view.DISABLED } }, .Set(.Turn(.AllEcho)))
+        if want.all_echo && echo && c.calls.deaf_echo { b.words(.Status, "error", c.t(lang.sound.ALL_ECHO_FAILS)) }
+    }
+    if can.bare {
+        let works = has_bare(c)
+        kit.switch(mut b, kit.Switch { label: c.t(lang.sound.BARE), hint: c.t(if works { lang.sound.BARE_HINT } else { lang.sound.BARE_MISSING }), on: want.bare && works, flags: if works { 0 } else { view.DISABLED } }, .Set(.Turn(.Bare)))
+    }
+}
+
+/// Whether the microphone in use has a mode without filters: the chosen one, or that of the system while it is not there.
+fn has_bare(c: app.base.Core) -> bool {
+    let preferred = false
+    for d in c.calls.devices.list {
+        if !(d.kind is .Microphone) { continue }
+        if d.key == c.calls.setup.microphone { return d.bare }
+        if d.preferred { preferred = d.bare }
+    }
+    preferred
+}
+
+/// The rows beside the loudspeaker.
+fn lowering(c: app.base.Core, mut b: view.Build<Msg>) {
+    let .Some(can) = c.calls.devices.can.lower else { return }
+    let db = c.calls.setup.system.lower_db
+    kit.switch(mut b, kit.Switch { label: c.t(lang.sound.LOWER), hint: c.t(if can { lang.sound.LOWER_HINT } else { lang.sound.LOWER_MISSING }), on: can && db > 0, flags: if can { 0 } else { view.DISABLED } }, .Set(.Turn(.Lower)))
+    if !can || db == 0 { return }
+    let of: Vec<kit.Choice> = [kit.Choice { label: c.t(lang.sound.LIGHT) }, kit.Choice { label: c.t(lang.sound.MEDIUM) }, kit.Choice { label: c.t(lang.sound.HARD) }]
+    kit.radios(mut b, kit.Radios { label: c.t(lang.sound.LOWER_HOW), of: move of, at: .Some(if db <= DUCKS[0] { 0 } else if db <= DUCKS[1] { 1 } else { 2 }) }) { i => Msg.Set(.Lower(i)) }
+}
+
+/// Whose sound a Live has, where a single program can be chosen.
+fn live_hears(c: app.base.Core, mut b: view.Build<Msg>) {
+    if !c.calls.devices.can.hears || !wants_sound(c) { return }
+    let (all, at) = heard(c)
+    kit.radios(mut b, kit.Radios { label: c.t(lang.sound.HEARS), of: [kit.Choice { label: x.name.clone() } for x in all], at }) { i => Msg.Set(.Hears(all[i].clone())) }
+}
+
+/// The same in the menu of the Live that runs.
+fn live_hears_rows(c: app.base.Core, mut b: view.Build<Msg>) {
+    if !c.calls.devices.can.hears || !wants_sound(c) { return }
+    let (all, at) = heard(c)
+    b.words(.Heading, "live-caps", c.t(lang.sound.HEARS))
+    for i in 0..all.len() { kit.menu_row(mut b, kit.Item { label: all[i].name.clone(), on: .Some(at == .Some(i)), one_of: true, key: 0x11F0 + i }, Msg.Set(.Hears(all[i].clone()))) }
+    kit.menu_line(mut b)
+}
+
+/// The programs to choose from, all of them first, and the place of the one that is heard.
+fn heard(c: app.base.Core) -> (Vec<app.base.CallProgram>, Option<u64>) {
+    let now = c.calls.setup.system.live()
+    let all: Vec<app.base.CallProgram> = [app.base.CallProgram { app: "", name: c.t(lang.sound.HEARS_ALL) }]
+    for p in c.calls.devices.programs { if !p.app.is_empty() && !all.any({ x => x.app == p.app }) { all.push(p.clone()) } }
+    if !all.any({ x => x.app == now.app }) { all.push(app.base.CallProgram { app: now.app.clone(), name: lang.sound.quiet(c.language, now.name) }) }
+    let at: Option<u64> = .None
+    for i in 0..all.len() { if all[i].app == now.app { at = .Some(i) } }
+    (all, at)
+}
+
+/// A Live of a window has the sound of its program by itself. Tells the host before it opens.
+fn hear_window(program: Option<app.base.CallProgram>, mut c: app.base.Core) {
+    if c.calls.setup.system.hears_now == program { return }
+    c.calls.setup.system.hears_now = program.clone()
+    push(false, mut c)
+}
