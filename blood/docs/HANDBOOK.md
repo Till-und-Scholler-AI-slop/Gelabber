@@ -216,7 +216,8 @@ it there and say so in the commit.
 
 - One worktree, one database. A copy of the folder grows to 4 GB as soon as something is built in it.
 - Stop a process only by a PID you started and looked at. No `pkill`, no `killall`: a pattern matches other people's work.
-- Do not clean shared folders (`~/.cache/blood`, Docker). Below 15 GB free, stop and tell the lead.
+- Do not clean shared folders (`~/.cache/blood`, Docker). Below 9 GB free, wait ten minutes; if it does not get better, stop and tell the lead.
+- At most three commands that compile run at a time on this computer. `tools/bin/blood`, which `tools/env.sh` puts in front, waits for a turn and says so. Give a command that may wait a long timeout, or run it in the background. The landing does not wait.
 - Your own temporary files go under `$TMPDIR/blood-NAME` and away when the piece is done.
 
 ## 7. Worktrees, versions, upgrades
