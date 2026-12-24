@@ -64,8 +64,9 @@ fn top(s: State, c: app.base.Core, room: model.Room, h: app.base.History, mut b:
             b.words(.Alert, "field-error", "${c.t(lang.messages.NOT_LOADED)}. ${c.why(x.1)}")
             kit.button(mut b, kit.Button { label: c.t(lang.TRY_AGAIN), small: true, icon: "retry" }, Msg.More(x.0))
         } else if h.older { b.words(.Status, "state-text", c.t(lang.LOADING)) } else {
-            kit.icon(mut b, "text-room", 24)
-            b.words(.Heading, "feed-start", lang.messages.start(c.language, room.name))
+            let voice = room.kind is .Voice
+            kit.icon(mut b, if voice { "voice-room" } else { "text-room" }, 24)
+            b.words(.Heading, "feed-start", if voice { c.t(lang.messages.START_VOICE) } else { lang.messages.start(c.language, room.name) })
         }
     }
 }

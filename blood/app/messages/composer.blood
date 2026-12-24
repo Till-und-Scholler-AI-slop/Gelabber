@@ -9,7 +9,9 @@ fn composer(s: State, c: app.base.Core, room: model.Room, mut b: view.Build<Msg>
     for o in s.outgoing { if o.room == room.id && o.failed.is_some() { failed += 1 } }
     if failed > 0 { kit.button(mut b, kit.Button { label: lang.messages.unsent(c.language, failed), icon: "warning", tone: .Bare, small: true, key: 5 }, Msg.ToFailed) }
     let d = draft_of(s, c)
-    let label = lang.messages.write_to(c.language, room.name)
+    // Beside a call the field is narrow, and the channel's name stands right there.
+    let voice = room.kind is .Voice
+    let label = if voice { lang.messages.write_into(c.language, room.name) } else { lang.messages.write_to(c.language, room.name) }
     let go = ready(d)
     let on: Vec<view.On> = [b.on(.Submit, Msg.Send), b.on(.Files, Msg.Files { json: "" })]
     b.enter(view.Node { kind: .Form, look: "composer", key: view.mix(room.id.n.to_u64(), 9) | 1, label: label.clone(), on: move on })
@@ -29,7 +31,7 @@ fn composer(s: State, c: app.base.Core, room: model.Room, mut b: view.Build<Msg>
         // Escape leaves what is being answered.
         if d.answers.is_some() { field.push(b.on(.Cancel, Msg.StopReply)) }
         if d.is_empty() { field.push(b.on(.Key, Msg.EditLast)) }
-        b.leaf(view.Node { kind: .Area, look: "composer-text", text: d.text.text.clone(), label: label.clone(), hint: label.clone(), flags: if d.text.in_code() { view.BREAKS } else { 0 }, more: extras(c, d.text, "composer", c.may(room.id, .MentionCrowd)), on: move field })
+        b.leaf(view.Node { kind: .Area, look: "composer-text", text: d.text.text.clone(), label: label.clone(), hint: if voice { c.t(lang.messages.MESSAGE) } else { label.clone() }, flags: if d.text.in_code() { view.BREAKS } else { 0 }, more: extras(c, d.text, "composer", c.may(room.id, .MentionCrowd)), on: move field })
         kit.button(mut b, kit.Button { label: c.t(lang.messages.FORMATS), tone: .Bare, icon: "format", words: false, flags: if s.formats { view.SELECTED } else { 0 } }, Msg.Formats)
         emoji_button(s, c, .Draft, mut b)
         kit.button(mut b, kit.Button { label: c.t(lang.messages.SEND), tone: if go { .Main } else { .Bare }, icon: "send", words: false, flags: view.SENDS | (if go { 0 } else { view.DISABLED }) }, Msg.Send)

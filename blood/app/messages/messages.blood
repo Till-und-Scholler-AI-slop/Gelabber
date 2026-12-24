@@ -151,6 +151,9 @@ fn writes_in(mut s: State, at: Where) {
     s.row = 0
 }
 
+/// Whether nothing is written in the field of a room.
+pub fn is_blank(s: State, room: model.Id<model.Room>) -> bool { if s.drafts.get_view(room) is .Some(d) { d.is_empty() } else { true } }
+
 /// What is lost when the person signs out.
 pub fn stakes(s: State, c: app.base.Core) -> Vec<str> {
     let out: Vec<str> = []
@@ -330,7 +333,7 @@ pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
             s.calling = .None
             settle_in(mut s, room, mut c)
             // On a phone the cursor would bring up the keyboard over the messages.
-            if !c.coarse { c.fx.push(.Write) }
+            if !c.coarse && c.shows_talk() { c.fx.push(.Write) }
         }
         .Went => follow_pins(mut s, mut c)
         // An address that leads to a message is known before anything of the server is.

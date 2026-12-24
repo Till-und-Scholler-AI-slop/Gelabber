@@ -68,6 +68,8 @@ pub fn scenes() -> Vec<str> {
         "call-before"
         "call"
         "call-elsewhere"
+        "call-chat"
+        "call-chat-empty"
         "call-person"
         "call-pane"
         "call-many"
@@ -314,6 +316,7 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
         "folded" => if b.width < 720 { [] } else { [.Press { name: "Kanalliste einklappen" }] }
         "feedback-thread" => [.Press { name: "Verlauf ansehen" }]
         "members" => if b.width < 1120 { [.Press { name: "Mitglieder anzeigen" }] } else { [] }
+        "call-chat-empty" => [.Press { name: "Chat öffnen" }]
         "call-person" => [.Press { name: "Mira Lang: Lautstärke und mehr" }]
         "call-line" => [.Press { name: "Verbindung: gut · 53 ms · 0,4 % Verlust" }]
         "call-pane" => if b.width < 720 { [] } else { [.Press { name: "Mikrofon einstellen" }] }
@@ -390,7 +393,13 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
     if name.starts_with("call") && name != "call-test" && name != "call-numbers-none" {
         p.press(if name == "call-many" { "Wohnzimmer, 10/12" } else { "Wohnzimmer" })
     }
-    if name == "call-person" || name == "call-pane" || name == "call" || name == "call-elsewhere" {
+    if name == "call-chat" {
+        for text in ["Wer hat die Karten?", "Jonas bringt sie mit.", "Dann fangen wir um **acht** an. Schaut vorher in die Regeln, wir spielen mit der Erweiterung."] { let _ = p.fake.write_to(s.mira, s.lounge, text, .None) }
+        p.settle()
+        // On a phone the card with the message covers the button.
+        p.press("Chat öffnen, ungelesen")
+    }
+    if name.starts_with("call-chat") || name == "call-person" || name == "call-pane" || name == "call" || name == "call-elsewhere" {
         p.press("Beitreten")
         p.press("Mikrofon ausschalten")
         p.fake.speaks(s.mira, true)

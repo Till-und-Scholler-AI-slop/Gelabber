@@ -15,6 +15,7 @@ fn fixed(c: app.base.Core) -> Vec<(lang.Text, Vec<Fixed>)> {
             Fixed { key: app.base.Key { key: ",", ctrl: true }, what: lang.settings.TITLE }
             Fixed { key: app.base.Key { key: "s", ..both.clone() }, what: lang.shell.FOLD }
             Fixed { key: app.base.Key { key: "y", ..both.clone() }, what: lang.servers.MEMBERS }
+            Fixed { key: app.base.Key { key: "c" }, what: lang.shell.CHAT_FLIP }
             Fixed { key: app.base.Key { key: "ArrowUp", alt: true }, what: lang.shell.ROOM_UP }
             Fixed { key: app.base.Key { key: "ArrowDown", alt: true }, what: lang.shell.ROOM_DOWN }
             Fixed { key: app.base.Key { key: "ArrowUp", alt: true, shift: true }, what: lang.shell.UNREAD_UP }

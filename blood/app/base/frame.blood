@@ -42,6 +42,7 @@ pub fn Core.path_of(c: Core, room: model.Room) -> str {
 /// Opens a pane beside the page. On a wide screen it stays open for this kind of place.
 pub fn Core.open_side(mut c: Core, move side: Side) {
     c.keep_side(side.name())
+    if side is .Chat && !c.coarse { c.fx.push(.Write) }
     c.travel(Address { place: c.place.clone(), side: .Some(side) }, .Step)
 }
 
@@ -186,6 +187,7 @@ fn Core.stand(mut c: Core) {
             c.show(.None)
         }
     }
+    if c.aim is .Some(.At { room, .. }) && c.room == .Some(room) && c.is_voice(room) { c.show_chat() }
     if !(c.place is .Settings { .. } | .Start | .Lost { .. } | .Parts | .Door(_) | .Invite { .. } | .Template { .. } | .Friend { .. } | .Share) {
         c.save("$LAST.${c.me.n}", c.place.path())
         if c.place is .Room { .. } | .Talk(_) | .Overview(_) { c.was_here(c.place) }
@@ -245,7 +247,27 @@ pub fn Core.open_server(mut c: Core, id: model.Id<model.Server>) {
 
 pub fn Core.open_room(mut c: Core, id: model.Id<model.Room>) {
     let .Some(r) = c.room_at(id) else { return }
+    // Something new in the chat of a voice channel is what the person comes for.
+    let chat = r.kind is .Voice && !c.badge(r).is_empty()
     if r.server is .Some(server) { c.go(.Room { server, room: id }) } else { c.go(.Talk(id)) }
+    if chat && c.room == .Some(id) { c.show_chat() }
+}
+
+/// The conversation of a voice channel stands beside its page.
+pub fn Core.is_voice(c: Core, room: model.Id<model.Room>) -> bool { c.room_at(room) is .Some(r) && r.kind is .Voice }
+
+/// Whether the messages of the open room are on the screen.
+pub fn Core.shows_talk(c: Core) -> bool {
+    let .Some(room) = c.room else { return false }
+    if c.place.is_settings() { return false }
+    if c.is_voice(room) { c.side == .Some(.Chat) } else { !(c.shape is .Phone) || c.level() is .Page }
+}
+
+/// Opens the chat of the voice channel that is open, as part of the same step in the history.
+fn Core.show_chat(mut c: Core) {
+    if c.side == .Some(.Chat) { return }
+    c.side = .Some(.Chat)
+    c.fx.push(.Go { path: c.address(), replace: true })
 }
 
 /// Shows one message with those around it. On a small screen the pane with the list it came from makes
@@ -253,7 +275,10 @@ pub fn Core.open_room(mut c: Core, id: model.Id<model.Room>) {
 pub fn Core.open_message(mut c: Core, room: model.Id<model.Room>, id: model.Id<model.Message>) {
     c.aim = .Some(.At { room, id })
     if !(c.shape is .Wide) && c.side.is_some() { c.travel(Address { place: c.place.clone() }, .Step) }
-    if c.room == .Some(room) && !c.place.is_settings() { c.news.push(.Aimed) } else { c.open_room(room) }
+    if c.room == .Some(room) && !c.place.is_settings() {
+        if c.is_voice(room) { c.show_chat() }
+        c.news.push(.Aimed)
+    } else { c.open_room(room) }
 }
 
 /// Shows the first message that was new when the room was opened, or that came since.
@@ -264,14 +289,17 @@ pub fn Core.open_new(mut c: Core) {
     c.news.push(.Aimed)
 }
 
+/// The places that share what stands beside them.
+fn Core.kind_of(c: Core, p: Place) -> str { if p.room() is .Some(room) && c.is_voice(room) { "voice" } else { p.kind() } }
+
 fn Core.kept_side(c: Core, p: Place) -> Option<Side> {
-    let kind = p.kind()
+    let kind = c.kind_of(p)
     if kind.is_empty() { return .None }
-    Side.of(c.kept("side.$kind") ?? (if kind == "room" { "members" } else { "" }))
+    Side.of(c.kept("side.$kind") ?? (if kind == "talk" { "" } else { "members" }))
 }
 
 fn Core.keep_side(mut c: Core, name: str) {
-    let kind = c.place.kind()
+    let kind = c.kind_of(c.place)
     if c.shape is .Wide && !kind.is_empty() && !name.starts_with("profile") { c.save("side.$kind", name) }
 }
 

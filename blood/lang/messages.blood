@@ -35,6 +35,10 @@ pub fn to_newest(l: model.Language, new: i64) -> str {
 pub const UPLOAD_FAILED: lang.Text = lang.Text { de: "Hochladen fehlgeschlagen", en: "Upload failed" }
 
 pub fn write_to(l: model.Language, room: str) -> str { match l { .German => "Nachricht an #$room", .English => "Message #$room" } }
+/// In the chat of a voice channel, whose name has no `#`.
+pub fn write_into(l: model.Language, room: str) -> str { match l { .German => "Nachricht an $room", .English => "Message $room" } }
+pub const MESSAGE: lang.Text = lang.Text { de: "Nachricht", en: "Message" }
+pub const START_VOICE: lang.Text = lang.Text { de: "Hier beginnt der Chat dieses Sprachkanals.", en: "This is the start of this voice channel’s chat." }
 pub fn start(l: model.Language, room: str) -> str { match l { .German => "Hier beginnt #$room.", .English => "This is the start of #$room." } }
 pub fn picture(l: model.Language, name: str) -> str { match l { .German => "Bild $name", .English => "Picture $name" } }
 pub fn uploading(l: model.Language, percent: i64) -> str { match l { .German => "Wird hochgeladen, $percent %", .English => "Uploading, $percent%" } }

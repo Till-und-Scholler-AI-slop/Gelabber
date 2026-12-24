@@ -47,6 +47,8 @@ pub enum Msg {
     Section(str)
     Side(app.base.Side)
     CloseSide
+    /// From the empty field of a voice channel's chat back to the call.
+    ToStage
     Find { text: str }
     /// The bar under a section with something that is not stored.
     Store
@@ -129,6 +131,7 @@ pub fn update(mut s: State, move m: Msg) {
         .Section(key) => s.core.open_section(key)
         .Side(x) => s.core.flip_side(x)
         .CloseSide => s.core.close_side()
+        .ToStage => if s.core.shape is .Wide { s.core.focus(CHAT) } else { s.core.close_side() }
         .Find { text } => s.find = move text
         .Store => s.core.news.push(.Store)
         .Reset => s.core.news.push(.Discard)
@@ -158,8 +161,8 @@ pub fn update(mut s: State, move m: Msg) {
         .NextRoom(by) => s.next_room(by)
         .NextUnread { by, called } => s.next_unread(by, called)
         .NextServer(by) => s.next_server(by)
-        .RoomsWidth { to } => s.core.widen("rooms", to)
-        .SideWidth { to } => s.core.widen("side", to)
+        .RoomsWidth { to } => s.core.widen(app.base.rooms_pane(), to)
+        .SideWidth { to } => s.core.widen(s.core.side_pane(), to)
     }
     hear(mut s)
 }

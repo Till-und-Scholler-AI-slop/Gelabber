@@ -49,11 +49,31 @@ fn conversation(s: State, mut b: view.Build<Msg>) {
     if room.kind is .Voice {
         b.part({ move x => Msg.Calls(move x) }) { mut b => app.calls.draw_page(s.calls, c, room, mut b) }
     } else {
-        b.el(.Col, "talk-frame") { mut b =>
-            b.part({ move x => Msg.Messages(move x) }) { mut b => app.messages.draw(s.messages, c, mut b) }
-            b.part({ move x => Msg.Notify(move x) }) { mut b => app.notify.draw_bar(c, mut b) }
-        }
+        talk(s, mut b)
     }
+}
+
+/// The messages of the open room, with the field to write under them.
+fn talk(s: State, mut b: view.Build<Msg>) {
+    b.el(.Col, "talk-frame") { mut b =>
+        b.part({ move x => Msg.Messages(move x) }) { mut b => app.messages.draw(s.messages, s.core, mut b) }
+        b.part({ move x => Msg.Notify(move x) }) { mut b => app.notify.draw_bar(s.core, mut b) }
+    }
+}
+
+/// The name under which `Core.focus` finds the button.
+const CHAT: str = "chat"
+
+/// Opens and closes the chat of a voice channel. While it is closed the button says what is new in it.
+fn chat_button(c: app.base.Core, room: model.Room, mut b: view.Build<Msg>) {
+    let open = c.side == .Some(.Chat)
+    let badge = c.badge(room)
+    let label = c.t(if open { lang.shell.CHAT_CLOSE } else { lang.shell.CHAT_OPEN })
+    let on = b.on(.Press, Msg.Side(.Chat))
+    b.enter(view.Node { kind: .Button, look: "chat-button", flags: if open { view.EXPANDED } else { 0 }, label: if badge.is_empty() { label.clone() } else { "$label, ${lang.notify.badge(c.language, badge.count, badge.dot)}" }, more: kit.extras(label, c.key_name(app.base.Key { key: "c" }), CHAT), on: [on] })
+    kit.icon(mut b, "chat", 20)
+    if badge.count > 0 { kit.badge(mut b, badge.count.to_u64(), "") } else if badge.dot { kit.dot(mut b, true) }
+    b.leave()
 }
 
 /// What the operators wrote to this person.
@@ -75,8 +95,10 @@ fn room_tools(s: State, mut b: view.Build<Msg>) {
     b.part({ move x => Msg.Messages(move x) }) { mut b => app.messages.draw_actions(s.messages, s.core, mut b) }
     // On a phone it stands under the list of channels, and here the name needs the room.
     if !(s.core.shape is .Phone) { b.part({ move x => Msg.Notify(move x) }) { mut b => app.notify.draw_inbox_button(s.core, mut b) } }
-    b.part({ move x => Msg.Search(move x) }) { mut b => app.search.draw_button(s.core, mut b) }
+    let voice = s.core.room is .Some(id) && s.core.is_voice(id)
+    if !(voice && s.core.shape is .Phone) { b.part({ move x => Msg.Search(move x) }) { mut b => app.search.draw_button(s.core, mut b) } }
     if s.core.room is .Some(id) { b.part({ move x => Msg.Calls(move x) }) { mut b => app.calls.draw_tools(s.calls, s.core, id, mut b) } }
+    if s.core.room is .Some(id) && s.core.room_at(id) is .Some(room) && voice { chat_button(s.core, room, mut b) }
     b.part({ move x => Msg.Servers(move x) }) { mut b => app.servers.draw_people_button(s.core, mut b) }
 }
 
@@ -92,9 +114,15 @@ fn side_title(s: State) -> str {
     })
 }
 
+/// Where the stage is out of sight its name stands before the word.
+fn side_heading(s: State) -> str {
+    if s.core.side == .Some(.Chat) && !(s.core.shape is .Wide) && s.core.room is .Some(id) && s.core.room_at(id) is .Some(room) { return "${room.name} · ${side_title(s)}" }
+    side_title(s)
+}
+
 /// The pane beside the page, with its own header.
 fn side(s: State, mut b: view.Build<Msg>) {
-    b.enter(view.Node { kind: .Aside, look: if s.core.shape is .Phone { "side-phone" } else { "side" }, w: if s.core.shape is .Phone { 0 } else { s.core.side_width().to_u32() }, key: 3, label: side_title(s) })
+    b.enter(view.Node { kind: .Aside, look: if s.core.shape is .Phone { "side-phone" } else if s.core.side == .Some(.Chat) { "side-chat" } else { "side" }, w: if s.core.shape is .Phone { 0 } else { s.core.side_width().to_u32() }, key: 3, label: side_title(s) })
     side_body(s, mut b)
     b.leave()
 }
@@ -104,7 +132,7 @@ fn side_body(s: State, mut b: view.Build<Msg>) {
     let phone = c.shape is .Phone
     b.el(.Row, if phone { "bar" } else { "head" }) { mut b =>
         if phone { back(c, mut b) }
-        b.words(.Heading, "head-title", side_title(s))
+        b.words(.Heading, "head-title", side_heading(s))
         if !phone { kit.button(mut b, kit.Button { label: c.t(lang.CLOSE), tone: .Bare, icon: "close", words: false, small: true }, Msg.CloseSide) }
     }
     line(mut b)
@@ -112,6 +140,7 @@ fn side_body(s: State, mut b: view.Build<Msg>) {
         .Members => b.part({ move x => Msg.Servers(move x) }) { mut b => app.servers.draw_people(c, mut b) }
         .Pins => b.part({ move x => Msg.Messages(move x) }) { mut b => app.messages.draw_pins(s.messages, c, mut b) }
         .Inbox => b.part({ move x => Msg.Notify(move x) }) { mut b => app.notify.draw_inbox(s.notify, c, mut b) }
+        .Chat => talk(s, mut b)
         .Search => b.part({ move x => Msg.Search(move x) }) { mut b => app.search.draw(s.search, c, mut b) }
         _ => b.el(.Col, "state") { mut b => kit.message(mut b, "info", c.t(lang.shell.MISSING), c.t(lang.shell.MISSING_TEXT)) }
     }
