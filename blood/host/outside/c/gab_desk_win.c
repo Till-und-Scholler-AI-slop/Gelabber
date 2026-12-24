@@ -427,6 +427,18 @@ uint32_t gab_desk_screens(float *out, size_t n) {
     return (uint32_t)s.at;
 }
 
+void gab_desk_icon(const uint8_t *rgba, size_t rgba_len, uint32_t size) {
+    static HICON shown;
+    HWND w = window();
+    if (!w || (size_t)size * size * 4u != rgba_len || size == 0) return;
+    HICON icon = icon_of(rgba, size);
+    if (!icon) return;
+    SendMessageW(w, WM_SETICON, ICON_BIG, (LPARAM)icon);
+    SendMessageW(w, WM_SETICON, ICON_SMALL, (LPARAM)icon);
+    if (shown) DestroyIcon(shown);
+    shown = icon;
+}
+
 // A round red mark with the number, drawn large and scaled down by the taskbar.
 void gab_desk_badge(const uint8_t *text, size_t len) {
     HWND w = window();
