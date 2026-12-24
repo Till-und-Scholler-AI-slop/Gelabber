@@ -3,7 +3,7 @@
 Package {
     name: "calls_mac"
     entry: "calls_mac.main"
-    caps: [.Net, .Clock, .Fs, .Env, .Stdio, .Scheduler]
+    caps: [.Net, .Clock, .Fs, .Env, .Stdio, .Scheduler, .Random]
     ffi: Ffi {}
     deps: [
         Dep { name: "model", caps: [.Clock] }
