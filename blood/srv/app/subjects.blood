@@ -119,7 +119,6 @@ priv fn forget(mut w: srv.live.World, user: model.Id<model.User>, keep: bool) ->
 priv fn tick(mut w: srv.live.World) needs { sql.Db, std.sys.Clock, std.sys.Fs } fails { sql.Error } {
     srv.accounts.tick(mut w)?
     for l in srv.accounts.leftovers()? { if forget(mut w, l.user, l.keep)? { srv.accounts.forgotten(l.user)? } }
-    srv.files.tick(mut w)?
     srv.links.tick(mut w)?
     srv.gifs.tick(mut w)?
     srv.live.tick()?
@@ -129,6 +128,8 @@ priv fn tick(mut w: srv.live.World) needs { sql.Db, std.sys.Clock, std.sys.Fs } 
     srv.servers.tick()?
     srv.servers.tick_joins()?
     srv.messages.clear_graves()?
+    // Behind those that delete messages, so that the bytes go in the same minute.
+    srv.files.tick(mut w)?
     srv.contact.tick(mut w)?
     srv.pages.load(mut w)
 }
