@@ -33,11 +33,20 @@ priv fn sight(mut s: srv.live.Stage, viewer: srv.live.Actor, user: srv.live.Acto
 
 priv fn ms(n: i64) -> std.time.Duration { std.time.nanos(n.to_u64() * 1_000_000) }
 
+/// A second goes by.
+priv fn second(mut w: srv.live.World) needs { std.sys.Clock.TestControl, sql.Db, std.sys.Clock } fails { sql.Error } {
+    std.sys.Clock.Test.advance(ms(1000))
+    w.act<()>(.None) { mut w =>
+        let at = srv.live.now_ms()
+        beat(mut w, at)?
+    }?
+}
+
 priv fn is_friend(s: srv.live.Stage, a: srv.live.Actor, b: srv.live.Actor) -> bool needs { sql.Db } fails { sql.Error } {
     start(s.world, a)?.friends.any({ f => f.user == b.user }) && start(s.world, b)?.friends.any({ f => f.user == a.user })
 }
 
-test "a friend request by username reaches somebody without a shared server, and a yes makes friends" {
+test "ACC-177 a friend request by username reaches somebody without a shared server, and a yes makes friends" {
     provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
         let s = srv.live.Stage.open([tables()])?
         let (till, eva) = (s.till.clone(), s.eva.clone())
@@ -55,6 +64,16 @@ test "a friend request by username reaches somebody without a shared server, and
         assert refused(mut s, till, .Ask(.User(eva.user))) == .Some(.Denied(.AlreadyFriends))
         assert refused(mut s, till, .Ask(.Name("till"))) == .Some(.Denied(.Oneself))
         assert refused(mut s, till, .Ask(.Name("nobody"))) == .Some(.Missing)
+        // Who cannot or does not want to be asked looks like a name that nobody has.
+        let (rafi, bot) = (s.rafi.clone(), s.world.new_id<model.User>())
+        s.world.put_person(model.User { id: bot, name: "Wetter", username: "wetter", bot: true })?
+        assert refused(mut s, till, .Ask(.Name("wetter"))) == .Some(.Missing)
+        done(mut s, rafi, .LetIn(model.LetIn { friends_from: .Nobody }))?
+        assert refused(mut s, till, .Ask(.Name("rafi"))) == .Some(.Missing)
+        done(mut s, rafi, .LetIn(model.LetIn {}))?
+        done(mut s, rafi, .Block { user: till.user })?
+        assert refused(mut s, till, .Ask(.Name("rafi"))) == .Some(.Missing) && refused(mut s, rafi, .Ask(.Name("till"))) == .Some(.Denied(.Blocked))
+        assert news(mut s, rafi)?.any({ e => e is .Asked { .. } }) == false
     }
 }
 
@@ -67,6 +86,26 @@ test "ACC-180 asking somebody who already asked accepts their request" {
         done(mut s, till, .LetIn(model.LetIn { friends_from: .Nobody }))?
         assert ask_for(mut s, rafi, .Ask(.User(till.user)))? == .Yes(.People(.Asked { user: till.user, friends: true }))
         assert is_friend(s, till, rafi)?
+    }
+}
+
+test "MSG-171 who becomes a friend has said yes to the message request too" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = srv.live.Stage.open([tables()])?
+        let (till, rafi) = (s.till.clone(), s.rafi.clone())
+        let room = s.world.act<model.Id<model.Room>>(.None) { mut w =>
+            let id: model.Id<model.Room> = w.new_id()
+            w.put_room(model.Room { id, kind: .Direct, name: "" })?
+            for user in [till.user, rafi.user] { w.put_chair(srv.live.Chair { room: id, user, added_ms: 1 })? }
+            w.put_knock(srv.live.Knock { room: id, asker: till.user, sent: 1 })?
+            id
+        }?
+        let letter = rights.Letter { plain: true }
+        assert (try srv.live.need_room(s.world, rafi, room, .Write(letter))).err() == .Some(.Denied(.Unanswered))
+        done(mut s, rafi, .Ask(.User(till.user)))?
+        assert s.world.knock(room) is .Some(_)
+        done(mut s, till, .Answer { user: rafi.user, yes: true })?
+        assert s.world.knock(room) is .None && (try srv.live.need_room(s.world, rafi, room, .Write(letter))) is .Ok(_)
     }
 }
 
@@ -107,7 +146,7 @@ test "ACC-182 a request that was taken back and sent again within the hour stays
     }
 }
 
-test "nobody has more than fifty open requests" {
+test "ACC-177 nobody has more than fifty open requests" {
     provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
         let s = srv.live.Stage.open([tables()])?
         let till = s.till.clone()
@@ -118,6 +157,10 @@ test "nobody has more than fifty open requests" {
             if i % 20 == 19 { std.sys.Clock.Test.advance(ms(AGAIN_MS)) }
         }
         assert refused(mut s, till, .Ask(.Name("eva"))) == .Some(.Denied(.TooMany))
+        // One less, and there is room again.
+        let one = sql"SELECT asked FROM friend_asks LIMIT 1".scalar<model.Id<model.User>>()?
+        done(mut s, till, .Withdraw { user: one })?
+        done(mut s, till, .Ask(.Name("eva")))?
     }
 }
 
@@ -140,24 +183,29 @@ test "ACC-198 who may ask: everyone, shared servers and the code, only the code,
     }
 }
 
-test "a friend code reads in any spelling, stays the same, and ends when a new one is made" {
+test "ACC-178 ACC-186 a friend code reads in any spelling, stays the same, and ends when a new one is made" {
     provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
         let s = srv.live.Stage.open([tables()])?
         let (till, eva) = (s.till.clone(), s.eva.clone())
         let .Yes(.People(.Code(code))) = ask_for(mut s, till, .Code { fresh: false })? else { assert false }
         assert ask_for(mut s, till, .Code { fresh: false })? == .Yes(.People(.Code(code.clone())))
         assert code.len() == 9 && code.byte(4) == '-'
+        for i in 0..9u64 { assert i == 4 || model.CODE_LETTERS.contains(code[i..i + 1]) }
+        assert model.CODE_LETTERS.len() == 32
+        for odd in ["I", "O", "0", "1"] { assert !model.CODE_LETTERS.contains(odd) }
         let sloppy = " ${std.text.ascii_lower_str(code.replace("-", " "))}"
+        for wrong in ["", "${code[..8]}", "$code-A", "OOOO-1111"] { assert refused(mut s, eva, .Ask(.Code(wrong.clone()))) == .Some(.Missing) }
         done(mut s, eva, .Ask(.Code(sloppy)))?
+        assert news(mut s, till)?.any({ e => e is .Asked { ask, .. } && ask.user == eva.user })
         done(mut s, eva, .Withdraw { user: till.user })?
         let .Yes(.People(.Code(new))) = ask_for(mut s, till, .Code { fresh: true })? else { assert false }
-        assert new != code
+        assert new != code && ask_for(mut s, till, .Code { fresh: false })? == .Yes(.People(.Code(new.clone())))
         assert refused(mut s, eva, .Ask(.Code(code))) == .Some(.Missing)
         done(mut s, eva, .Ask(.Code(new)))?
     }
 }
 
-test "a block ends the friendship and open requests, and the blocker looks offline without a word" {
+test "ACC-192 ACC-196 a block ends the friendship and open requests, and the blocker looks offline without a word" {
     provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
         let s = srv.live.Stage.open([tables()])?
         let (till, rafi, eva) = (s.till.clone(), s.rafi.clone(), s.eva.clone())
@@ -177,33 +225,93 @@ test "a block ends the friendship and open requests, and the blocker looks offli
         assert !start(s.world, rafi)?.shown.any({ x => x.user == till.user })
         assert refused(mut s, rafi, .Ask(.User(till.user))) == .Some(.Missing)
         assert refused(mut s, till, .Ask(.User(rafi.user))) == .Some(.Denied(.Blocked))
-        assert refused(mut s, till, .Block { user: till.user }) == .Some(.Denied(.Oneself))
+        assert refused(mut s, till, .Block { user: till.user }) == .Some(.Denied(.Oneself)) && refused(mut s, till, .Block { user: model.Id<model.User> { n: 9 } }) == .Some(.Missing)
+        // The list has everybody with the time, and who they are.
+        let mine = start(s.world, till)?
+        assert mine.blocks.len() == 2 && mine.blocks.contains(model.Blocked { user: rafi.user, since_ms: srv.live.now_ms() }) && mine.people.any({ p => p.id == eva.user && p.username == "eva" })
+        assert start(s.world, rafi)?.blocks.is_empty()
         // Taking it back shows the person again, but not as a friend.
         done(mut s, till, .Unblock { user: rafi.user })?
         assert sight(mut s, rafi, till)? is .Some(x) && x.presence == .Online && x.status is .Some(_)
-        assert !is_friend(s, till, rafi)?
+        assert !is_friend(s, till, rafi)? && !start(s.world, till)?.blocks.any({ b => b.user == rafi.user })
+        assert refused(mut s, till, .Unblock { user: rafi.user }) == .Some(.Missing)
+        done(mut s, rafi, .Ask(.User(till.user)))?
     }
 }
 
-test "a friendship ends for both" {
+/// Somebody sits in a call of this room, as `srv.calls` lets them.
+priv fn sits(mut s: srv.live.Stage, who: srv.live.Actor, room: model.Id<model.Room>) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    s.world.act<()>(.None) { mut w =>
+        let now = srv.live.now_ms()
+        let seat = model.Seat { id: w.new_id(), room, user: who.user }
+        w.give_seat(srv.live.Sitting { seat, sign_in: who.sign_in, rights: model.Call.Rights {}, asked_ms: now, joined_ms: .Some(now), active_ms: now })
+    }?
+}
+
+test "ACC-192 a block ends the call between the two, and no call on a server" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = srv.live.Stage.open([tables()])?
+        let (till, rafi, voice) = (s.till.clone(), s.rafi.clone(), s.voice)
+        let direct = s.world.act<model.Id<model.Room>>(.None) { mut w =>
+            let id: model.Id<model.Room> = w.new_id()
+            w.put_friends(till.user, rafi.user, 1)?
+            w.put_room(model.Room { id, kind: .Direct, name: "" })?
+            for user in [till.user, rafi.user] { w.put_chair(srv.live.Chair { room: id, user, added_ms: 1 })? }
+            id
+        }?
+        for who in [till.clone(), rafi.clone()] {
+            sits(mut s, who, direct)?
+            sits(mut s, who, voice)?
+        }
+        assert s.world.sittings_in(direct).len() == 2 && s.world.sittings_in(voice).len() == 2
+        done(mut s, till, .Block { user: rafi.user })?
+        assert s.world.sittings_in(direct).is_empty() && s.world.sittings_in(voice).len() == 2
+    }
+}
+
+test "ACC-192 nobody blocks more than a thousand people" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = srv.live.Stage.open([tables()])?
+        let (till, eva) = (s.till.clone(), s.eva.clone())
+        let last: model.Id<model.User> = s.world.new_id()
+        s.world.act<()>(.None) { mut w =>
+            for i in 0..1000u64 {
+                let id: model.Id<model.User> = if i == 999 { last } else { w.new_id() }
+                w.put_person(model.User { id, name: "n", username: "other$i" })?
+                if i < 999 { w.put_block(till.user, id, 1)? }
+            }
+        }?
+        done(mut s, till, .Block { user: last })?
+        assert refused(mut s, till, .Block { user: eva.user }) == .Some(.Denied(.TooMany))
+        // Blocking the same person again is no second one.
+        done(mut s, till, .Block { user: last })?
+        done(mut s, till, .Unblock { user: last })?
+        done(mut s, till, .Block { user: eva.user })?
+    }
+}
+
+test "ACC-183 a friendship ends for both" {
     provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
         let s = srv.live.Stage.open([tables()])?
         let (till, eva) = (s.till.clone(), s.eva.clone())
         done(mut s, till, .Ask(.Name("eva")))?
         done(mut s, eva, .Answer { user: till.user, yes: true })?
+        let talk = s.world.act<model.Id<model.Room>>(.None) { mut w =>
+            let id: model.Id<model.Room> = w.new_id()
+            w.put_room(model.Room { id, kind: .Direct, name: "" })?
+            for user in [till.user, eva.user] { w.put_chair(srv.live.Chair { room: id, user, added_ms: 1 })? }
+            id
+        }?
         let _ = (news(mut s, till)?, news(mut s, eva)?)
         done(mut s, eva, .Part { user: till.user })?
         assert news(mut s, till)?.contains(.Parted { user: eva.user })
         assert start(s.world, till)?.friends.is_empty() && start(s.world, eva)?.friends.is_empty()
+        assert s.world.direct(till.user, eva.user) == .Some(talk) && s.world.chair(talk, eva.user) is .Some(c) && !c.closed
         assert refused(mut s, eva, .Part { user: till.user }) == .Some(.Missing)
-        // Without a shared server they no longer see each other come and go.
-        let _ = news(mut s, till)?
-        done(mut s, eva, .Mode { mode: .Busy, until_ms: .None })?
-        assert news(mut s, till)?.is_empty()
     }
 }
 
-test "a private nickname is for friends only, stays when the friendship ends and nobody else hears it" {
+test "ACC-166 ACC-167 a private nickname is for friends only, stays when the friendship ends and nobody else hears it" {
     provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
         let s = srv.live.Stage.open([tables()])?
         let (till, rafi) = (s.till.clone(), s.rafi.clone())
@@ -212,16 +320,21 @@ test "a private nickname is for friends only, stays when the friendship ends and
         done(mut s, rafi, .Answer { user: till.user, yes: true })?
         let _ = news(mut s, rafi)?
         assert refused(mut s, till, .Nick { user: rafi.user, name: "x".repeat(33) }) == .Some(.Bad { field: .Name, why: .Long })
+        assert refused(mut s, till, .Nick { user: rafi.user, name: "a\nb" }) is .Some(.Bad { field: .Name, .. })
+        done(mut s, till, .Nick { user: rafi.user, name: "x".repeat(32) })?
         done(mut s, till, .Nick { user: rafi.user, name: " Raf " })?
+        assert news(mut s, till)?.contains(.Nick(model.Nick { user: rafi.user, name: "Raf" }))
         done(mut s, till, .Part { user: rafi.user })?
         assert start(s.world, till)?.nicks == [model.Nick { user: rafi.user, name: "Raf" }]
-        assert !news(mut s, rafi)?.any({ e => e is .Nick(_) })
+        assert !news(mut s, rafi)?.any({ e => e is .Nick(_) }) && start(s.world, rafi)?.nicks.is_empty() && s.world.people_of([rafi.user])[0].name == "rafi"
+        // Without the friendship it can go, but not change.
+        assert refused(mut s, till, .Nick { user: rafi.user, name: "Raffi" }) == .Some(.Missing)
         done(mut s, till, .Nick { user: rafi.user, name: "" })?
         assert start(s.world, till)?.nicks.is_empty()
     }
 }
 
-test "somebody is away when all of their devices are, and offline when the last one leaves" {
+test "ACC-176 somebody is away when all of their devices are, and offline when the last one leaves" {
     provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
         let s = srv.live.Stage.open([tables()])?
         let (till, rafi) = (s.till.clone(), s.rafi.clone())
@@ -243,7 +356,26 @@ test "somebody is away when all of their devices are, and offline when the last 
     }
 }
 
-test "a chosen presence holds on every device until its time is over" {
+test "ACC-172 what somebody chose stands on all their devices, over a restart, and until they change it" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = srv.live.Stage.open([tables()])?
+        let (till, rafi) = (s.till.clone(), s.rafi.clone())
+        let _ = s.world.enter(77, rafi.clone())
+        for (mode, seen) in [(model.Mode.Busy, model.Presence.Busy), (.Away, .Away), (.Invisible, .Offline), (.Automatic, .Online)] {
+            done(mut s, rafi, .Mode { mode, until_ms: .None })?
+            assert sight(mut s, till, rafi)? is .Some(x) && x.presence == seen
+            // Both devices of the person hear the choice itself.
+            let told: u64 = 0
+            for o in move s.world.take_out() { if o is .Text { text, .. } && text.contains("Mine") { told += 1 } }
+            assert told == 2
+            std.sys.Clock.Test.advance(ms(8 * 86_400_000))
+            second(mut s.world)?
+            assert srv.live.World.open(srv.live.Settings {})?.manners_of(rafi.user).mode == mode
+        }
+    }
+}
+
+test "ACC-172 a chosen presence holds on every device until its time is over" {
     provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
         let s = srv.live.Stage.open([tables()])?
         let (till, rafi) = (s.till.clone(), s.rafi.clone())
@@ -268,7 +400,7 @@ test "a chosen presence holds on every device until its time is over" {
     }
 }
 
-test "a status shows to everybody near, ends at its time and survives a restart until then" {
+test "ACC-148 ACC-149 ACC-176 a status shows to everybody near, ends at its time and survives a restart until then" {
     provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
         let s = srv.live.Stage.open([tables()])?
         let (till, rafi, eva) = (s.till.clone(), s.rafi.clone(), s.eva.clone())
@@ -278,6 +410,8 @@ test "a status shows to everybody near, ends at its time and survives a restart 
         assert sight(mut s, till, rafi)? is .Some(x) && x.status == .Some(want.clone())
         assert sight(mut s, eva, rafi)? is .None
         assert refused(mut s, rafi, .Status(.Some(model.Status { text: "x".repeat(81) }))) is .Some(.Bad { why: .Long, .. })
+        for emoji in ["see", "🏊🏊", "🏊 x", "7"] { assert refused(mut s, rafi, .Status(.Some(model.Status { emoji: emoji.clone(), text: "am See" }))) == .Some(.Bad { field: .Icon, why: .Wrong }) }
+        for ends in [srv.live.now_ms(), srv.live.now_ms() + 604_800_001] { assert refused(mut s, rafi, .Status(.Some(model.Status { text: "x", until_ms: .Some(ends) }))) == .Some(.Bad { field: .Time, why: .Wrong }) }
         let again = srv.live.World.open(srv.live.Settings {})?
         assert again.manners_of(rafi.user).status == .Some(want)
         std.sys.Clock.Test.advance(ms(3_600_000))
@@ -286,6 +420,26 @@ test "a status shows to everybody near, ends at its time and survives a restart 
             beat(mut w, at)?
         }?
         assert again.manners_of(rafi.user).status is .None
+    }
+}
+
+test "ACC-148 ACC-149 a status is a text, an emoji or both, for a week at most or until it is taken away" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = srv.live.Stage.open([tables()])?
+        let (till, rafi) = (s.till.clone(), s.rafi.clone())
+        for (emoji, text, until_ms) in [("", "ä".repeat(80), Option<i64>.None), ("👩‍👩‍👧‍👦", "", .Some(srv.live.now_ms() + 604_800_000)), ("🇩🇪", "Berlin", .None)] {
+            let want = model.Status { emoji: emoji.clone(), text: text.clone(), until_ms }
+            done(mut s, rafi, .Status(.Some(want.clone())))?
+            assert sight(mut s, till, rafi)? is .Some(x) && x.status == .Some(want)
+        }
+        std.sys.Clock.Test.advance(ms(8 * 86_400_000))
+        second(mut s.world)?
+        assert s.world.manners_of(rafi.user).status is .Some(x) && x.text == "Berlin"
+        done(mut s, rafi, .Status(.None))?
+        assert sight(mut s, till, rafi)? is .Some(x) && x.status is .None
+        // Nothing but spaces is none either.
+        done(mut s, rafi, .Status(.Some(model.Status { emoji: " ", text: " " })))?
+        assert s.world.manners_of(rafi.user).status is .None
     }
 }
 
@@ -303,7 +457,7 @@ test "a card for friends hides the status from strangers, and shows it again at 
     }
 }
 
-test "names and codes can be tried twenty times an hour" {
+test "ACC-177 names and codes can be tried twenty times an hour" {
     provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
         let s = srv.live.Stage.open([tables()])?
         let (till, rafi) = (s.till.clone(), s.rafi.clone())
@@ -311,6 +465,8 @@ test "names and codes can be tried twenty times an hour" {
         assert refused(mut s, till, .Ask(.Name("eva"))) is .Some(.TooOften { .. })
         // Somebody whose card is open needs no looking up.
         done(mut s, till, .Ask(.User(rafi.user)))?
+        std.sys.Clock.Test.advance(ms(3_600_000))
+        done(mut s, till, .Ask(.Name("eva")))?
     }
 }
 

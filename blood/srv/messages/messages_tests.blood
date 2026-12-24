@@ -150,7 +150,7 @@ test "a message without text and file, or with somebody else's file, is refused 
     }
 }
 
-test "MSG-128 a room is read in pages in both directions and around a message" {
+test "MSG-128 MSG-136 a room is read in pages in both directions and around a message" {
     provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
         let s = stage()?
         let rafi = s.rafi.clone()

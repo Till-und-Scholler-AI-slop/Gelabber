@@ -128,3 +128,48 @@ test "MSG-197 APP-227 a Live is pushed to who hears everything there, or as they
         rise(mut s, mine)?
     }
 }
+
+test "VOX-221 a Live that only broke off is not pushed again, and not to whoever blocks the person or wants no disturbance" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let (till, rafi, voice) = (s.till.clone(), s.rafi.clone(), s.voice)
+        follows(mut s, rafi, device("push.example.org/1"))?
+        let seat = sit(mut s, till, voice)?
+        shows(mut s, seat, true)?
+        let got = out(mut s)?
+        assert got.len() == 1 && got[0].parcel.keep_s == 600
+        // The half hour is long over when the Live stops for a moment, and later loses its connection.
+        pass(2400)
+        shows(mut s, seat, false)?
+        let _ = hears(mut s)?
+        pass(300)
+        shows(mut s, seat, true)?
+        assert hears(mut s)?.is_empty()
+        rise(mut s, seat)?
+        pass(540)
+        let again = sit(mut s, till, voice)?
+        shows(mut s, again, true)?
+        assert hears(mut s)?.is_empty()
+        // After ten minutes it is a new one.
+        shows(mut s, again, false)?
+        pass(600)
+        shows(mut s, again, true)?
+        assert hears(mut s)?.len() == 1
+
+        for round in 0..3 {
+            shows(mut s, again, false)?
+            let _ = hears(mut s)?
+            pass(1800)
+            s.world.act<()>(.None) { mut w =>
+                if round == 0 { w.put_block(rafi.user, till.user, srv.live.now_ms())? }
+                if round == 1 {
+                    w.drop_block(rafi.user, till.user)?
+                    w.put_manners(rafi.user, srv.live.Manners { mode: .Busy })?
+                }
+                if round == 2 { w.put_manners(rafi.user, srv.live.Manners {})? }
+            }?
+            shows(mut s, again, true)?
+            assert hears(mut s)?.len() == (if round == 2 { 1u64 } else { 0 })
+        }
+    }
+}

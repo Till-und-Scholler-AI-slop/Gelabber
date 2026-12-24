@@ -107,12 +107,13 @@ test "MSG-193 MSG-195 the dialog of a server and of a channel sets what notifies
     assert p.has("pläne") && p.has("Sofa")
 }
 
-test "MSG-196 a person asks for a push when a call begins on a server, and takes that back" {
+test "MSG-196 VOX-222 a push when a call begins is off until a person asks for it, per server, and is taken back" {
     let s = sample()
     let sofa = s.sofa
     let p = Play.start(move s.fake, begin_wide())
     row_menu(mut p, "Sofa")
     p.press("Benachrichtigungen…")
+    assert chosen(p).is_empty()
     p.press("Push, wenn ein Anruf beginnt")
     assert chosen(p) == [model.Notify.Choice { place: .Server(sofa), calls: true }]
     p.press("Alle Einstellungen für Benachrichtigungen")
