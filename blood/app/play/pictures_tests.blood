@@ -118,6 +118,30 @@ test "VOX-086 closing the choice of a screen changes nothing" {
     assert p.has("Live gehen") && pictures(p).is_empty() && !p.says("Das Live lässt sich nicht starten.")
 }
 
+test "VOX-101 a Live names the chosen program that gives no sound, and says nothing about all programs together" {
+    let p = joined(sample(), begin_wide())
+    p.press("Live gehen")
+    p.tell(.Call(.LiveSilent { on: true }))
+    assert p.says("Mit Ton") && !p.says("Kein Ton von")
+    p.app.s.core.calls.setup.system.hears_now = .Some(app.base.CallProgram { app: "org.example.radio", name: "Radio" })
+    p.tell(.Call(.LiveSilent { on: true }))
+    assert p.says("Kein Ton von „Radio“") && !p.says("Mit Ton")
+    p.tell(.Call(.LiveSilent { on: false }))
+    assert p.says("Mit Ton") && !p.says("Kein Ton von")
+}
+
+test "VOX-123 a browser that plays no video says so, and one press starts it" {
+    let p = joined(sample(), app.base.Begin { browser: true, ..begin_wide() })
+    p.press("Live gehen")
+    assert !p.says("Die Videowiedergabe ist blockiert.")
+    p.tell(.Call(.Standing { on: true }))
+    assert p.says("Die Videowiedergabe ist blockiert.")
+    p.press("Wiedergabe starten")
+    assert orders(p).any({ o => o is .StartPictures })
+    p.tell(.Call(.Standing { on: false }))
+    assert !p.says("Die Videowiedergabe ist blockiert.")
+}
+
 test "VOX-098 a Live that sends the others their own voices warns and offers to turn the sound off" {
     let s = sample()
     s.fake.echoes = true
@@ -599,6 +623,55 @@ test "APP-042 the header names a Live on this server and leads to it" {
         assert joins(p) == 1 && watched(p) == [p.fake.person_seat(mira)] && p.has("Mikrofon einschalten")
         assert !p.says("Mira Lang ist live in Wohnzimmer")
     }
+}
+
+/// Muted in the channel, with the Live of this person running.
+fn is_watching(p: Play, room: model.Id<model.Room>, user: model.Id<model.User>) -> bool {
+    p.app.s.core.room == .Some(room) && p.app.s.core.calls.place() == .Some(room) && p.app.s.core.calls.muted && watched(p) == [p.fake.person_seat(user)]
+}
+
+test "VOX-111 the notice of a Live leads into the channel, muted and watching, and out of another call only to its page" {
+    let s = sample()
+    let (mira, lounge) = (s.mira, s.lounge)
+    let p = Play.start(move s.fake, begin_wide())
+    p.fake.sit(mira, lounge, model.Call.State { live: true, camera: true })
+    p.settle()
+    assert p.has("Mira Lang ist live · Wohnzimmer · Sofa")
+    p.press("Zuschauen")
+    assert is_watching(p, lounge, mira) && camera_order(p) is .None && !p.has("Mira Lang ist live · Wohnzimmer · Sofa")
+
+    let t = sample()
+    let (kitchen, hall, who) = (t.kitchen, t.lounge, t.mira)
+    let q = Play.start(move t.fake, begin_wide())
+    q.press("Küche")
+    q.press("Beitreten")
+    q.fake.sit(who, hall, model.Call.State { live: true })
+    q.settle()
+    assert q.has("Mira Lang ist live · Wohnzimmer · Sofa")
+    q.press("Zum Kanal")
+    assert q.app.s.core.room == .Some(hall) && joins(q) == 1 && q.app.s.core.calls.place() == .Some(kitchen)
+}
+
+test "VOX-111 the card and the profile of somebody who is live lead there as well" {
+    let (p, s) = card_of_mira({ mut s =>
+        let (mira, lounge) = (s.mira, s.lounge)
+        s.fake.sit(mira, lounge, model.Call.State { live: true })
+    })
+    p.press("Zuschauen")
+    assert is_watching(p, s.lounge, s.mira)
+
+    let t = sample()
+    let (mira, lounge) = (t.mira, t.lounge)
+    t.fake.sit(mira, lounge, model.Call.State { live: true })
+    let q = Play.start(move t.fake, begin_wide())
+    q.press("Wohnzimmer")
+    assert !q.has("Zuschauen")
+    q.press("Mira Lang: Lautstärke und mehr")
+    q.press("Profil")
+    q.press_away()
+    assert q.app.s.core.side == .Some(app.base.Side.Profile(mira)) && !q.has("Lautstärke")
+    q.press("Zuschauen")
+    assert is_watching(q, lounge, mira)
 }
 
 test "watching from outside joins muted and without a camera, and in another call it only opens the channel" {

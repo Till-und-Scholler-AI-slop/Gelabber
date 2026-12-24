@@ -80,6 +80,8 @@ pub struct Access {
     deafened: bool
     /// Older messages do not exist for them. Zero is all of it.
     history_from_ms: i64
+    /// A closed post takes nothing new. Whoever makes the access knows that of the post.
+    closed: bool = false
     /// Everything in a direct conversation that is not about rights.
     talk: Talk = Talk {}
 }

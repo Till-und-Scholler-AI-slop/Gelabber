@@ -23,13 +23,15 @@ priv fn newcomer(mut s: srv.live.Stage, name: str) -> srv.live.Actor needs { sql
 
 priv const LISTED: model.Listing = model.Listing { tongue: "en", theme: .Gaming, open: true }
 
-test "with approval on, a link leads to a request, which a moderator accepts or declines" {
+test "SRV-138 SRV-147 SRV-156 SRV-158 SRV-159 SRV-160 SRV-163 with approval on, a link leads to a request, which a moderator accepts or declines" {
     provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
         let s = open()?
         let till = s.till.clone()
         let rafi = s.rafi.clone()
         let eva = s.eva.clone()
         let server = s.server
+        assert (try ask(mut s, rafi, .Server(.Change { server, changes: [.Asks(true)] }))).is_err()
+        assert (try set_all(mut s, [.Question { text: "x".repeat(201), must_answer: false }])).is_err()
         set_all(mut s, [.Asks(true), .Question { text: "Who sent you?", must_answer: true }])?
         let code = link(mut s, rafi, model.Invite.Terms { uses: .Some(1) })?
         let .Yes(.Invite(.Card(card))) = ask(mut s, eva, look_at(code))? else { assert false }
@@ -101,7 +103,7 @@ test "SRV-164 moderators hear of the first request at once, and of those that st
     }
 }
 
-test "the link of somebody who may answer requests lets people in at once" {
+test "SRV-138 the link of somebody who may answer requests lets people in at once" {
     provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
         let s = open()?
         let rafi = s.rafi.clone()
@@ -118,7 +120,7 @@ test "the link of somebody who may answer requests lets people in at once" {
     }
 }
 
-test "a person has at most ten open requests, and takes back their own" {
+test "SRV-156 SRV-157 a person has at most ten open requests, and takes back their own" {
     provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
         let s = open()?
         let till = s.till.clone()
@@ -148,7 +150,7 @@ test "a person has at most ten open requests, and takes back their own" {
     }
 }
 
-test "new members accept the rules they read, and nobody who was there before" {
+test "SRV-165 SRV-166 SRV-167 SRV-168 new members accept the rules they read, and nobody who was there before" {
     provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
         let s = open()?
         let till = s.till.clone()
@@ -157,13 +159,16 @@ test "new members accept the rules they read, and nobody who was there before" {
         let server = s.server
         let text = s.text
         assert (try set_all(mut s, [.MustAccept(true)])).err() == .Some(.Bad { field: .Text, why: .Empty })
+        assert (try ask(mut s, rafi, .Server(.Change { server, changes: [.Rules("Mine")] }))) == .Err(.Denied(.Lacks(.ManageServer)))
+        assert (try set_all(mut s, [.Rules("x".repeat(4001))])).is_err()
         wait(5000)
         set_all(mut s, [.Rules("Be kind")])?
         let first = srv.live.now_ms()
         assert (try srv.live.need_room(s.world, rafi, text, .Write(rights.Letter {}))).is_ok()
         let code = link(mut s, till, model.Invite.Terms {})?
         let _ = ask(mut s, eva, take_it(code))?
-        assert (try srv.live.need_room(s.world, eva, text, .Write(rights.Letter {}))).err() == .Some(.Denied(.Rules))
+        let voice = s.voice
+        for (room, act) in [(text, rights.Action.Write(rights.Letter {})), (text, .React), (voice, .Join { inside: 0, moved: false, back: false })] { assert (try srv.live.need_room(s.world, eva, room, act)).err() == .Some(.Denied(.Rules)) }
         wait(5000)
         set_all(mut s, [.Rules("Be very kind")])?
         assert (try ask(mut s, eva, .Server(.AcceptRules { server, rules_ms: first }))) == .Err(.Denied(.RulesChanged))
@@ -181,7 +186,7 @@ test "new members accept the rules they read, and nobody who was there before" {
     }
 }
 
-test "the directory shows listed servers to strangers, by size, text, language and theme" {
+test "SRV-008 SRV-017 SRV-143 SRV-144 SRV-145 SRV-146 SRV-149 SRV-150 SRV-151 SRV-152 the directory shows listed servers to strangers, by size, text, language and theme" {
     provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
         let s = open()?
         let till = s.till.clone()
@@ -208,10 +213,17 @@ test "the directory shows listed servers to strangers, by size, text, language a
         assert (try ask(mut s, eva, .Find(.Join { server: small }))) == .Err(.Denied(.AsksFirst))
         assert ask(mut s, eva, .Find(.Join { server: home }))? == .Yes(.Found(.In(home)))
         assert ask(mut s, eva, asks(small, "", "Hello"))? is .Yes(.Join(.Asked(_)))
+        // Taken out by its owner it is gone from there, and the request waits on.
+        let .Some(kept) = s.world.servers.get_cloned(small) else { assert false }
+        let listed_as = kept.server.listing.clone()
+        let _ = ask(mut s, till, .Server(.Change { server: small, changes: [.Listing(.None)] }))?
+        assert (try ask(mut s, eva, .Find(.Look { server: small }))) == .Err(.Missing) && start_joins(s.world, eva)?.asked.len() == 1
+        let _ = ask(mut s, till, .Server(.Change { server: small, changes: [.Listing(listed_as)] }))?
         // A server for adults, one that the operator closed or took out is not there.
         s.world.act<()>(.None) { mut _ => delist(small, .Some(model.Delisted { reason: "Spam", until_ms: srv.live.now_ms() + HOUR }))? }?
         assert (try ask(mut s, eva, .Find(.Look { server: small }))) == .Err(.Missing)
         assert ask(mut s, till, .Find(.Standing { server: small }))? is .Yes(.Found(.Standing(.Some(d)))) && d.reason == "Spam"
+        assert (try ask(mut s, till, .Server(.Change { server: small, changes: [.Listing(.Some(model.Listing { tongue: "de", theme: .Music, open: true }))] }))).is_err()
         wait(HOUR)
         assert ask(mut s, eva, .Find(.Look { server: small }))? is .Yes(.Found(.Server(_)))
         set_all(mut s, [.Adult(true)])?

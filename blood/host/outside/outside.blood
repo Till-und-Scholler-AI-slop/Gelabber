@@ -21,6 +21,8 @@ pub shareable extern service Native {
     priv fn icon(rgba: [u8], size: u32) = "gab_desk_icon"
     priv fn flash() = "gab_desk_flash"
     priv fn raise() = "gab_desk_raise"
+    priv fn full() -> u32 = "gab_desk_full"
+    priv fn light(on: u32, reason: [u8]) -> u32 = "gab_desk_light"
     priv fn place(mut out: [f32]) -> u32 = "gab_desk_place"
     priv fn move_to(x: f32, y: f32, w: f32, h: f32, maximised: u32) = "gab_desk_move"
     priv fn screens(mut out: [f32]) -> u32 = "gab_desk_screens"
@@ -75,6 +77,8 @@ pub fn draw_alone() -> bool needs { Native } {
     true
 }
 
+fn full_now() -> Option<bool> needs { Native } { match Native.full() { 1 => .Some(false), 2 => .Some(true), _ => .None } }
+
 const TEXT_MOST: u64 = 65536
 
 pub layer Live(system: app.base.System): host.system.Outside needs { Native } {
@@ -96,6 +100,8 @@ pub layer Live(system: app.base.System): host.system.Outside needs { Native } {
     fn icon(icon: host.system.Icon) { Native.icon(icon.rgba.view_of(), icon.size) }
     fn flash() { Native.flash() }
     fn raise() { Native.raise() }
+    fn is_full() -> Option<bool> { full_now() }
+    fn keep_light(on: bool, reason: str) -> bool { Native.light(if on { 1 } else { 0 }, std.bytes.of_str(reason).view_of()) == 1 }
     fn place() -> Option<host.system.Place> { place_of() }
     fn move_to(p: host.system.Place) { move_window(p) }
     fn screens() -> Vec<host.system.Rect> { all_screens() }

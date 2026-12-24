@@ -1,0 +1,106 @@
+/// What lies over the page of the call: cinema and full screen, each with controls that go when nobody moves.
+namespace app.calls
+
+pub fn draw_cover(s: State, c: app.base.Core, x: Cover, mut b: view.Build<Msg>) {
+    let .Some(id) = c.calls.place() else { return }
+    let .Some(room) = c.room_at(id) else { return }
+    let people = c.present(id)
+    b.enter(view.Node { kind: .Main, look: if x is .All { "cover-stage" } else { "cover" }, key: 2, label: c.t(if x is .Cinema(_) { lang.watching.CINEMA } else { lang.watching.WHOLE }) })
+    match x {
+        .All => {
+            grid(s, c, room, people, shots(s.stage, c), mut b)
+            strip(c, .None, room.name, mut b)
+        }
+        .One(shot) => {
+            alone(s, c, shot, mut b)
+            b.el(.Row, "cover-corner") { mut b => zoom_label(s, c, shot, mut b) }
+            strip(c, .Some(shot), title_of(c, shot), mut b)
+        }
+        .Cinema(shot) => {
+            alone(s, c, shot, mut b)
+            b.el(.Col, "cover-corner") { mut b =>
+                b.el(.Row, "cover-head") { mut b =>
+                    kit.button(mut b, kit.Button { label: c.t(lang.watching.LEAVE_CINEMA), icon: "back", small: true, keys: c.key_name(app.base.Key { key: "Escape" }) }, Msg.Scene(.See(.Uncover)))
+                    if shot.source is .Live {
+                        kit.live(mut b)
+                        viewer_count(c, shot, mut b)
+                    }
+                    b.words(.Para, "cover-name", "${c.person(owner(c, shot))} · ${room.name}")
+                }
+                zoom_label(s, c, shot, mut b)
+            }
+            cinema_tools(s, c, shot, mut b)
+            thumbs(s, c, room, people, shot, mut b)
+        }
+    }
+    b.leave()
+}
+
+/// A picture as large as the cover.
+fn alone(s: State, c: app.base.Core, x: app.base.Shot, mut b: view.Build<Msg>) {
+    let twice = b.on(.Twice, Msg.Scene(.See(if covering(s.stage, c) is .Some(.One(_)) { .Uncover } else { .Whole(.Some(x)) })))
+    let on: Vec<view.On> = [twice]
+    let more = zooming(s, c, x, mut on, mut b)
+    b.leaf(view.Node { kind: .Stream, look: "cover-shot", key: shot_key(x), href: x.name(), label: title_of(c, x), more: move more, on: move on })
+    late_words(s, c, x, mut b)
+}
+
+/// What a picture that can be enlarged hears, and which part of it shows.
+fn zooming(s: State, c: app.base.Core, x: app.base.Shot, mut on: Vec<view.On>, mut b: view.Build<Msg>) -> Vec<view.More> {
+    if zoomable(s.stage, c, shots(s.stage, c)) != .Some(x) { return [] }
+    on.push(b.on(.Zoom, Msg.Scene(.See(.ZoomAt { text: "" }))))
+    on.push(b.on(.Pan, Msg.Scene(.See(.PanBy { text: "" }))))
+    if s.stage.zoom is .Some(z) && z.shot == x { return [.Zoom { percent: z.percent.to_i32(), x: z.x.to_i32(), y: z.y.to_i32() }] }
+    [.Zoom { percent: 100, x: 5000, y: 5000 }]
+}
+
+/// How far a picture is enlarged, and the way back. It does not rest: nobody should take a part for the whole.
+fn zoom_label(s: State, c: app.base.Core, x: app.base.Shot, mut b: view.Build<Msg>) {
+    if !(s.stage.zoom is .Some(z) && z.shot == x) { return }
+    b.el(.Row, "zoom-label") { mut b =>
+        if s.stage.zoom is .Some(z) { b.words(.Status, "shot-fact", "${z.percent} %") }
+        kit.button(mut b, kit.Button { label: c.t(lang.watching.ENTIRE), small: true, keys: "0" }, Msg.Scene(.See(.Entire)))
+    }
+}
+
+fn cinema_tools(s: State, c: app.base.Core, x: app.base.Shot, mut b: view.Build<Msg>) {
+    b.el(.Row, "cover-tools") { mut b =>
+        kit.button(mut b, kit.Button { label: c.t(lang.watching.WHOLE), icon: "full", words: false, small: true }, Msg.Scene(.See(.Whole(.Some(x)))))
+        more_button(s, c, x, mut b)
+    }
+}
+
+/// The other pictures and people, small at the lower edge of the cinema.
+fn thumbs(s: State, c: app.base.Core, room: model.Room, people: Vec<app.base.Present>, front: app.base.Shot, mut b: view.Build<Msg>) {
+    let all = [x for x in shots(s.stage, c) if x != front]
+    let rest = without_picture(c, people)
+    if all.is_empty() && rest.is_empty() { return }
+    b.enter(view.Node { kind: .List, look: "cover-thumbs", key: 24, label: c.t(lang.calls.PEOPLE) })
+    for x in all { shot(s, c, x, true, mut b) }
+    for p in rest { card(c, room, p, mut b) }
+    b.leave()
+}
+
+/// The controls of a full screen.
+fn strip(c: app.base.Core, x: Option<app.base.Shot>, title: str, mut b: view.Build<Msg>) {
+    let phone = c.shape is .Phone
+    b.enter(view.Node { kind: .Section, look: "cover-strip", key: 27, label: c.t(lang.watching.CONTROLS) })
+    if !phone { b.words(.Para, "cover-name", title) }
+    mic(c, false, mut b)
+    ears(c, false, mut b)
+    if x is .Some(shot) && shot.source is .Live && shot.seat != 0 {
+        let user = owner(c, shot)
+        // A phone has keys of its own for that.
+        if !phone { b.el(.Col, "cover-volume") { mut b => live_loudness(c, user, mut b) } }
+        kit.button(mut b, kit.Button { label: c.t(lang.pictures.UNWATCH), icon: "eye-off", words: !phone, small: true }, Msg.Scene(.Unwatch(shot.seat)))
+    } else if x is .None && !c.calls.pictures.watched.is_empty() && !phone {
+        b.el(.Col, "cover-volume") { mut b => all_lives_loudness(c, mut b) }
+    }
+    kit.button(mut b, kit.Button { label: c.t(lang.watching.LEAVE_WHOLE), icon: "unfull", words: !phone, small: true, keys: c.key_name(app.base.Key { key: "Escape" }) }, Msg.Scene(.See(.Uncover)))
+    b.leave()
+}
+
+fn title_of(c: app.base.Core, x: app.base.Shot) -> str {
+    let name = c.person(owner(c, x))
+    if x.source is .Live { lang.pictures.live_of(c.language, name) } else { lang.pictures.camera_of(c.language, name) }
+}

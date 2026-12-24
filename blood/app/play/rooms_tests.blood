@@ -157,7 +157,7 @@ test "SRV-061 a deleted category leaves its channels" {
     assert !p.has("Projekte") && p.has("garten") && p.has("Werkstatt")
 }
 
-test "a deleted channel leaves the list, and an open one makes room for the first" {
+test "SRV-055 a deleted channel leaves the list, and an open one makes room for the first" {
     let y = yard()
     let p = y.play()
     p.press("garten")
@@ -334,4 +334,22 @@ test "APP-065 SRV-068 a folded category keeps what is new, open or talked in on 
     p.fake.sit(mira, workshop, model.Call.State {})
     p.settle()
     assert list(p) == with(["[Projekte]", "garten", "Werkstatt", "[Archiv]"])
+}
+
+test "SRV-046 the topic of a channel stands over its messages in one line, and in full when it is pressed" {
+    for width in [1280i64, 390i64] {
+        let s = sample()
+        let (sofa, general) = (s.sofa, s.general)
+        let p = Play.start(move s.fake, app.base.Begin { path: "/s/${sofa.n}/c/${general.n}/settings/general", width, coarse: width < 720, ..begin_wide() })
+        p.type_into("Thema", "Alles **Wichtige**\nund der Rest")
+        p.press("Speichern")
+        p.tell(.Went { path: "/s/${sofa.n}/c/${general.n}" })
+        assert p.says("Alles Wichtige und der Rest")
+        p.press("Thema")
+        assert p.says("und der Rest") && p.says("Alles Wichtige")
+        let old = p.app.s.core.room_at(general) ?? model.Room { id: general, kind: .Text, name: "" }
+        p.fake.tell(.Server(.Room(model.Room { topic: "", ..old })))
+        p.settle()
+        assert !p.has("Thema") && !p.says("Alles Wichtige")
+    }
 }

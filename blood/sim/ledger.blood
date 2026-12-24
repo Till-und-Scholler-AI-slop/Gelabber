@@ -74,13 +74,14 @@ fn listen(mut t: Town, i: u64, now: i64) {
             .Heard(.No { id, refusal, .. }) => {
                 count(mut t.report.seen, "refusals")
                 // The server does not say that somebody blocks this person or takes no requests, so no screen can know it before.
-                let vague = match t.devices[i].open.remove(id) {
+                let of = t.devices[i].open.remove(id)
+                let vague = match of {
                     .Some(.People(.Ask(_))) => refusal is .Missing
                     .Some(.Talk(.Open { .. })) => refusal is .Denied(.NotTaken)
                     _ => false
                 }
                 if !vague { t.devices[i].refused.push(refusal.clone()) }
-                if refusal is .Broken { t.report.bad.push("the server broke at a command of ${who(t, i)}") }
+                if refusal is .Broken { t.report.bad.push("the server broke at a command of ${who(t, i)}: $of") }
             }
             .Heard(.Yes { id, reply }) => {
                 if reply is .Message(.Sent { message, .. }) { t.ledger.confirmed.insert(message.id, Sent { room: message.room, author: message.author, made_ms: message.made_ms }) }

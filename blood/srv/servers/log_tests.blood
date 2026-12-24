@@ -33,3 +33,15 @@ test "the log says who changed the server, its channels and its links, with the 
         assert all[7].name == code
     }
 }
+
+test "SRV-049 the log names the tags of a forum before and after a change" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = open()?
+        let (till, server) = (s.till.clone(), s.server)
+        let .Yes(.Server(.Added(forum))) = ask(mut s, till, .Server(.AddRoom { key: "a", server, kind: .Forum, name: "ideas", parent: .None }))? else { assert false }
+        for name in ["Idea", "Done"] { let _ = ask(mut s, till, .Server(.ChangeRoom { room: forum, changes: [.Tag(model.Tag { n: 0, name: name.clone(), emoji: if name == "Idea" { "💡" } else { "" } })] }))? }
+        let all = log(s)?
+        assert all.len() == 3 && all[2].action == .RoomChanged
+        assert all[2].changes == [model.Audit.Change { what: .Tags, old: .Text("💡 Idea"), new: .Text("💡 Idea, Done") }]
+    }
+}

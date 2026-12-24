@@ -10,12 +10,14 @@ pub fn Fake.read(mut f: Fake, room: model.Id<model.Room>, upto: model.Id<model.M
 fn Fake.unread(f: Fake, me: model.Id<model.User>, room: model.Id<model.Room>) -> model.Unread {
     let out = model.Unread { room, upto: model.Id<model.Message> { n: 0 } }
     for r in f.reads { if r.room == room { out.upto = r.upto } }
+    if f.is_idle_post(room) { return out }
     for m in f.messages {
         if m.room != room || m.id.n <= out.upto.n || m.author == me { continue }
         if out.count == 0 { out.since_ms = m.made_ms }
         if out.count < model.UNREAD_MOST { out.count += 1 }
         if m.calls is .Some(x) && notice.calls_them(x, me, [], false) { out.calls += 1 }
     }
+    if f.posts.any({ p => p.room == room }) { out.calls = out.count }
     out
 }
 

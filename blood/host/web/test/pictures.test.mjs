@@ -1,0 +1,145 @@
+// What only a browser does with the pictures of a call: the wheel, dragging, resting, the whole screen.
+import assert from 'node:assert/strict'
+import { control, everywhere, scene } from './site.mjs'
+
+const live = page => page.locator('main [data-stream$=Live]')
+const zoom = async page => (await page.locator('[data-zoom]').count()) ? Number(await page.locator('[data-zoom]').getAttribute('data-zoom')) : 100
+const wheel = (page, deltaY, x, y, held = {}) => live(page).evaluate((el, [deltaY, x, y, held]) => {
+  const b = el.getBoundingClientRect()
+  return !el.dispatchEvent(new WheelEvent('wheel', { bubbles: true, cancelable: true, deltaY, clientX: b.x + b.width * x, clientY: b.y + b.height * y, ...held }))
+}, [deltaY, x, y, held])
+
+everywhere(it => {
+  it('VOX-115 the wheel with Ctrl enlarges a Live where the pointer is, and dragging moves it', {}, async page => {
+    await scene(page, 'call-watch')
+    assert.equal(await wheel(page, -100, 0.5, 0.5), false)
+    assert.equal(await zoom(page), 100)
+    // Without this the browser would enlarge the whole page.
+    for (let i = 0; i < 4; i++) assert.equal(await wheel(page, -100, 1, 0.5, { ctrlKey: true }), true)
+    assert.equal(await zoom(page), 200)
+    const shift = () => live(page).evaluate(el => [el.style.getPropertyValue('--zoom-x'), el.style.getPropertyValue('--zoom-y')])
+    const [x, y] = (await shift()).map(parseFloat)
+    assert.ok(Math.abs(x + 50) < 1 && Math.abs(y) < 1, String(await shift()))
+    const b = await live(page).boundingBox()
+    await page.mouse.move(b.x + 100, b.y + 200)
+    await page.mouse.down()
+    await page.mouse.move(b.x + 100 + b.width / 4, b.y + 200, { steps: 5 })
+    await page.mouse.up()
+    assert.ok(Math.abs(parseFloat((await shift())[0]) + 25) < 1, String(await shift()))
+    await page.keyboard.press('0')
+    assert.equal(await zoom(page), 100)
+    // Two fingers on a trackpad send many small turns.
+    for (let i = 0; i < 40; i++) await wheel(page, -1, 0.5, 0.5, { ctrlKey: true })
+    assert.ok(await zoom(page) > 130 && await zoom(page) < 160, String(await zoom(page)))
+  })
+
+  it('VOX-119 the small view follows the hand and stays in the corner that is nearest', {}, async page => {
+    await scene(page, 'call-float')
+    const view = page.locator('[data-corner]'), pane = await page.locator('main').boundingBox()
+    const b = await view.boundingBox()
+    const middle = b => [b.x + b.width / 2, b.y + b.height / 2]
+    assert.ok(middle(b)[0] > middle(pane)[0] && middle(b)[1] < middle(pane)[1])
+    // Under the header of the page and over nothing that somebody writes in.
+    const field = await page.getByRole('textbox').last().boundingBox()
+    await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2)
+    await page.mouse.down()
+    await page.mouse.move(pane.x + 200, pane.y + pane.height - 150, { steps: 6 })
+    const held = await view.boundingBox()
+    assert.ok(held.x < pane.x + 100, String(held.x))
+    await page.mouse.up()
+    await page.waitForFunction(() => !document.querySelector('[data-corner]').getAnimations().length)
+    const now = await view.boundingBox()
+    assert.ok(now.x < pane.x + 40 && now.y > pane.y + pane.height / 2 && now.y + now.height <= field.y, JSON.stringify([now, field]))
+    // It was dragged and not pressed, so the page is still this one.
+    await view.locator('[data-stream]').click()
+    await view.waitFor({ state: 'detached' })
+  })
+
+  it('VOX-130 the controls of the cinema go after three seconds without a move, and come back with one', {}, async page => {
+    await page.clock.install()
+    await scene(page, 'call-cinema')
+    const leave = control(page, 'Kino verlassen')
+    const seen = () => page.evaluate(() => getComputedStyle(document.querySelector('.cover-head')).opacity)
+    await page.mouse.move(640, 300)
+    await page.clock.runFor(2000)
+    assert.equal(await page.evaluate(() => document.documentElement.hasAttribute('data-rests')), false)
+    await page.clock.runFor(1100)
+    await page.waitForFunction(() => getComputedStyle(document.querySelector('.cover-head')).opacity === '0')
+    assert.equal(await live(page).evaluate(el => getComputedStyle(el).cursor), 'none')
+    await page.mouse.move(650, 310)
+    await page.waitForFunction(() => getComputedStyle(document.querySelector('.cover-head')).opacity === '1')
+    // Under the pointer they stay.
+    await leave.hover()
+    await page.clock.runFor(4000)
+    assert.equal(await seen(), '1')
+    // The bar of the call belongs to the window and not to the picture.
+    assert.equal(await control(page, 'Verlassen').isVisible(), true)
+  })
+
+  it('the keys for pictures leave a button and a field their own', {}, async page => {
+    await scene(page, 'call-whole')
+    await page.locator('main[class^=cover]').waitFor()
+    const muted = () => control(page, 'Mikrofon einschalten').count()
+    assert.equal(await muted(), 0)
+    await page.evaluate(() => document.activeElement.blur())
+    await page.keyboard.press('m')
+    assert.equal(await muted(), 1)
+    await page.keyboard.press(' ')
+    assert.equal(await muted(), 0)
+    // Space presses the button that has the focus, once.
+    await control(page, 'Vollbild beenden').focus()
+    await page.keyboard.press(' ')
+    await page.locator('main[class^=cover]').waitFor({ state: 'detached' })
+    assert.equal(await muted(), 0)
+    await scene(page, 'call-float')
+    await page.getByRole('textbox').last().click()
+    await page.keyboard.type('km + 0')
+    assert.equal(await page.getByRole('textbox').last().inputValue(), 'km + 0')
+  })
+
+  it('VOX-121 a phone keeps its screen on for the whole call, also after the page was away', { width: 390, touch: true }, async page => {
+    await page.addInitScript(() => {
+      window.lamps = []
+      const request = async kind => { const lamp = { kind, released: false, async release() { this.released = true } }; window.lamps.push(lamp); return lamp }
+      Object.defineProperty(Navigator.prototype, 'wakeLock', { configurable: true, value: { request } })
+    })
+    const lit = () => page.evaluate(() => window.lamps.map(l => l.kind + (l.released ? ' off' : ' on')))
+    await scene(page, 'call-watch', true)
+    assert.deepEqual(await lit(), ['screen on'])
+    // The browser takes it when the page goes, and the page asks again when it comes back.
+    await page.evaluate(() => { window.lamps[0].released = true; document.dispatchEvent(new Event('visibilitychange')) })
+    await page.waitForFunction(() => window.lamps.length === 2)
+    await control(page, 'Verlassen').click()
+    assert.deepEqual(await lit(), ['screen off', 'screen on'])
+    // In the example the time stands still, so its five seconds end here.
+    await page.evaluate(() => window.demo.tell({ Timer: { tag: 'call-light' } }))
+    assert.deepEqual(await lit(), ['screen off', 'screen off'])
+  })
+
+  it('VOX-123 a browser that plays nothing before a press is told of, and the press starts the pictures', {}, async page => {
+    await scene(page, 'talk')
+    const told = await page.evaluate(async () => {
+      // Firefox stands still at a real stream of a canvas here, and the test needs none.
+      const told = [], track = { getSettings: () => ({ width: 640, height: 480, frameRate: 30 }), stop() {} }
+      const stream = { getTracks: () => [track], getVideoTracks: () => [track], getAudioTracks: () => [] }
+      window.MediaStream = function () { return stream }
+      Object.defineProperty(HTMLMediaElement.prototype, 'srcObject', { configurable: true, writable: true, value: null })
+      Object.defineProperty(Navigator.prototype, 'mediaDevices', { configurable: true, value: { getUserMedia: async () => stream, enumerateDevices: async () => [], getSupportedConstraints: () => ({}) } })
+      let pressed = false
+      HTMLMediaElement.prototype.play = async () => { if (!pressed) throw new DOMException('no', 'NotAllowedError') }
+      const { pictures } = await import('/pictures.js')
+      const mine = pictures(t => { if ('Standing' in t) told.push(t.Standing.on) })
+      const box = document.body.appendChild(document.createElement('div'))
+      box.dataset.stream = '0 Camera'
+      mine.look([box])
+      await mine.orders.Camera({ want: { device: '', lines: null, rate: null }, air: false })
+      const until = async n => { while (told.length < n) await new Promise(requestAnimationFrame) }
+      await until(1)
+      pressed = true
+      mine.orders.StartPictures()
+      await until(2)
+      return told
+    })
+    assert.deepEqual(told, [true, false])
+  })
+})

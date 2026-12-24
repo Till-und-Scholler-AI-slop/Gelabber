@@ -488,6 +488,16 @@ everywhere(it => {
     await page.getByRole('complementary', { name: 'Profil' }).getByRole('heading', { name: 'Mira Lang' }).waitFor()
   })
 
+  it('a notice is as wide as its words, and the composer below it can be pressed', {}, async page => {
+    await scene(page, 'talk')
+    await page.locator('article').last().click({ button: 'right' })
+    await page.getByRole('menuitem', { name: 'Text kopieren', exact: true }).click()
+    const notice = page.locator('.toast')
+    await notice.waitFor()
+    assert.ok(await notice.evaluate(n => n.scrollWidth <= n.clientWidth))
+    await page.locator('main textarea').last().click({ timeout: 2000 })
+  })
+
   it('MSG-140 on a phone a long press on a link brings its own sheet, and opening it from there asks first', { width: 390, touch: true }, async page => {
     await scene(page, 'talk', true)
     await hold(page.getByRole('link', { name: 'https://bahn.example/see' }))

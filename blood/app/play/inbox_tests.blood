@@ -94,3 +94,18 @@ test "what came into a muted channel shows its lines when the channel is heard a
     p.press("Stummschaltung aufheben")
     assert p.says("Ein Bild.")
 }
+
+test "SRV-054 a card and the inbox say nothing of a text behind a warning until the person confirmed it" {
+    let s = sample()
+    let (mira, plans) = (s.mira, s.plans)
+    for r in mut s.fake.rooms { if r.id == plans { r.warning = .Spoiler } }
+    let p = Play.start(move s.fake, begin_wide())
+    p.press("Eingang öffnen")
+    says(mut p, plans, mira, "Der Gärtner war es.", .None)
+    p.settle()
+    assert p.says("#pläne · Sofa") && p.says("Der Text steht hier, sobald du den Kanal geöffnet hast.") && !p.says("Der Gärtner war es.")
+    p.press("pläne, ungelesen")
+    assert !p.says("Der Gärtner war es.")
+    p.press("Kanal anzeigen")
+    assert p.says("Der Gärtner war es.")
+}

@@ -29,8 +29,11 @@ pub fn Core.plain(c: Core, text: str, server: Option<model.Id<model.Server>>) ->
     mark.plain_text(text, k)
 }
 
-/// What a message says on one line, or the names of its files when it has no text.
+/// What a message says on one line, or the names of its files when it has no text. Behind a warning that the
+/// reader has not confirmed it says only that.
 pub fn Core.line_of(c: Core, m: model.Message) -> str {
+    if m.line is .Some(l) { return c.line(l, m.author) }
+    if m.author != c.me && !(c.veil(m.room) is .None) { return c.t(lang.overview.VEILED) }
     let server: Option<model.Id<model.Server>> = match c.room_at(m.room) { .Some(r) => r.server, .None => .None }
     let text = c.plain(m.text, server)
     if !text.is_empty() { return text }

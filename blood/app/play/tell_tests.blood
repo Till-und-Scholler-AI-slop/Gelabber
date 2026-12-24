@@ -52,6 +52,17 @@ test "MSG-202 APP-031 a card shows a message from elsewhere for 6 s, counts thos
     assert !p.has("Mira Lang · #pläne · Sofa: Gut")
 }
 
+test "MSG-202 a line that the server wrote counts as unread and shows no card" {
+    let s = sample()
+    let (mira, plans) = (s.mira, s.plans)
+    let p = Play.start(move s.fake, begin_wide())
+    let before = p.app.s.core.unread.get_cloned(plans)
+    let _ = p.fake.put(model.Message { id: model.Id<model.Message> { n: p.fake.id() }, room: plans, author: mira, text: "", made_ms: p.fake.now_ms, line: .Some(.Joined) }, "")
+    p.settle()
+    assert p.app.s.core.unread.get_cloned(plans) != before
+    assert !p.says("Neue Nachricht") && !p.has("Mira Lang · #pläne · Sofa: ${lang.talks.joined(.German, "Mira Lang")}")
+}
+
 test "MSG-202 at most four cards stand there, a mention stays 12 s, and the pointer holds them" {
     let s = sample()
     let (mira, rafi, plans, photos) = (s.mira, s.rafi, s.plans, s.photos)

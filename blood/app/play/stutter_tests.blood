@@ -1,0 +1,117 @@
+/// What a Live says about its stutter, and what it gives up first.
+namespace app.play
+
+fn held(seat: u16, by: model.Call.Limit) -> app.base.Input { .Call(.Limits { limits: [model.Call.Limited { seat, by }] }) }
+
+fn wishes(p: Play) -> Vec<app.base.CallOrder> { [o.clone() for o in orders(p) if o is .Prefer { .. }] }
+
+test "VOX-125 a watched Live says that our line is too weak, and a press lets it get smaller instead" {
+    let p = watching(begin_wide())
+    let seat = p.fake.person_seat(sample().mira)
+    assert !p.says("Deine Verbindung bremst das Bild")
+    p.tell(held(seat, .Line))
+    assert p.says("Deine Verbindung bremst das Bild") && wishes(p).is_empty()
+    p.press("Bildqualität: Flüssig")
+    assert wishes(p) == [.Prefer { seat, keep: .Smooth }] && p.says("Deine Verbindung bremst das Bild") && !p.has("Bildqualität: Flüssig")
+    p.tell(.Call(.Limits { limits: [] }))
+    assert !p.says("Deine Verbindung bremst das Bild")
+}
+
+test "VOX-125 the own Live says whether the device, its line or its encoder is the cause, and offers less" {
+    let s = sample()
+    let p = joined(move s, begin_wide())
+    p.press("Live gehen")
+    p.tell(held(0, .Line))
+    assert p.says("Deine Leitung bremst das Live")
+    p.tell(held(0, .Device))
+    assert p.says("Dein Gerät kommt nicht mit")
+    let asked = orders(p).len()
+    p.press("Qualität senken")
+    assert p.control("Auflösung: Automatisch (bis 1080p)") != 0 && orders(p).len() == asked
+    p.press_away()
+    p.tell(.Call(.Coded { coded: app.base.CallCoded { codec: .Some(.H264), hardware_failed: true } }))
+    assert p.says("Die Videokodierung deiner Hardware ist ausgefallen") && !p.says("Dein Gerät kommt nicht mit")
+    p.press("Video nur in Software kodieren")
+    assert p.says("Dein Gerät kommt nicht mit")
+}
+
+test "VOX-126 a viewer reads whose device or line holds the Live back" {
+    let p = watching(begin_wide())
+    let person = media.wire.Person { seat: p.fake.person_seat(sample().mira), user: sample().mira, live: .Some(media.wire.Offer { width: 1280, height: 720 }) }
+    p.tell(.Call(.Changed { person: media.wire.Person { limited: .Some(.Device), ..person.clone() } }))
+    assert p.says("Das Gerät von Mira Lang kommt nicht mit")
+    p.tell(.Call(.Changed { person: media.wire.Person { limited: .Some(.Line), ..person.clone() } }))
+    assert p.says("Die Leitung von Mira Lang bremst das Live")
+    p.tell(.Call(.Changed { person }))
+    assert !p.says("bremst das Live")
+}
+
+test "VOX-127 a closed hint stays away until that Live ends" {
+    let p = joined(sample(), begin_wide())
+    p.press("Live gehen")
+    p.tell(held(0, .Line))
+    p.press("Schließen")
+    p.tell(.Call(.Limits { limits: [] }))
+    p.tell(held(0, .Line))
+    assert !p.says("Deine Leitung bremst das Live")
+    // Another cause is news.
+    p.tell(held(0, .Device))
+    assert p.says("Dein Gerät kommt nicht mit")
+    p.press("Live beenden")
+    p.press("Live gehen")
+    p.tell(held(0, .Line))
+    assert p.says("Deine Leitung bremst das Live")
+}
+
+test "VOX-114 a viewer chooses for one Live what a weak line leaves of it, for this call only" {
+    let p = watching(begin_wide())
+    let seat = p.fake.person_seat(sample().mira)
+    p.press("Mehr: $HERS")
+    let sent = p.app.screen.root.at(p.control("Wie gesendet"))
+    assert sent is .Some(n) && n.has(view.CHECKED)
+    p.press("Text scharf")
+    assert wishes(p) == [.Prefer { seat, keep: .Sharp }]
+    assert p.app.screen.root.at(p.control("Text scharf")) is .Some(m) && m.has(view.CHECKED)
+    p.press_away()
+    p.press("Verlassen")
+    // What was watched goes on by itself.
+    p.press("Beitreten")
+    p.press("Mehr: $HERS")
+    assert p.app.screen.root.at(p.control("Wie gesendet")) is .Some(k) && k.has(view.CHECKED)
+}
+
+fn lights(p: Play) -> Vec<bool> { [f is .Light { on: true } for f in p.fake.done if f is .Light { .. }] }
+
+test "VOX-121 the screen stays on while a picture of somebody else plays, and five seconds longer" {
+    let p = watching(begin_wide())
+    // Talk and a picture that has not come do not count.
+    assert lights(p).is_empty()
+    let mira = sample().mira
+    p.fake.sees(mira, .Live, true)
+    p.settle()
+    assert lights(p) == [true]
+    p.fake.sees(mira, .Live, false)
+    p.settle()
+    p.wait(4000)
+    p.fake.sees(mira, .Live, true)
+    p.settle()
+    p.wait(6000)
+    assert lights(p) == [true]
+    p.press("Mehr: $HERS")
+    p.press("Nicht mehr zuschauen")
+    p.wait(4000)
+    assert lights(p) == [true]
+    p.wait(1500)
+    assert lights(p) == [true, false]
+}
+
+test "VOX-121 on a phone the screen stays on for the whole call, and the own Live alone keeps none on elsewhere" {
+    let phone = joined(sample(), app.base.Begin { width: 390, coarse: true, ..begin_wide() })
+    assert lights(phone) == [true]
+    phone.press("Verlassen")
+    phone.wait(6000)
+    assert lights(phone) == [true, false]
+    let own = joined(sample(), begin_wide())
+    own.press("Live gehen")
+    assert lights(own).is_empty()
+}

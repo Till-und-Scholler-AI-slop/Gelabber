@@ -62,7 +62,7 @@ pub fn draw(s: State, c: app.base.Core, m: model.Message, mut b: view.Build<Msg>
         let menu = view.mix(key_of(f), 0x3e4) | 1
         let around = b.opens(.Context, menu)
         b.enter(view.Node { kind: .Col, look: "files-one", key: view.mix(key_of(f), 0x3e5) | 1, on: [around] })
-        file(s, c, f, mut b)
+        file(s, c, f, .Some(menu), mut b)
         file_menu(c, f, m, menu, mut b)
         b.leave()
     }
@@ -144,7 +144,8 @@ fn cover(c: app.base.Core, key: u64, w: u32, h: u32, mut b: view.Build<Msg>) {
     b.leave()
 }
 
-fn file(s: State, c: app.base.Core, f: model.File, mut b: view.Build<Msg>) {
+/// A file that is no picture. `menu` is the key of its menu, where it has one.
+fn file(s: State, c: app.base.Core, f: model.File, menu: Option<u64>, mut b: view.Build<Msg>) {
     let size = lang.size(c.language, f.size)
     if f.spoiler && !is_open(s, key_of(f)) {
         cover(c, key_of(f), 320, 64, mut b)
@@ -164,7 +165,10 @@ fn file(s: State, c: app.base.Core, f: model.File, mut b: view.Build<Msg>) {
         return
     }
     if c.desk is .None {
-        b.enter(view.Node { kind: .Link, look: "files-card", key: key_of(f), label: "${f.name}, $size", href: address(f, 9) })
+        // A browser shows its own menu on a link that has none.
+        let on: Vec<view.On> = []
+        if menu is .Some(key) { on.push(b.opens(.Context, key)) }
+        b.enter(view.Node { kind: .Link, look: "files-card", key: key_of(f), label: "${f.name}, $size", href: address(f, 9), on: move on })
         card_words(f, size, mut b)
         kit.icon(mut b, "download", 20)
         b.leave()
