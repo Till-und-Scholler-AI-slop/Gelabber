@@ -66,6 +66,7 @@ def try_together(requests):
     return merged, refused
 
 if not ok("git", "merge", "--no-edit", "-q", SHARED): stop("conflict: resolve it, `git add`, `git commit --no-edit`, then run tools/land.py again")
+subprocess.run(["tools/trim.sh", ".blood/store-main"], check=True)
 drop(path(name, "answer"))
 put(path(name, "request"), {"who": name, "commit": out("git", "rev-parse", "HEAD"), "pid": os.getpid(), "alone": False})
 with open(os.path.join(common, "blood-land.lock"), "w") as lock:

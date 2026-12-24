@@ -168,7 +168,7 @@ priv fn Node.has_room(n: Node, from: std.sys.SocketAddr) -> bool {
 }
 
 /// Takes one received UDP packet.
-pub fn Node.on_udp(mut n: Node, packet: [u8], from: std.sys.SocketAddr, now_ns: u64) needs { quic.Native } {
+pub fn Node.on_udp(mut n: Node, packet: [u8], from: std.sys.SocketAddr, now_ns: u64) needs { quic.Native, std.sys.Random } {
     if packet.is_empty() { return }
     n.stats.udp_in += 1
     let .Ok(head) = (try quic.parse_packet_header(packet, 16)) else { return }

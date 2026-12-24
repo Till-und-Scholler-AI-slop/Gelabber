@@ -9,7 +9,7 @@ fn unix_now() -> i64 needs { std.sys.Clock } { std.sys.Clock.wall().ns / 1_000_0
 fn a_seat(n: i64) -> model.Seat { model.Seat { id: model.Id<model.Seat> { n }, room: model.Id<model.Room> { n: 1 }, user: model.Id<model.User> { n: 100 + n } } }
 
 /// Lets `line` and `node` talk for 100 ms.
-fn settle(mut node: Node, mut line: media.line.Line, at: std.sys.SocketAddr, mut now_ns: u64) needs { quic.Native } {
+fn settle(mut node: Node, mut line: media.line.Line, at: std.sys.SocketAddr, mut now_ns: u64) needs { quic.Native, std.sys.Random } {
     for _ in 0..50 {
         now_ns += 2 * MS
         line.on_time(now_ns)
@@ -38,7 +38,7 @@ fn hello(ticket: str, lane: media.wire.Lane) -> std.bytes.Bytes {
 }
 
 /// Whether a client that trusts `pem` gets a connection to `node`.
-fn connects(mut node: Node, pem: str, port: u16, mut now_ns: u64) -> bool needs { quic.Native } fails { quic.Error, h3.Error } {
+fn connects(mut node: Node, pem: str, port: u16, mut now_ns: u64) -> bool needs { quic.Native, std.sys.Random } fails { quic.Error, h3.Error } {
     let tls = media.line.trust(pem)?
     defer tls.close()
     let line = media.line.Line.open(tls, local(port), local(443), now_ns)?

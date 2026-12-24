@@ -1,6 +1,6 @@
-# Handbook: writing Blood in this project (Blood 0.0.20)
+# Handbook: writing Blood in this project (Blood 0.0.21)
 
-Read this before your first line of Blood. Everything here ran on this Mac on 0.0.20, except where it says "(read)":
+Read this before your first line of Blood. Everything here ran on this Mac on 0.0.20 or 0.0.21, except where it says "(read)":
 that comes from Blood's guides or issues and was not tried. The times at 150,000 lines are from 0.0.19 and 0.0.20; a
 sample at 10,000 and 50,000 lines showed no difference between the two.
 `tools/testkit` holds a running example of every test tool.
@@ -156,12 +156,11 @@ engine (the default); `--engine vm` misses some allocations (read).
 
 ## 5. Traps
 
-**Wrong result, no message.** Tests of these fail on 0.0.20 (`tools/canary`). Change values only through their full
+**Wrong result, no message.** Tests of these fail on 0.0.21 (`tools/canary`). Change values only through their full
 path, never through a new name for a part.
 
 | Do not write | Write |
 |---|---|
-| `if c.items is .Some(list) { list.push(x) }`: change is lost | take it out with `std.mem.replace(mut c.items, .None)`, change, put back |
 | `let p = v[i]; p.hp = 2`: `p` is a copy | `v[i].hp = 2`, or `for p in mut v { ... }` |
 | `x += f(mut x)`: what `f` wrote is lost | `let n = f(mut x)`, then `x += n` |
 | `f(v, g(mut v))`: `f` sees the changed `v` | `let n = g(mut v)` first |
@@ -178,11 +177,13 @@ Linux tests start in a fresh container.
 
 **The compiler says no.**
 
+- `if c.items is .Some(list) { list.push(x) }` is refused, because `list` is a copy. Take it out with
+  `std.mem.replace(mut c.items, .None)`, change it and put it back.
 - `catch { e: Error => ... }` is refused for enums. Name them, `room.Error.Full | room.Error.NotHere { .. } => ...`, or use
   `let r = try f()` and look at `r`.
 - `needs { ... }` comes before `fails { ... }`, both after the return type.
 - A slice of a text you keep needs `.clone()`: `s[a..b].clone()`. `str` has no `.to_owned()`.
-- `view Vec<T>` given to a generic that wants `[T]` needs `.view_of()` (until 0.0.21, read).
+- `view Vec<T>` given to a generic that wants `[T]` needs `.view_of()` (still so on 0.0.21).
 - A closure that ends a `for` or `if` header needs parentheses. Closures cannot sit in locals or fields.
 - Live layers are called `std.sys.Clock.Live`. `sql.sqlite.Memory` needs `std.sys.Clock` (new in 0.0.20, read).
 - `host effects require native execution`: a test with a `std.Tape` parameter runs in the VM, which has no SIMD, and
@@ -198,7 +199,7 @@ or copy it only.
 `tools/gate.sh srv/messages` runs `blood check` (all packages), `tools/deps.py`, `blood lint srv/messages` and
 `blood test srv/messages`. Exit 0 means you are done. Before a merge the integrator runs `tools/full.sh`: all tests in a
 fresh Linux arm64 container (150,000 lines, 4,220 tests: about 1 minute). Build its image once:
-`docker build -t blood-linux:0.0.20 --target toolchain -f deploy/Dockerfile ..`.
+`docker build -t blood-linux:0.0.21 --target toolchain -f deploy/Dockerfile ..`.
 
 ### Landing
 
@@ -230,28 +231,27 @@ tools/new-worktree.sh /absolute/path/agent7 blood/agent7   # worktree + copied s
   other (`source was superseded by a newer owner`).
 - Full suites on the Mac need 2 to 3 GB each. Do not run them in every worktree; that is `tools/full.sh`.
 
-**The pin.** `toolchain: "0.0.20"` stands in `workspace.blood`, so git carries it and each worktree uses the version of
-its own branch. The machine default (0.0.19) does not matter. Blood tries to download a version that is
+**The pin.** `toolchain: "0.0.21"` stands in `workspace.blood`, so git carries it and each worktree uses the version of
+its own branch. The machine default does not matter. Blood tries to download a version that is
 missing. Two versions work side by side
 in two worktrees. Changing the version in a worktree throws its store away: 10 s for the check, then all tests again.
-Do not run `blood update` or `blood toolchain default`: a newer default can refuse an older pin.
+The default may be newer than the pin (0.0.21 with worktrees at 0.0.20 worked).
 
-**Going to 0.0.21.** One agent, on one branch:
+**Going to the next version.** One agent, on one branch in a worktree of its own:
 
 ```sh
-tools/upgrade.sh 0.0.21       # install, release notes, pin, lock, check, tests, known bugs, issue 2519
+tools/third.sh OLD_SOURCE NEW_SOURCE   # carries our changes in third/ over, see third/README.md
+tools/upgrade.sh 0.0.22                # install, release notes, pin, lock, check, tests, known bugs, issue 2519
 ```
 
-It ran from 0.0.19 to 0.0.20. By hand after it: put the version and hashes into `deploy/Dockerfile` and build the
-image; move our fork to the new tag if we have one; `tools/full.sh`; commit `workspace.blood`, `package.lock` and
-`tools/canary/package.blood`; run the tests in the main checkout. Then every worktree merges and copies the store again.
+It ran from 0.0.19 to 0.0.21. By hand after it: put the version and hashes into `deploy/Dockerfile` and
+`packaging/linux/Dockerfile`, build the images, run `tools/full.sh`, and land. Then every worktree merges.
+`tools/env.sh` starts its database anew, because one that 0.0.20 made refused code of `http` that 0.0.21 no longer has.
 
 | What `tools/upgrade.sh` prints | What can go |
 |---|---|
-| canary `#276` passes or is refused (announced for 0.0.21) | the `std.mem.replace` detour for `is` |
-| another canary passes or is refused | its line in the table above |
-| `view Vec<T>` to `[T]` compiles (announced for 0.0.21) | the extra `.view_of()` |
-| issue 2519 `fixed` | `BLOOD_QUERY_V2_COLD=1` in `tools/build.sh` |
+| a canary passes or is refused | its line in the table of section 5 |
+| issue 2519 `fixed` (0.0.21: still there) | `BLOOD_QUERY_V2_COLD=1` in `tools/build.sh` |
 | `tools/deps.py` | stays until Blood refuses cycles and undeclared uses itself |
 
 ## 8. How to add a subject to the server
