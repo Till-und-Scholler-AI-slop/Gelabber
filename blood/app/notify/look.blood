@@ -1,3 +1,20 @@
 namespace app.notify
 
-pub fn looks() -> Vec<kit.Look> { [] }
+pub fn looks() -> Vec<kit.Look> { [
+    kit.Look { name: "notify-line", is: kit.Style { row: true, w: .Fill, min_h: 36, gap: 8, align: .Center, text: .Body, ink: .Text } }
+    kit.Look { name: "notify-name", is: kit.Style { text: .Label, ink: .Text } }
+    kit.Look { name: "notify-chips", is: kit.Style { row: true, wrap: true, w: .Fill, gap: 8 } }
+    kit.Look { name: "notify-bar", is: kit.Style { row: true, w: .Fill, pad: kit.sides(16, 8), gap: 8, align: .Center, text: .Body, ink: .Text, bg: .Raised, line: .Line, shadow: 1, pin: .TopStart } }
+    // The width of a side pane is narrow, so a name and a time stand over the text.
+    kit.Look { name: "inbox", is: kit.Style { w: .Fill, h: .Fill, scroll: true, pad: kit.all(8), gap: 4 } }
+    kit.Look { name: "inbox-tabs", is: kit.Style { w: .Fill, pad: kit.sides(16, 0) } }
+    kit.Look { name: "inbox-top", is: kit.Style { row: true, wrap: true, w: .Fill, pad: kit.sides(8, 4), gap: 8, align: .Center, justify: .Between } }
+    kit.Look { name: "inbox-place", is: kit.Style { row: true, w: .Fill, pad: kit.Pad { t: 12, r: 8, b: 0, l: 8 }, gap: 8, align: .Center } }
+    kit.Look { name: "inbox-name", is: kit.Style { w: .Fill, text: .Label, strong: true, ink: .Text, cut: true } }
+    kit.Look { name: "inbox-room", is: kit.Style { w: .Fill } }
+    kit.Look { name: "hit", is: kit.Style { w: .Fill, pad: kit.sides(8, 6), gap: 2, radius: .Md, text: .Body, ink: .Text, hover: kit.OVER, pressed: kit.DOWN } }
+    kit.Look { name: "hit-head", is: kit.Style { row: true, w: .Fill, gap: 8, align: .Center } }
+    kit.Look { name: "hit-name", is: kit.Style { text: .Label, strong: true, ink: .Text, cut: true } }
+    kit.Look { name: "hit-place", is: kit.Style { w: .Fill, text: .Small, ink: .Muted, cut: true } }
+    kit.Look { name: "hit-text", is: kit.Style { w: .Fill, text: .Body, ink: .Text } }
+] }

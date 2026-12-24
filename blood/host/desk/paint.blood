@@ -25,17 +25,30 @@ struct Ctx {
 fn Desk.ink(d: Desk, c: kit.Color) -> ui.Color {
     if c is .None { return ui.Color.clear() }
     // The window mixes light and the browser mixes numbers, so the same dimming needs a denser scrim.
-    ui.Color.from_rgb(d.colors.get(c), if c is .Scrim { 1.0 - std.f32.pow(1.0 - d.colors.scrim().to_f32() / 100.0, 2.0) } else { 1.0 })
+    ui.Color.from_rgb(d.rgb(c), if c is .Scrim { 1.0 - std.f32.pow(1.0 - d.main.scrim().to_f32() / 100.0, 2.0) } else { 1.0 })
+}
+
+/// The colour as a number. In the server rail and the panes beside the page a theme can have others.
+fn Desk.rgb(d: Desk, c: kit.Color) -> u32 {
+    if d.beside.load(.Relaxed) { if d.side is .Some(t) { return t.get(c) } }
+    d.main.get(c)
+}
+
+/// Says that what follows is drawn beside the page. Answers what it was before, for `Desk.beside.store`.
+fn Desk.enter(d: Desk, s: kit.Style) -> bool {
+    let was = d.beside.load(.Relaxed)
+    if s.apart { d.beside.store(true, .Relaxed) }
+    was
 }
 
 /// The fill of a state, or `.None` when the state changes none.
 fn Desk.fill(d: Desk, p: kit.Paint, s: kit.Style) -> Option<ui.Color> {
     let bg = if p.bg is .None { s.bg } else { p.bg }
-    if p.toward > 0 { return .Some(ui.Color.from_rgb(kit.mix(d.colors.get(bg), d.colors.get(if p.ink is .None { s.ink } else { p.ink }), p.toward.to_f64() / 100.0), 1.0)) }
+    if p.toward > 0 { return .Some(ui.Color.from_rgb(kit.mix(d.rgb(bg), d.rgb(if p.ink is .None { s.ink } else { p.ink }), p.toward.to_f64() / 100.0), 1.0)) }
     if p.bg is .None { .None } else { .Some(d.ink(bg)) }
 }
 
-fn radius(s: kit.Style, r: ui.Rect) -> f32 { std.num.min<f32>(s.radius.px().to_f32(), std.num.min<f32>(r.w, r.h) / 2.0) }
+fn Desk.radius(d: Desk, s: kit.Style, r: ui.Rect) -> f32 { std.num.min<f32>(s.radius.at(d.corners).to_f32(), std.num.min<f32>(r.w, r.h) / 2.0) }
 
 /// Whether the node needs a box of its own.
 fn Desk.solid(d: Desk, n: view.Node, s: kit.Style) -> bool {
@@ -145,8 +158,10 @@ fn Desk.marks(d: Desk, n: view.Node, up: Ctx, mut v: ui.View<Msg>) {
     let c = up.into(n, s, r)
     if n.kind is .Article { c.near = d.near(n, up) }
     let at = ui.Rect.new(c.x, c.y, r.w, r.h)
+    let was = d.enter(s)
     d.skin(n, s, at, c, mut v)
     d.inside(n, s, c, mut v)
+    d.beside.store(was, .Relaxed)
 }
 
 fn Desk.inside(d: Desk, n: view.Node, s: kit.Style, c: Ctx, mut v: ui.View<Msg>) {
@@ -164,10 +179,10 @@ fn Desk.inside(d: Desk, n: view.Node, s: kit.Style, c: Ctx, mut v: ui.View<Msg>)
 fn Desk.near(d: Desk, n: view.Node, up: Ctx) -> bool { up.near || opened(n) }
 
 fn Desk.skin(d: Desk, n: view.Node, s: kit.Style, at: ui.Rect, c: Ctx, mut v: ui.View<Msg>) {
-    let bg = d.ink(s.bg)
+    let bg = if n.tint().0 is .Some(rgb) { ui.Color.from_rgb(rgb, 1.0) } else { d.ink(s.bg) }
     if n.kind is .Article && c.near && d.fill(s.hover, s) is .Some(over) { bg = over }
     let (bw, line) = d.border(n, s)
-    if bg.a > 0.0 || bw > 0.0 { let _ = v.paint_rect(ui.PaintRect { at, fill: bg, radius: radius(s, at), border_w: bw, border_color: line }) }
+    if bg.a > 0.0 || bw > 0.0 { let _ = v.paint_rect(ui.PaintRect { at, fill: bg, radius: d.radius(s, at), border_w: bw, border_color: line }) }
     if n.kind is .Quote { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(at.x, at.y, QUOTE_BAR, at.h), fill: d.ink(.Outline) }) }
     if n.kind is .Item && !s.row && s == (kit.Style {}) {
         let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(at.x - 13.0, at.y + 9.0, 5.0, 5.0), fill: d.ink(c.e.ink), radius: 2.5 })
@@ -180,12 +195,12 @@ fn Desk.border(d: Desk, n: view.Node, s: kit.Style) -> (f32, ui.Color) {
     if id != 0 && !(s.line is .None) && (n.id == id || (n.kind is .Form || n.look == "field-wrap") && n.at(id) is .Some(_)) { return (2.0, d.ink(.Focus)) }
     if n.id == id && id != 0 && !(s.bg is .None) { return (2.0, d.ink(.Focus)) }
     if s.line is .None { return (0.0, ui.Color.clear()) }
-    (1.0, d.ink(if n.has(view.INVALID) { .DangerText } else { s.line }))
+    (edge(n, s), d.ink(if n.has(view.INVALID) { .DangerText } else { s.line }))
 }
 
 /// Paints a paragraph with its first line at `x`, `y`.
 fn Desk.words(d: Desk, p: Rich, c: Ctx, x: f32, y: f32, block: bool, mut v: ui.View<Msg>) {
-    let ink = d.ink(if c.hot && !(c.e.over is .None) { c.e.over } else { c.e.ink })
+    let ink = match c.e.tint { .Some(rgb) => ui.Color.from_rgb(rgb, 1.0), .None => d.ink(if c.hot && !(c.e.over is .None) { c.e.over } else { c.e.ink }) }
     for run in p.out.runs {
         if run.is_atom { continue }
         let st = p.doc.styles[run.style_ix.to_u64()]
@@ -215,7 +230,9 @@ fn Desk.nodes(d: Desk, n: view.Node, up: Ctx, mut v: ui.View<Msg>) {
     let s = d.flow.style(n)
     let c = up.into(n, s, d.flow.at[n.id.to_u64()])
     if n.kind is .Article { c.near = d.near(n, up) }
+    let was = d.enter(s)
     d.nodes_inside(n, s, c, mut v)
+    d.beside.store(was, .Relaxed)
 }
 
 fn Desk.nodes_inside(d: Desk, n: view.Node, s: kit.Style, c: Ctx, mut v: ui.View<Msg>) {
@@ -277,6 +294,7 @@ fn Desk.box(d: Desk, n: view.Node, s: kit.Style, up: Ctx, mut v: ui.View<Msg>) {
     let c = Ctx { x: 0.0, y: 0.0, ..up.into(n, s, r) }
     // What stands over text must also be drawn over it. A mark on a picture is only drawn after it.
     let lifted = !(s.pin is .No) && !n.kind.is_layer() && !n.has(view.QUIET)
+    let was = d.enter(s)
     let g = place_at(mut v, n.id.to_u64(), up.x + r.x, up.y + r.y, if lifted { v.style(ui.Style { overlay: true, blocks_input: false }) } else { v.style(ui.Style {}) })
     if n.kind is .Icon { d.icon(n, c, r, mut v) }
     else if n.kind is .Image { d.image(n, s, r, mut v) }
@@ -287,4 +305,5 @@ fn Desk.box(d: Desk, n: view.Node, s: kit.Style, up: Ctx, mut v: ui.View<Msg>) {
     else if n.kind is .Progress { d.progress(n, s, r, mut v) }
     else { d.panel(n, s, c, r, mut v) }
     v.end(g)
+    d.beside.store(was, .Relaxed)
 }

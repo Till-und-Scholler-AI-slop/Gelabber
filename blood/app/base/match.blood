@@ -1,0 +1,40 @@
+/// How well a name fits what somebody typed, for every list that is searched by name.
+namespace app.base
+
+const FOLDS: [(str, str); 14] = [("a", "àáâãäåāăą"), ("c", "çćč"), ("d", "ďđ"), ("e", "èéêëēėęě"), ("g", "ğģ"), ("i", "ìíîïīįı"), ("l", "ľĺł"), ("n", "ñńňņ"), ("o", "òóôõöøōő"), ("r", "řŕ"), ("s", "śšşș"), ("t", "ťțţ"), ("u", "ùúûüūůűų"), ("z", "źżž")]
+
+/// In small letters and without accents, so that "muller" finds "Müller".
+pub fn folded(s: str) -> str {
+    let out = ""
+    for c in std.text.lower(s).chars() {
+        if c < 128 {
+            std.text.push_char(mut out, c)
+            continue
+        }
+        if c == 0xDF {
+            out.push("ss")
+            continue
+        }
+        let plain = false
+        for (to, from) in FOLDS {
+            for f in from.chars() { if f == c { plain = true } }
+            if plain {
+                out.push(to)
+                break
+            }
+        }
+        if !plain { std.text.push_char(mut out, c) }
+    }
+    out
+}
+
+/// 0 when the name starts with `typed`, 1 when a word of it does, 2 when it is inside, 3 when only its
+/// letters come in that order. None if they do not. Both are `folded`.
+pub fn fits(name: str, typed: str) -> Option<u64> {
+    if name.starts_with(typed) { return .Some(0) }
+    for mark in [" ", "-", "_", ".", "/", "#"] { if name.contains("$mark$typed") { return .Some(1) } }
+    if name.contains(typed) { return .Some(2) }
+    let at: u64 = 0
+    for i in 0..name.len() { if at < typed.len() && name.byte(i) == typed.byte(at) { at += 1 } }
+    if at == typed.len() { .Some(3) } else { .None }
+}

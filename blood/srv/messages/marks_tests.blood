@@ -270,3 +270,39 @@ test "who is writing is heard at once and never repeated" {
         assert (try ask(mut s, eva, .Typing { room })) == .Err(.Missing)
     }
 }
+
+test "SRV-171 a message names at most as many people and roles as the server allows, except from moderators" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let (till, rafi, room, server) = (s.till.clone(), s.rafi.clone(), s.text, s.server)
+        let role = s.role("Team", [], [])?
+        let .Some(c) = s.world.servers.get_view(server) else { assert false }
+        let board = c.board.clone()
+        board.safety.mentions_most = 5
+        s.world.act<()>(.None) { mut w => w.put_board(board)? }?
+        let five = "<@1> <@2> <@3> <@4> <@4> <@&${role.n}>"
+        let m = post(mut s, rafi, "k1", five)?
+        let refused: model.Refusal = .Denied(.TooManyMentions { most: 5 })
+        assert (try ask(mut s, rafi, .Send { key: "k2", room, text: "$five <@5>" })) == .Err(refused.clone())
+        assert (try ask(mut s, rafi, .Edit { id: m.id, text: "$five <@5>" })) == .Err(refused)
+        let _ = post(mut s, till, "k3", "$five <@5>")?
+        let _ = s.role("Mods", [.ModerateMembers], [rafi.clone()])?
+        let _ = post(mut s, rafi, "k4", "$five <@5>")?
+    }
+}
+
+test "who writes or reacts is active" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        std.sys.Clock.Test.advance(std.time.nanos(1_800_000_000_000_000_000))
+        let s = stage()?
+        let (till, rafi, server) = (s.till.clone(), s.rafi.clone(), s.server)
+        let m = post(mut s, till, "k1", "Hello")?
+        let active = "SELECT active_ms FROM members WHERE server = ${server.n} AND user = ${rafi.user.n}"
+        assert sql.scalar<i64>(active, [])? == 0
+        let _ = ask(mut s, rafi, .React { id: m.id, emoji: "👍" })?
+        assert sql.scalar<i64>(active, [])? == srv.live.now_ms()
+        std.sys.Clock.Test.advance(std.time.nanos(3_600_000 * 1_000_000))
+        let _ = post(mut s, rafi, "k2", "Hi")?
+        assert sql.scalar<i64>(active, [])? == srv.live.now_ms()
+    }
+}

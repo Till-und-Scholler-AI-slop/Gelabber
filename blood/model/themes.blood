@@ -1,0 +1,120 @@
+/// The colours that a person chose for their account, and the themes that they made.
+namespace model
+
+/// The place of the namespace: how the client looks for one account.
+pub struct Look {}
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum Theme.Corners { Clear, Soft, Terminal }
+
+/// Each is `0xRRGGBB`.
+@derive(Copy, Eq, Show, std.Json)
+pub struct Theme.Colors { background: u32, panel: u32, surface: u32, rail: u32, text: u32, muted: u32, accent: u32, border: u32 }
+
+/// Text of its own on the server rail and beside the page.
+@derive(Copy, Eq, Show, std.Json)
+pub struct Theme.Side { text: u32, muted: u32 }
+
+/// What can run into a second colour. `Side` starts from `panel`.
+@derive(Copy, Eq, Show, std.Json)
+pub enum Theme.Area { Background, Side, Accent }
+
+/// Degrees as CSS counts them: 0 runs upwards, 90 to the right.
+@derive(Copy, Eq, Show, std.Json)
+pub struct Theme.Run { of: Theme.Area, to: u32, angle: u16 }
+
+pub const ANGLES: [u16; 5] = [0, 45, 90, 135, 180]
+
+@derive(Eq, Show, std.Json)
+pub struct Theme {
+    /// A name of `BUILT_IN`, or `own-` and digits.
+    id: str
+    name: str
+    dark: bool
+    corners: Theme.Corners = .Clear
+    colors: Theme.Colors
+    side: Option<Theme.Side> = .None
+    /// At most one for each area.
+    runs: Vec<Theme.Run> = []
+}
+
+/// All that an account keeps. It is always sent as a whole.
+@derive(Eq, Show, std.Json)
+pub struct Look.Doc {
+    /// Goes up with every change.
+    revision: i64 = 0
+    /// The id of a theme, or `system`.
+    active: str = "dark"
+    /// What `system` shows while the device is light, and while it is dark.
+    light: str = "light"
+    dark: str = "dark"
+    /// The accent of a server takes the place of the theme's while the person is there.
+    server_accents: bool = true
+    own: Vec<Theme> = []
+}
+
+pub const SYSTEM_THEME: str = "system"
+pub const THEMES_MOST: u64 = 50
+pub const THEME_NAME_MOST: u64 = 60
+
+@derive(Eq, Show, std.Json)
+pub enum Look.Command {
+    /// Stores the whole document. `doc.revision` is the one it was made from; `Refusal.Stale` if another
+    /// device was faster.
+    Put { doc: Look.Doc }
+}
+
+@derive(Eq, Show, std.Json)
+pub enum Look.Reply { Put(Look.Doc) }
+
+@derive(Eq, Show, std.Json)
+pub enum Look.Event { Changed(Look.Doc) }
+
+/// The themes that come with Gelabber, and whether each is dark.
+pub const BUILT_IN: [(str, bool); 17] = [
+    ("dark", true), ("light", false), ("light-dark-sidebars", false), ("high-contrast-light", false), ("high-contrast-dark", true)
+    ("catppuccin", true), ("catppuccin-latte", false), ("nord", true), ("gruvbox", true), ("tokyo-night", true), ("everforest", true), ("kanagawa", true)
+    ("rose-pine", false), ("flexoki-light", false), ("osaka-jade", true), ("matte-black", true), ("ristretto", true)
+]
+
+/// Whether the theme `id` is dark. None if there is no such theme.
+pub fn Look.Doc.is_dark(d: Look.Doc, id: str) -> Option<bool> {
+    for (name, dark) in BUILT_IN { if name == id { return .Some(dark) } }
+    for t in d.own { if t.id == id { return .Some(t.dark) } }
+    .None
+}
+
+fn is_angle(a: u16) -> bool {
+    for x in ANGLES { if x == a { return true } }
+    false
+}
+
+pub fn Theme.check(t: Theme) fails { Refusal } {
+    check_line(.Name, t.name, THEME_NAME_MOST)?
+    if !t.id.starts_with("own-") || t.id.len() < 5 || t.id.len() > 40 { fail .Bad { field: .Theme, why: .Wrong } }
+    for i in 4..t.id.len() { if !(t.id.byte(i) >= '0' && t.id.byte(i) <= '9') { fail .Bad { field: .Theme, why: .Wrong } } }
+    let c = t.colors
+    let all: Vec<u32> = [c.background, c.panel, c.surface, c.rail, c.text, c.muted, c.accent, c.border]
+    if t.side is .Some(s) {
+        all.push(s.text)
+        all.push(s.muted)
+    }
+    let seen: Vec<Theme.Area> = []
+    for r in t.runs {
+        if seen.contains(r.of) || !is_angle(r.angle) { fail .Bad { field: .Theme, why: .Wrong } }
+        seen.push(r.of)
+        all.push(r.to)
+    }
+    for x in all { if x > 0xffffff { fail .Bad { field: .Theme, why: .Wrong } } }
+}
+
+/// What the server asks of a document, so that no device ever gets one that it cannot draw.
+pub fn Look.Doc.check(d: Look.Doc) fails { Refusal } {
+    if d.own.len() > THEMES_MOST { fail .Bad { field: .Theme, why: .Long } }
+    let ids: Set<str> = Set.new()
+    for t in d.own {
+        t.check()?
+        if !ids.insert(t.id.clone()) { fail .Bad { field: .Theme, why: .Taken } }
+    }
+    if d.active != SYSTEM_THEME && d.is_dark(d.active).is_none() || d.is_dark(d.light) != .Some(false) || d.is_dark(d.dark) != .Some(true) { fail .Bad { field: .Theme, why: .Wrong } }
+}

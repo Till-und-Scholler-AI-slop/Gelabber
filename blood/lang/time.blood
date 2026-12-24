@@ -80,6 +80,20 @@ pub fn size(l: model.Language, bytes: i64) -> str {
     "${n / 10}$dot${n % 10} ${units[u]}"
 }
 
+/// A stretch of time in its largest whole unit: "5 Minuten", "1 Tag".
+pub fn span(l: model.Language, ms: i64) -> str {
+    let units: [(i64, str, str, str, str); 5] = [
+        (7 * DAY_MS, "Woche", "Wochen", "week", "weeks"), (DAY_MS, "Tag", "Tage", "day", "days"), (3_600_000, "Stunde", "Stunden", "hour", "hours")
+        (60_000, "Minute", "Minuten", "minute", "minutes"), (1000, "Sekunde", "Sekunden", "second", "seconds")
+    ]
+    for u in units {
+        if ms < u.0 || ms % u.0 != 0 { continue }
+        let n = ms / u.0
+        return match l { .German => if n == 1 { "1 ${u.1}" } else { "$n ${u.2}" }, .English => if n == 1 { "1 ${u.3}" } else { "$n ${u.4}" } }
+    }
+    match l { .German => "${ms / 1000} Sekunden", .English => "${ms / 1000} seconds" }
+}
+
 /// A day like `31.12.2026` or `2026-12-31` and a time like `18:30`, on the person's clock. None: one of
 /// them does not exist.
 pub fn Moment.read(day: str, clock: str, zone_min: i64) -> Option<i64> {

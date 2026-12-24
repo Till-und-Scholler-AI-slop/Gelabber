@@ -1,0 +1,71 @@
+/// The shortcuts of the frame. `app/settings/keys.blood` lists every fixed key for the person.
+namespace app.shell
+
+fn own_shortcuts(s: State) -> Vec<app.base.Short<Msg>> {
+    let c = s.core
+    if !(c.session is .In) { return [] }
+    let ctrl = c.combo("", false)
+    let alt = app.base.Key { key: "", alt: true }
+    let both = app.base.Key { alt: true, ..ctrl.clone() }
+    [
+        app.base.Short<Msg> { key: c.combo("k", false), what: c.t(lang.shell.FINDER), msg: .OpenFinder }
+        app.base.Short<Msg> { key: c.combo("/", false), what: c.t(lang.shell.KEYS), msg: .OpenKeys }
+        // Where "/" is above the 7.
+        app.base.Short<Msg> { key: c.combo("/", true), what: c.t(lang.shell.KEYS), msg: .OpenKeys }
+        app.base.Short<Msg> { key: c.combo("7", true), what: c.t(lang.shell.KEYS), msg: .OpenKeys }
+        app.base.Short<Msg> { key: app.base.Key { key: ",", ctrl: true }, what: c.t(lang.settings.TITLE), msg: .OpenSettings }
+        app.base.Short<Msg> { key: app.base.Key { key: "s", ..both.clone() }, what: c.t(lang.shell.FOLD), msg: .Fold }
+        app.base.Short<Msg> { key: app.base.Key { key: "y", ..both.clone() }, what: c.t(lang.servers.MEMBERS), msg: .Side(.Members) }
+        app.base.Short<Msg> { key: app.base.Key { key: "ArrowUp", ..alt.clone() }, what: c.t(lang.shell.ROOM_UP), msg: .NextRoom(-1) }
+        app.base.Short<Msg> { key: app.base.Key { key: "ArrowDown", ..alt.clone() }, what: c.t(lang.shell.ROOM_DOWN), msg: .NextRoom(1) }
+        app.base.Short<Msg> { key: app.base.Key { key: "ArrowUp", shift: true, ..alt.clone() }, what: c.t(lang.shell.UNREAD_UP), msg: .NextUnread { by: -1, called: false } }
+        app.base.Short<Msg> { key: app.base.Key { key: "ArrowDown", shift: true, ..alt.clone() }, what: c.t(lang.shell.UNREAD_DOWN), msg: .NextUnread { by: 1, called: false } }
+        app.base.Short<Msg> { key: app.base.Key { key: "ArrowUp", shift: true, ..both.clone() }, what: c.t(lang.shell.CALL_UP), msg: .NextUnread { by: -1, called: true } }
+        app.base.Short<Msg> { key: app.base.Key { key: "ArrowDown", shift: true, ..both.clone() }, what: c.t(lang.shell.CALL_DOWN), msg: .NextUnread { by: 1, called: true } }
+        app.base.Short<Msg> { key: app.base.Key { key: "ArrowUp", ..both.clone() }, what: c.t(lang.shell.SERVER_UP), msg: .NextServer(-1) }
+        app.base.Short<Msg> { key: app.base.Key { key: "ArrowDown", ..both.clone() }, what: c.t(lang.shell.SERVER_DOWN), msg: .NextServer(1) }
+    ]
+}
+
+/// The channel before or after the open one, in the order of the list. It stops at the ends.
+fn State.next_room(mut s: State, by: i64) {
+    let .Some(server) = s.core.server else { return }
+    let all = s.core.rooms_of(server, .Text)
+    for i in 0..all.len() {
+        if s.core.room != .Some(all[i].id) { continue }
+        let to = i.to_i64() + by
+        if to >= 0 && to < all.len().to_i64() { s.core.open_room(all[to.to_u64()].id) }
+        return
+    }
+    if !all.is_empty() { s.core.open_room(all[0].id) }
+}
+
+/// The nearest channel of the server with something unread, or with a mention. After the last one the
+/// first comes again.
+fn State.next_unread(mut s: State, by: i64, called: bool) {
+    let c = s.core
+    let .Some(server) = c.server else { return }
+    let all = c.rooms_of(server, .Text)
+    let n = all.len().to_i64()
+    let at: i64 = if by > 0 { -1 } else { n }
+    for i in 0..n { if c.room == .Some(all[i.to_u64()].id) { at = i } }
+    for i in 1..=n {
+        let r: view model.Room = all[((at + i * by) % n + n).to_u64() % n.to_u64()]
+        let badge = c.badge(r)
+        if c.room == .Some(r.id) || (if called { badge.count == 0 } else { badge.is_empty() }) { continue }
+        let to = r.id
+        s.core.open_room(to)
+        return
+    }
+}
+
+fn State.next_server(mut s: State, by: i64) {
+    let n = s.core.servers.len().to_i64()
+    for i in 0..s.core.servers.len() {
+        if s.core.server != .Some(s.core.servers[i].id) { continue }
+        let to = i.to_i64() + by
+        if to >= 0 && to < n { s.core.open_server(s.core.servers[to.to_u64()].id) }
+        return
+    }
+    if n > 0 { s.core.open_server(s.core.servers[0].id) }
+}

@@ -61,17 +61,18 @@ pub fn World.holds_seen(w: World, user: model.Id<model.User>, server: model.Id<m
     let .Some(c) = w.servers.get_view(server) else { return out }
     let .Some(me) = c.members.get_view(user) else { return out }
     if !me.is.held.has(.ModerateMembers) {
-        if hold_of(me) is .Some(h) { out.push(h.clone()) }
+        if hold_of(me, true) is .Some(h) { out.push(h.clone()) }
         return out
     }
-    for s in c.members.values_view() { if hold_of(s) is .Some(h) { out.push(h.clone()) } }
+    for s in c.members.values_view() { if hold_of(s, s.member.user == user) is .Some(h) { out.push(h.clone()) } }
     out
 }
 
-priv fn hold_of(s: Seat) -> Option<model.Hold> {
+priv fn hold_of(s: Seat, own: bool) -> Option<model.Hold> {
     let h = s.is.hold
-    if h.timeout_until_ms == 0 && !h.rules_open { return .None }
-    .Some(model.Hold { user: s.member.user, timeout_until_ms: h.timeout_until_ms, rules_open: h.rules_open })
+    let choosing = own && s.marks.choosing
+    if h.timeout_until_ms == 0 && !h.rules_open && !choosing { return .None }
+    .Some(model.Hold { user: s.member.user, timeout_until_ms: h.timeout_until_ms, rules_open: h.rules_open, choosing })
 }
 
 /// Everybody on a server, as this person sees them.
@@ -147,6 +148,14 @@ priv fn World.show_server(mut w: World, i: u64, id: model.Id<model.Server>, all:
     w.sessions[i].holds.insert(id, members.holds.clone())
     for r in rooms { w.sessions[i].rooms.insert(r.id, id) }
     w.hand_own(i, event)
+    for r in rooms { w.hand_call(i, r.id) }
+}
+
+/// The call that runs in a room which somebody sees for the first time.
+priv fn World.hand_call(mut w: World, i: u64, room: model.Id<model.Room>) {
+    let .Some(c) = w.call_in(room) else { return }
+    let at = keep_event(mut w, .Call(.Now(c)))
+    hand(mut w, i, at)
 }
 
 priv fn World.hand_record(mut w: World, i: u64, id: model.Id<model.Server>, mut shared: Shared) {
@@ -192,11 +201,13 @@ priv fn World.hand_rooms(mut w: World, i: u64, st: Stale, all: Vec<model.Room>, 
     let sees: Set<model.Id<model.Room>> = Set.new()
     for r in w.seen_among(user, st.server, all) {
         let _ = sees.insert(r.id)
-        if w.sessions[i].rooms.contains(r.id) && !st.rooms.contains(r.id) { continue }
+        let new = !w.sessions[i].rooms.contains(r.id)
+        if !new && !st.rooms.contains(r.id) { continue }
         w.sessions[i].rooms.insert(r.id, st.server)
         let at = shared.rooms.lookup(r.id) ?? keep_event(mut w, .Server(.Room(r.clone())))
         shared.rooms.insert(r.id, at)
         hand(mut w, i, at)
+        if new { w.hand_call(i, r.id) }
     }
     for (room, server) in w.sessions[i].rooms.entries() {
         if server != st.server || sees.contains(room) { continue }

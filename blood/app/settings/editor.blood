@@ -1,0 +1,195 @@
+/// The editor for own themes. While it is open the whole app wears the draft.
+namespace app.settings
+
+fn Edit.new(t: model.Theme, was: Option<model.Theme>) -> Edit { Edit { was: was.clone(), now: t.clone() } }
+
+/// The colour at a place of the theme. A run that is not there has none.
+pub fn color_at(t: model.Theme, at: Spot) -> u32 {
+    match at {
+        .Background => t.colors.background, .Panel => t.colors.panel, .Surface => t.colors.surface, .Rail => t.colors.rail
+        .Text => t.colors.text, .Muted => t.colors.muted, .Accent => t.colors.accent, .Border => t.colors.border
+        .SideText => match t.side { .Some(s) => s.text, .None => t.colors.text }
+        .SideMuted => match t.side { .Some(s) => s.muted, .None => t.colors.muted }
+        .Run(of) => {
+            for r in t.runs { if r.of == of { return r.to } }
+            0
+        }
+    }
+}
+
+fn set_color(mut t: model.Theme, at: Spot, rgb: u32) {
+    match at {
+        .Background => t.colors.background = rgb
+        .Panel => t.colors.panel = rgb
+        .Surface => t.colors.surface = rgb
+        .Rail => t.colors.rail = rgb
+        .Text => t.colors.text = rgb
+        .Muted => t.colors.muted = rgb
+        .Accent => t.colors.accent = rgb
+        .Border => t.colors.border = rgb
+        .SideText => { if t.side is .Some(s) { t.side = .Some(model.Theme.Side { text: rgb, ..s }) } }
+        .SideMuted => { if t.side is .Some(s) { t.side = .Some(model.Theme.Side { muted: rgb, ..s }) } }
+        .Run(of) => { for r in mut t.runs { if r.of == of { r.to = rgb } } }
+    }
+}
+
+/// Where a run starts.
+fn start_of(of: model.Theme.Area) -> Spot { match of { .Background => .Background, .Side => .Panel, .Accent => .Accent } }
+
+const SPOTS: [(Spot, str); 13] = [
+    (.Background, "bg"), (.Panel, "panel"), (.Surface, "surface"), (.Rail, "rail"), (.Text, "text"), (.Muted, "muted"), (.Accent, "accent"), (.Border, "border")
+    (.SideText, "side-text"), (.SideMuted, "side-muted"), (.Run(.Background), "run-bg"), (.Run(.Side), "run-side"), (.Run(.Accent), "run-accent")
+]
+
+/// A name that no other theme of the account has.
+fn State.fresh_id(s: State, c: app.base.Core) -> str {
+    let n = c.now_ms
+    while s.theme("own-$n").is_some() { n += 1 }
+    "own-$n"
+}
+
+fn State.open(mut s: State, move t: model.Theme, was: Option<model.Theme>, mut c: app.base.Core) {
+    if was.is_none() && s.doc().own.len() >= model.THEMES_MOST {
+        c.fault(c.t(lang.themes.TOO_MANY))
+        return
+    }
+    s.trying = .None
+    s.refused = .None
+    s.edit = .Some(Edit.new(t, was))
+    s.put_on(mut c)
+}
+
+/// What the gallery's own part and the editor do.
+fn State.craft(mut s: State, move m: Msg, mut c: app.base.Core) {
+    match move m {
+        .New => {
+            let t = s.worn(c)
+            t.id = s.fresh_id(c)
+            t.name = c.t(lang.themes.NEW_NAME)
+            s.open(move t, .None, mut c)
+        }
+        .Copy(id) => {
+            let .Some(t) = s.theme(id) else { return }
+            t.name = lang.themes.copy_of(c.language, theme_name(c, t))
+            t.id = s.fresh_id(c)
+            s.open(move t, .None, mut c)
+        }
+        .Edit(id) => {
+            let .Some(t) = s.theme(id) else { return }
+            s.open(t.clone(), .Some(t), mut c)
+        }
+        .Drop(id) => {
+            if s.trying is .Some(t) && t.id == id { s.trying = .None }
+            if c.kept(ALONE) == .Some(id.clone()) { c.save(ALONE, "") }
+            s.change(.Drop(move id), mut c)
+        }
+        .Export(id) => {
+            let .Some(t) = s.theme(id) else { return }
+            let name = theme_name(c, t)
+            c.fx.push(.Keep { name: kit.theme_file_name(name), mime: "application/json", text: kit.theme_file(t, name) })
+        }
+        .Import { files } => {
+            s.refused = .None
+            let picked = (try std.json.decode<Vec<app.base.Picked>>(files)).ok() ?? []
+            for p in picked {
+                if p.size > kit.THEME_FILE_MOST.to_i64() {
+                    s.refused = .Some(lang.themes.FILE_LARGE.clone())
+                    c.fx.push(.Forget { file: p.file.clone() })
+                } else { c.fx.push(.Read { tag: FILE.clone(), file: p.file.clone() }) }
+                return
+            }
+        }
+        .CloseEdit => {
+            s.edit = .None
+            s.put_on(mut c)
+        }
+        other => {
+            let .Some(e) = std.mem.replace(mut s.edit, .None) else { return }
+            e.change(move other, mut c)
+            s.edit = .Some(move e)
+            s.put_on(mut c)
+        }
+    }
+}
+
+fn Edit.change(mut e: Edit, move m: Msg, mut c: app.base.Core) {
+    match move m {
+        .Name { text } => e.now.name = move text
+        .Dark(on) => e.now.dark = on
+        .Corners(x) => e.now.corners = x
+        .Hex { of, text } => {
+            match kit.color_of(text) {
+                .Some(rgb) => {
+                    set_color(mut e.now, of, rgb)
+                    e.typed = if text.trim().len() == 7 { .None } else { .Some((of, move text)) }
+                }
+                .None => e.typed = .Some((of, move text))
+            }
+        }
+        .Turn { of, axis, to } => {
+            set_color(mut e.now, of, kit.turned(color_at(e.now, of), axis, to))
+            e.typed = .None
+        }
+        .Dropper(of) => { for (spot, name) in SPOTS { if spot == of { c.fx.push(.Dropper { tag: "$DROP$name" }) } } }
+        .OwnSides => e.now.side = if e.now.side.is_some() { .None } else { .Some(model.Theme.Side { text: e.now.colors.text, muted: e.now.colors.muted }) }
+        .Run(of) => {
+            let had = e.now.runs.len()
+            e.now.runs.retain { r => r.of != of }
+            if e.now.runs.len() == had { e.now.runs.push(model.Theme.Run { of, to: kit.further(color_at(e.now, start_of(of))), angle: 135 }) }
+        }
+        .Angle { of, to } => { for r in mut e.now.runs { if r.of == of { r.angle = to } } }
+        .Roll => {
+            e.now = kit.rolled(e.now, (c.dice(), c.dice(), c.dice(), c.dice(), c.dice()))
+            e.typed = .None
+        }
+        .Mend => {
+            e.now = kit.mended(e.now)
+            e.typed = .None
+        }
+        _ => {}
+    }
+}
+
+fn State.store(mut s: State, mut c: app.base.Core) {
+    let .Some(e) = std.mem.replace(mut s.edit, .None) else { return }
+    e.now.name = e.now.name.trim().clone()
+    let fine = (try e.now.check()).is_ok() && kit.may_keep(e.now) && e.typed.is_none()
+    if !fine {
+        e.tried = true
+        s.edit = .Some(move e)
+        return
+    }
+    let t = e.now.clone()
+    c.say(c.t(lang.themes.WORN).replace("{name}", t.name))
+    c.save(ALONE, "")
+    s.change(.Keep(move t), mut c)
+}
+
+/// Back to the theme as it is stored, or away from a new one.
+fn State.discard(mut s: State, mut c: app.base.Core) {
+    let .Some(e) = std.mem.replace(mut s.edit, .None) else { return }
+    if e.was is .Some(was) && was != e.now { s.edit = .Some(Edit.new(was, .Some(was.clone()))) }
+    s.put_on(mut c)
+}
+
+/// What the host brings: the text of a file, or a colour from the screen.
+fn State.brought(mut s: State, tag: str, status: i64, body: str, mut c: app.base.Core) {
+    if tag == FILE {
+        let t = kit.theme_in(if status == 200 { body } else { "" }) catch {
+            kit.FileFault.Large => {
+                s.refused = .Some(lang.themes.FILE_LARGE.clone())
+                return
+            }
+            kit.FileFault.Wrong => {
+                s.refused = .Some(lang.themes.FILE_WRONG.clone())
+                return
+            }
+        }
+        t.id = s.fresh_id(c)
+        s.open(move t, .None, mut c)
+        return
+    }
+    if tag.starts_with(DROP) && status == 200 && kit.color_of(body) is .Some(rgb) && s.edit.is_some() {
+        for (spot, name) in SPOTS { if tag == "$DROP$name" { s.craft(.Hex { of: spot, text: kit.hex(rgb) }, mut c) } }
+    }
+}

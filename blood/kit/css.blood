@@ -22,37 +22,68 @@ pub fn Theme.vars(t: Theme) -> Vec<(str, str)> {
     let out: Vec<(str, str)> = []
     for i in 0..COLORS.len() {
         let (c, name) = COLORS[i]
-        out.push(("--lr-$name", if c is .Scrim { "${hex(t.colors[i])}${if t.dark { "b8" } else { "73" }}" } else { hex(t.colors[i]) }))
+        out.push(("--lr-$name", hex(t.colors[i])))
     }
-    let (a, b) = if t.dark { ("0.32", "0.5") } else { ("0.12", "0.18") }
-    out.push(("--lr-shadow-1", "0 8px 24px rgb(0 0 0 / $a)"))
-    out.push(("--lr-shadow-2", "0 16px 48px rgb(0 0 0 / $b)"))
     out
 }
 
-fn var_of(c: Color) -> str { "var(--lr-${COLORS[place(c)].1})" }
+/// What depends on dark and light only.
+fn shade(dark: bool, mut out: str) {
+    let (a, b, veil) = if dark { ("0.32", "0.5", "72%") } else { ("0.12", "0.18", "45%") }
+    out.push("color-scheme:${if dark { "dark" } else { "light" }};--lr-shadow-1:0 .5rem 1.5rem rgb(0 0 0 / $a);--lr-shadow-2:0 1rem 3rem rgb(0 0 0 / $b);--lr-veil:color-mix(in srgb,var(--lr-scrim) $veil,transparent)")
+}
+
+fn var_of(c: Color) -> str { if c is .Scrim { "var(--lr-veil)" } else { "var(--lr-${COLORS[place(c)].1})" } }
+
+/// A fill. Those three can run into another colour.
+fn fill_of(c: Color) -> str { if c is .Bg | .Panel | .Accent { "var(--lr-fill-${COLORS[place(c)].1},${var_of(c)})" } else { var_of(c) } }
 
 /// The whole sheet: both themes and every look.
 pub fn sheet(looks: Vec<Look>) -> str {
     let out = "/* Written by host.web from the looks in Blood. Do not edit. */\n"
+    // The script that puts other colours on finds their names here.
+    out.push(":root{--lr-font:Inter,system-ui,sans-serif;--lr-dense:0rem;--lr-names:")
+    for i in 0..COLORS.len() { out.push("${if i > 0 { " " } else { "" }}${COLORS[i].1}") }
+    out.push("}\n")
     for (name, p) in [(":root", DARK), (":root[data-theme=light]", LIGHT)] {
-        out.push("$name{color-scheme:${if p.dark { "dark" } else { "light" }}")
+        out.push("$name{")
+        shade(p.dark, mut out)
         for (key, value) in derive(p).vars() { out.push(";$key:$value") }
         out.push("}\n")
+    }
+    for (name, corners) in [("", model.Theme.Corners.Clear), ("[data-corners=soft]", .Soft), ("[data-corners=terminal]", .Terminal)] {
+        out.push(":root$name{")
+        for r in RADII { out.push("--lr-r-${r.name()}:${rem(r.at(corners))};") }
+        if corners is .Terminal { out.push("--lr-font:ui-monospace,\"SF Mono\",Menlo,Consolas,monospace") }
+        out.push("}\n")
+    }
+    let apart = ""
+    for l in looks { if l.is.apart { apart.push("${if apart.is_empty() { "" } else { "," }}.${l.name}") } }
+    if !apart.is_empty() {
+        out.push(":root[data-apart] :is($apart){color:var(--ls-text)")
+        for (_, key) in COLORS { out.push(";--lr-$key:var(--ls-$key)") }
+        out.push(";--lr-fill-panel:var(--ls-fill-panel)}\n")
     }
     for l in looks { l.is.css(l.name, mut out) }
     out
 }
 
-fn px(n: u16) -> str { if n == 0 { "0" } else { "${n}px" } }
+const RADII: [Radius; 4] = [.Sm, .Md, .Lg, .Xl]
+fn Radius.name(r: Radius) -> str { match r { .None => "none", .Sm => "sm", .Md => "md", .Lg => "lg", .Xl => "xl", .Full => "full" } }
 
-fn size_css(axis: str, s: Size, mut out: str) {
+/// Measures follow the size that the person chose. A hairline stays one.
+fn px(n: u16) -> str { if n == 0 { "0" } else if n == 1 { "1px" } else { rem(n) } }
+
+fn size_css(axis: str, s: Size, dense: bool, mut out: str) {
     match s {
         .Auto => {}
         // What fills gives way long before a text beside it does.
         .Fill => out.push("$axis:100%;min-$axis:0;flex-shrink:9999;")
         // A sheet does not know which way the parent runs, so a fixed size also holds against shrinking.
-        .Px(n) => out.push("$axis:${px(n)};min-$axis:${px(n)};")
+        .Px(n) => {
+            let v = if dense { "calc(${px(n)} + var(--lr-dense))" } else { px(n) }
+            out.push("$axis:$v;min-$axis:$v;")
+        }
     }
 }
 
@@ -60,7 +91,7 @@ fn Paint.css(p: Paint, s: Style, mut out: str) {
     let bg = if p.bg is .None { s.bg } else { p.bg }
     let ink = if p.ink is .None { s.ink } else { p.ink }
     if p.toward > 0 { out.push("background:color-mix(in srgb,${var_of(bg)},${var_of(ink)} ${p.toward}%);") }
-    else if !(p.bg is .None) { out.push("background:${var_of(bg)};") }
+    else if !(p.bg is .None) { out.push("background:${fill_of(bg)};") }
     if !(p.ink is .None) { out.push("color:${var_of(ink)};") }
     if p.strong { out.push("font-weight:600;") }
 }
@@ -76,20 +107,23 @@ fn state(name: str, on: str, p: Paint, s: Style, mut out: str) {
 pub fn Style.css(s: Style, name: str, mut out: str) {
     out.push(".$name{")
     if s.row { out.push("display:flex;flex-direction:row;") }
+    // Boxes are columns already, buttons are not.
+    else if !s.tiles && (s.gap > 0 || !(s.align is .Stretch) || !(s.justify is .Start)) { out.push("display:flex;flex-direction:column;") }
     if s.wrap { out.push("flex-wrap:wrap;") }
-    size_css("width", s.w, mut out)
-    size_css("height", s.h, mut out)
+    if s.tiles { out.push("display:flex;flex-direction:row;flex-wrap:wrap;align-content:center;${if s.h is .Fill { "" } else { "--by-width:1;" }}") }
+    size_css("width", s.w, false, mut out)
+    size_css("height", s.h, s.dense, mut out)
     if s.max_w > 0 { out.push("max-width:${px(s.max_w)};") }
-    if s.min_h > 0 { out.push("min-height:${px(s.min_h)};") }
+    if s.min_h > 0 { out.push("min-height:${if s.dense { "calc(${px(s.min_h)} + var(--lr-dense))" } else { px(s.min_h) }};") }
     if s.max_h > 0 { out.push("max-height:${px(s.max_h)};") }
     if s.pad != (Pad {}) { out.push("padding:${px(s.pad.t)} ${px(s.pad.r)} ${px(s.pad.b)} ${px(s.pad.l)};") }
     if s.gap > 0 { out.push("gap:${px(s.gap)};") }
     match s.align { .Stretch => {}, .Start => out.push("align-items:flex-start;"), .Center => out.push("align-items:center;"), .End => out.push("align-items:flex-end;"), .Baseline => out.push("align-items:baseline;") }
     match s.justify { .Start => {}, .Center => out.push("justify-content:center;"), .End => out.push("justify-content:flex-end;"), .Between => out.push("justify-content:space-between;") }
-    if !(s.bg is .None) { out.push("background:${var_of(s.bg)};") }
+    if !(s.bg is .None) { out.push("background:${fill_of(s.bg)};") }
     if !(s.ink is .None) { out.push("color:${var_of(s.ink)};") }
-    if !(s.line is .None) { out.push("border:1px solid ${var_of(s.line)};") }
-    if !(s.radius is .None) { out.push("border-radius:${px(s.radius.px())};") }
+    if !(s.line is .None) { out.push("border:${if s.thick { "2px" } else { "1px" }} solid ${var_of(s.line)};") }
+    if !(s.radius is .None) { out.push("border-radius:${if s.radius is .Full { "999px" } else { "var(--lr-r-${s.radius.name()})" }};") }
     if s.shadow > 0 { out.push("box-shadow:var(--lr-shadow-${s.shadow});") }
     if !(s.text is .Inherit) {
         let (size, line, weight) = s.text.font()
@@ -103,11 +137,14 @@ pub fn Style.css(s: Style, name: str, mut out: str) {
     match s.pin {
         .No => {}
         .TopEnd => out.push("position:absolute;top:0;inset-inline-end:0;")
+        .BottomStart => out.push("position:absolute;bottom:0;inset-inline-start:0;")
+        .Middle => out.push("position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);")
         .TopStart => out.push("position:absolute;top:0;inset-inline-start:0;")
         .BottomEnd => out.push("position:absolute;bottom:0;inset-inline-end:0;")
         .Bottom => out.push("position:absolute;bottom:0;inset-inline:0;margin-inline:auto;width:fit-content;")
     }
     out.push("}\n")
+    if s.tiles { out.push(".$name>*{width:var(--tile,240px);aspect-ratio:16/9;flex:none;}\n") }
     if s.reveal { out.push("@media(hover:hover){.$name{opacity:0}:is(article,li):is(:hover,:focus-within) .$name,.$name:has([aria-expanded=true]){opacity:1}}\n") }
     if s.hover != (Paint {}) {
         out.push("@media(hover:hover){")

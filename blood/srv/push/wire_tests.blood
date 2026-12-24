@@ -1,0 +1,83 @@
+namespace srv.push
+
+priv fn key(s: str) -> [u8; 32] {
+    let out: [u8; 32] = [0; 32]
+    let bytes = raw(s) ?? []
+    for i in 0..32 { out[i] = bytes[i] }
+    out
+}
+
+/// What the browser does with a body.
+priv fn open(private: [u8; 32], auth: str, body: [u8]) -> str fails { std.Malformed, tls.BadKeyShare, std.crypto.HkdfError, std.crypto.AeadError } {
+    let n = body[20].to_u64()
+    let sender = body[21..21 + n]
+    let (key, nonce) = record_keys(agree(private, sender)?, raw(auth) ?? [], public_of(private), sender, body[0..16])?
+    let out = std.bytes.Bytes.new()
+    std.crypto.aes_gcm_open(key, nonce, "", body[21 + n..body.len], mut out)?
+    let text = out.to_str()?
+    assert text.ends_with("\u{2}")
+    text[0..text.len() - 1].clone()
+}
+
+test "the example of RFC 8291 comes out byte for byte" {
+    let browser = key("q1dXpw3UpT5VOmu_cf_v6ih07Aems3njxI-JWgLcM94")
+    let public = std.enc.base64_str(public_of(browser), B64)
+    assert public == "BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4"
+    let .Some(to) = Receiver.read(public, "BTBZMqHH6r4Tts7J_aSIgg") else { assert false }
+    let salt = raw("DGv6ra1nlYgDCS1FRnbzlw") ?? []
+    let .Some(body) = to.seal_with("When I grow up, I want to be a watermelon", key("yfWPiYE-n46HLnH0KqZOF1fJJU3MYrct3AELtAQ-oRw"), salt) else { assert false }
+    assert std.enc.base64_str(body, B64) == "DGv6ra1nlYgDCS1FRnbzlwAAEABBBP4z9KsN6nGRTbVYI_c7VJSPQTBtkgcy27mlmlMoZIIgDll6e3vCYLocInmYWAmS6TlzAC8wEqKK6PBru3jl7A_yl95bQpu6cVPTpK4Mqgkf1CXztLVBSt2Ks3oZwbuwXPXLWyouBWLVWGNWQexSgSxsj_Qulcy4a-fN"
+}
+
+test "every sealed payload opens in the browser, up to the longest" {
+    provide { std.sys.Random.Fixed } {
+        let browser = new_key()
+        let auth = std.enc.base64_str(srv.live.random(16), B64)
+        // Some browsers write the padding.
+        let .Some(to) = Receiver.read("${std.enc.base64_str(public_of(browser), B64)}=", auth) else { assert false }
+        for n in [0u64, 1, 500, PAYLOAD_MOST] {
+            let text = "x".repeat(n)
+            let .Some(body) = to.seal(text) else { assert false }
+            assert open(browser, auth, body)? == text && body.len() <= RECORD
+        }
+        assert to.seal("x".repeat(PAYLOAD_MOST + 1)) == .None
+        assert Receiver.read("nope", auth) == .None && Receiver.read(std.enc.base64_str(public_of(browser), B64), "c2hvcnQ") == .None
+    }
+}
+
+test "the signature fits the public key that browsers subscribe with" {
+    provide { std.sys.Random.Fixed } {
+        // Both numbers begin with a zero byte now and then, and their form changes with it.
+        for i in 0..200 {
+            let .Some(k) = as_key(std.rand.stream_bytes(i, 32)) else { assert false }
+            let (private, public) = (std.enc.base64_str(k, B64), std.enc.base64_str(public_of(k), B64))
+            let .Some(v) = Vapid.read(private, "mailto:admin@example.org") else { assert false }
+            assert v.public == public
+            let head = v.sign("https://fcm.googleapis.com", 1_900_000_000 + i.to_i64())
+            assert head.starts_with("vapid t=") && head.ends_with(", k=$public")
+            let token = head[8..head.len() - public.len() - 4].clone()
+            let parts: Vec<str> = []
+            for x in token.split(".") { parts.push(x.clone()) }
+            let claims = std.text.from_utf8(raw(parts[1]) ?? [])?
+            assert claims == "{\"aud\":\"https://fcm.googleapis.com\",\"exp\":${1_900_000_000 + i.to_i64()},\"sub\":\"mailto:admin@example.org\"}"
+            let sign = raw(parts[2]) ?? []
+            assert sign.len() == 64
+            let der: Vec<u8> = []
+            for half in [sign[0..32], sign[32..64]] {
+                let from: u64 = 0
+                while from < 31 && half[from] == 0 { from += 1 }
+                let more = half[from] >= 0x80
+                der.push(2)
+                der.push((32 - from + if more { 1 } else { 0 }).to_u8())
+                if more { der.push(0) }
+                for x in half[from..32] { der.push(x) }
+            }
+            let whole: Vec<u8> = [0x30, der.len().to_u8()]
+            for x in der { whole.push(x) }
+            tls.ecdsa_verify(.P256, public_of(v.key), std.crypto.sha256("${parts[0]}.${parts[1]}"), whole)?
+        }
+        assert Vapid.read("short", "mailto:a@b.c") == .None
+        let (private, _) = new_vapid()
+        assert Vapid.read(private, "a@b.c") == .None
+    }
+}

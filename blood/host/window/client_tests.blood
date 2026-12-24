@@ -24,24 +24,30 @@ fn opened(c: Client) -> Vec<str> {
     out
 }
 
+/// When the one alarm of the connection rings.
+fn redial(c: Client) -> i64 {
+    let found: Vec<i64> = []
+    for a in c.alarms { if a.tag == app.base.TIMER { found.push(a.at) } }
+    assert found.len() == 1
+    found[0]
+}
+
 test "the session of the last time opens the connection, and news of an older connection is dropped" {
     let c = start(Kept { address: "https://chat.example.org" }, "abc")
     assert opened(c) == ["abc"]
     c.news(.Line { turn: 1, what: .Closed })
-    assert c.alarms.len() == 1
     c.wind(5000)
-    let due = c.alarms[0].at
+    let due = redial(c)
     assert due > 5000
     c.wind(9000)
-    assert c.alarms[0].at == due
-    let tag = c.alarms[0].tag.clone()
-    c.step(.Timer { tag }, 60_000)
+    assert redial(c) == due
+    c.step(.Timer { tag: app.base.TIMER.clone() }, 60_000)
     assert opened(c) == ["abc", "abc"]
     c.wind(70_000)
-    let watch = c.alarms[0].at
+    let watch = redial(c)
     c.news(.Line { turn: 1, what: .Closed })
-    // A new pause would have started another alarm.
-    assert c.alarms.len() == 1 && c.alarms[0].at == watch
+    // A new pause would have moved the alarm.
+    assert redial(c) == watch
 }
 
 test "a new session is kept on the disk and used from then on" {
@@ -50,8 +56,7 @@ test "a new session is kept on the disk and used from then on" {
     assert c.token == "new" && c.tasks.contains(.Session)
     c.news(.Line { turn: 1, what: .Closed })
     c.wind(1)
-    let tag = c.alarms[0].tag.clone()
-    c.step(.Timer { tag }, 60_000)
+    c.step(.Timer { tag: app.base.TIMER.clone() }, 60_000)
     assert opened(c) == ["", "new"]
 }
 
@@ -122,4 +127,18 @@ test "a link to a file of our server is downloaded with the session, any other o
     assert c.tasks.contains(.Save { path: "/tmp/downloads/0/a.txt" })
     c.step(.Open { href: "https://example.org/x" })
     assert c.orders.len() == 1 && c.tasks.contains(.Browse { href: "https://example.org/x" })
+}
+
+test "news of the running call goes on arriving after the client has asked its host for something else" {
+    let c = start(Kept {})
+    let join = model.Call.Join { ticket: "", udp: 1, hashes: [], certificates: "" }
+    c.perform(.Call(.Join { join: join.clone(), muted: false, deafened: false, setup: app.base.CallSetup {} }))
+    let turn = c.called
+    c.perform(.Call(.Renew { join: join.clone() }))
+    c.perform(.Call(.Watch { seats: [2] }))
+    c.hear_call(host.call.News { turn, what: .Camera { shows: .None, why: .Some(.Busy) } }, app.play.NOW)
+    assert c.app.s.core.calls.pictures.camera.why == .Some(.Busy)
+    c.perform(.Call(.Leave))
+    c.hear_call(host.call.News { turn, what: .Camera { shows: .None, why: .Some(.Gone) } }, app.play.NOW)
+    assert c.app.s.core.calls.pictures.camera.why == .Some(.Busy)
 }

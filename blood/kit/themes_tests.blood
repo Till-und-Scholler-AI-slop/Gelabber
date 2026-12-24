@@ -1,0 +1,34 @@
+namespace kit
+
+test "every built-in theme can be read, and the names match those of the server" {
+    let all = presets()
+    assert all.len() == model.BUILT_IN.len()
+    for i in 0..all.len() {
+        assert all[i].id == model.BUILT_IN[i].0 && all[i].dark == model.BUILT_IN[i].1
+        let left: Vec<Issue> = issues(all[i])
+        // The accent of a light theme is only a fill; `AccentText` has a colour of its own.
+        assert "${all[i].id} ${left.len()} ${std.text.show(left)}" == "${all[i].id} 0 []"
+        for bright in [100u32, 75, 50, 0] {
+            let d = dress(all[i], .None, bright)
+            for on in [Color.Bg, .Panel, .Field, .Raised, .Hover, .Selected] { assert contrast(d.main.get(.Text), d.main.get(on)) >= 4.5 && contrast(d.main.get(.Muted), d.main.get(on)) >= 4.5 }
+        }
+    }
+}
+
+test "a high-contrast theme keeps 7 to 1 also without colour" {
+    for t in presets() {
+        assert is_strong(t) == t.id.starts_with("high-contrast")
+        if !is_strong(t) { continue }
+        let d = dress(t, .None, 0)
+        assert contrast(d.main.get(.Muted), d.main.get(.Raised)) >= 7.0 && contrast(d.main.get(.Outline), d.main.get(.Bg)) >= 4.5
+    }
+}
+
+test "a colour that turns and comes back stays the same" {
+    for c in [0xf3b752u32, 0x205ea6, 0x808080, 0x000000, 0xffffff] {
+        let back = shade_of(c).rgb()
+        for s in [16u32, 8, 0] { assert std.f64.abs(channel(back, s) - channel(c, s)) <= 4.0 }
+    }
+    assert shade_of(turned(0x808080, 0, "120")).h == 120
+    assert color_of("#FFF") == .Some(0xffffff) && color_of("1a2b3c") == .Some(0x1a2b3c) && color_of("#1a2b3") is .None && color_of("#1a2b3g") is .None
+}

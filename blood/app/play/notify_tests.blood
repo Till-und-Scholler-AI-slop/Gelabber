@@ -1,0 +1,138 @@
+/// Reading at once, and what notifies a person where.
+namespace app.play
+
+const HOUR_MS: i64 = 60 * MINUTE_MS
+
+fn escape(shift: bool) -> app.base.Key { app.base.Key { key: "Escape", shift } }
+
+/// The settings of a person's places that the server got.
+fn chosen(p: Play) -> Vec<model.Notify.Choice> { p.fake.notice.choices.clone() }
+
+/// How often the client asked the host to scroll to a row.
+fn sights(p: Play) -> u64 { p.fake.done.filter({ x => x is .Sight { .. } }).len() }
+
+fn row_menu(mut p: Play, name: str) { p.at(p.control(name), .Context, "") }
+
+test "MSG-148 a room opens at its first new message, a bar leads there, and Escape marks it read" {
+    let s = sample()
+    let (mira, plans) = (s.mira, s.plans)
+    let p = Play.start(move s.fake, begin_wide())
+    // More than one page, so the first new one is not among the newest.
+    for i in 0..90 { says(mut p, plans, mira, "Nachricht $i.", .None) }
+    let before = sights(p)
+    p.press("pläne, ungelesen")
+    assert p.says("Nachricht 0.") && !p.says("Nachricht 89.") && p.says("Neu") && sights(p) == before + 1
+    assert p.says("90 neue Nachrichten seit 14:20") && p.has("pläne, ungelesen")
+    // To the end by the button, and back to the first one by the bar and by the keys.
+    p.press("Zu den neuesten Nachrichten")
+    assert p.says("Nachricht 89.") && !p.says("Nachricht 0.")
+    p.press("Zur ersten neuen Nachricht")
+    assert p.says("Nachricht 0.")
+    let n = sights(p)
+    assert p.key(app.base.Key { key: "PageUp", shift: true }) && sights(p) == n + 1
+    assert p.key(escape(false))
+    assert p.has("pläne") && !p.says("neue Nachrichten seit")
+    // Nothing is new any more, so the key is free for others.
+    assert !p.key(escape(false))
+}
+
+test "MSG-153 MSG-154 a channel or a server is read from its menu or with the keys, and that can be undone" {
+    let s = sample()
+    let (mira, plans, photos) = (s.mira, s.plans, s.photos)
+    let p = Play.start(move s.fake, begin_wide())
+    says(mut p, plans, mira, "Eins", .None)
+    says(mut p, photos, mira, "Zwei", .None)
+    row_menu(mut p, "pläne, ungelesen")
+    p.press("Als gelesen markieren")
+    assert p.has("pläne") && p.says("Als gelesen markiert.") && p.has("Sofa, ungelesen")
+    p.press("Rückgängig")
+    assert p.has("pläne, ungelesen")
+    assert p.key(escape(true))
+    assert p.has("pläne") && p.has("Sofa") && p.says("2 Unterhaltungen als gelesen markiert.")
+    p.press("Rückgängig")
+    assert p.has("pläne, ungelesen") && p.has("Sofa, ungelesen")
+    // The offer ends after ten seconds.
+    row_menu(mut p, "Sofa, ungelesen")
+    p.press("Als gelesen markieren")
+    p.wait(10_000)
+    assert !p.has("Rückgängig") && p.has("Sofa")
+    // Where nothing is new there is nothing to mark.
+    row_menu(mut p, "pläne")
+    p.press_disabled("Als gelesen markieren")
+}
+
+test "MSG-194 a channel is quiet for an hour, says until when, still counts mentions, and can be loud again" {
+    let s = sample()
+    let (mira, rafi, plans) = (s.mira, s.rafi, s.plans)
+    let p = Play.start(move s.fake, begin_wide())
+    row_menu(mut p, "pläne")
+    p.press("Stummschalten")
+    p.press("1 Stunde")
+    assert chosen(p) == [model.Notify.Choice { place: .Room(plans), muted_ms: .Some(NOW + HOUR_MS) }]
+    assert p.says("#pläne bis 15:20 stummgeschaltet.")
+    says(mut p, plans, mira, "Leise", .None)
+    assert p.has("pläne") && p.has("Sofa")
+    says(mut p, plans, mira, "Rafi?", .Some(model.Message.Calls { people: [rafi] }))
+    assert p.has("pläne, 1 ungelesene Benachrichtigung")
+    p.press("Rückgängig")
+    assert chosen(p).is_empty() && p.says("Rückgängig") == false
+    row_menu(mut p, "pläne, 1 ungelesene Benachrichtigung")
+    p.press("Stummschalten")
+    p.press("15 Minuten")
+    p.key(escape(true))
+    p.wait(15 * MINUTE_MS)
+    says(mut p, plans, mira, "Laut", .None)
+    assert p.has("pläne, ungelesen")
+}
+
+test "MSG-193 MSG-195 the dialog of a server and of a channel sets what notifies there" {
+    let s = sample()
+    let (mira, sofa, plans) = (s.mira, s.sofa, s.plans)
+    let p = Play.start(move s.fake, begin_wide())
+    row_menu(mut p, "Sofa")
+    p.press("Benachrichtigungen…")
+    assert p.says("Benachrichtigungen: Sofa") && p.says("Standard des Servers (Alle Nachrichten)")
+    p.press("Nur @Erwähnungen")
+    p.press("@everyone und @here ignorieren")
+    assert chosen(p) == [model.Notify.Choice { place: .Server(sofa), level: .Some(.Mentions), no_everyone: true }]
+    p.press("Schließen")
+    // Nobody is told, but the channel still shows that something is new.
+    says(mut p, plans, mira, "Alle?", .Some(model.Message.Calls { everyone: true }))
+    assert p.has("pläne, ungelesen") && p.has("Sofa, ungelesen")
+    row_menu(mut p, "pläne, ungelesen")
+    p.press("Benachrichtigungen…")
+    assert p.says("Wie der Server (Nur @Erwähnungen)")
+    p.press("Nichts")
+    p.press("Schließen")
+    assert p.has("pläne") && p.has("Sofa")
+}
+
+test "MSG-198 the settings list every place with a setting of its own, change it and take it back" {
+    let s = sample()
+    let (sofa, plans) = (s.sofa, s.plans)
+    let p = Play.start(move s.fake, app.base.Begin { path: "/settings/notifications", ..begin_wide() })
+    assert p.says("Noch kein Server und keine Unterhaltung hat eine eigene Einstellung.")
+    p.fake.set_choice(model.Notify.Choice { place: .Room(plans), level: .Some(.Nothing), muted_ms: .Some(NOW + HOUR_MS) })
+    p.fake.set_choice(model.Notify.Choice { place: .Server(sofa), no_everyone: true })
+    p.settle()
+    assert p.says("#pläne") && p.says("Nichts · Stumm bis 15:20") && p.says("@everyone und @here ignorieren")
+    p.press("#pläne zurücksetzen")
+    assert chosen(p) == [model.Notify.Choice { place: .Server(sofa), no_everyone: true }]
+    p.press("Rückgängig")
+    assert chosen(p).len() == 2
+    p.press("Benachrichtigungen von Sofa ändern")
+    assert p.says("Benachrichtigungen: Sofa")
+}
+
+test "APP-224 whoever wants no dot sees none in the title, and mentions still count" {
+    let s = sample()
+    let (mira, rafi, plans) = (s.mira, s.rafi, s.plans)
+    let p = Play.start(move s.fake, begin_wide())
+    says(mut p, plans, mira, "Hallo", .None)
+    assert title(p) == "• #allgemein · Sofa – Gelabber"
+    p.tell(.Went { path: "/settings/notifications" })
+    p.press("Punkt für ungelesene Nachrichten anzeigen")
+    assert !title(p).starts_with("•")
+    says(mut p, plans, mira, "Rafi", .Some(model.Message.Calls { people: [rafi] }))
+    assert title(p).starts_with("(1) ")
+}

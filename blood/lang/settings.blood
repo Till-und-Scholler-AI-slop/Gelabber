@@ -19,6 +19,10 @@ pub const HERE_ONLY: lang.Text = lang.Text { de: "Nur dieses Gerät", en: "This 
 /// The headings of the list.
 pub const GROUP_ACCOUNT: lang.Text = lang.Text { de: "Konto", en: "Account" }
 pub const GROUP_APP: lang.Text = lang.Text { de: "App", en: "App" }
+pub const GROUP_SERVER: lang.Text = lang.Text { de: "Server", en: "Server" }
+pub const GROUP_PEOPLE: lang.Text = lang.Text { de: "Leute", en: "People" }
+pub const GROUP_SAFETY: lang.Text = lang.Text { de: "Moderation", en: "Moderation" }
+pub const GROUP_ROOM: lang.Text = lang.Text { de: "Kanal", en: "Channel" }
 
 pub const APPEARANCE: lang.Text = lang.Text { de: "Darstellung", en: "Appearance" }
 pub const SCHEME: lang.Text = lang.Text { de: "Farbschema", en: "Colour scheme" }
@@ -27,3 +31,30 @@ pub const DARK: lang.Text = lang.Text { de: "Dunkel", en: "Dark" }
 pub const LIGHT: lang.Text = lang.Text { de: "Hell", en: "Light" }
 pub const LANGUAGE: lang.Text = lang.Text { de: "Sprache und Zeit", en: "Language and time" }
 pub const TONGUE: lang.Text = lang.Text { de: "Sprache", en: "Language" }
+
+pub const ADVANCED: lang.Text = lang.Text { de: "Erweitert", en: "Advanced" }
+pub const ID: lang.Text = lang.Text { de: "Kontonummer", en: "Account ID" }
+pub const ID_TEXT: lang.Text = lang.Text { de: "Nenne sie, wenn dich jemand bei der Hilfe danach fragt.", en: "Name it when somebody who helps you asks for it." }
+pub const COPY_ID: lang.Text = lang.Text { de: "Kontonummer kopieren", en: "Copy the account ID" }
+
+pub const SIZE: lang.Text = lang.Text { de: "Textgröße", en: "Text size" }
+pub const SIZE_TEXT: lang.Text = lang.Text { de: "Text, Symbole und Abstände werden zusammen größer.", en: "Text, icons and spacing grow together." }
+pub const LARGER: lang.Text = lang.Text { de: "Text größer", en: "Larger text" }
+pub const SMALLER: lang.Text = lang.Text { de: "Text kleiner", en: "Smaller text" }
+pub const USUAL: lang.Text = lang.Text { de: "Text in normaler Größe", en: "Text in its usual size" }
+pub const DENSE: lang.Text = lang.Text { de: "Dichte der Listen", en: "Density of lists" }
+pub const COMPACT: lang.Text = lang.Text { de: "Kompakt", en: "Compact" }
+pub const COMFORTABLE: lang.Text = lang.Text { de: "Normal", en: "Comfortable" }
+pub const SPACIOUS: lang.Text = lang.Text { de: "Luftig", en: "Spacious" }
+pub const BRIGHT: lang.Text = lang.Text { de: "Farbsättigung", en: "Colour saturation" }
+pub const BRIGHT_TEXT: lang.Text = lang.Text { de: "Bilder und Videos behalten ihre Farben.", en: "Pictures and videos keep their colours." }
+pub const MOTION: lang.Text = lang.Text { de: "Bewegung", en: "Motion" }
+pub const STILL: lang.Text = lang.Text { de: "Weniger Bewegung", en: "Less motion" }
+pub const FULL: lang.Text = lang.Text { de: "Alle Animationen", en: "All animations" }
+
+pub fn drawn(l: model.Language, size: str) -> str {
+    match l {
+        .German => "Das Fenster ist zu schmal dafür. Angezeigt werden $size."
+        .English => "The window is too narrow for this. It shows $size."
+    }
+}

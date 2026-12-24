@@ -55,6 +55,7 @@ pub struct Board {
     /// The highest first.
     roles: Vec<Role> = []
     safety: Safety = Safety {}
+    away: Option<Call.Away> = .None
 }
 
 /// A person on one server, as everybody there sees them.
@@ -77,6 +78,8 @@ pub struct Hold {
     user: Id<User>
     timeout_until_ms: i64 = 0
     rules_open: bool = false
+    /// They can still pick roles in the step after joining. Nobody else learns of this.
+    choosing: bool = false
 }
 
 @derive(Eq, Show, std.Json)

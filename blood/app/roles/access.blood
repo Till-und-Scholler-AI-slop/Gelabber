@@ -1,0 +1,163 @@
+/// Who sees a channel and who writes or speaks in it, for the settings of a channel or category.
+namespace app.roles
+
+/// What is chosen and not saved yet. A list with nobody in it shuts everybody out, so nothing applies
+/// before the button is pressed.
+@derive(Eq, Show)
+pub struct Lists { room: model.Id<model.Room>, seen_by: Option<model.Admits>, used_by: Option<model.Admits> }
+
+/// The names under a list before "and n more".
+const NAMES: u64 = 12
+const ADD: u64 = 7201
+
+/// What the page shows for this room: the draft, or what the server has.
+pub fn lists(s: State, c: app.base.Core, room: model.Id<model.Room>) -> Lists {
+    if s.lists is .Some(l) && l.room == room { return l.clone() }
+    match c.room_at(room) { .Some(r) => Lists { room, seen_by: r.seen_by.clone(), used_by: r.used_by.clone() }, .None => Lists { room, seen_by: .None, used_by: .None } }
+}
+
+fn stored(c: app.base.Core, room: model.Id<model.Room>) -> Lists { lists(State {}, c, room) }
+
+/// Changes one of the two lists. A draft that has become what the server has is none.
+fn put_list(mut s: State, c: app.base.Core, room: model.Id<model.Room>, uses: bool, change: (mut Option<model.Admits>) -> ()) {
+    let l = lists(s, c, room)
+    if uses { change(mut l.used_by) } else { change(mut l.seen_by) }
+    s.lists = if l == stored(c, room) { .None } else { .Some(move l) }
+}
+
+fn admitted(l: Option<model.Admits>, who: Who, on: bool) -> Option<model.Admits> {
+    let a = l.clone() ?? model.Admits {}
+    match who {
+        .Role(id) => { if on { a.roles.push(id) } else { a.roles.retain { x => x != id } } }
+        .Person(id) => { if on { a.people.push(id) } else { a.people.retain { x => x != id } } }
+    }
+    .Some(move a)
+}
+
+fn save_lists(mut s: State, mut c: app.base.Core) {
+    let .Some(l) = s.lists.clone() else { return }
+    if s.saving { return }
+    s.saving = true
+    c.ask(.Role(.Access { room: l.room, seen_by: l.seen_by, used_by: l.used_by }))
+}
+
+/// Everybody who would see the room with this list: the owner, the administrators and then the others.
+pub fn who_sees(c: app.base.Core, room: model.Room) -> Vec<model.Id<model.User>> {
+    let out: Vec<model.Id<model.User>> = []
+    let .Some(server) = room.server else { return out }
+    let .Some(realm) = c.realms.get_view(server) else { return out }
+    let rule = realm.law.room_of(room)
+    let admins: Vec<model.Id<model.User>> = []
+    let rest: Vec<model.Id<model.User>> = []
+    for seat in realm.members.values_view() {
+        if !seat.is.sees(rule) { continue }
+        if seat.is.owner { out.push(seat.member.user) } else if seat.is.held.has(.Administrator) { admins.push(seat.member.user) } else { rest.push(seat.member.user) }
+    }
+    by_name(c, mut admins)
+    by_name(c, mut rest)
+    out.append_cloned(admins)
+    out.append_cloned(rest)
+    out
+}
+
+pub fn draw_access(s: State, c: app.base.Core, id: model.Id<model.Room>, mut b: view.Build<Msg>) {
+    let .Some(r) = c.room_at(id) else { return }
+    let l = lists(s, c, id)
+    let folder = r.kind is .Category
+    b.el(.Row, if c.shape is .Phone { "access-phone" } else { "access" }) { mut b =>
+        list_of(c, id, false, l.seen_by, c.t(if folder { lang.roles.WHO_SEES_CATEGORY } else { lang.roles.WHO_SEES }), mut b)
+        list_of(c, id, true, l.used_by, c.t(match r.kind { .Voice => lang.roles.WHO_SPEAKS, .Category => lang.roles.WHO_USES, _ => lang.roles.WHO_WRITES }), mut b)
+    }
+    if s.lists.is_some() && s.wrong is .Some(w) { b.words(.Alert, "field-error", lang.refusal(c.language, w)) }
+    let seen = who_sees(c, model.Room { seen_by: l.seen_by.clone(), ..r.clone() })
+    b.enter(view.Node { kind: .Section, look: "roles-group", key: 3, label: lang.roles.seen_by(c.language, seen.len()) })
+    b.words(.Heading, "access-title", lang.roles.seen_by(c.language, seen.len()))
+    b.el(.Row, "access-names") { mut b =>
+        for i in 0..std.num.min(seen.len(), NAMES) {
+            let name = c.person(seen[i])
+            b.enter(view.Node { kind: .Row, look: "access-name", key: view.mix(seen[i].n.to_u64(), 1) | 1 })
+            kit.avatar(mut b, name, seen[i].n, 24)
+            b.words(.Para, "roles-name", name)
+            b.leave()
+        }
+        if seen.len() > NAMES { b.words(.Para, "field-hint", lang.roles.and_more(c.language, seen.len() - NAMES)) }
+    }
+    b.leave()
+    if folder { share(s, c, r, mut b) }
+}
+
+fn list_of(c: app.base.Core, room: model.Id<model.Room>, uses: bool, now: Option<model.Admits>, title: str, mut b: view.Build<Msg>) {
+    b.enter(view.Node { kind: .Section, look: "access-list", key: if uses { 2 } else { 1 }, label: title.clone() })
+    kit.radios(mut b, kit.Radios { label: title.clone(), of: [kit.Choice { label: c.t(lang.roles.ALL) }, kit.Choice { label: c.t(lang.roles.ONLY_SOME) }], at: .Some(if now.is_some() { 1 } else { 0 }) }) { i => Msg.Limit { room, uses, on: i == 1 } }
+    if now is .Some(a) {
+        b.el(.Row, "access-chips") { mut b =>
+            for id in a.roles { if name_of_role(c, id) is .Some(name) { kit.chip_off(mut b, name, lang.roles.take_name(c.language, name), .Admit { room, uses, who: .Role(id), on: false }) } }
+            for id in a.people { kit.chip_off(mut b, c.person(id), lang.roles.take_name(c.language, c.person(id)), .Admit { room, uses, who: .Person(id), on: false }) }
+            let key = view.mix(ADD, if uses { 2 } else { 1 })
+            kit.popover_button(mut b, kit.Button { label: c.t(lang.roles.ADD_ACCESS), icon: "plus", small: true }, key) { mut b => adder_of(c, room, uses, a, key, mut b) }
+        }
+        b.words(.Para, "field-hint", c.t(if a.roles.is_empty() && a.people.is_empty() { lang.roles.ONLY_ADMINS } else { lang.roles.ALWAYS_ADMINS }))
+    }
+    b.leave()
+}
+
+fn name_of_role(c: app.base.Core, id: model.Id<model.Role>) -> Option<str> {
+    let .Some(server) = c.server else { return .None }
+    match c.role(server, id) { .Some(r) => .Some(r.name), .None => .None }
+}
+
+fn adder_of(c: app.base.Core, room: model.Id<model.Room>, uses: bool, now: model.Admits, key: u64, mut b: view.Build<Msg>) {
+    let .Some(server) = c.server else { return }
+    let typed = b.filters(key)
+    let text = b.filter(key)
+    kit.search_on(mut b, kit.Search { label: c.t(if uses { lang.roles.ONLY_ROLES } else { lang.roles.ROLES_AND_PEOPLE }), value: text.clone(), flags: view.AUTOFOCUS }, [typed], [])
+    let find = std.text.lower(text.trim())
+    b.enter(view.Node { kind: .List, look: "roles-adder", label: c.t(lang.roles.ADD_ACCESS) })
+    let n: u64 = 0
+    for r in roles_of(c) {
+        if !std.text.lower(r.name).contains(find) { continue }
+        n += 1
+        let on = now.roles.contains(r.id)
+        b.enter(view.Node { kind: .Item, key: view.mix(r.id.n.to_u64(), 1) | 1 })
+        kit.check(mut b, kit.Check { label: r.name.clone(), on }, .Admit { room, uses, who: .Role(r.id), on: !on })
+        b.leave()
+    }
+    // Writing goes by roles alone.
+    if !uses {
+        let people = c.members_of(server)
+        by_name(c, mut people)
+        for id in people {
+            let name = c.person(id)
+            if n >= 50 || !std.text.lower(name).contains(find) { continue }
+            n += 1
+            let on = now.people.contains(id)
+            b.enter(view.Node { kind: .Item, key: view.mix(id.n.to_u64(), 2) | 1 })
+            kit.check(mut b, kit.Check { label: name.clone(), on }, .Admit { room, uses, who: .Person(id), on: !on })
+            b.leave()
+        }
+    }
+    if n == 0 { b.words(.Para, "field-hint", c.t(lang.roles.NOBODY_FOUND)) }
+    b.leave()
+}
+
+/// The channels of a category that can take over its access.
+pub fn channels_in(c: app.base.Core, category: model.Id<model.Room>) -> Vec<model.Room> {
+    let out: Vec<model.Room> = []
+    for r in c.rooms { if r.parent == .Some(category) && !(r.kind is .Post) { out.push(r.clone()) } }
+    out.sort_by { a, b => if a.place == b.place { a.id.n.cmp(b.id.n) } else { a.place.cmp(b.place) } }
+    out
+}
+
+fn share(s: State, c: app.base.Core, r: model.Room, mut b: view.Build<Msg>) {
+    let of = channels_in(c, r.id)
+    if of.is_empty() { return }
+    b.enter(view.Node { kind: .Section, look: "roles-group", key: 4, label: c.t(lang.roles.SHARE) })
+    b.words(.Heading, "access-title", c.t(lang.roles.SHARE))
+    b.words(.Para, "field-hint", c.t(lang.roles.SHARE_HINT))
+    for x in of {
+        let same = x.seen_by == r.seen_by && x.used_by == r.used_by
+        kit.check(mut b, kit.Check { label: x.name.clone(), on: same || s.shared.contains(x.id), flags: if same { view.DISABLED } else { 0 }, key: view.mix(x.id.n.to_u64(), 3) | 1 }, .ShareTick(x.id))
+    }
+    kit.button(mut b, kit.Button { label: c.t(lang.roles.SHARE_YES), flags: if s.shared.is_empty() || s.lists.is_some() { view.DISABLED } else { 0 } }, .Share(r.id))
+    b.leave()
+}

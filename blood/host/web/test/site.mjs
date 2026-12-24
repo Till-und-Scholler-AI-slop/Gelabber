@@ -21,6 +21,8 @@ export async function open(browser, { width = 1280, height = 800, dark = true, t
   const context = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: scale, colorScheme: dark ? 'dark' : 'light', locale: language, hasTouch: touch, ...(touch && browser.browserType() !== firefox ? { isMobile: true } : {}), timezoneId: 'Europe/Berlin', serviceWorkers: 'block' })
   const page = await context.newPage()
   page.problems = []
+  // No test opens a microphone or a loudspeaker.
+  await page.addInitScript(() => { globalThis.gelabberSynthetic = { voice: 440, hears: [440] } })
   page.on('pageerror', e => page.problems.push(String(e)))
   // WebKit reports the hint that keeps the composer above the keyboard in the other two as an error.
   const unknownHint = 'Viewport argument key "interactive-widget" not recognized and ignored.'
@@ -102,4 +104,5 @@ export const focused = page => page.evaluate(() => { const e = document.activeEl
 /** The topmost control with this name. */
 export const control = (page, name) => page.locator('button,a,input,textarea').and(page.getByRole('button', { name, exact: true })
   .or(page.getByRole('menuitem', { name, exact: true })).or(page.getByRole('textbox', { name, exact: true })).or(page.getByRole('link', { name, exact: true }))
+  .or(page.getByRole('tab', { name, exact: true })).or(page.getByRole('switch', { name, exact: true })).or(page.getByRole('checkbox', { name, exact: true })).or(page.getByRole('radio', { name, exact: true }))
   .or(page.getByLabel(name, { exact: true }))).filter({ visible: true }).last()

@@ -3,6 +3,8 @@
 // `view/node.blood` and nothing about the app. What fingers and pointers do beyond a click is in `hands.js`.
 import { hands } from './hands.js'
 
+import { calls } from './call.js'
+
 // By `Kind.code`.
 const TAGS = [
   '', '', 'div', 'div', 'nav', 'main', 'aside', 'section',
@@ -10,11 +12,11 @@ const TAGS = [
   'strong', 'em', 's', 'code', 'a', 'button', 'button', 'img', 'time',
   'svg', 'button', 'img', 'video', 'form', 'input', 'textarea', 'label',
   'dialog', 'dialog', 'div', 'div',
-  'button', 'button', 'div', 'button', 'div', 'button', 'input', 'div', 'div', 'dialog',
+  'button', 'button', 'div', 'button', 'div', 'button', 'input', 'div', 'div', 'dialog', 'div',
 ]
 const FEED = 8, LINK = 20, MENTION = 21, SPOILER = 22, EMOJI = 23, TIME = 24, ICON = 25, BUTTON = 26, IMAGE = 27,
   VIDEO = 28, FORM = 29, FIELD = 30, AREA = 31, PICK = 32, DIALOG = 33, MENU = 34, STATUS = 35, ALERT = 36,
-  SWITCH = 37, CHECK = 38, GROUP = 39, RADIO = 40, TABS = 41, TAB = 42, SLIDER = 43, PROGRESS = 44, GRIP = 45, POPOVER = 46
+  SWITCH = 37, CHECK = 38, GROUP = 39, RADIO = 40, TABS = 41, TAB = 42, SLIDER = 43, PROGRESS = 44, GRIP = 45, POPOVER = 46, STREAM = 47
 const ROLES = { [FEED]: 'feed', [MENU]: 'menu', [STATUS]: 'status', [ALERT]: 'alert', [SWITCH]: 'switch', [CHECK]: 'checkbox', [GROUP]: 'radiogroup',
   [RADIO]: 'radio', [TABS]: 'tablist', [TAB]: 'tab', [PROGRESS]: 'progressbar', [GRIP]: 'separator' }
 // By the place in `EVENTS`.
@@ -140,9 +142,10 @@ export async function start(root, wasm, { carry = {}, begin = {} } = {}) {
   function hinted(el) { if (el._kind === AREA || el._typing === 'search') el.placeholder = el._hint ?? ''; else attr(el, 'aria-description', el._hint, el._hint) }
 
   // Everything of `More`, anew each time.
-  function more(el, u8, i32, str) {
+  function more(el, u8, i32, u32, str) {
     const tip = el._tip, had = el._typing
-    el._tip = el._drag = el._takes = el._range = el._typing = undefined
+    if (el._tinted) el.style.background = el.style.color = ''
+    el._tip = el._drag = el._takes = el._range = el._typing = el._tinted = undefined
     for (let n = u8(); n; n--) switch (u8()) {
       case 0: el._tip = [str(), str()]; break
       case 1: ranged(el, [i32(), i32(), i32(), i32()]); break
@@ -150,6 +153,13 @@ export async function start(root, wasm, { carry = {}, begin = {} } = {}) {
       case 3: el._takes = [str().split(' '), !!u8()]; break
       case 4: break
       case 5: el._typing = str(); break
+      case 6: {
+        const [fill, ink, to, angle] = [u32(), u32(), u32(), u32()], hex = n => `#${n.toString(16).padStart(6, '0')}`
+        el._tinted = true
+        if (fill !== 0xffffffff) el.style.background = to === 0xffffffff ? hex(fill) : `linear-gradient(${angle}deg, ${hex(fill)}, ${hex(to)})`
+        if (ink !== 0xffffffff) el.style.color = hex(ink)
+        break
+      }
     }
     if (tip || el._tip) {
       attr(el, 'aria-description', el._tip?.[0], el._tip?.[0].replaceAll('\n', '. '))
@@ -215,7 +225,7 @@ export async function start(root, wasm, { carry = {}, begin = {} } = {}) {
         }
         case 7: attr(el, 'class', 1, str()); break
         case 8: flags(el, u32(), el._fresh); break
-        case 9: { const s = str(); if (el._kind === LINK) attr(el, 'href', s, s); else el.src = s; break }
+        case 9: { const s = str(); if (el._kind === LINK) attr(el, 'href', s, s); else if (el._kind === STREAM) el.dataset.stream = s; else el.src = s; break }
         case 10: label(el, str()); break
         case 11: el._hint = str(); hinted(el); break
         case 12: {
@@ -227,7 +237,7 @@ export async function start(root, wasm, { carry = {}, begin = {} } = {}) {
         }
         case 13: el._on = u32(); break
         case 14: size(el, u32(), u32()); break
-        case 15: more(el, u8, i32, str); break
+        case 15: more(el, u8, i32, u32, str); break
         default: throw Error(`unknown patch operation ${op}`)
       }
     }
@@ -238,7 +248,11 @@ export async function start(root, wasm, { carry = {}, begin = {} } = {}) {
   function size(el, w, h) {
     if (el._kind === FEED) { el._more = [w, h]; return }
     if (el._kind === IMAGE || el._kind === VIDEO || el._kind === ICON || el._kind === EMOJI) { attr(el, 'width', 1, w); attr(el, 'height', 1, h) }
-    else { el.style.width = `${w}px`; el.style.height = `${h}px` }
+    // A picture keeps its own size, everything else follows the size that the person chose. A fixed size is the least size too.
+    if (el._kind !== IMAGE && el._kind !== VIDEO) {
+      el.style.width = el.style.minWidth = `${w / 16}rem`
+      if (h) el.style.height = el.style.minHeight = `${h / 16}rem`
+    }
   }
 
   function forget(el) {
@@ -249,13 +263,37 @@ export async function start(root, wasm, { carry = {}, begin = {} } = {}) {
   // Browsers without `field-sizing` need help with the height of a text area.
   const grow = el => { if (el._kind === AREA && !CSS.supports('field-sizing', 'content')) { el.style.height = 'auto'; el.style.height = `${el.scrollHeight}px` } }
 
+  // ---- tiles -------------------------------------------------------------------------------
+  // The browser's half of `kit.tile_fit`: columns and width of boxes of 16 to 9 that fill `el` best.
+  function fit(el) {
+    const s = getComputedStyle(el), gap = parseFloat(s.columnGap) || 0, n = el.childElementCount
+    const w = el.clientWidth - parseFloat(s.paddingLeft) - parseFloat(s.paddingRight), h = el.clientHeight - parseFloat(s.paddingTop) - parseFloat(s.paddingBottom)
+    // Without a height of its own: as many in a row as stay readable.
+    const free = s.getPropertyValue('--by-width')
+    let best = 0
+    for (let cols = 1; cols <= Math.min(5, n); cols++) {
+      const rows = Math.ceil(n / cols)
+      const across = (w - (cols - 1) * gap) / cols
+      if (free) { if (cols === 1 || across >= 160) best = across; continue }
+      best = Math.max(best, Math.min((w - (cols - 1) * gap) / cols, (h - (rows - 1) * gap) / rows * 16 / 9))
+    }
+    el.style.setProperty('--tile', `${Math.floor(best * 100) / 100}px`)
+  }
+  const boxes = new ResizeObserver(all => { for (const { target } of all) fit(target) })
+  function tiles() {
+    for (const el of root.querySelectorAll('[class$="-tiles"]')) {
+      if (!el._fits) { el._fits = true; boxes.observe(el) }
+      if (el._count !== el.childElementCount) { el._count = el.childElementCount; fit(el) }
+    }
+  }
+
   // ---- layers ------------------------------------------------------------------------------
   function show(el) {
     el._opener = opener
     if (el._kind === DIALOG) { el.removeAttribute('popover'); el.showModal(); return }
     const aside = el._flags & ASIDE, by = aside ? document.activeElement?.closest('form') : opener
     if (el._kind === MENU) for (const b of el.querySelectorAll('button')) if (b.role !== 'radio') b.role = b.role === 'checkbox' || b.role === 'switch' ? 'menuitemcheckbox' : 'menuitem'; else b.role = 'menuitemradio'
-    const sheet = innerWidth < 720 && !aside
+    const sheet = innerWidth / (parseFloat(getComputedStyle(document.documentElement).fontSize) / 16) < 720 && !aside
     if (sheet) el.dataset.sheet = ''
     // Everything outside of a modal dialog is dead, so what opens over one has to be modal as well.
     if (root.querySelector('dialog:modal')) { el.removeAttribute('popover'); el.showModal() } else el.showPopover()
@@ -386,11 +424,14 @@ export async function start(root, wasm, { carry = {}, begin = {} } = {}) {
     if (!n) return
     const held = new Map(feeds().map(f => [f, anchor(f)])), was = before()
     if (n > 1) apply(take((p, size) => x.app_patch(handle, p, size)))
+    tiles()
+    theCall.look(root.querySelectorAll('[data-stream]'))
     for (const f of feeds()) { hold(f, held.get(f)); away(f); ask(f) }
-    sight()
     refocus(was)
     const fx = JSON.parse(text.decode(take((p, size) => x.app_effects(handle, p, size))))
     for (const f of fx) { const [name] = typeof f === 'string' ? [f] : Object.keys(f); effects[name](f[name] ?? {}) }
+    // Only now the lists stand where the client wants them.
+    sight()
   }
   const here = () => location.pathname + location.search + location.hash
   const tell = message => turn(() => { const [p, n] = put(JSON.stringify(message)); return x.app_input(handle, Date.now(), p, n) })
@@ -408,14 +449,10 @@ export async function start(root, wasm, { carry = {}, begin = {} } = {}) {
   // ---- effects -----------------------------------------------------------------------------
   let socket = null
   const timers = new Map(), files = new Map(), sending = new Map()
-  const night = matchMedia('(prefers-color-scheme: dark)')
-  let chosen = null
-  const paint = () => {
-    const dark = chosen ?? night.matches
-    document.documentElement.dataset.theme = dark ? 'dark' : 'light'
-    document.querySelector('meta[name=theme-color]')?.setAttribute('content', getComputedStyle(document.documentElement).getPropertyValue('--lr-bg'))
-  }
+  const asks = { dark: matchMedia('(prefers-color-scheme: dark)'), strong: matchMedia('(prefers-contrast: more)'), still: matchMedia('(prefers-reduced-motion: reduce)'), coarse: matchMedia('(pointer: coarse)') }
+  const wishes = () => Object.fromEntries(Object.entries(asks).map(([name, m]) => [name, m.matches]))
   const hang = () => { if (socket) { socket.onopen = socket.onclose = socket.onmessage = null; socket.close(); socket = null } }
+  const theCall = calls(tell)
   const effects = {
     Open() {
       hang()
@@ -452,6 +489,23 @@ export async function start(root, wasm, { carry = {}, begin = {} } = {}) {
       r.send(f)
     },
     Forget({ file }) { const r = sending.get(file); if (r) { r.onload = r.onerror = null; r.abort(); sending.delete(file) } files.delete(file) },
+    Keep({ name, mime, text }) {
+      const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(new Blob([text], { type: mime })), download: name })
+      a.click()
+      setTimeout(() => URL.revokeObjectURL(a.href), 60000)
+    },
+    async Read({ tag, file }) {
+      const f = files.get(file)
+      files.delete(file)
+      let body = '', status = 0
+      try { body = await f.text(); status = 200 } catch {}
+      tell({ Http: { tag, status, body } })
+    },
+    async Dropper({ tag }) {
+      let body = '', status = 0
+      try { body = (await new EyeDropper().open()).sRGBHex; status = 200 } catch {}
+      tell({ Http: { tag, status, body } })
+    },
     Save({ key, value }) { try { localStorage.setItem(`g.${key}`, value) } catch {} },
     async Copy({ text }) {
       try { await navigator.clipboard.writeText(text) } catch {
@@ -461,15 +515,20 @@ export async function start(root, wasm, { carry = {}, begin = {} } = {}) {
       }
     },
     Title({ text }) { document.title = text },
-    Look({ dark, language }) { chosen = dark ?? null; document.documentElement.lang = language; paint() },
+    Look({ dress, language }) { wear(dress, language) },
     Newest() { for (const f of feeds()) if (sticky(f)) { f._stay = true; f.scrollTop = f.scrollHeight; away(f) } },
     Focus({ node }) { const el = nodes[node]; if (usable(el)) { el.focus(); el.scrollIntoView({ block: 'nearest' }) } },
-    Sight({ node }) {
+    Near({ node }) { nodes[node]?.scrollIntoView({ block: 'nearest' }) },
+    Visit({ href }) { window.open(href, '_blank', 'noopener') },
+    Sight({ node, still }) {
       const el = nodes[node]
       if (!el?.isConnected) return
       const f = el.closest('[role=feed]')
       if (f) f._stay = false
       el.scrollIntoView({ block: f ? 'center' : 'start' })
+      // What the client believes about the end of the list is open again.
+      if (f) { seen.newest = undefined; scrolled(f) }
+      if (still) return
       const goal = el.matches(FOCUSABLE) ? el : el.querySelector('article') ?? el.querySelector('h2')
       if (goal) { goal.tabIndex = goal.tabIndex < 0 ? -1 : 0; goal.focus({ preventScroll: true }) }
       el.classList.remove('seen'); void el.offsetWidth; el.classList.add('seen')
@@ -485,6 +544,7 @@ export async function start(root, wasm, { carry = {}, begin = {} } = {}) {
     Leave({ to }) { if (history.state?.from === to) history.back(); else if (to !== here()) history.pushState({ from: here() }, '', to) },
     Write() { root.querySelector('main textarea')?.focus({ preventScroll: true }) },
     Reload() { location.reload() },
+    Call: theCall.order,
     ...carry,
   }
 
@@ -500,7 +560,8 @@ export async function start(root, wasm, { carry = {}, begin = {} } = {}) {
       return
     }
     // A button that sends its form speaks through `submit`.
-    if (!el || off(el) || el.type === 'submit') return
+    // Letting go of the edge of a pane is no press; Enter on it is.
+    if (!el || off(el) || el.type === 'submit' || el._kind === GRIP && e.detail) return
     opener = el
     act(el, PRESS)
   })
@@ -574,7 +635,8 @@ export async function start(root, wasm, { carry = {}, begin = {} } = {}) {
   function shortcut(e) {
     if (!(e.ctrlKey || e.metaKey || e.altKey || e.key.length > 1) || /^(Control|Shift|Alt|Meta|Tab|Enter|Arrow.*)$/.test(e.key) && !(e.ctrlKey || e.metaKey || e.altKey)) return false
     // With Alt a Mac types other letters, so the key itself counts there.
-    const key = e.altKey && /^Key[A-Z]$/.test(e.code) && !/^[a-z]$/i.test(e.key) ? e.code[3].toLowerCase() : e.key.length === 1 ? e.key.toLowerCase() : e.key
+    // A German one has Y where others have Z, and only what it writes tells.
+    const key = e.metaKey && e.altKey && /^Key[A-Z]$/.test(e.code) && !/^[a-z]$/i.test(e.key) ? e.key === '\u00a5' ? 'y' : e.code[3].toLowerCase() : e.key.length === 1 ? e.key.toLowerCase() : e.key
     let used = false
     turn(() => { const [p, n] = put(JSON.stringify({ key, ctrl: e.ctrlKey, meta: e.metaKey, alt: e.altKey, shift: e.shiftKey, repeat: e.repeat, typing: writes(e.target) })); const len = x.app_key(handle, Date.now(), p, n); used = len > 0; return len })
     return used
@@ -583,7 +645,7 @@ export async function start(root, wasm, { carry = {}, begin = {} } = {}) {
     if (e.isComposing || e.keyCode === 229 || e.defaultPrevented) return
     const el = e.target, layer = el.closest?.(LAYERS), top = [...root.querySelectorAll('dialog:popover-open')].at(-1)
     const suggests = writes(el) && el._on >> WALK & 1
-    if (suggests && !e.shiftKey && ['ArrowUp', 'ArrowDown', 'Enter', 'Tab', 'Escape'].includes(e.key)) {
+    if (suggests && !(e.shiftKey || e.ctrlKey || e.metaKey || e.altKey) && ['ArrowUp', 'ArrowDown', 'Enter', 'Tab', 'Escape'].includes(e.key)) {
       if (e.key === 'Escape') act(top ?? el, top ? DISMISS : CANCEL)
       else if (e.key.startsWith('Arrow')) act(el, WALK, e.key === 'ArrowUp' ? '-1' : '1')
       else act(el, TAKE)
@@ -657,18 +719,19 @@ export async function start(root, wasm, { carry = {}, begin = {} } = {}) {
     return true
   }
 
-  const coarse = matchMedia('(pointer: coarse)')
   let width = innerWidth
-  const sized = () => tell({ Sized: { width: innerWidth, coarse: coarse.matches, dark: night.matches } })
+  // A person who chose larger text in the browser has fewer points across, as if the window were smaller.
+  const own = parseFloat(getComputedStyle(document.documentElement).fontSize) / 16 / (parseFloat(document.documentElement.style.fontSize || '100') / 100)
+  const wide = () => Math.round(innerWidth / own)
+  const sized = () => tell({ Sized: { width: wide(), ...wishes() } })
   addEventListener('resize', () => { if (innerWidth !== width) { width = innerWidth; sized() } })
-  coarse.addEventListener('change', sized)
-  night.addEventListener('change', () => { paint(); sized() })
+  for (const m of Object.values(asks)) m.addEventListener('change', sized)
   addEventListener('popstate', () => tell({ Went: { path: here() } }))
   addEventListener('offline', () => tell({ Network: { up: false } }))
   addEventListener('online', () => tell({ Network: { up: true } }))
   addEventListener('focus', sight)
   addEventListener('blur', sight)
-  document.addEventListener('visibilitychange', () => { sight(); if (!document.hidden) tell({ Network: { up: true } }) })
+  document.addEventListener('visibilitychange', () => { sight(); if (!document.hidden) tell({ Network: { up: navigator.onLine } }) })
 
   // ---- start -------------------------------------------------------------------------------
   const saved = []
@@ -676,13 +739,13 @@ export async function start(root, wasm, { carry = {}, begin = {} } = {}) {
   const [p, n] = put(JSON.stringify({
     // As far as a number goes in JSON.
     seed: Number(crypto.getRandomValues(new BigUint64Array(1))[0] >> 11n),
-    now_ms: Date.now(), zone_min: -new Date().getTimezoneOffset(), width, coarse: coarse.matches,
-    dark: night.matches, language: navigator.languages.find(l => /^(de|en)/i.test(l)) ?? navigator.language, saved, path: here(), system, browser: true, ...begin,
+    now_ms: Date.now(), zone_min: -new Date().getTimezoneOffset(), width: wide(), ...wishes(), language: navigator.languages.find(l => /^(de|en)/i.test(l)) ?? navigator.language, saved, path: here(), system, browser: true, dropper: 'EyeDropper' in window, screens: !!navigator.mediaDevices?.getDisplayMedia, ...begin,
   }))
   hands({ root, act, wants, context: (target, at) => context(target, at), opened: () => !!root.querySelector(LAYERS) })
   const handle = x.app_begin(p, n)
   if (!handle) throw Error('the client did not start')
   turn(() => 2)
+  if (!navigator.onLine) tell({ Network: { up: false } })
   return {
     tell, act, nodes, memory: x.memory,
     /** For modules with more exports than the client: read a text, or write one and paint. */

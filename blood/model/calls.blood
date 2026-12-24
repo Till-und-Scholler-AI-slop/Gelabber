@@ -6,6 +6,12 @@ namespace model
 
 /// Seats in one call. The next person hears that it is full.
 pub const CALL_SEATS_MOST: u64 = 256
+/// What people in a call write about it.
+pub const CALL_STATUS_MOST: u64 = 100
+/// The highest limit that a voice channel can have.
+pub const CALL_LIMIT_MOST: i64 = 99
+/// After so many minutes without doing anything people go to the channel for those who are away.
+pub const CALL_AWAY_AFTER: [i64; 4] = [5, 15, 30, 60]
 /// A ticket has to be used within this time. After that it is only the key of the seat it opened.
 pub const CALL_TICKET_LASTS_MS: u64 = 30_000
 
@@ -22,9 +28,34 @@ pub struct Seat {
 pub struct Call.Rights {
     hear: bool = true
     speak: bool = true
+    /// Talk without holding a key. Only the client can see to it.
+    open_mic: bool = true
     camera: bool = true
     live: bool = true
+    /// Most bits per second of a microphone.
+    voice_most: u32 = 128_000
 }
+
+/// How good the microphones in a voice channel may sound.
+@derive(Copy, Eq, Show, std.Json)
+pub enum Call.Quality { Standard, High, Music }
+
+pub fn Call.Quality.voice_most(q: Call.Quality) -> u32 { match q { .Standard => 128_000, .High => 192_000, .Music => 256_000 } }
+
+impl sql.Param for Call.Quality {
+    fn write_sql(x: Call.Quality, mut b: sql.QueryBuilder) { b.push_val(.Int(x.voice_most().to_i64())) }
+}
+
+impl sql.FromVal for Call.Quality {
+    fn from_val(v: sql.Val) -> Call.Quality fails { sql.Error } {
+        let bits: i64 = sql.FromVal.from_val(v)?
+        if bits >= 256_000 { .Music } else if bits >= 192_000 { .High } else { .Standard }
+    }
+}
+
+/// The voice channel for people who do nothing, and when they go there.
+@derive(Eq, Show, std.Json)
+pub struct Call.Away { room: Id<Room>, after_min: i64 }
 
 /// What a client needs to reach the call.
 @derive(Eq, Show, std.Json)
@@ -53,9 +84,15 @@ pub enum Call.Why {
     Outdated
     /// The server stops.
     Closing
+    /// The person went on with the call on another device.
+    Elsewhere
+    /// A moderator ended it.
+    Moderator
+    /// The device goes to another call.
+    Moved
 }
 
-/// What happens in calls, for everybody outside them.
+/// What the call engine tells the main server.
 @derive(Eq, Show, std.Json)
 pub enum Call.News {
     Joined(Seat)
@@ -72,3 +109,67 @@ pub struct Call.State {
     camera: bool = false
     live: bool = false
 }
+
+/// Somebody in a call, as everybody knows them who sees the room.
+@derive(Eq, Show, std.Json)
+pub struct Call.Sitter { seat: Seat, state: Call.State = Call.State {} }
+
+/// A running call from outside. Nobody sits in a call that is over.
+@derive(Eq, Show, std.Json)
+pub struct Call {
+    room: Id<Room>
+    /// Since the first person came. It starts anew once everybody has left.
+    since_ms: i64
+    /// What the people in it write about it, in one line.
+    status: str = ""
+    sitters: Vec<Call.Sitter> = []
+}
+
+/// Calls of one person on all their devices.
+pub const CALLS_OF_ONE_MOST: u64 = 8
+
+@derive(Eq, Show, std.Json)
+pub enum Call.Command {
+    /// Asks for a seat. It replaces `leaving`, a seat this device had before. With `alone` it ends
+    /// the calls on all other devices of the person.
+    Join { room: Id<Room>, leaving: Option<Id<Seat>>, alone: bool }
+    Leave { seat: Id<Seat> }
+    /// An empty text takes the status away.
+    SetStatus { room: Id<Room>, text: str }
+    /// A moderator's word in every call of the server, until they take it back.
+    Silence { server: Id<Server>, user: Id<User>, muted: bool, deafened: bool }
+    /// Ends the calls that somebody has on this server.
+    Remove { server: Id<Server>, user: Id<User> }
+    /// Takes somebody into another voice channel of the server.
+    Fetch { user: Id<User>, room: Id<Room> }
+    /// So many people at once, and zero for any number.
+    Arrange { room: Id<Room>, most: i64, quality: Call.Quality }
+    SetAway { server: Id<Server>, away: Option<Call.Away> }
+    /// The person did something in the app. A client in a call says it once a minute at most.
+    Awake
+}
+
+@derive(Eq, Show, std.Json)
+pub enum Call.Reply { Seat { seat: Seat, rights: Call.Rights, join: Call.Join } }
+
+@derive(Eq, Show, std.Json)
+pub enum Call.Event {
+    /// All there is to know about the call in a room.
+    Now(Call)
+    /// Somebody sat down, or changed.
+    Sits(Call.Sitter)
+    /// The call is over when the last one is gone.
+    Rose { seat: Seat, why: Call.Why }
+    /// For the device with this seat: it joins the other channel by itself.
+    Go { seat: Id<Seat>, room: Id<Room>, why: Call.Sent }
+}
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum Call.Sent {
+    Moderator
+    /// The person did nothing for this many minutes.
+    Away { min: i64 }
+}
+
+@derive(Eq, Show, std.Json)
+pub struct Call.Start { calls: Vec<Call> = [] }

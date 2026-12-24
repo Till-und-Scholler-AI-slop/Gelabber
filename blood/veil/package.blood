@@ -1,0 +1,8 @@
+/// `veil`: what is behind a person at the camera gets blurred or replaced. A network finds the person
+/// in each picture. Pixels go in, pixels come out: no camera, no clock and no window.
+Package {
+    name: "veil"
+    deps: [Dep { name: "model", caps: [.Clock] }]
+    caps: [.Clock]
+    test_caps: [.Fs, .Stdio]
+}

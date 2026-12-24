@@ -6,6 +6,7 @@ const SIGNED_OUT: Text = Text { de: "Du bist abgemeldet. Melde dich neu an.", en
 const DISABLED: Text = Text { de: "Dieses Konto ist gesperrt.", en: "This account is disabled." }
 const MISSING: Text = Text { de: "Das gibt es nicht mehr.", en: "This no longer exists." }
 const FORBIDDEN: Text = Text { de: "Dafür fehlt dir die Berechtigung.", en: "You are not allowed to do this." }
+const STALE: Text = Text { de: "Das wurde inzwischen auf einem anderen Gerät geändert.", en: "This was changed on another device in the meantime." }
 const BROKEN: Text = Text { de: "Der Server hatte einen Fehler. Versuch es noch einmal.", en: "The server had an error. Try again." }
 
 pub fn refusal(l: model.Language, r: model.Refusal) -> str {
@@ -14,6 +15,7 @@ pub fn refusal(l: model.Language, r: model.Refusal) -> str {
         .Disabled { reason, .. } => if reason.is_empty() { DISABLED.to(l) } else { "${DISABLED.to(l)} $reason" }
         .Missing => MISSING.to(l)
         .Forbidden => FORBIDDEN.to(l)
+        .Banned { reason } => if reason.is_empty() { denial(l, .Banned) } else { "${denial(l, .Banned)} $reason" }
         .Denied(d) => denial(l, d)
         .TooOften { wait_ms } => {
             let s = (wait_ms + 999) / 1000
@@ -22,6 +24,7 @@ pub fn refusal(l: model.Language, r: model.Refusal) -> str {
         .Account(no) => account(l, no)
         .Bad { field, why } => bad(field, why).to(l)
         .File(p) => lang.files.problem(l, p)
+        .Stale => STALE.to(l)
         .Broken => BROKEN.to(l)
     }
 }
@@ -59,9 +62,24 @@ fn bad(field: model.Field, why: model.Why) -> Text {
         (.Roles, _) => Text { de: "Diese Rollen passen hier nicht.", en: "These roles do not fit here." }
         (.Key, _) => BROKEN
         (.Code, _) => Text { de: "Der Code stimmt nicht.", en: "The code is wrong." }
-        (.Reason, .Long) => Text { de: "Höchstens 500 Zeichen.", en: "At most 500 characters." }
-        (.Reason, _) => Text { de: "Schreib eine Begründung.", en: "Write a reason." }
+        (.Colour, _) => Text { de: "Ein Verlauf braucht zwei verschiedene Farben.", en: "A gradient needs two different colours." }
+        (.Icon, _) => Text { de: "Das Zeichen muss ein einzelnes Emoji sein.", en: "The icon has to be a single emoji." }
+        (.People, .Long) => Text { de: "Das sind zu viele Leute auf einmal.", en: "These are too many people at once." }
+        (.People, _) => Text { de: "Jemand davon passt hier nicht.", en: "Somebody among them does not fit here." }
+        (.Line, .Long) => Text { de: "Der Text ist zu lang.", en: "The text is too long." }
+        (.Line, _) => Text { de: "Der Text enthält Zeichen, die nicht erlaubt sind.", en: "The text contains characters that are not allowed." }
+        (.Reason, .Empty) => Text { de: "Schreib kurz, worum es geht.", en: "Say briefly what this is about." }
+        (.Reason, .Long) => Text { de: "Die Begründung ist zu lang.", en: "The reason is too long." }
+        (.Reason, _) => Text { de: "Die Begründung enthält Zeichen, die nicht erlaubt sind.", en: "The reason contains characters that are not allowed." }
+        (.Pronouns, .Long) => Text { de: "Höchstens 40 Zeichen für die Pronomen.", en: "At most 40 characters for the pronouns." }
+        (.Pronouns, _) => Text { de: "Die Pronomen enthalten Zeichen, die nicht erlaubt sind.", en: "The pronouns contain characters that are not allowed." }
+        (.Choice, _) => Text { de: "Diese Auswahl gibt es nicht.", en: "There is no such choice." }
+        (.Word, .Long) => Text { de: "Höchstens 100 Wörter mit je 32 Zeichen.", en: "At most 100 words of 32 characters each." }
+        (.Word, _) => Text { de: "Ein Wort enthält Zeichen, die nicht erlaubt sind.", en: "A word contains characters that are not allowed." }
         (.End, _) => Text { de: "Das Ende muss in der Zukunft und nach dem Beginn liegen.", en: "The end has to be in the future and after the start." }
+        (.Limit, _) => Text { de: "Diese Zahl ist hier nicht möglich.", en: "This number is not possible here." }
+        (.Theme, .Long) => Text { de: "Höchstens 50 eigene Farbschemas.", en: "At most 50 themes of your own." }
+        (.Theme, _) => Text { de: "Dieses Farbschema ist ungültig.", en: "This theme is not valid." }
         (.Setting(s), _) => bad_setting(s, why)
     }
 }

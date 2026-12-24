@@ -17,7 +17,9 @@ pub struct Flow {
     /// A finger points, so controls are larger and nothing waits for a hovering pointer.
     coarse: bool = false
     /// Icons that are drawn: name, size and colour.
-    icons: Set<(str, u32, kit.Color)> = Set.new()
+    icons: Set<(str, u32, kit.Color, bool)> = Set.new()
+    /// How much higher the rows of lists are than usual.
+    dense: i32 = 0
 }
 
 pub fn Flow.new(looks: Vec<kit.Look>) -> Flow {
@@ -50,11 +52,15 @@ fn Flow.style(f: Flow, n: view.Node) -> kit.Style {
         s.h = if s.min_h > 0 { .Auto } else if s.h is .Px(h) && h > 44 { s.h } else { .Px(44) }
         if s.min_h > 0 { s.min_h = std.num.max(s.min_h, 44) }
     }
+    if s.dense {
+        if s.h is .Px(h) { s.h = .Px((h.to_i32() + f.dense).to_u16()) }
+        if s.min_h > 0 { s.min_h = (s.min_h.to_i32() + f.dense).to_u16() }
+    }
     // A picture keeps the size the client gave it unless its look says otherwise.
-    let sized = n.kind is .Icon | .Col && n.w > 0 || n.kind is .Image && s.w is .Auto
+    let sized = n.kind is .Icon | .Col | .Row | .Aside && n.w > 0 || n.kind is .Image && s.w is .Auto
     if sized {
         s.w = .Px(n.w.to_u16())
-        s.h = .Px(n.h.to_u16())
+        if n.h > 0 { s.h = .Px(n.h.to_u16()) }
     }
     s
 }
@@ -69,7 +75,10 @@ fn Env.enter(up: Env, n: view.Node, s: kit.Style) -> Env {
     if !(s.ink is .None) {
         e.ink = s.ink
         e.over = .None
+        e.tint = .None
     }
+    if s.apart { e.apart = true }
+    if n.tint().1 is .Some(rgb) { e.tint = .Some(rgb) }
     if !(s.hover.ink is .None) { e.over = s.hover.ink }
     if chosen(n) {
         if !(s.selected.ink is .None) { e.ink = s.selected.ink }
@@ -80,7 +89,8 @@ fn Env.enter(up: Env, n: view.Node, s: kit.Style) -> Env {
         e.over = .None
     }
     if n.kind is .Button | .FilePick | .Menu | .Tab { e.line = true }
-    if n.kind is .Switch | .Check | .Radio { e.line = false }
+    // A paragraph wraps in a button too, such as a message in a list of hits.
+    if n.kind is .Switch | .Check | .Radio | .Para { e.line = false }
     if s.center { e.center = true }
     if s.cut { e.cut = true }
     e
@@ -104,7 +114,7 @@ fn is_text(n: view.Node, s: kit.Style) -> bool {
     true
 }
 
-fn edge(n: view.Node, s: kit.Style) -> f32 { if s.line is .None { 0.0 } else { 1.0 } }
+fn edge(n: view.Node, s: kit.Style) -> f32 { if s.line is .None { 0.0 } else if s.thick { 2.0 } else { 1.0 } }
 
 /// The room between the outside of a node and its content: left, top, right, bottom.
 fn insets(n: view.Node, s: kit.Style) -> (f32, f32, f32, f32) {
@@ -183,8 +193,8 @@ fn Flow.place(mut f: Flow, n: view.Node, up: Env, w: f32, h: f32) -> f32 needs {
     let least = std.num.max<f32>(0.0, s.min_h.to_f32() - t - b)
     let content: f32 = 0.0
     if n.kind is .Icon {
-        let _ = f.icons.insert((n.text.clone(), n.w, e.ink))
-        if !(e.over is .None) { let _ = f.icons.insert((n.text.clone(), n.w, e.over)) }
+        let _ = f.icons.insert((n.text.clone(), n.w, e.ink, e.apart))
+        if !(e.over is .None) { let _ = f.icons.insert((n.text.clone(), n.w, e.over, e.apart)) }
         return outer
     }
     if n.kind is .Image {
@@ -205,6 +215,8 @@ fn Flow.place(mut f: Flow, n: view.Node, up: Env, w: f32, h: f32) -> f32 needs {
         p.layout(iw, f.book)
         content = p.h()
         f.texts.insert(n.id, move p)
+    } else if s.tiles {
+        content = f.tiles(n, s, e, l, t, iw, ih)
     } else if s.row {
         content = f.row(n, s, e, l, t, iw, ih, least)
     } else {
@@ -325,6 +337,31 @@ fn Flow.baseline(f: Flow, n: view.Node) -> f32 {
     0.0
 }
 
+/// Tiles of one size, the rows of them in the middle of the box.
+fn Flow.tiles(mut f: Flow, n: view.Node, s: kit.Style, e: Env, l: f32, t: f32, iw: f32, ih: f32) -> f32 needs { TextHost } {
+    let kids = f.kids(n)
+    if kids.is_empty() { return 0.0 }
+    let gap = s.gap.to_f32()
+    let (cols, w) = kit.tile_fit(kids.len(), iw, ih, gap)
+    let h = w * 9.0 / 16.0
+    let rows = (kids.len() + cols - 1) / cols
+    let all = rows.to_f32() * (h + gap) - gap
+    let y = t + if ih > all { (ih - all) / 2.0 } else { 0.0 }
+    for r in 0..rows {
+        let first = r * cols
+        let end = std.num.min(first + cols, kids.len())
+        let line = (end - first).to_f32() * (w + gap) - gap
+        let x = l + match s.justify { .Center => (iw - line) / 2.0, .End => iw - line, _ => 0.0 }
+        for i in first..end {
+            let _ = f.place(n.kids[kids[i].i], e, w, h)
+            f.put(n.kids[kids[i].i].id, ui.Rect.new(x, y, w, h))
+            x += w + gap
+        }
+        y += h + gap
+    }
+    all
+}
+
 /// Children side by side, in as many lines as they need.
 fn Flow.wrap(mut f: Flow, n: view.Node, s: kit.Style, e: Env, l: f32, t: f32, iw: f32, mut kids: Vec<Kid>) -> f32 needs { TextHost } {
     let gap = s.gap.to_f32()
@@ -384,12 +421,14 @@ fn Flow.pins(mut f: Flow, n: view.Node, e: Env, w: f32, h: f32) needs { TextHost
     for k in n.kids {
         let s = f.style(k)
         if s.pin is .No || k.kind.is_layer() { continue }
-        let kw = std.num.min<f32>(f.wide(k, e), w)
+        let kw = if s.w is .Fill { w } else { std.num.min<f32>(f.wide(k, e), w) }
         let kh = f.place(k, e, kw, -1.0)
         let (x, y): (f32, f32) = match s.pin {
             .TopEnd => (w - kw, 0.0)
+            .BottomStart => (0.0, h - kh)
             .BottomEnd => (w - kw, h - kh)
             .TopStart => (0.0, 0.0)
+            .Middle => ((w - kw) / 2.0, (h - kh) / 2.0)
             _ => ((w - kw) / 2.0, h - kh - (if k.kind is .Status { TOAST_UP } else { PIN_UP }))
         }
         f.put(k.id, ui.Rect.new(x, y, kw, kh))

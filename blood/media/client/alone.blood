@@ -1,0 +1,36 @@
+/// The devices and the engine without a call: for a test of the microphone, and for a sound of the
+/// program that nobody else hears.
+namespace media.client
+
+pub linear struct Alone {
+    pub engine: call.Engine
+    priv desk: Desk
+    priv events: Vec<call.Event>
+    priv loads: Vec<call.Model>
+}
+
+pub fn Alone.open(now_ns: u64) -> Alone needs { opus.Native } fails { opus.Error } { Alone { engine: call.Engine.alone(us(now_ns))?, desk: Desk.new(), events: [], loads: [] } }
+
+pub fn Alone.close(move a: Alone) needs { opus.Native, media.host.Devices } {
+    a.desk.close()
+    let Alone { engine, .. } = move a
+    engine.close()
+}
+
+pub fn Alone.open_sound(mut a: Alone, config: media.host.SoundConfig, now_ns: u64) needs { media.host.Devices } { a.desk.open_sound(config, us(now_ns)) }
+pub fn Alone.trouble(a: Alone) -> Option<media.host.Trouble> { a.desk.trouble }
+pub fn Alone.events(mut a: Alone) -> Vec<call.Event> { std.mem.take(mut a.events) }
+pub fn Alone.loads(mut a: Alone) -> Vec<call.Model> { std.mem.take(mut a.loads) }
+
+/// Everything there is to do every 10 ms.
+pub fn Alone.tick(mut a: Alone, now_ns: u64) needs { opus.Native, media.host.Devices } fails { opus.Error } {
+    a.desk.tick(mut a.engine, us(now_ns))?
+    a.engine.on_time(us(now_ns))
+    for d in move a.engine.take() {
+        match move d {
+            .Load { model } => a.loads.push(model)
+            .Tell(e) => a.events.push(move e)
+            _ => {}
+        }
+    }
+}

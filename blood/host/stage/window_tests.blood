@@ -195,6 +195,21 @@ test "scrolling up through a long history loads it and never jumps" {
     assert t.in_sight("Nachricht ").contains("Nachricht 1")
 }
 
+test "a room opens at its first new message, and is read once the person has scrolled to its end" {
+    let t = win("unread-many", 1280.0, 800.0)
+    assert t.in_sight("Neu") == ["Neu"] && t.in_sight("Nachricht ").contains("Nachricht 142") && !t.in_sight("Nachricht ").contains("Nachricht 200")
+    assert t.focused() == "Nachricht an #pläne"
+    t.wheel(600.0, 300.0, 300.0)
+    assert t.find("button", "pläne, ungelesen").is_some()
+    t.wheel(600.0, 300.0, 9000.0)
+    assert t.in_sight("Nachricht ").contains("Nachricht 200") && t.find("button", "pläne").is_some()
+    // A few that fit on the screen are read at once.
+    let u = win("unread", 1280.0, 800.0)
+    assert u.find("button", "pläne, 3 ungelesene Benachrichtigungen").is_some()
+    u.click("button", "pläne, 3 ungelesene Benachrichtigungen")
+    assert u.find("button", "pläne").is_some()
+}
+
 test "somebody who reads further up stays there, and a button leads back" {
     let t = win("talk-old", 1280.0, 800.0)
     t.wheel(600.0, 300.0, -5000.0)

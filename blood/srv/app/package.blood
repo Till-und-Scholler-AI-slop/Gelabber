@@ -8,12 +8,17 @@ Package {
         Dep { name: "jobs", caps: [.Clock] }
         Dep { name: "srv.live", caps: [.Clock, .Fs, .Stdio] }
         Dep { name: "srv.accounts", caps: [.Clock, .Fs, .Stdio] }
+        Dep { name: "srv.calls", caps: [.Clock, .Fs, .Stdio] }
         Dep { name: "srv.files", caps: [.Clock, .Fs, .Stdio] }
         Dep { name: "srv.post", caps: [.Clock, .Fs, .Stdio] }
         Dep { name: "srv.contact", caps: [.Clock, .Fs, .Stdio] }
         Dep { name: "srv.pages", caps: [.Clock, .Fs, .Stdio] }
         Dep { name: "srv.operator", caps: [.Clock, .Fs, .Stdio] }
+        Dep { name: "srv.looks", caps: [.Clock, .Fs, .Stdio] }
         Dep { name: "srv.messages", caps: [.Clock, .Fs, .Stdio] }
+        Dep { name: "srv.moderation", caps: [.Clock, .Fs, .Stdio] }
+        Dep { name: "srv.reports", caps: [.Clock, .Fs, .Stdio] }
+        Dep { name: "srv.roles", caps: [.Clock, .Fs, .Stdio] }
         Dep { name: "srv.notify", caps: [.Clock, .Fs, .Stdio] }
         Dep { name: "srv.search", caps: [.Clock, .Fs, .Stdio] }
         Dep { name: "srv.servers", caps: [.Clock, .Fs, .Stdio] }
