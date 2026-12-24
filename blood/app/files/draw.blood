@@ -54,7 +54,15 @@ pub fn draw(s: State, c: app.base.Core, m: model.Message, mut b: view.Build<Msg>
             for i in 0..shown { picture(s, c, m, pictures[i], w, h, if i + 1 == shown { pictures.len() - shown } else { 0 }, mut b) }
         }
     }
-    for f in m.files { if !is_picture(f) { file(s, c, f, mut b) } }
+    for f in m.files {
+        if is_picture(f) { continue }
+        let menu = view.mix(key_of(f), 0x3e4) | 1
+        let around = b.opens(.Context, menu)
+        b.enter(view.Node { kind: .Col, look: "files-one", key: view.mix(key_of(f), 0x3e5) | 1, on: [around] })
+        file(s, c, f, mut b)
+        file_menu(c, f, m, menu, mut b)
+        b.leave()
+    }
     for i in 0..m.cards.len() { card(s, c, m, i, mut b) }
 }
 
@@ -66,13 +74,18 @@ fn picture(s: State, c: app.base.Core, m: model.Message, n: u64, w: u32, h: u32,
         return
     }
     let plays = moves_now(s, c, f)
+    // The smaller versions of a moving picture stand still.
+    let path = if f.moves && plays { address(f, 9) } else { sharp(f, std.num.max(w, h)) }
+    if s.lost.contains(path) {
+        lost(c, f, path, w, h, mut b)
+        return
+    }
     let on = b.on(.Press, Msg.Look { message: m.id, at: n })
     b.enter(view.Node { kind: .Col, look: "files-seat", w, h, key: key_of(f) })
     let menu = view.mix(key_of(f), 0x3e4) | 1
     let around = b.opens(.Context, menu)
-    b.enter(view.Node { kind: .Button, look: "files-picture", w, h, label: picture_words(c, f), on: [on, around] })
-    // The smaller versions of a moving picture stand still.
-    b.leaf(view.Node { kind: .Image, look: "files-image", href: if f.moves && plays { address(f, 9) } else { sharp(f, std.num.max(w, h)) }, w, h, flags: view.QUIET })
+    b.enter(view.Node { kind: .Button, look: "files-picture", w, h, label: picture_words(c, f), more: ground(f), on: [on, around] })
+    b.leaf(view.Node { kind: .Image, look: "files-image", href: path, w, h, flags: view.QUIET })
     if more > 0 { b.words(.Para, "files-more", "+$more") }
     b.leave()
     picture_menu(c, f, m, n, menu, mut b)
@@ -102,6 +115,22 @@ pub fn moves_now(s: State, c: app.base.Core, f: model.File) -> bool {
     if !f.moves || f.size > PLAYS_MOST { return false }
     let usual = c.kept(app.base.STILL) != .Some("yes")
     usual != s.turned.contains(key_of(f))
+}
+
+/// The average colour of a picture, which fills its frame until it is here.
+fn ground(f: model.File) -> Vec<view.More> { if f.colour is .Some(n) { [.Tint { fill: .Some(n) }] } else { [] } }
+
+/// In place of a picture that did not come, as large as it would be. The file itself may still be there.
+fn lost(c: app.base.Core, f: model.File, path: str, w: u32, h: u32, mut b: view.Build<Msg>) {
+    b.enter(view.Node { kind: .Section, look: "files-lost", key: key_of(f), w, h, label: picture_words(c, f) })
+    if h >= 100 { b.words(.Para, "files-lost-text", c.t(lang.files.LOST)) }
+    b.el(.Row, "files-lost-row") { mut b =>
+        kit.button(mut b, kit.Button { label: c.t(lang.files.RELOAD), icon: "retry", tone: .Bare, words: w >= 320, small: true }, Msg.Reload { path: path.clone() })
+        b.enter(view.Node { kind: .Link, look: "icon-button", href: address(f, 9), label: "${c.t(lang.files.SAVE_AS)}: ${f.name}" })
+        kit.icon(mut b, "download", 20)
+        b.leave()
+    }
+    b.leave()
 }
 
 fn cover(c: app.base.Core, key: u64, w: u32, h: u32, mut b: view.Build<Msg>) {

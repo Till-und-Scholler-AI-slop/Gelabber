@@ -38,7 +38,7 @@ fn viewer(s: State, c: app.base.Core, v: Viewer, mut b: view.Build<Msg>) {
     }
     b.el(.Row, "files-stage") { mut b =>
         if many && !phone { tool(mut b, c.t(lang.files.BEFORE), "back", v.at == 0, "←", Msg.Step(-1)) }
-        if f.spoiler && !is_open(s, key_of(f)) { b.el(.Col, "files-middle") { mut b => cover(c, key_of(f), 320, 240, mut b) } } else { large(c, v, f, many, mut b) }
+        if f.spoiler && !is_open(s, key_of(f)) { b.el(.Col, "files-middle") { mut b => cover(c, key_of(f), 320, 240, mut b) } } else if s.lost.contains(address(f, 9)) { b.el(.Col, "files-middle") { mut b => lost(c, f, address(f, 9), 320, 240, mut b) } } else { large(c, v, f, many, mut b) }
         if many && !phone { tool(mut b, c.t(lang.files.AFTER), "next", v.at + 1 == v.all.len(), "→", Msg.Step(1)) }
     }
     if !f.alt.is_empty() { b.words(.Para, "files-caption", f.alt) }
@@ -71,14 +71,27 @@ fn picture_rows(c: app.base.Core, f: model.File, author: Option<model.Id<model.U
     if author == .Some(c.me) { kit.menu_item(mut b, "edit", c.t(lang.files.WORDS), false, Msg.EditSent(f.clone())) }
 }
 
+fn save_row(c: app.base.Core, f: model.File, mut b: view.Build<Msg>) {
+    b.enter(view.Node { kind: .Link, look: "menu-item", href: address(f, 9), label: c.t(lang.files.SAVE_AS) })
+    kit.icon(mut b, "download", 16)
+    b.words(.Para, "grow", c.t(lang.files.SAVE_AS))
+    b.leave()
+}
+
+/// The menu on any other file in a message.
+fn file_menu(c: app.base.Core, f: model.File, m: model.Message, key: u64, mut b: view.Build<Msg>) {
+    b.layer(key, view.Node { kind: .Menu, look: "menu", label: c.t(lang.files.MORE_FILE) }) { mut b =>
+        save_row(c, f, mut b)
+        kit.menu_item(mut b, "link", c.t(lang.files.COPY_LINK), false, Msg.CopyLink(f.clone()))
+        if m.author == c.me { kit.menu_item(mut b, if f.spoiler { "eye" } else { "eye-off" }, c.t(if f.spoiler { lang.files.NO_SPOILER } else { lang.files.SPOILER }), false, Msg.CoverSent(f.clone())) }
+    }
+}
+
 /// The menu on a picture in a message.
 fn picture_menu(c: app.base.Core, f: model.File, m: model.Message, at: u64, key: u64, mut b: view.Build<Msg>) {
     b.layer(key, view.Node { kind: .Menu, look: "menu", label: c.t(lang.files.MORE) }) { mut b =>
         kit.menu_item(mut b, "expand", c.t(lang.files.READ), false, Msg.Look { message: m.id, at })
-        b.enter(view.Node { kind: .Link, look: "menu-item", href: address(f, 9), label: c.t(lang.files.SAVE_AS) })
-        kit.icon(mut b, "download", 16)
-        b.words(.Para, "grow", c.t(lang.files.SAVE_AS))
-        b.leave()
+        save_row(c, f, mut b)
         picture_rows(c, f, .Some(m.author), mut b)
     }
 }

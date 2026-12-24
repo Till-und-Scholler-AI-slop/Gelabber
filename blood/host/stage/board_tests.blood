@@ -31,7 +31,7 @@ fn Win.lens(t: Win) -> (i32, i32, i32) {
 
 fn numbers(text: str) -> Vec<i64> {
     let out: Vec<i64> = []
-    for w in text.split(" ") { out.push(std.num.parse_i64(w) catch { _ => 0 }) }
+    for w in text.split(" ") { out.push(std.num.parse_i64(w) ?? 0) }
     out
 }
 

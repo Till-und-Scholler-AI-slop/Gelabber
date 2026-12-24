@@ -45,10 +45,14 @@ pub struct State {
     viewer: Option<Viewer> = .None
     /// Spoilers that this person has opened, by file or by card.
     opened: Set<u64> = Set.new()
+    /// Addresses of pictures that did not come.
+    lost: Set<str> = Set.new()
     /// Moving pictures that do the other thing than the setting says.
     turned: Set<u64> = Set.new()
     /// What may still be uploaded, once the server has said it.
     allowance: Option<model.File.Allowance> = .None
+    /// The server did not say it.
+    unsaid: bool = false
     gifs: app.gifs.State = app.gifs.State {}
     media: app.media.State = app.media.State {}
     shared: Shared = Shared {}
@@ -71,6 +75,8 @@ pub enum Msg {
     Again { file: str }
     Edit { file: str }
     EditSent(model.File)
+    /// Covers a file that was sent, or takes the cover off, for everybody.
+    CoverSent(model.File)
     Name { text: str }
     Alt { text: str }
     Cover
@@ -103,6 +109,10 @@ pub enum Msg {
     CloseText
     Wrap
     Formatted
+    /// Ask again what may still be uploaded.
+    Allowance
+    /// Load a picture once more that did not come.
+    Reload { path: str }
 }
 
 impl view.Typed for Msg {
@@ -202,6 +212,11 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
         .Picked { json } => picked(mut s, json, false, mut c)
         .Photos { json } => picked(mut s, json, c.kept(app.base.SMALLER) == .Some("yes"), mut c)
         .Choose => c.wants.push(.Choose { mark: PICK.clone() })
+        .Allowance => c.ask(.File(.Allowance))
+        .Reload { path } => {
+            let _ = s.lost.remove(path)
+            s.rev += 1
+        }
         .Remove { file } => {
             s.wrong = []
             if room_of(s, file) is .Some(room) {
@@ -218,6 +233,7 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
         }
         .Open(f) => c.fx.push(.Desk(.OpenFile { href: address(f, 9), name: f.name.clone() }))
         .EditSent(f) => s.edit = .Some(Edit { of: .Sent(f.clone()), was: f.name.clone(), name: f.name.clone(), alt: f.alt.clone(), spoiler: f.spoiler })
+        .CoverSent(f) => c.ask(.File(.Cover { id: f.id, spoiler: !f.spoiler }))
         .Name { text } => { if move std.mem.take(mut s.edit) is .Some(e) { s.edit = .Some(Edit { name: text.clone(), wrong: .None, ..e }) } }
         .Alt { text } => { if move std.mem.take(mut s.edit) is .Some(e) { s.edit = .Some(Edit { alt: text.clone(), wrong: .None, ..e }) } }
         .Cover => { if move std.mem.take(mut s.edit) is .Some(e) { s.edit = .Some(Edit { spoiler: !e.spoiler, ..e }) } }
@@ -499,10 +515,24 @@ pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
             }
         }
         // The operator may have changed the limits.
-        .Started => { if s.allowance is .Some(_) { c.ask(.File(.Allowance)) } }
+        .Started => {
+            if s.allowance is .Some(_) { c.ask(.File(.Allowance)) }
+            // Most pictures that did not come were asked for while the connection was gone.
+            if !s.lost.is_empty() {
+                s.lost = Set.new()
+                s.rev += 1
+            }
+        }
+        .Lost { path } => { if path.starts_with("/api/files/") && s.lost.insert(path.clone()) { s.rev += 1 } }
         .Yes { command: .File(.Cut { how, .. }), reply: .File(.File(f)) } => cut_done(mut s, how, f, mut c)
         .No { command: .File(.Cut { .. }), refusal } => cut_failed(mut s, refusal)
-        .Yes { reply: .File(.Allowance(a)), .. } => s.allowance = .Some(a.clone())
+        // Another device may have uploaded something since.
+        .Went => { if c.on_security() { c.ask(.File(.Allowance)) } }
+        .Yes { reply: .File(.Allowance(a)), .. } => {
+            s.allowance = .Some(a.clone())
+            s.unsaid = false
+        }
+        .No { command: .File(.Allowance), .. } => s.unsaid = true
         .Event(.File(.Changed { file, .. })) => {
             if move std.mem.take(mut s.viewer) is .Some(v) {
                 let all = v.all.clone()

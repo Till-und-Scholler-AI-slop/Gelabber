@@ -2,6 +2,8 @@
 namespace app.base
 
 pub const LAST: str = "place"
+/// The section of the settings for signing in, devices and what the account has used.
+pub const SECURITY: str = "security"
 
 /// Where the reader is on a phone: the lists, a page, or what stands beside a page elsewhere.
 @derive(Copy, Eq, Show)
@@ -11,6 +13,9 @@ pub fn Core.level(c: Core) -> Level {
     if c.side.is_some() { return .Side }
     if c.place.is_list() || c.place is .Settings { section, .. } && section.is_empty() { .Lists } else { .Page }
 }
+
+/// Whether the page "Sicherheit" is open. On a wide screen the settings open with it.
+pub fn Core.on_security(c: Core) -> bool { c.place is .Settings { of: .You, section } && (section == SECURITY || section.is_empty()) }
 
 pub fn Core.address(c: Core) -> str { Address { place: c.place.clone(), side: c.side.clone(), find: c.find.clone() }.path() }
 

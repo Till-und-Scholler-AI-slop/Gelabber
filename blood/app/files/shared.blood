@@ -159,7 +159,7 @@ fn pictures(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
             if is_picture(f) { at += 1 }
             if f.spoiler && !is_open(s, key_of(f)) { cover(c, key_of(f), side, side, mut b) } else if is_picture(f) {
                 let on = b.on(.Press, Msg.LookAt { all: all.clone(), at: n })
-                b.enter(view.Node { kind: .Button, look: "files-thumb", key: key_of(f), w: side, h: side, label: picture_words(c, f), on: [on] })
+                b.enter(view.Node { kind: .Button, look: "files-thumb", key: key_of(f), w: side, h: side, label: picture_words(c, f), more: ground(f), on: [on] })
                 b.leaf(view.Node { kind: .Image, look: "files-image", href: sharp(f, side), w: side, h: side, flags: view.QUIET })
                 b.leave()
             } else {

@@ -211,3 +211,24 @@ test "links get cards only from people who may show them, and the author or a mo
         assert s.heard(rafi)? == [.Message(.Cards { room, id: his.id, cards: [] })]
     }
 }
+
+test "MSG-057 a message takes ten files in their order and a size for all, and none without the right to send files" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let rafi = s.rafi.clone()
+        let (server, room) = (s.server, s.text)
+        let all: Vec<model.Id<model.File>> = []
+        for i in 0..14i64 {
+            let id = model.Id<model.File> { n: 900 + i }
+            store.add_file(model.File { id, name: "$i.txt", mime: "text/plain", size: if i > 11 { 60_000_000 } else { 5 } }, rafi.user, 0)?
+            all.push(id)
+        }
+        assert (try ask(mut s, rafi, .Send { key: "k1", room, text: "x", files: all.slice(0, 11) })) == .Err(.Bad { field: .Files, why: .Long })
+        assert (try ask(mut s, rafi, .Send { key: "k1", room, text: "x", files: all.slice(12, 14) })) == .Err(.File(.TooLargeTogether { most: 104_857_600 }))
+        let ten = all.slice(0, 10)
+        ten.reverse()
+        assert ask(mut s, rafi, .Send { key: "k1", room, text: "", files: ten.clone() })? is .Yes(.Message(.Sent { message, .. })) && message.files.map({ f => f.id }) == ten
+        s.world.act<()>(.None) { mut w => w.put_board(model.Board { server, base: model.Flags.of([.ViewChannels, .SendMessages, .ReadHistory]) })? }?
+        assert (try ask(mut s, rafi, .Send { key: "k2", room, text: "x", files: all.slice(10, 11) })) == .Err(.Denied(.Lacks(.SendFiles)))
+    }
+}

@@ -774,6 +774,7 @@ export async function start(root, wasm, { carry = {}, begin = {}, machine } = {}
     const [from, to] = el._caret ?? [-1, -1]
     if (el.selectionStart !== from || el.selectionEnd !== to) { el._caret = [el.selectionStart, el.selectionEnd]; act(el, CARET, el._caret.join(' ')) }
   })
+  root.addEventListener('error', e => { if (e.target._kind === IMAGE) tell({ Lost: { path: e.target.getAttribute('src') } }) }, true)
   root.addEventListener('input', e => { const el = e.target; if (el.type === 'file') return; if (el._kind === SLIDER) fill(el); grow(el); use(el, INPUT, el.value) })
 
   function give(target, list) {

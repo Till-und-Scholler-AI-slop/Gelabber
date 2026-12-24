@@ -112,7 +112,7 @@ test "MSG-060 waiting files show their picture, name and size, and can be taken 
     assert !p.has("liste.pdf, 2,4 KB")
 }
 
-test "what is said about a file before it is sent goes along with it" {
+test "MSG-061 MSG-062 MSG-063 what is said about a file before it is sent goes along with it" {
     let s = sample()
     let p = plans(mut s)
     let one: Vec<(str, str, i64)> = [("a", "IMG_1234.png", 48_200)]
@@ -203,10 +203,11 @@ test "MSG-109 the card of a link in a spoiler is covered until it is pressed" {
     assert p.says("Das Beet")
 }
 
-test "a link that is only a picture shows the picture instead of its address" {
+test "MSG-106 a link that is only a picture shows the picture instead of its address, and opens it large" {
     let p = with_files([], [card(.Picture)], "https://www.garten.example/beet")
     assert !p.says("garten.example")
-    assert p.has("Bild: Das Beet")
+    p.press("Bild: Das Beet")
+    assert p.has("Vergrößern")
     let more = with_files([], [card(.Picture)], "Schau: https://www.garten.example/beet")
     assert more.says("garten.example")
 }
@@ -217,7 +218,7 @@ test "a film plays on its own site, and nothing of that site loads before" {
     for h in hrefs(p) { assert h.starts_with("/api/") }
 }
 
-test "the author takes the card off a link for everybody" {
+test "MSG-110 the author or a moderator takes the card off a link for everybody, and nobody else can" {
     let s = sample()
     let id = s.fake.write(s.rafi, s.plans, "Schau: https://www.garten.example/beet")
     s.fake.put_cards(id, [card(.Page)])
@@ -227,6 +228,17 @@ test "the author takes the card off a link for everybody" {
     p.press("Linkvorschau entfernen")
     assert !p.says("Das Beet")
     assert p.fake.messages[p.fake.messages.len() - 1].cards.is_empty()
+    // Rafi looks after "Sofa", and in a conversation with one person nobody does.
+    for (moderates, shown) in [(true, true), (false, false)] {
+        let t = sample()
+        let room = if moderates { t.plans } else { t.fake.add_talk(t.mira, .None) }
+        let hers = t.fake.write(t.mira, room, "Hier: https://www.garten.example/beet")
+        t.fake.put_cards(hers, [card(.Page)])
+        let q = Play.start(std.mem.replace(mut t.fake, app.fake.Fake.new(NOW)), begin_wide())
+        q.went(if moderates { "/s/${t.sofa.n}/c/${room.n}" } else { "/d/${room.n}" })
+        q.context("Hier")
+        assert q.has("Linkvorschau entfernen") == shown
+    }
 }
 
 /// Thirty-three pictures, a list and a link stand in the open room, the pictures under 60 other messages.
@@ -409,4 +421,105 @@ test "MSG-080 a text file shows its first lines, a hundred once unfolded, and al
     assert note.has("Formatiert") && !note.has("Lange Zeilen umbrechen")
     note.press("Formatiert")
     assert note.has("Lange Zeilen umbrechen")
+}
+
+test "MSG-062 MSG-063 the author describes and covers a sent file, and the others read the description and open the cover" {
+    let s = sample()
+    let id = s.fake.write(s.rafi, s.plans, "Vom See")
+    for m in mut s.fake.messages { if m.id == id { m.files = [picture(71, "see.png"), model.File { id: model.Id<model.File> { n: 72 }, name: "liste.pdf", mime: "application/pdf", size: 9 }] } }
+    let p = plans(mut s)
+    p.at(p.control("Bild see.png"), .Context, "")
+    p.press("Bildbeschreibung")
+    p.type_into("Bildbeschreibung", "Ein See im Nebel")
+    p.press("Speichern")
+    assert p.has("Bild: Ein See im Nebel")
+    p.press("ALT")
+    assert p.says("Ein See im Nebel")
+    p.at(p.control("liste.pdf, 9 B"), .Context, "")
+    p.press("Als Spoiler verdecken")
+    assert !p.has("liste.pdf, 9 B")
+    p.press("Spoiler anzeigen")
+    assert p.has("liste.pdf, 9 B")
+    assert p.fake.messages[p.fake.messages.len() - 1].files[1].spoiler && !p.says("bearbeitet")
+    p.at(p.control("liste.pdf, 9 B"), .Context, "")
+    p.press("Nicht mehr verdecken")
+    assert !p.fake.messages[p.fake.messages.len() - 1].files[1].spoiler
+    // What others sent only its author describes and covers.
+    let q = with_files([model.File { spoiler: true, alt: "Ein Berg", ..picture(71, "berg.png") }, model.File { id: model.Id<model.File> { n: 72 }, name: "liste.pdf", mime: "application/pdf", size: 9 }], [], "")
+    assert !q.has("Bild, Spoiler")
+    q.press("Spoiler anzeigen")
+    q.at(q.control("Bild, Spoiler"), .Context, "")
+    assert q.has("Link kopieren") && !q.has("Bildbeschreibung")
+    q.at(q.control("liste.pdf, 9 B"), .Context, "")
+    assert q.has("Herunterladen") && !q.has("Als Spoiler verdecken")
+}
+
+test "MSG-070 OPS-113 the limit of a day is known before an upload starts, and the settings say what is left of it" {
+    let s = sample()
+    s.fake.used = 1_073_741_824 - 40_000
+    let p = plans(mut s)
+    let two: Vec<(str, str, i64)> = [("a", "klein.txt", 30_000), ("b", "gross.txt", 30_000)]
+    attach(mut p, two)
+    assert p.says("Dein Tageslimit für Uploads ist aufgebraucht. Es beginnt um Mitternacht (UTC) neu.")
+    assert uploads(p) == ["/api/files?name=klein.txt"]
+    p.fake.used = 212_000_000
+    p.went("/settings/security")
+    assert p.says("Heute hochgeladen: 212 MB von 1,0 GB")
+    assert p.says("Um 01:00 Uhr beginnt das Limit neu. Gelöschte Dateien geben nichts zurück.")
+    assert p.says("Eine Datei darf höchstens 26 MB groß sein, alle Dateien einer Nachricht zusammen 105 MB.")
+    // The page stays open over midnight in UTC.
+    p.wait(24 * 3_600_000)
+    assert p.says("Heute hochgeladen: 0 B von 1,0 GB")
+}
+
+test "without a limit for the day the settings say so, and without an answer they ask again" {
+    let s = sample()
+    s.fake.used_most = .None
+    s.fake.refuse_allowance = true
+    let p = Play.start(std.mem.replace(mut s.fake, app.fake.Fake.new(NOW)), app.base.Begin { path: "/settings/security", ..begin_wide() })
+    assert p.says("Die heutigen Uploads lassen sich gerade nicht laden.")
+    p.fake.refuse_allowance = false
+    p.press("Erneut versuchen")
+    assert p.says("Heute hochgeladen: 212 MB. Es gibt kein Tageslimit.")
+}
+
+/// Every picture of a message as the host gets it: its address and its size.
+fn images(p: Play) -> Vec<(str, u32, u32)> {
+    let out: Vec<(str, u32, u32)> = []
+    gather_images(p.app.screen.root, mut out)
+    out
+}
+
+fn gather_images(n: view.Node, mut out: Vec<(str, u32, u32)>) {
+    if n.kind is .Image && n.href.starts_with("/api/files/7") { out.push((n.href.clone(), n.w, n.h)) }
+    for k in n.kids { gather_images(k, mut out) }
+}
+
+test "MSG-072 pictures have their size and colour before they load, and one that does not come offers to try again" {
+    let one = with_files([model.File { colour: .Some(0x336699), ..picture(71, "see.png") }], [], "")
+    // Its own shape in the frame of 480 by 360, in the version that is sharp there.
+    assert images(one) == [("/api/files/71?small=1", 480, 270)]
+    let button = one.control("Bild see.png")
+    assert one.app.screen.root.at(button) is .Some(n) && n.w == 480 && n.h == 270 && n.tint().0 == .Some(0x336699)
+    let four: Vec<model.File> = []
+    for i in 0..5 { four.push(picture(71 + i.to_i64(), "bild$i.png")) }
+    let many = with_files(four, [], "")
+    assert images(many).len() == 4 && images(many).all({ x => x.1 == 236 && x.2 == 176 })
+    assert many.says("+1")
+
+    one.tell(.Lost { path: "/api/files/71?small=1" })
+    assert images(one) == []
+    assert one.says("Bild nicht geladen")
+    assert one.app.screen.root.at(one.app.screen.root.find(.Section, "Bild see.png")) is .Some(n) && n.w == 480 && n.h == 270
+    assert one.app.screen.root.at(one.control("Herunterladen: see.png")) is .Some(n) && n.href == "/api/files/71"
+    one.press("Neu laden")
+    assert images(one).len() == 1 && !one.says("Bild nicht geladen")
+    // After a break of the connection it is tried again by itself.
+    one.tell(.Lost { path: "/api/files/71?small=1" })
+    one.fake.cut(false)
+    one.settle()
+    one.fake.restart()
+    one.fake.up = true
+    for _ in 0..4 { one.wait(20_000) }
+    assert images(one).len() == 1
 }

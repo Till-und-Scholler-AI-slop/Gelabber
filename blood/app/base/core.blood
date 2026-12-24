@@ -31,6 +31,8 @@ pub enum News {
     Http { tag: str, status: i64, body: str }
     Timer { tag: str }
     Progress { tag: str, sent: i64 }
+    /// The picture at this address did not come.
+    Lost { path: str }
     Player(PlayTold)
     Recorder(RecordTold)
     /// Another tab of this browser saved something under this key; `Core.kept` has it already.
@@ -478,6 +480,7 @@ pub fn Core.input(mut c: Core, now: i64, move i: Input) {
             c.dragged = .No
             if c.session is .In { c.say(c.t(lang.files.NOT_TAKEN)) }
         }
+        .Lost { path } => c.news.push(.Lost { path: move path })
         .Player { told } => c.news.push(.Player(move told))
         .Recorder { told } => c.news.push(.Recorder(move told))
         .Went { path } => {

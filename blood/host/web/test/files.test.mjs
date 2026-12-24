@@ -15,6 +15,23 @@ everywhere(it => {
     await page.waitForFunction(() => !document.querySelector('dialog[open]'))
   })
 
+  it('a picture that does not come says so in its place, and a press loads it again', {}, async page => {
+    let broken = true
+    await page.route('**/api/files/*', r => broken ? r.fulfill({ status: 500, body: '' }) : r.fallback())
+    await scene(page, 'talk')
+    const gone = page.getByText('Bild nicht geladen').first()
+    await gone.waitFor()
+    const was = await gone.locator('..').boundingBox()
+    broken = false
+    await page.getByRole('button', { name: 'Neu laden' }).first().click()
+    await gone.waitFor({ state: 'detached' })
+    const img = page.locator('[role=feed] img[src^="/api/files/"]').first()
+    await page.waitForFunction(() => { const i = document.querySelector('[role=feed] img[src^="/api/files/"]'); return i?.complete && i.naturalWidth })
+    const now = await img.boundingBox()
+    assert.ok(Math.abs(now.width - was.width) <= 1 && Math.abs(now.height - was.height) <= 1, JSON.stringify([was, now]))
+    page.problems = page.problems.filter(p => !/500|Internal Server Error/.test(p))
+  })
+
   it('the waveform of a voice message is a slider with steps of five seconds', {}, async page => {
     await scene(page, 'sounds')
     const slider = control(page, 'Stelle: Sprachnachricht, 0:42')

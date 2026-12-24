@@ -166,7 +166,7 @@ test "MSG-072 OPS-153 a large picture gets versions of 400 and 800 as it is show
     let clear = halves(500, 100)
     for i in 0..clear.pixels.len() / 8 { clear.pixels[i * 4 + 3] = 0 }
     let one = take(image.png_encode(clear)?, "image/png")?
-    assert one.small.len() == 1
+    assert one.small.len() == 1 && one.look.colour is .None
     let back = image.decode(one.small[0], image.Caps.default())?
     assert back.w == 400 && back.h == 80 && back.pixels[3] == 0 && back.pixels[back.pixels.len() - 1] == 255
 }

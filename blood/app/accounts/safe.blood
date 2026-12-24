@@ -2,7 +2,7 @@
 /// providers, devices, and the end of the account. Whatever matters asks for a proof in its dialog.
 namespace app.accounts
 
-pub const SECTION: str = "security"
+pub const SECTION: str = app.base.SECURITY
 
 /// What the open dialog is about.
 @derive(Eq, Show)
@@ -115,22 +115,19 @@ pub fn sections(c: app.base.Core, of: app.base.Area) -> Vec<app.base.Section> {
     if !(of is .You) { return [] }
     [app.base.Section {
         key: SECTION.clone(), title: lang.security.TITLE, icon: "lock", group: lang.settings.GROUP_ACCOUNT, rank: 120
-        holds: [lang.accounts.EMAIL, lang.accounts.PASSWORD, lang.security.SECOND, lang.security.PASSKEYS, lang.security.PROVIDERS, lang.security.DEVICES, lang.security.REST, lang.security.DELETE]
+        holds: [lang.accounts.EMAIL, lang.accounts.PASSWORD, lang.security.SECOND, lang.security.PASSKEYS, lang.security.PROVIDERS, lang.security.DEVICES, lang.files.TODAY, lang.security.REST, lang.security.DELETE]
     }]
 }
 
-/// On a wide screen the settings open with one of the sections, perhaps this one.
-fn is_here(c: app.base.Core) -> bool { c.place is .Settings { of: .You, section } && (section == SECTION || section.is_empty()) }
-
 /// Asks for the page anew.
 pub fn Safe.look(mut s: Safe, mut c: app.base.Core) {
-    if !is_here(c) || !(c.session is .In) { return }
+    if !c.on_security() || !(c.session is .In) { return }
     s.asked = true
     c.ask(.Account(.Look))
 }
 
 pub fn Safe.went(mut s: Safe, mut c: app.base.Core) {
-    if !is_here(c) {
+    if !c.on_security() {
         if s.asked { s = Safe {} }
         return
     }

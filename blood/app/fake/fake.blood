@@ -124,6 +124,11 @@ pub struct Fake {
     refuse_texts: Option<model.Refusal> = .None
     /// Pages of messages do not come.
     refuse_reads: bool = false
+    /// How much was uploaded today, and how much may be.
+    used: i64 = 212_000_000
+    used_most: Option<i64> = .Some(1_073_741_824)
+    /// The server does not say how much that is.
+    refuse_allowance: bool = false
     /// What the card for people who are not signed in shows.
     door: model.Door.Sight = model.Door.Sight { passkeys: true }
     /// What the next requests around signing in get instead of the usual answer.

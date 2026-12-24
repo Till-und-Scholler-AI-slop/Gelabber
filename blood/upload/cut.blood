@@ -37,7 +37,7 @@ priv fn piece(b: [u8], mime: str, s: Shot, part: model.Profile.Part, wanted: mod
         bytes = encode(small, profile, q)?
         if bytes.len().to_i64() <= most { break }
     }
-    Taken { look: Look { mime: mime_of(bytes), width: small.w.to_i64(), height: small.h.to_i64(), colour: .Some(average(small)) }, bytes, small: [] }
+    Taken { look: Look { mime: mime_of(bytes), width: small.w.to_i64(), height: small.h.to_i64(), colour: average(small) }, bytes, small: [] }
 }
 
 priv fn window(p: image.Image, x: u64, y: u64, w: u64, h: u64) -> image.Image {

@@ -84,6 +84,8 @@ pub struct Client {
     named: u64 = 0
     /// Pictures that were asked for, and those that came, before they are brought to their size.
     asked: Set<str> = Set.new()
+    /// Those that did not come and still have a place on the screen. Once they had none they are asked for again.
+    missed: Vec<str> = []
     /// The program can put a new version in its own place.
     pub installs: bool = false
     /// The newest version there is.
@@ -144,6 +146,9 @@ pub fn Client.hear(mut c: Client, move n: host.net.News, now: i64) {
             if move picture is .Some(p) {
                 if c.pictures.len() >= PICTURES_MOST { c.pictures.clear() }
                 c.pictures.insert(move href, move p)
+            } else {
+                c.missed.push(href.clone())
+                c.app.input(now, .Lost { path: move href })
             }
         }
         .Sound { href, bytes } => c.loaded_sound(href, move bytes, now)
@@ -255,7 +260,11 @@ pub fn Client.calm(mut c: Client, now: i64, mut cmds: ui.Cmds<host.desk.Msg>) ne
             .Browse { href } => if app.desktop.at_home(c.app.s.core, href) is .Some(link) { c.app.input(now, .Desk(.Link { href: link })) } else if href.starts_with("/") { c.fetch(move href, .Save) } else { c.tasks.push(.Browse { href: move href }) }
         }
     }
-    for n in c.desk.needs(c.app.screen.root) {
+    let needs = c.desk.needs(c.app.screen.root)
+    for href in std.mem.replace(mut c.missed, []) {
+        if needs.any({ n => n.href == href }) { c.missed.push(href.clone()) } else { let _ = c.asked.remove(href) }
+    }
+    for n in needs {
         if !c.pictures.contains(n.href) && c.asked.insert(n.href.clone()) { c.orders.push(.Picture { href: n.href.clone(), token: c.token.clone() }) }
     }
 }

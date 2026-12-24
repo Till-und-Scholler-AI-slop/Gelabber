@@ -207,6 +207,15 @@ test "a sound is fetched once with the session, begins where the person wants it
     assert c.sound.is_empty()
 }
 
+test "a picture that did not come is told to the client, and is asked for again once it is wanted anew" {
+    let c = start(Kept {}, "abc")
+    let href = "/api/files/7?small=1"
+    let _ = c.asked.insert(href.clone())
+    c.news(.Picture { href: href.clone(), picture: .None })
+    assert c.app.s.messages.files.lost.contains(href)
+    assert !c.asked.contains(href) && c.missed.is_empty()
+}
+
 test "a recorded file goes to the server from this computer, and is deleted once nobody needs it" {
     let c = start(Kept {}, "abc")
     c.orders.clear()

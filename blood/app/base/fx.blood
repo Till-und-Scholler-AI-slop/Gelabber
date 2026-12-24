@@ -31,6 +31,8 @@ pub enum Input {
     Drag { over: bool }
     /// Files were dropped where nothing takes them.
     Stray
+    /// The picture at this address did not come.
+    Lost { path: str }
     Call(CallTold)
     /// Whether the open conversation is scrolled to its newest message. Told when it changes.
     Newest { newest: bool }

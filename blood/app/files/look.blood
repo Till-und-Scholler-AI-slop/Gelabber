@@ -15,6 +15,7 @@ pub fn looks() -> Vec<kit.Look> {
 fn own_looks() -> Vec<kit.Look> { [
     kit.Look { name: "files-grid", is: kit.Style { row: true, wrap: true, max_w: 480, gap: 8 } }
     kit.Look { name: "files-seat", is: kit.Style {} }
+    kit.Look { name: "files-one", is: kit.Style { w: .Fill } }
     kit.Look { name: "files-picture", is: kit.Style { radius: .Lg, bg: .Field } }
     kit.Look { name: "files-image", is: kit.Style { radius: .Lg } }
     kit.Look { name: "files-more", is: kit.Style { row: true, h: .Px(36), pad: kit.sides(12, 6), align: .Center, radius: .Lg, bg: .Raised, ink: .Text, text: .Head, pin: .BottomEnd } }
@@ -23,6 +24,9 @@ fn own_looks() -> Vec<kit.Look> { [
     kit.Look { name: "files-ground", is: kit.Style { row: true, radius: .Md, bg: .Raised } }
     kit.Look { name: "files-alt", is: kit.Style { w: .Fill, text: .Read, max_h: 240, scroll: true } }
     kit.Look { name: "files-cover", is: COVER }
+    kit.Look { name: "files-lost", is: kit.Style { gap: 4, align: .Center, justify: .Center, radius: .Lg, bg: .Field, line: .Line, ink: .Muted } }
+    kit.Look { name: "files-lost-text", is: kit.Style { text: .Label } }
+    kit.Look { name: "files-lost-row", is: kit.Style { row: true, gap: 4, align: .Center } }
     kit.Look { name: "files-card", is: kit.Style { row: true, w: .Fill, max_w: 360, pad: kit.all(12), gap: 12, align: .Center, radius: .Lg, line: .Line, ink: .Text, hover: kit.OVER, pressed: kit.DOWN } }
     kit.Look { name: "files-text", is: kit.Style { w: .Fill, max_w: 720, radius: .Lg, line: .Line, bg: .Panel } }
     kit.Look { name: "files-text-head", is: kit.Style { row: true, w: .Fill, pad: kit.sides(12, 8), gap: 8, align: .Center } }
