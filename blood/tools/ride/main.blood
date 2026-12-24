@@ -107,7 +107,7 @@ fn second_life() -> Vec<Do> {
     [
         .Press { name: "neue-fotos" }, .Says { text: "Von unterwegs" }, .Says { text: hello(TALK) }
         .Climb { until: "Mit Bild" }, .Pictures, .Shot { name: "back" }
-        .Press { name: "Dein Konto" }, .Press { name: "Abmelden" }, .Has { name: "Abmelden?" }, .Press { name: "Abmelden" }, .Has { name: "Anmelden" }
+        .Press { name: "Dein Konto" }, .Press { name: "Abmelden" }, .Has { name: "Anmelden" }
     ]
 }
 

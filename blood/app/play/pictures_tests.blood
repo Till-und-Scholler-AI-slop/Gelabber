@@ -536,7 +536,7 @@ test "APP-042 the header names a Live on this server and leads to it" {
     }
 }
 
-test "VOX-111 watching from outside joins muted and without a camera, and in another call it only opens the channel" {
+test "watching from outside joins muted and without a camera, and in another call it only opens the channel" {
     let s = sample()
     let (mira, lounge) = (s.mira, s.lounge)
     s.fake.sit(mira, lounge, model.Call.State { live: true })
@@ -546,4 +546,31 @@ test "VOX-111 watching from outside joins muted and without a camera, and in ano
     let muted = false
     for o in orders(p) { if o is .Join { muted: m, .. } { muted = m } }
     assert joins(p) == 1 && muted && watched(p) == [p.fake.person_seat(mira)] && camera_order(p) is .None
+
+    let t = sample()
+    let (kitchen, hall) = (t.kitchen, t.lounge)
+    t.fake.sit(t.mira, hall, model.Call.State { live: true })
+    let q = Play.start(move t.fake, begin_wide())
+    q.press("Küche")
+    q.press("Beitreten")
+    q.press("allgemein")
+    q.press("Zum Kanal")
+    assert q.app.s.core.room == .Some(hall) && joins(q) == 1 && q.app.s.core.calls.place() == .Some(kitchen)
+}
+
+test "VOX-141 the tile of another person opens all that can be done with them, by its button and by a right click" {
+    for right in [false, true] {
+        for state in [model.Call.State {}, model.Call.State { camera: true }] {
+            let s = sample()
+            let mira = s.mira
+            s.fake.sit(mira, s.lounge, state)
+            let p = joined(move s, begin_wide())
+            let button = p.control(if state.camera { "Mehr: Kamera von Mira Lang" } else { "Mira Lang: Lautstärke und mehr" })
+            if right { p.at(p.app.screen.root.hearer(button, .Context), .Context, "") } else { p.act(button, .Press, "") }
+            assert p.has("Lautstärke") && p.has("Für mich stummschalten") && p.has("Für alle stummschalten") && p.has("Aus dem Anruf entfernen")
+            assert p.has("Kamera ausblenden") == state.camera
+            p.press("Profil")
+            assert p.app.s.core.side == .Some(app.base.Side.Profile(mira))
+        }
+    }
 }
