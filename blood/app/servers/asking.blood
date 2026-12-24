@@ -110,7 +110,8 @@ fn enter(mut s: State, mut c: app.base.Core) {
         }
         .Invite { code } => {
             if s.into.typed != code { s.into = Coming { typed: move code }; }
-            if s.into.card is .None { check_pasted(mut s, mut c) }
+            // Nobody answers a question from before signing in, and `busy` would then keep the next one back.
+            if s.into.card is .None && !(c.session is .Out) { check_pasted(mut s, mut c) }
         }
         .Discover { .. } => look_around(mut s, mut c)
         .Overview(id) => {
