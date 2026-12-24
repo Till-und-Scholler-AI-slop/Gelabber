@@ -481,6 +481,44 @@ test "OPS-103 the page is asked for each time, its files carry their build in th
     }
 }
 
+test "OPS-091 pages, API, files, health and live connections share one address; only a live one stays however long it takes" {
+    provide { Sims } {
+        std.sim.Env.seed(1)
+        provide { Host, sql.sqlite.Memory } {
+            let e = with_web(srv.live.Settings { files: "/data/files" })?
+            defer e.close()
+            let token = register(mut e, "till")?
+            let till = edge.client.Person.new(PORT, token)
+            defer till.close()
+            settle_down(mut e, mut till)?
+            let w = edge.client.Wire.connect(PORT)?
+            defer w.close()
+            assert ask(mut e, mut w, "GET", "/", "", "", [])?.field("Content-Type") == "text/html; charset=utf-8"
+            let up = ask(mut e, mut w, "POST", "/api/files?name=a.gif", token, "Content-Type: image/gif\r\n", picture(200))?
+            assert up.status == 201
+            let f = std.json.decode<model.File>(up.text())?
+            assert ask(mut e, mut w, "GET", "/api/files/${f.id.n}", token, "", [])?.body == picture(200)
+            for path in ["/health", "/ready"] { assert ask(mut e, mut w, "GET", path, "", "", [])?.status == 200 }
+
+            // Half a request, and after it nothing more.
+            let stuck = edge.client.Wire.connect(PORT)?
+            defer stuck.close()
+            stuck.talk.write(std.bytes.of_str("POST /api/files?name=x HTTP/1.1\r\nHost: test\r\nCookie: sid=$token\r\nContent-Length: 100\r\n\r\nhalf"))
+            for _ in 0..5 {
+                stuck.pump()
+                e.turn(5)?
+            }
+            assert std.sys.Fs.list("/data/files")?.len() == 2
+            for _ in 0..600 {
+                e.turn(1000)?
+                till.step()
+            }
+            assert std.sys.Fs.list("/data/files")?.len() == 1
+            assert e.sockets() == 1 && till.welcomes == 1 && till.returns == 0
+        }
+    }
+}
+
 test "OPS-091 text files travel packed to a browser that can unpack them" {
     provide { Sims } {
         std.sim.Env.seed(1)

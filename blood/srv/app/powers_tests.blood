@@ -155,18 +155,19 @@ test "SRV-088 MSG-129 without the right to the history a room starts when somebo
         let s = stage()?
         let (till, eva, server, room) = (s.till.clone(), s.eva.clone(), s.server, s.text)
         let old = write(mut s, till, "k1", "Before", [])?
-        let _ = ask(mut s, till, .Message(.Pin { id: old.id }))?
         std.sys.Clock.sleep(std.time.seconds(1))
+        let _ = ask(mut s, till, .Message(.Pin { id: old.id }))?
         s.world.act<()>(.None) { mut w => w.put_member(server, eva.user, srv.live.now_ms())? }?
         std.sys.Clock.sleep(std.time.seconds(1))
         let _ = ask(mut s, till, .Message(.Send { key: "k2", room, text: "After", answers: .Some(model.Message.Answer { id: old.id }) }))?
         assert texts(mut s, eva, .Newest)? == ["Before", "After"]
+        assert ask(mut s, eva, .Message(.Read { room, part: .Newest }))? is .Message(.Page { new_pin: sees, .. }) && sees
         all_may(mut s, .ReadHistory, false)?
         assert texts(mut s, eva, .Newest)? == ["After"]
         assert (try ask(mut s, eva, .Message(.Read { room, part: .Around(old.id) }))) == .Err(.Missing)
         assert (try ask(mut s, eva, .Message(.React { id: old.id, emoji: "👍" }))) == .Err(.Missing)
-        let .Message(.Page { messages, .. }) = ask(mut s, eva, .Message(.Read { room, part: .Newest }))? else { assert false }
-        assert messages[0].answers is .Some(a) && a.what == .Hidden && a.text == "" && a.author is .None
+        let .Message(.Page { messages, new_pin, .. }) = ask(mut s, eva, .Message(.Read { room, part: .Newest }))? else { assert false }
+        assert messages[0].answers is .Some(a) && a.what == .Hidden && a.text == "" && a.author is .None && !new_pin
         assert ask(mut s, eva, .Message(.Pins { room }))? is .Message(.Pins { messages: pins, .. }) && pins.is_empty()
         let _ = give(mut s, eva, [.ReadHistory])?
         assert texts(mut s, eva, .Newest)? == ["Before", "After"]

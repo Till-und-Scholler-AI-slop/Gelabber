@@ -1,0 +1,140 @@
+/// What one person sets on a server, on the screens of the others.
+namespace app.real
+
+fn Town.room(t: Town, name: str) -> model.Room {
+    for r in t.server.world.rooms.values() { if r.name == name { return r.clone() } }
+    assert false
+}
+
+fn Town.goes(mut t: Town, d: u64, to: app.base.Place) needs { sql.Db, jobs.Jobs, std.sys.Clock, std.sys.Random, std.sys.Fs } { t.tell(d, .Went { path: to.path() }) }
+
+/// Opens the page that says who sees the channel, writes in it and speaks in it.
+fn Town.to_access(mut t: Town, d: u64, name: str) needs { sql.Db, jobs.Jobs, std.sys.Clock, std.sys.Random, std.sys.Fs } {
+    let r = t.room(name)
+    let .Some(server) = r.server else { assert false }
+    t.goes(d, .Settings { of: .Room { server, room: r.id }, section: "access" })
+}
+
+fn Town.choose(mut t: Town, d: u64, group: str, name: str) needs { sql.Db, jobs.Jobs, std.sys.Clock, std.sys.Random, std.sys.Fs } {
+    let root: view view.Node = t.on[d].app.screen.root
+    let .Some(g) = root.at(root.find(.Group, group)) else { assert false }
+    let hit = g.find(.Radio, name)
+    assert hit != 0
+    t.at(d, hit, .Press, "")
+}
+
+/// Lets a person or a role into the channel and closes the list of the others.
+fn Town.adds(mut t: Town, d: u64, name: str) needs { sql.Db, jobs.Jobs, std.sys.Clock, std.sys.Random, std.sys.Fs } {
+    t.press(d, "Hinzufügen")
+    t.press(d, name)
+    let list = t.on[d].app.top_layer()
+    if list != 0 { t.at(d, list, .Dismiss, "") }
+    t.press(d, "Speichern")
+}
+
+fn Town.on_message(mut t: Town, d: u64, text: str, e: view.Event, key: str) needs { sql.Db, jobs.Jobs, std.sys.Clock, std.sys.Random, std.sys.Fs } {
+    let id = app.play.article(t.on[d].app.screen.root, text)
+    assert id != 0
+    t.at(d, id, e, key)
+}
+
+/// Whether this device gets the file behind the link.
+fn Town.gets(mut t: Town, d: u64, link: str) -> bool needs { sql.Db, jobs.Jobs, std.sys.Clock, std.sys.Random, std.sys.Fs } {
+    t.fetch(d, link)
+    t.on[d].got is .Some(_)
+}
+
+test "MSG-071 OPS-151 SRV-062 SRV-113 MSG-025 a file opens for whoever may read its message, as long as both are there" {
+    provide { World } {
+        let t = Town.open(settings())?
+        advance(NOW)
+        let (a, b) = t.two()?
+        t.at(a, app.play.control(t.on[a].app.screen.root, "Datei anhängen"), .Files, app.play.one_file("plan.txt"))
+        t.type_into(a, "Nachricht an #ideen", "Der Plan")
+        t.press(a, "Senden")
+        let name = "Herunterladen: plan.txt"
+        assert t.says(b, "Der Planplan.txt${UPLOADED.len()} B$UPLOADED") && t.has(b, name)
+        let link = t.leads(b, name)
+        assert t.gets(b, link) && t.on[b].got is .Some(f) && f.0.name == "plan.txt"
+        // Neither somebody who is not on the server nor somebody who is not signed in.
+        let c = t.visit(browser("/"))
+        t.wait(61_000)
+        t.join(c, "Cleo")?
+        let d = t.visit(browser("/"))
+        assert !t.gets(c, link) && !t.gets(d, link)
+
+        // The channel closes, and its file with it.
+        t.to_access(a, "ideen")
+        t.choose(a, "Wer sieht den Kanal", "Nur bestimmte")
+        t.press(a, "Speichern")
+        assert !t.has(b, "ideen") && !t.gets(b, link) && t.gets(a, link)
+        t.adds(a, "Bert")
+        assert t.has(b, "ideen") && t.gets(b, link)
+
+        // A role opens it as well, and its page says so.
+        let server = t.room("ideen").server ?? model.Id<model.Server> { n: 0 }
+        t.goes(a, .Settings { of: .Server { server }, section: "roles" })
+        t.press(a, "Rolle erstellen")
+        t.type_into(a, "Name", "Köche")
+        t.press(a, "Erstellen")
+        t.to_access(a, "ideen")
+        t.adds(a, "Köche")
+        t.goes(a, .Settings { of: .Server { server }, section: "roles" })
+        t.press(a, "Köche, 0 Mitglieder")
+        t.press(a, "Sichtbarkeit")
+        assert t.says(a, "ideenSchaltet freiDarf schreiben")
+
+        // The author takes the file out of the message, and then nobody has it any more.
+        t.goes(a, .Room { server, room: t.room("ideen").id })
+        t.on_message(a, "Der Plan", .Key, "e")
+        t.press(a, "Datei entfernen")
+        t.press(a, "Speichern")
+        t.press(b, "ideen")
+        assert t.says(b, "Der Plan") && !t.has(b, name) && !t.gets(b, link) && !t.gets(a, link)
+    }
+}
+
+test "MSG-129 SRV-088 SRV-076 SRV-078 what everybody may do changes on all screens, and who joined late reads only what came later" {
+    provide { World } {
+        let t = Town.open(settings())?
+        advance(NOW)
+        let (a, b) = t.two()?
+        t.on_message(a, "Hallo zusammen", .Context, "")
+        t.press(a, "Anheften")
+        t.press(a, "Anheften")
+        t.wait(61_000)
+        let c = t.visit(browser("/"))
+        t.join(c, "Cleo")?
+        t.let_in("Cleo")?
+        t.press(c, "Sofa")
+        t.press(c, "ideen")
+        assert t.says(c, "Hallo zusammen")
+        let server = t.room("ideen").server ?? model.Id<model.Server> { n: 0 }
+        t.goes(a, .Settings { of: .Server { server }, section: "roles" })
+        t.press(a, "Alle Mitglieder, 3 Mitglieder")
+        t.press(a, "Verlauf lesen")
+
+        let ideas = app.base.Place.Room { server, room: t.room("ideen").id }
+        t.load(c, ideas.path())
+        assert !t.says(c, "Hallo zusammen") && t.says(c, "Nachrichten seit deinem Beitritt am")
+        t.press(c, "Angeheftete Nachrichten")
+        assert t.says(c, "Nichts angeheftet")
+        t.goes(a, ideas)
+        t.on_message(a, "Hallo zusammen", .Context, "")
+        t.press(a, "Antworten")
+        t.type_into(a, "Nachricht an #ideen", "Kommt um acht")
+        t.press(a, "Senden")
+        assert t.says(c, "Kommt um acht") && t.says(c, "Nachricht nicht verfügbar") && !t.says(c, "Hallo zusammen")
+
+        t.goes(a, .Settings { of: .Server { server }, section: "roles" })
+        t.press(a, "Alle Mitglieder, 3 Mitglieder")
+        t.press(a, "Kanäle sehen")
+        assert t.says(a, "2 Mitglieder sehen dann keinen Kanal mehr.") && t.has(b, "ideen")
+        t.press(a, "Ausschalten")
+        for d in [b, c] { assert !t.has(d, "ideen") && !t.says(d, "Kommt um acht") }
+        t.press(a, "Kanäle sehen")
+        t.press(a, "Verlauf lesen")
+        t.load(c, ideas.path())
+        assert t.says(c, "Hallo zusammen") && t.says(c, "Kommt um acht")
+    }
+}

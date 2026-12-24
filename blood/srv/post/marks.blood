@@ -118,9 +118,12 @@ priv fn seen_pins_ms(who: model.Id<model.User>, room: model.Id<model.Room>) -> i
     sql"SELECT at_ms FROM pins_seen WHERE user = $who AND room = $room".scalar_opt<i64>()? ?? 0
 }
 
+/// Whether something was pinned since they looked that they may read, in a room where they read from `from` on.
 /// The index of the pins is their message, but a room has at most fifty.
-priv fn has_new_pin(who: model.Id<model.User>, room: model.Id<model.Room>) -> bool needs { sql.Db } fails { sql.Error } {
-    let newest: i64 = 0
-    for p in sql"SELECT message, at_ms FROM pins WHERE room = $room".query_as<Pin>()? { newest = std.num.max(newest, p.at_ms) }
-    newest > 0 && newest > seen_pins_ms(who, room)?
+priv fn has_new_pin(who: model.Id<model.User>, room: model.Id<model.Room>, from: i64) -> bool needs { sql.Db } fails { sql.Error } {
+    let seen = seen_pins_ms(who, room)?
+    for p in sql"SELECT message, at_ms FROM pins WHERE room = $room".query_as<Pin>()? {
+        if p.at_ms > seen && row_at(p.message)? is .Some(r) && r.made_ms >= from && is_for(r, who) { return true }
+    }
+    false
 }
