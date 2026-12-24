@@ -130,4 +130,5 @@ priv fn tick(mut w: srv.live.World) needs { sql.Db, std.sys.Clock, std.sys.Fs } 
 /// Once a second, for what has to happen at its time. It has to cost nothing while nothing is due.
 priv fn every_second(mut w: srv.live.World, now: i64) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
     srv.calls.beat(mut w, now)?
+    srv.push.beat(mut w)?
 }

@@ -1,0 +1,130 @@
+/// Calls and Lives, told to people whose app is closed.
+namespace srv.push
+
+/// Somebody sits down in a voice channel.
+priv fn sit(mut s: srv.live.Stage, who: srv.live.Actor, room: model.Id<model.Room>) -> model.Seat needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let seat = model.Seat { id: s.world.new_id(), room, user: who.user }
+    let now = srv.live.now_ms()
+    s.world.act<()>(.None) { mut w => w.give_seat(srv.live.Sitting { seat: seat.clone(), sign_in: who.sign_in, rights: model.Call.Rights {}, asked_ms: now, active_ms: now }) }?
+    s.world.act<()>(.None) { mut w => w.call_news(.Joined(seat.clone()), now) }?
+    seat
+}
+
+priv fn rise(mut s: srv.live.Stage, seat: model.Seat) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    s.world.act<()>(.None) { mut w => w.call_news(.Left { seat: seat.clone(), why: .Left }, srv.live.now_ms()) }?
+}
+
+priv fn shows(mut s: srv.live.Stage, seat: model.Seat, live: bool) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    s.world.act<()>(.None) { mut w => w.call_news(.Changed { seat: seat.clone(), now: model.Call.State { live } }, srv.live.now_ms()) }?
+}
+
+/// What goes out for it, and what is taken back within the next second.
+priv fn hears(mut s: srv.live.Stage) -> Vec<model.Notify.Push> needs { sql.Db, std.sys.Clock } fails { sql.Error, std.json.Bad } {
+    s.world.act<()>(.None) { mut w => beat(mut w)? }?
+    let all: Vec<model.Notify.Push> = []
+    for p in out(mut s)? { all.push(says(p)?) }
+    all
+}
+
+priv fn chooses(mut s: srv.live.Stage, who: srv.live.Actor, cmd: model.Notify.Command) needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    s.world.act<()>(.None) { mut w => let _ = srv.notify.handle(mut w, who, cmd.clone())? }?
+}
+
+test "MSG-196 VOX-222 a call that begins is pushed to who asked for it on that server, once in 10 minutes, and taken back at its end" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let (till, rafi, voice) = (s.till.clone(), s.rafi.clone(), s.voice)
+        let here = model.Notify.Place.Server(s.server)
+        follows(mut s, rafi, device("push.example.org/1"))?
+        // Nobody hears of it who did not ask.
+        let seat = sit(mut s, till, voice)?
+        assert hears(mut s)?.is_empty()
+        rise(mut s, seat)?
+        chooses(mut s, rafi, .Choose(model.Notify.Choice { place: here.clone(), calls: true, level: .Some(.Nothing) }))?
+        pass(600)
+        let first = sit(mut s, till, voice)?
+        let got = out(mut s)?
+        assert got.len() == 1 && got[0].parcel.urgent && got[0].parcel.keep_s == 600
+        let tag = "call.${voice.n}"
+        assert says(got[0])? == .Show { tag: tag.clone(), title: "till · Home", body: "Began a call in Living room", path: "/s/${s.server.n}/c/${voice.n}" }
+        assert hears(mut s)?.is_empty()
+        rise(mut s, first)?
+        assert hears(mut s)? == [.Read { tag, upto: 0 }]
+        assert hears(mut s)?.is_empty()
+        // Whoever drops out and comes back does not ring twice.
+        let again = sit(mut s, till, voice)?
+        assert hears(mut s)?.is_empty()
+        rise(mut s, again)?
+        pass(600)
+        chooses(mut s, rafi, .Prefs(model.Notify.Prefs { hide: true }))?
+        let hidden = sit(mut s, till, voice)?
+        let short = hears(mut s)?
+        assert short.len() == 1 && short[0] is .Show { title, body, .. } && title == "till is in a voice channel" && body.is_empty()
+        rise(mut s, hidden)?
+        let _ = hears(mut s)?
+        // Not while the server is muted, not to somebody who uses the app, and not without the right to join.
+        pass(600)
+        chooses(mut s, rafi, .Choose(model.Notify.Choice { place: here.clone(), calls: true, muted_ms: .Some(model.FOREVER_MS) }))?
+        let muted = sit(mut s, till, voice)?
+        assert hears(mut s)?.is_empty()
+        rise(mut s, muted)?
+        chooses(mut s, rafi, .Choose(model.Notify.Choice { place: here.clone(), calls: true }))?
+        pass(600)
+        looks(mut s, rafi, true, .None)
+        let seen = sit(mut s, till, voice)?
+        assert hears(mut s)?.is_empty()
+        rise(mut s, seen)?
+        looks(mut s, rafi, false, .None)
+        pass(600)
+        s.limit(voice, [], [till.user])?
+        let closed = sit(mut s, till, voice)?
+        assert hears(mut s)?.is_empty()
+        rise(mut s, closed)?
+    }
+}
+
+test "MSG-197 APP-227 a Live is pushed to who hears everything there, or as they chose for the server, once in half an hour" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let (till, rafi, voice) = (s.till.clone(), s.rafi.clone(), s.voice)
+        let here = model.Notify.Place.Server(s.server)
+        follows(mut s, rafi, device("push.example.org/1"))?
+        let seat = sit(mut s, till, voice)?
+        shows(mut s, seat, true)?
+        let tag = "live.${s.server.n}.${till.user.n}"
+        assert hears(mut s)? == [.Show { tag: tag.clone(), title: "till · Home", body: "Is live in Living room", path: "/s/${s.server.n}/c/${voice.n}" }]
+        shows(mut s, seat, false)?
+        assert hears(mut s)? == [.Read { tag, upto: 0 }]
+        shows(mut s, seat, true)?
+        assert hears(mut s)?.is_empty()
+
+        // Each round is another half hour, with another choice.
+        let account = model.Notify.Prefs {}
+        let (on, off) = (Option<bool>.Some(true), Option<bool>.Some(false))
+        let rounds: Vec<(model.Notify.Prefs, model.Notify.Choice, bool)> = [
+            (account, model.Notify.Choice { place: here.clone(), lives: off }, false)
+            (account, model.Notify.Choice { place: here.clone(), level: .Some(.Mentions) }, false)
+            (account, model.Notify.Choice { place: here.clone(), level: .Some(.Nothing), lives: on }, true)
+            (account, model.Notify.Choice { place: here.clone(), lives: on, muted_ms: .Some(model.FOREVER_MS) }, false)
+            (model.Notify.Prefs { lives: false }, model.Notify.Choice { place: here.clone() }, false)
+            (model.Notify.Prefs { lives: false }, model.Notify.Choice { place: here.clone(), lives: on }, true)
+        ]
+        for (prefs, choice, told) in rounds {
+            shows(mut s, seat, false)?
+            chooses(mut s, rafi, .Prefs(prefs))?
+            chooses(mut s, rafi, .Choose(choice.clone()))?
+            pass(1800)
+            let _ = hears(mut s)?
+            shows(mut s, seat, true)?
+            assert (hears(mut s)?.len() == 1) == told
+        }
+        // Whoever sits in a call of the server has the app open.
+        shows(mut s, seat, false)?
+        pass(1800)
+        let _ = hears(mut s)?
+        let mine = sit(mut s, rafi, voice)?
+        shows(mut s, seat, true)?
+        assert hears(mut s)?.is_empty()
+        rise(mut s, mine)?
+    }
+}

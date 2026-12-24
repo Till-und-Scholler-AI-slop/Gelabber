@@ -128,6 +128,8 @@ pub fn next(mut w: srv.live.World) -> bool needs { sql.Db, std.sys.Clock } fails
         .Read { user, room, upto } => read(mut w, user, room, upto)?
         .Reacted { to, room, message, emoji, by, others } => reacted(mut w, to, room, message, emoji, by, others)?
         .Official { to, text, id } => official(mut w, to, text, id.n)?
+        .CallBegan { room, by } => in_voice(mut w, room, by, false)?
+        .WentLive { room, by } => in_voice(mut w, room, by, true)?
     }
     true
 }

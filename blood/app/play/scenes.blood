@@ -142,6 +142,7 @@ pub fn scenes() -> Vec<str> {
         "notify"
         "notify-menu"
         "settings-notify"
+        "server-notify"
         "inbox"
         "inbox-mentions"
         "search"
@@ -383,6 +384,7 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
         "mod-safety" | "mod-pause" => "$home/settings/safety"
         "flags" | "flags-none" => "$home/settings/flags"
         "mod-audit" => "$home/settings/audit"
+        "server-notify" => "$home/settings/notifications"
         "roles-pick" => "/"
         _ => if name.starts_with("roles") { "$home/settings/roles" } else { address(name, entry) }
     }
