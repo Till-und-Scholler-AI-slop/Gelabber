@@ -27,6 +27,9 @@ pub fn tables() -> store.Tables {
 
 pub fn start(w: srv.live.World) -> model.Gif.Start { model.Gif.Start { on: is_on(w) } }
 
+/// Whether an address belongs to the service or to its pictures.
+pub fn asks(url: str) -> bool { url.starts_with(SERVICE) || url.starts_with(cards.GIF_FILES) }
+
 priv fn is_on(w: srv.live.World) -> bool { !w.settings.gif_key.is_empty() }
 
 pub fn handle(mut w: srv.live.World, who: srv.live.Actor, move cmd: model.Gif.Command) -> srv.live.Answer needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
@@ -100,7 +103,10 @@ priv fn search(mut w: srv.live.World, who: srv.live.Actor, text: str, page: u32)
     let old = sql"SELECT body FROM gif_answers WHERE question = $name AND until_ms > $now".scalar_opt<str>()?
     if old is .Some(body) {
         let kept: Option<Stored> = try std.json.decode<Stored>(body)
-        if kept is .Some(k) { return .Yes(.Gif(.Page { gifs: k.gifs.clone(), more: k.more })) }
+        if kept is .Some(k) {
+            w.meters.count("gelabber_cache_total{cache=\"gifs\",result=\"hit\"}")
+            return .Yes(.Gif(.Page { gifs: k.gifs.clone(), more: k.more }))
+        }
     }
     if w.job_done() is .Some(.Told(told)) {
         let a = heard(mut w, told)?
@@ -116,6 +122,7 @@ priv fn search(mut w: srv.live.World, who: srv.live.Actor, text: str, page: u32)
         return .Yes(.Gif(.Page { gifs, more }))
     }
     check_pause(w)?
+    w.meters.count("gelabber_cache_total{cache=\"gifs\",result=\"miss\"}")
     let values: Vec<(str, str)> = [("page", "$page"), ("per_page", "$PER_PAGE"), ("customer_id", stranger(w, who)), ("content_filter", filter(w))]
     if !text.is_empty() { values.push(("q", text.clone())) }
     .Later(.Ask(question(w, if text.is_empty() { "trending" } else { "search" }, values)))

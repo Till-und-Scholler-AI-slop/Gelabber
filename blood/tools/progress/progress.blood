@@ -51,10 +51,15 @@ pub fn is_id(word: str) -> bool {
 const CLIENT: [str; 4] = ["app/", "view/", "kit/", "lang/"]
 const SERVER: [str; 7] = ["srv/", "edge/", "store/", "jobs/", "rights/", "upload/", "host/gelabber/"]
 
+/// Pages that the server draws whole, so a test reads there what a person sees, and the real client in
+/// front of the real server.
+const BOTH: [str; 2] = ["srv/pages/", "app/real/"]
+
 /// The sides that a test in this file can show. `app/play` has a server that only pretends. What belongs to
 /// neither list is shared by both, or drives both.
 pub fn sides(path: str) -> Vec<str> {
     let p = if path.starts_with("./") { path[2..path.len()].clone() } else { path.clone() }
+    if BOTH.any({ d => p.starts_with(d) }) { return ["client", "server"] }
     if CLIENT.any({ d => p.starts_with(d) }) { return ["client"] }
     if SERVER.any({ d => p.starts_with(d) }) { return ["server"] }
     ["client", "server"]
@@ -67,7 +72,7 @@ fn missing_side(f: Function, tested: Set<str>) -> Option<str> {
 }
 
 /// What a test begins with, and a step of a test against the real server.
-const BEGINS: [str; 3] = ["test \"", "test('", "await step('"]
+const BEGINS: [str; 4] = ["test \"", "test('", "it('", "await step('"]
 
 /// The ids at the start of every test title in a Blood or JavaScript source, each alone and with the sides
 /// that the file can show.

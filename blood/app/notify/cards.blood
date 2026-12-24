@@ -22,7 +22,7 @@ fn card(x: Card, c: app.base.Core, mut b: view.Build<Msg>) {
     if t.user is .Some(id) { kit.face(mut b, kit.Face { name: c.person(id), id: id.n, size: 40, picture: c.picture_of(id), on: .Raised }) }
     b.enter(view.Node { kind: .Col, look: "card-words" })
     b.enter(view.Node { kind: .Row, look: "card-head" })
-    b.words(.Para, "card-title", title)
+    b.words(.Para, if hides || t.place.is_empty() && t.text.is_empty() { "card-alone" } else { "card-title" }, title)
     if x.count > 1 { b.words(.Para, "card-count", lang.notify.number(x.count)) }
     b.leave()
     if !hides && !t.place.is_empty() { b.words(.Para, "card-place", t.place) }
