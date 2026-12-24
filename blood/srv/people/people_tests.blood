@@ -183,7 +183,7 @@ test "ACC-198 who may ask: everyone, shared servers and the code, only the code,
     }
 }
 
-test "ACC-178 ACC-186 a friend code reads in any spelling, stays the same, and ends when a new one is made" {
+test "ACC-178 ACC-185 ACC-186 a friend code reads in any spelling, stays the same, and ends when a new one is made" {
     provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
         let s = srv.live.Stage.open([tables()])?
         let (till, eva) = (s.till.clone(), s.eva.clone())

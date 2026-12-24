@@ -46,6 +46,16 @@ test "APP-164 APP-167 a document that a device could not draw is refused" {
             model.Look.Doc { own: [model.Theme { runs: [model.Theme.Run { of: .Accent, to: 1, angle: 17 }], ..mine("own-1") }] }
         ]
         for d in wrong { assert put(mut s, rafi, d) is .Some(.Bad { field: .Theme | .Name, .. }) }
-        assert put(mut s, rafi, model.Look.Doc { active: "system", light: "rose-pine", dark: "nord" }) is .None
+    }
+}
+
+test "APP-162 APP-166 the two themes of the system and the switch for the colours of servers are kept, and told to all devices" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = srv.live.Stage.open([tables()])?
+        let rafi = s.rafi.clone()
+        let doc = model.Look.Doc { active: "system", light: "rose-pine", dark: "nord", server_accents: false }
+        assert put(mut s, rafi, doc) is .None
+        let kept = start(rafi)?
+        assert kept == model.Look.Doc { revision: 1, ..doc } && s.heard(rafi)? == [model.Event.Look(.Changed(kept.clone()))]
     }
 }
