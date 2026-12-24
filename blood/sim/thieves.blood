@@ -51,7 +51,9 @@ struct Within { id: model.Id<model.Room> }
 
 /// Whether a command names something this person may not even see.
 fn is_foreign(e: edge.Edge, user: model.Id<model.User>, c: model.Command) -> bool needs { sql.Db } fails { sql.Error } {
-    for id in ids_in(std.json.encode(c)) { if place_of(e, id)? is .Some(spot) && !sees(e, user, spot) { return true } }
+    // Which message a page lies around is only a moment, and the answer has nothing of the message.
+    let ids: Vec<i64> = if c is .Message(.Read { room, .. }) { [room.n] } else { ids_in(std.json.encode(c)) }
+    for id in ids { if place_of(e, id)? is .Some(spot) && !sees(e, user, spot) { return true } }
     false
 }
 

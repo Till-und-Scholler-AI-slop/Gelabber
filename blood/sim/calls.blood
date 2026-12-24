@@ -118,6 +118,9 @@ priv fn send_out(mut t: Town) needs { Works } {
 /// A media server waits a while for a device that says nothing any more, and so does a device for it.
 const PATIENCE_MS: i64 = 60_000
 
+/// `call.ANSWERS_WITHIN` and the time to connect again.
+const SILENCE_MS: i64 = 15_000
+
 /// Whether every seat has its device and every device its seat.
 fn is_settled(t: Town, e: edge.Edge) -> bool {
     let seats = e.app.world.sittings()
@@ -156,11 +159,21 @@ fn check_calls(mut t: Town, mut e: edge.Edge) needs { Works } fails { std.sys.Io
         let mine = h.people.len() + 1
         let there = e.app.world.sittings_in(h.seat.room).len()
         if mine != there { t.report.bad.push("${who(t, i)} sees $mine people in the call and the server $there") }
-        t.devices[i].phones[0].loudest.clear()
     }
     for s in seats { if !taken.contains(s.seat.id) { t.report.bad.push("the server keeps a seat for ${s.seat.user.n} that no device sits on") } }
     if t.exchange.nodes[0].seats() != seats.len() { t.report.bad.push("the media server has ${t.exchange.nodes[0].seats()} seats and the server ${seats.len()}") }
     if taken.is_empty() || !t.report.bad.is_empty() { return }
+    // Who slept may take a connection for good that the media server gave up, until it hears nothing for a while.
+    let until = srv.live.now_ms() + SILENCE_MS
+    let wrong = listen_in(mut t, mut e)?
+    while !wrong.is_empty() && srv.live.now_ms() < until { wrong = listen_in(mut t, mut e)? }
+    for w in wrong { t.report.bad.push(w.clone()) }
+}
+
+/// What is wrong with who sees and hears whom.
+priv fn listen_in(mut t: Town, mut e: edge.Edge) -> Vec<str> needs { Works } fails { std.sys.IoError } {
+    let wrong: Vec<str> = []
+    for i in 0..t.devices.len() { if t.devices[i].is_calling() { t.devices[i].phones[0].loudest.clear() } }
     // Long enough for a breath between two sentences and a syllable of everybody.
     pass(mut t, mut e, 3000)?
     for i in 0..t.devices.len() {
@@ -169,15 +182,16 @@ fn check_calls(mut t: Town, mut e: edge.Edge) needs { Works } fails { std.sys.Io
             let .Some(b) = t.devices[j].app.s.core.calls.here else { continue }
             if i == j || a.seat.room != b.seat.room { continue }
             let .Some(p) = a.people.find({ p => p.seat == b.number }) else {
-                t.report.bad.push("${who(t, i)} does not see ${who(t, j)} in the call")
+                wrong.push("${who(t, i)} does not see ${who(t, j)} in the call")
                 continue
             }
             let silent = t.devices[j].app.s.core.is_quiet()
-            if p.user != b.seat.user || p.muted != silent { t.report.bad.push("${who(t, i)} sees ${who(t, j)} otherwise than they are: $p") }
+            if p.user != b.seat.user || p.muted != silent { wrong.push("${who(t, i)} sees ${who(t, j)} otherwise than they are: $p") }
             let should = !silent && b.rights.speak && b.rights.open_mic && a.rights.hear && !t.devices[i].app.s.core.calls.deafened
-            let does = (t.devices[i].phones[0].loudest.lookup(b.number) ?? 0.0) > 0.01
+            let does = t.devices[i].is_calling() && (t.devices[i].phones[0].loudest.lookup(b.number) ?? 0.0) > 0.01
             count(mut t.report.seen, if should { "voices heard" } else { "voices kept away" })
-            if should != does { t.report.bad.push("${who(t, i)} ${if should { "does not hear" } else { "hears" }} ${who(t, j)}: ${a.rights} ${b.rights} $p") }
+            if should != does { wrong.push("${who(t, i)} ${if should { "does not hear" } else { "hears" }} ${who(t, j)}: ${a.rights} ${b.rights} $p") }
         }
     }
+    wrong
 }
