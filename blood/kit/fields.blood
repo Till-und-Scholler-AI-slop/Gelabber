@@ -2,7 +2,7 @@ namespace kit
 
 /// A field with its label above and, below, help or an error. `kind` is that of `view.More.Typing`,
 /// `limit` the most characters: a count appears near it. A secret field has a button that shows it.
-/// `lines` makes it grow with its text up to eight lines.
+/// `lines` makes it grow with its text up to eight lines, and Enter begins a new one.
 pub struct Field { label: str, value: str, fill: str = "", hint: str = "", error: Option<str> = .None, flags: u32 = 0, key: u64 = 0, kind: str = "", limit: u64 = 0, lines: bool = false, mark: str = "" }
 
 pub fn field<Msg: std.Storable>(mut b: view.Build<Msg>, p: Field, move msg: Msg) {
@@ -21,7 +21,7 @@ pub fn field_on<Msg: std.Storable>(mut b: view.Build<Msg>, p: Field, on: Vec<vie
     let hint = p.error.clone() ?? p.hint.clone()
     let more = extras("", "", p.mark)
     if !p.kind.is_empty() { more.push(.Typing { kind: p.kind.clone() }) }
-    let n = view.Node { kind: if p.lines { .Area } else { .Field }, look: if p.flags & view.FIXED != 0 { "field-fixed" } else if p.lines { "field-area" } else { "field-box" }, flags: p.flags | wrong, text: p.value.clone(), label: p.label.clone(), hint: if p.lines { "" } else { hint.clone() }, fill: p.fill.clone(), more: move more, on: on.clone() }
+    let n = view.Node { kind: if p.lines { .Area } else { .Field }, look: if p.flags & view.FIXED != 0 { "field-fixed" } else if p.lines { "field-area" } else { "field-box" }, flags: p.flags | wrong | (if p.lines { view.BREAKS } else { 0 }), text: p.value.clone(), label: p.label.clone(), hint: if p.lines { "" } else { hint.clone() }, fill: p.fill.clone(), more: move more, on: on.clone() }
     if p.flags & view.SECRET != 0 {
         let eye = view.mix(view.key_of(p.label), p.key) | 1
         let shown = b.flipped(eye)

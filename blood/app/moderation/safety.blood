@@ -33,7 +33,7 @@ fn draw_bans(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
     for x in bans {
         let name = c.person(x.user)
         b.enter(view.Node { kind: .Item, look: "mod-row", key: view.mix(x.user.n.to_u64(), 1) | 1 })
-        kit.avatar(mut b, name, x.user.n, 32)
+        kit.face(mut b, c.face(x.user, 32))
         b.el(.Col, "mod-lines") { mut b =>
             b.words(.Para, "mod-name", name)
             let by = if c.people.contains(x.by) { c.person(x.by) } else { "" }

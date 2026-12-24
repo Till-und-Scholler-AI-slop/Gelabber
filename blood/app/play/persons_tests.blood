@@ -29,7 +29,7 @@ fn in_order(words: str, rows: Vec<str>) -> bool {
 test "ACC-165 the menu of a person has their profile first, then what a moderator may do, and the report last" {
     let (p, _) = at_sofa({ _ => })
     let words = menu_at(mut p, "Ada")
-    assert in_order(words, ["Profil", "Nachricht", "Erwähnen", "Freund hinzufügen", "Blockieren", "Nachrichten ansehen", "Auszeit geben", "Vom Server entfernen", "Sperren", "Melden"])
+    assert in_order(words, ["Profil", "Nachricht", "Erwähnen", "Freund hinzufügen", "Blockieren", "Melden", "Nachrichten ansehen", "Auszeit geben", "Vom Server entfernen", "Sperren"])
     p.press("Erwähnen")
     assert p.field(FIELD) == "@Ada " && p.app.screen.root.at(p.control(FIELD)) is .Some(_)
     p.press("Senden")
@@ -117,6 +117,11 @@ test "ACC-187 the page of friends opens on who is online and says in which voice
     for id in [t.mira, t.till] { t.fake.show(id, .Offline, .None) }
     let q = Play.start(move t.fake, app.base.Begin { path: "/d/friends", ..begin_wide() })
     assert q.says("Alle · 3")
+    // Without any friend yet, somebody who asks is what there is to see.
+    let u = sample()
+    u.fake.asks(u.mira)
+    let r = Play.start(move u.fake, app.base.Begin { path: "/d/friends", ..begin_wide() })
+    assert r.has("Annehmen: Mira Lang") && !r.says("Noch keine Freunde")
 }
 
 test "ACC-191 a conversation tells of the anniversary of a friendship, every year on its day" {

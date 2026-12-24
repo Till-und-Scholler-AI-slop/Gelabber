@@ -98,10 +98,12 @@ fn flag(c: app.base.Core, x: model.Report.Flag, mut b: view.Build<Msg>) {
     let key = x.id.n.to_u64()
     b.enter(view.Node { kind: .Item, look: "flag", key: view.mix(key, 1) | 1 })
     b.el(.Row, "flag-head") { mut b =>
-        kit.avatar(mut b, name, author.id.n, 32)
+        kit.face(mut b, c.face_of(author, 32))
         b.el(.Col, "flag-lines") { mut b =>
             b.words(.Para, "flag-name", name)
-            b.words(.Para, "field-hint", lang.reports.place(c.language, room, c.moment(m.made_ms).full(c.language)))
+            // The report holds the name of that time; here the channel is called what everything else calls it.
+            let called = match c.room_at(m.room) { .Some(r) => c.room_name(r), .None => room }
+            b.words(.Para, "field-hint", lang.reports.place(c.language, called, c.moment(m.made_ms).full(c.language)))
         }
         kit.chip(mut b, c.t(lang.reports.reason(x.reason)))
     }

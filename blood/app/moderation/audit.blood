@@ -57,7 +57,7 @@ fn called(c: app.base.Core, u: model.Id<model.User>) -> str { if c.people.contai
 fn entry(c: app.base.Core, e: model.Audit, mut b: view.Build<Msg>) {
     let by = called(c, e.by)
     b.enter(view.Node { kind: .Item, look: "mod-entry", key: view.mix(e.id.n.to_u64(), 1) | 1 })
-    kit.avatar(mut b, by, e.by.n, 32)
+    kit.face(mut b, kit.Face { name: by.clone(), ..c.face(e.by, 32) })
     b.el(.Col, "mod-lines") { mut b =>
         b.words(.Para, "mod-text", lang.audit.sentence(c.language, e.action, by, match e.user { .Some(u) => called(c, u), .None => "" }, e.name))
         for x in e.changes { b.words(.Para, "mod-small", change(c, x)) }

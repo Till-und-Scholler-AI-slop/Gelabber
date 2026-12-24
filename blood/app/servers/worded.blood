@@ -1,0 +1,77 @@
+/// The texts of a server and of its channels that are formatted like a message. Their field shows the names of
+/// channels as people write them, and what is stored holds the tokens behind them.
+namespace app.servers
+
+fn Write.is_formatted(w: Write) -> bool { match w { .Welcome | .Rules | .Topic => true, .Name | .About | .Question | .RoomName => false } }
+
+/// What the field holds for a stored text. A token without a name that leads back to it stays as it is.
+fn as_typed(c: app.base.Core, server: model.Id<model.Server>, text: str) -> str {
+    let out = ""
+    let at: u64 = 0
+    for n in mark.parse(text).nodes {
+        let shown = ""
+        if n.kind is .Room(id) && c.room_at(model.Id<model.Room> { n: id }) is .Some(r) && r.server == .Some(server) { shown = "#${c.room_name(r)}" }
+        if n.kind is .Emoji { id, .. } { for e in c.emoji_of(.Some(server)).all { if e.id.n == id { shown = ":${e.name}:" } } }
+        if shown.is_empty() { continue }
+        out.push(text[at..n.at.from])
+        out.push(shown)
+        at = n.at.to
+    }
+    out.push(text[at..text.len()])
+    out
+}
+
+/// Every `#name` of a channel and `:name:` of an emoji of this server becomes its token. The longest name wins.
+fn as_stored(c: app.base.Core, server: model.Id<model.Server>, text: str) -> str {
+    let out = ""
+    let at: u64 = 0
+    while at < text.len() {
+        let x = text.byte(at)
+        let token = ""
+        let length: u64 = 0
+        if x == '#' {
+            for r in c.rooms {
+                if r.server != .Some(server) || r.kind is .Category || r.kind is .Post { continue }
+                let name = "#${c.room_name(r)}"
+                if name.len() > length && text[at..text.len()].starts_with(name) && ends_at(text, at + name.len()) {
+                    token = "<#${r.id.n}>"
+                    length = name.len()
+                }
+            }
+        } else if x == ':' {
+            for e in c.emoji_of(.Some(server)).all {
+                let name = ":${e.name}:"
+                if text[at..text.len()].starts_with(name) {
+                    token = e.token()
+                    length = name.len()
+                }
+            }
+        }
+        if length == 0 {
+            // Up to the next sign that can begin one.
+            length = 1
+            while at + length < text.len() && text.byte(at + length) != '#' && text.byte(at + length) != ':' { length += 1 }
+            token = text[at..at + length].clone()
+        }
+        out.push(token)
+        at += length
+    }
+    out
+}
+
+/// Whether a name can end here: no letter, digit or hyphen follows.
+fn ends_at(text: str, at: u64) -> bool {
+    if at >= text.len() { return true }
+    let x = text.byte(at)
+    x < 0x80 && x != '-' && x != '_' && !(x >= '0' && x <= '9') && !(x >= 'a' && x <= 'z') && !(x >= 'A' && x <= 'Z')
+}
+
+/// How members will read what is typed.
+fn draw_reading(s: State, c: app.base.Core, server: model.Id<model.Server>, w: Write, mut b: view.Build<Msg>) {
+    let text = s.edit.text(c, w)
+    if text.trim().is_empty() { return }
+    b.el(.Col, "text-reading") { mut b =>
+        b.words(.Para, "field-label", c.t(lang.community.READING))
+        app.text.draw(mut b, c, as_stored(c, server, text), app.text.Reading { key: view.mix(view.key_of(w.key()), 73), big: false })
+    }
+}

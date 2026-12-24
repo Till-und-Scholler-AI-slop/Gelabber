@@ -90,6 +90,7 @@ pub fn draw_share(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
         return
     }
     b.enter(view.Node { kind: .Col, look: "share-page", key: 1 })
+    b.enter(view.Node { kind: .Col, look: "share-body" })
     b.words(.Para, "share-hint", c.t(lang.messages.SHARE_HINT))
     if !x.what.text.is_empty() { b.words(.Quote, "dialog-quote", mark.short_lines(x.what.text, c)) }
     if !x.what.files.is_empty() {
@@ -115,6 +116,7 @@ pub fn draw_share(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
         b.leave()
     }
     b.leave()
-    if list.is_empty() { b.words(.Para, "state-text", c.t(if x.find.trim().is_empty() { lang.messages.SHARE_NOWHERE } else { lang.kit.NOTHING })) }
+    if list.is_empty() { b.words(.Para, "share-hint", c.t(if x.find.trim().is_empty() { lang.messages.SHARE_NOWHERE } else { lang.kit.NOTHING })) }
+    b.leave()
     b.leave()
 }

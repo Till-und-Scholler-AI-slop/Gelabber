@@ -162,7 +162,7 @@ fn Desk.text_field(d: Desk, n: view.Node, s: kit.Style, c: Ctx, r: ui.Rect, mut 
     let asks = n.hears(.Walk)
     v.on_input() { move e =>
         if off { .Pass } else if e.kind is .Wheel { dy, .. } { if c.pane != 0 { .Send(.Scroll { id: c.pane, dy }) } else { .Pass } }
-        else if asks && offered(id, e) is .Some(m) { .Send(m) } else if many && breaks && !(e.mods.cmd || e.mods.ctrl) && e.kind is .Key { key: .Enter, .. } { .Send(.Edit { id, op: .Type { text: "\n" } }) }
+        else if asks && offered(id, e) is .Some(m) { .Send(m) } else if !asks && n.hears(.Take) && plain(e.mods) && e.kind is .Key { key: .Enter, .. } { .Send(.Does { id, event: .Take, text: "" }) } else if many && breaks && !(e.mods.cmd || e.mods.ctrl) && e.kind is .Key { key: .Enter, .. } { .Send(.Edit { id, op: .Type { text: "\n" } }) }
         else if calls && plain(e.mods) && e.kind is .Key { key: .Up, .. } { .Send(.Does { id, event: .Key, text: "ArrowUp" }) } else { typed(id, many, move e, x, y) }
     }
 }
@@ -383,7 +383,7 @@ fn Desk.slider(d: Desk, n: view.Node, s: kit.Style, c: Ctx, r: ui.Rect, mut v: u
         v.end(g)
         return
     }
-    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0, mid - 2.0, r.w, 4.0), fill: d.ink(.Field), radius: 2.0 })
+    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0, mid - 2.0, r.w, 4.0), fill: d.ink(.Outline), radius: 2.0 })
     let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0, mid - 2.0, x + KNOB / 2.0, 4.0), fill: d.ink(if off { .Disabled } else { .AccentText }), radius: 2.0 })
     let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x, mid - KNOB / 2.0, KNOB, KNOB), fill: d.ink(if off { .Disabled } else { .Text }), radius: KNOB / 2.0 })
     v.end(g)

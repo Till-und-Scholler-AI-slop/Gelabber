@@ -310,7 +310,7 @@ test "MSG-161 the search names posts by their title above the messages" {
     p.press("Nachrichten suchen")
     p.type_into("Nachrichten suchen", "Zelt")
     p.wait(1_000)
-    assert p.says("Beiträge") && p.has(TENT)
+    assert p.says("Beiträge") && p.has(TENT) && !p.says("0 Treffer")
     p.press(TENT)
     assert p.has("Nachricht an $TENT")
 }

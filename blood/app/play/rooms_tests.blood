@@ -43,6 +43,14 @@ priv fn with(more: Vec<str>) -> Vec<str> {
     out
 }
 
+test "SRV-056 channels outside of all categories go without a heading if a category has the same name" {
+    let y = yard()
+    let archive = y.archive
+    for r in mut y.s.fake.rooms { if r.id == archive { r.name = "Textkanäle" } }
+    let p = y.play()
+    assert list(p)[0..5] == ["allgemein", "pläne", "fotos-vom-letzten-ausflug-ans-meer", "[Sprachkanäle]", "Wohnzimmer"] && list(p).contains("[Textkanäle]")
+}
+
 test "SRV-044 a copy opens the dialog with the settings of the channel and the next free name" {
     let y = yard()
     for r in mut y.s.fake.rooms { if r.id == y.garden { r.topic = "Was wo wächst"; r.warning = .Spoiler } }
@@ -114,6 +122,7 @@ test "SRV-056 channels move by dragging, by keyboard and by menu, into other cat
     p.press("Archiv")
     now = list(p)
     assert now[now.len() - 2..now.len()] == ["[Archiv]", "pläne"]
+    assert p.fake.done.any({ x => x is .Announce { text, .. } && text == "pläne, Archiv" })
     // Onto a heading.
     p.at(p.control("Projekte"), .Drop, "room:${plans.n} into")
     p.menu_on("Wohnzimmer")
@@ -127,6 +136,11 @@ test "SRV-060 a category moves by dragging, by keyboard and by menu" {
     let y = yard()
     let p = y.play()
     p.at(p.control("Projekte"), .Drop, "category:${y.archive.n} before")
+    assert list(p) == with(["[Archiv]", "[Projekte]", "garten", "Werkstatt"])
+    // The middle of a heading is its place, from below and from above.
+    p.at(p.control("Projekte"), .Drop, "category:${y.archive.n} into")
+    assert list(p) == with(["[Projekte]", "garten", "Werkstatt", "[Archiv]"])
+    p.at(p.control("Projekte"), .Drop, "category:${y.archive.n} into")
     assert list(p) == with(["[Archiv]", "[Projekte]", "garten", "Werkstatt"])
     p.at(p.control("Archiv"), .Nudge, "1")
     assert list(p) == with(["[Projekte]", "garten", "Werkstatt", "[Archiv]"])
@@ -166,6 +180,8 @@ test "SRV-055 a deleted channel leaves the list, and an open one makes room for 
     assert p.says("Alle Nachrichten und Dateien darin gehen für immer verloren.")
     p.press("Kanal löschen")
     assert !p.has("garten") && p.has("Nachricht an #allgemein")
+    // Nobody has to be told what they did themselves.
+    assert p.app.s.core.toasts.is_empty()
 }
 
 test "a refused move says why" {
@@ -345,6 +361,8 @@ test "SRV-046 the topic of a channel stands over its messages in one line, and i
         p.press("Speichern")
         p.tell(.Went { path: "/s/${sofa.n}/c/${general.n}" })
         assert p.says("Alles Wichtige und der Rest")
+        // The start of the channel shows it too, formatted as well.
+        assert p.says("Hier beginnt #allgemein.") && !p.says("**")
         p.press("Thema")
         assert p.says("und der Rest") && p.says("Alles Wichtige")
         let old = p.app.s.core.room_at(general) ?? model.Room { id: general, kind: .Text, name: "" }
@@ -469,4 +487,17 @@ fn people_row(p: Play, name: str) -> view.Node {
 fn find_row(n: view.Node, name: str, mut out: view.Node) {
     if n.look == "members-one" && n.label.starts_with(name) { out = n.clone() }
     for k in n.kids { find_row(k, name, mut out) }
+}
+
+test "SRV-062 a new channel can be for some roles only, and a copy is not asked" {
+    let s = sample()
+    let r = s.roles()
+    let p = Play.start(std.mem.replace(mut s.fake, app.fake.Fake.new(NOW)), begin_wide())
+    p.press("Textkanal erstellen")
+    assert p.says("Wer sieht den Kanal")
+    p.press("Nur bestimmte")
+    p.press("Moderation")
+    p.type_into("Name des Kanals", "Intern")
+    p.press("Erstellen")
+    assert p.app.s.core.rooms.any({ x => x.name == "intern" && x.seen_by is .Some(a) && a.roles == [r.moderation].to_vec() })
 }

@@ -15,7 +15,8 @@ fn calling(c: app.base.Core) -> Vec<model.Talk> {
 /// What stands above the servers: the way to conversations and friends, and those with something new.
 pub fn draw_home(c: app.base.Core, mut b: view.Build<Msg>) {
     let on = b.on(.Press, Msg.Home)
-    let here = c.server.is_none()
+    // Looking for servers has its own tile at the end of the rail.
+    let here = c.server.is_none() && !(c.place is .Discover { .. } | .JoinRequests)
     let new = calling(c)
     let rest: i64 = c.contact.unread
     for i in FACES..std.num.max<u64>(new.len(), FACES) { rest += c.badge(new[i].room).count }

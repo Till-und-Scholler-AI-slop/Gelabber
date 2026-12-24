@@ -46,6 +46,13 @@ fn draw_stir(x: Stir, mut b: view.Build<Msg>) {
 /// Requests to join that the person may answer.
 fn asks_for(c: app.base.Core, server: model.Id<model.Server>) -> u64 { if c.can(server, .ManageJoins) { waiting(c, server).len() } else { 0 } }
 
+/// The name of a tile, with what its marks count.
+fn told_of(c: app.base.Core, x: model.Server, badge: notice.Badge) -> str {
+    let joins = asks_for(c, x.id)
+    let name = named(c, x.name, badge)
+    if joins > 0 { "$name, ${lang.rail.joins(c.language, joins)}" } else { name }
+}
+
 fn draw_joins(n: u64, mut b: view.Build<Msg>) {
     if n == 0 { return }
     b.enter(view.Node { kind: .Row, look: "rail-joins", flags: view.QUIET })

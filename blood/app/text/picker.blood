@@ -4,6 +4,13 @@ namespace app.text
 const WIDE: u64 = 9
 const OFTEN_MOST: u64 = 16
 
+/// The button under a field for one emoji, for whoever does not type one.
+pub fn choose_button<Msg: std.Storable>(mut b: view.Build<Msg>, c: app.base.Core, key: u64, choose: (str) -> Msg) {
+    b.el(.Row, "choose-emoji") { mut b =>
+        kit.popover_button(mut b, kit.Button { label: c.t(lang.messages.CHOOSE_EMOJI), icon: "react", small: true }, key) { mut b => picker(mut b, c, Used {}, .None, key) { x => choose(x) } }
+    }
+}
+
 struct Shelf { title: str, cells: Vec<mark.Glyph> }
 
 /// `key` is that of the popover, `server` the one whose own emoji can be taken. `choose` makes the message for the emoji that was taken.

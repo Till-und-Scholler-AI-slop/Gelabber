@@ -19,6 +19,7 @@ pub const RUNNING: lang.Text = lang.Text { de: "Läuft", en: "Now" }
 pub const GO: lang.Text = lang.Text { de: "Ich bin dabei", en: "I'm going" }
 pub const GOING: lang.Text = lang.Text { de: "Wer dabei ist", en: "Who is going" }
 pub const NEEDS_DAY: lang.Text = lang.Text { de: "Diesen Tag gibt es nicht.", en: "That day does not exist." }
+pub const NEEDS_TITLE: lang.Text = lang.Text { de: "Gib einen Titel ein.", en: "Enter a title." }
 pub const NEEDS_TIME: lang.Text = lang.Text { de: "Schreib die Uhrzeit wie 18:30.", en: "Write the time as 18:30." }
 pub const PAST: lang.Text = lang.Text { de: "Der Beginn muss in der Zukunft liegen.", en: "The start has to be in the future." }
 pub const FAR: lang.Text = lang.Text { de: "Ein Event beginnt höchstens 366 Tage im Voraus.", en: "An event starts at most 366 days ahead." }

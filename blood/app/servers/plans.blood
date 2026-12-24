@@ -138,7 +138,7 @@ fn plan_wrong(s: State, c: app.base.Core, line: PlanLine) -> Option<str> {
     let old: Option<i64> = match f.of { .Some(p) => .Some(p.text.start_ms), .None => .None }
     let no: Option<model.Refusal> = match plan_text(f, c) { .Some(t) => (try t.clean(c.now_ms, old)).err(), .None => .None }
     let text: Option<lang.Text> = match line {
-        .Title => if f.title.trim().is_empty() { return .Some(lang.refusal(c.language, .Bad { field: .Name, why: .Empty })) } else { .None }
+        .Title => if f.title.trim().is_empty() { .Some(lang.plans.NEEDS_TITLE) } else { .None }
         .About => .None
         .StartDay => if lang.read_day(f.start_day) is .None { .Some(lang.plans.NEEDS_DAY) } else { .None }
         .StartTime => {
@@ -199,7 +199,7 @@ fn hear_planned(mut s: State, e: model.Plan.Event, mut c: app.base.Core) {
                 kind: .Server, tag: "plan.${plan.id.n}", title: title, place: c.place_of(plan.room), text: if news is .Moved { plan_time(c, plan) } else { "" }
                 hidden: c.t(lang.plans.HIDDEN), path: if news is .Begins { c.path_of(room) } else { app.base.Place.Overview(plan.server).path() }
                 made_ms: at_ms, direct: true, hold_ms: app.base.HOLD_LONG_MS
-                still: !c.notice.server_rule(plan.server, c.now_ms).announces(true), promised: true
+                still: !c.notice.server_rule(plan.server, c.now_ms).announces(true), promised: true, always: true
             })
         }
     }
@@ -253,7 +253,7 @@ fn draw_plan(c: app.base.Core, p: model.Plan, mut b: view.Build<Msg>) {
             for u in p.going.slice(0, std.num.min(GOING_SHOWN, p.going.len())) {
                 let name = c.person_in(.Some(p.server), u)
                 b.enter(view.Node { kind: .Item, look: "call-item", key: u.n.to_u64(), label: name.clone(), more: [.Tip { text: name.clone() }] })
-                kit.avatar(mut b, name, u.n, 24)
+                kit.face(mut b, c.face(u, 24))
                 b.leave()
             }
             b.leave()

@@ -73,7 +73,7 @@ pub fn room_gone(l: model.Language, name: str) -> str { match l { .German => "De
 pub fn server_gone(l: model.Language, name: str) -> str { match l { .German => "Du bist nicht mehr auf $name, oder den Server gibt es nicht mehr.", .English => "You are no longer on $name, or the server is gone." } }
 pub fn put_out(l: model.Language, name: str, banned: bool) -> str {
     match l {
-        .German => if banned { "Du wurdest von $name gebannt." } else { "Du wurdest von $name entfernt." }
+        .German => if banned { "Du wurdest auf $name gesperrt." } else { "Du wurdest von $name entfernt." }
         .English => if banned { "You were banned from $name." } else { "You were removed from $name." }
     }
 }

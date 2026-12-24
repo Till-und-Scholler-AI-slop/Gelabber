@@ -100,6 +100,20 @@ test "SRV-165 SRV-166 members read the rules, accept them and then write" {
     assert p.says("Seid nett.") && !p.has("Zustimmen")
 }
 
+test "SRV-015 SRV-165 the name of a channel becomes a link in the welcome text, and the form shows how it will read" {
+    let s = sample()
+    let (general, plans) = (s.general.n, s.plans.n)
+    let p = Play.start(move s.fake, begin_wide())
+    p.settings("Allgemein")
+    assert !p.says("Vorschau")
+    p.type_into("Willkommenstext", "**Hallo!** Erst #allgemein, dann #pläne. #plänemacher <t:1798149881:R>")
+    assert p.says("Vorschau")
+    p.press("Speichern")
+    assert p.sofa_kept().welcome == "**Hallo!** Erst <#$general>, dann <#$plans>. #plänemacher <t:1798149881:R>"
+    // Read again it has the names, and nothing counts as changed.
+    assert p.field("Willkommenstext") == "**Hallo!** Erst #allgemein, dann #pläne. #plänemacher <t:1798149881:R>" && !p.has("Speichern")
+}
+
 test "SRV-138 SRV-147 SRV-165 SRV-168 the owner writes rules, asks everybody again, and closes the door behind a question" {
     let s = sample()
     let p = Play.start(move s.fake, begin_wide())
@@ -146,6 +160,8 @@ test "SRV-021 the owner deletes the server after typing its name" {
     p.type_into("Name des Servers zur Bestätigung", "Sofa")
     p.press("Server löschen")
     assert !p.has("Sofa") && !p.has("Name des Servers zur Bestätigung")
+    // Nobody has to be told what they did themselves.
+    assert p.app.s.core.toasts.is_empty()
 }
 
 /// The sections that stand in the settings of "Sofa" for this person.
@@ -168,9 +184,9 @@ const SECTIONS: [str; 19] = [
 
 test "SRV-075 the settings of a server are open to every member, each with the sections they may use" {
     let s = sample()
-    assert sections_for(s.mira, []) == ["Emojis", "Mitglieder", "Server verlassen"]
+    assert sections_for(s.mira, []) == ["Emojis", "Mitglieder", "Einladungen", "Server verlassen"]
     assert sections_for(s.mira, [.ManageServer]) == ["Allgemein", "Regeln", "Rollen", "Bots", "Integrationen", "Emojis", "Statistik", "Mitglieder", "Sicherheit", "Protokoll", "Einladungen", "Server verlassen"]
-    assert sections_for(s.mira, [.ModerateMembers]) == ["Emojis", "Mitglieder", "Sperren", "Sicherheit", "Meldungen", "Protokoll", "Beitrittsanfragen", "Server verlassen"]
+    assert sections_for(s.mira, [.ModerateMembers]) == ["Emojis", "Mitglieder", "Sperren", "Sicherheit", "Meldungen", "Protokoll", "Einladungen", "Beitrittsanfragen", "Server verlassen"]
     // The owner has everything, and deletes the server in place of leaving it.
     assert sections_for(s.rafi, []) == SECTIONS[0..18].to_vec()
 }
@@ -195,6 +211,10 @@ test "SRV-004 the rooms of a starter carry the reader's language until somebody 
     let title = ""
     for x in p.fake.done { if x is .Title { text } { title = text.clone() } }
     assert title.contains("#allgemein")
+    // And whoever writes finds them under the name that they see.
+    p.type_into("Nachricht an #allgemein", "#allge")
+    assert p.app.screen.root.find(.Menu, lang.messages.CHANNELS.de) != 0
+    p.type_into("Nachricht an #allgemein", "")
     let room = p.fake.rooms[p.fake.rooms.len() - 1].clone()
     assert room.starter == .Some(.LivingRoom)
     let english = Play.start(std.mem.replace(mut p.fake, app.fake.Fake.new(NOW)), app.base.Begin { language: "en-GB", path: "/s/${(room.server ?? here).n}", ..begin_wide() })

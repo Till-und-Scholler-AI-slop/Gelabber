@@ -84,3 +84,17 @@ test "APP-050 a window of 480 by 360 on a computer shows the lists or the page, 
     p.tell(.Sized { width: 1280, coarse: false, dark: true })
     assert p.has("pläne") && p.has(FIELD)
 }
+
+test "APP-049 in a narrow window the tools of a channel stand in a menu, and its name keeps the room" {
+    for (width, rows) in [(390i64, ["Angeheftete Nachrichten", "Dateien anzeigen"].to_vec()), (800i64, ["Angeheftete Nachrichten", "Dateien anzeigen", "Benachrichtigungen für hier"].to_vec())] {
+        let s = sample()
+        let path = "/s/${s.sofa.n}/c/${s.plans.n}"
+        let p = Play.start(move s.fake, app.base.Begin { path, width, ..begin_wide() })
+        for x in rows { assert !p.has(x) }
+        assert p.has("Nachrichten suchen")
+        p.press("Mehr")
+        for x in rows { assert p.has(x) }
+        p.press("Angeheftete Nachrichten")
+        assert p.app.s.core.side == .Some(.Pins)
+    }
+}

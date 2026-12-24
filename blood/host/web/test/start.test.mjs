@@ -247,6 +247,21 @@ everywhere(it => {
     } finally { await close(); await web.off() }
   })
 
+  it('APP-020 the page that stands in for a server that does not answer asks again by itself and says when', {}, async page => {
+    await serve(page)
+    let down = true
+    await page.route(`${ORIGIN}/`, route => down ? route.abort() : route.fallback())
+    await page.clock.install()
+    await page.goto(`${ORIGIN}/offline.html`)
+    await page.getByText('Nächster Versuch in 2 s').waitFor()
+    await page.clock.runFor(2000)
+    await page.getByText('Nächster Versuch in 5 s').waitFor()
+    down = false
+    await page.clock.runFor(5000)
+    await control(page, 'Passwort').waitFor()
+    page.problems = page.problems.filter(p => !p.includes('Failed to load resource') && !p.includes('NetworkError') && !p.includes('access control') && !p.includes('Load failed'))
+  })
+
   it('APP-003 the page speaks the first German or English of the list that the browser has, else English, and then what was shown last', {}, async page => {
     await serve(page)
     await page.addInitScript({ content: 'window.name && Object.defineProperty(navigator, "languages", { value: JSON.parse(window.name), configurable: true })' })

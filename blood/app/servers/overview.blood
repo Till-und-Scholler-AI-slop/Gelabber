@@ -187,6 +187,7 @@ fn steps(c: app.base.Core, h: model.Server) -> Vec<Step> {
     let general = Msg.Home(.General)
     [
         Step { icon: "people", label: lang.invites.INVITE, done: c.members_of(h.id).len() > 1, go: Msg.Invite(.Give(h.id)) }
+        Step { icon: "camera", label: lang.server_look.PICK_PICTURE, done: h.picture.is_some(), go: general.clone() }
         Step { icon: "edit", label: lang.overview.STEP_WELCOME, done: !h.welcome.is_empty(), go: general }
         Step { icon: "plus", label: lang.servers.NEW_ROOM, done: made, go: Msg.New(.NewRoom { kind: .Text, parent: .None, from: .None }) }
         Step { icon: "settings", label: lang.overview.STEP_SETTINGS, done: settings, go: Msg.Home(.Settings) }
@@ -257,7 +258,7 @@ fn draw_voice(c: app.base.Core, r: model.Room, mut b: view.Build<Msg>) {
     for p in first.slice(0, std.num.min(TALKING_MOST, first.len())) {
         let name = c.person(p.user)
         b.enter(view.Node { kind: .Item, look: "overview-person", key: p.user.n.to_u64(), label: if p.state.live { "$name, Live" } else { name.clone() } })
-        kit.avatar(mut b, name, p.user.n, 24)
+        kit.face(mut b, c.face(p.user, 24))
         b.words(.Para, "missed-who", name)
         if p.state.live { b.words(.Para, "sitter-live", "Live") }
         b.leave()
@@ -374,7 +375,7 @@ fn draw_line(c: app.base.Core, m: model.Message, mut b: view.Build<Msg>) {
     let who = c.writer(m.author, m.hook)
     let text = c.line_of(m).replace("\n", " ")
     b.el(.Row, "missed-line") { mut b =>
-        kit.avatar(mut b, who, m.author.n, 24)
+        kit.face(mut b, if m.hook.is_none() { c.face(m.author, 24) } else { kit.Face { name: who.clone(), id: m.author.n, size: 24 } })
         if m.line is .None { b.words(.Para, "missed-who", who) }
         b.words(.Para, "missed-text", if text.is_empty() { c.t(lang.overview.FILE) } else { text })
     }

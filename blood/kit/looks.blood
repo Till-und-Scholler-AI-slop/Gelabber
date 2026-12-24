@@ -88,7 +88,7 @@ fn plain() -> Vec<Look> { [
     Look { name: "field-box", is: Style { w: .Fill, h: .Px(36), pad: sides(12, 0), radius: .Md, bg: .Field, line: .Outline, text: .Body, ink: .Text } }
     Look { name: "field-wrap", is: Style { gap: 8, pad: Pad { l: 12, r: 4 }, ..BOX } }
     Look { name: "field-bare", is: Style { w: .Fill, h: .Px(34), text: .Body, ink: .Text } }
-    Look { name: "field-area", is: Style { w: .Fill, min_h: 36, max_h: 178, pad: sides(12, 7), radius: .Md, bg: .Field, line: .Outline, text: .Body, ink: .Text } }
+    Look { name: "field-area", is: Style { w: .Fill, min_h: 78, max_h: 178, pad: sides(12, 7), radius: .Md, bg: .Field, line: .Outline, text: .Body, ink: .Text } }
     Look { name: "field-fixed", is: Style { w: .Fill, h: .Px(36), text: .Body, ink: .Text } }
     Look { name: "field-under", is: Style { row: true, w: .Fill, gap: 8 } }
     Look { name: "field-hint", is: Style { w: .Fill, text: .Small, ink: .Muted } }
@@ -184,8 +184,9 @@ fn plain() -> Vec<Look> { [
     Look { name: "chip", is: CHIP }
     Look { name: "server-tag", is: Style { hover: FILLED, pressed: FILLED_DOWN, ..CHIP } }
     Look { name: "chip-off", is: Style { pad: Pad { t: 0, r: 2, b: 0, l: 8 }, ..CHIP } }
+    Look { name: "chip-word", is: Style { cut: true } }
     Look { name: "chip-x", is: Style { row: true, w: .Px(20), h: .Px(20), align: .Center, justify: .Center, radius: .Sm, ink: .Muted, hover: Paint { bg: .Hover, ink: .Text }, pressed: DOWN } }
-    Look { name: "chip-choice", is: Style { hover: FILLED, selected: Paint { bg: .Selected, ink: .Text, strong: true }, ..CHIP } }
+    Look { name: "chip-choice", is: Style { line: .Outline, hover: FILLED, selected: Paint { bg: .Selected, ink: .Text, strong: true }, ..CHIP } }
     Look { name: "bones", is: Style { w: .Fill, pad: all(16), gap: 16 } }
     Look { name: "bone-row", is: Style { row: true, w: .Fill, gap: 12, align: .Center } }
     Look { name: "bone-face", is: Style { bg: .Field, ..DOT } }

@@ -254,6 +254,14 @@ pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
         .No { command: .Look(.Put { .. }), refusal } => s.refused_by(refusal, mut c)
         .Theme { theme, keep } => {
             let t = model.Theme { id: s.fresh_id(c), ..theme.clone() }
+            for x in s.doc().own {
+                if x != (model.Theme { id: x.id.clone(), ..theme.clone() }) { continue }
+                if keep {
+                    c.say(lang.themes.had(c.language, theme_name(c, x)))
+                    return
+                }
+                t = x.clone()
+            }
             if !keep {
                 s.trying = .Some(move t)
                 s.put_on(mut c)
@@ -294,6 +302,8 @@ pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
     }
 }
 
+/// The editor of a theme is a page of its own, which begins at its top.
+pub fn is_editing(s: State) -> bool { s.edit.is_some() }
 pub fn draft(s: State) -> app.base.Draft { match s.edit { .Some(e) => if e.was == .Some(e.now.clone()) { .None } else { .Changed }, .None => .None } }
 
 pub fn sections(c: app.base.Core, of: app.base.Area) -> Vec<app.base.Section> {

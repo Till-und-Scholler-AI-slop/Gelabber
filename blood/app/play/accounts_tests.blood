@@ -35,6 +35,19 @@ test "a form names the wrong field before anything is sent, and keeps what was t
     assert mail is .Some(n) && n.text == "neu@example.test"
 }
 
+test "ACC-001 every field that is refused says so itself, all of them after one press" {
+    let p = empty()
+    p.press("Konto erstellen")
+    p.press("Konto erstellen")
+    let mail = p.hint("E-Mail-Adresse")
+    let word = p.hint("Passwort")
+    assert mail != word && word == "Das Passwort braucht mindestens 8 Zeichen." && p.hint("Anzeigename") == "Gib einen Namen ein."
+    assert p.app.screen.root.at(p.control("Benutzername")) is .Some(n) && n.has(view.INVALID)
+    p.type_into("Passwort", "lang genug")
+    p.press("Konto erstellen")
+    assert p.hint("Passwort") != word && p.hint("E-Mail-Adresse") == mail
+}
+
 test "a wrong password and a server that is away are told apart" {
     let s = sample()
     s.fake.me = .None

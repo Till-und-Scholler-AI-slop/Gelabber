@@ -196,7 +196,7 @@ selected. Says: label, kind, value, "required", then hint or error.
 - **Choice** (radio), one of up to five visible options: circle 18, a dot of 8 in `accent-text` when chosen. More than
   five, or little room: **select**, a field that opens a menu and shows the chosen row; it can be typed into to find a
   row.
-- **Slider**: track 4 high in `field`, the filled part `accent-text`, knob 16 in `text` with the target 44; the value
+- **Slider**: track 4 high in `outline`, the filled part `accent-text`, knob 16 in `text` with the target 44; the value
   stands beside it as a number with its unit. Keys: arrows one step, Shift with arrows ten, Home and End the ends. Says:
   label, value with unit.
 
@@ -261,7 +261,8 @@ only the presence.
   count means mentions or direct messages; plain unread is the dot of 2.7. The **LIVE** chip is the same shape on `live`
   in `on-live`. Says its number and what it counts.
 - **Chip**: a small fact or filter, 24 high, fill `field`, `label` type, radius `sm`; a chip that can be removed has a
-  bare "×" button with a name ("Rolle Moderator entfernen").
+  bare "×" button with a name ("Rolle Moderator entfernen"). A chip that can be chosen has the
+  `outline` of a control.
 - **Tooltip**: `raised`, `shadow-1`, radius `md`, padding 4 × 8, `label` type, at most 240 wide, shows 500 ms after
   hover and at once on keyboard focus, never under a finger, never holds a control. It repeats the part's name, plus the
   shortcut in `muted`.

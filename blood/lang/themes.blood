@@ -36,7 +36,7 @@ pub const FILE_WRONG: lang.Text = lang.Text { de: "Diese Datei ist kein Theme vo
 
 pub const STALE: lang.Text = lang.Text { de: "Ein anderes Gerät war schneller", en: "Another device was faster" }
 pub const STALE_TEXT: lang.Text = lang.Text { de: "Deine Themes wurden inzwischen woanders geändert. Soll deine Änderung trotzdem gelten?", en: "Your themes were changed somewhere else in the meantime. Should your change still apply?" }
-pub const AGAIN: lang.Text = lang.Text { de: "Meine Änderung anwenden", en: "Apply my change again" }
+pub const AGAIN: lang.Text = lang.Text { de: "Erneut anwenden", en: "Apply again" }
 pub const LOAD: lang.Text = lang.Text { de: "Gespeicherte Version laden", en: "Load the saved version" }
 
 pub const NAME: lang.Text = lang.Text { de: "Name", en: "Name" }
@@ -73,7 +73,12 @@ pub const ON_ACCENT: lang.Text = lang.Text { de: "Text auf dem Akzent", en: "tex
 pub const ACCENT_TEXT: lang.Text = lang.Text { de: "Text in der Akzentfarbe", en: "text in the accent colour" }
 pub const OUTLINE: lang.Text = lang.Text { de: "Ränder von Feldern", en: "borders of fields" }
 
-pub const HINT: lang.Text = lang.Text { de: "Dein System bittet um mehr Kontrast. Dieses Theme hat ihn.", en: "Your system asks for more contrast. This theme has it." }
+pub fn more_contrast(l: model.Language, name: str) -> str {
+    match l {
+        .German => "Dein System bittet um mehr Kontrast. Das Theme „$name“ hat ihn."
+        .English => "Your system asks for more contrast. The theme “$name” has it."
+    }
+}
 pub const NOT_NOW: lang.Text = lang.Text { de: "Nicht jetzt", en: "Not now" }
 pub const TRY: lang.Text = lang.Text { de: "Anprobieren", en: "Try it on" }
 
@@ -105,6 +110,7 @@ pub fn handed(l: model.Language, name: str) -> str {
     }
 }
 
+pub fn had(l: model.Language, name: str) -> str { match l { .German => "$name ist schon bei deinen Themes.", .English => "$name is already one of your themes." } }
 pub fn kept(l: model.Language, name: str) -> str {
     match l {
         .German => "$name ist jetzt bei deinen Themes."

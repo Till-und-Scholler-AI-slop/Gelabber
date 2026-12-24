@@ -261,6 +261,9 @@ test "SRV-144 SRV-145 SRV-146 the owner lists the server, says how strangers get
     assert p.says("5 Mitglieder · Français · Musik")
     p.press("Im Verzeichnis zeigen")
     assert p.sofa_kept().listing is .None && p.sofa_kept().about == "Wir und unser Sofa."
+    // Whoever changes their mind does not fill the form in again.
+    p.press("Im Verzeichnis zeigen")
+    assert p.sofa_kept().listing == .Some(model.Listing { tongue: "fr", theme: .Music, open: true })
 }
 
 test "SRV-149 a server for adults and one that the operator took out cannot be listed" {
@@ -292,6 +295,11 @@ test "SRV-154 the owner of a listed server gives it a tag with an emoji, which w
     p.press("Speichern")
     assert p.sofa_kept().listing is .Some(l) && l.tag == "SEE" && l.tag_icon == "🌊" && l.open
     assert !p.says("Ungespeicherte Änderungen")
+    // It can also be picked from the list.
+    p.press("Emoji wählen")
+    p.press("Croissant")
+    assert p.says("🥐SEE")
+    p.press("Zurücksetzen")
     // An emoji alone is none, and without a place in the directory there is nothing to fill in.
     p.type_into("2 bis 4 Buchstaben oder Ziffern", "")
     p.press("Speichern")
@@ -356,4 +364,30 @@ test "SRV-162 a moderator looks at whoever asks, writes to them, and bans them f
     let next = p.app.s.core.joins.open[0].person.clone()
     p.press("Rückfrage stellen")
     assert p.app.s.core.place.path().starts_with("/d/") && p.has("Nachricht an ${next.name}")
+}
+
+test "SRV-159 the page of a link leads into the server as soon as a moderator has let the person in" {
+    let s = sample()
+    let sofa = s.sofa
+    let code = s.fake.add_invite(sofa, s.mira, model.Invite.Terms {}).code
+    for x in mut s.fake.servers { if x.id == sofa { x.asks = true } }
+    let kim = stranger(mut s)
+    let p = at(move s.fake, "/invite/$code")
+    assert p.has("Beitritt anfragen") && !p.has("Zum Server")
+    p.fake.join(kim, sofa)
+    p.settle()
+    p.tell(.Went { path: "/invite/$code" })
+    assert p.has("Zum Server") && !p.has("Beitritt anfragen")
+}
+
+test "SRV-157 from the page of one's own requests the way back leads to where one was" {
+    let s = sample()
+    let code = s.fake.add_invite(s.sofa, s.mira, model.Invite.Terms {}).code
+    for x in mut s.fake.servers { if x.id == s.sofa { x.asks = true } }
+    let _ = stranger(mut s)
+    let p = at(move s.fake, "/invite/$code")
+    p.press("Beitritt anfragen")
+    p.press("Anfrage senden")
+    p.press("Meine Anfragen")
+    assert p.fake.done.contains(app.base.Fx.Go { path: "/join-requests", replace: false })
 }

@@ -17,16 +17,13 @@ fn draw_persons(s: State, mut b: view.Build<Msg>) {
     }
 }
 
-/// What concerns the two people, then what can be done on the open server, then the report.
+/// What concerns the two people, then the report, then what can be done on the open server.
 fn person_menu(c: app.base.Core, id: model.Id<model.User>, mut b: view.Build<Msg>) {
     b.part({ move x => Msg.People(move x) }) { mut b => app.people.draw_menu(c, id, mut b) }
+    if app.reports.may_report(c, id) { b.part({ move x => Msg.Reports(move x) }) { mut b => app.reports.person_row(c, id, mut b) } }
     if c.server is .Some(server) && app.moderation.has_rows(c, server, id) {
         kit.menu_line(mut b)
         b.part({ move x => Msg.Moderation(move x) }) { mut b => app.moderation.person_rows(c, server, id, mut b) }
         b.part({ move x => Msg.Servers(move x) }) { mut b => app.servers.person_rows(c, server, id, mut b) }
-    }
-    if app.reports.may_report(c, id) {
-        kit.menu_line(mut b)
-        b.part({ move x => Msg.Reports(move x) }) { mut b => app.reports.person_row(c, id, mut b) }
     }
 }

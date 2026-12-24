@@ -10,7 +10,7 @@ pub const STANDARD: lang.Text = lang.Text { de: "Standard", en: "Standard" }
 pub const HIGH: lang.Text = lang.Text { de: "Hoch", en: "High" }
 pub const MUSIC: lang.Text = lang.Text { de: "Musik", en: "Music" }
 pub const PINNED: lang.Text = lang.Text { de: "Angeheftet", en: "Pinned" }
-pub const NONE: lang.Text = lang.Text { de: "Noch keine Kanäle", en: "No channels yet" }
+pub const NONE: lang.Text = lang.Text { de: "Keine Kanäle", en: "No channels" }
 pub const PIN: lang.Text = lang.Text { de: "Oben anheften", en: "Pin to the top" }
 pub const UNPIN: lang.Text = lang.Text { de: "Nicht mehr anheften", en: "Unpin" }
 pub const COPY_LINK: lang.Text = lang.Text { de: "Link zum Kanal kopieren", en: "Copy channel link" }
@@ -72,4 +72,5 @@ pub fn new_in(l: model.Language, name: str) -> str { match l { .German => "Kanal
 pub fn menu_of(l: model.Language, name: str) -> str { match l { .German => "Menü von $name", .English => "Menu of $name" } }
 pub fn delete_title(l: model.Language, name: str) -> str { match l { .German => "„$name“ löschen?", .English => "Delete “$name”?" } }
 /// Read out after somebody moved it with the keyboard.
+pub fn moved_into(l: model.Language, name: str, category: str) -> str { "$name, $category" }
 pub fn place(l: model.Language, name: str, at: u64, of: u64) -> str { match l { .German => "$name, Platz $at von $of", .English => "$name, position $at of $of" } }

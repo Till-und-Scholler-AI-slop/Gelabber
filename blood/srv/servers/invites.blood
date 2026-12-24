@@ -216,5 +216,5 @@ priv fn drop_invite(code: str) needs { sql.Db } fails { sql.Error } {
 
 priv fn invite_of(w: srv.live.World, r: InviteRow) -> model.Invite fails { sql.Error } {
     let maker = w.people.get_cloned(r.maker) ?? model.User { id: r.maker, name: "", username: "" }
-    model.Invite { code: r.code.clone(), server: r.server, maker, made_ms: r.made_ms, terms: model.Invite.Terms { hours: r.hours, uses: r.uses_most, roles: r.role_ids()? }, ends_ms: r.ends_ms, uses: r.uses }
+    model.Invite { code: r.code.clone(), server: r.server, maker, made_ms: r.made_ms, terms: model.Invite.Terms { hours: r.hours, uses: r.uses_most, roles: r.role_ids()? }, ends_ms: r.ends_ms, uses: r.uses, direct: admits_directly(w, r) }
 }

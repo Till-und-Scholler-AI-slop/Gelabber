@@ -169,7 +169,7 @@ fn draw_asking(s: State, c: app.base.Core, phone: bool, mut b: view.Build<Msg>) 
         b.words(.Para, "dialog-text", c.t(lang.joining.ASKS_HINT))
         let on = b.on(.Submit, Msg.Ask(.Send))
         b.enter(view.Node { kind: .Form, look: "form", label: title.clone(), on: [on] })
-        let error: Option<str> = match s.wrong { .Some(.Bad { why: .Empty, .. }) => .Some(c.t(lang.joining.NEEDS_ANSWER)), .Some(r) => .Some(lang.refusal(c.language, r)), .None => .None }
+        let error: Option<str> = match s.wrong { .Some(.Bad { why: .Empty, .. }) => .Some(c.t(lang.joining.NEEDS_ANSWER)), .Some(r) => .Some(c.why(r)), .None => .None }
         kit.field(mut b, kit.Field { label: if a.question.is_empty() { c.t(lang.joining.MESSAGE) } else { a.question.clone() }, value: a.text.clone(), hint: c.t(lang.joining.MESSAGE_HINT), error: move error, flags: view.AUTOFOCUS, key: 1, limit: model.ANSWER_MOST }, Msg.Ask(.Text { text: "" }))
         kit.dialog_end(mut b, phone, c.t(lang.CANCEL), Msg.Shut, kit.Button { label: c.t(lang.joining.SEND), tone: .Main, flags: view.SENDS | (if s.busy { view.BUSY } else { 0 }) }, Msg.Ask(.Send))
         b.leave()
@@ -251,19 +251,21 @@ fn draw_join(c: app.base.Core, j: model.Join, mut b: view.Build<Msg>) {
 }
 
 /// The section with all links that work.
-fn draw_links(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
+/// The links that work. Who does not manage the server sees their own.
+fn draw_links(s: State, c: app.base.Core, h: model.Server, mut b: view.Build<Msg>) {
     if s.desk.invites.is_empty() {
-        b.words(.Para, "dialog-text", c.t(lang.joining.NO_INVITES))
+        b.words(.Para, "dialog-text", c.t(if c.can(h.id, .Manage) { lang.joining.NO_INVITES } else { lang.joining.NO_INVITES_OWN }))
         return
     }
     b.enter(view.Node { kind: .List, look: "server-cards", label: c.t(lang.joining.INVITES) })
     for i in s.desk.invites {
         b.enter(view.Node { kind: .Item, look: "join-row", key: view.key_of(i.code) })
-        kit.avatar(mut b, i.maker.name, i.maker.id.n, 32)
+        kit.face(mut b, c.face_of(i.maker, 32))
         b.el(.Col, "grow") { mut b =>
             b.words(.Para, "person-name", i.code)
             b.words(.Para, "field-hint", lang.joining.made_by(c.language, i.maker.name, i.made_ms, c.zone()))
             b.words(.Para, "field-hint", lang.invites.state(c.language, i, c.zone()))
+            if h.asks && i.direct { b.words(.Para, "field-hint", c.t(lang.joining.DIRECT)) }
             let roles: Vec<str> = []
             for id in i.terms.roles { if c.role(i.server, id) is .Some(r) { roles.push(r.name.clone()) } }
             if !roles.is_empty() { b.words(.Para, "field-hint", lang.invites.with_roles(c.language, roles)) }
@@ -272,7 +274,7 @@ fn draw_links(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
         b.leave()
     }
     b.leave()
-    ask_button(mut b, kit.Button { label: c.t(lang.joining.REVOKE_ALL) }, 85, kit.Ask { title: "${c.t(lang.joining.REVOKE_ALL)}?", text: c.t(lang.joining.REVOKE_ALL_TEXT), yes: c.t(lang.joining.REVOKE_ALL) }, Msg.Ask(.RevokeAll))
+    if c.can(h.id, .Manage) { ask_button(mut b, kit.Button { label: c.t(lang.joining.REVOKE_ALL) }, 85, kit.Ask { title: "${c.t(lang.joining.REVOKE_ALL)}?", text: c.t(lang.joining.REVOKE_ALL_TEXT), yes: c.t(lang.joining.REVOKE_ALL) }, Msg.Ask(.RevokeAll)) }
 }
 
 /// Tells moderators of new requests, and whoever asked of the answer.

@@ -67,6 +67,7 @@ fn own_looks() -> Vec<kit.Look> { [
     kit.Look { name: "discover", is: kit.Style { w: .Fill, max_w: 768, pad: kit.sides(24, 24), gap: 16 } }
     kit.Look { name: "filters", is: kit.Style { row: true, wrap: true, w: .Fill, gap: 12 } }
     kit.Look { name: "overview-ways", is: kit.Style { row: true, wrap: true, gap: 8 } }
+    kit.Look { name: "empty-ways", is: kit.Style { row: true, wrap: true, gap: 8, justify: .Center } }
     kit.Look { name: "server-look", is: kit.Style { row: true, w: .Fill, gap: 16, align: .Center } }
     kit.Look { name: "server-look-words", is: kit.Style { w: .Fill, gap: 4 } }
     kit.Look { name: "server-look-do", is: kit.Style { row: true, wrap: true, gap: 8, align: .Center } }
@@ -128,6 +129,7 @@ fn own_looks() -> Vec<kit.Look> { [
     kit.Look { name: "people-groups", is: kit.Style { w: .Fill, h: .Fill, scroll: true } }
     kit.Look { name: "people-group", is: kit.Style { w: .Fill, pad: kit.sides(8, 0) } }
     kit.Look { name: "person-item", is: kit.Style { row: true, w: .Fill, gap: 4, align: .Center } }
+    kit.Look { name: "text-reading", is: kit.Style { w: .Fill, pad: kit.all(12), gap: 8, radius: .Md, line: .Line } }
     kit.Look { name: "seen", is: kit.Style { w: .Fill, pad: kit.all(16), gap: 12 } }
     kit.Look { name: "seen-banner", is: kit.Style { w: .Fill, h: .Px(96), radius: .Md } }
     kit.Look { name: "seen-way", is: kit.Style { row: true, wrap: true, w: .Fill, gap: 8, align: .Center } }
@@ -138,6 +140,8 @@ fn own_looks() -> Vec<kit.Look> { [
     kit.Look { name: "choice", is: CHOICE }
     kit.Look { name: "choice-on", is: kit.Style { bg: .Selected, line: .AccentText, strong: true, hover: kit.Paint {}, ..CHOICE } }
     kit.Look { name: "link-row", is: kit.Style { row: true, w: .Fill, gap: 8, align: .Center } }
+    kit.Look { name: "link-press", is: kit.Style { row: true, w: .Fill, min_h: 36, pad: kit.sides(12, 8), align: .Center, radius: .Md, bg: .Field, ink: .Text, hover: kit.OVER, pressed: kit.DOWN } }
+    kit.Look { name: "link-words", is: kit.Style { w: .Fill, text: .Body, ink: .Text, cut: true } }
     kit.Look { name: "link-box", is: kit.Style { w: .Fill, pad: kit.sides(12, 8), radius: .Md, bg: .Field, text: .Body, ink: .Text, cut: true } }
     kit.Look { name: "invite-card", is: kit.Style { row: true, w: .Fill, gap: 12, align: .Center } }
     kit.Look { name: "emoji-top", is: kit.Style { row: true, w: .Fill, gap: 12, align: .Center, justify: .Between } }

@@ -1,5 +1,7 @@
 namespace app.people
 
+const ROUND: kit.Style = kit.Style { radius: .Full, align: .Center, justify: .Center, hover: kit.OVER, selected: kit.Paint { bg: .Selected } }
+
 pub fn looks() -> Vec<kit.Look> { [
     kit.Look { name: "friends", is: kit.Style { w: .Fill, h: .Fill, pad: kit.sides(16, 8), gap: 12, scroll: true } }
     kit.Look { name: "friends-count", is: kit.Style { text: .Caps, ink: .Muted, pad: kit.sides(8, 0) } }
@@ -23,12 +25,15 @@ pub fn looks() -> Vec<kit.Look> { [
     kit.Look { name: "card-status", is: kit.Style { w: .Fill, text: .Body, ink: .Text } }
     kit.Look { name: "card-banner", is: kit.Style { w: .Fill, h: .Px(96), radius: .Md } }
     kit.Look { name: "card-ground", is: kit.Style { w: .Fill, h: .Px(64), radius: .Md } }
-    kit.Look { name: "card-face", is: kit.Style { radius: .Full, align: .Center, justify: .Center, hover: kit.OVER, selected: kit.Paint { bg: .Selected } } }
+    kit.Look { name: "card-face", is: ROUND }
+    // It would be as wide as the card otherwise, with the picture in the middle.
+    kit.Look { name: "card-portrait", is: kit.Style { w: .Px(80), h: .Px(80), ..ROUND } }
     kit.Look { name: "card-about", is: kit.Style { w: .Fill, text: .Body, ink: .Text } }
     kit.Look { name: "about-title", is: kit.Style { w: .Fill, text: .Caps, ink: .Muted, pad: kit.Pad { t: 8 } } }
     kit.Look { name: "card-row", is: kit.Style { w: .Fill } }
     kit.Look { name: "card-open", is: kit.Style { row: true, w: .Fill, min_h: 32, pad: kit.sides(8, 4), gap: 8, align: .Center, radius: .Md, text: .Label, ink: .Text, hover: kit.OVER, pressed: kit.DOWN } }
     kit.Look { name: "card-large", is: kit.Style { radius: .Lg } }
+    kit.Look { name: "card-large-row", is: kit.Style { row: true, w: .Fill, justify: .Center } }
     kit.Look { name: "badges", is: kit.Style { row: true, wrap: true, w: .Fill, gap: 4 } }
     kit.Look { name: "badge-item", is: kit.Style { row: true } }
     kit.Look { name: "badge-one", is: kit.Style { row: true, h: .Px(24), pad: kit.sides(8, 2), gap: 4, align: .Center, radius: .Sm, bg: .Field, ink: .Text } }

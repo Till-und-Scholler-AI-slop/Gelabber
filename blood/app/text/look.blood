@@ -4,6 +4,7 @@ const HEAD: kit.Style = kit.Style { max_w: 720, text: .Head, reads: true, strong
 
 pub fn looks() -> Vec<kit.Look> {
     let out: Vec<kit.Look> = [
+        kit.Look { name: "choose-emoji", is: kit.Style { row: true } }
         kit.Look { name: "text", is: kit.Style { max_w: 720, text: .Read, reads: true } }
         kit.Look { name: "text-big", is: kit.Style { max_w: 720, text: .Display, reads: true } }
         kit.Look { name: "text-h1", is: kit.Style { text: .Title, reads: true, ..HEAD } }

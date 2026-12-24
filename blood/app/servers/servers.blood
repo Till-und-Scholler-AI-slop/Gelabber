@@ -208,15 +208,18 @@ fn create(mut s: State, mut c: app.base.Core) {
     }
 }
 
+/// Who sees what the form makes.
+fn limits(s: State) -> Vec<model.Room.Change> { match s.only { .Some(roles) => [.SeenBy(.Some(model.Admits { roles: roles.clone() }))], .None => [] } }
+
 fn command(s: State, c: app.base.Core) -> model.Server.Command fails { model.Refusal } {
     let server = c.server ?? model.Id<model.Server> { n: 0 }
     match s.form {
         .NewRoom { kind, parent, from, gallery } => {
             let changes: Vec<model.Room.Change> = []
-            if from is .Some(id) && c.room_at(id) is .Some(r) { changes = [.Topic(r.topic.clone()), .Warning(r.warning), .SeenBy(r.seen_by.clone()), .UsedBy(r.used_by.clone())] }
+            if from is .Some(id) && c.room_at(id) is .Some(r) { changes = [.Topic(r.topic.clone()), .Warning(r.warning), .SeenBy(r.seen_by.clone()), .UsedBy(r.used_by.clone())] } else { changes = limits(s) }
             .AddRoom { key: s.key.clone(), server, kind, name: model.Room.clean_name(kind, s.name)?, parent, changes, gallery }
         }
-        .NewCategory => .AddRoom { key: s.key.clone(), server, kind: .Category, name: model.Room.clean_name(.Category, s.name)?, parent: .None, changes: match s.only { .Some(roles) => [.SeenBy(.Some(model.Admits { roles: roles.clone() }))], .None => [] } }
+        .NewCategory => .AddRoom { key: s.key.clone(), server, kind: .Category, name: model.Room.clean_name(.Category, s.name)?, parent: .None, changes: limits(s) }
         _ => {
             model.check_line(.Name, s.name, model.SERVER_NAME_MOST)?
             .Create { key: s.key.clone(), name: s.name.trim().clone(), layout: if s.outline is .Empty { .None } else { .Some(lang.layouts.layout(c.language, s.outline)) } }
@@ -300,6 +303,9 @@ pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
         .No { command: .Server(.Stats { server }), .. } => if s.numbers.of == .Some(server) { s.numbers.failed = true }
         .No { command: .Server(cmd), refusal } => {
             s.busy = false
+            // What was refused still stands, and its end is news again.
+            if cmd is .Leave { .. } | .Delete { .. } { c.quits = .None }
+            if cmd is .DeleteRoom { .. } { c.drops = .None }
             match cmd {
                 .Change { .. } | .ChangeRoom { .. } => refused(mut s, cmd, refusal)
                 // There is no form in which the reason could stand.

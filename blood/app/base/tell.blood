@@ -31,7 +31,8 @@ pub struct Tell {
     /// Its one button, and the tag that `News.Chosen` brings when somebody presses it.
     button: Option<(str, str)> = .None
     hold_ms: i64 = HOLD_MS
-    /// Also while the screen shows where it leads: a message of long ago is nowhere in sight there.
+    /// Also while the screen shows where it leads: a message of long ago is nowhere in sight there, and an event that
+    /// was cancelled is gone from there.
     always: bool = false
     /// Only the card, without a sound: the place that it is about is muted.
     still: bool = false

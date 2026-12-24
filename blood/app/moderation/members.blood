@@ -124,7 +124,7 @@ fn row(s: State, c: app.base.Core, server: model.Id<model.Server>, realm: app.ba
             b.leave()
         } else { b.leaf(view.Node { kind: .Col, look: "mod-gap", flags: view.QUIET }) }
     }
-    kit.avatar(mut b, name, user.n, 32)
+    kit.face(mut b, c.face(user, 32))
     b.enter(view.Node { kind: .Row, look: if phone { "mod-cells-phone" } else { "mod-cells" } })
     b.el(.Col, "mod-lines") { mut b =>
         b.el(.Row, "mod-names") { mut b =>

@@ -766,7 +766,7 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
         "forward" => [.Menu { on: "Ich bin dabei" }, .Press { name: "Weiterleiten" }, .Press { name: "#pläne · Sofa" }]
         "room-start" => if b.width < 720 { [.Press { name: "Zurück" }, .Press { name: "pläne" }] } else { [.Press { name: "pläne" }] }
         "link-menu" => [.Context { on: "https://bahn.example/see" }]
-        "pins" => [.Press { name: "Angeheftete Nachrichten" }]
+        "pins" => header(b, "Angeheftete Nachrichten")
         "tag-choose" => [.Press { name: "Hinter deinem Namen: Kein Kürzel" }]
         "own-emoji-picker" => [.Press { name: "Reagieren" }]
         "own-emoji-offer" => [.Type { into: "Nachricht an #allgemein", text: "Na :ka" }]
@@ -791,7 +791,7 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
             steps.push(.Press { name: "Party" })
             steps
         }
-        "files-pane" => [.Press { name: "Dateien anzeigen" }]
+        "files-pane" => header(b, "Dateien anzeigen")
         "links-pane" => [.Press { name: "Dateien anzeigen" }, .Press { name: "Links" }]
         "sounds" => [.Press { name: "Abspielen: Sprachnachricht, 0:42" }]
         "viewer" => [.Press { name: "Bild IMG_9101.jpg" }]
@@ -1213,6 +1213,9 @@ fn watches(name: str) -> bool { name == "call-watch" || name == "call-cinema" ||
 /// Presses a button beside the field for messages. On a phone it stands in the menu there.
 fn tool(b: app.base.Begin, name: str) -> Vec<Step> { if b.width < 720 { [.Press { name: "Mehr zur Nachricht" }, .Press { name: name.clone() }] } else { [.Press { name: name.clone() }] } }
 
+/// A tool in the header of a conversation, which a phone keeps in a menu.
+fn header(b: app.base.Begin, name: str) -> Vec<Step> { if b.width < 720 { [.Press { name: "Mehr" }, .Press { name: name.clone() }] } else { [.Press { name: name.clone() }] } }
+
 fn mentions(who: model.Id<model.User>) -> Option<model.Message.Calls> { .Some(model.Message.Calls { people: [who] }) }
 
 /// What the server says about the first form of a scene.
@@ -1258,6 +1261,8 @@ pub fn Play.step(mut p: Play, s: Step) {
 }
 
 test "every scene can be played on a wide screen and on a phone" {
+    let known: Set<str> = Set.new()
+    for l in app.shell.looks() { known.insert(l.name.clone()) }
     for name in scenes() {
         for width in [1280i64, 390i64] {
             let (p, steps) = scene(name, app.base.Begin { width, coarse: width == 390, ..begin_wide() })
@@ -1267,6 +1272,9 @@ test "every scene can be played on a wide screen and on a phone" {
             assert p.app.screen.root.unnamed() == []
             assert strange_icons(p.app.screen.root) == []
             assert careless(p.app.screen.root) == []
+            let used: Set<str> = Set.new()
+            p.app.screen.root.looks(mut used)
+            for l in used.items_view() { if !known.contains(l) { assert "$name: $l" == "" } }
         }
     }
 }

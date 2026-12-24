@@ -39,7 +39,7 @@ fn reactors(c: app.base.Core, r: Reactors, mut b: view.Build<Msg>) {
             b.el(.List, "reactors") { mut b =>
                 for u in people {
                     b.enter(view.Node { kind: .Item, look: "reactor", key: u.n.to_u64() })
-                    kit.avatar(mut b, c.person(u), u.n, 32)
+                    kit.face(mut b, c.face(u, 32))
                     b.words(.Para, "file-name", c.person(u))
                     if u == c.me || judge {
                         kit.button(mut b, kit.Button { label: lang.messages.take_off(c.language, c.person(u)), tone: .Bare, icon: "close", words: false, small: true }, Msg.TakeOff { id: r.id, emoji: r.emoji.clone(), user: u })

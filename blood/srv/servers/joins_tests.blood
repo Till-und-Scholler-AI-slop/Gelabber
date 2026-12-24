@@ -112,7 +112,9 @@ test "SRV-138 the link of somebody who may answer requests lets people in at onc
         set_all(mut s, [.Asks(true)])?
         let code = link(mut s, rafi, model.Invite.Terms {})?
         let _ = asked(mut s, eva, code, "")?
+        assert ask(mut s, rafi, .Invite(.List { server }))? is .Yes(.Invite(.List(own))) && own.len() == 1 && !own[0].direct
         let _ = s.role("Mod", [.ModerateMembers], [rafi.clone()])?
+        assert ask(mut s, rafi, .Invite(.List { server }))? is .Yes(.Invite(.List(own))) && own[0].direct
         assert ask(mut s, eva, look_at(code))? is .Yes(.Invite(.Card(card))) && !card.asks
         assert ask(mut s, eva, take_it(code))? == .Yes(.Invite(.In(server)))
         // The open request is done with.
@@ -218,6 +220,7 @@ test "SRV-008 SRV-017 SRV-143 SRV-144 SRV-145 SRV-146 SRV-149 SRV-150 SRV-151 SR
         let listed_as = kept.server.listing.clone()
         let _ = ask(mut s, till, .Server(.Change { server: small, changes: [.Listing(.None)] }))?
         assert (try ask(mut s, eva, .Find(.Look { server: small }))) == .Err(.Missing) && start_joins(s.world, eva)?.asked.len() == 1
+        assert s.world.servers.get_cloned(small) is .Some(out) && out.server.listing is .None && out.server.was_listed == listed_as
         let _ = ask(mut s, till, .Server(.Change { server: small, changes: [.Listing(listed_as)] }))?
         // A server for adults, one that the operator closed or took out is not there.
         s.world.act<()>(.None) { mut _ => delist(small, .Some(model.Delisted { reason: "Spam", until_ms: srv.live.now_ms() + HOUR }))? }?

@@ -87,7 +87,7 @@ fn offer(s: State, c: app.base.Core) -> Option<Offer> {
         let later: Vec<Offered> = []
         for x in c.rooms {
             if x.server != r.server || x.server.is_none() || x.kind is .Post { continue }
-            let name = std.text.lower(x.name)
+            let name = std.text.lower(c.room_name(x))
             if name.starts_with(find) { first.push(.Room(x.id)) } else if name.contains(find) { later.push(.Room(x.id)) }
         }
         let rows = cut(move first, later)
@@ -225,7 +225,7 @@ fn draw_offers(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
         let row = o.rows[i].clone()
         match row {
             .Person(id) => {
-                kit.avatar(mut b, c.person(id), id.n, 24)
+                kit.face(mut b, c.face(id, 24))
                 b.words(.Para, "suggestion-name", c.person(id))
                 if c.people.get_view(id) is .Some(u) { b.words(.Para, "suggestion-more", "@${u.username}") }
             }

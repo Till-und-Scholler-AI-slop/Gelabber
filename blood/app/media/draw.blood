@@ -18,7 +18,7 @@ pub fn draw_sound(s: State, c: app.base.Core, f: model.File, mut b: view.Build<M
         b.leaf(view.Node { kind: .Slider, look: if f.voice.is_some() { "sound-wave" } else { "sound-track" }, label: "${c.t(lang.media.PLACE)}: $name", text: lang.media.clock(at), more, on: [on], flags: if all == 0 { view.DISABLED } else { 0 } })
     }
     b.words(.Para, "sound-time", if runs || at > 0 { if f.voice is .None && all > 0 { "${lang.media.clock(at)} / ${lang.media.clock(all)}" } else { lang.media.clock(at) } } else if all > 0 { lang.media.clock(all) } else { lang.size(c.language, f.size) })
-    b.enter(view.Node { kind: .Link, look: "icon-link", label: "${c.t(lang.media.SAVE_IT)}: $name", href: "${address(f.id)}?save" })
+    b.enter(view.Node { kind: .Link, look: "icon-button", label: "${c.t(lang.media.SAVE_IT)}: $name", href: "${address(f.id)}?save" })
     kit.icon(mut b, "download", 20)
     b.leave()
     b.leave()

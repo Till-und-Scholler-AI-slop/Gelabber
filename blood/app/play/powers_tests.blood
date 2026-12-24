@@ -139,6 +139,8 @@ test "SRV-078 without the right to see channels none is there, and they come bac
     assert p.has("allgemein") && p.has("pläne")
     let_all(mut p, s, .ViewChannels, false)
     assert !p.has("allgemein") && !p.has("pläne")
+    // Whoever has no channel to stand in stands on the overview.
+    assert p.app.s.core.place == .Overview(s.sofa)
     let_all(mut p, s, .ViewChannels, true)
     assert p.has("allgemein") && p.has("pläne")
 }

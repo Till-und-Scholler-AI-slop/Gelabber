@@ -2,6 +2,8 @@ namespace lang.invites
 
 pub const INVITE: lang.Text = lang.Text { de: "Leute einladen", en: "Invite people" }
 pub const HINT: lang.Text = lang.Text { de: "Wer diesen Link öffnet, kann beitreten.", en: "Whoever opens this link can join." }
+pub const HINT_ASKS: lang.Text = lang.Text { de: "Wer diesen Link öffnet, kann um Aufnahme bitten.", en: "Whoever opens this link can ask to join." }
+pub const HINT_DIRECT: lang.Text = lang.Text { de: "Wer diesen Link öffnet, kann ohne Anfrage beitreten.", en: "Whoever opens this link can join without asking." }
 pub const LINK: lang.Text = lang.Text { de: "Einladungslink", en: "Invite link" }
 pub const COPY: lang.Text = lang.Text { de: "Link kopieren", en: "Copy link" }
 pub const COPY_WORD: lang.Text = lang.Text { de: "Kopieren", en: "Copy" }

@@ -15,6 +15,8 @@ priv const HOME_KEPT_MS: i64 = 2_592_000_000
 /// So long after a call its sign-in lasts at most.
 priv const HELD_MS: i64 = 120_000
 priv const DEVICES_SHOWN: u64 = 50
+/// How a sign-in ended that its own browser gave up. Nobody has to be told why.
+priv const LEFT: str = "left"
 
 @derive(sql.Row)
 priv struct SignedIn { id: model.Id<model.Account.SignIn>, user: model.Id<model.User>, made_ms: i64, seen_ms: i64, ended: str, held_ms: i64 }
@@ -46,6 +48,7 @@ priv fn who_of(w: srv.live.World, token: str) -> Option<srv.live.Actor> needs { 
 /// Why the cookie stands for nobody any more.
 pub fn why_out(w: srv.live.World, cookie: str) -> model.Refusal needs { sql.Db, std.sys.Clock } fails { sql.Error } {
     let .Some(s) = find(cookie.split(".")[0])? else { return .SignedOut }
+    if s.ended == LEFT { return .SignedOut }
     if s.over(w, srv.live.now_ms()) is .Some(why) { .Account(.Ended(why)) } else { .SignedOut }
 }
 
@@ -73,6 +76,13 @@ priv fn end(mut w: srv.live.World, id: model.Id<model.Account.SignIn>, why: mode
     let text = std.json.encode(why).replace("\"", "")
     let _ = sql"UPDATE sign_ins SET ended_ms = ${srv.live.now_ms()}, ended = $text WHERE id = $id".exec()?
     w.end_sign_in(id, .Account(.Ended(why)))
+}
+
+/// Ends a sign-in from its own browser. The other devices of the person see it go from their list.
+priv fn go_out(mut w: srv.live.World, who: srv.live.Actor) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let _ = sql"UPDATE sign_ins SET ended_ms = ${srv.live.now_ms()}, ended = $LEFT WHERE id = ${who.sign_in}".exec()?
+    w.end_sign_in(who.sign_in, .SignedOut)
+    w.tell(.User(who.user), .Account(.Security))
 }
 
 /// Ends all sign-ins of a person but `but`.
@@ -125,7 +135,7 @@ priv fn sign_in_here(mut w: srv.live.World, r: srv.live.Request, status: u16, us
     let count: u64 = 1
     for (token, who) in others {
         if who.user == user {
-            end(mut w, who.sign_in, .SignedOut)?
+            go_out(mut w, who)?
             continue
         }
         count += 1
@@ -140,6 +150,7 @@ priv fn sign_in_here(mut w: srv.live.World, r: srv.live.Request, status: u16, us
     if !r.from.is_empty() {
         let _ = sql"INSERT INTO homes(user, network, seen_ms) VALUES($user, ${stamp(srv.live.network_of(r.from))}, $now) ON CONFLICT(user, network) DO UPDATE SET seen_ms = excluded.seen_ms".exec()?
     }
+    w.tell(.User(user), .Account(.Security))
     answer(status, if lost.is_empty() { .In { id: user } } else { .InWithout { id: user, providers: lost.clone() } }, .Some(cookie))
 }
 

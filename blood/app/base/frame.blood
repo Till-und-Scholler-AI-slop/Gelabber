@@ -36,6 +36,9 @@ pub fn Core.turn(mut c: Core, move to: Place) { c.travel(c.whole(to), .Turn) }
 /// back are the same.
 pub fn Core.back_to(mut c: Core, move to: Place) { c.travel(c.whole(to), .Back) }
 
+/// Goes back to where the last step began.
+pub fn Core.back(mut c: Core) { if !c.came_from.is_empty() { c.travel(Address.of(c.came_from), .Back) } }
+
 /// Goes to an address that came as text, such as that of a link.
 pub fn Core.visit(mut c: Core, path: str) {
     let to = Address.of(path)
@@ -128,11 +131,16 @@ fn Core.travel(mut c: Core, move to: Address, how: How) {
         .Back => c.fx.push(.Leave { to: path.clone() })
         .Told => if filled && to.side.is_some() { c.fx.push(.Go { path: path.clone(), replace: true }) }
     }
+    if how is .Step { c.came_from = was.clone() } else if !(how is .Turn) { c.came_from = "" }
     c.arrive(move to)
 }
 
+/// The open section in the list of all sections, which is longer than a low window.
+pub const SECTION_HERE: str = "section-here"
+
 /// Shows what stands behind the `#` of an address: a message of the open conversation, or a part of the page.
 fn Core.point(mut c: Core, mark: str, from: Option<model.Id<model.Room>>) {
+    if c.place.is_settings() { c.wants.push(.Near { mark: SECTION_HERE.clone() }) }
     // Behind the `#` of a door stands a secret.
     if mark.is_empty() || c.place is .Door(_) { return }
     if message_of(mark) is .Some(message) && conversation_of(c.place) is .Some(room) { c.news.push(.Jump { room, message, from }) } else { c.sight(mark) }
@@ -197,8 +205,8 @@ fn Core.stand(mut c: Core) {
         .Server(id) => {
             c.server = .Some(id)
             c.show(.None)
-            if !(c.shape is .Phone) && c.last_room(id) is .Some(room) {
-                c.turn(.Room { server: id, room })
+            if !(c.shape is .Phone) && !c.blocked.contains(id) && c.server_at(id).is_some() {
+                c.turn(match c.last_room(id) { .Some(room) => .Room { server: id, room }, .None => .Overview(id) })
                 return
             }
         }
@@ -418,6 +426,8 @@ pub fn Core.press_notice(mut c: Core, key: u64, move tag: str) {
 }
 
 fn Core.toast(mut c: Core, move t: Toast, ms: i64) {
+    // A name at the end may bring its own full stop.
+    if t.text.ends_with("..") && !t.text.ends_with("...") { t.text = t.text[..t.text.len() - 1].clone() }
     // The same sentence twice is one notice that stays longer.
     c.toasts.retain { x => x.text != t.text }
     while c.toasts.len() >= TOASTS { let _ = c.toasts.try_remove(0) }

@@ -56,3 +56,15 @@ test "ACC-205 a clock of twelve hours has no hour zero, and German adds its word
     assert half.at(13 * 3_600_000).clock_field() == "13:00"
     assert half.at(0).oclock(.German) == "12:00 AM" && Zone { min: 60 }.at(0).oclock(.German) == "01:00 Uhr" && Zone { min: 60 }.at(0).oclock(.English) == "01:00"
 }
+
+test "a limit names its wait in the unit that people would say" {
+    for (ms, words) in [(2_100u64, "3 s"), (90_000, "90 s"), (864_000, "15 Minuten"), (3_600_000, "1 Stunde"), (7_200_000, "2 Stunden"), (86_400_000, "1 Tag"), (432_000_000, "5 Tage")] {
+        assert refusal(.German, .TooOften { wait_ms: ms }) == "Das war zu oft. Warte $words."
+    }
+    assert refusal(.English, .TooOften { wait_ms: 864_000 }) == "That was too often. Wait 15 minutes."
+}
+
+test "the reason of the operators stands as a reason behind what they did" {
+    let no = model.Refusal.Disabled { reason: "Werbung in Direktnachrichten", until_ms: .None }
+    assert refusal(.German, no).ends_with(" Grund: Werbung in Direktnachrichten")
+}

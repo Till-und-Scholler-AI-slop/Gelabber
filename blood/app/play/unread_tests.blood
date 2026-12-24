@@ -106,6 +106,26 @@ test "APP-267 the title names the unread, the room and its server" {
     assert title(p) == "(99+) #allgemein · Sofa – Gelabber"
 }
 
+test "APP-267 the title names every page and not only the conversations" {
+    let s = sample()
+    let (sofa, plans) = (s.sofa.n, s.plans.n)
+    let p = Play.start(move s.fake, begin_wide())
+    let pages: [(str, str); 6] = [
+        ("/s/$sofa/overview", "Übersicht · Sofa"),
+        ("/s/$sofa/whiteboard", "Whiteboard · Sofa"),
+        ("/s/$sofa/settings", "Einstellungen · Sofa"),
+        ("/s/$sofa/c/$plans/settings", "Einstellungen · #pläne · Sofa"),
+        ("/settings/look", "Einstellungen"),
+        ("/d/friends", "Freunde")
+    ]
+    for (path, name) in pages {
+        p.tell(.Went { path: path.clone() })
+        assert title(p) == "$name – Gelabber"
+    }
+    p.tell(.Went { path: "/gibt/es/nicht" })
+    assert title(p) == "Gelabber"
+}
+
 fn title(p: Play) -> str {
     let out = ""
     for x in p.fake.done { if x is .Title { text } { out = text.clone() } }

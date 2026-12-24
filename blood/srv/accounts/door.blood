@@ -70,7 +70,7 @@ priv fn ask(mut w: srv.live.World, who: Option<srv.live.Actor>, r: srv.live.Requ
         .Wait { wait } => wait_for(mut w, r, wait)?
         .Switch { user } => switch(w, r, user)?
         .SignOutAll => {
-            for (_, who) in keepers(w, r.token)?.1 { end(mut w, who.sign_in, .SignedOut)? }
+            for (_, who) in keepers(w, r.token)?.1 { go_out(mut w, who)? }
             answer(200, .Done, .Some(""))
         }
     }
@@ -116,7 +116,7 @@ priv fn published(w: srv.live.World) -> Vec<model.Door.Page> {
 }
 
 priv fn sign_out(mut w: srv.live.World, who: Option<srv.live.Actor>, r: srv.live.Request) -> srv.live.Response needs { sql.Db, std.sys.Clock } fails { sql.Error } {
-    if who is .Some(me) { end(mut w, me.sign_in, .SignedOut)? }
+    if who is .Some(me) { go_out(mut w, me)? }
     let (_, left) = keepers(w, r.token)?
     let cookie = ""
     for (token, _) in left { cookie.push(".$token") }
