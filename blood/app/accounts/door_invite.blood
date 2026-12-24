@@ -53,7 +53,7 @@ fn draw_card(card: model.Invite.Card, c: app.base.Core, mut b: view.Build<DoorMs
         }
         if !card.about.is_empty() { b.words(.Para, "dialog-text", card.about) }
         if card.asks { b.words(.Para, "field-hint", c.t(lang.joining.ASKS_HINT)) }
-        if card.ends_ms is .Some(ms) { b.words(.Para, "field-hint", lang.invites.until(c.language, ms, c.zone_min)) }
+        if card.ends_ms is .Some(ms) { b.words(.Para, "field-hint", lang.invites.until(c.language, ms, c.zone())) }
     }
 }
 

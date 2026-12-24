@@ -169,10 +169,10 @@ pub fn unbar(user: model.Id<model.User>) needs { sql.Db } fails { sql.Error } {
 }
 
 /// The part of the first picture that shows people.
-pub fn start(w: srv.live.World, who: srv.live.Actor) -> model.Account.Start {
+pub fn start(w: srv.live.World, who: srv.live.Actor) -> model.Account.Start needs { sql.Db } fails { sql.Error } {
     let ids = [who.user].to_vec()
     for s in w.servers_of(who.user) { if w.servers.get_view(s.id) is .Some(c) { for id in c.members.keys_view() { ids.push(id) } } }
-    model.Account.Start { me: who.user, people: w.people_of(ids) }
+    model.Account.Start { me: who.user, people: w.people_of(ids), language: .Some(language_of(who.user)?) }
 }
 
 /// A secret as the database keeps it: whoever reads the file cannot use it.

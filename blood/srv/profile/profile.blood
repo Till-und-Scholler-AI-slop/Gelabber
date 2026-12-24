@@ -179,12 +179,14 @@ priv fn put_here(mut w: srv.live.World, server: model.Id<model.Server>, me: mode
 }
 
 /// Somebody nobody near knows looks the same as somebody who does not exist.
-priv fn card(w: srv.live.World, me: model.Id<model.User>, user: model.Id<model.User>, server: Option<model.Id<model.Server>>) -> model.Profile.Card needs { sql.Db } fails { sql.Error, model.Refusal } {
+priv fn card(w: srv.live.World, me: model.Id<model.User>, user: model.Id<model.User>, server: Option<model.Id<model.Server>>) -> model.Profile.Card needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
     let them = person(w, user)?
     if !w.are_near(me, user) { fail .Missing }
     if server is .Some(s) && w.member(s, me) is .None { fail .Missing }
-    if !(them.state is .Here) || !srv.live.sees_card(w, me, user) { return model.Profile.Card { user: them, profile: .None } }
-    let out = model.Profile.Card { user: them.clone(), profile: .Some(profile_of(user)?), operator: srv.accounts.operators(w)?.contains(user) && srv.operator.wears_badge(user)? }
+    let befriends = try rights.befriend(w.bond(me, user), w.doors(user), .Profile, srv.live.now_ms())
+    let asks = befriends is .Ok(.Asks)
+    if !(them.state is .Here) || !srv.live.sees_card(w, me, user) { return model.Profile.Card { user: them, profile: .None, asks } }
+    let out = model.Profile.Card { user: them.clone(), profile: .Some(profile_of(user)?), operator: srv.accounts.operators(w)?.contains(user) && srv.operator.wears_badge(user)?, asks }
     if server is .Some(s) && w.member(s, user) is .Some(_) { out.here = here_of(s, user)? }
     if me == user { return out }
     let servers: Vec<(str, model.Id<model.Server>)> = []

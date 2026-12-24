@@ -58,6 +58,8 @@ void gab_desk_badge(const uint8_t *text, size_t len);
 // The icon of the running program on the dock, the taskbar and the window, as for the tray.
 void gab_desk_icon(const uint8_t *rgba, size_t rgba_len, uint32_t size);
 void gab_desk_flash(void);
+// How many milliseconds nobody has touched the computer. 0 when the system does not say.
+uint32_t gab_desk_rests(uint64_t *ms);
 void gab_desk_raise(void);
 // Whether the window fills the screen: 0 when nobody can tell, 1 no, 2 yes.
 uint32_t gab_desk_full(void);

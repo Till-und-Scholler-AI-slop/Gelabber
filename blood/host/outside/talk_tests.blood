@@ -212,3 +212,20 @@ test "VOX-121 in a Flatpak the portal keeps the screen on, and closing its reque
     t.ask(.Light { on: false, reason: "" })
     assert said(t, "Close").path == at
 }
+
+test "ACC-170 GNOME is asked how long nobody touched the computer, and another desktop only once" {
+    let t = starting()
+    t.ask(.Hands { ms: 30_000 })
+    answers(mut t, "GetIdletime", [host.dbus.Value.U64(1200)])
+    assert takes(mut t) == [.Hands { on: true }]
+    t.out.clear()
+    t.ask(.Hands { ms: 30_000 })
+    answers(mut t, "GetIdletime", [host.dbus.Value.U64(31_000)])
+    assert takes(mut t) == [.Hands { on: false }]
+    let t = starting()
+    t.ask(.Hands { ms: 30_000 })
+    fails(mut t, "GetIdletime")
+    t.out.clear()
+    t.ask(.Hands { ms: 30_000 })
+    assert takes(mut t).is_empty() && t.out.is_empty()
+}

@@ -1,0 +1,93 @@
+/// A poll in the conversation, the dialog that starts one, and who voted for what.
+namespace app.later
+
+const END: u64 = 0x506f6c6c
+
+/// The poll that the message holds.
+pub fn draw_poll(c: app.base.Core, m: model.Message, p: model.Poll, mut b: view.Build<Msg>) {
+    let id = m.id
+    let ended = p.ended || p.ends_ms <= c.now_ms
+    let mine = c.later.picks(id, p)
+    let open = !ended && c.may(m.room, .React)
+    let won: Vec<u64> = if ended { p.winners() } else { [] }
+    b.enter(view.Node { kind: .Col, look: "poll", key: 8 })
+    b.words(.Heading, "poll-question", p.question)
+    if !ended { b.words(.Para, "poll-note", c.t(if p.many { lang.later.PICK_MANY } else { lang.later.PICK_ONE })) }
+    b.enter(view.Node { kind: .List, look: "poll-options", label: p.question.clone() })
+    for i in 0..p.options.len() {
+        let has = mine.contains(i)
+        let words = lang.later.votes(c.language, p.counts[i], p.share(i))
+        let on = b.on(.Press, Msg.Vote { id, option: i })
+        b.enter(view.Node { kind: .Item, look: "poll-option", key: i + 1 })
+        b.enter(view.Node { kind: .Row, look: "poll-line" })
+        b.enter(view.Node {
+            kind: .Button, look: "poll-pick"
+            flags: (if has { view.SELECTED } else { 0 }) | (if open || has && !ended { 0 } else { view.DISABLED }), label: "${p.options[i]}, $words${if won.contains(i) { ", ${c.t(lang.later.WON)}" } else { "" }}", on: [on]
+        })
+        if p.many { kit.tick(mut b, has, false) } else { kit.ring(mut b, has) }
+        b.words(.Para, "poll-answer", p.options[i])
+        if won.contains(i) { b.words(.Para, "poll-won", c.t(lang.later.WON)) }
+        b.leave()
+        if p.counts[i] > 0 {
+            kit.button(mut b, kit.Button { label: "$words, ${lang.later.votes_for(c.language, p.options[i])}", tone: .Bare, small: true, word: words.clone() }, Msg.Voters { id, option: i })
+        }
+        b.leave()
+        b.leaf(view.Node { kind: .Progress, look: "progress", flags: view.QUIET, more: [.Range { least: 0, most: 100, value: p.share(i).to_i32() }] })
+        b.leave()
+    }
+    b.leave()
+    b.el(.Row, "poll-foot") { mut b =>
+        let count = if p.voters > 0 { lang.later.voters(c.language, p.voters) } else if ended { "" } else { c.t(lang.later.NO_VOTES) }
+        let left = if ended { c.t(lang.later.ENDED) } else { lang.later.runs(c.language, p.ends_ms - c.now_ms) }
+        b.words(.Para, "poll-count", if count.is_empty() { left } else { "$count · $left" })
+        if !ended && c.may(m.room, .EndPoll { yours: m.author == c.me }) {
+            let key = view.mix(END, id.n.to_u64()) | 1
+            kit.button_on(mut b, kit.Button { label: c.t(lang.later.END_POLL), tone: .Bare, small: true }, [b.opens(.Press, key)])
+            kit.ask(mut b, key, kit.Ask { title: c.t(lang.later.END_TITLE), text: c.t(lang.later.END_TEXT), yes: c.t(lang.later.END_POLL) }, Msg.End(id))
+        }
+    }
+    b.leave()
+}
+
+fn asking_dialog(c: app.base.Core, a: Asking, mut b: view.Build<Msg>) {
+    let phone = c.shape is .Phone
+    kit.dialog(mut b, phone, c.t(lang.later.START_POLL), Msg.Shut) { mut b =>
+        let go = b.on(.Submit, Msg.Start)
+        b.enter(view.Node { kind: .Form, look: "form", label: c.t(lang.later.START_POLL), on: [go] })
+        let wrong: Option<str> = match a.wrong { .Some(.Bad { field: .Question, .. }) => .Some(c.why(a.wrong ?? .Missing)), _ => .None }
+        let fine = wrong is .None
+        kit.field(mut b, kit.Field { label: c.t(lang.later.QUESTION), value: a.question.clone(), limit: model.POLL_QUESTION_MOST, error: wrong, flags: view.AUTOFOCUS, key: 1 }, Msg.Question { text: "" })
+        for i in 0..a.options.len() {
+            b.enter(view.Node { kind: .Row, look: "poll-write", key: i + 10 })
+            kit.field(mut b, kit.Field { label: lang.later.answer(c.language, i + 1), value: a.options[i].clone(), limit: model.POLL_OPTION_MOST }, Msg.Option { at: i, text: "" })
+            if a.options.len() > model.POLL_OPTIONS_LEAST { kit.button(mut b, kit.Button { label: lang.later.drop_answer(c.language, i + 1), tone: .Bare, icon: "close", words: false }, Msg.DropOption(i)) }
+            b.leave()
+        }
+        if a.wrong is .Some(r) && fine { b.words(.Alert, "field-error", c.why(r)) }
+        if a.options.len() < model.POLL_OPTIONS_MOST { kit.button(mut b, kit.Button { label: c.t(lang.later.ADD_ANSWER), tone: .Bare, icon: "plus", small: true, key: 2 }, Msg.AddOption) }
+        kit.switch(mut b, kit.Switch { label: c.t(lang.later.MANY), on: a.many, key: 3 }, Msg.Many)
+        let of: Vec<kit.Choice> = []
+        for h in lang.later.HOURS { of.push(kit.Choice { label: c.t(h) }) }
+        kit.select(mut b, kit.Select { label: c.t(lang.later.RUNS), of: move of, at: .Some(a.hours), key: 0x506f6c6d }) { i => Msg.Hours(i) }
+        kit.dialog_end(mut b, phone, c.t(lang.CANCEL), Msg.Shut, kit.Button { label: c.t(lang.later.START), tone: .Main, flags: view.SENDS | (if a.busy { view.BUSY } else { 0 }) }, Msg.Start)
+        b.leave()
+    }
+}
+
+fn voters_dialog(c: app.base.Core, v: Voters, mut b: view.Build<Msg>) {
+    let phone = c.shape is .Phone
+    kit.dialog(mut b, phone, lang.later.votes_for(c.language, v.answer), Msg.Shut) { mut b =>
+        if v.failed is .Some(r) { b.words(.Alert, "field-error", c.why(r)) } else if v.people is .Some(people) {
+            b.el(.List, "voters") { mut b =>
+                for u in people {
+                    b.enter(view.Node { kind: .Item, look: "voter", key: u.n.to_u64() })
+                    kit.face(mut b, c.face(u, 32))
+                    b.words(.Para, "friend-name", c.person(u))
+                    b.leave()
+                }
+            }
+            if v.blocked > 0 { b.words(.Para, "poll-note", lang.later.blocked_voters(c.language, v.blocked)) }
+        } else { b.words(.Status, "state-text", c.t(lang.LOADING)) }
+        b.el(.Row, "dialog-end") { mut b => kit.button(mut b, kit.Button { label: c.t(lang.CLOSE) }, Msg.Shut) }
+    }
+}

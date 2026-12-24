@@ -218,7 +218,7 @@ priv struct Pair { user: model.Id<model.User>, at_ms: i64 }
 pub fn start(w: srv.live.World, who: srv.live.Actor) -> model.People.Start needs { sql.Db } fails { sql.Error } {
     let me = who.user
     let ids: Vec<model.Id<model.User>> = []
-    let out = model.People.Start { mine: w.manners_of(me).mine() }
+    let out = model.People.Start { mine: w.manners_of(me).mine(), away_minutes: w.number(.AwayMinutes) }
     for r in sql"SELECT friend AS user, since_ms AS at_ms FROM friends WHERE user = $me".query_as<Pair>()? {
         ids.push(r.user)
         out.friends.push(model.Friend { user: r.user, since_ms: r.at_ms })

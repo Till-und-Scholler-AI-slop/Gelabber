@@ -188,7 +188,7 @@ fn inline<Msg: std.Storable>(mut b: view.Build<Msg>, c: app.base.Core, d: mark.D
             if c.room_at(room) is .Some(_) { named(mut b, c.room_path(room, .None), name) } else { b.run(name) }
         }
         .Time { at_s, style } => {
-            b.enter(view.Node { kind: .Time, look: "time-tag", label: lang.Moment.at(at_s * 1000, c.zone_min).full(c.language) })
+            b.enter(view.Node { kind: .Time, look: "time-tag", label: c.moment(at_s * 1000).full(c.language) })
             b.run(mark.Names.time(c, at_s, style))
             b.leave()
         }

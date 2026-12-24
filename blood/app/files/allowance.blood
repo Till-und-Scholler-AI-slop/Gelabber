@@ -24,7 +24,7 @@ pub fn draw_allowance(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
         b.words(.Para, "", words)
         if a.most is .Some(most) && most > 0 {
             kit.progress(mut b, c.t(lang.files.TODAY), std.num.clamp(a.used * 100 / most, 0, 100).to_i32(), words)
-            b.words(.Para, "field-hint", "${lang.files.anew(c.language, lang.Moment.at(a.until_ms, c.zone_min).clock())} ${c.t(lang.files.NOT_BACK)}")
+            b.words(.Para, "field-hint", "${lang.files.anew(c.language, c.moment(a.until_ms).oclock(c.language))} ${c.t(lang.files.NOT_BACK)}")
         }
         b.words(.Para, "field-hint", lang.files.at_most(c.language, a.file_most, a.message_most))
     }

@@ -30,6 +30,8 @@ pub enum Sign {
     AutoStart { on: Option<bool> }
     /// Whether the system shows notices of the program.
     Notices { may: app.base.May }
+    /// From now on somebody is at the computer, or nobody.
+    Hands { on: bool }
     /// The person pressed the notice that leads there.
     Notice { path: str }
 }
@@ -59,6 +61,8 @@ pub service Outside {
     /// emoji itself.
     fn emoji(text: str, px: u32) -> Option<Vec<u8>>;
     fn flash();
+    /// Whether somebody touched the computer in the last `ms`. False also when the system does not say, or when a sign tells.
+    fn touched(ms: i64) -> bool;
     /// Brings the window to the front, also out of the tray.
     fn raise();
     /// Whether the window fills the screen. `.None` where nobody can tell.

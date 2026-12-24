@@ -10,8 +10,8 @@ pub fn draw_bar(c: app.base.Core, mut b: view.Build<Msg>) {
     let .Some(room) = c.room else { return }
     let .Some(u) = c.unread.get_view(room) else { return }
     if c.is_reading() { return }
-    let at = lang.Moment.at(u.since_ms, c.zone_min)
-    let today = lang.Moment.at(c.now_ms, c.zone_min)
+    let at = c.moment(u.since_ms)
+    let today = c.moment(c.now_ms)
     let since = if at.day_number == today.day_number { at.clock() } else { "${at.day_name(c.language, today)}, ${at.clock()}" }
     // On a phone the names of the buttons would leave no room for the sentence.
     let words = !(c.shape is .Phone)

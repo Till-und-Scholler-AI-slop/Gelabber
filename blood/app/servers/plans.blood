@@ -55,8 +55,8 @@ fn plan_at(s: State, id: model.Id<model.Plan>) -> Option<model.Plan> {
 
 /// Day and time as the fields of a form take them.
 fn day_of(c: app.base.Core, ms: i64) -> (str, str) {
-    let m = lang.Moment.at(ms, c.zone_min)
-    ("${m.year}-${lang.two(m.month)}-${lang.two(m.day)}", m.clock())
+    let m = c.moment(ms)
+    ("${m.year}-${lang.two(m.month)}-${lang.two(m.day)}", m.clock_field())
 }
 
 fn on_plan(mut s: State, move m: PlanMsg, mut c: app.base.Core) {
@@ -209,11 +209,11 @@ fn hear_planned(mut s: State, e: model.Plan.Event, mut c: app.base.Core) {
 fn plan_rooms(c: app.base.Core, server: model.Id<model.Server>) -> Vec<model.Room> { if c.can(server, .MakeEvent) { c.rooms_of(server, .Voice).filter({ r => c.shows(r) }) } else { [] } }
 
 fn plan_time(c: app.base.Core, p: model.Plan) -> str {
-    let today = lang.Moment.at(c.now_ms, c.zone_min)
-    let start = lang.Moment.at(p.text.start_ms, c.zone_min)
+    let today = c.moment(c.now_ms)
+    let start = c.moment(p.text.start_ms)
     let out = "${start.coming(c.language, today)}, ${start.clock()}"
     if p.text.end_ms is .Some(ms) {
-        let end = lang.Moment.at(ms, c.zone_min)
+        let end = c.moment(ms)
         out.push(if end.day_number == start.day_number { "–${end.clock()}" } else { " – ${end.coming(c.language, today)}, ${end.clock()}" })
     }
     out

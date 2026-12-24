@@ -54,7 +54,7 @@ pub struct Account.SignIn { email: str, password: str, quiet: bool = false }
 
 @derive(Eq, Show, std.Json)
 pub enum Account.Command {
-    /// The language of mails and notices.
+    /// The language of the app on every device, and of mails and pushes.
     Speak { language: Language }
     /// Everything the page about security shows.
     Look
@@ -94,13 +94,20 @@ pub enum Account.Command {
 @derive(Eq, Show, std.Json)
 pub enum Account.Event {
     Changed(User)
+    /// Only this person hears it.
+    Speaks(Language)
     /// Something on the page about security is not as it was. Only this person hears it.
     Security
 }
 
 /// `people` are all whose names the first screen can show.
 @derive(Eq, Show, std.Json)
-pub struct Account.Start { me: Id<User>, people: Vec<User> }
+pub struct Account.Start {
+    me: Id<User>
+    people: Vec<User>
+    /// What the person chose for all their devices. None leaves each of them as it is.
+    language: Option<Language> = .None
+}
 
 /// The parts of an address that two spellings of it share. The server also writes foreign letters of the
 /// domain its own way, see `srv.live.plain_email`.

@@ -392,6 +392,59 @@ everywhere(it => {
     await page.getByText('gibt es nicht').first().waitFor()
   })
 
+  it('ACC-169 input counts in every page of the app, and in other programs once the browser may tell', {}, async page => {
+    const file = readFileSync(new URL('../site/touch.js', import.meta.url))
+    const pretend = () => {
+      window.told = []
+      window.leave = 'none'
+      window.IdleDetector = class extends EventTarget {
+        static async requestPermission() { window.asked = true; if (leave === 'asks') window.leave = 'given'; return leave }
+        async start({ signal }) { if (leave !== 'given') throw new Error('no leave'); window.eye = this; this.userState = 'idle'; this.signal = signal }
+        says(state) { this.userState = state; this.dispatchEvent(new Event('change')) }
+      }
+    }
+    const other = await page.context().newPage()
+    for (const p of [page, other]) {
+      await p.addInitScript(pretend)
+      await p.clock.install()
+      await p.route('**/*', route => route.request().url().endsWith('.js') ? route.fulfill({ contentType: 'text/javascript', body: file }) : route.fulfill({ contentType: 'text/html', body: '<button>x</button>' }))
+      await p.goto(ORIGIN)
+      await p.evaluate(async () => { const { touches } = await import('/touch.js'); window.mine = touches(x => told.push(x)) })
+    }
+    const told = p => p.evaluate(() => told)
+    await page.keyboard.press('a')
+    await page.keyboard.press('b')
+    assert.deepEqual(await told(page), ['Used'])
+    // The other page heard of it.
+    await other.waitForFunction(() => told.length === 1)
+    await page.clock.runFor(31_000)
+    await page.mouse.move(5, 5)
+    assert.deepEqual(await told(page), ['Used', 'Used'])
+    const watch = on => page.evaluate(async on => { told.length = 0; await mine.Sense({ on }); return told }, on)
+    await page.clock.runFor(31_000)
+    assert.deepEqual(await watch(true), [{ Watching: { on: false } }])
+    await page.evaluate(() => { window.leave = 'asks' })
+    assert.deepEqual(await watch(true), [{ Watching: { on: true } }])
+    await page.evaluate(() => eye.says('active'))
+    assert.deepEqual((await told(page)).slice(1), ['Used'])
+    await page.clock.runFor(61_000)
+    const worked = (await told(page)).length
+    assert.ok(worked > 2)
+    await page.evaluate(() => eye.says('idle'))
+    await page.clock.runFor(120_000)
+    assert.equal((await told(page)).length, worked)
+    // Whoever turns it off is watched no longer.
+    assert.deepEqual(await watch(false), [])
+    assert.equal(await page.evaluate(() => eye.signal.aborted), true)
+    await page.evaluate(() => { eye.says('active') })
+    await page.clock.runFor(61_000)
+    assert.deepEqual(await told(page), [])
+    // A page that has the leave starts without a question.
+    await page.evaluate(() => { window.asked = false })
+    assert.deepEqual(await watch(true), [{ Watching: { on: true } }])
+    assert.equal(await page.evaluate(() => asked), false)
+  })
+
   it('APP-252 APP-268 the icon of the tab gets a red dot, and the installed app a number', {}, async page => {
     await page.addInitScript(() => {
       window.badges = []

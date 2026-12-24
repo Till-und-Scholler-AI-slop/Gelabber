@@ -168,7 +168,7 @@ fn draw_giving(s: State, c: app.base.Core, phone: bool, mut b: view.Build<Msg>) 
             if c.shares { kit.button(mut b, kit.Button { label: c.t(lang.invites.SHARE), icon: "upload", words: false, flags: if there { 0 } else { view.DISABLED } }, Msg.Give(.Share)) }
         }
         if s.giving.wrong is .Some(r) { b.words(.Alert, "field-error", lang.refusal(c.language, r)) }
-        if s.giving.invite is .Some(i) { b.words(.Para, "field-hint", lang.invites.state(c.language, i, c.zone_min)) }
+        if s.giving.invite is .Some(i) { b.words(.Para, "field-hint", lang.invites.state(c.language, i, c.zone())) }
         b.words(.Para, "field-label", c.t(lang.invites.HOW_LONG))
         b.el(.Row, "choices") { mut b =>
             for n in lang.invites.HOURS { choice(mut b, lang.invites.hours(c.language, n), s.giving.terms.hours == if n == 0 { .None } else { .Some(n) }, Msg.Give(.Hours(n))) }

@@ -2,7 +2,14 @@
 namespace kit
 
 @derive(Copy, Eq, Show)
-pub enum Presence { Online, Away, Busy, Offline }
+pub enum Presence {
+    Online
+    Away
+    Busy
+    Offline
+    /// Only the person themselves sees this one.
+    Hidden
+}
 
 /// The surface that something stands on, for what has to be cut out of it.
 @derive(Copy, Eq, Show)
@@ -60,9 +67,9 @@ fn bare_face<Msg: std.Storable>(mut b: view.Build<Msg>, p: Face) {
     b.leave()
 }
 
-/// The shape says as much as the colour: a circle, a crescent, a circle with a bar, a ring.
+/// The shape says as much as the colour: a circle, a crescent, a circle with a bar, a ring, a ring with a dot.
 pub fn dot_of<Msg: std.Storable>(mut b: view.Build<Msg>, p: Presence, on: On, size: u32) {
-    let look = match p { .Online => "dot-online", .Away => "dot-away", .Busy => "dot-busy", .Offline => "dot-offline" }
+    let look = match p { .Online => "dot-online", .Away => "dot-away", .Busy => "dot-busy", .Offline | .Hidden => "dot-offline" }
     b.enter(view.Node { kind: .Col, look, w: size, h: size, flags: view.QUIET })
     let hole = on.look()
     match p {
@@ -70,12 +77,17 @@ pub fn dot_of<Msg: std.Storable>(mut b: view.Build<Msg>, p: Presence, on: On, si
         .Away => b.leaf(view.Node { kind: .Col, look: "$hole-start", w: size * 7 / 10, h: size * 7 / 10 })
         .Busy => b.leaf(view.Node { kind: .Col, look: hole, w: size * 6 / 10, h: 2 })
         .Offline => b.leaf(view.Node { kind: .Col, look: hole, w: size - 4, h: size - 4 })
+        .Hidden => {
+            b.enter(view.Node { kind: .Col, look: hole, w: size - 4, h: size - 4 })
+            b.leaf(view.Node { kind: .Col, look: "dot-offline", w: size - 8, h: size - 8 })
+            b.leave()
+        }
     }
     b.leave()
 }
 
 pub fn presence_word<Msg: std.Storable>(b: view.Build<Msg>, p: Presence) -> str {
-    say(b, match p { .Online => lang.kit.ONLINE, .Away => lang.kit.AWAY, .Busy => lang.kit.BUSY, .Offline => lang.kit.OFFLINE })
+    say(b, match p { .Online => lang.kit.ONLINE, .Away => lang.kit.AWAY, .Busy => lang.kit.BUSY, .Offline => lang.kit.OFFLINE, .Hidden => lang.people.INVISIBLE })
 }
 
 pub fn initial(name: str) -> str {

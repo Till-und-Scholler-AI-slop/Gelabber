@@ -6,7 +6,7 @@ impl mark.Names for Core {
     fn role(n: Self, id: model.Id<model.Role>) -> str { if n.role_at(id) is .Some(r) { "@${r.name}" } else { "@${n.t(lang.places.NO_ROLE)}" } }
     fn room(n: Self, id: model.Id<model.Room>) -> str { if n.room_at(id) is .Some(r) { if r.server is .None { n.title(r) } else { "#${n.room_name(r)}" } } else { "#${n.t(lang.places.NO_ROOM)}" } }
     fn time(n: Self, at_s: i64, style: mark.TimeStyle) -> str {
-        let at = lang.Moment.at(at_s * 1000, n.zone_min)
+        let at = n.moment(at_s * 1000)
         match style {
             .Clock => at.clock()
             .DateAndClock => at.full(n.language)
@@ -27,8 +27,8 @@ pub fn Core.why(c: Core, r: model.Refusal) -> str {
     let says = lang.refusal(c.language, r)
     let until: i64 = match r { .Denied(.TimedOut { until_ms }) | .Denied(.Waiting { until_ms }) => until_ms, _ => 0 }
     if until <= c.now_ms || until >= model.FOR_EVER { return says }
-    let at = lang.Moment.at(until, c.zone_min)
-    let today = lang.Moment.at(c.now_ms, c.zone_min)
+    let at = c.moment(until)
+    let today = c.moment(c.now_ms)
     "$says ${lang.places.until(c.language, if at.day_number == today.day_number { at.clock() } else { at.full(c.language) })}"
 }
 

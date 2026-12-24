@@ -120,6 +120,8 @@ pub struct Profile.Card {
     profile: Option<Profile>
     here: Option<Profile.Here> = .None
     operator: bool = false
+    /// Whether the one who looks may ask them to be a friend.
+    asks: bool = false
     servers: Vec<Id<Server>> = []
     /// How many more there are than the ones named.
     servers_more: i64 = 0

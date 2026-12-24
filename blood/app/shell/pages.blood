@@ -218,6 +218,7 @@ fn room_tools(s: State, mut b: view.Build<Msg>) {
     }
     // On a phone it stands under the list of channels, and here the name needs the room.
     if !(s.core.shape is .Phone) { b.part({ move x => Msg.Notify(move x) }) { mut b => app.notify.draw_inbox_button(s.core, mut b) } }
+    if !(s.core.shape is .Phone) { b.part({ move x => Msg.Later(move x) }) { mut b => app.later.draw_button(s.core, mut b) } }
     let voice = s.core.room is .Some(id) && s.core.is_voice(id)
     // The messages of a voice channel stand beside the call, under a header of their own.
     if !voice && !full { b.part({ move x => Msg.Search(move x) }) { mut b => app.search.draw_button(s.core, mut b) } }
@@ -237,6 +238,7 @@ fn side_title(s: State) -> str {
         .Inbox => lang.shell.INBOX
         .Profile(_) => lang.shell.PROFILE
         .Chat => lang.shell.CHAT
+        .Later => lang.later.PANE
     })
 }
 
@@ -271,6 +273,7 @@ fn side_body(s: State, mut b: view.Build<Msg>) {
         }
         .Pins => b.part({ move x => Msg.Messages(move x) }) { mut b => app.messages.draw_pins(s.messages, c, mut b) }
         .Files => b.part({ move x => Msg.Messages(.Files(move x)) }) { mut b => app.files.draw_pane(s.messages.files, c, mut b) }
+        .Later => b.part({ move x => Msg.Later(move x) }) { mut b => app.later.draw_pane(s.later, c, mut b) }
         .Inbox => b.part({ move x => Msg.Notify(move x) }) { mut b => app.notify.draw_inbox(s.notify, c, mut b) }
         .Chat => messages(s, mut b)
         .Search => b.part({ move x => Msg.Search(move x) }) { mut b => app.search.draw(s.search, c, mut b) }

@@ -79,6 +79,8 @@ fn Core.take_talk(mut c: Core, e: model.Talk.Event) {
         .Changed { talk, people } => {
             for u in people { c.meet(u) }
             c.put_talk(talk)
+            // The address was open before the conversation was there.
+            if c.place == .Talk(talk.room.id) && c.room is .None { c.stand() }
         }
         .Gone(room) => {
             c.talks.retain { t => t.room.id != room }

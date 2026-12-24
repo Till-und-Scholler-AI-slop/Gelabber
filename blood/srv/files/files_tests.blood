@@ -337,3 +337,26 @@ test "MSG-064 a waiting picture is cut into another file, with what was said abo
         assert sent is .None
     }
 }
+
+test "ACC-137 a picture on another site is loaded once by the server and is then like an upload of this person" {
+    provide { std.sys.Clock.Test, srv.live.Dice, std.sys.MemFs, sql.sqlite.Memory, store.Single } {
+        let s = srv.live.Stage.open([srv.links.tables()])?
+        let rafi = s.rafi.clone()
+        for bad in ["", "http://a.example/me.jpg", "ftp://a.example/me.jpg", "me.jpg", "https://a.example/${"x".repeat(2048)}"] { assert tell(mut s, rafi, .Load { address: bad.clone() })? is .Err(.Bad { field: .Address, .. }) }
+        let ask = model.File.Command.Load { address: " https://a.example/me.jpg " }
+        let got = s.world.act<srv.live.Answer>(.None) { mut w => handle(mut w, rafi, ask.clone())? }?
+        let .Later(.Unfold(job)) = got else { fail model.Refusal.Broken }
+        assert job.bare && job.url == "https://a.example/me.jpg" && job.ids.len() == 1
+        let kept = jobs.Kept { look: upload.Look { mime: "image/jpeg", width: 80, height: 60 }, size: 900 }
+        let found = jobs.Found { kind: .Picture, page: cards.Page { title: "me.jpg" }, pictures: [(job.ids[0], kept)] }
+        let done = s.world.act<srv.live.Answer>(.Some(.Unfolded(jobs.Unfolded { found: .Some(found) }))) { mut w => handle(mut w, rafi, ask.clone())? }?
+        let .Yes(.File(.File(f))) = done else { fail model.Refusal.Broken }
+        assert f.id.n == job.ids[0] && f.name == "me.jpg" && f.width == 80
+        assert store.find_file(f.id)? is .Some(held) && held.owner == rafi.user && !held.public
+        assert store.used_today(rafi.user, srv.live.now_ms())? == 900
+        let nothing: Option<srv.live.Answer> = try s.world.act<srv.live.Answer>(.Some(.Unfolded(jobs.Unfolded {}))) { mut w => handle(mut w, rafi, ask.clone())? }
+        assert nothing is .None
+        for _ in 1..30 { assert !(tell(mut s, rafi, ask)? is .Err(.TooOften { .. })) }
+        assert tell(mut s, rafi, ask)? is .Err(.TooOften { .. })
+    }
+}

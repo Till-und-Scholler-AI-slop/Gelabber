@@ -47,16 +47,29 @@ fn draw_list(s: State, c: app.base.Core, online: bool, mut b: view.Build<Msg>) {
     b.enter(view.Node { kind: .List, look: "friends-list", label: c.t(lang.people.FRIENDS) })
     for id in hits {
         let more = b.opens(.Context, app.base.person_menu(id))
+        let sits = seat(c, id)
         b.enter(view.Node { kind: .Item, look: "friend", key: view.mix(id.n.to_u64(), 1) | 1, on: [more] })
         let open = b.on(.Press, Msg.Write(id))
-        b.enter(view.Node { kind: .Button, look: "friend-open", label: lang.people.message_to(c.language, c.person(id)), hint: under(c, id), on: [open] })
+        b.enter(view.Node { kind: .Button, look: "friend-open", label: lang.people.message_to(c.language, c.person(id)), hint: if sits.is_empty() { under(c, id) } else { "${under(c, id)}, $sits" }, on: [open] })
         who(c, id, under(c, id), mut b)
+        if !sits.is_empty() {
+            b.el(.Row, "friend-sits") { mut b =>
+                kit.icon(mut b, "voice-room", 16)
+                b.words(.Para, "friend-under", sits)
+            }
+        }
         b.leave()
         kit.button(mut b, kit.Button { label: "${c.t(lang.people.MESSAGE)}: ${c.person(id)}", tone: .Bare, icon: "chat", words: false }, Msg.Write(id))
         more_button(c, id, mut b)
         b.leave()
     }
     b.leave()
+}
+
+/// The voice channel somebody sits in, among those that we see, or nothing.
+fn seat(c: app.base.Core, id: model.Id<model.User>) -> str {
+    for x in c.calls.sitting(id) { if c.room_at(x.seat.room) is .Some(r) && r.server.is_some() { return c.title(r) } }
+    ""
 }
 
 /// "…" for the menu of a person.
@@ -75,11 +88,15 @@ pub fn under(c: app.base.Core, id: model.Id<model.User>) -> str {
 
 pub fn status_line(s: model.Status) -> str { "${s.emoji} ${s.text}".trim().clone() }
 
-pub fn dot(p: model.Presence) -> kit.Presence { match p { .Online => .Online, .Away => .Away, .Busy => .Busy, .Offline => .Offline } }
+/// The mark of a person on their face. One's own tells an invisible one from somebody who is not there.
+pub fn dot(c: app.base.Core, id: model.Id<model.User>) -> kit.Presence {
+    if id == c.me && c.social.mine.mode is .Invisible { return .Hidden }
+    match c.social.presence(id) { .Online => .Online, .Away => .Away, .Busy => .Busy, .Offline => .Offline }
+}
 
 /// The face, the name and one line of a person, in a row.
 fn who(c: app.base.Core, id: model.Id<model.User>, line: str, mut b: view.Build<Msg>) {
-    kit.face(mut b, kit.Face { presence: .Some(dot(c.social.presence(id))), on: .Bg, ..c.face(id, 32) })
+    kit.face(mut b, kit.Face { presence: .Some(dot(c, id)), on: .Bg, ..c.face(id, 32) })
     b.el(.Col, "grow") { mut b =>
         b.words(.Para, "friend-name", c.person(id))
         b.words(.Para, "friend-under", line)
@@ -129,9 +146,15 @@ fn draw_add(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
         b.words(.Para, "friends-text", c.t(lang.people.OWN_CODE_TEXT))
         if s.code.is_empty() { b.words(.Status, "friends-text", c.t(lang.LOADING)) } else {
             b.words(.Para, "friends-code-text", s.code)
+            // In a row it keeps its own width.
+            b.el(.Row, "friends-buttons") { mut b => kit.qr(mut b, c.t(lang.people.CODE_PICTURE), link(c, s.code)) }
             b.el(.Row, "friends-buttons") { mut b =>
                 kit.button(mut b, kit.Button { label: c.t(lang.people.COPY_LINK), icon: "link" }, Msg.CopyLink)
                 kit.button(mut b, kit.Button { label: c.t(lang.people.COPY_CODE), icon: "copy" }, Msg.CopyCode)
+                if c.browser {
+                    let share = b.shares(.Press, link(c, s.code))
+                    kit.button_on(mut b, kit.Button { label: c.t(lang.people.SHARE), icon: "send" }, [share])
+                }
                 let fresh = b.opens(.Press, NEW_CODE)
                 kit.button_on(mut b, kit.Button { label: c.t(lang.people.NEW_CODE), tone: .Bare, icon: "retry" }, [fresh])
             }

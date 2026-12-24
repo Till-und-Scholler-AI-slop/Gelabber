@@ -107,7 +107,8 @@ pub fn follow(mut w: srv.live.World, m: model.Message, may: bool) -> Vec<model.C
 priv fn count(mut w: srv.live.World, outcome: str) { w.meters.count("gelabber_link_previews_total{outcome=\"$outcome\"}") }
 
 /// Hosts whose pages the operator does not want to be asked.
-priv fn closed(w: srv.live.World) -> Vec<str> {
+/// The hosts that this server never asks.
+pub fn closed(w: srv.live.World) -> Vec<str> {
     let out: Vec<str> = []
     for part in w.line(.LinkCardsClosed).split(",") { if !part.trim().is_empty() { out.push(std.text.lower(part.trim())) } }
     out

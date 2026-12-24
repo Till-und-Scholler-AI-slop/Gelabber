@@ -20,6 +20,7 @@ pub shareable extern service Native {
     priv fn badge(text: [u8]) = "gab_desk_badge"
     priv fn icon(rgba: [u8], size: u32) = "gab_desk_icon"
     priv fn flash() = "gab_desk_flash"
+    priv fn rests(mut ms: u64) -> u32 = "gab_desk_rests"
     priv fn raise() = "gab_desk_raise"
     priv fn full() -> u32 = "gab_desk_full"
     priv fn light(on: u32, reason: [u8]) -> u32 = "gab_desk_light"
@@ -84,7 +85,7 @@ fn full_now() -> Option<bool> needs { Native } { match Native.full() { 1 => .Som
 const TEXT_MOST: u64 = 65536
 
 /// The oldest sign of the native half.
-fn told(system: app.base.System) -> Option<host.system.Sign> needs { Native } {
+fn heard(system: app.base.System) -> Option<host.system.Sign> needs { Native } {
     let buf = Vec.filled<u8>(TEXT_MOST, 0)
     let len: u64 = 0
     while true {
@@ -97,7 +98,7 @@ fn told(system: app.base.System) -> Option<host.system.Sign> needs { Native } {
 }
 
 pub layer Live(system: app.base.System): host.system.Outside needs { Native } {
-    fn next() -> Option<host.system.Sign> { told(system) }
+    fn next() -> Option<host.system.Sign> { heard(system) }
     fn attach(window: u64) { Native.attach(window) }
     fn tray(icon: host.system.Icon, tip: str, items: Vec<app.base.TrayItem>) -> Option<bool> {
         .Some(Native.tray(icon.rgba.view_of(), icon.size, std.bytes.of_str(tip).view_of(), std.bytes.of_str(lines_of(items)).view_of()) == 1)
@@ -105,6 +106,7 @@ pub layer Live(system: app.base.System): host.system.Outside needs { Native } {
     fn badge(text: str) { Native.badge(std.bytes.of_str(text).view_of()) }
     fn icon(icon: host.system.Icon) { Native.icon(icon.rgba.view_of(), icon.size) }
     fn flash() { Native.flash() }
+    fn touched(ms: i64) -> bool { (rests() ?? ms) < ms }
     fn raise() { Native.raise() }
     fn is_full() -> Option<bool> { full_now() }
     fn keep_light(on: bool, reason: str) -> bool { Native.light(if on { 1 } else { 0 }, std.bytes.of_str(reason).view_of()) == 1 }
@@ -145,6 +147,12 @@ pub layer Live(system: app.base.System): host.system.Outside needs { Native } {
     fn look(path: str) -> bool { false }
     fn reveal(path: str) -> bool { false }
     fn start_with(on: bool, reason: str) -> bool { false }
+}
+
+/// How long nobody has touched the computer, where the system says so when it is asked.
+fn rests() -> Option<i64> needs { Native } {
+    let ms: u64 = 0
+    if Native.rests(mut ms) == 1 { .Some(ms.to_i64()) } else { .None }
 }
 
 fn draw_emoji(text: str, px: u32) -> Option<Vec<u8>> needs { Native } {

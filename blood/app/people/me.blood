@@ -9,7 +9,7 @@ pub fn draw_me(c: app.base.Core, mut b: view.Build<Msg>) {
     let line = my_line(c)
     let on = b.opens(.Press, MY_MENU)
     b.enter(view.Node { kind: .Button, look: "me-who", label: "$name, $line", hint: c.t(lang.people.CHANGE_PRESENCE), flags: if b.is_open(MY_MENU) { view.EXPANDED } else { 0 }, on: [on] })
-    kit.face(mut b, kit.Face { presence: .Some(dot(c.social.presence(c.me))), ..c.face(c.me, 32) })
+    kit.face(mut b, kit.Face { presence: .Some(dot(c, c.me)), ..c.face(c.me, 32) })
     b.el(.Col, "grow") { mut b =>
         b.words(.Para, "me-name", name)
         b.words(.Para, "me-user", line)
@@ -34,8 +34,8 @@ fn my_line(c: app.base.Core) -> str {
     let parts: Vec<str> = []
     if mine.mode != .Automatic {
         let word = c.t(lang.people.mode(mine.mode))
-        let now = lang.Moment.at(c.now_ms, c.zone_min)
-        parts.push(match mine.mode_until_ms { .Some(at) => lang.people.until(c.language, word, lang.Moment.at(at, c.zone_min).end(c.language, now)), .None => word })
+        let now = c.moment(c.now_ms)
+        parts.push(match mine.mode_until_ms { .Some(at) => lang.people.until(c.language, word, c.moment(at).end(c.language, now)), .None => word })
     }
     if c.social.status(c.me) is .Some(s) { parts.push(status_line(s)) }
     if parts.is_empty() { "@${username(c, c.me)}" } else { std.text.join(parts, " · ") }
@@ -70,7 +70,7 @@ fn error(s: State, c: app.base.Core) -> Option<str> { match s.wrong { .Some(r) =
 
 fn end_name(c: app.base.Core, e: End) -> str {
     match e {
-        .Kept(at) => lang.people.keep_end(c.language, lang.Moment.at(at, c.zone_min).end(c.language, lang.Moment.at(c.now_ms, c.zone_min)))
+        .Kept(at) => lang.people.keep_end(c.language, c.moment(at).end(c.language, c.moment(c.now_ms)))
         .Today => c.t(lang.people.END_TODAY)
         .Minutes(n) => lang.people.span(c.language, n)
         .Never => c.t(lang.people.NEVER)
@@ -126,7 +126,7 @@ fn blocked(c: app.base.Core, mut b: view.Build<Msg>) {
         all.sort_by { x, y => y.since_ms.cmp(x.since_ms) }
         for x in all {
             b.enter(view.Node { kind: .Item, look: "friend", key: view.mix(x.user.n.to_u64(), 3) | 1 })
-            who(c, x.user, lang.people.blocked_since(c.language, lang.Moment.at(x.since_ms, c.zone_min).date(c.language)), mut b)
+            who(c, x.user, lang.people.blocked_since(c.language, c.moment(x.since_ms).date(c.language)), mut b)
             kit.button(mut b, kit.Button { label: "${c.t(lang.people.UNBLOCK)}: ${c.person(x.user)}", icon: "close", words: false, tone: .Bare }, Msg.Unblock(x.user))
             b.leave()
         }

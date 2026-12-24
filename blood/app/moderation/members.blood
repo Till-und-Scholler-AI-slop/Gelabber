@@ -137,7 +137,7 @@ fn row(s: State, c: app.base.Core, server: model.Id<model.Server>, realm: app.ba
         if c.people.get_view(user) is .Some(p) { b.words(.Para, "field-hint", "@${p.username}") }
     }
     b.el(.Col, if phone { "mod-lines" } else { "mod-came" }) { mut b =>
-        b.words(.Para, "mod-small", lang.moderation.joined(c.language, lang.Moment.at(m.joined_ms, c.zone_min).date(c.language)))
+        b.words(.Para, "mod-small", lang.moderation.joined(c.language, c.moment(m.joined_ms).date(c.language)))
         if s.members.came.get_view(user) is .Some(came) {
             let by = match came { .Link { by: .Some(u), .. } => c.person(u), _ => "" }
             b.words(.Para, "field-hint", lang.moderation.came(c.language, came, by))

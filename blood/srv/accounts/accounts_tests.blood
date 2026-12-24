@@ -248,6 +248,21 @@ test "ACC-017 a new account and its mails have the language it was made in" {
     }
 }
 
+test "APP-137 somebody's language is kept, stands in the first picture and reaches their other devices" {
+    provide { std.sys.Clock.Test, srv.live.Dice, std.sys.MemFs, sql.sqlite.Memory, store.Single } {
+        let s = srv.live.Stage.open([tables()])?
+        let mine = anna(mut s)
+        let theirs = enroll(mut s, entry("ben@example.org", "ben")).cookie
+        let .Some(me) = who(s.world, mine)? else { assert false }
+        let .Some(other) = who(s.world, theirs)? else { assert false }
+        for x in [me.clone(), other.clone()] { let _ = s.world.enter(x.user.n.to_u64(), x.clone()) }
+        assert start(s.world, me)?.language == .Some(.English)
+        assert command(mut s, me, .Speak { language: .German }).is_ok()
+        assert start(s.world, me)?.language == .Some(.German) && start(s.world, other)?.language == .Some(.English)
+        assert s.heard(me)?.contains(.Account(.Speaks(.German))) && !s.heard(other)?.any({ e => e is .Account(.Speaks(_)) })
+    }
+}
+
 test "half ACC-018 the mailed link and the password together confirm the address, within a day and once" {
     provide { std.sys.Clock.Test, srv.live.Dice, std.sys.MemFs, sql.sqlite.Memory, store.Single } {
         let s = srv.live.Stage.open([tables()])?

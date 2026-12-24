@@ -39,6 +39,7 @@ pub fn keep_talking(asks: std.sync.Channel<Ask>, signs: std.sync.Channel<host.sy
             }
             .AutoStart { .. } => .Some(.AutoStart { on: .None })
             .Notices => .Some(.Notices { may: .No })
+            .Hands { .. } => .None
             .Show { .. } | .Hide { .. } | .Card(_) => .None
             .Light { on, .. } => if on { .Some(.Dark) } else { .None }
         }
@@ -76,7 +77,7 @@ fn talk(asks: std.sync.Channel<Ask>, signs: std.sync.Channel<host.system.Sign>, 
 pub layer Linux(asks: std.sync.Channel<Ask>, picks: std.sync.Channel<Pick>, signs: std.sync.Channel<host.system.Sign>, wake: host.net.Bell, who: Who): host.system.Outside needs { Native, host.net.Pipes, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Unix } {
     fn next() -> Option<host.system.Sign> {
         let said = signs.try_recv().ok()
-        if said.is_some() { said } else { told(.Linux) }
+        if said.is_some() { said } else { heard(.Linux) }
     }
     fn attach(window: u64) { Native.attach(window) }
     fn tray(icon: host.system.Icon, tip: str, items: Vec<app.base.TrayItem>) -> Option<bool> {
@@ -108,6 +109,11 @@ pub layer Linux(asks: std.sync.Channel<Ask>, picks: std.sync.Channel<Pick>, sign
     fn show(b: app.base.Banner, face: Option<host.system.Icon>) { tell(asks, wake, .Show { banner: b.clone(), face: face.clone() }) }
     fn hide(tag: str) { tell(asks, wake, .Hide { tag: tag.clone() }) }
     fn ask_notices() { tell(asks, wake, .Notices) }
+    fn touched(ms: i64) -> bool {
+        if rests() is .Some(n) { return n < ms }
+        tell(asks, wake, .Hands { ms })
+        false
+    }
     fn name_call(card: Option<app.base.CallCard>) { tell(asks, wake, .Card(card.clone())) }
     fn emoji(text: str, px: u32) -> Option<Vec<u8>> { draw_emoji(text, px) }
     fn reveal(path: str) -> bool {

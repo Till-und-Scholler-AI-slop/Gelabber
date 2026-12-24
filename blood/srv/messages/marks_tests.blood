@@ -272,7 +272,7 @@ test "MSG-119 MSG-120 pins stand newest first, at most fifty, and are new until 
     }
 }
 
-test "who is writing is heard at once and never repeated" {
+test "ACC-174 who is writing is heard at once and never repeated, but for somebody invisible" {
     provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
         let s = stage()?
         let till = s.till.clone()
@@ -284,6 +284,10 @@ test "who is writing is heard at once and never repeated" {
         let eva = s.eva.clone()
         assert s.heard(eva)?.is_empty()
         assert (try ask(mut s, eva, .Typing { room })) == .Err(.Missing)
+        s.world.put_manners(rafi.user, srv.live.Manners { mode: .Invisible })?
+        let _ = s.heard(till)?
+        let _ = ask(mut s, rafi, .Typing { room })?
+        assert s.heard(till)?.is_empty()
     }
 }
 
@@ -323,12 +327,12 @@ test "who writes or reacts is active" {
     }
 }
 
-test "MSG-132 ACC-206 what somebody wants to see of messages is kept, and told to all their devices" {
+test "MSG-132 ACC-205 ACC-206 what somebody wants to see of messages is kept, and told to all their devices" {
     provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
         let s = stage()?
         let rafi = s.rafi.clone()
         assert taste(rafi.user)? == model.Message.Taste {}
-        let new = model.Message.Taste { plays: false, cards: false, dots: .Still }
+        let new = model.Message.Taste { plays: false, cards: false, dots: .Still, clock: .Half }
         let _ = ask(mut s, rafi, .Like(new))?
         assert taste(rafi.user)? == new
         assert s.heard(rafi)?.any({ e => e is .Message(.Likes(t)) && t == new })
