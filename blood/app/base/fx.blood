@@ -86,6 +86,8 @@ pub enum Fx {
     Upload { tag: str, file: str, path: str }
     /// Forgets the file, and stops its upload.
     Forget { file: str }
+    /// Keeps a value for the next start. What begins with `tab.` belongs to this page alone: it is there
+    /// after a reload, a crash or an update, but not in a second tab, and not after somebody quit the program.
     Save { key: str, value: str }
     /// Offers a small text as a file, as a download does.
     Keep { name: str, mime: str, text: str }

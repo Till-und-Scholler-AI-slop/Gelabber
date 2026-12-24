@@ -112,8 +112,8 @@ fn quality_looks() -> Vec<kit.Look> {
         kit.Look { name: "line-bars", is: kit.Style { row: true, w: .Px(20), h: .Px(20), gap: 2, align: .End, justify: .Center } }
         kit.Look { name: "line-verdict", is: kit.Style { row: true, w: .Fill, gap: 8, align: .Center } }
         kit.Look { name: "line-facts", is: kit.Style { w: .Fill, gap: 4 } }
-        kit.Look { name: "line-fact", is: kit.Style { row: true, wrap: true, w: .Fill, gap: 8, justify: .Between, text: .Body, ink: .Text } }
-        kit.Look { name: "line-what", is: kit.Style { text: .Body, ink: .Muted } }
+        kit.Look { name: "line-fact", is: kit.Style { row: true, w: .Fill, gap: 8, text: .Body, ink: .Text } }
+        kit.Look { name: "line-what", is: kit.Style { w: .Fill, text: .Body, ink: .Muted } }
         kit.Look { name: "line-value", is: kit.Style { text: .Body, ink: .Text } }
         kit.Look { name: "line-trace", is: kit.Style { w: .Fill, gap: 4 } }
         kit.Look { name: "line-sticks", is: kit.Style { row: true, w: .Fill, h: .Px(36), gap: 2, align: .End } }

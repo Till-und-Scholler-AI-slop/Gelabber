@@ -120,6 +120,7 @@ pub fn scenes() -> Vec<str> {
         "call-line"
         "call-numbers"
         "call-numbers-none"
+        "call-over"
     ]
 }
 
@@ -235,6 +236,7 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
         "feedback-thread" => [.Press { name: "Verlauf ansehen" }]
         "members" => if b.width < 1120 { [.Press { name: "Mitglieder anzeigen" }] } else { [] }
         "call-person" => [.Press { name: "Mira Lang: Lautstärke und mehr" }]
+        "call-line" => [.Press { name: "Verbindung: gut · 53 ms · 0,4 % Verlust" }]
         "call-pane" => if b.width < 720 { [] } else { [.Press { name: "Mikrofon einstellen" }] }
         "call-test" => [.Press { name: "Mikrofon testen" }]
         "unread-many" => [.Press { name: "pläne, ungelesen" }]
@@ -312,12 +314,17 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
             p.press("allgemein")
         }
     }
+    if name == "call-over" {
+        p.fake.hold_calls = true
+        p.press("Beitreten")
+        p.tell(.Call(.Ended { why: .Lost }))
+    }
     if name == "call-line" || name == "call-numbers" {
         p.press("Beitreten")
         for i in 0u64..40 { p.measure(if i == 17 { model.Call.Health { ping_ms: .Some(420) } } else { measured(i, s.mira) }) }
         if name == "call-numbers" {
             p.tell(.Went { path: "/settings/call-numbers" })
-        } else { p.press("Verbindung: gut · ${measured(39, s.mira).ping_ms ?? 0} ms · 0,4 % Verlust") }
+        }
     }
     if name == "call-pictures" || name == "call-live" || name == "call-camera" {
         p.press("Beitreten")
