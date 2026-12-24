@@ -48,6 +48,7 @@ fn Core.count(mut c: Core, e: model.Event) {
         .Notify(.Chosen(choice)) => c.notice.put(choice)
         .Notify(.Usual(u)) => c.notice.put_usual(u)
         .Notify(.Prefs(p)) => c.notice.prefs = p
+        .Notify(.Windows { open, announces }) => c.windows = Windows { open: open.clone(), announces }
         .Message(.New { message: m, .. }) => {
             // Whoever writes has read; the server says so to all their devices.
             if m.author == c.me { return }

@@ -1,0 +1,327 @@
+/// Cards, the sound, and the notices of the system.
+namespace app.play
+
+/// A browser that shows notices, somewhere else than where the messages arrive.
+fn begin_telling() -> app.base.Begin {
+    app.base.Begin { browser: true, may: .Yes, saved: [app.base.Saved { key: "notify.banners", value: "yes" }], ..begin_wide() }
+}
+
+fn banners(p: Play) -> Vec<app.base.Banner> {
+    let out: Vec<app.base.Banner> = []
+    for x in p.fake.done { if x is .Show(b) { out.push(b.clone()) } }
+    out
+}
+
+fn hidden(p: Play) -> Vec<str> {
+    let out: Vec<str> = []
+    for x in p.fake.done { if x is .Hide { tag } { out.push(tag.clone()) } }
+    out
+}
+
+/// How often the sound of a message was asked for in this window.
+fn chimes(p: Play) -> u64 { p.fake.done.filter({ x => x is .Call(.Chime { cue: .Message, .. }) }).len() }
+
+/// A direct conversation with Mira.
+fn talk_with(mut p: Play, who: model.Id<model.User>) -> model.Id<model.Room> {
+    let id = model.Id<model.Room> { n: p.fake.id() }
+    let r = model.Room { id, kind: .Direct, name: "", server: .None, place: 0 }
+    let _ = who
+    p.fake.rooms.push(r.clone())
+    p.fake.tell(.Server(.Room(move r)))
+    p.settle()
+    id
+}
+
+test "MSG-202 APP-031 a card shows a message from elsewhere for 6 s, counts those that follow at once, and leads to it" {
+    let s = sample()
+    let (mira, plans) = (s.mira, s.plans)
+    let p = Play.start(move s.fake, begin_wide())
+    says(mut p, plans, mira, "Um acht?", .None)
+    assert p.has("Mira Lang · #pläne · Sofa: Um acht?")
+    says(mut p, plans, mira, "Oder neun?", .None)
+    assert p.has("Mira Lang · #pläne · Sofa, 2 neue Nachrichten: Oder neun?")
+    p.wait(2000)
+    says(mut p, plans, mira, "Zehn", .None)
+    assert p.has("Mira Lang · #pläne · Sofa: Zehn") && p.has("Mira Lang · #pläne · Sofa, 2 neue Nachrichten: Oder neun?")
+    p.wait(4100)
+    assert !p.has("Mira Lang · #pläne · Sofa, 2 neue Nachrichten: Oder neun?") && p.has("Mira Lang · #pläne · Sofa: Zehn")
+    p.press("Mira Lang · #pläne · Sofa: Zehn")
+    assert p.app.s.core.room == .Some(plans) && !p.has("Mira Lang · #pläne · Sofa: Zehn")
+    // What is open needs no card, and nobody hears of their own words.
+    says(mut p, plans, mira, "Gut", .None)
+    assert !p.has("Mira Lang · #pläne · Sofa: Gut")
+}
+
+test "MSG-202 at most four cards stand there, a mention stays 12 s, and the pointer holds them" {
+    let s = sample()
+    let (mira, rafi, plans, photos) = (s.mira, s.rafi, s.plans, s.photos)
+    let p = Play.start(move s.fake, begin_wide())
+    for i in 0..5 {
+        says(mut p, plans, mira, "Nummer $i", mentions(rafi))
+        if i < 4 { p.wait(1700) }
+    }
+    // None is over by time yet, but the first one had to go for the fifth.
+    assert !p.says("Nummer 0") && p.says("Nummer 1") && p.says("Nummer 4")
+    p.wait(12_000)
+    assert !p.says("Nummer 4")
+    says(mut p, photos, mira, "Schau mal", mentions(rafi))
+    let card = "Mira Lang hat dich erwähnt · #fotos-vom-letzten-ausflug-ans-meer · Sofa: Schau mal"
+    p.wait(11_900)
+    assert p.has(card)
+    p.at(p.control(card), .Stay, "1")
+    p.wait(60_000)
+    assert p.has(card)
+    p.at(p.control(card), .Stay, "0")
+    p.wait(1900)
+    assert p.has(card)
+    p.wait(200)
+    assert !p.has(card)
+}
+
+test "MSG-202 what is muted, switched off or older than 30 s brings no card" {
+    let s = sample()
+    let (mira, plans, photos) = (s.mira, s.plans, s.photos)
+    let p = Play.start(move s.fake, begin_wide())
+    p.fake.set_choice(model.Notify.Choice { place: .Room(plans), muted_ms: .Some(NOW + HOUR_MS) })
+    says(mut p, plans, mira, "Leise", .None)
+    assert !p.says("Leise")
+    says(mut p, photos, mira, "Laut", .None)
+    assert p.says("Laut")
+    p.wait(10_000)
+    // The connection is away for a while, and then brings what was missed.
+    p.fake.cut(false)
+    p.settle()
+    let _ = p.fake.write_to(mira, photos, "Lange her", .None)
+    p.wait(31_000)
+    p.fake.up = true
+    p.wait(60_000)
+    assert !p.says("Lange her") && p.has("fotos-vom-letzten-ausflug-ans-meer, ungelesen")
+    p.tell(.Went { path: "/settings/notifications" })
+    p.press("Karte bei neuen Nachrichten in anderen Unterhaltungen")
+    p.tell(.Went { path: "/" })
+    says(mut p, photos, mira, "Und jetzt", .None)
+    assert !p.says("Und jetzt")
+}
+
+test "MSG-203 APP-222 the sound comes with what is for the person, once in 5 s, and never while they are deafened" {
+    let s = sample()
+    let (mira, rafi, plans) = (s.mira, s.rafi, s.plans)
+    let p = Play.start(move s.fake, begin_wide())
+    says(mut p, plans, mira, "Alle", .None)
+    assert chimes(p) == 0
+    says(mut p, plans, mira, "Rafi?", mentions(rafi))
+    assert chimes(p) == 1
+    says(mut p, plans, mira, "Rafi!", mentions(rafi))
+    assert chimes(p) == 1
+    p.wait(5000)
+    p.app.s.core.calls.deafened = true
+    says(mut p, plans, mira, "Hörst du?", mentions(rafi))
+    assert chimes(p) == 1
+    p.app.s.core.calls.deafened = false
+    p.wait(5000)
+    // The open conversation is quiet unless the person wants it otherwise.
+    says(mut p, s.general, mira, "Hier", .None)
+    assert chimes(p) == 1
+    p.tell(.Went { path: "/settings/notifications" })
+    p.press("Anhören")
+    assert chimes(p) == 2
+    p.tell(.Hushed { on: true })
+    assert p.says("Der Browser hält Töne zurück.")
+    p.tell(.Hushed { on: false })
+    assert !p.says("Der Browser hält Töne zurück.")
+    p.press("Ton für die geöffnete Unterhaltung")
+    p.tell(.Went { path: "/" })
+    says(mut p, s.general, mira, "Und hier", .None)
+    assert chimes(p) == 3
+    p.wait(5000)
+    p.tell(.Went { path: "/settings/notifications" })
+    p.press("Ton bei neuen Nachrichten")
+    p.tell(.Went { path: "/" })
+    says(mut p, s.general, mira, "Still", mentions(rafi))
+    assert chimes(p) == 3
+}
+
+test "MSG-204 behind other windows the system shows one notice for a conversation, counts, and takes it away when read" {
+    let s = sample()
+    let (mira, plans, photos) = (s.mira, s.plans, s.photos)
+    let p = Play.start(move s.fake, begin_telling())
+    p.tell(.Front { front: false })
+    says(mut p, plans, mira, "Eins", .None)
+    assert banners(p).is_empty() && !p.has("Mira Lang · #pläne · Sofa: Eins")
+    p.wait(400)
+    let first = banners(p)
+    assert first.len() == 1 && first[0].title == "Mira Lang · #pläne · Sofa" && first[0].text == "Eins" && first[0].percent > 0
+    // The next two come within 5 s, so they come together.
+    says(mut p, plans, mira, "Zwei", .None)
+    says(mut p, plans, mira, "Drei", .None)
+    p.wait(4000)
+    assert banners(p).len() == 1
+    p.wait(1000)
+    let both = banners(p)
+    assert both.len() == 2 && both[1].tag == both[0].tag && both[1].text == "3 neue Nachrichten"
+    // Another conversation has its own.
+    says(mut p, photos, mira, "Bild", .None)
+    p.wait(400)
+    assert banners(p).len() == 3 && banners(p)[2].percent == 0
+    p.fake.stand(s.rafi, plans, model.Id<model.Message> { n: 1_000_000 })
+    p.settle()
+    assert hidden(p) == [both[0].tag.clone()]
+    p.tell(.Visit { path: banners(p)[2].path.clone() })
+    assert p.app.s.core.room == .Some(photos)
+}
+
+test "MSG-204 APP-219 the switch asks the browser, says what is in the way, and is off without its leave" {
+    let s = sample()
+    let (mira, plans) = (s.mira, s.plans)
+    let p = Play.start(move s.fake, app.base.Begin { path: "/settings/notifications", ..begin_telling() })
+    let name = "Benachrichtigung, wenn das Fenster nicht im Vordergrund ist"
+    assert p.says("Benachrichtigungen kommen für")
+    p.press(name)
+    assert !p.says("Benachrichtigungen kommen für")
+    p.tell(.Notices { may: .Ask })
+    assert p.says("Der Browser braucht noch deine Erlaubnis.")
+    p.press(name)
+    assert p.fake.done.any({ x => x is .AskNotices })
+    p.tell(.Notices { may: .Blocked })
+    assert p.says("Vom Browser blockiert.")
+    p.press_disabled(name)
+    p.tell(.Front { front: false })
+    says(mut p, plans, mira, "Eins", .None)
+    p.wait(10_000)
+    assert banners(p).is_empty()
+    p.tell(.Notices { may: .Insecure })
+    assert p.says("nur, wenn Gelabber über HTTPS geöffnet ist")
+}
+
+test "MSG-205 each device chooses which kinds the system announces" {
+    let s = sample()
+    let (mira, plans) = (s.mira, s.plans)
+    let p = Play.start(move s.fake, app.base.Begin { path: "/settings/notifications", ..begin_telling() })
+    p.press("Servernachrichten")
+    let talk = talk_with(mut p, mira)
+    p.tell(.Front { front: false })
+    says(mut p, plans, mira, "Eins", .None)
+    says(mut p, talk, mira, "Nur du", .None)
+    p.wait(400)
+    let got = banners(p)
+    assert got.len() == 1 && got[0].title == "Mira Lang" && got[0].text == "Nur du"
+    assert p.app.s.core.kept("notify.kind.server") == .Some("no")
+}
+
+test "MSG-206 nothing is announced here that another window has in front, or that the desktop app announces" {
+    let s = sample()
+    let (mira, plans, photos) = (s.mira, s.plans, s.photos)
+    let p = Play.start(move s.fake, begin_telling())
+    assert p.fake.window == model.Notify.Window { front: true, room: .Some(s.general) }
+    p.tell(.Front { front: false })
+    assert !p.fake.window.front
+    p.fake.tell(.Notify(.Windows { open: [plans], announces: false }))
+    says(mut p, plans, mira, "Eins", .None)
+    says(mut p, photos, mira, "Zwei", .None)
+    p.wait(400)
+    assert banners(p).len() == 1 && banners(p)[0].text == "Zwei"
+    // It opens elsewhere while the notice still waits.
+    p.wait(5000)
+    says(mut p, photos, mira, "Drei", .None)
+    p.fake.tell(.Notify(.Windows { open: [photos], announces: false }))
+    p.wait(400)
+    assert banners(p).len() == 1
+    p.fake.tell(.Notify(.Windows { open: [], announces: true }))
+    says(mut p, photos, mira, "Vier", .None)
+    p.wait(10_000)
+    assert banners(p).len() == 1
+}
+
+test "MSG-200 with hidden contents a card and a notice say only who wrote" {
+    let s = sample()
+    let (mira, rafi, plans) = (s.mira, s.rafi, s.plans)
+    let p = Play.start(move s.fake, app.base.Begin { path: "/settings/notifications", ..begin_telling() })
+    p.press("Inhalt in Benachrichtigungen verbergen")
+    assert hidden(p) == [""]
+    says(mut p, plans, mira, "Geheim", mentions(rafi))
+    assert p.has("Neue Nachricht von Mira Lang") && !p.says("Geheim") && !p.says("hat dich erwähnt")
+    p.tell(.Front { front: false })
+    says(mut p, plans, mira, "Auch geheim", mentions(rafi))
+    p.wait(400)
+    let got = banners(p)
+    assert got.len() == 1 && got[0].title == "Neue Nachricht von Mira Lang" && got[0].text.is_empty()
+}
+
+test "MSG-104 a reaction to an own message is told like a direct message" {
+    let s = sample()
+    let (mira, rafi, plans) = (s.mira, s.rafi, s.plans)
+    let p = Play.start(move s.fake, begin_wide())
+    let id = p.fake.write_to(rafi, plans, "Um acht?", .None)
+    p.settle()
+    p.fake.tell(.Notify(.Reacted { room: plans, message: id, emoji: "👍", by: p.fake.user(mira), others: 2 }))
+    p.settle()
+    let card = "Mira Lang · #pläne · Sofa: Hat mit 👍 auf deine Nachricht reagiert, wie 2 weitere"
+    assert p.has(card) && chimes(p) == 1
+    p.press(card)
+    assert p.app.s.core.room == .Some(plans) && p.says("Um acht?")
+}
+
+test "VOX-221 somebody who goes live is told once in half an hour, and not again when the Live only broke off" {
+    let s = sample()
+    let (mira, till, lounge) = (s.mira, s.till, s.lounge)
+    let p = Play.start(move s.fake, begin_wide())
+    let card = "Mira Lang ist live · Wohnzimmer · Sofa"
+    p.fake.sit(mira, lounge, model.Call.State {})
+    p.settle()
+    assert !p.has(card)
+    p.fake.sit(mira, lounge, model.Call.State { live: true })
+    p.settle()
+    assert p.has(card) && chimes(p) == 1
+    p.wait(6000)
+    p.fake.sit(mira, lounge, model.Call.State {})
+    p.fake.sit(mira, lounge, model.Call.State { live: true })
+    p.settle()
+    assert !p.has(card)
+    p.fake.sit(mira, lounge, model.Call.State {})
+    p.settle()
+    p.wait(11 * MINUTE_MS)
+    p.fake.sit(mira, lounge, model.Call.State { live: true })
+    p.settle()
+    assert !p.has(card)
+    p.fake.sit(mira, lounge, model.Call.State {})
+    p.settle()
+    p.wait(20 * MINUTE_MS)
+    p.fake.sit(mira, lounge, model.Call.State { live: true })
+    p.settle()
+    assert p.has(card)
+    // The person wants to hear of no Lives on this server.
+    p.fake.set_choice(model.Notify.Choice { place: .Server(s.sofa), lives: .Some(false) })
+    p.fake.sit(till, lounge, model.Call.State { live: true })
+    p.settle()
+    assert !p.has("Till ist live · Wohnzimmer · Sofa")
+}
+
+test "APP-258 MSG-208 the first direct message offers the browser's notices, at most twice" {
+    let s = sample()
+    let (mira, rafi, plans) = (s.mira, s.rafi, s.plans)
+    let begin = app.base.Begin { browser: true, may: .Ask, ..begin_wide() }
+    let p = Play.start(move s.fake, begin.clone())
+    says(mut p, plans, mira, "Alle", .None)
+    assert !p.has("Einschalten")
+    says(mut p, plans, mira, "Rafi?", mentions(rafi))
+    assert p.says("Dein Browser fragt gleich um Erlaubnis.")
+    p.press("Nicht jetzt")
+    says(mut p, plans, mira, "Rafi!", mentions(rafi))
+    assert !p.has("Einschalten")
+    // At the next start it asks once more.
+    let kept = p.app.s.core.saved.clone()
+    let again = sample()
+    let q = Play.start(move again.fake, app.base.Begin { saved: kept.clone(), ..begin.clone() })
+    says(mut q, again.plans, again.mira, "Rafi?", mentions(again.rafi))
+    q.press("Einschalten")
+    assert q.fake.done.any({ x => x is .AskNotices }) && q.says("Warte auf den Browser…")
+    q.tell(.Notices { may: .Yes })
+    assert q.says("Benachrichtigungen sind an.") && q.app.s.core.kept("notify.banners") == .Some("yes")
+    q.wait(4000)
+    assert !q.says("Benachrichtigungen sind an.")
+    let third = sample()
+    let r = Play.start(move third.fake, app.base.Begin { saved: kept, ..begin.clone() })
+    says(mut r, third.plans, third.mira, "Rafi?", mentions(third.rafi))
+    r.press("Nicht jetzt")
+    assert r.app.s.core.kept("notify.asked.${third.rafi.n}") == .Some("done")
+}

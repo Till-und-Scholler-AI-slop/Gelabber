@@ -26,7 +26,7 @@ priv fn ask(http: u16, target: str) -> str needs { std.sys.Net } fails { std.sys
     text[from + 4..text.len()].clone()
 }
 
-pub fn load(args: Args) needs { quic.Native, opus.Native, media.host.Devices, media.host.World, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Stdio }
+pub fn load(args: Args) needs { quic.Native, opus.Native, media.host.Devices, media.host.World, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Stdio, std.sys.Random }
     fails { quic.Error, opus.Error, std.sys.IoError, media.host.Trouble } {
     let poller = std.sys.Poll.open()?
     defer { let _ = try std.sys.Poll.close(mut poller) }

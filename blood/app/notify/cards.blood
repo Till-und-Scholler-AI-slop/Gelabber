@@ -1,0 +1,68 @@
+/// The cards at the edge of the window: what was told, and the offer of the browser's notices.
+namespace app.notify
+
+/// On a phone the cards stand under the top, where they do not cover what somebody writes.
+pub fn draw_cards(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
+    let offers = !(s.offer is .No) && c.calls.here.is_none()
+    if s.telling.cards.is_empty() && !offers { return }
+    b.enter(view.Node { kind: .Col, look: if c.shape is .Phone { "cards-phone" } else { "cards" }, key: 91, label: c.t(lang.notify.TITLE) })
+    for x in s.telling.cards { card(x, c, mut b) }
+    if offers { offer_card(s.offer, c, mut b) }
+    b.leave()
+}
+
+fn card(x: Card, c: app.base.Core, mut b: view.Build<Msg>) {
+    let t: view app.base.Tell = x.tell
+    let hides = c.notice.prefs.hide
+    let title = if hides { t.hidden.clone() } else { t.title.clone() }
+    let stay = b.on(.Stay, Msg.Stay { on: "" })
+    b.enter(view.Node { kind: .Row, look: "card", key: x.key, on: [stay] })
+    let open = b.on(.Press, Msg.Open(x.key))
+    b.enter(view.Node { kind: .Button, look: "card-body", key: 1, label: words(c, x), on: [open] })
+    if t.user is .Some(id) { kit.face(mut b, kit.Face { name: c.person(id), id: id.n, size: 40, picture: c.picture_of(id), on: .Raised }) }
+    b.enter(view.Node { kind: .Col, look: "card-words" })
+    b.enter(view.Node { kind: .Row, look: "card-head" })
+    b.words(.Para, "card-title", title)
+    if x.count > 1 { b.words(.Para, "card-count", lang.notify.number(x.count)) }
+    b.leave()
+    if !hides && !t.place.is_empty() { b.words(.Para, "card-place", t.place) }
+    if !hides && !t.text.is_empty() { b.words(.Para, "card-text", short(t.text)) }
+    b.leave()
+    b.leave()
+    kit.button(mut b, kit.Button { label: c.t(lang.CLOSE), tone: .Bare, icon: "close", words: false, small: true }, Msg.ShutCard(x.key))
+    b.leave()
+}
+
+const TEXT_MOST: u64 = 140
+
+fn short(text: str) -> str { if text.len() <= TEXT_MOST { text.clone() } else { "${text[0..text.floor_char_boundary(TEXT_MOST - 3)]}…" } }
+
+/// A card as a screen reader says it.
+fn words(c: app.base.Core, x: Card) -> str {
+    let out = head(c, x.tell)
+    if x.count > 1 { out.push(", ${lang.notify.many(c.language, x.count)}") }
+    if !c.notice.prefs.hide && !x.tell.text.is_empty() { out.push(": ${short(x.tell.text)}") }
+    out
+}
+
+fn offer_card(o: Offer, c: app.base.Core, mut b: view.Build<Msg>) {
+    b.enter(view.Node { kind: .Section, look: "card-offer", key: 92, label: c.t(lang.notify.TITLE) })
+    let text = match o {
+        .No | .Asks | .Waits => if c.may is .Yes { lang.notify.OFFER_ALLOWED } else { lang.notify.OFFER }
+        .On => lang.notify.OFFER_ON
+        .Blocked => lang.notify.OFFER_BLOCKED
+    }
+    b.words(.Status, "card-text", c.t(text))
+    if o is .Asks | .Waits {
+        let waits = o is .Waits
+        b.enter(view.Node { kind: .Row, look: "card-buttons" })
+        kit.button(mut b, kit.Button { label: c.t(lang.notify.NOT_NOW), tone: .Bare, small: true }, Msg.NotNow)
+        kit.button(mut b, kit.Button { label: c.t(if waits { lang.notify.OFFER_WAITS } else { lang.notify.TURN_ON }), tone: .Main, small: true, flags: if waits { view.BUSY } else { 0 } }, Msg.TurnOn)
+        b.leave()
+    } else if o is .Blocked {
+        b.enter(view.Node { kind: .Row, look: "card-buttons" })
+        kit.button(mut b, kit.Button { label: c.t(lang.CLOSE), small: true }, Msg.ShutOffer)
+        b.leave()
+    }
+    b.leave()
+}

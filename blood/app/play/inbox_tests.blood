@@ -25,6 +25,8 @@ test "MSG-056 the inbox lists what is unread with its newest lines, without what
     row_menu(mut p, "$PHOTOS, ungelesen")
     p.press("Stummschalten")
     p.press("1 Stunde")
+    // Until then a card tells of it too.
+    p.wait(6000)
     assert !p.says("Ein Bild.") && p.says("Zeile 4.")
     p.press("Alle als gelesen markieren")
     assert p.says("Alles gelesen.")

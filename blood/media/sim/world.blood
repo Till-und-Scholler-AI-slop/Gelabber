@@ -100,7 +100,7 @@ pub fn World.restarts(mut w: World) needs { quic.Native, std.sys.Random } fails 
 }
 
 /// Gives person `i` a new seat, as the main server does for a client that needs a ticket.
-pub fn World.renews(mut w: World, i: u64) needs { quic.Native, opus.Native, media.host.Devices } fails { quic.Error, opus.Error } {
+pub fn World.renews(mut w: World, i: u64) needs { quic.Native, opus.Native, media.host.Devices, std.sys.Random } fails { quic.Error, opus.Error } {
     let seat = model.Seat { id: model.Id<model.Seat> { n: w.people[i].seat.id.n + 1_000 }, room: w.people[i].seat.room, user: w.people[i].seat.user }
     let ticket = w.node.ticket(seat, model.Call.Rights {}, w.now_ns)
     w.people[i].seat = seat
@@ -157,7 +157,7 @@ priv fn World.flush(mut w: World) needs { quic.Native } {
 }
 
 /// Runs until `until`, from one event to the next.
-pub fn World.run(mut w: World, until: u64) needs { quic.Native, opus.Native, media.host.Devices, media.host.World } fails { opus.Error } {
+pub fn World.run(mut w: World, until: u64) needs { quic.Native, opus.Native, media.host.Devices, media.host.World, std.sys.Random } fails { opus.Error } {
     loop {
         w.flush()
         let next = std.num.min(w.node.next_deadline() ?? std.u64.MAX, w.next_block)

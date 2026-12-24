@@ -1,0 +1,65 @@
+/// Tells when somebody goes live on a server of the person.
+namespace app.notify
+
+/// A Live that comes back so soon after its end is the same one.
+const RESTART_MS: i64 = 600_000
+/// Of one person on one server nothing is told more often than this.
+const AGAIN_MS: i64 = 1_800_000
+
+/// What was seen of one person's Lives on one server.
+struct Live { server: model.Id<model.Server>, user: model.Id<model.User>, on: bool = true, ended_ms: i64 = 0, told_ms: i64 = 0 }
+
+struct Runs { server: model.Id<model.Server>, room: model.Id<model.Room>, user: model.Id<model.User> }
+
+fn running(c: app.base.Core) -> Vec<Runs> {
+    let out: Vec<Runs> = []
+    for call in c.calls.running {
+        let .Some(r) = c.room_at(call.room) else { continue }
+        let .Some(server) = r.server else { continue }
+        for x in call.sitters { if x.state.live && x.seat.user != c.me { out.push(Runs { server, room: r.id, user: x.seat.user }) } }
+    }
+    out
+}
+
+/// Whoever was live before this client looked is not told.
+fn see_lives(mut s: Telling, c: app.base.Core) { s.lives = [Live { server: r.server, user: r.user } for r in running(c)] }
+
+/// Compares with what was seen before.
+fn hear_lives(mut s: Telling, mut c: app.base.Core) {
+    let now = running(c)
+    for x in mut s.lives {
+        if x.on && !now.any({ r => r.server == x.server && r.user == x.user }) {
+            x.on = false
+            x.ended_ms = c.now_ms
+        }
+    }
+    for r in now {
+        let was = Live { server: r.server, user: r.user, on: false }
+        for x in s.lives { if x.server == r.server && x.user == r.user { was = Live { server: x.server, user: x.user, on: x.on, ended_ms: x.ended_ms, told_ms: x.told_ms } } }
+        if was.on { continue }
+        let fresh = (was.ended_ms == 0 || c.now_ms - was.ended_ms >= RESTART_MS) && (was.told_ms == 0 || c.now_ms - was.told_ms >= AGAIN_MS)
+        was.on = true
+        s.lives.retain { x => x.server != r.server || x.user != r.user }
+        if fresh && wants_live(c, r) {
+            was.told_ms = c.now_ms
+            s.lives.push(move was)
+            tell(mut s, of_live(c, r), mut c)
+        } else { s.lives.push(move was) }
+    }
+}
+
+fn wants_live(c: app.base.Core, r: Runs) -> bool {
+    let .Some(room) = c.room_at(r.room) else { return false }
+    // Whoever sits in the same call sees it there.
+    if c.calls.here is .Some(h) && (c.calls.deafened || h.seat.room == r.room) { return false }
+    c.notice.wants_lives(r.server, c.now_ms) && c.rule(room).muted_ms == 0
+}
+
+fn of_live(c: app.base.Core, r: Runs) -> app.base.Tell {
+    let name = c.person_in(.Some(r.server), r.user)
+    let title = lang.notify.is_live(c.language, name)
+    app.base.Tell {
+        kind: .Voice, tag: "live.${r.server.n}.${r.user.n}", title: title.clone(), place: c.place_of(r.room), hidden: move title
+        path: app.base.Place.Room { server: r.server, room: r.room }.path(), user: .Some(r.user), made_ms: c.now_ms, direct: true
+    }
+}

@@ -216,3 +216,23 @@ test "a desktop that keeps the list of what starts by itself has the last word" 
         assert a.desk.auto_start is .Refused && !c.kept.starts
     }
 }
+
+test "a notice goes to the system, and pressing it brings the window back at the message" {
+    provide { host.system.Outside.Pretend, Files } {
+        let a = Around { desk: a_desk() }
+        let c = start(wants([]))
+        go(mut a, mut c)
+        host.system.Outside.show(app.base.Banner { tag: "room.4", title: "Mira", text: "Hallo", path: "/d/4?m=7" })
+        host.system.Outside.show(app.base.Banner { tag: "room.4", title: "Mira", text: "Noch da?", path: "/d/4?m=8" })
+        assert host.system.Stage.seen().notices.len() == 1 && host.system.Stage.seen().notices[0].text == "Noch da?"
+        host.system.Stage.feed(.Notices { may: .Ask })
+        go(mut a, mut c)
+        assert c.app.s.core.may == .Ask
+        a.hidden = true
+        host.system.Stage.feed(.Notice { path: "/d/4?m=8" })
+        go(mut a, mut c)
+        assert !a.hidden && a.raise
+        host.system.Outside.hide("")
+        assert host.system.Stage.seen().notices.is_empty()
+    }
+}

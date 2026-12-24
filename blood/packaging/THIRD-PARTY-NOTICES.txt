@@ -1,7 +1,7 @@
 Third-party software in the desktop app of Gelabber (Blood)
 ==============================================================================
 
-1. Blood: The language's library and its packages, among them the drawing of the window, version 0.0.20, partly changed (third/).
+1. Blood: The language's library and its packages, among them the drawing of the window, version 0.0.21, partly changed (third/).
 2. Software in Blood: What the notices of the Blood distribution name. Not all of it is in this program.
 3. Opus: The sound of calls.
 4. RNNoise: The noise filter: a port to Blood and the trained weights, whose archive names no licence of its own.
