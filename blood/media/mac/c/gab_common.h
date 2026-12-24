@@ -2,52 +2,51 @@
 #ifndef GAB_COMMON_H
 #define GAB_COMMON_H
 #include "gab_host.h"
-#include <os/lock.h>
+#include "gab_port.h"
 #include <stdatomic.h>
 #include <stdbool.h>
 #include <stdlib.h>
 #include <string.h>
-#include <time.h>
 
 #define GAB_SLOTS 256
 /* A slot counts its users, so close waits for a call on another
  * thread instead of freeing under it. */
-typedef struct { os_unfair_lock lock; struct { void *obj; uint32_t generation; uint32_t users; } slot[GAB_SLOTS]; uint32_t alive, kind; } gab_table;
+typedef struct { gab_lock lock; struct { void *obj; uint32_t generation; uint32_t users; } slot[GAB_SLOTS]; uint32_t alive, kind; } gab_table;
 /* A handle is generation (20 bits), kind (4) and slot (8), so that a frame never passes for a sound. */
-#define GAB_TABLE_INIT(k) { .lock = OS_UNFAIR_LOCK_INIT, .kind = (k) }
+#define GAB_TABLE_INIT(k) { .lock = GAB_LOCK_INIT, .kind = (k) }
 
 static inline uint32_t gab_table_put(gab_table *t, void *obj) {
     uint32_t id = 0;
-    os_unfair_lock_lock(&t->lock);
+    gab_lock_take(&t->lock);
     for (uint32_t i = 1; i < GAB_SLOTS; i++) if (!t->slot[i].obj && !t->slot[i].users) {
         t->slot[i].obj = obj; t->slot[i].generation = (t->slot[i].generation + 1) & 0xfffff;
         if (!t->slot[i].generation) t->slot[i].generation = 1;
         t->alive++; id = t->slot[i].generation << 12 | t->kind << 8 | i; break;
     }
-    os_unfair_lock_unlock(&t->lock);
+    gab_lock_give(&t->lock);
     return id;
 }
 static inline void *gab_table_use(gab_table *t, uint32_t id) {
     uint32_t i = id & 0xff; void *obj = NULL;
-    os_unfair_lock_lock(&t->lock);
+    gab_lock_take(&t->lock);
     if (id && (id >> 8 & 15) == t->kind && t->slot[i].generation == id >> 12 && t->slot[i].obj) { obj = t->slot[i].obj; t->slot[i].users++; }
-    os_unfair_lock_unlock(&t->lock);
+    gab_lock_give(&t->lock);
     return obj;
 }
 static inline void gab_table_done(gab_table *t, uint32_t id) {
-    os_unfair_lock_lock(&t->lock); t->slot[id & 0xff].users--; os_unfair_lock_unlock(&t->lock);
+    gab_lock_take(&t->lock); t->slot[id & 0xff].users--; gab_lock_give(&t->lock);
 }
 /* Takes the object out and waits until no other call uses it. */
 static inline void *gab_table_take(gab_table *t, uint32_t id) {
     uint32_t i = id & 0xff; void *obj = NULL;
-    os_unfair_lock_lock(&t->lock);
+    gab_lock_take(&t->lock);
     if (id && (id >> 8 & 15) == t->kind && t->slot[i].generation == id >> 12 && t->slot[i].obj) { obj = t->slot[i].obj; t->slot[i].obj = NULL; t->alive--; }
-    os_unfair_lock_unlock(&t->lock);
+    gab_lock_give(&t->lock);
     if (!obj) return NULL;
     for (;;) {
-        os_unfair_lock_lock(&t->lock); uint32_t users = t->slot[i].users; os_unfair_lock_unlock(&t->lock);
+        gab_lock_take(&t->lock); uint32_t users = t->slot[i].users; gab_lock_give(&t->lock);
         if (!users) return obj;
-        struct timespec ts = {0, 1000000}; nanosleep(&ts, NULL);
+        gab_nap();
     }
 }
 
