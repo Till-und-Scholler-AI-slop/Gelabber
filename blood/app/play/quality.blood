@@ -20,3 +20,6 @@ fn Play.measure(mut p: Play, move health: model.Call.Health) {
     p.wait(model.CALL_MEASURED_EVERY_MS)
     p.tell(.Call(.Health { health: move health }))
 }
+
+/// How one picture is.
+fn pixels(seat: u16, stream: model.Call.Stream, height: i64, bits: i64) -> model.Call.Flow { model.Call.Flow { stream, seat, codec: "H.264", bits, width: height * 16 / 9, height, fps: 30 } }

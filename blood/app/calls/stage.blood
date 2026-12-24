@@ -110,10 +110,46 @@ fn shot(s: State, c: app.base.Core, x: app.base.Shot, small: bool, mut b: view.B
         if x.source is .Camera { for p in c.present(c.calls.place() ?? model.Id<model.Room> { n: 0 }) { if p.user == user { marks(c, p, 16, mut b) } } }
         b.words(.Para, "call-label-name", name)
     }
-    if x.source is .Live { b.el(.Row, "shot-chip") { mut b => kit.live(mut b) } }
+    if x.source is .Live { b.el(.Row, "shot-chip") { mut b =>
+        kit.live(mut b)
+        if x.seat == 0 && !small && c.calls.here is .Some(h) && h.flows is .Some(_) { b.words(.Para, "shot-fact", sent(c)) }
+    } }
+    if (x.source is .Camera || x.seat != 0) && c.calls.pictures.look.numbers && !small && !(c.shape is .Phone) && reading(c, x) is .Some(r) {
+        b.el(.Row, "shot-numbers") { mut b => b.words(.Para, "shot-fact", r.words(c, true)) }
+    }
     if x == (app.base.Shot { seat: 0, source: .Live }) && !small { own_live(c, mut b) }
     shot_tools(s, c, x, user, title, small, mut b)
     b.leave()
+}
+
+/// What a picture is: the largest layer of it, and the bits of all.
+struct Reading { width: i64, height: i64, fps: i64, codec: str, bits: i64 }
+
+fn Reading.words(r: Reading, c: app.base.Core, all: bool) -> str {
+    let out = "${r.width} × ${r.height} · ${lang.quality.frames(c.language, r.fps)}"
+    if !all { return out }
+    if !r.codec.is_empty() { out.push(" · ${r.codec}") }
+    out.push(" · ${lang.quality.rate(c.language, r.bits)}")
+    out
+}
+
+fn reading(c: app.base.Core, x: app.base.Shot) -> Option<Reading> {
+    let .Some(h) = c.calls.here else { return .None }
+    let .Some(flows) = h.flows else { return .None }
+    let out = Reading { width: 0, height: 0, fps: 0, codec: "", bits: 0 }
+    for f in flows {
+        let own: bool = match f.stream { .Camera | .CameraSmall => x.source is .Camera, .Live | .LiveSmall => x.source is .Live, _ => false }
+        if !own || f.seat != x.seat { continue }
+        out.bits += f.bits
+        if f.height > out.height { out = Reading { width: f.width, height: f.height, fps: f.fps, codec: f.codec.clone(), bits: out.bits } }
+    }
+    if out.height == 0 { .None } else { .Some(out) }
+}
+
+/// What the own Live really sends. While nobody looks at it nothing is coded at all.
+fn sent(c: app.base.Core) -> str {
+    let r = reading(c, app.base.Shot { seat: 0, source: .Live }) ?? return c.t(lang.pictures.NOBODY)
+    r.words(c, c.calls.pictures.look.numbers)
 }
 
 /// The pane with everything about the person of a picture.
@@ -209,6 +245,7 @@ pub fn draw_tools(s: State, c: app.base.Core, room: model.Id<model.Room>, mut b:
         }
         kit.menu_row(mut b, kit.Item { label: c.t(lang.pictures.HIDE_OWN), icon: "eye-off", on: .Some(look.hide_own) }, Msg.Scene(.HideOwn))
         kit.menu_row(mut b, kit.Item { label: c.t(lang.pictures.ONLY_PICTURES), icon: "people", on: .Some(look.only_pictures) }, Msg.Scene(.OnlyPictures))
+        if !phone { kit.menu_row(mut b, kit.Item { label: c.t(lang.pictures.NUMBERS), icon: "info", on: .Some(look.numbers) }, Msg.Scene(.Flip(.Numbers))) }
         if phone {
             kit.menu_line(mut b)
             kit.menu_item(mut b, "screen", c.t(lang.pictures.LIVE), false, Msg.Scene(.Live))
