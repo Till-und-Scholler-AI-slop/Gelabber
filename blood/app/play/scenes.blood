@@ -504,7 +504,7 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
             p.tell(.Went { path: "/settings/call-numbers" })
         }
     }
-    if name == "call-pictures" || name == "call-live" || name == "call-watch" || name == "call-camera" || name == "call-offer" {
+    if name == "call-pictures" || name == "call-live" || name == "call-watch" || name == "call-camera" || name == "call-offer" || name == "call-live-pane" {
         p.press("Beitreten")
         p.app.s.core.set_look(model.Picture.Settings { numbers: name == "call-watch", ..p.app.s.core.calls.pictures.look })
         let seat = p.fake.person_seat(s.mira)

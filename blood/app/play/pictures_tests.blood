@@ -540,6 +540,7 @@ test "VOX-094 resolution and rate of a Live are chosen before it and change it w
 test "the arrow beside the Live button sets quality, sharp text and sound before a Live and while it runs" {
     let p = joined(sample(), begin_wide())
     p.press("Live einstellen")
+    assert !p.has("Alle Details")
     p.press("Auflösung: Automatisch (bis 1080p)")
     p.press("1440p")
     p.press("Live einstellen")

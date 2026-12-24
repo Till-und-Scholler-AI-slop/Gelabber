@@ -5,7 +5,7 @@ const MIC_PANE: u64 = 0xca11_0101
 const EARS_PANE: u64 = 0xca11_0102
 const BEFORE_PANE: u64 = 0xca11_0103
 const PEOPLE_PANE: u64 = 0xca11_0104
-const LIVE_PANE: u64 = 0xca11_0105
+const LIVE_PANE: u64 = 0xca11_0106
 /// So many faces stand in the bar.
 const FACES: u64 = 3
 
