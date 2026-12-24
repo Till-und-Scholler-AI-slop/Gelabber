@@ -111,7 +111,7 @@ fn steal(mut t: Town, mut e: edge.Edge, at: u64) needs { Works, Fate } fails { s
     if !rest(mut t, mut e)? { return }
     for c in t.devices[at].granted {
         // These pass over what the person cannot see, without a word about it.
-        if c is .Notify(.ReadAll(_) | .Restore { .. } | .Peek { .. } | .Window(_)) { continue }
+        if c is .Notify(.ReadAll(_) | .Restore { .. } | .Peek { .. } | .Window(_)) | .Post(.Know { .. }) { continue }
         // The answer has only the asker's own card, also from a server they left.
         if c is .Profile(.Mine { .. }) { continue }
         // Closing a drawing ends only one's own looking at it.
