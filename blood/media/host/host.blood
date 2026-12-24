@@ -20,7 +20,24 @@ pub enum Guarded { Microphone, Camera, Screen }
 
 /// Something that is plugged in. `id` counts as long as the program runs, `key` can be remembered.
 @derive(Eq, Show)
-pub struct Device { pub id: u32, pub kind: DeviceKind, pub name: str, pub key: str, pub preferred: bool }
+pub struct Device {
+    pub id: u32
+    pub kind: DeviceKind
+    pub name: str
+    pub key: str
+    pub preferred: bool
+    /// A microphone that opens with `SoundConfig.bare`.
+    pub bare: bool = false
+}
+
+/// What only some systems have.
+@derive(Copy, Eq, Show)
+pub struct SoundCan {
+    /// Microphones may have a mode without the effects of the system.
+    pub bare: bool = false
+    /// `SoundConfig.all_echo`
+    pub all_echo: bool = false
+}
 
 @derive(Copy, Eq, Show)
 pub enum Trouble {
@@ -116,7 +133,16 @@ pub struct Picture { pub pts_us: i64, pub frame: u32, pub decode_us: u32, pub ag
 @derive(Copy, Eq, Show)
 pub enum SourceKind { Display, Window }
 
-pub struct Source { pub id: u32, pub kind: SourceKind, pub width: u32, pub height: u32, pub title: str }
+pub struct Source {
+    pub id: u32
+    pub kind: SourceKind
+    pub width: u32
+    pub height: u32
+    pub title: str
+    /// The program of a window as in `Program`, where the system can give its sound alone.
+    pub app: str = ""
+    pub program: str = ""
+}
 
 /// What a capture shows. Pictures of windows of this program need no permission.
 @derive(Copy, Eq, Show)
@@ -139,6 +165,7 @@ pub shareable service Devices {
     /// Everything that is plugged in now. Asking opens nothing and needs no permission.
     fn list() -> Vec<Device> fails { Trouble }
 
+    fn sound_can() -> SoundCan
     fn sound_open(c: SoundConfig) -> u32 fails { Trouble }
     /// Queues samples for the speaker, the channels in turn, and answers how many samples fitted.
     fn sound_write(sound: u32, pcm: [f32]) -> u64 fails { Trouble }
@@ -181,14 +208,53 @@ pub shareable service Devices {
     /// Whether the screen may be recorded. Asking raises no dialog.
     fn screen_allowed() -> bool
     fn screen_sources(own: bool) -> Vec<Source> fails { Trouble }
+    /// Lets the person choose in a dialog of the system, and answers when they have: `.Denied` when they closed
+    /// it. `.Unsupported` where `screen_sources` is the way.
+    fn screen_pick() -> Source fails { Trouble }
+    /// Takes that dialog back, from another thread, and what was chosen in it and is not shown.
+    fn screen_pick_end()
     fn capture_open(c: CaptureConfig) -> u32 fails { Trouble }
     /// The newest picture that was not taken yet; older ones are skipped.
     fn capture_next(screen: u32, timeout_ms: u32) -> Option<Picture> fails { Trouble }
     /// Takes what the shown program sounded like: left and right in turn.
     fn capture_sound(screen: u32, mut stereo: [f32]) -> u64 fails { Trouble }
+    /// From now on only what this program plays, by `Program.app`; empty for all but ours.
+    fn capture_hear(screen: u32, app: str) fails { Trouble }
     fn capture_stats(screen: u32) -> CaptureStats fails { Trouble }
     fn capture_close(screen: u32)
 
     /// A clock for measuring how long own work takes. It has no meaning besides.
     fn clock_us() -> u64
+}
+
+/// The sound of another program while it plays.
+@derive(Eq, Show)
+pub struct Program {
+    pub id: u32
+    /// Stays the same for all sounds of a program, also after a restart.
+    pub app: str
+    /// As a person knows it.
+    pub name: str
+    /// What the system keeps the volume under for the next time. Different programs may share it.
+    pub kept: str
+    /// One for each channel, 1 for as loud as the program is.
+    pub volumes: Vec<f32>
+}
+
+/// The other programs on this machine, never this one.
+pub shareable service Programs {
+    fn list() -> Vec<Program> fails { Trouble }
+    fn volumes(id: u32) -> Vec<f32> fails { Trouble }
+    /// A sound that is gone may still take it, for the next one of its program.
+    fn set(id: u32, volumes: [f32]) fails { Trouble }
+    /// Nothing to do for a while: what is held open may go.
+    fn rest()
+}
+
+/// Where the system tells nothing of the other programs.
+pub layer NoPrograms: Programs {
+    fn list() -> Vec<Program> fails { Trouble } { fail .Unsupported }
+    fn volumes(_id: u32) -> Vec<f32> fails { Trouble } { fail .Unsupported }
+    fn set(_id: u32, _volumes: [f32]) fails { Trouble } { fail .Unsupported }
+    fn rest() {}
 }

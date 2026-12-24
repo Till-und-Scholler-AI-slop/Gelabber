@@ -1,4 +1,4 @@
-/// usage: tools.shot OUT SCENE... : writes OUT/SCENE-desk-{wide,phone}-{dark,light}.png
+/// usage: tools.shot OUT SCENE... : writes OUT/SCENE-desk-{wide,phone}-{dark,light}.png. SHOT_HEIGHT=2400 shows a long page whole.
 namespace tools.shot
 
 fn turn(mut r: ui.app.Runner<ui.app.Main, host.desk.Msg>, mut s: host.stage.Stage, w: f32, h: f32) needs { ui.WindowHost } {
@@ -26,9 +26,8 @@ fn dress(mut r: ui.app.Runner<ui.app.Main, host.desk.Msg>, mut s: host.stage.Sta
     r.invalidate(ui.app.MAIN)
 }
 
-fn shot(name: str, phone: bool, dark: bool, path: str, lake: image.Image) -> bool needs { ui.WindowHost, std.sys.Fs } {
+fn shot(name: str, phone: bool, dark: bool, path: str, lake: image.Image, h: f32) -> bool needs { ui.WindowHost, std.sys.Fs } {
     let w: f32 = if phone { 390.0 } else { 1280.0 }
-    let h: f32 = 800.0
     let r = ui.app.Runner.open_headless<ui.app.Main, host.desk.Msg>()
     defer r.close()
     let (play, steps) = app.play.scene(name, app.base.Begin { width: w.to_i64(), dark, ..app.play.begin_wide() })
@@ -68,12 +67,13 @@ pub fn main() -> u8 {
             return 2
         }
         let picture = lake()
+        let h = if std.sys.Env.var("SHOT_HEIGHT") is .Some(x) { ((try std.num.parse_u64(x)).ok() ?? 800).to_f32() } else { 800.0 }
         let bad: u8 = 0
         for name in args[1..args.len()] {
             for phone in [false, true] {
                 for dark in [true, false] {
                     let path = "${args[0]}/$name-desk-${if phone { "phone" } else { "wide" }}-${if dark { "dark" } else { "light" }}.png"
-                    if !shot(name, phone, dark, path, picture) {
+                    if !shot(name, phone, dark, path, picture, h) {
                         std.sys.Stdio.eprintln("no picture: $path")
                         bad = 1
                     }

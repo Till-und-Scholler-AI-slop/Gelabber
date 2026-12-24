@@ -104,3 +104,11 @@ size_t gab_av1_strip(const uint8_t *data, size_t n, uint8_t *out) {
     }
     return len;
 }
+
+bool gab_stream_is_key(uint32_t codec, const uint8_t *p, size_t n, bool runs) {
+    gab_stream s; if (codec == GAB_VP9) return gab_vp9_stream(p, n, &s) == 1;
+    if (codec == GAB_AV1) return gab_av1_stream(p, n, &s) == 1;
+    bool key = false;
+    for (size_t i = 0; i + 3 < n; i++) if (!p[i] && !p[i + 1] && p[i + 2] == 1) { int t = codec == GAB_H264 ? p[i + 3] & 31 : p[i + 3] >> 1 & 63; runs |= t == (codec == GAB_H264 ? 7 : 33); key |= codec == GAB_H264 ? t == 5 : t >= 16 && t <= 21; }
+    return key && runs;
+}
