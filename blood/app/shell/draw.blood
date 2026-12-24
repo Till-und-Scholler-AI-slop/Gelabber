@@ -15,7 +15,7 @@ pub fn draw(s: State, mut b: view.Build<Msg>) {
         starting(s.core, mut b)
         return
     }
-    if s.core.session is .In { draw_in(s, mut b) } else {
+    if !app.accounts.covers(s.core) { draw_in(s, mut b) } else {
         b.el(.Col, "app-out") { mut b =>
             notices(s, mut b)
             b.part({ move x => Msg.Accounts(move x) }) { mut b => app.accounts.draw(s.accounts, s.core, mut b) }
@@ -93,6 +93,7 @@ fn lists(s: State, mut b: view.Build<Msg>) {
         b.part({ move x => Msg.Accounts(move x) }) { mut b => app.accounts.draw_me(s.accounts, s.core, mut b) }
         // On a phone this is the only place from which it is reached without a conversation.
         if phone { b.part({ move x => Msg.Notify(move x) }) { mut b => app.notify.draw_inbox_button(s.core, mut b) } }
+        if phone { b.part({ move x => Msg.Search(move x) }) { mut b => app.search.draw_button(s.core, mut b) } }
         b.leave()
     }
     b.leave()

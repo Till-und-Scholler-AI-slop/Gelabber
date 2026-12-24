@@ -15,6 +15,8 @@ pub fn App.begin(b: app.base.Begin) -> App {
     // Whoever was never signed in here sees the form at once and does not wait for the server's answer.
     if c != .Some("yes") { a.s.core.session = .Out }
     app.settings.begin(mut a.s.settings, mut a.s.core)
+    a.s.core.news.push(.Went)
+    hear(mut a.s)
     a.s.core.link.open(b.now_ms, mut a.s.core.fx)
     a.show()
     a
@@ -28,6 +30,7 @@ fn App.show(mut a: App) {
         a.title = move title
     }
     a.build.tree.tongue = if a.s.core.language is .German { 0 } else { 1 }
+    a.build.tree.caps = a.s.core.caps
     a.build.tree.phone = a.s.core.shape is .Phone
     a.build.begin()
     draw(a.s, mut a.build)

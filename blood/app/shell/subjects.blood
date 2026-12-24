@@ -12,6 +12,7 @@ pub struct State {
     moderation: app.moderation.State = app.moderation.State {}
     reports: app.reports.State = app.reports.State {}
     notify: app.notify.State = app.notify.State {}
+    search: app.search.State = app.search.State {}
     parts: app.parts.State = app.parts.State {}
     desktop: app.desktop.State = app.desktop.State {}
     settings: app.settings.State = app.settings.State {}
@@ -33,6 +34,7 @@ pub enum Msg {
     Moderation(app.moderation.Msg)
     Reports(app.reports.Msg)
     Notify(app.notify.Msg)
+    Search(app.search.Msg)
     Parts(app.parts.Msg)
     Desktop(app.desktop.Msg)
     Settings(app.settings.Msg)
@@ -86,6 +88,7 @@ impl view.Typed for Msg {
             .Moderation(x) => .Moderation(view.Typed.with_text(move x, text))
             .Reports(x) => .Reports(view.Typed.with_text(move x, text))
             .Notify(x) => .Notify(view.Typed.with_text(move x, text))
+            .Search(x) => .Search(view.Typed.with_text(move x, text))
             .Parts(x) => .Parts(view.Typed.with_text(move x, text))
             .Desktop(x) => .Desktop(view.Typed.with_text(move x, text))
             .Settings(x) => .Settings(view.Typed.with_text(move x, text))
@@ -104,6 +107,7 @@ impl view.Typed for Msg {
 
 pub fn update(mut s: State, move m: Msg) {
     s.core.guard = !(draft(s) is .None)
+    s.core.stakes = stakes(s)
     match move m {
         .Accounts(x) => app.accounts.update(mut s.accounts, move x, mut s.core)
         .Servers(.Call(x)) => app.calls.update(mut s.calls, x.clone(), mut s.core)
@@ -114,6 +118,7 @@ pub fn update(mut s: State, move m: Msg) {
         .Moderation(x) => app.moderation.update(mut s.moderation, move x, mut s.core)
         .Reports(x) => app.reports.update(mut s.reports, move x, mut s.core)
         .Notify(x) => app.notify.update(mut s.notify, move x, mut s.core)
+        .Search(x) => app.search.update(mut s.search, move x, mut s.core)
         .Parts(x) => app.parts.update(mut s.parts, move x, mut s.core)
         .Desktop(x) => app.desktop.update(mut s.desktop, move x, mut s.core)
         .Settings(x) => app.settings.update(mut s.settings, move x, mut s.core)
@@ -169,6 +174,7 @@ pub fn hear(mut s: State) {
             app.messages.hear(mut s.messages, n, mut s.core)
             app.calls.hear(mut s.calls, n, mut s.core)
             app.notify.hear(mut s.notify, n, mut s.core)
+            app.search.hear(mut s.search, n, mut s.core)
             app.desktop.hear(mut s.desktop, n, mut s.core)
             app.roles.hear(mut s.roles, n, mut s.core)
             app.moderation.hear(mut s.moderation, n, mut s.core)
@@ -203,6 +209,7 @@ struct Found { of: By, it: app.base.Section }
 @derive(Copy, Eq, Show)
 enum By {
     Settings
+    Security
     Calls
     Notify
     Roles
@@ -216,6 +223,7 @@ enum By {
 /// The sections that this person may use, in their order.
 fn sections(s: State, of: app.base.Area) -> Vec<Found> {
     let out: Vec<Found> = []
+    for x in app.accounts.sections(s.core, of) { out.push(Found { of: .Security, it: x.clone() }) }
     for x in app.settings.sections(s.core, of) { out.push(Found { of: .Settings, it: x.clone() }) }
     for x in app.calls.sections(s.core, of) { out.push(Found { of: .Calls, it: x.clone() }) }
     for x in app.notify.sections(s.core, of) { out.push(Found { of: .Notify, it: x.clone() }) }
@@ -231,6 +239,7 @@ fn sections(s: State, of: app.base.Area) -> Vec<Found> {
 
 fn draw_section(s: State, by: By, of: app.base.Area, key: str, mut b: view.Build<Msg>) {
     match by {
+        .Security => b.part({ move x => Msg.Accounts(move x) }) { mut b => app.accounts.draw_section(s.accounts, s.core, mut b) }
         .Settings => b.part({ move x => Msg.Settings(move x) }) { mut b => app.settings.draw_section(s.settings, s.core, key, mut b) }
         .Calls => b.part({ move x => Msg.Calls(move x) }) { mut b => app.calls.draw_section(s.calls, s.core, key, mut b) }
         .Notify => b.part({ move x => Msg.Notify(move x) }) { mut b => app.notify.draw_section(s.notify, s.core, key, mut b) }
@@ -255,12 +264,20 @@ fn draft(s: State) -> app.base.Draft {
     .None
 }
 
+/// What is lost when the person signs out now, in whole sentences.
+fn stakes(s: State) -> Vec<str> {
+    let out: Vec<str> = []
+    for x in app.messages.stakes(s.messages, s.core) { out.push(x.clone()) }
+    out
+}
+
 /// The shortcuts that work now. Of two with the same key the first one counts.
 pub fn shortcuts(s: State) -> Vec<app.base.Short<Msg>> {
     let out = own_shortcuts(s)
     for x in app.calls.shortcuts(s.calls, s.core) { out.push(app.base.Short<Msg> { key: x.key.clone(), what: x.what.clone(), msg: .Calls(x.msg.clone()) }) }
     for x in app.settings.shortcuts(s.settings, s.core) { out.push(app.base.Short<Msg> { key: x.key.clone(), what: x.what.clone(), msg: .Settings(x.msg.clone()), anywhere: x.anywhere }) }
     for x in app.notify.shortcuts(s.notify, s.core) { out.push(app.base.Short<Msg> { key: x.key.clone(), what: x.what.clone(), msg: .Notify(x.msg.clone()), anywhere: x.anywhere }) }
+    for x in app.search.shortcuts(s.search, s.core) { out.push(app.base.Short<Msg> { key: x.key.clone(), what: x.what.clone(), msg: .Search(x.msg.clone()), anywhere: x.anywhere }) }
     for x in app.parts.shortcuts(s.parts, s.core) { out.push(app.base.Short<Msg> { key: x.key.clone(), what: x.what.clone(), msg: .Parts(x.msg.clone()), anywhere: x.anywhere }) }
     out
 }
@@ -292,6 +309,8 @@ pub fn looks() -> Vec<kit.Look> {
     for l in app.moderation.looks() { out.push(l.clone()) }
     for l in app.reports.looks() { out.push(l.clone()) }
     for l in app.notify.looks() { out.push(l.clone()) }
+    for l in app.search.looks() { out.push(l.clone()) }
+    for l in app.hits.looks() { out.push(l.clone()) }
     for l in app.parts.looks() { out.push(l.clone()) }
     for l in app.settings.looks() { out.push(l.clone()) }
     for l in app.contact.looks() { out.push(l.clone()) }

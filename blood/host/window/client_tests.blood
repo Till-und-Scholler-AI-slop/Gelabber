@@ -119,6 +119,7 @@ test "the verbose log names what is asked and answered, and no session, text, fi
 
 test "a link to a file of our server is downloaded with the session, any other opens in the browser" {
     let c = start(Kept {}, "abc")
+    c.orders.clear()
     c.step(.Open { href: "/api/files/7" })
     assert c.orders.len() == 1 && c.orders[0] is .Download { href, token, folder, goal } && goal is .Save && href == "/api/files/7" && token == "abc" && folder == "/tmp/downloads"
     c.news(.Downloaded { path: .None, goal: .Save })

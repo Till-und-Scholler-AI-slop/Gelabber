@@ -259,6 +259,24 @@ pub fn World.put_person(mut w: World, u: model.User) needs { sql.Db } fails { sq
     w.people.insert(u.id, u.clone())
 }
 
+/// Takes a person out for good. What the tables declare as theirs (`REFERENCES people(id) ON DELETE CASCADE`)
+/// goes with them, and `SET NULL` forgets who it was. Their number stays without a name, for the messages
+/// and lists that name it. Call `read_again` after the last one: other subjects keep people in memory too.
+pub fn World.end_person(mut w: World, user: model.Id<model.User>) needs { sql.Db } fails { sql.Error } {
+    let .Some(was) = w.people.get_cloned(user) else { return }
+    for s in w.servers_of(user) { w.drop_member(s.id, user)? }
+    // Messages refer to the row while it is away; the database looks only when all is done.
+    let _ = sql"PRAGMA defer_foreign_keys = ON".exec()?
+    let _ = sql"DELETE FROM people WHERE id = $user".exec()?
+    // Nobody can choose this username, and the old one is free again.
+    w.put_person(model.User { id: user, name: "", username: "~${user.n}", bot: was.bot, state: .Gone })?
+}
+
+pub fn World.read_again(mut w: World) needs { sql.Db } fails { sql.Error } {
+    load(mut w)?
+    w.touched = true
+}
+
 pub fn World.put_server(mut w: World, s: model.Server) needs { sql.Db } fails { sql.Error } {
     let _ = sql"INSERT INTO servers(id, name, owner, picture) VALUES(${s.id}, ${s.name}, ${s.owner}, ${s.picture}) ON CONFLICT(id) DO UPDATE SET name = excluded.name, owner = excluded.owner, picture = excluded.picture".exec()?
     w.touched = true

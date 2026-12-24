@@ -31,6 +31,8 @@ pub enum News {
     Http { tag: str, status: i64, body: str }
     Timer { tag: str }
     Progress { tag: str, sent: i64 }
+    /// Another tab of this browser saved something under this key; `Core.kept` has it already.
+    Kept { key: str }
     /// Applied to `Core.calls` already.
     Call(CallTold)
     /// The window came to the front or left it; `Core.front` has it already.
@@ -56,6 +58,8 @@ pub enum News {
     /// draft does it for its own.
     Store
     Discard
+    /// Somebody wants to see what this person wrote on the server.
+    MessagesOf { server: model.Id<model.Server>, user: model.Id<model.User> }
     /// Somebody wants to report this to the operator, or with `flag` show it to the moderators.
     Report { about: model.Report.About, flag: bool }
     SignedOut
@@ -103,6 +107,8 @@ pub struct Core {
     shape: Shape = .Wide
     coarse: bool = false
 
+    caps: bool = false
+
     /// The person looks at the window.
     front: bool = true
     /// The version of the program that waits to be installed, empty when there is none. `app.desktop` sets it.
@@ -122,6 +128,8 @@ pub struct Core {
     realms: Map<model.Id<model.Server>, Realm> = Map.new()
     /// The address of the installation. Links to its servers and channels start with it.
     public: str = ""
+    /// The same before the server said so: where the page came from, or what the desktop program is set to.
+    home: str = ""
     histories: Map<model.Id<model.Room>, History> = Map.new()
     calls: Calls = Calls {}
     /// While a manager looks at a server as the holder of a role.
@@ -147,15 +155,21 @@ pub struct Core {
     ended: Option<model.Account.End> = .None
     place: Place = .Start
     side: Option<Side> = .None
+    /// What stood behind `#` in the address. For a `Door` it is the secret of the link.
+    mark: str = ""
     /// The page under the settings.
     behind: Place = .Start
     /// Set by `app.shell` while something typed is not saved. `leaving` is where the person wants to go
     /// all the same.
     guard: bool = false
+    /// What a sign-out loses, one sentence each. Also set by `app.shell`.
+    stakes: Vec<str> = []
     leaving: Option<str> = .None
     /// As in `Begin`, and whether this is a browser.
     system: str = "linux"
     browser: bool = false
+    passkeys: bool = false
+    scans: bool = false
     screens: bool = true
     dropper: bool = false
     toasts: Vec<Toast> = []
@@ -167,12 +181,30 @@ pub struct Core {
 }
 
 pub fn Core.new(b: Begin) -> Core {
-    let c = Core { link: Link.new(b.seed.to_u64()), now_ms: b.now_ms, zone_min: b.zone_min, system_dark: b.dark, system_strong: b.strong, system_still: b.still, width: b.width, coarse: b.coarse, saved: b.saved.clone(), system: b.system.clone(), browser: b.browser, dropper: b.dropper, screens: b.screens }
+    let c = Core {
+        link: Link.new(b.seed.to_u64())
+        now_ms: b.now_ms
+        zone_min: b.zone_min
+        system_dark: b.dark
+        system_strong: b.strong
+        system_still: b.still
+        width: b.width
+        coarse: b.coarse
+        saved: b.saved.clone()
+        system: b.system.clone()
+        browser: b.browser
+        passkeys: b.passkeys
+        scans: b.scans
+        home: b.home.clone()
+        dropper: b.dropper
+        screens: b.screens
+    }
     c.shape = shape_of(b.width)
     let at = Address.of(b.path)
     c.place = at.place.clone()
     c.side = at.side
-    if !at.mark.is_empty() { c.sight(at.mark) }
+    c.mark = at.mark.clone()
+    if !(at.place is .Door(_)) && !at.mark.is_empty() { c.sight(at.mark) }
     c.language = if b.language.starts_with("de") { .German } else { .English }
     if c.kept("language") is .Some(l) { c.language = if l == "de" { .German } else { .English } }
     c
@@ -238,6 +270,14 @@ pub fn Core.bring(mut c: Core, list: u64, row: u64) { c.wants.push(.Row { list, 
 /// Tells a screen reader what others see happen.
 pub fn Core.announce(mut c: Core, move text: str) { c.fx.push(.Announce { text: move text, now: false }) }
 
+/// Opens the search of the server for everything that somebody wrote there. The one who asks has it checked
+/// that the person may moderate.
+pub fn Core.messages_of(mut c: Core, server: model.Id<model.Server>, user: model.Id<model.User>) {
+    if c.server != .Some(server) || c.place.is_settings() { c.open_server(server) }
+    c.open_side(.Search)
+    c.news.push(.MessagesOf { server, user })
+}
+
 /// Opens the dialog that reports something to the operator, or shows a message to the moderators.
 pub fn Core.report(mut c: Core, move about: model.Report.About, flag: bool) { c.news.push(.Report { about: move about, flag }) }
 
@@ -251,7 +291,13 @@ pub fn Core.person(c: Core, id: model.Id<model.User>) -> str { c.person_in(c.ser
 
 pub fn Core.person_in(c: Core, server: Option<model.Id<model.Server>>, id: model.Id<model.User>) -> str {
     if server is .Some(s) && c.member(s, id) is .Some(m) && m.name is .Some(name) { return name.clone() }
-    match c.people.get_view(id) { .Some(u) => u.name.clone(), .None => c.t(lang.SOMEBODY) }
+    let .Some(u) = c.people.get_view(id) else { return c.t(lang.SOMEBODY) }
+    if u.state == .Gone { c.t(lang.security.GONE_PERSON) } else { u.name.clone() }
+}
+
+/// The line under a name: the username, or that the account rests.
+pub fn Core.handle(c: Core, u: model.User) -> str {
+    match u.state { .Here => "@${u.username}", .Resting => c.t(lang.security.RESTING_PERSON), .Gone => "" }
 }
 
 /// The highest role of somebody on the open server that has a colour, and the highest that has an icon.
@@ -333,6 +379,13 @@ pub fn Core.input(mut c: Core, now: i64, move i: Input) {
             if to.side.is_none() && to.place == c.place && c.side.is_some() { c.keep_side("none") }
             c.travel(move to, .Told)
         }
+        .Kept { key, value } => {
+            // Another tab changed what all of them keep.
+            c.saved.retain { s => s.key != key }
+            c.saved.push(Saved { key: key.clone(), value: move value })
+            c.news.push(.Kept { key: move key })
+        }
+        .Caps { on } => c.caps = on
         .Front { front } => {
             if front == c.front { return }
             c.front = front
@@ -373,8 +426,8 @@ fn Core.take(mut c: Core, move h: Heard) {
         }
         .No { command, refusal } => c.news.push(.No { command: move command, refusal: move refusal })
         .SignedOut { why } => {
-            c.forget()
             c.ended = why
+            c.forget()
         }
     }
 }
@@ -397,10 +450,11 @@ pub fn Core.forget(mut c: Core) {
     c.room = .None
     c.guard = false
     c.leaving = .None
-    // Somebody who opened a link without being signed in goes there after signing in.
-    if was is .In { c.turn(.Start) }
+    // Somebody who opened a link without being signed in goes there after signing in, and so does somebody
+    // whose session others ended.
+    if was is .In && c.ended.is_none() { c.turn(.Start) }
     c.save("signed-in", "no")
-    c.news.push(.SignedOut)
+    if !(was is .Out) { c.news.push(.SignedOut) }
 }
 
 fn Core.begin(mut c: Core, move s: model.Start) {

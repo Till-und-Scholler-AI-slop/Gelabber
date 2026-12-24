@@ -1,0 +1,58 @@
+/// Texts of the search for messages.
+namespace lang.search
+
+pub const TITLE: lang.Text = lang.Text { de: "Suche", en: "Search" }
+pub const OPEN: lang.Text = lang.Text { de: "Nachrichten suchen", en: "Search messages" }
+pub const CLOSE: lang.Text = lang.Text { de: "Suche schließen", en: "Close the search" }
+pub const HERE: lang.Text = lang.Text { de: "Hier suchen", en: "Search here" }
+pub const EVERYWHERE: lang.Text = lang.Text { de: "Überall suchen", en: "Search everywhere" }
+pub const ROOM: lang.Text = lang.Text { de: "Hier", en: "Here" }
+pub const SERVER: lang.Text = lang.Text { de: "Server", en: "Server" }
+pub const DIRECTS: lang.Text = lang.Text { de: "Direktnachrichten", en: "Direct messages" }
+pub const WHERE: lang.Text = lang.Text { de: "Wo gesucht wird", en: "Where to search" }
+pub const FROM: lang.Text = lang.Text { de: "Von", en: "From" }
+pub const MENTIONS: lang.Text = lang.Text { de: "Erwähnt", en: "Mentions" }
+pub const HAS: lang.Text = lang.Text { de: "Enthält", en: "Has" }
+pub const DATE: lang.Text = lang.Text { de: "Datum", en: "Date" }
+pub const FILE: lang.Text = lang.Text { de: "Datei", en: "File" }
+pub const IMAGE: lang.Text = lang.Text { de: "Bild", en: "Image" }
+pub const VIDEO: lang.Text = lang.Text { de: "Video", en: "Video" }
+pub const LINK: lang.Text = lang.Text { de: "Link", en: "Link" }
+pub const FIRST_DAY: lang.Text = lang.Text { de: "Ab dem", en: "From day" }
+pub const LAST_DAY: lang.Text = lang.Text { de: "Bis zum", en: "To day" }
+pub const APPLY: lang.Text = lang.Text { de: "Übernehmen", en: "Apply" }
+pub const ME: lang.Text = lang.Text { de: "Du", en: "You" }
+pub const NOBODY: lang.Text = lang.Text { de: "Niemand mit diesem Namen", en: "Nobody with this name" }
+pub const PERSON: lang.Text = lang.Text { de: "Name", en: "Name" }
+pub const SUGGESTIONS: lang.Text = lang.Text { de: "Vorschläge", en: "Suggestions" }
+pub const NEWEST: lang.Text = lang.Text { de: "Neueste zuerst", en: "Newest first" }
+pub const OLDEST: lang.Text = lang.Text { de: "Älteste zuerst", en: "Oldest first" }
+pub const ORDER: lang.Text = lang.Text { de: "Reihenfolge", en: "Order" }
+pub const NONE: lang.Text = lang.Text { de: "Keine Nachrichten gefunden.", en: "No messages found." }
+pub const ON_SERVER: lang.Text = lang.Text { de: "Auf dem ganzen Server suchen", en: "Search the whole server" }
+pub const IN_DIRECTS: lang.Text = lang.Text { de: "In Direktnachrichten suchen", en: "Search direct messages" }
+pub const RECENT: lang.Text = lang.Text { de: "Letzte Suchen", en: "Recent searches" }
+pub const FORGET: lang.Text = lang.Text { de: "Letzte Suchen löschen", en: "Clear recent searches" }
+pub const NO_WORDS: lang.Text = lang.Text { de: "Wonach suchst du?", en: "What are you looking for?" }
+pub const HOW: lang.Text = lang.Text { de: "Alle Wörter müssen vorkommen. \"Genauer Satz\" in Anführungszeichen, -ohne ein Wort, or für das eine oder das andere.", en: "All words must occur. An \"exact phrase\" in quotes, -without a word, or for one or the other." }
+pub const MORE: lang.Text = lang.Text { de: "Mehr laden", en: "Load more" }
+pub const POSTS: lang.Text = lang.Text { de: "Beiträge", en: "Posts" }
+pub const MEMBER: lang.Text = lang.Text { de: "Nachrichten ansehen", en: "Show messages" }
+
+pub fn found(l: model.Language, n: i64) -> str {
+    let over = n >= model.SEARCH_COUNT_MOST
+    match l {
+        .German => if over { "Über 1.000 Treffer" } else { "$n Treffer" }
+        .English => if over { "Over 1,000 results" } else if n == 1 { "1 result" } else { "$n results" }
+    }
+}
+
+pub fn without(l: model.Language, filter: str) -> str { match l { .German => "Filter „$filter“ entfernen", .English => "Remove the filter “$filter”" } }
+
+/// The filter by days in words. `first` and `last` belong to it.
+pub fn days(l: model.Language, first: Option<str>, last: Option<str>) -> str {
+    match l {
+        .German => if first is .Some(a) && last is .Some(b) { if a == b { "Am $a" } else { "$a bis $b" } } else if first is .Some(a) { "Ab $a" } else if last is .Some(b) { "Bis $b" } else { "" }
+        .English => if first is .Some(a) && last is .Some(b) { if a == b { "On $a" } else { "$a to $b" } } else if first is .Some(a) { "Since $a" } else if last is .Some(b) { "Until $b" } else { "" }
+    }
+}
