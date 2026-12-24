@@ -217,6 +217,18 @@ test "MSG-119 pinning asks, and everybody finds the message in the list" {
     assert p.says("Nichts angeheftet")
 }
 
+test "a request that takes only plain messages is no place to forward to" {
+    let s = sample()
+    let (ada, jo) = (s.fake.people[3].user.id, s.fake.people[4].user.id)
+    let _ = s.fake.add_talk(ada, .None)
+    let _ = s.fake.add_talk(jo, .FromMe { sent: 0 })
+    let p = open(mut s)
+    p.context("Ich bin dabei")
+    p.press("Weiterleiten")
+    assert p.app.screen.root.find(.Check, p.app.s.core.person(ada)) != 0
+    assert p.app.screen.root.find(.Check, p.app.s.core.person(jo)) == 0
+}
+
 test "MSG-033 a message goes to several places, and each failure says its reason" {
     let s = sample()
     let plans = s.plans

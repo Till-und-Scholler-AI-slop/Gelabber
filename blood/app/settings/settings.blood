@@ -221,7 +221,7 @@ pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
             if !c.system_strong { c.choose(NO_HINT, false) }
             s.put_on(mut c)
         }
-        .Timer { tag } => { if tag == NEWS { s.tells_news(mut c) } }
+        .Timer { tag } => if tag == NEWS { s.tells_news(mut c) } else if tag == PAGES { s.asks_pages(mut c) }
         .Chosen { tag } => { if tag == NEWS { c.visit("/settings/about#whats-new") } }
         .Went => {
             s.asks_pages(mut c)
@@ -230,7 +230,7 @@ pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
                 s.put_on(mut c)
             }
         }
-        .Http { tag, status, body } => if tag == PAGES { s.brought_pages(body) } else { s.brought(tag, status, body, mut c) }
+        .Http { tag, status, body } => if tag == PAGES { s.brought_pages(body, mut c) } else { s.brought(tag, status, body, mut c) }
         .Store => { if s.edit.is_some() { s.store(mut c) } }
         .Discard => s.discard(mut c)
         .SignedOut => {

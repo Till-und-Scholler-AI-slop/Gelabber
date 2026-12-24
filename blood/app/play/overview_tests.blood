@@ -77,6 +77,28 @@ test "SRV-032 APP-079 what the person missed is read, answered and marked read o
     assert p.says("Alles gelesen") && !p.says("Die Tomaten sind reif.")
 }
 
+test "what the overview shows as missed goes when it is read elsewhere or deleted, and changes when its author edits it" {
+    let s = sample()
+    let (mira, rafi, plans) = (s.mira, s.rafi, s.plans)
+    let p = Play.start(move s.fake, begin_wide())
+    p.press("Übersicht")
+    says(mut p, plans, mira, "Tiger eins", .None)
+    let first = p.fake.messages[p.fake.messages.len() - 1].id
+    says(mut p, plans, mira, "Tiger zwei", .None)
+    let second = p.fake.messages[p.fake.messages.len() - 1].id
+    says(mut p, plans, mira, "Tiger drei", .None)
+    assert p.says("Tiger eins") && p.says("Tiger zwei") && p.says("Tiger drei")
+    p.fake.stand(rafi, plans, first)
+    p.settle()
+    assert !p.says("Tiger eins") && p.says("Tiger zwei")
+    p.fake.edit(second, "Tiger vier")
+    p.settle()
+    assert p.says("Tiger vier") && !p.says("Tiger zwei")
+    let _ = p.fake.delete(second)
+    p.settle()
+    assert !p.says("Tiger vier") && p.says("Tiger drei")
+}
+
 test "MSG-142 SRV-032 the missed ones stand there as they read: without marks, a line of the server in its words, and folded from a blocked person" {
     let s = sample()
     s.miss()
