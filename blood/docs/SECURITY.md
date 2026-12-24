@@ -19,7 +19,7 @@ What protects a Gelabber server, what it depends on, and how it was checked. To 
 
 ## Where we depend on Blood's own cryptography
 
-`std.crypto` and the package `tls` of Blood 0.0.21 were never audited, and neither did this review look at the
+`std.crypto` and the package `tls` of Blood 0.0.22 were never audited, and neither did this review look at the
 ciphers. These are the places that use them, what follows if one breaks, and what helps.
 
 | Place | Uses | If it breaks | What helps |
@@ -79,6 +79,8 @@ belongs to a hole fails without the repair.
 
 ## What was not checked
 
+- A running server. The review ended before the attempts from outside at a server with the repairs; what it found is
+  repaired and tested in the simulation and with real sockets in the tests.
 - The ciphers and TLS of Blood, OpenSSL, ngtcp2, the codecs and SQLite.
 - The desktop app beyond the links it opens, its updates and its sound programs.
 - Most of the browser's own code in `host/web/site`. The page allows no scripts from texts: it never writes HTML, and
