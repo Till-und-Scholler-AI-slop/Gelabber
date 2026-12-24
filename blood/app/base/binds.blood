@@ -1,0 +1,59 @@
+/// The keys of a call. Each of its seven actions has one key, a combination or a button of the mouse.
+namespace app.base
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum CallAct { Talk, Mute, Deafen, Camera, Live, Leave, Mode }
+
+pub const CALL_ACTS: [CallAct; 7] = [.Talk, .Mute, .Deafen, .Camera, .Live, .Leave, .Mode]
+
+/// What the person chose for an action, `.None` for no key at all. Without a choice it has its usual one.
+@derive(Eq, Show, std.Json)
+pub struct Bind { act: CallAct, key: Option<Key> = .None }
+
+/// The name by which a desktop knows the action.
+pub fn CallAct.sign(a: CallAct) -> str { match a { .Talk => "talk", .Mute => "mute", .Deafen => "deafen", .Camera => "camera", .Live => "live", .Leave => "leave", .Mode => "mode" } }
+
+pub fn CallAct.text(a: CallAct) -> lang.Text {
+    match a {
+        .Talk => lang.callkeys.TALK
+        .Mute => lang.callkeys.MUTE
+        .Deafen => lang.callkeys.DEAFEN
+        .Camera => lang.callkeys.CAMERA
+        .Live => lang.callkeys.LIVE
+        .Leave => lang.callkeys.LEAVE
+        .Mode => lang.callkeys.MODE
+    }
+}
+
+pub fn Core.bind(c: Core, act: CallAct) -> Option<Key> {
+    for b in c.calls.binds { if b.act == act { return b.key.clone() } }
+    let letter = match act { .Mute => "m", .Deafen => "d", .Live => "l", _ => return .None }
+    .Some(Key { code: "Key${std.text.upper(letter)}", ..c.combo(letter, true) })
+}
+
+/// Whether the person gave this action its key.
+pub fn Core.has_bound(c: Core, act: CallAct) -> bool { c.calls.binds.any { b => b.act == act && b.key.is_some() } }
+
+/// How hosts know the combination: `Ctrl+Shift+KeyM`. The last part is the place on the keyboard.
+pub fn Key.combo(k: Key) -> str { "${if k.ctrl { "Ctrl+" } else { "" }}${if k.alt { "Alt+" } else { "" }}${if k.shift { "Shift+" } else { "" }}${if k.meta { "Meta+" } else { "" }}${k.code}" }
+
+/// Whether it is Ctrl, Alt, Shift or Super by itself.
+pub fn Key.is_mod(k: Key) -> bool {
+    for m in ["Control", "Shift", "Alt", "Meta"] { if k.code == "${m}Left" || k.code == "${m}Right" { return true } }
+    false
+}
+
+/// Whether the key by itself writes something.
+pub fn Key.types(k: Key) -> bool {
+    if k.code.starts_with("Key") || k.code.starts_with("Digit") || k.code.starts_with("Numpad") || k.code.starts_with("Intl") { return true }
+    let signs: Vec<str> = ["Space", "Tab", "Minus", "Equal", "BracketLeft", "BracketRight", "Backslash", "Semicolon", "Quote", "Backquote", "Comma", "Period", "Slash"]
+    signs.contains(k.code)
+}
+
+/// The key under the name that stands on it, whatever it wrote together with others.
+pub fn Key.plain(k: Key) -> Key {
+    let one = k.key.len() == 1 || k.key.len() == 2 && !k.key.starts_with("F")
+    let letter = k.key.len() == 1 && std.text.lower(k.key) != std.text.upper(k.key)
+    let name = if k.code.starts_with("Numpad") { k.code.clone() } else if k.code.starts_with("Digit") { k.code[5..].clone() } else if k.code.starts_with("Key") && !letter { std.text.lower(k.code[3..]) } else if one && !(k.shift && k.types() && !k.code.starts_with("Key")) { std.text.lower(k.key) } else { k.code.clone() }
+    Key { key: if k.code == "Space" { " " } else { move name }, repeat: false, typing: false, ..k.clone() }
+}

@@ -1,0 +1,31 @@
+/// What a dialog does by itself when somebody presses Enter.
+namespace app.play
+
+/// The dialogs on the screen, the topmost last.
+fn dialogs(root: view.Node) -> Vec<view.Node> { [n.clone() for n in root.kids if n.kind is .Dialog] }
+
+/// What Enter presses when the dialog has just opened. The host gives the focus to the last that wants it.
+fn first_focus(n: view.Node) -> str {
+    let out = if n.has(view.AUTOFOCUS) { n.name() } else { "" }
+    for k in n.kids {
+        let x = first_focus(k)
+        if !x.is_empty() { out = move x }
+    }
+    out
+}
+
+fn destroyers(n: view.Node, mut out: Vec<str>) {
+    if n.look.starts_with("danger") { out.push(n.name()) }
+    for k in n.kids { destroyers(k, mut out) }
+}
+
+/// The dialogs in which Enter would destroy something by itself.
+fn careless(root: view.Node) -> Vec<str> {
+    let out: Vec<str> = []
+    for d in dialogs(root) {
+        let danger: Vec<str> = []
+        destroyers(d, mut danger)
+        if danger.contains(first_focus(d)) { out.push(d.name()) }
+    }
+    out
+}

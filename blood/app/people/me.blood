@@ -89,9 +89,12 @@ fn form(c: app.base.Core, phone: bool, title: str, mut b: view.Build<Msg>, body:
 
 pub fn sections(c: app.base.Core, of: app.base.Area) -> Vec<app.base.Section> {
     if !(of is .You) { return [] }
+    let private: Vec<lang.Text> = [lang.people.LET_REQUESTS, lang.people.CARD_FRIENDS, lang.people.LET_FRIENDS]
+    if c.web.is_some() { private.push(lang.settings.COPIES.clone()) }
     [
         app.base.Section { key: "profile", title: lang.people.PROFILE, icon: "person", group: lang.settings.GROUP_ACCOUNT, rank: 10, holds: [lang.profile.FACE, lang.profile.BANNER, lang.profile.NAME, lang.profile.USERNAME, lang.profile.PRONOUNS, lang.profile.ABOUT, lang.profile.COLOURS, lang.profile.BADGES] }
-        app.base.Section { key: "privacy", title: lang.people.PRIVACY, icon: "lock", group: lang.settings.GROUP_ACCOUNT, rank: 60, holds: [lang.people.LET_REQUESTS, lang.people.CARD_FRIENDS, lang.people.LET_FRIENDS, lang.people.BLOCKED] }
+        app.base.Section { key: "privacy", title: lang.people.PRIVACY, icon: "lock", group: lang.settings.GROUP_APP, rank: 270, holds: move private }
+        app.base.Section { key: "blocked", title: lang.people.BLOCKED, icon: "ban", group: lang.settings.GROUP_ACCOUNT, rank: 140 }
     ]
 }
 
@@ -100,8 +103,9 @@ const LET_KEYS: [str; 3] = ["let.requests", "let.card", "let.friends"]
 
 pub fn draw_section(s: State, c: app.base.Core, key: str, mut b: view.Build<Msg>) {
     if key == "profile" { return draw_page(s, c, mut b) }
+    if key == "blocked" { return blocked(c, mut b) }
     let l = c.social.mine.let_in
-    kit.group(mut b, kit.Group { title: c.t(lang.people.WHO_REACHES) }) { mut b =>
+    kit.group(mut b, kit.Group { title: c.t(lang.people.WHO_REACHES), mark: "requests" }) { mut b =>
         kit.switch(mut b, kit.Switch { label: c.t(lang.people.LET_REQUESTS), hint: c.t(lang.people.LET_REQUESTS_HINT), on: l.message_requests, saved: c.is_done(LET_KEYS[0]) }, Msg.LetRequests)
         kit.line(mut b)
         kit.switch(mut b, kit.Switch { label: c.t(lang.people.CARD_FRIENDS), hint: c.t(lang.people.CARD_FRIENDS_HINT), on: l.card_for_friends, saved: c.is_done(LET_KEYS[1]) }, Msg.LetCard)
@@ -112,6 +116,9 @@ pub fn draw_section(s: State, c: app.base.Core, key: str, mut b: view.Build<Msg>
         for i in 0..LET_FRIENDS.len() { if LET_FRIENDS[i] == l.friends_from { at = .Some(i) } }
         kit.radios(mut b, kit.Radios { label: c.t(lang.people.LET_FRIENDS), of: move of, at, saved: c.is_done(LET_KEYS[2]) }) { n => Msg.LetFriends(n) }
     }
+}
+
+fn blocked(c: app.base.Core, mut b: view.Build<Msg>) {
     kit.group(mut b, kit.Group { title: c.t(lang.people.BLOCKED) }) { mut b =>
         if c.social.blocks.is_empty() { return b.words(.Para, "friends-text", c.t(lang.people.NOBODY_BLOCKED)) }
         b.enter(view.Node { kind: .List, look: "friends-list", label: c.t(lang.people.BLOCKED) })

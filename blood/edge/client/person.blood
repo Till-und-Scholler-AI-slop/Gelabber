@@ -110,6 +110,7 @@ priv fn hear(mut p: Person, message: model.FromServer) {
             go_on(mut p)
         }
         .Outdated { .. } => p.faults.push("outdated")
+        .Full => p.faults.push("full")
         .Event { seq, event } => {
             let .Some(s) = p.seen else {
                 p.faults.push("an event before the greeting")

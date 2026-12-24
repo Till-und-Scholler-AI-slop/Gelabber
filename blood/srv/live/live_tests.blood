@@ -146,13 +146,14 @@ test "nobody comes back to a session that is not theirs, that is gone, or that m
         assert !s.world.come_back(78, s.rafi, model.Seen { session: "made up", seq: 0 })
         assert !s.world.come_back(78, s.rafi, model.Seen { session: session.clone(), seq: 9 })
         s.world.leave(77)
-        for _ in 0..2 * EVENTS_KEPT + 1 { say(mut s, "x")? }
+        let kept: u64 = 256
+        for _ in 0..2 * kept + 1 { say(mut s, "x")? }
         assert !s.world.come_back(78, s.rafi, model.Seen { session: session.clone(), seq: 0 })
-        assert s.world.come_back(78, s.rafi, model.Seen { session: session.clone(), seq: EVENTS_KEPT + 1 })
+        assert s.world.come_back(78, s.rafi, model.Seen { session: session.clone(), seq: kept + 1 })
         s.world.leave(78)
         std.sys.Clock.Test.advance(std.time.nanos((SESSION_WAITS_MS + 1).to_u64() * 1_000_000))
         s.world.forget_sessions()
-        assert !s.world.come_back(79, s.rafi, model.Seen { session: session.clone(), seq: EVENTS_KEPT + 1 })
+        assert !s.world.come_back(79, s.rafi, model.Seen { session: session.clone(), seq: kept + 1 })
     }
 }
 
@@ -219,5 +220,25 @@ test "OPS-079 the log says why a mail did not go, and to nobody by name" {
         s.world.act<()>(.None) { mut w => w.mail_failed(p, true, "550 5.1.1 <bert@example.org>: unknown here")? }?
         let lines = s.world.take_notes()
         assert lines.len() == 1 && lines[0].contains("\"why\":\"550 5.1.1 … unknown here\"") && !lines[0].contains("example.org")
+    }
+}
+
+test "MSG-219 OPS-203 as many missed events are given again as the operator allows, and whoever missed more starts afresh" {
+    provide { std.sys.Clock.Test, Dice, sql.sqlite.Memory, store.Single } {
+        let s = Stage.open([])?
+        for (chosen, most) in [("", 256u64), ("20", 20), ("300", 300)] {
+            if !chosen.is_empty() { s.world.set(.MissedEvents, chosen)? }
+            let session = s.world.enter(77, s.rafi.clone())
+            s.world.leave(77)
+            for _ in 0..most { say(mut s, "x")? }
+            let _ = s.world.take_out()
+            assert s.world.come_back(78, s.rafi, model.Seen { session: session.clone(), seq: 0 })
+            assert texts_for(mut s.world, 78).len() == most + 1
+            s.world.leave(78)
+            say(mut s, "x")?
+            assert !s.world.come_back(79, s.rafi, model.Seen { session: session.clone(), seq: 0 })
+            assert s.world.come_back(79, s.rafi, model.Seen { session, seq: 1 })
+            s.world.leave(79)
+        }
     }
 }

@@ -306,6 +306,7 @@ fn store(mut c: app.base.Core) {
 fn remember(mut c: app.base.Core) {
     c.calls.muted = c.kept("muted") == .Some("yes")
     c.calls.deafened = c.kept("deafened") == .Some("yes")
+    remember_keys(mut c)
     if c.kept("call-settings") is .Some(text) && (try std.json.decode<Stored>(text)) is .Ok(x) {
         c.calls.setup.settings = x.settings.tidy()
         c.calls.setup.microphone = x.microphone.clone()

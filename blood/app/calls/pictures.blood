@@ -466,9 +466,3 @@ fn no_live(why: app.base.CallNo, goes_on: bool, mut c: app.base.Core) {
         }
     }
 }
-
-pub fn shortcuts(s: State, c: app.base.Core) -> Vec<app.base.Short<Msg>> {
-    let out = view_keys(s, c)
-    if c.calls.pictures.live.is_on() { out.push(app.base.Short<Msg> { key: c.combo("l", true), what: c.t(lang.pictures.LIVE_END), msg: .Scene(.LiveEnd) }) }
-    out
-}

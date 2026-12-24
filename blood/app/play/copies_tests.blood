@@ -1,0 +1,110 @@
+/// Conversations that stay on the device.
+namespace app.play
+
+/// A window of the installed app.
+fn alone() -> app.base.Web { app.base.Web { installed: true, alone: true, secure: true } }
+
+fn in_app(move fake: app.fake.Fake, saved: Vec<app.base.Saved>, w: app.base.Web) -> Play {
+    let now_ms = fake.now_ms
+    let p = Play.start(move fake, app.base.Begin { now_ms, saved: saved.clone(), browser: true, ..begin_wide() })
+    p.tell(.Web(w.clone()))
+    p
+}
+
+/// The app was closed and starts anew, `later` milliseconds after, while the server cannot be reached.
+fn cut_off(p: Play, later: i64, w: app.base.Web) -> Play {
+    let s = sample()
+    let _ = s.fake.wait(p.fake.now_ms + later - s.fake.now_ms)
+    s.fake.up = false
+    in_app(move s.fake, p.app.s.core.saved, w)
+}
+
+fn copies(p: Play) -> Vec<str> { [s.key.clone() for s in p.app.s.core.saved if s.key.starts_with("copy.") && !s.value.is_empty()] }
+
+const COPY: str = "Gespeicherte Kopie."
+
+test "MSG-143 APP-235 APP-256 the last conversations can be read without a connection, as a copy that takes no message until the server answers" {
+    let s = sample()
+    let mira = s.mira
+    let general = s.general
+    let p = in_app(move s.fake, [], alone())
+    p.press("pläne")
+    p.press("allgemein")
+    for i in 0..60 { let _ = p.fake.write(mira, general, "Zeile $i.") }
+    p.settle()
+    p.wait(2_100)
+    let q = cut_off(p, 3_600_000, alone())
+    assert q.says("Zeile 59.") && q.says("Mira Lang") && q.says(COPY) && !q.has("Nachricht an #allgemein")
+    // The 50 newest and no more.
+    assert q.says("Zeile 10.") && !q.says("Zeile 9.")
+    q.press("pläne")
+    assert q.says(COPY)
+    q.press("allgemein")
+    assert q.says("Zeile 59.")
+    q.fake.up = true
+    q.tell(.Network { up: true })
+    q.wait(31_000)
+    // This server knows nothing of the 60 lines.
+    assert !q.says(COPY) && !q.says("Zeile 59.") && q.has("Nachricht an #allgemein")
+}
+
+test "MSG-143 a tab keeps nothing until somebody switches it on, and switching it off deletes everything" {
+    let s = sample()
+    let p = in_app(move s.fake, [], app.base.Web { secure: true })
+    p.wait(2_100)
+    assert copies(p).is_empty()
+    p.tell(.Went { path: "/settings/privacy" })
+    p.press("Zuletzt geöffnete Unterhaltungen speichern")
+    p.wait(2_100)
+    assert copies(p).len() == 3
+    p.press("Zuletzt geöffnete Unterhaltungen speichern")
+    p.wait(2_100)
+    assert copies(p).is_empty()
+    assert !cut_off(p, 1_000, app.base.Web { secure: true }).says("Wer kommt am Samstag")
+}
+
+test "MSG-143 signing out, a channel that is gone or hidden, a deleted message and 30 days delete the copy" {
+    let s = sample()
+    let general = s.general
+    let mira = s.mira
+    let p = in_app(move s.fake, [], alone())
+    p.press("pläne")
+    p.press("allgemein")
+    let secret = p.fake.write(mira, general, "Nur kurz hier")
+    p.settle()
+    p.wait(2_100)
+    assert copies(p).len() == 4 && cut_off(p, 0, alone()).says("Nur kurz hier")
+    assert !cut_off(p, 31 * DAY, alone()).says("Nur kurz hier")
+    p.fake.tell(.Message(.Deleted { room: general, id: secret }))
+    p.settle()
+    p.wait(2_100)
+    assert !cut_off(p, 0, alone()).says("Nur kurz hier")
+    p.fake.tell(.Server(.RoomGone(general)))
+    p.settle()
+    p.wait(2_100)
+    assert !copies(p).contains("copy.${general.n}") && !cut_off(p, 0, alone()).says("Wer kommt am Samstag")
+    p.press("Dein Konto")
+    p.press("Abmelden")
+    p.press("Abmelden")
+    assert copies(p).is_empty()
+}
+
+test "MSG-143 the 20 conversations opened last stay, and none with a warning" {
+    let s = sample()
+    let sofa = s.sofa
+    for i in 0..22 { let _ = s.fake.add_room(sofa, .Text, "raum-$i") }
+    let hidden = s.fake.add_room(sofa, .Text, "heikel")
+    for r in mut s.fake.rooms { if r.id == hidden { r.warning = .Spoiler } }
+    let p = in_app(move s.fake, [], alone())
+    p.press("heikel")
+    p.press("Kanal anzeigen")
+    for i in 0..22 {
+        p.press("raum-$i")
+        p.wait(2_100)
+    }
+    let kept = copies(p)
+    // Beside the conversations there are the list and what belongs to it.
+    assert kept.len() == 22 && !kept.contains("copy.${hidden.n}")
+    let q = cut_off(p, 0, alone())
+    assert q.has("raum-2") && !q.has("raum-1") && !q.has("heikel")
+}

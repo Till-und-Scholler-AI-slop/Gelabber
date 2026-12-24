@@ -32,12 +32,18 @@ pub enum LineOrder {
 }
 
 @derive(Eq, Show)
-pub enum Line { Opened, Text { text: str }, Closed }
+pub enum Line {
+    Opened
+    Text { text: str }
+    /// Why the `Closed` comes that follows at once.
+    Lost { why: app.base.Lost, detail: str }
+    Closed
+}
 
 pub enum News {
     Line { turn: u64, what: Line }
     /// `status` is 0 when no answer came. `token` is a new session cookie, an empty one ends the session.
-    Answer { tag: str, status: i64, body: str, token: Option<str> }
+    Answer { tag: str, status: i64, body: str, token: Option<str>, lost: Option<(app.base.Lost, str)> = .None }
     Picture { href: str, picture: Option<image.Image> }
     Sound { href: str, bytes: Option<Vec<u8>> }
     /// Where it lies now, or that it failed.

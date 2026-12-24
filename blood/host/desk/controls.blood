@@ -74,7 +74,9 @@ fn Desk.reacts(d: Desk, n: view.Node, c: Ctx, mut v: ui.View<Msg>) {
     let holds = n.bits & view.Event.Hold.bit() != 0
     let resting = d.rest == id
     let ears = c.ears | n.bits
-    v.on_input() { move e => button_input(id, ears, c, holds, resting, move e) }
+    // The message around a button hears keys too, but not those that go through its buttons.
+    let takes = n.hears(.Key)
+    v.on_input() { move e => button_input(id, ears, takes, c, holds, resting, move e) }
     // A control with a drag handler gets no clicks from the pointer, so only those that can be dragged have one, and
     // `Desk.drop` makes the click.
     if ears & DRAGS != 0 { dragging(id, mut v) }
@@ -92,7 +94,7 @@ fn dragging(id: u32, mut v: ui.View<Msg>) {
 /// Not an event: something around the node has a name to be dragged by.
 const DRAGS: u32 = 2147483648
 
-fn button_input(id: u32, ears: u32, c: Ctx, holds: bool, resting: bool, move e: ui.InputEvent) -> ui.Reply<Msg> {
+fn button_input(id: u32, ears: u32, takes: bool, c: Ctx, holds: bool, resting: bool, move e: ui.InputEvent) -> ui.Reply<Msg> {
     match e.kind {
         .Down { button: .Right, .. } => if ears & view.Event.Context.bit() != 0 { .Send(.Context { id, x: e.rect.x + e.x, y: e.rect.y + e.y }) } else { .Pass }
         .Down { button: .Left, .. } if e.mods.shift && ears & view.Event.Again.bit() != 0 => .Send(.Does { id, event: .Again, text: "" })
@@ -104,6 +106,7 @@ fn button_input(id: u32, ears: u32, c: Ctx, holds: bool, resting: bool, move e: 
         .Focus => .Send(.Focus { id })
         .Blur => .Send(.Blur { id })
         .Key { key, .. } => {
+            if takes && !(key is .Tab && plain(e.mods)) && pressed(key, e.mods) is .Some(k) { return .Send(.Does { id, event: .Key, text: std.json.encode(k) }) }
             if key is .Up | .Down && e.mods.shift && (e.mods.cmd || e.mods.ctrl) && ears & view.Event.Nudge.bit() != 0 { return .Send(.Does { id, event: .Nudge, text: if key is .Up { "-1" } else { "1" } }) }
             if key is .F { n: 10 } && e.mods.shift && ears & view.Event.Context.bit() != 0 { return .Send(.Context { id, x: e.rect.x, y: e.rect.y + e.rect.h + 4.0 }) }
             if key is .Enter && e.mods.shift && ears & view.Event.Again.bit() != 0 { return .Send(.Does { id, event: .Again, text: "" }) }
@@ -405,12 +408,33 @@ fn Desk.shortcuts(d: Desk, a: app.shell.App, mut v: ui.View<Msg>) {
     }
 }
 
+/// A key of the window in the words of a browser, by the letter that it writes: the window does not say
+/// where on the keyboard it is.
+fn pressed(key: ui.KeyIn, m: ui.Mods) -> Option<app.base.Key> {
+    let k = app.base.Key { key: "", ctrl: m.ctrl, meta: m.cmd, alt: m.opt, shift: m.shift }
+    if key is .Char { ch } {
+        k.key.push_char(std.text.Char(ch))
+        let low = std.text.lower(k.key)
+        k.code = if low.len() != 1 { return .None } else if low.byte(0) >= 'a' && low.byte(0) <= 'z' { "Key${std.text.upper(low)}" } else if low.byte(0) >= '0' && low.byte(0) <= '9' { "Digit$low" } else {
+            match low { "-" => "Minus", "=" => "Equal", "[" => "BracketLeft", "]" => "BracketRight", "\\" => "Backslash", ";" => "Semicolon", "'" => "Quote", "`" => "Backquote", "," => "Comma", "." => "Period", "/" => "Slash", _ => return .None }
+        }
+        return .Some(move k)
+    }
+    k.key = match key {
+        .Up => "ArrowUp", .Down => "ArrowDown", .Left => "ArrowLeft", .Right => "ArrowRight", .PageUp => "PageUp", .PageDown => "PageDown", .Home => "Home", .End => "End"
+        .Enter => "Enter", .Delete => "Delete", .Backspace => "Backspace", .Escape => "Escape", .Tab => "Tab", .Space => " ", .F { n } => "F$n", _ => return .None
+    }
+    k.code = if k.key == " " { "Space" } else { k.key.clone() }
+    .Some(move k)
+}
+
 /// The key of the window for the name that a browser gives it.
 fn key_in(name: str) -> Option<ui.KeyIn> {
     .Some(match name {
         "ArrowUp" => .Up, "ArrowDown" => .Down, "ArrowLeft" => .Left, "ArrowRight" => .Right, "PageUp" => .PageUp, "PageDown" => .PageDown
         "Home" => .Home, "End" => .End, "Enter" => .Enter, "Delete" => .Delete, "Backspace" => .Backspace, " " => .Space, "Escape" => .Escape
         "F1" => .F { n: 1 }, "F2" => .F { n: 2 }, "F3" => .F { n: 3 }, "F4" => .F { n: 4 }, "F5" => .F { n: 5 }, "F7" => .F { n: 7 }, "F8" => .F { n: 8 }, "F9" => .F { n: 9 }
+        "F10" => .F { n: 10 }, "F11" => .F { n: 11 }, "F12" => .F { n: 12 }, "F13" => .F { n: 13 }, "F14" => .F { n: 14 }, "F15" => .F { n: 15 }, "F16" => .F { n: 16 }
         _ => if name.len() == 1 { .Char { ch: name.byte(0).to_u32() } } else { return .None }
     })
 }

@@ -13,7 +13,9 @@ import { Engine } from "./engine.js";
 import { Sound } from "./sound.js";
 
 let module;
-const compiled = () => (module ??= fetch(new URL("./calls.wasm", import.meta.url)).then((r) => r.arrayBuffer()).then(WebAssembly.compile));
+const compiled = () => (module ??= fetch(new URL("./calls.wasm", import.meta.url)).then((r) => r.arrayBuffer()).then(WebAssembly.compile).catch((e) => { module = null; throw e; }));
+/** Loads what a call needs before there is one. */
+export const prepare = async () => void (await compiled());
 const RETRY_SOUND = 2000;
 
 // Its own small instance, only to ask what to ask devices for: "microphone", "camera" or "screen".

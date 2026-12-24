@@ -1,5 +1,5 @@
 // The call of the page: carries out what `app/base/call_fx.blood` asks for with the engine in
-// calls/calls.js, which is only fetched when somebody needs it.
+// calls/calls.js, which is fetched when the browser has nothing else to do.
 
 // A test sets `gelabberSynthetic` before the page loads. Voice and pictures then come out of numbers,
 // and no device of the machine is opened.
@@ -181,5 +181,7 @@ export function calls(tell) {
     return orders[name](order[name] ?? {})
   }
   /** `runs` says whether somebody would lose a call with this page. */
-  return { order, unguard, look: seen.look, runs: () => !!call }
+  // What cannot be loaded now is loaded, or missed, when somebody joins.
+  const prepare = () => engine().then(e => e.prepare?.()).catch(() => {})
+  return { order, unguard, prepare, look: seen.look, runs: () => !!call }
 }
