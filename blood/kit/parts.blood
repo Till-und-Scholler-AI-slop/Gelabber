@@ -131,6 +131,12 @@ pub fn menu_button<Msg: std.Storable>(mut b: view.Build<Msg>, p: Button, key: u6
     b.layer(key, view.Node { kind: .Menu, look: "menu", label: p.label.clone() }) { mut b => body(mut b) }
 }
 
+/// The same for a menu with long rows or many keys.
+pub fn wide_menu_button<Msg: std.Storable>(mut b: view.Build<Msg>, p: Button, key: u64, body: (mut view.Build<Msg>) -> ()) {
+    opener(mut b, p, key)
+    b.layer(key, view.Node { kind: .Menu, look: "menu-wide", label: p.label.clone() }) { mut b => body(mut b) }
+}
+
 /// The same with a box for anything, at most 420 wide.
 pub fn popover_button<Msg: std.Storable>(mut b: view.Build<Msg>, p: Button, key: u64, body: (mut view.Build<Msg>) -> ()) {
     opener(mut b, p, key)

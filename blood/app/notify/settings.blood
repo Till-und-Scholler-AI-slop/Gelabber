@@ -1,0 +1,36 @@
+/// The page "Benachrichtigungen" of a person's settings.
+namespace app.notify
+
+const SECTION: str = "notifications"
+
+pub fn sections(c: app.base.Core, of: app.base.Area) -> Vec<app.base.Section> {
+    if !(of is .You) { return [] }
+    [app.base.Section { key: SECTION.clone(), title: lang.notify.TITLE, icon: "bell", group: lang.settings.GROUP_APP, rank: 210, holds: [lang.notify.COUNTS, lang.notify.DOT, lang.notify.SCREEN, lang.notify.HIDE, lang.notify.REACTIONS, lang.notify.LIVES, lang.notify.PLACES] }]
+}
+
+pub fn draw_section(s: State, c: app.base.Core, key: str, mut b: view.Build<Msg>) {
+    kit.group(mut b, kit.Group { title: c.t(lang.notify.COUNTS), here: true }) { mut b =>
+        kit.switch(mut b, kit.Switch { label: c.t(lang.notify.DOT), hint: c.t(lang.notify.DOT_HINT), on: !c.chose(NO_DOT, false), saved: c.is_done(DOTS) }, Msg.Dots)
+    }
+    kit.group(mut b, kit.Group { title: c.t(lang.notify.SCREEN) }) { mut b =>
+        kit.switch(mut b, kit.Switch { label: c.t(lang.notify.HIDE), hint: c.t(lang.notify.HIDE_HINT), on: c.notice.prefs.hide, saved: c.is_done(HIDE) }, Msg.Hide)
+    }
+    kit.group(mut b, kit.Group { title: c.t(lang.notify.REACTIONS), text: c.t(lang.notify.REACTIONS_HINT), saved: c.is_done(REACTIONS) }) { mut b =>
+        let at: u64 = 0
+        for i in 0..REACT.len() { if REACT[i] == c.notice.prefs.reactions { at = i } }
+        kit.radios(mut b, kit.Radios { label: c.t(lang.notify.REACTIONS), of: [kit.Choice { label: c.t(lang.notify.OFF) }, kit.Choice { label: c.t(lang.notify.IN_DIRECT) }, kit.Choice { label: c.t(lang.notify.EVERYWHERE) }], at: .Some(at), shown: false }) { i => Msg.Reactions(i) }
+    }
+    kit.group(mut b, kit.Group { title: c.t(lang.notify.VOICE) }) { mut b =>
+        kit.switch(mut b, kit.Switch { label: c.t(lang.notify.LIVES), hint: c.t(lang.notify.LIVES_USUAL), on: c.notice.prefs.lives, saved: c.is_done(LIVES) }, Msg.Lives)
+    }
+    kit.group(mut b, kit.Group { title: c.t(lang.notify.PLACES) }) { mut b =>
+        let any = false
+        for x in c.notice.choices {
+            if !c.place_name(x.place).is_empty() && says(x, c) is .Some(what) {
+                any = true
+                own_line(x.place, what, c, mut b)
+            }
+        }
+        if !any { b.words(.Para, "field-hint", c.t(lang.notify.PLACES_NONE)) }
+    }
+}

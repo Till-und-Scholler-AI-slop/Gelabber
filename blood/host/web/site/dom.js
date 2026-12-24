@@ -23,7 +23,7 @@ const ROLES = { [FEED]: 'feed', [MENU]: 'menu', [STATUS]: 'status', [ALERT]: 'al
   [RADIO]: 'radio', [TABS]: 'tablist', [TAB]: 'tab', [PROGRESS]: 'progressbar', [GRIP]: 'separator' }
 // By the place in `EVENTS`.
 const PRESS = 0, INPUT = 1, SUBMIT = 2, CONTEXT = 3, FILES = 4, DISMISS = 5, OLDER = 6, NEWER = 7, CANCEL = 8, SETTLE = 9,
-  NUDGE = 11, TWICE = 15, WALK = 18, TAKE = 19, KEY = 20
+  NUDGE = 11, TWICE = 15, WALK = 18, TAKE = 19, KEY = 20, CARET = 21
 const DISABLED = 1, SELECTED = 2, EXPANDED = 4, SECRET = 8, AUTOFOCUS = 16, SENDS = 32, INVALID = 64, BUSY = 128,
   SHOWN = 256, STICKY = 512, QUIET = 1024, CHECKED = 2048, MIXED = 4096, ASIDE = 8192, FIXED = 16384, FOREIGN = 32768, BREAKS = 65536
 
@@ -150,6 +150,7 @@ export async function start(root, wasm, { carry = {}, begin = {}, machine } = {}
   // Everything of `More`, anew each time.
   function more(el, u8, i32, u32, str) {
     const tip = el._tip, had = el._typing
+    let inks
     if (el._tinted) el.style.background = el.style.color = ''
     el._tip = el._drag = el._takes = el._range = el._typing = el._tinted = undefined
     for (let n = u8(); n; n--) switch (u8()) {
@@ -166,10 +167,12 @@ export async function start(root, wasm, { carry = {}, begin = {}, machine } = {}
         if (ink !== 0xffffffff) el.style.color = hex(ink)
         break
       }
-      case 7: wave(el, str()); break
-      case 8: sound.film(el, i32()); break
-      case 9: el.style.transform = `translate(${i32()}px, ${i32()}px) scale(${i32() / 1000})`; break
-      case 10: {
+      case 7: el._caret = [i32(), i32()]; break
+      case 8: inks = Array.from({ length: i32() }, () => [i32(), i32()]); break
+      case 9: wave(el, str()); break
+      case 10: sound.film(el, i32()); break
+      case 11: el.style.transform = `translate(${i32()}px, ${i32()}px) scale(${i32() / 1000})`; break
+      case 12: {
         el.style.translate = `${i32()}px ${i32()}px`
         const name = str()
         attr(el, 'data-spot', name, name)
@@ -184,7 +187,39 @@ export async function start(root, wasm, { carry = {}, begin = {}, machine } = {}
     }
     if (had !== el._typing) type(el)
     attr(el, 'data-drag', el._drag)
+    if (el._kind === AREA) colour(el, inks)
   }
+
+  // A text area draws all its text alike, so a copy of the text in colour lies behind it. Nothing in
+  // the copy may be wider than in the field, or the cursor would stand beside its letter.
+  const INKS = ['strong', 'em', 'under', 'strike', 'spoiler', 'code', 'mark', 'unit']
+  function colour(el, inks) {
+    if (!inks) { el._copy?.remove(); el._copy = undefined; attr(el, 'data-inked', false); return }
+    el._copy ??= Object.assign(document.createElement('div'), { className: 'inks', ariaHidden: 'true' })
+    el._inks = inks
+    puts.add(el)
+  }
+  function repaint(el) {
+    if (!el._copy) return
+    let at = 0
+    el._copy.replaceChildren(...el._inks.map(([count, look]) => {
+      const piece = document.createElement('span')
+      piece.textContent = el.value.slice(at, at += count)
+      piece.className = INKS.filter((_, i) => look >> i & 1).map(x => `ink-${x}`).join(' ')
+      return piece
+    }), '\u200b')
+    if (el.previousSibling !== el._copy) el.before(el._copy)
+    attr(el, 'data-inked', true)
+    follow(el)
+  }
+  function follow(el) {
+    const s = el._copy.style
+    s.left = `${el.offsetLeft}px`; s.top = `${el.offsetTop}px`; s.width = `${el.clientWidth}px`; s.height = `${el.clientHeight}px`
+    s.padding = getComputedStyle(el).padding
+    el._copy.scrollTop = el.scrollTop
+  }
+  root.addEventListener('scroll', e => { if (e.target._copy) follow(e.target) }, true)
+  addEventListener('resize', () => { for (const el of root.querySelectorAll('[data-inked]')) follow(el) })
   function ranged(el, [least, most, value, step, leap]) {
     el._range = { least, most, value, step, leap }
     if (el._kind === SLIDER) {
@@ -214,6 +249,7 @@ export async function start(root, wasm, { carry = {}, begin = {}, machine } = {}
     attr(target, 'aria-label', s, s)
   }
 
+  const puts = new Set() // fields whose text or look this patch changed
   let wanted = null // takes the focus after this patch
   function apply(patch) {
     const data = new DataView(patch.buffer, patch.byteOffset, patch.byteLength)
@@ -246,7 +282,7 @@ export async function start(root, wasm, { carry = {}, begin = {}, machine } = {}
           else if (el._kind === INK) el.firstChild.setAttribute('points', s)
           else if (el._kind === ICON) el.firstChild.setAttribute('href', `#i-${s}`)
           // Writing the same value again would move the cursor and break input methods.
-          else if (el.value !== s) { el.value = s; grow(el) }
+          else if (el.value !== s) { el.value = s; grow(el); puts.add(el); el._put = true }
           break
         }
         case 7: attr(el, 'class', 1, str()); break
@@ -267,6 +303,13 @@ export async function start(root, wasm, { carry = {}, begin = {}, machine } = {}
         default: throw Error(`unknown patch operation ${op}`)
       }
     }
+    for (const el of puts) {
+      if (!el.isConnected) continue
+      if (el._put && el._caret && document.activeElement === el) el.setSelectionRange(...el._caret)
+      el._put = false
+      repaint(el)
+    }
+    puts.clear()
     for (const el of layers) if (el.isConnected) show(el)
     stops()
   }
@@ -297,12 +340,15 @@ export async function start(root, wasm, { carry = {}, begin = {}, machine } = {}
   function show(el) {
     el._opener = opener
     if (el._kind === DIALOG) { el.removeAttribute('popover'); el.showModal(); return }
+    const writing = document.activeElement
     const aside = el._flags & ASIDE, by = aside ? document.activeElement?.closest('form') : opener
     if (el._kind === MENU) for (const b of el.querySelectorAll('button')) if (b.role !== 'radio') b.role = b.role === 'checkbox' || b.role === 'switch' ? 'menuitemcheckbox' : 'menuitem'; else b.role = 'menuitemradio'
     const sheet = innerWidth / (parseFloat(getComputedStyle(document.documentElement).fontSize) / 16) < 720 && !aside
     if (sheet) el.dataset.sheet = ''
     // Everything outside of a modal dialog is dead, so what opens over one has to be modal as well.
     if (root.querySelector('dialog:modal')) { el.removeAttribute('popover'); el.showModal() } else el.showPopover()
+    // A dialog takes the focus when it opens, but whoever reads suggestions goes on typing.
+    if (aside && writing) writing.focus({ preventScroll: true })
     if (!sheet) stand(el, by, aside)
     point = null
     if (!aside) wanted = el.querySelector('input,textarea') ?? el.querySelector('[aria-checked=true]') ?? el.querySelector(FOCUSABLE) ?? el
@@ -346,7 +392,7 @@ export async function start(root, wasm, { carry = {}, begin = {}, machine } = {}
   function refocus(was) {
     const goal = wanted
     wanted = null
-    if (usable(goal)) { goal.focus({ preventScroll: goal._kind !== AREA }); if (goal._kind === AREA) goal.setSelectionRange(goal.value.length, goal.value.length); return }
+    if (usable(goal)) { goal.focus({ preventScroll: goal._kind !== AREA }); if (goal._kind === AREA) goal.setSelectionRange(...goal._caret ?? [goal.value.length, goal.value.length]); return }
     if (!was || document.activeElement !== document.body && document.activeElement !== null && document.activeElement !== was.layer) return
     if (usable(was.el)) {
       was.el.focus({ preventScroll: true })
@@ -433,11 +479,12 @@ export async function start(root, wasm, { carry = {}, begin = {}, machine } = {}
     const held = new Map(feeds().map(f => [f, anchor(f)])), was = before()
     if (n > 1) apply(take((p, size) => x.app_patch(handle, p, size)))
     for (const f of feeds()) { hold(f, held.get(f)); away(f); ask(f) }
-    sight()
     refocus(was)
     const fx = JSON.parse(text.decode(take((p, size) => x.app_effects(handle, p, size))))
     told ||= fx.length > 0
     for (const f of fx) { const [name] = typeof f === 'string' ? [f] : Object.keys(f); effects[name](f[name] ?? {}) }
+    // Only now the lists stand where the client wants them.
+    sight()
   }
   const here = () => location.pathname + location.search + location.hash
   const tell = message => turn(() => { const [p, n] = put(JSON.stringify(message)); return x.app_input(handle, Date.now(), p, n) })
@@ -500,6 +547,7 @@ export async function start(root, wasm, { carry = {}, begin = {}, machine } = {}
       r.setRequestHeader('content-type', f.type || 'application/octet-stream')
       r.send(f)
     },
+    Note({ file, name, text }) { files.set(file, new File([text], name, { type: 'text/plain' })) },
     Forget({ file }) { const r = sending.get(file); if (r) { r.onload = r.onerror = null; r.abort(); sending.delete(file) } files.delete(file) },
     Keep({ name, mime, text }) {
       const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(new Blob([text], { type: mime })), download: name })
@@ -552,12 +600,15 @@ export async function start(root, wasm, { carry = {}, begin = {}, machine } = {}
     Newest() { for (const f of feeds()) if (sticky(f)) { f._stay = true; f.scrollTop = f.scrollHeight; away(f) } },
     Focus({ node }) { const el = nodes[node]; if (usable(el)) { el.focus(); el.scrollIntoView({ block: 'nearest' }) } },
     Near({ node }) { nodes[node]?.scrollIntoView({ block: 'nearest' }) },
-    Sight({ node }) {
+    Sight({ node, still }) {
       const el = nodes[node]
       if (!el?.isConnected) return
       const f = el.closest('[role=feed]')
       if (f) f._stay = false
       el.scrollIntoView({ block: f ? 'center' : 'start' })
+      // What the client believes about the end of the list is open again.
+      if (f) { seen.newest = undefined; scrolled(f) }
+      if (still) return
       const goal = el.matches(FOCUSABLE) ? el : el.querySelector('article') ?? el.querySelector('h2')
       if (goal) { goal.tabIndex = goal.tabIndex < 0 ? -1 : 0; goal.focus({ preventScroll: true }) }
       el.classList.remove('seen'); void el.offsetWidth; el.classList.add('seen')
@@ -601,6 +652,13 @@ export async function start(root, wasm, { carry = {}, begin = {}, machine } = {}
     act(el, PRESS)
   })
   root.addEventListener('submit', e => { e.preventDefault(); if (!e.submitter || !off(e.submitter)) use(e.target, SUBMIT) })
+  // The cursor moved by itself. After typing the client knows already where it is.
+  document.addEventListener('selectionchange', () => {
+    const el = document.activeElement
+    if (el?._kind !== AREA || !(el._on >> CARET & 1) || !root.contains(el)) return
+    const [from, to] = el._caret ?? [-1, -1]
+    if (el.selectionStart !== from || el.selectionEnd !== to) { el._caret = [el.selectionStart, el.selectionEnd]; act(el, CARET, el._caret.join(' ')) }
+  })
   root.addEventListener('input', e => { const el = e.target; if (el.type === 'file') return; if (el._kind === SLIDER) fill(el); grow(el); use(el, INPUT, el.value) })
 
   function give(target, list) {
@@ -697,15 +755,16 @@ export async function start(root, wasm, { carry = {}, begin = {}, machine } = {}
     if (el.tagName === 'TEXTAREA' && !(e.ctrlKey || e.metaKey || e.altKey)) {
       // On a phone Enter breaks the line and the button sends.
       if (e.key === 'ArrowUp' && !el.value && el._on >> KEY & 1) { e.preventDefault(); act(el, KEY, e.key); return }
-      if (e.key === 'Enter' && !e.shiftKey && !(el._flags & BREAKS) && !matchMedia('(pointer: coarse)').matches) { e.preventDefault(); el.form?.requestSubmit(); return }
+      if (e.key === 'Enter' && !e.shiftKey && !(el._flags & BREAKS) && !asks.coarse.matches) { e.preventDefault(); el.form?.requestSubmit(); return }
       if (e.key === 'Escape' && use(el, CANCEL)) { e.preventDefault(); return }
     }
     if (el.dataset?.spot && !(e.ctrlKey || e.metaKey || e.altKey) && el._on >> KEY & 1 && /^(Arrow.*|Delete|Backspace)$/.test(e.key)) { act(el, KEY, e.shiftKey ? `Shift+${e.key}` : e.key); e.preventDefault(); return }
     if (shortcut(e, (layer || root.querySelector('[data-canvas]')) && !writes(el))) { e.preventDefault(); return }
+    if (el.tagName === 'ARTICLE' && e.altKey && e.key === 'Enter' && el._on >> KEY & 1) { e.preventDefault(); act(el, KEY, 'Alt+Enter'); return }
     if (writes(el) || e.ctrlKey || e.metaKey || e.altKey) return
     if (inList(e, el)) { e.preventDefault(); return }
     // Whoever starts to type means the message.
-    if (e.key.length === 1 && e.key !== ' ' && !layer && !coarse.matches) effects.Write()
+    if (e.key.length === 1 && e.key !== ' ' && !layer && !asks.coarse.matches) effects.Write()
   })
   function inMenu(e, menu, el) {
     const items = [...menu.querySelectorAll('button:not(:disabled)')], at = items.indexOf(el)
@@ -761,8 +820,17 @@ export async function start(root, wasm, { carry = {}, begin = {}, machine } = {}
       step(inside, inside.indexOf(el), e.key === 'ArrowRight' ? 1 : -1)
       return true
     }
-    if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) return false
+    if (!['ArrowDown', 'ArrowUp', 'Home', 'End', 'PageUp', 'PageDown'].includes(e.key)) return false
     const articles = feed ? [...feed.querySelectorAll('article')] : [], all = articles.length ? articles : entries(list)
+    if (e.key.startsWith('Page')) {
+      if (el.tagName !== 'ARTICLE') return false
+      // The farthest message that is no more than a page away.
+      const way = e.key === 'PageUp' ? -1 : 1, from = el.getBoundingClientRect().top, at = all.indexOf(el)
+      let by = way
+      while (all[at + by + way] && Math.abs(all[at + by + way].getBoundingClientRect().top - from) < feed.clientHeight * 0.9) by += way
+      step(all, at, by)
+      return true
+    }
     if (e.key === 'Home' || e.key === 'End') { if (feed && el === feed) return false; step(all, e.key === 'Home' ? 0 : all.length, 0); return true }
     const up = e.key === 'ArrowUp', on = all.findIndex(b => b === el || b.parentElement === el.parentElement || b.contains(el))
     step(all, on < 0 ? (up ? all.length : -1) : on, up ? -1 : 1)

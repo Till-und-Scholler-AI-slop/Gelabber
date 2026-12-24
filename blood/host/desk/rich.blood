@@ -49,6 +49,8 @@ pub struct Live {
     name: str
     /// It leads to a place that somebody else wrote down.
     foreign: bool
+    /// It only has a tip.
+    tells: bool = false
 }
 
 pub struct Rich {
@@ -152,16 +154,21 @@ fn Rich.gather(mut r: Rich, n: view.Node, e: Env, up: Mark, looks: Map<str, kit.
             .Link => r.gather(kid, e, Mark { tag: r.part(kid, m) | (if kid.look.is_empty() { T_LINK } else { 0 }), ..m }, looks)
             .Mention => r.gather(kid, e, Mark { bold: true, tag: r.part(kid, m) | T_MENTION, ..m }, looks)
             .Spoiler => r.gather(kid, e, Mark { tag: r.part(kid, m) | T_SPOILER | (if kid.has(view.SHOWN) { 0 } else { T_HIDDEN }), ..m }, looks)
-            _ => r.gather(kid, e, m, looks)
+            _ => r.gather(kid, e, if tells(kid) && m.tag >> LIVE == 0 { Mark { tag: r.part(kid, m), ..m } } else { m }, looks)
         }
     }
 }
+
+/// A word in the text that says more when the pointer rests on it: a time, an emoji.
+fn tells(n: view.Node) -> bool { n.kind is .Time | .Span && !n.label.is_empty() }
+
+fn ink_tag(c: kit.Color) -> u32 { (kit.place(c).to_u32() + 1) << INK }
 
 /// What the look of an inline node adds to its text.
 fn Mark.looking(m: Mark, n: view.Node, looks: Map<str, kit.Style>) -> Mark {
     let .Some(s) = looks.lookup(n.look) else { return m }
     let tag = m.tag
-    if !(s.ink is .None) { tag = tag & ~(0xff << INK) | (kit.place(s.ink).to_u32() + 1) << INK }
+    if !(s.ink is .None) { tag = tag & ~(0xff << INK) | ink_tag(s.ink) }
     if s.bg is .TintAccent { tag |= T_MENTION } else if !(s.bg is .None) { tag |= T_FILL }
     Mark { bold: m.bold || s.strong, tag, ..m }
 }
@@ -170,7 +177,7 @@ fn Mark.looking(m: Mark, n: view.Node, looks: Map<str, kit.Style>) -> Mark {
 fn Rich.part(mut r: Rich, n: view.Node, m: Mark) -> u32 {
     // Hidden text is one control: a press shows it, whatever it says.
     if m.tag & T_HIDDEN != 0 { return m.tag }
-    r.live.push(Live { id: n.id, href: n.href.clone(), name: n.name(), foreign: n.has(view.FOREIGN) })
+    r.live.push(Live { id: n.id, href: n.href.clone(), name: n.name(), foreign: n.has(view.FOREIGN), tells: tells(n) })
     r.live.len().to_u32() << LIVE | m.tag & ((1 << LIVE) - 1)
 }
 
@@ -206,6 +213,18 @@ fn Rich.widest(mut r: Rich, book: BookRef) -> f32 needs { TextHost } {
 fn Rich.tag(r: Rich, p: ui.tokens.PositionedRun) -> u32 {
     if p.is_ellipsis { return 0 }
     if r.doc.items[p.item_ix.to_u64()] is .Text { span } { span.tag } else { 0 }
+}
+
+/// Where the first piece of a control inside stands.
+fn Rich.word(r: Rich, id: u32) -> Option<ui.Rect> {
+    if r.live.is_empty() { return .None }
+    for p in r.out.runs {
+        let at = r.tag(p) >> LIVE
+        if at == 0 || r.live[at.to_u64() - 1].id != id { continue }
+        let line = r.out.lines[p.line.to_u64()]
+        return .Some(ui.Rect.new(ui.engine.points(p.x), ui.engine.points(line.y), ui.engine.points(p.width), ui.engine.points(line.height)))
+    }
+    .None
 }
 
 fn Rich.run(r: Rich, p: ui.tokens.PositionedRun) -> view str {

@@ -179,6 +179,19 @@ fn Desk.spot_at(mut d: Desk, a: app.shell.App, id: u32, last: bool) {
     d.rolls.insert(n.key, move r)
 }
 
+/// The arrow keys go to the first or the last row, and the list with them.
+fn Desk.stand_at(mut d: Desk, a: app.shell.App, id: u32, last: bool) {
+    d.spot_at(a, id, last)
+    let .Some(n) = a.screen.root.at(id) else { return }
+    if !n.has(view.STICKY) { return }
+    let .Some(f) = a.feed(n.key) else { return }
+    if f.rows.len() < 2 { return }
+    let r = d.take_roll(n)
+    // A conversation begins with a row that says so.
+    r.cursor = f.rows[if last { f.rows.len() - 1 } else { 1 }].key
+    d.rolls.insert(n.key, move r)
+}
+
 /// All lists that stay at their end go there.
 fn Desk.newest(mut d: Desk, a: app.shell.App) {
     for id in d.flow.feeds.clone() { if a.screen.root.at(id) is .Some(n) && n.has(view.STICKY) { d.spot_at(a, id, true) } }
@@ -236,7 +249,7 @@ fn Desk.stood(d: Desk, root: view.Node, id: u32) -> u32 {
 }
 
 /// Moves the arrow keys' place in the list to the next message, and the list with it.
-fn Desk.walk(mut d: Desk, a: app.shell.App, id: u32, by: i64) {
+fn Desk.walk(mut d: Desk, a: app.shell.App, id: u32, by: i64, page: bool) {
     let .Some(n) = a.screen.root.at(id) else { return }
     let h = d.flow.at[id.to_u64()].h
     let stops: Vec<u64> = []
@@ -249,7 +262,13 @@ fn Desk.walk(mut d: Desk, a: app.shell.App, id: u32, by: i64) {
         // The first step goes to the lowest message in sight.
         at = 0
         for i in 0..stops.len() { if d.flow.at[n.kids[stops[i]].id.to_u64()].y < h - 8.0 { at = i.to_i64() } }
-    } else { at = std.num.clamp<i64>(at + by, 0, stops.len().to_i64() - 1) }
+    } else {
+        let from = d.flow.at[n.kids[stops[at.to_u64()]].id.to_u64()].y
+        let last = stops.len().to_i64() - 1
+        at = std.num.clamp<i64>(at + by, 0, last)
+        // With `page` on to the farthest message that is no more than a page away.
+        while page && at + by >= 0 && at + by <= last && std.f32.abs(d.flow.at[n.kids[stops[(at + by).to_u64()]].id.to_u64()].y - from) < h * 0.9 { at += by }
+    }
     let row = stops[at.to_u64()]
     roll.cursor = n.kids[row].key
     d.rolls.insert(n.key, move roll)
@@ -259,6 +278,19 @@ fn Desk.walk(mut d: Desk, a: app.shell.App, id: u32, by: i64) {
 
 /// Scrolls everything around the node `id` until it is in sight; with `middle` a row of a list goes to
 /// the middle of it, and anything else to the top of its pane.
+/// Moves the list so that the row is among the drawn ones. False if there is no such list or row.
+fn Desk.mount(mut d: Desk, mut a: app.shell.App, list: u64, row: u64) -> bool needs { TextHost } {
+    if list == 0 { return false }
+    let at: Option<u64> = .None
+    if a.feed(list) is .Some(f) { for i in 0..f.rows.len() { if f.rows[i].key == row { at = .Some(i) } } }
+    let .Some(ix) = at else { return false }
+    let r = d.rolls.remove(list) ?? Roll {}
+    r.spot = .Row { key: row, ix, y: 0.0 }
+    d.rolls.insert(list, move r)
+    d.settle(mut a)
+    true
+}
+
 fn Desk.reach(mut d: Desk, a: app.shell.App, id: u32, middle: bool) {
     let way: Vec<u32> = []
     let _ = trail(a.screen.root, id, mut way)

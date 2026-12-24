@@ -1,6 +1,6 @@
 // The surface that a person draws on. It tells what the pointer does as the text that `view/pen.blood`
 // reads, in pixels of the canvas. What is drawn is told by patches like everything else.
-const PEN = 21
+const PEN = 22
 const WRITES = 'textarea,input,button:not([data-spot])'
 
 export function canvases({ root, act }) {

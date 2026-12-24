@@ -35,6 +35,17 @@ pub fn scenes() -> Vec<str> {
         "delete"
         "picture"
         "offline"
+        "talk-more"
+        "offer"
+        "format"
+        "time"
+        "command"
+        "answer"
+        "forward"
+        "pins"
+        "emoji"
+        "leave"
+        "reactors"
         "app"
         "app-update"
         "app-offer"
@@ -123,6 +134,12 @@ pub fn scenes() -> Vec<str> {
         "held"
         "held-list"
         "unread"
+        "unread-many"
+        "notify"
+        "notify-menu"
+        "settings-notify"
+        "inbox"
+        "inbox-mentions"
     ]
 }
 
@@ -132,6 +149,7 @@ priv fn address(name: str, entry: i64) -> str {
         "parts" | "parts-menu" | "parts-select" | "parts-ask" | "parts-card" => "/parts"
         "settings" => "/settings/appearance"
         "settings-list" => "/settings"
+        "settings-notify" => "/settings/notifications"
         "app" | "app-update" | "app-offer" => "/settings/app"
         "feedback" | "feedback-thread" => "/settings/feedback"
         "official" => "/d/operator"
@@ -159,8 +177,6 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
         s.fake.me = .Some(id)
     }
     if name == "talk-old" { s.fill(400) }
-    if name == "unread" { s.leave_unread() }
-    if name == "talk-more" || name == "pins" || name == "reactors" { s.liven() }
     if name == "sounds" { s.show_sounds() }
     if name.starts_with("files") || name.starts_with("viewer") { s.show_files() }
     if name == "cards" || name == "links-pane" { s.show_cards() }
@@ -169,6 +185,16 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
     if name == "board-held" {
         s.fake.me = .Some(s.till)
         s.fake.members[0].holds = [model.Hold { user: s.till, timeout_until_ms: NOW + 3_600_000 }]
+    }
+    if name == "talk-more" || name == "pins" || name == "reactors" { s.liven() }
+    if name == "unread" || name == "settings-notify" || name.starts_with("inbox") { s.leave_unread() }
+    if name == "unread-many" {
+        s.fill(200)
+        s.fake.read(s.plans, s.fake.messages[s.fake.messages.len() - 60].id)
+    }
+    if name == "settings-notify" {
+        s.fake.set_choice(model.Notify.Choice { place: .Server(s.sofa), level: .Some(.Mentions), no_everyone: true })
+        s.fake.set_choice(model.Notify.Choice { place: .Room(s.photos), muted_ms: .Some(NOW + 180 * MINUTE) })
     }
     if name == "join-card" {
         let id = s.fake.add_person("Jule", "jule")
@@ -199,6 +225,10 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
         "edit" => [.Menu { on: "Passt mir auch" }, .Press { name: "Bearbeiten" }]
         "menu" => [.Menu { on: "Passt mir auch" }]
         "delete" => [.Menu { on: "Passt mir auch" }, .Press { name: "Löschen" }]
+        "offer" => [.Type { into: "Nachricht an #allgemein", text: "Fragst du mal @" }]
+        "command" => [.Type { into: "Nachricht an #allgemein", text: "/s" }]
+        "format" => [.Type { into: "Nachricht an #allgemein", text: "Das ist **wirklich** *schön*, siehe `see.png` und ||psst||" }, .Press { name: "Formatierung" }]
+        "time" => [.Type { into: "Nachricht an #allgemein", text: "Los geht es @zei" }, .Press { name: "Zeit einfügen" }]
         "answer" => [.Menu { on: "Ich bin dabei" }, .Press { name: "Antworten" }]
         "forward" => [.Menu { on: "Ich bin dabei" }, .Press { name: "Weiterleiten" }, .Press { name: "#pläne · Sofa" }]
         "pins" => [.Press { name: "Angeheftete Nachrichten" }]
@@ -235,6 +265,11 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
         "folded" => if b.width < 720 { [] } else { [.Press { name: "Kanalliste einklappen" }] }
         "feedback-thread" => [.Press { name: "Verlauf ansehen" }]
         "members" => if b.width < 1120 { [.Press { name: "Mitglieder anzeigen" }] } else { [] }
+        "unread-many" => [.Press { name: "pläne, ungelesen" }]
+        "notify" => [.Press { name: "Servermenü" }, .Press { name: "Benachrichtigungen…" }]
+        "notify-menu" => [.Press { name: "Servermenü" }, .Press { name: "Stummschalten" }]
+        "inbox" => [.Press { name: "Eingang öffnen" }]
+        "inbox-mentions" => [.Press { name: "Eingang öffnen" }, .Press { name: "Erwähnungen" }]
         "roles-look" => [.Press { name: "Spielleitung, 2 Mitglieder" }]
         "roles-rights" => [.Press { name: "Moderation, 1 Mitglied" }, .Press { name: "Rechte" }, .Press { name: "Sprechen" }]
         "roles-members" => [.Press { name: "Spielleitung, 2 Mitglieder" }, .Press { name: "Mitglieder, 2" }]
@@ -254,7 +289,24 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
         "account" => [.Press { name: "Dein Konto" }]
         _ => []
     }
-    let on_lists: Vec<str> = ["settings-list", "new-server", "new-room", "account", "finder", "finder-none", "no-server", "invite", "join", "join-card", "server-menu"]
+    let on_lists: Vec<str> = [
+        "settings-list"
+        "unread-many"
+        "notify"
+        "notify-menu"
+        "inbox"
+        "inbox-mentions"
+        "new-server"
+        "new-room"
+        "account"
+        "finder"
+        "finder-none"
+        "no-server"
+        "invite"
+        "join"
+        "join-card"
+        "server-menu"
+    ]
     let phone = b.width < 720
     let entry = if s.fake.feedback.len() > 1 { s.fake.feedback[1].id.n } else { 0 }
     let home = "/s/${s.sofa.n}"

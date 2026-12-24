@@ -81,22 +81,27 @@ pub struct State {
     failed: Option<model.Refusal> = .None
     /// A page in this direction did not come.
     stuck: Option<(Side, model.Refusal)> = .None
-    /// The message somebody jumps to, until the page around it is here.
-    goal: Option<model.Id<model.Message>> = .None
     back: Vec<Place> = []
     writers: Vec<Writer> = []
     /// When we last said that this person is writing.
     said_ms: i64 = 0
     reactors: Option<Reactors> = .None
     pins: Option<Pins> = .None
-    /// Where an address leads that was there before the server's answer.
-    later: Option<(model.Id<model.Room>, model.Id<model.Message>)> = .None
     forward: Option<Forwarding> = .None
     /// The address outside of the app that waits for a yes, and whether the box to trust it is ticked.
     leaving: Option<(str, bool)> = .None
     used: app.text.Used = app.text.Used {}
     /// The three beside a message. They stay in their places while a conversation is open.
     quick: Vec<str> = []
+    /// The field that somebody writes in, and whether it may suggest something. `row` is the marked row.
+    at: Where = .Draft
+    offers: bool = false
+    row: u64 = 0
+    /// The buttons for formats are open without a selection.
+    formats: bool = false
+    time: Option<TimeAsk> = .None
+    /// How many people `@everyone` in the draft would call, while the app asks about it.
+    calling: Option<Crowd> = .None
     /// Whose drafts and messages these are.
     owner: i64 = 0
 }
@@ -105,6 +110,26 @@ pub struct State {
 pub enum Msg {
     Write { text: str }
     Send
+    /// The cursor moved, in the field for a new message or in one that changes an old one.
+    Caret { at: Where, text: str }
+    /// Another row of the suggestions, and the marked one or another taken.
+    Walk { text: str }
+    TakeMarked
+    Take(u64)
+    Hush
+    Formats
+    Format { at: Where, format: mark.Format }
+    AddEmoji { at: Where, emoji: str }
+    TimeDate { text: str }
+    TimeClock { text: str }
+    TimeStyle(u64)
+    PutTime
+    NoTime
+    /// Sends although many people hear of it.
+    CallAll
+    DoNotCall
+    /// Sends what is too long as a file.
+    AsFile
     Files(app.files.Msg)
     Older
     Newer
@@ -120,7 +145,10 @@ pub enum Msg {
     CopyText(model.Id<model.Message>)
     CopyLink(model.Id<model.Message>)
     DropCards(model.Id<model.Message>)
+    /// It and all after it are new again.
     KeepUnread(model.Id<model.Message>)
+    /// To the operator, or with `flag` to the moderators.
+    Report { id: model.Id<model.Message>, flag: bool }
     Edit(model.Id<model.Message>)
     EditText { id: model.Id<model.Message>, text: str }
     EditFile(model.Id<model.Message>, model.Id<model.File>)
@@ -140,7 +168,6 @@ pub enum Msg {
     Pins
     LoadPins
     /// From a message, so that one can go back to it.
-    Report { id: model.Id<model.Message>, flag: bool }
     Jump { to: model.Id<model.Message>, from: Option<model.Id<model.Message>> }
     JumpTo { room: model.Id<model.Room>, message: model.Id<model.Message>, from: Option<model.Id<model.Message>> }
     Back
@@ -165,6 +192,10 @@ impl view.Typed for Msg {
     fn with_text(move m: Msg, text: str) -> Msg {
         match m {
             .Write { .. } => .Write { text: text.clone() }
+            .Caret { at, .. } => .Caret { at, text: text.clone() }
+            .Walk { .. } => .Walk { text: text.clone() }
+            .TimeDate { .. } => .TimeDate { text: text.clone() }
+            .TimeClock { .. } => .TimeClock { text: text.clone() }
             .EditText { id, .. } => .EditText { id, text: text.clone() }
             .Files(x) => .Files(view.Typed.with_text(x.clone(), text))
             .ForwardFind { .. } => .ForwardFind { text: text.clone() }

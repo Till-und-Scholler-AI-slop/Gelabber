@@ -9,9 +9,49 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
                 d.text.typed(text)
                 d.waits = false
             }
+            writes_in(mut s, .Draft)
             say_typing(mut s, mut c)
         }
-        .Send => { if c.room is .Some(room) { send(mut s, room, mut c) } }
+        .Send => { if c.room is .Some(room) { send(mut s, room, false, mut c) } }
+        .CallAll => {
+            s.calling = .None
+            if c.room is .Some(room) { send(mut s, room, true, mut c) }
+        }
+        .DoNotCall => {
+            s.calling = .None
+            write_on(.Draft, mut c)
+        }
+        .AsFile => as_file(mut s, mut c)
+        .Caret { at, text } => {
+            change_text(mut s, mut c, at) { mut w => w.moved(text) }
+            writes_in(mut s, at)
+        }
+        .Walk { text } => walk(mut s, text, mut c)
+        .TakeMarked => take(mut s, s.row, mut c)
+        .Take(n) => take(mut s, n, mut c)
+        .Hush => s.offers = false
+        .Formats => {
+            s.formats = !s.formats
+            c.save("formats", if s.formats { "yes" } else { "no" })
+        }
+        .Format { at, format } => {
+            change_text(mut s, mut c, at) { mut w => w.toggle(format) }
+            write_on(at, mut c)
+        }
+        .AddEmoji { at, emoji } => {
+            use_emoji(mut s, mut c, emoji)
+            change_text(mut s, mut c, at) { mut w => w.add(emoji, "") }
+            write_on(at, mut c)
+        }
+        .TimeDate { text } => { if s.time is .Some(t) { s.time = .Some(TimeAsk { date: text.clone(), ..t.clone() }) } }
+        .TimeClock { text } => { if s.time is .Some(t) { s.time = .Some(TimeAsk { clock: text.clone(), ..t.clone() }) } }
+        .TimeStyle(n) => { if s.time is .Some(t) { s.time = .Some(TimeAsk { style: n, ..t.clone() }) } }
+        .PutTime => put_time(mut s, mut c)
+        .NoTime => {
+            let at = s.at
+            s.time = .None
+            write_on(at, mut c)
+        }
         .Files(x) => {
             app.files.update(mut s.files, move x, mut c)
             mark_drafts(s, mut c)
@@ -34,7 +74,6 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
             }
             c.fx.push(.Write)
         }
-        .Report { id, flag } => c.report(.Message(id), flag)
         .Call => change_draft(mut s, mut c) { mut d => if d.answers is .Some(a) { d.answers = .Some(model.Message.Answer { id: a.id, call: !a.call }) } }
         .StopReply => {
             change_draft(mut s, mut c) { mut d => d.answers = .None }
@@ -44,11 +83,15 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
         .CopyLink(id) => { if c.room is .Some(r) { c.to_clipboard("${c.public}${c.room_path(r, .Some(id))}") } }
         .DropCards(id) => c.ask(.Message(.DropCards { id }))
         .KeepUnread(id) => c.keep_unread(id)
+        .Report { id, flag } => c.report(.Message(id), flag)
         .Edit(id) => edit(mut s, id, mut c)
         .EditLast => {
             if draft_of(s, c).is_empty() && !app.files.waits_in(s.files, c.room) && last_own(c, { m => c.may(m.room, .Edit { yours: true, fixed: m.is_fixed() }) }) is .Some(m) { edit(mut s, m.id, mut c) }
         }
-        .EditText { id, text } => for e in mut s.edits { if e.id == id { e.text.typed(text); e.wrong = .None } }
+        .EditText { id, text } => {
+            change_text(mut s, mut c, .Edit(id.n)) { mut w => w.typed(text) }
+            writes_in(mut s, .Edit(id.n))
+        }
         .EditFile(id, file) => for e in mut s.edits { if e.id == id { e.flip(file) } }
         .Save(id) => save(mut s, id, mut c)
         .StopEdit(id) => {
@@ -71,8 +114,8 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
         .Unpin(id) => c.ask(.Message(.Unpin { id }))
         .Pins => c.flip_side(.Pins)
         .LoadPins => load_pins(mut s, mut c)
-        .Jump { to, from } => { if c.room is .Some(r) { jump(mut s, r, to, from, mut c) } }
-        .JumpTo { room, message: to, from } => jump(mut s, room, to, from, mut c)
+        .Jump { to, from } => { if c.room is .Some(r) { jump(mut s, r, to, .Some(Place { room: r, message: from }), mut c) } }
+        .JumpTo { room, message: to, from } => jump(mut s, room, to, match c.room { .Some(r) => .Some(Place { room: r, message: from }), .None => .None }, mut c)
         .Back => go_back(mut s, mut c)
         .Forward(id) => s.forward = .Some(Forwarding { id })
         .ForwardFind { text } => change_forward(mut s) { mut f => f.find = text.clone() }
@@ -92,12 +135,34 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
             s.failed = .None
             if c.room is .Some(r) { read(mut s, r, .Newest, mut c) }
             follow_pins(mut s, mut c)
-            if std.mem.replace(mut s.later, .None) is .Some(to) && c.room_at(to.0).is_some() { go(mut s, to.0, to.1, mut c) }
         }
         // Two clicks of a mouse mark a word.
         .Twice { id, by } => { if by == "touch" && message(c, id) is .Some(m) && may(c, m).react { react(mut s, id, FAVOURITE, mut c) } }
         .Key { id, key } => key_on(mut s, id, key, mut c)
     }
+}
+
+/// Somebody typed or moved the cursor there, so it may suggest something.
+fn writes_in(mut s: State, at: Where) {
+    s.at = at
+    s.offers = true
+    s.row = 0
+}
+
+const NEWEST_KEY: app.base.Key = app.base.Key { key: "PageDown", shift: true }
+
+/// The keys for formats while somebody writes, and the way to the newest message.
+pub fn shortcuts(s: State, c: app.base.Core) -> Vec<app.base.Short<Msg>> {
+    let out: Vec<app.base.Short<Msg>> = []
+    if c.room.is_some() && !c.place.is_settings() { out.push(app.base.Short<Msg> { key: NEWEST_KEY, what: c.t(lang.messages.TO_NEWEST), msg: .ToNewest }) }
+    let written = written(s, c, s.at) ?? app.text.Written {}
+    if written.is_empty() {
+        // In a text these keys go to its end.
+        if !out.is_empty() { out.push(app.base.Short<Msg> { key: c.combo("End", false), what: c.t(lang.messages.TO_NEWEST), msg: .ToNewest }) }
+        return out
+    }
+    for f in FORMATS { if f.3 != "" { out.push(app.base.Short<Msg> { key: c.combo(f.3, false), what: c.t(f.2), msg: .Format { at: s.at, format: f.0 } }) } }
+    out
 }
 
 /// A key on the message that has the focus.
@@ -110,6 +175,7 @@ fn key_on(mut s: State, id: model.Id<model.Message>, key: str, mut c: app.base.C
         "c" => update(mut s, .CopyText(id), mut c)
         "+" => { if may(c, m).react { c.wants.push(.Layer { key: layer_of(id, PICKER) }) } }
         "Delete" => { if may(c, m).delete { c.wants.push(.Layer { key: layer_of(id, DELETION) }) } }
+        "Alt+Enter" => { if m.author != c.me { c.keep_unread(id) } }
         "Shift+Delete" => { if may(c, m).delete { update(mut s, .Delete(id), mut c) } }
         _ => {}
     }
@@ -245,29 +311,31 @@ pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
     // Before the files hear of it, because it throws away what an earlier account had.
     if news is .Started { restore(mut s, mut c) }
     app.files.hear(mut s.files, news, mut c)
-    if app.files.take_alone(mut s.files) is .Some(room) { send(mut s, room, mut c) }
+    if app.files.take_alone(mut s.files) is .Some(room) { send(mut s, room, true, mut c) }
     match news {
         .Opened(room) => {
             s.failed = .None
             s.stuck = .None
             s.pins = .None
             s.quick = s.used.quick(c.now_ms, 3)
-            let known = match c.histories.get_view(room) { .Some(h) => h.fresh, .None => false }
-            if !known { read(mut s, room, .Newest, mut c) }
-            c.fx.push(.Newest)
+            s.at = .Draft
+            s.offers = false
+            s.calling = .None
+            settle_in(mut s, room, mut c)
             // On a phone the cursor would bring up the keyboard over the messages.
             if !c.coarse { c.fx.push(.Write) }
         }
         .Went => follow_pins(mut s, mut c)
         // An address that leads to a message is known before anything of the server is.
-        .Jump { room, message: to } => if c.session is .In { if c.room_at(room).is_some() { jump(mut s, room, to, .None, mut c) } } else { s.later = .Some((room, to)) }
+        .Jump { room, message: to, from } => if c.session is .In { if c.room_at(room).is_some() { jump(mut s, room, to, match from { .Some(r) => .Some(Place { room: r, message: .None }), .None => .None }, mut c) } } else { c.aim = .Some(.At { room, id: to }) }
         .Started => {
             // Pages for the old state of the room are of no use; the new one comes with the newest page.
             s.loading.clear()
-            if c.room is .Some(r) { read(mut s, r, .Newest, mut c) }
+            if c.room is .Some(r) { if c.histories.contains(r) { read(mut s, r, .Newest, mut c) } else { settle_in(mut s, r, mut c) } }
             if c.emoji is .None { c.fx.push(.Http { tag: EMOJI.clone(), method: "GET", path: "/emoji.txt", body: "" }) }
             pump(mut s, mut c)
         }
+        .Aimed => { if c.room is .Some(r) { settle_in(mut s, r, mut c) } }
         .Yes { command: .Message(cmd), reply } => answered(mut s, cmd, reply, mut c)
         .No { command: .Message(cmd), refusal } => refused(mut s, cmd, refusal, mut c)
         .Event(.Message(e)) => happened(mut s, e, mut c)
@@ -362,10 +430,10 @@ fn answered(mut s: State, cmd: model.Message.Command, reply: model.Reply, mut c:
                 h.page(part, messages.clone(), older, newer)
                 h.new_pin = new_pin
                 c.histories.insert(room, move h)
-                if c.room == .Some(room) {
-                    arrive(mut s, room, mut c)
-                    // The page was on its way before somebody asked for a message that is not on it.
-                    if s.goal is .Some(to) && !(part is .Around(_)) { go(mut s, room, to, mut c) }
+                if c.aim is .Some(_) && c.room == .Some(room) && !show_aim(room, mut c) && side_of(part) is .Newest {
+                    // Behind the place nothing is left.
+                    if part is .Around(_) | .At(_) { c.aim = .None }
+                    settle_in(mut s, room, mut c)
                 }
             }
         }
@@ -405,15 +473,18 @@ fn refused(mut s: State, cmd: model.Message.Command, r: model.Refusal, mut c: ap
     match cmd {
         .Read { room, part } => {
             s.loading.retain { l => l != (room, side_of(part)) }
+            if part is .Around(_) && c.aim is .Some(_) {
+                // The conversation is there all the same.
+                c.aim = .None
+                c.fault(c.t(lang.messages.GONE))
+                if c.room == .Some(room) { settle_in(mut s, room, mut c) }
+                return
+            }
             if c.room != .Some(room) { return }
-            match part {
-                .Around(_) => {
-                    s.goal = .None
-                    c.say(c.t(lang.messages.GONE))
-                }
+            match side_of(part) {
                 .Newest => s.failed = .Some(r.clone())
-                .Before(_) => s.stuck = .Some((.Older, r.clone()))
-                .After(_) => s.stuck = .Some((.Newer, r.clone()))
+                .Older => s.stuck = .Some((.Older, r.clone()))
+                .Newer => s.stuck = .Some((.Newer, r.clone()))
             }
         }
         .Send { key, .. } => {

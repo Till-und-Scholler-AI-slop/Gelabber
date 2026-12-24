@@ -292,12 +292,14 @@ pub fn Desk.effect(mut d: Desk, mut a: app.shell.App, now: i64, f: app.base.Fx) 
             d.begin_edit(a.screen.root, d.want)
             d.reach(a, node, false)
         }
-        .Sight { node } => {
+        .Sight { node: named, still, list, row } => {
+            let node = if d.mount(mut a, list, row) { app.shell.row_of(a.screen.root, list, row) } else { named }
             // Heights of rows that were never drawn are guesses until they are.
             for _ in 0..3 {
                 d.reach(a, node, true)
                 d.settle(mut a)
             }
+            if still { return true }
             d.seen = node
             d.asks.push(.After { tag: SEEN.clone(), ms: 1500 })
         }
@@ -401,10 +403,10 @@ pub fn Desk.on(mut d: Desk, mut a: app.shell.App, now: i64, move m: Msg) needs {
             d.tip = 0
             d.scroll(a, id, dy)
         }
-        .Pages { id, n } => d.scroll(a, id, n.to_f32() * d.flow.at[id.to_u64()].h * 0.9)
-        .ToStart { id } => d.spot_at(a, id, false)
-        .ToEnd { id } => d.spot_at(a, id, true)
-        .Walk { id, by } => d.walk(a, id, by)
+        .Pages { id, n } => if d.stood(a.screen.root, id) != 0 { d.walk(a, id, n, true) } else { d.scroll(a, id, n.to_f32() * d.flow.at[id.to_u64()].h * 0.9) }
+        .ToStart { id } => d.stand_at(a, id, false)
+        .ToEnd { id } => d.stand_at(a, id, true)
+        .Walk { id, by } => d.walk(a, id, by, false)
         .Letter { id, key } => d.does(mut a, now, d.stood(a.screen.root, id), .Key, key)
         .Pick { id } => {
             let hit = d.stood(a.screen.root, id)
@@ -514,11 +516,14 @@ fn Desk.edit(mut d: Desk, mut a: app.shell.App, now: i64, id: u32, op: EditOp) n
     if fixed && op is .Type { .. } | .Cut | .Backspace | .Delete | .Undo | .Redo | .Preedit { .. } { return }
     d.begin_edit(a.screen.root, id)
     let ed = std.mem.replace(mut d.flow.editor, Editor {})
+    let was = ed.span()
     let done = Edited {}
     if d.flow.texts.get_view(id) is .Some(r) {
         done = if op is .Type { text: typed } && single { ed.edit(text, r, .Type { text: typed.replace("\n", " ") }) } else { ed.edit(text, r, op) }
     }
+    if done.text is .Some(t) { ed.shown = t.clone() }
+    let (from, to) = ed.span()
     d.flow.editor = move ed
     if done.copy is .Some(t) { d.asks.push(.Copy { text: t.clone() }) }
-    if done.text is .Some(t) { d.does(mut a, now, id, .Input, t) }
+    if done.text is .Some(t) { d.does(mut a, now, id, .Input, t) } else if was != (from, to) && to <= text.len() { d.does(mut a, now, id, .Caret, "${units(text[0..from])} ${units(text[0..to])}") }
 }

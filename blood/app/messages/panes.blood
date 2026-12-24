@@ -6,6 +6,17 @@ pub fn draw_layers(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
     if s.forward is .Some(f) { forwarding(s, c, f, mut b) }
     if s.leaving is .Some(l) { leaving(c, l.0, l.1, mut b) }
     b.part({ move x => Msg.Files(move x) }) { mut b => app.files.draw_layers(s.files, c, mut b) }
+    if s.time is .Some(t) { time_dialog(c, t, mut b) }
+    if s.calling is .Some(n) { calling(c, n, mut b) }
+    draw_offers(s, c, mut b)
+}
+
+/// The question before many people are called at once.
+fn calling(c: app.base.Core, n: Crowd, mut b: view.Build<Msg>) {
+    kit.dialog(mut b, c.shape is .Phone, c.t(lang.messages.CALL_ALL), Msg.DoNotCall) { mut b =>
+        b.words(.Para, "dialog-text", lang.messages.calls(c.language, n.count, n.at_most))
+        kit.dialog_end(mut b, c.shape is .Phone, c.t(lang.messages.KEEP_WRITING), Msg.DoNotCall, kit.Button { label: c.t(lang.messages.SEND), tone: .Main }, Msg.CallAll)
+    }
 }
 
 /// Who reacted, one tab for each emoji. Moderators take reactions away here.

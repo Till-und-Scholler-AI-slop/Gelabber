@@ -1,0 +1,70 @@
+/// What the menus of a server, a category, a channel and a direct conversation offer, and what follows.
+namespace app.notify
+
+@derive(Copy, Eq, Show)
+pub enum Act {
+    Read
+    /// Zero minutes are without an end.
+    Mute { minutes: i64 }
+    Unmute
+    /// Opens the dialog with everything else.
+    More
+}
+
+/// Under this tag a notice offers to go back to the setting that follows it, as JSON.
+const BEFORE: str = "notify.before."
+
+/// The three rows about reading and being told. `tell` makes the message of the subject whose menu it is;
+/// it hands the act to `act`.
+pub fn rows<Msg: std.Storable>(mut b: view.Build<Msg>, c: app.base.Core, place: model.Notify.Place, tell: (Act) -> Msg) {
+    let new = !waits(c, place)
+    kit.menu_row(mut b, kit.Item { icon: "check", label: c.t(lang.notify.MARK_READ), flags: if new { view.DISABLED } else { 0 } }, tell(.Read))
+    if (c.notice.of(place).muted_ms ?? 0) > c.now_ms {
+        kit.menu_row(mut b, kit.Item { icon: "bell", label: c.t(lang.notify.UNMUTE) }, tell(.Unmute))
+    } else {
+        kit.menu_more(mut b, "bell-off", c.t(lang.notify.MUTE), view.mix(view.key_of("mute"), number(place))) { mut b =>
+            for m in lang.notify.MUTES { kit.menu_row(mut b, kit.Item { label: c.t(lang.notify.mute_time(m)) }, tell(.Mute { minutes: m })) }
+        }
+    }
+    kit.menu_row(mut b, kit.Item { icon: "bell", label: c.t(lang.notify.MORE) }, tell(.More))
+}
+
+fn number(p: model.Notify.Place) -> u64 { match p { .Server(id) => id.n.to_u64(), .Room(id) => id.n.to_u64() } }
+
+/// Whether anything there is unread.
+fn waits(c: app.base.Core, place: model.Notify.Place) -> bool {
+    for r in c.rooms { if c.unread.contains(r.id) && holds(place, r) { return true } }
+    false
+}
+
+fn holds(place: model.Notify.Place, r: model.Room) -> bool {
+    match place { .Server(id) => r.server == .Some(id), .Room(id) => r.id == id || r.parent == .Some(id) }
+}
+
+pub fn act(a: Act, place: model.Notify.Place, mut c: app.base.Core) {
+    match a {
+        .Read => c.mark_read(match place { .Server(id) => .Server(id), .Room(id) => .Room(id) })
+        .Mute { minutes } => mute(place, minutes, mut c)
+        .Unmute => {
+            c.offer(lang.notify.now_loud(c.language, c.place_name(place)), c.t(lang.notify.UNDO), before(c, place))
+            change(place, mut c) { mut x => x.muted_ms = .None }
+        }
+        .More => c.news.push(.Notices(place.clone()))
+    }
+}
+
+fn mute(place: model.Notify.Place, minutes: i64, mut c: app.base.Core) {
+    let until = if minutes == 0 { model.FOREVER_MS } else { c.now_ms + minutes * 60_000 }
+    c.offer(lang.notify.now_muted(c.language, c.place_name(place), if minutes == 0 { "" } else { c.soon(until) }), c.t(lang.notify.UNDO), before(c, place))
+    change(place, mut c) { mut x => x.muted_ms = .Some(until) }
+}
+
+fn before(c: app.base.Core, place: model.Notify.Place) -> str { "$BEFORE${std.json.encode(c.notice.of(place))}" }
+
+/// Sends the setting of a place with something changed. A mute that is over goes away with it.
+fn change(place: model.Notify.Place, mut c: app.base.Core, how: (mut model.Notify.Choice) -> ()) {
+    let x = c.notice.of(place)
+    if (x.muted_ms ?? 0) <= c.now_ms { x.muted_ms = .None }
+    how(mut x)
+    c.ask(.Notify(.Choose(move x)))
+}

@@ -116,7 +116,7 @@ fn plain() -> Vec<Look> { [
     Look { name: "tabs-frame", is: Style { w: .Fill } }
     Look { name: "tabs", is: Style { row: true, w: .Fill, h: .Px(36), gap: 16 } }
     Look { name: "tab", is: Style { h: .Px(36), ink: .Muted, text: .Label, hover: Paint { ink: .Text }, selected: Paint { ink: .AccentText } } }
-    Look { name: "tab-words", is: Style { row: true, h: .Fill, gap: 4, align: .Center, pad: sides(4, 0) } }
+    Look { name: "tab-words", is: Style { row: true, h: .Px(34), gap: 4, align: .Center, pad: sides(4, 0) } }
     Look { name: "tab-count", is: Style { text: .Small } }
     Look { name: "tab-line", is: Style { w: .Fill, h: .Px(2) } }
     Look { name: "tab-line-on", is: Style { w: .Fill, h: .Px(2), bg: .AccentText, radius: .Full } }
@@ -131,6 +131,7 @@ fn plain() -> Vec<Look> { [
     Look { name: "sheet-end", is: Style { w: .Fill, gap: 8, pad: Pad { t: 8 } } }
 
     Look { name: "menu", is: Style { w: .Px(220), pad: all(4), bg: .Raised, radius: .Lg, shadow: 1 } }
+    Look { name: "menu-wide", is: Style { w: .Px(300), pad: all(4), bg: .Raised, radius: .Lg, shadow: 1 } }
     Look { name: "menu-item", is: ITEM }
     Look { name: "menu-danger", is: Style { ink: .DangerText, ..ITEM } }
     Look { name: "menu-line", is: Style { w: .Fill, h: .Px(9), pad: sides(0, 4), bg: .None } }

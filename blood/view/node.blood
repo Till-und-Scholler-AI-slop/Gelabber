@@ -93,12 +93,16 @@ pub enum Event {
     Key
     /// What the pointer does on a `Canvas`; the text is a `Pen`.
     Pen
+    /// The cursor or the selection of a field moved without a change of its text. The text of the event
+    /// holds both ends as UTF-16 counts: `3 7`.
+    Caret
 }
 
 /// The events by the number a host sends.
-pub const EVENTS: [Event; 22] = [
+pub const EVENTS: [Event; 23] = [
     .Press, .Input, .Submit, .Context, .Files, .Dismiss, .Older, .Newer, .Cancel, .Settle
     .Drop, .Nudge, .SwipeLeft, .SwipeRight, .SwipeEdge, .Twice, .Hold, .Free, .Walk, .Take, .Key
+    .Caret
     .Pen
 ]
 
@@ -106,7 +110,8 @@ pub fn Event.bit(e: Event) -> u32 {
     match e {
         .Press => 1, .Input => 2, .Submit => 4, .Context => 8, .Files => 16, .Dismiss => 32, .Older => 64, .Newer => 128, .Cancel => 256, .Settle => 512
         .Drop => 1024, .Nudge => 2048, .SwipeLeft => 4096, .SwipeRight => 8192, .SwipeEdge => 16384, .Twice => 32768, .Hold => 65536, .Free => 131072, .Walk => 262144, .Take => 524288, .Key => 1048576
-        .Pen => 2097152
+        .Caret => 2097152
+        .Pen => 4194304
     }
 }
 
@@ -146,6 +151,11 @@ pub enum More {
     Takes { kinds: str, into: bool = false }
     /// A name for `Core.focus` and `Core.sight`.
     Mark { name: str }
+    /// Where the cursor of a field goes when the app changes its text, as UTF-16 counts.
+    Caret { from: u32, to: u32 }
+    /// How the text of a field looks: pieces from left to right, each `count` UTF-16 units long and with
+    /// the sum of the `INK_` bits.
+    Inks { of: Vec<(u32, u32)> }
     /// What a field is for: `search`, `number`, `code`, `date`, `time`.
     Typing { kind: str }
     /// How loud the sound is that a slider moves through, one hex digit for each bar. They stand in place of the track.
@@ -166,6 +176,17 @@ pub fn Node.tint(n: Node) -> (Option<u32>, Option<u32>) {
     for m in n.more { if m is .Tint { fill, ink, .. } { return (fill, ink) } }
     (.None, .None)
 }
+
+pub const INK_STRONG: u32 = 1
+pub const INK_EM: u32 = 2
+pub const INK_UNDER: u32 = 4
+pub const INK_STRIKE: u32 = 8
+pub const INK_SPOILER: u32 = 16
+pub const INK_CODE: u32 = 32
+/// Belongs to the formatting.
+pub const INK_MARK: u32 = 64
+/// A name or another piece that counts as one letter.
+pub const INK_UNIT: u32 = 128
 
 pub const DISABLED: u32 = 1
 pub const SELECTED: u32 = 2

@@ -1,0 +1,121 @@
+/// Commands that somebody types instead of a message: `/shrug`, `s/old/new` and `+👍`.
+namespace app.messages
+
+@derive(Copy, Eq, Show)
+pub enum Command { Spoiler, Me, Shrug }
+
+const COMMANDS: [Command; 3] = [.Spoiler, .Me, .Shrug]
+
+pub fn Command.name(x: Command) -> str { match x { .Spoiler => "spoiler", .Me => "me", .Shrug => "shrug" } }
+
+fn Command.about(x: Command) -> lang.Text { match x { .Spoiler => lang.messages.SPOILER_ABOUT, .Me => lang.messages.ME_ABOUT, .Shrug => lang.messages.SHRUG_ABOUT } }
+
+/// `¯\_(ツ)_/¯`, written so that no mark in it counts.
+const SHRUG: str = "¯\\\\\\_(ツ)\\_/¯"
+
+/// What sending a draft does.
+@derive(Eq, Show)
+enum Plan {
+    Say(str)
+    /// There is no such command.
+    Unknown
+    /// The command needs a text behind it.
+    Bare
+    Replace { old: str, new: str }
+    React(str)
+}
+
+/// The word behind a `/` at the start, if it can be the name of a command: letters up to a space.
+fn command_word(text: str) -> Option<str> {
+    if !text.starts_with("/") { return .None }
+    let to: u64 = 1
+    while to < text.len() && !(text.byte(to) is ' ' | '\n' | '\t') { to += 1 }
+    let word = text[1..to].clone()
+    if word.is_empty() { return .None }
+    for i in 0..word.len() {
+        let b = word.byte(i)
+        if b < 0x80 && !(b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z') { return .None }
+    }
+    .Some(word)
+}
+
+fn command_of_word(word: str) -> Option<Command> {
+    for x in COMMANDS { if x.name() == std.text.lower(word) { return .Some(x) } }
+    .None
+}
+
+/// `src` is the draft as it goes out. With files it is always a text, but for the `/` commands.
+fn plan(src: str, files: bool) -> Plan {
+    if src.starts_with("//") { return .Say(src[1..src.len()].clone()) }
+    if command_word(src) is .Some(word) {
+        let .Some(x) = command_of_word(word) else { return .Unknown }
+        let rest = src[1 + word.len()..src.len()].trim().clone()
+        return match x {
+            .Shrug => .Say(if rest.is_empty() { SHRUG.clone() } else { "$rest $SHRUG" })
+            .Spoiler => if rest.is_empty() { .Bare } else { .Say("||$rest||") }
+            .Me => if rest.is_empty() { .Bare } else { .Say(if rest.starts_with("*") || rest.ends_with("*") { "_${rest}_" } else { "*$rest*" }) }
+        }
+    }
+    if files { return .Say(src.clone()) }
+    if src.starts_with("s/") && !src.contains("\n") {
+        let parts = src.split("/")
+        if parts.len() == 3 && !parts[1].is_empty() { return .Replace { old: parts[1].clone(), new: parts[2].clone() } }
+    }
+    if src.starts_with("+") {
+        let rest = src[1..src.len()].trim_end().clone()
+        let found = mark.emoji_in(rest)
+        if found.len() == 1 && found[0].from == 0 && found[0].to == rest.len() { return .React(rest) }
+    }
+    .Say(src.clone())
+}
+
+/// Does what the draft asks for instead of sending it. False if it is a message.
+fn run(mut s: State, what: Plan, mut c: app.base.Core) -> bool {
+    match what {
+        .Say(_) => return false
+        .Unknown | .Bare => return true
+        .Replace { old, new } => replace_last(mut s, old, new, mut c)
+        .React(emoji) => react_last(mut s, emoji, mut c)
+    }
+    true
+}
+
+fn clear_draft(mut s: State, mut c: app.base.Core) { change_draft(mut s, mut c) { mut d => d.text = app.text.Written {} } }
+
+fn replace_last(mut s: State, old: str, new: str, mut c: app.base.Core) {
+    for o in s.outgoing { if c.room == .Some(o.room) { return c.fault(c.t(lang.messages.LAST_WAITS)) } }
+    let .Some(m) = last_own(c, { m => c.may(m.room, .Edit { yours: true, fixed: m.is_fixed() }) }) else { return c.fault(c.t(lang.messages.NO_OWN)) }
+    let at = m.text.find(old) catch { NotFound { .. } => return c.fault(lang.messages.not_in_it(c.language, old)) }
+    let text = "${m.text[0..at]}$new${m.text[at + old.len()..m.text.len()]}"
+    let done = try model.Message.clean(text, m.files.len())
+    match done {
+        .Err(r) => c.fault(c.why(r))
+        .Ok(clean) => {
+            c.ask(.Message(.Edit { id: m.id, text: clean.clone(), files: .None }))
+            clear_draft(mut s, mut c)
+        }
+    }
+}
+
+fn react_last(mut s: State, emoji: str, mut c: app.base.Core) {
+    let last: Option<model.Message> = .None
+    if c.room is .Some(r) && c.histories.get_view(r) is .Some(h) && !h.rows.is_empty() { last = .Some(h.rows[h.rows.len() - 1].message.clone()) }
+    let .Some(m) = last else { return c.fault(c.t(lang.messages.NO_MESSAGE)) }
+    if !may(c, m).react { return c.fault(c.t(lang.messages.NO_REACTING)) }
+    if !m.reactions.any({ r => r.emoji == emoji && r.mine }) { react(mut s, m.id, emoji, mut c) }
+    clear_draft(mut s, mut c)
+}
+
+/// What the field says about a command that cannot go out like this.
+fn command_note(s: State, c: app.base.Core, d: Draft) -> Option<str> {
+    match plan(d.text.source(), app.files.waits_in(s.files, c.room)) {
+        .Unknown => {
+            // Whoever is still typing the name gets suggestions instead.
+            let word = std.text.lower(command_word(d.text.text) ?? "")
+            for x in COMMANDS { if x.name().starts_with(word) && d.text.from <= 1 + word.len() { return .None } }
+            .Some(c.t(lang.messages.NO_COMMAND))
+        }
+        .Bare => .Some(c.t(lang.messages.NEEDS_TEXT))
+        _ => .None
+    }
+}

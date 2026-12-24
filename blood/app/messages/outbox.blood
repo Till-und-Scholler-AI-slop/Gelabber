@@ -32,11 +32,21 @@ fn converted(c: app.base.Core, text: str) -> str {
     if c.emoji is .Some(t) { t.convert(text, c.language, [], c.chose("smileys", false)) } else { text.clone() }
 }
 
-fn send(mut s: State, room: model.Id<model.Room>, mut c: app.base.Core) {
+/// `sure` answers the question about `@everyone`.
+fn send(mut s: State, room: model.Id<model.Room>, sure: bool, mut c: app.base.Core) {
     if !ready(s, room) || !may_write(c, room) { return }
-    let d = s.drafts.remove(room) ?? Draft {}
+    let now = s.drafts.lookup(room) ?? Draft {}
     let files = app.files.pile(s.files, room)
-    let clean = try model.Message.clean(converted(c, d.text.source()), files.len())
+    let what = plan(converted(c, now.text.source()), !files.is_empty())
+    if run(mut s, what, mut c) { return }
+    let words = match what { .Say(x) => x.clone(), _ => "" }
+    if !sure && crowd_of(c, room, words) is .Some(n) {
+        s.calling = .Some(n)
+        return
+    }
+    let d = s.drafts.remove(room) ?? Draft {}
+    s.offers = false
+    let clean = try model.Message.clean(words, files.len())
     match clean {
         .Err(r) => {
             d.wrong = .Some(r.clone())
@@ -68,9 +78,42 @@ fn send_waiting(mut s: State, mut c: app.base.Core) {
         let files = app.files.pile(s.files, room)
         if app.files.busy(files) { continue }
         let _ = s.drafts.modify(room, { mut d => d.waits = false })
-        send(mut s, room, mut c)
+        send(mut s, room, true, mut c)
     }
 }
+
+/// How many others `@everyone` or `@here` calls. For `@here` it is the most, since nobody knows here who
+/// is online.
+@derive(Copy, Eq, Show)
+pub struct Crowd { count: u64, at_most: bool }
+
+/// A server with more members asks before everybody is called.
+const CROWD: u64 = 25
+
+/// Whom sending this text would call all at once, if that is worth a question.
+fn crowd_of(c: app.base.Core, room: model.Id<model.Room>, text: str) -> Option<Crowd> {
+    let .Some(r) = c.room_at(room) else { return .None }
+    let .Some(server) = r.server else { return .None }
+    if c.members_of(server).len() <= CROWD || !c.may(room, .MentionCrowd) { return .None }
+    let calls = mark.parse(text).mentions()
+    if !calls.everyone && !calls.here { return .None }
+    let n: u64 = 0
+    for id in c.readers(room) { if id != c.me && !(c.people.get_view(id) is .Some(u) && u.bot) { n += 1 } }
+    if n == 0 { .None } else { .Some(Crowd { count: n, at_most: !calls.everyone }) }
+}
+
+/// Turns a text that is too long for a message into a file beside it.
+fn as_file(mut s: State, mut c: app.base.Core) {
+    let text = draft_of(s, c).text.source()
+    if text.trim().is_empty() { return }
+    let file = "text.${c.key()}"
+    c.fx.push(.Note { file: file.clone(), name: TEXT_FILE.clone(), text: text.clone() })
+    let one: Vec<app.base.Picked> = [app.base.Picked { file: file.clone(), name: TEXT_FILE.clone(), size: text.len().to_i64(), mime: "text/plain" }]
+    update(mut s, .Files(.Picked { json: std.json.encode(one) }), mut c)
+    if c.room is .Some(room) && app.files.pile(s.files, room).any({ a => a.from.file == file }) { clear_draft(mut s, mut c) }
+}
+
+const TEXT_FILE: str = "message.txt"
 
 /// Gives the server the next message of every room in which none is on its way.
 fn pump(mut s: State, mut c: app.base.Core) {

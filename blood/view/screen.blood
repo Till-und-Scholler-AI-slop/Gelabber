@@ -140,24 +140,37 @@ fn Screen.more<Msg: std.Storable + std.Clone>(mut s: Screen<Msg>, n: Node) {
             }
             // Only `App` looks for marks.
             .Mark { .. } => s.out.push_byte(4)
+            .Caret { from, to } => {
+                s.out.push_byte(7)
+                s.out.push_u32_le(from)
+                s.out.push_u32_le(to)
+            }
+            .Inks { of } => {
+                s.out.push_byte(8)
+                s.out.push_u32_le(of.len().to_u32())
+                for (count, look) in of {
+                    s.out.push_u32_le(count)
+                    s.out.push_u32_le(look)
+                }
+            }
             .Typing { kind } => {
                 s.out.push_byte(5)
                 s.str(kind)
             }
             .Wave { bars } => {
-                s.out.push_byte(7)
+                s.out.push_byte(9)
                 s.str(bars)
             }
             .Film { rate } => {
-                s.out.push_byte(8)
+                s.out.push_byte(10)
                 s.out.push_u32_le(rate.cast_unsigned())
             }
             .Lens { x, y, zoom } => {
-                s.out.push_byte(9)
+                s.out.push_byte(11)
                 for n in [x, y, zoom] { s.out.push_u32_le(n.cast_unsigned()) }
             }
             .Spot { x, y, name } => {
-                s.out.push_byte(10)
+                s.out.push_byte(12)
                 for n in [x, y] { s.out.push_u32_le(n.cast_unsigned()) }
                 s.str(name)
             }

@@ -47,8 +47,10 @@ fn conversation(s: State, mut b: view.Build<Msg>) {
     }
     line(mut b)
     notices(s, mut b)
-    b.part({ move x => Msg.Notify(move x) }) { mut b => app.notify.draw_bar(c, mut b) }
-    b.part({ move x => Msg.Messages(move x) }) { mut b => app.messages.draw(s.messages, c, mut b) }
+    b.el(.Col, "talk-frame") { mut b =>
+        b.part({ move x => Msg.Messages(move x) }) { mut b => app.messages.draw(s.messages, c, mut b) }
+        b.part({ move x => Msg.Notify(move x) }) { mut b => app.notify.draw_bar(c, mut b) }
+    }
 }
 
 /// What the operators wrote to this person.
@@ -84,6 +86,7 @@ fn board(s: State, mut b: view.Build<Msg>) {
 fn room_tools(s: State, mut b: view.Build<Msg>) {
     b.part({ move x => Msg.Messages(move x) }) { mut b => app.messages.draw_actions(s.messages, s.core, mut b) }
     b.part({ move x => Msg.Messages(.Files(move x)) }) { mut b => app.files.draw_pane_button(s.core, mut b) }
+    b.part({ move x => Msg.Notify(move x) }) { mut b => app.notify.draw_inbox_button(s.core, mut b) }
     b.part({ move x => Msg.Servers(move x) }) { mut b => app.servers.draw_people_button(s.core, mut b) }
 }
 
@@ -119,6 +122,7 @@ fn side_body(s: State, mut b: view.Build<Msg>) {
         .Members => b.part({ move x => Msg.Servers(move x) }) { mut b => app.servers.draw_people(c, mut b) }
         .Pins => b.part({ move x => Msg.Messages(move x) }) { mut b => app.messages.draw_pins(s.messages, c, mut b) }
         .Files => b.part({ move x => Msg.Messages(.Files(move x)) }) { mut b => app.files.draw_pane(s.messages.files, c, mut b) }
+        .Inbox => b.part({ move x => Msg.Notify(move x) }) { mut b => app.notify.draw_inbox(s.notify, c, mut b) }
         _ => b.el(.Col, "state") { mut b => kit.message(mut b, "info", c.t(lang.shell.MISSING), c.t(lang.shell.MISSING_TEXT)) }
     }
 }

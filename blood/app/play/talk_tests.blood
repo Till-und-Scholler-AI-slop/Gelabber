@@ -374,3 +374,231 @@ test "MSG-231 a page that does not come says so, and what is there stays" {
     p.press("Erneut versuchen")
     assert p.messages().len() == 100
 }
+
+priv fn last_sent(p: Play) -> str { p.fake.messages[p.fake.messages.len() - 1].text.clone() }
+
+/// Whether the field offers something to take.
+priv fn suggests(p: Play) -> bool { match p.app.screen.root.at(p.control(FIELD)) { .Some(n) => n.hears(.Take), .None => false } }
+
+test "MSG-013 a format goes around the selection by button or key, and off again" {
+    let s = sample()
+    let p = open(mut s)
+    p.type_into(FIELD, "komm mit")
+    p.at(p.control(FIELD), .Caret, "5 8")
+    assert p.control("Fett") != 0
+    p.press("Fett")
+    assert p.field(FIELD) == "komm **mit**"
+    assert p.key(p.app.s.core.combo("b", false))
+    assert p.field(FIELD) == "komm mit"
+    p.at(p.control(FIELD), .Caret, "0 0")
+    assert p.control("Fett") == 0
+    p.press("Formatierung")
+    p.press("Zitat")
+    assert p.field(FIELD) == "> komm mit"
+}
+
+test "MSG-016 a slash lists the commands, and an unknown one is not sent" {
+    let s = sample()
+    let p = open(mut s)
+    p.type_into(FIELD, "/s")
+    assert p.has("/spoiler") && p.has("/shrug") && !p.has("/me")
+    p.at(p.control(FIELD), .Walk, "1")
+    p.at(p.control(FIELD), .Take, "")
+    assert p.field(FIELD) == "/shrug "
+    p.type_into(FIELD, "/gibtsnicht")
+    assert p.says("Diesen Befehl gibt es nicht")
+    p.press("Senden")
+    assert p.field(FIELD) == "/gibtsnicht"
+    p.type_into(FIELD, "//gibtsnicht")
+    p.press("Senden")
+    assert last_sent(p) == "/gibtsnicht"
+}
+
+test "MSG-019 /spoiler, /me and /shrug change the text on its way" {
+    let s = sample()
+    let p = open(mut s)
+    p.type_into(FIELD, "/spoiler das Ende")
+    p.press("Senden")
+    assert last_sent(p) == "||das Ende||"
+    p.type_into(FIELD, "/me winkt")
+    p.press("Senden")
+    assert last_sent(p) == "*winkt*"
+    p.type_into(FIELD, "/me ")
+    p.press("Senden")
+    assert p.says("Dieser Befehl braucht einen Text.") && last_sent(p) == "*winkt*"
+    p.type_into(FIELD, "/shrug keine Ahnung")
+    p.press("Senden")
+    assert mark.excerpt(last_sent(p), 100) == "keine Ahnung ¯\\_(ツ)_/¯"
+}
+
+test "MSG-021 s/old/new changes the last own message and says why it cannot" {
+    let s = sample()
+    let p = open(mut s)
+    p.type_into(FIELD, "Bis Samstg")
+    p.press("Senden")
+    p.type_into(FIELD, "s/Samstg/Samstag")
+    p.press("Senden")
+    assert last_sent(p) == "Bis Samstag" && p.field(FIELD) == ""
+    p.type_into(FIELD, "s/Montag/Dienstag")
+    p.press("Senden")
+    assert p.says("„Montag“ steht nicht in deiner letzten Nachricht.") && last_sent(p) == "Bis Samstag"
+}
+
+test "a plus and one emoji react to the newest message" {
+    let s = sample()
+    let p = open(mut s)
+    p.type_into(FIELD, "+🎉")
+    p.press("Senden")
+    assert p.fake.reactions.len() == 1 && p.fake.reactions[0].1 == "🎉"
+    assert p.field(FIELD) == ""
+    let n = p.fake.messages.len()
+    p.type_into(FIELD, "+1")
+    p.press("Senden")
+    assert p.fake.messages.len() == n + 1 && last_sent(p) == "+1"
+}
+
+test "MSG-044 @zeit asks for a time and puts one in that everybody reads on their own clock" {
+    let s = sample()
+    let p = open(mut s)
+    p.type_into(FIELD, "Los geht es @zei")
+    p.at(p.control(FIELD), .Take, "")
+    p.type_into("Datum", "24.12.2026")
+    p.type_into("Uhrzeit", "18:30")
+    p.press("Einfügen")
+    assert p.field(FIELD) == "Los geht es 24. Dezember 2026, 18:30 Uhr "
+    p.press("Senden")
+    assert last_sent(p).contains("<t:") && last_sent(p).ends_with(":f>")
+    assert p.says("24. Dezember 2026, 18:30 Uhr")
+    p.type_into(FIELD, "@time")
+    p.at(p.control(FIELD), .Take, "")
+    p.type_into("Datum", "31.2.2026")
+    assert p.says("gibt es nicht")
+    p.press_disabled("Einfügen")
+}
+
+test "MSG-045 a hash and the first letters link a channel" {
+    let s = sample()
+    let plans = s.plans
+    let p = open(mut s)
+    p.type_into(FIELD, "siehe #1")
+    assert !suggests(p)
+    p.type_into(FIELD, "siehe #plä")
+    p.at(p.control(FIELD), .Take, "")
+    assert p.field(FIELD) == "siehe #pläne "
+    p.press("Senden")
+    assert last_sent(p) == "siehe <#${plans.n}>"
+}
+
+test "MSG-048 @ and the first letters name a person, by any of their names" {
+    let s = sample()
+    let till = s.till
+    let p = open(mut s)
+    p.type_into(FIELD, "Hallo @til")
+    p.at(p.control(FIELD), .Take, "")
+    assert p.field(FIELD) == "Hallo @Till "
+    p.press("Senden")
+    assert last_sent(p) == "Hallo <@${till.n}>"
+    // Escape puts the list away and leaves the text.
+    p.type_into(FIELD, "Hallo @til")
+    assert suggests(p)
+    p.press_away()
+    assert !suggests(p) && p.field(FIELD) == "Hallo @til"
+}
+
+test "a colon and two letters find an emoji by its name" {
+    let s = sample()
+    let p = open(mut s)
+    p.type_into(FIELD, "um 12:30")
+    assert !suggests(p)
+    p.type_into(FIELD, "Fest :konfet")
+    p.at(p.control(FIELD), .Take, "")
+    assert p.field(FIELD).starts_with("Fest 🎊 ") || p.field(FIELD).starts_with("Fest 🎉 ")
+}
+
+test "MSG-006 a text that is too long goes out as message.txt" {
+    let s = sample()
+    let p = open(mut s)
+    let long = ""
+    for _ in 0..2001 { long.push("a") }
+    p.type_into(FIELD, long)
+    p.press_disabled("Senden")
+    p.press("Als Textdatei senden")
+    assert p.says("message.txt") && p.field(FIELD) == ""
+    p.press("Senden")
+    let m = p.fake.messages[p.fake.messages.len() - 1].clone()
+    assert m.text.is_empty() && m.files.len() == 1 && m.files[0].name == "message.txt"
+}
+
+test "MSG-051 @everyone in a large server asks first, with the number of people" {
+    let s = sample()
+    for i in 0..24 {
+        let id = s.fake.add_person("Gast $i", "gast$i")
+        s.fake.add_member(s.sofa, id)
+    }
+    let p = open(mut s)
+    let n = p.fake.messages.len()
+    p.type_into(FIELD, "@everyone Essen ist fertig")
+    p.press("Senden")
+    assert p.says("28 Personen bekommen eine Benachrichtigung.") && p.fake.messages.len() == n
+    p.press("Weiter schreiben")
+    assert p.field(FIELD) == "@everyone Essen ist fertig"
+    p.press("Senden")
+    p.press("Senden")
+    assert last_sent(p) == "@everyone Essen ist fertig"
+}
+
+test "MSG-135 the button at the end counts what others wrote meanwhile, and keys lead there too" {
+    let s = sample()
+    let (mira, room) = (s.mira, s.general)
+    let p = open(mut s)
+    p.tell(.Newest { newest: false })
+    assert p.has("Zu den neuesten Nachrichten")
+    let _ = p.fake.write(mira, room, "Eins")
+    p.settle()
+    assert p.has("1 neue Nachricht")
+    for _ in 0..99 { let _ = p.fake.write(mira, room, "Noch eine") }
+    p.settle()
+    assert p.has("99+ neue Nachrichten")
+    let went = p.fake.done.len()
+    p.press("99+ neue Nachrichten")
+    assert p.key(app.base.Key { key: "PageDown", shift: true }) && p.key(p.app.s.core.combo("End", false))
+    let n: u64 = 0
+    for i in went..p.fake.done.len() { if p.fake.done[i] is .Newest { n += 1 } }
+    assert n == 3
+    // In a text the key goes to its end.
+    draft(mut p, "Halb fertig")
+    assert !p.key(p.app.s.core.combo("End", false))
+}
+
+test "MSG-137 after a jump a button leads back to where one was reading, over several jumps" {
+    let s = sample()
+    let general = s.general
+    s.fill(400)
+    let p = open(mut s)
+    p.press("pläne")
+    let n = p.fake.messages.len()
+    let (old, older) = (p.fake.messages[n - 200].clone(), p.fake.messages[n - 380].clone())
+    p.press("allgemein")
+    let _ = p.fake.write(p.fake.me ?? old.author, general, "${p.app.s.core.public}${p.app.s.core.room_path(old.room, .Some(old.id))}")
+    let _ = p.fake.write(p.fake.me ?? old.author, general, "${p.app.s.core.public}${p.app.s.core.room_path(old.room, .Some(older.id))}")
+    p.settle()
+    assert !p.has("Zurück zur vorigen Stelle")
+    p.tell(.Follow { href: p.app.s.core.room_path(old.room, .Some(old.id)) })
+    assert p.messages().contains(old.text)
+    p.tell(.Follow { href: p.app.s.core.room_path(old.room, .Some(older.id)) })
+    assert p.messages().contains(older.text)
+    p.press("Zurück zur vorigen Stelle")
+    p.press("Zurück zur vorigen Stelle")
+    assert p.app.s.core.room == .Some(general) && !p.has("Zurück zur vorigen Stelle")
+}
+
+test "MSG-138 a message that has the focus takes keys, also the one that makes it unread" {
+    let s = sample()
+    let p = open(mut s)
+    p.key_on("Ich bin dabei", "Alt+Enter")
+    assert p.has("allgemein, ungelesen")
+    p.key_on("Ich bin dabei", "c")
+    assert p.fake.done.contains(app.base.Fx.Copy { text: "Ich bin dabei, wenn wir vor zehn losfahren." })
+    p.key_on("Ich bin dabei", "r")
+    assert p.says("Antwort an")
+}

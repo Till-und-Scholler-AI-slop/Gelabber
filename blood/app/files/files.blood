@@ -221,7 +221,7 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
         .More => s.shared.more_of(mut c)
         .Seek(id) => {
             s.viewer = .None
-            if c.room is .Some(room) { c.news.push(.Jump { room, message: id }) }
+            if c.room is .Some(room) { c.news.push(.Jump { room, message: id, from: .None }) }
         }
         .Media(x) => {
             let was = s.media.rev

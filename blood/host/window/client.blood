@@ -62,6 +62,8 @@ pub struct Client {
     turn: u64 = 0
     /// Where the files lie that wait to be sent, by the name the client knows them under.
     files: Map<str, str> = Map.new()
+    /// Texts that the client made files of.
+    notes: Map<str, str> = Map.new()
     named: u64 = 0
     /// Pictures that were asked for, and those that came, before they are brought to their size.
     asked: Set<str> = Set.new()
@@ -149,10 +151,14 @@ pub fn Client.hear(mut c: Client, move n: host.net.News, now: i64) {
 pub fn Client.calm(mut c: Client, now: i64, mut cmds: ui.Cmds<host.desk.Msg>) needs { host.desk.TextHost } {
     while true {
         c.desk.after(mut c.app, now)
-        let newest = !c.desk.away(c.app.screen.root)
-        if newest != c.app.s.core.newest { c.app.input(now, .Newest { newest }) }
         let fx = c.app.effects()
-        if fx.is_empty() { break }
+        if fx.is_empty() {
+            // Only now the lists stand where the client wants them.
+            let newest = !c.desk.away(c.app.screen.root)
+            if newest == c.app.s.core.newest { break }
+            c.app.input(now, .Newest { newest })
+            continue
+        }
         for f in move fx { if !c.desk.effect(mut c.app, now, f) { c.perform(move f) } }
         for i in std.mem.replace(mut c.told, []) { c.app.input(now, i.clone()) }
     }
@@ -196,10 +202,15 @@ fn Client.perform(mut c: Client, move f: app.base.Fx) {
         }
         .Upload { tag, file, path } => {
             if c.files.lookup(file) is .Some(from) { c.orders.push(.Upload { tag: move tag, from, path: move path, token: c.token.clone() }) }
+            else if c.notes.lookup(file) is .Some(text) { c.orders.push(.Note { tag: move tag, text, path: move path, token: c.token.clone() }) }
+        }
+        .Note { file, text, .. } => { c.notes.insert(move file, move text) }
+        .Forget { file } => {
+            let _ = c.files.remove(file)
+            let _ = c.notes.remove(file)
         }
         .Keep { name, text, .. } => c.tasks.push(.Write { path: "${c.loaded}/$name", text: move text })
         .Read { tag, file } => { if c.files.remove(file) is .Some(path) { c.tasks.push(.Read { tag: move tag, path: move path }) } }
-        .Forget { file } => { let _ = c.files.remove(file) }
         .Save { key, value } => {
             c.kept.saved.retain { s => s.key != key }
             c.kept.saved.push(app.base.Saved { key: move key, value: move value })

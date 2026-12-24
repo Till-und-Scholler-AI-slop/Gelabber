@@ -1,0 +1,76 @@
+namespace srv.notify
+
+test "MSG-153 marking as read goes 20 times a minute" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let rafi = s.rafi.clone()
+        for _ in 0..20 { let _ = ask(mut s, rafi, .Notify(.ReadAll(.All)))? }
+        assert (try ask(mut s, rafi, .Notify(.ReadAll(.All)))) is .Err(.TooOften { .. })
+    }
+}
+
+test "MSG-055 the inbox has the mentions of 30 days, newest first and 30 at a time, only from places the person sees" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let (till, rafi, eva) = (s.till.clone(), s.rafi.clone(), s.eva.clone())
+        let me = model.Message.Calls { people: [rafi.user] }
+        let _ = post(mut s, till, "too old", .Some(me.clone()))?
+        std.sys.Clock.Test.advance(std.time.nanos(31 * 86_400 * 1_000_000_000))
+        let ids: Vec<model.Id<model.Message>> = []
+        for i in 0..35 {
+            ids.push(post(mut s, till, "for you $i", .Some(me.clone()))?)
+            let _ = post(mut s, till, "for nobody", .None)?
+        }
+        let _ = post(mut s, rafi, "my own @everyone", .Some(model.Message.Calls { everyone: true }))?
+        let first = ask(mut s, rafi, .Notify(.Mentions { before: .None }))?
+        let .Notify(.Mentions { messages, people, older }) = first else { assert false }
+        assert messages.len() == 30 && older && messages[0].text == "for you 34" && messages[29].text == "for you 5"
+        assert people.len() == 1 && people[0].id == till.user
+        let next = ask(mut s, rafi, .Notify(.Mentions { before: .Some(ids[5]) }))?
+        let .Notify(.Mentions { messages: rest, older: more, .. }) = next else { assert false }
+        assert rest.len() == 5 && !more && rest[4].text == "for you 0"
+        // A mute is no reason to leave them out, and somebody who is not there sees none.
+        let _ = ask(mut s, rafi, .Notify(.Choose(model.Notify.Choice { place: .Room(s.text), muted_ms: .Some(model.FOREVER_MS) })))?
+        assert ask(mut s, rafi, .Notify(.Mentions { before: .None }))? is .Notify(.Mentions { messages: same, .. }) && same.len() == 30
+        assert ask(mut s, eva, .Notify(.Mentions { before: .None }))? is .Notify(.Mentions { messages: none, .. }) && none.is_empty()
+    }
+}
+
+test "a look at unread rooms brings the three newest lines of others, and none from a room one does not see" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let (till, rafi, eva) = (s.till.clone(), s.rafi.clone(), s.eva.clone())
+        for i in 0..5 { let _ = post(mut s, till, "line $i", .None)? }
+        let rooms: Vec<model.Id<model.Room>> = [s.text]
+        assert ask(mut s, rafi, .Notify(.Peek { rooms: rooms.clone() }))? is .Notify(.Peeked { messages, .. }) && messages.len() == 3 && messages[0].text == "line 2" && messages[2].text == "line 4"
+        assert ask(mut s, eva, .Notify(.Peek { rooms }))? is .Notify(.Peeked { messages: none, .. }) && none.is_empty()
+    }
+}
+
+test "MSG-194 a mute has an end within a year or none at all, and one that is over is no setting" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let rafi = s.rafi.clone()
+        let now = srv.live.now_ms()
+        let place = model.Notify.Place.Room(s.text)
+        for until in [now + 60_000, now + model.MUTE_MINUTES_MOST * 60_000, model.FOREVER_MS] {
+            let x = model.Notify.Choice { place: place.clone(), muted_ms: .Some(until) }
+            assert ask(mut s, rafi, .Notify(.Choose(x.clone())))? == .Done && start(s.world, rafi)?.choices == [x]
+        }
+        let long = model.Notify.Choice { place: place.clone(), muted_ms: .Some(now + (model.MUTE_MINUTES_MOST + 1) * 60_000) }
+        assert (try ask(mut s, rafi, .Notify(.Choose(long)))) is .Err(.Bad { .. })
+        let _ = ask(mut s, rafi, .Notify(.Choose(model.Notify.Choice { place: place.clone(), muted_ms: .Some(now) })))?
+        assert start(s.world, rafi)?.choices.is_empty()
+    }
+}
+
+test "only who manages a server sets the level of members who chose none, and everybody hears it" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let (till, rafi) = (s.till.clone(), s.rafi.clone())
+        let u = model.Notify.Usual { server: s.server, level: .Mentions }
+        assert (try ask(mut s, rafi, .Notify(.Usual(u.clone())))) is .Err(_)
+        assert ask(mut s, till, .Notify(.Usual(u.clone())))? == .Done
+        assert start(s.world, rafi)?.usual == [u]
+    }
+}

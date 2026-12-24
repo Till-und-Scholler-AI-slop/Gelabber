@@ -34,7 +34,7 @@ fn App.show(mut a: App) {
     draw(a.s, mut a.build)
     // A row has to be mounted before anybody can scroll to it.
     let far = false
-    for w in a.s.core.wants { if w is .Row { list, row } && a.build.tree.feeds.show(list, row) { far = true } }
+    for w in a.s.core.wants { if w is .Row { list, row, .. } && a.build.tree.feeds.show(list, row) { far = true } }
     if far {
         a.build.again()
         draw(a.s, mut a.build)
@@ -48,23 +48,19 @@ fn App.show(mut a: App) {
 fn App.want(mut a: App) {
     let wants = std.mem.replace(mut a.s.core.wants, [])
     for w in wants {
-        if w is .Near { mark } {
-            let id = a.screen.root.marked(mark)
-            if id != 0 { a.s.core.fx.push(.Near { node: id }) }
-            continue
+        let fx: app.base.Fx = match w {
+            .Focus { mark } => .Focus { node: a.screen.root.marked(mark) }
+            .Sight { mark } => .Sight { node: a.screen.root.marked(mark) }
+            .Row { list, row, still } => .Sight { node: row_of(a.screen.root, list, row), still, list, row }
+            .Near { mark } => .Near { node: a.screen.root.marked(mark) }
+            .Layer { .. } => continue
         }
-        let (id, focus) = match w {
-            .Focus { mark } => (a.screen.root.marked(mark), true)
-            .Sight { mark } => (a.screen.root.marked(mark), false)
-            .Row { list, row } => (row_of(a.screen.root, list, row), false)
-            .Layer { .. } | .Near { .. } => continue
-        }
-        if id == 0 { continue }
-        a.s.core.fx.push(if focus { .Focus { node: id } } else { .Sight { node: id } })
+        if !(fx is .Focus { node: 0 } | .Sight { node: 0, .. } | .Near { node: 0 }) { a.s.core.fx.push(move fx) }
     }
 }
 
-fn row_of(n: view.Node, list: u64, row: u64) -> u32 {
+/// The node of a row that is mounted, or 0.
+pub fn row_of(n: view.Node, list: u64, row: u64) -> u32 {
     if n.kind is .Feed {
         if n.key == list { for k in n.kids { if k.key == row { return k.id } } }
         return 0
