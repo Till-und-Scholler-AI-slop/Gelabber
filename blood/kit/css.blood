@@ -42,7 +42,7 @@ fn fill_of(c: Color) -> str { if c is .Bg | .Panel | .Accent { "var(--lr-fill-${
 pub fn sheet(looks: Vec<Look>) -> str {
     let out = "/* Written by host.web from the looks in Blood. Do not edit. */\n"
     // The script that puts other colours on finds their names here.
-    out.push(":root{--lr-font:Inter,system-ui,sans-serif;--lr-dense:0rem;--lr-names:")
+    out.push(":root{--lr-font:Inter,system-ui,sans-serif;--lr-dense:0rem;--lr-read:1;--lr-names:")
     for i in 0..COLORS.len() { out.push("${if i > 0 { " " } else { "" }}${COLORS[i].1}") }
     out.push("}\n")
     for (name, p) in [(":root", DARK), (":root[data-theme=light]", LIGHT)] {
@@ -127,7 +127,7 @@ pub fn Style.css(s: Style, name: str, mut out: str) {
     if s.shadow > 0 { out.push("box-shadow:var(--lr-shadow-${s.shadow});") }
     if !(s.text is .Inherit) {
         let (size, line, weight) = s.text.font()
-        out.push("font-size:${rem(size)};line-height:${rem(line)};font-weight:$weight;")
+        out.push("font-size:${grown(s, size)};line-height:${grown(s, line)};font-weight:$weight;")
         if s.text is .Caps { out.push("letter-spacing:.06em;text-transform:uppercase;") }
     }
     if s.strong { out.push("font-weight:600;") }
@@ -156,6 +156,8 @@ pub fn Style.css(s: Style, name: str, mut out: str) {
     state(name, ":active:not(:disabled,[aria-disabled])", s.pressed, s, mut out)
     state(name, ":is([aria-current],[aria-checked=true],[aria-selected=true],[aria-expanded=true])", s.selected, s, mut out)
 }
+
+fn grown(s: Style, n: u16) -> str { if s.reads { "calc(${rem(n)} * var(--lr-read))" } else { rem(n) } }
 
 /// Sizes of text follow the size that the person set in the browser.
 fn rem(n: u16) -> str { "${n.to_f64() / 16.0}rem" }

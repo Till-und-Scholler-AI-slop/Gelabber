@@ -1,22 +1,22 @@
 namespace app.text
 
-const HEAD: kit.Style = kit.Style { max_w: 720, text: .Head, strong: true }
+const HEAD: kit.Style = kit.Style { max_w: 720, text: .Head, reads: true, strong: true }
 
 pub fn looks() -> Vec<kit.Look> {
     let out: Vec<kit.Look> = [
-        kit.Look { name: "text", is: kit.Style { max_w: 720, text: .Read } }
-        kit.Look { name: "text-big", is: kit.Style { max_w: 720, text: .Display } }
-        kit.Look { name: "text-h1", is: kit.Style { text: .Title, ..HEAD } }
+        kit.Look { name: "text", is: kit.Style { max_w: 720, text: .Read, reads: true } }
+        kit.Look { name: "text-big", is: kit.Style { max_w: 720, text: .Display, reads: true } }
+        kit.Look { name: "text-h1", is: kit.Style { text: .Title, reads: true, ..HEAD } }
         kit.Look { name: "text-h2", is: HEAD }
-        kit.Look { name: "text-h3", is: kit.Style { text: .Read, ..HEAD } }
-        kit.Look { name: "text-small", is: kit.Style { max_w: 720, text: .Small, ink: .Muted } }
+        kit.Look { name: "text-h3", is: kit.Style { text: .Read, reads: true, ..HEAD } }
+        kit.Look { name: "text-small", is: kit.Style { max_w: 720, text: .Small, reads: true, ink: .Muted } }
         kit.Look { name: "quote", is: kit.Style { max_w: 720, pad: kit.sides(12, 0) } }
-        kit.Look { name: "quote-text", is: kit.Style { gap: 4, ink: .Muted, text: .Read, align: .Start } }
-        kit.Look { name: "bullets", is: kit.Style { max_w: 720, text: .Read } }
+        kit.Look { name: "quote-text", is: kit.Style { gap: 4, ink: .Muted, text: .Read, reads: true, align: .Start } }
+        kit.Look { name: "bullets", is: kit.Style { max_w: 720, text: .Read, reads: true } }
         kit.Look { name: "bullet", is: kit.Style { row: true, gap: 8 } }
         kit.Look { name: "bullet-mark", is: kit.Style { ink: .Muted } }
         kit.Look { name: "code-frame", is: kit.Style { max_w: 720 } }
-        kit.Look { name: "code", is: kit.Style { pad: kit.Pad { t: 8, r: 40, b: 8, l: 12 }, radius: .Md, bg: .Field, text: .Label } }
+        kit.Look { name: "code", is: kit.Style { pad: kit.Pad { t: 8, r: 40, b: 8, l: 12 }, radius: .Md, bg: .Field, text: .Label, reads: true } }
         kit.Look { name: "code-copy", is: kit.Style { row: true, w: .Px(28), h: .Px(28), align: .Center, justify: .Center, radius: .Sm, ink: .Muted, pin: .TopEnd, hover: kit.Paint { bg: .Hover, ink: .Text }, pressed: kit.DOWN } }
         kit.Look { name: "code-lines", is: kit.Style { w: .Fill } }
         kit.Look { name: "code-line", is: kit.Style { row: true, w: .Fill, gap: 12 } }
@@ -32,7 +32,7 @@ pub fn looks() -> Vec<kit.Look> {
         kit.Look { name: "time-tag", is: kit.Style { radius: .Sm, bg: .Field } }
         kit.Look { name: "spoiler", is: kit.Style {} }
         kit.Look { name: "spoiler-block", is: kit.Style { max_w: 720, pad: kit.sides(8, 4), radius: .Md, bg: .Field } }
-        kit.Look { name: "spoiler-cover", is: kit.Style { h: .Px(32), pad: kit.sides(12, 0), radius: .Md, bg: .Field, ink: .Muted, text: .Label, justify: .Center, hover: kit.OVER } }
+        kit.Look { name: "spoiler-cover", is: kit.Style { h: .Px(32), pad: kit.sides(12, 0), radius: .Md, bg: .Field, ink: .Muted, text: .Label, reads: true, justify: .Center, hover: kit.OVER } }
         kit.Look { name: "emoji", is: kit.Style {} }
     ]
     out

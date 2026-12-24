@@ -13,6 +13,8 @@ pub struct Dress {
     corners: str = "clear"
     /// The size of everything, 1000 for 100 %.
     size: i64 = 1000
+    /// The size of what people write, on top of that.
+    read: i64 = 1000
     /// How much higher than usual the rows of lists are, in points.
     dense: i64 = 0
     /// Nothing moves.
@@ -30,6 +32,13 @@ pub struct Stripe { of: str, from: u32, to: u32, angle: i64 }
 
 /// The width of the window in the points that the interface is drawn in.
 pub fn Core.points(c: Core) -> i64 { c.width * 1000 / std.num.max<i64>(c.dress.size, 1) }
+
+pub const READING: str = "reading"
+
+/// The size that this device chose for the text of messages, for `Dress.read`.
+pub fn Core.reading(c: Core) -> i64 {
+    match c.kept(READING) ?? "" { "875" => 875, "1125" => 1125, "1250" => 1250, _ => 1000 }
+}
 
 /// Whether the screen is dark.
 pub fn Core.is_dark(c: Core) -> bool { c.dress.dark }

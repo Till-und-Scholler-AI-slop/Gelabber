@@ -158,11 +158,19 @@ fn inline<Msg: std.Storable>(mut b: view.Build<Msg>, c: app.base.Core, d: mark.D
             let to = d.address(i, src)
             let shown = words_of(d, src, i)
             let real = mark.real_address(shown, to)
+            let hides = !(mark.safe_address(shown) is .Some(same) && same == to)
+            let whole = to.clone()
             // Without marks of its own a long address is cut.
             let bare = i + 2 == n.next && d.nodes[i + 1].kind is .Text && real is .None
-            b.enter(view.Node { kind: .Link, href: move to, flags: view.FOREIGN, more: if real is .Some(a) { [.Tip { text: a.clone() }] } else { [] } })
+            b.enter(view.Node { kind: .Link, href: move to, flags: view.FOREIGN, more: if hides { [.Tip { text: move whole }] } else { [] } })
             if bare { b.run(mark.short_address(shown)) } else { inside(mut b, c, d, src, r, i + 1, n.next) }
             b.leave()
+            // A text that looks like another address stands beside the one it leads to.
+            if real is .Some(a) {
+                b.enter(view.Node { kind: .Span, look: "code-quiet" })
+                b.run(" ($a)")
+                b.leave()
+            }
         }
         .Person(id) => named(mut b, c.person_path(model.Id<model.User> { n: id }), mark.Names.person(c, model.Id<model.User> { n: id }))
         .Role(id) => {

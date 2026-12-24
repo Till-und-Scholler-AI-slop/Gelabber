@@ -25,6 +25,7 @@ pub fn Stage.calm(mut s: Stage, mut c: ui.Cmds<host.desk.Msg>) needs { host.desk
         s.desk.after(mut s.play.app, now)
         s.play.settle()
         for f in std.mem.replace(mut s.play.fake.done, []) { let _ = s.desk.effect(mut s.play.app, now, f) }
+        for o in std.mem.replace(mut s.play.fake.orders, []) { if !s.desk.effect(mut s.play.app, now, .Desk(o.clone())) { s.play.fake.orders.push(o.clone()) } }
         s.desk.after(mut s.play.app, now)
         let newest = !s.desk.away(s.play.app.screen.root)
         if newest == s.play.app.s.core.newest { break }

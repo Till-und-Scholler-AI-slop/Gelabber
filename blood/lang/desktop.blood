@@ -119,3 +119,9 @@ pub const FLASH_HINT: lang.Text = lang.Text { de: "Nur solange das Fenster nicht
 /// Before there is a window: a second start found a first one that does not answer.
 pub const RUNS_ALREADY: lang.Text = lang.Text { de: "Gelabber läuft schon, reagiert aber nicht. Beende es und starte es dann noch einmal.", en: "Gelabber is already running but does not respond. End it and then start it again." }
 pub const NO_WINDOW: lang.Text = lang.Text { de: "Gelabber kann auf diesem Computer kein Fenster zeichnen: Es fehlt ein Treiber für Vulkan. Das Log nennt den Fehler.", en: "Gelabber cannot draw a window on this computer: a Vulkan driver is missing. The log names the error." }
+
+pub const FIELD: lang.Text = lang.Text { de: "Text bearbeiten", en: "Edit text" }
+pub const CUT: lang.Text = lang.Text { de: "Ausschneiden", en: "Cut" }
+pub const COPY: lang.Text = lang.Text { de: "Kopieren", en: "Copy" }
+pub const PASTE: lang.Text = lang.Text { de: "Einfügen", en: "Paste" }
+pub const ALL: lang.Text = lang.Text { de: "Alles auswählen", en: "Select all" }

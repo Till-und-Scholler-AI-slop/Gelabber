@@ -89,7 +89,7 @@ fn Desk.path(d: Desk, n: view.Node, id: u32, from: ui.Id) -> Option<ui.Id> {
             if tag & T_EMOJI == 0 && p.live[(tag >> LIVE).to_u64() - 1].id == id { return .Some((if solid { at.child("b") } else { from }).index(view.mix(n.id.to_u64(), count)).child("b")) }
         }
     }
-    let inner = if !solid { from } else if button_like(n) { at.child("c") } else if n.kind is .Feed { at.child("b").child("rows") } else { at.child("b") }
+    let inner = if !solid { from } else if button_like(n) { at.child("c") } else if n.kind is .Feed { at.child("b").child("rows") } else if scrolls(n, s) { at.child("b").child("all").index(1) } else { at.child("b") }
     for k in n.kids {
         let next = if n.kind is .Feed { inner.index(k.key).child("b") } else { inner }
         if d.path(k, id, next) is .Some(hit) { return .Some(hit) }
@@ -318,6 +318,9 @@ fn rest_input(id: u32, resting: bool, move e: ui.InputEvent) -> ui.Reply<Msg> {
         _ => .Pass
     }
 }
+
+/// Whether what the box holds may be longer than the box.
+fn scrolls(n: view.Node, s: kit.Style) -> bool { s.scroll || n.kind.is_layer() }
 
 /// One node with a box of its own.
 fn Desk.box(d: Desk, n: view.Node, s: kit.Style, up: Ctx, mut v: ui.View<Msg>) {

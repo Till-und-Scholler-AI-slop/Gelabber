@@ -1,0 +1,151 @@
+/// Settings, Chat: how messages look on this device, and what happens while somebody writes.
+namespace app.messages
+
+pub const SECTION: str = "chat"
+const COMPACT: str = "compact"
+const SMILEYS: str = "smileys"
+const SPOILERS: str = "spoilers"
+/// How long the example moves after a choice.
+const EXAMPLE_MS: i64 = 6_000
+const LOVED: str = "favourite"
+const TASTE: str = "taste"
+/// Under what the choice of a tone says that it is kept. `app.text.tone` reads it.
+const TONE: str = "tone"
+/// In thousandths of the usual size.
+const READING: [i64; 4] = [875, 1000, 1125, 1250]
+const HANDS: [str; 6] = ["👍", "👍🏻", "👍🏼", "👍🏽", "👍🏾", "👍🏿"]
+
+/// What two taps on a message react with.
+fn favourite(c: app.base.Core) -> str { c.kept(LOVED) ?? "👍" }
+
+/// Time, name and text stand on one line.
+fn is_compact(c: app.base.Core) -> bool { c.chose(COMPACT, false) }
+
+pub fn sections(c: app.base.Core, of: app.base.Area) -> Vec<app.base.Section> {
+    if !(of is .You) { return [] }
+    let holds: Vec<lang.Text> = [lang.chat.DISPLAY, lang.chat.COMPACT, lang.chat.SIZE, lang.chat.SHOW_REACTIONS, lang.chat.FAVOURITE, lang.chat.TONE, lang.chat.SMILEYS, lang.chat.DOTS, lang.chat.SPOILERS, lang.chat.TRUSTED]
+    [app.base.Section { key: SECTION.clone(), title: lang.chat.TITLE, icon: "chat", group: lang.settings.GROUP_APP, rank: 215, holds: move holds }]
+}
+
+/// A choice on the page.
+@derive(Eq, Show)
+pub enum Pick { Compact(u64), Size(u64), Reactions, Favourite(str), Tone(u64), Smileys, Dots(u64), Spoilers(u64), Forget(str) }
+
+fn pick(mut s: State, mut c: app.base.Core, p: Pick) {
+    let key = match p {
+        .Compact(i) => {
+            c.choose(COMPACT, i == 1)
+            COMPACT.clone()
+        }
+        .Size(i) => {
+            c.save(app.base.READING, "${READING[std.num.min(i, READING.len() - 1)]}")
+            c.dress.read = c.reading()
+            c.look()
+            app.base.READING.clone()
+        }
+        .Favourite(x) => {
+            c.save(LOVED, x)
+            LOVED.clone()
+        }
+        .Tone(i) => {
+            c.save("tone.${c.me.n}", if i == 0 { "" } else { "$i" })
+            TONE.clone()
+        }
+        .Smileys => {
+            c.choose(SMILEYS, !c.chose(SMILEYS, false))
+            return
+        }
+        .Spoilers(i) => {
+            c.save(SPOILERS, match i { 1 => "mine", 2 => "always", _ => "" })
+            SPOILERS.clone()
+        }
+        .Forget(host) => {
+            trust(mut c, host, false)
+            return
+        }
+        .Reactions => {
+            c.ask(.Message(.Like(model.Message.Taste { reactions: !c.taste.reactions, ..c.taste })))
+            return
+        }
+        .Dots(i) => {
+            c.ask(.Message(.Like(model.Message.Taste { dots: match i { 1 => .Pulsing, 2 => .Still, _ => .Moving }, ..c.taste })))
+            s.example_ms = c.now_ms + EXAMPLE_MS
+            beat(mut s, mut c)
+            return
+        }
+    }
+    c.rev += 1
+    c.done(key)
+}
+
+struct Few { title: lang.Text, text: str = "", key: str, of: Vec<kit.Choice>, at: u64 }
+
+fn few(c: app.base.Core, mut b: view.Build<Msg>, f: Few, choose: (u64) -> Pick) {
+    kit.group(mut b, kit.Group { title: c.t(f.title), text: f.text.clone(), here: true, saved: c.is_done(f.key), mark: f.key.clone() }) { mut b =>
+        kit.radios(mut b, kit.Radios { label: c.t(f.title), of: f.of.clone(), at: .Some(f.at), shown: false }) { i => Msg.Pick(choose(i)) }
+    }
+}
+
+fn named(c: app.base.Core, of: Vec<lang.Text>) -> Vec<kit.Choice> {
+    let out: Vec<kit.Choice> = []
+    for t in of { out.push(kit.Choice { label: c.t(t) }) }
+    out
+}
+
+pub fn draw_section(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
+    let shapes: Vec<kit.Choice> = [kit.Choice { label: c.t(lang.chat.ROOMY), hint: c.t(lang.chat.ROOMY_TEXT) }, kit.Choice { label: c.t(lang.chat.COMPACT), hint: c.t(lang.chat.COMPACT_TEXT) }]
+    few(c, mut b, Few { title: lang.chat.DISPLAY, key: COMPACT, of: move shapes, at: if is_compact(c) { 1 } else { 0 } }) { i => .Compact(i) }
+    let sizes: Vec<kit.Choice> = []
+    let size: u64 = 1
+    for i in 0..READING.len() {
+        sizes.push(kit.Choice { label: percent(c, READING[i]) })
+        if READING[i] == c.reading() { size = i }
+    }
+    few(c, mut b, Few { title: lang.chat.SIZE, text: c.t(lang.chat.SIZE_TEXT), key: app.base.READING, of: move sizes, at: size }) { i => .Size(i) }
+    kit.group(mut b, kit.Group { title: c.t(lang.chat.REACTIONS), everywhere: true, saved: c.is_done(TASTE) }) { mut b =>
+        kit.switch(mut b, kit.Switch { label: c.t(lang.chat.SHOW_REACTIONS), hint: c.t(lang.chat.SHOW_REACTIONS_TEXT), on: c.taste.reactions, mark: "reactions" }, Msg.Pick(.Reactions))
+    }
+    kit.group(mut b, kit.Group { title: c.t(lang.chat.FAVOURITE), text: c.t(lang.chat.FAVOURITE_TEXT), here: true, saved: c.is_done(LOVED), mark: LOVED }) { mut b =>
+        let key = view.key_of("favourite.pick")
+        b.el(.Row, "favourite") { mut b =>
+            b.el(.Row, "favourite-now") { mut b => app.text.emoji(mut b, favourite(c)) }
+            kit.popover_button(mut b, kit.Button { label: c.t(lang.chat.CHANGE), icon: "react" }, key) { mut b =>
+                app.text.picker(mut b, c, s.used, key) { emoji => Msg.Pick(.Favourite(emoji.clone())) }
+            }
+        }
+    }
+    let tones: Vec<kit.Choice> = []
+    for i in 0..HANDS.len() { tones.push(kit.Choice { label: "${HANDS[i]} ${c.t(lang.chat.TONES[i])}" }) }
+    few(c, mut b, Few { title: lang.chat.TONE, key: TONE, of: move tones, at: app.text.tone(c) }) { i => .Tone(i) }
+    kit.group(mut b, kit.Group { title: c.t(lang.chat.WRITING), here: true }) { mut b =>
+        kit.switch(mut b, kit.Switch { label: c.t(lang.chat.SMILEYS), hint: c.t(lang.chat.SMILEYS_TEXT), on: c.chose(SMILEYS, false), mark: SMILEYS }, Msg.Pick(.Smileys))
+    }
+    let kind: u64 = match c.taste.dots { .Moving => 0, .Pulsing => 1, .Still => 2 }
+    kit.group(mut b, kit.Group { title: c.t(lang.chat.DOTS), text: c.t(lang.chat.DOTS_TEXT), everywhere: true, mark: "dots" }) { mut b =>
+        kit.radios(mut b, kit.Radios { label: c.t(lang.chat.DOTS), of: named(c, [lang.chat.MOVING, lang.chat.PULSING, lang.chat.STILL]), at: .Some(kind), shown: false }) { i => Msg.Pick(.Dots(i)) }
+        b.el(.Row, "writers-example") { mut b =>
+            dots(c.taste.dots, if c.dress.still { 0 } else { s.beat }, mut b)
+            b.words(.Para, "field-hint", lang.messages.writing(c.language, [c.person(c.me)]))
+        }
+    }
+    let open: u64 = match c.kept(SPOILERS) ?? "" { "mine" => 1, "always" => 2, _ => 0 }
+    few(c, mut b, Few { title: lang.chat.SPOILERS, key: SPOILERS, of: named(c, [lang.chat.ON_CLICK, lang.chat.WHERE_MODERATOR, lang.chat.ALWAYS]), at: open }) { i => .Spoilers(i) }
+    kit.group(mut b, kit.Group { title: c.t(lang.chat.TRUSTED), text: c.t(lang.chat.TRUSTED_TEXT), here: true, mark: "trusted" }) { mut b =>
+        let sites = trusted(c)
+        if sites.is_empty() { b.words(.Para, "field-hint", c.t(lang.chat.NONE_TRUSTED)) } else {
+            b.el(.List, "sites") { mut b =>
+                for host in sites {
+                    b.enter(view.Node { kind: .Item, look: "site", key: view.key_of(host) })
+                    b.words(.Para, "site-name", host)
+                    kit.button(mut b, kit.Button { label: lang.chat.forget(c.language, host), tone: .Bare, icon: "close", words: false, small: true }, Msg.Pick(.Forget(host.clone())))
+                    b.leave()
+                }
+            }
+        }
+    }
+}
+
+fn percent(c: app.base.Core, size: i64) -> str {
+    let half = if size % 10 == 0 { "" } else if c.language is .German { ",${size % 10}" } else { ".${size % 10}" }
+    match c.language { .German => "${size / 10}$half %", .English => "${size / 10}$half%" }
+}

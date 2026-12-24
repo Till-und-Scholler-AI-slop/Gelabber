@@ -73,6 +73,8 @@ pub struct Style {
     roomy: u16 = 0
     /// A row of a list. It is lower or higher when the person chose narrow or wide lists.
     dense: bool = false
+    /// What people wrote. It follows the size that the person chose for messages.
+    reads: bool = false
     /// The server rail and the panes beside the page. Some themes have colours of their own for them.
     apart: bool = false
     hover: Paint = Paint {}

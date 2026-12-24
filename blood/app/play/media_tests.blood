@@ -2,7 +2,7 @@ namespace app.play
 
 const BARS: str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123"
 
-fn said(n: i64, ms: i64) -> model.File { model.File { id: model.Id<model.File> { n }, name: "voice.webm", mime: "audio/webm", size: 9000, voice: .Some(model.Voice { ms, bars: BARS.clone() }) } }
+fn spoken(n: i64, ms: i64) -> model.File { model.File { id: model.Id<model.File> { n }, name: "voice.webm", mime: "audio/webm", size: 9000, voice: .Some(model.Voice { ms, bars: BARS.clone() }) } }
 fn song(n: i64) -> model.File { model.File { id: model.Id<model.File> { n }, name: "lied$n.mp3", mime: "audio/mpeg", size: 9000 } }
 
 fn plays(p: Play) -> Vec<app.base.PlayOrder> {
@@ -20,7 +20,7 @@ fn records(p: Play) -> Vec<app.base.RecordOrder> {
 fn picked_voice() -> app.base.Picked { app.base.Picked { file: "f1", name: "voice.webm", size: 9000, mime: "audio/webm" } }
 
 test "MSG-087 a voice message plays with its waveform, jumps, and stops with the conversation" {
-    let p = with_files([said(71, 42_000)], [], "")
+    let p = with_files([spoken(71, 42_000)], [], "")
     assert p.says("0:42")
     p.press("Abspielen: Sprachnachricht, 0:42")
     assert plays(p) == [app.base.PlayOrder.Play { path: "/api/files/71", at_ms: 0, speaker: "" }]
