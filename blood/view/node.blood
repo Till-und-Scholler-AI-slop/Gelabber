@@ -69,7 +69,8 @@ pub fn Kind.code(k: Kind) -> u8 {
         .Dialog => 33, .Menu => 34, .Status => 35, .Alert => 36
         .Switch => 37, .Check => 38, .Group => 39, .Radio => 40, .Tabs => 41, .Tab => 42, .Slider => 43, .Progress => 44, .Grip => 45, .Popover => 46, .Stream => 47
         .Under => 48, .Span => 49
-        .Canvas => 50, .Ink => 51, .Plane => 52, .Cutter => 53
+        .Canvas => 50, .Ink => 51, .Plane => 52
+        .Cutter => 53
     }
 }
 

@@ -52,7 +52,7 @@ fn Desk.radius(d: Desk, s: kit.Style, r: ui.Rect) -> f32 { std.num.min<f32>(s.ra
 
 /// Whether the node needs a box of its own.
 fn Desk.solid(d: Desk, n: view.Node, s: kit.Style) -> bool {
-    button_like(n) || n.kind is .Field | .Area | .Image | .Icon | .Stream | .Canvas | .Feed | .Slider | .Progress | .Grip | .Cutter || s.scroll || s.shadow > 0
+    button_like(n) || n.kind is .Field | .Area | .Image | .Icon | .Stream | .Canvas | .Feed | .Slider | .Progress | .Grip | .Cutter || n.more.any({ m => m is .Tint { .. } }) || s.scroll || s.shadow > 0
         || !(s.pin is .No) || n.kind.is_layer() || n.id == d.seen || d.hides(n) || !n.more.is_empty() && n.spot().is_some()
 }
 

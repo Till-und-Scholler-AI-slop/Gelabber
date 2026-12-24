@@ -331,14 +331,16 @@ export async function start(root, wasm, { carry = {}, begin = {}, machine } = {}
     if (el._kind === INK) { el.style.strokeWidth = w; return }
     if (el._kind === FEED) { el._more = [w, h]; return }
     if (el._kind === IMAGE || el._kind === VIDEO || el._kind === ICON || el._kind === EMOJI) { attr(el, 'width', 1, w); attr(el, 'height', 1, h) }
-    // A picture keeps its own size, everything else follows the size that the person chose, or without one its look.
+    // A picture keeps its own size, everything else follows the size that the person chose, and without one its look.
     // Only what is as large as a picture can lack room, and then keeps its shape.
+    const rem = n => n ? `${n / 16}rem` : ''
     el._w = w
     if (el._kind !== IMAGE && el._kind !== VIDEO) {
-      el.style.width = w ? `${w / 16}rem` : ''
-      if (!h) el.style.minWidth = el.style.width
-      else if (w < 96) { el.style.minWidth = el.style.width; el.style.height = el.style.minHeight = `${h / 16}rem` }
-      else el.style.aspectRatio = `${w} / ${h}`
+      const tight = !h || w < 96 || el._kind === CUTTER
+      el.style.width = rem(w)
+      el.style.minWidth = tight ? rem(w) : ''
+      el.style.height = el.style.minHeight = tight ? rem(h) : ''
+      el.style.aspectRatio = tight ? '' : `${w} / ${h}`
     }
   }
 
