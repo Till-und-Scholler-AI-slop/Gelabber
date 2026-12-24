@@ -1,0 +1,103 @@
+/// What a post keeps beside its messages, and who follows it. The posts themselves are rooms.
+namespace srv.live
+
+@derive(Eq, Show)
+pub struct Thread {
+    room: model.Id<model.Room>
+    author: model.Id<model.User>
+    /// The message that opened it, also when that was deleted.
+    first: Option<model.Id<model.Message>> = .None
+    active_ms: i64
+    tags: Vec<i64> = []
+    pinned_ms: Option<i64> = .None
+    closed: bool = false
+}
+
+@derive(sql.Row)
+priv struct ThreadRow { room: model.Id<model.Room>, author: model.Id<model.User>, first: Option<model.Id<model.Message>>, active_ms: i64, tags: str, pinned_ms: Option<i64>, closed: bool }
+
+pub fn forum_tables() -> store.Tables {
+    store.Tables {
+        subject: "forums"
+        steps: [
+            """
+            CREATE TABLE threads(
+                room INTEGER PRIMARY KEY REFERENCES rooms(id) ON DELETE CASCADE, author INTEGER NOT NULL, first INTEGER, active_ms INTEGER NOT NULL,
+                tags TEXT NOT NULL, pinned_ms INTEGER, closed INTEGER NOT NULL
+            );
+            CREATE INDEX threads_author ON threads(author);
+            CREATE TABLE follows(
+                user INTEGER NOT NULL REFERENCES people(id) ON DELETE CASCADE, room INTEGER NOT NULL REFERENCES rooms(id) ON DELETE CASCADE,
+                follows INTEGER NOT NULL, PRIMARY KEY(user, room)
+            ) WITHOUT ROWID;
+            CREATE INDEX follows_room ON follows(room);
+            """
+        ]
+    }
+}
+
+priv fn load_threads(mut w: World) needs { sql.Db } fails { sql.Error } {
+    w.threads = Map.new()
+    for t in sql"SELECT room, author, first, active_ms, tags, pinned_ms, closed FROM threads".query_as<ThreadRow>()? {
+        // One that is deleted keeps its row until its messages are gone.
+        if !w.rooms.contains(t.room) { continue }
+        let tags = std.json.decode<Vec<i64>>(t.tags) catch { std.json.Bad { .. } => [] }
+        w.threads.insert(t.room, Thread { room: t.room, author: t.author, first: t.first, active_ms: t.active_ms, tags, pinned_ms: t.pinned_ms, closed: t.closed })
+    }
+}
+
+pub fn World.thread(w: World, room: model.Id<model.Room>) -> Option<Thread> { w.threads.get_cloned(room) }
+
+pub fn World.put_thread(mut w: World, t: Thread) needs { sql.Db } fails { sql.Error } {
+    let _ = sql"INSERT INTO threads(room, author, first, active_ms, tags, pinned_ms, closed) VALUES(${t.room}, ${t.author}, ${t.first}, ${t.active_ms}, ${std.json.encode(t.tags)}, ${t.pinned_ms}, ${t.closed}) ON CONFLICT(room) DO UPDATE SET first = excluded.first, active_ms = excluded.active_ms, tags = excluded.tags, pinned_ms = excluded.pinned_ms, closed = excluded.closed".exec()?
+    w.touched = true
+    w.threads.insert(t.room, t.clone())
+}
+
+pub fn World.threads_of(w: World, forum: model.Id<model.Room>) -> Vec<Thread> {
+    let out: Vec<Thread> = []
+    for t in w.threads.values_view() { if w.rooms.get_view(t.room) is .Some(r) && r.parent == .Some(forum) { out.push(t.clone()) } }
+    out
+}
+
+/// Takes a deleted tag off the posts of its forum.
+pub fn World.drop_tag(mut w: World, forum: model.Id<model.Room>, tag: i64) needs { sql.Db } fails { sql.Error } {
+    for t in w.threads_of(forum) { if t.tags.contains(tag) { w.put_thread(Thread { tags: t.tags.filter({ n => n != tag }), ..t.clone() })? } }
+}
+
+/// None if this person never followed the post, nor stopped to.
+priv fn follow_of(user: model.Id<model.User>, room: model.Id<model.Room>) -> Option<bool> needs { sql.Db } fails { sql.Error } {
+    let got = sql"SELECT follows FROM follows WHERE user = $user AND room = $room".scalar_opt<i64>()?
+    got.map({ move n => n != 0 })
+}
+
+pub fn follows(user: model.Id<model.User>, room: model.Id<model.Room>) -> bool needs { sql.Db } fails { sql.Error } { follow_of(user, room)? ?? false }
+
+/// True if that changed something. Without `asked` nobody who stopped once follows again.
+pub fn follow(user: model.Id<model.User>, room: model.Id<model.Room>, on: bool, asked: bool) -> bool needs { sql.Db } fails { sql.Error } {
+    let was = follow_of(user, room)?
+    // Whoever never followed may still do so with a reply.
+    if was == .Some(on) || was is .None && !on || was is .Some(_) && !asked { return false }
+    let _ = sql"INSERT INTO follows(user, room, follows) VALUES($user, $room, $on) ON CONFLICT(user, room) DO UPDATE SET follows = excluded.follows".exec()?
+    true
+}
+
+pub fn followers(room: model.Id<model.Room>) -> Vec<model.Id<model.User>> needs { sql.Db } fails { sql.Error } { store.ids<model.User>(sql"SELECT user AS id FROM follows WHERE room = $room AND follows = 1")? }
+
+/// Those among the followers who follow so many posts that their client may not know this one.
+pub fn far_followers(room: model.Id<model.Room>) -> Vec<model.Id<model.User>> needs { sql.Db } fails { sql.Error } {
+    store.ids<model.User>(sql"SELECT f.user AS id FROM follows f WHERE f.room = $room AND f.follows = 1 AND (SELECT count(*) FROM follows o WHERE o.user = f.user AND o.follows = 1) > ${model.FOLLOWS_MOST.to_i64()}")?
+}
+
+/// The posts that somebody follows and sees, those with the newest message first, without the quiet ones.
+pub fn followed(w: World, user: model.Id<model.User>, now_ms: i64) -> Vec<model.Id<model.Room>> needs { sql.Db } fails { sql.Error } {
+    let found: Vec<(i64, model.Id<model.Room>)> = []
+    for id in store.ids<model.Room>(sql"SELECT room AS id FROM follows WHERE user = $user AND follows = 1")? {
+        if w.threads.get_view(id) is .Some(t) && now_ms - t.active_ms <= model.QUIET_MS && sees(w, user, id) { found.push((t.active_ms, id)) }
+    }
+    found.sort_by { a, b => b.0.cmp(a.0).then(b.1.cmp(a.1)) }
+    found.truncate(model.FOLLOWS_MOST)
+    let out: Vec<model.Id<model.Room>> = []
+    for (_, id) in found { out.push(id) }
+    out
+}

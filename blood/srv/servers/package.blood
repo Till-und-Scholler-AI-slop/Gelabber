@@ -4,6 +4,7 @@ Package {
     deps: [
         Dep { name: "model", caps: [.Clock] }
         Dep { name: "rights", caps: [.Clock] }
+        Dep { name: "mark", caps: [.Clock] }
         Dep { name: "store", caps: [.Clock, .Fs, .Stdio] }
         Dep { name: "jobs", caps: [.Clock, .Fs] }
         Dep { name: "srv.post", caps: [.Clock, .Fs, .Stdio] }

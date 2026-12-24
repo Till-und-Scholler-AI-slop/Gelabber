@@ -148,6 +148,8 @@ priv fn choose(mut w: srv.live.World, who: srv.live.Actor, choice: model.Notify.
         .Server(id) => if !srv.live.is_member(w, who.user, id) { fail .Missing }
         .Room(id) => {
             see(w, who, id)?
+            // A post follows its forum.
+            if is_post(w, id) { fail .Bad { field: .Room, why: .Wrong } }
             if choice.no_everyone || choice.calls || choice.lives.is_some() { fail .Bad { field: .Room, why: .Wrong } }
         }
     }
