@@ -1,0 +1,14 @@
+diff --git a/abi/package.blood b/abi/package.blood
+index 98458f3..e3b10f6 100644
+--- a/abi/package.blood
++++ b/abi/package.blood
+@@ -5,9 +5,4 @@
+ Package {
+     name: "abi"
+     caps: []
+-    test_caps: [.Fs, .Env, .Process]
+-    batches: [
+-        Batch { name: "abi", include: ["pkg/abi/*.blood"], exclude: ["pkg/abi/*_tests.blood"] }
+-        Batch { name: "tests", marks: [.Test, .Leaf], include: ["pkg/abi/*_tests.blood"] }
+-    ]
+ }
