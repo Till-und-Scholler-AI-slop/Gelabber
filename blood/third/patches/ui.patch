@@ -252,10 +252,10 @@ index e9cc922..37e044e 100644
          reg->request = has_staged_layer ? staged_layer : (LayerRequest){
              .layer = s->is_overlay ? ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY : ZWLR_LAYER_SHELL_V1_LAYER_TOP,
 diff --git a/ui/linux/wgpu_linux.c b/ui/linux/wgpu_linux.c
-index 8a7db31..b8d68c9 100644
+index f2313a6..1e15748 100644
 --- a/ui/linux/wgpu_linux.c
 +++ b/ui/linux/wgpu_linux.c
-@@ -50,7 +50,7 @@ UI_LINUX_DEP_LIB("wgpu_native");
+@@ -51,7 +51,7 @@ UI_LINUX_DEP_LIB("wgpu_native");
  _Static_assert(MAX_CLIPS == UI_CLIP_CAP, "MAX_CLIPS must match ui_clips.h UI_CLIP_CAP");
  #define MAX_IMAGE_INSTS 1024u
  // Image ids are 1..MAX_IMAGES; 0 names none.
@@ -264,7 +264,7 @@ index 8a7db31..b8d68c9 100644
  
  // One uploaded image: its texture and the bind group image_fs reads it through. Releasing them
  // while a submitted frame still reads them is safe: wgpu keeps a resource alive for its work.
-@@ -58,6 +58,7 @@ typedef struct {
+@@ -59,6 +59,7 @@ typedef struct {
      WGPUTexture     tex;
      WGPUTextureView view;
      WGPUBindGroup   group;
@@ -272,7 +272,7 @@ index 8a7db31..b8d68c9 100644
  } Image;
  
  // Refcounted device-lost latch shared by UiGpu and async wait states (DeviceWait, MapWait) whose
-@@ -911,6 +912,43 @@ static uint32_t image_index(uint32_t id) {
+@@ -912,6 +913,43 @@ static uint32_t image_index(uint32_t id) {
      return id && id <= MAX_IMAGES ? id - 1 : UINT32_MAX;
  }
  
@@ -316,7 +316,7 @@ index 8a7db31..b8d68c9 100644
  // Copies tight RGBA rows into a w by h texture, through as many staging buffers as the device's
  // largest one calls for. False, with nothing submitted, when there is no memory for them.
  static bool fill_texture(UiGpu *g, WGPUTexture tex, const uint8_t *rgba, uint32_t w, uint32_t h) {
-@@ -2025,6 +2063,12 @@ uint32_t ui_gpu_upload_image(UiGpu *g, uint32_t image, const uint8_t *rgba, uint
+@@ -2026,6 +2064,12 @@ uint32_t ui_gpu_upload_image(UiGpu *g, uint32_t image, const uint8_t *rgba, uint
      return 0;
  }
  
@@ -379,7 +379,7 @@ diff --git a/ui/mac/build-metallib.sh b/ui/mac/build-metallib.sh
 old mode 100755
 new mode 100644
 diff --git a/ui/mac/metal_mac.m b/ui/mac/metal_mac.m
-index 846e857..ea79fb0 100644
+index 1522eb3..08e50ac 100644
 --- a/ui/mac/metal_mac.m
 +++ b/ui/mac/metal_mac.m
 @@ -92,7 +92,7 @@ _Static_assert(MAX_CLIPS == UI_CLIP_CAP, "MAX_CLIPS must match ui_clips.h UI_CLI
@@ -451,10 +451,10 @@ index a653ce9..e64af33 100644
 -    ]
  }
 diff --git a/ui/view.blood b/ui/view.blood
-index 44e06b3..d2080e7 100644
+index 7132fbf..6691128 100644
 --- a/ui/view.blood
 +++ b/ui/view.blood
-@@ -2973,6 +2973,18 @@ pub fn View.describe<Msg>(mut v: ui.View<Msg>, flags: u8, value: str) {
+@@ -2986,6 +2986,18 @@ pub fn View.describe<Msg>(mut v: ui.View<Msg>, flags: u8, value: str) {
      push_describe_mark(mut v, node, flags, at, value.len().to_u32())
  }
  

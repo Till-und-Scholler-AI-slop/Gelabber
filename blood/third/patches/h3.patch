@@ -186,7 +186,7 @@ index 212695b..ec17e66 100644
      }
      let long_valid = "X-CUSTOM-TOKEN-0123456789!#$%&'*+-.^_`|~"
 diff --git a/h3/package.blood b/h3/package.blood
-index f162cf0..2912e78 100644
+index ddfdfd2..8890b55 100644
 --- a/h3/package.blood
 +++ b/h3/package.blood
 @@ -15,14 +15,14 @@
@@ -194,11 +194,11 @@ index f162cf0..2912e78 100644
      name: "h3"
      src: "."
 -    caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler]
-+    caps: [.Net, .Clock]
++    caps: [.Net, .Clock, .Fs]
      test_caps: [.Fs, .Process, .Random, .Scheduler]
      deps: [
 -        Dep { name: "http", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
-         Dep { name: "quic", allow_ffi: true, caps: [.Net, .Clock] }
+         Dep { name: "quic", allow_ffi: true, caps: [.Net, .Clock, .Fs] }
      ]
 +    ffi: Ffi {}
      batches: [
