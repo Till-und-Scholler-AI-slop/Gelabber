@@ -28,7 +28,7 @@ test "VOX-195 who sits in a channel, with camera and Live, goes to everybody who
         assert s.heard(rafi)?.any({ e => e is .Call(.Now(c)) && c.sitters.len() == 1 && c.sitters[0].seat == mine })
         let shows = model.Call.State { camera: true, live: true }
         news(mut s, .Changed { seat: mine.clone(), now: shows })?
-        assert s.heard(rafi)? == [.Call(.Sits(model.Call.Sitter { seat: mine.clone(), state: shows }))]
+        assert s.heard(rafi)? == [.Call(.Sits(model.Call.Sitter { seat: mine.clone(), state: shows, airs: .Some(model.Call.Airs { since_ms: srv.live.now_ms() }) }))]
         // The channel becomes one that only Till sees.
         s.limit(voice, [], [till.user])?
         let _ = s.heard(rafi)?
