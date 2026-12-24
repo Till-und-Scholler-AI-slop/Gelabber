@@ -96,6 +96,23 @@ fn Sample.leave_unread(mut s: Sample) {
     s.fake.now_ms = NOW
 }
 
+/// Adds what a busy conversation has: answers, reactions, pins, mentions and every kind of formatting.
+pub fn Sample.liven(mut s: Sample) {
+    let (rafi, mira, till, room) = (s.rafi, s.mira, s.till, s.general)
+    let ride = s.fake.messages[2].id
+    let seat = s.fake.messages[1].id
+    for (who, emoji) in [(mira, "👍"), (rafi, "👍"), (mira, "🎉")] { s.fake.react(who, seat, emoji) }
+    s.fake.pin(mira, s.fake.messages[0].id)
+    s.fake.pin(mira, s.fake.messages[3].id)
+    s.fake.now_ms = NOW - 3 * MINUTE
+    let _ = s.fake.answer(mira, ride, "Super, dann holt dich <@${rafi.n}> um neun ab. Mehr steht in <#${s.plans.n}>.")
+    let _ = s.fake.write(till, room, "## Was noch fehlt\n1. Grillkohle\n2. __Decken__ und ~~Zelte~~\n-# Stand von heute Mittag\n||Es gibt Kuchen||, los geht es <t:${(NOW + 3 * DAY) / 1000}:R>.")
+    let _ = s.fake.write(mira, room, "```python\ndef weg(km):\n    # Minuten mit dem Rad\n    return km * 4\n```")
+    let party = s.fake.write(till, room, "🎉🏖️")
+    s.fake.react(rafi, party, "❤️")
+    s.fake.now_ms = NOW
+}
+
 /// Fills a room with `n` messages of two people, one per minute, that end now.
 pub fn Sample.fill(mut s: Sample, n: u64) {
     s.fake.now_ms = NOW - n.to_i64() * MINUTE

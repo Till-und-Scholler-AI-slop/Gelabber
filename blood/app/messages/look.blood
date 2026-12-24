@@ -1,12 +1,15 @@
 namespace app.messages
 
 const MESSAGE: kit.Style = kit.Style { row: true, w: .Fill, pad: kit.Pad { t: 8, r: 16, b: 1, l: 16 }, gap: 12, align: .Start, hover: kit.OVER }
+const NEXT: kit.Style = kit.Style { pad: kit.sides(16, 1), ..MESSAGE }
+const CHIP: kit.Style = kit.Style { row: true, h: .Px(24), pad: kit.sides(8, 0), gap: 4, align: .Center, radius: .Full, bg: .Field, text: .Small, ink: .Text, line: .Field, hover: kit.OVER, pressed: kit.DOWN }
+const QUICK: kit.Style = kit.Style { row: true, w: .Px(28), h: .Px(28), align: .Center, justify: .Center, radius: .Sm, text: .Read, hover: kit.OVER, pressed: kit.DOWN }
+const ATTACHED: kit.Style = kit.Style { row: true, w: .Px(280), h: .Px(64), pad: kit.all(8), gap: 8, align: .Center, radius: .Md, bg: .Panel, line: .Line }
 const VIEWER_BUTTON: kit.Style = kit.Style { row: true, w: .Px(36), h: .Px(36), align: .Center, justify: .Center, radius: .Md, ink: .OnMedia, hover: kit.Paint { toward: 16, bg: .Media } }
 
 pub fn looks() -> Vec<kit.Look> { [
     kit.Look { name: "talk", is: kit.Style { w: .Fill, h: .Fill } }
     kit.Look { name: "feed", is: kit.Style { w: .Fill, h: .Fill, pad: kit.Pad { b: 12 }, scroll: true } }
-    kit.Look { name: "to-newest", is: kit.Style { row: true, h: .Px(32), pad: kit.sides(12, 0), gap: 8, align: .Center, radius: .Full, bg: .Raised, line: .Line, shadow: 1, text: .Label, ink: .Text, pin: .Bottom, hover: kit.OVER, pressed: kit.DOWN } }
     kit.Look { name: "feed-top", is: kit.Style { w: .Fill, pad: kit.Pad { t: 32, r: 16, b: 8, l: 16 }, gap: 8, align: .Start, ink: .Muted } }
     kit.Look { name: "feed-start", is: kit.Style { text: .Title, ink: .Text } }
     kit.Look { name: "row", is: kit.Style { w: .Fill } }
@@ -15,8 +18,35 @@ pub fn looks() -> Vec<kit.Look> { [
     kit.Look { name: "day-name", is: kit.Style { text: .Small, ink: .Muted, strong: true } }
     kit.Look { name: "new-line", is: kit.Style { w: .Fill, h: .Px(1), bg: .AccentText } }
     kit.Look { name: "new-name", is: kit.Style { text: .Small, ink: .AccentText, strong: true } }
+    kit.Look { name: "to-newest", is: kit.Style { row: true, gap: 8, pin: .Bottom } }
+    kit.Look { name: "to-newest-button", is: kit.Style { row: true, h: .Px(32), pad: kit.sides(12, 0), gap: 8, align: .Center, radius: .Full, bg: .Raised, line: .Line, shadow: 1, text: .Label, ink: .Text, hover: kit.OVER, pressed: kit.DOWN } }
     kit.Look { name: "message", is: MESSAGE }
-    kit.Look { name: "message-next", is: kit.Style { pad: kit.sides(16, 1), ..MESSAGE } }
+    kit.Look { name: "message-next", is: NEXT }
+    kit.Look { name: "message-called", is: kit.Style { bg: .TintAccent, ..MESSAGE } }
+    kit.Look { name: "message-called-next", is: kit.Style { bg: .TintAccent, ..NEXT } }
+    kit.Look { name: "message-name", is: kit.Style { text: .Body, strong: true, ink: .Text } }
+    kit.Look { name: "message-tools", is: kit.Style { row: true, pad: kit.all(2), gap: 2, bg: .Raised, line: .Line, radius: .Md, pin: .TopEnd, reveal: true } }
+    kit.Look { name: "message-pinned", is: kit.Style { row: true, gap: 4, align: .Center, text: .Small, ink: .Muted } }
+    kit.Look { name: "place-link", is: kit.Style { text: .Small, ink: .AccentText, strong: true } }
+    kit.Look { name: "answers", is: kit.Style { row: true, max_w: 720, gap: 4, align: .Center, text: .Small, ink: .Muted, hover: kit.Paint { ink: .Text } } }
+    kit.Look { name: "answers-name", is: kit.Style { text: .Small, strong: true } }
+    kit.Look { name: "answers-text", is: kit.Style { w: .Fill, text: .Small, cut: true } }
+    kit.Look { name: "line-words", is: kit.Style { row: true, wrap: true, gap: 8, align: .Baseline } }
+    kit.Look { name: "line-text", is: kit.Style { text: .Body, ink: .Muted } }
+    kit.Look { name: "reactions", is: kit.Style { row: true, wrap: true, gap: 4, align: .Center, pad: kit.sides(0, 2) } }
+    kit.Look { name: "reaction", is: CHIP }
+    kit.Look { name: "reaction-mine", is: kit.Style { bg: .Selected, line: .AccentText, strong: true, ..CHIP } }
+    kit.Look { name: "reaction-add", is: kit.Style { row: true, w: .Px(32), h: .Px(24), align: .Center, justify: .Center, radius: .Full, ink: .Muted, hover: kit.OVER, pressed: kit.DOWN } }
+    kit.Look { name: "reaction-count", is: kit.Style { text: .Small } }
+    kit.Look { name: "reactors", is: kit.Style { w: .Fill, max_h: 320, scroll: true, gap: 2 } }
+    kit.Look { name: "reactor", is: kit.Style { row: true, w: .Fill, h: .Px(44), gap: 12, align: .Center } }
+    kit.Look { name: "quick", is: QUICK }
+    kit.Look { name: "quick-large", is: kit.Style { w: .Px(36), h: .Px(36), text: .Title, ..QUICK } }
+    kit.Look { name: "menu-quick", is: kit.Style { row: true, w: .Fill, gap: 4, pad: kit.sides(4, 4), justify: .Between } }
+    kit.Look { name: "emoji-list", is: kit.Style { w: .Px(356), h: .Px(320), scroll: true } }
+    kit.Look { name: "emoji-row", is: kit.Style { row: true, w: .Fill, gap: 2 } }
+    kit.Look { name: "emoji-title", is: kit.Style { w: .Fill, pad: kit.Pad { t: 12, r: 4, b: 4, l: 4 }, text: .Small, strong: true, ink: .Muted } }
+    kit.Look { name: "emoji-cell", is: kit.Style { row: true, w: .Px(36), h: .Px(36), align: .Center, justify: .Center, radius: .Md, text: .Title, hover: kit.OVER, pressed: kit.DOWN } }
     kit.Look { name: "message-side", is: kit.Style { w: .Px(40), align: .Center } }
     kit.Look { name: "message-late", is: kit.Style { h: .Px(22), pad: kit.Pad { t: 4 }, text: .Small, ink: .Muted, reveal: true } }
     kit.Look { name: "message-body", is: kit.Style { w: .Fill, gap: 4, align: .Start } }
@@ -25,12 +55,6 @@ pub fn looks() -> Vec<kit.Look> { [
     kit.Look { name: "message-mark", is: kit.Style { text: .Small, ink: .Muted } }
     kit.Look { name: "message-waits", is: kit.Style { gap: 4, align: .Start, ink: .Muted } }
     kit.Look { name: "message-again", is: kit.Style { row: true, gap: 8, align: .Center } }
-    kit.Look { name: "message-tools", is: kit.Style { row: true, pad: kit.all(2), gap: 2, bg: .Raised, line: .Line, radius: .Md, pin: .TopEnd, reveal: true } }
-    kit.Look { name: "text", is: kit.Style { max_w: 720, text: .Read } }
-    kit.Look { name: "code", is: kit.Style { max_w: 720, pad: kit.sides(12, 8), radius: .Md, bg: .Field, text: .Label } }
-    kit.Look { name: "quote", is: kit.Style { max_w: 720, pad: kit.Pad { l: 12 }, gap: 4, ink: .Muted, text: .Read } }
-    kit.Look { name: "bullets", is: kit.Style { max_w: 720, pad: kit.Pad { l: 20 }, text: .Read } }
-    kit.Look { name: "bullet", is: kit.Style {} }
     kit.Look { name: "picture", is: kit.Style { radius: .Lg, bg: .Field } }
     kit.Look { name: "picture-image", is: kit.Style { radius: .Lg } }
     kit.Look { name: "file-both", is: kit.Style { row: true, w: .Fill, max_w: 364, gap: 8, align: .Center } }
@@ -40,16 +64,37 @@ pub fn looks() -> Vec<kit.Look> { [
 
     kit.Look { name: "editor", is: kit.Style { w: .Fill, gap: 8, pad: kit.sides(0, 4) } }
     kit.Look { name: "editor-text", is: kit.Style { w: .Fill, min_h: 44, max_h: 320, pad: kit.sides(12, 10), radius: .Md, bg: .Field, line: .Outline, text: .Read, ink: .Text } }
-    kit.Look { name: "composer-pane", is: kit.Style { w: .Fill, pad: kit.Pad { t: 0, r: 16, b: 16, l: 16 } } }
+    kit.Look { name: "composer-pane", is: kit.Style { w: .Fill, pad: kit.Pad { t: 0, r: 16, b: 4, l: 16 }, gap: 4 } }
     kit.Look { name: "composer-held", is: kit.Style { row: true, w: .Fill, min_h: 48, pad: kit.sides(16, 12), gap: 12, align: .Center, bg: .Field, radius: .Lg, ink: .Muted } }
     kit.Look { name: "composer-why", is: kit.Style { w: .Fill, text: .Body, ink: .Muted } }
     kit.Look { name: "composer", is: kit.Style { w: .Fill, bg: .Field, line: .Outline, radius: .Lg } }
     kit.Look { name: "composer-row", is: kit.Style { row: true, w: .Fill, pad: kit.all(4), gap: 4, align: .End } }
+    kit.Look { name: "formats", is: kit.Style { row: true, gap: 2, pad: kit.sides(4, 2) } }
+    kit.Look { name: "suggestions", is: kit.Style { w: .Px(360), pad: kit.all(4), bg: .Raised, radius: .Lg, shadow: 1 } }
+    kit.Look { name: "suggestion", is: OFFER }
+    kit.Look { name: "suggestion-here", is: kit.Style { bg: .Selected, ..OFFER } }
+    kit.Look { name: "suggestion-name", is: kit.Style { text: .Label, ink: .Text, cut: true } }
+    kit.Look { name: "suggestion-more", is: kit.Style { w: .Fill, text: .Small, ink: .Muted, cut: true } }
     kit.Look { name: "composer-text", is: kit.Style { w: .Fill, min_h: 36, max_h: 240, pad: kit.sides(4, 7), text: .Read, ink: .Text } }
     kit.Look { name: "composer-files", is: kit.Style { row: true, w: .Fill, pad: kit.all(8), gap: 8, wrap: true } }
-    kit.Look { name: "attached", is: kit.Style { row: true, w: .Px(280), h: .Px(64), pad: kit.all(8), gap: 8, align: .Center, radius: .Md, bg: .Panel, line: .Line } }
+    kit.Look { name: "attached", is: ATTACHED }
+    kit.Look { name: "attached-gone", is: kit.Style { ink: .Muted, line: .DangerText, ..ATTACHED } }
     kit.Look { name: "attached-picture", is: kit.Style { radius: .Sm } }
 
+    kit.Look { name: "composer-count", is: kit.Style { pad: kit.Pad { r: 12, b: 6, l: 12 }, text: .Small, ink: .Muted } }
+    kit.Look { name: "answer-bar", is: kit.Style { row: true, w: .Fill, h: .Px(40), pad: kit.sides(12, 0), gap: 8, align: .Center, ink: .Muted } }
+    kit.Look { name: "answer-to", is: kit.Style { w: .Fill, text: .Label, cut: true } }
+    kit.Look { name: "answer-call", is: kit.Style { row: true, h: .Px(32), gap: 8, align: .Center, text: .Small, ink: .Muted } }
+    kit.Look { name: "writers", is: kit.Style { row: true, w: .Fill, h: .Px(20), pad: kit.sides(4, 0), gap: 6, align: .Center, text: .Small, ink: .Muted, cut: true } }
+    kit.Look { name: "writers-dots", is: kit.Style { w: .Px(6), h: .Px(6), radius: .Full, bg: .Muted } }
+    kit.Look { name: "targets", is: kit.Style { w: .Fill, max_h: 280, scroll: true } }
+    kit.Look { name: "leave-address", is: kit.Style { w: .Fill, pad: kit.sides(12, 8), radius: .Md, bg: .Field, text: .Body, ink: .Muted, max_h: 160, scroll: true } }
+    kit.Look { name: "leave-host", is: kit.Style { ink: .Text, strong: true } }
+    kit.Look { name: "pins-button", is: kit.Style { row: true } }
+    kit.Look { name: "pins-dot", is: kit.Style { w: .Px(8), h: .Px(8), radius: .Full, bg: .Accent, pin: .TopEnd } }
+    kit.Look { name: "pins-list", is: kit.Style { w: .Fill, h: .Fill, pad: kit.all(8), gap: 8, scroll: true } }
+    kit.Look { name: "pinned", is: kit.Style { w: .Fill, pad: kit.all(12), gap: 4, radius: .Lg, line: .Line } }
+    kit.Look { name: "pinned-text", is: kit.Style { w: .Fill, text: .Body, ink: .Text } }
     kit.Look { name: "dialog-quote", is: kit.Style { w: .Fill, pad: kit.sides(12, 8), radius: .Md, bg: .Field, text: .Body, max_h: 120, scroll: true } }
     kit.Look { name: "viewer", is: kit.Style { w: .Fill, h: .Fill, bg: .Media, ink: .OnMedia, align: .Center } }
     kit.Look { name: "viewer-head", is: kit.Style { row: true, w: .Fill, h: .Px(48), pad: kit.sides(16, 0), gap: 8, align: .Center } }
@@ -57,3 +102,5 @@ pub fn looks() -> Vec<kit.Look> { [
     kit.Look { name: "viewer-button", is: VIEWER_BUTTON }
     kit.Look { name: "viewer-image", is: kit.Style { w: .Fill, h: .Fill } }
 ] }
+
+const OFFER: kit.Style = kit.Style { row: true, w: .Fill, min_h: 36, pad: kit.sides(8, 4), gap: 8, align: .Center, radius: .Md, hover: kit.OVER, pressed: kit.DOWN }
