@@ -258,6 +258,7 @@ await step('the server goes away and comes back, and a message written meanwhile
 await step('sign out', async () => {
   await press(till, 'Dein Konto')
   await press(till, 'Abmelden')
+  await till.getByRole('dialog').getByRole('button', { name: 'Abmelden', exact: true }).click()
   await control(till, 'Anmelden').waitFor()
 })
 assert.deepEqual(problems, [])
