@@ -25,7 +25,7 @@ priv fn texts(mut s: srv.live.Stage, who: srv.live.Actor, room: model.Id<model.R
     out
 }
 
-test "a stranger's request takes three messages without links, mentions and answers with anything else" {
+test "MSG-170 a stranger's request takes three messages without links, mentions and answers with anything else" {
     provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
         let s = srv.live.Stage.open([srv.post.tables(), srv.links.tables()])?
         let (till, rafi) = (s.till.clone(), s.rafi.clone())
@@ -46,7 +46,7 @@ test "a stranger's request takes three messages without links, mentions and answ
     }
 }
 
-test "what a blocked person writes stays with them, also after the block" {
+test "ACC-193 what a blocked person writes stays with them, also after the block" {
     provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
         let s = srv.live.Stage.open([srv.post.tables(), srv.links.tables()])?
         let (till, eva) = (s.till.clone(), s.eva.clone())
@@ -94,7 +94,7 @@ test "after a no the asker writes on alone, and a second thought shows the reque
     }
 }
 
-test "the list hears which message is the newest when the last one is deleted" {
+test "MSG-167 the list hears which message is the newest when the last one is deleted" {
     provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
         let s = srv.live.Stage.open([srv.post.tables(), srv.links.tables()])?
         let (till, eva) = (s.till.clone(), s.eva.clone())

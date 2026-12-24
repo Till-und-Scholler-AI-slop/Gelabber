@@ -11,6 +11,7 @@ import { dropShare, takeShare, told as toldBy } from './share.js'
 import { calls } from './call.js'
 import { media } from './media.js'
 import { notices } from './notices.js'
+import { touches, watches } from './touch.js'
 
 // By `Kind.code`.
 const TAGS = [
@@ -188,6 +189,7 @@ export async function start(root, wasm, { carry = {}, begin = {}, again = null, 
     const kind = el._typing
     el.type = el._secret ? 'password' : kind === 'date' || kind === 'time' ? kind : 'text'
     if (kind === 'number' || kind === 'code') el.inputMode = 'numeric'
+    if (kind === 'url') el.inputMode = 'url'
     if (kind === 'code') el.autocomplete = 'one-time-code'
     if (kind === 'search') { el.role = 'searchbox'; el.enterKeyHint = 'search'; hinted(el) }
   }
@@ -844,6 +846,7 @@ export async function start(root, wasm, { carry = {}, begin = {}, again = null, 
     },
     Call: theCall.order,
     ...theNotices.orders,
+    ...touches(tell),
     ...media(tell).orders,
     ...carry,
   }
@@ -1239,6 +1242,7 @@ export async function start(root, wasm, { carry = {}, begin = {}, again = null, 
       passkeys: !!globalThis.PublicKeyCredential,
       shares: !!navigator.share,
       scans: scans(),
+      watches: watches(),
       dropper: 'EyeDropper' in window, bright: matchMedia('(dynamic-range: high)').matches && CSS.supports('dynamic-range-limit', 'standard'),
       screens: !!navigator.mediaDevices?.getDisplayMedia,
       fills: !!document.fullscreenEnabled,

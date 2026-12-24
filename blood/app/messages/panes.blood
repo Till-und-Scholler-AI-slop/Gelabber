@@ -156,9 +156,9 @@ fn pinned(c: app.base.Core, m: model.Message, mut b: view.Build<Msg>) {
     b.el(.Row, "message-head") { mut b =>
         b.words(.Para, "message-name", c.writer(m.author, m.hook))
         if c.kind_of(m.author, m.hook) is .Some(kind) { kit.chip(mut b, kind) }
-        let at = lang.Moment.at(m.made_ms, c.zone_min)
+        let at = c.moment(m.made_ms)
         b.enter(view.Node { kind: .Time, look: "message-time", label: at.full(c.language) })
-        b.run(at.day_name(c.language, lang.Moment.at(c.now_ms, c.zone_min)))
+        b.run(at.day_name(c.language, c.moment(c.now_ms)))
         b.leave()
     }
     if !m.text.is_empty() { b.words(.Para, "pinned-text", mark.short_lines(m.text, c)) }

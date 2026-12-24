@@ -34,6 +34,9 @@ pub struct State {
     cards: Map<model.Id<model.User>, Kept> = Map.new()
     /// The picture of a card that is shown large.
     large: Option<model.Id<model.User>> = .None
+    /// The badge of a card whose meaning is written under it, by its sign.
+    badge: str = ""
+    rest: Rest = Rest {}
 }
 
 @derive(Eq, Show)
@@ -60,6 +63,7 @@ pub enum Msg {
     CopyCode
     CopyLink
     CopyName(model.Id<model.User>)
+    Mention(model.Id<model.User>)
     NewCode
     /// For how many minutes; 0 until it is changed.
     Mode { mode: model.Mode, minutes: i64 }
@@ -68,6 +72,7 @@ pub enum Msg {
     LetCard
     Edit(Change)
     Enlarge(model.Id<model.User>)
+    Badge(str)
     Unlarge
     /// Opens one's own profile for this server.
     Here(model.Id<model.Server>)
@@ -175,10 +180,12 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
         .CopyCode => copy(s.code, mut c)
         .CopyLink => copy(link(c, s.code), mut c)
         .CopyName(user) => { if c.people.get_view(user) is .Some(u) { copy(u.username.clone(), mut c) } }
+        .Mention(user) => c.news.push(.Mention(user))
         .NewCode => c.ask(.People(.Code { fresh: true }))
         .Mode { mode, minutes } => c.ask(.People(.Mode { mode, until_ms: if minutes == 0 { .None } else { .Some(c.now_ms + minutes * MINUTE_MS) } }))
         .Edit(x) => change(mut s.edit, move x, mut c)
         .Enlarge(id) => s.large = .Some(id)
+        .Badge(sign) => s.badge = if s.badge == sign { "" } else { move sign }
         .Unlarge => s.large = .None
         .Here(server) => {
             s.edit.server = .Some(server)
@@ -241,6 +248,7 @@ fn save(mut s: State, mut c: app.base.Core) {
 }
 
 pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
+    hear_rest(mut s.rest, news, mut c)
     if hear_profile(mut s, news, mut c) { return }
     if news is .Went | .Started { went_profile(mut s, mut c) }
     match news {

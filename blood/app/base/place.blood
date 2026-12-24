@@ -92,6 +92,8 @@ pub enum Side {
     Listing(model.Id<model.Server>)
     /// The conversation of a voice channel.
     Chat
+    /// What is saved and what is scheduled.
+    Later
 }
 
 /// A whole address. `mark` is what stood behind `#`, `find` what a list there is searched for. `message` is the
@@ -249,6 +251,7 @@ pub fn Side.name(s: Side) -> str {
         .Profile(id) => "profile-${id.n}"
         .Listing(id) => "server-${id.n}"
         .Chat => "chat"
+        .Later => "later"
     }
 }
 
@@ -260,6 +263,7 @@ pub fn Side.of(name: str) -> Option<Side> {
         "search" => .Some(.Search)
         "inbox" => .Some(.Inbox)
         "chat" => .Some(.Chat)
+        "later" => .Some(.Later)
         _ => {
             let (what, n) = cut(name, "-")
             if number(n) <= 0 { return .None }

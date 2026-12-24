@@ -1,0 +1,365 @@
+/// What the screens for polls, saved and scheduled messages keep, and what their buttons do. What is saved
+/// and what waits stands in `app.base.Later`.
+namespace app.later
+
+/// A message that is ready to go, but at a time.
+@derive(Eq, Show)
+pub struct Plan { room: model.Id<model.Room>, text: str, files: Vec<model.Id<model.File>> = [], answers: Option<model.Message.Answer> = .None }
+
+/// What a time is asked for.
+pub enum Purpose { Remind(model.Id<model.Message>), Send(Plan), Move(model.Id<model.Scheduled>) }
+
+/// The dialog that asks for a time. `pick` counts the offered times; the last one is any other.
+pub struct When {
+    of: Purpose
+    pick: u64 = 0
+    date: str
+    clock: str
+    /// The text of a scheduled message that is changed.
+    text: str = ""
+    key: str = ""
+    wrong: Option<model.Refusal> = .None
+    busy: bool = false
+}
+
+/// A poll that somebody writes.
+pub struct Asking {
+    room: model.Id<model.Room>
+    key: str
+    question: str = ""
+    options: Vec<str> = ["", ""]
+    many: bool = false
+    hours: u64 = 1
+    wrong: Option<model.Refusal> = .None
+    busy: bool = false
+}
+
+/// Who picked an answer. `people` is absent until the server said it.
+pub struct Voters { id: model.Id<model.Message>, option: u64, answer: str, people: Option<Vec<model.Id<model.User>>> = .None, blocked: i64 = 0, failed: Option<model.Refusal> = .None }
+
+pub struct State {
+    when: Option<When> = .None
+    asking: Option<Asking> = .None
+    voters: Option<Voters> = .None
+    /// The pane shows what is scheduled, not what is saved.
+    planned: bool = false
+    /// The saved messages themselves, absent until the server sent them.
+    rows: Option<Vec<model.Message>> = .None
+    failed: Option<model.Refusal> = .None
+    /// The time that a running poll has left is written anew every minute.
+    ticks: bool = false
+}
+
+@derive(Eq, Show)
+pub enum Msg {
+    Flip
+    Tab(u64)
+    /// The pane with what is scheduled.
+    Planned
+    Reload
+    Save(model.Id<model.Message>)
+    Unsave(model.Id<model.Message>)
+    /// The reminder is dealt with; the message stays saved.
+    Done(model.Id<model.Message>)
+    Remind(model.Id<model.Message>)
+    Plan(Plan)
+    Move(model.Id<model.Scheduled>)
+    SendNow(model.Id<model.Scheduled>)
+    Drop(model.Id<model.Scheduled>)
+    Show { room: model.Id<model.Room>, message: model.Id<model.Message> }
+    Pick(u64)
+    Date { text: str }
+    Clock { text: str }
+    Text { text: str }
+    Do
+    Shut
+    Ask
+    Question { text: str }
+    Option { at: u64, text: str }
+    AddOption
+    DropOption(u64)
+    Many
+    Hours(u64)
+    Start
+    Vote { id: model.Id<model.Message>, option: u64 }
+    Voters { id: model.Id<model.Message>, option: u64 }
+    End(model.Id<model.Message>)
+}
+
+impl view.Typed for Msg {
+    fn with_text(move m: Msg, text: str) -> Msg {
+        match m {
+            .Date { .. } => .Date { text: text.clone() }
+            .Clock { .. } => .Clock { text: text.clone() }
+            .Text { .. } => .Text { text: text.clone() }
+            .Question { .. } => .Question { text: text.clone() }
+            .Option { at, .. } => .Option { at, text: text.clone() }
+            _ => m
+        }
+    }
+}
+
+const TICK: str = "later.tick"
+
+/// Whether somebody may start a poll there. An unanswered request takes nothing but text.
+pub fn may_start(c: app.base.Core, room: model.Id<model.Room>) -> bool { c.may(room, .Write(rights.Letter { plain: false })) }
+
+fn ask_all(mut s: State, question: str, mut c: app.base.Core) { if c.room is .Some(r) && may_start(c, r) { s.asking = .Some(Asking { room: r, key: c.key(), question: question.clone() }) } }
+
+pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
+    match m {
+        .Flip => c.flip_side(.Later)
+        .Tab(i) => s.planned = i == 1
+        .Planned => {
+            s.planned = true
+            if c.side != .Some(.Later) { c.flip_side(.Later) }
+        }
+        .Reload => load(mut s, mut c)
+        .Save(id) => c.ask(.Later(.Save { message: id }))
+        .Unsave(id) => c.ask(.Later(.Unsave { message: id }))
+        .Done(id) => c.ask(.Later(.Remind { message: id, at_ms: .None }))
+        .Remind(id) => {
+            let old: Option<i64> = match c.later.saved_at(id) { .Some(x) => if x.due { .None } else { x.remind_ms }, .None => .None }
+            s.when = .Some(open_when(c, .Remind(id), old))
+        }
+        .Plan(p) => {
+            let w = open_when(c, .Send(p.clone()), .None)
+            w.key = c.key()
+            s.when = .Some(move w)
+        }
+        .Move(id) => {
+            let .Some(old) = c.later.planned(id) else { return }
+            let w = open_when(c, .Move(id), .Some(std.num.max(old.at_ms, c.now_ms + HOUR_MS)))
+            w.text = old.text.clone()
+            s.when = .Some(move w)
+        }
+        .SendNow(id) => c.ask(.Later(.SendNow { id }))
+        .Drop(id) => c.ask(.Later(.Drop { id }))
+        .Show { room, message } => c.open_message(room, message)
+        .Pick(i) => with_when(mut s) { mut w => w.pick = i }
+        .Date { text } => with_when(mut s) { mut w => w.date = text.clone() }
+        .Clock { text } => with_when(mut s) { mut w => w.clock = text.clone() }
+        .Text { text } => with_when(mut s) { mut w => w.text = text.clone() }
+        .Do => finish(mut s, mut c)
+        .Shut => {
+            s.when = .None
+            s.asking = .None
+            s.voters = .None
+        }
+        .Ask => ask_all(mut s, "", mut c)
+        .Question { text } => with_poll(mut s) { mut a => a.question = text.clone() }
+        .Option { at, text } => with_poll(mut s) { mut a => if at < a.options.len() { a.options[at] = text.clone() } }
+        .AddOption => with_poll(mut s) { mut a => if a.options.len() < model.POLL_OPTIONS_MOST { a.options.push("") } }
+        .DropOption(at) => with_poll(mut s) { mut a => { let _ = a.options.try_remove(at) } }
+        .Many => with_poll(mut s) { mut a => a.many = !a.many }
+        .Hours(i) => with_poll(mut s) { mut a => a.hours = i }
+        .Start => start(mut s, mut c)
+        .Vote { id, option } => vote(id, option, mut c)
+        .Voters { id, option } => {
+            let .Some(p) = poll_at(c, id) else { return }
+            if option >= p.options.len() { return }
+            s.voters = .Some(Voters { id, option, answer: p.options[option].clone() })
+            c.ask(.Poll(.Voters { id, option }))
+        }
+        .End(id) => c.ask(.Poll(.End { id }))
+    }
+}
+
+/// Whether the first word of a typed command opens the dialog for a poll.
+pub fn ask_poll(mut s: State, move question: str, mut c: app.base.Core) {
+    let .Some(r) = c.room else { return }
+    s.asking = .Some(Asking { room: r, key: c.key(), question: move question })
+}
+
+fn with_when(mut s: State, change: (mut When) -> ()) {
+    let .Some(w) = std.mem.replace(mut s.when, .None) else { return }
+    change(mut w)
+    w.wrong = .None
+    s.when = .Some(move w)
+}
+
+fn with_poll(mut s: State, change: (mut Asking) -> ()) {
+    let .Some(a) = std.mem.replace(mut s.asking, .None) else { return }
+    change(mut a)
+    a.wrong = .None
+    s.asking = .Some(move a)
+}
+
+fn finish(mut s: State, mut c: app.base.Core) {
+    let .Some(w) = std.mem.replace(mut s.when, .None) else { return }
+    if w.busy {
+        s.when = .Some(move w)
+        return
+    }
+    let most = if w.of is .Remind(_) { model.REMIND_MOST_MS } else { model.SCHEDULE_MOST_MS }
+    match moment(c, w) {
+        .None => w.wrong = .Some(.Bad { field: .Time, why: .Wrong })
+        .Some(at) => match try model.check_later(at, c.now_ms, most) {
+            .Err(r) => w.wrong = .Some(r.clone())
+            .Ok(_) => {
+                w.busy = true
+                match w.of {
+                    .Remind(id) => c.ask(.Later(.Remind { message: id, at_ms: .Some(at) }))
+                    .Send(p) => c.ask(.Later(.Schedule { key: w.key.clone(), room: p.room, text: p.text.clone(), files: p.files.clone(), answers: p.answers.clone(), at_ms: at }))
+                    .Move(id) => c.ask(.Later(.Change { id, text: w.text.clone(), at_ms: at }))
+                }
+            }
+        }
+    }
+    s.when = .Some(move w)
+}
+
+fn start(mut s: State, mut c: app.base.Core) {
+    let .Some(a) = std.mem.replace(mut s.asking, .None) else { return }
+    if !a.busy {
+        // An empty field at the end is no answer that somebody forgot.
+        let options: Vec<str> = []
+        for o in a.options { if !o.trim().is_empty() { options.push(o.clone()) } }
+        match try model.Poll.fresh(a.question, options, a.many, model.POLL_HOURS[a.hours], c.now_ms) {
+            .Err(r) => a.wrong = .Some(r.clone())
+            .Ok(p) => {
+                a.busy = true
+                c.ask(.Poll(.Start { key: a.key.clone(), room: a.room, question: p.question.clone(), options: p.options.clone(), many: a.many, hours: model.POLL_HOURS[a.hours] }))
+            }
+        }
+    }
+    s.asking = .Some(move a)
+}
+
+fn poll_at(c: app.base.Core, id: model.Id<model.Message>) -> Option<model.Poll> {
+    let .Some(r) = c.room else { return .None }
+    let .Some(h) = c.histories.get_view(r) else { return .None }
+    match h.at(id) { .Some(m) => m.poll, .None => .None }
+}
+
+/// Picks an answer, or takes it back. The own picks show at once; the counts come from the server.
+fn vote(id: model.Id<model.Message>, option: u64, mut c: app.base.Core) {
+    let .Some(p) = poll_at(c, id) else { return }
+    if p.ended { return }
+    let had = c.later.picks(id, p)
+    let picks: Vec<u64> = if p.many { had.clone() } else { [] }
+    if had.contains(option) { picks.retain { x => x != option } } else { picks.push(option) }
+    picks.sort()
+    c.later.voting.insert(id, picks.clone())
+    c.rev += 1
+    c.ask(.Poll(.Vote { id, picks: move picks }))
+}
+
+fn load(mut s: State, mut c: app.base.Core) {
+    s.failed = .None
+    c.ask(.Later(.Read))
+}
+
+pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
+    match news {
+        .Went => { if c.side == .Some(.Later) && s.rows is .None { load(mut s, mut c) } }
+        .Opened(_) => tick(mut s, mut c)
+        .StartPoll { question } => ask_all(mut s, question, mut c)
+        .Event(.Message(.New { .. })) => tick(mut s, mut c)
+        .Event(.Message(.Edited(m))) => { if s.rows is .Some(rows) { s.rows = .Some(rows.map { x => if x.id == m.id { m.clone() } else { x.clone() } }) } }
+        .Event(.Message(.Deleted { id, .. })) => { if s.rows is .Some(rows) { s.rows = .Some(rows.filter { x => x.id != id }) } }
+        .Timer { tag } => {
+            if tag != TICK { return }
+            s.ticks = false
+            c.rev += 1
+            tick(mut s, mut c)
+        }
+        // `app.notify` announces a reminder of a message that is still there.
+        .Event(.Later(.Due { message, .. })) => {
+            if message is .None { c.say(c.t(lang.later.REMINDED_GONE)) }
+            if s.rows is .Some(_) { load(mut s, mut c) }
+        }
+        .Event(.Later(.Saved(x))) => {
+            let known = if s.rows is .Some(rows) { rows.any({ m => m.id == x.message }) } else { true }
+            if !known { load(mut s, mut c) }
+        }
+        .Yes { command: .Message(.Read { .. }), .. } => tick(mut s, mut c)
+        .Yes { command: .Later(l), reply } => answered(mut s, l, reply, mut c)
+        .Yes { command: .Poll(p), reply } => {
+            if p is .Start { .. } { s.asking = .None }
+            if p is .Vote { id, picks } { voted(id, picks, mut c) }
+            if p is .Voters { id, option } && reply is .Poll(.Voters { people, blocked }) && s.voters is .Some(v) && v.id == id && v.option == option {
+                let ids: Vec<model.Id<model.User>> = []
+                for u in people {
+                    c.meet(u)
+                    ids.push(u.id)
+                }
+                s.voters = .Some(Voters { people: .Some(move ids), blocked, ..v.clone() })
+            }
+        }
+        .No { command: .Later(l), refusal } => refused(mut s, l, refusal, mut c)
+        .No { command: .Poll(p), refusal } => {
+            match p {
+                .Start { .. } => {
+                    if s.asking is .Some(a) { s.asking = .Some(Asking { wrong: .Some(refusal.clone()), busy: false, ..a.clone() }) }
+                }
+                .Vote { id, picks } => {
+                    voted(id, picks, mut c)
+                    c.fault(c.why(refusal))
+                }
+                .Voters { .. } => { if s.voters is .Some(v) { s.voters = .Some(Voters { failed: .Some(refusal.clone()), ..v.clone() }) } }
+                .End { .. } => c.fault(c.why(refusal))
+            }
+        }
+        .SignedOut => s = State {}
+        _ => {}
+    }
+}
+
+/// The server has the last word on what this person picked, unless they picked again meanwhile.
+fn voted(id: model.Id<model.Message>, picks: Vec<u64>, mut c: app.base.Core) {
+    if c.later.voting.get_view(id) is .Some(now) && now == picks {
+        let _ = c.later.voting.remove(id)
+        c.rev += 1
+    }
+}
+
+fn answered(mut s: State, l: model.Later.Command, reply: model.Reply, mut c: app.base.Core) {
+    match l {
+        .Read => {
+            if reply is .Later(.Saved { messages, people }) {
+                for u in people { c.meet(u) }
+                s.rows = .Some(messages.clone())
+            }
+        }
+        .Schedule { room, at_ms, .. } => {
+            s.when = .None
+            c.news.push(.Planned(room))
+            c.say(lang.later.will_send(c.language, c.soon(at_ms)))
+        }
+        .Change { .. } => s.when = .None
+        .Remind { at_ms, .. } => {
+            if at_ms is .Some(at) {
+                s.when = .None
+                c.say(lang.later.remind_at(c.language, c.soon(at)))
+            }
+        }
+        _ => {}
+    }
+}
+
+fn refused(mut s: State, l: model.Later.Command, why: model.Refusal, mut c: app.base.Core) {
+    if l is .Read {
+        s.failed = .Some(why.clone())
+        return
+    }
+    if l is .Schedule { .. } | .Change { .. } | .Remind { at_ms: .Some(_), .. } && s.when is .Some(w) {
+        s.when = .Some(When { wrong: .Some(why.clone()), busy: false, ..w.clone() })
+        return
+    }
+    c.fault(reason(c, l is .Save { .. }, why))
+}
+
+fn reason(c: app.base.Core, saving: bool, why: model.Refusal) -> str {
+    if why is .Denied(.TooMany) { return c.t(if saving { lang.later.SAVED_FULL } else { lang.later.PLANNED_FULL }) }
+    c.why(why)
+}
+
+fn tick(mut s: State, mut c: app.base.Core) {
+    if s.ticks { return }
+    let .Some(r) = c.room else { return }
+    let .Some(h) = c.histories.get_view(r) else { return }
+    if !h.rows.any({ x => x.message.poll is .Some(p) && !p.ended }) { return }
+    s.ticks = true
+    c.fx.push(.After { tag: TICK.clone(), ms: 60_000 })
+}

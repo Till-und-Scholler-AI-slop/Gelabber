@@ -6,21 +6,21 @@ pub const OUTAGE: lang.Text = lang.Text { de: "Störung", en: "Outage" }
 pub const CLOSE_NOTICE: lang.Text = lang.Text { de: "Hinweis schließen", en: "Close notice" }
 
 /// The first line of a notice: what it is, and when.
-pub fn notice_title(l: model.Language, kind: model.Notice.Kind, starts_ms: Option<i64>, ends_ms: Option<i64>, now: lang.Moment, zone_min: i64) -> str {
+pub fn notice_title(l: model.Language, kind: model.Notice.Kind, starts_ms: Option<i64>, ends_ms: Option<i64>, now: lang.Moment, zone: lang.Zone) -> str {
     let .Some(start) = starts_ms else { return if kind is .Outage { OUTAGE.to(l) } else { MAINTENANCE.to(l) } }
-    let a = lang.Moment.at(start, zone_min)
+    let a = zone.at(start)
     if kind is .Outage {
-        return match l { .German => "Störung seit dem ${a.short_date(l, now)}, ${a.clock()} Uhr", .English => "Outage since ${a.short_date(l, now)}, ${a.clock()}" }
+        return match l { .German => "Störung seit dem ${a.short_date(l, now)}, ${a.oclock(l)}", .English => "Outage since ${a.short_date(l, now)}, ${a.clock()}" }
     }
     let .Some(end) = ends_ms else {
-        return match l { .German => "Geplante Wartung am ${a.short_date(l, now)} ab ${a.clock()} Uhr", .English => "Scheduled maintenance on ${a.short_date(l, now)} from ${a.clock()}" }
+        return match l { .German => "Geplante Wartung am ${a.short_date(l, now)} ab ${a.oclock(l)}", .English => "Scheduled maintenance on ${a.short_date(l, now)} from ${a.clock()}" }
     }
-    let z = lang.Moment.at(end, zone_min)
+    let z = zone.at(end)
     if a.day_number == z.day_number {
-        return match l { .German => "Geplante Wartung am ${a.short_date(l, now)}, ${a.clock()} bis ${z.clock()} Uhr", .English => "Scheduled maintenance on ${a.short_date(l, now)}, ${a.clock()} to ${z.clock()}" }
+        return match l { .German => "Geplante Wartung am ${a.short_date(l, now)}, ${a.clock()} bis ${z.oclock(l)}", .English => "Scheduled maintenance on ${a.short_date(l, now)}, ${a.clock()} to ${z.clock()}" }
     }
     match l {
-        .German => "Geplante Wartung vom ${a.short_date(l, now)}, ${a.clock()} Uhr, bis ${z.short_date(l, now)}, ${z.clock()} Uhr"
+        .German => "Geplante Wartung vom ${a.short_date(l, now)}, ${a.oclock(l)}, bis ${z.short_date(l, now)}, ${z.oclock(l)}"
         .English => "Scheduled maintenance from ${a.short_date(l, now)}, ${a.clock()}, to ${z.short_date(l, now)}, ${z.clock()}"
     }
 }

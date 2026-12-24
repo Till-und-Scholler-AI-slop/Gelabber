@@ -486,3 +486,10 @@ test "MSG-092 the arrows go through the list of emoji by rows and columns, and S
 
 /// The emoji in the open list that has the focus.
 fn Win.cell(t: Win) -> str { match t.s.play.app.screen.root.at(t.s.desk.focus) { .Some(n) => if n.look == "emoji-cell" { n.words() } else { "" }, .None => "" } }
+
+test "what just happened stands above the field for messages, not over it" {
+    let t = win("planned", 1280.0, 800.0)
+    let .Some(told) = t.find("text", "Wird gesendet: 15:20") else { assert false }
+    let .Some(field) = t.find("field", BOX) else { assert false }
+    assert told.y + told.h < field.y && told.y > field.y - 100.0
+}

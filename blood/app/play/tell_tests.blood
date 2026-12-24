@@ -371,7 +371,7 @@ test "somebody who is blocked pops up nowhere" {
     assert !p.has("Mira Lang · #pläne · Sofa: Um acht?") && chimes(p) == 0
 }
 
-test "MSG-207 friend requests and message requests are told like direct messages, lead to their page and count until they are answered" {
+test "ACC-190 MSG-207 friend requests and message requests are told like direct messages, lead to their page and count until they are answered" {
     let s = sample()
     let mira = s.mira
     let elsewhere = "/s/${s.sofa.n}/c/${s.plans.n}"

@@ -126,13 +126,17 @@ fn row(c: app.base.Core, t: model.Talk, mut b: view.Build<Msg>) {
     let more = b.opens(.Context, key)
     b.enter(view.Node { kind: .Item, look: if here { "talk-here" } else { "talk-row" }, key: view.mix(id.n.to_u64(), 1) | 1, on: [more] })
     let on = b.on(.Press, Msg.Open(id))
-    b.enter(view.Node { kind: .Button, look: "talk-open", flags: if here { view.SELECTED } else { 0 }, label: if badge.is_empty() { title.clone() } else { "$title, ${lang.notify.badge(c.language, badge.count, badge.dot)}" }, hint: line.clone(), on: [on] })
+    let pen = !here && c.drafted.contains(id)
+    let label = if badge.is_empty() { title.clone() } else { "$title, ${lang.notify.badge(c.language, badge.count, badge.dot)}" }
+    if pen { label.push(", ${c.t(lang.servers.DRAFT)}") }
+    b.enter(view.Node { kind: .Button, look: "talk-open", flags: if here { view.SELECTED } else { 0 }, label, hint: line.clone(), on: [on] })
     face(c, t, 32, .Panel, mut b)
     b.el(.Col, "grow") { mut b =>
         b.el(.Row, "talk-top") { mut b =>
             b.words(.Para, if badge.is_empty() { "talk-name" } else { "talk-name-new" }, title)
             if t.pinned_ms is .Some(_) { kit.icon(mut b, "pin", 12) }
-            if c.last.get_view(id) is .Some(m) { b.words(.Para, "talk-time", lang.Moment.at(m.made_ms, c.zone_min).brief(c.language, lang.Moment.at(c.now_ms, c.zone_min))) }
+            if pen { kit.icon(mut b, "edit", 12) }
+            if c.last.get_view(id) is .Some(m) { b.words(.Para, "talk-time", c.moment(m.made_ms).brief(c.language, c.moment(c.now_ms))) }
         }
         if !line.is_empty() { b.words(.Para, "talk-line", line) }
     }
@@ -149,7 +153,7 @@ fn row(c: app.base.Core, t: model.Talk, mut b: view.Build<Msg>) {
 /// The other one's face, or the first letter of a group.
 fn face(c: app.base.Core, t: model.Talk, size: u32, on: kit.On, mut b: view.Build<Msg>) {
     let title = c.title(t.room)
-    let presence: Option<kit.Presence> = match c.partner(t.room.id) { .Some(id) => .Some(app.people.dot(c.social.presence(id))), .None => .None }
+    let presence: Option<kit.Presence> = match c.partner(t.room.id) { .Some(id) => .Some(app.people.dot(c, id)), .None => .None }
     let id = match c.partner(t.room.id) { .Some(user) => user.n, .None => t.room.id.n }
     let picture = match c.partner(t.room.id) { .Some(user) => c.picture(user), .None => "" }
     kit.face(mut b, kit.Face { name: title, id, size, picture, presence, on })
@@ -230,7 +234,7 @@ pub fn draw_members(c: app.base.Core, mut b: view.Build<Msg>) {
         b.enter(view.Node { kind: .Item, look: "person-item", key: view.mix(id.n.to_u64(), 1) | 1, on: [more] })
         let on = b.opens(.Press, app.base.person_card(id))
         b.enter(view.Node { kind: .Button, look: "person", on: [on] })
-        kit.face(mut b, kit.Face { presence: .Some(app.people.dot(c.social.presence(id))), on: .Panel, ..c.face(id, 32) })
+        kit.face(mut b, kit.Face { presence: .Some(app.people.dot(c, id)), on: .Panel, ..c.face(id, 32) })
         b.words(.Para, "person-name", c.person(id))
         b.leave()
         app.text.server_tag(mut b, c, id)

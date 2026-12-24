@@ -26,7 +26,7 @@ fn viewer(s: State, c: app.base.Core, v: Viewer, mut b: view.Build<Msg>) {
     b.el(.Row, "files-head") { mut b =>
         b.el(.Col, "grow") { mut b =>
             b.words(.Para, "files-title", if many { "${f.name} · ${v.at + 1}/${v.all.len()}" } else { f.name.clone() })
-            if v.all[v.at].by is .Some(by) { b.words(.Para, "files-by", "${c.person(by.author)} · ${lang.Moment.at(by.made_ms, c.zone_min).full(c.language)}") }
+            if v.all[v.at].by is .Some(by) { b.words(.Para, "files-by", "${c.person(by.author)} · ${c.moment(by.made_ms).full(c.language)}") }
         }
         if !phone {
             tool(mut b, c.t(lang.files.SMALLER), "minus", v.zoom <= ZOOMS[0], "−", Msg.Zoom(-1))

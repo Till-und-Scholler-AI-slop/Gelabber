@@ -4,7 +4,7 @@ namespace app.contact
 pub fn draw_notice(c: app.base.Core, mut b: view.Build<Msg>) {
     let .Some(n) = c.contact.notice.clone() else { return }
     if !(c.session is .In) || n.over(c.now_ms) || c.kept(CLOSED) == .Some("${n.id.n}") { return }
-    let title = lang.contact.notice_title(c.language, n.kind, n.starts_ms, n.ends_ms, lang.Moment.at(c.now_ms, c.zone_min), c.zone_min)
+    let title = lang.contact.notice_title(c.language, n.kind, n.starts_ms, n.ends_ms, c.moment(c.now_ms), c.zone())
     b.enter(view.Node { kind: .Row, look: if n.kind is .Outage { "notice-danger" } else { "notice" }, key: 73 })
     kit.icon(mut b, if n.kind is .Outage { "warning" } else { "clock" }, 16)
     b.enter(view.Node { kind: .Status, look: "contact-notice" })
@@ -30,7 +30,7 @@ pub fn draw_official(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
             if all.is_empty() { b.el(.Col, "state") { mut b => kit.message(mut b, "shield", c.t(lang.contact.OFFICIAL_NONE), c.t(lang.contact.OFFICIAL_NONE_TEXT)) } }
             b.enter(view.Node { kind: .Col, look: "contact-list" })
             for o in all {
-                let when = lang.Moment.at(o.made_ms, c.zone_min).full(c.language)
+                let when = c.moment(o.made_ms).full(c.language)
                 b.enter(view.Node { kind: .Article, look: "contact-said", label: "${c.t(lang.contact.OPERATORS)}, $when", key: o.id.n.to_u64() })
                 b.words(.Para, "contact-when", when)
                 app.text.draw(mut b, c, o.text, app.text.Reading { key: o.id.n.to_u64() })
@@ -154,7 +154,7 @@ fn draw_entry(s: State, c: app.base.Core, e: model.Feedback, mut b: view.Build<M
         b.words(.Para, "contact-title", c.t(kind_name(e.kind)))
         kit.chip(mut b, c.t(if e.done { lang.contact.DONE } else { lang.contact.OPEN }))
         if e.fresh { kit.chip(mut b, c.t(lang.contact.NEW)) }
-        b.words(.Para, "contact-when", lang.Moment.at(e.made_ms, c.zone_min).full(c.language))
+        b.words(.Para, "contact-when", c.moment(e.made_ms).full(c.language))
     }
     b.words(.Para, "contact-text", e.text)
     if e.picture is .Some(f) && open { b.leaf(view.Node { kind: .Image, look: "contact-shot", href: "/api/files/${f.id.n}", label: c.t(lang.contact.ATTACHED), w: f.width.to_u32(), h: f.height.to_u32() }) }
@@ -183,7 +183,7 @@ pub fn draw_lines<Any: std.Storable>(all: Vec<model.Feedback.Line>, c: app.base.
         b.enter(view.Node { kind: .Item, look: if x.operator { "contact-line" } else { "contact-line-own" }, key: i + 1 })
         b.el(.Row, "contact-head") { mut b =>
             b.words(.Para, "contact-title", if x.operator { if x.by.is_empty() { c.t(lang.contact.OPERATORS) } else { x.by.clone() } } else { author.clone() })
-            b.words(.Para, "contact-when", lang.Moment.at(x.made_ms, c.zone_min).full(c.language))
+            b.words(.Para, "contact-when", c.moment(x.made_ms).full(c.language))
         }
         b.words(.Para, "contact-text", x.text)
         if x.mail is .Some(m) { b.words(.Para, if m is .Failed { "field-error" } else { "field-hint" }, c.t(match m { .Pending => lang.operator.MAIL_PENDING, .Sent => lang.operator.MAIL_SENT, .Failed => lang.operator.MAIL_FAILED })) }

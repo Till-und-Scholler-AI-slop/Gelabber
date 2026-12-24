@@ -33,7 +33,7 @@ fn empty(c: app.base.Core, icon: str, text: lang.Text, mut b: view.Build<Msg>) {
     b.el(.Col, "state") { mut b => kit.message(mut b, icon, c.t(text), "") }
 }
 
-fn date(c: app.base.Core, ms: i64) -> str { lang.Moment.at(ms, c.zone_min).date(c.language) }
+fn date(c: app.base.Core, ms: i64) -> str { c.moment(ms).date(c.language) }
 
 fn bots(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
     let .Some(all) = s.bots else { return kit.skeleton(mut b, 3, true) }

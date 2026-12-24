@@ -98,8 +98,8 @@ pub fn Core.place_name(c: Core, p: model.Notify.Place) -> str {
 
 /// A time of today or of another day, for "bis 15:20".
 pub fn Core.soon(c: Core, ms: i64) -> str {
-    let at = lang.Moment.at(ms, c.zone_min)
-    let today = lang.Moment.at(c.now_ms, c.zone_min)
+    let at = c.moment(ms)
+    let today = c.moment(c.now_ms)
     if at.day_number == today.day_number { at.clock() } else { "${at.day_name(c.language, today)}, ${at.clock()}" }
 }
 

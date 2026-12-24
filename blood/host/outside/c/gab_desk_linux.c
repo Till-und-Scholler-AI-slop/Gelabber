@@ -15,6 +15,7 @@
 #define HAS_X11 1
 #include <xcb/randr.h>
 #include <xcb/xcb.h>
+#include <xcb/xcbext.h>
 #endif
 #include "gab_desk.h"
 
@@ -268,6 +269,25 @@ uint32_t gab_desk_full(void) {
     return 1;
 }
 
+// The one question of MIT-SCREEN-SAVER that we have, so that no library is needed for it.
+uint32_t gab_desk_rests(uint64_t *ms) {
+    static xcb_extension_t saver = {"MIT-SCREEN-SAVER", 0};
+    X x;
+    if (!window(&x)) return 0;
+    const xcb_query_extension_reply_t *has = xcb_get_extension_data(x.c, &saver);
+    if (!has || !has->present) return 0;
+    struct { uint8_t major, minor; uint16_t length; uint32_t drawable; } q = {.drawable = x.root};
+    // XCB writes into the two before the first.
+    struct iovec parts[4] = {{0}};
+    parts[2] = (struct iovec){&q, sizeof q};
+    xcb_protocol_request_t info = {.count = 1, .ext = &saver, .opcode = 1, .isvoid = 0};
+    struct { uint8_t type, state; uint16_t sequence; uint32_t length, window, until, since, events; uint8_t kind, pad[7]; } *r = xcb_wait_for_reply(x.c, xcb_send_request(x.c, 0, parts + 2, &info), NULL);
+    if (r) *ms = r->since;
+    uint32_t ok = r != NULL;
+    free(r);
+    return ok;
+}
+
 uint32_t gab_desk_place(float *out, size_t n) {
     X x;
     if (n < 5 || !window(&x)) return 0;
@@ -344,6 +364,10 @@ uint32_t gab_desk_screens(float *out, size_t n) {
 }
 #else
 void gab_desk_flash(void) {}
+uint32_t gab_desk_rests(uint64_t *ms) {
+    (void)ms;
+    return 0;
+}
 void gab_desk_raise(void) {}
 uint32_t gab_desk_full(void) { return 0; }
 uint32_t gab_desk_place(float *out, size_t n) {

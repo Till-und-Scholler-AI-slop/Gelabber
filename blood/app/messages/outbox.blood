@@ -38,7 +38,7 @@ fn send(mut s: State, room: model.Id<model.Room>, sure: bool, mut c: app.base.Co
     if !ready(s, room) || !may_write(c, room) { return }
     let now = s.drafts.lookup(room) ?? Draft {}
     let files = app.files.pile(s.files, room)
-    let what = plan(converted(c, server_of(c, room), now.text.source()), !files.is_empty(), c.gifs)
+    let what = plan(converted(c, server_of(c, room), now.text.source()), !files.is_empty(), ways(c))
     if run(mut s, what, mut c) { return }
     let words = match what { .Say(x) => x.clone(), _ => "" }
     if !sure {

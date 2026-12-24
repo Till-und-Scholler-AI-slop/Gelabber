@@ -16,6 +16,14 @@ fn Fake.file_act(mut f: Fake, c: model.File.Command) -> model.File.Reply fails {
             f.files.push(new.clone())
             .File(new)
         }
+        .Load { address } => {
+            let url = model.File.clean_address(address)?
+            // The fake web has pictures of the lake and nothing else.
+            if !url.contains("see") { fail .File(.NotWhatItSays) }
+            let new = model.File { id: model.Id<model.File> { n: f.id() }, name: "see.jpg", mime: "image/jpeg", size: 48_200, width: 960, height: 600 }
+            f.files.push(new.clone())
+            .File(new)
+        }
         .Shared { room, kind, before } => f.shared(room, kind, before ?? std.i64.MAX)
         .Links { room, before } => f.links(room, before ?? std.i64.MAX)
         .Newest { server, most } => {

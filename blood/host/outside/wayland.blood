@@ -1,0 +1,134 @@
+/// Whether somebody is at the computer, as a Wayland compositor tells it with `ext-idle-notify-v1`. It knows only
+/// the few messages that this takes.
+namespace host.outside
+
+const DISPLAY: u32 = 1
+const REGISTRY: u32 = 2
+const LISTED: u32 = 3
+const NOTIFIER: u32 = 4
+const SEAT: u32 = 5
+const NOTE: u32 = 6
+
+/// Without input for so long, nobody is there for the moment.
+const STILL_MS: u32 = 30_000
+
+struct Hands {
+    out: std.bytes.Bytes
+    /// Read, but no whole message yet.
+    got: std.bytes.Bytes = std.bytes.Bytes.new()
+    /// The numbers under which the compositor offers them.
+    seat: Option<u32> = .None
+    notifier: Option<(u32, u32)> = .None
+    signs: Vec<host.system.Sign> = []
+    /// It cannot tell, or said something that makes no sense.
+    over: bool = false
+}
+
+/// The socket of the compositor, where there is one.
+pub fn compositor(display: Option<str>, folder: Option<str>) -> Option<str> {
+    let .Some(name) = display else { return .None }
+    if name.is_empty() { return .None }
+    if name.starts_with("/") { return .Some(name.clone()) }
+    if folder is .Some(f) { .Some("$f/$name") } else { .None }
+}
+
+fn put(mut out: std.bytes.Bytes, object: u32, op: u32, args: std.bytes.Bytes) {
+    out.push_u32_le(object)
+    out.push_u32_le((8 + args.len().to_u32()) << 16 | op)
+    out.push_bytes(args.view_of())
+}
+
+fn args(all: Vec<u32>) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.new()
+    for x in all { out.push_u32_le(x) }
+    out
+}
+
+fn Hands.begin() -> Hands {
+    let out = std.bytes.Bytes.new()
+    put(mut out, DISPLAY, 1, args([REGISTRY]))
+    // It answers this once everything it offers is listed.
+    put(mut out, DISPLAY, 0, args([LISTED]))
+    Hands { out: move out }
+}
+
+fn word(d: [u8], at: u64) -> u32 { d[at].to_u32() | d[at + 1].to_u32() << 8 | d[at + 2].to_u32() << 16 | d[at + 3].to_u32() << 24 }
+
+fn padded(n: u64) -> u64 { (n + 3) / 4 * 4 }
+
+fn Hands.hear(mut h: Hands, data: [u8]) {
+    h.got.push_bytes(data)
+    let all = std.mem.replace(mut h.got, std.bytes.Bytes.new())
+    let d = all.view_of()
+    let at: u64 = 0
+    while !h.over && d.len() - at >= 8 {
+        let size = (word(d, at + 4) >> 16).to_u64()
+        if size < 8 { h.over = true }
+        if size < 8 || d.len() - at < size { break }
+        h.message(word(d, at), word(d, at + 4) & 0xffff, d[at + 8..at + size])
+        at += size
+    }
+    h.got.push_bytes(d[at..])
+}
+
+fn Hands.message(mut h: Hands, object: u32, op: u32, d: [u8]) {
+    match (object, op) {
+        (DISPLAY, 0) => h.over = true
+        (REGISTRY, 0) => {
+            if d.len() < 12 { return }
+            let n = word(d, 4).to_u64()
+            if n == 0 || d.len() < 12 + padded(n) { return }
+            let version = word(d, 8 + padded(n))
+            match std.text.from_utf8_lossy(d[8..8 + n - 1]) {
+                "wl_seat" => if h.seat is .None { h.seat = .Some(word(d, 0)) }
+                "ext_idle_notifier_v1" => h.notifier = .Some((word(d, 0), std.num.min(version, 2)))
+                _ => {}
+            }
+        }
+        (LISTED, 0) => {
+            let (.Some(seat), .Some((notifier, version))) = (h.seat, h.notifier) else {
+                h.over = true
+                return
+            }
+            h.bind(notifier, "ext_idle_notifier_v1", version, NOTIFIER)
+            h.bind(seat, "wl_seat", 1, SEAT)
+            // The second version counts input only. For the first a film that keeps the screen on is somebody, too.
+            put(mut h.out, NOTIFIER, version, args([NOTE, STILL_MS, SEAT]))
+            h.signs.push(.Hands { on: true })
+        }
+        (NOTE, _) => h.signs.push(.Hands { on: op == 1 })
+        _ => {}
+    }
+}
+
+fn Hands.bind(mut h: Hands, name: u32, interface: str, version: u32, id: u32) {
+    let a = args([name, interface.len().to_u32() + 1])
+    a.push_str(interface)
+    for _ in interface.len()..padded(interface.len() + 1) { a.push_byte(0) }
+    a.push_u32_le(version)
+    a.push_u32_le(id)
+    put(mut h.out, REGISTRY, 0, a)
+}
+
+/// Tells until `stop` rings or the compositor is gone.
+pub fn watch_hands(path: str, signs: std.sync.Channel<host.system.Sign>, stop: host.net.Bell, window: host.net.Bell) needs { host.net.Pipes, std.sys.Net, std.sys.Poll, std.sys.Unix } {
+    let dialed = try std.sys.Unix.connect(path)
+    let .Ok(fd) = move dialed else { return }
+    let h = Hands.begin()
+    while !h.over {
+        let out = std.mem.replace(mut h.out, std.bytes.Bytes.new())
+        if !out.is_empty() && (try std.sys.Net.send(fd, out.view_of())).is_err() { break }
+        if !h.signs.is_empty() {
+            for s in std.mem.replace(mut h.signs, []) { let _ = signs.try_send(s.clone()) }
+            window.ring()
+        }
+        let .Some(who) = host.dbus.wait_either(fd, stop.hears) else { break }
+        if who is .Other { break }
+        let got = std.bytes.Bytes.new()
+        if ((try std.sys.Net.recv_upto(fd, mut got, 4096)).ok() ?? 0) == 0 { break }
+        h.hear(got.view_of())
+    }
+    std.sys.Net.close_quiet(move fd)
+    let _ = signs.try_send(.Hands { on: false })
+    window.ring()
+}

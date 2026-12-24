@@ -57,6 +57,15 @@ test "MSG-106 MSG-108 a link to a picture, a film or a sound says so, and a film
     }
 }
 
+test "ACC-137 whoever wants only a picture gets no page and no picture of a page" {
+    let sites: Vec<(str, Fetched)> = [("https://a.example/", html("<title>A page</title><meta property=og:image content=/cat.png>")), ("https://a.example/cat.png", picture(30, 20))]
+    provide { std.sys.MemFs, Web(sites) } {
+        std.sys.Fs.make_dir_all("/files")?
+        assert unfold(Link { bare: true, ..link("https://a.example/") }).found is .None && std.sys.Fs.list("/files")?.is_empty()
+        assert unfold(Link { bare: true, ..link("https://a.example/cat.png") }).found is .Some(f) && f.pictures.len() == 1 && f.pictures[0].0 == 11
+    }
+}
+
 test "MSG-111 OPS-156 every step of a redirect is checked, and there are at most three" {
     let page = html("<title>x</title>")
     let sites: Vec<(str, Fetched)> = [

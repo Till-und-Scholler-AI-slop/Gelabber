@@ -1,7 +1,7 @@
 #!/bin/sh
 # usage: tools/live.sh [web|desk] [SERVER] : the client at the real server program, `.out/gelabber` if absent; both hosts without a name.
 # WINDOW=1 opens the desktop window on the screen for about 20 seconds. Two people in two real browsers, the account of a third, and two in desktop windows that nobody sees. OUT=folder keeps pictures.
-# Build first with `tools/build.sh gelabber.main`, `tools/web.sh` and `tools/build.sh tools.ride.main`. Ends within two minutes.
+# Build first with `tools/build.sh gelabber.main`, `tools/web.sh` and `tools/build.sh tools.ride.main`. Ends within two minutes on a quiet computer.
 set -eu
 cd "$(dirname "$0")/.."
 which=all

@@ -41,7 +41,7 @@ fn draw_warnings(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
     b.leave()
 }
 
-fn when(ms: i64, c: app.base.Core) -> str { lang.Moment.at(ms, c.zone_min).full(c.language) }
+fn when(ms: i64, c: app.base.Core) -> str { c.moment(ms).full(c.language) }
 
 fn draw_overview(s: State, failed: bool, c: app.base.Core, mut b: view.Build<Msg>) {
     let .Some(o) = s.overview else {

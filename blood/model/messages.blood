@@ -252,7 +252,13 @@ pub struct Message.Taste {
     cards: bool = true
     /// How others see that this person writes.
     dots: Message.Dots = .Moving
+    /// Every time in the app, not only in conversations.
+    clock: Message.Clock = .Usual
 }
+
+/// `Usual` is what the language has. For both of ours that is `Whole`.
+@derive(Copy, Eq, Show, std.Json)
+pub enum Message.Clock { Usual, Half, Whole }
 
 @derive(Copy, Eq, Show, std.Json)
 pub enum Message.Dots { Moving, Pulsing, Still }

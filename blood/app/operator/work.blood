@@ -83,7 +83,7 @@ fn draw_list(w: Work, failed: bool, c: app.base.Core, mut b: view.Build<Msg>) {
         b.el(.Row, "contact-head") { mut b =>
             b.words(.Para, "contact-title", c.t(app.contact.kind_name(e.kind)))
             b.words(.Para, "op-who", author(e, c))
-            b.words(.Para, "contact-when", lang.Moment.at(e.active_ms, c.zone_min).full(c.language))
+            b.words(.Para, "contact-when", c.moment(e.active_ms).full(c.language))
         }
         b.words(.Para, "op-short", e.text)
         b.leave()
@@ -125,7 +125,7 @@ fn draw_entry(w: Work, failed: bool, c: app.base.Core, mut b: view.Build<Msg>) {
         b.words(.Para, "op-text", e.text)
         if e.picture is .Some(f) { b.leaf(view.Node { kind: .Image, look: "contact-shot", href: "/api/files/${f.id.n}", label: c.t(lang.contact.ATTACHED), w: f.width.to_u32(), h: f.height.to_u32() }) }
         b.el(.List, "contact-about") { mut b =>
-            fact(c.t(lang.operator.SENT), lang.Moment.at(e.made_ms, c.zone_min).full(c.language), mut b)
+            fact(c.t(lang.operator.SENT), c.moment(e.made_ms).full(c.language), mut b)
             if e.inside is .Some(i) {
                 fact(c.t(lang.operator.FROM), if i.author is .Some(u) { "${u.name} (@${u.username})" } else if i.visitor { c.t(lang.operator.VISITOR) } else { c.t(lang.operator.ACCOUNT_GONE) }, mut b)
                 if !i.email.is_empty() { fact(c.t(lang.operator.EMAIL), i.email, mut b) }

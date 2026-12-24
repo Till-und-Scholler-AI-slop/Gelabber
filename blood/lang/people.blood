@@ -53,6 +53,9 @@ pub const ONLINE: lang.Text = lang.Text { de: "Online", en: "Online" }
 pub const AWAY: lang.Text = lang.Text { de: "Abwesend", en: "Away" }
 pub const BUSY: lang.Text = lang.Text { de: "Nicht stören", en: "Do not disturb" }
 pub const OFFLINE: lang.Text = lang.Text { de: "Offline", en: "Offline" }
+pub const SHARE: lang.Text = lang.Text { de: "Teilen", en: "Share" }
+pub const CODE_PICTURE: lang.Text = lang.Text { de: "QR-Code zum Link mit deinem Freundescode", en: "QR code for the link with your friend code" }
+pub const MENTION: lang.Text = lang.Text { de: "Erwähnen", en: "Mention" }
 pub const INVISIBLE: lang.Text = lang.Text { de: "Unsichtbar", en: "Invisible" }
 pub const AUTOMATIC: lang.Text = lang.Text { de: "Automatisch", en: "Automatic" }
 pub const PRESENCE: lang.Text = lang.Text { de: "Anwesenheit", en: "Presence" }
@@ -90,7 +93,8 @@ pub fn message_to(l: model.Language, name: str) -> str { match l { .German => "N
 
 /// A choice of how long something holds.
 pub fn span(l: model.Language, minutes: i64) -> str {
-    if minutes < 60 { return match l { .German => "$minutes Minuten", .English => "$minutes minutes" } }
+    if minutes == 1 { return match l { .German => "1 Minute", .English => "1 minute" } }
+    if minutes % 60 != 0 || minutes == 0 { return match l { .German => "$minutes Minuten", .English => "$minutes minutes" } }
     let h = minutes / 60
     if h > 24 { return match l { .German => "${h / 24} Tage", .English => "${h / 24} days" } }
     match l { .German => if h == 1 { "1 Stunde" } else { "$h Stunden" }, .English => if h == 1 { "1 hour" } else { "$h hours" } }

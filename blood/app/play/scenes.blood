@@ -164,6 +164,8 @@ pub fn scenes() -> Vec<str> {
         "overview-new"
         "settings"
         "settings-list"
+        "settings-language"
+        "clock-half"
         "members"
         "lost"
         "themes"
@@ -204,9 +206,11 @@ pub fn scenes() -> Vec<str> {
         "friends-none"
         "friends-search"
         "person-menu"
+        "person-menu-server"
         "person-card"
         "block"
         "my-menu"
+        "my-hidden"
         "status"
         "profile"
         "profile-changed"
@@ -220,6 +224,15 @@ pub fn scenes() -> Vec<str> {
         "asked"
         "new-group"
         "privacy"
+        "ways"
+        "poll"
+        "poll-new"
+        "poll-who"
+        "saved"
+        "remind"
+        "planned"
+        "plan"
+        "plan-edit"
         "talk-more"
         "answer"
         "forward"
@@ -346,7 +359,9 @@ pub fn scenes() -> Vec<str> {
 }
 
 /// These need somebody to be friends with.
-const FRIENDLY: [str; 26] = [
+const FRIENDLY: [str; 28] = [
+    "person-menu-server"
+    "my-hidden"
     "active"
     "rung"
     "direct-call"
@@ -382,6 +397,7 @@ priv fn address(name: str, entry: i64) -> str {
         "settings" => "/settings/appearance"
         "settings-list" => "/settings"
         "settings-notify" => "/settings/notifications"
+        "settings-language" => "/settings/language"
         "app" | "app-update" | "app-offer" => "/settings/app"
         "install" => "/settings/app"
         "about" => "/settings/about"
@@ -394,7 +410,7 @@ priv fn address(name: str, entry: i64) -> str {
         "operator-entry" => "/operator/feedback-$entry"
         "operator-config" => "/operator/config"
         "active" | "friends" | "friends-none" | "friends-pending" | "friends-add" | "friends-search" | "person-menu" | "person-card" | "block" => "/d/friends"
-        "direct-call" | "direct-ringing" | "direct-runs" | "direct" | "direct-blocked" | "direct-new" | "group" | "new-group" | "my-menu" | "status" => "/d"
+        "direct-call" | "direct-ringing" | "direct-runs" | "direct" | "direct-blocked" | "direct-new" | "group" | "new-group" | "my-menu" | "my-hidden" | "status" => "/d"
         "asked" => "/d/requests"
         "privacy" => "/settings/privacy"
         "share" => "/share"
@@ -551,6 +567,7 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
         for x in s.fake.rooms.clone() { if x.id == s.lounge { s.fake.put_room(model.Room { most: 12, ..x.clone() }) } }
     }
     if name == "unread" || name == "settings-notify" || name.starts_with("inbox") || name.starts_with("search") { s.leave_unread() }
+    if name == "clock-half" || name == "settings-language" { s.fake.taste = model.Message.Taste { clock: .Half } }
     if name == "unread-many" {
         s.fill(200)
         s.fake.read(s.plans, s.fake.messages[s.fake.messages.len() - 60].id)
@@ -641,6 +658,7 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
         "friends-add" => [.Press { name: "Hinzufügen" }, .Type { into: "Benutzername oder Freundescode", text: "niemand" }, .Press { name: "Anfrage senden" }]
         "friends-search" => [.Press { name: "Alle" }, .Type { into: "Freunde suchen", text: "@mi" }]
         "person-menu" => [.Press { name: "Mehr: Mira Lang" }]
+        "person-menu-server" => [.Context { on: "Ada" }]
         "person-card" => [.Press { name: "Mehr: Mira Lang" }, .Press { name: "Profil" }]
         "profile-changed" => [.Type { into: "Über mich", text: "Ich baue **Drachen** und\nfahre Rad." }, .Press { name: "Farbe ohne Banner: Grün" }]
         "profile-crop" => [.Pick { with: "Profilbild wählen", name: "see.png" }]
@@ -652,6 +670,28 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
         "direct" => [.Press { name: "Mira Lang" }]
         "direct-blocked" => [.Press { name: "Mira Lang" }]
         "direct-new" => [.Press { name: "Till" }]
+        "ways" => [.Type { into: "Nachricht an #allgemein", text: "Bis morgen!" }, .Press { name: "Mehr zur Nachricht" }]
+        "poll" => [.Press { name: "An den See, 1 Stimme, 50 %" }]
+        "poll-who" => [.Press { name: "An den See, 1 Stimme, 50 %" }, .Press { name: "2 Stimmen, 67 %, Stimmen für „An den See“" }]
+        "poll-new" => [.Press { name: "Mehr zur Nachricht" }, .Press { name: "Umfrage starten" }, .Type { into: "Frage", text: "Wohin fahren wir am Samstag?" }, .Type { into: "Antwort 1", text: "An den See" }, .Type { into: "Antwort 2", text: "In die Berge, wenn das Wetter hält und alle wollen" }, .Press { name: "Antwort hinzufügen" }, .Type { into: "Antwort 3", text: "Ins Kino" }]
+        "saved" => {
+            let steps: Vec<Step> = [.Menu { on: "So sah es dort" }, .Press { name: "Für später speichern" }, .Menu { on: "Ich bin dabei" }, .Press { name: "Erinnern …" }, .Press { name: "Erinnern" }]
+            if b.width < 720 { steps.push(.Press { name: "Zurück" }) }
+            steps.push(.Press { name: "Für später" })
+            steps
+        }
+        "remind" => [.Menu { on: "Ich bin dabei" }, .Press { name: "Erinnern …" }, .Press { name: "Anderer Zeitpunkt" }]
+        "plan" => [.Type { into: "Nachricht an #allgemein", text: "Bis morgen!" }, .Press { name: "Mehr zur Nachricht" }, .Press { name: "Senden planen …" }]
+        "planned" | "plan-edit" => {
+            let steps: Vec<Step> = []
+            for text in ["Bis morgen!", "Denkt an die Schlafsäcke, es wird kalt.\nTreffpunkt ist um neun."] {
+                steps.push(.Type { into: "Nachricht an #allgemein", text: text.clone() })
+                for x in ["Mehr zur Nachricht", "Senden planen …", "Planen"] { steps.push(.Press { name: x.clone() }) }
+            }
+            steps.push(.Press { name: "2 Nachrichten geplant" })
+            if name == "plan-edit" { steps.push(.Press { name: "Bearbeiten" }) }
+            steps
+        }
         "fetch" => {
             let out: Vec<Step> = [.Press { name: "Wohnzimmer" }, .Press { name: "Beitreten" }]
             if b.width < 720 { out.push(.Press { name: "Ansicht" }) }
@@ -694,7 +734,11 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
         "offer" => [.Type { into: "Nachricht an #allgemein", text: "Fragst du mal @" }]
         "pen" => [.Type { into: "Nachricht an #allgemein", text: "Bis morgen" }, .Press { name: if b.width < 720 { "Zurück" } else { "pläne" } }]
         "command" => [.Type { into: "Nachricht an #allgemein", text: "/s" }]
-        "format" => [.Type { into: "Nachricht an #allgemein", text: "Das ist **wirklich** *schön*, siehe `see.png` und ||psst||" }, .Press { name: "Formatierung" }]
+        "format" => {
+            let steps: Vec<Step> = [.Type { into: "Nachricht an #allgemein", text: "Das ist **wirklich** *schön*, siehe `see.png` und ||psst||" }]
+            steps.append_cloned(tool(b, "Formatierung"))
+            steps
+        }
         "time" => [.Type { into: "Nachricht an #allgemein", text: "Los geht es @zei" }, .Press { name: "Zeit einfügen" }]
         "answer" => [.Menu { on: "Ich bin dabei" }, .Press { name: "Antworten" }]
         "forward" => [.Menu { on: "Ich bin dabei" }, .Press { name: "Weiterleiten" }, .Press { name: "#pläne · Sofa" }]
@@ -715,8 +759,16 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
         "board-note" => [.Press { name: "Notiz" }, .Press { name: "Notiz" }, .Type { into: "Notiz schreiben", text: "Wer bringt den Grill mit?" }]
         "board" | "board-empty" => [.Press { name: "Stift" }]
         "board-clear" => [.Press { name: "Leeren" }]
-        "gifs" => [.Press { name: "GIF senden" }, .Press { name: "No way zu den Favoriten" }]
-        "gif-search" => [.Press { name: "GIF senden" }, .Press { name: "Party" }]
+        "gifs" => {
+            let steps = tool(b, "GIF senden")
+            steps.push(.Press { name: "No way zu den Favoriten" })
+            steps
+        }
+        "gif-search" => {
+            let steps = tool(b, "GIF senden")
+            steps.push(.Press { name: "Party" })
+            steps
+        }
         "files-pane" => [.Press { name: "Dateien anzeigen" }]
         "links-pane" => [.Press { name: "Dateien anzeigen" }, .Press { name: "Links" }]
         "sounds" => [.Press { name: "Abspielen: Sprachnachricht, 0:42" }]
@@ -976,6 +1028,11 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
         if name == "call-stutter" { p.tell(.Call(.Limits { limits: [model.Call.Limited { seat, by: .Line }] })) }
     }
     if name == "direct-blocked" || name == "privacy" { p.fake.tell(.People(.Blocked { blocked: model.Blocked { user: s.mira, since_ms: NOW }, person: p.fake.user(s.mira) })) }
+    if name == "my-hidden" {
+        p.fake.tell(.People(.Mine(model.Mine { mode: .Invisible, ..p.app.s.core.social.mine })))
+        p.fake.tell(.People(.Shown(model.Shown { user: s.rafi, presence: .Offline })))
+        p.settle()
+    }
     if name == "rung" {
         for (who, room) in [(s.till, s.kitchen), (s.mira, s.mira_talk(p.fake))] {
             p.fake.sit(who, room, model.Call.State {})
@@ -1013,6 +1070,14 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
         p.app.s.core.browser = true
         p.tell(.Notices { may: .Ask })
         let _ = p.fake.write_to(s.mira, s.plans, "Kommst du am Samstag mit?", mentions(s.rafi))
+        p.settle()
+    }
+    if name == "poll" || name == "poll-who" {
+        let poll = model.Poll { question: "Wohin fahren wir am Samstag?", options: ["An den See", "In die Berge, wenn das Wetter hält und alle wollen", "Ins Kino"], counts: [0, 0, 0], ends_ms: NOW + 23 * 60 * MINUTE }
+        let id = model.Id<model.Message> { n: p.fake.id() }
+        let _ = p.fake.put(model.Message { id, room: s.general, author: s.mira, text: "", made_ms: NOW, poll: .Some(move poll) }, "")
+        let _ = try p.fake.vote(s.mira, id, [0])
+        let _ = try p.fake.vote(s.till, id, [1])
         p.settle()
     }
     if name == "sending" { p.fake.refuse = .Some(.TooOften { wait_ms: 3000 }) }
@@ -1102,6 +1167,9 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
 
 /// The scenes in which somebody watches a Live.
 fn watches(name: str) -> bool { name == "call-watch" || name == "call-cinema" || name == "call-whole" || name == "call-stage" || name == "call-float" || name == "call-stutter" }
+
+/// Presses a button beside the field for messages. On a phone it stands in the menu there.
+fn tool(b: app.base.Begin, name: str) -> Vec<Step> { if b.width < 720 { [.Press { name: "Mehr zur Nachricht" }, .Press { name: name.clone() }] } else { [.Press { name: name.clone() }] } }
 
 fn mentions(who: model.Id<model.User>) -> Option<model.Message.Calls> { .Some(model.Message.Calls { people: [who] }) }
 

@@ -60,6 +60,8 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
             app.files.update(mut s.files, move x, mut c)
             mark_drafts(s, mut c)
         }
+        // `app.shell` hands these to `app.later`.
+        .Later(_) => {}
         .Older => more(mut s, .Older, mut c)
         .Newer => more(mut s, .Newer, mut c)
         .More(side) => {
@@ -350,6 +352,20 @@ fn listen(mut s: State, news: app.base.News, mut c: app.base.Core) {
     app.files.hear(mut s.files, news, mut c)
     if app.files.take_alone(mut s.files) is .Some(room) { send(mut s, room, true, mut c) }
     match news {
+        .Mention(user) => {
+            let shown = "@${c.person(user)}"
+            change_text(mut s, mut c, .Draft) { mut w =>
+                if w.from > 0 && !(w.text.byte(w.from - 1) is ' ' | '\n') { w.space() }
+                w.add(shown, "<@${user.n}>")
+                w.space()
+            }
+            write_on(.Draft, mut c)
+        }
+        .Planned(room) => {
+            let _ = s.drafts.remove(room)
+            let _ = app.files.take(mut s.files, room, mut c)
+            keep(s, mut c)
+        }
         .Opened(room) => {
             c.unfolded.clear()
             s.failed = .None

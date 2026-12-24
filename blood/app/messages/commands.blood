@@ -2,14 +2,25 @@
 namespace app.messages
 
 @derive(Copy, Eq, Show)
-pub enum Command { Spoiler, Me, Shrug, Gif, Msg }
+pub enum Command { Spoiler, Me, Shrug, Gif, Poll, Msg }
 
-/// `gifs`: the installation has a search for moving pictures.
-fn commands(gifs: bool) -> Vec<Command> { if gifs { [.Spoiler, .Me, .Shrug, .Gif, .Msg] } else { [.Spoiler, .Me, .Shrug, .Msg] } }
+/// What the open room and the installation have besides text.
+@derive(Copy, Eq, Show)
+struct Ways { gifs: bool = false, polls: bool = false }
 
-pub fn Command.name(x: Command) -> str { match x { .Spoiler => "spoiler", .Me => "me", .Shrug => "shrug", .Gif => "gif", .Msg => "msg" } }
+fn ways(c: app.base.Core) -> Ways { Ways { gifs: c.gifs, polls: c.room is .Some(r) && app.later.may_start(c, r) } }
 
-fn Command.about(x: Command) -> lang.Text { match x { .Spoiler => lang.messages.SPOILER_ABOUT, .Me => lang.messages.ME_ABOUT, .Shrug => lang.messages.SHRUG_ABOUT, .Gif => lang.messages.GIF_ABOUT, .Msg => lang.messages.MSG_ABOUT } }
+fn commands(w: Ways) -> Vec<Command> {
+    let out: Vec<Command> = [.Spoiler, .Me, .Shrug]
+    if w.gifs { out.push(.Gif) }
+    if w.polls { out.push(.Poll) }
+    out.push(.Msg)
+    out
+}
+
+pub fn Command.name(x: Command) -> str { match x { .Spoiler => "spoiler", .Me => "me", .Shrug => "shrug", .Gif => "gif", .Poll => "poll", .Msg => "msg" } }
+
+fn Command.about(x: Command) -> lang.Text { match x { .Spoiler => lang.messages.SPOILER_ABOUT, .Me => lang.messages.ME_ABOUT, .Shrug => lang.messages.SHRUG_ABOUT, .Gif => lang.messages.GIF_ABOUT, .Poll => lang.messages.POLL_ABOUT, .Msg => lang.messages.MSG_ABOUT } }
 
 /// `¯\_(ツ)_/¯`, written so that no mark in it counts.
 const SHRUG: str = "¯\\\\\\_(ツ)\\_/¯"
@@ -26,6 +37,8 @@ enum Plan {
     React(str)
     /// Looks for a moving picture, with these words.
     FindGif(str)
+    /// Opens the form of a poll with this question.
+    StartPoll(str)
     /// Looks for the person of this name to write to.
     WriteTo(str)
 }
@@ -44,22 +57,23 @@ fn command_word(text: str) -> Option<str> {
     .Some(word)
 }
 
-fn command_of_word(word: str, gifs: bool) -> Option<Command> {
-    for x in commands(gifs) { if x.name() == std.text.lower(word) { return .Some(x) } }
+fn command_of_word(word: str, w: Ways) -> Option<Command> {
+    for x in commands(w) { if x.name() == std.text.lower(word) { return .Some(x) } }
     .None
 }
 
 /// `src` is the draft as it goes out. With files it is always a text, but for the `/` commands.
-fn plan(src: str, files: bool, gifs: bool) -> Plan {
+fn plan(src: str, files: bool, w: Ways) -> Plan {
     if src.starts_with("//") { return .Say(src[1..src.len()].clone()) }
     if command_word(src) is .Some(word) {
-        let .Some(x) = command_of_word(word, gifs) else { return .Unknown }
+        let .Some(x) = command_of_word(word, w) else { return .Unknown }
         let rest = src[1 + word.len()..src.len()].trim().clone()
         return match x {
             .Shrug => .Say(if rest.is_empty() { SHRUG.clone() } else { "$rest $SHRUG" })
             .Spoiler => if rest.is_empty() { .Bare } else { .Say("||$rest||") }
             .Me => if rest.is_empty() { .Bare } else { .Say(if rest.starts_with("*") || rest.ends_with("*") { "_${rest}_" } else { "*$rest*" }) }
             .Gif => .FindGif(rest)
+            .Poll => .StartPoll(rest)
             .Msg => .WriteTo(if rest.starts_with("@") { rest[1..rest.len()].clone() } else { rest })
         }
     }
@@ -85,6 +99,10 @@ fn run(mut s: State, what: Plan, mut c: app.base.Core) -> bool {
         .React(emoji) => react_last(mut s, emoji, mut c)
         .FindGif(words) => {
             app.files.update(mut s.files, .Gifs(.Find { text: words.clone() }), mut c)
+            clear_draft(mut s, mut c)
+        }
+        .StartPoll(question) => {
+            c.news.push(.StartPoll { question: question.clone() })
             clear_draft(mut s, mut c)
         }
         .WriteTo(name) => {
@@ -123,11 +141,11 @@ fn react_last(mut s: State, emoji: str, mut c: app.base.Core) {
 
 /// What the field says about a command that cannot go out like this.
 fn command_note(s: State, c: app.base.Core, d: Draft) -> Option<str> {
-    match plan(d.text.source(), app.files.waits_in(s.files, c.room), c.gifs) {
+    match plan(d.text.source(), app.files.waits_in(s.files, c.room), ways(c)) {
         .Unknown => {
             // Whoever is still typing the name gets suggestions instead.
             let word = std.text.lower(command_word(d.text.text) ?? "")
-            for x in commands(c.gifs) { if x.name().starts_with(word) && d.text.from <= 1 + word.len() { return .None } }
+            for x in commands(ways(c)) { if x.name().starts_with(word) && d.text.from <= 1 + word.len() { return .None } }
             .Some(c.t(lang.messages.NO_COMMAND))
         }
         .Bare => .Some(c.t(lang.messages.NEEDS_TEXT))
