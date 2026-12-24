@@ -617,7 +617,7 @@ fn Core.apply(mut c: Core, e: model.Event) {
                 .Some(b) => {
                     c.blocked.insert(server, b.clone())
                     // What was open there is shut, so its page says why.
-                    if c.server == .Some(server) && c.place.room() is .Some(_) { c.turn(.Server(server)) }
+                    if c.place.server() == .Some(server) { c.turn(.Server(server)) }
                 }
                 .None => { let _ = c.blocked.remove(server) }
             }

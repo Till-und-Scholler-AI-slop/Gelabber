@@ -6,7 +6,7 @@ pub fn handle(mut w: srv.live.World, who: srv.live.Actor, move cmd: model.Server
     match cmd {
         .Create { key, name, layout } => .Yes(.Server(.Created(create(mut w, who, key, name, layout)?)))
         .Leave { server } => {
-            let _ = srv.live.need_server(w, who, server, .Leave)?
+            srv.live.any_seat_of(w, who.user, server)?.check(.Leave, srv.live.now_ms())?
             w.drop_member(server, who.user)?
             .Yes(.Done)
         }
@@ -19,7 +19,7 @@ pub fn handle(mut w: srv.live.World, who: srv.live.Actor, move cmd: model.Server
             .Yes(.Done)
         }
         .Delete { server } => {
-            let _ = srv.live.need_server(w, who, server, .Delete)?
+            srv.live.any_seat_of(w, who.user, server)?.check(.Delete, srv.live.now_ms())?
             w.drop_server(server)?
             .Yes(.Done)
         }

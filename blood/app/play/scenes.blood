@@ -105,6 +105,8 @@ pub fn scenes() -> Vec<str> {
         "invite-page"
         "invite-gone"
         "overview"
+        "blocked-server"
+        "blocked-server-own"
         "overview-new"
         "settings"
         "settings-list"
@@ -352,6 +354,7 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
     }
     if name == "notice" || name == "operator-notice" { s.fake.contact.notice = .Some(model.Notice { id: model.Id<model.Notice> { n: 1 }, kind: .Maintenance, german: "Wir spielen ein Update ein. Anrufe brechen kurz ab und verbinden sich wieder.", english: "We are installing an update. Calls drop for a moment and reconnect.", starts_ms: .Some(NOW + 6 * 3_600_000), ends_ms: .Some(NOW + 7 * 3_600_000) }) }
     if name == "official" { officials(mut s.fake) }
+    if name == "blocked-server" { s.fake.me = .Some(s.mira) }
     if name == "call-report" { s.fake.run_it() }
     if name.starts_with("feedback") || name.starts_with("operator") { busy_office(mut s.fake, name) }
     let code = if name == "join-card" || name == "invite-page" { s.fake.add_invite(s.sofa, s.mira, model.Invite.Terms {}).code } else { "" }
@@ -559,6 +562,10 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
         p.fake.hold_calls = true
         p.press("Beitreten")
         p.tell(.Call(.Ended { why: .Lost }))
+    }
+    if name.starts_with("blocked-server") {
+        p.fake.block(s.sofa, .Some(model.Bar { why: "Mehrere Leute haben Werbung und Betrugsversuche gemeldet.", until_ms: if name == "blocked-server" { .Some(NOW + 14 * DAY) } else { .None } }))
+        p.settle()
     }
     if name == "call-line" || name == "call-numbers" || name == "call-report" {
         p.press("Beitreten")

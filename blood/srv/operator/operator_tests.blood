@@ -14,7 +14,7 @@ priv fn ask(mut s: srv.live.Stage, who: srv.live.Actor, cmd: model.Operator.Comm
 
 /// Till runs the server. All three have an account.
 priv fn stage() -> srv.live.Stage needs { sql.Db, sql.sqlite.Sqlite, std.sys.Clock, std.sys.Random } fails { sql.Error, store.Mismatch } {
-    let s = srv.live.Stage.open([srv.accounts.tables(), srv.post.tables(), srv.contact.tables(), srv.reports.tables(), tables()])?
+    let s = srv.live.Stage.open([srv.accounts.tables(), srv.post.tables(), srv.contact.tables(), srv.reports.tables(), srv.servers.join_tables(), tables()])?
     for who in [s.till.clone(), s.rafi.clone(), s.eva.clone()] {
         let .Some(u) = s.world.people.get_cloned(who.user) else { assert false }
         let _ = sql"INSERT INTO accounts(user, email, password, language) VALUES(${u.id}, ${"${u.name}@example.org"}, 'x', 'de')".exec()?
@@ -76,7 +76,7 @@ priv fn sit(mut s: srv.live.Stage, who: srv.live.Actor, live: bool, joined: bool
     }?
 }
 
-test "the overview counts accounts, servers, messages, files and connections" {
+test "OPS-045 the overview counts accounts, servers, messages, files and connections" {
     provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
         std.sys.Clock.Test.advance(std.time.nanos(1_800_000_000_000_000_000))
         let s = stage()?
@@ -98,7 +98,7 @@ test "the overview counts accounts, servers, messages, files and connections" {
         let .Operator(.Overview(o)) = ask(mut s, till, .Overview)? else { assert false }
         assert o.accounts == model.Operator.Accounts { all: 3, week: 3, month: 3, signed_in: 1, pending: 1, disabled: .Some(0) }
         assert o.in_voice == .Some(1) && o.live == .Some(1)
-        assert o.servers == model.Operator.Servers { all: 1, blocked: .Some(0) } && o.connections == 3
+        assert o.servers == model.Operator.Servers { all: 1, blocked: .Some(0), unlisted: .Some(0) } && o.connections == 3
         assert o.messages == model.Operator.Messages { day: 1, week: 2, direct_week: 1 }
         assert o.files == model.Operator.Files { count: 1, bytes: 700, today: 700 }
         std.sys.Clock.Test.advance(std.time.nanos(8 * 86_400_000_000_000))
@@ -106,10 +106,11 @@ test "the overview counts accounts, servers, messages, files and connections" {
         s.world.act<()>(.None) { mut w =>
             srv.accounts.bar(mut w, eva, "Spam", .None)?
             w.block(server, .Some(model.Bar { why: "Spam" }))?
+            srv.servers.delist(server, .Some(model.Delisted { reason: "Spam" }))?
         }?
         let .Operator(.Overview(later)) = ask(mut s, s.till.clone(), .Overview)? else { assert false }
         assert later.accounts == model.Operator.Accounts { all: 3, week: 0, month: 3, signed_in: 1, pending: 1, disabled: .Some(1) }
-        assert later.servers.blocked == .Some(1) && later.messages == model.Operator.Messages {} && later.files.today == 0
+        assert later.servers == model.Operator.Servers { all: 1, blocked: .Some(1), unlisted: .Some(1) } && later.messages == model.Operator.Messages {} && later.files.today == 0
     }
 }
 

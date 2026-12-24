@@ -8,7 +8,7 @@ pub const LAST: str = "place"
 pub enum Level { Lists, Page, Side }
 
 pub fn Core.level(c: Core) -> Level {
-    if c.side.is_some() { return .Side }
+    if c.side.is_some() && c.shut_out() is .None { return .Side }
     if c.place.is_list() || c.place is .Settings { section, .. } && section.is_empty() { .Lists } else { .Page }
 }
 
@@ -219,6 +219,14 @@ pub fn Core.is_there(c: Core, p: Place) -> bool {
     }
 }
 
+/// The open server and why an operator blocked it. Nothing in it is there then, whatever the address says.
+pub fn Core.shut_out(c: Core) -> Option<(model.Server, model.Bar)> {
+    let .Some(id) = c.place.server() else { return .None }
+    let .Some(bar) = c.blocked.lookup(id) else { return .None }
+    let .Some(server) = c.server_at(id) else { return .None }
+    .Some((server, bar))
+}
+
 fn Core.show(mut c: Core, room: Option<model.Id<model.Room>>) {
     if c.room == room { return }
     c.room = room
@@ -237,6 +245,7 @@ fn Core.show(mut c: Core, room: Option<model.Id<model.Room>>) {
 
 /// The channel that was open last in a server, or else its first one.
 fn Core.last_room(c: Core, id: model.Id<model.Server>) -> Option<model.Id<model.Room>> {
+    if c.blocked.contains(id) { return .None }
     let rooms = c.rooms_of(id, .Text)
     let last = c.kept("room.${id.n}") ?? ""
     for r in rooms { if "${r.id.n}" == last { return .Some(r.id) } }

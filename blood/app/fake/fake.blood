@@ -57,6 +57,8 @@ pub struct Fake {
     /// What operators wrote to single people.
     letters: Vec<Letter> = []
     installed: Vec<model.Operator.Server> = []
+    /// Servers of ours that an operator blocked.
+    shut: Vec<model.Server.Blocked> = []
     invitations: Vec<model.Invitation> = []
     /// What was reported to the operators, from old to new.
     reported: Vec<model.Operator.Report> = []
@@ -490,7 +492,7 @@ fn Fake.greet(mut f: Fake, after: Option<model.Seen>) {
         mine.push(f.servers[i].clone())
         members.push(model.Server.Members { server: f.servers[i].id, members: f.members[i].members.clone(), holds: f.told_holds(i) })
         boards.push(f.boards[i].clone())
-        for r in f.rooms { if r.server == .Some(f.servers[i].id) { rooms.push(r.clone()) } }
+        if !f.shut.any({ x => x.server == f.servers[i].id }) { for r in f.rooms { if r.server == .Some(f.servers[i].id) { rooms.push(r.clone()) } } }
         for m in f.members[i].members { if m.user != me { people.push(f.user(m.user)) } }
     }
     f.push(.Welcome { session: SESSION.clone(), seq: f.seq, release: f.release.clone(), start: model.Start { look: f.look.clone(),
@@ -498,7 +500,7 @@ fn Fake.greet(mut f: Fake, after: Option<model.Seen>) {
         public: PUBLIC.clone()
         directory: f.directory
         joins: f.start_joins(me)
-        accounts: model.Account.Start { me, people: move people }, servers: model.Server.Start { servers: move mine, rooms: move rooms, boards: move boards, members: move members, confirmed: f.confirmed.clone() }, notify: f.notify_start(me)
+        accounts: model.Account.Start { me, people: move people }, servers: model.Server.Start { servers: move mine, rooms: move rooms, boards: move boards, members: move members, confirmed: f.confirmed.clone(), blocked: f.shut.clone() }, notify: f.notify_start(me)
         contact: f.contact.clone(), operator: f.operator.clone()
     } })
 }

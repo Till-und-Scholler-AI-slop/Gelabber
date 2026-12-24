@@ -142,7 +142,17 @@ pub fn handle(mut w: srv.live.World, who: srv.live.Actor, move cmd: model.Operat
         }
         .Server { id } => .Yes(.Operator(.Server(server_card(w, id)?)))
         .Heirs { server, find } => .Yes(.Operator(heirs(w, server, find)?))
-        .Delist { .. } | .Relist { .. } => fail .Missing
+        .Delist { server, bar, tell } => {
+            delist(mut w, me, server, bar, tell)?
+            .Yes(.Operator(.Server(server_card(w, server)?)))
+        }
+        .Relist { server } => {
+            if srv.servers.delisted()?.contains(server) {
+                srv.servers.delist(server, .None)?
+                record(mut w, me, "servers.relist", server.n, "")?
+            }
+            .Yes(.Operator(.Server(server_card(w, server)?)))
+        }
         .Block { server, bar, tell } => {
             block(mut w, me, server, bar, tell)?
             .Yes(.Operator(.Server(server_card(w, server)?)))

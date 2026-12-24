@@ -36,7 +36,7 @@ test "OPS-005 every section of the operator area shows what is wrong with the in
     }
 }
 
-test "OPS-019 the overview shows how much the instance is used, leaves out what nobody counts, and says that a mail did not go out" {
+test "OPS-019 OPS-045 the overview shows how much the instance is used, leaves out what nobody counts, and says that a mail did not go out" {
     let p = office("/operator/overview", sample())
     for x in ["1.284", "38.204", "48 GB", "212 MB", "Leute in Anrufen", "ließ sich eine Mail nicht verschicken"] { assert p.says(x) }
     assert p.says("Aus dem Verzeichnis genommen") && !p.says("Gesperrt")

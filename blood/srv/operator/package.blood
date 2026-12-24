@@ -8,6 +8,7 @@ Package {
         Dep { name: "srv.reports", caps: [.Clock, .Fs, .Stdio] }
         Dep { name: "srv.live", caps: [.Clock, .Fs, .Stdio] }
         Dep { name: "srv.accounts", caps: [.Clock, .Fs, .Stdio] }
+        Dep { name: "srv.servers", caps: [.Clock, .Fs, .Stdio] }
         Dep { name: "srv.contact", caps: [.Clock, .Fs, .Stdio] }
         Dep { name: "sql", source: .Blood, caps: [.Clock] }
     ]
