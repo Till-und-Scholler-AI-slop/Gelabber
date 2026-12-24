@@ -100,7 +100,7 @@ fn follows(c: app.base.Core, h: app.base.History, i: u64) -> bool {
     if i == 0 || first_new(c, h, i) { return false }
     let m = h.rows[i].message
     let before = h.rows[i - 1].message
-    m.answers.is_none() && m.line.is_none() && before.line.is_none() && near(c, before.author, before.made_ms, m.author, m.made_ms)
+    m.answers.is_none() && m.line.is_none() && before.line.is_none() && before.hook == m.hook && near(c, before.author, before.made_ms, m.author, m.made_ms)
 }
 
 /// The same for a message that waits. `i` counts the rows of the history first.
@@ -127,10 +127,10 @@ fn row(s: State, c: app.base.Core, h: app.base.History, i: u64, mut b: view.Buil
     let look = if c.is_called(m) { "message-called" } else { "message" }
     b.enter(view.Node { kind: .Article, look: if joins { "$look-next" } else { look }, on: move on })
     if m.line is .Some(l) { app_line(c, m, l, mut b) } else {
-        side(c, m.author, m.made_ms, joins, mut b)
+        side(c, m.author, m.hook, m.made_ms, joins, mut b)
         b.el(.Col, "message-body") { mut b =>
             if m.answers is .Some(o) { original(c, o, .Some(m.id), mut b) }
-            if !joins { who(c, m.author, m.made_ms, mut b) }
+            if !joins { who(c, m.author, m.hook, m.made_ms, mut b) }
             if m.forwarded is .Some(f) { from_where(c, m.id, f, mut b) }
             let editing = false
             for e in s.edits {
@@ -188,11 +188,11 @@ fn original(c: app.base.Core, o: model.Message.Original, from: Option<model.Id<m
     }
     let on: Vec<view.On> = []
     if there { on.push(b.on(.Press, Msg.Jump { to: o.id, from })) }
-    b.enter(view.Node { kind: if there { .Button } else { .Row }, look: "answers", label: if there { lang.messages.answers(c.language, if o.author is .Some(a) { c.person(a) } else { "" }, text) } else { "" }, on: move on })
+    b.enter(view.Node { kind: if there { .Button } else { .Row }, look: "answers", label: if there { lang.messages.answers(c.language, if o.author is .Some(a) { c.writer(a, o.hook) } else { "" }, text) } else { "" }, on: move on })
     kit.icon(mut b, "reply", 16)
     if there && o.author is .Some(a) {
-        kit.avatar(mut b, c.person(a), a.n, 16)
-        b.words(.Para, "answers-name", c.person(a))
+        kit.avatar(mut b, c.writer(a, o.hook), a.n, 16)
+        b.words(.Para, "answers-name", c.writer(a, o.hook))
     }
     b.words(.Para, "answers-text", text)
     b.leave()
@@ -250,9 +250,9 @@ fn day_line(c: app.base.Core, ms: i64, mut b: view.Build<Msg>) {
 }
 
 /// The column left of the text: the picture of the author, or the time while the pointer is there.
-fn side(c: app.base.Core, author: model.Id<model.User>, ms: i64, joins: bool, mut b: view.Build<Msg>) {
+fn side(c: app.base.Core, author: model.Id<model.User>, hook: Option<str>, ms: i64, joins: bool, mut b: view.Build<Msg>) {
     b.el(.Col, "message-side") { mut b =>
-        if joins { time(c, ms, "message-late", mut b) } else { kit.face(mut b, c.face(author, 40)) }
+        if joins { time(c, ms, "message-late", mut b) } else { kit.face(mut b, kit.Face { name: c.writer(author, hook), ..c.face(author, 40) }) }
     }
 }
 
@@ -263,11 +263,16 @@ fn time(c: app.base.Core, ms: i64, look: str, mut b: view.Build<Msg>) {
     b.leave()
 }
 
-fn who(c: app.base.Core, author: model.Id<model.User>, ms: i64, mut b: view.Build<Msg>) {
+fn who(c: app.base.Core, author: model.Id<model.User>, hook: Option<str>, ms: i64, mut b: view.Build<Msg>) {
+    let name = c.writer(author, hook)
     b.el(.Row, "message-head") { mut b =>
-        b.enter(view.Node { kind: .Link, look: "message-name", href: c.person_path(author), label: c.person(author) })
-        kit.tinted(mut b, c.person(author), c.tint(author))
-        b.leave()
+        // A webhook is no member, so there is no profile to open.
+        if hook.is_some() { b.words(.Para, "message-name", name) } else {
+            b.enter(view.Node { kind: .Link, look: "message-name", href: c.person_path(author), label: name.clone() })
+            kit.tinted(mut b, name, c.tint(author))
+            b.leave()
+        }
+        if c.kind_of(author, hook) is .Some(kind) { kit.chip(mut b, kind) }
         time(c, ms, "message-time", mut b)
     }
 }
@@ -275,10 +280,10 @@ fn who(c: app.base.Core, author: model.Id<model.User>, ms: i64, mut b: view.Buil
 fn outgoing(c: app.base.Core, o: Outgoing, joins: bool, mut b: view.Build<Msg>) {
     b.enter(view.Node { kind: .Col, look: "row" })
     b.enter(view.Node { kind: .Article, look: if joins { "message-next" } else { "message" }, flags: if o.failed.is_none() { view.BUSY } else { 0 } })
-    side(c, c.me, o.made_ms, joins, mut b)
+    side(c, c.me, .None, o.made_ms, joins, mut b)
     b.el(.Col, "message-body") { mut b =>
         if o.answers is .Some(a) && message(c, a.id) is .Some(m) { original(c, original_of(m), .None, mut b) }
-        if !joins { who(c, c.me, o.made_ms, mut b) }
+        if !joins { who(c, c.me, .None, o.made_ms, mut b) }
         b.el(.Col, "message-waits") { mut b =>
             if !o.text.is_empty() { app.text.draw(mut b, c, o.text, app.text.Reading { key: view.key_of(o.key) }) }
             for f in o.files { b.words(.Para, "file-size", f.name) }
@@ -305,7 +310,7 @@ fn outgoing(c: app.base.Core, o: Outgoing, joins: bool, mut b: view.Build<Msg>) 
 /// A message as an answer to it shows it.
 fn original_of(m: model.Message) -> model.Message.Original {
     let what: model.Message.Shape = if m.line.is_some() { .Line } else if m.poll.is_some() { .Poll } else if !m.text.is_empty() { .Text } else if !m.files.is_empty() && app.files.is_picture(m.files[0]) { .Picture } else { .File }
-    model.Message.Original { id: m.id, what, author: .Some(m.author), text: if m.poll is .Some(p) { p.question.clone() } else { mark.excerpt(m.text, mark.REPLY_MOST) } }
+    model.Message.Original { id: m.id, what, author: .Some(m.author), hook: m.hook.clone(), text: if m.poll is .Some(p) { p.question.clone() } else { mark.excerpt(m.text, mark.REPLY_MOST) } }
 }
 
 /// Who writes now, in a line that always takes its room.

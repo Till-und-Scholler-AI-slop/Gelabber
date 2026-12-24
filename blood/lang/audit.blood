@@ -73,6 +73,7 @@ pub fn what(w: model.Audit.What) -> lang.Text {
         .TimeoutUntil => lang.Text { de: "Auszeit bis", en: "Timeout until" }
         .Rules => lang.Text { de: "Regeln", en: "Rules" }
         .Welcome => lang.Text { de: "Begrüßung", en: "Welcome" }
+        .HookCalls => lang.Text { de: "Erwähnungen erlaubt", en: "Mentions allowed" }
         .AllNotify => lang.Text { de: "Jede Nachricht benachrichtigt", en: "Every message notifies" }
         .AwayRoom => lang.Text { de: "Kanal für Abwesende", en: "Channel for people who are away" }
         .AwayAfter => lang.Text { de: "Abwesend nach", en: "Away after" }

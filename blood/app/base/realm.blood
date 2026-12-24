@@ -29,7 +29,7 @@ fn Realm.seat(mut r: Realm, m: model.Member, bot: bool) {
     r.members.insert(m.user, Seat { member: m.clone(), is })
 }
 
-fn Core.is_bot(c: Core, user: model.Id<model.User>) -> bool { match c.people.get_view(user) { .Some(u) => u.bot, .None => false } }
+pub fn Core.is_bot(c: Core, user: model.Id<model.User>) -> bool { match c.people.get_view(user) { .Some(u) => u.bot, .None => false } }
 
 /// Takes in the members of a server that has just come.
 fn Core.found(mut c: Core, s: model.Server, b: model.Board, m: model.Server.Members) {

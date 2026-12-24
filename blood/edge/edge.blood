@@ -29,6 +29,8 @@ pub struct Options {
 priv enum Mode {
     Head
     Body(srv.live.Request)
+    /// The body of a program, which came without its length.
+    Pieces { request: srv.live.Request, decoder: http.ChunkedDecoder, body: std.bytes.Bytes, most: u64 }
     Upload { request: srv.live.Request, left: u64 }
     /// The application works on the answer.
     Waiting
@@ -162,7 +164,7 @@ pub fn Edge.stop(mut e: Edge, drain_ms: u64) needs { std.sys.Net, std.sys.Poll, 
     for i in 0..e.peers.len() {
         if e.fds[i] is .None { continue }
         match e.peers[i].mode {
-            .Socket { .. } => say_goodbye(mut e, i, GOING_AWAY)
+            .Socket { .. } => say_goodbye(mut e, i, GOING_AWAY, "")
             .Head if e.peers[i].rx.len() == e.peers[i].at => close_after(mut e, i)
             _ => e.peers[i].keep = false
         }
@@ -261,7 +263,7 @@ pub fn Edge.carry_out(mut e: Edge) needs { std.sys.Net, std.sys.Poll, std.sys.Fs
                 e.stats.sent += 1
                 let _ = touched.insert(i)
             }
-            .Close { conn } => { if place_of(e, conn) is .Some(i) { say_goodbye(mut e, i, NORMAL) } }
+            .Close { conn, code, reason } => { if place_of(e, conn) is .Some(i) { say_goodbye(mut e, i, code, reason) } }
         }
     }
     for i in touched.items_view().to_vec() { settle(mut e, i) }
@@ -379,10 +381,18 @@ priv fn close_after(mut e: Edge, i: u64) needs { std.sys.Net, std.sys.Poll, std.
     settle(mut e, i)
 }
 
+/// The last frame of a WebSocket.
+priv fn farewell(mut tx: std.bytes.Bytes, code: u16, reason: str) {
+    let last = std.bytes.Bytes.new()
+    last.push_u16_be(code)
+    last.push_str(reason)
+    http.ws_encode_frame_into(mut tx, true, CLOSE, last.view_of(), .None)
+}
+
 /// Closes a WebSocket after everything it still has to get.
-priv fn say_goodbye(mut e: Edge, i: u64, code: [u8]) needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock } {
+priv fn say_goodbye(mut e: Edge, i: u64, code: u16, reason: str) needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock } {
     if !(e.peers[i].mode is .Socket { .. }) { return }
-    http.ws_encode_frame_into(mut e.peers[i].tx, true, CLOSE, code, .None)
+    farewell(mut e.peers[i].tx, code, reason)
     e.app.leave(number(i, e.peers[i].gen))
     close_after(mut e, i)
 }

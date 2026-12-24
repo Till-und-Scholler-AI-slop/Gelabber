@@ -67,6 +67,8 @@ pub enum Command {
     Gif(Gif.Command)
     Drawing(Drawing.Command)
     Look(Look.Command)
+    Bot(Bot.Command)
+    Hook(Hook.Command)
 }
 
 @derive(Eq, Show, std.Json)
@@ -97,6 +99,8 @@ pub enum Reply {
     Gif(Gif.Reply)
     Drawing(Drawing.Reply)
     Look(Look.Reply)
+    Bot(Bot.Reply)
+    Hook(Hook.Reply)
 }
 
 @derive(Eq, Show, std.Json)

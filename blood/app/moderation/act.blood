@@ -21,7 +21,7 @@ pub fn timeout_of(c: app.base.Core, server: model.Id<model.Server>, user: model.
 }
 
 /// Whether the person looking may give or take this role, or change nothing about this member.
-fn may_give(c: app.base.Core, server: model.Id<model.Server>, m: model.Member, role: model.Id<model.Role>) -> bool {
+pub fn may_give(c: app.base.Core, server: model.Id<model.Server>, m: model.Member, role: model.Id<model.Role>) -> bool {
     if c.viewed_as.is_some() { return false }
     let .Some(r) = c.realms.get_view(server) else { return false }
     let .Some(me) = c.mine(server) else { return false }

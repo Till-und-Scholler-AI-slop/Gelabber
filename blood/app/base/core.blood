@@ -365,8 +365,21 @@ pub fn Core.person_in(c: Core, server: Option<model.Id<model.Server>>, id: model
     match c.people.get_view(id) { .Some(u) => u.name.clone(), .None => c.t(lang.SOMEBODY) }
 }
 
+/// Who wrote a message. A webhook can give itself a name for every one.
+pub fn Core.writer(c: Core, author: model.Id<model.User>, hook: Option<str>) -> str { c.writer_in(c.server, author, hook) }
+
+pub fn Core.writer_in(c: Core, server: Option<model.Id<model.Server>>, author: model.Id<model.User>, hook: Option<str>) -> str {
+    match hook { .Some(own) if !own.is_empty() => own.clone(), _ => c.person_in(server, author) }
+}
+
+/// What stands beside the name of whoever is no person.
+pub fn Core.kind_of(c: Core, author: model.Id<model.User>, hook: Option<str>) -> Option<str> {
+    if hook.is_some() { .Some(c.t(lang.bots.HOOK)) } else if c.is_bot(author) { .Some(c.t(lang.bots.BOT)) } else { .None }
+}
+
 /// The line under a name: the username, or that the account rests.
 pub fn Core.handle(c: Core, u: model.User) -> str {
+    if u.bot { return c.t(lang.bots.BOT) }
     match u.state { .Here => "@${u.username}", .Resting => c.t(lang.security.RESTING_PERSON), .Gone => "" }
 }
 

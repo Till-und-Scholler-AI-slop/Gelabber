@@ -103,7 +103,7 @@ fn answer_bar(c: app.base.Core, a: model.Message.Answer, mut b: view.Build<Msg>)
     let m = message(c, a.id)
     b.el(.Row, "answer-bar") { mut b =>
         kit.icon(mut b, "reply", 16)
-        b.el(.Row, "grow") { mut b => b.words(.Para, "answer-to", if m is .Some(x) { lang.messages.answering(c.language, c.person(x.author)) } else { c.t(lang.messages.ANSWERING) }) }
+        b.el(.Row, "grow") { mut b => b.words(.Para, "answer-to", if m is .Some(x) { lang.messages.answering(c.language, c.writer(x.author, x.hook)) } else { c.t(lang.messages.ANSWERING) }) }
         if m is .Some(x) && x.author != c.me {
             let on = b.on(.Press, Msg.Call)
             b.enter(view.Node { kind: .Switch, look: "answer-call", flags: if a.call { view.CHECKED } else { 0 }, on: [on] })

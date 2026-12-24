@@ -21,7 +21,7 @@ priv fn heard(mut a: App, to: u64) -> Vec<str> {
     for o in a.take_out() {
         match o {
             .Text { conn, text } => { if conn == to { mine.push(text.clone()) } }
-            .Close { conn } => { if conn == to { mine.push("closed") } }
+            .Close { conn, .. } => { if conn == to { mine.push("closed") } }
         }
     }
     mine

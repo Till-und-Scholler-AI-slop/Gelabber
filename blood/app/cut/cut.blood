@@ -1,0 +1,165 @@
+namespace app.cut
+
+/// What the picture is for. `tag` names its upload, `across` by `down` is the frame. It fits a phone.
+pub struct Shape { tag: str, across: i64 = 256, down: i64 = 256, round: bool = true, moves: bool = true }
+
+/// A picture on its way.
+@derive(Eq, Show)
+pub struct Fresh {
+    /// How the host calls the file while it is uploaded.
+    from: str
+    size: i64
+    sent: i64 = 0
+    /// What the server made of it, and the part that is chosen.
+    file: Option<model.File> = .None
+    crop: Option<kit.Crop> = .None
+    busy: bool = false
+}
+
+/// Ready to be sent. Without `cut` it is a picture that moves, taken as it is.
+@derive(Eq, Show)
+pub struct Ready { file: model.Id<model.File>, cut: Option<model.Cut> = .None }
+
+@derive(Eq, Show)
+pub enum Msg {
+    Files { json: str }
+    /// What a hand did to the picture under the frame.
+    Moved { text: str }
+    Zoomed { text: str }
+    Rest
+    Take
+    Shut
+}
+
+impl view.Typed for Msg {
+    fn with_text(move m: Msg, text: str) -> Msg {
+        match move m {
+            .Files { .. } => .Files { json: text.clone() }
+            .Moved { .. } => .Moved { text: text.clone() }
+            .Zoomed { .. } => .Zoomed { text: text.clone() }
+            other => other
+        }
+    }
+}
+
+/// Takes in what somebody did. An answer has to be sent, and `now` waits until `done` or `refused`.
+pub fn update(mut now: Option<Fresh>, move m: Msg, shape: Shape, mut c: app.base.Core) -> Option<Ready> {
+    match move m {
+        .Files { json } => upload(mut now, json, shape, mut c)
+        .Moved { text } => crop(mut now) { x => x.heard(text) }
+        .Zoomed { text } => crop(mut now) { x => x.zoomed((std.num.parse_i64(text) ?? 100) * 10) }
+        .Rest => {}
+        .Shut => now = .None
+        .Take => {
+            let .Some(f) = now.clone() else { return .None }
+            if f.busy { return .None }
+            if f.crop is .Some(at) { return ready(mut now, f, .Some(model.Cut { x: at.x / 100, y: at.y / 100, w: at.w / 100 })) }
+        }
+    }
+    .None
+}
+
+/// Takes in how the upload goes.
+pub fn hear(mut now: Option<Fresh>, news: app.base.News, shape: Shape, mut c: app.base.Core) -> Option<Ready> {
+    match news {
+        .Http { tag, status, body } if tag == shape.tag => arrived(mut now, status, body, shape, mut c)
+        .Progress { tag, sent } if tag == shape.tag => {
+            if now.clone() is .Some(f) { now = .Some(Fresh { sent, ..f.clone() }) }
+            .None
+        }
+        _ => .None
+    }
+}
+
+/// The server does not take it. A picture that moves too much gets a frame like any other: true.
+pub fn refused(mut now: Option<Fresh>, no: model.Refusal, shape: Shape) -> bool {
+    let old = std.mem.replace(mut now, .None)
+    let .Some(f) = old else { return false }
+    if !(no is .File(.Moves)) { return false }
+    let .Some(file) = f.file.clone() else { return false }
+    now = .Some(Fresh { busy: false, crop: .Some(kit.Crop.of(file.width, file.height, shape.across, shape.down)), ..f.clone() })
+    true
+}
+
+fn crop(mut now: Option<Fresh>, to: (kit.Crop) -> kit.Crop) {
+    let .Some(f) = now.clone() else { return }
+    if f.busy { return }
+    if f.crop is .Some(at) { now = .Some(Fresh { crop: .Some(to(at)), ..f.clone() }) }
+}
+
+/// Uploads what somebody picked. The server looks whether it really is a picture.
+fn upload(mut now: Option<Fresh>, json: str, shape: Shape, mut c: app.base.Core) {
+    let .Ok(picked) = try std.json.decode<Vec<app.base.Picked>>(json) else { return }
+    if picked.is_empty() { return }
+    for i in 1..picked.len() { c.fx.push(.Forget { file: picked[i].file.clone() }) }
+    let p = picked[0].clone()
+    let wrong: Option<str> = if !p.mime.starts_with("image/") || p.mime == "image/svg+xml" { .Some(c.t(lang.profile.NO_PICTURE)) }
+        else if p.size > model.RAW_PICTURE_MOST { .Some(lang.refusal(c.language, .File(.TooLarge { most: model.RAW_PICTURE_MOST }))) } else { .None }
+    if wrong is .Some(why) {
+        c.fx.push(.Forget { file: p.file.clone() })
+        return c.fault(why)
+    }
+    now = .Some(Fresh { from: p.file.clone(), size: p.size })
+    c.fx.push(.Upload { tag: shape.tag.clone(), file: p.file.clone(), path: "/api/files?name=picture.${p.mime[6..].clone()}" })
+}
+
+/// The upload is there. A small square that moves is taken as it is; everything else gets a frame.
+fn arrived(mut now: Option<Fresh>, status: i64, body: str, shape: Shape, mut c: app.base.Core) -> Option<Ready> {
+    let .Some(f) = now.clone() else { return .None }
+    c.fx.push(.Forget { file: f.from.clone() })
+    let made: Option<model.File> = if status == 201 { (try std.json.decode<model.File>(body)).ok() } else { .None }
+    let .Some(file) = made else {
+        now = .None
+        c.fault(match (try std.json.decode<model.Refusal>(body)).ok() { .Some(r) => lang.refusal(c.language, r), .None => c.t(lang.profile.UPLOAD_FAILED) })
+        return .None
+    }
+    if !file.mime.starts_with("image/") || file.width == 0 {
+        now = .None
+        c.fault(c.t(lang.profile.NO_PICTURE))
+        return .None
+    }
+    if shape.moves && fits_moving(file) { return ready(mut now, Fresh { file: .Some(file), ..f.clone() }, .None) }
+    now = .Some(Fresh { crop: .Some(kit.Crop.of(file.width, file.height, shape.across, shape.down)), file: .Some(file), ..f.clone() })
+    .None
+}
+
+/// Whether the server may take it as it moves. Only it can count the frames.
+fn fits_moving(f: model.File) -> bool {
+    f.moves && f.mime != "image/png" && f.width == f.height && f.width <= model.MOVING_SIDE_MOST && f.size <= model.MOVING_MOST
+}
+
+fn ready(mut now: Option<Fresh>, f: Fresh, cut: Option<model.Cut>) -> Option<Ready> {
+    let .Some(file) = f.file.clone() else { return .None }
+    now = .Some(Fresh { busy: true, ..f.clone() })
+    .Some(Ready { file: file.id, cut })
+}
+
+/// The button that opens the system's window for files.
+pub fn draw_pick(label: str, mut b: view.Build<Msg>) {
+    let on = b.on(.Files, .Files { json: "" })
+    b.enter(view.Node { kind: .FilePick, look: "pick-button", label: label.clone(), on: [on] })
+    kit.icon(mut b, "attach", 20)
+    b.words(.Para, "pick-words", label)
+    b.leave()
+}
+
+pub fn draw_progress(now: Option<Fresh>, c: app.base.Core, mut b: view.Build<Msg>) {
+    let .Some(f) = now else { return }
+    if f.crop is .Some(_) { return }
+    let percent = f.sent * 100 / std.num.max(1i64, f.size)
+    b.words(.Status, "field-hint", "${c.t(lang.profile.UPLOADING)}, $percent %")
+    kit.progress(mut b, c.t(lang.profile.UPLOADING), percent.to_i32(), "$percent %")
+}
+
+/// The dialog with the frame, while there is something to choose. True when it is on the screen.
+pub fn draw_frame(now: Option<Fresh>, shape: Shape, c: app.base.Core, phone: bool, title: str, mut b: view.Build<Msg>) -> bool {
+    let .Some(f) = now.clone() else { return false }
+    let .Some(at) = f.crop else { return false }
+    let .Some(file) = f.file.clone() else { return false }
+    kit.dialog(mut b, phone, title, Msg.Shut) { mut b =>
+        b.words(.Para, "dialog-text", c.t(if file.moves { lang.profile.CUT_FIRST } else { lang.profile.CUT_HOW }))
+        kit.cutter(mut b, kit.Cutter { label: title.clone(), picture: "/api/files/${file.id.n}?small=1", at, round: shape.round, zoom: c.t(lang.profile.ZOOM) }, .Moved { text: "" }, .Zoomed { text: "" }, .Rest)
+        kit.dialog_end(mut b, phone, c.t(lang.CANCEL), .Shut, kit.Button { label: c.t(lang.SAVE), tone: .Main, flags: if f.busy { view.BUSY } else { 0 } }, .Take)
+    }
+    true
+}

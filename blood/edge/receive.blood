@@ -5,9 +5,9 @@ priv const TEXT: u8 = 1
 priv const CLOSE: u8 = 8
 priv const PING: u8 = 9
 priv const PONG: u8 = 10
-/// The close codes 1000 and 1001.
-priv const NORMAL: [u8; 2] = [3, 232]
-priv const GOING_AWAY: [u8; 2] = [3, 233]
+/// How a WebSocket ends.
+priv const NORMAL: u16 = 1000
+priv const GOING_AWAY: u16 = 1001
 /// The largest text a client may send.
 priv const TEXT_MOST: u64 = 65_536
 
@@ -25,7 +25,7 @@ priv fn hungry(p: Peer) -> bool {
     match p.mode {
         .Head => p.tx.len() == p.sent
         .Socket { .. } => p.rests_until == 0
-        .Body(_) | .Upload { .. } | .Lingering => true
+        .Body(_) | .Pieces { .. } | .Upload { .. } | .Lingering => true
         _ => false
     }
 }
@@ -98,7 +98,7 @@ priv fn step(mut e: Edge, i: u64) -> Step needs { sql.Db, jobs.Jobs, std.sys.Clo
                     e.peers[i].range = r.range.clone()
                     e.peers[i].if_none_match = r.if_none_match.clone()
                     e.peers[i].gzip = r.gzip
-                    e.peers[i].asked.method = match head.method { .Get => "GET", .Head => "HEAD", .Post => "POST", .Put => "PUT", .Delete => "DELETE", _ => "OTHER" }
+                    e.peers[i].asked.method = match head.method { .Get => "GET", .Head => "HEAD", .Post => "POST", .Put => "PUT", .Patch => "PATCH", .Delete => "DELETE", _ => "OTHER" }
                     e.peers[i].asked.path = srv.live.plain_path(r.request.path)
                     r.request.id = e.peers[i].asked.id.clone()
                     r.request.from = e.proxies.client(e.peers[i].caller, r.forwarded).text()
@@ -118,7 +118,26 @@ priv fn step(mut e: Edge, i: u64) -> Step needs { sql.Db, jobs.Jobs, std.sys.Clo
             let body = try std.text.from_utf8_slice(e.peers[i].rx.view_range(at, at + r.length))
             match move body {
                 .Ok(text) => hand_over(mut e, i, srv.live.Request { body: move text, ..move r })
-                .Err(_) => refuse(mut e, i, .Bad { field: .Text, why: .Letters })
+                .Err(_) => turn_down(mut e, i, r, .Bad { field: .Text, why: .Letters })
+            }
+            .On
+        }
+        .Pieces { request, decoder, body, most } => {
+            let (decoder, body) = (move decoder, move body)
+            // Broken pieces and too many of them end the same.
+            let got: Option<u64> = try decoder.feed_bounded(e.peers[i].rx.view_range(at, at + have), mut body, most)
+            let .Some(used) = got else {
+                turn_down(mut e, i, request, .Bad { field: .Text, why: .Long })
+                return .On
+            }
+            e.peers[i].at += used
+            if !decoder.is_done() {
+                e.peers[i].mode = .Pieces { request: move request, decoder: move decoder, body: move body, most }
+                return .Starved
+            }
+            match try body.to_str() {
+                .Ok(text) => hand_over(mut e, i, srv.live.Request { body: text, ..move request })
+                .Err(_) => turn_down(mut e, i, request, .Bad { field: .Text, why: .Letters })
             }
             .On
         }
@@ -230,10 +249,10 @@ priv fn request_of(rx: [u8], head: http.RequestHead) -> Incoming {
         let c = part.trim()
         if c.starts_with("sid=") { token = c[4..].clone() }
     }
-    let method: srv.live.Method = match head.method { .Get | .Head => .Get, .Post => .Post, .Put => .Put, .Delete => .Delete, _ => .Other }
+    let method: srv.live.Method = match head.method { .Get | .Head => .Get, .Post => .Post, .Put => .Put, .Patch => .Patch, .Delete => .Delete, _ => .Other }
     Incoming {
         request: srv.live.Request {
-            method, path: http.path(rx, head), query: http.query_text(rx, head), token, kind: text_of(rx, head, "content-type"), length: head.content_length
+            method, path: http.path(rx, head), query: http.query_text(rx, head), token, program: bot_token(text_of(rx, head, "authorization")), kind: text_of(rx, head, "content-type"), length: head.content_length
             agent: text_of(rx, head, "user-agent"), languages: text_of(rx, head, "accept-language"), open: text_of(rx, head, "x-forwarded-proto") == "http"
         }
         host: text_of(rx, head, "host"), forwarded: all_of(rx, head, "x-forwarded-for"), gzip: text_of(rx, head, "accept-encoding").contains("gzip")
@@ -241,12 +260,23 @@ priv fn request_of(rx: [u8], head: http.RequestHead) -> Incoming {
     }
 }
 
+/// What follows `Bot`. Every other scheme belongs to a proxy in front of us.
+priv fn bot_token(text: str) -> str {
+    if !std.text.ascii_lower_str(text).starts_with("bot ") { return "" }
+    text[4..].trim().clone()
+}
+
 /// The head is complete: decides what happens with the body.
 priv fn begin(mut e: Edge, i: u64, head: http.RequestHead, move r: Incoming) needs { sql.Db, jobs.Jobs, std.sys.Clock, std.sys.Random, std.sys.Fs } {
     e.peers[i].until = e.now.ms + BODY_MS
-    let is_socket = r.request.path == "/api/socket"
-    // Another site could use the cookie of a person who visits it.
-    if (is_socket || !(r.request.method is .Get)) && !e.app.world.settings.trusts(r.origin) {
+    let program = srv.bots.is_program(r.request)
+    if r.request.path == srv.bots.SOCKET {
+        open_gate(mut e, i, r)
+        return
+    }
+    let is_socket = r.request.path == "/api/socket" && !program
+    // Another site could use the cookie of a person who visits it. A program brings its own secret.
+    if !program && (is_socket || !(r.request.method is .Get)) && !e.app.world.settings.trusts(r.origin) {
         refuse(mut e, i, .Forbidden)
         return
     }
@@ -254,34 +284,34 @@ priv fn begin(mut e: Edge, i: u64, head: http.RequestHead, move r: Incoming) nee
         open_socket(mut e, i, r)
         return
     }
-    if watch(mut e, i, r) { return }
-    if srv.pages.answer(e.app.world, r.request) is .Some(p) {
+    if !program && watch(mut e, i, r) { return }
+    if !program && srv.pages.answer(e.app.world, r.request) is .Some(p) {
         e.peers[i].keep = e.peers[i].keep && r.request.length == 0
         reply(mut e, i, .Page(p))
         return
     }
-    if !r.request.path.starts_with("/api/") {
+    if !program && !r.request.path.starts_with("/api/") {
         page(mut e, i, r.request)
         return
     }
     // Browsers and curl send a length with every body; one of unknown size could be endless.
-    if head.chunked {
+    if head.chunked && !program {
         refuse(mut e, i, .Bad { field: .Text, why: .Long })
         return
     }
     let plan = try e.app.expect(r.request)
     match move plan {
-        .Err(no) => {
-            e.peers[i].keep = false
-            let answer = e.app.decline(r.request, no)
-            reply(mut e, i, answer)
-        }
+        .Err(no) => turn_down(mut e, i, r.request, no)
         .Ok(.Read { most }) => {
             if r.request.length > most {
-                refuse(mut e, i, .Bad { field: .Text, why: .Long })
+                turn_down(mut e, i, r.request, .Bad { field: .Text, why: .Long })
                 return
             }
             go_on(mut e, i, head)
+            if head.chunked {
+                e.peers[i].mode = .Pieces { request: move r.request, decoder: http.ChunkedDecoder.new(), body: std.bytes.Bytes.new(), most }
+                return
+            }
             if r.request.length == 0 { hand_over(mut e, i, move r.request) } else { e.peers[i].mode = .Body(move r.request) }
         }
         .Ok(.Store { id, .. }) => {
@@ -304,13 +334,36 @@ priv fn begin(mut e: Edge, i: u64, head: http.RequestHead, move r: Incoming) nee
 
 /// curl waits for this before it sends a large body.
 priv fn go_on(mut e: Edge, i: u64, head: http.RequestHead) {
-    if head.expect_continue && head.content_length > 0 { e.peers[i].tx.push_str("HTTP/1.1 100 Continue\r\n\r\n") }
+    if head.expect_continue && (head.chunked || head.content_length > 0) { e.peers[i].tx.push_str("HTTP/1.1 100 Continue\r\n\r\n") }
 }
 
 /// Gives a whole request to the application. Its answer comes with `carry_out`.
 priv fn hand_over(mut e: Edge, i: u64, move r: srv.live.Request) needs { sql.Db, jobs.Jobs, std.sys.Clock, std.sys.Random } {
     e.peers[i].mode = .Waiting
     e.app.receive(number(i, e.peers[i].gen), move r)
+}
+
+/// Refuses a request in the words that whoever sent it understands. Its body may still be on the way.
+priv fn turn_down(mut e: Edge, i: u64, r: srv.live.Request, no: model.Refusal) needs { std.sys.Clock, std.sys.Random, std.sys.Fs } {
+    e.peers[i].keep = false
+    let answer = e.app.decline(r, no)
+    reply(mut e, i, answer)
+}
+
+/// Opens the live connection of a bot. Its program can read an answer, so a refusal is one.
+priv fn open_gate(mut e: Edge, i: u64, r: Incoming) needs { sql.Db, std.sys.Clock, std.sys.Random, std.sys.Fs } {
+    let conn = number(i, e.peers[i].gen)
+    match try e.app.connect_bot(conn, r.request) {
+        .Err(no) => return turn_down(mut e, i, r.request, no)
+        .Ok(_) => ()
+    }
+    if !http.write_websocket_upgrade(mut e.peers[i].tx, r.socket_key, "", e.now.date) {
+        e.app.leave(conn)
+        return turn_down(mut e, i, r.request, .Missing)
+    }
+    note_answer(mut e, i, 101)
+    e.peers[i].mode = .Socket { pinged: false }
+    e.peers[i].until = e.now.ms + PING_MS
 }
 
 /// Opens the live connection. A browser does not let a page see why a WebSocket was refused, so
@@ -332,7 +385,7 @@ priv fn open_socket(mut e: Edge, i: u64, r: Incoming) needs { sql.Db, std.sys.Cl
         .Err(why) => why.clone()
     }
     http.ws_encode_frame_into(mut e.peers[i].tx, true, TEXT, std.json.encode(model.FromServer.No { id: 0, refusal: no }), .None)
-    http.ws_encode_frame_into(mut e.peers[i].tx, true, CLOSE, NORMAL, .None)
+    farewell(mut e.peers[i].tx, NORMAL, "")
     e.peers[i].mode = .Closing { linger: true }
     e.peers[i].until = e.now.ms + CLOSE_MS
 }

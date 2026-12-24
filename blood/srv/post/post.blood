@@ -7,6 +7,8 @@ pub struct Letter {
     text: str
     files: Vec<model.Id<model.File>> = []
     answers: Option<model.Message.Answer> = .None
+    /// A webhook writes it, under this name or, when it is empty, under its own.
+    hook: Option<str> = .None
 }
 
 /// What decides whether the letter may go out.
@@ -28,7 +30,7 @@ pub fn count(mut w: srv.live.World, who: model.Id<model.User>) needs { std.sys.C
 pub fn send(mut w: srv.live.World, author: model.Id<model.User>, room: model.Id<model.Room>, letter: Letter, key: str) -> model.Message.Reply needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
     let clean = model.Message.clean(letter.text, letter.files.len())?
     let now = srv.live.now_ms()
-    let m = model.Message { id: w.new_id(), room, author, text: clean, made_ms: now }
+    let m = model.Message { id: w.new_id(), room, author, text: clean, made_ms: now, hook: letter.hook.clone() }
     let alone = w.writes_alone(room, author)
     let old: Option<Row> = .None
     if letter.answers is .Some(a) {
@@ -63,7 +65,7 @@ priv fn insert(m: model.Message, from: Option<From>, alone: bool) needs { sql.Db
     let line: Option<str> = match m.line { .Some(l) => .Some(std.json.encode(l)), .None => .None }
     let calls: Option<str> = match m.calls { .Some(c) => .Some(std.json.encode(c)), .None => .None }
     let (origin, origin_room, origin_ms): (Option<i64>, Option<i64>, Option<i64>) = match from { .Some(f) => (.Some(f.message.n), .Some(f.room.n), .Some(f.made_ms)), .None => (.None, .None, .None) }
-    let _ = sql"INSERT INTO messages(id, room, author, text, made_ms, pos, answers, origin, origin_room, origin_ms, line, calls, alone) VALUES(${m.id}, ${m.room}, ${m.author}, ${m.text}, ${m.made_ms}, ${m.id.n}, $answers, $origin, $origin_room, $origin_ms, $line, $calls, $alone)".exec()?
+    let _ = sql"INSERT INTO messages(id, room, author, text, made_ms, pos, answers, origin, origin_room, origin_ms, line, calls, alone, hook) VALUES(${m.id}, ${m.room}, ${m.author}, ${m.text}, ${m.made_ms}, ${m.id.n}, $answers, $origin, $origin_room, $origin_ms, $line, $calls, $alone, ${m.hook})".exec()?
 }
 
 /// Readers who may not read the original hear only that there is one.

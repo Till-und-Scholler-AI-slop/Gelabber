@@ -167,7 +167,7 @@ priv fn said(mut w: srv.live.World, m: model.Message) needs { sql.Db, std.sys.Cl
 
 priv fn message_push(w: srv.live.World, t: Target, m: model.Message, room: model.Room, called: bool, hides: bool) -> model.Notify.Push {
     let l = model.Language.read(t.language)
-    let name = name_in(w, m.author, room.server)
+    let name = writer(w, m, room.server, l)
     let place = place_of(w, room)
     let title = if hides { lang.notify.new_from(l, name) } else if place.is_empty() { name.clone() } else { "${if called { lang.notify.mentioned(l, name) } else { name.clone() }} · $place" }
     let text = plain(w, m.text, room.server, t.user, l)
@@ -191,6 +191,13 @@ priv fn path_of(room: model.Room) -> str { match room.server { .Some(s) => "/s/$
 priv fn place_of(w: srv.live.World, room: model.Room) -> str {
     if room.server is .Some(s) { return "#${room.name} · ${if w.servers.get_view(s) is .Some(c) { c.server.name.clone() } else { "" }}" }
     room.name.clone()
+}
+
+/// Behind "Bot" stands a program and not a person.
+priv fn writer(w: srv.live.World, m: model.Message, server: Option<model.Id<model.Server>>, l: model.Language) -> str {
+    if m.hook is .Some(own) && !own.is_empty() { return own.clone() }
+    let name = name_in(w, m.author, server)
+    if m.hook.is_none() && w.people.get_view(m.author) is .Some(p) && p.bot { "${lang.bots.BOT.to(l)} $name" } else { name }
 }
 
 priv fn name_in(w: srv.live.World, user: model.Id<model.User>, server: Option<model.Id<model.Server>>) -> str {

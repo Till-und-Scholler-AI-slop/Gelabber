@@ -126,7 +126,7 @@ fn message_menu(s: State, c: app.base.Core, m: model.Message, can: May, mut b: v
 /// The question says whose message it is, how it begins and how many files go with it.
 fn ask_deletion(c: app.base.Core, m: model.Message, mut b: view.Build<Msg>) {
     let lines: Vec<str> = []
-    if m.author != c.me { lines.push(lang.messages.by(c.language, c.person(m.author))) }
+    if m.author != c.me { lines.push(lang.messages.by(c.language, c.writer(m.author, m.hook))) }
     if !m.text.is_empty() { lines.push(mark.short_lines(m.text, c)) }
     if !m.files.is_empty() { lines.push(lang.messages.files(c.language, m.files.len())) }
     lines.push(c.t(lang.messages.DELETE_TEXT))

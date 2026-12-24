@@ -79,6 +79,9 @@ pub struct World {
     people: Map<model.Id<model.User>, model.User>
     servers: Map<model.Id<model.Server>, Community>
     rooms: Map<model.Id<model.Room>, model.Room>
+    /// Bots and webhooks that work.
+    programs: Map<model.Id<model.User>, Program>
+    priv gates: Gates
     bonds: Bonds
     /// The people of each room that belongs to no server.
     circles: Map<model.Id<model.Room>, Circle>
@@ -133,7 +136,7 @@ pub struct World {
 pub fn World.open(move settings: Settings) -> World needs { sql.Db, std.sys.Random } fails { sql.Error } {
     let w = World {
         settings, people: Map.new(), servers: Map.new(), rooms: Map.new()
-        bonds: Bonds.new(), circles: Map.new(), pairs: Map.new(), conn: 0
+        programs: Map.new(), gates: Gates {}, bonds: Bonds.new(), circles: Map.new(), pairs: Map.new(), conn: 0
         laws: 0, rules: Map.new(), stale: [], setup: Map.new(), proxy_silent: false, legal: Map.new()
         meters: Meters.new(), notes: [], seats: Seats {}
         sessions: [], texts: Tail.new(8192), out: [], told: [], done: .None, again: false
@@ -209,6 +212,7 @@ priv fn forget(mut w: World) needs { sql.Db } {
     w.done = .None
     w.again = false
     w.told.clear()
+    w.gates.news.clear()
     w.seats.changes.clear()
     w.stale.clear()
     if !w.touched { return }

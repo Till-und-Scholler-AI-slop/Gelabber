@@ -67,7 +67,8 @@ fn of_message(c: app.base.Core, m: model.Message) -> Option<app.base.Tell> {
     let .Some(room) = c.room_at(m.room) else { return .None }
     let called = c.is_called(m)
     if m.author == c.me || !c.rule(room).announces(called) { return .None }
-    let name = c.person_in(room.server, m.author)
+    let writer = c.writer_in(room.server, m.author, m.hook)
+    let name = if m.hook.is_none() && c.is_bot(m.author) { "${c.t(lang.bots.BOT)} $writer" } else { writer }
     let direct = room.server.is_none()
     let line = c.line_of(m)
     .Some(app.base.Tell {
