@@ -23,8 +23,9 @@ priv fn room_of(id: model.Id<model.Message>) -> Option<model.Id<model.Room>> nee
     match got { .Some(n) => .Some(model.Id<model.Room> { n }), .None => .None }
 }
 
-priv fn newest(room: model.Id<model.Room>) -> i64 needs { sql.Db } fails { sql.Error } {
-    sql"SELECT pos FROM messages WHERE room = $room ORDER BY pos DESC LIMIT 1".scalar_opt<i64>()? ?? 0
+/// Where the newest message stands that this person can know of.
+priv fn newest(user: model.Id<model.User>, room: model.Id<model.Room>) -> i64 needs { sql.Db } fails { sql.Error } {
+    sql"SELECT pos FROM messages WHERE room = $room AND (alone = 0 OR author = $user) ORDER BY pos DESC LIMIT 1".scalar_opt<i64>()? ?? 0
 }
 
 @derive(sql.Row)
@@ -103,7 +104,7 @@ priv fn keep(user: model.Id<model.User>, room: model.Id<model.Room>, at: i64) ne
 
 /// Moves the position forward and tells the person's other devices. False when it stood there already.
 priv fn advance(mut w: srv.live.World, user: model.Id<model.User>, room: model.Id<model.Room>, to: model.Id<model.Message>) -> bool needs { sql.Db } fails { sql.Error } {
-    let at = std.num.min(to.n, newest(room)?)
+    let at = std.num.min(to.n, newest(user, room)?)
     if at <= upto(w, user, room)? { return false }
     keep(user, room, at)?
     w.tell(.User(user), .Notify(.Unread(count(w, user, room, at)?)))
@@ -117,7 +118,7 @@ pub fn pass(mut w: srv.live.World, user: model.Id<model.User>, m: model.Message)
 
 /// Sets the position, also backwards.
 priv fn put_back(mut w: srv.live.World, user: model.Id<model.User>, m: model.Notify.Mark) needs { sql.Db } fails { sql.Error } {
-    let at = std.num.clamp(m.upto.n, 0, newest(m.room)?)
+    let at = std.num.clamp(m.upto.n, 0, newest(user, m.room)?)
     keep(user, m.room, at)?
     w.tell(.User(user), .Notify(.Unread(count(w, user, m.room, at)?)))
 }
@@ -134,7 +135,7 @@ priv fn rooms_seen(w: srv.live.World, user: model.Id<model.User>) -> Vec<model.R
 
 /// Everything that stands in a room now is read.
 pub fn read_room(mut w: srv.live.World, user: model.Id<model.User>, room: model.Id<model.Room>) needs { sql.Db } fails { sql.Error } {
-    let _ = advance(mut w, user, room, model.Id<model.Message> { n: newest(room)? })?
+    let _ = advance(mut w, user, room, model.Id<model.Message> { n: newest(user, room)? })?
 }
 
 priv fn inside(area: model.Notify.Area, r: model.Room) -> bool {
@@ -152,7 +153,7 @@ priv fn read_all(mut w: srv.live.World, user: model.Id<model.User>, area: model.
     for r in rooms_seen(w, user)? {
         if !inside(area, r) { continue }
         let from = upto(w, user, r.id)?
-        let to = newest(r.id)?
+        let to = newest(user, r.id)?
         if advance(mut w, user, r.id, model.Id<model.Message> { n: to })? && out.len() < model.RESTORE_MOST {
             out.push(model.Notify.Mark { room: r.id, upto: model.Id<model.Message> { n: from } })
         }

@@ -338,3 +338,43 @@ test "SRV-087 a link gets its card by the right that its author has when it is w
         assert cards_asked()? == 2
     }
 }
+
+/// What a request for the bytes of a file gets.
+priv fn opens(mut s: srv.live.Stage, who: srv.live.Actor, id: model.Id<model.File>) -> bool needs { sql.Db, std.sys.Clock, std.sys.Random } {
+    let r = srv.live.Request { method: .Get, path: "/api/files/${id.n}" }
+    let got: Option<Option<srv.live.Response>> = try s.world.act<Option<srv.live.Response>>(.None) { mut w => request(mut w, .Some(who.clone()), r)? }
+    got is .Some(.Some(.File { .. }))
+}
+
+priv fn shared(mut s: srv.live.Stage, who: srv.live.Actor, room: model.Id<model.Room>) -> (Vec<i64>, Vec<str>) needs { sql.Db, std.sys.Clock, std.sys.Random } fails { model.Refusal } {
+    let .File(.Shared { files, .. }) = ask(mut s, who, .File(.Shared { room, kind: .Pictures, before: .None }))? else { fail .Broken }
+    let .File(.Links { links, .. }) = ask(mut s, who, .File(.Links { room, before: .None }))? else { fail .Broken }
+    (files.map({ f => f.file.id.n }), links.map({ l => l.url.clone() }))
+}
+
+test "ACC-193 MSG-083 files and links of a message that only its author sees reach nobody else, also after the block" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let (till, rafi) = (s.till.clone(), s.rafi.clone())
+        for i in 0..40i64 { store.add_file(file(900 + i), till.user, 0)? }
+        let room: model.Id<model.Room> = s.world.new_id()
+        s.world.act<()>(.None) { mut w =>
+            w.put_room(model.Room { id: room, kind: .Direct, name: "" })?
+            for user in [till.user, rafi.user] { w.put_chair(srv.live.Chair { room, user, added_ms: srv.live.now_ms() })? }
+        }?
+        let _ = ask(mut s, till, .Message(.Send { key: "a", room, text: "https://example.org/open", files: [file(900).id] }))?
+        s.world.act<()>(.None) { mut w => w.put_block(rafi.user, till.user, 1)? }?
+        let _ = s.heard(rafi)?
+        // More than a page of them lies above the one that both see.
+        for i in 1..40i64 { let _ = ask(mut s, till, .Message(.Send { key: "b$i", room, text: "https://example.org/$i", files: [file(900 + i).id] }))? }
+        let _ = ask(mut s, till, .File(.Cover { id: file(939).id, spoiler: true }))?
+        assert s.heard(rafi)?.is_empty()
+        for blocked in [true, false] {
+            if !blocked { s.world.act<()>(.None) { mut w => w.drop_block(rafi.user, till.user)? }? }
+            assert shared(mut s, rafi, room)? == ([900], ["https://example.org/open"])
+            assert opens(mut s, rafi, file(900).id) && !opens(mut s, rafi, file(939).id)
+            let (files, links) = shared(mut s, till, room)?
+            assert files[0] == 939 && links[0] == "https://example.org/39" && opens(mut s, till, file(939).id)
+        }
+    }
+}
