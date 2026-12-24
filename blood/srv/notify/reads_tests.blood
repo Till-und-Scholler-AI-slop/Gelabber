@@ -141,3 +141,19 @@ test "somebody hears of a reaction where they want to, once in ten minutes, and 
         assert reacted_to(mut s, till)?.is_empty()
     }
 }
+
+test "messages that only their author sees are new to nobody, and what comes behind many of them still is" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let (till, rafi) = (s.till.clone(), s.rafi.clone())
+        for i in 0..250 { let _ = post(mut s, till, "hidden $i", .None)? }
+        let _ = sql"UPDATE messages SET alone = 1 WHERE room = ${s.text}".exec()?
+        assert counts(s, rafi)? == (0, 0)
+        assert ask(mut s, rafi, .Notify(.Peek { rooms: [s.text] }))? is .Notify(.Peeked { messages: none, .. }) && none.is_empty()
+        let id = post(mut s, till, "heard", .None)?
+        for i in 0..70 { let _ = post(mut s, till, "hidden again $i", .None)? }
+        let _ = sql"UPDATE messages SET alone = 1 WHERE room = ${s.text} AND id > $id".exec()?
+        assert counts(s, rafi)? == (1, 0)
+        assert ask(mut s, rafi, .Notify(.Peek { rooms: [s.text] }))? is .Notify(.Peeked { messages, .. }) && messages.len() == 1 && messages[0].id == id
+    }
+}

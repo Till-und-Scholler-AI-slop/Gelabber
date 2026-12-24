@@ -58,19 +58,20 @@ pub fn provider(f: jobs.Fetch) -> Option<jobs.Fetched> {
     if f.url != "$ISSUER/tokens" || !f.post { return .None }
     let form = std.text.from_utf8(f.body) catch { std.Malformed { .. } => return .None }
     let code = form_value(form, "code").split("|")
-    if form_value(form, "client_secret") != "secret" || code.len() != 6 { return .Some(jobs.Fetched { status: 400 }) }
-    let claims = "{\"iss\":\"$ISSUER\",\"aud\":\"${code[5]}\",\"exp\":9999999999,\"nonce\":\"${code[0]}\",\"sub\":\"${code[1]}\",\"email\":\"${code[2]}\",\"email_verified\":${code[3]},\"name\":\"${code[4]}\"}"
+    if form_value(form, "client_secret") != "secret" || code.len() != 7 { return .Some(jobs.Fetched { status: 400 }) }
+    let claims = "{\"iss\":\"$ISSUER\",\"aud\":\"${code[5]}\",\"exp\":9999999999,\"nonce\":\"${code[0]}\",\"sub\":\"${code[1]}\",\"email\":\"${code[2]}\",\"email_verified\":${code[3]},\"name\":\"${code[4]}\"${code[6]}}"
     .Some(jobs.Fetched { status: 200, body: std.bytes.of_str("{\"id_token\":\"e30.${text_of(claims)}.c2ln\"}") })
 }
 
 pub fn form_value(form: str, name: str) -> str { srv.live.Request { method: .Get, path: "", query: form.clone() }.asked(name) ?? "" }
 
-pub struct Person { subject: str, email: str, vouched: bool = true, name: str = "Anna K.", client: str = "client" }
+pub struct Person { subject: str, email: str, vouched: bool = true, name: str = "Anna K.", client: str = "client", signed_in_s: Option<i64> = .None }
 
 /// Signs in on the provider's page at `address`. Gives the query that the browser comes back with.
 pub fn Person.signs_in(p: Person, address: str) -> str {
     let asked = address.split("?")[1].clone()
     let code = ""
-    std.url.encode_form(mut code, "${form_value(asked, "nonce")}|${p.subject}|${p.email}|${p.vouched}|${p.name}|${p.client}")
+    let since = match p.signed_in_s { .Some(s) => ",\"auth_time\":$s", .None => "" }
+    std.url.encode_form(mut code, "${form_value(asked, "nonce")}|${p.subject}|${p.email}|${p.vouched}|${p.name}|${p.client}|$since")
     "state=${form_value(asked, "state")}&code=$code"
 }

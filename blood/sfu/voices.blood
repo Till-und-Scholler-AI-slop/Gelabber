@@ -25,6 +25,8 @@ priv struct Voice {
 /// Adds those who get this sound object to `to`. Everybody else in the room who wants to hear it.
 pub fn Rooms.sound(mut r: Rooms, line: Line, h: media.wire.Header, now_ns: u64, mut to: Vec<Line>, mut out: Vec<Out>) {
     let .Some(i) = r.sender(line, h) else { return }
+    if r.members[i].pace.sounds >= SOUNDS_MOST { return }
+    r.members[i].pace.sounds += 1
     let live = h.track.slot is .LiveSound
     if live {
         if !(r.members[i].live is .Some(o) && o.sound) { return }
@@ -62,7 +64,9 @@ fn Rooms.sender(r: Rooms, line: Line, h: media.wire.Header) -> Option<u64> {
 }
 
 fn Rooms.speaks(mut r: Rooms, i: u64, on: bool, _now_ns: u64, mut out: Vec<Out>) {
-    if r.members[i].speaks == on { return }
+    // The next loud packet or the next tick tries it again.
+    if r.members[i].speaks == on || r.members[i].pace.changes >= CHANGES_MOST { return }
+    r.members[i].pace.changes += 1
     r.members[i].speaks = on
     r.tell_others(i, .Speaks { seat: r.members[i].seat, on }, mut out)
     out.push(.News(.Speaks { seat: r.members[i].who.clone(), on }))

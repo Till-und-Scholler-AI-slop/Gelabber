@@ -84,6 +84,11 @@ test "VOX-233 only connections that have the board open hear of it, and pointers
         let _ = ask(mut s, rafi, .Close { server })?
         let _ = draw_it(mut s, till, "c", stroke())?
         assert s.heard(rafi)?.is_empty()
+        // Who may not draw has no pointer either.
+        let _ = board(mut s, till)?
+        s.world.put_timeout(server, rafi.user, srv.live.now_ms() + 60_000)?
+        let _ = ask(mut s, rafi, .Point { server, at })?
+        assert !s.heard(till)?.any({ e => e is .Drawing(_) })
     }
 }
 

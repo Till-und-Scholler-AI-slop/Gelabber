@@ -177,10 +177,11 @@ priv fn forget(mut w: srv.live.World, r: Row) needs { sql.Db } fails { sql.Error
 }
 
 /// Sends every message whose time has come. Each is a step of its own, because one that is refused
-/// must not take the others with it.
-pub fn send_out(mut w: srv.live.World, now_ms: i64) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+/// must not take the others with it. `shut` are the people whose accounts are shut: nothing of theirs
+/// goes out until they may come back.
+pub fn send_out(mut w: srv.live.World, now_ms: i64, shut: Vec<model.Id<model.User>>) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
     for r in sql"SELECT id, user, room, text, files, answers, at_ms, failed FROM scheduled WHERE waits = 1 AND try_ms <= $now_ms ORDER BY try_ms LIMIT 20".query_as<Row>()? {
-        let refused = refusal_of(mut w, r, now_ms)
+        let refused = refusal_of(mut w, r, now_ms, shut.contains(r.user))
         if refused is .Some(why) {
             w.act<()>(.None) { mut w =>
                 note_refused(mut w, r, why, now_ms)?
@@ -190,8 +191,9 @@ pub fn send_out(mut w: srv.live.World, now_ms: i64) needs { sql.Db, std.sys.Cloc
 }
 
 /// Tries to send it. A refusal leaves everything as it was.
-priv fn refusal_of(mut w: srv.live.World, r: Row, now_ms: i64) -> Option<model.Refusal> needs { sql.Db, std.sys.Clock } {
+priv fn refusal_of(mut w: srv.live.World, r: Row, now_ms: i64, shut: bool) -> Option<model.Refusal> needs { sql.Db, std.sys.Clock } {
     if now_ms - r.at_ms > LATE_MOST_MS { return .Some(.Bad { field: .Time, why: .Long }) }
+    if shut { return .Some(.Broken) }
     (try sent(mut w, r)).err()
 }
 
