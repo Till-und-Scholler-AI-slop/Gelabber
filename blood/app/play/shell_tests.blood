@@ -51,7 +51,7 @@ test "every look on the screen is defined" {
     let missing: Vec<str> = []
     for l in used.items_view() { if !known.contains(l) { missing.push(l.clone()) } }
     assert used.len() > 60
-    assert missing == []
+    assert std.text.join(missing, " ") == ""
 }
 
 test "everything that can be used has a name for a screen reader" {
@@ -69,7 +69,7 @@ test "a phone shows one pane at a time and finds its way back" {
     assert p.has("Nachricht an #allgemein")
     assert !p.has("pläne")
     p.press("Mitglieder anzeigen")
-    assert p.says("@mira")
+    assert p.says("5 Mitglieder")
     p.press("Zurück")
     p.press("Zurück")
     assert p.has("pläne")

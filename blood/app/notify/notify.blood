@@ -5,9 +5,6 @@ const SETTLE_MS: i64 = 2000
 const SETTLE: str = "notify.settle"
 const UNDO: str = "notify.undo"
 
-/// Under this name a device keeps that unread messages without a number put no dot on the title and the icon.
-pub const NO_DOT: str = "notify.no-dot"
-
 pub struct State {
     /// Up to where we told the server that the open room is read.
     told: Option<model.Notify.Mark> = .None
@@ -35,11 +32,7 @@ const LIVES: str = "notify.lives"
 const HIDE: str = "notify.hide"
 const REACTIONS: str = "notify.reactions"
 const DOTS: str = "notify.dots"
-
-@derive(Eq, Show)
-pub struct Ask { place: model.Notify.Place, a: Act }
-@derive(Eq, Show)
-pub struct Pick { place: model.Notify.Place, i: u64 }
+const USUAL: str = "notify.usual"
 
 @derive(Eq, Show)
 pub enum Msg {
@@ -47,12 +40,14 @@ pub enum Msg {
     Read(model.Notify.Area)
     /// To the first new message of the open room.
     ToFirst
-    In(Ask)
+    In { place: model.Notify.Place, a: Act }
     /// One of `LEVELS`.
-    Level(Pick)
+    Level { place: model.Notify.Place, i: u64 }
     NoEveryone(model.Id<model.Server>)
     Calls(model.Id<model.Server>)
     LivesOf(model.Id<model.Server>)
+    /// The level of a server for members who chose none.
+    Usual(model.Notify.Usual)
     /// The place follows the one around it again.
     Reset(model.Notify.Place)
     Shut
@@ -88,10 +83,10 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
     match m {
         .Read(area) => c.mark_read(area.clone())
         .ToFirst => c.open_new()
-        .In(x) => act(x.a, x.place, mut c)
-        .Level(p) => {
-            let level = LEVELS[p.i]
-            change(p.place, mut c) { mut x => x.level = level }
+        .In { place, a } => act(a, place, mut c)
+        .Level { place, i } => {
+            let level = LEVELS[i]
+            change(place, mut c) { mut x => x.level = level }
             s.saving = LEVEL.clone()
         }
         .NoEveryone(id) => {
@@ -110,6 +105,10 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
             }
             s.saving = LIVES.clone()
         }
+        .Usual(u) => {
+            c.ask(.Notify(.Usual(u.clone())))
+            s.saving = USUAL.clone()
+        }
         .Reset(place) => {
             c.offer(lang.notify.follows_again(c.language, c.place_name(place)), c.t(lang.notify.UNDO), before(c, place))
             c.ask(.Notify(.Choose(model.Notify.Choice { place: place.clone() })))
@@ -124,7 +123,7 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
         .Reactions(i) => prefer(mut s, REACTIONS, mut c) { mut p => p.reactions = REACT[i] }
         .Lives => prefer(mut s, LIVES, mut c) { mut p => p.lives = !p.lives }
         .Dots => {
-            c.choose(NO_DOT, !c.chose(NO_DOT, false))
+            c.choose(app.base.NO_DOT, !c.chose(app.base.NO_DOT, false))
             c.done(DOTS)
         }
         .Turn(key) => {
@@ -213,7 +212,7 @@ pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
             s.marks = marks.clone()
             c.offer(lang.notify.marked(c.language, marks.len()), c.t(lang.notify.UNDO), UNDO.clone())
         }
-        .Yes { command: .Notify(.Choose(_) | .Prefs(_)), .. } => { if !s.saving.is_empty() { c.done(std.mem.replace(mut s.saving, "")) } }
+        .Yes { command: .Notify(.Choose(_) | .Prefs(_) | .Usual(_)), .. } => { if !s.saving.is_empty() { c.done(std.mem.replace(mut s.saving, "")) } }
         .No { command: .Notify(_), refusal } => c.fault(lang.refusal(c.language, refusal))
         .SignedOut => s = State {}
         _ => {}
@@ -280,6 +279,12 @@ fn hear_telling(mut s: State, news: app.base.News, mut c: app.base.Core) {
                 kind: if direct { .Direct } else { .Server }, tag: "reaction.${message.n}", title: name.clone(), place: if direct { "" } else { c.place_of(room) }
                 text: lang.notify.reaction(c.language, c.plain(emoji, r.server), others), hidden: lang.notify.new_reaction(c.language, name)
                 path: "${c.path_of(r)}?m=${message.n}", user: .Some(by.id), made_ms: c.now_ms, direct: true
+            }, mut c)
+        }
+        .Event(.Later(.Due { saved, message: .Some(m), person: .Some(author) })) => if c.room_at(m.room) is .Some(r) {
+            tell(mut s.telling, app.base.Tell {
+                kind: .Direct, tag: "due.${saved.message.n}", title: lang.notify.reminder(c.language, c.writer_in(r.server, author.id, m.hook)), text: c.line_of(m), hidden: c.t(lang.notify.REMINDER)
+                path: "${c.path_of(r)}?m=${m.id.n}", user: .Some(author.id), made_ms: c.now_ms, direct: true, hold_ms: app.base.HOLD_LONG_MS, always: true
             }, mut c)
         }
         .Event(.Notify(.Prefs(p))) => if p.hide { take_all(mut s.telling, mut c) }

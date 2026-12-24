@@ -1,0 +1,109 @@
+/// What another app of the phone shared to this one: it asks for the conversation, and its message field takes text
+/// and files. Nothing is sent by itself.
+namespace app.messages
+
+const SHARED: str = "messages.shared"
+const SHARE_ENDS: str = "messages.share-ends"
+/// What nobody took for so long is gone.
+pub const SHARE_MS: i64 = 600_000
+
+/// As the host tells it. `text` has the address in it.
+@derive(Eq, Show, std.Json)
+pub struct Handed { at_ms: i64, text: str = "", files: Vec<app.base.Picked> = [] }
+
+/// `to` is the conversation that was chosen, until it is on the screen.
+pub struct Sharing { what: Handed, find: str = "", to: Option<model.Id<model.Room>> = .None }
+
+/// Asks the host, when the page is there and somebody is signed in.
+fn follow_share(mut s: State, mut c: app.base.Core) {
+    if c.place is .Share {
+        if c.session is .In && s.share is .None { c.fx.push(.TakeShare { tag: SHARED.clone(), owner: "${c.me.n}" }) }
+        return
+    }
+    // Whoever leaves the page without a choice does not want it.
+    if s.share is .Some(x) && x.to is .None { forget_share(mut s, mut c) }
+}
+
+fn forget_share(mut s: State, mut c: app.base.Core) {
+    let .Some(x) = move std.mem.take(mut s.share) else { return }
+    for f in x.what.files { c.fx.push(.Forget { file: f.file.clone() }) }
+    c.fx.push(.DropShare { at_ms: x.what.at_ms })
+}
+
+/// The answer of the host: 200 with a `Handed`, 507 when the browser could not keep it, or nothing is there.
+fn handed(mut s: State, status: i64, body: str, mut c: app.base.Core) {
+    if !(c.place is .Share) { return }
+    if status == 200 && (try std.json.decode<Handed>(body)) is .Ok(h) && h.at_ms + SHARE_MS > c.now_ms {
+        c.fx.push(.After { tag: SHARE_ENDS.clone(), ms: h.at_ms + SHARE_MS - c.now_ms })
+        s.share = .Some(Sharing { what: h.clone() })
+        return
+    }
+    leave_share(mut s, if status == 507 { lang.messages.SHARE_FAILED } else { lang.messages.SHARE_GONE }, mut c)
+}
+
+fn leave_share(mut s: State, why: lang.Text, mut c: app.base.Core) {
+    c.say(c.t(why))
+    forget_share(mut s, mut c)
+    c.back_to(.Start)
+}
+
+fn share_ends(mut s: State, mut c: app.base.Core) {
+    // The timer of an earlier share means nothing to a newer one.
+    if s.share is .Some(x) && x.to is .None && x.what.at_ms + SHARE_MS <= c.now_ms { leave_share(mut s, lang.messages.SHARE_GONE, mut c) }
+}
+
+fn share_to(mut s: State, room: model.Id<model.Room>, mut c: app.base.Core) {
+    let .Some(x) = move std.mem.take(mut s.share) else { return }
+    s.share = .Some(Sharing { to: .Some(room), ..x })
+    c.open_room(room)
+}
+
+/// The chosen conversation is on the screen: its field takes everything.
+fn give_share(mut s: State, room: model.Id<model.Room>, mut c: app.base.Core) {
+    if !(s.share is .Some(y) && y.to == .Some(room)) { return }
+    let .Some(x) = move std.mem.take(mut s.share) else { return }
+    if !x.what.text.is_empty() {
+        let had = draft_of(s, c).text.source()
+        let now = app.text.Written.of(if had.trim().is_empty() { x.what.text.clone() } else { "$had\n${x.what.text}" }, c)
+        change_draft(mut s, mut c) { mut d => d.text = now.clone() }
+        if kit.count(draft_of(s, c).text.source()) > model.MESSAGE_TEXT_MOST { as_file(mut s, mut c) }
+    }
+    if !x.what.files.is_empty() { update(mut s, .Files(.Picked { json: std.json.encode(x.what.files) }), mut c) }
+    c.fx.push(.DropShare { at_ms: x.what.at_ms })
+}
+
+/// The page on which somebody chooses the conversation.
+pub fn draw_share(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
+    let .Some(x) = s.share else {
+        b.el(.Col, "state") { mut b => b.words(.Status, "state-text", c.t(lang.LOADING)) }
+        return
+    }
+    b.enter(view.Node { kind: .Col, look: "share-page", key: 1 })
+    b.words(.Para, "share-hint", c.t(lang.messages.SHARE_HINT))
+    if !x.what.text.is_empty() { b.words(.Quote, "dialog-quote", mark.short_lines(x.what.text, c)) }
+    if !x.what.files.is_empty() {
+        b.enter(view.Node { kind: .List, look: "share-files", label: c.t(lang.messages.SHARE_FILES) })
+        for f in x.what.files {
+            b.el(.Item, "share-file") { mut b =>
+                b.words(.Para, "share-name", "${f.name}, ${lang.size(c.language, f.size)}")
+                if app.files.too_large(s.files, f) is .Some(r) { b.words(.Alert, "field-error", lang.refusal(c.language, r)) }
+            }
+        }
+        b.leave()
+    }
+    let on: Vec<view.On> = [b.on(.Input, Msg.ShareFind { text: "" })]
+    let clear: Vec<view.On> = [b.on(.Press, Msg.ShareFind { text: "" })]
+    kit.search_on(mut b, kit.Search { label: c.t(lang.messages.FIND_PLACE), value: x.find.clone() }, on, clear)
+    let list = targets(c, x.find)
+    b.enter(view.Node { kind: .List, look: "share-places", label: c.t(lang.messages.PLACES) })
+    for r in list {
+        let go = b.on(.Press, Msg.ShareTo(r.id))
+        b.enter(view.Node { kind: .Button, look: "share-place", key: r.id.n.to_u64(), label: place_name(c, r), on: [go] })
+        kit.icon(mut b, app.base.room_icon(r), 20)
+        b.words(.Para, "share-name", place_name(c, r))
+        b.leave()
+    }
+    b.leave()
+    if list.is_empty() { b.words(.Para, "state-text", c.t(if x.find.trim().is_empty() { lang.messages.SHARE_NOWHERE } else { lang.kit.NOTHING })) }
+    b.leave()
+}

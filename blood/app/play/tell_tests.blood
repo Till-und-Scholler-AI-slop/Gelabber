@@ -163,9 +163,9 @@ test "MSG-204 behind other windows the system shows one notice for a conversatio
     says(mut p, photos, mira, "Bild", .None)
     p.wait(400)
     assert banners(p).len() == 3 && banners(p)[2].percent == 0
-    p.fake.stand(s.rafi, plans, model.Id<model.Message> { n: 1_000_000 })
+    p.fake.stand(s.rafi, plans, model.Id<model.Message> { n: std.i64.MAX })
     p.settle()
-    assert hidden(p) == [both[0].tag.clone()]
+    assert std.text.join(hidden(p), " ") == both[0].tag
     p.tell(.Visit { path: banners(p)[2].path.clone() })
     assert p.app.s.core.room == .Some(photos)
 }
@@ -324,4 +324,101 @@ test "APP-258 MSG-208 the first direct message offers the browser's notices, at 
     says(mut r, third.plans, third.mira, "Rafi?", mentions(third.rafi))
     r.press("Nicht jetzt")
     assert r.app.s.core.kept("notify.asked.${third.rafi.n}") == .Some("done")
+}
+
+test "MSG-201 ACC-173 APP-086 on do not disturb nothing pops up, sounds or goes to the system, and the badges go on" {
+    let s = sample()
+    let (mira, plans) = (s.mira, s.plans)
+    let p = Play.start(move s.fake, begin_telling())
+    p.fake.tell(.People(.Mine(model.Mine { mode: .Busy })))
+    p.settle()
+    says(mut p, plans, mira, "Um acht?", .Some(model.Message.Calls { people: [p.app.s.core.me] }))
+    assert !p.has("Mira Lang hat dich erwähnt · #pläne · Sofa: Um acht?") && chimes(p) == 0
+    assert p.app.s.core.badge(p.app.s.core.room_at(plans) ?? model.Room { id: plans, kind: .Text, name: "", server: .None, place: 0 }).count == 1
+    p.tell(.Front { front: false })
+    says(mut p, plans, mira, "Oder neun?", .None)
+    p.wait(2000)
+    assert banners(p).is_empty()
+    // It ends by itself or by hand, and from then on they hear again.
+    p.fake.tell(.People(.Mine(model.Mine {})))
+    p.settle()
+    says(mut p, plans, mira, "Zehn", .None)
+    p.wait(6000)
+    assert banners(p).len() == 1
+}
+
+test "somebody who is blocked pops up nowhere" {
+    let s = sample()
+    let (mira, plans) = (s.mira, s.plans)
+    let p = Play.start(move s.fake, begin_wide())
+    p.fake.tell(.People(.Blocked { blocked: model.Blocked { user: mira, since_ms: NOW }, person: p.fake.user(mira) }))
+    p.settle()
+    says(mut p, plans, mira, "Um acht?", .None)
+    assert !p.has("Mira Lang · #pläne · Sofa: Um acht?") && chimes(p) == 0
+}
+
+test "MSG-207 friend requests and message requests are told like direct messages, lead to their page and count until they are answered" {
+    let s = sample()
+    let mira = s.mira
+    let elsewhere = "/s/${s.sofa.n}/c/${s.plans.n}"
+    let p = Play.start(move s.fake, begin_wide())
+    let person = p.fake.user(mira)
+    assert p.app.s.core.mark() is .None
+    p.fake.tell(.People(.Asked { ask: model.Ask { user: mira, mine: false, at_ms: NOW }, person: person.clone(), loud: true }))
+    p.settle()
+    assert chimes(p) == 1 && p.app.s.core.mark() == .Count { n: 1 }
+    p.press("Mira Lang hat dir eine Freundschaftsanfrage geschickt")
+    assert p.app.s.core.place is .Friends
+    p.tell(.Went { path: elsewhere.clone() })
+    p.wait(10_000)
+    // The answer came from another device, so the card has nothing more to say.
+    p.fake.tell(.People(.Asked { ask: model.Ask { user: mira, mine: false, at_ms: NOW }, person: person.clone(), loud: true }))
+    p.settle()
+    assert p.has("Mira Lang hat dir eine Freundschaftsanfrage geschickt")
+    p.fake.tell(.People(.AskGone { user: mira }))
+    p.settle()
+    assert !p.has("Mira Lang hat dir eine Freundschaftsanfrage geschickt") && p.app.s.core.mark() is .None
+    p.fake.tell(.People(.Befriended { friend: model.Friend { user: mira, since_ms: NOW }, person: person.clone(), loud: true }))
+    p.settle()
+    assert p.has("Mira Lang hat deine Freundschaftsanfrage angenommen")
+    p.wait(10_000)
+    // Only that somebody wants to write, and not what.
+    let room = p.fake.add_talk(mira, .ToMe)
+    p.fake.tell(.Talk(.Asked { room, by: mira }))
+    says(mut p, room, mira, "Kauf das hier", .None)
+    says(mut p, room, mira, "Wirklich", .None)
+    assert !p.says("Kauf das hier") && p.app.s.core.mark() == .Count { n: 1 }
+    p.press("Mira Lang möchte dir schreiben")
+    assert p.app.s.core.place is .Requests && p.says("Wirklich")
+    p.press("Annehmen")
+    // From now on it is a conversation like any other, with two messages to read.
+    assert p.app.s.core.requests().is_empty() && p.app.s.core.mark() == .Count { n: 2 }
+    p.tell(.Went { path: elsewhere.clone() })
+    p.fake.tell(.Talk(.Accepted { room, by: mira }))
+    p.settle()
+    p.press("Mira Lang hat deine Nachrichtenanfrage angenommen")
+    assert p.app.s.core.place == .Talk(room)
+}
+
+test "MSG-207 a reminder is told for 12 s, also over the conversation it is from, and says no more than that when contents are hidden" {
+    let s = sample()
+    let (mira, plans) = (s.mira, s.plans)
+    let old = model.Message { id: s.fake.write(mira, plans, "Schlüssel mitbringen"), room: plans, author: mira, text: "Schlüssel mitbringen", made_ms: NOW }
+    let p = Play.start(move s.fake, begin_telling())
+    p.tell(.Went { path: "/s/${s.sofa.n}/c/${plans.n}" })
+    let due: model.Event = .Later(.Due { saved: model.Saved { message: old.id, room: plans, saved_ms: NOW, due: true }, message: .Some(old.clone()), person: .Some(p.fake.user(mira)) })
+    p.fake.tell(due.clone())
+    p.settle()
+    let card = "Erinnerung: Nachricht von Mira Lang: Schlüssel mitbringen"
+    p.wait(11_000)
+    assert p.has(card)
+    p.wait(1100)
+    assert !p.has(card)
+    p.fake.tell(.Notify(.Prefs(model.Notify.Prefs { hide: true })))
+    p.tell(.Front { front: false })
+    p.fake.tell(due)
+    p.settle()
+    p.wait(2000)
+    let got = banners(p)
+    assert got.len() == 1 && got[0].title == "Erinnerung an eine gespeicherte Nachricht" && got[0].text.is_empty() && got[0].path.ends_with("?m=${old.id.n}")
 }

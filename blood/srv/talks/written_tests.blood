@@ -1,0 +1,139 @@
+/// What is written in conversations: who sees it, and what a request lets through.
+namespace srv.talks
+
+priv fn say(mut s: srv.live.Stage, who: srv.live.Actor, cmd: model.Message.Command) -> model.Message.Reply needs { sql.Db, std.sys.Clock } fails { model.Refusal } {
+    let got = s.world.act<srv.live.Answer>(.None) { mut w => srv.messages.handle(mut w, who, cmd.clone())? } catch {
+        sql.Error.Connection | sql.Error.Busy | sql.Error.Timeout | sql.Error.UniqueViolation | sql.Error.ForeignKeyViolation | sql.Error.Constraint
+        | sql.Error.Syntax { .. } | sql.Error.NotFound | sql.Error.Decode | sql.Error.Transaction | sql.Error.MigrationMismatch { .. }
+        | sql.Error.Usage | sql.Error.Internal => fail model.Refusal.Broken
+        no => fail no
+    }
+    match got { .Yes(.Message(r)) => r, _ => .Crowd(0) }
+}
+
+priv fn send(mut s: srv.live.Stage, who: srv.live.Actor, room: model.Id<model.Room>, text: str) -> model.Message needs { sql.Db, std.sys.Clock } fails { model.Refusal } {
+    let key = "$text-${who.user.n}"
+    let .Sent { message, .. } = say(mut s, who, .Send { key, room, text: text.clone() })? else { assert false }
+    message
+}
+
+/// The texts somebody finds in a room; a line of the app counts as "-".
+priv fn texts(mut s: srv.live.Stage, who: srv.live.Actor, room: model.Id<model.Room>) -> Vec<str> needs { sql.Db, std.sys.Clock } fails { model.Refusal } {
+    let .Page { messages, .. } = say(mut s, who, .Read { room, part: .Newest })? else { assert false }
+    let out: Vec<str> = []
+    for m in messages { out.push(if m.line.is_some() { "-" } else { m.text.clone() }) }
+    out
+}
+
+test "a stranger's request takes three messages without links, mentions and answers with anything else" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = srv.live.Stage.open([srv.post.tables(), srv.links.tables()])?
+        let (till, rafi) = (s.till.clone(), s.rafi.clone())
+        let room = opened(mut s, till, .Open { user: rafi.user })?
+        for text in ["look at https://example.org", "hey <@${rafi.user.n}>"] {
+            assert (try send(mut s, till, room, text)) == .Err(.Denied(.RequestPlain))
+        }
+        for text in ["one", "two", "three"] { let _ = send(mut s, till, room, text)? }
+        assert (try send(mut s, till, room, "four")) == .Err(.Denied(.RequestFull))
+        assert texts(mut s, rafi, room)? == ["one", "two", "three"]
+        assert (try send(mut s, rafi, room, "hi")) == .Err(.Denied(.Unanswered))
+        let .Page { messages, .. } = say(mut s, rafi, .Read { room, part: .Newest })? else { assert false }
+        assert (try say(mut s, rafi, .React { id: messages[0].id, emoji: "👍" })) == .Err(.Denied(.Unanswered))
+        assert ask(mut s, rafi, .Answer { room, yes: true })? is .Yes(_)
+        let _ = send(mut s, rafi, room, "hi")?
+        let _ = send(mut s, till, room, "look at https://example.org")?
+        assert texts(mut s, till, room)?.len() == 5
+    }
+}
+
+test "what a blocked person writes stays with them, also after the block" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = srv.live.Stage.open([srv.post.tables(), srv.links.tables()])?
+        let (till, eva) = (s.till.clone(), s.eva.clone())
+        befriend(mut s, till, eva)?
+        let room = opened(mut s, till, .Open { user: eva.user })?
+        let _ = send(mut s, eva, room, "before")?
+        s.world.act<()>(.None) { mut w =>
+            w.drop_friends(till.user, eva.user)?
+            w.put_block(eva.user, till.user, 1)?
+        }?
+        let _ = s.heard(eva)?
+        let alone = send(mut s, till, room, "hello?")?
+        let _ = say(mut s, till, .Edit { id: alone.id, text: "hello??" })?
+        let _ = say(mut s, till, .React { id: alone.id, emoji: "👍" })?
+        let _ = say(mut s, till, .Typing { room })?
+        assert s.heard(eva)?.is_empty()
+        assert texts(mut s, till, room)? == ["before", "hello??"] && texts(mut s, eva, room)? == ["before"]
+        assert (try say(mut s, eva, .React { id: alone.id, emoji: "👍" })) == .Err(.Missing)
+        assert (try send(mut s, eva, room, "no")) == .Err(.Denied(.Blocked))
+        assert srv.post.newest(s.world, eva.user, room)? is .Some(m) && m.text == "before"
+        assert srv.post.newest(s.world, till.user, room)? is .Some(m) && m.text == "hello??"
+        s.world.act<()>(.None) { mut w =>
+            w.drop_block(eva.user, till.user)?
+        }?
+        // An answer to what only its author knows shows the others that there is something they cannot see.
+        let _ = s.heard(eva)?
+        let _ = say(mut s, till, .Send { key: "a", room, text: "again", answers: .Some(model.Message.Answer { id: alone.id }) })?
+        assert s.heard(eva)?.any({ e => e is .Message(.New { message, .. }) && message.answers is .Some(o) && o.what == .Hidden })
+        assert texts(mut s, eva, room)? == ["before", "again"]
+    }
+}
+
+test "after a no the asker writes on alone, and a second thought shows the request again" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = srv.live.Stage.open([srv.post.tables(), srv.links.tables()])?
+        let (till, rafi) = (s.till.clone(), s.rafi.clone())
+        let room = opened(mut s, till, .Open { user: rafi.user })?
+        let _ = send(mut s, till, room, "one")?
+        assert ask(mut s, rafi, .Answer { room, yes: false })? is .Yes(_)
+        let _ = s.heard(rafi)?
+        let _ = send(mut s, till, room, "two")?
+        assert s.heard(rafi)?.is_empty() && (try texts(mut s, rafi, room)) == .Err(.Missing)
+        assert opened(mut s, rafi, .Open { user: till.user })? == room
+        assert texts(mut s, rafi, room)? == ["one"]
+    }
+}
+
+test "the list hears which message is the newest when the last one is deleted" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = srv.live.Stage.open([srv.post.tables(), srv.links.tables()])?
+        let (till, eva) = (s.till.clone(), s.eva.clone())
+        befriend(mut s, till, eva)?
+        let room = opened(mut s, till, .Open { user: eva.user })?
+        let one = send(mut s, till, room, "one")?
+        let two = send(mut s, till, room, "two")?
+        let _ = s.heard(eva)?
+        let _ = say(mut s, till, .Delete { id: two.id })?
+        assert s.heard(eva)?.any({ e => e is .Talk(.Last { last, .. }) && last is .Some(m) && m.id == one.id })
+        let _ = say(mut s, till, .Delete { id: one.id })?
+        assert s.heard(eva)?.any({ e => e is .Talk(.Last { last: .None, .. }) })
+    }
+}
+
+test "each change of a group writes a line, and who is added reads only from then on" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = srv.live.Stage.open([srv.post.tables(), srv.links.tables()])?
+        let (till, rafi, eva) = (s.till.clone(), s.rafi.clone(), s.eva.clone())
+        for i in 0..2i64 {
+            let id: model.Id<model.User> = s.world.new_id()
+            s.world.act<()>(.None) { mut w =>
+                w.put_person(model.User { id, name: "n", username: "other$i" })?
+                w.put_friends(till.user, id, 1)?
+            }?
+        }
+        befriend(mut s, till, rafi)?
+        befriend(mut s, till, eva)?
+        let friends: Vec<model.Id<model.User>> = []
+        for p in s.world.people.values_view() { if p.username.starts_with("other") { friends.push(p.id) } }
+        let room = opened(mut s, till, .Group { key: "a", people: friends, name: "" })?
+        let _ = send(mut s, till, room, "secret")?
+        std.sys.Clock.Test.advance(std.time.nanos(60_000_000_000))
+        assert ask(mut s, till, .Add { room, people: [eva.user] })? is .Yes(_)
+        assert ask(mut s, eva, .Rename { room, name: "Rudern" })? is .Yes(_)
+        assert texts(mut s, eva, room)? == ["-", "-"] && texts(mut s, till, room)? == ["secret", "-", "-"]
+        assert ask(mut s, eva, .Leave { room })? is .Yes(_)
+        let .Page { messages, .. } = say(mut s, till, .Read { room, part: .Newest })? else { assert false }
+        assert messages[1].line == .Some(.GroupAdded { by: till.user }) && messages[1].author == eva.user
+        assert messages[2].line == .Some(.GroupNamed { name: "Rudern" }) && messages[3].line == .Some(.GroupLeft)
+    }
+}

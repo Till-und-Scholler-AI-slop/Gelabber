@@ -1,0 +1,68 @@
+/// What a hand does on a `Canvas`: the text of `Event.Pen`. All places are pixels of the canvas.
+namespace view
+
+@derive(Eq, Show)
+pub enum Pen {
+    /// How large the canvas is now.
+    Size { w: i32, h: i32 }
+    /// Pressed on the node that stands there with this name (`More.Spot`), or on none. `pan` when the
+    /// person wants to move the view, with the middle button or with Space held down.
+    Down { x: i32, y: i32, pan: bool, name: str }
+    /// Pressed and moved: every place since the last one, as `x0, y0, x1, y1, …`.
+    Move { points: Vec<i32>, name: str }
+    /// Moved without a press.
+    Over { x: i32, y: i32 }
+    Up
+    /// Not meant after all: a second finger came, or the system took the pointer away.
+    Stop
+    /// The pointer left the canvas.
+    Out
+    /// The wheel or two fingers: the view moves by this much, or grows by so many permille around a place.
+    Drift { x: i32, y: i32 }
+    Zoom { x: i32, y: i32, permille: i32 }
+}
+
+/// A name stands last, and is empty for none.
+pub fn Pen.of(text: str) -> Option<Pen> {
+    let words = text.split(" ")
+    let named = words[0] == "down" || words[0] == "move"
+    let name = if named { words[words.len() - 1].clone() } else { "" }
+    let n: Vec<i32> = []
+    for i in 1..(if named { words.len() - 1 } else { words.len() }) {
+        let at = std.num.parse_i64(words[i]) catch { std.Malformed { .. } => return .None, std.Overflow { .. } => return .None }
+        n.push(std.num.clamp<i64>(at, -FAR, FAR).to_i32())
+    }
+    match (words[0], n.len()) {
+        ("size", 2) => .Some(.Size { w: n[0], h: n[1] })
+        ("down", 3) => .Some(.Down { x: n[0], y: n[1], pan: n[2] == 1, name })
+        ("move", many) if many > 0 && many % 2 == 0 => .Some(.Move { points: n, name })
+        ("over", 2) => .Some(.Over { x: n[0], y: n[1] })
+        ("up", 0) => .Some(.Up)
+        ("stop", 0) => .Some(.Stop)
+        ("out", 0) => .Some(.Out)
+        ("drift", 2) => .Some(.Drift { x: n[0], y: n[1] })
+        ("zoom", 3) => .Some(.Zoom { x: n[0], y: n[1], permille: n[2] })
+        _ => .None
+    }
+}
+
+const FAR: i64 = 1_000_000
+
+/// The text that `Pen.of` reads.
+pub fn Pen.text(p: Pen) -> str {
+    match p {
+        .Size { w, h } => "size $w $h"
+        .Down { x, y, pan, name } => "down $x $y ${if pan { "1" } else { "0" }} $name"
+        .Move { points, name } => {
+            let out = "move"
+            for p in points { out.push(" $p") }
+            "$out $name"
+        }
+        .Over { x, y } => "over $x $y"
+        .Up => "up"
+        .Stop => "stop"
+        .Out => "out"
+        .Drift { x, y } => "drift $x $y"
+        .Zoom { x, y, permille } => "zoom $x $y $permille"
+    }
+}

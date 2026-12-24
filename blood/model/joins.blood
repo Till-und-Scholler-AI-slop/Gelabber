@@ -1,0 +1,156 @@
+/// How people come into a server other than at once: they ask, moderators decide. And the public
+/// directory where they find servers.
+namespace model
+
+pub const QUESTION_MOST: u64 = 200
+pub const ANSWER_MOST: u64 = 300
+pub const RULES_MOST: u64 = 4000
+/// Open requests of one person, and to one server.
+pub const ASKS_MOST: i64 = 10
+pub const JOINS_MOST: i64 = 100
+/// How long somebody waits after a refusal before they ask again.
+pub const ASK_AGAIN_MS: i64 = 604_800_000
+/// How long moderators see what was decided.
+pub const DECIDED_KEPT_MS: i64 = 2_592_000_000
+pub const DECIDED_PAGE: i64 = 50
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum JoinState { Open, Accepted, Declined }
+
+/// A request to join, as moderators see it.
+@derive(Eq, Show, std.Json)
+pub struct Join {
+    id: Id<Join>
+    server: Id<Server>
+    person: User
+    text: str
+    made_ms: i64
+    /// Who made the link they came with. None is somebody from the directory.
+    invited_by: Option<User> = .None
+    state: JoinState = .Open
+    by: Option<User> = .None
+    decided_ms: i64 = 0
+}
+
+/// A request of one's own. A person learns that they were turned away, but not by whom.
+@derive(Eq, Show, std.Json)
+pub struct Asked { id: Id<Join>, server: Id<Server>, name: str, picture: Option<Id<File>>, made_ms: i64, state: JoinState, again_ms: i64 = 0 }
+
+@derive(Eq, Show, std.Json)
+pub enum Join.Command {
+    /// `code` is the link they came with; without one the server has to stand in the directory. Asking
+    /// again while a request is open changes nothing.
+    Ask { server: Id<Server>, code: Option<str>, text: str }
+    Withdraw { id: Id<Join> }
+    Accept { id: Id<Join> }
+    /// Those that were handled meanwhile are left alone.
+    Decline { ids: Vec<Id<Join>> }
+    /// What was decided, the newest first.
+    Decided { server: Id<Server>, before: Option<Id<Join>> }
+}
+
+@derive(Eq, Show, std.Json)
+pub enum Join.Reply { Asked(Asked), Decided { joins: Vec<Join>, more: bool }, Declined { count: i64 } }
+
+@derive(Eq, Show, std.Json)
+pub enum Join.Event {
+    /// For the moderators of the server.
+    New(Join)
+    /// Somebody decided it, or the person took it back.
+    Settled { server: Id<Server>, id: Id<Join> }
+    /// Moderators should look: at once for the first request, which came just before this, and for those that
+    /// follow within some minutes together. `person` is there when it is one.
+    Waiting { server: Id<Server>, count: i64, person: Option<User> }
+    /// For the person who asked.
+    Mine(Asked)
+    Withdrawn(Id<Join>)
+}
+
+/// `open` are the requests on all servers that this person moderates, the oldest first.
+@derive(Eq, Show, std.Json)
+pub struct Join.Start { open: Vec<Join> = [], asked: Vec<Asked> = [] }
+
+/// Languages a server in the directory can say it speaks, as ISO 639-1 writes them.
+pub const TONGUES: [str; 10] = ["de", "en", "es", "fr", "it", "nl", "pl", "pt", "tr", "uk"]
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum Subject { Gaming, Music, Art, Tech, Study, Community, Other }
+
+pub const SUBJECTS: [Subject; 7] = [.Gaming, .Music, .Art, .Tech, .Study, .Community, .Other]
+
+/// How a server stands in the directory.
+@derive(Eq, Show, std.Json)
+pub struct Listing {
+    tongue: str
+    theme: Subject
+    /// Anybody joins at once. Otherwise they ask, as they always do while the server asks for approval.
+    open: bool
+    /// What members can wear behind their name: 2 to 4 letters or digits. Empty is none.
+    tag: str = ""
+    /// One emoji beside the letters.
+    tag_icon: str = ""
+}
+
+impl sql.ToVal for Listing {
+    fn to_val(v: Listing) -> sql.Val fails { sql.Error } { sql.Val.Text(std.json.encode(v)) }
+}
+
+impl sql.FromVal for Listing {
+    fn from_val(v: sql.Val) -> Listing fails { sql.Error } {
+        let text: str = sql.FromVal.from_val(v)?
+        std.json.decode<Listing>(text) catch { std.json.Bad { .. } => fail .Decode }
+    }
+}
+
+/// The operator took a server out of the directory.
+@derive(Eq, Show, std.Json)
+pub struct Delisted { reason: str, until_ms: i64 = FOR_EVER }
+
+/// A server as somebody finds it.
+@derive(Eq, Show, std.Json)
+pub struct Found {
+    server: Id<Server>
+    name: str
+    about: str
+    picture: Option<Id<File>>
+    banner: Option<Id<File>>
+    accent: Option<u32>
+    members: i64
+    listing: Listing
+    /// Joining leads to a request.
+    asks: bool
+    question: str
+    must_answer: bool
+    inside: bool
+}
+
+pub const FOUND_PAGE: u64 = 30
+pub const FOUND_MOST: u64 = 1020
+pub const FIND_MOST: u64 = 100
+
+@derive(Eq, Show, std.Json)
+pub enum Found.Command {
+    /// `after` is how many are there already.
+    Find { text: str = "", tongue: Option<str> = .None, theme: Option<Subject> = .None, after: u64 = 0 }
+    Look { server: Id<Server> }
+    /// Straight into a server that is open to anybody.
+    Join { server: Id<Server> }
+    /// Whether the operator took a server out, for its managers.
+    Standing { server: Id<Server> }
+}
+
+@derive(Eq, Show, std.Json)
+pub enum Found.Reply {
+    /// The counts are in the order of `TONGUES` and `SUBJECTS`, each with the same text and the other filter.
+    Found { servers: Vec<Found>, all: u64, tongues: Vec<u64>, themes: Vec<u64> }
+    Server(Found)
+    In(Id<Server>)
+    Standing(Option<Delisted>)
+}
+
+/// Two to four letters or digits.
+pub fn check_tag(tag: str) fails { Refusal } {
+    if length(tag) < 2 { fail .Bad { field: .Name, why: .Short } }
+    if length(tag) > 4 { fail .Bad { field: .Name, why: .Long } }
+    for c in tag.chars() { if !std.text.is_alphanumeric(c) { fail .Bad { field: .Name, why: .Letters } } }
+}

@@ -150,13 +150,13 @@ test "APP-274 a link to a page of this server opens it, whoever wrote the host i
     let s = sample()
     t.tell(.Link { href: "gelabber://CHAT.example.org/s/${s.sofa.n}/c/${s.plans.n}" })
     assert t.asked(.Raise) == 1 && t.p.has("Nachricht an #pläne") && !t.p.says("wechseln?")
-    for path in ["/template/x-1", "/friend/K_2", "/settings/language"] {
+    for path in ["/invite/aB3", "/template/x-1", "/settings/language"] {
         t.tell(.Link { href: "gelabber://chat.example.org$path" })
         assert t.p.address() == path && !t.p.says("nicht öffnen")
     }
-    // An invite asks over the page where the person is.
-    t.tell(.Link { href: "gelabber://chat.example.org/invite/aB3" })
-    assert t.p.has("Einladungslink oder Code")
+    // The page of friends takes the code out of the address.
+    t.tell(.Link { href: "gelabber://chat.example.org/friend/K7QX-M2PD" })
+    assert t.p.address() == "/d/friends" && t.p.has("Benutzername oder Freundescode") && !t.p.says("nicht öffnen")
 }
 
 /// The settings page of the program that has these facts.
@@ -366,7 +366,7 @@ test "APP-249 the browser installs the page as an app, or says how it is done th
     assert p.says("1. Öffne Gelabber in Safari.") && p.says("2. Tippe auf „Teilen“")
 }
 
-test "the page to sign in tells of the app where it helps, and never in the app itself" {
+test "ACC-039 the page to sign in tells of the app where it helps, and never in the app itself" {
     let s = sample()
     s.fake.me = .None
     let p = Play.start(std.mem.replace(mut s.fake, app.fake.Fake.new(NOW)), app.base.Begin { system: "linux", browser: true, ..begin_wide() })
@@ -383,6 +383,13 @@ test "the page to sign in tells of the app where it helps, and never in the app 
     assert !p.has(title)
     p.tell(.Web(app.base.Web { engine: .Safari, ios: true, secure: true }))
     assert p.has(title)
+    // The program for the desktop runs on two systems.
+    for system in ["linux", "windows", "mac", "android"] {
+        let other = sample()
+        other.fake.me = .None
+        let q = Play.start(std.mem.replace(mut other.fake, app.fake.Fake.new(NOW)), app.base.Begin { system: system.clone(), browser: true, ..begin_wide() })
+        assert q.has("Desktop-App") == (system == "linux" || system == "windows")
+    }
 }
 
 test "APP-287 the picker of the window goes through folders, takes a typed path and says when there is no file" {
@@ -431,7 +438,7 @@ test "APP-279 the tray counts what is meant for the person, has a dot for other 
     t.wait(1_000)
     assert t.shown().mark == .Some && t.shown().tip == "Gelabber: ungelesene Nachrichten"
     // The dot is a matter of taste, as in the title of the window.
-    t.p.app.s.core.choose(app.notify.NO_DOT, true)
+    t.p.app.s.core.choose(app.base.NO_DOT, true)
     let _ = t.p.fake.write(mira, trips, "Noch etwas")
     t.wait(1_000)
     assert t.shown().mark == .None && t.shown().tip == "Gelabber"

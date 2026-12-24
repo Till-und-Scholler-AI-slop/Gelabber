@@ -136,3 +136,31 @@ test "APP-224 whoever wants no dot sees none in the title, and mentions still co
     says(mut p, plans, mira, "Rafi", .Some(model.Message.Calls { people: [rafi] }))
     assert title(p).starts_with("(1) ")
 }
+
+test "SRV-012 MSG-199 whoever manages a server sets what notifies those who chose nothing, and it holds at once" {
+    let s = sample()
+    let (mira, sofa, plans) = (s.mira, s.sofa, s.plans)
+    let path = "/s/${sofa.n}/settings/notifications"
+    let p = Play.start(move s.fake, app.base.Begin { path: path.clone(), ..begin_wide() })
+    assert p.says("Standard des Servers") && !p.has("Nichts")
+    p.press("Nur @Erwähnungen")
+    assert p.fake.notice.usual == [model.Notify.Usual { server: sofa, level: .Mentions }] && p.says("Gespeichert")
+    p.tell(.Went { path: "/s/${sofa.n}" })
+    p.press("allgemein")
+    says(mut p, plans, mira, "Hallo", .None)
+    assert !p.has("Mira Lang · #pläne · Sofa: Hallo")
+    // Somebody else who manages it changes it back.
+    p.fake.notice.put_usual(model.Notify.Usual { server: sofa, level: .All })
+    p.fake.tell(.Notify(.Usual(model.Notify.Usual { server: sofa, level: .All })))
+    p.settle()
+    says(mut p, plans, mira, "Doch", .None)
+    assert p.has("Mira Lang · #pläne · Sofa: Doch")
+}
+
+test "SRV-012 who does not manage the server has no such page" {
+    let s = sample()
+    let sofa = s.sofa
+    s.fake.me = .Some(s.till)
+    let p = Play.start(move s.fake, app.base.Begin { path: "/s/${sofa.n}/settings/notifications", ..begin_wide() })
+    assert !p.says("Standard des Servers")
+}

@@ -1,0 +1,110 @@
+// Pictures, films, sound and the recorder. No device of the machine is opened: the parts of the browser
+// that would do so are played by a few lines here.
+import assert from 'node:assert/strict'
+import { control, everywhere, ORIGIN, scene, serve } from './site.mjs'
+
+everywhere(it => {
+  it('the large view of a picture listens to plain keys', {}, async page => {
+    await scene(page, 'viewer')
+    await page.getByText('2/5').waitFor()
+    await page.keyboard.press('ArrowRight')
+    await page.getByText('3/5').waitFor()
+    await page.keyboard.press('+')
+    await page.getByText('150 %').waitFor()
+    await page.keyboard.press('Escape')
+    await page.waitForFunction(() => !document.querySelector('dialog[open]'))
+  })
+
+  it('the waveform of a voice message is a slider with steps of five seconds', {}, async page => {
+    await scene(page, 'sounds')
+    const slider = control(page, 'Stelle: Sprachnachricht, 0:42')
+    await slider.focus()
+    const was = Number(await slider.inputValue())
+    await page.keyboard.press('ArrowRight')
+    assert.equal(Number(await slider.inputValue()), was + 5)
+    await page.keyboard.press('Home')
+    assert.equal(await slider.inputValue(), '0')
+  })
+
+  it('a film starts only by hand, at the chosen speed, and with the volume of the last one', {}, async page => {
+    await scene(page, 'sounds')
+    const film = page.locator('video')
+    assert.deepEqual(await film.evaluate(v => [v.autoplay, v.controls, v.paused, v.playbackRate]), [false, true, true, 1])
+    await page.getByRole('button', { name: 'Geschwindigkeit 1-fach' }).click()
+    await page.getByRole('menuitemradio', { name: '1,5-fach' }).click()
+    await page.waitForFunction(() => document.querySelector('video').playbackRate === 1.5)
+    await film.evaluate(v => { v.volume = .25 })
+    await page.waitForFunction(() => JSON.parse(localStorage.getItem('g.film'))?.volume === .25)
+  })
+
+  it('the recorder asks for the microphone of calls, never for all echo, and closes it', {}, async page => {
+    await serve(page)
+    await page.goto(ORIGIN)
+    const seen = await page.evaluate(async () => {
+      const { sounds, level } = await import('/sound.js')
+      const told = [], asked = [], stopped = []
+      const track = { stop: () => stopped.push('track') }
+      class Tape extends EventTarget {
+        static isTypeSupported = t => t.startsWith('audio/ogg')
+        state = 'inactive'
+        constructor(stream, options) { super(); this.mimeType = options.mimeType }
+        start() { this.state = 'recording' }
+        stop() { this.state = 'inactive'; this.ondataavailable?.({ data: new Blob(['x']) }); this.onstop?.() }
+      }
+      let refuse = null
+      const s = sounds({
+        root: document.createElement('div'), tell: x => told.push(x), keep: f => ({ file: 'f1', name: f.name, size: f.size, mime: f.type }),
+        machine: { Recorder: Tape, open: async c => { asked.push(c); if (refuse) throw Object.assign(Error(), { name: refuse }); return { getTracks: () => [track] } }, listen: (_, hear) => { hear(40); return () => stopped.push('level') } },
+      })
+      await s.Recorder({ order: { Start: { microphone: 'Tisch' } } })
+      s.Recorder({ order: 'Stop' })
+      refuse = 'NotAllowedError'
+      await s.Recorder({ order: { Start: { microphone: '' } } })
+      refuse = null
+      const late = s.Recorder({ order: { Start: { microphone: '' } } })
+      s.Recorder({ order: 'Drop' })
+      await late
+      const loud = [level(new Float32Array(8)), level(new Float32Array(8).fill(1))]
+      return { told: told.map(t => t.Recorder.told), asked, stopped, loud }
+    })
+    assert.equal(seen.asked[0].audio.deviceId.ideal, 'Tisch')
+    assert.ok(seen.asked.every(a => a.audio.echoCancellation === true && !('video' in a)))
+    const [runs, loud, done, no] = [seen.told.find(t => t === 'Runs'), seen.told.find(t => t.Loud), seen.told.find(t => t.Done), seen.told.find(t => t.No)]
+    assert.equal(runs, 'Runs'); assert.equal(loud.Loud.level, 40)
+    assert.deepEqual({ ...done.Done.file }, { file: 'f1', name: 'voice.ogg', size: 1, mime: 'audio/ogg' })
+    assert.equal(no.No.why, 'Blocked')
+    // The first recording and the one that was dropped while the browser still asked.
+    assert.deepEqual(seen.stopped, ['level', 'track', 'track'])
+    assert.deepEqual(seen.loud, [0, 100])
+  })
+
+  it('one sound plays at a time, and the client hears where it is', {}, async page => {
+    await serve(page)
+    await page.goto(ORIGIN)
+    const told = await page.evaluate(async () => {
+      const { sounds } = await import('/sound.js')
+      const told = [], root = document.createElement('div')
+      let el
+      class Player extends EventTarget {
+        paused = true; currentTime = 0; duration = 42
+        constructor() { super(); el = this }
+        play() { this.paused = false; return Promise.resolve() }
+        pause() { this.paused = true }
+        setSinkId(id) { told.push(`speaker ${id}`); return Promise.resolve() }
+        removeAttribute() {} load() {}
+      }
+      const s = sounds({ root, tell: x => told.push(x.Player.told), keep: () => {}, machine: { Player } })
+      s.Player({ order: { Play: { path: '/api/files/1', at_ms: 3000, speaker: 'Kopf' } } })
+      told.push(el.currentTime)
+      el.dispatchEvent(new Event('timeupdate'))
+      const film = Object.assign(document.createElement('video'), { controls: true })
+      root.append(film)
+      film.dispatchEvent(new Event('play'))
+      told.push(el.paused)
+      s.Player({ order: { Play: { path: '/api/files/2', at_ms: 0, speaker: '' } } })
+      el.dispatchEvent(new Event('ended'))
+      return told
+    })
+    assert.deepEqual(told, ['speaker Kopf', 3, { At: { path: '/api/files/1', ms: 3000, of_ms: 42000 } }, { Paused: { path: '/api/files/1' } }, true, 'speaker ', { Ended: { path: '/api/files/2' } }])
+  })
+})

@@ -1,0 +1,111 @@
+/// What the tests of this package share.
+namespace srv.bots
+
+/// Till owns the server, Rafi may manage it, Eva is a member. It is 2027, because ids count from 2026.
+priv fn stage() -> srv.live.Stage needs { sql.Db, sql.sqlite.Sqlite, std.sys.Clock, std.sys.Clock.TestControl, std.sys.Random } fails { sql.Error, store.Mismatch } {
+    std.sys.Clock.Test.advance(std.time.nanos(1_800_000_000_000_000_000))
+    let s = srv.live.Stage.open([srv.post.tables(), srv.links.tables(), tables()])?
+    let (rafi, eva, server) = (s.rafi.clone(), s.eva.clone(), s.server)
+    let _ = s.role("Managers", [.ManageServer], [rafi])?
+    s.world.act<()>(.None) { mut w => w.put_member(server, eva.user, srv.live.now_ms())? }?
+    s
+}
+
+priv fn later(ms: i64) needs { std.sys.Clock.TestControl } { std.sys.Clock.Test.advance(std.time.nanos((ms * 1_000_000).to_u64())) }
+
+/// Runs a command as the server does: all of it or nothing, and bots hear what was told.
+priv fn give(mut s: srv.live.Stage, who: srv.live.Actor, cmd: model.Command, done: Option<jobs.Done> = .None) -> srv.live.Answer needs { sql.Db, std.sys.Clock, std.sys.Random } fails { model.Refusal } {
+    s.world.act<srv.live.Answer>(done) { mut w =>
+        let answer = match cmd.clone() {
+            .Message(c) => srv.messages.handle(mut w, who, move c)?
+            .Bot(c) => handle(mut w, who, move c)?
+            .Hook(c) => handle_hooks(mut w, who, move c)?
+            _ => fail .Broken
+        }
+        spread(mut w)?
+        answer
+    } catch {
+        sql.Error.Connection | sql.Error.Busy | sql.Error.Timeout | sql.Error.UniqueViolation | sql.Error.ForeignKeyViolation | sql.Error.Constraint
+        | sql.Error.Syntax { .. } | sql.Error.NotFound | sql.Error.Decode | sql.Error.Transaction | sql.Error.MigrationMismatch { .. }
+        | sql.Error.Usage | sql.Error.Internal => fail model.Refusal.Broken
+        no => fail no
+    }
+}
+
+priv fn spread(mut w: srv.live.World) needs { sql.Db } fails { sql.Error } {
+    let i: u64 = 0
+    while w.told_at(i) is .Some((audience, event)) {
+        hear(mut w, audience, event)?
+        i += 1
+    }
+}
+
+/// What a program gets back over HTTP.
+pub struct Got { status: u16, body: str, wait_ms: u64 }
+
+pub fn Got.has(g: Got, part: str) -> bool { g.body.contains(part) }
+
+priv fn call(mut s: srv.live.Stage, r: srv.live.Request) -> Got needs { sql.Db, std.sys.Clock } {
+    let answer = s.world.act<srv.live.Response>(.None) { mut w =>
+        let out = request(mut w, r)?
+        spread(mut w)?
+        out
+    } catch {
+        sql.Error.Connection | sql.Error.Busy | sql.Error.Timeout | sql.Error.UniqueViolation | sql.Error.ForeignKeyViolation | sql.Error.Constraint
+        | sql.Error.Syntax { .. } | sql.Error.NotFound | sql.Error.Decode | sql.Error.Transaction | sql.Error.MigrationMismatch { .. }
+        | sql.Error.Usage | sql.Error.Internal => refused(r, .Broken, "x")
+        no => refused(r, no, "")
+    }
+    match answer { .Json { status, body, wait_ms, .. } => Got { status, body: body.clone(), wait_ms }, _ => Got { status: 0, body: "", wait_ms: 0 } }
+}
+
+/// A bot of the stage with the token its program has.
+priv struct Robot { user: model.Id<model.User>, token: str }
+
+priv fn robot(mut s: srv.live.Stage, name: str) -> Robot needs { sql.Db, std.sys.Clock, std.sys.Random } fails { model.Refusal } {
+    let (till, server) = (s.till.clone(), s.server)
+    let made = give(mut s, till, .Bot(.Add { key: "make $name", server, name: name.clone() }))?
+    let .Yes(.Bot(.Token { bot, token })) = made else { fail .Broken }
+    Robot { user: bot, token: token.clone() }
+}
+
+priv fn get(mut s: srv.live.Stage, b: Robot, path: str, query: str = "") -> Got needs { sql.Db, std.sys.Clock } { call(mut s, srv.live.Request { method: .Get, path: path.clone(), query: query.clone(), program: b.token.clone() }) }
+
+priv fn send(mut s: srv.live.Stage, b: Robot, method: srv.live.Method, path: str, body: str = "") -> Got needs { sql.Db, std.sys.Clock } { call(mut s, srv.live.Request { method, path: path.clone(), body: body.clone(), program: b.token.clone() }) }
+
+/// A message of a person in the text room.
+priv fn said(mut s: srv.live.Stage, who: srv.live.Actor, text: str) -> model.Id<model.Message> needs { sql.Db, std.sys.Clock, std.sys.Clock.TestControl, std.sys.Random } fails { model.Refusal } {
+    later(1000)
+    let room = s.text
+    let key: model.Id<model.Message> = s.world.new_id()
+    let .Yes(.Message(.Sent { message, .. })) = give(mut s, who, .Message(.Send { key: "k${key.n}", room, text: text.clone() }))? else { fail .Broken }
+    message.id
+}
+
+/// The id in an answer, which is its first text.
+priv fn id_in(g: Got) -> str {
+    let parts = g.body.split("\"")
+    if parts.len() > 3 { parts[3].clone() } else { "" }
+}
+
+priv struct Hooked { user: model.Id<model.User>, path: str }
+
+priv fn hooked(mut s: srv.live.Stage, name: str) -> Hooked needs { sql.Db, std.sys.Clock, std.sys.Random } fails { model.Refusal } {
+    let (till, room) = (s.till.clone(), s.text)
+    let .Yes(.Hook(.Address { hook, path })) = give(mut s, till, .Hook(.Add { key: "make $name", room, name: name.clone() }))? else { fail .Broken }
+    Hooked { user: hook, path: path.clone() }
+}
+
+/// A service posts this body from an address.
+priv fn drop_in(mut s: srv.live.Stage, path: str, body: str, from: str = "203.0.113.7") -> Got needs { sql.Db, std.sys.Clock } { call(mut s, srv.live.Request { method: .Post, path: path.clone(), body: body.clone(), from: from.clone() }) }
+
+/// The log of the server, the newest first.
+priv fn log(s: srv.live.Stage) -> Vec<model.Audit> needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    let .Yes(.Audit(.Page { entries, .. })) = srv.live.read_log(s.world, s.till, .Read { server: s.server, by: .None, kind: .None, before: .None })? else { fail .Broken }
+    entries
+}
+
+/// Whether some row of the package's table holds this text.
+priv fn is_stored(text: str) -> bool needs { sql.Db } fails { sql.Error } {
+    sql"SELECT user FROM program_keys WHERE hash = $text OR tail = $text".scalar_opt<i64>()? is .Some(_)
+}

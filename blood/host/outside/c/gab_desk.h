@@ -75,9 +75,14 @@ int32_t gab_desk_secret_set(const uint8_t *name, size_t name_len, const uint8_t 
 uint32_t gab_desk_keys(const uint8_t *lines, size_t len, uint8_t *out, size_t cap);
 
 // Shows a notice of the system. Five lines: its name, the address behind it, "1" when it shall make no sound,
-// its title and its text. One with the same name takes the place of the one before.
-void gab_desk_notice(const uint8_t *lines, size_t len);
+// its title and its text. One with the same name takes the place of the one before. `rgba` is the picture
+// beside it, `size` wide and high, or nothing with `size` 0.
+void gab_desk_notice(const uint8_t *lines, size_t len, const uint8_t *rgba, size_t rgba_len, uint32_t size);
 // Takes the notice with this name away, and all of them without a name.
 void gab_desk_unnotice(const uint8_t *name, size_t len);
 // Lets the system ask the person; the answer is news.
 void gab_desk_ask_notices(void);
+
+// Draws one emoji `size` pixels high and wide into `out`, RGBA with straight alpha. 0 when it has no picture, or when
+// `pkg/ui` draws emoji on this system itself.
+uint32_t gab_desk_emoji(const uint8_t *text, size_t len, uint32_t size, uint8_t *out, size_t cap);

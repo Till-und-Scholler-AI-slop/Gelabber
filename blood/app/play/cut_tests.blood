@@ -1,0 +1,92 @@
+/// The dialog that turns and cuts a waiting picture. Its stage is 520 by 340 here, so the picture of 960 by 600
+/// stands in it at half its size, 20 from every edge.
+namespace app.play
+
+fn cutting() -> Play {
+    let s = sample()
+    let p = plans(mut s)
+    let one: Vec<(str, str, i64)> = [("a", "see.png", 48_200)]
+    attach(mut p, one)
+    p.press("see.png zuschneiden und drehen")
+    p.pen("size 520 340")
+    p
+}
+
+fn sent_file(mut p: Play) -> model.File {
+    p.press("Senden")
+    p.fake.messages[p.fake.messages.len() - 1].files[0].clone()
+}
+
+test "MSG-064 a waiting picture is cut by its corners and edges, and what was said about it stays" {
+    let p = cutting()
+    let whole = p.fake.files[p.fake.files.len() - 1].clone()
+    assert whole.width == 960 && whole.height == 600 && p.says("960 × 600")
+    p.pull("20 20 120 70", "nw")
+    assert p.says("760 × 500")
+    p.pull("500 170 400 200", "e")
+    assert p.says("560 × 500")
+    // No smaller than a tenth, and never outside of the picture.
+    p.pull("260 320 260 -900", "s")
+    assert p.says("560 × 60")
+    p.pull("260 100 -900 -900", "box")
+    p.pull("260 100 2000 2000", "se")
+    assert p.says("960 × 600")
+    p.pull("500 320 260 170", "se")
+    p.press("Übernehmen")
+    assert !p.has("Übernehmen") && p.says("see.png")
+    let f = sent_file(mut p)
+    assert f.id != whole.id && f.width == 480 && f.height == 300
+}
+
+test "a picture is turned by quarters, and its part turns along" {
+    let p = cutting()
+    p.pull("500 320 260 170", "se")
+    p.press("Drehen")
+    // The upper left quarter is the upper right one now.
+    assert p.says("300 × 480")
+    p.press("Übernehmen")
+    let .Some(.Cut { how, .. }) = last_cut(p) else { assert false }
+    assert how == model.File.Cut { turns: 1, x: 300, y: 0, w: 300, h: 480 }
+}
+
+fn last_cut(p: Play) -> Option<model.File.Command> {
+    let out: Option<model.File.Command> = .None
+    for c in p.fake.asked { if c is .File(.Cut { id, how }) { out = .Some(.Cut { id, how }) } }
+    out
+}
+
+test "a square stays one from every corner, and the start comes back" {
+    let p = cutting()
+    p.press("Quadratisch")
+    assert p.says("600 × 600") && !p.has("Obere Kante")
+    p.pull("410 320 310 320", "se")
+    assert p.says("600 × 600")
+    p.pull("410 320 310 220", "se")
+    assert p.says("400 × 400")
+    p.press("Zurücksetzen")
+    assert p.says("960 × 600") && p.has("Obere Kante")
+    p.press("Übernehmen")
+    assert last_cut(p) is .None
+}
+
+test "the keys move an edge, and the wheel makes the part smaller" {
+    let p = cutting()
+    p.at(p.control("Rechte Kante"), .Key, "ArrowLeft")
+    assert p.says("952 × 600")
+    p.at(p.control("Rechte Kante"), .Key, "Shift+ArrowLeft")
+    assert p.says("872 × 600")
+    p.press("Zurücksetzen")
+    p.pen("zoom 260 170 2000")
+    assert p.says("480 × 300")
+}
+
+test "a picture that the server cannot cut stays as it was, and the reason is told" {
+    let p = cutting()
+    p.fake.refuse = .Some(.File(.NotWhatItSays))
+    p.press("Drehen")
+    assert p.says("Der Inhalt der Datei passt nicht zu ihrem Typ, oder sie ist beschädigt.") && p.says("960 × 600")
+    p.press("Abbrechen")
+    p.fake.refuse = .None
+    let whole = p.fake.files[p.fake.files.len() - 1].clone()
+    assert sent_file(mut p).id == whole.id
+}

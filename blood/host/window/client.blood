@@ -35,11 +35,16 @@ pub enum Task {
     Call(host.system.Call)
     /// The installer lies there.
     Install { path: str }
+    /// Takes away a file of ours that nobody needs any more.
+    Drop { path: str }
     Order(app.base.DeskOrder)
-    Notice(app.base.Banner)
+    Notice { banner: app.base.Banner, face: Option<host.system.Icon> }
     NoNotice { tag: str }
     AskNotices
 }
+
+/// A notice that waits for its picture.
+struct Faceless { banner: app.base.Banner, until_ms: i64 }
 
 /// Goes off `ms` after `Client.wind` set `at`, a time of the clock that never goes back, in milliseconds.
 pub struct Alarm { tag: str, ms: i64, at: i64 = 0 }
@@ -66,6 +71,11 @@ pub struct Client {
     /// What the thread of the call knows of our boxes, and room for a picture that has to be copied.
     boxes: Vec<host.call.Box> = []
     pixels: Vec<u8> = []
+    /// For the thread that plays and records.
+    pub sound: Vec<host.player.Order> = []
+    /// The sound that thread has, by its address, and the one that is on its way to it.
+    plays: str = ""
+    comes: Option<Coming> = .None
     /// Loaded files lie here, and only this person can read them.
     loaded: str
     /// Counts the live connections. News of an older one is dropped.
@@ -82,10 +92,20 @@ pub struct Client {
     /// The newest version there is.
     offer: Option<host.system.Offer> = .None
     pub pictures: Map<str, image.Image> = Map.new()
+    faceless: Vec<Faceless> = []
+    /// Answers to orders that the client hears next.
+    told: Vec<app.base.Input> = []
 }
+
+/// A sound that starts at `at_ms` once its file is here.
+struct Coming { path: str, at_ms: i64, speaker: str }
 
 /// Large pictures in memory; a picture that is needed in another size later is loaded again.
 const PICTURES_MOST: u64 = 24
+/// The picture of a notice, and how long the notice waits for it.
+const FACE: u32 = 96
+const FACE_MS: i64 = 400
+const FACES: str = "host.faces"
 
 pub fn Client.new(at: host.net.Place, move kept: Kept, token: str, move b: app.base.Begin, h: f32, loaded: str) -> Client {
     b.home = at.address()
@@ -102,7 +122,7 @@ pub fn Client.on(mut c: Client, move m: host.desk.Msg, now: i64, mut cmds: ui.Cm
             // when the person asked for a new connection in the same turn.
             if c.alarms.any({ a => a.tag == tag && a.at == 0 }) { return }
             c.alarms.retain { a => a.tag != tag }
-            if host.desk.own_timer(tag) { c.desk.on(mut c.app, now, .Timer { tag: tag.clone() }) } else { c.app.input(now, .Timer { tag: tag.clone() }) }
+            if tag == FACES { c.show_faceless(now) } else if host.desk.own_timer(tag) { c.desk.on(mut c.app, now, .Timer { tag: tag.clone() }) } else { c.app.input(now, .Timer { tag: tag.clone() }) }
         }
         .Bell => {}
         _ => c.desk.on(mut c.app, now, move m)
@@ -131,9 +151,12 @@ pub fn Client.hear(mut c: Client, move n: host.net.News, now: i64) {
         .Picture { href, picture } => {
             if move picture is .Some(p) {
                 if c.pictures.len() >= PICTURES_MOST { c.pictures.clear() }
+                for x in c.faceless { if x.banner.picture == href { c.tasks.push(.Notice { banner: x.banner.clone(), face: face_of(p) }) } }
+                c.faceless.retain { x => x.banner.picture != href }
                 c.pictures.insert(move href, move p)
             }
         }
+        .Sound { href, bytes } => c.loaded_sound(href, move bytes, now)
         .Downloaded { path, goal } => {
             let .Some(p) = move path else {
                 c.app.say(lang.messages.NOT_DOWNLOADED)
@@ -143,6 +166,7 @@ pub fn Client.hear(mut c: Client, move n: host.net.News, now: i64) {
             if goal is .Open && host.system.may_open(p) { c.tasks.push(.Show { path: move p }) } else { c.tasks.push(.Save { path: move p }) }
         }
         .Called(call) => c.tasks.push(.Call(move call))
+        .Probed { address, found } => c.app.input(now, .Desk(.Probed { address: move address, found: move found }))
         .Newest(o) => {
             c.app.input(now, .Desk(.Update(.Newest { version: o.version.clone(), page: o.page.clone(), installs: c.installs && o.package.is_some() })))
             c.offer = .Some(move o)
@@ -159,6 +183,61 @@ pub fn Client.hear(mut c: Client, move n: host.net.News, now: i64) {
 /// News from the thread of the call.
 pub fn Client.hear_call(mut c: Client, move n: host.call.News, now: i64) { if n.turn == c.called { c.app.input(now, .Call(n.what.clone())) } }
 
+fn Client.loaded_sound(mut c: Client, href: str, move bytes: Option<Vec<u8>>, now: i64) {
+    let .Some(next) = std.mem.replace(mut c.comes, .None) else { return }
+    if next.path != href {
+        c.comes = .Some(next)
+        return
+    }
+    let .Some(b) = move bytes else { return c.app.input(now, .Player { told: .Failed { path: href.clone() } }) }
+    c.plays = href.clone()
+    c.sound.push(.Loaded { path: href.clone(), at_ms: next.at_ms, speaker: next.speaker.clone(), bytes: move b })
+}
+
+/// News from the thread that plays and records.
+pub fn Client.hear_sound(mut c: Client, move n: Heard, now: i64) {
+    match move n {
+        .Player(told) => {
+            // The thread has thrown it away, so another try begins with the file.
+            if told is .Failed { path } && path == c.plays { c.plays = "" }
+            c.app.input(now, .Player { told: told.clone() })
+        }
+        .Recorder(told) => c.app.input(now, .Recorder { told: told.clone() })
+        .Taped { path, size, ms } => {
+            let one = c.name_file(path, size)
+            c.app.input(now, .Recorder { told: .Done { file: move one, ms } })
+        }
+    }
+}
+
+fn Client.play(mut c: Client, move o: app.base.PlayOrder) {
+    match o {
+        .Play { path, at_ms, speaker } => {
+            if path == c.plays {
+                c.comes = .None
+                c.sound.push(.Player(move o))
+                return
+            }
+            // What sounds now stops at once, and not when the next one is here.
+            if !c.plays.is_empty() { c.sound.push(.Player(.End)) }
+            c.plays = ""
+            let asked = c.comes is .Some(x) && x.path == path
+            c.comes = .Some(Coming { path: path.clone(), at_ms, speaker: speaker.clone() })
+            if !asked { c.orders.push(.Sound { href: path.clone(), token: c.token.clone() }) }
+        }
+        .Go { at_ms } => { if c.comes is .Some(x) { c.comes = .Some(Coming { at_ms, ..x.clone() }) } else { c.sound.push(.Player(move o)) } }
+        .Pause => {
+            c.comes = .None
+            c.sound.push(.Player(move o))
+        }
+        .End => {
+            c.comes = .None
+            c.plays = ""
+            c.sound.push(.Player(move o))
+        }
+    }
+}
+
 /// Carries out what the client asked for, until it asks for nothing more.
 pub fn Client.calm(mut c: Client, now: i64, mut cmds: ui.Cmds<host.desk.Msg>) needs { host.desk.TextHost } {
     while true {
@@ -171,7 +250,8 @@ pub fn Client.calm(mut c: Client, now: i64, mut cmds: ui.Cmds<host.desk.Msg>) ne
             c.app.input(now, .Newest { newest })
             continue
         }
-        for f in move fx { if !c.desk.effect(mut c.app, now, f) { c.perform(move f) } }
+        for f in move fx { if !c.desk.effect(mut c.app, now, f) { c.perform(move f, now) } }
+        for i in std.mem.replace(mut c.told, []) { c.app.input(now, i.clone()) }
     }
     if c.desk.want != 0 && c.desk.goal(c.app.screen.root, c.desk.want) is .Some(id) { cmds.focus(id) }
     c.desk.want = 0
@@ -196,9 +276,36 @@ fn Client.alarm(mut c: Client, move tag: str, ms: i64) {
     c.alarms.push(Alarm { tag: move tag, ms })
 }
 
-fn Client.perform(mut c: Client, move f: app.base.Fx) {
+/// Shows a notice at once if its picture is there, or else when it comes.
+fn Client.notice(mut c: Client, move b: app.base.Banner, now: i64) {
+    c.faceless.retain { x => x.banner.tag != b.tag }
+    if b.picture.is_empty() || c.pictures.contains(b.picture) {
+        let face: Option<host.system.Icon> = if c.pictures.get_view(b.picture) is .Some(p) { face_of(p) } else { .None }
+        c.tasks.push(.Notice { banner: move b, face })
+        return
+    }
+    c.orders.push(.Picture { href: b.picture.clone(), token: c.token.clone() })
+    c.alarm(FACES.clone(), FACE_MS)
+    c.faceless.push(Faceless { banner: move b, until_ms: now + FACE_MS })
+}
+
+fn Client.show_faceless(mut c: Client, now: i64) {
+    let left: Vec<Faceless> = []
+    for x in std.mem.replace(mut c.faceless, []) { if x.until_ms <= now { c.tasks.push(.Notice { banner: x.banner.clone(), face: .None }) } else { left.push(x.clone()) } }
+    if !left.is_empty() { c.alarm(FACES.clone(), std.num.max(left[0].until_ms - now, 1)) }
+    c.faceless = move left
+}
+
+fn face_of(p: image.Image) -> Option<host.system.Icon> {
+    let .Some(small) = host.desk.fit_image(p, FACE, FACE, true) else { return .None }
+    .Some(host.system.Icon { size: FACE, rgba: small.pixels.clone() })
+}
+
+fn Client.perform(mut c: Client, move f: app.base.Fx, now: i64) {
     match move f {
         .Open => {
+            // Before there is a server the page asks for one, and a connection would lead nowhere.
+            if c.at.host.is_empty() { return }
             c.turn += 1
             c.line.push(.Open { turn: c.turn, token: c.token.clone() })
         }
@@ -217,7 +324,7 @@ fn Client.perform(mut c: Client, move f: app.base.Fx) {
         }
         .Note { file, text, .. } => { c.notes.insert(move file, move text) }
         .Forget { file } => {
-            let _ = c.files.remove(file)
+            if c.files.remove(file) is .Some(path) && path.starts_with("${c.loaded}/$VOICE") { c.tasks.push(.Drop { path: move path }) }
             let _ = c.notes.remove(file)
         }
         .Keep { name, text, .. } => c.tasks.push(.Write { path: "${c.loaded}/$name", text: move text })
@@ -228,7 +335,12 @@ fn Client.perform(mut c: Client, move f: app.base.Fx) {
             c.tasks.push(.Keep)
         }
         .Title { text } => c.title = move text
+        .Player { order } => c.play(move order)
+        .Recorder { order } => c.sound.push(.Recorder(move order))
         .Depart { href } => c.tasks.push(.Browse { href: move href })
+        // Nothing shares to a window.
+        .TakeShare { tag, .. } => c.told.push(.Http { tag: move tag, status: 404, body: "" })
+        .DropShare { .. } => {}
         // Only a browser talks to passkeys, and `Begin.passkeys` said so.
         .Passkey { .. } | .Scan { .. } => {}
         .Call(o) => {
@@ -241,14 +353,19 @@ fn Client.perform(mut c: Client, move f: app.base.Fx) {
         .Desk(o) => c.tasks.push(.Order(move o))
         .Show(b) => {
             if b.percent > 0 { c.call.push(host.call.Order.Do { turn: c.called, what: .Chime { cue: .Message, percent: b.percent } }) }
-            c.tasks.push(.Notice(move b))
+            c.notice(move b, now)
         }
-        .Hide { tag } => c.tasks.push(.NoNotice { tag: move tag })
+        .Hide { tag } => {
+            c.faceless.retain { x => !tag.is_empty() && x.banner.tag != tag }
+            c.tasks.push(.NoNotice { tag: move tag })
+        }
         .AskNotices => c.tasks.push(.AskNotices)
+        .Choose { node } => { if node != 0 { c.tasks.push(.Choose { id: node }) } }
         // `Begin.browser` is false here, so nobody asks. The program shows notices itself while it runs.
         .Follow { .. } | .Unfollow => {}
         // The window follows the system in this; `Desk` does the others.
-        .Look { .. } | .Newest | .Write | .Copy { .. } | .Focus { .. } | .Sight { .. } | .Near { .. } | .Visit { .. } | .Announce { .. } | .Go { .. } | .Leave | .Dropper { .. } | .Undrawn { .. } | .ToSystem => {}
+        .Look { .. } | .Newest | .Write | .Copy { .. } | .Focus { .. } | .Sight { .. } | .Near { .. } | .Visit { .. } | .Announce { .. } | .Go { .. } | .Leave
+        | .Dropper { .. } | .Shrink { .. } | .CopyPicture { .. } | .Share { .. } | .Undrawn { .. } | .ToSystem | .Mark(_) => {}
     }
 }
 
@@ -267,18 +384,26 @@ pub struct Chosen { path: str, size: i64 }
 /// The person chose these files for the node `id`. Answers the message that tells the window.
 pub fn Client.picked(mut c: Client, id: u32, files: Vec<Chosen>) -> host.desk.Msg {
     let list: Vec<app.base.Picked> = []
-    for f in files {
-        c.named += 1
-        let file = "f${c.named}"
-        c.files.insert(file.clone(), f.path.clone())
-        list.push(app.base.Picked { file, name: host.system.last_part(f.path), size: f.size, mime: host.net.kind_of(f.path) })
-    }
+    for f in files { list.push(c.name_file(f.path, f.size)) }
     .Files { id, json: std.json.encode<Vec<app.base.Picked>>(list) }
 }
 
+/// Gives a file on this computer the name that the client knows it under.
+fn Client.name_file(mut c: Client, path: str, size: i64) -> app.base.Picked {
+    c.named += 1
+    let file = "f${c.named}"
+    c.files.insert(file.clone(), path.clone())
+    app.base.Picked { file, name: host.system.last_part(path), size, mime: host.net.kind_of(path) }
+}
+
 /// Uploads to the window what it lacks. True if something was new.
-pub fn Client.dress(mut c: Client, mut win: ui.Window) -> bool needs { ui.WindowHost } {
+pub fn Client.dress(mut c: Client, mut win: ui.Window) -> bool needs { ui.WindowHost, host.system.Outside } {
     let fresh = c.desk.upload_icons(mut win)
+    for f in c.desk.faces() {
+        let drawn = host.system.Outside.emoji(f.text, f.px)
+        if drawn.is_some() { fresh = true }
+        c.desk.upload_face(mut win, f, drawn)
+    }
     for n in c.desk.needs(c.app.screen.root) {
         if c.pictures.get_view(n.href) is .Some(p) {
             c.desk.upload_picture(mut win, n, p)

@@ -8,7 +8,7 @@ pub const LAST: str = "place"
 pub enum Level { Lists, Page, Side }
 
 pub fn Core.level(c: Core) -> Level {
-    if c.side.is_some() { return .Side }
+    if c.side.is_some() && c.shut_out() is .None { return .Side }
     if c.place.is_list() || c.place is .Settings { section, .. } && section.is_empty() { .Lists } else { .Page }
 }
 
@@ -94,7 +94,8 @@ enum How { Step, Turn, Back, Told }
 /// `Told`: the browser is at the new address already.
 fn Core.travel(mut c: Core, move to: Address, how: How) {
     let was = c.address()
-    if how is .Told && to.side.is_none() && to.place != c.place { to.side = c.whole(to.place).side }
+    let filled = how is .Told && to.side.is_none() && to.place != c.place
+    if filled { to.side = c.whole(to.place).side }
     let path = to.path()
     if path == was {
         c.point(to.mark, c.room)
@@ -110,7 +111,7 @@ fn Core.travel(mut c: Core, move to: Address, how: How) {
         .Step => c.fx.push(.Go { path: path.clone(), replace: false })
         .Turn => c.fx.push(.Go { path: path.clone(), replace: true })
         .Back => c.fx.push(.Leave { to: path.clone() })
-        .Told => {}
+        .Told => if filled && to.side.is_some() { c.fx.push(.Go { path: path.clone(), replace: true }) }
     }
     c.arrive(move to)
 }
@@ -152,12 +153,8 @@ fn Core.arrive(mut c: Core, move to: Address) {
     c.side = to.side
     c.find = to.find
     c.mark = to.mark.clone()
-    if !(c.session is .In) {
-        c.point(to.mark, .None)
-        return
-    }
     let from = c.room
-    c.stand()
+    if c.session is .In { c.stand() }
     c.news.push(.Went)
     c.point(to.mark, from)
 }
@@ -221,6 +218,14 @@ pub fn Core.is_there(c: Core, p: Place) -> bool {
     }
 }
 
+/// The open server and why an operator blocked it. Nothing in it is there then, whatever the address says.
+pub fn Core.shut_out(c: Core) -> Option<(model.Server, model.Bar)> {
+    let .Some(id) = c.place.server() else { return .None }
+    let .Some(bar) = c.blocked.lookup(id) else { return .None }
+    let .Some(server) = c.server_at(id) else { return .None }
+    .Some((server, bar))
+}
+
 fn Core.show(mut c: Core, room: Option<model.Id<model.Room>>) {
     if c.room == room { return }
     c.room = room
@@ -239,6 +244,7 @@ fn Core.show(mut c: Core, room: Option<model.Id<model.Room>>) {
 
 /// The channel that was open last in a server, or else its first one.
 fn Core.last_room(c: Core, id: model.Id<model.Server>) -> Option<model.Id<model.Room>> {
+    if c.blocked.contains(id) { return .None }
     let rooms = c.rooms_of(id, .Text)
     let last = c.kept("room.${id.n}") ?? ""
     for r in rooms { if "${r.id.n}" == last { return .Some(r.id) } }
@@ -275,6 +281,8 @@ fn Core.show_chat(mut c: Core) {
     c.fx.push(.Go { path: c.address(), replace: true })
 }
 
+const WHO: str = "who"
+
 /// Shows one message with those around it. On a small screen the pane with the list it came from makes
 /// room, and going back leads there again.
 pub fn Core.open_message(mut c: Core, room: model.Id<model.Room>, id: model.Id<model.Message>) {
@@ -295,17 +303,28 @@ pub fn Core.open_new(mut c: Core) {
 }
 
 /// The places that share what stands beside them.
-fn Core.kind_of(c: Core, p: Place) -> str { if p.room() is .Some(room) && c.is_voice(room) { "voice" } else { p.kind() } }
+fn Core.side_kind(c: Core, p: Place) -> str { if p.room() is .Some(room) && c.is_voice(room) { "voice" } else { p.kind() } }
 
 fn Core.kept_side(c: Core, p: Place) -> Option<Side> {
-    let kind = c.kind_of(p)
+    let kind = c.side_kind(p)
     if kind.is_empty() { return .None }
-    Side.of(c.kept("side.$kind") ?? (if kind == "talk" { "" } else { "members" }))
+    // Beside a conversation it is who is in it: the other person, or the members of a group.
+    if p is .Talk(room) && c.kept("side.$kind") == .Some(WHO) { return .Some(match c.partner(room) { .Some(id) => .Profile(id), .None => .Members }) }
+    Side.of(c.kept("side.$kind") ?? (if kind == "room" || kind == "voice" { "members" } else { "" }))
 }
 
 fn Core.keep_side(mut c: Core, name: str) {
-    let kind = c.kind_of(c.place)
-    if c.shape is .Wide && !kind.is_empty() && !name.starts_with("profile") { c.save("side.$kind", name) }
+    let kind = c.side_kind(c.place)
+    if !(c.shape is .Wide) || kind.is_empty() { return }
+    let who = name == "members" || name.starts_with("profile")
+    if kind == "talk" && who { c.save("side.$kind", WHO) } else if !name.starts_with("profile") { c.save("side.$kind", name) }
+}
+
+/// Changes the pane without a step in the history.
+fn Core.put_side(mut c: Core, move side: Option<Side>) {
+    c.side = side
+    c.fx.push(.Go { path: c.address(), replace: true })
+    c.news.push(.Went)
 }
 
 /// The window has another size: what stood beside the page gives way, or comes back.
@@ -313,10 +332,7 @@ fn Core.reshape(mut c: Core, was: Shape) {
     if c.shape == was || !(c.session is .In) { return }
     let side = c.side.clone()
     if c.shape is .Wide { side = c.kept_side(c.place) } else if was is .Wide { side = .None }
-    if side != c.side {
-        c.side = side
-        c.fx.push(.Go { path: c.address(), replace: true })
-    }
+    if side != c.side { c.put_side(side) }
     if was is .Phone && c.place is .Server(_) { c.stand() }
 }
 

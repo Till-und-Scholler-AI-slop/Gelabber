@@ -1,0 +1,179 @@
+namespace app.play
+
+const BARS: str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123"
+
+fn spoken(n: i64, ms: i64) -> model.File { model.File { id: model.Id<model.File> { n }, name: "voice.webm", mime: "audio/webm", size: 9000, voice: .Some(model.Voice { ms, bars: BARS.clone() }) } }
+fn song(n: i64) -> model.File { model.File { id: model.Id<model.File> { n }, name: "lied$n.mp3", mime: "audio/mpeg", size: 9000 } }
+
+fn plays(p: Play) -> Vec<app.base.PlayOrder> {
+    let out: Vec<app.base.PlayOrder> = []
+    for x in p.fake.done { if x is .Player { order } { out.push(order.clone()) } }
+    out
+}
+
+fn records(p: Play) -> Vec<app.base.RecordOrder> {
+    let out: Vec<app.base.RecordOrder> = []
+    for x in p.fake.done { if x is .Recorder { order } { out.push(order.clone()) } }
+    out
+}
+
+fn picked_voice() -> app.base.Picked { app.base.Picked { file: "f1", name: "voice.webm", size: 9000, mime: "audio/webm" } }
+
+test "MSG-087 a voice message plays with its waveform, jumps, and stops with the conversation" {
+    let p = with_files([spoken(71, 42_000)], [], "")
+    assert p.says("0:42")
+    p.press("Abspielen: Sprachnachricht, 0:42")
+    assert plays(p) == [app.base.PlayOrder.Play { path: "/api/files/71", at_ms: 0, speaker: "" }]
+    p.tell(.Player { told: .At { path: "/api/files/71", ms: 7_400, of_ms: 0 } })
+    assert p.says("0:07")
+    let slider = p.control("Stelle: Sprachnachricht, 0:42")
+    assert p.app.screen.root.at(slider) is .Some(n) && n.wave() == BARS && n.leap() == 5 && n.range() == .Some((0, 42, 7, 1))
+    p.at(slider, .Input, "30")
+    assert plays(p)[1] == app.base.PlayOrder.Go { at_ms: 30_000 }
+    p.press("Pausieren: Sprachnachricht, 0:42")
+    assert p.says("0:30")
+    p.press("Abspielen: Sprachnachricht, 0:42")
+    assert plays(p)[3] == app.base.PlayOrder.Play { path: "/api/files/71", at_ms: 30_000, speaker: "" }
+    p.press("allgemein")
+    assert plays(p)[4] == app.base.PlayOrder.End
+}
+
+test "MSG-079 sound files play in the message, one at a time, on the loudspeaker of calls" {
+    let p = shown_in(app.base.Begin { browser: true, ..begin_wide() }, [song(71), song(72)], [], "")
+    p.app.s.core.save(app.base.SPEAKER, "Kopfhörer")
+    p.press("Abspielen: lied71.mp3")
+    p.tell(.Player { told: .At { path: "/api/files/71", ms: 1_000, of_ms: 200_000 } })
+    assert p.says("0:01 / 3:20")
+    p.press("Abspielen: lied72.mp3")
+    assert plays(p) == [app.base.PlayOrder.Play { path: "/api/files/71", at_ms: 0, speaker: "Kopfhörer" }, .Play { path: "/api/files/72", at_ms: 0, speaker: "Kopfhörer" }]
+    assert p.has("Abspielen: lied71.mp3") && p.has("Pausieren: lied72.mp3")
+    p.tell(.Player { told: .Ended { path: "/api/files/72" } })
+    assert p.has("Abspielen: lied72.mp3")
+    // What this host cannot play is still there to keep.
+    p.press("Abspielen: lied71.mp3")
+    p.tell(.Player { told: .Failed { path: "/api/files/71" } })
+    assert !p.has("Abspielen: lied71.mp3")
+    assert p.has("lied71.mp3, 9,0 KB")
+}
+
+test "MSG-077 MSG-078 a film plays in the message at a speed that holds for all, and is a file where it does not play" {
+    let film = model.File { id: model.Id<model.File> { n: 71 }, name: "see.mp4", mime: "video/mp4", size: 9000, width: 1920, height: 1080 }
+    let p = shown_in(app.base.Begin { browser: true, ..begin_wide() }, [film.clone()], [], "")
+    assert p.app.screen.root.at(p.app.screen.root.find(.Video, "see.mp4")) is .Some(n) && n.kind is .Video && n.w <= 420 && n.h <= 240 && n.more == [view.More.Film { rate: 100 }]
+    p.press("Geschwindigkeit 1-fach")
+    for r in ["0,5-fach", "0,75-fach", "1,25-fach", "1,5-fach", "2-fach"] { assert p.has(r) }
+    p.press("1,5-fach")
+    assert p.app.screen.root.at(p.app.screen.root.find(.Video, "see.mp4")) is .Some(n) && n.more == [view.More.Film { rate: 150 }]
+    assert p.app.s.core.kept("film-rate") == .Some("150")
+    p.tell(.Player { told: .Failed { path: "/api/files/71" } })
+    assert p.has("see.mp4, 9,0 KB")
+    // Our own window has no player for films and offers the file at once.
+    assert with_files([film.clone()], [], "").has("see.mp4, 9,0 KB")
+}
+
+test "MSG-086 the recorder shows how loud it is and how long" {
+    let s = sample()
+    let p = plans(mut s)
+    p.press("Sprachnachricht aufnehmen")
+    assert p.says("Mikrofon wird geöffnet")
+    p.press_disabled("Senden")
+    p.tell(.Recorder { told: .Runs })
+    for i in 0i64..23 { p.tell(.Recorder { told: .Loud { level: i * 4 } }) }
+    assert p.says("Aufnahme läuft") && p.says("0:02")
+    assert p.app.s.messages.files.media.recording is .Some(r) && r.levels.len() == 23 && r.levels[22] == 88
+}
+
+test "MSG-085 a voice message is recorded, uploaded with its loudness and sent alone" {
+    let s = sample()
+    let p = plans(mut s)
+    p.app.s.core.save(app.base.MICROPHONE, "Tisch")
+    p.press("Sprachnachricht aufnehmen")
+    assert records(p) == [app.base.RecordOrder.Start { microphone: "Tisch" }]
+    p.tell(.Recorder { told: .Runs })
+    for i in 0i64..50 { p.tell(.Recorder { told: .Loud { level: i } }) }
+    p.press("Senden")
+    p.tell(.Recorder { told: .Done { file: picked_voice(), ms: 5_040 } })
+    let sent = p.fake.messages[p.fake.messages.len() - 1].clone()
+    assert sent.text.is_empty() && sent.files.len() == 1
+    assert sent.files[0].voice is .Some(v) && v.ms == 5_040 && v.bars.starts_with("0000") && v.bars.ends_with("ff")
+    assert p.has("Abspielen: Sprachnachricht, 0:05")
+    assert !p.says("Aufnahme läuft")
+    // With words in the field the button for it is gone: a voice message stands alone.
+    p.type_into("Nachricht an #pläne", "Hallo")
+    assert !p.has("Sprachnachricht aufnehmen")
+}
+
+test "a recording that nobody wants is thrown away, and so is one that somebody leaves" {
+    let s = sample()
+    let p = plans(mut s)
+    p.press("Sprachnachricht aufnehmen")
+    p.tell(.Recorder { told: .Runs })
+    p.press("Verwerfen")
+    assert records(p)[1] == app.base.RecordOrder.Drop
+    p.press("Sprachnachricht aufnehmen")
+    p.press("allgemein")
+    assert records(p)[3] == app.base.RecordOrder.Drop
+    p.press("Sprachnachricht aufnehmen")
+    p.tell(.Recorder { told: .No { why: .Blocked } })
+    assert p.says("Das Mikrofon ist blockiert")
+    assert p.has("Sprachnachricht aufnehmen")
+}
+
+test "a recording ends after ten minutes and waits, and an upload that breaks can be tried again" {
+    let s = sample()
+    let p = plans(mut s)
+    p.press("Sprachnachricht aufnehmen")
+    p.tell(.Recorder { told: .Runs })
+    for _ in 0..6000 { p.tell(.Recorder { told: .Loud { level: 50 } }) }
+    assert records(p)[1] == app.base.RecordOrder.Stop
+    p.tell(.Recorder { told: .Done { file: picked_voice(), ms: 600_080 } })
+    assert p.says("Aufnahme beendet") && p.says("10:00")
+    p.fake.hold_uploads = true
+    p.press("Senden")
+    let _ = p.fake.finish_uploads()
+    p.tell(.Http { tag: "media.voice", status: 0, body: "" })
+    p.fake.hold_uploads = false
+    p.press("Erneut versuchen")
+    assert p.fake.messages[p.fake.messages.len() - 1].files[0].voice is .Some(v) && v.ms == 600_000
+}
+
+test "a finger holds the button to speak, lets go to send, and drags away to discard" {
+    let s = sample()
+    s.fake.me = .Some(s.rafi)
+    let p = Play.start(std.mem.replace(mut s.fake, app.fake.Fake.new(NOW)), app.base.Begin { width: 390, coarse: true, path: "/s/${s.sofa.n}/c/${s.plans.n}", ..begin_wide() })
+    let button = p.control("Sprachnachricht aufnehmen")
+    p.at(button, .Hold, "")
+    p.at(button, .Free, "")
+    assert p.says("Zum Aufnehmen gedrückt halten")
+    for way in ["away", ""] {
+        button = p.control("Sprachnachricht aufnehmen")
+        p.at(button, .Hold, "")
+        assert !p.says("Zum Aufnehmen gedrückt halten")
+        p.tell(.Recorder { told: .Runs })
+        for _ in 0..9 { p.tell(.Recorder { told: .Loud { level: 50 } }) }
+        assert p.says("Loslassen sendet")
+        // The same node: the browser would lose the end of the touch with another one.
+        assert p.control("Sprachnachricht aufnehmen") == button
+        p.at(button, .Free, way)
+    }
+    let orders = records(p)
+    assert orders[orders.len() - 3] == app.base.RecordOrder.Drop && orders[orders.len() - 1] == app.base.RecordOrder.Stop
+}
+
+test "in a call nobody records a voice message, and a call that begins ends the recording" {
+    let (p, s) = with_mira(begin_wide())
+    p.press("pläne")
+    p.press_disabled("Sprachnachricht aufnehmen")
+    assert records(p).is_empty()
+    let s = sample()
+    let p = plans(mut s)
+    p.press("Sprachnachricht aufnehmen")
+    p.tell(.Recorder { told: .Runs })
+    for _ in 0..20 { p.tell(.Recorder { told: .Loud { level: 50 } }) }
+    p.at(p.control("Wohnzimmer"), .Twice, "")
+    p.wait(3_000)
+    assert records(p)[1] == app.base.RecordOrder.Stop
+    p.tell(.Recorder { told: .Done { file: picked_voice(), ms: 2_000 } })
+    // It waits for the person.
+    assert p.says("Aufnahme beendet") && p.has("Senden")
+}

@@ -6,6 +6,9 @@ Package {
         Dep { name: "lang", caps: [.Clock] }
         Dep { name: "store", caps: [.Clock, .Fs, .Stdio] }
         Dep { name: "jobs", caps: [.Clock, .Fs] }
+        Dep { name: "srv.links", caps: [.Clock, .Fs, .Stdio] }
+        Dep { name: "srv.gifs", caps: [.Clock, .Fs, .Stdio] }
+        Dep { name: "srv.whiteboard", caps: [.Clock, .Fs, .Stdio] }
         Dep { name: "srv.live", caps: [.Clock, .Fs, .Stdio] }
         Dep { name: "srv.accounts", caps: [.Clock, .Fs, .Stdio] }
         Dep { name: "srv.calls", caps: [.Clock, .Fs, .Stdio] }
@@ -16,6 +19,10 @@ Package {
         Dep { name: "srv.operator", caps: [.Clock, .Fs, .Stdio] }
         Dep { name: "srv.looks", caps: [.Clock, .Fs, .Stdio] }
         Dep { name: "srv.messages", caps: [.Clock, .Fs, .Stdio] }
+        Dep { name: "srv.later", caps: [.Clock, .Fs, .Stdio] }
+        Dep { name: "srv.polls", caps: [.Clock, .Fs, .Stdio] }
+        Dep { name: "srv.profile", caps: [.Clock, .Fs, .Stdio] }
+        Dep { name: "srv.people", caps: [.Clock, .Fs, .Stdio] }
         Dep { name: "srv.moderation", caps: [.Clock, .Fs, .Stdio] }
         Dep { name: "srv.reports", caps: [.Clock, .Fs, .Stdio] }
         Dep { name: "srv.roles", caps: [.Clock, .Fs, .Stdio] }
@@ -23,7 +30,9 @@ Package {
         Dep { name: "push", caps: [.Fs] }
         Dep { name: "srv.push", caps: [.Clock, .Fs, .Stdio] }
         Dep { name: "srv.search", caps: [.Clock, .Fs, .Stdio] }
+        Dep { name: "srv.bots", caps: [.Clock, .Fs, .Stdio] }
         Dep { name: "srv.servers", caps: [.Clock, .Fs, .Stdio] }
+        Dep { name: "srv.talks", caps: [.Clock, .Fs, .Stdio] }
         Dep { name: "sql", source: .Blood, caps: [.Clock] }
     ]
     test_deps: [Dep { name: "sql.sqlite", source: .Blood, caps: [.Clock, .Fs, .Stdio] }]

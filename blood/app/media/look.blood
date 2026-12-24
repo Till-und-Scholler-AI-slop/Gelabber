@@ -1,0 +1,20 @@
+namespace app.media
+
+pub fn looks() -> Vec<kit.Look> { [
+    kit.Look { name: "sound", is: kit.Style { row: true, w: .Fill, max_w: 420, pad: kit.all(8), gap: 12, align: .Center, radius: .Lg, bg: .Panel, line: .Line } }
+    kit.Look { name: "sound-middle", is: kit.Style { w: .Fill, gap: 4 } }
+    kit.Look { name: "sound-name", is: kit.Style { w: .Fill, text: .Label, cut: true } }
+    kit.Look { name: "sound-wave", is: kit.Style { w: .Fill, h: .Px(32) } }
+    kit.Look { name: "sound-track", is: kit.Style { w: .Fill, h: .Px(20) } }
+    kit.Look { name: "sound-time", is: kit.Style { text: .Small, ink: .Muted } }
+    kit.Look { name: "film", is: kit.Style { max_w: 420, gap: 4 } }
+    kit.Look { name: "film-picture", is: kit.Style { radius: .Lg, bg: .Media } }
+    kit.Look { name: "film-row", is: kit.Style { row: true, w: .Fill, gap: 8, align: .Center } }
+    kit.Look { name: "film-name", is: kit.Style { w: .Fill, text: .Small, ink: .Muted, cut: true } }
+    kit.Look { name: "recorder", is: kit.Style { row: true, w: .Fill, h: .Px(36), gap: 8, align: .Center } }
+    kit.Look { name: "sound-hint", is: kit.Style { w: .Fill, pad: kit.sides(12, 4), text: .Small, ink: .Muted } }
+    kit.Look { name: "recorder-bars", is: kit.Style { row: true, h: .Px(32), gap: 2, align: .Center } }
+    kit.Look { name: "recorder-bar", is: kit.Style { radius: .Sm, bg: .Danger } }
+    kit.Look { name: "recorder-words", is: kit.Style { w: .Fill, text: .Small, ink: .Muted, cut: true } }
+    kit.Look { name: "recorder-wrong", is: kit.Style { w: .Fill, text: .Small, ink: .DangerText } }
+] }

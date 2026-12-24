@@ -11,6 +11,7 @@ pub const PASTE: lang.Text = lang.Text { de: "Einladungslink oder Code", en: "In
 pub const PASTE_HINT: lang.Text = lang.Text { de: "Den bekommst du von jemandem, der schon auf dem Server ist.", en: "You get it from someone who is already on the server." }
 pub const NOT_ONE: lang.Text = lang.Text { de: "Das ist kein Einladungslink. Ein Code hat 12 Zeichen.", en: "This is not an invite link. A code has 12 characters." }
 pub const DEAD: lang.Text = lang.Text { de: "Diese Einladung gilt nicht mehr. Bitte um eine neue.", en: "This invite no longer works. Ask for a new one." }
+pub const GONE: lang.Text = lang.Text { de: "Einladung ungültig", en: "Invite not valid" }
 pub const CHECK: lang.Text = lang.Text { de: "Weiter", en: "Continue" }
 pub const OPEN: lang.Text = lang.Text { de: "Zum Server", en: "Go to server" }
 pub const OPEN_THERE: lang.Text = lang.Text { de: "Im Browser öffnen", en: "Open in browser" }
@@ -49,6 +50,10 @@ pub fn state(l: model.Language, i: model.Invite, zone_min: i64) -> str {
     "$end · $used"
 }
 
+pub fn until(l: model.Language, ms: i64, zone_min: i64) -> str {
+    let at = lang.Moment.at(ms, zone_min).full(l)
+    match l { .German => "Gilt bis $at", .English => "Works until $at" }
+}
 pub fn title(l: model.Language, server: str) -> str { match l { .German => "Leute zu „$server“ einladen", .English => "Invite people to “$server”" } }
 pub fn from(l: model.Language, name: str) -> str { match l { .German => "$name lädt dich ein.", .English => "$name invites you." } }
 pub fn elsewhere(l: model.Language, host: str) -> str {

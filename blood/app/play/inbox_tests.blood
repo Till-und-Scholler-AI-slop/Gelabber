@@ -59,3 +59,19 @@ test "on a phone the inbox opens from the lists, and going back leads there" {
     p.press("Zurück")
     assert p.has("allgemein")
 }
+
+test "what came into a muted channel shows its lines when the channel is heard again" {
+    let s = sample()
+    let (mira, photos) = (s.mira, s.photos)
+    let p = Play.start(move s.fake, begin_wide())
+    row_menu(mut p, PHOTOS)
+    p.press("Stummschalten")
+    p.press("1 Stunde")
+    assert p.key(app.base.Key { key: "i", ctrl: true })
+    says(mut p, photos, mira, "Ein Bild.", .None)
+    p.settle()
+    assert !p.says("Ein Bild.")
+    row_menu(mut p, PHOTOS)
+    p.press("Stummschaltung aufheben")
+    assert p.says("Ein Bild.")
+}

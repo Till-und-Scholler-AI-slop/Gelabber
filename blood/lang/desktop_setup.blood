@@ -1,0 +1,30 @@
+/// The page of the desktop program that asks which server it is for.
+namespace lang.desktop
+
+pub const SETUP: lang.Text = lang.Text { de: "Mit einer Instanz verbinden", en: "Connect to an instance" }
+pub const SETUP_OTHER: lang.Text = lang.Text { de: "Instanz wechseln", en: "Switch instance" }
+pub const SETUP_ITEM: lang.Text = lang.Text { de: "Instanz wechseln …", en: "Switch instance …" }
+pub const SETUP_TEXT: lang.Text = lang.Text { de: "Mit welcher Gelabber-Instanz soll sich die App verbinden?", en: "Which Gelabber instance should the app connect to?" }
+pub const ADDRESS: lang.Text = lang.Text { de: "Adresse der Instanz", en: "Instance address" }
+pub const ADDRESS_HINT: lang.Text = lang.Text { de: "Du bekommst sie von der Person, die die Instanz betreibt.", en: "You get it from the person who runs the instance." }
+pub const CONNECT: lang.Text = lang.Text { de: "Verbinden", en: "Connect" }
+pub const USE_OTHER: lang.Text = lang.Text { de: "Andere Instanz verwenden", en: "Use another instance" }
+pub const ADDRESS_EMPTY: lang.Text = lang.Text { de: "Gib die Adresse deiner Gelabber-Instanz ein.", en: "Enter the address of your Gelabber instance." }
+pub const ADDRESS_WRONG: lang.Text = lang.Text { de: "Gib eine Webadresse ein, zum Beispiel gelabber.example.org.", en: "Enter a web address, for example gelabber.example.org." }
+pub const REFUSED: lang.Text = lang.Text { de: "Die Instanz antwortet nicht. Stimmen Adresse und Port?", en: "The instance isn’t answering. Are the address and port right?" }
+pub const LATE: lang.Text = lang.Text { de: "Keine Antwort von der Instanz. Läuft sie, und stimmt die Adresse?", en: "No answer from the instance. Is it running, and is the address right?" }
+pub const NO_NETWORK: lang.Text = lang.Text { de: "Kein Netzwerk. Ist dein Computer online?", en: "No network. Is your computer online?" }
+pub const UNREACHED: lang.Text = lang.Text { de: "Die Instanz ist von hier aus nicht erreichbar. Bist du im richtigen Netz?", en: "The instance can’t be reached from here. Are you on the right network?" }
+pub const STRANGER: lang.Text = lang.Text { de: "Unter dieser Adresse läuft keine Gelabber-Instanz.", en: "There is no Gelabber instance at this address." }
+pub const TROUBLE: lang.Text = lang.Text { de: "Die Instanz hat gerade ein Problem. Versuch es gleich noch einmal.", en: "The instance has a problem right now. Try again in a moment." }
+pub const NOT_SECURE: lang.Text = lang.Text { de: "Keine sichere Verbindung zur Instanz möglich.", en: "No secure connection to the instance is possible." }
+pub const CERTIFICATE: lang.Text = lang.Text { de: "Keine sichere Verbindung zur Instanz möglich. Ihr Zertifikat wird nicht anerkannt.", en: "No secure connection to the instance is possible. Its certificate isn’t recognised." }
+pub const LEAVE_CALL: lang.Text = lang.Text { de: "Anruf verlassen und Instanz wechseln?", en: "Leave the call and switch instance?" }
+pub const LEAVE_CALL_TEXT: lang.Text = lang.Text { de: "Du verlässt dabei den Sprachkanal.", en: "This makes you leave the voice channel." }
+
+pub fn not_found(l: model.Language, host: str) -> str { match l { .German => "$host wurde nicht gefunden. Ist die Adresse richtig geschrieben?", .English => "$host wasn’t found. Is the address spelt correctly?" } }
+pub fn leads_to(l: model.Language, to: str) -> str { match l { .German => "Die Instanz leitet auf $to weiter. Nimm diese Adresse nur, wenn du ihr vertraust.", .English => "The instance redirects to $to. Only use it if you trust it." } }
+pub fn take(l: model.Language, to: str) -> str { match l { .German => "$to verwenden", .English => "Use $to" } }
+pub fn details(l: model.Language, text: str) -> str { match l { .German => "Details: $text", .English => "Details: $text" } }
+pub fn reconnect(l: model.Language, host: str) -> str { match l { .German => "Erneut verbinden mit $host", .English => "Reconnect to $host" } }
+pub fn back_to(l: model.Language, host: str) -> str { match l { .German => "Zurück zu $host", .English => "Back to $host" } }

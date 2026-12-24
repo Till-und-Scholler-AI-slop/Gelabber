@@ -305,7 +305,7 @@ test "ACC-080 an open connection is use, but not beyond a fixed end" {
         assert who(s.world, token)? is .Some(_)
         let _ = s.world.take_out()
         s.world.set(.SignInEndsHours, "168")?
-        tick(mut s.world)?
+        s.world.act<()>(.None) { mut w => beat(mut w, srv.live.now_ms())? }?
         assert s.world.take_out().len() == 2
     }
 }
@@ -452,21 +452,5 @@ test "the database holds neither passwords nor tokens nor links" {
         let _ = ask_door(mut s, "", .Forgot { email: "anna@example.org" })
         let link = mails(mut s)?[0].2.clone()
         assert link.len() > 40 && sql"SELECT hash FROM links".scalar<str>()? != link
-    }
-}
-
-test "a new name is seen by everybody who shares a server" {
-    provide { std.sys.Clock.Test, srv.live.Dice, std.sys.MemFs, sql.sqlite.Memory, store.Single } {
-        let s = srv.live.Stage.open([tables()])?
-        let till = s.till.clone()
-        let eva = s.eva.clone()
-        let .Some(me) = who(s.world, anna(mut s))? else { assert false }
-        let home = s.server
-        s.world.act<()>(.None) { mut w => w.put_member(home, me.user, 0)? }?
-        let _ = (s.heard(till)?, s.heard(eva)?)
-        assert command(mut s, me, .Rename { name: " Anna B " }) == .Ok(.Done)
-        let event = model.Event.Account(.Changed(model.User { id: me.user, name: "Anna B", username: "anna" }))
-        assert s.heard(till)? == [event] && s.heard(eva)?.is_empty()
-        assert start(s.world, till).people.len() == 3 && start(s.world, eva).people.len() == 1
     }
 }

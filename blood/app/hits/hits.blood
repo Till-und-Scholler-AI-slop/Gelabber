@@ -7,10 +7,10 @@ const MOST: u64 = 240
 const BEFORE: u64 = 60
 
 /// `text` is plain, `marks` are parts of it. `place` is empty where all rows are of one place.
-pub struct Line { room: model.Id<model.Room>, id: model.Id<model.Message>, author: model.Id<model.User>, made_ms: i64, text: str, place: str = "", marks: Vec<mark.Span> = [] }
+pub struct Line { room: model.Id<model.Room>, id: model.Id<model.Message>, author: model.Id<model.User>, made_ms: i64, text: str, place: str = "", marks: Vec<mark.Span> = [], hook: Option<str> = .None }
 
 pub fn Line.of(c: app.base.Core, m: model.Message, place: str) -> Line {
-    Line { room: m.room, id: m.id, author: m.author, made_ms: m.made_ms, text: c.line_of(m), place: place.clone() }
+    Line { room: m.room, id: m.id, author: m.author, made_ms: m.made_ms, text: c.line_of(m), place: place.clone(), hook: m.hook.clone() }
 }
 
 pub fn looks() -> Vec<kit.Look> { [
@@ -25,12 +25,13 @@ pub fn looks() -> Vec<kit.Look> { [
 
 pub fn row<Msg: std.Storable>(mut b: view.Build<Msg>, c: app.base.Core, l: Line, move open: Msg) {
     let server: Option<model.Id<model.Server>> = match c.room_at(l.room) { .Some(r) => r.server, .None => .None }
-    let (who, when) = (c.person_in(server, l.author), c.soon(l.made_ms))
+    let (who, when) = (c.writer_in(server, l.author, l.hook), c.soon(l.made_ms))
     let (text, marks) = part(l.text, l.marks)
     let on = b.on(.Press, move open)
     b.enter(view.Node { kind: .Button, look: "hit", key: view.mix(l.id.n.to_u64(), 13) | 1, label: if l.place.is_empty() { "$who, $when: $text" } else { "$who, ${l.place}, $when: $text" }, on: [on] })
     b.enter(view.Node { kind: .Row, look: "hit-head" })
     b.words(.Para, "hit-name", who)
+    if c.kind_of(l.author, l.hook) is .Some(kind) { kit.chip(mut b, kind) }
     b.enter(view.Node { kind: .Time, look: "message-time", label: lang.Moment.at(l.made_ms, c.zone_min).full(c.language) })
     b.run(when)
     b.leave()

@@ -70,6 +70,11 @@ test "OPS-251 mails come from an address the operator can choose" {
     assert blamed("GELABBER_MAIL_FROM=chat") == "GELABBER_MAIL_FROM"
 }
 
+test "OPS-229 the key of the GIF service switches the GIF search on" {
+    assert from([])?.live.gif_key == "" && from(["GELABBER_GIF_KEY= aB3_-x "])?.live.gif_key == "aB3_-x"
+    for bad in ["a/b", "a b", "a?b"] { assert blamed("GELABBER_GIF_KEY=$bad") == "GELABBER_GIF_KEY" }
+}
+
 test "OPS-274 calls come in on the same port as everything else, from everywhere if the server is public" {
     assert from([])?.calls == std.sys.SocketAddr.parse("127.0.0.1:8080")?
     assert from(["GELABBER_ADDRESS=127.0.0.1:9000", "GELABBER_PUBLIC=https://chat.example.org"])?.calls == std.sys.SocketAddr.parse("0.0.0.0:9000")?
@@ -97,10 +102,11 @@ test "VOX-239 the operator limits connections without a call, silence and tries 
 }
 
 test "the operator's page lists what the start fixed, and no password" {
-    let all = from(["GELABBER_PUBLIC=https://chat.example.org", "GELABBER_MAIL=smtp://me:geheim@mail.example.org"])?.live.fixed
+    let all = from(["GELABBER_PUBLIC=https://chat.example.org", "GELABBER_MAIL=smtp://me:geheim@mail.example.org", "GELABBER_GIF_KEY=geheim"])?.live.fixed
     assert all.len() == NAMES.len()
     assert all.any({ f => f.name == "GELABBER_MAIL" && f.value == "mail.example.org:587" && f.given })
     assert all.any({ f => f.name == "GELABBER_DATA" && f.value == "data" && !f.given })
+    assert all.any({ f => f.name == "GELABBER_GIF_KEY" && f.hidden && f.given })
     assert !std.json.encode(all).contains("geheim")
 }
 

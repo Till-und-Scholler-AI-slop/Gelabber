@@ -4,11 +4,27 @@ namespace app.notify
 const SECTION: str = "notifications"
 
 pub fn sections(c: app.base.Core, of: app.base.Area) -> Vec<app.base.Section> {
+    if of is .Server { server } && c.can(server, .Manage) { return [app.base.Section { key: SECTION.clone(), title: lang.notify.TITLE, icon: "bell", group: lang.settings.GROUP_SERVER, rank: 30, holds: [lang.notify.USUAL] }] }
     if !(of is .You) { return [] }
     [app.base.Section { key: SECTION.clone(), title: lang.notify.TITLE, icon: "bell", group: lang.settings.GROUP_APP, rank: 210, holds: [lang.notify.MESSAGES, lang.notify.POPUPS, lang.notify.PREVIEW, lang.notify.BANNERS, lang.notify.PUSH, lang.notify.SOUND, lang.notify.SOUND_OPEN, lang.notify.COUNTS, lang.notify.DOT, lang.notify.SCREEN, lang.notify.HIDE, lang.notify.REACTIONS, lang.notify.LIVES, lang.notify.PLACES] }]
 }
 
+/// What a server can choose for its members.
+const OF_SERVER: [model.Notify.Level; 2] = [.All, .Mentions]
+
+fn draw_server(id: model.Id<model.Server>, c: app.base.Core, mut b: view.Build<Msg>) {
+    let of: Vec<kit.Choice> = [kit.Choice { label: c.t(lang.notify.level(l)) } for l in OF_SERVER]
+    let at = OF_SERVER.find_index({ l => l == c.notice.usual_of(id) })
+    kit.group(mut b, kit.Group { title: c.t(lang.notify.USUAL), text: c.t(lang.notify.USUAL_HINT), saved: c.is_done(USUAL) }) { mut b =>
+        kit.radios(mut b, kit.Radios { label: c.t(lang.notify.USUAL), of: of.clone(), at, shown: false }) { i => Msg.Usual(model.Notify.Usual { server: id, level: OF_SERVER[i] }) }
+    }
+}
+
 pub fn draw_section(s: State, c: app.base.Core, key: str, mut b: view.Build<Msg>) {
+    if c.place is .Settings { of: .Server { server }, .. } {
+        draw_server(server, c, mut b)
+        return
+    }
     kit.group(mut b, kit.Group { title: c.t(lang.notify.MESSAGES), here: true }) { mut b =>
         turn(POPUPS, true, lang.notify.POPUPS, "", c, mut b)
         turn(PREVIEW, true, lang.notify.PREVIEW, c.t(lang.notify.PREVIEW_HINT), c, mut b)
@@ -27,7 +43,7 @@ pub fn draw_section(s: State, c: app.base.Core, key: str, mut b: view.Build<Msg>
         }
     }
     kit.group(mut b, kit.Group { title: c.t(lang.notify.COUNTS) }) { mut b =>
-        kit.switch(mut b, kit.Switch { label: c.t(lang.notify.DOT), hint: c.t(lang.notify.DOT_HINT), on: !c.chose(NO_DOT, false), saved: c.is_done(DOTS) }, Msg.Dots)
+        kit.switch(mut b, kit.Switch { label: c.t(lang.notify.DOT), hint: c.t(lang.notify.DOT_HINT), on: !c.chose(app.base.NO_DOT, false), saved: c.is_done(DOTS) }, Msg.Dots)
     }
     kit.group(mut b, kit.Group { title: c.t(lang.notify.SCREEN) }) { mut b =>
         kit.switch(mut b, kit.Switch { label: c.t(lang.notify.HIDE), hint: c.t(lang.notify.HIDE_HINT), on: c.notice.prefs.hide, saved: c.is_done(HIDE) }, Msg.Hide)

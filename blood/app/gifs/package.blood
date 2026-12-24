@@ -1,0 +1,11 @@
+/// Finding moving pictures through the server's search, and the ones a person keeps at hand.
+Package {
+    name: "app.gifs"
+    deps: [
+        Dep { name: "model", caps: [.Clock] }
+        Dep { name: "view", caps: [.Clock] }
+        Dep { name: "kit", caps: [.Clock] }
+        Dep { name: "lang", caps: [.Clock] }
+        Dep { name: "app.base", caps: [.Clock] }
+    ]
+}

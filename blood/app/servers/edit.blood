@@ -1,0 +1,370 @@
+/// The settings of a server and of a channel. A switch or a choice works at once, text waits until
+/// somebody stores it.
+namespace app.servers
+
+/// A text that somebody can change here.
+@derive(Copy, Eq, Show)
+pub enum Write { Name, About, Welcome, Rules, Question, RoomName, Topic }
+
+pub struct Edit {
+    /// Typed and not stored yet. What is typed back to how it was leaves the list.
+    texts: Vec<(Write, str)> = []
+    storing: bool = false
+    /// Why something was not stored, by the key of the setting.
+    wrong: Vec<(str, model.Refusal)> = []
+    /// The tag of the server and its emoji, both not stored yet.
+    tag: Option<(str, str)> = .None
+    /// Who shall get the server.
+    to: Option<model.Id<model.User>> = .None
+}
+
+@derive(Eq, Show)
+pub enum EditMsg {
+    Write { what: Write, text: str }
+    Set(model.Server.Change)
+    Warn(model.Warning)
+    AskAgain
+    To(model.Id<model.User>)
+    /// The last step of handing over or deleting, once the name is typed.
+    Transfer
+    Delete
+}
+
+const ASK_AGAIN: str = "server.again"
+const WARNING: str = "room.warning"
+
+fn EditMsg.with_text(move m: EditMsg, text: str) -> EditMsg { match move m { .Write { what, .. } => .Write { what, text: text.clone() }, other => other } }
+
+fn Write.key(w: Write) -> str { match w { .Name => "server.name", .About => "server.about", .Welcome => "server.welcome", .Rules => "server.rules", .Question => "server.question", .RoomName => "room.name", .Topic => "room.topic" } }
+
+/// The setting that a change belongs to.
+fn key_of(x: model.Server.Change) -> str {
+    match x {
+        .Name(_) => "server.name"
+        .About(_) => "server.about"
+        .Welcome(_) => "server.welcome"
+        .Accent(_) => "server.accent"
+        .Adult(_) => "server.adult"
+        .Greet(_) => "server.greet"
+        .Rules(_) => "server.rules"
+        .MustAccept(_) => "server.must-accept"
+        .Asks(_) => "server.asks"
+        .Question { .. } => "server.question"
+        .Listing(_) => "server.listing"
+    }
+}
+
+/// The server whose settings are open. A blocked one has none and can still be deleted.
+fn open_server(c: app.base.Core) -> Option<model.Server> {
+    if c.shut_out() is .Some((server, _)) { return .Some(server) }
+    if c.place is .Settings { of: .Server { server }, .. } { c.server_at(server) } else { .None }
+}
+fn open_room(c: app.base.Core) -> Option<model.Room> { if c.place is .Settings { of: .Room { room, .. }, .. } { c.room_at(room) } else { .None } }
+
+/// How the text stands on the server.
+fn stored(c: app.base.Core, w: Write) -> str {
+    if open_room(c) is .Some(r) { match w { .RoomName => return c.room_name(r), .Topic => return r.topic.clone(), _ => {} } }
+    let .Some(s) = open_server(c) else { return "" }
+    match w { .Name => s.name.clone(), .About => s.about.clone(), .Welcome => s.welcome.clone(), .Rules => s.rules.clone(), .Question => s.question.clone(), .RoomName | .Topic => "" }
+}
+
+fn Edit.text(e: Edit, c: app.base.Core, w: Write) -> str {
+    for (what, text) in e.texts { if what == w { return text.clone() } }
+    stored(c, w)
+}
+
+fn Edit.tag_of(e: Edit, c: app.base.Core) -> str { match e.tag { .Some((tag, _)) => tag.clone(), .None => match open_server(c) { .Some(h) => match h.listing { .Some(l) => l.tag.clone(), .None => "" }, .None => "" } } }
+fn Edit.icon_of(e: Edit, c: app.base.Core) -> str { match e.tag { .Some((_, icon)) => icon.clone(), .None => match open_server(c) { .Some(h) => match h.listing { .Some(l) => l.tag_icon.clone(), .None => "" }, .None => "" } } }
+
+fn Edit.why(e: Edit, c: app.base.Core, key: str) -> str {
+    for (k, no) in e.wrong { if k == key { return lang.refusal(c.language, no) } }
+    ""
+}
+
+fn Edit.forgive(mut e: Edit, key: str) { e.wrong.retain { x => x.0 != key } }
+
+pub fn draft(s: State) -> app.base.Draft { if s.edit.storing { .Storing } else if s.edit.texts.is_empty() && s.edit.tag is .None { .None } else { .Changed } }
+
+fn on_edit(mut s: State, move m: EditMsg, mut c: app.base.Core) {
+    match move m {
+        .Write { what, text } => {
+            s.edit.forgive(what.key())
+            s.edit.texts.retain { x => x.0 != what }
+            if text != stored(c, what) { s.edit.texts.push((what, move text)) }
+        }
+        .Set(x) => {
+            s.edit.forgive(key_of(x))
+            if open_server(c) is .Some(h) { c.ask(.Server(.Change { server: h.id, changes: [move x] })) }
+        }
+        .Warn(w) => {
+            s.edit.forgive(WARNING)
+            if open_room(c) is .Some(r) { c.ask(.Server(.ChangeRoom { room: r.id, changes: [.Warning(w)] })) }
+        }
+        .AskAgain => { if open_server(c) is .Some(h) { c.ask(.Server(.AskRulesAgain { server: h.id })) } }
+        .To(id) => s.edit.to = .Some(id)
+        .Transfer => {
+            let .Some(h) = open_server(c) else { return }
+            if s.edit.to is .Some(to) && !s.busy && s.name.trim() == h.name {
+                s.busy = true
+                c.ask(.Server(.Transfer { server: h.id, to }))
+            }
+        }
+        .Delete => {
+            let .Some(h) = open_server(c) else { return }
+            if !s.busy && s.name.trim() == h.name {
+                s.busy = true
+                c.ask(.Server(.Delete { server: h.id }))
+            }
+        }
+    }
+}
+
+/// Sends everything that is typed as one command, so that it is stored together or not at all.
+fn store(mut s: State, mut c: app.base.Core) {
+    if draft(s) is .None || s.edit.storing { return }
+    let of_server: Vec<model.Server.Change> = []
+    let of_room: Vec<model.Room.Change> = []
+    for (what, text) in s.edit.texts {
+        match what {
+            .Name => of_server.push(.Name(text.clone()))
+            .About => of_server.push(.About(text.clone()))
+            .Welcome => of_server.push(.Welcome(text.clone()))
+            .Rules => of_server.push(.Rules(text.clone()))
+            .Question => of_server.push(.Question { text: text.clone(), must_answer: match open_server(c) { .Some(h) => h.must_answer, .None => false } })
+            .RoomName => of_room.push(.Name(text.clone()))
+            .Topic => of_room.push(.Topic(text.clone()))
+        }
+    }
+    if s.edit.tag is .Some((tag, icon)) && open_server(c) is .Some(h) && h.listing is .Some(l) { of_server.push(.Listing(.Some(model.Listing { tag: tag.trim().clone(), tag_icon: icon.trim().clone(), ..l }))) }
+    s.edit.wrong = []
+    s.edit.storing = true
+    if open_room(c) is .Some(r) { c.ask(.Server(.ChangeRoom { room: r.id, changes: move of_room })) } else if open_server(c) is .Some(h) { c.ask(.Server(.Change { server: h.id, changes: move of_server })) }
+}
+
+/// Something was stored.
+fn kept(mut s: State, cmd: model.Server.Command, mut c: app.base.Core) {
+    match cmd {
+        .Change { changes, .. } => {
+            // Texts wait for the button, so while something is stored this is the answer to it.
+            if s.edit.storing { s.edit = Edit { to: s.edit.to } } else { for x in changes { c.done(key_of(x)) } }
+        }
+        .ChangeRoom { changes, .. } => {
+            if changes.any({ x => x is .Warning(_) }) { c.done(WARNING) } else { s.edit = Edit {} }
+        }
+        .AskRulesAgain { .. } => c.say(c.t(lang.community.ASKED_AGAIN))
+        .Transfer { .. } => {
+            done(mut s)
+            s.edit = Edit {}
+        }
+        .Delete { .. } => done(mut s)
+        _ => {}
+    }
+}
+
+/// Something was not stored. The reason stands beside what caused it.
+fn refused(mut s: State, cmd: model.Server.Command, no: model.Refusal) {
+    let field: Option<model.Field> = if no is .Bad { field, .. } { .Some(field) } else { .None }
+    let texts = s.edit.storing
+    let at: str = match cmd {
+        .Change { changes, .. } => {
+            let out = if changes.is_empty() { "" } else { key_of(changes[0]) }
+            for x in changes { if field == .Some(.Name) && x is .Name(_) { out = key_of(x) } else if field == .Some(.Text) && !(x is .Name(_)) { out = key_of(x) } }
+            out
+        }
+        .ChangeRoom { changes, .. } => {
+            let out = "room.topic"
+            for x in changes { if x is .Warning(_) { out = WARNING } else if x is .Name(_) && field != .Some(.Text) { out = "room.name" } }
+            out
+        }
+        _ => return
+    }
+    if texts { s.edit.storing = false }
+    s.edit.forgive(at)
+    s.edit.wrong.push((at, no.clone()))
+}
+
+pub fn sections(c: app.base.Core, of: app.base.Area) -> Vec<app.base.Section> {
+    let out: Vec<app.base.Section> = []
+    match of {
+        .Server { server } => {
+            if c.can(server, .Manage) {
+                out.push(app.base.Section { key: "general", title: lang.community.GENERAL, icon: "settings", group: lang.community.GROUP_SERVER, rank: 10, holds: [lang.community.NAME, lang.community.ABOUT, lang.community.WELCOME, lang.community.GREET, lang.community.ADULT] })
+                out.push(app.base.Section { key: "rules", title: lang.community.RULES, icon: "check", group: lang.community.GROUP_SERVER, rank: 20, holds: [lang.community.MUST_ACCEPT, lang.community.ASK_AGAIN] })
+            }
+            if c.can(server, .Manage) { out.push(app.base.Section { key: "invites", title: lang.joining.INVITES, icon: "link", group: lang.community.GROUP_JOINING, rank: 300, holds: [lang.joining.REVOKE_ALL] }) }
+            if c.can(server, .ManageJoins) { out.push(app.base.Section { key: "requests", title: lang.joining.REQUESTS, icon: "inbox", group: lang.community.GROUP_JOINING, rank: 320 }) }
+            if c.can(server, .ManageAsOwner) {
+                out.push(app.base.Section { key: "approval", title: lang.community.APPROVAL, icon: "people", group: lang.community.GROUP_JOINING, rank: 310, holds: [lang.community.ASKS, lang.community.QUESTION, lang.community.MUST_ANSWER] })
+                if c.directory { out.push(app.base.Section { key: "directory", title: lang.joining.LISTING, icon: "compass", group: lang.community.GROUP_JOINING, rank: 330, holds: [lang.joining.LISTED, lang.joining.DOOR, lang.joining.TAG] }) }
+            }
+            if c.mine(server).is_some() {
+                let owner = c.can(server, .Delete)
+                out.push(app.base.Section { key: "danger", title: if owner { lang.community.DANGER } else { lang.community.LEAVING }, icon: if owner { "warning" } else { "sign-out" }, group: if owner { lang.community.GROUP_OWNER } else { lang.community.GROUP_SERVER }, rank: 900, holds: if owner { [lang.community.TRANSFER, lang.community.DELETE] } else { [] } })
+            }
+        }
+        .Room { room, .. } => {
+            if c.may(room, .ManageRoom) {
+                let holds: Vec<lang.Text> = [lang.rooms.NAME, lang.rooms.TOPIC, lang.rooms.WARNING]
+                out.push(app.base.Section { key: "general", title: lang.rooms.GENERAL, icon: "settings", group: lang.rooms.GENERAL, rank: 10, holds })
+                out.push(app.base.Section { key: "danger", title: lang.community.DANGER, icon: "warning", group: lang.rooms.GENERAL, rank: 900 })
+            }
+        }
+        _ => {}
+    }
+    out
+}
+
+pub fn draw_section(s: State, c: app.base.Core, key: str, mut b: view.Build<Msg>) {
+    if open_room(c) is .Some(r) {
+        if key == "danger" { room_danger(c, r, mut b) } else { room_general(s, c, r, mut b) }
+        return
+    }
+    let .Some(h) = open_server(c) else { return }
+    match key {
+        "general" => general(s, c, h, mut b)
+        "rules" => rules_of(s, c, h, mut b)
+        "approval" => approval(s, c, h, mut b)
+        "requests" => draw_requests(s, c, h, mut b)
+        "invites" => draw_links(s, c, mut b)
+        "directory" => draw_listing(s, c, h, mut b)
+        _ => danger(s, c, h, mut b)
+    }
+}
+
+/// A text setting. Its error stands under it.
+fn write(s: State, c: app.base.Core, w: Write, p: kit.Field, mut b: view.Build<Msg>) {
+    let why = s.edit.why(c, w.key())
+    let error: Option<str> = if why.is_empty() { .None } else { .Some(why) }
+    kit.field(mut b, kit.Field { value: s.edit.text(c, w), error: move error, key: view.key_of(w.key()), flags: p.flags | (if s.edit.storing { view.DISABLED } else { 0 }), ..p.clone() }, Msg.Edit(.Write { what: w, text: "" }))
+}
+
+fn general(s: State, c: app.base.Core, h: model.Server, mut b: view.Build<Msg>) {
+    kit.group(mut b, kit.Group { title: c.t(lang.community.IDENTITY) }) { mut b =>
+        write(s, c, .Name, kit.Field { label: c.t(lang.community.NAME), value: "", limit: model.SERVER_NAME_MOST }, mut b)
+        write(s, c, .About, kit.Field { label: c.t(lang.community.ABOUT), value: "", hint: c.t(lang.community.ABOUT_HINT), limit: model.SERVER_ABOUT_MOST }, mut b)
+        write(s, c, .Welcome, kit.Field { label: c.t(lang.community.WELCOME), value: "", hint: c.t(lang.community.WELCOME_HINT), limit: model.WELCOME_MOST, lines: true }, mut b)
+    }
+    kit.group(mut b, kit.Group { title: c.t(lang.community.ARRIVING) }) { mut b =>
+        let of: Vec<kit.Choice> = [kit.Choice { label: c.t(lang.community.GREET_NONE) }]
+        let to: Vec<Option<model.Id<model.Room>>> = [.None]
+        let hidden = false
+        for r in c.rooms_of(h.id, .Text) {
+            of.push(kit.Choice { label: c.room_name(r), icon: "text-room" })
+            to.push(.Some(r.id))
+            if h.greet == .Some(r.id) && r.seen_by.is_some() { hidden = true }
+        }
+        let at: u64 = 0
+        for i in 0..to.len() { if to[i] == h.greet { at = i } }
+        kit.select(mut b, kit.Select { label: c.t(lang.community.GREET), of: move of, at: .Some(at), key: view.key_of("server.greet"), hint: if hidden { c.t(lang.community.GREET_HIDDEN) } else { "" }, saved: c.is_done("server.greet"), error: s.edit.why(c, "server.greet") }) { i => Msg.Edit(.Set(.Greet(to[i]))) }
+        kit.line(mut b)
+        kit.switch(mut b, kit.Switch { label: c.t(lang.community.ADULT), hint: c.t(lang.community.ADULT_HINT), on: h.adult, saved: c.is_done("server.adult"), error: s.edit.why(c, "server.adult") }, Msg.Edit(.Set(.Adult(!h.adult))))
+    }
+}
+
+fn rules_of(s: State, c: app.base.Core, h: model.Server, mut b: view.Build<Msg>) {
+    kit.group(mut b, kit.Group { title: c.t(lang.community.RULES), text: c.t(lang.community.RULES_TEXT) }) { mut b =>
+        write(s, c, .Rules, kit.Field { label: c.t(lang.community.RULES_FIELD), value: "", limit: model.RULES_MOST, lines: true }, mut b)
+    }
+    if h.rules.is_empty() { return }
+    let must = match c.realms.get_view(h.id) { .Some(r) => r.board.safety.has_rules, .None => false }
+    kit.group(mut b, kit.Group { title: c.t(lang.community.ACCEPT) }) { mut b =>
+        kit.switch(mut b, kit.Switch { label: c.t(lang.community.MUST_ACCEPT), hint: c.t(lang.community.MUST_ACCEPT_HINT), on: must, saved: c.is_done("server.must-accept"), error: s.edit.why(c, "server.must-accept") }, Msg.Edit(.Set(.MustAccept(!must))))
+        if must && c.can(h.id, .ManageAsOwner) {
+            kit.line(mut b)
+            ask_button(mut b, kit.Button { label: c.t(lang.community.ASK_AGAIN), icon: "retry" }, view.key_of(ASK_AGAIN), kit.Ask { title: "${c.t(lang.community.ASK_AGAIN)}?", text: c.t(lang.community.ASK_AGAIN_TEXT), yes: c.t(lang.community.ASK_AGAIN), danger: false }, Msg.Edit(.AskAgain))
+        }
+    }
+}
+
+/// A button whose question opens over it.
+fn ask_button(mut b: view.Build<Msg>, p: kit.Button, key: u64, ask: kit.Ask, move msg: Msg) {
+    let open = b.opens(.Press, key)
+    b.el(.Row, "set-row") { mut b => kit.button_on(mut b, p, [open]) }
+    kit.ask(mut b, key, ask, move msg)
+}
+
+fn approval(s: State, c: app.base.Core, h: model.Server, mut b: view.Build<Msg>) {
+    kit.group(mut b, kit.Group { title: c.t(lang.community.APPROVAL) }) { mut b =>
+        kit.switch(mut b, kit.Switch { label: c.t(lang.community.ASKS), hint: c.t(lang.community.ASKS_HINT), on: h.asks, saved: c.is_done("server.asks"), error: s.edit.why(c, "server.asks") }, Msg.Edit(.Set(.Asks(!h.asks))))
+    }
+    kit.group(mut b, kit.Group { title: c.t(lang.community.QUESTION) }) { mut b =>
+        write(s, c, .Question, kit.Field { label: c.t(lang.community.QUESTION), value: "", hint: c.t(lang.community.QUESTION_HINT), limit: model.QUESTION_MOST }, mut b)
+        kit.switch(mut b, kit.Switch { label: c.t(lang.community.MUST_ANSWER), on: h.must_answer, saved: c.is_done("server.question") }, Msg.Edit(.Set(.Question { text: h.question.clone(), must_answer: !h.must_answer })))
+    }
+}
+
+fn danger(s: State, c: app.base.Core, h: model.Server, mut b: view.Build<Msg>) {
+    if !c.can(h.id, .Delete) {
+        kit.group(mut b, kit.Group { title: c.t(lang.community.LEAVING), text: c.t(lang.invites.LEAVE_TEXT) }) { mut b =>
+            b.el(.Row, "set-row") { mut b => kit.button(mut b, kit.Button { label: c.t(lang.invites.LEAVE), tone: .Danger, icon: "sign-out" }, Msg.New(.Leave)) }
+        }
+        return
+    }
+    kit.group(mut b, kit.Group { title: c.t(lang.community.TRANSFER), text: c.t(lang.community.TRANSFER_TEXT) }) { mut b =>
+        let of: Vec<kit.Choice> = []
+        let to: Vec<model.Id<model.User>> = []
+        for u in people_of(c, h.id) {
+            if u.id == c.me || u.bot { continue }
+            of.push(kit.Choice { label: "${u.name} (@${u.username})", icon: "person" })
+            to.push(u.id)
+        }
+        let at: Option<u64> = .None
+        for i in 0..to.len() { if s.edit.to == .Some(to[i]) { at = .Some(i) } }
+        kit.select(mut b, kit.Select { label: c.t(lang.community.TRANSFER_TO), of: move of, at, key: view.key_of("server.to") }) { i => Msg.Edit(.To(to[i])) }
+        b.el(.Row, "set-row") { mut b => kit.button(mut b, kit.Button { label: c.t(lang.community.TRANSFER), flags: if at.is_none() { view.DISABLED } else { 0 } }, Msg.New(.Transfer)) }
+    }
+    kit.group(mut b, kit.Group { title: c.t(lang.community.DELETE), text: c.t(lang.community.DELETE_TEXT) }) { mut b =>
+        b.el(.Row, "set-row") { mut b => kit.button(mut b, kit.Button { label: c.t(lang.community.DELETE), tone: .Danger, icon: "delete" }, Msg.New(.DeleteServer)) }
+    }
+}
+
+/// The people on a server by name.
+fn people_of(c: app.base.Core, id: model.Id<model.Server>) -> Vec<model.User> {
+    let out: Vec<model.User> = []
+    for u in c.members_of(id) { if c.people.lookup(u) is .Some(p) { out.push(p) } }
+    out.sort_by { x, y => std.text.lower(x.name).cmp(std.text.lower(y.name)) }
+    out
+}
+
+/// Handing over and deleting ask for the name, because nobody can take either back.
+fn draw_final(s: State, c: app.base.Core, phone: bool, mut b: view.Build<Msg>) {
+    let .Some(h) = open_server(c) else { return }
+    let delete = s.form is .DeleteServer
+    let to = match s.edit.to { .Some(id) => match c.people.get_view(id) { .Some(u) => u.name.clone(), .None => "" }, .None => "" }
+    let title = if delete { lang.rooms.delete_title(c.language, h.name) } else { lang.community.transfer_title(c.language, h.name, to) }
+    let go = if delete { Msg.Edit(.Delete) } else { Msg.Edit(.Transfer) }
+    kit.dialog(mut b, phone, title, Msg.Shut) { mut b =>
+        b.words(.Para, "dialog-text", c.t(if delete { lang.community.DELETE_TEXT } else { lang.community.TRANSFER_TEXT }))
+        let on = b.on(.Submit, go.clone())
+        b.enter(view.Node { kind: .Form, look: "form", label: title.clone(), on: [on] })
+        let error: Option<str> = match s.wrong { .Some(r) => .Some(lang.refusal(c.language, r)), .None => .None }
+        kit.field(mut b, kit.Field { label: c.t(lang.community.TYPE_NAME), value: s.name.clone(), hint: lang.community.type_name(c.language, h.name), error: move error, flags: view.AUTOFOCUS, key: 1 }, Msg.Name { text: "" })
+        let off: u32 = if s.name.trim() == h.name { 0 } else { view.DISABLED }
+        kit.dialog_end(mut b, phone, c.t(lang.CANCEL), Msg.Shut, kit.Button { label: c.t(if delete { lang.community.DELETE } else { lang.community.TRANSFER }), tone: .Danger, flags: view.SENDS | off | (if s.busy { view.BUSY } else { 0 }) }, go.clone())
+        b.leave()
+    }
+}
+
+fn room_general(s: State, c: app.base.Core, r: model.Room, mut b: view.Build<Msg>) {
+    let category = r.kind is .Category
+    let forum = r.kind is .Forum
+    kit.group(mut b, kit.Group { title: c.t(if category { lang.rooms.CATEGORY } else { lang.rooms.IDENTITY }) }) { mut b =>
+        write(s, c, .RoomName, kit.Field { label: c.t(lang.rooms.NAME), value: "", hint: if r.kind is .Text | .Forum { c.t(lang.servers.ROOM_NAME_HINT) } else { "" }, limit: model.ROOM_NAME_MOST }, mut b)
+        if !category { write(s, c, .Topic, kit.Field { label: c.t(if forum { lang.rooms.GUIDELINES } else { lang.rooms.TOPIC }), value: "", hint: c.t(if forum { lang.rooms.GUIDELINES_HINT } else { lang.rooms.TOPIC_HINT }), limit: model.TOPIC_MOST, lines: true }, mut b) }
+    }
+    if category { return }
+    kit.group(mut b, kit.Group { title: c.t(lang.rooms.WARNING), text: c.t(lang.rooms.WARNING_TEXT), saved: c.is_done(WARNING) }) { mut b =>
+        let of: Vec<kit.Choice> = [kit.Choice { label: c.t(lang.rooms.WARN_NONE) }, kit.Choice { label: c.t(lang.rooms.WARN_SPOILER) }, kit.Choice { label: c.t(lang.rooms.WARN_ADULT) }]
+        let at: u64 = match r.warning { .None => 0, .Spoiler => 1, .Adult => 2 }
+        kit.radios(mut b, kit.Radios { label: c.t(lang.rooms.WARNING), of: move of, at: .Some(at), shown: false, error: s.edit.why(c, WARNING) }) { i => Msg.Edit(.Warn(match i { 0 => model.Warning.None, 1 => .Spoiler, _ => .Adult })) }
+    }
+}
+
+fn room_danger(c: app.base.Core, r: model.Room, mut b: view.Build<Msg>) {
+    let category = r.kind is .Category
+    let label = c.t(if category { lang.rooms.DELETE_CATEGORY } else { lang.rooms.DELETE })
+    let text = c.t(if category { lang.rooms.DELETE_CATEGORY_TEXT } else { lang.rooms.DELETE_TEXT })
+    kit.group(mut b, kit.Group { title: label.clone(), text: text.clone() }) { mut b =>
+        ask_button(mut b, kit.Button { label: label.clone(), tone: .Danger, icon: "delete" }, 81, kit.Ask { title: lang.rooms.delete_title(c.language, c.room_name(r)), text: text.clone(), yes: label.clone() }, Msg.List(.Delete(r.id)))
+    }
+}

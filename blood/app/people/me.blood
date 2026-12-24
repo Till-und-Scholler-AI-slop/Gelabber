@@ -1,0 +1,128 @@
+/// The person's own row under the lists, their presence and status, and what others may do.
+namespace app.people
+
+const MY_MENU: u64 = 0x6d796d65
+
+/// The own face with name, presence and status. A press opens the menu that changes them.
+pub fn draw_me(c: app.base.Core, mut b: view.Build<Msg>) {
+    let name = c.person(c.me)
+    let line = my_line(c)
+    let on = b.opens(.Press, MY_MENU)
+    b.enter(view.Node { kind: .Button, look: "me-who", label: "$name, $line", hint: c.t(lang.people.CHANGE_PRESENCE), flags: if b.is_open(MY_MENU) { view.EXPANDED } else { 0 }, on: [on] })
+    kit.face(mut b, kit.Face { presence: .Some(dot(c.social.presence(c.me))), ..c.face(c.me, 32) })
+    b.el(.Col, "grow") { mut b =>
+        b.words(.Para, "me-name", name)
+        b.words(.Para, "me-user", line)
+    }
+    b.leave()
+    b.layer(MY_MENU, view.Node { kind: .Menu, look: "menu", label: c.t(lang.people.PRESENCE) }) { mut b =>
+        kit.menu_row(mut b, kit.Item { icon: "check", label: c.t(lang.people.AUTOMATIC), on: .Some(c.social.mine.mode is .Automatic), one_of: true }, Msg.Mode { mode: .Automatic, minutes: 0 })
+        for (mode, icon) in [(model.Mode.Away, "clock"), (model.Mode.Busy, "bell-off"), (model.Mode.Invisible, "eye-off")] {
+            kit.menu_more(mut b, icon, c.t(lang.people.mode(mode)), view.mix(MY_MENU, view.key_of(icon)) | 1) { mut b =>
+                for n in MODE_ENDS { kit.menu_item(mut b, "", if n == 0 { c.t(lang.people.UNTIL_CHANGED) } else { lang.people.span(c.language, n) }, false, Msg.Mode { mode, minutes: n }) }
+            }
+        }
+        kit.menu_line(mut b)
+        kit.menu_item(mut b, "edit", c.t(lang.people.SET_STATUS), false, open_status(c))
+        if c.social.status(c.me) is .Some(_) { kit.menu_item(mut b, "close", c.t(lang.people.CLEAR_STATUS), false, Msg.ClearStatus) }
+    }
+}
+
+/// "Nicht stören bis 18:30", or the status, or the username.
+fn my_line(c: app.base.Core) -> str {
+    let mine = c.social.mine
+    let parts: Vec<str> = []
+    if mine.mode != .Automatic {
+        let word = c.t(lang.people.mode(mine.mode))
+        let now = lang.Moment.at(c.now_ms, c.zone_min)
+        parts.push(match mine.mode_until_ms { .Some(at) => lang.people.until(c.language, word, lang.Moment.at(at, c.zone_min).end(c.language, now)), .None => word })
+    }
+    if c.social.status(c.me) is .Some(s) { parts.push(status_line(s)) }
+    if parts.is_empty() { "@${username(c, c.me)}" } else { std.text.join(parts, " · ") }
+}
+
+/// The forms for a nickname and for the status.
+pub fn draw_layers(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
+    let phone = c.shape is .Phone
+    draw_fresh(s.edit, c, phone, mut b)
+    if s.large is .Some(id) { draw_large(c, id, mut b) }
+    match s.form {
+        .None => {}
+        .Nick { user, text } => {
+            let real = match c.people.get_view(user) { .Some(u) => u.name.clone(), .None => c.t(lang.SOMEBODY) }
+            form(c, phone, lang.people.nick_title(c.language, real), mut b) { mut b =>
+                kit.field(mut b, kit.Field { label: c.t(lang.people.NICK), value: text.clone(), hint: c.t(lang.people.NICK_HINT), error: error(s, c), limit: model.NICK_MOST, flags: view.AUTOFOCUS }, Msg.Text { text: "" })
+            }
+        }
+        .Status { emoji, text, end } => {
+            form(c, phone, c.t(lang.people.SET_STATUS), mut b) { mut b =>
+                kit.field(mut b, kit.Field { label: c.t(lang.people.STATUS_TEXT), value: text.clone(), error: error(s, c), limit: model.STATUS_TEXT_MOST, flags: view.AUTOFOCUS, key: 1 }, Msg.Text { text: "" })
+                kit.field(mut b, kit.Field { label: c.t(lang.people.STATUS_EMOJI), value: emoji.clone(), key: 2 }, Msg.Emoji { text: "" })
+                let ends: Vec<kit.Choice> = []
+                for e in status_ends(c) { ends.push(kit.Choice { label: end_name(c, e) }) }
+                kit.select(mut b, kit.Select { label: c.t(lang.people.ENDS), of: ends, at: .Some(end), key: 3 }) { n => Msg.End(n) }
+            }
+        }
+    }
+}
+
+fn error(s: State, c: app.base.Core) -> Option<str> { match s.wrong { .Some(r) => .Some(lang.refusal(c.language, r)), .None => .None } }
+
+fn end_name(c: app.base.Core, e: End) -> str {
+    match e {
+        .Kept(at) => lang.people.keep_end(c.language, lang.Moment.at(at, c.zone_min).end(c.language, lang.Moment.at(c.now_ms, c.zone_min)))
+        .Today => c.t(lang.people.END_TODAY)
+        .Minutes(n) => lang.people.span(c.language, n)
+        .Never => c.t(lang.people.NEVER)
+    }
+}
+
+fn form(c: app.base.Core, phone: bool, title: str, mut b: view.Build<Msg>, body: (mut view.Build<Msg>) -> ()) {
+    kit.dialog(mut b, phone, title, Msg.Shut) { mut b =>
+        let on = b.on(.Submit, Msg.Save)
+        b.enter(view.Node { kind: .Form, look: "form", label: title.clone(), on: [on] })
+        body(mut b)
+        kit.dialog_end(mut b, phone, c.t(lang.CANCEL), Msg.Shut, kit.Button { label: c.t(lang.SAVE), tone: .Main, flags: view.SENDS }, Msg.Save)
+        b.leave()
+    }
+}
+
+pub fn sections(c: app.base.Core, of: app.base.Area) -> Vec<app.base.Section> {
+    if !(of is .You) { return [] }
+    [
+        app.base.Section { key: "profile", title: lang.people.PROFILE, icon: "person", group: lang.settings.GROUP_ACCOUNT, rank: 10, holds: [lang.profile.FACE, lang.profile.BANNER, lang.profile.NAME, lang.profile.USERNAME, lang.profile.PRONOUNS, lang.profile.ABOUT, lang.profile.COLOURS, lang.profile.BADGES] }
+        app.base.Section { key: "privacy", title: lang.people.PRIVACY, icon: "lock", group: lang.settings.GROUP_ACCOUNT, rank: 60, holds: [lang.people.LET_REQUESTS, lang.people.CARD_FRIENDS, lang.people.LET_FRIENDS, lang.people.BLOCKED] }
+    ]
+}
+
+/// What `Core.done` marks as stored: message requests, the card, friend requests.
+const LET_KEYS: [str; 3] = ["let.requests", "let.card", "let.friends"]
+
+pub fn draw_section(s: State, c: app.base.Core, key: str, mut b: view.Build<Msg>) {
+    if key == "profile" { return draw_page(s, c, mut b) }
+    let l = c.social.mine.let_in
+    kit.group(mut b, kit.Group { title: c.t(lang.people.WHO_REACHES) }) { mut b =>
+        kit.switch(mut b, kit.Switch { label: c.t(lang.people.LET_REQUESTS), hint: c.t(lang.people.LET_REQUESTS_HINT), on: l.message_requests, saved: c.is_done(LET_KEYS[0]) }, Msg.LetRequests)
+        kit.line(mut b)
+        kit.switch(mut b, kit.Switch { label: c.t(lang.people.CARD_FRIENDS), hint: c.t(lang.people.CARD_FRIENDS_HINT), on: l.card_for_friends, saved: c.is_done(LET_KEYS[1]) }, Msg.LetCard)
+        kit.line(mut b)
+        let of: Vec<kit.Choice> = []
+        for t in [lang.people.LET_EVERYONE, lang.people.LET_SERVERS, lang.people.LET_CODE, lang.people.LET_NOBODY] { of.push(kit.Choice { label: c.t(t) }) }
+        let at: Option<u64> = .None
+        for i in 0..LET_FRIENDS.len() { if LET_FRIENDS[i] == l.friends_from { at = .Some(i) } }
+        kit.radios(mut b, kit.Radios { label: c.t(lang.people.LET_FRIENDS), of: move of, at, saved: c.is_done(LET_KEYS[2]) }) { n => Msg.LetFriends(n) }
+    }
+    kit.group(mut b, kit.Group { title: c.t(lang.people.BLOCKED) }) { mut b =>
+        if c.social.blocks.is_empty() { return b.words(.Para, "friends-text", c.t(lang.people.NOBODY_BLOCKED)) }
+        b.enter(view.Node { kind: .List, look: "friends-list", label: c.t(lang.people.BLOCKED) })
+        let all = c.social.blocks.clone()
+        all.sort_by { x, y => y.since_ms.cmp(x.since_ms) }
+        for x in all {
+            b.enter(view.Node { kind: .Item, look: "friend", key: view.mix(x.user.n.to_u64(), 3) | 1 })
+            who(c, x.user, lang.people.blocked_since(c.language, lang.Moment.at(x.since_ms, c.zone_min).date(c.language)), mut b)
+            kit.button(mut b, kit.Button { label: "${c.t(lang.people.UNBLOCK)}: ${c.person(x.user)}", icon: "close", words: false, tone: .Bare }, Msg.Unblock(x.user))
+            b.leave()
+        }
+        b.leave()
+    }
+}

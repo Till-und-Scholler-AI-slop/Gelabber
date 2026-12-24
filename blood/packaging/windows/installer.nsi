@@ -104,22 +104,32 @@ LangString deleteData ${LANG_GERMAN} "Auch die Einstellungen und die Anmeldung v
 !macroend
 
 !macro CLOSE_ONE binary
-  ; find.exe ends with 0 when tasklist names the program.
-  nsExec::ExecToStack `"$SYSDIR\cmd.exe" /c ""$SYSDIR\tasklist.exe" /NH /FI "IMAGENAME eq ${binary}" /FI "USERNAME eq %USERNAME%" | "$SYSDIR\find.exe" /I "${binary}" >NUL"`
-  Pop $0
-  Pop $1
-  ${If} $0 = 0
-    ${If} $PassiveMode <> 1
-    ${AndIf} $UpdateMode <> 1
-    ${AndIfNot} ${Silent}
+  StrCpy $0 0
+  ${If} $PassiveMode <> 1
+  ${AndIf} $UpdateMode <> 1
+  ${AndIfNot} ${Silent}
+    ; find.exe ends with 0 when tasklist names the program.
+    nsExec::ExecToStack `"$SYSDIR\cmd.exe" /c ""$SYSDIR\tasklist.exe" /NH /FI "IMAGENAME eq ${binary}" /FI "USERNAME eq %USERNAME%" | "$SYSDIR\find.exe" /I "${binary}" >NUL"`
+    Pop $0
+    Pop $1
+    ${If} $0 = 0
       MessageBox MB_OKCANCEL|MB_ICONINFORMATION "$(appRunning)" IDOK +2
       Quit
     ${EndIf}
+  ${EndIf}
+  ${If} $0 = 0
     ; nsExec starts taskkill without cmd, which would expand %USERNAME%.
     ReadEnvStr $1 USERNAME
     nsExec::Exec `"$SYSDIR\taskkill.exe" /F /T /IM ${binary} /FI "USERNAME eq $1"`
     Pop $0
-    Sleep 1500
+    ${If} $0 = 1
+      ; Wine knows neither /T nor /FI. Windows itself refuses the programs of other people.
+      nsExec::Exec `"$SYSDIR\taskkill.exe" /F /IM ${binary}`
+      Pop $0
+    ${EndIf}
+    ${If} $0 = 0
+      Sleep 1500
+    ${EndIf}
   ${EndIf}
 !macroend
 

@@ -1,0 +1,162 @@
+/// Who writes to whom outside of servers. What is written is a matter of `srv.messages`; the people
+/// of a conversation are in `srv.live`, because every right asks for them.
+namespace srv.talks
+
+/// New groups and additions of one person.
+priv const GROUPS: srv.live.Rate = srv.live.Rate { most: 20, per_ms: 3_600_000 }
+
+pub fn handle(mut w: srv.live.World, who: srv.live.Actor, move cmd: model.Talk.Command) -> srv.live.Answer needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    let me = who.user
+    match cmd {
+        .Open { user } => return .Yes(.Talk(.Opened(open(mut w, me, user)?)))
+        .Group { key, people, name } => return .Yes(.Talk(.Opened(group(mut w, me, key, people, name)?)))
+        .Add { room, people } => add(mut w, me, room, people)?
+        .Rename { room, name } => {
+            let old = group_of(w, me, room)?
+            let clean = model.Talk.clean_name(name)?
+            if clean == old.name { return .Yes(.Done) }
+            w.put_room(model.Room { name: clean.clone(), ..old })?
+            w.tell_talk(room)
+            let _ = srv.post.note(mut w, me, room, .GroupNamed { name: clean })?
+        }
+        .Leave { room } => {
+            let _ = group_of(w, me, room)?
+            if w.circle(room).len() == 1 { w.drop_talk(room)? } else {
+                w.drop_chair(room, me)?
+                w.tell(.User(me), .Talk(.Gone(room)))
+                w.tell_talk(room)
+                let _ = srv.post.note(mut w, me, room, .GroupLeft)?
+            }
+        }
+        .Pin { room, on } => {
+            let chair = chair_of(w, me, room)?
+            w.put_chair(srv.live.Chair { pinned_ms: if on { .Some(srv.live.now_ms()) } else { .None }, ..chair })?
+            w.tell_talk_to(room, me)
+        }
+        .Close { room } => {
+            let chair = chair_of(w, me, room)?
+            // A group is left, and a request is answered.
+            if !(w.rooms.get_view(room) is .Some(r) && r.kind is .Direct) || w.knock(room) is .Some(k) && k.asker != me { fail .Denied(.WrongRoom) }
+            w.put_chair(srv.live.Chair { closed: true, ..chair })?
+            w.tell_talk_to(room, me)
+        }
+        .Answer { room, yes } => {
+            let chair = chair_of(w, me, room)?
+            let .Some(k) = w.knock(room) else { fail .Missing }
+            if k.asker == me { fail .Missing }
+            if yes {
+                w.drop_knock(room)?
+                w.tell(.User(k.asker), .Talk(.Accepted { room, by: me }))
+            } else {
+                w.put_knock(srv.live.Knock { declined: true, ..k })?
+                w.put_chair(srv.live.Chair { closed: true, pinned_ms: .None, ..chair })?
+                w.tell(.User(me), .Talk(.Gone(room)))
+            }
+        }
+    }
+    .Yes(.Done)
+}
+
+/// The place of somebody in a conversation that they see.
+priv fn chair_of(w: srv.live.World, me: model.Id<model.User>, room: model.Id<model.Room>) -> srv.live.Chair fails { model.Refusal } {
+    if w.has_declined(room, me) { fail .Missing }
+    w.chair(room, me) ?? fail model.Refusal.Missing
+}
+
+priv fn group_of(w: srv.live.World, me: model.Id<model.User>, room: model.Id<model.Room>) -> model.Room fails { model.Refusal } {
+    let _ = chair_of(w, me, room)?
+    let .Some(r) = w.rooms.get_cloned(room) else { fail .Missing }
+    if r.kind is .Group { r } else { fail .Denied(.WrongRoom) }
+}
+
+priv fn open(mut w: srv.live.World, me: model.Id<model.User>, user: model.Id<model.User>) -> model.Id<model.Room> needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    if w.direct(me, user) is .Some(room) {
+        let .Some(chair) = w.chair(room, me) else { fail .Missing }
+        if w.knock(room) is .Some(k) && k.asker != me {
+            // Whoever said no and comes back sees the request again. Where nothing was written yet, it is ours to ask.
+            if k.sent == 0 { ask_or_talk(mut w, me, user, room)? } else { w.put_knock(srv.live.Knock { declined: false, ..k })? }
+        }
+        w.put_chair(srv.live.Chair { closed: false, ..chair })?
+        w.tell_talk_to(room, me)
+        return room
+    }
+    if !w.people.contains(user) { fail .Missing }
+    let how = rights.open_direct(w.bond(me, user), w.doors(user))?
+    let room: model.Id<model.Room> = w.new_id()
+    let now = srv.live.now_ms()
+    w.put_room(model.Room { id: room, kind: .Direct, name: "" })?
+    w.put_chair(srv.live.Chair { room, user: me, added_ms: now })?
+    // The other one notices nothing until there is something to read.
+    w.put_chair(srv.live.Chair { room, user, added_ms: now, closed: true })?
+    if how is .Request { w.put_knock(srv.live.Knock { room, asker: me, sent: 0 })? }
+    w.tell_talk_to(room, me)
+    room
+}
+
+priv fn ask_or_talk(mut w: srv.live.World, me: model.Id<model.User>, user: model.Id<model.User>, room: model.Id<model.Room>) needs { sql.Db } fails { sql.Error, model.Refusal } {
+    match rights.open_direct(w.bond(me, user), w.doors(user))? {
+        .Talk => w.drop_knock(room)?
+        .Request => w.put_knock(srv.live.Knock { room, asker: me, sent: 0 })?
+    }
+}
+
+priv fn group(mut w: srv.live.World, me: model.Id<model.User>, key: str, people: Vec<model.Id<model.User>>, name: str) -> model.Id<model.Room> needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    if store.made_before(me, key)? is .Some(made) {
+        let id = model.Id<model.Room> { n: made }
+        if w.chair(id, me) is .Some(_) { return id }
+        fail .Bad { field: .Key, why: .Taken }
+    }
+    let clean = model.Talk.clean_name(name)?
+    let all = [me].to_vec()
+    for id in people { if !all.contains(id) { all.push(id) } }
+    if all.len() < model.GROUP_LEAST { fail .Bad { field: .People, why: .Short } }
+    if all.len() > model.GROUP_MOST { fail .Bad { field: .People, why: .Long } }
+    fit(w, me, [me], all)?
+    w.limit("group", "${me.n}", GROUPS)?
+    let room: model.Id<model.Room> = w.new_id()
+    let now = srv.live.now_ms()
+    w.put_room(model.Room { id: room, kind: .Group, name: clean })?
+    for id in all { w.put_chair(srv.live.Chair { room, user: id, added_ms: now })? }
+    store.remember(me, key, room.n, now)?
+    w.tell_talk(room)
+    room
+}
+
+priv fn add(mut w: srv.live.World, me: model.Id<model.User>, room: model.Id<model.Room>, people: Vec<model.Id<model.User>>) needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    let _ = group_of(w, me, room)?
+    let there = w.circle(room)
+    let new: Vec<model.Id<model.User>> = []
+    for id in people { if !there.contains(id) && !new.contains(id) { new.push(id) } }
+    if new.is_empty() { return }
+    if there.len() + new.len() > model.GROUP_MOST { fail .Bad { field: .People, why: .Long } }
+    fit(w, me, there, new)?
+    w.limit("group", "${me.n}", GROUPS)?
+    let now = srv.live.now_ms()
+    for id in new { w.put_chair(srv.live.Chair { room, user: id, added_ms: now })? }
+    w.tell_talk(room)
+    for id in new { let _ = srv.post.note(mut w, id, room, .GroupAdded { by: me })? }
+}
+
+/// Whether everybody of `new` is a friend of the one who adds them, and nobody of all blocks another.
+priv fn fit(w: srv.live.World, me: model.Id<model.User>, there: Vec<model.Id<model.User>>, new: Vec<model.Id<model.User>>) fails { model.Refusal } {
+    for id in new {
+        if id == me { continue }
+        if !w.are_friends(me, id) { fail .Person { user: id, why: .NotFriends } }
+        for list in [there.view_of(), new.view_of()] { for other in list { if w.blocks(id, other) || w.blocks(other, id) { fail .Person { user: id, why: .NotTaken } } } }
+    }
+}
+
+/// The conversations of the first picture. `last` are the newest messages of them, as this person sees them.
+pub fn start(w: srv.live.World, who: srv.live.Actor, move last: Vec<model.Message>) -> model.Talk.Start {
+    let out = model.Talk.Start { last: move last }
+    let ids: Vec<model.Id<model.User>> = []
+    for room in w.talks_of(who.user) {
+        if w.talk_for(room, who.user) is .Some(t) {
+            for id in t.people { ids.push(id) }
+            // A request without a message would tell that somebody has thought about writing.
+            if !(w.knock(room) is .Some(k) && k.asker != who.user && k.sent == 0) { out.talks.push(t.clone()) }
+        }
+    }
+    out.people = w.people_of(ids)
+    out
+}

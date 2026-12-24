@@ -1,0 +1,65 @@
+/// Channels as a person sees them.
+namespace app.base
+
+/// The name to show. One that a new server came with is in the reader's language.
+pub fn Core.room_name(c: Core, r: model.Room) -> str { match r.starter { .Some(s) => lang.layouts.starter(c.language, s), .None => r.name.clone() } }
+
+/// What stands in one row of the channel list, in the order of the server: the channels of a category,
+/// or without one the voice channels or all others.
+pub fn Core.row_of(c: Core, server: model.Id<model.Server>, parent: Option<model.Id<model.Room>>, voice: bool) -> Vec<model.Room> {
+    let out: Vec<model.Room> = []
+    for r in c.rooms {
+        if r.server != .Some(server) || r.kind == .Category || r.kind == .Post || !c.shows(r) { continue }
+        // A channel can be open to more people than its category. For them it stands on its own.
+        let under: Option<model.Id<model.Room>> = match r.parent { .Some(p) => match c.room_at(p) { .Some(x) => if c.shows(x) { r.parent } else { .None }, .None => .None }, .None => .None }
+        if under != parent { continue }
+        if parent.is_some() || (r.kind == .Voice) == voice { out.push(r.clone()) }
+    }
+    out.sort_by { a, b => a.place.cmp(b.place).then(a.id.n.cmp(b.id.n)) }
+    out
+}
+
+pub fn Core.categories(c: Core, server: model.Id<model.Server>) -> Vec<model.Room> {
+    let out: Vec<model.Room> = []
+    for r in c.rooms { if r.server == .Some(server) && r.kind == .Category && c.shows(r) { out.push(r.clone()) } }
+    out.sort_by { a, b => a.place.cmp(b.place).then(a.id.n.cmp(b.id.n)) }
+    out
+}
+
+/// What stands beside this room in the list: its category's channels, or the other categories.
+pub fn Core.beside(c: Core, r: model.Room) -> Vec<model.Room> {
+    let .Some(server) = r.server else { return [] }
+    if r.kind is .Category { c.categories(server) } else { c.row_of(server, r.parent, r.kind is .Voice) }
+}
+
+/// The icon that says what kind of room it is.
+pub fn room_icon(r: model.Room) -> str { match r.kind { .Voice => "voice-room", .Forum => if r.gallery { "gallery" } else { "forum" }, .Category => "folder", _ => "text-room" } }
+
+/// What still keeps the person from taking part on a server.
+pub fn Core.my_hold(c: Core, server: model.Id<model.Server>) -> model.Hold {
+    match c.realms.get_view(server) { .Some(r) => r.hold(c.me), .None => model.Hold { user: c.me } }
+}
+
+/// The warning that still stands in front of a room for this person. A post has that of its forum,
+/// and a server for adults puts one in front of all its rooms.
+pub fn Core.veil(c: Core, room: model.Id<model.Room>) -> model.Warning {
+    let .Some(r) = c.room_at(room) else { return .None }
+    if r.server is .None { return .None }
+    let marked = if r.kind is .Post && r.parent is .Some(p) { c.room_at(p) ?? r } else { r }
+    if c.veil_is_server(room) { return .Adult }
+    if c.confirmed.any({ x => x.room == .Some(marked.id) && x.warning.covers(marked.warning) }) { return .None }
+    marked.warning
+}
+
+/// Whether the warning comes from the whole server, so that one answer opens all its rooms.
+pub fn Core.veil_is_server(c: Core, room: model.Id<model.Room>) -> bool {
+    let .Some(r) = c.room_at(room) else { return false }
+    let .Some(server) = r.server else { return false }
+    c.server_at(server) is .Some(s) && s.adult && !c.confirmed.any({ x => x.server == server && x.room is .None })
+}
+
+fn Core.keep_confirmed(mut c: Core, x: model.Confirmed) {
+    c.confirmed.retain { y => y.server != x.server || y.room != x.room }
+    c.confirmed.push(x.clone())
+    c.rev += 1
+}

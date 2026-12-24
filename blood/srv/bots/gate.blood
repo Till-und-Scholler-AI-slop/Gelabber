@@ -1,0 +1,116 @@
+/// The live connection of a bot: what its program says, and what it hears.
+namespace srv.bots
+
+/// Fields that belong to other operations are ignored.
+@derive(std.Json)
+priv struct Frame { op: str = "", s: Option<str>, c: Option<str>, n: Option<u64>, ep: Option<str> }
+
+/// A bot whose token is good wants a live connection.
+pub fn enter(mut w: srv.live.World, conn: u64, r: srv.live.Request) -> model.Id<model.User> needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    if !r.token.is_empty() { fail .Bad { field: .Text, why: .Wrong } }
+    let .Some(me) = who(w, r.program)? else { fail .SignedOut }
+    w.open_gate(conn, me.user)
+    me.user
+}
+
+/// One text of a bot.
+pub fn hear_frame(mut w: srv.live.World, conn: u64, bot: model.Id<model.User>, text: str) needs { std.sys.Clock, std.sys.Random } {
+    w.gate_spoke(conn)
+    let got: Option<Frame> = try std.json.decode<Frame>(text)
+    let .Some(f) = got else {
+        w.say(conn, "{\"op\":\"err\",\"e\":\"bad_request\"}")
+        return
+    }
+    match f.op {
+        "h" => ()
+        "s" => follow(mut w, conn, bot, f)
+        "u" => { if f.c is .Some(c) && id_from<model.Room>(c) is .Some(room) { w.unfollow(conn, room) } }
+        _ => w.say(conn, "{\"op\":\"err\",\"e\":\"forbidden\"}")
+    }
+}
+
+/// `"s":…,"c":…` as the program wrote them.
+priv fn place(f: Frame) -> str {
+    let out = "\"s\":${std.json.encode(f.s ?? "")}"
+    if f.c is .Some(c) { out.push(",\"c\":${std.json.encode(c)}") }
+    out
+}
+
+priv fn follow(mut w: srv.live.World, conn: u64, bot: model.Id<model.User>, f: Frame) needs { std.sys.Random } {
+    let at = place(f)
+    let .Some(p) = w.programs.lookup(bot) else { return }
+    if f.s != .Some(id_text(p.server)) {
+        w.say(conn, "{\"op\":\"err\",\"e\":\"not_found\",$at}")
+        return
+    }
+    if w.blocked(p.server) is .Some(_) {
+        w.say(conn, "{\"op\":\"err\",\"e\":\"server_blocked\",$at}")
+        return
+    }
+    let .Some(c) = f.c else {
+        // Nothing about the server itself goes to bots, so nobody can miss any of it.
+        w.say(conn, "{\"op\":\"ok\",$at,\"n\":0,\"ep\":\"server\"}")
+        return
+    }
+    let .Some(room) = id_from<model.Room>(c) else {
+        w.say(conn, "{\"op\":\"err\",\"e\":\"not_found\",$at}")
+        return
+    }
+    if !srv.live.sees(w, bot, room) {
+        w.say(conn, "{\"op\":\"err\",\"e\":\"not_found\",$at}")
+        return
+    }
+    let after: Option<(u64, str)> = match f.n { .Some(n) => .Some((n, f.ep.clone() ?? "")), .None => .None }
+    let got = w.follow(conn, room, after)
+    for text in got.missed { w.say(conn, text.clone()) }
+    if got.gap { w.say(conn, "{\"op\":\"gap\",$at,\"ep\":\"${got.name}\"}") }
+    w.say(conn, "{\"op\":\"ok\",$at,\"n\":${got.n},\"ep\":\"${got.name}\",\"v\":\"${model.RELEASE}\"}")
+}
+
+/// A subject told something. Bots hear of messages and pins.
+pub fn hear(mut w: srv.live.World, audience: srv.live.Audience, event: model.Event) needs { sql.Db } fails { sql.Error } {
+    let .Message(e) = event else { return }
+    match e {
+        .New { message, .. } => cry(mut w, message.room, audience, "c", message.id, .Some(message.clone()))
+        .Edited(m) => changed(mut w, m.room, m.id)?
+        .Reacted { room, id, .. } | .ReactionCleared { room, id, .. } => changed(mut w, room, id)?
+        .Deleted { room, id } => cry(mut w, room, audience, "d", id, .None)
+        .Pinned { room, id, .. } => pinned(mut w, room, audience, id, true)
+        .Unpinned { room, id } => pinned(mut w, room, audience, id, false)
+        _ => ()
+    }
+}
+
+/// `"s":…,"c":…` of a room some bot listens to.
+priv fn heard_in(w: srv.live.World, room: model.Id<model.Room>) -> Option<str> {
+    if !w.has_feed(room) { return .None }
+    let .Some(r) = w.rooms.get_view(room) else { return .None }
+    let .Some(server) = r.server else { return .None }
+    .Some("\"s\":\"${server.n}\",\"c\":\"${room.n}\"")
+}
+
+priv fn cry(mut w: srv.live.World, room: model.Id<model.Room>, audience: srv.live.Audience, kind: str, id: model.Id<model.Message>, m: Option<model.Message>) {
+    let .Some(at) = heard_in(w, room) else { return }
+    let text = "{\"op\":\"e\",\"t\":\"$kind\",$at,\"i\":\"${id.n}\""
+    if m is .Some(x) { text.push(",\"d\":${std.json.encode(written(w, x, ""))}") }
+    w.cry(room, audience.clone(), text, true)
+}
+
+/// Programs get the whole message whenever something about it is another one.
+priv fn changed(mut w: srv.live.World, room: model.Id<model.Room>, id: model.Id<model.Message>) needs { sql.Db } fails { sql.Error } {
+    if !w.has_feed(room) { return }
+    for (audience, m) in srv.post.faces(id)? { cry(mut w, room, audience, "e", id, .Some(m.clone())) }
+}
+
+priv fn pinned(mut w: srv.live.World, room: model.Id<model.Room>, audience: srv.live.Audience, id: model.Id<model.Message>, on: bool) {
+    if heard_in(w, room) is .Some(at) { w.cry(room, audience.clone(), "{\"op\":\"pin\",$at,\"m\":\"${id.n}\",\"on\":$on", false) }
+}
+
+/// Once a second.
+pub fn beat(mut w: srv.live.World, now: i64) needs { sql.Db } fails { sql.Error } {
+    for (conn, bot) in w.gates_due(now) {
+        w.say(conn, "{\"op\":\"h\"}")
+        // A program that only listens uses its token too.
+        note_use(bot, now)?
+    }
+}

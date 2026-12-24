@@ -1,0 +1,201 @@
+/// Messages, rooms and members as programs know them.
+namespace srv.bots
+
+@derive(std.Json)
+priv struct Author {
+    id: str
+    name: str
+    avatar_url: Option<str>
+    @std.Json(omit_empty: true)
+    bot: Option<bool> = .None
+    @std.Json(omit_empty: true)
+    webhook: Option<bool> = .None
+    @std.Json(omit_empty: true)
+    deleted: Option<bool> = .None
+}
+
+@derive(std.Json)
+priv struct Attached { id: str, filename: str, content_type: str, size: i64 }
+
+@derive(std.Json)
+priv struct Reacted { emoji: str, user_ids: Vec<str> }
+
+/// `excerpt` and `author` are missing when the original is gone or the reader may not read it.
+@derive(std.Json)
+priv struct Answered {
+    id: str
+    deleted: bool
+    @std.Json(omit_empty: true)
+    author: Option<Author> = .None
+    @std.Json(omit_empty: true)
+    excerpt: str = ""
+}
+
+@derive(std.Json)
+priv struct Written {
+    id: str
+    channel_id: str
+    author: Author
+    content: str
+    created_at: str
+    edited_at: Option<str>
+    attachments: Vec<Attached>
+    reactions: Vec<Reacted>
+    mentions: Vec<str>
+    mention_everyone: bool
+    @std.Json(omit_empty: true)
+    reply: Option<Answered> = .None
+    @std.Json(omit_empty: true)
+    nonce: str = ""
+}
+
+@derive(std.Json)
+priv struct Page { messages: Vec<Written>, has_more: bool }
+
+@derive(std.Json)
+priv struct Pinned { message: Written, pinned_at: str }
+
+@derive(std.Json)
+priv struct PinList { pins: Vec<Pinned>, unseen: bool }
+
+/// What `GET /api/servers` lists. `GET /api/servers/{id}` adds the lists of `Detail`.
+@derive(std.Json)
+priv struct Home { id: str, name: str, owner_id: str, icon_url: Option<str>, description: str, created_at: str, role: str, permissions: Vec<str>, member_permissions: Vec<str> }
+
+@derive(std.Json)
+priv struct Detail {
+    @std.Json(flatten: true)
+    home: Home
+    categories: Vec<Category>
+    channels: Vec<Channel>
+    roles: Vec<Role>
+    members: Vec<Member>
+}
+
+@derive(std.Json)
+priv struct Category { id: str, server_id: str, name: str, created_at: str }
+
+@derive(std.Json)
+priv struct Channel { id: str, server_id: str, category_id: Option<str>, name: str, kind: str, topic: Option<str>, created_at: str }
+
+@derive(std.Json)
+priv struct Role { id: str, server_id: str, name: str, permissions: Vec<str>, position: u64, hoist: bool, self_assignable: bool, created_at: str }
+
+@derive(std.Json)
+priv struct Member { user_id: str, name: str, username: str, nickname: Option<str>, avatar_url: Option<str>, joined_at: str, role: str, role_ids: Vec<str>, bot: bool }
+
+priv fn id_text<K>(id: model.Id<K>) -> str { "${id.n}" }
+priv fn time_of(ms: i64) -> str { std.time.format_rfc3339(std.time.Timestamp { ns: ms * 1_000_000 }) }
+priv fn picture_of(p: Option<model.Id<model.File>>) -> Option<str> { p.map({ move f => "/api/files/${f.n}" }) }
+
+/// An id as a program sends it, or none at all.
+priv fn id_from<K>(text: str) -> Option<model.Id<K>> {
+    let n: Option<i64> = try std.num.parse_i64(text)
+    if n is .Some(x) && x > 0 && "$x" == text { .Some(model.Id<K> { n: x }) } else { .None }
+}
+
+/// The word programs know a permission by.
+priv fn word(f: model.Flag) -> str {
+    match f {
+        .Administrator => "administrator"
+        .ViewChannels => "view_channels"
+        .ManageServer => "manage_server"
+        .ManageChannels => "manage_channels"
+        .ModerateMembers => "moderate_members"
+        .ManageMessages => "manage_messages"
+        .PinMessages => "pin_messages"
+        .CreateInvites => "create_invites"
+        .MentionEveryone => "mention_everyone"
+        .SendMessages => "send_messages"
+        .SendFiles => "send_files"
+        .AddReactions => "add_reactions"
+        .EmbedLinks => "embed_links"
+        .ReadHistory => "read_history"
+        .JoinVoice => "join_voice"
+        .Speak => "speak"
+        .Camera => "camera"
+        .OpenMic => "voice_activity"
+        .GoLive => "go_live"
+    }
+}
+
+priv fn words(flags: model.Flags) -> Vec<str> { [word(f) for f in model.FLAGS if flags.has(f)] }
+
+priv fn yes(on: bool) -> Option<bool> { if on { .Some(true) } else { .None } }
+
+/// `hook` is there for a message of a webhook, and holds the name it gave itself for this one.
+priv fn author(w: srv.live.World, id: model.Id<model.User>, hook: Option<str>) -> Author {
+    let .Some(u) = w.people.get_view(id) else { return Author { id: id_text(id), name: "", avatar_url: .None, deleted: .Some(true) } }
+    let name = if hook is .Some(n) && !n.is_empty() { n.clone() } else { u.name.clone() }
+    Author { id: id_text(id), name, avatar_url: picture_of(u.picture), bot: yes(u.bot), webhook: yes(hook.is_some()), deleted: yes(u.state is .Gone) }
+}
+
+priv fn written(w: srv.live.World, m: model.Message, nonce: str) -> Written {
+    let mentions: Vec<str> = []
+    if m.calls is .Some(c) {
+        for u in c.people { mentions.push(id_text(u)) }
+        for u in c.here { if !c.people.contains(u) { mentions.push(id_text(u)) } }
+    }
+    let reply: Option<Answered> = match m.answers {
+        .Some(o) => {
+            let gone = o.what is .Deleted | .Hidden
+            let by: Option<Author> = if o.author is .Some(a) { .Some(author(w, a, o.hook)) } else { .None }
+            .Some(Answered { id: id_text(o.id), deleted: gone, author: by, excerpt: o.text.clone() })
+        }
+        .None => .None
+    }
+    Written {
+        id: id_text(m.id), channel_id: id_text(m.room), author: author(w, m.author, m.hook)
+        content: if m.poll is .Some(p) { p.question.clone() } else { m.text.clone() }
+        created_at: time_of(m.made_ms), edited_at: m.edited_ms.map({ move ms => time_of(ms) })
+        attachments: [Attached { id: id_text(f.id), filename: f.name.clone(), content_type: f.mime.clone(), size: f.size } for f in m.files]
+        reactions: [Reacted { emoji: r.emoji.clone(), user_ids: [id_text(u) for u in r.first] } for r in m.reactions]
+        mentions, mention_everyone: m.calls is .Some(c) && c.everyone, reply, nonce: nonce.clone()
+    }
+}
+
+/// The server as this bot sees it.
+priv fn home(w: srv.live.World, bot: model.Id<model.User>, server: model.Id<model.Server>) -> Home fails { model.Refusal } {
+    let me = srv.live.seat_of(w, bot, server)?
+    let .Some(c) = w.servers.get_view(server) else { fail .Missing }
+    let s = c.server.clone()
+    Home {
+        id: id_text(s.id), name: s.name.clone(), owner_id: id_text(s.owner), icon_url: picture_of(s.picture), description: s.about.clone()
+        created_at: time_of(s.id.made_ms()), role: "member", permissions: words(me.held), member_permissions: words(c.board.base)
+    }
+}
+
+priv fn detail(w: srv.live.World, bot: model.Id<model.User>, server: model.Id<model.Server>) -> Detail fails { model.Refusal } {
+    let out = Detail { home: home(w, bot, server)?, categories: [], channels: [], roles: [], members: [] }
+    let sid = id_text(server)
+    let rooms = w.rooms_seen(bot, server)
+    rooms.sort_by { a, b => a.place.cmp(b.place).then(a.id.cmp(b.id)) }
+    for r in rooms {
+        let made = time_of(r.id.made_ms())
+        let kind = match r.kind {
+            .Text => "text"
+            .Voice => "voice"
+            .Forum => if r.gallery { "media" } else { "forum" }
+            .Category => {
+                out.categories.push(Category { id: id_text(r.id), server_id: sid.clone(), name: r.name.clone(), created_at: made })
+                continue
+            }
+            .Post | .Direct | .Group => continue
+        }
+        out.channels.push(Channel { id: id_text(r.id), server_id: sid.clone(), category_id: r.parent.map({ move p => id_text(p) }), name: r.name.clone(), kind, topic: if r.topic.is_empty() { .None } else { .Some(r.topic.clone()) }, created_at: made })
+    }
+    let .Some(c) = w.servers.get_view(server) else { fail .Missing }
+    for i in 0..c.board.roles.len() {
+        let r = c.board.roles[i].clone()
+        out.roles.push(Role { id: id_text(r.id), server_id: sid.clone(), name: r.name.clone(), permissions: words(r.flags), position: i, hoist: r.apart, self_assignable: r.self_assignable, created_at: time_of(r.id.made_ms()) })
+    }
+    for s in c.members.values_view() {
+        let m = s.member.clone()
+        let .Some(u) = w.people.get_view(m.user) else { continue }
+        out.members.push(Member {
+            user_id: id_text(u.id), name: u.name.clone(), username: u.username.clone(), nickname: m.name.clone(), avatar_url: picture_of(if m.picture.is_some() { m.picture } else { u.picture })
+            joined_at: time_of(m.joined_ms), role: if u.id == c.server.owner { "owner" } else { "member" }, role_ids: [id_text(r) for r in m.roles], bot: u.bot
+        })
+    }
+    out
+}

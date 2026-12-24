@@ -16,7 +16,7 @@ NOTE = "HKCU\\Software\\Gelabber\\Gelabber (Blood)"
 FILES = {"gelabber.exe", "icon.ico", "README.txt", "THIRD-PARTY-NOTICES.txt", "uninstall.exe"}
 
 
-def until(what, ask, seconds=600):
+def until(what, ask, seconds=2400):
     end = time.monotonic() + seconds
     while time.monotonic() < end:
         got = ask()

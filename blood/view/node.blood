@@ -43,8 +43,18 @@ pub enum Kind {
     /// click `Twice`. `More.Range` holds the width now; a negative step says that it grows to the left.
     Grip
     Popover
+    /// A surface that a person draws on: it hears `Pen`. It holds one `Plane`, and beside that only what
+    /// has a `Spot` of its own.
+    Canvas
+    /// A line through the places in `text`, `x0 y0 x1 y1 …`, as thick as `w`. Only in a `Plane`.
+    Ink
+    /// What lies under the `Lens` of its canvas: `Ink`, and nodes with a `Spot`.
+    Plane
     /// A moving picture of a call, as large as its box. `href` names it, see `app.base.Shot`.
     Stream
+    /// A picture that is moved and made larger under a frame; `w` and `h` are the frame, `More.Window` says what is
+    /// in it. An `Input` is `move 3 -5` in points of the screen, or `zoom 1100` in thousandths of what it is.
+    Cutter
 }
 
 /// Whether the node stands over the rest.
@@ -59,6 +69,8 @@ pub fn Kind.code(k: Kind) -> u8 {
         .Dialog => 33, .Menu => 34, .Status => 35, .Alert => 36
         .Switch => 37, .Check => 38, .Group => 39, .Radio => 40, .Tabs => 41, .Tab => 42, .Slider => 43, .Progress => 44, .Grip => 45, .Popover => 46, .Stream => 47
         .Under => 48, .Span => 49
+        .Canvas => 50, .Ink => 51, .Plane => 52
+        .Cutter => 53
     }
 }
 
@@ -85,26 +97,35 @@ pub enum Event {
     Walk, Take
     /// A plain key on a row that has the focus, such as `e` or `Delete`.
     Key
-    /// The pointer or the focus came onto the node or into it (`1`), or left it (`0`).
-    Stay
+    /// What the pointer does on a `Canvas`; the text is a `Pen`.
+    Pen
     /// The cursor or the selection of a field moved without a change of its text. The text of the event
     /// holds both ends as UTF-16 counts: `3 7`.
     Caret
+    /// The pointer or the focus came onto the node or into it (`1`), or left it (`0`).
+    Stay
     /// A press with Shift held, for what can be done several times in a row. Who does not hear it is pressed.
     Again
 }
 
 /// The events by the number a host sends.
-pub const EVENTS: [Event; 24] = [
+pub const EVENTS: [Event; 25] = [
     .Press, .Input, .Submit, .Context, .Files, .Dismiss, .Older, .Newer, .Cancel, .Settle
     .Drop, .Nudge, .SwipeLeft, .SwipeRight, .SwipeEdge, .Twice, .Hold, .Free, .Walk, .Take, .Key
-    .Stay, .Caret, .Again
+    .Caret
+    .Pen
+    .Stay
+    .Again
 ]
 
 pub fn Event.bit(e: Event) -> u32 {
     match e {
         .Press => 1, .Input => 2, .Submit => 4, .Context => 8, .Files => 16, .Dismiss => 32, .Older => 64, .Newer => 128, .Cancel => 256, .Settle => 512
-        .Drop => 1024, .Nudge => 2048, .SwipeLeft => 4096, .SwipeRight => 8192, .SwipeEdge => 16384, .Twice => 32768, .Hold => 65536, .Free => 131072, .Walk => 262144, .Take => 524288, .Key => 1048576, .Stay => 2097152, .Caret => 4194304, .Again => 8388608
+        .Drop => 1024, .Nudge => 2048, .SwipeLeft => 4096, .SwipeRight => 8192, .SwipeEdge => 16384, .Twice => 32768, .Hold => 65536, .Free => 131072, .Walk => 262144, .Take => 524288, .Key => 1048576
+        .Caret => 2097152
+        .Pen => 4194304
+        .Stay => 8388608
+        .Again => 16777216
     }
 }
 
@@ -136,7 +157,10 @@ pub enum More {
     /// a control without words. `keys` is its shortcut. A disabled control with a tip stays reachable, so
     /// that the tip can say why it is off.
     Tip { text: str = "", keys: str = "" }
-    Range { least: i32, most: i32, value: i32, step: i32 = 1 }
+    /// An arrow key moves a slider by `leap`, or by one step if that is 0.
+    Range { least: i32, most: i32, value: i32, step: i32 = 1, leap: i32 = 0 }
+    /// The size of a picture, and the part of it in the frame. Any unit will do.
+    Window { width: i32, height: i32, x: i32, y: i32, w: i32 }
     /// Can be dragged. The part before the colon says what it is: `room:12`.
     Drag { name: str }
     /// Hears `Drop` of these, parted by spaces: `room category`. With `into` also onto its middle.
@@ -150,9 +174,17 @@ pub enum More {
     Inks { of: Vec<(u32, u32)> }
     /// What a field is for: `search`, `number`, `code`, `date`, `time`.
     Typing { kind: str }
+    /// How loud the sound is that a slider moves through, one hex digit for each bar. They stand in place of the track.
+    Wave { bars: str }
+    /// A `Video` that a person plays, with the host's controls. `rate` is in percent.
+    Film { rate: i32 }
     /// Colours that somebody chose, as `0xRRGGBB`, in place of the look's: the fill and the text of the node
     /// and of what is in it. Text needs `kit.readable` first. `to` and `angle` let the fill run into another.
     Tint { fill: Option<u32> = .None, ink: Option<u32> = .None, to: Option<u32> = .None, angle: u16 = 0 }
+    /// Which part of a `Plane` shows: where its middle lies on the canvas, and how large it is in permille.
+    Lens { x: i32, y: i32, zoom: i32 }
+    /// Where the node stands in its `Plane` or `Canvas`, and the name that `Pen` tells for it.
+    Spot { x: i32, y: i32, name: str }
 }
 
 /// What `More.Tint` says of the fill and of the text.
@@ -238,9 +270,30 @@ pub struct Node {
 
 pub fn Node.gone() -> Node { Node { kind: .Keep } }
 pub fn Node.has(n: Node, flag: u32) -> bool { n.flags & flag != 0 }
+/// The bars of a sound that stand in place of a slider's track.
+pub fn Node.wave(n: Node) -> str {
+    for m in n.more { if m is .Wave { bars } { return bars.clone() } }
+    ""
+}
+
+/// How far an arrow key moves a slider.
+pub fn Node.leap(n: Node) -> i32 {
+    for m in n.more { if m is .Range { step, leap, .. } { return if leap == 0 { step } else { leap } } }
+    1
+}
+
 /// What a slider, a progress bar or a grip measures.
 pub fn Node.range(n: Node) -> Option<(i32, i32, i32, i32)> {
-    for m in n.more { if m is .Range { least, most, value, step } { return .Some((least, most, value, step)) } }
+    for m in n.more { if m is .Range { least, most, value, step, .. } { return .Some((least, most, value, step)) } }
+    .None
+}
+/// The lens of a `Plane`: where its middle lies, and its size in permille.
+pub fn Node.lens(n: Node) -> (i32, i32, i32) {
+    for m in n.more { if m is .Lens { x, y, zoom } { return (x, y, zoom) } }
+    (0, 0, 1000)
+}
+pub fn Node.spot(n: Node) -> Option<(i32, i32, str)> {
+    for m in n.more { if m is .Spot { x, y, name } { return .Some((x, y, name.clone())) } }
     .None
 }
 pub fn Node.tip(n: Node) -> Option<(str, str)> {
@@ -250,9 +303,11 @@ pub fn Node.tip(n: Node) -> Option<(str, str)> {
 /// Whether the node reacts to `e`.
 pub fn Node.hears(n: Node, e: Event) -> bool { n.bits & e.bit() != 0 }
 
+/// A key made from two numbers, mostly an id and the kind of node. `a` is spread before `b` joins it:
+/// otherwise the ids 6 and 7 with the kinds 73 and 72 would give the same key.
 @overflow(wrap)
 pub fn mix(a: u64, b: u64) -> u64 {
-    let h = (a ^ b) * 0x9E3779B97F4A7C15
+    let h = (a * 0xD6E8FEB86659FD93 ^ b) * 0x9E3779B97F4A7C15
     h ^ (h >> 29)
 }
 

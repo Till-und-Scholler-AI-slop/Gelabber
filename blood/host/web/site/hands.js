@@ -2,7 +2,7 @@
 import { off } from './dom.js'
 
 const INPUT = 1, SETTLE = 9, DROP = 10, LEFT = 12, RIGHT = 13, EDGE = 14, HOLD = 16, FREE = 17
-const GRIP = 45
+const GRIP = 45, AWAY = 40
 
 export function hands({ root, act, wants, opened }) {
   // ---- tooltips ----------------------------------------------------------------------------
@@ -53,6 +53,37 @@ export function hands({ root, act, wants, opened }) {
   addEventListener('keydown', hide, true)
   root.addEventListener('focusout', hide)
   root.addEventListener('focusin', e => { if (e.target.matches(':focus-visible')) { const found = told(e.target); if (found?.[0] === e.target) { hide(); show(found) } } })
+
+  // ---- a picture under a frame ---------------------------------------------------------------
+  const cutter = e => e.target.closest?.('[role=application]')
+  const fingers = new Map()
+  const apart = () => { const [a, b] = [...fingers.values()]; return Math.hypot(a.x - b.x, a.y - b.y) }
+  root.addEventListener('pointerdown', e => {
+    const el = cutter(e)
+    if (!el || e.button) return
+    fingers.set(e.pointerId, { el, x: e.clientX, y: e.clientY })
+    el.setPointerCapture(e.pointerId)
+  })
+  root.addEventListener('pointermove', e => {
+    const f = fingers.get(e.pointerId)
+    if (!f) return
+    const before = fingers.size > 1 ? apart() : 0, dx = Math.trunc(e.clientX - f.x), dy = Math.trunc(e.clientY - f.y)
+    if (!dx && !dy) return
+    f.x += dx; f.y += dy
+    // Two fingers zoom, and each of them moves half of the way.
+    const half = fingers.size > 1 ? 2 : 1
+    act(f.el, INPUT, `move ${Math.round(dx / half)} ${Math.round(dy / half)}`)
+    if (before) act(f.el, INPUT, `zoom ${Math.round(1000 * apart() / before)}`)
+  })
+  const lift = e => fingers.delete(e.pointerId)
+  root.addEventListener('pointerup', lift)
+  root.addEventListener('pointercancel', lift)
+  root.addEventListener('wheel', e => {
+    const el = cutter(e)
+    if (!el) return
+    e.preventDefault()
+    act(el, INPUT, `zoom ${Math.round(1000 * Math.exp(-e.deltaY / 400))}`)
+  }, { passive: false })
 
   // ---- dragging ----------------------------------------------------------------------------
   const line = Object.assign(document.createElement('div'), { id: 'drop' })
@@ -131,7 +162,8 @@ export function hands({ root, act, wants, opened }) {
   let swipe = null
   addEventListener('touchstart', e => {
     const t = e.touches[0]
-    swipe = e.touches.length === 1 ? { x: t.clientX, y: t.clientY, target: e.target, dx: 0 } : null
+    // Fingers on a canvas draw.
+    swipe = e.touches.length === 1 && !e.target.closest?.('[data-canvas]') ? { x: t.clientX, y: t.clientY, target: e.target, dx: 0 } : null
   }, { passive: true })
   addEventListener('touchmove', e => {
     if (!swipe) return
@@ -159,7 +191,12 @@ export function hands({ root, act, wants, opened }) {
 
   // ---- holding down ------------------------------------------------------------------------
   let down = null
-  const free = () => { const el = down; down = null; if (el) act(el, FREE) }
+  // A finger that lets go elsewhere has thought better of it.
+  const free = e => {
+    const el = down, b = el?.getBoundingClientRect()
+    down = null
+    if (el) act(el, FREE, e?.type === 'pointercancel' || e?.type === 'pointerup' && (e.clientX < b.left - AWAY || e.clientX > b.right + AWAY || e.clientY < b.top - AWAY || e.clientY > b.bottom + AWAY) ? 'away' : '')
+  }
   const hold = el => { if (el && !off(el) && !down) { down = el; act(el, HOLD) } }
   root.addEventListener('pointerdown', e => { if (!e.button) hold(wants(e.target, HOLD)) })
   addEventListener('pointerup', free)

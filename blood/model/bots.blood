@@ -1,0 +1,76 @@
+/// Programs on a server: bots, which are members with a token, and webhooks, which are an address
+/// that another service writes to.
+namespace model
+
+pub const BOTS_MOST: u64 = 10
+pub const HOOKS_MOST: u64 = 50
+pub const HOOKS_MOST_IN_ROOM: u64 = 10
+
+/// A member that a program uses. It belongs to one server.
+@derive(Eq, Show, std.Json)
+pub struct Bot {
+    user: Id<User>
+    /// None once their account is gone.
+    by: Option<Id<User>> = .None
+    made_ms: i64
+    /// When a program last used the token, exact to a few minutes.
+    used_ms: Option<i64> = .None
+}
+
+@derive(Eq, Show, std.Json)
+pub enum Bot.Command {
+    List { server: Id<Server> }
+    /// `key` is made up by the client. The same command sent twice makes one bot, with the token of
+    /// the second answer.
+    Add { key: str, server: Id<Server>, name: str }
+    Rename { bot: Id<User>, name: str }
+    /// Makes an upload its picture. Without `cut` it is a picture that moves.
+    Picture { bot: Id<User>, file: Id<File>, cut: Option<Cut> }
+    NoPicture { bot: Id<User> }
+    /// The old token stops at once.
+    Renew { bot: Id<User> }
+    Delete { bot: Id<User> }
+}
+
+@derive(Eq, Show, std.Json)
+pub enum Bot.Reply {
+    All { bots: Vec<Bot>, people: Vec<User> }
+    /// The only time that the token is shown: the server keeps nothing but its hash.
+    Token { bot: Id<User>, token: str }
+}
+
+/// An address that writes into one text channel. `user` is whom its messages are from.
+@derive(Eq, Show, std.Json)
+pub struct Hook {
+    user: Id<User>
+    room: Id<Room>
+    /// Its messages may call `@everyone`, `@here` and roles.
+    calls: bool = false
+    /// The last letters of the address, to tell it from another one.
+    end: str
+    by: Option<Id<User>> = .None
+    made_ms: i64
+}
+
+/// How many letters of an address are shown.
+pub const HOOK_END: u64 = 4
+
+@derive(Eq, Show, std.Json)
+pub enum Hook.Command {
+    /// Those in channels that the reader sees.
+    List { server: Id<Server> }
+    /// As with a bot, `key` makes one of two.
+    Add { key: str, room: Id<Room>, name: str }
+    Change { hook: Id<User>, name: str, calls: bool }
+    Picture { hook: Id<User>, file: Id<File>, cut: Option<Cut> }
+    NoPicture { hook: Id<User> }
+    Renew { hook: Id<User> }
+    Delete { hook: Id<User> }
+}
+
+@derive(Eq, Show, std.Json)
+pub enum Hook.Reply {
+    All { hooks: Vec<Hook>, people: Vec<User> }
+    /// The path of the address, shown this once.
+    Address { hook: Id<User>, path: str }
+}

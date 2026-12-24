@@ -1,0 +1,165 @@
+/// Which server the program is for: the page at the first start, and the way to another server.
+namespace app.desktop
+
+pub struct Setup {
+    address: str = ""
+    busy: bool = false
+    wrong: Option<Wrong> = .None
+}
+
+@derive(Eq, Show)
+pub enum Wrong {
+    Empty
+    NoAddress
+    /// The server at `address` sends people on to `to`.
+    Elsewhere { to: str }
+    No { address: str, why: app.base.NoServer, detail: str }
+}
+
+@derive(Eq, Show)
+pub enum SetupMsg {
+    /// Asks first during a call, which does not come along.
+    Ask
+    Open
+    Shut
+    Address { text: str }
+    Connect
+    /// Takes the address that the first one leads to.
+    Take(str)
+    Language
+}
+
+/// The page stands in place of everything else.
+pub fn State.sets_up(s: State, c: app.base.Core) -> bool { s.setup is .Some(_) || c.desk is .Some(d) && d.address.is_empty() }
+
+fn set_up(mut s: State, move m: SetupMsg, mut c: app.base.Core) {
+    let .Some(d) = c.desk else { return }
+    match move m {
+        .Ask => { if c.calls.place() is .Some(_) { s.leaves = true } else { set_up(mut s, .Open, mut c) } }
+        .Open => {
+            s.leaves = false
+            s.setup = .Some(Setup { address: d.address.clone() })
+        }
+        .Shut => {
+            s.leaves = false
+            s.setup = .None
+        }
+        .Address { text } => {
+            let x = s.setup.clone() ?? Setup {}
+            s.setup = .Some(Setup { address: move text, busy: x.busy })
+        }
+        .Connect => {
+            let x = s.setup.clone() ?? Setup {}
+            if x.busy { return }
+            x.wrong = .None
+            if x.address.trim().is_empty() { x.wrong = .Some(.Empty) } else if origin_of(x.address) is .Some(o) {
+                x.busy = true
+                c.fx.push(.Desk(.Probe { address: o }))
+            } else { x.wrong = .Some(.NoAddress) }
+            s.setup = .Some(move x)
+        }
+        .Take(to) => {
+            s.setup = .Some(Setup { address: move to })
+            set_up(mut s, .Connect, mut c)
+        }
+        .Language => {
+            c.language = match c.language { .German => .English, .English => .German }
+            c.save("language", match c.language { .German => "de", .English => "en" })
+            c.look()
+        }
+    }
+}
+
+/// What the program found at an address.
+fn probed(mut s: State, address: str, found: app.base.Found, mut c: app.base.Core) {
+    let x = s.setup.clone() ?? Setup {}
+    if x.busy {
+        x.busy = false
+        match found {
+            .Here { address: there } => {
+                if c.desk is .Some(d) && d.address == there {
+                    s.setup = .None
+                    c.link.hurry(c.now_ms, mut c.fx)
+                    return
+                }
+                c.fx.push(.Desk(.Switch { address: there.clone(), path: "/" }))
+            }
+            .Elsewhere { address: to } => x.wrong = .Some(.Elsewhere { to: to.clone() })
+            .No { why, detail } => x.wrong = .Some(.No { address: address.clone(), why, detail: detail.clone() })
+        }
+        s.setup = .Some(move x)
+        return
+    }
+    s.silent = if found is .No { why, detail } { .Some(Wrong.No { address: address.clone(), why, detail: detail.clone() }) } else { .None }
+}
+
+/// The address of a server from what somebody typed. Without a scheme it is https; http only if they wrote it.
+pub fn origin_of(text: str) -> Option<str> {
+    let t = std.text.lower(text.trim())
+    let at = t.find("://") catch { NotFound => t.len() }
+    let scheme = if at < t.len() { t[..at].clone() } else { "https" }
+    let rest = if at < t.len() { t[at + 3..].clone() } else { t.clone() }
+    if scheme != "https" && scheme != "http" { return .None }
+    let end = rest.len()
+    for stop in ["/", "?", "#"] { end = std.num.min(end, rest.find(stop) catch { NotFound => end }) }
+    let host = rest[..end].clone()
+    if host.is_empty() || host.starts_with(":") || host.starts_with(".") || host.contains("..") { return .None }
+    for i in 0..host.len() {
+        let b = host.byte(i)
+        if !(b >= 97 && b <= 122 || b >= 48 && b <= 57 || b == 45 || b == 46 || b == 58 || b == 91 || b == 93 || b >= 128) { return .None }
+    }
+    .Some("$scheme://${host_of("$scheme://$host")}")
+}
+
+pub fn draw_setup(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
+    let x = s.setup.clone() ?? Setup {}
+    let here = if c.desk is .Some(d) { d.address.clone() } else { "" }
+    let on = b.on(.Submit, Msg.Setup(.Connect))
+    b.enter(view.Node { kind: .Main, look: "enter" })
+    b.enter(view.Node { kind: .Col, look: "enter-card", key: 1 })
+    b.enter(view.Node { kind: .Form, look: "form", key: 1, label: c.t(lang.desktop.SETUP), on: [on] })
+    b.words(.Heading, "enter-name", c.t(if here.is_empty() { lang.desktop.SETUP } else { lang.desktop.SETUP_OTHER }))
+    b.words(.Para, "dialog-text", c.t(lang.desktop.SETUP_TEXT))
+    let error: Option<str> = match x.wrong { .Some(w) => .Some(words_of(w, c)), .None => .None }
+    kit.field(mut b, kit.Field { label: c.t(lang.desktop.ADDRESS), value: x.address.clone(), hint: c.t(lang.desktop.ADDRESS_HINT), error, flags: view.AUTOFOCUS, key: 2 }, Msg.Setup(.Address { text: "" }))
+    if x.wrong is .Some(.No { detail, .. }) && !detail.is_empty() { b.words(.Para, "field-hint", lang.desktop.details(c.language, detail)) }
+    if x.wrong is .Some(.Elsewhere { to }) { kit.button(mut b, kit.Button { label: lang.desktop.take(c.language, host_of(to)), wide: true, key: 3 }, Msg.Setup(.Take(to.clone()))) }
+    kit.button(mut b, kit.Button { label: c.t(lang.desktop.CONNECT), tone: .Main, wide: true, flags: view.SENDS | (if x.busy { view.BUSY } else { 0 }) }, Msg.Setup(.Connect))
+    b.leave()
+    if !here.is_empty() {
+        let host = host_of(here)
+        kit.button(mut b, kit.Button { label: if c.link.unheard() { lang.desktop.reconnect(c.language, host) } else { lang.desktop.back_to(c.language, host) }, tone: .Bare }, Msg.Setup(.Shut))
+    }
+    b.leave()
+    b.el(.Row, "enter-end") { mut b => kit.button(mut b, kit.Button { label: match c.language { .German => lang.accounts.ENGLISH.clone(), .English => lang.accounts.GERMAN.clone() }, tone: .Bare, small: true, icon: "language" }, Msg.Setup(.Language)) }
+    b.leave()
+}
+
+/// Why the server does not answer, in the words of the page above.
+pub fn draw_silent(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
+    if s.silent is .Some(w) {
+        b.words(.Para, "state-text", words_of(w, c))
+        if w is .No { detail, .. } && !detail.is_empty() { b.words(.Para, "state-text", lang.desktop.details(c.language, detail)) }
+    }
+}
+
+pub fn draw_other(c: app.base.Core, mut b: view.Build<Msg>) { if c.desk is .Some(_) { kit.button(mut b, kit.Button { label: c.t(lang.desktop.USE_OTHER), tone: .Bare }, Msg.Setup(.Open)) } }
+
+fn words_of(w: Wrong, c: app.base.Core) -> str {
+    match w {
+        .Empty => c.t(lang.desktop.ADDRESS_EMPTY)
+        .NoAddress => c.t(lang.desktop.ADDRESS_WRONG)
+        .Elsewhere { to } => lang.desktop.leads_to(c.language, host_of(to))
+        .No { address, why, .. } => match why {
+            .NotFound => lang.desktop.not_found(c.language, host_of(address))
+            .Refused => c.t(lang.desktop.REFUSED)
+            .Late => c.t(lang.desktop.LATE)
+            .Offline => c.t(lang.desktop.NO_NETWORK)
+            .Certificate => c.t(lang.desktop.CERTIFICATE)
+            .Secure => c.t(lang.desktop.NOT_SECURE)
+            .Stranger => c.t(lang.desktop.STRANGER)
+            .Trouble => c.t(lang.desktop.TROUBLE)
+            .Unreached => c.t(lang.desktop.UNREACHED)
+        }
+    }
+}

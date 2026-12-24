@@ -1,0 +1,245 @@
+/// What people keep for later, and what goes out at its time.
+namespace srv.later
+
+/// A server that was down sends what is at most this late.
+priv const LATE_MOST_MS: i64 = 86_400_000
+/// Trouble that passes, such as too many messages at once, is tried again after this.
+priv const AGAIN_MS: i64 = 30_000
+priv const FAILED_KEPT_MS: i64 = 2_592_000_000
+
+pub fn tables() -> store.Tables {
+    store.Tables {
+        subject: "later"
+        steps: [
+            """
+            CREATE TABLE saved(
+                user INTEGER NOT NULL REFERENCES people(id) ON DELETE CASCADE, message INTEGER NOT NULL, room INTEGER NOT NULL,
+                saved_ms INTEGER NOT NULL, remind_ms INTEGER, due INTEGER NOT NULL, PRIMARY KEY(user, message)
+            ) WITHOUT ROWID;
+            CREATE INDEX saved_remind ON saved(due, remind_ms) WHERE remind_ms IS NOT NULL;
+            CREATE TABLE scheduled(
+                id INTEGER PRIMARY KEY, user INTEGER NOT NULL REFERENCES people(id) ON DELETE CASCADE, room INTEGER NOT NULL, text TEXT NOT NULL,
+                files TEXT NOT NULL, answers TEXT, at_ms INTEGER NOT NULL, try_ms INTEGER NOT NULL, failed TEXT, waits INTEGER NOT NULL
+            );
+            CREATE INDEX scheduled_user ON scheduled(user);
+            CREATE INDEX scheduled_try ON scheduled(waits, try_ms);
+            """
+        ]
+    }
+}
+
+@derive(sql.Row)
+priv struct SavedRow { user: model.Id<model.User>, message: model.Id<model.Message>, room: model.Id<model.Room>, saved_ms: i64, remind_ms: Option<i64>, due: bool }
+
+priv fn SavedRow.saved(r: SavedRow) -> model.Saved { model.Saved { message: r.message, room: r.room, saved_ms: r.saved_ms, remind_ms: r.remind_ms, due: r.due } }
+
+@derive(sql.Row)
+priv struct Row {
+    id: model.Id<model.Scheduled>
+    user: model.Id<model.User>
+    room: model.Id<model.Room>
+    text: str
+    files: str
+    answers: Option<str>
+    at_ms: i64
+    failed: Option<str>
+}
+
+priv fn Row.file_ids(r: Row) -> Vec<model.Id<model.File>> { (try std.json.decode<Vec<model.Id<model.File>>>(r.files)).ok() ?? [] }
+
+priv fn Row.shown(r: Row) -> model.Scheduled needs { sql.Db } fails { sql.Error } {
+    let files: Vec<model.File> = []
+    for id in r.file_ids() { if store.find_file(id)? is .Some(h) { files.push(h.file.clone()) } }
+    let answers: Option<model.Message.Answer> = match r.answers { .Some(t) => (try std.json.decode<model.Message.Answer>(t)).ok(), .None => .None }
+    let failed: Option<model.Refusal> = match r.failed { .Some(t) => (try std.json.decode<model.Refusal>(t)).ok(), .None => .None }
+    model.Scheduled { id: r.id, room: r.room, text: r.text.clone(), files, answers, at_ms: r.at_ms, failed }
+}
+
+pub fn handle(mut w: srv.live.World, who: srv.live.Actor, move cmd: model.Later.Command) -> srv.live.Answer needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    let me = who.user
+    let now = srv.live.now_ms()
+    match cmd {
+        .Save { message } => {
+            if saved_row(me, message)? is .None { let _ = save(mut w, me, message, .None, now)? }
+        }
+        .Unsave { message } => {
+            if saved_row(me, message)? is .None { return .Yes(.Done) }
+            let _ = sql"DELETE FROM saved WHERE user = $me AND message = $message".exec()?
+            w.tell(.User(me), .Later(.Unsaved { message }))
+        }
+        .Remind { message, at_ms } => {
+            if at_ms is .Some(at) { model.check_later(at, now, model.REMIND_MOST_MS)? }
+            match saved_row(me, message)? {
+                .None => { if at_ms is .Some(_) { save(mut w, me, message, at_ms, now)? } }
+                .Some(old) => {
+                    let _ = sql"UPDATE saved SET remind_ms = $at_ms, due = 0 WHERE user = $me AND message = $message".exec()?
+                    w.tell(.User(me), .Later(.Saved(model.Saved { remind_ms: at_ms, due: false, ..old.saved() })))
+                }
+            }
+        }
+        .Read => return .Yes(.Later(read(w, me)?))
+        .Schedule { key, room, text, files, answers, at_ms } => {
+            let id = schedule(mut w, who, key, room, text, files, answers, at_ms, now)?
+            let .Some(r) = scheduled_row(me, id)? else { fail .Missing }
+            return .Yes(.Later(.Scheduled(r.shown()?)))
+        }
+        .Change { id, text, at_ms } => {
+            let .Some(r) = scheduled_row(me, id)? else { fail .Missing }
+            model.check_later(at_ms, now, model.SCHEDULE_MOST_MS)?
+            let clean = model.Message.clean(text, r.file_ids().len())?
+            let _ = sql"UPDATE scheduled SET text = $clean, at_ms = $at_ms, try_ms = $at_ms, failed = NULL, waits = 1 WHERE id = $id".exec()?
+            tell_scheduled(mut w, me, id)?
+        }
+        .SendNow { id } => {
+            let .Some(r) = scheduled_row(me, id)? else { fail .Missing }
+            go(mut w, r)?
+        }
+        .Drop { id } => {
+            let .Some(r) = scheduled_row(me, id)? else { fail .Missing }
+            for f in r.file_ids() { store.drop_file(f)? }
+            forget(mut w, r)?
+        }
+    }
+    .Yes(.Done)
+}
+
+priv fn saved_row(me: model.Id<model.User>, message: model.Id<model.Message>) -> Option<SavedRow> needs { sql.Db } fails { sql.Error } {
+    sql"SELECT user, message, room, saved_ms, remind_ms, due FROM saved WHERE user = $me AND message = $message".query_opt<SavedRow>()?
+}
+
+priv fn save(mut w: srv.live.World, me: model.Id<model.User>, message: model.Id<model.Message>, remind_ms: Option<i64>, now: i64) needs { sql.Db } fails { sql.Error, model.Refusal } {
+    let m = srv.post.seen(w, me, message)?
+    if m.line.is_some() { fail .Denied(.Fixed) }
+    if sql"SELECT count(*) FROM saved WHERE user = $me".scalar<i64>()?.to_u64() >= model.SAVED_MOST { fail .Denied(.TooMany) }
+    let _ = sql"INSERT INTO saved(user, message, room, saved_ms, remind_ms, due) VALUES($me, $message, ${m.room}, $now, $remind_ms, 0)".exec()?
+    w.tell(.User(me), .Later(.Saved(model.Saved { message, room: m.room, saved_ms: now, remind_ms })))
+}
+
+priv fn read(w: srv.live.World, me: model.Id<model.User>) -> model.Later.Reply needs { sql.Db } fails { sql.Error } {
+    let messages: Vec<model.Message> = []
+    let ids: Vec<model.Id<model.User>> = []
+    for s in saved_of(me)? {
+        if seen(w, me, s.message) is .Some(x) {
+            ids.push(x.author)
+            messages.push(x.clone())
+        }
+    }
+    .Saved { messages, people: w.people_of(ids) }
+}
+
+/// A message, or None where this person cannot read it any more.
+priv fn seen(w: srv.live.World, me: model.Id<model.User>, id: model.Id<model.Message>) -> Option<model.Message> needs { sql.Db } { (try srv.post.seen(w, me, id)).ok() }
+
+priv fn saved_of(me: model.Id<model.User>) -> Vec<SavedRow> needs { sql.Db } fails { sql.Error } {
+    let all = sql"SELECT user, message, room, saved_ms, remind_ms, due FROM saved WHERE user = $me".query_as<SavedRow>()?
+    all.sort_by { a, b => b.saved_ms.cmp(a.saved_ms) }
+    all
+}
+
+priv fn scheduled_row(me: model.Id<model.User>, id: model.Id<model.Scheduled>) -> Option<Row> needs { sql.Db } fails { sql.Error } {
+    sql"SELECT id, user, room, text, files, answers, at_ms, failed FROM scheduled WHERE id = $id AND user = $me".query_opt<Row>()?
+}
+
+priv fn tell_scheduled(mut w: srv.live.World, me: model.Id<model.User>, id: model.Id<model.Scheduled>) needs { sql.Db } fails { sql.Error } {
+    if scheduled_row(me, id)? is .Some(r) { w.tell(.User(me), .Later(.Scheduled(r.shown()?))) }
+}
+
+priv fn schedule(mut w: srv.live.World, who: srv.live.Actor, key: str, room: model.Id<model.Room>, text: str, files: Vec<model.Id<model.File>>, answers: Option<model.Message.Answer>, at_ms: i64, now: i64) -> model.Id<model.Scheduled> needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    if store.made_before(who.user, key)? is .Some(made) { return model.Id<model.Scheduled> { n: made } }
+    let _ = srv.live.need_room(w, who, room, .Write(srv.post.weigh(srv.post.Letter { text: text.clone(), files: files.clone() })))?
+    model.check_later(at_ms, now, model.SCHEDULE_MOST_MS)?
+    let clean = model.Message.clean(text, files.len())?
+    if sql"SELECT count(*) FROM scheduled WHERE user = ${who.user} AND waits = 1".scalar<i64>()?.to_u64() >= model.SCHEDULED_MOST { fail .Denied(.TooMany) }
+    store.hold_files(who.user, files)?
+    let id: model.Id<model.Scheduled> = w.new_id()
+    let answer: Option<str> = match answers { .Some(a) => .Some(std.json.encode(a)), .None => .None }
+    let _ = sql"INSERT INTO scheduled(id, user, room, text, files, answers, at_ms, try_ms, waits) VALUES($id, ${who.user}, $room, $clean, ${std.json.encode(files)}, $answer, $at_ms, $at_ms, 1)".exec()?
+    store.remember(who.user, key, id.n, now)?
+    tell_scheduled(mut w, who.user, id)?
+    id
+}
+
+/// Sends it as its author would now, with every right and limit as it is now.
+priv fn go(mut w: srv.live.World, r: Row) needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    let s = r.shown()?
+    let files = r.file_ids()
+    if s.files.len() < files.len() { fail .Bad { field: .Files, why: .Wrong } }
+    store.release_files(files)?
+    // Nobody sits at a device for it; the sign-in decides about nothing here.
+    let who = srv.live.Actor { user: r.user, sign_in: model.Id<model.Account.SignIn> { n: 0 } }
+    let _ = srv.messages.send(mut w, who, "later-${r.id.n}", r.room, srv.post.Letter { text: r.text.clone(), files, answers: s.answers })?
+    forget(mut w, r)?
+}
+
+priv fn forget(mut w: srv.live.World, r: Row) needs { sql.Db } fails { sql.Error } {
+    let _ = sql"DELETE FROM scheduled WHERE id = ${r.id}".exec()?
+    w.tell(.User(r.user), .Later(.Unscheduled { id: r.id }))
+}
+
+/// Sends every message whose time has come. Each is a step of its own, because one that is refused
+/// must not take the others with it.
+pub fn send_out(mut w: srv.live.World, now_ms: i64) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    for r in sql"SELECT id, user, room, text, files, answers, at_ms, failed FROM scheduled WHERE waits = 1 AND try_ms <= $now_ms ORDER BY try_ms LIMIT 20".query_as<Row>()? {
+        let refused = refusal_of(mut w, r, now_ms)
+        if refused is .Some(why) {
+            w.act<()>(.None) { mut w =>
+                note_refused(mut w, r, why, now_ms)?
+            }?
+        }
+    }
+}
+
+/// Tries to send it. A refusal leaves everything as it was.
+priv fn refusal_of(mut w: srv.live.World, r: Row, now_ms: i64) -> Option<model.Refusal> needs { sql.Db, std.sys.Clock } {
+    if now_ms - r.at_ms > LATE_MOST_MS { return .Some(.Bad { field: .Time, why: .Long }) }
+    (try sent(mut w, r)).err()
+}
+
+priv fn sent(mut w: srv.live.World, r: Row) needs { sql.Db, std.sys.Clock } fails { model.Refusal } {
+    w.act<()>(.None) { mut w =>
+        go(mut w, r)?
+    } catch {
+        sql.Error.Connection | sql.Error.Busy | sql.Error.Timeout | sql.Error.UniqueViolation | sql.Error.ForeignKeyViolation | sql.Error.Constraint
+        | sql.Error.Syntax { .. } | sql.Error.NotFound | sql.Error.Decode | sql.Error.Transaction | sql.Error.MigrationMismatch { .. }
+        | sql.Error.Usage | sql.Error.Internal => fail model.Refusal.Broken
+        no => fail no
+    }
+}
+
+/// It was refused. What passes by itself is tried again.
+priv fn note_refused(mut w: srv.live.World, r: Row, why: model.Refusal, now_ms: i64) needs { sql.Db } fails { sql.Error } {
+    if why is .TooOften { .. } | .Broken {
+        let _ = sql"UPDATE scheduled SET try_ms = ${now_ms + AGAIN_MS} WHERE id = ${r.id}".exec()?
+        return
+    }
+    let _ = sql"UPDATE scheduled SET waits = 0, try_ms = $now_ms, failed = ${std.json.encode(why)} WHERE id = ${r.id}".exec()?
+    tell_scheduled(mut w, r.user, r.id)?
+}
+
+/// Reminders whose time has come.
+pub fn beat(mut w: srv.live.World, now_ms: i64) needs { sql.Db } fails { sql.Error } {
+    for r in sql"SELECT user, message, room, saved_ms, remind_ms, due FROM saved WHERE due = 0 AND remind_ms <= $now_ms ORDER BY remind_ms LIMIT 50".query_as<SavedRow>()? {
+        let _ = sql"UPDATE saved SET due = 1 WHERE user = ${r.user} AND message = ${r.message}".exec()?
+        let message = seen(w, r.user, r.message)
+        let person: Option<model.User> = match message { .Some(m) => w.people.get_cloned(m.author), .None => .None }
+        w.tell(.User(r.user), .Later(.Due { saved: model.Saved { due: true, ..r.saved() }, message, person }))
+    }
+}
+
+/// Once a minute.
+pub fn tick(mut w: srv.live.World) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let old = srv.live.now_ms() - FAILED_KEPT_MS
+    for r in sql"SELECT id, user, room, text, files, answers, at_ms, failed FROM scheduled WHERE waits = 0 AND try_ms < $old LIMIT 50".query_as<Row>()? {
+        for f in r.file_ids() { store.drop_file(f)? }
+        forget(mut w, r)?
+    }
+}
+
+pub fn start(who: srv.live.Actor) -> model.Later.Start needs { sql.Db } fails { sql.Error } {
+    let out = model.Later.Start {}
+    for s in saved_of(who.user)? { out.saved.push(s.saved()) }
+    let mine = sql"SELECT id, user, room, text, files, answers, at_ms, failed FROM scheduled WHERE user = ${who.user}".query_as<Row>()?
+    mine.sort_by { a, b => a.at_ms.cmp(b.at_ms) }
+    for r in mine { out.scheduled.push(r.shown()?) }
+    out
+}
