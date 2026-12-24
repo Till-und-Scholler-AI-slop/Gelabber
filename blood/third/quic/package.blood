@@ -73,6 +73,11 @@ Package {
             libs: ["ngtcp2", "ngtcp2_crypto_ossl", "ssl", "crypto"]
             ld_flags: ["-L/usr/local/lib"]
         }
+        windows: Link {
+            c_sources: ["quic_shim.c"]
+            c_flags: ["-std=c11", "-Wall", "-Wextra", "-O2", "-DNGTCP2_STATICLIB"]
+            libs: ["ngtcp2_crypto_ossl", "ngtcp2", "ssl", "crypto", "ws2_32", "crypt32", "bcrypt", "advapi32", "user32"]
+        }
     }
     batches: [
         Batch { name: "quic", include: ["third/quic/*.blood"], exclude: ["third/quic/*_tests.blood"] }

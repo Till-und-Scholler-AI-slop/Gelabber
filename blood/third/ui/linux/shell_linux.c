@@ -4,9 +4,16 @@
 // and public blood_linux_* / blood_ui_* entry points; delegates protocol specifics to
 // wayland_linux.c (Wayland xdg-shell + text-input-v3) and x11_linux.c (XCB + RandR).
 #define _POSIX_C_SOURCE 200809L
+#include <stdio.h>
 #include "ui_linux.h"
 #include "../ui_ime.h"
 #include "../ui_inbox.h"
+
+static char g_app_id[256];
+
+// The name of the program's launcher entry, before its first window. Without it a window is called after its
+// title on Wayland and after the program file on X11.
+void blood_linux_app_id(const char *id) { snprintf(g_app_id, sizeof(g_app_id), "%s", id); }
 
 #if UI_LINUX_HAS_SHELL
 UI_LINUX_DEP_LIB("wayland-client");
@@ -803,6 +810,7 @@ uint64_t blood_linux_open_kind(uint64_t w, uint64_t h, const uint8_t *title, uin
     s->is_panel = base_kind == UI_WINDOW_FLOATING_PANEL || s->is_overlay;
     s->no_key = (kind & UI_WINDOW_NO_KEY) != 0 || s->is_overlay;
     s->ignores_mouse = (kind & UI_WINDOW_IGNORES_MOUSE) != 0;
+    s->theme_light = (kind & UI_WINDOW_LIGHT) != 0;
     s->activating = (kind & UI_WINDOW_ACTIVATING) != 0 && !s->no_key;
     if ((kind & UI_WINDOW_HEADLESS_DAEMON) != 0) {
         s->headless_daemon = true;
@@ -2043,7 +2051,8 @@ uint64_t blood_ui_set_theme(uint64_t host, uint64_t light) {
     BORROW_SHELL(s, host);
     if (!s || s->dead || light > 1uLL) return 0u;
     s->theme_light = light != 0uLL;
-    return s->kind == UI_SURFACE_HEADLESS ? 1u : 0u;
+    if (s->kind == UI_SURFACE_XCB) x11_set_theme(s);
+    return s->kind == UI_SURFACE_WAYLAND ? 0u : 1u;
 }
 
 uint64_t blood_ui_set_window_level(uint64_t host, uint64_t level) {

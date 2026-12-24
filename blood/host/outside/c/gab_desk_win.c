@@ -309,7 +309,8 @@ void gab_desk_unnotice(const uint8_t *name, size_t len) {
 void gab_desk_ask_notices(void) {}
 
 // ---- links, files and the window ------------------------------------------------------------------
-void gab_desk_begin(int32_t bell) {
+void gab_desk_begin(int32_t bell, const uint8_t *id, size_t id_len) {
+    (void)id; (void)id_len;
     g_bell = (SOCKET)bell;
     if (g_small) return;
     SetCurrentProcessExplicitAppUserModelID(APP_ID);
