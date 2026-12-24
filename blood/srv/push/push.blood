@@ -152,6 +152,11 @@ priv fn said(mut w: srv.live.World, m: model.Message) needs { sql.Db, std.sys.Cl
         if windows.any({ x => x.front && x.room == .Some(m.room) }) { continue }
         let rule = srv.notify.rule_of(user, room)?
         let called = rule.direct || notice.calls_them(calls, user, w.roles_of(user, room.server), quiet || rule.no_everyone)
+        if room.kind is .Post {
+            // A reply calls everybody who follows the post, and of the others only those it names.
+            called = calls.people.contains(user) || srv.live.follows(user, room.id)?
+            if !called { continue }
+        }
         if !rule.announces(called) { continue }
         if !called {
             if windows.any({ x => x.front }) || crowded && !srv.notify.chose_all(user, room)? { continue }
@@ -163,30 +168,32 @@ priv fn said(mut w: srv.live.World, m: model.Message) needs { sql.Db, std.sys.Cl
         let hides = srv.notify.prefs(user)?.hide
         for t in targets(w, user)? {
             if !kinds_of(t.kinds).contains(if rule.direct { .Direct } else { .Server }) { continue }
-            put(mut w, t, message_push(w, t, m, room, called, hides), About { class, number: m.id.n })
+            put(mut w, t, message_push(w, t, m, room, called, hides)?, About { class, number: m.id.n })
             let _ = sql"INSERT INTO push_receipts(user, room, message, device, made_ms) VALUES($user, ${m.room}, ${m.id}, ${t.id}, ${srv.live.now_ms()}) ON CONFLICT DO NOTHING".exec()?
         }
     }
 }
 
-priv fn message_push(w: srv.live.World, t: Target, m: model.Message, room: model.Room, called: bool, hides: bool) -> model.Notify.Push {
+priv fn message_push(w: srv.live.World, t: Target, m: model.Message, room: model.Room, called: bool, hides: bool) -> model.Notify.Push needs { sql.Db } fails { sql.Error } {
     let l = model.Language.read(t.language)
     let name = writer(w, m, room.server, l)
     let place = place_of(w, room)
     let title = if hides { lang.notify.new_from(l, name) } else if place.is_empty() { name.clone() } else { "${if called { lang.notify.mentioned(l, name) } else { name.clone() }} · $place" }
     .Show {
-        tag: tag_of(m.room), title, body: if hides { "" } else { short(line_of(w, m, room.server, t.user, l)) }, language: l, path: "${path_of(room)}?m=${m.id.n}"
+        tag: tag_of(m.room), title, body: if hides { "" } else { short(line_of(w, m, room.server, t.user, l)?) }, language: l, path: "${path_of(room)}?m=${m.id.n}"
         picture: if hides { "" } else { picture_of(w, m.author) }
         message: m.id.n, room: m.room.n, many: lang.notify.MANY.to(l), read: lang.notify.MARK_READ.to(l)
     }
 }
 
-/// The text of a message, or the names of its files.
-priv fn line_of(w: srv.live.World, m: model.Message, server: Option<model.Id<model.Server>>, to: model.Id<model.User>, l: model.Language) -> str {
+/// The text of a message, or the names of its files. What is covered does not tell its name, and nothing of either
+/// leaves a channel whose warning the person has not confirmed.
+priv fn line_of(w: srv.live.World, m: model.Message, server: Option<model.Id<model.Server>>, to: model.Id<model.User>, l: model.Language) -> str needs { sql.Db } fails { sql.Error } {
+    if w.is_veiled(to, m.room)? { return lang.overview.VEILED.to(l) }
     let text = plain(w, m.text, server, to, l)
     if !text.is_empty() { return text }
     let names: Vec<str> = []
-    for f in m.files { names.push(f.name.clone()) }
+    for f in m.files { names.push(if f.spoiler { "Spoiler" } else { f.name.clone() }) }
     std.text.join(names, ", ")
 }
 

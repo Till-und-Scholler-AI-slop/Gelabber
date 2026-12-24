@@ -13,13 +13,14 @@ fn Desk.icon(d: Desk, n: view.Node, c: Ctx, r: ui.Rect, mut v: ui.View<Msg>) {
 /// Names an uploaded icon.
 pub fn icon_key(name: str, size: u32, rgb: u32) -> u64 { view.mix(view.key_of(name), view.mix(size.to_u64(), rgb.to_u64())) }
 
-/// Names an uploaded picture. It is uploaded in the size it is shown in.
+/// Names an uploaded picture. It is uploaded in the size it is shown in, or in its own on a canvas, where every turn
+/// of the wheel shows it in another one.
 pub fn picture_key(href: str, w: f32, h: f32) -> u64 { view.mix(view.key_of(href), view.mix(w.to_u64(), h.to_u64())) }
 
 fn Desk.image(d: Desk, n: view.Node, s: kit.Style, r: ui.Rect, mut v: ui.View<Msg>) {
     let mask = v.style(ui.Style { bg: .Some(if s.h is .Fill { ui.Color.clear() } else { d.ink(.Field) }), radius: d.radius(s, r), clip_children: true, transition: .Snap })
     let g = v.open_stack("b", ui.Box { w: .Fixed { pt: r.w }, h: .Fixed { pt: r.h }, style: mask })
-    if d.pictures.lookup(picture_key(n.href, r.w, r.h)) is .Some(id) {
+    if d.pictures.lookup(if n.spot().is_some() { picture_key(n.href, 0.0, 0.0) } else { picture_key(n.href, r.w, r.h) }) is .Some(id) {
         v.image("i", ui.Size { w: r.w, h: r.h }, id)
         v.describe(0, n.label)
     }
@@ -76,14 +77,16 @@ fn Desk.reacts(d: Desk, n: view.Node, c: Ctx, mut v: ui.View<Msg>) {
     v.on_input() { move e => button_input(id, ears, c, holds, resting, move e) }
     // A control with a drag handler gets no clicks from the pointer, so only those that can be dragged have one, and
     // `Desk.drop` makes the click.
-    if ears & DRAGS != 0 {
-        v.on_drag() { e => match e.kind {
-            .Start => .Some(.Grab { x: e.x, y: e.y })
-            .Move => .Some(.Drag { id, x: e.x, y: e.y })
-            .End => .Some(.Drop { id })
-            .Cancel => .Some(.Undrag)
-        } }
-    }
+    if ears & DRAGS != 0 { dragging(id, mut v) }
+}
+
+fn dragging(id: u32, mut v: ui.View<Msg>) {
+    v.on_drag() { e => match e.kind {
+        .Start => .Some(.Grab { x: e.x, y: e.y })
+        .Move => .Some(.Drag { id, x: e.x, y: e.y })
+        .End => .Some(.Drop { id })
+        .Cancel => .Some(.Undrag)
+    } }
 }
 
 /// Not an event: something around the node has a name to be dragged by.
@@ -315,14 +318,21 @@ fn Desk.panel(d: Desk, n: view.Node, s: kit.Style, up: Ctx, r: ui.Rect, mut v: u
     let id = n.id
     let pane = c.pane
     let ears = c.ears
-    if scrolls || d.hides(n) || ears & view.Event.Context.bit() != 0 {
+    let covers = n.kind is .Main && d.covered
+    let stirred = d.stirred
+    if scrolls || covers || d.hides(n) || ears & view.Event.Context.bit() != 0 {
         v.on_input() { move e => match e.kind {
+            .Move => if covers && e.time_ns > stirred + STIR_NS { .Send(.Stir { at: e.time_ns }) } else { .Pass }
             .Wheel { dy, .. } => if pane != 0 { .Send(.Scroll { id: pane, dy }) } else { .Pass }
             .Down { button: .Right, .. } => if ears & view.Event.Context.bit() != 0 { .Send(.Context { id, x: e.rect.x + e.x, y: e.rect.y + e.y }) } else { .Pass }
             _ => .Pass
         } }
     }
+    if n.hears(.Corner) { dragging(id, mut v) }
 }
+
+/// The pointer moves far more often than a window has to know.
+const STIR_NS: u64 = 400_000_000
 
 /// A slider, or the edge of a pane, which is one without a track.
 fn Desk.slider(d: Desk, n: view.Node, s: kit.Style, c: Ctx, r: ui.Rect, mut v: ui.View<Msg>) {
@@ -389,6 +399,8 @@ fn Desk.shortcuts(d: Desk, a: app.shell.App, mut v: ui.View<Msg>) {
     for k in a.keys() {
         // Escape alone closes something first; `Desk.draw` has it.
         if k.key == "Escape" && !k.shift { continue }
+        // A key alone belongs to the text that somebody writes, and Space to the button that has the focus.
+        if !(k.meta || k.alt || k.ctrl) && k.key.len() == 1 && (d.flow.editor.id != 0 || k.key == " " && d.focus != 0) { continue }
         if key_in(k.key) is .Some(key) { v.key(key, ui.Mods { cmd: k.meta, shift: k.shift, opt: k.alt, ctrl: k.ctrl }, .Short { key: k.clone() }) }
     }
 }
@@ -417,7 +429,7 @@ fn Desk.over_all(d: Desk, root: view.Node, mut v: ui.View<Msg>) {
         v.end(at)
         v.end(g)
     }
-    if d.held is .Some(h) {
+    if d.held is .Some(h) && h.by is .Name(_) {
         let g = v.open_stack("held", ui.Box { w: .Fill, h: .Fill, style: top })
         if h.goal is .Some((id, side)) && d.rect_of(root, id) is .Some(r) {
             let line = if side is .Into { r } else { ui.Rect.new(r.x, (if side is .Before { r.y } else { r.y + r.h }) - 1.0, r.w, 2.0) }

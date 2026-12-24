@@ -185,9 +185,9 @@ fn near(c: app.base.Core, who: model.Id<model.User>, ms: i64, next_who: model.Id
 }
 
 /// Whether row `i` stands under the name of the row before it. An answer shows its author, because
-/// the line above it is somebody else's.
+/// the line above it is somebody else's, and so does what one opened below a line of folded messages.
 fn follows(c: app.base.Core, h: app.base.History, i: u64) -> bool {
-    if i == 0 || first_new(c, h, i) { return false }
+    if i == 0 || first_new(c, h, i) || is_folded(c, h, i - 1) { return false }
     let m = h.rows[i].message
     let before = h.rows[i - 1].message
     m.answers.is_none() && m.line.is_none() && before.line.is_none() && before.hook == m.hook && near(c, before.author, before.made_ms, m.author, m.made_ms)
@@ -294,6 +294,7 @@ fn original(c: app.base.Core, o: model.Message.Original, from: Option<model.Id<m
         .Text => mark.with_names(o.text, c)
         .Picture => c.t(lang.messages.A_PICTURE)
         .File => c.t(lang.messages.A_FILE)
+        .Covered => "Spoiler"
         .Poll => "${c.t(lang.talks.POLL)}: ${o.text}"
         .Line => c.t(lang.messages.A_LINE)
         .Deleted => c.t(lang.messages.WAS_DELETED)
@@ -435,7 +436,7 @@ fn outgoing(c: app.base.Core, o: Outgoing, joins: bool, mut b: view.Build<Msg>) 
 
 /// A message as an answer to it shows it.
 fn original_of(m: model.Message) -> model.Message.Original {
-    let what: model.Message.Shape = if m.line.is_some() { .Line } else if m.poll.is_some() { .Poll } else if !m.text.is_empty() { .Text } else if !m.files.is_empty() && app.files.is_picture(m.files[0]) { .Picture } else { .File }
+    let what: model.Message.Shape = if m.line.is_some() { .Line } else if m.poll.is_some() { .Poll } else if !m.text.is_empty() { .Text } else if !m.files.is_empty() && m.files[0].spoiler { .Covered } else if !m.files.is_empty() && app.files.is_picture(m.files[0]) { .Picture } else { .File }
     model.Message.Original { id: m.id, what, author: .Some(m.author), hook: m.hook.clone(), text: if m.poll is .Some(p) { p.question.clone() } else { mark.excerpt(m.text, mark.REPLY_MOST) } }
 }
 

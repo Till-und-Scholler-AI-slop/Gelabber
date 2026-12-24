@@ -24,7 +24,7 @@ priv fn told(mut w: srv.live.World, audience: srv.live.Audience, event: model.Ev
         let hides = srv.notify.prefs(user)?.hide
         for t in targets(w, user)? {
             let l = model.Language.read(t.language)
-            let .Some(n) = note_of(w, user, event, l) else { break }
+            let .Some(n) = note_of(w, user, event, l)? else { break }
             if n.by is .Some(who) && w.blocks(user, who) { break }
             if n.server is .Some(s) && !srv.notify.settings_of(user, n.server)?.server_rule(s, srv.live.now_ms()).announces(true) { break }
             if n.kind is .Some(kind) && (!kinds_of(t.kinds).contains(kind) || !w.has_push_room(.Other)) { continue }
@@ -35,7 +35,7 @@ priv fn told(mut w: srv.live.World, audience: srv.live.Audience, event: model.Ev
     }
 }
 
-priv fn note_of(w: srv.live.World, user: model.Id<model.User>, event: model.Event, l: model.Language) -> Option<Note> {
+priv fn note_of(w: srv.live.World, user: model.Id<model.User>, event: model.Event, l: model.Language) -> Option<Note> needs { sql.Db } fails { sql.Error } {
     match event {
         .People(.Asked { ask, person, .. }) => .Some(Note { by: .Some(person.id), tag: "ask.${person.id.n}", title: lang.notify.asks_friend(l, person.name), path: "/d/friends", number: ask.at_ms })
         .People(.Befriended { friend, person, .. }) => .Some(Note { by: .Some(person.id), tag: "friend.${person.id.n}", title: lang.notify.friend_yes(l, person.name), path: "/d/friends", number: friend.since_ms })
@@ -56,7 +56,7 @@ priv fn note_of(w: srv.live.World, user: model.Id<model.User>, event: model.Even
             let .Some(room) = w.rooms.get_view(m.room) else { return .None }
             .Some(Note {
                 kind: .None, by: .Some(author.id), tag: "due.${saved.message.n}", title: lang.notify.reminder(l, writer(w, m, room.server, l)), hidden: lang.notify.REMINDER.to(l)
-                body: line_of(w, m, room.server, user, l), path: "${path_of(room)}?m=${m.id.n}", number: m.id.n
+                body: line_of(w, m, room.server, user, l)?, path: "${path_of(room)}?m=${m.id.n}", number: m.id.n
             })
         }
         _ => .None

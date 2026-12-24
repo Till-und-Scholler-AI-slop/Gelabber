@@ -44,6 +44,8 @@ pub enum Wish {
     /// No size ends it.
     Share { source: media.wire.Source, width: u32, height: u32, fps: u32, sound: bool }
     Show { seat: u16, source: media.wire.Source, size: media.wire.Size }
+    /// How the Live of `seat` should be on a weak line.
+    Prefer { seat: u16, keep: media.wire.Keep }
     SpeakerDelay { us: i64 }
     RetryFilter
     /// A sound of the program, this loud in percent.
@@ -233,6 +235,7 @@ pub fn Bridge.wish(mut b: Bridge, json: str, now_us: i64) needs { opus.Native } 
             b.engine.share(source, offer, fps)
         }
         .Show { seat, source, size } => b.engine.show(seat, source, size)
+        .Prefer { seat, keep } => b.engine.prefer(seat, keep)
         .SpeakerDelay { us } => b.engine.speaker_delay(us)
         .Way { way } => b.engine.way(way)
         .Renew { ticket } => b.engine.renew(ticket, now_us)

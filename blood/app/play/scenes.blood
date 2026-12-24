@@ -123,6 +123,7 @@ pub fn scenes() -> Vec<str> {
         "server-danger"
         "server-delete"
         "rules"
+        "topic"
         "requests"
         "decided"
         "invites"
@@ -300,6 +301,11 @@ pub fn scenes() -> Vec<str> {
         "call-live-pane"
         "audio-system"
         "call-watch"
+        "call-cinema"
+        "call-whole"
+        "call-stage"
+        "call-float"
+        "call-stutter"
         "call-camera"
         "call-line"
         "call-numbers"
@@ -484,8 +490,8 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
     }
     if name == "talk-more" || name == "pins" || name == "reactors" { s.liven() }
     if name.starts_with("call") && name != "call-empty" && name != "call-test" && name != "call-numbers-none" {
-        let shows = name == "call-pictures" || name == "call-live" || name == "call-watch"
-        s.fake.sit(s.mira, s.lounge, model.Call.State { camera: shows, live: name == "call-live" || name == "call-watch" })
+        let live = name == "call-live" || watches(name)
+        s.fake.sit(s.mira, s.lounge, model.Call.State { camera: live || name == "call-pictures", live })
         s.fake.sit(s.till, s.lounge, model.Call.State { muted: true, deafened: true })
         s.fake.sit(s.fake.people[3].user.id, s.lounge, model.Call.State { muted: true })
     }
@@ -526,9 +532,10 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
         let id = s.fake.add_person("Kim", "kim")
         s.fake.me = .Some(id)
     }
+    if name == "topic" { for r in mut s.fake.rooms { if r.id == s.general { r.topic = "Alles, was **alle** angeht: Verabredungen, Fundsachen, Fahrten.\nFotos bitte in den eigenen Kanal, siehe https://berge.example/regeln" } } }
     if name == "rules" {
         s.fake.me = .Some(s.mira)
-        for x in mut s.fake.servers { if x.id == s.sofa { x.rules = "1. Seid nett zueinander.\n2. Keine Werbung.\n3. Was hier geschrieben wird, bleibt hier." } }
+        for x in mut s.fake.servers { if x.id == s.sofa { x.rules = "Kurz und **wichtig**:\n1. Seid nett zueinander.\n2. Keine Werbung.\n3. Was hier geschrieben wird, bleibt hier." } }
         s.fake.hold(s.sofa, [model.Hold { user: s.mira, rules_open: true }])
     }
     if name == "notice" || name == "operator-notice" { s.fake.contact.notice = .Some(model.Notice { id: model.Id<model.Notice> { n: 1 }, kind: .Maintenance, german: "Wir spielen ein Update ein. Anrufe brechen kurz ab und verbinden sich wieder.", english: "We are installing an update. Calls drop for a moment and reconnect.", starts_ms: .Some(NOW + 6 * 3_600_000), ends_ms: .Some(NOW + 7 * 3_600_000) }) }
@@ -635,6 +642,7 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
         "server-rules" => [.Press { name: "Servermenü" }, .Press { name: "Servereinstellungen" }, .Press { name: "Regeln" }, .Type { into: "Text der Regeln", text: "1. Seid nett zueinander.\n2. Keine Werbung." }, .Press { name: "Speichern" }]
         "server-danger" => [.Press { name: "Servermenü" }, .Press { name: "Servereinstellungen" }, .Press { name: "Gefahrenzone" }]
         "server-delete" => [.Press { name: "Servermenü" }, .Press { name: "Servereinstellungen" }, .Press { name: "Gefahrenzone" }, .Press { name: "Server löschen" }, .Type { into: "Name des Servers zur Bestätigung", text: "Sofa" }]
+        "topic" => [.Press { name: "Thema" }]
         "rules" => [.Press { name: "Regeln lesen" }]
         "requests" => [.Press { name: "Servermenü" }, .Press { name: "Beitrittsanfragen (3)" }]
         "decided" => [.Press { name: "Servermenü" }, .Press { name: "Beitrittsanfragen (3)" }, .Press { name: "Ablehnen" }, .Press { name: "Annehmen" }, .Press { name: "Entschieden" }]
@@ -691,7 +699,11 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
         "call-pictures" => [.Press { name: "Kamera einschalten" }, .Press { name: "Kamera einschalten" }]
         "audio-system" => [.Press { name: "Echo aller Programme entfernen" }, .Press { name: "Andere Programme leiser stellen, wenn jemand spricht" }]
         "call-offer" => if b.width < 720 { [] } else { [.Press { name: "Live gehen" }] }
-        "call-watch" => [.Press { name: "Zuschauen: Live von Mira Lang" }]
+        "call-watch" | "call-stutter" => [.Press { name: "Zuschauen: Live von Mira Lang" }]
+        "call-cinema" => if b.width < 720 { [.Press { name: "Zuschauen: Live von Mira Lang" }] } else { [.Press { name: "Zuschauen: Live von Mira Lang" }, .Press { name: "Ansicht" }, .Press { name: "Kino" }] }
+        "call-whole" => [.Press { name: "Zuschauen: Live von Mira Lang" }, .Press { name: "Vollbild: Live von Mira Lang" }]
+        "call-stage" => if b.width < 720 { [.Press { name: "Zuschauen: Live von Mira Lang" }] } else { [.Press { name: "Zuschauen: Live von Mira Lang" }, .Press { name: "Ansicht" }, .Press { name: "Bühne im Vollbild" }] }
+        "call-float" => if b.width < 720 { [.Press { name: "Zuschauen: Live von Mira Lang" }, .Press { name: "Zurück" }, .Press { name: "allgemein" }] } else { [.Press { name: "Zuschauen: Live von Mira Lang" }, .Press { name: "allgemein" }] }
         "call-live" => if b.width < 720 { [.Press { name: "Zuschauen: Live von Mira Lang" }] } else { [.Press { name: "Live gehen" }, .Press { name: "Dein Live" }] }
         "roles-look" => [.Press { name: "Spielleitung, 2 Mitglieder" }]
         "roles-rights" => [.Press { name: "Moderation, 1 Mitglied" }, .Press { name: "Rechte" }, .Press { name: "Sprechen" }]
@@ -844,11 +856,12 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
             for x in ["Problem", "Diagnose des letzten Anrufs", "Diagnose ansehen"] { p.press(x) }
         }
     }
-    if name == "call-pictures" || name == "call-live" || name == "call-watch" || name == "call-camera" || name == "call-offer" || name == "call-live-pane" {
+    if name == "call-pictures" || name == "call-live" || watches(name) || name == "call-camera" || name == "call-offer" || name == "call-live-pane" {
         p.press("Beitreten")
         p.app.s.core.set_look(model.Picture.Settings { numbers: name == "call-watch", ..p.app.s.core.calls.pictures.look })
         let seat = p.fake.person_seat(s.mira)
         p.tell(.Call(.Pictures { flows: [pixels(0, .Camera, 720, 1_300_000), pixels(0, .Live, 1080, 2_100_000), pixels(seat, .Camera, 540, 900_000), pixels(seat, .Live, 1440, 3_400_000)] }))
+        if name == "call-stutter" { p.tell(.Call(.Limits { limits: [model.Call.Limited { seat, by: .Line }] })) }
     }
     if name == "direct-blocked" || name == "privacy" { p.fake.tell(.People(.Blocked { blocked: model.Blocked { user: s.mira, since_ms: NOW }, person: p.fake.user(s.mira) })) }
     if name == "cards" {
@@ -857,6 +870,8 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
             p.settle()
         }
         let _ = p.fake.write_to(s.till, s.photos, "Die Bilder vom Meer sind da.", mentions(s.rafi))
+        p.settle()
+        p.fake.sit(s.mira, s.lounge, model.Call.State { live: true })
         p.settle()
         p.fake.write_officially("Heute Nacht spielen wir ein **Update** ein.")
         p.settle()
@@ -953,6 +968,9 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
     }
     (move p, move steps)
 }
+
+/// The scenes in which somebody watches a Live.
+fn watches(name: str) -> bool { name == "call-watch" || name == "call-cinema" || name == "call-whole" || name == "call-stage" || name == "call-float" || name == "call-stutter" }
 
 fn mentions(who: model.Id<model.User>) -> Option<model.Message.Calls> { .Some(model.Message.Calls { people: [who] }) }
 

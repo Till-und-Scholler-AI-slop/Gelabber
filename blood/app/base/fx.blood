@@ -31,6 +31,8 @@ pub enum Input {
     Drag { over: bool }
     /// Files were dropped where nothing takes them.
     Stray
+    /// The picture at this address did not come.
+    Lost { path: str }
     Call(CallTold)
     /// Whether the open conversation is scrolled to its newest message. Told when it changes.
     Newest { newest: bool }
@@ -47,6 +49,8 @@ pub enum Input {
     Unfollowed { endpoint: str }
     /// The browser holds back sounds until the person clicks somewhere.
     Hushed { on: bool }
+    /// The window fills the screen, or no longer, also when the person or the system did that.
+    Whole { on: bool }
     /// The person pressed a notice of the system.
     Visit { path: str }
     /// Only the desktop program says this.
@@ -86,6 +90,8 @@ pub struct Begin {
     scans: bool = false
     /// The browser can show others a screen. Phones cannot.
     screens: bool = true
+    /// The host can fill the screen. An iPhone cannot.
+    fills: bool = true
     /// The host can take a colour from the screen.
     dropper: bool = false
     /// The screen shows more brightness than the interface has, and the browser can keep pictures from using it.
@@ -162,6 +168,10 @@ pub enum Fx {
     Title { text: str }
     /// What the icon of the tab and of the installed app shows. Only a browser is asked this.
     Mark(Mark)
+    /// Fills the screen with the window, or stops that. Answers as `Input.Whole` where it does not go.
+    Whole { on: bool }
+    /// Keeps the screen from going dark or locking while somebody watches, or lets it.
+    Light { on: bool }
     Look { dress: Dress, language: str }
     /// Answers as `Input.Http` with those of the emoji, set apart by spaces, that this computer has no picture
     /// for. Status 0 when it cannot tell.

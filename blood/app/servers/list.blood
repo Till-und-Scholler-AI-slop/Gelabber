@@ -181,6 +181,22 @@ fn nudge(mut c: app.base.Core, of: Spot, up: bool) {
 fn spot_name(of: Spot) -> str { match of { .Loose => "loose:0", .Category(id) => "category:${id.n}", .Room(id) => "room:${id.n}", .Pin(id) => "pin:${id.n}" } }
 
 /// The channels of the open server.
+/// What a channel is about, in one line over its messages. Pressed, it shows all of it.
+pub fn draw_topic(c: app.base.Core, r: model.Room, mut b: view.Build<Msg>) {
+    let key = view.mix(r.id.n.to_u64(), 73) | 1
+    let on = b.opens(.Press, key)
+    b.enter(view.Node { kind: .Button, look: "topic", flags: if b.is_open(key) { view.EXPANDED } else { 0 }, key: 73, label: c.t(lang.rooms.TOPIC), on: [on] })
+    b.words(.Para, "topic-line", mark.plain_text(r.topic, c))
+    b.leave()
+    b.leaf(view.Node { kind: .Col, look: "line-across", flags: view.QUIET })
+    b.layer(key, view.Node { kind: .Popover, look: "popover", label: c.t(lang.rooms.TOPIC) }) { mut b =>
+        b.el(.Col, "topic-all") { mut b =>
+            b.words(.Heading, "overview-title", c.t(lang.rooms.TOPIC))
+            app.text.draw(mut b, c, r.topic, app.text.Reading { key: view.mix(r.id.n.to_u64(), 74), big: false })
+        }
+    }
+}
+
 pub fn draw_rooms(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
     let .Some(id) = c.server else { return }
     let .Some(here) = c.server_at(id) else { return }

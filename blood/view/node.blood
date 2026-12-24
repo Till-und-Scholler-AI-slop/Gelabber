@@ -55,6 +55,8 @@ pub enum Kind {
     /// A picture that is moved and made larger under a frame; `w` and `h` are the frame, `More.Window` says what is
     /// in it. An `Input` is `move 3 -5` in points of the screen, or `zoom 1100` in thousandths of what it is.
     Cutter
+    /// A page of another site that is shown in its place. Only a browser has it.
+    Frame
 }
 
 /// Whether the node stands over the rest.
@@ -71,6 +73,7 @@ pub fn Kind.code(k: Kind) -> u8 {
         .Under => 48, .Span => 49
         .Canvas => 50, .Ink => 51, .Plane => 52
         .Cutter => 53
+        .Frame => 54
     }
 }
 
@@ -106,16 +109,24 @@ pub enum Event {
     Stay
     /// A press with Shift held, for what can be done several times in a row. Who does not hear it is pressed.
     Again
+    /// A wheel with Ctrl or two fingers on something with `More.Zoom`: how many percent more, and where in
+    /// the box in ten-thousandths (`25 5000 5000`).
+    Zoom
+    /// It is pulled by so many ten-thousandths of the box: `-120 40`.
+    Pan
+    /// Something that can be put into any corner of its pane was dropped near this one: `TopLeft`.
+    Corner
 }
 
 /// The events by the number a host sends.
-pub const EVENTS: [Event; 25] = [
+pub const EVENTS: [Event; 28] = [
     .Press, .Input, .Submit, .Context, .Files, .Dismiss, .Older, .Newer, .Cancel, .Settle
     .Drop, .Nudge, .SwipeLeft, .SwipeRight, .SwipeEdge, .Twice, .Hold, .Free, .Walk, .Take, .Key
     .Caret
     .Pen
     .Stay
     .Again
+    .Zoom, .Pan, .Corner
 ]
 
 pub fn Event.bit(e: Event) -> u32 {
@@ -126,6 +137,7 @@ pub fn Event.bit(e: Event) -> u32 {
         .Pen => 4194304
         .Stay => 8388608
         .Again => 16777216
+        .Zoom => 33554432, .Pan => 67108864, .Corner => 134217728
     }
 }
 
@@ -176,8 +188,8 @@ pub enum More {
     Typing { kind: str }
     /// How loud the sound is that a slider moves through, one hex digit for each bar. They stand in place of the track.
     Wave { bars: str }
-    /// A `Video` that a person plays, with the host's controls. `rate` is in percent.
-    Film { rate: i32 }
+    /// A `Video` that a person plays, with the host's controls. `rate` is in percent. `runs`: they have pressed play already.
+    Film { rate: i32, runs: bool = false }
     /// Colours that somebody chose, as `0xRRGGBB`, in place of the look's: the fill and the text of the node
     /// and of what is in it. Text needs `kit.readable` first. `to` and `angle` let the fill run into another.
     Tint { fill: Option<u32> = .None, ink: Option<u32> = .None, to: Option<u32> = .None, angle: u16 = 0 }
@@ -185,6 +197,9 @@ pub enum More {
     Lens { x: i32, y: i32, zoom: i32 }
     /// Where the node stands in its `Plane` or `Canvas`, and the name that `Pen` tells for it.
     Spot { x: i32, y: i32, name: str }
+    /// How far a picture is enlarged, 100 for the whole of it, and where the middle of the visible part lies,
+    /// in ten-thousandths of the picture.
+    Zoom { percent: i32, x: i32, y: i32 }
 }
 
 /// What `More.Tint` says of the fill and of the text.
@@ -300,6 +315,12 @@ pub fn Node.tip(n: Node) -> Option<(str, str)> {
     for m in n.more { if m is .Tip { text, keys } { return .Some((text.clone(), keys.clone())) } }
     .None
 }
+/// How far a picture is enlarged, and the middle of what shows, as `More.Zoom` says it.
+pub fn Node.zoom(n: Node) -> Option<(i32, i32, i32)> {
+    for m in n.more { if m is .Zoom { percent, x, y } { return .Some((percent, x, y)) } }
+    .None
+}
+
 /// Whether the node reacts to `e`.
 pub fn Node.hears(n: Node, e: Event) -> bool { n.bits & e.bit() != 0 }
 

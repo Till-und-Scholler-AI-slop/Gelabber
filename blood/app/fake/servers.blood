@@ -10,7 +10,7 @@ fn Fake.server_act(mut f: Fake, me: model.Id<model.User>, c: model.Server.Comman
             for r in (layout.clone() ?? model.Layout.usual()).rooms {
                 let room = model.Room {
                     id: model.Id<model.Room> { n: f.id() }, kind: r.kind, name: r.name.clone(), server: .Some(id), place: made.len().to_i64() + 1
-                    parent: match r.parent { .Some(p) => .Some(made[p]), .None => .None }, topic: r.topic.clone(), warning: r.warning, starter: r.starter, gallery: r.gallery
+                    parent: match r.parent { .Some(p) => .Some(made[p]), .None => .None }, topic: r.topic.clone(), warning: r.warning, starter: r.starter, gallery: r.gallery, tags: r.tags.clone()
                 }
                 made.push(room.id)
                 f.rooms.push(room)
@@ -185,6 +185,9 @@ priv fn changed(mut r: model.Room, changes: Vec<model.Room.Change>) fails { mode
             .Warning(warning) => r.warning = warning
             .SeenBy(list) => r.seen_by = list.clone()
             .UsedBy(list) => r.used_by = list.clone()
+            .Tag(tag) => r.tags.put(tag)?
+            .DropTag(n) => r.tags.all.retain { t => t.n != n }
+            .MustTag(on) => r.tags.required = on
         }
     }
 }

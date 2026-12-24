@@ -152,6 +152,7 @@ pub fn tables() -> store.Tables {
             CREATE INDEX usernames_left_user ON usernames_left(user);
             CREATE INDEX usernames_left_until ON usernames_left(until_ms);
             """
+            "ALTER TABLE rooms ADD COLUMN tags TEXT NOT NULL DEFAULT '{}';"
         ]
     }
 }
@@ -243,11 +244,12 @@ priv fn load(mut w: World) needs { sql.Db } fails { sql.Error } {
         let _ = w.servers.modify(m.server, { mut c => seat(mut c, member, Marks { accepted_rules: m.accepted_rules, choosing: m.choosing, active_ms: m.active_ms }, false) })
     }
     load_blocked(mut w)?
-    for r in move sql"SELECT id, kind, name, server, parent, place, seen_by, used_by, topic, warning, starter, gallery, most, quality FROM rooms WHERE kind <> 'gone'".query_as<model.Room>()? { w.rooms.insert(r.id, move r) }
+    for r in move sql"SELECT id, kind, name, server, parent, place, seen_by, used_by, topic, warning, starter, gallery, most, quality, tags FROM rooms WHERE kind <> 'gone'".query_as<model.Room>()? { w.rooms.insert(r.id, move r) }
     for id in w.servers.keys() { w.judge(id) }
     load_programs(mut w)?
     load_bonds(mut w)?
     load_circles(mut w)?
+    load_threads(mut w)?
     w.touched = false
 }
 
@@ -345,6 +347,7 @@ pub fn World.drop_server(mut w: World, id: model.Id<model.Server>) needs { sql.D
         if r.server != .Some(id) { continue }
         let _ = w.rooms.remove(r.id)
         let _ = w.rules.remove(r.id)
+        let _ = w.threads.remove(r.id)
     }
 }
 
@@ -393,7 +396,7 @@ priv fn World.drop_role(mut w: World, server: model.Id<model.Server>, id: model.
 priv fn without<T: std.Eq + std.Clone>(list: Vec<T>, x: T) -> Vec<T> { list.filter({ y => y != x }) }
 
 pub fn World.put_room(mut w: World, r: model.Room) needs { sql.Db } fails { sql.Error } {
-    let _ = sql"INSERT INTO rooms(id, kind, name, server, parent, place, seen_by, used_by, topic, warning, starter, gallery, most, quality) VALUES(${r.id}, ${r.kind}, ${r.name}, ${r.server}, ${r.parent}, ${r.place}, ${r.seen_by}, ${r.used_by}, ${r.topic}, ${r.warning}, ${r.starter}, ${r.gallery}, ${r.most}, ${r.quality}) ON CONFLICT(id) DO UPDATE SET name = excluded.name, parent = excluded.parent, place = excluded.place, seen_by = excluded.seen_by, used_by = excluded.used_by, topic = excluded.topic, warning = excluded.warning, starter = excluded.starter, most = excluded.most, quality = excluded.quality".exec()?
+    let _ = sql"INSERT INTO rooms(id, kind, name, server, parent, place, seen_by, used_by, topic, warning, starter, gallery, most, quality, tags) VALUES(${r.id}, ${r.kind}, ${r.name}, ${r.server}, ${r.parent}, ${r.place}, ${r.seen_by}, ${r.used_by}, ${r.topic}, ${r.warning}, ${r.starter}, ${r.gallery}, ${r.most}, ${r.quality}, ${r.tags}) ON CONFLICT(id) DO UPDATE SET name = excluded.name, parent = excluded.parent, place = excluded.place, seen_by = excluded.seen_by, used_by = excluded.used_by, topic = excluded.topic, warning = excluded.warning, starter = excluded.starter, most = excluded.most, quality = excluded.quality, tags = excluded.tags".exec()?
     w.touched = true
     w.rooms.insert(r.id, r.clone())
     w.judge_room(r)
@@ -418,16 +421,18 @@ pub fn forget_room(id: model.Id<model.Room>) needs { sql.Db } fails { sql.Error 
 /// Deletes a room with what was written in it. What stood in a category stands without one.
 pub fn World.drop_room(mut w: World, id: model.Id<model.Room>) needs { sql.Db } fails { sql.Error } {
     let .Some(r) = w.rooms.get_cloned(id) else { return }
-    for x in w.rooms.values() {
+    // Nothing stands in a post, and a forum can have thousands of them.
+    if r.kind != .Post { for x in w.rooms.values() {
         if x.parent != .Some(id) { continue }
         if x.kind == .Post { w.drop_room(x.id)? } else { w.put_room(model.Room { parent: .None, ..x.clone() })? }
-    }
+    } }
     if r.server is .Some(s) && w.servers.get_view(s) is .Some(c) && c.board.away is .Some(a) && a.room == id { w.put_board(model.Board { away: .None, ..c.board.clone() })? }
     w.end_hooks(id)?
     bury(id)?
     w.touched = true
     let _ = w.rooms.remove(id)
     let _ = w.rules.remove(id)
+    let _ = w.threads.remove(id)
     if r.server is .Some(s) && r.kind != .Post { mark(mut w, s, .Room(id)) }
 }
 

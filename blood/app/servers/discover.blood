@@ -212,7 +212,7 @@ fn draw_listing(s: State, c: app.base.Core, h: model.Server, mut b: view.Build<M
     let on = h.listing.is_some()
     let now = h.listing.clone() ?? model.Listing { tongue: if c.language is .German { "de" } else { "en" }, theme: .Community, open: false }
     let why = if h.adult { c.t(lang.joining.NOT_ADULT) } else if h.about.is_empty() { c.t(lang.joining.NEEDS_ABOUT) } else { "" }
-    if s.finding.standing is .Some(d) { kit.notice(mut b, kit.Notice { text: lang.joining.delisted(c.language, d, c.zone_min), mood: .Danger, inside: true }) { mut _ => {} } }
+    if s.finding.standing is .Some(d) { kit.notice(mut b, kit.Notice { text: lang.joining.delisted(c.language, d, c.zone_min), mood: .Danger, inside: true }) { mut _ => {} }; app.contact.reach(c, mut b) }
     let off = !on && (!why.is_empty() || s.finding.standing.is_some())
     b.el(.Col, "set-group") { mut b =>
         kit.switch(mut b, kit.Switch { label: c.t(lang.joining.LISTED), hint: if off && !why.is_empty() { why.clone() } else { c.t(lang.joining.LISTED_HINT) }, on, saved: c.is_done("server.listing"), error: s.edit.why(c, "server.listing"), flags: if off { view.DISABLED } else { 0 } }, if on { Msg.Find(.Unlist) } else { Msg.Find(.List(now.clone())) })

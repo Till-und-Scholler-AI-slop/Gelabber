@@ -94,7 +94,7 @@ const DO = {
     if (name === "Ended") end();
     // The server has ended what is not allowed any more; the devices have to go dark too.
     if (name === "Rights") { const r = fields[0]; if (!r.camera) drop("Camera"); if (!r.live) drop("Live"); }
-    tell(name, ["Rights", "Cleaning", "Coded", "Health", "Pictures"].includes(name) ? fields[0] : fields);
+    tell(name, ["Rights", "Cleaning", "Coded", "Health", "Pictures", "Limits"].includes(name) ? fields[0] : fields);
   },
 };
 

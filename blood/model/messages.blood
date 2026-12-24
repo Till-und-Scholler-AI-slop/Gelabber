@@ -73,6 +73,8 @@ pub enum Message.Shape {
     Text
     Picture
     File
+    /// A file or a picture that only a press uncovers.
+    Covered
     /// A line of the app.
     Line
     /// `text` is its question.

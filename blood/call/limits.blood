@@ -1,0 +1,108 @@
+/// What holds a Live back, for the hint on its picture and for those who watch it.
+namespace call
+
+/// A reason counts once it has been there this long, and until it has been gone as long.
+priv const HOLDS: i64 = 10_000 * MS
+/// Freezes and losses come in bursts: one counts this long.
+priv const BURST: i64 = 4_000 * MS
+priv const SAID_EVERY: i64 = 5_000 * MS
+/// A picture with less than these percents of the pixels, or of the pictures a second, is worse than meant.
+priv const SMALLER: u64 = 80
+priv const SLOWER: u64 = 75
+/// With fewer pictures in a second a missing one is only chance.
+priv const ASKED_LEAST: u64 = 4
+/// A picture that waits this long for one before it has stopped.
+priv const STOPS: i64 = 200 * MS
+/// Pictures that take this much longer than the fastest ones come in jerks.
+priv const JERKS: i64 = 500 * MS
+/// Thousandths.
+priv const LOST_FROM: u64 = 20
+
+@derive(Copy)
+struct Sign { there: bool = false, since: i64 = 0, counts: bool = false }
+
+fn Sign.follow(s: Sign, there: bool, now_us: i64) -> Sign {
+    let since = if s.there == there { s.since } else { now_us }
+    Sign { there, since, counts: if now_us - since >= HOLDS { there } else { s.counts } }
+}
+
+/// Of the own Live, and what the server knows of it.
+@derive(Copy)
+struct Limits { device: Sign = Sign {}, line: Sign = Sign {}, said: Option<model.Call.Limit> = .None, said_at: Option<i64> = .None }
+
+/// The device comes first: with fewer pixels both get better.
+fn Limits.now(l: Limits) -> Option<model.Call.Limit> { if l.device.counts { .Some(.Device) } else if l.line.counts { .Some(.Line) } else { .None } }
+
+/// Of a Live that is watched here.
+@derive(Copy)
+struct Ails { sign: Sign = Sign {}, stopped_at: Option<i64> = .None, lost_at: Option<i64> = .None }
+
+priv fn recent(at: Option<i64>, now_us: i64) -> bool { at is .Some(t) && now_us - t < BURST }
+
+fn Tile.suffers(mut t: Tile, lost: bool, now_us: i64) {
+    if lost { t.ails.lost_at = .Some(now_us) }
+    let waits = (t.small.stuck_at is .Some(a) && now_us > a + STOPS) || (t.large.stuck_at is .Some(z) && now_us > z + STOPS) || (t.lacks is .Some(l) && now_us > l.since + STOPS)
+    if waits || (t.fastest != std.i64.MAX && t.slowest > t.fastest + JERKS) { t.ails.stopped_at = .Some(now_us) }
+    t.ails.sign = t.ails.sign.follow(recent(t.ails.stopped_at, now_us) && recent(t.ails.lost_at, now_us), now_us)
+}
+
+/// Reads the pictures of the last second for signs of a cause.
+fn Engine.judge(mut e: Engine, now_us: i64) {
+    e.judge_own(now_us)
+    let found: Vec<model.Call.Limited> = []
+    if e.limits.now() is .Some(by) { found.push(model.Call.Limited { seat: 0, by }) }
+    let lost = (e.meter.lost_down() ?? 0) >= LOST_FROM
+    for i in 0..e.tiles.len() {
+        if !(e.tiles[i].source is .Live) { continue }
+        e.tiles[i].suffers(lost, now_us)
+        if e.tiles[i].ails.sign.counts { found.push(model.Call.Limited { seat: e.tiles[i].seat, by: .Line }) }
+    }
+    if found == e.limited { return }
+    e.limited = found.clone()
+    e.todo.push(.Tell(.Limits(move found)))
+}
+
+priv fn Engine.judge_own(mut e: Engine, now_us: i64) {
+    let .Some(live) = e.live else {
+        e.limits = Limits {}
+        return
+    }
+    let slot: media.wire.Slot = if e.layers[place(.Live)].coding.is_some() { .Live } else { .LiveSmall }
+    let device = false
+    let line = false
+    if e.layers[place(slot)].coding is .Some(c) {
+        let asked = e.layers[place(slot)].asked
+        let done = (e.meter.seen.lookup(media.wire.Track { seat: e.seat, slot }) ?? Count {}).objects
+        device = asked >= ASKED_LEAST && done * 100 < asked * SLOWER
+        // A limit that the person set is no news to them.
+        if live.large && !e.settings.economy && e.settings.upload.is_none() {
+            let whole = live.offer.width.to_u64() * live.offer.height.to_u64()
+            line = c.width.to_u64() * c.height.to_u64() * 100 < whole * SMALLER || c.fps.to_u64() * 100 < std.num.min(live.fps, RATE_MOST).to_u64() * SLOWER
+        }
+    }
+    for i in 0..e.layers.len() { e.layers[i].asked = 0 }
+    e.limits.device = e.limits.device.follow(device, now_us)
+    e.limits.line = e.limits.line.follow(line, now_us)
+    let by = e.limits.now()
+    if by == e.limits.said || (e.limits.said_at is .Some(t) && now_us < t + SAID_EVERY) { return }
+    e.limits.said = by
+    e.limits.said_at = .Some(now_us)
+    e.say(.Limited { by })
+}
+
+/// The encoder left a picture out by itself to keep its bitrate, so this device is not too slow.
+pub fn Engine.left_out(mut e: Engine, slot: media.wire.Slot) {
+    let i = place(slot)
+    if e.layers[i].asked > 0 { e.layers[i].asked -= 1 }
+}
+
+/// How the Live of `seat` should be while the line is weak, for this call.
+pub fn Engine.prefer(mut e: Engine, seat: u16, keep: media.wire.Keep) {
+    if keep is .AsSent { let _ = e.keeps.remove(seat) } else { e.keeps.insert(seat, keep) }
+    if e.tile(seat, .Live).is_some() { e.say(.Prefer { seat, keep }) }
+}
+
+/// Said again whenever the server begins to send that Live.
+fn Engine.say_keep(mut e: Engine, seat: u16, source: media.wire.Source) {
+    if source is .Live && e.keeps.lookup(seat) is .Some(keep) { e.say(.Prefer { seat, keep }) }
+}
