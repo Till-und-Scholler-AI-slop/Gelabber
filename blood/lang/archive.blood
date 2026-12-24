@@ -8,7 +8,7 @@ Alle Dateien mit der Endung .json lassen sich mit jedem Texteditor öffnen. Zeit
 Was es bei dir nicht gibt, fehlt hier. Passwort, Schlüssel und Nachrichten anderer sind nicht enthalten.
 
 account.json         Dein Konto; dazu Geräte, Passkeys, Server, Darstellung, Mitteilungen,
-                     Freunde, Unterhaltungen, Feedback und Meldungen
+                     Freunde, Unterhaltungen, Bots, Feedback und Meldungen
 messages/            Deine Nachrichten, eine Datei je Kanal; direct/ sind Unterhaltungen außerhalb von Servern
 reactions.json       Deine Reaktionen; ebenso Umfragen, Stimmen, Angeheftetes, Gespeichertes und Geplantes
 files/               Was du hochgeladen hast; files.json sagt, wo es steht
@@ -22,7 +22,7 @@ Every file ending in .json opens in any text editor. Times are in UTC.
 What you do not have is missing here. Passwords, keys and messages of others are not included.
 
 account.json         Your account; also devices, passkeys, servers, looks, notifications,
-                     friends, conversations, feedback and reports
+                     friends, conversations, bots, feedback and reports
 messages/            Your messages, one file for each channel; direct/ are conversations outside of servers
 reactions.json       Your reactions; also polls, votes, pins, saved and scheduled messages
 files/               What you uploaded; files.json says where it stands
