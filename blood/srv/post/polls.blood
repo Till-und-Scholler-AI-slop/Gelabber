@@ -70,6 +70,17 @@ pub fn vote(mut w: srv.live.World, who: model.Id<model.User>, m: model.Message, 
     w.tell(.User(who), .Poll(.Picked { room: m.room, id: m.id, picks: new }))
 }
 
+/// Takes the votes of somebody back who is gone, also out of a poll that has ended.
+priv fn unvote(mut w: srv.live.World, who: model.Id<model.User>, id: model.Id<model.Message>) needs { sql.Db } fails { sql.Error } {
+    let picks = picks_of(id, who)?
+    let _ = sql"DELETE FROM votes WHERE message = $id AND user = $who".exec()?
+    let .Some(p) = poll_of(id, .None)? else { return }
+    let counts = p.counts.clone()
+    for n in picks { counts[n] -= 1 }
+    let _ = sql"UPDATE polls SET counts = ${std.json.encode(counts)}, voters = ${p.voters - 1} WHERE message = $id".exec()?
+    if row_at(id)? is .Some(r) { w.tell(readers(whole(r, .None)?)?, .Poll(.Counted { room: r.room, id, counts, voters: p.voters - 1, ended: p.ended })) }
+}
+
 @derive(sql.Row)
 priv struct Voter { user: model.Id<model.User> }
 

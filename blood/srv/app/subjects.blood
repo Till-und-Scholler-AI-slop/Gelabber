@@ -114,9 +114,17 @@ priv fn request(mut w: srv.live.World, who: Option<srv.live.Actor>, r: srv.live.
     .None
 }
 
+/// Takes away what is left of somebody whose account is gone, a slice at a time. True once there is nothing.
+/// A table with `user INTEGER … REFERENCES people(id) ON DELETE CASCADE` needs no line here: its rows are gone already.
+priv fn forget(mut w: srv.live.World, user: model.Id<model.User>, keep: bool) -> bool needs { sql.Db } fails { sql.Error } {
+    srv.files.forget(w, user)?
+    srv.post.forget(mut w, user, keep)?
+}
+
 /// Once a minute.
 priv fn tick(mut w: srv.live.World) needs { sql.Db, std.sys.Clock, std.sys.Fs } fails { sql.Error } {
     srv.accounts.tick(mut w)?
+    for l in srv.accounts.leftovers()? { if forget(mut w, l.user, l.keep)? { srv.accounts.forgotten(l.user)? } }
     srv.files.tick(mut w)?
     srv.people.tick(mut w)?
     srv.profile.tick()?

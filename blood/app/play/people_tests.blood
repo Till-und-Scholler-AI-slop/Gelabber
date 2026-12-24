@@ -222,3 +222,12 @@ test "ACC-159 the username of a profile is copied without the @" {
     p.press("Benutzernamen kopieren")
     assert p.fake.done.any({ x => x == .Copy { text: "mira" } })
 }
+
+test "ACC-116 a friend whose account is deleted leaves the list of friends at once" {
+    let (p, s) = friendly("/d/friends", 1280)
+    p.press("Alle")
+    assert p.has("Mehr: Mira Lang")
+    p.fake.tell(.Account(.Changed(model.User { id: s.mira, name: "", username: "", state: .Gone })))
+    p.settle()
+    assert !p.has("Mehr: Mira Lang") && !p.has("Mehr: Gelöschter Nutzer")
+}

@@ -36,6 +36,8 @@ priv fn everywhere(check: (Play) -> ()) {
         p.press("Dein Konto")
         p.press("Abmelden")
         check(p)
+        p.press("Abmelden")
+        check(p)
         p.press("Konto erstellen")
         check(p)
     }

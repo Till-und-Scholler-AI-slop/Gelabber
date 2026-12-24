@@ -167,7 +167,7 @@ test "ACC-164 the card of a deactivated account says so, and a deleted one has n
         p.fake.tell(.Account(.Changed(p.fake.user(s.mira))))
         p.settle()
         assert p.says("Dieses Konto ist deaktiviert.") == (state is .Resting)
-        assert p.says("Gelöschtes Konto") == (state is .Gone)
+        assert p.says("Gelöschter Nutzer") == (state is .Gone)
         assert !p.has("Nachricht") && p.has("Benutzernamen kopieren") == (state is .Resting)
     }
 }

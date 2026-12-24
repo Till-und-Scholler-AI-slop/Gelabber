@@ -1,0 +1,9 @@
+/// The other sides of a sign-in, in software: passkeys and a provider. Only tests use it.
+Package {
+    name: "srv.pretend"
+    deps: [
+        Dep { name: "model", caps: [.Clock] }
+        Dep { name: "jobs", caps: [.Clock] }
+        Dep { name: "srv.live", caps: [.Clock, .Fs, .Stdio] }
+    ]
+}

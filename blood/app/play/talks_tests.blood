@@ -79,9 +79,9 @@ test "MSG-173 a conversation with a deleted account can be read and nothing more
     talk.people = [s.rafi]
     p.fake.tell(.Talk(.Changed { talk, people: [] }))
     p.settle()
-    p.press("Gelöschtes Konto")
+    p.press("Gelöschter Nutzer")
     assert p.says("Hast du den Schlüssel noch?") && p.says("Du kannst hier nur noch lesen.")
-    assert !p.has("Nachricht an Gelöschtes Konto") && !p.has("Profil")
+    assert !p.has("Nachricht an Gelöschter Nutzer") && !p.has("Profil")
 }
 
 test "MSG-175 the profile of the other person stands beside the conversation, and stays as it was left" {

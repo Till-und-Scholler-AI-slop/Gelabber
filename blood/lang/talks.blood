@@ -41,7 +41,6 @@ pub const GONE: lang.Text = lang.Text { de: "Dieses Konto gibt es nicht mehr. Du
 pub const FULL: lang.Text = lang.Text { de: "Warte, bis die Person deine Anfrage annimmt.", en: "Wait until they accept your request." }
 pub const HELLO: lang.Text = lang.Text { de: "Sag Hallo", en: "Say hello" }
 /// In place of a name when the account of the other one is deleted.
-pub const GONE_PERSON: lang.Text = lang.Text { de: "Gelöschtes Konto", en: "Deleted account" }
 pub const YOU: lang.Text = lang.Text { de: "Du", en: "You" }
 pub const PICTURE: lang.Text = lang.Text { de: "Bild", en: "Image" }
 pub const VIDEO: lang.Text = lang.Text { de: "Video", en: "Video" }

@@ -48,6 +48,7 @@ pub fn tables() -> store.Tables {
             CREATE TABLE votes(id INTEGER PRIMARY KEY, message INTEGER NOT NULL REFERENCES polls(message) ON DELETE CASCADE, user INTEGER NOT NULL, option INTEGER NOT NULL);
             CREATE UNIQUE INDEX votes_user ON votes(message, user, option);
             CREATE INDEX votes_option ON votes(message, option);
+            CREATE INDEX votes_of ON votes(user);
             """
         ]
     }

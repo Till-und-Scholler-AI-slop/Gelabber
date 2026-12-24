@@ -16,6 +16,8 @@ pub struct Rules {
     fixed_ms: i64 = 0
     /// Deleted accounts can come back for so long.
     grace_days: i64 = 14
+    /// Accounts that nobody used for so long are deleted; 0 for never.
+    unused_days: i64 = 0
     /// Sign-ins over a connection that is not encrypted.
     plain_http: bool = false
     /// Encrypts the secrets of second factors. Empty: this server has none.

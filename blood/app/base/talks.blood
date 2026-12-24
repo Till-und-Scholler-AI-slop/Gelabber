@@ -32,7 +32,7 @@ fn Core.talk_access(c: Core, room: model.Id<model.Room>) -> rights.Access fails 
 pub fn Core.title(c: Core, r: model.Room) -> str {
     match r.kind {
         .Text | .Forum => "#${r.name}"
-        .Direct => match c.partner(r.id) { .Some(id) => c.person(id), .None => c.t(lang.talks.GONE_PERSON) }
+        .Direct => match c.partner(r.id) { .Some(id) => c.person(id), .None => c.t(lang.security.GONE_PERSON) }
         .Group => {
             if !r.name.is_empty() { return r.name.clone() }
             let names: Vec<str> = []

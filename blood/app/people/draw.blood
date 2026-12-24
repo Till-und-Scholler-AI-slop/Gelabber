@@ -68,6 +68,7 @@ fn more_button(c: app.base.Core, id: model.Id<model.User>, mut b: view.Build<Msg
 
 /// The second line of a person: their status, or else whether they are there.
 pub fn under(c: app.base.Core, id: model.Id<model.User>) -> str {
+    if c.people.get_view(id) is .Some(u) && !(u.state is .Here) { return c.handle(u) }
     if c.social.status(id) is .Some(s) { return status_line(s) }
     c.t(lang.people.presence(c.social.presence(id)))
 }

@@ -208,3 +208,29 @@ test "everybody in a group renames it, adds friends and leaves, and it goes with
         assert sql"SELECT count(*) FROM chairs".scalar<i64>()? == 0
     }
 }
+
+test "MSG-173 a deleted account takes its unanswered requests with it, and the others keep what was said" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = srv.live.Stage.open([srv.post.tables()])?
+        let (till, rafi, eva) = (s.till.clone(), s.rafi.clone(), s.eva.clone())
+        befriend(mut s, till, eva)?
+        befriend(mut s, till, rafi)?
+        let talk = opened(mut s, till, .Open { user: eva.user })?
+        let group = opened(mut s, till, .Group { key: "a", people: [rafi.user, eva.user], name: "" })?
+        s.world.act<()>(.None) { mut w => w.drop_friends(till.user, rafi.user)? }?
+        let request = opened(mut s, till, .Open { user: rafi.user })?
+        write(mut s, till, talk)?
+        write(mut s, till, request)?
+        let _ = s.heard(rafi)?
+        s.world.act<()>(.None) { mut w => w.end_person(till.user)? }?
+        assert s.heard(rafi)?.any({ e => e is .Talk(.Gone(r)) && r == request })
+        assert list(s, rafi).len() == 1 && list(s, rafi)[0].room.id == group && !list(s, rafi)[0].people.contains(till.user)
+        assert list(s, eva).len() == 2 && s.world.circle(talk) == [eva.user]
+        assert can_write(s, eva, talk, true) == .Some(.Denied(.PersonGone))
+        // The next one takes the conversation with them.
+        s.world.act<()>(.None) { mut w => w.end_person(eva.user)? }?
+        assert !s.world.rooms.contains(talk) && s.world.circle(group) == [rafi.user]
+        let again = srv.live.World.open(srv.live.Settings {})?
+        assert again.talks_of(rafi.user) == [group] && !again.rooms.contains(talk) && !again.rooms.contains(request)
+    }
+}

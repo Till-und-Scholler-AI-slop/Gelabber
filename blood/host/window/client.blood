@@ -82,6 +82,7 @@ pub struct Client {
 const PICTURES_MOST: u64 = 24
 
 pub fn Client.new(at: host.net.Place, move kept: Kept, token: str, move b: app.base.Begin, h: f32, loaded: str) -> Client {
+    b.home = at.address()
     b.saved = kept.saved.clone()
     let (w, dark) = (b.width.to_f32(), b.dark)
     Client { app: app.shell.App.begin(b), desk: host.desk.Desk.new(w, h, dark), at: at.clone(), kept: move kept, token: token.clone(), loaded: loaded.clone() }
@@ -221,6 +222,9 @@ fn Client.perform(mut c: Client, move f: app.base.Fx) {
             c.tasks.push(.Keep)
         }
         .Title { text } => c.title = move text
+        .Depart { href } => c.tasks.push(.Browse { href: move href })
+        // Only a browser talks to passkeys, and `Begin.passkeys` said so.
+        .Passkey { .. } | .Scan { .. } => {}
         .Call(o) => {
             // Everything else belongs to the call that runs, and its news has to go on arriving.
             if o is .Join { .. } | .Leave { c.called += 1 }

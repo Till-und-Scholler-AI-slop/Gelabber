@@ -114,6 +114,8 @@ kbd { font: inherit; font-weight: 400; color: var(--lr-muted); margin-inline-sta
 #drop { position: fixed; height: 2px; z-index: 9; background: var(--lr-accent-text); border-radius: 1px; pointer-events: none }
 [data-into] { outline: 2px solid var(--lr-accent-text); outline-offset: -2px; border-radius: 6px }
 [data-dragging] * { cursor: grabbing !important; user-select: none }
+.scan { width: min(420px, 100vw - 32px); padding: 16px; border: 0; border-radius: 14px; background: var(--lr-raised); color: var(--lr-text) }
+.scan video { display: block; width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 10px; background: #0b0c0d; margin-bottom: 16px }
 .unseen { position: fixed; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap }
 
 /* With large text the buttons of a header give way before one of them leaves the window. */

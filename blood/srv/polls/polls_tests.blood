@@ -117,3 +117,18 @@ test "a poll ends at its time or by its author, and a line names the winner" {
         assert sql"SELECT count(*) FROM votes".scalar<i64>()? == 0
     }
 }
+
+test "ACC-116 the votes of a deleted account no longer count" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = srv.live.Stage.open([srv.post.tables()])?
+        let (till, rafi) = (s.till.clone(), s.rafi.clone())
+        let id = begun(mut s, till, true)?.id
+        let _ = ask(mut s, rafi, .Vote { id, picks: [0, 2] })?
+        let _ = ask(mut s, till, .Vote { id, picks: [2] })?
+        let _ = s.heard(till)?
+        let done = s.world.act<bool>(.None) { mut w => srv.post.forget(mut w, rafi.user, true)? }?
+        assert !done && s.heard(till)?.any({ e => e is .Poll(.Counted { counts, voters, .. }) && counts == [0, 0, 1] && voters == 1 })
+        assert seen(s, till, id)?.counts == [0, 0, 1]
+        assert s.world.act<bool>(.None) { mut w => srv.post.forget(mut w, rafi.user, true)? }?
+    }
+}

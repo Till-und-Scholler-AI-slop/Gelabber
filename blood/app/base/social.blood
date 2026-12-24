@@ -41,6 +41,15 @@ fn Social.apply(mut s: Social, e: model.People.Event) {
     }
 }
 
+/// The account does not exist any more.
+fn Social.forget(mut s: Social, id: model.Id<model.User>) {
+    s.friends.retain { f => f.user != id }
+    s.asks.retain { a => a.user != id }
+    s.blocks.retain { x => x.user != id }
+    let _ = s.nicks.remove(id)
+    let _ = s.shown.remove(id)
+}
+
 pub fn Social.presence(s: Social, id: model.Id<model.User>) -> model.Presence { match s.shown.get_view(id) { .Some(x) => x.presence, .None => .Offline } }
 
 pub fn Social.status(s: Social, id: model.Id<model.User>) -> Option<model.Status> { match s.shown.get_view(id) { .Some(x) => x.status.clone(), .None => .None } }

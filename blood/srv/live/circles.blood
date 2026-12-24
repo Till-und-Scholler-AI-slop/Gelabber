@@ -128,12 +128,28 @@ pub fn World.writes_alone(w: World, room: model.Id<model.Room>, author: model.Id
 /// A conversation with all it holds goes away.
 pub fn World.drop_talk(mut w: World, room: model.Id<model.Room>) needs { sql.Db } fails { sql.Error } {
     let people = w.circle(room)
+    store.drop_files_of_room(room)?
     let _ = sql"DELETE FROM rooms WHERE id = $room".exec()?
     w.touched = true
     if people.len() == 2 && w.direct(people[0], people[1]) == .Some(room) { let _ = w.pairs.remove(pair(people[0], people[1])) }
     let _ = w.circles.remove(room)
     let _ = w.rooms.remove(room)
     for id in people { w.tell(.User(id), .Talk(.Gone(room))) }
+}
+
+/// Takes somebody out of all conversations before their account ends. The others keep what was said, but not
+/// a request that nobody answered, and a conversation in which nobody is left goes.
+priv fn end_talks(mut w: World, user: model.Id<model.User>) needs { sql.Db } fails { sql.Error } {
+    for room in w.talks_of(user) {
+        let direct = w.rooms.get_view(room) is .Some(r) && r.kind is .Direct
+        if w.circle(room).len() == 1 || direct && w.knock(room).is_some() {
+            w.drop_talk(room)?
+            continue
+        }
+        if direct && w.partner(room, user) is .Some(other) { let _ = w.pairs.remove(pair(user, other)) }
+        w.drop_chair(room, user)?
+        w.tell_talk(room)
+    }
 }
 
 /// The access of a person to a room that belongs to no server.

@@ -106,6 +106,7 @@ pub fn Play.says(p: Play, text: str) -> bool { p.app.screen.root.words().contain
 
 pub fn Play.press(mut p: Play, name: str) {
     let id = p.control(name)
+    if id == 0 { let _ = dbg("no control $name in: ${p.app.screen.root.words()}") }
     assert id != 0
     let sends = match p.app.screen.root.at(id) { .Some(n) => n.has(view.SENDS), .None => false }
     let off = match p.app.screen.root.at(id) { .Some(n) => n.has(view.DISABLED), .None => false }

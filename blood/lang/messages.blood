@@ -170,3 +170,7 @@ pub fn calls(l: model.Language, n: u64, at_most: bool) -> str {
         .English => if at_most { "At most $n people will be notified." } else if n == 1 { "1 person will be notified." } else { "$n people will be notified." }
     }
 }
+/// What a sign-out loses.
+pub const LOSE_UNSENT: lang.Text = lang.Text { de: "Nachrichten, die noch nicht angekommen sind", en: "Messages that have not arrived yet" }
+pub const LOSE_DRAFTS: lang.Text = lang.Text { de: "Angefangene Nachrichten", en: "Messages you have started" }
+pub const LOSE_EDIT: lang.Text = lang.Text { de: "Eine offene Bearbeitung", en: "An open edit" }
