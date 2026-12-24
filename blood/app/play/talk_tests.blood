@@ -10,7 +10,10 @@ priv fn restarted(mut p: Play) -> Play {
     let saved = p.app.s.core.saved.clone()
     let fake = std.mem.replace(mut p.fake, app.fake.Fake.new(NOW))
     fake.cut(true)
-    Play.start(move fake, app.base.Begin { saved, ..begin_wide() })
+    // The new client hears nothing that was meant for the old one, and its clock goes on.
+    let _ = fake.serve([])
+    let now_ms = fake.now_ms
+    Play.start(move fake, app.base.Begin { saved, now_ms, ..begin_wide() })
 }
 
 priv fn draft(mut p: Play, text: str) { p.type_into(FIELD, text) }
