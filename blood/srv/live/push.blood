@@ -19,6 +19,7 @@ pub enum PushNews {
     Read { user: model.Id<model.User>, room: model.Id<model.Room>, upto: model.Id<model.Message> }
     Reacted { to: model.Id<model.User>, room: model.Id<model.Room>, message: model.Id<model.Message>, emoji: str, by: model.User, others: i64 }
     Official { to: model.Id<model.User>, text: str, id: model.Id<model.Official> }
+    Planned { to: model.Id<model.User>, plan: model.Plan, news: model.Plan.News }
     /// Somebody sat down in a voice channel where nobody was.
     CallBegan { room: model.Id<model.Room>, by: model.Id<model.User> }
     WentLive { room: model.Id<model.Room>, by: model.Id<model.User> }
@@ -65,6 +66,7 @@ priv fn note_push(mut w: World, t: Told) {
             w.pushes.news.push(.Reacted { to, room, message, emoji: emoji.clone(), by: by.clone(), others })
         }
         .Contact(.Official(o)) => if t.audience is .User(to) && w.pushes.users.contains(to) { w.pushes.news.push(.Official { to, text: o.text.clone(), id: o.id }) }
+        .Plan(.Told { plan, news, .. }) => if t.audience is .User(to) && w.pushes.users.contains(to) { w.pushes.news.push(.Planned { to, plan: plan.clone(), news }) }
         .People(.Asked { loud: true, .. } | .Befriended { loud: true, .. }) | .Talk(.Asked { .. } | .Accepted { .. }) | .Join(.Waiting { .. } | .Mine(_)) | .Later(.Due { .. }) =>
             w.pushes.news.push(.Told { audience: t.audience.clone(), event: t.event.clone() })
         _ => {}

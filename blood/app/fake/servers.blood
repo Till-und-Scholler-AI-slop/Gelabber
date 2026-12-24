@@ -126,6 +126,11 @@ fn Fake.server_act(mut f: Fake, me: model.Id<model.User>, c: model.Server.Comman
             f.tell(.Server(.Confirmed(x)))
             .Done
         }
+        .Arrange { rail } => {
+            f.rail = rail.checked()?
+            f.tell(.Server(.Arranged(f.rail.clone())))
+            .Done
+        }
     }
 }
 

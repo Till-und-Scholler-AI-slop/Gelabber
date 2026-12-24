@@ -278,3 +278,60 @@ test "SRV-052 SRV-053 a marked channel shows its warning until it is confirmed o
     p.settle()
     assert p.has("Nachricht an #garten")
 }
+
+test "APP-070 SRV-070 muted channels leave the list of whoever hides them, but not one that calls, is open or has people in it" {
+    let y = yard()
+    let (sofa, rafi, mira, plans, workshop, garden) = (y.s.sofa, y.s.rafi, y.s.mira, y.s.plans, y.workshop, y.garden)
+    y.s.fake.notice.choices = [model.Notify.Choice { place: .Room(x), muted_ms: .Some(model.FOR_EVER) } for x in [plans, workshop, garden]]
+    let p = y.play()
+    assert list(p) == with(["[Projekte]", "garten", "Werkstatt", "[Archiv]"])
+    p.press("Servermenü")
+    p.press("Ohne stumme Kanäle")
+    // "Projekte" would be empty and goes too. "Archiv" was empty before.
+    let left = ["[Textkanäle]", "allgemein", "fotos-vom-letzten-ausflug-ans-meer", "[Sprachkanäle]", "Wohnzimmer", "Küche", "[Archiv]"]
+    assert list(p) == left
+    assert p.app.s.core.kept("hide-muted.${rafi.n}.${sofa.n}") == .Some("yes")
+    says(mut p, plans, mira, "Rafi?", .Some(model.Message.Calls { people: [rafi] }))
+    assert list(p).contains("pläne") && !list(p).contains("garten")
+    p.fake.sit(mira, workshop, model.Call.State {})
+    p.settle()
+    assert list(p).contains("Werkstatt") && list(p).contains("[Projekte]")
+    p.press("Servermenü")
+    p.press("Ohne stumme Kanäle")
+    assert list(p) == with(["[Projekte]", "garten", "Werkstatt", "[Archiv]"])
+}
+
+test "APP-070 a list with nothing but muted channels says why it is empty" {
+    let s = sample()
+    let sofa = s.sofa
+    s.fake.notice.choices = [model.Notify.Choice { place: .Room(r.id), muted_ms: .Some(model.FOR_EVER) } for r in s.fake.rooms if r.server == .Some(sofa)]
+    let p = Play.start(move s.fake, app.base.Begin { path: "/s/${sofa.n}/overview", ..begin_wide() })
+    p.press("Servermenü")
+    p.press("Ohne stumme Kanäle")
+    assert p.says("Alle Kanäle sind stummgeschaltet und ausgeblendet.")
+}
+
+test "APP-071 people in voice channels stand as avatars only for whoever wants that, and the row names them" {
+    let y = yard()
+    let (mira, workshop) = (y.s.mira, y.workshop)
+    let p = y.play()
+    p.fake.sit(mira, workshop, model.Call.State {})
+    p.settle()
+    assert p.has("Werkstatt")
+    p.press("Servermenü")
+    p.press("Teilnehmer nur als Avatare")
+    assert p.has("Werkstatt, Mira Lang")
+}
+
+test "APP-065 SRV-068 a folded category keeps what is new, open or talked in on the screen" {
+    let y = yard()
+    let (mira, garden, workshop) = (y.s.mira, y.garden, y.workshop)
+    let p = y.play()
+    p.press("Projekte")
+    assert list(p) == with(["[Projekte]", "[Archiv]"])
+    says(mut p, garden, mira, "Neu", .None)
+    assert list(p) == with(["[Projekte]", "garten", "[Archiv]"])
+    p.fake.sit(mira, workshop, model.Call.State {})
+    p.settle()
+    assert list(p) == with(["[Projekte]", "garten", "Werkstatt", "[Archiv]"])
+}

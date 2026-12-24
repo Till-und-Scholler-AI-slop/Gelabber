@@ -95,6 +95,17 @@ everywhere(it => {
     await page.getByRole('menu').waitFor({ state: 'detached' })
   })
 
+  it('a menu that opens from a row of a menu stands where that row was', {}, async page => {
+    await scene(page, 'rail')
+    await page.getByRole('button', { name: /^Werkstatt/ }).first().click({ button: 'right' })
+    const row = page.getByRole('menuitem', { name: 'Zu Ordner hinzufügen' })
+    const was = await row.boundingBox()
+    await row.click()
+    await row.waitFor({ state: 'detached' })
+    const now = await page.getByRole('menu').boundingBox()
+    assert.ok(Math.abs(now.x - was.x) < 2 && now.y >= was.y, `the menu stands at ${now.x}, ${now.y}, the row was at ${was.x}, ${was.y}`)
+  })
+
   it('APP-033 a dialog keeps the focus inside, starts on the harmless button and gives it back', {}, async page => {
     await scene(page, 'delete')
     assert.equal(await focused(page), 'Abbrechen')
