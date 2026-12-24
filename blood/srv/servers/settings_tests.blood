@@ -1,0 +1,56 @@
+namespace srv.servers
+
+priv fn set(server: model.Id<model.Server>, c: model.Server.Change) -> model.Command { .Server(.Change { server, changes: [c.clone()] }) }
+
+priv fn to(server: model.Id<model.Server>, user: model.Id<model.User>) -> model.Command { .Server(.Transfer { server, to: user }) }
+
+test "a manager changes the server field by field, and everybody hears it" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = open()?
+        let till = s.till.clone()
+        let rafi = s.rafi.clone()
+        let server = s.server
+        let text = s.text
+        let voice = s.voice
+        assert (try ask(mut s, rafi, set(server, .Name("Mine")))) == .Err(.Denied(.Lacks(.ManageServer)))
+        // Two people change different fields at the same time, and both stay.
+        let _ = s.role("Manager", [.ManageServer], [rafi.clone()])?
+        let _ = ask(mut s, till, set(server, .Name(" New home ")))?
+        let _ = ask(mut s, rafi, set(server, .About("A place")))?
+        let _ = s.heard(rafi)?
+        let _ = ask(mut s, till, .Server(.Change { server, changes: [.Welcome("Hello\r\nyou"), .Accent(.Some(0x3366CC)), .Greet(.Some(text))] }))?
+        let want = model.Server { id: server, name: "New home", owner: till.user, about: "A place", welcome: "Hello\nyou", accent: .Some(0x3366CC), greet: .Some(text) }
+        assert s.heard(rafi)? == [.Server(.Changed(want.clone()))]
+        s.world = srv.live.World.open(srv.live.Settings {})?
+        assert s.world.servers_of(till.user) == [want]
+        for c in [model.Server.Change.Name("  "), .Name("x".repeat(101)), .About("x".repeat(301)), .About("a\nb"), .Welcome("x".repeat(2001)), .Accent(.Some(0x1000000)), .Greet(.Some(voice))] {
+            assert (try ask(mut s, till, set(server, c))).is_err()
+        }
+    }
+}
+
+test "the owner hands the server on and stays a member, and only an owner deletes it" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = open()?
+        let till = s.till.clone()
+        let rafi = s.rafi.clone()
+        let eva = s.eva.clone()
+        let server = s.server
+        let text = s.text
+        assert (try ask(mut s, rafi, to(server, rafi.user))) == .Err(.Denied(.OwnerOnly))
+        assert (try ask(mut s, till, to(server, eva.user))) == .Err(.Missing)
+        assert (try ask(mut s, till, to(server, till.user))) == .Err(.Denied(.Oneself))
+        s.world.act<()>(.None) { mut w => w.put_timeout(server, rafi.user, srv.live.now_ms() + HOUR)? }?
+        assert (try ask(mut s, rafi, .Server(.Delete { server }))) == .Err(.Denied(.OwnerOnly))
+        assert ask(mut s, till, to(server, rafi.user))? == .Yes(.Done)
+        assert srv.live.need_server(s.world, rafi, server, .Manage)?.owner && srv.live.is_member(s.world, till.user, server)
+        assert (try ask(mut s, till, .Server(.Delete { server }))) == .Err(.Denied(.OwnerOnly))
+        let _ = s.heard(till)?
+        assert ask(mut s, rafi, .Server(.Delete { server }))? == .Yes(.Done)
+        assert s.heard(till)? == [.Server(.Left(server))]
+        assert (try ask(mut s, till, .Server(.Leave { server }))) == .Err(.Missing)
+        assert srv.live.buried()?.contains(text)
+        s.world = srv.live.World.open(srv.live.Settings {})?
+        assert s.world.servers.len() == 0 && s.world.rooms.len() == 0
+    }
+}

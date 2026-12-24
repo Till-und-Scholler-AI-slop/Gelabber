@@ -14,6 +14,7 @@ priv fn tables() -> Vec<store.Tables> {
     all.push(srv.notify.tables())
     all.push(srv.search.tables())
     all.push(srv.servers.invite_tables())
+    all.push(srv.servers.join_tables())
     all.push(srv.contact.tables())
     all.push(srv.operator.tables())
     all.push(srv.looks.tables())
@@ -31,6 +32,8 @@ priv fn handle(mut w: srv.live.World, who: srv.live.Actor, move cmd: model.Comma
         .Account(c) => srv.accounts.handle(mut w, who, move c)?
         .Server(c) => srv.servers.handle(mut w, who, move c)?
         .Invite(c) => srv.servers.handle_invite(mut w, who, move c)?
+        .Join(c) => srv.servers.handle_join(mut w, who, move c)?
+        .Find(c) => srv.servers.handle_found(mut w, who, move c)?
         .Message(c) => srv.messages.handle(mut w, who, move c)?
         .Call(c) => srv.calls.handle(mut w, who, move c)?
         .Role(c) => srv.roles.handle(mut w, who, move c)?
@@ -54,8 +57,10 @@ priv fn only_reads(cmd: model.Command) -> bool { cmd is .Message(.Read { .. }) |
 priv fn start(mut w: srv.live.World, who: srv.live.Actor) -> model.Start needs { sql.Db, std.sys.Clock } fails { sql.Error } {
     model.Start {
         public: w.settings.public.clone()
+        directory: w.settings.directory
+        joins: srv.servers.start_joins(w, who)?
         accounts: srv.accounts.start(w, who)
-        servers: srv.servers.start(w, who)
+        servers: srv.servers.start(w, who)?
         calls: srv.calls.start(w, who)
         notify: srv.notify.start(w, who)?
         contact: srv.contact.start(w, who)?
@@ -93,6 +98,8 @@ priv fn tick(mut w: srv.live.World) needs { sql.Db, std.sys.Clock, std.sys.Fs } 
     srv.post.wipe(mut w)?
     srv.search.tick(w)?
     srv.servers.tick()?
+    srv.servers.tick_joins()?
+    srv.messages.clear_graves()?
     srv.contact.tick(mut w)?
     srv.pages.load(mut w)
 }

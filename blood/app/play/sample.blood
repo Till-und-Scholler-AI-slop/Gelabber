@@ -88,3 +88,56 @@ pub fn Sample.fill(mut s: Sample, n: u64) {
         s.fake.now_ms += MINUTE
     }
 }
+
+/// Adds categories, a pinned and a marked channel.
+pub fn Sample.furnish(mut s: Sample) {
+    let projects = s.fake.add_room(s.sofa, .Category, "Projekte")
+    let _ = s.fake.add_room(s.sofa, .Category, "Archiv")
+    for (kind, name) in [(model.RoomKind.Text, "garten"), (.Text, "umbau-küche"), (.Voice, "Werkstatt")] {
+        let id = s.fake.add_room(s.sofa, kind, name)
+        for r in mut s.fake.rooms {
+            if r.id != id { continue }
+            r.parent = .Some(projects)
+            if name == "garten" { r.warning = .Spoiler }
+            if name == "umbau-küche" { r.seen_by = .Some(model.Admits {}) }
+        }
+    }
+}
+
+/// Fills the directory: "Sofa" is in it, and four servers in which Rafi is no member.
+pub fn Sample.publish(mut s: Sample) {
+    s.fake.list(s.sofa, "Wir und unser Sofa.", model.Listing { tongue: "de", theme: .Community, open: true, tag: "SOFA" })
+    for (name, about, tongue, theme, open) in [
+        ("Brettspielrunde", "Jeden Donnerstag neue Spiele, auch für Leute, die noch nie gespielt haben.", "de", model.Subject.Gaming, true)
+        ("Pixel und Pinsel", "Zeichnen, malen, drucken. Zeigt her, woran ihr sitzt.", "de", .Art, false)
+        ("Late Night Synths", "Home studios, modular racks and the occasional listening party.", "en", .Music, true)
+        ("Kernel Kitchen", "Operating systems from scratch, one bug at a time.", "en", .Tech, true)
+    ] {
+        let id = s.fake.add_server(name, [s.mira, s.till])
+        s.fake.list(id, about, model.Listing { tongue: tongue.clone(), theme, open })
+        if name.starts_with("Pixel") { for x in mut s.fake.servers { if x.id == id { x.question = "Was machst du am liebsten?"; x.must_answer = true } } }
+    }
+}
+
+/// Three people wait at the door of "Sofa".
+pub fn Sample.queue(mut s: Sample) {
+    for x in mut s.fake.servers { if x.id == s.sofa { x.asks = true } }
+    for (name, user, text) in [("Jule", "jule", "Mira hat mir vom Ausflug erzählt."), ("Noah Brandt", "noah", ""), ("Eylül", "eyluel", "Ich wohne gegenüber und habe einen Grill.")] {
+        let id = s.fake.add_person(name, user)
+        let _ = s.fake.add_join(s.sofa, id, text)
+    }
+}
+
+/// A server with a text for newcomers and news in two channels.
+pub fn Sample.miss(mut s: Sample) {
+    for x in mut s.fake.servers {
+        if x.id != s.sofa { continue }
+        x.about = "Freunde, Ausflüge und ein sehr altes Sofa."
+        x.welcome = "Schön, dass du da bist.\nUnter #pläne steht, was wir als Nächstes vorhaben."
+    }
+    let garden = s.fake.add_room(s.sofa, .Text, "garten")
+    let _ = s.fake.write(s.mira, s.plans, "Samstag, neun Uhr, bei mir vor der Tür.")
+    let _ = s.fake.write(s.till, s.plans, "Ich bringe Brötchen mit.")
+    let _ = s.fake.write(s.till, garden, "Die Tomaten sind reif.")
+    for r in [s.plans, garden] { s.fake.read(r, model.Id<model.Message> { n: 1 }) }
+}

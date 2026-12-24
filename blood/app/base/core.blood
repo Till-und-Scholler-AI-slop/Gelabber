@@ -121,9 +121,14 @@ pub struct Core {
     operator: Option<model.Operator.Start> = .None
     servers: Vec<model.Server> = []
     rooms: Vec<model.Room> = []
-    realms: Map<model.Id<model.Server>, Realm> = Map.new()
     /// The address of the installation. Links to its servers and channels start with it.
     public: str = ""
+    /// This installation has a public list of servers.
+    directory: bool = false
+    /// Requests that wait for this person as a moderator, and those they made themselves.
+    joins: model.Join.Start = model.Join.Start {}
+    realms: Map<model.Id<model.Server>, Realm> = Map.new()
+    priv confirmed: Vec<model.Confirmed> = []
     histories: Map<model.Id<model.Room>, History> = Map.new()
     calls: Calls = Calls {}
     /// While a manager looks at a server as the holder of a role.
@@ -422,10 +427,13 @@ fn Core.begin(mut c: Core, move s: model.Start) {
     c.contact = s.contact.clone()
     c.operator = s.operator.clone()
     c.public = s.public.clone()
+    c.directory = s.directory
+    c.joins = s.joins.clone()
     c.people = Map.new()
     for u in s.accounts.people { c.people.insert(u.id, u.clone()) }
     c.servers = s.servers.servers.clone()
     c.rooms = s.servers.rooms.clone()
+    c.confirmed = s.servers.confirmed.clone()
     c.calls.running = s.calls.calls.clone()
     c.unread = Map.new()
     for u in s.notify.unread { c.note_unread(u) }
@@ -474,6 +482,7 @@ fn Core.apply(mut c: Core, e: model.Event) {
             if c.place.server() == .Some(id) || c.server == .Some(id) { c.turn(.Start) }
         }
         .Server(.Room(r)) => c.put_room(r)
+        .Server(.Confirmed(x)) => c.keep_confirmed(x)
         .Server(.RoomGone(id)) => {
             c.rooms.retain { r => r.id != id }
             c.calls.running.retain { x => x.room != id }
@@ -498,6 +507,7 @@ fn Core.apply(mut c: Core, e: model.Event) {
                 c.histories.insert(room, move h)
             }
         }
+        .Join(x) => c.apply_join(x)
         .Call(x) => c.calls.apply(x)
         .Report(_) | .Notify(_) | .Look(_) => {}
         .Contact(x) => match x {
@@ -519,6 +529,21 @@ fn Core.apply(mut c: Core, e: model.Event) {
             }
             c.operator = .Some(move now)
         }
+    }
+}
+
+fn Core.apply_join(mut c: Core, e: model.Join.Event) {
+    match e {
+        .New(j) => {
+            c.joins.open.retain { x => x.id != j.id }
+            c.joins.open.push(j.clone())
+        }
+        .Settled { id, .. } => c.joins.open.retain { x => x.id != id }
+        .Mine(a) => {
+            c.joins.asked.retain { x => x.server != a.server }
+            if a.state != .Accepted { c.joins.asked.push(a.clone()) }
+        }
+        .Withdrawn(id) => c.joins.asked.retain { x => x.id != id }
     }
 }
 

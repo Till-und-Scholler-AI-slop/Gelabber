@@ -65,7 +65,7 @@ fn top(c: app.base.Core, room: model.Room, h: app.base.History, mut b: view.Buil
     b.el(.Col, "feed-top") { mut b =>
         if h.older { b.words(.Status, "state-text", c.t(lang.LOADING)) } else {
             kit.icon(mut b, "text-room", 24)
-            b.words(.Heading, "feed-start", lang.messages.start(c.language, room.name))
+            b.words(.Heading, "feed-start", lang.messages.start(c.language, c.room_name(room)))
         }
     }
 }
@@ -282,7 +282,7 @@ fn held(c: app.base.Core, room: model.Room, d: model.Denial, mut b: view.Build<M
 
 fn composer(s: State, c: app.base.Core, room: model.Room, mut b: view.Build<Msg>) {
     let d = s.drafts.lookup(room.id) ?? Draft {}
-    let label = lang.messages.write_to(c.language, room.name)
+    let label = lang.messages.write_to(c.language, c.room_name(room))
     let submit = b.on(.Submit, Msg.Send)
     let files = b.on(.Files, Msg.Files { json: "" })
     b.enter(view.Node { kind: .Form, look: "composer", key: view.mix(room.id.n.to_u64(), 9) | 1, label: label.clone(), on: [submit, files] })

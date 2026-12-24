@@ -2,7 +2,7 @@ namespace app.servers
 
 const TILE: kit.Style = kit.Style { row: true, w: .Px(44), h: .Px(44), align: .Center, justify: .Center, radius: .Lg, text: .Label, strong: true, bg: .Field, ink: .Text, hover: kit.Paint { bg: .Pressed }, pressed: kit.Paint { bg: .Selected } }
 const MARK: kit.Style = kit.Style { w: .Px(4), h: .Px(24), radius: .Sm }
-const ROOM: kit.Style = kit.Style { row: true, w: .Fill, h: .Px(32), dense: true, pad: kit.Pad { r: 8 }, gap: 8, align: .Center, radius: .Md, text: .Body, ink: .Muted, hover: kit.Paint { bg: .Hover, ink: .Text }, pressed: kit.DOWN }
+const ROOM: kit.Style = kit.Style { row: true, w: .Fill, h: .Px(32), dense: true, pad: kit.Pad { r: 36 }, gap: 8, align: .Center, radius: .Md, text: .Body, ink: .Muted, hover: kit.Paint { bg: .Hover, ink: .Text }, pressed: kit.DOWN }
 const CHOICE: kit.Style = kit.Style { row: true, w: .Fill, h: .Px(36), pad: kit.sides(4, 0), align: .Center, justify: .Center, radius: .Md, line: .Outline, text: .Label, ink: .Text, hover: kit.OVER, pressed: kit.DOWN }
 
 pub fn looks() -> Vec<kit.Look> { [
@@ -18,13 +18,44 @@ pub fn looks() -> Vec<kit.Look> { [
     kit.Look { name: "rail-add", is: kit.Style { bg: .None, line: .Outline, ink: .Muted, hover: kit.Paint { bg: .Hover, ink: .Text }, ..TILE } }
     kit.Look { name: "head", is: kit.Style { row: true, w: .Fill, h: .Px(48), pad: kit.sides(16, 0), gap: 8, align: .Center } }
     kit.Look { name: "head-title", is: kit.Style { w: .Fill, text: .Head, ink: .Text, cut: true } }
+    kit.Look { name: "server-head", is: kit.Style { row: true, w: .Fill, h: .Px(48), pad: kit.sides(16, 0), gap: 8, align: .Center, hover: kit.OVER, pressed: kit.DOWN } }
     kit.Look { name: "rooms", is: kit.Style { w: .Fill, h: .Fill, pad: kit.sides(8, 0), scroll: true } }
     kit.Look { name: "group", is: kit.Style { row: true, w: .Fill, pad: kit.Pad { t: 12, r: 0, b: 4, l: 8 }, align: .Center } }
+    kit.Look { name: "group-fold", is: kit.Style { row: true, w: .Fill, h: .Px(28), gap: 4, align: .Center, radius: .Md, text: .Caps, ink: .Muted, hover: kit.Paint { ink: .Text } } }
+    kit.Look { name: "group-name", is: kit.Style { w: .Fill, cut: true } }
+    kit.Look { name: "group-more", is: kit.Style { row: true, reveal: true } }
     kit.Look { name: "group-title", is: kit.Style { w: .Fill, text: .Caps, ink: .Muted, cut: true } }
     kit.Look { name: "room-list", is: kit.Style { w: .Fill, gap: 2 } }
     kit.Look { name: "room-item", is: kit.Style { w: .Fill } }
     kit.Look { name: "room", is: ROOM }
     kit.Look { name: "room-here", is: kit.Style { bg: .Selected, ink: .Text, strong: true, hover: kit.Paint {}, ..ROOM } }
+    kit.Look { name: "room-more", is: kit.Style { row: true, h: .Fill, pad: kit.sides(2, 2), align: .Center, pin: .TopEnd, reveal: true } }
+    kit.Look { name: "rooms-none", is: kit.Style { w: .Fill, pad: kit.sides(8, 16), text: .Body, ink: .Muted } }
+    kit.Look { name: "rules", is: kit.Style { w: .Fill, max_h: 400, gap: 8, scroll: true } }
+    kit.Look { name: "discover", is: kit.Style { w: .Fill, h: .Fill, max_w: 768, pad: kit.sides(24, 24), gap: 16, scroll: true } }
+    kit.Look { name: "filters", is: kit.Style { row: true, wrap: true, w: .Fill, gap: 12 } }
+    kit.Look { name: "cards", is: kit.Style { w: .Fill, gap: 8 } }
+    kit.Look { name: "found", is: kit.Style { row: true, w: .Fill, pad: kit.all(12), gap: 12, align: .Center, radius: .Lg, line: .Line } }
+    kit.Look { name: "found-head", is: kit.Style { row: true, w: .Fill, gap: 8, align: .Center } }
+    kit.Look { name: "found-name", is: kit.Style { text: .Body, strong: true, ink: .Text, cut: true } }
+    kit.Look { name: "join-row", is: kit.Style { row: true, w: .Fill, pad: kit.sides(0, 8), gap: 12, align: .Start } }
+    kit.Look { name: "join-text", is: kit.Style { w: .Fill, text: .Body, ink: .Text } }
+    kit.Look { name: "join-do", is: kit.Style { row: true, w: .Fill, pad: kit.Pad { t: 8 }, gap: 8 } }
+    kit.Look { name: "invite-page", is: kit.Style { w: .Px(360), pad: kit.all(24), gap: 12, radius: .Xl, line: .Line } }
+    kit.Look { name: "overview", is: kit.Style { w: .Fill, h: .Fill, max_w: 768, pad: kit.sides(24, 24), gap: 24, scroll: true } }
+    kit.Look { name: "overview-head", is: kit.Style { w: .Fill, gap: 4 } }
+    kit.Look { name: "overview-name", is: kit.Style { w: .Fill, text: .Title, ink: .Text } }
+    kit.Look { name: "overview-part", is: kit.Style { w: .Fill, gap: 8 } }
+    kit.Look { name: "overview-title", is: kit.Style { w: .Fill, text: .Head, ink: .Text } }
+    kit.Look { name: "overview-fold", is: kit.Style { row: true, w: .Fill, gap: 8, align: .Center, radius: .Md, ink: .Text, hover: kit.OVER, pressed: kit.DOWN } }
+    kit.Look { name: "overview-line", is: kit.Style { row: true, w: .Fill, gap: 8, align: .Center } }
+    kit.Look { name: "overview-step", is: kit.Style { row: true, w: .Fill, h: .Px(40), gap: 12, align: .Center, text: .Body, ink: .Text } }
+    kit.Look { name: "overview-done", is: kit.Style { w: .Fill, text: .Body, ink: .Muted } }
+    kit.Look { name: "missed", is: kit.Style { w: .Fill, pad: kit.all(12), gap: 8, radius: .Lg, line: .Line } }
+    kit.Look { name: "missed-line", is: kit.Style { row: true, w: .Fill, gap: 8, align: .Center } }
+    kit.Look { name: "missed-who", is: kit.Style { text: .Body, strong: true, ink: .Text } }
+    kit.Look { name: "missed-text", is: kit.Style { w: .Fill, text: .Body, ink: .Text, cut: true } }
+    kit.Look { name: "set-row", is: kit.Style { row: true, w: .Fill, gap: 8 } }
     kit.Look { name: "room-new", is: kit.Style { ink: .Text, strong: true, ..ROOM } }
     kit.Look { name: "room-muted", is: kit.Style { ink: .Disabled, ..ROOM } }
     kit.Look { name: "room-name", is: kit.Style { w: .Fill, cut: true } }

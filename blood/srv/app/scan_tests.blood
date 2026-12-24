@@ -61,7 +61,11 @@ priv fn fill(server: i64, room: i64, user: i64) needs { sql.Db } fails { sql.Err
             let _ = tx.exec(sql"INSERT INTO passkeys(id, user, key, public, count, name, made_ms) VALUES($n, $n, ${"$long$n"}, $long, 1, $long, 0)")?
             let _ = tx.exec(sql"INSERT INTO identities(id, user, provider, subject, email, made_ms) VALUES($n, $n, 'test', ${"$long$n"}, $long, 0)")?
             if i <= 500 { let _ = tx.exec(sql"INSERT INTO servers(id, name, owner) VALUES($n, 'Other', $user)")? }
-            let _ = tx.exec(sql"INSERT INTO rooms(id, kind, name, server, place) VALUES($n, 'text', $long, $server, $n)")?
+            let at_home = i <= 500
+            let state = if i <= 50 { "open" } else { "declined" }
+            let decided: i64 = if i <= 50 { 0 } else { 9_000_000_000_000 }
+            let _ = tx.exec(sql"INSERT INTO joins(id, server, person, text, made_ms, state, decided_ms) VALUES($n, ${if at_home { server } else { 1 + n % 500 }}, $n, 'Hello', 0, $state, $decided)")?
+            let _ = tx.exec(sql"INSERT INTO rooms(id, kind, name, server, place) VALUES($n, 'text', $long, ${if at_home { server } else { 1 + n % 500 }}, $n)")?
             let _ = tx.exec(sql"INSERT INTO reads(user, room, upto) VALUES($n, $n, 1)")?
             let _ = tx.exec(sql"INSERT INTO notify_choices(user, place, choice) VALUES($n, $n, '')")?
         }
@@ -135,6 +139,17 @@ test "no command reads a whole table" {
             .Invite(.Take { code: "aaaaaaaaaaaa" })
             .Invite(.Revoke { code: "aaaaaaaaaaaa" })
             .Server(.AddRoom { key: "r", server, kind: .Text, name: "x", parent: .None })
+            .Server(.Change { server, changes: [.Name("Home 2"), .Adult(true)] })
+            .Server(.ChangeRoom { room, changes: [.Topic("About"), .Warning(.Adult)] })
+            .Server(.Confirm { server, room: .Some(room), warning: .Adult })
+            .Server(.Confirm { server, room: .None, warning: .Adult })
+            .Server(.MoveRoom { room: model.Id<model.Room> { n: 400 }, parent: .None, before: .Some(model.Id<model.Room> { n: 300 }) })
+            .Server(.DeleteRoom { room: model.Id<model.Room> { n: 400 } })
+            .Join(.Accept { id: model.Id<model.Join> { n: 1 } })
+            .Join(.Decline { ids: [model.Id<model.Join> { n: 2 }] })
+            .Join(.Decided { server, before: .Some(model.Id<model.Join> { n: 400 }) })
+            .Server(.Change { server, changes: [.Rules("Be kind")] })
+            .Server(.AskRulesAgain { server })
             .Message(.Send { key: "m", room, text: "x" })
             .Message(.Send { key: "m", room, text: "x" })
             .Message(.Edit { id, text: "y" })
@@ -199,6 +214,11 @@ test "no command reads a whole table" {
             let got = heard(mut a, 7)
             assert got.any({ text => text.starts_with("{\"Yes\"") })
         }
+        // A server goes with its members, roles and links, so an empty one shows what is read besides.
+        for id in a.world.servers.keys() {
+            if a.world.servers.get_view(id) is .Some(c) && c.server.name == "Two" { a.hear(7, asked(5, .Server(.Delete { server: id }))) }
+        }
+        assert heard(mut a, 7).len() == 2
         assert a.expect(srv.live.Request { method: .Post, path: "/api/files", token: token.clone(), length: 5 })? is .Store { .. }
         for path in ["/api/files/9996", "/api/files/123456"] {
             a.receive(1, srv.live.Request { method: .Get, path: path.clone(), token: token.clone() })

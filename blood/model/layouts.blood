@@ -1,0 +1,57 @@
+/// The structure of a server without anything that happened in it: a starting point for a new
+/// server, and what a template link holds.
+namespace model
+
+/// Categories and channels together. One command makes all of them.
+pub const LAYOUT_ROOMS_MOST: u64 = 500
+
+/// What a person picks when they create a server.
+@derive(Copy, Eq, Show, std.Json)
+pub enum Outline { Empty, Friends, Gaming, Study }
+
+pub const OUTLINES: [Outline; 4] = [.Empty, .Friends, .Gaming, .Study]
+
+/// `roles` run from the highest down. Rooms and lists name a role and a category by its place here.
+@derive(Eq, Show, std.Json)
+pub struct Layout { base: Flags, roles: Vec<Layout.Role> = [], rooms: Vec<Layout.Room> = [] }
+
+@derive(Eq, Show, std.Json)
+pub struct Layout.Role {
+    name: str
+    flags: Flags = Flags { bits: 0 }
+    about: str = ""
+    colour: u32 = 0
+    second: u32 = 0
+    icon: str = ""
+    apart: bool = false
+    self_assignable: bool = false
+    mentionable: bool = false
+}
+
+@derive(Eq, Show, std.Json)
+pub struct Layout.Room {
+    kind: RoomKind
+    name: str
+    starter: Option<Starter> = .None
+    /// A category that stands before it.
+    parent: Option<u64> = .None
+    topic: str = ""
+    warning: Warning = .None
+    gallery: bool = false
+    /// None is everyone. A list with nobody on it leaves the owner and the administrators.
+    seen_by: Option<Vec<u64>> = .None
+    used_by: Option<Vec<u64>> = .None
+}
+
+/// One text and one voice channel, each in a category.
+pub fn Layout.usual() -> Layout {
+    Layout {
+        base: Flags.usual()
+        rooms: [
+            Layout.Room { kind: .Category, name: "Text channels", starter: .Some(.Texts) }
+            Layout.Room { kind: .Text, name: "general", starter: .Some(.General), parent: .Some(0) }
+            Layout.Room { kind: .Category, name: "Voice channels", starter: .Some(.Voices) }
+            Layout.Room { kind: .Voice, name: "Living room", starter: .Some(.LivingRoom), parent: .Some(2) }
+        ].to_vec()
+    }
+}

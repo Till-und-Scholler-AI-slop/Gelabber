@@ -85,7 +85,6 @@ pub fn looks() -> Vec<kit.Look> { [
     kit.Look { name: "call-enter-phone", is: kit.Style { row: true, wrap: true, w: .Fill, gap: 8, align: .Center, justify: .Center } }
     kit.Look { name: "call-sheet-row", is: kit.Style { row: true, w: .Fill, gap: 4, align: .Start, justify: .Center } }
     kit.Look { name: "cue-row", is: kit.Style { row: true, wrap: true, w: .Fill, gap: 8, align: .Center } }
-    kit.Look { name: "room-more", is: kit.Style { row: true, pin: .TopEnd, reveal: true } }
     kit.Look { name: "room-seats", is: kit.Style { text: .Small, ink: .Muted } }
     kit.Look { name: "room-status", is: kit.Style { w: .Fill, pad: kit.Pad { t: 0, r: 8, b: 4, l: 32 }, text: .Small, ink: .Muted, cut: true } }
     kit.Look { name: "sitters-crowd", is: kit.Style { row: true, w: .Fill, h: .Px(28), pad: kit.Pad { t: 0, r: 8, b: 0, l: 32 }, gap: 2, align: .Center, radius: .Md, ink: .Muted, hover: kit.OVER, pressed: kit.DOWN } }
