@@ -16,13 +16,14 @@ priv struct Row {
     line: Option<str>
     calls: Option<str>
     alone: bool
+    hook: Option<str>
 }
 
 /// Whether this person sees it at all, as far as blocks and refused requests go.
 priv fn is_for(r: Row, reader: model.Id<model.User>) -> bool { !r.alone || r.author == reader }
 
 priv fn row_at(id: model.Id<model.Message>) -> Option<Row> needs { sql.Db } fails { sql.Error } {
-    sql"SELECT id, room, author, text, made_ms, edited_ms, answers, origin, origin_room, origin_ms, line, calls, alone FROM messages WHERE id = $id".query_opt<Row>()?
+    sql"SELECT id, room, author, text, made_ms, edited_ms, answers, origin, origin_room, origin_ms, line, calls, alone, hook FROM messages WHERE id = $id".query_opt<Row>()?
 }
 
 /// The newest `most` messages below `pos`, from old to new. The few that only their author sees are left out
@@ -31,7 +32,7 @@ priv fn before(reader: model.Id<model.User>, room: model.Id<model.Room>, pos: i6
     let out: Vec<Row> = []
     let below = pos
     while out.len() < most.to_u64() {
-        let rows = sql"SELECT id, room, author, text, made_ms, edited_ms, answers, origin, origin_room, origin_ms, line, calls, alone FROM messages WHERE room = $room AND pos < $below ORDER BY pos DESC LIMIT $most".query_as<Row>()?
+        let rows = sql"SELECT id, room, author, text, made_ms, edited_ms, answers, origin, origin_room, origin_ms, line, calls, alone, hook FROM messages WHERE room = $room AND pos < $below ORDER BY pos DESC LIMIT $most".query_as<Row>()?
         for r in rows { if is_for(r, reader) && out.len() < most.to_u64() { out.push(r.clone()) } }
         if rows.len() < most.to_u64() { break }
         below = rows[rows.len() - 1].id.n
@@ -45,7 +46,7 @@ priv fn since(reader: model.Id<model.User>, room: model.Id<model.Room>, pos: i64
     let out: Vec<Row> = []
     let from = pos
     while out.len() < most.to_u64() {
-        let rows = sql"SELECT id, room, author, text, made_ms, edited_ms, answers, origin, origin_room, origin_ms, line, calls, alone FROM messages WHERE room = $room AND pos >= $from ORDER BY pos LIMIT $most".query_as<Row>()?
+        let rows = sql"SELECT id, room, author, text, made_ms, edited_ms, answers, origin, origin_room, origin_ms, line, calls, alone, hook FROM messages WHERE room = $room AND pos >= $from ORDER BY pos LIMIT $most".query_as<Row>()?
         for r in rows { if is_for(r, reader) && out.len() < most.to_u64() { out.push(r.clone()) } }
         if rows.len() < most.to_u64() { break }
         from = rows[rows.len() - 1].id.n + 1
@@ -59,7 +60,7 @@ priv fn plain(r: Row, move files: Vec<model.File>) -> model.Message {
     let calls: Option<model.Message.Calls> = match r.calls { .Some(t) => (try std.json.decode<model.Message.Calls>(t)).ok(), .None => .None }
     model.Message {
         id: r.id, room: r.room, author: r.author, text: r.text.clone(), files, made_ms: r.made_ms, edited_ms: r.edited_ms, line, calls
-        forwarded: if r.origin.is_some() { .Some(.Elsewhere) } else { .None }
+        forwarded: if r.origin.is_some() { .Some(.Elsewhere) } else { .None }, hook: r.hook.clone()
     }
 }
 
@@ -104,7 +105,7 @@ priv fn original(r: Row) -> model.Message.Original needs { sql.Db } fails { sql.
             text = files[0].name.clone()
         }
     }
-    model.Message.Original { id: r.id, what, author: .Some(r.author), text }
+    model.Message.Original { id: r.id, what, author: .Some(r.author), hook: r.hook.clone(), text }
 }
 
 priv fn hidden(id: model.Id<model.Message>) -> model.Message.Original { model.Message.Original { id, what: .Hidden } }

@@ -1,0 +1,57 @@
+/// Bots and webhooks.
+namespace lang.bots
+
+pub const BOT: lang.Text = lang.Text { de: "Bot", en: "Bot" }
+pub const HOOK: lang.Text = lang.Text { de: "Webhook", en: "Webhook" }
+pub const BOTS: lang.Text = lang.Text { de: "Bots", en: "Bots" }
+pub const HOOKS: lang.Text = lang.Text { de: "Integrationen", en: "Integrations" }
+
+pub const BOTS_HINT: lang.Text = lang.Text { de: "Ein Bot ist ein Konto für ein Programm. Es liest und schreibt auf diesem Server, soweit seine Rollen es erlauben.", en: "A bot is an account for a program. It reads and writes on this server as far as its roles allow." }
+pub const HOOKS_HINT: lang.Text = lang.Text { de: "Über einen Webhook schreibt ein anderer Dienst in einen Textkanal, zum Beispiel wenn ein Build fertig ist.", en: "Through a webhook another service posts in a text channel, for example when a build is done." }
+pub const ROOM_HINT: lang.Text = lang.Text { de: "Über einen Webhook schreibt ein anderer Dienst in diesen Kanal. Änderungen gelten sofort.", en: "Through a webhook another service posts in this channel. Changes apply at once." }
+pub const BOTS_GUIDE: lang.Text = lang.Text { de: "Anleitung für Programme", en: "Guide for programs" }
+pub const HOOKS_GUIDE: lang.Text = lang.Text { de: "Anleitung für Dienste", en: "Guide for services" }
+pub const NO_BOTS: lang.Text = lang.Text { de: "Dieser Server hat noch keine Bots.", en: "This server has no bots yet." }
+pub const NO_HOOKS: lang.Text = lang.Text { de: "Dieser Server hat noch keine Webhooks.", en: "This server has no webhooks yet." }
+pub const NO_HOOKS_HERE: lang.Text = lang.Text { de: "Dieser Kanal hat noch keine Webhooks.", en: "This channel has no webhooks yet." }
+pub const ADD_BOT: lang.Text = lang.Text { de: "Bot erstellen", en: "Create bot" }
+pub const ADD_HOOK: lang.Text = lang.Text { de: "Webhook erstellen", en: "Create webhook" }
+pub const EDIT_BOT: lang.Text = lang.Text { de: "Bot bearbeiten", en: "Edit bot" }
+pub const EDIT_HOOK: lang.Text = lang.Text { de: "Webhook bearbeiten", en: "Edit webhook" }
+pub const NAME: lang.Text = lang.Text { de: "Name", en: "Name" }
+pub const PICTURE: lang.Text = lang.Text { de: "Bild", en: "Picture" }
+pub const ROOM: lang.Text = lang.Text { de: "Kanal", en: "Channel" }
+pub const UNUSED: lang.Text = lang.Text { de: "Token noch nicht benutzt", en: "Token not used yet" }
+pub const TOKEN: lang.Text = lang.Text { de: "Token", en: "Token" }
+pub const ADDRESS: lang.Text = lang.Text { de: "Adresse", en: "Address" }
+pub const NEW_TOKEN: lang.Text = lang.Text { de: "Neues Token", en: "New token" }
+pub const NEW_ADDRESS: lang.Text = lang.Text { de: "Neue Adresse", en: "New address" }
+pub const NEW_TOKEN_TEXT: lang.Text = lang.Text { de: "Das bisherige Token gilt sofort nicht mehr. Das Programm verbindet sich erst wieder mit dem neuen.", en: "The current token stops working at once. The program connects again only with the new one." }
+pub const NEW_ADDRESS_TEXT: lang.Text = lang.Text { de: "Die bisherige Adresse gilt sofort nicht mehr. Trag die neue in dem Dienst ein, der sie benutzt.", en: "The current address stops working at once. Enter the new one in the service that uses it." }
+pub const TOKEN_NOW: lang.Text = lang.Text { de: "Kopiere das Token jetzt: Es wird nur dieses eine Mal angezeigt. Wer es hat, kann als dieser Bot lesen und schreiben.", en: "Copy the token now: it is shown only this once. Whoever has it can read and write as this bot." }
+pub const ADDRESS_NOW: lang.Text = lang.Text { de: "Kopiere die Adresse jetzt: Sie wird nur dieses eine Mal angezeigt. Wer sie hat, kann in den Kanal schreiben.", en: "Copy the address now: it is shown only this once. Whoever has it can post in the channel." }
+pub const COPY_TOKEN: lang.Text = lang.Text { de: "Token kopieren", en: "Copy token" }
+pub const COPY_ADDRESS: lang.Text = lang.Text { de: "Adresse kopieren", en: "Copy address" }
+pub const DELETE_BOT_TEXT: lang.Text = lang.Text { de: "Das Token gilt sofort nicht mehr. Die Nachrichten des Bots bleiben stehen.", en: "The token stops working at once. The bot's messages stay." }
+pub const DELETE_HOOK_TEXT: lang.Text = lang.Text { de: "Die Adresse gilt sofort nicht mehr. Die Nachrichten des Webhooks bleiben stehen.", en: "The address stops working at once. The webhook's messages stay." }
+pub const CALLS: lang.Text = lang.Text { de: "Erwähnungen erlauben", en: "Allow mentions" }
+pub const CALLS_HINT: lang.Text = lang.Text { de: "@everyone, @here und Rollen in seinen Nachrichten benachrichtigen Mitglieder. Einzelne Personen erreicht er immer.", en: "@everyone, @here and roles in its messages notify members. It always reaches single people." }
+pub const CALLS_NOT: lang.Text = lang.Text { de: "Das kann nur einschalten, wer selbst alle erwähnen darf.", en: "Only someone who may mention everyone can turn this on." }
+pub const TOKEN_NOT: lang.Text = lang.Text { de: "Dieser Bot darf mehr als du oder sieht Kanäle, die du nicht siehst. Ein neues Token bekommt nur, wer mindestens so viel darf.", en: "This bot may do more than you, or sees channels you do not see. Only someone with at least its permissions gets a new token." }
+pub const ADDRESS_NOT: lang.Text = lang.Text { de: "Dieser Webhook darf alle erwähnen. Eine neue Adresse bekommt nur, wer das selbst darf.", en: "This webhook may mention everyone. Only someone who may do that gets a new address." }
+pub const BOTS_FULL: lang.Text = lang.Text { de: "Dieser Server hat schon 10 Bots. Lösche zuerst einen.", en: "This server already has 10 bots. Delete one first." }
+pub const HOOKS_FULL: lang.Text = lang.Text { de: "Hier passen keine Webhooks mehr hin. Lösche zuerst einen.", en: "There is no room for another webhook here. Delete one first." }
+
+pub fn count(l: model.Language, n: u64, most: u64) -> str { match l { .German => "$n von $most", .English => "$n of $most" } }
+pub fn made(l: model.Language, by: str, date: str) -> str {
+    if by.is_empty() { return match l { .German => "Erstellt am $date", .English => "Created on $date" } }
+    match l { .German => "Erstellt von $by am $date", .English => "Created by $by on $date" }
+}
+pub fn used(l: model.Language, when: str) -> str { match l { .German => "Token zuletzt benutzt: $when", .English => "Token last used: $when" } }
+pub fn ends_in(l: model.Language, end: str) -> str { match l { .German => "Adresse endet auf $end", .English => "Address ends in $end" } }
+pub fn edit(l: model.Language, name: str) -> str { match l { .German => "$name bearbeiten", .English => "Edit $name" } }
+pub fn new_token(l: model.Language, name: str) -> str { match l { .German => "Neues Token für $name", .English => "New token for $name" } }
+pub fn new_address(l: model.Language, name: str) -> str { match l { .German => "Neue Adresse für $name", .English => "New address for $name" } }
+pub fn token_of(l: model.Language, name: str) -> str { match l { .German => "Token von $name", .English => "Token of $name" } }
+pub fn address_of(l: model.Language, name: str) -> str { match l { .German => "Adresse von $name", .English => "Address of $name" } }
+pub fn delete(l: model.Language, name: str) -> str { match l { .German => "$name löschen", .English => "Delete $name" } }

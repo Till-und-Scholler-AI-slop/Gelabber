@@ -1,0 +1,146 @@
+/// The live connections of bots. Their programs speak a protocol of their own, which `srv.bots` reads
+/// and writes. Here is who listens to which room, and the numbers by which a program that was away
+/// learns what it missed.
+namespace srv.live
+
+/// Connections of one bot at once.
+pub const GATES_MOST: u64 = 16
+/// How often a bot is asked for a sign of life, and how long it may stay silent.
+pub const GATE_BEAT_MS: i64 = 15_000
+pub const GATE_SILENCE_MS: i64 = 30_000
+/// How many events of a room are kept for bots that come back, and for how long after the last one left.
+pub const FEED_KEPT: u64 = 128
+priv const FEED_WAITS_MS: i64 = 300_000
+
+/// Why a bot's connection ends. Programs act on these numbers and words.
+@derive(Copy, Eq, Show)
+pub enum Shut { NewToken, Deleted, TooMany, Silent }
+
+pub fn Shut.code(s: Shut) -> u16 { match s { .NewToken | .Deleted => 4401, .TooMany => 4429, .Silent => 1001 } }
+pub fn Shut.word(s: Shut) -> str { match s { .NewToken => "signed_out", .Deleted => "deleted", .TooMany => "too_many_connections", .Silent => "" } }
+
+priv struct Gate { conn: u64, bot: model.Id<model.User>, rooms: Set<model.Id<model.Room>>, heard_ms: i64, asked_ms: i64 }
+
+/// The events of one room since a bot first listened to it. `name` is another one each time the count starts anew.
+priv struct Feed { name: str, texts: Tail<Cry>, left_ms: i64 }
+
+/// An event as a JSON object without its end: the number comes there.
+priv struct Cry { audience: Audience, text: str }
+
+/// `counted` is false for what a bot that was away does not hear of.
+priv struct News { room: model.Id<model.Room>, cry: Cry, counted: bool }
+
+pub struct Gates {
+    priv open: Vec<Gate> = []
+    priv feeds: Map<model.Id<model.Room>, Feed> = Map.new()
+    priv news: Vec<News> = []
+}
+
+/// Where a bot stands in a room. `missed` are whole texts; `gap` says that they are not all.
+pub struct Followed { n: u64, name: str, missed: Vec<str>, gap: bool }
+
+/// Opens a connection for a bot, or shuts it at once when the bot has too many.
+pub fn World.open_gate(mut w: World, conn: u64, bot: model.Id<model.User>) needs { std.sys.Clock } {
+    let open: u64 = 0
+    for g in w.gates.open { if g.bot == bot { open += 1 } }
+    if open >= GATES_MOST {
+        shut(mut w, conn, .TooMany)
+        return
+    }
+    let now = now_ms()
+    w.gates.open.push(Gate { conn, bot, rooms: Set.new(), heard_ms: now, asked_ms: now })
+}
+
+pub fn World.leave_gate(mut w: World, conn: u64) { w.gates.open.retain({ g => g.conn != conn }) }
+
+/// Ends every connection of a bot.
+pub fn World.shut_gates(mut w: World, bot: model.Id<model.User>, why: Shut) {
+    for g in w.gates.open { if g.bot == bot { shut(mut w, g.conn, why) } }
+    w.gates.open.retain({ g => g.bot != bot })
+}
+
+priv fn shut(mut w: World, conn: u64, why: Shut) { w.out.push(.Close { conn, code: why.code(), reason: why.word() }) }
+
+/// Sends a bot one text.
+pub fn World.say(mut w: World, conn: u64, move text: str) { w.out.push(.Text { conn, text }) }
+
+/// The bot said something.
+pub fn World.gate_spoke(mut w: World, conn: u64) needs { std.sys.Clock } {
+    let now = now_ms()
+    for i in 0..w.gates.open.len() { if w.gates.open[i].conn == conn { w.gates.open[i].heard_ms = now } }
+}
+
+/// The bot listens to a room from now on. The caller asked whether it sees it. `after` is the last
+/// number it knows, and the count that belongs to.
+pub fn World.follow(mut w: World, conn: u64, room: model.Id<model.Room>, after: Option<(u64, str)>) -> Followed needs { std.sys.Random } {
+    if !w.gates.feeds.contains(room) { w.gates.feeds.insert(room, Feed { name: secret(), texts: Tail.new(FEED_KEPT), left_ms: 0 }) }
+    let bot: Option<model.Id<model.User>> = .None
+    for i in 0..w.gates.open.len() {
+        if w.gates.open[i].conn != conn { continue }
+        let _ = w.gates.open[i].rooms.insert(room)
+        bot = .Some(w.gates.open[i].bot)
+    }
+    let out = Followed { n: 0, name: "", missed: [], gap: false }
+    let .Some(feed) = w.gates.feeds.get_view(room) else { return out }
+    out.name = feed.name.clone()
+    out.n = feed.texts.end()
+    let .Some((n, name)) = after else { return out }
+    if !name.is_empty() && name != feed.name || n > out.n || n < out.n && feed.texts.get(n) is .None {
+        out.gap = true
+        return out
+    }
+    for at in n..out.n {
+        if feed.texts.get(at) is .Some(c) && bot is .Some(b) && hears(w, b, c.audience) { out.missed.push(sealed(c.text, at + 1, feed.name)) }
+    }
+    out
+}
+
+pub fn World.unfollow(mut w: World, conn: u64, room: model.Id<model.Room>) {
+    for i in 0..w.gates.open.len() { if w.gates.open[i].conn == conn { let _ = w.gates.open[i].rooms.remove(room) } }
+}
+
+/// Whether some bot listens to a room, or did a moment ago.
+pub fn World.has_feed(w: World, room: model.Id<model.Room>) -> bool { w.gates.feeds.contains(room) }
+
+/// Tells the bots in a room something once the command has succeeded. `text` is an object without its last `}`.
+pub fn World.cry(mut w: World, room: model.Id<model.Room>, move audience: Audience, move text: str, counted: bool) { w.gates.news.push(News { room, cry: Cry { audience, text }, counted }) }
+
+priv fn sealed(text: str, n: u64, name: str) -> str { "$text,\"n\":$n,\"ep\":\"$name\"}" }
+
+/// Gives the bots what the command that just succeeded had for them.
+priv fn deliver_to_gates(mut w: World) {
+    for g in w.gates.open { if !w.programs.contains(g.bot) { shut(mut w, g.conn, .Deleted) } }
+    w.gates.open.retain({ g => w.programs.contains(g.bot) })
+    for x in move std.mem.replace(mut w.gates.news, []) {
+        let text = "${x.cry.text}}"
+        if x.counted {
+            let _ = w.gates.feeds.modify(x.room, { mut f =>
+                f.texts.push(x.cry.clone())
+                text = sealed(x.cry.text, f.texts.end(), f.name)
+            })
+        }
+        for g in w.gates.open { if g.rooms.contains(x.room) && hears(w, g.bot, x.cry.audience) { w.out.push(.Text { conn: g.conn, text: text.clone() }) } }
+    }
+}
+
+/// Once a second. Ends silent connections, and returns those, each with its bot, that have to be asked for a sign of life.
+pub fn World.gates_due(mut w: World, now: i64) -> Vec<(u64, model.Id<model.User>)> {
+    let due: Vec<(u64, model.Id<model.User>)> = []
+    for i in 0..w.gates.open.len() {
+        if now - w.gates.open[i].heard_ms >= GATE_SILENCE_MS { shut(mut w, w.gates.open[i].conn, .Silent) } else if now - w.gates.open[i].asked_ms >= GATE_BEAT_MS {
+            w.gates.open[i].asked_ms = now
+            due.push((w.gates.open[i].conn, w.gates.open[i].bot))
+        }
+    }
+    w.gates.open.retain({ g => now - g.heard_ms < GATE_SILENCE_MS })
+    for room in w.gates.feeds.keys() {
+        let used = w.gates.open.any({ g => g.rooms.contains(room) })
+        let old = false
+        let _ = w.gates.feeds.modify(room, { mut f =>
+            if used { f.left_ms = 0 } else if f.left_ms == 0 { f.left_ms = now }
+            old = !used && now - f.left_ms >= FEED_WAITS_MS
+        })
+        if old { let _ = w.gates.feeds.remove(room) }
+    }
+    due
+}

@@ -245,6 +245,7 @@ priv fn load(mut w: World) needs { sql.Db } fails { sql.Error } {
     load_blocked(mut w)?
     for r in move sql"SELECT id, kind, name, server, parent, place, seen_by, used_by, topic, warning, starter, gallery, most, quality FROM rooms WHERE kind <> 'gone'".query_as<model.Room>()? { w.rooms.insert(r.id, move r) }
     for id in w.servers.keys() { w.judge(id) }
+    load_programs(mut w)?
     load_bonds(mut w)?
     load_circles(mut w)?
     w.touched = false
@@ -333,6 +334,7 @@ pub fn World.put_server(mut w: World, s: model.Server) needs { sql.Db } fails { 
 
 /// Ends a server with everything in it.
 pub fn World.drop_server(mut w: World, id: model.Id<model.Server>) needs { sql.Db } fails { sql.Error } {
+    for user in w.programs.keys() { if w.programs.lookup(user) is .Some(p) && p.server == id { w.end_program(user)? } }
     for r in w.rooms.values_view() { if r.server == .Some(id) { bury(r.id)? } }
     let _ = sql"DELETE FROM servers WHERE id = $id".exec()?
     w.touched = true
@@ -420,6 +422,7 @@ pub fn World.drop_room(mut w: World, id: model.Id<model.Room>) needs { sql.Db } 
         if x.kind == .Post { w.drop_room(x.id)? } else { w.put_room(model.Room { parent: .None, ..x.clone() })? }
     }
     if r.server is .Some(s) && w.servers.get_view(s) is .Some(c) && c.board.away is .Some(a) && a.room == id { w.put_board(model.Board { away: .None, ..c.board.clone() })? }
+    w.end_hooks(id)?
     bury(id)?
     w.touched = true
     let _ = w.rooms.remove(id)

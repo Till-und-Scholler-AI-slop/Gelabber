@@ -46,6 +46,9 @@ pub struct Message {
     pinned_ms: Option<i64> = .None
     @std.Json(omit_empty: true)
     poll: Option<Poll> = .None
+    /// A webhook wrote it, under this name or, when it is empty, under its own.
+    @std.Json(omit_empty: true)
+    hook: Option<str> = .None
 }
 
 /// A poll, a forwarded message or a line of the app does not change.
@@ -58,6 +61,9 @@ pub struct Message.Original {
     what: Message.Shape
     @std.Json(omit_empty: true)
     author: Option<Id<User>> = .None
+    /// As in `Message`.
+    @std.Json(omit_empty: true)
+    hook: Option<str> = .None
     @std.Json(omit_empty: true)
     text: str = ""
 }

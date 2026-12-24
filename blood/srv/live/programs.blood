@@ -1,0 +1,83 @@
+/// Accounts that belong to a server and not to a person: bots and webhooks. What they are called and
+/// look like stands with the people, so that a message has an author like any other.
+namespace srv.live
+
+/// `room` is there for a webhook: the one channel it writes into. It is no member. A bot is one, and
+/// its roles say what it may do.
+@derive(Eq, Show)
+pub struct Program { server: model.Id<model.Server>, room: Option<model.Id<model.Room>> = .None, calls: bool = false }
+
+/// The row outlives the program: its messages name it for as long as they stand. `ended` ones do nothing any more.
+pub fn program_tables() -> store.Tables {
+    store.Tables {
+        subject: "programs"
+        steps: [
+            """
+            CREATE TABLE programs(
+                user INTEGER PRIMARY KEY REFERENCES people(id) ON DELETE CASCADE, server INTEGER REFERENCES servers(id) ON DELETE SET NULL,
+                room INTEGER, calls INTEGER NOT NULL DEFAULT 0, ended INTEGER NOT NULL DEFAULT 0
+            );
+            CREATE INDEX programs_server ON programs(server);
+            """
+        ]
+    }
+}
+
+@derive(sql.Row)
+priv struct ProgramRow { user: model.Id<model.User>, server: model.Id<model.Server>, room: Option<model.Id<model.Room>>, calls: bool }
+
+priv fn load_programs(mut w: World) needs { sql.Db } fails { sql.Error } {
+    w.programs = Map.new()
+    for p in sql"SELECT user, server, room, calls FROM programs WHERE ended = 0 AND server IS NOT NULL".query_as<ProgramRow>()? {
+        w.programs.insert(p.user, Program { server: p.server, room: p.room, calls: p.calls })
+    }
+}
+
+/// Makes the account of a program, or changes it.
+pub fn World.put_program(mut w: World, u: model.User, p: Program) needs { sql.Db } fails { sql.Error } {
+    if w.people.get_view(u.id) != .Some(u) { w.put_person(u)? }
+    let _ = sql"INSERT INTO programs(user, server, room, calls) VALUES(${u.id}, ${p.server}, ${p.room}, ${p.calls}) ON CONFLICT(user) DO UPDATE SET calls = excluded.calls".exec()?
+    w.touched = true
+    w.programs.insert(u.id, p.clone())
+}
+
+/// Whether this is a webhook, which nobody can call.
+pub fn World.is_hook(w: World, user: model.Id<model.User>) -> bool { w.programs.lookup(user) is .Some(p) && p.room.is_some() }
+
+/// The programs of a server: its bots, or its webhooks.
+pub fn World.programs_of(w: World, server: model.Id<model.Server>, hooks: bool) -> Vec<model.Id<model.User>> {
+    w.programs.keys_view().to_vec().filter({ u => w.programs.get_view(u) is .Some(p) && p.server == server && p.room.is_some() == hooks })
+}
+
+/// Nobody uses it any more. Its name stays for what it wrote.
+pub fn World.end_program(mut w: World, user: model.Id<model.User>) needs { sql.Db } fails { sql.Error } {
+    let .Some(p) = w.programs.lookup(user) else { return }
+    if p.room is .None { w.drop_member(p.server, user)? }
+    let _ = sql"UPDATE programs SET ended = 1 WHERE user = $user".exec()?
+    w.touched = true
+    let _ = w.programs.remove(user)
+    if w.people.get_cloned(user) is .Some(u) && u.picture is .Some(file) {
+        store.drop_file(file)?
+        w.put_person(model.User { picture: .None, ..u })?
+    }
+}
+
+/// The room goes with everything that was written in it, so nothing needs the name of its webhooks for long.
+fn World.end_hooks(mut w: World, room: model.Id<model.Room>) needs { sql.Db } fails { sql.Error } {
+    for user in w.programs.keys() {
+        if !(w.programs.lookup(user) is .Some(p) && p.room == .Some(room)) { continue }
+        w.end_program(user)?
+        let _ = sql"UPDATE programs SET server = NULL WHERE user = $user".exec()?
+    }
+}
+
+/// Programs whose server or channel is gone. The caller takes those out that no message names any more.
+pub fn programs_left() -> Vec<model.Id<model.User>> needs { sql.Db } fails { sql.Error } {
+    store.ids<model.User>(sql"SELECT user AS id FROM programs WHERE server IS NULL LIMIT 100")?
+}
+
+pub fn World.forget_program(mut w: World, user: model.Id<model.User>) needs { sql.Db } fails { sql.Error } {
+    let _ = sql"DELETE FROM people WHERE id = $user".exec()?
+    w.touched = true
+    let _ = w.people.remove(user)
+}

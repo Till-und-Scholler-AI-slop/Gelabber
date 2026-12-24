@@ -319,7 +319,7 @@ fn line(c: app.base.Core, h: model.Search.Hit, words: mark.Search, placed: bool)
     let server: Option<model.Id<model.Server>> = match c.room_at(h.room) { .Some(r) => r.server, .None => .None }
     let plain = c.plain(h.text, server)
     let text = if plain.is_empty() { std.text.join(h.files, ", ") } else { plain }
-    app.hits.Line { room: h.room, id: h.id, author: h.author, made_ms: h.made_ms, text: text.clone(), place: if placed { c.place_of(h.room) } else { "" }, marks: words.marks(text) }
+    app.hits.Line { room: h.room, id: h.id, author: h.author, made_ms: h.made_ms, text: text.clone(), place: if placed { c.place_of(h.room) } else { "" }, marks: words.marks(text), hook: h.hook.clone() }
 }
 
 pub fn shortcuts(s: State, c: app.base.Core) -> Vec<app.base.Short<Msg>> {

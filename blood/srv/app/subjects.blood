@@ -10,6 +10,7 @@ priv fn tables() -> Vec<store.Tables> {
     all.push(srv.live.tables())
     all.push(srv.live.bond_tables())
     all.push(srv.live.circle_tables())
+    all.push(srv.live.program_tables())
     all.push(srv.accounts.tables())
     all.push(srv.post.tables())
     all.push(srv.people.tables())
@@ -29,6 +30,7 @@ priv fn tables() -> Vec<store.Tables> {
     all.push(srv.operator.tables())
     all.push(srv.looks.tables())
     all.push(srv.messages.tables())
+    all.push(srv.bots.tables())
     all
 }
 
@@ -79,6 +81,8 @@ priv fn handle(mut w: srv.live.World, who: srv.live.Actor, move cmd: model.Comma
         .Gif(c) => srv.gifs.handle(mut w, who, move c)?
         .Drawing(c) => srv.whiteboard.handle(mut w, who, move c)?
         .Look(c) => srv.looks.handle(mut w, who, move c)?
+        .Bot(c) => srv.bots.handle(mut w, who, move c)?
+        .Hook(c) => srv.bots.handle_hooks(mut w, who, move c)?
     }
 }
 
@@ -95,6 +99,7 @@ priv fn only_reads(cmd: model.Command) -> bool {
         .Operator(_) => true
         .Later(.Read) => true
         .Poll(.Voters { .. }) => true
+        .Bot(.List { .. }) | .Hook(.List { .. }) => true
         _ => false
     }
 }
@@ -128,9 +133,10 @@ priv fn newest(w: srv.live.World, who: srv.live.Actor) -> Vec<model.Message> nee
 }
 
 /// What a command told, before it is kept. A subject takes what it knows and may tell more.
-priv fn hear(mut w: srv.live.World, event: model.Event) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+priv fn hear(mut w: srv.live.World, audience: srv.live.Audience, event: model.Event) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
     srv.notify.hear(mut w, event)?
     srv.search.hear(event)?
+    srv.bots.hear(mut w, audience, event)?
 }
 
 /// What to do with the body of a request. None when no subject knows better.
@@ -189,6 +195,7 @@ priv fn tick(mut w: srv.live.World) needs { sql.Db, std.sys.Clock, std.sys.Fs } 
     srv.contact.tick(mut w)?
     srv.operator.tick(mut w)?
     srv.push.tick(mut w)?
+    srv.bots.tick(mut w)?
     srv.pages.load(mut w)
 }
 
@@ -200,6 +207,7 @@ priv fn every_second(mut w: srv.live.World, now_ms: i64) needs { sql.Db, std.sys
     srv.calls.beat(mut w, now_ms)?
     srv.push.beat(mut w)?
     srv.accounts.beat(mut w, now_ms)?
+    srv.bots.beat(mut w, now_ms)?
 }
 
 /// What the archive of a person holds. A subject that keeps something of a person adds a line, and

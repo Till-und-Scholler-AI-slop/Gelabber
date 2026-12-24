@@ -37,7 +37,7 @@ test "OPS-171 a failed backup is told and tried again an hour later, and the old
     provide { std.sys.Clock.Test, std.sys.MemFs, std.sys.Stdio.Null, sql.sqlite.Open("/data/gelabber.db", trusted: true), store.Single, srv.live.Dice } {
         std.sys.Fs.make_dir_all("/data/files")?
         store.prepare()?
-        store.bring_up([store.tables(), srv.live.setup_tables(), srv.live.tables(), srv.live.blocked_tables(), srv.live.bond_tables(), srv.live.circle_tables()])?
+        store.bring_up([store.tables(), srv.live.setup_tables(), srv.live.tables(), srv.live.blocked_tables(), srv.live.bond_tables(), srv.live.circle_tables(), srv.live.program_tables()])?
         let w = srv.live.World.open(srv.live.Settings {})?
         // A file stands where the folder should be.
         std.sys.write_text("/backups", "x")?

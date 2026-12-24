@@ -127,18 +127,26 @@ pub fn draw_people_button(c: app.base.Core, mut b: view.Build<Msg>) {
 
 pub fn draw_people(c: app.base.Core, mut b: view.Build<Msg>) {
     let .Some(id) = c.server else { return }
-    let people = people_of(c, id)
-    b.words(.Heading, "people-title", lang.servers.member_count(c.language, people.len()))
-    b.enter(view.Node { kind: .List, look: "people-list", label: c.t(lang.servers.MEMBERS) })
+    let all = people_of(c, id)
+    let people = all.filter({ p => !p.bot })
+    let bots = all.filter({ p => p.bot })
+    draw_group(c, people, lang.servers.member_count(c.language, people.len()), c.t(lang.servers.MEMBERS), mut b)
+    if !bots.is_empty() { draw_group(c, bots, c.t(lang.bots.BOTS), c.t(lang.bots.BOTS), mut b) }
+}
+
+fn draw_group(c: app.base.Core, people: Vec<model.User>, title: str, label: str, mut b: view.Build<Msg>) {
+    b.words(.Heading, "people-title", title)
+    b.enter(view.Node { kind: .List, look: "people-list", label: label.clone() })
     for p in people {
         let more = b.opens(.Context, app.base.person_menu(p.id))
         b.enter(view.Node { kind: .Item, look: "person-item", key: view.mix(p.id.n.to_u64(), 1) | 1, on: [more] })
         let card = b.opens(.Press, app.base.person_card(p.id))
         b.enter(view.Node { kind: .Button, look: "person", on: [card] })
-        kit.face(mut b, kit.Face { presence: .Some(app.people.dot(c.social.presence(p.id))), ..c.face(p.id, 32) })
+        // A program is not there or away.
+        kit.face(mut b, kit.Face { presence: if p.bot { .None } else { .Some(app.people.dot(c.social.presence(p.id))) }, ..c.face(p.id, 32) })
         b.el(.Col, "grow") { mut b =>
             b.words(.Para, "person-name", c.person(p.id))
-            b.words(.Para, "person-user", app.people.under(c, p.id))
+            b.words(.Para, "person-user", if p.bot { c.t(lang.bots.BOT) } else { app.people.under(c, p.id) })
         }
         b.leave()
         b.leave()

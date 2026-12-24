@@ -147,7 +147,8 @@ pub fn draw_pins(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
 fn pinned(c: app.base.Core, m: model.Message, mut b: view.Build<Msg>) {
     b.enter(view.Node { kind: .Item, look: "pinned", key: m.id.n.to_u64() })
     b.el(.Row, "message-head") { mut b =>
-        b.words(.Para, "message-name", c.person(m.author))
+        b.words(.Para, "message-name", c.writer(m.author, m.hook))
+        if c.kind_of(m.author, m.hook) is .Some(kind) { kit.chip(mut b, kind) }
         let at = lang.Moment.at(m.made_ms, c.zone_min)
         b.enter(view.Node { kind: .Time, look: "message-time", label: at.full(c.language) })
         b.run(at.day_name(c.language, lang.Moment.at(c.now_ms, c.zone_min)))

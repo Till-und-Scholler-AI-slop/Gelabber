@@ -1,0 +1,326 @@
+namespace srv.bots
+
+test "SRV-213 a manager makes a bot, sees its token once, and the server keeps nothing but a hash of it" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let (till, rafi, eva, server) = (s.till.clone(), s.rafi.clone(), s.eva.clone(), s.server)
+        assert (try give(mut s, eva, .Bot(.Add { key: "a", server, name: "Wetter" }))) == .Err(.Denied(.Lacks(.ManageServer)))
+        assert (try give(mut s, rafi, .Bot(.Add { key: "a", server, name: " " }))) == .Err(.Bad { field: .Name, why: .Empty })
+        let .Yes(.Bot(.Token { bot, token })) = give(mut s, rafi, .Bot(.Add { key: "a", server, name: " Wetter " }))? else { assert false }
+        assert token.len() == 43 && !is_stored(token)? && is_stored(stamp(token))?
+        assert s.world.people.lookup(bot) is .Some(u) && u.bot && u.name == "Wetter"
+        assert s.world.member(server, bot) is .Some(m) && m.roles.is_empty()
+        assert log(s)?[0].action == .BotAdded && log(s)?[0].by == rafi.user && log(s)?[0].name == "Wetter"
+        // The answer got lost and the client asks again: one bot, and the token of the second answer works.
+        let .Yes(.Bot(.Token { bot: same, token: second })) = give(mut s, rafi, .Bot(.Add { key: "a", server, name: "Wetter" }))? else { assert false }
+        assert same == bot && who(s.world, token)? == .None && who(s.world, second)? is .Some(a) && a.user == bot
+        for i in 1..model.BOTS_MOST { let _ = robot(mut s, "Bot $i")? }
+        assert (try give(mut s, till, .Bot(.Add { key: "z", server, name: "One more" }))) == .Err(.Denied(.TooMany))
+    }
+}
+
+test "SRV-214 a manager sees who made a bot and when, and when a program last used the token" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let (rafi, eva, server, till) = (s.rafi.clone(), s.eva.clone(), s.server, s.till.clone())
+        let b = robot(mut s, "Wetter")?
+        let made = srv.live.now_ms()
+        let listed: Vec<Option<i64>> = []
+        for wait in [0i64, 60_000, USED_STEP_MS] {
+            later(wait)
+            if wait > 0 { assert get(mut s, b, "/api/servers").status == 200 }
+            let .Yes(.Bot(.All { bots, people })) = give(mut s, rafi, .Bot(.List { server }))? else { assert false }
+            assert bots.len() == 1 && bots[0].user == b.user && bots[0].by == .Some(till.user) && bots[0].made_ms == made
+            assert people.any({ p => p.id == b.user }) && people.any({ p => p.id == till.user })
+            listed.push(bots[0].used_ms)
+        }
+        assert listed == [.None, .Some(made + 60_000), .Some(made + 60_000 + USED_STEP_MS)]
+        assert (try give(mut s, eva, .Bot(.List { server }))) == .Err(.Denied(.Lacks(.ManageServer)))
+    }
+}
+
+test "SRV-215 a manager who stands above a bot renames it and gives it a picture" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let (till, rafi, eva, server) = (s.till.clone(), s.rafi.clone(), s.eva.clone(), s.server)
+        let b = robot(mut s, "Wetter")?
+        let _ = s.heard(eva)?
+        assert give(mut s, rafi, .Bot(.Rename { bot: b.user, name: " Klima " }))? == .Yes(.Done)
+        assert s.heard(eva)?.any({ e => e is .Account(.Changed(u)) && u.id == b.user && u.name == "Klima" })
+        let entry = log(s)?[0].clone()
+        assert entry.action == .BotChanged && entry.changes[0].old == .Text("Wetter") && entry.changes[0].new == .Text("Klima")
+        assert (try give(mut s, rafi, .Bot(.Rename { bot: b.user, name: "x".repeat(65) }))) == .Err(.Bad { field: .Name, why: .Long })
+        // An upload of the manager becomes the bot's own file.
+        let raw = model.File { id: model.Id<model.File> { n: 900 }, name: "b.png", mime: "image/png", size: 9, width: 800, height: 600 }
+        store.add_file(raw, rafi.user, 0)?
+        let put: model.Command = .Bot(.Picture { bot: b.user, file: raw.id, cut: .Some(model.Cut { x: 0, y: 0, w: 600 }) })
+        let .Later(.Cut { id, .. }) = give(mut s, rafi, put)? else { assert false }
+        assert give(mut s, rafi, put, .Some(.Cut { id, kept: jobs.Kept { look: upload.Look { mime: "image/jpeg", width: 256, height: 256 }, size: 7 } }))? == .Yes(.Done)
+        assert s.world.people.lookup(b.user) is .Some(u) && u.picture == .Some(model.Id<model.File> { n: id })
+        assert give(mut s, rafi, .Bot(.NoPicture { bot: b.user }))? == .Yes(.Done) && s.world.people.lookup(b.user) is .Some(u) && u.picture == .None
+        // With a role above Rafi's it is out of his reach.
+        let bot = srv.live.Actor { user: b.user, sign_in: model.Id<model.Account.SignIn> { n: 0 } }
+        let top = s.role("Top", [], [bot])?
+        let .Some(c) = s.world.servers.get_view(server) else { assert false }
+        let board = c.board.clone()
+        board.roles.sort_by { x, y => (x.id != top).cmp(y.id != top) }
+        s.world.act<()>(.None) { mut w => w.put_board(board)? }?
+        assert (try give(mut s, rafi, .Bot(.Rename { bot: b.user, name: "Mine" }))) is .Err(.Denied(_))
+        assert give(mut s, till, .Bot(.Rename { bot: b.user, name: "Sturm" }))? == .Yes(.Done)
+    }
+}
+
+test "SRV-216 roles decide what a bot sees and may do, as they do for people" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let b = robot(mut s, "Wetter")?
+        let room = s.text
+        let path = "/api/channels/${room.n}/messages"
+        // A new one holds what everybody holds.
+        assert send(mut s, b, .Post, path, "{\"content\":\"Sun\"}").status == 201
+        s.limit(room, [], [])?
+        assert get(mut s, b, path).status == 404
+        let bot = srv.live.Actor { user: b.user, sign_in: model.Id<model.Account.SignIn> { n: 0 } }
+        let seers = s.role("Seers", [], [bot])?
+        s.limit(room, [seers], [])?
+        assert get(mut s, b, path).status == 200
+        let server = s.server
+        s.world.act<()>(.None) { mut w => w.put_timeout(server, b.user, srv.live.now_ms() + 60_000)? }?
+        let got = send(mut s, b, .Post, path, "{\"content\":\"Rain\"}")
+        assert got.status == 403 && got.has("\"error\":\"timed_out\"") && got.has("\"until\":\"20")
+    }
+}
+
+test "SRV-217 a new token ends the old one and its connections at once, and only for whoever may do what the bot may" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let (till, rafi) = (s.till.clone(), s.rafi.clone())
+        let b = robot(mut s, "Wetter")?
+        let _ = s.world.act<model.Id<model.User>>(.None) { mut w => enter(mut w, 70, srv.live.Request { method: .Get, path: SOCKET, program: b.token.clone() })? }?
+        let _ = s.world.take_out()
+        let .Yes(.Bot(.Token { token, .. })) = give(mut s, rafi, .Bot(.Renew { bot: b.user }))? else { assert false }
+        assert s.world.take_out().contains(.Close { conn: 70, code: 4401, reason: "signed_out" })
+        let old = get(mut s, b, "/api/servers")
+        assert old.status == 401 && old.has("\"error\":\"unauthenticated\"")
+        assert get(mut s, Robot { user: b.user, token }, "/api/servers").status == 200 && log(s)?[0].action == .BotToken
+        // Rafi may not pin, and does not see a channel that the bot sees.
+        let bot = srv.live.Actor { user: b.user, sign_in: model.Id<model.Account.SignIn> { n: 0 } }
+        let pins = s.role("Pins", [.PinMessages], [bot])?
+        assert (try give(mut s, rafi, .Bot(.Renew { bot: b.user }))) is .Err(.Denied(_)) && give(mut s, till, .Bot(.Renew { bot: b.user }))? is .Yes(_)
+        let .Some(c) = s.world.servers.get_view(s.server) else { assert false }
+        let board = c.board.clone()
+        board.roles.retain { r => r.id != pins }
+        s.world.act<()>(.None) { mut w => w.put_board(board)? }?
+        assert give(mut s, rafi, .Bot(.Renew { bot: b.user }))? is .Yes(_)
+        s.limit(s.text, [], [b.user])?
+        assert (try give(mut s, rafi, .Bot(.Renew { bot: b.user }))) is .Err(.Denied(_))
+    }
+}
+
+test "SRV-218 a deleted bot is out at once, and what it wrote stays under its name" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let (till, rafi, eva, server, room) = (s.till.clone(), s.rafi.clone(), s.eva.clone(), s.server, s.text)
+        let b = robot(mut s, "Wetter")?
+        assert send(mut s, b, .Post, "/api/channels/${room.n}/messages", "{\"content\":\"Sun\"}").status == 201
+        let _ = s.world.act<model.Id<model.User>>(.None) { mut w => enter(mut w, 70, srv.live.Request { method: .Get, path: SOCKET, program: b.token.clone() })? }?
+        let _ = s.world.take_out()
+        assert (try give(mut s, eva, .Bot(.Delete { bot: b.user }))) is .Err(.Denied(_))
+        assert give(mut s, rafi, .Bot(.Delete { bot: b.user }))? == .Yes(.Done)
+        assert s.world.take_out().contains(.Close { conn: 70, code: 4401, reason: "deleted" })
+        assert get(mut s, b, "/api/servers").status == 401 && !srv.live.is_member(s.world, b.user, server) && log(s)?[0].action == .BotDeleted
+        s.world.act<()>(.None) { mut w => tick(mut w)? }?
+        let .Yes(.Message(.Page { messages, people, .. })) = give(mut s, till, .Message(.Read { room, part: .Newest }))? else { assert false }
+        assert messages[0].text == "Sun" && people.any({ p => p.id == messages[0].author && p.name == "Wetter" && p.bot })
+        assert (try give(mut s, rafi, .Bot(.Delete { bot: b.user }))) == .Err(.Missing)
+    }
+}
+
+test "SRV-220 only a token opens the API to a program, and only the routes for bots" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let (rafi, server) = (s.rafi.clone(), s.server)
+        let b = robot(mut s, "Wetter")?
+        assert get(mut s, b, "/api/servers").status == 200
+        for token in ["", "x", "${b.token}x", b.token[1..].clone(), stamp(b.token)] { assert get(mut s, Robot { user: b.user, token: "$token " }, "/api/servers").status == 401 }
+        let both = call(mut s, srv.live.Request { method: .Get, path: "/api/servers", token: "cookie", program: b.token.clone() })
+        assert both.status == 400 && both.has("\"error\":\"bad_request\"")
+        for path in ["/api/me", "/api/files/7", "/api/servers/${server.n}/invites", "/api/channels", "/nowhere"] {
+            let got = get(mut s, b, path)
+            assert got.status == 403 && got.has("\"error\":\"forbidden\"")
+        }
+        // The address of a webhook is no token.
+        let h = hooked(mut s, "Build")?
+        assert get(mut s, Robot { user: h.user, token: h.path.split("/")[4].clone() }, "/api/servers").status == 401
+        // It works on when its maker has left.
+        let .Yes(.Bot(.Token { token, .. })) = give(mut s, rafi, .Bot(.Add { key: "r", server, name: "Rest" }))? else { assert false }
+        s.world.act<()>(.None) { mut w => w.drop_member(server, rafi.user)? }?
+        later(400 * 86_400_000)
+        assert get(mut s, Robot { user: b.user, token }, "/api/servers").status == 200
+    }
+}
+
+test "SRV-221 a bot reads its one server with the channels it sees, the roles and the members" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let (server, text, voice, rafi) = (s.server, s.text, s.voice, s.rafi.clone())
+        let b = robot(mut s, "Wetter")?
+        s.limit(voice, [], [])?
+        let all = get(mut s, b, "/api/servers")
+        assert all.status == 200 && all.body.starts_with("[{\"id\":\"${server.n}\",\"name\":\"Home\"") && all.body.split("\"owner_id\"").len() == 2
+        let one = get(mut s, b, "/api/servers/${server.n}")
+        assert one.has("\"channels\":[{\"id\":\"${text.n}\"") && !one.has("${voice.n}") && one.has("\"kind\":\"text\"")
+        assert one.has("\"name\":\"Managers\",\"permissions\":[\"manage_server\"]")
+        assert one.has("{\"user_id\":\"${rafi.user.n}\",\"name\":\"rafi\"") && one.has("\"bot\":true") && one.has("\"role_ids\":[\"")
+        assert get(mut s, b, "/api/servers/12345").status == 404
+    }
+}
+
+test "SRV-222 a bot reads the history in pages from old to new" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let (rafi, room) = (s.rafi.clone(), s.text)
+        let _ = said(mut s, rafi, "before it came")?
+        later(1000)
+        let b = robot(mut s, "Wetter")?
+        let ids: Vec<i64> = []
+        for i in 0..5 { ids.push(said(mut s, rafi, "m$i")?.n) }
+        let path = "/api/channels/${room.n}/messages"
+        let last = get(mut s, b, path, "limit=2")
+        assert last.has("m3") && last.has("m4") && !last.has("m2") && last.has("\"has_more\":true") && (last.body.find("m3") ?? 0) < (last.body.find("m4") ?? 0)
+        let older = get(mut s, b, path, "limit=3&before=${ids[3]}")
+        assert older.has("m0") && older.has("m2") && !older.has("m3") && !older.has("before it came")
+        let newer = get(mut s, b, path, "limit=100&after=${ids[1]}")
+        assert !newer.has("m1") && newer.has("m2") && newer.has("m4") && newer.has("\"has_more\":false")
+        // What was there before it came needs "Read history".
+        assert get(mut s, b, path, "limit=100").has("before it came")
+        let .Some(c) = s.world.servers.get_view(s.server) else { assert false }
+        let board = c.board.clone()
+        board.base = board.base.with(.ReadHistory, false)
+        s.world.act<()>(.None) { mut w => w.put_board(board)? }?
+        let since = get(mut s, b, path, "limit=100")
+        assert since.has("m0") && !since.has("before it came")
+        for query in ["limit=0", "limit=101", "limit=x", "before=x", "after=-1", "before=${ids[0]}&after=${ids[1]}"] { assert get(mut s, b, path, query).status == 422 }
+        assert get(mut s, b, "/api/channels/99/messages").status == 404
+    }
+}
+
+test "SRV-223 MSG-223 a bot sends a message and an answer, and the same nonce never posts twice" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let (rafi, room) = (s.rafi.clone(), s.text)
+        let b = robot(mut s, "Wetter")?
+        let path = "/api/channels/${room.n}/messages"
+        let asked = said(mut s, rafi, "Weather?")?
+        let _ = s.heard(rafi)?
+        let nonce = "0b7d3a52-6d5e-4b8e-9d4f-2f3c1a7e9b10"
+        let body = "{\"content\":\"Sun for <@${rafi.user.n}>\",\"reply_to\":\"${asked.n}\",\"nonce\":\"$nonce\",\"tts\":false}"
+        let got = send(mut s, b, .Post, path, body)
+        assert got.status == 201 && got.has("\"channel_id\":\"${room.n}\"") && got.has("\"bot\":true") && got.has("\"nonce\":\"$nonce\"") && got.has("\"excerpt\":\"Weather?\"") && got.has("\"mentions\":[\"${rafi.user.n}\"]")
+        assert s.heard(rafi)?.any({ e => e is .Message(.New { message, .. }) && message.author == b.user && message.calls is .Some(c) && c.people == [rafi.user] })
+        assert id_in(send(mut s, b, .Post, path, body)) == id_in(got) && s.heard(rafi)?.is_empty()
+        for (sent, status, word) in [("{\"content\":\"\"}", 422u16, "required"), ("{}", 422, "required"), ("{\"content\":\"${"x".repeat(2001)}\"}", 422, "too_long"), ("hello", 400, "bad_request"), ("{\"content\":\"a\",\"nonce\":\"1\"}", 422, "nonce"), ("{\"content\":\"a\",\"reply_to\":\"x\"}", 422, "reply_to")] {
+            let no = send(mut s, b, .Post, path, sent)
+            assert no.status == status && no.has(word)
+        }
+        let server = s.server
+        s.world.act<()>(.None) { mut w =>
+            let .Some(c) = w.servers.get_view(server) else { return }
+            let board = c.board.clone()
+            board.base = board.base.with(.SendMessages, false)
+            w.put_board(board)?
+        }?
+        let no = send(mut s, b, .Post, path, "{\"content\":\"a\"}")
+        assert no.status == 403 && no.has("send_messages")
+    }
+}
+
+test "SRV-224 a bot edits and deletes its own messages and never those of others" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let (rafi, room) = (s.rafi.clone(), s.text)
+        let b = robot(mut s, "Wetter")?
+        let bot = srv.live.Actor { user: b.user, sign_in: model.Id<model.Account.SignIn> { n: 0 } }
+        let _ = s.role("Mods", [.ManageMessages], [bot])?
+        let other = said(mut s, rafi, "Mine")?
+        let own = id_in(send(mut s, b, .Post, "/api/channels/${room.n}/messages", "{\"content\":\"Sun\"}"))
+        let edited = send(mut s, b, .Patch, "/api/messages/$own", "{\"content\":\"Rain\"}")
+        assert edited.status == 200 && edited.has("\"content\":\"Rain\"") && edited.has("\"edited_at\":\"20")
+        for method in [srv.live.Method.Patch, .Delete] { assert send(mut s, b, method, "/api/messages/${other.n}", "{\"content\":\"Ha\"}").status == 403 }
+        assert send(mut s, b, .Delete, "/api/messages/$own").status == 204 && send(mut s, b, .Delete, "/api/messages/$own").status == 204
+        assert get(mut s, b, "/api/channels/${room.n}/messages").has("Mine")
+    }
+}
+
+test "SRV-225 a bot reacts to a message and takes its own reaction back" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let rafi = s.rafi.clone()
+        let b = robot(mut s, "Wetter")?
+        let m = said(mut s, rafi, "Weather?")?
+        let _ = give(mut s, rafi, .Message(.React { id: m, emoji: "👍" }))?
+        let path = "/api/messages/${m.n}/reactions/%F0%9F%91%8D"
+        let on = send(mut s, b, .Put, path)
+        assert on.status == 200 && on.has("{\"emoji\":\"👍\",\"user_ids\":[\"${rafi.user.n}\",\"${b.user.n}\"]}")
+        let off = send(mut s, b, .Delete, path)
+        assert off.status == 200 && off.has("\"user_ids\":[\"${rafi.user.n}\"]")
+        let no = send(mut s, b, .Put, "/api/messages/${m.n}/reactions/x")
+        assert no.status == 422 && no.has("\"emoji\":\"invalid\"")
+    }
+}
+
+test "SRV-226 a bot reads the pinned messages, and with the right to it pins and unpins" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let (rafi, room) = (s.rafi.clone(), s.text)
+        let b = robot(mut s, "Wetter")?
+        let m = said(mut s, rafi, "Rules")?
+        let pins = "/api/channels/${room.n}/pins"
+        assert send(mut s, b, .Put, "$pins/${m.n}").status == 403
+        let bot = srv.live.Actor { user: b.user, sign_in: model.Id<model.Account.SignIn> { n: 0 } }
+        let _ = s.role("Pins", [.PinMessages], [bot])?
+        assert send(mut s, b, .Put, "$pins/${m.n}").status == 204
+        let list = get(mut s, b, pins)
+        assert list.status == 200 && list.has("\"content\":\"Rules\"") && list.has("\"pinned_at\":\"20")
+        assert send(mut s, b, .Delete, "$pins/${m.n}").status == 204 && get(mut s, b, pins).has("\"pins\":[]")
+        assert send(mut s, b, .Put, "/api/channels/${s.voice.n}/pins/${m.n}").status == 404
+    }
+}
+
+test "a bot writes into a post whose id it knows and not into the forum itself, and hears when the post is closed" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let server = s.server
+        let b = robot(mut s, "Wetter")?
+        let forum: model.Id<model.Room> = s.world.new_id()
+        let post: model.Id<model.Room> = s.world.new_id()
+        s.world.act<()>(.None) { mut w =>
+            w.put_room(model.Room { id: forum, kind: .Forum, name: "ideas", server: .Some(server), place: 3 })?
+            w.put_room(model.Room { id: post, kind: .Post, name: "Snow", server: .Some(server), parent: .Some(forum) })?
+        }?
+        assert send(mut s, b, .Post, "/api/channels/${post.n}/messages", "{\"content\":\"Soon\"}").status == 201 && get(mut s, b, "/api/channels/${post.n}/messages").has("Soon")
+        assert send(mut s, b, .Post, "/api/channels/${forum.n}/messages", "{\"content\":\"Soon\"}").status == 403
+        assert refused(srv.live.Request { method: .Post, path: "/api/channels/7/messages" }, .Denied(.PostClosed), "") is .Json { status: 409, body, .. } && body.contains("\"error\":\"post_closed\"")
+    }
+}
+
+test "SRV-231 each bot has limits of its own with the numbers of a person" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let room = s.text
+        let b = robot(mut s, "Wetter")?
+        let other = robot(mut s, "Rest")?
+        s.world.set(.MessagesPerMinute, "3")?
+        let path = "/api/channels/${room.n}/messages"
+        for i in 0..3 { assert send(mut s, b, .Post, path, "{\"content\":\"m$i\"}").status == 201 }
+        let no = send(mut s, b, .Post, path, "{\"content\":\"m3\"}")
+        assert no.status == 429 && no.has("\"error\":\"rate_limited\"") && no.wait_ms > 0 && send(mut s, other, .Post, path, "{\"content\":\"mine\"}").status == 201
+        s.world.set(.ChangesPerMinute, "2")?
+        later(60_000)
+        // What fails counts too, and reading never does.
+        for _ in 0..2 { assert send(mut s, b, .Delete, "/api/messages/77").status == 204 }
+        assert send(mut s, b, .Delete, "/api/messages/77").status == 429 && get(mut s, b, path).status == 200
+        later(60_000)
+        assert send(mut s, b, .Post, path, "{\"content\":\"again\"}").status == 201
+    }
+}

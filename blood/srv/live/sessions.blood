@@ -32,7 +32,8 @@ priv struct Session {
 @derive(Eq, Show)
 pub enum Out {
     Text { conn: u64, text: str }
-    Close { conn: u64 }
+    /// The number and the word are for programs, which read them.
+    Close { conn: u64, code: u16 = 1000, reason: str = "" }
 }
 
 pub fn World.take_out(mut w: World) -> Vec<Out> { std.mem.replace(mut w.out, []) }
@@ -165,6 +166,7 @@ priv fn deliver(mut w: World) {
             hand(mut w, i, at ?? 0)
         }
     }
+    deliver_to_gates(mut w)
 }
 
 /// Makes the text of an event and gives its number in `texts`.

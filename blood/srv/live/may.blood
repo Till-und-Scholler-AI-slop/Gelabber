@@ -8,7 +8,13 @@ pub fn access(w: World, user: model.Id<model.User>, room: model.Id<model.Room>) 
     let .Some(r) = w.rooms.get_view(room) else { fail .Missing }
     let .Some(server) = r.server else { return private_access(w, user, r)? }
     let .Some(c) = w.servers.get_view(server) else { fail .Missing }
-    let .Some(s) = c.members.get_view(user) else { fail .Missing }
+    let .Some(s) = c.members.get_view(user) else {
+        // A webhook is no member. It exists in its one channel.
+        let .Some(p) = w.programs.lookup(user) else { fail .Missing }
+        if p.room != .Some(room) { fail .Missing }
+        if c.blocked is .Some(b) { fail .Blocked(b.clone()) }
+        return c.law.hook_access(r.kind, p.calls)
+    }
     if c.blocked is .Some(b) { fail .Blocked(b.clone()) }
     let ruled = if r.kind == .Post { r.parent ?? room } else { room }
     let .Some(rule) = w.rules.get_view(ruled) else { fail .Missing }
@@ -63,6 +69,52 @@ pub fn need_person(w: World, who: Actor, server: model.Id<model.Server>, user: m
             if u.bot { fail .Denied(.Bot) }
         }
     }
+}
+
+/// Refuses unless this person may change or delete a bot. Tells which server it is on.
+pub fn need_bot(w: World, who: Actor, bot: model.Id<model.User>) -> model.Id<model.Server> needs { std.sys.Clock } fails { model.Refusal } {
+    let (server, me, its) = bot_and(w, who, bot)?
+    me.check_bot(its, now_ms())?
+    server
+}
+
+/// The same for its token, which gives whoever has it all that the bot may do and see.
+pub fn need_token(w: World, who: Actor, bot: model.Id<model.User>) -> model.Id<model.Server> needs { std.sys.Clock } fails { model.Refusal } {
+    let (server, me, its) = bot_and(w, who, bot)?
+    let rooms: Vec<rights.Room> = []
+    for r in w.rooms_of(server) { if w.rules.get_view(r.id) is .Some(rule) { rooms.push(rule.to_owned()) } }
+    me.check_token(its, rooms, now_ms())?
+    server
+}
+
+priv fn bot_and(w: World, who: Actor, bot: model.Id<model.User>) -> (model.Id<model.Server>, rights.Member, rights.Member) fails { model.Refusal } {
+    let .Some(p) = w.programs.lookup(bot) else { fail .Missing }
+    if p.room.is_some() { fail .Missing }
+    (p.server, seat_of(w, who.user, p.server)?, seat_of(w, bot, p.server)?)
+}
+
+/// Refuses unless this person may change or delete a webhook.
+pub fn need_hook(w: World, who: Actor, hook: model.Id<model.User>) -> (model.Id<model.Server>, Program) needs { std.sys.Clock } fails { model.Refusal } {
+    let .Some(p) = w.programs.lookup(hook) else { fail .Missing }
+    let .Some(room) = p.room else { fail .Missing }
+    let _ = need_server(w, who, p.server, .Manage)?
+    let _ = access(w, who.user, room)?
+    (p.server, p)
+}
+
+/// Refuses unless this person may have the address of a webhook in this channel. With it they write there,
+/// and call everybody if it does.
+pub fn need_address(w: World, who: Actor, room: model.Id<model.Room>, calls: bool) -> model.Id<model.Server> needs { std.sys.Clock } fails { model.Refusal } {
+    let a = access(w, who.user, room)?
+    let .Some(r) = w.rooms.get_view(room) else { fail .Missing }
+    let .Some(server) = r.server else { fail .Missing }
+    let now = now_ms()
+    let _ = need_server(w, who, server, .Manage)?
+    if r.kind != .Text { fail .Denied(.WrongRoom) }
+    a.check(.Write(rights.Letter {}), now)?
+    a.check(.ShowPreviews, now)?
+    if calls { a.check(.MentionCrowd, now)? }
+    server
 }
 
 pub fn sees(w: World, user: model.Id<model.User>, room: model.Id<model.Room>) -> bool {

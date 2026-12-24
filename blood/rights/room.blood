@@ -89,6 +89,18 @@ pub fn Member.access(m: Member, r: Room) -> Access { m.access_as(r, r.kind) }
 /// The access to a post of this forum.
 pub fn Member.post_access(m: Member, forum: Room) -> Access { m.access_as(forum, .Post) }
 
+/// What a webhook may do in the one channel it writes into. It is no member and has no roles: a manager gave it
+/// this, and with `calls` also that it calls everybody. It reads nothing.
+pub fn Server.hook_access(s: Server, kind: model.RoomKind, calls: bool) -> Access {
+    Access {
+        kind, sees: !s.closed, held: model.Flags.of([.ViewChannels, .SendMessages, .EmbedLinks]).with(.MentionEveryone, calls), hold: Hold {}
+        listed: true, away: false, limit: 0, muted: false, deafened: false, history_from_ms: NEVER_MS
+    }
+}
+
+/// The end of the year 9999.
+priv const NEVER_MS: i64 = 253_402_300_799_000
+
 priv fn Member.access_as(m: Member, r: Room, kind: model.RoomKind) -> Access {
     Access {
         kind, sees: m.sees(r), held: m.held, hold: m.hold, listed: r.used_by.admits(m)

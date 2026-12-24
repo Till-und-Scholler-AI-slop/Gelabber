@@ -113,6 +113,9 @@ pub struct Fake {
     /// Reports to the operator as they came.
     reports: Vec<model.Report.Command> = []
     flags: Vec<(model.Id<model.Server>, model.Report.Flag)> = []
+    bots: Vec<(model.Id<model.Server>, model.Bot)> = []
+    hooks: Vec<Hooked> = []
+    priv secrets: u64 = 0
     notices: Vec<model.Report.Notice> = []
     /// While false every attempt to connect fails, and what is said gets lost.
     up: bool = true
@@ -260,7 +263,7 @@ pub fn Fake.answer(mut f: Fake, who: model.Id<model.User>, to: model.Id<model.Me
 
 fn Fake.original(f: Fake, id: model.Id<model.Message>) -> model.Message.Original {
     let .Some(m) = f.message(id) else { return model.Message.Original { id, what: .Deleted } }
-    model.Message.Original { id, what: if m.line.is_some() { .Line } else if m.text.is_empty() { .Picture } else { .Text }, author: .Some(m.author), text: mark.excerpt(m.text, mark.REPLY_MOST) }
+    model.Message.Original { id, what: if m.line.is_some() { .Line } else if m.text.is_empty() { .Picture } else { .Text }, author: .Some(m.author), hook: m.hook.clone(), text: mark.excerpt(m.text, mark.REPLY_MOST) }
 }
 
 pub fn Fake.message(f: Fake, id: model.Id<model.Message>) -> Option<model.Message> {
@@ -564,6 +567,8 @@ fn Fake.obey(mut f: Fake, c: model.Command) -> model.Reply fails { model.Refusal
     let key = match c {
         .Server(.Create { key, .. } | .AddRoom { key, .. }) => key.clone()
         .Role(.Add { key, .. } | .Copy { key, .. }) => key.clone()
+        .Bot(.Add { key, .. }) => key.clone()
+        .Hook(.Add { key, .. }) => key.clone()
         .Invite(.Make { key, .. }) => key.clone()
         .Contact(.Feedback(.Send { key, .. })) => key.clone()
         .Message(.Send { key, .. } | .Forward { key, .. }) => key.clone()
@@ -620,6 +625,8 @@ fn Fake.act(mut f: Fake, c: model.Command) -> model.Reply fails { model.Refusal 
         .Poll(p) => f.poll_act(me, p)?
         .Later(l) => f.later_act(me, l)?
         .Role(r) => f.role(me, r)?
+        .Bot(x) => f.bot_act(me, x)?
+        .Hook(x) => f.hook_act(me, x)?
         .Audit(.Read { server, by, kind, before }) => f.read_log(me, server, by, kind, before)?
         .Member(x) => f.member(me, x)?
         .Safety(x) => f.safety(me, x)?
