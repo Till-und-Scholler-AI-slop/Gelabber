@@ -48,6 +48,7 @@ pub fn send(mut w: srv.live.World, author: model.Id<model.User>, room: model.Id<
     m.files = store.attach(m.id, room, author, letter.files)?
     model.File.check_together(m.files, m.text, w.message_most().to_i64())?
     m.cards = cards_of(mut w, m)?
+    note_active(mut w, author, room)?
     tell_new(mut w, m, key, old)
     .Sent { message: m, notice: reach.notice }
 }
@@ -77,6 +78,10 @@ priv fn tell_new(mut w: srv.live.World, m: model.Message, key: str, old: Option<
 priv fn cards_of(mut w: srv.live.World, m: model.Message) -> Vec<model.Card> needs { sql.Db, std.sys.Clock } fails { sql.Error } {
     let may = (try srv.live.access(w, m.author, m.room)) is .Ok(a) && a.may(.ShowPreviews, srv.live.now_ms())
     srv.links.follow(mut w, m, may)?
+}
+
+priv fn note_active(mut w: srv.live.World, who: model.Id<model.User>, room: model.Id<model.Room>) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    if w.rooms.get_view(room) is .Some(r) && r.server is .Some(server) { w.note_active(server, who)? }
 }
 
 /// Copies a message into another room, in the name of who forwards it. A copy of a copy names the

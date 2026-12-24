@@ -56,6 +56,8 @@ pub enum News {
     /// draft does it for its own.
     Store
     Discard
+    /// Somebody wants to report this to the operator, or with `flag` show it to the moderators.
+    Report { about: model.Report.About, flag: bool }
     SignedOut
 }
 
@@ -120,6 +122,10 @@ pub struct Core {
     /// The address of the installation. Links to its servers and channels start with it.
     public: str = ""
     histories: Map<model.Id<model.Room>, History> = Map.new()
+    /// While a manager looks at a server as the holder of a role.
+    viewed_as: Option<ViewedAs> = .None
+    /// How many messages wait for the moderators of a server, where this person is one.
+    flags: Map<model.Id<model.Server>, i64> = Map.new()
 
     /// Only rooms with something new. `badge` says what a list shows.
     unread: Map<model.Id<model.Room>, model.Unread> = Map.new()
@@ -195,8 +201,20 @@ pub fn Core.choose(mut c: Core, key: str, on: bool) { c.save(key, if on { "yes" 
 
 pub fn Core.t(c: Core, text: lang.Text) -> str { text.to(c.language) }
 
+/// Day and time as somebody reads them who knows which day it is: "18:40" today, else with the date.
+pub fn Core.when(c: Core, ms: i64) -> str {
+    let at = lang.Moment.at(ms, c.zone_min)
+    if at.day_number == lang.Moment.at(c.now_ms, c.zone_min).day_number { at.clock() } else { at.full(c.language) }
+}
+
 /// Sends a command. The answer comes as `News.Yes` or `News.No`; without a connection it waits.
-pub fn Core.ask(mut c: Core, move command: model.Command) { c.link.ask(c.now_ms, move command, mut c.fx) }
+pub fn Core.ask(mut c: Core, move command: model.Command) {
+    if c.viewed_as.is_some() && !only_reads(command) {
+        c.news.push(.No { command: move command, refusal: .Denied(.OnlyLooking) })
+        return
+    }
+    c.link.ask(c.now_ms, move command, mut c.fx)
+}
 
 /// A new key for a command that creates something.
 pub fn Core.key(mut c: Core) -> str {
@@ -223,10 +241,41 @@ pub fn Core.to_clipboard(mut c: Core, move text: str) {
     c.say(c.t(lang.COPIED))
 }
 
+/// Opens the dialog that reports something to the operator, or shows a message to the moderators.
+pub fn Core.report(mut c: Core, move about: model.Report.About, flag: bool) { c.news.push(.Report { about: move about, flag }) }
+
+pub fn Core.put_flags(mut c: Core, server: model.Id<model.Server>, n: i64) {
+    c.flags.insert(server, n)
+    c.rev += 1
+}
+
+/// Opens the room of a message and brings the message into the middle.
+pub fn Core.seek(mut c: Core, room: model.Id<model.Room>, message: model.Id<model.Message>) {
+    c.open_room(room)
+    c.news.push(.Jump { room, message })
+}
+
 /// The name under which people see somebody here: on a server the one they chose for it.
 pub fn Core.person(c: Core, id: model.Id<model.User>) -> str {
     if c.server is .Some(s) && c.member(s, id) is .Some(m) && m.name is .Some(name) { return name.clone() }
     match c.people.get_view(id) { .Some(u) => u.name.clone(), .None => c.t(lang.SOMEBODY) }
+}
+
+/// The highest role of somebody on the open server that has a colour, and the highest that has an icon.
+pub fn Core.tint(c: Core, id: model.Id<model.User>) -> kit.Tint {
+    let out = kit.Tint {}
+    let .Some(s) = c.server else { return out }
+    let .Some(m) = c.member(s, id) else { return out }
+    let .Some(realm) = c.realms.get_view(s) else { return out }
+    for r in realm.board.roles {
+        if !m.roles.contains(r.id) { continue }
+        if out.first == 0 && r.colour != 0 {
+            out.first = r.colour
+            out.second = r.second
+        }
+        if out.icon.is_empty() { out.icon = r.icon.clone() }
+    }
+    out
 }
 
 pub fn Core.server_at(c: Core, id: model.Id<model.Server>) -> Option<model.Server> {
@@ -242,7 +291,7 @@ pub fn Core.room_at(c: Core, id: model.Id<model.Room>) -> Option<model.Room> {
 /// The channels of a server in the order of its owner.
 pub fn Core.rooms_of(c: Core, server: model.Id<model.Server>, kind: model.RoomKind) -> Vec<model.Room> {
     let out: Vec<model.Room> = []
-    for r in c.rooms { if r.server == .Some(server) && r.kind == kind { out.push(r.clone()) } }
+    for r in c.rooms { if r.server == .Some(server) && r.kind == kind && c.shows(r) { out.push(r.clone()) } }
     out.sort_by { a, b => if a.place == b.place { a.id.n.cmp(b.id.n) } else { a.place.cmp(b.place) } }
     out
 }
@@ -344,6 +393,8 @@ pub fn Core.forget(mut c: Core) {
     c.rooms = []
     c.realms = Map.new()
     c.histories = Map.new()
+    c.viewed_as = .None
+    c.flags = Map.new()
     c.unread = Map.new()
     c.notice = notice.Settings {}
     c.server = .None
@@ -378,6 +429,7 @@ fn Core.begin(mut c: Core, move s: model.Start) {
     for i in 0..std.num.min(s.servers.boards.len(), s.servers.members.len()) {
         if c.server_at(s.servers.boards[i].server) is .Some(x) { c.found(x, s.servers.boards[i], s.servers.members[i]) }
     }
+    c.check_view()
     // The open conversation stays readable until its newest page is here; the others load anew.
     let open = Map.new<model.Id<model.Room>, History>()
     if c.room is .Some(r) && c.histories.remove(r) is .Some(h) {
@@ -440,7 +492,7 @@ fn Core.apply(mut c: Core, e: model.Event) {
                 c.histories.insert(room, move h)
             }
         }
-        .Look(_) => {}
+        .Report(_) | .Notify(_) | .Look(_) => {}
         .Contact(x) => match x {
             .Notice(n) => c.contact.notice = n.clone()
             .Reach(r) => c.contact.reach = r.clone()
@@ -460,7 +512,6 @@ fn Core.apply(mut c: Core, e: model.Event) {
             }
             c.operator = .Some(move now)
         }
-        .Notify(_) => {}
             // The picker keeps the GIFs, and a whiteboard its drawings.
             .Gif(.Kept(_)) | .Drawing(_) => {}
     }

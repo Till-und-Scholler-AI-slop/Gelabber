@@ -101,9 +101,11 @@ pub fn Member.check_move(m: Member, other: Member, to: Room, now_ms: i64) fails 
     other.access(to).check(.Join { inside: 0, moved: true, back: false }, now_ms)?
 }
 
-/// Whether removing inactive members takes this one. Whoever has a role stays, unless `with_roles`.
-pub fn Member.may_prune(m: Member, other: Member, with_roles: bool, now_ms: i64) -> bool {
-    if other.bot || (other.roles != RoleSet.none() && !with_roles) { return false }
+/// Whether removing inactive members takes this one. Whoever was given a role stays, unless
+/// `with_roles`. One that people pick themselves does not count.
+pub fn Server.may_prune(s: Server, m: Member, other: Member, with_roles: bool, now_ms: i64) -> bool {
+    if other.bot { return false }
+    if !with_roles { for at in 0..s.roles.len() { if other.roles.has(at) && !s.roles[at].self_assignable { return false } } }
     (try m.check_person(other, .Remove, now_ms)).is_ok()
 }
 

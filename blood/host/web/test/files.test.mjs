@@ -6,9 +6,9 @@ import { control, everywhere, ORIGIN, scene, serve } from './site.mjs'
 everywhere(it => {
   it('the large view of a picture listens to plain keys', {}, async page => {
     await scene(page, 'viewer')
-    await page.getByText('1/5').waitFor()
-    await page.keyboard.press('ArrowRight')
     await page.getByText('2/5').waitFor()
+    await page.keyboard.press('ArrowRight')
+    await page.getByText('3/5').waitFor()
     await page.keyboard.press('+')
     await page.getByText('150 %').waitFor()
     await page.keyboard.press('Escape')

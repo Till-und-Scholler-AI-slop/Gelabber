@@ -1,0 +1,75 @@
+/// How a server guards itself against raids.
+namespace srv.moderation
+
+pub fn handle_safety(mut w: srv.live.World, who: srv.live.Actor, move cmd: model.Safety.Command) -> srv.live.Answer needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    match cmd {
+        .Set { server, wait_ms, account_age_ms, mentions_most } => set(mut w, who, server, wait_ms, account_age_ms, mentions_most)?
+        .Words { server } => {
+            let _ = srv.live.need_server(w, who, server, .ReadSafety)?
+            return .Yes(.Safety(.Words(srv.live.blocked_words(server)?)))
+        }
+        .SetWords { server, words } => set_words(mut w, who, server, words)?
+        .Pause { server, for_ms, talks } => pause(mut w, who, server, for_ms, talks)?
+        .Resume { server } => resume(mut w, who, server)?
+    }
+    .Yes(.Done)
+}
+
+priv fn board_of(w: srv.live.World, server: model.Id<model.Server>) -> model.Board fails { model.Refusal } {
+    match w.servers.get_view(server) { .Some(c) => c.board.clone(), .None => fail .Missing }
+}
+
+priv fn set(mut w: srv.live.World, who: srv.live.Actor, server: model.Id<model.Server>, wait_ms: i64, account_age_ms: i64, mentions_most: i64) needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    let _ = srv.live.need_server(w, who, server, .Manage)?
+    let mentions_fit = mentions_most == 0 || mentions_most >= model.MENTIONS_LEAST && mentions_most <= model.MENTIONS_MOST
+    if !mentions_fit { fail .Bad { field: .Choice, why: .Wrong } }
+    model.check_choice(model.WAITS, wait_ms)?
+    model.check_choice(model.ACCOUNT_AGES, account_age_ms)?
+    let b = board_of(w, server)?
+    let old = b.safety.clone()
+    b.safety = model.Safety { wait_ms, account_age_ms, mentions_most, ..old.clone() }
+    if b.safety == old { return }
+    w.put_board(b)?
+    let changes = srv.live.changed([
+        (.Wait, span(old.wait_ms), span(wait_ms)), (.AccountAge, span(old.account_age_ms), span(account_age_ms))
+        (.MentionsMost, count(old.mentions_most), count(mentions_most))
+    ])
+    w.audit(who, server, .SafetyChanged, srv.live.Entry { changes })?
+}
+
+priv fn span(ms: i64) -> model.Audit.Value { if ms == 0 { .None } else { .Span { ms } } }
+
+priv fn count(n: i64) -> model.Audit.Value { if n == 0 { .None } else { .Count(n) } }
+
+/// The log says that the words changed, not which they are.
+priv fn set_words(mut w: srv.live.World, who: srv.live.Actor, server: model.Id<model.Server>, words: Vec<str>) needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    let _ = srv.live.need_server(w, who, server, .Manage)?
+    let new = model.Safety.clean_words(words)?
+    let old = srv.live.blocked_words(server)?
+    if new == old { return }
+    let _ = sql"INSERT INTO blocked_words(server, words) VALUES($server, ${std.json.encode(new)}) ON CONFLICT(server) DO UPDATE SET words = excluded.words".exec()?
+    let changes = [model.Audit.Change { what: .BlockedWords, old: count(old.len().to_i64()), new: count(new.len().to_i64()) }].to_vec()
+    w.audit(who, server, .SafetyChanged, srv.live.Entry { changes })?
+}
+
+priv fn pause(mut w: srv.live.World, who: srv.live.Actor, server: model.Id<model.Server>, for_ms: i64, talks: bool) needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    let _ = srv.live.need_server(w, who, server, .PauseJoins)?
+    model.check_choice(model.PAUSES, for_ms)?
+    let b = board_of(w, server)?
+    let until = if for_ms == 0 { model.FOR_EVER } else { srv.live.now_ms() + for_ms }
+    b.safety.paused_until_ms = until
+    b.safety.talks_paused = talks
+    w.put_board(b)?
+    let changes = srv.live.changed([(.PausedUntil, .None, if for_ms == 0 { .None } else { .At { ms: until } }), (.TalksPaused, .Is(false), .Is(talks))])
+    w.audit(who, server, .JoinsPaused, srv.live.Entry { changes })?
+}
+
+priv fn resume(mut w: srv.live.World, who: srv.live.Actor, server: model.Id<model.Server>) needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    let _ = srv.live.need_server(w, who, server, .PauseJoins)?
+    let b = board_of(w, server)?
+    if !b.safety.is_paused(srv.live.now_ms()) { return }
+    b.safety.paused_until_ms = 0
+    b.safety.talks_paused = false
+    w.put_board(b)?
+    w.audit(who, server, .JoinsResumed, srv.live.Entry {})?
+}

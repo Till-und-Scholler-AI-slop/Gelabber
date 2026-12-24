@@ -23,9 +23,9 @@ pub fn tables() -> store.Tables {
         subject: "links"
         steps: [
             """
-            CREATE TABLE cards(id INTEGER PRIMARY KEY, url TEXT NOT NULL, body TEXT NOT NULL, asked_ms INTEGER NOT NULL, seen_ms INTEGER NOT NULL, check_ms INTEGER NOT NULL);
-            CREATE INDEX cards_url ON cards(url, asked_ms);
-            CREATE INDEX cards_check ON cards(check_ms);
+            CREATE TABLE link_cards(id INTEGER PRIMARY KEY, url TEXT NOT NULL, body TEXT NOT NULL, asked_ms INTEGER NOT NULL, seen_ms INTEGER NOT NULL, check_ms INTEGER NOT NULL);
+            CREATE INDEX link_cards_url ON link_cards(url, asked_ms);
+            CREATE INDEX link_cards_check ON link_cards(check_ms);
             CREATE TABLE card_users(id INTEGER PRIMARY KEY, room INTEGER NOT NULL REFERENCES rooms(id) ON DELETE CASCADE, message INTEGER NOT NULL, place INTEGER NOT NULL, card INTEGER NOT NULL, url TEXT NOT NULL, hidden INTEGER NOT NULL);
             CREATE INDEX card_users_message ON card_users(room, message, place);
             CREATE INDEX card_users_card ON card_users(card);
@@ -80,7 +80,7 @@ pub fn follow(mut w: srv.live.World, m: model.Message, may: bool) -> Vec<model.C
         // An edit does not change what the message already shows.
         let card: Option<i64> = .None
         for b in before { if b.url == l.address { card = .Some(b.card) } }
-        let newest = sql"SELECT id, body, asked_ms FROM cards WHERE url = $page ORDER BY asked_ms DESC LIMIT 1".query_opt<Known>()?
+        let newest = sql"SELECT id, body, asked_ms FROM link_cards WHERE url = $page ORDER BY asked_ms DESC LIMIT 1".query_opt<Known>()?
         if card is .None && newest is .Some(k) && now - k.asked_ms < (if k.body.is_empty() { RETRY_MS } else { FRESH_MS }) {
             card = last_good(page)?
             if card is .None { continue }
@@ -126,7 +126,7 @@ priv fn within_limits(mut w: srv.live.World, m: model.Message, host: str) -> boo
 }
 
 priv fn last_good(page: str) -> Option<i64> needs { sql.Db } fails { sql.Error } {
-    let k = sql"SELECT id, body, asked_ms FROM cards WHERE url = $page AND body <> '' ORDER BY asked_ms DESC LIMIT 1".query_opt<Known>()?
+    let k = sql"SELECT id, body, asked_ms FROM link_cards WHERE url = $page AND body <> '' ORDER BY asked_ms DESC LIMIT 1".query_opt<Known>()?
     if k is .Some(x) { .Some(x.id) } else { .None }
 }
 
@@ -135,7 +135,7 @@ priv fn use_card(room: model.Id<model.Room>, message: model.Id<model.Message>, p
 }
 
 priv fn used(room: model.Id<model.Room>, first: model.Id<model.Message>, last: model.Id<model.Message>) -> Vec<Used> needs { sql.Db } fails { sql.Error } {
-    sql"SELECT u.message, u.card, u.url, u.hidden, coalesce(c.body, '') AS body FROM card_users u LEFT JOIN cards c ON c.id = u.card WHERE u.room = $room AND u.message >= $first AND u.message <= $last ORDER BY u.message, u.place".query_as<Used>()?
+    sql"SELECT u.message, u.card, u.url, u.hidden, coalesce(c.body, '') AS body FROM card_users u LEFT JOIN link_cards c ON c.id = u.card WHERE u.room = $room AND u.message >= $first AND u.message <= $last ORDER BY u.message, u.place".query_as<Used>()?
 }
 
 /// The cards of a room's messages from `first` to `last`, in the order of their messages.
@@ -179,7 +179,7 @@ pub fn listed(room: model.Id<model.Room>, before: i64, since: model.Id<model.Mes
     for l in sql"SELECT message, author, pos, url FROM room_links WHERE room = $room AND pos < $before AND pos >= ${since.n * 16} ORDER BY pos DESC LIMIT $most".query_as<Listed>()? {
         let title = ""
         if cards.allowed(l.url, []) is .Some(u) && last_good(page_of(u))? is .Some(card) {
-            let body = sql"SELECT body FROM cards WHERE id = $card".scalar<str>()?
+            let body = sql"SELECT body FROM link_cards WHERE id = $card".scalar<str>()?
             let read: Option<model.Card> = try std.json.decode<model.Card>(body)
             if read is .Some(c) { title = c.title.clone() }
         }

@@ -34,6 +34,7 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
             }
             c.fx.push(.Write)
         }
+        .Report { id, flag } => c.report(.Message(id), flag)
         .Call => change_draft(mut s, mut c) { mut d => if d.answers is .Some(a) { d.answers = .Some(model.Message.Answer { id: a.id, call: !a.call }) } }
         .StopReply => {
             change_draft(mut s, mut c) { mut d => d.answers = .None }
@@ -361,7 +362,11 @@ fn answered(mut s: State, cmd: model.Message.Command, reply: model.Reply, mut c:
                 h.page(part, messages.clone(), older, newer)
                 h.new_pin = new_pin
                 c.histories.insert(room, move h)
-                if c.room == .Some(room) { arrive(mut s, room, mut c) }
+                if c.room == .Some(room) {
+                    arrive(mut s, room, mut c)
+                    // The page was on its way before somebody asked for a message that is not on it.
+                    if s.goal is .Some(to) && !(part is .Around(_)) { go(mut s, room, to, mut c) }
+                }
             }
         }
         .Send { key, .. } => {

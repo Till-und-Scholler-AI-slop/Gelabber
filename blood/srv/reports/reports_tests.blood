@@ -1,0 +1,172 @@
+namespace srv.reports
+
+priv fn ask(mut s: srv.live.Stage, who: srv.live.Actor, cmd: model.Report.Command) -> model.Reply needs { sql.Db, std.sys.Clock } fails { model.Refusal } {
+    let got = s.world.act<srv.live.Answer>(.None) { mut w => handle(mut w, who, cmd.clone())? } catch {
+        sql.Error.Connection | sql.Error.Busy | sql.Error.Timeout | sql.Error.UniqueViolation | sql.Error.ForeignKeyViolation | sql.Error.Constraint
+        | sql.Error.Syntax { .. } | sql.Error.NotFound | sql.Error.Decode | sql.Error.Transaction | sql.Error.MigrationMismatch { .. }
+        | sql.Error.Usage | sql.Error.Internal => fail model.Refusal.Broken
+        no => fail no
+    }
+    let .Yes(reply) = got else { fail .Broken }
+    reply
+}
+
+/// Till owns the server, Rafi moderates it, Eva is a member.
+priv fn staffed() -> srv.live.Stage needs { sql.Db, sql.sqlite.Sqlite, std.sys.Clock, std.sys.Random } fails { sql.Error, store.Mismatch, std.json.Bad } {
+    let s = srv.live.Stage.open([srv.post.tables(), srv.links.tables(), tables()])?
+    let (rafi, eva, server) = (s.rafi.clone(), s.eva.clone(), s.server)
+    let _ = s.role("Mods", [.ModerateMembers], [rafi.clone()])?
+    s.world.act<()>(.None) { mut w => w.put_member(server, eva.user, srv.live.now_ms())? }?
+    for who in [s.till.clone(), rafi, eva] { let _ = s.heard(who)? }
+    s
+}
+
+priv fn say(mut s: srv.live.Stage, who: srv.live.Actor, room: model.Id<model.Room>, text: str) -> model.Message needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal, std.json.Bad } {
+    let m = s.world.act<model.Message>(.None) { mut w =>
+        let .Sent { message, .. } = srv.post.send(mut w, who.user, room, srv.post.Letter { text: text.clone() }, "")? else { fail model.Refusal.Broken }
+        message
+    }?
+    for x in [s.till.clone(), s.rafi.clone(), s.eva.clone()] { let _ = s.heard(x)? }
+    m
+}
+
+priv fn seen_by(mut s: srv.live.Stage, who: srv.live.Actor) -> (Vec<model.Report.Flag>, i64) needs { sql.Db, std.sys.Clock } fails { model.Refusal } {
+    let server = s.server
+    let .Report(.Flags { flags, total, .. }) = ask(mut s, who, .Flags { server })? else { fail .Broken }
+    (flags, total)
+}
+
+priv fn notices(mut s: srv.live.Stage, who: srv.live.Actor) -> Vec<model.Report.Notice> needs { sql.Db, std.sys.Clock } fails { model.Refusal } {
+    let .Report(.Mine { notices, .. }) = ask(mut s, who, .Mine)? else { fail .Broken }
+    notices
+}
+
+test "SRV-189 SRV-190 a flagged message reaches the moderators as it was, with who flagged it except for its author" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = staffed()?
+        let (till, rafi, eva, server, text) = (s.till.clone(), s.rafi.clone(), s.eva.clone(), s.server, s.text)
+        let m = say(mut s, rafi, text, "Buy gold")?
+        assert (try ask(mut s, rafi, .Flag { message: m.id, reason: .Spam, details: "" })) == .Err(.Denied(.Yours))
+        assert (try ask(mut s, eva, .Flag { message: m.id, reason: .Other, details: "  " })) == .Err(.Bad { field: .Reason, why: .Empty })
+        assert ask(mut s, eva, .Flag { message: m.id, reason: .Other, details: "Scam" })? == .Done
+        let open: model.Event = .Report(.Open(model.Report.Open { server, flags: 1 }))
+        assert s.heard(till)? == [open.clone()] && s.heard(rafi)? == [open] && s.heard(eva)?.is_empty()
+        // A second flag by the same person is the first one.
+        assert ask(mut s, eva, .Flag { message: m.id, reason: .Spam, details: "" })? == .Done && s.heard(till)?.is_empty()
+        s.world.act<()>(.None) { mut w => srv.post.remove(mut w, m)? }?
+        let (flags, total) = seen_by(mut s, till)?
+        assert total == 1 && flags[0].by == .Some(eva.user) && flags[0].reason == .Other && flags[0].details == "Scam" && !flags[0].exists
+        assert flags[0].seen is .Message { message, author, room, server: name } && message.text == "Buy gold" && author.id == rafi.user && room == "general" && name == "Home"
+        // Rafi moderates too, but it is about him.
+        assert seen_by(mut s, rafi)?.0[0].by == .None
+        assert (try seen_by(mut s, eva)) == .Err(.Denied(.Lacks(.ModerateMembers)))
+        assert ask(mut s, till, .Mine)? == .Report(.Mine { open: [model.Report.Open { server, flags: 1 }], notices: [] })
+        assert ask(mut s, eva, .Mine)? == .Report(.Mine { open: [], notices: [] })
+    }
+}
+
+test "a moderator sees only the flags of channels they see, a hundred of them at most" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = staffed()?
+        let (till, rafi, eva, server, text, voice) = (s.till.clone(), s.rafi.clone(), s.eva.clone(), s.server, s.text, s.voice)
+        let hidden = say(mut s, till, voice, "secret")?
+        let open = say(mut s, till, text, "open")?
+        let _ = ask(mut s, eva, .Flag { message: hidden.id, reason: .Spam, details: "" })?
+        let _ = ask(mut s, eva, .Flag { message: open.id, reason: .Spam, details: "" })?
+        s.limit(voice, [], [])?
+        let (flags, total) = seen_by(mut s, rafi)?
+        assert flags.len() == 1 && total == 1 && flags[0].room == text && seen_by(mut s, till)?.1 == 2
+        for i in 0..120 {
+            let n = 9_000_000 + i.to_i64()
+            let _ = sql"INSERT INTO flags(id, server, room, message, author, by, reason, details, seen) SELECT $n, server, room, $n, author, by, reason, details, seen FROM flags WHERE message = ${open.id}".exec()?
+        }
+        let (many, all) = seen_by(mut s, rafi)?
+        assert many.len() == 100 && all == 121 && server == s.server
+        assert (try ask(mut s, rafi, .Handled { flag: seen_by(mut s, till)?.0[0].id, remove: false })) == .Err(.Missing)
+    }
+}
+
+test "SRV-191 SRV-193 a flag is closed with or without the message, and who flagged it hears only that" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = staffed()?
+        let (till, rafi, eva, server, text) = (s.till.clone(), s.rafi.clone(), s.eva.clone(), s.server, s.text)
+        let m = say(mut s, till, text, "Buy gold")?
+        let _ = ask(mut s, eva, .Flag { message: m.id, reason: .Spam, details: "" })?
+        let _ = ask(mut s, rafi, .Flag { message: m.id, reason: .Illegal, details: "" })?
+        let (flags, _) = seen_by(mut s, till)?
+        assert (try ask(mut s, eva, .Handled { flag: flags[0].id, remove: false })) == .Err(.Denied(.Lacks(.ModerateMembers)))
+        // Rafi moderates members, but may not delete messages of others.
+        assert (try ask(mut s, rafi, .Handled { flag: flags[0].id, remove: true })) == .Err(.Denied(.Lacks(.ManageMessages)))
+        assert ask(mut s, rafi, .Handled { flag: flags[0].id, remove: false })? == .Done && srv.post.find(m.id)?.is_some()
+        let told = notices(mut s, eva)?
+        assert told.len() == 1 && told[0].kind == .Message && told[0].name == "till" && !told[0].by_operator && notices(mut s, rafi)?.is_empty()
+        assert ask(mut s, till, .Handled { flag: flags[1].id, remove: true })? == .Done && srv.post.find(m.id)? is .None
+        assert notices(mut s, rafi)?.len() == 1 && seen_by(mut s, till)?.1 == 0
+        assert (try ask(mut s, till, .Handled { flag: flags[1].id, remove: false })) == .Err(.Missing)
+        assert (try ask(mut s, rafi, .Dismiss { notice: told[0].id })) == .Err(.Missing)
+        assert ask(mut s, eva, .Dismiss { notice: told[0].id })? == .Done && notices(mut s, eva)?.is_empty()
+        assert s.heard(eva)?.contains(.Report(.Dismissed(told[0].id)))
+        assert server == s.server
+    }
+}
+
+test "OPS-031 OPS-032 OPS-033 a server, a message or a person is reported once at a time, with what was to see" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = staffed()?
+        let (till, rafi, eva, server, text) = (s.till.clone(), s.rafi.clone(), s.eva.clone(), s.server, s.text)
+        let m = say(mut s, till, text, "Buy gold")?
+        let send = "SELECT count(*) FROM reports WHERE done_ms IS NULL"
+        assert ask(mut s, eva, .Send { about: .Server(server), reason: .Illegal, details: "" })? == .Done
+        assert ask(mut s, eva, .Send { about: .Server(server), reason: .Spam, details: "" })? == .Done
+        assert ask(mut s, eva, .Send { about: .Message(m.id), reason: .Spam, details: "" })? == .Done
+        assert ask(mut s, eva, .Send { about: .Person { user: till.user, on: .Some(server) }, reason: .Other, details: "He does it everywhere." })? == .Done
+        assert sql.scalar<i64>(send, [])? == 3
+        let kept = std.json.decode<model.Report.Seen>(sql"SELECT seen FROM reports WHERE kind = 'message'".scalar<str>()?)?
+        assert kept is .Message { message, .. } && message.text == "Buy gold"
+        let person = std.json.decode<model.Report.Seen>(sql"SELECT seen FROM reports WHERE kind = 'person'".scalar<str>()?)?
+        assert person is .Person { user, member } && user.name == "till" && member.is_some()
+        assert (try ask(mut s, till, .Send { about: .Server(server), reason: .Spam, details: "" })) == .Err(.Denied(.Yours))
+        assert (try ask(mut s, till, .Send { about: .Message(m.id), reason: .Spam, details: "" })) == .Err(.Denied(.Yours))
+        assert (try ask(mut s, till, .Send { about: .Person { user: till.user, on: .None }, reason: .Spam, details: "" })) == .Err(.Denied(.Oneself))
+        assert (try ask(mut s, rafi, .Send { about: .Person { user: till.user, on: .None }, reason: .Spam, details: "x".repeat(1001) })) is .Err(.Bad { why: .Long, .. })
+        s.limit(text, [], [])?
+        assert (try ask(mut s, eva, .Send { about: .Message(m.id), reason: .Spam, details: "" })) == .Err(.Missing)
+        // Nobody else hears of any of it.
+        assert s.heard(till)?.all({ e => !(e is .Report(_)) })
+        // Closed, it can be reported anew, and the reporter hears that it was handled.
+        let id = sql"SELECT id FROM reports WHERE kind = 'server'".scalar<model.Id<model.Report>>()?
+        s.world.act<()>(.None) { mut w => close(mut w, id, rafi.user, true, "closed the server")? }?
+        let told = notices(mut s, eva)?
+        assert told.len() == 1 && told[0].kind == .Server && told[0].name == "Home" && told[0].by_operator
+        assert ask(mut s, eva, .Send { about: .Server(server), reason: .Spam, details: "" })? == .Done && sql.scalar<i64>(send, [])? == 3
+    }
+}
+
+test "OPS-121 ten reports and flags an hour, and not one more" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = staffed()?
+        let (till, eva, server, text) = (s.till.clone(), s.eva.clone(), s.server, s.text)
+        let _ = ask(mut s, eva, .Send { about: .Server(server), reason: .Spam, details: "" })?
+        let last = say(mut s, till, text, "0")?
+        for i in 0..9 {
+            last = say(mut s, till, text, "${i + 1}")?
+            let _ = ask(mut s, eva, .Flag { message: last.id, reason: .Spam, details: "" })?
+        }
+        // The same once more costs nothing.
+        assert ask(mut s, eva, .Flag { message: last.id, reason: .Spam, details: "" })? == .Done
+        assert (try ask(mut s, eva, .Send { about: .Message(last.id), reason: .Spam, details: "" })) is .Err(.TooOften { .. })
+        std.sys.Clock.Test.advance(std.time.nanos(3_600_000 * 1_000_000))
+        assert ask(mut s, eva, .Send { about: .Message(last.id), reason: .Spam, details: "" })? == .Done
+    }
+}
+
+test "somebody keeps the newest hundred notices" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = staffed()?
+        let eva = s.eva.clone()
+        for i in 0..103 { s.world.act<()>(.None) { mut w => give_notice(mut w, eva.user, .Server, "s$i", true)? }? }
+        let got = notices(mut s, eva)?
+        assert got.len() == 100 && got[0].name == "s102" && got[99].name == "s3"
+        assert sql"SELECT count(*) FROM report_notices".scalar<i64>()? == 100
+    }
+}

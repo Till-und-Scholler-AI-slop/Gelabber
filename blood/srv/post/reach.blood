@@ -12,19 +12,35 @@ priv struct Reach { calls: Option<model.Message.Calls>, notice: Option<model.Mes
 
 /// `answered` is the author of the original, if they are to be told. `old` are the calls of the
 /// message before an edit: who was called stays called, and that counts against no limit.
-priv fn reach_of(mut w: srv.live.World, author: model.Id<model.User>, room: model.Id<model.Room>, text: str, answered: Option<model.Id<model.User>>, old: Option<model.Message.Calls>) -> Reach needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+priv fn reach_of(mut w: srv.live.World, author: model.Id<model.User>, room: model.Id<model.Room>, text: str, answered: Option<model.Id<model.User>>, old: Option<model.Message.Calls>) -> Reach needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
     let out = model.Message.Calls {}
     let notice: Option<model.Message.Notice> = .None
     if answered is .Some(who) { call(w, mut out, author, room, who) }
     // Most messages name nobody and are not worth a parse.
     if text.contains("@") {
         let named = mark.parse(text).mentions()
+        check_number(w, author, room, named.people, named.roles)?
         for who in named.people { call(w, mut out, author, room, who) }
         for id in named.roles { call_role(w, mut out, author, room, id) }
         if named.left_out { notice = .Some(.LeftOut) }
         if named.everyone || named.here { crowd(mut w, mut out, author, room, named.everyone, named.here, old, mut notice)? }
     }
     Reach { calls: if out.is_empty() { .None } else { .Some(out) }, notice }
+}
+
+/// A server can limit how many people and roles one message names. Its moderators are exempt.
+priv fn check_number(w: srv.live.World, author: model.Id<model.User>, room: model.Id<model.Room>, people: Vec<model.Id<model.User>>, roles: Vec<model.Id<model.Role>>) needs { std.sys.Clock } fails { model.Refusal } {
+    let .Some(c) = board_of(w, room) else { return }
+    let most = c.board.safety.mentions_most
+    if most == 0 || distinct(people) + distinct(roles) <= most.to_u64() { return }
+    if c.members.get_view(author) is .Some(s) && (try s.is.check(.MentionMany, srv.live.now_ms())).is_ok() { return }
+    fail .Denied(.TooManyMentions { most })
+}
+
+priv fn distinct<K>(ids: Vec<model.Id<K>>) -> u64 {
+    let seen: Set<i64> = Set.new()
+    for x in ids { let _ = seen.insert(x.n) }
+    seen.len()
 }
 
 /// Oneself, and who cannot read it, are not called.

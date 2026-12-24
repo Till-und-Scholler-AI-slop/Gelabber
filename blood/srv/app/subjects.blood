@@ -12,6 +12,7 @@ priv fn tables() -> Vec<store.Tables> {
     all.push(srv.post.tables())
     all.push(srv.links.tables())
     all.push(srv.gifs.tables())
+    all.push(srv.reports.tables())
     all.push(srv.notify.tables())
     all.push(srv.search.tables())
     all.push(srv.servers.invite_tables())
@@ -34,6 +35,11 @@ priv fn handle(mut w: srv.live.World, who: srv.live.Actor, move cmd: model.Comma
         .Server(c) => srv.servers.handle(mut w, who, move c)?
         .Invite(c) => srv.servers.handle_invite(mut w, who, move c)?
         .Message(c) => srv.messages.handle(mut w, who, move c)?
+        .Role(c) => srv.roles.handle(mut w, who, move c)?
+        .Member(c) => srv.moderation.handle(mut w, who, move c)?
+        .Safety(c) => srv.moderation.handle_safety(mut w, who, move c)?
+        .Report(c) => srv.reports.handle(mut w, who, move c)?
+        .Audit(c) => srv.live.read_log(w, who, c)?
         .Notify(c) => srv.notify.handle(mut w, who, move c)?
         .Search(c) => srv.search.handle(mut w, who, move c)?
         .Contact(c) => srv.contact.handle(mut w, who, move c)?
@@ -101,6 +107,8 @@ priv fn tick(mut w: srv.live.World) needs { sql.Db, std.sys.Clock, std.sys.Fs } 
     srv.files.tick(mut w)?
     srv.links.tick(mut w)?
     srv.gifs.tick(mut w)?
+    srv.live.tick()?
+    srv.post.wipe(mut w)?
     srv.search.tick(w)?
     srv.whiteboard.tick()?
     srv.servers.tick()?

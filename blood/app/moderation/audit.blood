@@ -1,0 +1,99 @@
+/// The audit log of a server.
+namespace app.moderation
+
+fn draw_audit(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
+    let .Some(server) = c.server else { return }
+    b.words(.Para, "mod-hint", c.t(lang.audit.HINT))
+    b.enter(view.Node { kind: .Row, look: if c.shape is .Phone { "mod-filters-phone" } else { "mod-filters" }, key: 6 })
+    let staff = doers(s, c, server)
+    let of: Vec<kit.Choice> = [kit.Choice { label: c.t(lang.audit.ALL_PEOPLE) }]
+    let at: u64 = 0
+    for i in 0..staff.len() {
+        of.push(kit.Choice { label: c.person(staff[i]) })
+        if s.log.by == .Some(staff[i]) { at = i + 1 }
+    }
+    kit.select(mut b, kit.Select { label: c.t(lang.audit.PERSON), of: move of, at: .Some(at), key: 7301 }) { i => Msg.By(if i == 0 { .None } else { .Some(staff[i - 1]) }) }
+    let kinds: Vec<kit.Choice> = [kit.Choice { label: c.t(lang.audit.ALL_KINDS) }]
+    let now: u64 = 0
+    for i in 0..model.AUDIT_KINDS.len() {
+        kinds.push(kit.Choice { label: c.t(lang.audit.kind(model.AUDIT_KINDS[i])) })
+        if s.log.kind == .Some(model.AUDIT_KINDS[i]) { now = i + 1 }
+    }
+    kit.select(mut b, kit.Select { label: c.t(lang.audit.KIND), of: move kinds, at: .Some(now), key: 7302 }) { i => Msg.Kind(if i == 0 { .None } else { .Some(model.AUDIT_KINDS[i - 1]) }) }
+    b.leave()
+    if failed(s, c, .Audit, mut b) { return }
+    if s.log.entries.is_empty() {
+        if s.log.busy { return kit.skeleton(mut b, 6, true) }
+        b.words(.Status, "field-hint", c.t(if s.log.by.is_none() && s.log.kind.is_none() { lang.audit.EMPTY } else { lang.audit.NONE_FOUND }))
+        return
+    }
+    b.enter(view.Node { kind: .List, look: "mod-rows", label: c.t(lang.audit.TITLE) })
+    for e in s.log.entries { entry(c, e, mut b) }
+    b.leave()
+    if s.log.more { kit.button(mut b, kit.Button { label: c.t(lang.audit.MORE), flags: if s.log.busy { view.BUSY } else { 0 } }, .Older) }
+}
+
+/// Those whose doings the log can hold: who may manage or moderate now, and who stands in it already.
+fn doers(s: State, c: app.base.Core, server: model.Id<model.Server>) -> Vec<model.Id<model.User>> {
+    let named: Vec<(str, model.Id<model.User>)> = []
+    let ids: Vec<model.Id<model.User>> = []
+    if c.realms.get_view(server) is .Some(r) {
+        for seat in r.members.values_view() {
+            let h = seat.is.held
+            if seat.is.owner || h.has(.ManageServer) || h.has(.ManageChannels) || h.has(.ModerateMembers) || h.has(.ManageMessages) { ids.push(seat.member.user) }
+        }
+    }
+    for e in s.log.entries { if !ids.contains(e.by) && c.people.contains(e.by) { ids.push(e.by) } }
+    if s.log.by is .Some(u) && !ids.contains(u) { ids.push(u) }
+    for u in ids { named.push((std.text.lower(c.person(u)), u)) }
+    named.sort_by { a, b => a.0.cmp(b.0) }
+    let out: Vec<model.Id<model.User>> = []
+    for n in named { out.push(n.1) }
+    out
+}
+
+fn called(c: app.base.Core, u: model.Id<model.User>) -> str { if c.people.contains(u) { c.person(u) } else { c.t(lang.audit.GONE) } }
+
+fn entry(c: app.base.Core, e: model.Audit, mut b: view.Build<Msg>) {
+    let by = called(c, e.by)
+    b.enter(view.Node { kind: .Item, look: "mod-entry", key: view.mix(e.id.n.to_u64(), 1) | 1 })
+    kit.avatar(mut b, by, e.by.n, 32)
+    b.el(.Col, "mod-lines") { mut b =>
+        b.words(.Para, "mod-text", lang.audit.sentence(c.language, e.action, by, match e.user { .Some(u) => called(c, u), .None => "" }, e.name))
+        for x in e.changes { b.words(.Para, "mod-small", change(c, x)) }
+        if !e.reason.is_empty() { b.words(.Para, "mod-small", lang.audit.reason(c.language, e.reason)) }
+        b.words(.Para, "field-hint", c.when(e.id.made_ms()))
+    }
+    b.leave()
+}
+
+/// "Wartezeit: aus → 5 Minuten". Of rights only those that changed.
+pub fn change(c: app.base.Core, x: model.Audit.Change) -> str {
+    let what = c.t(lang.audit.what(x.what))
+    if x.old is .Long || x.new is .Long { return lang.audit.changed(c.language, what) }
+    if x.new is .Rights(new) {
+        let old = match x.old { .Rights(o) => o, _ => model.Flags.none() }
+        let parts: Vec<str> = []
+        for (on, name) in [(true, lang.audit.ON), (false, lang.audit.OFF)] {
+            let names: Vec<str> = []
+            for f in model.FLAGS { if new.has(f) == on && old.has(f) != on { names.push(c.t(lang.flag(f))) } }
+            if !names.is_empty() { parts.push("${std.text.join(names, ", ")} ${c.t(name)}") }
+        }
+        return "$what: ${std.text.join(parts, "; ")}"
+    }
+    "$what: ${value(c, x.old)} → ${value(c, x.new)}"
+}
+
+fn value(c: app.base.Core, v: model.Audit.Value) -> str {
+    match v {
+        .None | .Long => c.t(lang.audit.NOTHING)
+        .Text(t) => if t.is_empty() { c.t(lang.audit.NOTHING) } else { t.clone() }
+        .Is(on) => c.t(if on { lang.audit.ON } else { lang.audit.OFF })
+        .Count(n) => "$n"
+        .Span { ms } => lang.span(c.language, ms)
+        .At { ms } => c.when(ms)
+        .Rights(_) => ""
+        .Colours { first, second } => if second == 0 { c.t(lang.roles.colour(first)) } else { "${c.t(lang.roles.colour(first))}, ${c.t(lang.roles.colour(second))}" }
+        .List(all) => if all.is_empty() { c.t(lang.audit.NOTHING) } else { std.text.join(all, ", ") }
+    }
+}

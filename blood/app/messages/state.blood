@@ -140,6 +140,7 @@ pub enum Msg {
     Pins
     LoadPins
     /// From a message, so that one can go back to it.
+    Report { id: model.Id<model.Message>, flag: bool }
     Jump { to: model.Id<model.Message>, from: Option<model.Id<model.Message>> }
     JumpTo { room: model.Id<model.Room>, message: model.Id<model.Message>, from: Option<model.Id<model.Message>> }
     Back

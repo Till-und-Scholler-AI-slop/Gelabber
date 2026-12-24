@@ -262,8 +262,8 @@ fn time(c: app.base.Core, ms: i64, look: str, mut b: view.Build<Msg>) {
 
 fn who(c: app.base.Core, author: model.Id<model.User>, ms: i64, mut b: view.Build<Msg>) {
     b.el(.Row, "message-head") { mut b =>
-        b.enter(view.Node { kind: .Link, look: "message-name", href: c.person_path(author) })
-        b.run(c.person(author))
+        b.enter(view.Node { kind: .Link, look: "message-name", href: c.person_path(author), label: c.person(author) })
+        kit.tinted(mut b, c.person(author), c.tint(author))
         b.leave()
         time(c, ms, "message-time", mut b)
     }

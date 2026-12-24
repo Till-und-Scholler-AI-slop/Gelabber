@@ -12,7 +12,7 @@ const OUT = new URL('../../../.out/', import.meta.url)
 const HERE = new URL('./', import.meta.url)
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.wasm': 'application/wasm', '.woff2': 'font/woff2' }
 // What the server sends too: nothing inline, nothing from elsewhere.
-const CSP = "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' blob: data:; font-src 'self'; connect-src 'self' wss://gelabber.test; base-uri 'none'; form-action 'self'"
+const CSP = "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' blob: data:; media-src 'self' blob: data:; font-src 'self'; connect-src 'self' wss://gelabber.test; base-uri 'none'; form-action 'self'"
 
 export const launch = name => engines[name].launch({ headless: true, args: name === 'chromium' ? ['--mute-audio'] : [] })
 
@@ -104,4 +104,5 @@ export const focused = page => page.evaluate(() => { const e = document.activeEl
 /** The topmost control with this name. The tools of a message count only while the pointer is over it. */
 export const control = (page, name) => page.locator('button:not(article:not(:hover, :focus-within) .message-tools > *),a,input,textarea').and(page.getByRole('button', { name, exact: true })
   .or(page.getByRole('menuitem', { name, exact: true })).or(page.getByRole('tab', { name, exact: true })).or(page.getByRole('textbox', { name, exact: true })).or(page.getByRole('link', { name, exact: true }))
+  .or(page.getByRole('switch', { name, exact: true })).or(page.getByRole('checkbox', { name, exact: true })).or(page.getByRole('radio', { name, exact: true }))
   .or(page.getByLabel(name, { exact: true }))).filter({ visible: true }).last()
