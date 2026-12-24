@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
-"""blood for everybody who sourced tools/env.sh : at most GELABBER_TURNS (3) commands that compile run at a time on this computer.
+"""blood for everybody who sourced tools/env.sh : at most GELABBER_TURNS (2) commands that compile run at a time on this computer.
 
-One of them takes 2 to 8 GB of memory and all the cores it gets. Ten at once filled the memory and the disk with swap, and every one
-of them took many times as long. The landing does not wait, and a command inside of one that has its turn does not either."""
-import fcntl, os, subprocess, sys, time
+One of them takes several GB of memory and all the cores it gets. On 24 December 2026 nine parts of a landing and three agents
+filled the memory until macOS gave up and restarted. So nothing that compiles starts while less than 14 GB are available, and
+tools/all.sh runs two parts at a time. The landing does not wait for a turn, and a command inside of one that has its turn does
+not either."""
+import fcntl, os, re, subprocess, sys, time
 
 HEAVY = {"check", "test", "build", "bench", "lint", "profile"}
 WITH_VALUE = {"--db", "--store-branch", "--color", "--format", "--self-profile-trace"}
@@ -23,10 +25,33 @@ def verb(args):
         elif not a.startswith("-"): return a
     return ""
 
+def available():
+    """Gigabytes nobody has written to: free pages and cached files. Not `kern.memorystatus_level`, which calls memory free until
+    it is compressed, and said 88 % while programs held half of it."""
+    said = subprocess.run(["/usr/bin/vm_stat"], stdout=subprocess.PIPE, text=True).stdout
+    pages = {k: int(v.strip(" .")) for k, _, v in (l.partition(":") for l in said.splitlines()[1:]) if v.strip(" .").isdigit()}
+    size = int(re.search(r"page size of (\d+)", said).group(1))
+    held = pages["Pages wired down"] + pages["Anonymous pages"] + pages["Pages occupied by compressor"]
+    return (os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE") - held * size) / 2**30
+
+def room():
+    """Waits until 14 GB are available and the last one to start had 20 s to take what it needs. After 20 minutes it goes on."""
+    if sys.platform != "darwin": return
+    last = os.path.expanduser("~/.cache/gelabber-turns/last"); os.makedirs(os.path.dirname(last), exist_ok=True)
+    with open(last, "a") as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        said, until = False, time.monotonic() + 1200
+        while time.monotonic() < until and ((free := available()) < 14 or (free < 28 and time.time() - os.path.getmtime(last) < 20)):
+            if free < 14 and not said: said = True; print(f"blood: waiting for memory, {free:.0f} GB are available", file=sys.stderr, flush=True)
+            time.sleep(2)
+        os.utime(last)
+
 args, program = sys.argv[1:], real()
-if verb(args) in HEAVY and not {"-h", "--help", "--list"} & set(args) and not os.environ.get("GELABBER_LANDING") and not os.environ.get("GELABBER_TURN"):
+heavy = verb(args) in HEAVY and not {"-h", "--help", "--list"} & set(args)
+if heavy and os.environ.get("GELABBER_LANDING"): room()
+if heavy and not os.environ.get("GELABBER_LANDING") and not os.environ.get("GELABBER_TURN"):
     folder = os.path.expanduser("~/.cache/gelabber-turns"); os.makedirs(folder, exist_ok=True)
-    slots = [os.open(f"{folder}/{i}", os.O_CREAT | os.O_RDWR, 0o600) for i in range(int(os.environ.get("GELABBER_TURNS", "3")))]
+    slots = [os.open(f"{folder}/{i}", os.O_CREAT | os.O_RDWR, 0o600) for i in range(int(os.environ.get("GELABBER_TURNS", "2")))]
     def free():
         for s in slots:
             try: fcntl.flock(s, fcntl.LOCK_EX | fcntl.LOCK_NB); return s
@@ -41,10 +66,11 @@ if verb(args) in HEAVY and not {"-h", "--help", "--list"} & set(args) and not os
         while (mine := free()) is None: time.sleep(0.5)
         print(f"blood: its turn after {time.monotonic() - since:.0f} s", file=sys.stderr, flush=True)
     os.close(line)
+    room()
     # The turn lasts as long as this process, which becomes `blood`. What it starts and leaves behind must not hold it.
     os.set_inheritable(mine, True)
     os.environ["GELABBER_TURN"] = "1"
     # Before it works in a database, because nobody else does then.
-    db = next((b for a, b in zip(args, args[1:]) if a == "--db"), ".blood/store-main")
+    db = next((b for a, b in zip(args, args[1:]) if a == "--db"), os.environ.get("BLOOD_DB", ".blood/store-main"))
     subprocess.run([os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "trim.sh"), db], stdout=subprocess.DEVNULL)
 os.execv(program, [program, *args])
