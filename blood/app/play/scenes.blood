@@ -383,7 +383,7 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
             for x in ["Bilder", "Dokumente", "Downloads", "Musik"] { entries.push(app.base.FolderEntry { name: x.clone(), size: .None }) }
             for i in 0..9 { entries.push(app.base.FolderEntry { name: "Urlaub ${i + 1}.jpg", size: .Some(1_480_000 + 210_000 * i.to_i64()) }) }
             p.tell(.Desk(.Looked(.Folder { path: "/home/mira", up: .Some("/home"), entries, more: false })))
-            p.press("Urlaub 2.jpg 1,7 MB")
+            p.type_into("Pfad", "Urlaub 2.jpg")
         }
         if name == "app-update" { p.tell(.Desk(.Update(.Newest { version: "0.35.0", page: "https://example.org", installs: false }))) }
     }

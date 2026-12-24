@@ -58,7 +58,8 @@ def set_value(key, name, text):
 
 
 def runs():
-    return subprocess.run(["pgrep", "-f", "^[A-Za-z]:.*gelabber.exe"], capture_output=True, text=True).stdout.split()
+    # Under an emulator the line starts with its name and Wine's.
+    return subprocess.run(["pgrep", "-f", r"^(/\S+ )*[A-Za-z]:.*gelabber\.exe"], capture_output=True, text=True).stdout.split()
 
 
 def leads_to(link):
