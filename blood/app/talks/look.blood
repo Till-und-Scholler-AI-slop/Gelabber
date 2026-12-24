@@ -21,6 +21,6 @@ pub fn looks() -> Vec<kit.Look> { [
     kit.Look { name: "request-text", is: kit.Style { w: .Fill, text: .Body, ink: .Text } }
     kit.Look { name: "pick", is: kit.Style { row: true, w: .Fill, h: .Px(44), pad: kit.sides(8, 0), gap: 8, align: .Center, radius: .Md, hover: kit.OVER, pressed: kit.DOWN } }
     kit.Look { name: "talks-find", is: kit.Style { w: .Fill } }
-    kit.Look { name: "pick-list", is: kit.Style { w: .Fill, max_h: 320, scroll: true } }
+    kit.Look { name: "choose-list", is: kit.Style { w: .Fill, max_h: 320, scroll: true } }
     kit.Look { name: "pick-chips", is: kit.Style { row: true, wrap: true, w: .Fill, gap: 4 } }
 ] }
