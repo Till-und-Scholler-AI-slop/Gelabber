@@ -32,9 +32,10 @@ fn composer(s: State, c: app.base.Core, room: model.Room, mut b: view.Build<Msg>
         hears(s, c, .Draft, mut b, mut field)
         // Escape leaves what is being answered.
         if d.answers.is_some() { field.push(b.on(.Cancel, Msg.StopReply)) }
+        // Beside a call the field is narrow, and the channel's name stands right there.
         let none = app.files.pile(s.files, room.id).is_empty()
         if none && d.is_empty() { field.push(b.on(.Key, Msg.EditLast)) }
-        b.leaf(view.Node { kind: .Area, look: "composer-text", text: d.text.text.clone(), label: label.clone(), hint: label.clone(), flags: if d.text.in_code() { view.BREAKS } else { 0 }, more: extras(c, d.text, "composer", c.may(room.id, .MentionCrowd)), on: move field })
+        b.leaf(view.Node { kind: .Area, look: "composer-text", text: d.text.text.clone(), label: label.clone(), hint: if room.kind is .Voice { c.t(lang.messages.MESSAGE) } else { label.clone() }, flags: if d.text.in_code() { view.BREAKS } else { 0 }, more: extras(c, d.text, "composer", c.may(room.id, .MentionCrowd)), on: move field })
         kit.button(mut b, kit.Button { label: c.t(lang.messages.FORMATS), tone: .Bare, icon: "format", words: false, flags: if s.formats { view.SELECTED } else { 0 } }, Msg.Formats)
         emoji_button(s, c, .Draft, mut b)
         // A voice message stands alone, so its button gives way to the one that sends.

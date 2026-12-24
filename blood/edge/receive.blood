@@ -88,7 +88,7 @@ priv fn step(mut e: Edge, i: u64) -> Step needs { sql.Db, jobs.Jobs, std.sys.Clo
                         let all = std.bytes.Bytes.with_capacity(have)
                         all.push_bytes(e.peers[i].rx.view_range(at, at + have))
                         e.peers[i].at += have
-                        e.peers[i].mode = .Guest(move all)
+                        e.peers[i].mode = .Guest { from: srv.live.network_of(e.proxies.client(e.peers[i].caller, r.forwarded).text()), head: move all }
                         return .Starved
                     }
                     e.peers[i].at += end

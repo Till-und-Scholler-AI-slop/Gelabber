@@ -61,7 +61,7 @@ fn draw_in(s: State, mut b: view.Build<Msg>) {
     }
     if over {
         let on = b.on(.Dismiss, Msg.CloseSide)
-        b.enter(view.Node { kind: .Dialog, look: "side-over", key: 5, label: side_title(s), on: [on] })
+        b.enter(view.Node { kind: .Dialog, look: if c.side == .Some(.Chat) { "side-over-chat" } else { "side-over" }, key: 5, label: side_title(s), on: [on] })
         side_body(s, mut b)
         b.leave()
     }
@@ -74,7 +74,8 @@ fn edge(c: app.base.Core, right: bool, mut b: view.Build<Msg>) {
     b.leaf(view.Node { kind: .Col, look: "line-down", flags: view.QUIET, key: if right { 12 } else { 11 } })
     if c.coarse { return }
     let value = if right { c.side_width() } else if c.is_folded() { 0 } else { c.rooms_width() }
-    let g = kit.Grip { label: c.t(if right { lang.shell.SIDE_WIDTH } else { lang.shell.ROOMS_WIDTH }), least: app.base.PANE_LEAST.to_i32(), most: app.base.PANE_MOST.to_i32(), value: value.to_i32(), leftwards: right, key: if right { 14 } else { 13 } }
+    let pane = if right { c.side_pane() } else { app.base.rooms_pane() }
+    let g = kit.Grip { label: c.t(if right { if pane.name == "chat" { lang.shell.CHAT_WIDTH } else { lang.shell.SIDE_WIDTH } } else { lang.shell.ROOMS_WIDTH }), least: pane.least.to_i32(), most: pane.most.to_i32(), value: value.to_i32(), leftwards: right, key: if right { 14 } else { 13 } }
     if right { kit.grip(mut b, g, Msg.SideWidth { to: "" }, Msg.SideWidth { to: "" }) } else { kit.grip_on(mut b, g, Msg.RoomsWidth { to: "" }, Msg.RoomsWidth { to: "" }, if c.can_fold() { .Some(Msg.Fold) } else { .None }) }
 }
 

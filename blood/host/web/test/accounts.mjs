@@ -32,7 +32,7 @@ async function link() {
   return text.match(/http:\S+/)[0]
 }
 
-const { url } = await serve(process.argv[2], { GELABBER_MAIL: `smtp+plain://127.0.0.1:${office.address().port}` })
+const { url } = await serve(process.argv[2], () => ({ GELABBER_MAIL: `smtp+plain://127.0.0.1:${office.address().port}` }))
 setTimeout(() => { console.error('FAILED: not done within 50 seconds'); process.exit(1) }, 50_000)
 const browser = await launch('chromium')
 const problems = [], pages = []

@@ -96,7 +96,7 @@ fn name(c: app.base.Core) -> str {
         .None => {}
     }
     if c.room is .Some(id) && c.room_at(id) is .Some(r) {
-        out.push(if r.server.is_some() { "#${r.name} · " } else { "${r.name} · " })
+        out.push("${c.place_name(.Room(id))} · ")
         if r.server is .Some(s) && c.server_at(s) is .Some(x) { out.push("${x.name} – ") }
     }
     out.push(lang.APP)

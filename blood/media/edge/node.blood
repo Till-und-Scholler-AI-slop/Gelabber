@@ -6,13 +6,19 @@ namespace media.edge
 /// WebSocket links have numbers from here on, QUIC links below.
 priv const WS_FIRST: u64 = 1_000_000_000_000
 priv const MS: u64 = 1_000_000
-/// Connections of one address that have no seat yet, and of all together.
-priv const PENDING_PER_ADDRESS: u64 = 64
-priv const PENDING_MOST: u64 = 1_024
 /// How long the last words of a connection may take.
 priv const LAST_WORDS: u64 = 500 * MS
 /// Packets that queue for longer than this on their way delay the voices too much.
 priv const QUEUE_MOST: u64 = 100 * MS
+
+/// What an operator may change.
+@derive(Copy, Eq, Show)
+pub struct Limits {
+    /// Connections of one address that have no seat yet, and of all together, for each way.
+    pub unseated_each: u64 = 64
+    pub unseated: u64 = 1_024
+    pub rooms: sfu.Limits = sfu.Limits {}
+}
 
 priv linear struct QuicLink {
     id: u64
@@ -31,6 +37,8 @@ priv linear struct QuicLink {
     queues_since: Option<u64>
     /// Bytes of unfinished objects that it sent.
     held: u64
+    /// Packets that were lost, as counted in `Stats` already.
+    lost: u64
 }
 
 /// A picture on its way to one receiver.
@@ -52,13 +60,14 @@ priv struct InObject {
 @derive(Copy)
 priv struct OutRef { link: u64, stream: quic.StreamId }
 
-priv struct WsPeer { link: WsLink, ends: Option<u64> }
+priv struct WsPeer { link: WsLink, from: str, ends: Option<u64> }
 
 @derive(Copy, Eq, Show)
 pub struct Stats {
     pub udp_in: u64 = 0
     pub udp_out: u64 = 0
-    /// Over UDP and TCP together.
+    pub udp_lost: u64 = 0
+    /// Over UDP and over WebSocket.
     pub bytes_out: u64 = 0
     pub sounds_in: u64 = 0
     pub sounds_out: u64 = 0
@@ -70,6 +79,7 @@ pub struct Stats {
 }
 
 pub linear struct Node {
+    priv limits: Limits
     priv tls: quic.ServerTlsCtx
     /// Of earlier certificates: connections that began with them still use them.
     priv old_tls: Vec<quic.ServerTlsCtx>
@@ -101,7 +111,7 @@ pub fn Node.new(cert: Certificate, move signer: media.wire.Signer, local: std.sy
     needs { quic.Native, std.sys.Random } fails { quic.Error } {
     let link_of_cid: std.SecureMap<quic.ConnectionId, u64> = std.SecureMap.new() catch { e => fail quic.Error.IoError { detail: "$e" } }
     Node {
-        tls: server_tls(cert)?, old_tls: Vec.new_linear<quic.ServerTlsCtx>()
+        limits: Limits {}, tls: server_tls(cert)?, old_tls: Vec.new_linear<quic.ServerTlsCtx>()
         http: h3.Config {
             settings: h3.Settings { enable_connect_protocol: true, enable_datagram: true, webtransport: true }, raw_alpn: media.line.RAW_ALPN
         }
@@ -109,6 +119,11 @@ pub fn Node.new(cert: Certificate, move signer: media.wire.Signer, local: std.sy
         rooms: sfu.Rooms.new(move signer), next_id: 1, next_ws: WS_FIRST, to: [], todo: [], news: []
         out: std.bytes.Bytes.zeroed(media.line.PACKETS_PER_WRITE * media.line.PACKET_MOST), lens: Vec.filled(media.line.PACKETS_PER_WRITE, 0), stats: Stats {}
     }
+}
+
+pub fn Node.limit(mut n: Node, to: Limits) {
+    n.limits = to
+    n.rooms.limits = to.rooms
 }
 
 pub fn Node.close(move n: Node) needs { quic.Native } {
@@ -166,7 +181,7 @@ priv fn Node.has_room(n: Node, from: std.sys.SocketAddr) -> bool {
         pending += 1
         if n.links[i].remote.ip() == from.ip() { same += 1 }
     }
-    pending < PENDING_MOST && same < PENDING_PER_ADDRESS
+    pending < n.limits.unseated && same < n.limits.unseated_each
 }
 
 /// Takes one received UDP packet.
@@ -195,7 +210,7 @@ pub fn Node.on_udp(mut n: Node, packet: [u8], from: std.sys.SocketAddr, now_ns: 
             n.slot_of.insert(id, n.links.len())
             n.links.push_linear(QuicLink {
                 id, remote: from, conn: move conn, cids: [], first_dcid: .Some(head.dcid), session: .None, opened: now_ns, ends: .None
-                dirty: true, dead: false, pictures: [], queues_since: .None, held: 0
+                dirty: true, dead: false, pictures: [], queues_since: .None, held: 0, lost: 0
             })
             n.drain(n.links.len() - 1, now_ns)
         }
@@ -437,7 +452,7 @@ pub fn Node.on_time(mut n: Node, now_ns: u64) needs { quic.Native } {
             n.links[slot].dirty = true
             n.drain(slot, now_ns)
         }
-        if n.links[slot].session is .None && now_ns > n.links[slot].opened + sfu.HELLO_WITHIN { n.links[slot].dead = true }
+        if n.links[slot].session is .None && now_ns > n.links[slot].opened + n.limits.rooms.hello_within { n.links[slot].dead = true }
         if n.links[slot].ends is .Some(at) && now_ns >= at { n.links[slot].dead = true }
         if n.links[slot].dead { n.drop_link(slot, now_ns) } else { slot += 1 }
     }
@@ -508,6 +523,8 @@ priv fn Node.measure(mut n: Node, slot: u64, now_ns: u64) needs { quic.Native } 
     }
     n.links[slot].pictures = move open
     let t = n.links[slot].conn.stats()
+    n.stats.udp_lost += t.pkt_lost - n.links[slot].lost
+    n.links[slot].lost = t.pkt_lost
     n.links[slot].queues_since = if t.smoothed_rtt_ns > QUEUE_MOST && t.smoothed_rtt_ns - QUEUE_MOST > t.min_rtt_ns { .Some(n.links[slot].queues_since ?? now_ns) } else { .None }
     if n.links[slot].queues_since is .Some(q) { oldest = .Some(std.num.min(oldest ?? q, q)) }
     n.rooms.waits(sfu.Line { id: n.links[slot].id }, oldest)
@@ -515,12 +532,27 @@ priv fn Node.measure(mut n: Node, slot: u64, now_ns: u64) needs { quic.Native } 
 
 // ---- WebSocket ----
 
-/// A TCP connection for media is there. The answer is its number for the other `ws_` calls. Its
-/// first bytes are the HTTP request, with whatever the caller has already read of it.
-pub fn Node.ws_opened(mut n: Node) -> u64 {
+/// Whether another WebSocket from the network `from` may begin. Those without a seat are limited.
+pub fn Node.ws_has_room(mut n: Node, from: str) -> bool {
+    let pending: u64 = 0
+    let same: u64 = 0
+    n.ws.for_each() { id, w =>
+        if n.rooms.at(sfu.Line { id }).is_none() {
+            pending += 1
+            if w.from == from { same += 1 }
+        }
+    }
+    let fits = pending < n.limits.unseated && same < n.limits.unseated_each
+    if !fits { n.stats.refused += 1 }
+    fits
+}
+
+/// A TCP connection for media is there, from the network `from`. The answer is its number for the other
+/// `ws_` calls. Its first bytes are the HTTP request, with whatever the caller has already read of it.
+pub fn Node.ws_opened(mut n: Node, from: str) -> u64 {
     let id = n.next_ws
     n.next_ws += 1
-    n.ws.insert(id, WsPeer { link: WsLink.new(), ends: .None })
+    n.ws.insert(id, WsPeer { link: WsLink.new(), from: from.clone(), ends: .None })
     id
 }
 
@@ -559,17 +591,17 @@ pub fn Node.ws_waiting(n: Node, id: u64) -> u64 { if n.ws.get_view(id) is .Some(
 /// start, and answers how many it took.
 pub fn Node.ws_flush(mut n: Node, id: u64, send: |std.bytes.Bytes, u64| -> u64) {
     let since: Option<u64> = .None
-    let bytes: u64 = 0
+    let sent: u64 = 0
     let _ = n.ws.modify(id) { mut w =>
         while w.link.backlog() > 0 {
             let took = send(w.link.outbox, w.link.sent)
             if took == 0 { break }
             w.link.left(took)
-            bytes += took
+            sent += took
         }
         since = w.link.waits_since()
     }
-    n.stats.bytes_out += bytes
+    n.stats.bytes_out += sent
     n.rooms.waits(sfu.Line { id }, since)
 }
 

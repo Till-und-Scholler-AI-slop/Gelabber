@@ -36,7 +36,7 @@ priv enum Mode {
     Download { at: u64, end: u64 }
     Socket { pinged: bool }
     /// Asked for `/media`, with everything read so far. The media thread goes on with it.
-    Guest(std.bytes.Bytes)
+    Guest { from: str, head: std.bytes.Bytes }
     /// Closes once the buffer is out. `linger` first reads what the peer still sends, or the
     /// answer could be lost in a reset.
     Closing { linger: bool }
@@ -75,12 +75,13 @@ priv struct Asked { id: str = "", method: str = "", path: str = "", at_ns: u64 =
 @derive(Copy, Show)
 pub struct Stats { accepted: u64 = 0, requests: u64 = 0, sent: u64 = 0, cut_off: u64 = 0 }
 
-/// A connection that belongs to the media thread, and what was read of it from the first byte on.
-pub linear struct Guest { fd: std.os.Fd, head: std.bytes.Bytes }
+/// A connection that belongs to the media thread, and what was read of it from the first byte on. `from`
+/// is the network of the client.
+pub linear struct Guest { from: str, fd: std.os.Fd, head: std.bytes.Bytes }
 
-pub fn Guest.take(move g: Guest) -> (std.os.Fd, std.bytes.Bytes) {
-    let Guest { fd, head } = move g
-    (move fd, move head)
+pub fn Guest.take(move g: Guest) -> (str, std.os.Fd, std.bytes.Bytes) {
+    let Guest { from, fd, head } = move g
+    (from, move fd, move head)
 }
 
 pub linear struct Edge {
@@ -112,6 +113,8 @@ pub linear struct Edge {
     priv sweep_at: u64
     priv clear_up_at: u64
     priv stop_at: Option<u64>
+    /// Numbers of the rest of the program, for `/metrics`.
+    gauges: Vec<(str, u64)> = []
     stats: Stats
 }
 
@@ -333,10 +336,10 @@ priv fn new_peer(gen: u32, caller: std.sys.IpAddr) -> Peer {
 }
 
 /// Lets go of a connection without closing it.
-priv fn hand_to_media(mut e: Edge, i: u64, move head: std.bytes.Bytes) needs { std.sys.Poll } {
+priv fn hand_to_media(mut e: Edge, i: u64, from: str, move head: std.bytes.Bytes) needs { std.sys.Poll } {
     let .Some(fd) = std.mem.replace(mut e.fds[i], .None) else { return }
     if !e.peers[i].armed.is_empty() { let _ = try std.sys.Poll.deregister_fd(mut e.poller, fd.borrow()) }
-    e.guests.push_linear(Guest { fd: move fd, head: move head })
+    e.guests.push_linear(Guest { from: from.clone(), fd: move fd, head: move head })
     e.peers[i] = new_peer(e.peers[i].gen + 1, NOWHERE)
     e.free.push(i)
 }

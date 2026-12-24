@@ -6,10 +6,10 @@ import { tmpdir } from 'node:os'
 
 const free = () => new Promise(ok => { const s = createServer().listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => ok(port)) }) })
 
-/** Answers with its address, its folder, and how to stop it and start it again. */
-export async function serve(program, vars = {}) {
+/** Answers with its address, its folder, and how to stop it and start it again. `vars` gets the port. */
+export async function serve(program, vars = () => ({})) {
   const folder = mkdtempSync(`${tmpdir()}/gelabber-live-`), port = await free(), url = `http://localhost:${port}`
-  const env = { ...process.env, GELABBER_ADDRESS: `127.0.0.1:${port}`, GELABBER_DATA: `${folder}/data`, GELABBER_WEB: new URL('../../../.out/web', import.meta.url).pathname, ...vars }
+  const env = { ...process.env, GELABBER_ADDRESS: `127.0.0.1:${port}`, GELABBER_DATA: `${folder}/data`, GELABBER_WEB: new URL('../../../.out/web', import.meta.url).pathname, ...vars(port) }
   let server
   process.on('exit', () => { server?.kill('SIGKILL'); rmSync(folder, { recursive: true, force: true }) })
   const start = async () => {

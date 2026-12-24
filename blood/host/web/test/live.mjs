@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { launch, control } from './site.mjs'
 import { serve } from './program.mjs'
 
-const { url, start, stop } = await serve(process.argv[2])
+const { url, start, stop } = await serve(process.argv[2], port => ({ GELABBER_CALLS: `[::1]:${port}`, GELABBER_CALLS_PUBLIC: `calls.localhost:${port}` }))
 setTimeout(() => { console.error('FAILED: not done within 50 seconds'); process.exit(1) }, 50_000)
 const browser = await launch('chromium')
 const problems = []
@@ -98,7 +98,7 @@ const plays = (page, source) => page.waitForFunction(source => {
   pen.drawImage(from, 0, 0, 32, 18)
   return new Set(pen.getImageData(0, 0, 32, 18).data).size > 8
 }, source)
-await step('a call: join, hear, mute, leave', async () => {
+await step('OPS-080 OPS-276 a call at an address of its own: join, hear, count, mute, leave', async () => {
   await press(till, 'Sprachkanal erstellen')
   await control(till, 'Name des Kanals').fill('Küche')
   await press(till, 'Erstellen')
@@ -110,6 +110,9 @@ await step('a call: join, hear, mute, leave', async () => {
   const { links } = await hears(rafi, 'till')
   await hears(till, 'rafi')
   assert.equal(links.Main, 'webtransport')
+  // The thread of the calls tells its numbers every two seconds.
+  const counted = async () => { const text = await (await fetch(`${url}/metrics`)).text(); return /^gelabber_call_people 2$/m.test(text) && /^gelabber_call_sent_bytes_total [1-9]/m.test(text) }
+  while (!await counted()) await new Promise(ok => setTimeout(ok, 200))
   assert.equal(await till.getByRole('listitem', { name: 'Rafi, spricht' }).count(), 2)
   // Both ends measure, over the same connection.
   for (const [page, word] of [[till, /^Verbindung: gut · \d+ ms · /], [rafi, /^Connection: good · \d+ ms · /]]) await page.getByRole('button', { name: word }).first().waitFor()
@@ -195,11 +198,12 @@ await step('messages, edited and deleted', async () => {
   await says(rafi, 'zusammen').waitFor()
   await write(till, 'Zweite')
   await says(till, 'Zweite').click({ button: 'right', force: true })
-  await press(till, 'Bearbeiten')
+  // The tools of the message have a button of the same name.
+  await till.getByRole('menuitem', { name: 'Bearbeiten' }).click()
   await till.getByRole('feed').locator('textarea').fill('Zweite, besser')
   await till.keyboard.press('Enter')
   await says(till, 'Zweite, besser').click({ button: 'right', force: true })
-  await press(till, 'Löschen')
+  await till.getByRole('menuitem', { name: 'Löschen' }).click()
   await press(till, 'Löschen')
   await says(till, 'Zweite, besser').waitFor({ state: 'detached' })
 })
