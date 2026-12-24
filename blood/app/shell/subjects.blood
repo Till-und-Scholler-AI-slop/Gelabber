@@ -14,6 +14,7 @@ pub struct State {
     parts: app.parts.State = app.parts.State {}
     desktop: app.desktop.State = app.desktop.State {}
     settings: app.settings.State = app.settings.State {}
+    whiteboard: app.whiteboard.State = app.whiteboard.State {}
     contact: app.contact.State = app.contact.State {}
     operator: app.operator.State = app.operator.State {}
     /// What is typed above the list of sections.
@@ -34,6 +35,7 @@ pub enum Msg {
     Parts(app.parts.Msg)
     Desktop(app.desktop.Msg)
     Settings(app.settings.Msg)
+    Whiteboard(app.whiteboard.Msg)
     Contact(app.contact.Msg)
     Operator(app.operator.Msg)
     Go(app.base.Place)
@@ -85,6 +87,7 @@ impl view.Typed for Msg {
             .Parts(x) => .Parts(view.Typed.with_text(move x, text))
             .Desktop(x) => .Desktop(view.Typed.with_text(move x, text))
             .Settings(x) => .Settings(view.Typed.with_text(move x, text))
+            .Whiteboard(x) => .Whiteboard(view.Typed.with_text(move x, text))
             .Contact(x) => .Contact(view.Typed.with_text(move x, text))
             .Operator(x) => .Operator(view.Typed.with_text(move x, text))
             .Find { .. } => .Find { text: text.clone() }
@@ -110,6 +113,7 @@ pub fn update(mut s: State, move m: Msg) {
         .Parts(x) => app.parts.update(mut s.parts, move x, mut s.core)
         .Desktop(x) => app.desktop.update(mut s.desktop, move x, mut s.core)
         .Settings(x) => app.settings.update(mut s.settings, move x, mut s.core)
+        .Whiteboard(x) => app.whiteboard.update(mut s.whiteboard, move x, mut s.core)
         .Contact(x) => app.contact.update(mut s.contact, move x, mut s.core)
         .Operator(x) => app.operator.update(mut s.operator, move x, mut s.core)
         .Go(p) => s.core.go(move p)
@@ -161,6 +165,7 @@ pub fn hear(mut s: State) {
             app.messages.hear(mut s.messages, n, mut s.core)
             app.notify.hear(mut s.notify, n, mut s.core)
             app.desktop.hear(mut s.desktop, n, mut s.core)
+            app.whiteboard.hear(mut s.whiteboard, n, mut s.core)
             app.roles.hear(mut s.roles, n, mut s.core)
             app.moderation.hear(mut s.moderation, n, mut s.core)
             app.reports.hear(mut s.reports, n, mut s.core)
@@ -246,6 +251,7 @@ pub fn shortcuts(s: State) -> Vec<app.base.Short<Msg>> {
     for x in app.files.shortcuts(s.messages.files, s.core) { out.push(app.base.Short<Msg> { key: x.key.clone(), what: x.what.clone(), msg: .Messages(.Files(x.msg.clone())), anywhere: x.anywhere }) }
     for x in own_shortcuts(s) { out.push(x.clone()) }
     for x in app.settings.shortcuts(s.settings, s.core) { out.push(app.base.Short<Msg> { key: x.key.clone(), what: x.what.clone(), msg: .Settings(x.msg.clone()), anywhere: x.anywhere }) }
+    for x in app.whiteboard.shortcuts(s.whiteboard, s.core) { out.push(app.base.Short<Msg> { key: x.key.clone(), what: x.what.clone(), msg: .Whiteboard(x.msg.clone()), anywhere: x.anywhere }) }
     for x in app.parts.shortcuts(s.parts, s.core) { out.push(app.base.Short<Msg> { key: x.key.clone(), what: x.what.clone(), msg: .Parts(x.msg.clone()), anywhere: x.anywhere }) }
     out
 }
@@ -277,6 +283,7 @@ pub fn looks() -> Vec<kit.Look> {
     for l in app.notify.looks() { out.push(l.clone()) }
     for l in app.files.looks() { out.push(l.clone()) }
     for l in app.parts.looks() { out.push(l.clone()) }
+    for l in app.whiteboard.looks() { out.push(l.clone()) }
     for l in app.settings.looks() { out.push(l.clone()) }
     for l in app.contact.looks() { out.push(l.clone()) }
     for l in app.operator.looks() { out.push(l.clone()) }

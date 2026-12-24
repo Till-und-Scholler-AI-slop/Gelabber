@@ -43,6 +43,13 @@ pub enum Kind {
     /// click `Twice`. `More.Range` holds the width now; a negative step says that it grows to the left.
     Grip
     Popover
+    /// A surface that a person draws on: it hears `Pen`. It holds one `Plane`, and beside that only what
+    /// has a `Spot` of its own.
+    Canvas
+    /// A line through the places in `text`, `x0 y0 x1 y1 …`, as thick as `w`. Only in a `Plane`.
+    Ink
+    /// What lies under the `Lens` of its canvas: `Ink`, and nodes with a `Spot`.
+    Plane
 }
 
 /// Whether the node stands over the rest.
@@ -57,6 +64,7 @@ pub fn Kind.code(k: Kind) -> u8 {
         .Dialog => 33, .Menu => 34, .Status => 35, .Alert => 36
         .Switch => 37, .Check => 38, .Group => 39, .Radio => 40, .Tabs => 41, .Tab => 42, .Slider => 43, .Progress => 44, .Grip => 45, .Popover => 46
         .Under => 47, .Span => 48
+        .Canvas => 49, .Ink => 50, .Plane => 51
     }
 }
 
@@ -83,18 +91,22 @@ pub enum Event {
     Walk, Take
     /// A plain key on a row that has the focus, such as `e` or `Delete`.
     Key
+    /// What the pointer does on a `Canvas`; the text is a `Pen`.
+    Pen
 }
 
 /// The events by the number a host sends.
-pub const EVENTS: [Event; 21] = [
+pub const EVENTS: [Event; 22] = [
     .Press, .Input, .Submit, .Context, .Files, .Dismiss, .Older, .Newer, .Cancel, .Settle
     .Drop, .Nudge, .SwipeLeft, .SwipeRight, .SwipeEdge, .Twice, .Hold, .Free, .Walk, .Take, .Key
+    .Pen
 ]
 
 pub fn Event.bit(e: Event) -> u32 {
     match e {
         .Press => 1, .Input => 2, .Submit => 4, .Context => 8, .Files => 16, .Dismiss => 32, .Older => 64, .Newer => 128, .Cancel => 256, .Settle => 512
         .Drop => 1024, .Nudge => 2048, .SwipeLeft => 4096, .SwipeRight => 8192, .SwipeEdge => 16384, .Twice => 32768, .Hold => 65536, .Free => 131072, .Walk => 262144, .Take => 524288, .Key => 1048576
+        .Pen => 2097152
     }
 }
 
@@ -143,6 +155,10 @@ pub enum More {
     /// Colours that somebody chose, as `0xRRGGBB`, in place of the look's: the fill and the text of the node
     /// and of what is in it. Text needs `kit.readable` first. `to` and `angle` let the fill run into another.
     Tint { fill: Option<u32> = .None, ink: Option<u32> = .None, to: Option<u32> = .None, angle: u16 = 0 }
+    /// Which part of a `Plane` shows: where its middle lies on the canvas, and how large it is in permille.
+    Lens { x: i32, y: i32, zoom: i32 }
+    /// Where the node stands in its `Plane` or `Canvas`, and the name that `Pen` tells for it.
+    Spot { x: i32, y: i32, name: str }
 }
 
 /// What `More.Tint` says of the fill and of the text.
@@ -232,6 +248,15 @@ pub fn Node.leap(n: Node) -> i32 {
 /// What a slider, a progress bar or a grip measures.
 pub fn Node.range(n: Node) -> Option<(i32, i32, i32, i32)> {
     for m in n.more { if m is .Range { least, most, value, step, .. } { return .Some((least, most, value, step)) } }
+    .None
+}
+/// The lens of a `Plane`: where its middle lies, and its size in permille.
+pub fn Node.lens(n: Node) -> (i32, i32, i32) {
+    for m in n.more { if m is .Lens { x, y, zoom } { return (x, y, zoom) } }
+    (0, 0, 1000)
+}
+pub fn Node.spot(n: Node) -> Option<(i32, i32, str)> {
+    for m in n.more { if m is .Spot { x, y, name } { return .Some((x, y, name.clone())) } }
     .None
 }
 pub fn Node.tip(n: Node) -> Option<(str, str)> {

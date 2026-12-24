@@ -14,6 +14,7 @@ fn place_page(s: State, mut b: view.Build<Msg>) {
             notices(s, mut b)
             b.part({ move x => Msg.Servers(move x) }) { mut b => app.servers.draw_empty(c, mut b) }
         }
+        .Board(_) => board(s, mut b)
         .Lost { .. } => nothing(s, "search", lang.shell.LOST, lang.shell.LOST_TEXT, mut b)
         _ => nothing(s, "info", lang.shell.MISSING, lang.shell.MISSING_TEXT, mut b)
     }
@@ -62,6 +63,21 @@ fn official(s: State, mut b: view.Build<Msg>) {
     line(mut b)
     notices(s, mut b)
     b.part({ move x => Msg.Contact(move x) }) { mut b => app.contact.draw_official(s.contact, c, mut b) }
+}
+
+/// The whiteboard of a server, in the place of a conversation.
+fn board(s: State, mut b: view.Build<Msg>) {
+    let c = s.core
+    b.el(.Row, "bar") { mut b =>
+        if c.shape is .Phone { back(c, mut b) }
+        kit.icon(mut b, "whiteboard", 20)
+        b.words(.Heading, "bar-title", c.t(lang.whiteboard.TITLE))
+        b.part({ move x => Msg.Whiteboard(move x) }) { mut b => app.whiteboard.draw_actions(s.whiteboard, c, mut b) }
+        if !(c.shape is .Phone) { kit.button(mut b, kit.Button { label: c.t(lang.CLOSE), tone: .Bare, icon: "close", words: false }, Msg.Up) }
+    }
+    line(mut b)
+    notices(s, mut b)
+    b.part({ move x => Msg.Whiteboard(move x) }) { mut b => app.whiteboard.draw(s.whiteboard, c, mut b) }
 }
 
 /// The buttons in the header of a conversation, from left to right. Each opens or closes a side pane.

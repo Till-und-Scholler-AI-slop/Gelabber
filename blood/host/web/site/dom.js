@@ -3,6 +3,7 @@
 // `view/node.blood` and nothing about the app. What fingers and pointers do beyond a click is in `hands.js`.
 import { hands } from './hands.js'
 import { sounds } from './sound.js'
+import { canvases } from './canvas.js'
 
 // By `Kind.code`.
 const TAGS = [
@@ -12,10 +13,12 @@ const TAGS = [
   'svg', 'button', 'img', 'video', 'form', 'input', 'textarea', 'label',
   'dialog', 'dialog', 'div', 'div',
   'button', 'button', 'div', 'button', 'div', 'button', 'input', 'div', 'div', 'dialog', 'u', 'span',
+  'div', 'svg', 'div',
 ]
 const FEED = 8, LINK = 20, MENTION = 21, SPOILER = 22, EMOJI = 23, TIME = 24, ICON = 25, BUTTON = 26, IMAGE = 27,
   VIDEO = 28, FORM = 29, FIELD = 30, AREA = 31, PICK = 32, DIALOG = 33, MENU = 34, STATUS = 35, ALERT = 36,
-  SWITCH = 37, CHECK = 38, GROUP = 39, RADIO = 40, TABS = 41, TAB = 42, SLIDER = 43, PROGRESS = 44, GRIP = 45, POPOVER = 46, SPAN = 48
+  SWITCH = 37, CHECK = 38, GROUP = 39, RADIO = 40, TABS = 41, TAB = 42, SLIDER = 43, PROGRESS = 44, GRIP = 45, POPOVER = 46, SPAN = 48,
+  CANVAS = 49, INK = 50
 const ROLES = { [FEED]: 'feed', [MENU]: 'menu', [STATUS]: 'status', [ALERT]: 'alert', [SWITCH]: 'switch', [CHECK]: 'checkbox', [GROUP]: 'radiogroup',
   [RADIO]: 'radio', [TABS]: 'tablist', [TAB]: 'tab', [PROGRESS]: 'progressbar', [GRIP]: 'separator' }
 // By the place in `EVENTS`.
@@ -66,9 +69,10 @@ export async function start(root, wasm, { carry = {}, begin = {}, machine } = {}
   let point = null // where the pointer asked for a menu
 
   function create(kind, id) {
-    if (kind === ICON) {
+    if (kind === ICON || kind === INK) {
       const el = document.createElementNS(SVG, 'svg')
-      el.append(document.createElementNS(SVG, 'use'))
+      el.append(document.createElementNS(SVG, kind === ICON ? 'use' : 'polyline'))
+      if (kind === INK) el.dataset.ink = ''
       el.setAttribute('aria-hidden', 'true')
       return Object.assign(el, { _id: id, _kind: kind })
     }
@@ -96,6 +100,7 @@ export async function start(root, wasm, { carry = {}, begin = {}, machine } = {}
       case MENU: case POPOVER: el.popover = 'manual'; el.tabIndex = -1; el.dataset.over = ''; break
       case SLIDER: el.type = 'range'; break
       case PROGRESS: el.append(el._bar = document.createElement('i')); break
+      case CANVAS: el.role = 'group'; canvas(el); break
       case GRIP: el.tabIndex = 0; el.setAttribute('aria-orientation', 'vertical'); break
     }
     return el
@@ -163,6 +168,14 @@ export async function start(root, wasm, { carry = {}, begin = {}, machine } = {}
       }
       case 7: wave(el, str()); break
       case 8: sound.film(el, i32()); break
+      case 9: el.style.transform = `translate(${i32()}px, ${i32()}px) scale(${i32() / 1000})`; break
+      case 10: {
+        el.style.translate = `${i32()}px ${i32()}px`
+        const name = str()
+        attr(el, 'data-spot', name, name)
+        el.dataset.stands = ''
+        break
+      }
     }
     if (tip || el._tip) {
       attr(el, 'aria-description', el._tip?.[0], el._tip?.[0].replaceAll('\n', '. '))
@@ -230,6 +243,7 @@ export async function start(root, wasm, { carry = {}, begin = {}, machine } = {}
           const s = str()
           if (el.nodeType === 3) el.nodeValue = s
           else if (el._kind === SLIDER || el._kind === PROGRESS) attr(el, 'aria-valuetext', s, s)
+          else if (el._kind === INK) el.firstChild.setAttribute('points', s)
           else if (el._kind === ICON) el.firstChild.setAttribute('href', `#i-${s}`)
           // Writing the same value again would move the cursor and break input methods.
           else if (el.value !== s) { el.value = s; grow(el) }
@@ -258,6 +272,7 @@ export async function start(root, wasm, { carry = {}, begin = {}, machine } = {}
   }
 
   function size(el, w, h) {
+    if (el._kind === INK) { el.style.strokeWidth = w; return }
     if (el._kind === FEED) { el._more = [w, h]; return }
     if (el._kind === IMAGE || el._kind === VIDEO || el._kind === ICON || el._kind === EMOJI) { attr(el, 'width', 1, w); attr(el, 'height', 1, h) }
     // A picture keeps its own size, everything else follows the size that the person chose. Only what is as
@@ -437,6 +452,8 @@ export async function start(root, wasm, { carry = {}, begin = {}, machine } = {}
     location.reload()
   }
 
+  const canvas = canvases({ root, act })
+
   // ---- effects -----------------------------------------------------------------------------
   let socket = null
   const timers = new Map(), files = new Map(), sending = new Map()
@@ -578,8 +595,8 @@ export async function start(root, wasm, { carry = {}, begin = {}, machine } = {}
       return
     }
     // A button that sends its form speaks through `submit`.
-    // Letting go of the edge of a pane is no press; Enter on it is.
-    if (!el || off(el) || el.type === 'submit' || el._kind === GRIP && e.detail) return
+    // Letting go of the edge of a pane is no press, and what a pointer does on a canvas is told there. Enter is a press.
+    if (!el || off(el) || el.type === 'submit' || (el._kind === GRIP || el.dataset.spot) && e.detail) return
     opener = el
     act(el, PRESS)
   })
@@ -683,7 +700,8 @@ export async function start(root, wasm, { carry = {}, begin = {}, machine } = {}
       if (e.key === 'Enter' && !e.shiftKey && !(el._flags & BREAKS) && !matchMedia('(pointer: coarse)').matches) { e.preventDefault(); el.form?.requestSubmit(); return }
       if (e.key === 'Escape' && use(el, CANCEL)) { e.preventDefault(); return }
     }
-    if (shortcut(e, layer && !writes(el))) { e.preventDefault(); return }
+    if (el.dataset?.spot && !(e.ctrlKey || e.metaKey || e.altKey) && el._on >> KEY & 1 && /^(Arrow.*|Delete|Backspace)$/.test(e.key)) { act(el, KEY, e.shiftKey ? `Shift+${e.key}` : e.key); e.preventDefault(); return }
+    if (shortcut(e, (layer || root.querySelector('[data-canvas]')) && !writes(el))) { e.preventDefault(); return }
     if (writes(el) || e.ctrlKey || e.metaKey || e.altKey) return
     if (inList(e, el)) { e.preventDefault(); return }
     // Whoever starts to type means the message.

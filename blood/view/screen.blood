@@ -152,6 +152,15 @@ fn Screen.more<Msg: std.Storable + std.Clone>(mut s: Screen<Msg>, n: Node) {
                 s.out.push_byte(8)
                 s.out.push_u32_le(rate.cast_unsigned())
             }
+            .Lens { x, y, zoom } => {
+                s.out.push_byte(9)
+                for n in [x, y, zoom] { s.out.push_u32_le(n.cast_unsigned()) }
+            }
+            .Spot { x, y, name } => {
+                s.out.push_byte(10)
+                for n in [x, y] { s.out.push_u32_le(n.cast_unsigned()) }
+                s.str(name)
+            }
             .Tint { fill, ink, to, angle } => {
                 s.out.push_byte(6)
                 for x in [fill, ink, to] { s.out.push_u32_le(x ?? 0xffffffff) }

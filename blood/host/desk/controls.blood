@@ -39,12 +39,18 @@ fn Desk.button(d: Desk, n: view.Node, s: kit.Style, c: Ctx, r: ui.Rect, mut v: u
         radius: d.radius(s, r), color: .Some(ui.Color.clear()), font: ui.Font.sized(1.0, ui.FACE_REGULAR), pad: ui.Insets.zero(), skip_text_measure: true, transition: .Snap
     })
     let me = v.scope_id().child("b")
-    let msg = if n.kind is .Link && !n.href.is_empty() { Msg.Open { href: n.href.clone() } } else { Msg.Press { id: n.id } }
+    // What the pointer does on a note is for its canvas.
+    let noted = n.spot().is_some()
+    let msg = if n.kind is .Link && !n.href.is_empty() { Msg.Open { href: n.href.clone() } } else if noted { Msg.Focus { id: n.id } } else { Msg.Press { id: n.id } }
     v.button_box("b", n.name(), .Fixed { pt: r.w }, .Fixed { pt: r.h }, st, move msg)
     if n.kind is .Switch | .Check && !off { v.describe_switch(n.has(view.CHECKED)) } else {
         v.describe((if on { ui.SELECTED } else { 0 }) | (if n.has(view.EXPANDED) { ui.EXPANDED } else { 0 }) | (if off { ui.DISABLED } else { 0 }), if off { why_off(n) } else { "" })
     }
-    d.reacts(n, c, mut v)
+    if noted {
+        let id = n.id
+        let ears = n.bits
+        v.on_input() { move e => note_input(id, ears, e) }
+    } else { d.reacts(n, c, mut v) }
     let inner = Ctx { hot: !off && v.is_hovered(me), mute: true, ..c }
     let over = v.style(ui.Style { clip_children: !(s.radius is .Full) })
     let g = v.open_stack("c", ui.Box { w: .Fixed { pt: r.w }, h: .Fixed { pt: r.h }, style: over })
@@ -140,7 +146,7 @@ fn Desk.text_field(d: Desk, n: view.Node, s: kit.Style, c: Ctx, r: ui.Rect, mut 
     let asks = n.hears(.Walk)
     v.on_input() { move e =>
         if off { .Pass } else if e.kind is .Wheel { dy, .. } { if c.pane != 0 { .Send(.Scroll { id: c.pane, dy }) } else { .Pass } }
-        else if asks && offered(id, e) is .Some(m) { .Send(m) } else if many && breaks && e.kind is .Key { key: .Enter, .. } { .Send(.Edit { id, op: .Type { text: "\n" } }) }
+        else if asks && offered(id, e) is .Some(m) { .Send(m) } else if many && breaks && !(e.mods.cmd || e.mods.ctrl) && e.kind is .Key { key: .Enter, .. } { .Send(.Edit { id, op: .Type { text: "\n" } }) }
         else if calls && plain(e.mods) && e.kind is .Key { key: .Up, .. } { .Send(.Does { id, event: .Key, text: "ArrowUp" }) } else { typed(id, many, move e, x, y) }
     }
 }

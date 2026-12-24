@@ -40,6 +40,7 @@ pub enum Msg {
     Menu
     PickRoles
     Settings(model.Id<model.Server>)
+    Whiteboard(model.Id<model.Server>)
     /// What members showed to the moderators.
     Flags(model.Id<model.Server>)
     Report(model.Id<model.Server>)
@@ -82,6 +83,10 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
         .Settings(server) => {
             s.menu = false
             c.go(.Settings { of: .Server { server }, section: "" })
+        }
+        .Whiteboard(server) => {
+            s.menu = false
+            c.go(.Board(server))
         }
         .Flags(server) => {
             s.menu = false

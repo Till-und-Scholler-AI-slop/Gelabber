@@ -34,6 +34,18 @@ fn fixed(c: app.base.Core) -> Vec<(lang.Text, Vec<Fixed>)> {
             Fixed { key: app.base.Key { key: "-" }, what: lang.files.SMALLER }
             Fixed { key: app.base.Key { key: "0" }, what: lang.files.WHOLE }
         ])
+        (lang.whiteboard.TITLE, [
+            Fixed { key: app.base.Key { key: "v" }, what: lang.whiteboard.MOVE }
+            Fixed { key: app.base.Key { key: "p" }, what: lang.whiteboard.PEN }
+            Fixed { key: app.base.Key { key: "n" }, what: lang.whiteboard.NOTE }
+            Fixed { key: app.base.Key { key: "r" }, what: lang.whiteboard.RECTANGLE }
+            Fixed { key: app.base.Key { key: "a" }, what: lang.whiteboard.ARROW }
+            Fixed { key: app.base.Key { key: "e" }, what: lang.whiteboard.ERASER }
+            Fixed { key: c.combo("z", false), what: lang.whiteboard.UNDO }
+            Fixed { key: c.combo("Enter", false), what: lang.whiteboard.SAVE }
+            Fixed { key: app.base.Key { key: "+" }, what: lang.whiteboard.IN }
+            Fixed { key: app.base.Key { key: "-" }, what: lang.whiteboard.OUT }
+        ])
         (lang.shell.LISTS, [
             Fixed { key: app.base.Key { key: "ArrowUp" }, what: lang.shell.ROW_UP }
             Fixed { key: app.base.Key { key: "ArrowDown" }, what: lang.shell.ROW_DOWN }

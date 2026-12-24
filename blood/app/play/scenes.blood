@@ -89,6 +89,12 @@ pub fn scenes() -> Vec<str> {
         "viewer-menu"
         "gifs"
         "gif-search"
+        "board"
+        "board-note"
+        "board-empty"
+        "board-full"
+        "board-held"
+        "board-clear"
         "roles"
         "roles-look"
         "roles-rights"
@@ -158,6 +164,12 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
     if name == "sounds" { s.show_sounds() }
     if name.starts_with("files") || name.starts_with("viewer") { s.show_files() }
     if name == "cards" || name == "links-pane" { s.show_cards() }
+    if name == "board" || name == "board-note" || name == "board-full" || name == "board-held" || name == "board-clear" { s.show_board() }
+    if name == "board-full" { s.fake.board_full = true }
+    if name == "board-held" {
+        s.fake.me = .Some(s.till)
+        s.fake.members[0].holds = [model.Hold { user: s.till, timeout_until_ms: NOW + 3_600_000 }]
+    }
     if name == "join-card" {
         let id = s.fake.add_person("Jule", "jule")
         s.fake.me = .Some(id)
@@ -194,6 +206,9 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
         "reactors" => [.Menu { on: "Ich habe Platz" }, .Press { name: "Reaktionen ansehen" }]
         "picture" => [.Press { name: "Bild see.png" }]
         "file-edit" => [.Press { name: "see.png bearbeiten" }]
+        "board-note" => [.Press { name: "Notiz" }, .Press { name: "Notiz" }, .Type { into: "Notiz schreiben", text: "Wer bringt den Grill mit?" }]
+        "board" | "board-empty" => [.Press { name: "Stift" }]
+        "board-clear" => [.Press { name: "Leeren" }]
         "gifs" => [.Press { name: "GIF senden" }, .Press { name: "No way zu den Favoriten" }]
         "gif-search" => [.Press { name: "GIF senden" }, .Press { name: "Party" }]
         "files-pane" => [.Press { name: "Dateien anzeigen" }]
@@ -251,6 +266,7 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
         "flags" | "flags-none" => "$home/settings/flags"
         "mod-audit" => "$home/settings/audit"
         "roles-pick" => "/"
+        "board" | "board-note" | "board-empty" | "board-full" | "board-held" | "board-clear" => "$home/whiteboard"
         _ => if name.starts_with("roles") { "$home/settings/roles" } else { address(name, entry) }
     }
     let p = Play.start(std.mem.replace(mut s.fake, app.fake.Fake.new(NOW)), app.base.Begin { browser: name == "app-offer", path, ..b.clone() })

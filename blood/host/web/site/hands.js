@@ -131,7 +131,8 @@ export function hands({ root, act, wants, opened }) {
   let swipe = null
   addEventListener('touchstart', e => {
     const t = e.touches[0]
-    swipe = e.touches.length === 1 ? { x: t.clientX, y: t.clientY, target: e.target, dx: 0 } : null
+    // Fingers on a canvas draw.
+    swipe = e.touches.length === 1 && !e.target.closest?.('[data-canvas]') ? { x: t.clientX, y: t.clientY, target: e.target, dx: 0 } : null
   }, { passive: true })
   addEventListener('touchmove', e => {
     if (!swipe) return

@@ -97,6 +97,21 @@ input[type=range]:disabled { opacity: .5; cursor: default }
 [role=tab] { display: flex; flex-direction: column }
 [role=tablist] > :focus-visible { outline-offset: -2px }
 
+/* The surface that people draw on. */
+[data-canvas] { overflow: hidden; touch-action: none; user-select: none; outline: none; cursor: grab }
+[data-canvas] > div:first-child { position: absolute; inset: 0 auto auto 0; width: 0; height: 0; transform-origin: 0 0 }
+[data-ink] { position: absolute; inset: 0 auto auto 0; width: 1px; height: 1px; overflow: visible; pointer-events: none }
+[data-stands] { position: absolute; inset: 0 auto auto 0 }
+[data-stands][aria-hidden] { pointer-events: none; transition: translate .12s linear }
+.board-draw { cursor: crosshair }
+.board-draw button, .board-rub button { cursor: inherit }
+.board-rub { cursor: cell }
+.board-held, .board-held * { cursor: grabbing }
+.note-mine { cursor: move }
+.note, .note-mine, .note-held, .note-writing { overflow: hidden; white-space: normal }
+.board-low { margin-block-end: 12px }
+.board-hint { pointer-events: none }
+
 /* What floats over everything: the tooltip, what is being dragged, and where it would land */
 #tip { position: fixed; inset: auto; border: 0; max-width: 240px; padding: 4px 8px; border-radius: 6px; background: var(--lr-raised); color: var(--lr-text); box-shadow: var(--lr-shadow-1); font-size: .8125rem; font-weight: 500; line-height: 1.25rem; pointer-events: none }
 #tip:popover-open { display: block }

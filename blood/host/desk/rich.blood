@@ -18,6 +18,15 @@ pub struct Env {
     apart: bool = false
     /// A colour that somebody chose, in place of `ink`.
     tint: Option<u32> = .None
+    /// The size of everything below the lens of a canvas, in permille.
+    zoom: i32 = 1000
+}
+
+/// Size and height of a line under the lens, and the weight.
+fn Env.font(e: Env) -> (f32, f32, u16) {
+    let (size, line, weight) = e.text.font()
+    let part = e.zoom.to_f32() / 1000.0
+    (size.to_f32() * part, line.to_f32() * part, weight)
 }
 
 const T_LINK: u32 = 1
@@ -60,14 +69,14 @@ pub struct Rich {
 struct Mark { bold: bool = false, italic: bool = false, strike: bool = false, under: bool = false, tag: u32 = 0 }
 
 fn Env.style(e: Env, m: Mark) -> ui.tokens.TextStyle {
-    let (size, line, weight) = e.text.font()
+    let (size, line, weight) = e.font()
     let code = m.tag & T_CODE != 0
-    let pt: f32 = if code { size.to_f32() * 0.9 } else { size.to_f32() }
+    let pt: f32 = if code { size * 0.9 } else { size }
     let flags: u8 = (if m.italic { ui.tokens.TEXT_FLAG_ITALIC } else { 0 }) | (if m.strike { ui.tokens.TEXT_FLAG_STRIKETHROUGH } else { 0 }) | (if m.under { ui.tokens.TEXT_FLAG_UNDERLINE } else { 0 })
     ui.tokens.TextStyle {
         size: ui.tokens.Pt64 { raw: ui.engine.units(pt) }
-        line_height: ui.tokens.Pt64 { raw: ui.engine.units(line.to_f32()) }
-        letter_spacing: ui.tokens.Pt64 { raw: if e.text is .Caps { ui.engine.units(size.to_f32() * 0.06) } else { 0 } }
+        line_height: ui.tokens.Pt64 { raw: ui.engine.units(line) }
+        letter_spacing: ui.tokens.Pt64 { raw: if e.text is .Caps { ui.engine.units(size * 0.06) } else { 0 } }
         font: if code { .Mono } else { .Ui }
         weight: if m.bold || e.strong { std.num.max(weight, 600) } else { weight }
         align: if e.center { .Center } else { .Start }

@@ -49,6 +49,10 @@ pub enum Msg {
     Drag { id: u32, x: f32, y: f32 }
     Drop
     Undrag
+    /// The pointer on a canvas or on a note that lies there, at a place of the window. While the space bar
+    /// is down it moves the view.
+    Pen { id: u32, did: PenDid, x: f32, y: f32 }
+    PenSpace { on: bool }
     Short { key: app.base.Key }
     /// The Tab key. The toolkit would only know what is in sight.
     Next { by: i64 }
@@ -125,6 +129,7 @@ pub struct Desk {
     tip_text: Vec<Rich> = []
     /// What is being dragged.
     pub held: Option<Held> = .None
+    board: Board = Board {}
     /// The row that was just looked up.
     pub seen: u32 = 0
     /// Addresses gone through. The last one is where the client is.
@@ -222,6 +227,7 @@ pub fn Desk.after(mut d: Desk, mut a: app.shell.App, now: i64) needs { TextHost 
         d.reach(a, d.want, false)
         d.settle(mut a)
     }
+    if d.size_board(mut a, now) { d.settle(mut a) }
     d.more(mut a, now)
 }
 
@@ -423,6 +429,11 @@ pub fn Desk.on(mut d: Desk, mut a: app.shell.App, now: i64, move m: Msg) needs {
         .Drag { id, x, y } => d.drag(a, id, x, y)
         .Drop => d.drop(mut a, now)
         .Undrag => d.held = .None
+        .Pen { id, did, x, y } => d.pen(mut a, now, id, did, x, y)
+        .PenSpace { on } => {
+            d.board.space = on
+            return
+        }
         .Short { key } => { let _ = a.key(now, key) }
         .Next { by } => {
             d.want = a.screen.root.next_stop(d.focus, by)

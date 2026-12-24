@@ -22,5 +22,6 @@ Package {
         Dep { name: "app.contact", caps: [.Clock] }
         Dep { name: "app.operator", caps: [.Clock] }
         Dep { name: "app.settings", caps: [.Clock] }
+        Dep { name: "app.whiteboard", caps: [.Clock] }
     ]
 }

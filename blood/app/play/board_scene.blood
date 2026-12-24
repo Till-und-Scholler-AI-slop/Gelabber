@@ -1,0 +1,27 @@
+/// What stands on the whiteboard in the pictures and tests.
+namespace app.play
+
+fn Sample.draws(mut s: Sample, who: model.Id<model.User>, shape: model.Drawing.Shape) -> model.Id<model.Drawing> {
+    let id = model.Id<model.Drawing> { n: s.fake.id() }
+    s.fake.drawings.push(model.Drawing { id, by: who, shape: shape.clone() })
+    id
+}
+
+fn a_note(x: i32, y: i32, text: str) -> model.Drawing.Shape { .Note { colour: .Amber, x, y, text: text.clone() } }
+fn a_line(points: Vec<i32>) -> model.Drawing.Shape { .Stroke { colour: .Red, size: .Medium, points: points.clone() } }
+
+/// A plan of a trip that three people drew.
+fn Sample.show_board(mut s: Sample) {
+    let shore: Vec<i32> = []
+    for i in 0..60i32 {
+        shore.push(i * 12 - 360)
+        shore.push((std.f64.sin(i.to_f64() / 6.0) * 26.0).to_i32() + 60)
+    }
+    let _ = s.draws(s.mira, .Stroke { colour: .Blue, size: .Thick, points: move shore })
+    let _ = s.draws(s.mira, .Rectangle { colour: .Text, size: .Medium, x: -330, y: -170, w: 150, h: 110 })
+    let _ = s.draws(s.till, .Arrow { colour: .Red, size: .Medium, x: -170, y: -110, to_x: 60, to_y: 20 })
+    let _ = s.draws(s.till, .Stroke { colour: .Green, size: .Medium, points: [90, 20, 120, -50, 150, 20, 90, 20] })
+    let _ = s.draws(s.mira, a_note(-320, -160, "Treffpunkt Hauptbahnhof, Gleis 7 um 9:48 Uhr"))
+    let _ = s.draws(s.rafi, .Note { colour: .Green, x: 170, y: -60, text: "Zeltplatz. Hier ist Schatten." })
+    let _ = s.draws(s.till, .Note { colour: .Violet, x: 120, y: 120, text: "Boot?" })
+}
