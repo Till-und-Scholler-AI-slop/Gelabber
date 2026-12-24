@@ -208,3 +208,16 @@ test "a value of a query is read with its escapes" {
     assert r.asked("name") == .Some("Müll a b.png")
     assert r.asked("nam") == .None
 }
+
+test "OPS-079 the log says why a mail did not go, and to nobody by name" {
+    provide { std.sys.Clock.Test, Dice, sql.sqlite.Memory, store.Single } {
+        let s = Stage.open([])?
+        s.world.settings.mail = .Some(.Folder { path: "/mail" })
+        s.world.act<()>(.None) { mut w => w.mail(.Address { address: "bert@example.org", language: .English }, lang.Letter.named("a", "a", "a", "a"))? }?
+        let p = s.world.mails_due(1)?[0].clone()
+        let _ = s.world.take_notes()
+        s.world.act<()>(.None) { mut w => w.mail_failed(p, true, "550 5.1.1 <bert@example.org>: unknown here")? }?
+        let lines = s.world.take_notes()
+        assert lines.len() == 1 && lines[0].contains("\"why\":\"550 5.1.1 … unknown here\"") && !lines[0].contains("example.org")
+    }
+}

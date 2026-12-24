@@ -209,7 +209,8 @@ test "OPS-106 whoever asks too often hears how long to wait, for their own addre
             defer w.close()
             let form = std.bytes.of_str(std.json.encode(model.Account.SignIn { email: "till@example.org", password: "wrong horse" }))
             let here = "X-Forwarded-For: 203.0.113.9\r\n"
-            for _ in 0..2 { assert ask(mut e, mut w, "POST", "/api/sign-in", "", here, form.clone())?.status == 401 }
+            assert ask(mut e, mut w, "POST", "/api/sign-in", "", here, form.clone())?.status == 401
+            assert ask(mut e, mut w, "POST", "/api/sign-in", "", here, form.clone())?.status == 401
             let no = ask(mut e, mut w, "POST", "/api/sign-in", "", here, form.clone())?
             let wait = std.num.parse_u64(no.field("Retry-After"))?
             assert no.status == 429 && wait > 0 && wait <= 60

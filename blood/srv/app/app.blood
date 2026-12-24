@@ -245,7 +245,7 @@ priv fn App.mail_went(mut a: App, p: srv.live.Posted, done: jobs.Done) needs { s
     let kept: Option<()> = try a.world.act<()>(.None) { mut w =>
         match done {
             .Mailed(.Some(no)) => {
-                w.mail_failed(p, no.again)?
+                w.mail_failed(p, no.again, no.why)?
                 if !no.again { srv.contact.arrived(p.link, false)? }
             }
             _ => {
