@@ -16,7 +16,7 @@ NOTE = "HKCU\\Software\\Gelabber\\Gelabber (Blood)"
 FILES = {"gelabber.exe", "icon.ico", "README.txt", "THIRD-PARTY-NOTICES.txt", "uninstall.exe"}
 
 
-def until(what, ask, seconds=60):
+def until(what, ask, seconds=600):
     end = time.monotonic() + seconds
     while time.monotonic() < end:
         got = ask()
@@ -36,15 +36,21 @@ def wine(*args):
     return subprocess.run(["wine", *args], capture_output=True)
 
 
-def value(key, name=""):
-    """A value of the registry as text, or None."""
-    got = wine("reg", "query", key, *(["/v", name] if name else ["/ve"]))
-    lines = [line for line in got.stdout.decode("utf-8", "replace").splitlines() if "    REG_" in line]
-    return lines[0].split("    REG_", 1)[1].split("    ", 1)[1].strip() if got.returncode == 0 and lines else None
-
-
-def is_there(key):
-    return wine("reg", "query", key).returncode == 0
+def registry():
+    """Everything of the person below Software, read at once: under an emulator each start of Wine takes seconds."""
+    if wine("reg", "export", "HKCU\\Software", "C:\\all.reg", "/y").returncode != 0:
+        return {}
+    with open(os.path.expanduser("~/.wine/drive_c/all.reg"), encoding="utf-16") as f:
+        text = f.read()
+    keys, at = {}, None
+    for line in text.splitlines():
+        if line.startswith("["):
+            at = keys.setdefault(line[1:-1].replace("HKEY_CURRENT_USER", "HKCU"), {})
+        elif "=" in line and at is not None:
+            name, content = line.split("=", 1)
+            unquote = lambda x: x[1:-1].replace('\\"', '"').replace("\\\\", "\\") if x.startswith('"') else x
+            at["" if name == "@" else unquote(name)] = unquote(content)
+    return keys
 
 
 def set_value(key, name, text):
@@ -65,9 +71,10 @@ def leads_to(link):
 
 def installed(*links):
     assert set(os.listdir(APP)) == FILES, os.listdir(APP)
-    assert value(UNINSTALL, "InstallLocation") == f'"{AT}"' and value(UNINSTALL, "DisplayVersion")
-    assert value(f"{SCHEME}\\shell\\open\\command") == f'"{AT}\\gelabber.exe" "%1"'
-    assert is_there(f"{SCHEME}") and value(NOTE) == AT
+    keys = registry()
+    assert keys[UNINSTALL]["InstallLocation"] == f'"{AT}"' and keys[UNINSTALL]["DisplayVersion"]
+    assert keys[f"{SCHEME}\\shell\\open\\command"][""] == f'"{AT}\\gelabber.exe" "%1"' and "URL Protocol" in keys[SCHEME]
+    assert keys[NOTE][""] == AT
     for link in (START, DESKTOP):
         assert os.path.exists(link) == (link in links), link
     for link in links:
@@ -76,10 +83,11 @@ def installed(*links):
 
 def removed(settings):
     until("everything is removed", lambda: not os.path.exists(APP))
-    left = [x for x in (START, DESKTOP) if os.path.exists(x)] + [k for k in (UNINSTALL, SCHEME) if is_there(k)]
-    left += [k for k in ("Run", "Explorer\\StartupApproved\\Run") if value(f"{CURRENT}\\{k}", "Gelabber (Blood)")]
+    keys = registry()
+    left = [x for x in (START, DESKTOP) if os.path.exists(x)] + [k for k in (UNINSTALL, SCHEME) if k in keys]
+    left += [k for k in ("Run", "Explorer\\StartupApproved\\Run") if "Gelabber (Blood)" in keys.get(f"{CURRENT}\\{k}", {})]
     assert not left, left
-    assert os.path.exists(SETTINGS) == settings and is_there(NOTE) == settings
+    assert os.path.exists(SETTINGS) == settings and (NOTE in keys) == settings
     assert (wine("/t/secret.exe", "has", "Gelabber (Blood)/session chat.example.org").returncode == 0) == settings
     assert wine("/t/secret.exe", "has", "Another program").returncode == 0
 
@@ -136,5 +144,5 @@ assert wine("/t/setup.exe", "/S").returncode == 0
 wine("reg", "add", f"{SCHEME}\\shell\\open\\command", "/ve", "/d", "other.exe", "/f")
 assert wine(f"{AT}\\uninstall.exe", "/S").returncode == 0
 until("removed again", lambda: not os.path.exists(APP))
-assert value(f"{SCHEME}\\shell\\open\\command") == "other.exe"
+assert registry()[f"{SCHEME}\\shell\\open\\command"][""] == "other.exe"
 print("ok: installed, updated and removed")

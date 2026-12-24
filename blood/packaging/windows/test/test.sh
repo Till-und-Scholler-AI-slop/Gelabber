@@ -1,6 +1,8 @@
 #!/bin/sh
 # usage: packaging/windows/test/test.sh SETUP : installs, updates, starts and removes what build.sh made as a person and
 # the program's updater would, in a fresh Wine. What the window shows cannot be seen there: Wine draws none of it.
+# On a computer without an x64 processor the emulator lacks AVX2, which the program needs. There build.sh packs a stand-in:
+#   x86_64-w64-mingw32-gcc -mwindows -o .out/host.window packaging/windows/test/standin.c; NOBUILD=1 packaging/windows/build.sh DIR
 # Logs and pictures go to $OUT.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
@@ -18,7 +20,7 @@ if ! docker image inspect $image >/dev/null 2>&1; then
     docker commit "$box" $image >/dev/null
     docker rm -f "$box" >/dev/null
 fi
-box=$(docker run -d --init --platform linux/amd64 -u person -e WINEDEBUG=-all -e DISPLAY=:89 $image sleep 900)
+box=$(docker run -d --init --platform linux/amd64 -u person -e WINEDEBUG=-all -e DISPLAY=:89 $image sleep 3600)
 trap 'docker rm -f "$box" >/dev/null' EXIT
 docker cp "$here/test.py" "$box:/t/"; docker cp "$here/secret.c" "$box:/t/"
 docker exec "$box" x86_64-w64-mingw32-gcc -o /t/secret.exe /t/secret.c -ladvapi32
