@@ -414,9 +414,6 @@ test "APP-118 APP-121 an arrow enters the links and buttons of a message, and Es
     assert t.s.desk.focus == list
     t.key(.Right)
     let first = t.s.desk.focus
-    dbg("FOC $first tools ${t.find("button", "Antworten").is_some()}")
-    for x in t.seen() { if x.role == "button" && x.label.contains("reagieren") { dbg("SEEN ${x.label} ${x.id}") } }
-    if t.s.play.app.screen.root.at(t.s.desk.stood(t.s.play.app.screen.root, list)) is .Some(m) { for k in looks_of(m) { dbg("GOAL $k ${match t.s.desk.goal(t.s.play.app.screen.root, k) { .Some(id) => id.raw, .None => 0 }}") } }
     assert first != list && t.s.play.app.screen.root.at(t.s.desk.stood(t.s.play.app.screen.root, list)) is .Some(m) && m.at(first).is_some()
     t.key(.Right)
     assert t.s.desk.focus != first && t.s.desk.focus != list
@@ -429,6 +426,21 @@ test "APP-118 APP-121 an arrow enters the links and buttons of a message, and Es
     assert t.s.desk.focus == list
     t.key(.Escape)
     assert t.focused() == BOX
+}
+
+test "APP-121 the arrows also go through a link in the text of a message" {
+    let t = win("talk", 1280.0, 800.0)
+    let list = t.s.play.app.screen.root.find(.Feed, "Nachrichten")
+    for _ in 0..40 { if t.s.desk.focus != list { t.tell(.Next { by: 1 }) } }
+    let link = t.s.play.app.screen.root.find(.Link, "https://bahn.example/see")
+    assert link != 0
+    let way: Vec<u32> = []
+    for _ in 0..12 { if !(t.s.play.app.screen.root.at(t.s.desk.stood(t.s.play.app.screen.root, list)) is .Some(m) && m.at(link).is_some()) { t.key(.Up) } }
+    for _ in 0..4 {
+        t.key(.Right)
+        way.push(t.s.desk.focus)
+    }
+    assert way.contains(link) && way[3] != link && way[3] != way[2]
 }
 
 test "MSG-092 the arrows go through the list of emoji by rows and columns, and Shift+Enter takes one and keeps it open" {
@@ -462,10 +474,3 @@ test "MSG-092 the arrows go through the list of emoji by rows and columns, and S
 
 /// The emoji in the open list that has the focus.
 fn Win.cell(t: Win) -> str { match t.s.play.app.screen.root.at(t.s.desk.focus) { .Some(n) => if n.look == "emoji-cell" { n.words() } else { "" }, .None => "" } }
-
-fn looks_of(n: view.Node) -> Vec<u32> {
-    let out: Vec<u32> = []
-    if n.look == "quick" { out.push(n.id) }
-    for k in n.kids { for x in looks_of(k) { out.push(x) } }
-    out
-}

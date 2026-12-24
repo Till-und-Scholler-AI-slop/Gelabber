@@ -74,7 +74,9 @@ fn Desk.reacts(d: Desk, n: view.Node, c: Ctx, mut v: ui.View<Msg>) {
     let holds = n.bits & view.Event.Hold.bit() != 0
     let resting = d.rest == id
     let ears = c.ears | n.bits
-    v.on_input() { move e => button_input(id, ears, c, holds, resting, move e) }
+    // The message around a button hears keys too, but not those that go through its buttons.
+    let takes = n.hears(.Key)
+    v.on_input() { move e => button_input(id, ears, takes, c, holds, resting, move e) }
     // A control with a drag handler gets no clicks from the pointer, so only those that can be dragged have one, and
     // `Desk.drop` makes the click.
     if ears & DRAGS != 0 { dragging(id, mut v) }
@@ -92,7 +94,7 @@ fn dragging(id: u32, mut v: ui.View<Msg>) {
 /// Not an event: something around the node has a name to be dragged by.
 const DRAGS: u32 = 2147483648
 
-fn button_input(id: u32, ears: u32, c: Ctx, holds: bool, resting: bool, move e: ui.InputEvent) -> ui.Reply<Msg> {
+fn button_input(id: u32, ears: u32, takes: bool, c: Ctx, holds: bool, resting: bool, move e: ui.InputEvent) -> ui.Reply<Msg> {
     match e.kind {
         .Down { button: .Right, .. } => if ears & view.Event.Context.bit() != 0 { .Send(.Context { id, x: e.rect.x + e.x, y: e.rect.y + e.y }) } else { .Pass }
         .Down { button: .Left, .. } if e.mods.shift && ears & view.Event.Again.bit() != 0 => .Send(.Does { id, event: .Again, text: "" })
@@ -104,7 +106,7 @@ fn button_input(id: u32, ears: u32, c: Ctx, holds: bool, resting: bool, move e: 
         .Focus => .Send(.Focus { id })
         .Blur => .Send(.Blur { id })
         .Key { key, .. } => {
-            if ears & view.Event.Key.bit() != 0 && !(key is .Tab && plain(e.mods)) && pressed(key, e.mods) is .Some(k) { return .Send(.Does { id, event: .Key, text: std.json.encode(k) }) }
+            if takes && !(key is .Tab && plain(e.mods)) && pressed(key, e.mods) is .Some(k) { return .Send(.Does { id, event: .Key, text: std.json.encode(k) }) }
             if key is .Up | .Down && e.mods.shift && (e.mods.cmd || e.mods.ctrl) && ears & view.Event.Nudge.bit() != 0 { return .Send(.Does { id, event: .Nudge, text: if key is .Up { "-1" } else { "1" } }) }
             if key is .F { n: 10 } && e.mods.shift && ears & view.Event.Context.bit() != 0 { return .Send(.Context { id, x: e.rect.x, y: e.rect.y + e.rect.h + 4.0 }) }
             if key is .Enter && e.mods.shift && ears & view.Event.Again.bit() != 0 { return .Send(.Does { id, event: .Again, text: "" }) }
