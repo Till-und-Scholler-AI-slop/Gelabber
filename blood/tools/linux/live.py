@@ -48,8 +48,8 @@ def settings(**want):
         json.dump(s, f)
 
 
-def start(*args):
-    return subprocess.Popen([".out/host.window", *args])
+def start(*args, env=None):
+    return subprocess.Popen([".out/host.window", *args], env=env)
 
 
 def secret():
@@ -78,14 +78,25 @@ try:
     assert [line[1:] for line in desk.menu()] == [("Gelabber öffnen", True), ("Beenden", True)], desk.menu()
     assert desk.tray("ToolTip")[2] == "Gelabber" and len(desk.tray("IconPixmap")[0][2]) == 64 * 64 * 4
 
-    # Makes an account by mouse and keyboard.
+    # The launcher finds the window by its class, and the title bar follows the theme.
+    assert '= "gelabber-blood", ' in run("xprop", "-id", w, "WM_CLASS"), run("xprop", "-id", w, "WM_CLASS")
     picture("1-start")
     until("the sign-in is drawn", lambda: shines(560, 508))
+    until("the title bar is dark", lambda: '"dark"' in run("xprop", "-id", w, "_GTK_THEME_VARIANT"))
+    click(w, 688, 567)
+    until("it turns light with the theme", lambda: '"light"' in run("xprop", "-id", w, "_GTK_THEME_VARIANT"))
+    picture("1-light")
+    click(w, 688, 567)
+    until("and dark again", lambda: '"dark"' in run("xprop", "-id", w, "_GTK_THEME_VARIANT"))
+    until("the sign-in is drawn again", lambda: shines(560, 508))
+
+    # Makes an account by mouse and keyboard.
     click(w, 699, 507)
     until("the form for a new account is drawn", lambda: shines(560, 614))
-    for text in ["till@example.org", "Till", "till", "right horse"]:
+    for text in ["till@example.org", "Till", "till"]:
         write(text)
         keys("Tab")
+    write("right horse")
     keys("Return")
     until("the keyring has the session", lambda: secret())
     assert state().get("logins") == [], state()
@@ -168,6 +179,20 @@ try:
     assert gone(), "a start by the system shows no window"
     desk.click_icon()
     w = until("the icon opens it", lambda: window() == front() and front())
+    p.send_signal(signal.SIGTERM)
+    ended(p)
+
+    # The driver of the graphics card is broken, so the processor draws.
+    with open("/tmp/desk/broken.json", "w") as f:
+        json.dump({"file_format_version": "1.0.0", "ICD": {"library_path": "/tmp/desk/missing.so", "api_version": "1.3.0"}}, f)
+    settings(**{"desktop.hidden": "no"})
+    p = start(env={**os.environ, "VK_DRIVER_FILES": "/tmp/desk/broken.json"})
+    w = until("without a graphics card the window is there all the same", lambda: window() == front() and front())
+    run("sleep", "2")
+    picture("7-no-card")
+    run("xdotool", "key", "ctrl+comma")
+    run("sleep", "2")
+    picture("8-no-card-settings")
     p.send_signal(signal.SIGTERM)
     ended(p)
 finally:

@@ -95,7 +95,7 @@ index ced0191..18f177c 100644
 -    ]
  }
 diff --git a/ui/linux/shell_linux.c b/ui/linux/shell_linux.c
-index 7577119..7674a88 100644
+index 7577119..48e8277 100644
 --- a/ui/linux/shell_linux.c
 +++ b/ui/linux/shell_linux.c
 @@ -4,10 +4,17 @@
@@ -128,7 +128,15 @@ index 7577119..7674a88 100644
  UI_LINUX_INTERNAL float ui_scale_of(const LinuxShell *s) {
      return (s && s->ui_scale > 0.0f) ? s->ui_scale : 1.0f;
  }
-@@ -1736,6 +1748,16 @@ uint64_t blood_linux_present(
+@@ -798,6 +810,7 @@ uint64_t blood_linux_open_kind(uint64_t w, uint64_t h, const uint8_t *title, uin
+     s->is_panel = base_kind == UI_WINDOW_FLOATING_PANEL || s->is_overlay;
+     s->no_key = (kind & UI_WINDOW_NO_KEY) != 0 || s->is_overlay;
+     s->ignores_mouse = (kind & UI_WINDOW_IGNORES_MOUSE) != 0;
++    s->theme_light = (kind & UI_WINDOW_LIGHT) != 0;
+     s->activating = (kind & UI_WINDOW_ACTIVATING) != 0 && !s->no_key;
+     if ((kind & UI_WINDOW_HEADLESS_DAEMON) != 0) {
+         s->headless_daemon = true;
+@@ -1736,6 +1749,16 @@ uint64_t blood_linux_present(
                           strokes, stroke_count, images, image_count, clips, clip_count, flags, sidebar_w_milli);
  }
  
@@ -145,7 +153,7 @@ index 7577119..7674a88 100644
  // Shows or hides the window; 1 when it changed. Wayland unmaps by committing no buffer, and maps
  
  // Shows or hides the window; 1 when it changed. Wayland unmaps by committing no buffer, and maps
-@@ -1881,7 +1903,7 @@ uint64_t blood_ui_capabilities(void) {
+@@ -1881,7 +1904,7 @@ uint64_t blood_ui_capabilities(void) {
      return 0uLL;
  #endif
  #if UI_LINUX_HAS_WGPU
@@ -154,7 +162,7 @@ index 7577119..7674a88 100644
      // Before open, only an X11-only session guarantees positioning. Window.open
      // also probes the selected backend in case Wayland falls back to X11.
      const char *wl = getenv("WAYLAND_DISPLAY");
-@@ -2028,7 +2050,8 @@ uint64_t blood_ui_set_theme(uint64_t host, uint64_t light) {
+@@ -2028,7 +2051,8 @@ uint64_t blood_ui_set_theme(uint64_t host, uint64_t light) {
      BORROW_SHELL(s, host);
      if (!s || s->dead || light > 1uLL) return 0u;
      s->theme_light = light != 0uLL;
@@ -164,7 +172,7 @@ index 7577119..7674a88 100644
  }
  
  uint64_t blood_ui_set_window_level(uint64_t host, uint64_t level) {
-@@ -2255,10 +2278,16 @@ uint64_t blood_ui_upload_external_pixels(
+@@ -2255,10 +2279,16 @@ uint64_t blood_ui_upload_external_pixels(
      uint64_t host, uint64_t slot, const uint8_t *pixels, uint64_t pixels_len,
      uint64_t w, uint64_t h, uint64_t row_bytes, uint64_t order
  ) {
@@ -184,7 +192,7 @@ index 7577119..7674a88 100644
  // This backend has no external texture leases.
  uint64_t blood_ui_gpu_fence(uint64_t host, uint64_t token) { (void)host; (void)token; return 0u; }
  uint64_t blood_ui_evict_icon(uint64_t host, const uint8_t *key, uint64_t key_len) {
-@@ -2480,6 +2509,11 @@ uint64_t blood_linux_present(
+@@ -2480,6 +2510,11 @@ uint64_t blood_linux_present(
      return 0;
  }
  
@@ -322,7 +330,7 @@ index 8a7db31..b8d68c9 100644
      (void)g; (void)image;
  }
 diff --git a/ui/linux/x11_linux.c b/ui/linux/x11_linux.c
-index 3d807a5..bd5c36a 100644
+index 3d807a5..b0ae644 100644
 --- a/ui/linux/x11_linux.c
 +++ b/ui/linux/x11_linux.c
 @@ -365,6 +365,15 @@ static xcb_atom_t intern(xcb_connection_t *c, const char *name) {
@@ -350,7 +358,15 @@ index 3d807a5..bd5c36a 100644
      xcb_change_property(s->xcb, XCB_PROP_MODE_REPLACE, s->xwin, XCB_ATOM_WM_CLASS, XCB_ATOM_STRING, 8u, (uint32_t)pos, buf);
  }
  
-@@ -1221,6 +1230,8 @@ UI_LINUX_INTERNAL void pump_x11(LinuxShell *s) {
+@@ -1128,6 +1137,7 @@ UI_LINUX_INTERNAL bool open_x11(LinuxShell *s) {
+         }
+     }
+     x11_set_identity(s);
++    x11_set_theme(s);
+     if (ui_shell_core_is_visible(&s->core)) xcb_map_window(s->xcb, s->xwin);
+     xcb_flush(s->xcb);
+     UiSurface sd = { .kind = UI_SURFACE_XCB, .display = s->xcb, .xcb_window = s->xwin };
+@@ -1221,6 +1231,8 @@ UI_LINUX_INTERNAL void pump_x11(LinuxShell *s) {
                  if (bp->detail == 1) {
                      push_point(s, type == XCB_BUTTON_PRESS ? EV_DOWN : EV_UP, x11_pointer_mods(s, bp->state),
                                 bp->event_x / effective_scale(s), bp->event_y / effective_scale(s));
