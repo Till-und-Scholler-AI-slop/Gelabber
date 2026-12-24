@@ -80,6 +80,10 @@ fn Fake.notify(mut f: Fake, me: model.Id<model.User>, c: model.Notify.Command) -
             f.tell(.Notify(.Usual(u.clone())))
             .Done
         }
+        .Window(x) => {
+            f.window = x.clone()
+            .Done
+        }
         .Peek { rooms } => {
             let out: Vec<model.Message> = []
             for r in rooms {

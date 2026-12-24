@@ -1,0 +1,63 @@
+/// The browser shows notices only when the person allowed them, and it asks only after a press. So the
+/// first message that is for them brings the question.
+namespace app.notify
+
+@derive(Copy, Eq, Show)
+pub enum Offer {
+    No
+    Asks
+    /// The browser asks the person.
+    Waits
+    On
+    Blocked
+}
+
+/// How long the card says that the notices are on.
+const OFFER_MS: i64 = 4000
+const OFFER_END: str = "notify.offer"
+
+/// Under this name a browser keeps what the person answered: `later` once, then `done`.
+fn asked_key(c: app.base.Core) -> str { "notify.asked.${c.me.n}" }
+
+fn never_again(mut c: app.base.Core) { c.save(asked_key(c), "done") }
+
+/// A message came that is for this person.
+fn offer(mut s: State, mut c: app.base.Core) {
+    if !(s.offer is .No) || s.put_off || !c.browser || c.kept(asked_key(c)) == .Some("done") { return }
+    if c.may is .Ask || c.may is .Yes && !c.chose(BANNERS, false) { s.offer = .Asks }
+}
+
+fn turn_on(mut s: State, mut c: app.base.Core) {
+    if c.may is .Yes {
+        accepted(mut s, mut c)
+        return
+    }
+    s.offer = .Waits
+    c.fx.push(.AskNotices)
+}
+
+fn accepted(mut s: State, mut c: app.base.Core) {
+    c.choose(BANNERS, true)
+    never_again(mut c)
+    s.offer = .On
+    c.fx.push(.After { tag: OFFER_END.clone(), ms: OFFER_MS })
+}
+
+/// The browser says what the person answered. One that closed the question may be asked again.
+fn answered(mut s: State, mut c: app.base.Core) {
+    if !(s.offer is .Waits) { return }
+    match c.may {
+        .Yes => accepted(mut s, mut c)
+        .Ask => s.offer = .Asks
+        _ => {
+            never_again(mut c)
+            s.offer = .Blocked
+        }
+    }
+}
+
+fn not_now(mut s: State, mut c: app.base.Core) {
+    s.offer = .No
+    s.put_off = true
+    if c.kept(asked_key(c)) is .Some(_) { never_again(mut c) } else { c.save(asked_key(c), "later") }
+}

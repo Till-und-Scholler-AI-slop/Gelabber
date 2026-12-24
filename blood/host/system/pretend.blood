@@ -14,6 +14,8 @@ pub struct Seen {
     pub keys: Vec<app.base.Hotkey> = []
     pub chooses: Vec<(str, str)> = []
     pub starts: Option<bool> = .None
+    /// The notices that stand there now.
+    pub notices: Vec<app.base.Banner> = []
 }
 
 pub struct Pretended {
@@ -75,6 +77,14 @@ pub layer Outside.Pretend: Outside, Stage {
             true
         })
     }
+    fn show(b: app.base.Banner) {
+        std.sync.Shared.with_mutex<Pretended, ()>(all, |mut p: Pretended| {
+            p.seen.notices.retain { x => x.tag != b.tag }
+            p.seen.notices.push(b.clone())
+        })
+    }
+    fn hide(tag: str) { std.sync.Shared.with_mutex<Pretended, ()>(all, |mut p: Pretended| { p.seen.notices.retain { x => !tag.is_empty() && x.tag != tag } }) }
+    fn ask_notices() {}
     fn choose(title: str, save_as: str) -> bool {
         std.sync.Shared.with_mutex<Pretended, bool>(all, |mut p: Pretended| {
             if p.later { p.seen.chooses.push((title.clone(), save_as.clone())) }
