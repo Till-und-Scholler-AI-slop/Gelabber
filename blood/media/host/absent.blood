@@ -15,6 +15,8 @@ pub layer Absent: Devices {
     fn frame_size(_frame: u32) -> (u32, u32) fails { Trouble } { fail .Unsupported }
     fn frame_native(_frame: u32) -> u64 { 0 }
     fn frame_drop(_frame: u32) {}
+    fn frame_share(_frame: u32) -> u32 fails { Trouble } { fail .Unsupported }
+    fn frame_read(_frame: u32, _mirrored: bool, mut _bgra: [u8]) fails { Trouble } { fail .Unsupported }
     fn frames_alive() -> u32 { 0 }
     fn encoder_open(_c: VideoConfig) -> u32 fails { Trouble } { fail .Unsupported }
     fn encoder_push(_encoder: u32, _frame: u32, _pts_us: i64, _key: bool) fails { Trouble } { fail .Unsupported }
@@ -25,6 +27,7 @@ pub layer Absent: Devices {
     fn decoder_push(_decoder: u32, _data: [u8], _pts_us: i64) fails { Trouble } { fail .Unsupported }
     fn decoder_next(_decoder: u32, _timeout_ms: u32) -> Option<Picture> fails { Trouble } { fail .Unsupported }
     fn decoder_close(_decoder: u32) {}
+    fn ask_for(_what: Guarded) -> bool { false }
     fn screen_allowed() -> bool { false }
     fn screen_sources(_own: bool) -> Vec<Source> fails { Trouble } { fail .Unsupported }
     fn capture_open(_c: CaptureConfig) -> u32 fails { Trouble } { fail .Unsupported }

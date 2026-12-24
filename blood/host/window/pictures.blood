@@ -1,0 +1,59 @@
+/// How the pictures of a call get from its thread into the window, and what the window has boxes for.
+namespace host.window
+
+/// Shows pictures of the system in the window without copying them.
+pub service Glass { fn bind(mut win: ui.Window, slot: ui.ExternalSlot, object: u64) -> bool; }
+
+pub layer Glass.Mac: Glass needs { ui.WindowHost, ui.MacUnsafeHost } {
+    fn bind(mut win: ui.Window, slot: ui.ExternalSlot, object: u64) -> bool { win.bind_external(slot, .PixelBuffer, object, false) }
+}
+
+/// Every picture is copied.
+pub layer Glass.Plain: Glass { fn bind(mut _win: ui.Window, _slot: ui.ExternalSlot, _object: u64) -> bool { false } }
+
+/// From this width on a box gets the large picture.
+const LARGE: f32 = 400.0
+
+/// Takes the new pictures from the wall. True when something has to be drawn again.
+pub fn Client.hang(mut c: Client, mut win: ui.Window) -> bool needs { ui.WindowHost, Glass, host.call.Wall, media.host.Devices } {
+    let fresh = false
+    for h in host.call.Wall.take() {
+        let name = h.shot.name()
+        let .Some(frame) = h.frame else {
+            if c.desk.unslot(name) is .Some(slot) {
+                win.clear_external(slot)
+                fresh = true
+            }
+            continue
+        }
+        if c.show(mut win, name, frame, is_mirror(h.shot)) { fresh = true }
+        media.host.Devices.frame_drop(frame)
+    }
+    fresh
+}
+
+/// Whoever sees themselves expects a mirror; the others get the picture as it is.
+fn is_mirror(s: app.base.Shot) -> bool { s.seat == 0 && s.source is .Camera }
+
+fn Client.show(mut c: Client, mut win: ui.Window, name: str, frame: u32, mirrored: bool) -> bool needs { ui.WindowHost, Glass, media.host.Devices } {
+    let (w, h) = (try media.host.Devices.frame_size(frame)).ok() ?? (0, 0)
+    let .Some(slot) = c.desk.slot(name, w.to_f32(), h.to_f32()) else { return false }
+    let object = if mirrored { 0 } else { media.host.Devices.frame_native(frame) }
+    if object != 0 && Glass.bind(mut win, slot, object) { return true }
+    let size = w.to_u64() * h.to_u64() * 4
+    if c.pixels.len() != size { c.pixels = Vec.filled(size, 0) }
+    if (try media.host.Devices.frame_read(frame, mirrored, mut c.pixels)) is .Err(_) { return false }
+    win.upload_external(slot, c.pixels.view_of(), w.to_u64(), h.to_u64(), .Bgra8)
+}
+
+/// Tells the thread of the call which pictures have a box now.
+pub fn Client.measure(mut c: Client) {
+    let now: Vec<host.call.Box> = []
+    for (name, w) in c.desk.boxes(c.app.screen.root) {
+        let .Some(shot) = app.base.Shot.read(name) else { continue }
+        if shot.seat != 0 { now.push(host.call.Box { shot, size: if w >= LARGE { .Large } else { .Small } }) }
+    }
+    if now == c.boxes { return }
+    c.boxes = now.clone()
+    c.call.push(.Boxes { boxes: move now })
+}

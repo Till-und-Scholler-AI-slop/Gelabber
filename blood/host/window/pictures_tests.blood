@@ -1,0 +1,22 @@
+namespace host.window
+
+/// The first pixel of a picture as the window shows it.
+fn corner(s: app.base.Shot, frame: u32, at: u64) -> Vec<u8> needs { media.host.Devices } fails { media.host.Trouble } {
+    let (w, h) = media.host.Devices.frame_size(frame)?
+    let bgra: Vec<u8> = Vec.filled(w.to_u64() * h.to_u64() * 4, 0)
+    media.host.Devices.frame_read(frame, is_mirror(s), mut bgra)?
+    bgra.slice(at * 4, at * 4 + 4)
+}
+
+test "VOX-078 the own camera stands in the window as in a mirror, and what goes to the others and comes from them does not" {
+    provide { media.host.Fake } {
+        let id = media.host.Devices.capture_open(media.host.CaptureConfig { what: .Camera(0), width: 640, height: 360, fps: 30, sound: false })?
+        let .Some(p) = media.host.Devices.capture_next(id, 0)? else { assert false }
+        let mine = app.base.Shot { seat: 0, source: .Camera }
+        let sent = corner(app.base.Shot { seat: 4, source: .Camera }, p.frame, 0)?
+        assert corner(mine, p.frame, 639)? == sent && corner(mine, p.frame, 0)? != sent
+        assert corner(app.base.Shot { seat: 0, source: .Live }, p.frame, 0)? == sent
+        media.host.Devices.frame_drop(p.frame)
+        media.host.Devices.capture_close(id)
+    }
+}

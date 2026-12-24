@@ -139,6 +139,7 @@ pub struct Desk {
     /// Uploaded pictures by `picture_key`.
     pub icons: Map<u64, ui.ImageId> = Map.new()
     pub pictures: Map<u64, ui.ImageId> = Map.new()
+    pub streams: Vec<Stream> = []
 }
 
 const TIP: str = "desk.tip"
