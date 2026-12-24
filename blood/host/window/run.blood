@@ -216,6 +216,9 @@ fn serve(mut r: ui.app.Runner<ui.app.Main, host.desk.Msg>, mut c: Client, mut a:
                 c.app.input(now_ms(), .Desk(.NotOpened { href: move href }))
             }
             .Order(o) => a.order(mut c, move o, now_ms())
+            .Notice(b) => host.system.Outside.show(b)
+            .NoNotice { tag } => host.system.Outside.hide(tag)
+            .AskNotices => host.system.Outside.ask_notices()
             .Call(call) => a.called(mut c, move call, now_ms())
             .Session => {
                 sign_in(mut c.kept, c.token)

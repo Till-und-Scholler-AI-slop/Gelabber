@@ -15,7 +15,7 @@ Package {
         macos: Link {
             c_sources: ["c/gab_desk_mac.m"]
             c_flags: ["-std=c23", "-fobjc-arc", "-Wall", "-Wextra"]
-            frameworks: ["AppKit", "Carbon", "Security"]
+            frameworks: ["AppKit", "Carbon", "Security", "UserNotifications"]
         }
         linux: Link {
             c_sources: ["c/gab_desk_linux.c"]

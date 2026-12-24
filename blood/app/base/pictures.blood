@@ -132,3 +132,8 @@ fn Pictures.hear(mut p: Pictures, t: CallTold) {
 }
 
 fn told(o: Own, shows: Option<CallShot>, why: Option<CallNo>) -> Own { Own { opening: false, shot: shows, air: o.air && shows.is_some(), why } }
+
+/// The address of a person's picture, or empty.
+pub fn Core.picture_of(c: Core, id: model.Id<model.User>) -> str {
+    if c.people.get_view(id) is .Some(u) && u.picture is .Some(f) { "/api/files/${f.n}" } else { "" }
+}
