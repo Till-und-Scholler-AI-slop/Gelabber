@@ -243,7 +243,7 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
 pub fn sections(c: app.base.Core, of: app.base.Area) -> Vec<app.base.Section> {
     let .Server { server } = of else { return [] }
     let out: Vec<app.base.Section> = []
-    if c.can(server, .Manage) || c.can(server, .ManageJoins) { out.push(app.base.Section { key: "members", title: lang.moderation.MEMBERS, icon: "people", group: lang.settings.GROUP_PEOPLE, rank: 110, holds: [lang.moderation.PRUNE] }) }
+    if c.mine(server) is .Some(_) { out.push(app.base.Section { key: "members", title: lang.moderation.MEMBERS, icon: "people", group: lang.settings.GROUP_PEOPLE, rank: 110, holds: [lang.moderation.PRUNE] }) }
     if c.can(server, .ManageJoins) { out.push(app.base.Section { key: "bans", title: lang.moderation.BANS, icon: "ban", group: lang.settings.GROUP_PEOPLE, rank: 140 }) }
     if c.can(server, .ReadSafety) { out.push(app.base.Section { key: "safety", title: lang.moderation.SAFETY, icon: "shield", group: lang.settings.GROUP_SAFETY, rank: 210, holds: [lang.moderation.PAUSE, lang.moderation.WAIT, lang.moderation.AGE, lang.moderation.MENTIONS, lang.moderation.WORDS] }) }
     if c.can(server, .ReadAuditLog) { out.push(app.base.Section { key: "audit", title: lang.audit.TITLE, icon: "list", group: lang.settings.GROUP_SAFETY, rank: 230 }) }

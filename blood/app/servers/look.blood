@@ -61,8 +61,9 @@ pub fn looks() -> Vec<kit.Look> { [
     kit.Look { name: "topic", is: kit.Style { row: true, w: .Fill, h: .Px(32), pad: kit.sides(16, 0), align: .Center, hover: kit.OVER, pressed: kit.DOWN } }
     kit.Look { name: "topic-line", is: kit.Style { w: .Fill, text: .Small, ink: .Muted, cut: true } }
     kit.Look { name: "topic-all", is: kit.Style { w: .Fill, max_h: 320, gap: 8, scroll: true } }
+    kit.Look { name: "join-who", is: kit.Style { radius: .Sm, ink: .Text, hover: kit.OVER, pressed: kit.DOWN } }
     kit.Look { name: "join-text", is: kit.Style { w: .Fill, text: .Body, ink: .Text } }
-    kit.Look { name: "join-do", is: kit.Style { row: true, w: .Fill, pad: kit.Pad { t: 8 }, gap: 8 } }
+    kit.Look { name: "join-do", is: kit.Style { row: true, wrap: true, w: .Fill, pad: kit.Pad { t: 8 }, gap: 8 } }
     kit.Look { name: "invite-page", is: kit.Style { w: .Px(360), pad: kit.all(24), gap: 12, radius: .Xl, line: .Line } }
     kit.Look { name: "overview", is: kit.Style { w: .Fill, max_w: 768, pad: kit.sides(24, 24), gap: 24 } }
     kit.Look { name: "overview-head", is: kit.Style { w: .Fill, gap: 4 } }
