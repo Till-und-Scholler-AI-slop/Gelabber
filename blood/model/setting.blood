@@ -42,7 +42,7 @@ pub enum Setting {
 }
 
 /// In the order of the page.
-pub const SETTINGS: [Setting; 39] = [
+pub const SETTINGS: [Setting; 40] = [
     .Contact
     .InvitedOnly
     .LeastAge
