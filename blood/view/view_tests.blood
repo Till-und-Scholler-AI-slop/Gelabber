@@ -297,3 +297,8 @@ test "what was dropped says its name and its place" {
     assert Dropped { name: "room:12", at: .Into }.number() == 12
     assert Dropped.of("room:12") == .None
 }
+
+test "neighbouring ids with neighbouring kinds of node have different keys" {
+    let seen: Set<u64> = Set.new()
+    for id in 1000u64..1200 { for kind in 0u64..80 { assert seen.insert(view.mix(id, kind) | 1) } }
+}

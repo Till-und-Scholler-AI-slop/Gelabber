@@ -1,0 +1,65 @@
+/// The first channels of a new server.
+namespace lang.layouts
+
+pub fn starter(l: model.Language, s: model.Starter) -> str {
+    let t = match s {
+        .Texts => lang.Text { de: "Textkanäle", en: "Text channels" }
+        .General => lang.Text { de: "allgemein", en: "general" }
+        .Voices => lang.Text { de: "Sprachkanäle", en: "Voice channels" }
+        .LivingRoom => lang.Text { de: "Wohnzimmer", en: "Living room" }
+    }
+    t.to(l)
+}
+
+pub fn outline(l: model.Language, o: model.Outline) -> str {
+    let t = match o {
+        .Empty => lang.Text { de: "Leer", en: "Empty" }
+        .Friends => lang.Text { de: "Freunde", en: "Friends" }
+        .Gaming => lang.Text { de: "Spielegruppe", en: "Gaming group" }
+        .Study => lang.Text { de: "Lerngruppe", en: "Study group" }
+    }
+    t.to(l)
+}
+
+/// A room that keeps the reader's language until somebody renames it, or one with a name of its own.
+enum First { Starter(model.Starter), Named(lang.Text) }
+
+/// The server that a person starts with, in their language.
+pub fn layout(l: model.Language, o: model.Outline) -> model.Layout {
+    let general = First.Starter(.General)
+    let living = First.Starter(.LivingRoom)
+    let (texts, voices, roles): (Vec<First>, Vec<First>, Vec<(lang.Text, u32)>) = match o {
+        .Empty => ([general], [living], [])
+        .Friends => (
+            [general, .Named(lang.Text { de: "fotos", en: "photos" }), .Named(lang.Text { de: "pläne", en: "plans" })],
+            [living, .Named(lang.Text { de: "Spielzimmer", en: "Game room" })],
+            [(lang.Text { de: "Familie", en: "Family" }, 1), (lang.Text { de: "Freunde", en: "Friends" }, 6)]
+        )
+        .Gaming => (
+            [general, .Named(lang.Text { de: "mitspieler-gesucht", en: "looking-for-players" }), .Named(lang.Text { de: "clips", en: "clips" })],
+            [living, .Named(lang.Text { de: "Runde 1", en: "Group 1" }), .Named(lang.Text { de: "Runde 2", en: "Group 2" })],
+            [(lang.Text { de: "Stammgruppe", en: "Regulars" }, 10), (lang.Text { de: "Gäste", en: "Guests" }, 3)]
+        )
+        .Study => (
+            [general, .Named(lang.Text { de: "fragen", en: "questions" }), .Named(lang.Text { de: "termine", en: "dates" }), .Named(lang.Text { de: "unterlagen", en: "materials" })],
+            [.Named(lang.Text { de: "Lernraum", en: "Study room" }), .Named(lang.Text { de: "Gruppenarbeit", en: "Group work" }), .Named(lang.Text { de: "Pause", en: "Break" })],
+            [(lang.Text { de: "Lehrende", en: "Teachers" }, 8), (lang.Text { de: "Lernende", en: "Learners" }, 5)]
+        )
+    }
+    let out = model.Layout { base: model.Flags.usual() }
+    for (name, colour) in roles { out.roles.push(model.Layout.Role { name: name.to(l), colour }) }
+    group(mut out, l, .Texts, .Text, texts)
+    group(mut out, l, .Voices, .Voice, voices)
+    out
+}
+
+fn group(mut out: model.Layout, l: model.Language, category: model.Starter, kind: model.RoomKind, rooms: Vec<First>) {
+    let parent = out.rooms.len()
+    out.rooms.push(model.Layout.Room { kind: .Category, name: starter(l, category), starter: .Some(category) })
+    for r in rooms {
+        match r {
+            .Starter(s) => out.rooms.push(model.Layout.Room { kind, name: starter(l, s), starter: .Some(s), parent: .Some(parent) })
+            .Named(t) => out.rooms.push(model.Layout.Room { kind, name: t.to(l), parent: .Some(parent) })
+        }
+    }
+}

@@ -126,6 +126,30 @@ pub fn tables() -> store.Tables {
             ) WITHOUT ROWID;
             CREATE INDEX silences_user ON silences(user);
             """
+            """
+            ALTER TABLE servers ADD COLUMN about TEXT NOT NULL DEFAULT '';
+            ALTER TABLE servers ADD COLUMN welcome TEXT NOT NULL DEFAULT '';
+            ALTER TABLE servers ADD COLUMN accent INTEGER;
+            ALTER TABLE servers ADD COLUMN adult INTEGER NOT NULL DEFAULT 0;
+            ALTER TABLE servers ADD COLUMN greet INTEGER;
+            ALTER TABLE rooms ADD COLUMN topic TEXT NOT NULL DEFAULT '';
+            ALTER TABLE rooms ADD COLUMN warning TEXT NOT NULL DEFAULT '';
+            ALTER TABLE rooms ADD COLUMN starter TEXT;
+            ALTER TABLE rooms ADD COLUMN gallery INTEGER NOT NULL DEFAULT 0;
+            CREATE TABLE graves(room INTEGER PRIMARY KEY REFERENCES rooms(id) ON DELETE CASCADE);
+            CREATE TABLE confirmed(
+                user INTEGER NOT NULL REFERENCES people(id) ON DELETE CASCADE, server INTEGER NOT NULL REFERENCES servers(id) ON DELETE CASCADE,
+                room INTEGER NOT NULL, warning TEXT NOT NULL, PRIMARY KEY(user, server, room)
+            ) WITHOUT ROWID;
+            CREATE INDEX confirmed_server ON confirmed(server);
+            ALTER TABLE servers ADD COLUMN banner INTEGER;
+            ALTER TABLE servers ADD COLUMN rules TEXT NOT NULL DEFAULT '';
+            ALTER TABLE servers ADD COLUMN rules_ms INTEGER NOT NULL DEFAULT 0;
+            ALTER TABLE servers ADD COLUMN asks INTEGER NOT NULL DEFAULT 0;
+            ALTER TABLE servers ADD COLUMN question TEXT NOT NULL DEFAULT '';
+            ALTER TABLE servers ADD COLUMN must_answer INTEGER NOT NULL DEFAULT 0;
+            ALTER TABLE servers ADD COLUMN listing TEXT;
+            """
         ]
     }
 }
@@ -191,7 +215,7 @@ priv fn load(mut w: World) needs { sql.Db } fails { sql.Error } {
     w.rooms = Map.new()
     w.rules = Map.new()
     for u in move sql"SELECT id, name, username, picture, bot, state FROM people".query_as<model.User>()? { w.people.insert(u.id, move u) }
-    for s in move sql"SELECT id, name, owner, picture FROM servers".query_as<model.Server>()? { w.servers.insert(s.id, empty(s)) }
+    for s in move sql"SELECT id, name, owner, picture, about, welcome, accent, adult, greet, banner, rules, rules_ms, asks, question, must_answer, listing FROM servers".query_as<model.Server>()? { w.servers.insert(s.id, empty(s)) }
     for b in sql"SELECT server, base, wait_ms, account_age_ms, mentions_most, paused_until_ms, talks_paused, has_rules, closed, away, away_after FROM boards".query_as<BoardRow>()? {
         let safety = model.Safety {
             wait_ms: b.wait_ms, account_age_ms: b.account_age_ms, mentions_most: b.mentions_most, paused_until_ms: b.paused_until_ms
@@ -217,7 +241,7 @@ priv fn load(mut w: World) needs { sql.Db } fails { sql.Error } {
         let _ = w.servers.modify(m.server, { mut c => seat(mut c, member, Marks { accepted_rules: m.accepted_rules, choosing: m.choosing, active_ms: m.active_ms }, false) })
     }
     load_blocked(mut w)?
-    for r in move sql"SELECT id, kind, name, server, parent, place, seen_by, used_by, most, quality FROM rooms".query_as<model.Room>()? { w.rooms.insert(r.id, move r) }
+    for r in move sql"SELECT id, kind, name, server, parent, place, seen_by, used_by, topic, warning, starter, gallery, most, quality FROM rooms WHERE kind <> 'gone'".query_as<model.Room>()? { w.rooms.insert(r.id, move r) }
     for id in w.servers.keys() { w.judge(id) }
     w.touched = false
 }
@@ -281,7 +305,7 @@ pub fn World.read_again(mut w: World) needs { sql.Db } fails { sql.Error } {
 }
 
 pub fn World.put_server(mut w: World, s: model.Server) needs { sql.Db } fails { sql.Error } {
-    let _ = sql"INSERT INTO servers(id, name, owner, picture) VALUES(${s.id}, ${s.name}, ${s.owner}, ${s.picture}) ON CONFLICT(id) DO UPDATE SET name = excluded.name, owner = excluded.owner, picture = excluded.picture".exec()?
+    let _ = sql"INSERT INTO servers(id, name, owner, picture, about, welcome, accent, adult, greet, banner, rules, rules_ms, asks, question, must_answer, listing) VALUES(${s.id}, ${s.name}, ${s.owner}, ${s.picture}, ${s.about}, ${s.welcome}, ${s.accent}, ${s.adult}, ${s.greet}, ${s.banner}, ${s.rules}, ${s.rules_ms}, ${s.asks}, ${s.question}, ${s.must_answer}, ${s.listing}) ON CONFLICT(id) DO UPDATE SET name = excluded.name, owner = excluded.owner, picture = excluded.picture, about = excluded.about, welcome = excluded.welcome, accent = excluded.accent, adult = excluded.adult, greet = excluded.greet, banner = excluded.banner, rules = excluded.rules, rules_ms = excluded.rules_ms, asks = excluded.asks, question = excluded.question, must_answer = excluded.must_answer, listing = excluded.listing".exec()?
     w.touched = true
     let owner = match w.servers.get_view(s.id) { .Some(c) => c.server.owner, .None => s.owner }
     if !w.servers.modify(s.id, { mut c => c.server = s.clone() }) { w.servers.insert(s.id, empty(s)) }
@@ -294,6 +318,7 @@ pub fn World.put_server(mut w: World, s: model.Server) needs { sql.Db } fails { 
 
 /// Ends a server with everything in it.
 pub fn World.drop_server(mut w: World, id: model.Id<model.Server>) needs { sql.Db } fails { sql.Error } {
+    for r in w.rooms.values_view() { if r.server == .Some(id) { bury(r.id)? } }
     let _ = sql"DELETE FROM servers WHERE id = $id".exec()?
     w.touched = true
     mark(mut w, id, .Record)
@@ -350,11 +375,26 @@ priv fn World.drop_role(mut w: World, server: model.Id<model.Server>, id: model.
 priv fn without<T: std.Eq + std.Clone>(list: Vec<T>, x: T) -> Vec<T> { list.filter({ y => y != x }) }
 
 pub fn World.put_room(mut w: World, r: model.Room) needs { sql.Db } fails { sql.Error } {
-    let _ = sql"INSERT INTO rooms(id, kind, name, server, parent, place, seen_by, used_by, most, quality) VALUES(${r.id}, ${r.kind}, ${r.name}, ${r.server}, ${r.parent}, ${r.place}, ${r.seen_by}, ${r.used_by}, ${r.most}, ${r.quality}) ON CONFLICT(id) DO UPDATE SET name = excluded.name, parent = excluded.parent, place = excluded.place, seen_by = excluded.seen_by, used_by = excluded.used_by, most = excluded.most, quality = excluded.quality".exec()?
+    let _ = sql"INSERT INTO rooms(id, kind, name, server, parent, place, seen_by, used_by, topic, warning, starter, gallery, most, quality) VALUES(${r.id}, ${r.kind}, ${r.name}, ${r.server}, ${r.parent}, ${r.place}, ${r.seen_by}, ${r.used_by}, ${r.topic}, ${r.warning}, ${r.starter}, ${r.gallery}, ${r.most}, ${r.quality}) ON CONFLICT(id) DO UPDATE SET name = excluded.name, parent = excluded.parent, place = excluded.place, seen_by = excluded.seen_by, used_by = excluded.used_by, topic = excluded.topic, warning = excluded.warning, starter = excluded.starter, most = excluded.most, quality = excluded.quality".exec()?
     w.touched = true
     w.rooms.insert(r.id, r.clone())
     w.judge_room(r)
     if r.server is .Some(s) && r.kind != .Post { mark(mut w, s, .Room(r.id)) }
+}
+
+/// A room can hold a million messages. For everybody it is gone at once; the clean-up takes the
+/// messages away bit by bit, so that nobody waits for it.
+priv fn bury(id: model.Id<model.Room>) needs { sql.Db } fails { sql.Error } {
+    let _ = sql"UPDATE rooms SET kind = 'gone', name = '', topic = '', server = NULL, parent = NULL WHERE id = $id".exec()?
+    let _ = sql"INSERT INTO graves(room) VALUES($id)".exec()?
+}
+
+/// Rooms that are gone, with things in them that still have to go.
+pub fn buried() -> Vec<model.Id<model.Room>> needs { sql.Db } fails { sql.Error } { store.ids<model.Room>(sql"SELECT room AS id FROM graves LIMIT 100")? }
+
+/// Nothing is left of it.
+pub fn forget_room(id: model.Id<model.Room>) needs { sql.Db } fails { sql.Error } {
+    let _ = sql"DELETE FROM rooms WHERE id = $id".exec()?
 }
 
 /// Deletes a room with what was written in it. What stood in a category stands without one.
@@ -365,7 +405,7 @@ pub fn World.drop_room(mut w: World, id: model.Id<model.Room>) needs { sql.Db } 
         if x.kind == .Post { w.drop_room(x.id)? } else { w.put_room(model.Room { parent: .None, ..x.clone() })? }
     }
     if r.server is .Some(s) && w.servers.get_view(s) is .Some(c) && c.board.away is .Some(a) && a.room == id { w.put_board(model.Board { away: .None, ..c.board.clone() })? }
-    let _ = sql"DELETE FROM rooms WHERE id = $id".exec()?
+    bury(id)?
     w.touched = true
     let _ = w.rooms.remove(id)
     let _ = w.rules.remove(id)
@@ -409,6 +449,17 @@ pub fn World.put_accepted(mut w: World, server: model.Id<model.Server>, user: mo
     let _ = w.servers.modify(server, { mut c =>
         if c.members.get_cloned(user) is .Some(s) { seat(mut c, s.member, Marks { accepted_rules: accepted, ..s.marks }, bot) }
     })
+    mark(mut w, server, .Holds)
+}
+
+/// The same for all members at once.
+pub fn World.put_all_accepted(mut w: World, server: model.Id<model.Server>, accepted: bool) needs { sql.Db } fails { sql.Error } {
+    let _ = sql"UPDATE members SET accepted_rules = $accepted WHERE server = $server".exec()?
+    w.touched = true
+    let _ = w.servers.modify(server, { mut c =>
+        for id in c.members.keys() { let _ = c.members.modify(id, { mut s => s.marks.accepted_rules = accepted }) }
+    })
+    w.judge(server)
     mark(mut w, server, .Holds)
 }
 
