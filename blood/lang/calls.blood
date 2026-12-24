@@ -18,6 +18,13 @@ pub const DEAFENED: lang.Text = lang.Text { de: "hört nichts", en: "hears nothi
 pub const SPEAKS: lang.Text = lang.Text { de: "spricht", en: "speaking" }
 pub const JOINING: lang.Text = lang.Text { de: "Verbindet …", en: "Connecting …" }
 pub const BROKEN: lang.Text = lang.Text { de: "Verbindung unterbrochen, wird wiederhergestellt …", en: "Connection lost, reconnecting …" }
+pub const BACK: lang.Text = lang.Text { de: "Verbindung wiederhergestellt", en: "Connection restored" }
+pub const OUT: lang.Text = lang.Text { de: "Anruf verlassen", en: "Left the call" }
+/// Why a call ended that nobody left.
+pub const LOST: lang.Text = lang.Text { de: "Die Verbindung zum Anruf ist abgebrochen.", en: "The connection to the call was lost." }
+pub const SILENT: lang.Text = lang.Text { de: "Der Server für Anrufe antwortet nicht. Versuche es später noch einmal.", en: "The server for calls does not answer. Try again later." }
+pub const UNLOADED: lang.Text = lang.Text { de: "Der Teil für Anrufe ließ sich nicht laden. Lade Gelabber neu und tritt dann noch einmal bei.", en: "The part for calls could not be loaded. Reload Gelabber, then join again." }
+pub const UNSURE: lang.Text = lang.Text { de: "Der Server hat dir deinen Platz im Anruf mehrmals wieder genommen. Tritt noch einmal bei, und sag dem Betreiber Bescheid, wenn das wieder passiert.", en: "The server took your seat in the call away several times. Join again, and tell the operator if it happens again." }
 pub const RETURNED: lang.Text = lang.Text { de: "Der Anruf war unterbrochen. Du bist wieder dabei.", en: "The call was interrupted. You are back in it." }
 
 pub const ELSEWHERE_TITLE: lang.Text = lang.Text { de: "Du bist schon in einem Anruf", en: "You are already in a call" }
@@ -136,7 +143,12 @@ pub fn ended(l: model.Language, why: model.Call.Why) -> str {
         .Full => lang.Text { de: "Dieser Sprachkanal ist voll.", en: "This voice channel is full." }
         .Outdated => lang.Text { de: "Für Anrufe braucht Gelabber eine neuere Version. Lade die Seite neu.", en: "Calls need a newer version of Gelabber. Reload the page." }
         .Left | .Moved => lang.Text { de: "Du hast den Anruf verlassen.", en: "You left the call." }
-        .Lost | .Ticket | .Closing => lang.Text { de: "Die Verbindung zum Anruf ist abgebrochen.", en: "The connection to the call was lost." }
+        .Lost | .Ticket | .Closing => LOST
     }
     t.to(l)
 }
+
+/// After the page or the program started anew.
+pub fn back_in(l: model.Language, room: str) -> str { match l { .German => "Wieder im Anruf in „$room“", .English => "Back in the call in “$room”" } }
+
+pub fn joined(l: model.Language, room: str) -> str { match l { .German => "Mit „$room“ verbunden", .English => "Connected to “$room”" } }

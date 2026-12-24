@@ -1,0 +1,120 @@
+/// What a call measured and what happened in it, for the page with the numbers, for a file, and for a
+/// report to the operators.
+namespace app.base
+
+const POINTS: u64 = 48
+const MOMENTS: u64 = 64
+
+/// It stays when the call is over, until the next one begins.
+@derive(Eq, Show, std.Json)
+pub struct CallLog {
+    began_ms: i64
+    ended_ms: Option<i64> = .None
+    /// The last measurement, and how microphone and pictures were treated then.
+    last: Option<model.Call.Health> = .None
+    cleaning: CallCleaning = CallCleaning {}
+    coded: CallCoded = CallCoded {}
+    /// The oldest first, one for each measurement and an empty one where the connection broke.
+    points: Vec<CallPoint> = []
+    moments: Vec<CallMoment> = []
+}
+
+@derive(Eq, Show, std.Json)
+pub struct CallPoint {
+    ping_ms: Option<i64> = .None
+    /// In thousandths.
+    lost: Option<i64> = .None
+    /// Bits per second.
+    up: i64 = 0
+    down: i64 = 0
+}
+
+/// `at_ms` counts from the press on "Beitreten".
+@derive(Eq, Show, std.Json)
+pub struct CallMoment { at_ms: i64, what: CallHappened }
+
+@derive(Eq, Show, std.Json)
+pub enum CallHappened {
+    Asked
+    /// The server gave us a seat, the first or another one.
+    Seated
+    Refused { why: str }
+    Joined
+    Broken
+    /// The program stood still, as on a phone that was put away.
+    Slept
+    Trouble { what: CallPart, how: CallFault }
+    Works { what: CallPart }
+    Unheard { on: bool }
+    Way { way: model.Call.Way }
+    Ended { why: model.Call.Why }
+}
+
+pub fn Core.note(mut c: Core, what: CallHappened) { c.calls.note(what, c.now_ms) }
+
+fn Calls.note(mut c: Calls, what: CallHappened, now_ms: i64) {
+    if what is .Asked { c.log = .Some(CallLog { began_ms: now_ms }) }
+    let .Some(l) = std.mem.replace(mut c.log, .None) else { return }
+    if l.moments.len() == MOMENTS { let _ = try l.moments.remove(0) }
+    l.moments.push(CallMoment { at_ms: now_ms - l.began_ms, what: what.clone() })
+    if what is .Ended { .. } | .Refused { .. } { l.ended_ms = .Some(now_ms) }
+    c.log = .Some(move l)
+}
+
+/// Writes down what the call engine tells.
+fn Calls.write_down(mut c: Calls, t: CallTold, now_ms: i64) {
+    // On the way to another call the log is that one's already.
+    if c.here is .None || c.going.is_some() { return }
+    match t {
+        .Joined { .. } => c.note(.Joined, now_ms)
+        .Broken => {
+            c.note(.Broken, now_ms)
+            c.measured(CallPoint {})
+        }
+        .Returned => c.note(.Slept, now_ms)
+        .Trouble { what, how, .. } => c.note(.Trouble { what, how }, now_ms)
+        .Works { what } => c.note(.Works { what }, now_ms)
+        .Unheard { on } => c.note(.Unheard { on }, now_ms)
+        .Health { health } => {
+            let before: Option<model.Call.Way> = if c.log is .Some(l) && l.last is .Some(h) { .Some(h.way) } else { .None }
+            if before != .Some(health.way) { c.note(.Way { way: health.way }, now_ms) }
+            c.measured(CallPoint { ping_ms: health.ping_ms, lost: health.lost(), up: health.up, down: health.down })
+            if c.log is .Some(l) && c.here is .Some(h) { c.log = .Some(CallLog { last: .Some(health.clone()), cleaning: h.cleaning, coded: h.coded, ..l.clone() }) }
+        }
+        _ => {}
+    }
+}
+
+fn Calls.measured(mut c: Calls, move p: CallPoint) {
+    let .Some(l) = std.mem.replace(mut c.log, .None) else { return }
+    if l.points.len() == POINTS { let _ = try l.points.remove(0) }
+    l.points.push(move p)
+    c.log = .Some(move l)
+}
+
+/// Everything about the last call as a file. No name of a person or a device is in it: the others are
+/// numbered in the order in which they were heard.
+@derive(std.Json)
+struct CallReport {
+    version: str
+    system: str
+    browser: bool
+    settings: model.Voice.Settings
+    log: CallLog
+}
+
+pub fn Core.call_report(c: Core) -> Option<str> {
+    let log = c.calls.log.clone() ?? return .None
+    if log.last.clone() is .Some(last) {
+        let h = last.clone()
+        let seen: Vec<model.Id<model.User>> = []
+        for f in mut h.hears {
+            let .Some(u) = f.user else { continue }
+            if !seen.contains(u) { seen.push(u) }
+            for i in 0..seen.len() { if seen[i] == u { f.user = .Some(model.Id<model.User> { n: i.to_i64() + 1 }) } }
+        }
+        log.last = .Some(move h)
+    }
+    let r = CallReport { version: match c.desk { .Some(d) => d.version.clone(), .None => model.RELEASE.clone() }, system: c.system.clone(), browser: c.browser, settings: c.calls.setup.settings, log: move log }
+    .Some(std.json.format_pretty(std.json.encode(r)) catch { std.json.Bad { .. } => return .None })
+}

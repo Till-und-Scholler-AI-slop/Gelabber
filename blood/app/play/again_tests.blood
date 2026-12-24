@@ -1,0 +1,128 @@
+/// A call that outlives its page, and how a call ends that nobody left.
+namespace app.play
+
+/// The next page of the same tab, `later` milliseconds after this one was closed. The host kept what it was given.
+fn reopened(p: Play, move s: Sample, later: i64) -> Play {
+    let now_ms = p.fake.now_ms + later
+    let _ = s.fake.wait(now_ms - s.fake.now_ms)
+    Play.start(move s.fake, app.base.Begin { now_ms, saved: p.app.s.core.saved.clone(), browser: true, ..begin_wide() })
+}
+
+fn announced(p: Play) -> Vec<str> { [t.clone() for t in [match x { .Announce { text, .. } => text.clone(), _ => "" } for x in p.fake.done] if !t.is_empty()] }
+
+test "VOX-164 a page that was loaded anew goes back into its call as it was, says so and offers to leave" {
+    let s = sample()
+    let p = in_call(move s.fake)
+    p.press("Mikrofon ausschalten")
+    let q = reopened(p, sample(), 4 * 60_000)
+    assert joins(q) == 1 && q.app.s.core.calls.place() == .Some(s.lounge) && q.app.s.core.calls.muted
+    assert q.says("Wieder im Anruf in „Wohnzimmer“")
+    q.wait(9_000)
+    assert q.says("Wieder im Anruf")
+    q.wait(2_000)
+    assert !q.says("Wieder im Anruf") && q.app.s.core.calls.here.is_some()
+}
+
+test "VOX-164 nobody goes back into a call that they left, that is long ago, or of another account" {
+    let s = sample()
+    let p = in_call(move s.fake)
+    assert joins(reopened(p, sample(), 6 * 60_000)) == 0
+    let t = sample()
+    t.fake.me = .Some(t.mira)
+    assert joins(reopened(p, move t, 1_000)) == 0
+    p.press("Verlassen")
+    assert joins(reopened(p, sample(), 1_000)) == 0
+}
+
+test "VOX-164 a call that runs on another device by now is only taken over after a question" {
+    let s = sample()
+    let p = in_call(move s.fake)
+    let t = sample()
+    // Every sample counts its ids anew, and this seat is another one than ours was.
+    for _ in 0..100 { let _ = t.fake.id() }
+    t.fake.sit(t.rafi, t.kitchen, model.Call.State {})
+    let q = reopened(p, move t, 1_000)
+    assert joins(q) == 0 && q.has("Zusätzlich beitreten")
+}
+
+test "VOX-162 a call that never came about says who is to blame, and leads to the numbers" {
+    for browser in [true, false] {
+        let s = sample()
+        s.fake.hold_calls = true
+        let p = Play.start(move s.fake, app.base.Begin { browser, ..begin_wide() })
+        p.press("Wohnzimmer")
+        p.press("Beitreten")
+        p.tell(.Call(.Ended { why: .Lost }))
+        assert p.says("Der Server für Anrufe antwortet nicht.")
+        assert p.has("Erneut beitreten")
+        p.press("Anrufdiagnose")
+        assert p.says("Der Anruf ist vorbei")
+    }
+}
+
+test "VOX-162 a server that answers for its calls no more is named, and another page offers to join again" {
+    let s = sample()
+    let p = in_call(move s.fake)
+    p.press("allgemein")
+    p.fake.refuse = .Some(.Broken)
+    p.fake.lose_seat()
+    p.settle()
+    p.tell(.Call(.Ended { why: .Lost }))
+    assert p.says("Der Server für Anrufe antwortet nicht.") && !p.has("Verlassen")
+    p.fake.refuse = .None
+    p.press("Erneut beitreten")
+    assert p.app.s.core.calls.place() == .Some(s.lounge)
+}
+
+test "VOX-162 a seat that is lost four times within a minute is given up, and one that is lost now and then is not" {
+    for (pause, holds) in [(5_000i64, false), (31_000, true)] {
+        let s = sample()
+        let p = in_call(move s.fake)
+        for _ in 0..3 {
+            p.wait(pause)
+            p.fake.lose_seat()
+            p.settle()
+        }
+        assert renewals(p) == 3 && p.has("Verlassen")
+        p.wait(pause)
+        p.fake.lose_seat()
+        p.settle()
+        assert p.has("Verlassen") == holds && p.says("mehrmals wieder genommen") != holds && p.fake.calls.is_empty() != holds
+    }
+}
+
+test "VOX-166 a page that cannot load the part for calls says so and offers to load it anew" {
+    let s = sample()
+    s.fake.hold_calls = true
+    let p = Play.start(move s.fake, app.base.Begin { browser: true, ..begin_wide() })
+    p.press("Wohnzimmer")
+    p.press("Beitreten")
+    p.tell(.Call(.Trouble { what: .Engine, how: .Missing, why: "404" }))
+    p.tell(.Call(.Ended { why: .Lost }))
+    assert p.says("Der Teil für Anrufe ließ sich nicht laden.") && !p.has("Erneut beitreten")
+    p.press("Neu laden")
+    assert p.fake.done.any { x => x is .Reload }
+}
+
+test "VOX-157 a screen reader hears once how the connection changes and that the microphone is silent" {
+    let s = sample()
+    let p = in_call(move s.fake)
+    assert announced(p).contains("Mit „Wohnzimmer“ verbunden")
+    p.fake.done = []
+    p.fake.hold_calls = true
+    p.tell(.Call(.Broken))
+    p.wait(5_000)
+    assert announced(p) == ["Verbindung unterbrochen, wird wiederhergestellt …"]
+    p.fake.done = []
+    p.tell(.Call(.Joined { seat: 7 }))
+    p.tell(.Call(.Joined { seat: 7 }))
+    assert announced(p) == ["Verbindung wiederhergestellt"]
+    p.fake.done = []
+    p.tell(.Call(.Unheard { on: true }))
+    p.wait(5_000)
+    p.tell(.Call(.Unheard { on: false }))
+    assert announced(p) == ["Dein Mikrofon liefert kein Signal. Niemand hört dich.", "Mikrofon sendet wieder"]
+    p.fake.done = []
+    p.press("Verlassen")
+    assert announced(p) == ["Anruf verlassen"]
+}
