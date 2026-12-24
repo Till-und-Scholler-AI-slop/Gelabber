@@ -250,7 +250,7 @@ fn moderate(c: app.base.Core, room: model.Room, user: model.Id<model.User>, plac
     if deafens { kit.switch(mut b, kit.Switch { label: c.t(lang.calls.DEAFEN_OTHER), on: m.deafened }, .Silence { server, user, muted: m.muted, deafened: !m.deafened }) }
     if !to.is_empty() {
         kit.menu_button(mut b, kit.Button { label: c.t(lang.calls.MOVE), icon: "voice-room", wide: true }, view.mix(user.n.to_u64(), place + 16) | 1) { mut b =>
-            for r in to { kit.menu_row(mut b, kit.Item { icon: "voice-room", label: r.name.clone() }, .Fetch { user, room: r.id }) }
+            for r in to { kit.menu_row(mut b, kit.Item { icon: "voice-room", label: c.room_name(r) }, .Fetch { user, room: r.id }) }
         }
     }
     if removes {

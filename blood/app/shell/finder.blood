@@ -59,7 +59,7 @@ fn hits(s: State, f: Finder) -> Vec<Hit> {
         let voice = r.kind is .Voice
         if !(r.kind is .Text) && !voice || !kind.is_empty() && kind != (if voice { "!" } else { "#" }) { continue }
         let .Some(server) = r.server else { continue }
-        let h = Hit { name: r.name.clone(), where: server_name(c, r), icon: if voice { "voice-room" } else { "text-room" }, to: .To(.Room { server, room: r.id }), badge: c.badge(r) }
+        let h = Hit { name: c.room_name(r), where: server_name(c, r), icon: if voice { "voice-room" } else { "text-room" }, to: .To(.Room { server, room: r.id }), badge: c.badge(r) }
         if all { out.push(move h) } else { hit(mut out, add, move h) }
     }
     if kind.is_empty() {
@@ -113,7 +113,7 @@ fn suggested(c: app.base.Core) -> Vec<Hit> {
         let badge = c.badge(r)
         if badge.is_empty() { continue }
         let place: app.base.Place = if r.server is .Some(server) { .Room { server, room: r.id } } else { .Talk(r.id) }
-        out.push(Hit { name: r.name.clone(), where: server_name(c, r), icon: "text-room", to: .To(place), badge })
+        out.push(Hit { name: c.room_name(r), where: server_name(c, r), icon: "text-room", to: .To(place), badge })
     }
     out.sort_by { a, b => b.badge.count.cmp(a.badge.count) }
     let unread = out.len()
@@ -132,7 +132,7 @@ fn recent(c: app.base.Core, mut out: Vec<Hit>) {
         for h in out { if h.to == .To(p.clone()) { known = true } }
         if known || p == c.place || !c.is_there(p) { continue }
         match p {
-            .Room { server, room } => { if c.room_at(room) is .Some(r) && c.server_at(server) is .Some(x) { out.push(Hit { name: r.name.clone(), where: x.name.clone(), icon: if r.kind is .Voice { "voice-room" } else { "text-room" }, to: .To(p.clone()) }) } }
+            .Room { server, room } => { if c.room_at(room) is .Some(r) && c.server_at(server) is .Some(x) { out.push(Hit { name: c.room_name(r), where: x.name.clone(), icon: if r.kind is .Voice { "voice-room" } else { "text-room" }, to: .To(p.clone()) }) } }
             .Server(id) | .Overview(id) => { if c.server_at(id) is .Some(x) { out.push(Hit { name: x.name.clone(), where: c.t(lang.shell.SERVER), icon: "server", to: .To(p.clone()) }) } }
             .Board(id) => { if c.server_at(id) is .Some(x) { out.push(Hit { name: c.t(lang.whiteboard.TITLE), where: x.name.clone(), icon: "whiteboard", to: .To(p.clone()) }) } }
             _ => {}

@@ -118,7 +118,7 @@ fn is_roomy(c: app.base.Core) -> bool { c.points() >= 1400 }
 fn names(c: app.base.Core, room: model.Id<model.Room>) -> (str, str) {
     let .Some(r) = c.room_at(room) else { return ("", "") }
     let server = if r.server is .Some(id) && c.server_at(id) is .Some(s) { s.name.clone() } else { "" }
-    (r.name.clone(), server)
+    (c.room_name(r), server)
 }
 
 /// How long the call runs, or why it does not.

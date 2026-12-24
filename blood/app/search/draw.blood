@@ -187,7 +187,7 @@ fn found(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
             let on = b.on(.Press, Msg.Post(id))
             b.enter(view.Node { kind: .Button, look: "find-offer", key: id.n.to_u64() | 1, on: [on] })
             kit.icon(mut b, "chat", 16)
-            b.words(.Para, "menu-words", r.name)
+            b.words(.Para, "menu-words", c.room_name(r))
             b.leave()
         }
     }

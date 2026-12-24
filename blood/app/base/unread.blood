@@ -88,7 +88,7 @@ fn Core.count(mut c: Core, e: model.Event) {
 pub fn Core.place_name(c: Core, p: model.Notify.Place) -> str {
     match p {
         .Server(id) => match c.server_at(id) { .Some(x) => x.name, .None => "" }
-        .Room(id) => match c.room_at(id) { .Some(r) => if r.server.is_some() && r.kind is .Text { "#${r.name}" } else { r.name }, .None => "" }
+        .Room(id) => match c.room_at(id) { .Some(r) => if r.server.is_some() && r.kind is .Text { "#${c.room_name(r)}" } else { c.room_name(r) }, .None => "" }
     }
 }
 

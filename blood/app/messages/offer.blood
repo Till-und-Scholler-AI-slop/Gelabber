@@ -245,7 +245,7 @@ fn draw_offers(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
             .Room(id) => {
                 let voice = match c.room_at(id) { .Some(r) => r.kind is .Voice, .None => false }
                 kit.icon(mut b, if voice { "voice-room" } else { "text-room" }, 16)
-                b.words(.Para, "suggestion-name", match c.room_at(id) { .Some(r) => r.name.clone(), .None => "" })
+                b.words(.Para, "suggestion-name", match c.room_at(id) { .Some(r) => c.room_name(r), .None => "" })
             }
             .Emoji { emoji, name } => {
                 app.text.emoji(mut b, emoji)
