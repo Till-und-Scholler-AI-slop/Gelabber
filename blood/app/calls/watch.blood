@@ -12,28 +12,13 @@ pub enum Cover {
     All
 }
 
-/// The visible part of a picture. The middle of it is in ten-thousandths of the picture.
+/// The visible part of the picture in front.
 @derive(Copy, Eq, Show)
-pub struct Zoom { shot: app.base.Shot, percent: i64 = 100, x: i64 = 5000, y: i64 = 5000 }
+pub struct Zoom { shot: app.base.Shot, at: view.Zoom }
 
-const ZOOM_MOST: i64 = 400
 const ZOOM_STEP: i64 = 25
 /// An arrow key moves by a tenth of the box.
 const ZOOM_WALK: i64 = 1000
-
-/// `percent` more or less, so that the point at `u`, `v` of the box stays where it is.
-fn Zoom.by(z: Zoom, percent: i64, u: i64, v: i64) -> Zoom {
-    let to = std.num.clamp<i64>(z.percent + percent, 100, ZOOM_MOST)
-    Zoom { shot: z.shot, percent: to, x: z.x + (u - 5000) * 100 / z.percent - (u - 5000) * 100 / to, y: z.y + (v - 5000) * 100 / z.percent - (v - 5000) * 100 / to }.inside()
-}
-
-/// The picture follows a hand that moves by `dx`, `dy` of the box.
-fn Zoom.pan(z: Zoom, dx: i64, dy: i64) -> Zoom { Zoom { x: z.x - dx * 100 / z.percent, y: z.y - dy * 100 / z.percent, ..z }.inside() }
-
-fn Zoom.inside(z: Zoom) -> Zoom {
-    let half = 500_000 / z.percent
-    Zoom { x: std.num.clamp<i64>(z.x, half, 10_000 - half), y: std.num.clamp<i64>(z.y, half, 10_000 - half), ..z }
-}
 
 /// The small view on other pages.
 pub struct Float {
@@ -66,6 +51,9 @@ pub enum See {
     Step(i64)
     PutAway(u16)
     BringBack
+    /// Into a window of its own, and from there to the stage again.
+    Apart(app.base.Shot)
+    BackIn(app.base.Shot)
     /// To the call, with this picture in front.
     Back(app.base.Shot)
 }
@@ -80,7 +68,12 @@ fn see(mut s: State, m: See, mut c: app.base.Core) {
     let look = c.calls.pictures.look
     match m {
         .Cinema => s.stage.cinema = !s.stage.cinema && may_cinema(s.stage, c)
-        .Whole(.Some(x)) => { if plays(c, x) { s.stage.whole = .Some(x) } }
+        .Whole(.Some(x)) => {
+            bring_in(mut s, x)
+            if plays(c, x) { s.stage.whole = .Some(x) }
+        }
+        .Apart(x) => take_out(mut s, x, c)
+        .BackIn(x) => bring_in(mut s, x)
         .Whole(.None) => s.stage.whole_stage = c.fills
         .Uncover => { if s.stage.whole.is_some() { s.stage.whole = .None } else if s.stage.whole_stage { s.stage.whole_stage = false } else { s.stage.cinema = false } }
         .ZoomAt { text } => {
@@ -128,10 +121,10 @@ fn numbers(text: str) -> Vec<i64> {
     out
 }
 
-fn zoom(mut s: State, c: app.base.Core, change: (Zoom) -> Zoom) {
+fn zoom(mut s: State, c: app.base.Core, change: (view.Zoom) -> view.Zoom) {
     let .Some(shot) = zoomable(s.stage, c, shots(s.stage, c)) else { return }
-    let now = change(if s.stage.zoom is .Some(z) && z.shot == shot { z } else { Zoom { shot } })
-    s.stage.zoom = if now.percent == 100 { .None } else { .Some(now) }
+    let now = change(if s.stage.zoom is .Some(z) && z.shot == shot { z.at } else { view.Zoom {} })
+    s.stage.zoom = if now.percent == 100 { .None } else { .Some(Zoom { shot, at: now }) }
 }
 
 /// The page of our call is what the person looks at.
@@ -160,12 +153,13 @@ fn zoomable(s: Stage, c: app.base.Core, all: Vec<app.base.Shot>) -> Option<app.b
         .Some(.All) => return .None
         .None => if view_of(s, c, all) is .Focus { front_of(s, c, all) } else { return .None }
     }
-    if x.source is .Live && x.seat != 0 && plays(c, x) { .Some(x) } else { .None }
+    if x.source is .Live && x.seat != 0 && plays(c, x) && !is_apart(s, x) { .Some(x) } else { .None }
 }
 
-/// The Lives that can stand in the small view, in the order in which they began.
+/// The Lives that can stand in the small view, in the order in which they began. One with a window of its own is
+/// on every page already.
 fn floaters(s: Stage, c: app.base.Core) -> Vec<app.base.Shot> {
-    [app.base.Shot { seat: k.seat, source: .Live } for k in s.lives if k.gone_ms.is_none() && c.calls.pictures.watched.contains(k.seat) && !s.float.hidden.contains(k.seat)]
+    [app.base.Shot { seat: k.seat, source: .Live } for k in s.lives if k.gone_ms.is_none() && c.calls.pictures.watched.contains(k.seat) && !s.float.hidden.contains(k.seat) && !is_apart(s, app.base.Shot { seat: k.seat, source: .Live })]
 }
 
 fn elsewhere_now(c: app.base.Core) -> bool { c.calls.here.is_some() && c.session is .In && c.room != c.calls.place() }
@@ -194,6 +188,7 @@ fn place(corner: model.Picture.Corner, mut c: app.base.Core) {
 /// Runs after everything that may change the pictures: takes away covers without a picture, and hears that
 /// the Live of the small view has ended.
 fn follow_view(mut s: State, mut c: app.base.Core) {
+    follow_apart(mut s, mut c)
     let all = shots(s.stage, c)
     if s.stage.whole is .Some(x) && !(at_call(c) && all.contains(x) && plays(c, x)) { s.stage.whole = .None }
     if s.stage.whole_stage && !(at_call(c) && !all.is_empty()) { s.stage.whole_stage = false }
@@ -224,6 +219,7 @@ fn wants_light(s: Stage, c: app.base.Core) -> bool {
     if c.coarse { return true }
     if !(h.reach is .In) { return false }
     let sees = [x for x in c.calls.pictures.seen if x.seat != 0 && plays(c, x)]
+    if s.apart.any({ a => sees.contains(a.shot) }) { return true }
     if at_call(c) { sees.any { x => !(x.source is .Camera) || !c.hides(owner(c, x)) } } else { floated(s, c) is .Some(x) && sees.contains(x) }
 }
 
@@ -256,6 +252,7 @@ fn hear_view(mut s: State, news: app.base.News, mut c: app.base.Core) {
             s.stage.whole = .None
             s.stage.whole_stage = false
         }
+        .Apart { gone, failed } => lost_apart(mut s, gone, failed, mut c)
         .Timer { tag } => {
             if tag == LIGHT && !s.lit && s.light {
                 s.light = false

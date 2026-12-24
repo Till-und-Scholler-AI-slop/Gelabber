@@ -1,0 +1,85 @@
+/// Pictures of a call in windows of their own.
+namespace app.play
+
+fn pages() -> app.base.Begin { app.base.Begin { apart: 1, ..begin_wide() } }
+
+/// The windows that the host was asked for last.
+fn apart(p: Play) -> Vec<str> {
+    let out: Vec<str> = []
+    for f in p.fake.done { if f is .Apart { windows } { out = [w.title.clone() for w in windows] } }
+    out
+}
+
+const HER_WINDOW: str = "Mira Lang – Live – Gelabber"
+
+test "VOX-116 a picture of somebody else goes into a window of its own, and there is one at a time where a browser has no more" {
+    let s = sample()
+    s.fake.sit(s.mira, s.lounge, model.Call.State { live: true, camera: true })
+    let p = joined(move s, pages())
+    p.press("Zuschauen: $HERS")
+    p.press("Mehr: $HERS")
+    p.press("Eigenes Fenster")
+    assert apart(p) == [HER_WINDOW] && p.says("In eigenem Fenster")
+    p.press("Mehr: Kamera von Mira Lang")
+    p.press("Eigenes Fenster")
+    assert apart(p) == ["Mira Lang – Gelabber"]
+    // The way back stands on the tile.
+    p.press("Zurückholen: Kamera von Mira Lang")
+    assert apart(p).is_empty() && !p.says("In eigenem Fenster")
+}
+
+test "VOX-116 a window that a host cannot open is not offered, and one that did not open says so" {
+    let old = watching(begin_wide())
+    old.press("Mehr: $HERS")
+    assert !old.has("Eigenes Fenster")
+    let p = watching(pages())
+    p.press("Mehr: $HERS")
+    p.press("Eigenes Fenster")
+    p.tell(.Apart { gone: "${sample().mira.n} Live", failed: true })
+    assert p.says("Das Videofenster konnte nicht geöffnet werden.") && !p.says("In eigenem Fenster")
+}
+
+test "VOX-117 the window stays on other pages and through a lost connection, and the small view leaves its Live out" {
+    let p = watching(pages())
+    p.press("Mehr: $HERS")
+    p.press("Eigenes Fenster")
+    p.press("allgemein")
+    assert apart(p) == [HER_WINDOW] && !p.says("in der schwebenden Ansicht")
+    p.tell(.Call(.Broken))
+    p.tell(.Call(.Gone { seat: p.fake.person_seat(sample().mira) }))
+    p.wait(5_000)
+    assert apart(p) == [HER_WINDOW]
+}
+
+test "VOX-117 the window closes with its picture, when nobody watches any more, and with the call" {
+    for how in [0u8, 1, 2] {
+        let p = watching(pages())
+        p.press("Mehr: $HERS")
+        p.press("Eigenes Fenster")
+        let seat = p.fake.person_seat(sample().mira)
+        if how == 0 {
+            p.tell(.Call(.Changed { person: media.wire.Person { seat, user: sample().mira } }))
+            // It may be back in a moment.
+            assert apart(p) == [HER_WINDOW]
+            p.wait(1_500)
+        }
+        if how == 1 {
+            p.press("Mehr: $HERS")
+            p.press("Nicht mehr zuschauen")
+        }
+        if how == 2 { p.press("Verlassen") }
+        assert apart(p).is_empty()
+    }
+}
+
+test "VOX-117 a person who closes the window has the picture on the stage again" {
+    let p = watching(pages())
+    p.press("Mehr: $HERS")
+    p.press("Eigenes Fenster")
+    p.tell(.Apart { gone: "${sample().mira.n} Live", failed: false })
+    assert !p.says("In eigenem Fenster") && !p.says("Das Videofenster")
+    // The host has none now, so the next wish is news to it.
+    p.press("Mehr: $HERS")
+    p.press("Eigenes Fenster")
+    assert apart(p) == [HER_WINDOW]
+}

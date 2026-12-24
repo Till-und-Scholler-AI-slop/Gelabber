@@ -9,6 +9,26 @@ const wheel = (page, deltaY, x, y, held = {}) => live(page).evaluate((el, [delta
   return !el.dispatchEvent(new WheelEvent('wheel', { bubbles: true, cancelable: true, deltaY, clientX: b.x + b.width * x, clientY: b.y + b.height * y, ...held }))
 }, [deltaY, x, y, held])
 
+/** `own()` is the window of a picture. Where the browser has no such windows a frame stands in for it. */
+const ownWindow = page => page.addInitScript(() => {
+  window.own = () => documentPictureInPicture.window
+  if ('documentPictureInPicture' in window) return
+  let frame = null
+  window.documentPictureInPicture = {
+    get window() { return frame?.contentWindow ?? null },
+    async requestWindow(size) {
+      const f = Object.assign(document.createElement('iframe'), { ...size, style: 'position: fixed; border: 0' })
+      // Firefox puts another empty page into the frame once it is loaded.
+      const loaded = new Promise(done => { f.onload = done })
+      document.body.append(f)
+      await loaded
+      frame = f
+      f.contentWindow.close = () => { frame = null; f.contentWindow.dispatchEvent(new Event('pagehide')); f.remove() }
+      return f.contentWindow
+    },
+  }
+})
+
 everywhere(it => {
   it('VOX-115 the wheel with Ctrl enlarges a Live where the pointer is, and dragging moves it', {}, async page => {
     await scene(page, 'call-watch')
@@ -175,5 +195,39 @@ everywhere(it => {
       return told
     })
     assert.deepEqual(told, [true, false])
+  })
+
+  it('VOX-116 VOX-117 a Live moves into a window of its own, stays there on other pages, and comes back', {}, async page => {
+    await ownWindow(page)
+    const out = async () => {
+      await control(page, 'Mehr: Live von Mira Lang').click()
+      await control(page, 'Eigenes Fenster').click()
+      await page.waitForFunction(() => own()?.document.querySelector('[data-stream$=Live]'))
+    }
+    await scene(page, 'call-watch')
+    await out()
+    assert.deepEqual(await page.evaluate(() => [own().document.title, own().document.body.innerText.trim().split(/\s*\n\s*/)]), ['Mira Lang – Live – Gelabber', ['Mira Lang – Live', 'Zurückholen']])
+    assert.equal(await live(page).count(), 0)
+    await control(page, 'allgemein').click()
+    assert.equal(await page.locator('[data-corner]').count(), 0)
+    await page.evaluate(() => own().document.querySelector('.apart-back').click())
+    await page.waitForFunction(() => !own())
+    // Its place is the small view again.
+    await page.locator('[data-corner] [data-stream$=Live]').waitFor()
+    await scene(page, 'call-watch')
+    await out()
+    // The person closes the window itself.
+    await page.evaluate(() => own().close())
+    await live(page).waitFor()
+  })
+
+  it('VOX-116 a browser that refuses the window says so, and the picture stays where it is', {}, async page => {
+    await ownWindow(page)
+    await scene(page, 'call-watch')
+    await page.evaluate(() => { documentPictureInPicture.requestWindow = async () => { throw new DOMException('no', 'NotAllowedError') } })
+    await control(page, 'Mehr: Live von Mira Lang').click()
+    await control(page, 'Eigenes Fenster').click()
+    await page.getByText('Das Videofenster konnte nicht geöffnet werden.').first().waitFor()
+    await live(page).waitFor()
   })
 })

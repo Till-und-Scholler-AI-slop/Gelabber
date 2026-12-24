@@ -106,6 +106,7 @@ fn begin(width: f32) -> app.base.Begin needs { std.sys.Clock, std.sys.Env, std.s
     for b in std.sys.Random.bytes(7)? { seed = seed * 256 + b.to_i64() }
     let now = std.sys.Clock.wall()
     app.base.Begin {
+        apart: APART_MOST
         seed, now_ms: now.ns / 1_000_000, zone_min: std.sys.Clock.zone_offset(now)? / 60, width: width.to_i64(), coarse: false
         dark: !mac || setting("AppleInterfaceStyle") == "Dark"
         language: language.replace("_", "-")
@@ -244,10 +245,10 @@ fn live(move l: Life, bells: Bells, lock: std.os.Fd) needs { Machine, host.call.
             std.tasks.Task.join_ok(move net)
             std.tasks.Task.join_ok(move others)
         }
-        let r = ui.app.Runner.open<ui.app.Main, host.desk.Msg>()
+        let r = ui.app.Runner.open<host.desk.Win, host.desk.Msg>()
         host.desk.fonts(mut r)
         while true {
-            let open = provide { System.Live(r.window_handle(ui.app.MAIN), system, folder, program) } {
+            let open = provide { System.Live(r.window_handle(host.desk.MAIN), system, folder, program) } {
                 let open = turn(mut r, mut c, mut a, orders, line, news, call, told, sound, heard, bells)
                 if !open { settle(mut c) }
                 open
@@ -329,6 +330,9 @@ fn hand_over(folder: str, start: host.system.Start) -> u8 needs { host.outside.N
     host.outside.alert("Gelabber", if speaks_german() { lang.desktop.RUNS_ALREADY.de } else { lang.desktop.RUNS_ALREADY.en })
     1
 }
+
+/// So many pictures of a call have windows of their own.
+const APART_MOST: u32 = 8
 
 fn speaks_german() -> bool needs { std.sys.Env, std.sys.Process } { system_language().starts_with("de") }
 

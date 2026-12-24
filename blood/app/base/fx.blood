@@ -57,6 +57,8 @@ pub enum Input {
     Hushed { on: bool }
     /// The window fills the screen, or no longer, also when the person or the system did that.
     Whole { on: bool }
+    /// The person closed the window of this picture, or it did not open.
+    Apart { gone: str, failed: bool }
     /// The person pressed a notice of the system.
     Visit { path: str }
     /// Only the desktop program says this.
@@ -110,6 +112,8 @@ pub struct Begin {
     screens: bool = true
     /// The host can fill the screen. An iPhone cannot.
     fills: bool = true
+    /// How many pictures of a call the host can put into windows of their own that stay over other programs.
+    apart: u32 = 0
     /// The host can take a colour from the screen.
     dropper: bool = false
     /// The screen shows more brightness than the interface has, and the browser can keep pictures from using it.
@@ -130,6 +134,11 @@ pub struct Saved { key: str, value: str }
 /// under the name `file`.
 @derive(Eq, Show, std.Json)
 pub struct Picked { file: str, name: str, size: i64, mime: str }
+
+/// A picture of a call in a window of its own. `shot` is what the `href` of a stream says and can change, `key`
+/// stays. `name` stands on the picture, and `back` is the button that closes the window.
+@derive(Eq, Show, std.Json)
+pub struct ApartWindow { key: str, shot: str, title: str, name: str, back: str }
 
 /// Something the host should do.
 @derive(Eq, Show, std.Json)
@@ -190,6 +199,8 @@ pub enum Fx {
     Mark(Mark)
     /// Fills the screen with the window, or stops that. Answers as `Input.Whole` where it does not go.
     Whole { on: bool }
+    /// The windows that pictures of a call have now, each for as long as it is in the list.
+    Apart { windows: Vec<ApartWindow> }
     /// Keeps the screen from going dark or locking while somebody watches, or lets it.
     Light { on: bool }
     Look { dress: Dress, language: str }

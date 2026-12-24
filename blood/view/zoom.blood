@@ -1,0 +1,21 @@
+namespace view
+
+/// Which part of a picture shows. The middle of it is in ten-thousandths of the picture.
+@derive(Copy, Eq, Show)
+pub struct Zoom { percent: i64 = 100, x: i64 = 5000, y: i64 = 5000 }
+
+const ZOOM_MOST: i64 = 400
+
+/// `percent` more or less, so that the point at `u`, `v` of the box stays where it is.
+pub fn Zoom.by(z: Zoom, percent: i64, u: i64, v: i64) -> Zoom {
+    let to = std.num.clamp<i64>(z.percent + percent, 100, ZOOM_MOST)
+    Zoom { percent: to, x: z.x + (u - 5000) * 100 / z.percent - (u - 5000) * 100 / to, y: z.y + (v - 5000) * 100 / z.percent - (v - 5000) * 100 / to }.inside()
+}
+
+/// The picture follows a hand that moves by `dx`, `dy` of the box.
+pub fn Zoom.pan(z: Zoom, dx: i64, dy: i64) -> Zoom { Zoom { x: z.x - dx * 100 / z.percent, y: z.y - dy * 100 / z.percent, ..z }.inside() }
+
+fn Zoom.inside(z: Zoom) -> Zoom {
+    let half = 500_000 / z.percent
+    Zoom { x: std.num.clamp<i64>(z.x, half, 10_000 - half), y: std.num.clamp<i64>(z.y, half, 10_000 - half), ..z }
+}

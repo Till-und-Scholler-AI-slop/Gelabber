@@ -222,6 +222,15 @@ dialog[open], dialog:popover-open, .toast, .toast-bad { animation: rise .16s cub
 @media (forced-colors: active) { [aria-current], [aria-checked=true], [aria-selected=true] { outline: 2px solid Highlight } }
 [data-stream] { position: relative; min-height: 0; overflow: hidden }
 [data-stream] > * { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain }
+/* A picture in a window of its own, which is a page with nothing else, and the video that stands in for one. */
+.apart { background: #000; color: #fff }
+.apart-shot { position: fixed; inset: 0 }
+.apart-name, .apart-back { position: fixed; bottom: 8px; padding: 4px 8px; border-radius: 6px; background: rgb(0 0 0 / .6) }
+.apart-name { left: 8px; max-width: 60%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+.apart-back { right: 8px; opacity: 0 }
+.apart:hover .apart-back, .apart-back:focus-visible { opacity: 1 }
+.apart-back:focus-visible { outline-color: #fff }
+.apart-room { position: fixed; right: 0; bottom: 0; width: 640px; height: 360px; opacity: 0; pointer-events: none }
 [data-zooms] { touch-action: pan-x pan-y }
 main[class^=cover] [data-zooms] { touch-action: none }
 [data-zoom] { cursor: grab }

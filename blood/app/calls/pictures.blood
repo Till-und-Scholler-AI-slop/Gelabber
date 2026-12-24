@@ -38,6 +38,7 @@ pub struct Stage {
     whole_stage: bool = false
     zoom: Option<Zoom> = .None
     float: Float = Float {}
+    apart: Vec<Apart> = []
     /// Hints that the person closed. They come back with the next Live.
     shut: Vec<(u16, Stutter)> = []
 }
@@ -383,6 +384,7 @@ fn put_away(mut s: State, room: model.Id<model.Room>, mut c: app.base.Core) {
     c.calls.pictures.watched.clear()
     c.calls.pictures.seen.clear()
     tell_whole(mut s, mut c)
+    tell_apart(mut s, mut c)
 }
 
 fn hear_pictures(mut s: State, news: app.base.News, mut c: app.base.Core) {
@@ -431,6 +433,7 @@ fn hear_pictures(mut s: State, news: app.base.News, mut c: app.base.Core) {
             s.last = .None
             s.stage = Stage {}
             tell_whole(mut s, mut c)
+            tell_apart(mut s, mut c)
         }
         _ => {}
     }
