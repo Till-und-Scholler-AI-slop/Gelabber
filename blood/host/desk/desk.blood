@@ -157,6 +157,8 @@ pub struct Desk {
     /// Uploaded pictures by `picture_key`.
     pub icons: Map<u64, ui.ImageId> = Map.new()
     pub pictures: Map<u64, ui.ImageId> = Map.new()
+    /// Emoji by `emoji_key`, `.None` for those that the toolkit has to draw.
+    emoji: Map<u64, Option<ui.ImageId>> = Map.new()
     pub streams: Vec<Stream> = []
 }
 

@@ -59,9 +59,6 @@ await step('create a server and join it', async () => {
   await till.locator('button', { hasText: 'Server erstellen' }).click()
   await control(till, 'Name des Servers').fill('Sofa')
   await press(till, 'Erstellen')
-  await till.getByRole('feed').waitFor()
-  await press(till, 'Servermenü')
-  await press(till, 'Leute einladen')
   await press(till, 'Link kopieren')
   await press(till, 'Schließen')
   const link = await till.evaluate(() => navigator.clipboard.readText())
@@ -72,10 +69,10 @@ await step('create a server and join it', async () => {
   await rafi.getByText('Till invites you.').waitFor()
   await press(rafi, 'Join')
   await rafi.getByRole('feed').waitFor()
-  await till.getByText('@rafi').waitFor()
+  await till.getByText('2 Mitglieder').waitFor()
 })
 await step('create a channel', async () => {
-  await press(till, 'Textkanal erstellen')
+  await press(till, 'Kanal in „Textkanäle“ erstellen')
   await control(till, 'Name des Kanals').fill('Neue Fotos')
   await press(till, 'Erstellen')
   await control(till, 'Nachricht an #neue-fotos').waitFor()
@@ -99,7 +96,8 @@ const plays = (page, source) => page.waitForFunction(source => {
   return new Set(pen.getImageData(0, 0, 32, 18).data).size > 8
 }, source)
 await step('OPS-080 OPS-276 a call at an address of its own: join, hear, count, mute, leave', async () => {
-  await press(till, 'Sprachkanal erstellen')
+  await press(till, 'Kanal in „Sprachkanäle“ erstellen')
+  await press(till, 'Sprache')
   await control(till, 'Name des Kanals').fill('Küche')
   await press(till, 'Erstellen')
   await press(till, 'Küche')
@@ -197,11 +195,15 @@ await step('messages, edited and deleted', async () => {
   await write(till, 'Hallo **zusammen**')
   await says(rafi, 'zusammen').waitFor()
   await write(till, 'Zweite')
+  // A message has no menu before the server knows it, and Rafi reads it no earlier.
+  await says(rafi, 'Zweite').waitFor()
+  await control(till.locator('article', { hasText: 'Zweite' }), 'Bearbeiten').waitFor({ state: 'attached' })
   await says(till, 'Zweite').click({ button: 'right', force: true })
   // The tools of the message have a button of the same name.
   await till.getByRole('menuitem', { name: 'Bearbeiten' }).click()
   await till.getByRole('feed').locator('textarea').fill('Zweite, besser')
   await till.keyboard.press('Enter')
+  await says(rafi, 'Zweite, besser').waitFor()
   await says(till, 'Zweite, besser').click({ button: 'right', force: true })
   await till.getByRole('menuitem', { name: 'Löschen' }).click()
   await press(till, 'Löschen')
@@ -213,9 +215,10 @@ await step('a picture', async () => {
   await till.getByText('bild.png').waitFor()
   await control(till, 'Senden').and(till.locator(':enabled')).waitFor()
   await write(till, 'Mit Bild')
+  // A conversation loads the small version, not the original.
   const img = till.getByRole('feed').locator('img')
   await img.waitFor()
-  await till.waitForFunction(() => [...document.querySelectorAll('[role=feed] img')].every(i => i.complete && i.naturalWidth === 1280))
+  await till.waitForFunction(() => [...document.querySelectorAll('[role=feed] img')].every(i => i.complete && i.naturalWidth === 800))
   await picture(till, 'picture')
 })
 await step('110 messages and back up to the first', async () => {
