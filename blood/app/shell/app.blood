@@ -50,7 +50,10 @@ fn App.show(mut a: App) {
 /// does not jump at the reader much later.
 fn App.want(mut a: App) {
     let wants = std.mem.replace(mut a.s.core.wants, [])
+    let top = a.top_layer()
     for w in wants {
+        // What lies behind something open does not take the focus from it.
+        if w is .Focus { mark } && a.screen.root.at(top) is .Some(l) && l.marked(mark) == 0 { continue }
         // The page that an address leads to is drawn only for somebody who is signed in.
         if w is .Sight { mark } && !(a.s.core.session is .In) && a.screen.root.marked(mark) == 0 {
             a.s.core.sight(mark)

@@ -21,6 +21,7 @@ button:is(:disabled, [aria-disabled=true]) { cursor: default; color: var(--lr-di
 button, a, label, li, article { transition: background-color .1s, color .1s }
 textarea { resize: none; field-sizing: content; white-space: pre-wrap; overflow-wrap: anywhere }
 input::placeholder, textarea::placeholder { color: var(--lr-muted); opacity: 1 }
+textarea::placeholder { white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
 [hidden] { display: none !important }
 svg { display: block; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round }
 
@@ -64,6 +65,10 @@ article li { display: list-item }
 /* The list of messages. The script keeps the place of the reader itself. */
 [role=feed] { overflow-anchor: none; user-select: text; outline: none }
 [role=feed]:focus-visible { outline: 2px solid var(--lr-focus) }
+/* What letting go of a message does that a finger moves to the left. */
+.feed { overflow-x: hidden }
+article[style*="translate: -"]::after { content: ""; position: absolute; inset-inline-start: calc(100% + 24px); top: calc(50% - 12px); width: 24px; height: 24px; background: var(--lr-muted); mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M9 5 3 11l6 6M3 11h11a7 7 0 0 1 7 7v1'/%3E%3C/svg%3E") }
+article[data-far]::after { background: var(--lr-accent-text) }
 [role=feed] img { max-width: 100%; height: auto; object-fit: cover; background: var(--lr-field) }
 article button { max-width: 100% }
 /* Large text on a phone breaks into lines instead of leaving the window. */
