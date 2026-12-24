@@ -252,8 +252,10 @@ fn Fake.email_of(f: Fake, id: model.Id<model.User>) -> str {
 
 /// Blocks a server that the client's person is on, or lifts it: its channels go, or come back.
 pub fn Fake.block(mut f: Fake, server: model.Id<model.Server>, bar: Option<model.Bar>) {
+    f.shut.retain { x => x.server != server }
+    if bar is .Some(why) { f.shut.push(model.Server.Blocked { server, bar: why.clone() }) }
     let rooms: Vec<model.Room> = []
     for r in f.rooms { if r.server == .Some(server) { rooms.push(r.clone()) } }
-    for r in rooms { f.tell(if bar.is_some() { .Server(.RoomGone(r.id)) } else { .Server(.Room(r.clone())) }) }
     f.tell(.Server(.Blocked { server, bar: bar.clone() }))
+    for r in rooms { f.tell(if bar.is_some() { .Server(.RoomGone(r.id)) } else { .Server(.Room(r.clone())) }) }
 }

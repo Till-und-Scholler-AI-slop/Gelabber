@@ -10,7 +10,7 @@ export const engines = { chromium, firefox, webkit }
 export const ORIGIN = 'https://gelabber.test'
 const OUT = new URL('../../../.out/', import.meta.url)
 const HERE = new URL('./', import.meta.url)
-const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.wasm': 'application/wasm', '.woff2': 'font/woff2' }
+const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.wasm': 'application/wasm', '.woff2': 'font/woff2', '.svg': 'image/svg+xml' }
 // What the server sends too: nothing inline, nothing from elsewhere.
 const CSP = "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' blob: data:; media-src 'self' blob: data:; font-src 'self'; connect-src 'self' wss://gelabber.test; base-uri 'none'; form-action 'self'"
 

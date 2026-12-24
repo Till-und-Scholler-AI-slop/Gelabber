@@ -163,6 +163,36 @@ test "OPS-023 the invitations say whether anybody can register or only who is in
     assert visit("/operator/invitations", s).says("Ein Konto bekommt nur, wer eine Einladung hat")
 }
 
+test "OPS-024 the servers stand with owner, members, files, place in the directory and open reports, and can be filtered" {
+    let (p, o) = at_work("/operator/servers")
+    for x in ["Schachclub", "Gehört Lena Vogt (@lena)", "1.480 Mitglieder", "Im Verzeichnis", "1 offene Meldung", "Lenas Küche"] { assert p.says(x) }
+    for (filter, one) in [("Im Verzeichnis", true), ("Gemeldet", true), ("Gesperrt", false)] {
+        p.press(filter)
+        assert !p.has("Lenas Küche, Gehört Lena Vogt") && p.has("Schachclub, Gehört Lena Vogt") == one
+    }
+    p.press("Alle")
+    p.press("Schachclub, Gehört Lena Vogt")
+    assert p.says("lena@example.test") && p.says("Sichtbar") && p.says("${o.chess.n}")
+}
+
+test "OPS-025 an operator takes a server out of the directory with a reason and an end, and allows it again" {
+    let (p, o) = at_work("/operator/servers")
+    p.press("Schachclub, Gehört Lena Vogt")
+    p.press("Aus dem Verzeichnis nehmen")
+    assert p.says("Auf dem Server selbst ändert sich nichts.")
+    p.press("Aus dem Verzeichnis nehmen")
+    assert p.says("Schreib kurz, worum es geht.")
+    p.type_into("Begründung", "Werbung")
+    p.press("Ende: Ohne Ende")
+    p.press("In 7 Tagen")
+    p.press("Auch in der App mitteilen")
+    p.press("Aus dem Verzeichnis nehmen")
+    assert p.fake.asked.any({ c => c is .Operator(.Delist { server, bar, tell }) && server == o.chess && bar.why == "Werbung" && bar.until_ms == .Some(p.app.s.core.now_ms + 7 * DAY) && tell })
+    assert p.says("Aus dem Verzeichnis genommen: Werbung Bis ") && p.says("Nicht im Verzeichnis") && p.fake.reported[0].done is .Some(d) && d.acted
+    p.press("Im Verzeichnis erlauben")
+    assert !p.says("Aus dem Verzeichnis genommen") && p.says("Sichtbar") && p.has("Aus dem Verzeichnis nehmen")
+}
+
 test "OPS-026 an operator blocks a server with a reason and lifts the block" {
     let (p, o) = at_work("/operator/servers")
     assert p.says("1 offene Meldung")

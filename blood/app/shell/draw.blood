@@ -36,7 +36,8 @@ pub fn draw(s: State, mut b: view.Build<Msg>) {
 
 fn draw_in(s: State, mut b: view.Build<Msg>) {
     let c = s.core
-    let over = c.side.is_some() && c.shape is .Narrow
+    let beside = c.side.is_some() && c.shut_out() is .None
+    let over = beside && c.shape is .Narrow
     b.el(.Row, "app") { mut b =>
         if c.shape is .Phone {
             b.el(.Col, "frame") { mut b =>
@@ -50,7 +51,7 @@ fn draw_in(s: State, mut b: view.Build<Msg>) {
             b.el(.Col, "frame") { mut b =>
                 b.el(.Row, "frame-page") { mut b =>
                     page(s, mut b)
-                    if c.side.is_some() && !over {
+                    if beside && !over {
                         edge(c, true, mut b)
                         side(s, mut b)
                     }
@@ -94,7 +95,7 @@ fn lists(s: State, mut b: view.Build<Msg>) {
     b.node(view.Node { kind: .Col, look: if phone { "rooms-pane-phone" } else { "rooms-pane" }, w: if phone { 0 } else { s.core.rooms_width().to_u32() } }) { mut b =>
         if phone { notices(s, mut b) }
         b.enter(view.Node { kind: .Col, look: "rooms-top" })
-        if s.core.place is .Settings { of, section } { setting_list(s, of, section, mut b) }
+        if s.core.place is .Settings { of, section } && s.core.shut_out() is .None { setting_list(s, of, section, mut b) }
         else if phone && s.core.place is .Start { b.part({ move x => Msg.Servers(move x) }) { mut b => app.servers.draw_empty(s.core, mut b) } }
         else if s.core.server.is_none() { b.part({ move x => Msg.Talks(move x) }) { mut b => app.talks.draw_list(s.talks, s.core, app.people.waiting(s.core), mut b) } }
         else { b.part({ move x => Msg.Servers(move x) }) { mut b => app.servers.draw_rooms(s.servers, s.core, mut b) }
@@ -114,7 +115,7 @@ fn lists(s: State, mut b: view.Build<Msg>) {
 
 fn page(s: State, mut b: view.Build<Msg>) {
     b.enter(view.Node { kind: .Main, look: "main-pane", key: 2 })
-    if s.core.place is .Settings { of, section } { setting_page(s, of, section, mut b) } else { place_page(s, mut b) }
+    if s.core.place is .Settings { of, section } && s.core.shut_out() is .None { setting_page(s, of, section, mut b) } else { place_page(s, mut b) }
     b.leave()
 }
 

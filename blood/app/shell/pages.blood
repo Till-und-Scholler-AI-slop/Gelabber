@@ -3,6 +3,15 @@ namespace app.shell
 
 fn place_page(s: State, mut b: view.Build<Msg>) {
     let c = s.core
+    if c.shut_out() is .Some((server, bar)) {
+        if c.shape is .Phone {
+            b.el(.Row, "bar") { mut b => back(c, mut b) }
+            line(mut b)
+        }
+        notices(s, mut b)
+        b.part({ move x => Msg.Servers(move x) }) { mut b => app.servers.draw_blocked(c, server, bar, mut b) }
+        return
+    }
     if !c.is_there(c.place) {
         nothing(s, "lock", lang.shell.DENIED, lang.shell.DENIED_TEXT, mut b)
         return

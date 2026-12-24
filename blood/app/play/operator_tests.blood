@@ -36,7 +36,7 @@ test "OPS-005 every section of the operator area shows what is wrong with the in
     }
 }
 
-test "OPS-019 the overview shows how much the instance is used, leaves out what nobody counts, and says that a mail did not go out" {
+test "OPS-019 OPS-045 the overview shows how much the instance is used, leaves out what nobody counts, and says that a mail did not go out" {
     let p = office("/operator/overview", sample())
     for x in ["1.284", "38.204", "48 GB", "212 MB", "Leute in Anrufen", "ließ sich eine Mail nicht verschicken"] { assert p.says(x) }
     assert p.says("Aus dem Verzeichnis genommen") && !p.says("Gesperrt")
@@ -101,6 +101,16 @@ test "OPS-055 an operator reads feedback in pages, by state and kind, with every
     assert p.app.s.core.place.path() == "/operator/feedback" && p.says("1–1 von 1")
     p.press("Erledigt")
     assert p.says("Noch nichts erledigt")
+}
+
+test "OPS-058 an operator downloads the numbers of a call that came with a problem" {
+    let s = sample()
+    let bug = s.fake.add_feedback(.Problem, "Der Ton bricht ab", false, "gast@example.test")
+    let numbers = model.File { id: model.Id<model.File> { n: 77 }, name: "gelabber-feedback-${bug.n}.json", mime: "application/json", size: 900 }
+    if s.fake.feedback[0].inside is .Some(i) { s.fake.feedback[0].inside = .Some(model.Feedback.Inside { details: .Some(numbers), ..i.clone() }) }
+    let p = office("/operator/feedback", move s)
+    p.press("Problem, gast@example.test: Der Ton bricht ab")
+    assert p.link("Technische Details herunterladen") == "/api/files/77"
 }
 
 test "OPS-056 an operator answers feedback in the app, and a visitor by mail with the state of that mail" {

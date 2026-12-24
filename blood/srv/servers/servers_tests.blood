@@ -105,3 +105,16 @@ test "SRV-066 a new channel starts with the access of its category and keeps it 
         assert s.world.rooms.get_view(open) is .Some(r) && r.seen_by is .None
     }
 }
+
+test "SRV-026 of a blocked server only the way out is left: a member leaves, its owner deletes it" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = open()?
+        let (till, rafi, server) = (s.till.clone(), s.rafi.clone(), s.server)
+        let bar = model.Bar { why: "Spam" }
+        s.world.act<()>(.None) { mut w => w.block(server, .Some(bar.clone()))? }?
+        assert (try ask(mut s, till, .Server(.Change { server, changes: [.Name("Other")] }))) == .Err(.Blocked(bar))
+        assert (try ask(mut s, rafi, .Server(.Delete { server }))).is_err() && (try ask(mut s, till, .Server(.Leave { server }))).is_err()
+        assert ask(mut s, rafi, .Server(.Leave { server }))? == .Yes(.Done) && !srv.live.is_member(s.world, rafi.user, server)
+        assert ask(mut s, till, .Server(.Delete { server }))? == .Yes(.Done) && !s.world.servers.contains(server)
+    }
+}

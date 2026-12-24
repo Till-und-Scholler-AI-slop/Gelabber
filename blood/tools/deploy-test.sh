@@ -35,7 +35,13 @@ expect "HTTPS stays HTTPS" '*max-age=31536000*' "$(get -D - -o /dev/null "$url/"
 expect "the demo is in the image" 200 "$(get -o /dev/null -w '%{http_code}' "$url/demo/index.html")"
 expect "the numbers stay inside" 404 "$(get -o /dev/null -w '%{http_code}' "$url/metrics")"
 expect "calls have a port of their own" "127.0.0.1:$((port + 1))" "$(docker compose port --protocol udp server $((port + 1)))"
-expect "register" 201 "$(get -o /dev/null -w '%{http_code}' "$url/api/register" -d '{"email":"till@example.org","password":"right horse","name":"Till","username":"till"}')"
+expect "register" 202 "$(get -o /dev/null -w '%{http_code}' "$url/api/register" -d '{"email":"till@example.org","password":"right horse","name":"Till","username":"till"}')"
+# The mail is a file here. Its text is one line of base64 after the other, below the first empty line.
+letter() { docker compose exec -T server sh -c 'cat /data/mail/*.eml' 2>/dev/null | tr -d '\r' | sed '1,/^$/d' | base64 -d 2>/dev/null || :; }
+for _ in $(seq 50); do link=$(letter | sed -n 's/.*verify-email#\([A-Za-z0-9_-]*\).*/\1/p'); [ -z "$link" ] || break; sleep 0.2; done
+# Not inside of the $(…) below: the shell of a Mac would take the braces apart.
+confirm="{\"Confirm\":{\"link\":\"$link\",\"password\":\"right horse\",\"username\":null}}"
+expect "the link in the mail opens the account" 201 "$(get -o /dev/null -w '%{http_code}' "$url/api/door" -d "$confirm")"
 expect "the client's own address in the log" '*"path":"/api/register"*' "$(docker compose logs --no-log-prefix server | grep api/register)"
 expect "nothing to write to but its folders" '*Read-only*' "$(docker compose exec -T server touch /usr/x 2>&1 || :)"
 expect "not root" 1000 "$(docker compose exec -T server id -u | tr -d '\r')"
