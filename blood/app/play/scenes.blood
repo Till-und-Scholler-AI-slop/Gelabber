@@ -238,6 +238,7 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
         s.fake.read(s.plans, s.fake.messages[s.fake.messages.len() - 60].id)
     }
     if name == "settings-notify" {
+        s.fake.push = "schluessel"
         s.fake.set_choice(model.Notify.Choice { place: .Server(s.sofa), level: .Some(.Mentions), no_everyone: true })
         s.fake.set_choice(model.Notify.Choice { place: .Room(s.photos), muted_ms: .Some(NOW + 180 * MINUTE) })
     }
@@ -423,6 +424,10 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
         }
         let _ = p.fake.write_to(s.till, s.photos, "Die Bilder vom Meer sind da.", mentions(s.rafi))
         p.settle()
+    }
+    if name == "settings-notify" {
+        p.app.s.core.browser = true
+        p.tell(.Notices { may: .Yes })
     }
     if name == "cards-offer" {
         p.app.s.core.browser = true

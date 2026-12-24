@@ -171,6 +171,16 @@ pub const MAY_INSECURE: lang.Text = lang.Text { de: "Benachrichtigungen gibt es 
 pub const MAY_INSTALL: lang.Text = lang.Text { de: "Auf iPhone und iPad gibt es Benachrichtigungen nur in der installierten App. Füge Gelabber über „Teilen“ zum Home-Bildschirm hinzu und öffne es von dort.", en: "On iPhone and iPad, notifications only work in the installed app. Add Gelabber to your Home Screen with “Share” and open it from there." }
 pub const MAY_NOT: lang.Text = lang.Text { de: "Dieser Browser zeigt hier keine Benachrichtigungen.", en: "This browser shows no notifications here." }
 pub const MAY_NOT_DESK: lang.Text = lang.Text { de: "Dieses System hat keinen Dienst für Benachrichtigungen.", en: "This system has no notification service." }
+pub const PUSH: lang.Text = lang.Text { de: "Auch, wenn Gelabber geschlossen ist", en: "Also while Gelabber is closed" }
+pub const PUSH_HINT: lang.Text = lang.Text { de: "Der Push-Dienst deines Browsers bringt sie auf dieses Gerät. Er sieht nicht, was darin steht.", en: "Your browser’s push service brings them to this device. It cannot see what they say." }
+pub const PUSH_FAILED: lang.Text = lang.Text { de: "Der Browser konnte dieses Gerät nicht anmelden. Versuche es später noch einmal.", en: "The browser could not sign up this device. Try again later." }
+/// `{count}` becomes the number of messages.
+pub const MANY: lang.Text = lang.Text { de: "{count} neue Nachrichten", en: "{count} new messages" }
+pub const DELETED: lang.Text = lang.Text { de: "Nachricht gelöscht", en: "Message deleted" }
+pub const OFFICIAL: lang.Text = lang.Text { de: "Nachricht der Betreiber", en: "Message from the operators" }
+pub const LAST_CALL: lang.Text = lang.Text { de: "Dieses Gerät wird bald abgemeldet", en: "This device will soon be signed out" }
+pub const LAST_CALL_TEXT: lang.Text = lang.Text { de: "Du hast Gelabber hier lange nicht geöffnet. Öffne es, um angemeldet zu bleiben und weiter Benachrichtigungen zu bekommen.", en: "You have not opened Gelabber here for a long time. Open it to stay signed in and keep getting notifications." }
+pub const LAST_CALL_FIXED: lang.Text = lang.Text { de: "Die Anmeldung läuft ab. Melde dich neu an, um weiter Benachrichtigungen zu bekommen.", en: "This sign-in is ending. Sign in again to keep getting notifications." }
 pub const KINDS: lang.Text = lang.Text { de: "Benachrichtigungen kommen für", en: "Notifications come for" }
 pub fn kind(k: model.Notify.Kind) -> lang.Text {
     match k {

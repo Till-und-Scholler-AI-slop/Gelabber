@@ -1,0 +1,69 @@
+/// Notices while the app is closed. The browser keeps the subscription, this device keeps whether the
+/// person wants it, and the server learns of it again at each start.
+namespace app.notify
+
+/// The switch of this device.
+const PUSH: str = "notify.push"
+
+@derive(Copy, Eq, Show)
+pub enum Push {
+    Rests
+    /// The browser asks the person first.
+    Asks
+    /// The browser signs up.
+    Joins
+}
+
+/// The browser could do it. Without a key the server sends nothing, and nobody is told of it.
+fn has_push(c: app.base.Core) -> bool { c.browser && !c.push_key.is_empty() }
+
+fn push_on(c: app.base.Core) -> bool { c.may is .Yes && c.chose(PUSH, false) }
+
+/// Lets the browser sign up, or say again how it is signed up.
+fn join(mut s: State, mut c: app.base.Core) {
+    if !has_push(c) || !(c.may is .Yes) { return }
+    s.push = .Joins
+    c.fx.push(.Follow { key: c.push_key.clone() })
+}
+
+fn flip_push(mut s: State, mut c: app.base.Core) {
+    if push_on(c) {
+        s.push = .Rests
+        c.choose(PUSH, false)
+        c.done(PUSH)
+        c.fx.push(.Unfollow)
+    } else if c.may is .Ask {
+        s.push = .Asks
+        c.fx.push(.AskNotices)
+    } else { join(mut s, mut c) }
+}
+
+/// The person answered the browser.
+fn push_answered(mut s: State, mut c: app.base.Core) {
+    if !(s.push is .Asks) { return }
+    s.push = .Rests
+    join(mut s, mut c)
+}
+
+/// The browser signed up, or could not when there is no address.
+fn joined(mut s: State, endpoint: str, p256dh: str, auth: str, mut c: app.base.Core) {
+    s.push = .Rests
+    if endpoint.is_empty() {
+        c.choose(PUSH, false)
+        c.say(c.t(lang.notify.PUSH_FAILED))
+        return
+    }
+    if !c.chose(PUSH, false) {
+        c.choose(PUSH, true)
+        c.done(PUSH)
+    }
+    let kinds: Vec<model.Notify.Kind> = []
+    for k in model.NOTIFY_KINDS { if c.chose(kind_key(k), true) { kinds.push(k) } }
+    c.ask(.Notify(.Follow(model.Notify.Device { endpoint: endpoint.clone(), p256dh: p256dh.clone(), auth: auth.clone(), kinds: .Some(kinds), language: c.language })))
+}
+
+fn draw_push(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
+    if !has_push(c) || !(c.may is .Yes | .Ask) { return }
+    let busy = !(s.push is .Rests) && !push_on(c)
+    kit.switch(mut b, kit.Switch { label: c.t(lang.notify.PUSH), hint: c.t(lang.notify.PUSH_HINT), on: push_on(c), saved: c.is_done(PUSH), flags: if busy { view.BUSY } else { 0 } }, Msg.Push)
+}

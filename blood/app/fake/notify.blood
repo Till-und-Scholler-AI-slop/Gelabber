@@ -25,7 +25,7 @@ fn Fake.notify_start(f: Fake, me: model.Id<model.User>) -> model.Notify.Start {
         let u = f.unread(me, r.room)
         if u.count > 0 { unread.push(move u) }
     }
-    model.Notify.Start { unread: move unread, choices: f.notice.choices.clone(), usual: f.notice.usual.clone(), prefs: f.notice.prefs }
+    model.Notify.Start { unread: move unread, choices: f.notice.choices.clone(), usual: f.notice.usual.clone(), prefs: f.notice.prefs, push: f.push.clone() }
 }
 
 /// The person has read up to here on another device.
@@ -42,6 +42,7 @@ pub fn Fake.set_choice(mut f: Fake, choice: model.Notify.Choice) {
 
 fn Fake.notify(mut f: Fake, me: model.Id<model.User>, c: model.Notify.Command) -> model.Reply fails { model.Refusal } {
     match c {
+        .Follow(_) | .Unfollow { .. } => .Done
         .Seen { room, upto } => {
             if upto.n > f.unread(me, room).upto.n { f.stand(me, room, upto) }
             .Done

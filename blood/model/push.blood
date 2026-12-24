@@ -1,0 +1,43 @@
+/// How a browser gets notices while the app is closed.
+namespace model
+
+/// Browsers and phones of one account. The one that signed up first goes when there are more.
+pub const PUSH_DEVICES_MOST: i64 = 20
+pub const PUSH_ENDPOINT_MOST: u64 = 1024
+
+/// What a browser gives for its subscription, and what it wants to hear of.
+@derive(Eq, Show, std.Json)
+pub struct Notify.Device {
+    endpoint: str
+    p256dh: str
+    auth: str
+    /// None: as before, or everything on a new device. The browser itself renews a subscription so.
+    kinds: Option<Vec<Notify.Kind>> = .None
+    language: Language = .German
+}
+
+/// What the script of the browser gets, sealed on the way. Texts are ready to show.
+@derive(Eq, Show, std.Json)
+pub enum Notify.Push {
+    Show {
+        /// One notice stands for everything with the same tag.
+        tag: str
+        title: str
+        body: str = ""
+        /// Where a click leads.
+        path: str
+        /// The address of the sender's picture, or empty.
+        picture: str = ""
+        /// The number of the message, 0 for anything else. A newer one takes the place of an older one.
+        message: i64 = 0
+        room: i64 = 0
+        /// The body for several messages, with `{count}` for how many. Empty when they are not counted.
+        many: str = ""
+        /// The name of the button that marks the conversation as read, or empty.
+        read: str = ""
+    }
+    /// The message was deleted.
+    Gone { tag: str, message: i64, title: str }
+    /// The conversation was read up to here on another device.
+    Read { tag: str, upto: i64 }
+}
