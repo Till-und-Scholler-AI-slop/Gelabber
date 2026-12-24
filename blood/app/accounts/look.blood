@@ -7,6 +7,12 @@ pub fn looks() -> Vec<kit.Look> { [
     kit.Look { name: "enter-title", is: kit.Style { w: .Fill, text: .Display, center: true, pad: kit.Pad { b: 8 } } }
     kit.Look { name: "enter-name", is: kit.Style { w: .Fill, text: .Head } }
     kit.Look { name: "enter-told", is: kit.Style { w: .Fill, gap: 8 } }
+    kit.Look { name: "enter-invite", is: kit.Style { w: .Fill, gap: 12 } }
+    kit.Look { name: "enter-server", is: kit.Style { row: true, w: .Fill, gap: 12, align: .Center } }
+    kit.Look { name: "enter-server-words", is: kit.Style { w: .Fill, gap: 4 } }
+    kit.Look { name: "enter-goes-on", is: kit.Style { w: .Fill, text: .Body, ink: .Text } }
+    kit.Look { name: "banner-door", is: kit.Style { w: .Fill, h: .Px(133), radius: .Lg } }
+    kit.Look { name: "banner-door-small", is: kit.Style { w: .Fill, h: .Px(119), radius: .Lg } }
     kit.Look { name: "enter-ways", is: kit.Style { w: .Fill, gap: 8 } }
     kit.Look { name: "enter-or", is: kit.Style { row: true, w: .Fill, gap: 12, align: .Center, ink: .Muted, text: .Small } }
     kit.Look { name: "enter-code", is: kit.Style { w: .Fill, gap: 12, align: .Center, center: true } }

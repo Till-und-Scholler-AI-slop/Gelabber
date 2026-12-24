@@ -14,6 +14,11 @@ pub fn handle(mut w: srv.live.World, who: srv.live.Actor, move cmd: model.Server
             change_server(mut w, who, server, changes)?
             .Yes(.Done)
         }
+        .Picture { server, part, file, cut } => picture(mut w, who, server, part, file, cut)?
+        .NoPicture { server, part } => {
+            no_picture(mut w, who, server, part)?
+            .Yes(.Done)
+        }
         .Transfer { server, to } => {
             transfer(mut w, who, server, to)?
             .Yes(.Done)

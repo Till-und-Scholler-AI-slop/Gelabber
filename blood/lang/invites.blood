@@ -4,6 +4,20 @@ pub const INVITE: lang.Text = lang.Text { de: "Leute einladen", en: "Invite peop
 pub const HINT: lang.Text = lang.Text { de: "Wer diesen Link öffnet, kann beitreten.", en: "Whoever opens this link can join." }
 pub const LINK: lang.Text = lang.Text { de: "Einladungslink", en: "Invite link" }
 pub const COPY: lang.Text = lang.Text { de: "Link kopieren", en: "Copy link" }
+pub const COPY_WORD: lang.Text = lang.Text { de: "Kopieren", en: "Copy" }
+pub const SHARE: lang.Text = lang.Text { de: "Link teilen", en: "Share link" }
+pub const ROLES: lang.Text = lang.Text { de: "Rollen für alle, die beitreten", en: "Roles for everyone who joins" }
+pub const ROLES_HINT: lang.Text = lang.Text { de: "Ohne Auswahl bekommt niemand eine Rolle.", en: "If you pick none, nobody gets a role." }
+pub const ROLES_WARN: lang.Text = lang.Text { de: "Achtung: Jede Person mit diesem Link bekommt diese Rollen.", en: "Careful: anyone with this link gets these roles." }
+pub const FRIENDS: lang.Text = lang.Text { de: "An Freunde schicken", en: "Send to friends" }
+pub const FIND_FRIEND: lang.Text = lang.Text { de: "Freunde suchen", en: "Search friends" }
+pub const SEND: lang.Text = lang.Text { de: "Senden", en: "Send" }
+pub const SENT: lang.Text = lang.Text { de: "Gesendet", en: "Sent" }
+pub const IS_THERE: lang.Text = lang.Text { de: "Schon dabei", en: "Already there" }
+pub const CARD: lang.Text = lang.Text { de: "Einladung", en: "Invite" }
+pub const ASKED: lang.Text = lang.Text { de: "Angefragt", en: "Requested" }
+pub const IN_PROGRAM: lang.Text = lang.Text { de: "In der Desktop-App öffnen", en: "Open in the desktop app" }
+pub const REVOKE_ALL: lang.Text = lang.Text { de: "Alle Einladungslinks widerrufen", en: "Revoke all invite links" }
 pub const ANOTHER: lang.Text = lang.Text { de: "Neuer Link", en: "New link" }
 pub const HOW_LONG: lang.Text = lang.Text { de: "Wie lange er gilt", en: "How long it works" }
 pub const HOW_OFTEN: lang.Text = lang.Text { de: "Für wie viele Leute", en: "For how many people" }
@@ -31,7 +45,7 @@ pub fn hours(l: model.Language, n: i64) -> str {
     }
 }
 
-pub fn uses(l: model.Language, n: i64) -> str { if n == 0 { (lang.Text { de: "Unbegrenzt", en: "No limit" }).to(l) } else { "$n" } }
+pub fn uses(l: model.Language, n: i64) -> str { if n == 0 { (lang.Text { de: "Beliebig", en: "No limit" }).to(l) } else { "$n" } }
 
 /// Until when the link works and how often it was used.
 pub fn state(l: model.Language, i: model.Invite, zone_min: i64) -> str {
@@ -61,3 +75,6 @@ pub fn elsewhere(l: model.Language, host: str) -> str {
 }
 pub fn leave_title(l: model.Language, server: str) -> str { match l { .German => "„$server“ verlassen?", .English => "Leave “$server”?" } }
 pub const LEAVE_TEXT: lang.Text = lang.Text { de: "Deine Nachrichten bleiben. Zurück kommst du nur mit einer neuen Einladung.", en: "Your messages stay. You can only come back with a new invite." }
+pub fn send_to(l: model.Language, name: str) -> str { match l { .German => "An $name senden", .English => "Send to $name" } }
+pub fn not_sent(l: model.Language, name: str) -> str { match l { .German => "Die Einladung ging nicht an $name.", .English => "The invite did not go to $name." } }
+pub fn with_roles(l: model.Language, names: Vec<str>) -> str { match l { .German => "Rollen: ${std.text.join(names, ", ")}", .English => "Roles: ${std.text.join(names, ", ")}" } }

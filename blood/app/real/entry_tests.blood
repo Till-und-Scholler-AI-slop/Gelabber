@@ -56,6 +56,29 @@ test "ACC-006 ACC-007 ACC-008 where people need an invitation the page asks for 
     }
 }
 
+test "SRV-143 the operator turns the directory on and off on their page, and the open apps of others follow at once" {
+    provide { World } {
+        let s = settings()
+        s.operators = ["anna@example.org"]
+        let t = Town.open(move s)?
+        advance(NOW)
+        let a = t.visit(browser("/"))
+        t.join(a, "Anna")?
+        let b = t.visit(browser("/"))
+        t.join(b, "Bert")?
+        assert !t.has(b, "Entdecken")
+        t.load(a, "/operator/config")
+        for on in [true, false] {
+            t.press(a, "Serververzeichnis")
+            t.press(a, "Speichern")
+            assert t.has(b, "Entdecken") == on && t.has(a, "Entdecken") == on
+            // Whoever comes later sees the same.
+            t.load(b, "/")
+            assert t.has(b, "Entdecken") == on
+        }
+    }
+}
+
 test "ACC-009 ACC-010 ACC-034 the page asks for the age and names what the operator published, and both are kept" {
     provide { World } {
         let s = settings()
@@ -94,9 +117,9 @@ test "ACC-038 whoever comes with an invite hears so while signing in, and stands
         t.press(a, "Link kopieren")
         let link = t.on[a].copied[HOME.len()..].clone()
         let b = t.visit(browser(link))
-        assert t.says(b, "Du wurdest auf einen Server eingeladen.")
+        assert t.says(b, "Sofa") && t.says(b, "1 Mitglied") && t.has(b, "Anmelden")
         t.press(b, "Konto erstellen")
-        assert t.says(b, "Du wurdest auf einen Server eingeladen.")
+        assert t.says(b, "Du bist zu „Sofa“ eingeladen.")
         t.registers(b, "Bert")
         t.confirms(b)?
         assert t.says(b, "Anna lädt dich ein.") && t.says(b, "Sofa") && t.has(b, "Beitreten")

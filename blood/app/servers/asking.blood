@@ -183,7 +183,7 @@ fn draw_mine(c: app.base.Core, mut b: view.Build<Msg>) {
     b.enter(view.Node { kind: .List, look: "server-cards", label: c.t(lang.joining.MINE) })
     for a in c.joins.asked {
         b.enter(view.Node { kind: .Item, look: "join-row", key: a.id.n.to_u64() })
-        kit.avatar(mut b, a.name, a.server.n, 40)
+        draw_face(a.name, a.server, a.picture, 40, mut b)
         b.el(.Col, "grow") { mut b =>
             b.words(.Para, "person-name", a.name)
             b.words(.Para, "person-user", lang.joining.asked(c.language, a.made_ms, c.zone_min))
@@ -260,8 +260,11 @@ fn draw_links(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
         kit.avatar(mut b, i.maker.name, i.maker.id.n, 32)
         b.el(.Col, "grow") { mut b =>
             b.words(.Para, "person-name", i.code)
-            b.words(.Para, "person-user", lang.joining.made_by(c.language, i.maker.name, i.made_ms, c.zone_min))
-            b.words(.Para, "person-user", lang.invites.state(c.language, i, c.zone_min))
+            b.words(.Para, "field-hint", lang.joining.made_by(c.language, i.maker.name, i.made_ms, c.zone_min))
+            b.words(.Para, "field-hint", lang.invites.state(c.language, i, c.zone_min))
+            let roles: Vec<str> = []
+            for id in i.terms.roles { if c.role(i.server, id) is .Some(r) { roles.push(r.name.clone()) } }
+            if !roles.is_empty() { b.words(.Para, "field-hint", lang.invites.with_roles(c.language, roles)) }
         }
         kit.button(mut b, kit.Button { label: c.t(lang.joining.REVOKE), small: true, key: view.key_of(i.code) }, Msg.Ask(.Revoke { code: i.code.clone() }))
         b.leave()
@@ -287,6 +290,6 @@ fn hear_joins(e: model.Join.Event, mut c: app.base.Core) {
             let (title, to) = if a.state is .Accepted { (c.t(lang.notify.JOIN_YES), app.base.Place.Overview(a.server)) } else { (c.t(lang.notify.JOIN_NO), app.base.Place.JoinRequests) }
             c.tell(app.base.Tell { kind: .Request, tag: "joined.${a.server.n}", title: title.clone(), place: a.name.clone(), hidden: title, path: to.path(), made_ms: c.now_ms, direct: true })
         }
-        .New(_) | .Settled { .. } | .Withdrawn(_) => {}
+        .New(_) | .Settled { .. } | .Withdrawn(_) | .Directory(_) => {}
     }
 }

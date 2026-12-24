@@ -94,7 +94,7 @@ priv fn show(mut w: srv.live.World, move u: model.User) needs { sql.Db } fails {
 
 /// Makes an upload of the manager the picture of a program, which owns it from then on.
 priv fn picture(mut w: srv.live.World, who: srv.live.Actor, server: model.Id<model.Server>, program: model.Id<model.User>, file: model.Id<model.File>, cut: Option<model.Cut>, action: model.Audit.Action) -> srv.live.Answer needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
-    match srv.profile.cut_upload(mut w, who.user, program, .Face, file, cut)? {
+    match srv.live.cut_upload(mut w, who.user, program, .Face, file, cut)? {
         .Ready(made) => {
             put_picture(mut w, who, server, program, .Some(made), action)?
             .Yes(.Done)

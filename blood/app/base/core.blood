@@ -205,6 +205,8 @@ pub struct Core {
     social: Social = Social {}
     /// Conversations without a server. Their rooms are in `rooms` too.
     talks: Vec<model.Talk> = []
+    /// People whose conversation is opened to write into it, and not to be shown.
+    aside: Vec<model.Id<model.User>> = []
     /// The newest message of each conversation, where it is known.
     last: Map<model.Id<model.Room>, model.Message> = Map.new()
     later: Later = Later {}
@@ -267,6 +269,7 @@ pub struct Core {
     system: str = "linux"
     browser: bool = false
     passkeys: bool = false
+    shares: bool = false
     scans: bool = false
     screens: bool = true
     /// The host can fill the screen.
@@ -304,6 +307,7 @@ pub fn Core.new(b: Begin) -> Core {
         system: b.system.clone()
         browser: b.browser
         passkeys: b.passkeys
+        shares: b.shares
         scans: b.scans
         home: b.home.clone()
         dropper: b.dropper
@@ -908,6 +912,7 @@ fn Core.apply_join(mut c: Core, e: model.Join.Event) {
             if a.state != .Accepted { c.joins.asked.push(a.clone()) }
         }
         .Withdrawn(id) => c.joins.asked.retain { x => x.id != id }
+        .Directory(on) => c.directory = on
         .Waiting { .. } => {}
     }
 }
