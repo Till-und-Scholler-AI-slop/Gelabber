@@ -28,7 +28,7 @@ test "APP-006 a place has an address, and back and forward walk through what was
     let second = p.address()
     assert second != first && p.has("Nachricht an #pläne")
     p.went(first)
-    assert p.has("Nachricht an #allgemein") && p.says("@mira")
+    assert p.has("Nachricht an #allgemein") && p.says("5 Mitglieder")
     p.went(second)
     assert p.has("Nachricht an #pläne")
     // The same address opens the same again.
@@ -62,28 +62,28 @@ test "a place that somebody may not see says so" {
 test "APP-037 the list of members opens and closes, and stays as it was left" {
     let p = start("/", 1280)
     p.press("Mitglieder ausblenden")
-    assert !p.says("@mira") && !p.address().contains("side")
+    assert !p.says("5 Mitglieder") && !p.address().contains("side")
     p.press("pläne")
-    assert !p.says("@mira")
+    assert !p.says("5 Mitglieder")
     p.press("Mitglieder anzeigen")
-    assert p.says("@mira") && p.address().ends_with("?side=members")
+    assert p.says("5 Mitglieder") && p.address().ends_with("?side=members")
     // Going back closes it, and it stays closed elsewhere.
     p.went(p.address().split("?")[0])
     p.press("allgemein")
-    assert !p.says("@mira")
+    assert !p.says("5 Mitglieder")
 }
 
 test "under 1120 the side pane lies over the page, and a wider window puts it beside" {
     let p = start("/", 1000)
-    assert !p.says("@mira")
+    assert !p.says("5 Mitglieder")
     p.press("Mitglieder anzeigen")
-    assert p.app.screen.root.count(.Dialog) == 1 && p.says("@mira")
+    assert p.app.screen.root.count(.Dialog) == 1 && p.says("5 Mitglieder")
     p.press("Schließen")
     assert p.app.screen.root.count(.Dialog) == 0
     p.tell(.Sized { width: 1280, coarse: false, dark: true })
-    assert p.app.screen.root.count(.Aside) == 1 && p.says("@mira")
+    assert p.app.screen.root.count(.Aside) == 1 && p.says("5 Mitglieder")
     p.tell(.Sized { width: 700, coarse: false, dark: true })
-    assert p.has("Nachricht an #allgemein") && !p.says("@mira")
+    assert p.has("Nachricht an #allgemein") && !p.says("5 Mitglieder")
 }
 
 test "going back closes the topmost layer and nothing else" {
@@ -101,9 +101,11 @@ test "APP-134 the settings keep the rail, show one section and lead back to wher
     let before = p.address()
     p.press("Dein Konto")
     p.press("Einstellungen")
-    assert p.address() == "/settings" && p.has("Sofa") && p.says("Angemeldete Geräte")
+    assert p.address() == "/settings" && p.has("Sofa")
+    p.press("Darstellung")
+    assert p.says("Farbschema")
     p.press("Sprache und Zeit")
-    assert p.address() == "/settings/language" && !p.says("Angemeldete Geräte")
+    assert p.address() == "/settings/language" && !p.says("Farbschema")
     p.type_into("Einstellung suchen", "farbs")
     assert p.has("Darstellung: Farbschema, Farbsättigung") && !p.has("Sprache und Zeit")
     p.press("Darstellung: Farbschema, Farbsättigung")

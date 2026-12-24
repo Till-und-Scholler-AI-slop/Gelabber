@@ -116,6 +116,9 @@ fn plain() -> Vec<Look> { [
     Look { name: "grow-label", is: Style { w: .Fill, text: .Label, ink: .Text } }
     Look { name: "slider-value", is: Style { text: .Label, ink: .Muted } }
     Look { name: "slider", is: Style { w: .Fill, h: .Px(24) } }
+    Look { name: "cutter", is: Style { w: .Fill, gap: 16, align: .Center } }
+    Look { name: "cutter-round", is: Style { radius: .Full, bg: .Field } }
+    Look { name: "cutter-frame", is: Style { radius: .Md, bg: .Field } }
     Look { name: "progress", is: Style { w: .Fill, h: .Px(4), radius: .Full, bg: .Field } }
     Look { name: "tabs-frame", is: Style { w: .Fill } }
     Look { name: "tabs", is: Style { row: true, w: .Fill, h: .Px(36), gap: 16 } }

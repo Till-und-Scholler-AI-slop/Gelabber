@@ -1,8 +1,7 @@
 namespace app.servers
 
-/// The narrow column with one tile per server.
+/// One tile per server for the narrow column at the edge.
 pub fn draw_rail(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
-    b.enter(view.Node { kind: .Nav, look: "rail", label: c.t(lang.servers.SERVERS) })
     b.el(.Col, "rail-list") { mut b =>
         for x in c.servers {
             let on = b.on(.Press, Msg.Open(x.id))
@@ -133,12 +132,16 @@ pub fn draw_people(c: app.base.Core, mut b: view.Build<Msg>) {
     b.words(.Heading, "people-title", lang.servers.member_count(c.language, people.len()))
     b.enter(view.Node { kind: .List, look: "people-list", label: c.t(lang.servers.MEMBERS) })
     for p in people {
-        b.enter(view.Node { kind: .Item, look: "person", key: view.mix(p.id.n.to_u64(), 1) | 1 })
-        kit.avatar(mut b, p.name, p.id.n, 32)
+        let more = b.opens(.Context, app.base.person_menu(p.id))
+        b.enter(view.Node { kind: .Item, look: "person-item", key: view.mix(p.id.n.to_u64(), 1) | 1, on: [more] })
+        let card = b.opens(.Press, app.base.person_card(p.id))
+        b.enter(view.Node { kind: .Button, look: "person", on: [card] })
+        kit.face(mut b, kit.Face { presence: .Some(app.people.dot(c.social.presence(p.id))), ..c.face(p.id, 32) })
         b.el(.Col, "grow") { mut b =>
-            b.words(.Para, "person-name", p.name)
-            b.words(.Para, "person-user", c.handle(p))
+            b.words(.Para, "person-name", c.person(p.id))
+            b.words(.Para, "person-user", app.people.under(c, p.id))
         }
+        b.leave()
         b.leave()
     }
     b.leave()

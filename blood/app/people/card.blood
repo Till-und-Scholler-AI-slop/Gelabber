@@ -1,0 +1,209 @@
+/// What a press or a right click on a person shows, wherever they appear.
+namespace app.people
+
+/// The rows of the menu of a person. Only what works is in it.
+pub fn draw_menu(c: app.base.Core, id: model.Id<model.User>, mut b: view.Build<Msg>) {
+    kit.menu_open(mut b, kit.Item { icon: "person", label: c.t(lang.people.PROFILE) }, app.base.person_card(id))
+    if id == c.me {
+        kit.menu_item(mut b, "edit", c.t(lang.people.SET_STATUS), false, open_status(c))
+        return
+    }
+    let .Some(user) = c.people.lookup(id) else { return }
+    let friend = c.social.friend(id) is .Some(_)
+    let blocked = c.social.blocks(id)
+    if !user.bot && !blocked { kit.menu_item(mut b, "chat", c.t(lang.people.MESSAGE), false, Msg.Write(id)) }
+    if friend || c.social.nicks.contains(id) { kit.menu_item(mut b, "edit", c.t(lang.people.NICK), false, open_nick(c, id)) }
+    if !user.bot && !friend && !blocked {
+        match c.social.ask(id) {
+            .Some(a) => if a.mine { kit.menu_item(mut b, "close", c.t(lang.people.WITHDRAW_ASK), false, Msg.Withdraw(id)) } else {
+                kit.menu_item(mut b, "check", c.t(lang.people.ACCEPT_ASK), false, Msg.Answer { user: id, yes: true })
+                kit.menu_item(mut b, "close", c.t(lang.people.DECLINE_ASK), false, Msg.Answer { user: id, yes: false })
+            }
+            .None => kit.menu_item(mut b, "plus", c.t(lang.people.ADD_FRIEND), false, Msg.AskUser(id))
+        }
+    }
+    kit.menu_line(mut b)
+    let name = c.person(id)
+    if friend {
+        kit.menu_ask(mut b, "close", c.t(lang.people.PART), view.mix(id.n.to_u64(), 11) | 1, kit.Ask { title: lang.people.part_title(c.language, name), text: c.t(lang.people.PART_TEXT), yes: c.t(lang.people.PART) }, Msg.Part(id))
+    }
+    if blocked { kit.menu_item(mut b, "check", c.t(lang.people.UNBLOCK), false, Msg.Unblock(id)) } else {
+        kit.menu_ask(mut b, "warning", c.t(lang.people.BLOCK), view.mix(id.n.to_u64(), 12) | 1, kit.Ask { title: lang.people.block_title(c.language, name), text: c.t(lang.people.BLOCK_TEXT), yes: c.t(lang.people.BLOCK) }, Msg.Block(id))
+    }
+}
+
+/// The same beside a conversation, as high as the window.
+pub fn draw_profile(s: State, c: app.base.Core, id: model.Id<model.User>, mut b: view.Build<Msg>) { b.el(.Col, "profile") { mut b => draw_card(s, c, id, mut b) } }
+
+/// What a card is drawn from: what the server told, or what somebody is typing.
+struct Face { user: model.User, name: str, picture: str, profile: Option<model.Profile>, card: Option<model.Profile.Card> = .None, server: Option<model.Id<model.Server>> = .None }
+
+/// The card of a person, 320 wide.
+pub fn draw_card(s: State, c: app.base.Core, id: model.Id<model.User>, mut b: view.Build<Msg>) {
+    let name = c.person(id)
+    let user = c.people.lookup(id) ?? model.User { id, name: name.clone(), username: "" }
+    let kept: Option<Kept> = match s.cards.get_view(id) { .Some(k) => .Some(Kept { server: k.server, card: k.card.clone() }), .None => .None }
+    let card: Option<model.Profile.Card> = match kept { .Some(k) => .Some(k.card.clone()), .None => .None }
+    let server: Option<model.Id<model.Server>> = if kept is .Some(k) && k.server == c.server { c.server } else { .None }
+    let profile: Option<model.Profile> = match card { .Some(x) => with_here(x.profile.clone(), if server.is_some() { x.here.clone() } else { .None }), .None => .None }
+    b.el(.Col, "about-card") { mut b =>
+        top(c, Face { user: user.clone(), name: name.clone(), picture: c.picture(id, false), profile: profile.clone(), card: card.clone(), server }, true, mut b)
+        if id == c.me { return kit.button(mut b, kit.Button { label: c.t(lang.people.SET_STATUS), wide: true, icon: "edit" }, open_status(c)) }
+        if user.bot || user.username.is_empty() || !(user.state is .Here) { return }
+        b.el(.Row, "friends-buttons") { mut b =>
+            if c.social.blocks(id) { kit.button(mut b, kit.Button { label: c.t(lang.people.UNBLOCK) }, Msg.Unblock(id)) } else {
+                kit.button(mut b, kit.Button { label: c.t(lang.people.MESSAGE), tone: .Main, icon: "chat" }, Msg.Write(id))
+                if c.social.friend(id) is .None && c.social.ask(id) is .None { kit.button(mut b, kit.Button { label: c.t(lang.people.ADD_FRIEND), icon: "plus" }, Msg.AskUser(id)) }
+            }
+            more_button(c, id, mut b)
+        }
+    }
+}
+
+/// What somebody says on one server stands in place of what they say everywhere.
+fn with_here(p: Option<model.Profile>, here: Option<model.Profile.Here>) -> Option<model.Profile> {
+    let .Some(own) = p.clone() else { return .None }
+    let .Some(h) = here else { return .Some(own) }
+    .Some(model.Profile {
+        pronouns: if h.pronouns.is_empty() { own.pronouns.clone() } else { h.pronouns.clone() }, about: if h.about.is_empty() { own.about.clone() } else { h.about.clone() }
+        banner: if h.banner.is_some() { h.banner } else { own.banner }, ..own.clone()
+    })
+}
+
+/// Everything on a card but its buttons. `live` when the picture can be pressed.
+fn top(c: app.base.Core, f: Face, live: bool, mut b: view.Build<Msg>) {
+    let id = f.user.id
+    if f.user.state is .Gone {
+        kit.face(mut b, kit.Face { name: f.name.clone(), id: id.n, size: 80 })
+        return b.words(.Heading, "card-name", f.name)
+    }
+    let p = f.profile.clone() ?? model.Profile {}
+    if p.banner is .Some(x) { b.leaf(view.Node { kind: .Image, look: "card-banner", href: picture_at(x, false), w: 288, h: 96, flags: view.QUIET }) } else {
+        let accent: Option<u32> = if f.profile.is_some() && f.user.wear is .Some(w) { w.accent } else { .None }
+        let ground = if p.colour.is_some() { p.colour } else { accent }
+        if ground is .Some(n) { b.leaf(view.Node { kind: .Col, look: "card-ground", flags: view.QUIET, more: [.Tint { fill: .Some(n) }] }) }
+    }
+    let face = kit.Face { name: f.name.clone(), id: id.n, size: 80, picture: f.picture.clone(), presence: .Some(dot(c.social.presence(id))), on: .Raised }
+    if live && !f.picture.is_empty() {
+        let on = b.on(.Press, Msg.Enlarge(id))
+        b.enter(view.Node { kind: .Button, look: "card-face", label: c.t(lang.profile.ENLARGE), on: [on] })
+        kit.face(mut b, face)
+        b.leave()
+    } else { kit.face(mut b, face) }
+    b.words(.Heading, "card-name", f.name)
+    if f.user.name != f.name { b.words(.Para, "friend-under", f.user.name) }
+    if !f.user.username.is_empty() {
+        b.el(.Row, "card-user") { mut b =>
+            b.words(.Para, "friend-under", if p.pronouns.is_empty() { "@${f.user.username}" } else { "@${f.user.username} · ${p.pronouns}" })
+            if live { kit.button(mut b, kit.Button { label: c.t(lang.people.COPY_NAME), tone: .Bare, icon: "copy", words: false, small: true }, Msg.CopyName(id)) }
+        }
+    }
+    badges(c, f, mut b)
+    if f.user.state is .Resting { return b.words(.Para, "card-status", c.t(lang.profile.RESTING)) }
+    if c.social.status(id) is .Some(s) { b.words(.Para, "card-status", status_line(s)) } else { b.words(.Para, "friend-under", c.t(lang.people.presence(c.social.presence(id)))) }
+    if !p.about.is_empty() { draw_about(c, p.about, "card-about", mut b) }
+    let days: Vec<str> = []
+    if f.card is .Some(x) && f.server.is_some() && x.here is .Some(h) && (h != model.Profile.Here {}) { days.push(c.t(lang.profile.HERE)) }
+    if !f.user.bot { days.push(lang.profile.account_since(c.language, date(c, id.made_ms()))) }
+    if c.social.friend(id) is .Some(since) { days.push(lang.people.friends_since(c.language, date(c, since))) }
+    if f.server is .Some(s) && c.member(s, id) is .Some(m) { days.push(lang.profile.member_since(c.language, date(c, m.joined_ms))) }
+    for d in days { b.words(.Para, "friend-under", d) }
+    if f.server is .Some(s) { roles(c, s, id, mut b) }
+    if live && f.card is .Some(x) { common(c, x, mut b) }
+}
+
+fn date(c: app.base.Core, ms: i64) -> str { lang.Moment.at(ms, c.zone_min).date(c.language) }
+
+/// The highest of the ages an account has a badge for.
+fn age(u: model.User, now_ms: i64) -> i64 {
+    let n = u.years(now_ms)
+    for least in [5i64, 2, 1] { if n >= least { return least } }
+    0
+}
+
+fn badges(c: app.base.Core, f: Face, mut b: view.Build<Msg>) {
+    if f.user.bot { return }
+    let all: Vec<(str, str, str)> = []
+    if f.card is .Some(x) && x.operator { all.push(("shield", c.t(lang.profile.OPERATOR), c.t(lang.profile.OPERATOR_HOW))) }
+    if f.server is .Some(s) && c.server_at(s) is .Some(at) && at.owner == f.user.id { all.push(("server", c.t(lang.profile.OWNER), c.t(lang.profile.OWNER_HOW))) }
+    let years = age(f.user, c.now_ms)
+    if years > 0 { all.push(("clock", lang.profile.years(c.language, years), c.t(lang.profile.AGE_HOW))) }
+    if all.is_empty() { return }
+    b.enter(view.Node { kind: .List, look: "badges", label: c.t(lang.profile.BADGES) })
+    for (icon, name, how) in all {
+        b.enter(view.Node { kind: .Item, look: "badge-one", key: view.key_of(icon), more: [.Tip { text: how.clone() }] })
+        kit.icon(mut b, icon, 16)
+        b.words(.Para, "badge-words", name)
+        b.leave()
+    }
+    b.leave()
+}
+
+fn roles(c: app.base.Core, server: model.Id<model.Server>, id: model.Id<model.User>, mut b: view.Build<Msg>) {
+    let .Some(m) = c.member(server, id) else { return }
+    if m.roles.is_empty() { return }
+    let .Some(r) = c.realms.get_view(server) else { return }
+    b.words(.Para, "about-title", c.t(lang.profile.ROLES))
+    b.enter(view.Node { kind: .List, look: "badges", label: c.t(lang.profile.ROLES) })
+    for role in r.board.roles {
+        if !m.roles.contains(role.id) { continue }
+        b.enter(view.Node { kind: .Item, look: "badge-one", key: role.id.n.to_u64() })
+        b.words(.Para, "badge-words", role.name)
+        b.leave()
+    }
+    b.leave()
+}
+
+/// Servers and friends that both have, each a way to go there.
+fn common(c: app.base.Core, x: model.Profile.Card, mut b: view.Build<Msg>) {
+    let servers: Vec<(model.Id<model.Server>, str)> = []
+    for id in x.servers { if c.server_at(id) is .Some(s) { servers.push((id, s.name.clone())) } }
+    if !servers.is_empty() {
+        b.words(.Para, "about-title", c.t(lang.profile.COMMON_SERVERS))
+        b.enter(view.Node { kind: .List, look: "friends-list", label: c.t(lang.profile.COMMON_SERVERS) })
+        for (id, name) in servers {
+            b.enter(view.Node { kind: .Item, look: "card-row", key: id.n.to_u64() })
+            let on = b.on(.Press, Msg.Visit(id))
+            let shut = b.shuts(.Press)
+            b.enter(view.Node { kind: .Button, look: "card-open", on: [shut, on] })
+            kit.icon(mut b, "server", 16)
+            b.words(.Para, "menu-words", name)
+            b.leave()
+            b.leave()
+        }
+        if x.servers_more > 0 { b.words(.Item, "friend-under", lang.profile.more(c.language, x.servers_more)) }
+        b.leave()
+    }
+    if x.friends.is_empty() { return }
+    b.words(.Para, "about-title", c.t(lang.profile.COMMON_FRIENDS))
+    b.enter(view.Node { kind: .List, look: "friends-list", label: c.t(lang.profile.COMMON_FRIENDS) })
+    for f in x.friends {
+        b.enter(view.Node { kind: .Item, look: "card-row", key: f.id.n.to_u64() })
+        let on = b.opens(.Press, app.base.person_card(f.id))
+        b.enter(view.Node { kind: .Button, look: "card-open", on: [on] })
+        kit.face(mut b, c.face(f.id, 24))
+        b.words(.Para, "menu-words", c.person(f.id))
+        b.leave()
+        b.leave()
+    }
+    if x.friends_more > 0 { b.words(.Item, "friend-under", lang.profile.more(c.language, x.friends_more)) }
+    b.leave()
+}
+
+/// The picture of a card over everything else.
+fn draw_large(c: app.base.Core, id: model.Id<model.User>, mut b: view.Build<Msg>) {
+    kit.dialog(mut b, c.shape is .Phone, c.person(id), Msg.Unlarge) { mut b =>
+        b.leaf(view.Node { kind: .Image, look: "card-large", href: c.picture(id, false), label: lang.people.portrait(c.language, c.person(id)), w: 288, h: 288 })
+        kit.button(mut b, kit.Button { label: c.t(lang.CLOSE), wide: true }, Msg.Unlarge)
+    }
+}
+
+fn open_nick(c: app.base.Core, id: model.Id<model.User>) -> Msg { .Open(.Nick { user: id, text: c.social.nicks.lookup(id) ?? "" }) }
+
+/// Opens the form with what is set now.
+fn open_status(c: app.base.Core) -> Msg {
+    match c.social.status(c.me) {
+        .Some(s) => .Open(.Status { emoji: s.emoji.clone(), text: s.text.clone(), end: 0 })
+        .None => .Open(.Status { emoji: "", text: "", end: 0 })
+    }
+}

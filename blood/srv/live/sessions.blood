@@ -17,6 +17,8 @@ priv struct Session {
     /// The events it was sent, as numbers of `World.texts`.
     events: Tail<u64>
     left_ms: i64
+    /// Nobody has touched the device for a while.
+    idle: bool = false
     /// The servers and the channels its client was told of, each channel with its server.
     servers: Set<model.Id<model.Server>>
     rooms: Map<model.Id<model.Room>, model.Id<model.Server>>

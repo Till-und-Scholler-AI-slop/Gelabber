@@ -36,6 +36,20 @@ pub fn tables() -> store.Tables {
             CREATE TABLE crowds(id INTEGER PRIMARY KEY, server INTEGER NOT NULL REFERENCES servers(id) ON DELETE CASCADE, user INTEGER NOT NULL, at_ms INTEGER NOT NULL);
             CREATE INDEX crowds_user ON crowds(server, user, at_ms);
             """
+            // `alone`: only the author sees it, because the other one blocks them or said no to their request.
+            """
+            ALTER TABLE messages ADD COLUMN alone INTEGER NOT NULL DEFAULT 0;
+            CREATE TABLE polls(
+                message INTEGER PRIMARY KEY, room INTEGER NOT NULL REFERENCES rooms(id) ON DELETE CASCADE, question TEXT NOT NULL, options TEXT NOT NULL,
+                many INTEGER NOT NULL, ends_ms INTEGER NOT NULL, ended INTEGER NOT NULL, counts TEXT NOT NULL, voters INTEGER NOT NULL
+            );
+            CREATE INDEX polls_room ON polls(room, message);
+            CREATE INDEX polls_end ON polls(ended, ends_ms);
+            CREATE TABLE votes(id INTEGER PRIMARY KEY, message INTEGER NOT NULL REFERENCES polls(message) ON DELETE CASCADE, user INTEGER NOT NULL, option INTEGER NOT NULL);
+            CREATE UNIQUE INDEX votes_user ON votes(message, user, option);
+            CREATE INDEX votes_option ON votes(message, option);
+            CREATE INDEX votes_of ON votes(user);
+            """
         ]
     }
 }

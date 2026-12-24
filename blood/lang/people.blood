@@ -1,0 +1,105 @@
+namespace lang.people
+
+pub const HOME: lang.Text = lang.Text { de: "Startseite", en: "Home" }
+pub const FRIENDS: lang.Text = lang.Text { de: "Freunde", en: "Friends" }
+pub const ONLINE_TAB: lang.Text = lang.Text { de: "Online", en: "Online" }
+pub const ALL_TAB: lang.Text = lang.Text { de: "Alle", en: "All" }
+pub const PENDING_TAB: lang.Text = lang.Text { de: "Ausstehend", en: "Pending" }
+pub const ADD_TAB: lang.Text = lang.Text { de: "Hinzufügen", en: "Add" }
+pub const SEARCH: lang.Text = lang.Text { de: "Freunde suchen", en: "Search friends" }
+pub const NOBODY_FOUND: lang.Text = lang.Text { de: "Niemand gefunden", en: "Nobody found" }
+pub const NOBODY_ONLINE: lang.Text = lang.Text { de: "Gerade ist niemand online", en: "Nobody is online right now" }
+pub const NO_FRIENDS: lang.Text = lang.Text { de: "Noch keine Freunde", en: "No friends yet" }
+pub const NO_FRIENDS_TEXT: lang.Text = lang.Text { de: "Gib jemandem deinen Freundescode oder such nach einem Benutzernamen.", en: "Give somebody your friend code, or look for a username." }
+pub const NOTHING_PENDING: lang.Text = lang.Text { de: "Keine offenen Anfragen", en: "No open requests" }
+pub const ADD_FRIEND: lang.Text = lang.Text { de: "Freund hinzufügen", en: "Add friend" }
+pub const ASK: lang.Text = lang.Text { de: "Anfrage senden", en: "Send request" }
+pub const WHO: lang.Text = lang.Text { de: "Benutzername oder Freundescode", en: "Username or friend code" }
+pub const WHO_HINT: lang.Text = lang.Text { de: "Zum Beispiel mira oder K7QX-M2PD", en: "For example mira or K7QX-M2PD" }
+pub const NOBODY_LIKE_THIS: lang.Text = lang.Text { de: "Niemand mit diesem Namen oder Code nimmt Anfragen an.", en: "Nobody with this name or code takes requests." }
+pub const OWN_CODE: lang.Text = lang.Text { de: "Dein Freundescode", en: "Your friend code" }
+pub const OWN_CODE_TEXT: lang.Text = lang.Text { de: "Wer ihn eingibt, kann dir eine Anfrage schicken.", en: "Whoever enters it can send you a request." }
+pub const COPY_CODE: lang.Text = lang.Text { de: "Code kopieren", en: "Copy code" }
+pub const COPY_LINK: lang.Text = lang.Text { de: "Link kopieren", en: "Copy link" }
+pub const NEW_CODE: lang.Text = lang.Text { de: "Neuer Code", en: "New code" }
+pub const NEW_CODE_TITLE: lang.Text = lang.Text { de: "Neuen Freundescode erstellen?", en: "Make a new friend code?" }
+pub const NEW_CODE_TEXT: lang.Text = lang.Text { de: "Der alte Code und sein Link gelten dann nicht mehr.", en: "The old code and its link stop working." }
+pub const ACCEPT: lang.Text = lang.Text { de: "Annehmen", en: "Accept" }
+pub const DECLINE: lang.Text = lang.Text { de: "Ablehnen", en: "Decline" }
+pub const WITHDRAW: lang.Text = lang.Text { de: "Zurückziehen", en: "Withdraw" }
+pub const ACCEPT_ASK: lang.Text = lang.Text { de: "Freundschaft annehmen", en: "Accept friend request" }
+pub const DECLINE_ASK: lang.Text = lang.Text { de: "Freundschaft ablehnen", en: "Decline friend request" }
+pub const WITHDRAW_ASK: lang.Text = lang.Text { de: "Anfrage zurückziehen", en: "Withdraw request" }
+pub const COPY_NAME: lang.Text = lang.Text { de: "Benutzernamen kopieren", en: "Copy username" }
+pub const CHANGE_PRESENCE: lang.Text = lang.Text { de: "Anwesenheit und Status ändern", en: "Change presence and status" }
+pub const ASKED_YOU: lang.Text = lang.Text { de: "Möchte mit dir befreundet sein", en: "Wants to be your friend" }
+pub const YOU_ASKED: lang.Text = lang.Text { de: "Du hast angefragt", en: "You asked" }
+pub const MESSAGE: lang.Text = lang.Text { de: "Nachricht", en: "Message" }
+pub const MORE: lang.Text = lang.Text { de: "Mehr", en: "More" }
+pub const PROFILE: lang.Text = lang.Text { de: "Profil", en: "Profile" }
+pub const PART: lang.Text = lang.Text { de: "Freundschaft beenden", en: "Remove friend" }
+pub const PART_TEXT: lang.Text = lang.Text { de: "Ihr seid dann beide keine Freunde mehr. Eure Unterhaltung bleibt.", en: "You both stop being friends. Your conversation stays." }
+pub const BLOCK: lang.Text = lang.Text { de: "Blockieren", en: "Block" }
+pub const UNBLOCK: lang.Text = lang.Text { de: "Entsperren", en: "Unblock" }
+pub const BLOCK_TEXT: lang.Text = lang.Text {
+    de: "Ihr könnt einander nicht mehr schreiben oder anrufen, und eine Freundschaft endet. Für die Person siehst du aus, als wärst du offline. Sie erfährt nicht, dass du sie blockiert hast."
+    en: "You can no longer write to or call each other, and a friendship ends. To them you look offline. They are not told that you blocked them."
+}
+pub const BLOCKED: lang.Text = lang.Text { de: "Blockierte Personen", en: "Blocked people" }
+pub const NOBODY_BLOCKED: lang.Text = lang.Text { de: "Du blockierst niemanden.", en: "You are not blocking anyone." }
+pub const NICK: lang.Text = lang.Text { de: "Spitzname", en: "Nickname" }
+pub const NICK_HINT: lang.Text = lang.Text { de: "Nur du siehst ihn. Leer gilt wieder der richtige Name.", en: "Only you see it. Leave it empty to use the real name again." }
+pub const ONLINE: lang.Text = lang.Text { de: "Online", en: "Online" }
+pub const AWAY: lang.Text = lang.Text { de: "Abwesend", en: "Away" }
+pub const BUSY: lang.Text = lang.Text { de: "Nicht stören", en: "Do not disturb" }
+pub const OFFLINE: lang.Text = lang.Text { de: "Offline", en: "Offline" }
+pub const INVISIBLE: lang.Text = lang.Text { de: "Unsichtbar", en: "Invisible" }
+pub const AUTOMATIC: lang.Text = lang.Text { de: "Automatisch", en: "Automatic" }
+pub const PRESENCE: lang.Text = lang.Text { de: "Anwesenheit", en: "Presence" }
+pub const STATUS: lang.Text = lang.Text { de: "Status", en: "Status" }
+pub const SET_STATUS: lang.Text = lang.Text { de: "Status setzen", en: "Set status" }
+pub const STATUS_TEXT: lang.Text = lang.Text { de: "Was machst du gerade?", en: "What are you up to?" }
+pub const STATUS_EMOJI: lang.Text = lang.Text { de: "Emoji", en: "Emoji" }
+pub const CLEAR_STATUS: lang.Text = lang.Text { de: "Status entfernen", en: "Clear status" }
+pub const ENDS: lang.Text = lang.Text { de: "Endet", en: "Ends" }
+pub const END_TODAY: lang.Text = lang.Text { de: "Heute", en: "Today" }
+pub const NEVER: lang.Text = lang.Text { de: "Nie", en: "Never" }
+pub const UNTIL_CHANGED: lang.Text = lang.Text { de: "Bis ich es ändere", en: "Until I change it" }
+pub const PRIVACY: lang.Text = lang.Text { de: "Privatsphäre", en: "Privacy" }
+pub const WHO_REACHES: lang.Text = lang.Text { de: "Wer dich erreicht", en: "Who reaches you" }
+pub const LET_REQUESTS: lang.Text = lang.Text { de: "Nachrichtenanfragen erlauben", en: "Allow message requests" }
+pub const LET_REQUESTS_HINT: lang.Text = lang.Text { de: "Leute, mit denen du nur einen Server teilst, können dir schreiben. Du nimmst sie an oder lehnst ab.", en: "People who only share a server with you can write to you. You accept or decline." }
+pub const LET_FRIENDS: lang.Text = lang.Text { de: "Wer darf dir Freundschaftsanfragen schicken?", en: "Who may send you friend requests?" }
+pub const LET_EVERYONE: lang.Text = lang.Text { de: "Alle", en: "Everyone" }
+pub const LET_SERVERS: lang.Text = lang.Text { de: "Leute auf gemeinsamen Servern und mit deinem Code", en: "People on shared servers and with your code" }
+pub const LET_CODE: lang.Text = lang.Text { de: "Nur Leute mit deinem Code", en: "Only people with your code" }
+pub const LET_NOBODY: lang.Text = lang.Text { de: "Niemand", en: "Nobody" }
+pub const CARD_FRIENDS: lang.Text = lang.Text { de: "Profil nur für Freunde", en: "Profile for friends only" }
+pub const CARD_FRIENDS_HINT: lang.Text = lang.Text { de: "Andere sehen Name, Bild, Anwesenheit und Rollen, aber nicht Banner, Text, Pronomen und Status.", en: "Others see your name, picture, presence and roles, but not your banner, text, pronouns and status." }
+
+pub fn presence(p: model.Presence) -> lang.Text { match p { .Online => ONLINE, .Away => AWAY, .Busy => BUSY, .Offline => OFFLINE } }
+pub fn mode(m: model.Mode) -> lang.Text { match m { .Automatic => AUTOMATIC, .Away => AWAY, .Busy => BUSY, .Invisible => INVISIBLE } }
+
+pub fn asked(l: model.Language, name: str) -> str { match l { .German => "Anfrage an $name gesendet.", .English => "Request sent to $name." } }
+pub fn friends_now(l: model.Language, name: str) -> str { match l { .German => "Du bist jetzt mit $name befreundet.", .English => "You and $name are friends now." } }
+pub fn wants(l: model.Language, name: str) -> str { match l { .German => "$name möchte mit dir befreundet sein.", .English => "$name wants to be your friend." } }
+pub fn part_title(l: model.Language, name: str) -> str { match l { .German => "Freundschaft mit $name beenden?", .English => "Remove $name as a friend?" } }
+pub fn block_title(l: model.Language, name: str) -> str { match l { .German => "$name blockieren?", .English => "Block $name?" } }
+pub fn blocked(l: model.Language, name: str) -> str { match l { .German => "$name ist blockiert.", .English => "$name is blocked." } }
+pub fn nick_title(l: model.Language, name: str) -> str { match l { .German => "Spitzname für $name", .English => "Nickname for $name" } }
+pub fn message_to(l: model.Language, name: str) -> str { match l { .German => "Nachricht an $name", .English => "Message $name" } }
+
+/// A choice of how long something holds.
+pub fn span(l: model.Language, minutes: i64) -> str {
+    if minutes < 60 { return match l { .German => "$minutes Minuten", .English => "$minutes minutes" } }
+    let h = minutes / 60
+    if h > 24 { return match l { .German => "${h / 24} Tage", .English => "${h / 24} days" } }
+    match l { .German => if h == 1 { "1 Stunde" } else { "$h Stunden" }, .English => if h == 1 { "1 hour" } else { "$h hours" } }
+}
+
+pub fn until(l: model.Language, what: str, end: str) -> str { match l { .German => "$what bis $end", .English => "$what until $end" } }
+pub fn keep_end(l: model.Language, end: str) -> str { match l { .German => "Wie bisher ($end)", .English => "As before ($end)" } }
+pub fn friends_since(l: model.Language, date: str) -> str { match l { .German => "Befreundet seit $date", .English => "Friends since $date" } }
+pub fn blocked_since(l: model.Language, date: str) -> str { match l { .German => "Blockiert seit $date", .English => "Blocked since $date" } }
+
+pub fn portrait(l: model.Language, name: str) -> str { match l { .German => "Profilbild von $name", .English => "Profile picture of $name" } }

@@ -22,6 +22,12 @@ pub fn draw(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
             }
         } else { b.el(.Col, "state") { mut b => b.words(.Status, "state-text", c.t(lang.LOADING)) } }
     }
+}
+
+/// The field for a new message to the open room.
+pub fn draw_composer(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
+    let .Some(id) = c.room else { return }
+    let .Some(room) = c.room_at(id) else { return }
     b.el(.Col, "composer-pane") { mut b =>
         match c.why_not(room.id, .Write(rights.Letter {})) { .Some(.Denied(d)) => held(c, room, d, mut b), .Some(r) => b.words(.Status, "composer-why", c.why(r)), .None => composer(s, c, room, mut b) }
         writers(s, c, room.id, mut b)
@@ -62,8 +68,8 @@ fn top(s: State, c: app.base.Core, room: model.Room, h: app.base.History, mut b:
             b.words(.Alert, "field-error", "${c.t(lang.messages.NOT_LOADED)}. ${c.why(x.1)}")
             kit.button(mut b, kit.Button { label: c.t(lang.TRY_AGAIN), small: true, icon: "retry" }, Msg.More(x.0))
         } else if h.older { b.words(.Status, "state-text", c.t(lang.LOADING)) } else {
-            kit.icon(mut b, "text-room", 24)
-            b.words(.Heading, "feed-start", lang.messages.start(c.language, c.room_name(room)))
+            kit.icon(mut b, match room.kind { .Direct => "chat", .Group => "people", _ => "text-room" }, 24)
+            b.words(.Heading, "feed-start", if room.server is .None { lang.talks.start(c.language, c.title(room)) } else { lang.messages.start(c.language, room.name) })
         }
     }
 }
@@ -175,6 +181,7 @@ fn original(c: app.base.Core, o: model.Message.Original, from: Option<model.Id<m
         .Text => mark.with_names(o.text, c)
         .Picture => c.t(lang.messages.A_PICTURE)
         .File => c.t(lang.messages.A_FILE)
+        .Poll => "${c.t(lang.talks.POLL)}: ${o.text}"
         .Line => c.t(lang.messages.A_LINE)
         .Deleted => c.t(lang.messages.WAS_DELETED)
         .Hidden => c.t(lang.messages.NOT_YOURS_TO_READ)
@@ -203,12 +210,11 @@ fn from_where(c: app.base.Core, id: model.Id<model.Message>, f: model.Message.Or
 
 /// Something that happened, said by the app.
 fn app_line(c: app.base.Core, m: model.Message, l: model.Message.Line, mut b: view.Build<Msg>) {
-    let name = c.person(m.author)
     let icon = match l { .Joined | .GroupAdded { .. } | .GroupLeft => "people", .Call { .. } => "voice-room", .PollEnded { .. } => "check", .GroupNamed { .. } => "edit" }
     b.el(.Col, "message-side") { mut b => kit.icon(mut b, icon, 20) }
     b.el(.Col, "message-body") { mut b =>
         b.el(.Row, "line-words") { mut b =>
-            b.words(.Para, "line-text", lang.messages.line(c.language, l, name, if l is .GroupAdded { by } { c.person(by) } else { "" }))
+            b.words(.Para, "line-text", c.line(l, m.author))
             time(c, m.made_ms, "message-time", mut b)
         }
     }
@@ -246,7 +252,7 @@ fn day_line(c: app.base.Core, ms: i64, mut b: view.Build<Msg>) {
 /// The column left of the text: the picture of the author, or the time while the pointer is there.
 fn side(c: app.base.Core, author: model.Id<model.User>, ms: i64, joins: bool, mut b: view.Build<Msg>) {
     b.el(.Col, "message-side") { mut b =>
-        if joins { time(c, ms, "message-late", mut b) } else { kit.avatar(mut b, c.person(author), author.n, 40) }
+        if joins { time(c, ms, "message-late", mut b) } else { kit.face(mut b, c.face(author, 40)) }
     }
 }
 
@@ -298,8 +304,8 @@ fn outgoing(c: app.base.Core, o: Outgoing, joins: bool, mut b: view.Build<Msg>) 
 
 /// A message as an answer to it shows it.
 fn original_of(m: model.Message) -> model.Message.Original {
-    let what: model.Message.Shape = if m.line.is_some() { .Line } else if !m.text.is_empty() { .Text } else if !m.files.is_empty() && app.files.is_picture(m.files[0]) { .Picture } else { .File }
-    model.Message.Original { id: m.id, what, author: .Some(m.author), text: mark.excerpt(m.text, mark.REPLY_MOST) }
+    let what: model.Message.Shape = if m.line.is_some() { .Line } else if m.poll.is_some() { .Poll } else if !m.text.is_empty() { .Text } else if !m.files.is_empty() && app.files.is_picture(m.files[0]) { .Picture } else { .File }
+    model.Message.Original { id: m.id, what, author: .Some(m.author), text: if m.poll is .Some(p) { p.question.clone() } else { mark.excerpt(m.text, mark.REPLY_MOST) } }
 }
 
 /// Who writes now, in a line that always takes its room.

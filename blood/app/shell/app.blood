@@ -101,6 +101,13 @@ pub fn App.input(mut a: App, now: i64, move i: app.base.Input) {
     a.show()
 }
 
+/// The person whose card is open.
+fn open_card(a: App) -> Option<model.Id<model.User>> {
+    if !a.build.tree.open_now.any() { return .None }
+    for id in a.s.core.people.keys_view() { if a.build.tree.open_now.place(app.base.person_card(id)) is .Some(_) { return .Some(id) } }
+    .None
+}
+
 /// The dialog, menu or popover over everything else, or 0.
 fn App.top_layer(a: App) -> u32 {
     let id: u32 = 0
@@ -129,7 +136,12 @@ pub fn App.act(mut a: App, now: i64, id: u32, e: view.Event, text: str) -> bool 
     let acts = a.screen.does(id, e, text)
     if acts.is_empty() { return false }
     // First what is open, so that a subject that opens or closes something has the last word.
+    let card = open_card(a)
     for x in acts { a.build.tree.open_now.act(x, text) }
+    if open_card(a) is .Some(id) && card != .Some(id) {
+        a.s.core.news.push(.Card(id))
+        hear(mut a.s)
+    }
     for x in acts {
         match x {
             .Tell(m) => update(mut a.s, m.clone())

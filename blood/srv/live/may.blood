@@ -6,7 +6,7 @@ namespace srv.live
 /// that does not exist.
 pub fn access(w: World, user: model.Id<model.User>, room: model.Id<model.Room>) -> rights.Access fails { model.Refusal } {
     let .Some(r) = w.rooms.get_view(room) else { fail .Missing }
-    let .Some(server) = r.server else { fail .Missing }
+    let .Some(server) = r.server else { return private_access(w, user, r)? }
     let .Some(c) = w.servers.get_view(server) else { fail .Missing }
     let .Some(s) = c.members.get_view(user) else { fail .Missing }
     if c.blocked is .Some(b) { fail .Blocked(b.clone()) }
@@ -92,11 +92,19 @@ pub fn reads(w: World, who: model.Id<model.User>, room: model.Id<model.Room>, ma
     from is .Ok(ms) && made_ms >= ms
 }
 
+/// Whether `who` may see all of the card of `whom`, and not only name and picture.
+pub fn sees_card(w: World, who: model.Id<model.User>, whom: model.Id<model.User>) -> bool {
+    w.are_near(who, whom) && rights.sees_whole_card(w.bond(who, whom), w.doors(whom))
+}
+
 /// Everybody who sees a room.
 pub fn World.readers(w: World, room: model.Id<model.Room>) -> Vec<model.Id<model.User>> {
     let out: Vec<model.Id<model.User>> = []
     let .Some(r) = w.rooms.get_view(room) else { return out }
-    let .Some(server) = r.server else { return out }
+    let .Some(server) = r.server else {
+        for who in w.circle(room) { if sees(w, who, room) { out.push(who) } }
+        return out
+    }
     let .Some(c) = w.servers.get_view(server) else { return out }
     for who in c.members.keys_view() { if sees(w, who, room) { out.push(who) } }
     out
@@ -106,6 +114,9 @@ priv fn hears(w: World, who: model.Id<model.User>, audience: Audience) -> bool {
     match audience {
         .Everyone => true
         .User(id) => who == id
+        .Near(id) => w.are_near(who, id)
+        .Whole(id) => sees_card(w, who, id)
+        .Rest(id) => w.are_near(who, id) && !w.blocks(id, who) && !rights.sees_whole_card(w.bond(who, id), w.doors(id))
         .Room(id) => sees(w, who, id)
         .Readers { room, of, not } => {
             if !sees(w, who, room) || not is .Some(x) && reads(w, who, x.room, x.made_ms) { return false }
@@ -117,6 +128,14 @@ priv fn hears(w: World, who: model.Id<model.User>, audience: Audience) -> bool {
             let m: Option<rights.Member> = try seat_of(w, who, server)
             m is .Some(x) && !x.held.both(any).is_empty()
         }
-        .Near(id) => who == id || w.servers.values_view().any({ c => c.members.contains(id) && c.members.contains(who) })
     }
+}
+
+/// Members call themselves on a server as they like, except with a word that it blocks.
+pub fn rename_member(mut w: World, who: Actor, server: model.Id<model.Server>, name: str) needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    let _ = need_server(w, who, server, .ChangeOwnProfile)?
+    let clean = model.Member.clean_name(name)?
+    if clean is .Some(n) && model.Safety.blocks(blocked_words(server)?, n) { fail .Denied(.NameBlocked) }
+    let .Some(m) = w.member(server, who.user) else { fail .Missing }
+    if m.name != clean { w.change_member(server, model.Member { name: clean, ..m })? }
 }

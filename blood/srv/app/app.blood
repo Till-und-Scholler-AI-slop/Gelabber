@@ -58,7 +58,9 @@ pub fn App.connect(mut a: App, conn: u64, who: srv.live.Actor) { a.conns.insert(
 
 /// A live connection is gone.
 pub fn App.leave(mut a: App, conn: u64) needs { std.sys.Clock } {
-    if a.conns.remove(conn) is .Some(_) { a.world.leave(conn) }
+    let .Some(c) = a.conns.remove(conn) else { return }
+    a.world.leave(conn)
+    a.world.announce(c.who.user)
 }
 
 /// What the live connections have to do now.
@@ -93,15 +95,18 @@ priv fn App.greet(mut a: App, conn: u64, who: srv.live.Actor, version: u32, afte
         return
     }
     let _ = a.conns.modify(conn, { mut c => c.greeted = true })
-    if after is .Some(seen) && a.world.come_back(conn, who, seen) { return }
-    let first = try start(mut a.world, who)
-    // The client comes again.
-    let .Ok(start) = move first else {
-        a.world.close(conn)
+    if after is .Some(seen) && a.world.come_back(conn, who, seen) {
+        a.world.announce(who.user)
         return
     }
     let session = a.world.enter(conn, who.clone())
-    a.world.send(conn, .Welcome { session, seq: 0, release: model.RELEASE.clone(), start })
+    let .Ok(first) = try start(mut a.world, who) else {
+        // The client comes back a little later.
+        a.world.close(conn)
+        return
+    }
+    a.world.send(conn, .Welcome { session, seq: 0, release: model.RELEASE.clone(), start: first })
+    a.world.announce(who.user)
 }
 
 priv fn App.command(mut a: App, conn: u64, who: srv.live.Actor, id: u64, move command: model.Command, done: Option<jobs.Done>) needs { sql.Db, jobs.Jobs, std.sys.Clock, std.sys.Random } {
@@ -287,6 +292,7 @@ pub fn App.beat(mut a: App) needs { sql.Db, std.sys.Clock } {
         let now = srv.live.now_ms()
         every_second(mut w, now)?
     }
+    let _: Option<()> = try srv.later.send_out(mut a.world, srv.live.now_ms())
 }
 
 /// Clears up. The edge calls it once a minute.

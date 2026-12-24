@@ -34,9 +34,12 @@ test "who joins gets the whole server, the others get the new member" {
         assert ask(mut s, eva, take_it(code))? == .Yes(.Invite(.In(server)))
         let me = s.world.people_of([eva.user])[0].clone()
         let .Some(member) = s.world.member(server, eva.user) else { assert false }
-        assert s.heard(till)? == [.Server(.Arrived { server, member, user: me })]
+        let arrived = model.Event.Server(.Arrived { server, member, user: me })
+        let told = s.heard(till)?
+        assert told.len() == 2 && told[0] == arrived && told[1] is .People(.Shown(x)) && x.user == eva.user
+        // Then come the two others who are online.
         let heard = s.heard(eva)?
-        assert heard.len() == 1
+        assert heard.len() == 3
         assert heard[0] is .Server(.Joined { rooms, people, .. }) && rooms == s.world.rooms_of(server) && people.len() == 3
         let first = start(s.world, eva)?
         assert first.members.len() == 1 && first.members[0].server == server && first.members[0].members.len() == 3 && first.members[0].members.any({ m => m.user == eva.user })

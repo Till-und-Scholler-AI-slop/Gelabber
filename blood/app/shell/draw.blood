@@ -23,6 +23,7 @@ pub fn draw(s: State, mut b: view.Build<Msg>) {
         }
     }
     draw_layers(s, mut b)
+    draw_persons(s, mut b)
     if s.core.leaving.is_some() { ask_leave(s.core, mut b) }
     if s.core.session is .In { b.part({ move x => Msg.Notify(move x) }) { mut b => app.notify.draw_cards(s.notify, s.core, mut b) } }
     toasts(s.core, mut b)
@@ -76,7 +77,10 @@ fn edge(c: app.base.Core, right: bool, mut b: view.Build<Msg>) {
 fn lists(s: State, mut b: view.Build<Msg>) {
     let phone = s.core.shape is .Phone
     b.enter(view.Node { kind: .Row, look: if phone { "lists-phone" } else { "lists" }, w: if phone { 0 } else { (app.base.RAIL_W + (if s.core.is_folded() { 0 } else { s.core.rooms_width() })).to_u32() }, key: 1 })
+    b.enter(view.Node { kind: .Nav, look: "rail", label: s.core.t(lang.servers.SERVERS) })
+    b.part({ move x => Msg.Talks(move x) }) { mut b => app.talks.draw_home(s.core, app.people.waiting(s.core), mut b) }
     b.part({ move x => Msg.Servers(move x) }) { mut b => app.servers.draw_rail(s.servers, s.core, mut b) }
+    b.leave()
     if !phone && s.core.is_folded() {
         b.leave()
         return
@@ -84,19 +88,20 @@ fn lists(s: State, mut b: view.Build<Msg>) {
     b.node(view.Node { kind: .Col, look: "rooms-pane", w: if phone { 0 } else { s.core.rooms_width().to_u32() } }) { mut b =>
         if phone { notices(s, mut b) }
         b.enter(view.Node { kind: .Col, look: "rooms-top" })
-        if s.core.place is .Settings { of, section } { setting_list(s, of, section, mut b) } else {
-            b.part({ move x => Msg.Servers(move x) }) { mut b =>
-                if phone && s.core.server.is_none() { app.servers.draw_empty(s.core, mut b) } else { app.servers.draw_rooms(s.servers, s.core, mut b) }
-            }
+        if s.core.place is .Settings { of, section } { setting_list(s, of, section, mut b) }
+        else if phone && s.core.place is .Start { b.part({ move x => Msg.Servers(move x) }) { mut b => app.servers.draw_empty(s.core, mut b) } }
+        else if s.core.server.is_none() { b.part({ move x => Msg.Talks(move x) }) { mut b => app.talks.draw_list(s.talks, s.core, app.people.waiting(s.core), mut b) } }
+        else { b.part({ move x => Msg.Servers(move x) }) { mut b => app.servers.draw_rooms(s.servers, s.core, mut b) }
         }
         b.leave()
         b.leaf(view.Node { kind: .Col, look: "line-across", flags: view.QUIET })
-        b.enter(view.Node { kind: .Row, look: "me-row" })
-        b.part({ move x => Msg.Accounts(move x) }) { mut b => app.accounts.draw_me(s.accounts, s.core, mut b) }
-        // On a phone this is the only place from which it is reached without a conversation.
-        if phone { b.part({ move x => Msg.Notify(move x) }) { mut b => app.notify.draw_inbox_button(s.core, mut b) } }
-        if phone { b.part({ move x => Msg.Search(move x) }) { mut b => app.search.draw_button(s.core, mut b) } }
-        b.leave()
+        b.el(.Row, "me") { mut b =>
+            b.part({ move x => Msg.People(move x) }) { mut b => app.people.draw_me(s.core, mut b) }
+            b.part({ move x => Msg.Accounts(move x) }) { mut b => app.accounts.draw_menu_button(s.accounts, s.core, mut b) }
+            // On a phone this is the only place from which it is reached without a conversation.
+            if phone { b.part({ move x => Msg.Notify(move x) }) { mut b => app.notify.draw_inbox_button(s.core, mut b) } }
+            if phone { b.part({ move x => Msg.Search(move x) }) { mut b => app.search.draw_button(s.core, mut b) } }
+        }
     }
     b.leave()
 }

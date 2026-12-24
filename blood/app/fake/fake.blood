@@ -4,6 +4,8 @@ pub struct Person { user: model.User, email: str, password: str }
 
 priv struct Timer { tag: str, at_ms: i64 }
 
+/// The address of the installation the fake server plays.
+pub const PUBLIC: str = "https://chat.example"
 pub struct Fake {
     now_ms: i64
     people: Vec<Person> = []
@@ -24,6 +26,22 @@ pub struct Fake {
     files: Vec<model.File> = []
     has_gifs: bool = true
     gifs_kept: Vec<model.Gif> = []
+    /// How `me` stands to the others.
+    social: model.People.Start = model.People.Start {}
+    code: str = "ABCD-2345"
+    cards: Map<model.Id<model.User>, model.Profile> = Map.new()
+    here: Map<(model.Id<model.Server>, model.Id<model.User>), model.Profile.Here> = Map.new()
+    /// The pictures `me` used.
+    faces: Vec<model.Id<model.File>> = []
+    /// Who shows `me` only the small card, who is an operator, and which friends somebody has in common with `me`.
+    shy: Vec<model.Id<model.User>> = []
+    badges: Vec<model.Id<model.User>> = []
+    common: Map<model.Id<model.User>, Vec<model.Id<model.User>>> = Map.new()
+    priv renamed: i64 = 0
+    /// The conversations of `me`.
+    talks: Vec<model.Talk> = []
+    later: model.Later.Start = model.Later.Start {}
+    votes: Vec<(model.Id<model.Message>, model.Id<model.User>, u64)> = []
     calls: Vec<model.Call> = []
     /// The seat that the call engine of the client's host has a ticket for or sits on.
     seat: Option<model.Seat> = .None
@@ -132,7 +150,6 @@ pub struct Fake {
 }
 
 const SESSION: str = "fake"
-pub const PUBLIC: str = "https://chat.example"
 
 pub fn Fake.new(now_ms: i64) -> Fake { Fake { now_ms, release: model.RELEASE.clone() } }
 
@@ -212,6 +229,7 @@ fn Fake.post_answer(mut f: Fake, who: model.Id<model.User>, room: model.Id<model
 /// Adds a message as it is.
 pub fn Fake.put(mut f: Fake, move m: model.Message, key: str) -> model.Message {
     f.messages.push(m.clone())
+    f.note_written(m.author, m.room)
     // Until somebody says otherwise the person has read what is there.
     if f.me == .Some(m.author) || !f.met { f.read(m.room, m.id) }
     f.tell(.Message(.New { message: m.clone(), key: key.clone() }))
@@ -379,10 +397,11 @@ fn Fake.upload(mut f: Fake, tag: str, file: str, path: str) {
     let name = asked[0].clone()
     let voice: Option<model.Voice> = if asked.len() == 3 { .Some(model.Voice { ms: std.num.parse_i64(asked[1].replace("voice=", "")) ?? 0, bars: asked[2].replace("bars=", "") }) } else { .None }
     let done = if !f.up { app.base.Input.Http { tag: tag.clone(), status: 0, body: "" } } else {
-        let picture = name.ends_with(".png") || name.ends_with(".jpg")
-        let made = model.File { id: model.Id<model.File> { n: f.id() }, name: name.replace("%20", " "), voice: voice.clone(), mime: if picture { "image/png" } else if voice.is_some() { "audio/webm" } else { "application/octet-stream" }, size: 48_200, width: if picture { 960 } else { 0 }, height: if picture { 600 } else { 0 } }
+        let moves = name.ends_with(".gif")
+        let picture = moves || name.ends_with(".png") || name.ends_with(".jpg")
+        let made = model.File { id: model.Id<model.File> { n: f.id() }, name: name.replace("%20", " "), voice: voice.clone(), moves, mime: if moves { "image/gif" } else if picture { "image/png" } else if voice.is_some() { "audio/webm" } else { "application/octet-stream" }, size: 48_200, width: if picture { 960 } else { 0 }, height: if picture { 600 } else { 0 } }
         f.files.push(made.clone())
-        app.base.Input.Http { tag: tag.clone(), status: 200, body: std.json.encode(made) }
+        app.base.Input.Http { tag: tag.clone(), status: 201, body: std.json.encode(made) }
     }
     if f.hold_uploads { f.held.push(move done) } else { f.out.push(move done) }
     f.done.push(.Upload { tag: tag.clone(), file: file.clone(), path: path.clone() })
@@ -495,8 +514,14 @@ fn Fake.greet(mut f: Fake, after: Option<model.Seen>) {
         gifs: model.Gif.Start { on: f.has_gifs }
         directory: f.directory
         joins: f.start_joins(me)
-        accounts: model.Account.Start { me, people: move people }, servers: model.Server.Start { servers: move mine, rooms: move rooms, boards: move boards, members: move members, confirmed: f.confirmed.clone() }, notify: f.notify_start(me)
-        contact: f.contact.clone(), operator: f.operator.clone()
+        accounts: model.Account.Start { me, people: move people }
+        servers: model.Server.Start { servers: move mine, rooms: move rooms, boards: move boards, members: move members, confirmed: f.confirmed.clone() }
+        social: f.social.clone()
+        talks: f.talks_start()
+        later: f.later.clone()
+        notify: f.notify_start(me)
+        contact: f.contact.clone()
+        operator: f.operator.clone()
     } })
 }
 
@@ -521,12 +546,7 @@ fn Fake.obey(mut f: Fake, c: model.Command) -> model.Reply fails { model.Refusal
 fn Fake.act(mut f: Fake, c: model.Command) -> model.Reply fails { model.Refusal } {
     let .Some(me) = f.me else { fail .SignedOut }
     match c {
-        .Account(.Rename { name }) => {
-            model.check_line(.Name, name, model.PERSON_NAME_MOST)?
-            for p in mut f.people { if p.user.id == me { p.user.name = name.clone() } }
-            f.tell(.Account(.Changed(f.user(me))))
-            .Done
-        }
+        .Profile(c) => f.profile_act(me, c)?
         .Account(.Look) => if f.security is .Some(x) { .Account(.Security(x.clone())) } else { fail .Broken }
         .Account(.CodesAfresh { .. }) => .Account(.Codes(["Q7ZM-4KPX-2RTC-9DHV", "M3XW-8JNB-6QLF-5SGA", "T9RK-2VCH-7PMD-3XWQ", "H4LJ-6ZTN-8BKS-2RFM", "W8PC-3GQX-5VHD-7JTL", "B2FN-9MSR-4XLK-6CZP", "D6VT-7HWG-3NQJ-8KBX", "X5SM-2LRP-9CFT-4GHN", "J7KQ-5BDZ-6WMV-3TPS", "R3HG-8XNC-2JLT-9QFW"]))
         .Account(_) => fail .Broken
@@ -560,6 +580,10 @@ fn Fake.act(mut f: Fake, c: model.Command) -> model.Reply fails { model.Refusal 
             .Done
         }
         .Message(.Read { room, part }) => .Message(f.page(room, part))
+        .People(p) => f.people_act(me, p)?
+        .Talk(t) => f.talks_act(me, t)?
+        .Poll(p) => f.poll_act(me, p)?
+        .Later(l) => f.later_act(me, l)?
         .Role(r) => f.role(me, r)?
         .Audit(.Read { server, by, kind, before }) => f.read_log(me, server, by, kind, before)?
         .Member(x) => f.member(me, x)?

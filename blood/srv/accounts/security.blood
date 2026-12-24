@@ -7,13 +7,6 @@ priv const FRESH_MS: i64 = 600_000
 pub fn handle(mut w: srv.live.World, who: srv.live.Actor, move cmd: model.Account.Command) -> srv.live.Answer needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, model.Refusal } {
     let a = account(who.user)? ?? fail .Missing
     match cmd {
-        .Rename { name } => {
-            model.Account.check_name(name)?
-            let me = model.User { name: name.trim(), ..w.people.get_cloned(who.user) ?? fail .Missing }
-            w.put_person(me)?
-            w.tell(.Near(who.user), .Account(.Changed(me)))
-            .Yes(.Done)
-        }
         .Speak { language } => {
             let _ = sql"UPDATE accounts SET language = ${language.code()} WHERE user = ${who.user}".exec()?
             .Yes(.Done)

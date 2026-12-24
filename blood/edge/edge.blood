@@ -9,7 +9,7 @@ priv const HEAD_MS: u64 = 20_000
 priv const IDLE_MS: u64 = 75_000
 priv const BODY_MS: u64 = 30_000
 priv const PING_MS: u64 = 25_000
-priv const DEAD_MS: u64 = 60_000
+priv const DEAD_MS: u64 = 45_000
 /// How long a closing connection may take to fetch the rest.
 priv const CLOSE_MS: u64 = 2_000
 priv const SWEEP_MS: u64 = 1_000

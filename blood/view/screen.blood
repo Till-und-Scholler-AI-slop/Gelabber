@@ -138,6 +138,10 @@ fn Screen.more<Msg: std.Storable + std.Clone>(mut s: Screen<Msg>, n: Node) {
                 s.str(kinds)
                 s.out.push_byte(if into { 1 } else { 0 })
             }
+            .Window { width, height, x, y, w } => {
+                s.out.push_byte(13)
+                for n in [width, height, x, y, w] { s.out.push_u32_le(n.cast_unsigned()) }
+            }
             // Only `App` looks for marks.
             .Mark { .. } => s.out.push_byte(4)
             .Caret { from, to } => {

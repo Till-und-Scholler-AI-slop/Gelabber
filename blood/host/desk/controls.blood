@@ -415,3 +415,51 @@ fn Desk.over_all(d: Desk, root: view.Node, mut v: ui.View<Msg>) {
         v.end(g)
     }
 }
+
+/// The size of the whole picture at its smallest, when its shorter side just fills the frame.
+pub fn whole_size(n: view.Node) -> Option<(f32, f32)> {
+    for m in n.more {
+        if m is .Window { width, height, .. } {
+            let (w, h) = (width.to_f32(), height.to_f32())
+            let by = std.num.max<f32>(n.w.to_f32() / w, n.h.to_f32() / h)
+            return .Some((std.f32.round(w * by), std.f32.round(h * by)))
+        }
+    }
+    .None
+}
+
+/// A picture that the hand moves under a frame.
+fn Desk.cutter(d: Desk, n: view.Node, s: kit.Style, c: Ctx, r: ui.Rect, mut v: ui.View<Msg>) {
+    let mask = v.style(ui.Style { bg: .Some(d.ink(.Field)), radius: d.radius(s, r), clip_children: true, transition: .Snap })
+    // Padding cannot be negative, but what is aligned to the end of a box that is too small begins before it.
+    let g = v.open_col("m", ui.Box { w: .Fixed { pt: r.w }, h: .Fixed { pt: r.h }, style: mask, align: .End, justify: .End })
+    for m in n.more {
+        if m is .Window { width, height, x, y, w } && whole_size(n) is .Some((ww, wh)) && d.pictures.lookup(picture_key(n.href, ww, wh)) is .Some(id) {
+            let by = r.w / w.to_f32()
+            let plain = v.style(ui.Style {})
+            let at = v.open_stack("p", ui.Box { w: .Fixed { pt: r.w + x.to_f32() * by }, h: .Fixed { pt: r.h + y.to_f32() * by }, style: plain })
+            v.image("i", ui.Size { w: width.to_f32() * by, h: height.to_f32() * by }, id)
+            v.end(at)
+        }
+    }
+    v.end(g)
+    let st = v.style(ui.Style { bg: .Some(ui.Color.clear()), color: .Some(ui.Color.clear()), radius: d.radius(s, r), font: ui.Font.sized(1.0, ui.FACE_REGULAR), pad: ui.Insets.zero(), skip_text_measure: true, transition: .Snap })
+    let id = n.id
+    v.button_box("b", n.label, .Fixed { pt: r.w }, .Fixed { pt: r.h }, st, Msg.Focus { id })
+    v.on_input() { move e => match e.kind {
+        .Down { button: .Left, .. } => .Send(.Clutch { id, x: e.rect.x + e.x, y: e.rect.y + e.y })
+        .Move => if d.sliding == id { .Send(.Shift { id, x: e.rect.x + e.x, y: e.rect.y + e.y }) } else { .Pass }
+        .Up { .. } | .Cancel => .Send(.Slid { id })
+        .Wheel { dy, .. } => .Send(.Zoom { id, by: if dy < 0.0 { 1080 } else { 926 } })
+        .Focus => .Send(.Focus { id })
+        .Blur => .Send(.Blur { id })
+        .Key { key, .. } => match key {
+            .Left => .Send(.Nudged { id, dx: 16, dy: 0 })
+            .Right => .Send(.Nudged { id, dx: -16, dy: 0 })
+            .Up => .Send(.Nudged { id, dx: 0, dy: 16 })
+            .Down => .Send(.Nudged { id, dx: 0, dy: -16 })
+            _ => .Pass
+        }
+        _ => .Pass
+    } }
+}

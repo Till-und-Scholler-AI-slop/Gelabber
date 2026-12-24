@@ -54,6 +54,37 @@ export function hands({ root, act, wants, opened }) {
   root.addEventListener('focusout', hide)
   root.addEventListener('focusin', e => { if (e.target.matches(':focus-visible')) { const found = told(e.target); if (found?.[0] === e.target) { hide(); show(found) } } })
 
+  // ---- a picture under a frame ---------------------------------------------------------------
+  const cutter = e => e.target.closest?.('[role=application]')
+  const fingers = new Map()
+  const apart = () => { const [a, b] = [...fingers.values()]; return Math.hypot(a.x - b.x, a.y - b.y) }
+  root.addEventListener('pointerdown', e => {
+    const el = cutter(e)
+    if (!el || e.button) return
+    fingers.set(e.pointerId, { el, x: e.clientX, y: e.clientY })
+    el.setPointerCapture(e.pointerId)
+  })
+  root.addEventListener('pointermove', e => {
+    const f = fingers.get(e.pointerId)
+    if (!f) return
+    const before = fingers.size > 1 ? apart() : 0, dx = Math.trunc(e.clientX - f.x), dy = Math.trunc(e.clientY - f.y)
+    if (!dx && !dy) return
+    f.x += dx; f.y += dy
+    // Two fingers zoom, and each of them moves half of the way.
+    const half = fingers.size > 1 ? 2 : 1
+    act(f.el, INPUT, `move ${Math.round(dx / half)} ${Math.round(dy / half)}`)
+    if (before) act(f.el, INPUT, `zoom ${Math.round(1000 * apart() / before)}`)
+  })
+  const lift = e => fingers.delete(e.pointerId)
+  root.addEventListener('pointerup', lift)
+  root.addEventListener('pointercancel', lift)
+  root.addEventListener('wheel', e => {
+    const el = cutter(e)
+    if (!el) return
+    e.preventDefault()
+    act(el, INPUT, `zoom ${Math.round(1000 * Math.exp(-e.deltaY / 400))}`)
+  }, { passive: false })
+
   // ---- dragging ----------------------------------------------------------------------------
   const line = Object.assign(document.createElement('div'), { id: 'drop' })
   line.hidden = true

@@ -77,23 +77,6 @@ test "SRV-119 SRV-122 a member has another name on one server, and a moderator t
     }
 }
 
-test "SRV-120 a member writes about themselves on one server, and it goes with the membership" {
-    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
-        let s = staffed()?
-        let (till, rafi, eva, server) = (s.till.clone(), s.rafi.clone(), s.eva.clone(), s.server)
-        let card = model.Member.Card { about: "Plays chess.\nAsk me.", pronouns: "she/her" }
-        assert ask(mut s, eva, .Card { server, card: card.clone() })? == .Done
-        assert ask(mut s, till, .ReadCard { server, user: eva.user })? == .Member(.Card(card.clone()))
-        assert ask(mut s, till, .ReadCard { server, user: rafi.user })? == .Member(.Card(model.Member.Card {}))
-        assert (try ask(mut s, eva, .Card { server, card: model.Member.Card { about: "x".repeat(301) } })) == .Err(.Bad { field: .Text, why: .Long })
-        assert (try ask(mut s, eva, .Card { server, card: model.Member.Card { pronouns: "x".repeat(41) } })) == .Err(.Bad { field: .Pronouns, why: .Long })
-        let _ = ask(mut s, rafi, .Remove { server, users: [eva.user], reason: "" })?
-        assert (try ask(mut s, till, .ReadCard { server, user: eva.user })) == .Err(.Missing) && (try ask(mut s, eva, .ReadCard { server, user: till.user })) == .Err(.Missing)
-        s.world.act<()>(.None) { mut w => w.put_member(server, eva.user, srv.live.now_ms())? }?
-        assert ask(mut s, till, .ReadCard { server, user: eva.user })? == .Member(.Card(model.Member.Card {}))
-    }
-}
-
 test "SRV-176 a moderator removes a member below them, with a reason for the log, and they may come back" {
     provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
         let s = staffed()?

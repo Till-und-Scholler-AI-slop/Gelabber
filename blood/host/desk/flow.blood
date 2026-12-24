@@ -64,7 +64,7 @@ fn Flow.style(f: Flow, n: view.Node) -> kit.Style {
         if s.min_h > 0 { s.min_h = (s.min_h.to_i32() + f.dense).to_u16() }
     }
     // A picture keeps the size the client gave it unless its look says otherwise.
-    let sized = n.kind is .Icon | .Col | .Row | .Aside | .Button && n.w > 0 || n.kind is .Image && s.w is .Auto
+    let sized = n.kind is .Icon | .Col | .Cutter | .Row | .Aside | .Button && n.w > 0 || n.kind is .Image && s.w is .Auto
     if sized {
         s.w = .Px(n.w.to_u16())
         if n.h > 0 { s.h = .Px(n.h.to_u16()) }
@@ -102,7 +102,7 @@ fn Env.enter(up: Env, n: view.Node, s: kit.Style) -> Env {
     }
     if n.kind is .Button | .FilePick | .Menu | .Tab { e.line = true }
     // A paragraph wraps in a button too, such as a message in a list of hits.
-    if n.kind is .Switch | .Check | .Radio | .Para { e.line = false }
+    if n.kind is .Switch | .Check | .Radio | .Para | .Heading { e.line = false }
     if s.center { e.center = true }
     if s.cut { e.cut = true }
     e
@@ -121,7 +121,7 @@ fn inline(k: view.Kind) -> bool { k is .Run | .Strong | .Em | .Strike | .Under |
 /// Whether the node is one paragraph.
 fn is_text(n: view.Node, s: kit.Style) -> bool {
     if n.kind is .Run { return true }
-    if s.row || button_like(n) && !(n.kind is .Link) || n.kind is .Field | .Area | .Feed | .Image | .Icon | .Slider | .Progress | .Grip || n.kids.is_empty() { return false }
+    if s.row || button_like(n) && !(n.kind is .Link) || n.kind is .Field | .Area | .Feed | .Image | .Icon | .Slider | .Progress | .Grip | .Cutter || n.kids.is_empty() { return false }
     for k in n.kids { if !(inline(k.kind) || k.kind is .Link | .Time && (k.look.is_empty() || k.look == "mention" || k.look == "time-tag")) { return false } }
     true
 }

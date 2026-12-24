@@ -52,6 +52,9 @@ pub enum Kind {
     Plane
     /// A moving picture of a call, as large as its box. `href` names it, see `app.base.Shot`.
     Stream
+    /// A picture that is moved and made larger under a frame; `w` and `h` are the frame, `More.Window` says what is
+    /// in it. An `Input` is `move 3 -5` in points of the screen, or `zoom 1100` in thousandths of what it is.
+    Cutter
 }
 
 /// Whether the node stands over the rest.
@@ -67,6 +70,7 @@ pub fn Kind.code(k: Kind) -> u8 {
         .Switch => 37, .Check => 38, .Group => 39, .Radio => 40, .Tabs => 41, .Tab => 42, .Slider => 43, .Progress => 44, .Grip => 45, .Popover => 46, .Stream => 47
         .Under => 48, .Span => 49
         .Canvas => 50, .Ink => 51, .Plane => 52
+        .Cutter => 53
     }
 }
 
@@ -151,6 +155,8 @@ pub enum More {
     Tip { text: str = "", keys: str = "" }
     /// An arrow key moves a slider by `leap`, or by one step if that is 0.
     Range { least: i32, most: i32, value: i32, step: i32 = 1, leap: i32 = 0 }
+    /// The size of a picture, and the part of it in the frame. Any unit will do.
+    Window { width: i32, height: i32, x: i32, y: i32, w: i32 }
     /// Can be dragged. The part before the colon says what it is: `room:12`.
     Drag { name: str }
     /// Hears `Drop` of these, parted by spaces: `room category`. With `into` also onto its middle.

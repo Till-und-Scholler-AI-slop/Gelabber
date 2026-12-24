@@ -36,7 +36,6 @@ pub fn to_newest(l: model.Language, new: i64) -> str {
 }
 pub const UPLOAD_FAILED: lang.Text = lang.Text { de: "Hochladen fehlgeschlagen", en: "Upload failed" }
 
-pub fn write_to(l: model.Language, room: str) -> str { match l { .German => "Nachricht an #$room", .English => "Message #$room" } }
 pub fn start(l: model.Language, room: str) -> str { match l { .German => "Hier beginnt #$room.", .English => "This is the start of #$room." } }
 
 pub const REPLY: lang.Text = lang.Text { de: "Antworten", en: "Reply" }
@@ -157,30 +156,6 @@ fn people(l: model.Language, names: Vec<str>, count: i64) -> str {
 pub fn writing(l: model.Language, names: Vec<str>) -> str {
     let who = people(l, names.slice(0, std.num.min(names.len(), 2)), names.len().to_i64())
     match l { .German => if names.len() == 1 { "$who schreibt …" } else { "$who schreiben …" }, .English => if names.len() == 1 { "$who is typing…" } else { "$who are typing…" } }
-}
-
-/// What the app says about something that happened. `by` is who added somebody.
-pub fn line(l: model.Language, what: model.Message.Line, who: str, by: str) -> str {
-    match l {
-        .German => match what {
-            .Joined => "$who ist jetzt dabei."
-            .Call { lasted_ms: .Some(ms) } => "Anruf von $who, ${lang.lasted(l, ms)}"
-            .Call { lasted_ms: .None } => "Verpasster Anruf von $who"
-            .PollEnded { question, .. } => "Die Umfrage „$question“ ist beendet."
-            .GroupNamed { name } => "$who hat die Gruppe „$name“ genannt."
-            .GroupAdded { .. } => "$by hat $who hinzugefügt."
-            .GroupLeft => "$who hat die Gruppe verlassen."
-        }
-        .English => match what {
-            .Joined => "$who has joined."
-            .Call { lasted_ms: .Some(ms) } => "Call from $who, ${lang.lasted(l, ms)}"
-            .Call { lasted_ms: .None } => "Missed call from $who"
-            .PollEnded { question, .. } => "The poll “$question” has ended."
-            .GroupNamed { name } => "$who named the group “$name”."
-            .GroupAdded { .. } => "$by added $who."
-            .GroupLeft => "$who left the group."
-        }
-    }
 }
 
 pub fn not_in_it(l: model.Language, old: str) -> str { match l { .German => "„$old“ steht nicht in deiner letzten Nachricht.", .English => "“$old” is not in your last message." } }

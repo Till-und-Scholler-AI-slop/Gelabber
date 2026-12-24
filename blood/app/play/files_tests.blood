@@ -1,12 +1,12 @@
 namespace app.play
 
-fn picked(all: Vec<(str, str, i64)>) -> str {
+fn picks(all: Vec<(str, str, i64)>) -> str {
     let out: Vec<app.base.Picked> = []
     for (file, name, size) in all { out.push(app.base.Picked { file: file.clone(), name: name.clone(), size, mime: if name.ends_with(".png") || name.ends_with(".jpg") { "image/png" } else { "" } }) }
     std.json.encode<Vec<app.base.Picked>>(out)
 }
 
-fn attach(mut p: Play, all: Vec<(str, str, i64)>) { p.at(p.control("Datei anhängen"), .Files, picked(all)) }
+fn attach(mut p: Play, all: Vec<(str, str, i64)>) { p.at(p.control("Datei anhängen"), .Files, picks(all)) }
 
 fn finish(mut p: Play) { for i in p.fake.finish_uploads() { p.tell(i.clone()) } }
 

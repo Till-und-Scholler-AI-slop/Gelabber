@@ -31,7 +31,7 @@ test "MSG-157 the search looks here, on the server or in direct messages, and ke
     find(mut p, "see")
     p.press("Server")
     assert p.has("Mira Lang, #pläne · Sofa, 14:20: Der See ist warm.")
-    p.press("Direktnachrichten")
+    p.tab("Direktnachrichten")
     assert p.says("Keine Nachrichten gefunden.")
     assert p.key(app.base.Key { key: "f", ctrl: true, shift: true })
     assert p.has("Mira Lang, #pläne · Sofa, 14:20: Der See ist warm.")

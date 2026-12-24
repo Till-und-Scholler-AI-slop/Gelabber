@@ -130,7 +130,6 @@ priv fn store_as(files: str, id: i64, bytes: Vec<u8>, side_most: i64) -> Option<
     if !got.look.mime.starts_with("image/") || got.look.width > side_most || got.look.height > side_most { return .None }
     let part = std.path.join(files, "$id.part")
     try {
-        write(part, got.bytes)?
-        finish(part, std.path.join(files, "$id"), got)?
+        store(got, [], part, std.path.join(files, "$id"))?
     }
 }

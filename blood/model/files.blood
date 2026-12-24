@@ -102,6 +102,8 @@ pub enum File.Problem {
     VoiceAlone
     /// So does a GIF from the search, but it may carry text.
     GifAlone
+    /// A picture that moves is too large, too long or not a square.
+    Moves
 }
 
 /// `.png` of `Cat.png`; empty when there is none.

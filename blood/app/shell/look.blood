@@ -17,7 +17,6 @@ pub fn own_looks() -> Vec<kit.Look> { [
     kit.Look { name: "lists-phone", is: kit.Style { apart: true, row: true, w: .Fill, h: .Fill } }
     kit.Look { name: "rooms-pane", is: kit.Style { h: .Fill, bg: .Panel } }
     kit.Look { name: "rooms-top", is: kit.Style { w: .Fill, h: .Fill } }
-    kit.Look { name: "me-row", is: kit.Style { row: true, w: .Fill, align: .Center } }
     kit.Look { name: "talk-frame", is: kit.Style { w: .Fill, h: .Fill } }
     kit.Look { name: "main-pane", is: kit.Style { w: .Fill, h: .Fill, bg: .Bg } }
     kit.Look { name: "side", is: kit.Style { apart: true, h: .Fill, bg: .Panel } }

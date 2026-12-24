@@ -5,6 +5,8 @@ namespace app.play
 pub enum Step {
     Press { name: str }
     Type { into: str, text: str }
+    /// A file is chosen with the button of this name.
+    Pick { with: str, name: str }
     /// The right mouse button on the message with this text.
     Menu { on: str }
     /// The same on the control with this name.
@@ -172,6 +174,28 @@ pub fn scenes() -> Vec<str> {
         "office-invitations"
         "office-reports"
         "office-report"
+        "friends"
+        "friends-pending"
+        "friends-add"
+        "friends-none"
+        "friends-search"
+        "person-menu"
+        "person-card"
+        "block"
+        "my-menu"
+        "status"
+        "profile"
+        "profile-changed"
+        "profile-crop"
+        "profile-here"
+        "card-pane"
+        "direct"
+        "direct-blocked"
+        "direct-new"
+        "group"
+        "requests"
+        "new-group"
+        "privacy"
         "roles"
         "roles-look"
         "roles-rights"
@@ -222,6 +246,31 @@ pub fn scenes() -> Vec<str> {
     ]
 }
 
+/// These need somebody to be friends with.
+const FRIENDLY: [str; 21] = [
+    "profile"
+    "profile-changed"
+    "profile-crop"
+    "profile-here"
+    "card-pane"
+    "friends"
+    "friends-pending"
+    "friends-add"
+    "friends-search"
+    "person-menu"
+    "person-card"
+    "block"
+    "my-menu"
+    "status"
+    "direct"
+    "direct-blocked"
+    "direct-new"
+    "group"
+    "requests"
+    "new-group"
+    "privacy"
+]
+
 /// The address at which a scene starts. `entry` is what it opens in the operator area.
 priv fn address(name: str, entry: i64) -> str {
     match name {
@@ -246,6 +295,12 @@ priv fn address(name: str, entry: i64) -> str {
         "office-account" | "office-disable" | "office-delete" => "/operator/accounts-$entry"
         "office-server" => "/operator/servers-$entry"
         "office-report" => "/operator/reports-$entry"
+        "friends" | "friends-none" | "friends-pending" | "friends-add" | "friends-search" | "person-menu" | "person-card" | "block" => "/d/friends"
+        "direct" | "direct-blocked" | "direct-new" | "group" | "new-group" | "my-menu" | "status" => "/d"
+        "requests" => "/d/requests"
+        "privacy" => "/settings/privacy"
+        "profile" | "profile-changed" | "profile-crop" | "profile-here" => "/settings/profile"
+        "card-pane" => "/d"
         "security" | "security-second" | "security-codes" | "security-delete" | "security-device" => "/settings/security"
         "register-full" => "/register"
         "forgot" => "/forgot-password"
@@ -298,6 +353,9 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
         s.fake.me = .Some(s.till)
         s.fake.members[0].holds = [model.Hold { user: s.till, timeout_until_ms: NOW + 3_600_000 }]
     }
+    let friendly = FRIENDLY.to_vec()
+    if friendly.contains(name) { s.befriend() }
+    if name.starts_with("profile") || name == "person-card" || name == "card-pane" { s.introduce() }
     if name == "talk-more" || name == "pins" || name == "reactors" { s.liven() }
     if name.starts_with("call") && name != "call-empty" && name != "call-test" && name != "call-numbers-none" {
         let shows = name == "call-pictures" || name == "call-live"
@@ -360,6 +418,23 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
     let limited = if name == "access" { s.roles().rest } else { s.plans }
     if name.starts_with("mod-") { let _ = s.moderation() }
     let steps: Vec<Step> = match name {
+        "friends-pending" => [.Press { name: "Ausstehend, 1" }]
+        "friends-add" => [.Press { name: "Hinzufügen" }, .Type { into: "Benutzername oder Freundescode", text: "niemand" }, .Press { name: "Anfrage senden" }]
+        "friends-search" => [.Press { name: "Alle" }, .Type { into: "Freunde suchen", text: "@mi" }]
+        "person-menu" => [.Press { name: "Mehr: Mira Lang" }]
+        "person-card" => [.Press { name: "Mehr: Mira Lang" }, .Press { name: "Profil" }]
+        "profile-changed" => [.Type { into: "Über mich", text: "Ich baue **Drachen** und\nfahre Rad." }, .Press { name: "Farbe ohne Banner: Grün" }]
+        "profile-crop" => [.Pick { with: "Profilbild wählen", name: "see.png" }]
+        "profile-here" => [.Press { name: "Profil für: Überall" }, .Press { name: "Sofa" }]
+        "card-pane" => [.Press { name: "Mira Lang" }, .Press { name: "Profil" }]
+        "block" => [.Press { name: "Mehr: Mira Lang" }, .Press { name: "Blockieren" }]
+        "my-menu" => [.Press { name: "Rafi, 🎬 Im Kino" }]
+        "status" => [.Press { name: "Rafi, 🎬 Im Kino" }, .Press { name: "Status setzen" }]
+        "direct" => [.Press { name: "Mira Lang" }]
+        "direct-blocked" => [.Press { name: "Mira Lang" }]
+        "direct-new" => [.Press { name: "Till" }]
+        "group" => [.Press { name: "Wochenende am See" }, .Press { name: "Mitglieder" }]
+        "new-group" => [.Press { name: "Neue Unterhaltung" }, .Press { name: "Gruppe erstellen" }, .Press { name: "Mira Lang" }]
         "sign-in-wrong" => [.Type { into: "E-Mail-Adresse", text: "mira@example.test" }, .Type { into: "Passwort", text: "falsch" }, .Press { name: "Anmelden" }]
         "register" => [.Press { name: "Konto erstellen" }, .Type { into: "E-Mail-Adresse", text: "neu@example.test" }, .Type { into: "Anzeigename", text: "Neu Hier" }, .Type { into: "Benutzername", text: "Neu Hier" }, .Type { into: "Passwort", text: "lang genug" }, .Press { name: "Konto erstellen" }]
         "mailed" | "second" | "leaving" | "blocked" | "names" => [.Type { into: "E-Mail-Adresse", text: "mira@example.test" }, .Type { into: "Passwort", text: "correct horse" }, .Press { name: "Anmelden" }]
@@ -570,6 +645,7 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
     if name == "call-pictures" || name == "call-live" || name == "call-camera" {
         p.press("Beitreten")
     }
+    if name == "direct-blocked" || name == "privacy" { p.fake.tell(.People(.Blocked { blocked: model.Blocked { user: s.mira, since_ms: NOW }, person: p.fake.user(s.mira) })) }
     if name == "cards" {
         for text in ["Kommst du am Samstag mit?", "Bring bitte die große Decke mit, die beim letzten Mal so praktisch war."] {
             let _ = p.fake.write_to(s.mira, s.plans, text, mentions(s.rafi))
@@ -654,6 +730,7 @@ fn busy_office(mut f: app.fake.Fake, name: str) {
 
 pub fn Play.step(mut p: Play, s: Step) {
     match s {
+        .Pick { with, name } => p.pick(with, name)
         .Press { name } => p.press(name)
         .Type { into, text } => p.type_into(into, text)
         .Menu { on } => p.context(on)

@@ -23,9 +23,9 @@ const TAGS = [
 const FEED = 8, LINK = 20, MENTION = 21, SPOILER = 22, EMOJI = 23, TIME = 24, ICON = 25, BUTTON = 26, IMAGE = 27,
   VIDEO = 28, FORM = 29, FIELD = 30, AREA = 31, PICK = 32, DIALOG = 33, MENU = 34, STATUS = 35, ALERT = 36,
   SWITCH = 37, CHECK = 38, GROUP = 39, RADIO = 40, TABS = 41, TAB = 42, SLIDER = 43, PROGRESS = 44, GRIP = 45, POPOVER = 46, STREAM = 47, SPAN = 49,
-  CANVAS = 50, INK = 51
+  CANVAS = 50, INK = 51, CUTTER = 53
 const ROLES = { [FEED]: 'feed', [MENU]: 'menu', [STATUS]: 'status', [ALERT]: 'alert', [SWITCH]: 'switch', [CHECK]: 'checkbox', [GROUP]: 'radiogroup',
-  [RADIO]: 'radio', [TABS]: 'tablist', [TAB]: 'tab', [PROGRESS]: 'progressbar', [GRIP]: 'separator' }
+  [RADIO]: 'radio', [TABS]: 'tablist', [TAB]: 'tab', [PROGRESS]: 'progressbar', [GRIP]: 'separator', [CUTTER]: 'application' }
 // By the place in `EVENTS`.
 const PRESS = 0, INPUT = 1, SUBMIT = 2, CONTEXT = 3, FILES = 4, DISMISS = 5, OLDER = 6, NEWER = 7, CANCEL = 8, SETTLE = 9,
   NUDGE = 11, TWICE = 15, WALK = 18, TAKE = 19, KEY = 20, CARET = 21, STAY = 23
@@ -106,6 +106,7 @@ export async function start(root, wasm, { carry = {}, begin = {}, machine } = {}
       case SLIDER: el.type = 'range'; break
       case PROGRESS: el.append(el._bar = document.createElement('i')); break
       case CANVAS: el.role = 'group'; canvas(el); break
+      case CUTTER: el.tabIndex = 0; el.append(el._img = new Image()); el._img.alt = ''; el._img.draggable = false; break
       case GRIP: el.tabIndex = 0; el.setAttribute('aria-orientation', 'vertical'); break
     }
     return el
@@ -184,6 +185,7 @@ export async function start(root, wasm, { carry = {}, begin = {}, machine } = {}
         el.dataset.stands = ''
         break
       }
+      case 13: under(el, [i32(), i32(), i32(), i32(), i32()]); break
     }
     if (tip || el._tip) {
       attr(el, 'aria-description', el._tip?.[0], el._tip?.[0].replaceAll('\n', '. '))
@@ -245,6 +247,12 @@ export async function start(root, wasm, { carry = {}, begin = {}, machine } = {}
     el.dataset.wave = ''
     el.style.setProperty('--wave', `url("data:image/svg+xml,${encodeURIComponent(svg)}")`)
   }
+  // The part of a picture that starts at `x`, `y` and is `w` wide fills the frame.
+  function under(el, [width, height, x, y, w]) {
+    const by = el._w / w
+    const rem = n => `${n * by / 16}rem`
+    Object.assign(el._img.style, { width: rem(width), height: rem(height), transform: `translate(${rem(-x)}, ${rem(-y)})` })
+  }
   const fill = el => el.style.setProperty('--at', `${100 * (el.value - el.min) / (el.max - el.min || 1)}%`)
 
   function label(el, s) {
@@ -292,7 +300,7 @@ export async function start(root, wasm, { carry = {}, begin = {}, machine } = {}
         }
         case 7: attr(el, 'class', 1, str()); break
         case 8: flags(el, u32(), el._fresh); break
-        case 9: { const s = str(); if (el._kind === LINK) { attr(el, 'href', s, s); attr(el, 'target', !ours(s), '_blank') } else if (el._kind === STREAM) el.dataset.stream = s; else el.src = s; break }
+        case 9: { const s = str(); if (el._kind === LINK) { attr(el, 'href', s, s); attr(el, 'target', !ours(s), '_blank') } else if (el._kind === STREAM) el.dataset.stream = s; else (el._img ?? el).src = s; break }
         case 10: label(el, str()); break
         case 11: el._hint = str(); hinted(el); break
         case 12: {
@@ -323,13 +331,16 @@ export async function start(root, wasm, { carry = {}, begin = {}, machine } = {}
     if (el._kind === INK) { el.style.strokeWidth = w; return }
     if (el._kind === FEED) { el._more = [w, h]; return }
     if (el._kind === IMAGE || el._kind === VIDEO || el._kind === ICON || el._kind === EMOJI) { attr(el, 'width', 1, w); attr(el, 'height', 1, h) }
-    // A picture keeps its own size, everything else follows the size that the person chose. Only what is as
-    // large as a picture can lack room, and then keeps its shape.
+    // A picture keeps its own size, everything else follows the size that the person chose, and without one its look.
+    // Only what is as large as a picture can lack room, and then keeps its shape.
+    const rem = n => n ? `${n / 16}rem` : ''
+    el._w = w
     if (el._kind !== IMAGE && el._kind !== VIDEO) {
-      el.style.width = `${w / 16}rem`
-      if (!h) el.style.minWidth = el.style.width
-      else if (w < 96) { el.style.minWidth = el.style.width; el.style.height = el.style.minHeight = `${h / 16}rem` }
-      else el.style.aspectRatio = `${w} / ${h}`
+      const tight = !h || w < 96 || el._kind === CUTTER
+      el.style.width = rem(w)
+      el.style.minWidth = tight ? rem(w) : ''
+      el.style.height = el.style.minHeight = tight ? rem(h) : ''
+      el.style.aspectRatio = tight ? '' : `${w} / ${h}`
     }
   }
 
@@ -367,6 +378,8 @@ export async function start(root, wasm, { carry = {}, begin = {}, machine } = {}
 
   // ---- layers ------------------------------------------------------------------------------
   function show(el) {
+    // A menu that closes over what its button opens stands no more; then its own button counts.
+    while (opener && opener !== root && !usable(opener)) opener = opener.closest(LAYERS)?._opener
     el._opener = opener
     if (el._kind === DIALOG) { el.removeAttribute('popover'); el.showModal(); return }
     const writing = document.activeElement
@@ -864,6 +877,11 @@ export async function start(root, wasm, { carry = {}, begin = {}, machine } = {}
       const to = { ArrowRight: value + 16 * way, ArrowLeft: value - 16 * way, Home: least, End: most }[e.key]
       if (e.key === 'Enter') act(el, PRESS); else if (to === undefined) return false; else act(el, INPUT, String(Math.max(least, Math.min(most, to))))
       return true
+    }
+    if (el._kind === CUTTER) {
+      const to = { ArrowRight: 'move -16 0', ArrowLeft: 'move 16 0', ArrowDown: 'move 0 -16', ArrowUp: 'move 0 16', '+': 'zoom 1100', '-': 'zoom 909' }[e.key]
+      if (to) act(el, INPUT, to)
+      return !!to
     }
     if (e.key === 'F6') {
       const panes = [...root.querySelectorAll('nav,main,aside,[role=region]')], at = panes.findIndex(p => p.contains(el))

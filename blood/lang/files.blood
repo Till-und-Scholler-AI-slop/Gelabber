@@ -16,6 +16,7 @@ pub fn problem(l: model.Language, p: model.File.Problem) -> str {
         .VoiceTooLong => lang.Text { de: "Eine Sprachnachricht darf höchstens 10 Minuten lang sein.", en: "A voice message may be at most 10 minutes long." }.to(l)
         .GifAlone => lang.Text { de: "Ein GIF steht allein, ohne andere Dateien.", en: "A GIF stands alone, without other files." }.to(l)
         .VoiceAlone => lang.Text { de: "Eine Sprachnachricht steht allein, ohne Text und andere Dateien.", en: "A voice message stands alone, without text or other files." }.to(l)
+        .Moves => lang.Text { de: "Ein bewegtes Bild muss quadratisch sein, höchstens 512 × 512 Pixel, 2 MB und 200 Einzelbilder.", en: "A moving picture must be square, at most 512 × 512 pixels, 2 MB and 200 frames." }.to(l)
     }
 }
 

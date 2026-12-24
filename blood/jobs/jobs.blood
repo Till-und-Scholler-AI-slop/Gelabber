@@ -10,6 +10,8 @@ pub enum Job {
     Rehash { old: str, stored: str, new: str, salt: Vec<u8> }
     /// Looks into an upload and moves it from `part` to `path`.
     Keep { part: str, path: str, claimed: str }
+    /// Makes the picture at `from` one for a profile, and keeps it at `to` as the file `id`.
+    Cut { id: i64, from: str, to: str, part: model.Profile.Part, cut: Option<model.Cut> }
     Mail { by: Office, letter: Letter }
     Ask(Fetch)
     /// Finds out what a link in a message leads to.
@@ -33,6 +35,7 @@ pub enum Done {
     Checked { stored: str, right: bool }
     Rehashed { stored: str, hash: Option<str> }
     Kept(Kept)
+    Cut { id: i64, kept: Kept }
     Refused(model.Refusal)
     /// None when the mail is with the mail server.
     Mailed(Option<Undelivered>)
@@ -53,6 +56,13 @@ pub fn run(job: Job, memory_kib: u32) -> Done needs { std.sys.Fs, Outside } {
         .Rehash { old, stored, new, salt } => {
             let hash: Option<str> = if check_password(old, stored) { .Some(hash_password(new, salt, memory_kib)) } else { .None }
             .Rehashed { stored: stored.clone(), hash }
+        }
+        .Cut { id, from, to, part, cut } => {
+            let got = try cut_out(from, to, part, cut)
+            match got {
+                .Ok(kept) => .Cut { id, kept }
+                .Err(no) => .Refused(no)
+            }
         }
         .Mail { by, letter } => .Mailed((try deliver(by, letter)).err())
         .Ask(f) => .Told(Outside.fetch(f))

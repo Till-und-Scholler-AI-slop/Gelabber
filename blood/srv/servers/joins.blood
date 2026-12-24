@@ -111,6 +111,7 @@ pub fn handle_join(mut w: srv.live.World, who: srv.live.Actor, move cmd: model.J
 /// Makes somebody a member. Open requests of theirs are done with.
 priv fn admit(mut w: srv.live.World, user: model.Id<model.User>, server: model.Id<model.Server>, roles: Vec<model.Id<model.Role>>, came: model.Came) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
     w.put_member(server, user, srv.live.now_ms())?
+    w.introduce(user, server)
     srv.live.put_came(server, user, came)?
     if !roles.is_empty() && w.member(server, user) is .Some(m) { w.change_member(server, model.Member { roles: roles.clone(), ..m })? }
     for r in requests_of(user, server)? {

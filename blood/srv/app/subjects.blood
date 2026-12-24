@@ -9,10 +9,15 @@ priv fn tables() -> Vec<store.Tables> {
     all.push(srv.live.setup_tables())
     all.push(srv.live.tables())
     all.push(srv.live.blocked_tables())
+    all.push(srv.live.bond_tables())
+    all.push(srv.live.circle_tables())
     all.push(srv.accounts.tables())
     all.push(srv.post.tables())
     all.push(srv.links.tables())
     all.push(srv.gifs.tables())
+    all.push(srv.people.tables())
+    all.push(srv.profile.tables())
+    all.push(srv.later.tables())
     all.push(srv.reports.tables())
     all.push(srv.notify.tables())
     all.push(srv.search.tables())
@@ -34,11 +39,16 @@ priv fn prepare(mut w: srv.live.World) needs { sql.Db, std.sys.Clock, std.sys.Fs
 priv fn handle(mut w: srv.live.World, who: srv.live.Actor, move cmd: model.Command) -> srv.live.Answer needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, model.Refusal } {
     match move cmd {
         .Account(c) => srv.accounts.handle(mut w, who, move c)?
+        .Profile(c) => srv.profile.handle(mut w, who, move c)?
         .Server(c) => srv.servers.handle(mut w, who, move c)?
         .Invite(c) => srv.servers.handle_invite(mut w, who, move c)?
         .Join(c) => srv.servers.handle_join(mut w, who, move c)?
         .Find(c) => srv.servers.handle_found(mut w, who, move c)?
         .Message(c) => srv.messages.handle(mut w, who, move c)?
+        .People(c) => srv.people.handle(mut w, who, move c)?
+        .Talk(c) => srv.talks.handle(mut w, who, move c)?
+        .Poll(c) => srv.polls.handle(mut w, who, move c)?
+        .Later(c) => srv.later.handle(mut w, who, move c)?
         .Call(c) => srv.calls.handle(mut w, who, move c)?
         .Role(c) => srv.roles.handle(mut w, who, move c)?
         .Member(c) => srv.moderation.handle(mut w, who, move c)?
@@ -71,6 +81,9 @@ priv fn only_reads(cmd: model.Command) -> bool {
         .Drawing(_) => true
         .Contact(.Official | .Feedback(.Mine { .. })) => true
         .Operator(_) => true
+        .Profile(.Card { .. } | .Mine { .. }) => true
+        .Later(.Read) => true
+        .Poll(.Voters { .. }) => true
         _ => false
     }
 }
@@ -84,12 +97,22 @@ priv fn start(mut w: srv.live.World, who: srv.live.Actor) -> model.Start needs {
         accounts: srv.accounts.start(w, who)
         gifs: srv.gifs.start(w)
         servers: srv.servers.start(w, who)?
+        social: srv.people.start(w, who)?
+        talks: srv.talks.start(w, who, newest(w, who)?)
+        later: srv.later.start(who)?
         calls: srv.calls.start(w, who)
         notify: srv.notify.start(w, who)?
         contact: srv.contact.start(w, who)?
         operator: srv.operator.start(w, who)?
         look: srv.looks.start(who)?
     }
+}
+
+/// The newest message of each conversation, for the list of them.
+priv fn newest(w: srv.live.World, who: srv.live.Actor) -> Vec<model.Message> needs { sql.Db } fails { sql.Error } {
+    let out: Vec<model.Message> = []
+    for room in w.talks_of(who.user) { if srv.post.newest(w, who.user, room)? is .Some(m) { out.push(m.clone()) } }
+    out
 }
 
 /// What a command told, before it is kept. A subject takes what it knows and may tell more.
@@ -127,6 +150,10 @@ priv fn tick(mut w: srv.live.World) needs { sql.Db, std.sys.Clock, std.sys.Fs } 
     for l in srv.accounts.leftovers()? { if forget(mut w, l.user, l.keep)? { srv.accounts.forgotten(l.user)? } }
     srv.links.tick(mut w)?
     srv.gifs.tick(mut w)?
+    srv.files.tick(mut w)?
+    srv.people.tick(mut w)?
+    srv.profile.tick()?
+    srv.later.tick(mut w)?
     srv.live.tick()?
     srv.post.wipe(mut w)?
     srv.search.tick(w)?
@@ -142,6 +169,9 @@ priv fn tick(mut w: srv.live.World) needs { sql.Db, std.sys.Clock, std.sys.Fs } 
 }
 
 /// Once a second, for what has to happen at its time. It has to cost nothing while nothing is due.
-priv fn every_second(mut w: srv.live.World, now: i64) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
-    srv.calls.beat(mut w, now)?
+priv fn every_second(mut w: srv.live.World, now_ms: i64) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    srv.people.beat(mut w, now_ms)?
+    srv.polls.beat(mut w, now_ms)?
+    srv.later.beat(mut w, now_ms)?
+    srv.calls.beat(mut w, now_ms)?
 }

@@ -45,6 +45,12 @@ pub enum Msg {
     Slide { id: u32, x: f32 }
     SlideKey { id: u32, key: ui.KeyIn, far: bool }
     Slid { id: u32 }
+    /// A picture under a frame is held here, moved to here, or made larger by so many thousandths.
+    Clutch { id: u32, x: f32, y: f32 }
+    Shift { id: u32, x: f32, y: f32 }
+    Zoom { id: u32, by: i64 }
+    Nudged { id: u32, dx: i32, dy: i32 }
+    /// Something is dragged to this place of the window, dropped, or not after all.
     /// Something that can be dragged is pressed, dragged to this place of the window, let go, or not
     /// after all.
     Grab { x: f32, y: f32 }
@@ -122,6 +128,8 @@ pub struct Desk {
     left: bool = false
     /// The slider that the hand holds.
     sliding: u32 = 0
+    /// Where the hand last was on the picture that it holds.
+    grabbed: ui.Rect = ui.Rect.zero()
     /// How far each pane is scrolled, by its node.
     panes: Map<u32, f32> = Map.new()
     /// The control under the pointer, the one whose tooltip shows, and that tooltip.
@@ -435,6 +443,18 @@ pub fn Desk.on(mut d: Desk, mut a: app.shell.App, now: i64, move m: Msg) needs {
             d.slide(mut a, now, id, x)
         }
         .SlideKey { id, key, far } => d.slide_key(mut a, now, id, key, far)
+        .Clutch { id, x, y } => {
+            d.sliding = id
+            d.grabbed = ui.Rect.new(x, y, 0.0, 0.0)
+        }
+        .Shift { id, x, y } => {
+            let (dx, dy) = ((x - d.grabbed.x).to_i32(), (y - d.grabbed.y).to_i32())
+            if dx == 0 && dy == 0 { return }
+            d.grabbed = ui.Rect.new(d.grabbed.x + dx.to_f32(), d.grabbed.y + dy.to_f32(), 0.0, 0.0)
+            d.does(mut a, now, id, .Input, "move $dx $dy")
+        }
+        .Nudged { id, dx, dy } => d.does(mut a, now, id, .Input, "move $dx $dy")
+        .Zoom { id, by } => d.does(mut a, now, id, .Input, "zoom $by")
         .Slid { id } => {
             d.sliding = 0
             d.slid(mut a, now, id)

@@ -11,6 +11,12 @@ priv const DROPPED: i64 = 2
 priv const PUBLIC: i64 = 3
 /// Given to the operators. They and its owner see it.
 priv const KEPT: i64 = 4
+/// A picture that stood for a person before. Only they see it.
+priv const WORN: i64 = 5
+/// The banner of a card. Whoever sees the card sees it.
+priv const BANNER: i64 = 6
+/// It waits in a message that goes out later.
+priv const HELD: i64 = 7
 
 /// Which list of a conversation shows a file.
 priv const PICTURE: i64 = 1
@@ -27,11 +33,16 @@ pub struct Held {
     room: Option<model.Id<model.Room>>
     message: Option<model.Id<model.Message>>
     public: bool
+    banner: bool = false
     kept: bool
 }
 
 priv fn held_of(r: FileRow) -> Held {
-    Held { file: file_of(r), small_mime: r.small_mime.clone(), owner: r.owner, body: r.body, room: r.room, message: r.message, public: r.state == PUBLIC, kept: r.state == KEPT }
+    let about = file_of(r)
+    Held {
+        file: about, small_mime: r.small_mime.clone(), owner: r.owner, body: r.body, room: r.room, message: r.message
+        public: r.state == PUBLIC, banner: r.state == BANNER, kept: r.state == KEPT
+    }
 }
 
 @derive(sql.Row)
@@ -124,6 +135,17 @@ pub fn publish(id: model.Id<model.File>, owner: model.Id<model.User>) -> bool ne
     sql"UPDATE files SET state = $PUBLIC WHERE id = $id AND state = $FREE".exec()? == 1
 }
 
+/// Makes a fresh upload the banner of its owner.
+pub fn publish_banner(id: model.Id<model.File>, owner: model.Id<model.User>) needs { sql.Db } fails { sql.Error } {
+    let _ = sql"UPDATE files SET state = $BANNER WHERE id = $id AND owner = $owner AND state = $FREE".exec()?
+}
+
+/// Takes a picture back from everybody but its owner, or gives it to everybody again.
+pub fn put_away(id: model.Id<model.File>, away: bool) needs { sql.Db } fails { sql.Error } {
+    let (from, to) = if away { (PUBLIC, WORN) } else { (WORN, PUBLIC) }
+    let _ = sql"UPDATE files SET state = $to WHERE id = $id AND state = $from".exec()?
+}
+
 /// Gives a file to the operators. None when the owner has no such file.
 pub fn keep_file(id: model.Id<model.File>, owner: model.Id<model.User>) -> Option<model.File> needs { sql.Db } fails { sql.Error } {
     if sql"UPDATE files SET state = $KEPT WHERE id = $id AND owner = $owner AND state = $FREE".exec()? != 1 { return .None }
@@ -188,6 +210,19 @@ priv const UNUSED_AT_ONCE: i64 = 200
 
 pub fn forget_file(id: model.Id<model.File>) needs { sql.Db } fails { sql.Error } {
     let _ = sql"DELETE FROM files WHERE id = $id".exec()?
+}
+
+/// Uploads that wait in a message for later. The clean-up leaves them alone.
+pub fn hold_files(owner: model.Id<model.User>, which: Vec<model.Id<model.File>>) needs { sql.Db } fails { sql.Error, model.Refusal } {
+    for id in which {
+        let taken = sql"UPDATE files SET state = $HELD WHERE id = $id AND owner = $owner AND state = $FREE".exec()?
+        if taken != 1 { fail .Bad { field: .Files, why: .Wrong } }
+    }
+}
+
+/// Lets them be attached to a message, or go.
+pub fn release_files(which: Vec<model.Id<model.File>>) needs { sql.Db } fails { sql.Error } {
+    for id in which { let _ = sql"UPDATE files SET state = $FREE WHERE id = $id AND state = $HELD".exec()? }
 }
 
 /// Whether the bytes of this file still belong to one that the database knows.
