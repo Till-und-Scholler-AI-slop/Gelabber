@@ -132,6 +132,8 @@ pub enum Msg {
     Formats
     Format { at: Where, format: mark.Format }
     AddEmoji { at: Where, emoji: str }
+    /// The list of emoji for what is being written.
+    OpenEmoji
     TimeDate { text: str }
     TimeClock { text: str }
     TimeStyle(u64)
