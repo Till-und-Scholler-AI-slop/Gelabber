@@ -1,6 +1,10 @@
 *
 !blood
 !web/src/fonts
+!web/public/icons
+!web/public/inter-license.txt
+!web/public/audio/*-LICENSE.txt
+!web/public/video/*-LICENSE.txt
 blood/.blood
 blood/.out
 blood/docs
