@@ -163,6 +163,10 @@ void gab_desk_draw_alone(void) {
 }
 
 // Everything that happens comes over the bus.
+// The bus carries the notices, see `talk.blood`.
+void gab_desk_notice(const uint8_t *lines, size_t len) { (void)lines; (void)len; }
+void gab_desk_unnotice(const uint8_t *name, size_t len) { (void)name; (void)len; }
+void gab_desk_ask_notices(void) {}
 void gab_desk_begin(int32_t bell, const uint8_t *id, size_t id_len) {
     (void)bell;
     char *name = text_of(id, id_len);

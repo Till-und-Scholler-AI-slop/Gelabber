@@ -107,3 +107,37 @@ test "from a message on everything is new again, also after it was deleted" {
         assert ask(mut s, rafi, .Notify(.Count { room }))? is .Notify(.Counted(u)) && u.count == 1 && u.calls == 0
     }
 }
+
+/// Whom Till hears of when others reacted to his messages, since the last call.
+priv fn reacted_to(mut s: srv.live.Stage, who: srv.live.Actor) -> Vec<(str, i64)> fails { std.json.Bad } {
+    let out: Vec<(str, i64)> = []
+    for e in s.heard(who)? { if e is .Notify(.Reacted { by, others, .. }) { out.push((by.name.clone(), others)) } }
+    out
+}
+
+test "somebody hears of a reaction where they want to, once in ten minutes, and then of all others" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let (till, rafi, eva) = (s.till.clone(), s.rafi.clone(), s.eva.clone())
+        let id = post(mut s, till, "one", .None)?
+        // On a server nobody hears of it who did not ask for it.
+        let _ = ask(mut s, rafi, .Message(.React { id, emoji: "👍" }))?
+        assert reacted_to(mut s, till)?.is_empty()
+        let _ = ask(mut s, till, .Notify(.Prefs(model.Notify.Prefs { reactions: .Everywhere })))?
+        let _ = ask(mut s, rafi, .Message(.React { id, emoji: "🎉" }))?
+        assert reacted_to(mut s, till)? == [("rafi", 0)] && reacted_to(mut s, rafi)?.is_empty()
+        let _ = ask(mut s, till, .Message(.React { id, emoji: "🎉" }))?
+        let server = s.server
+        s.world.act<()>(.None) { mut w => w.put_member(server, eva.user, srv.live.now_ms())? }?
+        let _ = ask(mut s, eva, .Message(.React { id, emoji: "🎉" }))?
+        assert reacted_to(mut s, till)?.is_empty()
+        std.sys.Clock.Test.advance(std.time.nanos(600_000_000_000))
+        let _ = ask(mut s, rafi, .Message(.React { id, emoji: "🔥" }))?
+        assert reacted_to(mut s, till)? == [("rafi", 1)]
+        // Not where the person wants to hear nothing.
+        let quiet = post(mut s, till, "two", .None)?
+        let _ = ask(mut s, till, .Notify(.Choose(model.Notify.Choice { place: .Room(s.text), level: .Some(.Nothing) })))?
+        let _ = ask(mut s, rafi, .Message(.React { id: quiet, emoji: "👍" }))?
+        assert reacted_to(mut s, till)?.is_empty()
+    }
+}

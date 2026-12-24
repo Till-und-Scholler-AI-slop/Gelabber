@@ -147,3 +147,39 @@ test "the dialog programs get the title and the name as one word each" {
     assert tools(Dialog { title: "Save file", save_as: "a b.png" }, "/home/x")[0].1 == ["--file-selection", "--save", "--confirm-overwrite", "--title=Save file", "--filename=/home/x/Downloads/a b.png"]
     assert tools(Dialog { title: "T", save_as: "" }, "/home/x")[1].1.len() == 6
 }
+
+fn notice(text: str, quiet: bool) -> app.base.Banner { app.base.Banner { tag: "room.4", title: "Mira", text: text.clone(), path: "/d/4?m=7", quiet } }
+
+test "a notice takes the place of the one before, leads somewhere when it is pressed, and goes away" {
+    let t = starting()
+    t.ask(.Notices)
+    fails(mut t, "GetServerInformation")
+    assert takes(mut t) == [.Notices { may: .No }]
+    t.ask(.Notices)
+    answers(mut t, "GetServerInformation", [text("dunst")])
+    assert takes(mut t) == [.Notices { may: .Yes }]
+    t.ask(.Show(notice("a < b", false)))
+    let first = said(t, "Notify").body
+    assert first[1] == .U32(0) && first[3] == text("Mira") && first[4] == text("a &lt; b")
+    answers(mut t, "Notify", [.U32(9)])
+    t.out.clear()
+    t.ask(.Show(notice("2 neue Nachrichten", true)))
+    assert said(t, "Notify").body[1] == .U32(9) && said(t, "Notify").body[6].at("suppress-sound") is .Some(q) && q.number() == .Some(1)
+    answers(mut t, "Notify", [.U32(9)])
+    t.hear(host.dbus.signal(NOTICES_AT, NOTICES, "ActionInvoked", [.U32(8), text("default")]))
+    assert takes(mut t).is_empty()
+    t.hear(host.dbus.signal(NOTICES_AT, NOTICES, "ActionInvoked", [.U32(9), text("default")]))
+    assert takes(mut t) == [.Notice { path: "/d/4?m=7" }]
+    t.ask(.Hide { tag: "room.5" })
+    assert !t.out.any({ m => m.member == "CloseNotification" })
+    t.ask(.Hide { tag: "" })
+    assert said(t, "CloseNotification").body == [.U32(9)]
+    t.out.clear()
+    // Whoever closed it themselves gets a new one next time.
+    t.ask(.Show(notice("Neu", false)))
+    answers(mut t, "Notify", [.U32(10)])
+    t.hear(host.dbus.signal(NOTICES_AT, NOTICES, "NotificationClosed", [.U32(10), .U32(2)]))
+    t.out.clear()
+    t.ask(.Show(notice("Noch eine", false)))
+    assert said(t, "Notify").body[1] == .U32(0)
+}

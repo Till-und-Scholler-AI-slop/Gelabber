@@ -22,6 +22,10 @@ pub enum Sign {
     Looked(app.base.Looked)
     /// What the desktop decided after `start_with`. `.None`: it does not let the program in.
     AutoStart { on: Option<bool> }
+    /// Whether the system shows notices of the program.
+    Notices { may: app.base.May }
+    /// The person pressed the notice that leads there.
+    Notice { path: str }
 }
 
 /// What a password store says.
@@ -57,6 +61,12 @@ pub service Outside {
     fn draw_alone() -> bool;
     /// Exactly these keys work from now on while another program is in front. `.None` when a sign tells later.
     fn hotkeys(keys: Vec<app.base.Hotkey>) -> Option<Vec<app.base.Bound>>;
+    /// A notice of the system. One with the same tag takes the place of the one before.
+    fn show(b: app.base.Banner);
+    /// Takes the notice away, and all of them when `tag` is empty.
+    fn hide(tag: str);
+    /// Lets the system ask the person, where it does. A sign tells the answer.
+    fn ask_notices();
     /// Asks for files to open, or for the place of a file called `save_as`, and tells with a sign. False
     /// when `ui.desktop` has the dialogs of this system.
     fn choose(title: str, save_as: str) -> bool;
