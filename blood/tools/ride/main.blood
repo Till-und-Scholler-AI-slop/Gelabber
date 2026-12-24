@@ -46,6 +46,8 @@ enum Do {
     /// Until the screen says it, or no longer says it.
     Says { text: str }
     Silent { text: str }
+    /// Until the call has noticed that the server is gone.
+    Cut
     Has { name: str }
     /// Until a list has an entry that a screen reader calls so.
     Lists { name: str }
@@ -66,6 +68,10 @@ enum Do {
 }
 
 const PATIENCE_MS: u64 = 10_000
+/// A line of a call is silent for ten seconds before it counts as cut.
+const CUT_MS: u64 = 20_000
+
+fn patience(d: Do) -> u64 { if d is .Cut { CUT_MS } else { PATIENCE_MS } }
 
 /// More than one page of a conversation, and with the others fewer than a person may write in a minute.
 const TALK: u64 = 52
@@ -100,7 +106,7 @@ fn first_life() -> Vec<Do> {
         .Press { name: "Live gehen" }, .Has { name: "Bildschirm 1" }, .Shot { name: "choose" }, .Press { name: "Bildschirm 1" }, .Streams { count: 2 }, .Shot { name: "live" }
         .Press { name: "Dein Live" }, .Press { name: "Vorschaubild zeigen" }, .Says { text: "Vorschau sichtbar für Mitglieder" }, .Pictures, .Server { what: "guest" }, .Says { text: "niemand empfängt es" }
         // The server starts anew during the call. Nobody presses anything, and the camera and the Live go on.
-        .Lists { name: LIVE_ME }, .Server { what: "stop" }, .Says { text: "Verbindung unterbrochen, wird wiederhergestellt …" }, .Server { what: "start" }, .Silent { text: "Verbindung unterbrochen" }, .Streams { count: 2 }, .Lists { name: LIVE_ME }, .Shot { name: "again" }
+        .Lists { name: LIVE_ME }, .Server { what: "stop" }, .Cut, .Server { what: "start" }, .Silent { text: "Verbindung unterbrochen" }, .Streams { count: 2 }, .Lists { name: LIVE_ME }, .Shot { name: "again" }
         .Press { name: "Verlassen" }, .Has { name: "Beitreten" }
         // Somebody else becomes a friend and is called.
         .Press { name: "Direktnachrichten" }, .Server { what: "friend" }, .Press { name: "Freunde, 1 wartet" }, .Press { name: "Ausstehend, 1" }, .Press { name: "Annehmen: Rafi" }, .Press { name: "Alle" }
@@ -162,6 +168,7 @@ fn done(mut r: ui.app.Runner<host.desk.Win, host.desk.Msg>, mut c: host.window.C
     let m: host.desk.Msg = match d {
         .Says { text } => return root.words().contains(text)
         .Silent { text } => return !root.words().contains(text)
+        .Cut => return root.words().contains(lang.calls.BROKEN.de)
         .Has { name } => return app.play.control(root, name) != 0
         .Lists { name } => return root.find(.Item, name) != 0
         .Streams { count } => return c.desk.streams.len() == count && c.desk.boxes(root).len() == count
@@ -258,7 +265,7 @@ fn live(at: host.net.Place, folder: str, name: str, steps: Vec<Do>, seen: bool) 
         host.desk.fonts(mut r)
         r.set_idle_wait_ms(5)
         let since = std.sys.Clock.now()
-        while next < steps.len() && std.sys.Clock.now() - since < PATIENCE_MS * 1_000_000 {
+        while next < steps.len() && std.sys.Clock.now() - since < patience(steps[next]) * 1_000_000 {
             provide { Pretend(folder), host.system.Outside.Pretend } {
                 host.system.Stage.set(true, false)
                 let _ = host.window.turn(mut r, mut c, mut a, orders, line, news, call, told, sound, heard, bells)
@@ -272,7 +279,7 @@ fn live(at: host.net.Place, folder: str, name: str, steps: Vec<Do>, seen: bool) 
         }
         if next < steps.len() {
             let _ = provide { Pretend(folder) } { done(mut r, mut c, folder, .Shot { name: "failed" }) }
-            std.sys.Stdio.eprintln("FAILED: $name: ${steps[next]} within 10 seconds\n${c.app.screen.root.words()}")
+            std.sys.Stdio.eprintln("FAILED: $name: ${steps[next]} within ${patience(steps[next]) / 1_000} seconds\n${c.app.screen.root.words()}")
         }
     }
     std.sync.Channel.release(move orders)
