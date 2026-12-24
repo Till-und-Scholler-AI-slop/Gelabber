@@ -101,6 +101,8 @@ fn steal(mut t: Town, mut e: edge.Edge, at: u64) needs { Works, Fate } fails { s
     for c in t.devices[at].granted {
         // These pass over what the person cannot see, without a word about it.
         if c is .Notify(.ReadAll(_) | .Restore { .. } | .Peek { .. } | .Window(_)) { continue }
+        // The answer has only the asker's own card, also from a server they left.
+        if c is .Profile(.Mine { .. }) { continue }
         // Closing a drawing ends only one's own looking at it.
         if c is .Drawing(.Close { .. }) { continue }
         t.report.bad.push("$owner may not see it and still gets an answer: $c")
