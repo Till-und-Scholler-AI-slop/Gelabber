@@ -14,9 +14,9 @@ export async function serve(program, vars = () => ({})) {
   process.on('exit', () => { server?.kill('SIGKILL'); rmSync(folder, { recursive: true, force: true }) })
   const start = async () => {
     server = spawn(program, { env, stdio: ['ignore', 'ignore', 'inherit'] })
-    // It needs two seconds of a processor to start, and on a busy computer several times that.
-    for (let i = 0; i < 400 && server.exitCode === null; i++) try { await fetch(url); return } catch { await new Promise(ok => setTimeout(ok, 50)) }
-    throw Error('the server does not start')
+    // It needs two seconds of a processor to start, and on a busy computer many times that.
+    for (const until = Date.now() + 60_000; Date.now() < until && server.exitCode === null;) try { await fetch(url); return } catch { await new Promise(ok => setTimeout(ok, 50)) }
+    throw Error(server.exitCode === null ? 'the server does not start within a minute' : 'the server ended at its start')
   }
   const stop = () => new Promise(ok => { server.once('exit', ok); server.kill('SIGKILL') })
   await start()
