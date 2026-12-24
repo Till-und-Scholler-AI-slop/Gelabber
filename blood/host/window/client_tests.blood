@@ -117,6 +117,36 @@ test "the verbose log names what is asked and answered, and no session, text, fi
     assert lines[0] == "POST /api/sign-out" && lines[5] == "heard 6 bytes, turn 1" && lines[6] == "answer 200 to /api/invite/… with 6 bytes"
 }
 
+test "APP-294 the media part of the verbose log tells what the call is asked and answers, and names no person, device, program or window" {
+    let program = app.base.CallProgram { app: "geheim", name: "geheim" }
+    let setup = app.base.CallSetup { microphone: "geheim", system: app.base.CallSystem { hears: program.clone() } }
+    let join = model.Call.Join { ticket: "geheim", udp: 4433, hashes: ["geheim"], certificates: "geheim" }
+    let orders: Vec<app.base.CallOrder> = [
+        .Join { join, muted: true, deafened: false, setup: setup.clone() }, .Tune { setup, reopen: true }
+        .Camera { want: .Some(app.base.CallCamera { device: "geheim", lines: .Some(720) }), air: true }
+    ]
+    let told: Vec<app.base.CallTold> = [
+        .Changed { person: media.wire.Person { seat: 3, user: model.Id<model.User> { n: 77_123 } } }
+        .Devices { devices: app.base.CallDevices { list: [app.base.CallDevice { kind: .Microphone, key: "geheim", name: "geheim" }], programs: [program.clone()] } }
+        .Screens { screens: [app.base.CallScreen { from: app.base.CallFrom { id: 1, window: true }, name: "geheim", width: 640, height: 480, program: .Some(program) }] }
+        .Trouble { what: .Microphone, how: .Missing, why: "no device" }, .Joined { seat: 3 }
+    ]
+    let all: Vec<str> = []
+    for what in move orders { all.push(arranged(.Do { turn: 2, what }) ?? "?") }
+    for what in move told { all.push(learned(host.call.News { turn: 2, what }) ?? "?") }
+    assert !std.text.join(all, "\n").contains("geheim") && !std.text.join(all, "").contains("77123") && !all.contains("?")
+    assert all[0] == "call 2: join over port 4433, muted true, deafened false" && all[2].contains("720 lines")
+    assert all[6].contains("no device") && all[7].contains("Joined")
+    // What comes all the time says nothing.
+    assert learned(host.call.News { turn: 2, what: .Speaks { seat: 3, on: true } }) is .None && arranged(.Boxes { boxes: [] }) is .None
+    let a = Around { desk: a_desk(), media: true }
+    assert !a.logs_call()
+    a.desk.log_verbose = true
+    assert a.logs_call()
+    a.media = false
+    assert !a.logs_call()
+}
+
 test "a link to a file of our server is downloaded with the session, any other opens in the browser" {
     let c = start(Kept {}, "abc")
     c.orders.clear()

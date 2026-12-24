@@ -57,6 +57,7 @@ fn around(root: view.Node, id: u32, fits: (view.Kind) -> bool) -> u32 {
 /// An arrow key, Home or End on a button in a list, on a tab or on a choice.
 fn Desk.step(mut d: Desk, mut a: app.shell.App, now: i64, id: u32, key: ui.KeyIn) {
     let group = around(a.screen.root, id, { k => k is .Group | .Tabs })
+    if group == 0 && around(a.screen.root, id, { k => k is .Feed }) != 0 { return d.step_in(a, id, key) }
     let list = if group != 0 { group } else { around(a.screen.root, id, { k => k is .Nav | .List }) }
     let row = if group != 0 { group } else { around(a.screen.root, id, { k => k is .Item | .Row }) }
     let all: Vec<u32> = []
@@ -74,6 +75,45 @@ fn Desk.step(mut d: Desk, mut a: app.shell.App, now: i64, id: u32, key: ui.KeyIn
     to = if group != 0 { (to + n) % n } else { std.num.clamp<i64>(to, 0, n - 1) }
     d.want = all[to.to_u64()]
     if group != 0 && to != at { d.does(mut a, now, d.want, .Press, "") }
+}
+
+/// The same inside a list: through the buttons of a message and out of it, or in a grid such as that of the
+/// emoji to the nearest button in the direction of the key.
+fn Desk.step_in(mut d: Desk, a: app.shell.App, id: u32, key: ui.KeyIn) {
+    let list = around(a.screen.root, id, { k => k is .Feed })
+    let article = around(a.screen.root, id, { k => k is .Article })
+    let all: Vec<u32> = []
+    if a.screen.root.at(if article != 0 { article } else { list }) is .Some(n) { controls(n, mut all) }
+    let at: u64 = 0
+    for i in 0..all.len() { if all[i] == id { at = i } }
+    if key is .Right {
+        d.want = all[std.num.min(at + 1, all.len() - 1)]
+        return
+    }
+    if key is .Left && at > 0 {
+        d.want = all[at - 1]
+        return
+    }
+    if article != 0 {
+        d.want = list
+        match key { .Up => d.walk(a, list, -1, false), .Down => d.walk(a, list, 1, false), .Home => d.stand_at(a, list, false), .End => d.stand_at(a, list, true), _ => {} }
+        return
+    }
+    if !(key is .Up | .Down) { return }
+    let .Some(n) = a.screen.root.at(list) else { return }
+    let rows: Vec<Vec<u32>> = []
+    for k in n.kids {
+        let row: Vec<u32> = []
+        controls(k, mut row)
+        if !row.is_empty() { rows.push(move row) }
+    }
+    for y in 0..rows.len() {
+        for x in 0..rows[y].len() {
+            if rows[y][x] != id || y == 0 && key is .Up || y + 1 == rows.len() && key is .Down { continue }
+            let to = if key is .Up { y - 1 } else { y + 1 }
+            d.want = rows[to][std.num.min(x, rows[to].len() - 1)]
+        }
+    }
 }
 
 /// F6 goes from pane to pane.

@@ -200,7 +200,14 @@ pub fn hear(mut s: State) {
             app.operator.hear(mut s.operator, n, mut s.core)
         }
     }
-    app.desktop.show(mut s.desktop, mut s.core)
+    app.desktop.show(mut s.desktop, s.core.mark(), talk(s.core), mut s.core)
+}
+
+/// Our call as the tray shows it.
+fn talk(c: app.base.Core) -> Option<app.desktop.Talk> {
+    let .Some(h) = c.calls.here else { return .None }
+    let room = match c.room_at(h.seat.room) { .Some(r) => r.name.clone(), .None => "" }
+    .Some(app.desktop.Talk { room, muted: c.is_quiet(), deafened: c.calls.deafened, mute_locked: app.calls.lock_of(c, c.own_mic()) })
 }
 
 /// What the frame itself does with a piece of news.

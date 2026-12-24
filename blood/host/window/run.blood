@@ -144,6 +144,7 @@ pub fn turn(mut r: ui.app.Runner<ui.app.Main, host.desk.Msg>, mut c: Client, mut
                     while true {
                         let got = told.try_recv()
                         let .Ok(n) = move got else { break }
+                        if a.logs_call() && learned(n) is .Some(line) { System.log(line) }
                         c.hear_call(move n, now_ms())
                     }
                     while true {
@@ -183,6 +184,7 @@ pub fn turn(mut r: ui.app.Runner<ui.app.Main, host.desk.Msg>, mut c: Client, mut
     }
     c.measure()
     let called = std.mem.replace(mut c.call, [])
+    if a.logs_call() { for o in called { if arranged(o) is .Some(line) { System.log(line) } } }
     if !called.is_empty() {
         for o in move called { let _ = call.try_send(move o) }
         bells.call.ring()

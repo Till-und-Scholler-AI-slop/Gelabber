@@ -1,0 +1,127 @@
+/// Keys, fingers and the list of emoji: the quick ways to act on messages.
+namespace app.play
+
+const OFTEN: str = "Oft benutzt"
+
+fn on_phone(mut s: Sample) -> Play { Play.start(std.mem.replace(mut s.fake, app.fake.Fake.new(NOW)), app.base.Begin { path: "/s/${s.sofa.n}/c/${s.general.n}", width: 390, coarse: true, ..begin_wide() }) }
+
+/// The emoji under the heading `title` in the open list.
+fn shelf(p: Play, title: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let on = false
+    shelf_in(p.app.screen.root, title, mut on, mut out)
+    out
+}
+
+fn shelf_in(n: view.Node, title: str, mut on: bool, mut out: Vec<str>) {
+    if n.look == "emoji-title" { on = n.words() == title }
+    if on && n.look == "emoji-cell" { out.push(n.words()) }
+    for k in n.kids { shelf_in(k, title, mut on, mut out) }
+}
+
+test "APP-047 on a phone a swipe to the left answers a message" {
+    let s = sample()
+    let p = on_phone(mut s)
+    p.at(article(p.app.screen.root, "Ich bin dabei"), .SwipeLeft, "")
+    assert p.has("Nicht antworten") && with_look(p.app.screen.root, "answer-to").any({ x => x.contains("Till") || x.contains("Mira") })
+    // With a mouse the row stays where it is.
+    let t = sample()
+    let q = open(mut t)
+    assert q.app.screen.root.hearer(article(q.app.screen.root, "Ich bin dabei"), .SwipeLeft) == 0
+}
+
+test "APP-119 keys act on the message they stand on, as far as this person may" {
+    let s = sample()
+    let _ = s.fake.write(s.till, s.general, "Von Till")
+    let _ = s.fake.write(s.rafi, s.general, "Von mir")
+    let p = open(mut s)
+    p.key_on("Von Till", "R")
+    draft(mut p, "Leise")
+    p.submit(FIELD)
+    assert p.fake.asked[p.fake.asked.len() - 1] is .Message(.Send { answers: .Some(a), .. }) && !a.call
+    p.key_on("Von Till", "r")
+    draft(mut p, "Laut")
+    p.submit(FIELD)
+    assert p.fake.asked[p.fake.asked.len() - 1] is .Message(.Send { answers: .Some(b), .. }) && b.call
+    p.key_on("Von Till", "+")
+    p.type_into("Emoji suchen", "party")
+    p.press("Konfettibombe")
+    assert p.fake.asked[p.fake.asked.len() - 1] is .Message(.React { .. })
+    p.key_on("Von Till", "e")
+    assert !p.has("Nachricht bearbeiten")
+    p.key_on("Von mir", "e")
+    assert p.has("Nachricht bearbeiten")
+    p.press("Abbrechen")
+    p.key_on("Von mir", "Delete")
+    assert p.says("Nachricht löschen?") && p.messages().contains("Von mir")
+    p.press("Abbrechen")
+    p.key_on("Von mir", "Shift+Delete")
+    assert !p.messages().contains("Von mir") && !p.says("Nachricht löschen?")
+}
+
+test "MSG-027 deleting one's own message asks first, with its beginning and the number of files" {
+    let s = sample()
+    let p = open(mut s)
+    p.at(p.control("Datei anhängen"), .Files, "[{\"file\":\"f1\",\"name\":\"a.txt\",\"size\":48200,\"mime\":\"text/plain\"}]")
+    draft(mut p, "Zeile eins\nZeile zwei\nZeile drei\nZeile vier")
+    p.submit(FIELD)
+    p.context("Zeile eins")
+    p.press("Löschen")
+    let asked = with_look(p.app.screen.root, "dialog-text")
+    assert asked.len() == 1 && asked[0].contains("Zeile drei") && !asked[0].contains("Zeile vier") && asked[0].contains("1 Datei")
+    p.press("Löschen")
+    assert !p.says("Zeile eins")
+}
+
+test "MSG-093 the emoji taken most stand first in the list, and stay on this device" {
+    let s = sample()
+    let _ = s.fake.write(s.till, s.general, "Von Till")
+    let p = open(mut s)
+    p.press("Emoji")
+    assert shelf(p, OFTEN).is_empty()
+    p.press("Emoji")
+    for find in ["party", "party", "schnecke"] {
+        p.key_on("Von Till", "+")
+        p.type_into("Emoji suchen", find)
+        p.press(if find == "party" { "Konfettibombe" } else { "Schnecke" })
+    }
+    p.press("Emoji")
+    assert shelf(p, OFTEN) == ["🎉", "🐌"]
+    let q = restarted(mut p)
+    q.wait(3000)
+    q.press("Emoji")
+    assert shelf(q, OFTEN) == ["🎉", "🐌"]
+}
+
+test "MSG-092 APP-116 the list of emoji opens from the keyboard, stays open with Shift and leaves out what the device cannot draw" {
+    let s = sample()
+    let p = open(mut s)
+    let gone = ""
+    for x in p.fake.done { if x is .Undrawn { emoji, .. } { gone = emoji.clone() } }
+    assert gone.contains("🎉") && gone.contains("👨‍👩‍👧") && !gone.contains("☺")
+    assert p.key(app.base.Key { key: "o", ctrl: true, alt: true })
+    p.type_into("Emoji suchen", "party")
+    p.at(p.control("Konfettibombe"), .Again, "")
+    p.at(p.control("Konfettibombe"), .Again, "")
+    assert p.has("Emoji suchen") && p.field(FIELD) == "🎉🎉"
+    p.press("Konfettibombe")
+    assert !p.has("Emoji suchen") && p.field(FIELD) == "🎉🎉🎉"
+    p.tell(.Http { tag: "messages.undrawn", status: 200, body: "🎉 🫩" })
+    p.press("Emoji")
+    p.type_into("Emoji suchen", "party")
+    assert !p.has("Konfettibombe")
+    // What others write still has its name.
+    assert mark.EmojiTable.read(mark.EMOJI_DATA).name("🎉", .German) == .Some("Konfettibombe")
+}
+
+test "APP-117 keys make the marked text bold, italic or underlined" {
+    let s = sample()
+    let p = open(mut s)
+    let wants: Vec<(str, str)> = [("b", "**mal so**"), ("i", "*mal so*"), ("u", "__mal so__")]
+    for (key, shown) in wants {
+        draft(mut p, "mal so")
+        p.at(p.control(FIELD), .Caret, "0 6")
+        assert p.key(app.base.Key { key: key.clone(), ctrl: true, typing: true })
+        assert p.field(FIELD) == shown
+    }
+}

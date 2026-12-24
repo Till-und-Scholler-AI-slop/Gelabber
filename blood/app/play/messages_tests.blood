@@ -171,6 +171,21 @@ test "after a restart of the server the conversation loads afresh" {
     assert p.messages() == ["alt", "neu"]
 }
 
+test "after a restart of the server the open list of pins loads afresh" {
+    let s = sample()
+    let (mira, room) = (s.mira, s.plans)
+    let p = plans(mut s)
+    let id = p.fake.write(mira, room, "wichtig")
+    p.settle()
+    p.press("Angeheftete Nachrichten")
+    assert p.says("Nichts angeheftet")
+    p.fake.restart()
+    p.fake.pin(mira, id)
+    p.settle()
+    p.wait(1000)
+    assert !p.says("Nichts angeheftet")
+}
+
 test "a refused message stays with its reason and can be sent again or thrown away" {
     let s = sample()
     let p = plans(mut s)

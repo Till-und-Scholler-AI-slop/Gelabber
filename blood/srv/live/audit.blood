@@ -43,10 +43,10 @@ pub fn read_log(w: World, who: Actor, cmd: model.Audit.Command) -> Answer needs 
     let oldest = now_ms() - model.AUDIT_KEPT_MS
     let word = match kind { .Some(k) => std.json.encode(k), .None => "" }
     let rows: Vec<AuditRow> = match (by, kind) {
-        (.None, .None) => sql"SELECT id, by, action, user, name, reason, changes FROM server_log INDEXED BY server_log_all WHERE server = $server AND id < $last ORDER BY id DESC LIMIT $most".query_as<AuditRow>()?
-        (.Some(u), .None) => sql"SELECT id, by, action, user, name, reason, changes FROM server_log INDEXED BY server_log_by WHERE server = $server AND by = $u AND id < $last ORDER BY id DESC LIMIT $most".query_as<AuditRow>()?
-        (.None, .Some(_)) => sql"SELECT id, by, action, user, name, reason, changes FROM server_log INDEXED BY server_log_kind WHERE server = $server AND kind = $word AND id < $last ORDER BY id DESC LIMIT $most".query_as<AuditRow>()?
-        (.Some(u), .Some(_)) => sql"SELECT id, by, action, user, name, reason, changes FROM server_log INDEXED BY server_log_both WHERE server = $server AND by = $u AND kind = $word AND id < $last ORDER BY id DESC LIMIT $most".query_as<AuditRow>()?
+        (.None, .None) => sql"SELECT id, by, action, user, name, reason, changes FROM server_log WHERE server = $server AND id < $last ORDER BY id DESC LIMIT $most".query_as<AuditRow>()?
+        (.Some(u), .None) => sql"SELECT id, by, action, user, name, reason, changes FROM server_log WHERE server = $server AND by = $u AND id < $last ORDER BY id DESC LIMIT $most".query_as<AuditRow>()?
+        (.None, .Some(_)) => sql"SELECT id, by, action, user, name, reason, changes FROM server_log WHERE server = $server AND kind = $word AND id < $last ORDER BY id DESC LIMIT $most".query_as<AuditRow>()?
+        (.Some(u), .Some(_)) => sql"SELECT id, by, action, user, name, reason, changes FROM server_log WHERE server = $server AND by = $u AND kind = $word AND id < $last ORDER BY id DESC LIMIT $most".query_as<AuditRow>()?
     }
     let entries: Vec<model.Audit> = []
     let ids: Vec<model.Id<model.User>> = []

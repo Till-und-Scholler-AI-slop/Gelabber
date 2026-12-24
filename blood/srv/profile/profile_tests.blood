@@ -214,6 +214,8 @@ test "ACC-154 ACC-162 a card is there for people near, and a small one for those
         let (rafi, till, eva) = (s.rafi.clone(), s.till.clone(), s.eva.clone())
         assert tried(mut s, eva, .Card { user: rafi.user })? == .Err(.Missing)
         assert card_for(mut s, till, rafi)? is .Some(c) && c.profile is .Some(_)
+        // Nobody learns from it whether a server is there that they are not on.
+        assert tried(mut s, till, .Card { user: rafi.user, server: .Some(model.Id<model.Server> { n: 77 }) })? == .Err(.Missing)
         // A request is enough to look at who asks.
         s.world.put_ask(eva.user, till.user, 0)?
         assert card_for(mut s, till, eva)? is .Some(_)

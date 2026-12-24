@@ -81,19 +81,20 @@ try:
     # The launcher finds the window by its class, and the title bar follows the theme.
     assert '= "gelabber-blood", ' in run("xprop", "-id", w, "WM_CLASS"), run("xprop", "-id", w, "WM_CLASS")
     picture("1-start")
-    until("the sign-in is drawn", lambda: shines(560, 508))
+    until("the sign-in is drawn", lambda: shines(560, 410))
     until("the title bar is dark", lambda: '"dark"' in run("xprop", "-id", w, "_GTK_THEME_VARIANT"))
-    click(w, 688, 567)
+    click(w, 697, 632)
     until("it turns light with the theme", lambda: '"light"' in run("xprop", "-id", w, "_GTK_THEME_VARIANT"))
     picture("1-light")
-    click(w, 688, 567)
+    click(w, 697, 632)
     until("and dark again", lambda: '"dark"' in run("xprop", "-id", w, "_GTK_THEME_VARIANT"))
-    until("the sign-in is drawn again", lambda: shines(560, 508))
+    until("the sign-in is drawn again", lambda: shines(560, 410))
 
     # Makes an account by mouse and keyboard.
-    click(w, 699, 507)
+    click(w, 699, 572)
     until("the form for a new account is drawn", lambda: shines(560, 614))
-    for text in ["till@example.org", "Till", "till"]:
+    # The user name comes from the name.
+    for text in ["Till", "", "till@example.org"]:
         write(text)
         keys("Tab")
     write("right horse")
@@ -129,10 +130,10 @@ try:
         out.write("from Linux\n")
     desk.portal.files = [note]
     click(w, 343, 763)
-    until("the file waits to be sent", lambda: shines(1008, 806))
+    until("the file waits to be sent", lambda: shines(1001, 794))
     write("look")
     keys("Return")
-    until("it is sent", lambda: not shines(1008, 806))
+    until("it is sent", lambda: not shines(1001, 794))
     run("sleep", "1")
     click(w, 384, 229, 3)
     run("sleep", "1")

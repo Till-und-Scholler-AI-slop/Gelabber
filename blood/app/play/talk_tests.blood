@@ -106,9 +106,25 @@ test "MSG-103 a moderator takes away one reaction, or all with one emoji" {
     p.context("Ich bin dabei")
     p.press("Reaktionen ansehen")
     p.press("Reaktion von Till entfernen")
-    assert p.fake.reactions.len() == 1
+    assert p.fake.reactions.len() == 1 && !p.has("Reaktion von Till entfernen")
     p.press("Diese Reaktion bei allen entfernen")
     assert p.fake.reactions.is_empty()
+}
+
+test "the list of who reacted follows, and gives an own reaction back only once" {
+    let s = sample()
+    let (mira, till) = (s.mira, s.till)
+    let p = open(mut s)
+    let id = p.fake.messages[2].id
+    for u in [mira, p.app.s.core.me] { p.fake.react(u, id, "👍") }
+    p.settle()
+    p.context("Ich bin dabei")
+    p.press("Reaktionen ansehen")
+    p.press("Reaktion von Rafi entfernen")
+    assert !p.has("Reaktion von Rafi entfernen") && p.fake.reactions.len() == 1
+    p.fake.react(till, id, "👍")
+    p.settle()
+    assert p.app.screen.root.at(p.app.screen.root.find(.Dialog, "Reaktionen ansehen")) is .Some(d) && d.words().contains("Till") && !d.words().contains("Rafi")
 }
 
 test "MSG-092 the picker finds emoji by name, and takes one as a reaction" {
@@ -607,5 +623,18 @@ test "an address with the pins shows them at the start" {
     let s = sample()
     let path = "/s/${s.sofa.n}/c/${s.plans.n}?side=pins"
     let p = Play.start(move s.fake, app.base.Begin { path, ..begin_wide() })
+    assert p.says("Nichts angeheftet")
+}
+
+test "the pins come back with their pane when the window gets wide again" {
+    let s = sample()
+    let path = "/s/${s.sofa.n}/c/${s.plans.n}"
+    let p = Play.start(move s.fake, app.base.Begin { path: path.clone(), ..begin_wide() })
+    p.press("Angeheftete Nachrichten")
+    assert p.says("Nichts angeheftet")
+    p.tell(.Sized { width: 390, coarse: false, dark: true })
+    for next in ["/s/${s.sofa.n}/c/${s.general.n}", path] { p.tell(.Went { path: next.clone() }) }
+    assert !p.says("Nichts angeheftet")
+    p.tell(.Sized { width: 1280, coarse: false, dark: true })
     assert p.says("Nichts angeheftet")
 }

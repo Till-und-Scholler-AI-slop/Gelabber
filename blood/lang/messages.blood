@@ -112,6 +112,7 @@ pub const WHO_REACTED: lang.Text = lang.Text { de: "Reaktionen ansehen", en: "Se
 pub const CLEAR_REACTION: lang.Text = lang.Text { de: "Diese Reaktion bei allen entfernen", en: "Remove this reaction for everyone" }
 pub const FIND_EMOJI: lang.Text = lang.Text { de: "Emoji suchen", en: "Find an emoji" }
 pub const EMOJI: lang.Text = lang.Text { de: "Emoji", en: "Emoji" }
+pub const OPEN_EMOJI: lang.Text = lang.Text { de: "Emoji einfügen", en: "Insert an emoji" }
 pub const OFTEN: lang.Text = lang.Text { de: "Oft benutzt", en: "Used often" }
 pub const A_PICTURE: lang.Text = lang.Text { de: "Bild", en: "Picture" }
 pub const A_FILE: lang.Text = lang.Text { de: "Datei", en: "File" }

@@ -29,7 +29,7 @@ const ROLES = { [FEED]: 'feed', [MENU]: 'menu', [STATUS]: 'status', [ALERT]: 'al
   [RADIO]: 'radio', [TABS]: 'tablist', [TAB]: 'tab', [PROGRESS]: 'progressbar', [GRIP]: 'separator', [CUTTER]: 'application' }
 // By the place in `EVENTS`.
 const PRESS = 0, INPUT = 1, SUBMIT = 2, CONTEXT = 3, FILES = 4, DISMISS = 5, OLDER = 6, NEWER = 7, CANCEL = 8, SETTLE = 9,
-  NUDGE = 11, TWICE = 15, WALK = 18, TAKE = 19, KEY = 20, CARET = 21, STAY = 23
+  NUDGE = 11, TWICE = 15, WALK = 18, TAKE = 19, KEY = 20, CARET = 21, STAY = 23, AGAIN = 24, SWIPE_LEFT = 12, SWIPE_RIGHT = 13
 const DISABLED = 1, SELECTED = 2, EXPANDED = 4, SECRET = 8, AUTOFOCUS = 16, SENDS = 32, INVALID = 64, BUSY = 128,
   SHOWN = 256, STICKY = 512, QUIET = 1024, CHECKED = 2048, MIXED = 4096, ASIDE = 8192, FIXED = 16384, FOREIGN = 32768, BREAKS = 65536
 
@@ -40,6 +40,33 @@ const LAYERS = 'dialog'
 /** Whether a control takes no presses. One with a reason in its tooltip still takes the focus. */
 export const off = el => el.disabled || el.getAttribute('aria-disabled') === 'true'
 const text = new TextDecoder(), bytes = new TextEncoder()
+
+/** The emoji of a list, set apart by spaces, that the fonts here have no picture for. None that is known without
+ * a canvas or a font for emoji. The browser remembers the answer, because measuring takes a while. */
+async function undrawn(list) {
+  const key = `${list.length} ${navigator.userAgent}`
+  try { const [k, v] = JSON.parse(localStorage.getItem('undrawn')); if (k === key) return v } catch {}
+  const size = 24, c = Object.assign(document.createElement('canvas'), { width: size * 2, height: size }).getContext('2d', { willReadFrequently: true })
+  if (!c) return null
+  c.font = `${size - 4}px sans-serif`; c.textBaseline = 'top'
+  const pixels = (s, fill) => { c.clearRect(0, 0, size * 2, size); c.fillStyle = fill; c.fillText(s, 0, 0); return c.getImageData(0, 0, size, size).data }
+  const single = c.measureText('\u{1F600}').width
+  // A picture keeps its colours whatever the ink. A joined one that the font lacks falls apart and gets wide.
+  const draws = s => {
+    if (c.measureText(s).width >= single * 1.5) return false
+    const a = pixels(s, '#f00'), b = pixels(s, '#00f')
+    return a.some(v => v) && a.every((v, i) => v === b[i])
+  }
+  if (!draws('\u{1F600}')) return null
+  const none = []
+  let since = performance.now()
+  for (const s of list.split(' ')) {
+    if (!draws(s)) none.push(s)
+    if (performance.now() - since > 8) { await new Promise(r => setTimeout(r)); since = performance.now() }
+  }
+  try { localStorage.setItem('undrawn', JSON.stringify([key, none.join(' ')])) } catch {}
+  return none.join(' ')
+}
 
 /** Starts the client in `root`. `carry` replaces effects by name, for tests and pictures. */
 export async function start(root, wasm, { carry = {}, begin = {}, machine } = {}) {
@@ -73,6 +100,7 @@ export async function start(root, wasm, { carry = {}, begin = {}, machine } = {}
   root._id = 1
   let opener = null // what was used last, so that a menu knows where to stand
   let point = null // where the pointer asked for a menu
+  let pressed = false // whether the opener is a button that also closes its menu
 
   function create(kind, id) {
     if (kind === ICON || kind === INK) {
@@ -312,7 +340,7 @@ export async function start(root, wasm, { carry = {}, begin = {}, machine } = {}
           if (s === 'email' || s === 'nickname') { el.autocapitalize = 'none'; el.spellcheck = false }
           break
         }
-        case 13: el._on = u32(); break
+        case 13: el._on = u32(); el.style.touchAction = el._on >> SWIPE_LEFT & 3 ? 'pan-y pinch-zoom' : ''; break
         case 14: size(el, u32(), u32()); break
         case 15: more(el, u8, i32, u32, str); break
         default: throw Error(`unknown patch operation ${op}`)
@@ -383,6 +411,7 @@ export async function start(root, wasm, { carry = {}, begin = {}, machine } = {}
     // A menu that closes over what its button opens stands no more; then its own button counts.
     while (opener && opener !== root && !usable(opener)) opener = opener.closest(LAYERS)?._opener
     el._opener = opener
+    el._button = pressed ? opener : null
     if (el._kind === DIALOG) { el.removeAttribute('popover'); el.showModal(); return }
     const writing = document.activeElement
     const aside = el._flags & ASIDE, by = aside ? document.activeElement?.closest('form') : opener
@@ -659,6 +688,7 @@ export async function start(root, wasm, { carry = {}, begin = {}, machine } = {}
     DropShare({ at_ms }) { dropShare(at_ms).catch(() => {}) },
     Title({ text }) { document.title = text },
     Look({ dress, language }) { wear(dress, language) },
+    async Undrawn({ tag, emoji }) { const none = await undrawn(emoji); tell({ Http: { tag, status: none === null ? 0 : 200, body: none ?? '' } }) },
     Newest() { for (const f of feeds()) if (sticky(f)) { f._stay = true; f.scrollTop = f.scrollHeight; away(f) } },
     Focus({ node }) { const el = nodes[node]; if (usable(el)) { el.focus(); el.scrollIntoView({ block: 'nearest' }) } },
     Choose({ node }) { nodes[node]?._input?.click() },
@@ -732,7 +762,8 @@ export async function start(root, wasm, { carry = {}, begin = {}, machine } = {}
     // A button that sends its form speaks through `submit`.
     // Letting go of the edge of a pane is no press, and what a pointer does on a canvas is told there. Enter is a press.
     if (!el || off(el) || el.type === 'submit' || (el._kind === GRIP || el.dataset.spot) && e.detail) return
-    opener = el
+    if (e.shiftKey && el._on >> AGAIN & 1) { act(el, AGAIN); return }
+    opener = el; pressed = true
     act(el, PRESS)
   })
   root.addEventListener('submit', e => { e.preventDefault(); if (!e.submitter || !off(e.submitter)) use(e.target, SUBMIT) })
@@ -793,14 +824,14 @@ export async function start(root, wasm, { carry = {}, begin = {}, machine } = {}
   const context = (target, at) => {
     const el = wants(target, CONTEXT)
     if (!el) return false
-    opener = el; point = at
+    opener = el; point = at; pressed = false
     act(el, CONTEXT)
     return true
   }
   addEventListener('pointerdown', e => {
     held = true
     const menu = [...root.querySelectorAll('dialog:popover-open')].at(-1)
-    if (menu && !menu.contains(e.target) && !(menu._opener !== root && menu._opener?.contains(e.target)) && !(menu._flags & ASIDE && document.activeElement?.contains(e.target))) act(menu, DISMISS)
+    if (menu && !menu.contains(e.target) && !menu._button?.contains(e.target) && !(menu._flags & ASIDE && document.activeElement?.contains(e.target))) act(menu, DISMISS)
     if (e.pointerType !== 'touch') return
     const { target, clientX, clientY } = e
     // iOS sends no `contextmenu` for a long press.
@@ -818,6 +849,49 @@ export async function start(root, wasm, { carry = {}, begin = {}, machine } = {}
     letGo()
   }, true)
   addEventListener('pointercancel', letGo, true)
+  // A row follows a finger that moves it sideways, and tells when it is let go far enough.
+  const EDGE = 24, TRAVEL = 60, FOLLOWS = 96
+  let swipe = null
+  const slides = (el, row) => {
+    for (; el && el !== row; el = el.parentElement) if (el.matches('audio,video,input,textarea,[role=slider],dialog') || /auto|scroll/.test(getComputedStyle(el).overflowX)) return true
+    return false
+  }
+  const goBack = () => {
+    const row = swipe?.row
+    swipe = null
+    if (!row) return
+    const from = row.style.translate
+    row.style.translate = ''
+    delete row.dataset.far
+    if (!document.documentElement.hasAttribute('data-still')) row.animate([{ translate: from }, { translate: '0px' }], { duration: 150, easing: 'ease-out' })
+  }
+  addEventListener('pointerdown', e => {
+    goBack()
+    if (e.pointerType !== 'touch' || !e.isPrimary || e.clientX <= EDGE || visualViewport?.scale > 1.01) return
+    swipe = { x: e.clientX, y: e.clientY, at: Date.now(), target: e.target, by: 0 }
+  }, true)
+  addEventListener('pointermove', e => {
+    if (!swipe || !e.isPrimary) return
+    const x = e.clientX - swipe.x, y = e.clientY - swipe.y
+    if (!swipe.row) {
+      if (Math.hypot(x, y) < 10) return
+      const by = Math.sign(x), row = Math.abs(x) > Math.abs(y) * 1.5 && Date.now() - swipe.at < 450 && wants(swipe.target, by < 0 ? SWIPE_LEFT : SWIPE_RIGHT)
+      if (!row || slides(swipe.target, row)) { swipe = null; return }
+      Object.assign(swipe, { row, by })
+    }
+    const far = Math.max(0, x * swipe.by)
+    swipe.row.style.translate = `${swipe.by * Math.min(far, FOLLOWS)}px`
+    if (far >= TRAVEL && !('far' in swipe.row.dataset)) { swipe.row.dataset.far = ''; navigator.vibrate?.(10) } else if (far < TRAVEL) delete swipe.row.dataset.far
+  }, true)
+  addEventListener('pointerup', e => {
+    const now = swipe
+    goBack()
+    if (!now?.row || !e.isPrimary) return
+    // What comes with the answer can stand under the finger before its click arrives.
+    late = Date.now()
+    if ((e.clientX - now.x) * now.by >= TRAVEL) act(now.row, now.by < 0 ? SWIPE_LEFT : SWIPE_RIGHT)
+  }, true)
+  addEventListener('pointercancel', goBack, true)
   // The finger that opened a menu must not press what is now under it, and a busy page gets both clicks of a double tap late.
   addEventListener('click', e => { if (Date.now() - late < 400) { e.preventDefault(); e.stopPropagation() } }, true)
   root.addEventListener('contextmenu', e => {
@@ -880,6 +954,10 @@ export async function start(root, wasm, { carry = {}, begin = {}, machine } = {}
     if (el.dataset?.spot && !(e.ctrlKey || e.metaKey || e.altKey) && el._on >> KEY & 1 && /^(Arrow.*|Delete|Backspace)$/.test(e.key)) { act(el, KEY, e.shiftKey ? `Shift+${e.key}` : e.key); e.preventDefault(); return }
     if (shortcut(e, (layer || root.querySelector('[data-canvas]')) && !writes(el))) { e.preventDefault(); return }
     if (el.tagName === 'ARTICLE' && e.altKey && e.key === 'Enter' && el._on >> KEY & 1) { e.preventDefault(); act(el, KEY, 'Alt+Enter'); return }
+    if (writes(el) && e.key === 'ArrowDown' && layer) {
+      const first = layer.querySelector('.emoji-list button')
+      if (first) { e.preventDefault(); first.focus(); return }
+    }
     if (writes(el) || e.ctrlKey || e.metaKey || e.altKey) return
     if (inList(e, el)) { e.preventDefault(); return }
     // Whoever starts to type means the message.
@@ -940,6 +1018,18 @@ export async function start(root, wasm, { carry = {}, begin = {}, machine } = {}
       opener = near
       act(near, KEY, erases ? e.shiftKey ? 'Shift+Delete' : 'Delete' : e.key)
       if (told || erases) return true
+    }
+    // In a grid of buttons, such as that of the emoji, the arrows go to the nearest one in their direction.
+    const grid = el.closest?.('.emoji-list')
+    if (grid && el.tagName === 'BUTTON' && e.key.startsWith('Arrow') && !e.shiftKey) {
+      const cells = [...grid.querySelectorAll('button')], at = el.getBoundingClientRect(), way = e.key === 'ArrowUp' ? -1 : 1
+      if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { step(cells, cells.indexOf(el), e.key === 'ArrowLeft' ? -1 : 1); return true }
+      const rows = cells.map(b => [b, b.getBoundingClientRect()]).filter(([, r]) => (r.top - at.top) * way > at.height / 2)
+      const next = Math.min(...rows.map(([, r]) => Math.abs(r.top - at.top)))
+      const goal = rows.filter(([, r]) => Math.abs(Math.abs(r.top - at.top) - next) < 1).sort((a, b) => Math.abs(a[1].left - at.left) - Math.abs(b[1].left - at.left))[0]
+      if (goal) goal[0].focus()
+      else if (way < 0) layer?.querySelector('input')?.focus()
+      return true
     }
     const feed = el.closest?.('[role=feed]'), nav = el.closest?.('nav,ul[aria-label]')
     const list = feed ?? nav

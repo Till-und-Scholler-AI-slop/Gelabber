@@ -408,3 +408,54 @@ test "APP-287 the picker of the window goes through folders, takes a typed path 
     t.press("Abbrechen")
     assert !t.p.says("Datei auswählen") && t.asked(.Take { path: "" }) == 1
 }
+
+/// What the tray showed last.
+fn Seat.shown(t: Seat) -> app.base.Tray {
+    let last = app.base.Tray {}
+    for o in t.orders { if o is .Tray(x) { last = x.clone() } }
+    last
+}
+
+/// The lines of the tray, with a tick at what is on and brackets around what cannot be pressed.
+fn lines(t: app.base.Tray) -> Vec<str> { [if !x.can { "(${x.label})" } else if x.on { "${x.label} ✓" } else { x.label.clone() } for x in t.items] }
+
+test "APP-279 the tray counts what is meant for the person, has a dot for other news, and nothing once all is read" {
+    let s = sample()
+    s.leave_unread()
+    let (mira, plans, trips) = (s.mira, s.plans, s.trips)
+    let t = Seat { p: Play.start(move s.fake, begin_wide()), orders: [] }
+    t.tell(.Is(facts()))
+    assert t.shown().mark == .Count { n: 3 } && t.shown().tip == "Gelabber: 3 neue Nachrichten"
+    t.press("pläne, 3 ungelesene Benachrichtigungen")
+    assert t.p.key(app.base.Key { key: "Escape" })
+    t.wait(1_000)
+    assert t.shown().mark == .Some && t.shown().tip == "Gelabber: ungelesene Nachrichten"
+    // The dot is a matter of taste, as in the title of the window.
+    t.p.app.s.core.choose(app.base.NO_DOT, true)
+    let _ = t.p.fake.write(mira, trips, "Noch etwas")
+    t.wait(1_000)
+    assert t.shown().mark == .None && t.shown().tip == "Gelabber"
+}
+
+test "APP-280 the tray names the channel of the call, and mutes, deafens and leaves without the window" {
+    let s = sample()
+    let (sofa, rafi) = (s.sofa, s.rafi)
+    let t = Seat { p: joined(move s, begin_wide()), orders: [] }
+    t.tell(.Is(facts()))
+    assert t.shown().call is .On && t.shown().tip == "Wohnzimmer · Im Anruf"
+    assert lines(t.shown()) == ["Gelabber öffnen", "(Wohnzimmer)", "Stummschalten", "Ton aus", "Anruf verlassen", "Beenden"]
+    t.tell(.Tray(.Mute))
+    assert t.p.app.s.core.calls.muted && t.shown().call is .Silent && lines(t.shown())[2] == "Stummschalten ✓"
+    t.tell(.Tray(.Deafen))
+    assert t.p.app.s.core.calls.deafened && t.shown().tip == "Wohnzimmer · Taub" && lines(t.shown())[3] == "Ton aus ✓"
+    t.tell(.Tray(.Mute))
+    assert !t.p.app.s.core.calls.muted && !t.p.app.s.core.calls.deafened && t.shown().call is .On
+    // What the person may not change now says why.
+    t.p.fake.silence(sofa, rafi, true, false)
+    t.wait(100)
+    assert t.shown().call is .Silent && lines(t.shown())[2].starts_with("(Stummschalten (")
+    t.p.fake.silence(sofa, rafi, false, false)
+    t.wait(100)
+    t.tell(.Tray(.Leave))
+    assert t.p.app.s.core.calls.here is .None && t.shown().call is .None && lines(t.shown()) == ["Gelabber öffnen", "Beenden"]
+}

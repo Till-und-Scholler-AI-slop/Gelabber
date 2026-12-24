@@ -372,7 +372,13 @@ pub fn Device.calm(mut d: Device, now: i64) needs { Air } {
     if d.app.s.accounts.adding { app.accounts.update(mut d.app.s.accounts, .NoAdd, mut d.app.s.core) }
     d.app.s.accounts.safe.shown = false
     d.app.s.calls.writes = .None
+    // A pane beside the settings speaks of the server behind them, which a new start does not know.
+    if d.app.s.core.place.is_settings() { d.app.s.core.close_side() }
     d.app.s.calls.over = .None
+    d.app.s.core.calls.log = .None
+    // The app lets go of the microphone by itself after half a minute.
+    d.app.s.calls.testing = false
+    d.app.input(now, .Timer { tag: "call-level" })
     d.app.s.roles.undo = .None
     d.app.s.roles.role = .None
     d.app.s.roles.inside = false
@@ -381,6 +387,8 @@ pub fn Device.calm(mut d: Device, now: i64) needs { Air } {
     d.app.s.messages.back = []
     d.app.s.search = app.search.State { recent: d.app.s.search.recent.clone() }
     d.app.s.notify.inbox.tab = .Unread
+    d.app.s.people.tab = .None
+    app.files.update(mut d.app.s.messages.files, .Tab(0), mut d.app.s.core)
     d.app.s.notify.telling.cards = []
     d.app.input(now, .Timer { tag: "sim" })
     d.carry_out(now)
@@ -401,10 +409,10 @@ pub fn Device.calm(mut d: Device, now: i64) needs { Air } {
     d.faults.push("a dialog cannot be closed")
 }
 
-/// A field outside of a form that somebody typed into.
+/// A search field that somebody typed into.
 priv fn searched(n: view.Node) -> u32 {
     if n.kind is .Form { return 0 }
-    if n.kind is .Field && !n.text.is_empty() && n.hears(.Input) { return n.id }
+    if n.kind is .Field && !n.text.is_empty() && n.hears(.Input) && n.more.any({ x => x is .Typing { kind: "search" } }) { return n.id }
     for kid in n.kids {
         let id = searched(kid)
         if id != 0 { return id }
