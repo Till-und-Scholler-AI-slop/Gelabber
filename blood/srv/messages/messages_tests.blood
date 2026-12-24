@@ -183,7 +183,7 @@ test "links get cards only from people who may show them, and the author or a mo
         let till = s.till.clone()
         let rafi = s.rafi.clone()
         let garden = model.Card { url: "https://garden.example/", kind: .Page, title: "Garden" }
-        let _ = sql"INSERT INTO cards(id, url, body, asked_ms, seen_ms, check_ms) VALUES(1, 'https://garden.example/', ${std.json.encode(garden)}, 9000000000000, 9000000000000, 9000000000000)".exec()?
+        let _ = sql"INSERT INTO link_cards(id, url, body, asked_ms, seen_ms, check_ms) VALUES(1, 'https://garden.example/', ${std.json.encode(garden)}, 9000000000000, 9000000000000, 9000000000000)".exec()?
         let mine = post(mut s, till, "k1", "https://garden.example/")?
         assert mine.cards == [garden.clone()]
         let copy = ask(mut s, till, .Forward { key: "k2", id: mine.id, room: s.text })?

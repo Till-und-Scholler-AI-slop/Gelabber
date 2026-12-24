@@ -104,7 +104,7 @@ fn seats(c: app.base.Core, room: model.Room, mut b: view.Build<Msg>) {
 
 /// What else the row of a voice channel says to a screen reader.
 pub fn row_label(c: app.base.Core, room: model.Room) -> str {
-    let out = room.name.clone()
+    let out = c.room_name(room)
     if room.most > 0 { out.push(", ${c.present(room.id).len()}/${room.most}") }
     if gate(c, room) is .Some(.Denied(.Lacks(_))) { out.push(", ${c.t(lang.calls.LOCKED)}") }
     out
@@ -112,23 +112,21 @@ pub fn row_label(c: app.base.Core, room: model.Room) -> str {
 
 pub fn draw_row_end(c: app.base.Core, room: model.Room, mut b: view.Build<Msg>) { seats(c, room, mut b) }
 
-pub fn menu_of(room: model.Room) -> u64 { view.mix(room.id.n.to_u64(), 0xca11_0004) | 1 }
-
-/// What stands under the row of a voice channel in the list: its menu, its status and who sits there.
-pub fn draw_below(c: app.base.Core, room: model.Room, mut b: view.Build<Msg>) {
-    b.el(.Row, "room-more") { mut b =>
-        kit.menu_button(mut b, kit.Button { label: "${c.t(lang.calls.MORE)}: ${room.name}", tone: .Bare, icon: "more", words: false, small: true }, menu_of(room)) { mut b =>
-            if c.calls.place() == .Some(room.id) {
-                kit.menu_row(mut b, kit.Item { icon: "hang-up", label: c.t(lang.calls.LEAVE), danger: true }, Msg.Leave)
-            } else {
-                let no = gate(c, room)
-                kit.menu_row(mut b, kit.Item { icon: "voice-room", label: c.t(lang.calls.JOIN), flags: if no.is_some() { view.DISABLED } else { 0 }, why: if no is .Some(r) { refused(c, r) } else { "" } }, Msg.Join(room.id))
-            }
-            let now = status_of(c, room.id)
-            if is_seated(c, room.id) && c.may(room.id, .SetStatus { seated: true }) { kit.menu_row(mut b, kit.Item { icon: "edit", label: c.t(if now.is_empty() { lang.calls.STATUS_SET } else { lang.calls.STATUS_EDIT }) }, Msg.EditStatus(room.id)) }
-            if !now.is_empty() && c.may(room.id, .SetStatus { seated: is_seated(c, room.id) }) { kit.menu_row(mut b, kit.Item { icon: "close", label: c.t(lang.calls.STATUS_CLEAR) }, Msg.ClearStatus(room.id)) }
-        }
+/// What the menu of a voice channel offers for its call.
+pub fn menu_rows(c: app.base.Core, room: model.Room, mut b: view.Build<Msg>) {
+    if c.calls.place() == .Some(room.id) {
+        kit.menu_row(mut b, kit.Item { icon: "hang-up", label: c.t(lang.calls.LEAVE), danger: true }, Msg.Leave)
+    } else {
+        let no = gate(c, room)
+        kit.menu_row(mut b, kit.Item { icon: "voice-room", label: c.t(lang.calls.JOIN), flags: if no.is_some() { view.DISABLED } else { 0 }, why: if no is .Some(r) { refused(c, r) } else { "" } }, Msg.Join(room.id))
     }
+    let now = status_of(c, room.id)
+    if is_seated(c, room.id) && c.may(room.id, .SetStatus { seated: true }) { kit.menu_row(mut b, kit.Item { icon: "edit", label: c.t(if now.is_empty() { lang.calls.STATUS_SET } else { lang.calls.STATUS_EDIT }) }, Msg.EditStatus(room.id)) }
+    if !now.is_empty() && c.may(room.id, .SetStatus { seated: is_seated(c, room.id) }) { kit.menu_row(mut b, kit.Item { icon: "close", label: c.t(lang.calls.STATUS_CLEAR) }, Msg.ClearStatus(room.id)) }
+}
+
+/// What stands under the row of a voice channel in the list: its status and who sits there.
+pub fn draw_below(c: app.base.Core, room: model.Room, mut b: view.Build<Msg>) {
     let status = status_of(c, room.id)
     if !status.is_empty() { b.words(.Para, "room-status", status) }
     let people = c.present(room.id)

@@ -1,0 +1,197 @@
+namespace app.search
+
+/// The magnifier in the head of a conversation, and on a phone beside the person's own row.
+pub fn draw_button(c: app.base.Core, mut b: view.Build<Msg>) {
+    let on = is_open(c)
+    kit.button(mut b, kit.Button { label: c.t(if on { lang.search.CLOSE } else { lang.search.OPEN }), tone: .Bare, icon: "search", words: false, keys: c.key_name(c.combo("f", false)), flags: if on { view.EXPANDED } else { 0 } }, Msg.Flip)
+}
+
+pub fn draw(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
+    let all = scopes(c)
+    let names: Vec<kit.Tab> = []
+    let at: u64 = 0
+    for i in 0..all.len() {
+        names.push(kit.Tab { label: c.t(match all[i] { .Room => lang.search.ROOM, .Server => lang.search.SERVER, .Directs => lang.search.DIRECTS }) })
+        if all[i] == s.scope_now(c) { at = i }
+    }
+    b.enter(view.Node { kind: .Col, look: "find-top", key: 1 })
+    kit.tabs(mut b, c.t(lang.search.WHERE), names, at) { i => Msg.Scope(all[i]) }
+    let type_ = b.on(.Input, Msg.Type { text: "" })
+    let walk = b.on(.Walk, Msg.Walk { by: "" })
+    let take = b.on(.Take, Msg.Take)
+    kit.search_on(mut b, kit.Search { label: c.t(lang.search.OPEN), value: s.query.text.clone(), mark: FIELD, flags: view.AUTOFOCUS }, [type_, walk, take], [view.On { event: .Press, act: type_.act }])
+    draw_offers(s, c, mut b)
+    filters(s, c, mut b)
+    b.leave()
+    if s.asked.is_none() { before(s, c, mut b) } else { found(s, c, mut b) }
+}
+
+fn draw_offers(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
+    let all = offers(s, c)
+    if all.is_empty() { return }
+    b.enter(view.Node { kind: .Group, look: "find-offers", key: 2, label: c.t(lang.search.SUGGESTIONS) })
+    for i in 0..all.len() {
+        let on = b.on(.Press, Msg.Pick(i))
+        let name = match all[i] { .From(id) | .Mentions(id) => c.person_in(s.server(c), id), .Has(k) => c.t(kind_name(k)) }
+        b.enter(view.Node { kind: .Button, look: if i == s.at { "find-offer-on" } else { "find-offer" }, flags: if i == s.at { view.SELECTED } else { 0 }, key: i + 1, label: name, on: [on] })
+        match all[i] {
+            .From(id) | .Mentions(id) => person(c, s.server(c), id, mut b)
+            .Has(k) => {
+                kit.icon(mut b, kind_icon(k), 16)
+                b.words(.Para, "menu-words", c.t(kind_name(k)))
+            }
+        }
+        b.leave()
+    }
+    b.leave()
+}
+
+fn person(c: app.base.Core, server: Option<model.Id<model.Server>>, id: model.Id<model.User>, mut b: view.Build<Msg>) {
+    let name = c.person_in(server, id)
+    kit.avatar(mut b, name, id.n, 20)
+    b.words(.Para, "menu-words", name)
+}
+
+fn kind_icon(k: model.Search.Kind) -> str { match k { .File => "file", .Image => "picture", .Video => "play", .Link => "link" } }
+
+/// The filters that hold, each with a button that takes it away, and the menus for more of them.
+fn filters(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
+    let q = s.query
+    let server = s.server(c)
+    b.enter(view.Node { kind: .Group, look: "find-chips", key: 3, label: c.t(lang.search.SUGGESTIONS) })
+    if q.from is .Some(id) { off(c, "${c.t(lang.search.FROM)}: ${c.person_in(server, id)}", Msg.From(.None), mut b) }
+    if q.mentions is .Some(id) { off(c, "${c.t(lang.search.MENTIONS)}: ${c.person_in(server, id)}", Msg.Mentions(.None), mut b) }
+    for k in q.has { off(c, "${c.t(lang.search.HAS)}: ${c.t(kind_name(k))}", Msg.Has(k), mut b) }
+    let days = days_of(q, c)
+    if !days.is_empty() { off(c, days, Msg.NoDays, mut b) }
+    if q.from.is_none() { people(s, c, lang.search.FROM, false, mut b) }
+    if q.mentions.is_none() { people(s, c, lang.search.MENTIONS, true, mut b) }
+    kit.menu_button(mut b, kit.Button { label: c.t(lang.search.HAS), small: true, icon: "plus" }, view.key_of("find-has")) { mut b =>
+        for k in KINDS { kit.menu_row(mut b, kit.Item { icon: kind_icon(k), label: c.t(kind_name(k)), on: .Some(q.has.contains(k)) }, Msg.Has(k)) }
+    }
+    if days.is_empty() {
+        kit.popover_button(mut b, kit.Button { label: c.t(lang.search.DATE), small: true, icon: "plus" }, view.key_of("find-days")) { mut b =>
+            b.el(.Form, "find-days") { mut b =>
+                day_field(c, lang.search.FIRST_DAY, s.first, Msg.FirstDay { text: "" }, mut b)
+                day_field(c, lang.search.LAST_DAY, s.last, Msg.LastDay { text: "" }, mut b)
+                let good = day_ok(s.first) && day_ok(s.last) && !(s.first.trim().is_empty() && s.last.trim().is_empty())
+                let on = b.on(.Press, Msg.Days)
+                let shut = b.shuts(.Press)
+                kit.button_on(mut b, kit.Button { label: c.t(lang.search.APPLY), tone: .Main, flags: if good { 0 } else { view.DISABLED } }, [on, shut])
+            }
+        }
+    }
+    b.leave()
+}
+
+fn off(c: app.base.Core, label: str, move msg: Msg, mut b: view.Build<Msg>) { kit.chip_off(mut b, label, lang.search.without(c.language, label), move msg) }
+
+fn day_ok(typed: str) -> bool { typed.trim().is_empty() || lang.read_day(typed).is_some() }
+
+fn day_field(c: app.base.Core, label: lang.Text, value: str, move msg: Msg, mut b: view.Build<Msg>) {
+    kit.field(mut b, kit.Field { label: c.t(label), value: value.clone(), hint: c.t(lang.operator.DAY_HINT), error: if day_ok(value) { .None } else { .Some(c.t(lang.operator.DAY_BAD)) }, key: view.key_of(label.de) }, move msg)
+}
+
+fn days_of(q: Query, c: app.base.Core) -> str {
+    let first = day_name(q.first, c)
+    let last = day_name(q.last, c)
+    lang.search.days(c.language, first, last)
+}
+
+fn day_name(day: Option<i64>, c: app.base.Core) -> Option<str> { if day is .Some(d) { .Some(lang.Moment.at(d * 24 * 60 * 60_000, 0).date(c.language)) } else { .None } }
+
+/// A menu of people that can be narrowed by typing.
+fn people(s: State, c: app.base.Core, label: lang.Text, mentioned: bool, mut b: view.Build<Msg>) {
+    let key = view.key_of(label.en)
+    let server = s.server(c)
+    kit.menu_button(mut b, kit.Button { label: c.t(label), small: true, icon: "plus" }, key) { mut b =>
+        let typed = b.filters(key)
+        let more: Vec<view.More> = [.Typing { kind: "search" }]
+        b.leaf(view.Node { kind: .Field, look: "menu-find", text: b.filter(key), label: c.t(lang.search.PERSON), hint: c.t(lang.search.PERSON), more: move more, flags: view.AUTOFOCUS, on: [typed] })
+        let all = suggested(c, server, b.filter(key))
+        for id in all {
+            let on = b.on(.Press, if mentioned { Msg.Mentions(.Some(id)) } else { Msg.From(.Some(id)) })
+            let shut = b.shuts(.Press)
+            b.enter(view.Node { kind: .Button, look: "menu-item", key: id.n.to_u64() | 1, label: c.person_in(server, id), on: [on, shut] })
+            person(c, server, id, mut b)
+            b.leave()
+        }
+        if all.is_empty() { b.words(.Para, "menu-none", c.t(lang.search.NOBODY)) }
+    }
+}
+
+/// Nothing is looked for yet: the searches before, or what can be written.
+fn before(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
+    b.enter(view.Node { kind: .Col, look: "find-list", key: 4 })
+    if s.recent.is_empty() {
+        b.el(.Col, "state") { mut b => kit.message(mut b, "search", c.t(lang.search.NO_WORDS), c.t(lang.search.HOW)) }
+        b.leave()
+        return
+    }
+    b.words(.Heading, "set-caps", c.t(lang.search.RECENT))
+    for i in 0..s.recent.len() {
+        let on = b.on(.Press, Msg.Recent(i))
+        b.enter(view.Node { kind: .Button, look: "find-offer", key: i + 1, on: [on] })
+        kit.icon(mut b, "clock", 16)
+        b.words(.Para, "menu-words", words(s.recent[i], c))
+        b.leave()
+    }
+    kit.button(mut b, kit.Button { label: c.t(lang.search.FORGET), tone: .Bare, small: true }, Msg.Forget)
+    b.words(.Para, "find-how", c.t(lang.search.HOW))
+    b.leave()
+}
+
+/// A search on one line.
+fn words(q: Query, c: app.base.Core) -> str {
+    let out: Vec<str> = []
+    if !q.text.is_empty() { out.push(q.text.clone()) }
+    if q.from is .Some(id) { out.push("${c.t(lang.search.FROM)}: ${c.person(id)}") }
+    if q.mentions is .Some(id) { out.push("${c.t(lang.search.MENTIONS)}: ${c.person(id)}") }
+    for k in q.has { out.push("${c.t(lang.search.HAS)}: ${c.t(kind_name(k))}") }
+    let days = days_of(q, c)
+    if !days.is_empty() { out.push(days) }
+    std.text.join(out, " · ")
+}
+
+fn found(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
+    if s.wrong is .Some(r) {
+        b.el(.Col, "state") { mut b =>
+            kit.message(mut b, "warning", lang.refusal(c.language, r), "")
+            kit.button(mut b, kit.Button { label: c.t(lang.TRY_AGAIN) }, Msg.Again)
+        }
+        return
+    }
+    let first = s.loading && s.asked is .Some(q) && q.beyond.is_none()
+    if s.hits.is_empty() && s.posts.is_empty() {
+        b.el(.Col, "state") { mut b =>
+            if first { b.words(.Status, "state-text", c.t(lang.LOADING)) } else {
+                kit.message(mut b, "search", c.t(lang.search.NONE), "")
+                // The next wider place.
+                if s.scope_now(c) is .Room && c.server.is_some() { kit.button(mut b, kit.Button { label: c.t(lang.search.ON_SERVER) }, Msg.Scope(.Server)) } else if s.scope_now(c) is .Server { kit.button(mut b, kit.Button { label: c.t(lang.search.IN_DIRECTS) }, Msg.Scope(.Directs)) }
+            }
+        }
+        return
+    }
+    b.el(.Row, "find-head") { mut b =>
+        b.words(.Status, "find-count", if first { c.t(lang.LOADING) } else { lang.search.found(c.language, s.count) })
+        kit.menu_button(mut b, kit.Button { label: c.t(if s.oldest_first { lang.search.OLDEST } else { lang.search.NEWEST }), tone: .Bare, small: true, icon: "chevron" }, view.key_of("find-order")) { mut b =>
+            kit.menu_row(mut b, kit.Item { label: c.t(lang.search.NEWEST), on: .Some(!s.oldest_first), one_of: true, key: 1 }, Msg.Oldest(false))
+            kit.menu_row(mut b, kit.Item { label: c.t(lang.search.OLDEST), on: .Some(s.oldest_first), one_of: true, key: 2 }, Msg.Oldest(true))
+        }
+    }
+    b.enter(view.Node { kind: .Col, look: "find-list", key: 5 })
+    if !s.posts.is_empty() {
+        b.words(.Heading, "set-caps", c.t(lang.search.POSTS))
+        for id in s.posts {
+            let .Some(r) = c.room_at(id) else { continue }
+            let on = b.on(.Press, Msg.Post(id))
+            b.enter(view.Node { kind: .Button, look: "find-offer", key: id.n.to_u64() | 1, on: [on] })
+            kit.icon(mut b, "chat", 16)
+            b.words(.Para, "menu-words", r.name)
+            b.leave()
+        }
+    }
+    for h in s.hits { app.hits.row(mut b, c, h, Msg.Hit { room: h.room, id: h.id }) }
+    if s.more { kit.button(mut b, kit.Button { label: c.t(lang.search.MORE), flags: if s.loading { view.BUSY } else { 0 } }, Msg.More) }
+    b.leave()
+}

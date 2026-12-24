@@ -63,7 +63,7 @@ fn top(s: State, c: app.base.Core, room: model.Room, h: app.base.History, mut b:
             kit.button(mut b, kit.Button { label: c.t(lang.TRY_AGAIN), small: true, icon: "retry" }, Msg.More(x.0))
         } else if h.older { b.words(.Status, "state-text", c.t(lang.LOADING)) } else {
             kit.icon(mut b, "text-room", 24)
-            b.words(.Heading, "feed-start", lang.messages.start(c.language, room.name))
+            b.words(.Heading, "feed-start", lang.messages.start(c.language, c.room_name(room)))
         }
     }
 }

@@ -1,0 +1,58 @@
+/// The settings of a server, its rules, handing it over and deleting it.
+namespace lang.community
+
+pub const SETTINGS: lang.Text = lang.Text { de: "Servereinstellungen", en: "Server settings" }
+pub const GROUP_SERVER: lang.Text = lang.Text { de: "Server", en: "Server" }
+pub const GROUP_JOINING: lang.Text = lang.Text { de: "Beitritt", en: "Joining" }
+
+pub const GROUP_OWNER: lang.Text = lang.Text { de: "Besitz", en: "Ownership" }
+
+pub const GENERAL: lang.Text = lang.Text { de: "Allgemein", en: "General" }
+pub const IDENTITY: lang.Text = lang.Text { de: "Name und Beschreibung", en: "Name and description" }
+pub const NAME: lang.Text = lang.Text { de: "Name", en: "Name" }
+pub const ABOUT: lang.Text = lang.Text { de: "Beschreibung", en: "Description" }
+pub const ABOUT_HINT: lang.Text = lang.Text { de: "Steht auf Einladungen und im Verzeichnis.", en: "Shown on invites and in the directory." }
+pub const WELCOME: lang.Text = lang.Text { de: "Willkommenstext", en: "Welcome text" }
+pub const WELCOME_HINT: lang.Text = lang.Text { de: "Steht oben auf der Übersicht des Servers.", en: "Shown at the top of the server's overview." }
+pub const LOOK: lang.Text = lang.Text { de: "Aussehen", en: "Appearance" }
+pub const ACCENT: lang.Text = lang.Text { de: "Akzentfarbe", en: "Accent colour" }
+pub const ACCENT_THEME: lang.Text = lang.Text { de: "Wie das Farbschema", en: "Same as the colour scheme" }
+pub const ARRIVING: lang.Text = lang.Text { de: "Neue Mitglieder", en: "New members" }
+pub const GREET: lang.Text = lang.Text { de: "Beitritte melden in", en: "Announce joins in" }
+pub const GREET_NONE: lang.Text = lang.Text { de: "Nirgends", en: "Nowhere" }
+pub const ADULT: lang.Text = lang.Text { de: "Nur ab 18", en: "18 and older only" }
+pub const ADULT_HINT: lang.Text = lang.Text { de: "Mitglieder bestätigen einmal, dass sie 18 oder älter sind. So ein Server steht nicht im Verzeichnis.", en: "Members confirm once that they are 18 or older. Such a server is not in the directory." }
+
+pub const RULES: lang.Text = lang.Text { de: "Regeln", en: "Rules" }
+pub const RULES_FIELD: lang.Text = lang.Text { de: "Text der Regeln", en: "Text of the rules" }
+pub const RULES_TEXT: lang.Text = lang.Text { de: "Was auf diesem Server gilt.", en: "What applies on this server." }
+pub const MUST_ACCEPT: lang.Text = lang.Text { de: "Mitglieder müssen zustimmen", en: "Members have to accept" }
+pub const MUST_ACCEPT_HINT: lang.Text = lang.Text { de: "Bis dahin lesen sie nur.", en: "Until then they only read." }
+pub const ASK_AGAIN: lang.Text = lang.Text { de: "Alle erneut zustimmen lassen", en: "Ask everybody again" }
+pub const ASK_AGAIN_TEXT: lang.Text = lang.Text { de: "Alle Mitglieder außer dir lesen nur, bis sie den Regeln erneut zugestimmt haben.", en: "All members except you only read until they have accepted the rules again." }
+pub const ASKED_AGAIN: lang.Text = lang.Text { de: "Alle Mitglieder werden erneut gefragt.", en: "All members are asked again." }
+pub const RULES_OPEN: lang.Text = lang.Text { de: "Stimme den Regeln zu, um hier mitzumachen.", en: "Accept the rules to take part here." }
+pub const READ_RULES: lang.Text = lang.Text { de: "Regeln lesen", en: "Read the rules" }
+pub const ACCEPT: lang.Text = lang.Text { de: "Zustimmen", en: "Accept" }
+
+pub const APPROVAL: lang.Text = lang.Text { de: "Freigabe", en: "Approval" }
+pub const ASKS: lang.Text = lang.Text { de: "Neue Mitglieder freigeben", en: "Approve new members" }
+pub const ASKS_HINT: lang.Text = lang.Text { de: "Wer über einen Link kommt, stellt eine Anfrage. Deine eigenen Links und die von Moderatoren lassen direkt herein.", en: "Whoever comes with a link sends a request. Your own links and those of moderators let people in directly." }
+pub const QUESTION: lang.Text = lang.Text { de: "Frage an neue Mitglieder", en: "Question for new members" }
+pub const QUESTION_HINT: lang.Text = lang.Text { de: "Steht über dem Feld der Anfrage.", en: "Shown above the field of the request." }
+pub const MUST_ANSWER: lang.Text = lang.Text { de: "Antwort ist Pflicht", en: "An answer is required" }
+
+pub const DANGER: lang.Text = lang.Text { de: "Gefahrenzone", en: "Danger zone" }
+pub const TRANSFER: lang.Text = lang.Text { de: "Server übergeben", en: "Hand over the server" }
+pub const TRANSFER_TEXT: lang.Text = lang.Text { de: "Der Server gehört dann jemand anderem. Zurückgeben kann ihn dir nur diese Person.", en: "The server then belongs to somebody else. Only that person can give it back." }
+pub const TRANSFER_TO: lang.Text = lang.Text { de: "Neuer Besitzer", en: "New owner" }
+pub const DELETE: lang.Text = lang.Text { de: "Server löschen", en: "Delete server" }
+pub const DELETE_TEXT: lang.Text = lang.Text { de: "Alle Kanäle, Nachrichten, Dateien und Mitgliedschaften gehen für immer verloren.", en: "All channels, messages, files and memberships are lost for good." }
+pub const TYPE_NAME: lang.Text = lang.Text { de: "Name des Servers zur Bestätigung", en: "Server name to confirm" }
+pub const LEAVING: lang.Text = lang.Text { de: "Server verlassen", en: "Leave server" }
+
+pub const LAYOUT: lang.Text = lang.Text { de: "Aufbau", en: "Layout" }
+pub const GREET_HIDDEN: lang.Text = lang.Text { de: "Nicht alle sehen diesen Kanal.", en: "Not everybody sees this channel." }
+
+pub fn type_name(l: model.Language, name: str) -> str { match l { .German => "Schreibe „$name“, um fortzufahren.", .English => "Type “$name” to go on." } }
+pub fn transfer_title(l: model.Language, name: str, to: str) -> str { match l { .German => "„$name“ an $to übergeben?", .English => "Hand over “$name” to $to?" } }

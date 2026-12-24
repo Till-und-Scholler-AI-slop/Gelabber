@@ -12,7 +12,13 @@ pub fn Fake.sit(mut f: Fake, who: model.Id<model.User>, room: model.Id<model.Roo
             }
         }
     }
-    f.seat_down(model.Seat { id: model.Id<model.Seat> { n: f.id() }, room, user: who }, state)
+    f.seat_down(model.Seat { id: model.Id<model.Seat> { n: f.seat_id() }, room, user: who }, state)
+}
+
+/// Media packets name a seat by a small number, so seats count for themselves.
+fn Fake.seat_id(mut f: Fake) -> i64 {
+    f.seats += 1
+    f.seats
 }
 
 fn Fake.is_our_seat(f: Fake, seat: model.Seat) -> bool { f.seat is .Some(s) && s.id == seat.id }
@@ -249,7 +255,7 @@ fn Fake.call_act(mut f: Fake, me: model.Id<model.User>, c: model.Call.Command) -
             f.law_at(room, me)?.check(.Join { inside: inside.len(), moved: false, back: inside.contains(me) }, f.now_ms)?
             let rights = f.seat_rights(room, me)?
             for s in f.seats_of(me) { if alone || leaving == .Some(s.id) { f.rise(s, if alone { .Elsewhere } else { .Moved }) } }
-            let seat = model.Seat { id: model.Id<model.Seat> { n: f.id() }, room, user: me }
+            let seat = model.Seat { id: model.Id<model.Seat> { n: f.seat_id() }, room, user: me }
             // The ticket names the seat, so that `engine` finds it.
             return .Call(.Seat { seat: seat.clone(), rights, join: model.Call.Join { ticket: std.json.encode(seat), udp: 1, hashes: [], certificates: "" } })
         }

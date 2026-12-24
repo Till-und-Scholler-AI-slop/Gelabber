@@ -12,6 +12,7 @@ pub struct State {
     moderation: app.moderation.State = app.moderation.State {}
     reports: app.reports.State = app.reports.State {}
     notify: app.notify.State = app.notify.State {}
+    search: app.search.State = app.search.State {}
     parts: app.parts.State = app.parts.State {}
     desktop: app.desktop.State = app.desktop.State {}
     settings: app.settings.State = app.settings.State {}
@@ -34,6 +35,7 @@ pub enum Msg {
     Moderation(app.moderation.Msg)
     Reports(app.reports.Msg)
     Notify(app.notify.Msg)
+    Search(app.search.Msg)
     Parts(app.parts.Msg)
     Desktop(app.desktop.Msg)
     Settings(app.settings.Msg)
@@ -88,6 +90,7 @@ impl view.Typed for Msg {
             .Moderation(x) => .Moderation(view.Typed.with_text(move x, text))
             .Reports(x) => .Reports(view.Typed.with_text(move x, text))
             .Notify(x) => .Notify(view.Typed.with_text(move x, text))
+            .Search(x) => .Search(view.Typed.with_text(move x, text))
             .Parts(x) => .Parts(view.Typed.with_text(move x, text))
             .Desktop(x) => .Desktop(view.Typed.with_text(move x, text))
             .Settings(x) => .Settings(view.Typed.with_text(move x, text))
@@ -117,6 +120,7 @@ pub fn update(mut s: State, move m: Msg) {
         .Moderation(x) => app.moderation.update(mut s.moderation, move x, mut s.core)
         .Reports(x) => app.reports.update(mut s.reports, move x, mut s.core)
         .Notify(x) => app.notify.update(mut s.notify, move x, mut s.core)
+        .Search(x) => app.search.update(mut s.search, move x, mut s.core)
         .Parts(x) => app.parts.update(mut s.parts, move x, mut s.core)
         .Desktop(x) => app.desktop.update(mut s.desktop, move x, mut s.core)
         .Settings(x) => app.settings.update(mut s.settings, move x, mut s.core)
@@ -173,6 +177,7 @@ pub fn hear(mut s: State) {
             app.messages.hear(mut s.messages, n, mut s.core)
             app.calls.hear(mut s.calls, n, mut s.core)
             app.notify.hear(mut s.notify, n, mut s.core)
+            app.search.hear(mut s.search, n, mut s.core)
             app.desktop.hear(mut s.desktop, n, mut s.core)
             app.whiteboard.hear(mut s.whiteboard, n, mut s.core)
             app.roles.hear(mut s.roles, n, mut s.core)
@@ -188,14 +193,6 @@ pub fn hear(mut s: State) {
 /// What the frame itself does with a piece of news.
 fn own_news(mut s: State, n: app.base.News) {
     match n {
-        .Started | .Went => {
-            // The invite is a question over the place where the person is.
-            let asked: Option<str> = if s.core.place is .Invite { code } { .Some(code.clone()) } else { .None }
-            if s.core.session is .In && move asked is .Some(code) {
-                s.core.turn(.Start)
-                app.servers.update(mut s.servers, .Invite(.Follow { code }), mut s.core)
-            }
-        }
         .Find => s.finder = .Some(Finder {})
         .SignedOut => s.finder = .None
         _ => {}
@@ -208,6 +205,7 @@ struct Found { of: By, it: app.base.Section }
 @derive(Copy, Eq, Show)
 enum By {
     Settings
+    Servers
     Calls
     Notify
     Roles
@@ -222,6 +220,7 @@ enum By {
 fn sections(s: State, of: app.base.Area) -> Vec<Found> {
     let out: Vec<Found> = []
     for x in app.settings.sections(s.core, of) { out.push(Found { of: .Settings, it: x.clone() }) }
+    for x in app.servers.sections(s.core, of) { out.push(Found { of: .Servers, it: x.clone() }) }
     for x in app.calls.sections(s.core, of) { out.push(Found { of: .Calls, it: x.clone() }) }
     for x in app.notify.sections(s.core, of) { out.push(Found { of: .Notify, it: x.clone() }) }
     for x in app.roles.sections(s.core, of) { out.push(Found { of: .Roles, it: x.clone() }) }
@@ -237,6 +236,7 @@ fn sections(s: State, of: app.base.Area) -> Vec<Found> {
 fn draw_section(s: State, by: By, of: app.base.Area, key: str, mut b: view.Build<Msg>) {
     match by {
         .Settings => b.part({ move x => Msg.Settings(move x) }) { mut b => app.settings.draw_section(s.settings, s.core, key, mut b) }
+        .Servers => b.part({ move x => Msg.Servers(move x) }) { mut b => app.servers.draw_section(s.servers, s.core, key, mut b) }
         .Calls => b.part({ move x => Msg.Calls(move x) }) { mut b => app.calls.draw_section(s.calls, s.core, mut b) }
         .Notify => b.part({ move x => Msg.Notify(move x) }) { mut b => app.notify.draw_section(s.notify, s.core, key, mut b) }
         .Roles => b.part({ move x => Msg.Roles(move x) }) { mut b => app.roles.draw_section(s.roles, s.core, key, mut b) }
@@ -251,6 +251,7 @@ fn draw_section(s: State, by: By, of: app.base.Area, key: str, mut b: view.Build
 /// Whether anybody has something typed that is not stored.
 fn draft(s: State) -> app.base.Draft {
     let all: Vec<app.base.Draft> = [
+        app.servers.draft(s.servers)
         app.roles.draft(s.roles)
         app.moderation.draft(s.moderation)
         app.settings.draft(s.settings)
@@ -270,6 +271,7 @@ pub fn shortcuts(s: State) -> Vec<app.base.Short<Msg>> {
     for x in app.messages.shortcuts(s.messages, s.core) { out.push(app.base.Short<Msg> { key: x.key.clone(), what: x.what.clone(), msg: .Messages(x.msg.clone()), anywhere: x.anywhere }) }
     for x in app.calls.shortcuts(s.calls, s.core) { out.push(app.base.Short<Msg> { key: x.key.clone(), what: x.what.clone(), msg: .Calls(x.msg.clone()) }) }
     for x in app.notify.shortcuts(s.notify, s.core) { out.push(app.base.Short<Msg> { key: x.key.clone(), what: x.what.clone(), msg: .Notify(x.msg.clone()), anywhere: x.anywhere }) }
+    for x in app.search.shortcuts(s.search, s.core) { out.push(app.base.Short<Msg> { key: x.key.clone(), what: x.what.clone(), msg: .Search(x.msg.clone()), anywhere: x.anywhere }) }
     for x in app.parts.shortcuts(s.parts, s.core) { out.push(app.base.Short<Msg> { key: x.key.clone(), what: x.what.clone(), msg: .Parts(x.msg.clone()), anywhere: x.anywhere }) }
     out
 }
@@ -303,6 +305,8 @@ pub fn looks() -> Vec<kit.Look> {
     for l in app.reports.looks() { out.push(l.clone()) }
     for l in app.notify.looks() { out.push(l.clone()) }
     for l in app.files.looks() { out.push(l.clone()) }
+    for l in app.search.looks() { out.push(l.clone()) }
+    for l in app.hits.looks() { out.push(l.clone()) }
     for l in app.parts.looks() { out.push(l.clone()) }
     for l in app.whiteboard.looks() { out.push(l.clone()) }
     for l in app.settings.looks() { out.push(l.clone()) }

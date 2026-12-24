@@ -1,0 +1,113 @@
+/// The public list of servers.
+namespace srv.servers
+
+priv const JOINS_AN_HOUR: srv.live.Rate = srv.live.Rate { most: 10, per_ms: srv.live.HOUR_MS }
+priv const FINDS_A_MINUTE: srv.live.Rate = srv.live.Rate { most: 60, per_ms: srv.live.MINUTE_MS }
+
+@derive(sql.Row)
+priv struct DelistedRow { server: model.Id<model.Server>, reason: str, until_ms: i64 }
+
+pub fn handle_found(mut w: srv.live.World, who: srv.live.Actor, move cmd: model.Found.Command) -> srv.live.Answer needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    if !w.settings.directory { fail .Missing }
+    match cmd {
+        .Find { text, tongue, theme, after } => {
+            if model.length(text) > model.FIND_MOST { fail .Bad { field: .Text, why: .Long } }
+            w.limit("directory", "${who.user.n}", FINDS_A_MINUTE)?
+            .Yes(.Found(find(w, who, text, tongue, theme, after)?))
+        }
+        .Look { server } => {
+            need_found(w, who, server)?
+            let .Some(c) = w.servers.get_view(server) else { fail .Missing }
+            let .Some(f) = found_of(who, c) else { fail .Missing }
+            .Yes(.Found(.Server(f)))
+        }
+        .Join { server } => {
+            if srv.live.is_member(w, who.user, server) { return .Yes(.Found(.In(server))) }
+            need_found(w, who, server)?
+            let .Some(c) = w.servers.get_view(server) else { fail .Missing }
+            let open = c.server.listing is .Some(l) && l.open
+            if srv.live.check_entry(w, who.user, server, false)? == .AsksToJoin || !open { fail .Denied(.AsksFirst) }
+            w.limit("join", "${who.user.n}", JOINS_AN_HOUR)?
+            admit(mut w, who.user, server, [], .Directory)?
+            .Yes(.Found(.In(server)))
+        }
+        .Standing { server } => {
+            let _ = srv.live.need_server(w, who, server, .Manage)?
+            let d: Option<model.Delisted> = .None
+            if taken_out()?.lookup(server) is .Some(x) { d = .Some(x) }
+            .Yes(.Found(.Standing(d)))
+        }
+    }
+}
+
+/// The servers that the operator took out, for now or for good.
+priv fn taken_out() -> Map<model.Id<model.Server>, model.Delisted> needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let out: Map<model.Id<model.Server>, model.Delisted> = Map.new()
+    let now = srv.live.now_ms()
+    for r in sql"SELECT server, reason, until_ms FROM delisted".query_as<DelistedRow>()? {
+        if r.until_ms > now { out.insert(r.server, model.Delisted { reason: r.reason.clone(), until_ms: r.until_ms }) }
+    }
+    out
+}
+
+/// For the operator. None puts it back.
+pub fn delist(server: model.Id<model.Server>, d: Option<model.Delisted>) needs { sql.Db } fails { sql.Error } {
+    let _ = match d {
+        .None => sql"DELETE FROM delisted WHERE server = $server".exec()?
+        .Some(x) => sql"INSERT INTO delisted(server, reason, until_ms) VALUES($server, ${x.reason}, ${x.until_ms}) ON CONFLICT(server) DO UPDATE SET reason = excluded.reason, until_ms = excluded.until_ms".exec()?
+    }
+}
+
+/// None unless strangers may see it.
+priv fn found_of(who: srv.live.Actor, c: srv.live.Community) -> Option<model.Found> {
+    let s = c.server
+    let .Some(listing) = s.listing.clone() else { return .None }
+    if s.adult || c.board.safety.closed { return .None }
+    .Some(model.Found {
+        server: s.id, name: s.name.clone(), about: s.about.clone(), picture: s.picture, banner: s.banner, accent: s.accent, members: people_in(c)
+        asks: s.asks || !listing.open, question: s.question.clone(), must_answer: s.must_answer, inside: c.members.contains(who.user), listing
+    })
+}
+
+/// Members who are people. Bots do not count.
+priv fn people_in(c: srv.live.Community) -> i64 {
+    let n: i64 = 0
+    for m in c.members.values_view() { if !m.is.bot { n += 1 } }
+    n
+}
+
+/// Refuses unless this person finds the server in the directory.
+priv fn need_found(w: srv.live.World, who: srv.live.Actor, server: model.Id<model.Server>) needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    let .Some(c) = w.servers.get_view(server) else { fail .Missing }
+    if !w.settings.directory || found_of(who, c) is .None || taken_out()?.contains(server) { fail .Missing }
+}
+
+priv fn find(w: srv.live.World, who: srv.live.Actor, text: str, tongue: Option<str>, theme: Option<model.Subject>, after: u64) -> model.Found.Reply needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let out = taken_out()?
+    let words = std.text.lower(text.trim())
+    let hits: Vec<model.Found> = []
+    let tongues = Vec.filled(model.TONGUES.len(), 0u64)
+    let themes = Vec.filled(model.SUBJECTS.len(), 0u64)
+    for c in w.servers.values_view() {
+        if out.contains(c.server.id) { continue }
+        if !words.is_empty() && !std.text.lower(c.server.name).contains(words) && !std.text.lower(c.server.about).contains(words) { continue }
+        let .Some(f) = found_of(who, c) else { continue }
+        let speaks = tongue is .None || tongue is .Some(t) && t == f.listing.tongue
+        let about = theme is .None || theme is .Some(t) && t == f.listing.theme
+        if about && model.TONGUES.find_index({ t => t == f.listing.tongue }) is .Some(i) { tongues[i] += 1 }
+        if speaks && model.SUBJECTS.find_index({ t => t == f.listing.theme }) is .Some(i) { themes[i] += 1 }
+        if speaks && about { hits.push(f) }
+    }
+    hits.sort_by { a, b => b.members.cmp(a.members).then(a.server.cmp(b.server)) }
+    let all = std.num.min(hits.len(), model.FOUND_MOST)
+    let first = std.num.min(after, all)
+    .Found { servers: hits.slice(first, std.num.min(first + model.FOUND_PAGE, all)), all, tongues, themes }
+}
+
+priv fn check_listing(w: srv.live.World, s: model.Server, l: model.Listing) needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    if !w.settings.directory || taken_out()?.contains(s.id) { fail .Missing }
+    if s.adult { fail .Bad { field: .Room, why: .Wrong } }
+    if !model.TONGUES.any({ t => t == l.tongue }) { fail .Bad { field: .Text, why: .Wrong } }
+    if !l.tag.is_empty() || !l.tag_icon.is_empty() { model.check_tag(l.tag)? }
+    if model.length(l.tag_icon) > 16 { fail .Bad { field: .Text, why: .Long } }
+}

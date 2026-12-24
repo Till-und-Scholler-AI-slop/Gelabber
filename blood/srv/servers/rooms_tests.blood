@@ -1,0 +1,204 @@
+namespace srv.servers
+
+priv fn add(mut s: srv.live.Stage, kind: model.RoomKind, name: str, parent: Option<model.Id<model.Room>>, changes: Vec<model.Room.Change>) -> model.Id<model.Room> needs { sql.Db, std.sys.Clock, std.sys.Random } fails { model.Refusal } {
+    let till = s.till.clone()
+    let server = s.server
+    let key = "add${s.world.new_id<model.Room>().n}"
+    let .Yes(.Server(.Added(id))) = ask(mut s, till, .Server(.AddRoom { key, server, kind, name: name.clone(), parent, changes: changes.clone() }))? else { fail .Broken }
+    id
+}
+
+priv fn change(room: model.Id<model.Room>, changes: Vec<model.Room.Change>) -> model.Command { .Server(.ChangeRoom { room, changes: changes.clone() }) }
+
+priv fn at(s: srv.live.Stage, room: model.Id<model.Room>) -> model.Room { s.world.rooms.get_cloned(room) ?? model.Room { id: room, kind: .Post, name: "gone" } }
+
+priv fn move_it(room: model.Id<model.Room>, parent: Option<model.Id<model.Room>>, before: Option<model.Id<model.Room>>) -> model.Command { .Server(.MoveRoom { room, parent, before }) }
+
+priv fn yes(server: model.Id<model.Server>, room: model.Id<model.Room>, warning: model.Warning) -> model.Command { .Server(.Confirm { server, room: .Some(room), warning }) }
+
+/// The names of what stands in one row, in its order.
+priv fn row(s: srv.live.Stage, of: model.Room) -> str { std.text.join(names(s.world.rooms_of(s.server).filter({ r => beside(r, of) })), " ") }
+
+test "a new channel begins with the lists of its category, and the creator's own ones win" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = open()?
+        let rafi = s.rafi.clone()
+        let crew = s.role("Crew", [.SendMessages], [])?
+        let list = Option<model.Admits>.Some(model.Admits { roles: [crew] })
+        let category = add(mut s, .Category, "Crew only", .None, [.SeenBy(list.clone())])?
+        let plain = add(mut s, .Text, "crew", .Some(category), [])?
+        assert at(s, plain).seen_by == list && at(s, plain).used_by is .None && !srv.live.sees(s.world, rafi.user, plain)
+        let open_one = add(mut s, .Text, "news", .Some(category), [.SeenBy(.None), .UsedBy(list.clone()), .Topic(" What *happens* "), .Warning(.Spoiler)])?
+        assert at(s, open_one).seen_by is .None && at(s, open_one).used_by == list && at(s, open_one).topic == "What *happens*" && at(s, open_one).warning == .Spoiler
+        // Later changes of the category stay with the category.
+        let till = s.till.clone()
+        let _ = ask(mut s, till, change(category, [.SeenBy(.None), .Name("Everyone")]))?
+        assert at(s, plain).seen_by == list && at(s, category).name == "Everyone"
+    }
+}
+
+test "a channel is renamed and described by whoever manages channels and sees it" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = open()?
+        let till = s.till.clone()
+        let rafi = s.rafi.clone()
+        let eva = s.eva.clone()
+        let text = s.text
+        let voice = s.voice
+        assert (try ask(mut s, rafi, change(text, [.Name("mine")]))) == .Err(.Denied(.Lacks(.ManageChannels)))
+        assert (try ask(mut s, eva, change(text, [.Name("mine")]))) == .Err(.Missing)
+        let _ = s.role("Builder", [.ManageChannels], [rafi.clone()])?
+        let _ = s.heard(till)?
+        assert ask(mut s, rafi, change(text, [.Name("#Big  News_"), .Topic("x")]))? == .Yes(.Done)
+        assert at(s, text).name == "big-news"
+        assert s.heard(till)? == [.Server(.Room(at(s, text)))]
+        // The same once more is no news.
+        assert ask(mut s, rafi, change(text, [.Name("big-news")]))? == .Yes(.Done)
+        assert s.heard(till)?.is_empty()
+        s.limit(text, [], [])?
+        assert (try ask(mut s, rafi, change(text, [.Name("mine")]))) == .Err(.Missing)
+        for (room, c, no) in [
+            (text, model.Room.Change.Name(" - "), model.Refusal.Bad { field: .Name, why: .Empty })
+            (text, .Topic("x".repeat(1025)), .Bad { field: .Text, why: .Long })
+            (voice, .Topic("x"), .Bad { field: .Text, why: .Wrong })
+            (text, .SeenBy(.Some(model.Admits { people: [eva.user] })), .Bad { field: .Roles, why: .Wrong })
+            (text, .SeenBy(.Some(model.Admits { roles: [model.Id<model.Role> { n: 1 }] })), .Bad { field: .Roles, why: .Wrong })
+            (text, .UsedBy(.Some(model.Admits { people: [rafi.user] })), .Bad { field: .Roles, why: .Wrong })
+        ] { assert (try ask(mut s, till, change(room, [c.clone()]))) == .Err(no.clone()) }
+        let _ = ask(mut s, till, change(text, [.SeenBy(.Some(model.Admits { people: [rafi.user] }))]))?
+        assert srv.live.sees(s.world, rafi.user, text)
+    }
+}
+
+test "a room that a starter made keeps no fixed name until somebody renames it" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = open()?
+        let eva = s.eva.clone()
+        let .Yes(.Server(.Created(id))) = ask(mut s, eva, .Server(.Create { key: "k", name: "New" }))? else { assert false }
+        let general = s.world.rooms_of(id)[1].clone()
+        assert general.starter == .Some(.General)
+        let _ = ask(mut s, eva, change(general.id, [.Topic("Hello")]))?
+        assert at(s, general.id).starter == .Some(.General)
+        let _ = ask(mut s, eva, change(general.id, [.Name("general")]))?
+        assert at(s, general.id).starter is .None
+    }
+}
+
+test "a layout makes roles, categories and channels with their lists, and a wrong one makes nothing" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = open()?
+        let eva = s.eva.clone()
+        let rooms = [
+            model.Layout.Room { kind: .Category, name: "Club" }
+            model.Layout.Room { kind: .Text, name: "board", parent: .Some(0), seen_by: .Some([1]) }
+            model.Layout.Room { kind: .Forum, name: "photos", parent: .Some(0), gallery: true, topic: "Only pictures" }
+            model.Layout.Room { kind: .Text, name: "all" }
+        ].to_vec()
+        let layout = model.Layout { base: model.Flags.usual(), roles: [model.Layout.Role { name: "Members", flags: model.Flags.none(), colour: 3 }, model.Layout.Role { name: "Board", flags: model.Flags.none() }], rooms }
+        let .Yes(.Server(.Created(id))) = ask(mut s, eva, .Server(.Create { key: "k", name: "Club", layout: .Some(layout.clone()) }))? else { assert false }
+        let got = s.world.rooms_of(id)
+        let .Some(c) = s.world.servers.get_view(id) else { assert false }
+        assert names(got) == ["Club", "board", "photos", "all"] && got[2].gallery && got[2].topic == "Only pictures" && got[1].parent == .Some(got[0].id)
+        assert c.board.roles.len() == 2 && c.board.roles[0].colour == 3 && got[1].seen_by == .Some(model.Admits { roles: [c.board.roles[1].id] })
+        // Who joins is greeted where everybody can read it.
+        assert c.server.greet == .Some(got[3].id)
+        let count = s.world.servers.len()
+        for bad in [
+            model.Layout { rooms: [model.Layout.Room { kind: .Text, name: "x", parent: .Some(0) }], ..layout.clone() }
+            model.Layout { rooms: [model.Layout.Room { kind: .Text, name: "x", seen_by: .Some([2]) }], ..layout.clone() }
+            model.Layout { rooms: [model.Layout.Room { kind: .Direct, name: "x" }], ..layout.clone() }
+            model.Layout { rooms: [model.Layout.Room { kind: .Text, name: "x" }, model.Layout.Room { kind: .Text, name: "" }], ..layout.clone() }
+            model.Layout { base: model.Flags.all(), ..layout.clone() }
+        ] { assert (try ask(mut s, eva, .Server(.Create { key: "bad", name: "Club", layout: .Some(bad.clone()) }))).is_err() }
+        assert s.world.servers.len() == count
+    }
+}
+
+test "channels move within a category, between categories and out of them, categories among themselves" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = open()?
+        let till = s.till.clone()
+        let rafi = s.rafi.clone()
+        let one = add(mut s, .Category, "One", .None, [])?
+        let two = add(mut s, .Category, "Two", .None, [])?
+        let a = add(mut s, .Text, "a", .Some(one), [])?
+        let b = add(mut s, .Voice, "b", .Some(one), [])?
+        let c = add(mut s, .Text, "c", .Some(one), [.SeenBy(.Some(model.Admits {}))])?
+        let d = add(mut s, .Text, "d", .Some(two), [])?
+        let _ = ask(mut s, till, move_it(c, .Some(one), .Some(a)))?
+        assert row(s, at(s, a)) == "c a b"
+        let _ = ask(mut s, till, move_it(a, .Some(one), .None))?
+        assert row(s, at(s, a)) == "c b a"
+        // Who sees the channel stays as it is.
+        let _ = ask(mut s, till, move_it(c, .Some(two), .Some(d)))?
+        assert row(s, at(s, d)) == "c d" && at(s, c).seen_by == .Some(model.Admits {}) && row(s, at(s, a)) == "b a"
+        // Outside of categories text and voice channels stand apart.
+        let _ = ask(mut s, till, move_it(a, .None, .Some(s.text)))?
+        assert row(s, at(s, a)) == "a general"
+        assert (try ask(mut s, till, move_it(a, .None, .Some(s.voice)))) == .Err(.Bad { field: .Room, why: .Wrong })
+        let _ = ask(mut s, till, move_it(two, .None, .Some(one)))?
+        assert row(s, at(s, one)) == "Two One"
+        assert (try ask(mut s, till, move_it(two, .Some(one), .None))) == .Err(.Bad { field: .Room, why: .Wrong })
+        assert (try ask(mut s, till, move_it(a, .Some(b), .None))) == .Err(.Bad { field: .Room, why: .Wrong })
+        assert (try ask(mut s, rafi, move_it(a, .Some(one), .None))) == .Err(.Denied(.Lacks(.ManageChannels)))
+        // Nobody hears of a move that moves nothing.
+        let _ = s.heard(rafi)?
+        let _ = ask(mut s, till, move_it(two, .None, .Some(one)))?
+        assert s.heard(rafi)?.is_empty()
+    }
+}
+
+test "a category is deleted without its channels, a channel with everything in it" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = open()?
+        let till = s.till.clone()
+        let rafi = s.rafi.clone()
+        let server = s.server
+        let one = add(mut s, .Category, "One", .None, [])?
+        let a = add(mut s, .Text, "a", .Some(one), [])?
+        let _ = ask(mut s, till, .Server(.Change { server, changes: [.Greet(.Some(a))] }))?
+        assert (try ask(mut s, rafi, .Server(.DeleteRoom { room: a }))) == .Err(.Denied(.Lacks(.ManageChannels)))
+        let _ = ask(mut s, till, .Server(.DeleteRoom { room: one }))?
+        assert at(s, a).parent is .None && !s.world.rooms.contains(one)
+        let _ = s.heard(rafi)?
+        let _ = ask(mut s, till, .Server(.DeleteRoom { room: a }))?
+        assert s.heard(rafi)?.any({ e => e == .Server(.RoomGone(a)) })
+        let .Some(c) = s.world.servers.get_view(server) else { assert false }
+        assert c.server.greet is .None
+        assert srv.live.buried()?.contains(a)
+        s.world = srv.live.World.open(srv.live.Settings {})?
+        assert !s.world.rooms.contains(a) && s.world.rooms_of(server).len() == 2
+    }
+}
+
+test "a warning is confirmed once per person, a stronger one again, and 18+ includes Spoiler" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = open()?
+        let till = s.till.clone()
+        let rafi = s.rafi.clone()
+        let eva = s.eva.clone()
+        let server = s.server
+        let text = s.text
+        assert !s.world.is_veiled(rafi.user, text)?
+        let _ = ask(mut s, till, change(text, [.Warning(.Spoiler)]))?
+        assert s.world.is_veiled(rafi.user, text)? && s.world.is_veiled(till.user, text)?
+        assert (try ask(mut s, rafi, yes(server, text, .Adult))) == .Err(.Bad { field: .Room, why: .Wrong })
+        let _ = s.heard(rafi)?
+        assert ask(mut s, rafi, yes(server, text, .Spoiler))? == .Yes(.Done)
+        assert s.heard(rafi)? == [.Server(.Confirmed(model.Confirmed { server, room: .Some(text), warning: .Spoiler }))]
+        assert !s.world.is_veiled(rafi.user, text)? && s.world.is_veiled(till.user, text)?
+        let _ = ask(mut s, till, change(text, [.Warning(.Adult)]))?
+        assert s.world.is_veiled(rafi.user, text)?
+        assert (try ask(mut s, rafi, yes(server, text, .Spoiler))) == .Err(.Bad { field: .Room, why: .Wrong })
+        let _ = ask(mut s, rafi, yes(server, text, .Adult))?
+        let _ = ask(mut s, till, change(text, [.Warning(.Spoiler)]))?
+        assert !s.world.is_veiled(rafi.user, text)?
+        // The whole server is a warning of its own.
+        let _ = ask(mut s, till, .Server(.Change { server, changes: [.Adult(true)] }))?
+        assert s.world.is_veiled(rafi.user, text)?
+        let _ = ask(mut s, rafi, .Server(.Confirm { server, room: .None, warning: .Adult }))?
+        assert !s.world.is_veiled(rafi.user, text)?
+        assert start(s.world, rafi)?.confirmed.len() == 2
+        assert (try ask(mut s, eva, yes(server, text, .Spoiler))) == .Err(.Missing)
+    }
+}

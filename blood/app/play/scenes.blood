@@ -7,6 +7,8 @@ pub enum Step {
     Type { into: str, text: str }
     /// The right mouse button on the message with this text.
     Menu { on: str }
+    /// The same on the control with this name.
+    Context { on: str }
     /// Scrolls the conversation up by about three screens.
     Up
 }
@@ -58,6 +60,29 @@ pub fn scenes() -> Vec<str> {
         "app"
         "app-update"
         "app-offer"
+        "rooms"
+        "room-menu"
+        "copy-room"
+        "room-settings"
+        "veil"
+        "server-menu"
+        "server-general"
+        "server-rules"
+        "server-danger"
+        "server-delete"
+        "rules"
+        "requests"
+        "decided"
+        "invites"
+        "directory"
+        "discover"
+        "discover-none"
+        "ask"
+        "my-requests"
+        "invite-page"
+        "invite-gone"
+        "overview"
+        "overview-new"
         "settings"
         "settings-list"
         "members"
@@ -150,6 +175,10 @@ pub fn scenes() -> Vec<str> {
         "settings-notify"
         "inbox"
         "inbox-mentions"
+        "search"
+        "search-filters"
+        "search-days"
+        "search-none"
         "call-pictures"
         "call-live"
         "call-camera"
@@ -177,6 +206,9 @@ priv fn address(name: str, entry: i64) -> str {
         "keys" => "/settings/keys"
         "advanced" => "/settings/advanced"
         "lost" => "/quatsch"
+        "discover" | "ask" | "my-requests" => "/discover"
+        "discover-none" => "/discover?find=Pferde"
+        "invite-gone" => "/invite/aaaaaaaaaaaa"
         _ => "/"
     }
 }
@@ -217,7 +249,7 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
         s.fake.write_status(s.lounge, "Wir planen den Samstag")
         for x in s.fake.rooms.clone() { if x.id == s.lounge { s.fake.put_room(model.Room { most: 12, ..x.clone() }) } }
     }
-    if name == "unread" || name == "settings-notify" || name.starts_with("inbox") { s.leave_unread() }
+    if name == "unread" || name == "settings-notify" || name.starts_with("inbox") || name.starts_with("search") { s.leave_unread() }
     if name == "unread-many" {
         s.fill(200)
         s.fake.read(s.plans, s.fake.messages[s.fake.messages.len() - 60].id)
@@ -230,10 +262,25 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
         let id = s.fake.add_person("Jule", "jule")
         s.fake.me = .Some(id)
     }
+    if name.starts_with("room") || name == "copy-room" || name == "veil" { s.furnish() }
+    if name == "directory" || name.starts_with("discover") || name == "ask" || name == "my-requests" { s.publish() }
+    if name == "requests" || name == "decided" { s.queue() }
+    if name == "invites" { for n in [1i64, 24, 168] { let _ = s.fake.add_invite(s.sofa, if n == 24 { s.mira } else { s.rafi }, model.Invite.Terms { hours: .Some(n), uses: if n == 1 { .Some(5) } else { .None } }) } }
+    if name == "overview" { s.miss() }
+    if name == "invite-page" {
+        s.queue()
+        let id = s.fake.add_person("Kim", "kim")
+        s.fake.me = .Some(id)
+    }
+    if name == "rules" {
+        s.fake.me = .Some(s.mira)
+        for x in mut s.fake.servers { if x.id == s.sofa { x.rules = "1. Seid nett zueinander.\n2. Keine Werbung.\n3. Was hier geschrieben wird, bleibt hier." } }
+        s.fake.hold(s.sofa, [model.Hold { user: s.mira, rules_open: true }])
+    }
     if name == "notice" || name == "operator-notice" { s.fake.contact.notice = .Some(model.Notice { id: model.Id<model.Notice> { n: 1 }, kind: .Maintenance, german: "Wir spielen ein Update ein. Anrufe brechen kurz ab und verbinden sich wieder.", english: "We are installing an update. Calls drop for a moment and reconnect.", starts_ms: .Some(NOW + 6 * 3_600_000), ends_ms: .Some(NOW + 7 * 3_600_000) }) }
     if name == "official" { officials(mut s.fake) }
     if name.starts_with("feedback") || name.starts_with("operator") { busy_office(mut s.fake, name) }
-    let code = if name == "join-card" { s.fake.add_invite(s.sofa, s.mira, model.Invite.Terms {}).code } else { "" }
+    let code = if name == "join-card" || name == "invite-page" { s.fake.add_invite(s.sofa, s.mira, model.Invite.Terms {}).code } else { "" }
     if name.starts_with("roles") { let _ = s.roles() }
     if name == "flags" || name == "notices" || name == "server-menu" { let _ = s.reported() }
     if name == "held" {
@@ -278,6 +325,24 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
         "viewer-menu" => [.Press { name: "Bild IMG_9101.jpg" }, .Press { name: "Aktionen zum Bild" }]
         "new-server" => [.Press { name: "Server hinzufügen" }, .Type { into: "Name des Servers", text: "Spieleabend" }]
         "new-room" => [.Press { name: "Textkanal erstellen" }, .Type { into: "Name des Kanals", text: "Neue Fotos" }]
+        "room-menu" => [.Context { on: "garten" }]
+        "copy-room" => [.Context { on: "garten" }, .Press { name: "Kanal duplizieren" }]
+        "room-settings" => [.Context { on: "garten" }, .Press { name: "Kanal bearbeiten" }, .Press { name: "Allgemein" }, .Type { into: "Thema", text: "Was wo wächst, und wer gießt." }]
+        "veil" => [.Press { name: "garten" }]
+        "server-menu" => [.Press { name: "Servermenü" }]
+        "server-general" => [.Press { name: "Servermenü" }, .Press { name: "Servereinstellungen" }, .Press { name: "Allgemein" }]
+        "server-rules" => [.Press { name: "Servermenü" }, .Press { name: "Servereinstellungen" }, .Press { name: "Regeln" }, .Type { into: "Text der Regeln", text: "1. Seid nett zueinander.\n2. Keine Werbung." }, .Press { name: "Speichern" }]
+        "server-danger" => [.Press { name: "Servermenü" }, .Press { name: "Servereinstellungen" }, .Press { name: "Gefahrenzone" }]
+        "server-delete" => [.Press { name: "Servermenü" }, .Press { name: "Servereinstellungen" }, .Press { name: "Gefahrenzone" }, .Press { name: "Server löschen" }, .Type { into: "Name des Servers zur Bestätigung", text: "Sofa" }]
+        "rules" => [.Press { name: "Regeln lesen" }]
+        "requests" => [.Press { name: "Servermenü" }, .Press { name: "Beitrittsanfragen (3)" }]
+        "decided" => [.Press { name: "Servermenü" }, .Press { name: "Beitrittsanfragen (3)" }, .Press { name: "Ablehnen" }, .Press { name: "Annehmen" }, .Press { name: "Entschieden" }]
+        "invites" => [.Press { name: "Servermenü" }, .Press { name: "Servereinstellungen" }, .Press { name: "Einladungen" }]
+        "directory" => [.Press { name: "Servermenü" }, .Press { name: "Servereinstellungen" }, .Press { name: "Verzeichnis" }]
+        "ask" => [.Press { name: "Beitritt anfragen" }, .Press { name: "Anfrage senden" }]
+        "my-requests" => [.Press { name: "Beitritt anfragen" }, .Type { into: "Was machst du am liebsten?", text: "Linolschnitt." }, .Press { name: "Anfrage senden" }, .Press { name: "Meine Anfragen, 1" }]
+        "overview" => [.Press { name: "Übersicht" }]
+        "overview-new" => [.Press { name: "Server hinzufügen" }, .Type { into: "Name des Servers", text: "Spieleabend" }, .Press { name: "Erstellen" }, .Press { name: "Schließen" }]
         "talk-old" => [.Up]
         "parts-menu" => [.Press { name: "Mehr" }]
         "parts-select" => [.Press { name: "Land: Auswählen" }]
@@ -285,7 +350,7 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
         "parts-card" => [.Press { name: "Mira" }]
         "invite" => [.Press { name: "Servermenü" }, .Press { name: "Leute einladen" }]
         "join" => [.Press { name: "Server hinzufügen" }, .Press { name: "Beitreten" }]
-        "join-card" => [.Press { name: "Server hinzufügen" }, .Press { name: "Beitreten" }, .Type { into: "Einladungslink oder Code", text: code }, .Press { name: "Weiter" }]
+        "join-card" => [.Press { name: "Server hinzufügen" }, .Press { name: "Beitreten" }, .Type { into: "Einladungslink oder Code", text: code.clone() }, .Press { name: "Weiter" }]
         "theme-menu" => [.Press { name: "Mehr zu Nord" }]
         "theme-edit" => [.Press { name: "Neues Theme" }]
         "theme-color" => [.Press { name: "Neues Theme" }, .Press { name: "Akzent: Farbe einstellen" }]
@@ -302,6 +367,10 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
         "unread-many" => [.Press { name: "pläne, ungelesen" }]
         "notify" => [.Press { name: "Servermenü" }, .Press { name: "Benachrichtigungen…" }]
         "notify-menu" => [.Press { name: "Servermenü" }, .Press { name: "Stummschalten" }]
+        "search" => [.Press { name: "Nachrichten suchen" }, .Type { into: "Nachrichten suchen", text: "see" }, .Press { name: "Server" }]
+        "search-filters" => [.Press { name: "Nachrichten suchen" }, .Type { into: "Nachrichten suchen", text: "hat:bild von:m" }]
+        "search-days" => [.Press { name: "Nachrichten suchen" }, .Press { name: "Datum" }, .Type { into: "Ab dem", text: "31.2.2026" }]
+        "search-none" => [.Press { name: "Nachrichten suchen" }, .Type { into: "Nachrichten suchen", text: "Mondfahrt " }, .Press { name: "Server" }]
         "inbox" => [.Press { name: "Eingang öffnen" }]
         "inbox-mentions" => [.Press { name: "Eingang öffnen" }, .Press { name: "Erwähnungen" }]
         "call-camera" => [.Press { name: "Kamera einschalten" }]
@@ -322,7 +391,6 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
         "mod-pause" => [.Press { name: "Beitritte pausieren …" }]
         "report" => [.Menu { on: "Zug ab Hauptbahnhof" }, .Press { name: "Melden …" }]
         "report-flag" => [.Menu { on: "Zug ab Hauptbahnhof" }, .Press { name: "An Moderation melden …" }, .Press { name: "Sonstiges" }, .Press { name: "Melden" }]
-        "server-menu" => [.Press { name: "Servermenü" }]
         "account" => [.Press { name: "Dein Konto" }]
         _ => []
     }
@@ -333,6 +401,10 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
         "notify-menu"
         "inbox"
         "inbox-mentions"
+        "search"
+        "search-filters"
+        "search-days"
+        "search-none"
         "new-server"
         "new-room"
         "account"
@@ -344,6 +416,27 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
         "join"
         "join-card"
         "server-menu"
+        "rooms"
+        "room-menu"
+        "copy-room"
+        "room-settings"
+        "veil"
+        "server-general"
+        "server-rules"
+        "server-danger"
+        "server-delete"
+        "requests"
+        "decided"
+        "invites"
+        "directory"
+        "discover"
+        "discover-none"
+        "ask"
+        "my-requests"
+        "invite-page"
+        "invite-gone"
+        "overview"
+        "overview-new"
     ]
     let phone = b.width < 720
     let entry = if s.fake.feedback.len() > 1 { s.fake.feedback[1].id.n } else { 0 }
@@ -357,6 +450,7 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
         "mod-audit" => "$home/settings/audit"
         "roles-pick" => "/"
         "board" | "board-note" | "board-empty" | "board-full" | "board-held" | "board-clear" => "$home/whiteboard"
+        "invite-page" => "/invite/$code"
         _ => if name.starts_with("roles") { "$home/settings/roles" } else { address(name, entry) }
     }
     let p = Play.start(std.mem.replace(mut s.fake, app.fake.Fake.new(NOW)), app.base.Begin { browser: name == "app-offer", path, ..b.clone() })
@@ -427,6 +521,7 @@ pub fn Play.step(mut p: Play, s: Step) {
         .Press { name } => p.press(name)
         .Type { into, text } => p.type_into(into, text)
         .Menu { on } => p.context(on)
+        .Context { on } => p.at(p.control(on), .Context, "")
         // Only a host knows where a list stands.
         .Up => {}
     }

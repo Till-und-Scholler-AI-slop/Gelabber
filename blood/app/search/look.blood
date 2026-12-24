@@ -1,0 +1,17 @@
+namespace app.search
+
+pub fn looks() -> Vec<kit.Look> { [
+    kit.Look { name: "find-top", is: kit.Style { w: .Fill, pad: kit.Pad { t: 0, r: 16, b: 8, l: 16 }, gap: 8 } }
+    kit.Look { name: "find-chips", is: kit.Style { row: true, wrap: true, w: .Fill, gap: 8, align: .Center } }
+    kit.Look { name: "find-head", is: kit.Style { row: true, w: .Fill, pad: kit.sides(16, 0), gap: 8, align: .Center } }
+    kit.Look { name: "find-count", is: kit.Style { w: .Fill, text: .Label, ink: .Muted } }
+    kit.Look { name: "find-list", is: kit.Style { w: .Fill, h: .Fill, scroll: true, pad: kit.all(8), gap: 4 } }
+    kit.Look { name: "find-offers", is: kit.Style { w: .Fill, gap: 2, pad: kit.all(4), radius: .Md, bg: .Raised, line: .Line } }
+    kit.Look { name: "find-offer", is: OFFER }
+    kit.Look { name: "find-offer-on", is: kit.Style { bg: .Selected, ..OFFER } }
+    kit.Look { name: "find-days", is: kit.Style { w: .Fill, gap: 12 } }
+    kit.Look { name: "find-empty", is: kit.Style { w: .Fill, pad: kit.sides(8, 8), gap: 4 } }
+    kit.Look { name: "find-how", is: kit.Style { w: .Fill, pad: kit.sides(8, 0), text: .Small, ink: .Muted } }
+] }
+
+const OFFER: kit.Style = kit.Style { row: true, w: .Fill, min_h: 32, pad: kit.sides(8, 0), gap: 8, align: .Center, radius: .Sm, text: .Body, ink: .Text, hover: kit.OVER, pressed: kit.DOWN }

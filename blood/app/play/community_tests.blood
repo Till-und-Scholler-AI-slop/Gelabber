@@ -1,0 +1,183 @@
+/// The settings of a server, its rules, handing it over and deleting it.
+namespace app.play
+
+fn Play.settings(mut p: Play, section: str) {
+    p.press("Servermenü")
+    p.press("Servereinstellungen")
+    p.press(section)
+}
+
+fn Play.sofa_kept(p: Play) -> model.Server { p.fake.servers[0].clone() }
+
+test "SRV-007 SRV-008 name and description wait for the button, and a wrong one says why" {
+    let s = sample()
+    let p = Play.start(move s.fake, begin_wide())
+    p.settings("Allgemein")
+    p.type_into("Name", " ")
+    p.type_into("Beschreibung", "Wir und unser Sofa")
+    p.press("Speichern")
+    assert p.hint("Name") == "Gib einen Namen ein." && p.sofa_kept().about.is_empty()
+    p.type_into("Name", "Sofa am See")
+    p.press("Speichern")
+    assert p.sofa_kept().name == "Sofa am See" && p.sofa_kept().about == "Wir und unser Sofa"
+    assert !p.says("Ungespeicherte Änderungen") && p.says("Sofa am See")
+}
+
+test "what is typed back to how it was is no change, and leaving with one asks" {
+    let s = sample()
+    let p = Play.start(move s.fake, begin_wide())
+    p.settings("Allgemein")
+    p.type_into("Name", "Sofas")
+    assert p.says("Ungespeicherte Änderungen")
+    p.type_into("Name", "Sofa")
+    assert !p.says("Ungespeicherte Änderungen")
+    p.type_into("Name", "Sofas")
+    p.press("Regeln")
+    p.press("Weiter bearbeiten")
+    p.press("Zurücksetzen")
+    assert p.app.screen.root.at(p.control("Name")) is .Some(n) && n.text == "Sofa"
+}
+
+test "SRV-013 a manager says where joins are announced, and is told when not everybody sees that channel" {
+    let s = sample()
+    let sofa = s.sofa
+    for r in mut s.fake.rooms { if r.id == s.plans { r.seen_by = .Some(model.Admits {}) } }
+    let plans = s.plans
+    let p = Play.start(move s.fake, begin_wide())
+    p.settings("Allgemein")
+    p.press("Beitritte melden in: Nirgends")
+    p.press("pläne")
+    assert p.sofa_kept().greet == .Some(plans) && p.says("Gespeichert") && p.says("Nicht alle sehen diesen Kanal.")
+    p.press("Beitritte melden in: pläne")
+    p.press("allgemein")
+    assert !p.says("Nicht alle sehen diesen Kanal.")
+    p.press("Beitritte melden in: allgemein")
+    p.press("Nirgends")
+    assert p.sofa_kept().greet is .None && p.sofa_kept().id == sofa
+}
+
+test "SRV-017 a server for adults asks once, for all its channels" {
+    let s = sample()
+    let p = Play.start(move s.fake, begin_wide())
+    p.settings("Allgemein")
+    p.press("Nur ab 18")
+    assert p.sofa_kept().adult
+    p.press("Zurück")
+    assert p.says("Dieser Server ist für Menschen ab 18 Jahren.") && !p.has("Nachricht an #allgemein")
+    p.press("Ich bin 18 oder älter")
+    assert p.has("Nachricht an #allgemein")
+    p.press("pläne")
+    assert p.has("Nachricht an #pläne")
+}
+
+test "a switch that the server refuses goes back and says why" {
+    let s = sample()
+    let p = Play.start(move s.fake, begin_wide())
+    p.settings("Allgemein")
+    p.fake.refuse = .Some(.Denied(.Lacks(.ManageServer)))
+    p.press("Nur ab 18")
+    assert !p.sofa_kept().adult && p.says("Dafür brauchst du die Berechtigung „Server verwalten“.")
+}
+
+test "members read the rules, accept them and then write" {
+    let s = sample()
+    let mira = s.mira
+    s.fake.me = .Some(mira)
+    for x in mut s.fake.servers { if x.id == s.sofa { x.rules = "1. Seid nett.\n2. Keine Werbung."; x.rules_ms = 5 } }
+    let p = Play.start(move s.fake, begin_wide())
+    p.press("Sofa")
+    assert !p.says("Stimme den Regeln zu, um hier mitzumachen.")
+    p.fake.hold(s.sofa, [model.Hold { user: mira, rules_open: true }])
+    p.settle()
+    assert p.says("Stimme den Regeln zu, um hier mitzumachen.")
+    p.press("Regeln lesen")
+    assert p.says("2. Keine Werbung.")
+    p.press("Zustimmen")
+    assert !p.says("Stimme den Regeln zu") && !p.has("Zustimmen")
+    // Later they stand in the menu.
+    p.press("Servermenü")
+    p.press("Regeln")
+    assert p.says("1. Seid nett.") && !p.has("Zustimmen")
+}
+
+test "the owner writes rules, asks everybody again, and closes the door behind a question" {
+    let s = sample()
+    let p = Play.start(move s.fake, begin_wide())
+    p.settings("Regeln")
+    assert !p.has("Mitglieder müssen zustimmen")
+    p.type_into("Text der Regeln", "Seid nett.")
+    p.press("Speichern")
+    assert p.sofa_kept().rules == "Seid nett."
+    p.press("Alle erneut zustimmen lassen")
+    p.press("Alle erneut zustimmen lassen")
+    assert p.says("Alle Mitglieder werden erneut gefragt.")
+    p.press("Freigabe")
+    p.press("Neue Mitglieder freigeben")
+    p.type_into("Frage an neue Mitglieder", "Woher kennst du uns?")
+    p.press("Speichern")
+    p.press("Antwort ist Pflicht")
+    assert p.sofa_kept().asks && p.sofa_kept().question == "Woher kennst du uns?" && p.sofa_kept().must_answer
+}
+
+test "SRV-023 the owner hands the server over after typing its name, and is a member from then on" {
+    let s = sample()
+    let mira = s.mira
+    let p = Play.start(move s.fake, begin_wide())
+    p.settings("Gefahrenzone")
+    p.press_disabled("Server übergeben")
+    p.press("Neuer Besitzer: Auswählen")
+    p.press("Mira Lang (@mira)")
+    p.press("Server übergeben")
+    assert p.says("„Sofa“ an Mira Lang übergeben?")
+    p.press_disabled("Server übergeben")
+    p.type_into("Name des Servers zur Bestätigung", "Sofa")
+    p.press("Server übergeben")
+    assert p.sofa_kept().owner == mira
+    assert !p.has("Server löschen") && p.has("Server verlassen")
+}
+
+test "SRV-021 the owner deletes the server after typing its name" {
+    let s = sample()
+    let p = Play.start(move s.fake, begin_wide())
+    p.settings("Gefahrenzone")
+    p.press("Server löschen")
+    p.type_into("Name des Servers zur Bestätigung", "sofa")
+    p.press_disabled("Server löschen")
+    p.type_into("Name des Servers zur Bestätigung", "Sofa")
+    p.press("Server löschen")
+    assert !p.has("Sofa") && !p.has("Name des Servers zur Bestätigung")
+}
+
+test "members find only their own sections in the settings of a server" {
+    let s = sample()
+    s.fake.me = .Some(s.mira)
+    let p = Play.start(move s.fake, begin_wide())
+    p.press("Sofa")
+    p.press("Servermenü")
+    p.press("Servereinstellungen")
+    assert p.has("Server verlassen") && !p.has("Regeln") && !p.has("Freigabe") && !p.has("Gefahrenzone")
+}
+
+test "SRV-004 the rooms of a starter carry the reader's language until somebody renames one" {
+    let s = sample()
+    let p = Play.start(move s.fake, begin_wide())
+    p.press("Server hinzufügen")
+    p.press("Aufbau: Leer")
+    p.press("Spielegruppe")
+    p.type_into("Name des Servers", "Spieleabend")
+    p.press("Erstellen")
+    let here = p.fake.servers[p.fake.servers.len() - 1].id
+    assert p.fake.rooms.any({ r => r.server == .Some(here) && r.kind == .Category })
+    p.press("Server hinzufügen")
+    p.type_into("Name des Servers", "Leerer")
+    p.press("Erstellen")
+    assert p.has("Wohnzimmer") && p.has("allgemein")
+    let room = p.fake.rooms[p.fake.rooms.len() - 1].clone()
+    assert room.starter == .Some(.LivingRoom)
+    let english = Play.start(std.mem.replace(mut p.fake, app.fake.Fake.new(NOW)), app.base.Begin { language: "en-GB", path: "/s/${(room.server ?? here).n}", ..begin_wide() })
+    assert english.has("Living room") && english.has("general") && !english.has("Wohnzimmer")
+    // Also the same words end it.
+    english.fake.keep_room(model.Room { starter: .None, ..room.clone() })
+    english.settle()
+    assert english.has(room.name)
+}

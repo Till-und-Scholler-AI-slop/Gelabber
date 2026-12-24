@@ -15,9 +15,23 @@ fn place_page(s: State, mut b: view.Build<Msg>) {
             b.part({ move x => Msg.Servers(move x) }) { mut b => app.servers.draw_empty(c, mut b) }
         }
         .Board(_) => board(s, mut b)
+        .Overview(_) => plain(s, lang.overview.TITLE, mut b) { mut b => app.servers.draw_overview(s.servers, c, mut b) }
+        .Discover { .. } | .JoinRequests => plain(s, if c.directory { lang.joining.DISCOVER } else { lang.joining.MINE }, mut b) { mut b => app.servers.draw_discover(s.servers, c, mut b) }
+        .Invite { .. } => plain(s, lang.invites.LINK, mut b) { mut b => app.servers.draw_invite_page(s.servers, c, mut b) }
         .Lost { .. } => nothing(s, "search", lang.shell.LOST, lang.shell.LOST_TEXT, mut b)
         _ => nothing(s, "info", lang.shell.MISSING, lang.shell.MISSING_TEXT, mut b)
     }
+}
+
+/// A page of the servers' subject under its own title.
+fn plain(s: State, title: lang.Text, mut b: view.Build<Msg>, body: (mut view.Build<app.servers.Msg>) -> ()) {
+    b.el(.Row, "bar") { mut b =>
+        if s.core.shape is .Phone { back(s.core, mut b) }
+        b.words(.Heading, "bar-title", s.core.t(title))
+    }
+    line(mut b)
+    notices(s, mut b)
+    b.part({ move x => Msg.Servers(move x) }) { mut b => body(mut b) }
 }
 
 /// A page that has only this to say, with the way back.
@@ -41,12 +55,17 @@ fn conversation(s: State, mut b: view.Build<Msg>) {
     b.el(.Row, "bar") { mut b =>
         if c.shape is .Phone { back(c, mut b) }
         if c.can_fold() { kit.button(mut b, kit.Button { label: c.t(if c.is_folded() { lang.shell.UNFOLD } else { lang.shell.FOLD }), tone: .Bare, icon: "sidebar", words: false, keys: c.key_name(app.base.Key { key: "s", alt: true, ..c.combo("", false) }) }, Msg.Fold) }
-        kit.icon(mut b, if room.kind is .Voice { "voice-room" } else { "text-room" }, 20)
-        b.words(.Heading, "bar-title", room.name)
+        kit.icon(mut b, app.base.room_icon(room), 20)
+        b.words(.Heading, "bar-title", c.room_name(room))
         room_tools(s, mut b)
     }
     line(mut b)
     notices(s, mut b)
+    if !(c.veil(id) is .None) {
+        b.part({ move x => Msg.Servers(move x) }) { mut b => app.servers.draw_veil(c, id, mut b) }
+        return
+    }
+    b.part({ move x => Msg.Servers(move x) }) { mut b => app.servers.draw_rules_notice(c, mut b) }
     if room.kind is .Voice {
         b.part({ move x => Msg.Calls(move x) }) { mut b => app.calls.draw_page(s.calls, c, room, mut b) }
     } else {
@@ -90,7 +109,9 @@ fn board(s: State, mut b: view.Build<Msg>) {
 fn room_tools(s: State, mut b: view.Build<Msg>) {
     b.part({ move x => Msg.Messages(move x) }) { mut b => app.messages.draw_actions(s.messages, s.core, mut b) }
     b.part({ move x => Msg.Messages(.Files(move x)) }) { mut b => app.files.draw_pane_button(s.core, mut b) }
-    b.part({ move x => Msg.Notify(move x) }) { mut b => app.notify.draw_inbox_button(s.core, mut b) }
+    // On a phone it stands under the list of channels, and here the name needs the room.
+    if !(s.core.shape is .Phone) { b.part({ move x => Msg.Notify(move x) }) { mut b => app.notify.draw_inbox_button(s.core, mut b) } }
+    b.part({ move x => Msg.Search(move x) }) { mut b => app.search.draw_button(s.core, mut b) }
     if s.core.room is .Some(id) { b.part({ move x => Msg.Calls(move x) }) { mut b => app.calls.draw_tools(s.calls, s.core, id, mut b) } }
     b.part({ move x => Msg.Servers(move x) }) { mut b => app.servers.draw_people_button(s.core, mut b) }
 }
@@ -100,7 +121,7 @@ fn side_title(s: State) -> str {
         .Members => lang.servers.MEMBERS
         .Pins => lang.shell.PINS
         .Files => lang.shell.FILES
-        .Search => lang.kit.SEARCH
+        .Search => lang.search.TITLE
         .Inbox => lang.shell.INBOX
         .Profile(_) => lang.shell.PROFILE
         .Chat => lang.shell.CHAT
@@ -128,6 +149,7 @@ fn side_body(s: State, mut b: view.Build<Msg>) {
         .Pins => b.part({ move x => Msg.Messages(move x) }) { mut b => app.messages.draw_pins(s.messages, c, mut b) }
         .Files => b.part({ move x => Msg.Messages(.Files(move x)) }) { mut b => app.files.draw_pane(s.messages.files, c, mut b) }
         .Inbox => b.part({ move x => Msg.Notify(move x) }) { mut b => app.notify.draw_inbox(s.notify, c, mut b) }
+        .Search => b.part({ move x => Msg.Search(move x) }) { mut b => app.search.draw(s.search, c, mut b) }
         _ => b.el(.Col, "state") { mut b => kit.message(mut b, "info", c.t(lang.shell.MISSING), c.t(lang.shell.MISSING_TEXT)) }
     }
 }

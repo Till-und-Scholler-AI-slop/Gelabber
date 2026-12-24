@@ -93,6 +93,7 @@ fn lists(s: State, mut b: view.Build<Msg>) {
         b.part({ move x => Msg.Accounts(move x) }) { mut b => app.accounts.draw_me(s.accounts, s.core, mut b) }
         // On a phone this is the only place from which it is reached without a conversation.
         if phone { b.part({ move x => Msg.Notify(move x) }) { mut b => app.notify.draw_inbox_button(s.core, mut b) } }
+        if phone { b.part({ move x => Msg.Search(move x) }) { mut b => app.search.draw_button(s.core, mut b) } }
         b.leave()
     }
     b.leave()

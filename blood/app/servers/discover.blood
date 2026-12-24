@@ -1,0 +1,256 @@
+/// The directory of servers: looking around in it, and standing in it.
+namespace app.servers
+
+pub struct Finding {
+    /// Typed, and searched for once the person stops typing.
+    text: str = ""
+    servers: Vec<model.Found> = []
+    all: u64 = 0
+    tongues: Vec<u64> = []
+    themes: Vec<u64> = []
+    busy: bool = false
+    /// Something came back for what the page shows.
+    loaded: bool = false
+    wrong: Option<model.Refusal> = .None
+    /// The server that the person is just joining.
+    joining: Option<model.Id<model.Server>> = .None
+    standing: Option<model.Delisted> = .None
+}
+
+@derive(Eq, Show)
+pub enum FindMsg {
+    Text { text: str }
+    /// One of `TONGUES` or `SUBJECTS`, from 1. 0 takes the filter away.
+    Tongue(u64)
+    Theme(u64)
+    More
+    Join(model.Id<model.Server>)
+    Open(model.Id<model.Server>)
+    Tab(u64)
+    /// The owner's side.
+    List(model.Listing)
+    Unlist
+    Tag { text: str }
+    Icon { text: str }
+}
+
+const FIND: str = "servers.find"
+
+fn FindMsg.with_text(move m: FindMsg, text: str) -> FindMsg {
+    match move m { .Text { .. } => .Text { text: text.clone() }, .Tag { .. } => .Tag { text: text.clone() }, .Icon { .. } => .Icon { text: text.clone() }, other => other }
+}
+
+fn Finding.at(f: Finding, id: model.Id<model.Server>) -> Option<model.Found> {
+    for x in f.servers { if x.server == id { return .Some(x.clone()) } }
+    .None
+}
+
+fn theme_word(t: model.Subject) -> str { match t { .Gaming => "gaming", .Music => "music", .Art => "art", .Tech => "tech", .Study => "study", .Community => "community", .Other => "other" } }
+
+/// What the address asks for.
+fn wanted(c: app.base.Core, after: u64) -> model.Found.Command {
+    let .Discover { find, tongue, theme } = c.place.clone() else { return .Find {} }
+    let t: Option<model.Subject> = .None
+    for x in model.SUBJECTS { if theme_word(x) == theme { t = .Some(x) } }
+    let l: Option<str> = .None
+    for x in model.TONGUES { if x == tongue { l = .Some(x.clone()) } }
+    .Find { text: find, tongue: l, theme: t, after }
+}
+
+fn look_around(mut s: State, mut c: app.base.Core) {
+    if !c.directory { return }
+    if c.place is .Discover { find, .. } && s.finding.text.trim() != find { s.finding.text = find.clone() }
+    s.finding.busy = true
+    s.finding.wrong = .None
+    c.ask(.Find(wanted(c, 0)))
+}
+
+fn on_find(mut s: State, move m: FindMsg, mut c: app.base.Core) {
+    match move m {
+        .Text { text } => {
+            s.finding.text = move text
+            c.fx.push(.After { tag: FIND, ms: 300 })
+        }
+        .Tongue(i) => { if c.place is .Discover { find, theme, .. } { c.turn(.Discover { find: find.clone(), tongue: if i == 0 { "" } else { model.TONGUES[i - 1].clone() }, theme: theme.clone() }) } }
+        .Theme(i) => { if c.place is .Discover { find, tongue, .. } { c.turn(.Discover { find: find.clone(), tongue: tongue.clone(), theme: if i == 0 { "" } else { theme_word(model.SUBJECTS[i - 1]) } }) } }
+        .More => {
+            if s.finding.busy { return }
+            s.finding.busy = true
+            c.ask(.Find(wanted(c, s.finding.servers.len())))
+        }
+        .Join(id) => {
+            if s.finding.joining.is_some() { return }
+            s.finding.joining = .Some(id)
+            c.ask(.Find(.Join { server: id }))
+        }
+        .Open(id) => c.open_server(id)
+        .Tab(i) => c.turn(if i == 0 { .Discover {} } else { .JoinRequests })
+        .List(x) => on_edit(mut s, .Set(.Listing(.Some(move x))), mut c)
+        .Unlist => on_edit(mut s, .Set(.Listing(.None)), mut c)
+        .Tag { text } => s.edit.tag = .Some((move text, s.edit.icon_of(c)))
+        .Icon { text } => s.edit.tag = .Some((s.edit.tag_of(c), move text))
+    }
+}
+
+/// The person stopped typing.
+fn search(mut s: State, mut c: app.base.Core) {
+    let .Discover { find, tongue, theme } = c.place.clone() else { return }
+    if s.finding.text.trim() != find { c.turn(.Discover { find: s.finding.text.trim().clone(), tongue, theme }) }
+}
+
+fn hear_find(mut s: State, cmd: model.Found.Command, reply: model.Reply, mut c: app.base.Core) {
+    match reply {
+        .Found(.Found { servers, all, tongues, themes }) => {
+            let .Find { after, .. } = cmd else { return }
+            // The answer to an older question.
+            if cmd != wanted(c, after) { return }
+            if after == 0 { s.finding.servers = [] }
+            for x in servers { if s.finding.at(x.server) is .None { s.finding.servers.push(x.clone()) } }
+            s.finding.all = all
+            s.finding.tongues = tongues.clone()
+            s.finding.themes = themes.clone()
+            s.finding.busy = false
+            s.finding.loaded = true
+        }
+        .Found(.In(id)) => {
+            s.finding.joining = .None
+            arrive(mut s, id, mut c)
+        }
+        .Found(.Standing(x)) => s.finding.standing = x.clone()
+        _ => {}
+    }
+}
+
+fn hear_no_find(mut s: State, cmd: model.Found.Command, no: model.Refusal, mut c: app.base.Core) {
+    match cmd {
+        .Find { .. } => {
+            s.finding.busy = false
+            s.finding.wrong = .Some(no.clone())
+        }
+        .Join { .. } => {
+            s.finding.joining = .None
+            c.fault(lang.refusal(c.language, no))
+        }
+        _ => {}
+    }
+}
+
+/// The page "Entdecken" with the person's own requests as its second tab.
+pub fn draw_discover(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
+    b.el(.Col, "discover") { mut b =>
+        if c.directory {
+            kit.tabs(mut b, c.t(lang.joining.DISCOVER), [kit.Tab { label: c.t(lang.joining.DISCOVER) }, kit.Tab { label: c.t(lang.joining.MINE), count: c.joins.asked.len() }], if c.place is .JoinRequests { 1 } else { 0 }) { i => Msg.Find(.Tab(i)) }
+        }
+        if c.place is .JoinRequests { draw_mine(c, mut b) } else if !c.directory { b.el(.Col, "state") { mut b => kit.message(mut b, "compass", c.t(lang.joining.OFF), c.t(lang.joining.OFF_TEXT)) } } else { draw_found(s, c, mut b) }
+    }
+}
+
+fn draw_found(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
+    let f = s.finding.clone()
+    let .Discover { find, tongue, theme } = c.place.clone() else { return }
+    kit.search(mut b, kit.Search { label: c.t(lang.joining.FIND), value: f.text.clone(), key: 1 }, Msg.Find(.Text { text: "" }))
+    b.el(.Row, "filters") { mut b =>
+        let tongues: Vec<kit.Choice> = [kit.Choice { label: c.t(lang.joining.ANY) }]
+        let at: u64 = 0
+        for i in 0..model.TONGUES.len() {
+            tongues.push(kit.Choice { label: lang.joining.tongue(model.TONGUES[i]), hint: "", icon: "" })
+            if i < f.tongues.len() { tongues[i + 1].label = "${lang.joining.tongue(model.TONGUES[i])} (${f.tongues[i]})" }
+            if model.TONGUES[i] == tongue { at = i + 1 }
+        }
+        kit.select(mut b, kit.Select { label: c.t(lang.joining.TONGUE), of: move tongues, at: .Some(at), key: 86 }) { i => Msg.Find(.Tongue(i)) }
+        let themes: Vec<kit.Choice> = [kit.Choice { label: c.t(lang.joining.ANY) }]
+        let on: u64 = 0
+        for i in 0..model.SUBJECTS.len() {
+            let n = if i < f.themes.len() { " (${f.themes[i]})" } else { "" }
+            themes.push(kit.Choice { label: "${lang.joining.theme(c.language, model.SUBJECTS[i])}$n" })
+            if theme_word(model.SUBJECTS[i]) == theme { on = i + 1 }
+        }
+        kit.select(mut b, kit.Select { label: c.t(lang.joining.THEME), of: move themes, at: .Some(on), key: 87 }) { i => Msg.Find(.Theme(i)) }
+    }
+    if f.wrong is .Some(r) {
+        b.words(.Alert, "field-error", lang.refusal(c.language, r))
+        return
+    }
+    if !f.loaded {
+        kit.skeleton(mut b, 5, true)
+        return
+    }
+    if f.servers.is_empty() {
+        b.el(.Col, "state") { mut b => kit.message(mut b, "search", c.t(lang.joining.NOTHING), if find.is_empty() && tongue.is_empty() && theme.is_empty() { "" } else { c.t(lang.joining.NOTHING_TEXT) }) }
+        return
+    }
+    b.words(.Status, "field-hint", lang.joining.count(c.language, f.all))
+    b.enter(view.Node { kind: .List, look: "cards", label: c.t(lang.joining.DISCOVER) })
+    for x in f.servers {
+        b.enter(view.Node { kind: .Item, look: "found", key: x.server.n.to_u64() })
+        draw_card(s, c, x, mut b)
+        b.leave()
+    }
+    b.leave()
+    if f.servers.len() < f.all && f.servers.len() < model.FOUND_MOST { b.el(.Row, "set-row") { mut b => kit.button(mut b, kit.Button { label: c.t(lang.joining.MORE), flags: if f.busy { view.BUSY } else { 0 } }, Msg.Find(.More)) } }
+}
+
+/// A server as strangers see it, with the one thing to do about it.
+fn draw_card(s: State, c: app.base.Core, x: model.Found, mut b: view.Build<Msg>) {
+    kit.avatar(mut b, x.name, x.server.n, 40)
+    b.el(.Col, "grow") { mut b =>
+        b.el(.Row, "found-head") { mut b =>
+            b.words(.Heading, "found-name", x.name)
+            if !x.listing.tag.is_empty() { kit.chip(mut b, "${x.listing.tag_icon}${x.listing.tag}") }
+        }
+        b.words(.Para, "join-text", x.about)
+        b.words(.Para, "field-hint", "${lang.servers.member_count(c.language, x.members.to_u64())} · ${lang.joining.tongue(x.listing.tongue)} · ${lang.joining.theme(c.language, x.listing.theme)}")
+    }
+    if x.inside || c.server_at(x.server).is_some() { kit.button(mut b, kit.Button { label: c.t(lang.invites.OPEN), small: true }, Msg.Find(.Open(x.server))) }
+    else if asked_at(c, x.server) is .Some(a) && (a.state is .Open || a.again_ms > c.now_ms) { kit.chip(mut b, c.t(if a.state is .Open { lang.joining.WAITS } else { lang.joining.DECLINED })) }
+    else if x.asks { kit.button(mut b, kit.Button { label: c.t(lang.joining.ASK), small: true }, Msg.Ask(.Found(x.server))) }
+    else { kit.button(mut b, kit.Button { label: c.t(lang.servers.JOIN), tone: .Main, small: true, flags: if s.finding.joining == .Some(x.server) { view.BUSY } else { 0 } }, Msg.Find(.Join(x.server))) }
+}
+
+/// The section where the owner puts the server into the directory.
+fn draw_listing(s: State, c: app.base.Core, h: model.Server, mut b: view.Build<Msg>) {
+    let on = h.listing.is_some()
+    let now = h.listing.clone() ?? model.Listing { tongue: if c.language is .German { "de" } else { "en" }, theme: .Community, open: false }
+    let why = if h.adult { c.t(lang.joining.NOT_ADULT) } else if h.about.is_empty() { c.t(lang.joining.NEEDS_ABOUT) } else { "" }
+    if s.finding.standing is .Some(d) { kit.notice(mut b, kit.Notice { text: lang.joining.delisted(c.language, d, c.zone_min), mood: .Danger, inside: true }) { mut _ => {} } }
+    let off = !on && (!why.is_empty() || s.finding.standing.is_some())
+    kit.group(mut b, kit.Group { title: c.t(lang.joining.LISTING) }) { mut b =>
+        kit.switch(mut b, kit.Switch { label: c.t(lang.joining.LISTED), hint: if off && !why.is_empty() { why.clone() } else { c.t(lang.joining.LISTED_HINT) }, on, saved: c.is_done("server.listing"), error: s.edit.why(c, "server.listing"), flags: if off { view.DISABLED } else { 0 } }, if on { Msg.Find(.Unlist) } else { Msg.Find(.List(now.clone())) })
+    }
+    if !on { return }
+    kit.group(mut b, kit.Group { title: c.t(lang.joining.DOOR) }) { mut b =>
+        let of: Vec<kit.Choice> = [kit.Choice { label: c.t(lang.joining.DOOR_OPEN) }, kit.Choice { label: c.t(lang.joining.DOOR_ASKS), hint: if h.asks { c.t(lang.joining.DOOR_FIXED) } else { "" } }]
+        kit.radios(mut b, kit.Radios { label: c.t(lang.joining.DOOR), of: move of, at: .Some(if now.open && !h.asks { 0 } else { 1 }), shown: false, flags: if h.asks { view.DISABLED } else { 0 } }) { i => Msg.Find(.List(model.Listing { open: i == 0, ..now.clone() })) }
+        let tongues: Vec<kit.Choice> = []
+        let at: u64 = 0
+        for i in 0..model.TONGUES.len() {
+            tongues.push(kit.Choice { label: lang.joining.tongue(model.TONGUES[i]) })
+            if model.TONGUES[i] == now.tongue { at = i }
+        }
+        kit.select(mut b, kit.Select { label: c.t(lang.joining.TONGUE), of: move tongues, at: .Some(at), key: 88 }) { i => Msg.Find(.List(model.Listing { tongue: model.TONGUES[i].clone(), ..now.clone() })) }
+        let themes: Vec<kit.Choice> = []
+        let which: u64 = 0
+        for i in 0..model.SUBJECTS.len() {
+            themes.push(kit.Choice { label: lang.joining.theme(c.language, model.SUBJECTS[i]) })
+            if model.SUBJECTS[i] == now.theme { which = i }
+        }
+        kit.select(mut b, kit.Select { label: c.t(lang.joining.THEME), of: move themes, at: .Some(which), key: 89 }) { i => Msg.Find(.List(model.Listing { theme: model.SUBJECTS[i], ..now.clone() })) }
+    }
+    kit.group(mut b, kit.Group { title: c.t(lang.joining.TAG), text: c.t(lang.joining.TAG_TEXT) }) { mut b =>
+        kit.field(mut b, kit.Field { label: c.t(lang.joining.TAG_FIELD), value: s.edit.tag_of(c), key: 90 }, Msg.Find(.Tag { text: "" }))
+        kit.field(mut b, kit.Field { label: c.t(lang.joining.TAG_ICON), value: s.edit.icon_of(c), key: 91 }, Msg.Find(.Icon { text: "" }))
+    }
+    kit.group(mut b, kit.Group { title: c.t(lang.joining.PREVIEW) }) { mut b =>
+        b.el(.Row, "found") { mut b =>
+            kit.avatar(mut b, h.name, h.id.n, 40)
+            b.el(.Col, "grow") { mut b =>
+                b.el(.Row, "found-head") { mut b =>
+                    b.words(.Heading, "found-name", h.name)
+                    if !s.edit.tag_of(c).is_empty() { kit.chip(mut b, "${s.edit.icon_of(c)}${s.edit.tag_of(c)}") }
+                }
+                b.words(.Para, "join-text", h.about)
+                b.words(.Para, "field-hint", "${lang.servers.member_count(c.language, c.members_of(h.id).len())} · ${lang.joining.tongue(now.tongue)} · ${lang.joining.theme(c.language, now.theme)}")
+            }
+        }
+    }
+}
