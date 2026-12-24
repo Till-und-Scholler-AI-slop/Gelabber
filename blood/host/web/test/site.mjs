@@ -83,6 +83,7 @@ export async function scene(page, name, coarse = false) {
     if (kind === 'Press') await control(page, s.name).click()
     if (kind === 'Type') await control(page, s.into).fill(s.text)
     if (step === 'Up') await page.getByRole('feed').first().evaluate(el => { el.scrollTop -= 2000 })
+    if (kind === 'Context') await page.getByRole('button', { name: s.on, exact: true }).first().click({ button: 'right' })
     if (kind === 'Menu') await page.locator('article', { hasText: s.on }).last().click({ button: 'right', position: { x: 200, y: 12 } })
   }
 }

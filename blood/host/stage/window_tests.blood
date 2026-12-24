@@ -373,6 +373,23 @@ fn Win.on(t: Win, list: u32) -> u64 {
     n
 }
 
+test "an emoji on the screen is drawn once, and its picture is kept as long as it is there" {
+    let t = win("menu", 1280.0, 800.0)
+    let all = t.s.desk.faces()
+    let shown: Vec<str> = []
+    for f in all { shown.push(f.text.clone()) }
+    assert shown.contains("👍") && shown.contains("🎉")
+    let n: u32 = 0
+    for f in all {
+        n += 1
+        t.s.desk.keep_face(f, .Some(ui.ImageId { raw: n }))
+    }
+    assert t.s.desk.faces().is_empty()
+    t.s.desk.keep_face(host.desk.Face { text: "🦆", px: 40 }, .Some(ui.ImageId { raw: 1000 }))
+    assert t.s.desk.old_faces() == [ui.ImageId { raw: 1000 }]
+    assert t.s.desk.faces().is_empty()
+}
+
 test "APP-118 APP-121 an arrow enters the links and buttons of a message, and Escape goes back to it and then to the field" {
     let t = win("talk", 1280.0, 800.0)
     let list = t.s.play.app.screen.root.find(.Feed, "Nachrichten")

@@ -49,6 +49,9 @@ pub service Outside {
     fn badge(text: str);
     /// The icon of the running program on the dock, the taskbar and the window. Linux takes none.
     fn icon(icon: Icon);
+    /// One emoji as straight RGBA, `px` high and wide. `.None` when it has no picture, or when the toolkit draws
+    /// emoji itself.
+    fn emoji(text: str, px: u32) -> Option<Vec<u8>>;
     fn flash();
     /// Brings the window to the front, also out of the tray.
     fn raise();

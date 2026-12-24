@@ -19,7 +19,7 @@ Package {
         }
         linux: Link {
             c_sources: ["c/gab_desk_linux.c"]
-            c_flags: ["-std=c23", "-Wall", "-Wextra"]
+            c_flags: ["-std=c23", "-Wall", "-Wextra", "-I/usr/include/freetype2", "-I/usr/include/harfbuzz"]
         }
         windows: Link {
             c_sources: ["c/gab_desk_win.c"]

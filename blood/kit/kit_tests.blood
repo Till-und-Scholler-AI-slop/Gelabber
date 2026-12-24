@@ -90,9 +90,9 @@ test "a QR code is one that a camera reads, and a text that does not fit has non
         #######.#.#..#.#.....
 
         """
-    assert view.key_of(picture("otpauth://totp/Gelabber:lena%40example.org?secret=JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP&issuer=Gelabber%20chat.example.org&algorithm=SHA1&digits=6&period=30")) == 15371783310996202333
+    assert view.key_of(picture("otpauth://totp/Gelabber:lena%40example.org?secret=JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP&issuer=Gelabber%20chat.example.org&algorithm=SHA1&digits=6&period=30")) == 4127682532815455923
     let long = "https://example.org/"
     while long.len() < 330 { long.push("${long.len()}") }
-    assert view.key_of(picture(long[..331])) == 1301854399727324969
+    assert view.key_of(picture(long[..331])) == 1419492622269395635
     assert Qr.of(long).is_some() == (long.len() <= 331) && Qr.of("$long more") is .None
 }

@@ -60,7 +60,7 @@ test "SRV-130 a manager sees all links that work, the newest first, and revokes 
         let rafis = link(mut s, rafi, model.Invite.Terms { uses: .Some(5) })?
         let .Yes(.Invite(.List(all))) = ask(mut s, till, .Invite(.List { server }))? else { assert false }
         assert all.len() == 2 && all[0].code == rafis && all[0].maker.id == rafi.user && all[0].terms.uses == .Some(5) && all[1].code == tills
-        assert (try ask(mut s, rafi, .Invite(.List { server }))) == .Err(.Denied(.Lacks(.ManageServer)))
+        assert ask(mut s, rafi, .Invite(.List { server }))? is .Yes(.Invite(.List(own))) && own.len() == 1 && own[0].code == rafis
         assert (try ask(mut s, rafi, revoke_it(tills))) == .Err(.Denied(.Lacks(.ManageServer)))
         // Who is not in the server learns nothing about the link that they hold.
         assert (try ask(mut s, eva, revoke_it(tills))) == .Err(.Missing)
@@ -128,6 +128,52 @@ test "the page of a link names the server without an account, and who invites on
         assert card.name == "Home" && card.members == 2 && card.maker is .None && !card.inside && card.ends_ms.is_some() && card.code == code
         assert page(mut s, .Some(eva), code)?.maker is .Some(u) && u.id == rafi.user
         assert page(mut s, .Some(rafi), code)?.inside
+    }
+}
+
+test "a link hands out the roles that its maker may still give" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = open()?
+        let till = s.till.clone()
+        let rafi = s.rafi.clone()
+        let eva = s.eva.clone()
+        let server = s.server
+        let chief = s.role("Chief", [.ManageServer, .SendMessages], [rafi.clone()])?
+        let guest = s.role("Guest", [.SendMessages], [])?
+        let banner = s.role("Banner", [.SendMessages], [])?
+        let admin = s.role("Admin", [.Administrator], [])?
+        let made = ask(mut s, rafi, .Invite(.Make { key: "a", server, terms: model.Invite.Terms { roles: [guest, banner] } }))?
+        let .Yes(.Invite(.Made { invite, fresh: true })) = made else { assert false }
+        assert invite.terms.roles == [guest, banner]
+        // Only below the own rank, never an administrator, and only with the right to manage.
+        assert (try ask(mut s, rafi, .Invite(.Make { key: "b", server, terms: model.Invite.Terms { roles: [chief] } }))) == .Err(.Denied(.Rank))
+        assert (try ask(mut s, till, .Invite(.Make { key: "c", server, terms: model.Invite.Terms { roles: [admin] } }))) == .Err(.Denied(.AdministratorOnlyByOwner))
+        assert (try ask(mut s, till, .Invite(.Make { key: "d", server, terms: model.Invite.Terms { roles: [model.Id<model.Role> { n: 7 }] } }))) == .Err(.Missing)
+        // One of the two becomes an administrator before anybody comes.
+        let .Some(c) = s.world.servers.get_view(server) else { assert false }
+        let board = c.board.clone()
+        for r in mut board.roles { if r.id == banner { r.flags = model.Flags.of([.Administrator]) } }
+        s.world.act<()>(.None) { mut w => w.put_board(board)? }?
+        assert ask(mut s, eva, take_it(invite.code))? == .Yes(.Invite(.In(server)))
+        assert s.world.member(server, eva.user) is .Some(m) && m.roles == [guest]
+    }
+}
+
+test "nobody new comes in while joins are paused or the server is closed" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = open()?
+        let till = s.till.clone()
+        let eva = s.eva.clone()
+        let server = s.server
+        let code = link(mut s, till, model.Invite.Terms { uses: .Some(1) })?
+        let until = srv.live.now_ms() + HOUR
+        for (safety, why) in [(model.Safety { paused_until_ms: until }, model.Denial.JoinsPaused), (model.Safety { closed: true }, .ServerClosed)] {
+            s.world.act<()>(.None) { mut w => w.put_board(model.Board { server, base: model.Flags.usual(), safety: safety.clone() })? }?
+            assert (try ask(mut s, eva, take_it(code))) == .Err(.Denied(why))
+        }
+        s.world.act<()>(.None) { mut w => w.put_board(model.Board { server, base: model.Flags.usual(), safety: model.Safety { paused_until_ms: until } })? }?
+        wait(HOUR)
+        assert ask(mut s, eva, take_it(code))? == .Yes(.Invite(.In(server)))
     }
 }
 
