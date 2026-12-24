@@ -1,4 +1,4 @@
-/// usage: tools.site OUT : writes OUT/look.css and puts the icons into OUT/index.html
+/// usage: tools.site OUT : writes OUT/look.css and puts the icons into the pages there
 namespace tools.site
 
 pub fn main() -> u8 {
@@ -10,10 +10,15 @@ pub fn main() -> u8 {
         }
         try {
             std.sys.write_text("${args[0]}/look.css", kit.sheet(app.shell.looks()))?
-            let page = std.sys.Fs.read_text("${args[0]}/index.html")?
             let icons = ""
             for (name, d) in kit.ICONS { icons.push(kit.icon_symbol(name, d)) }
-            std.sys.write_text("${args[0]}/index.html", page.replace("<!--icons-->", icons))?
+            let logos = ""
+            for l in kit.LOGOS { logos.push(kit.logo_symbol(l.0)) }
+            // The page without a network shows only the mark.
+            for (file, holds) in [("index.html", "$icons$logos"), ("offline.html", logos.clone())] {
+                let path = "${args[0]}/$file"
+                if std.sys.Fs.exists(path)? { std.sys.write_text(path, std.sys.Fs.read_text(path)?.replace("<!--icons-->", holds))? }
+            }
             0
         } catch {
             std.sys.IoError { .. } | std.Malformed { .. } => {
