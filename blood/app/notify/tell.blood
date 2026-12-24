@@ -105,18 +105,19 @@ fn tell(mut s: Telling, t: app.base.Tell, mut c: app.base.Core) {
     let way = c.now_ms - t.made_ms
     let lag = std.num.min(s.lag_ms ?? way, way)
     s.lag_ms = .Some(lag)
-    if way - lag > FRESH_MS || c.social.is_busy() || (t.user is .Some(who) && c.social.blocks(who)) { return }
+    let still = t.still || c.social.is_busy()
+    if way - lag > FRESH_MS || c.social.is_busy() && !t.promised || (t.user is .Some(who) && c.social.blocks(who)) { return }
     if !c.front {
-        if banners_on(c) && c.chose(kind_key(t.kind), true) { wait(mut s, t, mut c) }
+        if !still && banners_on(c) && c.chose(kind_key(t.kind), true) { wait(mut s, t, mut c) }
         return
     }
     if shows(c, t) && !t.always {
-        if c.chose(SOUND_OPEN, false) { ring(mut s, mut c) }
+        if !still && c.chose(SOUND_OPEN, false) { ring(mut s, mut c) }
         return
     }
     if !c.chose(if is_preview(c, t) { PREVIEW } else { POPUPS }, true) { return }
     show_card(mut s, t, mut c)
-    if t.direct && !is_elsewhere(c, t.tag) { ring(mut s, mut c) }
+    if t.direct && !still && !is_elsewhere(c, t.tag) { ring(mut s, mut c) }
 }
 
 /// Whether the sound may be heard now. It counts as heard then.
