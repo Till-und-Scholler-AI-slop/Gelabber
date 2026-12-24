@@ -1,0 +1,233 @@
+/// The daily work of operators.
+namespace app.play
+
+fn at_work(path: str) -> (Play, Office) {
+    let s = sample()
+    let o = s.office()
+    (visit(path, s), o)
+}
+
+test "OPS-002 OPS-004 an operator goes from page to page of the operator area, and what waits is counted on the way" {
+    let (p, _) = at_work("/")
+    p.press("Dein Konto")
+    p.press("Betrieb (2)")
+    for name in ["Übersicht", "Konten", "Server", "Einladungen", "Meldungen, 2 offen", "Feedback", "Hinweis an alle", "Konfiguration"] { assert p.has(name) }
+    for (name, path) in [("Konten", "accounts"), ("Server", "servers"), ("Einladungen", "invitations"), ("Meldungen, 2 offen", "reports"), ("Feedback", "feedback")] {
+        p.press(name)
+        assert p.app.s.core.place.path() == "/operator/$path"
+    }
+}
+
+test "OPS-006 the search waits until somebody stops typing, stands in the address, and starts again at the first page" {
+    let s = sample()
+    let _ = s.office()
+    for i in 0..118 { let _ = s.fake.add_account("Gast $i", "gast$i", .Fine) }
+    let p = visit("/operator/accounts", s)
+    assert p.says("1–50 von 124")
+    p.press("Nächste Seite")
+    assert p.says("51–100 von 124")
+    p.type_into("Konten durchsuchen", "Lena")
+    assert p.says("51–100 von 124")
+    p.wait(300)
+    assert p.says("1–1 von 1") && p.app.s.core.address() == "/operator/accounts?find=Lena"
+    p.press("Lena Vogt (@lena), lena@example.test, Nicht bestätigt")
+    p.press("Alle Konten")
+    assert p.says("1–1 von 1") && p.app.s.core.address() == "/operator/accounts?find=Lena"
+    let again = visit("/operator/accounts?find=vogt", {
+        let t = sample()
+        let _ = t.office()
+        t
+    })
+    assert again.says("1–1 von 1")
+    again.type_into("Konten durchsuchen", "%")
+    again.wait(300)
+    assert again.says("Kein Konto gefunden")
+}
+
+test "OPS-010 the accounts stand with name, address, state, servers, devices and date, and can be filtered" {
+    let (p, _) = at_work("/operator/accounts")
+    for x in ["Karl-Heinz", "@lena · lena@example.test", "2 Server · 1 Gerät · 13. November 2026", "Gesperrt", "Deaktiviert", "Wird gelöscht", "Betreiber"] { assert p.says(x) }
+    assert !p.says("Neu Hier")
+    p.press("Registrierungen")
+    assert p.says("Neu Hier") && p.says("Wartet auf Bestätigung") && !p.says("Lena Vogt")
+    p.press("Gesperrt")
+    assert p.says("Uwe") && p.says("1–1 von 1")
+}
+
+test "OPS-011 an operator disables an account with a reason and an end, and enables it again" {
+    let (p, o) = at_work("/operator/accounts")
+    p.press("Lena Vogt (@lena), lena@example.test, Nicht bestätigt")
+    p.press("Konto sperren")
+    assert p.says("Die Person wird überall abgemeldet")
+    p.press("Konto sperren")
+    assert p.says("Schreib kurz, worum es geht.")
+    p.type_into("Begründung", "Spam")
+    p.press("Ende: Ohne Ende")
+    p.press("An einem Tag")
+    p.type_into("Tag, an dem es endet", "1.1.2020")
+    p.press("Konto sperren")
+    assert p.hint("Tag, an dem es endet") == "Das Ende muss in der Zukunft und nach dem Beginn liegen."
+    p.press("Ende: An einem Tag")
+    p.press("In 7 Tagen")
+    p.press("Auch in der App mitteilen")
+    p.press("Konto sperren")
+    assert p.fake.asked.any({ c => c is .Operator(.Disable { id, bar, tell }) && id == o.lena && bar.why == "Spam" && bar.until_ms == .Some(p.app.s.core.now_ms + 7 * DAY) && tell })
+    assert p.says("Spam Bis ") && !p.has("Begründung")
+    p.press("Konto entsperren")
+    assert p.has("Konto sperren") && !p.says("Spam Bis ")
+}
+
+test "OPS-013 OPS-014 OPS-015 an operator sends the mail again, confirms by hand and switches the codes off, each after a question where it matters" {
+    let (p, o) = at_work("/")
+    p.tell(.Went { path: "/operator/accounts-${o.lena.n}" })
+    p.press("Bestätigungsmail schicken")
+    assert p.says("Die Bestätigungsmail ist unterwegs.")
+    p.press("Adresse bestätigen")
+    assert p.says("Tu das nur, wenn du sicher bist")
+    p.press("Adresse bestätigen")
+    assert p.says("lena@example.test (bestätigt)") && !p.has("Bestätigungsmail schicken")
+    p.press("Zwei-Faktor-Anmeldung ausschalten")
+    p.press("Ausschalten")
+    assert !p.has("Zwei-Faktor-Anmeldung ausschalten")
+}
+
+fn Play.press_in(mut p: Play, group: str, name: str) {
+    let id = match p.app.screen.root.at(p.app.screen.root.find(.Group, group)) { .Some(g) => control(g, name), .None => 0 }
+    assert id != 0
+    p.at(id, .Press, "")
+}
+
+test "OPS-016 an operator deletes an account after its address, a note and a decision about each of its servers" {
+    let (p, o) = at_work("/operator/accounts")
+    p.press("Lena Vogt (@lena), lena@example.test, Nicht bestätigt")
+    p.press("Konto löschen")
+    assert p.says("lässt sich nicht wiederherstellen") && p.says("Was passiert mit seinen Servern?")
+    p.press("Konto löschen")
+    assert p.says("Wähle, was mit diesem Server passiert.") && p.fake.accounts.any({ a => a.user.id == o.lena })
+    p.press_in("Lenas Küche", "Löschen")
+    p.press_in("Schachclub", "Übergeben")
+    p.press("Neuer Besitz: Mitglied wählen")
+    p.press("Mira Lang (@mira)")
+    p.type_into("Notiz", "Betrug mit Karten")
+    p.type_into("Adresse des Kontos eingeben", "rafi@example.test")
+    p.press("Konto löschen")
+    assert p.fake.accounts.any({ a => a.user.id == o.lena }) && p.hint("Adresse des Kontos eingeben").contains("Adresse")
+    p.type_into("Adresse des Kontos eingeben", "lena@example.test")
+    p.press("Konto löschen")
+    assert p.says("Das Konto ist gelöscht.") && p.app.s.core.place.path() == "/operator/accounts" && !p.says("@lena")
+    p.press("Server")
+    assert p.says("Schachclub") && p.says("Mira") && !p.says("Lenas Küche")
+}
+
+test "OPS-017 OPS-018 an operator writes officially to a person and reads what was written before" {
+    let (p, o) = at_work("/")
+    p.tell(.Went { path: "/operator/accounts-${o.lena.n}" })
+    assert p.says("Noch keine.")
+    p.press("Offiziell schreiben")
+    p.press("Nachricht senden")
+    assert p.says("Schreib ein paar Worte.")
+    p.type_into("Nachricht", "Bitte ändere den Namen deines Servers.")
+    p.press("Nachricht senden")
+    for x in ["Bitte ändere den Namen deines Servers.", "rafi@example.test", "Noch nicht gelesen", "Die Nachricht ist gesendet."] { assert p.says(x) }
+}
+
+test "OPS-020 OPS-021 an operator makes an invitation, copies its link and revokes it" {
+    let (p, _) = at_work("/operator/invitations")
+    for x in ["mia@example.test", "Für den Schachclub", "Benutzt am 22. Dezember 2026 von Lena Vogt (@lena)", "Abgelaufen", "https://chat.example/register#Q4WZ8KDN2PXV"] { assert p.says(x) }
+    p.press("Link an die Adresse schicken")
+    p.press("Einladung erstellen")
+    assert p.hint("Nur für diese Adresse") == "Gib deine E-Mail-Adresse ein." || p.hint("Nur für diese Adresse") == "Gib eine E-Mail-Adresse ein."
+    p.type_into("Nur für diese Adresse", "ole@example.test")
+    p.type_into("Notiz", "Ole vom Verein")
+    p.press("Gültig: 7 Tage")
+    p.press("30 Tage")
+    p.press("Einladung erstellen")
+    assert p.fake.asked.any({ c => c is .Operator(.Invite { email, note, days, mail, .. }) && email == "ole@example.test" && note == "Ole vom Verein" && days == .Some(30) && mail })
+    assert p.says("Ole vom Verein") && p.says("1–4 von 4")
+    p.press("Link kopieren")
+    assert p.fake.done.any({ x => x is .Copy { text } && text == "https://chat.example/register#K7QMW2XR9TBH" })
+    p.press("Widerrufen")
+    assert p.says("Einladung widerrufen?")
+    p.press("Widerrufen")
+    assert p.says("Widerrufen") && p.fake.invitations[0].revoked
+    p.press("Benutzt")
+    assert p.says("1–1 von 1")
+}
+
+test "OPS-023 the invitations say whether anybody can register or only who is invited" {
+    let (p, _) = at_work("/operator/invitations")
+    assert p.says("Zurzeit kann sich jeder registrieren.")
+    let s = sample()
+    let _ = s.office()
+    if s.fake.operator is .Some(o) { s.fake.operator = .Some(model.Operator.Start { invited_only: true, ..o.clone() }) }
+    assert visit("/operator/invitations", s).says("Ein Konto bekommt nur, wer eine Einladung hat")
+}
+
+test "OPS-026 an operator blocks a server with a reason and lifts the block" {
+    let (p, o) = at_work("/operator/servers")
+    assert p.says("1 offene Meldung")
+    p.press("Schachclub, Gehört Lena Vogt")
+    p.press("Server sperren")
+    p.type_into("Begründung", "Betrug")
+    p.press("Server sperren")
+    assert p.says("Gesperrt: Betrug Ohne Ende") && p.fake.reported[0].done is .Some(d) && d.acted
+    p.press("Sperre aufheben")
+    assert !p.says("Gesperrt: Betrug") && p.fake.installed.any({ x => x.server == o.chess && x.blocked.is_none() })
+}
+
+test "OPS-028 an operator hands a server to another member, who is searched for when there are many" {
+    let s = sample()
+    let o = s.office()
+    for i in 0..60 { let _ = s.fake.add_person("Mitglied $i", "mitglied$i") }
+    let p = visit("/operator/servers-${o.chess.n}", s)
+    p.press("Server übergeben")
+    p.type_into("Notiz", "Lena ist weg")
+    p.press("Server übergeben")
+    assert p.says("Mitglied wählen")
+    assert p.says("50 von 65 Mitgliedern. Such nach den anderen.")
+    p.type_into("Mitglieder durchsuchen", "mitglied59")
+    p.wait(300)
+    p.press("Neuer Besitz: Mitglied wählen")
+    p.press("Mitglied 59 (@mitglied59)")
+    p.press("Server übergeben")
+    assert p.says("Der Server ist übergeben.") && p.says("Mitglied 59 (@mitglied59)") && !p.has("Notiz")
+}
+
+test "OPS-035 OPS-036 an operator works through reports with what was seen, and closes them with a note" {
+    let (p, o) = at_work("/operator/reports")
+    assert p.has("Offen, 2") && p.says("Verkauft im Verzeichnis gefälschte Karten.")
+    p.press("Nachricht von Lena Vogt, Belästigung")
+    for x in ["Till (@till) · till@example.test", "Sofa · #allgemein", "Wer kommt am Samstag mit an den See?"] { assert p.says(x) }
+    assert p.has("Zum Kanal") && p.has("Zum Konto")
+    p.press("Ohne Maßnahme schließen")
+    p.type_into("Notiz", "Harmlos")
+    p.press("Ohne Maßnahme schließen")
+    for x in ["Die Meldung ist abgeschlossen.", "Ohne Maßnahme", "rafi@example.test", "Harmlos"] { assert p.says(x) }
+    assert p.app.s.core.operator is .Some(x) && x.waiting.reports == 1
+    p.press("Alle Meldungen")
+    assert !p.says("Lena Vogt")
+    p.press("Abgeschlossen")
+    assert p.has("Nachricht von Lena Vogt, Belästigung")
+    // Only what is about one server.
+    p.tell(.Went { path: "/operator/servers-${o.chess.n}" })
+    p.press("Meldungen ansehen")
+    p.press("Offen, 1")
+    assert p.has("Server Schachclub, Spam") && p.app.s.core.address() == "/operator/reports?find=${o.chess.n}"
+    p.press("Filter entfernen")
+    assert p.app.s.core.address() == "/operator/reports"
+    p.press("Server Schachclub, Spam")
+    p.press("Zum Server")
+    assert p.app.s.core.place.path() == "/operator/servers-${o.chess.n}"
+}
+
+test "OPS-008 OPS-009 an operator chooses mails about reports and the badge, and without a mail server there is nothing to choose about mails" {
+    let (p, _) = at_work("/operator/overview")
+    p.press("Mails über neue Meldungen")
+    p.press("„Betreiber“ im Profil zeigen")
+    assert p.fake.operator is .Some(o) && o.choices == model.Operator.Choices { report_mail: false, badge: true }
+    let s = sample()
+    let _ = s.office()
+    if s.fake.operator is .Some(o) { s.fake.operator = .Some(model.Operator.Start { mail: false, ..o.clone() }) }
+    let q = visit("/operator/overview", s)
+    assert !q.has("Mails über neue Meldungen") && q.has("„Betreiber“ im Profil zeigen")
+}

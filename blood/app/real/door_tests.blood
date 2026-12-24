@@ -189,8 +189,8 @@ test "ACC-028 ACC-031 whoever signs in again is told why the last session ended 
 test "ACC-027 a form at a limit counts down and then works again" {
     provide { World } {
         let s = settings()
-        s.accounts.wrong_here = 2
         let t = Town.open(s)?
+        t.server.world.set(.WrongPasswords, "2")?
         advance(NOW)
         let a = t.visit(browser("/"))
         t.join(a, "Anna")?
@@ -395,5 +395,26 @@ test "ACC-029 a disabled account hears why, until when, and whom to ask, but onl
         assert !t.says(b, "gesperrt")
         t.sign_in(b, "Anna")
         assert t.says(b, "Dieses Konto ist gesperrt") && t.says(b, "Werbung") && t.says(b, "26. Dezember 2026") && t.says(b, "admin@chat.example") && !t.has(b, "Passwort")
+    }
+}
+
+test "OPS-075 a refusal of the server stands under the field it is about, in the language of the person" {
+    provide { World } {
+        let t = Town.open(settings())?
+        advance(NOW)
+        let a = t.visit(browser("/"))
+        t.join(a, "Anna")?
+        for (language, words, button, text) in [
+            ("de-DE", ["Konto erstellen", "Anzeigename", "Benutzername", "E-Mail-Adresse", "Passwort"], "Konto erstellen", "Diesen Benutzernamen gibt es schon.")
+            ("en-GB", ["Create account", "Display name", "Username", "Email address", "Password"], "Create account", "This username is already taken.")
+        ] {
+            let b = t.visit(app.base.Begin { language: language.clone(), ..browser("/register") })
+            t.type_into(b, words[1], "Anna")
+            t.type_into(b, words[2], "anna")
+            t.type_into(b, words[3], "other@example.org")
+            t.type_into(b, words[4], "right horse")
+            t.press(b, button)
+            assert t.hint(b, words[2]) == text && t.hint(b, words[3]) != text
+        }
     }
 }

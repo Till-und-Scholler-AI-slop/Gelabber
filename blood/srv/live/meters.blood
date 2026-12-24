@@ -18,6 +18,9 @@ pub fn Meters.count(mut m: Meters, series: str) {
     m.counts.insert(series.clone(), n + 1)
 }
 
+/// The same for something that is counted elsewhere, and comes as the whole number.
+pub fn Meters.counted(mut m: Meters, series: str, n: u64) { m.counts.insert(series.clone(), n) }
+
 pub fn Meters.took(mut m: Meters, name: str, us: u64) {
     let t = m.times.lookup(name) ?? Times { buckets: [0; 11], count: 0, sum_us: 0 }
     for i in 0..ENDS_MS.len() { if us <= ENDS_MS[i] * 1000 { t.buckets[i] += 1 } }

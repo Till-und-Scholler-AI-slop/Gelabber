@@ -75,6 +75,8 @@ pub enum Heard {
     Event(model.Event)
     Yes { command: model.Command, reply: model.Reply }
     No { command: model.Command, refusal: model.Refusal }
+    /// The server failed, and the operator finds these digits in its log.
+    Failed { reference: str }
     /// None when it was an ordinary goodbye.
     SignedOut { why: Option<model.Account.End> }
 }
@@ -242,7 +244,8 @@ pub fn Link.text(mut l: Link, now: i64, text: str, mut fx: Vec<Fx>, mut out: Vec
             l.leave(mut fx)
             out.push(.SignedOut { why: if refusal is .Account(.Ended(why)) { .Some(why) } else { .None } })
         }
-        .No { id, refusal, .. } => {
+        .No { id, refusal, reference } => {
+            if !reference.is_empty() { out.push(.Failed { reference }) }
             if l.take(id) is .Some(a) {
                 if refusal is .SignedOut {
                     l.leave(mut fx)

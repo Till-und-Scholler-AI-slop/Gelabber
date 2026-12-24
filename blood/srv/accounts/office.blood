@@ -1,0 +1,118 @@
+/// What operators see of the accounts and do to them. Whether somebody is an operator is not asked here;
+/// `srv.operator` does that before.
+namespace srv.accounts
+
+/// The accounts and registrations of one kind, in no order. Not for `All`, which `World.people` knows.
+pub fn accounts_that(which: model.Operator.Which) -> Vec<model.Id<model.User>> needs { sql.Db } fails { sql.Error } {
+    match which {
+        .All => []
+        .Disabled => store.ids<model.User>(sql"SELECT user AS id FROM accounts WHERE barred = 1")?
+        .Resting => store.ids<model.User>(sql"SELECT user AS id FROM accounts WHERE away = 'resting'")?
+        .Leaving => store.ids<model.User>(sql"SELECT user AS id FROM accounts WHERE gone_ms > 0")?
+        .Unconfirmed => {
+            let all = store.ids<model.User>(sql"SELECT user AS id FROM accounts WHERE confirmed_ms IS NULL")?
+            all.append_cloned(store.ids<model.User>(sql"SELECT id FROM waiting")?)
+            all
+        }
+        .Pending => store.ids<model.User>(sql"SELECT id FROM waiting")?
+    }
+}
+
+/// The accounts with this in their address.
+pub fn accounts_at(part: str) -> Vec<model.Id<model.User>> needs { sql.Db } fails { sql.Error } {
+    let like = "%${srv.live.plain_email(part).replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")}%"
+    store.ids<model.User>(sql"SELECT user AS id FROM accounts WHERE email LIKE $like ESCAPE '\\'")?
+}
+
+/// An account as an operator sees it, or a registration with that id. None when there is neither.
+pub fn seen_by_operator(w: srv.live.World, id: model.Id<model.User>) -> Option<model.Operator.Account> needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let .Some(a) = account(id)? else {
+        let .Some(p) = waiting(model.Id<Waiting> { n: id.n })? else { return .None }
+        return .Some(model.Operator.Account { user: model.User { id, name: p.name.clone(), username: p.username.clone() }, email: p.email.clone(), standing: .Pending, confirmed: false, made_ms: id.made_ms() })
+    }
+    let .Some(user) = w.people.get_cloned(id) else { return .None }
+    let standing: model.Operator.Standing = match shut(a, srv.live.now_ms()) {
+        .Some(.Disabled { reason, until_ms }) => .Disabled { why: reason.clone(), until_ms }
+        _ => if a.gone_ms is .Some(at_ms) { .Leaving { at_ms } } else if a.away == "resting" { .Resting } else { .Fine }
+    }
+    .Some(model.Operator.Account {
+        user, email: a.email.clone(), standing, confirmed: a.confirmed_ms is .Some(_), made_ms: id.made_ms(), servers: w.servers_of(id).len().to_i64()
+        sign_ins: sql"SELECT COUNT(*) FROM sign_ins WHERE user = $id AND ended_ms IS NULL".scalar<i64>()?, codes: !a.second.is_empty(), operator: w.settings.operators.contains(a.email)
+    })
+}
+
+/// Accounts whose time out is over.
+pub fn bars_over(now: i64) -> Vec<model.Id<model.User>> needs { sql.Db } fails { sql.Error } {
+    store.ids<model.User>(sql"SELECT user AS id FROM accounts WHERE barred = 1 AND barred_until_ms <= $now")?
+}
+
+/// Confirms an address by hand, for somebody whose mail does not arrive.
+pub fn confirm_by_hand(id: model.Id<model.User>) needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    let a = person_or_waits(id)?
+    if a.confirmed_ms is .Some(_) { fail .Operator(.Confirmed) }
+    let now = srv.live.now_ms()
+    if shut(a, now) is .Some(_) { fail .Operator(.AccountDisabled) }
+    let _ = sql"UPDATE accounts SET confirmed_ms = $now WHERE user = $id".exec()?
+    drop_links(id)?
+}
+
+priv fn person_or_waits(id: model.Id<model.User>) -> Holder needs { sql.Db } fails { sql.Error, model.Refusal } {
+    if account(id)? is .Some(a) { return a }
+    if waiting(model.Id<Waiting> { n: id.n })? is .Some(_) { fail .Operator(.Waits) }
+    fail .Missing
+}
+
+/// Sends the mail that confirms an address again, to an account or a registration.
+pub fn mail_again(mut w: srv.live.World, id: model.Id<model.User>) needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, model.Refusal } {
+    if !w.sends_mail() { fail .Operator(.NoMail) }
+    if waiting(model.Id<Waiting> { n: id.n })? is .Some(p) {
+        limit_mail(mut w, "confirm", p.email)?
+        mail_confirm(mut w, .Waiting(p.id), p.email, model.Language.read(p.language))?
+        return
+    }
+    let a = account(id)? ?? fail .Missing
+    if a.confirmed_ms is .Some(_) { fail .Operator(.Confirmed) }
+    limit_mail(mut w, "confirm", a.email)?
+    mail_confirm(mut w, .Person(id), a.email, model.Language.read(a.language))?
+}
+
+/// Lets somebody in who lost the app with their codes. False when there was nothing to switch off.
+pub fn drop_codes(mut w: srv.live.World, id: model.Id<model.User>) -> bool needs { sql.Db } fails { sql.Error, model.Refusal } {
+    let a = account(id)? ?? fail .Missing
+    if a.second.is_empty() && a.second_new.is_empty() { return false }
+    let _ = sql"UPDATE accounts SET second = '', second_new = '', second_step = 0 WHERE user = $id".exec()?
+    drop_spares(id)?
+    w.tell(.User(id), .Account(.Security))
+    !a.second.is_empty()
+}
+
+/// Whether somebody could run a server: a person with an account that is not shut and not on its way out.
+pub fn can_own(w: srv.live.World, id: model.Id<model.User>) -> bool needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let .Some(u) = w.people.get_view(id) else { return false }
+    if u.bot || u.state != .Here { return false }
+    account(id)? is .Some(a) && shut(a, srv.live.now_ms()) is .None
+}
+
+pub fn language_of(id: model.Id<model.User>) -> model.Language needs { sql.Db } fails { sql.Error } {
+    model.Language.read(sql"SELECT language FROM accounts WHERE user = $id".scalar_opt<str>()? ?? "de")
+}
+
+pub fn is_taken(email: str) -> bool needs { sql.Db } fails { sql.Error } { account_at(srv.live.plain_email(email))? is .Some(_) }
+
+/// The newest first.
+pub fn invitations_that(which: model.Operator.WhichInvitations) -> Vec<model.Id<Invitation>> needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let ids = match which {
+        .All => store.ids<Invitation>(sql"SELECT id FROM invitations")?
+        .Open => store.ids<Invitation>(sql"SELECT id FROM invitations WHERE used_ms IS NULL AND revoked_ms IS NULL AND (until_ms IS NULL OR until_ms > ${srv.live.now_ms()})")?
+        .Used => store.ids<Invitation>(sql"SELECT id FROM invitations WHERE used_ms > 0")?
+    }
+    ids.sort_by { a, b => b.cmp(a) }
+    ids
+}
+
+pub fn invitation_at(w: srv.live.World, id: model.Id<Invitation>) -> Option<model.Invitation> needs { sql.Db } fails { sql.Error } {
+    let .Some(i) = sql"SELECT id, code, email, note, made_by, made_ms, until_ms, revoked_ms, used_ms, used_by FROM invitations WHERE id = $id".query_opt<Invitation>()? else { return .None }
+    let by = if i.made_by is .Some(u) { email_of(u)? ?? "" } else { "" }
+    let used: Option<model.Invitation.Used> = if i.used_ms is .Some(at_ms) { .Some(model.Invitation.Used { at_ms, by: if i.used_by is .Some(u) { w.people.get_cloned(u) } else { .None } }) } else { .None }
+    .Some(model.Invitation { id: model.Id<model.Invitation> { n: id.n }, code: i.code.clone(), email: i.email.clone(), note: i.note.clone(), by, made_ms: i.made_ms, until_ms: i.until_ms, revoked: i.revoked_ms.is_some(), used })
+}
