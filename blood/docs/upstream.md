@@ -1,6 +1,6 @@
 # Findings for the Blood project
 
-Not reported yet. Each has a reproduction on 0.0.20.
+Not reported yet. Each was found on 0.0.20. Most were not tried again on 0.0.21.
 
 | Where | What | Our way around |
 |---|---|---|

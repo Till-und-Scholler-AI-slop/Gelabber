@@ -87,7 +87,7 @@ priv fn username(mut w: srv.live.World, me: model.Id<model.User>, typed: str) ne
     if !srv.live.is_username_free(name, me)? { fail .Bad { field: .Username, why: .Taken } }
     let now = srv.live.now_ms()
     let since = now - model.USERNAME_CHANGES_PER_MS
-    let _ = sql"DELETE FROM username_changes WHERE user = $me AND at_ms <= $since".exec()?
+    for x in store.ids<model.User>(sql"SELECT id FROM username_changes WHERE user = $me AND at_ms <= $since")? { let _ = sql"DELETE FROM username_changes WHERE id = $x".exec()? }
     let count = sql"SELECT COUNT(*) FROM username_changes WHERE user = $me".scalar<i64>()?
     if count >= model.USERNAME_CHANGES_MOST {
         let first = sql"SELECT MIN(at_ms) FROM username_changes WHERE user = $me".scalar<i64>()?

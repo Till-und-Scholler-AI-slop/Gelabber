@@ -56,7 +56,7 @@ pub fn vote(mut w: srv.live.World, who: model.Id<model.User>, m: model.Message, 
     let counts = p.counts.clone()
     for n in old {
         if new.contains(n) { continue }
-        let _ = sql"DELETE FROM votes WHERE message = ${m.id} AND user = $who AND option = ${n.to_i64()}".exec()?
+        for v in store.ids<Voter>(sql"SELECT id FROM votes WHERE message = ${m.id} AND user = $who AND option = ${n.to_i64()}")? { let _ = sql"DELETE FROM votes WHERE id = $v".exec()? }
         counts[n] -= 1
     }
     for n in new {
@@ -73,7 +73,7 @@ pub fn vote(mut w: srv.live.World, who: model.Id<model.User>, m: model.Message, 
 /// Takes the votes of somebody back who is gone, also out of a poll that has ended.
 priv fn unvote(mut w: srv.live.World, who: model.Id<model.User>, id: model.Id<model.Message>) needs { sql.Db } fails { sql.Error } {
     let picks = picks_of(id, who)?
-    let _ = sql"DELETE FROM votes WHERE message = $id AND user = $who".exec()?
+    for v in store.ids<Voter>(sql"SELECT id FROM votes WHERE message = $id AND user = $who")? { let _ = sql"DELETE FROM votes WHERE id = $v".exec()? }
     let .Some(p) = poll_of(id, .None)? else { return }
     let counts = p.counts.clone()
     for n in picks { counts[n] -= 1 }
