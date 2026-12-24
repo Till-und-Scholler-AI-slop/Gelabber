@@ -180,6 +180,7 @@ pub fn scenes() -> Vec<str> {
         "finder-none"
         "finder-unread"
         "keys"
+        "call-keys"
         "advanced"
         "folded"
         "no-answer"
@@ -1123,6 +1124,15 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
             p.press("Verbinden")
             p.tell(.Desk(.Probed { address: "https://chat.example.org", found: .No { why: .NotFound, detail: "no address for chat.example.org" } }))
         }
+    }
+    if name == "call-keys" {
+        p.tell(.Desk(.Is(program.clone())))
+        p.press("Beitreten")
+        let all: Vec<app.base.Bind> = []
+        for (act, key, code) in [(app.base.CallAct.Talk, "ShiftRight", "ShiftRight"), (.Mute, "F8", "F8"), (.Camera, "F9", "F9"), (.Leave, "Mouse5", "Mouse5"), (.Mode, "F10", "F10")] { all.push(app.base.Bind { act, key: .Some(app.base.Key { key: key.clone(), code: code.clone() }) }) }
+        p.app.s.core.calls.binds = move all
+        p.tell(.Went { path: "/settings/keys" })
+        p.tell(.Desk(.Bound([app.base.Bound { act: "talk", wrong: .Some(.Guarded) }, app.base.Bound { act: "mute", shown: "F8 (GNOME)" }, app.base.Bound { act: "camera", wrong: .Some(.Taken) }, app.base.Bound { act: "leave", wrong: .Some(.Unsupported) }])))
     }
     if name == "app-switch" {
         p.tell(.Desk(.Is(program.clone())))

@@ -101,11 +101,12 @@ pub enum UpdateNews {
 }
 
 /// A key or a combination that works while another program is in front. `act` is whatever the client
-/// calls it; the host only gives it back.
+/// calls it; the host only gives it back. `sign` is what stands on the key.
 @derive(Eq, Show, std.Json)
-pub struct Hotkey { act: str, keys: str, label: str }
+pub struct Hotkey { act: str, keys: str, label: str, sign: str = "" }
 
-/// What became of a hotkey: `shown` is how the system calls it, `wrong` why it does not work.
+/// What became of a hotkey: `shown` is how the system calls it, empty when it has no name of its own, and
+/// `wrong` why it does not work.
 @derive(Eq, Show, std.Json)
 pub struct Bound { act: str, shown: str = "", wrong: Option<Unbound> = .None }
 
@@ -117,6 +118,12 @@ pub enum Unbound {
     Unsupported
     /// The person said no.
     Refused
+    /// The desktop takes it and has given it no key yet.
+    Unassigned
+    /// The system gives such a key only to a program that may read everything that is typed.
+    Guarded
+    /// No keyboard that this system knows has the key.
+    Unknown
 }
 
 /// Why a server cannot be used.

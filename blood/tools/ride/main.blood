@@ -49,8 +49,6 @@ enum Do {
     Has { name: str }
     /// Until a list has an entry that a screen reader calls so.
     Lists { name: str }
-    /// Until somebody who was not muted has left the call.
-    Left { name: str }
     /// Until every picture in sight is loaded.
     Pictures
     /// Until so many pictures of the call are in the window.
@@ -96,8 +94,9 @@ fn first_life() -> Vec<Do> {
         // Somebody else becomes a friend and is called.
         .Press { name: "Direktnachrichten" }, .Server { what: "friend" }, .Press { name: "Freunde, 1 wartet" }, .Press { name: "Ausstehend, 1" }, .Press { name: "Annehmen: Rafi" }, .Press { name: "Alle" }
         .Press { name: "Nachricht: Rafi" }, .Press { name: "Anrufen" }, .Says { text: "Rafi: Klingelt" }, .Press { name: "Mikrofon einschalten" }, .Lists { name: "Rafi, spricht" }, .Silent { text: "Klingelt" }, .Shot { name: "talk" }
-        // Rafi leaves after hearing Till and reading this, so each has heard the other by then.
-        .Type { into: "Nachricht an Rafi", text: "Ich höre dich" }, .Press { name: "Senden" }, .Left { name: "Rafi" }, .Press { name: "Verlassen" }, .Says { text: "weniger als eine Minute" }, .Server { what: "friend-gone" }
+        // Nobody leaves before the other one has heard them too.
+        .Type { into: "Nachricht an Rafi", text: "Ich höre dich, Rafi" }, .Press { name: "Senden" }, .Says { text: "Ich höre dich, Till" }
+        .Silent { text: "spricht" }, .Press { name: "Verlassen" }, .Says { text: "weniger als eine Minute" }, .Server { what: "friend-gone" }
         .Press { name: "Sofa" }, .Press { name: "neue-fotos" }, .Has { name: BOX.clone() }
     ]
     for i in 1..=TALK { out.push(.Write { text: hello(i) }) }
@@ -122,7 +121,8 @@ fn friend_life() -> Vec<Do> {
         .Press { name: "Konto erstellen" }, .Type { into: "E-Mail-Adresse", text: "rafi@example.org" }, .Type { into: "Anzeigename", text: "Rafi" }
         .Type { into: "Passwort", text: "right horse" }, .Press { name: "Konto erstellen" }
         .Says { text: "Du bist noch auf keinem Server" }, .Press { name: "Freunde" }, .Press { name: "Hinzufügen" }, .Type { into: "Benutzername oder Freundescode", text: "till" }, .Press { name: "Anfrage senden" }
-        .Says { text: "Till ruft an" }, .Shot { name: "rung" }, .Press { name: "Annehmen" }, .Lists { name: "Till, spricht" }, .Silent { text: "Till ruft an" }, .Says { text: "Ich höre dich" }
+        .Says { text: "Till ruft an" }, .Shot { name: "rung" }, .Press { name: "Annehmen" }, .Lists { name: "Till, spricht" }, .Silent { text: "Till ruft an" }
+        .Type { into: "Nachricht an Till", text: "Ich höre dich, Till" }, .Press { name: "Senden" }, .Says { text: "Ich höre dich, Rafi" }
         .Press { name: "Verlassen" }, .Says { text: "weniger als eine Minute" }
     ]
 }
@@ -146,7 +146,6 @@ fn done(mut r: ui.app.Runner<ui.app.Main, host.desk.Msg>, mut c: host.window.Cli
         .Silent { text } => return !root.words().contains(text)
         .Has { name } => return app.play.control(root, name) != 0
         .Lists { name } => return root.find(.Item, name) != 0
-        .Left { name } => return root.find(.Item, name) == 0 && root.find(.Item, "$name, spricht") == 0
         .Streams { count } => return c.desk.streams.len() == count && c.desk.boxes(root).len() == count
         .Dressed => return c.pixels.len() > 3 && c.pixels[1] > 100 && c.pixels[1] < 255
         .Pictures => return c.desk.needs(root).is_empty() && root.count(.Image) > 0

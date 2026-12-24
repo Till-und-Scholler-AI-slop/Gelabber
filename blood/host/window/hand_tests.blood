@@ -1,0 +1,29 @@
+namespace host.window
+
+fn at(code: str) -> app.base.Key { app.base.Key { key: code.clone(), code: code.clone() } }
+
+test "a key alone counts when it comes up again, and as a part of a combination it does not" {
+    let h = Hand { records: true }
+    assert h.hears(at("ShiftRight"), true, false) is .Nothing
+    assert h.hears(at("ShiftRight"), false, false) == .Took { key: at("ShiftRight") }
+    assert h.hears(at("ControlLeft"), true, false) is .Nothing
+    let both = app.base.Key { ctrl: true, ..at("KeyJ") }
+    assert h.hears(both, true, false) == .Took { key: both.clone() }
+    assert h.hears(both, false, false) is .Nothing && h.hears(at("ControlLeft"), false, false) is .Nothing
+    assert h.hears(at("Mouse4"), true, false) == .Took { key: at("Mouse4") }
+    assert h.hears(at("Tab"), true, false) is .Nothing
+}
+
+test "a watched key is held until it comes up, or until the first of its combination does" {
+    let h = Hand { watched: ["KeyV", "Ctrl+Shift+KeyM", "ShiftRight"] }
+    assert h.hears(at("KeyB"), true, false) is .Nothing
+    assert h.hears(at("KeyV"), true, false) == .Held { key: "KeyV", down: true }
+    assert h.hears(at("ShiftRight"), true, false) is .Nothing && h.hears(at("ShiftRight"), false, false) is .Nothing
+    assert h.hears(at("KeyV"), false, false) == .Held { key: "KeyV", down: false }
+    // Where somebody writes, a letter is a letter.
+    assert h.hears(at("KeyV"), true, true) is .Nothing
+    let three = app.base.Key { ctrl: true, shift: true, ..at("KeyM") }
+    assert h.hears(three, true, true) == .Held { key: "Ctrl+Shift+KeyM", down: true }
+    assert h.hears(at("ShiftLeft"), false, true) == .Held { key: "Ctrl+Shift+KeyM", down: false }
+    assert h.hears(at("ShiftRight"), true, false) is .Held { .. } && h.let_go() == .Held { key: "ShiftRight", down: false } && h.let_go() is .Nothing
+}

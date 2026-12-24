@@ -15,6 +15,10 @@ static char g_app_id[256];
 // title on Wayland and after the program file on X11.
 void blood_linux_app_id(const char *id) { snprintf(g_app_id, sizeof(g_app_id), "%s", id); }
 
+static UiLinuxHand g_hand;
+// Tells `f` every key and button by its place, as evdev numbers them.
+void blood_linux_hand(UiLinuxHand f) { g_hand = f; }
+
 #if UI_LINUX_HAS_SHELL
 UI_LINUX_DEP_LIB("wayland-client");
 UI_LINUX_DEP_LIB("xkbcommon");
@@ -691,6 +695,22 @@ UI_LINUX_INTERNAL void key_down_sym_repeat(LinuxShell *s, xkb_keysym_t sym, uint
         // The character with Shift and Alt applied; a key that types nothing is not text.
         push_text(s, text_ch, ev_mods, ts);
     }
+}
+
+// `sign` is what the key writes by itself; Alt Gr counts as 16 of the modifiers.
+UI_LINUX_INTERNAL void hand(LinuxShell *s, uint32_t code, bool down) {
+    if (!g_hand) return;
+    uint32_t mods = s->xkb_st ? xkb_mods(s->xkb_st) : 0u, sign = 0u;
+    if (s->xkb_st && xkb_state_mod_name_is_active(s->xkb_st, "Mod5", XKB_STATE_MODS_EFFECTIVE) > 0) mods |= 16u;
+    if (s->xkb_st && s->xkb_map && code < 0x100u) {
+        const xkb_keysym_t *syms = NULL;
+        xkb_layout_index_t layout = xkb_state_key_get_layout(s->xkb_st, code + 8u);
+        if (layout != XKB_LAYOUT_INVALID && xkb_keymap_key_get_syms_by_level(s->xkb_map, code + 8u, layout, 0, &syms) == 1) {
+            if (syms[0] == XKB_KEY_ISO_Level3_Shift) mods |= 16u;
+            sign = xkb_keysym_to_utf32(syms[0]);
+        }
+    }
+    g_hand(code, down, mods, sign);
 }
 
 // One pressed key (an xkb keycode) as the HostEvent the Mac host would send for it.

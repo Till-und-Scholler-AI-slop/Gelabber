@@ -599,6 +599,12 @@ fn Desk.does(mut d: Desk, mut a: app.shell.App, now: i64, id: u32, e: view.Event
     if hit != 0 { let _ = a.act(now, hit, e, text) }
 }
 
+/// Somebody writes in a field.
+pub fn Desk.writes(d: Desk) -> bool { d.flow.editor.id != 0 }
+
+/// The button with the focus waits for a key, and this is it.
+pub fn Desk.took(mut d: Desk, mut a: app.shell.App, now: i64, key: str) { d.does(mut a, now, d.focus, .Key, key) }
+
 /// The topmost thing closes first, then what is being edited. False if there was nothing.
 fn Desk.escape(mut d: Desk, mut a: app.shell.App, now: i64) -> bool {
     if d.held.is_some() {

@@ -277,7 +277,7 @@ test "over WebSocket a voice overtakes waiting pictures, and is dropped when nob
     let opened = false
     let _ = w.receive(std.bytes.of_str(REQUEST), mut opened)
     w.left(w.outbox.len())
-    let camera = media.wire.Track { seat: 1, slot: .Camera }
+    let camera = media.wire.Header { kind: .Picture, track: media.wire.Track { seat: 1, slot: .Camera } }
     let picture = Vec.filled(50_000, 9u8)
     assert w.send_picture(camera, picture, NOW)
     assert w.send_picture(camera, picture, NOW + 1)
@@ -290,7 +290,7 @@ test "over WebSocket a voice overtakes waiting pictures, and is dropped when nob
     assert w.waits_since() == .Some(NOW + 1)
     for _ in 0..1_000 { w.send(false, Vec.filled(200, 1u8)) }
     assert w.backlog() < 50_000 + SOUND_BACKLOG
-    w.forget(camera)
+    w.forget(camera.track, false)
     w.left(w.outbox.len() - w.sent)
     assert w.backlog() == 0
 }
@@ -353,7 +353,7 @@ test "a client over WebSocket that never reads is given up, with everything that
         assert node.ws_waiting(id) <= SURE_BACKLOG + 200
         // One with a ticket stops reading in the middle of a picture.
         let (viewer, _) = node.joins_by_ws(1)
-        let _ = node.ws.modify(viewer) { mut w => { let _ = w.link.send_picture(media.wire.Track { seat: 9, slot: .Live }, Vec.filled(3_000_000, 9u8), NOW) } }
+        let _ = node.ws.modify(viewer) { mut w => { let _ = w.link.send_picture(media.wire.Header { kind: .Picture, track: media.wire.Track { seat: 9, slot: .Live } }, Vec.filled(3_000_000, 9u8), NOW) } }
         for s in 1u64..=20 { node.on_time(NOW + s * 1_000 * MS) }
         for x in [id, viewer] { assert node.ws_is_done(x) && node.ws_waiting(x) == 0 }
     }

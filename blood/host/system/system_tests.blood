@@ -2,10 +2,30 @@ namespace host.system
 
 test "a key is read from its place on the keyboard and has a number on each system" {
     let k = Key.read("Ctrl+Shift+KeyM") ?? Key { mods: 0, at: 0 }
-    assert k.mods == CTRL | SHIFT && (k.code(.Mac), k.code(.Windows), k.code(.Linux)) == (0x2E, 0x4D, 50) && k.portal() == "CTRL+SHIFT+m"
-    assert Key.read("F13") is .Some(f) && f.mods == 0 && f.portal() == "F13"
-    assert Key.read("Mouse4") is .Some(m) && m.code(.Mac) == -1 && m.code(.Linux) == 275
+    assert k.mods == CTRL | SHIFT && (k.code(.Mac), k.code(.Windows), k.code(.Linux)) == (0x2E, 0x32, 50) && k.portal("m") == .Some("CTRL+SHIFT+m")
+    assert Key.read("F13") is .Some(f) && f.mods == 0 && f.portal("F13") == .Some("F13")
+    assert Key.read("Mouse4") is .Some(m) && m.code(.Mac) == 0x401 && m.code(.Linux) == 275 && m.portal("Mouse4").is_none()
     for bad in ["", "Ctrl+", "Hyper+KeyA", "KeyÄ", "KeyA+Ctrl"] { assert Key.read(bad).is_none() }
+}
+
+test "a desktop hears of a letter by the sign on the key, wherever that key is" {
+    // Z lies where an American keyboard has Y.
+    let z = Key.read("Ctrl+KeyY") ?? Key { mods: 0, at: 0 }
+    assert z.portal("z") == .Some("CTRL+z") && z.portal("ü") == .Some("CTRL+y") && z.portal("") == .Some("CTRL+y")
+    assert Key.read("Numpad5") is .Some(five) && five.portal("5") == .Some("KP_5")
+    assert Key.read("ShiftRight") is .Some(shift) && shift.portal("ShiftRight").is_none()
+}
+
+test "who holds back a key that writes, or Shift by itself, takes it from everybody" {
+    for name in ["KeyV", "Shift+KeyV", "Space", "Numpad1", "ShiftRight", "MetaLeft"] { assert Key.read(name) is .Some(k) && k.is_needed() }
+    for name in ["F8", "Ctrl+KeyV", "Alt+Space", "Mouse4", "Pause"] { assert Key.read(name) is .Some(k) && !k.is_needed() }
+}
+
+test "a number leads back to its key" {
+    for on in [app.base.System.Mac, .Windows, .Linux] {
+        for name in ["KeyY", "ArrowUp", "Numpad8", "ShiftRight", "F13", "Mouse5"] { assert Key.read(name) is .Some(k) && code_at(k.code(on), on) == .Some(name.clone()) }
+        assert code_at(-1, on).is_none() && code_at(0x7FFF, on).is_none()
+    }
 }
 
 test "no two keys share a number" {

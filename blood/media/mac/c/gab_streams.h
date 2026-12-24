@@ -12,4 +12,6 @@ int gab_av1_stream(const uint8_t *data, size_t n, gab_stream *s);
 size_t gab_av1_strip(const uint8_t *data, size_t n, uint8_t *out);
 /* Whether a picture needs nothing that came before it: also not the parameters, which `runs` says are there already. */
 bool gab_stream_is_key(uint32_t codec, const uint8_t *data, size_t n, bool runs);
+/* Whether no later picture of an H.264 or HEVC stream builds on this one. */
+bool gab_stream_is_spare(uint32_t codec, const uint8_t *data, size_t n);
 #endif

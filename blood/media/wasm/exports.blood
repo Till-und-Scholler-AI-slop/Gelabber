@@ -113,9 +113,9 @@ pub fn wants_picture(h: u64, slot: u32, now: f64) -> u32 {
 }
 
 @export("call_picture")
-pub fn picture(h: u64, slot: u32, codec: u32, key: u32, taken: f64, data: [u8], now: f64) -> u32 {
+pub fn picture(h: u64, slot: u32, codec: u32, key: u32, spare: u32, taken: f64, data: [u8], now: f64) -> u32 {
     let .Some(b) = std.hot.try_box_take<media.web.Bridge>(h) else { return 0 }
-    b.picture(SLOTS[slot.to_u64()], CODECS[codec.to_u64()], key != 0, taken.to_i64(), data, now.to_i64())
+    b.picture(SLOTS[slot.to_u64()], CODECS[codec.to_u64()], key != 0, spare != 0, taken.to_i64(), data, now.to_i64())
     waiting(h, move b)
 }
 

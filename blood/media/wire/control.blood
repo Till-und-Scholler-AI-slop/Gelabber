@@ -2,7 +2,7 @@
 namespace media.wire
 
 /// Goes up when an older client could misread the server.
-pub const VERSION: u32 = 1
+pub const VERSION: u32 = 2
 
 /// A client has two connections, so that a picture can never hold up a word. The one for sound
 /// carries nothing else. If it is missing, everything travels on `Main`.

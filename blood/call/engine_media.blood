@@ -140,8 +140,9 @@ pub fn Engine.wants_picture(mut e: Engine, slot: media.wire.Slot, now_us: i64) -
     true
 }
 
-/// A picture that the host coded for `slot`. `taken_us` is when the camera or the screen showed it.
-pub fn Engine.picture(mut e: Engine, slot: media.wire.Slot, codec: media.wire.Codec, key: bool, taken_us: i64, data: [u8], now_us: i64) {
+/// A picture that the host coded for `slot`. `spare`: no later one builds on it. `taken_us` is when the camera or the
+/// screen showed it.
+pub fn Engine.picture(mut e: Engine, slot: media.wire.Slot, codec: media.wire.Codec, key: bool, spare: bool, taken_us: i64, data: [u8], now_us: i64) {
     let i = place(slot)
     if e.layers[i].coding is .None || data.is_empty() || taken_us < 0 { return }
     if e.layers[i].needs_key && !key {
@@ -151,8 +152,10 @@ pub fn Engine.picture(mut e: Engine, slot: media.wire.Slot, codec: media.wire.Co
     e.layers[i].needs_key = false
     let seq = e.layers[i].seq
     e.layers[i].seq += 1
-    let h = media.wire.Header { kind: .Picture, flags: if key { media.wire.FLAG_KEY } else { 0 }, track: media.wire.Track { seat: e.seat, slot }, seq, time_us: taken_us.to_u64() }
-    let object = media.wire.write_picture(h, codec, std.num.max(now_us - taken_us, 0).to_u64(), data)
+    let back = std.num.min(seq - e.layers[i].base, 255).to_u8()
+    if key || !spare { e.layers[i].base = seq }
+    let h = media.wire.Header { kind: .Picture, flags: if key { media.wire.FLAG_KEY } else if spare { media.wire.FLAG_SPARE } else { 0 }, track: media.wire.Track { seat: e.seat, slot }, seq, time_us: taken_us.to_u64() }
+    let object = media.wire.write_picture(h, codec, back, std.num.max(now_us - taken_us, 0).to_u64(), data)
     e.uplink.sends(slot, seq, object.len(), now_us)
     e.todo.push(.Send { lane: .Main, sure: true, object: move object })
 }

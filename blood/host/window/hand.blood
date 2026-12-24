@@ -1,0 +1,55 @@
+/// The keys of our window by their place on the keyboard, which `pkg/ui` does not tell: for the next key of a
+/// call, and for those that only work while the window is in front.
+namespace host.window
+
+@derive(Eq, Show)
+enum Handed {
+    Nothing
+    /// The person chose this key.
+    Took { key: app.base.Key }
+    /// One of the watched keys went down or up.
+    Held { key: str, down: bool }
+}
+
+struct Hand {
+    /// As in `Fx.Watch`.
+    watched: Vec<str> = []
+    /// The next key is for an action.
+    records: bool = false
+    /// The watched key that is down.
+    held: str = ""
+    /// Ctrl, Alt, Shift or Super went down while the next key is awaited. It counts when it comes up again alone.
+    single: str = ""
+}
+
+fn Hand.listens(h: Hand) -> bool { h.records || !h.watched.is_empty() }
+
+/// `writes`: somebody writes in the window, so a letter alone is one.
+fn Hand.hears(mut h: Hand, k: app.base.Key, down: bool, writes: bool) -> Handed {
+    let alone = k.is_mod() || k.code == "AltGraph"
+    if h.records {
+        if alone {
+            let took = !down && h.single == k.code
+            h.single = if down { k.code.clone() } else { "" }
+            return if took { .Took { key: app.base.Key { key: k.code.clone(), code: k.code.clone() } } } else { .Nothing }
+        }
+        h.single = ""
+        // The way to the other buttons with the keyboard.
+        let leads_on = k.code == "Tab" && !(k.ctrl || k.alt || k.meta)
+        return if down && !leads_on { .Took { key: k.clone() } } else { .Nothing }
+    }
+    let name = if alone { k.code.clone() } else { k.combo() }
+    if down {
+        if !h.held.is_empty() || !h.watched.contains(name) || writes && k.types() && !(k.ctrl || k.alt || k.meta) { return .Nothing }
+        h.held = name.clone()
+        return .Held { key: move name, down: true }
+    }
+    // Of a combination the first key that comes up ends it. A Mac tells nothing of the others while ⌘ is down.
+    let parts = h.held.split("+")
+    if !h.held.is_empty() && (parts[parts.len() - 1] == k.code || parts.len() > 1 && alone) { h.let_go() } else { .Nothing }
+}
+
+fn Hand.let_go(mut h: Hand) -> Handed {
+    h.single = ""
+    if h.held.is_empty() { .Nothing } else { .Held { key: std.mem.replace(mut h.held, ""), down: false } }
+}

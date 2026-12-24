@@ -322,6 +322,29 @@ test "VOX-121 the screen stays on while the client watches in a window that is t
     }
 }
 
+test "the window hears its keys by their place only while one is watched or recorded" {
+    provide { host.system.Outside.Pretend, Files } {
+        let a = Around { desk: a_desk() }
+        let c = start(wants([]))
+        go(mut a, mut c)
+        assert !host.system.Stage.seen().listens
+        c.perform(.Watch { keys: ["F9"] }, app.play.NOW)
+        go(mut a, mut c)
+        assert host.system.Stage.seen().listens
+        host.system.Stage.feed(.Press { key: app.base.Key { key: "F9", code: "F9" }, down: true })
+        go(mut a, mut c)
+        // Whoever leaves the window lets go of what they held: its end is told to another program.
+        go(mut a, mut c, 1000, false)
+        assert c.hand.let_go() is .Nothing
+        c.perform(.Watch { keys: [] }, app.play.NOW)
+        go(mut a, mut c)
+        assert !host.system.Stage.seen().listens
+        c.app.s.core.calls.records = .Some(.Talk)
+        go(mut a, mut c)
+        assert host.system.Stage.seen().listens
+    }
+}
+
 test "ACC-170 work in another program keeps the person online, asked for twice a minute" {
     provide { host.system.Outside.Pretend, Files } {
         let a = Around { desk: a_desk() }

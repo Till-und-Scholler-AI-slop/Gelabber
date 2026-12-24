@@ -92,14 +92,16 @@ priv struct FakeEncoder {
     open: bool = true
     c: VideoConfig
     count: u32 = 0
+    /// The last picture on which others build.
+    base: u32 = 0
     starve: bool = false
     ready: Vec<Vec<u8>> = []
 }
 
 priv struct FakeDecoder {
     open: bool = true
-    /// Number of the packet that fits next; before a key frame none does.
-    expects: Option<u32> = .None
+    /// The packet on which the next ones may build; before a key frame there is none.
+    base: Option<u32> = .None
     ready: Vec<Picture> = []
 }
 
@@ -139,7 +141,11 @@ priv const ENCODER: u32 = 0x3000000
 priv const DECODER: u32 = 0x4000000
 priv const SCREEN: u32 = 0x5000000
 /// Bytes of a fake packet that mean something.
-priv const HEAD: u64 = 29
+priv const HEAD: u64 = 33
+/// The first byte of a packet.
+priv const DELTA: u8 = 0
+priv const KEY: u8 = 1
+priv const SPARE: u8 = 2
 
 priv fn place(handle: u32, kind: u32, len: u64) -> u64 fails { Trouble } {
     if handle < kind || (handle - kind).to_u64() >= len { fail .StaleHandle }
@@ -220,7 +226,8 @@ priv fn Machine.pass(mut m: Machine) {
     m.blocks += 1
 }
 
-/// A packet carries what the picture was, its place in the row, and as many bytes as the bitrate asks for.
+/// A packet carries what the picture was, its place in the row, on which one it builds, and as many bytes as the bitrate
+/// asks for. One on which nothing builds is smaller than the others.
 priv fn Machine.encode(mut m: Machine, encoder: u32, frame: u32, pts_us: i64, key: bool) fails { Trouble } {
     let e = m.encoder(encoder)?
     let f = m.frame(frame)?
@@ -232,31 +239,36 @@ priv fn Machine.encode(mut m: Machine, encoder: u32, frame: u32, pts_us: i64, ke
     }
     let c = m.encoders[e].c
     let first = key || m.encoders[e].count == 0
-    let size = std.num.max(HEAD, (c.bitrate / 8 / c.fps).to_u64() * (if first { 4 } else { 1 }))
+    let n = m.encoders[e].count
+    let spare = c.spares && !first && m.encoders[e].base + 1 == n
+    let share: u64 = if first { 40 } else if spare { 8 } else if c.spares { 12 } else { 10 }
+    let size = std.num.max(HEAD, (c.bitrate / 8 / c.fps).to_u64() * share / 10)
     let b = std.bytes.Bytes.with_capacity(size)
-    b.push_byte(if first { 1 } else { 0 })
-    b.push_u32_le(m.encoders[e].count)
+    b.push_byte(if first { KEY } else if spare { SPARE } else { DELTA })
+    b.push_u32_le(n)
     b.push_u64_le(pts_us.to_u64())
     b.push_u32_le(m.frames[f].width)
     b.push_u32_le(m.frames[f].height)
     b.push_u32_le(m.frames[f].step)
     b.push_u32_le(size.to_u32())
+    b.push_u32_le(m.encoders[e].base)
+    if !spare { m.encoders[e].base = n }
     while b.len() < size { b.push_byte(0) }
     m.encoders[e].count += 1
     m.encoders[e].ready.push(std.bytes.Bytes.into_vec(move b))
 }
 
-/// Like a real decoder: a packet needs the one before it, and a key frame needs none.
+/// Like a real decoder: a packet needs the one on which it builds, and a key frame needs none.
 priv fn Machine.decode(mut m: Machine, decoder: u32, data: [u8], pts_us: i64) fails { Trouble } {
     let d = m.decoder(decoder)?
     if data.len() < HEAD || data.len() != std.bytes.load_u32_le(data, 25).to_u64() { fail .BadArgument }
     let n = std.bytes.load_u32_le(data, 1)
-    let fits = data[0] == 1 || m.decoders[d].expects == .Some(n)
+    let fits = data[0] == KEY || m.decoders[d].base == .Some(std.bytes.load_u32_le(data, 29))
     if !fits {
-        m.decoders[d].expects = .None
+        m.decoders[d].base = .None
         fail .System { code: -12909 }
     }
-    m.decoders[d].expects = .Some(n + 1)
+    if data[0] != SPARE { m.decoders[d].base = .Some(n) }
     let frame = m.draw(std.bytes.load_u32_le(data, 13), std.bytes.load_u32_le(data, 17), std.bytes.load_u32_le(data, 21))
     m.decoders[d].ready.push(Picture { pts_us, frame, decode_us: 0 })
 }
@@ -425,7 +437,7 @@ pub layer Fake: Devices, World {
         if p.is_empty() { return .Some(Packet { pts_us: 0, len: 0, key: false, encode_us: 0 }) }
         if out.len() < p.len() { fail .BadArgument }
         for i in 0..p.len() { out[i] = p[i] }
-        .Some(Packet { pts_us: std.bytes.load_u64_le(p, 5).to_i64(), len: p.len(), key: p[0] == 1, encode_us: 0 })
+        .Some(Packet { pts_us: std.bytes.load_u64_le(p, 5).to_i64(), len: p.len(), key: p[0] == KEY, spare: p[0] == SPARE, encode_us: 0 })
     }
     fn encoder_bitrate(encoder: u32, bits_per_second: u32) fails { Trouble } {
         shop.with_mutex { mut m => m.encoders[m.encoder(encoder)?].c.bitrate = bits_per_second }

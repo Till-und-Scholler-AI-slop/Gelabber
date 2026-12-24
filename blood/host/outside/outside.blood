@@ -31,6 +31,7 @@ pub shareable extern service Native {
     priv fn secret_get(name: [u8], mut out: [u8], mut len: u64) -> i32 = "gab_desk_secret_get"
     priv fn secret_set(name: [u8], secret: [u8]) -> i32 = "gab_desk_secret_set"
     priv fn keys(lines: [u8], mut out: [u8]) -> u32 = "gab_desk_keys"
+    priv fn listen(on: u32) = "gab_desk_listen"
     priv fn notice(lines: [u8], rgba: [u8], size: u32) = "gab_desk_notice"
     priv fn unnotice(name: [u8]) = "gab_desk_unnotice"
     priv fn ask_notices() = "gab_desk_ask_notices"
@@ -87,17 +88,21 @@ fn full_now() -> Option<bool> needs { Native } { match Native.full() { 1 => .Som
 
 const TEXT_MOST: u64 = 65536
 
-pub layer Live(system: app.base.System): host.system.Outside needs { Native } {
-    fn next() -> Option<host.system.Sign> {
-        let buf = Vec.filled<u8>(TEXT_MOST, 0)
-        let len: u64 = 0
-        while true {
-            let kind = Native.take(mut buf, mut len)
-            if kind == 0 { return .None }
-            if sign(kind, std.text.from_utf8_lossy(buf[..len])) is .Some(s) { return .Some(s) }
-        }
-        .None
+/// The oldest sign of the native half.
+fn heard(system: app.base.System) -> Option<host.system.Sign> needs { Native } {
+    let buf = Vec.filled<u8>(TEXT_MOST, 0)
+    let len: u64 = 0
+    while true {
+        let kind = Native.take(mut buf, mut len)
+        if kind == 0 { return .None }
+        let text = std.text.from_utf8_lossy(buf[..len])
+        if (if kind == PRESS { typed(system, text) } else { sign(kind, text) }) is .Some(s) { return .Some(s) }
     }
+    .None
+}
+
+pub layer Live(system: app.base.System): host.system.Outside needs { Native } {
+    fn next() -> Option<host.system.Sign> { heard(system) }
     fn attach(window: u64) { Native.attach(window) }
     fn tray(icon: host.system.Icon, tip: str, items: Vec<app.base.TrayItem>) -> Option<bool> {
         .Some(Native.tray(icon.rgba.view_of(), icon.size, std.bytes.of_str(tip).view_of(), std.bytes.of_str(lines_of(items)).view_of()) == 1)
@@ -127,11 +132,12 @@ pub layer Live(system: app.base.System): host.system.Outside needs { Native } {
         let _ = Native.keys(std.bytes.of_str(key_lines(system, keys)).view_of(), mut out)
         let all: Vec<app.base.Bound> = []
         for i in 0..keys.len() {
-            let wrong: Option<app.base.Unbound> = match if i < 64 { out[i] } else { 0 } { '1' => .None, '2' => .Some(.Taken), _ => .Some(.Unsupported) }
-            all.push(app.base.Bound { act: keys[i].act.clone(), shown: keys[i].keys.clone(), wrong })
+            let wrong: Option<app.base.Unbound> = if way(system, keys[i]) is .Err(why) { .Some(why) } else { match if i < 64 { out[i] } else { 0 } { '1' => .None, '2' => .Some(.Taken), _ => .Some(.Unsupported) } }
+            all.push(app.base.Bound { act: keys[i].act.clone(), wrong })
         }
         .Some(all)
     }
+    fn listen(on: bool) { Native.listen(if on { 1 } else { 0 }) }
     fn draw_alone() -> bool { draw_alone() }
     fn show(b: app.base.Banner, face: Option<host.system.Icon>) {
         let i = face.clone() ?? host.system.Icon { size: 0, rgba: [] }
@@ -191,6 +197,25 @@ fn sign(kind: u32, text: str) -> Option<host.system.Sign> {
     }
 }
 
+const PRESS: u32 = 11
+/// Alt Gr is held, or it is the key itself.
+const ALT_GR: i64 = 16
+
+/// "1\tMODS\tCODE\tSIGN" of a key that went down, "0…" of one that came up.
+fn typed(system: app.base.System, text: str) -> Option<host.system.Sign> {
+    let p = text.split("\t")
+    if p.len() < 4 { return .None }
+    let mods: Option<i64> = try std.text.parse_i64(p[1])
+    let number: Option<i64> = try std.text.parse_i64(p[2])
+    let .Some(m) = mods else { return .None }
+    let .Some(n) = number else { return .None }
+    let .Some(code) = host.system.code_at(n.to_i32(), system) else { return .None }
+    let k = app.base.Key { key: if code == "Space" { " " } else if p[3].is_empty() { code.clone() } else { p[3].clone() }, code: if m & ALT_GR != 0 { "AltGraph" } else { code.clone() }, ctrl: m & 1 != 0, shift: m & 2 != 0, alt: m & 4 != 0, meta: m & 8 != 0 }
+    // With Option a Mac writes other signs, and somebody may need them.
+    if system is .Mac && k.alt && !k.meta && k.types() { k.key = "Dead" }
+    .Some(.Press { key: move k, down: p[0] == "1" })
+}
+
 /// "x\ty", then one path per line.
 fn dropped(text: str) -> Option<host.system.Sign> {
     let lines = text.split("\n")
@@ -221,12 +246,39 @@ fn notice_lines(b: app.base.Banner) -> str { std.text.join([one_line(b.tag), one
 /// Its name, its place, and whether we are muted. Nothing when there is no call.
 fn call_lines(card: Option<app.base.CallCard>) -> str { if card is .Some(c) { std.text.join([one_line(c.title), one_line(c.place), if c.muted { "1" } else { "0" }], "\n") } else { "" } }
 
+/// What the system has to look out for, or why that cannot be.
+fn way(system: app.base.System, k: app.base.Hotkey) -> Result<host.system.Key, app.base.Unbound> {
+    let .Some(key) = host.system.Key.read(k.keys) else { return .Err(.Unknown) }
+    if key.code(system) < 0 { return .Err(.Unknown) }
+    // Without that permission a Mac has only hotkeys, and those keep the key from every other program.
+    if system is .Mac && key.is_needed() { return .Err(.Guarded) }
+    .Ok(key)
+}
+
+/// Somebody who holds a key alone to talk may hold others, too.
+const WHATEVER: u32 = 16
+
 fn key_lines(system: app.base.System, keys: Vec<app.base.Hotkey>) -> str {
     let out = ""
     for k in keys {
-        if host.system.Key.read(k.keys) is .Some(key) { out.push("${k.act}\t${key.mods}\t${key.code(system)}\n") } else { out.push("${k.act}\t0\t-1\n") }
+        if way(system, k) is .Ok(key) { out.push("${k.act}\t${if k.act == app.base.CallAct.Talk.sign() && key.mods == 0 { WHATEVER } else { key.mods }}\t${key.code(system)}\n") } else { out.push("${k.act}\t0\t-1\n") }
     }
     out
+}
+
+test "a Mac keeps the keys that everybody types with, and says why" {
+    let keys: Vec<app.base.Hotkey> = [app.base.Hotkey { act: "talk", keys: "ShiftRight", label: "" }, app.base.Hotkey { act: "mute", keys: "Ctrl+F8", label: "" }, app.base.Hotkey { act: "leave", keys: "IntlRo", label: "" }]
+    assert key_lines(.Mac, keys) == "talk\t0\t-1\nmute\t1\t100\nleave\t0\t-1\n"
+    assert key_lines(.Windows, keys) == "talk\t16\t673\nmute\t1\t631\nleave\t0\t-1\n"
+    assert way(.Mac, keys[0]) is .Err(a) && a is .Guarded && way(.Mac, keys[2]) is .Err(b) && b is .Unknown
+}
+
+test "a key of the window is told by its place, with the sign on it" {
+    assert typed(.Mac, "1\t8\t16\tz") == .Some(.Press { key: app.base.Key { key: "z", code: "KeyY", meta: true }, down: true })
+    assert typed(.Linux, "0\t0\t54\t") == .Some(.Press { key: app.base.Key { key: "ShiftRight", code: "ShiftRight" }, down: false })
+    assert typed(.Linux, "1\t16\t16\tq") is .Some(.Press { key, .. }) && key.code == "AltGraph"
+    assert typed(.Mac, "1\t4\t37\tl") is .Some(.Press { key: o, .. }) && o.key == "Dead"
+    for bad in ["", "1\t0\t9999\t", "1\tx\t16\tz"] { assert typed(.Windows, bad).is_none() }
 }
 
 test "what comes from the system is read, and nonsense is skipped" {

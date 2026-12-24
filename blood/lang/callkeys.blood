@@ -26,9 +26,14 @@ pub const COPY: lang.Text = lang.Text { de: "Kopieren", en: "Copy" }
 pub const PASTE: lang.Text = lang.Text { de: "Einfügen", en: "Paste" }
 pub const UNDO: lang.Text = lang.Text { de: "Rückgängig", en: "Undo" }
 pub const SIZE: lang.Text = lang.Text { de: "Textgröße", en: "Text size" }
-pub const TAKEN: lang.Text = lang.Text { de: "Gilt nicht überall: Ein anderes Programm oder das System nutzt diese Tasten.", en: "Does not work everywhere: another program or the system uses these keys." }
-pub const UNSUPPORTED: lang.Text = lang.Text { de: "Gilt nicht überall: Dein Desktop kennt keine Tasten, die überall gelten.", en: "Does not work everywhere: your desktop has no keys that work everywhere." }
-pub const REFUSED: lang.Text = lang.Text { de: "Gilt nicht überall: Du hast es dem Desktop nicht erlaubt.", en: "Does not work everywhere: you did not allow it in the desktop." }
+pub const USUAL: lang.Text = lang.Text { de: "Gilt nur im Fenster. Was du selbst belegst, gilt überall.", en: "Works only in the window. What you assign yourself works everywhere." }
+pub const UNTRIED: lang.Text = lang.Text { de: "Ob das auch außerhalb des Fensters gilt, zeigt sich im nächsten Anruf.", en: "Your next call will show whether this also works outside the window." }
+pub const TAKEN: lang.Text = lang.Text { de: "Gilt nur im Fenster: Ein anderes Programm oder das System nutzt diese Tasten.", en: "Works only in the window: another program or the system uses these keys." }
+pub const UNSUPPORTED: lang.Text = lang.Text { de: "Gilt nur im Fenster: Dein Desktop kennt keine Tasten, die überall gelten.", en: "Works only in the window: your desktop has no keys that work everywhere." }
+pub const REFUSED: lang.Text = lang.Text { de: "Gilt nur im Fenster: Du hast es dem Desktop nicht erlaubt.", en: "Works only in the window: you did not allow it in the desktop." }
+pub const UNASSIGNED: lang.Text = lang.Text { de: "Gilt nur im Fenster: Dein Desktop hat dafür keine Taste. Belege sie in seinen Einstellungen.", en: "Works only in the window: your desktop has no key for this. Assign one in its settings." }
+pub const GUARDED: lang.Text = lang.Text { de: "Gilt nur im Fenster: macOS gibt diese Taste nur Programmen, die alles Getippte mitlesen dürfen. Das verlangt Gelabber nicht.", en: "Works only in the window: macOS gives this key only to programs that may read everything you type. Gelabber does not ask for that." }
+pub const UNKNOWN: lang.Text = lang.Text { de: "Gilt nicht: Dieses System kennt die Taste nicht.", en: "Does not work: this system does not know the key." }
 
 /// The name of a button: "Belegen: Kamera".
 pub fn of(l: model.Language, verb: lang.Text, act: lang.Text) -> str { "${verb.to(l)}: ${act.to(l)}" }

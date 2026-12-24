@@ -67,15 +67,15 @@ test "VOX-172 VOX-178 a line that is behind gets the small size, then nothing, a
     let s = stage()
     let a = watched_camera(mut s)
     let _ = s.sends(1, frame(a, .Camera, 1, true))
-    s.r.waits(main_of(2), .Some(s.now))
+    s.r.waits(main_of(2), .Some(s.now), 0)
     s.passes(400 * MS)
     assert s.sends(1, frame(a, .Camera, 2, false)) == [main_of(3)]
-    assert s.out.any { o => o is .DropUnfinished { line, track } && line == main_of(2) && track.slot == .Camera }
+    assert s.out.any { o => o is .DropUnfinished { line, track, spares: false } && line == main_of(2) && track.slot == .Camera }
     assert s.hears(main_of(1)).contains(.Send { source: .Camera, small: true, large: true })
     assert s.sends(1, frame(a, .CameraSmall, 1, true)) == [main_of(2)]
     s.passes(600 * MS)
     assert s.sends(1, frame(a, .CameraSmall, 2, true)) == []
-    s.r.waits(main_of(2), .None)
+    s.r.waits(main_of(2), .None, 0)
     s.passes(5 * SECOND)
     assert s.sends(1, frame(a, .Camera, 9, false)) == [main_of(3)]
     let _ = s.sends(1, frame(a, .CameraSmall, 3, true))
@@ -119,7 +119,7 @@ test "a viewer is only sent pictures it can decode, whatever overtakes, breaks o
         let n = 2 + rng.below(2).to_i64()
         match rng.below(8) {
             0 => s.says(main_of(n), .Want { seat: a, source: .Camera, size: match rng.below(3) { 0 => .Off, 1 => .Small, _ => .Large } })
-            1 => s.r.waits(main_of(n), if rng.below(2) == 0 { .None } else { .Some(s.now) })
+            1 => s.r.waits(main_of(n), if rng.below(2) == 0 { .None } else { .Some(s.now) }, 0)
             _ => {
                 let slot: media.wire.Slot = if rng.below(2) == 0 { .Camera } else { .CameraSmall }
                 let seq = next.lookup(slot) ?? 1
@@ -151,10 +151,10 @@ test "VOX-177 a line that is behind for a moment keeps the size of its picture" 
     let s = stage()
     let a = watched_camera(mut s)
     let _ = s.sends(1, frame(a, .Camera, 1, true))
-    s.r.waits(main_of(2), .Some(s.now))
+    s.r.waits(main_of(2), .Some(s.now), 0)
     s.passes(WAITS_MOST - 50 * MS)
     assert s.sends(1, frame(a, .Camera, 2, false)) == [main_of(2), main_of(3)]
-    s.r.waits(main_of(2), .None)
+    s.r.waits(main_of(2), .None, 0)
     s.passes(5 * SECOND)
     assert s.sends(1, frame(a, .Camera, 3, false)) == [main_of(2), main_of(3)]
 }
@@ -164,9 +164,9 @@ test "VOX-239 a server that does not try larger sizes again leaves a slow line w
     s.r.limits.tries_again = false
     let a = watched_camera(mut s)
     let _ = s.sends(1, frame(a, .Camera, 1, true))
-    s.r.waits(main_of(2), .Some(s.now))
+    s.r.waits(main_of(2), .Some(s.now), 0)
     s.passes(400 * MS)
-    s.r.waits(main_of(2), .None)
+    s.r.waits(main_of(2), .None, 0)
     s.passes(60 * SECOND)
     // While only one size comes, everybody gets that one.
     let _ = s.sends(1, frame(a, .CameraSmall, 1, true))
@@ -185,11 +185,11 @@ test "OPS-082 VOX-178 a line that cannot carry the large size is tried ever more
     while s.now < began + 120 * SECOND {
         s.passes(100 * MS)
         seq += 1
-        s.r.waits(main_of(2), .None)
+        s.r.waits(main_of(2), .None, 0)
         if s.sends(1, frame(a, .CameraSmall, seq, true)).contains(main_of(2)) { small += 1 }
         if !s.sends(1, frame(a, .Camera, seq, true)).contains(main_of(2)) { continue }
         tries.push((s.now - began) / SECOND)
-        s.r.waits(main_of(2), .Some(s.now - WAITS_MOST - MS))
+        s.r.waits(main_of(2), .Some(s.now - WAITS_MOST - MS), 0)
         s.passes(100 * MS)
         seq += 1
         let _ = s.sends(1, frame(a, .Camera, seq, false))
@@ -254,13 +254,13 @@ fn weak(sharp: bool, keep: Option<media.wire.Keep>, ns: u64) -> Vec<media.wire.S
     let end = s.now + ns
     while s.now < end {
         seq += 1
-        s.r.waits(main_of(2), .None)
+        s.r.waits(main_of(2), .None, 0)
         s.passes(100 * MS)
         for slot in [media.wire.Slot.Live, .LiveSmall] {
             let all = s.sends(1, frame(a, slot, seq, true))
             if all.contains(main_of(2)) {
                 got.push(slot)
-                if slot is .Live { s.r.waits(main_of(2), .Some(s.now - WAITS_MOST - MS)) }
+                if slot is .Live { s.r.waits(main_of(2), .Some(s.now - WAITS_MOST - MS), 0) }
             }
             // The other one has a good line and loses nothing.
             if slot is .Live { assert all.contains(main_of(3)) }
@@ -327,4 +327,108 @@ test "SRV-031 the main server hears how many people watch a Live, each once and 
     s.out.clear()
     s.passes(SECOND)
     assert !s.news().any({ n => n is .Watched { .. } })
+}
+
+/// A sharp Live of person 1 that 2 and 3 watch in full size, half of whose pictures can be left out. Each lasts 50 ms.
+struct Held { s: Stage, a: u16, seq: u32 = 0, reached: u64 = 0 }
+
+/// The bytes of a picture that needs `NEEDED` bits per second without those that can be left out.
+const NEEDED: u64 = 2_000_000
+const EACH: u64 = NEEDED / 8 / 10
+
+fn held(keep: Option<media.wire.Keep>) -> Held {
+    let s = stage()
+    let a = s.joins(1, model.Call.Rights {})
+    for n in 2i64..=3 { let _ = s.joins(n, model.Call.Rights {}) }
+    s.says(main_of(1), .Share { source: .Live, offer: .Some(media.wire.Offer { sharp: true, ..HD }) })
+    for n in 2i64..=3 { s.says(main_of(n), .Want { seat: a, source: .Live, size: .Large }) }
+    if keep is .Some(k) { s.says(main_of(2), .Prefer { seat: a, keep: k }) }
+    Held { s, a }
+}
+
+/// Runs for `ns` with a line of person 2 that carries `bps` and is `behind`. What that person gets, of both sizes.
+fn Held.runs(mut h: Held, ns: u64, bps: u64, behind: bool) -> Vec<media.wire.Header> {
+    let got: Vec<media.wire.Header> = []
+    let end = h.s.now + ns
+    while h.s.now < end {
+        h.s.passes(100 * MS)
+        h.reached += bps / 80
+        h.s.r.waits(main_of(2), if behind { .Some(h.s.now - WAITS_MOST - 100 * MS) } else { .None }, h.reached)
+        let key = h.s.asked_for_key(main_of(1)) || h.seq == 0
+        h.s.out.clear()
+        for spare in [false, true] {
+            h.seq += 1
+            let p = frame(h.a, .Live, h.seq, key && !spare)
+            if spare { p.flags = media.wire.FLAG_SPARE }
+            let to = h.s.sends(1, p)
+            assert to.contains(main_of(3))
+            if to.contains(main_of(2)) { got.push(p) }
+            h.s.r.arrived(main_of(1), p, EACH, h.s.now, mut h.s.out)
+        }
+        let small = frame(h.a, .LiveSmall, h.seq, key)
+        if h.s.sends(1, small).contains(main_of(2)) { got.push(small) }
+    }
+    got
+}
+
+fn spares(got: Vec<media.wire.Header>) -> u64 { (got.filter { p => p.has(media.wire.FLAG_SPARE) }).len() }
+fn small(got: Vec<media.wire.Header>) -> u64 { (got.filter { p => p.track.slot is .LiveSmall }).len() }
+
+test "VOX-179 a sharp Live keeps its size on a weak line and loses every second picture, which come back once the line is better" {
+    let h = held(.None)
+    assert spares(h.runs(2 * SECOND, 9_000_000, false)) == 20
+    let _ = h.runs(200 * MS, 2_500_000, true)
+    let weak = h.runs(3 * SECOND, 2_500_000, false)
+    assert spares(weak) == 0 && small(weak) == 0 && weak.len() == 30
+    let better = h.runs(10 * SECOND, 9_000_000, false)
+    assert small(better) == 0 && spares(better) > 60
+    // Nobody had to send a key frame for any of that.
+    assert (weak.filter { p => p.has(media.wire.FLAG_KEY) }).is_empty() && (better.filter { p => p.has(media.wire.FLAG_KEY) }).is_empty()
+}
+
+test "VOX-179 a viewer who would rather have it smooth gets the small size instead" {
+    let h = held(.Some(.Smooth))
+    let _ = h.runs(2 * SECOND, 9_000_000, false)
+    let _ = h.runs(200 * MS, 2_500_000, true)
+    assert small(h.runs(2 * SECOND, 2_500_000, false)) > 10
+}
+
+test "VOX-179 a line that carries half of what a sharp Live needs or less lets go of it after ten seconds, for thirty" {
+    let h = held(.None)
+    let _ = h.runs(2 * SECOND, 9_000_000, false)
+    // The Live needs 2.2 Mbit/s with the tenth more.
+    assert h.s.r.members[0].flow.need() > 2_100_000 && h.s.r.members[0].flow.need() < 2_300_000
+    let began = h.s.now
+    while small(h.runs(100 * MS, 1_000_000, true)) == 0 && h.s.now < began + 30 * SECOND {}
+    let held_for = (h.s.now - began) / SECOND
+    assert held_for >= 10 && held_for <= 14
+    // It stays behind for a moment longer, which must not make the thirty seconds shorter.
+    let _ = h.runs(SECOND, 1_000_000, true)
+    let gone = h.runs(28 * SECOND, 9_000_000, false)
+    assert small(gone) > 180 && small(gone) == gone.len()
+    let back = h.runs(10 * SECOND, 9_000_000, false)
+    assert back[back.len() - 1].track.slot is .Live
+}
+
+test "VOX-179 what a line has to carry for a sharp Live is its need and a tenth more, from 300 kbit/s to 3 Mbit/s" {
+    for (each, need) in [(1_000u64, 300_000u64), (100_000, 880_000), (1_000_000, 3_000_000)] {
+        let f = Flow {}
+        for t in 1u64..=20 { f.add(each, t * SECOND) }
+        assert f.need() == need
+    }
+    assert score(1_100_000, 2_200_000) == POOR && score(1_400_000, 2_200_000) > POOR && score(9_000_000, 2_200_000) == 10
+}
+
+test "VOX-179 while the line carries a sharp Live, the camera beside it gives way first" {
+    let h = held(.None)
+    h.s.says(main_of(3), .Share { source: .Camera, offer: .Some(HD) })
+    let c = h.s.r.members[2].seat
+    h.s.says(main_of(2), .Want { seat: c, source: .Camera, size: .Large })
+    let _ = h.runs(2 * SECOND, 9_000_000, false)
+    let seq: u32 = 1
+    assert h.s.sends(3, frame(c, .Camera, seq, true)) == [main_of(2)]
+    let got = h.runs(4 * SECOND, 2_500_000, true)
+    assert small(got) == 0 && got[got.len() - 1].track.slot is .Live
+    seq += 1
+    assert h.s.sends(3, frame(c, .Camera, seq, false)) == []
 }
