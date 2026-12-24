@@ -54,6 +54,10 @@ pub enum Audit.What {
     AllNotify
     /// The messages of a webhook may call everybody.
     HookCalls
+    /// Members accept the rules before they take part.
+    MustAccept
+    /// What people who ask to join are asked.
+    Question
 }
 
 @derive(Eq, Show, std.Json)

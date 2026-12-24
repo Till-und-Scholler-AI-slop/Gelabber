@@ -3,7 +3,7 @@
 namespace srv.app
 
 /// Tables that others refer to come first.
-priv fn tables() -> Vec<store.Tables> {
+fn tables() -> Vec<store.Tables> {
     let all: Vec<store.Tables> = []
     all.push(store.tables())
     all.push(srv.live.setup_tables())

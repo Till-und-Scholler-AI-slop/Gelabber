@@ -180,11 +180,7 @@ fn inline<Msg: std.Storable>(mut b: view.Build<Msg>, c: app.base.Core, d: mark.D
         }
         .Person(id) => named(mut b, c.person_path(model.Id<model.User> { n: id }), mark.Names.person(c, model.Id<model.User> { n: id }))
         .Role(id) => {
-            let role = model.Id<model.Role> { n: id }
-            let colour = match c.role_at(role) { .Some(x) => x.colour, .None => 0 }
-            b.enter(view.Node { kind: .Span, look: if colour == 0 { "mention" } else { "mention-$colour" } })
-            b.run(mark.Names.role(c, role))
-            b.leave()
+            role(mut b, c, model.Id<model.Role> { n: id }, view.mix(view.mix(r.key, i), 0x726f6c65) | 1)
         }
         .Room(id) => {
             let room = model.Id<model.Room> { n: id }
@@ -233,6 +229,23 @@ fn named<Msg: std.Storable>(mut b: view.Build<Msg>, to: str, name: str) {
     b.enter(view.Node { kind: .Link, look: "mention", href: to.clone() })
     b.run(name)
     b.leave()
+}
+
+/// A role in its colour. A press says how many people it calls.
+fn role<Msg: std.Storable>(mut b: view.Build<Msg>, c: app.base.Core, id: model.Id<model.Role>, key: u64) {
+    let .Some(x) = c.role_at(id) else {
+        b.enter(view.Node { kind: .Span, look: "mention" })
+        b.run(mark.Names.role(c, id))
+        return b.leave()
+    }
+    let on = b.opens(.Press, key)
+    b.enter(view.Node { kind: .Mention, look: if x.colour == 0 { "mention" } else { "mention-${x.colour}" }, on: [on] })
+    b.run(mark.Names.role(c, id))
+    b.leave()
+    b.layer(key, view.Node { kind: .Popover, look: "popover", label: x.name.clone() }) { mut b =>
+        kit.tinted(mut b, x.name, kit.Tint { first: x.colour, second: x.second, icon: x.icon.clone() })
+        b.words(.Para, "field-hint", lang.servers.member_count(c.language, c.holders(id)))
+    }
 }
 
 /// An emoji that the reader does not have reads as its name.

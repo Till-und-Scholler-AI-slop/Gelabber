@@ -17,6 +17,8 @@ pub struct Flags { server: model.Id<model.Server>, all: Option<Vec<model.Report.
 
 pub struct State {
     form: Option<Form> = .None
+    /// Who was just reported, while the dialog offers to block them.
+    sent: Option<model.Id<model.User>> = .None
     /// The page of a server, while it is open.
     flags: Option<Flags> = .None
     /// The newest first.
@@ -29,6 +31,10 @@ pub enum Msg {
     Details { text: str }
     Send
     Shut
+    /// Opens the dialog about somebody, seen on the open server.
+    Person(model.Id<model.User>)
+    /// Blocks whom the person has just reported.
+    Block(model.Id<model.User>)
     Load
     Go { room: model.Id<model.Room>, message: model.Id<model.Message> }
     Done(model.Id<model.Report>)
@@ -49,7 +55,15 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
             if s.form is .Some(f) { s.form = .Some(Form { details: move text, wrong: .None, ..f.clone() }) }
         }
         .Send => send(mut s, mut c)
-        .Shut => s.form = .None
+        .Shut => {
+            s.form = .None
+            s.sent = .None
+        }
+        .Person(user) => c.report(.Person { user, on: c.server }, false)
+        .Block(user) => {
+            c.ask(.People(.Block { user }))
+            s.sent = .None
+        }
         .Load => {
             let server: Option<model.Id<model.Server>> = match s.flags { .Some(f) => .Some(f.server), .None => .None }
             if server is .Some(x) { load(mut s, x, mut c) }
@@ -137,9 +151,10 @@ pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
 
 fn done(mut s: State, cmd: model.Report.Command, reply: model.Reply, mut c: app.base.Core) {
     match (cmd, reply) {
-        (.Send { .. }, _) => {
+        (.Send { about, .. }, _) => {
             s.form = .None
-            c.say(c.t(lang.reports.SENT))
+            s.sent = match reported(c, about) { .Some(user) if user != c.me && !c.social.blocks(user) && !c.is_bot(user) => .Some(user), _ => .None }
+            if s.sent.is_none() { c.say(c.t(lang.reports.SENT)) }
         }
         (.Flag { .. }, _) => {
             s.form = .None
