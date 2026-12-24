@@ -27,6 +27,8 @@ pub enum Msg {
     Open
     Close
     Type { text: str }
+    /// Opens with a search for these words, or with what is popular.
+    Find { text: str }
     /// A word that searches at once.
     Topic { text: str }
     More
@@ -57,6 +59,13 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
             s.all = false
             s.text = ""
             if s.page == 0 || !s.asked.is_empty() || s.wrong is .Some(_) { search(mut s, "", mut c) }
+        }
+        .Find { text } => {
+            if !c.gifs { return }
+            s.open = true
+            s.all = false
+            s.text = text.clone()
+            search(mut s, text, mut c)
         }
         .Close => s.open = false
         .Type { text } => {

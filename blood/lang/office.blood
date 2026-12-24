@@ -110,6 +110,7 @@ pub const RELIST: lang.Text = lang.Text { de: "Im Verzeichnis erlauben", en: "Al
 pub const BLOCK: lang.Text = lang.Text { de: "Server sperren", en: "Block server" }
 pub const BLOCK_TEXT: lang.Text = lang.Text { de: "Mitglieder sehen statt der Kanäle nur noch die Begründung, und Anrufe enden. Nichts wird gelöscht. Offene Meldungen zum Server sind dann erledigt.", en: "Members see only the reason instead of the channels, and calls end. Nothing is deleted. Open reports about the server are then done." }
 pub const UNBLOCK: lang.Text = lang.Text { de: "Sperre aufheben", en: "Lift block" }
+pub const WRITE_OWNER: lang.Text = lang.Text { de: "Persönlich schreiben", en: "Write personally" }
 pub const HAND_OVER: lang.Text = lang.Text { de: "Server übergeben", en: "Hand over server" }
 pub const HAND_OVER_TEXT: lang.Text = lang.Text { de: "Wem der Server gehört, der kann alles auf ihm. Beide Leute bekommen eine Mail.", en: "The owner of a server can do everything on it. Both people get an email." }
 pub const NEW_OWNER: lang.Text = lang.Text { de: "Neuer Besitz", en: "New owner" }

@@ -114,7 +114,7 @@ test "OPS-045 the overview counts accounts, servers, messages, files and connect
     }
 }
 
-test "the overview warns about what was set up badly" {
+test "OPS-005 every operator hears at the start and on the overview what was set up badly" {
     provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
         let s = stage()?
         let _ = sql"INSERT INTO waiting(id, email, password, language, name, username, invite, made_ms) VALUES(1, 'neu@example.org', '', 'de', '', '', '', 0)".exec()?
@@ -124,10 +124,11 @@ test "the overview warns about what was set up badly" {
         s.world.proxy_silent = true
         let .Operator(.Overview(p)) = ask(mut s, s.till.clone(), .Overview)? else { assert false }
         assert p.warnings == [model.Operator.Warning.ProxySilent]
+        assert start(s.world, s.till)? is .Some(x) && x.warnings == p.warnings
     }
 }
 
-test "a notice reaches everybody in both languages, a new one replaces it, and it can be taken down" {
+test "OPS-042 OPS-043 a notice reaches everybody in both languages, a new one replaces it, and it can be taken down" {
     provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
         let s = stage()?
         let till = s.till.clone()

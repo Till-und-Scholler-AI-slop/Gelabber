@@ -392,6 +392,12 @@ pub fn Device.calm(mut d: Device, now: i64) needs { Air } {
     // Which text files stand open in the conversation is the business of this device.
     d.app.s.messages.files.unfolded = Set.new()
     d.app.s.messages.files.rev += 1
+    // With what somebody draws and which part of the board they look at is theirs until they leave it.
+    d.app.s.whiteboard.tool = .Move
+    d.app.s.whiteboard.colour = .Text
+    d.app.s.whiteboard.size = .Medium
+    d.app.s.whiteboard.undo = []
+    app.whiteboard.update(mut d.app.s.whiteboard, .Fit, mut d.app.s.core)
     d.app.s.notify.telling.cards = []
     d.app.input(now, .Timer { tag: "sim" })
     d.carry_out(now)
@@ -403,7 +409,13 @@ pub fn Device.calm(mut d: Device, now: i64) needs { Air } {
         if next.is_none() && d.app.screen.root.count(.Dialog) > 0 { next = all.find({ c => c.event is .Press }) }
         let .Some(c) = next else {
             let id = searched(d.app.screen.root)
-            if id == 0 { return }
+            if id == 0 {
+                // An emptied field may have been one of a page with settings.
+                d.app.s.core.news.push(.Discard)
+                d.app.input(now, .Timer { tag: "sim" })
+                d.carry_out(now)
+                return
+            }
             let _ = d.act(now, id, .Input, "")
             continue
         }

@@ -1,0 +1,58 @@
+/// What the log of a server says about changes of the server and its channels.
+namespace srv.servers
+
+/// A long text is not repeated, only whether there was one.
+priv fn long(s: str) -> model.Audit.Value { if s.is_empty() { .None } else { .Long } }
+
+/// Of long texts it counts that they differ, which their values do not show.
+priv fn note_text(mut out: Vec<model.Audit.Change>, what: model.Audit.What, old: str, new: str) {
+    if old != new { out.push(model.Audit.Change { what, old: long(old), new: long(new) }) }
+}
+
+/// The name of a channel, or nothing where none is set.
+priv fn name_of(w: srv.live.World, room: Option<model.Id<model.Room>>) -> model.Audit.Value {
+    if room is .Some(id) && w.rooms.get_view(id) is .Some(r) { return .Text(r.name.clone()) }
+    .None
+}
+
+priv fn is_warned(r: model.Room) -> bool { r.warning != .None }
+
+fn log_room(mut w: srv.live.World, who: srv.live.Actor, old: model.Room, new: model.Room) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let .Some(server) = new.server else { return }
+    let category = new.kind == .Category
+    if old.name == new.name && old.topic == new.topic && old.warning == new.warning && old.most == new.most && old.quality == new.quality {
+        if old.parent == new.parent && old.place == new.place { return }
+        let changes = srv.live.changed([(.Category, name_of(w, old.parent), name_of(w, new.parent))])
+        w.audit(who, server, if category { .CategoryMoved } else { .RoomMoved }, srv.live.Entry { name: new.name.clone(), changes })?
+        return
+    }
+    let changes = srv.live.changed([
+        (.Name, .Text(old.name.clone()), .Text(new.name.clone()))
+        (.Adult, .Is(is_warned(old)), .Is(is_warned(new)))
+        (.Limit, .Count(old.most), .Count(new.most))
+        (.Quality, .Count(old.quality.voice_most().to_i64()), .Count(new.quality.voice_most().to_i64()))
+    ])
+    note_text(mut changes, .Topic, old.topic, new.topic)
+    w.audit(who, server, if category { .CategoryChanged } else { .RoomChanged }, srv.live.Entry { name: new.name.clone(), changes })?
+}
+
+fn log_server(mut w: srv.live.World, who: srv.live.Actor, old: model.Server, new: model.Server) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    if old.listing != new.listing {
+        let changes = srv.live.changed([(.Listed, .Is(old.listing.is_some()), .Is(new.listing.is_some()))])
+        w.audit(who, new.id, .ListingChanged, srv.live.Entry { changes })?
+    }
+    if (model.Server { listing: .None, ..old.clone() }) == (model.Server { listing: .None, ..new.clone() }) { return }
+    let changes = srv.live.changed([
+        (.Name, .Text(old.name.clone()), .Text(new.name.clone()))
+        (.Adult, .Is(old.adult), .Is(new.adult))
+        (.Channel, name_of(w, old.greet), name_of(w, new.greet))
+        (.Approval, .Is(old.asks), .Is(new.asks))
+        (.Colour, colours(old.accent), colours(new.accent))
+    ])
+    note_text(mut changes, .About, old.about, new.about)
+    note_text(mut changes, .Welcome, old.welcome, new.welcome)
+    note_text(mut changes, .Rules, old.rules, new.rules)
+    w.audit(who, new.id, .ServerChanged, srv.live.Entry { changes })?
+}
+
+priv fn colours(accent: Option<u32>) -> model.Audit.Value { match accent { .Some(rgb) => .Colours { first: rgb, second: 0 }, .None => .None } }

@@ -32,6 +32,8 @@ const LEFT_MS: i64 = 2000
 const CARDS: str = "notify.cards"
 const DUE: str = "notify.due"
 const ROOM: str = "room."
+/// The server pushes messages of the operators under the same name.
+const OFFICIAL: str = "official"
 
 pub struct Card { key: u64, tell: app.base.Tell, count: i64 = 1, at_ms: i64, ends_ms: i64 }
 
@@ -208,6 +210,7 @@ fn show_due(mut s: Telling, mut c: app.base.Core) {
 fn is_read(c: app.base.Core, tag: str) -> bool {
     if tag.starts_with("request.") { return !c.requests().any({ t => tag == "request.${t.room.id.n}" }) }
     if tag.starts_with("ask.") { return !c.social.asks.any({ a => !a.mine && tag == "ask.${a.user.n}" }) }
+    if tag == OFFICIAL { return c.contact.unread == 0 }
     if !tag.starts_with(ROOM) { return false }
     for id in c.unread.keys_view() { if tag == "$ROOM${id.n}" { return false } }
     true

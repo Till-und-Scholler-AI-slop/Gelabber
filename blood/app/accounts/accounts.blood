@@ -209,6 +209,8 @@ pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
         }
         .Yes { command: .Account(x), reply } => s.safe.yes(x, reply, mut c)
         .No { command: .Account(x), refusal } => s.safe.no(x, refusal, mut c)
+        .Yes { command: .Server(.Transfer { server, .. }), .. } | .Yes { command: .Server(.Delete { server }), .. } => s.safe.settled(server, .None)
+        .No { command: .Server(.Transfer { server, .. }), refusal } | .No { command: .Server(.Delete { server }), refusal } => s.safe.settled(server, .Some(refusal.clone()))
         .Event(.Account(.Security)) => s.safe.look(mut c)
         _ => {}
     }

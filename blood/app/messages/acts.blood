@@ -34,7 +34,6 @@ fn picker_button(s: State, c: app.base.Core, id: model.Id<model.Message>, which:
 }
 
 /// The layers that a message can open. Even, because `layer_of` sets the lowest bit.
-const MENU: u64 = 2
 const PICKER: u64 = 4
 /// The same choice, beside the reactions that are there.
 const CHIP_PICKER: u64 = 6

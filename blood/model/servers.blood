@@ -170,6 +170,8 @@ pub enum Server.Command {
     AskRulesAgain { server: Id<Server> }
     /// The person saw the warning of a channel, or without one that the server is for adults.
     Confirm { server: Id<Server>, room: Option<Id<Room>>, warning: Warning }
+    /// The order of the person's own servers and their folders.
+    Arrange { rail: Rail }
 }
 
 /// One field each, so that two people who change different ones do not undo each other.
@@ -223,6 +225,8 @@ pub enum Server.Event {
     Holds { server: Id<Server>, holds: Vec<Hold> }
     /// On another device of this person.
     Confirmed(Confirmed)
+    /// The person arranged their servers, here or on another device.
+    Arranged(Rail)
     /// An operator blocked it, or lifted the block.
     Blocked { server: Id<Server>, bar: Option<Bar> }
 }
@@ -238,5 +242,6 @@ pub struct Server.Start {
     boards: Vec<Board> = []
     members: Vec<Server.Members> = []
     confirmed: Vec<Confirmed> = []
+    rail: Rail = Rail {}
     blocked: Vec<Server.Blocked> = []
 }

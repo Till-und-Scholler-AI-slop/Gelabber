@@ -374,7 +374,7 @@ fn Client.perform(mut c: Client, move f: app.base.Fx, now: i64) {
         .Follow { .. } | .Unfollow => {}
         // The window follows the system in this; `Desk` does the others.
         .Look { .. } | .Newest | .Write | .Copy { .. } | .Focus { .. } | .Sight { .. } | .Near { .. } | .Visit { .. } | .Announce { .. } | .Go { .. } | .Leave
-        | .Dropper { .. } | .Shrink { .. } | .CopyPicture { .. } | .Share { .. } | .Undrawn { .. } | .ToSystem | .Mark(_) => {}
+        | .Dropper { .. } | .Shrink { .. } | .CopyPicture { .. } | .Share { .. } | .ShareLink { .. } | .Undrawn { .. } | .ToSystem | .Mark(_) => {}
     }
 }
 

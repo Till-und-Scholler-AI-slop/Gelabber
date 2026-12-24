@@ -27,10 +27,10 @@ pub fn draw_menu_button(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
     kit.button(mut b, kit.Button { label: c.t(lang.accounts.MINE), tone: .Bare, icon: "more", words: false, flags: if s.menu { view.EXPANDED } else { 0 } }, Msg.Menu)
 }
 
-/// What waits behind the menu: answers to feedback, words of the operators and, for one of them, open work.
+/// What waits behind the menu: answers to feedback and, for an operator, open work.
 fn news(c: app.base.Core) -> i64 {
     let work = match c.operator { .Some(o) => o.waiting.reports + o.waiting.feedback, .None => 0 }
-    (c.contact.feedback ?? 0) + c.contact.unread + work
+    (c.contact.feedback ?? 0) + work
 }
 
 fn with_count(label: str, n: i64) -> str { if n == 0 { label.clone() } else if n > 99 { "$label (99+)" } else { "$label ($n)" } }
@@ -48,7 +48,6 @@ fn account_menu(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
         if c.contact.feedback is .Some(_) {
             kit.menu_row(mut b, kit.Item { icon: "chat", label: with_count(c.t(lang.contact.FEEDBACK), c.contact.feedback ?? 0) }, Msg.Visit(.Settings { of: .You, section: "feedback" }))
         }
-        if c.contact.official is .Some(_) { kit.menu_row(mut b, kit.Item { icon: "shield", label: with_count(c.t(lang.contact.FROM_OPERATORS), c.contact.unread) }, Msg.Visit(.Official)) }
         if c.operator is .Some(o) { kit.menu_row(mut b, kit.Item { icon: "server", label: with_count(c.t(lang.settings.OPERATOR), o.waiting.reports + o.waiting.feedback) }, Msg.Visit(.Settings { of: .Operator, section: "" })) }
         if !c.coarse { kit.menu_item(mut b, "keyboard", c.t(lang.shell.KEYS), false, Msg.Visit(.Settings { of: .You, section: "keys" })) }
         kit.menu_line(mut b)

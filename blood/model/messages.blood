@@ -246,6 +246,10 @@ pub enum Message.Event {
 @derive(Copy, Eq, Show, std.Json)
 pub struct Message.Taste {
     reactions: bool = true
+    /// Moving pictures move by themselves.
+    plays: bool = true
+    /// Under a message stands what its links lead to.
+    cards: bool = true
     /// How others see that this person writes.
     dots: Message.Dots = .Moving
 }

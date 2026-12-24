@@ -59,6 +59,8 @@ pub enum Msg {
     More
     Again
     Hit { room: model.Id<model.Room>, id: model.Id<model.Message> }
+    /// Shows these messages of blocked people.
+    Unfold(Vec<model.Id<model.Message>>)
     Post(model.Id<model.Room>)
     Recent(u64)
     Forget
@@ -190,6 +192,7 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
             ask(mut s, move q, mut c)
         }
         .Again => { if s.asked.clone() is .Some(q) { ask(mut s, q, mut c) } }
+        .Unfold(all) => c.unfold(all)
         .Hit { room, id } => {
             remember(mut s, mut c)
             c.open_message(room, id)

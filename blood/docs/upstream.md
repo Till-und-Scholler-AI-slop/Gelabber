@@ -1,7 +1,32 @@
 # Findings for the Blood project
 
-Not reported yet. Each was found on 0.0.20. Most were not tried again on 0.0.21.
+Not reported yet. Each was found on 0.0.20. The third column says what its reproduction does on 0.0.21.
 
+| Where | What | On 0.0.21 | Our way around |
+|---|---|---|---|
+| `pkg/quic` | one datagram that is too large blocks all later ones | still there, by its source: the head of the queue stays when ngtcp2 refuses it | fixed in our copy |
+| `pkg/http.h3` | no WebTransport (extended CONNECT) | still there | added in our copy |
+| `pkg/quic` | the first retransmission of a handshake waits ngtcp2's default of 1 s, and `TransportConfig` could not change it: on our simulated bad network, connecting took over 3 s in 1 of 65 runs | still there: no such setting | `TransportConfig.initial_rtt_ms` in our copy |
+| `pkg/quic` | a time before the last one (`on_time(now - 1)`) aborts the process inside ngtcp2, without a Blood error | still there: `handle_expiry(now - 1)` aborts | callers keep their clock steady |
+| compiler | `assert a == b` for two long `Vec` prints both whole, without the place where they differ | changed: prints neither the two nor the place where they differ | join the differences to a text and compare that with `""` |
+| `pkg/ui` | does not compile on Linux as a normal dependency ("GNU-style inline assembly is disabled") | still there | workspace member |
+| `pkg/ui` | colour emoji are grey in text runs; 256 pictures per window; no text role for a custom editor | emoji in colour on the Mac, by its source, not on Linux; the other two still there | own pictures; patches |
+| `pkg/ui` | on Linux, the Wayland app id and the X11 class come from the title of the first window, so a launcher entry never matches; the title bar of an X11 window does not learn the theme of `set_theme`; and it calls `wl_proxy_marshal_flags`, which wayland before 1.20 lacks | not tried | `third/patches/ui.patch`; `packaging/linux/old-wayland.h` |
+| `pkg/ui/app` | in the turn that opens a window, `on_change` reaches the update before the window has a handle to measure text with | still there, by its source; not run | `host/window/run.blood` sends the size once more |
+| compiler | a `linear struct` that holds only channels cannot be borrowed by a `fork` ("parallel callbacks can only read captures"), each channel alone can | still there | the channels are single parameters |
+| compiler | a closure with `needs { ui.WindowHost }` given to a function that forks is refused, also when it runs outside of the `fork` | still there for a service that is not shareable; one that is, such as `Clock`, works | the `scope` stands in the caller |
+| packages | a package that depends on `tls` directly refuses the grants `via ["http", "tls"]` of the workspace: a member with both cannot be written | still there | the grants are gone, each `Dep` names its `caps` |
+| compiler | a generic struct that contains itself passes `blood check` and does not link | still there | no such type |
+| packages | a workspace member named `http.h3` together with the first-party `http` is refused, although the two share no name | still there | the member is called `h3` |
+| `blood map --deps --json` | gives the 25 largest uses only, and neither `skipped` nor anything else says so | still there: 25 of 151, and `skipped` is 0 | `--limit 1000000` in `tools/deps.py` |
+| `pkg/bsqlite` | `UPDATE` and `DELETE` do not use every index that a `SELECT` with the same `WHERE` uses, and read the whole table. `CREATE TABLE k(user INTEGER NOT NULL, key TEXT NOT NULL, at_ms INTEGER NOT NULL, PRIMARY KEY(user, key)) WITHOUT ROWID; CREATE INDEX age ON k(at_ms);` with 20,000 rows: `DELETE FROM k WHERE at_ms < 0` read 288 pages, the `SELECT` fewer than 70 | still there: 205 pages, the `SELECT` 19 | ids first (`store.ids`); `srv/app/scan_tests.blood` finds the rest |
+| `pkg/bsqlite` | `ORDER BY` the primary key wins over an index that starts with the column of the `WHERE` and gives the same order. `CREATE TABLE n(id INTEGER PRIMARY KEY, user INTEGER NOT NULL, text TEXT NOT NULL); CREATE INDEX n_user ON n(user, id);` with 2,000 rows of 700 bytes: `SELECT id, text FROM n WHERE user = 1 ORDER BY id DESC LIMIT 100` read 404 pages, with `INDEXED BY n_user` fewer than 70 | fixed in 0.0.21: 38 pages, as with `INDEXED BY` | none any more; but an index that covers only some rows (`WHERE done_ms IS NULL`) is still not found without it: 506 pages in `srv/reports/office.blood` |
+| compiler | `catch` cannot name all variants of a failure enum at once (`e: sql.Error` is refused), so code that treats them alike lists all 13 | still there | the list, in `srv/app/app.blood` and in the tests' `ask` |
+| `blood test` | `std.url.parse` does not run in the VM, so nothing that reads an address can be searched with `--fuzz`: `test "t" (seed: u64, mut t: std.Tape) { assert (try std.url.parse("https://a.b")).is_ok() \|\| t.pick(3) < 4 }` is refused with "host effects require native execution" | fixed in 0.0.21 | `verify.property`, which runs natively |
+| compiler | a character that is not ASCII, `c == 'ä'`, is refused with "not_built_yet: construct: malformed", which does not say what is wrong | fixed in 0.0.21 | a named number |
+| `pkg/bsqlite` | `ORDER BY` over a range of the key of a `WITHOUT ROWID` table does not stop at `LIMIT`: with 60,000 rows in `found(room, entry, message, PRIMARY KEY(room, entry, message))`, `SELECT entry FROM found WHERE room = 1 AND entry > 'wort1' AND entry < 'wort~' ORDER BY entry LIMIT 1` read 116 pages, the same without `ORDER BY` 19, and both give the same row | fixed in 0.0.21: 19 pages with and without `ORDER BY` | none any more |
+| `pkg/bsqlite` | `ON CONFLICT ... DO UPDATE` inside a trigger is refused as a syntax error; SQLite takes it: `CREATE TABLE f(id INTEGER PRIMARY KEY, room INTEGER); CREATE TABLE w(room INTEGER PRIMARY KEY, n INTEGER NOT NULL); CREATE TRIGGER b AFTER INSERT ON f BEGIN INSERT INTO w(room, n) VALUES(NEW.room, 1) ON CONFLICT(room) DO UPDATE SET n = n + 1; END` | still there | `INSERT OR IGNORE`, then `UPDATE` |
+| `pkg/bsqlite` | an index that has every column of a query is not enough to answer it: each row is read from the table too, so `SELECT room, SUM(size) FROM files INDEXED BY i GROUP BY room` with `i ON files(room, size)` reads more pages than without the index | still there: 1038 pages, 1069 without the index | sums kept by triggers (`weights` in `srv/operator`) |
 | Where | What | Our way around |
 |---|---|---|
 | `pkg/quic` | one datagram that is too large blocks all later ones | fixed in our copy |

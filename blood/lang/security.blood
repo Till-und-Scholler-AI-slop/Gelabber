@@ -159,6 +159,9 @@ pub const KEEP: lang.Text = lang.Text { de: "Bleiben stehen, unter „Gelöschte
 pub const DROP: lang.Text = lang.Text { de: "Werden auch gelöscht", en: "Are deleted too" }
 pub const TYPE_EMAIL: lang.Text = lang.Text { de: "Deine E-Mail-Adresse, zur Bestätigung", en: "Your email address, to confirm" }
 pub const OWNER: lang.Text = lang.Text { de: "Dir gehören noch diese Server. Übergib sie an jemanden oder lösche sie, dann geht es weiter.", en: "You still own these servers. Hand them over or delete them, then you can go on." }
+pub const OWNED: lang.Text = lang.Text { de: "Deine Server", en: "Your servers" }
+pub const NO_HEIR: lang.Text = lang.Text { de: "Niemand sonst ist Mitglied.", en: "Nobody else is a member." }
+pub const OWNS_NONE: lang.Text = lang.Text { de: "Dir gehört kein Server mehr. Jetzt geht es weiter.", en: "You own no server any more. You can go on now." }
 
 /// For somebody whose account is gone or put to rest.
 pub const GONE_PERSON: lang.Text = lang.Text { de: "Gelöschter Nutzer", en: "Deleted user" }

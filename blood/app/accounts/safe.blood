@@ -44,7 +44,19 @@ pub enum Proofs {
     Code
 }
 
+/// What happens to one server of the person before the account may rest or end.
+pub struct Settling {
+    server: model.Id<model.Server>
+    /// Deleted, not handed over.
+    ends: bool
+    to: Option<model.Id<model.User>> = .None
+    name: str = ""
+    busy: bool = false
+    wrong: Option<model.Refusal> = .None
+}
+
 pub struct Safe {
+    settling: Option<Settling> = .None
     /// None until the server answered.
     it: Option<model.Account.Security> = .None
     asked: bool = false
@@ -93,7 +105,11 @@ pub enum SafeMsg {
     Scan
     /// The desktop program leaves this to the browser.
     InBrowser
-    Server(model.Id<model.Server>)
+    Settle { server: model.Id<model.Server>, ends: bool }
+    Heir(model.Id<model.User>)
+    ServerName { text: str }
+    Settled
+    NotSettled
 }
 
 impl view.Typed for SafeMsg {
@@ -104,6 +120,7 @@ impl view.Typed for SafeMsg {
             .New { .. } => .New { text: text.clone() }
             .Email { .. } => .Email { text: text.clone() }
             .Name { .. } => .Name { text: text.clone() }
+            .ServerName { .. } => .ServerName { text: text.clone() }
             _ => m
         }
     }
@@ -224,11 +241,39 @@ pub fn Safe.update(mut s: Safe, move m: SafeMsg, mut c: app.base.Core) {
         }
         .Scan => c.fx.push(.Scan { tag: SCAN.clone(), title: c.t(lang.security.LET_IN_SCAN), shut: c.t(lang.CANCEL) })
         .InBrowser => s.in_browser(mut c)
-        .Server(id) => {
-            s = Safe { it: s.it.clone(), asked: s.asked, shown: s.shown }
-            c.go(.Settings { of: .Server { server: id }, section: "" })
-        }
+        .Settle { server, ends } => s.settling = .Some(Settling { server, ends })
+        .Heir(user) => { if s.settling is .Some(x) { s.settling = .Some(Settling { to: .Some(user), ..x.clone() }) } }
+        .ServerName { text } => { if s.settling is .Some(x) { s.settling = .Some(Settling { name: move text, ..x.clone() }) } }
+        .Settled => s.settle(mut c)
+        .NotSettled => s.settling = .None
     }
+}
+
+/// The servers that the refusal named and that still belong to the person.
+pub fn Safe.owned(s: Safe, c: app.base.Core) -> Vec<model.Server> {
+    let out: Vec<model.Server> = []
+    if s.wrong is .Some(.Account(.Owner(servers))) { for x in c.servers { if x.owner == c.me && servers.contains(x.id) { out.push(x.clone()) } } }
+    out
+}
+
+fn Safe.settle(mut s: Safe, mut c: app.base.Core) {
+    let .Some(x) = s.settling.clone() else { return }
+    if x.busy { return }
+    let .Some(h) = c.server_at(x.server) else { return }
+    let ask: model.Server.Command = if x.ends {
+        if x.name.trim() != h.name { return }
+        .Delete { server: x.server }
+    } else {
+        let .Some(to) = x.to else { return }
+        .Transfer { server: x.server, to }
+    }
+    s.settling = .Some(Settling { busy: true, wrong: .None, ..x })
+    c.ask(.Server(move ask))
+}
+
+/// An answer about a server that this dialog handed over or deleted.
+pub fn Safe.settled(mut s: Safe, server: model.Id<model.Server>, no: Option<model.Refusal>) {
+    if s.settling is .Some(x) && x.server == server && x.busy { s.settling = if no.is_none() { .None } else { .Some(Settling { busy: false, wrong: no.clone(), ..x.clone() }) } }
 }
 
 fn Safe.in_browser(mut s: Safe, mut c: app.base.Core) {

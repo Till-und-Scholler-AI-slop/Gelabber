@@ -4,7 +4,7 @@ namespace app.base
 impl mark.Names for Core {
     fn person(n: Self, id: model.Id<model.User>) -> str { "@${n.person(id)}" }
     fn role(n: Self, id: model.Id<model.Role>) -> str { if n.role_at(id) is .Some(r) { "@${r.name}" } else { "@${n.t(lang.places.NO_ROLE)}" } }
-    fn room(n: Self, id: model.Id<model.Room>) -> str { if n.room_at(id) is .Some(r) { if r.server is .None { n.title(r) } else { "#${r.name}" } } else { "#${n.t(lang.places.NO_ROOM)}" } }
+    fn room(n: Self, id: model.Id<model.Room>) -> str { if n.room_at(id) is .Some(r) { if r.server is .None { n.title(r) } else { "#${n.room_name(r)}" } } else { "#${n.t(lang.places.NO_ROOM)}" } }
     fn time(n: Self, at_s: i64, style: mark.TimeStyle) -> str {
         let at = lang.Moment.at(at_s * 1000, n.zone_min)
         match style {

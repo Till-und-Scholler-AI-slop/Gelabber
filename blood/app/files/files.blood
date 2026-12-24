@@ -129,6 +129,8 @@ pub enum Msg {
     Tab(u64)
     More
     Seek(model.Id<model.Message>)
+    /// Shows what these messages of blocked people brought.
+    Reveal(Vec<model.Id<model.Message>>)
     /// More or less of a text file in its message.
     Unfold(model.File)
     Read(model.File)
@@ -326,6 +328,7 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
             if c.room is .Some(room) { s.shared.begin(room, mut c) }
         }
         .More => s.shared.more_of(mut c)
+        .Reveal(all) => c.unfold(all)
         .Seek(id) => {
             s.viewer = .None
             if c.room is .Some(room) { c.news.push(.Jump { room, message: id, from: .None }) }

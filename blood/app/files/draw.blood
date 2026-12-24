@@ -66,7 +66,7 @@ pub fn draw(s: State, c: app.base.Core, m: model.Message, mut b: view.Build<Msg>
         file_menu(c, f, m, menu, mut b)
         b.leave()
     }
-    for i in 0..m.cards.len() { card(s, c, m, i, mut b) }
+    if c.taste.cards { for i in 0..m.cards.len() { card(s, c, m, i, mut b) } }
 }
 
 /// One picture of a message. `more` is how many further ones the last tile stands for.
@@ -275,6 +275,6 @@ pub fn host_of(url: str) -> str {
 }
 
 /// Whether the text of a message is only the address of the picture that its card shows.
-pub fn only_picture(m: model.Message) -> bool {
-    m.cards.len() == 1 && m.cards[0].kind is .Picture && !m.cards[0].hidden && !m.cards[0].pictures.is_empty() && (m.text.trim() == m.cards[0].url || "${m.text.trim()}/" == m.cards[0].url)
+pub fn only_picture(c: app.base.Core, m: model.Message) -> bool {
+    c.taste.cards && m.cards.len() == 1 && m.cards[0].kind is .Picture && !m.cards[0].hidden && !m.cards[0].pictures.is_empty() && (m.text.trim() == m.cards[0].url || "${m.text.trim()}/" == m.cards[0].url)
 }

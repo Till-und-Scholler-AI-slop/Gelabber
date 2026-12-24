@@ -23,13 +23,13 @@ fn is_compact(c: app.base.Core) -> bool { c.chose(COMPACT, false) }
 
 pub fn sections(c: app.base.Core, of: app.base.Area) -> Vec<app.base.Section> {
     if !(of is .You) { return [] }
-    let holds: Vec<lang.Text> = [lang.chat.DISPLAY, lang.chat.COMPACT, lang.chat.SIZE, lang.chat.SHOW_REACTIONS, lang.chat.FAVOURITE, lang.chat.TONE, lang.chat.SMILEYS, lang.chat.DOTS, lang.chat.SPOILERS, lang.chat.TRUSTED]
+    let holds: Vec<lang.Text> = [lang.chat.DISPLAY, lang.chat.COMPACT, lang.chat.SIZE, lang.chat.PLAYS, lang.chat.CARDS, lang.chat.SHOW_REACTIONS, lang.chat.FAVOURITE, lang.chat.TONE, lang.chat.SMILEYS, lang.chat.DOTS, lang.chat.SPOILERS, lang.chat.TRUSTED]
     [app.base.Section { key: SECTION.clone(), title: lang.chat.TITLE, icon: "chat", group: lang.settings.GROUP_APP, rank: 215, holds: move holds }]
 }
 
 /// A choice on the page.
 @derive(Eq, Show)
-pub enum Pick { Compact(u64), Size(u64), Reactions, Favourite(str), Tone(u64), Smileys, Dots(u64), Spoilers(u64), Forget(str) }
+pub enum Pick { Compact(u64), Size(u64), Reactions, Plays, Cards, Favourite(str), Tone(u64), Smileys, Dots(u64), Spoilers(u64), Forget(str) }
 
 fn pick(mut s: State, mut c: app.base.Core, p: Pick) {
     let key = match p {
@@ -67,6 +67,14 @@ fn pick(mut s: State, mut c: app.base.Core, p: Pick) {
             c.ask(.Message(.Like(model.Message.Taste { reactions: !c.taste.reactions, ..c.taste })))
             return
         }
+        .Plays => {
+            c.ask(.Message(.Like(model.Message.Taste { plays: !c.taste.plays, ..c.taste })))
+            return
+        }
+        .Cards => {
+            c.ask(.Message(.Like(model.Message.Taste { cards: !c.taste.cards, ..c.taste })))
+            return
+        }
         .Dots(i) => {
             c.ask(.Message(.Like(model.Message.Taste { dots: match i { 1 => .Pulsing, 2 => .Still, _ => .Moving }, ..c.taste })))
             s.example_ms = c.now_ms + EXAMPLE_MS
@@ -102,7 +110,9 @@ pub fn draw_section(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
         if READING[i] == c.reading() { size = i }
     }
     few(c, mut b, Few { title: lang.chat.SIZE, text: c.t(lang.chat.SIZE_TEXT), key: app.base.READING, of: move sizes, at: size }) { i => .Size(i) }
-    kit.group(mut b, kit.Group { title: c.t(lang.chat.REACTIONS), everywhere: true, saved: c.is_done(TASTE) }) { mut b =>
+    kit.group(mut b, kit.Group { title: c.t(lang.chat.IN_MESSAGES), everywhere: true, saved: c.is_done(TASTE) }) { mut b =>
+        kit.switch(mut b, kit.Switch { label: c.t(lang.chat.PLAYS), hint: c.t(lang.chat.PLAYS_TEXT), on: c.taste.plays, mark: "plays" }, Msg.Pick(.Plays))
+        kit.switch(mut b, kit.Switch { label: c.t(lang.chat.CARDS), hint: c.t(lang.chat.CARDS_TEXT), on: c.taste.cards, mark: "cards" }, Msg.Pick(.Cards))
         kit.switch(mut b, kit.Switch { label: c.t(lang.chat.SHOW_REACTIONS), hint: c.t(lang.chat.SHOW_REACTIONS_TEXT), on: c.taste.reactions, mark: "reactions" }, Msg.Pick(.Reactions))
     }
     kit.group(mut b, kit.Group { title: c.t(lang.chat.FAVOURITE), text: c.t(lang.chat.FAVOURITE_TEXT), here: true, saved: c.is_done(LOVED), mark: LOVED }) { mut b =>
