@@ -464,7 +464,7 @@ test "VOX-080 a camera whose background fails goes dark, says why, and goes on w
     }
 }
 
-test "VOX-082 VOX-083 resolution and rate of the camera change while it is on, and what it cannot do is said" {
+test "VOX-153 VOX-082 VOX-083 resolution and rate of the camera change while it is on, and what it cannot do is said" {
     let p = joined(sample(), begin_wide())
     p.press("Kamera einschalten")
     p.press("Kamera einschalten")

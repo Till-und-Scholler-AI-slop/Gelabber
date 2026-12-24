@@ -12,7 +12,7 @@ services:
     ports: !override ["127.0.0.1:$port:$port"]
 YAML
 export COMPOSE_PROJECT_NAME="gelabber-test-$$" COMPOSE_FILE="$PWD/compose.yaml:$dir/ports.yaml" COMPOSE_ENV_FILES=/dev/null
-export GELABBER_PUBLIC="https://localhost:$port" GELABBER_OPERATORS=till@example.org GELABBER_MAIL=folder:/data/mail
+export GELABBER_PUBLIC="https://localhost:$port" GELABBER_OPERATORS=till@example.org GELABBER_MAIL=folder:/data/mail GELABBER_CALLS_PORT=$((port + 1))
 trap 'docker compose down -v --timeout 6 >/dev/null 2>&1 || :; rm -rf "$dir"' EXIT
 url=$GELABBER_PUBLIC
 get() { curl -sk --max-time 10 "$@"; }
@@ -34,7 +34,7 @@ expect "HTTPS through Caddy" '*<title>*' "$(get "$url/")"
 expect "HTTPS stays HTTPS" '*max-age=31536000*' "$(get -D - -o /dev/null "$url/" | grep -i strict-transport)"
 expect "the demo is in the image" 200 "$(get -o /dev/null -w '%{http_code}' "$url/demo/index.html")"
 expect "the numbers stay inside" 404 "$(get -o /dev/null -w '%{http_code}' "$url/metrics")"
-expect "calls have a port of their own" "127.0.0.1:4433" "$(docker compose port --protocol udp server 4433)"
+expect "calls have a port of their own" "127.0.0.1:$((port + 1))" "$(docker compose port --protocol udp server $((port + 1)))"
 expect "register" 201 "$(get -o /dev/null -w '%{http_code}' "$url/api/register" -d '{"email":"till@example.org","password":"right horse","name":"Till","username":"till"}')"
 expect "the client's own address in the log" '*"path":"/api/register"*' "$(docker compose logs --no-log-prefix server | grep api/register)"
 expect "nothing to write to but its folders" '*Read-only*' "$(docker compose exec -T server touch /usr/x 2>&1 || :)"

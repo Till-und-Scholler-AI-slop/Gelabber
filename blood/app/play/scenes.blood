@@ -420,12 +420,6 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
     if name.starts_with("call") && name != "call-test" && name != "call-numbers-none" {
         p.press(if name == "call-many" { "Wohnzimmer, 10/12" } else { "Wohnzimmer" })
     }
-    if name == "call-chat" {
-        for text in ["Wer hat die Karten?", "Jonas bringt sie mit.", "Dann fangen wir um **acht** an. Schaut vorher in die Regeln, wir spielen mit der Erweiterung."] { let _ = p.fake.write_to(s.mira, s.lounge, text, .None) }
-        p.settle()
-        // On a phone the card with the message covers the button.
-        p.press("Chat öffnen, ungelesen")
-    }
     if name.starts_with("call-chat") || name == "call-person" || name == "call-pane" || name == "call" || name == "call-elsewhere" {
         p.press("Beitreten")
         p.press("Mikrofon ausschalten")
@@ -436,6 +430,12 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
             if phone { p.press("Zurück") }
             p.press("allgemein")
         }
+    }
+    if name == "call-chat" {
+        for text in ["Wer hat die Karten?", "Jonas bringt sie mit.", "Dann fangen wir um **acht** an. Schaut vorher in die Regeln, wir spielen mit der Erweiterung."] { let _ = p.fake.write_to(s.mira, s.lounge, text, .None) }
+        p.settle()
+        // On a phone the card with the message covers the button.
+        p.press("Chat öffnen, ungelesen")
     }
     if name == "call-over" {
         p.fake.hold_calls = true
