@@ -12,13 +12,16 @@ priv const REASON_KEPT_MS: i64 = 2_592_000_000
 priv const KIND_KEPT_MS: i64 = 7_776_000_000
 /// Guesses from elsewhere do not lock out a network that signed in this lately.
 priv const HOME_KEPT_MS: i64 = 2_592_000_000
+/// So long after a call its sign-in lasts at most.
+priv const HELD_MS: i64 = 120_000
 priv const DEVICES_SHOWN: u64 = 50
 
 @derive(sql.Row)
-priv struct SignedIn { id: model.Id<model.Account.SignIn>, user: model.Id<model.User>, made_ms: i64, seen_ms: i64, ended: str }
+priv struct SignedIn { id: model.Id<model.Account.SignIn>, user: model.Id<model.User>, made_ms: i64, seen_ms: i64, ended: str, held_ms: i64 }
 
 priv fn SignedIn.over(s: SignedIn, w: srv.live.World, now: i64) -> Option<model.Account.End> {
     if !s.ended.is_empty() { return .Some((try std.json.decode<model.Account.End>("\"${s.ended}\"")).ok() ?? .SignedOut) }
+    if now < s.held_ms { return .None }
     let fixed = w.settings.accounts.fixed_ms
     if now - s.seen_ms > w.settings.idle_ms || (fixed > 0 && now - s.made_ms > fixed) { return .Some(.Unused) }
     .None
@@ -26,7 +29,7 @@ priv fn SignedIn.over(s: SignedIn, w: srv.live.World, now: i64) -> Option<model.
 
 priv fn find(token: str) -> Option<SignedIn> needs { sql.Db } fails { sql.Error } {
     if token.is_empty() { return .None }
-    sql"SELECT id, user, made_ms, seen_ms, ended FROM sign_ins WHERE token = ${stamp(token)}".query_opt<SignedIn>()?
+    sql"SELECT id, user, made_ms, seen_ms, ended, held_ms FROM sign_ins WHERE token = ${stamp(token)}".query_opt<SignedIn>()?
 }
 
 /// Who the session cookie stands for. Using it keeps it alive.
@@ -77,13 +80,27 @@ priv fn end_all(mut w: srv.live.World, user: model.Id<model.User>, but: Option<m
     for id in store.ids<model.Account.SignIn>(sql"SELECT id FROM sign_ins WHERE user = $user AND ended_ms IS NULL")? { if !(but is .Some(kept) && kept == id) { end(mut w, id, why)? } }
 }
 
+/// Ends the sign-ins of open connections whose time is over, every ten seconds. Whoever sits in a call is
+/// not thrown out of it: their sign-in is held until shortly after they leave.
+pub fn beat(mut w: srv.live.World, now: i64) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let fixed = w.settings.accounts.fixed_ms
+    if fixed == 0 || now < w.sign_ins_ms { return }
+    w.sign_ins_ms = now + 10_000
+    let sitting = w.sittings()
+    for id in w.connected() {
+        let .Some(s) = sql"SELECT id, user, made_ms, seen_ms, ended, held_ms FROM sign_ins WHERE id = $id".query_opt<SignedIn>()? else { continue }
+        if now - s.made_ms < fixed - HELD_MS / 2 { continue }
+        if sitting.any({ x => x.sign_in == id && x.joined_ms.is_some() }) {
+            if s.held_ms < now + HELD_MS / 2 { let _ = sql"UPDATE sign_ins SET held_ms = ${now + HELD_MS} WHERE id = $id".exec()? }
+        } else if now - s.made_ms > fixed && now >= s.held_ms { end(mut w, id, .Unused)? }
+    }
+}
+
 /// An open connection is use. Everything unused for too long goes.
 priv fn tick_sign_ins(mut w: srv.live.World, now: i64) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
-    let fixed = w.settings.accounts.fixed_ms
     for id in w.connected() {
-        let .Some(s) = sql"SELECT id, user, made_ms, seen_ms, ended FROM sign_ins WHERE id = $id".query_opt<SignedIn>()? else { continue }
+        let .Some(s) = sql"SELECT id, user, made_ms, seen_ms, ended, held_ms FROM sign_ins WHERE id = $id".query_opt<SignedIn>()? else { continue }
         if now - s.seen_ms > SEEN_EVERY_MS { note_use(id, s.user, now)? }
-        if fixed > 0 && now - s.made_ms > fixed { end(mut w, id, .Unused)? }
     }
     // Two questions, because the database would read the whole table for both at once.
     let old = store.ids<model.Account.SignIn>(sql"SELECT id FROM sign_ins WHERE seen_ms < ${now - w.settings.idle_ms - REASON_KEPT_MS}")?
@@ -147,16 +164,16 @@ priv fn note_kind(mut w: srv.live.World, user: model.Id<model.User>, program: mo
 }
 
 @derive(sql.Row)
-priv struct Device { id: model.Id<model.Account.SignIn>, program: str, system: str, version: str, made_ms: i64, seen_ms: i64, first_ms: Option<i64> }
+priv struct Device { id: model.Id<model.Account.SignIn>, program: str, system: str, version: str, made_ms: i64, seen_ms: i64, held_ms: i64, first_ms: Option<i64> }
 
 /// This one first, then the last used.
 priv fn devices(w: srv.live.World, who: srv.live.Actor) -> Vec<model.Account.Device> needs { sql.Db, std.sys.Clock } fails { sql.Error } {
     let now = srv.live.now_ms()
     let out: Vec<model.Account.Device> = []
-    let found = sql"SELECT s.id, s.program, s.system, s.version, s.made_ms, s.seen_ms, k.first_ms FROM sign_ins s LEFT JOIN kinds k ON k.user = s.user AND k.program = s.program AND k.system = s.system WHERE s.user = ${who.user} AND s.ended_ms IS NULL ORDER BY s.seen_ms DESC, s.id DESC".query_as<Device>()?
+    let found = sql"SELECT s.id, s.program, s.system, s.version, s.made_ms, s.seen_ms, s.held_ms, k.first_ms FROM sign_ins s LEFT JOIN kinds k ON k.user = s.user AND k.program = s.program AND k.system = s.system WHERE s.user = ${who.user} AND s.ended_ms IS NULL ORDER BY s.seen_ms DESC, s.id DESC".query_as<Device>()?
     let oldest = if w.settings.accounts.fixed_ms > 0 { now - w.settings.accounts.fixed_ms } else { 0 }
     for d in found {
-        if now - d.seen_ms > w.settings.idle_ms || d.made_ms < oldest { continue }
+        if now >= d.held_ms && (now - d.seen_ms > w.settings.idle_ms || d.made_ms < oldest) { continue }
         out.push(model.Account.Device {
             id: d.id, program: read_word<model.Program>(d.program) ?? .Other, system: read_word<model.System>(d.system) ?? .Other, version: d.version.clone()
             made_ms: d.made_ms, seen_ms: d.seen_ms, here: d.id == who.sign_in, fresh: d.first_ms is .Some(first) && now - first < srv.live.DAY_MS

@@ -86,6 +86,8 @@ pub enum Account.Command {
     Rest { proof: Account.Proof }
     /// Without a password `email` is typed in full.
     Delete { proof: Account.Proof, email: str, keep_messages: bool }
+    /// Asks for an archive with these parts of the person's own data. It takes the place of the one before.
+    Archive { parts: Account.Parts }
 }
 
 @derive(Eq, Show, std.Json)

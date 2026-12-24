@@ -1,0 +1,141 @@
+namespace app.real
+
+/// The page about security of somebody with a server, who asks for an archive there.
+fn Town.asks(mut t: Town, d: u64, without: Vec<str>) needs { sql.Db, jobs.Jobs, std.sys.Clock, std.sys.Random, std.sys.Fs } {
+    t.load(d, "/settings/security")
+    t.press(d, if t.has(d, "Neuer Export") { "Neuer Export" } else if t.has(d, "Erneut anfordern") { "Erneut anfordern" } else { "Export anfordern" })
+    for x in without { t.press(d, x) }
+    t.press(d, "Export anfordern")
+}
+
+/// What the browser gets from the link, taken apart. Nothing if the server refuses.
+fn Town.unpack(mut t: Town, d: u64) -> Option<(str, zip.Archive)> needs { sql.Db, jobs.Jobs, std.sys.Clock, std.sys.Random, std.sys.Fs } fails { std.sys.IoError, zip.Error } {
+    t.fetch(d, model.ARCHIVE_PATH)
+    let .Some((file, path)) = t.on[d].got.clone() else { return .None }
+    .Some((file.name, zip.Archive.from_bytes(std.sys.Fs.read(path)?)?))
+}
+
+fn text(a: zip.Archive, name: str) -> str fails { zip.Error, std.Malformed } { std.text.from_utf8(a.bytes(name, zip.Options.default())?)? }
+
+fn names(a: zip.Archive) -> Vec<str> { [e.path.clone() for e in a.entries()] }
+
+test "ACC-118 ACC-120 ACC-121 somebody asks for their data, is told by mail when it is there, and downloads it until it runs out" {
+    provide { World } {
+        let t = Town.open(settings())?
+        advance(NOW)
+        let (a, b) = t.two()?
+        let _ = t.mails()?
+        t.load(a, "/settings/security")
+        t.press(a, "Export anfordern")
+        for part in ["Konto und Profil", "Nachrichten", "Gesendete Dateien", "Eigene Server"] { t.press(a, part) }
+        t.press(a, "Export anfordern")
+        assert t.says(a, "Wähle mindestens eines aus.")
+        t.press(a, "Nachrichten")
+        assert !t.says(a, "Wähle mindestens eines aus.")
+        t.press(a, "Konto und Profil")
+        t.press(a, "Export anfordern")
+        t.settle()
+        assert t.says(a, "Bereit bis 30. Dezember 2026, 14:20 Uhr")
+        let mail = t.mails()?
+        assert mail.len() == 1 && mail[0].0 == "anna@example.org" && mail[0].2 == "/settings/security"
+
+        let .Some((name, zip)) = t.unpack(a)? else {
+            assert false
+            return
+        }
+        assert name == "gelabber-export-2026-12-23.zip"
+        assert text(zip, "account.json")?.contains("anna@example.org")
+        assert !names(zip).any({ n => n.starts_with("owned_servers/") })
+        let said = names(zip).filter({ n => n.starts_with("messages/") })
+        assert said.len() == 1 && text(zip, said[0])?.contains("Hallo zusammen")
+
+        // It belongs to nobody else.
+        assert t.unpack(b)? is .None
+
+        assert t.says(a, "Einen neuen Export kannst du ab 24. Dezember 2026, 14:20 Uhr anfordern.") && !t.has(a, "Neuer Export")
+        t.days(1)
+        t.asks(a, [])
+        t.settle()
+        let _ = t.mails()?
+        assert t.unpack(a)? is .Some((_, all)) && names(all).any({ n => n.starts_with("owned_servers/") })
+        t.shut(a)
+        t.days(7)
+        t.minute()
+        t.load(a, "/settings/security")
+        assert t.has(a, "Export anfordern") && t.unpack(a)? is .None
+        assert std.sys.Fs.list("archives")?.is_empty()
+    }
+}
+
+test "ACC-118 ACC-121 a second archive is refused while the first is made, one that is too large says so, and a broken one is tried three times" {
+    provide { World } {
+        let s = settings()
+        s.accounts.archive_most = 100
+        let t = Town.open(move s)?
+        advance(NOW)
+        let (a, _) = t.two()?
+        let _ = t.mails()?
+        t.asks(a, [])
+        t.settle()
+        assert t.says(a, "Das Archiv wäre größer als 100 B. Lass deine Dateien weg und versuche es erneut.")
+        t.asks(a, ["Gesendete Dateien"])
+        t.settle()
+        assert t.says(a, "Das Archiv wäre größer als 100 B. Wähle weniger aus und versuche es erneut.") && t.mails()?.is_empty()
+        t.server.world.settings.accounts.archive_most = 1_000_000
+        // Nothing can be written where a file stands in place of the folder.
+        std.sys.Fs.remove_tree("archives")?
+        std.sys.Fs.write("archives", [])?
+        t.asks(a, [])
+        t.settle()
+        assert t.says(a, "Wird erstellt. Das kann eine Weile dauern. Du bekommst eine E-Mail, sobald es bereitsteht.")
+        t.minute()
+        assert t.says(a, "Wird erstellt.")
+        t.minute()
+        assert t.says(a, "Etwas ist schiefgelaufen. Versuche es erneut.") && t.has(a, "Erneut anfordern")
+    }
+}
+
+test "ACC-119 the archive holds what the person wrote and how their own servers are set up, and nothing that others wrote or are called" {
+    provide { World } {
+        let t = Town.open(settings())?
+        advance(NOW)
+        let (a, b) = t.two()?
+        t.type_into(b, "Nachricht an #ideen", "Berts Geheimnis")
+        t.press(b, "Senden")
+        t.type_into(b, "Nachricht an #ideen", "Noch ein Satz")
+        t.press(b, "Senden")
+        t.asks(a, [])
+        t.asks(b, [])
+        t.settle()
+
+        let .Some((_, mine)) = t.unpack(a)? else {
+            assert false
+            return
+        }
+        let telling: Vec<str> = []
+        for n in names(mine) {
+            let all = text(mine, n)?
+            if ["Geheimnis", "Bert", "bert@"].any({ x => all.contains(x) }) { telling.push(n.clone()) }
+        }
+        assert telling.is_empty()
+        let .Some(sheet) = names(mine).filter({ n => n.starts_with("owned_servers/") }).get_cloned(0) else {
+            assert false
+            return
+        }
+        let how = text(mine, sheet)?
+        assert ["\"name\":\"Sofa\"", "\"ideen\"", "\"roles\":", "\"everyone_may\":"].all({ x => how.contains(x) })
+
+        // Bert is a member there, not the owner.
+        let .Some((_, his)) = t.unpack(b)? else {
+            assert false
+            return
+        }
+        assert !names(his).any({ n => n.starts_with("owned_servers/") })
+        let .Some(room) = names(his).filter({ n => n.starts_with("messages/") }).get_cloned(0) else {
+            assert false
+            return
+        }
+        let said = text(his, room)?
+        assert said.contains("Berts Geheimnis") && said.contains("Noch ein Satz") && !said.contains("Hallo zusammen")
+    }
+}

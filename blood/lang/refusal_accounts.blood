@@ -10,6 +10,7 @@ fn account(l: model.Language, no: model.Account.No) -> str {
         .Ended(why) => ended(why)
         .CodeNeeded => Text { de: "Gib einen Code aus deiner Authenticator-App oder einen Wiederherstellungscode ein.", en: "Enter a code from your authenticator app or a recovery code." }
         .Recent => Text { de: "Dafür musst du dich gerade erst angemeldet haben. Melde dich neu an.", en: "For this you must have signed in just now. Sign in again." }
+        .ArchiveRuns => Text { de: "Dein Archiv wird schon erstellt.", en: "Your archive is already being made." }
         .LastWay => Text { de: "Das ist dein einziger Weg, dich anzumelden. Lege vorher ein Passwort fest.", en: "This is your only way to sign in. Set a password first." }
         .Owner { .. } => Text { de: "Dir gehören noch Server. Übergib oder lösche sie vorher.", en: "You still own servers. Hand them over or delete them first." }
         .Full => Text { de: "Hier sind schon fünf Konten angemeldet. Melde vorher eins ab.", en: "Five accounts are already signed in here. Sign one out first." }

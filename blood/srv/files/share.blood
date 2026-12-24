@@ -1,0 +1,14 @@
+namespace srv.files
+
+/// What the person uploaded. A forwarded file belongs to whoever uploaded it.
+pub fn share(user: model.Id<model.User>) -> Vec<srv.live.Share> {
+    [
+        .Rows { path: "files.json", of: sql"SELECT id, NULL AS room, json_object('file', id, 'name', name, 'type', mime, 'bytes', size, 'uploaded_at', ${srv.live.stamp_of(sql"at_ms")}, 'description', alt, 'channel', room, 'message', message) AS text FROM files WHERE ${store.is_upload_of(user)}", by: sql"id" }
+        .Files { of: sql"SELECT id, NULL AS room, id || '-' || name AS text FROM files WHERE ${store.is_upload_of(user)}", by: sql"id" }
+    ]
+}
+
+/// Only the pictures that stand for the person.
+pub fn share_pictures(user: model.Id<model.User>) -> Vec<srv.live.Share> {
+    [.Files { of: sql"SELECT id, NULL AS room, id || '-' || name AS text FROM files WHERE owner = $user AND (id IN (SELECT picture FROM people WHERE id = $user) OR id IN (SELECT picture FROM members WHERE user = $user))", by: sql"id" }]
+}

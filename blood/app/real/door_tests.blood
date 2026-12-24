@@ -397,3 +397,26 @@ test "ACC-029 a disabled account hears why, until when, and whom to ask, but onl
         assert t.says(b, "Dieses Konto ist gesperrt") && t.says(b, "Werbung") && t.says(b, "26. Dezember 2026") && t.says(b, "admin@chat.example") && !t.has(b, "Passwort")
     }
 }
+
+test "APP-010 every link of a mail or another device opens its own page, for somebody who is not signed in too" {
+    provide { World } {
+        let t = Town.open(settings())?
+        let pages = [
+            ("/forgot-password", "Passwort vergessen")
+            ("/reset-password#x", "Neues Passwort festlegen")
+            ("/verify-email#x", "Adresse bestätigen")
+            ("/confirm-email#x", "Adresse bestätigen")
+            ("/sign-in/name", "Anmelden")
+            ("/sign-in/code", "Anmelden")
+            ("/passkey-sign-in#x", "Bei der App anmelden")
+        ]
+        for (path, words) in pages {
+            let d = t.visit(browser(path))
+            assert t.says(d, words)
+        }
+        let a = t.visit(browser("/"))
+        t.join(a, "Anna")?
+        t.load(a, "/approve-device")
+        assert t.on[a].app.s.core.address().starts_with("/settings/security")
+    }
+}

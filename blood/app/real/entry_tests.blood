@@ -1,0 +1,162 @@
+/// What the operator of a server asks of people who come in.
+namespace app.real
+
+fn strict() -> srv.live.Settings {
+    let s = settings()
+    s.accounts.invited_only = true
+    s
+}
+
+/// Sends the form of the registration page, which stays as it is afterwards if the server refuses.
+fn Town.registers(mut t: Town, d: u64, name: str) needs { sql.Db, jobs.Jobs, std.sys.Clock, std.sys.Random, std.sys.Fs } {
+    t.type_into(d, "Anzeigename", name)
+    t.type_into(d, "E-Mail-Adresse", "${std.text.lower(name)}@example.org")
+    t.type_into(d, "Passwort", "right horse")
+    t.press(d, "Konto erstellen")
+}
+
+/// The mailed link and the password.
+fn Town.confirms(mut t: Town, d: u64) needs { sql.Db, jobs.Jobs, std.sys.Clock, std.sys.Random, std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let link = t.mails()?[0].2.clone()
+    t.load(d, link)
+    t.type_into(d, "Passwort", "right horse")
+    t.press(d, "Bestätigen")
+}
+
+fn Town.invitation(mut t: Town, email: str) -> str needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, model.Refusal } {
+    let by = t.server.world.people.values()[0].id
+    t.server.world.act<str>(.None) { mut w => srv.accounts.invite(mut w, by, email, "", .None)?.code }?
+}
+
+test "ACC-006 ACC-007 ACC-008 where people need an invitation the page asks for its code, a link brings it along, and each lets in one" {
+    provide { World } {
+        let t = Town.open(settings())?
+        advance(NOW)
+        let a = t.visit(browser("/"))
+        t.join(a, "Anna")?
+        t.server.world.settings.accounts.invited_only = true
+        let open = t.invitation("")?
+        let hers = t.invitation("dora@example.org")?
+
+        let b = t.visit(browser("/register"))
+        assert t.has(b, "Einladungscode")
+        t.registers(b, "Bert")
+        assert t.hint(b, "Einladungscode") == "Für ein Konto brauchst du hier eine Einladung."
+        for wrong in ["NONSENSE", hers.clone()] {
+            t.type_into(b, "Einladungscode", wrong)
+            t.press(b, "Konto erstellen")
+            assert t.hint(b, "Einladungscode") == "Diese Einladung gilt nicht oder nicht mehr."
+        }
+        let c = t.visit(browser("/register#$open"))
+        assert t.value(c, "Einladungscode") == open
+        t.registers(c, "Carl")
+        t.confirms(c)?
+        assert t.says(c, "@carl")
+        t.type_into(b, "Einladungscode", open)
+        t.press(b, "Konto erstellen")
+        assert t.hint(b, "Einladungscode") == "Diese Einladung gilt nicht oder nicht mehr."
+        // Whoever has an account signs in without one.
+        t.load(b, "/login")
+        t.sign_in(b, "Anna")
+        assert t.says(b, "@anna")
+    }
+}
+
+test "ACC-009 ACC-010 ACC-034 the page asks for the age and names what the operator published, and both are kept" {
+    provide { World } {
+        let s = settings()
+        s.legal = "/legal"
+        s.accounts.least_age = 16
+        let t = Town.open(move s)?
+        advance(NOW)
+        let a = t.visit(browser("/register"))
+        assert t.has(a, "Ich bin mindestens 16 Jahre alt.") && !t.says(a, "Mit dem Konto stimmst du zu:") && !t.has(a, "Datenschutz")
+        std.sys.Fs.make_dir_all("/legal")?
+        std.sys.write_text("/legal/privacy.de.html", "<p>Wir speichern wenig.</p>")?
+        t.server.world.act<()>(.None) { mut w => w.set(.PublicPages, "yes")? }?
+        t.minute()
+        t.load(a, "/register")
+        assert t.says(a, "Mit dem Konto stimmst du zu:") && t.leads(a, "Datenschutz") == "$HOME/de/datenschutz" && !t.has(a, "Impressum")
+        t.registers(a, "Anna")
+        assert t.says(a, "Bestätige, dass du alt genug bist.") && t.mails()?.is_empty()
+        t.press(a, "Ich bin mindestens 16 Jahre alt.")
+        t.press(a, "Konto erstellen")
+        t.confirms(a)?
+        assert t.says(a, "@anna")
+        let when = srv.live.now_ms()
+        assert sql"SELECT count(*) FROM accounts WHERE adult_ms = $when AND terms_ms = $when".scalar<i64>()? == 1
+    }
+}
+
+test "ACC-038 whoever comes with an invite hears so while signing in, and stands before it afterwards" {
+    provide { World } {
+        let t = Town.open(settings())?
+        advance(NOW)
+        let a = t.visit(browser("/"))
+        t.join(a, "Anna")?
+        t.found(a)
+        t.press(a, "Servermenü")
+        t.press(a, "Leute einladen")
+        t.press(a, "Link kopieren")
+        let link = t.on[a].copied[HOME.len()..].clone()
+        let b = t.visit(browser(link))
+        assert t.says(b, "Du wurdest auf einen Server eingeladen.")
+        t.press(b, "Konto erstellen")
+        assert t.says(b, "Du wurdest auf einen Server eingeladen.")
+        t.registers(b, "Bert")
+        t.confirms(b)?
+        assert t.says(b, "Anna lädt dich ein.") && t.says(b, "Sofa") && t.has(b, "Beitreten")
+    }
+}
+
+test "ACC-059 ACC-061 a provider opens the account with its address only once that is confirmed, and says so by mail" {
+    provide { World } {
+        // Without mail nobody confirmed anything, and somebody else may have chosen this password.
+        let s = with_provider()
+        s.mail = .None
+        let t = Town.open(move s)?
+        advance(NOW)
+        let a = t.visit(browser("/register"))
+        t.registers(a, "Anna")
+        assert t.says(a, "@anna")
+        let b = t.visit(browser("/login"))
+        t.press(b, "Mit Test anmelden")
+        assert t.says(b, "aber sie ist nicht bestätigt") && !t.says(b, "@anna")
+        t.server.world.settings.mail = settings().mail
+        t.load(b, "/forgot-password")
+        t.type_into(b, "E-Mail-Adresse", "anna@example.org")
+        t.press(b, "Link senden")
+        let link = t.mails()?[0].2.clone()
+        t.load(b, link)
+        t.type_into(b, "Neues Passwort", "new horse 7")
+        t.press(b, "Speichern")
+        let _ = t.mails()?
+        let c = t.visit(browser("/login"))
+        t.press(c, "Mit Test anmelden")
+        assert t.says(c, "@anna") && t.mails()?.any({ m => m.0 == "anna@example.org" })
+        t.load(c, "/settings/security")
+        assert t.has(c, "Trennen")
+    }
+}
+
+test "ACC-060 a provider takes over a registration that nobody confirmed, and its link and password are worth nothing" {
+    provide { World } {
+        let t = Town.open(with_provider())?
+        advance(NOW)
+        let a = t.visit(browser("/register"))
+        t.registers(a, "Anna")
+        let link = t.mails()?[0].2.clone()
+        let b = t.visit(browser("/login"))
+        t.press(b, "Mit Test anmelden")
+        t.type_into(b, "Benutzername", "anna")
+        t.press(b, "Konto erstellen")
+        assert t.says(b, "@anna")
+        t.load(a, link)
+        t.type_into(a, "Passwort", "right horse")
+        t.press(a, "Bestätigen")
+        assert !t.says(a, "@anna")
+        t.load(a, "/login")
+        t.sign_in(a, "Anna")
+        assert !t.says(a, "@anna")
+    }
+}

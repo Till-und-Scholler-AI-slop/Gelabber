@@ -115,6 +115,8 @@ pub enum Account.No {
     /// Only shortly after signing in, because the account has no password to ask for.
     Recent
     LastWay
+    /// An archive is being made already.
+    ArchiveRuns
     /// These servers need another owner first.
     Owner { servers: Vec<Id<Server>> }
     Full

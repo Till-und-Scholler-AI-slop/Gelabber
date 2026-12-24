@@ -6,6 +6,8 @@ pub struct Settings {
     public: str = "http://localhost:8080"
     /// The folder of the uploads.
     files: str = "files"
+    /// The folder of the archives that people asked for. Backups leave it out.
+    archives: str = "archives"
     /// The folder of the operator's own legal texts.
     legal: str = "legal"
     /// The files of the web client contain the demo of the first page.
@@ -84,6 +86,10 @@ pub struct World {
     proxy_silent: bool
     /// The operator's legal texts by the name of their file.
     legal: Map<str, str>
+    /// Somebody may wait for an archive of their data.
+    archive_waits: bool
+    /// When the sign-ins of open connections are looked at next.
+    sign_ins_ms: i64
     priv notes: Vec<str>
     priv sessions: Vec<Session>
     priv texts: Tail<str>
@@ -112,7 +118,7 @@ pub struct World {
 pub fn World.open(move settings: Settings) -> World needs { sql.Db, std.sys.Random } fails { sql.Error } {
     let w = World {
         settings, people: Map.new(), servers: Map.new(), rooms: Map.new()
-        laws: 0, rules: Map.new(), stale: [], setup: Map.new(), proxy_silent: false, legal: Map.new()
+        laws: 0, rules: Map.new(), stale: [], setup: Map.new(), proxy_silent: false, legal: Map.new(), archive_waits: true, sign_ins_ms: 0
         meters: Meters.new(), notes: [], seats: Seats {}
         sessions: [], texts: Tail.new(8192), out: [], told: [], done: .None, again: false
         limits: Limits { salt: secret() }, mailing: Set.new(), mail_at: 0, mail_broke_ms: .None, backup_broke_ms: .None

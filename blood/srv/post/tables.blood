@@ -36,6 +36,7 @@ pub fn tables() -> store.Tables {
             CREATE TABLE crowds(id INTEGER PRIMARY KEY, server INTEGER NOT NULL REFERENCES servers(id) ON DELETE CASCADE, user INTEGER NOT NULL, at_ms INTEGER NOT NULL);
             CREATE INDEX crowds_user ON crowds(server, user, at_ms);
             """
+            "CREATE INDEX pins_by ON pins(by_user);"
         ]
     }
 }

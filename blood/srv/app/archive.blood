@@ -1,0 +1,123 @@
+/// Makes the archives with people's own data, one at a time and in slices, so that everybody else is served
+/// in between. A thread writes what a slice found and puts all of it into one file at the end.
+namespace srv.app
+
+priv const SLICE: i64 = 500
+
+/// How far one archive is. `paths` are the files of the archive that lie in its folder, each under its place
+/// in this list, and `lists` those that still need the end of their list.
+struct Making {
+    of: srv.accounts.Archive
+    shares: Vec<srv.live.Share>
+    at: u64 = 0
+    after: i64 = 0
+    paths: Map<str, u64> = Map.new()
+    lists: Set<str> = Set.new()
+    files: Vec<jobs.Piece> = []
+    packing: bool = false
+}
+
+priv struct Slice { notes: Vec<jobs.Note>, over: bool = false }
+
+priv fn App.archive_folder(a: App, m: Making) -> str { "${a.world.settings.archives}/${m.of.id.n}" }
+
+/// Begins with the next archive that somebody waits for.
+fn App.begin_archive(mut a: App) needs { sql.Db, jobs.Jobs, std.sys.Clock } {
+    if a.archiving || !a.world.archive_waits { return }
+    let next: Option<Option<Making>> = try a.world.act<Option<Making>>(.None) { mut w =>
+        let .Some(of) = srv.accounts.take_archive(mut w)? else { return .None }
+        .Some(Making { of: of.clone(), shares: shares(w, of.user, of.parts)? })
+    }
+    let .Some(.Some(m)) = move next else { return }
+    a.archiving = true
+    a.go_on(move m)
+}
+
+/// Reads the next slice, or packs what there is.
+priv fn App.go_on(mut a: App, move m: Making) needs { sql.Db, jobs.Jobs, std.sys.Clock } {
+    let folder = a.archive_folder(m)
+    let got: Option<Slice> = try a.world.act<Slice>(.None) { mut w =>
+        if !srv.accounts.wants_archive(m.of)? { return Slice { notes: [], over: true } }
+        Slice { notes: m.read(w)? }
+    }
+    let .Some(s) = got else { return a.end_archive(m, .Broken) }
+    if s.over {
+        a.archiving = false
+        return
+    }
+    let job: jobs.Job = if m.at < m.shares.len() || !s.notes.is_empty() { .Note { folder, notes: s.notes.clone() } } else {
+        m.packing = true
+        .Pack { pieces: m.pieces(folder), to: "$folder.zip", most: a.world.settings.accounts.archive_most, at_ms: srv.live.now_ms() }
+    }
+    let of = m.of.clone()
+    if !a.submit(job, .Archive(move m)) {
+        // Too much is waiting; the next minute tries again.
+        a.archiving = false
+        let _: Option<()> = try a.world.act<()>(.None) { mut w => srv.accounts.archive_made(mut w, of, .Broken)? }
+    }
+}
+
+/// The result of its last job is here.
+fn App.archive_went(mut a: App, move m: Making, done: jobs.Done) needs { sql.Db, jobs.Jobs, std.sys.Clock } {
+    match done {
+        .Noted(true) => a.go_on(move m)
+        .Packed(how) => a.end_archive(m, how)
+        _ => a.end_archive(m, .Broken)
+    }
+}
+
+priv fn App.end_archive(mut a: App, m: Making, how: jobs.Packed) needs { sql.Db, std.sys.Clock } {
+    a.archiving = false
+    let _: Option<()> = try a.world.act<()>(.None) { mut w => srv.accounts.archive_made(mut w, m.of, how)? }
+}
+
+/// The notes of the next slice.
+priv fn Making.read(mut m: Making, w: srv.live.World) -> Vec<jobs.Note> needs { sql.Db } fails { sql.Error } {
+    let notes: Vec<jobs.Note> = []
+    let left = SLICE
+    while m.at < m.shares.len() && left > 0 {
+        let got: Vec<srv.live.Share.Entry> = match m.shares[m.at] {
+            .Text { path, text } => {
+                notes.push(jobs.Note { name: m.place(path), text: text.clone() })
+                []
+            }
+            .Rows { path, of, by } => {
+                let rows = srv.live.shared(of, by, m.after, left)?
+                for r in rows {
+                    let file = match r.room { .Some(room) => "$path/${w.share_path(room)}", .None => "$path" }
+                    let _ = m.lists.insert(file.clone())
+                    notes.push(jobs.Note { name: m.place(file), text: r.text.clone(), list: true })
+                }
+                rows
+            }
+            .Files { of, by } => {
+                let rows = srv.live.shared(of, by, m.after, left)?
+                for r in rows { m.files.push(jobs.Piece { name: "files/${srv.live.share_name(r.text)}", path: w.settings.file_path(model.Id<model.File> { n: r.id }) }) }
+                rows
+            }
+        }
+        if got.len().to_i64() == left {
+            m.after = got[got.len() - 1].id
+            break
+        }
+        left -= got.len().to_i64()
+        m.at += 1
+        m.after = 0
+    }
+    notes
+}
+
+/// The name of an archive's file in the folder where it is made.
+priv fn Making.place(mut m: Making, path: str) -> str {
+    if m.paths.lookup(path) is .Some(i) { return "$i" }
+    let i = m.paths.len()
+    m.paths.insert(path.clone(), i)
+    "$i"
+}
+
+priv fn Making.pieces(m: Making, folder: str) -> Vec<jobs.Piece> {
+    let out: Vec<jobs.Piece> = []
+    for path in m.paths.keys_view() { out.push(jobs.Piece { name: path.clone(), path: "$folder/${m.paths.lookup(path) ?? 0}", end: if m.lists.contains(path) { "\n]\n" } else { "" } }) }
+    out.append_cloned(m.files)
+    out
+}

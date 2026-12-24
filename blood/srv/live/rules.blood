@@ -18,6 +18,9 @@ pub struct Rules {
     grace_days: i64 = 14
     /// Accounts that nobody used for so long are deleted; 0 for never.
     unused_days: i64 = 0
+    /// How long a finished archive of somebody's data stays, and how large it may be.
+    archive_ms: i64 = 604_800_000
+    archive_most: u64 = 10_737_418_240
     /// Sign-ins over a connection that is not encrypted.
     plain_http: bool = false
     /// Encrypts the secrets of second factors. Empty: this server has none.

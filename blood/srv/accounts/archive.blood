@@ -1,0 +1,137 @@
+/// The archive with a person's own data: who asked for one, what became of it, and how long it stays.
+/// `srv.app` makes it.
+namespace srv.accounts
+
+priv const BUILDING: i64 = 0
+priv const READY: i64 = 1
+priv const TOO_LARGE: i64 = 2
+priv const FAILED: i64 = 3
+
+/// A ready archive is replaced by a new one after this time.
+priv const ANOTHER_MS: i64 = 86_400_000
+priv const ARCHIVE_TRIES: i64 = 3
+
+/// `id` names its folder while it is made and its file afterwards. Each try has another one.
+@derive(Eq, Show, sql.Row)
+priv struct ArchiveRow { user: model.Id<model.User>, id: model.Id<Archive>, parts: str, state: i64, asked_ms: i64, tries: i64, bytes: i64, until_ms: i64 }
+
+/// An archive that somebody waits for.
+@derive(Eq, Show)
+pub struct Archive { id: model.Id<Archive>, user: model.Id<model.User>, parts: model.Account.Parts, tries: i64 }
+
+priv fn archive_table() -> str {
+    """
+    CREATE TABLE archives(
+        user INTEGER PRIMARY KEY REFERENCES people(id) ON DELETE CASCADE, id INTEGER NOT NULL, parts TEXT NOT NULL, state INTEGER NOT NULL, asked_ms INTEGER NOT NULL,
+        tries INTEGER NOT NULL DEFAULT 0, next_ms INTEGER NOT NULL DEFAULT 0, bytes INTEGER NOT NULL DEFAULT 0, until_ms INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE INDEX archives_state ON archives(state, next_ms);
+    """
+}
+
+priv fn archive_row(user: model.Id<model.User>) -> Option<ArchiveRow> needs { sql.Db } fails { sql.Error } {
+    sql"SELECT user, id, parts, state, asked_ms, tries, bytes, until_ms FROM archives WHERE user = $user".query_opt<ArchiveRow>()?
+}
+
+priv fn parts_of(text: str) -> model.Account.Parts { std.json.decode<model.Account.Parts>(text) catch { std.json.Bad { .. } => model.Account.Parts {} } }
+
+/// Until then a ready one is new enough.
+priv fn another_ms(r: ArchiveRow) -> i64 { if r.state == READY { std.num.min(r.asked_ms + ANOTHER_MS, r.until_ms) } else { 0 } }
+
+/// What the person sees of it. One that ran out is as good as none.
+priv fn archive_of(user: model.Id<model.User>) -> Option<model.Account.Archive> needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let .Some(r) = archive_row(user)? else { return .None }
+    if r.state == READY && r.until_ms <= srv.live.now_ms() { return .None }
+    let is: model.Account.Making = match r.state { READY => .Ready { bytes: r.bytes, until_ms: r.until_ms }, TOO_LARGE => .TooLarge, FAILED => .Failed, _ => .Building }
+    .Some(model.Account.Archive { parts: parts_of(r.parts), is, asked_ms: r.asked_ms, again_ms: another_ms(r) })
+}
+
+priv fn ask_archive(mut w: srv.live.World, user: model.Id<model.User>, parts: model.Account.Parts) needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    if parts.is_empty() { fail .Bad { field: .Choice, why: .Empty } }
+    let now = srv.live.now_ms()
+    if archive_row(user)? is .Some(r) {
+        if r.state == BUILDING { fail .Account(.ArchiveRuns) }
+        if another_ms(r) > now { fail .TooOften { wait_ms: (another_ms(r) - now).to_u64() } }
+    }
+    let id: model.Id<Archive> = w.new_id()
+    let _ = sql"DELETE FROM archives WHERE user = $user".exec()?
+    let _ = sql"INSERT INTO archives(user, id, parts, state, asked_ms) VALUES($user, $id, ${std.json.encode(parts)}, $BUILDING, $now)".exec()?
+    w.archive_waits = true
+}
+
+/// The next archive to make. It counts as a try from here on, so that one which stops the server does not do
+/// so for ever.
+pub fn take_archive(mut w: srv.live.World) -> Option<Archive> needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let now = srv.live.now_ms()
+    let next = sql"SELECT user, id, parts, state, asked_ms, tries, bytes, until_ms FROM archives WHERE state = $BUILDING AND next_ms <= $now ORDER BY next_ms LIMIT 1".query_opt<ArchiveRow>()?
+    let .Some(r) = next else {
+        w.archive_waits = false
+        return .None
+    }
+    let id: model.Id<Archive> = w.new_id()
+    if r.tries >= ARCHIVE_TRIES {
+        give_up(mut w, r.user, FAILED)?
+        return .None
+    }
+    let _ = sql"UPDATE archives SET id = $id, tries = ${r.tries + 1} WHERE user = ${r.user}".exec()?
+    .Some(Archive { id, user: r.user, parts: parts_of(r.parts), tries: r.tries + 1 })
+}
+
+/// Whether anybody still waits for this one.
+pub fn wants_archive(a: Archive) -> bool needs { sql.Db } fails { sql.Error } { sql"SELECT count(*) FROM archives WHERE user = ${a.user} AND id = ${a.id}".scalar<i64>()? == 1 }
+
+pub fn archive_made(mut w: srv.live.World, a: Archive, how: jobs.Packed) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    if !wants_archive(a)? { return }
+    let now = srv.live.now_ms()
+    match how {
+        .Size(bytes) => {
+            let until = now + w.settings.accounts.archive_ms
+            let _ = sql"UPDATE archives SET state = $READY, bytes = $bytes, until_ms = $until WHERE user = ${a.user}".exec()?
+            w.mail(.Person(a.user), lang.mail.archive(w.settings.public, w.settings.instance(), until))?
+            w.tell(.User(a.user), .Account(.Security))
+        }
+        .TooLarge => give_up(mut w, a.user, TOO_LARGE)?
+        .Broken => {
+            w.note(.Warn, "an archive was not made", [("user", "${a.user.n}"), ("tries", "${a.tries}")].to_vec())
+            if a.tries >= ARCHIVE_TRIES { return give_up(mut w, a.user, FAILED)? }
+            let _ = sql"UPDATE archives SET next_ms = ${now + srv.live.MINUTE_MS} WHERE user = ${a.user}".exec()?
+        }
+    }
+}
+
+priv fn give_up(mut w: srv.live.World, user: model.Id<model.User>, state: i64) needs { sql.Db } fails { sql.Error } {
+    let _ = sql"UPDATE archives SET state = $state WHERE user = $user".exec()?
+    w.tell(.User(user), .Account(.Security))
+}
+
+priv fn send_archive(w: srv.live.World, who: Option<srv.live.Actor>) -> srv.live.Response needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    let .Some(me) = who else { fail .SignedOut }
+    let .Some(r) = archive_row(me.user)? else { fail .Missing }
+    if r.state != READY || r.until_ms <= srv.live.now_ms() { fail .Missing }
+    let d = lang.Moment.at(r.asked_ms, 0)
+    let day = "${d.year}-${two(d.month)}-${two(d.day)}"
+    .File { file: model.File { id: model.Id<model.File> { n: r.id.n }, name: "gelabber-export-$day.zip", mime: "application/zip", size: r.bytes }, path: "${w.settings.archives}/${r.id.n}.zip" }
+}
+
+/// Takes away what ran out or belongs to nobody, and wakes what waits for another try.
+pub fn tick_archives(mut w: srv.live.World) needs { sql.Db, std.sys.Clock, std.sys.Fs } fails { sql.Error } {
+    w.archive_waits = true
+    let now = srv.live.now_ms()
+    for user in store.ids<model.User>(sql"SELECT user AS id FROM archives WHERE state = $READY AND until_ms <= $now")? {
+        let _ = sql"DELETE FROM archives WHERE user = $user".exec()?
+        w.tell(.User(user), .Account(.Security))
+    }
+    // A disk that refuses is asked again in the next minute.
+    let _: Option<()> = try {
+        if !std.sys.Fs.exists(w.settings.archives)? { return }
+        for f in std.sys.Fs.list(w.settings.archives)? {
+            let id = model.Id<Archive> { n: std.num.parse_i64(f.name.split(".")[0]) ?? 0 }
+            let state = sql"SELECT state FROM archives WHERE id = $id".scalar_opt<i64>()?
+            let path = "${w.settings.archives}/${f.name}"
+            if state == .Some(BUILDING) || state == .Some(READY) && f.name.ends_with(".zip") { continue }
+            if f.name.contains(".") { std.sys.Fs.remove(path)? } else { std.sys.Fs.remove_tree(path)? }
+        }
+    }
+}
+
+priv fn two(n: i64) -> str { if n < 10 { "0$n" } else { "$n" } }

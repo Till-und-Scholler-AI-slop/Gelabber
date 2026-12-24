@@ -200,8 +200,8 @@ fn invite_wrong(s: Door, c: app.base.Core) -> Option<str> {
 }
 
 fn page_link<M: std.Storable>(c: app.base.Core, p: model.Door.Page, mut b: view.Build<M>) {
-    let (words, path) = match p { .Imprint => (lang.accounts.IMPRINT, "/imprint"), .Privacy => (lang.accounts.PRIVACY, "/privacy"), .Terms => (lang.accounts.TERMS, "/terms") }
-    link(mut b, c.t(words), "${c.home}$path")
+    let (words, de, en) = match p { .Imprint => (lang.accounts.IMPRINT, "impressum", "imprint"), .Privacy => (lang.accounts.PRIVACY, "datenschutz", "privacy"), .Terms => (lang.accounts.TERMS, "nutzungsbedingungen", "terms") }
+    link(mut b, c.t(words), "${c.home}${match c.language { .German => "/de/$de", .English => "/en/$en" }}")
 }
 
 fn link<M: std.Storable>(mut b: view.Build<M>, words: str, href: str) {

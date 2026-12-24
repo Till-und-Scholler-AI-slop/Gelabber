@@ -205,3 +205,25 @@ test "a restart in the middle loses nothing that was answered and doubles nothin
         }
     }
 }
+
+test "OPS-099 no script can read the cookie of a sign-in, and it travels only over HTTPS where the server has that" {
+    for (public, secure) in [("https://chat.example.org", true), ("http://localhost:8080", false)] {
+        provide { Sims } {
+            std.sim.Env.seed(1)
+            provide { Host, sql.sqlite.Memory } {
+                let e = open(options())?
+                defer e.close()
+                e.app.world.settings.public = public.clone()
+                let w = edge.client.Wire.connect(PORT)?
+                defer w.close()
+                let who = std.json.encode(model.Account.Register { email: "till@example.org", password: "right horse", name: "till", username: "till" })
+                let a = ask(mut e, mut w, "POST", "/api/register", "", "", std.bytes.of_str(who))?
+                let parts = a.field("Set-Cookie").split("; ")
+                assert parts.contains("HttpOnly") && parts.contains("SameSite=Lax") && parts.contains("Path=/") && parts.contains("Max-Age=31536000")
+                assert parts.contains("Secure") == secure
+                let out = ask(mut e, mut w, "POST", "/api/sign-out", a.token(), "", [])?
+                assert out.field("Set-Cookie").contains("Max-Age=0")
+            }
+        }
+    }
+}

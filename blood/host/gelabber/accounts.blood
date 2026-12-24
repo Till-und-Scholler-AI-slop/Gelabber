@@ -18,6 +18,8 @@ priv fn rules(vars: Map<str, str>) -> srv.live.Rules fails { Wrong } {
         fixed_ms: number(vars, "GELABBER_SIGN_IN_ENDS_HOURS", 0, 1, 87_600)? * srv.live.HOUR_MS
         grace_days: number(vars, "GELABBER_DELETE_DAYS", 14, 0, 365)?
         unused_days: number(vars, "GELABBER_UNUSED_DAYS", 0, 365, 3_650)?
+        archive_ms: number(vars, "GELABBER_EXPORT_HOURS", 168, 1, 720)? * srv.live.HOUR_MS
+        archive_most: number(vars, "GELABBER_EXPORT_GB", 10, 1, 1_000)?.to_u64() * 1_073_741_824
     }
 }
 
@@ -32,6 +34,8 @@ priv fn account_value(vars: Map<str, str>, name: str) -> str {
         "GELABBER_SIGN_IN_HOURS" => "336"
         "GELABBER_DELETE_DAYS" => "14"
         "GELABBER_UNUSED_DAYS" => "0"
+        "GELABBER_EXPORT_HOURS" => "168"
+        "GELABBER_EXPORT_GB" => "10"
         "GELABBER_GOOGLE_ISSUER" => GOOGLE.clone()
         _ => ""
     }
