@@ -42,8 +42,8 @@ export const off = el => el.disabled || el.getAttribute('aria-disabled') === 'tr
 const text = new TextDecoder(), bytes = new TextEncoder()
 
 /** The emoji of a list, set apart by spaces, that the fonts here have no picture for. None that is known without
- * a canvas or a font for emoji. The browser remembers the answer, because measuring takes a while. */
-async function undrawn(list) {
+ * a canvas or a font for emoji. The browser remembers the answer if it `keeps` anything, because measuring takes a while. */
+async function undrawn(list, keeps) {
   const key = `${list.length} ${navigator.userAgent}`
   try { const [k, v] = JSON.parse(localStorage.getItem('undrawn')); if (k === key) return v } catch {}
   const size = 24, c = Object.assign(document.createElement('canvas'), { width: size * 2, height: size }).getContext('2d', { willReadFrequently: true })
@@ -64,7 +64,7 @@ async function undrawn(list) {
     if (!draws(s)) none.push(s)
     if (performance.now() - since > 8) { await new Promise(r => setTimeout(r)); since = performance.now() }
   }
-  try { localStorage.setItem('undrawn', JSON.stringify([key, none.join(' ')])) } catch {}
+  if (keeps) try { localStorage.setItem('undrawn', JSON.stringify([key, none.join(' ')])) } catch {}
   return none.join(' ')
 }
 
@@ -691,7 +691,7 @@ export async function start(root, wasm, { carry = {}, begin = {}, machine } = {}
     DropShare({ at_ms }) { dropShare(at_ms).catch(() => {}) },
     Title({ text }) { document.title = text },
     Look({ dress, language }) { wear(dress, language) },
-    async Undrawn({ tag, emoji }) { const none = await undrawn(emoji); tell({ Http: { tag, status: none === null ? 0 : 200, body: none ?? '' } }) },
+    async Undrawn({ tag, emoji }) { const none = await undrawn(emoji, !begin.saved); tell({ Http: { tag, status: none === null ? 0 : 200, body: none ?? '' } }) },
     Newest() { for (const f of feeds()) if (sticky(f)) { f._stay = true; f.scrollTop = f.scrollHeight; away(f) } },
     Focus({ node }) { const el = nodes[node]; if (usable(el)) { el.focus(); el.scrollIntoView({ block: 'nearest' }) } },
     Choose({ node }) { nodes[node]?._input?.click() },
@@ -996,6 +996,8 @@ export async function start(root, wasm, { carry = {}, begin = {}, machine } = {}
       el.value = Math.max(least, Math.min(most, Number(el.value) + by * (leap || step)))
       fill(el)
       act(el, INPUT, el.value)
+      // A key is let go at once, so what is kept is kept now.
+      if (el._on >> SETTLE & 1) act(el, SETTLE, el.value)
       return true
     }
     if (el._kind === GRIP) {
