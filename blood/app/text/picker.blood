@@ -6,8 +6,8 @@ const OFTEN_MOST: u64 = 16
 
 struct Shelf { title: str, cells: Vec<mark.Glyph> }
 
-/// `key` is that of the popover. `choose` makes the message for the emoji that was taken.
-pub fn picker<Msg: std.Storable>(mut b: view.Build<Msg>, c: app.base.Core, used: Used, key: u64, choose: (str) -> Msg) {
+/// `key` is that of the popover, `server` the one whose own emoji can be taken. `choose` makes the message for the emoji that was taken.
+pub fn picker<Msg: std.Storable>(mut b: view.Build<Msg>, c: app.base.Core, used: Used, server: Option<model.Id<model.Server>>, key: u64, choose: (str) -> Msg) {
     let .Some(table) = c.emoji else {
         b.words(.Status, "state-text", c.t(lang.LOADING))
         return
@@ -16,16 +16,21 @@ pub fn picker<Msg: std.Storable>(mut b: view.Build<Msg>, c: app.base.Core, used:
     let on: Vec<view.On> = [b.filters(key)]
     kit.search_on(mut b, kit.Search { label: c.t(lang.messages.FIND_EMOJI), value: query.clone(), flags: view.AUTOFOCUS }, on, [])
     let tone = tone(c)
+    let own: Vec<mark.Glyph> = []
+    let wanted = std.text.lower(query.trim())
+    for e in c.emoji_of(server).all { if std.text.lower(e.name).contains(wanted) { own.push(mark.Glyph { emoji: e.token(), name: ":${e.name}:" }) } }
     let shelves: Vec<Shelf> = []
     if query.trim().is_empty() {
         let often: Vec<mark.Glyph> = []
         for x in used.top(c.now_ms, OFTEN_MOST) { often.push(mark.Glyph { emoji: x.clone(), name: table.name(x, c.language) ?? "" }) }
         if !often.is_empty() { shelves.push(Shelf { title: c.t(lang.messages.OFTEN), cells: move often }) }
+        if !own.is_empty() { shelves.push(Shelf { title: match server { .Some(s) => match c.server_at(s) { .Some(x) => x.name, .None => "" }, .None => "" }, cells: move own }) }
         for g in 0..table.groups.len() { shelves.push(Shelf { title: if c.language is .German { table.groups[g].german.clone() } else { table.groups[g].english.clone() }, cells: [] }) }
         let first = shelves.len() - table.groups.len()
         for r in table.rows { if !r.undrawn { shelves[first + r.group].cells.push(mark.Glyph { emoji: r.in_tone(tone), name: r.words(c.language).name.clone() }) } }
     } else {
-        let hits = table.find(query, c.language, tone)
+        let hits = move own
+        hits.append_cloned(table.find(query, c.language, tone))
         if hits.is_empty() { b.words(.Status, "state-text", c.t(lang.kit.NOTHING)) } else { shelves.push(Shelf { title: "", cells: move hits }) }
     }
     // A title, or some cells of a shelf.
@@ -49,7 +54,7 @@ pub fn picker<Msg: std.Storable>(mut b: view.Build<Msg>, c: app.base.Core, used:
                 let again = b.on(.Again, choose(g.emoji))
                 let shut = b.shuts(.Press)
                 b.enter(view.Node { kind: .Button, look: "emoji-cell", key: n + 1, label: g.name.clone(), on: [shut, press, again] })
-                b.run(g.emoji)
+                emoji(mut b, c, server, g.emoji)
                 b.leave()
             }
             b.leave()
@@ -63,4 +68,6 @@ pub fn tone(c: app.base.Core) -> u64 {
 }
 
 /// One emoji for a chip or a button.
-pub fn emoji<Msg: std.Storable>(mut b: view.Build<Msg>, x: str) { b.words(.Span, "emoji", if x.starts_with("<") { ":${x.split(":")[1]}:" } else { x.clone() }) }
+pub fn emoji<Msg: std.Storable>(mut b: view.Build<Msg>, c: app.base.Core, server: Option<model.Id<model.Server>>, x: str) {
+    if model.Emoji.id_in(x) is .Some(id) { own_emoji(mut b, c, server, id, x.split(":")[1]) } else { b.words(.Span, "emoji", x) }
+}

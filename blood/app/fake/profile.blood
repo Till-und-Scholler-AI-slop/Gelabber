@@ -49,11 +49,16 @@ fn Fake.profile_act(mut f: Fake, me: model.Id<model.User>, c: model.Profile.Comm
             f.here.insert((server, me), model.Profile.Here { pronouns: model.clean_pronouns(pronouns)?, about: model.clean_text(about, model.ABOUT_MOST)?, banner: was.banner })
             f.tell(.Account(.Changed(f.user(me))))
         }
+        .Tag(server) => {
+            if server is .Some(s) { if f.tag_of(s) is .None { fail .Missing } }
+            f.worn = server
+            f.wear_tag(me, server)
+        }
         .Card { user, server } => return .Profile(.Card(f.card_of(me, user, server)))
         .Mine { server } => {
             let kept: Vec<model.File> = []
             for id in f.faces { kept.push(f.file(id)?) }
-            return .Profile(.Mine(model.Profile.Mine { profile: old, faces: kept, here: if server is .Some(s) { f.here.get_cloned((s, me)) } else { .None } }))
+            return .Profile(.Mine(model.Profile.Mine { profile: old, faces: kept, here: if server is .Some(s) { f.here.get_cloned((s, me)) } else { .None }, tags: f.tags_of(me), tag: f.worn }))
         }
     }
     .Done
@@ -104,4 +109,23 @@ fn Fake.card_of(f: Fake, me: model.Id<model.User>, user: model.Id<model.User>, s
     for m in f.members { if m.members.any({ x => x.user == me }) && m.members.any({ x => x.user == user }) { out.servers.push(m.server) } }
     if f.common.get_cloned(user) is .Some(all) { for id in all { out.friends.push(f.user(id)) } }
     out
+}
+
+/// What members of this server can wear.
+fn Fake.tag_of(f: Fake, server: model.Id<model.Server>) -> Option<model.User.Tag> {
+    for s in f.servers { if s.id == server && f.directory && !s.adult && s.listing is .Some(l) { if !l.tag.is_empty() { return .Some(model.User.Tag { server: server.n, text: l.tag.clone(), icon: l.tag_icon.clone() }) } } }
+    .None
+}
+
+fn Fake.tags_of(f: Fake, user: model.Id<model.User>) -> Vec<model.User.Tag> {
+    let out: Vec<model.User.Tag> = []
+    for m in f.members { if m.members.any({ x => x.user == user }) && f.tag_of(m.server) is .Some(t) { out.push(t.clone()) } }
+    out
+}
+
+/// Somebody wears the tag of this server from now on.
+pub fn Fake.wear_tag(mut f: Fake, user: model.Id<model.User>, server: Option<model.Id<model.Server>>) {
+    let tag: Option<model.User.Tag> = match server { .Some(s) => f.tag_of(s), .None => .None }
+    for p in mut f.people { if p.user.id == user { p.user.tag = tag.clone() } }
+    f.tell(.Account(.Changed(f.user(user))))
 }

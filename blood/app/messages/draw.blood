@@ -275,7 +275,7 @@ fn content(s: State, c: app.base.Core, m: model.Message, mut b: view.Build<Msg>)
 fn body(c: app.base.Core, m: model.Message, mut b: view.Build<Msg>) {
     if !m.text.is_empty() && !app.files.only_picture(c, m) {
         let (everyone, here) = match m.calls { .Some(x) => (x.everyone, !x.here.is_empty()), .None => (false, false) }
-        app.text.draw(mut b, c, m.text, app.text.Reading { key: m.id.n.to_u64(), everyone, here, open: spoilers_open(c, m.room), menu: app.base.message_menu(m.id) })
+        app.text.draw(mut b, c, m.text, app.text.Reading { key: m.id.n.to_u64(), everyone, here, open: spoilers_open(c, m.room), menu: app.base.message_menu(m.id), server: server_of(c, m.room) })
     }
     if m.edited_ms is .Some(ms) {
         b.enter(view.Node { kind: .Time, look: "message-mark", label: lang.Moment.at(ms, c.zone_min).full(c.language) })
@@ -402,6 +402,7 @@ fn name(c: app.base.Core, author: model.Id<model.User>, hook: Option<str>, look:
         b.leave()
     }
     if c.kind_of(author, hook) is .Some(kind) { kit.chip(mut b, kind) }
+    if hook.is_none() { app.text.server_tag(mut b, c, author) }
 }
 
 fn who(c: app.base.Core, author: model.Id<model.User>, hook: Option<str>, ms: i64, mut b: view.Build<Msg>) {
@@ -419,7 +420,7 @@ fn outgoing(c: app.base.Core, o: Outgoing, joins: bool, mut b: view.Build<Msg>) 
         if o.answers is .Some(a) && message(c, a.id) is .Some(m) { original(c, original_of(m), .None, mut b) }
         headed(c, c.me, .None, o.made_ms, joins, mut b) { mut b =>
             b.el(.Col, "message-waits") { mut b =>
-                if !o.text.is_empty() { app.text.draw(mut b, c, o.text, app.text.Reading { key: view.key_of(o.key) }) }
+                if !o.text.is_empty() { app.text.draw(mut b, c, o.text, app.text.Reading { key: view.key_of(o.key), server: server_here(c) }) }
                 for f in o.files { b.words(.Para, "file-size", f.name) }
             }
         }

@@ -53,6 +53,7 @@ pub fn send(mut w: srv.live.World, author: model.Id<model.User>, room: model.Id<
     m.cards = cards_of(mut w, m)?
     note_active(mut w, author, room)?
     w.note_written(room, author, alone)?
+    if !alone && m.hook.is_none() { srv.live.count_written(w, author, room)? }
     tell_new(mut w, m, key, old, alone)?
     .Sent { message: m, notice: reach.notice }
 }
@@ -119,6 +120,7 @@ pub fn forward(mut w: srv.live.World, who: model.Id<model.User>, m: model.Messag
     let place = srv.live.Written { room: from.room, made_ms: from.made_ms }
     let open = model.Message { forwarded: .Some(.From { room: from.room, message: from.message }), ..copy.clone() }
     w.note_written(room, who, alone)?
+    if !alone { srv.live.count_written(w, who, room)? }
     let mine = if srv.live.reads(w, who, from.room, from.made_ms) { open.clone() } else { copy.clone() }
     moves_post(mut w, copy)?
     if alone { w.tell(.User(who), .Message(.New { message: mine.clone(), key: key.clone() })) } else {

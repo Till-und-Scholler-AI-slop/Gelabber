@@ -1,0 +1,140 @@
+namespace srv.servers
+
+priv fn read_numbers(mut s: srv.live.Stage) -> model.Numbers needs { sql.Db, std.sys.Clock, std.sys.Random } fails { model.Refusal } {
+    let till = s.till.clone()
+    let server = s.server
+    let .Yes(.Server(.Numbers(n))) = ask(mut s, till, .Server(.Numbers { server }))? else { fail .Broken }
+    n
+}
+
+priv fn minute(mut s: srv.live.Stage) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    s.world.act<()>(.None) { mut w =>
+        w.count_calls()?
+        srv.live.tidy_weeks()?
+    }?
+}
+
+priv fn write(mut s: srv.live.Stage, who: srv.live.Actor, room: model.Id<model.Room>, times: u64) needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    for _ in 0..times { s.world.act<()>(.None) { mut w => let _ = srv.post.send(mut w, who.user, room, srv.post.Letter { text: "Hello" }, "")? }? }
+}
+
+/// People who came in through a link.
+priv fn crowd(mut s: srv.live.Stage, n: u64) -> Vec<srv.live.Actor> needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, model.Refusal } {
+    let till = s.till.clone()
+    let code = link(mut s, till, model.Invite.Terms {})?
+    let all: Vec<srv.live.Actor> = []
+    for i in 0..n {
+        let who = newcomer(mut s, "guest$i")?
+        let _ = ask(mut s, who, take_it(code))?
+        all.push(move who)
+    }
+    all
+}
+
+priv const WEEK: i64 = 7 * 24 * HOUR
+
+test "SRV-210 a manager reads who came, left and was active per week, as numbers of three or more" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        wait(model.EPOCH_MS)
+        let s = open()?
+        let rafi = s.rafi.clone()
+        let server = s.server
+        minute(mut s)?
+        assert (try ask(mut s, rafi, .Server(.Numbers { server }))) == .Err(.Denied(.Lacks(.ManageServer)))
+        let hello = s.text
+        let guests = crowd(mut s, 4)?
+        write(mut s, rafi, hello, 2)?
+        write(mut s, guests[0].clone(), hello, 1)?
+        let n = read_numbers(mut s)?
+        assert n.weeks.len() == 1 && n.weeks[0].joined == .Some(4) && n.weeks[0].left == .Some(0) && !n.asks
+        // Two were active, and that would be about somebody.
+        assert n.weeks[0].active is .None
+        write(mut s, guests[1].clone(), hello, 1)?
+        for g in guests { let _ = ask(mut s, g, .Server(.Leave { server }))? }
+        let n = read_numbers(mut s)?
+        assert n.weeks[0].active == .Some(3) && n.weeks[0].left == .Some(4)
+        // A new week begins on Monday, and each has its own numbers.
+        wait(WEEK)
+        write(mut s, rafi, hello, 1)?
+        let n = read_numbers(mut s)?
+        assert n.weeks.len() == 2 && n.weeks[0].active == .Some(3) && n.weeks[1].active is .None && n.weeks[1].joined == .Some(0)
+        assert n.weeks[1].start_ms - n.weeks[0].start_ms == WEEK
+        for _ in 0..12 { wait(WEEK) }
+        assert read_numbers(mut s)?.weeks.len() == model.NUMBERS_WEEKS.to_u64()
+    }
+}
+
+test "SRV-210 requests to join are counted, and shown where people have to ask" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        wait(model.EPOCH_MS)
+        let s = open()?
+        // The link of somebody who may answer requests would let them in at once.
+        let rafi = s.rafi.clone()
+        minute(mut s)?
+        set_all(mut s, [.Asks(true)])?
+        let code = link(mut s, rafi, model.Invite.Terms {})?
+        for name in ["a", "b", "c"] {
+            let who = newcomer(mut s, name)?
+            let _ = asked(mut s, who, code, "")?
+        }
+        let n = read_numbers(mut s)?
+        assert n.asks && n.weeks[0].asked == .Some(3)
+        // They stay in sight when nobody has to ask any more.
+        set_all(mut s, [.Asks(false)])?
+        assert read_numbers(mut s)?.asks
+    }
+}
+
+test "SRV-210 a week goes from Monday to Sunday in UTC" {
+    let monday: i64 = 1_798_416_000_000
+    assert srv.live.week_start(srv.live.week_of(monday)) == monday && srv.live.week_start(srv.live.week_of(monday - 1)) == monday - WEEK
+    assert srv.live.week_of(monday + WEEK - 1) == srv.live.week_of(monday)
+}
+
+test "SRV-211 the busiest channels of four weeks, of those that the manager sees" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        wait(model.EPOCH_MS)
+        let s = open()?
+        let till = s.till.clone()
+        let rafi = s.rafi.clone()
+        let server = s.server
+        minute(mut s)?
+        let rooms: Vec<model.Id<model.Room>> = []
+        for i in 0..6 {
+            let .Yes(.Server(.Added(id))) = ask(mut s, till, .Server(.AddRoom { key: "k$i", server, kind: .Text, name: "room$i", parent: .None }))? else { assert false }
+            rooms.push(id)
+            write(mut s, rafi, id, i + 1)?
+        }
+        let n = read_numbers(mut s)?
+        // The first two are told as "fewer than 3", in the order of the list; the sixth place is none.
+        assert n.written == [
+            model.Numbers.Busy { room: rooms[5], count: .Some(6) }, model.Numbers.Busy { room: rooms[4], count: .Some(5) }, model.Numbers.Busy { room: rooms[3], count: .Some(4) }
+            model.Numbers.Busy { room: rooms[2], count: .Some(3) }, model.Numbers.Busy { room: rooms[0], count: .None }
+        ]
+        for _ in 0..4 { wait(WEEK) }
+        assert read_numbers(mut s)?.written.is_empty()
+    }
+}
+
+test "SRV-212 weekly sums go after 53 weeks and who was active after 13, and the page knows since when it counts" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        wait(model.EPOCH_MS)
+        let s = open()?
+        let rafi = s.rafi.clone()
+        let hello = s.text
+        minute(mut s)?
+        let began = srv.live.counting_since()? ?? 0
+        assert read_numbers(mut s)?.since_ms >= began
+        write(mut s, rafi, hello, 1)?
+        for _ in 0..12 { wait(WEEK) }
+        minute(mut s)?
+        assert sql"SELECT count(*) FROM active_in".scalar<i64>()? == 1
+        wait(WEEK)
+        minute(mut s)?
+        assert sql"SELECT count(*) FROM active_in".scalar<i64>()? == 0 && sql"SELECT count(*) FROM weeks".scalar<i64>()? > 0
+        for _ in 0..40 { wait(WEEK) }
+        minute(mut s)?
+        assert sql"SELECT count(*) FROM weeks".scalar<i64>()? == 0 && sql"SELECT count(*) FROM room_weeks".scalar<i64>()? == 0
+        assert srv.live.counting_since()? == .Some(began)
+    }
+}

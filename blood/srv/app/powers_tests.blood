@@ -2,14 +2,18 @@
 namespace srv.app
 
 fn ask(mut s: srv.live.Stage, who: srv.live.Actor, cmd: model.Command) -> model.Reply needs { sql.Db, std.sys.Clock, std.sys.Random } fails { model.Refusal } {
-    let got = s.world.act<srv.live.Answer>(.None) { mut w => handle(mut w, who, cmd.clone())? } catch {
+    let .Yes(reply) = answer(mut s, who, cmd, .None)? else { fail .Broken }
+    reply
+}
+
+/// `done` is what a job brought that the command asked for before.
+fn answer(mut s: srv.live.Stage, who: srv.live.Actor, cmd: model.Command, done: Option<jobs.Done>) -> srv.live.Answer needs { sql.Db, std.sys.Clock, std.sys.Random } fails { model.Refusal } {
+    s.world.act<srv.live.Answer>(done) { mut w => handle(mut w, who, cmd.clone())? } catch {
         sql.Error.Connection | sql.Error.Busy | sql.Error.Timeout | sql.Error.UniqueViolation | sql.Error.ForeignKeyViolation | sql.Error.Constraint
         | sql.Error.Syntax { .. } | sql.Error.NotFound | sql.Error.Decode | sql.Error.Transaction | sql.Error.MigrationMismatch { .. }
         | sql.Error.Usage | sql.Error.Internal => fail model.Refusal.Broken
         no => fail no
     }
-    let .Yes(reply) = got else { fail .Broken }
-    reply
 }
 
 fn stage() -> srv.live.Stage needs { sql.Db, sql.sqlite.Sqlite, std.sys.Clock, std.sys.Random } fails { sql.Error, store.Mismatch } {

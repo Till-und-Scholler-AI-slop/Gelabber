@@ -1,0 +1,40 @@
+/// What a manager reads about the weeks of a server.
+namespace model
+
+/// The weeks shown, the running one included.
+pub const NUMBERS_WEEKS: i64 = 12
+/// The weeks over which the busiest channels are counted, likewise.
+pub const BUSY_WEEKS: i64 = 4
+pub const BUSY_MOST: u64 = 5
+/// The smallest number that is told, apart from zero. A smaller one could stand for a person.
+pub const TOLD_FROM: i64 = 3
+
+/// A number that is None is 1 or 2.
+@derive(Eq, Show, std.Json)
+pub struct Numbers {
+    /// When the counting began.
+    since_ms: i64
+    /// The oldest first. The last one still runs.
+    weeks: Vec<Numbers.Week>
+    /// People have to ask to come in, or did in one of these weeks.
+    asks: bool = false
+    /// Channels with their messages.
+    written: Vec<Numbers.Busy> = []
+    /// Voice channels with the minutes that people spent there.
+    spoken: Vec<Numbers.Busy> = []
+}
+
+/// `start_ms` is its Monday in UTC.
+@derive(Copy, Eq, Show, std.Json)
+pub struct Numbers.Week {
+    start_ms: i64
+    active: Option<i64> = .Some(0)
+    joined: Option<i64> = .Some(0)
+    left: Option<i64> = .Some(0)
+    asked: Option<i64> = .Some(0)
+}
+
+@derive(Eq, Show, std.Json)
+pub struct Numbers.Busy { room: Id<Room>, count: Option<i64> }
+
+pub fn Numbers.told(n: i64) -> Option<i64> { if n <= 0 || n >= TOLD_FROM { .Some(n) } else { .None } }

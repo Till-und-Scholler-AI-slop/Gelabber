@@ -1,12 +1,19 @@
 /// Reactions and pins.
 namespace srv.post
 
-/// One emoji, or the token of a server's own.
-priv fn is_emoji(s: str) -> bool {
-    if s.is_empty() || s.len() > 100 { return false }
-    if mark.emoji_end(s, 0) == s.len() { return true }
-    let d = mark.parse(s)
-    d.nodes.len() == 2 && d.nodes[1].kind is .Emoji { .. } && d.nodes[1].at.len() == s.len()
+/// The reaction as it is stored: an emoji of Unicode, or one of the server's own, as it is called now.
+priv fn checked(w: srv.live.World, m: model.Message, emoji: str) -> str fails { model.Refusal } {
+    if !emoji.is_empty() && emoji.len() <= 100 && mark.emoji_end(emoji, 0) == emoji.len() { return emoji.clone() }
+    if model.Emoji.id_in(emoji) is .Some(id) && w.rooms.get_view(m.room) is .Some(r) && r.server is .Some(server) && w.servers.get_view(server) is .Some(c) {
+        if c.server.emoji.find(id) is .Some(e) { return e.token() }
+    }
+    fail .Bad { field: .Emoji, why: .Wrong }
+}
+
+/// The reaction as this message already has it. A server's own keeps the name from its first use there.
+priv fn as_there(m: model.Message, emoji: str) -> str needs { sql.Db } fails { sql.Error } {
+    let .Some(id) = model.Emoji.id_in(emoji) else { return emoji.clone() }
+    sql"SELECT emoji FROM tallies WHERE room = ${m.room} AND message = ${m.id} AND own = $id".scalar_opt<str>()? ?? emoji.clone()
 }
 
 @derive(sql.Row)
@@ -21,15 +28,15 @@ priv fn reaction_of(m: model.Message, who: model.Id<model.User>, emoji: str) -> 
 }
 
 /// Adds a reaction. A second one with the same emoji changes nothing.
-pub fn react(mut w: srv.live.World, who: model.Id<model.User>, m: model.Message, emoji: str) needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
-    if !is_emoji(emoji) { fail .Bad { field: .Emoji, why: .Wrong } }
+pub fn react(mut w: srv.live.World, who: model.Id<model.User>, m: model.Message, wanted: str) needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    let emoji = as_there(m, checked(w, m, wanted)?)?
     if reaction_of(m, who, emoji)? is .Some(_) { return }
     if tally_of(m, emoji)? is .Some(t) {
         let _ = sql"UPDATE tallies SET count = ${t.count + 1} WHERE id = ${t.id}".exec()?
     } else {
         let kinds = sql"SELECT count(*) FROM tallies WHERE room = ${m.room} AND message = ${m.id}".scalar<i64>()?
         if kinds.to_u64() >= model.REACTIONS_MOST { fail .Denied(.TooMany) }
-        let _ = sql"INSERT INTO tallies(room, message, emoji, count) VALUES(${m.room}, ${m.id}, $emoji, 1)".exec()?
+        let _ = sql"INSERT INTO tallies(room, message, emoji, count, own) VALUES(${m.room}, ${m.id}, $emoji, 1, ${model.Emoji.id_in(emoji)})".exec()?
     }
     let _ = sql"INSERT INTO reactions(room, message, emoji, user, at_ms) VALUES(${m.room}, ${m.id}, $emoji, $who, ${srv.live.now_ms()})".exec()?
     note_active(mut w, who, m.room)?
@@ -37,7 +44,8 @@ pub fn react(mut w: srv.live.World, who: model.Id<model.User>, m: model.Message,
 }
 
 /// Takes one person's reaction back. One that is not there is no failure.
-pub fn unreact(mut w: srv.live.World, who: model.Id<model.User>, m: model.Message, emoji: str) -> bool needs { sql.Db } fails { sql.Error } {
+pub fn unreact(mut w: srv.live.World, who: model.Id<model.User>, m: model.Message, wanted: str) -> bool needs { sql.Db } fails { sql.Error } {
+    let emoji = as_there(m, wanted)?
     let .Some(id) = reaction_of(m, who, emoji)? else { return false }
     let _ = sql"DELETE FROM reactions WHERE id = $id".exec()?
     if tally_of(m, emoji)? is .Some(t) {
@@ -47,12 +55,25 @@ pub fn unreact(mut w: srv.live.World, who: model.Id<model.User>, m: model.Messag
     true
 }
 
-pub fn clear_reaction(mut w: srv.live.World, m: model.Message, emoji: str) -> bool needs { sql.Db } fails { sql.Error } {
+pub fn clear_reaction(mut w: srv.live.World, m: model.Message, wanted: str) -> bool needs { sql.Db } fails { sql.Error } {
+    let emoji = as_there(m, wanted)?
     let .Some(t) = tally_of(m, emoji)? else { return false }
     drop_reactions(sql"SELECT id FROM reactions WHERE room = ${m.room} AND message = ${m.id} AND emoji = $emoji")?
     let _ = sql"DELETE FROM tallies WHERE id = ${t.id}".exec()?
     w.tell(readers(m)?, .Message(.ReactionCleared { room: m.room, id: m.id, emoji: emoji.clone() }))
     true
+}
+
+@derive(sql.Row)
+priv struct Own { id: i64, room: model.Id<model.Room>, message: model.Id<model.Message>, emoji: str }
+
+/// Takes away every reaction with an emoji that its server no longer has. Whoever hears that it is gone stops
+/// showing them, so nobody is told of each one.
+pub fn drop_emoji(id: i64) needs { sql.Db } fails { sql.Error } {
+    for t in sql"SELECT id, room, message, emoji FROM tallies WHERE own = $id".query_as<Own>()? {
+        drop_reactions(sql"SELECT id FROM reactions WHERE room = ${t.room} AND message = ${t.message} AND emoji = ${t.emoji}")?
+        let _ = sql"DELETE FROM tallies WHERE id = ${t.id}".exec()?
+    }
 }
 
 priv fn drop_reactions(which: sql.Query) needs { sql.Db } fails { sql.Error } {
@@ -73,7 +94,7 @@ priv fn drop_pin(room: model.Id<model.Room>, id: model.Id<model.Message>) -> boo
 }
 
 /// Everybody who used the emoji, the first ones first.
-pub fn reactors(w: srv.live.World, m: model.Message, emoji: str) -> Vec<model.User> needs { sql.Db } fails { sql.Error } { w.people_of(names(m.room, m.id, emoji, REACTORS_MOST)?) }
+pub fn reactors(w: srv.live.World, m: model.Message, emoji: str) -> Vec<model.User> needs { sql.Db } fails { sql.Error } { w.people_of(names(m.room, m.id, as_there(m, emoji)?, REACTORS_MOST)?) }
 
 priv const REACTORS_MOST: i64 = 1000
 

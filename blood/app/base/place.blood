@@ -88,6 +88,8 @@ pub enum Side {
     Search
     Inbox
     Profile(model.Id<model.User>)
+    /// A server as strangers find it.
+    Listing(model.Id<model.Server>)
     /// The conversation of a voice channel.
     Chat
 }
@@ -245,6 +247,7 @@ pub fn Side.name(s: Side) -> str {
         .Search => "search"
         .Inbox => "inbox"
         .Profile(id) => "profile-${id.n}"
+        .Listing(id) => "server-${id.n}"
         .Chat => "chat"
     }
 }
@@ -257,7 +260,11 @@ pub fn Side.of(name: str) -> Option<Side> {
         "search" => .Some(.Search)
         "inbox" => .Some(.Inbox)
         "chat" => .Some(.Chat)
-        _ => if name.starts_with("profile-") && number(name["profile-".len()..name.len()]) > 0 { .Some(.Profile(model.Id<model.User> { n: number(name["profile-".len()..name.len()]) })) } else { .None }
+        _ => {
+            let (what, n) = cut(name, "-")
+            if number(n) <= 0 { return .None }
+            match what { "profile" => .Some(.Profile(model.Id<model.User> { n: number(n) })), "server" => .Some(.Listing(model.Id<model.Server> { n: number(n) })), _ => .None }
+        }
     }
 }
 

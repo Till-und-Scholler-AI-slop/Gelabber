@@ -33,10 +33,12 @@ pub struct State {
     outline: model.Outline = .Empty
     edit: Edit = Edit {}
     face: Faces = Faces {}
+    emojis: Emojis = Emojis {}
     asking: Asking = Asking {}
     desk: Desk = Desk {}
     finding: Finding = Finding {}
     home: Overview = Overview {}
+    counted: Counted = Counted {}
     giving: Giving = Giving {}
     deliveries: Vec<Delivery> = []
     into: Coming = Coming {}
@@ -87,9 +89,11 @@ pub enum Msg {
     List(ListMsg)
     Edit(EditMsg)
     Face(FaceMsg)
+    Emoji(EmojiMsg)
     Ask(AskMsg)
     Find(FindMsg)
     Home(HomeMsg)
+    Counted(CountedMsg)
     Invite(InviteMsg)
     Give(GiveMsg)
     Template(TemplateMsg)
@@ -108,7 +112,7 @@ pub enum Msg {
 }
 
 impl view.Typed for Msg {
-    fn with_text(move m: Msg, text: str) -> Msg { match move m { .Name { .. } => .Name { text: text.clone() }, .Invite(x) => .Invite(x.with_text(text)), .Give(x) => .Give(x.with_text(text)), .Call(x) => .Call(x.with_text(text)), .List(x) => .List(x.with_text(text)), .Template(x) => .Template(x.with_text(text)), .Plan(x) => .Plan(x.with_text(text)), .Rail(x) => .Rail(x.with_text(text)), .Edit(x) => .Edit(x.with_text(text)), .Face(x) => .Face(x.with_text(text)), .Ask(x) => .Ask(x.with_text(text)), .Find(x) => .Find(x.with_text(text)), .Home(x) => .Home(x.with_text(text)), other => other } }
+    fn with_text(move m: Msg, text: str) -> Msg { match move m { .Name { .. } => .Name { text: text.clone() }, .Invite(x) => .Invite(x.with_text(text)), .Give(x) => .Give(x.with_text(text)), .Call(x) => .Call(x.with_text(text)), .List(x) => .List(x.with_text(text)), .Template(x) => .Template(x.with_text(text)), .Plan(x) => .Plan(x.with_text(text)), .Rail(x) => .Rail(x.with_text(text)), .Edit(x) => .Edit(x.with_text(text)), .Face(x) => .Face(x.with_text(text)), .Emoji(x) => .Emoji(x.with_text(text)), .Ask(x) => .Ask(x.with_text(text)), .Find(x) => .Find(x.with_text(text)), .Home(x) => .Home(x.with_text(text)), other => other } }
 }
 
 pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
@@ -165,9 +169,11 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
         .Rail(x) => on_rail(mut s, move x, mut c)
         .Edit(x) => on_edit(mut s, move x, mut c)
         .Face(x) => on_face(mut s, move x, mut c)
+        .Emoji(x) => on_emoji(mut s, move x, mut c)
         .Ask(x) => on_ask(mut s, move x, mut c)
         .Find(x) => on_find(mut s, move x, mut c)
         .Home(x) => on_home(mut s, move x, mut c)
+        .Counted(x) => on_counted(mut s, x, mut c)
         .PickRoles => c.news.push(.Chosen { tag: "roles.pick" })
         .Flags(server) => c.go(.Settings { of: .Server { server }, section: "flags" })
         .Report(server) => c.report(.Server(server), false)
@@ -228,7 +234,7 @@ fn free_name(c: app.base.Core, r: model.Room) -> str {
 }
 
 pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
-    if hear_face(mut s, news, mut c) { return }
+    if hear_face(mut s, news, mut c) || hear_emoji(mut s, news, mut c) { return }
     match news {
         .Yes { command: .Server(cmd), reply } => {
             match reply {
@@ -236,6 +242,7 @@ pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
                     s.fresh = true
                     arrive(mut s, id, mut c)
                 }
+                .Server(.Numbers(n)) => { if cmd is .Numbers { server } && s.counted.server == .Some(server) { s.counted.got = .Some(n.clone()) } }
                 .Server(.Added(id)) => {
                     done(mut s)
                     if c.room_at(id) is .Some(r) { if r.kind is .Text { c.open_room(id) } else { c.sight(spot_name(if r.kind is .Category { .Category(id) } else { .Room(id) })) } }
@@ -262,6 +269,7 @@ pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
             s.home.news = messages.clone()
             s.home.loaded = true
         }
+        .Yes { command: .File(.Newest { server, .. }), reply: .File(.Newest { files, .. }) } => { if c.place == .Overview(server) { s.home.files = files.clone() } }
         .Yes { command: .Message(.Send { key, .. }), .. } => {
             hear_sent(mut s, key, .None, mut c)
             delivered(mut s, key, .None, mut c)
@@ -272,7 +280,11 @@ pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
         }
         .Yes { command: .Talk(.Open { user }), reply: .Talk(.Opened(room)) } => hear_opened(mut s, user, .Ok(room), mut c)
         .No { command: .Talk(.Open { user }), refusal } => hear_opened(mut s, user, .Err(refusal.clone()), mut c)
-        .Event(.Message(.New { message, .. })) => { if c.place is .Overview(_) && message.author != c.me { s.home.news.push(message.clone()) } }
+        .Event(.Message(.New { message, .. })) => {
+            let .Overview(id) = c.place else { return }
+            if message.author != c.me { s.home.news.push(message.clone()) }
+            if !message.files.is_empty() && c.room_at(message.room) is .Some(r) && r.server == .Some(id) { load_newest(id, mut c) }
+        }
         .Event(.Message(.Edited(m))) => for x in mut s.home.news { if x.id == m.id { x = m.clone() } }
         .Event(.Message(.Deleted { id, .. })) => s.home.news.retain { x => x.id != id }
         .Timer { tag } => {
@@ -285,6 +297,7 @@ pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
                 // There is no form in which the reason could stand.
                 .MoveRoom { .. } | .DeleteRoom { .. } | .AskRulesAgain { .. } | .Confirm { .. } => c.fault(lang.refusal(c.language, refusal))
                 .Arrange { .. } => not_arranged(mut s, mut c)
+                .Numbers { server } => { if s.counted.server == .Some(server) { s.counted.wrong = .Some(refusal.clone()) } }
                 _ => s.wrong = .Some(refusal.clone())
             }
         }

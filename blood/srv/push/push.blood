@@ -231,7 +231,7 @@ impl mark.Names for Known {
     fn room(n: Self, id: model.Id<model.Room>) -> str { "#${n.names.lookup(id.n) ?? "?"}" }
     // A distance to now would be wrong as soon as the notice has stood there for a while.
     fn time(_n: Self, at_s: i64, style: mark.TimeStyle) -> str { model.push_time(at_s, style is .Clock) }
-    fn emoji(_n: Self, _id: i64, name: str) -> str { ":$name:" }
+    fn emoji(n: Self, id: i64, name: str) -> str { ":${n.names.lookup(id) ?? name.clone()}:" }
 }
 
 priv fn plain(w: srv.live.World, text: str, server: Option<model.Id<model.Server>>, to: model.Id<model.User>, l: model.Language) -> str {
@@ -243,6 +243,7 @@ priv fn plain(w: srv.live.World, text: str, server: Option<model.Id<model.Server
                 .Role(n) => if server is .Some(s) && w.servers.get_view(s) is .Some(c) { for role in c.board.roles { if role.id.n == n { k.names.insert(n, role.name.clone()) } } }
                 // The reader may not see every channel, and its name would tell them of it.
                 .Room(n) => if w.rooms.get_view(model.Id<model.Room> { n }) is .Some(r) && srv.live.sees(w, to, r.id) { k.names.insert(n, r.name.clone()) }
+                .Emoji { id, .. } => if server is .Some(s) && w.servers.get_view(s) is .Some(c) && c.server.emoji.find(id) is .Some(e) { k.names.insert(id, e.name.clone()) }
                 _ => {}
             }
         }

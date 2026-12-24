@@ -59,6 +59,19 @@ pub fn scenes() -> Vec<str> {
         "invite"
         "invite-more"
         "invite-cards"
+        "own-emoji"
+        "own-emoji-none"
+        "own-emoji-talk"
+        "own-emoji-picker"
+        "own-emoji-offer"
+        "tags"
+        "tag-server"
+        "tag-gone"
+        "tag-choose"
+        "overview-files"
+        "stats"
+        "stats-table"
+        "stats-new"
         "join"
         "join-card"
         "talk"
@@ -579,6 +592,16 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
     if name.starts_with("feedback") || name.starts_with("operator") { busy_office(mut s.fake, name) }
     let code = if name == "join-card" || name == "invite-page" || name.starts_with("invited") { s.fake.add_invite(s.sofa, s.mira, model.Invite.Terms {}).code } else { "" }
     if name == "invite-more" { s.around() }
+    if name == "overview-files" { s.share_lately() }
+    if name.starts_with("stats") { s.count(name != "stats-new") }
+    if name.starts_with("tag") {
+        s.wear_tags()
+        s.introduce()
+    }
+    if name.starts_with("own-emoji") && name != "own-emoji-none" {
+        s.draw_emoji()
+        s.use_emoji()
+    }
     if name == "invite-cards" { s.hand_out() }
     if name.starts_with("roles") { let _ = s.roles() }
     if (name.starts_with("bot") || name.starts_with("hook")) && name != "bots-none" { s.programs() }
@@ -678,6 +701,9 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
         "room-start" => if b.width < 720 { [.Press { name: "Zurück" }, .Press { name: "pläne" }] } else { [.Press { name: "pläne" }] }
         "link-menu" => [.Context { on: "https://bahn.example/see" }]
         "pins" => [.Press { name: "Angeheftete Nachrichten" }]
+        "tag-choose" => [.Press { name: "Hinter deinem Namen: Kein Kürzel" }]
+        "own-emoji-picker" => [.Press { name: "Reagieren" }]
+        "own-emoji-offer" => [.Type { into: "Nachricht an #allgemein", text: "Na :ka" }]
         "emoji" => [.Menu { on: "Passt mir auch" }, .Press { name: "Reagieren" }]
         "reactors" => [.Menu { on: "Ich habe Platz" }, .Press { name: "Reaktionen ansehen" }]
         "picture" => [.Press { name: "Bild see.png" }]
@@ -716,6 +742,7 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
         "ask" => [.Press { name: "Beitritt anfragen" }, .Press { name: "Anfrage senden" }]
         "my-requests" => [.Press { name: "Beitritt anfragen" }, .Type { into: "Was machst du am liebsten?", text: "Linolschnitt." }, .Press { name: "Anfrage senden" }, .Press { name: "Meine Anfragen, 1" }]
         "overview" => [.Press { name: "Übersicht" }]
+        "stats-table" => [.Press { name: "Wochenzahlen als Tabelle" }]
         "rail-menu" => [.Context { on: "Werkstatt" }, .Press { name: "Zu Ordner hinzufügen" }]
         "bar-menu" => [.Context { on: "Sofa, 1 ungelesene Benachrichtigung" }]
         "new-folder" => [.Context { on: "Werkstatt" }, .Press { name: "Zu Ordner hinzufügen" }, .Press { name: "Neuer Ordner …" }, .Press { name: "Sofa" }]
@@ -888,6 +915,12 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
         "invite-page" | "invited" | "invited-register" => "/invite/$code"
         "server-look" | "server-look-cut" => "$home/settings/general"
         "server-banner" => "$home/overview"
+        "own-emoji" | "own-emoji-none" => "$home/settings/emoji"
+        "tag-choose" => "/settings/profile"
+        "overview-files" => "$home/overview"
+        "stats" | "stats-table" | "stats-new" => "$home/settings/stats"
+        "tag-server" => "$home/c/${s.general.n}?side=server-${s.fake.servers[s.fake.servers.len() - 1].id.n}"
+        "tag-gone" => "$home/c/${s.general.n}?side=server-1"
         "plans" | "new-plan" => "$home/overview"
         "template" => "/template/temp23456789"
         "own-template" => "$home/settings/template"

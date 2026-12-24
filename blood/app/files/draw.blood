@@ -31,7 +31,7 @@ pub fn fit(f: model.File, most_w: i64, most_h: i64) -> (u32, u32) {
 }
 
 /// The smallest version that is still sharp at `side` on a fine screen.
-fn sharp(f: model.File, side: u32) -> str {
+pub fn sharp(f: model.File, side: u32) -> str {
     for i in 0..f.small.to_u64() { if model.SMALL_SIDES[i] >= side.to_u64() * 3 / 2 { return address(f, i) } }
     address(f, 9)
 }

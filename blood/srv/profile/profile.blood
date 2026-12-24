@@ -47,11 +47,12 @@ pub fn handle(mut w: srv.live.World, who: srv.live.Actor, move cmd: model.Profil
             store.drop_file(file)?
         }
         .Here { server, name, pronouns, about } => here(mut w, who, server, name, pronouns, about)?
+        .Tag(server) => srv.servers.wear(mut w, me, server)?
         .Card { user, server } => return .Yes(.Profile(.Card(card(w, me, user, server)?)))
         .Mine { server } => {
             let kept: Vec<model.File> = []
             for id in faces(me)? { if store.find_file(id)? is .Some(held) { kept.push(held.file.clone()) } }
-            return .Yes(.Profile(.Mine(model.Profile.Mine { profile: profile_of(me)?, faces: kept, here: if server is .Some(s) { here_of(s, me)? } else { .None } })))
+            return .Yes(.Profile(.Mine(model.Profile.Mine { profile: profile_of(me)?, faces: kept, here: if server is .Some(s) { here_of(s, me)? } else { .None }, tags: srv.servers.tags_for(w, me)?, tag: srv.servers.worn_by(me)? })))
         }
     }
     .Yes(.Done)

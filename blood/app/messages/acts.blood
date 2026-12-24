@@ -3,13 +3,25 @@ namespace app.messages
 
 fn emoji_name(c: app.base.Core, emoji: str) -> str {
     if c.emoji is .Some(t) && t.name(emoji, c.language) is .Some(n) { return n }
-    if emoji.starts_with("<") { emoji.split(":")[1].clone() } else { emoji.clone() }
+    if model.Emoji.id_in(emoji) is .Some(id) { mark.Names.emoji(c, id, emoji.split(":")[1].clone()) } else { emoji.clone() }
+}
+
+fn server_of(c: app.base.Core, room: model.Id<model.Room>) -> Option<model.Id<model.Server>> { match c.room_at(room) { .Some(r) => r.server, .None => .None } }
+/// Of the open conversation.
+fn server_here(c: app.base.Core) -> Option<model.Id<model.Server>> { match c.room { .Some(r) => server_of(c, r), .None => .None } }
+
+/// The reactions of a message without those whose emoji the server deleted.
+fn shown(c: app.base.Core, m: model.Message) -> Vec<model.Message.Reaction> {
+    if !m.reactions.any({ r => r.emoji.starts_with("<") }) { return m.reactions.clone() }
+    let own = c.emoji_in(m.room)
+    [r.clone() for r in m.reactions if model.Emoji.id_in(r.emoji) is .None || model.Emoji.id_in(r.emoji) is .Some(id) && own.find(id).is_some()]
 }
 
 fn reactions(s: State, c: app.base.Core, m: model.Message, mut b: view.Build<Msg>) {
-    if m.reactions.is_empty() { return }
+    let there = shown(c, m)
+    if there.is_empty() { return }
     b.enter(view.Node { kind: .Row, look: "reactions", label: c.t(lang.messages.REACTIONS) })
-    for r in m.reactions {
+    for r in there {
         let names: Vec<str> = []
         for u in r.first { names.push(c.person(u)) }
         let on: Vec<view.On> = [b.on(.Context, Msg.Reactors { id: m.id, emoji: r.emoji.clone() })]
@@ -18,18 +30,19 @@ fn reactions(s: State, c: app.base.Core, m: model.Message, mut b: view.Build<Msg
             kind: .Button, look: if r.mine { "reaction-mine" } else { "reaction" }, key: view.key_of(r.emoji), flags: if r.mine { view.SELECTED } else { 0 }
             label: lang.messages.reaction(c.language, emoji_name(c, r.emoji), r.count), more: [.Tip { text: lang.messages.reacted(c.language, names, r.count, emoji_name(c, r.emoji)) }], on: move on
         })
-        app.text.emoji(mut b, r.emoji)
+        app.text.emoji(mut b, c, server_of(c, m.room), r.emoji)
         b.words(.Para, "reaction-count", "${r.count}")
         b.leave()
     }
-    if c.may(m.room, .React) && m.reactions.len() < model.REACTIONS_MOST { picker_button(s, c, m.id, CHIP_PICKER, true, mut b) }
+    if c.may(m.room, .React) && m.reactions.len() < model.REACTIONS_MOST { picker_button(s, c, m, CHIP_PICKER, true, mut b) }
     b.leave()
 }
 
-fn picker_button(s: State, c: app.base.Core, id: model.Id<model.Message>, which: u64, chip: bool, mut b: view.Build<Msg>) {
+fn picker_button(s: State, c: app.base.Core, m: model.Message, which: u64, chip: bool, mut b: view.Build<Msg>) {
+    let id = m.id
     let key = layer_of(id, which)
     kit.popover_button(mut b, kit.Button { label: c.t(lang.messages.REACT), tone: .Bare, icon: "react", words: false, small: true, look: if chip { "reaction-add" } else { "" } }, key) { mut b =>
-        app.text.picker(mut b, c, s.used, key) { emoji => Msg.React { id, emoji: emoji.clone() } }
+        app.text.picker(mut b, c, s.used, server_of(c, m.room), key) { emoji => Msg.React { id, emoji: emoji.clone() } }
     }
 }
 
@@ -60,10 +73,10 @@ fn tools(s: State, c: app.base.Core, m: model.Message, menu: u64, mut b: view.Bu
             for emoji in s.quick {
                 let on = b.on(.Press, Msg.React { id: m.id, emoji: emoji.clone() })
                 b.enter(view.Node { kind: .Button, look: "quick", key: view.key_of(emoji), label: lang.messages.react_with(c.language, emoji_name(c, emoji)), on: [on] })
-                app.text.emoji(mut b, emoji)
+                app.text.emoji(mut b, c, .None, emoji)
                 b.leave()
             }
-            picker_button(s, c, m.id, PICKER, false, mut b)
+            picker_button(s, c, m, PICKER, false, mut b)
         }
         if can.write { kit.button(mut b, kit.Button { label: c.t(lang.messages.REPLY), tone: .Bare, icon: "reply", words: false, small: true, keys: "R", key: 3 }, Msg.Reply { id: m.id, call: true }) }
         if can.edit { kit.button(mut b, kit.Button { label: c.t(lang.messages.EDIT), tone: .Bare, icon: "edit", words: false, small: true, keys: "E", key: 4 }, Msg.Edit(m.id)) }
@@ -82,7 +95,7 @@ fn message_menu(s: State, c: app.base.Core, m: model.Message, can: May, mut b: v
             let on = b.on(.Press, Msg.React { id, emoji: emoji.clone() })
             let shut = b.shuts(.Press)
             b.enter(view.Node { kind: .Button, look: "quick-large", key: view.key_of(emoji), label: lang.messages.react_with(c.language, emoji_name(c, emoji)), on: [shut, on] })
-            app.text.emoji(mut b, emoji)
+            app.text.emoji(mut b, c, .None, emoji)
             b.leave()
         }
         let more = b.opens(.Press, layer_of(id, PICKER))
@@ -102,7 +115,8 @@ fn message_menu(s: State, c: app.base.Core, m: model.Message, can: May, mut b: v
             kit.menu_ask(mut b, "pin", c.t(lang.messages.PIN), layer_of(id, PINNING), kit.Ask { title: c.t(lang.messages.PIN_TITLE), text: c.t(lang.messages.PIN_TEXT), yes: c.t(lang.messages.PIN), danger: false }, Msg.Pin(id))
         }
     }
-    if !m.reactions.is_empty() { kit.menu_item(mut b, "people", c.t(lang.messages.WHO_REACTED), false, Msg.Reactors { id, emoji: m.reactions[0].emoji.clone() }) }
+    let there = shown(c, m)
+    if !there.is_empty() { kit.menu_item(mut b, "people", c.t(lang.messages.WHO_REACTED), false, Msg.Reactors { id, emoji: there[0].emoji.clone() }) }
     if !m.text.is_empty() { kit.menu_row(mut b, kit.Item { icon: "copy", label: c.t(lang.messages.COPY_TEXT), keys: "C" }, Msg.CopyText(id)) }
     if can.delete && !m.cards.is_empty() { kit.menu_item(mut b, "eye-off", c.t(lang.messages.DROP_CARDS), false, Msg.DropCards(id)) }
     kit.menu_item(mut b, "link", c.t(lang.messages.COPY_LINK), false, Msg.CopyLink(id))

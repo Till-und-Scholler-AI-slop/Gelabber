@@ -1,0 +1,29 @@
+/// Pictures for emoji: as large as they are shown, in their own proportions.
+namespace upload
+
+/// A small picture that moves stays as it is, with its first frame beside it. A larger one is refused, because
+/// nobody here could make it smaller without its movement.
+pub fn shrink(b: [u8]) -> Taken fails { model.Refusal } {
+    let mime = mime_of(b)
+    let s = readable(b, mime)?
+    if s.moves {
+        let most = model.EMOJI_SIDE.to_u64()
+        if s.w > most || s.h > most || s.clean.len().to_i64() > model.EMOJI_BYTES_MOST || frames(b, mime) > model.MOVING_FRAMES_MOST { fail no(.Moves) }
+    }
+    let made: Option<Taken> = try shrunk(b, mime, s)
+    let .Some(still) = made else { fail no(.NotWhatItSays) }
+    if !s.moves { return still }
+    Taken { look: Look { mime: mime.clone(), width: s.w.to_i64(), height: s.h.to_i64(), moves: true, colour: still.look.colour }, bytes: s.clean.clone(), small: [still.bytes.clone()] }
+}
+
+priv fn shrunk(b: [u8], mime: str, s: Shot) -> Taken fails { image.Error } {
+    let whole = turned(image.decode(b, image.Caps { max_pixels: PICTURE_PIXELS_MOST })?, s.turn)
+    let small = fit(whole, whole.w.to_u64(), whole.h.to_u64(), std.num.min(model.EMOJI_SIDE.to_u64(), std.num.max(whole.w, whole.h).to_u64()))?
+    let profile = if mime == "image/jpeg" { profile_of(b) } else { [] }
+    let bytes: Vec<u8> = []
+    for q in QUALITIES {
+        bytes = encode(small, profile, q)?
+        if bytes.len().to_i64() <= model.EMOJI_BYTES_MOST { break }
+    }
+    Taken { look: Look { mime: mime_of(bytes), width: small.w.to_i64(), height: small.h.to_i64(), colour: average(small) }, bytes, small: [] }
+}

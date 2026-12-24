@@ -100,7 +100,8 @@ priv fn only_reads(cmd: model.Command) -> bool {
     match cmd {
         .Message(.Read { .. }) => true
         .Post(.Read { .. } | .Know { .. }) => true
-        .File(.Shared { .. } | .Links { .. } | .Allowance) => true
+        .File(.Shared { .. } | .Links { .. } | .Newest { .. } | .Allowance) => true
+        .Server(.Numbers { .. }) => true
         .Gif(.Trending { .. } | .Search { .. } | .Kept) => true
         .Notify(.Seen { .. } | .Count { .. } | .Peek { .. } | .Mentions { .. } | .Window(_)) => true
         .Profile(.Card { .. } | .Mine { .. }) => true
@@ -202,6 +203,8 @@ priv fn tick(mut w: srv.live.World) needs { sql.Db, std.sys.Clock, std.sys.Fs } 
     srv.search.tick(w)?
     srv.whiteboard.tick()?
     srv.servers.tick()?
+    w.count_calls()?
+    srv.live.tidy_weeks()?
     srv.servers.tick_plans()?
     srv.servers.tick_joins(mut w)?
     srv.messages.clear_graves()?
@@ -224,6 +227,7 @@ priv fn every_second(mut w: srv.live.World, now_ms: i64) needs { sql.Db, std.sys
     srv.accounts.beat(mut w, now_ms)?
     srv.bots.beat(mut w, now_ms)?
     srv.servers.begin_plans(mut w, now_ms)?
+    srv.servers.beat_tags(mut w)?
 }
 
 /// What the archive of a person holds. A subject that keeps something of a person adds a line, and
@@ -233,9 +237,11 @@ priv fn shares(w: srv.live.World, user: model.Id<model.User>, p: model.Account.P
     if p.account {
         all.append_cloned(srv.accounts.share(user)?)
         all.append_cloned(srv.live.share_memberships(w, user))
+        all.append_cloned(srv.live.share_active(user))
         all.append_cloned(srv.servers.share_invites(user))
         all.append_cloned(srv.servers.share_joins(user))
         all.append_cloned(srv.servers.share_plans(user))
+        all.append_cloned(srv.servers.share_tag(user))
         all.append_cloned(srv.people.share(user))
         all.append_cloned(srv.profile.share(user)?)
         all.append_cloned(srv.gifs.share(user))

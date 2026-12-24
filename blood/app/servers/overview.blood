@@ -4,6 +4,8 @@ namespace app.servers
 pub struct Overview {
     /// The newest unread messages of the channels on the page.
     news: Vec<model.Message> = []
+    /// The newest files of the server.
+    files: Vec<model.File.Newest> = []
     loaded: bool = false
     /// Answers that are typed but not sent.
     answers: Vec<(model.Id<model.Room>, str)> = []
@@ -145,6 +147,7 @@ pub fn draw_overview(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
         draw_voices(c, h, mut b)
         draw_plans(s, c, h, mut b)
         draw_missed(s, c, h, mut b)
+        draw_newest(s, c, h, mut b)
     }
 }
 
@@ -279,13 +282,17 @@ fn draw_missed_room(s: State, c: app.base.Core, r: model.Room, most: u64, mut b:
         kit.button(mut b, kit.Button { label: c.t(lang.overview.OPEN_ROOM), small: true }, Msg.Room(r.id))
     }
     if c.veil(r.id) is .None {
-        let new: Vec<model.Message> = []
-        let read: i64 = match c.unread.get_view(r.id) { .Some(u) => u.upto.n, .None => 0 }
-        for m in s.home.news { if m.room == r.id && m.id.n > read { new.push(m.clone()) } }
-        for i in (if new.len() > most { new.len() - most } else { 0 })..new.len() { draw_line(c, new[i], mut b) }
+        for m in lines_of(s, c, r.id, most) { draw_line(c, m, mut b) }
         if c.may(r.id, .Write(rights.Letter { files: false, plain: true })) { draw_answer(s, c, r, name, mut b) }
     } else { b.words(.Para, "field-hint", c.t(lang.overview.VEILED)) }
     b.leave()
+}
+
+/// The last unread messages of a channel, no more than `most`.
+fn lines_of(s: State, c: app.base.Core, room: model.Id<model.Room>, most: u64) -> Vec<model.Message> {
+    let read: i64 = match c.unread.get_view(room) { .Some(u) => u.upto.n, .None => 0 }
+    let new: Vec<model.Message> = [m.clone() for m in s.home.news if m.room == room && m.id.n > read]
+    if new.len() > most { new.slice(new.len() - most, new.len()) } else { new }
 }
 
 /// One message in one line. What the server wrote names the person itself.

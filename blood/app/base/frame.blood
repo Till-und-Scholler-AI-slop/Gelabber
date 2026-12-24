@@ -351,7 +351,7 @@ fn Core.kept_side(c: Core, p: Place) -> Option<Side> {
 
 fn Core.keep_side(mut c: Core, name: str) {
     let kind = c.side_kind(c.place)
-    if !(c.shape is .Wide) || kind.is_empty() { return }
+    if !(c.shape is .Wide) || kind.is_empty() || name.starts_with("server-") { return }
     let who = name == "members" || name.starts_with("profile")
     if kind == "talk" && who { c.save("side.$kind", WHO) } else if !name.starts_with("profile") { c.save("side.$kind", name) }
 }

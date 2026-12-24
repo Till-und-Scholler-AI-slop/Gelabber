@@ -1,0 +1,52 @@
+/// What was shared last on a server, on its first page.
+namespace app.servers
+
+/// Files that the page shows, and how many it asks for: what stands under "Verpasst" is left out.
+const NEWEST_SHOWN: u64 = 4
+const NEWEST_ASKED: i64 = 12
+
+fn load_newest(server: model.Id<model.Server>, mut c: app.base.Core) { c.ask(.File(.Newest { server, most: NEWEST_ASKED })) }
+
+/// The messages that the page shows under "Verpasst".
+fn missed_shown(s: State, c: app.base.Core, server: model.Id<model.Server>) -> Vec<model.Id<model.Message>> {
+    let out: Vec<model.Id<model.Message>> = []
+    let rooms = missed(c, server)
+    for i in 0..std.num.min(rooms.len(), MISSED_MOST) { if c.veil(rooms[i].id) is .None { for m in lines_of(s, c, rooms[i].id, shown(c, rooms[i], rooms.len())) { out.push(m.id) } } }
+    out
+}
+
+fn newest(s: State, c: app.base.Core, server: model.Id<model.Server>) -> Vec<model.File.Newest> {
+    let above = missed_shown(s, c, server)
+    let out: Vec<model.File.Newest> = []
+    for x in s.home.files {
+        if out.len() == NEWEST_SHOWN { break }
+        if c.room_at(x.room) is .None || !(c.veil(x.room) is .None) || c.social.blocks(x.it.author) || above.contains(x.it.message) { continue }
+        out.push(x.clone())
+    }
+    out
+}
+
+fn draw_newest(s: State, c: app.base.Core, h: model.Server, mut b: view.Build<Msg>) {
+    let all = newest(s, c, h.id)
+    if all.is_empty() { return }
+    let several = all.any({ x => x.room != all[0].room })
+    b.enter(view.Node { kind: .Section, look: "overview-part", label: c.t(lang.overview.SHARED) })
+    b.words(.Heading, "overview-title", c.t(lang.overview.SHARED))
+    b.enter(view.Node { kind: .List, look: "newest-list", label: c.t(lang.overview.SHARED) })
+    for x in all {
+        let f = x.it.file.clone()
+        let place = if several && c.room_at(x.room) is .Some(r) { " · #${c.room_name(r)}" } else { "" }
+        let by = "${c.person(x.it.author)}$place"
+        let seen = app.files.is_picture(f) && !f.spoiler
+        let what = if f.spoiler { "Spoiler" } else if app.files.is_picture(f) { app.files.picture_words(c, f) } else { f.name.clone() }
+        b.enter(view.Node { kind: .Item, look: "newest-item", key: view.mix(x.it.at.to_u64(), 97) | 1 })
+        b.enter(view.Node { kind: .Link, look: "newest", href: c.room_path(x.room, .Some(x.it.message)), label: "$what, $by" })
+        if seen { b.leaf(view.Node { kind: .Image, look: "newest-picture", href: app.files.sharp(f, 120), w: 156, h: 88, flags: view.QUIET }) } else { b.el(.Col, "newest-icon") { mut b => kit.icon(mut b, if f.spoiler { "eye-off" } else { app.files.icon_of(f) }, 24) } }
+        b.words(.Para, "newest-name", if seen && !f.alt.is_empty() { f.alt.clone() } else if f.spoiler { "Spoiler" } else { f.name.clone() })
+        b.words(.Para, "field-hint", by)
+        b.leave()
+        b.leave()
+    }
+    b.leave()
+    b.leave()
+}

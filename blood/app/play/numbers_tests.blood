@@ -1,0 +1,76 @@
+/// The statistics of a server and the files on its first page.
+namespace app.play
+
+test "SRV-210 the numbers of the weeks stand in bars and in a table, and small ones are not told" {
+    let s = sample()
+    s.count(true)
+    let p = Play.start(move s.fake, begin_wide())
+    p.settings("Statistik")
+    // One is the page of that name, beside it.
+    assert p.says("Aktive Mitglieder") && p.count("Beitrittsanfragen") == 2 && p.says("31") && p.says("<3")
+    assert !p.says("weniger als 3")
+    p.press("Wochenzahlen als Tabelle")
+    assert p.says("weniger als 3")
+    p.press("Wochenzahlen als Tabelle")
+    assert !p.says("weniger als 3")
+}
+
+test "SRV-211 the busiest channels stand under the weeks, or that there are none yet" {
+    let s = sample()
+    s.count(true)
+    let p = Play.start(move s.fake, begin_wide())
+    p.settings("Statistik")
+    assert p.says("1284 Nachrichten") && p.says("2310 Minuten")
+    let s = sample()
+    s.count(false)
+    let p = Play.start(move s.fake, begin_wide())
+    p.settings("Statistik")
+    assert p.says("Noch keine Nachrichten.") && p.says("Noch keine Gespräche.") && p.count("Beitrittsanfragen") == 1
+}
+
+test "SRV-212 the page says since when it counts, and whoever does not manage the server has none" {
+    let s = sample()
+    s.count(true)
+    let p = Play.start(move s.fake, begin_wide())
+    p.settings("Statistik")
+    assert p.says("Gezählt wird seit dem")
+    let s = sample()
+    s.fake.me = .Some(s.mira)
+    let p = Play.start(move s.fake, begin_wide())
+    go(mut p, "/s/${p.fake.servers[0].id.n}/settings/stats")
+    assert !p.says("Aktive Mitglieder")
+}
+
+fn Play.read_all(mut p: Play) { while p.has("Als gelesen markieren") { p.press("Als gelesen markieren") } }
+
+test "SRV-033 the overview shows the four newest files with the way to their messages, and what stands above under the news not twice" {
+    let s = sample()
+    s.share_lately()
+    let (mira, till, general, plans) = (s.mira, s.till, s.general, s.plans)
+    let p = Play.start(move s.fake, begin_wide())
+    p.press("Übersicht")
+    // It is unread, and stands there with its text.
+    assert p.says("Der Plan") && !p.says("Wochenende am See.pdf")
+    p.read_all()
+    assert p.says("Zuletzt geteilt") && p.says("Wochenende am See.pdf") && p.says("Spoiler") && p.says("notizen") && !p.says("Ein Hund springt")
+    let name = p.app.s.core.person(till)
+    assert p.link("notizen, $name · #allgemein").contains("/c/${general.n}")
+    // Another file arrives while the page is open.
+    let last = p.fake.messages[p.fake.messages.len() - 1].id.n
+    let m = model.Message { id: model.Id<model.Message> { n: last + 500 }, room: plans, author: mira, text: "Hier", made_ms: NOW, files: [model.File { id: model.Id<model.File> { n: 9_300 }, name: "neu.pdf", mime: "application/pdf", size: 9 }] }
+    p.fake.messages.push(m.clone())
+    p.fake.tell(.Message(.New { message: m, key: "" }))
+    p.settle()
+    p.read_all()
+    assert p.says("neu.pdf") && !p.says("notizen")
+}
+
+test "SRV-033 files of blocked people stay off the overview" {
+    let s = sample()
+    s.share_lately()
+    against_mira(mut s)
+    let p = Play.start(move s.fake, begin_wide())
+    p.press("Übersicht")
+    p.read_all()
+    assert p.says("notizen") && !p.says("Wochenende am See.pdf")
+}

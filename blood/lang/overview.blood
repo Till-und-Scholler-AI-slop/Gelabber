@@ -16,6 +16,7 @@ pub const SENT: lang.Text = lang.Text { de: "Gesendet.", en: "Sent." }
 pub const FILE: lang.Text = lang.Text { de: "Datei", en: "File" }
 /// In place of a text from a channel whose warning the reader has not confirmed.
 pub const VEILED: lang.Text = lang.Text { de: "Der Text steht hier, sobald du den Kanal geöffnet hast.", en: "The text shows here once you opened the channel." }
+pub const SHARED: lang.Text = lang.Text { de: "Zuletzt geteilt", en: "Shared lately" }
 pub const OPEN_ROOM: lang.Text = lang.Text { de: "Öffnen", en: "Open" }
 
 pub const VOICES: lang.Text = lang.Text { de: "Sprachkanäle", en: "Voice channels" }

@@ -1,0 +1,22 @@
+/// A server with emoji of its own, in its settings and in what people write.
+namespace app.play
+
+const CAT: i64 = 9_301
+const PARTY: i64 = 9_302
+
+pub fn Sample.draw_emoji(mut s: Sample) {
+    let set = model.Emoji.Shelf {}
+    let all: Vec<(i64, str, Option<model.Id<model.User>>)> = [(CAT, "katze", .Some(s.mira)), (PARTY, "Party", .Some(s.rafi)), (9_303, "zelt_am_see", .Some(s.till)), (9_304, "ein_sehr_langer_name_mit_32_zei", .None), (9_305, "gg", .Some(s.rafi))]
+    for (n, name, by) in all {
+        set = set.with(model.Emoji { id: model.Id<model.File> { n }, name: name.clone(), by, moves: n == PARTY })
+    }
+    for x in mut s.fake.servers { if x.id == s.sofa { x.emoji = set.clone() } }
+}
+
+/// Uses them in messages and in reactions.
+pub fn Sample.use_emoji(mut s: Sample) {
+    let _ = s.fake.write(s.till, s.general, "Heute Abend <:Party:$PARTY> und danach schlafen <:katze:$CAT>, wie immer.")
+    let last = s.fake.write(s.mira, s.general, "<:katze:$CAT> <:Party:$PARTY>")
+    for who in [s.mira, s.till, s.rafi] { s.fake.react(who, last, "<:katze:$CAT>") }
+    s.fake.react(s.till, last, "🎉")
+}

@@ -41,7 +41,9 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
         .OpenEmoji => c.wants.push(.Layer { key: emoji_layer(if s.edits.is_empty() { .Draft } else { s.at }) })
         .AddEmoji { at, emoji } => {
             use_emoji(mut s, mut c, emoji)
-            change_text(mut s, mut c, at) { mut w => w.add(emoji, "") }
+            let own = model.Emoji.id_in(emoji).is_some()
+            let name = if own { emoji_name(c, emoji) } else { emoji.clone() }
+            change_text(mut s, mut c, at) { mut w => w.add(name, if own { emoji.clone() } else { "" }) }
             write_on(at, mut c)
         }
         .TimeDate { text } => { if s.time is .Some(t) { s.time = .Some(TimeAsk { date: text.clone(), ..t.clone() }) } }
@@ -227,7 +229,7 @@ fn last_own(c: app.base.Core, fits: (model.Message) -> bool) -> Option<model.Mes
 }
 
 fn react(mut s: State, id: model.Id<model.Message>, emoji: str, mut c: app.base.Core) {
-    let mine = match message(c, id) { .Some(m) => m.reactions.any({ r => r.emoji == emoji && r.mine }), .None => false }
+    let mine = match message(c, id) { .Some(m) => m.reactions.any({ r => model.Emoji.same(r.emoji, emoji) && r.mine }), .None => false }
     if mine {
         c.ask(.Message(.Unreact { id, emoji: emoji.clone(), user: .None }))
         return
@@ -257,7 +259,7 @@ fn save(mut s: State, id: model.Id<model.Message>, mut c: app.base.Core) {
     for e in mut s.edits {
         if e.id != id || e.busy { continue }
         if old is .Some(m) { for f in m.files { if !e.without.contains(f.id) { files.push(f.id) } } }
-        let text = converted(c, e.text.source())
+        let text = converted(c, server_here(c), e.text.source())
         let done = try model.Message.clean(text, files.len())
         match done {
             // Nothing would be left. The view asks whether the message should go.
@@ -301,7 +303,7 @@ fn change_forward(mut s: State, change: (mut Forwarding) -> ()) {
 fn forward(mut s: State, mut c: app.base.Core) {
     let .Some(f) = std.mem.replace(mut s.forward, .None) else { return }
     let new = Forwarding { id: f.id, find: f.find.clone(), to: f.to.clone(), note: f.note.clone(), state: [], keys: f.keys.clone() }
-    let note = converted(c, new.note).trim().clone()
+    let note = converted(c, .None, new.note).trim().clone()
     for i in 0..new.to.len() {
         if new.keys.len() <= i { new.keys.push((c.key(), c.key())) }
         let was = if i < f.state.len() { f.state[i].clone() } else { Passing.Going }
@@ -324,7 +326,7 @@ fn passed(mut s: State, key: str, refusal: Option<model.Refusal>, mut c: app.bas
         for i in 0..std.num.min(f.keys.len(), f.state.len()) {
             if f.keys[i].0 == key {
                 f.state[i] = if refusal is .Some(r) { .Failed(r.clone()) } else if f.note.trim().is_empty() { .Done } else { .Going }
-                if refusal is .None && !f.note.trim().is_empty() { ask = .Some((f.keys[i].1.clone(), f.to[i], converted(c, f.note).trim().clone())) }
+                if refusal is .None && !f.note.trim().is_empty() { ask = .Some((f.keys[i].1.clone(), f.to[i], converted(c, .None, f.note).trim().clone())) }
             }
             if f.keys[i].1 == key { f.state[i] = if refusal is .Some(r) { .NoteFailed(r.clone()) } else { .Done } }
         }

@@ -1,0 +1,42 @@
+/// Which server's tag the person wears.
+namespace app.people
+
+const TAG: str = "profile.tag"
+
+/// What the list offers, in its order. The one that does not show right now can still be seen as chosen.
+fn wearable(e: Edit) -> Vec<Option<model.Id<model.Server>>> {
+    let out: Vec<Option<model.Id<model.Server>>> = [.None]
+    if e.tag is .Some(id) && !e.tags.any({ t => t.home() == id }) { out.push(.Some(id)) }
+    for t in e.tags { out.push(.Some(t.home())) }
+    out
+}
+
+fn draw_tag(e: Edit, c: app.base.Core, mut b: view.Build<Msg>) {
+    if e.tags.is_empty() && e.tag is .None { return }
+    let of: Vec<kit.Choice> = []
+    let at: u64 = 0
+    let hidden = false
+    for id in wearable(e) {
+        if id == e.tag { at = of.len() }
+        let .Some(server) = id else {
+            of.push(kit.Choice { label: c.t(lang.tags.NONE) })
+            continue
+        }
+        let found = false
+        for t in e.tags {
+            if t.home() != server { continue }
+            found = true
+            of.push(kit.Choice { label: "${t.icon} ${t.text} · ${match c.server_at(server) { .Some(x) => x.name, .None => "" }}".trim() })
+        }
+        if !found {
+            hidden = true
+            of.push(kit.Choice { label: c.t(lang.tags.HIDDEN) })
+        }
+    }
+    let hint = c.t(if hidden { lang.tags.HIDDEN_HINT } else { lang.tags.HINT })
+    kit.group(mut b, kit.Group { title: c.t(lang.tags.TITLE), saved: c.is_done(TAG) }) { mut b => tag_list(c, of, at, hint, mut b) }
+}
+
+fn tag_list(c: app.base.Core, of: Vec<kit.Choice>, at: u64, hint: str, mut b: view.Build<Msg>) {
+    kit.select(mut b, kit.Select { label: c.t(lang.tags.LABEL), of: of.clone(), at: .Some(at), key: view.key_of(TAG), hint: hint.clone() }) { n => Msg.Edit(.Tag(n)) }
+}

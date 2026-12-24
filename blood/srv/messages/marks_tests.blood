@@ -214,8 +214,10 @@ test "MSG-099 a reaction counts once per person and emoji, and everybody hears i
             let _ = ask(mut s, who, .React { id: m.id, emoji: "👍" })?
             std.sys.Clock.Test.advance(std.time.nanos(1_000_000))
         }
+        own(mut s, [("cat", 77)])?
+        let _ = s.heard(till)?
         let _ = ask(mut s, rafi, .React { id: m.id, emoji: "<:cat:77>" })?
-        assert s.heard(till)?.len() == 3
+        assert s.heard(till)?.filter({ e => e is .Message(.Reacted { .. }) }).len() == 1
         let seen = look(mut s, rafi)?[0].clone()
         assert seen.reactions == [
             model.Message.Reaction { emoji: "👍", count: 2, mine: true, first: [rafi.user, till.user] }
@@ -242,9 +244,39 @@ test "MSG-099 a message takes twenty different emoji" {
         let till = s.till.clone()
         let rafi = s.rafi.clone()
         let m = post(mut s, till, "k", "Hi")?
+        own(mut s, [("own${n + 1}", n + 1) for n in 0i64..20])?
         for n in 0..20 { let _ = ask(mut s, rafi, .React { id: m.id, emoji: "<:own:${n + 1}>" })? }
         assert (try ask(mut s, rafi, .React { id: m.id, emoji: "👍" })) == .Err(.Denied(.TooMany))
-        let _ = ask(mut s, till, .React { id: m.id, emoji: "<:own:3>" })?
+        let _ = ask(mut s, till, .React { id: m.id, emoji: "<:own3:3>" })?
+    }
+}
+
+/// Gives the server these emoji.
+priv fn own(mut s: srv.live.Stage, of: Vec<(str, i64)>) needs { sql.Db } fails { sql.Error } {
+    let .Some(c) = s.world.servers.get_view(s.server) else { fail .NotFound }
+    let home = c.server.clone()
+    home.emoji = model.Emoji.Shelf { all: [model.Emoji { id: model.Id<model.File> { n }, name: name.clone() } for (name, n) in of] }
+    s.world.put_server(home)?
+}
+
+test "MSG-097 SRV-208 only an emoji of the server itself is a reaction, a new name changes nothing, and with it its reactions go" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let (till, rafi) = (s.till.clone(), s.rafi.clone())
+        let m = post(mut s, till, "k", "Hi")?
+        assert (try ask(mut s, rafi, .React { id: m.id, emoji: "<:cat:77>" })) == .Err(.Bad { field: .Emoji, why: .Wrong })
+        own(mut s, [("cat", 77), ("dog", 78)])?
+        // What a client writes into the token is not what others read.
+        let _ = ask(mut s, rafi, .React { id: m.id, emoji: "<:rude:77>" })?
+        own(mut s, [("lion", 77), ("dog", 78)])?
+        for emoji in ["<:lion:77>", "<:dog:78>"] { let _ = ask(mut s, till, .React { id: m.id, emoji: emoji.clone() })? }
+        assert [(r.emoji.clone(), r.count) for r in look(mut s, rafi)?[0].reactions] == [("<:cat:77>", 2), ("<:dog:78>", 1)]
+        assert ask(mut s, rafi, .Reactors { id: m.id, emoji: "<:lion:77>" })? is .Yes(.Message(.People(p))) && p.len() == 2
+        let _ = ask(mut s, rafi, .Unreact { id: m.id, emoji: "<:lion:77>", user: .None })?
+        assert look(mut s, rafi)?[0].reactions[0].count == 1
+        srv.post.drop_emoji(77)?
+        assert [r.emoji.clone() for r in look(mut s, rafi)?[0].reactions] == ["<:dog:78>"]
+        assert sql"SELECT count(*) FROM reactions".scalar<i64>()? == 1
     }
 }
 

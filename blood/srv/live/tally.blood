@@ -1,0 +1,111 @@
+/// Counts per week what happens on a server. Only sums are kept, and for some weeks who was active, so that
+/// nobody counts twice.
+namespace srv.live
+
+priv const WEEK_DAYS: i64 = 7
+
+/// How long the weekly sums are kept, and who was active in a week, the running one included.
+priv const SUMS_KEPT_WEEKS: i64 = 53
+priv const ACTIVE_KEPT_WEEKS: i64 = 13
+
+/// The number of the week, which begins on Monday in UTC. The first of January 1970 was a Thursday.
+pub fn week_of(ms: i64) -> i64 { (ms / DAY_MS + 3) / WEEK_DAYS }
+
+pub fn week_start(week: i64) -> i64 { (week * WEEK_DAYS - 3) * DAY_MS }
+
+pub fn count_joined(server: model.Id<model.Server>) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let _ = sql"INSERT INTO weeks(server, week, joined) VALUES($server, ${week_of(now_ms())}, 1) ON CONFLICT(server, week) DO UPDATE SET joined = joined + 1".exec()?
+}
+
+pub fn count_asked(server: model.Id<model.Server>) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let _ = sql"INSERT INTO weeks(server, week, requests) VALUES($server, ${week_of(now_ms())}, 1) ON CONFLICT(server, week) DO UPDATE SET requests = requests + 1".exec()?
+}
+
+/// Those who left in the command that is about to succeed, for whatever reason.
+priv fn count_gone(mut w: World, week: i64) needs { sql.Db } fails { sql.Error } {
+    for server in move std.mem.replace(mut w.gone, []) {
+        // It may have ended together with them.
+        if !w.servers.contains(server) { continue }
+        let _ = sql"INSERT INTO weeks(server, week, gone) VALUES($server, $week, 1) ON CONFLICT(server, week) DO UPDATE SET gone = gone + 1".exec()?
+    }
+}
+
+/// The person wrote or was in a call in this week. That counts once.
+priv fn count_active(w: World, server: model.Id<model.Server>, user: model.Id<model.User>, week: i64) needs { sql.Db } fails { sql.Error } {
+    if !is_member(w, user, server) { return }
+    if sql"INSERT INTO active_in(server, week, user) VALUES($server, $week, $user) ON CONFLICT(server, week, user) DO NOTHING".exec()? == 0 { return }
+    let _ = sql"INSERT INTO weeks(server, week, active) VALUES($server, $week, 1) ON CONFLICT(server, week) DO UPDATE SET active = active + 1".exec()?
+}
+
+/// Somebody wrote a message. One in a post counts for its forum.
+pub fn count_written(w: World, author: model.Id<model.User>, room: model.Id<model.Room>) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let .Some(r) = w.rooms.get_view(room) else { return }
+    let .Some(server) = r.server else { return }
+    if w.is_bot(author) { return }
+    let week = week_of(now_ms())
+    count_active(w, server, author, week)?
+    let of = if r.kind is .Post { r.parent ?? r.id } else { r.id }
+    let _ = sql"INSERT INTO room_weeks(room, week, messages) VALUES($of, $week, 1) ON CONFLICT(room, week) DO UPDATE SET messages = messages + 1".exec()?
+}
+
+/// Time that somebody spent in a call and that is not counted yet.
+@derive(Eq, Show)
+priv struct Spoken { room: model.Id<model.Room>, user: model.Id<model.User>, from_ms: i64, to_ms: i64 }
+
+/// Somebody got up. On another device they may still be there.
+priv fn note_spoken(mut w: World, gone: Sitting, now_ms: i64) {
+    let .Some(at) = gone.joined_ms else { return }
+    if w.seats.all.values_view().any({ s => s.seat.user == gone.seat.user && s.seat.room == gone.seat.room && s.joined_ms.is_some() }) { return }
+    w.seats.spoken.push(Spoken { room: gone.seat.room, user: gone.seat.user, from_ms: std.num.max(at, w.seats.counted_ms), to_ms: now_ms })
+}
+
+/// Adds the time in calls since the last time. Once a minute, so that a restart forgets no more than that.
+pub fn World.count_calls(mut w: World) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let now = now_ms()
+    let all = w.seats.spoken.clone()
+    for s in w.seats.all.values_view() {
+        let .Some(at) = s.joined_ms else { continue }
+        // Two devices of one person are one of them.
+        if all.any({ x => x.to_ms == now && x.user == s.seat.user && x.room == s.seat.room }) { continue }
+        all.push(Spoken { room: s.seat.room, user: s.seat.user, from_ms: std.num.max(at, w.seats.counted_ms), to_ms: now })
+    }
+    for s in all {
+        let .Some(r) = w.rooms.get_view(s.room) else { continue }
+        let .Some(server) = r.server else { continue }
+        if w.is_bot(s.user) { continue }
+        let at = s.from_ms
+        while at < s.to_ms {
+            let week = week_of(at)
+            let end = std.num.min(s.to_ms, week_start(week + 1))
+            count_active(w, server, s.user, week)?
+            let _ = sql"INSERT INTO room_weeks(room, week, talked_ms) VALUES(${s.room}, $week, ${end - at}) ON CONFLICT(room, week) DO UPDATE SET talked_ms = talked_ms + excluded.talked_ms".exec()?
+            at = end
+        }
+    }
+    w.seats.spoken = []
+    w.seats.counted_ms = now
+}
+
+@derive(sql.Row)
+priv struct OldWeek { of: i64, week: i64 }
+
+@derive(sql.Row)
+priv struct OldActive { server: i64, week: i64, user: i64 }
+
+/// Once a minute: notes when the counting began, and deletes weeks that are kept no longer, some at a time.
+pub fn tidy_weeks() needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let now = now_ms()
+    let _ = sql"INSERT INTO counting(one, since_ms) VALUES(1, $now) ON CONFLICT(one) DO NOTHING".exec()?
+    let sums = week_of(now) - SUMS_KEPT_WEEKS
+    for o in sql"SELECT server AS of, week FROM weeks WHERE week <= $sums LIMIT 200".query_as<OldWeek>()? { let _ = sql"DELETE FROM weeks WHERE server = ${o.of} AND week = ${o.week}".exec()? }
+    for o in sql"SELECT room AS of, week FROM room_weeks WHERE week <= $sums LIMIT 200".query_as<OldWeek>()? { let _ = sql"DELETE FROM room_weeks WHERE room = ${o.of} AND week = ${o.week}".exec()? }
+    let people = week_of(now) - ACTIVE_KEPT_WEEKS
+    for o in sql"SELECT server, week, user FROM active_in WHERE week <= $people LIMIT 500".query_as<OldActive>()? { let _ = sql"DELETE FROM active_in WHERE server = ${o.server} AND week = ${o.week} AND user = ${o.user}".exec()? }
+}
+
+/// When the counting began on this instance. None in its first minute.
+pub fn counting_since() -> Option<i64> needs { sql.Db } fails { sql.Error } { sql"SELECT since_ms FROM counting WHERE one = 1".scalar_opt<i64>()? }
+
+pub fn share_active(user: model.Id<model.User>) -> Vec<Share> {
+    [.Rows { path: "active_weeks.json", of: sql"SELECT n AS id, NULL AS room, text FROM (SELECT row_number() OVER (ORDER BY week, server) AS n, json_object('server', server, 'week_from', ${stamp_of(sql"(week * 7 - 3) * 86400000")}) AS text FROM active_in WHERE user = $user) WHERE n > 0", by: sql"n" }]
+}

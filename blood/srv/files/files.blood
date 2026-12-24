@@ -134,6 +134,10 @@ pub fn handle(mut w: srv.live.World, who: srv.live.Actor, move cmd: model.File.C
             for l in links { authors.push(l.author) }
             .Yes(.File(.Links { links, people: w.people_of(authors), more }))
         }
+        .Newest { server, most } => {
+            count_page(mut w, who)?
+            .Yes(.File(newest(w, who, server, std.num.clamp(most, 1, model.NEWEST_MOST))?))
+        }
         .Allowance => {
             let now = srv.live.now_ms()
             let day = w.upload_day_most()
@@ -203,6 +207,26 @@ priv fn shared(w: srv.live.World, who: srv.live.Actor, room: model.Id<model.Room
     .Shared { files, people: w.people_of(authors), more }
 }
 
+/// The newest files of the channels that this person reads. What stands in posts and threads stays there.
+priv fn newest(w: srv.live.World, who: srv.live.Actor, server: model.Id<model.Server>, most: i64) -> model.File.Reply needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    if !srv.live.is_member(w, who.user, server) { fail .Missing }
+    let files: Vec<model.File.Newest> = []
+    for r in w.rooms_of(server) {
+        if !(r.kind is .Text | .Voice) { continue }
+        let access: Option<rights.Access> = try srv.live.need_room(w, who, r.id, .See)
+        let .Some(a) = access else { continue }
+        for kind in [model.File.Kind.Pictures, model.File.Kind.Others] {
+            for (held, at) in store.files_shown(r.id, kind, std.i64.MAX, model.Id<model.Message> { n: srv.live.first_seen(a) }, most)? {
+                let .Some(message) = held.message else { continue }
+                files.push(model.File.Newest { room: r.id, it: model.File.Shared { file: held.file.clone(), message, author: held.owner, made_ms: message.made_ms(), at } })
+            }
+        }
+    }
+    files.sort_by { a, b => b.it.at.cmp(a.it.at) }
+    files.truncate(most.to_u64())
+    .Newest { files: files.clone(), people: w.people_of([f.it.author for f in files]) }
+}
+
 /// Clears what a crash left behind: halves of uploads, and bytes the database never heard of.
 pub fn sweep(w: srv.live.World) needs { sql.Db, std.sys.Fs } fails { sql.Error, std.sys.IoError } {
     std.sys.Fs.make_dir_all(w.settings.files)?
@@ -234,7 +258,7 @@ pub fn tick(mut w: srv.live.World) needs { sql.Db, std.sys.Clock, std.sys.Fs } f
 /// What somebody who is gone uploaded and never sent, and how much it was.
 pub fn forget(w: srv.live.World, user: model.Id<model.User>) needs { sql.Db } fails { sql.Error } {
     let used: Vec<model.Id<model.File>> = []
-    for c in w.servers.values_view() { for x in [c.server.picture, c.server.banner] { if x is .Some(p) { used.push(p) } } }
+    for c in w.servers.values_view() { used.append_cloned(c.server.files()) }
     store.drop_files_of_person(user, used)?
     store.forget_uploads(user)?
 }

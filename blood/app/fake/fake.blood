@@ -45,6 +45,10 @@ pub struct Fake {
     here: Map<(model.Id<model.Server>, model.Id<model.User>), model.Profile.Here> = Map.new()
     /// The pictures `me` used.
     faces: Vec<model.Id<model.File>> = []
+    /// The server whose tag `me` chose.
+    worn: Option<model.Id<model.Server>> = .None
+    /// What managers read about the weeks of their servers.
+    numbers: model.Numbers = model.Numbers { since_ms: 0, weeks: [] }
     /// Who shows `me` only the small card, who is an operator, and which friends somebody has in common with `me`.
     shy: Vec<model.Id<model.User>> = []
     badges: Vec<model.Id<model.User>> = []

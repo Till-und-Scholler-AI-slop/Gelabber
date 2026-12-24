@@ -1,0 +1,137 @@
+/// The numbers of a server, for those who manage it.
+namespace app.servers
+
+pub struct Counted {
+    server: Option<model.Id<model.Server>> = .None
+    got: Option<model.Numbers> = .None
+    wrong: Option<model.Refusal> = .None
+    /// The table is open.
+    table: bool = false
+}
+
+@derive(Eq, Show)
+pub enum CountedMsg { Again, Table }
+
+fn load_numbers(mut s: State, server: model.Id<model.Server>, mut c: app.base.Core) {
+    s.counted = Counted { server: .Some(server), table: s.counted.table }
+    c.ask(.Server(.Numbers { server }))
+}
+
+fn on_counted(mut s: State, m: CountedMsg, mut c: app.base.Core) {
+    match m {
+        .Again => { if s.counted.server is .Some(id) { load_numbers(mut s, id, mut c) } }
+        .Table => s.counted.table = !s.counted.table
+    }
+}
+
+/// One of the things that are counted per week.
+struct Measure { title: lang.Text, short: lang.Text, hint: str = "", of: Vec<Option<i64>> }
+
+fn measures(c: app.base.Core, n: model.Numbers) -> Vec<Measure> {
+    let out: Vec<Measure> = [
+        Measure { title: lang.numbers.ACTIVE, short: lang.numbers.ACTIVE_SHORT, hint: c.t(lang.numbers.ACTIVE_HINT), of: [w.active for w in n.weeks] }
+        Measure { title: lang.numbers.JOINED, short: lang.numbers.JOINED_SHORT, of: [w.joined for w in n.weeks] }
+        Measure { title: lang.numbers.LEFT, short: lang.numbers.LEFT_SHORT, hint: c.t(lang.numbers.LEFT_HINT), of: [w.left for w in n.weeks] }
+    ]
+    if n.asks { out.push(Measure { title: lang.numbers.ASKED, short: lang.numbers.ASKED_SHORT, of: [w.asked for w in n.weeks] }) }
+    out
+}
+
+/// Twice the number, so that one that is not told stands between 1 and 2.
+fn drawn(n: Option<i64>) -> i64 { match n { .Some(x) => x * 2, .None => 3 } }
+
+fn top(of: Vec<Option<i64>>) -> i64 {
+    let most: i64 = 2
+    for n in of { most = std.num.max(most, drawn(n)) }
+    most
+}
+
+const BAR_HIGH: i64 = 72
+
+fn draw_numbers(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
+    let x: view Counted = s.counted
+    if x.wrong is .Some(no) { return kit.notice(mut b, kit.Notice { mood: .Danger, text: c.why(no), inside: true, alert: true }) { mut b => kit.button(mut b, kit.Button { label: c.t(lang.TRY_AGAIN), small: true }, Msg.Counted(.Again)) } }
+    let .Some(n) = x.got.clone() else { return kit.skeleton(mut b, 6, false) }
+    b.words(.Para, "field-hint", lang.numbers.since(c.language, lang.Moment.at(n.since_ms, c.zone_min).date(c.language)))
+    let all = measures(c, n)
+    for m in all { chart(c, m, n.weeks, mut b) }
+    busy(c, lang.numbers.WRITTEN, lang.numbers.NOTHING_WRITTEN, n.written, false, mut b)
+    busy(c, lang.numbers.SPOKEN, lang.numbers.NOTHING_SPOKEN, n.spoken, true, mut b)
+    let on = b.on(.Press, Msg.Counted(.Table))
+    b.enter(view.Node { kind: .Button, look: "overview-fold", flags: if x.table { view.EXPANDED } else { 0 }, label: c.t(lang.numbers.TABLE), on: [on] })
+    kit.icon(mut b, if x.table { "chevron" } else { "next" }, 16)
+    b.words(.Para, "overview-title", c.t(lang.numbers.TABLE))
+    b.leave()
+    if x.table { table(c, all, n.weeks, mut b) }
+}
+
+fn monday(c: app.base.Core, w: model.Numbers.Week) -> str { lang.numbers.day(c.language, lang.Moment.at(w.start_ms, 0)) }
+
+/// A bar for each week with its number on top. The table says the same to somebody who does not see it.
+fn chart(c: app.base.Core, m: Measure, weeks: Vec<model.Numbers.Week>, mut b: view.Build<Msg>) {
+    let most = top(m.of)
+    // On a phone there is no room for a day under each bar, only for the first and the last.
+    let narrow = c.shape is .Phone
+    kit.group(mut b, kit.Group { title: c.t(m.title), text: m.hint.clone() }) { mut b =>
+        b.enter(view.Node { kind: .Row, look: "stat-weeks", flags: view.QUIET })
+        for i in 0..weeks.len() {
+            b.el(.Col, "stat-week") { mut b =>
+                let n = m.of[i]
+                b.words(.Para, "stat-count", match n { .Some(k) => "$k", .None => "<3" })
+                if n != .Some(0) { b.leaf(view.Node { kind: .Col, look: if n is .None { "stat-few" } else { "stat-bar" }, w: 16, h: std.num.max(3, BAR_HIGH * drawn(n) / most).to_u32() }) }
+                if !narrow { b.words(.Para, "stat-day", monday(c, weeks[i])) }
+            }
+        }
+        b.leave()
+        if narrow && !weeks.is_empty() {
+            b.enter(view.Node { kind: .Row, look: "stat-ends", flags: view.QUIET })
+            b.words(.Para, "stat-day", monday(c, weeks[0]))
+            if weeks.len() > 1 { b.words(.Para, "stat-day", monday(c, weeks[weeks.len() - 1])) }
+            b.leave()
+        }
+    }
+}
+
+fn amount(c: app.base.Core, minutes: bool, n: Option<i64>) -> str { if minutes { lang.numbers.minutes(c.language, n) } else { lang.numbers.messages(c.language, n) } }
+
+fn busy(c: app.base.Core, title: lang.Text, none: lang.Text, of: Vec<model.Numbers.Busy>, minutes: bool, mut b: view.Build<Msg>) {
+    let known: Vec<(model.Room, Option<i64>)> = []
+    // One that is not here was made or opened just now.
+    for x in of { if c.room_at(x.room) is .Some(r) { known.push((r.clone(), x.count)) } }
+    let most = top([x.1 for x in known])
+    kit.group(mut b, kit.Group { title: c.t(title), text: c.t(lang.numbers.FOUR_WEEKS) }) { mut b =>
+        if known.is_empty() { return b.words(.Para, "field-hint", c.t(none)) }
+        b.enter(view.Node { kind: .List, look: "stat-list", label: c.t(title) })
+        for (r, n) in known {
+            b.enter(view.Node { kind: .Item, look: "stat-room", key: r.id.n.to_u64() })
+            b.el(.Row, "overview-line") { mut b =>
+                kit.icon(mut b, app.base.room_icon(r), 16)
+                b.words(.Para, "stat-name", c.room_name(r))
+                b.words(.Para, "stat-amount", amount(c, minutes, n))
+            }
+            b.leaf(view.Node { kind: .Progress, look: "progress", flags: view.QUIET, label: c.room_name(r), text: amount(c, minutes, n), more: [.Range { least: 0, most: 1000, value: (drawn(n) * 1000 / most).to_i32() }] })
+            b.leave()
+        }
+        b.leave()
+    }
+}
+
+fn table(c: app.base.Core, all: Vec<Measure>, weeks: Vec<model.Numbers.Week>, mut b: view.Build<Msg>) {
+    b.enter(view.Node { kind: .Col, look: "stat-table" })
+    b.enter(view.Node { kind: .Row, look: "stat-row", flags: view.QUIET })
+    b.words(.Para, "stat-head-day", c.t(lang.numbers.WEEK))
+    for m in all { b.words(.Para, "stat-head", c.t(m.short)) }
+    b.leave()
+    b.enter(view.Node { kind: .List, look: "stat-table", label: c.t(lang.numbers.TABLE) })
+    for i in 0..weeks.len() {
+        let day = lang.Moment.at(weeks[i].start_ms, 0).date(c.language)
+        let says = "${c.t(lang.numbers.WEEK)} $day"
+        for m in all { says.push(", ${c.t(m.title)}: ${match m.of[i] { .Some(k) => "$k", .None => c.t(lang.numbers.FEW) }}") }
+        b.enter(view.Node { kind: .Item, look: "stat-row", key: weeks[i].start_ms.to_u64(), label: says })
+        b.words(.Para, "stat-cell-day", if c.shape is .Phone { monday(c, weeks[i]) } else { day })
+        for m in all { b.words(.Para, if m.of[i] is .None { "stat-cell-few" } else { "stat-cell" }, match m.of[i] { .Some(k) => "$k", .None => if c.shape is .Phone { "<3" } else { c.t(lang.numbers.FEW) } }) }
+        b.leave()
+    }
+    b.leave()
+    b.leave()
+}

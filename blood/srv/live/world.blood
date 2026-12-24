@@ -141,6 +141,8 @@ pub struct World {
     priv kept_id: i64
     /// Memory was changed since the last commit, so a rollback has to load it again.
     priv touched: bool
+    /// Servers that somebody left in the command that runs, each as often as that happened.
+    priv gone: Vec<model.Id<model.Server>>
 }
 
 /// The server as the database knows it. Its tables have to be there already.
@@ -153,7 +155,7 @@ pub fn World.open(move settings: Settings) -> World needs { sql.Db, std.sys.Rand
         sessions: [], texts: Tail.new(8192), out: [], told: [], done: .None, again: false
         limits: Limits { salt: secret() }, asking: .None, resting: Set.new(), mailing: Set.new(), mail_at: 0, mail_broke_ms: .None, backup_broke_ms: .None
         pushes: Pushes { users: Set.new(), news: [], out: [] }, late_joins: []
-        last_id: 0, kept_id: 0, touched: false
+        last_id: 0, kept_id: 0, touched: false, gone: []
     }
     load(mut w)?
     w
@@ -203,7 +205,10 @@ pub fn World.act<T>(mut w: World, done: Option<jobs.Done>, work: (mut World) -> 
     defer { if !kept { forget(mut w) } }
     let out = store.whole<T>() { =>
         let got = work(mut w)?
-        if w.touched { w.review_seats(now_ms()) }
+        if w.touched {
+            w.review_seats(now_ms())
+            count_gone(mut w, week_of(now_ms()))?
+        }
         if w.last_id != w.kept_id { store.keep_last_id(w.last_id)? }
         got
     }?
@@ -224,6 +229,7 @@ priv fn forget(mut w: World) needs { sql.Db } {
     w.again = false
     w.told.clear()
     w.gates.news.clear()
+    w.gone.clear()
     w.seats.changes.clear()
     w.stale.clear()
     if !w.touched { return }

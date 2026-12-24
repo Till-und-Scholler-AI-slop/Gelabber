@@ -23,13 +23,13 @@ fn calling(c: app.base.Core, n: Crowd, mut b: view.Build<Msg>) {
 fn reactors(c: app.base.Core, r: Reactors, mut b: view.Build<Msg>) {
     let m = message(c, r.id)
     kit.dialog(mut b, c.shape is .Phone, c.t(lang.messages.WHO_REACTED), Msg.CloseReactors) { mut b =>
-        let list: Vec<model.Message.Reaction> = match m { .Some(x) => x.reactions.clone(), .None => [] }
+        let list: Vec<model.Message.Reaction> = match m { .Some(x) => shown(c, x), .None => [] }
         b.enter(view.Node { kind: .Tabs, look: "reactions", label: c.t(lang.messages.REACTIONS) })
         for x in list {
             let on = b.on(.Press, Msg.Reactors { id: r.id, emoji: x.emoji.clone() })
             let here = x.emoji == r.emoji
             b.enter(view.Node { kind: .Tab, look: if here { "reaction-mine" } else { "reaction" }, key: view.key_of(x.emoji), flags: if here { view.CHECKED } else { 0 }, label: lang.messages.reaction(c.language, emoji_name(c, x.emoji), x.count), on: [on] })
-            app.text.emoji(mut b, x.emoji)
+            app.text.emoji(mut b, c, match m { .Some(of) => server_of(c, of.room), .None => .None }, x.emoji)
             b.words(.Para, "reaction-count", "${x.count}")
             b.leave()
         }

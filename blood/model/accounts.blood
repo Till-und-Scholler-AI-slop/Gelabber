@@ -19,6 +19,30 @@ pub struct User {
     state: User.State = .Here
     /// None for somebody who changed nothing about it.
     wear: Option<Wear> = .None
+    tag: Option<User.Tag> = .None
+}
+
+/// The tag of a server in the directory, worn behind the name of a member who chose it.
+@derive(Eq, Show, std.Json)
+pub struct User.Tag {
+    /// The id of the server as a number: with an `Id<Server>`, people and servers would contain each other, and
+    /// the compiler refuses default values in such a circle.
+    server: i64
+    text: str
+    icon: str = ""
+}
+
+pub fn User.Tag.home(t: User.Tag) -> Id<Server> { Id<Server> { n: t.server } }
+
+impl sql.ToVal for User.Tag {
+    fn to_val(v: User.Tag) -> sql.Val fails { sql.Error } { sql.Val.Text(std.json.encode(v)) }
+}
+
+impl sql.FromVal for User.Tag {
+    fn from_val(v: sql.Val) -> User.Tag fails { sql.Error } {
+        let text: str = sql.FromVal.from_val(v)?
+        std.json.decode<User.Tag>(text) catch { std.json.Bad { .. } => fail .Decode }
+    }
 }
 
 /// Whether the account can be reached. A gone one has no name any more; it stands under what it wrote.

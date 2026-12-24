@@ -1,0 +1,85 @@
+namespace srv.servers
+
+/// Adds a picture of this person as an emoji. The answer is the emoji.
+priv fn added(mut s: srv.live.Stage, who: srv.live.Actor, name: str, n: i64) -> model.Emoji needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, model.Refusal } {
+    let cmd = brought(s, who, name, n)?
+    let .Later(.Shrink { id, .. }) = ask(mut s, who, cmd.clone())? else { fail .Broken }
+    let kept = jobs.Kept { look: upload.Look { mime: "image/webp", width: 128, height: 64 }, size: 7 }
+    assert ask(mut s, who, cmd, .Some(.Cut { id, kept }))? == .Yes(.Done)
+    emoji_of(s.world, s.server).find(id) ?? fail .Missing
+}
+
+priv fn brought(s: srv.live.Stage, who: srv.live.Actor, name: str, n: i64) -> model.Command needs { sql.Db } fails { sql.Error } {
+    let file = model.Id<model.File> { n }
+    store.add_file(model.File { id: file, name: "cat.png", mime: "image/png", size: 9, width: 800, height: 400 }, who.user, 0)?
+    .Server(.AddEmoji { key: "emoji$n", server: s.server, name: name.clone(), file })
+}
+
+test "SRV-206 SRV-209 a manager adds an emoji, and every member has it by name with who added it" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = open()?
+        let (till, rafi, server) = (s.till.clone(), s.rafi.clone(), s.server)
+        let _ = s.heard(rafi)?
+        let party = added(mut s, till, "Party", 900)?
+        let cat = added(mut s, till, "cat", 901)?
+        assert party == model.Emoji { id: party.id, name: "Party", by: .Some(till.user) }
+        assert s.heard(rafi)?.any({ e => e is .Server(.Changed(x)) && x.emoji.ids() == [cat.id.n, party.id.n] })
+        assert store.find_file(party.id)? is .Some(h) && h.public && store.find_file(model.Id<model.File> { n: 900 })? is .None
+        // The same press sent twice adds one.
+        assert ask(mut s, till, .Server(.AddEmoji { key: "emoji900", server, name: "Party", file: party.id }))? == .Yes(.Done)
+        // It is still there after a start.
+        s.world.read_again()?
+        assert emoji_of(s.world, server).ids() == [cat.id.n, party.id.n]
+        assert [e.action for e in log(s)?] == [model.Audit.Action.EmojiAdded, .EmojiAdded]
+    }
+}
+
+test "SRV-206 a name is taken whatever its case, a server has fifty, and only managers add" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = open()?
+        let (till, rafi, server) = (s.till.clone(), s.rafi.clone(), s.server)
+        let _ = added(mut s, till, "Party", 900)?
+        let again = brought(s, till, "PARTY", 901)?
+        assert (try ask(mut s, till, again)) == .Err(.Bad { field: .Name, why: .Taken })
+        let short = brought(s, till, "p", 902)?
+        assert (try ask(mut s, till, short)) == .Err(.Bad { field: .Name, why: .Short })
+        let theirs = brought(s, rafi, "theirs", 903)?
+        assert (try ask(mut s, rafi, theirs)) == .Err(.Denied(.Lacks(.ManageServer)))
+        let set = emoji_of(s.world, server)
+        for n in 1..50 { set = set.with(model.Emoji { id: model.Id<model.File> { n: 2_000 + n.to_i64() }, name: "n$n" }) }
+        put_emoji(mut s.world, server, set)?
+        let more = brought(s, till, "more", 904)?
+        assert (try ask(mut s, till, more)) == .Err(.Denied(.TooMany))
+    }
+}
+
+test "SRV-207 a renamed emoji keeps its picture, and the log knows both names" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = open()?
+        let (till, rafi, server) = (s.till.clone(), s.rafi.clone(), s.server)
+        let cat = added(mut s, till, "cat", 900)?
+        let _ = added(mut s, till, "dog", 901)?
+        assert (try ask(mut s, till, .Server(.RenameEmoji { server, emoji: cat.id, name: "DOG" }))) == .Err(.Bad { field: .Name, why: .Taken })
+        assert (try ask(mut s, rafi, .Server(.RenameEmoji { server, emoji: cat.id, name: "lion" }))) == .Err(.Denied(.Lacks(.ManageServer)))
+        // Its own name in other letters is no other name.
+        for name in ["CAT", "Kater"] { assert ask(mut s, till, .Server(.RenameEmoji { server, emoji: cat.id, name: name.clone() }))? == .Yes(.Done) }
+        assert emoji_of(s.world, server).find(cat.id.n) == .Some(model.Emoji { name: "Kater", ..cat.clone() })
+        let entries = log(s)?
+        assert entries[entries.len() - 1].action == .EmojiRenamed && entries[entries.len() - 1].name == "Kater"
+    }
+}
+
+test "SRV-208 a deleted emoji is gone with its picture, and whoever left is no longer named" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = open()?
+        let (till, rafi, server) = (s.till.clone(), s.rafi.clone(), s.server)
+        let cat = added(mut s, till, "cat", 900)?
+        assert (try ask(mut s, rafi, .Server(.DropEmoji { server, emoji: cat.id }))) == .Err(.Denied(.Lacks(.ManageServer)))
+        assert ask(mut s, till, .Server(.DropEmoji { server, emoji: cat.id }))? == .Yes(.Done)
+        assert (try ask(mut s, till, .Server(.DropEmoji { server, emoji: cat.id }))) == .Err(.Missing)
+        assert emoji_of(s.world, server).all.is_empty() && store.find_file(cat.id)? is .None
+        put_emoji(mut s.world, server, (model.Emoji.Shelf {}).with(model.Emoji { id: model.Id<model.File> { n: 5 }, name: "ours", by: .Some(rafi.user) }))?
+        s.world.drop_member(server, rafi.user)?
+        assert emoji_of(s.world, server).all == [model.Emoji { id: model.Id<model.File> { n: 5 }, name: "ours" }]
+    }
+}

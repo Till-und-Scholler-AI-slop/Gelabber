@@ -1,0 +1,40 @@
+/// The weekly numbers of a server.
+namespace lang.numbers
+
+pub const TITLE: lang.Text = lang.Text { de: "Statistik", en: "Statistics" }
+pub const ACTIVE: lang.Text = lang.Text { de: "Aktive Mitglieder", en: "Active members" }
+pub const ACTIVE_HINT: lang.Text = lang.Text { de: "Haben in der Woche geschrieben oder waren in einem Sprachkanal.", en: "Wrote or were in a voice channel that week." }
+pub const JOINED: lang.Text = lang.Text { de: "Neue Mitglieder", en: "New members" }
+pub const LEFT: lang.Text = lang.Text { de: "Austritte", en: "Members who left" }
+pub const LEFT_HINT: lang.Text = lang.Text { de: "Auch entfernte und gesperrte Mitglieder.", en: "Removed and banned members too." }
+pub const ASKED: lang.Text = lang.Text { de: "Beitrittsanfragen", en: "Join requests" }
+/// The same over a narrow column.
+pub const ACTIVE_SHORT: lang.Text = lang.Text { de: "Aktiv", en: "Active" }
+pub const JOINED_SHORT: lang.Text = lang.Text { de: "Neu", en: "New" }
+pub const LEFT_SHORT: lang.Text = lang.Text { de: "Weg", en: "Left" }
+pub const ASKED_SHORT: lang.Text = lang.Text { de: "Anfragen", en: "Requests" }
+pub const TABLE: lang.Text = lang.Text { de: "Wochenzahlen als Tabelle", en: "Weekly numbers as a table" }
+pub const WEEK: lang.Text = lang.Text { de: "Woche ab", en: "Week from" }
+pub const FEW: lang.Text = lang.Text { de: "weniger als 3", en: "fewer than 3" }
+pub const WRITTEN: lang.Text = lang.Text { de: "Aktivste Textkanäle", en: "Busiest text channels" }
+pub const SPOKEN: lang.Text = lang.Text { de: "Aktivste Sprachkanäle", en: "Busiest voice channels" }
+pub const FOUR_WEEKS: lang.Text = lang.Text { de: "In den letzten 4 Wochen.", en: "In the last 4 weeks." }
+pub const NOTHING_WRITTEN: lang.Text = lang.Text { de: "Noch keine Nachrichten.", en: "No messages yet." }
+pub const NOTHING_SPOKEN: lang.Text = lang.Text { de: "Noch keine Gespräche.", en: "No calls yet." }
+
+pub fn since(l: model.Language, day: str) -> str {
+    match l {
+        .German => "Gezählt wird seit dem $day, jede Woche von Montag bis Sonntag (UTC). Bots zählen nicht, und Namen stehen nirgends."
+        .English => "Counted since $day, each week from Monday to Sunday (UTC). Bots do not count, and there are no names."
+    }
+}
+pub fn messages(l: model.Language, n: Option<i64>) -> str {
+    let .Some(x) = n else { return match l { .German => "weniger als 3 Nachrichten", .English => "fewer than 3 messages" } }
+    match l { .German => "$x Nachrichten", .English => "$x messages" }
+}
+pub fn minutes(l: model.Language, n: Option<i64>) -> str {
+    let .Some(x) = n else { return match l { .German => "weniger als 3 Minuten", .English => "fewer than 3 minutes" } }
+    match l { .German => "$x Minuten", .English => "$x minutes" }
+}
+/// The day under a bar.
+pub fn day(l: model.Language, m: lang.Moment) -> str { match l { .German => "${m.day}.${m.month}.", .English => "${m.month}/${m.day}" } }

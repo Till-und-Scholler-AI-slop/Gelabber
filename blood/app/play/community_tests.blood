@@ -162,17 +162,17 @@ fn sections_for(who: model.Id<model.User>, rights: Vec<model.Flag>) -> Vec<str> 
     out
 }
 
-const SECTIONS: [str; 17] = [
-    "Allgemein", "Regeln", "Rollen", "Bots", "Integrationen", "Mitglieder", "Sperren", "Sicherheit", "Meldungen", "Protokoll", "Einladungen", "Freigabe", "Beitrittsanfragen", "Verzeichnis", "Servervorlage", "Gefahrenzone", "Server verlassen"
+const SECTIONS: [str; 19] = [
+    "Allgemein", "Regeln", "Rollen", "Bots", "Integrationen", "Emojis", "Statistik", "Mitglieder", "Sperren", "Sicherheit", "Meldungen", "Protokoll", "Einladungen", "Freigabe", "Beitrittsanfragen", "Verzeichnis", "Servervorlage", "Gefahrenzone", "Server verlassen"
 ]
 
 test "SRV-075 the settings of a server are open to every member, each with the sections they may use" {
     let s = sample()
-    assert sections_for(s.mira, []) == ["Mitglieder", "Server verlassen"]
-    assert sections_for(s.mira, [.ManageServer]) == ["Allgemein", "Regeln", "Rollen", "Bots", "Integrationen", "Mitglieder", "Sicherheit", "Protokoll", "Einladungen", "Server verlassen"]
-    assert sections_for(s.mira, [.ModerateMembers]) == ["Mitglieder", "Sperren", "Sicherheit", "Meldungen", "Protokoll", "Beitrittsanfragen", "Server verlassen"]
+    assert sections_for(s.mira, []) == ["Emojis", "Mitglieder", "Server verlassen"]
+    assert sections_for(s.mira, [.ManageServer]) == ["Allgemein", "Regeln", "Rollen", "Bots", "Integrationen", "Emojis", "Statistik", "Mitglieder", "Sicherheit", "Protokoll", "Einladungen", "Server verlassen"]
+    assert sections_for(s.mira, [.ModerateMembers]) == ["Emojis", "Mitglieder", "Sperren", "Sicherheit", "Meldungen", "Protokoll", "Beitrittsanfragen", "Server verlassen"]
     // The owner has everything, and deletes the server in place of leaving it.
-    assert sections_for(s.rafi, []) == SECTIONS[0..16].to_vec()
+    assert sections_for(s.rafi, []) == SECTIONS[0..18].to_vec()
 }
 
 

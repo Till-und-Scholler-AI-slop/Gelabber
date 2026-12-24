@@ -58,6 +58,9 @@ pub struct Seats {
     priv running: Map<model.Id<model.Room>, Running> = Map.new()
     priv changes: Vec<SeatChange> = []
     priv orders: Vec<CallOrder> = []
+    /// Since then the time in calls is not counted yet, and what ended meanwhile.
+    priv counted_ms: i64 = 0
+    priv spoken: Vec<Spoken> = []
     /// None while no media thread runs.
     door: Option<media.wire.Door> = .None
 }
@@ -243,6 +246,7 @@ priv fn settle_seats(mut w: World, now_ms: i64) {
             .Take { seat, why, by_us } => {
                 if by_us { w.seats.orders.push(.Remove { seat, why }) }
                 let .Some(gone) = w.seats.all.remove(seat) else { continue }
+                note_spoken(mut w, gone, now_ms)
                 if gone.joined_ms.is_some() { emptied.push((gone.seat.room, why == .Lost)) }
             }
         }

@@ -233,6 +233,7 @@ pub fn draw_members(c: app.base.Core, mut b: view.Build<Msg>) {
         kit.face(mut b, kit.Face { presence: .Some(app.people.dot(c.social.presence(id))), on: .Panel, ..c.face(id, 32) })
         b.words(.Para, "person-name", c.person(id))
         b.leave()
+        app.text.server_tag(mut b, c, id)
         b.leave()
     }
     b.leave()

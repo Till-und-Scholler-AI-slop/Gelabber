@@ -127,6 +127,7 @@ fn person(c: app.base.Core, server: model.Id<model.Server>, user: model.Id<model
         if p.live { kit.live(mut b) }
     }
     b.leave()
+    app.text.server_tag(mut b, c, user)
     b.leave()
 }
 

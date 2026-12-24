@@ -8,13 +8,19 @@ priv const QUALITIES: [u32; 4] = [90, 80, 65, 45]
 /// its one smaller version.
 pub fn cut(b: [u8], part: model.Profile.Part, cut: Option<model.Cut>) -> Taken fails { model.Refusal } {
     let mime = mime_of(b)
+    let s = readable(b, mime)?
+    let of = cut ?? return moving(b, mime, s)?
+    let made: Option<Taken> = try piece(b, mime, s, part, of)
+    made ?? fail no(.NotWhatItSays)
+}
+
+/// A picture that this package can take apart, of a sensible size.
+priv fn readable(b: [u8], mime: str) -> Shot fails { model.Refusal } {
     let got: Option<Shot> = if mime.starts_with("image/") && mime != "image/avif" && mime != "image/heic" { try shot(b, mime) } else { .None }
     let .Some(s) = got else { fail no(.NotWhatItSays) }
     if s.w == 0 || s.h == 0 { fail no(.NotWhatItSays) }
     if s.w > PICTURE_SIDE_MOST || s.h > PICTURE_SIDE_MOST || s.w * s.h > PICTURE_PIXELS_MOST { fail no(.TooManyPoints) }
-    let of = cut ?? return moving(b, mime, s)?
-    let made: Option<Taken> = try piece(b, mime, s, part, of)
-    made ?? fail no(.NotWhatItSays)
+    s
 }
 
 priv fn most_of(part: model.Profile.Part) -> (u32, u32, i64) {

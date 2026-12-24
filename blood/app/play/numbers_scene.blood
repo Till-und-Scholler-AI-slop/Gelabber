@@ -1,0 +1,30 @@
+/// Weeks of a server and files that were shared there, for the pictures.
+namespace app.play
+
+const WEEK_MS: i64 = 7 * 86_400_000
+
+/// Twelve weeks of the first server, or only the one that runs.
+fn Sample.count(mut s: Sample, long: bool) {
+    let monday = (NOW / 86_400_000 + 3) / 7 * WEEK_MS - 3 * 86_400_000
+    let active: [i64; 12] = [9, 12, 14, 11, 16, 21, 19, 24, 22, 27, 31, 18]
+    let joined: [i64; 12] = [9, 4, 3, 0, 5, 7, 2, 6, 3, 4, 8, 1]
+    let left: [i64; 12] = [0, 1, 0, 0, 3, 0, 0, 2, 0, 4, 0, 0]
+    let weeks: Vec<model.Numbers.Week> = []
+    for i in (if long { 0u64 } else { 11 })..12 {
+        weeks.push(model.Numbers.Week { start_ms: monday - (11 - i.to_i64()) * WEEK_MS, active: model.Numbers.told(active[i]), joined: model.Numbers.told(joined[i]), left: model.Numbers.told(left[i]), asked: model.Numbers.told(left[i] + 2) })
+    }
+    s.fake.numbers = model.Numbers {
+        since_ms: weeks[0].start_ms + 3 * 86_400_000, weeks: weeks.clone(), asks: long
+        written: if long { [model.Numbers.Busy { room: s.general, count: .Some(1_284) }, model.Numbers.Busy { room: s.plans, count: .Some(212) }] } else { [] }
+        spoken: if long { [model.Numbers.Busy { room: s.lounge, count: .Some(2_310) }] } else { [] }
+    }
+}
+
+/// Files in two channels: pictures, one that is covered, and one that is none.
+fn Sample.share_lately(mut s: Sample) {
+    s.show_files()
+    let id = s.fake.write(s.mira, s.plans, "Der Plan")
+    for m in mut s.fake.messages { if m.id == id { m.files = [model.File { id: model.Id<model.File> { n: 9190 }, name: "Wochenende am See.pdf", mime: "application/pdf", size: 240_000 }] } }
+    s.fake.read(s.plans, model.Id<model.Message> { n: id.n - 1 })
+    s.fake.now_ms += 1000
+}

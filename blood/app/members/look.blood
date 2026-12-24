@@ -8,7 +8,7 @@ pub fn looks() -> Vec<kit.Look> { [
     kit.Look { name: "members-head", is: kit.Style { w: .Fill, pad: kit.Pad { t: 12, r: 0, b: 0, l: 0 } } }
     kit.Look { name: "members-fold", is: kit.Style { row: true, w: .Fill, min_h: 24, pad: kit.sides(8, 4), gap: 4, align: .Center, radius: .Md, text: .Caps, ink: .Muted, hover: kit.OVER, pressed: kit.DOWN } }
     kit.Look { name: "members-title", is: kit.Style { text: .Caps, ink: .Muted, cut: true } }
-    kit.Look { name: "members-item", is: kit.Style { w: .Fill } }
+    kit.Look { name: "members-item", is: kit.Style { row: true, w: .Fill, align: .Center } }
     kit.Look { name: "members-one", is: kit.Style { row: true, w: .Fill, h: .Px(44), dense: true, pad: kit.sides(8, 0), gap: 8, align: .Center, radius: .Md, hover: kit.OVER, pressed: kit.DOWN } }
     kit.Look { name: "members-off", is: kit.Style { row: true, w: .Fill, h: .Px(44), dense: true, pad: kit.sides(8, 0), gap: 8, align: .Center, radius: .Md, ink: .Muted, hover: kit.OVER, pressed: kit.DOWN } }
     kit.Look { name: "members-name", is: kit.Style { row: true, w: .Fill, gap: 4, align: .Center } }

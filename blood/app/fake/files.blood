@@ -18,6 +18,15 @@ fn Fake.file_act(mut f: Fake, c: model.File.Command) -> model.File.Reply fails {
         }
         .Shared { room, kind, before } => f.shared(room, kind, before ?? std.i64.MAX)
         .Links { room, before } => f.links(room, before ?? std.i64.MAX)
+        .Newest { server, most } => {
+            let out: Vec<model.File.Newest> = []
+            for i in 0..f.messages.len() {
+                let m = f.messages[f.messages.len() - 1 - i].clone()
+                if !f.rooms.any({ r => r.id == m.room && r.server == .Some(server) }) { continue }
+                for n in 0..m.files.len() { if out.len().to_i64() < most { out.push(model.File.Newest { room: m.room, it: model.File.Shared { file: m.files[n].clone(), message: m.id, author: m.author, made_ms: m.made_ms, at: m.id.n * 16 + 15 - n.to_i64() } }) } }
+            }
+            .Newest { files: out, people: [] }
+        }
         .Allowance => {
             if f.refuse_allowance { fail .Broken }
             .Allowance(model.File.Allowance { file_most: 26_214_400, message_most: 104_857_600, used: f.used, most: f.used_most, until_ms: (f.now_ms / 86_400_000 + 1) * 86_400_000 })

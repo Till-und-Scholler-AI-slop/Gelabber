@@ -153,6 +153,30 @@ pub fn tables() -> store.Tables {
             CREATE INDEX usernames_left_until ON usernames_left(until_ms);
             """
             "ALTER TABLE rooms ADD COLUMN tags TEXT NOT NULL DEFAULT '{}';"
+            "ALTER TABLE servers ADD COLUMN emoji TEXT NOT NULL DEFAULT '{}';"
+            """
+            ALTER TABLE people ADD COLUMN tag TEXT;
+            CREATE TABLE worn(user INTEGER PRIMARY KEY REFERENCES people(id) ON DELETE CASCADE, server INTEGER NOT NULL);
+            """
+            """
+            CREATE TABLE weeks(
+                server INTEGER NOT NULL REFERENCES servers(id) ON DELETE CASCADE, week INTEGER NOT NULL, active INTEGER NOT NULL DEFAULT 0, joined INTEGER NOT NULL DEFAULT 0,
+                gone INTEGER NOT NULL DEFAULT 0, requests INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(server, week)
+            ) WITHOUT ROWID;
+            CREATE INDEX weeks_old ON weeks(week);
+            CREATE TABLE room_weeks(
+                room INTEGER NOT NULL REFERENCES rooms(id) ON DELETE CASCADE, week INTEGER NOT NULL, messages INTEGER NOT NULL DEFAULT 0, talked_ms INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY(room, week)
+            ) WITHOUT ROWID;
+            CREATE INDEX room_weeks_old ON room_weeks(week);
+            CREATE TABLE active_in(
+                server INTEGER NOT NULL REFERENCES servers(id) ON DELETE CASCADE, week INTEGER NOT NULL, user INTEGER NOT NULL REFERENCES people(id) ON DELETE CASCADE,
+                PRIMARY KEY(server, week, user)
+            ) WITHOUT ROWID;
+            CREATE INDEX active_in_user ON active_in(user);
+            CREATE INDEX active_in_old ON active_in(week);
+            CREATE TABLE counting(one INTEGER PRIMARY KEY, since_ms INTEGER NOT NULL);
+            """
         ]
     }
 }
@@ -217,8 +241,8 @@ priv fn load(mut w: World) needs { sql.Db } fails { sql.Error } {
     w.servers = Map.new()
     w.rooms = Map.new()
     w.rules = Map.new()
-    for u in move sql"SELECT id, name, username, picture, bot, state, wear FROM people".query_as<model.User>()? { w.people.insert(u.id, move u) }
-    for s in move sql"SELECT id, name, owner, picture, about, welcome, accent, adult, greet, banner, rules, rules_ms, asks, question, must_answer, listing FROM servers".query_as<model.Server>()? { w.servers.insert(s.id, empty(s)) }
+    for u in move sql"SELECT id, name, username, picture, bot, state, wear, tag FROM people".query_as<model.User>()? { w.people.insert(u.id, move u) }
+    for s in move sql"SELECT id, name, owner, picture, about, welcome, accent, adult, greet, banner, rules, rules_ms, asks, question, must_answer, listing, emoji FROM servers".query_as<model.Server>()? { w.servers.insert(s.id, empty(s)) }
     for b in sql"SELECT server, base, wait_ms, account_age_ms, mentions_most, paused_until_ms, talks_paused, has_rules, closed, away, away_after FROM boards".query_as<BoardRow>()? {
         let safety = model.Safety {
             wait_ms: b.wait_ms, account_age_ms: b.account_age_ms, mentions_most: b.mentions_most, paused_until_ms: b.paused_until_ms
@@ -283,7 +307,7 @@ priv fn World.judge_room(mut w: World, r: model.Room) {
     if r.server is .Some(s) && w.servers.get_view(s) is .Some(c) { w.rules.insert(r.id, c.law.room_of(r)) }
 }
 
-priv fn World.is_bot(w: World, user: model.Id<model.User>) -> bool {
+fn World.is_bot(w: World, user: model.Id<model.User>) -> bool {
     match w.people.get_view(user) { .Some(u) => u.bot, .None => false }
 }
 
@@ -291,7 +315,7 @@ priv fn World.is_bot(w: World, user: model.Id<model.User>) -> bool {
 /// or gave it up a short while ago.
 pub fn World.put_person(mut w: World, u: model.User) needs { sql.Db } fails { sql.Error } {
     if !is_username_free(u.username, u.id)? { fail .UniqueViolation }
-    let _ = sql"INSERT INTO people(id, name, username, picture, bot, state, wear) VALUES(${u.id}, ${u.name}, ${u.username}, ${u.picture}, ${u.bot}, ${u.state}, ${u.wear}) ON CONFLICT(id) DO UPDATE SET name = excluded.name, username = excluded.username, picture = excluded.picture, state = excluded.state, wear = excluded.wear".exec()?
+    let _ = sql"INSERT INTO people(id, name, username, picture, bot, state, wear, tag) VALUES(${u.id}, ${u.name}, ${u.username}, ${u.picture}, ${u.bot}, ${u.state}, ${u.wear}, ${u.tag}) ON CONFLICT(id) DO UPDATE SET name = excluded.name, username = excluded.username, picture = excluded.picture, state = excluded.state, wear = excluded.wear, tag = excluded.tag".exec()?
     w.touched = true
     w.people.insert(u.id, u.clone())
 }
@@ -324,7 +348,7 @@ pub fn World.read_again(mut w: World) needs { sql.Db } fails { sql.Error } {
 }
 
 pub fn World.put_server(mut w: World, s: model.Server) needs { sql.Db } fails { sql.Error } {
-    let _ = sql"INSERT INTO servers(id, name, owner, picture, about, welcome, accent, adult, greet, banner, rules, rules_ms, asks, question, must_answer, listing) VALUES(${s.id}, ${s.name}, ${s.owner}, ${s.picture}, ${s.about}, ${s.welcome}, ${s.accent}, ${s.adult}, ${s.greet}, ${s.banner}, ${s.rules}, ${s.rules_ms}, ${s.asks}, ${s.question}, ${s.must_answer}, ${s.listing}) ON CONFLICT(id) DO UPDATE SET name = excluded.name, owner = excluded.owner, picture = excluded.picture, about = excluded.about, welcome = excluded.welcome, accent = excluded.accent, adult = excluded.adult, greet = excluded.greet, banner = excluded.banner, rules = excluded.rules, rules_ms = excluded.rules_ms, asks = excluded.asks, question = excluded.question, must_answer = excluded.must_answer, listing = excluded.listing".exec()?
+    let _ = sql"INSERT INTO servers(id, name, owner, picture, about, welcome, accent, adult, greet, banner, rules, rules_ms, asks, question, must_answer, listing, emoji) VALUES(${s.id}, ${s.name}, ${s.owner}, ${s.picture}, ${s.about}, ${s.welcome}, ${s.accent}, ${s.adult}, ${s.greet}, ${s.banner}, ${s.rules}, ${s.rules_ms}, ${s.asks}, ${s.question}, ${s.must_answer}, ${s.listing}, ${s.emoji}) ON CONFLICT(id) DO UPDATE SET name = excluded.name, owner = excluded.owner, picture = excluded.picture, about = excluded.about, welcome = excluded.welcome, accent = excluded.accent, adult = excluded.adult, greet = excluded.greet, banner = excluded.banner, rules = excluded.rules, rules_ms = excluded.rules_ms, asks = excluded.asks, question = excluded.question, must_answer = excluded.must_answer, listing = excluded.listing, emoji = excluded.emoji".exec()?
     w.touched = true
     let owner = match w.servers.get_view(s.id) { .Some(c) => c.server.owner, .None => s.owner }
     if !w.servers.modify(s.id, { mut c => c.server = s.clone() }) { w.servers.insert(s.id, empty(s)) }
@@ -339,7 +363,7 @@ pub fn World.put_server(mut w: World, s: model.Server) needs { sql.Db } fails { 
 pub fn World.drop_server(mut w: World, id: model.Id<model.Server>) needs { sql.Db } fails { sql.Error } {
     for user in w.programs.keys() { if w.programs.lookup(user) is .Some(p) && p.server == id { w.end_program(user)? } }
     for r in w.rooms.values_view() { if r.server == .Some(id) { bury(r.id)? } }
-    if w.servers.get_view(id) is .Some(c) { for x in [c.server.picture, c.server.banner] { if x is .Some(f) { store.drop_file(f)? } } }
+    if w.servers.get_view(id) is .Some(c) { for f in c.server.files() { store.drop_file(f)? } }
     let _ = sql"DELETE FROM servers WHERE id = $id".exec()?
     w.touched = true
     mark(mut w, id, .Record)
@@ -530,9 +554,15 @@ pub fn World.drop_member(mut w: World, server: model.Id<model.Server>, user: mod
         let _ = sql"INSERT INTO silences(server, user, muted, deafened) VALUES($server, $user, ${m.muted}, ${m.deafened}) ON CONFLICT(server, user) DO UPDATE SET muted = excluded.muted, deafened = excluded.deafened".exec()?
     }
     let _ = sql"DELETE FROM members WHERE server = $server AND user = $user".exec()?
+    if !w.is_bot(user) { w.gone.push(server) }
     w.touched = true
     let _ = w.servers.modify(server, { mut c => let _ = c.members.shift_remove(user) })
     mark(mut w, server, .Member { user, was: true })
+    if w.servers.get_view(server) is .Some(c) && c.server.emoji.all.any({ e => e.by == .Some(user) }) {
+        let s = c.server.clone()
+        for e in mut s.emoji.all { if e.by == .Some(user) { e.by = .None } }
+        w.put_server(s)?
+    }
     for r in w.rooms_of(server) {
         let .Some(a) = r.seen_by.clone() else { continue }
         if a.people.contains(user) { w.put_room(model.Room { seen_by: .Some(model.Admits { roles: a.roles.clone(), people: without(a.people, user) }), ..r.clone() })? }

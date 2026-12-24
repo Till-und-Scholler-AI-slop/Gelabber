@@ -4,6 +4,7 @@ const TILE: kit.Style = kit.Style { row: true, w: .Px(44), h: .Px(44), align: .C
 const MARKED: kit.Style = kit.Style { row: true, w: .Px(18), h: .Px(18), align: .Center, justify: .Center, radius: .Full, bg: .Raised, line: .Line, ink: .Text }
 const MARK: kit.Style = kit.Style { w: .Px(4), h: .Px(24), radius: .Sm }
 const ROOM: kit.Style = kit.Style { row: true, w: .Fill, h: .Px(32), dense: true, pad: kit.Pad { r: 36 }, gap: 8, align: .Center, radius: .Md, text: .Body, ink: .Muted, hover: kit.Paint { bg: .Hover, ink: .Text }, pressed: kit.DOWN }
+const EMOJI_CARD: kit.Style = kit.Style { row: true, w: .Px(288), pad: kit.all(12), gap: 12, align: .Center, radius: .Lg, line: .Line }
 const CHOICE: kit.Style = kit.Style { row: true, w: .Fill, h: .Px(36), pad: kit.sides(4, 0), align: .Center, justify: .Center, radius: .Md, line: .Outline, text: .Label, ink: .Text, hover: kit.OVER, pressed: kit.DOWN }
 
 pub fn looks() -> Vec<kit.Look> { [
@@ -27,7 +28,7 @@ pub fn looks() -> Vec<kit.Look> { [
     kit.Look { name: "rail-mark-new", is: kit.Style { h: .Px(8), bg: .Accent, ..MARK } }
     kit.Look { name: "rail-badge", is: kit.Style { pin: .BottomEnd } }
     kit.Look { name: "rail-tile", is: TILE }
-    kit.Look { name: "tile-small", is: kit.Style { align: .Center, justify: .Center, radius: .Md, text: .Caps, strong: true, bg: .Field, ink: .Text } }
+    kit.Look { name: "tile-small", is: kit.Style { row: true, align: .Center, justify: .Center, radius: .Md, text: .Caps, strong: true, bg: .Field, ink: .Text } }
     kit.Look { name: "rail-here", is: kit.Style { bg: .Selected, hover: kit.Paint {}, ..TILE } }
     kit.Look { name: "rail-folder", is: kit.Style { ink: .Muted } }
     kit.Look { name: "rail-faces", is: kit.Style { row: true, wrap: true, w: .Px(36), gap: 4, justify: .Center } }
@@ -90,6 +91,30 @@ pub fn looks() -> Vec<kit.Look> { [
     kit.Look { name: "overview-greeting", is: kit.Style { w: .Fill, text: .Body, ink: .Muted } }
     kit.Look { name: "overview-people", is: kit.Style { row: true, wrap: true, w: .Fill, gap: 16, align: .Center } }
     kit.Look { name: "overview-person", is: kit.Style { row: true, gap: 8, align: .Center } }
+    kit.Look { name: "stat-weeks", is: kit.Style { row: true, w: .Fill, gap: 4, align: .End } }
+    kit.Look { name: "stat-week", is: kit.Style { w: .Fill, gap: 4, align: .Center } }
+    kit.Look { name: "stat-count", is: kit.Style { text: .Small, ink: .Text } }
+    kit.Look { name: "stat-bar", is: kit.Style { bg: .Accent, radius: .Sm } }
+    kit.Look { name: "stat-few", is: kit.Style { bg: .Field, line: .Outline, radius: .Sm } }
+    kit.Look { name: "stat-day", is: kit.Style { text: .Caps, ink: .Muted } }
+    kit.Look { name: "stat-ends", is: kit.Style { row: true, w: .Fill, justify: .Between } }
+    kit.Look { name: "stat-list", is: kit.Style { w: .Fill, gap: 12 } }
+    kit.Look { name: "stat-room", is: kit.Style { w: .Fill, gap: 4 } }
+    kit.Look { name: "stat-name", is: kit.Style { w: .Fill, text: .Label, ink: .Text, cut: true } }
+    kit.Look { name: "stat-amount", is: kit.Style { text: .Small, ink: .Muted } }
+    kit.Look { name: "stat-table", is: kit.Style { w: .Fill } }
+    kit.Look { name: "stat-row", is: kit.Style { row: true, w: .Fill, pad: kit.sides(0, 6), gap: 8, align: .Center } }
+    kit.Look { name: "stat-head-day", is: kit.Style { w: .Fill, text: .Label, ink: .Muted } }
+    kit.Look { name: "stat-head", is: kit.Style { w: .Fill, text: .Label, ink: .Muted, cut: true } }
+    kit.Look { name: "stat-cell-day", is: kit.Style { w: .Fill, text: .Body, ink: .Text } }
+    kit.Look { name: "stat-cell", is: kit.Style { w: .Fill, text: .Body, ink: .Text } }
+    kit.Look { name: "stat-cell-few", is: kit.Style { w: .Fill, text: .Small, ink: .Muted } }
+    kit.Look { name: "newest-list", is: kit.Style { row: true, wrap: true, w: .Fill, gap: 12 } }
+    kit.Look { name: "newest-item", is: kit.Style { w: .Px(164) } }
+    kit.Look { name: "newest", is: kit.Style { w: .Fill, pad: kit.all(4), gap: 4, radius: .Lg, hover: kit.OVER, pressed: kit.DOWN } }
+    kit.Look { name: "newest-picture", is: kit.Style { radius: .Md, bg: .Field } }
+    kit.Look { name: "newest-icon", is: kit.Style { w: .Px(156), h: .Px(88), radius: .Md, bg: .Field, ink: .Muted, align: .Center, justify: .Center } }
+    kit.Look { name: "newest-name", is: kit.Style { w: .Fill, text: .Label, ink: .Text, cut: true } }
     kit.Look { name: "plan-time", is: kit.Style { w: .Fill, text: .Label, ink: .Text } }
     kit.Look { name: "plan-faces", is: kit.Style { row: true, gap: 4 } }
     kit.Look { name: "plan-go", is: kit.Style { row: true } }
@@ -111,7 +136,10 @@ pub fn looks() -> Vec<kit.Look> { [
     kit.Look { name: "people-list", is: kit.Style { w: .Fill, h: .Fill, pad: kit.sides(8, 0), scroll: true } }
     kit.Look { name: "people-groups", is: kit.Style { w: .Fill, h: .Fill, scroll: true } }
     kit.Look { name: "people-group", is: kit.Style { w: .Fill, pad: kit.sides(8, 0) } }
-    kit.Look { name: "person-item", is: kit.Style { w: .Fill } }
+    kit.Look { name: "person-item", is: kit.Style { row: true, w: .Fill, gap: 4, align: .Center } }
+    kit.Look { name: "seen", is: kit.Style { w: .Fill, pad: kit.all(16), gap: 12 } }
+    kit.Look { name: "seen-banner", is: kit.Style { w: .Fill, h: .Px(96), radius: .Md } }
+    kit.Look { name: "seen-way", is: kit.Style { row: true, wrap: true, w: .Fill, gap: 8, align: .Center } }
     kit.Look { name: "person", is: kit.Style { row: true, w: .Fill, h: .Px(44), dense: true, pad: kit.sides(8, 0), gap: 8, align: .Center, radius: .Md, hover: kit.OVER, pressed: kit.DOWN } }
     kit.Look { name: "person-name", is: kit.Style { w: .Fill, text: .Body, ink: .Text, cut: true } }
     kit.Look { name: "person-user", is: kit.Style { w: .Fill, text: .Small, ink: .Muted, cut: true } }
@@ -121,6 +149,16 @@ pub fn looks() -> Vec<kit.Look> { [
     kit.Look { name: "link-row", is: kit.Style { row: true, w: .Fill, gap: 8, align: .Center } }
     kit.Look { name: "link-box", is: kit.Style { w: .Fill, pad: kit.sides(12, 8), radius: .Md, bg: .Field, text: .Body, ink: .Text, cut: true } }
     kit.Look { name: "invite-card", is: kit.Style { row: true, w: .Fill, gap: 12, align: .Center } }
+    kit.Look { name: "emoji-top", is: kit.Style { row: true, w: .Fill, gap: 12, align: .Center, justify: .Between } }
+    kit.Look { name: "emoji-count", is: kit.Style { text: .Small, ink: .Muted } }
+    kit.Look { name: "emoji-all", is: kit.Style { row: true, wrap: true, w: .Fill, gap: 8 } }
+    kit.Look { name: "emoji-card", is: EMOJI_CARD }
+    kit.Look { name: "emoji-wide", is: kit.Style { w: .Fill, ..EMOJI_CARD } }
+    kit.Look { name: "emoji-box", is: kit.Style { w: .Px(40), h: .Px(40) } }
+    kit.Look { name: "emoji-picture", is: kit.Style { w: .Fill, h: .Fill } }
+    kit.Look { name: "emoji-words", is: kit.Style { w: .Fill, gap: 4 } }
+    kit.Look { name: "emoji-name", is: kit.Style { w: .Fill, text: .Body, strong: true, ink: .Text, cut: true } }
+    kit.Look { name: "emoji-by", is: kit.Style { w: .Fill, text: .Small, ink: .Muted, cut: true } }
     kit.Look { name: "give-part", is: kit.Style { w: .Fill, gap: 8 } }
     kit.Look { name: "give-roles", is: kit.Style { row: true, wrap: true, w: .Fill, gap: 8 } }
     kit.Look { name: "give-friends", is: kit.Style { w: .Fill, max_h: 220, pad: kit.Pad { r: 12 }, gap: 4, scroll: true } }

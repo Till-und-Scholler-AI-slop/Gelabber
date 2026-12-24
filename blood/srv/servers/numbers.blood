@@ -1,0 +1,48 @@
+/// What a manager reads about the weeks of a server: how many, never who.
+namespace srv.servers
+
+@derive(sql.Row)
+priv struct WeekRow { week: i64, active: i64, joined: i64, gone: i64, requests: i64 }
+
+@derive(sql.Row)
+priv struct RoomSum { messages: Option<i64>, talked_ms: Option<i64> }
+
+priv fn numbers(w: srv.live.World, who: srv.live.Actor, server: model.Id<model.Server>) -> model.Numbers needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    let _ = srv.live.need_server(w, who, server, .Manage)?
+    let .Some(c) = w.servers.get_view(server) else { fail .Missing }
+    let now = srv.live.now_ms()
+    let this = srv.live.week_of(now)
+    // The clock may have been set back.
+    let since = std.num.min(now, std.num.max(srv.live.counting_since()? ?? now, server.made_ms()))
+    let first = std.num.max(srv.live.week_of(since), this - model.NUMBERS_WEEKS + 1)
+    let rows = sql"SELECT week, active, joined, gone, requests FROM weeks WHERE server = $server AND week >= $first ORDER BY week".query_as<WeekRow>()?
+    let out = model.Numbers { since_ms: since, weeks: [], asks: c.server.asks || c.server.listing is .Some(l) && !l.open }
+    for week in first..=this {
+        let n = model.Numbers.Week { start_ms: srv.live.week_start(week) }
+        for r in rows {
+            if r.week != week { continue }
+            n = model.Numbers.Week { active: model.Numbers.told(r.active), joined: model.Numbers.told(r.joined), left: model.Numbers.told(r.gone), asked: model.Numbers.told(r.requests), ..n }
+            if r.requests > 0 { out.asks = true }
+        }
+        out.weeks.push(n)
+    }
+    let from = this - model.BUSY_WEEKS + 1
+    for r in w.rooms_of(server) {
+        if r.kind is .Category || !srv.live.sees(w, who.user, r.id) { continue }
+        // Whoever does nothing is moved there, so time in it says nothing.
+        if c.board.away is .Some(a) { if a.room == r.id { continue } }
+        let sums = sql"SELECT SUM(messages) AS messages, SUM(talked_ms) AS talked_ms FROM room_weeks WHERE room = ${r.id} AND week >= $from".query_one<RoomSum>()?
+        // A minute that began counts, or a short call would be none.
+        if r.kind is .Voice { put_busy(mut out.spoken, r.id, ((sums.talked_ms ?? 0) + srv.live.MINUTE_MS - 1) / srv.live.MINUTE_MS) } else { put_busy(mut out.written, r.id, sums.messages ?? 0) }
+    }
+    out
+}
+
+/// Channels whose number is not told keep the order of the list, which says nothing about them.
+priv fn put_busy(mut all: Vec<model.Numbers.Busy>, room: model.Id<model.Room>, n: i64) {
+    if n <= 0 { return }
+    let count = model.Numbers.told(n)
+    let at = all.find_index({ x => (x.count ?? 0) < (count ?? 0) }) ?? all.len()
+    let _ = try all.insert(at, model.Numbers.Busy { room, count })
+    all.truncate(model.BUSY_MOST)
+}

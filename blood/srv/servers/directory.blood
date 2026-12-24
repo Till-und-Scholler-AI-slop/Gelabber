@@ -118,4 +118,5 @@ priv fn check_listing(w: srv.live.World, s: model.Server, l: model.Listing) need
     if !model.TONGUES.any({ t => t == l.tongue }) { fail .Bad { field: .Text, why: .Wrong } }
     if !l.tag.is_empty() || !l.tag_icon.is_empty() { model.check_tag(l.tag)? }
     if model.length(l.tag_icon) > 16 { fail .Bad { field: .Text, why: .Long } }
+    if !l.tag_icon.is_empty() && mark.emoji_end(l.tag_icon, 0) != l.tag_icon.len() { fail .Bad { field: .Icon, why: .Wrong } }
 }

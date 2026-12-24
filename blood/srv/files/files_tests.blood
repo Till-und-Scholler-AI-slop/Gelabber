@@ -337,3 +337,25 @@ test "MSG-064 a waiting picture is cut into another file, with what was said abo
         assert sent is .None
     }
 }
+
+test "SRV-033 the newest files of a server come from the channels that somebody reads, the last one first" {
+    provide { std.sys.Clock.Test, srv.live.Dice, std.sys.MemFs, sql.sqlite.Memory, store.Single } {
+        std.sys.Clock.Test.advance(std.time.nanos(1_800_000_000_000_000_000))
+        let s = srv.live.Stage.open([srv.links.tables()])?
+        let (till, rafi, eva, server) = (s.till.clone(), s.rafi.clone(), s.eva.clone(), s.server)
+        let hidden = model.Room { id: model.Id<model.Room> { n: 900 }, kind: .Text, name: "board", server: .Some(server), seen_by: .Some(model.Admits {}) }
+        s.world.act<()>(.None) { mut w => w.put_room(hidden.clone())? }?
+        let base = model.Id<model.Message> { n: (srv.live.now_ms() - model.EPOCH_MS) * 1000 }
+        for (i, room, mime) in [(1i64, s.text, "image/png"), (2, s.voice, "text/plain"), (3, hidden.id, "image/png"), (4, s.text, "text/plain")] {
+            let side: i64 = if mime == "image/png" { 4 } else { 0 }
+            let file = model.File { id: model.Id<model.File> { n: i }, name: "f$i", mime: mime.clone(), size: 3, width: side, height: side }
+            store.add_file(file, till.user, 0)?
+            let _ = store.attach(model.Id<model.Message> { n: base.n + i }, room, till.user, [file.id])?
+        }
+        let ask = model.File.Command.Newest { server, most: 12 }
+        assert tell(mut s, till, ask)? is .Ok(.Newest { files, people }) && [f.it.file.id.n for f in files] == [4, 3, 2, 1] && files[2].room == s.voice && people.len() == 1
+        assert tell(mut s, rafi, ask)? is .Ok(.Newest { files, .. }) && [f.it.file.id.n for f in files] == [4, 2, 1]
+        assert tell(mut s, rafi, .Newest { server, most: 1 })? is .Ok(.Newest { files, .. }) && files.len() == 1
+        assert tell(mut s, eva, ask)? == .Err(.Missing)
+    }
+}

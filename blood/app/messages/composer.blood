@@ -94,7 +94,7 @@ fn emoji_layer(at: Where) -> u64 { view.mix(match at { .Draft => 0, .Edit(id) =>
 
 fn emoji_button(s: State, c: app.base.Core, at: Where, mut b: view.Build<Msg>) {
     let key = emoji_layer(at)
-    kit.popover_button(mut b, kit.Button { label: c.t(lang.messages.EMOJI), tone: .Bare, icon: "react", words: false }, key) { mut b => app.text.picker(mut b, c, s.used, key) { x => Msg.AddEmoji { at, emoji: x.clone() } } }
+    kit.popover_button(mut b, kit.Button { label: c.t(lang.messages.EMOJI), tone: .Bare, icon: "react", words: false }, key) { mut b => app.text.picker(mut b, c, s.used, server_here(c), key) { x => Msg.AddEmoji { at, emoji: x.clone() } } }
 }
 
 /// How much still fits, near the limit.

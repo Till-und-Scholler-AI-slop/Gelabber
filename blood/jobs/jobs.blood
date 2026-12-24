@@ -14,6 +14,8 @@ pub enum Job {
     Crop(CropOut)
     /// Makes the picture at `from` one for a profile, and keeps it at `to` as the file `id`.
     Cut { id: i64, from: str, to: str, part: model.Profile.Part, cut: Option<model.Cut> }
+    /// Makes the picture at `from` an emoji, and keeps it at `to` as the file `id`. It answers as `Cut`.
+    Shrink { id: i64, from: str, to: str }
     Mail { by: Office, letter: Letter }
     Ask(Fetch)
     /// Finds out what a link in a message leads to.
@@ -65,7 +67,14 @@ pub fn run(job: Job, memory_kib: u32) -> Done needs { std.sys.Fs, std.sys.Random
             .Rehashed { stored: stored.clone(), hash }
         }
         .Cut { id, from, to, part, cut } => {
-            let got = try cut_out(from, to, part, cut)
+            let got = try remade(from, to, .Cut { part, cut })
+            match got {
+                .Ok(kept) => .Cut { id, kept }
+                .Err(no) => .Refused(no)
+            }
+        }
+        .Shrink { id, from, to } => {
+            let got = try remade(from, to, .Shrink)
             match got {
                 .Ok(kept) => .Cut { id, kept }
                 .Err(no) => .Refused(no)
