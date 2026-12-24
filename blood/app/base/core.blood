@@ -711,7 +711,7 @@ fn Core.apply(mut c: Core, e: model.Event) {
         }
         .Server(.Confirmed(x)) => c.keep_confirmed(x)
         .Server(.RoomGone(id)) => {
-            if c.room == .Some(id) && c.room_at(id) is .Some(r) && c.quits.is_none() { c.fault(lang.shell.room_gone(c.language, r.name)) }
+            if c.room == .Some(id) && c.room_at(id) is .Some(r) && c.quits.is_none() { c.fault(lang.shell.room_gone(c.language, c.room_name(r))) }
             c.rooms.retain { r => r.id != id }
             c.calls.running.retain { x => x.room != id }
             let _ = c.histories.remove(id)

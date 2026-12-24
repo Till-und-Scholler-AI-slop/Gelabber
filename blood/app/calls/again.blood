@@ -57,7 +57,7 @@ fn return_to_call(mut s: State, mut c: app.base.Core) {
     s.over = .None
     c.note(.Asked)
     ask(k.room, k.seat, false, mut c)
-    c.offer(lang.calls.back_in(c.language, room.name), c.t(lang.calls.LEAVE), GET_OUT.clone())
+    c.offer(lang.calls.back_in(c.language, c.room_name(room)), c.t(lang.calls.LEAVE), GET_OUT.clone())
 }
 
 /// What a button of our notices does.

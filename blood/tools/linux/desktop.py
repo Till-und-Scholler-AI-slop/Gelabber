@@ -186,7 +186,8 @@ def answers(address):
         return False
 
 
-def shines(x, y):
-    """Whether the main button, the one spot of strong colour on its page, is drawn at this place of the screen."""
-    got = subprocess.run(["import", "-window", "root", "-crop", f"1x1+{x}+{y}", "-depth", "8", "rgb:-"], capture_output=True).stdout
-    return len(got) == 3 and got[0] > 200 and got[2] < 120
+def shines(x, y, high=1):
+    """Whether the main button, the one spot of strong colour on its page, is drawn at this place of the screen, or
+    within `high` points below it."""
+    got = subprocess.run(["import", "-window", "root", "-crop", f"1x{high}+{x}+{y}", "-depth", "8", "rgb:-"], capture_output=True).stdout
+    return len(got) == 3 * high and any(got[i] > 200 and got[i + 2] < 120 for i in range(0, len(got), 3))

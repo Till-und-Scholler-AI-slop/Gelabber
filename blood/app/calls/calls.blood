@@ -426,7 +426,7 @@ fn tell_reach(mut s: State, mut c: app.base.Core) {
 
 /// The server sends this device to another channel.
 fn sent_on(mut s: State, room: model.Id<model.Room>, why: model.Call.Sent, mut c: app.base.Core) {
-    let name = if c.room_at(room) is .Some(r) { r.name.clone() } else { "" }
+    let name = if c.room_at(room) is .Some(r) { c.room_name(r) } else { "" }
     c.say(lang.calls.sent(c.language, why, name))
     go(mut s, room, false, mut c)
 }
