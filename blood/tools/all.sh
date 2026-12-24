@@ -11,12 +11,12 @@ free=$(df -Pk . | awk 'NR==2 {print int($4/1048576)}')
 mkdir -p .out/all; rm -f .out/all/*
 tools/native.sh
 tools/trim.sh .blood/*
-# Nine parts run at the same time, each may take 5 GB of memory. The next one starts when one is done, so the longest are first.
+# Two parts run at the same time, because one takes up to 14 GB of memory: nine at once took the whole computer down.
 started=0
 # A part with several commands joins them with &&: `set -e` does not work in here.
 part() {
     name=$1; shift
-    while [ $((started - $(find .out/all -name '*.code' | wc -l))) -ge 9 ]; do sleep 1; done
+    while [ $((started - $(find .out/all -name '*.code' | wc -l))) -ge 2 ]; do sleep 1; done
     started=$((started + 1))
     if [ ! -d ".blood/$name" ] && [ -d .blood/store-main ]; then
         if [ "$(uname)" = Darwin ]; then cp -c -R .blood/store-main ".blood/$name"; else cp --reflink=auto -R .blood/store-main ".blood/$name"; fi
@@ -24,17 +24,12 @@ part() {
     ( start=$(date +%s); code=0; "$@" > ".out/all/$name.log" 2>&1 || code=$?; echo "$code $(($(date +%s) - start))" > ".out/all/$name.code" ) &
 }
 plain() { name=$1; shift; blood --db ".blood/$name" test --timeout 120 "$@"; }
-# By what is in them and not by their name: some tests stand right below what they test.
-files() { grep -rl --include='*.blood' '^test "' "$@" | sort; }
 
 # One test sends every command there is to a server full of data. It takes a minute on a quiet computer.
-first="srv/app srv/accounts srv/servers srv/push"
-part server-a tools/as-one.py srv:a test --timeout 120 '--timeout=srv.app.no command reads a whole table=600' $(files $first)
-part server-b tools/as-one.py srv:b test --timeout 120 $(files srv | grep -v -E "^($(echo $first | tr ' ' '|'))/")
+part server tools/as-one.py srv test --timeout 120 '--timeout=srv.app.no command reads a whole table=600' srv
 # Each test here starts a server, which makes its 250 tables and indexes first. That takes 7 s in a plain program and 0.7 s
 # with --release, but optimising everything after each change takes longer than it saves: 754 s and not 603 s in a full run.
-part edge-http plain edge-http edge/http_tests.blood
-part edge plain edge $(files edge | grep -v '^edge/http_tests')
+part edge plain edge edge
 # Whole towns of people, a server and their devices.
 part town plain town sim
 part hosts plain hosts host/net host/dbus host/outside host/system host/window host/stage tools/shot tools/site tools/ride tools/demo
