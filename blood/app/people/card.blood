@@ -46,7 +46,7 @@ pub fn draw_card(s: State, c: app.base.Core, id: model.Id<model.User>, mut b: vi
     let card: Option<model.Card> = match kept { .Some(k) => .Some(k.card.clone()), .None => .None }
     let server: Option<model.Id<model.Server>> = if kept is .Some(k) && k.server == c.server { c.server } else { .None }
     let profile: Option<model.Profile> = match card { .Some(x) => with_here(x.profile.clone(), if server.is_some() { x.here.clone() } else { .None }), .None => .None }
-    b.el(.Col, "card") { mut b =>
+    b.el(.Col, "about-card") { mut b =>
         top(c, Face { user: user.clone(), name: name.clone(), picture: c.picture(id, false), profile: profile.clone(), card: card.clone(), server }, true, mut b)
         if id == c.me { return kit.button(mut b, kit.Button { label: c.t(lang.people.SET_STATUS), wide: true, icon: "edit" }, open_status(c)) }
         if user.bot || user.username.is_empty() || !(user.state is .Here) { return }
@@ -143,7 +143,7 @@ fn roles(c: app.base.Core, server: model.Id<model.Server>, id: model.Id<model.Us
     let .Some(m) = c.member(server, id) else { return }
     if m.roles.is_empty() { return }
     let .Some(r) = c.realms.get_view(server) else { return }
-    b.words(.Para, "card-title", c.t(lang.profile.ROLES))
+    b.words(.Para, "about-title", c.t(lang.profile.ROLES))
     b.enter(view.Node { kind: .List, look: "badges", label: c.t(lang.profile.ROLES) })
     for role in r.board.roles {
         if !m.roles.contains(role.id) { continue }
@@ -159,7 +159,7 @@ fn common(c: app.base.Core, x: model.Card, mut b: view.Build<Msg>) {
     let servers: Vec<(model.Id<model.Server>, str)> = []
     for id in x.servers { if c.server_at(id) is .Some(s) { servers.push((id, s.name.clone())) } }
     if !servers.is_empty() {
-        b.words(.Para, "card-title", c.t(lang.profile.COMMON_SERVERS))
+        b.words(.Para, "about-title", c.t(lang.profile.COMMON_SERVERS))
         b.enter(view.Node { kind: .List, look: "friends-list", label: c.t(lang.profile.COMMON_SERVERS) })
         for (id, name) in servers {
             b.enter(view.Node { kind: .Item, look: "card-row", key: id.n.to_u64() })
@@ -175,7 +175,7 @@ fn common(c: app.base.Core, x: model.Card, mut b: view.Build<Msg>) {
         b.leave()
     }
     if x.friends.is_empty() { return }
-    b.words(.Para, "card-title", c.t(lang.profile.COMMON_FRIENDS))
+    b.words(.Para, "about-title", c.t(lang.profile.COMMON_FRIENDS))
     b.enter(view.Node { kind: .List, look: "friends-list", label: c.t(lang.profile.COMMON_FRIENDS) })
     for f in x.friends {
         b.enter(view.Node { kind: .Item, look: "card-row", key: f.id.n.to_u64() })

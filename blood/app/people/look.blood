@@ -15,7 +15,7 @@ pub fn looks() -> Vec<kit.Look> { [
     kit.Look { name: "friends-text", is: kit.Style { text: .Body, ink: .Muted } }
     kit.Look { name: "friends-code-text", is: kit.Style { text: .Title, ink: .Text } }
     kit.Look { name: "me-who", is: kit.Style { row: true, w: .Fill, h: .Px(44), pad: kit.sides(4, 0), gap: 8, align: .Center, radius: .Md, hover: kit.OVER, pressed: kit.DOWN } }
-    kit.Look { name: "card", is: kit.Style { w: .Fill, gap: 8, pad: kit.all(8) } }
+    kit.Look { name: "about-card", is: kit.Style { w: .Fill, gap: 8, pad: kit.all(8) } }
     kit.Look { name: "profile", is: kit.Style { w: .Fill, h: .Fill, pad: kit.all(8), scroll: true } }
     kit.Look { name: "card-name", is: kit.Style { w: .Fill, text: .Head, ink: .Text } }
     kit.Look { name: "card-user", is: kit.Style { row: true, w: .Fill, gap: 4, align: .Center } }
@@ -24,7 +24,7 @@ pub fn looks() -> Vec<kit.Look> { [
     kit.Look { name: "card-ground", is: kit.Style { w: .Fill, h: .Px(64), radius: .Md } }
     kit.Look { name: "card-face", is: kit.Style { radius: .Full, align: .Center, justify: .Center, hover: kit.OVER, selected: kit.Paint { bg: .Selected } } }
     kit.Look { name: "card-about", is: kit.Style { w: .Fill, text: .Body, ink: .Text } }
-    kit.Look { name: "card-title", is: kit.Style { w: .Fill, text: .Caps, ink: .Muted, pad: kit.Pad { t: 8 } } }
+    kit.Look { name: "about-title", is: kit.Style { w: .Fill, text: .Caps, ink: .Muted, pad: kit.Pad { t: 8 } } }
     kit.Look { name: "card-row", is: kit.Style { w: .Fill } }
     kit.Look { name: "card-open", is: kit.Style { row: true, w: .Fill, min_h: 32, pad: kit.sides(8, 4), gap: 8, align: .Center, radius: .Md, text: .Label, ink: .Text, hover: kit.OVER, pressed: kit.DOWN } }
     kit.Look { name: "card-large", is: kit.Style { radius: .Lg } }

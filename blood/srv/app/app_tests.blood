@@ -223,3 +223,33 @@ test "OPS-238 OPS-239 a connection that asks too fast has to come again later, a
         assert a.hear(7, asked(2, .Profile(.Save { name: "B", wear: model.Wear {}, profile: model.Profile {} }))) == 0 && heard(mut a, 7).len() == 2
     }
 }
+
+/// The last thing a connection heard of the windows of its person.
+priv fn windows(mut a: App, to: u64) -> Option<(Vec<model.Id<model.Room>>, bool)> fails { std.json.Bad } {
+    let last: Option<(Vec<model.Id<model.Room>>, bool)> = .None
+    for text in heard(mut a, to) { if std.json.decode<model.FromServer>(text)? is .Passing { event: .Notify(.Windows { open, announces }) } { last = .Some((open.clone(), announces)) } }
+    last
+}
+
+test "the windows of a person know what is in front in the others, until those are gone" {
+    provide { std.sys.Clock.Test, srv.live.Dice, std.sys.MemFs, sql.sqlite.Memory, store.Single, jobs.Jobs.Inline } {
+        let a = open()?
+        let token = register(mut a, "anna")
+        let who = a.who(token)?
+        for conn in [1u64, 2] {
+            a.connect(conn, who.clone())
+            a.hear(conn, hello(.None))
+        }
+        let _ = a.take_out()
+        let room = model.Id<model.Room> { n: 5 }
+        a.hear(1, asked(1, .Notify(.Window(model.Notify.Window { front: true, room: .Some(room) }))))
+        assert windows(mut a, 2)? == .Some(([room], false))
+        a.hear(2, asked(1, .Notify(.Window(model.Notify.Window { room: .Some(room), announces: true }))))
+        assert windows(mut a, 1)? == .Some(([room], true))
+        // The same again is no news.
+        a.hear(2, asked(2, .Notify(.Window(model.Notify.Window { room: .Some(room), announces: true }))))
+        assert windows(mut a, 1)? == .None
+        a.leave(1)
+        assert windows(mut a, 2)? == .Some(([], true))
+    }
+}

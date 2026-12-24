@@ -24,6 +24,7 @@ pub fn draw(s: State, mut b: view.Build<Msg>) {
     draw_layers(s, mut b)
     draw_persons(s, mut b)
     if s.core.leaving.is_some() { ask_leave(s.core, mut b) }
+    if s.core.session is .In { b.part({ move x => Msg.Notify(move x) }) { mut b => app.notify.draw_cards(s.notify, s.core, mut b) } }
     toasts(s.core, mut b)
 }
 

@@ -12,7 +12,14 @@ pub enum Ask {
     Reveal { path: str }
     /// Only in a Flatpak: the desktop keeps the list of what starts by itself.
     AutoStart { on: bool, reason: str }
+    /// Whether the desktop has a service for notices.
+    Notices
+    Show(app.base.Banner)
+    Hide { tag: str }
 }
+
+/// A notice on the screen, by the number that the desktop gave it.
+struct Stands { tag: str, id: u32, path: str }
 
 /// Whose answer is awaited.
 @derive(Eq, Show)
@@ -23,6 +30,8 @@ enum Awaited {
     Keys
     Folder { path: str }
     Start
+    Service
+    Notice { tag: str, path: str }
 }
 
 struct Talk {
@@ -45,7 +54,11 @@ struct Talk {
     held: Vec<str> = []
     count: i64 = 0
     urgent: bool = false
+    stands: Vec<Stands> = []
 }
+
+const NOTICES: str = "org.freedesktop.Notifications"
+const NOTICES_AT: str = "/org/freedesktop/Notifications"
 
 const PORTAL: str = "org.freedesktop.portal.Desktop"
 const PORTAL_AT: str = "/org/freedesktop/portal/desktop"
@@ -76,6 +89,7 @@ fn Talk.begin(name: str, flatpak: bool) -> Talk {
     t.follow("type='signal',interface='$WATCHER'")
     t.follow("type='signal',interface='$REQUEST'")
     t.follow("type='signal',interface='$SHORTCUTS'")
+    t.follow("type='signal',interface='$NOTICES'")
     // Has to be the first word to the portal. Older ones do not know it, and in a sandbox it is known already.
     if !flatpak { let _ = t.say(host.dbus.call(PORTAL, PORTAL_AT, "org.freedesktop.host.portal.Registry", "Register", [text(app_id(false)), host.dbus.options([])])) }
     t
@@ -105,10 +119,25 @@ fn Talk.ask(mut t: Talk, move a: Ask) {
             t.keys = move keys
             if t.keys.is_empty() { t.signs.push(.Bound { keys: [] }) } else { t.request(SHORTCUTS, "CreateSession", [], [("session_handle_token", text("gelabber${t.asked + 1}"))], .Session) }
         }
+        .Notices => t.await(host.dbus.call(NOTICES, NOTICES_AT, NOTICES, "GetServerInformation", []), .Service)
+        .Show(b) => {
+            let old: u32 = 0
+            for s in t.stands { if s.tag == b.tag { old = s.id } }
+            let hints = [("desktop-entry", text(app_id(t.flatpak))), ("category", text("im.received")), ("suppress-sound", host.dbus.Value.Bool(b.quiet))].to_vec()
+            let body: Vec<host.dbus.Value> = [text("Gelabber"), .U32(old), text(app_id(t.flatpak)), text(b.title), text(as_markup(b.text)), .List { of: "s", items: [text("default"), text("")] }, host.dbus.options(move hints), .I32(-1)]
+            t.await(host.dbus.call(NOTICES, NOTICES_AT, NOTICES, "Notify", move body), .Notice { tag: b.tag.clone(), path: b.path.clone() })
+        }
+        .Hide { tag } => {
+            for s in t.stands.clone() { if tag.is_empty() || s.tag == tag { let _ = t.say(host.dbus.call(NOTICES, NOTICES_AT, NOTICES, "CloseNotification", [.U32(s.id)])) } }
+            t.stands.retain { s => !tag.is_empty() && s.tag != tag }
+        }
         .Reveal { path } => t.await(host.dbus.call("org.freedesktop.FileManager1", "/org/freedesktop/FileManager1", "org.freedesktop.FileManager1", "ShowItems", [.List { of: "s", items: [text(uri_of(path))] }, text("")]), .Folder { path: path.clone() })
         .AutoStart { on, reason } => t.request("org.freedesktop.portal.Background", "RequestBackground", [text("")], [("reason", text(reason)), ("autostart", .Bool(on)), ("commandline", .List { of: "s", items: [text(host.system.ID), text(host.system.BY_SYSTEM)] }), ("dbus-activatable", .Bool(false))], .Start)
     }
 }
+
+/// The desktop reads the text as markup.
+fn as_markup(s: str) -> str { s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;") }
 
 /// Tells the panel that we are there.
 fn Talk.enter(mut t: Talk) {
@@ -191,6 +220,11 @@ fn Talk.answered(mut t: Talk, what: Awaited, m: host.dbus.Message) {
     match what {
         .TrayName => if ok { t.await(host.dbus.call(WATCHER, "/StatusNotifierWatcher", PROPERTIES, "Get", [text(WATCHER), text("IsStatusNotifierHostRegistered")]), .TrayHost) } else { t.signs.push(.TrayGone) }
         .TrayHost => t.signs.push(if ok && m.body.len() == 1 && m.body[0].number() == .Some(1) { .TrayHere } else { .TrayGone })
+        .Service => t.signs.push(.Notices { may: if ok { .Yes } else { .No } })
+        .Notice { tag, path } => if ok && m.body.len() == 1 && m.body[0].number() is .Some(id) {
+            t.stands.retain { s => s.tag != tag }
+            t.stands.push(Stands { tag: tag.clone(), id: id.to_u32(), path: path.clone() })
+        }
         .Folder { path } => if !ok { t.opens.push(std.path.parent(path) ?? "/") }
         // The answer itself comes with a signal; an error means that none will come.
         .Session | .Keys | .Start => if !ok && t.forget(what) {
@@ -210,6 +244,10 @@ fn Talk.signal(mut t: Talk, m: host.dbus.Message) {
     if m.interface == host.dbus.BUS && m.member == "NameOwnerChanged" && m.body.len() == 3 && m.body[0].str() == .Some(WATCHER.clone()) {
         // The panel started, or it is gone.
         if m.body[2].str() == .Some("") { t.signs.push(.TrayGone) } else if !t.panel.items.is_empty() { t.enter() }
+    } else if m.interface == NOTICES && m.body.len() == 2 {
+        let id = m.body[0].number() ?? 0
+        for s in t.stands { if s.id.to_i64() == id && m.member == "ActionInvoked" { t.signs.push(.Notice { path: s.path.clone() }) } }
+        if m.member == "NotificationClosed" { t.stands.retain { s => s.id.to_i64() != id } }
     } else if m.interface == WATCHER && m.member.starts_with("StatusNotifierHost") && !t.panel.items.is_empty() { t.enter() } else if m.interface == REQUEST && m.member == "Response" && m.body.len() == 2 {
         for i in 0..t.requests.len() {
             if t.requests[i].0 != m.path { continue }

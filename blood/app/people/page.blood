@@ -137,7 +137,7 @@ fn preview(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
     let user = model.User { name: name.clone(), username: e.now.username.trim(), wear: .Some(e.now.wear), ..me.clone() }
     let profile = with_here(.Some(e.now.profile.clone()), if e.server is .Some(_) { .Some(model.Profile.Here { banner, ..e.here.clone() }) } else { .None })
     kit.group(mut b, kit.Group { title: c.t(lang.profile.PREVIEW) }) { mut b =>
-        b.el(.Col, "profile-card") { mut b => b.el(.Col, "card") { mut b => top(c, Face { user: user.clone(), name: name.clone(), picture: if own is .Some(f) { picture_at(f, false) } else { "" }, profile: profile.clone(), server: e.server }, false, mut b) } }
+        b.el(.Col, "profile-card") { mut b => b.el(.Col, "about-card") { mut b => top(c, Face { user: user.clone(), name: name.clone(), picture: if own is .Some(f) { picture_at(f, false) } else { "" }, profile: profile.clone(), server: e.server }, false, mut b) } }
     }
 }
 

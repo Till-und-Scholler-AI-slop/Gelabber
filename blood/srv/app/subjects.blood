@@ -61,10 +61,12 @@ priv fn handle(mut w: srv.live.World, who: srv.live.Actor, move cmd: model.Comma
 priv fn only_reads(cmd: model.Command) -> bool {
     match cmd {
         .Message(.Read { .. }) => true
-        .Notify(.Seen { .. } | .Count { .. } | .Peek { .. } | .Mentions { .. }) => true
+        .Notify(.Seen { .. } | .Count { .. } | .Peek { .. } | .Mentions { .. } | .Window(_)) => true
         .Profile(.Card { .. } | .Mine { .. }) => true
         .Contact(.Official | .Feedback(.Mine { .. })) => true
         .Operator(_) => true
+        .Later(.Read) => true
+        .Poll(.Voters { .. }) => true
         _ => false
     }
 }

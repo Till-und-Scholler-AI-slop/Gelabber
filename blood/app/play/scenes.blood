@@ -171,6 +171,8 @@ pub fn scenes() -> Vec<str> {
         "search-filters"
         "search-days"
         "search-none"
+        "cards"
+        "cards-offer"
         "call-pictures"
         "call-live"
         "call-camera"
@@ -471,6 +473,20 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
         p.press("Beitreten")
     }
     if name == "direct-blocked" || name == "privacy" { p.fake.tell(.People(.Blocked { blocked: model.Blocked { user: s.mira, since_ms: NOW }, person: p.fake.user(s.mira) })) }
+    if name == "cards" {
+        for text in ["Kommst du am Samstag mit?", "Bring bitte die große Decke mit, die beim letzten Mal so praktisch war."] {
+            let _ = p.fake.write_to(s.mira, s.plans, text, mentions(s.rafi))
+            p.settle()
+        }
+        let _ = p.fake.write_to(s.till, s.photos, "Die Bilder vom Meer sind da.", mentions(s.rafi))
+        p.settle()
+    }
+    if name == "cards-offer" {
+        p.app.s.core.browser = true
+        p.tell(.Notices { may: .Ask })
+        let _ = p.fake.write_to(s.mira, s.plans, "Kommst du am Samstag mit?", mentions(s.rafi))
+        p.settle()
+    }
     if name == "sending" { p.fake.refuse = .Some(.TooOften { wait_ms: 3000 }) }
     if name == "leave" { p.tell(.Follow { href: "https://bahn.example/see" }) }
     if name == "app" || name == "app-update" {
@@ -494,6 +510,8 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
     }
     (move p, move steps)
 }
+
+fn mentions(who: model.Id<model.User>) -> Option<model.Message.Calls> { .Some(model.Message.Calls { people: [who] }) }
 
 /// What the server says about the first form of a scene.
 fn said_first(name: str) -> Vec<model.Door.Reply> {

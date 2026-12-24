@@ -5,6 +5,18 @@ pub fn looks() -> Vec<kit.Look> { [
     kit.Look { name: "notify-name", is: kit.Style { text: .Label, ink: .Text } }
     kit.Look { name: "notify-chips", is: kit.Style { row: true, wrap: true, w: .Fill, gap: 8 } }
     kit.Look { name: "notify-bar", is: kit.Style { row: true, w: .Fill, pad: kit.sides(16, 8), gap: 8, align: .Center, text: .Body, ink: .Text, bg: .Raised, line: .Line, shadow: 1, pin: .TopStart } }
+    kit.Look { name: "cards", is: kit.Style { w: .Px(392), pad: kit.Pad { t: 0, r: 16, b: 80, l: 16 }, gap: 8, pin: .BottomEnd } }
+    kit.Look { name: "cards-phone", is: kit.Style { w: .Fill, pad: kit.all(8), gap: 8, pin: .TopStart } }
+    kit.Look { name: "card", is: kit.Style { row: true, w: .Fill, pad: kit.all(4), gap: 4, radius: .Lg, bg: .Raised, line: .Line, shadow: 2, ink: .Text } }
+    kit.Look { name: "card-body", is: kit.Style { row: true, w: .Fill, pad: kit.all(8), gap: 12, radius: .Md, text: .Body, ink: .Text, hover: kit.OVER, pressed: kit.DOWN } }
+    kit.Look { name: "card-words", is: kit.Style { w: .Fill, gap: 2 } }
+    kit.Look { name: "card-head", is: kit.Style { row: true, w: .Fill, gap: 8, align: .Center } }
+    kit.Look { name: "card-title", is: kit.Style { text: .Label, strong: true, ink: .Text, cut: true } }
+    kit.Look { name: "card-count", is: kit.Style { pad: kit.sides(6, 0), radius: .Full, bg: .Danger, ink: .OnMedia, text: .Small } }
+    kit.Look { name: "card-place", is: kit.Style { w: .Fill, text: .Small, ink: .Muted, cut: true } }
+    kit.Look { name: "card-text", is: kit.Style { w: .Fill, text: .Body, ink: .Text } }
+    kit.Look { name: "card-offer", is: kit.Style { w: .Fill, pad: kit.all(16), gap: 12, radius: .Lg, bg: .Raised, line: .Line, shadow: 2, ink: .Text } }
+    kit.Look { name: "card-buttons", is: kit.Style { row: true, w: .Fill, gap: 8, justify: .End } }
     kit.Look { name: "inbox", is: kit.Style { w: .Fill, h: .Fill, scroll: true, pad: kit.all(8), gap: 4 } }
     kit.Look { name: "inbox-tabs", is: kit.Style { w: .Fill, pad: kit.sides(16, 0) } }
     kit.Look { name: "inbox-top", is: kit.Style { row: true, wrap: true, w: .Fill, pad: kit.sides(8, 4), gap: 8, align: .Center, justify: .Between } }
