@@ -18,6 +18,8 @@ pub enum Sign {
     /// The files after `choose`, or none when the person changed their mind. `.None`: there is nothing
     /// to choose with.
     Chosen { paths: Option<Vec<str>> }
+    /// What `look` found.
+    Looked(app.base.Looked)
     /// What the desktop decided after `start_with`. `.None`: it does not let the program in.
     AutoStart { on: Option<bool> }
     /// Whether the system shows notices of the program.
@@ -55,6 +57,8 @@ pub service Outside {
     fn secret(name: str) -> Secret;
     /// Forgets it when `text` is empty. False when the store does not take it.
     fn keep_secret(name: str, text: str) -> bool;
+    /// The next window is drawn by the processor. False when no program for that is there.
+    fn draw_alone() -> bool;
     /// Exactly these keys work from now on while another program is in front. `.None` when a sign tells later.
     fn hotkeys(keys: Vec<app.base.Hotkey>) -> Option<Vec<app.base.Bound>>;
     /// A notice of the system. One with the same tag takes the place of the one before.
@@ -66,6 +70,9 @@ pub service Outside {
     /// Asks for files to open, or for the place of a file called `save_as`, and tells with a sign. False
     /// when `ui.desktop` has the dialogs of this system.
     fn choose(title: str, save_as: str) -> bool;
+    /// Looks what lies at this place and tells with a sign. A folder on a computer far away takes its time, so this
+    /// has to wait elsewhere. False as above.
+    fn look(path: str) -> bool;
     /// Shows a file in its folder. False as above.
     fn reveal(path: str) -> bool;
     /// Puts the program into the list of what starts by itself, or out of it, and tells with a sign. False

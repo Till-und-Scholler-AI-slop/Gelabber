@@ -76,6 +76,7 @@ pub fn scenes() -> Vec<str> {
         "app"
         "app-update"
         "app-offer"
+        "app-file"
         "settings"
         "settings-list"
         "members"
@@ -413,8 +414,15 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
     }
     if name == "sending" { p.fake.refuse = .Some(.TooOften { wait_ms: 3000 }) }
     if name == "leave" { p.tell(.Follow { href: "https://bahn.example/see" }) }
-    if name == "app" || name == "app-update" {
+    if name == "app" || name == "app-update" || name == "app-file" {
         p.tell(.Desk(.Is(app.base.Desk { system: .Linux, setup: .Archive, version: "0.34.0", address: "https://chat.example.org", tray: name == "app-update", can_hide: true, auto_start: .On })))
+        if name == "app-file" {
+            let entries: Vec<app.base.FolderEntry> = []
+            for x in ["Bilder", "Dokumente", "Downloads", "Musik"] { entries.push(app.base.FolderEntry { name: x.clone(), size: .None }) }
+            for i in 0..9 { entries.push(app.base.FolderEntry { name: "Urlaub ${i + 1}.jpg", size: .Some(1_480_000 + 210_000 * i.to_i64()) }) }
+            p.tell(.Desk(.Looked(.Folder { path: "/home/mira", up: .Some("/home"), entries, more: false })))
+            p.type_into("Pfad", "Urlaub 2.jpg")
+        }
         if name == "app-update" { p.tell(.Desk(.Update(.Newest { version: "0.35.0", page: "https://example.org", installs: false }))) }
     }
     if name == "no-answer" {

@@ -50,7 +50,15 @@ pub const MAIL_FAILED: lang.Text = lang.Text { de: "Das Mailprogramm ließ sich 
 pub fn saved(l: model.Language, name: str) -> str { match l { .German => "„$name“ ist gespeichert.", .English => "“$name” is saved." } }
 pub const SHOW_FOLDER: lang.Text = lang.Text { de: "Ordner öffnen", en: "Open folder" }
 pub const SAVE_FILE: lang.Text = lang.Text { de: "Datei speichern", en: "Save file" }
-pub const NO_CHOOSER: lang.Text = lang.Text { de: "Hier fehlt ein Programm, das Dateien auswählen lässt. Installiere xdg-desktop-portal, zenity oder kdialog.", en: "A program to choose files with is missing here. Install xdg-desktop-portal, zenity or kdialog." }
+pub const NO_CHOOSER: lang.Text = lang.Text { de: "Ein Dateidialog des Systems fehlt hier (xdg-desktop-portal, zenity oder kdialog).", en: "The system has no file dialog here (xdg-desktop-portal, zenity or kdialog)." }
+pub const CHOOSE_FILE: lang.Text = lang.Text { de: "Datei auswählen", en: "Choose a file" }
+pub const FOLDER_UP: lang.Text = lang.Text { de: "Ordner darüber", en: "Folder above" }
+pub const FOLDER_EMPTY: lang.Text = lang.Text { de: "Dieser Ordner ist leer.", en: "This folder is empty." }
+pub const FOLDER_CLOSED: lang.Text = lang.Text { de: "Dieser Ordner lässt sich nicht lesen.", en: "This folder can’t be read." }
+pub const FOLDER_LONG: lang.Text = lang.Text { de: "Der Ordner hat noch mehr Dateien. Gib den Pfad ein.", en: "The folder has more files. Enter the path." }
+pub const PATH: lang.Text = lang.Text { de: "Pfad", en: "Path" }
+pub const PATH_WRONG: lang.Text = lang.Text { de: "Dort liegt keine Datei.", en: "There is no file there." }
+pub const OPEN_FILE: lang.Text = lang.Text { de: "Öffnen", en: "Open" }
 pub const WHY_START: lang.Text = lang.Text { de: "Gelabber startet mit dem System, auf Wunsch im Hintergrund.", en: "Gelabber starts with the system, in the background if you like." }
 pub const NOT_SAVED: lang.Text = lang.Text { de: "Die Datei konnte nicht gespeichert werden.", en: "The file couldn’t be saved." }
 
@@ -110,3 +118,4 @@ pub const FLASH_HINT: lang.Text = lang.Text { de: "Nur solange das Fenster nicht
 
 /// Before there is a window: a second start found a first one that does not answer.
 pub const RUNS_ALREADY: lang.Text = lang.Text { de: "Gelabber läuft schon, reagiert aber nicht. Beende es und starte es dann noch einmal.", en: "Gelabber is already running but does not respond. End it and then start it again." }
+pub const NO_WINDOW: lang.Text = lang.Text { de: "Gelabber kann auf diesem Computer kein Fenster zeichnen: Es fehlt ein Treiber für Vulkan. Das Log nennt den Fehler.", en: "Gelabber cannot draw a window on this computer: a Vulkan driver is missing. The log names the error." }

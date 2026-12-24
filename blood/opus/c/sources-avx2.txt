@@ -1,0 +1,3 @@
+celt/x86/pitch_avx.c
+silk/x86/NSQ_del_dec_avx2.c
+silk/float/x86/inner_product_FLP_avx2.c

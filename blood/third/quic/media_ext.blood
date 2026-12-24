@@ -42,6 +42,7 @@ pub fn UdpSocket.register(s: UdpSocket, mut poller: std.sys.Poller, token: u64) 
 
 /// Receives up to 32 datagrams, then read them with `packet` and `from`.
 pub fn UdpSocket.recv_batch(mut s: UdpSocket) -> u64 needs { Native, std.sys.Net } fails { Error } {
+    if std.os.target() is .Windows { return s.recv_each()? }
     let got = std.ffi.CSize.from_u64(0)
     let rc = Native.udp_recv_batch(
         s.sock.borrow().raw_fd(),
@@ -54,6 +55,28 @@ pub fn UdpSocket.recv_batch(mut s: UdpSocket) -> u64 needs { Native, std.sys.Net
     )
     if rc != BQ_OK { fail Error.IoError { detail: "UDP batch recv failed" } }
     got.to_u64()
+}
+
+/// The same with one call for each datagram. On Windows a descriptor of Blood is no socket that C could use.
+fn UdpSocket.recv_each(mut s: UdpSocket) -> u64 needs { std.sys.Net } fails { Error } {
+    let one = std.bytes.Bytes.with_capacity(RX_BATCH_STRIDE)
+    for i in 0..RX_BATCH_PACKETS {
+        one.clear()
+        let got = try std.sys.Net.recv_from(s.sock, mut one, RX_BATCH_STRIDE)
+        match got {
+            .Ok(info) => {
+                let base = i * RX_BATCH_STRIDE
+                s.buf.copy_from_slice(base, one.view_of(), 0, one.len())
+                s.lens[i] = one.len().to_u32()
+                s.addrs[i] = raw_addr_of(info.addr)
+            }
+            .Err(e) => {
+                if is_transient_udp_send_err(e) { return i }
+                fail io_err(e)
+            }
+        }
+    }
+    RX_BATCH_PACKETS
 }
 
 /// Bytes of datagram `i` of the last batch.
@@ -74,7 +97,7 @@ pub fn UdpSocket.send_batch(
     buf: [u8],
     lens: [u32],
 ) -> bool needs { Native, std.sys.Net } fails { Error } {
-    send_batch_udp(s.sock, true, false, remote, buf, lens)?
+    send_batch_udp(s.sock, !(std.os.target() is .Windows), false, remote, buf, lens)?
 }
 
 pub fn UdpSocket.close(move s: UdpSocket) needs { std.sys.Net } {
