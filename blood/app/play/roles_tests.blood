@@ -353,7 +353,7 @@ test "SRV-101 SRV-102 a name in a conversation has the colour and the icon of th
     assert r.games != r.moderation
 }
 
-test "roles to pick are offered to whoever may take one, not to the owner and not during a timeout" {
+test "SRV-115 roles to pick are offered to whoever may take one, not to the owner and not during a timeout" {
     let (p, _) = open_roles(1280)
     p.tell(.Went { path: "/" })
     p.press("Servermenü")
@@ -412,4 +412,30 @@ test "SRV-057 a manager creates a category from the server menu, for everybody o
     p.type_into("Name der Kategorie", "Intern")
     p.press("Erstellen")
     assert p.app.s.core.rooms.any({ x => x.name == "Intern" && x.seen_by is .Some(a) && a.roles == [r.moderation].to_vec() })
+}
+
+test "SRV-098 switching off a right says how many people it takes out of a call, and can be taken back" {
+    for width in [1280i64, 390i64] {
+        let s = sample()
+        let r = s.roles()
+        let voice = s.fake.add_room(s.sofa, .Voice, "Sofaecke")
+        s.fake.sit(s.mira, voice, model.Call.State {})
+        s.fake.sit(s.till, voice, model.Call.State {})
+        // Rafi owns the server and stays wherever they are.
+        s.fake.sit(s.rafi, voice, model.Call.State {})
+        let (p, _) = open_with(move s, move r, width)
+        p.press("Alle Mitglieder, 5 Mitglieder")
+        p.press("Sprachkanälen beitreten")
+        assert p.says(lang.roles.cut_text(.German, 2)) && p.is_on("Sprachkanälen beitreten")
+        p.press("Abbrechen")
+        assert p.is_on("Sprachkanälen beitreten")
+        // Losing only the microphone ends no call, so nobody is asked.
+        p.press("Sprechen")
+        assert !p.is_on("Sprechen")
+        p.press("Sprachkanälen beitreten")
+        p.press("Ausschalten")
+        assert !p.is_on("Sprachkanälen beitreten")
+        p.press("Rückgängig")
+        assert p.is_on("Sprachkanälen beitreten")
+    }
 }

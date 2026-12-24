@@ -1,0 +1,101 @@
+/// What the log holds after somebody did each thing it is there for, asked the way a client asks.
+namespace srv.app
+
+/// With the tables of all subjects, because deleting and listing reach into most of them.
+priv fn whole() -> srv.live.Stage needs { sql.Db, sql.sqlite.Sqlite, std.sys.Clock, std.sys.Random } fails { sql.Error, store.Mismatch } {
+    let s = stage()?
+    store.bring_up(tables())?
+    s
+}
+
+priv fn done_by(mut s: srv.live.Stage, who: srv.live.Actor, cmd: model.Command) -> model.Reply needs { sql.Db, std.sys.Clock, std.sys.Random } fails { model.Refusal } {
+    std.sys.Clock.sleep(std.time.seconds(1))
+    ask(mut s, who, cmd)?
+}
+
+/// The newest entry, which has to be of this kind and by Till.
+priv fn entry_of(mut s: srv.live.Stage, action: model.Audit.Action) -> model.Audit needs { sql.Db, std.sys.Clock, std.sys.Random } fails { model.Refusal } {
+    let (till, server) = (s.till.clone(), s.server)
+    let .Audit(.Page { entries, .. }) = ask(mut s, till, .Audit(.Read { server, by: .None, kind: .Some(action.kind()), before: .None }))? else { fail .Broken }
+    if entries.is_empty() || entries[0].action != action || entries[0].by != till.user { fail .Missing }
+    entries[0].clone()
+}
+
+test "SRV-197 the log names every change to a role and to a category, with its name at that time" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = whole()?
+        let (till, rafi, server, text) = (s.till.clone(), s.rafi.clone(), s.server, s.text)
+        let .Role(.Added(music)) = done_by(mut s, till, .Role(.Add { key: "a", server, name: "Music" }))? else { assert false }
+        assert entry_of(mut s, .RoleAdded)?.name == "Music"
+        let .Role(.Added(chess)) = done_by(mut s, till, .Role(.Add { key: "b", server, name: "Chess" }))? else { assert false }
+        let _ = done_by(mut s, till, .Role(.Change { server, role: chess, edits: [.Name("Go"), .Mentionable(true)] }))?
+        assert entry_of(mut s, .RoleChanged)?.changes == [
+            model.Audit.Change { what: .Name, old: .Text("Chess"), new: .Text("Go") }
+            model.Audit.Change { what: .Mentionable, old: .Is(false), new: .Is(true) }
+        ]
+        let _ = done_by(mut s, till, .Role(.Order { server, roles: [chess, music] }))?
+        let order = entry_of(mut s, .RolesOrdered)?.changes
+        assert order.len() == 1 && order[0].old == .List(["Music", "Go"]) && order[0].new == .List(["Go", "Music"])
+        let _ = done_by(mut s, till, .Role(.Members { server, role: chess, add: [rafi.user], remove: [] }))?
+        assert entry_of(mut s, .RoleGiven)?.user == .Some(rafi.user)
+        let _ = done_by(mut s, till, .Role(.Members { server, role: chess, add: [], remove: [rafi.user] }))?
+        assert entry_of(mut s, .RoleTaken)?.user == .Some(rafi.user) && entry_of(mut s, .RoleTaken)?.name == "Go"
+        let _ = done_by(mut s, till, .Role(.Delete { server, role: chess }))?
+        assert entry_of(mut s, .RoleDeleted)?.name == "Go"
+
+        let .Server(.Added(games)) = done_by(mut s, till, .Server(.AddRoom { key: "c", server, kind: .Category, name: "Games", parent: .None }))? else { assert false }
+        let .Server(.Added(_)) = done_by(mut s, till, .Server(.AddRoom { key: "d", server, kind: .Category, name: "Archive", parent: .None }))? else { assert false }
+        let _ = done_by(mut s, till, .Server(.ChangeRoom { room: games, changes: [.Name("Play")] }))?
+        assert entry_of(mut s, .CategoryChanged)?.changes == [model.Audit.Change { what: .Name, old: .Text("Games"), new: .Text("Play") }]
+        let _ = done_by(mut s, till, .Role(.Access { room: games, seen_by: .Some(model.Admits { roles: [music], people: [] }), used_by: .None }))?
+        let access = entry_of(mut s, .CategoryChanged)?.changes
+        assert access.len() == 1 && access[0].what == .SeenBy && access[0].new is .List(who) && who.contains("Music")
+        let _ = done_by(mut s, till, .Server(.MoveRoom { room: text, parent: .Some(games), before: .None }))?
+        let _ = done_by(mut s, till, .Role(.ShareAccess { category: games, rooms: [text] }))?
+        assert entry_of(mut s, .CategoryShared)?.name == "Play"
+        let _ = done_by(mut s, till, .Server(.MoveRoom { room: games, parent: .None, before: .None }))?
+        assert entry_of(mut s, .CategoryMoved)?.name == "Play"
+        let _ = done_by(mut s, till, .Server(.DeleteRoom { room: games }))?
+        assert entry_of(mut s, .CategoryDeleted)?.name == "Play"
+    }
+}
+
+test "SRV-198 the log names every change to the server itself, down to its owner" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = whole()?
+        s.world.settings.directory = true
+        let (till, rafi, server, text) = (s.till.clone(), s.rafi.clone(), s.server, s.text)
+        let _ = done_by(mut s, till, .Server(.Change { server, changes: [.About("Four friends"), .Accent(.Some(0x3b82f6)), .Greet(.Some(text)), .Rules("Be kind"), .Question { text: "Who are you?", must_answer: true }, .Asks(true)] }))?
+        let changes = entry_of(mut s, .ServerChanged)?.changes
+        for what in [model.Audit.What.About, .Colour, .Channel, .Rules, .Question, .Approval, .MustAccept] { assert changes.any({ x => x.what == what }) }
+        assert changes.any({ x => x.what == .Colour && x.old == .None && x.new == .Colours { first: 0x3b82f6, second: 0 } })
+        // Long texts are not in it.
+        assert !std.json.encode(changes).contains("Be kind")
+        let _ = done_by(mut s, till, .Server(.Change { server, changes: [.MustAccept(false)] }))?
+        assert entry_of(mut s, .ServerChanged)?.changes == [model.Audit.Change { what: .MustAccept, old: .Is(true), new: .Is(false) }]
+        let _ = done_by(mut s, till, .Server(.Change { server, changes: [.MustAccept(true)] }))?
+        let _ = done_by(mut s, till, .Server(.Change { server, changes: [.Listing(.Some(model.Listing { tongue: "en", theme: .Gaming, open: false }))] }))?
+        assert entry_of(mut s, .ListingChanged)?.changes == [model.Audit.Change { what: .Listed, old: .Is(false), new: .Is(true) }]
+        let _ = done_by(mut s, till, .Server(.AskRulesAgain { server }))?
+        let _ = entry_of(mut s, .RulesAskedAgain)?
+        for action in [model.Audit.Action.TemplateAdded, .TemplateRenewed] {
+            let _ = done_by(mut s, till, .Template(.Keep { server }))?
+            let _ = entry_of(mut s, action)?
+        }
+        let _ = done_by(mut s, till, .Template(.Drop { server }))?
+        let _ = entry_of(mut s, .TemplateDeleted)?
+        let _ = done_by(mut s, till, .Drawing(.Draw { key: "k", server, shape: .Rectangle { colour: .Red, size: .Thin, x: 1, y: 1, w: 9, h: 9 } }))?
+        let _ = done_by(mut s, till, .Drawing(.Clear { server }))?
+        let _ = entry_of(mut s, .BoardCleared)?
+        let _ = done_by(mut s, till, .Server(.Change { server, changes: [.MustAccept(false)] }))?
+        let message = write(mut s, rafi, "m", "Hello", [])?
+        for emoji in ["👍", "🎉"] { let _ = done_by(mut s, rafi, .Message(.React { id: message.id, emoji: emoji.clone() }))? }
+        let _ = done_by(mut s, till, .Message(.Unreact { id: message.id, emoji: "👍", user: .Some(rafi.user) }))?
+        assert entry_of(mut s, .ReactionRemoved)?.user == .Some(rafi.user)
+        let _ = done_by(mut s, till, .Message(.ClearReaction { id: message.id, emoji: "🎉" }))?
+        assert entry_of(mut s, .ReactionsCleared)?.name == "🎉"
+        let _ = done_by(mut s, till, .Server(.Transfer { server, to: rafi.user }))?
+        let .Audit(.Page { entries, .. }) = ask(mut s, rafi, .Audit(.Read { server, by: .None, kind: .Some(.Server), before: .None }))? else { assert false }
+        assert entries[0].action == .Transferred && entries[0].by == till.user && entries[0].user == .Some(rafi.user)
+    }
+}

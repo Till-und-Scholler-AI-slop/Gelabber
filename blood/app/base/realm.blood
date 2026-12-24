@@ -112,6 +112,13 @@ pub fn Core.member(c: Core, server: model.Id<model.Server>, user: model.Id<model
     .Some(s.member.clone())
 }
 
+/// When the timeout of a member ends, for those who may know of it.
+pub fn Core.timeout_of(c: Core, server: model.Id<model.Server>, user: model.Id<model.User>) -> Option<i64> {
+    let .Some(r) = c.realms.get_view(server) else { return .None }
+    for h in r.holds { if h.user == user && h.timeout_until_ms > c.now_ms { return .Some(h.timeout_until_ms) } }
+    .None
+}
+
 pub fn Core.members_of(c: Core, server: model.Id<model.Server>) -> Vec<model.Id<model.User>> {
     let .Some(r) = c.realms.get_view(server) else { return [] }
     r.members.keys_view().to_vec()
@@ -172,4 +179,11 @@ pub fn Core.why_not(c: Core, room: model.Id<model.Room>, action: rights.Action) 
     if c.viewed_as.is_some() && !(action is .See) { return .Some(.Denied(.OnlyLooking)) }
     let done = try a.check(action, c.now_ms)
     done.err()
+}
+
+/// How many members hold the role.
+pub fn Core.holders(c: Core, id: model.Id<model.Role>) -> u64 {
+    let n: u64 = 0
+    for r in c.realms.values_view() { for m in r.members.values_view() { if m.member.roles.contains(id) { n += 1 } } }
+    n
 }

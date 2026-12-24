@@ -264,7 +264,7 @@ fn side_body(s: State, mut b: view.Build<Msg>) {
     line(mut b)
     match c.side ?? app.base.Side.Members {
         .Members if c.server.is_none() => b.part({ move x => Msg.Talks(move x) }) { mut b => app.talks.draw_members(c, mut b) }
-        .Members => b.part({ move x => Msg.Servers(move x) }) { mut b => app.servers.draw_people(c, mut b) }
+        .Members => b.part({ move x => Msg.Members(move x) }) { mut b => app.members.draw(s.members, c, mut b) }
         .Profile(id) => {
             b.part({ move x => Msg.Calls(move x) }) { mut b => app.calls.draw_place(c, id, "side-watch", mut b) }
             b.part({ move x => Msg.People(move x) }) { mut b => app.people.draw_profile(s.people, c, id, mut b) }

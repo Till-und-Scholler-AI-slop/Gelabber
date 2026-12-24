@@ -159,10 +159,8 @@ priv fn change_server(mut w: srv.live.World, who: srv.live.Actor, id: model.Id<m
     // What strangers read in the directory is never empty, and never about a server for adults.
     if s.adult { s.listing = .None }
     if s.listing is .Some(_) && s.about.is_empty() { fail .Bad { field: .Text, why: .Empty } }
-    if s != old {
-        w.put_server(s)?
-        log_server(mut w, who, old, s)?
-    }
+    if s != old { w.put_server(s)? }
+    log_server(mut w, who, old, s, (old_board.safety.has_rules, board.safety.has_rules))?
     if board != old_board {
         // Whoever was there before the rules is not held up by them.
         if board.safety.has_rules { w.put_all_accepted(id, true)? }
