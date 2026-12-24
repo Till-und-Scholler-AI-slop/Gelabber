@@ -76,6 +76,7 @@ pub fn scenes() -> Vec<str> {
         "theme-try"
         "finder"
         "finder-none"
+        "finder-unread"
         "keys"
         "advanced"
         "folded"
@@ -190,6 +191,7 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
         let id = s.fake.add_person("Neu Hier", "neu")
         s.fake.me = .Some(id)
     }
+    if name == "finder-unread" { s.leave_unread() }
     if name == "talk-old" { s.fill(400) }
     if name.starts_with("call") && name != "call-empty" && name != "call-test" {
         let shows = name == "call-pictures" || name == "call-live"
@@ -274,6 +276,7 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
         "theme-color" => [.Press { name: "Neues Theme" }, .Press { name: "Akzent: Farbe einstellen" }]
         "theme-try" => [.Press { name: "Catppuccin Latte" }]
         "finder" => [.Press { name: "Dein Konto" }, .Press { name: "Schnellsuche" }, .Type { into: "Wohin?", text: "a" }]
+        "finder-unread" => [.Press { name: "Dein Konto" }, .Press { name: "Schnellsuche" }]
         "finder-none" => [.Press { name: "Dein Konto" }, .Press { name: "Schnellsuche" }, .Type { into: "Wohin?", text: "xyz" }]
         "folded" => if b.width < 720 { [] } else { [.Press { name: "Kanalliste einklappen" }] }
         "feedback-thread" => [.Press { name: "Verlauf ansehen" }]
@@ -320,6 +323,7 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
         "account"
         "finder"
         "finder-none"
+        "finder-unread"
         "no-server"
         "invite"
         "join"
