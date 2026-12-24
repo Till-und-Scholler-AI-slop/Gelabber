@@ -110,6 +110,11 @@ priv fn advance(mut w: srv.live.World, user: model.Id<model.User>, room: model.I
     true
 }
 
+/// Marks a message as read for somebody who has read everything before it.
+pub fn pass(mut w: srv.live.World, user: model.Id<model.User>, m: model.Message) needs { sql.Db } fails { sql.Error } {
+    if count(w, user, m.room, upto(w, user, m.room)?)?.count <= 1 { let _ = advance(mut w, user, m.room, m.id)? }
+}
+
 /// Sets the position, also backwards.
 priv fn put_back(mut w: srv.live.World, user: model.Id<model.User>, m: model.Notify.Mark) needs { sql.Db } fails { sql.Error } {
     let at = std.num.clamp(m.upto.n, 0, newest(m.room)?)

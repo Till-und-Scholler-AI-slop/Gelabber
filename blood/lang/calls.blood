@@ -5,6 +5,7 @@ pub const JOIN_AGAIN: lang.Text = lang.Text { de: "Erneut beitreten", en: "Join 
 pub const LEAVE: lang.Text = lang.Text { de: "Verlassen", en: "Leave" }
 pub const EMPTY: lang.Text = lang.Text { de: "Noch niemand hier", en: "Nobody here yet" }
 pub const PEOPLE: lang.Text = lang.Text { de: "Im Anruf", en: "In the call" }
+pub const IN_APP: lang.Text = lang.Text { de: "Anruf in Gelabber", en: "Call in Gelabber" }
 pub const CALL: lang.Text = lang.Text { de: "Anruf", en: "Call" }
 pub const SHOW: lang.Text = lang.Text { de: "Anruf anzeigen", en: "Show the call" }
 pub const MIC: lang.Text = lang.Text { de: "Mikrofon", en: "Microphone" }
@@ -31,10 +32,45 @@ pub const ELSEWHERE_TITLE: lang.Text = lang.Text { de: "Du bist schon in einem A
 pub const ELSEWHERE_HERE: lang.Text = lang.Text { de: "Hierher holen", en: "Move here" }
 pub const ELSEWHERE_BOTH: lang.Text = lang.Text { de: "Zusätzlich beitreten", en: "Join here as well" }
 
+pub const SWITCH_TITLE: lang.Text = lang.Text { de: "Anruf wechseln?", en: "Switch calls?" }
+pub const SWITCH: lang.Text = lang.Text { de: "Wechseln", en: "Switch" }
+pub const BLOCKED_TEXT: lang.Text = lang.Text { de: "Ihr werdet euch gegenseitig hören.", en: "You will hear each other." }
+pub const JOIN_ANYWAY: lang.Text = lang.Text { de: "Trotzdem beitreten", en: "Join anyway" }
+
+pub const CALL_THEM: lang.Text = lang.Text { de: "Anrufen", en: "Call" }
+pub const CALL_AGAIN: lang.Text = lang.Text { de: "Erneut anrufen", en: "Call again" }
+pub const ACCEPT: lang.Text = lang.Text { de: "Annehmen", en: "Accept" }
+pub const DECLINE: lang.Text = lang.Text { de: "Ablehnen", en: "Decline" }
+pub const LATER: lang.Text = lang.Text { de: "Später", en: "Later" }
+pub const PAST: lang.Text = lang.Text { de: "Dieser Anruf ist schon vorbei.", en: "This call is over already." }
+/// How it goes with somebody who is called.
+pub const CALLED: lang.Text = lang.Text { de: "Angerufen", en: "Called" }
+pub const RINGS: lang.Text = lang.Text { de: "Klingelt", en: "Ringing" }
+pub const NO_ANSWER: lang.Text = lang.Text { de: "Keine Antwort", en: "No answer" }
+pub const DECLINED: lang.Text = lang.Text { de: "Abgelehnt", en: "Declined" }
+pub const TOO_SOON: lang.Text = lang.Text { de: "Gerade erst angerufen", en: "Called a moment ago" }
+
+/// Ringing somebody into a voice channel.
+pub const FETCH: lang.Text = lang.Text { de: "Leute holen", en: "Get people" }
+pub const FETCH_WHO: lang.Text = lang.Text { de: "Wer beitreten darf", en: "Who may join" }
+pub const RING: lang.Text = lang.Text { de: "Klingeln", en: "Ring" }
+pub const PICK_FIRST: lang.Text = lang.Text { de: "Wähle zuerst jemanden aus.", en: "Choose somebody first." }
+pub const NOBODY_TO_FETCH: lang.Text = lang.Text { de: "Sonst darf hier niemand beitreten.", en: "Nobody else may join here." }
+pub const NOBODY_FOUND: lang.Text = lang.Text { de: "Niemand gefunden", en: "Nobody found" }
+pub const CANNOT_FETCH: lang.Text = lang.Text { de: "Diese Person kann hier nicht beitreten.", en: "This person cannot join here." }
+pub const INVITE: lang.Text = lang.Text { de: "Einladungslink erstellen", en: "Create an invite link" }
+
+/// The running calls on the page of the friends.
+pub const ACTIVE: lang.Text = lang.Text { de: "Gerade aktiv", en: "Active now" }
+pub const ACTIVE_LESS: lang.Text = lang.Text { de: "Weniger anzeigen", en: "Show less" }
+
 pub const NO_RIGHT: lang.Text = lang.Text { de: "Keine Berechtigung für Sprachkanäle.", en: "You may not join voice channels." }
 pub const FULL: lang.Text = lang.Text { de: "Dieser Kanal ist voll.", en: "This channel is full." }
 pub const TOO_MANY: lang.Text = lang.Text { de: "Du bist auf zu vielen Geräten in Anrufen.", en: "You are in calls on too many devices." }
 pub const NO_CALLS: lang.Text = lang.Text { de: "Der Server kann gerade keine Anrufe annehmen.", en: "The server cannot take calls right now." }
+
+pub fn timed_out(l: model.Language, when: str) -> str { match l { .German => "Du hast eine Auszeit bis $when. Bis dahin kannst du keinem Anruf beitreten.", .English => "You are timed out until $when. Until then you cannot join a call." } }
+pub fn waits_until(l: model.Language, when: str) -> str { match l { .German => "Neue Mitglieder müssen noch etwas warten. Ab $when kannst du beitreten.", .English => "New members have to wait a little. You can join from $when." } }
 
 pub const MUTED_BY: lang.Text = lang.Text { de: "Ein Moderator hat dich stummgeschaltet.", en: "A moderator has muted you." }
 pub const NO_SPEAKING: lang.Text = lang.Text { de: "Du darfst hier zuhören, aber nicht sprechen.", en: "You may listen here, but not speak." }
@@ -102,6 +138,28 @@ pub fn elsewhere(l: model.Language, room: str) -> str {
     match l {
         .German => "Auf einem anderen Gerät bist du in „$room“. Du kannst den Anruf auf dieses Gerät holen oder hier zusätzlich beitreten."
         .English => "On another device you are in “$room”. You can move the call to this device or join here as well."
+    }
+}
+
+pub fn fetch_text(l: model.Language, room: str) -> str {
+    match l { .German => "Bei ihnen klingelt es, und sie können mit einem Klick in „$room“ beitreten.", .English => "It rings for them, and they can join “$room” with one press." }
+}
+/// So many people were rung.
+pub fn ringing(l: model.Language, n: u64) -> str {
+    match l { .German => if n == 1 { "Es klingelt bei 1 Person." } else { "Es klingelt bei $n Personen." }, .English => if n == 1 { "Ringing 1 person." } else { "Ringing $n people." } }
+}
+pub fn rung_again(l: model.Language, ms: i64) -> str {
+    match l { .German => "Gerade erst geholt, wieder in ${length(ms + 999)}", .English => "Rung a moment ago, again in ${length(ms + 999)}" }
+}
+
+pub fn active_all(l: model.Language, n: u64) -> str { match l { .German => "Alle anzeigen ($n)", .English => "Show all ($n)" } }
+
+/// The people whom the person blocked and would meet.
+pub fn blocked_title(l: model.Language, names: Vec<str>) -> str {
+    let who = summary(l, names)
+    match l {
+        .German => if names.len() == 1 { "$who ist auch da" } else { "$who sind auch da" }
+        .English => if names.len() == 1 { "$who is here, too" } else { "$who are here, too" }
     }
 }
 

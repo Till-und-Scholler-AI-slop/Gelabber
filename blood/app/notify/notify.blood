@@ -138,9 +138,9 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
             never_again(mut c)
             s.offer = .No
             if c.may is .Ask { c.fx.push(.AskNotices) }
-            c.choose(BANNERS, c.may is .Ask || !c.chose(BANNERS, c.desk.is_some()))
-            c.done(BANNERS)
-            if !c.chose(BANNERS, false) { take_all(mut s.telling, mut c) }
+            c.choose(app.base.BANNERS, c.may is .Ask || !c.chose(app.base.BANNERS, c.desk.is_some()))
+            c.done(app.base.BANNERS)
+            if !c.chose(app.base.BANNERS, false) { take_all(mut s.telling, mut c) }
         }
         .Push => flip_push(mut s, mut c)
         .Listen => c.ring_anyway(.Message)
@@ -323,7 +323,7 @@ fn hear_telling(mut s: State, news: app.base.News, mut c: app.base.Core) {
             answered(mut s, mut c)
             push_answered(mut s, mut c)
             // What was chosen while the browser asked holds only with its leave.
-            if c.may is .Blocked { c.choose(BANNERS, false) }
+            if c.may is .Blocked { c.choose(app.base.BANNERS, false) }
         }
         .SignedOut => {
             s.telling.cards.clear()
@@ -340,7 +340,7 @@ fn hear_telling(mut s: State, news: app.base.News, mut c: app.base.Core) {
 /// Says to the server what this window shows, so that the others know.
 fn report(mut s: Telling, mut c: app.base.Core) {
     if !(c.session is .In) { return }
-    let now = model.Notify.Window { front: c.front, room: if c.shows_talk() { c.room } else { .None }, announces: c.desk.is_some() && banners_on(c) }
+    let now = model.Notify.Window { front: c.front, room: if c.shows_talk() { c.room } else { .None }, announces: c.desk.is_some() && c.shows_banners() }
     if s.window == .Some(now.clone()) { return }
     s.window = .Some(now.clone())
     c.ask(.Notify(.Window(move now)))

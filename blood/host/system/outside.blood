@@ -6,6 +6,8 @@ namespace host.system
 pub enum Sign {
     /// The line of the tray's menu, or `-1` for the icon itself.
     Tray { line: i64 }
+    /// A key of a headset or keyboard, or a button of the system's media controls.
+    Media { act: app.base.TrayAct }
     TrayGone
     TrayHere
     /// The system does not keep the screen on, although it was asked to.
@@ -79,6 +81,8 @@ pub service Outside {
     fn hide(tag: str);
     /// Lets the system ask the person, where it does. A sign tells the answer.
     fn ask_notices();
+    /// The media controls of the system name this call and take its keys, or let go of them.
+    fn name_call(card: Option<app.base.CallCard>);
     /// Asks for files to open, or for the place of a file called `save_as`, and tells with a sign. False
     /// when `ui.desktop` has the dialogs of this system.
     fn choose(title: str, save_as: str) -> bool;
