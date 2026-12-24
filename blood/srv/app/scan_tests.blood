@@ -159,8 +159,6 @@ test "no command reads a whole table" {
         a.connect(7, who.clone())
         a.hear(7, hello(.None))
         sql.sqlite.Sqlite.pragma_exec("cache_size = 4")?
-        let _ = Meter.guilty()
-
         let _ = sql"INSERT INTO identities(id, user, provider, subject, email, made_ms) VALUES(9996, ${who.user}, 'test', 'x', '', 0)".exec()?
         let _ = sql"INSERT INTO passkeys(id, user, key, public, count, name, made_ms) VALUES(9996, ${who.user}, 'x', '', 1, 'x', 0)".exec()?
 
@@ -168,6 +166,8 @@ test "no command reads a whole table" {
         let upload = model.File { id: model.Id<model.File> { n: 9_995 }, name: "x.png", mime: "image/png", size: picture.len().to_i64(), width: 9, height: 9 }
         std.sys.Fs.write(a.world.settings.file_path(upload.id), picture)?
         store.add_file(upload, who.user, srv.live.now_ms())?
+        // Up to here it is preparation, and one of these writes may move the journal into the file.
+        let _ = Meter.guilty()
 
         let id = model.Id<model.Message> { n: 9_999 }
         let poll = model.Id<model.Message> { n: 9_000 }
