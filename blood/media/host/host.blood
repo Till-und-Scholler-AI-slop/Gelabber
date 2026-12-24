@@ -14,6 +14,10 @@ pub const ANSWERS_WITHIN_MS: u64 = 3_000
 @derive(Copy, Eq, Show)
 pub enum DeviceKind { Microphone, Speaker, Camera }
 
+/// What the system gives only with the person's permission.
+@derive(Copy, Eq, Show)
+pub enum Guarded { Microphone, Camera, Screen }
+
 /// Something that is plugged in. `id` counts as long as the program runs, `key` can be remembered.
 @derive(Eq, Show)
 pub struct Device { pub id: u32, pub kind: DeviceKind, pub name: str, pub key: str, pub preferred: bool }
@@ -143,6 +147,10 @@ pub shareable service Devices {
     /// The system object a renderer binds (`CVPixelBufferRef` on macOS); valid until the drop.
     fn frame_native(frame: u32) -> u64
     fn frame_drop(frame: u32)
+    /// Another handle to the same picture. Each is dropped on its own.
+    fn frame_share(frame: u32) -> u32 fails { Trouble }
+    /// Copies the picture in BGRA, row after row without a gap. `mirrored` swaps left and right.
+    fn frame_read(frame: u32, mirrored: bool, mut bgra: [u8]) fails { Trouble }
     fn frames_alive() -> u32
 
     fn video_can(codec: VideoCodec) -> VideoCan
@@ -157,6 +165,8 @@ pub shareable service Devices {
     fn decoder_next(decoder: u32, timeout_ms: u32) -> Option<Picture> fails { Trouble }
     fn decoder_close(decoder: u32)
 
+    /// Lets the system ask the person whether we may, unless they have answered. True while it waits for them.
+    fn ask_for(what: Guarded) -> bool
     /// Whether the screen may be recorded. Asking raises no dialog.
     fn screen_allowed() -> bool
     fn screen_sources(own: bool) -> Vec<Source> fails { Trouble }

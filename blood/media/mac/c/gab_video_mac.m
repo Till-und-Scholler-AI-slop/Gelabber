@@ -66,6 +66,33 @@ int32_t gab_frame_size(uint32_t id, uint32_t *w, uint32_t *h, uint32_t *format) 
 }
 uint64_t gab_frame_native(uint32_t id) { void *pb = gab_table_use(&frames, id); if (pb) gab_table_done(&frames, id); return (uint64_t)(uintptr_t)pb; }
 int32_t gab_frame_drop(uint32_t id) { CVPixelBufferRef pb = gab_table_take(&frames, id); if (!pb) return GAB_BAD_HANDLE; CVPixelBufferRelease(pb); return GAB_OK; }
+uint32_t gab_frame_share(uint32_t id) {
+    CVPixelBufferRef pb = gab_table_use(&frames, id); if (!pb) return 0;
+    uint32_t copy = gab_frame_wrap(pb); gab_table_done(&frames, id); return copy;
+}
+static uint8_t byte(int v) { return (uint8_t)(v < 0 ? 0 : v > 255 ? 255 : v); }
+int32_t gab_frame_read(uint32_t id, uint32_t mirrored, uint8_t *out, size_t n) {
+    CVPixelBufferRef pb = gab_table_use(&frames, id); if (!pb) return GAB_BAD_HANDLE;
+    size_t w = CVPixelBufferGetWidth(pb), h = CVPixelBufferGetHeight(pb); int32_t rc = GAB_OK;
+    if (n < w * h * 4) rc = GAB_BAD_ARGUMENT; else {
+        CVPixelBufferLockBaseAddress(pb, kCVPixelBufferLock_ReadOnly); bool planar = CVPixelBufferIsPlanar(pb);
+        const uint8_t *base = planar ? CVPixelBufferGetBaseAddressOfPlane(pb, 0) : CVPixelBufferGetBaseAddress(pb), *pairs = planar ? CVPixelBufferGetBaseAddressOfPlane(pb, 1) : NULL;
+        size_t row = planar ? CVPixelBufferGetBytesPerRowOfPlane(pb, 0) : CVPixelBufferGetBytesPerRow(pb), pair_row = planar ? CVPixelBufferGetBytesPerRowOfPlane(pb, 1) : 0;
+        for (size_t y = 0; y < h; y++) {
+            const uint8_t *in = base + y * row, *uv = planar ? pairs + y / 2 * pair_row : NULL; uint32_t *to = (uint32_t *)(void *)(out + y * w * 4);
+            for (size_t x = 0; x < w; x++) {
+                uint32_t p;
+                if (planar) {      /* BT.709 with the narrow range, as cameras of the Mac give it */
+                    int c = 298 * (in[x] - 16) + 128, u = uv[x & ~(size_t)1] - 128, v = uv[x | 1] - 128;
+                    p = byte((c + 541 * u) >> 8) | (uint32_t)byte((c - 55 * u - 136 * v) >> 8) << 8 | (uint32_t)byte((c + 459 * v) >> 8) << 16 | 0xff000000u;
+                } else memcpy(&p, in + x * 4, 4);
+                to[mirrored ? w - 1 - x : x] = p;
+            }
+        }
+        CVPixelBufferUnlockBaseAddress(pb, kCVPixelBufferLock_ReadOnly);
+    }
+    gab_table_done(&frames, id); return rc;
+}
 uint32_t gab_frames_alive(void) { return frames.alive; }
 CVPixelBufferRef gab_frame_use(uint32_t id) { return gab_table_use(&frames, id); }
 void gab_frame_done(uint32_t id) { gab_table_done(&frames, id); }

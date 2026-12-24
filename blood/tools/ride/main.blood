@@ -49,6 +49,8 @@ enum Do {
     Lists { name: str }
     /// Until every picture in sight is loaded.
     Pictures
+    /// Until so many pictures of the call are in the window.
+    Streams { count: u64 }
     Shot { name: str }
     Server { what: str }
 }
@@ -76,6 +78,8 @@ fn first_life() -> Vec<Do> {
         // The voice is one out of numbers, which goes through the call engine and the server.
         .Press { name: "Sprachkanal erstellen" }, .Type { into: "Name des Kanals", text: "Küche" }, .Press { name: "Erstellen" }, .Press { name: "Küche" }
         .Press { name: "Beitreten" }, .Lists { name: "Till, spricht" }, .Shot { name: "call" }, .Press { name: "Mikrofon ausschalten" }, .Lists { name: "Till, stumm" }
+        .Press { name: "Kamera einschalten" }, .Streams { count: 1 }, .Shot { name: "camera" }, .Press { name: "Kamera einschalten" }, .Silent { text: "Noch sieht dich niemand" }
+        .Press { name: "Live gehen" }, .Has { name: "Bildschirm 1" }, .Shot { name: "choose" }, .Press { name: "Bildschirm 1" }, .Streams { count: 2 }, .Shot { name: "live" }, .Server { what: "guest" }
         .Press { name: "Verlassen" }, .Has { name: "Beitreten" }, .Press { name: "neue-fotos" }, .Has { name: BOX.clone() }
     ]
     for i in 1..=TALK { out.push(.Write { text: hello(i) }) }
@@ -83,6 +87,14 @@ fn first_life() -> Vec<Do> {
     out.push(.Silent { text: "Nicht gesendet" })
     for d in [Do.Server { what: "stop" }, .Says { text: "Keine Verbindung." }, .Write { text: "Von unterwegs" }, .Shot { name: "gone" }, .Server { what: "start" }, .Press { name: "Erneut verbinden" }, .Silent { text: "Keine Verbindung." }, .Silent { text: "Wartet auf die Verbindung" }] { out.push(d.clone()) }
     out
+}
+
+/// The same person on another device, who sees the camera and the Live of the first one.
+fn guest_life() -> Vec<Do> {
+    [
+        .Type { into: "E-Mail-Adresse", text: "till@example.org" }, .Type { into: "Passwort", text: "right horse" }, .Press { name: "Anmelden" }
+        .Press { name: "Küche" }, .Press { name: "Beitreten" }, .Press { name: "Zusätzlich beitreten" }, .Streams { count: 1 }, .Press { name: "Zuschauen: Live von Till" }, .Streams { count: 2 }, .Shot { name: "watch" }
+    ]
 }
 
 /// The program started again: still signed in, and the old messages come as the list goes up.
@@ -104,10 +116,12 @@ fn done(mut r: ui.app.Runner<ui.app.Main, host.desk.Msg>, mut c: host.window.Cli
         .Silent { text } => return !root.words().contains(text)
         .Has { name } => return app.play.control(root, name) != 0
         .Lists { name } => return root.find(.Item, name) != 0
+        .Streams { count } => return c.desk.streams.len() == count && c.desk.boxes(root).len() == count
         .Pictures => return c.desk.needs(root).is_empty() && root.count(.Image) > 0
         .Server { what } => {
             let ran = try std.sys.run_bytes(std.sys.command("$folder/$what"), 1024)
-            return ran is .Ok(_)
+            if ran is .Ok(x) && !(x.status is .Code { code: 0 }) { std.sys.Stdio.eprintln(std.sys.decode_utf8_lossy(x.stderr)) }
+            return ran is .Ok(x) && x.status is .Code { code: 0 }
         }
         .Shot { name } => {
             let ok = false
@@ -152,7 +166,7 @@ fn done(mut r: ui.app.Runner<ui.app.Main, host.desk.Msg>, mut c: host.window.Cli
 }
 
 /// One run of the program. Answers whether all steps worked.
-fn live(at: host.net.Place, folder: str, name: str, steps: Vec<Do>, seen: bool) -> bool needs { ui.WindowHost, host.call.Machine, media.host.World, std.sys.Process, std.sys.Stdio, std.tasks.Tasks } fails { std.os.Errno } {
+fn live(at: host.net.Place, folder: str, name: str, steps: Vec<Do>, seen: bool) -> bool needs { ui.WindowHost, host.call.Machine, host.window.Glass, media.host.World, std.sys.Process, std.sys.Stdio, std.tasks.Tasks } fails { std.os.Errno } {
     let start = std.sys.Clock.now()
     let b = app.base.Begin { seed: 7, now_ms: std.sys.Clock.wall().ns / 1_000_000, zone_min: 60, width: 1280, coarse: false, dark: true, language: "de-DE" }
     let kept = host.window.read_kept("$folder/state.json")
@@ -220,8 +234,9 @@ pub fn main() -> u8 {
         let args = std.os.args()
         if args.len() < 2 { return 2 }
         let seen = args.len() > 2 && args[2] == "window"
+        let guest = args.len() > 2 && args[2] == "guest"
         let .Some(at) = host.net.Place.read(args[0]) else { return 2 }
-        let ok = try { live(at, args[1], "the desktop program at the real server", first_life(), seen)? && live(at, args[1], "the desktop program started again", second_life(), seen)? } catch { std.os.Errno { .. } => false }
+        let ok = provide { host.call.Pins, host.window.Glass.Plain } { try { if guest { live(at, args[1], "another device in the same call", guest_life(), false)? } else { live(at, args[1], "the desktop program at the real server", first_life(), seen)? && live(at, args[1], "the desktop program started again", second_life(), seen)? } } catch { std.os.Errno { .. } => false } }
         if ok { 0 } else { 1 }
     }
 }

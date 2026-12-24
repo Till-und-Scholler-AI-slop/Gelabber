@@ -137,6 +137,10 @@ fn Fake.take_camera(mut f: Fake, want: Option<app.base.CallCamera>, air: bool) {
 
 fn Fake.take_live(mut f: Fake, want: Option<app.base.CallLive>, pick: bool) {
     if want is .Some(w) {
+        if pick && w.from is .None && !f.screens.is_empty() {
+            f.out.push(.Call(.Screens { screens: f.screens.clone() }))
+            return
+        }
         if f.no_live is .None { f.live = .Some(app.base.CallShot { width: 1920, height: 1080, rate: 30, sound: if w.sound { f.live_sound } else { .Off }, echoes: w.sound && f.echoes }) }
         f.out.push(.Call(.Live { shows: f.live, why: f.no_live }))
     } else { f.live = .None }

@@ -62,7 +62,8 @@ pub enum CallOrder {
     /// The host answers with `CallTold.Camera`. This works without a call, too.
     Camera { want: Option<CallCamera>, air: bool }
     /// Goes live, or changes the Live that runs; `.None` ends it. With `pick` the person chooses first what
-    /// to show. The host answers with `CallTold.Live`.
+    /// to show: in a dialog of the host, or in ours when it answers with `CallTold.Screens`. Then the same order
+    /// comes with `from`. The host answers with `CallTold.Live`.
     Live { want: Option<CallLive>, pick: bool }
     /// The Lives that play here. The others neither come over the network nor are heard.
     Watch { seats: Vec<u16> }
@@ -77,7 +78,14 @@ pub enum CallOrder {
 pub struct CallCamera { device: str, lines: Option<u32> = .None, rate: Option<u32> = .None }
 
 @derive(Copy, Eq, Show, std.Json)
-pub struct CallLive { lines: Option<u32> = .None, rate: Option<u32> = .None, sound: bool = false }
+pub struct CallLive { lines: Option<u32> = .None, rate: Option<u32> = .None, sound: bool = false, from: Option<CallFrom> = .None }
+
+/// A screen or a window, as the host counts them now.
+@derive(Copy, Eq, Show, std.Json)
+pub struct CallFrom { id: u32, window: bool = false }
+
+@derive(Eq, Show, std.Json)
+pub struct CallScreen { from: CallFrom, name: str, width: u32, height: u32 }
 
 /// What the host tells of its call. After `Leave`, or a new `Join`, it tells nothing more of the
 /// old one.
@@ -115,6 +123,8 @@ pub enum CallTold {
     /// the old one goes on.
     Camera { shows: Option<CallShot>, why: Option<CallNo> }
     Live { shows: Option<CallShot>, why: Option<CallNo> }
+    /// What can be shown in a Live, for the person to choose.
+    Screens { screens: Vec<CallScreen> }
     /// The cameras of this device, once it may name them.
     Cameras { cameras: Vec<CallDevice> }
     /// Pictures of somebody arrive, or none do any more.
