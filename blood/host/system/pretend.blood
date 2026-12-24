@@ -7,6 +7,8 @@ pub struct Seen {
     pub tip: str = ""
     pub items: Vec<app.base.TrayItem> = []
     pub badge: str = ""
+    /// Every icon that the program gave its window.
+    pub icons: Vec<Icon> = []
     pub flashes: u64 = 0
     pub raised: u64 = 0
     pub moved: Option<Place> = .None
@@ -54,6 +56,7 @@ pub layer Outside.Pretend: Outside, Stage {
             .Some(p.tray)
         })
     }
+    fn icon(icon: Icon) { std.sync.Shared.with_mutex<Pretended, ()>(all, |mut p: Pretended| { p.seen.icons.push(icon.clone()) }) }
     fn badge(text: str) { std.sync.Shared.with_mutex<Pretended, ()>(all, |mut p: Pretended| { p.seen.badge = text.clone() }) }
     fn flash() { std.sync.Shared.with_mutex<Pretended, ()>(all, |mut p: Pretended| { p.seen.flashes += 1 }) }
     fn raise() { std.sync.Shared.with_mutex<Pretended, ()>(all, |mut p: Pretended| { p.seen.raised += 1 }) }

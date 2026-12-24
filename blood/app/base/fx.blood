@@ -34,6 +34,8 @@ pub enum Input {
     Recorder { told: RecordTold }
     /// The window came to the front, or something else did.
     Front { front: bool }
+    /// Only a browser says this.
+    Web(Web)
     /// Only the desktop program says this.
     Desk(DeskNews)
 }
@@ -151,6 +153,8 @@ pub enum Fx {
     Call(CallOrder)
     /// Scrolls the node into sight as little as it takes, without giving it the focus.
     Near { node: u32 }
+    /// Opens the browser's question whether to install the page as an app. Only while `Web.can_ask` is true.
+    ToSystem
     /// Only the desktop program is asked this.
     Desk(DeskOrder)
 }

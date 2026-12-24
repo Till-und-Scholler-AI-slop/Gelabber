@@ -493,8 +493,10 @@ export async function start(root, wasm, { carry = {}, begin = {}, machine } = {}
   let busy = false
   let told = false // whether the last turn changed or asked for anything
   const queue = []
+  let dead = false
   /** Runs one call into the module, then its patch and its effects. */
   function turn(call) {
+    if (dead) return
     queue.push(call)
     if (busy) return
     busy = true
@@ -520,14 +522,11 @@ export async function start(root, wasm, { carry = {}, begin = {}, machine } = {}
   const tell = message => turn(() => { const [p, n] = put(JSON.stringify(message)); return x.app_input(handle, Date.now(), p, n) })
   const act = (el, event, s = '') => turn(() => { const [p, n] = put(s); return el._id && nodes[el._id] === el ? x.app_act(handle, Date.now(), el._id, event, p, n) : 0 })
   // After a trap the module's memory is not to be trusted any more.
-  let dead = false
   function stop(error) {
     if (dead) return
     dead = true
     console.error(error)
-    dispatchEvent(new CustomEvent('gelabber-stopped'))
-    theCall.unguard()
-    location.reload()
+    if (globalThis.broken) broken(true, theCall.runs()); else location.reload()
   }
 
   const canvas = canvases({ root, act })
@@ -942,6 +941,7 @@ export async function start(root, wasm, { carry = {}, begin = {}, machine } = {}
   const handle = x.app_begin(p, n)
   if (!handle) throw Error('the client did not start')
   turn(() => 2)
+  document.getElementById('splash')?.remove()
   if (!navigator.onLine) tell({ Network: { up: false } })
   return {
     tell, act, nodes, memory: x.memory,

@@ -350,3 +350,42 @@ test "somebody without an account chooses dark or light for the page to sign in"
     p.press("Hell")
     assert !p.dress().dark && p.has("Dunkel")
 }
+
+/// The choice `name` in the group `group`, where several groups have one of that name.
+fn choice_in(n: view.Node, group: str, name: str) -> u32 {
+    if n.kind is .Group && n.label == group { return control(n, name) }
+    for k in n.kids {
+        let id = choice_in(k, group, name)
+        if id != 0 { return id }
+    }
+    0
+}
+
+/// The colouring that the tray was told last.
+fn tray_icon(p: Play) -> str {
+    let icon = ""
+    for x in p.fake.orders { if x is .Tray(t) { icon = t.icon.clone() } }
+    icon
+}
+
+fn has_picture(n: view.Node, name: str) -> bool {
+    if n.kind is .Icon && n.text == name { return true }
+    for k in n.kids { if has_picture(k, name) { return true } }
+    false
+}
+
+test "APP-151 the mark takes the colouring that this device wants, at the start, on the page to sign in and in the tray" {
+    let p = start("/settings/appearance", 1280)
+    p.tell(.Desk(.Is(app.base.Desk { system: .Windows, setup: .Installer, version: "0.34.0", address: "https://chat.example.org", tray: true })))
+    p.at(choice_in(p.app.screen.root, "App-Symbol", "Hell"), .Press, "")
+    assert p.dress().icon == "light" && p.dress().dark && tray_icon(p) == "light"
+    let again = p.restart("/")
+    assert again.dress().icon == "light" && !has_picture(again.app.screen.root, "logo-light")
+    again.fake.me = .None
+    let out = again.restart("/")
+    assert out.has("Anmelden") && has_picture(out.app.screen.root, "logo-light")
+    // What the device kept may be from a later version.
+    let odd = p.restart("/")
+    odd.app.s.core.save("icon", "gold")
+    assert odd.restart("/").dress().icon == "amber"
+}

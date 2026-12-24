@@ -267,7 +267,8 @@ everywhere(it => {
     for (const [width, zoom] of [[1280, 1], [900, 1], [720, 1], [390, 1], [320, 1], [390, 2]]) {
       await page.setViewportSize({ width, height: 700 })
       await scene(page, 'talk')
-      await page.evaluate(z => { document.documentElement.style.fontSize = `${16 * z}px` }, zoom)
+      // Whoever reads further up also has the button to the newest messages.
+      await page.evaluate(z => { document.documentElement.style.fontSize = `${16 * z}px`; document.querySelector('.to-newest').parentElement.setAttribute('data-away', '') }, zoom)
       const out = await page.evaluate(() => [...document.querySelectorAll('#app *')].filter(e => e.checkVisibility() && e.getBoundingClientRect().right > innerWidth + 1).map(e => `${e.tagName}.${e.getAttribute('class')}`))
       assert.deepEqual(out, [], `at ${width} times ${zoom}`)
     }

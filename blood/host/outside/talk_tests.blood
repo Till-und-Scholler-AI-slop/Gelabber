@@ -30,7 +30,7 @@ fn fails(mut t: Talk, member: str) {
 
 fn takes(mut t: Talk) -> Vec<host.system.Sign> { std.mem.replace(mut t.signs, []) }
 
-fn a_tray(muted: bool) -> Ask { .Tray { icon: host.system.icon(.None, .None, 8), tip: "Gelabber", items: [app.base.TrayItem { act: .Some(.Open), label: "Open" }, app.base.TrayItem { act: .Some(.Mute), label: "Mute", on: muted }] } }
+fn a_tray(muted: bool) -> Ask { .Tray { icon: host.system.icon("amber", .None, .None, 8), tip: "Gelabber", items: [app.base.TrayItem { act: .Some(.Open), label: "Open" }, app.base.TrayItem { act: .Some(.Mute), label: "Mute", on: muted }] } }
 
 test "a tray is there once a panel shows icons, and comes and goes with the panel" {
     let t = starting()

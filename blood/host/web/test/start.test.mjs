@@ -1,0 +1,160 @@
+// What a person sees before the client runs, when it cannot, and without a network; and the page as an app.
+import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
+import { createServer } from 'node:http'
+import { extname } from 'node:path'
+import { control, everywhere, ORIGIN, serve } from './site.mjs'
+
+const OUT = new URL('../../../.out/web', import.meta.url)
+const root = page => page.evaluate(() => ({ lang: document.documentElement.lang, theme: document.documentElement.dataset.theme ?? 'dark', icon: document.querySelector('link[rel=icon]').getAttribute('href') }))
+const card = page => page.getByRole('alertdialog')
+
+async function enter(page) {
+  await serve(page)
+  await page.goto(ORIGIN)
+  await control(page, 'E-Mail-Adresse').fill('rafi@example.test')
+  await control(page, 'Passwort').fill('correct horse')
+  await page.keyboard.press('Enter')
+  await control(page, 'Nachricht an #allgemein').waitFor()
+  page.problems = []
+}
+
+/** The site over a real connection, because a page without a network is the matter of the browser's own worker. */
+async function site(change = (path, body) => body) {
+  const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.wasm': 'application/wasm', '.woff2': 'font/woff2', '.webmanifest': 'application/manifest+json', '.png': 'image/png' }
+  const server = createServer(async (q, r) => {
+    const path = new URL(q.url, 'http://x').pathname, file = extname(path) ? path : '/index.html'
+    if (path.startsWith('/api/')) return r.writeHead(503).end()
+    try { r.writeHead(200, { 'content-type': TYPES[extname(file)] ?? 'text/plain', 'cache-control': 'no-cache' }).end(change(path, await readFile(OUT.pathname + file))) } catch { r.writeHead(404).end() }
+  })
+  const listen = port => new Promise(done => server.listen(port, '127.0.0.1', done))
+  await listen(0)
+  const { port } = server.address()
+  return { at: `http://127.0.0.1:${port}`, on: () => listen(port), off: () => new Promise(done => { server.close(done); server.closeAllConnections() }) }
+}
+
+/** A window that may have a worker. */
+async function free(page) {
+  const context = await page.context().browser().newContext({ locale: 'de-DE' })
+  const mine = await context.newPage()
+  mine.setDefaultTimeout(8000)
+  return [mine, () => context.close()]
+}
+
+everywhere(it => {
+  it('APP-001 the mark and the name are there before the client, and say after a moment that it connects', {}, async page => {
+    await serve(page)
+    let go
+    const held = new Promise(done => { go = done })
+    await page.route('**/app.wasm', async route => { await held; await route.fallback() })
+    await page.goto(ORIGIN, { waitUntil: 'domcontentloaded' })
+    await page.locator('#splash .start-name', { hasText: 'Gelabber' }).waitFor()
+    assert.deepEqual(await root(page), { lang: 'de', theme: 'dark', icon: '/icons/icon-192.png' })
+    // Somebody who waits no longer than usual reads nothing of it.
+    assert.equal(await page.locator('#splash .start-word').evaluate(el => getComputedStyle(el).animationDelay), '0.6s')
+    await page.waitForFunction(() => getComputedStyle(document.querySelector('#splash .start-word')).opacity === '1')
+    assert.equal(await page.locator('#splash .start-word').innerText(), 'Verbinde …')
+    go()
+    await control(page, 'E-Mail-Adresse').waitFor()
+    assert.equal(await page.locator('#splash').count(), 0)
+  })
+
+  it('APP-001 the next visit begins as the last one ended, before the client runs', {}, async page => {
+    await enter(page)
+    await page.goto(`${ORIGIN}/settings/appearance`)
+    for (const group of ['Farbschema', 'App-Symbol']) await page.getByRole('radiogroup', { name: group }).or(page.getByRole('group', { name: group })).getByRole('radio', { name: 'Hell', exact: true }).click()
+    await page.waitForFunction(() => { const [d] = JSON.parse(localStorage.dress); return !d.dark && d.icon === 'light' })
+    await page.route('**/app.wasm', () => {})
+    await page.reload({ waitUntil: 'domcontentloaded' })
+    await page.locator('#splash .start-name').waitFor()
+    assert.deepEqual(await root(page), { lang: 'de', theme: 'light', icon: '/icons/icon-light-192.png' })
+    assert.deepEqual(await page.locator('#splash use:visible').evaluateAll(all => all.map(u => u.getAttribute('href'))), ['#i-logo-light'])
+  })
+
+  it('APP-002 when a file of the client is missing, the page says so and loads itself again', {}, async page => {
+    await serve(page)
+    for (const file of ['app.wasm', 'dom.js', 'main.js']) {
+      const lose = route => route.abort()
+      await page.route(`**/${file}`, lose)
+      await page.goto(ORIGIN)
+      await card(page).getByText('Gelabber konnte nicht geladen werden.').waitFor()
+      assert.equal(await page.locator('#splash').count(), 0)
+      await page.unroute(`**/${file}`, lose)
+      await card(page).getByRole('button', { name: 'Neu laden' }).click()
+      await control(page, 'E-Mail-Adresse').waitFor()
+    }
+    page.problems = []
+  })
+
+  it('a client that stops says so in place of its last picture, and a new one goes on at the same place', {}, async page => {
+    await enter(page)
+    await page.getByRole('button', { name: 'pläne', exact: true }).click()
+    await control(page, 'Nachricht an #pläne').waitFor()
+    const at = page.url()
+    await page.evaluate(() => new Uint8Array(gelabber.memory.buffer).fill(0xff))
+    await page.getByRole('button', { name: 'allgemein', exact: true }).click()
+    await card(page).getByText('Gelabber ist auf einen Fehler gestoßen.').waitFor()
+    assert.ok(await card(page).getByRole('button', { name: 'Neu laden' }).evaluate(el => el === document.activeElement))
+    await page.keyboard.press('Enter')
+    await control(page, 'Nachricht an #pläne').waitFor()
+    assert.equal(page.url(), at)
+    page.problems = []
+  })
+
+  it('APP-250 a link that the system hands to the running app opens there, without loading the page again', {}, async page => {
+    const manifest = JSON.parse(await readFile(`${OUT.pathname}/manifest.webmanifest`))
+    assert.equal(manifest.handle_links, 'preferred')
+    assert.equal(manifest.launch_handler.client_mode[0], 'focus-existing')
+    await page.addInitScript(() => Object.defineProperty(window, 'launchQueue', { value: { setConsumer: f => { window.launch = f } } }))
+    await enter(page)
+    await page.evaluate(() => { window.stays = true; launch({ targetURL: `${location.origin}/settings/language` }) })
+    await page.getByRole('heading', { name: 'Sprache und Zeit' }).first().waitFor()
+    assert.equal(await page.evaluate(() => window.stays && location.pathname), '/settings/language')
+    await page.goBack()
+    await control(page, 'Nachricht an #allgemein').waitFor()
+    // Elsewhere is not ours to open.
+    await page.evaluate(() => launch({ targetURL: 'https://example.org/settings' }))
+    assert.notEqual(await page.evaluate(() => location.pathname), '/settings')
+  })
+
+  it('APP-255 without a network the page says so in the clothes of the app, and goes on at the same address', {}, async page => {
+    const web = await site(), [mine, close] = await free(page)
+    try {
+      await mine.goto(`${web.at}/s/7/c/9`)
+      await mine.evaluate(async () => { await navigator.serviceWorker.ready; wear({ ...JSON.parse(localStorage.dress)[0], dark: false }, 'en') })
+      await web.off()
+      await mine.reload()
+      await mine.getByRole('heading', { name: 'No connection right now' }).waitFor()
+      assert.equal(mine.url(), `${web.at}/s/7/c/9`)
+      assert.equal(await mine.title(), 'No connection right now')
+      assert.equal(await mine.evaluate(() => document.documentElement.dataset.theme), 'light')
+      // A press before the network is back shows the same page.
+      await Promise.all([mine.waitForEvent('domcontentloaded'), mine.getByRole('button', { name: 'Reconnect' }).click()])
+      await mine.getByRole('heading', { name: 'No connection right now' }).waitFor()
+      await web.on()
+      await mine.evaluate(() => { dispatchEvent(new Event('online')) })
+      await mine.waitForFunction(() => window.gelabber)
+      assert.equal(mine.url(), `${web.at}/s/7/c/9`)
+    } finally { await close(); await web.off() }
+  })
+
+  it('APP-257 a new version of the page waits until the window loads again', {}, async page => {
+    let build = 1
+    const web = await site((path, body) => path === '/sw.js' ? `${body}\n// ${build}` : body), [mine, close] = await free(page)
+    try {
+      await mine.goto(web.at)
+      await mine.evaluate(() => navigator.serviceWorker.ready)
+      build = 2
+      const waits = await mine.evaluate(async () => {
+        window.stays = true
+        const worker = await navigator.serviceWorker.ready
+        await worker.update()
+        const fresh = worker.installing ?? worker.waiting
+        if (fresh.state !== 'installed') await new Promise(done => { fresh.onstatechange = () => fresh.state === 'installed' && done() })
+        return !!worker.waiting && worker.active !== worker.waiting
+      })
+      assert.ok(waits)
+      assert.ok(await mine.evaluate(() => window.stays))
+    } finally { await close(); await web.off() }
+  })
+})

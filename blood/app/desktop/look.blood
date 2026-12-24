@@ -1,0 +1,6 @@
+namespace app.desktop
+
+pub fn looks() -> Vec<kit.Look> { [
+    kit.Look { name: "steps", is: kit.Style { w: .Fill, gap: 4 } }
+    kit.Look { name: "step", is: kit.Style { w: .Fill, text: .Body, ink: .Text } }
+] }

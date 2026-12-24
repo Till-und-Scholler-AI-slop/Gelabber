@@ -176,5 +176,6 @@ export function calls(tell) {
     const [name] = typeof order === 'string' ? [order] : Object.keys(order)
     return orders[name](order[name] ?? {})
   }
-  return { order, unguard, look: seen.look }
+  /** `runs` says whether somebody would lose a call with this page. */
+  return { order, unguard, look: seen.look, runs: () => !!call }
 }
