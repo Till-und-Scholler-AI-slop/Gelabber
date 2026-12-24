@@ -5,6 +5,8 @@ namespace srv.files
 pub const UNSENT_MS: i64 = 3_600_000
 priv const HOUR_MS: i64 = 3_600_000
 priv const PAGES_A_MINUTE: u64 = 120
+/// Each one opens a picture as a whole.
+priv const CUTS_A_MINUTE: u64 = 30
 
 /// Refuses before the first byte of the body is read.
 pub fn plan(mut w: srv.live.World, who: Option<srv.live.Actor>, r: srv.live.Request) -> Option<srv.live.Plan> needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
@@ -117,6 +119,7 @@ pub fn handle(mut w: srv.live.World, who: srv.live.Actor, move cmd: model.File.C
             let held = own(w, who, id)?
             changed(mut w, held, model.File { spoiler, ..held.file.clone() })?
         }
+        .Cut { id, how } => cut(mut w, who, id, how)?
         .Shared { room, kind, before } => {
             count_page(mut w, who)?
             .Yes(.File(shared(w, who, room, kind, before ?? std.i64.MAX)?))
@@ -138,6 +141,29 @@ pub fn handle(mut w: srv.live.World, who: srv.live.Actor, move cmd: model.File.C
                 file_most: w.upload_most().to_i64(), message_most: w.message_most().to_i64(), used: store.used_today(who.user, now)?
                 most: if day > 0 { .Some(day.to_i64()) } else { .None }, until_ms: store.day_end(now)
             })))
+        }
+    }
+}
+
+/// The bytes of a file never change, because browsers keep them. So a cut picture is another file.
+priv fn cut(mut w: srv.live.World, who: srv.live.Actor, id: model.Id<model.File>, how: model.File.Cut) -> srv.live.Answer needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    let held = own(w, who, id)?
+    if held.message is .Some(_) { fail .Forbidden }
+    if !held.file.can_cut() || !how.fits(held.file) { fail .Bad { field: .Files, why: .Wrong } }
+    match w.job_done() {
+        .Some(.Crop { id: made, kept: .Some(k) }) => {
+            let look = k.look.clone()
+            let file = model.File {
+                id: model.Id<model.File> { n: made }, name: model.File.named_as(held.file.name, look.mime), mime: look.mime.clone(), size: k.size, width: look.width, height: look.height
+                small: k.small, colour: look.colour, alt: held.file.alt.clone(), spoiler: held.file.spoiler
+            }
+            store.add_file(file, who.user, srv.live.now_ms(), k.small_mime)?
+            .Yes(.File(.File(file.clone())))
+        }
+        .Some(_) => fail .File(.NotWhatItSays)
+        .None => {
+            w.limit("cut", "${who.user.n}", srv.live.Rate { most: CUTS_A_MINUTE, per_ms: srv.live.MINUTE_MS })?
+            .Later(.Crop(jobs.CropOut { files: w.settings.files.clone(), from: held.body.n, id: w.new_id<model.File>().n, how }))
         }
     }
 }

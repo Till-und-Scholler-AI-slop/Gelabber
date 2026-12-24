@@ -125,7 +125,7 @@ input[type=range]:disabled { opacity: .5; cursor: default }
 
 /* The surface that people draw on. */
 [data-canvas] { overflow: hidden; touch-action: none; user-select: none; outline: none; cursor: grab }
-[data-canvas] > div:first-child { position: absolute; inset: 0 auto auto 0; width: 0; height: 0; transform-origin: 0 0 }
+[data-canvas] > div:first-child:not([data-stands]) { position: absolute; inset: 0 auto auto 0; width: 0; height: 0; transform-origin: 0 0 }
 [data-ink] { position: absolute; inset: 0 auto auto 0; width: 1px; height: 1px; overflow: visible; pointer-events: none }
 [data-stands] { position: absolute; inset: 0 auto auto 0 }
 [data-stands][aria-hidden] { pointer-events: none; transition: translate .12s linear }
@@ -136,6 +136,13 @@ input[type=range]:disabled { opacity: .5; cursor: default }
 .note-mine { cursor: move }
 .note, .note-mine, .note-held, .note-writing { overflow: hidden; white-space: normal }
 .board-low { margin-block-end: 12px }
+.cut-stage, .cut-stage-phone { cursor: default }
+:is(.cut-stage, .cut-stage-phone) [data-stands] { transition: none }
+.cut-box { cursor: move }
+.cut-grip-nw, .cut-grip-se { cursor: nwse-resize }
+.cut-grip-ne, .cut-grip-sw { cursor: nesw-resize }
+.cut-grip-n, .cut-grip-s { cursor: ns-resize }
+.cut-grip-e, .cut-grip-w { cursor: ew-resize }
 .board-hint { pointer-events: none }
 
 /* What floats over everything: the tooltip, what is being dragged, and where it would land */

@@ -310,3 +310,30 @@ test "nobody looks through more than 120 pages of files and links in a minute" {
         assert tell(mut s, rafi, .Links { room, before: .None })? is .Ok(_)
     }
 }
+
+test "MSG-064 a waiting picture is cut into another file, with what was said about it, and a sent one never" {
+    provide { std.sys.Clock.Test, srv.live.Dice, std.sys.MemFs, sql.sqlite.Memory, store.Single } {
+        let s = srv.live.Stage.open([srv.links.tables()])?
+        let (rafi, till) = (s.rafi.clone(), s.till.clone())
+        let whole = model.File { id: model.Id<model.File> { n: 7 }, name: "cat.webp", mime: "image/webp", size: 9, width: 40, height: 20, alt: "A cat", spoiler: true }
+        store.add_file(whole, rafi.user, 0)?
+        let how = model.File.Cut { turns: 1, x: 0, y: 5, w: 20, h: 30 }
+        let ask_cut = model.File.Command.Cut { id: whole.id, how }
+        let got = s.world.act<srv.live.Answer>(.None) { mut w => handle(mut w, rafi, ask_cut.clone())? }?
+        let .Later(.Crop(job)) = got else { fail model.Refusal.Broken }
+        assert job.from == 7 && job.id != 7 && job.how == how
+        let k = jobs.Kept { look: upload.Look { mime: "image/jpeg", width: 20, height: 30 }, size: 4 }
+        let done = s.world.act<srv.live.Answer>(.Some(.Crop { id: job.id, kept: .Some(k) })) { mut w => handle(mut w, rafi, ask_cut.clone())? }?
+        let .Yes(.File(.File(f))) = done else { fail model.Refusal.Broken }
+        assert f == model.File { id: model.Id<model.File> { n: job.id }, name: "cat.jpg", mime: "image/jpeg", size: 4, width: 20, height: 30, alt: "A cat", spoiler: true }
+        assert store.find_file(whole.id)? is .Some(_)
+        let refused: Option<srv.live.Answer> = try s.world.act<srv.live.Answer>(.Some(.Crop { id: 9, kept: .None })) { mut w => handle(mut w, rafi, ask_cut.clone())? }
+        assert refused is .None
+        for bad in [model.File.Cut { turns: 0, x: 0, y: 0, w: 20, h: 30 }, model.File.Cut { turns: 1, x: 1, y: 0, w: 20, h: 40 }, model.File.Cut { turns: 4, w: 1, h: 1 }] { assert !bad.fits(whole) }
+        let stranger: Option<srv.live.Answer> = try s.world.act<srv.live.Answer>(.None) { mut w => handle(mut w, till, ask_cut.clone())? }
+        assert stranger is .None
+        let _ = store.attach(model.Id<model.Message> { n: 1 }, s.text, rafi.user, [whole.id])?
+        let sent: Option<srv.live.Answer> = try s.world.act<srv.live.Answer>(.None) { mut w => handle(mut w, rafi, ask_cut.clone())? }
+        assert sent is .None
+    }
+}

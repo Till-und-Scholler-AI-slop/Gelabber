@@ -10,6 +10,8 @@ pub enum Job {
     Rehash { old: str, stored: str, new: str, salt: Vec<u8> }
     /// Looks into an upload and moves it from `part` to `path`.
     Keep { part: str, path: str, claimed: str }
+    /// Makes another picture for a message out of a part of one.
+    Crop(CropOut)
     /// Makes the picture at `from` one for a profile, and keeps it at `to` as the file `id`.
     Cut { id: i64, from: str, to: str, part: model.Profile.Part, cut: Option<model.Cut> }
     Mail { by: Office, letter: Letter }
@@ -35,6 +37,8 @@ pub enum Done {
     Checked { stored: str, right: bool }
     Rehashed { stored: str, hash: Option<str> }
     Kept(Kept)
+    /// None when the picture cannot be read.
+    Crop { id: i64, kept: Option<Kept> }
     Cut { id: i64, kept: Kept }
     Refused(model.Refusal)
     /// None when the mail is with the mail server.
@@ -69,6 +73,7 @@ pub fn run(job: Job, memory_kib: u32) -> Done needs { std.sys.Fs, Outside } {
         .Unfold(l) => .Unfolded(unfold(l))
         .Gif(p) => .Gif(pick(p))
         .Note { folder, notes } => .Noted(note(folder, notes))
+        .Crop(p) => .Crop { id: p.id, kept: try crop_out(p) }
         .Pack { pieces, to, most, at_ms } => .Packed(pack(pieces, to, most, at_ms, WIDE))
         .Keep { part, path, claimed } => {
             let got = try keep(part, path, claimed)

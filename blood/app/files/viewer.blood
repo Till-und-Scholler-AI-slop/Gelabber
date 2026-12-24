@@ -4,6 +4,7 @@ namespace app.files
 /// Dialogs of this subject.
 pub fn draw_layers(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
     if s.edit is .Some(e) { draw_edit(e, c, mut b) }
+    if s.cut is .Some(k) { draw_cut(c, k, mut b) }
     b.part({ move x => Msg.Gifs(move x) }) { mut b => app.gifs.draw_layers(s.gifs, c, mut b) }
     if s.viewer is .Some(v) { viewer(s, c, v, mut b) }
     if s.reader is .Some(r) { reader(s, c, r, mut b) }

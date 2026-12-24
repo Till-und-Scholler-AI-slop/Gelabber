@@ -8,6 +8,7 @@ pub fn looks() -> Vec<kit.Look> {
     let out = app.gifs.looks()
     for l in app.media.looks() { out.push(l.clone()) }
     for l in own_looks() { out.push(l.clone()) }
+    for name in ["n", "ne", "e", "se", "s", "sw", "w", "nw"] { out.push(kit.Look { name: "cut-grip-$name", is: kit.Style { align: .Center, justify: .Center, radius: .Full } }) }
     out
 }
 
@@ -70,5 +71,15 @@ fn own_looks() -> Vec<kit.Look> { [
     kit.Look { name: "files-large", is: kit.Style { w: .Fill, h: .Fill, align: .Center, scroll: true } }
     kit.Look { name: "files-whole", is: kit.Style { w: .Fill, h: .Fill } }
     kit.Look { name: "files-zoomed", is: kit.Style {} }
+    kit.Look { name: "cut-dialog", is: kit.Style { w: .Fill, max_w: 760, pad: kit.all(24), gap: 16, bg: .Raised, radius: .Xl, shadow: 2, ink: .Text, text: .Body } }
+    kit.Look { name: "cut-sheet", is: kit.Style { w: .Fill, pad: kit.all(16), gap: 12, bg: .Raised, radius: .Xl, shadow: 2, ink: .Text, text: .Body } }
+    kit.Look { name: "cut-stage", is: kit.Style { w: .Fill, h: .Px(440), bg: .Bg, radius: .Lg } }
+    kit.Look { name: "cut-stage-phone", is: kit.Style { w: .Fill, h: .Px(340), bg: .Bg, radius: .Lg } }
+    kit.Look { name: "cut-picture", is: kit.Style {} }
+    kit.Look { name: "cut-shade", is: kit.Style { bg: .Scrim } }
+    kit.Look { name: "cut-box", is: kit.Style { line: .Focus, thick: true } }
+    kit.Look { name: "cut-dot", is: kit.Style { w: .Px(14), h: .Px(14), bg: .Accent, line: .OnAccent, radius: .Full } }
+    kit.Look { name: "cut-tools", is: kit.Style { row: true, wrap: true, w: .Fill, gap: 8, align: .Center } }
+    kit.Look { name: "cut-size", is: kit.Style { text: .Label, ink: .Muted } }
     kit.Look { name: "files-caption", is: kit.Style { w: .Fill, pad: kit.sides(16, 12), text: .Body, center: true } }
 ] }

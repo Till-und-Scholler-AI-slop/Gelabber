@@ -14,6 +14,8 @@ pub struct Attached {
     tries: u8 = 0
     made: Option<model.File> = .None
     failed: Option<str> = .None
+    /// The picture as it was uploaded, if `made` is a part of it.
+    whole: Option<model.File> = .None
 }
 
 /// What the dialog about one file changes: one that waits in the composer, or one in a message.
@@ -37,6 +39,7 @@ pub struct State {
     /// Files that were not taken, by their names, and why.
     wrong: Vec<(str, model.Refusal)> = []
     edit: Option<Edit> = .None
+    cut: Option<Cutting> = .None
     viewer: Option<Viewer> = .None
     /// Spoilers that this person has opened, by file or by card.
     opened: Set<u64> = Set.new()
@@ -84,6 +87,7 @@ pub enum Msg {
     CopyPicture(model.File)
     CopyLink(model.File)
     Share(model.File)
+    Cut(CutMsg)
     Gifs(app.gifs.Msg)
     Media(app.media.Msg)
     /// The files of the whole conversation, beside it.
@@ -106,6 +110,8 @@ impl view.Typed for Msg {
             .Photos { .. } => .Photos { json: text.clone() }
             .Name { .. } => .Name { text: text.clone() }
             .Alt { .. } => .Alt { text: text.clone() }
+            .Cut(.Pen { .. }) => .Cut(.Pen { text: text.clone() })
+            .Cut(.Key { name, .. }) => .Cut(.Key { name: name.clone(), key: text.clone() })
             .Gifs(x) => .Gifs(view.Typed.with_text(x.clone(), text))
             .Media(x) => .Media(view.Typed.with_text(x.clone(), text))
             _ => m
@@ -203,6 +209,7 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
         .Alt { text } => { if move std.mem.take(mut s.edit) is .Some(e) { s.edit = .Some(Edit { alt: text.clone(), wrong: .None, ..e }) } }
         .Cover => { if move std.mem.take(mut s.edit) is .Some(e) { s.edit = .Some(Edit { spoiler: !e.spoiler, ..e }) } }
         .Save => save(mut s, mut c)
+        .Cut(x) => cut(mut s, move x, mut c)
         .StopEdit => s.edit = .None
         .Uncover(key) => {
             let _ = s.opened.insert(key)
@@ -451,6 +458,7 @@ pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
             s.viewer = .None
             s.reader = .None
             s.edit = .None
+            s.cut = .None
             s.wrong = []
             if s.allowance is .None { c.ask(.File(.Allowance)) }
         }
@@ -476,6 +484,8 @@ pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
         }
         // The operator may have changed the limits.
         .Started => { if s.allowance is .Some(_) { c.ask(.File(.Allowance)) } }
+        .Yes { command: .File(.Cut { how, .. }), reply: .File(.File(f)) } => cut_done(mut s, how, f, mut c)
+        .No { command: .File(.Cut { .. }), refusal } => cut_failed(mut s, refusal)
         .Yes { reply: .File(.Allowance(a)), .. } => s.allowance = .Some(a.clone())
         .Event(.File(.Changed { file, .. })) => {
             if move std.mem.take(mut s.viewer) is .Some(v) {
