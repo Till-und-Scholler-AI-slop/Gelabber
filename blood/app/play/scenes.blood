@@ -41,6 +41,9 @@ pub fn scenes() -> Vec<str> {
         "security-second"
         "security-codes"
         "security-delete"
+        "security-owned"
+        "security-hand-over"
+        "security-end-server"
         "security-device"
         "security-archive"
         "sign-out"
@@ -342,7 +345,7 @@ priv fn address(name: str, entry: i64) -> str {
         "office-account" | "office-disable" | "office-delete" => "/operator/accounts-$entry"
         "office-server" => "/operator/servers-$entry"
         "office-report" => "/operator/reports-$entry"
-        "security" | "security-second" | "security-codes" | "security-delete" | "security-device" | "security-archive" => "/settings/security"
+        "security" | "security-second" | "security-codes" | "security-delete" | "security-owned" | "security-hand-over" | "security-end-server" | "security-device" | "security-archive" => "/settings/security"
         "register-full" => "/register"
         "forgot" => "/forgot-password"
         "reset" => "/reset-password#abc"
@@ -361,6 +364,18 @@ priv fn address(name: str, entry: i64) -> str {
         "invite-gone" => "/invite/aaaaaaaaaaaa"
         _ => "/"
     }
+}
+
+/// The dialog that ends the account, while its person still owns servers.
+fn owned(more: Vec<Step>) -> Vec<Step> {
+    let out: Vec<Step> = [
+        .Press { name: "Konto löschen" }
+        .Type { into: "Aktuelles Passwort", text: "correct horse" }
+        .Type { into: "Code", text: "123456" }
+        .Press { name: "Konto löschen" }
+    ]
+    for x in more { out.push(x.clone()) }
+    out
 }
 
 /// The client in front of the scene, and the steps that lead into it. An unknown name gives `talk`.
@@ -533,6 +548,9 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
         "security-second" => [.Press { name: "Neue Codes" }]
         "security-codes" => [.Press { name: "Neue Codes" }, .Type { into: "Code", text: "123456" }, .Press { name: "Neue Codes" }]
         "security-delete" => [.Press { name: "Konto löschen" }]
+        "security-owned" => owned([])
+        "security-hand-over" => owned([.Press { name: "Server übergeben" }])
+        "security-end-server" => owned([.Press { name: "Server löschen" }])
         "security-device" => [.Press { name: "Neues Gerät anmelden" }]
         "security-archive" => [.Press { name: "Neuer Export" }]
         "write" => [.Type { into: "Nachricht an #allgemein", text: "Ich bringe den Grill mit.\nWer hat noch Kohle?" }]
