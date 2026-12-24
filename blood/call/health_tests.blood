@@ -1,0 +1,63 @@
+namespace call
+
+priv fn measured(all: Vec<Event>) -> Vec<model.Call.Health> {
+    let out: Vec<model.Call.Health> = []
+    for e in all { if e is .Health(h) { out.push(h.clone()) } }
+    out
+}
+
+test "VOX-148 the ping is measured every 2 s, and grows while the answer does not come" {
+    provide { opus.Native } {
+        let e = joined(model.Call.Rights {})?
+        defer e.close()
+        let seq: u32 = 0
+        let asked: Vec<i64> = []
+        let found: Vec<(i64, Option<i64>)> = []
+        for t in 1i64..=200 {
+            let now = t * 50
+            e.on_time(now * SMS)
+            for d in e.take() {
+                if d is .Tell(.Health(h)) { found.push((now, h.ping_ms)) }
+                if d is .Send { object, .. } && media.wire.read_control<media.wire.ToServer>(object.view_of()) is .Some(.Ping { n }) {
+                    asked.push(now)
+                    seq += 1
+                    // The third answer is lost.
+                    if n < 3 { e.receive(.Main, say(.Pong { n, lost: .Some(30), passed: 0 }, seq), (now + 45) * SMS)? }
+                }
+            }
+        }
+        assert asked == [50, 2_050, 4_050]
+        assert found == [(2_050, .Some(45)), (4_050, .Some(45)), (6_050, .Some(2_000)), (8_050, .Some(4_000))]
+    }
+}
+
+test "VOX-149 every sound and picture has its codec, bits, loss and limit, and the numbers begin anew each time" {
+    provide { opus.Native } {
+        let e = joined(model.Call.Rights { voice_most: 96_000 })?
+        defer e.close()
+        let o = Other.new(2)?
+        defer o.close()
+        let found: Vec<model.Call.Health> = []
+        for n in 0u64..620 {
+            let now = (n.to_i64() + 1) * 10 * SMS
+            // The other one speaks for 4 s, and every fifth packet of theirs is lost. We speak all the time.
+            e.mic(tone(n, 0.3), now)?
+            if n < 400 && o.sender.take(tone(n, 0.3), true, media.wire.Track { seat: 2, slot: .Voice }, true, false, now)? is .Some(b) {
+                if n / 2 % 5 != 0 { e.receive(.Sound, b.clone(), now)? }
+            }
+            e.on_time(now)
+            for h in measured(told(e.take())) { found.push(h.clone()) }
+        }
+        assert found.len() == 3
+        let h = found[1].clone()
+        assert h.sends.len() == 1 && h.hears.len() == 1
+        let mine = h.sends[0].clone()
+        assert mine.stream is .Voice && mine.user is .None && mine.codec == "Opus" && mine.most == 96_000
+        assert mine.bits > 10_000 && mine.bits < 80_000 && h.up >= mine.bits
+        let theirs = h.hears[0].clone()
+        assert theirs.user == .Some(person(2).user) && theirs.waits_ms > 0
+        assert theirs.lost is .Some(l) && l > 150 && l < 250
+        // Who says nothing any more is not in the list.
+        assert found[2].hears.is_empty() && found[2].sends.len() == 1
+    }
+}

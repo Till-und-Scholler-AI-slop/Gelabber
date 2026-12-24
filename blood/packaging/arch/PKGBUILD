@@ -9,6 +9,7 @@ url='https://github.com/Till-und-Scholler-AI-slop/Gelabber'
 license=('MIT' 'BSD-3-Clause')
 depends=('glibc' 'gcc-libs' 'wayland' 'libxkbcommon' 'libxcb' 'harfbuzz' 'fontconfig' 'freetype2' 'vulkan-icd-loader' 'xdg-desktop-portal')
 optdepends=(
+  'libpulse: microphone and loudspeaker in calls (PipeWire or PulseAudio)'
   'vulkan-driver: the window (nvidia-utils, vulkan-intel, vulkan-radeon)'
   'vulkan-swrast: drawing without the graphics card'
   'org.freedesktop.secrets: keeps the sign-in (gnome-keyring, kwallet)'

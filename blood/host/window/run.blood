@@ -56,20 +56,25 @@ pub struct Bells {
     line: host.net.Bell
     /// Orders for the call.
     call: host.net.Bell
+    /// What a call sends through the web server.
+    main: host.net.Bell
+    sound: host.net.Bell
 }
 
 pub fn Bells.new() -> Bells needs { host.net.Pipes } fails { std.os.Errno } {
     let news = host.net.Bell.new()?
     let line = host.net.Bell.new()?
     let call = host.net.Bell.new()?
-    Bells { news, line, call }
+    let main = host.net.Bell.new()?
+    let sound = host.net.Bell.new()?
+    Bells { news, line, call, main, sound }
 }
 
 /// Everything behind the window, until `hang_up`. Requests that are on their way then are waited for.
 pub fn network(at: host.net.Place, orders: std.sync.Channel<host.net.Order>, line: std.sync.Channel<host.net.LineOrder>, news: std.sync.Channel<host.net.News>, call: std.sync.Channel<host.call.Order>, told: std.sync.Channel<host.call.News>, bells: Bells) needs { host.call.Machine, std.tasks.Tasks } {
     scope {
         let talk = fork { host.net.hold_line(at, line, bells.line, news, bells.news) }
-        let voice = fork { host.call.hold(at, call, told, host.call.Bells { orders: bells.call, news: bells.news }) }
+        let voice = fork { host.call.hold(at, call, told, host.call.Bells { orders: bells.call, news: bells.news, main: bells.main, sound: bells.sound }) }
         // So many requests can be on their way at the same time.
         let a = fork { host.net.fetch(at, orders, news, bells.news) }
         let b = fork { host.net.fetch(at, orders, news, bells.news) }
@@ -179,6 +184,10 @@ pub fn turn(mut r: ui.app.Runner<ui.app.Main, host.desk.Msg>, mut c: Client, mut
         if c.hang(mut win) { fresh = true }
     } }
     if fresh { r.invalidate(ui.app.MAIN) }
+    if a.ends is .Some(how) {
+        c.kept.quit(how)
+        System.keep(std.json.encode<Kept>(c.kept))
+    }
     open && a.ends is .None
 }
 
@@ -229,7 +238,7 @@ fn serve(mut r: ui.app.Runner<ui.app.Main, host.desk.Msg>, mut c: Client, mut a:
             .Attach { id, paths } => attach(mut r, mut c, id, paths)
             .Read { tag, path } => c.app.input(now_ms(), .Http { tag: move tag, status: 200, body: System.read(path) })
             .Write { path, text } => if System.write(path, text) { save(mut c, mut a, path) } else { c.app.input(now_ms(), .Desk(.NotSaved)) }
-            .Install { path } => if System.install(path) { a.ends = .Some(.Quit) } else { c.app.input(now_ms(), .Desk(.Update(.Failed { why: .NotStored, detail: move path }))) }
+            .Install { path } => if System.install(path) { a.ends = .Some(.Replaced) } else { c.app.input(now_ms(), .Desk(.Update(.Failed { why: .NotStored, detail: move path }))) }
             .Choose { id } => if host.system.Outside.choose(c.app.s.core.t(lang.messages.ATTACH), "") { a.wishes.push(.Attach { id }) } else {
                 let paths = System.choose()
                 if paths is .Some(p) { attach(mut r, mut c, id, p) } else { a.browse(mut c, id, now_ms()) }

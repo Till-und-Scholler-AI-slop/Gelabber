@@ -167,7 +167,7 @@ fn run_with_devices(move l: Life, lock: std.os.Fd) needs { Machine, quic.Native,
                 provide { host.call.Pins, Glass.Plain } { run(move l, lock)? }
             }
         }
-    } else if std.os.target() is .MacOs { provide { media.mac.Mac } { provide { host.call.Pins, Glass.Mac } { run(move l, lock)? } } } else { provide { media.host.Absent } { provide { host.call.Pins, Glass.Plain } { run(move l, lock)? } } }
+    } else if std.os.target() is .MacOs { provide { media.mac.Mac } { provide { host.call.Pins, Glass.Mac } { run(move l, lock)? } } } else { provide { media.mac.Mac } { provide { host.call.Pins, Glass.Plain } { run(move l, lock)? } } }
 }
 
 fn run(move l: Life, lock: std.os.Fd) needs { Machine, host.call.Machine, Glass } fails { std.sys.IoError, std.os.Errno } {

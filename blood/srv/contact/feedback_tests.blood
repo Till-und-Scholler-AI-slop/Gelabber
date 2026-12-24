@@ -88,7 +88,7 @@ test "OPS-059 operators get a mail about feedback and replies, with the first li
     }
 }
 
-test "a person sees the answers, is told once by mail, and opens a finished entry by writing" {
+test "OPS-052 a person sees the answers, is told once by mail, and opens a finished entry by writing" {
     provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
         let s = stage()?
         let (rafi, eva) = (s.rafi.clone(), s.eva.clone())
@@ -101,9 +101,9 @@ test "a person sees the answers, is told once by mail, and opens a finished entr
         std.sys.Clock.Test.advance(std.time.nanos(5_000_000))
         let _ = works(mut s, .Answer { id, text: "Good idea" })?
         let _ = works(mut s, .Answer { id, text: "Done." })?
-        // OPS-052: one mail until they have read it, and the answer is not in it.
+        // One mail until they have read it, in their language, and the answer is not in it.
         let got = mails()?
-        assert got.len() == 1 && got[0].user == .Some(rafi.user) && !got[0].body_en.contains("Good idea")
+        assert got.len() == 1 && got[0].user == .Some(rafi.user) && !got[0].body_en.contains("Good idea") && !got[0].body_de.contains("Good idea")
         assert s.heard(rafi)? == [model.Event.Contact(.Feedback { unread: 1 }), .Contact(.Feedback { unread: 1 })]
         let .Contact(.Feedback(page)) = does(mut s, rafi, .Mine {})? else { assert false }
         assert page.all == 2 && page.entries[0].id == id && page.entries[0].fresh && page.entries[0].answers.len() == 2 && page.entries[0].inside is .None
@@ -114,6 +114,9 @@ test "a person sees the answers, is told once by mail, and opens a finished entr
         let _ = works(mut s, .Finish { id, done: true })?
         assert listed(mut s, true)?.len() == 1
         let _ = does(mut s, rafi, .Answer { id, text: "One more thing" })?
+        let _ = mails()?
+        let _ = works(mut s, .Answer { id, text: "Then this too." })?
+        assert mails()?.any({ m => m.user == .Some(rafi.user) })
         assert listed(mut s, true)?.is_empty() && listed(mut s, false)?.len() == 2
         for cmd in [model.Feedback.Command.Seen { id }, .Answer { id, text: "me too" }] { assert refuses(mut s, eva, cmd) }
     }

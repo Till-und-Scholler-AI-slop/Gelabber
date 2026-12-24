@@ -1,14 +1,15 @@
-/// `media.host.Devices` on macOS: the C host of `c/gab_host.h` behind Blood's service.
+/// `media.host.Devices` on a computer: the C host of `c/gab_host.h` behind Blood's service. macOS takes the
+/// echo of the loudspeaker out by itself; elsewhere `dsp.Echo` does it here.
 namespace media.mac
 
 @derive(Copy) @repr(C)
 priv struct RawDevice { id: u32, kind: u32, preferred: u32, reserved: u32, name: [u8; 112], key: [u8; 128] }
 @derive(Copy) @repr(C)
-priv struct RawSoundConfig { mode: u32, microphone: u32, speaker: u32, out_channels: u32, callback_frames: u32, ring_frames: u32, raw: u32 }
+priv struct RawSoundConfig { mode: u32, microphone: u32, speaker: u32, out_channels: u32, callback_frames: u32, ring_frames: u32, raw: u32, bare: u32, all_echo: u32 }
 @derive(Copy) @repr(C)
 priv struct RawSoundStats {
     callbacks: u64, played: u64, captured: u64, underrun: u64, overrun: u64, busiest_ns: u64
-    device_rate: u32, device_frames: u32, latency_frames: u32, realtime: u32
+    device_rate: u32, device_frames: u32, latency_frames: u32, realtime: u32, bare: u32, all_echo: u32
 }
 @derive(Copy) @repr(C)
 priv struct RawVideoConfig { codec: u32, width: u32, height: u32, fps: u32, bitrate: u32, low_latency: u32, software: u32 }
@@ -28,6 +29,7 @@ pub shareable extern service Native {
     priv fn sound_open(mut c: RawSoundConfig, mut error: i32, mut system_error: i32) -> u32 = "gab_sound_open"
     priv fn sound_write(id: u32, pcm: [f32]) -> i32 = "gab_sound_write"
     priv fn sound_read(id: u32, mut pcm: [f32]) -> i32 = "gab_sound_read"
+    priv fn sound_heard(id: u32, mut mono: [f32]) -> i32 = "gab_sound_heard"
     priv fn sound_wait(id: u32, readable: u32, writable: u32, timeout_ms: u32) -> i32 = "gab_sound_wait"
     priv fn sound_stats(id: u32, mut s: RawSoundStats) -> i32 = "gab_sound_get_stats"
     priv fn sound_close(id: u32) -> i32 = "gab_sound_close"
@@ -39,6 +41,7 @@ pub shareable extern service Native {
     priv fn frame_drop(id: u32) -> i32 = "gab_frame_drop"
     priv fn frame_share(id: u32) -> u32 = "gab_frame_share"
     priv fn frame_read(id: u32, mirrored: u32, mut bgra: [u8]) -> i32 = "gab_frame_read"
+    priv fn frame_write(id: u32, bgra: [u8]) -> i32 = "gab_frame_write"
     priv fn ask_for(what: u32) -> i32 = "gab_ask_for"
     priv fn frames_alive() -> u32 = "gab_frames_alive"
     priv fn encoder_open(mut c: RawVideoConfig, mut error: i32, mut system_error: i32) -> u32 = "gab_encoder_open"
@@ -113,7 +116,25 @@ priv fn title_of(t: [u8]) -> str {
     std.text.from_utf8_lossy(t[0..n])
 }
 
+/// Takes the echo out of one microphone.
+priv struct Cleaner { sound: u32, echo: dsp.Echo, played: Vec<f32> }
+
+/// Cleans what `sound` just recorded, where the system has not done it.
+priv fn clean(mut all: Vec<Cleaner>, sound: u32, heard: [f32]) -> Vec<f32> needs { Native } {
+    let pcm = heard.to_vec()
+    let i: u64 = 0
+    while i < all.len() && all[i].sound != sound { i += 1 }
+    if i == all.len() { all.push(Cleaner { sound, echo: dsp.Echo.new(), played: Vec.filled(dsp.BLOCK, 0.0) }) }
+    for at in 0..pcm.len() / dsp.BLOCK {
+        if Native.sound_heard(sound, mut all[i].played) < 0 { break }
+        all[i].echo.process(all[i].played, mut pcm.items.slice_mut(at * dsp.BLOCK, (at + 1) * dsp.BLOCK))
+    }
+    pcm
+}
+
 pub layer Mac: media.host.Devices needs { Native } {
+    let cleaners: std.sync.Shared<std.sync.Mutex<Vec<Cleaner>>> = std.sync.Shared.new_mutex<Vec<Cleaner>>([])
+
     fn list() -> Vec<media.host.Device> fails { media.host.Trouble } {
         let raw = Vec.filled(128, RawDevice { id: 0, kind: 0, preferred: 0, reserved: 0, name: [0; 112], key: [0; 128] })
         let n = count(Native.device_list(mut raw))?
@@ -133,6 +154,8 @@ pub layer Mac: media.host.Devices needs { Native } {
             callback_frames: c.callback_frames
             ring_frames: c.ring_frames
             raw: flag(c.raw)
+            bare: flag(c.bare)
+            all_echo: flag(c.all_echo)
         }
         let code: i32 = 0
         let system: i32 = 0
@@ -140,7 +163,15 @@ pub layer Mac: media.host.Devices needs { Native } {
         opened(id, code, system)?
     }
     fn sound_write(sound: u32, pcm: [f32]) -> u64 fails { media.host.Trouble } { count(Native.sound_write(sound, pcm))? }
-    fn sound_read(sound: u32, mut pcm: [f32]) -> u64 fails { media.host.Trouble } { count(Native.sound_read(sound, mut pcm))? }
+    fn sound_read(sound: u32, mut pcm: [f32]) -> u64 fails { media.host.Trouble } {
+        let n = count(Native.sound_read(sound, mut pcm))?
+        if n > 0 {
+            let heard = pcm[0..n]
+            let out = cleaners.with_mutex { mut all => clean(mut all, sound, heard) }
+            for i in 0..n { pcm[i] = out[i] }
+        }
+        n
+    }
     fn sound_wait(sound: u32, readable: u32, writable: u32, timeout_ms: u32) -> bool fails { media.host.Trouble } {
         let rc = Native.sound_wait(sound, readable, writable, timeout_ms)
         if rc == TIMEOUT { return false }
@@ -148,15 +179,18 @@ pub layer Mac: media.host.Devices needs { Native } {
         true
     }
     fn sound_stats(sound: u32) -> media.host.SoundStats fails { media.host.Trouble } {
-        let s = RawSoundStats { callbacks: 0, played: 0, captured: 0, underrun: 0, overrun: 0, busiest_ns: 0, device_rate: 0, device_frames: 0, latency_frames: 0, realtime: 0 }
+        let s = RawSoundStats { callbacks: 0, played: 0, captured: 0, underrun: 0, overrun: 0, busiest_ns: 0, device_rate: 0, device_frames: 0, latency_frames: 0, realtime: 0, bare: 0, all_echo: 0 }
         ok(Native.sound_stats(sound, mut s))?
         media.host.SoundStats {
             callbacks: s.callbacks, played: s.played, captured: s.captured, underrun: s.underrun, overrun: s.overrun
             busiest_ns: s.busiest_ns, device_rate: s.device_rate, device_frames: s.device_frames, latency_frames: s.latency_frames
-            realtime: s.realtime != 0
+            realtime: s.realtime != 0, bare: s.bare != 0, all_echo: s.all_echo != 0
         }
     }
-    fn sound_close(sound: u32) { let _ = Native.sound_close(sound) }
+    fn sound_close(sound: u32) {
+        let _ = Native.sound_close(sound)
+        cleaners.with_mutex { mut all => all.retain { c => c.sound != sound } }
+    }
 
     fn frame_new(width: u32, height: u32, format: media.host.PixelFormat) -> u32 fails { media.host.Trouble } {
         let code: i32 = 0
@@ -184,6 +218,7 @@ pub layer Mac: media.host.Devices needs { Native } {
         id
     }
     fn frame_read(frame: u32, mirrored: bool, mut bgra: [u8]) fails { media.host.Trouble } { ok(Native.frame_read(frame, flag(mirrored), mut bgra))? }
+    fn frame_write(frame: u32, bgra: [u8]) fails { media.host.Trouble } { ok(Native.frame_write(frame, bgra))? }
     fn ask_for(what: media.host.Guarded) -> bool { Native.ask_for(match what { .Microphone => 0, .Camera => 1, .Screen => 2 }) == 1 }
     fn frames_alive() -> u32 { Native.frames_alive() }
 

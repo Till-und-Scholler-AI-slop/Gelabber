@@ -157,7 +157,7 @@ priv fn choices(user: model.Id<model.User>) -> Vec<model.Notify.Choice> needs { 
     out
 }
 
-priv fn prefs(user: model.Id<model.User>) -> model.Notify.Prefs needs { sql.Db } fails { sql.Error } {
+pub fn prefs(user: model.Id<model.User>) -> model.Notify.Prefs needs { sql.Db } fails { sql.Error } {
     let text = sql"SELECT prefs FROM notify_prefs WHERE user = $user".scalar_opt<str>()? ?? ""
     (try std.json.decode<model.Notify.Prefs>(text)).ok() ?? model.Notify.Prefs {}
 }

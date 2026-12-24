@@ -172,6 +172,40 @@ test "VOX-068 a device is chosen before and during a call, and the choice stays 
     assert p.has("Mikrofon: Gewähltes Gerät (nicht angeschlossen)")
 }
 
+test "VOX-069 the lists of devices follow what is plugged in and out" {
+    let (p, s) = with_mira(begin_wide())
+    p.fake.plugged = app.base.CallDevices { list: [plugged().list[0].clone()] }
+    audio(mut p)
+    p.wait(3_000)
+    p.press("Mikrofon: Systemstandard (Eingebautes Mikrofon)")
+    assert !p.has("Tischmikrofon")
+    p.fake.plugged = plugged()
+    p.wait(3_000)
+    assert p.has("Tischmikrofon")
+    p.fake.plugged = app.base.CallDevices { list: [plugged().list[0].clone()] }
+    p.wait(3_000)
+    assert !p.has("Tischmikrofon")
+}
+
+test "VOX-026 a microphone that is pulled out gives way to the default one, and the person is told" {
+    let (p, s) = with_mira(begin_wide())
+    p.fake.plugged = plugged()
+    p.wait(3_000)
+    p.app.s.core.calls.setup.microphone = "usb"
+    p.fake.plugged = app.base.CallDevices { list: [plugged().list[0].clone()] }
+    p.fake.done.clear()
+    p.wait(3_000)
+    assert p.says("Mikrofon getrennt. Das Standardgerät wird verwendet.")
+    // It comes back, and the call takes it again.
+    p.fake.plugged = plugged()
+    p.wait(3_000)
+    assert p.fake.done.any { x => x is .Call(.Tune { setup, reopen }) && reopen && setup.microphone == "usb" }
+    // The last one goes, and the call goes on.
+    p.fake.plugged = app.base.CallDevices {}
+    p.wait(3_000)
+    assert p.says("Mikrofon getrennt. Du hörst weiter zu.") && p.app.s.core.calls.here.is_some()
+}
+
 test "VOX-070 a browser without device names offers to ask for them" {
     let (p, s) = with_mira(begin_wide())
     p.fake.plugged = app.base.CallDevices { list: [app.base.CallDevice { kind: .Microphone, key: "x", name: "" }], named: false }

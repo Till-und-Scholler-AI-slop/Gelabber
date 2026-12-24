@@ -95,7 +95,7 @@ fn shot(s: State, c: app.base.Core, x: app.base.Shot, small: bool, mut b: view.B
     let name = c.person(user)
     let title = if x.source is .Live { lang.pictures.live_of(c.language, name) } else { lang.pictures.camera_of(c.language, name) }
     let look = if small { "shot-small" } else if c.shape is .Phone && x.source is .Live && x.seat != 0 && plays(c, x) { "shot-phone" } else { "shot-box" }
-    b.enter(view.Node { kind: .Item, look: if loud(c, x) { "$look-loud" } else { look.clone() }, key: shot_key(x), label: title.clone() })
+    b.enter(view.Node { kind: .Item, look: if loud(c, x) { "$look-loud" } else { look.clone() }, key: shot_key(x), label: title.clone(), on: if x.seat == 0 || !plays(c, x) { [] } else { [b.opens(.Context, more_key(x))] } })
     if plays(c, x) {
         b.leaf(view.Node { kind: .Stream, look: "shot", key: 1, href: x.name(), label: title.clone(), flags: view.QUIET })
         if !small { late_words(s, c, x, mut b) }
@@ -116,6 +116,9 @@ fn shot(s: State, c: app.base.Core, x: app.base.Shot, small: bool, mut b: view.B
     b.leave()
 }
 
+/// The pane with everything about the person of a picture.
+fn more_key(x: app.base.Shot) -> u64 { view.mix(shot_key(x), 3) | 1 }
+
 fn shot_tools(s: State, c: app.base.Core, x: app.base.Shot, user: model.Id<model.User>, title: str, small: bool, mut b: view.Build<Msg>) {
     b.el(.Row, "shot-tools") { mut b =>
         if small { kit.button(mut b, kit.Button { label: "${c.t(lang.pictures.FRONT)}: $title", icon: "expand", words: false, small: true }, Msg.Scene(.Front(x))) }
@@ -123,8 +126,11 @@ fn shot_tools(s: State, c: app.base.Core, x: app.base.Shot, user: model.Id<model
         if !small && !(c.shape is .Phone) { kit.button(mut b, kit.Button { label: "${c.t(if pinned { lang.pictures.UNPIN } else { lang.pictures.PIN })}: $title", icon: "pin", words: false, small: true }, Msg.Scene(if pinned { .Unpin } else { .Pin(x) })) }
         let mine = x.seat == 0
         if !mine && (x.source is .Camera || plays(c, x)) {
-            kit.menu_button(mut b, kit.Button { label: lang.pictures.more_of(c.language, title), icon: "more", words: false, small: true }, view.mix(shot_key(x), 3) | 1) { mut b =>
-                if x.source is .Live { kit.menu_item(mut b, "eye-off", c.t(lang.pictures.UNWATCH), false, Msg.Scene(.Unwatch(x.seat))) } else { kit.menu_item(mut b, "camera-off", c.t(lang.pictures.HIDE_CAMERA), false, Msg.Scene(.Hide { user, hide: true })) }
+            kit.popover_button(mut b, kit.Button { label: lang.pictures.more_of(c.language, title), icon: "more", words: false, small: true }, more_key(x)) { mut b =>
+                if x.source is .Live && plays(c, x) { kit.button(mut b, kit.Button { label: c.t(lang.pictures.UNWATCH), icon: "eye-off", small: true, wide: true }, Msg.Scene(.Unwatch(x.seat))) }
+                let .Some(id) = c.calls.place() else { return }
+                let .Some(room) = c.room_at(id) else { return }
+                for p in c.present(id) { if p.user == user { person(c, room, p, more_key(x), mut b) } }
             }
         }
     }
@@ -167,16 +173,16 @@ fn card(c: app.base.Core, room: model.Room, p: app.base.Present, mut b: view.Bui
 /// The camera in the bar of the call.
 fn eye(c: app.base.Core, mut b: view.Build<Msg>) {
     let on = c.calls.pictures.camera.is_on()
-    kit.button(mut b, kit.Button { label: c.t(if on { lang.pictures.CAMERA_OFF } else { lang.pictures.CAMERA_ON }), tone: if on { .Main } else { .Quiet }, icon: "camera", words: c.shape is .Wide, word: c.t(lang.pictures.CAMERA), flags: if c.calls.pictures.camera.opening && on { view.BUSY } else { 0 } }, Msg.Scene(.Camera))
+    kit.button(mut b, kit.Button { label: c.t(if on { lang.pictures.CAMERA_OFF } else { lang.pictures.CAMERA_ON }), tone: if on { .Main } else { .Quiet }, icon: "camera", words: is_roomy(c), word: c.t(lang.pictures.CAMERA), flags: if c.calls.pictures.camera.opening && on { view.BUSY } else { 0 } }, Msg.Scene(.Camera))
 }
 
 fn screen(c: app.base.Core, mut b: view.Build<Msg>) {
     let p: view app.base.Pictures = c.calls.pictures
     if !p.live.is_on() {
-        kit.button(mut b, kit.Button { label: c.t(lang.pictures.LIVE), icon: "screen", words: c.shape is .Wide }, Msg.Scene(.Live))
+        kit.button(mut b, kit.Button { label: c.t(lang.pictures.LIVE), icon: "screen", words: is_roomy(c) }, Msg.Scene(.Live))
         return
     }
-    kit.menu_button(mut b, kit.Button { label: c.t(lang.pictures.LIVE_MENU), tone: .Main, icon: "screen", words: c.shape is .Wide }, 0x11FE) { mut b =>
+    kit.menu_button(mut b, kit.Button { label: c.t(lang.pictures.LIVE_MENU), tone: .Main, icon: "screen", words: is_roomy(c) }, 0x11FE) { mut b =>
         kit.menu_item(mut b, "screen", c.t(lang.pictures.LIVE_SWITCH), false, Msg.Scene(.LiveSwitch))
         kit.menu_row(mut b, kit.Item { icon: "ears", label: c.t(lang.pictures.LIVE_SOUND), on: .Some(wants_sound(c)) }, Msg.Scene(.LiveSound))
         kit.menu_row(mut b, kit.Item { icon: "eye", label: c.t(lang.pictures.LIVE_SHARP), on: .Some(p.look.sharp) }, Msg.Scene(.LiveSharp))
@@ -191,6 +197,8 @@ pub fn draw_tools(s: State, c: app.base.Core, room: model.Id<model.Room>, mut b:
     let look = c.calls.pictures.look
     let all = shots(s.stage, c)
     let phone = c.shape is .Phone
+    // The page of the call has no bar on a phone.
+    if phone { line_button(c, mut b) }
     kit.menu_button(mut b, kit.Button { label: c.t(lang.pictures.VIEW), tone: .Bare, icon: "tiles", words: false }, 0x7135) { mut b =>
         if !phone && !all.is_empty() {
             let now = view_of(s.stage, c, all)

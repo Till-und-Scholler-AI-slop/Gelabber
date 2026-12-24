@@ -1,0 +1,200 @@
+/// Takes out of the microphone what the loudspeaker plays, for systems that do not do it themselves.
+///
+/// A filter per 10 ms of the way from the loudspeaker to the microphone, in the frequency domain, learns that way. Each
+/// bin steps as far as it doubts itself against what else is heard (the Kalman filter of Enzner and Vary, 2006), so a
+/// voice in the room does not unlearn it, and nobody has to detect one. What the filter leaves is turned down where it
+/// follows the loudspeaker.
+namespace dsp
+
+/// Blocks from the moment a sample is played to the end of its echo: the way through the system and the room.
+priv const TAIL: u64 = 24
+/// How much of a way is still true a block later. The rest is doubted again, because people and headsets move.
+priv const STAYS: f32 = 0.995
+/// The doubt about a way of which nothing is known.
+priv const FRESH: f32 = 0.03
+/// The quietest a bin gets that holds nothing but echo.
+priv const FLOOR: f32 = 0.02
+
+pub struct Echo {
+    priv fft: Rfft
+    priv window: Vec<f32>
+    /// The last two blocks that were played.
+    priv far: Vec<f32>
+    /// Their spectra for each block of the tail, the newest at `at`.
+    priv far_re: Vec<f32>
+    priv far_im: Vec<f32>
+    priv at: u64
+    /// The way as learned, and how much of it is doubted.
+    priv way_re: Vec<f32>
+    priv way_im: Vec<f32>
+    priv doubt: Vec<f32>
+    /// How loud everything is in each bin that the way does not explain.
+    priv near: Vec<f32>
+    priv step: Vec<f32>
+    priv sum_re: Vec<f32>
+    priv sum_im: Vec<f32>
+    priv left_re: Vec<f32>
+    priv left_im: Vec<f32>
+    priv wave: Vec<f32>
+    priv still: u64
+    /// Powers of the microphone before and after, over some blocks.
+    priv before: f32
+    priv after: f32
+    priv rest: Rest
+}
+
+/// What turns down the rest of the echo.
+priv struct Rest {
+    history: Vec<f32>
+    echo_history: Vec<f32>
+    tail: Vec<f32>
+    echo: Vec<f32>
+    /// Powers of what is left and of the echo, slowly followed, and how much one moves with the other.
+    left_mean: Vec<f32>
+    echo_mean: Vec<f32>
+    both: f32
+    alone: f32
+    gains: Vec<f32>
+}
+
+pub fn Echo.new() -> Echo {
+    Echo {
+        fft: Rfft.new()
+        window: [std.f64.sin(std.f64.PI * (i.to_f64() + 0.5) / FFT_SIZE.to_f64()).to_f32() for i in 0..FFT_SIZE]
+        far: zeros(FFT_SIZE), far_re: zeros(TAIL * BINS), far_im: zeros(TAIL * BINS), at: 0
+        way_re: zeros(TAIL * BINS), way_im: zeros(TAIL * BINS), doubt: Vec.filled(TAIL * BINS, FRESH)
+        near: Vec.filled(BINS, 1e-9f32), step: zeros(BINS)
+        sum_re: zeros(BINS), sum_im: zeros(BINS), left_re: zeros(BINS), left_im: zeros(BINS), wave: zeros(FFT_SIZE), still: 0, before: 0.0, after: 0.0
+        rest: Rest {
+            history: zeros(BLOCK), echo_history: zeros(BLOCK), tail: zeros(BLOCK), echo: zeros(BLOCK)
+            left_mean: zeros(BINS), echo_mean: zeros(BINS), both: 0.0, alone: 1e-12, gains: Vec.filled(BINS, 1.0f32)
+        }
+    }
+}
+
+priv fn zeros(n: u64) -> Vec<f32> { Vec.filled(n, 0.0) }
+
+/// Cleans 480 samples of the microphone in place. `played` is what the loudspeaker got while they were recorded, or a
+/// while before. What comes out is 10 ms old.
+@budget(max_heap_allocs: 0)
+pub fn Echo.process(mut e: Echo, played: [f32], mut mic: [f32]) requires played.len() == BLOCK && mic.len() == BLOCK {
+    for i in 0..BLOCK {
+        e.far[i] = e.far[BLOCK + i]
+        e.far[BLOCK + i] = played[i]
+    }
+    // Nothing was played for the length of the tail: there is no echo, and nothing to learn.
+    e.still = if dot(played, played, BLOCK) < 1e-10 { e.still + 1 } else { 0 }
+    let silent = e.still > TAIL
+    e.at = (e.at + TAIL - 1) % TAIL
+    let row = e.at * BINS
+    e.fft.forward(e.far, mut e.far_re.items.slice_mut(row, row + BINS), mut e.far_im.items.slice_mut(row, row + BINS))
+    if silent { for i in 0..BLOCK { e.rest.echo[i] = 0.0 } } else { e.learn(mut mic) }
+    e.finish(mut mic)
+}
+
+/// Takes the echo out and learns from what is left.
+@overflow(wrap)
+priv fn Echo.learn(mut e: Echo, mut mic: [f32]) {
+    for k in 0..BINS {
+        e.sum_re[k] = 0.0
+        e.sum_im[k] = 0.0
+        e.step[k] = 0.0
+    }
+    for p in 0..TAIL {
+        let x = (e.at + p) % TAIL * BINS
+        weigh(e.far_re[x..x + BINS], e.far_im[x..x + BINS], e.way_re[p * BINS..(p + 1) * BINS], e.way_im[p * BINS..(p + 1) * BINS], e.doubt[p * BINS..(p + 1) * BINS], mut e.sum_re, mut e.sum_im, mut e.step)
+    }
+    e.fft.inverse(e.sum_re, e.sum_im, mut e.wave)
+    e.before = 0.9 * e.before + 0.1 * dot(mic, mic, BLOCK)
+    for i in 0..BLOCK {
+        e.rest.echo[i] = e.wave[BLOCK + i]
+        mic[i] = mic[i] - e.wave[BLOCK + i]
+        e.wave[i] = 0.0
+        e.wave[BLOCK + i] = mic[i]
+    }
+    e.after = 0.9 * e.after + 0.1 * dot(mic, mic, BLOCK)
+    // What is taken out makes it louder: the way is another one now.
+    if e.after > 1.2 * e.before + 1e-9 {
+        for i in 0..TAIL * BINS { e.doubt[i] = FRESH }
+        e.before = e.after
+    }
+    e.fft.forward(e.wave, mut e.left_re, mut e.left_im)
+    for k in 0..BINS {
+        let loud = e.left_re[k] * e.left_re[k] + e.left_im[k] * e.left_im[k]
+        e.near[k] = 0.9 * e.near[k] + 0.1 * loud
+        e.step[k] = 1.0 / (0.5 * e.step[k] + e.near[k] + 1e-14)
+    }
+    for p in 0..TAIL {
+        let x = (e.at + p) % TAIL * BINS
+        let w = p * BINS
+        correct(e.far_re[x..x + BINS], e.far_im[x..x + BINS], e.left_re, e.left_im, e.step, mut e.way_re.items.slice_mut(w, w + BINS), mut e.way_im.items.slice_mut(w, w + BINS), mut e.doubt.items.slice_mut(w, w + BINS))
+        // A block of the way is 10 ms long; the other half of the transform only holds what wrapped around.
+        e.fft.inverse(e.way_re[w..w + BINS], e.way_im[w..w + BINS], mut e.wave)
+        for i in BLOCK..FFT_SIZE { e.wave[i] = 0.0 }
+        e.fft.forward(e.wave, mut e.way_re.items.slice_mut(w, w + BINS), mut e.way_im.items.slice_mut(w, w + BINS))
+    }
+}
+
+/// Adds the echo of one block of the tail, and what its doubt weighs.
+@overflow(wrap)
+priv fn weigh(xr: [f32], xi: [f32], wr: [f32], wi: [f32], doubt: [f32], mut re: [f32], mut im: [f32], mut step: [f32]) {
+    for k in 0..BINS {
+        re[k] = re[k] + xr[k] * wr[k] - xi[k] * wi[k]
+        im[k] = im[k] + xr[k] * wi[k] + xi[k] * wr[k]
+        step[k] = step[k] + doubt[k] * (xr[k] * xr[k] + xi[k] * xi[k])
+    }
+}
+
+@overflow(wrap)
+priv fn correct(xr: [f32], xi: [f32], er: [f32], ei: [f32], step: [f32], mut wr: [f32], mut wi: [f32], mut doubt: [f32]) {
+    for k in 0..BINS {
+        let by = doubt[k] * step[k]
+        wr[k] = wr[k] + by * (xr[k] * er[k] + xi[k] * ei[k])
+        wi[k] = wi[k] + by * (xr[k] * ei[k] - xi[k] * er[k])
+        let sure = 1.0 - 0.5 * by * (xr[k] * xr[k] + xi[k] * xi[k])
+        doubt[k] = STAYS * STAYS * sure * doubt[k] + (1.0 - STAYS * STAYS) * (wr[k] * wr[k] + wi[k] * wi[k]) + 1e-12
+    }
+}
+
+/// Turns down the bins in which the rest moves with the echo.
+@overflow(wrap)
+priv fn Echo.finish(mut e: Echo, mut mic: [f32]) {
+    for i in 0..BLOCK {
+        e.wave[i] = e.rest.echo_history[i] * e.window[i]
+        e.wave[BLOCK + i] = e.rest.echo[i] * e.window[BLOCK + i]
+        e.rest.echo_history[i] = e.rest.echo[i]
+    }
+    e.fft.forward(e.wave, mut e.sum_re, mut e.sum_im)
+    for i in 0..BLOCK {
+        e.wave[i] = e.rest.history[i] * e.window[i]
+        e.wave[BLOCK + i] = mic[i] * e.window[BLOCK + i]
+        e.rest.history[i] = mic[i]
+    }
+    e.fft.forward(e.wave, mut e.left_re, mut e.left_im)
+    let both: f32 = 0.0
+    let alone: f32 = 0.0
+    for k in 0..BINS {
+        let left = e.left_re[k] * e.left_re[k] + e.left_im[k] * e.left_im[k]
+        let echo = e.sum_re[k] * e.sum_re[k] + e.sum_im[k] * e.sum_im[k]
+        both = both + (left - e.rest.left_mean[k]) * (echo - e.rest.echo_mean[k])
+        alone = alone + (echo - e.rest.echo_mean[k]) * (echo - e.rest.echo_mean[k])
+        e.rest.left_mean[k] = 0.8 * e.rest.left_mean[k] + 0.2 * left
+        e.rest.echo_mean[k] = 0.8 * e.rest.echo_mean[k] + 0.2 * echo
+    }
+    e.rest.both = 0.98 * e.rest.both + 0.02 * both
+    e.rest.alone = 0.98 * e.rest.alone + 0.02 * alone
+    let leaks = std.num.clamp(e.rest.both / (e.rest.alone + 1e-20), 0.003, 1.0)
+    for k in 0..BINS {
+        let left = std.num.max(e.rest.left_mean[k], e.left_re[k] * e.left_re[k] + e.left_im[k] * e.left_im[k])
+        let echo = e.sum_re[k] * e.sum_re[k] + e.sum_im[k] * e.sum_im[k]
+        let want = std.num.max(FLOOR, 1.0 - 2.0 * leaks * std.num.max(echo, e.rest.echo_mean[k]) / (left + 1e-14))
+        e.rest.gains[k] = if want < e.rest.gains[k] { want } else { 0.6 * e.rest.gains[k] + 0.4 * want }
+        e.left_re[k] = e.left_re[k] * e.rest.gains[k]
+        e.left_im[k] = e.left_im[k] * e.rest.gains[k]
+    }
+    e.fft.inverse(e.left_re, e.left_im, mut e.wave)
+    for i in 0..BLOCK {
+        mic[i] = e.rest.tail[i] + e.wave[i] * e.window[i]
+        e.rest.tail[i] = e.wave[BLOCK + i] * e.window[BLOCK + i]
+    }
+}

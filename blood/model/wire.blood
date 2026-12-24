@@ -111,6 +111,10 @@ pub struct Start {
     operator: Option<Operator.Start> = .None
 }
 
+/// The body of an answer over HTTP when the server failed. The operator finds the same digits in the log.
+@derive(Eq, Show, std.Json)
+pub struct Failure { reference: str }
+
 /// Why the server did not do it. A client has a text for each.
 @derive(Eq, Show, std.Json)
 pub enum Refusal {
@@ -128,6 +132,9 @@ pub enum Refusal {
     /// Another device changed it since this one read it.
     Stale
     Account(Account.No)
+    Operator(Operator.No)
+    /// An operator blocked the server. Leaving it is all that is left.
+    Blocked(Bar)
     File(File.Problem)
     Bad { field: Field, why: Why }
     /// The server failed. Trying again may help.
@@ -160,6 +167,7 @@ pub enum Field {
     Uses
     Reason
     End
+    Note
     Limit
     Setting(Setting)
     Theme

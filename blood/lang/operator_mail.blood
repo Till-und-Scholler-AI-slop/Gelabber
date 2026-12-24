@@ -49,3 +49,82 @@ pub fn feedback_reply(base: str, instance: str, kind: model.Feedback.Kind, sent_
         "die Betreiber von $instance haben auf dein Feedback vom ${at.date(.German)} (${k.de}) geantwortet:\n\n$text\n\nAuf diese Mail kannst du nicht antworten: Mails an diese Adresse kommen nicht an. Wenn du noch etwas sagen möchtest, schick neues Feedback über das Formular:\n\n$base/de/feedback"
         "The operators of $instance have replied to your feedback of ${at.date(.English)} (${k.en}):\n\n$text\n\nYou cannot reply to this email: mail sent to this address does not arrive. If you want to add something, send new feedback through the form:\n\n$base/en/feedback")
 }
+
+/// What an operator did to somebody. The server is named by its name.
+pub enum Measure { Disabled, Blocked { server: str }, Delisted { server: str } }
+
+priv fn Measure.said(m: Measure) -> lang.Text {
+    match m {
+        .Disabled => lang.Text { de: "Dein Konto ist gesperrt.", en: "Your account is disabled." }
+        .Blocked { server } => lang.Text { de: "Dein Server „$server“ ist gesperrt. Mitglieder sehen nur noch diesen Hinweis.", en: "Your server ‘$server’ is blocked. Its members see only this notice." }
+        .Delisted { server } => lang.Text { de: "Dein Server „$server“ steht nicht mehr im Verzeichnis. Auf dem Server selbst ändert sich nichts.", en: "Your server ‘$server’ is no longer in the directory. Nothing changes on the server itself." }
+    }
+}
+
+priv fn term(until_ms: Option<i64>) -> lang.Text {
+    match until_ms {
+        .None => lang.Text { de: "Ein Ende ist nicht festgelegt.", en: "No end has been set." }
+        .Some(ms) => {
+            let at = lang.Moment.at(ms, 0)
+            lang.Text { de: "Das gilt bis ${at.full(.German)} (UTC).", en: "This lasts until ${at.full(.English)} (UTC)." }
+        }
+    }
+}
+
+/// The same as an official message, in the language of its reader.
+pub fn measure_message(l: model.Language, m: Measure, bar: model.Bar) -> str {
+    let why = match l { .German => "Grund", .English => "Reason" }
+    "${m.said().to(l)}\n\n$why: ${bar.why}\n\n${term(bar.until_ms).to(l)}"
+}
+
+/// `contact` is where somebody can object.
+pub fn measure(instance: str, m: Measure, bar: model.Bar, contact: str) -> lang.Letter {
+    let title = match m {
+        .Disabled => lang.Text { de: "Dein Gelabber-Konto ist gesperrt", en: "Your Gelabber account is disabled" }
+        .Blocked { .. } => lang.Text { de: "Dein Server bei Gelabber ist gesperrt", en: "Your server on Gelabber is blocked" }
+        .Delisted { .. } => lang.Text { de: "Dein Server steht nicht mehr im Verzeichnis", en: "Your server is no longer in the directory" }
+    }
+    let why = quote(bar.why)
+    lang.Letter.new(title
+        "die Betreiber von $instance haben etwas entschieden, das dich betrifft: ${m.said().de}\n\nGrund:\n$why\n\n${term(bar.until_ms).de}\n\nBist du damit nicht einverstanden? Dann wende dich an: $contact"
+        "The operators of $instance have made a decision that concerns you: ${m.said().en}\n\nReason:\n$why\n\n${term(bar.until_ms).en}\n\nDo you disagree? Then contact: $contact")
+}
+
+pub fn codes_off(base: str, instance: str, contact: str) -> lang.Letter {
+    lang.Letter.new(lang.Text { de: "Zwei-Faktor-Anmeldung ausgeschaltet", en: "Two-factor sign-in switched off" }
+        "ein Betreiber von $instance hat die Zwei-Faktor-Anmeldung deines Gelabber-Kontos ausgeschaltet. Zum Anmelden reicht jetzt dein Passwort. Du kannst sie unter Einstellungen → Sicherheit wieder einschalten:\n\n$base/settings/security\n\nHast du nicht darum gebeten? Dann ändere dein Passwort und wende dich an: $contact"
+        "An operator of $instance switched off two-factor sign-in for your Gelabber account. Your password alone now signs you in. You can switch it on again under Settings → Security:\n\n$base/settings/security\n\nDidn't ask for this? Then change your password and contact: $contact")
+}
+
+/// To the new owner of a server, or to the one before.
+pub fn server_moved(base: str, instance: str, server: str, yours: bool, contact: str) -> lang.Letter {
+    if yours {
+        return lang.Letter.new(lang.Text { de: "Dir gehört jetzt ein Server bei Gelabber", en: "You now own a server on Gelabber" }
+            "ein Betreiber von $instance hat dir den Server „$server“ übergeben. Du kannst ihn jetzt einstellen, weitergeben oder löschen:\n\n$base\n\nFragen dazu beantwortet: $contact"
+            "An operator of $instance handed the server ‘$server’ to you. You can now change its settings, hand it on or delete it:\n\n$base\n\nFor questions, contact: $contact")
+    }
+    lang.Letter.new(lang.Text { de: "Dein Server bei Gelabber gehört jetzt jemand anderem", en: "Your server on Gelabber now belongs to someone else" }
+        "ein Betreiber von $instance hat deinen Server „$server“ einem anderen Mitglied übergeben. Du bleibst Mitglied.\n\nBist du damit nicht einverstanden? Dann wende dich an: $contact"
+        "An operator of $instance handed your server ‘$server’ to another member. You are still a member.\n\nDo you disagree? Then contact: $contact")
+}
+
+pub fn invited(instance: str, link: str, until_ms: Option<i64>) -> lang.Letter {
+    let (de, en) = match until_ms {
+        .None => ("Der Link gilt für ein Konto.", "The link is for one account.")
+        .Some(ms) => {
+            let at = lang.Moment.at(ms, 0)
+            ("Der Link gilt für ein Konto und bis ${at.full(.German)} (UTC).", "The link is for one account and works until ${at.full(.English)} (UTC).")
+        }
+    }
+    lang.Letter.new(lang.Text { de: "Einladung zu Gelabber", en: "Invitation to Gelabber" }
+        "du bist eingeladen, auf $instance ein Gelabber-Konto anzulegen. Gelabber ist eine App für Gespräche in Text, Sprache und Bild. Öffne diesen Link:\n\n$link\n\n$de\n\nErwartest du keine Einladung? Dann ignoriere diese Mail."
+        "You are invited to create a Gelabber account on $instance. Gelabber is an app for text, voice and video. Open this link:\n\n$link\n\n$en\n\nNot expecting an invitation? Then ignore this email.")
+}
+
+/// To an operator: so many reports wait.
+pub fn reports_wait(base: str, instance: str, n: i64) -> lang.Letter {
+    let (de, en) = if n == 1 { ("wartet eine Meldung", "One report is waiting") } else { ("warten $n Meldungen", "$n reports are waiting") }
+    lang.Letter.new(lang.Text { de: "Neue Meldung bei Gelabber", en: "New report on Gelabber" }
+        "auf $instance $de. Ansehen und bearbeiten:\n\n$base/operator/reports\n\nDiese Mails kannst du in der Übersicht des Betriebs ausschalten."
+        "$en on $instance. View and handle:\n\n$base/operator/reports\n\nYou can switch off these emails in the overview of the operator area.")
+}
