@@ -403,6 +403,10 @@ the scenes `parts`, `parts-menu`, `parts-select`, `parts-ask` and `parts-card`.
   Teach `app/fake` your commands. Then add a scene to `app/play/scenes.blood` and look at it:
   `tools/web.sh demo && tools/build.sh tools.shot.main && tools/shot.sh /tmp/pictures my-scene`.
 - **Real browsers and programs:** `tools/web-test.sh` for a change in `host/web/site/dom.js`, `tools/live.sh` for both clients at the real server.
+- **Pictures of a call** are nodes of kind `.Stream` whose `href` is `Shot.name()`, such as `12 Live`; the seat 0 is our own. In the page
+  `pictures.js` fills them. In the window the thread of the call hangs the newest frame of each on `host.call.Wall`, `Client.hang` takes it
+  into a slot of the window, and `Client.measure` tells the thread which pictures have a box and how large. Our own camera and Live are
+  opened by `host/call/studio.blood`, which `media.host.Fake` tests without a device.
 - **Calls in tests** never open a device. A page needs `globalThis.gelabberSynthetic` before it loads (`host/web/test/site.mjs` and
   `live.mjs` set it), the desktop program `GELABBER_SYNTHETIC=1`: a voice out of numbers speaks then. In `app/play` the fake is the
   engine: `fake.sit`, `fake.speaks`, `fake.hold_calls`.

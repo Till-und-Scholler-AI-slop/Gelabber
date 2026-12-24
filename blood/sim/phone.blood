@@ -55,8 +55,9 @@ fn Device.dial(mut d: Device, order: app.base.CallOrder) needs { Air } {
             if reopen { d.phones[0].client.open_sound(host.call.voice(setup), std.sys.Clock.now()) }
         }
         .Devices { .. } => d.inputs.push(.Call(.Devices { devices: host.call.devices() }))
-        .Camera { .. } | .Live { .. } => { if host.call.declines(order) is .Some(no) { d.inputs.push(.Call(no)) } }
-        // Tests of the microphone and moving pictures are the matter of `media.sim`.
+        // Moving pictures are the matter of `media.sim`; nothing here opens a camera or a screen.
+        .Camera { want: .Some(_), .. } => d.inputs.push(.Call(.Camera { shows: .None, why: .Some(.Broken) }))
+        .Live { want: .Some(_), .. } => d.inputs.push(.Call(.Live { shows: .None, why: .Some(.Broken) }))
         _ => if d.is_calling() { host.call.simple(mut d.phones[0].client.engine, order) }
     }
 }

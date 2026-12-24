@@ -1,53 +1,19 @@
 namespace app.accounts
 
-/// The page of somebody who is not signed in.
+const APP_PAGE: str = "https://github.com/Till-und-Scholler-AI-slop/Gelabber/releases/latest"
+
+/// The card that stands in place of the app.
 pub fn draw(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
     b.enter(view.Node { kind: .Main, look: "enter" })
-    b.el(.Col, "enter-card") { mut b =>
-        b.words(.Heading, "enter-title", lang.APP)
-        let on = b.on(.Submit, Msg.Enter)
-        b.enter(view.Node { kind: .Form, look: "form", key: if s.register { 2 } else { 1 }, label: c.t(if s.register { lang.accounts.REGISTER } else { lang.accounts.SIGN_IN }), on: [on] })
-        fields(s, c, mut b)
-        if note(s, c) is .Some(text) {
-            b.enter(view.Node { kind: .Alert, look: "error" })
-            kit.icon(mut b, "warning", 16)
-            b.words(.Para, "grow", text)
-            b.leave()
-        }
-        let label = c.t(if s.register { lang.accounts.REGISTER } else { lang.accounts.SIGN_IN })
-        kit.button(mut b, kit.Button { label, tone: .Main, wide: true, flags: view.SENDS | (if s.busy { view.BUSY } else { 0 }) }, Msg.Enter)
-        b.leave()
-        b.el(.Row, "enter-other") { mut b =>
-            b.words(.Para, "", c.t(if s.register { lang.accounts.HAVE_ACCOUNT } else { lang.accounts.NO_ACCOUNT }))
-            kit.button(mut b, kit.Button { label: c.t(if s.register { lang.accounts.SIGN_IN } else { lang.accounts.REGISTER }), tone: .Bare, small: true }, Msg.Switch)
-        }
-    }
+    b.part({ move x => Msg.Door(move x) }) { mut b => draw_door(s.door, c, mut b) }
+    if s.adding { kit.button(mut b, kit.Button { label: c.t(lang.BACK), tone: .Bare, icon: "back" }, Msg.NoAdd) }
     b.el(.Row, "enter-end") { mut b =>
         kit.button(mut b, kit.Button { label: other_language(c), tone: .Bare, small: true, icon: "language" }, Msg.Language)
         kit.button(mut b, kit.Button { label: other_mode(c), tone: .Bare, small: true, icon: if c.is_dark() { "light" } else { "dark" } }, Msg.Dark)
+        if s.door.sight is .Some(x) { for p in x.pages { page_link(c, p, mut b) } }
+        if c.browser && !c.coarse && c.system != "android" { link(mut b, c.t(lang.accounts.TO_APP), APP_PAGE) }
     }
     b.leave()
-}
-
-fn fields(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
-    kit.field(mut b, kit.Field { label: c.t(lang.accounts.EMAIL), value: s.email.clone(), fill: "email", error: wrong(s, c, .Email), flags: view.AUTOFOCUS }, Msg.Email { text: "" })
-    if s.register {
-        kit.field(mut b, kit.Field { label: c.t(lang.accounts.NAME), value: s.name.clone(), fill: "name", hint: c.t(lang.accounts.NAME_HINT), error: wrong(s, c, .Name), key: 11 }, Msg.Name { text: "" })
-        kit.field(mut b, kit.Field { label: c.t(lang.accounts.USERNAME), value: s.username.clone(), fill: "nickname", hint: c.t(lang.accounts.USERNAME_HINT), error: wrong(s, c, .Username), key: 12 }, Msg.Username { text: "" })
-    }
-    let fill = if s.register { "new-password" } else { "current-password" }
-    kit.field(mut b, kit.Field { label: c.t(lang.accounts.PASSWORD), value: s.password.clone(), fill, hint: if s.register { c.t(lang.accounts.PASSWORD_HINT) } else { "" }, error: wrong(s, c, .Password), flags: view.SECRET, key: 13 }, Msg.Password { text: "" })
-}
-
-/// The sentence under `field`, if it is the one that is wrong.
-fn wrong(s: State, c: app.base.Core, field: model.Field) -> Option<str> {
-    if s.wrong is .Some(r) && r is .Bad { field: f, .. } && f == field { .Some(lang.refusal(c.language, r)) } else { .None }
-}
-
-/// What is wrong with no single field.
-fn note(s: State, c: app.base.Core) -> Option<str> {
-    if s.offline { return .Some(c.t(lang.OFFLINE)) }
-    match s.wrong { .None | .Some(.Bad { field: .Email | .Password | .Name | .Username, .. }) => .None, .Some(r) => .Some(lang.refusal(c.language, r)) }
 }
 
 fn other_language(c: app.base.Core) -> str { match c.language { .German => lang.accounts.ENGLISH.clone(), .English => lang.accounts.GERMAN.clone() } }
@@ -63,7 +29,7 @@ pub fn draw_me(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
             b.words(.Para, "me-user", "@${me.username}")
         }
         kit.badge(mut b, news(c).to_u64(), c.t(lang.accounts.NEWS))
-        if !c.newer.is_empty() { kit.button(mut b, kit.Button { label: lang.desktop.newer(c.language, c.newer), tone: .Bare, icon: "download", words: false }, Msg.Go(.Settings { of: .You, section: "app" })) }
+        if !c.newer.is_empty() { kit.button(mut b, kit.Button { label: lang.desktop.newer(c.language, c.newer), tone: .Bare, icon: "download", words: false }, Msg.Visit(.Settings { of: .You, section: "app" })) }
         kit.button(mut b, kit.Button { label: c.t(lang.accounts.MINE), tone: .Bare, icon: "more", words: false, flags: if s.menu { view.EXPANDED } else { 0 } }, Msg.Menu)
     }
 }
@@ -77,16 +43,66 @@ fn news(c: app.base.Core) -> i64 {
 fn with_count(label: str, n: i64) -> str { if n == 0 { label.clone() } else if n > 99 { "$label (99+)" } else { "$label ($n)" } }
 
 pub fn draw_layers(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
-    if !s.menu { return }
+    if s.menu { account_menu(s, c, mut b) }
+    if s.leaving is .Some(l) { ask_out(s, l, c, mut b) }
+    if s.safe.deed is .Some(d) { b.part({ move x => Msg.Safe(move x) }) { mut b => deed(s.safe, d, c, mut b) } }
+}
+
+fn account_menu(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
     kit.menu(mut b, c.t(lang.accounts.MINE), Msg.Shut) { mut b =>
         kit.menu_item(mut b, "search", c.t(lang.shell.FINDER), false, Msg.Find)
         kit.menu_item(mut b, "settings", c.t(lang.settings.TITLE), false, Msg.Settings)
         if c.contact.feedback is .Some(_) {
-            kit.menu_row(mut b, kit.Item { icon: "chat", label: with_count(c.t(lang.contact.FEEDBACK), c.contact.feedback ?? 0) }, Msg.Go(.Settings { of: .You, section: "feedback" }))
+            kit.menu_row(mut b, kit.Item { icon: "chat", label: with_count(c.t(lang.contact.FEEDBACK), c.contact.feedback ?? 0) }, Msg.Visit(.Settings { of: .You, section: "feedback" }))
         }
-        if c.contact.official is .Some(_) { kit.menu_row(mut b, kit.Item { icon: "shield", label: with_count(c.t(lang.contact.FROM_OPERATORS), c.contact.unread) }, Msg.Go(.Official)) }
-        if c.operator is .Some(o) { kit.menu_row(mut b, kit.Item { icon: "server", label: with_count(c.t(lang.settings.OPERATOR), o.waiting.reports + o.waiting.feedback) }, Msg.Go(.Settings { of: .Operator, section: "" })) }
-        if !c.coarse { kit.menu_item(mut b, "keyboard", c.t(lang.shell.KEYS), false, Msg.Go(.Settings { of: .You, section: "keys" })) }
-        kit.menu_item(mut b, "sign-out", c.t(lang.accounts.SIGN_OUT), true, Msg.SignOut)
+        if c.contact.official is .Some(_) { kit.menu_row(mut b, kit.Item { icon: "shield", label: with_count(c.t(lang.contact.FROM_OPERATORS), c.contact.unread) }, Msg.Visit(.Official)) }
+        if c.operator is .Some(o) { kit.menu_row(mut b, kit.Item { icon: "server", label: with_count(c.t(lang.settings.OPERATOR), o.waiting.reports + o.waiting.feedback) }, Msg.Visit(.Settings { of: .Operator, section: "" })) }
+        if !c.coarse { kit.menu_item(mut b, "keyboard", c.t(lang.shell.KEYS), false, Msg.Visit(.Settings { of: .You, section: "keys" })) }
+        kit.menu_line(mut b)
+        for u in s.here {
+            if u.id == c.me { continue }
+            kit.menu_row(mut b, kit.Item { icon: "person", label: "${u.name} (@${u.username})", key: u.id.n.to_u64() }, Msg.Go(.To(u.id)))
+        }
+        let full = s.here.len() >= model.ACCOUNTS_MOST
+        kit.menu_row(mut b, kit.Item { icon: "plus", label: c.t(lang.accounts.ADD), flags: if full { view.DISABLED } else { 0 }, why: if full { c.t(lang.accounts.FULL) } else { "" }, key: 1 }, Msg.Add)
+        kit.menu_line(mut b)
+        kit.menu_row(mut b, kit.Item { icon: "sign-out", label: c.t(lang.accounts.SIGN_OUT), danger: true, key: 2 }, Msg.Go(.Out))
+        if s.here.len() > 1 { kit.menu_row(mut b, kit.Item { icon: "sign-out", label: c.t(lang.accounts.SIGN_OUT_ALL), danger: true, key: 3 }, Msg.Go(.AllOut)) }
     }
+}
+
+/// The question before a sign-out. It names what the person would lose.
+fn ask_out(s: State, l: Leaving, c: app.base.Core, mut b: view.Build<Msg>) {
+    let phone = c.shape is .Phone
+    let title = match l.to {
+        .Out => c.t(lang.accounts.SIGN_OUT_ASK)
+        .AllOut => c.t(lang.accounts.SIGN_OUT_ALL_ASK)
+        .To(user) => lang.accounts.switch_ask(c.language, name_of(s, user))
+    }
+    kit.dialog(mut b, phone, title, Msg.Shut) { mut b =>
+        if c.stakes.is_empty() { b.words(.Para, "dialog-text", c.t(lang.accounts.LOSES_NOTHING)) } else {
+            b.words(.Para, "dialog-text", c.t(lang.accounts.LOSES))
+            b.el(.List, "leave-list") { mut b => for x in c.stakes { b.words(.Item, "", x) } }
+        }
+        if l.failed { alert(mut b, c.t(lang.accounts.STILL_IN)) }
+        if !(l.to is .To(_)) { kit.check(mut b, kit.Check { label: c.t(lang.accounts.NOT_ASK), on: c.chose(QUIETLY, false), key: 4 }, Msg.Quietly) }
+        let label = if l.failed { c.t(lang.TRY_AGAIN) } else if l.to is .To(_) { c.t(lang.accounts.SWITCH_YES) } else { c.t(lang.accounts.SIGN_OUT) }
+        kit.dialog_end(mut b, phone, c.t(lang.CANCEL), Msg.Shut, kit.Button { label, tone: if c.stakes.is_empty() { .Main } else { .Danger }, flags: if l.busy { view.BUSY } else { 0 } }, Msg.GoNow)
+    }
+}
+
+fn name_of(s: State, user: model.Id<model.User>) -> str {
+    for u in s.here { if u.id == user { return u.name.clone() } }
+    ""
+}
+
+fn alert<M: std.Storable>(mut b: view.Build<M>, text: str) {
+    b.enter(view.Node { kind: .Alert, look: "error", key: 20 })
+    kit.icon(mut b, "warning", 16)
+    b.words(.Para, "grow", text)
+    b.leave()
+}
+
+pub fn draw_section(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
+    b.part({ move x => Msg.Safe(move x) }) { mut b => draw_safe(s.safe, c, mut b) }
 }

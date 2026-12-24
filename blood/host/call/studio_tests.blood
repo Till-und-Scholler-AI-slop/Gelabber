@@ -1,0 +1,186 @@
+/// The own camera and Live before the client of the call has them, with a machine out of numbers.
+namespace host.call
+
+const NOW: i64 = 1_000_000
+
+fn camera(air: bool, device: str = "") -> app.base.CallOrder { .Camera { want: .Some(app.base.CallCamera { device: device.clone() }), air } }
+fn live(id: u32, window: bool, sound: bool = true, lines: Option<u32> = .None) -> app.base.CallOrder {
+    .Live { want: .Some(app.base.CallLive { sound, lines, from: .Some(app.base.CallFrom { id, window }) }), pick: true }
+}
+
+/// Does what the thread beside the call does, and looks after the studio once.
+fn Studio.turn(mut s: Studio, now: i64 = NOW) needs { media.host.Devices, Wall } {
+    for w in std.mem.take(mut s.out.wants) {
+        match w {
+            .Model(_) => {}
+            .Camera { n, want } => s.found(.Camera { n, got: try open_camera(want), cameras: cameras() }, now)
+            .Screens { n } => s.found(.Screens { n, got: try screens() }, now)
+            .Screen { n, want, from } => s.found(.Screen { n, got: try open_screen(want, from) }, now)
+        }
+    }
+    s.tick(now)
+}
+
+/// What the client heard last, and forgets the rest.
+fn Studio.last(mut s: Studio) -> app.base.CallTold {
+    let all = std.mem.take(mut s.out.told)
+    assert !all.is_empty()
+    all[all.len() - 1].clone()
+}
+
+/// Which pictures hang on the wall now. The frames are dropped.
+fn on_wall() -> Vec<(str, bool)> needs { media.host.Devices, Wall } {
+    let out: Vec<(str, bool)> = []
+    for h in Wall.take() {
+        out.push((h.shot.name(), h.frame.is_some()))
+        if h.frame is .Some(f) { media.host.Devices.frame_drop(f) }
+    }
+    out
+}
+
+test "VOX-076 the desktop app shows the own camera to its person only, until they say yes" {
+    provide { media.host.Fake, Pins } {
+        let s = Studio {}
+        s.order(camera(false))
+        s.turn()
+        assert s.last() == .Camera { shows: .Some(app.base.CallShot { width: 1280, height: 720, rate: 30 }), why: .None }
+        assert on_wall() == [("0 Camera", true)] && s.out.hands.is_empty()
+        s.order(camera(true))
+        s.turn()
+        assert s.out.hands.len() == 1 && s.out.hands[0] is .Give { source: .Camera, open, .. } && open.width == 1280
+        assert s.last() is .Camera { shows: .Some(_), why: .None }
+    }
+}
+
+test "VOX-083 on the desktop another camera takes over with its first picture, and one that fails leaves the old one running" {
+    provide { media.host.Fake, Pins } {
+        let s = Studio {}
+        s.order(camera(true))
+        s.turn()
+        let .Some(first) = s.camera.open else { assert false }
+        s.order(camera(true, "not-there"))
+        s.turn()
+        assert s.last() is .Camera { shows: .Some(_), why: .Some(.NotFound) } && s.camera.open is .Some(x) && x.id == first.id
+        media.host.World.blind(true)
+        s.order(camera(true, "fake-camera"))
+        s.turn()
+        assert s.camera.open is .Some(x) && x.id == first.id
+        media.host.World.blind(false)
+        s.out.hands.clear()
+        s.turn()
+        assert s.camera.open is .Some(x) && x.id != first.id && s.out.hands.len() == 1 && s.out.hands[0] is .Give { .. }
+    }
+}
+
+test "VOX-084 a camera of the desktop that cannot be opened says why, and one that shows nothing is given up" {
+    provide { media.host.Fake, Pins } {
+        let s = Studio {}
+        media.host.World.forbid(true, false)
+        s.order(camera(false))
+        s.turn()
+        assert s.last() == .Camera { shows: .None, why: .Some(.Blocked) }
+        media.host.World.forbid(false, false)
+        s.order(.Camera { want: .Some(app.base.CallCamera { device: "", lines: .Some(2160) }), air: false })
+        s.turn()
+        // The machine out of numbers does every size, so only the wish is checked here.
+        assert s.last() is .Camera { shows: .Some(x), why: .None } && x.height == 2160
+        media.host.World.blind(true)
+        s.order(camera(false, "fake-camera"))
+        s.turn()
+        s.tick(NOW + FIRST_PICTURE)
+        assert s.last() is .Camera { shows: .Some(_), why: .Some(.Broken) }
+    }
+}
+
+test "while the system asks the person for the camera, the answer is waited for" {
+    provide { media.host.Fake, Pins } {
+        let s = Studio {}
+        media.host.World.forbid(true, true)
+        s.order(camera(false))
+        s.turn()
+        assert s.out.told.is_empty() && s.works()
+        media.host.World.forbid(false, false)
+        s.turn(NOW + ASK_AGAIN)
+        s.turn(NOW + ASK_AGAIN)
+        assert s.last() is .Camera { shows: .Some(_), why: .None }
+    }
+}
+
+test "a camera with a background that this program cannot draw stays dark" {
+    provide { media.host.Fake, Pins } {
+        let s = Studio {}
+        s.order(camera(true))
+        s.turn()
+        let _ = s.last()
+        s.order(.Look { settings: model.Picture.Settings { background: .Blur } })
+        assert s.last() == .Camera { shows: .None, why: .Some(.EffectBroken) } && s.camera.open is .None
+        s.order(camera(true))
+        s.turn()
+        assert s.camera.open is .None && s.out.wants.is_empty()
+    }
+}
+
+test "VOX-093 on the desktop a Live goes over to another window with its first picture, and stays where it was if that fails" {
+    provide { media.host.Fake, Pins } {
+        let s = Studio {}
+        s.order(live(1, false))
+        s.turn()
+        assert s.last() == .Live { shows: .Some(app.base.CallShot { width: 1920, height: 1080, rate: 30, sound: .On }), why: .None }
+        s.order(live(9, true))
+        s.turn()
+        assert s.last() is .Live { shows: .Some(x), why: .Some(.NotFound) } && x.width == 1920
+        s.out.hands.clear()
+        s.order(live(2, true))
+        s.turn()
+        assert s.last() is .Live { shows: .Some(x), why: .None } && x.width == 1440 && x.height == 1080
+        // One capture follows the other, and no end comes between.
+        assert s.out.hands.len() == 1 && s.out.hands[0] is .Give { source: .Live, .. }
+    }
+}
+
+test "VOX-096 the sound of a Live is switched on and off while it runs, without another start" {
+    provide { media.host.Fake, Pins } {
+        let s = Studio {}
+        s.order(live(1, false, false))
+        s.turn()
+        assert s.last() is .Live { shows: .Some(x), .. } && x.sound is .Off
+        let .Some(before) = s.live.open else { assert false }
+        s.out.hands.clear()
+        s.order(.Live { want: .Some(app.base.CallLive { sound: true }), pick: false })
+        assert s.last() is .Live { shows: .Some(x), .. } && x.sound is .On
+        assert s.out.hands.len() == 1 && s.out.hands[0] is .Sound { on: true, .. } && s.live.open is .Some(x) && x.id == before.id
+    }
+}
+
+test "the screens and windows are named before a Live starts, and a refusal says why" {
+    provide { media.host.Fake, Pins } {
+        let s = Studio {}
+        s.order(.Live { want: .Some(app.base.CallLive {}), pick: true })
+        s.turn()
+        assert s.last() is .Screens { screens } && [x.name.clone() for x in screens] == ["Fake display", "Fake window"]
+        assert s.live.open is .None
+        media.host.World.forbid(true, false)
+        s.order(.Live { want: .Some(app.base.CallLive {}), pick: true })
+        s.turn()
+        assert s.last() == .Live { shows: .None, why: .Some(.Blocked) }
+    }
+}
+
+test "a source that was closed before it opened is thrown away, and in the end nothing stays open" {
+    provide { media.host.Fake, Pins } {
+        let s = Studio {}
+        s.order(camera(false))
+        s.order(live(1, false))
+        s.order(.Camera { want: .None, air: false })
+        s.order(.Live { want: .None, pick: false })
+        s.turn()
+        assert s.camera.open is .None && s.live.open is .None && s.out.told.all({ t => t is .Cameras { .. } })
+        s.order(camera(false))
+        s.turn()
+        media.host.World.end_captures()
+        s.turn()
+        assert s.last() == .Camera { shows: .None, why: .Some(.Gone) }
+        let _ = on_wall()
+        assert media.host.World.left_open() == 0
+    }
+}

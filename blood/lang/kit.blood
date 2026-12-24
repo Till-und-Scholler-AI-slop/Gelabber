@@ -3,6 +3,7 @@ namespace lang.kit
 
 pub const SHOW_SECRET: lang.Text = lang.Text { de: "Passwort zeigen", en: "Show password" }
 pub const HIDE_SECRET: lang.Text = lang.Text { de: "Passwort verbergen", en: "Hide password" }
+pub const CAPS: lang.Text = lang.Text { de: "Die Feststelltaste ist an.", en: "Caps lock is on." }
 pub const CLEAR: lang.Text = lang.Text { de: "Leeren", en: "Clear" }
 pub const SEARCH: lang.Text = lang.Text { de: "Suchen", en: "Search" }
 pub const NOTHING: lang.Text = lang.Text { de: "Keine Treffer", en: "No matches" }

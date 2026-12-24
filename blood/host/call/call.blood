@@ -3,13 +3,20 @@ namespace host.call
 pub enum Order {
     /// `turn` counts the calls, so that nothing is heard of an old one.
     Do { turn: u64, what: app.base.CallOrder }
-    /// The file of a noise filter came, or did not.
-    Loaded { model: call.Model, bytes: Option<Vec<u8>> }
+    /// The pictures that the window has a box for now.
+    Boxes { boxes: Vec<Box> }
+    /// The thread that opens and fetches has an answer.
+    Found(Found)
 }
+
+/// A picture of somebody else in the window.
+@derive(Copy, Eq, Show)
+pub struct Box { pub shot: app.base.Shot, pub size: media.wire.Size }
+
 pub struct News { pub turn: u64, pub what: app.base.CallTold }
 
 /// What the thread needs of the machine.
-pub bundle Machine = { quic.Native, opus.Native, media.host.Devices, host.net.Reach }
+pub bundle Machine = { quic.Native, opus.Native, media.host.Devices, host.net.Reach, Wall }
 
 const MAIN: u64 = 0
 const SOUND: u64 = 1
@@ -17,7 +24,22 @@ const ORDERS: u64 = 2
 const MS: u64 = 1_000_000
 const MODEL_MOST: u64 = 16 * 1024 * 1024
 
-linear struct Running { turn: u64, client: media.client.Client, main: quic.UdpSocket, sound: quic.UdpSocket, server: std.sys.SocketAddr }
+/// How long the thread sleeps while only a camera of ours is open.
+const PREVIEW: u64 = 15 * MS
+
+linear struct Running {
+    turn: u64
+    /// The Lives that play, the boxes of the window, and what the engine was asked for because of them.
+    watched: Vec<u16> = []
+    boxes: Vec<Box> = []
+    asked: Vec<Box> = []
+    /// Whose picture hangs on the wall.
+    hung: Vec<app.base.Shot> = []
+    client: media.client.Client
+    main: quic.UdpSocket
+    sound: quic.UdpSocket
+    server: std.sys.SocketAddr
+}
 
 /// The threads of the window and of the call, and how they wake each other.
 @derive(Copy)
@@ -25,7 +47,7 @@ pub struct Bells { pub orders: host.net.Bell, pub news: host.net.Bell }
 
 /// Runs until `orders` closes. `bells.orders` rings after an order was sent.
 pub fn hold(at: host.net.Place, orders: std.sync.Channel<Order>, news: std.sync.Channel<News>, bells: Bells) needs { Machine, std.tasks.Tasks } {
-    let wants: std.sync.Channel<call.Model> = std.sync.Channel.new(0)
+    let wants: std.sync.Channel<Want> = std.sync.Channel.new(0)
     scope {
         let library = fork { fetch(at, wants, orders, bells) }
         run(at, orders, wants, news, bells)
@@ -35,35 +57,33 @@ pub fn hold(at: host.net.Place, orders: std.sync.Channel<Order>, news: std.sync.
     std.sync.Channel.release(move wants)
 }
 
-/// Fetches the files of the noise filters from the server, so that the call does not wait for them.
-fn fetch(at: host.net.Place, wants: std.sync.Channel<call.Model>, orders: std.sync.Channel<Order>, bells: Bells) needs { host.net.Reach } {
-    while true {
-        let got = try wants.recv()
-        let .Ok(model) = move got else { return }
-        let bytes = host.net.get(at, match model { .Standard => "/calls/standard.weights", .Strong => "/calls/strong.weights" }, MODEL_MOST)
-        let _ = orders.try_send(.Loaded { model, bytes: move bytes })
-        bells.orders.ring()
-    }
-}
-
-fn run(at: host.net.Place, orders: std.sync.Channel<Order>, wants: std.sync.Channel<call.Model>, news: std.sync.Channel<News>, bells: Bells) needs { Machine } {
+fn run(at: host.net.Place, orders: std.sync.Channel<Order>, wants: std.sync.Channel<Want>, news: std.sync.Channel<News>, bells: Bells) needs { Machine } {
     let opened = try std.sys.Poll.open()
     let .Ok(poller) = move opened else { return refuse(orders, news, bells) }
     defer { let _ = try std.sys.Poll.close(mut poller) }
     if (try std.sys.Poll.register(mut poller, bells.orders.hears, std.sys.Token { raw: ORDERS }, std.sys.Interest.of(.Readable))) is .Err(_) { return refuse(orders, news, bells) }
     let next: Option<Order> = .None
     let look = model.Picture.Settings {}
+    let studio = Studio {}
+    let boxes: Vec<Box> = []
+    let turn: u64 = 0
     while true {
-        let o = match std.mem.replace(mut next, .None) {
-            .Some(o) => o
-            .None => {
-                let got = try orders.recv()
-                let .Ok(o) = move got else { return }
-                o
-            }
+        let first = std.mem.replace(mut next, .None)
+        if first is .None {
+            studio.tick(now_us())
+            studio.hands_off()
+            studio.speak(turn, wants, news, bells)
+            let got = if studio.works() { std.sync.Channel.recv_timeout(orders, PREVIEW) } else { waited(orders) }
+            if got is .Err(.Timeout) { continue }
+            if got is .Err(.Closed) { return }
+            first = (move got).ok()
         }
-        let .Do { turn, what } = o else { continue }
-        if declines(what) is .Some(no) { tell(news, bells, turn, no.clone()) }
+        let .Some(o) = move first else { continue }
+        if o is .Found(f) { studio.found(f, now_us()) }
+        if o is .Boxes { boxes: b } { boxes = b.clone() }
+        let .Do { turn: t, what } = o else { continue }
+        turn = t
+        studio.order(what)
         match what {
             .Look { settings } => look = settings
             .Join { join, muted, deafened, setup } => {
@@ -74,7 +94,11 @@ fn run(at: host.net.Place, orders: std.sync.Channel<Order>, wants: std.sync.Chan
                         c.client.engine.set(muted, deafened)
                         tune(mut c.client.engine, setup)
                         c.client.engine.look(look)
-                        let run = try serve(at, mut c, setup, mut look, mut poller, orders, wants, news, bells)
+                        c.boxes = boxes.clone()
+                        let run = try serve(at, mut c, setup, mut look, mut studio, mut poller, orders, wants, news, bells)
+                        boxes = c.boxes.clone()
+                        for shot in c.hung { Wall.hang(shot, .None) }
+                        studio.left()
                         match move run {
                             .Ok(o) => next = move o
                             .Err(why) => give_up(news, bells, c.turn, "$why")
@@ -85,7 +109,7 @@ fn run(at: host.net.Place, orders: std.sync.Channel<Order>, wants: std.sync.Chan
             }
             .Devices { .. } => tell(news, bells, turn, .Devices { devices: devices() })
             .Chime { .. } | .Test { on: true, .. } => {
-                let run = try alone(o, mut look, mut poller, orders, wants, news, bells)
+                let run = try alone(o, mut look, mut boxes, mut studio, mut poller, orders, wants, news, bells)
                 match move run {
                     .Ok(o) => next = move o
                     .Err(why) => tell(news, bells, turn, .Trouble { what: .Engine, how: .Broken, why: "$why" })
@@ -94,6 +118,18 @@ fn run(at: host.net.Place, orders: std.sync.Channel<Order>, wants: std.sync.Chan
             _ => {}
         }
     }
+}
+
+/// Waits without an end.
+fn waited(orders: std.sync.Channel<Order>) -> std.Result<Order, std.sync.RecvTimeoutError> {
+    let got = try orders.recv()
+    match move got { .Ok(o) => .Ok(move o), .Err(_) => .Err(.Closed) }
+}
+
+/// Sends on what the studio has to say and to ask.
+fn Studio.speak(mut s: Studio, turn: u64, wants: std.sync.Channel<Want>, news: std.sync.Channel<News>, bells: Bells) needs { host.net.Pipes } {
+    std.mem.take(mut s.out.told).drain_with { move t => tell(news, bells, turn, move t) }
+    std.mem.take(mut s.out.wants).drain_with { move w => let _ = wants.try_send(move w) }
 }
 
 fn tell(news: std.sync.Channel<News>, bells: Bells, turn: u64, move what: app.base.CallTold) needs { host.net.Pipes } {
@@ -150,7 +186,7 @@ fn Running.renew(mut c: Running, at: host.net.Place, join: model.Call.Join) need
 }
 
 /// The call from its start to its end. Answers an order that came in between and is not for it.
-fn serve(at: host.net.Place, mut c: Running, setup: app.base.CallSetup, mut look: model.Picture.Settings, mut poller: std.sys.Poller, orders: std.sync.Channel<Order>, wants: std.sync.Channel<call.Model>, news: std.sync.Channel<News>, bells: Bells) -> Option<Order> needs { Machine } fails { opus.Error } {
+fn serve(at: host.net.Place, mut c: Running, setup: app.base.CallSetup, mut look: model.Picture.Settings, mut studio: Studio, mut poller: std.sys.Poller, orders: std.sync.Channel<Order>, wants: std.sync.Channel<Want>, news: std.sync.Channel<News>, bells: Bells) -> Option<Order> needs { Machine } fails { opus.Error } {
     // The connections start first, as the devices may take a while to open.
     c.client.on_time(std.sys.Clock.now())?
     c.write()
@@ -167,18 +203,31 @@ fn serve(at: host.net.Place, mut c: Running, setup: app.base.CallSetup, mut look
         while true {
             let got = orders.try_recv()
             match move got {
-                .Ok(.Loaded { model, bytes }) => c.client.engine.loaded(model, bytes.clone(), now_us())
+                .Ok(.Found(.Model { model, bytes })) => c.client.engine.loaded(model, bytes.clone(), now_us())
                 .Ok(.Do { what: .Set { muted, deafened }, .. }) => c.client.engine.set(muted, deafened)
                 // What does not work now is asked for again.
                 .Ok(.Do { what: .Renew { join }, .. }) => { let _ = try c.renew(at, join) }
                 .Ok(.Do { what: .Look { settings }, .. }) => {
                     look = settings
+                    studio.order(.Look { settings })
                     c.client.engine.look(settings)
                 }
-                // The window cannot show a moving picture yet, so none is asked for.
-                .Ok(.Do { what: .Watch { .. }, .. }) | .Ok(.Do { what: .Reload { .. }, .. }) => {}
-                .Ok(.Do { turn, what: .Camera { want, air } }) => { if declines(.Camera { want: want.clone(), air }) is .Some(no) { tell(news, bells, turn, no.clone()) } }
-                .Ok(.Do { turn, what: .Live { want, pick } }) => { if declines(.Live { want, pick }) is .Some(no) { tell(news, bells, turn, no.clone()) } }
+                .Ok(.Found(f)) => studio.found(f, now_us())
+                .Ok(.Boxes { boxes }) => {
+                    c.boxes = boxes.clone()
+                    c.ask()
+                }
+                .Ok(.Do { what: .Watch { seats }, .. }) => {
+                    c.watched = seats.clone()
+                    c.ask()
+                }
+                .Ok(.Do { what: .Reload { seat, source }, .. }) => {
+                    c.asked.retain { b => b.shot != app.base.Shot { seat, source } }
+                    c.client.engine.show(seat, source, .Off)
+                    c.ask()
+                }
+                .Ok(.Do { what: .Camera { want, air }, .. }) => studio.order(.Camera { want: want.clone(), air })
+                .Ok(.Do { what: .Live { want, pick }, .. }) => studio.order(.Live { want, pick })
                 .Ok(.Do { what: .Leave, .. }) => {
                     c.leave()?
                     left = true
@@ -201,11 +250,20 @@ fn serve(at: host.net.Place, mut c: Running, setup: app.base.CallSetup, mut look
                 }
             }
         }
+        studio.tick(now_us())
+        c.carry_out(mut studio)
         c.client.tick(std.sys.Clock.now())?
+        for source in c.client.lost() { if source is .Camera { studio.camera.gone(mut studio.out) } else { studio.live.gone(mut studio.out) } }
+        // What ended is closed already.
+        studio.out.hands.clear()
+        studio.speak(c.turn, wants, news, bells)
+        c.pictures(news, bells)
         c.write()
-        for m in c.client.loads() { let _ = wants.try_send(m) }
+        for m in c.client.loads() { let _ = wants.try_send(.Model(m)) }
         if c.client.trouble() != trouble {
             trouble = c.client.trouble()
+            // The sound is tried again all the time, so the answer only has to come.
+            if trouble is .Some(.Denied) { let _ = media.host.Devices.ask_for(.Microphone) }
             tell(news, bells, c.turn, sound_news(trouble))
         }
         gauge.say(c.client.engine, c.turn, news, bells)
@@ -233,7 +291,7 @@ fn now_us() -> i64 needs { std.sys.Clock } { (std.sys.Clock.now() / 1_000).to_i6
 
 /// The devices without a call, for a test of the microphone or a sound of the program. Answers an
 /// order that is not for it.
-fn alone(first: Order, mut look: model.Picture.Settings, mut poller: std.sys.Poller, orders: std.sync.Channel<Order>, wants: std.sync.Channel<call.Model>, news: std.sync.Channel<News>, bells: Bells) -> Option<Order> needs { Machine } fails { opus.Error } {
+fn alone(first: Order, mut look: model.Picture.Settings, mut boxes: Vec<Box>, mut studio: Studio, mut poller: std.sys.Poller, orders: std.sync.Channel<Order>, wants: std.sync.Channel<Want>, news: std.sync.Channel<News>, bells: Bells) -> Option<Order> needs { Machine } fails { opus.Error } {
     let a = media.client.Alone.open(std.sys.Clock.now())?
     defer a.close()
     let turn: u64 = 0
@@ -265,14 +323,19 @@ fn alone(first: Order, mut look: model.Picture.Settings, mut poller: std.sys.Pol
         if closed { return .None }
         for o in std.mem.replace(mut todo, []) {
             match o {
-                .Loaded { model, bytes } => a.engine.loaded(model, bytes.clone(), now_us())
+                .Found(.Model { model, bytes }) => a.engine.loaded(model, bytes.clone(), now_us())
+                .Found(f) => studio.found(f, now_us())
+                .Boxes { boxes: b } => boxes = b.clone()
                 .Do { turn: t, what } => {
                     turn = t
                     match what {
                         .Join { .. } => return .Some(o.clone())
                         .Devices { .. } => tell(news, bells, turn, .Devices { devices: devices() })
-                        .Look { settings } => look = settings
-                        .Camera { .. } | .Live { .. } => { if declines(what) is .Some(no) { tell(news, bells, turn, no.clone()) } }
+                        .Look { settings } => {
+                            look = settings
+                            studio.order(what)
+                        }
+                        .Camera { .. } | .Live { .. } => studio.order(what)
                         .Test { on, setup } => {
                             gauge.on = on
                             plays = false
@@ -296,8 +359,11 @@ fn alone(first: Order, mut look: model.Picture.Settings, mut poller: std.sys.Pol
                 }
             }
         }
+        studio.tick(now_us())
+        studio.hands_off()
+        studio.speak(turn, wants, news, bells)
         a.tick(std.sys.Clock.now())?
-        for m in a.loads() { let _ = wants.try_send(m) }
+        for m in a.loads() { let _ = wants.try_send(.Model(m)) }
         if a.trouble() != trouble {
             trouble = a.trouble()
             if gauge.on { tell(news, bells, turn, sound_news(trouble)) }
@@ -375,14 +441,61 @@ fn sound_news(t: Option<media.host.Trouble>) -> app.base.CallTold {
     .Trouble { what: .Sound, how: match x { .Denied => .Denied, .NoDevice => .Missing, _ => .Broken }, why: "$x" }
 }
 
-/// The answer to what this program cannot do yet: without its own picture in the window nobody could see
-/// what they send.
-pub fn declines(o: app.base.CallOrder) -> Option<app.base.CallTold> {
-    match o {
-        .Camera { want: .Some(_), .. } => .Some(.Camera { shows: .None, why: .Some(.Broken) })
-        .Live { want: .Some(_), .. } => .Some(.Live { shows: .None, why: .Some(.Broken) })
-        _ => .None
+/// What stays open when no call runs is given to nobody.
+fn Studio.hands_off(mut s: Studio) needs { media.host.Devices } {
+    for h in std.mem.take(mut s.out.hands) {
+        if h is .Give { open, frame, .. } {
+            media.host.Devices.frame_drop(frame)
+            media.host.Devices.capture_close(open.id)
+        }
     }
+}
+
+/// Does what the studio wants of the client.
+fn Running.carry_out(mut c: Running, mut studio: Studio) needs { media.host.Devices, std.sys.Clock } {
+    for h in std.mem.take(mut studio.out.hands) {
+        match h {
+            .Give { source, open, frame, sound } => c.client.give(source, open.id, frame, media.wire.Offer { width: open.width, height: open.height, sound }, open.rate, std.sys.Clock.now())
+            .Sound { open, on } => c.client.live_sound(media.wire.Offer { width: open.width, height: open.height, sound: on }, open.rate)
+            .End { source } => c.client.stop_sharing(source)
+        }
+    }
+}
+
+/// Asks the engine for the pictures that the window shows, and for the Lives that go on without a box.
+fn Running.ask(mut c: Running) needs { opus.Native } {
+    let now = c.boxes.clone()
+    for seat in c.watched {
+        let shot = app.base.Shot { seat, source: .Live }
+        if !now.any({ b => b.shot == shot }) { now.push(Box { shot, size: .Small }) }
+    }
+    for b in c.asked { if !now.any({ n => n.shot == b.shot }) { c.client.engine.show(b.shot.seat, b.shot.source, .Off) } }
+    for b in now { if !c.asked.contains(b) { c.client.engine.show(b.shot.seat, b.shot.source, b.size) } }
+    c.asked = move now
+}
+
+/// Hangs up what is new for the window, and says whose pictures come through.
+fn Running.pictures(mut c: Running, news: std.sync.Channel<News>, bells: Bells) needs { media.host.Devices, Wall, host.net.Pipes } {
+    let fresh = false
+    for x in c.client.shown() {
+        let shot = app.base.Shot { seat: x.seat, source: x.source }
+        let .Ok(copy) = (try media.host.Devices.frame_share(x.frame)) else { continue }
+        Wall.hang(shot, .Some(copy))
+        fresh = true
+        if c.hung.contains(shot) { continue }
+        c.hung.push(shot)
+        if x.seat != 0 { tell(news, bells, c.turn, .Seen { seat: x.seat, source: x.source, on: true }) }
+    }
+    for shot in c.hung.clone() {
+        if c.client.picture(shot.seat, shot.source).is_some() { continue }
+        c.hung.retain { s => s != shot }
+        // Our own one is taken down by the studio.
+        if shot.seat == 0 { continue }
+        Wall.hang(shot, .None)
+        tell(news, bells, c.turn, .Seen { seat: shot.seat, source: shot.source, on: false })
+        fresh = true
+    }
+    if fresh { bells.news.ring() }
 }
 
 /// The same in the words of the app.

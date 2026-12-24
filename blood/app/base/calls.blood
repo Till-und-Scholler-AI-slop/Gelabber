@@ -216,7 +216,7 @@ fn Calls.hear(mut c: Calls, t: CallTold) {
         .Unheard { on } => h.unheard = on
         .Blocked { on } => h.blocked = on
         .Coded { coded } => h.coded = coded
-        .Ended { .. } | .Devices { .. } | .Gauge { .. } | .NeedsTicket | .Returned | .Camera { .. } | .Live { .. } | .Cameras { .. } | .Seen { .. } => {}
+        .Ended { .. } | .Devices { .. } | .Gauge { .. } | .NeedsTicket | .Returned | .Camera { .. } | .Live { .. } | .Cameras { .. } | .Screens { .. } | .Seen { .. } => {}
     }
     c.here = .Some(move h)
 }

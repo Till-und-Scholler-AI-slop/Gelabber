@@ -1,0 +1,61 @@
+namespace srv.app
+
+@derive(sql.Row)
+priv struct Named { name: str }
+/// A column that refers to another table, with what happens to its row.
+@derive(sql.Row)
+priv struct Reference { r#table: str, r#from: str, on_delete: str }
+
+priv fn rows<T: sql.Row>(what: str, of: str) -> Vec<T> needs { sql.Db } fails { sql.Error } { sql.unsafe_raw("PRAGMA $what('$of')").query_as<T>()? }
+
+/// Columns that name a person and whose rows do not go with them. Either the row stays with the number, or
+/// `forget` and the clean-ups take it away.
+priv const STAYS: [str; 18] = [
+    "messages.author"
+    "servers.owner"
+    "reactions.user"
+    "pins.by_user"
+    "pins_seen.user"
+    "crowds.user"
+    "mails.user"
+    "keys.user"
+    "upload_days.user"
+    "upload_plans.user"
+    "files.owner"
+    "audit.operator"
+    "answers.operator"
+    "forgetting.user"
+    "bans.by"
+    "server_log.by"
+    "server_log.user"
+    "flags.author"
+]
+priv const PERSON: [str; 12] = ["user", "owner", "author", "maker", "person", "by", "by_user", "operator", "friend", "other", "asker", "asked"]
+
+test "ACC-116 every table says what becomes of its rows when a person goes, and finds them without reading all" {
+    provide { std.sys.Clock.Test, srv.live.Dice, std.sys.MemFs, sql.sqlite.Memory, store.Single } {
+        let a = App.open(srv.live.Settings {})?
+        let open: Vec<str> = []
+        let slow: Vec<str> = []
+        let seen: u64 = 0
+        for t in sql"SELECT name FROM sqlite_master WHERE type = 'table'".query_as<Named>()? {
+            let gone: Vec<str> = []
+            let first: Vec<str> = []
+            for i in rows<Named>("index_list", t.name)? { first.push(rows<Named>("index_info", i.name)?[0].name.clone()) }
+            for r in rows<Reference>("foreign_key_list", t.name)? {
+                // What hangs on a membership goes with it.
+                if r.r#table == "members" && r.on_delete == "CASCADE" { gone.push(r.r#from.clone()) }
+                if r.r#table != "people" { continue }
+                seen += 1
+                if r.on_delete != "NO ACTION" { gone.push(r.r#from.clone()) }
+                if !first.contains(r.r#from) && !sql"SELECT sql AS name FROM sqlite_master WHERE name = ${t.name}".query_one<Named>()?.name.contains("${r.r#from} INTEGER PRIMARY KEY") { slow.push("${t.name}.${r.r#from}") }
+            }
+            for c in rows<Named>("table_info", t.name)? {
+                if !PERSON.any({ p => p == c.name }) || gone.contains(c.name) || STAYS.any({ s => s == "${t.name}.${c.name}" }) { continue }
+                open.push("${t.name}.${c.name}")
+            }
+        }
+        assert seen > 15 && a.jobs_waiting() == 0
+        assert std.text.join(open, " ") == "" && std.text.join(slow, " ") == ""
+    }
+}

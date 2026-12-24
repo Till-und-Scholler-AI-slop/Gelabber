@@ -1,0 +1,137 @@
+namespace app.real
+
+const DAY_MS: i64 = 86_400_000
+
+/// Anna with a server and a message in it, and Bert, who looks at both. A third account waits for nobody.
+fn Town.two(mut t: Town) -> (u64, u64) needs { std.sys.Clock.TestControl, sql.Db, jobs.Jobs, std.sys.Clock, std.sys.Random, std.sys.Fs } fails { sql.Error, std.sys.IoError, std.Malformed } {
+    let a = t.visit(browser("/"))
+    t.join(a, "Anna")?
+    t.found(a)
+    t.type_into(a, "Nachricht an #ideen", "Hallo zusammen")
+    t.press(a, "Senden")
+    let b = t.visit(browser("/"))
+    t.join(b, "Bert")?
+    t.let_in("Bert")?
+    t.press(b, "Sofa")
+    t.press(b, "ideen")
+    (a, b)
+}
+
+fn Town.delete_account(mut t: Town, d: u64, keep: bool) needs { sql.Db, jobs.Jobs, std.sys.Clock, std.sys.Random, std.sys.Fs } {
+    t.load(d, "/settings/security")
+    t.press(d, "Konto löschen")
+    if !keep { t.press(d, "Werden auch gelöscht") }
+    t.type_into(d, PASSWORD_NOW, "right horse")
+    t.press(d, "Konto löschen")
+}
+
+/// Bert owns the server from now on.
+fn Town.hand_to_bert(mut t: Town) needs { sql.Db, jobs.Jobs, std.sys.Clock, std.sys.Random, std.sys.Fs } fails { sql.Error } {
+    let s = t.server.world.servers.values()[0].server.clone()
+    for u in t.server.world.people.values() { if u.name == "Bert" { t.server.world.act<()>(.None) { mut w => w.put_server(model.Server { owner: u.id, ..s.clone() })? }? } }
+    t.settle()
+}
+
+test "half ACC-116 ACC-114 after the waiting period the account is gone, its messages stay under no name, and address and username are free" {
+    provide { World } {
+        let t = Town.open(settings())?
+        advance(NOW)
+        let (a, b) = t.two()?
+        assert t.says(b, "Hallo zusammen") && t.says(b, "Anna")
+        t.hand_to_bert()?
+        t.delete_account(a, true)
+        assert t.says(b, "Deaktiviert")
+        let _ = t.mails()?
+        t.wait(13 * DAY_MS)
+        t.minute()
+        assert t.says(b, "Deaktiviert") && t.mails()?.is_empty()
+        t.wait(DAY_MS)
+        t.minute()
+        assert t.says(b, "Hallo zusammen") && t.says(b, "Gelöschter Nutzer") && !t.says(b, "Anna") && !t.says(b, "Deaktiviert")
+        let mail = t.mails()?
+        assert mail.len() == 1 && mail[0].0 == "anna@example.org" && mail[0].2.is_empty()
+        // A page loaded afterwards says the same.
+        t.load(b, t.on[b].app.s.core.address())
+        assert t.says(b, "Hallo zusammen") && t.says(b, "Gelöschter Nutzer") && !t.says(b, "Anna")
+        t.load(a, "/")
+        t.join(a, "Anna")?
+        assert t.says(a, "@anna")
+    }
+}
+
+test "half ACC-116 ACC-111 without its messages an account takes them along" {
+    provide { World } {
+        let t = Town.open(settings())?
+        advance(NOW)
+        let (a, b) = t.two()?
+        t.type_into(b, "Nachricht an #ideen", "Hallo Anna")
+        t.press(b, "Senden")
+        t.hand_to_bert()?
+        t.delete_account(a, false)
+        assert t.says(b, "Hallo zusammen")
+        t.wait(14 * DAY_MS)
+        for _ in 0..3 { t.minute() }
+        assert !t.says(b, "Hallo zusammen") && t.says(b, "Hallo Anna")
+    }
+}
+
+test "ACC-122 ACC-123 ACC-124 an account that nobody uses gets two mails, goes, and its server has a new owner" {
+    provide { World } {
+        let s = settings()
+        s.accounts.unused_days = 365
+        let t = Town.open(move s)?
+        advance(NOW)
+        let (a, b) = t.two()?
+        t.load(a, "/")
+        t.shut(a)
+        let _ = t.mails()?
+        t.days(334)
+        t.minute()
+        assert t.mails()?.is_empty()
+        t.days(1)
+        t.minute()
+        let first = t.mails()?
+        assert first.len() == 1 && first[0].0 == "anna@example.org" && first[0].2 == "/login"
+        t.days(22)
+        t.minute()
+        assert t.mails()?.is_empty()
+        t.days(1)
+        t.minute()
+        assert t.mails()?.len() == 1
+        t.days(6)
+        t.minute()
+        assert t.server.world.people.len() == 2 && t.server.world.servers.values()[0].server.owner != t.on[b].app.s.core.me
+        t.days(2)
+        t.minute()
+        t.minute()
+        assert t.server.world.servers.values()[0].server.owner == t.on[b].app.s.core.me
+        assert !t.says(b, "Hallo zusammen")
+        t.load(a, "/login")
+        t.sign_in(a, "Anna")
+        assert !t.says(a, "@anna")
+    }
+}
+
+test "ACC-122 ACC-123 using the account once keeps it" {
+    provide { World } {
+        let s = settings()
+        s.accounts.unused_days = 365
+        let t = Town.open(move s)?
+        advance(NOW)
+        let a = t.visit(browser("/"))
+        t.join(a, "Anna")?
+        t.shut(a)
+        t.days(340)
+        t.minute()
+        assert t.mails()?.len() == 1
+        t.load(a, "/login")
+        t.sign_in(a, "Anna")
+        assert t.says(a, "@anna")
+        // Such a long time away makes the browser a new device, and that has a mail of its own.
+        let _ = t.mails()?
+        t.shut(a)
+        t.days(40)
+        t.minute()
+        assert t.mails()?.is_empty() && t.server.world.people.values()[0].state == .Here
+    }
+}
