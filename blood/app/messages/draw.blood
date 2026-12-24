@@ -70,15 +70,23 @@ fn top(s: State, c: app.base.Core, room: model.Room, h: app.base.History, mut b:
             kit.button(mut b, kit.Button { label: c.t(lang.TRY_AGAIN), small: true, icon: "retry" }, Msg.More(x.0))
         } else if h.older { b.words(.Status, "state-text", c.t(lang.LOADING)) } else {
             kit.icon(mut b, match room.kind { .Direct => "chat", .Group => "people", _ => app.base.room_icon(room) }, 24)
-            b.words(.Heading, "feed-start", if room.kind is .Voice { c.t(lang.messages.START_VOICE) } else if room.server is .None { lang.talks.start(c.language, c.title(room)) } else { lang.messages.start(c.language, c.room_name(room)) })
+            let since = read_since(c, room)
+            b.words(.Heading, "feed-start", if since > 0 { lang.messages.since_joining(c.language, lang.Moment.at(since, c.zone_min).date(c.language)) } else if room.kind is .Voice { c.t(lang.messages.START_VOICE) } else if room.server is .None { lang.talks.start(c.language, c.title(room)) } else { lang.messages.start(c.language, c.room_name(room)) })
             if room.server is .Some(server) { start_of_channel(c, server, room, h.rows.is_empty(), mut b) }
             if room.kind is .Direct && c.partner(room.id) is .Some(user) { start_of_two(c, user, mut b) }
         }
     }
 }
 
+/// The day of joining where nobody shows the person what was written before it, or 0.
+fn read_since(c: app.base.Core, room: model.Room) -> i64 {
+    if room.server is .None { return 0 }
+    match (try c.access(room.id)) { .Ok(a) => a.history_from_ms, .Err(_) => 0 }
+}
+
 /// What a channel is for, and what to do in it next.
 fn start_of_channel(c: app.base.Core, server: model.Id<model.Server>, room: model.Room, empty: bool, mut b: view.Build<Msg>) {
+    if read_since(c, room) > 0 { b.words(.Para, "feed-text", c.t(lang.messages.NO_OLDER)) }
     if !room.topic.is_empty() { b.words(.Para, "feed-text", room.topic) }
     if room.seen_by is .Some(a) { b.words(.Para, "feed-text", lang.messages.only_for(c.language, admitted(c, server, a))) }
     if room.used_by is .Some(a) { b.words(.Para, "feed-text", lang.messages.only_used_by(c.language, admitted(c, server, a), room.kind is .Voice)) }

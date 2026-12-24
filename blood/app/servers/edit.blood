@@ -32,6 +32,8 @@ pub enum EditMsg {
     Away(Option<model.Call.Away>)
     AskAgain
     To(model.Id<model.User>)
+    /// Hands the open server over to this member, once its name is typed.
+    HandTo(model.Id<model.User>)
     /// The last step of handing over or deleting, once the name is typed.
     Transfer
     Delete
@@ -68,6 +70,11 @@ fn key_of(x: model.Server.Change) -> str {
 fn open_server(c: app.base.Core) -> Option<model.Server> {
     if c.shut_out() is .Some((server, _)) { return .Some(server) }
     if c.place is .Settings { of: .Server { server }, .. } { c.server_at(server) } else { .None }
+}
+/// The server that is handed over: from its settings, or from the menu of a member.
+fn final_server(c: app.base.Core) -> Option<model.Server> {
+    if open_server(c) is .Some(s) { return .Some(s) }
+    match c.server { .Some(id) => c.server_at(id), .None => .None }
 }
 fn open_room(c: app.base.Core) -> Option<model.Room> { if c.place is .Settings { of: .Room { room, .. }, .. } { c.room_at(room) } else { .None } }
 
@@ -131,8 +138,15 @@ fn on_edit(mut s: State, move m: EditMsg, mut c: app.base.Core) {
         }
         .AskAgain => { if open_server(c) is .Some(h) { c.ask(.Server(.AskRulesAgain { server: h.id })) } }
         .To(id) => s.edit.to = .Some(id)
+        .HandTo(id) => {
+            s.form = .Transfer
+            s.name.clear()
+            s.busy = false
+            s.wrong = .None
+            s.edit.to = .Some(id)
+        }
         .Transfer => {
-            let .Some(h) = open_server(c) else { return }
+            let .Some(h) = final_server(c) else { return }
             if s.edit.to is .Some(to) && !s.busy && s.name.trim() == h.name {
                 s.busy = true
                 c.ask(.Server(.Transfer { server: h.id, to }))
@@ -386,6 +400,12 @@ fn danger(s: State, c: app.base.Core, h: model.Server, mut b: view.Build<Msg>) {
     }
 }
 
+/// What the owner can do with a member in their menu.
+pub fn person_rows(c: app.base.Core, server: model.Id<model.Server>, user: model.Id<model.User>, mut b: view.Build<Msg>) {
+    if user == c.me || c.is_bot(user) || !c.can(server, .Transfer) { return }
+    kit.menu_row(mut b, kit.Item { icon: "crown", label: "${c.t(lang.community.TRANSFER)} …" }, Msg.Edit(.HandTo(user)))
+}
+
 /// The people on a server by name.
 fn people_of(c: app.base.Core, id: model.Id<model.Server>) -> Vec<model.User> {
     let out: Vec<model.User> = []
@@ -396,7 +416,7 @@ fn people_of(c: app.base.Core, id: model.Id<model.Server>) -> Vec<model.User> {
 
 /// Handing over and deleting ask for the name, because nobody can take either back.
 fn draw_final(s: State, c: app.base.Core, phone: bool, mut b: view.Build<Msg>) {
-    let .Some(h) = open_server(c) else { return }
+    let .Some(h) = final_server(c) else { return }
     let delete = s.form is .DeleteServer
     let to = match s.edit.to { .Some(id) => match c.people.get_view(id) { .Some(u) => u.name.clone(), .None => "" }, .None => "" }
     let title = if delete { lang.rooms.delete_title(c.language, h.name) } else { lang.community.transfer_title(c.language, h.name, to) }
