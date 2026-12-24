@@ -38,6 +38,18 @@ test "OPS-183 help and accessibility are there in both languages whatever the op
     }
 }
 
+test "APP-313 the page on accessibility calls every setting by the name it has in the app, and says what is missing" {
+    provide { std.sys.Clock.Test, srv.live.Dice, std.sys.MemFs, sql.sqlite.Memory, store.Single } {
+        let w = world()?
+        let (de, en) = (body(w, "/de/barrierefreiheit"), body(w, "/en/accessibility"))
+        for t in [
+            lang.settings.TITLE, lang.settings.APPEARANCE, lang.settings.MOTION, lang.settings.STILL, lang.settings.SIZE, lang.settings.DENSE, lang.settings.BRIGHT
+            lang.shell.KEYS, lang.themes.TITLE, lang.themes.MEND, lang.themes.name("high-contrast-light"), lang.themes.name("high-contrast-dark")
+        ] { assert de.contains("„${t.de}“") && en.contains("“${t.en}”") }
+        for (l, t) in [("de", de), ("en", en)] { for x in [lang.public.ACCESSIBILITY_KEYBOARD_TITLE, lang.public.ACCESSIBILITY_CONTRAST_TITLE, lang.public.ACCESSIBILITY_READER_TITLE, lang.public.ACCESSIBILITY_GAPS_TITLE] { assert t.contains("<h2>${if l == "de" { x.de } else { x.en }}</h2>") } }
+    }
+}
+
 test "OPS-333 without the operator's word there is no first page, no imprint, no form, and nothing for search engines" {
     provide { std.sys.Clock.Test, srv.live.Dice, std.sys.MemFs, sql.sqlite.Memory, store.Single } {
         let w = world()?
