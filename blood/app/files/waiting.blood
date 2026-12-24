@@ -10,7 +10,7 @@ pub fn draw_waiting(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
         for a in all { waiting(c, a, mut b) }
         b.leave()
     }
-    if s.wrong is .Some(r) { b.words(.Alert, "files-wrong", lang.refusal(c.language, r)) }
+    for (name, r) in s.wrong { b.words(.Alert, "files-wrong", if name.is_empty() { lang.refusal(c.language, r) } else { "$name: ${lang.refusal(c.language, r)}" }) }
 }
 
 fn waiting(c: app.base.Core, a: Attached, mut b: view.Build<Msg>) {
@@ -48,6 +48,32 @@ fn waiting(c: app.base.Core, a: Attached, mut b: view.Build<Msg>) {
 }
 
 /// Name, words and cover of one file.
+/// The button of the composer that attaches files. A phone's browser asks first for what kind.
+pub fn draw_button(c: app.base.Core, label: str, mut b: view.Build<Msg>) {
+    if !(c.browser && c.coarse) {
+        let pick = b.on(.Files, Msg.Picked { json: "" })
+        b.enter(view.Node { kind: .FilePick, look: "icon-button", label: label.clone(), more: [.Mark { name: PICK.clone() }], on: [pick] })
+        kit.icon(mut b, "attach", 20)
+        b.leave()
+        return
+    }
+    kit.menu_button(mut b, kit.Button { label: label.clone(), tone: .Bare, icon: "attach", words: false }, view.key_of(PICK)) { mut b =>
+        pick_row(mut b, "picture", c.t(lang.files.PHOTOS), "image/*,video/*", Msg.Photos { json: "" })
+        pick_row(mut b, "camera", c.t(lang.files.TAKE_PHOTO), "image/*;environment", Msg.Photos { json: "" })
+        pick_row(mut b, "play", c.t(lang.files.TAKE_FILM), "video/*;environment", Msg.Photos { json: "" })
+        pick_row(mut b, "file", c.t(lang.files.ANY_FILE), "", Msg.Picked { json: "" })
+    }
+}
+
+/// `takes` are the types that the phone offers, and behind `;` the camera that it opens instead.
+fn pick_row(mut b: view.Build<Msg>, icon: str, label: str, takes: str, move msg: Msg) {
+    let on: Vec<view.On> = [b.on(.Files, move msg), b.shuts(.Files)]
+    b.enter(view.Node { kind: .FilePick, look: "menu-item", label: label.clone(), fill: takes.clone(), on: move on })
+    kit.icon(mut b, icon, 16)
+    b.words(.Para, "grow", label)
+    b.leave()
+}
+
 fn draw_edit(e: Edit, c: app.base.Core, mut b: view.Build<Msg>) {
     let phone = c.shape is .Phone
     let waits = e.of is .Waiting { .. }

@@ -35,6 +35,8 @@ pub struct File {
     voice: Option<Voice> = .None
     /// The name under which the search service knows it, for a GIF that came from there.
     gif: str = ""
+    /// The first lines of a short text file, so that a message can show them at once.
+    head: str = ""
 }
 
 /// What makes a sound file a voice message.

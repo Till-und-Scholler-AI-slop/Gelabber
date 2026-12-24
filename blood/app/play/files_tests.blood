@@ -275,3 +275,138 @@ test "a conversation without files says so" {
     p.press("Links")
     assert p.says("Noch keine Links")
 }
+
+fn phone_page() -> app.base.Begin { app.base.Begin { width: 390, coarse: true, browser: true, ..begin_wide() } }
+
+fn json_of(file: str, name: str, mime: str, size: i64) -> str { std.json.encode<Vec<app.base.Picked>>([app.base.Picked { file: file.clone(), name: name.clone(), mime: mime.clone(), size }]) }
+
+fn last_fx(p: Play) -> app.base.Fx { p.fake.done[p.fake.done.len() - 1].clone() }
+
+test "MSG-058 files come by a key, a paste or a drop anywhere, and where nothing takes them the app says so" {
+    let s = sample()
+    let p = plans(mut s)
+    assert p.key(app.base.Key { key: "a", ctrl: true, alt: true })
+    assert last_fx(p) is .Choose { node } && node == p.control("Datei anhängen")
+    p.at(p.control("Datei anhängen"), .Files, json_of("a", "", "image/png", 1000))
+    assert p.says("Bild 2026-12-23 14.20.png") && uploads(p)[0].contains("Bild%202026-12-23%2014.20.png")
+    attach(mut p, [("b", "leer.txt", 0), ("c", "film.mkv", 30_000_000), ("d", "wald.png", 9)])
+    assert p.says("leer.txt: Die Datei ist leer") && p.says("film.mkv: Die Datei ist zu groß") && p.has("wald.png bearbeiten")
+    p.tell(.Drag { over: true })
+    assert p.says("Loslassen zum Anhängen")
+    p.tell(.Drag { over: false })
+    assert !p.says("Loslassen zum Anhängen")
+    p.went("/settings/appearance")
+    p.tell(.Drag { over: true })
+    assert p.says("Öffne eine Unterhaltung, um Dateien anzuhängen")
+    p.tell(.Stray)
+    assert !p.says("Öffne eine Unterhaltung, um Dateien anzuhängen") && p.says("Nichts angehängt.")
+}
+
+test "MSG-059 a phone asks what to attach: from the gallery, the camera or any file" {
+    let s = sample()
+    let p = Play.start(std.mem.replace(mut s.fake, app.fake.Fake.new(NOW)), phone_page())
+    p.press("pläne")
+    for (name, takes) in [("Fotos und Videos", "image/*,video/*"), ("Foto aufnehmen", "image/*;environment"), ("Video aufnehmen", "video/*;environment"), ("Datei", "")] {
+        p.press("Datei anhängen")
+        assert p.app.screen.root.at(p.control(name)) is .Some(n) && n.kind is .FilePick && n.fill == takes
+        p.at(p.control(name), .Files, json_of(name, "$name.png", "image/png", 1000))
+        // The menu closes, and the file waits.
+        assert !p.has(name) && p.has("$name.png bearbeiten")
+    }
+}
+
+test "MSG-065 photos get smaller before they go up when this device wants it, files never" {
+    let s = sample()
+    let p = Play.start(std.mem.replace(mut s.fake, app.fake.Fake.new(NOW)), phone_page())
+    p.press("pläne")
+    p.press("Datei anhängen")
+    p.at(p.control("Fotos und Videos"), .Files, json_of("a", "eins.jpg", "image/jpeg", 9_000_000))
+    assert p.fake.done.all({ x => !(x is .Shrink { .. }) })
+    p.app.s.core.save(app.base.SMALLER, "yes")
+    p.press("Datei anhängen")
+    p.at(p.control("Foto aufnehmen"), .Files, json_of("b", "zwei.jpg", "image/jpeg", 9_000_000))
+    assert p.fake.done.any({ x => x is .Shrink { file, side: 2048, quality: 80, .. } && file == "b" })
+    assert p.has("zwei.jpg bearbeiten") && uploads(p).len() == 2
+    p.press("Datei anhängen")
+    p.at(p.control("Datei"), .Files, json_of("c", "drei.jpg", "image/jpeg", 9_000_000))
+    assert p.fake.done.all({ x => !(x is .Shrink { file, .. } && file == "c") })
+}
+
+test "MSG-234 the brightness of pictures is limited on a device that can show more, if its owner wants it" {
+    let s = sample()
+    let other = sample()
+    let plain = Play.start(std.mem.replace(mut other.fake, app.fake.Fake.new(NOW)), begin_wide())
+    plain.went("/settings/appearance")
+    assert !plain.has("Helligkeit von HDR-Bildern begrenzen")
+    let p = Play.start(std.mem.replace(mut s.fake, app.fake.Fake.new(NOW)), app.base.Begin { bright: true, browser: true, ..begin_wide() })
+    p.went("/settings/appearance")
+    assert !p.app.s.core.dress.calm
+    p.press("Helligkeit von HDR-Bildern begrenzen")
+    assert p.app.s.core.dress.calm && p.app.s.core.kept("files.calm") == .Some("yes")
+}
+
+fn asked(p: Play) -> Vec<app.base.Fx> {
+    let out: Vec<app.base.Fx> = []
+    for x in p.fake.done { if x is .CopyPicture { .. } | .Copy { .. } | .Share { .. } { out.push(x.clone()) } }
+    out
+}
+
+test "MSG-075 a picture is copied, linked, saved and found again, from its menu and from the large view" {
+    let p = shown_in(app.base.Begin { browser: true, ..begin_wide() }, [picture(71, "eins.png")], [], "Am See")
+    p.at(p.control("Bild eins.png"), .Context, "")
+    p.press("Bild kopieren")
+    assert asked(p) == [.CopyPicture { tag: "files.copied", path: "/api/files/71" }]
+    p.at(p.control("Bild eins.png"), .Context, "")
+    p.press("Link kopieren")
+    assert asked(p)[1] is .Copy { text } && text.ends_with("/api/files/71")
+    p.at(p.control("Bild eins.png"), .Context, "")
+    assert p.app.screen.root.at(p.control("Herunterladen")) is .Some(n) && n.href == "/api/files/71"
+    p.press("Groß anzeigen")
+    p.press("Aktionen zum Bild")
+    p.press("Bild kopieren")
+    assert asked(p).len() == 3
+    p.press("Aktionen zum Bild")
+    p.press("Zur Nachricht")
+    assert !p.has("Vorheriges Bild") && p.says("Am See")
+}
+
+test "MSG-076 a phone hands a picture to its own share menu" {
+    let p = shown_in(phone_page(), [picture(71, "eins.png")], [], "")
+    p.at(p.control("Bild eins.png"), .Context, "")
+    p.press("Teilen")
+    assert asked(p) == [.Share { path: "/api/files/71", name: "eins.png", mime: "image/png" }]
+    // A computer has no such menu.
+    let wide = shown_in(app.base.Begin { browser: true, ..begin_wide() }, [picture(71, "eins.png")], [], "")
+    wide.at(wide.control("Bild eins.png"), .Context, "")
+    assert !wide.has("Teilen")
+}
+
+fn text_file(name: str, head: str, size: i64) -> model.File { model.File { id: model.Id<model.File> { n: 81 }, name: name.clone(), mime: "text/plain", size, head: head.clone() } }
+
+test "MSG-080 a text file shows its first lines, a hundred once unfolded, and all of it in a large window" {
+    let whole = ""
+    for i in 1..=120 { whole.push("let zeile$i = $i;\n") }
+    let head = "let zeile1 = 1;\nlet zeile2 = 2;"
+    let p = with_files([text_file("main.rs", head, whole.len().to_i64())], [], "")
+    assert p.says("zeile2") && !p.says("zeile3")
+    p.fake.bodies.insert("/api/files/81", whole.clone())
+    p.press("Mehr Zeilen")
+    assert p.says("zeile100 ") && !p.says("zeile101")
+    p.press("Weniger Zeilen")
+    assert !p.says("zeile3")
+    p.press("Groß anzeigen: main.rs")
+    assert p.says("zeile120") && p.has("Lange Zeilen umbrechen") && !p.has("Formatiert")
+    // The numbers stand before the lines.
+    assert p.app.screen.root.words().contains("120")
+    p.press("Lange Zeilen umbrechen")
+    assert p.says("zeile120")
+    p.press("Schließen")
+    assert !p.says("zeile120")
+    let note = with_files([text_file("lies.md", "# Titel", 7)], [], "")
+    note.fake.bodies.insert("/api/files/81", "# Titel")
+    assert !note.has("Mehr Zeilen")
+    note.press("Groß anzeigen: lies.md")
+    assert note.has("Formatiert") && !note.has("Lange Zeilen umbrechen")
+    note.press("Formatiert")
+    assert note.has("Lange Zeilen umbrechen")
+}

@@ -79,6 +79,7 @@ fn conversation(s: State, mut b: view.Build<Msg>) {
             kit.icon(mut b, app.base.room_icon(room), 20)
             b.words(.Heading, "bar-title", c.room_name(room))
         }
+        if room.kind is .Voice && room.server is .Some(server) { kit.button(mut b, kit.Button { label: c.t(lang.whiteboard.TITLE), tone: .Bare, icon: "whiteboard", words: false }, Msg.Go(.Board(server))) }
         room_tools(s, mut b)
     }
     line(mut b)

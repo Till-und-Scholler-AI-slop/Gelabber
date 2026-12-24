@@ -305,6 +305,7 @@ export async function start(root, wasm, { carry = {}, begin = {}, machine } = {}
         case 11: el._hint = str(); hinted(el); break
         case 12: {
           const s = str()
+          if (el._kind === PICK) { const [types, camera] = s.split(';'); attr(el._input, 'accept', types, types); attr(el._input, 'capture', camera, camera); break }
           el.autocomplete = el.name = s
           if (s === 'email') { el.inputMode = 'email'; el.autocomplete = 'username' }
           if (s === 'email' || s === 'nickname') { el.autocapitalize = 'none'; el.spellcheck = false }
@@ -648,6 +649,15 @@ export async function start(root, wasm, { carry = {}, begin = {}, machine } = {}
     Look({ dress, language }) { wear(dress, language) },
     Newest() { for (const f of feeds()) if (sticky(f)) { f._stay = true; f.scrollTop = f.scrollHeight; away(f) } },
     Focus({ node }) { const el = nodes[node]; if (usable(el)) { el.focus(); el.scrollIntoView({ block: 'nearest' }) } },
+    Choose({ node }) { nodes[node]?._input?.click() },
+    async Shrink({ tag, file, side, quality }) {
+      try {
+        const old = files.get(file), small = await smaller(old, side, quality / 100)
+        if (small && small.size < old.size) files.set(file, small)
+      } catch {}
+      const f = files.get(file)
+      tell({ Http: { tag, status: 200, body: JSON.stringify({ file, name: f.name, size: f.size, mime: f.type }) } })
+    },
     Near({ node }) { nodes[node]?.scrollIntoView({ block: 'nearest' }) },
     Sight({ node, still }) {
       const el = nodes[node]
@@ -749,10 +759,22 @@ export async function start(root, wasm, { carry = {}, begin = {}, machine } = {}
   root.addEventListener('pointerleave', () => stay(null))
   root.addEventListener('focusin', e => stay(e.target))
   root.addEventListener('focusout', e => { if (!e.relatedTarget) stay(null) })
-  root.addEventListener('paste', e => { if (e.clipboardData.files.length && give(taker(), e.clipboardData.files)) e.preventDefault() })
-  root.addEventListener('dragover', e => { if (e.dataTransfer.types.includes('Files')) { e.preventDefault(); taker()?.setAttribute('data-drop', '') } })
-  root.addEventListener('dragleave', e => { if (!e.relatedTarget) taker()?.removeAttribute('data-drop') })
-  root.addEventListener('drop', e => { if (e.dataTransfer.files.length) { e.preventDefault(); taker()?.removeAttribute('data-drop'); give(taker(), e.dataTransfer.files) } })
+  // A copied picture is always called `image.png`. Without a name the client gives it one.
+  const unnamed = f => f.type.startsWith('image/') && /^(image\.\w+)?$/.test(f.name) ? new File([f], '', { type: f.type }) : f
+  root.addEventListener('paste', e => { if (e.clipboardData.files.length && give(taker(), [...e.clipboardData.files].map(unnamed))) e.preventDefault() })
+  // A picture dragged from the page itself carries a file too, but nobody means to attach it.
+  let own = false, over = false
+  const drags = on => { if (on !== over) { over = on; tell({ Drag: { over } }) } }
+  addEventListener('dragstart', () => { own = true })
+  addEventListener('dragend', () => { own = false })
+  addEventListener('dragover', e => { if (e.dataTransfer.types.includes('Files')) { e.preventDefault(); if (!own) drags(true) } })
+  addEventListener('dragleave', e => { if (!e.relatedTarget) drags(false) })
+  addEventListener('drop', e => {
+    if (!e.dataTransfer.files.length) return
+    e.preventDefault()
+    drags(false)
+    if (!own && !give(taker(), e.dataTransfer.files)) tell('Stray')
+  })
 
   // Menus of a message. The browser's own menu stays for selected text, links and fields.
   let held = false, press = null, late = 0, tapped = { at: 0, x: 0, y: 0 }
@@ -969,7 +991,7 @@ export async function start(root, wasm, { carry = {}, begin = {}, machine } = {}
     browser: true,
     passkeys: !!globalThis.PublicKeyCredential,
     scans: scans(),
-    dropper: 'EyeDropper' in window,
+    dropper: 'EyeDropper' in window, bright: matchMedia('(dynamic-range: high)').matches && CSS.supports('dynamic-range-limit', 'standard'),
     screens: !!navigator.mediaDevices?.getDisplayMedia,
     may: theNotices.may(),
     ...begin,
@@ -987,4 +1009,14 @@ export async function start(root, wasm, { carry = {}, begin = {}, machine } = {}
     read: name => text.decode(take((p, n) => x[name](handle, p, n))),
     write: (name, s) => turn(() => { const [p, n] = put(s); return x[name](handle, p, n) }),
   }
+}
+
+/** The picture at most `side` wide and high, upright. Fails with one that the browser cannot read. */
+async function smaller(file, side, quality) {
+  const picture = await createImageBitmap(file), scale = Math.min(1, side / Math.max(picture.width, picture.height))
+  const c = Object.assign(document.createElement('canvas'), { width: Math.round(picture.width * scale), height: Math.round(picture.height * scale) })
+  c.getContext('2d').drawImage(picture, 0, 0, c.width, c.height)
+  // Only a PNG can be clear in places, which JPEG shows black.
+  const blob = await new Promise(ok => c.toBlob(ok, file.type === 'image/png' ? 'image/webp' : 'image/jpeg', quality))
+  return blob && new File([blob], `${file.name.replace(/\.\w+$/, '')}.${blob.type.slice(6).replace('jpeg', 'jpg')}`, { type: blob.type })
 }

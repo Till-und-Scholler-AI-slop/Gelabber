@@ -90,7 +90,17 @@ pub enum Want {
     Layer { key: u64 }
     /// Into sight as little as it takes, and the focus stays where it is.
     Near { mark: str }
+    /// The file dialog of this button.
+    Choose { mark: str }
 }
+
+/// Whether files are being dragged over the window, and whether something there takes them.
+@derive(Copy, Eq, Show)
+pub enum Dragged { No, Taken, Refused }
+
+/// The settings of this device for photos that are made smaller before they go up, and for the brightness of pictures.
+pub const SMALLER: str = "files.smaller"
+pub const CALM: str = "files.calm"
 
 @derive(Eq, Show)
 pub enum Aim {
@@ -118,6 +128,9 @@ pub struct Core {
     looks: model.Look.Doc = model.Look.Doc {}
     /// How everything looks now.
     dress: Dress = Dress {}
+    dragged: Dragged = .No
+    /// See `Begin.bright`.
+    bright: bool = false
     /// What the system asks for.
     system_dark: bool = true
     system_strong: bool = false
@@ -247,6 +260,7 @@ pub fn Core.new(b: Begin) -> Core {
         scans: b.scans
         home: b.home.clone()
         dropper: b.dropper
+        bright: b.bright
         screens: b.screens
         may: b.may
     }
@@ -448,6 +462,12 @@ pub fn Core.input(mut c: Core, now: i64, move i: Input) {
         .Newest { newest } => {
             c.newest = newest
             c.news.push(.Newest)
+        }
+        // `App` knows whether something takes them.
+        .Drag { over } => { if !over { c.dragged = .No } }
+        .Stray => {
+            c.dragged = .No
+            if c.session is .In { c.say(c.t(lang.files.NOT_TAKEN)) }
         }
         .Player { told } => c.news.push(.Player(move told))
         .Recorder { told } => c.news.push(.Recorder(move told))

@@ -27,6 +27,10 @@ pub enum Input {
     Kept { key: str, value: str }
     /// Caps lock went on or off while a secret was typed.
     Caps { on: bool }
+    /// Files are over the window, or not any more. Only a browser knows this.
+    Drag { over: bool }
+    /// Files were dropped where nothing takes them.
+    Stray
     Call(CallTold)
     /// Whether the open conversation is scrolled to its newest message. Told when it changes.
     Newest { newest: bool }
@@ -79,6 +83,8 @@ pub struct Begin {
     screens: bool = true
     /// The host can take a colour from the screen.
     dropper: bool = false
+    /// The screen shows more brightness than the interface has, and the browser can keep pictures from using it.
+    bright: bool = false
     /// Whether the system shows notices of the program.
     may: May = .No
 }
@@ -119,6 +125,11 @@ pub enum Fx {
     Keep { name: str, mime: str, text: str }
     /// The text of a small file that the host keeps under `file`, which it forgets then. Comes as `Input.Http`.
     Read { tag: str, file: str }
+    /// Makes the picture that the host keeps under `file` at most `side` wide and high. Comes as `Input.Http` with
+    /// what is kept there then, a `Picked`; that is the old picture if it would not get smaller. Only a browser is asked.
+    Shrink { tag: str, file: str, side: i64, quality: i64 }
+    /// Opens the file dialog of a `FilePick`.
+    Choose { node: u32 }
     /// Lets the person take a colour from the screen. Comes as `Input.Http` with `#1a2b3c`, or status 0.
     /// Only where `Begin.dropper` is true.
     Dropper { tag: str }

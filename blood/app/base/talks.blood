@@ -31,7 +31,7 @@ fn Core.talk_access(c: Core, room: model.Id<model.Room>) -> rights.Access fails 
 /// What a room is called where somebody reads it: "#general", "Mira", "Mira, Till".
 pub fn Core.title(c: Core, r: model.Room) -> str {
     match r.kind {
-        .Text | .Forum => "#${r.name}"
+        .Text | .Forum => "#${c.room_name(r)}"
         .Direct => match c.partner(r.id) { .Some(id) => c.person(id), .None => c.t(lang.security.GONE_PERSON) }
         .Group => {
             if !r.name.is_empty() { return r.name.clone() }

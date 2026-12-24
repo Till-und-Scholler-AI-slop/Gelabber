@@ -34,6 +34,7 @@ fn fixed(c: app.base.Core) -> Vec<(lang.Text, Vec<Fixed>)> {
         (lang.shell.WRITING, [
             Fixed { key: app.base.Key { key: "Enter" }, what: lang.messages.SEND }
             Fixed { key: app.base.Key { key: "Enter", shift: true }, what: lang.shell.NEW_LINE }
+            Fixed { key: app.base.Key { key: "a", ..both.clone() }, what: lang.messages.ATTACH }
             Fixed { key: app.base.Key { key: "g", ..both.clone() }, what: lang.gifs.OPEN }
             Fixed { key: app.base.Key { key: "ArrowUp" }, what: lang.shell.EDIT_LAST }
             Fixed { key: c.combo("b", false), what: lang.messages.BOLD }

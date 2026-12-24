@@ -251,9 +251,10 @@ fn Client.perform(mut c: Client, move f: app.base.Fx) {
         }
         .Hide { tag } => c.tasks.push(.NoNotice { tag: move tag })
         .AskNotices => c.tasks.push(.AskNotices)
+        .Choose { node } => { if node != 0 { c.tasks.push(.Choose { id: node }) } }
         // The window follows the system in this; `Desk` does the others.
         .Look { .. } | .Newest | .Write | .Copy { .. } | .Focus { .. } | .Sight { .. } | .Near { .. } | .Visit { .. } | .Announce { .. } | .Go { .. } | .Leave
-        | .Dropper { .. } | .CopyPicture { .. } | .Share { .. } | .ToSystem => {}
+        | .Shrink { .. } | .Dropper { .. } | .CopyPicture { .. } | .Share { .. } | .ToSystem => {}
     }
 }
 

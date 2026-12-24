@@ -4,7 +4,7 @@ namespace jobs
 /// `size` is what is left of the file on the disk, `small` how many smaller versions of the type `small_mime` lie
 /// beside it.
 @derive(Eq, Show)
-pub struct Kept { look: upload.Look, size: i64, small: u8 = 0, small_mime: str = "" }
+pub struct Kept { look: upload.Look, size: i64, small: u8 = 0, small_mime: str = "", head: str = "" }
 
 /// Where the smaller version `n` of the file at `path` lies.
 pub fn small_path(path: str, n: u8) -> str { "$path.$n" }
@@ -41,7 +41,7 @@ priv fn finish(part: str, path: str, got: upload.Taken) -> Kept needs { std.sys.
     for i in 0..got.small.len() { write(small_path(path, i.to_u8()), got.small[i])? }
     std.sys.Fs.rename(part, path)?
     std.sys.Fs.sync_dir_os(std.path.OsPath.from_str(std.path.parent(path) ?? "."))?
-    Kept { look: got.look.clone(), size: got.bytes.len().to_i64(), small: got.small.len().to_u8(), small_mime: if got.small.is_empty() { "" } else { upload.mime_of(got.small[0]) } }
+    Kept { look: got.look.clone(), size: got.bytes.len().to_i64(), small: got.small.len().to_u8(), small_mime: if got.small.is_empty() { "" } else { upload.mime_of(got.small[0]) }, head: upload.head(got.bytes, got.look.mime) }
 }
 
 priv fn write(path: str, bytes: Vec<u8>) needs { std.sys.Fs } fails { std.sys.IoError } {

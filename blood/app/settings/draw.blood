@@ -44,6 +44,9 @@ fn appearance(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
     }
     let motion: u64 = match c.kept(MOTION) { .Some("still") => 1, .Some("full") => 2, _ => 0 }
     pick(c, mut b, Pick { title: lang.settings.MOTION, of: [lang.settings.SYSTEM, lang.settings.STILL, lang.settings.FULL], at: motion, key: MOTION }) { i => Msg.Motion(i) }
+    // Other hosts ask the person for each file, and draw nothing brighter than the interface.
+    if c.browser && c.coarse { one(c, mut b, lang.files.DATA, lang.files.SMALL_PHOTOS, lang.files.SMALL_PHOTOS_TEXT, app.base.SMALLER, Msg.Smaller) }
+    if c.bright { one(c, mut b, lang.files.BRIGHTNESS, lang.files.CALM, lang.files.CALM_TEXT, app.base.CALM, Msg.Calm) }
     kit.group(mut b, kit.Group { title: c.t(lang.settings.ICON), text: c.t(if c.browser { lang.settings.ICON_WEB } else { lang.settings.ICON_DESK }), here: true, saved: c.is_done(ICON), mark: ICON }) { mut b =>
         let at: u64 = 0
         for i in 0..kit.LOGOS.len() { if kit.LOGOS[i].0 == c.dress.icon { at = i } }
@@ -77,4 +80,9 @@ pub fn draw_layers(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
         b.words(.Para, "dialog-text", c.t(lang.themes.STALE_TEXT))
         kit.dialog_end(mut b, c.shape is .Phone, c.t(lang.themes.LOAD), Msg.Load, kit.Button { label: c.t(lang.themes.AGAIN), tone: .Main }, Msg.Again)
     }
+}
+
+/// A group of this device that is one switch.
+fn one(c: app.base.Core, mut b: view.Build<Msg>, title: lang.Text, label: lang.Text, hint: lang.Text, key: str, msg: Msg) {
+    kit.group(mut b, kit.Group { title: c.t(title), here: true, saved: c.is_done(key), mark: key.clone() }) { mut b => kit.switch(mut b, kit.Switch { label: c.t(label), hint: c.t(hint), on: c.kept(key) == .Some("yes") }, msg.clone()) }
 }

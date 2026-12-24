@@ -74,6 +74,17 @@ test "VOX-224 the board of a server shows what everybody drew, and follows what 
     assert p.fake.asked.contains(model.Command.Drawing(.Close { server: sofa }))
 }
 
+test "the overview of a server and its voice channels lead to the whiteboard" {
+    for way in ["overview", "voice"] {
+        let s = sample()
+        let _ = s.draws(s.mira, a_line([0, 0, 40, 0]))
+        let path = if way == "overview" { "/s/${s.sofa.n}/overview" } else { "/s/${s.sofa.n}/c/${s.lounge.n}" }
+        let p = Play.start(move s.fake, app.base.Begin { path, ..begin_wide() })
+        p.press("Whiteboard")
+        assert p.inks() == ["ink-red 5: 0 0 40 0"]
+    }
+}
+
 test "the server menu and the quick switcher lead to the whiteboard" {
     let s = sample()
     let _ = s.draws(s.mira, a_line([0, 0, 40, 0]))

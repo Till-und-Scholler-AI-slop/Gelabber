@@ -21,10 +21,7 @@ fn composer(s: State, c: app.base.Core, room: model.Room, mut b: view.Build<Msg>
             b.part({ move x => Msg.Files(.Media(move x)) }) { mut b => app.media.draw_recorder(s.files.media, c, mut b) }
             return
         }
-        let pick = b.on(.Files, Msg.Files(.Picked { json: "" }))
-        b.enter(view.Node { kind: .FilePick, look: "icon-button", label: c.t(lang.messages.ATTACH), on: [pick] })
-        kit.icon(mut b, "attach", 20)
-        b.leave()
+        b.part({ move x => Msg.Files(move x) }) { mut b => app.files.draw_button(c, c.t(lang.messages.ATTACH), mut b) }
         b.part({ move x => Msg.Files(.Gifs(move x)) }) { mut b => app.gifs.draw_button(s.files.gifs, c, mut b) }
         let field: Vec<view.On> = [b.on(.Input, Msg.Write { text: "" })]
         hears(s, c, .Draft, mut b, mut field)

@@ -25,6 +25,7 @@ pub fn draw(s: State, mut b: view.Build<Msg>) {
     draw_layers(s, mut b)
     draw_persons(s, mut b)
     if s.core.leaving.is_some() { ask_leave(s.core, mut b) }
+    if s.core.session is .In { drop_hint(s.core, mut b) }
     if s.core.session is .In { b.part({ move x => Msg.Notify(move x) }) { mut b => app.notify.draw_cards(s.notify, s.core, mut b) } }
     toasts(s.core, mut b)
 }
@@ -118,6 +119,16 @@ fn back(c: app.base.Core, mut b: view.Build<Msg>) {
 }
 
 fn line(mut b: view.Build<Msg>) { b.leaf(view.Node { kind: .Col, look: "line-across", flags: view.QUIET }) }
+
+/// While files are over the window.
+fn drop_hint(c: app.base.Core, mut b: view.Build<Msg>) {
+    if c.dragged is .No { return }
+    let takes = c.dragged is .Taken
+    b.enter(view.Node { kind: .Row, look: "drop-hint", key: 91 })
+    kit.icon(mut b, if takes { "upload" } else { "info" }, 24)
+    b.words(.Status, "drop-words", c.t(if takes { lang.files.DROP } else { lang.files.DROP_ELSEWHERE }))
+    b.leave()
+}
 
 /// What just happened, above everything. The newest stands at the bottom.
 fn toasts(c: app.base.Core, mut b: view.Build<Msg>) {

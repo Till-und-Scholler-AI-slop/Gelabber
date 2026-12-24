@@ -88,6 +88,8 @@ pub struct Fake {
     priv erased: Vec<model.Drawing> = []
     board_full: bool = false
     priv called: Option<model.Message.Calls> = .None
+    /// What lies at an address: files that somebody reads.
+    bodies: Map<str, str> = Map.new()
     /// The devices of the machine.
     plugged: app.base.CallDevices = app.base.CallDevices {}
     /// Who put which emoji under which message, in the order in which they did.
@@ -377,6 +379,10 @@ fn Fake.perform(mut f: Fake, x: app.base.Fx) {
             let text = f.texts.remove(file)
             f.out.push(.Http { tag: tag.clone(), status: if text.is_some() { 200 } else { 0 }, body: text ?? "" })
         }
+        .Shrink { tag, file, .. } => {
+            f.done.push(x.clone())
+            f.out.push(.Http { tag: tag.clone(), status: 200, body: std.json.encode(app.base.Picked { file: file.clone(), name: "zwei.jpg", size: 400_000, mime: "image/jpeg" }) })
+        }
         .Dropper { tag } => f.out.push(.Http { tag: tag.clone(), status: 200, body: f.under.clone() })
         .After { tag, ms } => {
             f.timers.retain { t => t.tag != tag }
@@ -411,6 +417,7 @@ fn no(status: i64, r: model.Refusal) -> (i64, str) { (status, std.json.encode(r)
 
 fn Fake.http(mut f: Fake, path: str, body: str) -> (i64, str) {
     if !f.up { return (0, "") }
+    if f.bodies.lookup(path) is .Some(x) { return (200, x) }
     if path == "/emoji.txt" { return (200, mark.EMOJI_DATA.clone()) }
     if path.starts_with("/api/files?name=") {
         let made = model.File { id: model.Id<model.File> { n: f.id() }, name: path.replace("/api/files?name=", ""), mime: "application/json", size: body.len().to_i64() }

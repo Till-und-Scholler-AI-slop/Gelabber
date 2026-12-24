@@ -58,7 +58,7 @@ priv fn take_in(mut w: srv.live.World, me: srv.live.Actor, r: srv.live.Request) 
             if voice.is_some() && !k.look.mime.starts_with("audio/") { fail .File(.NotWhatItSays) }
             let look = k.look.clone()
             let file = model.File {
-                id, name: clean_name(r.asked("name") ?? ""), mime: look.mime.clone(), size: k.size, width: look.width, height: look.height, moves: look.moves, small: k.small, colour: look.colour, voice
+                id, name: clean_name(r.asked("name") ?? ""), mime: look.mime.clone(), size: k.size, width: look.width, height: look.height, moves: look.moves, small: k.small, colour: look.colour, voice, head: k.head.clone()
             }
             let now = srv.live.now_ms()
             store.add_file(file, me.user, now, k.small_mime)?
