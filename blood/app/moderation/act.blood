@@ -37,6 +37,7 @@ fn may_give(c: app.base.Core, server: model.Id<model.Server>, m: model.Member, r
 pub fn person_rows(c: app.base.Core, server: model.Id<model.Server>, user: model.Id<model.User>, mut b: view.Build<Msg>) {
     let key = view.mix(user.n.to_u64(), 61)
     let member = c.member(server, user)
+    if reads_all(c, server) { kit.menu_row(mut b, kit.Item { icon: "search", label: c.t(lang.search.MEMBER) }, .Messages(user)) }
     if member is .Some(m) {
         let roles: Vec<model.Role> = []
         if c.realms.get_view(server) is .Some(r) { for x in r.board.roles { if m.roles.contains(x.id) || may_give(c, server, m, x.id) { roles.push(x.clone()) } } }
@@ -60,9 +61,16 @@ pub fn person_rows(c: app.base.Core, server: model.Id<model.Server>, user: model
     if may(c, server, user, .Ban) { kit.menu_row(mut b, kit.Item { icon: "ban", label: "${c.t(lang.moderation.BAN)} …", danger: true }, .Act { deed: .Ban, users: [user] }) }
 }
 
+/// Whether the person may look through what one member wrote.
+fn reads_all(c: app.base.Core, server: model.Id<model.Server>) -> bool {
+    let .Some(m) = c.mine(server) else { return false }
+    let can = try m.need_one(.ManageMessages, .ModerateMembers)
+    can.is_ok()
+}
+
 /// Whether `person_rows` has anything to show.
 pub fn has_rows(c: app.base.Core, server: model.Id<model.Server>, user: model.Id<model.User>) -> bool {
-    if may(c, server, user, .Ban) { return true }
+    if reads_all(c, server) || may(c, server, user, .Ban) { return true }
     let .Some(m) = c.member(server, user) else { return false }
     let .Some(r) = c.realms.get_view(server) else { return false }
     for x in r.board.roles { if may_give(c, server, m, x.id) { return true } }
