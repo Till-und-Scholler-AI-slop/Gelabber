@@ -20,6 +20,13 @@ test "every address is read and written the same" {
     assert app.base.Address.of("/s/3/c/7?side=nothing").side is .None
 }
 
+test "an address leads to the part of a page behind its #, also when the app starts with it" {
+    let s = sample()
+    let p = Play.start(std.mem.replace(mut s.fake, app.fake.Fake.new(NOW)), app.base.Begin { path: "/settings/chat#trusted", ..begin_wide() })
+    let node = p.app.screen.root.marked("trusted")
+    assert node != 0 && p.fake.done.any({ x => x is .Sight { node: n, .. } && n == node })
+}
+
 test "APP-006 a place has an address, and back and forward walk through what was open" {
     let p = start("/", 1280)
     let first = p.address()

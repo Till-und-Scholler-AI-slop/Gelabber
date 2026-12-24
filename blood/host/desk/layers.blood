@@ -23,7 +23,7 @@ fn Desk.lay_layers(mut d: Desk, root: view.Node) needs { TextHost } {
     for n in root.kids {
         if !n.kind.is_layer() { continue }
         let s = d.flow.style(n)
-        let e = Env {}
+        let e = Env { read: d.flow.read }
         if n.kind is .Menu | .Popover {
             d.lay_menu(root, n, s)
             continue
@@ -53,12 +53,12 @@ fn Desk.asked_from(d: Desk, root: view.Node) -> ui.Rect {
 fn Desk.lay_menu(mut d: Desk, root: view.Node, n: view.Node, s: kit.Style) needs { TextHost } {
     let aside = n.has(view.ASIDE)
     if d.w < 720.0 && !aside {
-        let h = std.num.min<f32>(d.flow.place(n, Env {}, d.w, -1.0) + 4.0, d.h - 16.0)
+        let h = std.num.min<f32>(d.flow.place(n, Env { read: d.flow.read }, d.w, -1.0) + 4.0, d.h - 16.0)
         d.flow.put(n.id, ui.Rect.new(0.0, d.h - h, d.w, h))
         return
     }
     let w: f32 = std.num.min<f32>(if s.w is .Px(x) { x.to_f32() } else { 220.0 }, d.w - 16.0)
-    let h = std.num.min<f32>(d.flow.place(n, Env {}, w, -1.0), d.h - 16.0)
+    let h = std.num.min<f32>(d.flow.place(n, Env { read: d.flow.read }, w, -1.0), d.h - 16.0)
     let by = if aside { d.asked_from(root) } else { d.rect_of(root, d.opener_of(n.id)) ?? ui.Rect.new(8.0, 0.0, 0.0, 4.0) }
     let point: Option<(f32, f32)> = if aside { .None } else { d.point }
     let (x, y) = point ?? (if by.x + w > d.w - 8.0 { by.x + by.w - w } else { by.x }, if aside { by.y - 4.0 - h } else { by.y + by.h + 4.0 })

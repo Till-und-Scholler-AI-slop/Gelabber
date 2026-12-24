@@ -1,0 +1,60 @@
+/// Messages that are not sent yet.
+namespace app.play
+
+test "MSG-011 APP-072 APP-291 what is started stays with its conversation, which a pen marks in the list" {
+    let s = sample()
+    let p = open(mut s)
+    p.context("Ich bin dabei")
+    p.press("Antworten")
+    draft(mut p, "Wer bringt <@${s.mira.n}> mit?")
+    p.at(p.control("Datei anhängen"), .Files, "[{\"file\":\"f1\",\"name\":\"a.txt\",\"size\":48200,\"mime\":\"text/plain\"}]")
+    assert !p.has("allgemein, Entwurf")
+    p.press("pläne")
+    assert p.has("allgemein, Entwurf") && !p.says("a.txt")
+    p.press("allgemein, Entwurf")
+    assert p.has("Nicht antworten") && p.says("a.txt") && p.field(FIELD).starts_with("Wer bringt")
+    // The file was only in this run of the program.
+    p.wait(600)
+    let q = restarted(mut p)
+    q.wait(3000)
+    assert q.field(FIELD).starts_with("Wer bringt") && q.has("Nicht antworten") && !q.says("a.txt")
+    q.press("Dein Konto")
+    q.press("Abmelden")
+    assert q.says("Angefangene Nachrichten")
+}
+
+test "MSG-012 the field shows formats and names while somebody writes, and a very long text plain" {
+    let p = open(mut sample())
+    assert inks(p).is_empty()
+    draft(mut p, "Das ist **fett** und `code`")
+    assert inks(p).len() >= 4
+    draft(mut p, "**${letters(8200)}**")
+    assert inks(p).is_empty()
+}
+
+fn inks(p: Play) -> Vec<(u32, u32)> {
+    let .Some(n) = p.app.screen.root.at(p.control(FIELD)) else { return [] }
+    for m in n.more { if m is .Inks { of } { return of.clone() } }
+    []
+}
+
+test "MSG-003 a refusal says its reason, and the message stays with its author" {
+    let until = NOW + 600_000
+    let cases: Vec<(model.Refusal, str)> = [
+        (.Denied(.Lacks(.SendMessages)), "Dafür brauchst du")
+        (.Missing, "")
+        (.Denied(.ServerClosed), "Betreiber")
+        (.Denied(.TimedOut { until_ms: until }), "14:30")
+        (.Denied(.Rules), "Nimm zuerst die Regeln")
+        (.Denied(.Waiting { until_ms: until }), "14:30")
+        (.TooOften { wait_ms: 5000 }, "5 s")
+    ]
+    for (why, says) in cases {
+        let p = open(mut sample())
+        p.fake.refuse_texts = .Some(why.clone())
+        draft(mut p, "Hallo zusammen")
+        p.press("Senden")
+        assert !lang.refusal(.German, why).is_empty() && p.says(lang.refusal(.German, why)) && p.says(says)
+        assert p.has("1 Nachricht nicht gesendet") && p.says("Hallo zusammen")
+    }
+}

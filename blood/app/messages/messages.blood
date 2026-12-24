@@ -139,8 +139,9 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
             follow_pins(mut s, mut c)
         }
         // Two clicks of a mouse mark a word.
-        .Twice { id, by } => { if by == "touch" && message(c, id) is .Some(m) && may(c, m).react { react(mut s, id, FAVOURITE, mut c) } }
+        .Twice { id, by } => { if by == "touch" && message(c, id) is .Some(m) && may(c, m).react { react(mut s, id, favourite(c), mut c) } }
         .Key { id, key } => key_on(mut s, id, key, mut c)
+        .Pick(p) => pick(mut s, mut c, p)
     }
 }
 
@@ -366,6 +367,11 @@ pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
         .Timer { tag } => {
             if tag == SAVE { keep(s, mut c) }
             if tag == SLOW { for o in mut s.outgoing { if o.failed is .None && c.now_ms - o.made_ms >= SLOW_MS { o.slow = true } } }
+            if tag == BEAT {
+                s.beats = false
+                s.beat += 1
+                if s.example_ms > c.now_ms || s.writers.any({ w => w.until_ms > c.now_ms }) { beat(mut s, mut c) }
+            }
             if tag == TYPING { s.writers.retain { w => w.until_ms > c.now_ms } }
         }
         .Follow { href } => follow(mut s, href, mut c)
@@ -393,10 +399,12 @@ fn happened(mut s: State, e: model.Message.Event, mut c: app.base.Core) {
         .Edited(new) => change_pins(mut s) { mut rows => for m in mut rows { if m.id == new.id { m.text = new.text.clone(); m.files = new.files.clone(); m.edited_ms = new.edited_ms } } }
         .Unpinned { id, .. } => unpin(mut s, id)
         .Pinned { room, .. } => { if s.pins is .Some(p) && p.room == room { c.ask(.Message(.Pins { room })) } }
-        .Typing { room, user, for_ms } => {
+        .Likes(_) => {}
+        .Typing { room, user, for_ms, dots } => {
             if user == c.me { return }
             s.writers.retain { w => w.room != room || w.user != user }
-            s.writers.push(Writer { room, user, until_ms: c.now_ms + for_ms })
+            s.writers.push(Writer { room, user, until_ms: c.now_ms + for_ms, dots })
+            beat(mut s, mut c)
             c.fx.push(.After { tag: TYPING.clone(), ms: for_ms })
         }
         _ => {}
@@ -428,6 +436,8 @@ fn change_pins(mut s: State, change: (mut Vec<model.Message>) -> ()) {
 }
 
 const TYPING: str = "messages.typing"
+const BEAT: str = "messages.beat"
+const BEAT_MS: i64 = 400
 
 /// Tells the others that this person writes, not more often than they need to hear it.
 fn say_typing(mut s: State, mut c: app.base.Core) {
@@ -472,6 +482,7 @@ fn answered(mut s: State, cmd: model.Message.Command, reply: model.Reply, mut c:
                 if s.pins is .Some(p) && p.room == room { s.pins = .Some(Pins { room, rows: .Some(messages.clone()) }) }
             }
         }
+        .Like(_) => c.done(TASTE)
         .Reactors { id, emoji } => {
             if reply is .Message(.People(people)) && s.reactors is .Some(r) && r.id == id && r.emoji == emoji {
                 let ids: Vec<model.Id<model.User>> = []
