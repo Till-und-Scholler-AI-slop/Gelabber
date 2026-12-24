@@ -27,6 +27,8 @@ pub enum Msg {
     Unrest { id: u32 }
     /// The right button at this place of the window, or on the row of a list.
     Context { id: u32, x: f32, y: f32 }
+    /// A right click into a field, at this place in the window.
+    FieldMenu { id: u32, x: f32, y: f32 }
     ContextRow { id: u32, x: f32, y: f32 }
     Scroll { id: u32, dy: f32 }
     Pages { id: u32, n: i64 }
@@ -103,6 +105,9 @@ pub struct Desk {
     pub focus: u32 = 0
     /// Controls that took the focus when they appeared, so that they do it once.
     took: Vec<u32> = []
+    /// The field whose menu is open, and its editor meanwhile.
+    asked: u32 = 0
+    aside: Editor = Editor {}
     /// Dialogs and menus with the control that opened each.
     layers: Vec<(u32, u32)> = []
     opener: u32 = 0
@@ -159,6 +164,7 @@ pub fn Desk.wear(mut d: Desk, x: app.base.Dress) {
     d.corners = match x.corners { "soft" => .Soft, "terminal" => .Terminal, _ => .Clear }
     d.stripes = x.stripes.clone()
     d.flow.dense = x.dense.to_i32()
+    d.flow.read = x.read
     d.size = x.size
 }
 
@@ -235,8 +241,19 @@ pub fn Desk.after(mut d: Desk, mut a: app.shell.App, now: i64) needs { TextHost 
 fn Desk.begin_edit(mut d: Desk, root: view.Node, id: u32) {
     if id == 0 || d.flow.editor.id == id { return }
     // The focus leaves the old field in any case.
-    d.flow.editor = Editor {}
+    d.put_away()
+    if d.aside.id == id {
+        d.flow.editor = std.mem.replace(mut d.aside, Editor {})
+        d.asked = 0
+        return
+    }
     if root.at(id) is .Some(n) && n.kind is .Field | .Area { d.flow.editor = Editor { id, caret: n.text.len(), anchor: n.text.len() } }
+}
+
+/// The field that has the focus loses it, but keeps its selection while its menu is open.
+fn Desk.put_away(mut d: Desk) {
+    let old = std.mem.replace(mut d.flow.editor, Editor {})
+    if old.id != 0 && old.id == d.asked { d.aside = move old }
 }
 
 fn gather_autos(n: view.Node, mut out: Vec<u32>) {
@@ -305,6 +322,12 @@ pub fn Desk.effect(mut d: Desk, mut a: app.shell.App, now: i64, f: app.base.Fx) 
             d.asks.push(.After { tag: SEEN.clone(), ms: 1500 })
         }
         .Near { node } => d.reach(a, node, false)
+        .Desk(.Edit(act)) => {
+            let id = if d.aside.id != 0 { d.aside.id } else { d.flow.editor.id }
+            d.begin_edit(a.screen.root, id)
+            d.want = id
+            d.edit(mut a, now, id, match act { .Cut => .Cut, .Copy => .Copy, .Paste => .Paste, .All => .All })
+        }
         .Go { path, replace } => {
             if replace && !d.past.is_empty() { let _ = d.past.try_pop() }
             d.past.push(path.clone())
@@ -365,7 +388,7 @@ pub fn Desk.on(mut d: Desk, mut a: app.shell.App, now: i64, move m: Msg) needs {
         }
         .Blur { id } => {
             if d.flow.editor.id == id {
-                d.flow.editor = Editor {}
+                d.put_away()
                 if a.screen.root.at(id) is .Some(n) && n.hears(.Settle) { let _ = a.act(now, id, .Settle, n.text.clone()) }
             }
             if d.focus == id { d.focus = 0 }
@@ -395,6 +418,16 @@ pub fn Desk.on(mut d: Desk, mut a: app.shell.App, now: i64, move m: Msg) needs {
             d.point = .Some((x, y))
             d.opener = id
             d.does(mut a, now, id, .Context, "")
+        }
+        .FieldMenu { id, x, y } => {
+            d.begin_edit(a.screen.root, id)
+            let .Some(n) = a.screen.root.at(id) else { return }
+            let (from, to) = d.flow.editor.span()
+            let field = app.base.Field { marked: from != to && !n.has(view.SECRET), filled: !n.text.is_empty(), fixed: n.has(view.FIXED) }
+            d.point = .Some((x, y))
+            d.opener = id
+            d.asked = id
+            a.input(now, .Desk(.Field(field)))
         }
         .ContextRow { id, x, y } => {
             let hit: u32 = match d.row_at(a.screen.root, id, y) { .Some(row) => find_kind(row, .Article), .None => 0 }
