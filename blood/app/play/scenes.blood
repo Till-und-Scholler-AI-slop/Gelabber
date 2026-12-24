@@ -152,6 +152,8 @@ pub fn scenes() -> Vec<str> {
         "cards-offer"
         "call-pictures"
         "call-live"
+        "call-offer"
+        "audio-system"
         "call-camera"
         "call-line"
         "call-numbers"
@@ -181,7 +183,7 @@ priv fn address(name: str, entry: i64) -> str {
         "forgot" => "/forgot-password"
         "reset" => "/reset-password#abc"
         "verify" | "old-link" => "/verify-email#abc"
-        "audio" | "call-test" => "/settings/audio"
+        "audio" | "audio-system" | "call-test" => "/settings/audio"
         "call-numbers-none" => "/settings/call-numbers"
         "themes" | "theme-menu" | "theme-edit" | "theme-color" | "theme-try" => "/settings/themes"
         "keys" => "/settings/keys"
@@ -208,6 +210,20 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
         s.fake.door.pages = [model.Door.Page.Imprint, .Privacy, .Terms].to_vec()
     }
     if name == "blocked" || name == "old-link" { s.fake.door_no = .Some(if name == "blocked" { model.Refusal.Disabled { reason: "Werbung in mehreren Kanälen.", until_ms: .Some(NOW + 3 * DAY) } } else { model.Refusal.Account(.Old) }) }
+    // What only the desktop program shows.
+    if name == "audio-system" || name == "call-live" || name == "call-offer" {
+        s.fake.plugged = app.base.CallDevices {
+            list: [app.base.CallDevice { kind: .Microphone, key: "", name: "Eingebautes Mikrofon", preferred: true, bare: true }]
+            can: app.base.CallCan { bare: true, all_echo: true, lower: .Some(true), hears: true }
+            programs: [app.base.CallProgram { app: "game.exe", name: "Fahrsimulator" }, app.base.CallProgram { app: "music", name: "Musik" }]
+        }
+    }
+    if name == "call-offer" {
+        s.fake.screens = [
+            app.base.CallScreen { from: app.base.CallFrom { id: 1 }, name: "Display 1", width: 1920, height: 1080 }
+            app.base.CallScreen { from: app.base.CallFrom { id: 7, window: true }, name: "Urlaub.txt", width: 800, height: 600 }
+        ]
+    }
     s.fake.door.mail = true
     s.fake.door.contact = "admin@chat.example"
     if name == "no-server" {
@@ -329,6 +345,8 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
         "inbox-mentions" => [.Press { name: "Eingang öffnen" }, .Press { name: "Erwähnungen" }]
         "call-camera" => [.Press { name: "Kamera einschalten" }]
         "call-pictures" => [.Press { name: "Kamera einschalten" }, .Press { name: "Kamera einschalten" }]
+        "audio-system" => [.Press { name: "Echo aller Programme entfernen" }, .Press { name: "Andere Programme leiser stellen, wenn jemand spricht" }]
+        "call-offer" => if b.width < 720 { [] } else { [.Press { name: "Live gehen" }] }
         "call-live" => if b.width < 720 { [.Press { name: "Zuschauen: Live von Mira Lang" }] } else { [.Press { name: "Live gehen" }, .Press { name: "Dein Live" }] }
         "roles-look" => [.Press { name: "Spielleitung, 2 Mitglieder" }]
         "roles-rights" => [.Press { name: "Moderation, 1 Mitglied" }, .Press { name: "Rechte" }, .Press { name: "Sprechen" }]
@@ -413,7 +431,7 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
             p.tell(.Went { path: "/settings/call-numbers" })
         }
     }
-    if name == "call-pictures" || name == "call-live" || name == "call-camera" {
+    if name == "call-pictures" || name == "call-live" || name == "call-camera" || name == "call-offer" {
         p.press("Beitreten")
     }
     if name == "cards" {

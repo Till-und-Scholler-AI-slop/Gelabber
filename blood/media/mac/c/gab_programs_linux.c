@@ -1,4 +1,5 @@
 /* PulseAudio, or PipeWire in its place: every sound of a program is a "sink input" there. */
+#include "gab_mix.h"
 #include "gab_programs.h"
 #include "gab_pulse.h"
 #include <math.h>
@@ -53,35 +54,31 @@ int32_t gab_programs_set(uint32_t id, const float *volumes, size_t n) {
 void gab_programs_rest(void) { gab_mutex_take(&lock); if (open) gab_pulse_close(&line); open = false; gab_mutex_give(&lock); }
 
 /* ---- what they play ---- */
-#define RATE 48000
-#define ROOM 16384                    /* samples of one program that wait, a sixth of a second */
-#define LEAD (RATE / 50 * 2)          /* so many wait before it is heard, or every small delay would be a gap */
-#define MOST 32
-typedef struct { gab_programs_sound *all; pa_stream *st; uint32_t input; gab_ring ring; _Atomic bool used; bool runs, there; } heard;
-struct gab_programs_sound { gab_pulse p; char app[128]; heard programs[MOST]; uint64_t since, given; bool looking; };
+typedef struct { gab_programs_sound *all; pa_stream *st; uint32_t input; bool there; } heard;
+struct gab_programs_sound { gab_pulse p; char app[128]; heard programs[GAB_MIX_MOST]; gab_mix mix; bool looking; };
 static void on_heard(pa_stream *st, size_t bytes, void *v) {
     (void)bytes; heard *h = v; const void *pcm; size_t n;
-    while (!gab_pa.stream_peek(st, &pcm, &n) && n) { if (pcm) gab_ring_push(&h->ring, pcm, (uint32_t)(n / sizeof(float))); gab_pa.stream_drop(st); }
+    while (!gab_pa.stream_peek(st, &pcm, &n) && n) { if (pcm) gab_mix_push(&h->all->mix, (uint32_t)(h - h->all->programs), pcm, (uint32_t)(n / sizeof(float))); gab_pa.stream_drop(st); }
 }
 static void let_go(heard *h) {
     gab_pa.stream_set_read_callback(h->st, NULL, NULL); gab_pa.stream_disconnect(h->st); gab_pa.stream_unref(h->st); h->st = NULL; h->input = 0;
 }
 static void on_input(pa_context *c, const pa_sink_input_info *i, int end, void *v) {
     gab_programs_sound *s = v;
-    if (end) { for (int k = 0; k < MOST; k++) if (s->programs[k].st && !s->programs[k].there) let_go(&s->programs[k]); s->looking = false; return; }
+    if (end) { for (int k = 0; k < GAB_MIX_MOST; k++) if (s->programs[k].st && !s->programs[k].there) let_go(&s->programs[k]); s->looking = false; return; }
     if (is_ours(i) || (s->app[0] && strcmp(s->app, app_of(i)))) return;
     heard *free_one = NULL;
-    for (int k = 0; k < MOST; k++) { heard *h = &s->programs[k]; if (h->st && h->input == i->index + 1) { h->there = true; return; } if (!h->st && !free_one) free_one = h; }
-    if (!free_one || (!free_one->ring.data && !gab_ring_init(&free_one->ring, ROOM))) return;
-    pa_sample_spec f = { PA_SAMPLE_FLOAT32NE, RATE, 2 }; pa_buffer_attr a = { .maxlength = (uint32_t)-1, .tlength = (uint32_t)-1, .prebuf = (uint32_t)-1, .minreq = (uint32_t)-1, .fragsize = RATE / 100 * 2 * sizeof(float) };
+    for (int k = 0; k < GAB_MIX_MOST; k++) { heard *h = &s->programs[k]; if (h->st && h->input == i->index + 1) { h->there = true; return; } if (!h->st && !free_one) free_one = h; }
+    if (!free_one || !gab_mix_use(&s->mix, (uint32_t)(free_one - s->programs))) return;
+    pa_sample_spec f = { PA_SAMPLE_FLOAT32NE, GAB_MIX_RATE, 2 }; pa_buffer_attr a = { .maxlength = (uint32_t)-1, .tlength = (uint32_t)-1, .prebuf = (uint32_t)-1, .minreq = (uint32_t)-1, .fragsize = GAB_MIX_RATE / 100 * 2 * sizeof(float) };
     pa_stream *st = gab_pa.stream_new(c, "Live", &f, NULL); if (!st) return;
-    gab_pa.stream_set_read_callback(st, on_heard, free_one);
+    free_one->all = s; gab_pa.stream_set_read_callback(st, on_heard, free_one);
     if (gab_pa.stream_set_monitor_stream(st, i->index) || gab_pa.stream_connect_record(st, NULL, &a, PA_STREAM_ADJUST_LATENCY | PA_STREAM_DONT_MOVE)) { gab_pa.stream_unref(st); return; }
-    free_one->all = s; free_one->st = st; free_one->input = i->index + 1; free_one->there = true; atomic_store(&free_one->used, true);
+    free_one->st = st; free_one->input = i->index + 1; free_one->there = true;
 }
 static void look(pa_context *c, gab_programs_sound *s) {
     if (s->looking) return;
-    s->looking = true; for (int k = 0; k < MOST; k++) s->programs[k].there = false;
+    s->looking = true; for (int k = 0; k < GAB_MIX_MOST; k++) s->programs[k].there = false;
     pa_operation *o = gab_pa.context_get_sink_input_info_list(c, on_input, s); if (o) gab_pa.operation_unref(o); else s->looking = false;
 }
 static void on_event(pa_context *c, pa_subscription_event_type_t t, uint32_t index, void *v) {
@@ -90,27 +87,15 @@ static void on_event(pa_context *c, pa_subscription_event_type_t t, uint32_t ind
 gab_programs_sound *gab_programs_listen(const char *app) {
     gab_programs_sound *s = calloc(1, sizeof *s); int32_t why; if (!s) return NULL;
     if (gab_pulse_open(&s->p, &why)) { free(s); return NULL; }
-    put(s->app, sizeof s->app, app); s->since = gab_now_ns(); gab_pa.threaded_mainloop_lock(s->p.loop);
+    put(s->app, sizeof s->app, app); s->mix.since = gab_now_ns(); gab_pa.threaded_mainloop_lock(s->p.loop);
     gab_pa.context_set_subscribe_callback(s->p.context, on_event, s);
     pa_operation *o = gab_pa.context_subscribe(s->p.context, PA_SUBSCRIPTION_MASK_SINK_INPUT, NULL, NULL); if (o) gab_pa.operation_unref(o);
     look(s->p.context, s); gab_pa.threaded_mainloop_unlock(s->p.loop); return s;
 }
-int32_t gab_programs_read(gab_programs_sound *s, float *out, size_t n) {
-    if (!s) return 0;
-    uint64_t due = (gab_now_ns() - s->since) / 1000 * RATE / 1000000 * 2; if (due - s->given > ROOM) s->given = due - ROOM / 2 / 2 * 2;   /* nobody took it for a while */
-    size_t k = due - s->given; if (k > n) k = n;
-    k &= ~(size_t)1; memset(out, 0, k * sizeof *out); s->given += k;
-    for (int i = 0; i < MOST; i++) {
-        heard *h = &s->programs[i]; if (!atomic_load(&h->used)) continue;
-        if (!h->runs) h->runs = gab_ring_readable(&h->ring) >= LEAD;
-        float part[512]; if (!h->runs) continue;
-        for (size_t at = 0; at < k;) { uint32_t want = k - at > 512 ? 512 : (uint32_t)(k - at), got = gab_ring_pop(&h->ring, part, want); for (uint32_t x = 0; x < got; x++) out[at + x] += part[x]; at += got; if (got < want) { h->runs = false; break; } }
-    }
-    return (int32_t)k;
-}
+int32_t gab_programs_read(gab_programs_sound *s, float *out, size_t n) { return s ? gab_mix_read(&s->mix, out, n) : 0; }
 void gab_programs_close(gab_programs_sound *s) {
     if (!s) return;
-    gab_pa.threaded_mainloop_lock(s->p.loop); gab_pa.context_set_subscribe_callback(s->p.context, NULL, NULL); for (int i = 0; i < MOST; i++) if (s->programs[i].st) let_go(&s->programs[i]);
-    gab_pa.threaded_mainloop_unlock(s->p.loop); gab_pulse_close(&s->p); for (int i = 0; i < MOST; i++) free(s->programs[i].ring.data);
+    gab_pa.threaded_mainloop_lock(s->p.loop); gab_pa.context_set_subscribe_callback(s->p.context, NULL, NULL); for (int i = 0; i < GAB_MIX_MOST; i++) if (s->programs[i].st) let_go(&s->programs[i]);
+    gab_pa.threaded_mainloop_unlock(s->p.loop); gab_pulse_close(&s->p); gab_mix_free(&s->mix);
     free(s);
 }

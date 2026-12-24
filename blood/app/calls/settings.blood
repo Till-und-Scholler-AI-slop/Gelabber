@@ -9,7 +9,7 @@ pub fn sections(c: app.base.Core, of: app.base.Area) -> Vec<app.base.Section> {
         key: AUDIO.clone(), title: lang.sound.AUDIO, icon: "mic", group: lang.settings.GROUP_APP, rank: 240
         holds: [
             lang.sound.MICROPHONE, lang.sound.GAIN, lang.sound.SEND, lang.sound.BY_KEY, lang.sound.RELEASE, lang.sound.GATE, lang.sound.FILTER, lang.sound.ECHO, lang.sound.EVEN
-            lang.sound.SPEAKER, lang.sound.VOICES, lang.sound.LIVES, lang.sound.DUCK, lang.sound.SPATIAL, lang.sound.CUES, lang.sound.ECONOMY, lang.sound.NAMES, lang.sound.TEST, lang.sound.RESET
+            lang.sound.SPEAKER, lang.sound.VOICES, lang.sound.LIVES, lang.sound.DUCK, lang.sound.LOWER, lang.sound.SPATIAL, lang.sound.CUES, lang.sound.ECONOMY, lang.sound.NAMES, lang.sound.TEST, lang.sound.RESET
         ]
     }
     app.base.Section { key: NUMBERS.clone(), title: lang.quality.NUMBERS, icon: "signal", group: lang.settings.GROUP_APP, rank: 241, holds: [lang.quality.TITLE, lang.quality.PING, lang.quality.LOSS, lang.quality.HISTORY] }]
@@ -34,6 +34,7 @@ fn draw_audio(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
         filters(c, true, mut b)
         if v.filter is .System { kit.switch(mut b, kit.Switch { label: c.t(lang.sound.REDUCE), on: v.system_filter }, .Set(.Turn(.SystemFilter))) }
         kit.switch(mut b, kit.Switch { label: c.t(lang.sound.ECHO), hint: c.t(lang.sound.ECHO_HINT), on: v.echo }, .Set(.Turn(.Echo)))
+        system_filters(c, mut b)
         let music = v.filter is .Original
         kit.switch(mut b, kit.Switch { label: c.t(lang.sound.EVEN), hint: if music { c.t(lang.sound.EVEN_HINT) } else { "" }, on: v.even_out && !music, flags: if music { view.DISABLED } else { 0 } }, .Set(.Turn(.EvenOut)))
     }
@@ -46,6 +47,7 @@ fn draw_audio(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
             kit.radios(mut b, kit.Radios { label: c.t(lang.sound.DUCK_HOW), of: move of, at: .Some(if v.duck_db <= DUCKS[0] { 0 } else if v.duck_db <= DUCKS[1] { 1 } else { 2 }) }) { i => Msg.Set(.Duck(i)) }
             kit.switch(mut b, kit.Switch { label: c.t(lang.sound.DUCK_ME), on: v.duck_for_me }, .Set(.Turn(.DuckForMe)))
         }
+        lowering(c, mut b)
         kit.switch(mut b, kit.Switch { label: c.t(lang.sound.SPATIAL), hint: c.t(lang.sound.SPATIAL_HINT), on: v.spatial }, .Set(.Turn(.Spatial)))
     }
     cues(c, mut b)

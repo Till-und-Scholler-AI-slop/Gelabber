@@ -1,5 +1,6 @@
 /* Encoders and decoders on Linux. Those of the graphics card come first; the others are for whoever asks for software. */
 #include "gab_gst.h"
+#include "gab_notes.h"
 #include "gab_streams.h"
 #include <stdio.h>
 
@@ -15,16 +16,6 @@ uint32_t gab_video_can(uint32_t codec) {
     return (gab_gst_first(SHOWS[codec]) ? GAB_SHOWS : 0) | (card || soft ? GAB_CODES : 0) | (card ? GAB_CODES_IN_HARDWARE : 0);
 }
 
-/* ---- what went in and has not come out ---- */
-#define DEPTH 64
-typedef struct { int64_t pts_us; uint64_t at; } note;
-typedef struct { gab_lock lock; note notes[DEPTH]; uint32_t head, count; } notes;
-static void note_down(notes *n, int64_t pts) { gab_lock_take(&n->lock); if (n->count == DEPTH) { n->head++; n->count--; } n->notes[(n->head + n->count++) % DEPTH] = (note){ pts, gab_now_ns() / 1000 }; gab_lock_give(&n->lock); }
-/* The oldest one if it is not younger than `pts`. */
-static bool note_take(notes *n, int64_t pts, note *out) {
-    gab_lock_take(&n->lock); bool any = n->count && n->notes[n->head % DEPTH].pts_us <= pts; if (any) { *out = n->notes[n->head++ % DEPTH]; n->count--; }
-    gab_lock_give(&n->lock); return any;
-}
 static bool put_in(gab_chain *c, const uint8_t *data, size_t n, int64_t pts_us) {
     GstBuffer *b = gab_gst.gst_buffer_new_allocate(NULL, n, NULL); if (!b) return false;
     gab_gst.gst_buffer_fill(b, 0, data, n); GST_BUFFER_PTS(b) = (GstClockTime)pts_us * 1000; return gab_gst.gst_app_src_push_buffer(GST_APP_SRC(c->in), b) == GST_FLOW_OK;
@@ -112,19 +103,11 @@ uint32_t gab_decoder_open(uint32_t codec, uint32_t format, int32_t *error) {
     uint32_t id = gab_table_put(&decoders, d); *error = id ? GAB_OK : GAB_NO_MEMORY; if (!id) decoder_free(d);
     return id;
 }
-/* Whether a picture needs nothing that came before it: also not the parameters, which `runs` says are there already. */
-static bool is_key(uint32_t codec, const uint8_t *p, size_t n, bool runs) {
-    gab_stream s; if (codec == GAB_VP9) return gab_vp9_stream(p, n, &s) == 1;
-    if (codec == GAB_AV1) return gab_av1_stream(p, n, &s) == 1;
-    bool key = false;
-    for (size_t i = 0; i + 3 < n; i++) if (!p[i] && !p[i + 1] && p[i + 2] == 1) { int t = codec == GAB_H264 ? p[i + 3] & 31 : p[i + 3] >> 1 & 63; runs |= t == (codec == GAB_H264 ? 7 : 33); key |= codec == GAB_H264 ? t == 5 : t >= 16 && t <= 21; }
-    return key && runs;
-}
 int32_t gab_decoder_push(uint32_t id, const uint8_t *data, size_t n, int64_t pts_us) {
     if (!n) return GAB_OK;
-    decoder *d = gab_table_use(&decoders, id); if (!d) return GAB_BAD_HANDLE; int32_t rc = GAB_OK; bool key = is_key(d->codec, data, n, d->runs);
+    decoder *d = gab_table_use(&decoders, id); if (!d) return GAB_BAD_HANDLE; int32_t rc = GAB_OK; bool key = gab_stream_is_key(d->codec, data, n, d->runs);
     /* A chain that broke starts again with the next key frame. */
-    if (!d->chain.all || gab_chain_broke(&d->chain)) rc = is_key(d->codec, data, n, false) && decoder_start(d) ? GAB_OK : GAB_NOT_SUPPORTED;
+    if (!d->chain.all || gab_chain_broke(&d->chain)) rc = gab_stream_is_key(d->codec, data, n, false) && decoder_start(d) ? GAB_OK : GAB_NOT_SUPPORTED;
     if (!rc && !d->runs && !key) rc = GAB_NOT_SUPPORTED;
     if (!rc) { d->runs = true; note_down(&d->in, pts_us); if (!put_in(&d->chain, data, n, pts_us)) rc = GAB_NOT_SUPPORTED; }
     gab_table_done(&decoders, id); return rc;

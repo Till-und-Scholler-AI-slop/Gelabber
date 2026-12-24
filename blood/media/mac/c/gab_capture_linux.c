@@ -35,8 +35,19 @@ int32_t gab_device_list(gab_device *out, size_t n) { int32_t sounds = gab_sound_
 
 static bool has_pipewire(void) { static const char *const part[] = { "pipewiresrc", NULL }; return gab_gst_first(part) != NULL; }
 
-/* ---- what the person chose in the dialog, until a capture takes it ---- */
-static struct { gab_mutex lock; gab_shared *shared; uint32_t id; } chosen = { .lock = GAB_MUTEX_INIT };
+/* ---- what the person chose in the dialog ---- */
+/* It stays as long as a capture shows it, so that another one can take it over in another size. The desktop says that
+ * something is shared until the last one lets go. */
+typedef struct { uint32_t id, holders; bool waits; gab_shared *shared; } choice;
+static struct { gab_mutex lock; choice of[8]; uint32_t last; } chosen = { .lock = GAB_MUTEX_INIT };
+static void let_choice_go(choice *c) { if (--c->holders) return; if (c->shared) gab_shared_close(c->shared); *c = (choice){ 0 }; }
+static void forget_waiting(void) { for (int i = 0; i < 8; i++) if (chosen.of[i].waits) { chosen.of[i].waits = false; let_choice_go(&chosen.of[i]); } }
+static choice *take_choice(uint32_t id) {
+    choice *found = NULL; gab_mutex_take(&chosen.lock);
+    for (int i = 0; i < 8; i++) if (chosen.of[i].id == id && chosen.of[i].holders) { found = &chosen.of[i]; if (found->waits) found->waits = false; else found->holders++; }
+    gab_mutex_give(&chosen.lock); return found;
+}
+static void give_choice(choice *c) { gab_mutex_take(&chosen.lock); let_choice_go(c); gab_mutex_give(&chosen.lock); }
 int32_t gab_screen_allowed(void) { return 1; }
 int32_t gab_ask_for(uint32_t what) { (void)what; return 0; }
 int32_t gab_screen_list(uint32_t which, gab_source *out, size_t n) { (void)which; (void)out; (void)n; return GAB_NOT_SUPPORTED; }
@@ -44,15 +55,17 @@ int32_t gab_screen_pick(gab_source *out) {
     gab_shared *s = NULL; bool window = false; *out = (gab_source){ 0 };
     int32_t rc = atomic_load(&numbers) ? GAB_OK : has_pipewire() ? gab_portal_ask(&s, &out->width, &out->height, &window) : GAB_NOT_SUPPORTED; if (rc) return rc;
     if (!s) { out->width = 1280; out->height = 720; }
-    gab_mutex_take(&chosen.lock); if (chosen.shared) gab_shared_close(chosen.shared);
-    chosen.shared = s; out->id = ++chosen.id; out->kind = window; gab_mutex_give(&chosen.lock); return GAB_OK;
+    gab_mutex_take(&chosen.lock); forget_waiting(); choice *free_one = NULL; for (int i = 0; i < 8; i++) if (!chosen.of[i].holders) free_one = &chosen.of[i];
+    if (free_one) *free_one = (choice){ .id = out->id = ++chosen.last, .holders = 1, .waits = true, .shared = s };
+    gab_mutex_give(&chosen.lock); out->kind = window; if (!free_one && s) gab_shared_close(s);
+    return free_one ? GAB_OK : GAB_NO_MEMORY;
 }
 
-void gab_screen_pick_end(void) { gab_portal_stop(); }
+void gab_screen_pick_end(void) { gab_portal_stop(); gab_mutex_take(&chosen.lock); forget_waiting(); gab_mutex_give(&chosen.lock); }
 
 /* ---- captures ---- */
-typedef struct { gab_chain chain; gab_shared *shared; gab_mutex hearing; gab_programs_sound *sound; _Atomic uint64_t delivered, idle; } capture;
-static void capture_free(capture *c) { gab_programs_close(c->sound); gab_chain_close(&c->chain); if (c->shared) gab_shared_close(c->shared); free(c); }
+typedef struct { gab_chain chain; choice *of; gab_mutex hearing; gab_programs_sound *sound; _Atomic uint64_t delivered, idle; } capture;
+static void capture_free(capture *c) { gab_programs_close(c->sound); gab_chain_close(&c->chain); if (c->of) give_choice(c->of); free(c); }
 uint32_t gab_capture_open(gab_capture_config *c, int32_t *error, int32_t *system_error) {
     *system_error = 0; *error = GAB_BAD_ARGUMENT; if (!c->fps || !c->width || !c->height || (c->width | c->height) & 1) return 0;
     capture *k = calloc(1, sizeof *k); if (!k) { *error = GAB_NO_MEMORY; return 0; }
@@ -67,10 +80,9 @@ uint32_t gab_capture_open(gab_capture_config *c, int32_t *error, int32_t *system
         snprintf(from, sizeof from, "v4l2src device=/dev/video%u ! capsfilter caps=\"video/x-raw,width=[1,%u],height=[1,%u],framerate=[%u/1,240/1];image/jpeg,width=[1,%u],height=[1,%u],framerate=[%u/1,240/1];video/x-raw;image/jpeg\" ! decodebin",
                  id - CAMERA, c->width, c->height, c->fps, c->width, c->height, c->fps);
     } else {
-        gab_mutex_take(&chosen.lock); if (chosen.shared && chosen.id == c->source) { k->shared = chosen.shared; chosen.shared = NULL; } gab_mutex_give(&chosen.lock);
-        if (!k->shared) { capture_free(k); return 0; }
+        k->of = take_choice(c->source); if (!k->of || !k->of->shared) { capture_free(k); return 0; }
         /* A screen on which nothing moves gives no pictures; the last one again shows that it is still there. */
-        snprintf(from, sizeof from, "pipewiresrc fd=%d path=%u do-timestamp=true keepalive-time=1000 resend-last=true", gab_shared_fd(k->shared), gab_shared_node(k->shared));
+        snprintf(from, sizeof from, "pipewiresrc fd=%d path=%u do-timestamp=true keepalive-time=1000 resend-last=true", gab_shared_fd(k->of->shared), gab_shared_node(k->of->shared));
     }
     snprintf(text, sizeof text, "%s ! videorate drop-only=true max-rate=%u ! videoconvert ! videoscale add-borders=true ! video/x-raw,format=NV12,width=%u,height=%u,pixel-aspect-ratio=1/1,colorimetry=bt709 ! appsink name=out sync=false max-buffers=1 drop=true",
              from, c->fps, c->width, c->height);
@@ -83,7 +95,7 @@ uint32_t gab_capture_open(gab_capture_config *c, int32_t *error, int32_t *system
 int32_t gab_capture_next(uint32_t id, gab_picture *p, uint32_t timeout_ms) {
     capture *c = gab_table_use(&captures, id); if (!c) return GAB_BAD_HANDLE; int32_t rc = GAB_TIMEOUT;
     /* The bar of the desktop has a button to stop it. */
-    if (c->shared && gab_shared_over(c->shared)) { gab_table_done(&captures, id); return GAB_NO_DEVICE; }
+    if (c->of && gab_shared_over(c->of->shared)) { gab_table_done(&captures, id); return GAB_NO_DEVICE; }
     GstSample *s = gab_gst.gst_app_sink_try_pull_sample(GST_APP_SINK(c->chain.out), (GstClockTime)timeout_ms * 1000000);
     if (s) {
         gab_picture_data *f = gab_chain_picture(s, GAB_NV12); uint32_t frame = f ? gab_frame_wrap(f) : 0; gab_gst.gst_mini_object_unref(GST_MINI_OBJECT_CAST(s));

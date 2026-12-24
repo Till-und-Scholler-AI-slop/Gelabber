@@ -1,5 +1,5 @@
-/// `media.mac`: `media.host.Devices` on a computer, over a small host in C and Objective-C in `c/`. macOS and Linux have
-/// all of it, Windows the sound. Tests run it with a stand-in for the system's sound and never open a device.
+/// `media.mac`: `media.host.Devices` on a computer, over a small host in C and Objective-C in `c/`: the same
+/// functions on macOS, Linux and Windows. Tests run it with a stand-in for the system's sound and never open a device.
 Package {
     name: "media.mac"
     caps: []
@@ -20,14 +20,14 @@ Package {
                 // glibconfig.h, where Debian and where others have it
                 "-I/usr/lib/x86_64-linux-gnu/glib-2.0/include", "-I/usr/lib/aarch64-linux-gnu/glib-2.0/include", "-I/usr/lib/glib-2.0/include"
             ]
-            c_sources: ["c/gab_worker.c", "c/gab_sound.c", "c/gab_stand_in.c", "c/gab_sound_linux.c", "c/gab_picture.c", "c/gab_streams.c", "c/gab_gst.c", "c/gab_codec_linux.c", "c/gab_portal.c", "c/gab_programs_linux.c", "c/gab_capture_linux.c"]
+            c_sources: ["c/gab_worker.c", "c/gab_sound.c", "c/gab_stand_in.c", "c/gab_sound_linux.c", "c/gab_picture.c", "c/gab_streams.c", "c/gab_mix.c", "c/gab_gst.c", "c/gab_codec_linux.c", "c/gab_portal.c", "c/gab_programs_linux.c", "c/gab_capture_linux.c"]
             libs: ["m", "pthread", "dl"]
         }
         windows: Link {
             include_dirs: ["c"]
             c_flags: ["-std=gnu11", "-Wall", "-Wextra", "-O2"]
-            c_sources: ["c/gab_worker.c", "c/gab_sound.c", "c/gab_sound_win.c", "c/gab_picture.c", "c/gab_absent.c"]
-            libs: ["ole32", "avrt", "user32"]
+            c_sources: ["c/gab_worker.c", "c/gab_sound.c", "c/gab_sound_win.c", "c/gab_picture.c", "c/gab_streams.c", "c/gab_mix.c", "c/gab_win.c", "c/gab_programs_win.c", "c/gab_codec_win.c", "c/gab_capture_win.c"]
+            libs: ["ole32", "oleaut32", "avrt", "user32", "version"]
         }
     }
 }

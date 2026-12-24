@@ -34,6 +34,7 @@ pub enum Knob {
 pub enum Toggle {
     Echo, EvenOut, SystemFilter, LivesOff, Duck, DuckForMe, Spatial, Economy
     Cues, Presence, Controls, Others, LiveCues, Viewers, Keys
+    AllEcho, Bare, Lower
     /// The list of channels names everybody, however many there are.
     Names
 }
@@ -48,6 +49,10 @@ pub enum Change {
     Filter(model.Voice.Filter)
     Gate(u64)
     Duck(u64)
+    /// How far other programs go down.
+    Lower(u64)
+    /// Whose sound goes with a Live.
+    Hears(app.base.CallProgram)
     Device { kind: app.base.CallKind, key: str }
     /// The browser names the devices only once it was allowed the microphone.
     Names
@@ -103,6 +108,18 @@ fn on_change(mut s: State, m: Change, mut c: app.base.Core) {
             push(false, mut c)
             c.done(OUTPUT)
         }
+        .Lower(i) => {
+            c.calls.setup.system.lower_db = DUCKS[std.num.min(i, 2)]
+            store(mut c)
+            push(false, mut c)
+            c.done(OUTPUT)
+        }
+        .Hears(p) => {
+            c.calls.setup.system.hears_now = .None
+            c.calls.setup.system.hears = p.clone()
+            store(mut c)
+            push(false, mut c)
+        }
         .Device { kind, key } => {
             if kind is .Speaker { c.calls.setup.speaker = key.clone() } else { c.calls.setup.microphone = key.clone() }
             store(mut c)
@@ -141,9 +158,10 @@ fn on_change(mut s: State, m: Change, mut c: app.base.Core) {
             let old = c.calls.setup.settings
             c.calls.setup.settings = model.Voice.Settings { by_key: old.by_key, release_ms: old.release_ms }
             c.calls.setup.lives_off = false
+            c.calls.setup.system = app.base.CallSystem { hears: c.calls.setup.system.hears.clone() }
             c.calls.sounds = app.base.CallSounds {}
             store(mut c)
-            push(false, mut c)
+            push(true, mut c)
             c.say(c.t(lang.sound.RESET_DONE))
         }
     }
@@ -155,6 +173,8 @@ const DUCKS: [u32; 3] = [6, 12, 18]
 
 fn turn(t: Toggle, mut c: app.base.Core) {
     let sounds = false
+    // The devices have to be opened for these anew.
+    let reopen = t is .AllEcho | .Bare
     match t {
         .Echo => c.calls.setup.settings.echo = !c.calls.setup.settings.echo
         .EvenOut => c.calls.setup.settings.even_out = !c.calls.setup.settings.even_out
@@ -164,6 +184,9 @@ fn turn(t: Toggle, mut c: app.base.Core) {
         .DuckForMe => c.calls.setup.settings.duck_for_me = !c.calls.setup.settings.duck_for_me
         .Spatial => c.calls.setup.settings.spatial = !c.calls.setup.settings.spatial
         .Economy => c.calls.setup.settings.economy = !c.calls.setup.settings.economy
+        .AllEcho => c.calls.setup.system.all_echo = !c.calls.setup.system.all_echo
+        .Bare => c.calls.setup.system.bare = !c.calls.setup.system.bare
+        .Lower => c.calls.setup.system.lower_db = if c.calls.setup.system.lower_db == 0 { DUCKS[1] } else { 0 }
         .Names => {
             c.choose(NAMES, !c.chose(NAMES, false))
             c.done(NAMES)
@@ -186,8 +209,8 @@ fn turn(t: Toggle, mut c: app.base.Core) {
         return
     }
     store(mut c)
-    push(false, mut c)
-    c.done(match t { .Echo | .EvenOut | .SystemFilter => FILTERS, .Economy => LINE, _ => OUTPUT })
+    push(reopen, mut c)
+    c.done(match t { .Echo | .EvenOut | .SystemFilter | .AllEcho | .Bare => FILTERS, .Economy => LINE, _ => OUTPUT })
 }
 
 fn slide(knob: Knob, at: i32, mut c: app.base.Core) {
@@ -258,7 +281,7 @@ fn push(reopen: bool, mut c: app.base.Core) {
 
 /// What stays on the device, for whoever is signed in there.
 @derive(std.Json)
-struct Stored { settings: model.Voice.Settings, microphone: str = "", speaker: str = "", lives_off: bool = false, sounds: app.base.CallSounds = app.base.CallSounds {} }
+struct Stored { settings: model.Voice.Settings, microphone: str = "", speaker: str = "", lives_off: bool = false, sounds: app.base.CallSounds = app.base.CallSounds {}, system: app.base.CallSystem = app.base.CallSystem {} }
 
 /// How loud the others are, for one account.
 @derive(std.Json)
@@ -267,7 +290,7 @@ struct Volumes { voices: Vec<app.base.CallVolume> = [], lives: Vec<app.base.Call
 fn store(mut c: app.base.Core) {
     c.calls.setup.settings = c.calls.setup.settings.tidy()
     let x = c.calls.setup.clone()
-    c.save("call-settings", std.json.encode(Stored { settings: x.settings, microphone: x.microphone.clone(), speaker: x.speaker.clone(), lives_off: x.lives_off, sounds: c.calls.sounds }))
+    c.save("call-settings", std.json.encode(Stored { settings: x.settings, microphone: x.microphone.clone(), speaker: x.speaker.clone(), lives_off: x.lives_off, sounds: c.calls.sounds, system: x.system.clone() }))
     c.save("call-volumes.${c.me.n}", std.json.encode(Volumes { voices: x.voices.clone(), lives: x.lives.clone() }))
 }
 
@@ -279,6 +302,9 @@ fn remember(mut c: app.base.Core) {
         c.calls.setup.microphone = x.microphone.clone()
         c.calls.setup.speaker = x.speaker.clone()
         c.calls.setup.lives_off = x.lives_off
+        c.calls.setup.system = x.system.clone()
+        // That was for a Live of then.
+        c.calls.setup.system.hears_now = .None
         c.calls.sounds = x.sounds
     }
     if c.kept("call-volumes.${c.me.n}") is .Some(text) && (try std.json.decode<Volumes>(text)) is .Ok(x) {

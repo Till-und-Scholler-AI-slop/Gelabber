@@ -131,7 +131,16 @@ pub struct Picture { pub pts_us: i64, pub frame: u32, pub decode_us: u32, pub ag
 @derive(Copy, Eq, Show)
 pub enum SourceKind { Display, Window }
 
-pub struct Source { pub id: u32, pub kind: SourceKind, pub width: u32, pub height: u32, pub title: str }
+pub struct Source {
+    pub id: u32
+    pub kind: SourceKind
+    pub width: u32
+    pub height: u32
+    pub title: str
+    /// The program of a window as in `Program`, where the system can give its sound alone.
+    pub app: str = ""
+    pub program: str = ""
+}
 
 /// What a capture shows. Pictures of windows of this program need no permission.
 @derive(Copy, Eq, Show)
@@ -198,7 +207,7 @@ pub shareable service Devices {
     /// Lets the person choose in a dialog of the system, and answers when they have: `.Denied` when they closed
     /// it. `.Unsupported` where `screen_sources` is the way.
     fn screen_pick() -> Source fails { Trouble }
-    /// Takes that dialog back, from another thread.
+    /// Takes that dialog back, from another thread, and what was chosen in it and is not shown.
     fn screen_pick_end()
     fn capture_open(c: CaptureConfig) -> u32 fails { Trouble }
     /// The newest picture that was not taken yet; older ones are skipped.

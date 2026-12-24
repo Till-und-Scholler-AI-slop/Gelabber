@@ -71,7 +71,7 @@ int32_t  gab_decoder_close(uint32_t id);
 /* ---- screens, windows and cameras ---- */
 enum { GAB_LIST_ALL = 0, GAB_LIST_OWN = 1 };
 enum { GAB_FROM_DISPLAY = 0, GAB_FROM_WINDOW = 1, GAB_FROM_OWN_WINDOW = 2, GAB_FROM_CAMERA = 3 };
-typedef struct { uint32_t id, kind, width, height; char title[112]; } gab_source;   /* kind: 0 display, 1 window */
+typedef struct { uint32_t id, kind, width, height; char title[112], app[128], program[112]; } gab_source;   /* kind: 0 display, 1 window. The program as in gab_program, where the system can give its sound alone */
 enum { GAB_HEAR_NOTHING = 0, GAB_HEAR_ALL = 1 };
 typedef struct { uint32_t source, from, width, height, fps, sound; } gab_capture_config;
 typedef struct { uint64_t delivered, idle, replaced, sound_samples; int32_t stopped_with, reserved; } gab_capture_stats;

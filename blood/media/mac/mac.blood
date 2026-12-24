@@ -18,7 +18,7 @@ priv struct RawPacket { pts_us: i64, len: u32, key: u32, encode_us: u32, reserve
 @derive(Copy) @repr(C)
 priv struct RawPicture { pts_us: i64, age_us: i64, frame: u32, decode_us: u32 }
 @derive(Copy) @repr(C)
-priv struct RawSource { id: u32, kind: u32, width: u32, height: u32, title: [u8; 112] }
+priv struct RawSource { id: u32, kind: u32, width: u32, height: u32, title: [u8; 112], app: [u8; 128], program: [u8; 112] }
 @derive(Copy) @repr(C)
 priv struct RawCaptureConfig { source: u32, from: u32, width: u32, height: u32, fps: u32, sound: u32 }
 @derive(Copy) @repr(C)
@@ -133,6 +133,8 @@ priv fn source_of(raw: RawSource) -> media.host.Source {
         width: raw.width
         height: raw.height
         title: title_of(raw.title)
+        app: title_of(raw.app)
+        program: title_of(raw.program)
     }
 }
 
@@ -282,12 +284,12 @@ pub layer Mac: media.host.Devices needs { Native } {
 
     fn screen_allowed() -> bool { Native.screen_allowed() != 0 }
     fn screen_sources(own: bool) -> Vec<media.host.Source> fails { media.host.Trouble } {
-        let raw = Vec.filled(64, RawSource { id: 0, kind: 0, width: 0, height: 0, title: [0; 112] })
+        let raw = Vec.filled(64, RawSource { id: 0, kind: 0, width: 0, height: 0, title: [0; 112], app: [0; 128], program: [0; 112] })
         let n = count(Native.screen_list(flag(own), mut raw))?
         [source_of(raw[i]) for i in 0..n]
     }
     fn screen_pick() -> media.host.Source fails { media.host.Trouble } {
-        let raw = RawSource { id: 0, kind: 0, width: 0, height: 0, title: [0; 112] }
+        let raw = RawSource { id: 0, kind: 0, width: 0, height: 0, title: [0; 112], app: [0; 128], program: [0; 112] }
         ok(Native.screen_pick(mut raw))?
         source_of(raw)
     }

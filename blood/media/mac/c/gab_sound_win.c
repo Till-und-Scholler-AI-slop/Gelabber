@@ -1,8 +1,8 @@
 /* WASAPI as the driver of gab_sound.c, in the shared mode. One thread serves speaker and microphone. It takes the preferred
  * device and not the one "for communications", and asks Windows to leave the volume of other programs alone. */
-#define COBJMACROS
 #define INITGUID
 #include "gab_sound.h"
+#include "gab_win.h"
 #include <audioclient.h>
 #include <audiopolicy.h>
 #include <avrt.h>
@@ -12,27 +12,15 @@
 
 #define RATE 48000
 #define FLAGS (AUDCLNT_STREAMFLAGS_EVENTCALLBACK | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY)
-#define DROP(p) do { if (p) { IUnknown_Release((IUnknown *)(p)); (p) = NULL; } } while (0)
 /* The microphone without the effects of Windows and its driver, where the device has such a mode. */
 DEFINE_PROPERTYKEY(GAB_RAW_CAN, 0x8943b373, 0x388c, 0x4395, 0xb5, 0x57, 0xbc, 0x6d, 0xba, 0xff, 0xaf, 0xdb, 2);
 
-/* Windows names a device by a text. A handle is the place of that text in this list, counted from 1. */
-#define NAMES 256
-static WCHAR *names[NAMES]; static uint32_t named;
-static uint32_t handle_of(const WCHAR *id) {
-    for (uint32_t i = 0; i < named; i++) if (!wcscmp(names[i], id)) return i + 1;
-    if (named == NAMES || !(names[named] = _wcsdup(id))) return 0;
-    return ++named;
-}
-static void utf8(const WCHAR *from, char *to, int cap) {
-    int n = from ? WideCharToMultiByte(CP_UTF8, 0, from, -1, to, cap, NULL, NULL) : 0; if (n > 0) return;
-    /* Too long: what fits, up to the last whole character. */
-    char all[1024]; to[0] = 0; if (!from || !WideCharToMultiByte(CP_UTF8, 0, from, -1, all, sizeof all, NULL, NULL)) return;
-    n = cap - 1; while (n && ((uint8_t)all[n] & 0xc0) == 0x80) n--;
-    memcpy(to, all, (size_t)n); to[n] = 0;
-}
 static HRESULT enumerator(IMMDeviceEnumerator **e) {
-    CoInitializeEx(NULL, COINIT_MULTITHREADED); return CoCreateInstance(&CLSID_MMDeviceEnumerator, NULL, CLSCTX_ALL, &IID_IMMDeviceEnumerator, (void **)e);
+    gab_com(); return CoCreateInstance(&CLSID_MMDeviceEnumerator, NULL, CLSCTX_ALL, &IID_IMMDeviceEnumerator, (void **)e);
+}
+static bool can_raw(IMMDevice *d) {
+    IPropertyStore *about = NULL; PROPVARIANT v; PropVariantInit(&v); bool can = SUCCEEDED(IMMDevice_OpenPropertyStore(d, STGM_READ, &about)) && SUCCEEDED(IPropertyStore_GetValue(about, &GAB_RAW_CAN, &v)) && v.vt == VT_BOOL && v.boolVal;
+    PropVariantClear(&v); DROP(about); return can;
 }
 static int32_t w_list(gab_device *out, size_t n) {
     IMMDeviceEnumerator *e = NULL; if (FAILED(enumerator(&e))) return GAB_NOT_SUPPORTED;
@@ -43,10 +31,10 @@ static int32_t w_list(gab_device *out, size_t n) {
         if (SUCCEEDED(IMMDeviceEnumerator_EnumAudioEndpoints(e, flow, DEVICE_STATE_ACTIVE, &all))) IMMDeviceCollection_GetCount(all, &count);
         for (UINT i = 0; i < count && k < n; i++) {
             IMMDevice *d = NULL; WCHAR *id = NULL; IPropertyStore *about = NULL; if (FAILED(IMMDeviceCollection_Item(all, i, &d))) continue;
-            if (SUCCEEDED(IMMDevice_GetId(d, &id)) && handle_of(id)) {
-                gab_device *o = &out[k++]; *o = (gab_device){ .id = handle_of(id), .kind = kind, .preferred = preferred && !wcscmp(id, preferred) }; utf8(id, o->key, sizeof o->key);
+            if (SUCCEEDED(IMMDevice_GetId(d, &id)) && gab_name_put(id)) {
+                gab_device *o = &out[k++]; *o = (gab_device){ .id = gab_name_put(id), .kind = kind, .preferred = preferred && !wcscmp(id, preferred), .bare = kind == GAB_MICROPHONE && can_raw(d) }; gab_utf8(id, o->key, sizeof o->key);
                 PROPVARIANT v; PropVariantInit(&v);
-                if (SUCCEEDED(IMMDevice_OpenPropertyStore(d, STGM_READ, &about)) && SUCCEEDED(IPropertyStore_GetValue(about, &PKEY_Device_FriendlyName, &v)) && v.vt == VT_LPWSTR) utf8(v.pwszVal, o->name, sizeof o->name);
+                if (SUCCEEDED(IMMDevice_OpenPropertyStore(d, STGM_READ, &about)) && SUCCEEDED(IPropertyStore_GetValue(about, &PKEY_Device_FriendlyName, &v)) && v.vt == VT_LPWSTR) gab_utf8(v.pwszVal, o->name, sizeof o->name);
                 PropVariantClear(&v); DROP(about);
             }
             CoTaskMemFree(id); DROP(d);
@@ -106,12 +94,8 @@ bool gab_is_realtime(void) { return GetThreadPriority(GetCurrentThread()) > THRE
 
 /* ---- opening and closing ---- */
 static int32_t why(HRESULT rc) { return rc == E_ACCESSDENIED ? GAB_DENIED : rc == AUDCLNT_E_DEVICE_INVALIDATED || rc == HRESULT_FROM_WIN32(ERROR_NOT_FOUND) || rc == AUDCLNT_E_ENDPOINT_CREATE_FAILED ? GAB_NO_DEVICE : GAB_NOT_SUPPORTED; }
-static bool can_raw(IMMDevice *d) {
-    IPropertyStore *about = NULL; PROPVARIANT v; PropVariantInit(&v); bool can = SUCCEEDED(IMMDevice_OpenPropertyStore(d, STGM_READ, &about)) && SUCCEEDED(IPropertyStore_GetValue(about, &GAB_RAW_CAN, &v)) && v.vt == VT_BOOL && v.boolVal;
-    PropVariantClear(&v); DROP(about); return can;
-}
 static HRESULT open_one(unit *u, uint32_t id, EDataFlow flow, uint32_t channels, uint32_t frames, bool *bare, HANDLE due, IAudioClient **out) {
-    IMMDevice *d = NULL; HRESULT rc = id ? id <= named ? IMMDeviceEnumerator_GetDevice(u->all, names[id - 1], &d) : E_INVALIDARG : IMMDeviceEnumerator_GetDefaultAudioEndpoint(u->all, flow, eConsole, &d); if (FAILED(rc)) return rc;
+    IMMDevice *d = NULL; HRESULT rc = id ? gab_name_get(id) ? IMMDeviceEnumerator_GetDevice(u->all, gab_name_get(id), &d) : E_INVALIDARG : IMMDeviceEnumerator_GetDefaultAudioEndpoint(u->all, flow, eConsole, &d); if (FAILED(rc)) return rc;
     WAVEFORMATEX f = { WAVE_FORMAT_IEEE_FLOAT, (WORD)channels, RATE, RATE * channels * 4, (WORD)(channels * 4), 32, 0 };
     for (int plain = *bare && can_raw(d) ? 0 : 1; plain < 2; plain++) {
         IAudioClient2 *more = NULL; if (FAILED(rc = IMMDevice_Activate(d, &IID_IAudioClient, CLSCTX_ALL, NULL, (void **)out))) break;

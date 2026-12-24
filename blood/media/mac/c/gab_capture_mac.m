@@ -74,8 +74,8 @@ static SCShareableContent *content(uint32_t which) {
 }
 static void run_sources(gab_job *j) { @autoreleasepool {
     capture_job *k = (capture_job *)j; SCShareableContent *c = content(k->which); if (!c) { j->error = GAB_NOT_SUPPORTED; return; } size_t i = 0;
-    for (SCDisplay *d in c.displays) if (i < k->n) { k->sources[i] = (gab_source){ d.displayID, 0, (uint32_t)d.width, (uint32_t)d.height, "" }; snprintf(k->sources[i].title, sizeof k->sources[i].title, "Display %u", d.displayID); i++; }
-    for (SCWindow *w in c.windows) if (i < k->n) { k->sources[i] = (gab_source){ w.windowID, 1, (uint32_t)w.frame.size.width, (uint32_t)w.frame.size.height, "" }; strlcpy(k->sources[i].title, w.title.UTF8String ?: "", sizeof k->sources[i].title); i++; }
+    for (SCDisplay *d in c.displays) if (i < k->n) { k->sources[i] = (gab_source){ d.displayID, 0, (uint32_t)d.width, (uint32_t)d.height, "", "", "" }; snprintf(k->sources[i].title, sizeof k->sources[i].title, "Display %u", d.displayID); i++; }
+    for (SCWindow *w in c.windows) if (i < k->n) { k->sources[i] = (gab_source){ w.windowID, 1, (uint32_t)w.frame.size.width, (uint32_t)w.frame.size.height, "", "", "" }; strlcpy(k->sources[i].title, w.title.UTF8String ?: "", sizeof k->sources[i].title); i++; }
     j->error = (int32_t)i;
 } }
 static void undo_lists(gab_job *j) { capture_job *k = (capture_job *)j; free(k->sources); free(k->cameras); free(k); }

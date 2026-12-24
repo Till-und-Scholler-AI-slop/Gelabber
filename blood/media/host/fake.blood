@@ -294,7 +294,7 @@ pub layer Fake: Devices, World {
             m.answers()?
             if m.no_microphone && c.mode is .Voice { fail .NoDevice }
             m.sounds.push(FakeSound {
-                hears: m.voice, loopback: c.mode is .Loopback, raw: c.raw, channels: c.out_channels.to_u64(), room: c.ring_frames.to_u64(), stats: SoundStats { device_rate: 48000, device_frames: 480 }
+                hears: m.voice, loopback: c.mode is .Loopback, raw: c.raw, channels: c.out_channels.to_u64(), room: c.ring_frames.to_u64(), stats: SoundStats { device_rate: 48000, device_frames: 480, bare: c.bare && m.can.bare, all_echo: c.all_echo && m.can.all_echo }
             })
             SOUND + (m.sounds.len() - 1).to_u32()
         }
