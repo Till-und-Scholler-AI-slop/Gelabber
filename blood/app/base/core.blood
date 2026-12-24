@@ -31,6 +31,8 @@ pub enum News {
     Http { tag: str, status: i64, body: str }
     Timer { tag: str }
     Progress { tag: str, sent: i64 }
+    /// The picture at this address did not come.
+    Lost { path: str }
     Player(PlayTold)
     Recorder(RecordTold)
     /// Another tab of this browser saved something under this key; `Core.kept` has it already.
@@ -119,6 +121,9 @@ pub enum Aim {
     /// The first one behind this place.
     After { room: model.Id<model.Room>, id: model.Id<model.Message> }
 }
+
+/// Whether moving pictures rest until somebody asks for one.
+pub fn Core.at_rest(c: Core) -> bool { !c.taste.plays || c.dress.still }
 
 pub struct Windows { open: Vec<model.Id<model.Room>> = [], announces: bool = false }
 
@@ -514,6 +519,7 @@ pub fn Core.input(mut c: Core, now: i64, move i: Input) {
             c.dragged = .No
             if c.session is .In { c.say(c.t(lang.files.NOT_TAKEN)) }
         }
+        .Lost { path } => c.news.push(.Lost { path: move path })
         .Player { told } => c.news.push(.Player(move told))
         .Recorder { told } => c.news.push(.Recorder(move told))
         .Went { path } => {

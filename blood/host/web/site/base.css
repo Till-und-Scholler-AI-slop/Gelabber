@@ -70,6 +70,7 @@ article li { display: list-item }
 article[style*="translate: -"]::after { content: ""; position: absolute; inset-inline-start: calc(100% + 24px); top: calc(50% - 12px); width: 24px; height: 24px; background: var(--lr-muted); mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M9 5 3 11l6 6M3 11h11a7 7 0 0 1 7 7v1'/%3E%3C/svg%3E") }
 article[data-far]::after { background: var(--lr-accent-text) }
 [style*=aspect-ratio] { max-width: 100% }
+iframe { display: block; border: 0 }
 [role=feed] img { max-width: 100%; max-height: 100%; background: var(--lr-field) }
 [class^=files] img, [class^=gifs] img { object-fit: cover }
 article button { max-width: 100% }
@@ -147,7 +148,8 @@ input[type=range]:disabled { opacity: .5; cursor: default }
 .note, .note-mine, .note-held, .note-writing { overflow: hidden; white-space: normal }
 .board-low { margin-block-end: 12px }
 .cut-stage, .cut-stage-phone { cursor: default }
-:is(.cut-stage, .cut-stage-phone) [data-stands] { transition: none }
+:is(.cut-stage, .cut-stage-phone, .files-large) [data-stands] { transition: none }
+.files-large img { max-width: none; max-height: none }
 .cut-box { cursor: move }
 .cut-grip-nw, .cut-grip-se { cursor: nwse-resize }
 .cut-grip-ne, .cut-grip-sw { cursor: nesw-resize }

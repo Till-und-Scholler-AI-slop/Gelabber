@@ -10,12 +10,12 @@ struct Board { id: u32 = 0, w: i32 = 0, h: i32 = 0, held: bool = false, space: b
 /// What the pointer did, at a place of the window.
 @derive(Copy, Eq, Show)
 pub enum PenDid {
-    Down { pan: bool }
+    Down { pan: bool, twice: bool }
     Move
     Up
     Stop
     Out
-    Drift { dx: f32, dy: f32 }
+    Wheel { dx: f32, dy: f32 }
     Zoom { permille: i32 }
 }
 
@@ -193,12 +193,12 @@ fn pen_input(id: u32, e: ui.InputEvent) -> ui.Reply<Msg> {
     let x = e.rect.x + e.x
     let y = e.rect.y + e.y
     match e.kind {
-        .Down { button, .. } => if button is .Right { .Pass } else { .Send(.Pen { id, did: .Down { pan: button is .Middle }, x, y }) }
+        .Down { button, clicks } => if button is .Right { .Pass } else { .Send(.Pen { id, did: .Down { pan: button is .Middle, twice: clicks == 2 }, x, y }) }
         .Move => .Send(.Pen { id, did: .Move, x, y })
         .Up { .. } => .Send(.Pen { id, did: .Up, x, y })
         .Cancel => .Send(.Pen { id, did: .Stop, x, y })
         .Leave => .Send(.Pen { id, did: .Out, x, y })
-        .Wheel { dx, dy, .. } => .Send(.Pen { id, x, y, did: if e.mods.cmd || e.mods.ctrl { .Zoom { permille: (1000.0 * std.f32.exp(-std.num.clamp<f32>(dy, -50.0, 50.0) / 200.0)).to_i32() } } else if e.mods.shift && dx == 0.0 { .Drift { dx: -dy, dy: 0.0 } } else { .Drift { dx: -dx, dy: -dy } } })
+        .Wheel { dx, dy, .. } => .Send(.Pen { id, x, y, did: if e.mods.cmd || e.mods.ctrl { .Zoom { permille: (1000.0 * std.f32.exp(-std.num.clamp<f32>(dy, -50.0, 50.0) / 200.0)).to_i32() } } else if e.mods.shift && dx == 0.0 { .Wheel { dx: -dy, dy: 0.0 } } else { .Wheel { dx: -dx, dy: -dy } } })
         .Key { key: .Space, .. } => .Send(.PenSpace { on: true })
         .KeyUp { key: .Space } => .Send(.PenSpace { on: false })
         _ => .Pass
@@ -228,7 +228,7 @@ fn Desk.pen(mut d: Desk, mut a: app.shell.App, now: i64, from: u32, did: PenDid,
     let py = std.f32.round(y - r.y).to_i32()
     let name = match a.screen.root.at(id) { .Some(n) => d.named_at(n, x - r.x, y - r.y), .None => return }
     let p: view.Pen = match did {
-        .Down { pan } => {
+        .Down { pan, .. } => {
             d.board.held = true
             .Down { x: px, y: py, pan: pan || d.board.space, name }
         }
@@ -246,23 +246,25 @@ fn Desk.pen(mut d: Desk, mut a: app.shell.App, now: i64, from: u32, did: PenDid,
             if d.board.held { return }
             .Out
         }
-        .Drift { dx, dy } => .Drift { x: std.f32.round(dx).to_i32(), y: std.f32.round(dy).to_i32() }
+        .Wheel { dx, dy } => .Wheel { x: px, y: py, by_x: std.f32.round(dx).to_i32(), by_y: std.f32.round(dy).to_i32() }
         .Zoom { permille } => .Zoom { x: px, y: py, permille }
     }
     let _ = a.act(now, id, .Pen, p.text())
+    if did is .Down { twice: true, .. } && a.screen.root.at(id) is .Some(n) && n.hears(.Twice) { let _ = a.act(now, id, .Twice, "") }
 }
 
 /// The name of the topmost thing at a place of the canvas.
 fn Desk.named_at(d: Desk, n: view.Node, x: f32, y: f32) -> str {
-    for k in n.kids {
-        if !(k.kind is .Plane) { continue }
-        let i = k.kids.len()
-        while i > 0 {
-            i -= 1
-            if k.kids[i].spot() is .Some((_, _, name)) && !name.is_empty() {
-                let at = d.flow.at[k.kids[i].id.to_u64()]
-                if x >= at.x && y >= at.y && x < at.x + at.w && y < at.y + at.h { return name.clone() }
-            }
+    let i = n.kids.len()
+    while i > 0 {
+        i -= 1
+        let k: view view.Node = n.kids[i]
+        if k.kind is .Plane {
+            let name = d.named_at(k, x, y)
+            if !name.is_empty() { return name }
+        } else if k.spot() is .Some((_, _, name)) && !name.is_empty() {
+            let at = d.flow.at[k.id.to_u64()]
+            if x >= at.x && y >= at.y && x < at.x + at.w && y < at.y + at.h { return name.clone() }
         }
     }
     ""
