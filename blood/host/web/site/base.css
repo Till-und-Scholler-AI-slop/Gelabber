@@ -75,6 +75,8 @@ iframe { display: block; border: 0 }
 [class^=files] img, [class^=gifs] img, .post-image { object-fit: cover }
 article button { max-width: 100% }
 /* Large text on a phone breaks into lines instead of leaving the window. */
+[data-edge]:not([data-out]) { display: none }
+.rail-scroll { scrollbar-width: none }
 .to-newest { display: none; margin-block-end: 12px; max-width: calc(100% - 16px); flex-wrap: wrap; justify-content: center }
 .to-newest-button { max-width: 100%; height: auto; min-height: 2rem; white-space: normal }
 [data-away] > .to-newest { display: flex }
@@ -169,10 +171,14 @@ kbd { font: inherit; font-weight: 400; color: var(--lr-muted); margin-inline-sta
 [data-dragging] * { cursor: grabbing !important; user-select: none }
 .scan { width: min(420px, 100vw - 32px); padding: 16px; border: 0; border-radius: 14px; background: var(--lr-raised); color: var(--lr-text) }
 .scan video { display: block; width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 10px; background: #0b0c0d; margin-bottom: 16px }
+.skip { position: fixed; inset: 8px auto auto 8px; z-index: 5 }
+.skip:not(:focus) { clip-path: inset(50%); pointer-events: none }
 .unseen { position: fixed; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap }
 
 /* With large text the buttons of a header give way before one of them leaves the window. */
 :is(.bar > .icon-button, .bar > .pins-button, .pins-button > .icon-button, #_) { flex-shrink: 1; min-width: 36px }
+.bar { container-type: inline-size }
+@container (width < 15rem) { .bar > .tile-small { display: none } }
 
 /* A picker is a label over the browser's own field for files. */
 label input { position: absolute; inset: 0; opacity: 0; cursor: pointer; font-size: 0 }
@@ -198,7 +204,7 @@ button[aria-busy=true]::before { content: ""; width: 16px; height: 16px; border-
   :is(.icon-button, .icon-button-sm, .icon-button-main, .icon-button-off, .icon-button-danger, #_) { min-width: 44px }
   .message-tools { display: none }
   .message-late { visibility: hidden }
-  article { user-select: none; -webkit-touch-callout: none }
+  :is(article, nav, .bar, .head, .lists, .lists-phone, .people-list) { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none }
   input, textarea { font-size: 1rem !important }
   :is(.composer-text, #_) { padding-block: 11px }
 }

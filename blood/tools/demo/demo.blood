@@ -38,7 +38,7 @@ pub fn steps(at: u64, mut out: [u8]) -> u32 {
 /// The time stands still: `now` is not used.
 @export("app_input")
 pub fn input(at: u64, now: f64, json: [u8]) -> u32 {
-    let .Ok(i) = try std.json.decode<app.base.Input>(std.text.from_utf8_lossy(json)) else { return 0 }
+    let .Ok(i) = try std.json.decode<app.base.Input>(std.text.from_utf8_lossy(json)) else { return 0xffff_ffff }
     let .Some(d) = std.hot.try_box_take<Demo>(at) else { return 0 }
     d.play.tell(move i)
     let n = d.done()

@@ -70,7 +70,7 @@ pub fn Core.mine(c: Core, server: model.Id<model.Server>) -> Option<rights.Membe
 pub fn Core.view_as(mut c: Core, server: model.Id<model.Server>, role: model.Id<model.Role>) {
     c.viewed_as = .Some(ViewedAs { server, role })
     c.rev += 1
-    c.open_server(server)
+    c.go(.Server(server))
 }
 
 pub fn Core.view_normally(mut c: Core) {

@@ -6,7 +6,7 @@ const SECTION: str = "notifications"
 pub fn sections(c: app.base.Core, of: app.base.Area) -> Vec<app.base.Section> {
     if of is .Server { server } && c.can(server, .Manage) { return [app.base.Section { key: SECTION.clone(), title: lang.notify.TITLE, icon: "bell", group: lang.settings.GROUP_SERVER, rank: 30, holds: [lang.notify.USUAL] }] }
     if !(of is .You) { return [] }
-    [app.base.Section { key: SECTION.clone(), title: lang.notify.TITLE, icon: "bell", group: lang.settings.GROUP_APP, rank: 210, holds: [lang.notify.MESSAGES, lang.notify.POPUPS, lang.notify.PREVIEW, lang.notify.BANNERS, lang.notify.PUSH, lang.notify.SOUND, lang.notify.SOUND_OPEN, lang.notify.COUNTS, lang.notify.DOT, lang.notify.SCREEN, lang.notify.HIDE, lang.notify.REACTIONS, lang.notify.LIVES, lang.notify.PLACES] }]
+    [app.base.Section { key: SECTION.clone(), title: lang.notify.TITLE, icon: "bell", group: lang.settings.GROUP_APP, rank: 260, holds: [lang.notify.MESSAGES, lang.notify.POPUPS, lang.notify.PREVIEW, lang.notify.BANNERS, lang.notify.PUSH, lang.notify.SOUND, lang.notify.SOUND_OPEN, lang.notify.COUNTS, lang.notify.DOT, lang.notify.SCREEN, lang.notify.HIDE, lang.notify.REACTIONS, lang.notify.LIVES, lang.notify.PLACES] }]
 }
 
 /// What a server can choose for its members.
@@ -25,19 +25,19 @@ pub fn draw_section(s: State, c: app.base.Core, key: str, mut b: view.Build<Msg>
         draw_server(server, c, mut b)
         return
     }
-    kit.group(mut b, kit.Group { title: c.t(lang.notify.MESSAGES), here: true }) { mut b =>
+    kit.group(mut b, kit.Group { title: c.t(lang.notify.MESSAGES), here: true, mark: "messages" }) { mut b =>
         turn(POPUPS, true, lang.notify.POPUPS, "", c, mut b)
         turn(PREVIEW, true, lang.notify.PREVIEW, c.t(lang.notify.PREVIEW_HINT), c, mut b)
         banners(c, mut b)
         draw_push(s, c, mut b)
-        turn(SOUND, true, lang.notify.SOUND, c.t(if c.coarse { lang.notify.SOUND_PHONE } else { lang.notify.SOUND_HINT }), c, mut b)
+        turn(app.base.SOUND, true, lang.notify.SOUND, c.t(if c.coarse { lang.notify.SOUND_PHONE } else { lang.notify.SOUND_HINT }), c, mut b)
         if c.hushed { b.words(.Status, "field-hint", c.t(lang.notify.HUSHED)) }
         b.enter(view.Node { kind: .Row, look: "choices" })
         kit.button(mut b, kit.Button { label: c.t(lang.notify.LISTEN), icon: "voice-room", small: true }, Msg.Listen)
         b.leave()
         turn(SOUND_OPEN, false, lang.notify.SOUND_OPEN, c.t(lang.notify.SOUND_OPEN_HINT), c, mut b)
     }
-    if banners_on(c) || push_on(c) {
+    if c.shows_banners() || push_on(c) {
         kit.group(mut b, kit.Group { title: c.t(lang.notify.KINDS) }) { mut b =>
             for k in model.NOTIFY_KINDS { turn(kind_key(k), true, lang.notify.kind(k), "", c, mut b) }
         }
@@ -45,18 +45,18 @@ pub fn draw_section(s: State, c: app.base.Core, key: str, mut b: view.Build<Msg>
     kit.group(mut b, kit.Group { title: c.t(lang.notify.COUNTS) }) { mut b =>
         kit.switch(mut b, kit.Switch { label: c.t(lang.notify.DOT), hint: c.t(lang.notify.DOT_HINT), on: !c.chose(app.base.NO_DOT, false), saved: c.is_done(DOTS) }, Msg.Dots)
     }
-    kit.group(mut b, kit.Group { title: c.t(lang.notify.SCREEN) }) { mut b =>
+    kit.group(mut b, kit.Group { title: c.t(lang.notify.SCREEN), mark: "lock-screen" }) { mut b =>
         kit.switch(mut b, kit.Switch { label: c.t(lang.notify.HIDE), hint: c.t(lang.notify.HIDE_HINT), on: c.notice.prefs.hide, saved: c.is_done(HIDE) }, Msg.Hide)
     }
-    kit.group(mut b, kit.Group { title: c.t(lang.notify.REACTIONS), text: c.t(lang.notify.REACTIONS_HINT), saved: c.is_done(REACTIONS) }) { mut b =>
+    kit.group(mut b, kit.Group { title: c.t(lang.notify.REACTIONS), text: c.t(lang.notify.REACTIONS_HINT), saved: c.is_done(REACTIONS), mark: "reactions" }) { mut b =>
         let at: u64 = 0
         for i in 0..REACT.len() { if REACT[i] == c.notice.prefs.reactions { at = i } }
         kit.radios(mut b, kit.Radios { label: c.t(lang.notify.REACTIONS), of: [kit.Choice { label: c.t(lang.notify.OFF) }, kit.Choice { label: c.t(lang.notify.IN_DIRECT) }, kit.Choice { label: c.t(lang.notify.EVERYWHERE) }], at: .Some(at), shown: false }) { i => Msg.Reactions(i) }
     }
-    kit.group(mut b, kit.Group { title: c.t(lang.notify.VOICE) }) { mut b =>
+    kit.group(mut b, kit.Group { title: c.t(lang.notify.VOICE), mark: "live" }) { mut b =>
         kit.switch(mut b, kit.Switch { label: c.t(lang.notify.LIVES), hint: c.t(lang.notify.LIVES_USUAL), on: c.notice.prefs.lives, saved: c.is_done(LIVES) }, Msg.Lives)
     }
-    kit.group(mut b, kit.Group { title: c.t(lang.notify.PLACES) }) { mut b =>
+    kit.group(mut b, kit.Group { title: c.t(lang.notify.PLACES), mark: "servers" }) { mut b =>
         let any = false
         for x in c.notice.choices {
             if !c.place_name(x.place).is_empty() && says(x, c) is .Some(what) {
@@ -84,5 +84,5 @@ fn banners(c: app.base.Core, mut b: view.Build<Msg>) {
         .No => .Some(if c.desk.is_some() { lang.notify.MAY_NOT_DESK } else { lang.notify.MAY_NOT })
     }
     let can = c.may is .Yes | .Ask
-    kit.switch(mut b, kit.Switch { label: c.t(lang.notify.BANNERS), hint: match hint { .Some(h) => c.t(h), .None => "" }, on: banners_on(c), saved: c.is_done(BANNERS), flags: if can { 0 } else { view.DISABLED } }, Msg.Banners)
+    kit.switch(mut b, kit.Switch { label: c.t(lang.notify.BANNERS), hint: match hint { .Some(h) => c.t(h), .None => "" }, on: c.shows_banners(), saved: c.is_done(app.base.BANNERS), flags: if can { 0 } else { view.DISABLED } }, Msg.Banners)
 }

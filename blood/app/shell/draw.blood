@@ -31,7 +31,7 @@ pub fn draw(s: State, mut b: view.Build<Msg>) {
     draw_persons(s, mut b)
     if s.core.leaving.is_some() { ask_leave(s.core, mut b) }
     if s.core.session is .In { drop_hint(s.core, mut b) }
-    if s.core.session is .In { b.part({ move x => Msg.Notify(move x) }) { mut b => app.notify.draw_cards(s.notify, s.core, mut b) } }
+    if s.core.session is .In { cards(s, mut b) }
     toasts(s.core, mut b)
 }
 
@@ -47,8 +47,11 @@ fn draw_in(s: State, mut b: view.Build<Msg>) {
     let beside = c.side.is_some() && c.shut_out() is .None
     let over = beside && c.shape is .Narrow
     b.el(.Row, "app") { mut b =>
+        // A browser shows it once it has the focus (host/web/site/base.css). In the program F6 does it.
+        if c.web.is_some() { kit.button(mut b, kit.Button { label: c.t(lang.landing.SKIP), look: "skip", key: 4 }, Msg.Skip) }
         if c.shape is .Phone {
-            b.el(.Col, "frame") { mut b =>
+            let slide = b.on(.SwipeEdge, Msg.Slide { by: "" })
+            b.node(view.Node { kind: .Col, look: "frame", on: [slide] }) { mut b =>
                 if !(c.level() is .Page && c.room.is_some()) { float(s, mut b) }
                 match c.level() { .Lists => lists(s, mut b), .Page => page(s, mut b), .Side => side(s, mut b) }
                 // The page of the call has its own controls.
@@ -94,8 +97,11 @@ fn lists(s: State, mut b: view.Build<Msg>) {
     let phone = s.core.shape is .Phone
     b.enter(view.Node { kind: .Row, look: if phone { "lists-phone" } else { "lists" }, w: if phone { 0 } else { (app.base.RAIL_W + (if s.core.is_folded() { 0 } else { s.core.rooms_width() })).to_u32() }, key: 1 })
     b.enter(view.Node { kind: .Nav, look: "rail", label: s.core.t(lang.servers.SERVERS) })
-    b.part({ move x => Msg.Talks(move x) }) { mut b => app.talks.draw_home(s.core, mut b) }
-    b.part({ move x => Msg.Servers(move x) }) { mut b => app.servers.draw_rail(s.servers, s.core, mut b) }
+    b.el(.Col, "rail-scroll") { mut b =>
+        b.part({ move x => Msg.Talks(move x) }) { mut b => app.talks.draw_home(s.core, mut b) }
+        b.part({ move x => Msg.Servers(move x) }) { mut b => app.servers.draw_rail(s.servers, s.core, mut b) }
+    }
+    for up in [true, false] { kit.edge(mut b, up, 1, s.core.t(lang.rail.CALLS), false) }
     b.leave()
     if !phone && s.core.is_folded() {
         b.leave()
@@ -122,9 +128,11 @@ fn lists(s: State, mut b: view.Build<Msg>) {
     b.leave()
 }
 
+const MAIN: str = "main"
+
 fn page(s: State, mut b: view.Build<Msg>) {
-    b.enter(view.Node { kind: .Main, look: "main-pane", key: 2 })
-    if s.core.place is .Settings { of, section } && s.core.shut_out() is .None { setting_page(s, of, section, mut b) } else { place_page(s, mut b) }
+    b.enter(view.Node { kind: .Main, look: "main-pane", key: 2, more: [.Mark { name: MAIN }] })
+    if s.core.crashed == .Some(s.core.place.clone()) { broken(s, mut b) } else if s.core.place is .Settings { of, section } && s.core.shut_out() is .None { setting_page(s, of, section, mut b) } else { place_page(s, mut b) }
     if !(s.core.shape is .Phone) { float(s, mut b) }
     b.leave()
 }
@@ -137,6 +145,26 @@ fn back(c: app.base.Core, mut b: view.Build<Msg>) {
     kit.button(mut b, kit.Button { label: c.t(lang.BACK), tone: .Bare, icon: "back", words: false }, Msg.Up)
 }
 
+/// The arrow of a page on a phone. The lists under it are out of sight, so it counts what waits there.
+fn lists_button(c: app.base.Core, mut b: view.Build<Msg>) {
+    let all = c.total_badge()
+    if all.is_empty() {
+        back(c, mut b)
+        return
+    }
+    let up = b.on(.Press, Msg.Up)
+    b.enter(view.Node { kind: .Button, look: "lists-button", label: "${c.t(lang.BACK)}, ${lang.notify.badge(c.language, all.count, all.dot)}", on: [up] })
+    kit.icon(mut b, "back", 20)
+    if all.count > 0 { kit.badge(mut b, all.count.to_u64(), "") } else { kit.dot(mut b, true) }
+    b.leave()
+}
+
+/// The server that the open page belongs to. On a phone the column that marks it is out of sight.
+fn server_face(c: app.base.Core, mut b: view.Build<Msg>) {
+    let .Some(id) = c.place.server() else { return }
+    if c.server_at(id) is .Some(x) { b.part({ move x => Msg.Servers(move x) }) { mut b => app.servers.small_tile(c, x, mut b) } }
+}
+
 fn line(mut b: view.Build<Msg>) { b.leaf(view.Node { kind: .Col, look: "line-across", flags: view.QUIET }) }
 
 /// While files are over the window.
@@ -146,6 +174,17 @@ fn drop_hint(c: app.base.Core, mut b: view.Build<Msg>) {
     b.enter(view.Node { kind: .Row, look: "drop-hint", key: 91 })
     kit.icon(mut b, if takes { "upload" } else { "info" }, 24)
     b.words(.Status, "drop-words", c.t(if takes { lang.files.DROP } else { lang.files.DROP_ELSEWHERE }))
+    b.leave()
+}
+
+/// What was told, and above it who rings. On a phone the cards stand under the top, where they do not cover what
+/// somebody writes.
+fn cards(s: State, mut b: view.Build<Msg>) {
+    let c = s.core
+    if !app.calls.has_rings(s.calls) && !app.notify.has_cards(s.notify, c) { return }
+    b.enter(view.Node { kind: .Col, look: if c.shape is .Phone { "cards-phone" } else { "cards" }, key: 93, label: c.t(lang.notify.TITLE) })
+    b.part({ move x => Msg.Calls(move x) }) { mut b => app.calls.draw_rings(s.calls, c, mut b) }
+    b.part({ move x => Msg.Notify(move x) }) { mut b => app.notify.draw_cards(s.notify, c, mut b) }
     b.leave()
 }
 

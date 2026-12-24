@@ -5,7 +5,7 @@ namespace tools.ride
 /// The files of the test instead of the person's clipboard, dialogs and browser.
 layer Pretend(folder: str): host.window.System needs { std.sys.Fs } {
     fn keep(text: str) { let _ = try std.sys.write_text("$folder/state.json", text) }
-    fn copy(text: str) { let _ = try std.sys.write_text("$folder/clipboard", text) }
+    fn copy(text: str) -> bool { (try std.sys.write_text("$folder/clipboard", text)).is_ok() }
     fn paste() -> Option<str> { try std.sys.Fs.read_text("$folder/clipboard") }
     fn choose() -> Option<Vec<str>> { .Some(["$folder/bild.png"]) }
     fn look(path: str) -> app.base.Looked { host.system.look(path, folder) }
@@ -73,7 +73,7 @@ fn first_life() -> Vec<Do> {
     let out: Vec<Do> = [
         .Has { name: "Anmelden" }, .Shot { name: "bild" }
         .Press { name: "Konto erstellen" }, .Type { into: "E-Mail-Adresse", text: "till@example.org" }, .Type { into: "Anzeigename", text: "Till" }
-        .Type { into: "Benutzername", text: "till" }, .Type { into: "Passwort", text: "right horse" }, .Press { name: "Konto erstellen" }
+        .Type { into: "Passwort", text: "right horse" }, .Press { name: "Konto erstellen" }
         .Says { text: "Du bist noch auf keinem Server" }, .Press { name: "Server erstellen" }, .Type { into: "Name des Servers", text: "Sofa" }, .Press { name: "Erstellen" }
         .Press { name: "Schließen" }, .Press { name: "Kanal in „Textkanäle“ erstellen" }, .Type { into: "Name des Kanals", text: "Neue Fotos" }, .Press { name: "Erstellen" }, .Has { name: BOX.clone() }
         .Write { text: "Hallo **zusammen**" }, .Says { text: "zusammen" }
@@ -89,7 +89,12 @@ fn first_life() -> Vec<Do> {
         // The settings put a background behind the person, whom this camera does not have.
         .Press { name: "Dein Konto" }, .Press { name: "Einstellungen" }, .Press { name: "Video" }, .Press { name: "Meer" }, .Dressed, .Shot { name: "sea" }, .Press { name: "Aus" }, .Press { name: "Zurück" }
         .Press { name: "Live gehen" }, .Has { name: "Bildschirm 1" }, .Shot { name: "choose" }, .Press { name: "Bildschirm 1" }, .Streams { count: 2 }, .Shot { name: "live" }, .Server { what: "guest" }, .Says { text: "niemand empfängt es" }
-        .Press { name: "Verlassen" }, .Has { name: "Beitreten" }, .Press { name: "neue-fotos" }, .Has { name: BOX.clone() }
+        .Press { name: "Verlassen" }, .Has { name: "Beitreten" }
+        // Somebody else becomes a friend and is called.
+        .Press { name: "Direktnachrichten" }, .Server { what: "friend" }, .Press { name: "Freunde, 1 wartet" }, .Press { name: "Ausstehend, 1" }, .Press { name: "Annehmen: Rafi" }, .Press { name: "Alle" }
+        .Press { name: "Nachricht: Rafi" }, .Press { name: "Anrufen" }, .Says { text: "Rafi: Klingelt" }, .Press { name: "Mikrofon einschalten" }, .Lists { name: "Rafi, spricht" }, .Silent { text: "Klingelt" }, .Shot { name: "talk" }
+        .Silent { text: "spricht" }, .Press { name: "Verlassen" }, .Says { text: "weniger als eine Minute" }, .Server { what: "friend-gone" }
+        .Press { name: "Sofa" }, .Press { name: "neue-fotos" }, .Has { name: BOX.clone() }
     ]
     for i in 1..=TALK { out.push(.Write { text: hello(i) }) }
     out.push(.Says { text: hello(TALK) })
@@ -103,6 +108,17 @@ fn guest_life() -> Vec<Do> {
     [
         .Type { into: "E-Mail-Adresse", text: "till@example.org" }, .Type { into: "Passwort", text: "right horse" }, .Press { name: "Anmelden" }
         .Press { name: "Küche" }, .Press { name: "Beitreten" }, .Press { name: "Zusätzlich beitreten" }, .Streams { count: 1 }, .Press { name: "Zuschauen: Live von Till" }, .Streams { count: 2 }, .Press { name: "Ansicht" }, .Press { name: "Technische Angaben" }, .Says { text: "Bilder/s" }, .Shot { name: "watch" }
+    ]
+}
+
+/// Somebody else at another computer, whom the first one calls.
+fn friend_life() -> Vec<Do> {
+    [
+        .Press { name: "Konto erstellen" }, .Type { into: "E-Mail-Adresse", text: "rafi@example.org" }, .Type { into: "Anzeigename", text: "Rafi" }
+        .Type { into: "Passwort", text: "right horse" }, .Press { name: "Konto erstellen" }
+        .Says { text: "Du bist noch auf keinem Server" }, .Press { name: "Freunde" }, .Press { name: "Hinzufügen" }, .Type { into: "Benutzername oder Freundescode", text: "till" }, .Press { name: "Anfrage senden" }
+        .Says { text: "Till ruft an" }, .Shot { name: "rung" }, .Press { name: "Annehmen" }, .Lists { name: "Till, spricht" }, .Silent { text: "Till ruft an" }
+        .Press { name: "Verlassen" }, .Says { text: "weniger als eine Minute" }
     ]
 }
 
@@ -249,8 +265,9 @@ pub fn main() -> u8 {
         if args.len() < 2 { return 2 }
         let seen = args.len() > 2 && args[2] == "window"
         let guest = args.len() > 2 && args[2] == "guest"
+        let friend = args.len() > 2 && args[2] == "friend"
         let .Some(at) = host.net.Place.read(args[0]) else { return 2 }
-        let ok = provide { host.call.Pins, host.window.Glass.Plain } { try { if guest { live(at, args[1], "another device in the same call", guest_life(), false)? } else { live(at, args[1], "the desktop program at the real server", first_life(), seen)? && live(at, args[1], "the desktop program started again", second_life(), seen)? } } catch { std.os.Errno { .. } => false } }
+        let ok = provide { host.call.Pins, host.window.Glass.Plain } { try { if guest { live(at, args[1], "another device in the same call", guest_life(), false)? } else if friend { live(at, args[1], "somebody else, who is called", friend_life(), false)? } else { live(at, args[1], "the desktop program at the real server", first_life(), seen)? && live(at, args[1], "the desktop program started again", second_life(), seen)? } } catch { std.os.Errno { .. } => false } }
         if ok { 0 } else { 1 }
     }
 }

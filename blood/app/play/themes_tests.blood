@@ -389,3 +389,28 @@ test "APP-151 the mark takes the colouring that this device wants, at the start,
     odd.app.s.core.save("icon", "gold")
     assert odd.restart("/").dress().icon == "amber"
 }
+
+test "APP-166 the accent of a server colours the app while the person is there, for the account, and not where they set or try colours" {
+    let s = sample()
+    let sofa = s.sofa
+    let trips = s.trips
+    let north = sofa
+    for r in s.fake.rooms { if r.id == trips && r.server is .Some(id) { north = id } }
+    for x in mut s.fake.servers { if x.id == sofa { x.accent = .Some(0x3366CC) } }
+    let p = Play.start(move s.fake, begin_wide())
+    let plain = kit.dress(kit.presets()[0], .None, 100).main.colors
+    let blue = kit.dress(kit.presets()[0], .Some(0x3366CC), 100).main.colors
+    assert plain != blue && p.app.s.core.dress.colors == blue
+    // The other server has no colour of its own.
+    p.tell(.Went { path: "/s/${north.n}/c/${trips.n}" })
+    assert p.app.s.core.dress.colors == plain
+    p.tell(.Went { path: "/s/${sofa.n}" })
+    assert p.app.s.core.dress.colors == blue
+    p.tell(.Went { path: "/s/${sofa.n}/settings/general" })
+    assert p.app.s.core.dress.colors == plain
+    p.tell(.Went { path: "/settings/themes" })
+    p.press("Akzentfarbe des Servers übernehmen")
+    assert !p.fake.look.server_accents
+    p.tell(.Went { path: "/s/${sofa.n}" })
+    assert p.app.s.core.dress.colors == plain
+}

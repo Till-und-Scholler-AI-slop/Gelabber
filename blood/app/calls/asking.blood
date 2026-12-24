@@ -1,0 +1,103 @@
+/// What a join asks before it goes on, one question after the other.
+namespace app.calls
+
+/// Where the person wants to go, and what they have agreed to so far.
+struct Wish { room: model.Id<model.Room>, when: model.Call.When, alone: bool = false, agreed: Vec<Ask> = [] }
+
+/// In the order in which they are asked.
+@derive(Copy, Eq, Show)
+enum Ask {
+    /// The channel has a warning in front of it, on its page.
+    Warning
+    /// Another device of the account sits in a call.
+    Elsewhere
+    /// The call of a conversation is left for another one, or another one for it.
+    Switch
+    /// Somebody is there whom the person blocked.
+    Blocked
+}
+
+const ASKS: [Ask; 4] = [.Warning, .Elsewhere, .Switch, .Blocked]
+
+/// Goes into the call of a room, or begins one in a conversation.
+pub fn join(mut s: State, room: model.Id<model.Room>, mut c: app.base.Core) { want(mut s, room, if c.calls.at(room).is_some() { .Runs } else { .Always }, mut c) }
+
+fn want(mut s: State, room: model.Id<model.Room>, when: model.Call.When, mut c: app.base.Core) {
+    if c.calls.place() == .Some(room) { return }
+    s.wish = .Some(Wish { room, when })
+    go_on(mut s, mut c)
+}
+
+/// What has to be asked next.
+fn question(s: State, c: app.base.Core) -> Option<Ask> {
+    let .Some(w) = s.wish else { return .None }
+    for a in ASKS {
+        if w.agreed.contains(a) { continue }
+        let open = match a {
+            .Warning => !(c.veil(w.room) is .None)
+            .Elsewhere => elsewhere(c)
+            .Switch => c.calls.here is .Some(h) && h.seat.room != w.room && (is_talk(c, h.seat.room) || is_talk(c, w.room))
+            .Blocked => !s.meets.contains(w.room) && !blocked_in(c, w.room).is_empty()
+        }
+        if open { return .Some(a) }
+    }
+    .None
+}
+
+fn blocked_in(c: app.base.Core, room: model.Id<model.Room>) -> Vec<model.Id<model.User>> { [p.user for p in c.present(room) if c.social.blocks(p.user)] }
+
+fn agree(mut s: State, mut c: app.base.Core) {
+    let .Some(a) = question(s, c) else { return }
+    let .Some(w) = std.mem.replace(mut s.wish, .None) else { return }
+    if a is .Blocked { let _ = s.meets.insert(w.room) }
+    w.agreed.push(a)
+    s.wish = .Some(w)
+    go_on(mut s, mut c)
+}
+
+/// Joins as soon as nothing is left to ask.
+fn go_on(mut s: State, mut c: app.base.Core) {
+    let .Some(w) = s.wish.clone() else { return }
+    match question(s, c) {
+        .Some(.Warning) => { if c.room != .Some(w.room) { c.open_room(w.room) } }
+        .Some(_) => {}
+        .None => {
+            s.wish = .None
+            go(mut s, w.room, w.alone, w.when, mut c)
+        }
+    }
+}
+
+/// The warning is answered on the page of the channel, and leaving that page is a no. The other questions
+/// may answer themselves, when a device or a person leaves.
+fn watch_wish(mut s: State, news: app.base.News, mut c: app.base.Core) {
+    let .Some(w) = s.wish.clone() else { return }
+    if news is .Went && c.room != .Some(w.room) && question(s, c) is .Some(.Warning) { s.wish = .None }
+    if news is .Event(.Server(.Confirmed(_)) | .Call(_)) { go_on(mut s, mut c) }
+}
+
+fn draw_question(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
+    let .Some(w) = s.wish else { return }
+    let phone = c.shape is .Phone
+    match question(s, c) {
+        .None | .Some(.Warning) => {}
+        .Some(.Elsewhere) => {
+            let there = ""
+            for x in c.calls.sitting(c.me) { if c.room_at(x.seat.room) is .Some(r) { there = c.title(r) } }
+            kit.dialog(mut b, phone, c.t(lang.calls.ELSEWHERE_TITLE), Msg.Shut) { mut b =>
+                b.words(.Para, "dialog-text", lang.calls.elsewhere(c.language, there))
+                kit.button(mut b, kit.Button { label: c.t(lang.calls.ELSEWHERE_HERE), tone: .Main, wide: true, flags: view.AUTOFOCUS }, Msg.Go { alone: true })
+                kit.button(mut b, kit.Button { label: c.t(lang.calls.ELSEWHERE_BOTH), wide: true }, Msg.Go { alone: false })
+                kit.button(mut b, kit.Button { label: c.t(lang.CANCEL), tone: .Bare }, Msg.Shut)
+            }
+        }
+        .Some(.Switch) => kit.dialog(mut b, phone, c.t(lang.calls.SWITCH_TITLE), Msg.Shut) { mut b =>
+            b.words(.Para, "dialog-text", if c.calls.here is .Some(h) { lang.calls.moves_from(c.language, names(c, h.seat.room).0) } else { "" })
+            kit.dialog_end(mut b, phone, c.t(lang.CANCEL), Msg.Shut, kit.Button { label: c.t(lang.calls.SWITCH), tone: .Main, flags: view.AUTOFOCUS }, Msg.GoOn)
+        }
+        .Some(.Blocked) => kit.dialog(mut b, phone, lang.calls.blocked_title(c.language, [c.person(id) for id in blocked_in(c, w.room)]), Msg.Shut) { mut b =>
+            b.words(.Para, "dialog-text", c.t(lang.calls.BLOCKED_TEXT))
+            kit.dialog_end(mut b, phone, c.t(lang.CANCEL), Msg.Shut, kit.Button { label: c.t(lang.calls.JOIN_ANYWAY), tone: .Main }, Msg.GoOn)
+        }
+    }
+}

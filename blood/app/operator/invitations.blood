@@ -31,8 +31,7 @@ fn Invite.with_text(move x: Invite, text: str) -> Invite {
 fn invite(mut s: State, x: Invite, mut c: app.base.Core) {
     match x {
         .Copy(code) => {
-            c.fx.push(.Copy { text: model.Invitation.link(c.public, code) })
-            c.say(c.t(lang.operator.COPIED))
+            c.to_clipboard(model.Invitation.link(c.public, code))
             return
         }
         .Make => {

@@ -10,6 +10,7 @@ priv fn tables() -> Vec<store.Tables> {
     all.push(srv.live.tables())
     all.push(srv.live.bond_tables())
     all.push(srv.live.circle_tables())
+    all.push(srv.live.ring_tables())
     all.push(srv.live.program_tables())
     all.push(srv.live.forum_tables())
     all.push(srv.accounts.tables())
@@ -42,6 +43,7 @@ priv fn tables() -> Vec<store.Tables> {
 priv fn prepare(mut w: srv.live.World) needs { sql.Db, std.sys.Clock, std.sys.Fs } fails { sql.Error, std.sys.IoError } {
     srv.files.sweep(w)?
     srv.push.load(mut w)?
+    srv.calls.load(mut w)
     srv.pages.load(mut w)
 }
 
@@ -109,6 +111,7 @@ priv fn only_reads(cmd: model.Command) -> bool {
         .Plan(.List { .. }) => true
         .Poll(.Voters { .. }) => true
         .Bot(.List { .. }) | .Hook(.List { .. }) => true
+        .Call(.Reach { .. }) => true
         _ => false
     }
 }
@@ -118,6 +121,7 @@ priv fn start(mut w: srv.live.World, who: srv.live.Actor) -> model.Start needs {
     model.Start {
         public: w.settings.public.clone()
         directory: w.settings.directory
+        status: w.line(.StatusLink)
         joins: srv.servers.start_joins(w, who)?
         accounts: srv.accounts.start(w, who)
         servers: srv.servers.start(w, who)?

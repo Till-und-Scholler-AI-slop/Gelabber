@@ -149,7 +149,7 @@ fn draw_welcome(s: State, c: app.base.Core, h: model.Server, mut b: view.Build<M
     let shut = is_folded(c, h)
     let fold = b.on(.Press, Msg.Home(.Fold))
     b.enter(view.Node { kind: .Section, look: "overview-part", label: c.t(lang.overview.WELCOME) })
-    b.enter(view.Node { kind: .Button, look: "overview-fold", flags: if shut { 0 } else { view.EXPANDED }, label: c.t(lang.overview.WELCOME), on: [fold] })
+    b.enter(view.Node { kind: .Button, look: "overview-fold", flags: if shut { view.SHUT } else { view.EXPANDED }, label: c.t(lang.overview.WELCOME), on: [fold] })
     kit.icon(mut b, if shut { "next" } else { "chevron" }, 16)
     b.words(.Para, "overview-title", c.t(lang.overview.WELCOME))
     b.leave()

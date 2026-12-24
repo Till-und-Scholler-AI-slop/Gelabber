@@ -24,6 +24,7 @@ pub struct Seen {
     pub notices: Vec<app.base.Banner> = []
     /// The picture beside the last of them.
     pub face: Option<Icon> = .None
+    pub call: Option<app.base.CallCard> = .None
 }
 
 pub struct Pretended {
@@ -70,6 +71,7 @@ pub layer Outside.Pretend: Outside, Stage {
         })
     }
     fn icon(icon: Icon) { std.sync.Shared.with_mutex<Pretended, ()>(all, |mut p: Pretended| { p.seen.icons.push(icon.clone()) }) }
+    fn name_call(card: Option<app.base.CallCard>) { std.sync.Shared.with_mutex<Pretended, ()>(all, |mut p: Pretended| { p.seen.call = card.clone() }) }
     fn badge(text: str) { std.sync.Shared.with_mutex<Pretended, ()>(all, |mut p: Pretended| { p.seen.badge = text.clone() }) }
     fn flash() { std.sync.Shared.with_mutex<Pretended, ()>(all, |mut p: Pretended| { p.seen.flashes += 1 }) }
     fn raise() { std.sync.Shared.with_mutex<Pretended, ()>(all, |mut p: Pretended| { p.seen.raised += 1 }) }

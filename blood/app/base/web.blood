@@ -32,3 +32,6 @@ pub struct Web {
     can_ask: bool = false
     asked: Installing = .Not
 }
+
+/// Whether this is a browser on a computer for which there is a program.
+pub fn Core.runs_program(c: Core) -> bool { c.browser && (c.system == "windows" || c.system == "linux") }

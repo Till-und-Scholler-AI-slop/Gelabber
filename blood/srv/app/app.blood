@@ -138,6 +138,11 @@ priv fn App.greet(mut a: App, conn: u64, who: srv.live.Actor, version: u32, afte
         a.world.announce(who.user)
         return
     }
+    if !a.world.has_place(who.user, after) {
+        a.world.send(conn, .Full)
+        a.world.close(conn)
+        return
+    }
     let session = a.world.enter(conn, who.clone())
     let .Ok(first) = try start(mut a.world, who) else {
         // The client comes back a little later.
@@ -372,7 +377,7 @@ pub fn App.hear_calls(mut a: App, move news: Vec<model.Call.News>) needs { sql.D
             let _ = try a.call_news.remove(0)
             continue
         }
-        let done: Option<()> = try a.world.act<()>(.None) { mut w => srv.calls.hear(mut w, n) }
+        let done: Option<()> = try a.world.act<()>(.None) { mut w => srv.calls.hear(mut w, n)? }
         // The database did not take it. The next second tries again, in the same order.
         if done is .None { return }
         let _ = try a.call_news.remove(0)

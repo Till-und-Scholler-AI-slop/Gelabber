@@ -428,6 +428,21 @@ test "APP-118 APP-121 an arrow enters the links and buttons of a message, and Es
     assert t.focused() == BOX
 }
 
+test "APP-121 the arrows also go through a link in the text of a message" {
+    let t = win("talk", 1280.0, 800.0)
+    let list = t.s.play.app.screen.root.find(.Feed, "Nachrichten")
+    for _ in 0..40 { if t.s.desk.focus != list { t.tell(.Next { by: 1 }) } }
+    let link = t.s.play.app.screen.root.find(.Link, "https://bahn.example/see")
+    assert link != 0
+    let way: Vec<u32> = []
+    for _ in 0..12 { if !(t.s.play.app.screen.root.at(t.s.desk.stood(t.s.play.app.screen.root, list)) is .Some(m) && m.at(link).is_some()) { t.key(.Up) } }
+    for _ in 0..4 {
+        t.key(.Right)
+        way.push(t.s.desk.focus)
+    }
+    assert way.contains(link) && way[3] != link && way[3] != way[2]
+}
+
 test "MSG-092 the arrows go through the list of emoji by rows and columns, and Shift+Enter takes one and keeps it open" {
     let t = win("talk", 1280.0, 800.0)
     t.click("button", "Emoji")

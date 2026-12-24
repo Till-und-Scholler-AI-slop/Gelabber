@@ -40,6 +40,12 @@ pub enum Input {
     Recorder { told: RecordTold }
     /// The window came to the front, or something else did.
     Front { front: bool }
+    /// One of the combinations of `Fx.Watch` went down or up.
+    Held { key: str, down: bool }
+    /// Whether `Fx.Copy` did it.
+    Copied { ok: bool }
+    /// Why the `Http` without an answer or the `Closed` that comes next. `detail` is what the system says.
+    Failed { why: Lost, detail: str = "" }
     /// Only a browser says this.
     Web(Web)
     /// Whether the system shows notices of the program. Told when it changes.
@@ -55,6 +61,16 @@ pub enum Input {
     Visit { path: str }
     /// Only the desktop program says this.
     Desk(DeskNews)
+}
+
+/// How a request or a connection failed before the server answered.
+@derive(Copy, Eq, Show, std.Json)
+pub enum Lost {
+    Unreached
+    Late
+    Insecure
+    /// It had begun.
+    Cut
 }
 
 /// Everything a host knows when the client starts.
@@ -76,6 +92,8 @@ pub struct Begin {
     saved: Vec<Saved> = []
     /// Where the browser stands, such as `/s/12/c/34`.
     path: str = "/"
+    /// The client before this one broke at `path`, and this one takes its place.
+    crashed: bool = false
     /// The address of the server, such as `https://chat.example.org`.
     home: str = ""
     /// `mac`, `windows`, `linux`, `android`, or `other` for one that our own window does not run on.
@@ -98,9 +116,10 @@ pub struct Begin {
     may: May = .No
 }
 
-/// A key that somebody pressed, with what was held beside it. `typing` is true inside a field.
+/// A key that somebody pressed, with what was held beside it. `typing` is true inside a field. `code` is the
+/// place on the keyboard in the words of a browser (`KeyM`), `AltGraph` with that key, `Mouse4` for a mouse.
 @derive(Eq, Show, std.Json)
-pub struct Key { key: str, ctrl: bool = false, meta: bool = false, alt: bool = false, shift: bool = false, repeat: bool = false, typing: bool = false }
+pub struct Key { key: str, ctrl: bool = false, meta: bool = false, alt: bool = false, shift: bool = false, repeat: bool = false, typing: bool = false, code: str = "" }
 
 @derive(Eq, Show, std.Json)
 pub struct Saved { key: str, value: str }
@@ -128,7 +147,8 @@ pub enum Fx {
     /// Forgets the file, and stops its upload.
     Forget { file: str }
     /// Keeps a value for the next start. What begins with `tab.` belongs to this page alone: it is there
-    /// after a reload, a crash or an update, but not in a second tab, and not after somebody quit the program.
+    /// after a reload, a crash or an update, but not in a second tab, and not after somebody quit the program. An empty
+    /// value takes the key away.
     Save { key: str, value: str }
     /// Offers a small text as a file, as a download does.
     Keep { name: str, mime: str, text: str }
@@ -179,6 +199,8 @@ pub enum Fx {
     /// `still`: without a light on it, and the focus stays where it is.
     /// `list` and `row` are the keys of a feed and its row, for a host that mounts only the rows in sight.
     Sight { node: u32, still: bool = false, list: u64 = 0, row: u64 = 0 }
+    /// From now on tells `Held` for exactly these: `Ctrl+Shift+KeyM`, `Mouse4`, `ShiftLeft`.
+    Watch { keys: Vec<str> }
     /// A screen reader says this, `now` even if it is speaking.
     Announce { text: str, now: bool }
     /// Another address in the bar of the browser. `replace` leaves no step to go back to.
@@ -208,6 +230,13 @@ pub enum Fx {
     Hide { tag: str }
     /// Lets the browser or the system ask the person. The answer comes as `Input.Notices`.
     AskNotices
+    /// The call as the media controls of the system name it, or none any more. Their keys come back as
+    /// `DeskNews.Tray`, in a browser too.
+    Named { card: Option<CallCard> }
     /// Only the desktop program is asked this.
     Desk(DeskOrder)
 }
+
+/// `place` is the server, or empty for a conversation; `picture` is the address of its icon.
+@derive(Eq, Show, std.Json)
+pub struct CallCard { title: str, place: str = "", picture: str = "", muted: bool = false }

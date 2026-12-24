@@ -189,6 +189,40 @@ fn Sample.sort(mut s: Sample) {
     s.fake.rail = model.Rail {}.fitted(ids).grouped("Vereine", [ids[1], ids[2]]).relabelled(1, "Vereine", 4)
 }
 
+/// More servers and channels than a window has room for, with something of everything that a tile and a row can say.
+fn Sample.throng(mut s: Sample) {
+    s.street()
+    let rafi = s.rafi
+    let mira = s.mira
+    let ada = s.fake.person("ada.b")
+    for n in 1..=14 { let _ = s.fake.add_server("Verein $n", [mira, rafi]) }
+    let calls = model.Message.Calls { people: [rafi] }
+    let rooms: Vec<model.Id<model.Room>> = []
+    for n in 1..=24 { rooms.push(s.fake.add_room(s.sofa, .Text, "thema-$n")) }
+    s.add_new(rooms[19], "Hier ist auch etwas neu.", .None)
+    s.add_new(rooms[22], "Rafi, schaust du mal?", .Some(calls.clone()))
+    let last = s.fake.servers[s.fake.servers.len() - 2].id
+    let far = s.fake.add_room(last, .Text, "termine")
+    s.add_new(far, "Rafi, kommst du?", .Some(calls.clone()))
+    let garden = s.fake.servers[2].id
+    let stage = s.fake.add_room(garden, .Voice, "Bühne")
+    s.fake.sit(mira, stage, model.Call.State { live: true })
+    s.fake.sit(ada, s.lounge, model.Call.State {})
+    s.fake.sit(s.till, s.lounge, model.Call.State {})
+    let shop = s.fake.servers[3].id
+    s.fake.set_choice(model.Notify.Choice { place: .Server(shop), muted_ms: .Some(model.FOR_EVER) })
+    let noa = s.fake.add_person("Noa", "noa")
+    let _ = s.fake.add_join(s.sofa, noa, "")
+    let talk = s.fake.add_talk(mira, .None)
+    s.add_new(talk, "Bist du noch wach?", .None)
+}
+
+/// A message of Mira's that the person has not read.
+fn Sample.add_new(mut s: Sample, room: model.Id<model.Room>, text: str, calls: Option<model.Message.Calls>) {
+    let id = s.fake.write_to(s.mira, room, text, calls)
+    s.fake.read(room, model.Id<model.Message> { n: id.n - 1 })
+}
+
 /// Events: one that runs, one later with several people.
 fn Sample.plan(mut s: Sample) {
     let _ = s.fake.add_plan(s.till, s.kitchen, model.Plan.Text { title: "Gemeinsam kochen", about: "Linsensuppe. Alle kochen mit, jede und jeder in der eigenen Küche.", start_ms: NOW - 20 * MINUTE })
@@ -270,4 +304,15 @@ pub fn Sample.programs(mut s: Sample) {
     let _ = s.fake.write(frog, s.general, "Samstag am See: **24 Grad**, kaum Wind, kein Regen.")
     let _ = s.fake.write_as(site, s.general, "", "Der Parkplatz am Nordufer ist bis Freitag gesperrt.")
     let _ = s.fake.write_as(site, s.general, "Kran 3", "Fertig um 14 Uhr.")
+}
+
+fn Sample.group_talk(s: Sample) -> model.Id<model.Room> {
+    for t in s.fake.talks { if t.room.kind is .Group { return t.room.id } }
+    s.general
+}
+
+/// The conversation with Mira.
+fn Sample.mira_talk(s: Sample, f: app.fake.Fake) -> model.Id<model.Room> {
+    for t in f.talks { if t.room.kind is .Direct && t.people.contains(s.mira) { return t.room.id } }
+    s.general
 }

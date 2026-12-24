@@ -1,0 +1,66 @@
+/// The running calls in the servers of the person, on the page of their friends.
+namespace app.calls
+
+const ACTIVE_FIRST: u64 = 5
+const ACTIVE_FACES: u64 = 5
+const ACTIVE_FOLD: u64 = 0xca11_0009
+
+struct Active { room: model.Room, people: Vec<app.base.Present>, live: bool, friend: bool }
+
+/// Lives first, then calls with a friend, then the fuller ones. Whom the person blocked is left out.
+fn active(c: app.base.Core) -> Vec<Active> {
+    let out: Vec<Active> = []
+    for x in c.calls.running {
+        let .Some(room) = c.room_at(x.room) else { continue }
+        if room.server.is_none() { continue }
+        let people = [p.clone() for p in c.present(x.room) if !c.social.blocks(p.user)]
+        if people.is_empty() { continue }
+        out.push(Active { live: people.any { p => p.state.live }, friend: people.any { p => c.social.friends.any { f => f.user == p.user } }, room, people })
+    }
+    out.sort_by { a, b => rank(b).cmp(rank(a)).then(b.people.len().cmp(a.people.len())).then(a.room.id.n.cmp(b.room.id.n)) }
+    out
+}
+
+fn rank(x: Active) -> u64 { if x.live { 2 } else if x.friend { 1 } else { 0 } }
+
+pub fn draw_active(c: app.base.Core, mut b: view.Build<Msg>) {
+    let all = active(c)
+    if all.is_empty() { return }
+    let open = b.flipped(ACTIVE_FOLD)
+    b.enter(view.Node { kind: .Section, look: "active", key: 71, label: c.t(lang.calls.ACTIVE) })
+    b.words(.Heading, "call-caps", c.t(lang.calls.ACTIVE))
+    b.enter(view.Node { kind: .List, look: "offers-list", key: 72, label: c.t(lang.calls.ACTIVE) })
+    for x in if open { all.clone() } else { all.slice(0, std.num.min(ACTIVE_FIRST, all.len())) } { active_row(c, x, mut b) }
+    b.leave()
+    if all.len() > ACTIVE_FIRST {
+        let on = b.flips(.Press, ACTIVE_FOLD)
+        kit.button_on(mut b, kit.Button { label: if open { c.t(lang.calls.ACTIVE_LESS) } else { lang.calls.active_all(c.language, all.len()) }, tone: .Bare, small: true, flags: if open { view.EXPANDED } else { 0 } }, [on])
+    }
+    b.leave()
+}
+
+fn active_row(c: app.base.Core, x: Active, mut b: view.Build<Msg>) {
+    let who = lang.calls.summary(c.language, [c.person_in(x.room.server, p.user) for p in x.people])
+    let place = "${c.place_of(x.room.id)} · ${time(c, x.room.id)}"
+    b.enter(view.Node { kind: .Item, look: "active-row", key: view.mix(x.room.id.n.to_u64(), 7) | 1 })
+    if x.live { kit.live(mut b) }
+    b.enter(view.Node { kind: .Row, look: "active-faces", flags: view.QUIET })
+    for p in x.people.slice(0, std.num.min(ACTIVE_FACES, x.people.len())) { kit.face(mut b, kit.Face { name: c.person(p.user), id: p.user.n, size: 24, picture: c.picture_of(p.user), on: .Bg }) }
+    b.leave()
+    b.el(.Col, "grow") { mut b =>
+        b.words(.Para, "call-name", who)
+        b.words(.Para, "call-time", place)
+    }
+    if c.calls.place() == .Some(x.room.id) { kit.button(mut b, kit.Button { label: c.t(lang.calls.SHOW), small: true }, Msg.Show) } else {
+        let no = gate(c, x.room)
+        let (label, why) = (c.t(if x.live { lang.pictures.WATCH } else { lang.calls.JOIN }), if no is .Some(r) { refused(c, r) } else { "" })
+        kit.button(mut b, kit.Button { label: "$label: ${c.place_of(x.room.id)}", word: label, small: true, icon: if x.live { "eye" } else { "voice-room" }, flags: if no.is_some() { view.DISABLED } else { 0 }, why }, if x.live && c.calls.place().is_none() { Msg.Scene(.WatchIn(x.room.id)) } else { Msg.Enter(x.room.id) })
+    }
+    b.leave()
+}
+
+/// Whether something on the screen says how long a call runs.
+fn shows_time(c: app.base.Core) -> bool {
+    if c.calls.running.is_empty() { return false }
+    c.place is .Home | .Friends || c.room is .Some(r) && c.calls.at(r).is_some()
+}

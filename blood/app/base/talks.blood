@@ -72,7 +72,7 @@ fn Core.note_last(mut c: Core, m: model.Message, isnew: bool) {
 }
 
 /// Ids grow with time, so the newest message or else the room says when something happened last.
-fn Core.newest_in(c: Core, t: model.Talk) -> i64 { match c.last.get_view(t.room.id) { .Some(m) => m.id.n, .None => t.room.id.n } }
+pub fn Core.newest_in(c: Core, t: model.Talk) -> i64 { match c.last.get_view(t.room.id) { .Some(m) => m.id.n, .None => t.room.id.n } }
 
 fn Core.take_talk(mut c: Core, e: model.Talk.Event) {
     match e {
@@ -85,6 +85,7 @@ fn Core.take_talk(mut c: Core, e: model.Talk.Event) {
             c.rooms.retain { r => r.id != room }
             let _ = c.last.remove(room)
             let _ = c.histories.remove(room)
+            c.calls.forget(room)
             if c.place == .Talk(room) { c.turn(.Home) }
         }
         .Asked { .. } | .Accepted { .. } => {}

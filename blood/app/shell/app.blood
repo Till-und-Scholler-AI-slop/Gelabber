@@ -8,6 +8,7 @@ pub struct App {
     pub screen: view.Screen<Msg>
     priv title: str = ""
     priv mark: app.base.Mark = .None
+    priv card: Option<app.base.CallCard> = .None
 }
 
 pub fn App.begin(b: app.base.Begin) -> App {
@@ -33,6 +34,11 @@ fn App.show(mut a: App) {
     let mark = a.s.core.mark()
     if mark != a.mark && a.s.core.browser { a.s.core.fx.push(.Mark(mark)) }
     a.mark = mark
+    let card = call_card(a.s.core)
+    if card != a.card {
+        a.s.core.fx.push(.Named { card: card.clone() })
+        a.card = move card
+    }
     a.build.tree.tongue = if a.s.core.language is .German { 0 } else { 1 }
     a.build.tree.caps = a.s.core.caps
     a.build.tree.phone = a.s.core.shape is .Phone
@@ -58,8 +64,9 @@ fn App.want(mut a: App) {
     for w in wants {
         // What lies behind something open does not take the focus from it.
         if w is .Focus { mark } && a.screen.root.at(top) is .Some(l) && l.marked(mark) == 0 { continue }
-        // The page that an address leads to is drawn only for somebody who is signed in.
-        if w is .Sight { mark } && !(a.s.core.session is .In) && a.screen.root.marked(mark) == 0 {
+        // The page that an address leads to is drawn only for somebody who is signed in, and some of it only
+        // once the server has answered.
+        if w is .Sight { mark } && (!(a.s.core.session is .In) || !a.s.core.link.asked.is_empty()) && a.screen.root.marked(mark) == 0 {
             a.s.core.sight(mark)
             continue
         }
@@ -102,6 +109,20 @@ fn name(c: app.base.Core) -> str {
     }
     out.push(lang.APP)
     out
+}
+
+/// Our call for a locked screen, which anybody can read.
+fn call_card(c: app.base.Core) -> Option<app.base.CallCard> {
+    let .Some(h) = c.calls.here else { return .None }
+    let card = app.base.CallCard { title: c.t(lang.calls.IN_APP), muted: c.is_quiet() }
+    if c.notice.prefs.hide { return .Some(move card) }
+    let .Some(r) = c.room_at(h.seat.room) else { return .Some(move card) }
+    card.title = c.title(r)
+    if r.server is .Some(id) && c.server_at(id) is .Some(s) {
+        card.place = s.name
+        if s.picture is .Some(f) { card.picture = "/api/files/${f.n}?small=0" }
+    }
+    .Some(move card)
 }
 
 /// The host tells something.

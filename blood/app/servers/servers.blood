@@ -60,6 +60,7 @@ pub enum Msg {
     Open(model.Id<model.Server>)
     Room(model.Id<model.Room>)
     People
+    Go(app.base.Place)
     New(Form)
     /// A forum with `gallery` is a media channel.
     Kind(model.RoomKind, bool)
@@ -108,6 +109,7 @@ impl view.Typed for Msg {
 pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
     match move m {
         .Open(id) => c.open_server(id)
+        .Go(to) => c.go(to.clone())
         .Room(id) => c.open_room(id)
         .People => c.flip_side(.Members)
         .New(form) => {
@@ -236,6 +238,8 @@ pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
         .Invite(server) => update(mut s, .Invite(.Give(server)), mut c)
         .Yes { command: .Invite(cmd), reply } => hear_invite(mut s, cmd, reply, mut c)
         .No { command: .Invite(cmd), refusal } => hear_no_invite(mut s, cmd, refusal, mut c)
+        .Yes { command: .Call(cmd), .. } => call_set(mut s, cmd, .None, mut c)
+        .No { command: .Call(cmd), refusal } => call_set(mut s, cmd, .Some(refusal.clone()), mut c)
         .Yes { command: .Plan(cmd), reply } => hear_plan(mut s, cmd, reply, mut c)
         .No { command: .Plan(cmd), refusal } => hear_no_plan(mut s, cmd, refusal, mut c)
         .Event(.Plan(e)) => hear_planned(mut s, e, mut c)
@@ -282,7 +286,7 @@ pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
         }
         .Event(.Server(.Joined { server, .. })) => {
             if s.coming == .Some(server.id) { arrive(mut s, server.id, mut c) }
-            else if c.place is .Start { c.open_server(server.id) }
+            else if c.place is .Start { c.go(.Server(server.id)) }
         }
         .Event(.Server(.Holds { server, .. })) => meet_rules(mut s, server, c)
         .Event(.Join(e)) => hear_joins(e, mut c)
@@ -311,7 +315,7 @@ fn arrive(mut s: State, id: model.Id<model.Server>, mut c: app.base.Core) {
         on_invite(mut s, .Give(id), mut c)
         return
     }
-    c.open_server(id)
+    c.go(.Server(id))
     s.newcomer = .Some(id)
     meet_rules(mut s, id, c)
 }
