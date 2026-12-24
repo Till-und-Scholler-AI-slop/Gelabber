@@ -129,6 +129,8 @@ pub fn scenes() -> Vec<str> {
         "overview"
         "rail"
         "rail-menu"
+        "bar"
+        "bar-menu"
         "new-folder"
         "rooms-faces"
         "plans"
@@ -155,6 +157,7 @@ pub fn scenes() -> Vec<str> {
         "advanced"
         "folded"
         "no-answer"
+        "saved-copy"
         "too-old"
         "restored"
         "install"
@@ -514,6 +517,7 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
     if name == "invites" { for n in [1i64, 24, 168] { let _ = s.fake.add_invite(s.sofa, if n == 24 { s.mira } else { s.rafi }, model.Invite.Terms { hours: .Some(n), uses: if n == 1 { .Some(5) } else { .None } }) } }
     if name == "overview" { s.miss() }
     if name.starts_with("rail") || name == "new-folder" { s.sort() }
+    if name.starts_with("bar") { s.throng() }
     if name.starts_with("plans") || name == "new-plan" || name == "rooms-faces" { s.plan() }
     if name.contains("template") { s.share_layout() }
     if name == "invite-page" {
@@ -639,6 +643,7 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
         "my-requests" => [.Press { name: "Beitritt anfragen" }, .Type { into: "Was machst du am liebsten?", text: "Linolschnitt." }, .Press { name: "Anfrage senden" }, .Press { name: "Meine Anfragen, 1" }]
         "overview" => [.Press { name: "Übersicht" }]
         "rail-menu" => [.Context { on: "Werkstatt" }, .Press { name: "Zu Ordner hinzufügen" }]
+        "bar-menu" => [.Context { on: "Sofa, 1 ungelesene Benachrichtigung" }]
         "new-folder" => [.Context { on: "Werkstatt" }, .Press { name: "Zu Ordner hinzufügen" }, .Press { name: "Neuer Ordner …" }, .Press { name: "Sofa" }]
         "rooms-faces" => [.Press { name: "Servermenü" }, .Press { name: "Teilnehmer nur als Avatare" }]
         "new-plan" => [.Press { name: "Event planen" }, .Type { into: "Titel", text: "Spieleabend" }, .Type { into: "Beginnt um", text: "10:00" }, .Press { name: "Planen" }]
@@ -755,6 +760,8 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
         "invite-gone"
         "rail"
         "rail-menu"
+        "bar"
+        "bar-menu"
         "new-folder"
         "rooms-faces"
         "plans"
@@ -932,6 +939,18 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
         t.fake.up = false
         p = Play.start(move t.fake, app.base.Begin { saved: [app.base.Saved { key: "signed-in", value: "yes" }], ..b.clone() })
     }
+    if name == "saved-copy" {
+        p.tell(.Web(app.base.Web { installed: true, alone: true, secure: true }))
+        if phone { p.press("Zurück") }
+        p.press("pläne")
+        if phone { p.press("Zurück") }
+        p.press("allgemein")
+        p.wait(2_100)
+        let t = sample()
+        t.fake.up = false
+        p = Play.start(move t.fake, app.base.Begin { saved: p.app.s.core.saved.clone(), browser: true, ..b.clone() })
+        p.tell(.Web(app.base.Web { installed: true, alone: true, secure: true }))
+    }
     if name == "too-old" { p.tell(.Text { text: std.json.encode(model.FromServer.Outdated { version: 2 }) }) }
     if name == "offline" || name == "restored" {
         p.fake.cut(false)
@@ -996,9 +1015,12 @@ test "every scene can be played on a wide screen and on a phone" {
     for name in scenes() {
         for width in [1280i64, 390i64] {
             let (p, steps) = scene(name, app.base.Begin { width, coarse: width == 390, ..begin_wide() })
-            for s in steps { p.step(s) }
+            for s in steps {
+                p.step(s)
+            }
             assert p.app.screen.root.unnamed() == []
             assert strange_icons(p.app.screen.root) == []
+            assert careless(p.app.screen.root) == []
         }
     }
 }

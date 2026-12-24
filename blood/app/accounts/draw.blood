@@ -44,12 +44,17 @@ pub fn draw_layers(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
 fn account_menu(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
     kit.menu(mut b, c.t(lang.accounts.MINE), Msg.Shut) { mut b =>
         kit.menu_item(mut b, "search", c.t(lang.shell.FINDER), false, Msg.Find)
+        kit.menu_item(mut b, "person", c.t(lang.people.PROFILE), false, Msg.Visit(.Settings { of: .You, section: "profile" }))
         kit.menu_item(mut b, "settings", c.t(lang.settings.TITLE), false, Msg.Settings)
         if c.contact.feedback is .Some(_) {
             kit.menu_row(mut b, kit.Item { icon: "chat", label: with_count(c.t(lang.contact.FEEDBACK), c.contact.feedback ?? 0) }, Msg.Visit(.Settings { of: .You, section: "feedback" }))
         }
         if c.operator is .Some(o) { kit.menu_row(mut b, kit.Item { icon: "server", label: with_count(c.t(lang.settings.OPERATOR), o.waiting.reports + o.waiting.feedback) }, Msg.Visit(.Settings { of: .Operator, section: "" })) }
         if !c.coarse { kit.menu_item(mut b, "keyboard", c.t(lang.shell.KEYS), false, Msg.Visit(.Settings { of: .You, section: "keys" })) }
+        kit.menu_item(mut b, "info", c.t(lang.accounts.HELP), false, Msg.Help)
+        if c.runs_program() { kit.menu_item(mut b, "download", c.t(lang.desktop.PROGRAM), false, Msg.Visit(.Settings { of: .You, section: "app" })) }
+        // The window of the app has no menu of a browser.
+        if c.web is .Some(w) && w.alone { kit.menu_row(mut b, kit.Item { icon: "retry", label: c.t(lang.RELOAD), key: 5 }, Msg.Go(.Reload)) }
         kit.menu_line(mut b)
         for u in s.here {
             let gets = s.pushed == .Some(u.id)
@@ -72,6 +77,7 @@ fn ask_out(s: State, l: Leaving, c: app.base.Core, mut b: view.Build<Msg>) {
     let phone = c.shape is .Phone
     let lost = lost(l.to, c)
     let title = match l.to {
+        .Reload => c.t(lang.accounts.RELOAD_ASK)
         .Out => c.t(lang.accounts.SIGN_OUT_ASK)
         .AllOut => c.t(lang.accounts.SIGN_OUT_ALL_ASK)
         .To(user) => lang.accounts.switch_ask(c.language, name_of(s, user))
@@ -82,9 +88,9 @@ fn ask_out(s: State, l: Leaving, c: app.base.Core, mut b: view.Build<Msg>) {
             b.el(.List, "leave-list") { mut b => for x in lost { b.words(.Item, "", x) } }
         }
         if l.failed { alert(mut b, c.t(lang.accounts.STILL_IN)) }
-        if !(l.to is .To(_)) { kit.check(mut b, kit.Check { label: c.t(lang.accounts.NOT_ASK), on: c.chose(QUIETLY, false), key: 4 }, Msg.Quietly) }
-        let label = if l.failed { c.t(lang.TRY_AGAIN) } else if l.to is .To(_) { c.t(lang.accounts.SWITCH_YES) } else { c.t(lang.accounts.SIGN_OUT) }
-        kit.dialog_end(mut b, phone, c.t(lang.CANCEL), Msg.Shut, kit.Button { label, tone: if lost.is_empty() { .Main } else { .Danger }, flags: if l.busy { view.BUSY } else { 0 } }, Msg.GoNow)
+        if l.to is .Out | .AllOut { kit.check(mut b, kit.Check { label: c.t(lang.accounts.NOT_ASK), on: c.chose(QUIETLY, false), key: 4 }, Msg.Quietly) }
+        let label = if l.failed { c.t(lang.TRY_AGAIN) } else if l.to is .Reload { c.t(lang.RELOAD) } else if l.to is .To(_) { c.t(lang.accounts.SWITCH_YES) } else { c.t(lang.accounts.SIGN_OUT) }
+        kit.dialog_end(mut b, phone, c.t(lang.CANCEL), Msg.Shut, kit.Button { label, tone: if lost.is_empty() { .Main } else { .Danger }, flags: if l.busy { view.BUSY } else if lost.is_empty() { view.AUTOFOCUS } else { 0 } }, Msg.GoNow)
     }
 }
 

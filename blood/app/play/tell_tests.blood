@@ -18,6 +18,9 @@ fn hidden(p: Play) -> Vec<str> {
     out
 }
 
+/// How many cards stand on the screen, whatever they say.
+fn cards(p: Play) -> u64 { looks_in(p.app.screen.root, "card") }
+
 /// How often the sound of a message was asked for in this window.
 fn chimes(p: Play) -> u64 { p.fake.done.filter({ x => x is .Call(.Chime { cue: .Message, .. }) }).len() }
 
@@ -37,7 +40,7 @@ test "MSG-202 APP-031 a card shows a message from elsewhere for 6 s, counts thos
     let (mira, plans) = (s.mira, s.plans)
     let p = Play.start(move s.fake, begin_wide())
     says(mut p, plans, mira, "Um acht?", .None)
-    assert p.has("Mira Lang · #pläne · Sofa: Um acht?")
+    assert p.has("Mira Lang · #pläne · Sofa: Um acht?") && cards(p) == 1
     says(mut p, plans, mira, "Oder neun?", .None)
     assert p.has("Mira Lang · #pläne · Sofa, 2 neue Nachrichten: Oder neun?")
     p.wait(2000)
@@ -119,7 +122,7 @@ test "MSG-202 a line that the server wrote counts as unread and shows no card" {
     let _ = p.fake.put(model.Message { id: model.Id<model.Message> { n: p.fake.id() }, room: plans, author: mira, text: "", made_ms: p.fake.now_ms, line: .Some(.Joined) }, "")
     p.settle()
     assert p.app.s.core.unread.get_cloned(plans) != before
-    assert !p.says("Neue Nachricht") && !p.has("Mira Lang · #pläne · Sofa: ${lang.talks.joined(.German, "Mira Lang")}")
+    assert cards(p) == 0 && !p.has("Mira Lang · #pläne · Sofa: ${lang.talks.joined(.German, "Mira Lang")}")
 }
 
 test "MSG-202 at most four cards stand there, a mention stays 12 s, and the pointer holds them" {

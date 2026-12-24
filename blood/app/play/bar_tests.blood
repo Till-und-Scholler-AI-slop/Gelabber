@@ -1,0 +1,401 @@
+/// What the bar of servers and the list of channels say before anything is opened.
+namespace app.play
+
+/// The tip of the first control whose name begins with `name`, line by line.
+priv fn tip_of(p: Play, name: str) -> Vec<str> {
+    let out: Vec<str> = []
+    if p.app.screen.root.at(p.control(name)) is .Some(n) { for m in n.more { if m is .Tip { text, .. } { out = text.clone().split("\n") } } }
+    out
+}
+
+/// The kinds of marks on a tile, by their looks.
+priv fn tile_marks(p: Play, name: str) -> Vec<str> {
+    let out: Vec<str> = []
+    if p.app.screen.root.at(p.control(name)) is .Some(n) { tile_marks_in(n, mut out) }
+    out
+}
+
+priv fn tile_marks_in(n: view.Node, mut out: Vec<str>) {
+    let known: Vec<str> = ["rail-voice", "rail-mine", "live", "rail-joins", "badge"]
+    if known.contains(n.look) { out.push(if n.look == "badge" || n.look == "rail-joins" { n.words().trim().clone() } else { n.look.clone() }) }
+    for k in n.kids { tile_marks_in(k, mut out) }
+}
+
+/// The address without what else is open.
+fn Play.where(p: Play) -> str { p.address().split("?")[0].clone() }
+
+priv fn calls_of(p: Play, name: str) -> u32 { ranks(p.app.screen.root, p.control(name)) }
+
+/// The rank of the node `id` or of the row around it.
+priv fn ranks(n: view.Node, id: u32) -> u32 {
+    if n.at(id).is_none() { return 0 }
+    for k in n.kids {
+        let hit = ranks(k, id)
+        if hit > 0 { return hit }
+    }
+    n.calls()
+}
+
+priv fn edges(n: view.Node, mut out: Vec<str>) {
+    if n.edge() is .Some((up, rank)) { out.push("${if up { "up" } else { "down" }} $rank ${if n.label.is_empty() { n.words().trim() } else { n.label }}") }
+    for k in n.kids { edges(k, mut out) }
+}
+
+test "APP-053 a server's tile has its letters, a mark when open or unread, a number for mentions up to 99+, and is dim while muted" {
+    let s = sample()
+    s.street()
+    let (mira, rafi, general, trips) = (s.mira, s.rafi, s.general, s.trips)
+    let p = Play.start(move s.fake, begin_wide())
+    let looks = look_of(p, "Sofa")
+    assert looks == "rail-here" && look_of(p, "Chor") == "rail-tile"
+    says(mut p, trips, mira, "Hallo", .None)
+    assert p.has("Chor, ungelesen") && tile_marks(p, "Chor, ungelesen").is_empty()
+    for _ in 0..3 { says(mut p, trips, mira, "Rafi?", .Some(model.Message.Calls { people: [rafi] })) }
+    assert tile_marks(p, "Chor, 3 ungelesene Benachrichtigungen") == ["3"]
+    for _ in 0..97 { let _ = p.fake.write_to(mira, trips, "Rafi?", .Some(model.Message.Calls { people: [rafi] })) }
+    p.settle()
+    assert tile_marks(p, "Chor, mehr als 99 ungelesene Benachrichtigungen") == ["99+"]
+    let garden = model.Notify.Place.Server(p.app.s.core.servers[2].id)
+    p.fake.set_choice(model.Notify.Choice { place: garden, muted_ms: .Some(NOW + 3_600_000) })
+    p.settle()
+    assert look_of(p, "Garten") == "rail-dim" && tip_of(p, "Garten").contains("Stumm")
+    let _ = general
+}
+
+priv fn look_of(p: Play, name: str) -> str { match p.app.screen.root.at(p.control(name)) { .Some(n) => n.look.clone(), .None => "" } }
+
+test "APP-054 SRV-029 a press on a server opens the channel read last there, or its overview on a first visit, while people talk, and when the channel is gone" {
+    let s = sample()
+    let (mira, chor, trips, plans, kitchen, rafi) = (s.mira, s.fake.servers[1].id, s.trips, s.plans, s.kitchen, s.rafi)
+    s.street()
+    let sofa = s.sofa
+    let p = Play.start(move s.fake, begin_wide())
+    p.press("Chor")
+    assert p.where() == "/s/${chor.n}/overview"
+    p.tell(.Went { path: "/s/${chor.n}/c/${trips.n}" })
+    p.tell(.Went { path: "/s/${sofa.n}/c/${plans.n}" })
+    p.press("Chor")
+    assert p.where() == "/s/${chor.n}/c/${trips.n}"
+    p.press("Sofa")
+    assert p.where() == "/s/${sofa.n}/c/${plans.n}"
+    // Kept on this device for this account.
+    assert p.app.s.core.kept("room.${rafi.n}.${sofa.n}") == .Some("${plans.n}")
+    p.press("Chor")
+    p.fake.sit(mira, kitchen, model.Call.State {})
+    p.settle()
+    p.press("Sofa")
+    assert p.where() == "/s/${sofa.n}/overview"
+    p.fake.stand_up(mira, kitchen)
+    p.settle()
+    p.press("Chor")
+    p.fake.rooms.retain { r => r.id != plans }
+    p.fake.tell(.Server(.RoomGone(plans)))
+    p.settle()
+    p.press("Sofa")
+    assert p.where() == "/s/${sofa.n}/overview"
+}
+
+test "APP-055 a tile says that people talk there, that the person does, or that somebody is live, which counts most" {
+    let s = sample()
+    let (mira, till, rafi, lounge, kitchen) = (s.mira, s.till, s.rafi, s.lounge, s.kitchen)
+    let p = Play.start(move s.fake, begin_wide())
+    assert tile_marks(p, "Sofa").is_empty()
+    p.fake.sit(mira, lounge, model.Call.State {})
+    p.settle()
+    assert tile_marks(p, "Sofa") == ["rail-voice"]
+    p.at(p.control("Küche"), .Twice, "")
+    p.fake.let_in()
+    p.settle()
+    assert p.app.s.core.calls.place() == .Some(kitchen) && tile_marks(p, "Sofa") == ["rail-mine"]
+    p.fake.sit(till, lounge, model.Call.State { live: true })
+    p.settle()
+    assert tile_marks(p, "Sofa") == ["live"] && calls_of(p, "Sofa") == 1
+    let _ = rafi
+}
+
+test "APP-056 VOX-198 the words beside a tile say who talks where, who is live, what waits and where a press leads" {
+    let s = sample()
+    let (mira, till, rafi, plans) = (s.mira, s.till, s.rafi, s.plans)
+    let sofa = s.sofa
+    let ada = s.fake.person("ada.b")
+    let kim = s.fake.add_person("Kim", "kim")
+    let lea = s.fake.add_person("Lea", "lea")
+    for x in [kim, lea] { s.fake.add_member(sofa, x) }
+    let attic = s.fake.add_room(sofa, .Voice, "Dachboden")
+    let shed = s.fake.add_room(sofa, .Voice, "Schuppen")
+    for x in [ada, kim, lea, mira] { s.fake.sit(x, s.lounge, model.Call.State { live: x == lea }) }
+    s.fake.sit(till, s.kitchen, model.Call.State {})
+    s.fake.sit(till, attic, model.Call.State {})
+    s.fake.sit(till, shed, model.Call.State {})
+    let p = Play.start(move s.fake, begin_wide())
+    says(mut p, plans, mira, "Rafi?", .Some(model.Message.Calls { people: [rafi] }))
+    let noa = p.fake.add_person("Noa", "noa")
+    let _ = p.fake.add_join(sofa, noa, "")
+    p.settle()
+    let name = "Sofa, 1 ungelesene Benachrichtigung"
+    let said = tip_of(p, name)
+    assert said[0] == "Sofa" && said.contains("Wohnzimmer: Ada, Kim, Lea und 1 weitere") && said.contains("Küche: Till")
+    assert said.contains("2 weitere Sprachkanäle mit Anruf") && said.contains("Live: Lea")
+    assert said.contains("1 ungelesene Benachrichtigung") && said.contains("1 Beitrittsanfrage") && said[said.len() - 1] == "Öffnet: Übersicht"
+    // The mouse has the tip; a finger finds the same over the menu.
+    p.menu_on(name)
+    assert !p.says("Öffnet: Übersicht")
+}
+
+test "APP-056 on a touch screen the menu of a server begins with the same words" {
+    let s = sample()
+    s.fake.sit(s.mira, s.lounge, model.Call.State {})
+    let p = Play.start(move s.fake, app.base.Begin { width: 390, coarse: true, path: "/s/${s.sofa.n}", ..begin_wide() })
+    p.menu_on("Sofa")
+    assert p.says("Wohnzimmer: Mira Lang") && p.says("Öffnet: Übersicht")
+}
+
+test "APP-057 a tile counts who waits to be let in, up to 9+, for those who may answer" {
+    let s = sample()
+    let sofa = s.sofa
+    let p = Play.start(move s.fake, begin_wide())
+    for i in 0..3 {
+        let who = p.fake.add_person("Gast $i", "gast$i")
+        let _ = p.fake.add_join(sofa, who, "")
+    }
+    p.settle()
+    assert tile_marks(p, "Sofa") == ["3"]
+    for i in 3..10 {
+        let who = p.fake.add_person("Gast $i", "gast$i")
+        let _ = p.fake.add_join(sofa, who, "")
+    }
+    p.settle()
+    assert tile_marks(p, "Sofa") == ["9+"]
+}
+
+test "APP-057 somebody who may not answer hears of nobody who waits" {
+    let s = sample()
+    let sofa = s.sofa
+    s.fake.me = .Some(s.till)
+    let p = Play.start(move s.fake, begin_wide())
+    let noa = p.fake.add_person("Noa", "noa")
+    let _ = p.fake.add_join(sofa, noa, "")
+    p.settle()
+    assert tile_marks(p, "Sofa").is_empty()
+}
+
+test "APP-051 MSG-176 the button above the servers opens the conversation read last, counts, and marks everything as read" {
+    let (p, s) = friendly("/d/friends", 1280)
+    let i = p.fake.talks.find_index({ t => t.room.kind is .Direct && t.people.contains(s.mira) }) ?? 0
+    let room = p.fake.talks[i].room.id
+    p.press("Sofa")
+    p.press("Direktnachrichten, 2 warten")
+    assert p.where() == "/d/friends" || p.where() == "/d"
+    p.tell(.Went { path: "/d/${room.n}" })
+    p.press("Sofa")
+    p.press("Direktnachrichten, 2 warten")
+    assert p.where() == "/d/${room.n}"
+    p.press("Sofa")
+    let _ = p.fake.write(s.mira, room, "Bist du noch wach?")
+    p.settle()
+    p.menu_on("Direktnachrichten, 2 warten")
+    p.press("Direktnachrichten als gelesen markieren")
+    assert p.fake.asked.contains(.Notify(.ReadAll(.Directs)))
+    p.menu_on("Direktnachrichten, 2 warten")
+    p.press("Alles als gelesen markieren")
+    assert p.fake.asked.contains(.Notify(.ReadAll(.All)))
+}
+
+test "APP-052 MSG-150 new direct messages stand as faces above the servers, five at most and the newest first; the tile counts the rest" {
+    let s = sample()
+    s.fake.talks = []
+    let rooms: Vec<model.Id<model.Room>> = []
+    let people: Vec<model.Id<model.User>> = []
+    for i in 1..=6 {
+        let who = s.fake.add_person("Gast $i", "gast$i")
+        rooms.push(s.fake.add_talk(who, .None))
+        people.push(who)
+    }
+    let asks = s.fake.add_person("Fremd", "fremd")
+    let asked = s.fake.add_talk(asks, .ToMe)
+    let _ = s.fake.write(asks, asked, "Hallo")
+    let p = Play.start(move s.fake, begin_wide())
+    for i in 0..6 { let _ = p.fake.write(people[i], rooms[i], "Hallo") }
+    let _ = p.fake.write(people[0], rooms[0], "Noch da?")
+    p.settle()
+    assert faces(p) == ["Gast 1", "Gast 6", "Gast 5", "Gast 4", "Gast 3"]
+    // One request and the one message of the sixth.
+    assert p.has("Direktnachrichten, 2 warten")
+    assert tile_marks(p, "Gast 1, 2 ungelesene Benachrichtigungen") == ["2"]
+    p.fake.set_choice(model.Notify.Choice { place: .Room(rooms[5]), muted_ms: .Some(NOW + 3_600_000) })
+    p.settle()
+    assert faces(p) == ["Gast 1", "Gast 5", "Gast 4", "Gast 3", "Gast 2"] && p.has("Direktnachrichten, 1 wartet")
+    p.press("Gast 5, 1 ungelesene Benachrichtigung")
+    assert p.where() == "/d/${rooms[4].n}"
+}
+
+/// The names of the people above the servers.
+priv fn faces(p: Play) -> Vec<str> {
+    let out: Vec<str> = []
+    if p.app.screen.root.at(first_look(p.app.screen.root, "rail-scroll")) is .Some(n) {
+        for k in n.kids {
+            if k.look != "rail-row" || k.kids.len() < 2 { continue }
+            let name = k.kids[1].label.split(",")[0].clone()
+            if name.starts_with("Gast") || name == "Fremd" { out.push(name) }
+        }
+    }
+    out
+}
+
+priv fn first_look(n: view.Node, look: str) -> u32 {
+    if n.look == look { return n.id }
+    for k in n.kids {
+        let hit = first_look(k, look)
+        if hit != 0 { return hit }
+    }
+    0
+}
+
+test "APP-058 a mention or somebody live on a server out of sight is announced at that end of the bar" {
+    let s = sample()
+    let (mira, rafi, trips) = (s.mira, s.rafi, s.trips)
+    s.street()
+    let p = Play.start(move s.fake, begin_wide())
+    says(mut p, trips, mira, "Hallo", .None)
+    assert calls_of(p, "Chor, ungelesen") == 0
+    says(mut p, trips, mira, "Rafi?", .Some(model.Message.Calls { people: [rafi] }))
+    assert calls_of(p, "Chor, 1 ungelesene Benachrichtigung") == 1
+    let all: Vec<str> = []
+    edges(p.app.screen.root, mut all)
+    assert all.contains("up 1 Erwähnung oder Live anzeigen") && all.contains("down 1 Erwähnung oder Live anzeigen")
+}
+
+test "APP-063 the buttons under the servers make or join one, and lead to the directory where there is one" {
+    let s = sample()
+    let p = Play.start(move s.fake, begin_wide())
+    assert p.has("Server hinzufügen") && !p.has("Entdecken")
+    p.press("Server hinzufügen")
+    assert p.says("Erstellen") && p.says("Beitreten")
+    let t = sample()
+    t.fake.directory = true
+    let q = Play.start(move t.fake, begin_wide())
+    q.press("Entdecken")
+    assert q.address() == "/discover"
+}
+
+test "APP-068 MSG-151 unread channels out of sight are announced at that end of the list, mentions before messages" {
+    let s = sample()
+    let (mira, rafi, plans, photos) = (s.mira, s.rafi, s.plans, s.photos)
+    let p = Play.start(move s.fake, begin_wide())
+    let none: Vec<str> = []
+    edges(p.app.screen.root, mut none)
+    assert none.len() == 2
+    says(mut p, plans, mira, "Hallo", .None)
+    assert calls_of(p, "pläne, ungelesen") == 1
+    says(mut p, photos, mira, "Rafi?", .Some(model.Message.Calls { people: [rafi] }))
+    let all: Vec<str> = []
+    edges(p.app.screen.root, mut all)
+    for x in ["up 1 Neue Nachrichten", "down 1 Neue Nachrichten", "up 2 Neue Erwähnungen", "down 2 Neue Erwähnungen"] { assert all.contains(x) }
+}
+
+/// What the quick switcher lists for `typed`.
+priv fn found_for(mut p: Play, typed: str) -> Vec<str> {
+    p.type_into("Wohin?", typed)
+    p.found()
+}
+
+test "APP-093 ACC-202 ACC-212 APP-102 the quick switcher finds servers, channels, posts, conversations, people and settings, the best first" {
+    let s = sample()
+    let (mira, till, sofa, plans, general) = (s.mira, s.till, s.sofa, s.plans, s.general)
+    let ada = s.fake.person("ada.b")
+    s.fake.talks = []
+    let talk = s.fake.add_talk(mira, .None)
+    let forum = s.fake.add_room(sofa, .Forum, "rezepte")
+    let soup = s.fake.add_post(mira, forum, "Linsensuppe ohne Öl", "Vier Teller.")
+    s.fake.follow_post(soup, true)
+    s.fake.social.nicks = [model.Nick { user: till, name: "Käpten" }]
+    s.fake.social.blocks = [model.Blocked { user: ada, since_ms: NOW }]
+    for name in ["planung", "umplanen", "projekt-plan", "paula-lang"] { let _ = s.fake.add_room(sofa, .Text, name) }
+    let p = Play.start(move s.fake, begin_wide())
+    assert p.key(ctrl("k")) && p.has("Wohin?")
+    assert found_for(mut p, "sofa")[0].contains("Sofa")
+    assert found_for(mut p, "linsensuppe ohne ol")[0].contains("rezepte")
+    assert found_for(mut p, "KAPTEN")[0].contains("@till") && found_for(mut p, "till")[0].contains("Käpten")
+    // Somebody one writes with is there once, as the conversation, also by the username.
+    let writes = found_for(mut p, "@mira")
+    assert writes.len() == 1 && writes[0].contains("Mira Lang")
+    p.at(p.control("Wohin?"), .Take, "")
+    assert p.where() == "/d/${talk.n}"
+    let _ = p.key(ctrl("k"))
+    // Nobody whom the person blocked.
+    assert found_for(mut p, "@ada").is_empty()
+    // The start of a name, then of a word, then inside, then single letters.
+    let ranked = found_for(mut p, "#plan")
+    let starts = "${ranked[0]} ${ranked[1]}"
+    assert starts.contains("pläne") && starts.contains("planung")
+    assert ranked[2].contains("projekt-plan") && ranked[3].contains("umplanen") && ranked[4].contains("paula-lang")
+    // Unread first among equals.
+    p.press_away()
+    says(mut p, plans, till, "Hallo", .None)
+    let _ = p.key(ctrl("k"))
+    assert found_for(mut p, "#pla")[0].contains("pläne")
+    for (typed, title) in [("dunkelmodus", "Farbschema"), ("dark mode", "Farbschema"), ("2fa", "Zwei-Faktor-Anmeldung")] { assert found_for(mut p, typed)[0].contains(title) }
+    assert p.key(ctrl("k")) && !p.has("Wohin?")
+    let _ = general
+}
+
+test "APP-093 the quick switcher lists 50 places at most, and 10 people without a conversation" {
+    let s = sample()
+    for i in 0..60 {
+        let id = s.fake.add_person("Gast $i", "gast$i")
+        s.fake.add_member(s.sofa, id)
+        let _ = s.fake.add_room(s.sofa, .Text, "gastraum-$i")
+    }
+    let p = Play.start(move s.fake, begin_wide())
+    let _ = p.key(ctrl("k"))
+    let all = found_for(mut p, "gast")
+    assert all.len() == 50 && all.filter({ x => x.contains("@gast") }).len() <= 10
+    let people = found_for(mut p, "@gast")
+    assert people.len() == 50 && people.all({ x => x.contains("@gast") })
+}
+
+test "APP-094 the first character narrows the quick switcher to one kind" {
+    let s = sample()
+    let (mira, sofa) = (s.mira, s.sofa)
+    s.fake.talks = []
+    let _ = s.fake.add_talk(mira, .None)
+    let forum = s.fake.add_room(sofa, .Forum, "rezepte")
+    let soup = s.fake.add_post(mira, forum, "Linsensuppe", "Vier Teller.")
+    s.fake.follow_post(soup, true)
+    let p = Play.start(move s.fake, begin_wide())
+    let _ = p.key(ctrl("k"))
+    let words = std.text.join(found_for(mut p, "#"), "|")
+    for x in ["allgemein", "rezepte", "Linsensuppe"] { assert words.contains(x) }
+    assert !words.contains("Wohnzimmer") && !words.contains("Mira Lang")
+    assert found_for(mut p, "!").all({ x => x.contains("Wohnzimmer") || x.contains("Küche") })
+    assert found_for(mut p, "*").len() == p.app.s.core.servers.len()
+    let who = std.text.join(found_for(mut p, "@"), "|")
+    assert who.contains("Mira Lang") && who.contains("Till") && !who.contains("allgemein") && !who.contains("Sofa")
+}
+
+test "APP-097 a link or a code of an invite or a template opens from the quick switcher, one of another instance there" {
+    let s = sample()
+    s.share_layout()
+    let code = s.fake.add_invite(s.sofa, s.mira, model.Invite.Terms {}).code
+    let p = Play.start(move s.fake, begin_wide())
+    for (typed, there) in [
+        ("https://chat.example/invite/$code", "/invite/$code")
+        (std.text.ascii_upper_str(code), "/invite/$code")
+        ("https://chat.example/template/temp23456789", "/template/temp23456789")
+    ] {
+        let _ = p.key(ctrl("k"))
+        p.type_into("Wohin?", typed)
+        p.at(p.control("Wohin?"), .Take, "")
+        assert p.where() == there
+    }
+    let _ = p.key(ctrl("k"))
+    let both = found_for(mut p, "temp23456789")
+    assert both.len() == 2 && both[0].contains("Einladung öffnen") && both[1].contains("Vorlage öffnen")
+    p.at(p.control("Wohin?"), .Walk, "1")
+    p.at(p.control("Wohin?"), .Take, "")
+    assert p.where() == "/template/temp23456789"
+    let _ = p.key(ctrl("k"))
+    p.type_into("Wohin?", "https://anderswo.example/invite/$code")
+    p.at(p.control("Wohin?"), .Take, "")
+    assert p.fake.done.any({ x => x is .Visit { href } && href == "https://anderswo.example/invite/$code" })
+}

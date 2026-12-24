@@ -25,6 +25,7 @@ pub const BACK: Text = Text { de: "Zurück", en: "Back" }
 pub const RETRY: Text = Text { de: "Erneut versuchen", en: "Try again" }
 pub const CLOSE: Text = Text { de: "Schließen", en: "Close" }
 pub const COPIED: Text = Text { de: "Kopiert.", en: "Copied." }
+pub const NOT_COPIED: Text = Text { de: "Kopieren hat nicht geklappt.", en: "Copying didn’t work." }
 pub const LOADING: Text = Text { de: "Wird geladen …", en: "Loading…" }
 pub const TRY_AGAIN: Text = Text { de: "Erneut versuchen", en: "Try again" }
 
@@ -38,6 +39,9 @@ pub const NO_NETWORK: Text = Text { de: "Dieses Gerät ist offline.", en: "This 
 pub const NO_ANSWER: Text = Text { de: "Der Server antwortet nicht.", en: "The server does not answer." }
 pub const KEEPS_TRYING: Text = Text { de: "Gelabber versucht es von selbst weiter.", en: "Gelabber keeps trying by itself." }
 pub const NO_ANSWER_TEXT: Text = Text { de: "Du bleibst angemeldet. Gelabber versucht es von selbst weiter.", en: "You stay signed in. Gelabber keeps trying by itself." }
+pub const STATUS_PAGE: Text = Text { de: "Zur Statusseite", en: "Open the status page" }
+pub const FULL: Text = Text { de: "Zu viele Fenster sind offen", en: "Too many windows are open" }
+pub const FULL_TEXT: Text = Text { de: "Schließ Gelabber in einem anderen Fenster oder auf einem anderen Gerät. Dieses hier verbindet sich dann von selbst.", en: "Close Gelabber in another window or on another device. This one then connects by itself." }
 pub const NEW_VERSION: Text = Text { de: "Der Server hat eine neue Version.", en: "The server has a new version." }
 pub const OUTDATED: Text = Text { de: "Diese Version ist zu alt für den Server", en: "This version is too old for the server" }
 pub const OUTDATED_WEB: Text = Text { de: "Lade Gelabber neu, dann hast du die neue.", en: "Reload Gelabber to get the new one." }

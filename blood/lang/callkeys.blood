@@ -1,0 +1,43 @@
+/// The keys of a call: what they do, how they are assigned, and why one is refused.
+namespace lang.callkeys
+
+pub const TITLE: lang.Text = lang.Text { de: "Im Anruf", en: "In a call" }
+pub const WHERE: lang.Text = lang.Text { de: "Nur solange dieser Tab im Vordergrund ist.", en: "Only while this tab is in front." }
+pub const WHERE_PROGRAM: lang.Text = lang.Text { de: "Was du selbst belegst und die Taste zum Sprechen gelten im Anruf auch, während ein anderes Programm vorn ist.", en: "During a call, what you assign yourself and the push-to-talk key also work while another program is in front." }
+pub const TALK: lang.Text = lang.Text { de: "Push-to-Talk", en: "Push to talk" }
+pub const MUTE: lang.Text = lang.Text { de: "Stummschalten", en: "Mute" }
+pub const DEAFEN: lang.Text = lang.Text { de: "Taub schalten", en: "Deafen" }
+pub const CAMERA: lang.Text = lang.Text { de: "Kamera", en: "Camera" }
+pub const LIVE: lang.Text = lang.Text { de: "Live gehen oder beenden", en: "Go live or end Live" }
+pub const LEAVE: lang.Text = lang.Text { de: "Anruf verlassen", en: "Leave call" }
+pub const MODE: lang.Text = lang.Text { de: "Sprachübertragung wechseln", en: "Switch voice input" }
+pub const NONE: lang.Text = lang.Text { de: "Keine Taste", en: "No key" }
+pub const ASSIGN: lang.Text = lang.Text { de: "Belegen", en: "Assign" }
+pub const CLEAR: lang.Text = lang.Text { de: "Leeren", en: "Clear" }
+pub const PRESS: lang.Text = lang.Text { de: "Drücke die Tasten. Esc bricht ab.", en: "Press the keys. Esc cancels." }
+pub const MOVE_TITLE: lang.Text = lang.Text { de: "Schon belegt", en: "Already in use" }
+pub const MOVE: lang.Text = lang.Text { de: "Verschieben", en: "Move" }
+pub const FIXED: lang.Text = lang.Text { de: "Esc, Eingabe und Rücktaste lassen sich nicht belegen.", en: "Esc, Enter and Backspace cannot be assigned." }
+pub const ALT_GR: lang.Text = lang.Text { de: "Mit Alt Gr geht es nicht, Alt Gr schreibt Zeichen.", en: "Combinations with AltGr cannot be assigned, AltGr types characters." }
+pub const ALONE: lang.Text = lang.Text { de: "Strg, Alt, Umschalt oder Super allein gehen nur für Push-to-Talk.", en: "Ctrl, Alt, Shift or Super alone only work for push to talk." }
+pub const TYPES: lang.Text = lang.Text { de: "Dazu gehört Strg, Alt oder Super, sonst löst die Taste beim Schreiben aus. Allein geht nur eine Taste, die nichts schreibt, etwa F8 oder Maustaste 4 und 5.", en: "Add Ctrl, Alt or Super, or the key fires while you write. On its own only a key that types nothing works, such as F8 or mouse buttons 4 and 5." }
+pub const BROWSER: lang.Text = lang.Text { de: "Diese Tasten behält der Browser für sich.", en: "The browser keeps these keys for itself." }
+pub const COPY: lang.Text = lang.Text { de: "Kopieren", en: "Copy" }
+pub const PASTE: lang.Text = lang.Text { de: "Einfügen", en: "Paste" }
+pub const UNDO: lang.Text = lang.Text { de: "Rückgängig", en: "Undo" }
+pub const SIZE: lang.Text = lang.Text { de: "Textgröße", en: "Text size" }
+pub const TAKEN: lang.Text = lang.Text { de: "Gilt nicht überall: Ein anderes Programm oder das System nutzt diese Tasten.", en: "Does not work everywhere: another program or the system uses these keys." }
+pub const UNSUPPORTED: lang.Text = lang.Text { de: "Gilt nicht überall: Dein Desktop kennt keine Tasten, die überall gelten.", en: "Does not work everywhere: your desktop has no keys that work everywhere." }
+pub const REFUSED: lang.Text = lang.Text { de: "Gilt nicht überall: Du hast es dem Desktop nicht erlaubt.", en: "Does not work everywhere: you did not allow it in the desktop." }
+
+/// The name of a button: "Belegen: Kamera".
+pub fn of(l: model.Language, verb: lang.Text, act: lang.Text) -> str { "${verb.to(l)}: ${act.to(l)}" }
+
+pub fn ours(l: model.Language, what: str) -> str { match l { .German => "Diese Tasten nutzt Gelabber schon: $what.", .English => "Gelabber already uses these keys: $what." } }
+
+pub fn move_text(l: model.Language, keys: str, act: str) -> str {
+    match l { .German => "$keys gehört schon zu „$act“. Hierher verschieben?", .English => "$keys already belongs to “$act”. Move it here?" }
+}
+
+/// Where a key works that the desktop has bound, by the name that the desktop has for it.
+pub fn everywhere(l: model.Language, shown: str) -> str { match l { .German => "Gilt überall als $shown.", .English => "Works everywhere as $shown." } }

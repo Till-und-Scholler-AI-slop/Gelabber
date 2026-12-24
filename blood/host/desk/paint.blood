@@ -144,6 +144,7 @@ fn Ctx.into(c: Ctx, n: view.Node, s: kit.Style, r: ui.Rect) -> Ctx { Ctx { e: c.
 fn Desk.hidden(d: Desk, n: view.Node, s: kit.Style, c: Ctx) -> bool {
     if n.kind.is_layer() { return true }
     if n.look == "to-newest" { return !d.left }
+    if n.edge().is_some() { return !d.calling.contains(n.id) }
     if c.w < s.roomy.to_f32() { return true }
     if s.rests && d.rests && !opened(n) && !(d.rest != 0 && n.at(d.rest).is_some()) && !(d.tip != 0 && n.at(d.tip).is_some()) { return true }
     if !s.reveal { return false }
@@ -304,7 +305,8 @@ fn Desk.live(d: Desk, n: view.Node, p: Rich, c: Ctx, x: f32, y: f32, mut v: ui.V
             v.button_box("b", l.name, .Fixed { pt: rw }, .Fixed { pt: rh }, over, if l.href.is_empty() { Msg.Press { id: l.id } } else if l.foreign { Msg.Follow { href: l.href.clone() } } else { Msg.Open { href: l.href.clone() } })
             let id = l.id
             let resting = d.rest == id
-            v.on_input() { move e => rest_input(id, resting, move e) }
+            let walks = c.walks
+            v.on_input() { move e => link_input(id, resting, walks, move e) }
         }
         v.end(g)
     }
@@ -323,6 +325,16 @@ fn rest_input(id: u32, resting: bool, move e: ui.InputEvent) -> ui.Reply<Msg> {
         .Move => if resting { .Pass } else { .Send(.Rest { id }) }
         .Leave => if resting { .Send(.Unrest { id }) } else { .Pass }
         _ => .Pass
+    }
+}
+
+/// A link in a text also takes the keyboard.
+fn link_input(id: u32, resting: bool, walks: bool, move e: ui.InputEvent) -> ui.Reply<Msg> {
+    match e.kind {
+        .Focus => .Send(.Focus { id })
+        .Blur => .Send(.Blur { id })
+        .Key { key, .. } if walks && plain(e.mods) && key is .Up | .Down | .Left | .Right | .Home | .End => .Send(.Step { id, key })
+        _ => rest_input(id, resting, move e)
     }
 }
 

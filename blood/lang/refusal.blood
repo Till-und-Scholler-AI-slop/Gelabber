@@ -1,6 +1,11 @@
 /// What went wrong, in words that say what to do next.
 namespace lang
 
+pub const UNREACHED: Text = Text { de: "Der Server ist nicht erreichbar. Prüfe deine Internetverbindung.", en: "The server can’t be reached. Check your internet connection." }
+pub const LATE: Text = Text { de: "Der Server hat nicht rechtzeitig geantwortet. Versuch es noch einmal.", en: "The server didn’t answer in time. Try again." }
+pub const INSECURE: Text = Text { de: "Es gibt keine sichere Verbindung zum Server. Prüfe Datum und Uhrzeit dieses Geräts.", en: "There is no secure connection to the server. Check the date and time of this device." }
+pub const CUT: Text = Text { de: "Die Verbindung wurde unterbrochen. Versuch es noch einmal.", en: "The connection was interrupted. Try again." }
+pub const DETAILS: Text = Text { de: "Details", en: "Details" }
 pub const OFFLINE: Text = Text { de: "Der Server antwortet nicht. Prüfe deine Internetverbindung.", en: "The server does not answer. Check your internet connection." }
 const SIGNED_OUT: Text = Text { de: "Du bist abgemeldet. Melde dich neu an.", en: "You are signed out. Sign in again." }
 const DISABLED: Text = Text { de: "Dieses Konto ist gesperrt.", en: "This account is disabled." }

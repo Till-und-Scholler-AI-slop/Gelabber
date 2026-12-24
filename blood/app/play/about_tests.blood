@@ -56,6 +56,18 @@ test "APP-239 About names version and platform to copy, the address, the legal p
     assert none.says("hat diese Instanz nicht veröffentlicht")
 }
 
+test "the page about the app asks again for the legal pages when no answer came" {
+    let s = sample()
+    s.fake.door.pages = [.Imprint]
+    let p = Play.start(move s.fake, begin_wide())
+    p.fake.up = false
+    p.tell(.Went { path: "/settings/about" })
+    assert !p.has("Impressum")
+    p.fake.up = true
+    p.wait(10_000)
+    assert p.has("Impressum")
+}
+
 test "APP-155 the page on the look leads to the one on keyboard use and accessibility, in the language of the app" {
     let p = start("/settings/appearance", 1280)
     let link = p.app.screen.root.at(p.control("Tastatur und Barrierefreiheit"))

@@ -39,6 +39,8 @@ pub enum News {
     Kept { key: str }
     /// Applied to `Core.calls` already.
     Call(CallTold)
+    /// One of the keys of the call went down or up.
+    Held { key: str, down: bool }
     /// The window fills the screen now, or no longer.
     Whole { on: bool }
     /// The window is wider or narrower now.
@@ -211,6 +213,10 @@ pub struct Core {
     flags: Map<model.Id<model.Server>, i64> = Map.new()
 
     /// Only rooms with something new. `badge` says what a list shows.
+    /// The place where the client broke. Its page is not drawn again before the person loads anew.
+    crashed: Option<Place> = .None
+    /// Conversations whose copy on this device waits to be written.
+    to_copy: Vec<model.Id<model.Room>> = []
     unread: Map<model.Id<model.Room>, model.Unread> = Map.new()
     notice: notice.Settings = notice.Settings {}
     /// What a browser signs up with for pushes. Empty when this server sends none.
@@ -245,6 +251,8 @@ pub struct Core {
     mark: str = ""
     /// The page under the settings.
     behind: Place = .Start
+    /// On a phone, the page that the lists cover.
+    under: Option<Place> = .None
     /// Set by `app.shell` while something typed is not saved. `leaving` is where the person wants to go
     /// all the same.
     guard: bool = false
@@ -263,6 +271,10 @@ pub struct Core {
     fills: bool = true
     dropper: bool = false
     toasts: Vec<Toast> = []
+    /// The notices whose button copies something right now, 0 for a copy from anywhere else.
+    priv copying: Vec<u64> = []
+    /// How the last request failed that got no answer.
+    priv lost: Option<(Lost, str)> = .None
     stored: Vec<str> = []
     /// Rooms in which something waits to be sent.
     drafted: Vec<model.Id<model.Room>> = []
@@ -273,6 +285,8 @@ pub struct Core {
     /// Changes with everything that many rows of a list show: names, language, width, the day.
     rev: u64 = 0
 }
+
+const STATUS: str = "status-page"
 
 pub fn Core.new(b: Begin) -> Core {
     let c = Core {
@@ -299,6 +313,7 @@ pub fn Core.new(b: Begin) -> Core {
     c.shape = shape_of(b.width)
     let at = Address.of(b.path)
     c.place = at.place.clone()
+    if b.crashed { c.crashed = .Some(at.place.clone()) }
     c.side = at.side
     c.find = at.find
     c.mark = at.mark.clone()
@@ -319,15 +334,19 @@ pub fn Core.kept(c: Core, key: str) -> Option<str> {
 
 pub fn Core.save(mut c: Core, key: str, value: str) {
     if c.kept(key) == .Some(value.clone()) { return }
-    let rest: Vec<Saved> = []
-    for s in c.saved { if s.key != key { rest.push(s.clone()) } }
-    rest.push(Saved { key: key.clone(), value: value.clone() })
-    c.saved = move rest
+    c.saved.retain { s => s.key != key }
+    c.saved.push(Saved { key: key.clone(), value: value.clone() })
     c.fx.push(.Save { key: key.clone(), value: value.clone() })
 }
 
 /// A choice between yes and no that this device keeps.
 pub fn Core.chose(c: Core, key: str, otherwise: bool) -> bool { match c.kept(key) { .Some(v) => v == "yes", .None => otherwise } }
+
+/// The page that says how the server is doing. It is of use when the server cannot say it itself.
+pub fn Core.status_page(c: Core) -> str {
+    let href = c.kept(STATUS) ?? ""
+    if c.link.up && (href.starts_with("https://") || href.starts_with("http://")) { href } else { "" }
+}
 
 pub fn Core.choose(mut c: Core, key: str, on: bool) { c.save(key, if on { "yes" } else { "no" }) }
 
@@ -372,16 +391,39 @@ pub fn Core.announce(mut c: Core, move text: str) { c.fx.push(.Announce { text: 
 /// Whether the account was deleted. What it wrote stays.
 pub fn Core.is_gone(c: Core, id: model.Id<model.User>) -> bool { c.people.get_view(id) is .Some(u) && u.state is .Gone }
 
-/// Puts a text on the clipboard and says so.
-pub fn Core.to_clipboard(mut c: Core, move text: str) {
+/// Puts a text on the clipboard, and says whether that worked.
+pub fn Core.to_clipboard(mut c: Core, move text: str) { c.copy_from(0, move text) }
+
+/// The same for a button of a notice. The notice stays until the text is on the clipboard.
+fn Core.copy_from(mut c: Core, toast: u64, move text: str) {
+    c.copying.push(toast)
     c.fx.push(.Copy { text: move text })
+}
+
+fn Core.copied(mut c: Core, ok: bool) {
+    let toast: u64 = if c.copying.is_empty() { 0 } else { (try c.copying.remove(0)).ok() ?? 0 }
+    if !ok {
+        c.fault(c.t(lang.NOT_COPIED))
+        return
+    }
+    if toast != 0 { c.shut_toast(toast) }
     c.say(c.t(lang.COPIED))
+}
+
+/// Whether the host said why nothing came.
+pub fn Core.is_lost(c: Core) -> bool { c.lost.is_some() }
+
+/// Why the last request got no answer, with what the system says about it.
+pub fn Core.why_lost(c: Core) -> str {
+    let .Some((why, detail)) = c.lost else { return c.t(lang.OFFLINE) }
+    let says = c.t(match why { .Unreached => lang.UNREACHED, .Late => lang.LATE, .Insecure => lang.INSECURE, .Cut => lang.CUT })
+    if detail.is_empty() { says } else { "$says ${c.t(lang.DETAILS)}: $detail" }
 }
 
 /// Opens the search of the server for everything that somebody wrote there. The one who asks has it checked
 /// that the person may moderate.
 pub fn Core.messages_of(mut c: Core, server: model.Id<model.Server>, user: model.Id<model.User>) {
-    if c.server != .Some(server) || c.place.is_settings() { c.open_server(server) }
+    if c.server != .Some(server) || c.place.is_settings() { c.go(.Server(server)) }
     c.open_side(.Search)
     c.news.push(.MessagesOf { server, user })
 }
@@ -486,15 +528,19 @@ pub fn Core.input(mut c: Core, now: i64, move i: Input) {
     c.clock(now)
     let heard: Vec<Heard> = []
     match move i {
-        .Opened => c.link.opened(mut c.fx)
+        .Opened => {
+            c.lost = .None
+            c.link.opened(mut c.fx)
+        }
         .Text { text } => c.link.text(now, text, mut c.fx, mut heard)
         .Closed => c.link.closed(now, mut c.fx)
         .Http { tag, status, body } => {
             if status == 500 && (try std.json.decode<model.Failure>(body)) is .Ok(f) { c.failed(f.reference) }
+            if status != 0 { c.lost = .None }
             c.news.push(.Http { tag: move tag, status, body: move body })
         }
         .Timer { tag } => {
-            if tag == TIMER { c.link.timer(now, mut c.fx) } else if tag == SHOWN { c.link.shown(mut c.fx) } else if !c.rang(tag) { c.news.push(.Timer { tag: move tag }) }
+            if tag == TIMER { c.link.timer(now, mut c.fx) } else if tag == SHOWN { c.link.shown(mut c.fx) } else if tag == COPY_TIMER { c.write_copies() } else if !c.rang(tag) { c.news.push(.Timer { tag: move tag }) }
         }
         .Sized { width, coarse, dark, strong, still } => {
             let was = c.shape
@@ -549,7 +595,13 @@ pub fn Core.input(mut c: Core, now: i64, move i: Input) {
             c.front = front
             c.news.push(.Front)
         }
-        .Web(w) => c.web = .Some(move w)
+        .Held { key, down } => c.news.push(.Held { key: move key, down })
+        .Copied { ok } => c.copied(ok)
+        .Failed { why, detail } => c.lost = .Some((why, move detail))
+        .Web(w) => {
+            c.web = .Some(move w)
+            c.show_copies()
+        }
         .Notices { may } => {
             // Also when nothing changed: somebody may wait for the answer.
             c.may = may
@@ -582,14 +634,17 @@ fn Core.take(mut c: Core, move h: Heard) {
     match move h {
         .Start(s) => {
             c.begin(move s)
+            c.tidy_copies()
             c.news.push(.Started)
             c.stand()
         }
         .Event(e) => {
             c.apply(e)
+            if e is .Server(_) | .Talk(_) { c.tidy_copies() }
             c.news.push(.Event(move e))
         }
         .Yes { command, reply } => {
+            if c.take_copy(command, reply) { return }
             if reply is .Notify(.Counted(u)) { c.note_unread(u) }
             c.take_posts(command, reply)
             c.news.push(.Yes { command: move command, reply: move reply })
@@ -636,6 +691,7 @@ pub fn Core.forget(mut c: Core) {
     // whose session others ended.
     if was is .In && c.ended.is_none() { c.turn(.Start) }
     c.save("signed-in", "no")
+    c.drop_copies()
     if !(was is .Out) { c.news.push(.SignedOut) }
 }
 
@@ -652,6 +708,7 @@ fn Core.begin(mut c: Core, move s: model.Start) {
     c.public = s.public.clone()
     c.gifs = s.gifs.on
     c.directory = s.directory
+    c.save(STATUS, s.status)
     c.joins = s.joins.clone()
     c.people = Map.new()
     for u in s.accounts.people { c.people.insert(u.id, u.clone()) }
@@ -684,7 +741,7 @@ fn Core.begin(mut c: Core, move s: model.Start) {
     // The open conversation stays readable until its newest page is here; the others load anew.
     let open = Map.new<model.Id<model.Room>, History>()
     if c.room is .Some(r) && c.histories.remove(r) is .Some(h) {
-        open.insert(r, History { fresh: false, rows: std.mem.replace(mut h.rows, []) })
+        open.insert(r, History { fresh: false, copy: h.copy, rows: std.mem.replace(mut h.rows, []) })
     }
     c.histories = move open
     if c.side.is_none() && c.shape is .Wide && c.kept_side(c.place) is .Some(side) { c.put_side(.Some(side)) }
@@ -738,6 +795,8 @@ fn Core.apply(mut c: Core, e: model.Event) {
             c.put_room(r)
             // It may be the first channel that this person sees here.
             if c.place is .Server(id) && r.server == .Some(id) && !(c.shape is .Phone) { c.stand() }
+            // Or the one that the address has named since before it was there.
+            if c.room is .None && c.place.room() == .Some(r.id) { c.stand() }
         }
         .Server(.Confirmed(x)) => c.keep_confirmed(x)
         // `app.servers` knows whether a change of our own is still on its way.
@@ -780,6 +839,8 @@ fn Core.apply(mut c: Core, e: model.Event) {
         .Later(l) => c.take_later(l)
         .People(p) => {
             match p { .Asked { person, .. } | .Befriended { person, .. } | .Blocked { person, .. } => c.meet(person), _ => {} }
+            // What of theirs was opened before folds like the rest.
+            if p is .Blocked { .. } { c.unfolded.clear() }
             c.social.apply(p)
             // Names and marks of people stand in the rows of a conversation.
             if !(p is .Shown(_)) { c.rev += 1 }
@@ -854,7 +915,10 @@ fn Core.apply_message(mut c: Core, e: model.Message.Event) {
             return
         }
     }
-    let .Some(h) = c.histories.remove(room) else { return }
+    let .Some(h) = c.histories.remove(room) else {
+        c.mend_copy(room, e)
+        return
+    }
     match e {
         // With newer messages still on the server this one would stand beside a hole.
         .New { message, .. } => { if h.find(message.id).is_some() || !h.newer { h.put(message.clone()) } }
@@ -895,6 +959,7 @@ fn Core.apply_message(mut c: Core, e: model.Message.Event) {
         .Typing { .. } | .Likes(_) | .Named(_) => {}
     }
     c.histories.insert(room, move h)
+    if !(e is .Typing { .. }) { c.copy_soon(room) }
 }
 
 /// Learns or updates a person.

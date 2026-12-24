@@ -138,6 +138,14 @@ fn note(mut s: Inbox, news: app.base.News, mut c: app.base.Core) {
             let _ = s.lines.remove(u.room)
             s.asked.retain { r => r != u.room }
         }
+        .Event(.Message(.Edited(m))) => {
+            for x in mut s.mentions { if x.id == m.id { x = m.clone() } }
+            s.mentions.retain { x => x.id != m.id || c.is_called(x) }
+            if s.lines.remove(m.room) is .Some(old) {
+                for x in mut old { if x.id == m.id { x = m.clone() } }
+                s.lines.insert(m.room, move old)
+            }
+        }
         .Event(.Message(.Deleted { room, id })) => {
             s.mentions.retain { m => m.id != id }
             if s.lines.remove(room) is .Some(old) {

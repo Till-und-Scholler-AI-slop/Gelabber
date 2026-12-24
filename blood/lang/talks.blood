@@ -71,6 +71,8 @@ pub fn shared(l: model.Language, names: Vec<str>, more: u64) -> str {
 }
 pub const POLL: lang.Text = lang.Text { de: "Umfrage", en: "Poll" }
 pub const VOICE: lang.Text = lang.Text { de: "Sprachnachricht", en: "Voice message" }
+pub const READ_ALL: lang.Text = lang.Text { de: "Direktnachrichten als gelesen markieren", en: "Mark direct messages as read" }
+pub const READ_EVERYTHING: lang.Text = lang.Text { de: "Alles als gelesen markieren", en: "Mark everything as read" }
 pub const PREVIEW: lang.Text = lang.Text { de: "Letzte Nachricht zeigen", en: "Show the last message" }
 
 pub fn files(l: model.Language, n: u64) -> str { match l { .German => "$n Dateien", .English => "$n files" } }

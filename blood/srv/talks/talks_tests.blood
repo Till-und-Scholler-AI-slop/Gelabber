@@ -48,7 +48,8 @@ test "MSG-165 friends open an ordinary conversation, and the other one notices n
         let room = opened(mut s, till, .Open { user: eva.user })?
         assert opened(mut s, till, .Open { user: eva.user })? == room
         assert s.heard(eva)?.is_empty()
-        assert list(s, eva)[0].closed && !list(s, till)[0].closed
+        // Neither does a start of her client tell that Till has thought about writing.
+        assert list(s, eva).is_empty() && !list(s, till)[0].closed
         write(mut s, till, room)?
         let told = s.heard(eva)?
         assert told.len() == 1 && told[0] is .Talk(.Changed { talk, .. }) && talk.room.id == room && !talk.closed && talk.request is .None
@@ -145,6 +146,21 @@ test "MSG-207 a request takes three plain messages, tells of itself once, and a 
         assert s.heard(till)?.contains(.Talk(.Accepted { room, by: rafi.user }))
         assert can_write(s, rafi, room, false) is .None && can_write(s, till, room, false) is .None
         assert list(s, till)[0].request is .None
+    }
+}
+
+test "two who open the same conversation both keep it, and the request is from whoever writes first" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = srv.live.Stage.open([srv.post.tables(), srv.links.tables()])?
+        let (till, rafi) = (s.till.clone(), s.rafi.clone())
+        let room = opened(mut s, rafi, .Open { user: till.user })?
+        assert opened(mut s, till, .Open { user: rafi.user })? == room
+        // Neither learns that the other one has thought about writing.
+        for who in [rafi.clone(), till.clone()] { assert list(s, who)[0].request == .FromMe { sent: 0 } }
+        assert can_write(s, till, room, true) is .None
+        write(mut s, rafi, room)?
+        assert list(s, rafi)[0].request == .FromMe { sent: 1 } && list(s, till)[0].request == .ToMe
+        assert s.heard(till)?.contains(.Talk(.Asked { room, by: rafi.user }))
     }
 }
 

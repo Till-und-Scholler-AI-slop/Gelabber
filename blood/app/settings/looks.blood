@@ -9,6 +9,8 @@ pub enum Op {
     /// Stores a theme and wears it.
     Keep(model.Theme)
     Drop(str)
+    /// Whether the accent of a server colours the app.
+    Accents(bool)
 }
 
 /// What this device keeps of changes that the server does not have yet, for when the app closes.
@@ -74,6 +76,7 @@ fn after(given: model.Look.Doc, op: Op) -> model.Look.Doc {
             d.own.retain { t => t.id != id }
             if d.active == id { d.active = "dark" }
         }
+        .Accents(on) => d.server_accents = on
     }
     // What the system shows may be gone now, or have changed from dark to light.
     if d.is_dark(d.light) != .Some(false) { d.light = "light" }
@@ -114,11 +117,27 @@ pub fn State.worn(s: State, c: app.base.Core) -> model.Theme {
     s.theme(id) ?? s.theme(if c.system_dark { "dark" } else { "light" }) ?? kit.presets()[0].clone()
 }
 
+/// The colour of the server that is open. Its settings and a theme on trial show their own colours.
+fn State.accent(s: State, c: app.base.Core) -> Option<u32> {
+    if !s.doc().server_accents || s.trying.is_some() || s.edit.is_some() || c.place is .Settings { .. } { return .None }
+    let .Some(id) = c.place.server() else { return .None }
+    let .Some(x) = c.server_at(id) else { return .None }
+    x.accent
+}
+
+/// Follows the person from server to server.
+fn State.tint(mut s: State, mut c: app.base.Core) {
+    let now = s.accent(c)
+    if now == s.tinted { return }
+    s.tinted = now
+    s.put_on(mut c)
+}
+
 /// Draws everything in the colours and sizes that hold now.
 pub fn State.put_on(s: State, mut c: app.base.Core) {
     let t = s.trying.clone() ?? s.worn(c)
     if s.edit is .Some(e) { t = e.now.clone() }
-    let x = kit.dress(t, .None, brightness(c))
+    let x = kit.dress(t, s.accent(c), brightness(c))
     let stripes: Vec<app.base.Stripe> = []
     for r in x.runs {
         let (of, from) = match r.of { .Background => ("bg", x.main.get(.Bg)), .Accent => ("accent", x.main.get(.Accent)), .Side => match x.side { .Some(y) => ("side", y.get(.Panel)), .None => ("panel", x.main.get(.Panel)) } }
