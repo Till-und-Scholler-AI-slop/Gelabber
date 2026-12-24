@@ -31,6 +31,9 @@ pub enum ServerAction {
     Leave
 }
 
+/// Whether this person looks at the messages that members showed to the moderators.
+pub fn Member.reads_flags(m: Member) -> bool { !m.server_closed && (m.held.has(.ModerateMembers) || m.held.has(.ManageMessages)) }
+
 pub fn Member.check(m: Member, action: ServerAction, now_ms: i64) fails { model.Refusal } {
     if action is .Delete {
         if !m.owner { fail .Denied(.OwnerOnly) }

@@ -111,6 +111,19 @@ test "SRV-190 whoever moderates nothing sees no flags" {
     assert !p.has("2 offene Meldungen")
 }
 
+test "a server that the operator closed offers no flags" {
+    let s = sample()
+    let _ = s.reported()
+    let sofa = s.sofa
+    let p = open_report(mut s, "/s/${sofa.n}/settings/flags", 1280)
+    assert p.has("Meldungen")
+    let b = p.fake.boards.find({ x => x.server == sofa }) ?? return
+    b.safety.closed = true
+    p.fake.put_board(b)
+    p.settle()
+    assert !p.has("Meldungen")
+}
+
 test "SRV-191 a moderator marks a flag as done, deletes the message or goes to it" {
     let s = sample()
     let _ = s.reported()
