@@ -16,7 +16,7 @@ export function notices(tell, chime) {
     return { granted: 'Yes', denied: 'Blocked', default: 'Ask' }[Notification.permission]
   }
   let known = may(), worker = null
-  const ready = () => (worker ??= navigator.serviceWorker.register('/sw.js').then(() => navigator.serviceWorker.ready))
+  const ready = () => (worker ??= navigator.serviceWorker.register('/sw.js', { updateViaCache: 'none' }).then(() => navigator.serviceWorker.ready))
   const say = () => { known = may(); tell({ Notices: { may: known } }) }
 
   async function alone(tag, work) {

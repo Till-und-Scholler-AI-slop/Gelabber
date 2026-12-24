@@ -1,0 +1,209 @@
+/// The whiteboard of each server. Its drawings are kept until somebody erases them. A drawing's id is
+/// its place too: a later one covers an earlier one, also after it came back.
+namespace srv.whiteboard
+
+priv const PER_PAGE: i64 = 250
+/// What one page holds at most, so that a board full of long strokes does not hold up the line.
+priv const PAGE_BYTES: i64 = 262_144
+priv const CHANGES: srv.live.Rate = srv.live.Rate { most: 600, per_ms: srv.live.MINUTE_MS }
+priv const POINTS: srv.live.Rate = srv.live.Rate { most: 10, per_ms: 1_000 }
+
+pub fn tables() -> store.Tables {
+    store.Tables {
+        subject: "whiteboard"
+        steps: [
+            """
+            CREATE TABLE drawings(
+                id INTEGER PRIMARY KEY, server INTEGER NOT NULL REFERENCES servers(id) ON DELETE CASCADE, by INTEGER NOT NULL REFERENCES people(id) ON DELETE CASCADE,
+                shape TEXT NOT NULL, size INTEGER NOT NULL, erased_ms INTEGER
+            );
+            CREATE INDEX drawings_board ON drawings(server, erased_ms, id, size);
+            CREATE INDEX drawings_by ON drawings(by);
+            CREATE INDEX drawings_erased ON drawings(erased_ms) WHERE erased_ms IS NOT NULL;
+            """
+        ]
+    }
+}
+
+pub fn handle(mut w: srv.live.World, who: srv.live.Actor, move cmd: model.Drawing.Command) -> srv.live.Answer needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    match cmd {
+        .Open { server, after } => {
+            let _ = seat(w, who, server)?
+            w.open_board(server)
+            page(server, after)?
+        }
+        .Close { server } => {
+            w.close_board()
+            point(mut w, who, server, .None)
+            .Yes(.Done)
+        }
+        .Draw { key, server, shape } => .Yes(.Drawing(.Drawn(draw(mut w, who, key, server, shape)?)))
+        .Change { id, shape } => {
+            change(mut w, who, id, shape)?
+            .Yes(.Done)
+        }
+        .Erase { server, ids } => {
+            erase(mut w, who, server, ids)?
+            .Yes(.Done)
+        }
+        .Back { server, ids } => {
+            back(mut w, who, server, ids)?
+            .Yes(.Done)
+        }
+        .Clear { server } => {
+            clear(mut w, who, server)?
+            .Yes(.Done)
+        }
+        .Point { server, at } => {
+            let _ = seat(w, who, server)?
+            // One that comes too soon is dropped, because the next one says more.
+            if at is .None || !w.is_spent("point", "${who.user.n}", POINTS) {
+                if at is .Some(_) { w.limit("point", "${who.user.n}", POINTS)? }
+                point(mut w, who, server, at)
+            }
+            .Yes(.Done)
+        }
+    }
+}
+
+/// Every member sees the board, programs do not.
+priv fn seat(w: srv.live.World, who: srv.live.Actor, server: model.Id<model.Server>) -> rights.Member fails { model.Refusal } {
+    let m = srv.live.seat_of(w, who.user, server)?
+    if m.bot { fail .Forbidden }
+    m
+}
+
+priv fn count(mut w: srv.live.World, who: srv.live.Actor) needs { std.sys.Clock } fails { model.Refusal } { w.limit("whiteboard", "${who.user.n}", CHANGES)? }
+
+/// Refuses who may not draw, and says why.
+priv fn need(mut w: srv.live.World, who: srv.live.Actor, server: model.Id<model.Server>) -> rights.Member needs { std.sys.Clock } fails { model.Refusal } {
+    let m = seat(w, who, server)?
+    m.check(.Draw, srv.live.now_ms())?
+    count(mut w, who)?
+    m
+}
+
+@derive(sql.Row)
+priv struct Weight { id: model.Id<model.Drawing>, size: i64 }
+
+@derive(sql.Row)
+priv struct Row { id: model.Id<model.Drawing>, server: model.Id<model.Server>, by: model.Id<model.User>, shape: str, erased_ms: Option<i64> }
+
+priv fn Row.drawing(r: Row) -> model.Drawing fails { sql.Error } {
+    let shape = std.json.decode<model.Drawing.Shape>(r.shape) catch { std.json.Bad { .. } => fail sql.Error.Decode }
+    model.Drawing { id: r.id, by: r.by, shape }
+}
+
+priv fn page(server: model.Id<model.Server>, after: Option<model.Id<model.Drawing>>) -> srv.live.Answer needs { sql.Db } fails { sql.Error } {
+    let from = match after { .Some(id) => id.n, .None => 0 }
+    let weights = sql"SELECT id, size FROM drawings WHERE server = $server AND erased_ms IS NULL AND id > $from ORDER BY id LIMIT $PER_PAGE".query_as<Weight>()?
+    let n: u64 = 0
+    let bytes: i64 = 0
+    while n < weights.len() && (n == 0 || bytes + weights[n].size <= PAGE_BYTES) {
+        bytes += weights[n].size
+        n += 1
+    }
+    let drawings: Vec<model.Drawing> = []
+    if n > 0 {
+        let last = weights[n - 1].id
+        for r in sql"SELECT id, server, by, shape, erased_ms FROM drawings WHERE server = $server AND erased_ms IS NULL AND id > $from AND id <= $last ORDER BY id".query_as<Row>()? { drawings.push(r.drawing()?) }
+    }
+    .Yes(.Drawing(.Page { drawings, more: n < weights.len() || weights.len().to_i64() == PER_PAGE }))
+}
+
+priv fn row(id: model.Id<model.Drawing>) -> Option<Row> needs { sql.Db } fails { sql.Error } { sql"SELECT id, server, by, shape, erased_ms FROM drawings WHERE id = $id".query_opt<Row>()? }
+
+priv fn check_room(server: model.Id<model.Server>, more: u64) needs { sql.Db } fails { sql.Error, model.Refusal } {
+    let held: i64 = sql"SELECT count(*) FROM drawings WHERE server = $server AND erased_ms IS NULL".scalar<i64>()?
+    if held + more.to_i64() > model.DRAWINGS_MOST { fail .BoardFull }
+}
+
+priv fn draw(mut w: srv.live.World, who: srv.live.Actor, key: str, server: model.Id<model.Server>, shape: model.Drawing.Shape) -> model.Id<model.Drawing> needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    let _ = need(mut w, who, server)?
+    if store.made_before(who.user, key)? is .Some(n) { return model.Id<model.Drawing> { n } }
+    let shape = shape.clean()?
+    check_room(server, 1)?
+    let d = model.Drawing { id: w.new_id(), by: who.user, shape }
+    let text = std.json.encode(d.shape)
+    let _ = sql"INSERT INTO drawings(id, server, by, shape, size) VALUES(${d.id}, $server, ${who.user}, $text, ${text.len().to_i64()})".exec()?
+    store.remember(who.user, key, d.id.n, srv.live.now_ms())?
+    let id = d.id
+    w.tell(.Watchers(server), .Drawing(.Put { server, drawings: [d] }))
+    id
+}
+
+priv fn change(mut w: srv.live.World, who: srv.live.Actor, id: model.Id<model.Drawing>, shape: model.Drawing.Shape) needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    let .Some(r) = row(id)? else { fail .Missing }
+    let _ = need(mut w, who, r.server)?
+    if r.erased_ms is .Some(_) { fail .Missing }
+    if r.by != who.user { fail .Forbidden }
+    let old = r.drawing()?
+    if !(old.shape is .Note { .. } && shape is .Note { .. }) { fail .Bad { field: .Drawing, why: .Wrong } }
+    let shape = shape.clean()?
+    if shape == old.shape { return }
+    let text = std.json.encode(shape)
+    let _ = sql"UPDATE drawings SET shape = $text, size = ${text.len().to_i64()} WHERE id = $id".exec()?
+    w.tell(.Watchers(r.server), .Drawing(.Put { server: r.server, drawings: [model.Drawing { shape, ..old }] }))
+}
+
+/// Those of `ids` that this board holds.
+priv fn rows(server: model.Id<model.Server>, ids: Vec<model.Id<model.Drawing>>) -> Vec<Row> needs { sql.Db } fails { sql.Error, model.Refusal } {
+    if ids.len() > model.ERASE_MOST { fail .Bad { field: .Drawing, why: .Wrong } }
+    let out: Vec<Row> = []
+    for id in ids { if row(id)? is .Some(r) && r.server == server && !out.any({ x => x.id == id }) { out.push(r.clone()) } }
+    out
+}
+
+/// What is gone already does not hinder the rest.
+priv fn erase(mut w: srv.live.World, who: srv.live.Actor, server: model.Id<model.Server>, ids: Vec<model.Id<model.Drawing>>) needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    let now = srv.live.now_ms()
+    let m = seat(w, who, server)?
+    let manages = (try m.check(.Manage, now)).is_ok()
+    if !manages { m.check(.Draw, now)? }
+    count(mut w, who)?
+    let gone: Vec<model.Id<model.Drawing>> = []
+    for r in rows(server, ids)? {
+        if r.erased_ms is .Some(_) { continue }
+        if r.by != who.user && !manages { fail .Forbidden }
+        // Only its author can take this back, so nothing of what somebody else erased has to stay.
+        if r.by == who.user { let _ = sql"UPDATE drawings SET erased_ms = $now WHERE id = ${r.id}".exec()? } else { let _ = sql"DELETE FROM drawings WHERE id = ${r.id}".exec()? }
+        gone.push(r.id)
+    }
+    if !gone.is_empty() { w.tell(.Watchers(server), .Drawing(.Erased { server, ids: gone })) }
+}
+
+priv fn back(mut w: srv.live.World, who: srv.live.Actor, server: model.Id<model.Server>, ids: Vec<model.Id<model.Drawing>>) needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    let _ = need(mut w, who, server)?
+    let again: Vec<model.Drawing> = []
+    for r in rows(server, ids)? {
+        if r.by != who.user { fail .Forbidden }
+        if r.erased_ms is .None { continue }
+        let _ = sql"UPDATE drawings SET erased_ms = NULL WHERE id = ${r.id}".exec()?
+        again.push(r.drawing()?)
+    }
+    if again.is_empty() { fail .Missing }
+    check_room(server, 0)?
+    w.tell(.Watchers(server), .Drawing(.Put { server, drawings: again }))
+}
+
+priv fn clear(mut w: srv.live.World, who: srv.live.Actor, server: model.Id<model.Server>) needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    let m = seat(w, who, server)?
+    m.check(.Manage, srv.live.now_ms())?
+    count(mut w, who)?
+    let ids = store.ids<model.Drawing>(sql"SELECT id FROM drawings WHERE server = $server")?
+    if ids.is_empty() { return }
+    for id in ids { let _ = sql"DELETE FROM drawings WHERE id = $id".exec()? }
+    w.tell(.Watchers(server), .Drawing(.Cleared { server }))
+}
+
+/// Told only to those who look at the board now. An invisible person has no pointer.
+priv fn point(mut w: srv.live.World, who: srv.live.Actor, server: model.Id<model.Server>, at: Option<model.Drawing.Spot>) {
+    if at is .Some(s) && !s.fits() { return }
+    w.tell_now(.Watchers(server), .Drawing(.Pointed { server, user: who.user, at }))
+}
+
+/// Once a minute: what was erased long ago goes for good, some at a time.
+pub fn tick() needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let before = srv.live.now_ms() - model.ERASED_KEPT_MS
+    for id in store.ids<model.Drawing>(sql"SELECT id FROM drawings WHERE erased_ms < $before ORDER BY erased_ms LIMIT 500")? { let _ = sql"DELETE FROM drawings WHERE id = $id".exec()? }
+}

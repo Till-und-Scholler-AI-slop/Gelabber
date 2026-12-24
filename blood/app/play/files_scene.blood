@@ -1,0 +1,62 @@
+/// Conversations full of files and link cards, for the pictures.
+namespace app.play
+
+fn a_picture(n: i64, w: i64, h: i64) -> model.File { model.File { id: model.Id<model.File> { n }, name: "IMG_$n.jpg", mime: "image/jpeg", size: 2_412_000, width: w, height: h, small: 2 } }
+
+fn Sample.message(mut s: Sample, who: model.Id<model.User>, text: str, files: Vec<model.File>, cards: Vec<model.Card>) {
+    let id = s.fake.write(who, s.general, text)
+    for m in mut s.fake.messages {
+        if m.id == id {
+            m.files = files.clone()
+            m.cards = cards.clone()
+        }
+    }
+    s.fake.now_ms += 1000
+}
+
+fn Sample.show_files(mut s: Sample) {
+    let five: Vec<model.File> = []
+    for n in 0i64..5 { five.push(a_picture(9100 + n, 1600, 1000)) }
+    s.message(s.mira, "Die Bilder vom Wochenende", five, [])
+    s.message(s.till, "", [model.File { moves: true, alt: "Ein Hund springt in den See", mime: "image/gif", ..a_picture(9110, 480, 300) }], [])
+    s.message(s.till, "", [model.File { spoiler: true, ..a_picture(9111, 480, 300) }, model.File { id: model.Id<model.File> { n: 9112 }, name: "Aufnahme vom Steg mit einem sehr langen Namen, der nicht passt.flac", mime: "audio/flac", size: 31_400_000 }, model.File { id: model.Id<model.File> { n: 9113 }, name: "notizen", mime: "application/octet-stream", size: 900 }], [])
+}
+
+fn Sample.show_sounds(mut s: Sample) {
+    let bars = "0123579bdfeca97654579bdeffdb9753123468acefdb97531123579bdfeca97654579bdeffdb9753123468acefdb97531021"
+    let plain = model.File { id: model.Id<model.File> { n: 9130 }, name: "Aufnahme vom Steg mit einem sehr langen Namen, der nicht passt.flac", mime: "audio/flac", size: 31_400_000 }
+    s.message(s.till, "", [plain], [])
+    s.message(s.mira, "Vom Steg", [model.File { id: model.Id<model.File> { n: 9131 }, name: "steg.mp4", mime: "video/mp4", size: 12_400_000, width: 1920, height: 1080 }], [])
+    s.message(s.mira, "", [model.File { id: model.Id<model.File> { n: 9132 }, name: "voice.webm", mime: "audio/webm", size: 120_000, voice: .Some(model.Voice { ms: 42_300, bars: bars.clone() }) }], [])
+    s.message(s.till, "", [model.File { id: model.Id<model.File> { n: 9133 }, name: "voice.webm", mime: "audio/webm", size: 20_000, voice: .Some(model.Voice { ms: 4_100, bars }) }], [])
+}
+
+/// Somebody speaks for eight seconds already.
+fn Play.speak(mut p: Play) {
+    let button = p.control("Sprachnachricht aufnehmen")
+    if p.app.s.core.coarse { p.at(button, .Hold, "") } else { p.at(button, .Press, "") }
+    p.tell(.Recorder { told: .Runs })
+    for i in 0i64..80 { p.tell(.Recorder { told: .Loud { level: 10 + i * 37 % 90 } }) }
+}
+
+fn Sample.show_cards(mut s: Sample) {
+    let garden = model.Card { url: "https://garten.example/dezember", kind: .Page, title: "Was im Dezember zu tun ist", text: "Rosen anhäufeln, Wasser abstellen und die Obstbäume vor Wild schützen. Eine Liste für kleine und große Gärten.", site: "Garten heute", author: "Ada Beet", day: "2026-12-01", colour: .Some(0x3B7A57), pictures: [a_picture(9120, 1200, 630)] }
+    s.message(s.mira, "Schaut mal: https://garten.example/dezember", [], [garden])
+    s.message(s.till, "https://rezepte.example/suppe", [], [model.Card { url: "https://rezepte.example/suppe", kind: .Page, title: "Kürbissuppe", text: "Fertig in 30 Minuten.", pictures: [a_picture(9121, 600, 600)] }])
+    s.message(s.mira, "https://video.example/see", [], [model.Card { url: "https://video.example/see", kind: .Page, title: "Der See im Winter", site: "YouTube", author: "Wetterwarte", video: "dQw4w9WgXcQ", pictures: [a_picture(9122, 1280, 720)] }])
+}
+
+/// Files wait in the composer: one that is up, one on its way and one that failed.
+fn Play.wait_with_files(mut p: Play) {
+    let some: Vec<app.base.Picked> = [
+        app.base.Picked { file: "a", name: "see.png", size: 48_200, mime: "image/png" }
+        app.base.Picked { file: "b", name: "Packliste für das ganze lange Wochenende.pdf", size: 4_820_000, mime: "application/pdf" }
+        app.base.Picked { file: "c", name: "wald.jpg", size: 910_000, mime: "image/jpeg" }
+    ]
+    p.fake.hold_uploads = true
+    p.at(p.control("Datei anhängen"), .Files, std.json.encode<Vec<app.base.Picked>>(some))
+    let done = p.fake.finish_uploads()
+    p.tell(done[0].clone())
+    p.tell(.Progress { tag: "files.upload.b", sent: 1_900_000 })
+    p.tell(.Http { tag: "files.upload.c", status: 400, body: std.json.encode<model.Refusal>(.File(.NotWhatItSays)) })
+}

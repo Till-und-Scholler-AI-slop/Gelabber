@@ -15,8 +15,7 @@ fn Fake.need_person(f: Fake, i: u64, me: model.Id<model.User>, user: model.Id<mo
 
 /// Writes an entry into the log of a server.
 pub fn Fake.log_of(mut f: Fake, server: model.Id<model.Server>, by: model.Id<model.User>, action: model.Audit.Action, user: Option<model.Id<model.User>>, name: str, reason: str, changes: Vec<model.Audit.Change>) {
-    // An id says when it was made, so ids of the log count from the time.
-    let id = model.Id<model.Audit> { n: model.first_id<model.Audit>(f.now_ms).n + f.id() }
+    let id = model.Id<model.Audit> { n: f.id() }
     f.audit.push((server, model.Audit { id, by, action, user, name: name.clone(), reason: reason.clone(), changes: changes.clone() }))
 }
 
@@ -69,7 +68,6 @@ pub fn Fake.member(mut f: Fake, me: model.Id<model.User>, c: model.Member.Comman
             if clean is .Some(n) && model.Safety.blocks(f.words_of(server), n) { fail .Denied(.NameBlocked) }
             f.put_name(i, me, clean)
         }
-        .Card { .. } | .ReadCard { .. } => return .Member(.Card(model.Member.Card {}))
         .ResetName { server, user } => {
             let i = f.place(server)?
             f.need_person(i, me, user, .ResetName)?

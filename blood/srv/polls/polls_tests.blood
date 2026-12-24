@@ -1,0 +1,134 @@
+namespace srv.polls
+
+/// Runs a command as the server does: all of it or nothing.
+priv fn ask(mut s: srv.live.Stage, who: srv.live.Actor, cmd: model.Poll.Command) -> srv.live.Answer needs { sql.Db, std.sys.Clock } fails { model.Refusal } {
+    s.world.act<srv.live.Answer>(.None) { mut w => handle(mut w, who, cmd.clone())? } catch {
+        sql.Error.Connection | sql.Error.Busy | sql.Error.Timeout | sql.Error.UniqueViolation | sql.Error.ForeignKeyViolation | sql.Error.Constraint
+        | sql.Error.Syntax { .. } | sql.Error.NotFound | sql.Error.Decode | sql.Error.Transaction | sql.Error.MigrationMismatch { .. }
+        | sql.Error.Usage | sql.Error.Internal => fail model.Refusal.Broken
+        no => fail no
+    }
+}
+
+priv fn start(room: model.Id<model.Room>, options: Vec<str>, many: bool) -> model.Poll.Command { .Start { key: "p", room, question: " Where to? ", options: options.clone(), many, hours: 24 } }
+
+priv fn begun(mut s: srv.live.Stage, who: srv.live.Actor, many: bool) -> model.Message needs { sql.Db, std.sys.Clock } fails { model.Refusal } {
+    let room = s.text
+    let .Yes(.Message(.Sent { message, .. })) = ask(mut s, who, start(room, ["Sea", "Hills", "Home"], many))? else { assert false }
+    message
+}
+
+/// The poll as this person reads it.
+priv fn seen(s: srv.live.Stage, who: srv.live.Actor, id: model.Id<model.Message>) -> model.Poll needs { sql.Db } fails { sql.Error, model.Refusal } {
+    let .Page { messages, .. } = srv.post.read(s.world, who.user, s.text, .Around(id))? else { assert false }
+    for m in messages { if m.id == id && m.poll is .Some(p) { return p.clone() } }
+    fail .Missing
+}
+
+test "a poll has a question and two to ten different answers, and one key makes it once" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = srv.live.Stage.open([srv.post.tables(), srv.links.tables()])?
+        let (till, rafi) = (s.till.clone(), s.rafi.clone())
+        let room = s.text
+        for (second, why) in [("a ", model.Why.Taken), (" ", .Empty), ("x".repeat(56), .Long)] {
+            assert (try ask(mut s, till, start(room, ["A", second.clone()], false))) == .Err(.Bad { field: .Option, why })
+        }
+        assert (try ask(mut s, till, start(room, ["a"], false))) == .Err(.Bad { field: .Option, why: .Short })
+        assert (try ask(mut s, till, .Start { key: "p", room, question: "x".repeat(301), options: ["a", "b"], many: false, hours: 1 })) == .Err(.Bad { field: .Question, why: .Long })
+        assert (try ask(mut s, till, .Start { key: "p", room, question: "x", options: ["a", "b"], many: false, hours: 5 })) == .Err(.Bad { field: .Time, why: .Wrong })
+        let m = begun(mut s, till, false)?
+        assert begun(mut s, till, false)?.id == m.id
+        assert m.poll is .Some(p) && p.question == "Where to?" && p.options.len() == 3 && !p.ended && p.ends_ms == m.made_ms + 86_400_000
+        assert s.heard(rafi)?.any({ e => e is .Message(.New { message, .. }) && message.poll.is_some() })
+        assert m.is_fixed()
+    }
+}
+
+test "a vote counts at once for everybody, changes and goes, and one answer means one" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = srv.live.Stage.open([srv.post.tables(), srv.links.tables()])?
+        let (till, rafi, eva) = (s.till.clone(), s.rafi.clone(), s.eva.clone())
+        let m = begun(mut s, till, false)?
+        let id = m.id
+        let _ = s.heard(till)?
+        let _ = ask(mut s, rafi, .Vote { id, picks: [1] })?
+        assert s.heard(till)? == [.Poll(.Counted { room: m.room, id, counts: [0, 1, 0], voters: 1, ended: false })]
+        let _ = ask(mut s, till, .Vote { id, picks: [1] })?
+        let _ = ask(mut s, rafi, .Vote { id, picks: [2] })?
+        let p = seen(s, rafi, id)?
+        assert p.counts == [0, 1, 1] && p.voters == 2 && p.mine == [2] && p.winners() == [1, 2] && p.share(1) == 50
+        assert (try ask(mut s, rafi, .Vote { id, picks: [0, 1] })) == .Err(.Bad { field: .Option, why: .Long })
+        assert (try ask(mut s, rafi, .Vote { id, picks: [3] })) == .Err(.Bad { field: .Option, why: .Wrong })
+        assert (try ask(mut s, eva, .Vote { id, picks: [0] })) == .Err(.Missing)
+        let _ = ask(mut s, rafi, .Vote { id, picks: [] })?
+        let p = seen(s, rafi, id)?
+        assert p.counts == [0, 1, 0] && p.voters == 1 && p.mine.is_empty()
+        let free = store.ids<model.Message>(sql"SELECT id FROM votes")?.len()
+        assert free == 1
+    }
+}
+
+test "several answers of one person count as one voter, and who voted is shown without the blocked" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = srv.live.Stage.open([srv.post.tables(), srv.links.tables()])?
+        let (till, rafi) = (s.till.clone(), s.rafi.clone())
+        let id = begun(mut s, till, true)?.id
+        let _ = ask(mut s, rafi, .Vote { id, picks: [2, 0, 0] })?
+        let _ = ask(mut s, till, .Vote { id, picks: [0] })?
+        let p = seen(s, rafi, id)?
+        assert p.counts == [2, 0, 1] && p.voters == 2 && p.mine == [0, 2] && p.winners() == [0]
+        assert ask(mut s, till, .Voters { id, option: 0 })? is .Yes(.Poll(.Voters { people, blocked })) && people.len() == 2 && people[0].id == rafi.user && blocked == 0
+        s.world.act<()>(.None) { mut w =>
+            w.put_block(till.user, rafi.user, 1)?
+        }?
+        assert ask(mut s, till, .Voters { id, option: 0 })? is .Yes(.Poll(.Voters { people, blocked })) && people.len() == 1 && blocked == 1
+    }
+}
+
+test "a poll ends at its time or by its author, and a line names the winner" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = srv.live.Stage.open([srv.post.tables(), srv.links.tables()])?
+        let (till, rafi) = (s.till.clone(), s.rafi.clone())
+        let m = begun(mut s, rafi, false)?
+        let id = m.id
+        let _ = ask(mut s, till, .Vote { id, picks: [1] })?
+        let _ = s.heard(rafi)?
+        s.world.act<()>(.None) { mut w =>
+            beat(mut w, m.made_ms + 86_399_999)?
+        }?
+        assert !seen(s, rafi, id)?.ended && s.heard(rafi)?.is_empty()
+        s.world.act<()>(.None) { mut w =>
+            beat(mut w, m.made_ms + 86_400_000)?
+            beat(mut w, m.made_ms + 86_401_000)?
+        }?
+        let told = s.heard(rafi)?
+        assert told.len() == 2 && told[0] is .Poll(.Counted { ended: true, .. })
+        assert told[1] is .Message(.New { message, .. }) && message.line == .Some(.PollEnded { poll: id, question: "Where to?", won: ["Hills"] })
+        assert (try ask(mut s, till, .Vote { id, picks: [0] })) == .Err(.Denied(.PollEnded))
+        let .Yes(.Message(.Sent { message: other, .. })) = ask(mut s, till, .Start { key: "q", room: m.room, question: "And?", options: ["a", "b"], many: false, hours: 1 })? else { assert false }
+        assert (try ask(mut s, rafi, .End { id: other.id })) == .Err(.Denied(.Lacks(.ManageMessages)))
+        let _ = ask(mut s, till, .End { id: other.id })?
+        assert s.heard(rafi)?.any({ e => e is .Message(.New { message, .. }) && message.line is .Some(.PollEnded { won, .. }) && won.is_empty() })
+        // Its owner takes the poll away with everything it holds.
+        s.world.act<()>(.None) { mut w =>
+            let .Some(now) = srv.post.find(id)? else { return }
+            srv.post.remove(mut w, now)?
+        }?
+        assert sql"SELECT count(*) FROM votes".scalar<i64>()? == 0
+    }
+}
+
+test "ACC-116 the votes of a deleted account no longer count" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = srv.live.Stage.open([srv.post.tables(), srv.links.tables()])?
+        let (till, rafi) = (s.till.clone(), s.rafi.clone())
+        let id = begun(mut s, till, true)?.id
+        let _ = ask(mut s, rafi, .Vote { id, picks: [0, 2] })?
+        let _ = ask(mut s, till, .Vote { id, picks: [2] })?
+        let _ = s.heard(till)?
+        let done = s.world.act<bool>(.None) { mut w => srv.post.forget(mut w, rafi.user, true)? }?
+        assert !done && s.heard(till)?.any({ e => e is .Poll(.Counted { counts, voters, .. }) && counts == [0, 0, 1] && voters == 1 })
+        assert seen(s, till, id)?.counts == [0, 0, 1]
+        assert s.world.act<bool>(.None) { mut w => srv.post.forget(mut w, rafi.user, true)? }?
+    }
+}

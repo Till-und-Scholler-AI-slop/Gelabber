@@ -1,0 +1,266 @@
+namespace app.talks
+
+/// The tile above the servers that leads to conversations and friends.
+pub fn draw_home(c: app.base.Core, waiting: u64, mut b: view.Build<Msg>) {
+    let on = b.on(.Press, Msg.Home)
+    let here = c.server.is_none()
+    let unread = notice.Badge {}
+    for t in c.talks_listed() { unread = unread.plus(c.badge(t.room)) }
+    let n = waiting + requests(c).len() + unread.count.to_u64()
+    let name = c.t(lang.talks.TALKS)
+    b.enter(view.Node { kind: .Row, look: "rail-row", key: 3 })
+    b.leaf(view.Node { kind: .Col, look: if here { "rail-mark-on" } else { "rail-mark" }, flags: view.QUIET })
+    b.enter(view.Node { kind: .Button, look: if here { "rail-here" } else { "rail-tile" }, flags: if here { view.SELECTED } else { 0 }, label: if n > 0 { "$name, ${lang.talks.waiting(c.language, n)}" } else { name }, on: [on] })
+    kit.icon(mut b, "chat", 24)
+    b.el(.Col, "rail-badge") { mut b => kit.badge(mut b, n, lang.talks.waiting(c.language, n)) }
+    b.leave()
+    b.leave()
+}
+
+/// Message requests that wait for an answer of this person.
+pub fn requests(c: app.base.Core) -> Vec<model.Talk> {
+    let out: Vec<model.Talk> = []
+    for t in c.talks { if t.request is .ToMe && !t.closed { out.push(t.clone()) } }
+    out
+}
+
+/// The sidebar of home.
+pub fn draw_list(s: State, c: app.base.Core, waiting: u64, mut b: view.Build<Msg>) {
+    b.el(.Row, "head") { mut b =>
+        b.words(.Heading, "head-title", c.t(lang.talks.TALKS))
+        kit.menu_button(mut b, kit.Button { label: c.t(lang.talks.NEW), tone: .Bare, icon: "plus", words: false, small: true }, 0x74616c6b) { mut b =>
+            kit.menu_item(mut b, "edit", c.t(lang.talks.NEW), false, Msg.Form(.Find))
+            kit.menu_item(mut b, "people", c.t(lang.talks.GROUP), false, Msg.Form(.Group { room: .None }))
+            kit.menu_line(mut b)
+            kit.menu_row(mut b, kit.Item { icon: "chat", label: c.t(lang.talks.PREVIEW), on: .Some(shows_preview(c)) }, Msg.Preview)
+        }
+    }
+    b.leaf(view.Node { kind: .Col, look: "line-across", flags: view.QUIET })
+    b.enter(view.Node { kind: .Nav, look: "rooms", label: c.t(lang.talks.TALKS) })
+    b.el(.Col, "talks-places") { mut b =>
+        place(c, .Friends, "people", c.t(lang.people.FRIENDS), waiting, mut b)
+        place(c, .Requests, "inbox", c.t(lang.talks.REQUESTS), requests(c).len(), mut b)
+    }
+    let all = c.talks_listed()
+    if all.is_empty() {
+        b.words(.Para, "talks-none", c.t(lang.talks.NONE_TITLE))
+    } else {
+        b.enter(view.Node { kind: .List, look: "room-list", label: c.t(lang.talks.TALKS), key: 5 })
+        for t in all { row(c, t, mut b) }
+        b.leave()
+    }
+    b.leave()
+}
+
+fn place(c: app.base.Core, to: app.base.Place, icon: str, label: str, n: u64, mut b: view.Build<Msg>) {
+    let here = c.place == to || to is .Friends && c.place is .Home && !(c.shape is .Phone)
+    let on = b.on(.Press, Msg.Go(to.clone()))
+    b.enter(view.Node { kind: .Button, look: if here { "room-here" } else { "room" }, flags: if here { view.SELECTED } else { 0 }, label: if n > 0 { "$label, ${lang.talks.waiting(c.language, n)}" } else { "" }, on: [on] })
+    kit.dot(mut b, false)
+    kit.icon(mut b, icon, 16)
+    b.words(.Para, "room-name", label)
+    kit.badge(mut b, n, "$n")
+    b.leave()
+}
+
+fn menu_key(room: model.Id<model.Room>) -> u64 { view.mix(room.n.to_u64(), 0x74616c6b) | 1 }
+
+fn row(c: app.base.Core, t: model.Talk, mut b: view.Build<Msg>) {
+    let id = t.room.id
+    let here = c.room == .Some(id)
+    let title = c.title(t.room)
+    let line = under(c, t)
+    let badge = c.badge(t.room)
+    let key = menu_key(id)
+    let more = b.opens(.Context, key)
+    b.enter(view.Node { kind: .Item, look: if here { "talk-here" } else { "talk-row" }, key: view.mix(id.n.to_u64(), 1) | 1, on: [more] })
+    let on = b.on(.Press, Msg.Open(id))
+    b.enter(view.Node { kind: .Button, look: "talk-open", flags: if here { view.SELECTED } else { 0 }, label: if badge.is_empty() { title.clone() } else { "$title, ${lang.notify.badge(c.language, badge.count, badge.dot)}" }, hint: line.clone(), on: [on] })
+    face(c, t, 32, .Panel, mut b)
+    b.el(.Col, "grow") { mut b =>
+        b.el(.Row, "talk-top") { mut b =>
+            b.words(.Para, if badge.is_empty() { "talk-name" } else { "talk-name-new" }, title)
+            if t.pinned_ms is .Some(_) { kit.icon(mut b, "pin", 12) }
+            if c.last.get_view(id) is .Some(m) { b.words(.Para, "talk-time", lang.Moment.at(m.made_ms, c.zone_min).brief(c.language, lang.Moment.at(c.now_ms, c.zone_min))) }
+        }
+        if !line.is_empty() { b.words(.Para, "talk-line", line) }
+    }
+    kit.badge(mut b, badge.count.to_u64(), "")
+    b.leave()
+    b.el(.Col, "talk-more") { mut b =>
+        let open = b.opens(.Press, key)
+        kit.button_on(mut b, kit.Button { label: "${c.t(lang.talks.MENU)}: $title", tone: .Bare, icon: "more", words: false, small: true, flags: if b.is_open(key) { view.EXPANDED } else { 0 } }, [open])
+    }
+    b.layer(key, view.Node { kind: .Menu, look: "menu", label: title.clone() }) { mut b => menu(c, t, mut b) }
+    b.leave()
+}
+
+/// The other one's face, or the first letter of a group.
+fn face(c: app.base.Core, t: model.Talk, size: u32, on: kit.On, mut b: view.Build<Msg>) {
+    let title = c.title(t.room)
+    let presence: Option<kit.Presence> = match c.partner(t.room.id) { .Some(id) => .Some(app.people.dot(c.social.presence(id))), .None => .None }
+    let id = match c.partner(t.room.id) { .Some(user) => user.n, .None => t.room.id.n }
+    let picture = match c.partner(t.room.id) { .Some(user) => c.picture(user), .None => "" }
+    kit.face(mut b, kit.Face { name: title, id, size, picture, presence, on })
+}
+
+/// The beginning of the last message, or the status of the other one.
+fn under(c: app.base.Core, t: model.Talk) -> str {
+    if shows_preview(c) && c.last.get_view(t.room.id) is .Some(m) { return preview(c, t, m) }
+    match c.partner(t.room.id) { .Some(id) => app.people.under(c, id), .None => lang.servers.member_count(c.language, t.people.len()) }
+}
+
+fn preview(c: app.base.Core, t: model.Talk, m: model.Message) -> str {
+    let what = c.gist(m)
+    if m.line.is_some() { return what }
+    if m.author == c.me { return "${c.t(lang.talks.YOU)}: $what" }
+    if t.room.kind is .Group { "${c.person(m.author)}: $what" } else { what }
+}
+
+fn menu(c: app.base.Core, t: model.Talk, mut b: view.Build<Msg>) {
+    let room = t.room.id
+    let on = t.pinned_ms.is_some()
+    kit.menu_item(mut b, "pin", c.t(if on { lang.talks.UNPIN } else { lang.talks.PIN }), false, Msg.Pin { room, on: !on })
+    if t.room.kind is .Group {
+        kit.menu_item(mut b, "plus", c.t(lang.talks.ADD), false, Msg.Form(.Group { room: .Some(room) }))
+        kit.menu_item(mut b, "edit", c.t(lang.talks.RENAME), false, Msg.Form(.Rename(room)))
+        kit.menu_line(mut b)
+        leave(c, t, mut b)
+        return
+    }
+    if c.partner(room) is .Some(user) { kit.menu_open(mut b, kit.Item { icon: "person", label: c.t(lang.people.PROFILE) }, app.base.person_card(user)) }
+    if t.request is .None { kit.menu_item(mut b, "close", c.t(lang.talks.CLOSE), false, Msg.Close(room)) }
+}
+
+fn leave(c: app.base.Core, t: model.Talk, mut b: view.Build<Msg>) {
+    let text = c.t(if t.people.len() == 1 { lang.talks.LEAVE_LAST } else { lang.talks.LEAVE_TEXT })
+    kit.menu_ask(mut b, "sign-out", c.t(lang.talks.LEAVE), view.mix(t.room.id.n.to_u64(), 13) | 1, kit.Ask { title: lang.talks.leave_title(c.language, c.title(t.room)), text, yes: c.t(lang.talks.LEAVE) }, Msg.Leave(t.room.id))
+}
+
+/// The name of the open conversation in the bar above it, with its tools.
+pub fn draw_bar(c: app.base.Core, room: model.Id<model.Room>, mut b: view.Build<Msg>) {
+    let .Some(t) = c.talk(room) else { return }
+    face(c, t, 24, .Bg, mut b)
+    b.words(.Heading, "bar-title", c.title(t.room))
+}
+
+/// The buttons of an open conversation: who is in it, and the menu of a group.
+pub fn draw_tools(c: app.base.Core, mut b: view.Build<Msg>) {
+    let .Some(t) = c.open_talk() else { return }
+    if who(c) is .Some(side) {
+        let label = c.t(if side is .Members { lang.talks.MEMBERS } else { lang.people.PROFILE })
+        kit.button(mut b, kit.Button { label, tone: .Bare, icon: if side is .Members { "people" } else { "person" }, words: false, flags: if c.side == .Some(side) { view.EXPANDED } else { 0 } }, Msg.Who)
+    }
+    if t.room.kind is .Group { kit.menu_button(mut b, kit.Button { label: c.t(lang.talks.MENU), tone: .Bare, icon: "more", words: false }, view.mix(t.room.id.n.to_u64(), 15) | 1) { mut b => menu(c, t, mut b) } }
+}
+
+/// The pane that tells who is in the open conversation. None when the other account is gone.
+pub fn who(c: app.base.Core) -> Option<app.base.Side> {
+    let .Some(t) = c.open_talk() else { return .None }
+    if t.room.kind is .Group { return .Some(.Members) }
+    match c.partner(t.room.id) { .Some(user) => .Some(.Profile(user)), .None => .None }
+}
+
+/// The members of the open group.
+pub fn draw_members(c: app.base.Core, mut b: view.Build<Msg>) {
+    let .Some(t) = c.open_talk() else { return }
+    b.words(.Heading, "people-title", lang.servers.member_count(c.language, t.people.len()))
+    b.enter(view.Node { kind: .List, look: "people-list", label: c.t(lang.talks.MEMBERS) })
+    for id in app.people.found(c, "", t.people) {
+        let more = b.opens(.Context, app.base.person_menu(id))
+        b.enter(view.Node { kind: .Item, look: "person-item", key: view.mix(id.n.to_u64(), 1) | 1, on: [more] })
+        let on = b.opens(.Press, app.base.person_card(id))
+        b.enter(view.Node { kind: .Button, look: "person", on: [on] })
+        kit.face(mut b, kit.Face { presence: .Some(app.people.dot(c.social.presence(id))), on: .Panel, ..c.face(id, 32) })
+        b.words(.Para, "person-name", c.person(id))
+        b.leave()
+        b.leave()
+    }
+    b.leave()
+}
+
+/// What stands in place of the composer where nobody can write. False when somebody can.
+pub fn draw_foot(c: app.base.Core, room: model.Id<model.Room>, mut b: view.Build<Msg>) -> bool {
+    let .Some(t) = c.talk(room) else { return false }
+    if !(t.room.kind is .Direct) { return false }
+    let .Some(user) = c.partner(room) else {
+        foot(c.t(lang.talks.GONE), mut b) { _ => {} }
+        return true
+    }
+    if c.social.blocks(user) {
+        foot(c.t(lang.talks.BLOCKED), mut b) { mut b => kit.button(mut b, kit.Button { label: c.t(lang.people.UNBLOCK) }, Msg.Unblock(user)) }
+        return true
+    }
+    match t.request {
+        .ToMe => {
+            foot(c.t(lang.talks.ASKS), mut b) { mut b => answers(c, room, user, mut b) }
+            true
+        }
+        .FromMe { sent } if sent >= rights.REQUEST_MESSAGES_MOST => {
+            foot(c.t(lang.talks.FULL), mut b) { _ => {} }
+            true
+        }
+        _ => false
+    }
+}
+
+fn foot(text: str, mut b: view.Build<Msg>, tools: (mut view.Build<Msg>) -> ()) {
+    b.el(.Row, "talk-foot") { mut b =>
+        b.words(.Status, "talk-foot-text", text)
+        tools(mut b)
+    }
+}
+
+fn answers(c: app.base.Core, room: model.Id<model.Room>, user: model.Id<model.User>, mut b: view.Build<Msg>) {
+    kit.button(mut b, kit.Button { label: c.t(lang.people.ACCEPT), tone: .Main }, Msg.Answer { room, yes: true })
+    kit.button(mut b, kit.Button { label: c.t(lang.people.DECLINE) }, Msg.Answer { room, yes: false })
+    kit.button(mut b, kit.Button { label: c.t(lang.talks.DECLINE_BLOCK), tone: .Bare }, Msg.DeclineAndBlock { room, user })
+}
+
+/// A line above the composer: how many messages are left until a yes, or a button that says hello.
+pub fn draw_above(c: app.base.Core, room: model.Id<model.Room>, mut b: view.Build<Msg>) {
+    let .Some(t) = c.talk(room) else { return }
+    let empty = c.histories.get_view(room) is .Some(h) && h.fresh && h.rows.is_empty() && !h.older
+    let left: Option<u64> = if t.request is .FromMe { sent } { .Some(rights.REQUEST_MESSAGES_MOST - sent) } else { .None }
+    if !empty && left is .None { return }
+    b.el(.Row, "talk-above") { mut b =>
+        if empty { kit.button(mut b, kit.Button { label: "👋 ${c.t(lang.talks.HELLO)}", small: true }, Msg.Hello) }
+        if left is .Some(n) { b.words(.Status, "friend-under", lang.talks.left(c.language, n)) }
+    }
+}
+
+/// The page of message requests.
+pub fn draw_requests(c: app.base.Core, mut b: view.Build<Msg>) {
+    let all = requests(c)
+    if all.is_empty() {
+        b.el(.Col, "state") { mut b => kit.message(mut b, "inbox", c.t(lang.talks.NO_REQUESTS), c.t(lang.talks.NO_REQUESTS_TEXT)) }
+        return
+    }
+    b.enter(view.Node { kind: .List, look: "friends", label: c.t(lang.talks.REQUESTS) })
+    for t in all {
+        let .Some(user) = c.partner(t.room.id) else { continue }
+        let room = t.room.id
+        b.enter(view.Node { kind: .Item, look: "request", key: view.mix(room.n.to_u64(), 2) | 1 })
+        let on = b.on(.Press, Msg.Open(room))
+        b.enter(view.Node { kind: .Button, look: "friend-open", label: lang.talks.read(c.language, c.person(user)), on: [on] })
+        face(c, t, 40, .Bg, mut b)
+        b.el(.Col, "grow") { mut b =>
+            b.words(.Para, "friend-name", c.person(user))
+            let shared = in_common(c, user)
+            if !shared.is_empty() { b.words(.Para, "friend-under", shared) }
+            if c.last.get_view(room) is .Some(m) { b.words(.Para, "request-text", c.gist(m)) }
+        }
+        b.leave()
+        b.el(.Row, "friends-buttons") { mut b => answers(c, room, user, mut b) }
+        b.leave()
+    }
+    b.leave()
+}
+
+/// Up to two servers that somebody shares with us, and how many more there are.
+fn in_common(c: app.base.Core, user: model.Id<model.User>) -> str {
+    let names: Vec<str> = []
+    let more: u64 = 0
+    for x in c.servers { if c.member(x.id, user) is .Some(_) { if names.len() < 2 { names.push(x.name.clone()) } else { more += 1 } } }
+    if names.is_empty() { "" } else { lang.talks.shared(c.language, names, more) }
+}

@@ -71,12 +71,12 @@ fn own_looks() -> Vec<kit.Look> { [
     kit.Look { name: "shot-preview", is: kit.Style { w: .Fill, h: .Px(236), bg: .Media, ink: .OnMedia, radius: .Lg } }
     kit.Look { name: "shot-closed", is: kit.Style { w: .Fill, h: .Fill, gap: 8, align: .Center, justify: .Center, ink: .OnMedia } }
     kit.Look { name: "shot-over", is: kit.Style { gap: 8, align: .Center, pad: kit.sides(12, 8), radius: .Lg, bg: .Scrim, ink: .OnMedia, pin: .Middle } }
-    kit.Look { name: "offers", is: kit.Style { w: .Fill, max_h: 320, gap: 4, scroll: true } }
+    kit.Look { name: "live-offers", is: kit.Style { w: .Fill, max_h: 320, gap: 4, scroll: true } }
     kit.Look { name: "offers-title", is: kit.Style { text: .Caps, ink: .Muted } }
     kit.Look { name: "offers-list", is: kit.Style { w: .Fill } }
     kit.Look { name: "offer-item", is: kit.Style { w: .Fill } }
-    kit.Look { name: "offer", is: kit.Style { row: true, w: .Fill, h: .Px(44), pad: kit.sides(8, 0), gap: 12, align: .Center, radius: .Md, ink: .Text, hover: kit.Paint { bg: .Field } } }
-    kit.Look { name: "offer-name", is: kit.Style { w: .Fill, text: .Body, cut: true } }
+    kit.Look { name: "live-offer", is: kit.Style { row: true, w: .Fill, h: .Px(44), pad: kit.sides(8, 0), gap: 12, align: .Center, radius: .Md, ink: .Text, hover: kit.Paint { bg: .Field } } }
+    kit.Look { name: "live-offer-name", is: kit.Style { w: .Fill, text: .Body, cut: true } }
     kit.Look { name: "offer-size", is: kit.Style { text: .Small, ink: .Muted } }
     kit.Look { name: "shot-says", is: kit.Style { text: .Label, center: true } }
     kit.Look { name: "shot-chip", is: kit.Style { row: true, pin: .TopStart } }
@@ -102,7 +102,6 @@ fn own_looks() -> Vec<kit.Look> { [
     kit.Look { name: "call-enter-phone", is: kit.Style { row: true, wrap: true, w: .Fill, gap: 8, align: .Center, justify: .Center } }
     kit.Look { name: "call-sheet-row", is: kit.Style { row: true, w: .Fill, gap: 4, align: .Start, justify: .Center } }
     kit.Look { name: "cue-row", is: kit.Style { row: true, wrap: true, w: .Fill, gap: 8, align: .Center } }
-    kit.Look { name: "room-more", is: kit.Style { row: true, pin: .TopEnd, reveal: true } }
     kit.Look { name: "room-seats", is: kit.Style { text: .Small, ink: .Muted } }
     kit.Look { name: "room-status", is: kit.Style { w: .Fill, pad: kit.Pad { t: 0, r: 8, b: 4, l: 32 }, text: .Small, ink: .Muted, cut: true } }
     kit.Look { name: "sitters-crowd", is: kit.Style { row: true, w: .Fill, h: .Px(28), pad: kit.Pad { t: 0, r: 8, b: 0, l: 32 }, gap: 2, align: .Center, radius: .Md, ink: .Muted, hover: kit.OVER, pressed: kit.DOWN } }

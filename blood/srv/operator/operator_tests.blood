@@ -14,7 +14,7 @@ priv fn ask(mut s: srv.live.Stage, who: srv.live.Actor, cmd: model.Operator.Comm
 
 /// Till runs the server. All three have an account.
 priv fn stage() -> srv.live.Stage needs { sql.Db, sql.sqlite.Sqlite, std.sys.Clock, std.sys.Random } fails { sql.Error, store.Mismatch } {
-    let s = srv.live.Stage.open([srv.accounts.tables(), srv.post.tables(), srv.contact.tables(), srv.reports.tables(), tables()])?
+    let s = srv.live.Stage.open([srv.accounts.tables(), srv.post.tables(), srv.links.tables(), srv.contact.tables(), srv.reports.tables(), tables()])?
     for who in [s.till.clone(), s.rafi.clone(), s.eva.clone()] {
         let .Some(u) = s.world.people.get_cloned(who.user) else { assert false }
         let _ = sql"INSERT INTO accounts(user, email, password, language) VALUES(${u.id}, ${"${u.name}@example.org"}, 'x', 'de')".exec()?

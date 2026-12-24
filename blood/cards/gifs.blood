@@ -1,0 +1,84 @@
+/// What the GIF service Klipy answers. Only its file server is known here; whatever leads elsewhere is left out.
+namespace cards
+
+pub const GIF_FILES: str = "https://static.klipy.com"
+/// Where our own server hands a picture of the service on.
+pub const GIF_PATH: str = "/api/gifs"
+
+/// A GIF with the address of the version to send, which is larger than the one to choose from.
+@derive(Eq, Show)
+pub struct Found { gif: model.Gif, url: str }
+
+@derive(Eq, Show)
+pub struct Answer { all: Vec<Found> = [], more: bool = false }
+
+/// None when the service says that it could not, or says nothing we understand.
+pub fn read_gifs(body: [u8]) -> Option<Answer> {
+    let read: Option<std.json.Value> = try std.json.decode_value_bytes(body, 32)
+    let .Some(doc) = read else { return .None }
+    if (field(doc, "result") ?? .Null) == .Bool(false) { return .None }
+    let data = field(doc, "data") ?? .Null
+    let out = Answer { more: (field(data, "has_next") ?? .Null) == .Bool(true) }
+    for one in items_of(field(data, "data") ?? data) { if read_gif(one) is .Some(f) { out.all.push(f.clone()) } }
+    .Some(out)
+}
+
+/// Among the results stand advertisements, and things of other kinds.
+priv fn read_gif(v: std.json.Value) -> Option<Found> {
+    let kind = (field(v, "type") ?? .Null).as_str() ?? "gif"
+    let slug = (field(v, "slug") ?? .Null).as_str() ?? ""
+    if kind != "gif" || !model.Gif.is_slug(slug) { return .None }
+    let sizes = field(v, "file") ?? .Null
+    let title = tidy((field(v, "title") ?? .Null).as_str() ?? "", NAME_MOST)
+    let .Some((small, still)) = version(sizes, ["sm", "md", "hd", "xs"]) else { return .None }
+    let .Some((large, _)) = version(sizes, ["hd", "md", "sm", "xs"]) else { return .None }
+    .Some(Found { gif: model.Gif { slug, title, width: small.width, height: small.height, path: "$GIF_PATH${small.path}", still: if still.is_empty() { "" } else { "$GIF_PATH$still" } }, url: "$GIF_FILES${large.path}" })
+}
+
+priv struct Medium { path: str, width: i64, height: i64 }
+
+/// The first of these sizes that moves, with the path of its first picture.
+priv fn version(sizes: std.json.Value, names: [str]) -> Option<(Medium, str)> {
+    for n in names {
+        let .Some(one) = field(sizes, n) else { continue }
+        let still = if medium(field(one, "jpg") ?? .Null) is .Some(m) { m.path.clone() } else { "" }
+        for form in ["webp", "gif"] { if medium(field(one, form) ?? .Null) is .Some(m) { return .Some((m, still)) } }
+    }
+    .None
+}
+
+priv fn medium(v: std.json.Value) -> Option<Medium> {
+    let read: Option<std.url.Url> = try std.url.parse((field(v, "url") ?? .Null).as_str() ?? "")
+    let .Some(u) = read else { return .None }
+    if u.origin() != GIF_FILES || !u.userinfo.is_empty() || !is_gif_path(u.path) { return .None }
+    let width = (field(v, "width") ?? .Null).as_i64() ?? 0
+    let height = (field(v, "height") ?? .Null).as_i64() ?? 0
+    if width < 1 || height < 1 || width > 4096 || height > 4096 { return .None }
+    .Some(Medium { path: u.path.clone(), width, height })
+}
+
+/// A path that names a file on the service's own server and nothing else.
+pub fn is_gif_path(path: str) -> bool {
+    if !path.starts_with("/") || path.len() < 2 || path.len() > 500 || path.contains("//") || path.contains("..") { return false }
+    for k in 0..path.len() {
+        let c = path.byte(k)
+        if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '_' || c == '.' || c == '/') { return false }
+    }
+    true
+}
+
+/// The name without the part that the service adds to each answer.
+pub fn plain_slug(slug: str) -> str {
+    let parts = slug.split("--")
+    if parts.len() < 2 || parts[0].is_empty() { return slug.clone() }
+    let last = parts[parts.len() - 1]
+    if last.is_empty() || last.contains("-") || last.contains("_") { return slug.clone() }
+    slug[0..slug.len() - last.len() - 2].clone()
+}
+
+/// The one with this name, or the one that the service gives for it with another addition.
+pub fn find_gif(a: Answer, slug: str) -> Option<Found> {
+    for f in a.all { if f.gif.slug == slug { return .Some(f.clone()) } }
+    for f in a.all { if plain_slug(f.gif.slug) == plain_slug(slug) { return .Some(f.clone()) } }
+    .None
+}

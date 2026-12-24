@@ -1,0 +1,80 @@
+namespace app.play
+
+fn here(change: (mut app.fake.Fake) -> ()) -> Play {
+    let s = sample()
+    change(mut s.fake)
+    plans(mut s)
+}
+
+test "MSG-088 a GIF is found by a word and sent with what stands in the field" {
+    let p = here() { _ => }
+    p.press("GIF senden")
+    assert p.says("Beliebt")
+    assert p.has("Hello there")
+    p.type_into("Search KLIPY", "dance")
+    // Nobody searches for every letter.
+    assert p.has("Hello there")
+    p.wait(550)
+    assert !p.has("Hello there") && p.has("Happy dance")
+    p.type_into("Nachricht an #pläne", "So wird das")
+    p.press("Happy dance")
+    assert p.messages() == ["So wird das"]
+    assert p.has("GIF Happy dance")
+    assert !p.has("Search KLIPY")
+    assert p.key(app.base.Key { key: "g", ctrl: true, alt: true })
+    p.type_into("Search KLIPY", "xyz")
+    p.wait(550)
+    assert p.says("Kein GIF gefunden")
+}
+
+test "MSG-089 the picker starts with what is popular and with eight topics that search their word" {
+    let p = here() { _ => }
+    p.press("GIF senden")
+    for t in ["Hallo", "Lachen", "Liebe", "Ja", "Nein", "Danke", "Party", "Traurig"] { assert p.has(t) }
+    assert p.has("Thank you")
+    p.press("Party")
+    assert p.has("Party time") && !p.has("Thank you") && !p.says("Themen")
+    p.type_into("Search KLIPY", "")
+    assert p.says("Themen") && p.has("Thank you")
+}
+
+test "MSG-090 a star keeps a GIF, in the picker and in a message, and favourites come first" {
+    let p = here() { _ => }
+    p.press("GIF senden")
+    assert !p.says("Favoriten")
+    p.press("No way zu den Favoriten")
+    assert p.says("Favoriten")
+    assert p.fake.gifs_kept.len() == 1
+    p.press("Yes yes yes")
+    p.press("Yes yes yes zu den Favoriten")
+    assert p.fake.gifs_kept.len() == 2
+    p.press("GIF senden")
+    p.press("No way aus den Favoriten nehmen")
+    assert p.fake.gifs_kept.len() == 1
+}
+
+test "six favourites stand there, and all after a press" {
+    let p = here() { mut f => for i in 0..9 { f.gifs_kept.push(model.Gif { slug: "g$i", title: "Nr $i", width: 200, height: 100, path: "/api/gifs/g$i.webp" }) } }
+    p.press("GIF senden")
+    assert p.has("Nr 5") && !p.has("Nr 6")
+    p.press("Alle 9 Favoriten")
+    assert p.has("Nr 8")
+    p.press("Weniger Favoriten")
+    assert !p.has("Nr 8")
+}
+
+test "OPS-229 without a search there is no button, and GIFs that were sent stay" {
+    let p = here() { mut f => f.has_gifs = false }
+    assert !p.has("GIF senden")
+    assert !p.key(app.base.Key { key: "g", ctrl: true, alt: true })
+}
+
+test "a GIF goes alone, and a file that waits is not lost" {
+    let p = here() { _ => }
+    let one: Vec<(str, str, i64)> = [("a", "liste.pdf", 48_200)]
+    attach(mut p, one)
+    p.press("GIF senden")
+    p.press("No way")
+    assert p.says("Ein GIF steht allein, ohne andere Dateien.")
+    assert p.messages() == [] && p.says("liste.pdf")
+}

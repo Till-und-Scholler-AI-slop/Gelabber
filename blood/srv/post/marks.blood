@@ -33,7 +33,7 @@ pub fn react(mut w: srv.live.World, who: model.Id<model.User>, m: model.Message,
     }
     let _ = sql"INSERT INTO reactions(room, message, emoji, user, at_ms) VALUES(${m.room}, ${m.id}, $emoji, $who, ${srv.live.now_ms()})".exec()?
     note_active(mut w, who, m.room)?
-    w.tell(readers(m), .Message(.Reacted { room: m.room, id: m.id, emoji: emoji.clone(), user: who, on: true }))
+    w.tell(readers(m)?, .Message(.Reacted { room: m.room, id: m.id, emoji: emoji.clone(), user: who, on: true }))
 }
 
 /// Takes one person's reaction back. One that is not there is no failure.
@@ -43,14 +43,14 @@ pub fn unreact(mut w: srv.live.World, who: model.Id<model.User>, m: model.Messag
     if tally_of(m, emoji)? is .Some(t) {
         let _ = if t.count > 1 { sql"UPDATE tallies SET count = ${t.count - 1} WHERE id = ${t.id}".exec()? } else { sql"DELETE FROM tallies WHERE id = ${t.id}".exec()? }
     }
-    w.tell(readers(m), .Message(.Reacted { room: m.room, id: m.id, emoji: emoji.clone(), user: who, on: false }))
+    w.tell(readers(m)?, .Message(.Reacted { room: m.room, id: m.id, emoji: emoji.clone(), user: who, on: false }))
 }
 
 pub fn clear_reaction(mut w: srv.live.World, m: model.Message, emoji: str) needs { sql.Db } fails { sql.Error } {
     let .Some(t) = tally_of(m, emoji)? else { return }
     drop_reactions(sql"SELECT id FROM reactions WHERE room = ${m.room} AND message = ${m.id} AND emoji = $emoji")?
     let _ = sql"DELETE FROM tallies WHERE id = ${t.id}".exec()?
-    w.tell(readers(m), .Message(.ReactionCleared { room: m.room, id: m.id, emoji: emoji.clone() }))
+    w.tell(readers(m)?, .Message(.ReactionCleared { room: m.room, id: m.id, emoji: emoji.clone() }))
 }
 
 priv fn drop_reactions(which: sql.Query) needs { sql.Db } fails { sql.Error } {
@@ -58,15 +58,15 @@ priv fn drop_reactions(which: sql.Query) needs { sql.Db } fails { sql.Error } {
 }
 
 /// Everything that hangs on a message that goes.
-priv fn drop_marks(m: model.Message) needs { sql.Db } fails { sql.Error } {
-    drop_reactions(sql"SELECT id FROM reactions WHERE room = ${m.room} AND message = ${m.id}")?
-    for id in store.ids<model.Message>(sql"SELECT id FROM tallies WHERE room = ${m.room} AND message = ${m.id}")? { let _ = sql"DELETE FROM tallies WHERE id = $id".exec()? }
-    let _ = drop_pin(m)?
+priv fn drop_marks(room: model.Id<model.Room>, id: model.Id<model.Message>) needs { sql.Db } fails { sql.Error } {
+    drop_reactions(sql"SELECT id FROM reactions WHERE room = $room AND message = $id")?
+    for t in store.ids<model.Message>(sql"SELECT id FROM tallies WHERE room = $room AND message = $id")? { let _ = sql"DELETE FROM tallies WHERE id = $t".exec()? }
+    let _ = drop_pin(room, id)?
 }
 
-priv fn drop_pin(m: model.Message) -> bool needs { sql.Db } fails { sql.Error } {
-    let .Some(id) = sql"SELECT id FROM pins WHERE room = ${m.room} AND message = ${m.id}".scalar_opt<i64>()? else { return false }
-    let _ = sql"DELETE FROM pins WHERE id = $id".exec()?
+priv fn drop_pin(room: model.Id<model.Room>, id: model.Id<model.Message>) -> bool needs { sql.Db } fails { sql.Error } {
+    let .Some(pin) = sql"SELECT id FROM pins WHERE room = $room AND message = $id".scalar_opt<i64>()? else { return false }
+    let _ = sql"DELETE FROM pins WHERE id = $pin".exec()?
     true
 }
 
@@ -84,11 +84,11 @@ pub fn pin(mut w: srv.live.World, who: model.Id<model.User>, m: model.Message) n
     for p in pins { now = std.num.max(now, p.at_ms + 1) }
     let _ = sql"INSERT INTO pins(room, message, at_ms, by_user) VALUES(${m.room}, ${m.id}, $now, $who)".exec()?
     look_at_pins(who, m.room, now)?
-    w.tell(readers(m), .Message(.Pinned { room: m.room, id: m.id, at_ms: now, by: who }))
+    w.tell(readers(m)?, .Message(.Pinned { room: m.room, id: m.id, at_ms: now, by: who }))
 }
 
 pub fn unpin(mut w: srv.live.World, m: model.Message) needs { sql.Db } fails { sql.Error } {
-    if drop_pin(m)? { w.tell(readers(m), .Message(.Unpinned { room: m.room, id: m.id })) }
+    if drop_pin(m.room, m.id)? { w.tell(readers(m)?, .Message(.Unpinned { room: m.room, id: m.id })) }
 }
 
 /// The pinned messages that this person may read, the newest pin first.
@@ -99,7 +99,7 @@ pub fn pins(mut w: srv.live.World, who: model.Id<model.User>, room: model.Id<mod
     for p in sql"SELECT message, at_ms FROM pins WHERE room = $room ORDER BY at_ms DESC".query_as<Pin>()? {
         let .Some(r) = row_at(p.message)? else { continue }
         newest = std.num.max(newest, p.at_ms)
-        if r.made_ms >= from { messages.append_move(move dress(w, who, room, [r])?) }
+        if r.made_ms >= from && is_for(r, who) { messages.append_move(move dress(w, who, room, [r])?) }
     }
     if look_at_pins(who, room, newest)? { w.tell(.User(who), .Message(.PinsSeen(room))) }
     .Pins { people: people_in(w, messages), messages }

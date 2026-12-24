@@ -30,6 +30,8 @@ pub enum Input {
     Call(CallTold)
     /// Whether the open conversation is scrolled to its newest message. Told when it changes.
     Newest { newest: bool }
+    Player { told: PlayTold }
+    Recorder { told: RecordTold }
     /// The window came to the front, or something else did.
     Front { front: bool }
     /// Only a browser says this.
@@ -124,6 +126,12 @@ pub enum Fx {
     /// Only where `Begin.dropper` is true.
     Dropper { tag: str }
     Copy { text: str }
+    /// Puts the picture at `path` into the clipboard. Only a browser is asked; `tag` comes back with 200 or 0.
+    CopyPicture { tag: str, path: str }
+    /// Hands the file at `path` to the menu with which a phone shares things.
+    Share { path: str, name: str, mime: str }
+    Player { order: PlayOrder }
+    Recorder { order: RecordOrder }
     /// Leaves the app for another page. The desktop program opens it in the person's browser and stays.
     Depart { href: str }
     /// Asks the browser for a passkey, or for a new one if `ask` has an owner. Answers as `Input.Http` with

@@ -121,3 +121,101 @@ pub fn Sample.fill(mut s: Sample, n: u64) {
         s.fake.now_ms += MINUTE
     }
 }
+
+/// Adds categories, a pinned and a marked channel.
+pub fn Sample.furnish(mut s: Sample) {
+    let projects = s.fake.add_room(s.sofa, .Category, "Projekte")
+    let _ = s.fake.add_room(s.sofa, .Category, "Archiv")
+    for (kind, name) in [(model.RoomKind.Text, "garten"), (.Text, "umbau-küche"), (.Voice, "Werkstatt")] {
+        let id = s.fake.add_room(s.sofa, kind, name)
+        for r in mut s.fake.rooms {
+            if r.id != id { continue }
+            r.parent = .Some(projects)
+            if name == "garten" { r.warning = .Spoiler }
+            if name == "umbau-küche" { r.seen_by = .Some(model.Admits {}) }
+        }
+    }
+}
+
+/// Fills the directory: "Sofa" is in it, and four servers in which Rafi is no member.
+pub fn Sample.publish(mut s: Sample) {
+    s.fake.list(s.sofa, "Wir und unser Sofa.", model.Listing { tongue: "de", theme: .Community, open: true, tag: "SOFA" })
+    for (name, about, tongue, theme, open) in [
+        ("Brettspielrunde", "Jeden Donnerstag neue Spiele, auch für Leute, die noch nie gespielt haben.", "de", model.Subject.Gaming, true)
+        ("Pixel und Pinsel", "Zeichnen, malen, drucken. Zeigt her, woran ihr sitzt.", "de", .Art, false)
+        ("Late Night Synths", "Home studios, modular racks and the occasional listening party.", "en", .Music, true)
+        ("Kernel Kitchen", "Operating systems from scratch, one bug at a time.", "en", .Tech, true)
+    ] {
+        let id = s.fake.add_server(name, [s.mira, s.till])
+        s.fake.list(id, about, model.Listing { tongue: tongue.clone(), theme, open })
+        if name.starts_with("Pixel") { for x in mut s.fake.servers { if x.id == id { x.question = "Was machst du am liebsten?"; x.must_answer = true } } }
+    }
+}
+
+/// Three people wait at the door of "Sofa".
+pub fn Sample.queue(mut s: Sample) {
+    for x in mut s.fake.servers { if x.id == s.sofa { x.asks = true } }
+    for (name, user, text) in [("Jule", "jule", "Mira hat mir vom Ausflug erzählt."), ("Noah Brandt", "noah", ""), ("Eylül", "eyluel", "Ich wohne gegenüber und habe einen Grill.")] {
+        let id = s.fake.add_person(name, user)
+        let _ = s.fake.add_join(s.sofa, id, text)
+    }
+}
+
+/// A server with a text for newcomers and news in two channels.
+pub fn Sample.miss(mut s: Sample) {
+    for x in mut s.fake.servers {
+        if x.id != s.sofa { continue }
+        x.about = "Freunde, Ausflüge und ein sehr altes Sofa."
+        x.welcome = "Schön, dass du da bist.\nUnter #pläne steht, was wir als Nächstes vorhaben."
+    }
+    let garden = s.fake.add_room(s.sofa, .Text, "garten")
+    let _ = s.fake.write(s.mira, s.plans, "Samstag, neun Uhr, bei mir vor der Tür.")
+    let _ = s.fake.write(s.till, s.plans, "Ich bringe Brötchen mit.")
+    let _ = s.fake.write(s.till, garden, "Die Tomaten sind reif.")
+    for r in [s.plans, garden] { s.fake.read(r, model.Id<model.Message> { n: 1 }) }
+}
+
+/// Gives Rafi friends, a request of each kind, conversations and a group.
+pub fn Sample.befriend(mut s: Sample) {
+    let f = std.mem.replace(mut s.fake, app.fake.Fake.new(NOW))
+    f.now_ms = NOW - 200 * DAY
+    let ada = f.people[3].user.id
+    let jo = f.people[4].user.id
+    for id in [s.mira, s.till, jo] { f.befriend(id, false) }
+    f.now_ms = NOW - 3 * DAY
+    let nele = f.add_person("Nele", "nele.k")
+    f.asks(nele)
+    f.show(s.mira, .Online, .Some(model.Status { emoji: "🌲", text: "Im Wald, abends wieder da" }))
+    f.show(s.till, .Busy, .None)
+    f.show(ada, .Away, .None)
+    f.show(s.rafi, .Online, .Some(model.Status { emoji: "🎬", text: "Im Kino" }))
+    let _ = f.add_talk(s.till, .None)
+    let mira = f.add_talk(s.mira, .None)
+    let group = f.add_group("Wochenende am See", [s.mira, s.till, jo])
+    f.now_ms = NOW - DAY
+    let _ = f.write(jo, group, "Ich kann erst ab **Samstag**.")
+    let _ = f.write(s.mira, mira, "Hast du den Schlüssel noch?")
+    f.now_ms = NOW - 50 * MINUTE
+    let _ = f.write(s.rafi, mira, "Ja, der liegt bei mir. Ich bringe ihn morgen mit.")
+    let ask = f.add_talk(ada, .ToMe)
+    let _ = f.write(ada, ask, "Hallo Rafi, kann ich am Samstag bei euch mitfahren?")
+    f.now_ms = NOW
+    s.fake = move f
+}
+
+/// Gives Mira and Rafi something on their cards.
+pub fn Sample.introduce(mut s: Sample) {
+    for (user, pronouns, about, colour) in [(s.mira, "sie/ihr", "Bergsteigerin, Brotbäckerin.\nTouren stehen auf https://berge.example/mira", 0x2F8F8Bu32), (s.rafi, "er/ihm", "Baut *Dinge* aus Holz.", 0x7E57C2u32)] {
+        s.fake.write_card(user, model.Wear {}, model.Profile { pronouns: pronouns.clone(), about: about.clone(), colour: .Some(colour) })
+    }
+    s.fake.badges.push(s.mira)
+    s.fake.common.insert(s.mira, [s.till])
+}
+
+/// The client of Rafi with friends and conversations, opened at an address.
+fn friendly(path: str, width: i64) -> (Play, Sample) {
+    let s = sample()
+    s.befriend()
+    let p = Play.start(std.mem.replace(mut s.fake, app.fake.Fake.new(NOW)), app.base.Begin { path: path.clone(), width, coarse: width < 720, ..begin_wide() })
+    (move p, move s)
+}

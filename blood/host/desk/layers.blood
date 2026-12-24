@@ -81,7 +81,7 @@ fn suggestions(root: view.Node) -> u32 {
 fn told(root: view.Node, id: u32) -> (str, str, str) {
     let .Some(n) = root.at(id) else { return ("", "", "") }
     let (more, keys) = n.tip() ?? ("", "")
-    let name = if tells(n) || n.words().is_empty() && !(n.kind is .Field | .Area | .Slider | .Grip) { n.label.clone() } else { "" }
+    let name = if tells(n) || n.words().is_empty() && !(n.kind is .Field | .Area | .Slider | .Grip | .Cutter) { n.label.clone() } else { "" }
     (name, more, keys)
 }
 

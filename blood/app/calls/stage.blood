@@ -248,7 +248,7 @@ fn offer(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
     let phone = c.shape is .Phone
     kit.dialog(mut b, phone, c.t(lang.pictures.CHOOSE), Msg.Scene(.LiveShut)) { mut b =>
         if all.is_empty() { b.words(.Para, "dialog-text", c.t(lang.pictures.NOTHING)) }
-        b.el(.Col, "offers") { mut b =>
+        b.el(.Col, "live-offers") { mut b =>
             offers(c, all, false, mut b)
             offers(c, all, true, mut b)
         }
@@ -269,9 +269,9 @@ fn offers(c: app.base.Core, all: Vec<app.base.CallScreen>, windows: bool, mut b:
         let name = if windows { x.name.clone() } else { lang.pictures.screen(c.language, i + 1) }
         let on = b.on(.Press, Msg.Scene(.LiveFrom(x.from)))
         b.enter(view.Node { kind: .Item, look: "offer-item", key: view.mix(x.from.id.to_u64(), if windows { 2 } else { 1 }) | 1 })
-        b.enter(view.Node { kind: .Button, look: "offer", label: name.clone(), on: [on] })
+        b.enter(view.Node { kind: .Button, look: "live-offer", label: name.clone(), on: [on] })
         kit.icon(mut b, if windows { "tiles" } else { "screen" }, 20)
-        b.words(.Para, "offer-name", name)
+        b.words(.Para, "live-offer-name", name)
         b.words(.Para, "offer-size", "${x.width} × ${x.height}")
         b.leave()
         b.leave()

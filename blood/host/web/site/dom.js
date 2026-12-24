@@ -2,6 +2,8 @@
 // effects into requests, and what a person does into events. It knows the vocabulary of
 // `view/node.blood` and nothing about the app. What fingers and pointers do beyond a click is in `hands.js`.
 import { hands } from './hands.js'
+import { sounds } from './sound.js'
+import { canvases } from './canvas.js'
 import { passkey } from './passkey.js'
 import { scan, scans } from './scan.js'
 
@@ -16,15 +18,17 @@ const TAGS = [
   'svg', 'button', 'img', 'video', 'form', 'input', 'textarea', 'label',
   'dialog', 'dialog', 'div', 'div',
   'button', 'button', 'div', 'button', 'div', 'button', 'input', 'div', 'div', 'dialog', 'div', 'u', 'span',
+  'div', 'svg', 'div',
 ]
 const FEED = 8, LINK = 20, MENTION = 21, SPOILER = 22, EMOJI = 23, TIME = 24, ICON = 25, BUTTON = 26, IMAGE = 27,
   VIDEO = 28, FORM = 29, FIELD = 30, AREA = 31, PICK = 32, DIALOG = 33, MENU = 34, STATUS = 35, ALERT = 36,
-  SWITCH = 37, CHECK = 38, GROUP = 39, RADIO = 40, TABS = 41, TAB = 42, SLIDER = 43, PROGRESS = 44, GRIP = 45, POPOVER = 46, STREAM = 47, SPAN = 49
+  SWITCH = 37, CHECK = 38, GROUP = 39, RADIO = 40, TABS = 41, TAB = 42, SLIDER = 43, PROGRESS = 44, GRIP = 45, POPOVER = 46, STREAM = 47, SPAN = 49,
+  CANVAS = 50, INK = 51, CUTTER = 53
 const ROLES = { [FEED]: 'feed', [MENU]: 'menu', [STATUS]: 'status', [ALERT]: 'alert', [SWITCH]: 'switch', [CHECK]: 'checkbox', [GROUP]: 'radiogroup',
-  [RADIO]: 'radio', [TABS]: 'tablist', [TAB]: 'tab', [PROGRESS]: 'progressbar', [GRIP]: 'separator' }
+  [RADIO]: 'radio', [TABS]: 'tablist', [TAB]: 'tab', [PROGRESS]: 'progressbar', [GRIP]: 'separator', [CUTTER]: 'application' }
 // By the place in `EVENTS`.
 const PRESS = 0, INPUT = 1, SUBMIT = 2, CONTEXT = 3, FILES = 4, DISMISS = 5, OLDER = 6, NEWER = 7, CANCEL = 8, SETTLE = 9,
-  NUDGE = 11, TWICE = 15, WALK = 18, TAKE = 19, KEY = 20, STAY = 21, CARET = 22
+  NUDGE = 11, TWICE = 15, WALK = 18, TAKE = 19, KEY = 20, CARET = 21, STAY = 23
 const DISABLED = 1, SELECTED = 2, EXPANDED = 4, SECRET = 8, AUTOFOCUS = 16, SENDS = 32, INVALID = 64, BUSY = 128,
   SHOWN = 256, STICKY = 512, QUIET = 1024, CHECKED = 2048, MIXED = 4096, ASIDE = 8192, FIXED = 16384, FOREIGN = 32768, BREAKS = 65536
 
@@ -37,7 +41,7 @@ export const off = el => el.disabled || el.getAttribute('aria-disabled') === 'tr
 const text = new TextDecoder(), bytes = new TextEncoder()
 
 /** Starts the client in `root`. `carry` replaces effects by name, for tests and pictures. */
-export async function start(root, wasm, { carry = {}, begin = {} } = {}) {
+export async function start(root, wasm, { carry = {}, begin = {}, machine } = {}) {
   const { instance } = await WebAssembly.instantiateStreaming(fetch(wasm), {})
   const x = instance.exports
   x.__wasm_call_ctors?.()
@@ -70,9 +74,10 @@ export async function start(root, wasm, { carry = {}, begin = {} } = {}) {
   let point = null // where the pointer asked for a menu
 
   function create(kind, id) {
-    if (kind === ICON) {
+    if (kind === ICON || kind === INK) {
       const el = document.createElementNS(SVG, 'svg')
-      el.append(document.createElementNS(SVG, 'use'))
+      el.append(document.createElementNS(SVG, kind === ICON ? 'use' : 'polyline'))
+      if (kind === INK) el.dataset.ink = ''
       el.setAttribute('aria-hidden', 'true')
       return Object.assign(el, { _id: id, _kind: kind })
     }
@@ -88,7 +93,7 @@ export async function start(root, wasm, { carry = {}, begin = {} } = {}) {
       case 9: el.tabIndex = -1; break
       case LINK: el.rel = 'noopener noreferrer'; break
       case IMAGE: el.decoding = 'async'; break
-      case VIDEO: el.autoplay = el.muted = el.playsInline = true; break
+      case VIDEO: el.playsInline = true; el.autoplay = el.muted = true; break
       case FORM: el.noValidate = true; break
       case AREA: el.rows = 1; break
       case PICK: {
@@ -100,6 +105,8 @@ export async function start(root, wasm, { carry = {}, begin = {} } = {}) {
       case MENU: case POPOVER: el.popover = 'manual'; el.tabIndex = -1; el.dataset.over = ''; break
       case SLIDER: el.type = 'range'; break
       case PROGRESS: el.append(el._bar = document.createElement('i')); break
+      case CANVAS: el.role = 'group'; canvas(el); break
+      case CUTTER: el.tabIndex = 0; el.append(el._img = new Image()); el._img.alt = ''; el._img.draggable = false; break
       case GRIP: el.tabIndex = 0; el.setAttribute('aria-orientation', 'vertical'); break
     }
     return el
@@ -154,7 +161,7 @@ export async function start(root, wasm, { carry = {}, begin = {} } = {}) {
     el._tip = el._drag = el._takes = el._range = el._typing = el._tinted = undefined
     for (let n = u8(); n; n--) switch (u8()) {
       case 0: el._tip = [str(), str()]; break
-      case 1: ranged(el, [i32(), i32(), i32(), i32()]); break
+      case 1: ranged(el, [i32(), i32(), i32(), i32(), i32()]); break
       case 2: el._drag = str(); break
       case 3: el._takes = [str().split(' '), !!u8()]; break
       case 4: break
@@ -168,6 +175,17 @@ export async function start(root, wasm, { carry = {}, begin = {} } = {}) {
       }
       case 7: el._caret = [i32(), i32()]; break
       case 8: inks = Array.from({ length: i32() }, () => [i32(), i32()]); break
+      case 9: wave(el, str()); break
+      case 10: sound.film(el, i32()); break
+      case 11: el.style.transform = `translate(${i32()}px, ${i32()}px) scale(${i32() / 1000})`; break
+      case 12: {
+        el.style.translate = `${i32()}px ${i32()}px`
+        const name = str()
+        attr(el, 'data-spot', name, name)
+        el.dataset.stands = ''
+        break
+      }
+      case 13: under(el, [i32(), i32(), i32(), i32(), i32()]); break
     }
     if (tip || el._tip) {
       attr(el, 'aria-description', el._tip?.[0], el._tip?.[0].replaceAll('\n', '. '))
@@ -209,8 +227,8 @@ export async function start(root, wasm, { carry = {}, begin = {} } = {}) {
   }
   root.addEventListener('scroll', e => { if (e.target._copy) follow(e.target) }, true)
   addEventListener('resize', () => { for (const el of root.querySelectorAll('[data-inked]')) follow(el) })
-  function ranged(el, [least, most, value, step]) {
-    el._range = { least, most, value, step }
+  function ranged(el, [least, most, value, step, leap]) {
+    el._range = { least, most, value, step, leap }
     if (el._kind === SLIDER) {
       el.min = least; el.max = most; el.step = Math.abs(step)
       // The finger is ahead of the app while it moves.
@@ -219,6 +237,21 @@ export async function start(root, wasm, { carry = {}, begin = {} } = {}) {
     }
     el.setAttribute('aria-valuemin', least); el.setAttribute('aria-valuemax', most); el.setAttribute('aria-valuenow', value)
     if (el._bar) el._bar.style.width = `${most > least ? 100 * Math.min(1, Math.max(0, (value - least) / (most - least))) : 0}%`
+  }
+  // The bars are a mask over the track, so that its two colours show how far the sound is.
+  function wave(el, bars) {
+    if (el._bars === bars) return
+    el._bars = bars
+    const high = [...bars].map((c, i) => { const h = 2 + parseInt(c, 16) * 2; return `M${i * 3 + 1} ${16 - h / 2}v${h}` })
+    const svg = `<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 ${bars.length * 3} 32' preserveAspectRatio='none'><path stroke='black' stroke-width='2' d='${high.join('')}'/></svg>`
+    el.dataset.wave = ''
+    el.style.setProperty('--wave', `url("data:image/svg+xml,${encodeURIComponent(svg)}")`)
+  }
+  // The part of a picture that starts at `x`, `y` and is `w` wide fills the frame.
+  function under(el, [width, height, x, y, w]) {
+    const by = el._w / w
+    const rem = n => `${n * by / 16}rem`
+    Object.assign(el._img.style, { width: rem(width), height: rem(height), transform: `translate(${rem(-x)}, ${rem(-y)})` })
   }
   const fill = el => el.style.setProperty('--at', `${100 * (el.value - el.min) / (el.max - el.min || 1)}%`)
 
@@ -259,6 +292,7 @@ export async function start(root, wasm, { carry = {}, begin = {} } = {}) {
           const s = str()
           if (el.nodeType === 3) el.nodeValue = s
           else if (el._kind === SLIDER || el._kind === PROGRESS) attr(el, 'aria-valuetext', s, s)
+          else if (el._kind === INK) el.firstChild.setAttribute('points', s)
           else if (el._kind === ICON) el.firstChild.setAttribute('href', `#i-${s}`)
           // Writing the same value again would move the cursor and break input methods.
           else if (el.value !== s) { el.value = s; grow(el); puts.add(el); el._put = true }
@@ -266,7 +300,7 @@ export async function start(root, wasm, { carry = {}, begin = {} } = {}) {
         }
         case 7: attr(el, 'class', 1, str()); break
         case 8: flags(el, u32(), el._fresh); break
-        case 9: { const s = str(); if (el._kind === LINK) { attr(el, 'href', s, s); attr(el, 'target', !ours(s), '_blank') } else if (el._kind === STREAM) el.dataset.stream = s; else el.src = s; break }
+        case 9: { const s = str(); if (el._kind === LINK) { attr(el, 'href', s, s); attr(el, 'target', !ours(s), '_blank') } else if (el._kind === STREAM) el.dataset.stream = s; else (el._img ?? el).src = s; break }
         case 10: label(el, str()); break
         case 11: el._hint = str(); hinted(el); break
         case 12: {
@@ -294,12 +328,19 @@ export async function start(root, wasm, { carry = {}, begin = {} } = {}) {
   }
 
   function size(el, w, h) {
+    if (el._kind === INK) { el.style.strokeWidth = w; return }
     if (el._kind === FEED) { el._more = [w, h]; return }
     if (el._kind === IMAGE || el._kind === VIDEO || el._kind === ICON || el._kind === EMOJI) { attr(el, 'width', 1, w); attr(el, 'height', 1, h) }
-    // A picture keeps its own size, everything else follows the size that the person chose. A fixed size is the least size too.
+    // A picture keeps its own size, everything else follows the size that the person chose, and without one its look.
+    // Only what is as large as a picture can lack room, and then keeps its shape.
+    const rem = n => n ? `${n / 16}rem` : ''
+    el._w = w
     if (el._kind !== IMAGE && el._kind !== VIDEO) {
-      el.style.width = el.style.minWidth = `${w / 16}rem`
-      if (h) el.style.height = el.style.minHeight = `${h / 16}rem`
+      const tight = !h || w < 96 || el._kind === CUTTER
+      el.style.width = rem(w)
+      el.style.minWidth = tight ? rem(w) : ''
+      el.style.height = el.style.minHeight = tight ? rem(h) : ''
+      el.style.aspectRatio = tight ? '' : `${w} / ${h}`
     }
   }
 
@@ -337,6 +378,8 @@ export async function start(root, wasm, { carry = {}, begin = {} } = {}) {
 
   // ---- layers ------------------------------------------------------------------------------
   function show(el) {
+    // A menu that closes over what its button opens stands no more; then its own button counts.
+    while (opener && opener !== root && !usable(opener)) opener = opener.closest(LAYERS)?._opener
     el._opener = opener
     if (el._kind === DIALOG) { el.removeAttribute('popover'); el.showModal(); return }
     const writing = document.activeElement
@@ -501,17 +544,24 @@ export async function start(root, wasm, { carry = {}, begin = {} } = {}) {
     if (globalThis.broken) broken(true, theCall.runs() && theCall.unguard); else location.reload()
   }
 
+  const canvas = canvases({ root, act })
+
   // ---- effects -----------------------------------------------------------------------------
   let socket = null
   const timers = new Map(), files = new Map(), sending = new Map()
   const asks = { dark: matchMedia('(prefers-color-scheme: dark)'), strong: matchMedia('(prefers-contrast: more)'), still: matchMedia('(prefers-reduced-motion: reduce)'), coarse: matchMedia('(pointer: coarse)') }
   const wishes = () => Object.fromEntries(Object.entries(asks).map(([name, m]) => [name, m.matches]))
   const hang = () => { if (socket) { socket.onopen = socket.onclose = socket.onmessage = null; socket.close(); socket = null } }
+  let named = 0
+  const keep = f => { const file = `f${++named}`; files.set(file, f); return { file, name: f.name, size: f.size, mime: f.type } }
+  const sound = sounds({ root, tell, keep, machine })
   const theCall = calls(tell)
   // What belongs to this page alone is in the storage of its tab.
   const shelf = key => key.startsWith('tab.') ? sessionStorage : localStorage
   const theNotices = notices(tell, percent => theCall.order({ 0: { Chime: { cue: 'Message', percent } } }))
   const effects = {
+    Player: sound.Player,
+    Recorder: sound.Recorder,
     Open() {
       hang()
       const mine = socket = new WebSocket(new URL('/api/socket', location.href.replace(/^http/, 'ws')))
@@ -572,6 +622,27 @@ export async function start(root, wasm, { carry = {}, begin = {} } = {}) {
         const t = Object.assign(document.createElement('textarea'), { value: text })
         document.body.append(t); t.select(); document.execCommand('copy'); t.remove()
       }
+    },
+    async CopyPicture({ tag, path }) {
+      let status = 0
+      try {
+        // Other programs only take PNG from the clipboard. Safari wants the promise inside the press.
+        const png = async () => {
+          const picture = await createImageBitmap(await (await fetch(path)).blob())
+          const c = Object.assign(document.createElement('canvas'), { width: picture.width, height: picture.height })
+          c.getContext('2d').drawImage(picture, 0, 0)
+          return await new Promise((ok, no) => c.toBlob(b => b ? ok(b) : no(), 'image/png'))
+        }
+        await navigator.clipboard.write([new ClipboardItem({ 'image/png': png() })])
+        status = 200
+      } catch {}
+      tell({ Http: { tag, status, body: '' } })
+    },
+    async Share({ path, name, mime }) {
+      try {
+        const file = new File([await (await fetch(path)).blob()], name, { type: mime })
+        await navigator.share(navigator.canShare?.({ files: [file] }) ? { files: [file] } : { url: new URL(path, location.href).href })
+      } catch {}
     },
     Title({ text }) { document.title = text },
     Look({ dress, language }) { wear(dress, language) },
@@ -637,8 +708,8 @@ export async function start(root, wasm, { carry = {}, begin = {} } = {}) {
       return
     }
     // A button that sends its form speaks through `submit`.
-    // Letting go of the edge of a pane is no press; Enter on it is.
-    if (!el || off(el) || el.type === 'submit' || el._kind === GRIP && e.detail) return
+    // Letting go of the edge of a pane is no press, and what a pointer does on a canvas is told there. Enter is a press.
+    if (!el || off(el) || el.type === 'submit' || (el._kind === GRIP || el.dataset.spot) && e.detail) return
     opener = el
     act(el, PRESS)
   })
@@ -652,14 +723,9 @@ export async function start(root, wasm, { carry = {}, begin = {} } = {}) {
   })
   root.addEventListener('input', e => { const el = e.target; if (el.type === 'file') return; if (el._kind === SLIDER) fill(el); grow(el); use(el, INPUT, el.value) })
 
-  let named = 0
   function give(target, list) {
     if (!list?.length || !wants(target, FILES)) return false
-    use(target, FILES, JSON.stringify([...list].map(f => {
-      const file = `f${++named}`
-      files.set(file, f)
-      return { file, name: f.name, size: f.size, mime: f.type }
-    })))
+    use(target, FILES, JSON.stringify([...list].map(keep)))
     return true
   }
   // Whatever is dropped or pasted anywhere on the page belongs to the form that takes files.
@@ -738,9 +804,10 @@ export async function start(root, wasm, { carry = {}, begin = {} } = {}) {
   const system = mac ? 'mac' : /Win/.test(navigator.platform) ? 'windows' : /Android/.test(navigator.userAgent) ? 'android' : /CrOS|aarch64|armv/.test(navigator.userAgent) ? 'other' : 'linux'
   const step = (list, from, by) => list[Math.max(0, Math.min(list.length - 1, from + by))]?.focus()
   const writes = el => el.matches?.('textarea,input:not([type=range],[type=file],[type=checkbox])')
-  /** The app's own shortcuts come first. It answers whether it used the key. */
-  function shortcut(e) {
-    if (!(e.ctrlKey || e.metaKey || e.altKey || e.key.length > 1) || /^(Control|Shift|Alt|Meta|Tab|Enter|Arrow.*)$/.test(e.key) && !(e.ctrlKey || e.metaKey || e.altKey)) return false
+  /** The app's own shortcuts come first. It answers whether it used the key. In a dialog without a field
+   * every key may be one: the large view of a picture has some. */
+  function shortcut(e, any) {
+    if (!any && (!(e.ctrlKey || e.metaKey || e.altKey || e.key.length > 1) || /^(Control|Shift|Alt|Meta|Tab|Enter|Arrow.*)$/.test(e.key) && !(e.ctrlKey || e.metaKey || e.altKey))) return false
     // With Alt a Mac types other letters, so the key itself counts there.
     // A German one has Y where others have Z, and only what it writes tells.
     const key = e.metaKey && e.altKey && /^Key[A-Z]$/.test(e.code) && !/^[a-z]$/i.test(e.key) ? e.key === '\u00a5' ? 'y' : e.code[3].toLowerCase() : e.key.length === 1 ? e.key.toLowerCase() : e.key
@@ -776,7 +843,8 @@ export async function start(root, wasm, { carry = {}, begin = {} } = {}) {
       if (e.key === 'Enter' && !e.shiftKey && !(el._flags & BREAKS) && !asks.coarse.matches) { e.preventDefault(); el.form?.requestSubmit(); return }
       if (e.key === 'Escape' && use(el, CANCEL)) { e.preventDefault(); return }
     }
-    if (!layer && shortcut(e)) { e.preventDefault(); return }
+    if (el.dataset?.spot && !(e.ctrlKey || e.metaKey || e.altKey) && el._on >> KEY & 1 && /^(Arrow.*|Delete|Backspace)$/.test(e.key)) { act(el, KEY, e.shiftKey ? `Shift+${e.key}` : e.key); e.preventDefault(); return }
+    if (shortcut(e, (layer || root.querySelector('[data-canvas]')) && !writes(el))) { e.preventDefault(); return }
     if (el.tagName === 'ARTICLE' && e.altKey && e.key === 'Enter' && el._on >> KEY & 1) { e.preventDefault(); act(el, KEY, 'Alt+Enter'); return }
     if (writes(el) || e.ctrlKey || e.metaKey || e.altKey) return
     if (inList(e, el)) { e.preventDefault(); return }
@@ -809,6 +877,11 @@ export async function start(root, wasm, { carry = {}, begin = {} } = {}) {
       const to = { ArrowRight: value + 16 * way, ArrowLeft: value - 16 * way, Home: least, End: most }[e.key]
       if (e.key === 'Enter') act(el, PRESS); else if (to === undefined) return false; else act(el, INPUT, String(Math.max(least, Math.min(most, to))))
       return true
+    }
+    if (el._kind === CUTTER) {
+      const to = { ArrowRight: 'move -16 0', ArrowLeft: 'move 16 0', ArrowDown: 'move 0 -16', ArrowUp: 'move 0 16', '+': 'zoom 1100', '-': 'zoom 909' }[e.key]
+      if (to) act(el, INPUT, to)
+      return !!to
     }
     if (e.key === 'F6') {
       const panes = [...root.querySelectorAll('nav,main,aside,[role=region]')], at = panes.findIndex(p => p.contains(el))

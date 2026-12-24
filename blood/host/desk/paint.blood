@@ -52,8 +52,8 @@ fn Desk.radius(d: Desk, s: kit.Style, r: ui.Rect) -> f32 { std.num.min<f32>(s.ra
 
 /// Whether the node needs a box of its own.
 fn Desk.solid(d: Desk, n: view.Node, s: kit.Style) -> bool {
-    button_like(n) || n.kind is .Field | .Area | .Image | .Icon | .Stream | .Feed | .Slider | .Progress | .Grip || s.scroll || s.shadow > 0 || !(s.pin is .No)
-        || n.kind.is_layer() || n.id == d.seen || d.hides(n)
+    button_like(n) || n.kind is .Field | .Area | .Image | .Icon | .Stream | .Canvas | .Feed | .Slider | .Progress | .Grip | .Cutter || n.more.any({ m => m is .Tint { .. } }) || s.scroll || s.shadow > 0
+        || !(s.pin is .No) || n.kind.is_layer() || n.id == d.seen || d.hides(n) || !n.more.is_empty() && n.spot().is_some()
 }
 
 /// Whether a row shows some of its controls only while the pointer is over it.
@@ -331,7 +331,9 @@ fn Desk.box(d: Desk, n: view.Node, s: kit.Style, up: Ctx, mut v: ui.View<Msg>) {
     else if n.kind is .Field | .Area { d.text_field(n, s, c, r, mut v) }
     else if n.kind is .Feed { d.list(n, c, r, mut v) }
     else if n.kind is .Slider | .Grip { d.slider(n, s, c, r, mut v) }
+    else if n.kind is .Cutter { d.cutter(n, s, c, r, mut v) }
     else if n.kind is .Progress { d.progress(n, s, r, mut v) }
+    else if n.kind is .Canvas { d.board(n, s, c, r, mut v) }
     else { d.panel(n, s, c, r, mut v) }
     v.end(g)
     d.beside.store(was, .Relaxed)

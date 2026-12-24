@@ -7,6 +7,8 @@ pub struct State {
     accounts: app.accounts.State = app.accounts.State {}
     servers: app.servers.State = app.servers.State {}
     messages: app.messages.State = app.messages.State {}
+    people: app.people.State = app.people.State {}
+    talks: app.talks.State = app.talks.State {}
     calls: app.calls.State = app.calls.State {}
     roles: app.roles.State = app.roles.State {}
     moderation: app.moderation.State = app.moderation.State {}
@@ -16,6 +18,7 @@ pub struct State {
     parts: app.parts.State = app.parts.State {}
     desktop: app.desktop.State = app.desktop.State {}
     settings: app.settings.State = app.settings.State {}
+    whiteboard: app.whiteboard.State = app.whiteboard.State {}
     contact: app.contact.State = app.contact.State {}
     operator: app.operator.State = app.operator.State {}
     /// What is typed above the list of sections.
@@ -29,6 +32,8 @@ pub enum Msg {
     Accounts(app.accounts.Msg)
     Servers(app.servers.Msg)
     Messages(app.messages.Msg)
+    People(app.people.Msg)
+    Talks(app.talks.Msg)
     Calls(app.calls.Msg)
     Roles(app.roles.Msg)
     Moderation(app.moderation.Msg)
@@ -38,6 +43,7 @@ pub enum Msg {
     Parts(app.parts.Msg)
     Desktop(app.desktop.Msg)
     Settings(app.settings.Msg)
+    Whiteboard(app.whiteboard.Msg)
     Contact(app.contact.Msg)
     Operator(app.operator.Msg)
     Go(app.base.Place)
@@ -86,6 +92,8 @@ impl view.Typed for Msg {
             .Accounts(x) => .Accounts(view.Typed.with_text(move x, text))
             .Servers(x) => .Servers(view.Typed.with_text(move x, text))
             .Messages(x) => .Messages(view.Typed.with_text(move x, text))
+            .People(x) => .People(view.Typed.with_text(move x, text))
+            .Talks(x) => .Talks(view.Typed.with_text(move x, text))
             .Roles(x) => .Roles(view.Typed.with_text(move x, text))
             .Moderation(x) => .Moderation(view.Typed.with_text(move x, text))
             .Reports(x) => .Reports(view.Typed.with_text(move x, text))
@@ -94,6 +102,7 @@ impl view.Typed for Msg {
             .Parts(x) => .Parts(view.Typed.with_text(move x, text))
             .Desktop(x) => .Desktop(view.Typed.with_text(move x, text))
             .Settings(x) => .Settings(view.Typed.with_text(move x, text))
+            .Whiteboard(x) => .Whiteboard(view.Typed.with_text(move x, text))
             .Calls(x) => .Calls(view.Typed.with_text(move x, text))
             .Contact(x) => .Contact(view.Typed.with_text(move x, text))
             .Operator(x) => .Operator(view.Typed.with_text(move x, text))
@@ -115,6 +124,8 @@ pub fn update(mut s: State, move m: Msg) {
         .Servers(.Call(x)) => app.calls.update(mut s.calls, x.clone(), mut s.core)
         .Servers(x) => app.servers.update(mut s.servers, move x, mut s.core)
         .Messages(x) => app.messages.update(mut s.messages, move x, mut s.core)
+        .People(x) => app.people.update(mut s.people, move x, mut s.core)
+        .Talks(x) => app.talks.update(mut s.talks, move x, mut s.core)
         .Calls(x) => app.calls.update(mut s.calls, move x, mut s.core)
         .Roles(x) => app.roles.update(mut s.roles, move x, mut s.core)
         .Moderation(x) => app.moderation.update(mut s.moderation, move x, mut s.core)
@@ -124,6 +135,7 @@ pub fn update(mut s: State, move m: Msg) {
         .Parts(x) => app.parts.update(mut s.parts, move x, mut s.core)
         .Desktop(x) => app.desktop.update(mut s.desktop, move x, mut s.core)
         .Settings(x) => app.settings.update(mut s.settings, move x, mut s.core)
+        .Whiteboard(x) => app.whiteboard.update(mut s.whiteboard, move x, mut s.core)
         .Contact(x) => app.contact.update(mut s.contact, move x, mut s.core)
         .Operator(x) => app.operator.update(mut s.operator, move x, mut s.core)
         .Go(p) => s.core.go(move p)
@@ -173,10 +185,13 @@ pub fn hear(mut s: State) {
             app.accounts.hear(mut s.accounts, n, mut s.core)
             app.servers.hear(mut s.servers, n, mut s.core)
             app.messages.hear(mut s.messages, n, mut s.core)
+            app.people.hear(mut s.people, n, mut s.core)
+            app.talks.hear(mut s.talks, n, mut s.core)
             app.calls.hear(mut s.calls, n, mut s.core)
             app.notify.hear(mut s.notify, n, mut s.core)
             app.search.hear(mut s.search, n, mut s.core)
             app.desktop.hear(mut s.desktop, n, mut s.core)
+            app.whiteboard.hear(mut s.whiteboard, n, mut s.core)
             app.roles.hear(mut s.roles, n, mut s.core)
             app.moderation.hear(mut s.moderation, n, mut s.core)
             app.reports.hear(mut s.reports, n, mut s.core)
@@ -191,14 +206,6 @@ pub fn hear(mut s: State) {
 /// What the frame itself does with a piece of news.
 fn own_news(mut s: State, n: app.base.News) {
     match n {
-        .Started | .Went => {
-            // The invite is a question over the place where the person is.
-            let asked: Option<str> = if s.core.place is .Invite { code } { .Some(code.clone()) } else { .None }
-            if s.core.session is .In && move asked is .Some(code) {
-                s.core.turn(.Start)
-                app.servers.update(mut s.servers, .Invite(.Follow { code }), mut s.core)
-            }
-        }
         .Find => s.finder = .Some(Finder {})
         .SignedOut => s.finder = .None
         _ => {}
@@ -211,6 +218,8 @@ struct Found { of: By, it: app.base.Section }
 @derive(Copy, Eq, Show)
 enum By {
     Settings
+    People
+    Servers
     Security
     Calls
     Notify
@@ -227,6 +236,8 @@ fn sections(s: State, of: app.base.Area) -> Vec<Found> {
     let out: Vec<Found> = []
     for x in app.accounts.sections(s.core, of) { out.push(Found { of: .Security, it: x.clone() }) }
     for x in app.settings.sections(s.core, of) { out.push(Found { of: .Settings, it: x.clone() }) }
+    for x in app.people.sections(s.core, of) { out.push(Found { of: .People, it: x.clone() }) }
+    for x in app.servers.sections(s.core, of) { out.push(Found { of: .Servers, it: x.clone() }) }
     for x in app.calls.sections(s.core, of) { out.push(Found { of: .Calls, it: x.clone() }) }
     for x in app.notify.sections(s.core, of) { out.push(Found { of: .Notify, it: x.clone() }) }
     for x in app.roles.sections(s.core, of) { out.push(Found { of: .Roles, it: x.clone() }) }
@@ -243,6 +254,8 @@ fn draw_section(s: State, by: By, of: app.base.Area, key: str, mut b: view.Build
     match by {
         .Security => b.part({ move x => Msg.Accounts(move x) }) { mut b => app.accounts.draw_section(s.accounts, s.core, mut b) }
         .Settings => b.part({ move x => Msg.Settings(move x) }) { mut b => app.settings.draw_section(s.settings, s.core, key, mut b) }
+        .People => b.part({ move x => Msg.People(move x) }) { mut b => app.people.draw_section(s.people, s.core, key, mut b) }
+        .Servers => b.part({ move x => Msg.Servers(move x) }) { mut b => app.servers.draw_section(s.servers, s.core, key, mut b) }
         .Calls => b.part({ move x => Msg.Calls(move x) }) { mut b => app.calls.draw_section(s.calls, s.core, key, mut b) }
         .Notify => b.part({ move x => Msg.Notify(move x) }) { mut b => app.notify.draw_section(s.notify, s.core, key, mut b) }
         .Roles => b.part({ move x => Msg.Roles(move x) }) { mut b => app.roles.draw_section(s.roles, s.core, key, mut b) }
@@ -257,6 +270,8 @@ fn draw_section(s: State, by: By, of: app.base.Area, key: str, mut b: view.Build
 /// Whether anybody has something typed that is not stored.
 fn draft(s: State) -> app.base.Draft {
     let all: Vec<app.base.Draft> = [
+        app.people.draft(s.people)
+        app.servers.draft(s.servers)
         app.roles.draft(s.roles)
         app.moderation.draft(s.moderation)
         app.settings.draft(s.settings)
@@ -275,10 +290,14 @@ fn stakes(s: State) -> Vec<str> {
 
 /// The shortcuts that work now. Of two with the same key the first one counts.
 pub fn shortcuts(s: State) -> Vec<app.base.Short<Msg>> {
-    let out = own_shortcuts(s)
+    let out: Vec<app.base.Short<Msg>> = []
+    for x in app.talks.shortcuts(s.core) { out.push(app.base.Short<Msg> { key: x.key.clone(), what: x.what.clone(), msg: .Talks(x.msg.clone()), anywhere: x.anywhere }) }
+    for x in own_shortcuts(s) { out.push(x.clone()) }
+    for x in app.files.shortcuts(s.messages.files, s.core) { out.push(app.base.Short<Msg> { key: x.key.clone(), what: x.what.clone(), msg: .Messages(.Files(x.msg.clone())), anywhere: x.anywhere }) }
+    for x in app.settings.shortcuts(s.settings, s.core) { out.push(app.base.Short<Msg> { key: x.key.clone(), what: x.what.clone(), msg: .Settings(x.msg.clone()), anywhere: x.anywhere }) }
+    for x in app.whiteboard.shortcuts(s.whiteboard, s.core) { out.push(app.base.Short<Msg> { key: x.key.clone(), what: x.what.clone(), msg: .Whiteboard(x.msg.clone()), anywhere: x.anywhere }) }
     for x in app.messages.shortcuts(s.messages, s.core) { out.push(app.base.Short<Msg> { key: x.key.clone(), what: x.what.clone(), msg: .Messages(x.msg.clone()), anywhere: x.anywhere }) }
     for x in app.calls.shortcuts(s.calls, s.core) { out.push(app.base.Short<Msg> { key: x.key.clone(), what: x.what.clone(), msg: .Calls(x.msg.clone()) }) }
-    for x in app.settings.shortcuts(s.settings, s.core) { out.push(app.base.Short<Msg> { key: x.key.clone(), what: x.what.clone(), msg: .Settings(x.msg.clone()), anywhere: x.anywhere }) }
     for x in app.notify.shortcuts(s.notify, s.core) { out.push(app.base.Short<Msg> { key: x.key.clone(), what: x.what.clone(), msg: .Notify(x.msg.clone()), anywhere: x.anywhere }) }
     for x in app.search.shortcuts(s.search, s.core) { out.push(app.base.Short<Msg> { key: x.key.clone(), what: x.what.clone(), msg: .Search(x.msg.clone()), anywhere: x.anywhere }) }
     for x in app.parts.shortcuts(s.parts, s.core) { out.push(app.base.Short<Msg> { key: x.key.clone(), what: x.what.clone(), msg: .Parts(x.msg.clone()), anywhere: x.anywhere }) }
@@ -291,6 +310,8 @@ fn draw_layers(s: State, mut b: view.Build<Msg>) {
     b.part({ move x => Msg.Accounts(move x) }) { mut b => app.accounts.draw_layers(s.accounts, s.core, mut b) }
     b.part({ move x => Msg.Servers(move x) }) { mut b => app.servers.draw_layers(s.servers, s.core, mut b) }
     b.part({ move x => Msg.Messages(move x) }) { mut b => app.messages.draw_layers(s.messages, s.core, mut b) }
+    b.part({ move x => Msg.People(move x) }) { mut b => app.people.draw_layers(s.people, s.core, mut b) }
+    b.part({ move x => Msg.Talks(move x) }) { mut b => app.talks.draw_layers(s.talks, s.core, mut b) }
     b.part({ move x => Msg.Calls(move x) }) { mut b => app.calls.draw_layers(s.calls, s.core, mut b) }
     b.part({ move x => Msg.Notify(move x) }) { mut b => app.notify.draw_layers(s.notify, s.core, mut b) }
     b.part({ move x => Msg.Roles(move x) }) { mut b => app.roles.draw_layers(s.roles, s.core, mut b) }
@@ -310,15 +331,19 @@ pub fn looks() -> Vec<kit.Look> {
     for l in app.servers.looks() { out.push(l.clone()) }
     for l in app.text.looks() { out.push(l.clone()) }
     for l in app.messages.looks() { out.push(l.clone()) }
+    for l in app.people.looks() { out.push(l.clone()) }
+    for l in app.talks.looks() { out.push(l.clone()) }
     for l in app.calls.looks() { out.push(l.clone()) }
     for l in app.desktop.looks() { out.push(l.clone()) }
     for l in app.roles.looks() { out.push(l.clone()) }
     for l in app.moderation.looks() { out.push(l.clone()) }
     for l in app.reports.looks() { out.push(l.clone()) }
     for l in app.notify.looks() { out.push(l.clone()) }
+    for l in app.files.looks() { out.push(l.clone()) }
     for l in app.search.looks() { out.push(l.clone()) }
     for l in app.hits.looks() { out.push(l.clone()) }
     for l in app.parts.looks() { out.push(l.clone()) }
+    for l in app.whiteboard.looks() { out.push(l.clone()) }
     for l in app.settings.looks() { out.push(l.clone()) }
     for l in app.contact.looks() { out.push(l.clone()) }
     for l in app.operator.looks() { out.push(l.clone()) }

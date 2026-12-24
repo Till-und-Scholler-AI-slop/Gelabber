@@ -1,0 +1,13 @@
+/// Files, pictures and link cards in conversations. `app.messages` holds the state and says where the parts stand.
+Package {
+    name: "app.files"
+    deps: [
+        Dep { name: "model", caps: [.Clock] }
+        Dep { name: "view", caps: [.Clock] }
+        Dep { name: "kit", caps: [.Clock] }
+        Dep { name: "lang", caps: [.Clock] }
+        Dep { name: "app.base", caps: [.Clock] }
+        Dep { name: "app.gifs", caps: [.Clock] }
+        Dep { name: "app.media", caps: [.Clock] }
+    ]
+}

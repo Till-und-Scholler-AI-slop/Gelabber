@@ -1,0 +1,120 @@
+/// Who is online, and what others see of it.
+namespace srv.live
+
+/// The presence that this person's devices and their own choice give. `Offline` also when they
+/// chose to be invisible.
+pub fn World.presence(w: World, user: model.Id<model.User>) -> model.Presence { presence_with(w, user, w.devices().lookup(user)) }
+
+/// Everybody with a connected device, and whether one of them is in use.
+priv fn World.devices(w: World) -> Map<model.Id<model.User>, bool> {
+    let out: Map<model.Id<model.User>, bool> = Map.new()
+    for s in w.sessions { if s.conn is .Some(_) && (!s.idle || !out.contains(s.who.user)) { out.insert(s.who.user, !s.idle) } }
+    out
+}
+
+priv fn presence_with(w: World, user: model.Id<model.User>, device: Option<bool>) -> model.Presence {
+    let mode = match w.bonds.manners.get_view(user) { .Some(m) => m.mode, .None => model.Mode.Automatic }
+    let .Some(awake) = device else { return .Offline }
+    match mode {
+        .Invisible => .Offline
+        .Busy => .Busy
+        .Away => .Away
+        .Automatic => if awake { .Online } else { .Away }
+    }
+}
+
+priv fn World.shown(w: World, user: model.Id<model.User>) -> model.Shown { shown_with(w, user, w.presence(user)) }
+
+priv fn shown_with(w: World, user: model.Id<model.User>, presence: model.Presence) -> model.Shown {
+    let status: Option<model.Status> = match w.bonds.manners.get_view(user) { .Some(m) => m.status.clone(), .None => .None }
+    model.Shown { user, presence, status }
+}
+
+/// What `viewer` sees of `user`: nothing of somebody who blocks them, and the status only with the whole card.
+pub fn World.shown_to(w: World, viewer: model.Id<model.User>, user: model.Id<model.User>) -> model.Shown { cut(w, viewer, w.shown(user)) }
+
+/// The same for everybody near `viewer` and for `others`, without those of whom there is nothing to see.
+pub fn World.all_shown_to(w: World, viewer: model.Id<model.User>, others: Vec<model.Id<model.User>>) -> Vec<model.Shown> {
+    let near: Set<model.Id<model.User>> = Set.new()
+    for id in others { let _ = near.insert(id) }
+    let _ = near.insert(viewer)
+    for s in w.servers_of(viewer) { if w.servers.get_view(s.id) is .Some(c) { for id in c.members.keys_view() { let _ = near.insert(id) } } }
+    let devices = w.devices()
+    let out: Vec<model.Shown> = []
+    for id in near.items_view() {
+        if !devices.contains(id) && !w.bonds.manners.contains(id) { continue }
+        let s = cut(w, viewer, shown_with(w, id, presence_with(w, id, devices.lookup(id))))
+        if s.presence != .Offline || s.status is .Some(_) { out.push(move s) }
+    }
+    out
+}
+
+priv fn cut(w: World, viewer: model.Id<model.User>, all: model.Shown) -> model.Shown {
+    let user = all.user
+    let bond = w.bond(viewer, user)
+    model.Shown {
+        user
+        presence: if rights.sees_presence(bond) { all.presence } else { .Offline }
+        status: if rights.sees_whole_card(bond, w.doors(user)) { all.status.clone() } else { .None }
+    }
+}
+
+/// Tells `viewer` what they see of `user` now, after something between the two has changed.
+pub fn World.tell_shown(mut w: World, viewer: model.Id<model.User>, user: model.Id<model.User>) { w.tell(.User(viewer), .People(.Shown(w.shown_to(viewer, user)))) }
+
+/// Tells others about somebody whose presence or status may have changed. It tells nothing when it has not.
+pub fn World.note_presence(mut w: World, user: model.Id<model.User>) {
+    let now = w.shown(user)
+    if w.bonds.told.get_cloned(user) == .Some(now.clone()) { return }
+    w.bonds.told.insert(user, now.clone())
+    w.tell(.Whole(user), .People(.Shown(now.clone())))
+    w.tell(.Rest(user), .People(.Shown(model.Shown { user, presence: now.presence })))
+}
+
+/// The same outside of a command, when a connection came or went.
+pub fn World.announce(mut w: World, user: model.Id<model.User>) {
+    w.note_presence(user)
+    deliver(mut w)
+}
+
+/// Whether nobody has touched the device whose command runs.
+pub fn World.set_idle(mut w: World, who: Actor, idle: bool) {
+    for s in mut w.sessions { if s.conn == .Some(w.conn) && s.who == who { s.idle = idle } }
+}
+
+/// Ends what was chosen for a while, for everybody.
+pub fn World.end_choices(mut w: World, now_ms: i64) needs { sql.Db } fails { sql.Error } {
+    if now_ms < w.bonds.next_end_ms { return }
+    let ended: Vec<(model.Id<model.User>, Manners)> = []
+    let left: Vec<Manners> = []
+    w.bonds.next_end_ms = std.i64.MAX
+    w.bonds.manners.for_each { user, m =>
+        let now = m.clone()
+        if m.mode_until_ms is .Some(end) && end <= now_ms {
+            now.mode = .Automatic
+            now.mode_until_ms = .None
+        }
+        if m.status is .Some(s) && s.until_ms is .Some(end) && end <= now_ms { now.status = .None }
+        if now != m { ended.push((user, now)) } else { left.push(now) }
+    }
+    for m in left { w.bonds.note_end(m) }
+    for (user, m) in ended {
+        w.put_manners(user, m.clone())?
+        w.tell(.User(user), .People(.Mine(m.mine())))
+        w.note_presence(user)
+    }
+}
+
+pub fn Manners.mine(m: Manners) -> model.Mine { model.Mine { let_in: m.let_in, mode: m.mode, mode_until_ms: m.mode_until_ms } }
+
+/// Shows everybody on a server to somebody who just came, and them to everybody.
+pub fn World.introduce(mut w: World, user: model.Id<model.User>, server: model.Id<model.Server>) {
+    let .Some(c) = w.servers.get_view(server) else { return }
+    let devices = w.devices()
+    let there: Vec<model.Id<model.User>> = []
+    for id in c.members.keys_view() { if id != user && (devices.contains(id) || w.bonds.manners.contains(id)) { there.push(id) } }
+    for id in there {
+        w.tell_shown(user, id)
+        w.tell_shown(id, user)
+    }
+}

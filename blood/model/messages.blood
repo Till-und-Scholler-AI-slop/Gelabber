@@ -26,6 +26,7 @@ pub struct Message {
     text: str
     @std.Json(omit_empty: true)
     files: Vec<File> = []
+    cards: Vec<Card> = []
     made_ms: i64
     @std.Json(omit_empty: true)
     edited_ms: Option<i64> = .None
@@ -43,10 +44,12 @@ pub struct Message {
     reactions: Vec<Message.Reaction> = []
     @std.Json(omit_empty: true)
     pinned_ms: Option<i64> = .None
+    @std.Json(omit_empty: true)
+    poll: Option<Poll> = .None
 }
 
 /// A poll, a forwarded message or a line of the app does not change.
-pub fn Message.is_fixed(m: Message) -> bool { m.line.is_some() || m.forwarded.is_some() }
+pub fn Message.is_fixed(m: Message) -> bool { m.line.is_some() || m.forwarded.is_some() || m.poll.is_some() }
 
 /// What a message answers, as this reader may know it. `text` is one line and may hold tokens.
 @derive(Eq, Show, std.Json)
@@ -66,6 +69,8 @@ pub enum Message.Shape {
     File
     /// A line of the app.
     Line
+    /// `text` is its question.
+    Poll
     Deleted
     /// From before this reader came, where they may not read that.
     Hidden
@@ -84,7 +89,8 @@ pub enum Message.Line {
     Joined
     /// `lasted_ms` is absent for a call that nobody took.
     Call { lasted_ms: Option<i64> }
-    PollEnded { poll: Id<Message>, question: str }
+    /// `won` are the answers with the most votes: several when they tie, none when nobody voted.
+    PollEnded { poll: Id<Message>, question: str, won: Vec<str> = [] }
     GroupNamed { name: str }
     GroupAdded { by: Id<User> }
     GroupLeft
@@ -169,6 +175,8 @@ pub enum Message.Command {
     /// Files that are not in `files` go for good. Without a list all stay.
     Edit { id: Id<Message>, text: str, files: Option<Vec<Id<File>>> = .None }
     Delete { id: Id<Message> }
+    /// Takes the cards under its links away, for everybody and for good.
+    DropCards { id: Id<Message> }
     Read { room: Id<Room>, part: Message.Part }
     Forward { key: str, id: Id<Message>, room: Id<Room> }
     React { id: Id<Message>, emoji: str }
@@ -210,6 +218,8 @@ pub enum Message.Event {
     New { message: Message, key: str }
     Edited(Message)
     Deleted { room: Id<Room>, id: Id<Message> }
+    /// The cards came later than their message, or went.
+    Cards { room: Id<Room>, id: Id<Message>, cards: Vec<Card> }
     /// Somebody added a reaction, or it is gone.
     Reacted { room: Id<Room>, id: Id<Message>, emoji: str, user: Id<User>, on: bool }
     /// Nobody has this emoji under the message any more.

@@ -1,0 +1,5 @@
+/// Reads what other sites answer: the page behind a link, and the search for GIFs.
+Package {
+    name: "cards"
+    deps: [ Dep { name: "model", caps: [.Clock] } ]
+}

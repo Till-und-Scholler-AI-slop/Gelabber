@@ -10,14 +10,24 @@ pub enum Job {
     Rehash { old: str, stored: str, new: str, salt: Vec<u8> }
     /// Looks into an upload and moves it from `part` to `path`.
     Keep { part: str, path: str, claimed: str }
+    /// Makes the picture at `from` one for a profile, and keeps it at `to` as the file `id`.
+    Cut { id: i64, from: str, to: str, part: model.Profile.Part, cut: Option<model.Cut> }
     Mail { by: Office, letter: Letter }
     Ask(Fetch)
+    /// Finds out what a link in a message leads to.
+    Unfold(Link)
+    /// Asks the GIF service about one GIF and loads it.
+    Gif(GifPick)
     Push(push.Parcel)
     /// Writes texts into a folder.
     Note { folder: str, notes: Vec<Note> }
     /// Makes an archive of files, unless they are more than `most` together.
     Pack { pieces: Vec<Piece>, to: str, most: u64, at_ms: i64 }
 }
+
+/// Whether the job waits for others and not for this computer. Such jobs have threads of their own, so
+/// that nobody waits for a slow site to sign in.
+pub fn Job.is_outside(j: Job) -> bool { j is .Mail { .. } || j is .Ask(_) || j is .Unfold(_) || j is .Gif(_) }
 
 /// `Checked` and `Rehashed` name the hash they compared with, because it can change meanwhile.
 @derive(Eq, Show)
@@ -26,11 +36,14 @@ pub enum Done {
     Checked { stored: str, right: bool }
     Rehashed { stored: str, hash: Option<str> }
     Kept(Kept)
+    Cut { id: i64, kept: Kept }
     Refused(model.Refusal)
     /// None when the mail is with the mail server.
     Mailed(Option<Undelivered>)
     /// None when no answer came.
     Told(Option<Fetched>)
+    Unfolded(Unfolded)
+    Gif(GifCame)
     /// The status that the push service answered, 0 when no answer came.
     Pushed(u16)
     /// False when the disk refused.
@@ -47,8 +60,17 @@ pub fn run(job: Job, memory_kib: u32) -> Done needs { std.sys.Fs, std.sys.Random
             let hash: Option<str> = if check_password(old, stored) { .Some(hash_password(new, salt, memory_kib)) } else { .None }
             .Rehashed { stored: stored.clone(), hash }
         }
+        .Cut { id, from, to, part, cut } => {
+            let got = try cut_out(from, to, part, cut)
+            match got {
+                .Ok(kept) => .Cut { id, kept }
+                .Err(no) => .Refused(no)
+            }
+        }
         .Mail { by, letter } => .Mailed((try deliver(by, letter)).err())
         .Ask(f) => .Told(Outside.fetch(f))
+        .Unfold(l) => .Unfolded(unfold(l))
+        .Gif(p) => .Gif(pick(p))
         .Push(p) => .Pushed(deliver_push(p))
         .Note { folder, notes } => .Noted(note(folder, notes))
         .Pack { pieces, to, most, at_ms } => .Packed(pack(pieces, to, most, at_ms, WIDE))
@@ -83,10 +105,10 @@ pub layer Jobs.Inline(): Jobs needs { std.sys.Fs } {
 /// Runs a job without a network and with cheap password hashes, for a test.
 pub fn alone(job: Job) -> Done needs { std.sys.Fs } { provide { Alone, std.sys.Random.Fixed } { run(job, 64) } }
 
-/// Hands jobs to the threads that run `work`. Pushes have threads of their own, so that nobody waits to
-/// sign in while a push service is slow.
-pub layer Jobs.Threads(todo: std.sync.Channel<(u64, Job)>, pushes: std.sync.Channel<(u64, Job)>, done: std.sync.Channel<(u64, Done)>): Jobs {
-    fn submit(ticket: u64, move job: Job) { let _ = if job is .Push(_) { pushes.try_send((ticket, move job)) } else { todo.try_send((ticket, move job)) } }
+/// Hands jobs to the threads that run `work`: those that wait for other servers through `far`, and pushes, of
+/// which there can be many at once, through `pushes`.
+pub layer Jobs.Threads(todo: std.sync.Channel<(u64, Job)>, far: std.sync.Channel<(u64, Job)>, pushes: std.sync.Channel<(u64, Job)>, done: std.sync.Channel<(u64, Done)>): Jobs {
+    fn submit(ticket: u64, move job: Job) { let _ = if job is .Push(_) { pushes.try_send((ticket, move job)) } else if job.is_outside() { far.try_send((ticket, move job)) } else { todo.try_send((ticket, move job)) } }
     fn finished() -> Option<(u64, Done)> { done.try_recv().ok() }
 }
 

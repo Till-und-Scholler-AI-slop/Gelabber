@@ -1,0 +1,284 @@
+/// Friends, blocks, presence and status, for the client.
+namespace app.people
+
+/// What the page of friends shows.
+@derive(Copy, Eq, Show)
+pub enum Tab { Online, All, Pending, Add }
+
+pub const TABS: [Tab; 4] = [.Online, .All, .Pending, .Add]
+
+/// The one form that is open.
+@derive(Eq, Show)
+pub enum Form {
+    None
+    Nick { user: model.Id<model.User>, text: str }
+    /// `end` counts in `status_ends`.
+    Status { emoji: str, text: str, end: u64 }
+}
+
+pub struct State {
+    /// None until somebody picks one: then it is `Online` when a friend is there.
+    tab: Option<Tab> = .None
+    search: str = ""
+    /// A name or a code on the page that adds a friend.
+    whom: str = ""
+    busy: bool = false
+    wrong: Option<model.Refusal> = .None
+    /// The own friend code, once the server has told it.
+    code: str = ""
+    form: Form = .None
+    /// The privacy settings that are on their way, in the order of their commands.
+    letting: Vec<str> = []
+    edit: Edit = Edit {}
+    /// The cards that were opened, as the server last told them.
+    cards: Map<model.Id<model.User>, Kept> = Map.new()
+    /// The picture of a card that is shown large.
+    large: Option<model.Id<model.User>> = .None
+}
+
+@derive(Eq, Show)
+pub enum Msg {
+    Tab(Tab)
+    Search { text: str }
+    Whom { text: str }
+    Ask
+    /// From a menu or a card.
+    AskUser(model.Id<model.User>)
+    Answer { user: model.Id<model.User>, yes: bool }
+    Withdraw(model.Id<model.User>)
+    Part(model.Id<model.User>)
+    Block(model.Id<model.User>)
+    Unblock(model.Id<model.User>)
+    Write(model.Id<model.User>)
+    Open(Form)
+    Shut
+    Text { text: str }
+    Emoji { text: str }
+    End(u64)
+    Save
+    ClearStatus
+    CopyCode
+    CopyLink
+    CopyName(model.Id<model.User>)
+    NewCode
+    /// For how many minutes; 0 until it is changed.
+    Mode { mode: model.Mode, minutes: i64 }
+    LetRequests
+    LetFriends(u64)
+    LetCard
+    Edit(Change)
+    Enlarge(model.Id<model.User>)
+    Unlarge
+    /// Goes to a server that both are on.
+    Visit(model.Id<model.Server>)
+}
+
+impl view.Typed for Msg {
+    fn with_text(move m: Msg, text: str) -> Msg {
+        match m {
+            .Search { .. } => .Search { text: text.clone() }
+            .Whom { .. } => .Whom { text: text.clone() }
+            .Text { .. } => .Text { text: text.clone() }
+            .Emoji { .. } => .Emoji { text: text.clone() }
+            .Edit(x) => .Edit(view.Typed.with_text(x.clone(), text))
+            _ => m
+        }
+    }
+}
+
+/// How long a presence can hold, in minutes; 0 until it is changed.
+pub const MODE_ENDS: [i64; 7] = [0, 15, 60, 180, 480, 1440, 4320]
+pub const LET_FRIENDS: [model.FriendsFrom; 4] = [.Everyone, .Servers, .Code, .Nobody]
+const MINUTE_MS: i64 = 60_000
+const DAY_MS: i64 = 86_400_000
+/// A link that adds a friend has this path, and the code after it.
+const LINK: str = "/friend/"
+
+/// The ends to choose from for a status. `Kept` is the one it has already.
+@derive(Copy, Eq, Show)
+pub enum End { Kept(i64), Today, Minutes(i64), Never }
+
+pub fn status_ends(c: app.base.Core) -> Vec<End> {
+    let out: Vec<End> = []
+    if c.social.status(c.me) is .Some(s) && s.until_ms is .Some(at) { out.push(.Kept(at)) }
+    out.append_cloned([End.Today, .Minutes(15), .Minutes(60), .Minutes(180), .Minutes(480), .Minutes(1440), .Minutes(4320), .Never])
+    out
+}
+
+fn end_ms(c: app.base.Core, e: End) -> Option<i64> {
+    match e {
+        .Kept(at) => .Some(at)
+        .Today => .Some(c.now_ms + (DAY_MS - (c.now_ms + c.zone_min * MINUTE_MS) % DAY_MS))
+        .Minutes(n) => .Some(c.now_ms + n * MINUTE_MS)
+        .Never => .None
+    }
+}
+
+/// The tab that is open. Without a choice it is the one with somebody in it.
+pub fn State.shown_tab(s: State, c: app.base.Core) -> Tab {
+    if s.tab is .Some(t) { return t }
+    if c.social.friends.any({ f => c.social.presence(f.user) != .Offline }) { .Online } else { .All }
+}
+
+/// Friend requests that wait for an answer of this person.
+pub fn waiting(c: app.base.Core) -> u64 {
+    let n: u64 = 0
+    for a in c.social.asks { if !a.mine { n += 1 } }
+    n
+}
+
+pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
+    match move m {
+        .Tab(t) => {
+            s.tab = .Some(t)
+            s.wrong = .None
+            if t is .Add && s.code.is_empty() { c.ask(.People(.Code { fresh: false })) }
+        }
+        .Search { text } => s.search = move text
+        .Whom { text } => {
+            s.whom = move text
+            s.wrong = .None
+        }
+        .Ask => {
+            if s.busy { return }
+            let typed = s.whom.trim()
+            if typed.is_empty() {
+                s.wrong = .Some(.Bad { field: .Username, why: .Empty })
+                return
+            }
+            s.busy = true
+            s.wrong = .None
+            c.ask(.People(.Ask(whom(typed))))
+        }
+        .AskUser(user) => c.ask(.People(.Ask(.User(user))))
+        .Answer { user, yes } => c.ask(.People(.Answer { user, yes }))
+        .Withdraw(user) => c.ask(.People(.Withdraw { user }))
+        .Part(user) => c.ask(.People(.Part { user }))
+        .Block(user) => c.ask(.People(.Block { user }))
+        .Unblock(user) => c.ask(.People(.Unblock { user }))
+        .Write(user) => c.ask(.Talk(.Open { user }))
+        .Open(f) => {
+            s.wrong = .None
+            s.form = move f
+        }
+        .Shut => s.form = .None
+        .Text { text } => {
+            s.wrong = .None
+            match s.form {
+                .Nick { user, .. } => s.form = .Nick { user, text: move text }
+                .Status { emoji, end, .. } => s.form = .Status { emoji: emoji.clone(), text: move text, end }
+                .None => {}
+            }
+        }
+        .Emoji { text } => { if s.form is .Status { text: words, end, .. } { s.form = .Status { emoji: move text, text: words.clone(), end } } }
+        .End(n) => { if s.form is .Status { emoji, text, .. } { s.form = .Status { emoji: emoji.clone(), text: text.clone(), end: n } } }
+        .Save => save(mut s, mut c)
+        .ClearStatus => {
+            s.form = .None
+            c.ask(.People(.Status(.None)))
+        }
+        .CopyCode => copy(s.code, mut c)
+        .CopyLink => copy(link(c, s.code), mut c)
+        .CopyName(user) => { if c.people.get_view(user) is .Some(u) { copy(u.username.clone(), mut c) } }
+        .NewCode => c.ask(.People(.Code { fresh: true }))
+        .Mode { mode, minutes } => c.ask(.People(.Mode { mode, until_ms: if minutes == 0 { .None } else { .Some(c.now_ms + minutes * MINUTE_MS) } }))
+        .Edit(x) => change(mut s.edit, move x, mut c)
+        .Enlarge(id) => s.large = .Some(id)
+        .Unlarge => s.large = .None
+        .Visit(server) => c.go(.Server(server))
+        .LetRequests => let_in(mut s, 0, model.LetIn { message_requests: !c.social.mine.let_in.message_requests, ..c.social.mine.let_in }, mut c)
+        .LetFriends(n) => let_in(mut s, 2, model.LetIn { friends_from: LET_FRIENDS[n], ..c.social.mine.let_in }, mut c)
+        .LetCard => let_in(mut s, 1, model.LetIn { card_for_friends: !c.social.mine.let_in.card_for_friends, ..c.social.mine.let_in }, mut c)
+    }
+}
+
+/// A username has neither a dash nor capital letters, so a name of eight letters does not read as a code.
+fn whom(typed: str) -> model.Whom {
+    let coded = typed.contains("-") || typed != std.text.lower(typed)
+    if coded && model.clean_code(typed) is .Some(code) { .Code(code) } else { .Name(typed.clone()) }
+}
+
+/// The address that opens the page for a new friend with the code filled in.
+pub fn link(c: app.base.Core, code: str) -> str { "${c.public}$LINK$code" }
+
+/// `which` is the control that changed. It moves when the event of the server says so.
+fn let_in(mut s: State, which: u64, now: model.LetIn, mut c: app.base.Core) {
+    s.letting.push(LET_KEYS[which].clone())
+    c.ask(.People(.LetIn(now)))
+}
+
+fn copy(text: str, mut c: app.base.Core) {
+    c.fx.push(.Copy { text: text.clone() })
+    c.say(c.t(lang.COPIED))
+}
+
+fn save(mut s: State, mut c: app.base.Core) {
+    let old = std.mem.replace(mut s.form, .None)
+    let wrong: Option<model.Refusal> = match old {
+        .None => .None
+        .Nick { user, text } => {
+            let name = text.trim()
+            let no: Option<model.Refusal> = if name.is_empty() { .None } else { (try model.check_line(.Name, name, model.NICK_MOST)).err() }
+            if no is .None { c.ask(.People(.Nick { user, name: name.clone() })) }
+            no
+        }
+        .Status { emoji, text, end } => {
+            let status = model.Status { emoji: emoji.clone(), text: text.clone(), until_ms: end_ms(c, status_ends(c)[end]) }
+            let checked = try status.clean(c.now_ms)
+            match checked {
+                .Err(no) => .Some(no.clone())
+                .Ok(clean) => {
+                    c.ask(.People(.Status(clean.clone())))
+                    .None
+                }
+            }
+        }
+    }
+    if wrong is .Some(_) {
+        s.form = move old
+        s.wrong = move wrong
+    }
+}
+
+pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
+    if hear_profile(mut s, news, mut c) { return }
+    if news is .Went | .Started { went_profile(mut s, mut c) }
+    match news {
+        .Started | .Went => {
+            // A link brings the code; nobody has to come back to its address.
+            let .Friend { code } = c.place.clone() else { return }
+            c.turn(.Friends)
+            update(mut s, .Tab(.Add), mut c)
+            s.whom = model.clean_code(code) ?? code
+        }
+        .AddFriend => {
+            c.go(.Friends)
+            update(mut s, .Tab(.Add), mut c)
+        }
+        .Yes { command: .People(.Ask(_)), reply: .People(.Asked { user, friends }) } => {
+            s.busy = false
+            s.whom = ""
+            c.say(if friends { lang.people.friends_now(c.language, c.person(user)) } else { lang.people.asked(c.language, c.person(user)) })
+        }
+        .Yes { reply: .People(.Code(code)), .. } => s.code = code.clone()
+        .Yes { command: .People(.LetIn(_)), .. } => { if s.letting.try_remove(0) is .Some(key) { c.done(key) } }
+        .No { command: .People(.LetIn(_)), refusal } => {
+            let _ = s.letting.try_remove(0)
+            c.fault(lang.refusal(c.language, refusal))
+        }
+        .Yes { command: .People(.Block { user }), .. } => c.say(lang.people.blocked(c.language, c.person(user)))
+        .No { command: .People(.Ask(whom)), refusal } => {
+            // Eight small letters can be both, and names come first.
+            let code: Option<str> = if whom is .Name(typed) && refusal is .Missing { model.clean_code(typed) } else { .None }
+            if code is .Some(x) { return c.ask(.People(.Ask(.Code(x)))) }
+            s.busy = false
+            if whom is .User(_) { c.fault(lang.refusal(c.language, refusal)) } else { s.wrong = .Some(refusal.clone()) }
+        }
+        // Somebody else was faster; the event says how it stands now.
+        .No { command: .People(cmd), refusal } => { if !(refusal is .Missing) || !(cmd is .Answer { .. } | .Withdraw { .. } | .Part { .. } | .Unblock { .. }) { c.fault(lang.refusal(c.language, refusal)) } }
+        .Event(.People(.Asked { ask, loud: true, .. })) => c.say(lang.people.wants(c.language, c.person(ask.user)))
+        .Event(.People(.Befriended { friend, loud: true, .. })) => c.say(lang.people.friends_now(c.language, c.person(friend.user)))
+        .SignedOut => s = State {}
+        _ => {}
+    }
+}

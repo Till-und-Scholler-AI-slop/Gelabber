@@ -13,7 +13,7 @@ priv fn ask(mut s: srv.live.Stage, who: srv.live.Actor, cmd: model.Report.Comman
 
 /// Till owns the server, Rafi moderates it, Eva is a member.
 priv fn staffed() -> srv.live.Stage needs { sql.Db, sql.sqlite.Sqlite, std.sys.Clock, std.sys.Random } fails { sql.Error, store.Mismatch, std.json.Bad } {
-    let s = srv.live.Stage.open([srv.post.tables(), tables()])?
+    let s = srv.live.Stage.open([srv.post.tables(), srv.links.tables(), tables()])?
     let (rafi, eva, server) = (s.rafi.clone(), s.eva.clone(), s.server)
     let _ = s.role("Mods", [.ModerateMembers], [rafi.clone()])?
     s.world.act<()>(.None) { mut w => w.put_member(server, eva.user, srv.live.now_ms())? }?

@@ -1,0 +1,26 @@
+namespace app.talks
+
+const ROW: kit.Style = kit.Style { row: true, w: .Fill, min_h: 48, pad: kit.Pad { t: 0, r: 4, b: 0, l: 0 }, gap: 4, align: .Center, radius: .Md, hover: kit.OVER }
+
+pub fn looks() -> Vec<kit.Look> { [
+    kit.Look { name: "talks-places", is: kit.Style { w: .Fill, gap: 2, pad: kit.sides(0, 8) } }
+    kit.Look { name: "talks-none", is: kit.Style { w: .Fill, pad: kit.sides(8, 8), text: .Body, ink: .Muted } }
+    kit.Look { name: "talk-row", is: ROW }
+    kit.Look { name: "talk-here", is: kit.Style { bg: .Selected, hover: kit.Paint {}, ..ROW } }
+    kit.Look { name: "talk-open", is: kit.Style { row: true, w: .Fill, h: .Px(48), pad: kit.sides(8, 0), gap: 8, align: .Center, radius: .Md } }
+    kit.Look { name: "talk-top", is: kit.Style { row: true, w: .Fill, gap: 4, align: .Center } }
+    kit.Look { name: "talk-name", is: kit.Style { w: .Fill, text: .Body, ink: .Text, cut: true } }
+    kit.Look { name: "talk-name-new", is: kit.Style { w: .Fill, text: .Body, strong: true, ink: .Text, cut: true } }
+    kit.Look { name: "talk-time", is: kit.Style { text: .Small, ink: .Muted } }
+    kit.Look { name: "talk-line", is: kit.Style { w: .Fill, text: .Small, ink: .Muted, cut: true } }
+    kit.Look { name: "talk-more", is: kit.Style { reveal: true } }
+    kit.Look { name: "talk-foot", is: kit.Style { row: true, wrap: true, w: .Fill, pad: kit.all(16), gap: 8, align: .Center } }
+    kit.Look { name: "talk-foot-text", is: kit.Style { w: .Fill, text: .Body, ink: .Muted } }
+    kit.Look { name: "talk-above", is: kit.Style { row: true, w: .Fill, pad: kit.sides(16, 4), gap: 8, align: .Center } }
+    kit.Look { name: "request", is: kit.Style { w: .Fill, pad: kit.all(12), gap: 8, radius: .Lg, line: .Outline } }
+    kit.Look { name: "request-text", is: kit.Style { w: .Fill, text: .Body, ink: .Text } }
+    kit.Look { name: "pick", is: kit.Style { row: true, w: .Fill, h: .Px(44), pad: kit.sides(8, 0), gap: 8, align: .Center, radius: .Md, hover: kit.OVER, pressed: kit.DOWN } }
+    kit.Look { name: "talks-find", is: kit.Style { w: .Fill } }
+    kit.Look { name: "choose-list", is: kit.Style { w: .Fill, max_h: 320, scroll: true } }
+    kit.Look { name: "pick-chips", is: kit.Style { row: true, wrap: true, w: .Fill, gap: 4 } }
+] }

@@ -11,6 +11,12 @@ priv const DROPPED: i64 = 2
 priv const PUBLIC: i64 = 3
 /// Given to the operators. They and its owner see it.
 priv const KEPT: i64 = 4
+/// A picture that stood for a person before. Only they see it.
+priv const WORN: i64 = 5
+/// The banner of a card. Whoever sees the card sees it.
+priv const BANNER: i64 = 6
+/// It waits in a message that goes out later.
+priv const HELD: i64 = 7
 
 /// Which list of a conversation shows a file.
 priv const PICTURE: i64 = 1
@@ -27,11 +33,16 @@ pub struct Held {
     room: Option<model.Id<model.Room>>
     message: Option<model.Id<model.Message>>
     public: bool
+    banner: bool = false
     kept: bool
 }
 
 priv fn held_of(r: FileRow) -> Held {
-    Held { file: file_of(r), small_mime: r.small_mime.clone(), owner: r.owner, body: r.body, room: r.room, message: r.message, public: r.state == PUBLIC, kept: r.state == KEPT }
+    let about = file_of(r)
+    Held {
+        file: about, small_mime: r.small_mime.clone(), owner: r.owner, body: r.body, room: r.room, message: r.message
+        public: r.state == PUBLIC, banner: r.state == BANNER, kept: r.state == KEPT
+    }
 }
 
 @derive(sql.Row)
@@ -50,6 +61,7 @@ priv struct FileRow {
     colour: Option<i64>
     voice_ms: Option<i64>
     bars: str
+    gif: str
     owner: model.Id<model.User>
     body: model.Id<model.File>
     state: i64
@@ -61,11 +73,11 @@ priv struct FileRow {
 priv fn file_of(r: FileRow) -> model.File {
     model.File {
         id: r.id, name: r.name.clone(), mime: r.mime.clone(), size: r.size, width: r.width, height: r.height, alt: r.alt.clone(), spoiler: r.spoiler, moves: r.moves
-        small: r.small.to_u8(), colour: r.colour.map({ move c => c.to_u32() }), voice: if r.voice_ms is .Some(ms) { .Some(model.Voice { ms, bars: r.bars.clone() }) } else { .None }
+        small: r.small.to_u8(), colour: r.colour.map({ move c => c.to_u32() }), voice: if r.voice_ms is .Some(ms) { .Some(model.Voice { ms, bars: r.bars.clone() }) } else { .None }, gif: r.gif.clone()
     }
 }
 
-priv fn columns() -> sql.Query { sql"id, name, mime, size, width, height, alt, spoiler, moves, small, small_mime, colour, voice_ms, bars, owner, body, state, room, message, pos" }
+priv fn columns() -> sql.Query { sql"id, name, mime, size, width, height, alt, spoiler, moves, small, small_mime, colour, voice_ms, bars, gif, owner, body, state, room, message, pos" }
 
 /// `small_mime` is the type of its smaller versions.
 pub fn add_file(f: model.File, owner: model.Id<model.User>, now_ms: i64, small_mime: str = "") needs { sql.Db } fails { sql.Error } { put_file(f, small_mime, owner, f.id, now_ms)? }
@@ -74,7 +86,7 @@ priv fn put_file(f: model.File, small_mime: str, owner: model.Id<model.User>, bo
     let (ms, bars): (Option<i64>, str) = match f.voice { .Some(v) => (.Some(v.ms), v.bars.clone()), .None => (.None, "") }
     let colour: Option<i64> = f.colour.map({ move c => c.to_i64() })
     let shown = if f.voice.is_none() && f.width > 0 && (f.mime.starts_with("image/") || f.mime.starts_with("video/")) { PICTURE } else { OTHER }
-    let _ = sql"INSERT INTO files(id, owner, name, mime, size, width, height, alt, spoiler, moves, small, small_mime, colour, voice_ms, bars, shown, body, state, at_ms) VALUES(${f.id}, $owner, ${f.name}, ${f.mime}, ${f.size}, ${f.width}, ${f.height}, ${f.alt}, ${f.spoiler}, ${f.moves}, ${f.small.to_i64()}, $small_mime, $colour, $ms, $bars, $shown, $body, $FREE, $now_ms)".exec()?
+    let _ = sql"INSERT INTO files(id, owner, name, mime, size, width, height, alt, spoiler, moves, small, small_mime, colour, voice_ms, bars, gif, shown, body, state, at_ms) VALUES(${f.id}, $owner, ${f.name}, ${f.mime}, ${f.size}, ${f.width}, ${f.height}, ${f.alt}, ${f.spoiler}, ${f.moves}, ${f.small.to_i64()}, $small_mime, $colour, $ms, $bars, ${f.gif}, $shown, $body, $FREE, $now_ms)".exec()?
 }
 
 pub fn find_file(id: model.Id<model.File>) -> Option<Held> needs { sql.Db } fails { sql.Error } {
@@ -103,14 +115,17 @@ pub fn attach(message: model.Id<model.Message>, room: model.Id<model.Room>, owne
     out
 }
 
-/// Gives a message copies of the files of another one, for forwarding. The bytes stay where they are, and
-/// go when the last message with them is gone. `ids` are new, one for each file.
-pub fn attach_copies(from: Vec<model.File>, ids: Vec<model.Id<model.File>>, message: model.Id<model.Message>, room: model.Id<model.Room>, owner: model.Id<model.User>, now_ms: i64) -> Vec<model.File> needs { sql.Db } fails { sql.Error, model.Refusal } {
-    for i in 0..from.len() {
-        let .Some(held) = find_file(from[i].id)? else { fail .Missing }
-        put_file(model.File { id: ids[i], ..held.file.clone() }, held.small_mime, owner, held.body, now_ms)?
-    }
-    attach(message, room, owner, ids)?
+/// Gives `owner` a file of their own with the same bytes, to send once. The bytes go when the last file
+/// that has them is gone.
+pub fn copy_file(from: model.Id<model.File>, to: model.Id<model.File>, owner: model.Id<model.User>, now_ms: i64) needs { sql.Db } fails { sql.Error, model.Refusal } {
+    let .Some(held) = find_file(from)? else { fail .Missing }
+    put_file(model.File { id: to, ..held.file.clone() }, held.small_mime, owner, held.body, now_ms)?
+}
+
+/// A file with this GIF, whosever it is.
+pub fn find_gif(slug: str) -> Option<Held> needs { sql.Db } fails { sql.Error } {
+    let id = sql"SELECT id FROM files WHERE gif = $slug AND gif <> '' AND state <> $DROPPED LIMIT 1".scalar_opt<i64>()?
+    if id is .Some(n) { find_file(model.Id<model.File> { n })? } else { .None }
 }
 
 /// Makes a picture the one of a person, a server or whatever else everybody may see. False when the owner has no such picture.
@@ -118,6 +133,17 @@ pub fn publish(id: model.Id<model.File>, owner: model.Id<model.User>) -> bool ne
     let .Some(held) = find_file(id)? else { return false }
     if held.owner != owner || held.room.is_some() || held.public || held.file.width == 0 || !held.file.mime.starts_with("image/") { return false }
     sql"UPDATE files SET state = $PUBLIC WHERE id = $id AND state = $FREE".exec()? == 1
+}
+
+/// Makes a fresh upload the banner of its owner.
+pub fn publish_banner(id: model.Id<model.File>, owner: model.Id<model.User>) needs { sql.Db } fails { sql.Error } {
+    let _ = sql"UPDATE files SET state = $BANNER WHERE id = $id AND owner = $owner AND state = $FREE".exec()?
+}
+
+/// Takes a picture back from everybody but its owner, or gives it to everybody again.
+pub fn put_away(id: model.Id<model.File>, away: bool) needs { sql.Db } fails { sql.Error } {
+    let (from, to) = if away { (PUBLIC, WORN) } else { (WORN, PUBLIC) }
+    let _ = sql"UPDATE files SET state = $to WHERE id = $id AND state = $from".exec()?
 }
 
 /// Gives a file to the operators. None when the owner has no such file.
@@ -184,6 +210,19 @@ priv const UNUSED_AT_ONCE: i64 = 200
 
 pub fn forget_file(id: model.Id<model.File>) needs { sql.Db } fails { sql.Error } {
     let _ = sql"DELETE FROM files WHERE id = $id".exec()?
+}
+
+/// Uploads that wait in a message for later. The clean-up leaves them alone.
+pub fn hold_files(owner: model.Id<model.User>, which: Vec<model.Id<model.File>>) needs { sql.Db } fails { sql.Error, model.Refusal } {
+    for id in which {
+        let taken = sql"UPDATE files SET state = $HELD WHERE id = $id AND owner = $owner AND state = $FREE".exec()?
+        if taken != 1 { fail .Bad { field: .Files, why: .Wrong } }
+    }
+}
+
+/// Lets them be attached to a message, or go.
+pub fn release_files(which: Vec<model.Id<model.File>>) needs { sql.Db } fails { sql.Error } {
+    for id in which { let _ = sql"UPDATE files SET state = $FREE WHERE id = $id AND state = $HELD".exec()? }
 }
 
 /// Whether the bytes of this file still belong to one that the database knows.

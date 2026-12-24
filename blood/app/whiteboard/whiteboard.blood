@@ -1,0 +1,692 @@
+/// The open board: the drawings that the server has, what this person does before the server says yes,
+/// and what of all that can be undone.
+namespace app.whiteboard
+
+/// What the server has. `rev` changes with every change of the drawing.
+struct Item { d: model.Drawing, rev: u64 }
+
+/// Something that shows already and that the server has not answered yet.
+enum Wait {
+    New { key: str, shape: model.Drawing.Shape }
+    Change { id: model.Id<model.Drawing>, shape: model.Drawing.Shape }
+    Gone { ids: Vec<model.Id<model.Drawing>> }
+    Back { drawings: Vec<model.Drawing> }
+}
+
+/// How one step of this person is taken back.
+enum Undo {
+    /// Erases what is new. It has no id before the server's answer; pressed until then, it is erased as
+    /// soon as it has one.
+    New { key: str, id: Option<model.Id<model.Drawing>>, early: bool }
+    Gone { drawings: Vec<model.Drawing> }
+    /// `keys` when the arrow keys moved a note: many of them in a row are one step.
+    Change { id: model.Id<model.Drawing>, shape: model.Drawing.Shape, keys: bool }
+}
+
+@derive(Copy, Eq, Show)
+pub enum Tool { Move, Pen, Note, Rectangle, Arrow, Eraser }
+
+const UNDO_MOST: u64 = 50
+
+/// What the pressed pointer is doing.
+enum Hand {
+    None
+    Pan
+    Line { points: Vec<i32> }
+    Span { from: model.Drawing.Spot, to: model.Drawing.Spot }
+    Carry { id: model.Id<model.Drawing>, by: model.Drawing.Spot, to: model.Drawing.Spot, moved: bool }
+    Rub { ids: Vec<model.Id<model.Drawing>> }
+}
+
+/// The note that is being written. `id` is none for a new one.
+struct Writing { id: Option<model.Id<model.Drawing>>, colour: model.Drawing.Colour, at: model.Drawing.Spot, text: str }
+
+@derive(Copy, Eq)
+enum Phase { Loading, Ready, Failed }
+
+@derive(Copy)
+struct Pointer { at: model.Drawing.Spot, until_ms: i64 }
+
+pub struct State {
+    server: Option<model.Id<model.Server>> = .None
+    all: Vec<Item> = []
+    phase: Phase = .Loading
+    /// The page that is on its way starts after this drawing.
+    after: Option<model.Id<model.Drawing>> = .None
+    /// The server said that nothing more fits.
+    full: bool = false
+    waits: Vec<Wait> = []
+    undo: Vec<Undo> = []
+    tool: Tool = .Move
+    colour: model.Drawing.Colour = .Text
+    size: model.Drawing.Size = .Medium
+    lens: Lens = Lens {}
+    w: i32 = 0
+    h: i32 = 0
+    /// Everything was brought into view once.
+    fitted: bool = false
+    hand: Hand = .None
+    /// Where the pressed pointer was last, on the canvas.
+    at: model.Drawing.Spot = model.Drawing.Spot { x: 0, y: 0 }
+    writing: Option<Writing> = .None
+    /// The note pressed last, and when: a second press soon after opens it.
+    pressed: Option<(model.Id<model.Drawing>, i64)> = .None
+    pointers: Map<model.Id<model.User>, Pointer> = Map.new()
+    /// The own pointer: where it is, what the server was told last, and when it may hear again.
+    mine: Option<model.Drawing.Spot> = .None
+    told: Option<model.Drawing.Spot> = .None
+    next_ms: i64 = 0
+    rev: u64 = 0
+}
+
+@derive(Eq, Show)
+pub enum Msg {
+    Pen { text: str }
+    Tool(Tool)
+    Colour(model.Drawing.Colour)
+    Size(model.Drawing.Size)
+    Undo
+    Zoom { up: bool }
+    Whole
+    Fit
+    Clear
+    Retry
+    Write { text: str }
+    Save
+    Cancel
+    Edit(model.Id<model.Drawing>)
+    Key { id: model.Id<model.Drawing>, key: str }
+}
+
+impl view.Typed for Msg {
+    fn with_text(move m: Msg, text: str) -> Msg {
+        match m { .Pen { .. } => .Pen { text: text.clone() }, .Write { .. } => .Write { text: text.clone() }, .Key { id, .. } => .Key { id, key: text.clone() }, _ => m }
+    }
+}
+
+const POINT: str = "board.point"
+const LOOK: str = "board.look"
+/// Two presses on a note within this time open it.
+const TWICE_MS: i64 = 400
+/// Pixels: how far the pointer moves until a stroke gets another point, a note follows, or a press was a drag.
+const NEAR: i32 = 2
+/// Pixels around the eraser.
+const REACH: f64 = 8.0
+
+/// Why this person cannot draw here.
+fn barred(s: State, c: app.base.Core) -> Option<model.Refusal> {
+    let .Some(server) = s.server else { return .Some(.Missing) }
+    let .Some(m) = c.mine(server) else { return .Some(.Missing) }
+    let done = try m.check(.Draw, c.now_ms)
+    done.err()
+}
+
+fn manages(s: State, c: app.base.Core) -> bool { match s.server { .Some(id) => c.can(id, .Manage), .None => false } }
+
+fn is_full(s: State) -> bool { s.full || s.all.len().to_i64() + s.waits.filter({ w => w is .New { .. } }).len().to_i64() >= model.DRAWINGS_MOST }
+
+fn place_in(s: State, id: model.Id<model.Drawing>) -> Option<u64> {
+    let lo: u64 = 0
+    let hi = s.all.len()
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        if s.all[mid].d.id.n < id.n { lo = mid + 1 } else { hi = mid }
+    }
+    if lo < s.all.len() && s.all[lo].d.id == id { .Some(lo) } else { .None }
+}
+
+/// A drawing as it looks now, with a change that is still on its way.
+fn now_of(s: State, id: model.Id<model.Drawing>) -> Option<model.Drawing> {
+    let .Some(i) = place_in(s, id) else { return .None }
+    let d = s.all[i].d.clone()
+    for w in s.waits { if w is .Change { id: of, shape } && of == id { d.shape = shape.clone() } }
+    .Some(d)
+}
+
+fn hidden(s: State) -> Set<i64> {
+    let out: Set<i64> = Set.new()
+    for w in s.waits { if w is .Gone { ids } { for id in ids { let _ = out.insert(id.n) } } }
+    if s.hand is .Rub { ids } { for id in ids { let _ = out.insert(id.n) } }
+    if s.writing is .Some(w) && w.id is .Some(id) { let _ = out.insert(id.n) }
+    out
+}
+
+/// Whether a note is this person's own and can be changed.
+fn own_note(s: State, c: app.base.Core, id: model.Id<model.Drawing>) -> Option<model.Drawing> {
+    let .Some(d) = now_of(s, id) else { return .None }
+    if d.by == c.me && d.shape is .Note { .. } && barred(s, c) is .None { .Some(d) } else { .None }
+}
+
+fn put(mut s: State, d: model.Drawing) {
+    s.rev += 1
+    if place_in(s, d.id) is .Some(i) {
+        s.all[i] = Item { d: d.clone(), rev: s.rev }
+        return
+    }
+    let last = s.all.is_empty() || s.all[s.all.len() - 1].d.id.n < d.id.n
+    s.all.push(Item { d: d.clone(), rev: s.rev })
+    if !last { s.all.sort_by { a, b => a.d.id.cmp(b.d.id) } }
+}
+
+fn drop(mut s: State, ids: Vec<model.Id<model.Drawing>>) {
+    let gone: Set<i64> = Set.new()
+    for id in ids { let _ = gone.insert(id.n) }
+    s.all.retain { x => !gone.contains(x.d.id.n) }
+    s.full = false
+}
+
+pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
+    // Whoever does something else has finished writing.
+    if s.writing is .Some(_) && !(m is .Write { .. } | .Pen { .. } | .Cancel | .Zoom { .. } | .Whole | .Fit) && !finish(mut s, mut c) { return }
+    match m {
+        .Pen { text } => if view.Pen.of(text) is .Some(p) { pen(mut s, p, mut c) }
+        .Tool(t) => {
+            if t is .Note && s.tool is .Note { note_at(mut s, s.lens.under(s.w / 2 - 100, s.h / 2 - 40), mut c) } else { s.tool = t }
+        }
+        .Colour(x) => {
+            s.colour = x
+            if s.tool is .Move | .Eraser { s.tool = .Pen }
+        }
+        .Size(x) => {
+            s.size = x
+            if !(s.tool is .Rectangle | .Arrow) { s.tool = .Pen }
+        }
+        .Undo => undo(mut s, mut c)
+        .Zoom { up } => s.lens = s.lens.zoomed(s.w.to_f64() / 2.0, s.h.to_f64() / 2.0, s.lens.step(up))
+        .Whole => s.lens = s.lens.zoomed(s.w.to_f64() / 2.0, s.h.to_f64() / 2.0, 1.0)
+        .Fit => show_all(mut s)
+        .Clear => if s.server is .Some(server) { c.ask(.Drawing(.Clear { server })) }
+        .Retry => if s.server is .Some(server) { open(mut s, server, mut c) }
+        .Write { text } => if s.writing is .Some(w) { s.writing = .Some(Writing { text: text.clone(), ..w.clone() }) }
+        .Save => {}
+        .Cancel => s.writing = .None
+        .Edit(id) => write(mut s, id, c)
+        .Key { id, key } => key_on(mut s, id, key, mut c)
+    }
+}
+
+fn show_all(mut s: State) {
+    let around: Option<Box> = .None
+    let hide = hidden(s)
+    for x in s.all {
+        if hide.contains(x.d.id.n) { continue }
+        let b = box_of(x.d.shape).wider(width_of(x.d.shape) / 2)
+        around = .Some(match around { .Some(a) => a.with(b), .None => b })
+    }
+    s.lens = fit(around, s.w.to_f64(), s.h.to_f64())
+}
+
+// ---- doing things ---------------------------------------------------------------------------
+
+fn remember(mut s: State, move u: Undo) {
+    if s.undo.len() >= UNDO_MOST { let _ = s.undo.try_remove(0) }
+    s.undo.push(move u)
+}
+
+fn draw_new(mut s: State, shape: model.Drawing.Shape, mut c: app.base.Core) {
+    let .Some(server) = s.server else { return }
+    let key = c.key()
+    s.waits.push(.New { key: key.clone(), shape: shape.clone() })
+    remember(mut s, .New { key: key.clone(), id: .None, early: false })
+    c.ask(.Drawing(.Draw { key, server, shape: shape.clone() }))
+}
+
+fn change(mut s: State, id: model.Id<model.Drawing>, shape: model.Drawing.Shape, mut c: app.base.Core) {
+    s.waits.push(.Change { id, shape: shape.clone() })
+    s.rev += 1
+    c.ask(.Drawing(.Change { id, shape: shape.clone() }))
+}
+
+fn erase(mut s: State, ids: Vec<model.Id<model.Drawing>>, mut c: app.base.Core) {
+    let .Some(server) = s.server else { return }
+    let i: u64 = 0
+    while i < ids.len() {
+        let some = ids.slice(i, std.num.min(i + model.ERASE_MOST, ids.len()))
+        s.waits.push(.Gone { ids: some.clone() })
+        c.ask(.Drawing(.Erase { server, ids: some }))
+        i += model.ERASE_MOST
+    }
+}
+
+/// Erases, and remembers what of it this person can bring back: only what is their own.
+fn rub_out(mut s: State, ids: Vec<model.Id<model.Drawing>>, mut c: app.base.Core) {
+    if ids.is_empty() { return }
+    let mine: Vec<model.Drawing> = []
+    for id in ids { if now_of(s, id) is .Some(d) && d.by == c.me { mine.push(d.clone()) } }
+    if !mine.is_empty() { remember(mut s, .Gone { drawings: mine }) }
+    erase(mut s, ids, mut c)
+}
+
+/// Takes the last step back that still means something.
+fn undo(mut s: State, mut c: app.base.Core) {
+    let .Some(server) = s.server else { return }
+    while move s.undo.try_pop() is .Some(u) {
+        match u {
+            .New { key, id: .None, .. } => {
+                // It stands first, so that nothing is taken back in its place.
+                let rest = std.mem.replace(mut s.undo, [.New { key: key.clone(), id: .None, early: true }])
+                for x in rest { s.undo.push(x.clone()) }
+                return
+            }
+            .New { id: .Some(id), .. } => if place_in(s, id) is .Some(_) {
+                erase(mut s, [id], mut c)
+                return
+            }
+            .Gone { drawings } => {
+                s.waits.push(.Back { drawings: drawings.clone() })
+                c.ask(.Drawing(.Back { server, ids: drawings.map { d => d.id } }))
+                return
+            }
+            .Change { id, shape, .. } => if now_of(s, id) is .Some(d) && d.shape != shape {
+                change(mut s, id, shape, mut c)
+                return
+            }
+        }
+    }
+}
+
+/// Whether there is something to take back that is not taken back already.
+fn can_undo(s: State) -> bool { s.undo.any({ u => !(u is .New { early: true, .. }) }) }
+
+// ---- notes ----------------------------------------------------------------------------------
+
+const PAPER: str = "board.note"
+
+fn note_at(mut s: State, at: model.Drawing.Spot, mut c: app.base.Core) {
+    if is_full(s) || barred(s, c) is .Some(_) { return }
+    s.writing = .Some(Writing { id: .None, colour: s.colour, at, text: "" })
+}
+
+fn write(mut s: State, id: model.Id<model.Drawing>, c: app.base.Core) {
+    if own_note(s, c, id) is .Some(d) && d.shape is .Note { colour, x, y, text } { s.writing = .Some(Writing { id: .Some(id), colour, at: model.Drawing.Spot { x, y }, text: text.clone() }) }
+}
+
+fn too_long(w: Writing) -> bool { kit.count(w.text.trim()) > model.STICKY_MOST }
+
+/// Ends the writing. An empty note is not made, or goes. False while the text is too long.
+fn finish(mut s: State, mut c: app.base.Core) -> bool {
+    let .Some(w) = s.writing.clone() else { return true }
+    if too_long(w) { return false }
+    s.writing = .None
+    let text = w.text.trim().clone()
+    let shape: model.Drawing.Shape = .Note { colour: w.colour, x: w.at.x, y: w.at.y, text: text.clone() }
+    match w.id {
+        .None => if !text.is_empty() { draw_new(mut s, shape, mut c) }
+        .Some(id) => {
+            let .Some(d) = now_of(s, id) else { return true }
+            if text.is_empty() { rub_out(mut s, [id], mut c) } else if shape != d.shape {
+                remember(mut s, .Change { id, shape: d.shape.clone(), keys: false })
+                change(mut s, id, shape, mut c)
+            }
+        }
+    }
+    true
+}
+
+fn moved(d: model.Drawing, x: i32, y: i32) -> model.Drawing.Shape {
+    match d.shape { .Note { colour, text, .. } => .Note { colour, x: whole(x.to_f64()), y: whole(y.to_f64()), text: text.clone() }, _ => d.shape.clone() }
+}
+
+/// Keys on a note that has the focus.
+fn key_on(mut s: State, id: model.Id<model.Drawing>, key: str, mut c: app.base.Core) {
+    let .Some(d) = own_note(s, c, id) else { return }
+    if key == "Delete" || key == "Backspace" {
+        rub_out(mut s, [id], mut c)
+        return
+    }
+    let far = key.starts_with("Shift+")
+    let by: i32 = if far { 50 } else { 10 }
+    let (dx, dy): (i32, i32) = match key.replace("Shift+", "") { "ArrowLeft" => (-by, 0), "ArrowRight" => (by, 0), "ArrowUp" => (0, -by), "ArrowDown" => (0, by), _ => return }
+    let .Note { x, y, .. } = d.shape else { return }
+    let last = if s.undo.is_empty() { false } else { s.undo[s.undo.len() - 1] is .Change { id: of, keys: true, .. } && of == id }
+    if !last { remember(mut s, .Change { id, shape: d.shape.clone(), keys: true }) }
+    change(mut s, id, moved(d, x + dx, y + dy), mut c)
+}
+
+// ---- the pointer ----------------------------------------------------------------------------
+
+/// The drawing whose name a host found under the pointer.
+fn named(name: str) -> Option<model.Id<model.Drawing>> {
+    if name.is_empty() { return .None }
+    .Some(model.Id<model.Drawing> { n: std.num.parse_i64(name) catch { std.Malformed { .. } => return .None, std.Overflow { .. } => return .None } })
+}
+
+fn pen(mut s: State, p: view.Pen, mut c: app.base.Core) {
+    match p {
+        .Size { w, h } => {
+            let fresh = s.w == 0
+            if !fresh { s.lens = Lens { x: s.lens.x + (w - s.w).to_f64() / 2.0, y: s.lens.y + (h - s.h).to_f64() / 2.0, ..s.lens } }
+            s.w = w
+            s.h = h
+            if s.phase is .Ready && !s.fitted || fresh { arrive(mut s) }
+        }
+        .Down { x, y, pan, name } => {
+            point(mut s, .Some((x, y)), mut c)
+            down(mut s, x, y, pan, named(name), mut c)
+        }
+        .Move { points, name } => {
+            drag(mut s, points, named(name), mut c)
+            point(mut s, .Some((s.at.x, s.at.y)), mut c)
+        }
+        .Over { x, y } => point(mut s, .Some((x, y)), mut c)
+        .Up => up(mut s, mut c)
+        .Stop => s.hand = .None
+        .Out => point(mut s, .None, mut c)
+        .Drift { x, y } => s.lens = Lens { x: s.lens.x + x.to_f64(), y: s.lens.y + y.to_f64(), ..s.lens }
+        .Zoom { x, y, permille } => s.lens = s.lens.zoomed(x.to_f64(), y.to_f64(), s.lens.zoom * permille.to_f64() / 1000.0)
+    }
+}
+
+fn arrive(mut s: State) {
+    if s.w == 0 { return }
+    show_all(mut s)
+    s.fitted = s.phase is .Ready
+}
+
+fn down(mut s: State, x: i32, y: i32, pan: bool, on: Option<model.Id<model.Drawing>>, mut c: app.base.Core) {
+    s.at = model.Drawing.Spot { x, y }
+    s.hand = .None
+    if s.writing is .Some(_) {
+        if !finish(mut s, mut c) { return }
+        // This press ended the note. It does not begin the next one.
+        if s.tool is .Note { return }
+    }
+    let spot = s.lens.under(x, y)
+    let mine: Option<model.Drawing> = match on { .Some(id) => own_note(s, c, id), .None => .None }
+    if pan || barred(s, c) is .Some(_) {
+        s.hand = .Pan
+        return
+    }
+    match s.tool {
+        .Move => {
+            let .Some(d) = mine else {
+                s.hand = .Pan
+                return
+            }
+            if s.pressed is .Some((id, ms)) && id == d.id && c.now_ms - ms <= TWICE_MS {
+                s.pressed = .None
+                write(mut s, id, c)
+                return
+            }
+            s.pressed = .Some((d.id, c.now_ms))
+            if d.shape is .Note { x: left, y: top, .. } { s.hand = .Carry { id: d.id, by: model.Drawing.Spot { x: spot.x - left, y: spot.y - top }, to: model.Drawing.Spot { x: left, y: top }, moved: false } }
+        }
+        .Eraser => {
+            s.hand = .Rub { ids: [] }
+            rub(mut s, spot, on, c)
+        }
+        .Note => if mine is .Some(d) { write(mut s, d.id, c) } else { note_at(mut s, spot, mut c) }
+        _ => if is_full(s) { s.hand = .Pan } else { s.hand = if s.tool is .Pen { .Line { points: [spot.x, spot.y] } } else { .Span { from: spot, to: spot } } }
+    }
+}
+
+fn drag(mut s: State, points: Vec<i32>, on: Option<model.Id<model.Drawing>>, mut c: app.base.Core) {
+    for i in 0..points.len() / 2 {
+        let (x, y) = (points[i * 2], points[i * 2 + 1])
+        let (dx, dy) = (x - s.at.x, y - s.at.y)
+        let last = i + 1 == points.len() / 2
+        if dx * dx + dy * dy < NEAR * NEAR && !(s.hand is .Pan) { continue }
+        let was = s.lens.under(s.at.x, s.at.y)
+        let spot = s.lens.under(x, y)
+        s.at = model.Drawing.Spot { x, y }
+        match move std.mem.replace(mut s.hand, .None) {
+            .None => {}
+            .Pan => {
+                s.lens = Lens { x: s.lens.x + dx.to_f64(), y: s.lens.y + dy.to_f64(), ..s.lens }
+                s.hand = .Pan
+            }
+            .Line { points: line } => {
+                let far = line
+                if far[far.len() - 2] != spot.x || far[far.len() - 1] != spot.y {
+                    far.push(spot.x)
+                    far.push(spot.y)
+                }
+                if far.len() >= model.STROKE_MOST * 2 {
+                    draw_new(mut s, .Stroke { colour: s.colour, size: s.size, points: far }, mut c)
+                    s.hand = if is_full(s) { .None } else { .Line { points: [spot.x, spot.y] } }
+                } else { s.hand = .Line { points: far } }
+            }
+            .Span { from, .. } => s.hand = .Span { from, to: spot }
+            .Carry { id, by, .. } => s.hand = .Carry { id, by, to: model.Drawing.Spot { x: whole((spot.x - by.x).to_f64()), y: whole((spot.y - by.y).to_f64()) }, moved: true }
+            .Rub { ids } => {
+                s.hand = .Rub { ids }
+                // A fast hand leaves gaps wider than the eraser.
+                let steps = 1 + (std.f64.sqrt((dx * dx + dy * dy).to_f64()) / REACH).to_i32()
+                for k in 1..=steps {
+                    let at = model.Drawing.Spot { x: was.x + (spot.x - was.x) * k / steps, y: was.y + (spot.y - was.y) * k / steps }
+                    rub(mut s, at, if last && k == steps { on } else { .None }, c)
+                }
+            }
+        }
+    }
+}
+
+/// Takes what lies under the eraser, as far as this person may.
+fn rub(mut s: State, at: model.Drawing.Spot, on: Option<model.Id<model.Drawing>>, c: app.base.Core) {
+    let reach = REACH / s.lens.zoom
+    let all = manages(s, c)
+    let hide = hidden(s)
+    let hit: Vec<model.Id<model.Drawing>> = []
+    for x in s.all {
+        let d: view model.Drawing = x.d
+        if !all && d.by != c.me || hide.contains(d.id.n) { continue }
+        if on == .Some(d.id) || touches(d.shape, at, reach) { hit.push(d.id) }
+    }
+    if hit.is_empty() { return }
+    if move std.mem.replace(mut s.hand, .None) is .Rub { ids } {
+        let more = ids
+        for id in hit { more.push(id) }
+        s.hand = .Rub { ids: more }
+    }
+}
+
+fn up(mut s: State, mut c: app.base.Core) {
+    match move std.mem.replace(mut s.hand, .None) {
+        .None | .Pan => {}
+        .Line { points } => draw_new(mut s, .Stroke { colour: s.colour, size: s.size, points: points.clone() }, mut c)
+        .Span { from, to } => {
+            // A press without a drag was not meant to draw a speck.
+            if span(s, from, to) is .Some(shape) && ((from.x - to.x) * (from.x - to.x) + (from.y - to.y) * (from.y - to.y)).to_f64() * s.lens.zoom * s.lens.zoom >= 9.0 { draw_new(mut s, shape, mut c) }
+        }
+        .Carry { id, to, moved: true, .. } => if own_note(s, c, id) is .Some(d) {
+            s.pressed = .None
+            let shape = moved(d, to.x, to.y)
+            if shape != d.shape {
+                remember(mut s, .Change { id, shape: d.shape.clone(), keys: false })
+                change(mut s, id, shape, mut c)
+            }
+        }
+        .Carry { .. } => {}
+        .Rub { ids } => rub_out(mut s, ids, mut c)
+    }
+}
+
+/// The rectangle or arrow between two places.
+fn span(s: State, from: model.Drawing.Spot, to: model.Drawing.Spot) -> Option<model.Drawing.Shape> {
+    if from == to { return .None }
+    if s.tool is .Arrow { return .Some(.Arrow { colour: s.colour, size: s.size, x: from.x, y: from.y, to_x: to.x, to_y: to.y }) }
+    let (x, y) = (std.num.min(from.x, to.x), std.num.min(from.y, to.y))
+    let w = std.num.max(1, std.num.max(from.x, to.x) - x)
+    let h = std.num.max(1, std.num.max(from.y, to.y) - y)
+    .Some(.Rectangle { colour: s.colour, size: s.size, x: std.num.min(x, model.EDGE - w), y: std.num.min(y, model.EDGE - h), w, h })
+}
+
+/// Tells the others where the own pointer is: at once if the last time is long enough ago, else as soon
+/// as it is, and then the place it has by then.
+fn point(mut s: State, at: Option<(i32, i32)>, mut c: app.base.Core) {
+    s.mine = match at { .Some((x, y)) => .Some(s.lens.under(x, y)), .None => .None }
+    if s.mine is .None { s.next_ms = c.now_ms }
+    if c.now_ms >= s.next_ms { tell_point(mut s, mut c) } else { c.fx.push(.After { tag: POINT.clone(), ms: s.next_ms - c.now_ms }) }
+}
+
+fn tell_point(mut s: State, mut c: app.base.Core) {
+    let .Some(server) = s.server else { return }
+    if s.mine == s.told || !(c.link.phase is .Live) { return }
+    s.told = s.mine
+    s.next_ms = c.now_ms + model.POINT_EVERY_MS
+    c.ask(.Drawing(.Point { server, at: s.mine }))
+}
+
+// ---- news -----------------------------------------------------------------------------------
+
+/// Reads the board from its start.
+fn open(mut s: State, server: model.Id<model.Server>, mut c: app.base.Core) {
+    s.phase = .Loading
+    s.after = .None
+    s.pointers.clear()
+    s.told = .None
+    c.ask(.Drawing(.Open { server }))
+}
+
+/// Opens and closes the board with the page.
+fn follow(mut s: State, again: bool, mut c: app.base.Core) {
+    let here: Option<model.Id<model.Server>> = match c.place { .Board(id) => if c.is_there(c.place) { .Some(id) } else { .None }, _ => .None }
+    if here == s.server {
+        if again && here is .Some(server) { open(mut s, server, mut c) }
+        return
+    }
+    if s.server is .Some(old) {
+        let _ = finish(mut s, mut c)
+        c.ask(.Drawing(.Close { server: old }))
+    }
+    s = State { tool: s.tool, colour: s.colour, size: s.size }
+    if here is .Some(server) {
+        s.server = here
+        if barred(s, c) is .Some(_) { s.tool = .Move }
+        open(mut s, server, mut c)
+    }
+}
+
+pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
+    match news {
+        .Went => follow(mut s, false, mut c)
+        .Started => follow(mut s, true, mut c)
+        .Timer { tag } => {
+            if tag == POINT { tell_point(mut s, mut c) }
+            if tag == LOOK { sweep(mut s, mut c) }
+        }
+        .Event(.Drawing(e)) => event(mut s, e, mut c)
+        .Yes { command: .Drawing(q), reply } => yes(mut s, q, reply, mut c)
+        .No { command: .Drawing(q), refusal } => no(mut s, q, refusal, mut c)
+        .SignedOut => s = State {}
+        _ => {}
+    }
+}
+
+fn event(mut s: State, e: model.Drawing.Event, mut c: app.base.Core) {
+    match e {
+        .Put { server, drawings } => if s.server == .Some(server) { for d in drawings { put(mut s, d) } }
+        .Erased { server, ids } => if s.server == .Some(server) { drop(mut s, ids) }
+        .Cleared { server } => if s.server == .Some(server) {
+            s.all = []
+            s.full = false
+            s.undo = []
+        }
+        .Pointed { server, user, at } => {
+            if s.server != .Some(server) || user == c.me { return }
+            match at {
+                .Some(spot) => {
+                    if s.pointers.is_empty() { c.fx.push(.After { tag: LOOK.clone(), ms: model.POINT_LASTS_MS }) }
+                    s.pointers.insert(user, Pointer { at: spot, until_ms: c.now_ms + model.POINT_LASTS_MS })
+                }
+                .None => { let _ = s.pointers.remove(user) }
+            }
+        }
+    }
+}
+
+/// Drops the pointers that rested too long, and looks again when the next one may have.
+fn sweep(mut s: State, mut c: app.base.Core) {
+    let old: Vec<model.Id<model.User>> = []
+    let next: i64 = i64.MAX
+    for id in s.pointers.keys_view() { if s.pointers.lookup(id) is .Some(p) { if p.until_ms <= c.now_ms { old.push(id) } else { next = std.num.min(next, p.until_ms) } } }
+    for id in old { let _ = s.pointers.remove(id) }
+    if next != i64.MAX { c.fx.push(.After { tag: LOOK.clone(), ms: next - c.now_ms }) }
+}
+
+/// Takes the first wait that `fits` away.
+fn take(mut s: State, fits: (Wait) -> bool) -> Option<Wait> {
+    let .Some(i) = s.waits.find_index({ w => fits(w) }) else { return .None }
+    (try s.waits.remove(i)).ok()
+}
+
+/// The wait that belongs to a command.
+fn answered(mut s: State, q: model.Drawing.Command) -> Option<Wait> {
+    s.rev += 1
+    match q {
+        .Draw { key, .. } => take(mut s, { w => w is .New { key: k, .. } && k == key })
+        .Change { id, shape } => take(mut s, { w => w is .Change { id: i, shape: x } && i == id && x == shape })
+        .Erase { ids, .. } => take(mut s, { w => w is .Gone { ids: x } && x == ids })
+        .Back { ids, .. } => take(mut s, { w => w is .Back { drawings } && drawings.map({ d => d.id }) == ids })
+        _ => .None
+    }
+}
+
+fn yes(mut s: State, q: model.Drawing.Command, reply: model.Reply, mut c: app.base.Core) {
+    if q is .Open { server, after } && reply is .Drawing(.Page { drawings, more }) {
+        if s.server != .Some(server) || s.phase is .Ready || s.after != after { return }
+        if after is .None { s.all = [] }
+        for d in drawings { put(mut s, d) }
+        if more && !drawings.is_empty() {
+            s.after = .Some(drawings[drawings.len() - 1].id)
+            c.ask(.Drawing(.Open { server, after: s.after }))
+        } else {
+            s.phase = .Ready
+            if !s.fitted { arrive(mut s) }
+        }
+        return
+    }
+    // The same is told as an event, before this answer or after it.
+    match answered(mut s, q) {
+        .Some(.New { key, shape }) => if reply is .Drawing(.Drawn(id)) {
+            put(mut s, model.Drawing { id, by: c.me, shape: shape.clone() })
+            let early = false
+            for u in mut s.undo { if u is .New { key: k, early: e, .. } && k == key {
+                early = e
+                u = .New { key: k.clone(), id: .Some(id), early: false }
+            } }
+            if early {
+                s.undo.retain { u => !(u is .New { key: k, .. } && k == key) }
+                erase(mut s, [id], mut c)
+            }
+        }
+        .Some(.Change { id, shape }) => if place_in(s, id) is .Some(i) { put(mut s, model.Drawing { shape: shape.clone(), ..s.all[i].d.clone() }) }
+        .Some(.Gone { ids }) => drop(mut s, ids)
+        .Some(.Back { drawings }) => for d in drawings { put(mut s, d) }
+        .None => {}
+    }
+}
+
+/// What was refused is taken back, because it is no longer among the waits.
+fn no(mut s: State, q: model.Drawing.Command, refusal: model.Refusal, mut c: app.base.Core) {
+    match q {
+        .Point { .. } | .Close { .. } => return
+        .Open { server, .. } => {
+            if s.server == .Some(server) { s.phase = .Failed }
+            return
+        }
+        .Draw { key, .. } => s.undo.retain { u => !(u is .New { key: k, .. } && k == key) }
+        _ => {}
+    }
+    let _ = answered(mut s, q)
+    if refusal is .BoardFull {
+        // The bar with the tools says it.
+        s.full = true
+        return
+    }
+    // Somebody else was faster: there is nothing left to change, or to bring back.
+    if refusal is .Missing && q is .Back { .. } { undo(mut s, mut c) } else { c.fault(c.why(refusal)) }
+}
+
+/// The shortcuts that work on the board now.
+pub fn shortcuts(s: State, c: app.base.Core) -> Vec<app.base.Short<Msg>> {
+    let out: Vec<app.base.Short<Msg>> = []
+    if s.server is .None { return out }
+    if s.writing is .Some(_) { out.push(app.base.Short<Msg> { key: c.combo("Enter", false), what: c.t(lang.whiteboard.SAVE), msg: .Save }) }
+    out.push(app.base.Short<Msg> { key: app.base.Key { key: "+" }, what: c.t(lang.whiteboard.IN), msg: .Zoom { up: true } })
+    out.push(app.base.Short<Msg> { key: app.base.Key { key: "-" }, what: c.t(lang.whiteboard.OUT), msg: .Zoom { up: false } })
+    if barred(s, c) is .Some(_) { return out }
+    for t in TOOLS { out.push(app.base.Short<Msg> { key: app.base.Key { key: t.key.clone() }, what: c.t(t.name), msg: .Tool(t.tool) }) }
+    if s.writing is .None { out.push(app.base.Short<Msg> { key: c.combo("z", false), what: c.t(lang.whiteboard.UNDO), msg: .Undo }) }
+    out
+}

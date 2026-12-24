@@ -151,12 +151,8 @@ fn Core.arrive(mut c: Core, move to: Address) {
     c.side = to.side
     c.find = to.find
     c.mark = to.mark.clone()
-    if !(c.session is .In) {
-        c.point(to.mark, .None)
-        return
-    }
     let from = c.room
-    c.stand()
+    if c.session is .In { c.stand() }
     c.news.push(.Went)
     c.point(to.mark, from)
 }
@@ -253,6 +249,8 @@ pub fn Core.open_room(mut c: Core, id: model.Id<model.Room>) {
     if r.server is .Some(server) { c.go(.Room { server, room: id }) } else { c.go(.Talk(id)) }
 }
 
+const WHO: str = "who"
+
 /// Shows one message with those around it. On a small screen the pane with the list it came from makes
 /// room, and going back leads there again.
 pub fn Core.open_message(mut c: Core, room: model.Id<model.Room>, id: model.Id<model.Message>) {
@@ -272,12 +270,16 @@ pub fn Core.open_new(mut c: Core) {
 fn Core.kept_side(c: Core, p: Place) -> Option<Side> {
     let kind = p.kind()
     if kind.is_empty() { return .None }
+    // Beside a conversation it is who is in it: the other person, or the members of a group.
+    if p is .Talk(room) && c.kept("side.$kind") == .Some(WHO) { return .Some(match c.partner(room) { .Some(id) => .Profile(id), .None => .Members }) }
     Side.of(c.kept("side.$kind") ?? (if kind == "room" { "members" } else { "" }))
 }
 
 fn Core.keep_side(mut c: Core, name: str) {
     let kind = c.place.kind()
-    if c.shape is .Wide && !kind.is_empty() && !name.starts_with("profile") { c.save("side.$kind", name) }
+    if !(c.shape is .Wide) || kind.is_empty() { return }
+    let who = name == "members" || name.starts_with("profile")
+    if kind == "talk" && who { c.save("side.$kind", WHO) } else if !name.starts_with("profile") { c.save("side.$kind", name) }
 }
 
 /// The window has another size: what stood beside the page gives way, or comes back.

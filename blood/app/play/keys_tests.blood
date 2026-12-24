@@ -83,7 +83,7 @@ test "an invite in the quick switcher opens here, or outside when it is another 
         p.type_into("Wohin?", typed)
         p.at(p.control("Wohin?"), .Take, "")
         assert p.says("Mira Lang lädt dich ein.")
-        p.press("Abbrechen")
+        p.press("Sofa")
     }
 }
 

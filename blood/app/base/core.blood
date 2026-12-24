@@ -31,6 +31,8 @@ pub enum News {
     Http { tag: str, status: i64, body: str }
     Timer { tag: str }
     Progress { tag: str, sent: i64 }
+    Player(PlayTold)
+    Recorder(RecordTold)
     /// Another tab of this browser saved something under this key; `Core.kept` has it already.
     Kept { key: str }
     /// Applied to `Core.calls` already.
@@ -38,6 +40,8 @@ pub enum News {
     /// The window came to the front or left it; `Core.front` has it already.
     Front
     Desk(DeskNews)
+    /// The page that asks somebody to be a friend is wanted.
+    AddFriend
     /// Somebody pressed a link that leads out of the app.
     Follow { href: str }
     /// Show this message in its place. `from` is the room that was open before.
@@ -58,6 +62,8 @@ pub enum News {
     Aimed
     /// `Core.place` or `Core.side` is another one.
     Went
+    /// The card of a person was opened.
+    Card(model.Id<model.User>)
     /// The system asks for other colours or sizes, or somebody without an account chose dark or light.
     Dress
     /// The person pressed the button of a notice. `tag` is the one given to `Core.offer`.
@@ -96,6 +102,8 @@ pub enum Aim {
     After { room: model.Id<model.Room>, id: model.Id<model.Message> }
 }
 
+/// The setting of this device under which moving pictures wait for a press.
+pub const STILL: str = "files.still"
 pub struct Windows { open: Vec<model.Id<model.Room>> = [], announces: bool = false }
 
 pub struct Core {
@@ -145,14 +153,27 @@ pub struct Core {
     operator: Option<model.Operator.Start> = .None
     servers: Vec<model.Server> = []
     rooms: Vec<model.Room> = []
-    realms: Map<model.Id<model.Server>, Realm> = Map.new()
+    /// The installation has a search for moving pictures.
+    gifs: bool = false
     /// Servers that the operators blocked. They have no channels here.
     blocked: Map<model.Id<model.Server>, model.Bar> = Map.new()
     /// The address of the installation. Links to its servers and channels start with it.
     public: str = ""
+    /// This installation has a public list of servers.
+    directory: bool = false
+    /// Requests that wait for this person as a moderator, and those they made themselves.
+    joins: model.Join.Start = model.Join.Start {}
+    realms: Map<model.Id<model.Server>, Realm> = Map.new()
+    priv confirmed: Vec<model.Confirmed> = []
     /// The same before the server said so: where the page came from, or what the desktop program is set to.
     home: str = ""
     histories: Map<model.Id<model.Room>, History> = Map.new()
+    social: Social = Social {}
+    /// Conversations without a server. Their rooms are in `rooms` too.
+    talks: Vec<model.Talk> = []
+    /// The newest message of each conversation, where it is known.
+    last: Map<model.Id<model.Room>, model.Message> = Map.new()
+    later: Later = Later {}
     calls: Calls = Calls {}
     /// While a manager looks at a server as the holder of a role.
     viewed_as: Option<ViewedAs> = .None
@@ -309,6 +330,9 @@ pub fn Core.bring(mut c: Core, list: u64, row: u64) { c.wants.push(.Row { list, 
 /// Tells a screen reader what others see happen.
 pub fn Core.announce(mut c: Core, move text: str) { c.fx.push(.Announce { text: move text, now: false }) }
 
+/// Whether the account was deleted. What it wrote stays.
+pub fn Core.is_gone(c: Core, id: model.Id<model.User>) -> bool { c.people.get_view(id) is .Some(u) && u.state is .Gone }
+
 /// Puts a text on the clipboard and says so.
 pub fn Core.to_clipboard(mut c: Core, move text: str) {
     c.fx.push(.Copy { text: move text })
@@ -335,14 +359,28 @@ pub fn Core.put_flags(mut c: Core, server: model.Id<model.Server>, n: i64) {
 pub fn Core.person(c: Core, id: model.Id<model.User>) -> str { c.person_in(c.server, id) }
 
 pub fn Core.person_in(c: Core, server: Option<model.Id<model.Server>>, id: model.Id<model.User>) -> str {
+    if c.is_gone(id) { return c.t(lang.security.GONE_PERSON) }
+    if c.social.nicks.get_view(id) is .Some(own) { return own.to_owned() }
     if server is .Some(s) && c.member(s, id) is .Some(m) && m.name is .Some(name) { return name.clone() }
-    let .Some(u) = c.people.get_view(id) else { return c.t(lang.SOMEBODY) }
-    if u.state == .Gone { c.t(lang.security.GONE_PERSON) } else { u.name.clone() }
+    match c.people.get_view(id) { .Some(u) => u.name.clone(), .None => c.t(lang.SOMEBODY) }
 }
 
 /// The line under a name: the username, or that the account rests.
 pub fn Core.handle(c: Core, u: model.User) -> str {
     match u.state { .Here => "@${u.username}", .Resting => c.t(lang.security.RESTING_PERSON), .Gone => "" }
+}
+
+/// The picture of a person as others see it here, or nothing. A `small` one stands still.
+pub fn Core.picture(c: Core, id: model.Id<model.User>, small: bool = true) -> str {
+    let here: Option<model.Id<model.File>> = if c.server is .Some(s) && c.member(s, id) is .Some(m) { m.picture } else { .None }
+    let own: Option<model.Id<model.File>> = match c.people.get_view(id) { .Some(u) => u.picture, .None => .None }
+    let .Some(f) = (if here.is_some() { here } else { own }) else { return "" }
+    if small { "/api/files/${f.n}?small=0" } else { "/api/files/${f.n}" }
+}
+
+/// The face of a person, for `kit.face`.
+pub fn Core.face(c: Core, id: model.Id<model.User>, size: u32) -> kit.Face {
+    kit.Face { name: c.person(id), id: id.n, size, picture: c.picture(id) }
 }
 
 /// The highest role of somebody on the open server that has a colour, and the highest that has an icon.
@@ -419,6 +457,8 @@ pub fn Core.input(mut c: Core, now: i64, move i: Input) {
             c.newest = newest
             c.news.push(.Newest)
         }
+        .Player { told } => c.news.push(.Player(move told))
+        .Recorder { told } => c.news.push(.Recorder(move told))
         .Went { path } => {
             let to = Address.of(path)
             // Back from an open pane closes it for good, also where it would stand by itself.
@@ -495,6 +535,10 @@ pub fn Core.forget(mut c: Core) {
     let was = c.session
     c.session = .Out
     c.people = Map.new()
+    c.social = Social {}
+    c.talks = []
+    c.last = Map.new()
+    c.later = Later {}
     c.servers = []
     c.rooms = []
     c.realms = Map.new()
@@ -527,10 +571,22 @@ fn Core.begin(mut c: Core, move s: model.Start) {
     c.contact = s.contact.clone()
     c.operator = s.operator.clone()
     c.public = s.public.clone()
+    c.gifs = s.gifs.on
+    c.directory = s.directory
+    c.joins = s.joins.clone()
     c.people = Map.new()
     for u in s.accounts.people { c.people.insert(u.id, u.clone()) }
+    for u in s.social.people { c.people.insert(u.id, u.clone()) }
+    c.social = Social.of(s.social)
+    for u in s.talks.people { c.people.insert(u.id, u.clone()) }
+    c.talks = s.talks.talks.clone()
+    c.last = Map.new()
+    c.later = Later { saved: s.later.saved.clone(), scheduled: s.later.scheduled.clone() }
+    for m in s.talks.last { c.last.insert(m.room, m.clone()) }
     c.servers = s.servers.servers.clone()
     c.rooms = s.servers.rooms.clone()
+    c.confirmed = s.servers.confirmed.clone()
+    for t in c.talks { c.rooms.push(t.room.clone()) }
     c.calls.running = s.calls.calls.clone()
     c.unread = Map.new()
     for u in s.notify.unread { c.note_unread(u) }
@@ -556,7 +612,10 @@ fn Core.begin(mut c: Core, move s: model.Start) {
 fn Core.apply(mut c: Core, e: model.Event) {
     c.count(e)
     match e {
-        .Account(.Changed(u)) => c.meet(u)
+        .Account(.Changed(u)) => {
+            c.meet(u)
+            if u.state is .Gone { c.social.forget(u.id) }
+        }
         .Account(.Security) => {}
         .Server(.Joined { server, board, members, rooms, people }) => {
             c.put_server(server)
@@ -592,6 +651,7 @@ fn Core.apply(mut c: Core, e: model.Event) {
             if c.place.server() == .Some(id) || c.server == .Some(id) { c.turn(.Start) }
         }
         .Server(.Room(r)) => c.put_room(r)
+        .Server(.Confirmed(x)) => c.keep_confirmed(x)
         .Server(.RoomGone(id)) => {
             if c.room == .Some(id) && c.room_at(id) is .Some(r) && c.quits.is_none() { c.fault(lang.shell.room_gone(c.language, r.name)) }
             c.rooms.retain { r => r.id != id }
@@ -618,6 +678,15 @@ fn Core.apply(mut c: Core, e: model.Event) {
             c.meet(user)
             c.put_seat(server, member)
         }
+        .Talk(t) => c.take_talk(t)
+        .Poll(p) => c.take_poll(p)
+        .Later(l) => c.take_later(l)
+        .People(p) => {
+            match p { .Asked { person, .. } | .Befriended { person, .. } | .Blocked { person, .. } => c.meet(person), _ => {} }
+            c.social.apply(p)
+            // Names and marks of people stand in the rows of a conversation.
+            if !(p is .Shown(_)) { c.rev += 1 }
+        }
         .Message(m) => c.apply_message(m)
         .File(.Changed { room, message, file }) => {
             if c.histories.remove(room) is .Some(h) {
@@ -628,6 +697,7 @@ fn Core.apply(mut c: Core, e: model.Event) {
                 c.histories.insert(room, move h)
             }
         }
+        .Join(x) => c.apply_join(x)
         .Call(x) => c.calls.apply(x)
         .Report(_) | .Notify(_) | .Look(_) => {}
         .Contact(x) => match x {
@@ -649,13 +719,31 @@ fn Core.apply(mut c: Core, e: model.Event) {
             }
             c.operator = .Some(move now)
         }
+            // The picker keeps the GIFs, and a whiteboard its drawings.
+            .Gif(.Kept(_)) | .Drawing(_) => {}
+    }
+}
+
+fn Core.apply_join(mut c: Core, e: model.Join.Event) {
+    match e {
+        .New(j) => {
+            c.joins.open.retain { x => x.id != j.id }
+            c.joins.open.push(j.clone())
+        }
+        .Settled { id, .. } => c.joins.open.retain { x => x.id != id }
+        .Mine(a) => {
+            c.joins.asked.retain { x => x.server != a.server }
+            if a.state != .Accepted { c.joins.asked.push(a.clone()) }
+        }
+        .Withdrawn(id) => c.joins.asked.retain { x => x.id != id }
     }
 }
 
 fn Core.apply_message(mut c: Core, e: model.Message.Event) {
+    match e { .New { message, .. } => c.note_last(message, true), .Edited(message) => c.note_last(message, false), _ => {} }
     let room = match e {
         .New { message, .. } | .Edited(message) => message.room
-        .Deleted { room, .. } | .Reacted { room, .. } | .ReactionCleared { room, .. } | .Pinned { room, .. } | .Unpinned { room, .. } | .Typing { room, .. } => room
+        .Deleted { room, .. } | .Cards { room, .. } | .Reacted { room, .. } | .ReactionCleared { room, .. } | .Pinned { room, .. } | .Unpinned { room, .. } | .Typing { room, .. } => room
         .PinsSeen(room) => room
     }
     let .Some(h) = c.histories.remove(room) else { return }
@@ -664,6 +752,12 @@ fn Core.apply_message(mut c: Core, e: model.Message.Event) {
         .New { message, .. } => { if h.find(message.id).is_some() || !h.newer { h.put(message.clone()) } }
         .Edited(message) => h.edit(message)
         .Deleted { id, .. } => h.drop(id)
+        .Cards { id, cards, .. } => {
+            if h.at(id) is .Some(m) {
+                m.cards = cards.clone()
+                h.put(move m)
+            }
+        }
         .Reacted { id, emoji, user, on, .. } => {
             if h.at(id) is .Some(m) {
                 m.react(emoji, user, c.me, on)

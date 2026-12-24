@@ -1,0 +1,77 @@
+namespace app.media
+
+/// A sound file or a voice message: play, its place as a slider, the time and a way to keep it.
+pub fn draw_sound(s: State, c: app.base.Core, f: model.File, mut b: view.Build<Msg>) {
+    let runs = s.runs(f.id)
+    let at = s.place(f.id)
+    let all = if s.now is .Some(n) && n.file == f.id { n.of_ms } else { length(f) }
+    let name = if f.voice is .Some(v) { "${c.t(lang.media.VOICE)}, ${lang.media.clock(v.ms)}" } else { f.name.clone() }
+    b.enter(view.Node { kind: .Section, look: "sound", key: f.id.n.to_u64(), label: name.clone() })
+    kit.button(mut b, kit.Button { label: "${c.t(if runs { lang.media.PAUSE } else { lang.media.PLAY })}: $name", tone: .Main, icon: if runs { "pause" } else { "play" }, words: false }, Msg.Toggle(f.clone()))
+    b.el(.Col, "sound-middle") { mut b =>
+        if f.voice is .None { b.words(.Para, "sound-name", f.name) }
+        let on = b.on(.Input, Msg.Jump { file: f.clone(), text: "" })
+        let wave: Vec<view.More> = if f.voice is .Some(v) { [.Wave { bars: v.bars.clone() }] } else { [] }
+        let most = std.num.max(all / 1000, 1).to_i32()
+        let more: Vec<view.More> = [.Range { least: 0, most, value: std.num.min((at / 1000).to_i32(), most), leap: JUMP_S }]
+        for w in wave { more.push(w.clone()) }
+        b.leaf(view.Node { kind: .Slider, look: if f.voice.is_some() { "sound-wave" } else { "sound-track" }, label: "${c.t(lang.media.PLACE)}: $name", text: lang.media.clock(at), more, on: [on], flags: if all == 0 { view.DISABLED } else { 0 } })
+    }
+    b.words(.Para, "sound-time", if runs || at > 0 { if f.voice is .None && all > 0 { "${lang.media.clock(at)} / ${lang.media.clock(all)}" } else { lang.media.clock(at) } } else if all > 0 { lang.media.clock(all) } else { lang.size(c.language, f.size) })
+    b.enter(view.Node { kind: .Link, look: "icon-link", label: "${c.t(lang.media.SAVE_IT)}: $name", href: "${address(f.id)}?save" })
+    kit.icon(mut b, "download", 20)
+    b.leave()
+    b.leave()
+}
+
+/// A film that plays in the message, `w` by `h`.
+pub fn draw_film(s: State, c: app.base.Core, f: model.File, w: u32, h: u32, mut b: view.Build<Msg>) {
+    let now = rate(c)
+    b.enter(view.Node { kind: .Col, look: "film", key: f.id.n.to_u64() })
+    b.leaf(view.Node { kind: .Video, look: "film-picture", w, h, label: f.name.clone(), href: address(f.id), more: [.Film { rate: now.to_i32() }] })
+    b.el(.Row, "film-row") { mut b =>
+        b.words(.Para, "film-name", f.name)
+        kit.menu_button(mut b, kit.Button { label: "${c.t(lang.media.RATE)} ${lang.media.rate(c.language, now)}", tone: .Bare, small: true }, view.mix(f.id.n.to_u64(), 31) | 1) { mut b =>
+            for r in RATES { kit.menu_row(mut b, kit.Item { label: lang.media.rate(c.language, r), on: .Some(r == now), one_of: true, key: r.to_u64() }, Msg.Rate(r)) }
+        }
+    }
+    b.leave()
+}
+
+/// The button in the composer. A finger holds it down, a mouse presses it. It keeps its place while
+/// somebody holds it, or letting go of it would be lost.
+pub fn draw_button(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
+    let on: Vec<view.On> = if c.coarse { [b.on(.Hold, Msg.Hold), b.on(.Free, Msg.Free { text: "" })] } else { [b.on(.Press, Msg.Record)] }
+    b.enter(view.Node { kind: .Button, look: "icon-button", key: 77, label: c.t(lang.media.RECORD), on })
+    kit.icon(mut b, "mic", 20)
+    b.leave()
+}
+
+/// Stands in the composer in place of the field while somebody speaks.
+pub fn draw_recorder(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
+    let .Some(r) = s.recording else { return }
+    let held = c.coarse && r.phase is .Opening | .Runs
+    let words = match r.phase { .Opening => c.t(lang.media.OPENING), .Runs => c.t(if held { lang.media.LET_GO } else { lang.media.RUNS }), .Full => c.t(lang.media.FULL), .Closing | .Sending => c.t(lang.media.SENDING), .Failed(why) => why.clone() }
+    b.enter(view.Node { kind: .Row, look: "recorder", key: 76, label: c.t(lang.media.VOICE) })
+    if !held { kit.button(mut b, kit.Button { label: c.t(lang.media.DISCARD), tone: .Bare, icon: "delete", words: false }, Msg.Discard) }
+    b.enter(view.Node { kind: .Row, look: "recorder-bars", flags: view.QUIET })
+    for i in 0..SHOWN {
+        let at = r.levels.len().to_i64() - SHOWN.to_i64() + i.to_i64()
+        let level: u32 = if at < 0 { 0 } else { r.levels[at.to_u64()].to_u32() }
+        b.leaf(view.Node { kind: .Col, look: "recorder-bar", w: 2, h: 2 + level * 26 / 100 })
+    }
+    b.leave()
+    b.words(.Para, "sound-time", lang.media.clock(if r.ms > 0 { r.ms } else { spoken(r) }))
+    b.words(if r.phase is .Failed(_) { .Alert } else { .Status }, if r.phase is .Failed(_) { "recorder-wrong" } else { "recorder-words" }, words)
+    b.leave()
+    if held { draw_button(s, c, mut b) } else {
+        let failed = r.phase is .Failed(_)
+        kit.button(mut b, kit.Button { label: c.t(if failed { lang.TRY_AGAIN } else { lang.messages.SEND }), tone: .Main, icon: if failed { "retry" } else { "send" }, words: false, key: 78, flags: if r.phase is .Closing | .Sending { view.BUSY } else if r.phase is .Opening { view.DISABLED } else { 0 } }, Msg.Send)
+    }
+}
+
+/// Under the composer, after a tap on a button that wants to be held.
+pub fn draw_hint(s: State, c: app.base.Core, mut b: view.Build<Msg>) { if s.hint { b.words(.Status, "sound-hint", c.t(lang.media.HOLD)) } }
+
+/// How many of the newest levels the recorder shows.
+const SHOWN: u64 = 40

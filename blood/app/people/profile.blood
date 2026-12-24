@@ -1,0 +1,367 @@
+/// One's own profile: what is typed, the pictures, and the cards of others.
+namespace app.people
+
+/// Everything of the page that is stored together.
+@derive(Eq, Show)
+pub struct Sketch { name: str = "", username: str = "", wear: model.Wear = model.Wear {}, profile: model.Profile = model.Profile {}, own: Hues = Hues {} }
+
+/// Colours as somebody types them, until they are one.
+@derive(Eq, Show)
+pub struct Hues { ground: str = "", accent: str = "" }
+
+/// A picture on its way to becoming the one of the profile.
+@derive(Eq, Show)
+pub struct Fresh {
+    part: model.Profile.Part
+    server: Option<model.Id<model.Server>> = .None
+    /// How the host calls the file while it is uploaded.
+    from: str
+    size: i64
+    sent: i64 = 0
+    /// What the server made of it, and the part that is chosen.
+    file: Option<model.File> = .None
+    crop: Option<kit.Crop> = .None
+    busy: bool = false
+}
+
+pub struct Edit {
+    /// As the server has it; None until it told.
+    was: Option<Sketch> = .None
+    now: Sketch = Sketch {}
+    /// The profile of one server is shown instead, and this is what it says.
+    server: Option<model.Id<model.Server>> = .None
+    here_was: model.Profile.Here = model.Profile.Here {}
+    here: model.Profile.Here = model.Profile.Here {}
+    here_name_was: str = ""
+    here_name: str = ""
+    faces: Vec<model.File> = []
+    fresh: Option<Fresh> = .None
+    /// How many commands of a save have no answer yet.
+    storing: u64 = 0
+    wrong: Vec<(model.Field, str)> = []
+}
+
+@derive(Eq, Show)
+pub enum Change {
+    Name { text: str }
+    Username { text: str }
+    Pronouns { text: str }
+    About { text: str }
+    /// One of `lang.profile.HUES`, or None for the usual one.
+    Hue { accent: bool, to: Option<u32> }
+    OwnHue { accent: bool, text: str }
+    /// 0 is the profile for everywhere, the others are the servers in their order.
+    Where(u64)
+    Files { part: model.Profile.Part, json: str }
+    /// What a hand did to the picture under the frame.
+    Moved { text: str }
+    Zoomed { text: str }
+    Take
+    Shut
+    NoPicture(model.Profile.Part)
+    Again(model.Id<model.File>)
+    Forget(model.Id<model.File>)
+    Rest
+}
+
+const FRESH: str = "people.picture"
+const SAVED: str = "profile"
+
+impl view.Typed for Change {
+    fn with_text(move m: Change, text: str) -> Change {
+        match m {
+            .Name { .. } => .Name { text: text.clone() }
+            .Username { .. } => .Username { text: text.clone() }
+            .Pronouns { .. } => .Pronouns { text: text.clone() }
+            .About { .. } => .About { text: text.clone() }
+            .OwnHue { accent, .. } => .OwnHue { accent, text: text.clone() }
+            .Files { part, .. } => .Files { part, json: text.clone() }
+            .Moved { .. } => .Moved { text: text.clone() }
+            .Zoomed { .. } => .Zoomed { text: text.clone() }
+            _ => m
+        }
+    }
+}
+
+/// Where the bytes of a picture are. `small` is enough for a picture in a list, and stands still.
+pub fn picture_at(id: model.Id<model.File>, small: bool) -> str { if small { "/api/files/${id.n}?small=0" } else { "/api/files/${id.n}" } }
+
+pub fn draft(s: State) -> app.base.Draft {
+    let e: view Edit = s.edit
+    if e.storing > 0 { return .Storing }
+    if e.server is .Some(_) { return if e.here != e.here_was || e.here_name != e.here_name_was { .Changed } else { .None } }
+    if e.was is .Some(was) && was != e.now { .Changed } else { .None }
+}
+
+/// The shape of the frame: a round face, or a banner. It fits a phone.
+fn frame(part: model.Profile.Part) -> (i64, i64) { match part { .Face => (256, 256), .Banner => (288, 96) } }
+
+pub fn change(mut e: Edit, move m: Change, mut c: app.base.Core) {
+    let here = e.server is .Some(_)
+    match move m {
+        .Name { text } => {
+            clear(mut e, .Name)
+            if here { e.here_name = move text } else { e.now.name = move text }
+        }
+        .Username { text } => {
+            clear(mut e, .Username)
+            e.now.username = move text
+        }
+        .Pronouns { text } => {
+            clear(mut e, .Pronouns)
+            if here { e.here.pronouns = move text } else { e.now.profile.pronouns = move text }
+        }
+        .About { text } => {
+            clear(mut e, .Text)
+            if here { e.here.about = move text } else { e.now.profile.about = move text }
+        }
+        .Hue { accent, to } => {
+            clear(mut e, .Colour)
+            if accent { e.now.own.accent = "" } else { e.now.own.ground = "" }
+            paint(mut e.now, accent, to)
+        }
+        .OwnHue { accent, text } => {
+            clear(mut e, .Colour)
+            if hue(text) is .Some(n) { paint(mut e.now, accent, .Some(n)) }
+            if accent { e.now.own.accent = move text } else { e.now.own.ground = move text }
+        }
+        .Where(n) => {
+            e.server = if n == 0 { .None } else { .Some(c.servers[n - 1].id) }
+            e.wrong = []
+            ask_mine(e, mut c)
+        }
+        .Files { part, json } => take(mut e, part, json, mut c)
+        .Moved { text } => crop(mut e) { x => x.heard(text) }
+        .Zoomed { text } => crop(mut e) { x => x.zoomed((std.num.parse_i64(text) ?? 100) * 10) }
+        .Take => {
+            let .Some(f) = e.fresh.clone() else { return }
+            if f.busy { return }
+            if f.crop is .Some(at) { keep(mut e, f, .Some(model.Cut { x: at.x / 100, y: at.y / 100, w: at.w / 100 }), mut c) }
+        }
+        .Shut => e.fresh = .None
+        .NoPicture(part) => c.ask(.Profile(.NoPicture { part, server: e.server }))
+        .Again(id) => c.ask(.Profile(.Again(id)))
+        .Forget(id) => c.ask(.Profile(.Forget(id)))
+        .Rest => {}
+    }
+}
+
+fn clear(mut e: Edit, f: model.Field) { e.wrong.retain { x => x.0 != f } }
+
+fn paint(mut s: Sketch, accent: bool, to: Option<u32>) { if accent { s.wear.accent = to } else { s.profile.colour = to } }
+
+fn crop(mut e: Edit, to: (kit.Crop) -> kit.Crop) {
+    let .Some(f) = e.fresh.clone() else { return }
+    if f.busy { return }
+    if f.crop is .Some(now) { e.fresh = .Some(Fresh { crop: .Some(to(now)), ..f.clone() }) }
+}
+
+/// `3366ff` with or without a `#` before it.
+fn hue(text: str) -> Option<u32> {
+    let s = std.text.lower(text.trim()).replace("#", "")
+    if s.len() != 6 { return .None }
+    let n: u32 = 0
+    for i in 0..6u64 {
+        let x = s.byte(i)
+        let digit = if x >= '0' && x <= '9' { x - '0' } else if x >= 'a' && x <= 'f' { x - 'a' + 10 } else { return .None }
+        n = n * 16 + digit.to_u32()
+    }
+    .Some(n)
+}
+
+/// Uploads what somebody picked. The server looks whether it really is a picture.
+fn take(mut e: Edit, part: model.Profile.Part, json: str, mut c: app.base.Core) {
+    let .Ok(picked) = try std.json.decode<Vec<app.base.Picked>>(json) else { return }
+    if picked.is_empty() { return }
+    for i in 1..picked.len() { c.fx.push(.Forget { file: picked[i].file.clone() }) }
+    let p = picked[0].clone()
+    let wrong: Option<str> = if !p.mime.starts_with("image/") || p.mime == "image/svg+xml" { .Some(c.t(lang.profile.NO_PICTURE)) }
+        else if p.size > model.RAW_PICTURE_MOST { .Some(lang.refusal(c.language, .File(.TooLarge { most: model.RAW_PICTURE_MOST }))) } else { .None }
+    if wrong is .Some(why) {
+        c.fx.push(.Forget { file: p.file.clone() })
+        return c.fault(why)
+    }
+    e.fresh = .Some(Fresh { part, server: e.server, from: p.file.clone(), size: p.size })
+    c.fx.push(.Upload { tag: FRESH.clone(), file: p.file.clone(), path: "/api/files?name=picture.${p.mime[6..].clone()}" })
+}
+
+/// The upload is there. A small square that moves is taken as it is; everything else gets a frame.
+fn arrived(mut e: Edit, status: i64, body: str, mut c: app.base.Core) {
+    let .Some(f) = e.fresh.clone() else { return }
+    c.fx.push(.Forget { file: f.from.clone() })
+    let made: Option<model.File> = if status == 201 { (try std.json.decode<model.File>(body)).ok() } else { .None }
+    let .Some(file) = made else {
+        e.fresh = .None
+        return c.fault(match (try std.json.decode<model.Refusal>(body)).ok() { .Some(r) => lang.refusal(c.language, r), .None => c.t(lang.profile.UPLOAD_FAILED) })
+    }
+    if !file.mime.starts_with("image/") || file.width == 0 {
+        e.fresh = .None
+        return c.fault(c.t(lang.profile.NO_PICTURE))
+    }
+    if f.part is .Face && fits_moving(file) { return keep(mut e, Fresh { file: .Some(file), ..f.clone() }, .None, mut c) }
+    let (across, down) = frame(f.part)
+    e.fresh = .Some(Fresh { crop: .Some(kit.Crop.of(file.width, file.height, across, down)), file: .Some(file), ..f.clone() })
+}
+
+/// Whether the server may take it as it moves. Only it can count the frames.
+fn fits_moving(f: model.File) -> bool {
+    f.moves && f.mime != "image/png" && f.width == f.height && f.width <= model.MOVING_SIDE_MOST && f.size <= model.MOVING_MOST
+}
+
+fn keep(mut e: Edit, f: Fresh, cut: Option<model.Cut>, mut c: app.base.Core) {
+    let .Some(file) = f.file.clone() else { return }
+    c.ask(.Profile(.Picture { part: f.part, server: f.server, file: file.id, cut }))
+    e.fresh = .Some(Fresh { busy: true, ..f.clone() })
+}
+
+fn ask_mine(e: Edit, mut c: app.base.Core) { c.ask(.Profile(.Mine { server: e.server })) }
+
+fn told_mine(mut e: Edit, m: model.Profile.Mine, server: Option<model.Id<model.Server>>, c: app.base.Core) {
+    e.faces = m.faces.clone()
+    let .Some(me) = c.people.lookup(c.me) else { return }
+    let wear = me.wear ?? model.Wear {}
+    let fresh = Sketch { name: me.name.clone(), username: me.username.clone(), wear, profile: m.profile.clone(), own: Hues { ground: own_hue(m.profile.colour), accent: own_hue(wear.accent) } }
+    // What somebody typed meanwhile stays, but the banner is stored on its own.
+    let changed = e.was is .Some(was) && was != e.now
+    if changed { e.now.profile.banner = m.profile.banner } else { e.now = fresh.clone() }
+    e.was = .Some(fresh)
+    if server != e.server { return }
+    if server is .Some(s) {
+        e.here_name_was = match c.member(s, c.me) { .Some(x) => x.name ?? "", .None => "" }
+        e.here_was = m.here.clone() ?? model.Profile.Here {}
+        e.here_name = e.here_name_was.clone()
+        e.here = e.here_was.clone()
+    }
+}
+
+/// A colour that is none of the offered ones stands in the field.
+fn own_hue(n: Option<u32>) -> str {
+    let .Some(x) = n else { return "" }
+    for (_, h) in lang.profile.HUES { if h == x { return "" } }
+    let digits = "0123456789abcdef"
+    let out = ""
+    for i in 0..6u32 {
+        let at = ((x >> (20 - 4 * i)) & 15).to_u64()
+        out.push(digits[at..at + 1])
+    }
+    out
+}
+
+fn store(mut e: Edit, mut c: app.base.Core) {
+    if e.storing > 0 { return }
+    e.wrong = []
+    if e.server is .Some(server) {
+        e.storing = 1
+        return c.ask(.Profile(.Here { server, name: e.here_name.clone(), pronouns: e.here.pronouns.clone(), about: e.here.about.clone() }))
+    }
+    let .Some(was) = e.was.clone() else { return }
+    let now = e.now.clone()
+    let checks: Vec<Option<model.Refusal>> = [
+        (try model.Account.check_name(now.name)).err(), (try model.Account.check_username(std.text.ascii_lower_str(now.username.trim()))).err()
+        (try model.clean_pronouns(now.profile.pronouns)).err(), (try model.clean_text(now.profile.about, model.ABOUT_MOST)).err()
+    ]
+    for x in checks { if x is .Some(no) { blame(mut e, no, c) } }
+    for typed in [now.own.ground.clone(), now.own.accent.clone()] { if !typed.trim().is_empty() && hue(typed) is .None { blame(mut e, .Bad { field: .Colour, why: .Letters }, c) } }
+    if !e.wrong.is_empty() { return }
+    if now.username != was.username {
+        e.storing += 1
+        c.ask(.Profile(.Username(now.username.clone())))
+    }
+    if now.name != was.name || now.wear != was.wear || now.profile != was.profile {
+        e.storing += 1
+        c.ask(.Profile(.Save { name: now.name.clone(), wear: now.wear, profile: now.profile.clone() }))
+    }
+    // Only the spelling of a colour is another one.
+    if e.storing == 0 { e.was = .Some(now) }
+}
+
+/// Puts what the server does not like under the field it is about. False when it is about none.
+fn blame(mut e: Edit, no: model.Refusal, c: app.base.Core) -> bool {
+    let .Bad { field, .. } = no else { return false }
+    clear(mut e, field)
+    e.wrong.push((field, lang.refusal(c.language, no)))
+    true
+}
+
+/// What the page and the cards make of a piece of news. True when it was only theirs.
+fn hear_profile(mut s: State, news: app.base.News, mut c: app.base.Core) -> bool {
+    match news {
+        .Http { tag, status, body } => { if tag == FRESH { arrived(mut s.edit, status, body, mut c) } else { return false } }
+        .Progress { tag, sent } => {
+            if tag != FRESH { return false }
+            if s.edit.fresh.clone() is .Some(f) { s.edit.fresh = .Some(Fresh { sent, ..f.clone() }) }
+        }
+        .Yes { command: .Profile(.Mine { server }), reply: .Profile(.Mine(m)) } => told_mine(mut s.edit, m, server, c)
+        .Yes { command: .Profile(.Card { user, server }), reply: .Profile(.Card(card)) } => {
+            c.meet(card.user)
+            for f in card.friends { c.meet(f) }
+            s.cards.insert(user, Kept { server, card: card.clone() })
+        }
+        .Yes { command: .Profile(cmd), .. } => {
+            match cmd {
+                .Picture { part, .. } => {
+                    s.edit.fresh = .None
+                    c.say(c.t(if part is .Face { lang.profile.FACE_KEPT } else { lang.profile.BANNER_KEPT }))
+                }
+                .Save { .. } | .Username(_) | .Here { .. } => {
+                    s.edit.storing = s.edit.storing.saturating_sub(1)
+                    if s.edit.storing > 0 { return true }
+                    // The draft is what the server has now, so that the page takes over what it made of it.
+                    if s.edit.wrong.is_empty() {
+                        s.edit.was = .Some(s.edit.now.clone())
+                        c.done(SAVED)
+                    }
+                }
+                _ => {}
+            }
+            ask_mine(s.edit, mut c)
+        }
+        // Nobody near any more: what everybody sees of them is on the card.
+        .No { command: .Profile(.Card { .. }), .. } => {}
+        .No { command: .Profile(cmd), refusal } => {
+            if cmd is .Picture { .. } {
+                let old = std.mem.replace(mut s.edit.fresh, .None)
+                // Too many frames. Then its first one gets a frame like any other picture.
+                if refusal is .File(.Moves) && old is .Some(f) && f.file is .Some(file) {
+                    let (across, down) = frame(f.part)
+                    s.edit.fresh = .Some(Fresh { busy: false, crop: .Some(kit.Crop.of(file.width, file.height, across, down)), ..f.clone() })
+                    return true
+                }
+            }
+            if cmd is .Save { .. } | .Username(_) | .Here { .. } { s.edit.storing = s.edit.storing.saturating_sub(1) }
+            if cmd is .Username(_) && refusal is .TooOften { wait_ms } {
+                clear(mut s.edit, .Username)
+                s.edit.wrong.push((.Username, lang.profile.changes_again(c.language, wait_ms)))
+                return true
+            }
+            if !blame(mut s.edit, refusal, c) { c.fault(lang.refusal(c.language, refusal)) }
+        }
+        .Store => { if !(draft(s) is .None) { store(mut s.edit, mut c) } }
+        .Discard => {
+            if s.edit.was is .Some(was) { s.edit.now = was.clone() }
+            s.edit.here = s.edit.here_was.clone()
+            s.edit.here_name = s.edit.here_name_was.clone()
+            s.edit.wrong = []
+        }
+        .Card(user) => ask_card(user, mut c)
+        // Whoever has the card of this person open sees at once what is new on it.
+        .Event(.Account(.Changed(u))) => {
+            if s.cards.contains(u.id) { ask_card(u.id, mut c) }
+            return false
+        }
+        _ => return false
+    }
+    true
+}
+
+fn ask_card(user: model.Id<model.User>, mut c: app.base.Core) { c.ask(.Profile(.Card { user, server: c.server })) }
+
+/// A page or a side pane was opened.
+fn went_profile(mut s: State, mut c: app.base.Core) {
+    // Without a section the settings show their first one, which is this.
+    if c.place is .Settings { of: .You, section } && (section == "profile" || section.is_empty()) && draft(s) is .None { ask_mine(s.edit, mut c) }
+    if c.side is .Some(.Profile(user)) { ask_card(user, mut c) }
+}
+
+/// A card as the server told it, for the members of `server` when there is one.
+pub struct Kept { server: Option<model.Id<model.Server>>, card: model.Profile.Card }

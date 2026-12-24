@@ -18,6 +18,8 @@ priv enum Waiting {
     Command { conn: u64, who: srv.live.Actor, id: u64, command: model.Command }
     Request { conn: u64, request: srv.live.Request }
     Mail(srv.live.Posted)
+    /// The address of a page that messages link to.
+    Page(str)
     Push(srv.live.Pushed)
 }
 
@@ -59,7 +61,9 @@ pub fn App.connect(mut a: App, conn: u64, who: srv.live.Actor) { a.conns.insert(
 
 /// A live connection is gone.
 pub fn App.leave(mut a: App, conn: u64) needs { std.sys.Clock } {
-    if a.conns.remove(conn) is .Some(_) { a.world.leave(conn) }
+    let .Some(c) = a.conns.remove(conn) else { return }
+    a.world.leave(conn)
+    a.world.announce(c.who.user)
 }
 
 /// What the live connections have to do now.
@@ -94,15 +98,18 @@ priv fn App.greet(mut a: App, conn: u64, who: srv.live.Actor, version: u32, afte
         return
     }
     let _ = a.conns.modify(conn, { mut c => c.greeted = true })
-    if after is .Some(seen) && a.world.come_back(conn, who, seen) { return }
-    let first = try start(mut a.world, who)
-    // The client comes again.
-    let .Ok(start) = move first else {
-        a.world.close(conn)
+    if after is .Some(seen) && a.world.come_back(conn, who, seen) {
+        a.world.announce(who.user)
         return
     }
     let session = a.world.enter(conn, who.clone())
-    a.world.send(conn, .Welcome { session, seq: 0, release: model.RELEASE.clone(), start })
+    let .Ok(first) = try start(mut a.world, who) else {
+        // The client comes back a little later.
+        a.world.close(conn)
+        return
+    }
+    a.world.send(conn, .Welcome { session, seq: 0, release: model.RELEASE.clone(), start: first })
+    a.world.announce(who.user)
 }
 
 priv fn App.command(mut a: App, conn: u64, who: srv.live.Actor, id: u64, move command: model.Command, done: Option<jobs.Done>) needs { sql.Db, jobs.Jobs, std.sys.Clock, std.sys.Random } {
@@ -222,6 +229,8 @@ pub fn App.work_off(mut a: App) needs { sql.Db, jobs.Jobs, std.sys.Clock, std.sy
             .Command { conn, who, id, command } => { if a.conns.contains(conn) { a.command(conn, who, id, command.clone(), .Some(done)) } }
             .Request { conn, request } => a.answer(conn, request.clone(), .Some(done))
             .Mail(p) => a.mail_went(p, done)
+            // If the database does not take it, the page is asked once more.
+            .Page(page) => { let _: Option<()> = try a.world.act<()>(.None) { mut w => srv.links.arrived(mut w, page, done)? } }
             .Push(p) => {
                 let status = if done is .Pushed(n) { n } else { 0 }
                 let _: Option<()> = try a.world.act<()>(.None) { mut w => srv.push.went(mut w, p, status)? }
@@ -229,7 +238,14 @@ pub fn App.work_off(mut a: App) needs { sql.Db, jobs.Jobs, std.sys.Clock, std.sy
         }
     }
     a.send_mails()
+    a.ask_pages()
     a.send_pushes()
+}
+
+/// Gives the pages that messages link to to the threads.
+priv fn App.ask_pages(mut a: App) needs { sql.Db, jobs.Jobs, std.sys.Clock } {
+    let due: Option<Vec<(str, jobs.Job)>> = try a.world.act<Vec<(str, jobs.Job)>>(.None) { mut w => srv.links.due(mut w)? }
+    for (page, job) in due ?? [] { if !a.submit(job, .Page(page.clone())) { return } }
 }
 
 /// Looks who has to hear of what happened, and gives the pushes to the threads a few at a time.
@@ -310,6 +326,7 @@ pub fn App.beat(mut a: App) needs { sql.Db, std.sys.Clock } {
         let now = srv.live.now_ms()
         every_second(mut w, now)?
     }
+    let _: Option<()> = try srv.later.send_out(mut a.world, srv.live.now_ms())
 }
 
 /// Clears up. The edge calls it once a minute.

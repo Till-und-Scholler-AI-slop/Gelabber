@@ -1,0 +1,53 @@
+namespace app.whiteboard
+
+const TOOL: kit.Style = kit.Style { row: true, w: .Px(36), h: .Px(36), align: .Center, justify: .Center, radius: .Md, ink: .Muted, hover: kit.Paint { bg: .Hover, ink: .Text }, pressed: kit.DOWN, selected: kit.Paint { bg: .Selected, ink: .Text } }
+const NOTE: kit.Style = kit.Style { row: true, w: .Px(200), bg: .Raised, line: .Outline, radius: .Md, ink: .Text, text: .Body }
+const BAR: kit.Style = kit.Style { w: .Px(4), h: .Fill }
+const LABEL: kit.Style = kit.Style { row: true, pad: kit.sides(12, 8), gap: 8, align: .Center, bg: .Raised, line: .Outline, radius: .Lg, shadow: 1, text: .Body, ink: .Text }
+
+/// The colours of the board by the ends of the looks' names.
+const INKS: [(str, kit.Color); 7] = [("text", .Text), ("accent", .AccentText), ("red", .DangerText), ("amber", .WarningText), ("green", .SuccessText), ("blue", .Role2), ("violet", .Role5)]
+
+pub fn looks() -> Vec<kit.Look> {
+    let out: Vec<kit.Look> = [
+        kit.Look { name: "board-page", is: kit.Style { w: .Fill, h: .Fill } }
+        kit.Look { name: "board", is: kit.Style { w: .Fill, h: .Fill, bg: .Bg } }
+        kit.Look { name: "board-held", is: kit.Style { w: .Fill, h: .Fill, bg: .Bg } }
+        kit.Look { name: "board-draw", is: kit.Style { w: .Fill, h: .Fill, bg: .Bg } }
+        kit.Look { name: "board-rub", is: kit.Style { w: .Fill, h: .Fill, bg: .Bg } }
+        kit.Look { name: "board-plane", is: kit.Style {} }
+        kit.Look { name: "board-low", is: kit.Style { gap: 8, align: .Center, pin: .Bottom } }
+        kit.Look { name: "board-corner", is: kit.Style { pad: kit.all(12), pin: .BottomEnd } }
+        kit.Look { name: "board-top", is: kit.Style { pad: kit.all(12), pin: .TopEnd } }
+        kit.Look { name: "board-tools", is: kit.Style { row: true, pad: kit.all(4), gap: 4, align: .Center, bg: .Raised, line: .Outline, radius: .Lg, shadow: 1 } }
+        kit.Look { name: "board-tool", is: TOOL }
+        kit.Look { name: "board-percent", is: kit.Style { w: .Px(64), text: .Label, ..TOOL } }
+        kit.Look { name: "board-group", is: kit.Style { row: true, gap: 2, align: .Center } }
+        kit.Look { name: "board-choice", is: kit.Style { w: .Px(32), h: .Px(32), ..TOOL } }
+        kit.Look { name: "board-line", is: kit.Style { w: .Px(1), h: .Px(24), bg: .Line } }
+        kit.Look { name: "board-size-thin", is: kit.Style { w: .Px(4), h: .Px(4), bg: .Text, radius: .Full } }
+        kit.Look { name: "board-size-medium", is: kit.Style { w: .Px(8), h: .Px(8), bg: .Text, radius: .Full } }
+        kit.Look { name: "board-size-thick", is: kit.Style { w: .Px(14), h: .Px(14), bg: .Text, radius: .Full } }
+        kit.Look { name: "board-note", is: LABEL }
+        kit.Look { name: "board-why", is: kit.Style { max_w: 480, text: .Body, ink: .Text } }
+        kit.Look { name: "board-hint", is: kit.Style { pad: kit.all(16), pin: .TopStart } }
+        kit.Look { name: "board-hint-text", is: kit.Style { max_w: 360, text: .Body, ink: .Muted } }
+        kit.Look { name: "board-name", is: kit.Style { max_w: 160, pad: kit.sides(6, 2), bg: .Raised, line: .Outline, radius: .Sm, text: .Small, cut: true } }
+        kit.Look { name: "note", is: NOTE }
+        kit.Look { name: "note-mine", is: NOTE }
+        kit.Look { name: "note-held", is: kit.Style { shadow: 1, ..NOTE } }
+        kit.Look { name: "note-writing", is: kit.Style { line: .Focus, ..NOTE } }
+        kit.Look { name: "note-words", is: kit.Style { w: .Fill, pad: kit.Pad { t: 8, r: 10, b: 8, l: 10 } } }
+        kit.Look { name: "note-sheet", is: kit.Style { w: .Fill } }
+        kit.Look { name: "note-area", is: kit.Style { w: .Fill, min_h: 36, pad: kit.Pad { t: 8, r: 10, b: 8, l: 10 }, text: .Body, ink: .Text } }
+        kit.Look { name: "note-count", is: kit.Style { w: .Fill, pad: kit.Pad { r: 10, b: 4, l: 10 }, text: .Small, ink: .Muted } }
+        kit.Look { name: "note-over", is: kit.Style { w: .Fill, pad: kit.Pad { r: 10, b: 4, l: 10 }, text: .Small, ink: .DangerText, strong: true } }
+    ]
+    for (name, c) in INKS {
+        out.push(kit.Look { name: "ink-$name", is: kit.Style { ink: c } })
+        out.push(kit.Look { name: "note-bar-$name", is: kit.Style { bg: c, ..BAR } })
+        out.push(kit.Look { name: "board-dot-$name", is: kit.Style { w: .Px(16), h: .Px(16), bg: c, radius: .Full } })
+        out.push(kit.Look { name: "board-other-$name", is: kit.Style { row: true, ink: c } })
+    }
+    out
+}
