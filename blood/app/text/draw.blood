@@ -207,7 +207,6 @@ fn inline<Msg: std.Storable>(mut b: view.Build<Msg>, c: app.base.Core, d: mark.D
     }
 }
 
-/// A name that leads somewhere in the app.
 /// What one can do with the address of a link.
 fn link_menu<Msg: std.Storable>(mut b: view.Build<Msg>, c: app.base.Core, href: str, key: u64, message: u64) {
     b.layer(key, view.Node { kind: .Menu, look: "menu", label: mark.short_address(href) }) { mut b =>
@@ -227,6 +226,7 @@ fn link_menu<Msg: std.Storable>(mut b: view.Build<Msg>, c: app.base.Core, href: 
     }
 }
 
+/// A name that leads somewhere in the app.
 fn named<Msg: std.Storable>(mut b: view.Build<Msg>, to: str, name: str) {
     b.enter(view.Node { kind: .Link, look: "mention", href: to.clone() })
     b.run(name)
