@@ -237,6 +237,54 @@ everywhere(it => {
     await page.locator('article', { hasText: 'Passt mir auch' }).last().locator('.reaction-mine').waitFor()
   })
 
+  it('on a phone a row follows a finger to the left and answers when it is let go far enough', { width: 390, touch: true }, async page => {
+    await scene(page, 'talk', true)
+    const row = page.locator('article', { hasText: 'Passt mir auch' }).last()
+    const drag = (way, down = 0) => row.evaluate(async (e, [way, down]) => {
+      const b = e.getBoundingClientRect(), from = way < 0 ? b.right - 60 : b.x + 60
+      const at = (x, y) => ({ bubbles: true, cancelable: true, pointerType: 'touch', isPrimary: true, clientX: from + x, clientY: b.y + 10 + y })
+      e.dispatchEvent(new PointerEvent('pointerdown', at(0, 0)))
+      for (let i = 1; i <= 5; i++) e.dispatchEvent(new PointerEvent('pointermove', at(way * i / 5, down * i / 5)))
+      const moved = e.style.translate
+      e.dispatchEvent(new PointerEvent('pointerup', at(way, down)))
+      return moved
+    }, [way, down])
+    const answers = page.getByRole('button', { name: 'Nicht antworten' })
+    assert.equal(await row.evaluate(e => getComputedStyle(e).touchAction), 'pan-y pinch-zoom')
+    assert.equal(await drag(-40), '-40px')
+    assert.equal(await drag(-20, 80), '')
+    assert.equal(await drag(80), '')
+    assert.equal(await answers.count(), 0)
+    assert.equal(await drag(-140), '-96px')
+    await answers.waitFor()
+    assert.equal(await row.evaluate(e => e.style.translate), '')
+  })
+
+  it('the list of emoji works with the arrow keys and stays open with Shift', {}, async page => {
+    await scene(page, 'talk')
+    const box = control(page, 'Nachricht an #allgemein')
+    await box.click()
+    await page.keyboard.press('Control+Alt+KeyO')
+    await page.locator('.emoji-list button').first().waitFor()
+    await page.waitForFunction(() => document.activeElement.tagName === 'INPUT')
+    const on = () => page.evaluate(() => document.activeElement.textContent)
+    await page.keyboard.press('ArrowDown')
+    const first = await on()
+    await page.keyboard.press('ArrowRight')
+    const second = await on()
+    await page.keyboard.press('ArrowDown')
+    const under = await on()
+    assert.equal(new Set([first, second, under]).size, 3)
+    await page.keyboard.press('ArrowUp')
+    assert.equal(await on(), second)
+    await page.keyboard.press('Shift+Enter')
+    assert.equal(await on(), second)
+    assert.equal(await box.inputValue(), second)
+    await page.keyboard.press('Enter')
+    await page.locator('.emoji-list').waitFor({ state: 'detached' })
+    assert.equal(await box.inputValue(), second + second)
+  })
+
   it('a file is attached by choosing, pasting and dropping', {}, async page => {
     await scene(page, 'empty-room')
     const png = { name: 'eins.png', mimeType: 'image/png', buffer: Buffer.from('x') }

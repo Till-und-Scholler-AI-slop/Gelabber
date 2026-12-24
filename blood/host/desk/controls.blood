@@ -85,6 +85,7 @@ const DRAGS: u32 = 2147483648
 fn button_input(id: u32, ears: u32, c: Ctx, holds: bool, resting: bool, move e: ui.InputEvent) -> ui.Reply<Msg> {
     match e.kind {
         .Down { button: .Right, .. } => if ears & view.Event.Context.bit() != 0 { .Send(.Context { id, x: e.rect.x + e.x, y: e.rect.y + e.y }) } else { .Pass }
+        .Down { button: .Left, .. } if e.mods.shift && ears & view.Event.Again.bit() != 0 => .Send(.Does { id, event: .Again, text: "" })
         .Down { button: .Left, clicks } => if holds { .Send(.Does { id, event: .Hold, text: "" }) } else if clicks == 2 && ears & view.Event.Twice.bit() != 0 { .Send(.Does { id, event: .Twice, text: "" }) } else { .Pass }
         .Up { .. } | .Cancel => if holds { .Send(.Does { id, event: .Free, text: "" }) } else { .Pass }
         .Wheel { dy, .. } => if c.pane != 0 { .Send(.Scroll { id: c.pane, dy }) } else { .Pass }
@@ -95,6 +96,7 @@ fn button_input(id: u32, ears: u32, c: Ctx, holds: bool, resting: bool, move e: 
         .Key { key, .. } => {
             if key is .Up | .Down && e.mods.shift && (e.mods.cmd || e.mods.ctrl) && ears & view.Event.Nudge.bit() != 0 { return .Send(.Does { id, event: .Nudge, text: if key is .Up { "-1" } else { "1" } }) }
             if key is .F { n: 10 } && e.mods.shift && ears & view.Event.Context.bit() != 0 { return .Send(.Context { id, x: e.rect.x, y: e.rect.y + e.rect.h + 4.0 }) }
+            if key is .Enter && e.mods.shift && ears & view.Event.Again.bit() != 0 { return .Send(.Does { id, event: .Again, text: "" }) }
             if c.walks && plain(e.mods) && key is .Up | .Down | .Left | .Right | .Home | .End { return .Send(.Step { id, key }) }
             .Pass
         }
@@ -214,6 +216,7 @@ fn Desk.list(d: Desk, n: view.Node, up: Ctx, r: ui.Rect, mut v: ui.View<Msg>) {
                 .End => if e.mods.cmd || e.mods.ctrl { .Pass } else { .Send(.ToEnd { id }) }
                 .Up => .Send(.Walk { id, by: -1 })
                 .Down => .Send(.Walk { id, by: 1 })
+                .Right => if stood { .Send(.Into { id }) } else { .Pass }
                 .Enter => if stood && e.mods.opt { .Send(.Letter { id, key: "Alt+Enter" }) } else { .Send(.Pick { id }) }
                 .Delete | .Backspace => if stood { .Send(.Letter { id, key: if e.mods.shift { "Shift+Delete" } else { "Delete" } }) } else { .Pass }
                 .Char { ch } => if stood && !(e.mods.cmd || e.mods.ctrl || e.mods.opt) { .Send(.Letter { id, key: char_text(ch) }) } else { .Pass }
