@@ -106,6 +106,7 @@ pub struct Start {
     notify: Notify.Start = Notify.Start {}
     contact: Contact.Start = Contact.Start {}
     look: Look.Doc = Look.Doc {}
+    taste: Message.Taste = Message.Taste {}
     /// None for everybody who runs nothing here.
     operator: Option<Operator.Start> = .None
 }

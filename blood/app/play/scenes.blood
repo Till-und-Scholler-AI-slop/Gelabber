@@ -60,6 +60,11 @@ pub fn scenes() -> Vec<str> {
         "command"
         "answer"
         "forward"
+        "compact"
+        "pen"
+        "field-menu"
+        "chat-settings"
+        "chat-settings-end"
         "pins"
         "emoji"
         "leave"
@@ -180,6 +185,8 @@ priv fn address(name: str, entry: i64) -> str {
         "audio" | "call-test" => "/settings/audio"
         "themes" | "theme-menu" | "theme-edit" | "theme-color" | "theme-try" => "/settings/themes"
         "keys" => "/settings/keys"
+        "chat-settings" => "/settings/chat"
+        "chat-settings-end" => "/settings/chat#trusted"
         "advanced" => "/settings/advanced"
         "lost" => "/quatsch"
         _ => "/"
@@ -280,6 +287,7 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
         "menu" => [.Menu { on: "Passt mir auch" }]
         "delete" => [.Menu { on: "Passt mir auch" }, .Press { name: "Löschen" }]
         "offer" => [.Type { into: "Nachricht an #allgemein", text: "Fragst du mal @" }]
+        "pen" => [.Type { into: "Nachricht an #allgemein", text: "Bis morgen" }, .Press { name: if b.width < 720 { "Zurück" } else { "pläne" } }]
         "command" => [.Type { into: "Nachricht an #allgemein", text: "/s" }]
         "format" => [.Type { into: "Nachricht an #allgemein", text: "Das ist **wirklich** *schön*, siehe `see.png` und ||psst||" }, .Press { name: "Formatierung" }]
         "time" => [.Type { into: "Nachricht an #allgemein", text: "Los geht es @zei" }, .Press { name: "Zeit einfügen" }]
@@ -413,6 +421,13 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
         p.settle()
     }
     if name == "sending" { p.fake.refuse = .Some(.TooOften { wait_ms: 3000 }) }
+    if name == "compact" {
+        p.app.s.core.choose("compact", true)
+        p.app.s.core.rev += 1
+        p.fake.tell(.Message(.Typing { room: s.general, user: s.mira, for_ms: 6000 }))
+        p.settle()
+    }
+    if name == "field-menu" { p.tell(.Desk(.Field(app.base.Field { marked: false, filled: true, fixed: false }))) }
     if name == "leave" { p.tell(.Follow { href: "https://bahn.example/see" }) }
     if name == "app" || name == "app-update" || name == "app-file" {
         p.tell(.Desk(.Is(app.base.Desk { system: .Linux, setup: .Archive, version: "0.34.0", address: "https://chat.example.org", tray: name == "app-update", can_hide: true, auto_start: .On })))
