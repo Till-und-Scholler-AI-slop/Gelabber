@@ -19,10 +19,14 @@ pub struct Fake {
     rooms: Vec<model.Room> = []
     invites: Vec<model.Invite> = []
     joins: Vec<model.Join> = []
+    templates: Vec<(model.Template, model.Template.Card)> = []
+    plans: Vec<model.Plan> = []
     delisted: Option<model.Delisted> = .None
     directory: bool = false
     /// By the person who is signed in.
     confirmed: Vec<model.Confirmed> = []
+    /// How that person arranged their servers.
+    rail: model.Rail = model.Rail {}
     messages: Vec<model.Message> = []
     files: Vec<model.File> = []
     has_gifs: bool = true
@@ -131,6 +135,11 @@ pub struct Fake {
     refuse_texts: Option<model.Refusal> = .None
     /// Pages of messages do not come.
     refuse_reads: bool = false
+    /// How much was uploaded today, and how much may be.
+    used: i64 = 212_000_000
+    used_most: Option<i64> = .Some(1_073_741_824)
+    /// The server does not say how much that is.
+    refuse_allowance: bool = false
     /// What the card for people who are not signed in shows.
     door: model.Door.Sight = model.Door.Sight { passkeys: true }
     /// What the next requests around signing in get instead of the usual answer.
@@ -263,7 +272,7 @@ pub fn Fake.answer(mut f: Fake, who: model.Id<model.User>, to: model.Id<model.Me
 
 fn Fake.original(f: Fake, id: model.Id<model.Message>) -> model.Message.Original {
     let .Some(m) = f.message(id) else { return model.Message.Original { id, what: .Deleted } }
-    model.Message.Original { id, what: if m.line.is_some() { .Line } else if m.text.is_empty() { .Picture } else { .Text }, author: .Some(m.author), hook: m.hook.clone(), text: mark.excerpt(m.text, mark.REPLY_MOST) }
+    model.Message.Original { id, what: if m.line.is_some() { .Line } else if m.text.is_empty() { if m.files.any({ f => f.spoiler }) { .Covered } else { .Picture } } else { .Text }, author: .Some(m.author), hook: m.hook.clone(), text: mark.excerpt(m.text, mark.REPLY_MOST) }
 }
 
 pub fn Fake.message(f: Fake, id: model.Id<model.Message>) -> Option<model.Message> {
@@ -552,7 +561,7 @@ fn Fake.greet(mut f: Fake, after: Option<model.Seen>) {
         directory: f.directory
         joins: f.start_joins(me)
         accounts: model.Account.Start { me, people: move people }
-        servers: model.Server.Start { servers: move mine, rooms: move rooms, boards: move boards, members: move members, confirmed: f.confirmed.clone(), blocked: f.shut.clone() }
+        servers: model.Server.Start { servers: move mine, rooms: move rooms, boards: move boards, members: move members, confirmed: f.confirmed.clone(), rail: f.rail.clone(), blocked: f.shut.clone() }
         social: f.social.clone()
         talks: f.talks_start()
         later: f.later.clone()
@@ -598,6 +607,8 @@ fn Fake.act(mut f: Fake, c: model.Command) -> model.Reply fails { model.Refusal 
         .Account(_) => fail .Broken
         .Server(x) => f.server_act(me, x)?
         .Join(x) => f.join_act(me, x)?
+        .Template(x) => f.template_act(me, x)?
+        .Plan(x) => f.plan_act(me, x)?
         .Find(x) => f.find_act(me, x)?
         .Call(c) => f.call_act(me, c)?
         .Invite(x) => f.invite(me, x)?

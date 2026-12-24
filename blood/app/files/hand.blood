@@ -1,0 +1,112 @@
+/// How the large view of a picture is moved, made larger, and left for the next picture.
+namespace app.files
+
+/// In percent of what fits. The buttons and the keys go from one to the next; the wheel and two fingers stop anywhere.
+pub const ZOOMS: [f64; 7] = [100.0, 150.0, 200.0, 300.0, 400.0, 600.0, 800.0]
+/// So far to the side, and at least twice as far as up or down, is meant for the next picture.
+const SWIPE: i32 = 60
+
+/// The room for the picture, in pixels.
+@derive(Copy, Eq, Show)
+pub struct Stage { w: i32 = 0, h: i32 = 0 }
+
+/// Where the hand took the picture, where it is now, and where the picture was then.
+@derive(Copy, Eq, Show)
+struct Grab { x: i32, y: i32, to_x: i32, to_y: i32, was: (f64, f64) }
+
+/// How much larger one turn of the wheel makes things.
+fn turned(by: i32) -> f64 { std.f64.exp(std.num.clamp<i32>(by, -200, 200).to_f64() / 400.0) }
+
+/// How large the picture is now. A small one is not shown larger than it is before somebody asks for it.
+fn Viewer.size(v: Viewer, stage: Stage) -> (f64, f64) {
+    let f: view model.File = v.all[v.at].file
+    let (w, h) = (std.num.max<i64>(f.width, 1).to_f64(), std.num.max<i64>(f.height, 1).to_f64())
+    let part = std.num.min<f64>(1.0, std.num.min<f64>(stage.w.to_f64() / w, stage.h.to_f64() / h)) * v.zoom / 100.0
+    (w * part, h * part)
+}
+
+/// Puts the picture there, but shows nothing beside it that it could cover.
+fn Viewer.put(mut v: Viewer, stage: Stage, x: f64, y: f64) {
+    let (w, h) = v.size(stage)
+    let (far_x, far_y) = (std.num.max<f64>(0.0, (w - stage.w.to_f64()) / 2.0), std.num.max<f64>(0.0, (h - stage.h.to_f64()) / 2.0))
+    v.x = within(x, -far_x, far_x)
+    v.y = within(y, -far_y, far_y)
+}
+
+/// Another size. What is at this place of the room stays there.
+fn Viewer.grow(mut v: Viewer, stage: Stage, to: f64, x: f64, y: f64) {
+    let zoom = within(to, ZOOMS[0], ZOOMS[ZOOMS.len() - 1])
+    let by = zoom / v.zoom
+    let (from_x, from_y) = (x - stage.w.to_f64() / 2.0, y - stage.h.to_f64() / 2.0)
+    v.zoom = zoom
+    v.put(stage, from_x + (v.x - from_x) * by, from_y + (v.y - from_y) * by)
+}
+
+fn step(mut s: State, by: i64) {
+    let .Some(v) = move std.mem.take(mut s.viewer) else { return }
+    let at = std.num.clamp(v.at.to_i64() + by, 0, v.all.len().to_i64() - 1).to_u64()
+    s.viewer = .Some(if at == v.at { v } else { Viewer { all: v.all.clone(), at } })
+}
+
+/// The next size of `ZOOMS`, around the middle.
+fn zoom(mut s: State, by: i64) {
+    let .Some(v) = move std.mem.take(mut s.viewer) else { return }
+    let at: i64 = 0
+    for i in 0..ZOOMS.len() { if ZOOMS[i] <= v.zoom { at = i.to_i64() } }
+    // Between two sizes, the smaller one is the next below.
+    if by < 0 && v.zoom > ZOOMS[at.to_u64()] { at += 1 }
+    let to = ZOOMS[std.num.clamp(at + by, 0, ZOOMS.len().to_i64() - 1).to_u64()]
+    let stage = s.stage
+    v.grow(stage, to, stage.w.to_f64() / 2.0, stage.h.to_f64() / 2.0)
+    s.viewer = .Some(move v)
+}
+
+/// Twice as large where the hand is, or the whole picture again.
+fn whole(mut s: State) {
+    let .Some(v) = move std.mem.take(mut s.viewer) else { return }
+    let stage = s.stage
+    let (x, y) = match v.hold { .Some(g) => (g.x.to_f64(), g.y.to_f64()), .None => (s.touch_x.to_f64(), s.touch_y.to_f64()) }
+    v.grow(stage, if v.zoom > ZOOMS[0] { ZOOMS[0] } else { 200.0 }, x, y)
+    v.hold = .None
+    s.viewer = .Some(move v)
+}
+
+fn hand(mut s: State, p: view.Pen) {
+    let .Some(v) = move std.mem.take(mut s.viewer) else { return }
+    let next: i64 = 0
+    match p {
+        .Size { w, h } => {
+            s.stage = Stage { w, h }
+            v.put(s.stage, v.x, v.y)
+        }
+        .Down { x, y, .. } => {
+            s.touch_x = x
+            s.touch_y = y
+            v.hold = .Some(Grab { x, y, to_x: x, to_y: y, was: (v.x, v.y) })
+        }
+        .Move { points, .. } => {
+            if v.hold is .Some(g) {
+                let now = Grab { to_x: points[points.len() - 2], to_y: points[points.len() - 1], ..g }
+                v.hold = .Some(now)
+                v.put(s.stage, g.was.0 + (now.to_x - g.x).to_f64(), g.was.1 + (now.to_y - g.y).to_f64())
+            }
+        }
+        .Up => {
+            if v.hold is .Some(g) && v.zoom <= ZOOMS[0] {
+                let (x, y) = (g.to_x - g.x, g.to_y - g.y)
+                if std.num.max(x, -x) >= SWIPE && std.num.max(x, -x) > 2 * std.num.max(y, -y) { next = if x < 0 { 1 } else { -1 } }
+            }
+            v.hold = .None
+        }
+        .Stop => {
+            if v.hold is .Some(g) { v.put(s.stage, g.was.0, g.was.1) }
+            v.hold = .None
+        }
+        .Drift { x, y } => v.put(s.stage, v.x + x.to_f64(), v.y + y.to_f64())
+        .Zoom { x, y, permille } => v.grow(s.stage, v.zoom * permille.to_f64() / 1000.0, x.to_f64(), y.to_f64())
+        .Wheel { x, y, by_y, .. } => v.grow(s.stage, v.zoom * turned(by_y), x.to_f64(), y.to_f64())
+        .Over { .. } | .Out => {}
+    }
+    s.viewer = .Some(move v)
+    if next != 0 { step(mut s, next) }
+}

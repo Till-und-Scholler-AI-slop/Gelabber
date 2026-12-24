@@ -372,7 +372,7 @@ fn pen(mut s: State, p: view.Pen, mut c: app.base.Core) {
         .Up => up(mut s, mut c)
         .Stop => s.hand = .None
         .Out => point(mut s, .None, mut c)
-        .Drift { x, y } => s.lens = Lens { x: s.lens.x + x.to_f64(), y: s.lens.y + y.to_f64(), ..s.lens }
+        .Drift { x, y } | .Wheel { by_x: x, by_y: y, .. } => s.lens = Lens { x: s.lens.x + x.to_f64(), y: s.lens.y + y.to_f64(), ..s.lens }
         .Zoom { x, y, permille } => s.lens = s.lens.zoomed(x.to_f64(), y.to_f64(), s.lens.zoom * permille.to_f64() / 1000.0)
     }
 }

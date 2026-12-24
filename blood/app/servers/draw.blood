@@ -1,26 +1,7 @@
 namespace app.servers
 
-/// One tile per server for the narrow column at the edge.
-pub fn draw_rail(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
-    b.el(.Col, "rail-list") { mut b =>
-        for x in c.servers {
-            let on = b.on(.Press, Msg.Open(x.id))
-            let here = c.server == .Some(x.id)
-            b.enter(view.Node { kind: .Row, look: "rail-row", key: view.mix(x.id.n.to_u64(), 1) | 1 })
-            let badge = c.server_badge(.Some(x.id))
-            b.leaf(view.Node { kind: .Col, look: if here { "rail-mark-on" } else if badge.is_empty() { "rail-mark" } else { "rail-mark-new" }, flags: view.QUIET })
-            b.enter(view.Node { kind: .Button, look: if here { "rail-here" } else { "rail-tile" }, flags: if here { view.SELECTED } else { 0 }, label: named(c, x.name, badge), on: [on, b.opens(.Context, menu_key(x.id.n))] })
-            b.run(letters(x.name))
-            if badge.count > 0 {
-                b.enter(view.Node { kind: .Col, look: "rail-badge", flags: view.QUIET })
-                kit.badge(mut b, badge.count.to_u64(), "")
-                b.leave()
-            }
-            b.leave()
-            place_menu(c, .Server(x.id), x.name, menu_key(x.id.n), mut b)
-            b.leave()
-        }
-    }
+/// What adds a server, below the servers of the person.
+fn draw_rail_end(c: app.base.Core, mut b: view.Build<Msg>) {
     b.enter(view.Node { kind: .Row, look: "rail-row" })
     b.leaf(view.Node { kind: .Col, look: "rail-mark", flags: view.QUIET })
     let add = b.on(.Press, Msg.New(.NewServer))
@@ -87,6 +68,9 @@ fn draw_head(c: app.base.Core, here: model.Server, mut b: view.Build<Msg>) {
 fn server_menu(c: app.base.Core, here: model.Server, mut b: view.Build<Msg>) {
     let id = here.id
     notify_rows(c, .Server(id), mut b)
+    kit.menu_row(mut b, kit.Item { label: c.t(lang.rooms.HIDE_MUTED), icon: "eye-off", on: .Some(chose(c, HIDE_MUTED, id)) }, Msg.List(.Turn(HIDE_MUTED.clone())))
+    kit.menu_row(mut b, kit.Item { label: c.t(lang.rooms.FACES_ONLY), icon: "people", on: .Some(chose(c, FACES_ONLY, id)) }, Msg.List(.Turn(FACES_ONLY.clone())))
+    kit.menu_line(mut b)
     if c.can(id, .Invite) { kit.menu_item(mut b, "people", c.t(lang.invites.INVITE), false, Msg.Invite(.Give(id))) }
     if c.can(id, .ManageRooms) {
         kit.menu_item(mut b, "plus", c.t(lang.servers.NEW_ROOM), false, Msg.New(.NewRoom { kind: .Text, parent: .None, from: .None }))
@@ -177,6 +161,8 @@ pub fn draw_layers(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
                         if model.OUTLINES[i] == s.outline { at = i }
                     }
                     kit.select(mut b, kit.Select { label: c.t(lang.community.LAYOUT), of: move of, at: .Some(at), key: 83 }) { i => Msg.Outline(model.OUTLINES[i]) }
+                    let odd = s.wrong is .Some(.Bad { field: .Code, .. })
+                    kit.field(mut b, kit.Field { label: c.t(lang.templates.USE), value: s.templates.pasted.clone(), hint: c.t(lang.templates.USE_HINT), error: if odd { .Some(c.t(lang.templates.NOT_ONE)) } else { .None }, key: 84 }, Msg.Template(.Pasted { text: "" }))
                 }
                 if join { draw_coming(s, c, phone, mut b) } else { form(s, c, phone, c.t(lang.servers.SERVER_NAME), "", c.t(lang.CREATE), mut b) }
             }
@@ -192,9 +178,14 @@ pub fn draw_layers(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
         }
         .NewRoom { kind, parent, from } => draw_new_room(s, c, phone, kind, parent, from, mut b)
         .NewCategory => {
-            kit.dialog(mut b, phone, c.t(lang.rooms.NEW_CATEGORY), Msg.Shut) { mut b => form(s, c, phone, c.t(lang.rooms.CATEGORY_NAME), "", c.t(lang.CREATE), mut b) }
+            kit.dialog(mut b, phone, c.t(lang.rooms.NEW_CATEGORY), Msg.Shut) { mut b =>
+                draw_limit(s, c, mut b)
+                form(s, c, phone, c.t(lang.rooms.CATEGORY_NAME), "", c.t(lang.CREATE), mut b)
+            }
         }
         .Ask => draw_asking(s, c, phone, mut b)
+        .Plan => draw_plan_form(s, c, phone, mut b)
+        .NewFolder(_) | .RenameFolder(_) => draw_folder_form(s, c, phone, mut b)
         .Rules => draw_rules(s, c, phone, mut b)
         .Transfer | .DeleteServer => draw_final(s, c, phone, mut b)
     }
@@ -225,6 +216,17 @@ fn draw_new_room(s: State, c: app.base.Core, phone: bool, kind: model.RoomKind, 
     }
 }
 
+/// Who sees the channels of a new category.
+fn draw_limit(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
+    let title = c.t(lang.roles.WHO_SEES_CATEGORY)
+    kit.radios(mut b, kit.Radios { label: title, of: [kit.Choice { label: c.t(lang.roles.ALL) }, kit.Choice { label: c.t(lang.roles.ONLY_SOME) }], at: .Some(if s.only.is_some() { 1 } else { 0 }) }) { i => Msg.Limit(i == 1) }
+    let .Some(only) = s.only.clone() else { return }
+    if c.server is .Some(id) && c.realms.get_view(id) is .Some(r) {
+        for x in r.board.roles { kit.check(mut b, kit.Check { label: x.name.clone(), on: only.contains(x.id), key: x.id.n.to_u64() }, Msg.LimitTo(x.id)) }
+    }
+    if only.is_empty() { b.words(.Para, "field-hint", c.t(lang.roles.ONLY_ADMINS)) }
+}
+
 fn choice(mut b: view.Build<Msg>, label: str, on: bool, move m: Msg) {
     let press = b.on(.Press, move m)
     b.enter(view.Node { kind: .Button, look: if on { "choice-on" } else { "choice" }, flags: if on { view.SELECTED } else { 0 }, on: [press] })
@@ -236,6 +238,8 @@ fn form(s: State, c: app.base.Core, phone: bool, label: str, hint: str, yes: str
     let on = b.on(.Submit, Msg.Create)
     b.enter(view.Node { kind: .Form, look: "form", label: label.clone(), on: [on] })
     let error: Option<str> = match s.wrong {
+        // The field for a template says this itself.
+        .Some(.Bad { field: .Code, .. }) => .None
         .Some(r) => .Some(lang.refusal(c.language, r))
         .None => .None
     }

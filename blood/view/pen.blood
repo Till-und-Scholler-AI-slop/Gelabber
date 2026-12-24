@@ -17,9 +17,11 @@ pub enum Pen {
     Stop
     /// The pointer left the canvas.
     Out
-    /// The wheel or two fingers: the view moves by this much, or grows by so many permille around a place.
+    /// Two fingers: the view moves by this much, or grows by so many permille around a place.
     Drift { x: i32, y: i32 }
     Zoom { x: i32, y: i32, permille: i32 }
+    /// The wheel of a mouse, or a stroke over a touchpad: by how much a view would move.
+    Wheel { x: i32, y: i32, by_x: i32, by_y: i32 }
 }
 
 /// A name stands last, and is empty for none.
@@ -42,6 +44,7 @@ pub fn Pen.of(text: str) -> Option<Pen> {
         ("out", 0) => .Some(.Out)
         ("drift", 2) => .Some(.Drift { x: n[0], y: n[1] })
         ("zoom", 3) => .Some(.Zoom { x: n[0], y: n[1], permille: n[2] })
+        ("wheel", 4) => .Some(.Wheel { x: n[0], y: n[1], by_x: n[2], by_y: n[3] })
         _ => .None
     }
 }
@@ -64,5 +67,6 @@ pub fn Pen.text(p: Pen) -> str {
         .Out => "out"
         .Drift { x, y } => "drift $x $y"
         .Zoom { x, y, permille } => "zoom $x $y $permille"
+        .Wheel { x, y, by_x, by_y } => "wheel $x $y $by_x $by_y"
     }
 }

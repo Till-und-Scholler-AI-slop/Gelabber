@@ -1,0 +1,42 @@
+namespace srv.push
+
+priv fn planned_to(mut s: srv.live.Stage, to: srv.live.Actor, p: model.Plan, news: model.Plan.News) -> Vec<srv.live.Pushed> needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    s.world.act<()>(.None) { mut w => w.tell(.User(to.user), .Plan(.Told { plan: p.clone(), news, at_ms: srv.live.now_ms() })) }?
+    out(mut s)?
+}
+
+test "SRV-204 MSG-207 whoever is going gets a push when the event begins, with the way into the channel and without the title when contents are hidden" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let rafi = s.rafi.clone()
+        follows(mut s, rafi, device("push.example.org/1"))?
+        let p = model.Plan { id: model.Id<model.Plan> { n: 5 }, server: s.server, room: s.voice, maker: .None, text: model.Plan.Text { title: "Chess", start_ms: srv.live.now_ms() } }
+        let got = planned_to(mut s, rafi, p, .Begins)?
+        assert got.len() == 1 && says(got[0])? is .Show { title, path, tag, .. } && title == "“Chess” starts now" && path == "/s/${s.server.n}/c/${s.voice.n}" && tag == "plan.5"
+        assert says(planned_to(mut s, rafi, p, .Moved)?[0])? is .Show { path, .. } && path == "/s/${s.server.n}/overview"
+        s.world.act<()>(.None) { mut w => let _ = srv.notify.handle(mut w, rafi, .Prefs(model.Notify.Prefs { hide: true }))? }?
+        assert says(planned_to(mut s, rafi, p, .Begins)?[0])? is .Show { title, body, .. } && !title.contains("Chess") && body.is_empty()
+        let place = model.Notify.Place.Server(s.server)
+        s.world.act<()>(.None) { mut w => let _ = srv.notify.handle(mut w, rafi, .Choose(model.Notify.Choice { place: place.clone(), muted_ms: .Some(srv.live.now_ms() + 60_000) }))? }?
+        assert planned_to(mut s, rafi, p, .Begins)?.is_empty()
+        pass(60)
+        assert planned_to(mut s, rafi, p, .Begins)?.len() == 1
+        looks(mut s, rafi, true, .None)
+        assert planned_to(mut s, rafi, p, .Begins)?.is_empty()
+    }
+}
+
+test "SRV-054 a push of a channel with a warning says nothing of its text or its files until the person confirmed it" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let (till, rafi, server, text) = (s.till.clone(), s.rafi.clone(), s.server, s.text)
+        follows(mut s, rafi, device("push.example.org/1"))?
+        let calls = for_rafi(s)
+        s.world.act<()>(.None) { mut w => w.put_room(model.Room { warning: .Spoiler, ..w.rooms.get_cloned(text) ?? model.Room { id: text, kind: .Text, name: "" } })? }?
+        let (_, got) = post(mut s, till, "The butler did it", calls)?
+        assert got.len() == 1 && says(got[0])? is .Show { title, body, .. } && title.starts_with("till") && body == lang.overview.VEILED.en
+        srv.live.confirm(rafi.user, model.Confirmed { server, room: .Some(text), warning: .Spoiler })?
+        let (_, open) = post(mut s, till, "The butler did it", calls)?
+        assert open.len() == 1 && says(open[0])? is .Show { body, .. } && body == "The butler did it"
+    }
+}

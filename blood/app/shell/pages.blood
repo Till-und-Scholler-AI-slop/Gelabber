@@ -37,6 +37,7 @@ fn place_page(s: State, mut b: view.Build<Msg>) {
         .Overview(_) => plain(s, lang.overview.TITLE, mut b) { mut b => app.servers.draw_overview(s.servers, c, mut b) }
         .Discover { .. } | .JoinRequests => plain(s, if c.directory { lang.joining.DISCOVER } else { lang.joining.MINE }, mut b) { mut b => app.servers.draw_discover(s.servers, c, mut b) }
         .Invite { .. } => plain(s, lang.invites.LINK, mut b) { mut b => app.servers.draw_invite_page(s.servers, c, mut b) }
+        .Template { .. } => plain(s, lang.templates.TITLE, mut b) { mut b => app.servers.draw_template_page(s.servers, c, mut b) }
         .Share => shared(s, mut b)
         .Lost { .. } => nothing(s, "search", lang.shell.LOST, lang.shell.LOST_TEXT, mut b)
         _ => nothing(s, "info", lang.shell.MISSING, lang.shell.MISSING_TEXT, mut b)
@@ -104,6 +105,7 @@ fn conversation(s: State, mut b: view.Build<Msg>) {
         room_tools(s, mut b)
     }
     line(mut b)
+    if room.server.is_some() && room.kind is .Text && !room.topic.is_empty() && c.veil(id) is .None { b.part({ move x => Msg.Servers(move x) }) { mut b => app.servers.draw_topic(c, room, mut b) } }
     if c.shape is .Phone { airing(s, mut b) }
     notices(s, mut b)
     if !(c.veil(id) is .None) {

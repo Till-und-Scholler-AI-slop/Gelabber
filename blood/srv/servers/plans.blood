@@ -1,0 +1,165 @@
+/// Events in voice channels: who plans them, who is going, and the word when one begins.
+namespace srv.servers
+
+pub fn plan_tables() -> store.Tables {
+    store.Tables {
+        subject: "plans"
+        steps: [
+            """
+            CREATE TABLE plans(
+                id INTEGER PRIMARY KEY, server INTEGER NOT NULL REFERENCES servers(id) ON DELETE CASCADE, room INTEGER NOT NULL REFERENCES rooms(id) ON DELETE CASCADE,
+                maker INTEGER REFERENCES people(id) ON DELETE SET NULL, title TEXT NOT NULL, about TEXT NOT NULL, start_ms INTEGER NOT NULL, end_ms INTEGER,
+                over_ms INTEGER NOT NULL, told INTEGER NOT NULL DEFAULT 0
+            );
+            CREATE INDEX plans_server ON plans(server, over_ms);
+            CREATE INDEX plans_room ON plans(room);
+            CREATE INDEX plans_maker ON plans(maker);
+            CREATE INDEX plans_due ON plans(told, start_ms);
+            CREATE INDEX plans_over ON plans(over_ms);
+            CREATE TABLE going(
+                plan INTEGER NOT NULL REFERENCES plans(id) ON DELETE CASCADE, user INTEGER NOT NULL REFERENCES people(id) ON DELETE CASCADE, at_ms INTEGER NOT NULL,
+                PRIMARY KEY(plan, user)
+            ) WITHOUT ROWID;
+            CREATE INDEX going_user ON going(user);
+            """
+        ]
+    }
+}
+
+@derive(sql.Row)
+priv struct PlanRow {
+    id: model.Id<model.Plan>
+    server: model.Id<model.Server>
+    room: model.Id<model.Room>
+    maker: Option<model.Id<model.User>>
+    title: str
+    about: str
+    start_ms: i64
+    end_ms: Option<i64>
+}
+
+@derive(sql.Row)
+priv struct GoingRow { user: model.Id<model.User>, at_ms: i64 }
+
+/// How long past events stay in the database.
+priv const PAST_KEPT_MS: i64 = 30 * 86_400_000
+
+priv fn columns_of_plan() -> sql.Query { sql"id, server, room, maker, title, about, start_ms, end_ms" }
+
+/// Whoever no longer sees the channel is not going.
+priv fn plan_of(w: srv.live.World, r: PlanRow) -> model.Plan needs { sql.Db } fails { sql.Error } {
+    let rows = sql"SELECT user, at_ms FROM going WHERE plan = ${r.id}".query_as<GoingRow>()?
+    rows.sort_by { a, b => a.at_ms.cmp(b.at_ms) }
+    let going: Vec<model.Id<model.User>> = []
+    for x in rows { if srv.live.sees(w, x.user, r.room) { going.push(x.user) } }
+    model.Plan { id: r.id, server: r.server, room: r.room, maker: r.maker, text: model.Plan.Text { title: r.title.clone(), about: r.about.clone(), start_ms: r.start_ms, end_ms: r.end_ms }, going }
+}
+
+/// An event that is not over and that this person sees.
+priv fn open_plan(w: srv.live.World, who: srv.live.Actor, id: model.Id<model.Plan>) -> model.Plan needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    let .Some(r) = sql"SELECT ${columns_of_plan()} FROM plans WHERE id = $id".query_opt<PlanRow>()? else { fail .Missing }
+    let _ = srv.live.access(w, who.user, r.room)?
+    let p = plan_of(w, r)?
+    if p.is_over(srv.live.now_ms()) { fail .Missing }
+    p
+}
+
+priv fn changeable(w: srv.live.World, who: srv.live.Actor, id: model.Id<model.Plan>) -> model.Plan needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    let p = open_plan(w, who, id)?
+    let _ = srv.live.need_server(w, who, p.server, .ChangeEvent { yours: p.maker == .Some(who.user) })?
+    p
+}
+
+pub fn handle_plan(mut w: srv.live.World, who: srv.live.Actor, move cmd: model.Plan.Command) -> srv.live.Answer needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    let now = srv.live.now_ms()
+    match cmd {
+        .Make { key, room, text } => .Yes(.Plan(.Made(make_plan(mut w, who, key, room, text)?)))
+        .Change { id, text } => {
+            let old = changeable(w, who, id)?
+            let t = text.clean(now, .Some(old.text.start_ms))?
+            if t == old.text { return .Yes(.Done) }
+            let moved = t.start_ms != old.text.start_ms
+            let _ = sql"UPDATE plans SET title = ${t.title}, about = ${t.about}, start_ms = ${t.start_ms}, end_ms = ${t.end_ms}, over_ms = ${t.over_ms()} WHERE id = $id".exec()?
+            if moved { let _ = sql"UPDATE plans SET told = 0 WHERE id = $id".exec()? }
+            let p = model.Plan { text: t, ..old }
+            w.tell(.Room(p.room), .Plan(.Put(p.clone())))
+            if moved { tell_going(mut w, p, .Moved, .Some(who.user), now) }
+            .Yes(.Done)
+        }
+        .Cancel { id } => {
+            let p = changeable(w, who, id)?
+            cancel(mut w, p, who.user, now)?
+            .Yes(.Done)
+        }
+        .Go { id, on } => {
+            let p = open_plan(w, who, id)?
+            if p.going.contains(who.user) == on { return .Yes(.Done) }
+            if on { let _ = sql"INSERT INTO going(plan, user, at_ms) VALUES($id, ${who.user}, $now) ON CONFLICT(plan, user) DO NOTHING".exec()? } else { let _ = sql"DELETE FROM going WHERE plan = $id AND user = ${who.user}".exec()? }
+            w.tell(.Room(p.room), .Plan(.Going { id, user: who.user, on }))
+            .Yes(.Done)
+        }
+        .List { server } => {
+            let me = srv.live.seat_of(w, who.user, server)?
+            let all = (try me.check(.ChangeEvent { yours: false }, now)).is_ok()
+            let out: Vec<model.Plan> = []
+            for r in sql"SELECT ${columns_of_plan()} FROM plans WHERE server = $server AND over_ms > $now".query_as<PlanRow>()? {
+                if !srv.live.sees(w, who.user, r.room) || r.start_ms > now + model.PLANS_SHOWN_MS && !all && r.maker != .Some(who.user) { continue }
+                out.push(plan_of(w, r)?)
+            }
+            out.sort_by { a, b => a.text.start_ms.cmp(b.text.start_ms).then(a.id.cmp(b.id)) }
+            .Yes(.Plan(.List(out)))
+        }
+    }
+}
+
+priv fn make_plan(mut w: srv.live.World, who: srv.live.Actor, key: str, room: model.Id<model.Room>, text: model.Plan.Text) -> model.Id<model.Plan> needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    let _ = srv.live.access(w, who.user, room)?
+    let .Some(r) = w.rooms.get_cloned(room) else { fail .Missing }
+    let .Some(server) = r.server else { fail .Missing }
+    let _ = srv.live.need_server(w, who, server, .MakeEvent)?
+    if store.made_before(who.user, key)? is .Some(made) { return model.Id<model.Plan> { n: made } }
+    if r.kind != .Voice { fail .Bad { field: .Room, why: .Wrong } }
+    let now = srv.live.now_ms()
+    let t = text.clean(now, .None)?
+    if sql"SELECT count(*) FROM plans WHERE server = $server AND over_ms > $now".scalar<i64>()? >= model.PLANS_MOST { fail .Denied(.TooMany) }
+    let id: model.Id<model.Plan> = w.new_id()
+    let _ = sql"INSERT INTO plans(id, server, room, maker, title, about, start_ms, end_ms, over_ms) VALUES($id, $server, $room, ${who.user}, ${t.title}, ${t.about}, ${t.start_ms}, ${t.end_ms}, ${t.over_ms()})".exec()?
+    // Whoever plans it is going, and can take that back.
+    let _ = sql"INSERT INTO going(plan, user, at_ms) VALUES($id, ${who.user}, $now)".exec()?
+    store.remember(who.user, key, id.n, now)?
+    w.tell(.Room(room), .Plan(.Put(model.Plan { id, server, room, maker: .Some(who.user), text: t, going: [who.user] })))
+    id
+}
+
+priv fn cancel(mut w: srv.live.World, p: model.Plan, by: model.Id<model.User>, now: i64) needs { sql.Db } fails { sql.Error } {
+    let _ = sql"DELETE FROM plans WHERE id = ${p.id}".exec()?
+    w.tell(.Room(p.room), .Plan(.Gone(p.id)))
+    tell_going(mut w, p, .Cancelled, .Some(by), now)
+}
+
+/// The events of a channel that is about to be deleted.
+priv fn cancel_plans(mut w: srv.live.World, room: model.Id<model.Room>, by: model.Id<model.User>) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let now = srv.live.now_ms()
+    for r in sql"SELECT ${columns_of_plan()} FROM plans WHERE room = $room".query_as<PlanRow>()? {
+        let p = plan_of(w, r)?
+        if !p.is_over(now) { cancel(mut w, p, by, now)? }
+    }
+}
+
+priv fn tell_going(mut w: srv.live.World, p: model.Plan, news: model.Plan.News, but: Option<model.Id<model.User>>, at_ms: i64) {
+    for u in p.going { if but != .Some(u) { w.tell(.User(u), .Plan(.Told { plan: p.clone(), news, at_ms })) } }
+}
+
+/// Events that begin now. After a pause of the server those that are over already are skipped.
+pub fn begin_plans(mut w: srv.live.World, now: i64) needs { sql.Db } fails { sql.Error } {
+    for r in sql"SELECT ${columns_of_plan()} FROM plans WHERE told = 0 AND start_ms <= $now LIMIT 50".query_as<PlanRow>()? {
+        let _ = sql"UPDATE plans SET told = 1 WHERE id = ${r.id}".exec()?
+        let p = plan_of(w, r)?
+        if !p.is_over(now) { tell_going(mut w, p, .Begins, .None, now) }
+    }
+}
+
+pub fn tick_plans() needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let before = srv.live.now_ms() - PAST_KEPT_MS
+    for id in store.ids<model.Plan>(sql"SELECT id FROM plans WHERE over_ms < $before LIMIT 500")? { let _ = sql"DELETE FROM plans WHERE id = $id".exec()? }
+}

@@ -1,0 +1,31 @@
+/// What this person has uploaded today and how much is left, on the page "Sicherheit".
+namespace app.files
+
+const DAY_MS: i64 = 86_400_000
+
+/// What counts at `now_ms`. The days of the server end at midnight in UTC, also while the page stands open.
+fn current(a: model.File.Allowance, now_ms: i64) -> model.File.Allowance {
+    if now_ms < a.until_ms { a.clone() } else { model.File.Allowance { used: 0, until_ms: (now_ms / DAY_MS + 1) * DAY_MS, ..a.clone() } }
+}
+
+pub fn draw_allowance(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
+    kit.group(mut b, kit.Group { title: c.t(lang.files.TODAY) }) { mut b =>
+        let .Some(known) = s.allowance else {
+            if !s.unsaid {
+                kit.skeleton(mut b, 1, false)
+                return
+            }
+            b.words(.Para, "dialog-text", c.t(lang.files.TODAY_UNKNOWN))
+            kit.button(mut b, kit.Button { label: c.t(lang.TRY_AGAIN) }, .Allowance)
+            return
+        }
+        let a = current(known, c.now_ms)
+        let words = lang.files.used(c.language, a.used, a.most)
+        b.words(.Para, "", words)
+        if a.most is .Some(most) && most > 0 {
+            kit.progress(mut b, c.t(lang.files.TODAY), std.num.clamp(a.used * 100 / most, 0, 100).to_i32(), words)
+            b.words(.Para, "field-hint", "${lang.files.anew(c.language, lang.Moment.at(a.until_ms, c.zone_min).clock())} ${c.t(lang.files.NOT_BACK)}")
+        }
+        b.words(.Para, "field-hint", lang.files.at_most(c.language, a.file_most, a.message_most))
+    }
+}
