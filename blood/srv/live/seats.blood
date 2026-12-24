@@ -24,6 +24,8 @@ pub struct Sitting {
 pub const FOLLOW_MS: i64 = 10_000
 /// A call that everybody lost at the same time goes on when one of them is back so soon.
 priv const CALL_LOST_MS: i64 = 30_000
+/// A Live that comes back so soon after its end is the same one.
+priv const LIVE_AGAIN_MS: i64 = 600_000
 
 /// What the media thread has to do.
 @derive(Eq, Show)
@@ -58,6 +60,8 @@ pub struct Seats {
     priv running: Map<model.Id<model.Room>, Running> = Map.new()
     priv changes: Vec<SeatChange> = []
     priv orders: Vec<CallOrder> = []
+    /// When somebody's last Live on a server ended.
+    priv lives_ended: Map<(model.Id<model.Server>, model.Id<model.User>), i64> = Map.new()
     /// None while no media thread runs.
     door: Option<media.wire.Door> = .None
 }
@@ -191,7 +195,8 @@ pub fn World.call_news(mut w: World, n: model.Call.News, now_ms: i64) {
         }
         .Changed { seat, now } => {
             let .Some(was) = w.sitting(seat.id) else { return }
-            if now.live && !was.state.live { w.seats.changes.push(.Push(.WentLive { room: seat.room, by: seat.user })) }
+            if now.live && !was.state.live && !is_same_live(w, seat, now_ms) { w.seats.changes.push(.Push(.WentLive { room: seat.room, by: seat.user })) }
+            if !now.live && was.state.live { note_live_end(mut w, seat, now_ms) }
             let _ = w.seats.all.modify(seat.id) { mut s => s.state = now }
             w.note_awake(seat.user, now_ms)
             w.tell(.Room(seat.room), .Call(.Sits(model.Call.Sitter { seat: seat.clone(), state: now })))
@@ -203,6 +208,17 @@ pub fn World.call_news(mut w: World, n: model.Call.News, now_ms: i64) {
     }
 }
 
+priv fn is_same_live(w: World, seat: model.Seat, now_ms: i64) -> bool {
+    let .Some(r) = w.rooms.get_view(seat.room) else { return false }
+    let .Some(server) = r.server else { return false }
+    w.seats.lives_ended.lookup((server, seat.user)) is .Some(at) && now_ms - at < LIVE_AGAIN_MS
+}
+
+priv fn note_live_end(mut w: World, seat: model.Seat, now_ms: i64) {
+    let .Some(r) = w.rooms.get_view(seat.room) else { return }
+    if r.server is .Some(server) { w.seats.lives_ended.insert((server, seat.user), now_ms) }
+}
+
 /// Drops promises that nobody took up, ends the calls of devices that did not follow, and forgets
 /// calls that nobody came back to.
 pub fn World.tidy_seats(mut w: World, now_ms: i64) {
@@ -211,6 +227,7 @@ pub fn World.tidy_seats(mut w: World, now_ms: i64) {
             w.seats.changes.push(.Take { seat: s.seat.id, why: .Lost, by_us: false })
         } else if s.goes is .Some((_, until)) && now_ms > until { w.take_seat(s.seat.id, .Removed) }
     }
+    w.seats.lives_ended.retain { _, at => now_ms - at < LIVE_AGAIN_MS }
     w.seats.running.retain { _, r => r.lost_ms is .None || (r.lost_ms ?? 0) + CALL_LOST_MS >= now_ms }
 }
 
@@ -243,6 +260,7 @@ priv fn settle_seats(mut w: World, now_ms: i64) {
             .Take { seat, why, by_us } => {
                 if by_us { w.seats.orders.push(.Remove { seat, why }) }
                 let .Some(gone) = w.seats.all.remove(seat) else { continue }
+                if gone.state.live { note_live_end(mut w, gone.seat, now_ms) }
                 if gone.joined_ms.is_some() { emptied.push((gone.seat.room, why == .Lost)) }
             }
         }

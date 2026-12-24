@@ -55,6 +55,65 @@ test "MSG-202 APP-031 a card shows a message from elsewhere for 6 s, counts thos
     assert !p.has("Mira Lang · #pläne · Sofa: Gut")
 }
 
+test "MSG-026 an edit that names the person for the first time tells them like a new message, however old it is" {
+    let s = sample()
+    let (mira, rafi, plans) = (s.mira, s.rafi, s.plans)
+    s.fake.now_ms = NOW - 10 * MINUTE
+    let id = s.fake.write(mira, plans, "Um acht?")
+    s.fake.now_ms = NOW
+    let p = Play.start(move s.fake, begin_wide())
+    // From a message on time the client learns how long the way is.
+    says(mut p, plans, mira, "Hallo", .None)
+    p.wait(20_000)
+    p.fake.edit(id, "Um neun?")
+    p.settle()
+    assert !p.has("Mira Lang · #pläne · Sofa: Um neun?") && chimes(p) == 0
+    p.fake.edit(id, "Um neun, <@${rafi.n}>?")
+    p.settle()
+    assert p.has("Mira Lang hat dich erwähnt · #pläne · Sofa: Um neun, @Rafi?") && chimes(p) == 1
+    p.wait(12_100)
+    assert !p.has("Mira Lang hat dich erwähnt · #pläne · Sofa: Um neun, @Rafi?")
+    // Whom it named before hears of it no more.
+    p.fake.edit(id, "Um zehn, <@${rafi.n}>?")
+    p.settle()
+    assert !p.says("hat dich erwähnt") && chimes(p) == 1
+}
+
+test "MSG-026 the card of an edit also stands where everything was read, until its time is up or the conversation opens" {
+    let s = sample()
+    let (mira, rafi, plans) = (s.mira, s.rafi, s.plans)
+    s.fake.now_ms = NOW - 10 * MINUTE
+    let first = s.fake.write(mira, plans, "Um acht?")
+    let second = s.fake.write(mira, plans, "Bei mir?")
+    s.fake.now_ms = NOW
+    let p = Play.start(move s.fake, begin_wide())
+    assert !p.app.s.core.unread.contains(plans)
+    p.fake.edit(first, "Um neun, <@${rafi.n}>?")
+    p.settle()
+    assert p.has("Mira Lang hat dich erwähnt · #pläne · Sofa: Um neun, @Rafi?") && chimes(p) == 1
+    p.wait(12_100)
+    assert !p.says("hat dich erwähnt")
+    p.fake.edit(second, "Bei dir, <@${rafi.n}>?")
+    p.settle()
+    p.press("Mira Lang hat dich erwähnt · #pläne · Sofa: Bei dir, @Rafi?")
+    assert p.app.s.core.room == .Some(plans) && !p.says("hat dich erwähnt")
+}
+
+test "MSG-026 what an edit names the person in takes its place among the mentions of the inbox" {
+    let s = sample()
+    let (mira, rafi, plans) = (s.mira, s.rafi, s.plans)
+    let p = Play.start(move s.fake, begin_wide())
+    p.press("Eingang öffnen")
+    p.press("Erwähnungen")
+    let old = p.fake.write(mira, plans, "Alte Frage")
+    says(mut p, plans, mira, "Neue Frage, Rafi?", .Some(model.Message.Calls { people: [rafi] }))
+    assert !p.says("Alte Frage")
+    p.fake.edit(old, "Alte Frage, <@${rafi.n}>?")
+    p.settle()
+    let words = p.app.screen.root.words()
+    assert words.find("Neue Frage, Rafi?")? < words.find("Alte Frage, @Rafi?")?
+}
+
 test "MSG-202 a line that the server wrote counts as unread and shows no card" {
     let s = sample()
     let (mira, plans) = (s.mira, s.plans)

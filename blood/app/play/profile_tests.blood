@@ -207,3 +207,111 @@ test "leaving out a change brings the page back to what is stored" {
     p.press("Zurücksetzen")
     assert !p.says("xyz") && !p.has("Zurücksetzen")
 }
+
+test "ACC-134 a moving picture plays on the card and enlarged, stands still in lists, and everywhere for whoever wants no motion" {
+    for still in [false, true] {
+        let s = sample()
+        s.befriend()
+        for x in mut s.fake.people { if x.user.id == s.mira { x.user.picture = .Some(model.Id<model.File> { n: 9001 }) } }
+        let p = Play.start(std.mem.replace(mut s.fake, app.fake.Fake.new(NOW)), app.base.Begin { path: "/d/friends", still, ..begin_wide() })
+        assert shows(p.app.screen.root, "/api/files/9001?small=0") && !shows(p.app.screen.root, "/api/files/9001")
+        p.press("Mehr: Mira Lang")
+        p.press("Profil")
+        assert shows(p.app.screen.root, "/api/files/9001") != still
+        p.press("Bild vergrößern")
+        let large = p.app.screen.root.at(p.app.screen.root.find(.Image, "Profilbild von Mira Lang"))
+        assert large is .Some(n) && n.href == (if still { "/api/files/9001?small=0" } else { "/api/files/9001" })
+    }
+}
+
+fn node_in(p: Play, kind: view.Kind, label: str) -> view.Node {
+    let .Some(n) = p.app.screen.root.at(p.app.screen.root.find(kind, label)) else { return view.Node { kind: .Col } }
+    n.to_owned()
+}
+
+/// The row of a person in a list of people, which also says how they are.
+fn row_of(n: view.Node, name: str) -> u32 {
+    if n.look == "members-one" && n.words().contains(name) { return n.id }
+    for k in n.kids {
+        let id = row_of(k, name)
+        if id != 0 { return id }
+    }
+    0
+}
+
+test "ACC-154 a card opens from a message, the members, the friends, a direct message and a voice channel" {
+    for from in ["message", "member", "friend", "talk", "voice"] {
+        let s = sample()
+        s.befriend()
+        s.introduce()
+        let (mira, lounge) = (s.mira, s.lounge)
+        s.fake.write_card(mira, model.Wear {}, model.Profile { pronouns: "sie/ihr", about: "Bergsteigerin", banner: .Some(model.Id<model.File> { n: 9003 }) })
+        if from == "voice" { s.fake.sit(mira, lounge, model.Call.State {}) }
+        let path = match from { "friend" => "/d/friends", "talk" => "/d", _ => "/s/${s.sofa.n}/c/${s.general.n}" }
+        let p = Play.start(std.mem.replace(mut s.fake, app.fake.Fake.new(NOW)), app.base.Begin { path, ..begin_wide() })
+        assert !p.says("Bergsteigerin")
+        match from {
+            "message" => {
+                let .Some(row) = p.app.screen.root.at(article(p.app.screen.root, "Wer kommt am Samstag")) else { assert false }
+                let .Some(name) = part_of(row, "message-name") else { assert false }
+                p.tell(.Went { path: name.href.clone() })
+            }
+            "member" => {
+                let hers = row_of(node_in(p, .Feed, "Mitglieder"), "Mira Lang")
+                p.at(hers, .Press, "")
+            }
+            "friend" => {
+                p.press("Mehr: Mira Lang")
+                p.press("Profil")
+            }
+            "talk" => {
+                p.press("Mira Lang")
+                p.press("Profil")
+            }
+            _ => {
+                let .Some(seat) = part_of(p.app.screen.root, "sitter") else { assert false }
+                p.at(seat.id, .Press, "")
+                p.press("Profil")
+            }
+        }
+        for text in ["Mira Lang", "@mira · sie/ihr", "Im Wald, abends wieder da", "Betreiber", "Bergsteigerin"] { assert p.says(text) }
+        assert shows(p.app.screen.root, "/api/files/9003")
+    }
+}
+
+test "ACC-154 of somebody who shares nothing any more the card has no more than the name" {
+    let s = sample()
+    s.befriend()
+    s.introduce()
+    let p = Play.start(std.mem.replace(mut s.fake, app.fake.Fake.new(NOW)), app.base.Begin { path: "/d/friends", ..begin_wide() })
+    p.press("Mehr: Mira Lang")
+    p.fake.refuse = .Some(.Missing)
+    p.press("Profil")
+    assert p.says("@mira") && !p.says("Bergsteigerin") && !p.says(lang.refusal(.German, .Missing))
+}
+
+test "ACC-163 a new name, picture and text of somebody else are at once in messages, lists and the open card" {
+    let s = sample()
+    s.befriend()
+    s.introduce()
+    let mira = s.mira
+    let p = Play.start(std.mem.replace(mut s.fake, app.fake.Fake.new(NOW)), app.base.Begin { path: "/s/${s.sofa.n}/c/${s.general.n}", ..begin_wide() })
+    let hers = row_of(node_in(p, .Feed, "Mitglieder"), "Mira Lang")
+    p.at(hers, .Press, "")
+    assert p.says("Bergsteigerin")
+    let reads = p.fake.asked.filter({ x => x is .Message(.Read { .. }) }).len()
+    for x in mut p.fake.people {
+        if x.user.id == mira {
+            x.user.name = "Mira Berg"
+            x.user.picture = .Some(model.Id<model.File> { n: 9001 })
+        }
+    }
+    p.fake.write_card(mira, model.Wear {}, model.Profile { about: "Jetzt Taucherin." })
+    p.settle()
+    let .Some(row) = p.app.screen.root.at(article(p.app.screen.root, "Wer kommt am Samstag")) else { assert false }
+    for n in [row.to_owned(), node_in(p, .Feed, "Mitglieder")] { assert n.words().contains("Mira Berg") && shows(n, "/api/files/9001?small=0") }
+    let card = node_in(p, .Popover, "Mira Berg")
+    assert card.words().contains("Mira Berg") && card.words().contains("Jetzt Taucherin.") && shows(card, "/api/files/9001")
+    assert !p.says("Mira Lang") && !p.says("Bergsteigerin")
+    assert p.fake.asked.filter({ x => x is .Message(.Read { .. }) }).len() == reads
+}

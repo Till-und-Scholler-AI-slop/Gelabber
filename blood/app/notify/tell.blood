@@ -30,6 +30,8 @@ const LEFT_MS: i64 = 2000
 const CARDS: str = "notify.cards"
 const DUE: str = "notify.due"
 const ROOM: str = "room."
+/// A message in a conversation without anything unread that calls the person only since an edit.
+const NAMED: str = "named."
 /// The server pushes messages of the operators under the same name.
 const OFFICIAL: str = "official"
 
@@ -91,7 +93,7 @@ fn of_message(c: app.base.Core, m: model.Message) -> Option<app.base.Tell> {
 /// The page that it leads to is open.
 fn stands_at(c: app.base.Core, t: app.base.Tell) -> bool { c.place == app.base.Address.of(t.path).place }
 
-fn shows(c: app.base.Core, t: app.base.Tell) -> bool { stands_at(c, t) && (c.shows_talk() || !t.tag.starts_with(ROOM)) }
+fn shows(c: app.base.Core, t: app.base.Tell) -> bool { stands_at(c, t) && (c.shows_talk() || !(t.tag.starts_with(ROOM) || t.tag.starts_with(NAMED))) }
 
 /// It comes from the closed chat of the voice channel whose page is open.
 fn is_preview(c: app.base.Core, t: app.base.Tell) -> bool { stands_at(c, t) && !shows(c, t) }

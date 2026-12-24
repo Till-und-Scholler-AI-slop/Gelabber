@@ -2,6 +2,7 @@
 Package {
     name: "srv.people"
     deps: [
+        Dep { name: "mark", caps: [.Clock] }
         Dep { name: "model", caps: [.Clock] }
         Dep { name: "rights", caps: [.Clock] }
         Dep { name: "store", caps: [.Clock, .Fs, .Stdio] }

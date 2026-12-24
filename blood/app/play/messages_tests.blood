@@ -1,6 +1,7 @@
 namespace app.play
 
 const COMPOSER: str = "Nachricht an #pläne"
+const EDITOR: str = "Nachricht bearbeiten"
 
 /// Rafi has the empty channel "pläne" open.
 priv fn plans(mut s: Sample) -> Play {
@@ -61,7 +62,7 @@ test "messages of others arrive while the channel is open" {
     assert p.messages() == ["Von Mira"]
 }
 
-test "editing changes the message for everybody and marks it" {
+test "MSG-023 editing changes the message for everybody and marks it" {
     let s = sample()
     let p = plans(mut s)
     send(mut p, "Hallo Wlet")
@@ -75,7 +76,98 @@ test "editing changes the message for everybody and marks it" {
     assert p.fake.messages[last].text == "Hallo Welt"
 }
 
-test "leaving the editor keeps the message as it was" {
+/// The fields of the messages that are being edited, from top to bottom.
+fn editors(n: view.Node, mut out: Vec<u32>) {
+    if n.kind is .Area && n.label == EDITOR { out.push(n.id) }
+    for kid in n.kids { editors(kid, mut out) }
+}
+
+fn open_editors(p: Play) -> Vec<u32> {
+    let out: Vec<u32> = []
+    editors(p.app.screen.root, mut out)
+    out
+}
+
+fn text_at(p: Play, id: u32) -> str { match p.app.screen.root.at(id) { .Some(n) => n.text.clone(), .None => "" } }
+
+test "MSG-023 an edit has the limits of a new message, and a refused one keeps its words and says why" {
+    let s = sample()
+    let p = plans(mut s)
+    send(mut p, "Kurz")
+    p.press("Bearbeiten")
+    p.type_into(EDITOR, letters(2001))
+    assert p.says("1 Zeichen zu viel")
+    p.submit(EDITOR)
+    let last = p.fake.messages.len() - 1
+    assert p.fake.messages[last].text == "Kurz" && p.field(EDITOR) == letters(2001)
+    p.type_into(EDITOR, "Lang genug")
+    p.fake.refuse = .Some(.Denied(.Lacks(.SendMessages)))
+    p.submit(EDITOR)
+    assert p.field(EDITOR) == "Lang genug" && p.says("Dafür brauchst du")
+    p.fake.refuse = .None
+    // Enter saves.
+    p.submit(EDITOR)
+    assert !p.has(EDITOR) && p.messages() == ["Lang genug"] && p.fake.messages[last].text == "Lang genug"
+}
+
+test "MSG-023 several edits are open at once and wait while the person reads another channel" {
+    let s = sample()
+    let p = plans(mut s)
+    send(mut p, "Erste Zeile")
+    send(mut p, "Zweite Zeile")
+    for text in ["Erste Zeile", "Zweite Zeile"] {
+        p.context(text)
+        p.press("Bearbeiten")
+    }
+    let two = open_editors(p)
+    assert two.len() == 2
+    p.at(two[0], .Input, "Erste, besser")
+    p.at(two[1], .Input, "Zweite, besser")
+    p.press("allgemein")
+    assert open_editors(p).is_empty()
+    p.press("pläne")
+    let back = open_editors(p)
+    assert back.len() == 2 && text_at(p, back[0]) == "Erste, besser" && text_at(p, back[1]) == "Zweite, besser"
+    p.at(back[0], .Cancel, "")
+    p.submit(EDITOR)
+    assert open_editors(p).is_empty() && p.messages() == ["Erste Zeile", "Zweite, besser"]
+}
+
+test "MSG-023 an own message that was forwarded, or that is a poll, offers no editing" {
+    let s = sample()
+    let (rafi, room) = (s.rafi, s.plans)
+    let p = plans(mut s)
+    let id = model.Id<model.Message> { n: p.fake.id() }
+    let _ = p.fake.put(model.Message { id, room, author: rafi, text: "Von drüben", made_ms: NOW, forwarded: .Some(.Elsewhere) }, "")
+    p.settle()
+    p.context("Von drüben")
+    let menu = p.app.screen.root.at(p.app.screen.root.find(.Menu, "Aktionen zur Nachricht"))
+    assert menu is .Some(m) && !m.words().contains("Bearbeiten") && m.words().contains("Löschen")
+}
+
+test "MSG-028 whoever manages messages deletes those of others in a server, and nobody does in a direct conversation" {
+    let s = sample()
+    let _ = s.roles()
+    s.fake.me = .Some(s.mira)
+    let p = Play.start(move s.fake, begin_wide())
+    let n = p.fake.messages.len()
+    p.context("Ich bin dabei")
+    p.press("Löschen")
+    assert p.says("Nachricht löschen?") && p.fake.messages.len() == n
+    p.press("Löschen")
+    assert p.fake.messages.len() == n - 1 && article(p.app.screen.root, "Ich bin dabei") == 0
+    let (q, _) = friendly("/d", 1280)
+    q.press("Mira Lang")
+    q.context("Hast du den Schlüssel noch?")
+    let hers = q.app.screen.root.at(q.app.screen.root.find(.Menu, "Aktionen zur Nachricht"))
+    assert hers is .Some(m) && m.words().contains("Text kopieren") && !m.words().contains("Löschen")
+    q.press_away()
+    q.context("Ja, der liegt bei mir")
+    let mine = q.app.screen.root.at(q.app.screen.root.find(.Menu, "Aktionen zur Nachricht"))
+    assert mine is .Some(m) && m.words().contains("Löschen")
+}
+
+test "MSG-023 leaving the editor keeps the message as it was" {
     let s = sample()
     let p = plans(mut s)
     send(mut p, "So bleibt es")

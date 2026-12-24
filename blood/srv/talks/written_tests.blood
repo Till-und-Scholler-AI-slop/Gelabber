@@ -25,7 +25,7 @@ priv fn texts(mut s: srv.live.Stage, who: srv.live.Actor, room: model.Id<model.R
     out
 }
 
-test "MSG-170 a stranger's request takes three messages without links, mentions and answers with anything else" {
+test "MSG-170 MSG-171 a stranger's request takes three messages without links, mentions and answers with anything else" {
     provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
         let s = srv.live.Stage.open([srv.post.tables(), srv.links.tables()])?
         let (till, rafi) = (s.till.clone(), s.rafi.clone())
@@ -79,7 +79,7 @@ test "ACC-193 what a blocked person writes stays with them, also after the block
     }
 }
 
-test "after a no the asker writes on alone, and a second thought shows the request again" {
+test "MSG-171 after a no the asker writes on alone, and a second thought shows the request again" {
     provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
         let s = srv.live.Stage.open([srv.post.tables(), srv.links.tables()])?
         let (till, rafi) = (s.till.clone(), s.rafi.clone())
@@ -110,7 +110,7 @@ test "MSG-167 the list hears which message is the newest when the last one is de
     }
 }
 
-test "each change of a group writes a line, and who is added reads only from then on" {
+test "MSG-179 each change of a group writes a line, and who is added reads only from then on" {
     provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
         let s = srv.live.Stage.open([srv.post.tables(), srv.links.tables()])?
         let (till, rafi, eva) = (s.till.clone(), s.rafi.clone(), s.eva.clone())
@@ -125,7 +125,7 @@ test "each change of a group writes a line, and who is added reads only from the
         befriend(mut s, till, eva)?
         let friends: Vec<model.Id<model.User>> = []
         for p in s.world.people.values_view() { if p.username.starts_with("other") { friends.push(p.id) } }
-        let room = opened(mut s, till, .Group { key: "a", people: friends, name: "" })?
+        let room = opened(mut s, till, .Group { key: "a", people: friends.clone(), name: "" })?
         let _ = send(mut s, till, room, "secret")?
         std.sys.Clock.Test.advance(std.time.nanos(60_000_000_000))
         assert ask(mut s, till, .Add { room, people: [eva.user] })? is .Yes(_)
@@ -135,5 +135,14 @@ test "each change of a group writes a line, and who is added reads only from the
         let .Page { messages, .. } = say(mut s, till, .Read { room, part: .Newest })? else { assert false }
         assert messages[1].line == .Some(.GroupAdded { by: till.user }) && messages[1].author == eva.user
         assert messages[2].line == .Some(.GroupNamed { name: "Rudern" }) && messages[3].line == .Some(.GroupLeft)
+        // What somebody wrote stays when they leave, and all of it goes with the last one, files too.
+        let picture = model.File { id: model.Id<model.File> { n: 900 }, name: "a.png", mime: "image/png", size: 5 }
+        store.add_file(picture, till.user, 0)?
+        let _ = say(mut s, till, .Send { key: "f", room, text: "", files: [picture.id] })?
+        let other = srv.live.Actor { user: friends[0], sign_in: till.sign_in }
+        for user in [till.user, friends[1]] { assert ask(mut s, srv.live.Actor { user, sign_in: till.sign_in }, .Leave { room })? is .Yes(_) }
+        assert texts(mut s, other, room)?[0] == "secret" && store.unused_files(0)?.is_empty()
+        assert ask(mut s, other, .Leave { room })? is .Yes(_)
+        assert sql"SELECT count(*) FROM messages".scalar<i64>()? == 0 && store.unused_files(0)? == [(picture.id, .Some(picture.id))]
     }
 }

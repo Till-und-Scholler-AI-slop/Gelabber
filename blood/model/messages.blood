@@ -226,6 +226,8 @@ pub enum Message.Event {
     /// `key` lets the device that sent it replace its waiting copy.
     New { message: Message, key: str }
     Edited(Message)
+    /// An edit calls this person, whom the message did not call before. Only they hear it, after `Edited`.
+    Named(Message)
     Deleted { room: Id<Room>, id: Id<Message> }
     /// The cards came later than their message, or went.
     Cards { room: Id<Room>, id: Id<Message>, cards: Vec<Card> }

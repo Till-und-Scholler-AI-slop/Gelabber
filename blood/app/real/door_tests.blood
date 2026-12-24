@@ -441,3 +441,161 @@ test "OPS-075 a refusal of the server stands under the field it is about, in the
         }
     }
 }
+
+/// Fills in the form for a new account and sends it.
+fn Town.applies(mut t: Town, d: u64, email: str, name: str, username: str, password: str) needs { sql.Db, jobs.Jobs, std.sys.Clock, std.sys.Random, std.sys.Fs } {
+    t.type_into(d, "Anzeigename", name)
+    t.type_into(d, "Benutzername", username)
+    t.type_into(d, "E-Mail-Adresse", email)
+    t.type_into(d, "Passwort", password)
+    t.press(d, "Konto erstellen")
+}
+
+fn without_mail() -> srv.live.Settings { srv.live.Settings { public: HOME } }
+
+test "ACC-001 ACC-005 without mail a new person is in at once, and every field that is refused says why in its own place" {
+    provide { World } {
+        let t = Town.open(without_mail())?
+        advance(NOW)
+        let a = t.visit(browser("/register"))
+        let fields = ["E-Mail-Adresse", "Anzeigename", "Benutzername", "Passwort"]
+        let longest = "${"x".repeat(242)}@example.org"
+        for (bad, field, text) in [
+            (("nobody", "Anna", "anna", "xxxxxxxx"), "E-Mail-Adresse", "Das ist keine E-Mail-Adresse.")
+            (("x$longest", "Anna", "anna", "xxxxxxxx"), "E-Mail-Adresse", "Das ist keine E-Mail-Adresse.")
+            (("anna@example.org", " ", "anna", "xxxxxxxx"), "Anzeigename", "Gib einen Namen ein.")
+            (("anna@example.org", "x".repeat(65), "anna", "xxxxxxxx"), "Anzeigename", "Der Name ist zu lang.")
+            (("anna@example.org", "Anna", "a", "xxxxxxxx"), "Benutzername", "Der Benutzername braucht mindestens 2 Zeichen.")
+            (("anna@example.org", "Anna", "anna k", "xxxxxxxx"), "Benutzername", "Erlaubt sind kleine Buchstaben a bis z, Ziffern, Punkt und Unterstrich.")
+            (("anna@example.org", "Anna", "anna", "x".repeat(7)), "Passwort", "Das Passwort braucht mindestens 8 Zeichen.")
+            (("anna@example.org", "Anna", "anna", "x".repeat(129)), "Passwort", "Das Passwort darf höchstens 128 Zeichen haben.")
+        ] {
+            t.applies(a, bad.0, bad.1, bad.2, bad.3)
+            for f in fields { assert (t.hint(a, f) == text) == (f == field) }
+            assert !t.says(a, "Du bist noch auf keinem Server")
+        }
+        assert t.server.world.people.is_empty()
+        t.applies(a, longest, "x".repeat(64), "anna", "y".repeat(128))
+        assert t.says(a, "@anna") && t.says(a, "Du bist noch auf keinem Server") && t.mails()?.is_empty()
+        let b = t.visit(browser("/register"))
+        t.applies(b, std.text.ascii_upper_str(longest), "Bert", "bert", "right horse")
+        assert t.hint(b, "E-Mail-Adresse") == "Zu dieser Adresse gibt es schon ein Konto." && !t.says(b, "@bert")
+        t.applies(b, "bert@example.org", "Bert", "bert", "right horse")
+        assert t.says(b, "@bert")
+    }
+}
+
+const TOO_COMMON: str = "Dieses Passwort ist zu bekannt. Nimm ein anderes."
+
+test "ACC-012 a password that everybody tries first is refused at every form that sets one" {
+    provide { World } {
+        let t = Town.open(with_provider())?
+        advance(NOW)
+        let a = t.visit(browser("/register"))
+        t.applies(a, "anna@example.org", "Anna", "anna", "PassWord")
+        assert t.hint(a, "Passwort") == TOO_COMMON && t.mails()?.is_empty()
+        t.applies(a, "anna@example.org", "Anna", "anna", "right horse")
+        t.load(a, t.mails()?[0].2.clone())
+        t.type_into(a, "Passwort", "right horse")
+        t.press(a, "Bestätigen")
+        t.load(a, "/settings/security")
+        t.press(a, "Passwort ändern")
+        t.type_into(a, "Neues Passwort", "12345678")
+        t.type_into(a, "Aktuelles Passwort", "right horse")
+        t.press(a, "Speichern")
+        assert t.hint(a, "Neues Passwort") == TOO_COMMON && !t.says(a, "Dein neues Passwort gilt.")
+
+        let b = t.visit(browser("/forgot-password"))
+        t.type_into(b, "E-Mail-Adresse", "anna@example.org")
+        t.press(b, "Link senden")
+        t.load(b, t.mails()?[0].2.clone())
+        t.type_into(b, "Neues Passwort", "sunshine")
+        t.press(b, "Speichern")
+        assert t.hint(b, "Neues Passwort") == TOO_COMMON
+        // The link still works for a better one.
+        t.type_into(b, "Neues Passwort", "a new horse")
+        t.press(b, "Speichern")
+        assert t.says(b, "@anna")
+
+        let c = t.visit(browser("/login"))
+        t.on[c].person = srv.pretend.Person { subject: "c-1", email: "carl@example.org" }
+        t.press(c, "Mit Test anmelden")
+        t.type_into(c, "Benutzername", "carl")
+        t.press(c, "Konto erstellen")
+        t.load(c, "/settings/security")
+        t.press(c, "Passwort festlegen")
+        t.type_into(c, "Neues Passwort", "iloveyou")
+        t.press(c, "Speichern")
+        assert t.hint(c, "Neues Passwort") == TOO_COMMON && t.has(c, "Neues Passwort")
+    }
+}
+
+test "ACC-017 a new account and its mails speak the language that was picked, else that of the browser, else German" {
+    provide { World } {
+        let t = Town.open(settings())?
+        advance(NOW)
+        let people: u64 = 0
+        for (language, picks, german) in [("de-AT", "", true), ("en-GB", "", false), ("en-GB", "Deutsch", true), ("de-DE", "English", false), ("", "", true)] {
+            people += 1
+            let d = t.visit(app.base.Begin { language: language.clone(), ..browser("/register") })
+            if !picks.is_empty() { t.press(d, picks) }
+            let words = if german { ["Anzeigename", "E-Mail-Adresse", "Passwort", "Konto erstellen", "Bestätigen"] } else { ["Display name", "Email address", "Password", "Create account", "Confirm"] }
+            t.type_into(d, words[0], "Person $people")
+            t.type_into(d, words[1], "p$people@example.org")
+            t.type_into(d, words[2], "right horse")
+            t.press(d, words[3])
+            let first = t.mails()?
+            assert first.len() == 1 && (first[0].1 == "Confirm your email address for Gelabber") == !german
+            t.load(d, first[0].2)
+            t.type_into(d, words[2], "right horse")
+            t.press(d, words[4])
+            // A mail that somebody asks for elsewhere has the language of the account.
+            let other = t.visit(app.base.Begin { language: if german { "en-GB" } else { "de-DE" }, ..browser("/forgot-password") })
+            t.type_into(other, if german { "Email address" } else { "E-Mail-Adresse" }, "p$people@example.org")
+            t.press(other, if german { "Send link" } else { "Link senden" })
+            let second = t.mails()?
+            assert second.len() == 1 && (second[0].1 == "New password for Gelabber") == !german
+        }
+    }
+}
+
+test "ACC-024 a wrong password and an unknown address read the same, and a foreign domain works in both spellings" {
+    provide { World } {
+        let t = Town.open(without_mail())?
+        advance(NOW)
+        let a = t.visit(browser("/register"))
+        t.applies(a, "anna@bücher.example", "Anna", "anna", "right horse")
+        assert t.says(a, "@anna")
+        let b = t.visit(browser("/login"))
+        let seen: Vec<str> = []
+        for (email, password) in [("anna@bücher.example", "wrong horse"), ("nobody@example.org", "right horse")] {
+            t.type_into(b, "E-Mail-Adresse", email)
+            t.type_into(b, "Passwort", password)
+            t.press(b, "Anmelden")
+            assert t.hint(b, "Passwort") == "Adresse oder Passwort stimmt nicht."
+            seen.push(t.words(b).replace(email, ""))
+        }
+        assert seen[0] == seen[1]
+        for email in ["Anna@Bücher.example", " anna@xn--bcher-kva.example "] {
+            let c = t.visit(browser("/login"))
+            t.type_into(c, "E-Mail-Adresse", email)
+            t.type_into(c, "Passwort", "right horse")
+            t.press(c, "Anmelden")
+            assert t.says(c, "@anna")
+        }
+    }
+}
+
+test "nothing on the page to sign in can be pressed that moves away when the server says what it offers" {
+    provide { World } {
+        let t = Town.open(settings())?
+        advance(NOW)
+        let early = app.shell.App.begin(browser("/login"))
+        for way in ["Mit einem anderen Gerät anmelden", "Mit Passkey anmelden"] {
+            let hit = app.play.control(early.screen.root, way)
+            assert hit == 0 || early.screen.root.at(hit) is .Some(n) && n.has(view.DISABLED)
+        }
+        let d = t.visit(browser("/login"))
+        assert t.has(d, "Mit Passkey anmelden") && !t.is_off(d, "Mit einem anderen Gerät anmelden")
+    }
+}

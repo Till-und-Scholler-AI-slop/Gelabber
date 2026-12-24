@@ -39,7 +39,7 @@ priv fn befriend(mut s: srv.live.Stage, a: srv.live.Actor, b: srv.live.Actor) ne
 /// What the client of `who` would list.
 priv fn list(s: srv.live.Stage, who: srv.live.Actor) -> Vec<model.Talk> { start(s.world, who, []).talks }
 
-test "friends open an ordinary conversation, and the other one notices nothing before the first message" {
+test "MSG-165 friends open an ordinary conversation, and the other one notices nothing before the first message" {
     provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
         let s = srv.live.Stage.open([srv.post.tables(), srv.links.tables()])?
         let (till, eva) = (s.till.clone(), s.eva.clone())
@@ -60,7 +60,7 @@ test "friends open an ordinary conversation, and the other one notices nothing b
     }
 }
 
-test "strangers are refused, people of one server send a request, and nobody writes to a blocker" {
+test "MSG-165 ACC-197 strangers are refused, people of one server send a request, and nobody writes to a blocker" {
     provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
         let s = srv.live.Stage.open([srv.post.tables(), srv.links.tables()])?
         let (till, rafi, eva) = (s.till.clone(), s.rafi.clone(), s.eva.clone())
@@ -78,6 +78,52 @@ test "strangers are refused, people of one server send a request, and nobody wri
         }?
         assert refused(mut s, till, .Open { user: rafi.user }) == .Some(.Denied(.NotTaken))
         assert refused(mut s, rafi, .Open { user: till.user }) == .Some(.Denied(.Blocked))
+        // The end of the block opens the way again, without a friendship.
+        s.world.act<()>(.None) { mut w => w.drop_block(rafi.user, till.user)? }?
+        let room = opened(mut s, till, .Open { user: rafi.user })?
+        assert list(s, till)[0].request == .FromMe { sent: 0 } && can_write(s, till, room, true) is .None
+    }
+}
+
+test "MSG-165 bots take no messages, and a server whose messages are paused is no way to somebody" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = srv.live.Stage.open([srv.post.tables(), srv.links.tables()])?
+        let (till, rafi, server) = (s.till.clone(), s.rafi.clone(), s.server)
+        let bot: model.Id<model.User> = s.world.new_id()
+        s.world.act<()>(.None) { mut w =>
+            w.put_person(model.User { id: bot, name: "Wetter", username: "wetter", bot: true })?
+            w.put_member(server, bot, 1)?
+        }?
+        assert refused(mut s, till, .Open { user: bot }) == .Some(.Denied(.Bot))
+        for paused in [true, false] {
+            s.world.act<()>(.None) { mut w =>
+                let .Some(c) = w.servers.get_view(server) else { return }
+                let board = c.board.clone()
+                board.safety.talks_paused = paused
+                w.put_board(board)?
+            }?
+            assert refused(mut s, till, .Open { user: rafi.user }) == (if paused { .Some(.Denied(.DirectPaused)) } else { .None })
+        }
+    }
+}
+
+test "ACC-197 without message requests friends still write, and a conversation that runs goes on" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = srv.live.Stage.open([srv.post.tables(), srv.links.tables()])?
+        let (till, rafi, eva, server) = (s.till.clone(), s.rafi.clone(), s.eva.clone(), s.server)
+        assert s.world.manners_of(rafi.user).let_in.message_requests
+        let old = opened(mut s, till, .Open { user: rafi.user })?
+        write(mut s, till, old)?
+        assert ask(mut s, rafi, .Answer { room: old, yes: true })? is .Yes(_)
+        s.world.act<()>(.None) { mut w =>
+            w.put_manners(rafi.user, srv.live.Manners { let_in: model.LetIn { message_requests: false } })?
+            w.put_member(server, eva.user, 1)?
+        }?
+        assert opened(mut s, till, .Open { user: rafi.user })? == old && can_write(s, till, old, false) is .None
+        assert refused(mut s, eva, .Open { user: rafi.user }) == .Some(.Denied(.NotTaken))
+        befriend(mut s, eva, rafi)?
+        let new = opened(mut s, eva, .Open { user: rafi.user })?
+        assert can_write(s, eva, new, false) is .None
     }
 }
 
@@ -118,12 +164,13 @@ test "two who open the same conversation both keep it, and the request is from w
     }
 }
 
-test "a declined request is gone for one side, and the other does not learn it" {
+test "MSG-171 a declined request is gone for one side, and the other does not learn it" {
     provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
         let s = srv.live.Stage.open([srv.post.tables(), srv.links.tables()])?
         let (till, rafi) = (s.till.clone(), s.rafi.clone())
         let room = opened(mut s, till, .Open { user: rafi.user })?
         write(mut s, till, room)?
+        assert ask(mut s, rafi, .Pin { room, on: true })? is .Yes(_) && list(s, rafi)[0].pinned_ms is .Some(_)
         let _ = (s.heard(till)?, s.heard(rafi)?)
         assert ask(mut s, rafi, .Answer { room, yes: false })? is .Yes(_)
         assert s.heard(till)?.is_empty() && s.heard(rafi)? == [.Talk(.Gone(room))]
@@ -133,13 +180,35 @@ test "a declined request is gone for one side, and the other does not learn it" 
         assert s.world.writes_alone(room, till.user)
         assert list(s, till)[0].request == .FromMe { sent: 2 }
         assert s.heard(rafi)?.is_empty() && list(s, rafi).is_empty()
-        // Rafi can change his mind.
+        // Rafi can change his mind. The request then stands where a new one does.
         assert opened(mut s, rafi, .Open { user: till.user })? == room
-        assert list(s, rafi)[0].request == .ToMe
+        assert list(s, rafi)[0].request == .ToMe && list(s, rafi)[0].pinned_ms is .None
     }
 }
 
-test "a conversation is pinned and closed for one side only, and comes back with the next message" {
+test "MSG-168 pinned conversations say when, for their person alone, on all devices and after a restart" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = srv.live.Stage.open([srv.post.tables(), srv.links.tables()])?
+        let (till, rafi, eva) = (s.till.clone(), s.rafi.clone(), s.eva.clone())
+        befriend(mut s, till, eva)?
+        befriend(mut s, till, rafi)?
+        let first = opened(mut s, till, .Open { user: eva.user })?
+        let second = opened(mut s, till, .Open { user: rafi.user })?
+        let pinned: Vec<i64> = []
+        for room in [second, first] {
+            std.sys.Clock.Test.advance(std.time.nanos(60_000_000_000))
+            let _ = (s.heard(till)?, s.heard(eva)?)
+            assert ask(mut s, till, .Pin { room, on: true })? is .Yes(_)
+            pinned.push(srv.live.now_ms())
+            assert s.heard(till)?.any({ e => e is .Talk(.Changed { talk, .. }) && talk.room.id == room && talk.pinned_ms == .Some(srv.live.now_ms()) }) && s.heard(eva)?.is_empty()
+        }
+        let again = srv.live.World.open(srv.live.Settings {})?
+        assert pinned[0] < pinned[1] && again.chair(second, till.user) is .Some(a) && a.pinned_ms == .Some(pinned[0]) && again.chair(first, till.user) is .Some(b) && b.pinned_ms == .Some(pinned[1])
+        assert again.chair(first, eva.user) is .Some(c) && c.pinned_ms is .None
+    }
+}
+
+test "MSG-168 MSG-169 a conversation is pinned and closed for one side only, and comes back with the next message" {
     provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
         let s = srv.live.Stage.open([srv.post.tables(), srv.links.tables()])?
         let (till, eva) = (s.till.clone(), s.eva.clone())
@@ -150,11 +219,15 @@ test "a conversation is pinned and closed for one side only, and comes back with
         assert ask(mut s, till, .Pin { room, on: true })? is .Yes(_)
         assert list(s, till)[0].pinned_ms is .Some(_) && list(s, eva)[0].pinned_ms is .None
         assert ask(mut s, till, .Pin { room, on: false })? is .Yes(_)
+        assert list(s, till)[0].pinned_ms is .None
         assert ask(mut s, till, .Close { room })? is .Yes(_)
         assert s.heard(eva)?.is_empty()
         assert list(s, till)[0].closed && !list(s, eva)[0].closed
         write(mut s, eva, room)?
         assert !list(s, till)[0].closed
+        // Opening it, which is also how closing is undone, brings the same one back.
+        assert ask(mut s, till, .Close { room })? is .Yes(_)
+        assert opened(mut s, till, .Open { user: eva.user })? == room && !list(s, till)[0].closed
         assert refused(mut s, s.rafi.clone(), .Pin { room, on: true }) == .Some(.Missing)
     }
 }
@@ -198,7 +271,7 @@ test "MSG-178 a group takes three to ten friends who do not block each other, an
     }
 }
 
-test "everybody in a group renames it, adds friends and leaves, and it goes with the last one" {
+test "MSG-179 MSG-169 everybody in a group renames it, adds friends and leaves, and it goes with the last one" {
     provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
         let s = srv.live.Stage.open([srv.post.tables(), srv.links.tables()])?
         let (till, rafi, eva) = (s.till.clone(), s.rafi.clone(), s.eva.clone())
@@ -212,6 +285,9 @@ test "everybody in a group renames it, adds friends and leaves, and it goes with
         let room = opened(mut s, till, .Group { key: "a", people: [rafi.user, eva.user], name: "" })?
         assert ask(mut s, eva, .Rename { room, name: "Rudern" })? is .Yes(_)
         assert list(s, till)[0].room.name == "Rudern"
+        assert refused(mut s, eva, .Close { room }) == .Some(.Denied(.WrongRoom))
+        // Who is no friend of the one who adds stays out.
+        assert refused(mut s, eva, .Add { room, people: [jo] }) == .Some(.Person { user: jo, why: .NotFriends })
         std.sys.Clock.Test.advance(std.time.nanos(60_000_000_000))
         assert ask(mut s, rafi, .Add { room, people: [jo] })? is .Yes(_)
         // Jo reads only from now on.

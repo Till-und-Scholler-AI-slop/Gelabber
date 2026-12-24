@@ -64,6 +64,7 @@ pub fn handle(mut w: srv.live.World, who: srv.live.Actor, move cmd: model.People
         }
         .Status(status) => {
             let clean: Option<model.Status> = if status is .Some(s) { s.clean(srv.live.now_ms())? } else { .None }
+            if clean is .Some(s) && !s.emoji.is_empty() && mark.emoji_end(s.emoji, 0) != s.emoji.len() { fail .Bad { field: .Icon, why: .Wrong } }
             choose(mut w, me, srv.live.Manners { status: clean, ..w.manners_of(me) })?
         }
         .Idle { away } => {

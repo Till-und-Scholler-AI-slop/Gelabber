@@ -127,6 +127,12 @@ fn note(mut s: Inbox, news: app.base.News, mut c: app.base.Core) {
             if !is_open(c) { return }
             if s.tab is .Mentions && c.is_called(m) && !s.loading { let _ = try s.mentions.insert(0, m.clone()) }
         }
+        .Event(.Message(.Named(m))) => {
+            if !is_open(c) || !(s.tab is .Mentions) || s.loading || !c.is_called(m) || s.mentions.any({ x => x.id == m.id }) { return }
+            let at: u64 = 0
+            while at < s.mentions.len() && s.mentions[at].id.n > m.id.n { at += 1 }
+            let _ = try s.mentions.insert(at, m.clone())
+        }
         // The rest has moved. What stands there now is asked anew.
         .Event(.Notify(.Unread(u))) => {
             let _ = s.lines.remove(u.room)
