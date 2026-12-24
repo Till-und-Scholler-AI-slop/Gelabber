@@ -19,6 +19,7 @@
     root.dataset.corners = dress.corners
     root.toggleAttribute('data-apart', dress.side.length > 0)
     root.toggleAttribute('data-still', dress.still)
+    root.toggleAttribute('data-calm', dress.calm)
     if (language) root.lang = language
     root.dataset.icon = dress.icon
     document.querySelector('link[rel=icon]')?.setAttribute('href', `/icons/icon-${dress.icon === 'amber' ? '' : `${dress.icon}-`}192.png`)

@@ -16,7 +16,7 @@ export function notices(tell, chime) {
     return { granted: 'Yes', denied: 'Blocked', default: 'Ask' }[Notification.permission]
   }
   let known = may(), worker = null
-  const ready = () => (worker ??= navigator.serviceWorker.register('/sw.js').then(() => navigator.serviceWorker.ready))
+  const ready = () => (worker ??= navigator.serviceWorker.register('/sw.js', { updateViaCache: 'none' }).then(() => navigator.serviceWorker.ready))
   const say = () => { known = may(); tell({ Notices: { may: known } }) }
 
   async function alone(tag, work) {
@@ -44,10 +44,50 @@ export function notices(tell, chime) {
   // The settings of a page change without a word to it.
   addEventListener('focus', () => { if (may() !== known) say() })
 
+  // The icon of the tab gets a red dot in its corner.
+  let unread = false, plain = '', watch = null
+  async function drawn(href) {
+    const picture = new Image()
+    picture.src = href
+    await picture.decode()
+    const size = 64, paper = document.createElement('canvas'), pen = paper.getContext('2d')
+    paper.width = paper.height = size
+    pen.drawImage(picture, 0, 0, size, size)
+    const r = size * .24, at = size - r - 2
+    const spot = (r, how) => { pen.globalCompositeOperation = how; pen.beginPath(); pen.arc(at, at, r, 0, 7); pen.fill() }
+    // A clear ring sets it off from the icon.
+    spot(r + 3, 'destination-out')
+    pen.fillStyle = '#e5484d'
+    spot(r, 'source-over')
+    return paper.toDataURL('image/png')
+  }
+  async function dot() {
+    const link = document.querySelector('link[rel="icon"]')
+    if (!link) return
+    const ours = () => link.href.startsWith('data:')
+    if (!watch) {
+      // `dress.js` puts another icon there when the person chooses one.
+      watch = new MutationObserver(() => { if (!ours()) dot() })
+      watch.observe(link, { attributeFilter: ['href'] })
+    }
+    if (!ours()) plain = link.href
+    const of = plain, next = unread ? await drawn(of).catch(() => of) : of
+    // It may have been read, or another icon chosen, while the picture loaded.
+    if (of === plain && unread === (next !== of) && link.href !== next) link.href = next
+  }
+
   return {
     may,
     front,
     orders: {
+      Mark({ 0: m }) {
+        const n = m.Count?.n ?? 0
+        unread = m !== 'None'
+        dot()
+        // Only an installed app has such a number.
+        const done = n > 0 ? navigator.setAppBadge?.(n) : navigator.clearAppBadge?.()
+        done?.catch(() => {})
+      },
       async Show({ 0: b }) {
         if (may() !== 'Yes') return
         const r = await ready()

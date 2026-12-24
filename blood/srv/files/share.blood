@@ -10,5 +10,5 @@ pub fn share(user: model.Id<model.User>) -> Vec<srv.live.Share> {
 
 /// Only the pictures that stand for the person.
 pub fn share_pictures(user: model.Id<model.User>) -> Vec<srv.live.Share> {
-    [.Files { of: sql"SELECT id, NULL AS room, id || '-' || name AS text FROM files WHERE owner = $user AND (id IN (SELECT picture FROM people WHERE id = $user) OR id IN (SELECT picture FROM members WHERE user = $user))", by: sql"id" }]
+    [.Files { of: sql"SELECT id, NULL AS room, id || '-' || name AS text FROM files WHERE owner = $user AND (id IN (SELECT picture FROM people WHERE id = $user) OR id IN (SELECT picture FROM members WHERE user = $user) OR id IN (SELECT file FROM faces WHERE user = $user))", by: sql"id" }]
 }

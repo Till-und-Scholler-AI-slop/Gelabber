@@ -142,7 +142,17 @@ pub fn handle(mut w: srv.live.World, who: srv.live.Actor, move cmd: model.Operat
         }
         .Server { id } => .Yes(.Operator(.Server(server_card(w, id)?)))
         .Heirs { server, find } => .Yes(.Operator(heirs(w, server, find)?))
-        .Delist { .. } | .Relist { .. } => fail .Missing
+        .Delist { server, bar, tell } => {
+            delist(mut w, me, server, bar, tell)?
+            .Yes(.Operator(.Server(server_card(w, server)?)))
+        }
+        .Relist { server } => {
+            if srv.servers.delisted()?.contains(server) {
+                srv.servers.delist(server, .None)?
+                record(mut w, me, "servers.relist", server.n, "")?
+            }
+            .Yes(.Operator(.Server(server_card(w, server)?)))
+        }
         .Block { server, bar, tell } => {
             block(mut w, me, server, bar, tell)?
             .Yes(.Operator(.Server(server_card(w, server)?)))
@@ -200,6 +210,9 @@ pub fn start(w: srv.live.World, who: srv.live.Actor) -> Option<model.Operator.St
     if operator(w, who)? is .None { return .None }
     .Some(model.Operator.Start { waiting: model.Operator.Waiting { reports: srv.reports.count_reports()?, feedback: srv.contact.open_feedback()? }, choices: choices(who.user)?, mail: w.sends_mail(), invited_only: w.is_on(.InvitedOnly), warnings: warnings(w) })
 }
+
+/// Whether this operator lets others see on their card that they are one.
+pub fn wears_badge(user: model.Id<model.User>) -> bool needs { sql.Db } fails { sql.Error } { choices(user)?.badge }
 
 @derive(sql.Row)
 priv struct Chosen { report_mail: bool, badge: bool }

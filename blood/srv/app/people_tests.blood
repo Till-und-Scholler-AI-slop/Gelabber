@@ -10,7 +10,7 @@ priv fn rows<T: sql.Row>(what: str, of: str) -> Vec<T> needs { sql.Db } fails { 
 
 /// Columns that name a person and whose rows do not go with them. Either the row stays with the number, or
 /// `forget` and the clean-ups take it away.
-priv const STAYS: [str; 18] = [
+priv const STAYS: [str; 21] = [
     "messages.author"
     "servers.owner"
     "reactions.user"
@@ -29,6 +29,9 @@ priv const STAYS: [str; 18] = [
     "server_log.by"
     "server_log.user"
     "flags.author"
+    "room_links.author"
+    "card_work.author"
+    "votes.user"
 ]
 priv const PERSON: [str; 12] = ["user", "owner", "author", "maker", "person", "by", "by_user", "operator", "friend", "other", "asker", "asked"]
 
@@ -89,11 +92,13 @@ test "ACC-119 every table that names a person is in their archive, or stays out 
 priv fn is_kept_out(name: str) -> bool {
     match name {
         // These are in it as a text of their own.
-        "accounts" | "looks" | "notify_prefs" | "tastes" => true
+        "accounts" | "looks" | "notify_prefs" | "tastes" | "usernames_left" => true
         // Whoever finds the archive must not get into the account with it.
         "push_devices" | "spare_codes" | "links" | "halves" | "new_devices" | "asks" | "keys" => true
         // Work that waits, and counters for a limit.
-        "mails" | "push_receipts" | "report_mails" | "forgetting" | "wipes" | "archives" | "upload_days" | "upload_plans" => true
+        "mails" | "push_receipts" | "report_mails" | "forgetting" | "wipes" | "archives" | "upload_days" | "upload_plans" | "asked_before" | "username_changes" | "card_work" => true
+        // Addresses that stand in the messages themselves, and pictures that go in as files.
+        "room_links" | "faces" => true
         // How far somebody read, for whom that is on their screen.
         "reads" | "pins_seen" | "crowds" => true
         // Known devices and networks: `devices.json` has the first, and the second are not readable.

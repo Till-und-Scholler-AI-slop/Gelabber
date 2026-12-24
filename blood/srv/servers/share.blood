@@ -5,6 +5,11 @@ pub fn share_invites(user: model.Id<model.User>) -> Vec<srv.live.Share> {
     [.Rows { path: "invites.json", of: sql"SELECT n AS id, NULL AS room, text FROM (SELECT row_number() OVER (ORDER BY made_ms, code) AS n, json_object('code', code, 'server', server, 'made_at', ${srv.live.stamp_of(sql"made_ms")}, 'valid_until', ${srv.live.stamp_of(sql"ends_ms")}, 'uses_most', uses_most, 'uses', uses) AS text FROM invites WHERE maker = $user) WHERE n > 0", by: sql"n" }]
 }
 
+/// The applications of the person to servers. Who decided about them stays out.
+pub fn share_joins(user: model.Id<model.User>) -> Vec<srv.live.Share> {
+    [.Rows { path: "join_requests.json", of: sql"SELECT id, NULL AS room, json_object('server', server, 'at', ${srv.live.stamp_of(sql"made_ms")}, 'text', text, 'state', state) AS text FROM joins WHERE person = $user", by: sql"id" }]
+}
+
 /// One file for each server that the person owns: how it is set up. Other members do not appear in it, a
 /// channel only says how many of them it names.
 pub fn share(w: srv.live.World, user: model.Id<model.User>) -> Vec<srv.live.Share> needs { sql.Db } fails { sql.Error } {
@@ -15,7 +20,7 @@ pub fn share(w: srv.live.World, user: model.Id<model.User>) -> Vec<srv.live.Shar
         let roles: Vec<RoleSheet> = []
         for r in c.board.roles { roles.push(RoleSheet { id: r.id, name: r.name.clone(), about: r.about.clone(), may: names_of(r.flags), colour: r.colour, second_colour: r.second, icon: r.icon.clone(), shown_apart: r.apart, self_assignable: r.self_assignable, mentionable: r.mentionable }) }
         let rooms: Vec<RoomSheet> = []
-        for r in w.rooms_of(s.id) { rooms.push(RoomSheet { id: r.id, kind: r.kind, name: r.name.clone(), category: r.parent, place: r.place, seen_by: let_in_by(c.board, r.seen_by), used_by: let_in_by(c.board, r.used_by) }) }
+        for r in w.rooms_of(s.id) { rooms.push(RoomSheet { id: r.id, kind: r.kind, name: r.name.clone(), category: r.parent, place: r.place, seen_by: admitted(c.board, r.seen_by), used_by: admitted(c.board, r.used_by) }) }
         let sheet = ServerSheet { id: s.id, name: s.name.clone(), picture: s.picture, everyone_may: names_of(c.board.base), safety: c.board.safety.clone(), blocked_words: srv.live.blocked_words(s.id)?, roles, channels: rooms, members: c.members.len() }
         out.push(.Text { path: "owned_servers/${srv.live.share_name(s.name)}-${s.id.n}.json", text: "${std.json.encode(sheet)}\n" })
     }
@@ -37,7 +42,7 @@ priv fn names_of(f: model.Flags) -> Vec<model.Flag> {
     out
 }
 
-priv fn let_in_by(b: model.Board, a: Option<model.Admits>) -> Option<Admitted> {
+priv fn admitted(b: model.Board, a: Option<model.Admits>) -> Option<Admitted> {
     let .Some(x) = a else { return .None }
     let roles: Vec<str> = []
     for r in b.roles { if x.roles.contains(r.id) { roles.push(r.name.clone()) } }

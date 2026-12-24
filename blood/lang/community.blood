@@ -49,6 +49,7 @@ pub const TRANSFER_TO: lang.Text = lang.Text { de: "Neuer Besitzer", en: "New ow
 pub const DELETE: lang.Text = lang.Text { de: "Server löschen", en: "Delete server" }
 pub const DELETE_TEXT: lang.Text = lang.Text { de: "Alle Kanäle, Nachrichten, Dateien und Mitgliedschaften gehen für immer verloren.", en: "All channels, messages, files and memberships are lost for good." }
 pub const TYPE_NAME: lang.Text = lang.Text { de: "Name des Servers zur Bestätigung", en: "Server name to confirm" }
+pub const BLOCKED: lang.Text = lang.Text { de: "Dieser Server ist gesperrt", en: "This server is blocked" }
 pub const LEAVING: lang.Text = lang.Text { de: "Server verlassen", en: "Leave server" }
 
 pub const LAYOUT: lang.Text = lang.Text { de: "Aufbau", en: "Layout" }

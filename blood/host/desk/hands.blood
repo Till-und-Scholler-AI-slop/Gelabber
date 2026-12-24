@@ -159,9 +159,9 @@ fn Desk.slide(mut d: Desk, mut a: app.shell.App, now: i64, id: u32, x: f32) {
 const KNOB: f32 = 16.0
 
 fn Desk.slide_key(mut d: Desk, mut a: app.shell.App, now: i64, id: u32, key: ui.KeyIn, far: bool) {
-    let (grip, range) = match a.screen.root.at(id) { .Some(n) => (n.kind is .Grip, n.range()), .None => return }
+    let (grip, range, leap) = match a.screen.root.at(id) { .Some(n) => (n.kind is .Grip, n.range(), n.leap()), .None => return }
     let .Some((least, most, value, step)) = range else { return }
-    let one = if grip { if step < 0 { -16 } else { 16 } } else { step } * (if far { 10 } else { 1 })
+    let one = if grip { if step < 0 { -16 } else { 16 } } else { leap } * (if far { 10 } else { 1 })
     let to = match key { .Home => least, .End => most, .Left | .Down => value - one, _ => value + one }
     to = std.num.clamp<i32>(to, least, most)
     if to == value { return }

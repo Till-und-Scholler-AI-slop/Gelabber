@@ -152,7 +152,11 @@ fn Around.sign(mut a: Around, mut c: Client, move s: host.system.Sign, now: i64)
             c.tasks.push(.Keep)
             .None
         }
-        .Dropped { .. } => .None
+        .Dropped { paths, .. } => {
+            let id = app.shell.taker(c.app.screen.root)
+            if id != 0 { c.tasks.push(.Attach { id, paths: move paths }) } else { c.app.input(c.app.s.core.now_ms, .Stray) }
+            .None
+        }
         .Notices { may } => {
             c.app.input(now, .Notices { may })
             .None

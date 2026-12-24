@@ -115,6 +115,7 @@ pub fn Address.of(path: str) -> Address {
             _ => {}
         }
     }
+    // The directory keeps its words itself, together with its filters.
     if place_of(way) is .Discover { .. } { return Address { place: .Discover { find, tongue, theme }, side, mark, message } }
     Address { place: place_of(way), side, mark, find, message }
 }

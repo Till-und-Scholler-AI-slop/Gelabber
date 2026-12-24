@@ -16,6 +16,7 @@ fn fixed(c: app.base.Core) -> Vec<(lang.Text, Vec<Fixed>)> {
             Fixed { key: app.base.Key { key: "s", ..both.clone() }, what: lang.shell.FOLD }
             Fixed { key: app.base.Key { key: "v", ..both.clone() }, what: lang.shell.TO_CALL }
             Fixed { key: app.base.Key { key: "y", ..both.clone() }, what: lang.servers.MEMBERS }
+            Fixed { key: app.base.Key { key: "c" }, what: lang.shell.CHAT_FLIP }
             Fixed { key: app.base.Key { key: "ArrowUp", alt: true }, what: lang.shell.ROOM_UP }
             Fixed { key: app.base.Key { key: "ArrowDown", alt: true }, what: lang.shell.ROOM_DOWN }
             Fixed { key: app.base.Key { key: "ArrowUp", alt: true, shift: true }, what: lang.shell.UNREAD_UP }
@@ -35,6 +36,8 @@ fn fixed(c: app.base.Core) -> Vec<(lang.Text, Vec<Fixed>)> {
         (lang.shell.WRITING, [
             Fixed { key: app.base.Key { key: "Enter" }, what: lang.messages.SEND }
             Fixed { key: app.base.Key { key: "Enter", shift: true }, what: lang.shell.NEW_LINE }
+            Fixed { key: app.base.Key { key: "a", ..both.clone() }, what: lang.messages.ATTACH }
+            Fixed { key: app.base.Key { key: "g", ..both.clone() }, what: lang.gifs.OPEN }
             Fixed { key: app.base.Key { key: "ArrowUp" }, what: lang.shell.EDIT_LAST }
             Fixed { key: c.combo("b", false), what: lang.messages.BOLD }
             Fixed { key: c.combo("i", false), what: lang.messages.ITALIC }
@@ -54,6 +57,25 @@ fn fixed(c: app.base.Core) -> Vec<(lang.Text, Vec<Fixed>)> {
             Fixed { key: app.base.Key { key: "PageDown" }, what: lang.shell.PAGE_DOWN }
             Fixed { key: app.base.Key { key: "PageDown", shift: true }, what: lang.messages.TO_NEWEST }
             Fixed { key: c.combo("End", false), what: lang.messages.TO_NEWEST }
+        ])
+        (lang.files.PICTURE, [
+            Fixed { key: app.base.Key { key: "ArrowLeft" }, what: lang.files.BEFORE }
+            Fixed { key: app.base.Key { key: "ArrowRight" }, what: lang.files.AFTER }
+            Fixed { key: app.base.Key { key: "+" }, what: lang.files.LARGER }
+            Fixed { key: app.base.Key { key: "-" }, what: lang.files.SMALLER }
+            Fixed { key: app.base.Key { key: "0" }, what: lang.files.WHOLE }
+        ])
+        (lang.whiteboard.TITLE, [
+            Fixed { key: app.base.Key { key: "v" }, what: lang.whiteboard.MOVE }
+            Fixed { key: app.base.Key { key: "p" }, what: lang.whiteboard.PEN }
+            Fixed { key: app.base.Key { key: "n" }, what: lang.whiteboard.NOTE }
+            Fixed { key: app.base.Key { key: "r" }, what: lang.whiteboard.RECTANGLE }
+            Fixed { key: app.base.Key { key: "a" }, what: lang.whiteboard.ARROW }
+            Fixed { key: app.base.Key { key: "e" }, what: lang.whiteboard.ERASER }
+            Fixed { key: c.combo("z", false), what: lang.whiteboard.UNDO }
+            Fixed { key: c.combo("Enter", false), what: lang.whiteboard.SAVE }
+            Fixed { key: app.base.Key { key: "+" }, what: lang.whiteboard.IN }
+            Fixed { key: app.base.Key { key: "-" }, what: lang.whiteboard.OUT }
         ])
         (lang.shell.LISTS, [
             Fixed { key: app.base.Key { key: "ArrowUp" }, what: lang.shell.ROW_UP }

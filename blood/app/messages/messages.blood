@@ -2,19 +2,20 @@
 /// a restart in `keep.blood`, moving around in `jump.blood`.
 namespace app.messages
 
-pub const UPLOAD: str = "messages.file."
-
 pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
     match move m {
         .Write { text } => {
-            change_draft(mut s, mut c) { mut d => d.text.typed(text) }
+            change_draft(mut s, mut c) { mut d =>
+                d.text.typed(text)
+                d.waits = false
+            }
             writes_in(mut s, .Draft)
             say_typing(mut s, mut c)
         }
-        .Send => send(mut s, false, mut c)
+        .Send => { if c.room is .Some(room) { send(mut s, room, false, mut c) } }
         .CallAll => {
             s.calling = .None
-            send(mut s, true, mut c)
+            if c.room is .Some(room) { send(mut s, room, true, mut c) }
         }
         .DoNotCall => {
             s.calling = .None
@@ -52,10 +53,9 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
             s.time = .None
             write_on(at, mut c)
         }
-        .Files { json } => attach(mut s, json, mut c)
-        .RemoveFile { file } => {
-            change_draft(mut s, mut c) { mut d => d.drop_file(file) }
-            c.fx.push(.Forget { file: move file })
+        .Files(x) => {
+            app.files.update(mut s.files, move x, mut c)
+            mark_drafts(s, mut c)
         }
         .Older => more(mut s, .Older, mut c)
         .Newer => more(mut s, .Newer, mut c)
@@ -82,11 +82,12 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
         }
         .CopyText(id) => { if message(c, id) is .Some(m) { c.to_clipboard(mark.with_names(mark.mask_spoilers(m.text), c)) } }
         .CopyLink(id) => { if c.room is .Some(r) { c.to_clipboard("${c.public}${c.room_path(r, .Some(id))}") } }
+        .DropCards(id) => c.ask(.Message(.DropCards { id }))
         .KeepUnread(id) => c.keep_unread(id)
         .Report { id, flag } => c.report(.Message(id), flag)
         .Edit(id) => edit(mut s, id, mut c)
         .EditLast => {
-            if draft_of(s, c).is_empty() && last_own(c, { m => c.may(m.room, .Edit { yours: true, fixed: m.is_fixed() }) }) is .Some(m) { edit(mut s, m.id, mut c) }
+            if draft_of(s, c).is_empty() && !app.files.waits_in(s.files, c.room) && last_own(c, { m => c.may(m.room, .Edit { yours: true, fixed: m.is_fixed() }) }) is .Some(m) { edit(mut s, m.id, mut c) }
         }
         .EditText { id, text } => {
             change_text(mut s, mut c, .Edit(id.n)) { mut w => w.typed(text) }
@@ -122,6 +123,8 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
         .ForwardNote { text } => change_forward(mut s) { mut f => f.note = text.clone() }
         .ForwardTo(room) => change_forward(mut s) { mut f => f.pick(room) }
         .ForwardSend => forward(mut s, mut c)
+        .ShareFind { text } => { if move std.mem.take(mut s.share) is .Some(x) { s.share = .Some(Sharing { find: text.clone(), ..x }) } }
+        .ShareTo(room) => share_to(mut s, room, mut c)
         .CloseForward => s.forward = .None
         .Leave => {
             if std.mem.replace(mut s.leaving, .None) is .Some(l) {
@@ -131,9 +134,6 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
         }
         .Stay => s.leaving = .None
         .Trust => { if s.leaving is .Some(l) { s.leaving = .Some((l.0.clone(), !l.1)) } }
-        .OpenFile(id, n) => { if message(c, id) is .Some(m) && n < m.files.len() { c.fx.push(.Desk(.OpenFile { href: address(m.files[n]), name: m.files[n].name.clone() })) } }
-        .Picture(id, n) => { if message(c, id) is .Some(m) && n < m.files.len() { s.picture = .Some(m.files[n].clone()) } }
-        .ClosePicture => s.picture = .None
         .Retry => {
             s.failed = .None
             if c.room is .Some(r) { read(mut s, r, .Newest, mut c) }
@@ -152,6 +152,9 @@ fn writes_in(mut s: State, at: Where) {
     s.offers = true
     s.row = 0
 }
+
+/// Whether nothing is written in the field of a room, and no file waits there.
+pub fn is_blank(s: State, room: model.Id<model.Room>) -> bool { !app.files.waits_in(s.files, .Some(room)) && (if s.drafts.get_view(room) is .Some(d) { d.is_empty() } else { true }) }
 
 /// What is lost when the person signs out. A change of the account keeps it.
 pub fn written_here(s: State, c: app.base.Core) -> Vec<str> {
@@ -269,6 +272,11 @@ fn follow_pins(mut s: State, mut c: app.base.Core) {
     if c.side != .Some(.Pins) { s.pins = .None } else if s.pins is .None { load_pins(mut s, mut c) }
 }
 
+/// Asks again who reacted, while the dialog that says so is open.
+fn follow_reactors(s: State, id: model.Id<model.Message>, emoji: str, mut c: app.base.Core) {
+    if s.reactors is .Some(r) && r.id == id && r.emoji == emoji { c.ask(.Message(.Reactors { id, emoji: emoji.clone() })) }
+}
+
 fn load_pins(mut s: State, mut c: app.base.Core) {
     let .Some(room) = c.room else { return }
     s.pins = .Some(Pins { room })
@@ -324,6 +332,10 @@ fn passed(mut s: State, key: str, refusal: Option<model.Refusal>, mut c: app.bas
 }
 
 pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
+    // Before the files hear of it, because it throws away what an earlier account had.
+    if news is .Started { restore(mut s, mut c) }
+    app.files.hear(mut s.files, news, mut c)
+    if app.files.take_alone(mut s.files) is .Some(room) { send(mut s, room, true, mut c) }
     match news {
         .Opened(room) => {
             s.failed = .None
@@ -334,26 +346,33 @@ pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
             s.offers = false
             s.calling = .None
             settle_in(mut s, room, mut c)
+            give_share(mut s, room, mut c)
+            follow_pins(mut s, mut c)
             // On a phone the cursor would bring up the keyboard over the messages.
-            if !c.coarse { c.fx.push(.Write) }
+            if !c.coarse && c.shows_talk() { c.fx.push(.Write) }
         }
-        .Went => follow_pins(mut s, mut c)
+        .Went => {
+            follow_pins(mut s, mut c)
+            follow_share(mut s, mut c)
+        }
         // An address that leads to a message is known before anything of the server is.
         .Jump { room, message: to, from } => if c.session is .In { if c.room_at(room).is_some() { jump(mut s, room, to, match from { .Some(r) => .Some(Place { room: r, message: .None }), .None => .None }, mut c) } } else { c.aim = .Some(.At { room, id: to }) }
         .Started => {
-            restore(mut s, mut c)
             // Pages for the old state of the room are of no use; the new one comes with the newest page.
             s.loading.clear()
+            // Lists that were read before, or asked for on the old connection, may be wrong as well.
+            if s.pins is .Some(p) { c.ask(.Message(.Pins { room: p.room })) }
+            if s.reactors is .Some(r) { follow_reactors(s, r.id, r.emoji, mut c) }
             if c.room is .Some(r) { if c.histories.contains(r) { read(mut s, r, .Newest, mut c) } else { settle_in(mut s, r, mut c) } }
             if c.emoji is .None { c.fx.push(.Http { tag: EMOJI.clone(), method: "GET", path: "/emoji.txt", body: "" }) }
             pump(mut s, mut c)
+            follow_share(mut s, mut c)
         }
         .Aimed => { if c.room is .Some(r) { settle_in(mut s, r, mut c) } }
         .Yes { command: .Message(cmd), reply } => answered(mut s, cmd, reply, mut c)
         .No { command: .Message(cmd), refusal } => refused(mut s, cmd, refusal, mut c)
         .Event(.Message(e)) => happened(mut s, e, mut c)
         .Http { tag, status, body } => {
-            if tag.starts_with(UPLOAD) { uploaded(mut s, tag[UPLOAD.len()..tag.len()].clone(), status, body, c) }
             if tag == UNDRAWN && status == 200 {
                 if std.mem.replace(mut c.emoji, .None) is .Some(t) {
                     t.leave_out(body)
@@ -367,14 +386,11 @@ pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
                 c.emoji = .Some(move table)
                 c.rev += 1
             }
-        }
-        .Progress { tag, sent } => {
-            if tag.starts_with(UPLOAD) {
-                let file = tag[UPLOAD.len()..tag.len()].clone()
-                s.drafts.for_each_mut { _, mut d => for f in mut d.files { if f.from.file == file { f.sent = sent } } }
-            }
+            if tag == SHARED { handed(mut s, status, body, mut c) }
+            send_waiting(mut s, mut c)
         }
         .Timer { tag } => {
+            if tag == SHARE_ENDS { share_ends(mut s, mut c) }
             if tag == SAVE { keep(s, mut c) }
             if tag == SLOW { for o in mut s.outgoing { if o.failed is .None && c.now_ms - o.made_ms >= SLOW_MS { o.slow = true } } }
             if tag == BEAT {
@@ -387,7 +403,10 @@ pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
         .Follow { href } => follow(mut s, href, mut c)
         .SignedOut => {
             // After a change of the account the session is unknown, not over: the other account keeps what it wrote.
-            if !(c.session is .Out) { keep(s, mut c) } else if s.owner != 0 { for what in ["drafts", "outbox"] { c.save("$what.${s.owner}", "") } }
+            if !(c.session is .Out) { keep(s, mut c) } else {
+                if s.owner != 0 { for what in ["drafts", "outbox"] { c.save("$what.${s.owner}", "") } }
+                c.fx.push(.DropShare { at_ms: 0 })
+            }
             c.drafted = []
             s = State {}
         }
@@ -412,6 +431,8 @@ fn happened(mut s: State, e: model.Message.Event, mut c: app.base.Core) {
         }
         .Edited(new) => change_pins(mut s) { mut rows => for m in mut rows { if m.id == new.id { m.text = new.text.clone(); m.files = new.files.clone(); m.edited_ms = new.edited_ms } } }
         .Unpinned { id, .. } => unpin(mut s, id)
+        .Reacted { id, emoji, .. } => follow_reactors(s, id, emoji, mut c)
+        .ReactionCleared { id, emoji, .. } => follow_reactors(s, id, emoji, mut c)
         .Pinned { room, .. } => { if s.pins is .Some(p) && p.room == room { c.ask(.Message(.Pins { room })) } }
         .Likes(_) => {}
         .Typing { room, user, for_ms, dots } => {

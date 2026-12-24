@@ -12,7 +12,7 @@ priv struct Place { id: model.Id<model.Message>, room: model.Id<model.Room> }
 pub fn wipe(mut w: srv.live.World) needs { sql.Db } fails { sql.Error } {
     for _ in 0..WIPE_PAGES {
         let .Some(x) = srv.live.next_wipe()? else { return }
-        let page = sql"SELECT id, room FROM messages INDEXED BY messages_author WHERE author = ${x.user} AND id >= ${x.first} ORDER BY id LIMIT $WIPE_PAGE".query_as<Place>()?
+        let page = sql"SELECT id, room FROM messages WHERE author = ${x.user} AND id >= ${x.first} ORDER BY id LIMIT $WIPE_PAGE".query_as<Place>()?
         for p in page {
             let .Some(r) = w.rooms.get_cloned(p.room) else { continue }
             if r.server != .Some(x.server) { continue }

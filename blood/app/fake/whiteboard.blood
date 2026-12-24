@@ -1,0 +1,43 @@
+/// The fake server's side of the whiteboard.
+namespace app.fake
+
+fn Fake.draw_act(mut f: Fake, c: model.Drawing.Command) -> model.Reply fails { model.Refusal } {
+    match c {
+        .Open { after, .. } => {
+            let from = match after { .Some(id) => id.n, .None => 0 }
+            return .Drawing(.Page { drawings: f.drawings.filter({ d => d.id.n > from }), more: false })
+        }
+        .Close { .. } | .Point { .. } => {}
+        .Draw { server, shape, .. } => {
+            if f.board_full { fail .BoardFull }
+            let d = model.Drawing { id: model.Id<model.Drawing> { n: f.id() }, by: f.me ?? fail .SignedOut, shape: shape.clean()? }
+            f.drawings.push(d.clone())
+            let id = d.id
+            f.tell(.Drawing(.Put { server, drawings: [d] }))
+            return .Drawing(.Drawn(id))
+        }
+        .Change { id, shape } => {
+            let .Some(i) = f.drawings.find_index({ d => d.id == id }) else { fail .Missing }
+            f.drawings[i].shape = shape.clean()?
+            let d = f.drawings[i].clone()
+            f.tell(.Drawing(.Put { server: f.servers[0].id, drawings: [d] }))
+        }
+        .Erase { server, ids } => {
+            for d in f.drawings { if ids.contains(d.id) { f.erased.push(d.clone()) } }
+            f.drawings.retain { d => !ids.contains(d.id) }
+            f.tell(.Drawing(.Erased { server, ids: ids.clone() }))
+        }
+        .Back { server, ids } => {
+            let again = f.erased.filter({ d => ids.contains(d.id) })
+            f.erased.retain { d => !ids.contains(d.id) }
+            f.drawings.append_cloned(again)
+            f.drawings.sort_by { a, b => a.id.cmp(b.id) }
+            f.tell(.Drawing(.Put { server, drawings: again }))
+        }
+        .Clear { server } => {
+            f.drawings.clear()
+            f.tell(.Drawing(.Cleared { server }))
+        }
+    }
+    .Done
+}

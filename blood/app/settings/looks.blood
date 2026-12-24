@@ -131,6 +131,7 @@ pub fn State.put_on(s: State, mut c: app.base.Core) {
         corners: match x.corners { .Clear => "clear", .Soft => "soft", .Terminal => "terminal" }
         size: drawn(c), read: c.reading(), dense: match c.kept(DENSE) { .Some("-4") => -4, .Some("4") => 4, _ => 0 }
         still: match c.kept(MOTION) { .Some("still") => true, .Some("full") => false, _ => c.system_still }
+        calm: c.kept(app.base.CALM) == .Some("yes")
         icon: icon_of(c)
     }
     if s.server.revision > 0 { c.save("looks", std.json.encode<model.Look.Doc>(s.server)) }

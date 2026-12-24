@@ -1,0 +1,49 @@
+/// The whiteboard of a server.
+namespace lang.whiteboard
+
+pub const TITLE: lang.Text = lang.Text { de: "Whiteboard", en: "Whiteboard" }
+pub const FULL: lang.Text = lang.Text { de: "Das Whiteboard ist voll. Lösche etwas, um weiterzuzeichnen.", en: "The whiteboard is full. Delete something to go on drawing." }
+
+pub const MOVE: lang.Text = lang.Text { de: "Verschieben", en: "Move" }
+pub const PEN: lang.Text = lang.Text { de: "Stift", en: "Pen" }
+pub const NOTE: lang.Text = lang.Text { de: "Notiz", en: "Note" }
+pub const NOTE_AGAIN: lang.Text = lang.Text { de: "Noch einmal drücken: eine Notiz in der Mitte", en: "Press again for a note in the middle" }
+pub const RECTANGLE: lang.Text = lang.Text { de: "Rechteck", en: "Rectangle" }
+pub const ARROW: lang.Text = lang.Text { de: "Pfeil", en: "Arrow" }
+pub const ERASER: lang.Text = lang.Text { de: "Radierer", en: "Eraser" }
+pub const UNDO: lang.Text = lang.Text { de: "Rückgängig", en: "Undo" }
+
+pub const COLOUR: lang.Text = lang.Text { de: "Farbe", en: "Colour" }
+pub const TEXT: lang.Text = lang.Text { de: "Textfarbe", en: "Text colour" }
+pub const PINK: lang.Text = lang.Text { de: "Rosa", en: "Pink" }
+pub const RED: lang.Text = lang.Text { de: "Rot", en: "Red" }
+pub const AMBER: lang.Text = lang.Text { de: "Orange", en: "Orange" }
+pub const GREEN: lang.Text = lang.Text { de: "Grün", en: "Green" }
+pub const BLUE: lang.Text = lang.Text { de: "Blau", en: "Blue" }
+pub const VIOLET: lang.Text = lang.Text { de: "Violett", en: "Violet" }
+
+pub const SIZE: lang.Text = lang.Text { de: "Strichstärke", en: "Line width" }
+pub const THIN: lang.Text = lang.Text { de: "Dünn", en: "Thin" }
+pub const MEDIUM: lang.Text = lang.Text { de: "Mittel", en: "Medium" }
+pub const THICK: lang.Text = lang.Text { de: "Dick", en: "Thick" }
+
+pub const IN: lang.Text = lang.Text { de: "Vergrößern", en: "Zoom in" }
+pub const OUT: lang.Text = lang.Text { de: "Verkleinern", en: "Zoom out" }
+pub const ALL: lang.Text = lang.Text { de: "Alles zeigen", en: "Show all" }
+
+pub const WRITE: lang.Text = lang.Text { de: "Notiz schreiben", en: "Write a note" }
+pub const SAVE: lang.Text = lang.Text { de: "Notiz speichern", en: "Save the note" }
+
+pub const CLEAR: lang.Text = lang.Text { de: "Leeren", en: "Clear" }
+pub const CLEAR_ASK: lang.Text = lang.Text { de: "Whiteboard leeren?", en: "Clear the whiteboard?" }
+pub const CLEAR_TEXT: lang.Text = lang.Text { de: "Alles, was alle gezeichnet und geschrieben haben, wird gelöscht. Das lässt sich nicht rückgängig machen.", en: "Everything that anyone has drawn or written is deleted. This cannot be undone." }
+
+pub const EMPTY: lang.Text = lang.Text { de: "Hier hat noch niemand gezeichnet.", en: "Nobody has drawn here yet." }
+pub const EMPTY_TEXT: lang.Text = lang.Text { de: "Hier hat noch niemand gezeichnet. Wähle unten ein Werkzeug.", en: "Nobody has drawn here yet. Choose a tool below." }
+pub const FAILED: lang.Text = lang.Text { de: "Das Whiteboard lässt sich nicht öffnen", en: "The whiteboard cannot be opened" }
+pub const FAILED_TEXT: lang.Text = lang.Text { de: "Versuch es gleich noch einmal.", en: "Try again in a moment." }
+
+/// How a note is read out.
+pub fn note_of(l: model.Language, name: str, text: str) -> str { match l { .German => "Notiz von $name: $text", .English => "Note by $name: $text" } }
+
+pub fn percent(l: model.Language, n: i64) -> str { match l { .German => "$n %", .English => "$n%" } }

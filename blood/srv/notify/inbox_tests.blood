@@ -64,13 +64,23 @@ test "MSG-194 a mute has an end within a year or none at all, and one that is ov
     }
 }
 
-test "only who manages a server sets the level of members who chose none, and everybody hears it" {
+test "SRV-012 MSG-199 only who manages a server sets the level of members who chose none, and everybody online hears it" {
     provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
         let s = stage()?
-        let (till, rafi) = (s.till.clone(), s.rafi.clone())
+        let (till, rafi, eva) = (s.till.clone(), s.rafi.clone(), s.eva.clone())
         let u = model.Notify.Usual { server: s.server, level: .Mentions }
-        assert (try ask(mut s, rafi, .Notify(.Usual(u.clone())))) is .Err(_)
+        assert (try ask(mut s, rafi, .Notify(.Usual(u.clone())))) is .Err(.Denied(_))
+        assert (try ask(mut s, till, .Notify(.Usual(model.Notify.Usual { server: s.server, level: .Nothing })))) is .Err(.Bad { .. })
+        let _ = (s.heard(rafi)?, s.heard(eva)?)
         assert ask(mut s, till, .Notify(.Usual(u.clone())))? == .Done
+        assert s.heard(rafi)?.contains(.Notify(.Usual(u.clone()))) && s.heard(eva)?.is_empty()
         assert start(s.world, rafi)?.usual == [u]
+        // It counts for whoever chose nothing, and for nobody else.
+        let .Some(room) = s.world.rooms.get_cloned(s.text) else { assert false }
+        assert !rule_of(rafi.user, room)?.announces(false) && rule_of(rafi.user, room)?.announces(true)
+        let _ = ask(mut s, rafi, .Notify(.Choose(model.Notify.Choice { place: .Server(s.server), level: .Some(.All) })))?
+        assert rule_of(rafi.user, room)?.announces(false)
+        let .Yes(.Audit(.Page { entries, .. })) = srv.live.read_log(s.world, till, .Read { server: s.server, by: .None, kind: .None, before: .None })? else { assert false }
+        assert entries.len() == 1 && entries[0].action == .ServerChanged && entries[0].changes == [model.Audit.Change { what: .AllNotify, old: .Is(true), new: .Is(false) }]
     }
 }

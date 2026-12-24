@@ -1,0 +1,146 @@
+namespace srv.bots
+
+/// The texts and the ends that went to one connection since the last call.
+priv fn got(mut s: srv.live.Stage, conn: u64) -> Vec<str> {
+    let mine: Vec<str> = []
+    for o in move s.world.take_out() {
+        match o {
+            .Text { conn: to, text } => { if to == conn { mine.push(text.clone()) } }
+            .Close { conn: to, code, reason } => { if to == conn { mine.push("$code $reason") } }
+        }
+    }
+    mine
+}
+
+priv fn connect(mut s: srv.live.Stage, b: Robot, conn: u64) needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    let _ = s.world.act<model.Id<model.User>>(.None) { mut w => enter(mut w, conn, srv.live.Request { method: .Get, path: SOCKET, program: b.token.clone() })? }?
+}
+
+/// What the program says on its connection, and all that it hears after it.
+priv fn say(mut s: srv.live.Stage, b: Robot, conn: u64, text: str) -> Vec<str> needs { std.sys.Clock, std.sys.Random } {
+    hear_frame(mut s.world, conn, b.user, text)
+    got(mut s, conn)
+}
+
+priv fn listen(server: model.Id<model.Server>, room: model.Id<model.Room>, more: str = "") -> str { "{\"op\":\"s\",\"s\":\"${server.n}\",\"c\":\"${room.n}\"$more}" }
+
+/// The number and the name of the count in a frame, as a program sends them back.
+priv fn place_in(text: str) -> str {
+    let at = text.find("\"n\":") ?? 0
+    let rest = text[at..].clone().split(",")
+    ",${rest[0]},${rest[1].replace("}", "")}"
+}
+
+test "SRV-228 a bot hears of messages and pins in the channels it subscribed to, its own included" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let (server, room, rafi) = (s.server, s.text, s.rafi.clone())
+        let b = robot(mut s, "Wetter")?
+        connect(mut s, b, 70)?
+        let _ = said(mut s, rafi, "Nobody listens yet")?
+        assert got(mut s, 70).is_empty()
+        let ok = say(mut s, b, 70, listen(server, room))
+        assert ok.len() == 1 && ok[0].starts_with("{\"op\":\"ok\",\"s\":\"${server.n}\",\"c\":\"${room.n}\",\"n\":0,\"ep\":\"")
+        let m = said(mut s, rafi, "Weather?")?
+        let new = got(mut s, 70)
+        assert new.len() == 1 && new[0].starts_with("{\"op\":\"e\",\"t\":\"c\"") && new[0].contains("\"content\":\"Weather?\"") && new[0].contains("\"n\":1,")
+        let own = id_in(send(mut s, b, .Post, "/api/channels/${room.n}/messages", "{\"content\":\"Sun\"}"))
+        assert got(mut s, 70)[0].contains("\"i\":\"$own\"")
+        let _ = give(mut s, rafi, .Message(.Edit { id: m, text: "Weather today?" }))?
+        let changed = got(mut s, 70)
+        assert changed.len() == 1 && changed[0].contains("\"t\":\"e\"") && changed[0].contains("Weather today?")
+        let _ = give(mut s, rafi, .Message(.React { id: m, emoji: "👍" }))?
+        let reacted = got(mut s, 70)
+        assert reacted.len() == 1 && reacted[0].contains("\"user_ids\":[\"${rafi.user.n}\"]")
+        let till = s.till.clone()
+        let _ = give(mut s, till, .Message(.Pin { id: m }))?
+        assert got(mut s, 70) == ["{\"op\":\"pin\",\"s\":\"${server.n}\",\"c\":\"${room.n}\",\"m\":\"${m.n}\",\"on\":true}"]
+        let _ = give(mut s, rafi, .Message(.Delete { id: m }))?
+        let gone = got(mut s, 70)
+        assert gone.any({ t => t.contains("\"t\":\"d\",\"s\":\"${server.n}\",\"c\":\"${room.n}\",\"i\":\"${m.n}\"") })
+        let _ = say(mut s, b, 70, "{\"op\":\"u\",\"s\":\"${server.n}\",\"c\":\"${room.n}\"}")
+        let _ = said(mut s, rafi, "Private?")?
+        assert got(mut s, 70).is_empty()
+    }
+}
+
+test "SRV-228 a channel out of sight is not found, also when it goes out of sight later, and other frames are refused" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let (server, room, voice, rafi) = (s.server, s.text, s.voice, s.rafi.clone())
+        let b = robot(mut s, "Wetter")?
+        connect(mut s, b, 70)?
+        s.limit(voice, [], [])?
+        let _ = got(mut s, 70)
+        assert say(mut s, b, 70, listen(server, voice))[0].contains("\"e\":\"not_found\"") && say(mut s, b, 70, listen(model.Id<model.Server> { n: 5 }, room))[0].contains("\"e\":\"not_found\"")
+        assert say(mut s, b, 70, "{\"op\":\"typing\",\"c\":\"${room.n}\"}") == ["{\"op\":\"err\",\"e\":\"forbidden\"}"] && say(mut s, b, 70, "hello") == ["{\"op\":\"err\",\"e\":\"bad_request\"}"]
+        let _ = say(mut s, b, 70, listen(server, room))
+        s.limit(room, [], [rafi.user])?
+        let _ = got(mut s, 70)
+        let _ = said(mut s, rafi, "Between us")?
+        assert got(mut s, 70).is_empty()
+    }
+}
+
+test "SRV-229 a bot that comes back gets what it missed, or is told to read the history again" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let (server, room, rafi) = (s.server, s.text, s.rafi.clone())
+        let b = robot(mut s, "Wetter")?
+        connect(mut s, b, 70)?
+        let _ = say(mut s, b, 70, listen(server, room))
+        let _ = said(mut s, rafi, "one")?
+        let at = place_in(got(mut s, 70)[0])
+        s.world.leave_gate(70)
+        for text in ["two", "three"] { let _ = said(mut s, rafi, text)? }
+        connect(mut s, b, 71)?
+        let back = say(mut s, b, 71, listen(server, room, at))
+        assert back.len() == 3 && back[0].contains("\"content\":\"two\"") && back[1].contains("\"content\":\"three\"") && back[2].contains("\"op\":\"ok\"") && back[2].contains("\"n\":3,")
+        for wrong in [",\"n\":1,\"ep\":\"another\"", ",\"n\":99"] {
+            let told = say(mut s, b, 71, listen(server, room, wrong))
+            assert told.len() == 2 && told[0].contains("\"op\":\"gap\"") && told[1].contains("\"op\":\"ok\"")
+        }
+        for i in 0..2 * srv.live.FEED_KEPT {
+            s.world.act<()>(.None) { mut w => w.cry(room, .Room(room), "{\"op\":\"e\",\"i\":\"$i\"", true) }?
+        }
+        let _ = got(mut s, 71)
+        assert say(mut s, b, 71, listen(server, room, at))[0].contains("\"op\":\"gap\"")
+    }
+}
+
+test "SRV-230 silent connections end, and so does the seventeenth of one bot" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let b = robot(mut s, "Wetter")?
+        let other = robot(mut s, "Rest")?
+        for i in 0..srv.live.GATES_MOST { connect(mut s, b, 70 + i)? }
+        assert got(mut s, 85).is_empty()
+        connect(mut s, b, 90)?
+        assert got(mut s, 90) == ["4429 too_many_connections"]
+        connect(mut s, other, 91)?
+        assert got(mut s, 91).is_empty()
+        later(srv.live.GATE_BEAT_MS)
+        beat(mut s.world, srv.live.now_ms())?
+        assert got(mut s, 91) == ["{\"op\":\"h\"}"]
+        let _ = say(mut s, other, 91, "{\"op\":\"h\"}")
+        later(srv.live.GATE_BEAT_MS)
+        beat(mut s.world, srv.live.now_ms())?
+        let out = s.world.take_out()
+        assert out.contains(.Close { conn: 70, code: 1001, reason: "" }) && !out.any({ o => o is .Close { conn: 91, .. } })
+        // There is room for the bot again.
+        connect(mut s, b, 95)?
+        assert got(mut s, 95).is_empty()
+    }
+}
+
+test "a live connection needs a good token and no cookie" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let b = robot(mut s, "Wetter")?
+        let stranger: Option<()> = try connect(mut s, Robot { user: b.user, token: "x" }, 70)
+        assert stranger is .None
+        let r = srv.live.Request { method: .Get, path: SOCKET, program: b.token.clone(), token: "cookie" }
+        let both: Option<model.Id<model.User>> = try s.world.act<model.Id<model.User>>(.None) { mut w => enter(mut w, 70, r)? }
+        assert both is .None && refused(r, .Bad { field: .Text, why: .Wrong }, "") is .Json { status: 400, .. }
+    }
+}

@@ -33,10 +33,14 @@ pub enum Setting {
     FramesPerMinute
     FramesBurst
     TypingSeconds
+    /// Uploads: MiB per file, MiB per person and day, and how often.
+    UploadMb, UploadDayMb, UploadsPerHour
+    LinkCards, LinkCardsClosed, LinkCardsPerMinute
+    GifFilter, GifKeptMinutes, GifsPerMinute, GifPicturesPerMinute
 }
 
 /// In the order of the page.
-pub const SETTINGS: [Setting; 28] = [
+pub const SETTINGS: [Setting; 38] = [
     .Contact
     .InvitedOnly
     .LeastAge
@@ -65,13 +69,23 @@ pub const SETTINGS: [Setting; 28] = [
     .FramesPerMinute
     .FramesBurst
     .TypingSeconds
+    .UploadMb
+    .UploadDayMb
+    .UploadsPerHour
+    .LinkCards
+    .LinkCardsClosed
+    .LinkCardsPerMinute
+    .GifFilter
+    .GifKeptMinutes
+    .GifsPerMinute
+    .GifPicturesPerMinute
 ]
 
 @derive(Eq, Show, std.Json)
 pub struct Setting.Value { of: Setting, value: str }
 
 @derive(Copy, Eq, Show, std.Json)
-pub enum Setting.Group { People, Accounts, Pages, Limits }
+pub enum Setting.Group { People, Accounts, Pages, Limits, Uploads, Links, Gifs }
 
 @derive(Copy, Eq, Show)
 pub enum Setting.Shape {
@@ -80,6 +94,10 @@ pub enum Setting.Shape {
     Link
     /// An address or a link.
     Contact
+    /// Names of hosts, parted by commas.
+    Hosts
+    /// `off`, `low`, `medium` or `high`.
+    Filter
 }
 
 @derive(Copy, Eq, Show)
@@ -97,6 +115,9 @@ pub fn Setting.group(s: Setting) -> Setting.Group {
         .InvitedOnly | .LeastAge | .SignInHours | .SignInEndsHours | .GraceDays | .UnusedDays | .ExportHours | .ExportMegabytes => .Accounts
         .PublicPages | .OperatorName | .OperatorStreet | .OperatorCity | .OperatorEmail | .OperatorPhone | .Responsible | .ReportEmail | .SourceLink | .GuideLink | .StatusLink => .Pages
         .SignInsPerMinute | .WrongPasswords | .WrongPasswordsAll | .MessagesPerMinute | .ChangesPerMinute | .FramesPerMinute | .FramesBurst | .TypingSeconds => .Limits
+        .UploadMb | .UploadDayMb | .UploadsPerHour => .Uploads
+        .LinkCards | .LinkCardsClosed | .LinkCardsPerMinute => .Links
+        .GifFilter | .GifKeptMinutes | .GifsPerMinute | .GifPicturesPerMinute => .Gifs
     }
 }
 
@@ -123,6 +144,16 @@ pub fn Setting.kind(s: Setting) -> Setting.Kind {
         .ChangesPerMinute => .Number { least: 1, usual: 180, most: 100_000 }
         .FramesPerMinute => .Number { least: 0, usual: 1200, most: 100_000 }
         .FramesBurst => .Number { least: 1, usual: 300, most: 10_000 }
+        .UploadMb => .Number { least: 1, usual: 25, most: 1024 }
+        .UploadDayMb => .Number { least: 0, usual: 1024, most: 1_048_576 }
+        .UploadsPerHour => .Number { least: 0, usual: 60, most: 100_000 }
+        .LinkCards => .Switch { usual: true }
+        .LinkCardsClosed => .Line { most: 4000, shape: .Hosts }
+        .LinkCardsPerMinute => .Number { least: 0, usual: 10, most: 1000 }
+        .GifFilter => .Line { most: 6, shape: .Filter }
+        .GifKeptMinutes => .Number { least: 0, usual: 10, most: 1440 }
+        .GifsPerMinute => .Number { least: 0, usual: 30, most: 10_000 }
+        .GifPicturesPerMinute => .Number { least: 0, usual: 240, most: 100_000 }
         .TypingSeconds => .Number { least: 3, usual: 6, most: 60 }
     }
 }
@@ -156,6 +187,8 @@ pub fn Setting.clean(s: Setting, typed: str) -> str fails { Refusal } {
                 .Email => is_email(value)
                 .Link => is_link(value)
                 .Contact => is_link(value) || is_email(value)
+                .Hosts => are_hosts(value)
+                .Filter => value == "off" || value == "low" || value == "medium" || value == "high"
             }
             if !fits { fail .Bad { field, why: .Wrong } }
         }
@@ -164,6 +197,15 @@ pub fn Setting.clean(s: Setting, typed: str) -> str fails { Refusal } {
 }
 
 priv fn is_email(s: str) -> bool { (try Account.check_email(s)).is_ok() }
+
+/// Whole names without a scheme or a path. An address of a page would match nothing and look as if it did.
+priv fn are_hosts(s: str) -> bool {
+    for part in s.split(",") {
+        let one = part.trim()
+        if one.is_empty() || one.contains("/") || one.contains(":") || one.contains(" ") || one.contains("*") { return false }
+    }
+    true
+}
 
 /// Nothing in it can end the attribute or the header that it is written into.
 priv fn is_link(s: str) -> bool {

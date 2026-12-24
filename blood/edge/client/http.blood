@@ -7,6 +7,8 @@ pub struct Talk {
     priv rx: std.bytes.Bytes
     /// The server closed the connection, or it broke.
     over: bool
+    /// How the server said goodbye to a WebSocket: the code and the word behind it.
+    closed: Option<(u16, str)> = .None
 }
 
 /// A socket with its talk.
@@ -111,6 +113,8 @@ pub fn Talk.hear(mut t: Talk) -> Option<str> {
                     1 => return .Some(std.text.from_utf8_slice(frame.payload) ?? "")
                     8 => {
                         t.over = true
+                        let p = frame.payload
+                        if p.len() >= 2 { t.closed = .Some((p[0].to_u16() * 256 + p[1].to_u16(), std.text.from_utf8_slice(p[2..]) ?? "")) }
                         return .None
                     }
                     9 => http.ws_encode_frame_into(mut t.tx, true, 10, frame.payload, .Some([1, 2, 3, 4]))

@@ -41,6 +41,17 @@ priv fn server_of(mut s: srv.live.Stage, cmd: model.Operator.Command) -> model.O
     x
 }
 
+priv const LISTED: model.Listing = model.Listing { tongue: "en", theme: .Gaming, open: true, tag: "", tag_icon: "" }
+
+/// The names of the servers in a list.
+priv fn those(mut s: srv.live.Stage, which: model.Operator.WhichServers) -> str needs { sql.Db, std.sys.Clock, std.sys.Random } fails { model.Refusal } {
+    let till = s.till.clone()
+    let .Operator(.Servers { rows, .. }) = ask(mut s, till, .Servers { which })? else { fail .Broken }
+    let names: Vec<str> = []
+    for r in rows { names.push(r.name.clone()) }
+    std.text.join(names, " ")
+}
+
 test "accounts are found by name, user name, address and id, by what is with them, and the newest is first" {
     provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
         let s = office()?
@@ -112,20 +123,22 @@ test "OPS-011 OPS-012 a disabled account is signed out and told why, by mail and
     }
 }
 
-test "OPS-027 a disabling and a block end by themselves, and the record says that nobody did it" {
+test "OPS-027 a disabling, a block and the way out of the directory end by themselves, and the record says that nobody did it" {
     provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
         let s = office()?
         let bar = model.Bar { why: "Spam", until_ms: .Some(srv.live.now_ms() + 86_400_000) }
         let _ = card_of(mut s, .Disable { id: s.rafi.user, bar: bar.clone() })?
-        let _ = server_of(mut s, .Block { server: s.server, bar })?
+        let _ = server_of(mut s, .Block { server: s.server, bar: bar.clone() })?
+        let _ = server_of(mut s, .Delist { server: s.server, bar })?
         tick(mut s.world)?
-        assert listed(mut s, "", .Disabled)? == "rafi" && s.world.blocked(s.server).is_some()
+        assert listed(mut s, "", .Disabled)? == "rafi" && s.world.blocked(s.server).is_some() && srv.servers.delisted()?.len() == 1
         later(1)
         tick(mut s.world)?
         assert listed(mut s, "", .Disabled)? == "" && s.world.blocked(s.server) is .None
         let own: Vec<str> = []
         for a in audited()? { if a.address == "system" { own.push("${a.act} ${a.target}") } }
-        assert own == ["accounts.enable ${s.rafi.user.n}", "servers.unblock ${s.server.n}"]
+        assert own == ["accounts.enable ${s.rafi.user.n}", "servers.unblock ${s.server.n}", "servers.relist ${s.server.n}"]
+        assert srv.servers.delistings_over()?.is_empty()
     }
 }
 
@@ -169,7 +182,7 @@ test "OPS-015 an operator switches off the codes of somebody who lost them, who 
     }
 }
 
-test "servers are found by name, owner and id with their members and files" {
+test "OPS-024 servers are listed newest first, found by name, owner and id, and told apart by what is with them" {
     provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
         let s = office()?
         let till = s.till.clone()
@@ -188,6 +201,42 @@ test "servers are found by name, owner and id with their members and files" {
         let _ = sql"UPDATE files SET room = NULL, message = NULL WHERE id = 1".exec()?
         let home = server_of(mut s, .Server { id: s.server })?
         assert home.members == 2 && home.bytes == 1400 && home.owner.name == "till" && home.owner_email == "till@example.org" && home.blocked is .None
+        s.world.settings.directory = true
+        s.world.put_server(model.Server { id: second, name: "Chess", owner: s.rafi.user, listing: .Some(LISTED) })?
+        let rafi = s.rafi.clone()
+        report(mut s, rafi, .Server(s.server))?
+        let _ = server_of(mut s, .Block { server: second, bar: model.Bar { why: "Spam" } })?
+        for (which, names) in [(model.Operator.WhichServers.All, "Chess Home"), (.Listed, ""), (.Reported, "Home"), (.Blocked, "Chess")] { assert those(mut s, which)? == names }
+        assert server_of(mut s, .Unblock { server: second })?.listed && those(mut s, .Listed)? == "Chess"
+    }
+}
+
+test "OPS-025 OPS-141 a server is taken out of the directory with a reason its owner gets by mail, and comes back" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = office()?
+        s.world.settings.directory = true
+        let (till, server) = (s.till.user, s.server)
+        s.world.put_server(model.Server { id: server, name: "Home", owner: till, listing: .Some(LISTED) })?
+        assert those(mut s, .Listed)? == "Home"
+        for wrong in ["", "x".repeat(501)] { assert (try server_of(mut s, .Delist { server, bar: model.Bar { why: wrong.clone() } })) is .Err(.Bad { .. }) }
+        let bar = model.Bar { why: "Ads", until_ms: .Some(srv.live.now_ms() + 86_400_000) }
+        let got = server_of(mut s, .Delist { server, bar: bar.clone(), tell: true })?
+        assert got.delisted == .Some(bar.clone()) && !got.listed && those(mut s, .Listed)? == ""
+        let mails = mailed()?
+        assert mails.len() == 1 && mails[0].user == .Some(till) && mails[0].title_en == "Your server is no longer in the directory" && mails[0].body_en.contains("> Ads") && mails[0].body_en.contains("This lasts until") && mails[0].reply_to == "till@example.org"
+        assert card_of(mut s, .Account { id: till })?.written[0].message.text.contains("Ads")
+        // The same once more changes nothing, and on the server itself nothing changed.
+        let _ = server_of(mut s, .Delist { server, bar, tell: true })?
+        assert mailed()? == []
+        let _ = srv.live.need_room(s.world, s.rafi, s.text, .See)?
+        // Without an end it stays until an operator allows it again.
+        let forever = model.Bar { why: "Ads" }
+        assert server_of(mut s, .Delist { server, bar: forever.clone() })?.delisted == .Some(forever)
+        later(400)
+        tick(mut s.world)?
+        assert those(mut s, .Listed)? == ""
+        let back = server_of(mut s, .Relist { server })?
+        assert back.listed && back.delisted is .None && those(mut s, .Listed)? == "Home"
     }
 }
 

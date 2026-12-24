@@ -1,0 +1,197 @@
+/// The calls of the town: the real media server, the phones of the devices, and the network between them. Packets arrive
+/// in steps of 10 ms, as the finer times are what `media.sim` is for. Here it counts that server, media server and
+/// devices agree on who sits where, whatever happens to any of them.
+namespace sim
+
+const PORTS_OF_ONE: u64 = 2000
+
+/// A packet on its way to the media server or from it. `port` is the one of the device.
+struct Flight { to_server: bool, port: u64, at_ns: u64, bytes: std.bytes.Bytes }
+
+/// The media server while the server runs, and the packets, which outlive it.
+pub linear struct Exchange {
+    nodes: Vec<media.edge.Node>
+    flights: Vec<Flight>
+    next_ns: u64
+    dice: std.rand.Rng
+    /// Every start has another key for its tickets.
+    starts: u8
+}
+
+fn Exchange.new(seed: u64) -> Exchange { Exchange { nodes: Vec.new_linear<media.edge.Node>(), flights: [], next_ns: 0, dice: std.rand.seeded(seed ^ 0xca11), starts: 0 } }
+
+fn Exchange.close(move x: Exchange) needs { quic.Native } {
+    let Exchange { nodes, .. } = move x
+    nodes.drain_with { move n => n.close() }
+}
+
+/// The media server starts with the server.
+fn open_calls(mut t: Town, mut e: edge.Edge, seed: u64) needs { Works } {
+    t.exchange.starts += 1
+    let signer = media.wire.Signer.with_key([(seed % 251).to_u8(), t.exchange.starts])
+    let cert = media.sim.test_certificate()
+    let certificates = std.bytes.to_str(cert.cert_pem.view_of()) ?? ""
+    e.app.world.seats.door = .Some(media.wire.Door { signer: signer.clone(), udp: 443, hashes: [], certificates: move certificates })
+    let node: Option<media.edge.Node> = try media.edge.Node.new(cert, move signer, server_address())
+    match move node { .Some(n) => t.exchange.nodes.push_linear(move n), .None => t.report.bad.push("the media server does not start") }
+}
+
+/// It stops with it. After a power cut nobody hears a last word.
+fn close_calls(mut t: Town, says_so: bool) needs { Works } {
+    if t.exchange.nodes.len() == 0 { return }
+    if says_so {
+        t.exchange.nodes[0].close_all(std.sys.Clock.now())
+        send_out(mut t)
+    }
+    std.mem.replace(mut t.exchange.nodes, Vec.new_linear<media.edge.Node>()).drain_with { move n => n.close() }
+}
+
+/// What the weather does to a packet: how long it takes, or None if it is lost.
+fn Exchange.fate(mut x: Exchange, sky: u64) -> Option<u64> {
+    let (delay, jitter, loss): (u64, u64, u64) = match sky { 0 => (5, 0, 0), 1 => (20, 30, 10), 2 => (5, 10, 0), _ => (20, 200, 80) }
+    if x.dice.below(1000) < loss { return .None }
+    .Some((delay + (if jitter > 0 { x.dice.below(jitter) } else { 0 })) * MS)
+}
+
+fn fly(mut t: Town, to_server: bool, port: u64, move bytes: std.bytes.Bytes) needs { std.sys.Clock } {
+    if t.devices[device_at(port)].tunnel { return }
+    if t.exchange.fate(t.sky) is .Some(ns) { t.exchange.flights.push(Flight { to_server, port, at_ns: std.sys.Clock.now() + ns, bytes: move bytes }) }
+}
+
+fn first_port(device: u64) -> u64 { 2000 + device * PORTS_OF_ONE }
+fn device_at(port: u64) -> u64 { (port - 2000) / PORTS_OF_ONE }
+
+/// Everything of the calls that is due, once in 10 ms.
+fn serve_calls(mut t: Town, mut e: edge.Edge) needs { Works } {
+    let now = std.sys.Clock.now()
+    if now < t.exchange.next_ns || t.exchange.nodes.len() == 0 { return }
+    // Whoever slept has no blocks to catch up with.
+    t.exchange.next_ns = now + BLOCK_NS
+    media.host.World.pass_blocks(1)
+    for f in std.mem.replace(mut t.exchange.flights, []) {
+        if f.at_ns > now {
+            t.exchange.flights.push(f.clone())
+            continue
+        }
+        let i = device_at(f.port)
+        if f.to_server { t.exchange.nodes[0].on_udp(f.bytes.view_of(), std.sys.SocketAddr.localhost(f.port.to_u16()), now) } else if i < t.devices.len() && !t.devices[i].tunnel { t.devices[i].receive(f.port, f.bytes.view_of()) }
+    }
+    t.exchange.nodes[0].on_time(now)
+    let news = t.exchange.nodes[0].news()
+    if !news.is_empty() {
+        for n in news { if n is .Joined(_) { count(mut t.report.seen, "seats taken") } }
+        e.app.hear_calls(move news)
+        e.carry_out()
+    }
+    for o in e.app.take_call_orders() {
+        match o {
+            .Change { seat, rights } => t.exchange.nodes[0].change(seat, rights, now)
+            .Remove { seat, why } => t.exchange.nodes[0].remove(seat, why, now)
+        }
+    }
+    for i in 0..t.devices.len() { t.devices[i].beat() }
+    send_out(mut t)
+}
+
+/// Whether time has to pass in blocks, as somebody may speak.
+fn is_calling(t: Town) -> bool {
+    if t.exchange.flights.len() > 0 || t.exchange.nodes.len() > 0 && t.exchange.nodes[0].connections() > 0 { return true }
+    for i in 0..t.devices.len() { if t.devices[i].is_calling() { return true } }
+    false
+}
+
+priv fn send_out(mut t: Town) needs { Works } {
+    for i in 0..t.devices.len() { for m in std.mem.replace(mut t.devices[i].mail, []) { fly(mut t, true, m.port, m.bytes.clone()) } }
+    if t.exchange.nodes.len() == 0 { return }
+    while t.exchange.nodes[0].write_udp(std.sys.Clock.now()) is .Some(b) {
+        let at: u64 = 0
+        for n in 0..b.packets {
+            let size = t.exchange.nodes[0].lens(b)[n].to_u64()
+            let one = std.bytes.Bytes.with_capacity(size)
+            one.push_bytes(t.exchange.nodes[0].packets(b)[at..at + size])
+            fly(mut t, false, b.remote.port().to_u64(), move one)
+            at += size
+        }
+    }
+}
+
+/// A media server waits a while for a device that says nothing any more, and so does a device for it.
+const PATIENCE_MS: i64 = 60_000
+
+/// `call.ANSWERS_WITHIN` and the time to connect again.
+const SILENCE_MS: i64 = 15_000
+
+/// Whether every seat has its device and every device its seat.
+fn is_settled(t: Town, e: edge.Edge) -> bool {
+    let seats = e.app.world.sittings()
+    let taken: u64 = 0
+    for i in 0..t.devices.len() {
+        let .Some(h) = t.devices[i].app.s.core.calls.here else { continue }
+        if h.reach != .In || !seats.any({ s => s.seat.id == h.seat.id }) { return false }
+        if h.people.len() + 1 != e.app.world.sittings_in(h.seat.room).len() { return false }
+        taken += 1
+    }
+    taken == seats.len() && t.exchange.nodes[0].seats() == taken
+}
+
+/// Everybody at rest: who sits where, and who hears whom.
+fn check_calls(mut t: Town, mut e: edge.Edge) needs { Works } fails { std.sys.IoError } {
+    let until = srv.live.now_ms() + PATIENCE_MS
+    while !is_settled(t, e) && srv.live.now_ms() < until { pass(mut t, mut e, 500)? }
+    let seats = e.app.world.sittings()
+    let taken: Set<model.Id<model.Seat>> = Set.new()
+    for i in 0..t.devices.len() {
+        let .Some(h) = t.devices[i].app.s.core.calls.here else {
+            if t.devices[i].is_calling() { t.report.bad.push("${who(t, i)} is in a call that the app knows nothing of") }
+            continue
+        }
+        let _ = taken.insert(h.seat.id)
+        count(mut t.report.seen, "calls checked")
+        if !t.devices[i].is_calling() {
+            t.report.bad.push("${who(t, i)} shows a call that is none")
+            continue
+        }
+        let .Some(s) = e.app.world.sitting(h.seat.id) else {
+            t.report.bad.push("${who(t, i)} sits in a call that the server knows nothing of")
+            continue
+        }
+        if s.rights != h.rights { t.report.bad.push("${who(t, i)} believes to have ${h.rights} in the call and has ${s.rights}") }
+        let mine = h.people.len() + 1
+        let there = e.app.world.sittings_in(h.seat.room).len()
+        if mine != there { t.report.bad.push("${who(t, i)} sees $mine people in the call and the server $there") }
+    }
+    for s in seats { if !taken.contains(s.seat.id) { t.report.bad.push("the server keeps a seat for ${s.seat.user.n} that no device sits on") } }
+    if t.exchange.nodes[0].seats() != seats.len() { t.report.bad.push("the media server has ${t.exchange.nodes[0].seats()} seats and the server ${seats.len()}") }
+    if taken.is_empty() || !t.report.bad.is_empty() { return }
+    // Who slept may take a connection for good that the media server gave up, until it hears nothing for a while.
+    let until = srv.live.now_ms() + SILENCE_MS
+    let wrong = listen_in(mut t, mut e)?
+    while !wrong.is_empty() && srv.live.now_ms() < until { wrong = listen_in(mut t, mut e)? }
+    for w in wrong { t.report.bad.push(w.clone()) }
+}
+
+/// What is wrong with who sees and hears whom.
+priv fn listen_in(mut t: Town, mut e: edge.Edge) -> Vec<str> needs { Works } fails { std.sys.IoError } {
+    let wrong: Vec<str> = []
+    for i in 0..t.devices.len() { if t.devices[i].is_calling() { t.devices[i].phones[0].loudest.clear() } }
+    // Long enough for a breath between two sentences and a syllable of everybody.
+    pass(mut t, mut e, 3000)?
+    for i in 0..t.devices.len() {
+        let .Some(a) = t.devices[i].app.s.core.calls.here else { continue }
+        for j in 0..t.devices.len() {
+            let .Some(b) = t.devices[j].app.s.core.calls.here else { continue }
+            if i == j || a.seat.room != b.seat.room { continue }
+            let .Some(p) = a.people.find({ p => p.seat == b.number }) else {
+                wrong.push("${who(t, i)} does not see ${who(t, j)} in the call")
+                continue
+            }
+            let silent = t.devices[j].app.s.core.is_quiet()
+            if p.user != b.seat.user || p.muted != silent { wrong.push("${who(t, i)} sees ${who(t, j)} otherwise than they are: $p") }
+            let should = !silent && b.rights.speak && b.rights.open_mic && a.rights.hear && !t.devices[i].app.s.core.calls.deafened
+            let does = t.devices[i].is_calling() && (t.devices[i].phones[0].loudest.lookup(b.number) ?? 0.0) > 0.01
+            count(mut t.report.seen, if should { "voices heard" } else { "voices kept away" })
+            if should != does { wrong.push("${who(t, i)} ${if should { "does not hear" } else { "hears" }} ${who(t, j)}: ${a.rights} ${b.rights} $p") }
+        }
+    }
+    wrong
+}

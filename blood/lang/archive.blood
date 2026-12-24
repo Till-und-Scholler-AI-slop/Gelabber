@@ -7,9 +7,10 @@ Deine Daten auf $instance
 Alle Dateien mit der Endung .json lassen sich mit jedem Texteditor öffnen. Zeiten stehen in UTC.
 Was es bei dir nicht gibt, fehlt hier. Passwort, Schlüssel und Nachrichten anderer sind nicht enthalten.
 
-account.json         Dein Konto; dazu Geräte, Passkeys, Server, Darstellung, Mitteilungen, Feedback und Meldungen
+account.json         Dein Konto; dazu Geräte, Passkeys, Server, Darstellung, Mitteilungen,
+                     Freunde, Unterhaltungen, Bots, Feedback und Meldungen
 messages/            Deine Nachrichten, eine Datei je Kanal; direct/ sind Unterhaltungen außerhalb von Servern
-reactions.json       Deine Reaktionen, pins.json was du angeheftet hast
+reactions.json       Deine Reaktionen; ebenso Umfragen, Stimmen, Angeheftetes, Gespeichertes und Geplantes
 files/               Was du hochgeladen hast; files.json sagt, wo es steht
 owned_servers/       Die Einstellungen der Server, die dir gehören
 
@@ -20,9 +21,10 @@ Your data on $instance
 Every file ending in .json opens in any text editor. Times are in UTC.
 What you do not have is missing here. Passwords, keys and messages of others are not included.
 
-account.json         Your account; also devices, passkeys, servers, looks, notifications, feedback and reports
+account.json         Your account; also devices, passkeys, servers, looks, notifications,
+                     friends, conversations, bots, feedback and reports
 messages/            Your messages, one file for each channel; direct/ are conversations outside of servers
-reactions.json       Your reactions, pins.json what you pinned
+reactions.json       Your reactions; also polls, votes, pins, saved and scheduled messages
 files/               What you uploaded; files.json says where it stands
 owned_servers/       The settings of the servers you own
 """ }

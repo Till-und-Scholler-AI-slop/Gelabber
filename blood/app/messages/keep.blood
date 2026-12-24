@@ -31,6 +31,7 @@ fn keep(s: State, mut c: app.base.Core) {
 fn mark_drafts(s: State, mut c: app.base.Core) {
     c.drafted = []
     for room in s.drafts.keys_view() { if s.drafts.get_view(room) is .Some(d) && !d.is_empty() { c.drafted.push(room) } }
+    for room in app.files.rooms(s.files) { if !c.drafted.contains(room) { c.drafted.push(room) } }
 }
 
 /// Brings back what an earlier run kept, once it is known who is here.

@@ -166,7 +166,7 @@ priv fn register(mut w: srv.live.World, r: srv.live.Request, a: model.Account.Re
 }
 
 priv fn check_username_free(username: str) needs { sql.Db } fails { sql.Error, model.Refusal } {
-    if sql"SELECT id FROM people WHERE username = $username".scalar_opt<i64>()? is .Some(_) { fail .Bad { field: .Username, why: .Taken } }
+    if !srv.live.is_username_free(username, model.Id<model.User> { n: 0 })? { fail .Bad { field: .Username, why: .Taken } }
 }
 
 /// Makes an account out of a registration.

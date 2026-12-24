@@ -3,7 +3,7 @@
 namespace gelabber
 
 /// Every variable the program reads. `main` fetches them, so that this file needs no environment.
-pub const NAMES: [str; 20] = [
+pub const NAMES: [str; 27] = [
     "GELABBER_ADDRESS"
     "GELABBER_DATA"
     "GELABBER_PUBLIC"
@@ -24,6 +24,13 @@ pub const NAMES: [str; 20] = [
     "GELABBER_BACKUPS"
     "GELABBER_BACKUPS_KEEP"
     "GELABBER_CALLS"
+    "GELABBER_GIF_KEY"
+    "GELABBER_CALLS_PUBLIC"
+    "GELABBER_CALLS_JOIN_SECONDS"
+    "GELABBER_CALLS_SILENT_SECONDS"
+    "GELABBER_CALLS_WAITING"
+    "GELABBER_CALLS_WAITING_EACH"
+    "GELABBER_CALLS_TRY_LARGER"
 ]
 
 pub struct Settings {
@@ -33,6 +40,9 @@ pub struct Settings {
     web: str
     /// Where the sound and pictures of calls come in, over UDP.
     calls: std.sys.SocketAddr
+    /// The port clients send that to, when a router changes it on the way. 0: the one of `calls`.
+    calls_port: u16
+    call_limits: media.edge.Limits
     proxies: edge.Proxies
     /// None: backups are made only by the command.
     daily: Option<Daily>
@@ -68,6 +78,7 @@ pub fn read(vars: Map<str, str>) -> Settings fails { Wrong } {
     let calls = if of(vars, "GELABBER_CALLS") is .Some(c) {
         std.sys.SocketAddr.parse(c) catch { std.Malformed { .. } => fail Wrong { name: "GELABBER_CALLS", advice: "write an IP address and a UDP port, such as 0.0.0.0:8080" } }
     } else if live.is_local() || !alone { at } else { std.sys.SocketAddr.unspecified(at.port()) }
+    let (calls_host, calls_port) = outside_address(vars)?
     // `none` and not an empty value, which counts as not set.
     let listed = of(vars, "GELABBER_PROXIES")
     let proxies = match listed {
@@ -89,6 +100,9 @@ pub fn read(vars: Map<str, str>) -> Settings fails { Wrong } {
     let mail: Option<jobs.Office> = match of(vars, "GELABBER_MAIL") { .Some(m) => .Some(office(m, host)?), .None => .None }
     let mail_from = of(vars, "GELABBER_MAIL_FROM") ?? "Gelabber <noreply@$host>"
     model.Account.check_email(jobs.bare(mail_from)) catch { _ => fail Wrong { name: "GELABBER_MAIL_FROM", advice: "write an address, such as Gelabber <noreply@example.org>" } }
+    let gif_key = of(vars, "GELABBER_GIF_KEY") ?? ""
+    // It becomes a part of an address.
+    if !gif_key.is_empty() && !model.Gif.is_slug(gif_key) { fail Wrong { name: "GELABBER_GIF_KEY", advice: "copy the key as Klipy shows it: letters, digits, - and _" } }
     let push_hosts = hosts(of(vars, "GELABBER_PUSH_HOSTS") ?? PUSH_HOSTS)
     let push_to = pusher(vars, push_hosts)?
     let web = of(vars, "GELABBER_WEB") ?? ""
@@ -100,6 +114,7 @@ pub fn read(vars: Map<str, str>) -> Settings fails { Wrong } {
         let value = match name {
             "GELABBER_ADDRESS" => at.text()
             "GELABBER_CALLS" => calls.text()
+            "GELABBER_CALLS_PUBLIC" => of(vars, name) ?? ""
             "GELABBER_DATA" => data.clone()
             "GELABBER_PUBLIC" => url.clone()
             "GELABBER_WEB" => web.clone()
@@ -110,14 +125,15 @@ pub fn read(vars: Map<str, str>) -> Settings fails { Wrong } {
             "GELABBER_BACKUPS" => of(vars, name) ?? ""
             "GELABBER_BACKUPS_KEEP" => "$keep"
             "GELABBER_MAIL_FROM" => mail_from.clone()
+            "GELABBER_GIF_KEY" => ""
             "GELABBER_PUSH_KEY" => ""
             "GELABBER_PUSH_CONTACT" => of(vars, name) ?? ""
             "GELABBER_PUSH_HOSTS" => std.text.join(push_hosts, ", ")
-            _ => account_value(vars, name)
+            _ => call_value(vars, name) ?? account_value(vars, name)
         }
         fixed.push(model.Operator.Fixed { name: name.clone(), value, given: of(vars, name) is .Some(_), hidden: name.ends_with("SECRET") || name.ends_with("KEY") })
     }
-    Settings { address: at, calls, data, web, proxies, daily, live: srv.live.Settings { log, operators, mail, mail_from, push: push_to, fixed, accounts: rules(vars)?, ..live } }
+    Settings { address: at, calls, calls_port, call_limits: call_limits(vars)?, data, web, proxies, daily, live: srv.live.Settings { log, calls_host, operators, mail, mail_from, gif_key, push: push_to, fixed, accounts: rules(vars)?, ..live } }
 }
 
 /// The services of Chrome, Firefox, Edge and Safari.

@@ -1,0 +1,253 @@
+/// Bots and other services from outside: plain HTTP and the live connection of bots, on the same
+/// simulated computer as `edge_tests.blood`.
+namespace edge
+
+/// A server of Till's with a bot and a webhook in its text room.
+priv struct Outside { server: model.Id<model.Server>, room: model.Id<model.Room>, bot: model.Id<model.User>, token: str, address: str }
+
+priv fn outside(mut e: Edge, mut till: edge.client.Person) -> Outside needs { Works, std.test.Asserts } fails { std.sys.IoError } {
+    let (server, room) = found(mut e, mut till)?
+    let made = done(mut e, mut till, .Bot(.Add { key: "bot", server, name: "Build" }))?
+    let hook = done(mut e, mut till, .Hook(.Add { key: "hook", room, name: "Deploy" }))?
+    let out = Outside { server, room, bot: model.Id<model.User> { n: 0 }, token: "", address: "" }
+    if made is .Bot(.Token { bot, token }) { out = Outside { bot, token: token.clone(), ..out } }
+    if hook is .Hook(.Address { path, .. }) { out.address = path.clone() }
+    assert !out.token.is_empty() && !out.address.is_empty()
+    out
+}
+
+/// What a program sends: no cookie, and only the header lines that it writes itself.
+priv fn call(mut e: Edge, mut w: edge.client.Wire, line: str, extra: str, body: str) -> edge.client.Answer needs { Works, std.test.Asserts } fails { std.sys.IoError } {
+    w.talk.write(std.bytes.of_str("$line HTTP/1.1\r\nHost: test\r\nContent-Length: ${body.len()}\r\n$extra\r\n$body"))
+    answer(mut e, mut w)?
+}
+
+priv fn bot_line(token: str) -> str { "Authorization: Bot $token\r\n" }
+
+priv fn knock(mut w: edge.client.Wire, extra: str) {
+    w.talk.write(std.bytes.of_str("GET /ws HTTP/1.1\r\nHost: test\r\n${extra}Connection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n"))
+}
+
+/// The next text on a live connection, or nothing once the server has nothing more to say.
+priv fn next(mut e: Edge, mut w: edge.client.Wire) -> Option<str> needs { Works } fails { std.sys.IoError } {
+    for _ in 0..200 {
+        w.pump()
+        if w.talk.hear() is .Some(text) { return .Some(text) }
+        if w.talk.over { return .None }
+        e.turn(5)?
+    }
+    .None
+}
+
+test "SRV-220 a program signs in with its token alone, and to nothing but what is there for bots" {
+    provide { Sims } {
+        std.sim.Env.seed(1)
+        provide { Host, sql.sqlite.Memory } {
+            let e = open(options())?
+            defer e.close()
+            let session = register(mut e, "till")?
+            let till = edge.client.Person.new(PORT, session.clone())
+            defer till.close()
+            let o = outside(mut e, mut till)?
+            let w = edge.client.Wire.connect(PORT)?
+            defer w.close()
+            let mine = bot_line(o.token)
+            // A program in a browser names the site it is on, which is none of ours.
+            let homes = call(mut e, mut w, "GET /api/servers", "${mine}Origin: https://elsewhere.example\r\n", "")?
+            assert homes.status == 200 && homes.text().contains("\"id\":\"${o.server.n}\"") && homes.field("Set-Cookie").is_empty()
+            let sent = call(mut e, mut w, "POST /api/channels/${o.room.n}/messages", "${mine}Origin: https://elsewhere.example\r\n", "{\"content\":\"green\"}")?
+            assert sent.status == 201 && sent.text().contains("\"content\":\"green\"")
+            let last = history(mut e, mut till, o.room)?
+            assert last[last.len() - 1] == "green"
+            for wrong in ["AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", "AAAA", o.token[0..o.token.len() - 1].clone()] {
+                let no = call(mut e, mut w, "GET /api/servers", bot_line(wrong), "")?
+                assert no.status == 401 && no.text().contains("\"error\":\"unauthenticated\"")
+            }
+            let both = call(mut e, mut w, "GET /api/servers", "${mine}Cookie: sid=$session\r\n", "")?
+            assert both.status == 400 && both.text().contains("\"error\":\"bad_request\"")
+            for line in ["GET /api/me", "GET /", "POST /api/files?name=a.txt", "GET /api/socket", "DELETE /api/servers/${o.server.n}"] {
+                let no = call(mut e, mut w, line, mine, "")?
+                assert no.status == 403 && no.text().contains("\"error\":\"forbidden\"")
+            }
+            // Without the word in front it is no bot, and the answer has the shape for our own clients.
+            assert call(mut e, mut w, "POST /api/channels/${o.room.n}/messages", "Authorization: Bearer ${o.token}\r\n", "{}")?.status != 201
+        }
+    }
+}
+
+test "SRV-239 SRV-240 a service posts with the length of its body in front or without it, and hears what was wrong" {
+    provide { Sims } {
+        std.sim.Env.seed(1)
+        provide { Host, sql.sqlite.Memory } {
+            let e = open(options())?
+            defer e.close()
+            let till = edge.client.Person.new(PORT, register(mut e, "till")?)
+            defer till.close()
+            let o = outside(mut e, mut till)?
+            let w = edge.client.Wire.connect(PORT)?
+            defer w.close()
+            let to = "POST ${o.address}"
+            let made = call(mut e, mut w, to, "Content-Type: application/json\r\n", "{\"content\":\"one\",\"username\":\"CI\"}")?
+            assert made.status == 201 && made.text().starts_with("{\"id\":\"")
+            w.talk.write(std.bytes.of_str("$to HTTP/1.1\r\nHost: test\r\nTransfer-Encoding: chunked\r\n\r\n8\r\n{\"conten\r\n"))
+            for _ in 0..20 {
+                w.pump()
+                e.turn(5)?
+            }
+            assert w.talk.answer() is .None
+            w.talk.write(std.bytes.of_str("9\r\nt\":\"two\"}\r\n0\r\n\r\n"))
+            assert answer(mut e, mut w)?.status == 201
+            let all = history(mut e, mut till, o.room)?
+            assert all[all.len() - 2..] == ["one", "two"]
+
+            let much: str = ""
+            while much.len() <= 65_536 { much.push("0123456789abcdef") }
+            let long = "{\"content\":\"$much\"}"
+            let v = edge.client.Wire.connect(PORT)?
+            defer v.close()
+            let no = call(mut e, mut v, to, "", long)?
+            assert no.status == 413 && no.text().contains("\"error\":\"too_large\"") && no.text().contains("65536 bytes")
+            let u = edge.client.Wire.connect(PORT)?
+            defer u.close()
+            u.talk.write(std.bytes.of_str("$to HTTP/1.1\r\nHost: test\r\nTransfer-Encoding: chunked\r\n\r\n"))
+            // The length of a piece is written in base 16: 64 bytes each.
+            for i in 0..1100u64 { u.talk.write(std.bytes.of_str("40\r\n${long[i * 32..i * 32 + 64]}\r\n")) }
+            let more = answer(mut e, mut u)?
+            assert more.status == 413 && more.text().contains("\"error\":\"too_large\"")
+            let x = edge.client.Wire.connect(PORT)?
+            defer x.close()
+            assert call(mut e, mut x, "GET ${o.address}", "", "")?.status == 404
+            let empty = call(mut e, mut x, to, "", "{\"content\":\" \"}")?
+            assert empty.status == 400 && empty.text().contains("missing or empty")
+            assert history(mut e, mut till, o.room)?.len() == all.len()
+        }
+    }
+}
+
+test "SRV-242 the address of a webhook and the token of a bot never reach the log" {
+    provide { Sims } {
+        std.sim.Env.seed(1)
+        provide { Host, sql.sqlite.Memory } {
+            let e = open(options())?
+            defer e.close()
+            let till = edge.client.Person.new(PORT, register(mut e, "till")?)
+            defer till.close()
+            let o = outside(mut e, mut till)?
+            let secret = o.address.split("/")[4].clone()
+            let _ = e.app.world.take_notes()
+            let lines: Vec<str> = []
+            let asked: u64 = 0
+            for (line, body) in [
+                ("POST ${o.address}", "{\"content\":\"one\"}"), ("POST ${o.address}", "{"), ("GET ${o.address}", ""), ("POST ${o.address}/", "{}"),
+                ("POST ${o.address}?wait=$secret", "{}"), ("PUT /api//webhooks/1/$secret", ""), ("GET /$secret", ""), ("POST /api/webhooks/$secret", "{}")
+            ] {
+                let w = edge.client.Wire.connect(PORT)?
+                defer w.close()
+                let a = call(mut e, mut w, line, bot_line(o.token), body)?
+                assert a.status != 500 && !a.text().contains(secret)
+                asked += 1
+                lines.append_move(e.app.world.take_notes())
+            }
+            let w = edge.client.Wire.connect(PORT)?
+            defer w.close()
+            knock(mut w, bot_line(o.token))
+            assert answer(mut e, mut w)?.status == 101
+            // A failure of the server is written down with the address it happened at.
+            assert e.app.decline(srv.live.Request { method: .Post, path: o.address.clone() }, .Broken) is .Json { status, body, .. } && status == 500 && !body.contains(secret)
+            lines.append_move(e.app.world.take_notes())
+            assert lines.filter({ l => l.contains("\"what\":\"request\"") }).len() == asked + 1
+            assert !lines.any({ l => l.contains(secret) || l.contains(o.token) })
+            let named = lines.any({ l => l.contains("\"path\":\"/api/webhooks/") && l.contains("/…\"") })
+            assert named
+        }
+    }
+}
+
+test "SRV-228 SRV-217 a bot hears a channel live, until its token is another one" {
+    provide { Sims } {
+        std.sim.Env.seed(1)
+        provide { Host, sql.sqlite.Memory } {
+            let e = open(options())?
+            defer e.close()
+            let session = register(mut e, "till")?
+            let till = edge.client.Person.new(PORT, session.clone())
+            defer till.close()
+            let o = outside(mut e, mut till)?
+            for (extra, status) in [("", 401u16), (bot_line("nonsense"), 401), ("${bot_line(o.token)}Cookie: sid=$session\r\n", 400)] {
+                let v = edge.client.Wire.connect(PORT)?
+                defer v.close()
+                knock(mut v, extra)
+                assert answer(mut e, mut v)?.status == status
+            }
+            let w = edge.client.Wire.connect(PORT)?
+            defer w.close()
+            knock(mut w, "${bot_line(o.token)}Origin: https://elsewhere.example\r\n")
+            assert answer(mut e, mut w)?.status == 101
+            let at = "\"s\":\"${o.server.n}\",\"c\":\"${o.room.n}\""
+            w.talk.say("{\"op\":\"s\",$at}")
+            let .Some(ok) = next(mut e, mut w)? else { assert false }
+            assert ok.starts_with("{\"op\":\"ok\",$at,\"n\":0")
+            let _ = done(mut e, mut till, send("k", o.room, "hello bot"))?
+            let .Some(news) = next(mut e, mut w)? else { assert false }
+            assert news.starts_with("{\"op\":\"e\",\"t\":\"c\",$at") && news.contains("\"content\":\"hello bot\"") && news.contains("\"n\":1")
+            // A new token ends what was opened with the old one.
+            let _ = done(mut e, mut till, .Bot(.Renew { bot: o.bot }))?
+            assert next(mut e, mut w)? is .None && w.talk.closed is .Some((code, _)) && code == 4401
+            let v = edge.client.Wire.connect(PORT)?
+            defer v.close()
+            knock(mut v, bot_line(o.token))
+            assert answer(mut e, mut v)?.status == 401
+        }
+    }
+}
+
+test "SRV-218 deleting a bot ends its live connection and says why" {
+    provide { Sims } {
+        std.sim.Env.seed(1)
+        provide { Host, sql.sqlite.Memory } {
+            let e = open(options())?
+            defer e.close()
+            let till = edge.client.Person.new(PORT, register(mut e, "till")?)
+            defer till.close()
+            let o = outside(mut e, mut till)?
+            let w = edge.client.Wire.connect(PORT)?
+            defer w.close()
+            knock(mut w, bot_line(o.token))
+            assert answer(mut e, mut w)?.status == 101
+            let _ = done(mut e, mut till, .Bot(.Delete { bot: o.bot }))?
+            assert next(mut e, mut w)? is .None && w.talk.closed == .Some((4401u16, "deleted"))
+        }
+    }
+}
+
+test "SRV-231 what a bot says too fast on its live connection waits, and nothing of it is lost" {
+    provide { Sims } {
+        std.sim.Env.seed(1)
+        provide { Host, sql.sqlite.Memory } {
+            let e = open(options())?
+            defer e.close()
+            let till = edge.client.Person.new(PORT, register(mut e, "till")?)
+            defer till.close()
+            let o = outside(mut e, mut till)?
+            settle_down(mut e, mut till)?
+            e.app.world.set(.FramesPerMinute, "120")?
+            e.app.world.set(.FramesBurst, "2")?
+            let w = edge.client.Wire.connect(PORT)?
+            defer w.close()
+            knock(mut w, bot_line(o.token))
+            assert answer(mut e, mut w)?.status == 101
+            let from = std.sys.Clock.now()
+            for n in 0u64..6 { w.talk.say("{\"op\":\"s\",\"s\":\"none $n\"}") }
+            let heard: u64 = 0
+            for _ in 0..4000 {
+                w.pump()
+                while w.talk.hear() is .Some(text) { if text.contains("\"e\":\"not_found\",\"s\":\"none $heard\"") { heard += 1 } }
+                if heard == 6 { break }
+                e.turn(5)?
+            }
+            // Two at once at most, then one every half second.
+            let took = (std.sys.Clock.now() - from) / MS
+            assert heard == 6 && took >= 1500 && took < 4000
+        }
+    }
+}

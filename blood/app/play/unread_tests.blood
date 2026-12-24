@@ -124,3 +124,36 @@ test "MSG-155 a room kept unread stays so until the person comes back to its end
     sight(mut p, true, true)
     assert p.has("allgemein")
 }
+
+/// What a browser was asked to show at its icons, in order.
+fn marks(p: Play) -> Vec<app.base.Mark> {
+    let out: Vec<app.base.Mark> = []
+    for x in p.fake.done { if x is .Mark(m) { out.push(m) } }
+    out
+}
+
+test "APP-252 APP-268 the icon of the tab gets a dot for anything unread and that of the app the number of mentions" {
+    let s = sample()
+    let (mira, rafi, plans) = (s.mira, s.rafi, s.plans)
+    let p = Play.start(move s.fake, app.base.Begin { browser: true, ..begin_wide() })
+    assert marks(p).is_empty()
+    says(mut p, plans, mira, "Hallo", .None)
+    assert marks(p) == [.Some]
+    for _ in 0..2 { says(mut p, plans, mira, "Rafi", .Some(model.Message.Calls { people: [rafi] })) }
+    let talk = talk_with(mut p, mira)
+    says(mut p, talk, mira, "Bist du da?", .None)
+    assert marks(p) == [.Some, .Count { n: 1 }, .Count { n: 2 }, .Count { n: 3 }]
+    p.key(escape(true))
+    p.tell(.Went { path: "/d/${talk.n}" })
+    sight(mut p, true, true)
+    let all = marks(p)
+    assert all[4] is .Count { n: 1 } && all[all.len() - 1] is .None
+}
+
+test "APP-252 APP-268 a program of its own is not asked for a browser's icons" {
+    let s = sample()
+    let (mira, plans) = (s.mira, s.plans)
+    let p = Play.start(move s.fake, begin_wide())
+    says(mut p, plans, mira, "Hallo", .None)
+    assert marks(p).is_empty()
+}

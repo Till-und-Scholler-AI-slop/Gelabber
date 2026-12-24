@@ -1,0 +1,32 @@
+namespace host.window
+
+test "the thread of the sounds writes what was recorded into the folder and tells the window where" {
+    provide { std.sys.Host, media.host.Fake, opus.Native, host.net.Pipes } {
+        provide { std.sys.MemFs } {
+            let bell = host.net.Bell.new()?
+            let orders: std.sync.Channel<host.player.Order> = std.sync.Channel.new(0)
+            let news: std.sync.Channel<Heard> = std.sync.Channel.new(0)
+            let _ = orders.try_send(.Recorder(.Start { microphone: "" }))
+            let _ = orders.try_send(.Recorder(.Stop))
+            std.sync.Channel.close(orders)
+            hold_sound("/loaded", orders, news, bell)
+            let said: Vec<str> = []
+            while true {
+                let got = news.try_recv()
+                let .Ok(n) = move got else { break }
+                match move n {
+                    .Recorder(.Runs) => said.push("runs")
+                    .Taped { path, size, .. } => {
+                        assert (try std.sys.Fs.read(path)) is .Ok(b) && b.len().to_i64() == size && size > 0
+                        said.push(path)
+                    }
+                    _ => said.push("other")
+                }
+            }
+            assert said == ["runs", "/loaded/voice-1.ogg"]
+            assert media.host.World.left_open() == 0
+            std.sync.Channel.release(move orders)
+            std.sync.Channel.release(move news)
+        }
+    }
+}

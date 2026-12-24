@@ -27,9 +27,15 @@ pub enum Input {
     Kept { key: str, value: str }
     /// Caps lock went on or off while a secret was typed.
     Caps { on: bool }
+    /// Files are over the window, or not any more. Only a browser knows this.
+    Drag { over: bool }
+    /// Files were dropped where nothing takes them.
+    Stray
     Call(CallTold)
     /// Whether the open conversation is scrolled to its newest message. Told when it changes.
     Newest { newest: bool }
+    Player { told: PlayTold }
+    Recorder { told: RecordTold }
     /// The window came to the front, or something else did.
     Front { front: bool }
     /// Only a browser says this.
@@ -80,6 +86,8 @@ pub struct Begin {
     screens: bool = true
     /// The host can take a colour from the screen.
     dropper: bool = false
+    /// The screen shows more brightness than the interface has, and the browser can keep pictures from using it.
+    bright: bool = false
     /// Whether the system shows notices of the program.
     may: May = .No
 }
@@ -120,10 +128,26 @@ pub enum Fx {
     Keep { name: str, mime: str, text: str }
     /// The text of a small file that the host keeps under `file`, which it forgets then. Comes as `Input.Http`.
     Read { tag: str, file: str }
+    /// Makes the picture that the host keeps under `file` at most `side` wide and high. Comes as `Input.Http` with
+    /// what is kept there then, a `Picked`; that is the old picture if it would not get smaller. Only a browser is asked.
+    Shrink { tag: str, file: str, side: i64, quality: i64 }
+    /// Opens the file dialog of a `FilePick`.
+    Choose { node: u32 }
     /// Lets the person take a colour from the screen. Comes as `Input.Http` with `#1a2b3c`, or status 0.
     /// Only where `Begin.dropper` is true.
     Dropper { tag: str }
     Copy { text: str }
+    /// Puts the picture at `path` into the clipboard. Only a browser is asked; `tag` comes back with 200 or 0.
+    CopyPicture { tag: str, path: str }
+    /// Hands the file at `path` to the menu with which a phone shares things.
+    Share { path: str, name: str, mime: str }
+    /// Asks for what another app shared to this one. It then belongs to `owner`. The answer is an `Input.Http`
+    /// with a `Handed` of `app.messages`; its files can be uploaded like picked ones.
+    TakeShare { tag: str, owner: str }
+    /// Nothing of the share from that moment is kept any longer, or of any one when `at_ms` is 0.
+    DropShare { at_ms: i64 }
+    Player { order: PlayOrder }
+    Recorder { order: RecordOrder }
     /// Leaves the app for another page. The desktop program opens it in the person's browser and stays.
     Depart { href: str }
     /// Asks the browser for a passkey, or for a new one if `ask` has an owner. Answers as `Input.Http` with
@@ -133,6 +157,8 @@ pub enum Fx {
     /// status 403 without a camera, and with 0 when the person closed it.
     Scan { tag: str, title: str, shut: str }
     Title { text: str }
+    /// What the icon of the tab and of the installed app shows. Only a browser is asked this.
+    Mark(Mark)
     Look { dress: Dress, language: str }
     /// Answers as `Input.Http` with those of the emoji, set apart by spaces, that this computer has no picture
     /// for. Status 0 when it cannot tell.

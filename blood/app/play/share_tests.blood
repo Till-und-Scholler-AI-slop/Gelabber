@@ -1,0 +1,49 @@
+/// What another app of the phone shares to this one. The fake host keeps it as the browser does.
+namespace app.play
+
+fn shared(what: Option<app.messages.Handed>, on: bool) -> Play {
+    let s = sample()
+    if what is .Some(w) { s.fake.shared = .Some(std.json.encode<app.messages.Handed>(w)) }
+    let host = app.base.Begin { path: "/share", ..begin_wide() }
+    if !on { s.fake.me = .None }
+    Play.start(std.mem.replace(mut s.fake, app.fake.Fake.new(NOW)), host)
+}
+
+fn some_files() -> Vec<app.base.Picked> { [app.base.Picked { file: "f1", name: "see.png", size: 48_200, mime: "image/png" }] }
+
+test "APP-251 MSG-218 what another app shares goes into the message field of the conversation that is chosen, and is not sent" {
+    let p = shared(.Some(app.messages.Handed { at_ms: NOW - 1000, text: "Schau mal\nhttps://example.org", files: some_files() }), true)
+    assert p.says("Teilen in …") && p.says("Schau mal") && p.says("see.png, 48 KB")
+    p.type_into("Unterhaltung suchen", "plä")
+    let had = p.fake.messages.len()
+    p.press("#pläne · Sofa")
+    assert p.has("Nachricht an #pläne") && p.has("Bild see.png") && p.fake.messages.len() == had
+    assert p.fake.done.any({ x => x is .DropShare { at_ms } && at_ms == NOW - 1000 })
+    p.press("Senden")
+    let m = p.fake.messages[p.fake.messages.len() - 1].clone()
+    assert m.text == "Schau mal\nhttps://example.org" && m.files.len() == 1
+}
+
+test "a shared text that is too long for a message becomes a file" {
+    let p = shared(.Some(app.messages.Handed { at_ms: NOW, text: "a".repeat(model.MESSAGE_TEXT_MOST + 1) }), true)
+    p.press("#pläne · Sofa")
+    assert p.says("message.txt")
+}
+
+test "a share waits ten minutes, and says when nothing is there or it could not be kept" {
+    let p = shared(.Some(app.messages.Handed { at_ms: NOW, text: "x" }), true)
+    p.wait(app.messages.SHARE_MS + 1)
+    assert p.says("Es liegt nichts Geteiltes mehr bereit. Teile es noch einmal.") && !p.says("Teilen in …")
+    assert shared(.None, true).says("Es liegt nichts Geteiltes mehr bereit. Teile es noch einmal.")
+}
+
+test "whoever leaves the page of a share does not want it" {
+    let p = shared(.Some(app.messages.Handed { at_ms: NOW, text: "x", files: some_files() }), true)
+    p.went("/d")
+    assert p.fake.done.any({ x => x is .DropShare { at_ms } && at_ms == NOW }) && p.fake.done.any({ x => x is .Forget { file } && file == "f1" })
+}
+
+test "a share waits for whoever signs in" {
+    let p = shared(.Some(app.messages.Handed { at_ms: NOW, text: "x" }), false)
+    assert p.has("Passwort") && !p.fake.done.any({ x => x is .TakeShare { .. } })
+}

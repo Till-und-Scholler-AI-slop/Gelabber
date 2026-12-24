@@ -1,0 +1,272 @@
+namespace app.bots
+
+@derive(Copy, Eq, Show)
+pub enum Kind { Bot, Hook }
+
+/// The dialog that makes a bot or a webhook, or changes one.
+@derive(Eq, Show)
+pub struct Form {
+    kind: Kind
+    /// None for a new one.
+    of: Option<model.Id<model.User>> = .None
+    name: str = ""
+    /// Where a webhook writes.
+    room: Option<model.Id<model.Room>> = .None
+    calls: bool = false
+    /// Sent with every try, so that a second one does not make a second bot.
+    key: str = ""
+    busy: bool = false
+    wrong: Option<model.Refusal> = .None
+}
+
+/// A token or an address. It is on the screen this once.
+@derive(Eq, Show)
+pub struct Shown { kind: Kind, of: model.Id<model.User>, text: str }
+
+pub struct State {
+    /// The server and the page that everything below is about.
+    server: Option<model.Id<model.Server>> = .None
+    page: Option<Kind> = .None
+    bots: Option<Vec<model.Bot>> = .None
+    hooks: Option<Vec<model.Hook>> = .None
+    failed: Option<model.Refusal> = .None
+    form: Option<Form> = .None
+    picture: Option<app.cut.Fresh> = .None
+    shown: Option<Shown> = .None
+}
+
+@derive(Eq, Show)
+pub enum Msg {
+    Visit
+    New(Kind)
+    Edit(Kind, model.Id<model.User>)
+    Name { text: str }
+    /// A place in `rooms_for`.
+    Room(u64)
+    Calls
+    Save
+    Shut
+    Picture(app.cut.Msg)
+    NoPicture
+    Give { bot: model.Id<model.User>, role: model.Id<model.Role>, on: bool }
+    Renew(Kind, model.Id<model.User>)
+    Delete(Kind, model.Id<model.User>)
+    Copy
+    Seen
+}
+
+impl view.Typed for Msg {
+    fn with_text(move m: Msg, text: str) -> Msg {
+        match move m {
+            .Name { .. } => .Name { text: text.clone() }
+            .Picture(x) => .Picture(view.Typed.with_text(move x, text))
+            other => other
+        }
+    }
+}
+
+const PICTURE: str = "bots.picture"
+
+fn shape() -> app.cut.Shape { app.cut.Shape { tag: PICTURE.clone() } }
+
+/// The channel whose own settings are open. Then only its webhooks are on the page.
+pub fn room_here(c: app.base.Core) -> Option<model.Id<model.Room>> { match c.place { .Settings { of: .Room { room, .. }, .. } => .Some(room), _ => .None } }
+
+/// The webhooks on the page.
+pub fn hooks_here(s: State, c: app.base.Core) -> Vec<model.Hook> {
+    let all = s.hooks.clone() ?? []
+    match room_here(c) { .Some(room) => all.filter({ h => h.room == room }), .None => all }
+}
+
+/// The channels a webhook can write into: text channels that the person sees and may write in.
+pub fn rooms_for(c: app.base.Core, server: model.Id<model.Server>) -> Vec<model.Room> { c.rooms_of(server, .Text).filter({ r => c.may(r.id, .Write(rights.Letter {})) && c.may(r.id, .ShowPreviews) }) }
+
+pub fn sections(c: app.base.Core, of: app.base.Area) -> Vec<app.base.Section> {
+    match of {
+        .Server { server } if c.can(server, .Manage) => [
+            app.base.Section { key: "bots", title: lang.bots.BOTS, icon: "bot", group: lang.settings.GROUP_SERVER, rank: 50, holds: [lang.bots.TOKEN] }
+            app.base.Section { key: "integrations", title: lang.bots.HOOKS, icon: "plug", group: lang.settings.GROUP_SERVER, rank: 60, holds: [lang.bots.HOOK, lang.bots.CALLS] }
+        ]
+        .Room { server, room } if c.can(server, .Manage) && (c.room_at(room) is .Some(r) && r.kind is .Text) => [
+            app.base.Section { key: "integrations", title: lang.bots.HOOKS, icon: "plug", group: lang.settings.GROUP_ROOM, rank: 40, holds: [lang.bots.HOOK] }
+        ]
+        _ => []
+    }
+}
+
+fn page_of(p: app.base.Place) -> Option<Kind> {
+    match p {
+        .Settings { of: .Server { .. }, section } => match section { "bots" => .Some(.Bot), "integrations" => .Some(.Hook), _ => .None }
+        .Settings { of: .Room { .. }, section } => if section == "integrations" { .Some(.Hook) } else { .None }
+        _ => .None
+    }
+}
+
+/// Loads the page that the address names, unless it is there.
+fn come(mut s: State, mut c: app.base.Core) {
+    let page = page_of(c.place)
+    if page.is_none() {
+        s.page = .None
+        return
+    }
+    if s.page != page || s.server != c.place.server() {
+        s = State { server: c.place.server(), page }
+        load(mut s, mut c)
+    }
+}
+
+fn load(mut s: State, mut c: app.base.Core) {
+    let .Some(server) = s.server else { return }
+    s.failed = .None
+    match s.page { .Some(.Bot) => c.ask(.Bot(.List { server })), .Some(.Hook) => c.ask(.Hook(.List { server })), .None => {} }
+}
+
+pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
+    match move m {
+        .Visit => load(mut s, mut c)
+        .New(kind) => {
+            let .Some(server) = s.server else { return }
+            let room: Option<model.Id<model.Room>> = if kind is .Bot { .None } else if room_here(c) is .Some(r) { .Some(r) } else if rooms_for(c, server).get_cloned(0) is .Some(r) { .Some(r.id) } else { .None }
+            s.form = .Some(Form { kind, room, key: c.key() })
+        }
+        .Edit(kind, id) => {
+            let calls = false
+            if hook_of(s, id) is .Some(h) { calls = h.calls }
+            s.form = .Some(Form { kind, of: .Some(id), name: name_of(c, id), calls })
+        }
+        .Name { text } => change(mut s) { mut f =>
+            f.name = text.clone()
+            f.wrong = .None
+        }
+        .Room(i) => {
+            let .Some(server) = s.server else { return }
+            let to = rooms_for(c, server).get_cloned(i)
+            change(mut s) { mut f => if to is .Some(r) { f.room = .Some(r.id) } }
+        }
+        .Calls => change(mut s) { mut f => f.calls = !f.calls }
+        .Save => save(mut s, mut c)
+        .Shut => {
+            s.form = .None
+            s.picture = .None
+        }
+        .Picture(x) => {
+            let step = app.cut.update(mut s.picture, move x, shape(), mut c)
+            keep(s, step, mut c)
+        }
+        .NoPicture => {
+            if s.form is .Some(f) && f.of is .Some(id) { c.ask(match f.kind { .Bot => .Bot(.NoPicture { bot: id }), .Hook => .Hook(.NoPicture { hook: id }) }) }
+        }
+        .Give { bot, role, on } => {
+            let .Some(server) = s.server else { return }
+            let none: Vec<model.Id<model.User>> = []
+            c.ask(.Role(if on { .Members { server, role, add: [bot], remove: move none } } else { .Members { server, role, add: move none, remove: [bot] } }))
+        }
+        .Renew(kind, id) => c.ask(match kind { .Bot => .Bot(.Renew { bot: id }), .Hook => .Hook(.Renew { hook: id }) })
+        .Delete(kind, id) => c.ask(match kind { .Bot => .Bot(.Delete { bot: id }), .Hook => .Hook(.Delete { hook: id }) })
+        .Copy => { if s.shown is .Some(x) { c.to_clipboard(x.text.clone()) } }
+        .Seen => s.shown = .None
+    }
+}
+
+fn change(mut s: State, to: (mut Form) -> ()) {
+    let .Some(f) = std.mem.replace(mut s.form, .None) else { return }
+    if !f.busy { to(mut f) }
+    s.form = .Some(move f)
+}
+
+fn hook_of(s: State, id: model.Id<model.User>) -> Option<model.Hook> {
+    for h in s.hooks.clone() ?? [] { if h.user == id { return .Some(h.clone()) } }
+    .None
+}
+
+/// What it is really called. A bot can have a nickname besides.
+pub fn name_of(c: app.base.Core, id: model.Id<model.User>) -> str { match c.people.get_view(id) { .Some(u) => u.name.clone(), .None => "" } }
+
+fn save(mut s: State, mut c: app.base.Core) {
+    let .Some(f) = s.form.clone() else { return }
+    if f.busy { return }
+    let name = f.name.trim()
+    match try model.Account.check_name(name) {
+        .Err(no) => s.form = .Some(Form { wrong: .Some(no.clone()), ..f.clone() })
+        .Ok(_) => {
+            let command: Option<model.Command> = match (f.kind, f.of) {
+                (.Bot, .None) => match s.server { .Some(server) => .Some(.Bot(.Add { key: f.key.clone(), server, name })), .None => .None }
+                (.Bot, .Some(bot)) => .Some(.Bot(.Rename { bot, name }))
+                (.Hook, .None) => match f.room { .Some(room) => .Some(.Hook(.Add { key: f.key.clone(), room, name })), .None => .None }
+                (.Hook, .Some(hook)) => .Some(.Hook(.Change { hook, name, calls: f.calls }))
+            }
+            let .Some(x) = command else { return }
+            c.ask(move x)
+            s.form = .Some(Form { busy: true, wrong: .None, ..f.clone() })
+        }
+    }
+}
+
+/// Sends a picture that is ready to the bot or webhook in the dialog.
+fn keep(s: State, step: Option<app.cut.Ready>, mut c: app.base.Core) {
+    let .Some(x) = step else { return }
+    let .Some(f) = s.form else { return }
+    let .Some(id) = f.of else { return }
+    c.ask(match f.kind { .Bot => .Bot(.Picture { bot: id, file: x.file, cut: x.cut }), .Hook => .Hook(.Picture { hook: id, file: x.file, cut: x.cut }) })
+}
+
+pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
+    match news {
+        .Yes { command: .Bot(cmd), reply } => {
+            match (cmd, reply) {
+                (.List { server }, .Bot(.All { bots, people })) => {
+                    for p in people { c.meet(p) }
+                    if s.server == .Some(server) { s.bots = .Some(bots.clone()) }
+                }
+                (_, .Bot(.Token { bot, token })) => told(mut s, Shown { kind: .Bot, of: bot, text: token.clone() }, mut c)
+                (.Picture { .. } | .NoPicture { .. }, _) => s.picture = .None
+                (.Rename { .. }, _) => s.form = .None
+                (.Delete { bot }, _) => { if s.bots is .Some(all) { s.bots = .Some(all.filter({ b => b.user != bot })) } }
+                _ => {}
+            }
+        }
+        .Yes { command: .Hook(cmd), reply } => {
+            match (cmd, reply) {
+                (.List { server }, .Hook(.All { hooks, people })) => {
+                    for p in people { c.meet(p) }
+                    if s.server == .Some(server) { s.hooks = .Some(hooks.clone()) }
+                }
+                (_, .Hook(.Address { hook, path })) => told(mut s, Shown { kind: .Hook, of: hook, text: "${c.public}$path" }, mut c)
+                (.Picture { .. } | .NoPicture { .. }, _) => s.picture = .None
+                (.Change { .. }, _) => {
+                    s.form = .None
+                    load(mut s, mut c)
+                }
+                (.Delete { hook }, _) => { if s.hooks is .Some(all) { s.hooks = .Some(all.filter({ h => h.user != hook })) } }
+                _ => {}
+            }
+        }
+        .No { command: .Bot(cmd), refusal } => refused(mut s, cmd is .List { .. }, cmd is .Add { .. } | .Rename { .. }, cmd is .Picture { .. }, refusal, mut c)
+        .No { command: .Hook(cmd), refusal } => refused(mut s, cmd is .List { .. }, cmd is .Add { .. } | .Change { .. }, cmd is .Picture { .. }, refusal, mut c)
+        .Http { .. } | .Progress { .. } => {
+            let step = app.cut.hear(mut s.picture, news, shape(), mut c)
+            keep(s, step, mut c)
+        }
+        // Somebody else changes them too, and a webhook goes with its channel.
+        .Event(.Server(.Gone { user, .. })) => { if s.bots is .Some(all) { s.bots = .Some(all.filter({ b => b.user != user })) } }
+        .Event(.Server(.RoomGone { .. })) => { if s.page is .Some(.Hook) { load(mut s, mut c) } }
+        .Started => {
+            s.page = .None
+            come(mut s, mut c)
+        }
+        .Went => come(mut s, mut c)
+        .SignedOut => s = State {}
+        _ => {}
+    }
+}
+
+/// The secret is on the screen, and the list has what is new.
+fn told(mut s: State, x: Shown, mut c: app.base.Core) {
+    s.form = .None
+    s.shown = .Some(x.clone())
+    load(mut s, mut c)
+}
+
+fn refused(mut s: State, list: bool, form: bool, picture: bool, no: model.Refusal, mut c: app.base.Core) {
+    if list { s.failed = .Some(no.clone()) } else if form && s.form is .Some(f) { s.form = .Some(Form { busy: false, wrong: .Some(no.clone()), ..f.clone() }) } else if !(picture && app.cut.refused(mut s.picture, no, shape())) { c.fault(c.why(no)) }
+}

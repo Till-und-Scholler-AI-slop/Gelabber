@@ -2,7 +2,7 @@ namespace srv.messages
 
 test "the messages of a deleted channel go bit by bit, and those of others stay" {
     provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
-        let s = srv.live.Stage.open([srv.post.tables()])?
+        let s = srv.live.Stage.open([srv.post.tables(), srv.links.tables()])?
         let voice = s.voice
         let text = s.text
         for i in 0..BURIED_MOST + 20 {

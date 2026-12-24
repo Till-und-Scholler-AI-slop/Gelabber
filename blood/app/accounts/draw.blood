@@ -21,18 +21,10 @@ fn other_language(c: app.base.Core) -> str { match c.language { .German => lang.
 fn other_mode(c: app.base.Core) -> str { c.t(if c.is_dark() { lang.accounts.LIGHT } else { lang.accounts.DARK }) }
 
 /// The person's own row under the channels.
-pub fn draw_me(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
-    let me = c.people.lookup(c.me) ?? model.User { id: c.me, name: "", username: "" }
-    b.el(.Row, "me") { mut b =>
-        kit.avatar(mut b, me.name, me.id.n, 32)
-        b.el(.Col, "grow") { mut b =>
-            b.words(.Para, "me-name", me.name)
-            b.words(.Para, "me-user", "@${me.username}")
-        }
-        kit.badge(mut b, news(c).to_u64(), c.t(lang.accounts.NEWS))
-        if !c.newer.is_empty() { kit.button(mut b, kit.Button { label: lang.desktop.newer(c.language, c.newer), tone: .Bare, icon: "download", words: false }, Msg.Visit(.Settings { of: .You, section: "app" })) }
-        kit.button(mut b, kit.Button { label: c.t(lang.accounts.MINE), tone: .Bare, icon: "more", words: false, flags: if s.menu { view.EXPANDED } else { 0 } }, Msg.Menu)
-    }
+pub fn draw_menu_button(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
+    kit.badge(mut b, news(c).to_u64(), c.t(lang.accounts.NEWS))
+    if !c.newer.is_empty() { kit.button(mut b, kit.Button { label: lang.desktop.newer(c.language, c.newer), tone: .Bare, icon: "download", words: false }, Msg.Visit(.Settings { of: .You, section: "app" })) }
+    kit.button(mut b, kit.Button { label: c.t(lang.accounts.MINE), tone: .Bare, icon: "more", words: false, flags: if s.menu { view.EXPANDED } else { 0 } }, Msg.Menu)
 }
 
 /// What waits behind the menu: answers to feedback, words of the operators and, for one of them, open work.

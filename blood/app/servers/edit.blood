@@ -54,7 +54,11 @@ fn key_of(x: model.Server.Change) -> str {
     }
 }
 
-fn open_server(c: app.base.Core) -> Option<model.Server> { if c.place is .Settings { of: .Server { server }, .. } { c.server_at(server) } else { .None } }
+/// The server whose settings are open. A blocked one has none and can still be deleted.
+fn open_server(c: app.base.Core) -> Option<model.Server> {
+    if c.shut_out() is .Some((server, _)) { return .Some(server) }
+    if c.place is .Settings { of: .Server { server }, .. } { c.server_at(server) } else { .None }
+}
 fn open_room(c: app.base.Core) -> Option<model.Room> { if c.place is .Settings { of: .Room { room, .. }, .. } { c.room_at(room) } else { .None } }
 
 /// How the text stands on the server.

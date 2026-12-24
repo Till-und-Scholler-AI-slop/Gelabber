@@ -170,6 +170,29 @@ test "the token of a bot is for who can do and see all that it can" {
     assert told(try manager.check_token(above, [], NOW)) == "Rank"
 }
 
+test "a bot is changed by whoever manages the server and stands above it" {
+    let manager = a_member(2, [11])
+    let plain = a_server().member(MemberFacts { bot: true, ..a_facts(9, []) })
+    let above = a_server().member(MemberFacts { bot: true, ..a_facts(9, [11]) })
+    assert told(try manager.check_bot(plain, NOW)) == "yes" && told(try manager.check_bot(above, NOW)) == "Rank"
+    assert told(try a_member(3, [12]).check_bot(plain, NOW)) == "Lacks(ManageServer)"
+    // It may do more than the manager, who still changes its name. Only its token is another matter.
+    let strong = a_server().member(MemberFacts { bot: true, ..a_facts(9, [12]) })
+    assert told(try manager.check_bot(strong, NOW)) == "yes"
+}
+
+test "a webhook writes into its channel and does nothing else" {
+    let hook = a_server().hook_access(.Text, false)
+    assert hook.sees && hook.may(.Write(Letter {}), NOW) && hook.may(.ShowPreviews, NOW)
+    for no in [Action.React, .Pin, .Delete { yours: false }, .MentionCrowd, .Write(Letter { files: true })] { assert !hook.may(no, NOW) }
+    assert a_server().hook_access(.Text, true).may(.MentionCrowd, NOW)
+    // Nothing that was written before anybody asks is there for it.
+    assert hook.history_from_ms > NOW
+    let closed = a_server()
+    closed.closed = true
+    assert !closed.hook_access(.Text, false).sees
+}
+
 // ---- rooms
 
 test "a limited channel shows to its roles and people, the owner and administrators" {

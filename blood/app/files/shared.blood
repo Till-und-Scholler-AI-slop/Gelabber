@@ -1,0 +1,191 @@
+/// The side pane with everything that was sent into a conversation.
+namespace app.files
+
+@derive(Copy, Eq, Show)
+pub enum Tab { Pictures, Others, Links }
+
+/// One tab, from new to old. The other tabs load when somebody opens them.
+pub struct Shared {
+    room: Option<model.Id<model.Room>> = .None
+    tab: Tab = .Pictures
+    files: Vec<model.File.Shared> = []
+    links: Vec<model.File.Link> = []
+    more: bool = false
+    loading: bool = false
+    /// The first page is here.
+    known: bool = false
+    wrong: Option<model.Refusal> = .None
+}
+
+fn Shared.begin(mut s: Shared, room: model.Id<model.Room>, mut c: app.base.Core) {
+    s = Shared { room: .Some(room), tab: s.tab }
+    s.more_of(mut c)
+}
+
+fn Shared.last(s: Shared) -> Option<i64> {
+    if s.tab is .Links { return if s.links.is_empty() { .None } else { .Some(s.links[s.links.len() - 1].at) } }
+    if s.files.is_empty() { .None } else { .Some(s.files[s.files.len() - 1].at) }
+}
+
+fn Shared.question(s: Shared, room: model.Id<model.Room>) -> model.File.Command {
+    match s.tab {
+        .Pictures => .Shared { room, kind: .Pictures, before: s.last() }
+        .Others => .Shared { room, kind: .Others, before: s.last() }
+        .Links => .Links { room, before: s.last() }
+    }
+}
+
+fn Shared.more_of(mut s: Shared, mut c: app.base.Core) {
+    let .Some(room) = s.room else { return }
+    if s.loading { return }
+    s.loading = true
+    s.wrong = .None
+    c.ask(.File(s.question(room)))
+}
+
+fn Shared.hear(mut s: Shared, news: app.base.News, mut c: app.base.Core) {
+    match news {
+        .Went | .Opened(_) | .Started => {
+            if c.side != .Some(.Files) {
+                s = Shared { tab: s.tab }
+                return
+            }
+            if c.room is .Some(room) && (s.room != .Some(room) || news is .Started) { s.begin(room, mut c) }
+        }
+        .Yes { command: .File(q), reply: .File(r) } => {
+            if s.room is .Some(room) && s.loading && q == s.question(room) { s.page(r, mut c) }
+        }
+        .No { command: .File(q), refusal } => {
+            if s.room is .Some(room) && s.loading && q == s.question(room) {
+                s.loading = false
+                s.wrong = .Some(refusal.clone())
+            }
+        }
+        .Event(.Message(.New { message, .. })) => { if s.room == .Some(message.room) && s.known { s.came(message, mut c) } }
+        .Event(.Message(.Deleted { id, .. })) => {
+            s.files.retain { x => x.message != id }
+            s.links.retain { x => x.message != id }
+        }
+        .Event(.File(.Changed { file, .. })) => { for x in mut s.files { if x.file.id == file.id { x.file = file.clone() } } }
+        .SignedOut => s = Shared {}
+        _ => {}
+    }
+}
+
+fn Shared.page(mut s: Shared, r: model.File.Reply, mut c: app.base.Core) {
+    match r {
+        .Shared { files, people, more } => {
+            for u in people { c.meet(u) }
+            for x in files { s.files.push(x.clone()) }
+            s.more = more
+        }
+        .Links { links, people, more } => {
+            for u in people { c.meet(u) }
+            for x in links { s.links.push(x.clone()) }
+            s.more = more
+        }
+        _ => return
+    }
+    s.loading = false
+    s.known = true
+}
+
+/// A message that just came belongs at the top of the open tab.
+fn Shared.came(mut s: Shared, m: model.Message, mut c: app.base.Core) {
+    if s.tab is .Links {
+        // The server knows best which addresses count.
+        if m.text.contains("://") && !s.loading { s.begin(m.room, mut c) }
+        return
+    }
+    let all: Vec<model.File.Shared> = []
+    for i in 0..m.files.len() {
+        let x = m.files[i].clone()
+        if x.voice.is_some() || (x.width > 0) != (s.tab is .Pictures) { continue }
+        all.push(model.File.Shared { file: x, message: m.id, author: m.author, made_ms: m.made_ms, at: m.id.n * 16 + 15 - i.to_i64() })
+    }
+    for x in s.files { if x.message != m.id { all.push(x.clone()) } }
+    s.files = move all
+}
+
+/// The button in the header of a conversation.
+pub fn draw_pane_button(c: app.base.Core, mut b: view.Build<Msg>) {
+    let open = c.side == .Some(.Files)
+    kit.button(mut b, kit.Button { label: c.t(if open { lang.files.HIDE_ALL } else { lang.files.SHOW_ALL }), tone: .Bare, icon: "file", words: false, flags: if open { view.EXPANDED } else { 0 } }, Msg.Pane)
+}
+
+pub fn draw_pane(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
+    let p: view Shared = s.shared
+    let tabs: Vec<kit.Tab> = [kit.Tab { label: c.t(lang.files.TAB_PICTURES) }, kit.Tab { label: c.t(lang.files.TAB_FILES) }, kit.Tab { label: c.t(lang.files.TAB_LINKS) }]
+    let at: u64 = match p.tab { .Pictures => 0, .Others => 1, .Links => 2 }
+    b.enter(view.Node { kind: .Col, look: "files-tabs" })
+    kit.tabs(mut b, c.t(lang.files.SHOW_ALL), tabs, at) { i => Msg.Tab(i) }
+    b.leave()
+    b.enter(view.Node { kind: .Col, look: "files-pane", key: match p.tab { .Pictures => 11, .Others => 12, .Links => 13 } })
+    if p.files.is_empty() && p.links.is_empty() { nothing(p, c, mut b) } else {
+        match p.tab {
+            .Pictures => pictures(s, c, mut b)
+            .Others => b.el(.List, "files-list") { mut b => for x in p.files { row(c, x.message, x.author, x.made_ms, mut b) { mut b => file(s, c, x.file, mut b) } } }
+            .Links => b.el(.List, "files-list") { mut b => for x in p.links { row(c, x.message, x.author, x.made_ms, mut b) { mut b => link(x, mut b) } } }
+        }
+        if p.wrong is .Some(r) { b.words(.Alert, "field-error", lang.refusal(c.language, r)) }
+        if p.more { kit.button(mut b, kit.Button { label: c.t(lang.files.LOAD_MORE), wide: true, flags: if p.loading { view.BUSY } else { 0 } }, Msg.More) }
+    }
+    b.leave()
+}
+
+fn nothing(p: Shared, c: app.base.Core, mut b: view.Build<Msg>) {
+    if p.wrong is .Some(r) {
+        kit.message(mut b, "warning", lang.refusal(c.language, r), "")
+        kit.button(mut b, kit.Button { label: c.t(lang.TRY_AGAIN) }, Msg.More)
+    } else if !p.known { kit.skeleton(mut b, 4, false) } else {
+        let (icon, title, text) = match p.tab {
+            .Pictures => ("picture", lang.files.NO_PICTURES, lang.files.NO_PICTURES_TEXT)
+            .Others => ("file", lang.files.NO_FILES, lang.files.NO_FILES_TEXT)
+            .Links => ("link", lang.files.NO_LINKS, lang.files.NO_LINKS_TEXT)
+        }
+        kit.message(mut b, icon, c.t(title), c.t(text))
+    }
+}
+
+fn pictures(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
+    let all: Vec<Shown> = []
+    for x in s.shared.files { if is_picture(x.file) { all.push(Shown { file: x.file.clone(), by: .Some(By { message: x.message, author: x.author, made_ms: x.made_ms }) }) } }
+    let at: u64 = 0
+    let side: u32 = if c.shape is .Phone { 112 } else { 80 }
+    b.el(.Row, "files-tiles") { mut b =>
+        for x in s.shared.files {
+            let f = x.file.clone()
+            let n = at
+            if is_picture(f) { at += 1 }
+            if f.spoiler && !is_open(s, key_of(f)) { cover(c, key_of(f), side, side, mut b) } else if is_picture(f) {
+                let on = b.on(.Press, Msg.LookAt { all: all.clone(), at: n })
+                b.enter(view.Node { kind: .Button, look: "files-thumb", key: key_of(f), w: side, h: side, label: picture_words(c, f), on: [on] })
+                b.leaf(view.Node { kind: .Image, look: "files-image", href: sharp(f, side), w: side, h: side, flags: view.QUIET })
+                b.leave()
+            } else {
+                b.enter(view.Node { kind: .Link, look: "files-thumb-link", key: key_of(f), label: f.name.clone(), href: address(f, 9) })
+                kit.icon(mut b, icon_of(f), 24)
+                b.leave()
+            }
+        }
+    }
+}
+
+/// Something that was sent, who sent it when, and the way to its message.
+fn row(c: app.base.Core, message: model.Id<model.Message>, author: model.Id<model.User>, made_ms: i64, mut b: view.Build<Msg>, what: (mut view.Build<Msg>) -> ()) {
+    b.enter(view.Node { kind: .Item, look: "files-item" })
+    what(mut b)
+    b.el(.Row, "files-item-by") { mut b =>
+        let at = lang.Moment.at(made_ms, c.zone_min)
+        b.words(.Para, "files-size", "${c.person(author)} · ${at.day_name(c.language, lang.Moment.at(c.now_ms, c.zone_min))}")
+        kit.button(mut b, kit.Button { label: c.t(lang.messages.TO_MESSAGE), tone: .Bare, icon: "next", words: false, small: true }, Msg.Seek(message))
+    }
+    b.leave()
+}
+
+fn link(x: model.File.Link, mut b: view.Build<Msg>) {
+    b.enter(view.Node { kind: .Link, look: "files-link", href: x.url.clone(), flags: view.FOREIGN })
+    b.words(.Para, "files-name", if x.title.is_empty() { x.url.clone() } else { x.title.clone() })
+    b.words(.Para, "files-size", host_of(x.url))
+    b.leave()
+}

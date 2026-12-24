@@ -111,6 +111,7 @@ pub fn handle_join(mut w: srv.live.World, who: srv.live.Actor, move cmd: model.J
 /// Makes somebody a member. Open requests of theirs are done with.
 priv fn admit(mut w: srv.live.World, user: model.Id<model.User>, server: model.Id<model.Server>, roles: Vec<model.Id<model.Role>>, came: model.Came) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
     w.put_member(server, user, srv.live.now_ms())?
+    w.introduce(user, server)
     srv.live.put_came(server, user, came)?
     if !roles.is_empty() && w.member(server, user) is .Some(m) { w.change_member(server, model.Member { roles: roles.clone(), ..m })? }
     for r in requests_of(user, server)? {
@@ -177,6 +178,7 @@ priv fn ask_to_join(mut w: srv.live.World, who: srv.live.Actor, server: model.Id
     }
     let _ = sql"INSERT INTO joins(id, server, person, text, made_ms, code, invited_by, state) VALUES(${r.id}, $server, ${who.user}, ${r.text}, $now, ${r.code}, ${r.invited_by}, $OPEN)".exec()?
     w.tell(.Holders { server, any: model.Flags.of([.ModerateMembers]) }, .Join(.New(join_of(w, r))))
+    if w.is_limited("joins", "${server.n}", CALLED) { w.late_joins.push(r.id) } else { call_moderators(mut w, server, [r.clone()]) }
     let asked = asked_of(w, r)
     w.tell(.User(who.user), .Join(.Mine(asked.clone())))
     asked
@@ -228,7 +230,33 @@ pub fn start_joins(w: srv.live.World, who: srv.live.Actor) -> model.Join.Start n
     out
 }
 
-pub fn tick_joins() needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+/// The first request is told at once, and what follows within this time together.
+priv const CALLED: srv.live.Rate = srv.live.Rate { most: 1, per_ms: 300_000 }
+
+priv fn call_moderators(mut w: srv.live.World, server: model.Id<model.Server>, rows: Vec<JoinRow>) {
+    let person: Option<model.User> = if rows.len() == 1 { w.people.get_cloned(rows[0].person) } else { .None }
+    w.tell(.Holders { server, any: model.Flags.of([.ModerateMembers]) }, .Join(.Waiting { server, count: rows.len().to_i64(), person }))
+}
+
+/// Tells of the requests for which it was too soon, if they still wait.
+priv fn call_late(mut w: srv.live.World) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let late = std.mem.replace(mut w.late_joins, [])
+    let of: Map<model.Id<model.Server>, Vec<JoinRow>> = Map.new()
+    for id in late {
+        let .Some(r) = find_join(id)? else { continue }
+        if r.state != OPEN { continue }
+        let rows = of.remove(r.server) ?? []
+        rows.push(r.clone())
+        of.insert(r.server, move rows)
+    }
+    for server in of.keys_view().to_vec() {
+        let rows = of.lookup(server) ?? []
+        if w.is_limited("joins", "${server.n}", CALLED) { for r in rows { w.late_joins.push(r.id) } } else { call_moderators(mut w, server, rows) }
+    }
+}
+
+pub fn tick_joins(mut w: srv.live.World) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    call_late(mut w)?
     let before = srv.live.now_ms() - model.DECIDED_KEPT_MS
     for id in store.ids<model.Join>(sql"SELECT id FROM joins WHERE decided_ms > 0 AND decided_ms < $before LIMIT 500")? { drop_join(id)? }
 }

@@ -103,5 +103,3 @@ pub fn delisted(l: model.Language, d: model.Delisted, zone_min: i64) -> str {
     }
     match l { .German => "Der Betreiber hat den Server aus dem Verzeichnis genommen: ${d.reason}$end", .English => "The operator took the server out of the directory: ${d.reason}$end" }
 }
-pub fn taken_in(l: model.Language, name: str) -> str { match l { .German => "$name hat dich aufgenommen.", .English => "$name let you in." } }
-pub fn turned_down(l: model.Language, name: str) -> str { match l { .German => "$name hat deine Anfrage abgelehnt.", .English => "$name declined your request." } }

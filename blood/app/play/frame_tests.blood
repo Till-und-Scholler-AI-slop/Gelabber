@@ -35,7 +35,7 @@ test "APP-006 a place has an address, and back and forward walk through what was
     let second = p.address()
     assert second != first && p.has("Nachricht an #pläne")
     p.went(first)
-    assert p.has("Nachricht an #allgemein") && p.says("@mira")
+    assert p.has("Nachricht an #allgemein") && p.says("5 Mitglieder")
     p.went(second)
     assert p.has("Nachricht an #pläne")
     // The same address opens the same again.
@@ -61,6 +61,16 @@ test "APP-012 an unknown address says so and leads to the start page" {
     assert p.has("Nachricht an #allgemein")
 }
 
+test "the browser is told of the pane that opens with a place" {
+    let bare = start("/", 1280).address().split("?")[0]
+    let p = start(bare, 1280)
+    assert p.address() == "$bare?side=members" && p.fake.done.contains(app.base.Fx.Go { path: p.address(), replace: true })
+    p.press("pläne")
+    p.fake.done.clear()
+    p.went(bare)
+    assert p.fake.done.contains(app.base.Fx.Go { path: "$bare?side=members", replace: true })
+}
+
 test "a place that somebody may not see says so" {
     let p = start("/s/999/c/5", 1280)
     assert p.says("Kein Zugriff") && !p.says("999")
@@ -69,28 +79,28 @@ test "a place that somebody may not see says so" {
 test "APP-037 the list of members opens and closes, and stays as it was left" {
     let p = start("/", 1280)
     p.press("Mitglieder ausblenden")
-    assert !p.says("@mira") && !p.address().contains("side")
+    assert !p.says("5 Mitglieder") && !p.address().contains("side")
     p.press("pläne")
-    assert !p.says("@mira")
+    assert !p.says("5 Mitglieder")
     p.press("Mitglieder anzeigen")
-    assert p.says("@mira") && p.address().ends_with("?side=members")
+    assert p.says("5 Mitglieder") && p.address().ends_with("?side=members")
     // Going back closes it, and it stays closed elsewhere.
     p.went(p.address().split("?")[0])
     p.press("allgemein")
-    assert !p.says("@mira")
+    assert !p.says("5 Mitglieder")
 }
 
 test "under 1120 the side pane lies over the page, and a wider window puts it beside" {
     let p = start("/", 1000)
-    assert !p.says("@mira")
+    assert !p.says("5 Mitglieder")
     p.press("Mitglieder anzeigen")
-    assert p.app.screen.root.count(.Dialog) == 1 && p.says("@mira")
+    assert p.app.screen.root.count(.Dialog) == 1 && p.says("5 Mitglieder")
     p.press("Schließen")
     assert p.app.screen.root.count(.Dialog) == 0
     p.tell(.Sized { width: 1280, coarse: false, dark: true })
-    assert p.app.screen.root.count(.Aside) == 1 && p.says("@mira")
+    assert p.app.screen.root.count(.Aside) == 1 && p.says("5 Mitglieder")
     p.tell(.Sized { width: 700, coarse: false, dark: true })
-    assert p.has("Nachricht an #allgemein") && !p.says("@mira")
+    assert p.has("Nachricht an #allgemein") && !p.says("5 Mitglieder")
 }
 
 test "going back closes the topmost layer and nothing else" {
@@ -187,4 +197,30 @@ test "APP-029 a notice stands for five seconds, at most three at once, and the s
     assert p.says("Das ging nicht.")
     p.press("Schließen")
     assert !p.says("Das ging nicht.")
+}
+
+test "a server that had no channel to show opens the first one that comes" {
+    let p = start("/", 1280)
+    let was = p.address()
+    let server = p.app.s.core.server ?? model.Id<model.Server> { n: 0 }
+    let rooms = p.app.s.core.rooms_of(server, .Text)
+    for r in rooms { p.fake.tell(.Server(.RoomGone(r.id))) }
+    p.settle()
+    assert p.address() == "/s/${server.n}"
+    p.fake.tell(.Server(.Room(rooms[0].clone())))
+    p.settle()
+    assert p.address() == was
+}
+
+test "nothing stays unread in a server that the person has left" {
+    let s = sample()
+    let (mira, trips) = (s.mira, s.trips)
+    let p = Play.start(move s.fake, begin_wide())
+    let _ = p.fake.write(mira, trips, "neu")
+    p.settle()
+    assert p.app.s.core.unread.contains(trips)
+    let server = p.app.s.core.room_at(trips).and_then({ move r => r.server }) ?? model.Id<model.Server> { n: 0 }
+    p.fake.tell(.Server(.Left(server)))
+    p.settle()
+    assert !p.app.s.core.unread.contains(trips)
 }
