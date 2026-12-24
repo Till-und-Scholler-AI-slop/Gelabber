@@ -18,6 +18,10 @@ fn own_shortcuts(s: State) -> Vec<app.base.Short<Msg>> {
         app.base.Short<Msg> { key: app.base.Key { key: "y", ..both.clone() }, what: c.t(lang.servers.MEMBERS), msg: .Side(.Members) }
         app.base.Short<Msg> { key: app.base.Key { key: "ArrowUp", ..alt.clone() }, what: c.t(lang.shell.ROOM_UP), msg: .NextRoom(-1) }
         app.base.Short<Msg> { key: app.base.Key { key: "ArrowDown", ..alt.clone() }, what: c.t(lang.shell.ROOM_DOWN), msg: .NextRoom(1) }
+        app.base.Short<Msg> { key: app.base.Key { key: "ArrowUp", shift: true, ..alt.clone() }, what: c.t(lang.shell.UNREAD_UP), msg: .NextUnread { by: -1, called: false } }
+        app.base.Short<Msg> { key: app.base.Key { key: "ArrowDown", shift: true, ..alt.clone() }, what: c.t(lang.shell.UNREAD_DOWN), msg: .NextUnread { by: 1, called: false } }
+        app.base.Short<Msg> { key: app.base.Key { key: "ArrowUp", shift: true, ..both.clone() }, what: c.t(lang.shell.CALL_UP), msg: .NextUnread { by: -1, called: true } }
+        app.base.Short<Msg> { key: app.base.Key { key: "ArrowDown", shift: true, ..both.clone() }, what: c.t(lang.shell.CALL_DOWN), msg: .NextUnread { by: 1, called: true } }
         app.base.Short<Msg> { key: app.base.Key { key: "ArrowUp", ..both.clone() }, what: c.t(lang.shell.SERVER_UP), msg: .NextServer(-1) }
         app.base.Short<Msg> { key: app.base.Key { key: "ArrowDown", ..both.clone() }, what: c.t(lang.shell.SERVER_DOWN), msg: .NextServer(1) }
     ]
@@ -34,6 +38,25 @@ fn State.next_room(mut s: State, by: i64) {
         return
     }
     if !all.is_empty() { s.core.open_room(all[0].id) }
+}
+
+/// The nearest channel of the server with something unread, or with a mention. After the last one the
+/// first comes again.
+fn State.next_unread(mut s: State, by: i64, called: bool) {
+    let c = s.core
+    let .Some(server) = c.server else { return }
+    let all = c.rooms_of(server, .Text)
+    let n = all.len().to_i64()
+    let at: i64 = if by > 0 { -1 } else { n }
+    for i in 0..n { if c.room == .Some(all[i.to_u64()].id) { at = i } }
+    for i in 1..=n {
+        let r: view model.Room = all[((at + i * by) % n + n).to_u64() % n.to_u64()]
+        let badge = c.badge(r)
+        if c.room == .Some(r.id) || (if called { badge.count == 0 } else { badge.is_empty() }) { continue }
+        let to = r.id
+        s.core.open_room(to)
+        return
+    }
 }
 
 fn State.next_server(mut s: State, by: i64) {

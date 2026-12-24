@@ -370,14 +370,18 @@ fn Desk.shortcuts(d: Desk, a: app.shell.App, mut v: ui.View<Msg>) {
     v.key(.F { n: 6 }, ui.Mods {}, .Panes { by: 1 })
     v.key(.F { n: 6 }, ui.Mods { shift: true }, .Panes { by: -1 })
     if std.os.target() is .MacOs { v.key(.Char { ch: '[' }, ui.Mods { cmd: true }, .Back) } else { v.key(.Left, ui.Mods { opt: true }, .Back) }
-    for k in a.keys() { if key_in(k.key) is .Some(key) { v.key(key, ui.Mods { cmd: k.meta, shift: k.shift, opt: k.alt, ctrl: k.ctrl }, .Short { key: k.clone() }) } }
+    for k in a.keys() {
+        // Escape alone closes something first; `Desk.draw` has it.
+        if k.key == "Escape" && !k.shift { continue }
+        if key_in(k.key) is .Some(key) { v.key(key, ui.Mods { cmd: k.meta, shift: k.shift, opt: k.alt, ctrl: k.ctrl }, .Short { key: k.clone() }) }
+    }
 }
 
 /// The key of the window for the name that a browser gives it.
 fn key_in(name: str) -> Option<ui.KeyIn> {
     .Some(match name {
         "ArrowUp" => .Up, "ArrowDown" => .Down, "ArrowLeft" => .Left, "ArrowRight" => .Right, "PageUp" => .PageUp, "PageDown" => .PageDown
-        "Home" => .Home, "End" => .End, "Enter" => .Enter, "Delete" => .Delete, "Backspace" => .Backspace, " " => .Space
+        "Home" => .Home, "End" => .End, "Enter" => .Enter, "Delete" => .Delete, "Backspace" => .Backspace, " " => .Space, "Escape" => .Escape
         "F1" => .F { n: 1 }, "F2" => .F { n: 2 }, "F3" => .F { n: 3 }, "F4" => .F { n: 4 }, "F5" => .F { n: 5 }, "F7" => .F { n: 7 }, "F8" => .F { n: 8 }, "F9" => .F { n: 9 }
         _ => if name.len() == 1 { .Char { ch: name.byte(0).to_u32() } } else { return .None }
     })

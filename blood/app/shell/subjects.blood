@@ -70,6 +70,8 @@ pub enum Msg {
     /// Folds the list of channels away, or brings it back.
     Fold
     NextRoom(i64)
+    /// `called` skips what has no mention.
+    NextUnread { by: i64, called: bool }
     NextServer(i64)
     /// The edge of a pane was pulled to this width. An empty text stands for the usual one.
     RoomsWidth { to: str }
@@ -153,6 +155,7 @@ pub fn update(mut s: State, move m: Msg) {
         .OpenSettings => s.core.open_settings()
         .Fold => s.core.fold()
         .NextRoom(by) => s.next_room(by)
+        .NextUnread { by, called } => s.next_unread(by, called)
         .NextServer(by) => s.next_server(by)
         .RoomsWidth { to } => s.core.widen("rooms", to)
         .SideWidth { to } => s.core.widen("side", to)

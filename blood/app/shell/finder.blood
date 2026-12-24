@@ -14,9 +14,11 @@ pub enum Goal {
     Person(model.Id<model.User>)
     /// An invite of another installation, by its address.
     Outside(str)
+    /// Marks everything as read.
+    ReadAll
 }
 
-struct Hit { name: str, where: str, icon: str, to: Goal, rank: u64 = 0 }
+struct Hit { name: str, where: str, icon: str, to: Goal, rank: u64 = 0, badge: notice.Badge = notice.Badge {} }
 
 const HITS: u64 = 50
 const PEOPLE: u64 = 10
@@ -29,12 +31,19 @@ fn hit(mut out: Vec<Hit>, typed: str, move h: Hit) {
     }
 }
 
+fn server_name(c: app.base.Core, r: model.Room) -> str {
+    if r.server is .Some(id) && c.server_at(id) is .Some(x) { x.name.clone() } else { "" }
+}
+
+/// Among equals the unread ones come first.
+fn order(h: Hit) -> u64 { h.rank * 2 + (if h.badge.is_empty() { 1 } else { 0 }) }
+
 /// What fits, the best first. The first character can ask for one kind: `#` text channels, `!` voice
 /// channels, `*` servers, `@` people.
 fn hits(s: State, f: Finder) -> Vec<Hit> {
     let c = s.core
     let text = f.typed.trim()
-    if text.is_empty() { return recent(c) }
+    if text.is_empty() { return suggested(c) }
     if linked(c, text) is .Some(h) { return [move h] }
     let first = text[0..text.floor_char_boundary(1)].clone()
     let kind = if first == "#" || first == "!" || first == "*" || first == "@" { first } else { "" }
@@ -50,18 +59,17 @@ fn hits(s: State, f: Finder) -> Vec<Hit> {
         let voice = r.kind is .Voice
         if !(r.kind is .Text) && !voice || !kind.is_empty() && kind != (if voice { "!" } else { "#" }) { continue }
         let .Some(server) = r.server else { continue }
-        let h = Hit { name: r.name.clone(), where: match c.server_at(server) { .Some(x) => x.name.clone(), .None => "" }, icon: if voice { "voice-room" } else { "text-room" }, to: .To(.Room { server, room: r.id }) }
+        let h = Hit { name: r.name.clone(), where: server_name(c, r), icon: if voice { "voice-room" } else { "text-room" }, to: .To(.Room { server, room: r.id }), badge: c.badge(r) }
         if all { out.push(move h) } else { hit(mut out, add, move h) }
     }
     if kind.is_empty() {
         for x in c.servers { hit(mut out, add, Hit { name: c.t(lang.whiteboard.TITLE), where: x.name.clone(), icon: "whiteboard", to: .To(.Board(x.id)) }) }
         for x in sections(s, .You) { hit(mut out, add, Hit { name: c.t(x.it.title), where: c.t(lang.settings.TITLE), icon: x.it.icon.clone(), to: .To(.Settings { of: .You, section: x.it.key.clone() }) }) }
     }
-    out.sort_by { a, b => a.rank.cmp(b.rank) }
     if kind.is_empty() || kind == "@" { for h in people(c, add) { out.push(h.clone()) } }
     // A bare code looks like a word, so it only counts when nothing has that name.
     if out.is_empty() && kind.is_empty() && text.len() >= 6 && model.Invite.clean_code(text) is .Some(code) { out.push(Hit { name: c.t(lang.shell.OPEN_INVITE), where: code.clone(), icon: "link", to: .To(.Invite { code }) }) }
-    out.sort_by { a, b => a.rank.cmp(b.rank) }
+    out.sort_by { a, b => order(a).cmp(order(b)) }
     while out.len() > HITS { let _ = out.try_pop() }
     out
 }
@@ -98,12 +106,31 @@ fn linked(c: app.base.Core, text: str) -> Option<Hit> {
     .Some(Hit { name: c.t(lang.shell.OPEN_LINK), where: bare, icon: "link", to: .To(to) })
 }
 
-/// The places that were open last, without the one on the screen.
-fn recent(c: app.base.Core) -> Vec<Hit> {
+/// Before anything is typed: what is unread, mentions first, then the places that were open last.
+fn suggested(c: app.base.Core) -> Vec<Hit> {
     let out: Vec<Hit> = []
+    for r in c.rooms {
+        let badge = c.badge(r)
+        if badge.is_empty() { continue }
+        let place: app.base.Place = if r.server is .Some(server) { .Room { server, room: r.id } } else { .Talk(r.id) }
+        out.push(Hit { name: r.name.clone(), where: server_name(c, r), icon: "text-room", to: .To(place), badge })
+    }
+    out.sort_by { a, b => b.badge.count.cmp(a.badge.count) }
+    let unread = out.len()
+    recent(c, mut out)
+    // Never the first choice while there is a place to go to.
+    if unread > 0 { out.push(Hit { name: c.t(lang.notify.MARK_ALL), where: "", icon: "check", to: .ReadAll }) }
+    out
+}
+
+/// The places that were open last, without the one on the screen and those that stand there already.
+fn recent(c: app.base.Core, mut out: Vec<Hit>) {
+    let most = out.len() + 8
     for p in c.recent() {
-        if out.len() == 8 { break }
-        if p == c.place || !c.is_there(p) { continue }
+        if out.len() == most { break }
+        let known = false
+        for h in out { if h.to == .To(p.clone()) { known = true } }
+        if known || p == c.place || !c.is_there(p) { continue }
         match p {
             .Room { server, room } => { if c.room_at(room) is .Some(r) && c.server_at(server) is .Some(x) { out.push(Hit { name: r.name.clone(), where: x.name.clone(), icon: if r.kind is .Voice { "voice-room" } else { "text-room" }, to: .To(p.clone()) }) } }
             .Server(id) | .Overview(id) => { if c.server_at(id) is .Some(x) { out.push(Hit { name: x.name.clone(), where: c.t(lang.shell.SERVER), icon: "server", to: .To(p.clone()) }) } }
@@ -111,7 +138,6 @@ fn recent(c: app.base.Core) -> Vec<Hit> {
             _ => {}
         }
     }
-    out
 }
 
 fn State.open_hit(mut s: State, i: u64) {
@@ -127,6 +153,7 @@ fn State.open_hit(mut s: State, i: u64) {
             _ => s.core.go(p.clone())
         }
         .Person(id) => s.core.open_side(.Profile(id))
+        .ReadAll => s.core.mark_read(.All)
         .Outside(address) => s.core.fx.push(.Visit { href: move address })
     }
 }
@@ -147,7 +174,7 @@ fn draw_finder(s: State, f: Finder, mut b: view.Build<Msg>) {
     }
     let all = hits(s, f)
     b.enter(view.Node { kind: .Group, look: if c.shape is .Phone { "finder-list-phone" } else { "finder-list" }, label: c.t(lang.shell.PLACES) })
-    if f.typed.trim().is_empty() && !all.is_empty() { b.words(.Heading, "set-caps", c.t(lang.shell.RECENT)) }
+    if f.typed.trim().is_empty() && !all.is_empty() { b.words(.Heading, "set-caps", c.t(if all[0].badge.is_empty() { lang.shell.RECENT } else { lang.shell.UNREAD_FIRST })) }
     for i in 0..all.len() {
         let on = b.on(.Press, Msg.FinderTake(i))
         let h: view Hit = all[i]
@@ -155,6 +182,7 @@ fn draw_finder(s: State, f: Finder, mut b: view.Build<Msg>) {
         kit.icon(mut b, h.icon, 16)
         b.words(.Para, "menu-words", h.name)
         b.words(.Para, "finder-where", h.where)
+        if h.badge.count > 0 { kit.badge(mut b, h.badge.count.to_u64(), "") } else { kit.dot(mut b, h.badge.dot) }
         b.leave()
     }
     if all.is_empty() { b.words(.Status, "menu-none", c.t(if f.typed.trim().is_empty() { lang.shell.FINDER_EMPTY } else { lang.shell.FINDER_NONE })) }
