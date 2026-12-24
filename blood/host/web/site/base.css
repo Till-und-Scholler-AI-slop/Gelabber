@@ -53,7 +53,7 @@ article li { display: list-item }
 [role=feed]:focus-visible { outline: 2px solid var(--lr-focus) }
 [role=feed] img { max-width: 100%; height: auto; object-fit: cover; background: var(--lr-field) }
 article button { max-width: 100% }
-.to-newest { display: none; margin-block-end: 12px }
+.to-newest { display: none; margin-block-end: 12px; max-width: calc(100% - 16px); white-space: normal }
 [data-away] > .to-newest { display: flex }
 
 /* Layers */

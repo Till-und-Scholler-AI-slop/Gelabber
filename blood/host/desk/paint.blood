@@ -211,7 +211,8 @@ fn Desk.words(d: Desk, p: Rich, c: Ctx, x: f32, y: f32, block: bool, mut v: ui.V
         let rw = ui.engine.points(run.width)
         let top = y + ui.engine.points(line.baseline_y - m.ascent)
         let rh = ui.engine.points(m.ascent + m.descent)
-        let color = if tag & (T_LINK | T_MENTION) != 0 { d.ink(.AccentText) } else { ink }
+        let color = if tag & (T_LINK | T_MENTION | T_MARK) != 0 { d.ink(.AccentText) } else { ink }
+        if tag & T_MARK != 0 { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(rx, top, rw, rh), fill: d.ink(.TintAccent) }) }
         if tag & T_MENTION != 0 { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(rx - 2.0, top - 1.0, rw + 4.0, rh + 2.0), fill: d.ink(.TintAccent), radius: 4.0 }) }
         if tag & T_CODE != 0 && !block { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(rx - 2.0, top - 1.0, rw + 4.0, rh + 2.0), fill: d.ink(.Field), radius: 4.0 }) }
         if tag & T_SPOILER != 0 {

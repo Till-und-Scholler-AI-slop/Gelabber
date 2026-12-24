@@ -1,0 +1,157 @@
+/// What a person looks for: words and filters. Filters come from the menus or are typed, as
+/// "von:mira hat:bild vor:1.3.2026", in German or English.
+namespace app.search
+
+/// Suggestions for one name.
+const PEOPLE: u64 = 8
+
+@derive(Eq, Show, std.Json)
+pub struct Query {
+    text: str = ""
+    from: Option<model.Id<model.User>> = .None
+    mentions: Option<model.Id<model.User>> = .None
+    has: Vec<model.Search.Kind> = []
+    /// Days since 1970 in the person's calendar, both included.
+    first: Option<i64> = .None
+    last: Option<i64> = .None
+}
+
+@derive(Copy, Eq, Show)
+enum Word { From, Mentions, Has, Before, On, After }
+
+fn Query.is_empty(q: Query) -> bool {
+    q.text.trim().is_empty() && q.from.is_none() && q.mentions.is_none() && q.has.is_empty() && q.first.is_none() && q.last.is_none()
+}
+
+/// As the server is asked.
+fn Query.on(q: Query, move place: model.Search.Place, oldest_first: bool, zone_min: i64) -> model.Search {
+    let day = 24 * 60 * 60_000
+    let since_ms: Option<i64> = if q.first is .Some(d) { .Some(d * day - zone_min * 60_000) } else { .None }
+    let until_ms: Option<i64> = if q.last is .Some(d) { .Some((d + 1) * day - zone_min * 60_000) } else { .None }
+    model.Search { place, text: q.text.trim(), from: q.from, mentions: q.mentions, has: q.has.clone(), since_ms, until_ms, oldest_first }
+}
+
+fn word_of(key: str) -> Option<Word> {
+    match std.text.lower(key) {
+        "from" | "von" => .Some(.From)
+        "mentions" | "erwähnt" => .Some(.Mentions)
+        "has" | "enthält" | "hat" => .Some(.Has)
+        "before" | "vor" => .Some(.Before)
+        "during" | "on" | "am" => .Some(.On)
+        "after" | "nach" => .Some(.After)
+        _ => .None
+    }
+}
+
+fn kind_of(value: str) -> Option<model.Search.Kind> {
+    match std.text.lower(value) {
+        "file" | "datei" => .Some(.File)
+        "image" | "bild" => .Some(.Image)
+        "video" => .Some(.Video)
+        "link" => .Some(.Link)
+        _ => .None
+    }
+}
+
+/// The pieces between spaces, where quotes hold a piece together.
+fn pieces(text: str) -> Vec<mark.Span> {
+    let out: Vec<mark.Span> = []
+    let from: u64 = 0
+    let quoted = false
+    for i in 0..text.len() {
+        let c = text.byte(i)
+        if c == '"' { quoted = !quoted }
+        if c == ' ' && !quoted {
+            if i > from { out.push(mark.Span { from, to: i }) }
+            from = i + 1
+        }
+    }
+    if text.len() > from { out.push(mark.Span { from, to: text.len() }) }
+    out
+}
+
+/// `key:value`, whatever the value says.
+fn typed(piece: str) -> Option<(Word, str)> {
+    let at = piece.find(":") ?? piece.len()
+    if at == piece.len() { return .None }
+    let word = word_of(piece[0..at])?
+    .Some((word, piece[at + 1..].clone().replace("\"", "")))
+}
+
+/// Takes the typed filters that say something out of the text. The last piece may still be written, unless
+/// `done`.
+fn Query.read(mut q: Query, c: app.base.Core, server: Option<model.Id<model.Server>>, done: bool) {
+    let text = q.text.clone()
+    let left = ""
+    let last_end = text.len()
+    let at: u64 = 0
+    for p in pieces(text) {
+        let whole = done || p.to < last_end
+        if whole && typed(text[p.from..p.to].clone()) is .Some((word, value)) && q.take(c, server, word, value) {
+            left.push(text[at..p.from])
+            at = std.num.min(p.to + 1, text.len())
+        }
+    }
+    left.push(text[at..])
+    q.text = left
+}
+
+fn Query.take(mut q: Query, c: app.base.Core, server: Option<model.Id<model.Server>>, word: Word, value: str) -> bool {
+    match word {
+        .From | .Mentions => {
+            let who = called(c, server, value)
+            if who.is_none() { return false }
+            if word is .From { q.from = who } else { q.mentions = who }
+        }
+        .Has => {
+            let .Some(k) = kind_of(value) else { return false }
+            if !q.has.contains(k) { q.has.push(k) }
+        }
+        .Before | .On | .After => {
+            let .Some(day) = lang.read_day(value) else { return false }
+            if word is .Before { q.last = .Some(day - 1) }
+            if word is .After { q.first = .Some(day + 1) }
+            if word is .On {
+                q.first = .Some(day)
+                q.last = .Some(day)
+            }
+        }
+    }
+    true
+}
+
+/// Who this names: by username, otherwise by the name if nobody else has it.
+fn called(c: app.base.Core, server: Option<model.Id<model.Server>>, value: str) -> Option<model.Id<model.User>> {
+    let want = app.base.folded(if value.starts_with("@") { value[1..].clone() } else { value.clone() })
+    if want.is_empty() { return .None }
+    let named: Vec<model.Id<model.User>> = []
+    for id in circle(c, server) {
+        if c.people.get_view(id) is .Some(u) && app.base.folded(u.username) == want { return .Some(id) }
+        if app.base.folded(c.person_in(server, id)) == want { named.push(id) }
+    }
+    if named.len() == 1 { .Some(named[0]) } else { .None }
+}
+
+/// Who can have written there.
+fn circle(c: app.base.Core, server: Option<model.Id<model.Server>>) -> Vec<model.Id<model.User>> {
+    if server is .Some(s) { return c.members_of(s) }
+    let out: Vec<model.Id<model.User>> = []
+    for u in c.people.values_view() { out.push(u.id) }
+    out
+}
+
+/// People whose name fits, the person first when nothing is typed.
+fn suggested(c: app.base.Core, server: Option<model.Id<model.Server>>, value: str) -> Vec<model.Id<model.User>> {
+    let want = app.base.folded(if value.starts_with("@") { value[1..].clone() } else { value.clone() })
+    let found: Vec<(u64, str, model.Id<model.User>)> = []
+    for id in circle(c, server) {
+        let name = app.base.folded(c.person_in(server, id))
+        let user = match c.people.get_view(id) { .Some(u) => app.base.folded(u.username), .None => "" }
+        let rank: u64 = if want.is_empty() { if id == c.me { 0 } else { 1 } } else { std.num.min(app.base.fits(name, want) ?? 9, app.base.fits(user, want) ?? 9) }
+        if rank < 9 { found.push((rank, name, id)) }
+    }
+    found.sort_by { a, b => if a.0 == b.0 { a.1.cmp(b.1) } else { a.0.cmp(b.0) } }
+    let out: Vec<model.Id<model.User>> = []
+    for x in found { if out.len() < PEOPLE { out.push(x.2) } }
+    out
+}

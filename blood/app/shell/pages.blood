@@ -100,7 +100,9 @@ fn official(s: State, mut b: view.Build<Msg>) {
 
 /// The buttons in the header of a conversation, from left to right. Each opens or closes a side pane.
 fn room_tools(s: State, mut b: view.Build<Msg>) {
-    b.part({ move x => Msg.Notify(move x) }) { mut b => app.notify.draw_inbox_button(s.core, mut b) }
+    // On a phone it stands under the list of channels, and here the name needs the room.
+    if !(s.core.shape is .Phone) { b.part({ move x => Msg.Notify(move x) }) { mut b => app.notify.draw_inbox_button(s.core, mut b) } }
+    b.part({ move x => Msg.Search(move x) }) { mut b => app.search.draw_button(s.core, mut b) }
     if s.core.room is .Some(id) { b.part({ move x => Msg.Calls(move x) }) { mut b => app.calls.draw_tools(s.calls, s.core, id, mut b) } }
     b.part({ move x => Msg.Servers(move x) }) { mut b => app.servers.draw_people_button(s.core, mut b) }
     b.part({ move x => Msg.Talks(move x) }) { mut b => app.talks.draw_tools(s.core, mut b) }
@@ -111,7 +113,7 @@ fn side_title(s: State) -> str {
         .Members => lang.servers.MEMBERS
         .Pins => lang.shell.PINS
         .Files => lang.shell.FILES
-        .Search => lang.kit.SEARCH
+        .Search => lang.search.TITLE
         .Inbox => lang.shell.INBOX
         .Profile(_) => lang.shell.PROFILE
         .Chat => lang.shell.CHAT
@@ -139,6 +141,7 @@ fn side_body(s: State, mut b: view.Build<Msg>) {
         .Members => b.part({ move x => Msg.Servers(move x) }) { mut b => app.servers.draw_people(c, mut b) }
         .Profile(id) => b.part({ move x => Msg.People(move x) }) { mut b => app.people.draw_profile(s.people, c, id, mut b) }
         .Inbox => b.part({ move x => Msg.Notify(move x) }) { mut b => app.notify.draw_inbox(s.notify, c, mut b) }
+        .Search => b.part({ move x => Msg.Search(move x) }) { mut b => app.search.draw(s.search, c, mut b) }
         _ => b.el(.Col, "state") { mut b => kit.message(mut b, "info", c.t(lang.shell.MISSING), c.t(lang.shell.MISSING_TEXT)) }
     }
 }
