@@ -194,6 +194,7 @@ pub enum Message.Command {
     Typing { room: Id<Room> }
     /// How many people `@everyone` would call here.
     Crowd { room: Id<Room> }
+    Like(Message.Taste)
 }
 
 /// The message that another one answers. `call` tells its author.
@@ -229,8 +230,20 @@ pub enum Message.Event {
     /// The reader looked at the pins on another device.
     PinsSeen(Id<Room>)
     /// `for_ms` is how long to show it.
-    Typing { room: Id<Room>, user: Id<User>, for_ms: i64 }
+    Typing { room: Id<Room>, user: Id<User>, for_ms: i64, dots: Message.Dots = .Moving }
+    Likes(Message.Taste)
 }
+
+/// What a person chose for conversations on all their devices.
+@derive(Copy, Eq, Show, std.Json)
+pub struct Message.Taste {
+    reactions: bool = true
+    /// How others see that this person writes.
+    dots: Message.Dots = .Moving
+}
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum Message.Dots { Moving, Pulsing, Still }
 
 /// The text as it is stored. A message needs text or a file.
 pub fn Message.clean(text: str, files: u64) -> str fails { Refusal } {

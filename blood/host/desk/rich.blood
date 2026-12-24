@@ -6,6 +6,9 @@ namespace host.desk
 @derive(Copy, Eq, Hash, Show)
 pub struct Env {
     text: kit.Type = .Body
+    /// The size of what people wrote, in thousandths, and that of the text here.
+    read: i64 = 1000
+    grown: i64 = 1000
     strong: bool = false
     ink: kit.Color = .Text
     /// The ink while the pointer is over the control around it.
@@ -22,10 +25,10 @@ pub struct Env {
     zoom: i32 = 1000
 }
 
-/// Size and height of a line under the lens, and the weight.
+/// Size and height of a line, and the weight: under the lens, and as large as the person reads.
 fn Env.font(e: Env) -> (f32, f32, u16) {
     let (size, line, weight) = e.text.font()
-    let part = e.zoom.to_f32() / 1000.0
+    let part = e.zoom.to_f32() / 1000.0 * (e.grown.to_f32() / 1000.0)
     (size.to_f32() * part, line.to_f32() * part, weight)
 }
 

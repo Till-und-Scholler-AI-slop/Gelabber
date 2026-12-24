@@ -1,0 +1,43 @@
+/// Settings, Chat: how messages look here, and what happens while somebody writes.
+namespace lang.chat
+
+pub const TITLE: lang.Text = lang.Text { de: "Chat", en: "Chat" }
+pub const DISPLAY: lang.Text = lang.Text { de: "Nachrichtenanzeige", en: "Message display" }
+pub const ROOMY: lang.Text = lang.Text { de: "Gemütlich", en: "Cozy" }
+pub const ROOMY_TEXT: lang.Text = lang.Text { de: "Mit Bild, und Name und Zeit über dem Text.", en: "With a picture, and the name and time above the text." }
+pub const COMPACT: lang.Text = lang.Text { de: "Kompakt", en: "Compact" }
+pub const COMPACT_TEXT: lang.Text = lang.Text { de: "Zeit, Name und Text in einer Zeile, ohne Bild.", en: "Time, name and text on one line, without a picture." }
+pub const SIZE: lang.Text = lang.Text { de: "Textgröße der Nachrichten", en: "Message text size" }
+pub const SIZE_TEXT: lang.Text = lang.Text { de: "Kommt zur Größe der ganzen App dazu.", en: "Comes on top of the size of the whole app." }
+pub const REACTIONS: lang.Text = lang.Text { de: "Reaktionen", en: "Reactions" }
+pub const SHOW_REACTIONS: lang.Text = lang.Text { de: "Reaktionen anzeigen", en: "Show reactions" }
+pub const SHOW_REACTIONS_TEXT: lang.Text = lang.Text { de: "Wenn aus, kannst du trotzdem reagieren.", en: "When off, you can still react." }
+pub const FAVOURITE: lang.Text = lang.Text { de: "Standardreaktion", en: "Default reaction" }
+pub const FAVOURITE_TEXT: lang.Text = lang.Text { de: "Damit reagierst du, wenn du auf dem Touchscreen zweimal auf eine Nachricht tippst.", en: "You react with it when you tap a message twice on a touch screen." }
+pub const CHANGE: lang.Text = lang.Text { de: "Ändern", en: "Change" }
+pub const TONE: lang.Text = lang.Text { de: "Hautfarbe der Emojis", en: "Skin tone of emoji" }
+pub const TONES: [lang.Text; 6] = [
+    lang.Text { de: "Ohne", en: "Default" }
+    lang.Text { de: "Hell", en: "Light" }
+    lang.Text { de: "Mittelhell", en: "Medium light" }
+    lang.Text { de: "Mittel", en: "Medium" }
+    lang.Text { de: "Mitteldunkel", en: "Medium dark" }
+    lang.Text { de: "Dunkel", en: "Dark" }
+]
+pub const WRITING: lang.Text = lang.Text { de: "Beim Schreiben", en: "While writing" }
+pub const SMILEYS: lang.Text = lang.Text { de: "Smileys wie :) in Emojis umwandeln", en: "Turn smileys like :) into emoji" }
+pub const SMILEYS_TEXT: lang.Text = lang.Text { de: "Beim Senden, für :) :D ;) :( und <3.", en: "When sending, for :) :D ;) :( and <3." }
+pub const DOTS: lang.Text = lang.Text { de: "Meine Tippanzeige", en: "My typing indicator" }
+pub const DOTS_TEXT: lang.Text = lang.Text { de: "So sehen andere, dass du schreibst.", en: "How others see that you are typing." }
+pub const MOVING: lang.Text = lang.Text { de: "Laufende Punkte", en: "Moving dots" }
+pub const PULSING: lang.Text = lang.Text { de: "Pulsieren", en: "Pulse" }
+pub const STILL: lang.Text = lang.Text { de: "Stehende Punkte", en: "Still dots" }
+pub const SPOILERS: lang.Text = lang.Text { de: "Spoiler anzeigen", en: "Show spoilers" }
+pub const ON_CLICK: lang.Text = lang.Text { de: "Beim Anklicken", en: "On click" }
+pub const WHERE_MODERATOR: lang.Text = lang.Text { de: "Auf Servern, die ich moderiere", en: "On servers I moderate" }
+pub const ALWAYS: lang.Text = lang.Text { de: "Immer", en: "Always" }
+pub const TRUSTED: lang.Text = lang.Text { de: "Vertraute Seiten", en: "Trusted sites" }
+pub const TRUSTED_TEXT: lang.Text = lang.Text { de: "Links zu diesen Seiten öffnen sich ohne Rückfrage.", en: "Links to these sites open without a question." }
+pub const NONE_TRUSTED: lang.Text = lang.Text { de: "Noch keine. Beim Öffnen eines Links kannst du seiner Seite vertrauen.", en: "None yet. When you open a link, you can trust its site." }
+
+pub fn forget(l: model.Language, host: str) -> str { match l { .German => "$host nicht mehr vertrauen", .English => "Stop trusting $host" } }

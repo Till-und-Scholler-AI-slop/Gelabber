@@ -1,0 +1,204 @@
+/// What people write, as others see it.
+namespace app.play
+
+/// The app in #allgemein, where Till just wrote `text`.
+fn reads(text: str) -> Play {
+    let s = sample()
+    let _ = s.fake.write(s.till, s.general, text)
+    open(mut s)
+}
+
+/// The newest message.
+fn last_row(p: Play) -> view.Node {
+    let out = view.Node { kind: .Col }
+    last_in(p.app.screen.root, mut out)
+    out
+}
+
+fn last_in(n: view.Node, mut out: view.Node) {
+    if n.kind is .Article { out = n.clone() }
+    for k in n.kids { last_in(k, mut out) }
+}
+
+/// The words of every node of a kind, from the top.
+fn words_of(n: view.Node, kind: view.Kind) -> Vec<str> {
+    let out: Vec<str> = []
+    words_in(n, kind, mut out)
+    out
+}
+
+fn words_in(n: view.Node, kind: view.Kind, mut out: Vec<str>) {
+    if n.kind == kind { out.push(n.words()) }
+    for k in n.kids { words_in(k, kind, mut out) }
+}
+
+fn of_look(n: view.Node, look: str, mut out: Vec<str>) {
+    if n.look == look { out.push(n.words()) }
+    for k in n.kids { of_look(k, look, mut out) }
+}
+
+fn with_look(n: view.Node, look: str) -> Vec<str> {
+    let out: Vec<str> = []
+    of_look(n, look, mut out)
+    out
+}
+
+test "MSG-036 a message shows its formats, also one in another, and a backslash shows a mark as typed" {
+    let m = last_row(reads("**fett** _schräg_ *auch* __unter__ ~~weg~~ `code` **a _b_** \\*nicht\\*"))
+    assert words_of(m, .Strong) == ["fett", "a b"]
+    assert words_of(m, .Em) == ["schräg", "auch", "b"]
+    assert words_of(m, .Under) == ["unter"]
+    assert words_of(m, .Strike) == ["weg"]
+    assert words_of(m, .Code) == ["code"]
+    assert m.words().contains("*nicht*")
+}
+
+test "MSG-037 a code block has colours, reads nothing as a mark, and its button copies the code" {
+    let p = reads("```python\nif 3: # **drei** <@1>\n    return \"x\"\n```")
+    let m = last_row(p)
+    assert with_look(m, "code-word") == ["if ", "return "] && with_look(m, "code-number") == ["3"] && with_look(m, "code-text") == ["\"x\""]
+    assert words_of(m, .Strong).is_empty() && words_of(m, .Mention).is_empty()
+    p.at(control(m, "Code kopieren"), .Press, "")
+    assert p.fake.done.contains(app.base.Fx.Copy { text: "if 3: # **drei** <@1>\n    return \"x\"" })
+}
+
+test "MSG-038 headings, small text, quotes and lists stand as blocks" {
+    let m = last_row(reads("# Eins\n## Zwei\n### Drei\n-# klein\n- a\n  - b\n1. c\n> zitiert\nDanach\n>>> alles\nbis zum Ende"))
+    assert with_look(m, "text-h1") == ["Eins"] && with_look(m, "text-h2") == ["Zwei"] && with_look(m, "text-h3") == ["Drei"]
+    assert with_look(m, "text-small") == ["klein"]
+    assert with_look(m, "quote").len() == 2 && with_look(m, "quote")[0] == "zitiert"
+    assert with_look(m, "bullets").len() >= 2
+}
+
+test "MSG-039 addresses become links, and one that hides its address tells it" {
+    let long = "https://example.org/${letters(100).replace("ä", "x")}"
+    let m = last_row(reads("https://example.org/x <https://example.org/y> [hier](https://example.org/z) <mailto:mail@example.org> javascript:alert(1) $long"))
+    let links: Vec<view.Node> = []
+    links_in(m, mut links)
+    let to: Vec<str> = []
+    for l in links { to.push(l.href.clone()) }
+    assert to == ["https://example.org/x", "https://example.org/y", "https://example.org/z", "mailto:mail@example.org", long]
+    assert links[2].words() == "hier" && links[2].tip() is .Some(t) && t.0.contains("https://example.org/z")
+    assert kit.count(links[4].words()) <= 81 && links[4].words().ends_with("…")
+    assert links[0].tip() is .None && m.words().contains("javascript:alert(1)")
+    // A text that claims another address does not hide where it leads.
+    assert last_row(reads("[bank.example](https://example.org/z)")).words().contains("bank.example (https://example.org/z)")
+}
+
+fn links_in(n: view.Node, mut out: Vec<view.Node>) {
+    if n.kind is .Link && n.look != "message-name" { out.push(n.clone()) }
+    for k in n.kids { links_in(k, mut out) }
+}
+
+test "MSG-041 each spoiler opens by itself, and an answer and a copy keep it hidden" {
+    let p = reads("||Eins|| und ||Zwei||")
+    let first = spoilers(p)
+    assert first == [false, false]
+    p.at(p.app.screen.root.find(.Spoiler, "Spoiler anzeigen"), .Press, "")
+    assert spoilers(p) == [true, false]
+    p.context("und")
+    p.press("Text kopieren")
+    assert !p.fake.done.any({ x => x is .Copy { text } && (text.contains("Eins") || text.contains("Zwei")) })
+    p.context("und")
+    p.press("Antworten")
+    assert p.has("Nicht antworten") && !with_look(p.app.screen.root, "answer-to").any({ x => x.contains("Eins") })
+}
+
+fn spoilers(p: Play) -> Vec<bool> {
+    let out: Vec<bool> = []
+    spoilers_in(p.app.screen.root, mut out)
+    out
+}
+
+fn spoilers_in(n: view.Node, mut out: Vec<bool>) {
+    if n.kind is .Spoiler { out.push(n.has(view.SHOWN)) }
+    for k in n.kids { spoilers_in(k, mut out) }
+}
+
+test "MSG-043 up to 27 emoji and nothing else are large" {
+    let many: Vec<str> = []
+    for _ in 0..27 { many.push("🎉") }
+    assert !with_look(last_row(reads(std.text.join(many, " "))), "text-big").is_empty()
+    many.push("🎉")
+    assert with_look(last_row(reads(std.text.join(many, " "))), "text-big").is_empty()
+    assert with_look(last_row(reads("🎉 ja")), "text-big").is_empty()
+}
+
+test "MSG-229 the key C copies a text with names in place of tokens" {
+    let s = sample()
+    let (till, mira, plans, general) = (s.till, s.mira, s.plans, s.general)
+    let _ = s.fake.write(till, general, "Frag <@${mira.n}> in <#${plans.n}>, **bald**")
+    let p = open(mut s)
+    p.key_on("Frag", "c")
+    assert p.fake.done.contains(app.base.Fx.Copy { text: "Frag @Mira Lang in #pläne, **bald**" }) && p.says("Kopiert.")
+}
+
+test "MSG-130 days, times and names stand where they change, within five minutes a name stands once" {
+    let s = sample()
+    let (till, mira, plans) = (s.till, s.mira, s.plans)
+    let lines: Vec<(model.Id<model.User>, i64)> = [(till, 26 * 60), (till, 60), (till, 56), (till, 50), (mira, 49), (mira, 48)]
+    for (who, before) in lines {
+        s.fake.now_ms = NOW - before * MINUTE
+        let _ = s.fake.write(who, plans, "vor $before")
+    }
+    s.fake.now_ms = NOW
+    let p = open(mut s)
+    p.press("pläne")
+    assert with_look(p.app.screen.root, "day-name") == ["Gestern", "Heute"]
+    assert with_look(p.app.screen.root, "message-name") == ["Till", "Till", "Till", "Mira Lang"]
+    // The one under another's name says its time where the picture would be.
+    assert with_look(p.app.screen.root, "message-late").len() == 2
+    let times: Vec<view.Node> = []
+    times_in(p.app.screen.root, mut times)
+    assert times[0].label.contains("Uhr") && times[0].label.contains(" 20")
+}
+
+fn times_in(n: view.Node, mut out: Vec<view.Node>) {
+    if n.kind is .Time { out.push(n.clone()) }
+    for k in n.kids { times_in(k, mut out) }
+}
+
+test "MSG-128 a conversation reads from the oldest to the newest and says where it begins" {
+    let s = sample()
+    s.fill(120)
+    let p = open(mut s)
+    p.press("pläne")
+    let list = p.app.screen.root.at(p.app.screen.root.find(.Feed, "Nachrichten"))
+    assert list is .Some(n) && !n.words().contains("Hier beginnt")
+    while p.app.s.core.histories.get_view(p.app.s.core.room ?? s.plans) is .Some(h) && h.older {
+        let had = h.rows.len()
+        p.at(p.app.screen.root.find(.Feed, "Nachrichten"), .Older, "")
+        assert p.app.s.core.histories.get_view(s.plans) is .Some(now) && now.rows.len() == std.num.min(had + 50, 120)
+    }
+    let h = p.app.s.core.histories.get_view(s.plans)
+    assert h is .Some(x) && x.rows[0].message.text == "Nachricht 1" && x.rows[119].message.text == "Nachricht 120"
+}
+
+test "MSG-034 the comment on a forwarded message follows it, and its failure is named" {
+    let p = open(mut sample())
+    p.context("Ich bin dabei")
+    p.press("Weiterleiten")
+    p.press("#pläne · Sofa")
+    p.type_into("Kommentar (freiwillig)", "||Seht|| mal")
+    p.fake.refuse_texts = .Some(.Denied(.TooMany))
+    p.press("Weiterleiten")
+    assert p.says("Weitergeleitet, aber ohne den Kommentar.")
+    let n = p.fake.messages.len()
+    assert p.fake.messages[n - 1].forwarded is .Some(_)
+    // The next try sends only the comment.
+    p.fake.refuse_texts = .None
+    p.press("Weiterleiten")
+    assert p.says("Weitergeleitet.")
+    assert p.fake.messages.len() == n + 1 && p.fake.messages[n].text == "||Seht|| mal" && p.fake.messages[n].forwarded is .None
+}
+
+test "MSG-053 a message that calls the person stands out, unless they do not want to hear of it" {
+    let s = sample()
+    let (rafi, till, general) = (s.rafi, s.till, s.general)
+    let _ = s.fake.write(till, general, "Kommst du, <@${rafi.n}>?")
+    let p = open(mut s)
+    assert last_row(p).look.starts_with("message-called")
+    let _ = p.fake.write(till, general, "Oder jemand anders?")
+    p.settle()
+    assert !last_row(p).look.starts_with("message-called")
+}

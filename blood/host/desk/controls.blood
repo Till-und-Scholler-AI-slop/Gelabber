@@ -167,12 +167,14 @@ fn offered(id: u32, e: ui.InputEvent) -> Option<Msg> {
 fn typed(id: u32, many: bool, move e: ui.InputEvent, x: f32, y: f32) -> ui.Reply<Msg> {
     match e.kind {
         .Down { button: .Left, clicks } => .Send(.Edit { id, op: .Click { x: e.x - x, y: e.y - y, extend: e.mods.shift, clicks } })
+        .Down { button: .Right, .. } => .Send(.FieldMenu { id, x: e.rect.x + e.x, y: e.rect.y + e.y })
         .Move => .Send(.Edit { id, op: .DragTo { x: e.x - x, y: e.y - y } })
         .Text { text } => .Send(.Edit { id, op: .Type { text: text.clone(), shift: e.mods.shift } })
         .Composing { text, caret } => .Send(.Edit { id, op: .Preedit { text: text.clone(), caret } })
         .Focus => .Send(.Focus { id })
         .Blur => .Send(.Blur { id })
         .Key { key, .. } => {
+            if key is .F { n: 10 } && e.mods.shift { return .Send(.FieldMenu { id, x: e.rect.x, y: e.rect.y + e.rect.h + 4.0 }) }
             if key is .Enter { return if many && e.mods.shift { .Send(.Edit { id, op: .Type { text: "\n" } }) } else { .Send(.Enter { id }) } }
             if key_edit(key, e.mods) is .Some(op) { .Send(.Edit { id, op: move op }) } else { .Pass }
         }
@@ -269,7 +271,7 @@ fn Desk.panel(d: Desk, n: view.Node, s: kit.Style, up: Ctx, r: ui.Rect, mut v: u
     let low = layer && r.y + r.h >= d.h - 0.5
     let deep = s.shadow.to_f32()
     let a: f32 = if d.dark { 0.3 } else { 0.14 }
-    let scrolls = s.scroll || layer
+    let scrolls = scrolls(n, s)
     let c = if scrolls { Ctx { pane: n.id, ..up } } else { up }
     if d.hides(n) { c.near = c.near || v.hover_within(v.scope_id().child("b")) || opened(n) }
     let st = v.style(ui.Style {
@@ -291,11 +293,21 @@ fn Desk.panel(d: Desk, n: view.Node, s: kit.Style, up: Ctx, r: ui.Rect, mut v: u
         v.key(.End, ui.Mods {}, .ChooseEnd { last: true })
     }
     d.stripe(n, s, r, mut v)
-    let above = if scrolls { d.pane(n.id) } else { 0.0 }
-    let moved = Ctx { y: c.y - above, ..c }
-    d.inside(n, s, moved, mut v)
-    d.nodes_inside(n, s, moved, mut v)
-    if scrolls { d.thumb(r, d.flow.inner.lookup(n.id) ?? 0.0, above, mut v) }
+    if scrolls {
+        // `pkg/ui` puts no box above or left of the one around it, but a row of a list may start higher.
+        let above = d.pane(n.id)
+        let total = std.num.max<f32>(d.flow.inner.lookup(n.id) ?? 0.0, r.h)
+        let l = v.open_list("all", ui.Box { w: .Fixed { pt: r.w }, h: .Fixed { pt: r.h } }, ui.ListAt { first: 0, end: 1, anchor: 0, top: -above, sticky: .None, count: 1 })
+        let row = v.open_stack_ix(1, ui.Box { w: .Fixed { pt: r.w }, h: .Fixed { pt: total } })
+        d.inside(n, s, c, mut v)
+        d.nodes_inside(n, s, c, mut v)
+        v.end(row)
+        v.end(l)
+        d.thumb(r, total, above, mut v)
+    } else {
+        d.inside(n, s, c, mut v)
+        d.nodes_inside(n, s, c, mut v)
+    }
     v.end(g)
     let id = n.id
     let pane = c.pane

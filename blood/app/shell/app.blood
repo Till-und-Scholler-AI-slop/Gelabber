@@ -55,6 +55,11 @@ fn App.show(mut a: App) {
 fn App.want(mut a: App) {
     let wants = std.mem.replace(mut a.s.core.wants, [])
     for w in wants {
+        // The page that an address leads to is drawn only for somebody who is signed in.
+        if w is .Sight { mark } && !(a.s.core.session is .In) && a.screen.root.marked(mark) == 0 {
+            a.s.core.sight(mark)
+            continue
+        }
         let fx: app.base.Fx = match w {
             .Focus { mark } => .Focus { node: a.screen.root.marked(mark) }
             .Sight { mark } => .Sight { node: a.screen.root.marked(mark) }

@@ -24,6 +24,7 @@ pub enum Audit.Action {
     ListingChanged, SafetyChanged, JoinsPaused, JoinsResumed, TemplateAdded, TemplateRenewed, TemplateDeleted, RulesAskedAgain
     BoardCleared, BotAdded, BotChanged, BotToken, BotDeleted, WebhookAdded, WebhookChanged, WebhookToken, WebhookDeleted
     ReactionRemoved, ReactionsCleared
+    MessageDeleted
 }
 
 pub fn Audit.Action.kind(a: Audit.Action) -> Audit.Kind {
@@ -38,7 +39,7 @@ pub fn Audit.Action.kind(a: Audit.Action) -> Audit.Kind {
         | .Transferred | .ListingChanged | .SafetyChanged | .JoinsPaused | .JoinsResumed | .TemplateAdded | .TemplateRenewed
         | .TemplateDeleted | .RulesAskedAgain | .BoardCleared | .BotAdded | .BotChanged | .BotToken | .BotDeleted | .WebhookAdded
         | .WebhookChanged | .WebhookToken | .WebhookDeleted => .Server
-        .ReactionRemoved | .ReactionsCleared => .Messages
+        .ReactionRemoved | .ReactionsCleared | .MessageDeleted => .Messages
     }
 }
 

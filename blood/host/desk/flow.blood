@@ -23,6 +23,8 @@ pub struct Flow {
     /// The lines of a canvas, and the size of the notes under its lens where that is not their own.
     inks: Map<u32, Inked> = Map.new()
     zooms: Map<u32, i32> = Map.new()
+    /// The size of what people wrote, in thousandths.
+    read: i64 = 1000
 }
 
 pub fn Flow.new(looks: Vec<kit.Look>) -> Flow {
@@ -39,7 +41,7 @@ fn Flow.screen(mut f: Flow, root: view.Node, w: f32, h: f32) needs { TextHost } 
     f.zooms.clear()
     f.turn += 1
     f.put(root.id, ui.Rect.new(0.0, 0.0, w, h))
-    let _ = f.place(root, Env {}, w, h)
+    let _ = f.place(root, Env { read: f.read }, w, h)
 }
 
 /// Forgets the paragraphs of nodes that are gone.
@@ -81,6 +83,7 @@ fn Env.enter(up: Env, n: view.Node, s: kit.Style) -> Env {
     if n.kind is .Plane { e.zoom = n.lens().2 }
     if !(s.text is .Inherit) {
         e.text = s.text
+        e.grown = if s.reads { up.read } else { 1000 }
         e.strong = false
     }
     if s.strong { e.strong = true }
