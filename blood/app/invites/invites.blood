@@ -47,7 +47,7 @@ pub fn codes(public: str, text: str) -> Vec<str> {
 pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
     match m {
         .Take { code } => {
-            if s.known.get_view(code) is .Some(k) && k.busy { return }
+            if s.known.get_view(code) is .Some(k) { if k.busy { return } }
             change(mut s, code) { mut k =>
                 k.busy = true
                 k.refused = .None

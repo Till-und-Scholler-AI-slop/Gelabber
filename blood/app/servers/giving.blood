@@ -116,7 +116,7 @@ fn send_to(mut s: State, user: model.Id<model.User>, mut c: app.base.Core) {
     let .Some(i) = s.giving.invite else { return }
     let old: Option<Delivery> = .None
     for d in s.deliveries { if d.to == user && d.code == i.code { old = .Some(d.clone()) } }
-    if old is .Some(d) && !(d.state is .Failed(_)) { return }
+    if old is .Some(d) { if !(d.state is .Failed(_)) { return } }
     s.giving.loose = false
     let key = match old { .Some(d) => d.key.clone(), .None => c.key() }
     s.deliveries.retain { d => d.to != user || d.state is .Going }
