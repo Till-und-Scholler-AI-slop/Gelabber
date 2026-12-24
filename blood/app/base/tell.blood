@@ -33,6 +33,10 @@ pub struct Tell {
     hold_ms: i64 = HOLD_MS
     /// Also while the screen shows where it leads: a message of long ago is nowhere in sight there.
     always: bool = false
+    /// Only the card, without a sound: the place that it is about is muted.
+    still: bool = false
+    /// The person asked for just this. While they want to be left alone, its card still comes, without a sound.
+    promised: bool = false
 }
 
 /// The button that leads to a Live has this tag, with the channel behind it.
