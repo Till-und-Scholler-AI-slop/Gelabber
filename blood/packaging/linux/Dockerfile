@@ -1,6 +1,6 @@
 # Builds the desktop program for every Linux since glibc 2.31:
-#   docker build -t blood-linux-release:0.0.20 -f packaging/linux/Dockerfile tools/linux
-# The start is the same as in tools/linux/Dockerfile and Dockerfile.desk, on an older Debian.
+#   docker build -t blood-linux-release:0.0.20 packaging/linux
+# The start is the same as in deploy/Dockerfile and tools/linux/Dockerfile.desk, on an older Debian.
 FROM debian:bullseye-slim
 ENV VERSION=0.0.20 WGPU=29.0.1.1 DEBIAN=20260901T000000Z
 RUN printf "deb [check-valid-until=no] http://snapshot.debian.org/archive/%s\n" "debian/$DEBIAN bullseye main" "debian-security/$DEBIAN bullseye-security main" > /etc/apt/sources.list; \
