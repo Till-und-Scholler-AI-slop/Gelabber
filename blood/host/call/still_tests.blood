@@ -1,0 +1,32 @@
+/// The still picture that the desktop app makes of the own Live.
+namespace host.call
+
+test "VOX-104 the desktop app makes a small picture of a frame of its Live, with the colours in their places" {
+    provide { media.host.Fake } {
+        let frame = media.host.Devices.frame_new(1920, 1080, .Bgra)?
+        let blue: Vec<u8> = Vec.filled(1920 * 1080 * 4, 20)
+        let i: u64 = 0
+        while i < blue.len() {
+            blue[i] = 220
+            i += 4
+        }
+        media.host.Devices.frame_write(frame, blue)?
+        let .Some(text) = still_of(frame) else { assert false }
+        let jpeg = std.enc.base64_decode_vec(text, .Standard)?
+        assert jpeg.len() <= STILL_BYTES_MOST
+        let p = image.decode(jpeg, image.Caps.default())?
+        assert (p.w, p.h) == (640, 360) && p.pixels[0] < 60 && p.pixels[2] > 180
+        // The frame is given back.
+        assert (try media.host.Devices.frame_size(frame)).is_err()
+    }
+}
+
+test "a Live that is smaller than the still picture keeps its size, and a frame that is gone gives none" {
+    provide { media.host.Fake } {
+        let frame = media.host.Devices.frame_new(320, 200, .Bgra)?
+        let .Some(text) = still_of(frame) else { assert false }
+        let p = image.decode(std.enc.base64_decode_vec(text, .Standard)?, image.Caps.default())?
+        assert (p.w, p.h) == (320, 200)
+        assert still_of(frame) is .None
+    }
+}

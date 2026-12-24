@@ -10,6 +10,7 @@ body { font: 400 .875rem/1.25rem var(--lr-font); background: var(--lr-fill-bg, v
 div, nav, main, aside, section, article, form, ul, li, dialog[open], dialog:popover-open, label { display: flex; flex-direction: column; flex: none; position: relative }
 button, input, textarea, a, svg, img { flex: none }
 img { display: block }
+img[src^="/api/stills/"] { object-fit: cover; background: var(--lr-field) }
 p, h2, time { flex: 0 1 auto; text-align: start; font: inherit; white-space: pre-wrap; overflow-wrap: anywhere }
 ul { list-style: none }
 [role=tab] { display: flex; flex-direction: column }

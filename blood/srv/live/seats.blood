@@ -16,6 +16,8 @@ pub struct Sitting {
     /// When the person last did something, on any of their devices.
     active_ms: i64
     speaks: bool = false
+    /// When the still picture of the Live came, 0 without one.
+    still_ms: i64 = 0
     /// The device was told to go to this channel, and has until then to do it.
     goes: Option<(model.Id<model.Room>, i64)> = .None
 }
@@ -40,6 +42,8 @@ priv enum SeatChange {
     Take { seat: model.Id<model.Seat>, why: model.Call.Why, by_us: bool }
     Go { seat: model.Id<model.Seat>, room: model.Id<model.Room>, until_ms: i64 }
     Status { room: model.Id<model.Room>, text: str }
+    /// Without bytes the seat has no still picture any more.
+    Still { seat: model.Id<model.Seat>, jpeg: Vec<u8>, at_ms: i64 }
     /// For people whose app is closed.
     Push(PushNews)
 }
@@ -57,6 +61,7 @@ pub struct Seats {
     /// The rooms with a call.
     priv running: Map<model.Id<model.Room>, Running> = Map.new()
     priv changes: Vec<SeatChange> = []
+    priv stills: Map<model.Id<model.Seat>, Vec<u8>> = Map.new()
     priv orders: Vec<CallOrder> = []
     /// None while no media thread runs.
     door: Option<media.wire.Door> = .None
@@ -105,7 +110,7 @@ pub fn World.people_in(w: World, room: model.Id<model.Room>) -> Set<model.Id<mod
 /// The running call of a room, as it is told to people who see the room.
 pub fn World.call_in(w: World, room: model.Id<model.Room>) -> Option<model.Call> {
     let .Some(run) = w.seats.running.get_view(room) else { return .None }
-    let sitters: Vec<model.Call.Sitter> = [model.Call.Sitter { seat: s.seat.clone(), state: s.state } for s in w.sittings_in(room) if s.joined_ms.is_some()]
+    let sitters: Vec<model.Call.Sitter> = [sitter_of(s) for s in w.sittings_in(room) if s.joined_ms.is_some()]
     if sitters.is_empty() { .None } else { .Some(model.Call { room, since_ms: run.since_ms, status: w.seats.status_of(room) ?? run.status.clone(), sitters }) }
 }
 
@@ -173,7 +178,7 @@ pub fn World.call_news(mut w: World, n: model.Call.News, now_ms: i64) {
             let runs = w.call_in(seat.room).is_some()
             if s.joined_ms is .None { let _ = w.seats.all.modify(seat.id) { mut s => s.joined_ms = .Some(now_ms) } }
             if runs {
-                w.tell(.Room(seat.room), .Call(.Sits(model.Call.Sitter { seat: seat.clone(), state: s.state })))
+                w.tell(.Room(seat.room), .Call(.Sits(sitter_of(s))))
             } else {
                 let back = w.seats.running.lookup(seat.room) is .Some(r) && r.lost_ms is .Some(at) && now_ms - at <= CALL_LOST_MS
                 if back { let _ = w.seats.running.modify(seat.room) { mut r => r.lost_ms = .None } } else {
@@ -192,9 +197,15 @@ pub fn World.call_news(mut w: World, n: model.Call.News, now_ms: i64) {
         .Changed { seat, now } => {
             let .Some(was) = w.sitting(seat.id) else { return }
             if now.live && !was.state.live { w.seats.changes.push(.Push(.WentLive { room: seat.room, by: seat.user })) }
-            let _ = w.seats.all.modify(seat.id) { mut s => s.state = now }
+            // The still picture goes with the Live.
+            let still_ms = if now.live { was.still_ms } else { 0 }
+            if still_ms == 0 { let _ = w.seats.stills.remove(seat.id) }
+            let _ = w.seats.all.modify(seat.id) { mut s =>
+                s.state = now
+                s.still_ms = still_ms
+            }
             w.note_awake(seat.user, now_ms)
-            w.tell(.Room(seat.room), .Call(.Sits(model.Call.Sitter { seat: seat.clone(), state: now })))
+            w.tell(.Room(seat.room), .Call(.Sits(sitter_of(srv.live.Sitting { state: now, still_ms, ..was }))))
         }
         .Speaks { seat, on } => {
             let _ = w.seats.all.modify(seat.id) { mut s => s.speaks = on }
@@ -211,6 +222,7 @@ pub fn World.tidy_seats(mut w: World, now_ms: i64) {
             w.seats.changes.push(.Take { seat: s.seat.id, why: .Lost, by_us: false })
         } else if s.goes is .Some((_, until)) && now_ms > until { w.take_seat(s.seat.id, .Removed) }
     }
+    w.tidy_stills(now_ms)
     w.seats.running.retain { _, r => r.lost_ms is .None || (r.lost_ms ?? 0) + CALL_LOST_MS >= now_ms }
 }
 
@@ -240,7 +252,12 @@ priv fn settle_seats(mut w: World, now_ms: i64) {
             .Go { seat, room, until_ms } => { let _ = w.seats.all.modify(seat) { mut s => s.goes = .Some((room, until_ms)) } }
             .Push(news) => if !w.pushes.users.is_empty() { w.pushes.news.push(move news) }
             .Status { room, text } => { let _ = w.seats.running.modify(room) { mut r => r.status = text.clone() } }
+            .Still { seat, jpeg, at_ms } => {
+                let _ = w.seats.all.modify(seat) { mut s => s.still_ms = at_ms }
+                if at_ms == 0 { let _ = w.seats.stills.remove(seat) } else { w.seats.stills.insert(seat, move jpeg) }
+            }
             .Take { seat, why, by_us } => {
+                let _ = w.seats.stills.remove(seat)
                 if by_us { w.seats.orders.push(.Remove { seat, why }) }
                 let .Some(gone) = w.seats.all.remove(seat) else { continue }
                 if gone.joined_ms.is_some() { emptied.push((gone.seat.room, why == .Lost)) }

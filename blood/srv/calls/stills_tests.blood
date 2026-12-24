@@ -1,0 +1,71 @@
+namespace srv.calls
+
+priv fn send(mut s: srv.live.Stage, who: Option<srv.live.Actor>, r: srv.live.Request) -> Option<srv.live.Response> needs { sql.Db, std.sys.Clock } fails { model.Refusal } {
+    s.world.act<Option<srv.live.Response>>(.None) { mut w => request(mut w, who, r)? } catch {
+        sql.Error.Connection | sql.Error.Busy | sql.Error.Timeout | sql.Error.UniqueViolation | sql.Error.ForeignKeyViolation | sql.Error.Constraint
+        | sql.Error.Syntax { .. } | sql.Error.NotFound | sql.Error.Decode | sql.Error.Transaction | sql.Error.MigrationMismatch { .. }
+        | sql.Error.Usage | sql.Error.Internal => fail model.Refusal.Broken
+        no => fail no
+    }
+}
+
+priv fn still(mut s: srv.live.Stage, who: Option<srv.live.Actor>, method: srv.live.Method, path: str, body: str = "") -> std.Result<Option<srv.live.Response>, model.Refusal> needs { sql.Db, std.sys.Clock } {
+    try send(mut s, who, srv.live.Request { method, path: "/api/stills/$path", body: body.clone(), length: body.len() })
+}
+
+/// A grey picture as a device sends it.
+priv fn grey(w: u32, h: u32) -> str fails { image.Error } {
+    let pixels: Vec<u8> = Vec.with_capacity(w.to_u64() * h.to_u64() * 4)
+    for _ in 0..w.to_u64() * h.to_u64() { for v in [128u8, 128, 128, 255] { pixels.push(v) } }
+    std.enc.base64_str(image.jpeg_encode_420(image.Image { w, h, pixels }, 70)?, .Standard)
+}
+
+/// The version that everybody hears who sees the room.
+priv fn version(s: srv.live.Stage, who: srv.live.Actor) -> i64 { start(s.world, who).calls[0].sitters[0].still }
+
+test "VOX-104 the picture of a Live comes from its own device, one in ten seconds, and is gone at once when it is taken back" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let (till, rafi, voice) = (s.till.clone(), s.rafi.clone(), s.voice)
+        let seat = sit(mut s, till, voice)?
+        let at = "${seat.id.n}"
+        // Nobody is live yet.
+        assert still(mut s, .Some(till.clone()), .Post, at, grey(640, 360)?) == .Err(.Missing)
+        news(mut s, .Changed { seat: seat.clone(), now: model.Call.State { live: true } })?
+        let _ = s.heard(rafi)?
+        assert still(mut s, .Some(rafi.clone()), .Post, at, grey(640, 360)?) == .Err(.Missing)
+        assert still(mut s, .None, .Post, at, grey(640, 360)?) == .Err(.SignedOut)
+        for wrong in [grey(656, 360)?, "aGFsbG8=", "%%%"] { assert still(mut s, .Some(till.clone()), .Post, at, wrong) == .Err(.File(.NotWhatItSays)) }
+        assert version(s, rafi) == 0
+        assert still(mut s, .Some(till.clone()), .Post, at, grey(640, 360)?) is .Ok(.Some(.Json { status: 200, .. }))
+        let v = version(s, rafi)
+        assert v > 0 && s.heard(rafi)? == [.Call(.Sits(model.Call.Sitter { seat: seat.clone(), state: model.Call.State { live: true }, still: v }))]
+        assert still(mut s, .Some(till.clone()), .Post, at, grey(640, 360)?) is .Err(.TooOften { .. })
+        assert still(mut s, .Some(till.clone()), .Post, at) is .Ok(.Some(_))
+        assert version(s, rafi) == 0 && still(mut s, .Some(rafi.clone()), .Get, "$at.$v") == .Err(.Missing)
+    }
+}
+
+test "VOX-105 whoever may join sees the picture until the Live ends or no newer one comes, and nobody else learns of it" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let (till, rafi, eva, voice) = (s.till.clone(), s.rafi.clone(), s.eva.clone(), s.voice)
+        let seat = sit(mut s, till, voice)?
+        let live = model.Call.State { live: true }
+        news(mut s, .Changed { seat: seat.clone(), now: live })?
+        assert still(mut s, .Some(till.clone()), .Post, "${seat.id.n}", grey(640, 360)?) is .Ok(.Some(_))
+        let path = "${seat.id.n}.${version(s, rafi)}"
+        assert still(mut s, .Some(rafi.clone()), .Get, path) is .Ok(.Some(.Picture { mime, bytes })) && mime == "image/jpeg" && !bytes.is_empty()
+        assert still(mut s, .Some(eva.clone()), .Get, path) == .Err(.Missing) && still(mut s, .None, .Get, path) == .Err(.SignedOut)
+        // The camera goes on or off beside it.
+        news(mut s, .Changed { seat: seat.clone(), now: model.Call.State { camera: true, ..live } })?
+        assert still(mut s, .Some(rafi.clone()), .Get, path) is .Ok(.Some(_))
+        std.sys.Clock.Test.advance(std.time.nanos(121_000_000_000))
+        second(mut s)?
+        assert version(s, rafi) == 0 && still(mut s, .Some(rafi.clone()), .Get, path) == .Err(.Missing)
+        assert still(mut s, .Some(till.clone()), .Post, "${seat.id.n}", grey(360, 640)?) is .Ok(.Some(_))
+        let next = "${seat.id.n}.${version(s, rafi)}"
+        news(mut s, .Changed { seat: seat.clone(), now: model.Call.State {} })?
+        assert version(s, rafi) == 0 && still(mut s, .Some(rafi.clone()), .Get, next) == .Err(.Missing)
+    }
+}

@@ -28,6 +28,7 @@ fn Studio.turn(mut s: Studio, now: i64 = NOW) needs { media.host.Devices, Wall, 
     for w in std.mem.take(mut s.out.wants) {
         match w {
             .Model(_) | .Person => {}
+            .Still { frame } => s.found(.Still { jpeg: still_of(frame) }, now)
             .Camera { n, want } => s.found(.Camera { n, got: try open_camera(want), cameras: cameras() }, now)
             .Screens { n } => s.found(asked(n), now)
             .Screen { n, want, from, known, hears } => s.found(.Screen { n, got: try open_screen(want, from, known, hears) }, now)

@@ -7,6 +7,8 @@ priv struct Timer { tag: str, at_ms: i64 }
 /// The address of the installation the fake server plays.
 pub const PUBLIC: str = "https://chat.example"
 pub struct Fake {
+    /// The next still picture comes too soon after the last one.
+    pub often: bool = false
     now_ms: i64
     people: Vec<Person> = []
     /// Who holds the cookie of the client's browser.
@@ -461,6 +463,11 @@ fn Fake.http(mut f: Fake, path: str, body: str) -> (i64, str) {
     if !f.up { return (0, "") }
     if f.bodies.lookup(path) is .Some(x) { return (200, x) }
     if path.starts_with("/api/") && std.mem.replace(mut f.breaks, .None) is .Some(reference) { return (500, std.json.encode(model.Failure { reference })) }
+    if path.starts_with("/api/stills/") {
+        if std.mem.replace(mut f.often, false) { return no(429, .TooOften { wait_ms: 9_000 }) }
+        f.put_still(std.num.parse_i64(path["/api/stills/".len()..]) ?? 0, if body.is_empty() { 0 } else { f.now_ms })
+        return (200, "{}")
+    }
     if path == "/emoji.txt" { return (200, mark.EMOJI_DATA.clone()) }
     if path.starts_with("/api/files?name=") {
         let made = model.File { id: model.Id<model.File> { n: f.id() }, name: path.replace("/api/files?name=", ""), mime: "application/json", size: body.len().to_i64() }

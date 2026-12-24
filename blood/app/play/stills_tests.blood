@@ -1,0 +1,87 @@
+/// The still picture of a Live for members who are not in the call.
+namespace app.play
+
+fn stills(p: Play) -> Vec<str> {
+    let out: Vec<str> = []
+    gather_stills(p.app.screen.root, mut out)
+    out
+}
+
+fn gather_stills(n: view.Node, mut out: Vec<str>) {
+    if n.kind is .Image && n.href.starts_with("/api/stills/") { out.push(n.href.clone()) }
+    for k in n.kids { gather_stills(k, mut out) }
+}
+
+fn made(p: Play) -> u64 { [o.clone() for o in orders(p) if o is .Still].len() }
+
+/// The version that the server has of our own picture.
+fn kept_still(p: Play) -> i64 {
+    for call in p.fake.calls { for s in call.sitters { if .Some(s.seat.user) == p.fake.me && s.still > 0 { return s.still } } }
+    0
+}
+
+/// The switch in the menu of the own Live.
+fn flip_still(mut p: Play) {
+    if !p.has("Vorschaubild zeigen") { p.press("Dein Live") }
+    p.press("Vorschaubild zeigen")
+    p.press_away()
+}
+
+test "VOX-104 a preview picture goes out with the Live once the person wants that, again each minute, and is taken back at once" {
+    let p = joined(sample(), begin_wide())
+    p.press("Live gehen")
+    assert made(p) == 0 && kept_still(p) == 0
+    flip_still(mut p)
+    let first = kept_still(p)
+    assert made(p) == 1 && first > 0
+    p.wait(59_000)
+    assert made(p) == 1
+    p.wait(2_000)
+    assert made(p) == 2 && kept_still(p) > first
+    flip_still(mut p)
+    assert kept_still(p) == 0
+    p.wait(61_000)
+    assert made(p) == 2
+}
+
+test "VOX-104 another source brings another picture, also when the server wants a pause first" {
+    let p = joined(sample(), begin_wide())
+    p.press("Live gehen")
+    flip_still(mut p)
+    let first = kept_still(p)
+    p.wait(1_000)
+    p.fake.often = true
+    p.press("Dein Live")
+    p.press("Etwas anderes zeigen")
+    assert made(p) == 2 && kept_still(p) == first
+    p.wait(10_500)
+    assert made(p) == 3 && kept_still(p) > first
+}
+
+test "VOX-105 the picture stands in the header, on the overview and in the list of channels for who may join, and goes with the Live" {
+    let s = sample()
+    let (mira, room) = (s.mira, s.lounge)
+    s.fake.sit(mira, room, model.Call.State { live: true })
+    let p = Play.start(move s.fake, begin_wide())
+    assert stills(p).is_empty()
+    let seat = p.fake.calls[0].sitters[0].seat.id.n
+    p.fake.put_still(seat, 7)
+    p.settle()
+    assert stills(p) == ["/api/stills/$seat.7", "/api/stills/$seat.7"]
+    p.press("Übersicht")
+    assert p.says("Gerade live") && stills(p).len() == 2
+    p.fake.put_still(seat, 8)
+    p.settle()
+    assert stills(p) == ["/api/stills/$seat.8", "/api/stills/$seat.8"]
+    p.fake.stand_up(mira, room)
+    p.settle()
+    assert stills(p).is_empty() && !p.says("Gerade live")
+}
+
+test "VOX-106 the tile of the own Live says that members see a preview" {
+    let p = joined(sample(), begin_wide())
+    p.press("Live gehen")
+    assert !p.says("Vorschau sichtbar für Mitglieder")
+    flip_still(mut p)
+    assert p.says("Vorschau sichtbar für Mitglieder")
+}

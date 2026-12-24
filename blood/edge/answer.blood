@@ -43,6 +43,14 @@ priv fn reply(mut e: Edge, i: u64, r: srv.live.Response) needs { std.sys.Fs, std
             e.peers[i].mode = next_mode(e.peers[i])
         }
         .Page(p) => text_page(mut e, i, p)
+        .Picture { mime, bytes } => {
+            start(mut e, i, 200)
+            field(mut e.peers[i].tx, "Content-Type", mime)
+            field(mut e.peers[i].tx, "Cache-Control", "no-store")
+            finish(mut e, i, bytes.len())
+            if !e.peers[i].head_only { e.peers[i].tx.push_bytes(bytes) }
+            e.peers[i].mode = next_mode(e.peers[i])
+        }
         // `srv.app` waits for jobs itself.
         .Later(_) => refuse(mut e, i, .Broken)
     }

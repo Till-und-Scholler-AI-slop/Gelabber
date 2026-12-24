@@ -194,6 +194,12 @@ fn more_button(s: State, c: app.base.Core, x: app.base.Shot, mut b: view.Build<M
 fn own_live(c: app.base.Core, mut b: view.Build<Msg>) {
     let .Some(now) = c.calls.pictures.live.shot else { return }
     b.el(.Row, "shot-foot") { mut b =>
+        if c.calls.pictures.look.still {
+            b.el(.Row, "shot-shown") { mut b =>
+                kit.icon(mut b, "eye", 16)
+                b.words(.Para, "shot-shown-words", c.t(lang.watching.STILL_SHOWN))
+            }
+        }
         // Of all programs together nobody expects that they play something now.
         let program = c.calls.setup.system.live().name.clone()
         let silent = now.sound is .On && c.calls.pictures.live.silent && !program.is_empty()
@@ -246,6 +252,7 @@ fn screen(c: app.base.Core, mut b: view.Build<Msg>) {
         kit.menu_item(mut b, "screen", c.t(lang.pictures.LIVE_SWITCH), false, Msg.Scene(.LiveSwitch))
         kit.menu_row(mut b, kit.Item { icon: "ears", label: c.t(lang.pictures.LIVE_SOUND), on: .Some(wants_sound(c)) }, Msg.Scene(.LiveSound))
         kit.menu_row(mut b, kit.Item { icon: "eye", label: c.t(lang.pictures.LIVE_SHARP), on: .Some(p.look.sharp) }, Msg.Scene(.LiveSharp))
+        kit.menu_row(mut b, kit.Item { icon: "eye", label: c.t(lang.watching.STILL), on: .Some(p.look.still) }, Msg.Scene(.Flip(.Still)))
         kit.menu_line(mut b)
         live_hears_rows(c, mut b)
         kit.menu_row(mut b, kit.Item { icon: "close", label: c.t(lang.pictures.END), danger: true, keys: c.key_name(c.combo("l", true)) }, Msg.Scene(.LiveEnd))

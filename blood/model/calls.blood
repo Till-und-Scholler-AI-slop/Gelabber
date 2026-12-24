@@ -113,7 +113,13 @@ pub struct Call.State {
 
 /// Somebody in a call, as everybody knows them who sees the room.
 @derive(Eq, Show, std.Json)
-pub struct Call.Sitter { seat: Seat, state: Call.State = Call.State {} }
+pub struct Call.Sitter {
+    seat: Seat
+    state: Call.State = Call.State {}
+    /// Which still picture of their Live there is now, 0 for none. Whoever may join gets it under
+    /// `/api/stills/<seat>.<still>`.
+    still: i64 = 0
+}
 
 /// A running call from outside. Nobody sits in a call that is over.
 @derive(Eq, Show, std.Json)

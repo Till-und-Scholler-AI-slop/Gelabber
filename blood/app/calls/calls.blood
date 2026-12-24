@@ -36,6 +36,8 @@ pub struct State {
     /// Somebody watches, and the host keeps the screen on. That lasts a moment longer.
     lit: bool = false
     light: bool = false
+    /// The seat whose Live has a still picture for everybody who may join.
+    still: Option<model.Id<model.Seat>> = .None
     /// What a moderator took from us on the server of our call: the voice, the hearing.
     barred: model.Call.State = model.Call.State {}
     /// The dialog that tests the microphone is open.

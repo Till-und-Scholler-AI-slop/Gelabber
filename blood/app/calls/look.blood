@@ -21,6 +21,15 @@ fn own_looks() -> Vec<kit.Look> { [
 
     kit.Look { name: "airing", is: kit.Style { row: true, h: .Px(40), gap: 8, align: .Center } }
     kit.Look { name: "airing-strip", is: kit.Style { row: true, w: .Fill, h: .Px(48), pad: kit.sides(16, 0), gap: 8, align: .Center, bg: .Panel } }
+    kit.Look { name: "airing-still", is: kit.Style { w: .Px(48), h: .Px(27), radius: .Sm } }
+    kit.Look { name: "lives", is: kit.Style { w: .Fill, max_w: 768, pad: kit.Pad { t: 24, r: 24, b: 0, l: 24 }, gap: 8 } }
+    kit.Look { name: "lives-title", is: kit.Style { w: .Fill, text: .Head, ink: .Text } }
+    kit.Look { name: "lives-list", is: kit.Style { w: .Fill, gap: 8 } }
+    kit.Look { name: "lives-room", is: kit.Style { w: .Fill, text: .Small, ink: .Muted, cut: true } }
+    kit.Look { name: "live-card", is: kit.Style { row: true, w: .Fill, pad: kit.all(12), gap: 12, align: .Center, radius: .Lg, line: .Line } }
+    kit.Look { name: "live-still", is: kit.Style { w: .Px(128), h: .Px(72), radius: .Md } }
+    kit.Look { name: "live-blank", is: kit.Style { w: .Px(128), h: .Px(72), radius: .Md, bg: .Field, align: .Center, justify: .Center } }
+    kit.Look { name: "live-words", is: kit.Style { w: .Fill, gap: 4 } }
     kit.Look { name: "airing-words", is: kit.Style { max_w: 280, text: .Small, cut: true } }
     kit.Look { name: "airing-more", is: kit.Style { text: .Small, ink: .Muted } }
 
@@ -109,6 +118,8 @@ fn own_looks() -> Vec<kit.Look> { [
     kit.Look { name: "shot-numbers", is: kit.Style { row: true, pin: .BottomEnd, roomy: 480 } }
     kit.Look { name: "shot-tools", is: kit.Style { row: true, gap: 4, bg: .Raised, radius: .Lg, pin: .TopEnd, reveal: true } }
     kit.Look { name: "shot-foot", is: kit.Style { row: true, gap: 8, align: .Center, pin: .BottomEnd } }
+    kit.Look { name: "shot-shown", is: kit.Style { row: true, pad: kit.sides(8, 4), gap: 4, align: .Center, radius: .Lg, bg: .Scrim, ink: .OnMedia, text: .Small } }
+    kit.Look { name: "shot-shown-words", is: kit.Style { text: .Small, cut: true, roomy: 480 } }
     kit.Look { name: "shot-fact", is: kit.Style { pad: kit.sides(8, 4), radius: .Lg, bg: .Scrim, ink: .OnMedia, text: .Small } }
     kit.Look { name: "call-enter", is: kit.Style { w: .Fill, gap: 8, align: .Center } }
     kit.Look { name: "call-hint", is: kit.Style { text: .Body, ink: .Muted, center: true } }
@@ -136,6 +147,7 @@ fn own_looks() -> Vec<kit.Look> { [
     kit.Look { name: "sitter-live", is: kit.Style { text: .Small, strong: true, ink: .LiveText } }
     kit.Look { name: "sitters-faces", is: kit.Style { row: true, wrap: true, w: .Fill, pad: kit.Pad { t: 0, r: 8, b: 4, l: 32 } } }
     kit.Look { name: "sitter-face", is: kit.Style { row: true, radius: .Full, hover: kit.OVER, pressed: kit.DOWN } }
+    kit.Look { name: "sitter-still", is: kit.Style { w: .Px(128), h: .Px(72), radius: .Md } }
     kit.Look { name: "sitters", is: kit.Style { w: .Fill, pad: kit.Pad { t: 0, r: 8, b: 4, l: 32 } } }
     kit.Look { name: "sitter", is: kit.Style { row: true, w: .Fill, h: .Px(28), gap: 8, align: .Center, radius: .Md, ink: .Muted, hover: kit.OVER, pressed: kit.DOWN } }
     kit.Look { name: "sitter-loud", is: kit.Style { row: true, w: .Fill, h: .Px(28), gap: 8, align: .Center, radius: .Md, ink: .SuccessText, hover: kit.OVER, pressed: kit.DOWN } }

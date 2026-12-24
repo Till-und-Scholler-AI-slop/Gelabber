@@ -116,6 +116,21 @@ everywhere(it => {
     assert.deepEqual(await lit(), ['screen off', 'screen off'])
   })
 
+  it('VOX-104 the browser makes a still picture of the Live, at most 640 wide and 100 KiB', {}, async page => {
+    await page.goto(`${ORIGIN}/base.css`)
+    const still = await page.evaluate(async () => {
+      const { pictures } = await import('/pictures.js')
+      return new Promise(done => {
+        const mine = pictures(t => { if ('Still' in t) done(t.Still.jpeg) }, {})
+        mine.orders.Live({ want: { sound: false, lines: 1080, rate: 30 }, pick: true }).then(() => mine.orders.Still())
+      })
+    })
+    const jpeg = Buffer.from(still, 'base64')
+    assert.ok(jpeg.length > 500 && jpeg.length <= 102_400, String(jpeg.length))
+    const size = await page.evaluate(async text => { const img = new Image(); img.src = `data:image/jpeg;base64,${text}`; await img.decode(); return [img.naturalWidth, img.naturalHeight] }, still)
+    assert.deepEqual(size, [640, 360])
+  })
+
   it('VOX-123 a browser that plays nothing before a press is told of, and the press starts the pictures', {}, async page => {
     await scene(page, 'talk')
     const told = await page.evaluate(async () => {

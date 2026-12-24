@@ -50,6 +50,8 @@ pub enum Response {
     /// A picture from elsewhere that we only hand on. The browser may keep it for an hour.
     Picture { mime: str, bytes: Vec<u8> }
     Page(Page)
+    /// Bytes that nothing between us and the client may keep.
+    Picture { mime: str, bytes: Vec<u8> }
     /// As in `Answer`.
     Later(jobs.Job)
 }

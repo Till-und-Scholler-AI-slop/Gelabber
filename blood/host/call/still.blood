@@ -1,0 +1,41 @@
+/// The still picture of the own Live, which members see who are not in the call.
+namespace host.call
+
+const STILL_SIDE: u64 = 640
+const STILL_BYTES_MOST: u64 = 102_400
+
+/// A frame as a JPEG in base64, or `.None` when there is none small enough. It drops the frame.
+fn still_of(frame: u32) -> Option<str> needs { media.host.Devices } {
+    defer media.host.Devices.frame_drop(frame)
+    let read = try read_frame(frame)
+    let .Ok(whole) = move read else { return .None }
+    let side = std.num.max(whole.w, whole.h).to_u64()
+    let part = if side <= STILL_SIDE { move whole } else {
+        let small = try image.resize(whole, least_one(whole.w.to_u64() * STILL_SIDE / side), least_one(whole.h.to_u64() * STILL_SIDE / side))
+        let .Ok(p) = move small else { return .None }
+        move p
+    }
+    // A screen full of fine text needs more bytes than a film.
+    for quality in [80u32, 60, 40, 20] {
+        let packed = try image.jpeg_encode_420(part, quality)
+        if packed is .Ok(jpeg) && jpeg.len() <= STILL_BYTES_MOST { return .Some(std.enc.base64_str(jpeg, .Standard)) }
+    }
+    .None
+}
+
+fn least_one(n: u64) -> u32 { std.num.max(1u64, n).to_u32() }
+
+fn read_frame(frame: u32) -> image.Image needs { media.host.Devices } fails { media.host.Trouble } {
+    let (w, h) = media.host.Devices.frame_size(frame)?
+    let pixels: Vec<u8> = Vec.filled(w.to_u64() * h.to_u64() * 4, 0)
+    media.host.Devices.frame_read(frame, false, mut pixels)?
+    let i: u64 = 0
+    while i + 3 < pixels.len() {
+        let blue = pixels[i]
+        pixels[i] = pixels[i + 2]
+        pixels[i + 2] = blue
+        pixels[i + 3] = 255
+        i += 4
+    }
+    image.Image { w, h, pixels }
+}

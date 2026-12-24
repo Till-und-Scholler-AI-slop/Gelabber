@@ -122,6 +122,7 @@ fn Fake.engine(mut f: Fake, o: app.base.CallOrder) {
         .Live { want, pick } => f.take_live(want, pick)
         .Devices { .. } => f.out.push(.Call(.Devices { devices: f.plugged.clone() }))
         // The tests read these from `done`.
+        .Still => if f.live.is_some() { f.out.push(.Call(.Still { jpeg: "/9j/" })) }
         .Watch { .. } | .Prefer { .. } | .Reload { .. } | .Look { .. } => {}
         .Tune { .. } | .Talk { .. } | .Chime { .. } | .RetryFilter | .StartSound | .StartPictures | .Test { .. } | .Record { .. } | .Replay { .. } | .ForgetTape => {}
         .Set { muted, deafened } => {
@@ -164,6 +165,12 @@ fn Fake.shows(mut f: Fake, seat: model.Seat, source: media.wire.Source, on: bool
             f.seat_down(seat, if source is .Camera { model.Call.State { camera: on, ..s.state } } else { model.Call.State { live: on, ..s.state } })
         }
     }
+}
+
+/// The still picture of somebody's Live comes, goes with 0, or is a newer one.
+pub fn Fake.put_still(mut f: Fake, seat: i64, still: i64) {
+    for call in mut f.calls { for s in mut call.sitters { if s.seat.id.n == seat { s.still = still } } }
+    for call in f.calls.clone() { for s in call.sitters { if s.seat.id.n == seat { f.tell(.Call(.Sits(s.clone()))) } } }
 }
 
 /// The number of somebody's seat in our call, or 0.

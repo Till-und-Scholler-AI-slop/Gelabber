@@ -66,6 +66,7 @@ fn arranged(o: host.call.Order) -> Option<str> {
         .Prefer { seat, keep } => "the Live of seat $seat gives up ${std.text.show(keep)}"
         .Reload { seat, source } => "ask anew for ${std.text.show(source)} of seat $seat"
         .Look { settings } => "pictures: ${std.text.show(settings)}"
+        .Still => "a still picture of the Live"
     }
     .Some("call $turn: $does")
 }
@@ -81,6 +82,7 @@ fn learned(n: host.call.News) -> Option<str> {
         .Cameras { cameras } => "${cameras.len()} cameras"
         .Trouble { what, how, why } => "${std.text.show(what)} is ${std.text.show(how)}: $why"
         .Speaks { .. } | .Gauge { .. } => return .None
+        .Still { jpeg } => "a still picture of ${jpeg.len()} bytes"
         other => std.text.show(other)
     }
     .Some("call ${n.turn} says: $says")

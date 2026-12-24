@@ -426,6 +426,7 @@ fn hear_pictures(mut s: State, news: app.base.News, mut c: app.base.Core) {
         _ => {}
     }
     hear_view(mut s, news, mut c)
+    hear_still(mut s, news, mut c)
     follow(mut s, mut c)
 }
 

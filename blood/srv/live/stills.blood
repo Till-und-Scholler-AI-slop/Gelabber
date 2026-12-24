@@ -1,0 +1,26 @@
+/// Still pictures of Lives, for members who are not in the call. This is memory only.
+namespace srv.live
+
+/// Without a newer one a picture lasts so long.
+priv const STILL_LASTS_MS: i64 = 120_000
+
+/// What everybody hears about a seat who sees the room.
+priv fn sitter_of(s: Sitting) -> model.Call.Sitter { model.Call.Sitter { seat: s.seat.clone(), state: s.state, still: s.still_ms } }
+
+/// Shows a newer picture of the Live of a seat, or none any more when it has no bytes.
+pub fn World.put_still(mut w: World, s: Sitting, move jpeg: Vec<u8>, now_ms: i64) {
+    let still_ms = if jpeg.is_empty() { 0 } else { now_ms }
+    if still_ms == s.still_ms { return }
+    w.tell(.Room(s.seat.room), .Call(.Sits(sitter_of(Sitting { still_ms, ..s.clone() }))))
+    w.seats.changes.push(.Still { seat: s.seat.id, jpeg: move jpeg, at_ms: still_ms })
+}
+
+/// The picture with this version, while it is the newest one.
+pub fn World.still_of(w: World, s: Sitting, version: i64) -> Option<Vec<u8>> {
+    if version == 0 || s.still_ms != version { .None } else { w.seats.stills.get_cloned(s.seat.id) }
+}
+
+/// Takes away what was not renewed.
+priv fn World.tidy_stills(mut w: World, now_ms: i64) {
+    for s in w.sittings() { if s.still_ms > 0 && now_ms - s.still_ms > STILL_LASTS_MS { w.put_still(s, [], now_ms) } }
+}

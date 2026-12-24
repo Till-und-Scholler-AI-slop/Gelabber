@@ -69,7 +69,7 @@ fn video_section() -> app.base.Section {
     app.base.Section {
         key: VIDEO.clone(), title: lang.pictures.VIDEO, icon: "camera", group: lang.settings.GROUP_APP, rank: 241
         holds: [
-            lang.pictures.CAMERA, lang.pictures.BACKGROUND, lang.pictures.PREVIEW_ALWAYS, lang.pictures.LINES, lang.pictures.RATE, lang.pictures.LIVE_TITLE, lang.pictures.LIVE_SHARP, lang.pictures.LIVE_SOUND
+            lang.pictures.CAMERA, lang.pictures.BACKGROUND, lang.pictures.PREVIEW_ALWAYS, lang.pictures.LINES, lang.pictures.RATE, lang.pictures.LIVE_TITLE, lang.pictures.LIVE_SHARP, lang.pictures.LIVE_SOUND, lang.watching.STILL
             lang.pictures.WATCH_NEW, lang.pictures.HIDE_OWN, lang.pictures.ONLY_PICTURES, lang.pictures.UPLOAD, lang.pictures.CODEC, lang.pictures.SOFTWARE, lang.pictures.RESET
         ]
     }
@@ -132,6 +132,7 @@ fn live_settings(c: app.base.Core, key: u64, mut b: view.Build<Msg>) {
     kit.switch(mut b, kit.Switch { label: c.t(lang.pictures.LIVE_SHARP), hint: c.t(if look.sharp { lang.pictures.SHARP_ON } else { lang.pictures.SHARP_OFF }), on: look.sharp }, Msg.Scene(.LiveSharp))
     kit.switch(mut b, kit.Switch { label: c.t(lang.pictures.LIVE_SOUND), hint: c.t(lang.pictures.SOUND_HINT), on: wants_sound(c) }, Msg.Scene(.LiveSound))
     live_hears(c, mut b)
+    still_switch(c, mut b)
 }
 
 fn draw_video(s: State, c: app.base.Core, mut b: view.Build<Msg>) {

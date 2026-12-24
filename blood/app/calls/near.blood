@@ -35,6 +35,7 @@ pub fn draw_airing(c: app.base.Core, mut b: view.Build<Msg>) {
     let first = all[0].clone()
     let words = lang.pictures.is_live(c.language, [if u == c.me { "" } else { c.person(u) } for u in first.people], c.room_name(first.room))
     b.enter(view.Node { kind: .Section, look: if c.shape is .Phone { "airing-strip" } else { "airing" }, label: c.t(lang.pictures.AIRING), key: 41 })
+    for p in c.present(first.room.id) { if p.user == first.people[0] { draw_still(c, first.room, p, "airing-still", mut b) } }
     kit.live(mut b)
     b.words(.Para, "airing-words", words)
     if all.len() > 1 { b.words(.Para, "airing-more", "+${all.len() - 1}") }

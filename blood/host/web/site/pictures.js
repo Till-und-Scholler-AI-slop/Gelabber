@@ -5,6 +5,7 @@ const NO = { NotFoundError: 'NotFound', DevicesNotFoundError: 'NotFound', NotAll
 // From this width on a box gets the large picture.
 const LARGE = 400
 const FIRST_PICTURE = 5000
+const STILL_SIDE = 640, STILL_BYTES = 102_400
 
 const track = stream => stream.getVideoTracks()[0]
 const shut = stream => { for (const t of stream?.getTracks() ?? []) { t.onended = null; t.stop() } }
@@ -204,9 +205,34 @@ export function pictures(tell, synthetic) {
     liveTold()
   }
 
+  // ---- the still picture ---------------------------------------------------------------------
+  // For members outside the call. JPEG knows no size, so the quality goes down until it fits.
+  async function Still() {
+    const mine = live
+    if (!mine) return
+    const video = mine.stream && Object.assign(document.createElement('video'), { muted: true, playsInline: true, srcObject: new MediaStream([track(mine.stream)]) })
+    try {
+      if (video) await Promise.race([video.play(), new Promise((_, no) => setTimeout(() => no(Error('no picture')), FIRST_PICTURE))])
+      const { width, height } = video ? { width: video.videoWidth, height: video.videoHeight } : mine.shows
+      const part = Math.min(1, STILL_SIDE / Math.max(width, height))
+      const canvas = Object.assign(document.createElement('canvas'), { width: Math.max(1, Math.floor(width * part)), height: Math.max(1, Math.floor(height * part)) })
+      const pen = canvas.getContext('2d')
+      if (video) pen.drawImage(video, 0, 0, canvas.width, canvas.height)
+      else { pen.fillStyle = '#3b6ea5'; pen.fillRect(0, 0, canvas.width, canvas.height); pen.fillStyle = '#f2c14e'; pen.fillRect(40, 40, 200, 120) }
+      for (const quality of [.8, .6, .4, .2]) {
+        const jpeg = await new Promise(done => canvas.toBlob(done, 'image/jpeg', quality))
+        if (!jpeg || jpeg.size > STILL_BYTES) continue
+        const text = await new Promise(done => { const r = new FileReader(); r.onload = () => done(r.result); r.readAsDataURL(jpeg) })
+        if (live === mine) tell({ Still: { jpeg: text.slice(text.indexOf(',') + 1) } })
+        return
+      }
+    } catch { /* The next minute brings another one. */ } finally { if (video) video.srcObject = null }
+  }
+
   return {
     look,
     orders: {
+      Still,
       Camera, Live,
       Watch({ seats }) { watched = seats; ask() },
       StartPictures() { for (const el of shown.keys()) { const video = el.querySelector('video'); if (video) play(video) } },

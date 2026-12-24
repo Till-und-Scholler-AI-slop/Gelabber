@@ -191,6 +191,7 @@ fn sitters(c: app.base.Core, room: model.Room, people: Vec<app.base.Present>, mu
     b.enter(view.Node { kind: .List, look: "sitters", label: c.t(lang.calls.PEOPLE) })
     for p in people {
         b.enter(view.Node { kind: .Item, look: "call-item", key: key_of(p), label: described(c, p) })
+        draw_still(c, room, p, "sitter-still", mut b)
         enter_person(c, p, IN_LIST, if p.speaks { "sitter-loud" } else { "sitter" }, mut b)
         let name = c.person(p.user)
         kit.avatar(mut b, name, p.user.n, 20)

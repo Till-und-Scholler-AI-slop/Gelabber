@@ -98,6 +98,9 @@ pub enum CallOrder {
     Prefer { seat: u16, keep: media.wire.Keep }
     /// Asks for a picture anew that does not come.
     Reload { seat: u16, source: media.wire.Source }
+    /// Makes one small picture of what our Live shows now and answers with `CallTold.Still`. Without a Live, or
+    /// when it does not work, nothing comes.
+    Still
     /// How pictures are sent and shown, for this call and the next ones.
     Look { settings: model.Picture.Settings }
 }
@@ -161,6 +164,8 @@ pub enum CallTold {
     Health { health: model.Call.Health }
     /// Every `model.CALL_PICTURES_EVERY_MS` while we are live or `numbers` is on. Our own have the seat 0.
     Pictures { flows: Vec<model.Call.Flow> }
+    /// A JPEG of at most 640 pixels a side and 100 KiB, in base64.
+    Still { jpeg: str }
     /// The Lives that are held back now, all of them.
     Limits { limits: Vec<model.Call.Limited> }
     Devices { devices: CallDevices }
