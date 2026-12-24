@@ -27,6 +27,8 @@ const T_HIDDEN: u32 = 8
 const T_COMPOSING: u32 = 16
 const T_EMOJI: u32 = 32
 const T_SPOILER: u32 = 64
+/// Words that a search found.
+const T_MARK: u32 = 128
 
 /// A stretch of text that is a control of its own.
 pub struct Live { id: u32, href: str, name: str }
@@ -122,7 +124,7 @@ fn Rich.gather(mut r: Rich, n: view.Node, e: Env, m: Mark) {
     for kid in n.kids {
         match kid.kind {
             .Run => r.add(e, kid.text, m)
-            .Strong => r.gather(kid, e, Mark { bold: true, ..m })
+            .Strong => r.gather(kid, e, Mark { bold: true, tag: if kid.look == "hit-mark" { m.tag | T_MARK } else { m.tag }, ..m })
             .Em => r.gather(kid, e, Mark { italic: true, ..m })
             .Strike => r.gather(kid, e, Mark { strike: true, ..m })
             .Code => r.gather(kid, e, Mark { tag: m.tag | T_CODE, ..m })

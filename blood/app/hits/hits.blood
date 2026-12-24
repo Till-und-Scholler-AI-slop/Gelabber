@@ -1,0 +1,65 @@
+/// A message as one row of a list: who, when, where, and how it begins. A press opens it.
+namespace app.hits
+
+/// A row shows this many bytes of a message.
+const MOST: u64 = 240
+/// With this much before the first marked word.
+const BEFORE: u64 = 60
+
+/// `text` is plain, `marks` are parts of it. `place` is empty where all rows are of one place.
+pub struct Line { room: model.Id<model.Room>, id: model.Id<model.Message>, author: model.Id<model.User>, made_ms: i64, text: str, place: str = "", marks: Vec<mark.Span> = [] }
+
+pub fn Line.of(c: app.base.Core, m: model.Message, place: str) -> Line {
+    Line { room: m.room, id: m.id, author: m.author, made_ms: m.made_ms, text: c.line_of(m), place: place.clone() }
+}
+
+pub fn looks() -> Vec<kit.Look> { [
+    // A side pane is narrow, so the name and the time stand over the text.
+    kit.Look { name: "hit", is: kit.Style { w: .Fill, pad: kit.sides(8, 6), gap: 2, radius: .Md, text: .Body, ink: .Text, hover: kit.OVER, pressed: kit.DOWN } }
+    kit.Look { name: "hit-head", is: kit.Style { row: true, w: .Fill, gap: 8, align: .Center } }
+    kit.Look { name: "hit-name", is: kit.Style { text: .Label, strong: true, ink: .Text, cut: true } }
+    kit.Look { name: "hit-place", is: kit.Style { w: .Fill, text: .Small, ink: .Muted, cut: true } }
+    kit.Look { name: "hit-text", is: kit.Style { w: .Fill, text: .Body, ink: .Text } }
+    kit.Look { name: "hit-mark", is: kit.Style { bg: .TintAccent, ink: .AccentText } }
+] }
+
+pub fn row<Msg: std.Storable>(mut b: view.Build<Msg>, c: app.base.Core, l: Line, move open: Msg) {
+    let server: Option<model.Id<model.Server>> = match c.room_at(l.room) { .Some(r) => r.server, .None => .None }
+    let (who, when) = (c.person_in(server, l.author), c.soon(l.made_ms))
+    let (text, marks) = part(l.text, l.marks)
+    let on = b.on(.Press, move open)
+    b.enter(view.Node { kind: .Button, look: "hit", key: view.mix(l.id.n.to_u64(), 13) | 1, label: if l.place.is_empty() { "$who, $when: $text" } else { "$who, ${l.place}, $when: $text" }, on: [on] })
+    b.enter(view.Node { kind: .Row, look: "hit-head" })
+    b.words(.Para, "hit-name", who)
+    b.enter(view.Node { kind: .Time, look: "message-time", label: lang.Moment.at(l.made_ms, c.zone_min).full(c.language) })
+    b.run(when)
+    b.leave()
+    b.leave()
+    if !l.place.is_empty() { b.words(.Para, "hit-place", l.place) }
+    b.enter(view.Node { kind: .Para, look: "hit-text" })
+    let at: u64 = 0
+    for m in marks {
+        if m.from > at { b.run(text[at..m.from]) }
+        b.words(.Strong, "hit-mark", text[m.from..m.to])
+        at = m.to
+    }
+    if at < text.len() { b.run(text[at..]) }
+    b.leave()
+    b.leave()
+}
+
+/// The part of a long text that shows the first marked word, with the marks inside of it.
+fn part(all: str, marks: Vec<mark.Span>) -> (str, Vec<mark.Span>) {
+    let start: u64 = 0
+    if !marks.is_empty() && marks[0].from > MOST / 2 {
+        start = all.floor_char_boundary(marks[0].from - BEFORE)
+        // Better at the beginning of a word, if one is near.
+        let word = all.find_from(" ", start) ?? all.len()
+        if word < marks[0].from { start = word + 1 }
+    }
+    let end = if all.len() - start <= MOST { all.len() } else { all.floor_char_boundary(start + MOST) }
+    let front = if start > 0 { "…" } else { "" }
+    let out: Vec<mark.Span> = []
+    for m in marks { if m.from >= start && m.to <= end { out.push(mark.Span { from: m.from - start + front.len(), to: m.to - start + front.len() }) } }
+    ("$front${all[start..end]}${if end < all.len() { "…" } else { "" }}", out)
+}
