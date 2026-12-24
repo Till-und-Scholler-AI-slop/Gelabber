@@ -266,3 +266,16 @@ test "a file that waited too long in the composer goes up again and is sent" {
     assert p.has("Bild mein see.png")
     assert p.app.s.messages.outgoing.is_empty()
 }
+
+test "a message that left the loaded pages and comes back otherwise is drawn anew" {
+    let old = model.Message { id: model.Id<model.Message> { n: 7 }, room: model.Id<model.Room> { n: 1 }, author: model.Id<model.User> { n: 2 }, text: "alt", made_ms: NOW }
+    let new = model.Message { text: "neu", ..old.clone() }
+    let h = app.base.History {}
+    h.put(old.clone())
+    let before = h.rows[0].rev
+    h.page(.Newest, [], false, false)
+    h.put(new.clone())
+    assert h.rows[0].rev != before
+    h.put(old.clone())
+    assert h.rows[0].rev == before
+}
