@@ -129,7 +129,7 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
         .Entry(id) => c.go(.Settings { of: .Operator, section: "${at(c).0}-$id" })
         .Visit { section, id } => c.go(.Settings { of: .Operator, section: "$section-$id" })
         .ReportsAbout(id) => c.visit("/operator/reports?find=${id.n}")
-        .Talk { room, message } => c.seek(room, message)
+        .Talk { room, message } => c.open_message(room, message)
         .Do(cmd) => ask(mut c, move cmd)
         .Begin(act) => begin(mut s, act, mut c)
         .Change(x) => change(mut s, x, mut c)

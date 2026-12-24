@@ -54,7 +54,7 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
             let server: Option<model.Id<model.Server>> = match s.flags { .Some(f) => .Some(f.server), .None => .None }
             if server is .Some(x) { load(mut s, x, mut c) }
         }
-        .Go { room, message } => c.seek(room, message)
+        .Go { room, message } => c.open_message(room, message)
         .Done(flag) => c.ask(.Report(.Handled { flag, remove: false }))
         .Drop(flag) => c.ask(.Report(.Handled { flag, remove: true }))
         .Dismiss(notice) => c.ask(.Report(.Dismiss { notice }))

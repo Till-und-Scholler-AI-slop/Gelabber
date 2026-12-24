@@ -13,6 +13,7 @@ const MAIN: Style = Style { bg: .Accent, ink: .OnAccent, hover: FILLED, pressed:
 const QUIET: Style = Style { line: .Outline, hover: OVER, pressed: DOWN, selected: Paint { bg: .Selected, ink: .Text }, ..BUTTON }
 const BARE: Style = Style { ink: .Muted, hover: Paint { bg: .Hover, ink: .Text }, pressed: DOWN, selected: Paint { bg: .Hover, ink: .Text }, ..BUTTON }
 const DANGER: Style = Style { bg: .Danger, ink: .OnDanger, hover: FILLED, pressed: FILLED_DOWN, ..BUTTON }
+const OFF: Style = Style { bg: .TintDanger, ink: .DangerText, hover: FILLED, pressed: FILLED_DOWN, ..BUTTON }
 const SQUARE: Style = Style { w: .Px(36), pad: all(0), ..BARE }
 const AVATAR: Style = Style { row: true, w: .Px(32), h: .Px(32), align: .Center, justify: .Center, radius: .Full, text: .Label, strong: true, ink: .Text }
 const ITEM: Style = Style { row: true, w: .Fill, min_h: 28, pad: sides(8, 4), gap: 8, align: .Center, radius: .Md, text: .Label, ink: .Text, hover: OVER, pressed: DOWN }
@@ -76,6 +77,9 @@ fn plain() -> Vec<Look> { [
     Look { name: "icon-button-danger", is: Style { w: .Px(36), pad: all(0), ..DANGER } }
     Look { name: "main-sm", is: Style { h: .Px(28), pad: sides(8, 0), ..MAIN } }
 
+    Look { name: "icon-button-off", is: Style { w: .Px(36), pad: all(0), ..OFF } }
+    Look { name: "off", is: OFF }
+
     Look { name: "form", is: Style { w: .Fill, gap: 16 } }
     Look { name: "field", is: Style { w: .Fill, gap: 4 } }
     Look { name: "field-label", is: Style { text: .Label, ink: .Text } }
@@ -116,7 +120,7 @@ fn plain() -> Vec<Look> { [
     Look { name: "tabs-frame", is: Style { w: .Fill } }
     Look { name: "tabs", is: Style { row: true, w: .Fill, h: .Px(36), gap: 16 } }
     Look { name: "tab", is: Style { h: .Px(36), ink: .Muted, text: .Label, hover: Paint { ink: .Text }, selected: Paint { ink: .AccentText } } }
-    Look { name: "tab-words", is: Style { row: true, h: .Fill, gap: 4, align: .Center, pad: sides(4, 0) } }
+    Look { name: "tab-words", is: Style { row: true, h: .Px(34), gap: 4, align: .Center, pad: sides(4, 0) } }
     Look { name: "tab-count", is: Style { text: .Small } }
     Look { name: "tab-line", is: Style { w: .Fill, h: .Px(2) } }
     Look { name: "tab-line-on", is: Style { w: .Fill, h: .Px(2), bg: .AccentText, radius: .Full } }

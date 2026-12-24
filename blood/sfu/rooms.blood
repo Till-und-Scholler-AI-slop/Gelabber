@@ -22,6 +22,9 @@ priv const MS: u64 = 1_000_000
 pub const HELLO_WITHIN: u64 = 10 * SECOND
 /// How long a seat waits for its client to come back.
 pub const COMES_BACK_WITHIN: u64 = 5 * SECOND
+/// Clients say every four seconds that they are there. A connection without a word for this long is
+/// gone, also when nobody closed it.
+pub const SILENT_MOST: u64 = 15 * SECOND
 /// How often `on_time` looks after the calls.
 priv const TICK: u64 = 100 * MS
 priv const SPEAKS_FOR: u64 = 600 * MS
@@ -32,6 +35,7 @@ priv struct Client {
     opened: u64
     ordered: media.wire.InOrder
     sent: u32 = 0
+    heard: u64
 }
 
 priv struct Member {
@@ -46,6 +50,7 @@ priv struct Member {
     deafened: bool = false
     camera: Option<media.wire.Offer> = .None
     live: Option<media.wire.Offer> = .None
+    shows: Vec<media.wire.Codec> = []
     speaks: bool = false
     loud_at: u64 = 0
     voice: Voice = Voice {}
@@ -123,7 +128,7 @@ pub fn Rooms.close_all(mut r: Rooms, now_ns: u64, mut out: Vec<Out>) {
 /// A connection is there. Its first object has to be a `Hello`.
 pub fn Rooms.opened(mut r: Rooms, line: Line, now_ns: u64) {
     if r.lines.is_empty() && r.by_seat.is_empty() { r.next_tick = now_ns + TICK }
-    r.lines.insert(line, Client { opened: now_ns, ordered: media.wire.InOrder.new() })
+    r.lines.insert(line, Client { opened: now_ns, heard: now_ns, ordered: media.wire.InOrder.new() })
 }
 
 /// A connection is gone. The seat waits a while for the next one.
@@ -153,7 +158,10 @@ pub fn Rooms.control(mut r: Rooms, line: Line, object: [u8], now_ns: u64, mut ou
     let .Some(h) = media.wire.Header.read(object) else { return }
     if !r.lines.contains(line) || h.kind != .Control { return }
     let ready: Vec<std.bytes.Bytes> = []
-    let _ = r.lines.modify(line) { mut c => ready = c.ordered.put(h.seq, object) }
+    let _ = r.lines.modify(line) { mut c =>
+        c.heard = now_ns
+        ready = c.ordered.put(h.seq, object)
+    }
     for o in ready {
         if !r.lines.contains(line) { return }
         if media.wire.read_control<media.wire.ToServer>(o.view_of()) is .Some(m) { r.heard(line, m, now_ns, mut out) }
@@ -168,6 +176,7 @@ fn Rooms.heard(mut r: Rooms, line: Line, m: media.wire.ToServer, now_ns: u64, mu
     let .Some(i) = r.member(line) else { return }
     match m {
         .Hello { .. } => ()
+        .Here => r.say(line, .Here, mut out)
         .Set { muted, deafened } => {
             if r.members[i].muted == muted && r.members[i].deafened == deafened { return }
             r.members[i].muted = muted
@@ -178,6 +187,13 @@ fn Rooms.heard(mut r: Rooms, line: Line, m: media.wire.ToServer, now_ns: u64, mu
         .Share { source, offer } => {
             let may = if source is .Camera { r.members[i].rights.camera } else { r.members[i].rights.live }
             r.share(i, source, if may { offer } else { .None }, now_ns, mut out)
+        }
+        .Shows { codecs } => {
+            let known: Vec<media.wire.Codec> = []
+            for c in codecs { if !known.contains(c) { known.push(c) } }
+            if known == r.members[i].shows { return }
+            r.members[i].shows = move known
+            r.changed(i, mut out)
         }
         .Want { seat, source, size } => r.want(i, Watched { seat, source }, size, now_ns, mut out)
         .Missing { seat, permille } => if r.find(i, seat) is .Some(s) {
@@ -307,7 +323,7 @@ fn Rooms.leave(mut r: Rooms, i: u64, why: model.Call.Why, now_ns: u64, mut out: 
 fn Rooms.person(r: Rooms, i: u64) -> media.wire.Person {
     media.wire.Person {
         seat: r.members[i].seat, user: r.members[i].who.user, muted: r.members[i].muted, deafened: r.members[i].deafened
-        speaks: r.members[i].speaks, camera: r.members[i].camera, live: r.members[i].live
+        speaks: r.members[i].speaks, camera: r.members[i].camera, live: r.members[i].live, shows: r.members[i].shows.clone()
     }
 }
 
@@ -357,6 +373,12 @@ pub fn Rooms.on_time(mut r: Rooms, now_ns: u64, mut out: Vec<Out>) {
     let late: Vec<Line> = []
     r.lines.for_each() { line, c => if c.member is .None && now_ns >= c.opened + HELLO_WITHIN { late.push(line) } }
     for line in late { r.bye(line, .Ticket, mut out) }
+    let silent: Vec<Line> = []
+    r.lines.for_each() { line, c => if now_ns >= c.heard + SILENT_MOST { silent.push(line) } }
+    for line in silent {
+        out.push(.Close { line })
+        r.closed(line, now_ns)
+    }
     for i in r.by_seat.values() {
         if r.members[i].alone_since is .Some(t) && now_ns >= t + COMES_BACK_WITHIN {
             r.leave(i, .Lost, now_ns, mut out)

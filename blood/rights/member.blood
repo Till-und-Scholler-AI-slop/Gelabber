@@ -26,6 +26,8 @@ pub struct Server {
     closed: bool = false
     /// Members accept rules before they take part.
     has_rules: bool = false
+    /// The voice channel for people who are away.
+    away: Option<model.Id<model.Room>> = .None
     /// How long a new member only reads.
     wait_ms: i64 = 0
     /// How old an account has to be before it takes part.

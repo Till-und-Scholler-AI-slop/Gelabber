@@ -1,0 +1,75 @@
+/// The short sounds of a call. They follow from what changed on the screen since the last look, so that
+/// it does not matter who said it. One look rings at most once, and what somebody does themselves comes
+/// before what others do.
+namespace app.calls
+
+/// Somebody who has just come switches things on; that is no news for this long.
+const SETTLES_MS: i64 = 2_000
+const VIEWERS_EVERY_MS: i64 = 2_000
+
+/// A call as it was at the last look.
+struct Heard {
+    room: model.Id<model.Room>
+    mine: model.Call.State
+    others: Vec<Other>
+}
+
+struct Other { user: model.Id<model.User>, state: model.Call.State, came_ms: i64 }
+
+fn seen(c: app.base.Core, room: model.Id<model.Room>, last: Option<Heard>) -> Heard {
+    let mine = model.Call.State {}
+    let others: Vec<Other> = []
+    for p in c.present(room) {
+        if p.user == c.me {
+            mine = p.state
+            continue
+        }
+        let came = c.now_ms
+        if last is .Some(l) { for o in l.others { if o.user == p.user { came = o.came_ms } } }
+        others.push(Other { user: p.user, state: p.state, came_ms: came })
+    }
+    Heard { room, mine, others: move others }
+}
+
+/// Rings for what changed in the call since the last look.
+fn listen(mut s: State, mut c: app.base.Core) {
+    let .Some(h) = c.calls.here else {
+        s.heard = .None
+        return
+    }
+    if !(h.reach is .In) || c.calls.going.is_some() { return }
+    let last = std.mem.replace(mut s.heard, .None)
+    if last is .Some(l) && l.room != h.seat.room { last = .None }
+    let now = seen(c, h.seat.room, last)
+    let cue = if last is .Some(l) { change(l, now, c.now_ms) } else { Option.Some(model.Voice.Cue.Joined) }
+    s.heard = .Some(move now)
+    if cue is .Some(x) { c.ring(x) }
+}
+
+fn change(old: Heard, new: Heard, now_ms: i64) -> Option<model.Voice.Cue> {
+    let a = old.mine
+    let b = new.mine
+    if a.deafened != b.deafened { return .Some(if b.deafened { .Deafened } else { .Undeafened }) }
+    if a.muted != b.muted { return .Some(if b.muted { .Muted } else { .Unmuted }) }
+    if a.live != b.live { return .Some(if b.live { .LiveOn } else { .LiveOff }) }
+    if a.camera != b.camera { return .Some(if b.camera { .CameraOn } else { .CameraOff }) }
+    for o in new.others { if !(old.others.any { x => x.user == o.user }) { return .Some(.OtherJoined) } }
+    for o in old.others { if !(new.others.any { x => x.user == o.user }) { return .Some(.OtherLeft) } }
+    let out: Option<model.Voice.Cue> = .None
+    for o in new.others {
+        if now_ms < o.came_ms + SETTLES_MS { continue }
+        for x in old.others {
+            if x.user != o.user { continue }
+            if x.state.live != o.state.live { return .Some(if o.state.live { .LiveOn } else { .LiveOff }) }
+            if x.state.muted != o.state.muted { out = .Some(if o.state.muted { .OtherMuted } else { .OtherUnmuted }) }
+        }
+    }
+    out
+}
+
+/// Somebody begins or stops to watch our Live.
+pub fn viewer(mut s: State, came: bool, mut c: app.base.Core) {
+    if c.now_ms < s.viewed_ms + VIEWERS_EVERY_MS { return }
+    s.viewed_ms = c.now_ms
+    c.ring(if came { .ViewerCame } else { .ViewerWent })
+}

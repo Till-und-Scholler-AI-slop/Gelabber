@@ -46,6 +46,7 @@ pub enum Command {
     Server(Server.Command)
     Invite(Invite.Command)
     Message(Message.Command)
+    Call(Call.Command)
     Role(Role.Command)
     Member(Member.Command)
     Safety(Safety.Command)
@@ -66,6 +67,7 @@ pub enum Reply {
     Server(Server.Reply)
     Invite(Invite.Reply)
     Message(Message.Reply)
+    Call(Call.Reply)
     Role(Role.Reply)
     Member(Member.Reply)
     Safety(Safety.Reply)
@@ -84,6 +86,7 @@ pub enum Event {
     Account(Account.Event)
     Server(Server.Event)
     Message(Message.Event)
+    Call(Call.Event)
     Report(Report.Event)
     Notify(Notify.Event)
     Contact(Contact.Event)
@@ -99,6 +102,7 @@ pub struct Start {
     public: str = ""
     accounts: Account.Start
     servers: Server.Start
+    calls: Call.Start = Call.Start {}
     notify: Notify.Start = Notify.Start {}
     contact: Contact.Start = Contact.Start {}
     look: Look.Doc = Look.Doc {}
@@ -159,6 +163,7 @@ pub enum Field {
     Reason
     End
     Note
+    Limit
     Setting(Setting)
     Theme
 }

@@ -94,6 +94,20 @@ pub fn World.joins(mut w: World, rights: model.Call.Rights, up: Pipe, down: Pipe
     i
 }
 
+/// The media server dies without a word and starts anew. It knows nobody.
+pub fn World.restarts(mut w: World) needs { quic.Native, std.sys.Random } fails { quic.Error, std.sys.IoError } {
+    std.mem.replace(mut w.node, media.edge.Node.new(test_certificate(), media.wire.Signer.with_key([4, 5, 6]), server_address())?).close()
+}
+
+/// Gives person `i` a new seat, as the main server does for a client that needs a ticket.
+pub fn World.renews(mut w: World, i: u64) needs { quic.Native, opus.Native, media.host.Devices } fails { quic.Error, opus.Error } {
+    let seat = model.Seat { id: model.Id<model.Seat> { n: w.people[i].seat.id.n + 1_000 }, room: w.people[i].seat.room, user: w.people[i].seat.user }
+    let ticket = w.node.ticket(seat, model.Call.Rights {}, w.now_ns)
+    w.people[i].seat = seat
+    let join = model.Call.Join { ticket, udp: 443, hashes: [], certificates: std.bytes.to_str(test_certificate().cert_pem.view_of()) ?? "" }
+    w.people[i].client.renew(join, media.client.Address { local_main: address(i, .Main), local_sound: address(i, .Sound), server: server_address() }, w.now_ns)?
+}
+
 pub fn World.set_pipes(mut w: World, i: u64, up: Pipe, down: Pipe) {
     w.people[i].up = up
     w.people[i].down = down

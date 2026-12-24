@@ -1,0 +1,34 @@
+namespace call
+
+test "VOX-218 every event of a call has a sound of its own, short, without a click at its end, and loud enough to be heard" {
+    let all: Vec<Vec<f32>> = []
+    for c in model.VOICE_CUES {
+        let pcm = cue(c)
+        let peak: f32 = 0.0
+        for x in pcm { peak = std.f32.max(peak, x.abs()) }
+        assert peak > 0.1 && peak < 0.4
+        // At most 1.6 s, and what happens with every sentence is much shorter.
+        assert pcm.len() > 960 && pcm.len() <= 76_800
+        if c is .KeyDown | .KeyUp { assert pcm.len() < 16_000 }
+        assert pcm[pcm.len() - 1].abs() < 0.001
+        for other in all { assert other != pcm }
+        all.push(move pcm)
+    }
+    assert all.len() == 18
+}
+
+test "VOX-220 a new sound of the program cuts the one before" {
+    provide { opus.Native } {
+        let e = Engine.alone(0)?
+        defer e.close()
+        let out = Vec.filled(2 * dsp.BLOCK, 0.0f32)
+        e.chime(Vec.filled(4_800, 0.5f32))
+        for k in 0i64..5 { e.play(mut out, k * 10_000) }
+        assert e.chimes() && dsp.rms(out) > 0.4
+        e.chime(Vec.filled(960, 0.1f32))
+        for k in 5i64..7 { e.play(mut out, k * 10_000) }
+        assert !e.chimes()
+        for k in 7i64..9 { e.play(mut out, k * 10_000) }
+        assert dsp.rms(out) < 0.01
+    }
+}

@@ -3,6 +3,8 @@
 // `view/node.blood` and nothing about the app. What fingers and pointers do beyond a click is in `hands.js`.
 import { hands } from './hands.js'
 
+import { calls } from './call.js'
+
 // By `Kind.code`.
 const TAGS = [
   '', '', 'div', 'div', 'nav', 'main', 'aside', 'section',
@@ -10,11 +12,11 @@ const TAGS = [
   'strong', 'em', 's', 'code', 'a', 'button', 'button', 'img', 'time',
   'svg', 'button', 'img', 'video', 'form', 'input', 'textarea', 'label',
   'dialog', 'dialog', 'div', 'div',
-  'button', 'button', 'div', 'button', 'div', 'button', 'input', 'div', 'div', 'dialog',
+  'button', 'button', 'div', 'button', 'div', 'button', 'input', 'div', 'div', 'dialog', 'div',
 ]
 const FEED = 8, LINK = 20, MENTION = 21, SPOILER = 22, EMOJI = 23, TIME = 24, ICON = 25, BUTTON = 26, IMAGE = 27,
   VIDEO = 28, FORM = 29, FIELD = 30, AREA = 31, PICK = 32, DIALOG = 33, MENU = 34, STATUS = 35, ALERT = 36,
-  SWITCH = 37, CHECK = 38, GROUP = 39, RADIO = 40, TABS = 41, TAB = 42, SLIDER = 43, PROGRESS = 44, GRIP = 45, POPOVER = 46
+  SWITCH = 37, CHECK = 38, GROUP = 39, RADIO = 40, TABS = 41, TAB = 42, SLIDER = 43, PROGRESS = 44, GRIP = 45, POPOVER = 46, STREAM = 47
 const ROLES = { [FEED]: 'feed', [MENU]: 'menu', [STATUS]: 'status', [ALERT]: 'alert', [SWITCH]: 'switch', [CHECK]: 'checkbox', [GROUP]: 'radiogroup',
   [RADIO]: 'radio', [TABS]: 'tablist', [TAB]: 'tab', [PROGRESS]: 'progressbar', [GRIP]: 'separator' }
 // By the place in `EVENTS`.
@@ -223,7 +225,7 @@ export async function start(root, wasm, { carry = {}, begin = {} } = {}) {
         }
         case 7: attr(el, 'class', 1, str()); break
         case 8: flags(el, u32(), el._fresh); break
-        case 9: { const s = str(); if (el._kind === LINK) attr(el, 'href', s, s); else el.src = s; break }
+        case 9: { const s = str(); if (el._kind === LINK) attr(el, 'href', s, s); else if (el._kind === STREAM) el.dataset.stream = s; else el.src = s; break }
         case 10: label(el, str()); break
         case 11: el._hint = str(); hinted(el); break
         case 12: {
@@ -246,8 +248,11 @@ export async function start(root, wasm, { carry = {}, begin = {} } = {}) {
   function size(el, w, h) {
     if (el._kind === FEED) { el._more = [w, h]; return }
     if (el._kind === IMAGE || el._kind === VIDEO || el._kind === ICON || el._kind === EMOJI) { attr(el, 'width', 1, w); attr(el, 'height', 1, h) }
-    // A picture keeps its own size, everything else follows the size that the person chose.
-    if (el._kind !== IMAGE && el._kind !== VIDEO) { el.style.width = `${w / 16}rem`; if (h) el.style.height = `${h / 16}rem`; else el.style.minWidth = el.style.width }
+    // A picture keeps its own size, everything else follows the size that the person chose. A fixed size is the least size too.
+    if (el._kind !== IMAGE && el._kind !== VIDEO) {
+      el.style.width = el.style.minWidth = `${w / 16}rem`
+      if (h) el.style.height = el.style.minHeight = `${h / 16}rem`
+    }
   }
 
   function forget(el) {
@@ -257,6 +262,30 @@ export async function start(root, wasm, { carry = {}, begin = {} } = {}) {
 
   // Browsers without `field-sizing` need help with the height of a text area.
   const grow = el => { if (el._kind === AREA && !CSS.supports('field-sizing', 'content')) { el.style.height = 'auto'; el.style.height = `${el.scrollHeight}px` } }
+
+  // ---- tiles -------------------------------------------------------------------------------
+  // The browser's half of `kit.tile_fit`: columns and width of boxes of 16 to 9 that fill `el` best.
+  function fit(el) {
+    const s = getComputedStyle(el), gap = parseFloat(s.columnGap) || 0, n = el.childElementCount
+    const w = el.clientWidth - parseFloat(s.paddingLeft) - parseFloat(s.paddingRight), h = el.clientHeight - parseFloat(s.paddingTop) - parseFloat(s.paddingBottom)
+    // Without a height of its own: as many in a row as stay readable.
+    const free = s.getPropertyValue('--by-width')
+    let best = 0
+    for (let cols = 1; cols <= Math.min(5, n); cols++) {
+      const rows = Math.ceil(n / cols)
+      const across = (w - (cols - 1) * gap) / cols
+      if (free) { if (cols === 1 || across >= 160) best = across; continue }
+      best = Math.max(best, Math.min((w - (cols - 1) * gap) / cols, (h - (rows - 1) * gap) / rows * 16 / 9))
+    }
+    el.style.setProperty('--tile', `${Math.floor(best * 100) / 100}px`)
+  }
+  const boxes = new ResizeObserver(all => { for (const { target } of all) fit(target) })
+  function tiles() {
+    for (const el of root.querySelectorAll('[class$="-tiles"]')) {
+      if (!el._fits) { el._fits = true; boxes.observe(el) }
+      if (el._count !== el.childElementCount) { el._count = el.childElementCount; fit(el) }
+    }
+  }
 
   // ---- layers ------------------------------------------------------------------------------
   function show(el) {
@@ -395,11 +424,14 @@ export async function start(root, wasm, { carry = {}, begin = {} } = {}) {
     if (!n) return
     const held = new Map(feeds().map(f => [f, anchor(f)])), was = before()
     if (n > 1) apply(take((p, size) => x.app_patch(handle, p, size)))
+    tiles()
+    theCall.look(root.querySelectorAll('[data-stream]'))
     for (const f of feeds()) { hold(f, held.get(f)); away(f); ask(f) }
-    sight()
     refocus(was)
     const fx = JSON.parse(text.decode(take((p, size) => x.app_effects(handle, p, size))))
     for (const f of fx) { const [name] = typeof f === 'string' ? [f] : Object.keys(f); effects[name](f[name] ?? {}) }
+    // Only now the lists stand where the client wants them.
+    sight()
   }
   const here = () => location.pathname + location.search + location.hash
   const tell = message => turn(() => { const [p, n] = put(JSON.stringify(message)); return x.app_input(handle, Date.now(), p, n) })
@@ -420,6 +452,7 @@ export async function start(root, wasm, { carry = {}, begin = {} } = {}) {
   const asks = { dark: matchMedia('(prefers-color-scheme: dark)'), strong: matchMedia('(prefers-contrast: more)'), still: matchMedia('(prefers-reduced-motion: reduce)'), coarse: matchMedia('(pointer: coarse)') }
   const wishes = () => Object.fromEntries(Object.entries(asks).map(([name, m]) => [name, m.matches]))
   const hang = () => { if (socket) { socket.onopen = socket.onclose = socket.onmessage = null; socket.close(); socket = null } }
+  const theCall = calls(tell)
   const effects = {
     Open() {
       hang()
@@ -487,12 +520,15 @@ export async function start(root, wasm, { carry = {}, begin = {} } = {}) {
     Focus({ node }) { const el = nodes[node]; if (usable(el)) { el.focus(); el.scrollIntoView({ block: 'nearest' }) } },
     Near({ node }) { nodes[node]?.scrollIntoView({ block: 'nearest' }) },
     Visit({ href }) { window.open(href, '_blank', 'noopener') },
-    Sight({ node }) {
+    Sight({ node, still }) {
       const el = nodes[node]
       if (!el?.isConnected) return
       const f = el.closest('[role=feed]')
       if (f) f._stay = false
       el.scrollIntoView({ block: f ? 'center' : 'start' })
+      // What the client believes about the end of the list is open again.
+      if (f) { seen.newest = undefined; scrolled(f) }
+      if (still) return
       const goal = el.matches(FOCUSABLE) ? el : el.querySelector('article') ?? el.querySelector('h2')
       if (goal) { goal.tabIndex = goal.tabIndex < 0 ? -1 : 0; goal.focus({ preventScroll: true }) }
       el.classList.remove('seen'); void el.offsetWidth; el.classList.add('seen')
@@ -508,6 +544,7 @@ export async function start(root, wasm, { carry = {}, begin = {} } = {}) {
     Leave({ to }) { if (history.state?.from === to) history.back(); else if (to !== here()) history.pushState({ from: here() }, '', to) },
     Write() { root.querySelector('main textarea')?.focus({ preventScroll: true }) },
     Reload() { location.reload() },
+    Call: theCall.order,
     ...carry,
   }
 
@@ -598,7 +635,8 @@ export async function start(root, wasm, { carry = {}, begin = {} } = {}) {
   function shortcut(e) {
     if (!(e.ctrlKey || e.metaKey || e.altKey || e.key.length > 1) || /^(Control|Shift|Alt|Meta|Tab|Enter|Arrow.*)$/.test(e.key) && !(e.ctrlKey || e.metaKey || e.altKey)) return false
     // With Alt a Mac types other letters, so the key itself counts there.
-    const key = e.altKey && /^Key[A-Z]$/.test(e.code) && !/^[a-z]$/i.test(e.key) ? e.code[3].toLowerCase() : e.key.length === 1 ? e.key.toLowerCase() : e.key
+    // A German one has Y where others have Z, and only what it writes tells.
+    const key = e.metaKey && e.altKey && /^Key[A-Z]$/.test(e.code) && !/^[a-z]$/i.test(e.key) ? e.key === '\u00a5' ? 'y' : e.code[3].toLowerCase() : e.key.length === 1 ? e.key.toLowerCase() : e.key
     let used = false
     turn(() => { const [p, n] = put(JSON.stringify({ key, ctrl: e.ctrlKey, meta: e.metaKey, alt: e.altKey, shift: e.shiftKey, repeat: e.repeat, typing: writes(e.target) })); const len = x.app_key(handle, Date.now(), p, n); used = len > 0; return len })
     return used
@@ -701,7 +739,7 @@ export async function start(root, wasm, { carry = {}, begin = {} } = {}) {
   const [p, n] = put(JSON.stringify({
     // As far as a number goes in JSON.
     seed: Number(crypto.getRandomValues(new BigUint64Array(1))[0] >> 11n),
-    now_ms: Date.now(), zone_min: -new Date().getTimezoneOffset(), width: wide(), ...wishes(), language: navigator.languages.find(l => /^(de|en)/i.test(l)) ?? navigator.language, saved, path: here(), system, browser: true, dropper: 'EyeDropper' in window, ...begin,
+    now_ms: Date.now(), zone_min: -new Date().getTimezoneOffset(), width: wide(), ...wishes(), language: navigator.languages.find(l => /^(de|en)/i.test(l)) ?? navigator.language, saved, path: here(), system, browser: true, dropper: 'EyeDropper' in window, screens: !!navigator.mediaDevices?.getDisplayMedia, ...begin,
   }))
   hands({ root, act, wants, context: (target, at) => context(target, at), opened: () => !!root.querySelector(LAYERS) })
   const handle = x.app_begin(p, n)

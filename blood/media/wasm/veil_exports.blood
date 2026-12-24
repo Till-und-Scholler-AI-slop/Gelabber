@@ -1,0 +1,74 @@
+/// The functions that `media/web/js/veil-worker.js` calls. An effect is a handle, times are as in
+/// `exports.blood`.
+namespace media.wasm
+
+priv struct Effect { veil: veil.Veil, watch: veil.Watch }
+
+priv const FORMATS: [veil.Format; 4] = [.I420, .Nv12, .Rgba, .Bgra]
+
+/// `model` is the file of the network, `effect` the JSON of a `model.Picture.Background`. 0 when one
+/// of them makes no sense.
+@export("veil_open")
+pub fn veil_open(file: [u8], effect: [u8], now: f64) -> u64 {
+    let .Some(e) = behind(effect) else { return 0 }
+    let .Ok(v) = (try veil.Veil.open(file, e)) else { return 0 }
+    match move std.hot.try_box_new<Effect>(Effect { veil: move v, watch: veil.Watch.open(now.to_i64()) }) { .Ok(h) => h, .Err(_) => 0 }
+}
+
+priv fn behind(json: [u8]) -> Option<model.Picture.Background> {
+    let .Ok(e) = (try std.json.decode<model.Picture.Background>(std.text.from_utf8_lossy(json))) else { return .None }
+    if e is .Off { .None } else { .Some(e) }
+}
+
+@export("veil_close")
+pub fn veil_close(h: u64) { let _ = std.hot.try_box_into_inner<Effect>(h) }
+
+@export("veil_choose")
+pub fn veil_choose(h: u64, effect: [u8]) {
+    let .Some(e) = behind(effect) else { return }
+    let .Some(x) = std.hot.try_box_take<Effect>(h) else { return }
+    x.veil.choose(e)
+    std.hot.box_put<Effect>(h, move x)
+}
+
+/// 1 when the picture that is here now should be drawn. `veil_draw` or `veil_fails` follows.
+@export("veil_takes")
+pub fn veil_takes(h: u64, now: f64) -> u32 {
+    let .Some(x) = std.hot.try_box_take<Effect>(h) else { return 0 }
+    let yes = x.watch.takes(now.to_i64())
+    std.hot.box_put<Effect>(h, move x)
+    if yes { 1 } else { 0 }
+}
+
+/// `format` counts `I420, NV12, RGBA, BGRA`.
+@export("veil_draw")
+pub fn veil_draw(h: u64, format: u32, width: u32, height: u32, mut picture: [u8]) {
+    let .Some(x) = std.hot.try_box_take<Effect>(h) else { return }
+    if format > 3 || (try x.veil.draw(FORMATS[std.num.min(format, 3).to_u64()], width.to_u64(), height.to_u64(), mut picture)) is .Err(_) { x.watch.fails() }
+    std.hot.box_put<Effect>(h, move x)
+}
+
+/// 1 when the picture may go out.
+@export("veil_done")
+pub fn veil_done(h: u64, now: f64) -> u32 {
+    let .Some(x) = std.hot.try_box_take<Effect>(h) else { return 0 }
+    let yes = x.watch.done(now.to_i64())
+    std.hot.box_put<Effect>(h, move x)
+    if yes { 1 } else { 0 }
+}
+
+@export("veil_fails")
+pub fn veil_fails(h: u64) {
+    let .Some(x) = std.hot.try_box_take<Effect>(h) else { return }
+    x.watch.fails()
+    std.hot.box_put<Effect>(h, move x)
+}
+
+/// 0 while all is well, or why the effect and with it the camera is over: 1 slow, 2 late, 3 broken.
+@export("veil_over")
+pub fn veil_over(h: u64, now: f64) -> u32 {
+    let .Some(x) = std.hot.try_box_take<Effect>(h) else { return 3 }
+    let why = x.watch.over(now.to_i64())
+    std.hot.box_put<Effect>(h, move x)
+    match why { .None => 0, .Some(.Slow) => 1, .Some(.Late) => 2, .Some(.Broken) => 3 }
+}

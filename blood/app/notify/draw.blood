@@ -1,6 +1,11 @@
 namespace app.notify
 
+pub fn draw_layers(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
+    if s.open is .Some(place) { dialog(place, c, mut b) }
+}
+
 /// Over a conversation with new messages that are not in front of the person: how many, since when.
+/// It lies on the messages, so that nothing moves when it comes.
 pub fn draw_bar(c: app.base.Core, mut b: view.Build<Msg>) {
     let .Some(room) = c.room else { return }
     let .Some(u) = c.unread.get_view(room) else { return }
@@ -8,8 +13,11 @@ pub fn draw_bar(c: app.base.Core, mut b: view.Build<Msg>) {
     let at = lang.Moment.at(u.since_ms, c.zone_min)
     let today = lang.Moment.at(c.now_ms, c.zone_min)
     let since = if at.day_number == today.day_number { at.clock() } else { "${at.day_name(c.language, today)}, ${at.clock()}" }
-    b.enter(view.Node { kind: .Row, look: "notice", key: 32 })
+    // On a phone the names of the buttons would leave no room for the sentence.
+    let words = !(c.shape is .Phone)
+    b.enter(view.Node { kind: .Row, look: "notify-bar", key: 32 })
     b.words(.Status, "grow", lang.notify.new_since(c.language, u.count, since))
-    kit.button(mut b, kit.Button { label: c.t(lang.notify.MARK_READ), small: true }, Msg.Read(.Room(room)))
+    if c.line.is_some() { kit.button(mut b, kit.Button { label: c.t(lang.notify.TO_FIRST), icon: "up", words, small: true }, Msg.ToFirst) }
+    kit.button(mut b, kit.Button { label: c.t(lang.notify.MARK_READ), icon: "check", words, small: true }, Msg.Read(.Room(room)))
     b.leave()
 }

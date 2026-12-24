@@ -40,12 +40,15 @@ pub fn face<Msg: std.Storable>(mut b: view.Build<Msg>, p: Face) {
     b.leave()
 }
 
+/// Which of the eight tile colours belongs to an id, from 1.
+pub fn tint(id: i64) -> u64 { (view.mix(id.to_u64(), 7) % 8) + 1 }
+
 fn bare_face<Msg: std.Storable>(mut b: view.Build<Msg>, p: Face) {
     if !p.picture.is_empty() {
         b.leaf(view.Node { kind: .Image, look: "face", href: p.picture.clone(), w: p.size, h: p.size, flags: view.QUIET })
         return
     }
-    let n = (view.mix(p.id.to_u64(), 7) % 8) + 1
+    let n = tint(p.id)
     b.enter(view.Node { kind: .Col, look: if p.size >= 64 { "avatar-large-$n" } else { "avatar-$n" }, w: p.size, h: p.size, flags: view.QUIET })
     b.run(initial(p.name))
     b.leave()

@@ -3,10 +3,40 @@ namespace media.mac
 // Encoders are not made here: VideoToolbox asks the sound service of the Mac when it makes one.
 // `calls_mac check` keeps the contract for pictures, started by a person.
 
-test "AV1 is refused, for coding and for showing" {
-    provide { Native, Mac } {
-        assert (try media.host.Devices.encoder_open(media.host.VideoConfig { codec: .Av1 })) is .Err(.Unsupported)
-        assert (try media.host.Devices.decoder_open(.Av1, .Bgra)) is .Err(.Unsupported)
+/// The pictures of an IVF file.
+fn pictures_of(path: str) -> Vec<Vec<u8>> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let file = std.sys.Fs.read(path)?
+    let all: Vec<Vec<u8>> = []
+    let at: u64 = 32
+    while at + 12 <= file.len() {
+        let len = std.bytes.load_u32_le(file, at).to_u64()
+        all.push(file.slice(at + 12, at + 12 + len))
+        at += 12 + len
+    }
+    all
+}
+
+@timeout(secs: 60)
+test "pictures in VP9 and AV1 are shown where the Mac can, from a key frame on" {
+    provide { Native, Mac, std.sys.Host } {
+        for (codec, path) in [(media.host.VideoCodec.Vp9, "media/mac/fixtures/twelve.vp9.ivf"), (.Av1, "media/mac/fixtures/twelve.av1.ivf")] {
+            if !media.host.Devices.video_can(codec).shows {
+                assert (try media.host.Devices.decoder_open(codec, .Bgra)) is .Err(.Unsupported)
+                continue
+            }
+            let d = media.host.Devices.decoder_open(codec, .Bgra)?
+            defer media.host.Devices.decoder_close(d)
+            let all = pictures_of(path)?
+            assert all.len() == 12
+            assert (try media.host.Devices.decoder_push(d, all[1], 1)).is_err()
+            for n in 0..all.len() {
+                media.host.Devices.decoder_push(d, all[n], n.to_i64())?
+                let .Some(p) = media.host.Devices.decoder_next(d, 2_000)? else { assert false }
+                assert p.pts_us == n.to_i64() && media.host.Devices.frame_size(p.frame)? == (320, 180)
+                media.host.Devices.frame_drop(p.frame)
+            }
+        }
+        assert media.host.Devices.frames_alive() == 0
     }
 }
 

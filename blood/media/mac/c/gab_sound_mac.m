@@ -108,7 +108,11 @@ static int32_t mac_open(gab_sound *s, int32_t *system_error) {
         AudioStreamBasicDescription m = { RATE, kAudioFormatLinearPCM, kAudioFormatFlagsNativeFloatPacked, 4, 1, 4, 1, 32, 0 };
         AURenderCallbackStruct input = { on_input, gate_ref(s) };
         AUVoiceIOOtherAudioDuckingConfiguration duck = { .mEnableAdvancedDucking = false, .mDuckingLevel = kAUVoiceIOOtherAudioDuckingLevelMin };
-        rc = AudioUnitSetProperty(u, kAudioOutputUnitProperty_EnableIO, kAudioUnitScope_Input, 1, &one, sizeof one);
+        /* The engine evens out the level itself. */
+        UInt32 raw = c->raw, no = 0;
+        rc = AudioUnitSetProperty(u, kAUVoiceIOProperty_BypassVoiceProcessing, kAudioUnitScope_Global, 0, &raw, sizeof raw);
+        if (!rc) rc = AudioUnitSetProperty(u, kAUVoiceIOProperty_VoiceProcessingEnableAGC, kAudioUnitScope_Global, 0, &no, sizeof no);
+        if (!rc) rc = AudioUnitSetProperty(u, kAudioOutputUnitProperty_EnableIO, kAudioUnitScope_Input, 1, &one, sizeof one);
         if (!rc && c->microphone) rc = AudioUnitSetProperty(u, kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global, 1, &s->microphone, sizeof s->microphone);
         if (!rc) rc = AudioUnitSetProperty(u, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Output, 1, &m, sizeof m);
         if (!rc) rc = AudioUnitSetProperty(u, kAudioOutputUnitProperty_SetInputCallback, kAudioUnitScope_Global, 1, &input, sizeof input);

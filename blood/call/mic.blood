@@ -118,6 +118,25 @@ fn Sender.take(mut s: Sender, pcm: [f32], audible: bool, track: media.wire.Track
     .Some(media.wire.write_sound(head, old, []))
 }
 
+/// How loud the microphone is, in dB of full scale. Nothing at all is -100.
+@derive(Copy, Eq, Show, std.Json)
+pub struct Gauge {
+    pub raw: i32 = -100
+    /// After filter, gate and gain.
+    pub clean: i32 = -100
+    /// What the threshold of the gate is compared with.
+    pub before_gate: i32 = -100
+    /// The gate lets it through.
+    pub open: bool = false
+}
+
+fn loudness(level: f32) -> i32 { dsp.decibels(level).to_i32() }
+
+/// A microphone below this many dB is not a quiet room but one that gives nothing.
+priv const NOTHING_DB: i32 = -80
+/// After this long somebody has to be told.
+priv const NOTHING_FOR: i64 = 8_000 * MS
+
 /// The microphone of this client.
 linear struct Mic {
     sender: Sender
@@ -137,6 +156,14 @@ linear struct Mic {
     settings: model.Voice.Settings
     /// Most bits per second that the channel allows.
     most: i32
+    /// Somebody misses packets, so that a voice takes no more than it needs.
+    narrow: bool
+    /// The channel wants a key, whatever the settings say.
+    key_only: bool
+    gauge: Gauge
+    /// Since when an open microphone gave nothing, and whether that was said.
+    nothing_since: Option<i64>
+    nothing: bool
     held: bool
     /// The key was let go, but the end of the word may still come.
     open_until: i64
@@ -146,7 +173,7 @@ linear struct Mic {
 fn Mic.open() -> Mic needs { opus.Native } fails { opus.Error } {
     Mic {
         sender: Sender.open(Sort {}, VOICE_BITS)?, sort: Sort {}, gate: dsp.Gate.new(.Automatic), filter: .None, standard: Shelf {}, strong: .None, strong_shelf: Shelf {}, cleaner: dsp.Strong.new(), pace: Pace {}, denoiser: dsp.Denoiser.new(), evener: dsp.Evener.new()
-        speaking: dsp.Speaking.new(), loud: false, level: 0.0, settings: model.Voice.Settings {}, most: VOICE_BITS, held: false, open_until: 0, mono: Vec.filled(dsp.BLOCK, 0.0)
+        speaking: dsp.Speaking.new(), loud: false, level: 0.0, settings: model.Voice.Settings {}, most: VOICE_BITS, narrow: false, key_only: false, gauge: Gauge {}, nothing_since: .None, nothing: false, held: false, open_until: 0, mono: Vec.filled(dsp.BLOCK, 0.0)
     }
 }
 
@@ -158,7 +185,30 @@ fn Mic.close(move m: Mic) needs { opus.Native } {
 fn Mic.tune(mut m: Mic, s: model.Voice.Settings) {
     m.settings = s
     // A key says better than any level when somebody speaks.
-    m.gate.set(if s.by_key { .Always } else { match s.gate { .Automatic => .Automatic, .Above(db) => .Fixed(db.to_f32()), .Always => .Always } })
+    m.gate.set(if m.by_key() { .Always } else { match s.gate { .Automatic => .Automatic, .Above(db) => .Fixed(db.to_f32()), .Always => .Always } })
+}
+
+priv fn Mic.by_key(m: Mic) -> bool { m.settings.by_key || m.key_only }
+
+/// Answers whether the microphone gives nothing, when that changes. What it gives while it is off
+/// or the key is up says nothing about it.
+fn Mic.unheard(mut m: Mic, open: bool, now_us: i64) -> Option<bool> {
+    let sends = open && (!m.by_key() || m.held)
+    if m.gauge.raw >= NOTHING_DB || !open {
+        m.nothing_since = .None
+        if !m.nothing { return .None }
+        m.nothing = false
+        return .Some(false)
+    }
+    if !sends {
+        m.nothing_since = .None
+        return .None
+    }
+    let since = m.nothing_since ?? now_us
+    m.nothing_since = .Some(since)
+    if m.nothing || now_us < since + NOTHING_FOR { return .None }
+    m.nothing = true
+    .Some(true)
 }
 
 /// The key of push-to-talk went down or up.
@@ -169,7 +219,7 @@ fn Mic.talk(mut m: Mic, down: bool, now_us: i64) {
 
 priv fn Mic.bits(m: Mic) -> i32 {
     if m.settings.economy { return m.settings.economy_voice.to_i32() * 1_000 }
-    if m.sort.music { ORIGINAL_BITS } else { m.most }
+    if m.narrow { std.num.min(m.most, VOICE_BITS) } else if m.sort.music { ORIGINAL_BITS } else { m.most }
 }
 
 /// Works on 10 ms, one channel or two in turn, and answers the object that is due.
@@ -181,9 +231,11 @@ fn Mic.take(mut m: Mic, pcm: [f32], open: bool, track: media.wire.Track, repeat:
     m.sort = sort
     let bits = m.bits()
     if changed { m.sender.change(sort, bits)? } else { m.sender.set_bits(bits)? }
-    let may = open && (!m.settings.by_key || m.held || now_us < m.open_until)
+    let may = open && (!m.by_key() || m.held || now_us < m.open_until)
+    let raw = loudness(dsp.rms(pcm))
     if music {
         m.level = dsp.rms(pcm)
+        m.gauge = Gauge { raw, clean: raw, before_gate: raw, open: true }
         m.loud = m.speaking.now(if may { m.level } else { 0.0 })
         return m.sender.take(pcm, may, track, m.loud, repeat, now_us)?
     }
@@ -199,10 +251,12 @@ fn Mic.take(mut m: Mic, pcm: [f32], open: bool, track: media.wire.Track, repeat:
         // It says how far a voice is above the noise; where that is nothing, there is none.
         .Some(.Strong) => if m.strong is .Some(f) { voice = .Some(if m.cleaner.process(f, mut m.mono) > 0.0 { 1.0 } else { 0.0 }) }
     }
+    let before_gate = loudness(dsp.rms(m.mono))
     let audible = m.gate.process(mut m.mono, voice)
     let word = audible && (if voice is .Some(p) { p > 0.5 } else { dsp.rms(m.mono) > 0.003 })
     m.evener.process(mut m.mono, m.settings.even_out, word, m.settings.microphone.to_f32() / 100.0)
     m.level = if audible { dsp.rms(m.mono) } else { 0.0 }
+    m.gauge = Gauge { raw, clean: loudness(m.level), before_gate, open: audible }
     m.loud = m.speaking.now(if may { m.level } else { 0.0 })
     m.sender.take(m.mono, audible && may, track, m.loud, repeat, now_us)?
 }

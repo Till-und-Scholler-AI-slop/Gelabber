@@ -1,0 +1,247 @@
+/// Replaces what is behind the person, in the picture's own colours, without copying it to others.
+namespace veil
+
+/// How the bytes of a picture lie. All have 8 bits; a colour of half size is rounded up.
+@derive(Copy, Eq, Show, std.Json)
+pub enum Format {
+    /// Three planes, brightness and two colours of half size (BT.601, video range).
+    I420
+    /// Brightness, and both colours of half size in turn.
+    Nv12
+    /// Four bytes for each pixel.
+    Rgba, Bgra
+}
+
+/// One of the values of a picture: where it starts, how far the next one and the next row are.
+@derive(Copy, Eq, Show)
+struct Plane { at: u64, step: u64, stride: u64, width: u64, height: u64 }
+
+/// The planes of a picture whose rows follow each other without a gap. For `.Rgba` they are red, green
+/// and blue, so that everything below treats all formats the same.
+fn planes(f: Format, width: u64, height: u64) -> [Plane; 3] {
+    let (half, rows) = ((width + 1) / 2, (height + 1) / 2)
+    let luma = Plane { at: 0, step: 1, stride: width, width, height }
+    let size = width * height
+    match f {
+        .I420 => [luma, Plane { at: size, step: 1, stride: half, width: half, height: rows }, Plane { at: size + half * rows, step: 1, stride: half, width: half, height: rows }]
+        .Nv12 => [luma, Plane { at: size, step: 2, stride: 2 * half, width: half, height: rows }, Plane { at: size + 1, step: 2, stride: 2 * half, width: half, height: rows }]
+        .Rgba => [Plane { step: 4, stride: 4 * width, ..luma }, Plane { at: 1, step: 4, stride: 4 * width, ..luma }, Plane { at: 2, step: 4, stride: 4 * width, ..luma }]
+        .Bgra => [Plane { at: 2, step: 4, stride: 4 * width, ..luma }, Plane { at: 1, step: 4, stride: 4 * width, ..luma }, Plane { step: 4, stride: 4 * width, ..luma }]
+    }
+}
+
+/// The bytes of a picture.
+pub fn size_of(f: Format, width: u64, height: u64) -> u64 {
+    if f is .Rgba | .Bgra { 4 * width * height } else { width * height + 2 * ((width + 1) / 2) * ((height + 1) / 2) }
+}
+
+/// Rows (of an upright picture: columns) of the small picture that the blur works on. At that size the
+/// passes below leave nothing of the room to recognise.
+const BLUR_ROWS: u64 = 90
+/// Three passes of this radius come close to a Gaussian of 5.5 pixels, which are 44 of a 720p picture.
+const BLUR_RADIUS: u64 = 5
+const BLUR_PASSES: u64 = 3
+
+/// One plane of what lies behind the person. A backdrop has it at full size, the blur a small one.
+struct Behind { width: u64, height: u64, values: Vec<u8> }
+
+pub struct Veil {
+    priv finder: Finder
+    priv effect: model.Picture.Background
+    /// The backdrop, drawn once for a size and format.
+    priv drawn: Option<(Format, u64, u64)> = .None
+    priv behind: Vec<Behind> = []
+    priv room: Vec<u8> = []
+}
+
+/// `effect` is not `.Off`.
+pub fn Veil.open(model: [u8], effect: model.Picture.Background) -> Veil fails { Broken } { Veil { finder: Finder.open(model)?, effect } }
+
+/// Another effect from the next picture on. The person stays found.
+pub fn Veil.choose(mut v: Veil, effect: model.Picture.Background) {
+    v.effect = effect
+    v.drawn = .None
+}
+
+/// Replaces the background in `picture`. Fails when it is shorter than its size says.
+pub fn Veil.draw(mut v: Veil, format: Format, width: u64, height: u64, mut picture: [u8]) fails { Broken } {
+    if width == 0 || height == 0 || width > 8192 || height > 8192 || picture.len() < size_of(format, width, height) { fail broken("a picture that is not whole") }
+    let ps = planes(format, width, height)
+    v.finder.look() { mut input => squeeze(format, ps, picture, mut input) }
+    if v.effect is .Blur {
+        // Even, so that planes of half size shrink to the same.
+        let cell = 2 * ((std.num.min(width, height) + 2 * BLUR_ROWS - 1) / (2 * BLUR_ROWS))
+        v.behind.clear()
+        for p in ps { v.behind.push(blurred(p, picture, if p.width == width { cell } else { cell / 2 }, v.finder.mask)) }
+        v.drawn = .None
+    } else if v.drawn != .Some((format, width, height)) {
+        v.behind = backdrop(scene(v.effect), format, ps)
+        v.drawn = .Some((format, width, height))
+    }
+    for i in 0..3 { v.replace(ps[i], i, mut picture) }
+}
+
+/// The picture squeezed to the square of the network, in red, green and blue.
+fn squeeze(format: Format, ps: [Plane; 3], picture: [u8], mut input: [f32]) {
+    let columns = [[span(x, p.width) for x in 0..SIDE] for p in ps]
+    for y in 0..SIDE {
+        let rows = [span(y, p.height) for p in ps]
+        for x in 0..SIDE {
+            let a = mean(ps[0], picture, columns[0][x], rows[0])
+            let b = mean(ps[1], picture, columns[1][x], rows[1])
+            let c = mean(ps[2], picture, columns[2][x], rows[2])
+            let at = (y * SIDE + x) * 3
+            if format is .Rgba | .Bgra {
+                input[at] = a / 255.0
+                input[at + 1] = b / 255.0
+                input[at + 2] = c / 255.0
+            } else {
+                let (l, u, w) = (1.164 * (a - 16.0), b - 128.0, c - 128.0)
+                input[at] = std.num.clamp((l + 1.596 * w) / 255.0, 0.0, 1.0)
+                input[at + 1] = std.num.clamp((l - 0.392 * u - 0.813 * w) / 255.0, 0.0, 1.0)
+                input[at + 2] = std.num.clamp((l + 2.017 * u) / 255.0, 0.0, 1.0)
+            }
+        }
+    }
+}
+
+/// The pixels of `size` that pixel `index` of the square covers: at most three, enough against flicker.
+fn span(index: u64, size: u64) -> (u64, u64) {
+    let from = index * size / SIDE
+    (from, std.num.clamp((index + 1) * size / SIDE - from, 1, 3))
+}
+
+fn mean(p: Plane, picture: [u8], across: (u64, u64), down: (u64, u64)) -> f32 {
+    let sum: u32 = 0
+    for y in down.0..down.0 + down.1 { for x in across.0..across.0 + across.1 { sum += picture[p.at + y * p.stride + x * p.step].to_u32() } }
+    sum.to_f32() / (across.1 * down.1).to_f32()
+}
+
+/// For pixel `index` of `after` the two of `before` around it, and how much of the second, up to 256.
+fn around(index: u64, after: u64, before: u64) -> (u64, u64, u32) {
+    let at = (2 * index + 1) * before * 128 / after
+    at = if at > 128 { at - 128 } else { 0 }
+    let first = std.num.min(at >> 8, before - 1)
+    (first, std.num.min(first + 1, before - 1), (at & 255).to_u32())
+}
+
+/// The part of a row between two columns of the mask.
+@derive(Copy)
+struct Strip { left: u64, right: u64, from: u64, to: u64 }
+
+/// Lays the plane behind the person over the rest of the plane `p` of the picture. Most of a picture
+/// is all person or all room, so only the edge between them is mixed pixel by pixel.
+fn Veil.replace(mut v: Veil, p: Plane, i: u64, mut picture: [u8]) {
+    let shares = [around(x, p.width, SIDE) for x in 0..p.width]
+    let strips: Vec<Strip> = []
+    for x in 0..p.width {
+        let last = strips.len()
+        if last > 0 && strips[last - 1].left == shares[x].0 && strips[last - 1].right == shares[x].1 { strips[last - 1].to = x + 1 } else { strips.push(Strip { left: shares[x].0, right: shares[x].1, from: x, to: x + 1 }) }
+    }
+    let small = v.behind[i].width
+    let whole = small == p.width && v.behind[i].height == p.height
+    let to_room = if whole { [] } else { [around(x, p.width, small) for x in 0..p.width] }
+    if v.room.len() != p.width { v.room = Vec.filled(p.width, 0) }
+    let person: Vec<u32> = Vec.filled(SIDE, 0)
+    let line: Vec<u32> = Vec.filled(small, 0)
+    for y in 0..p.height {
+        between_rows(v.finder.mask, SIDE, around(y, p.height, SIDE), mut person)
+        if whole { let _ = std.slice.copy_bytes(mut v.room.items.slice_mut(0, p.width), v.behind[i].values.view_of()[y * p.width..(y + 1) * p.width]) } else {
+            between_rows(v.behind[i].values, small, around(y, p.height, v.behind[i].height), mut line)
+            for x in 0..p.width {
+                let (l, r, a) = to_room[x]
+                v.room[x] = (line[l] * (256 - a) + line[r] * a + 32768 >> 16).to_u8()
+            }
+        }
+        let at = p.at + y * p.stride
+        for s in strips {
+            let (a, b) = (person[s.left], person[s.right])
+            if a == ALL && b == ALL { continue }
+            if a == 0 && b == 0 {
+                if p.step == 1 { let _ = std.slice.copy_bytes(mut picture[at + s.from..at + s.to], v.room.view_of()[s.from..s.to]) } else { for x in s.from..s.to { picture[at + x * p.step] = v.room[x] } }
+                continue
+            }
+            for x in s.from..s.to {
+                let share = a * (256 - shares[x].2) + b * shares[x].2 + 32768 >> 16
+                let sum = picture[at + x * p.step].to_u32() * share + v.room[x].to_u32() * (255 - share) + 128
+                picture[at + x * p.step] = (sum + (sum >> 8) >> 8).to_u8()
+            }
+        }
+    }
+}
+
+/// A value of 255 after `between_rows`.
+const ALL: u32 = 65_280
+
+/// A row between two rows of a smaller plane, times 256.
+fn between_rows(small: Vec<u8>, width: u64, down: (u64, u64, u32), mut row: Vec<u32>) {
+    let (a, b) = (small.view_of()[down.0 * width..(down.0 + 1) * width], small.view_of()[down.1 * width..(down.1 + 1) * width])
+    for x in 0..width { row[x] = a[x].to_u32() * (256 - down.2) + b[x].to_u32() * down.2 }
+}
+
+fn backdrop(s: Scene, format: Format, ps: [Plane; 3]) -> Vec<Behind> {
+    let out: Vec<Behind> = []
+    let aspect = ps[0].width.to_f32() / ps[0].height.to_f32()
+    for i in 0u64..3 {
+        let p = ps[i]
+        let values: Vec<u8> = Vec.with_capacity(p.width * p.height)
+        for y in 0..p.height { for x in 0..p.width {
+            let Colour { r, g, b } = s.at((x.to_f32() + 0.5) / p.width.to_f32(), (y.to_f32() + 0.5) / p.height.to_f32(), aspect)
+            let value: f32 = if format is .Rgba | .Bgra { match i { 0 => r, 1 => g, _ => b } } else {
+                match i { 0 => 16.0 + 0.257 * r + 0.504 * g + 0.098 * b, 1 => 128.0 - 0.148 * r - 0.291 * g + 0.439 * b, _ => 128.0 + 0.439 * r - 0.368 * g - 0.071 * b }
+            }
+            values.push((value + 0.5).to_u8())
+        } }
+        out.push(Behind { width: p.width, height: p.height, values })
+    }
+    out
+}
+
+/// A plane shrunk and blurred. The person counts as little as possible, or their colours would shine
+/// around them.
+fn blurred(p: Plane, picture: [u8], cell: u64, mask: Vec<u8>) -> Behind {
+    let (columns, rows) = ((p.width + cell - 1) / cell, (p.height + cell - 1) / cell)
+    let sums: Vec<f32> = Vec.filled(columns * rows, 0.0)
+    let weights: Vec<f32> = Vec.filled(columns * rows, 0.0)
+    // Four rows of each cell say enough.
+    let hop = std.num.max(cell / 4, 1)
+    let y: u64 = 0
+    while y < p.height {
+        let line = p.at + y * p.stride
+        let known = y * SIDE / p.height * SIDE
+        for c in 0..columns {
+            let from = c * cell
+            let to = std.num.min(from + cell, p.width)
+            let share = 1.0 + (255 - mask[known + std.num.min((from + (to - from) / 2) * SIDE / p.width, SIDE - 1)]).to_f32()
+            let total: u32 = 0
+            if p.step == 1 { for b in picture[line + from..line + to] { total += b.to_u32() } } else { for x in from..to { total += picture[line + x * p.step].to_u32() } }
+            let i = y / cell * columns + c
+            sums[i] += total.to_f32() * share
+            weights[i] += (to - from).to_f32() * share
+        }
+        y += hop
+    }
+    for _ in 0..BLUR_PASSES {
+        soften(mut sums, columns, rows)
+        soften(mut weights, columns, rows)
+    }
+    Behind { width: columns, height: rows, values: [(sums[i] / weights[i] + 0.5).to_u8() for i in 0..sums.len()] }
+}
+
+/// The mean of `2 * BLUR_RADIUS + 1` values along the rows, then along the columns. The edge repeats.
+fn soften(mut values: Vec<f32>, columns: u64, rows: u64) {
+    let line: Vec<f32> = Vec.filled(std.num.max(columns, rows), 0.0)
+    for y in 0..rows { pass(mut values, y * columns, 1, columns, mut line) }
+    for x in 0..columns { pass(mut values, x, columns, rows, mut line) }
+}
+
+fn pass(mut values: Vec<f32>, start: u64, step: u64, count: u64, mut line: Vec<f32>) {
+    for i in 0..count { line[i] = values[start + i * step] }
+    let last = count - 1
+    let sum = line[0] * (BLUR_RADIUS + 1).to_f32()
+    for i in 1..=BLUR_RADIUS { sum += line[std.num.min(i, last)] }
+    for i in 0..count {
+        values[start + i * step] = sum / (2 * BLUR_RADIUS + 1).to_f32()
+        sum += line[std.num.min(i + BLUR_RADIUS + 1, last)] - line[if i > BLUR_RADIUS { i - BLUR_RADIUS } else { 0 }]
+    }
+}

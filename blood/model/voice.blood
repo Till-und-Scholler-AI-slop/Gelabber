@@ -32,6 +32,36 @@ pub enum Voice.Gate {
     Always
 }
 
+/// A short sound of the program itself, for something that happens in a call.
+@derive(Copy, Eq, Hash, Show, std.Json)
+pub enum Voice.Cue {
+    Joined
+    OtherJoined
+    Left
+    OtherLeft
+    Muted
+    Unmuted
+    Deafened
+    Undeafened
+    CameraOn
+    CameraOff
+    OtherMuted
+    OtherUnmuted
+    LiveOn
+    LiveOff
+    ViewerCame
+    ViewerWent
+    KeyDown
+    KeyUp
+    /// A new message, not part of a call.
+    Message
+}
+
+pub const VOICE_CUES: [Voice.Cue; 18] = [
+    .Joined, .OtherJoined, .Left, .OtherLeft, .Muted, .Unmuted, .Deafened, .Undeafened, .CameraOn, .CameraOff
+    .OtherMuted, .OtherUnmuted, .LiveOn, .LiveOff, .ViewerCame, .ViewerWent, .KeyDown, .KeyUp
+]
+
 @derive(Copy, Eq, Show, std.Json)
 pub struct Voice.Settings {
     filter: Voice.Filter = Voice.Filter.Standard

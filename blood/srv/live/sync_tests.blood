@@ -22,7 +22,7 @@ priv fn names(got: Vec<model.Event>) -> Vec<str> {
 
 priv fn hear(mut s: Stage, who: Actor) -> Vec<str> fails { std.json.Bad } { names(s.heard(who)?) }
 
-priv fn roles_of(mut s: Stage, who: Actor, roles: Vec<model.Id<model.Role>>) needs { sql.Db } fails { sql.Error } {
+priv fn roles_of(mut s: Stage, who: Actor, roles: Vec<model.Id<model.Role>>) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
     let server = s.server
     let .Some(m) = s.world.member(server, who.user) else { return }
     s.world.act<()>(.None) { mut w => w.change_member(server, model.Member { roles: roles.clone(), ..m.clone() })? }?

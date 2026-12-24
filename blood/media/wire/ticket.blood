@@ -36,3 +36,18 @@ pub fn Signer.read(s: Signer, text: str) -> Option<Ticket> {
     let json = std.bytes.to_str(raw) ?? return .None
     .Some(std.json.decode<Ticket>(json) ?? return .None)
 }
+
+/// Everything the main server needs to let somebody into a call, without a word to the media thread.
+pub struct Door {
+    pub signer: Signer
+    /// As in `model.Call.Join`.
+    pub udp: u16
+    pub hashes: Vec<str>
+    pub certificates: str
+}
+
+/// What a client needs to take `seat`. The ticket counts for `CALL_TICKET_LASTS_MS`.
+pub fn Door.join(d: Door, seat: model.Seat, rights: model.Call.Rights, now_ns: u64) -> model.Call.Join {
+    let ticket = d.signer.sign(Ticket { seat: seat.clone(), rights, until_ns: now_ns + model.CALL_TICKET_LASTS_MS * 1_000_000 })
+    model.Call.Join { ticket, udp: d.udp, hashes: d.hashes.clone(), certificates: d.certificates.clone() }
+}
