@@ -3,7 +3,7 @@
 namespace sim
 
 /// What a device needs from the outside.
-pub bundle Air = { std.sys.Net, std.sys.Clock, std.sys.Random, quic.Native, opus.Native, media.host.Devices }
+pub bundle Air = { std.sys.Net, std.sys.Clock, std.sys.Random, quic.Native, opus.Native, media.host.Devices, media.host.Programs }
 
 priv struct Alarm { tag: str, at_ms: i64 }
 

@@ -1,0 +1,22 @@
+/// The web client as an app of the system. Names in quotes are those that the browser or the system shows.
+namespace lang.install
+
+pub const TITLE: lang.Text = lang.Text { de: "Gelabber als App installieren", en: "Install Gelabber as an app" }
+pub const WHY: lang.Text = lang.Text { de: "Öffnet sich in einem eigenen Fenster. Eine Verbindung zum Internet braucht die App weiterhin.", en: "It opens in a window of its own. The app still needs an internet connection." }
+pub const WHY_PHONE: lang.Text = lang.Text { de: "Öffnet sich direkt vom Startbildschirm. Eine Verbindung zum Internet braucht die App weiterhin.", en: "It opens straight from your home screen. The app still needs an internet connection." }
+pub const INSTALL: lang.Text = lang.Text { de: "App installieren", en: "Install app" }
+pub const DONE: lang.Text = lang.Text { de: "Gelabber ist auf diesem Gerät als App installiert.", en: "Gelabber is installed as an app on this device." }
+pub const NO_HTTPS: lang.Text = lang.Text { de: "Zum Installieren braucht es HTTPS. Bitte die Person, die diese Instanz betreibt, das einzurichten.", en: "Installing needs HTTPS. Ask the person who runs this instance to set it up." }
+pub const ACCEPTED: lang.Text = lang.Text { de: "Dein Browser richtet die App ein.", en: "Your browser is setting up the app." }
+pub const DECLINED: lang.Text = lang.Text { de: "Du hast die Installation abgebrochen. Über das Menü deines Browsers geht sie weiterhin.", en: "You cancelled the installation. You can still do it from your browser’s menu." }
+pub const FAILED: lang.Text = lang.Text { de: "Der Browser hat die Installation nicht geöffnet. Nimm sein Menü oder versuch es später noch einmal.", en: "The browser did not open the installation. Use its menu or try again later." }
+pub const IN_SAFARI: lang.Text = lang.Text { de: "Öffne Gelabber in Safari.", en: "Open Gelabber in Safari." }
+pub const SHARE: lang.Text = lang.Text { de: "Tippe auf „Teilen“, dann auf „Zum Home-Bildschirm“.", en: "Tap “Share”, then “Add to Home Screen”." }
+pub const ADD: lang.Text = lang.Text { de: "Schalte „Als Web-App öffnen“ ein, falls es da steht, und tippe auf „Hinzufügen“.", en: "Turn on “Open as Web App” if it is there, and tap “Add”." }
+pub const ALSO_MENU: lang.Text = lang.Text { de: "Im Menü des Browsers geht es auch: „App installieren“ oder „Zum Startbildschirm hinzufügen“.", en: "The browser’s menu does it too: “Install app” or “Add to Home screen”." }
+pub const IN_MENU: lang.Text = lang.Text { de: "Wähle im Menü des Browsers „App installieren“ oder „Zum Startbildschirm hinzufügen“. Fehlt beides, öffne Gelabber in Chrome.", en: "Choose “Install app” or “Add to Home screen” in the browser’s menu. If neither is there, open Gelabber in Chrome." }
+pub const ADDRESS_BAR: lang.Text = lang.Text { de: "Klicke rechts in der Adressleiste auf das Symbol zum Installieren.", en: "Click the install icon at the right of the address bar." }
+pub const DOCK: lang.Text = lang.Text { de: "Wähle in Safari „Ablage“ › „Zum Dock hinzufügen“.", en: "In Safari, choose File › Add to Dock." }
+pub const TASKBAR: lang.Text = lang.Text { de: "Klicke in Firefox auf die Schaltfläche für Web-Apps in der Adressleiste.", en: "In Firefox, click the web app button in the address bar." }
+pub const NO_FIREFOX: lang.Text = lang.Text { de: "Firefox kann hier keine Web-Apps installieren. Öffne Gelabber dafür in Chrome oder Edge.", en: "Firefox cannot install web apps here. Open Gelabber in Chrome or Edge for that." }
+pub const SOMEWHERE: lang.Text = lang.Text { de: "Der Eintrag dafür steht in der Adressleiste oder im Menü des Browsers, zum Beispiel in Chrome oder Edge.", en: "The entry for it is in the address bar or the browser’s menu, for example in Chrome or Edge." }

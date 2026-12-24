@@ -103,16 +103,23 @@ pub fn decisions(tsv: str) -> Map<str, Decision> {
     out
 }
 
-/// True when the function needs no further work: it has a test, a reason, or its target has one.
+/// How often one decision may lead to another, so that two that name each other end.
+const MERGES: u64 = 8
+
+/// True when the function needs no further work: it has a test, a reason, or what it was merged into has one.
 fn is_decided(id: str, tested: Set<str>, decided: Map<str, Decision>) -> bool {
-    match decided.get_view(id) {
-        .None => false
-        .Some(d) => match d {
-            .Merged(into) => tested.contains(into)
-            .Obsolete(_) => true
-            .Manual(_) => true
+    let at = id.clone()
+    for _ in 0..MERGES {
+        if tested.contains(at) { return true }
+        match decided.get_view(at) {
+            .None => return false
+            .Some(d) => match d {
+                .Merged(into) => at = into.clone()
+                .Obsolete(_) | .Manual(_) => return true
+            }
         }
     }
+    false
 }
 
 /// `docs/functions/slices.tsv`: which work package builds a function.

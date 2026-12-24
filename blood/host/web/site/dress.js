@@ -19,8 +19,11 @@
     root.toggleAttribute('data-apart', dress.side.length > 0)
     root.toggleAttribute('data-still', dress.still)
     if (language) root.lang = language
+    root.dataset.icon = dress.icon
+    document.querySelector('link[rel=icon]')?.setAttribute('href', `/icons/icon-${dress.icon === 'amber' ? '' : `${dress.icon}-`}192.png`)
     document.querySelector('meta[name=theme-color]')?.setAttribute('content', getComputedStyle(root).getPropertyValue('--lr-bg'))
     if (keep) try { localStorage.setItem('dress', JSON.stringify([dress, language])) } catch {}
   }
+  root.lang = navigator.languages.find(l => /^(de|en)/i.test(l))?.slice(0, 2).toLowerCase() ?? 'en'
   try { const last = JSON.parse(localStorage.getItem('dress')); if (last) wear(...last, false) } catch {}
 }

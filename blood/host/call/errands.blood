@@ -1,0 +1,67 @@
+/// The threads beside the call. Each does what would hold the call up.
+namespace host.call
+
+linear struct Errands {
+    /// Opens devices and fetches files.
+    library: std.sync.Channel<Want>
+    /// Asks the person what to show in a Live. That takes as long as they like, and the camera must not wait for it.
+    dialogs: std.sync.Channel<u64>
+    /// Turns other programs down.
+    wishes: std.sync.Channel<host.lower.Wanted>
+}
+
+fn Errands.new() -> Errands { Errands { library: std.sync.Channel.new(0), dialogs: std.sync.Channel.new(0), wishes: std.sync.Channel.new(0) } }
+
+fn Errands.close(e: Errands) needs { media.host.Devices } {
+    std.sync.Channel.close(e.library)
+    std.sync.Channel.close(e.dialogs)
+    std.sync.Channel.close(e.wishes)
+    media.host.Devices.screen_pick_end()
+}
+
+fn Errands.release(move e: Errands) {
+    let Errands { library, dialogs, wishes } = move e
+    std.sync.Channel.release(move library)
+    std.sync.Channel.release(move dialogs)
+    std.sync.Channel.release(move wishes)
+}
+
+fn Errands.ask(e: Errands, move w: Want) {
+    if w is .Screens { n } {
+        let _ = e.dialogs.try_send(n)
+        return
+    }
+    let _ = e.library.try_send(move w)
+}
+
+/// What the person answered, or the list for a dialog of ours where the system has none.
+fn asked(n: u64) -> Found needs { media.host.Devices } {
+    match (try media.host.Devices.screen_pick()) {
+        .Ok(s) => .Picked { n, screen: named(s) }
+        .Err(.Unsupported) => .Screens { n, got: try screens() }
+        .Err(.Denied) => .Screens { n, got: .Err(.Cancelled) }
+        .Err(t) => .Screens { n, got: .Err(no(t)) }
+    }
+}
+
+fn keep_asking(dialogs: std.sync.Channel<u64>, orders: std.sync.Channel<Order>, bells: Bells) needs { media.host.Devices, host.net.Pipes } {
+    while true {
+        let got = try dialogs.recv()
+        let .Ok(n) = got else { return }
+        let _ = orders.try_send(.Found(asked(n)))
+        bells.orders.ring()
+    }
+}
+
+/// What the call wants of the other programs, told when it changes.
+struct Hush { said: host.lower.Wanted = host.lower.Wanted { at_once: true } }
+
+fn Hush.say(mut h: Hush, e: Errands, spoken: bool, s: app.base.CallSystem) {
+    // At once while the call says nothing yet or the person switched it off.
+    let want = host.lower.Wanted { db: if spoken { s.lower_db } else { 0 }, at_once: s.lower_db == 0, spared: s.hears.app.clone() }
+    if want == h.said { return }
+    h.said = want.clone()
+    let _ = e.wishes.try_send(move want)
+}
+
+fn Hush.end(mut h: Hush, e: Errands) { h.say(e, false, app.base.CallSystem {}) }

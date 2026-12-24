@@ -6,8 +6,9 @@ namespace app.desktop
 @derive(Eq, Show)
 pub struct Talk { room: str, muted: bool = false, deafened: bool = false, mute_locked: str = "", deafen_locked: str = "" }
 
-pub fn tray(l: model.Language, mark: app.base.Mark, talk: Option<Talk>) -> app.base.Tray {
-    let t = app.base.Tray { mark }
+/// `icon` is the colouring of the mark, as in `Dress.icon`.
+pub fn tray(l: model.Language, icon: str, mark: app.base.Mark, talk: Option<Talk>) -> app.base.Tray {
+    let t = app.base.Tray { icon: icon.clone(), mark }
     let news = match mark {
         .None => ""
         .Some => lang.desktop.UNREAD.to(l)

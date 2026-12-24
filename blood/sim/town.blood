@@ -9,7 +9,7 @@ const MS: u64 = 1_000_000
 const REST_MS: i64 = 120_000
 
 /// All the server needs. What is new here needs its stand-in in `Machine`.
-pub bundle Works = { edge.Callers, sql.Db, sql.sqlite.Sqlite, jobs.Jobs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Fs, quic.Native, opus.Native, media.host.Devices, media.host.World }
+pub bundle Works = { edge.Callers, sql.Db, sql.sqlite.Sqlite, jobs.Jobs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Fs, quic.Native, opus.Native, media.host.Devices, media.host.Programs, media.host.World }
 pub bundle Fate = { std.sim.NetCtrl, std.sim.TapeCtrl, std.sim.ClockCtrl, std.sim.Disk }
 layer Sims = { std.sim.SimTapeStore, std.sim.SimClockStore, std.sim.SimNetStore, std.sim.SimDisk }
 layer Machine = { std.sim.SimNet, std.sim.SimPoll, std.sim.SimClock, std.sim.SimRandom, std.sys.SimFs, store.Single, jobs.Jobs.Inline, edge.Callers.Local }
@@ -76,7 +76,7 @@ pub const DEVICES: u64 = 4
 /// last restart of the server. Of the real file system and clock it takes only the right to stand in
 /// for them; Blood asks everybody but a test for that.
 pub fn live(seed: u64, deeds: Vec<Deed>) -> Report needs { std.sys.Fs, std.sys.Clock, quic.Native, opus.Native } {
-    provide { Sims, media.host.Fake } {
+    provide { Sims, media.host.Fake, media.host.NoPrograms } {
         std.sim.Env.seed(seed)
         media.host.World.voice(.Speech { hz: 160.0, level: 0.3 })
         std.sim.ClockCtrl.set_wall_base(START_MS * 1_000_000)
@@ -94,7 +94,7 @@ pub fn live(seed: u64, deeds: Vec<Deed>) -> Report needs { std.sys.Fs, std.sys.C
 }
 
 /// From one start of the server to the next.
-fn days(mut t: Town, seed: u64, deeds: Vec<Deed>) needs { Fate, std.sys.Fs, std.sys.Clock, quic.Native, opus.Native, media.host.Devices, media.host.World } fails { sql.Error, store.Mismatch, std.sys.IoError } {
+fn days(mut t: Town, seed: u64, deeds: Vec<Deed>) needs { Fate, std.sys.Fs, std.sys.Clock, quic.Native, opus.Native, media.host.Devices, media.host.Programs, media.host.World } fails { sql.Error, store.Mismatch, std.sys.IoError } {
     provide { std.sim.SimClock, std.sys.SimFs } { std.sys.Fs.make_dir_all("/data/files")? }
     let at: u64 = 0
     let ends: u64 = 0

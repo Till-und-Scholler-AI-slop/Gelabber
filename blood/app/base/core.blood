@@ -130,6 +130,12 @@ pub struct Core {
     /// The program and system around the client. In a browser there is none.
     desk: Option<Desk> = .None
 
+    /// The server that the person is leaving right now, which needs no words.
+    quits: Option<model.Id<model.Server>> = .None
+
+    /// The browser around the client. In a program of its own there is none.
+    web: Option<Web> = .None
+
     session: Session = .Unknown
     me: model.Id<model.User> = model.Id<model.User> { n: 0 }
     people: Map<model.Id<model.User>, model.User> = Map.new()
@@ -432,6 +438,7 @@ pub fn Core.input(mut c: Core, now: i64, move i: Input) {
             c.front = front
             c.news.push(.Front)
         }
+        .Web(w) => c.web = .Some(move w)
         .Notices { may } => {
             // Also when nothing changed: somebody may wait for the answer.
             c.may = may
@@ -571,7 +578,16 @@ fn Core.apply(mut c: Core, e: model.Event) {
             let _ = c.realms.modify(server, { mut r => let _ = r.members.remove(user) })
             c.rev += 1
         }
+        .Server(.PutOut { name, banned, .. }) => {
+            // `Left` could only say that the server is gone from the list.
+            let vague = lang.shell.server_gone(c.language, name)
+            c.toasts.retain { x => x.text != vague }
+            c.fault(lang.shell.put_out(c.language, name, banned))
+        }
         .Server(.Left(id)) => {
+            let open = c.place.server() == .Some(id) || c.server == .Some(id)
+            if open && c.quits != .Some(id) && c.server_at(id) is .Some(x) { c.fault(lang.shell.server_gone(c.language, x.name)) }
+            c.quits = .None
             c.servers.retain { s => s.id != id }
             c.rooms.retain { r => r.server != .Some(id) }
             let _ = c.realms.remove(id)
@@ -584,6 +600,7 @@ fn Core.apply(mut c: Core, e: model.Event) {
             if c.place is .Server(id) && r.server == .Some(id) && !(c.shape is .Phone) { c.stand() }
         }
         .Server(.RoomGone(id)) => {
+            if c.room == .Some(id) && c.room_at(id) is .Some(r) && c.quits.is_none() { c.fault(lang.shell.room_gone(c.language, r.name)) }
             c.rooms.retain { r => r.id != id }
             c.calls.running.retain { x => x.room != id }
             let _ = c.histories.remove(id)

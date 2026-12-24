@@ -3,6 +3,7 @@ namespace media.host
 
 pub layer Absent: Devices {
     fn list() -> Vec<Device> fails { Trouble } { [] }
+    fn sound_can() -> SoundCan { SoundCan {} }
     fn sound_open(_c: SoundConfig) -> u32 fails { Trouble } { fail .Unsupported }
     fn sound_write(_sound: u32, _pcm: [f32]) -> u64 fails { Trouble } { fail .Unsupported }
     fn sound_read(_sound: u32, mut _pcm: [f32]) -> u64 fails { Trouble } { fail .Unsupported }
@@ -31,9 +32,12 @@ pub layer Absent: Devices {
     fn ask_for(_what: Guarded) -> bool { false }
     fn screen_allowed() -> bool { false }
     fn screen_sources(_own: bool) -> Vec<Source> fails { Trouble } { fail .Unsupported }
+    fn screen_pick() -> Source fails { Trouble } { fail .Unsupported }
+    fn screen_pick_end() {}
     fn capture_open(_c: CaptureConfig) -> u32 fails { Trouble } { fail .Unsupported }
     fn capture_next(_screen: u32, _timeout_ms: u32) -> Option<Picture> fails { Trouble } { fail .Unsupported }
     fn capture_sound(_screen: u32, mut _stereo: [f32]) -> u64 fails { Trouble } { fail .Unsupported }
+    fn capture_hear(_screen: u32, _app: str) fails { Trouble } { fail .Unsupported }
     fn capture_stats(_screen: u32) -> CaptureStats fails { Trouble } { fail .Unsupported }
     fn capture_close(_screen: u32) {}
     fn clock_us() -> u64 { 0 }

@@ -1,0 +1,20 @@
+/// Settings, About.
+namespace lang.about
+
+pub const TITLE: lang.Text = lang.Text { de: "Über Gelabber", en: "About Gelabber" }
+pub const VERSION: lang.Text = lang.Text { de: "Version", en: "Version" }
+pub const COPY: lang.Text = lang.Text { de: "Version kopieren", en: "Copy version" }
+pub const NEWS: lang.Text = lang.Text { de: "Was ist neu", en: "What is new" }
+pub const RELEASE_PAGE: lang.Text = lang.Text { de: "Alle Änderungen", en: "All changes" }
+pub const INSTANCE: lang.Text = lang.Text { de: "Diese Instanz", en: "This instance" }
+pub const ADDRESS: lang.Text = lang.Text { de: "Adresse kopieren", en: "Copy address" }
+pub const NO_PAGES: lang.Text = lang.Text { de: "Impressum, Datenschutz und Nutzungsbedingungen hat diese Instanz nicht veröffentlicht.", en: "This instance has not published a legal notice, privacy policy or terms of use." }
+pub const LICENCES: lang.Text = lang.Text { de: "Lizenzen", en: "Licences" }
+pub const LICENCES_TEXT: lang.Text = lang.Text { de: "Gelabber benutzt Schriften und Programme anderer:", en: "Gelabber uses fonts and programs by others:" }
+pub const LOOK: lang.Text = lang.Text { de: "Ansehen", en: "Have a look" }
+
+pub fn new_in(l: model.Language, version: str) -> str { match l { .German => "Neu in Gelabber $version", .English => "New in Gelabber $version" } }
+
+pub fn in_browser(l: model.Language, system: str) -> str {
+    match l { .German => if system.is_empty() { "im Browser" } else { "im Browser unter $system" }, .English => if system.is_empty() { "in the browser" } else { "in the browser on $system" } }
+}
