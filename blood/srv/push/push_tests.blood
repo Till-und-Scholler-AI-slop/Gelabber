@@ -103,6 +103,16 @@ test "MSG-212 a time in a message goes out as it is, for the device to write it"
     }
 }
 
+test "MSG-212 nothing is pushed of a line that the server wrote" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let (till, rafi, room) = (s.till.user, s.rafi.clone(), s.text)
+        follows(mut s, rafi, device("push.example.org/1"))?
+        s.world.act<()>(.None) { mut w => let _ = srv.post.note(mut w, till, room, .Joined)? }?
+        assert out(mut s)?.is_empty()
+    }
+}
+
 test "MSG-201 whoever is on do not disturb gets no push of any kind, and nobody gets one from somebody they block" {
     provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
         let s = stage()?

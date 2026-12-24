@@ -70,6 +70,19 @@ test "MSG-142 an answer to somebody blocked does not show what they wrote, and a
     assert p.says("Ich war das")
 }
 
+test "MSG-142 a message opened from an answer names its author when the one above it stays folded" {
+    let s = sample()
+    against_mira(mut s)
+    let (mira, till, plans) = (s.mira, s.till, s.plans)
+    let _ = s.fake.write(mira, plans, "davor")
+    let first = s.fake.write(mira, plans, "Ich war das")
+    let _ = s.fake.answer(till, first, "Aha")
+    let p = plans_of(mut s, "")
+    p.press("Antwort auf eine blockierte Nachricht: Anzeigen")
+    assert p.says("1 blockierte Nachricht") && !p.says("davor") && p.says("Ich war das")
+    assert part_of(p.app.screen.root, "message-name") is .Some(x) && x.words().contains("Mira Lang")
+}
+
 test "MSG-142 pins, hits of the search and shared files of somebody blocked fold as well" {
     let s = sample()
     against_mira(mut s)
