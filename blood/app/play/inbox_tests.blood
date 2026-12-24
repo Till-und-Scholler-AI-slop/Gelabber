@@ -1,0 +1,59 @@
+/// The inbox: what is unread and who mentioned the person, over all places.
+namespace app.play
+
+const PHOTOS: str = "fotos-vom-letzten-ausflug-ans-meer"
+
+test "MSG-056 the inbox lists what is unread with its newest lines, without what is muted, and marks it read" {
+    let s = sample()
+    let (mira, plans, photos) = (s.mira, s.plans, s.photos)
+    let p = Play.start(move s.fake, begin_wide())
+    assert p.key(app.base.Key { key: "i", ctrl: true })
+    assert p.says("Alles gelesen.")
+    // It fills while it is open, and keeps the newest three lines.
+    for i in 1..=4 { says(mut p, plans, mira, "Zeile $i.", .None) }
+    says(mut p, photos, mira, "Ein Bild.", .None)
+    p.settle()
+    assert p.says("#pläne · Sofa")
+    assert p.says("Zeile 4.") && p.says("Zeile 2.")
+    assert !p.says("Zeile 1.")
+    assert p.says("#$PHOTOS · Sofa")
+    p.press("#pläne · Sofa als gelesen markieren")
+    assert !p.says("Zeile 4.") && p.says("Ein Bild.") && p.has("pläne")
+    p.press("Rückgängig")
+    assert p.says("Zeile 4.")
+    // Muted places are left out, though they have something new.
+    row_menu(mut p, "$PHOTOS, ungelesen")
+    p.press("Stummschalten")
+    p.press("1 Stunde")
+    assert !p.says("Ein Bild.") && p.says("Zeile 4.")
+    p.press("Alle als gelesen markieren")
+    assert p.says("Alles gelesen.")
+    assert p.key(app.base.Key { key: "i", ctrl: true }) && !p.says("Alles gelesen.")
+}
+
+test "MSG-055 the inbox lists who mentioned the person, also where it is muted, and a press opens the message" {
+    let s = sample()
+    let (mira, rafi, plans) = (s.mira, s.rafi, s.plans)
+    let p = Play.start(move s.fake, begin_wide())
+    p.press("Eingang öffnen")
+    p.press("Erwähnungen")
+    assert p.says("Niemand hat dich in den letzten 30 Tagen erwähnt.")
+    row_menu(mut p, "pläne")
+    p.press("Stummschalten")
+    p.press("1 Stunde")
+    says(mut p, plans, mira, "Kommst <@${rafi.n}>?", .Some(model.Message.Calls { people: [rafi] }))
+    says(mut p, plans, mira, "Nicht für dich.", .None)
+    p.settle()
+    assert p.says("Kommst @Rafi?") && p.says("#pläne · Sofa") && !p.says("Nicht für dich.")
+    p.press("Mira Lang, #pläne · Sofa, 14:20: Kommst @Rafi?")
+    assert p.fake.done.any { x => x is .Sight { .. } } && p.says("Nicht für dich.")
+}
+
+test "on a phone the inbox opens from the lists, and going back leads there" {
+    let s = sample()
+    let p = Play.start(move s.fake, app.base.Begin { width: 390, ..begin_wide() })
+    p.press("Eingang öffnen")
+    assert p.says("Alles gelesen.") && !p.has("allgemein")
+    p.press("Zurück")
+    assert p.has("allgemein")
+}

@@ -23,9 +23,11 @@ fn fixed(c: app.base.Core) -> Vec<(lang.Text, Vec<Fixed>)> {
             Fixed { key: app.base.Key { key: "ArrowDown", shift: true, ..both.clone() }, what: lang.shell.CALL_DOWN }
             Fixed { key: app.base.Key { key: "ArrowUp", ..both.clone() }, what: lang.shell.SERVER_UP }
             Fixed { key: app.base.Key { key: "ArrowDown", ..both.clone() }, what: lang.shell.SERVER_DOWN }
+            Fixed { key: c.combo("i", false), what: lang.notify.OPEN_INBOX }
+            Fixed { key: app.base.Key { key: "PageUp", shift: true }, what: lang.notify.TO_FIRST }
+            Fixed { key: app.base.Key { key: "Escape", shift: true }, what: lang.notify.READ_SERVER }
             Fixed { key: app.base.Key { key: "F6" }, what: lang.shell.NEXT_PANE }
             Fixed { key: app.base.Key { key: "Escape" }, what: lang.shell.ESCAPE }
-            Fixed { key: app.base.Key { key: "Escape", shift: true }, what: lang.shell.READ_SERVER }
         ])
         (lang.shell.WRITING, [
             Fixed { key: app.base.Key { key: "Enter" }, what: lang.messages.SEND }

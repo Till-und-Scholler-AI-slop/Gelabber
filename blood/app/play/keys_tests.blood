@@ -256,6 +256,7 @@ fn away() -> Play {
 
 test "APP-095 the quick switcher starts with what is unread, then the last places, and marks everything read" {
     let p = away()
+    p.tell(.Newest { newest: true })
     p.press("fotos-vom-letzten-ausflug-ans-meer")
     let _ = p.key(ctrl("k"))
     let all = p.found()
@@ -288,14 +289,17 @@ test "APP-107 Alt and an arrow go through the channels, with Shift from one unre
     let next = app.base.Key { shift: true, ..down.clone() }
     let _ = p.key(next)
     assert p.has("Nachricht an #pläne")
+    p.tell(.Newest { newest: true })
     let _ = p.key(down)
     assert p.has("Nachricht an #fotos-vom-letzten-ausflug-ans-meer")
     let _ = p.fake.write(mira, plans, "Noch etwas.")
     p.settle()
     let _ = p.key(next)
     assert p.has("Nachricht an #zuletzt")
+    p.tell(.Newest { newest: true })
     let _ = p.key(next)
     assert p.has("Nachricht an #pläne")
+    p.tell(.Newest { newest: true })
     // Nothing is left.
     let _ = p.key(next)
     assert p.has("Nachricht an #pläne")
@@ -312,12 +316,18 @@ test "APP-108 Ctrl, Alt, Shift and an arrow go to the next channel with a mentio
 }
 
 test "APP-111 Escape marks the open channel as read when nothing is open, with Shift the whole server" {
-    let p = away()
+    let s = sample()
+    let (mira, plans) = (s.mira, s.plans)
+    s.leave_unread()
+    let p = Play.start(move s.fake, begin_wide())
     let escape = app.base.Key { key: "Escape" }
+    // More than fits, so that the new messages are not all in sight.
+    for i in 0..60 { let _ = p.fake.write(mira, plans, "Zeile $i") }
+    p.settle()
+    p.press("pläne, 3 ungelesene Benachrichtigungen")
     let _ = p.key(ctrl("k"))
     assert !p.key(escape)
-    let dialog = p.app.top_layer()
-    p.at(dialog, .Dismiss, "")
+    p.at(p.app.top_layer(), .Dismiss, "")
     p.fake.asked = []
     assert p.key(escape)
     assert p.fake.asked.len() == 1 && p.fake.asked[0] is .Notify(.ReadAll(.Room(_)))

@@ -39,7 +39,10 @@ pub fn handle(mut w: srv.live.World, who: srv.live.Actor, move cmd: model.Notify
             let _ = advance(mut w, who.user, room, upto)?
             .Yes(.Done)
         }
-        .ReadAll(area) => .Yes(.Notify(.Marked(read_all(mut w, who.user, area)?)))
+        .ReadAll(area) => {
+            w.limit("read-all", "${who.user.n}", srv.live.Rate { most: 20, per_ms: srv.live.MINUTE_MS })?
+            .Yes(.Notify(.Marked(read_all(mut w, who.user, area)?)))
+        }
         .Restore { marks } => {
             if marks.len() > model.RESTORE_MOST { fail .Bad { field: .Room, why: .Long } }
             for m in marks { if srv.live.sees(w, who.user, m.room) { put_back(mut w, who.user, m)? } }

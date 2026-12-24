@@ -121,8 +121,7 @@ test "Escape leaves the settings, and closes a dialog over them first" {
     assert !p.key(app.base.Key { key: "Escape" })
     p.press("Abbrechen")
     assert p.key(app.base.Key { key: "Escape" }) && p.address() == before
-    // Once more marks the channel as read, and the place stays.
-    assert p.key(app.base.Key { key: "Escape" }) && p.address() == before && p.fake.asked[p.fake.asked.len() - 1] is .Notify(.ReadAll(.Room(_)))
+    assert !p.key(app.base.Key { key: "Escape" })
 }
 
 test "whoever leaves something that is not stored is asked first" {

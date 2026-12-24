@@ -15,6 +15,7 @@ pub const SENDING: lang.Text = lang.Text { de: "Wird gesendet …", en: "Sending
 pub const WAITING: lang.Text = lang.Text { de: "Wartet auf die Verbindung", en: "Waiting for the connection" }
 pub const NOT_SENT: lang.Text = lang.Text { de: "Nicht gesendet", en: "Not sent" }
 pub const SEND_AGAIN: lang.Text = lang.Text { de: "Erneut senden", en: "Send again" }
+pub const GONE: lang.Text = lang.Text { de: "Diese Nachricht gibt es nicht mehr.", en: "This message no longer exists." }
 pub const NOT_LOADED: lang.Text = lang.Text { de: "Die Nachrichten wurden nicht geladen", en: "The messages did not load" }
 pub const DOWNLOAD: lang.Text = lang.Text { de: "Herunterladen", en: "Download" }
 pub const NOT_DOWNLOADED: lang.Text = lang.Text { de: "Die Datei wurde nicht heruntergeladen", en: "The file did not download" }
