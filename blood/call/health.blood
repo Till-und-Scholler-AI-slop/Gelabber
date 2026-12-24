@@ -3,6 +3,7 @@
 namespace call
 
 priv const EVERY: i64 = model.CALL_MEASURED_EVERY_MS * MS
+priv const PICTURES_EVERY: i64 = model.CALL_PICTURES_EVERY_MS * MS
 
 @derive(Copy)
 priv struct Count { bytes: u64 = 0, objects: u64 = 0 }
@@ -23,16 +24,24 @@ struct Meter {
     up: u64 = 0
     down: u64 = 0
     tracks: Map<media.wire.Track, Count> = Map.new()
+    /// The pictures since `seen_from`, for those who read their numbers.
+    seen: Map<media.wire.Track, Count> = Map.new()
+    seen_from: i64 = 0
+}
+
+fn add(mut all: Map<media.wire.Track, Count>, t: media.wire.Track, bytes: u64) {
+    let old = all.remove(t) ?? Count {}
+    all.insert(t, Count { bytes: old.bytes + bytes, objects: old.objects + 1 })
 }
 
 /// Everything begins anew with a connection. The way stays: the host says it only when it changes.
-fn Meter.again(mut m: Meter, now_us: i64) { m = Meter { next: now_us, began: now_us, pings: m.pings, way: m.way } }
+fn Meter.again(mut m: Meter, now_us: i64) { m = Meter { next: now_us, began: now_us, seen_from: now_us, pings: m.pings, way: m.way } }
 
 fn Meter.count(mut m: Meter, h: media.wire.Header, bytes: u64, down: bool) {
     if !(h.kind is .Sound | .Picture) { return }
     if h.kind is .Sound && down { m.came += 1 }
-    let old = m.tracks.remove(h.track) ?? Count {}
-    m.tracks.insert(h.track, Count { bytes: old.bytes + bytes, objects: old.objects + 1 })
+    add(mut m.tracks, h.track, bytes)
+    if h.kind is .Picture { add(mut m.seen, h.track, bytes) }
 }
 
 fn Meter.sent(mut m: Meter, object: [u8]) {
@@ -75,6 +84,19 @@ priv fn name_of(c: media.wire.Codec) -> str { match c { .H264 => "H.264", .Vp8 =
 /// How the objects of this client reach the server. The host knows it.
 pub fn Engine.way(mut e: Engine, way: model.Call.Way) { e.meter.way = way }
 
+/// Says once a second what the pictures are, as long as somebody reads it: always for the own Live.
+fn Engine.look_closely(mut e: Engine, now_us: i64) {
+    let span = now_us - e.meter.seen_from
+    if span < PICTURES_EVERY { return }
+    if e.look.numbers || e.live.is_some() {
+        let (sends, hears) = e.flows(e.meter.seen, span)
+        for f in hears { sends.push(f.clone()) }
+        e.todo.push(.Tell(.Pictures(move sends)))
+    }
+    e.meter.seen.clear()
+    e.meter.seen_from = now_us
+}
+
 fn Engine.measure(mut e: Engine, now_us: i64) {
     if now_us < e.meter.next { return }
     let span = now_us - e.meter.began
@@ -93,12 +115,7 @@ fn Engine.measure(mut e: Engine, now_us: i64) {
 
 priv fn Engine.health(e: Engine, span: i64, now_us: i64) -> model.Call.Health {
     let ping = if e.meter.asked is .Some(at) { Option.Some(std.num.max(now_us - at, e.meter.ping ?? 0)) } else { e.meter.ping }
-    let sends: Vec<model.Call.Flow> = []
-    let hears: Vec<model.Call.Flow> = []
-    e.meter.tracks.for_each() { t, n =>
-        let f = model.Call.Flow { stream: stream_of(t.slot), bits: a_second(n.bytes * 8, span) }
-        if t.seat == e.seat { sends.push(e.sends(t.slot, n, span, move f)) } else { hears.push(e.gets(t, n, span, move f)) }
-    }
+    let (sends, hears) = e.flows(e.meter.tracks, span)
     model.Call.Health {
         ping_ms: if ping is .Some(us) { .Some(us / MS) } else { .None }
         lost_up: if e.meter.lost_up is .Some(l) { .Some(l.to_i64()) } else { .None }
@@ -106,6 +123,17 @@ priv fn Engine.health(e: Engine, span: i64, now_us: i64) -> model.Call.Health {
         up: a_second(e.meter.up * 8, span), down: a_second(e.meter.down * 8, span), rate: std.num.min(e.uplink.rate(), e.thrift().most()).to_i64()
         way: e.meter.way, sends: move sends, hears: move hears
     }
+}
+
+/// What we sent and what we received.
+priv fn Engine.flows(e: Engine, all: Map<media.wire.Track, Count>, span: i64) -> (Vec<model.Call.Flow>, Vec<model.Call.Flow>) {
+    let sends: Vec<model.Call.Flow> = []
+    let hears: Vec<model.Call.Flow> = []
+    all.for_each() { t, n =>
+        let f = model.Call.Flow { stream: stream_of(t.slot), bits: a_second(n.bytes * 8, span) }
+        if t.seat == e.seat { sends.push(e.sends(t.slot, n, span, move f)) } else { hears.push(e.gets(t, n, span, move f)) }
+    }
+    (sends, hears)
 }
 
 priv fn Engine.sends(e: Engine, slot: media.wire.Slot, n: Count, span: i64, move f: model.Call.Flow) -> model.Call.Flow {
@@ -126,6 +154,7 @@ priv fn Engine.sends(e: Engine, slot: media.wire.Slot, n: Count, span: i64, move
 }
 
 priv fn Engine.gets(e: Engine, t: media.wire.Track, n: Count, span: i64, move f: model.Call.Flow) -> model.Call.Flow {
+    f.seat = t.seat
     for p in e.people { if p.seat == t.seat { f.user = .Some(p.user) } }
     if !t.slot.is_picture() {
         f.codec = "Opus"

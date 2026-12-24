@@ -185,7 +185,20 @@ pub fn hear(mut s: State) {
             app.operator.hear(mut s.operator, n, mut s.core)
         }
     }
-    app.desktop.show(mut s.desktop, mut s.core)
+    app.desktop.show(mut s.desktop, mark(s.core), talk(s.core), mut s.core)
+}
+
+/// What is unread, for everything outside of the page: the title of the window, the tray and the taskbar.
+fn mark(c: app.base.Core) -> app.base.Mark {
+    let all = c.total_badge()
+    if all.count > 0 { .Count { n: all.count } } else if all.outside && !c.chose(app.notify.NO_DOT, false) { .Some } else { .None }
+}
+
+/// Our call as the tray shows it.
+fn talk(c: app.base.Core) -> Option<app.desktop.Talk> {
+    let .Some(h) = c.calls.here else { return .None }
+    let room = match c.room_at(h.seat.room) { .Some(r) => r.name.clone(), .None => "" }
+    .Some(app.desktop.Talk { room, muted: c.is_quiet(), deafened: c.calls.deafened, mute_locked: app.calls.lock_of(c, c.own_mic()) })
 }
 
 /// What the frame itself does with a piece of news.

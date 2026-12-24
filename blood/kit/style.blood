@@ -69,6 +69,8 @@ pub struct Style {
     pin: Pin = .No
     /// Shows only while the row around it is under the pointer or has the focus; always under a finger.
     reveal: bool = false
+    /// Only for a child of a tile: shows if the tile is at least so many points wide.
+    roomy: u16 = 0
     /// A row of a list. It is lower or higher when the person chose narrow or wide lists.
     dense: bool = false
     /// What people wrote. It follows the size that the person chose for messages.
