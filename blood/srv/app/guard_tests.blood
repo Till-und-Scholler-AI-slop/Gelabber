@@ -90,9 +90,10 @@ test "one person holds a limited number of live connections and of sessions that
             a.hear(conn, hello(.None))
             a.leave(conn)
         }
-        assert a.world.sessions.len() <= srv.live.CONNECTIONS_MOST
+        let kept = a.world.kept()
+        assert kept.len() <= srv.live.CONNECTIONS_MOST
         // The newest is still there to come back to.
-        let last = a.world.sessions[a.world.sessions.len() - 1].name.clone()
+        let last = kept[kept.len() - 1].clone()
         let _ = a.take_out()
         a.connect(500, people[0].clone())
         a.hear(500, hello(.Some(model.Seen { session: last, seq: 0 })))

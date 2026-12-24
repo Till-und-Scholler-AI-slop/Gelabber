@@ -1,8 +1,8 @@
 # A Linux desktop to build the desktop program for and to play it on, on top of the first stage of deploy/Dockerfile:
-#   docker build -t blood-linux:0.0.21 --target toolchain - < deploy/Dockerfile
-#   docker build -t blood-linux-desk:0.0.21 -f tools/linux/Dockerfile.desk tools/linux
+#   docker build -t blood-linux:0.0.22 --target toolchain - < deploy/Dockerfile
+#   docker build -t blood-linux-desk:0.0.22 -f tools/linux/Dockerfile.desk tools/linux
 # It has what `third/ui` needs, a driver that draws without a graphics card, and the programs of a desktop.
-FROM blood-linux:0.0.21
+FROM blood-linux:0.0.22
 ENV WGPU=29.0.1.1
 RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends \
       libwayland-dev libfreetype-dev libharfbuzz-dev libfontconfig-dev libxkbcommon-dev libxcb1-dev libxcb-randr0-dev libdbus-1-dev libpulse-dev \

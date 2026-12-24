@@ -3,7 +3,7 @@
 # Nothing cached comes in, so no stale object can (anomalyco/blood#2519), and Linux is where the server runs.
 set -eu
 COPYFILE_DISABLE=1 tar --no-xattrs --exclude .blood --exclude .out --exclude .git -cf - . |
-  docker run --rm -i --memory 6g --platform linux/arm64 --name "blood-full-$$" "${1:-blood-linux-desk:0.0.21}" sh -euc '
+  docker run --rm -i --memory 6g --platform linux/arm64 --name "blood-full-$$" "${1:-blood-linux-desk:0.0.22}" sh -euc '
     tar -xf - 2>/dev/null
     export BLOOD_JOBS=4
     [ ! -f package.lock ] || blood pkg fetch
