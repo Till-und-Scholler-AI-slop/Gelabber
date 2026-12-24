@@ -2,10 +2,10 @@
 // page is in the background, and a busy page does not make a voice stutter.
 import { Engine, now } from "./engine.js";
 import { openWebTransport, openWebSocket } from "./link.js";
-import { Coder, Source, Tile, beginWith } from "./pictures.js";
+import { Coder, Source, Tile, gear } from "./pictures.js";
 
 const TURN = 5;
-let engine, join, url, wsUrl, blocked = false, over = false, timer = 0;
+let engine, join, url, wsUrl, forced = false, blocked = false, away = false, over = false, timer = 0;
 const links = {};
 const coders = new Map();
 const sources = {};
@@ -22,16 +22,28 @@ function obey(acts) {
   for (const [name, a, data] of acts) DO[name](a, data);
 }
 
+// For what is found out while an act is done: the engine's memory still holds the acts after it.
+const soon = (ask) => queueMicrotask(() => { if (engine) obey(ask()); });
+
+// Whether anything is there at all. Chromium makes every next WebTransport wait longer after some
+// that failed, so that a call would come back over WebSocket for no other reason.
+async function answers() {
+  const r = await fetch(import.meta.url, { method: "HEAD", cache: "no-store", signal: AbortSignal.timeout(5000) });
+  if (!r.ok) throw new Error(`the server answers ${r.status}`);
+}
+
 async function connect(lane) {
   const mine = { ready: false, dead: false };
   links[lane] = mine;
   const events = {
     url, wsUrl, hashes: join.hashes,
     onObject: (object) => { if (links[lane] === mine) obey(engine.receive(lane, object)); },
-    onClose: () => { if (links[lane] === mine) { links[lane] = null; obey(engine.down(lane)); } },
+    onClose: () => { if (links[lane] === mine) { links[lane] = null; away = true; obey(engine.down(lane)); } },
   };
   let link;
   try {
+    if (away) await answers();
+    if (links[lane] !== mine) return;
     try {
       if (blocked || !("WebTransport" in globalThis)) throw new Error("no WebTransport");
       link = await openWebTransport(events);
@@ -43,10 +55,12 @@ async function connect(lane) {
   } catch (e) {
     // UDP may work again next time, for example in another network.
     blocked = false;
+    away = true;
     return events.onClose();
   }
   if (links[lane] !== mine) return void link.close();
   mine.link = link;
+  away = false;
   tell("Way", { lane, kind: link.kind });
   obey(engine.up(lane));
 }
@@ -61,22 +75,25 @@ const DO = {
   },
   Send: ({ lane, sure, slot, picture }, data) => links[lane]?.link?.send(sure, slot, picture, data),
   Forget: ({ slot }) => links.Main?.link?.forget(slot),
-  Code({ slot, width, height, fps, bits }) {
-    if (!coders.has(slot)) coders.set(slot, new Coder(slot, (...picture) => { if (coders.has(slot)) obey(engine.picture(...picture)); }, (why) => tell("Trouble", { what: "encoder", why })));
-    coders.get(slot).code({ width, height, fps, bits });
+  Code({ slot, ...size }) {
+    if (!coders.has(slot)) coders.set(slot, new Coder(slot, (...picture) => { if (coders.has(slot)) obey(engine.picture(...picture)); }, (coder) => soon(() => engine.wish({ CannotCode: { coder } })), (why) => tell("Trouble", { what: "encoder", why })));
+    coders.get(slot).code(size);
   },
   Key({ slot }) { const c = coders.get(slot); if (c) c.key = true; },
   Stop({ slot }) { coders.get(slot)?.shut(); coders.delete(slot); },
+  Gauge: (fields) => tell("Gauge", fields),
+  Quiet: () => tell("Quiet"),
   Unknown: ({ wish }) => tell("Trouble", { what: "wish", why: wish }),
   Load: ({ model }) => void load(model),
   Decode: (a, data) => tile(a.seat, a.source).decode(a, data),
   Blank({ seat, source }) { tiles.get(`${seat} ${source}`)?.shut(); tell("Blank", { seat, source }); },
   Tell({ event }) {
-    const [name, fields] = Object.entries(event)[0];
+    // What carries nothing is only its name.
+    const [name, fields] = typeof event === "string" ? [event, {}] : Object.entries(event)[0];
     if (name === "Ended") end();
     // The server has ended what is not allowed any more; the devices have to go dark too.
     if (name === "Rights") { const r = fields[0]; if (!r.camera) drop("Camera"); if (!r.live) drop("Live"); }
-    tell(name, name === "Rights" || name === "Cleaning" ? fields[0] : fields);
+    tell(name, ["Rights", "Cleaning", "Coded"].includes(name) ? fields[0] : fields);
   },
 };
 
@@ -92,7 +109,7 @@ async function load(model) {
 
 function tile(seat, source) {
   const key = `${seat} ${source}`;
-  if (!tiles.has(key)) tiles.set(key, new Tile(() => obey(engine.broke(seat, source)), (why) => tell("Trouble", { what: "decoder", why }), synthetic && ((frame, taken, at) => synthetic.saw(seat, source, frame, taken, at))));
+  if (!tiles.has(key)) tiles.set(key, new Tile(() => soon(() => engine.broke(seat, source)), (codec) => soon(() => engine.wish({ CannotShow: { codec } })), (why) => tell("Trouble", { what: "decoder", why }), () => tell("Seen", { seat, source }), synthetic && ((frame, taken, at) => synthetic.saw(seat, source, frame, taken, at))));
   return tiles.get(key);
 }
 
@@ -139,18 +156,29 @@ function pictures(source, frame) {
 const HEAR = {
   async Start({ module, join: j, host, ws, detour, synthetic: how }) {
     join = j;
-    url = `https://${host}:${join.udp}/media`;
+    url = join && `https://${host}:${join.udp}/media`;
     wsUrl = ws;
-    blocked = Boolean(detour);
+    blocked = forced = Boolean(detour);
     engine = await Engine.load(module);
-    if (how?.codec) beginWith(how.codec);
     if (how) synthetic = (await import("./synthetic.js")).pretend(how, { engine, obey, pictures, tell });
-    obey(engine.open(join.ticket));
+    obey(join ? engine.open(join.ticket) : engine.alone());
     timer = setInterval(turn, TURN);
+    const can = await gear();
+    // A test takes a codec of its choice.
+    if (how?.codec) can.codes = can.codes.filter((c) => c.codec === how.codec);
+    if (engine) obey(engine.wish({ Gear: { gear: can } }));
   },
   Wish({ wish }) {
     if (wish.Share && !wish.Share.width) drop(wish.Share.source);
     obey(engine.wish(wish));
+  },
+  // The same call with another seat; see `Engine.renew`.
+  Renew({ join: j }) {
+    join = j;
+    // The old hashes did not fit the new server, which says nothing about UDP.
+    blocked = forced;
+    url = `https://${new URL(url).hostname}:${join.udp}/media`;
+    obey(engine.wish({ Renew: { ticket: join.ticket } }));
   },
   Canvas({ seat, source, canvas }) { tile(seat, source).canvas = canvas; },
   // Ports of the sound worklets: samples of 10 ms come and go.
@@ -163,9 +191,15 @@ const HEAR = {
   },
   // A camera or screen: as a stream of frames, as a track (Safari has the processor only here), or
   // frame by frame from the page.
-  Pictures({ source, stream, track }) {
+  // Pictures that an effect has drawn come through `port`.
+  Pictures({ source, stream, track, port }) {
     drop(source);
     const s = (sources[source] = new Source());
+    if (port) {
+      s.stop = () => port.close();
+      port.onmessage = ({ data }) => (sources[source] === s ? pictures(source, data) : data.close());
+      return;
+    }
     const frames = stream ?? (track && new MediaStreamTrackProcessor({ track }).readable);
     if (!frames) return;
     const reader = frames.getReader();
@@ -182,7 +216,7 @@ const HEAR = {
   Frame({ source, frame }) { pictures(source, frame); },
   State() { if (engine) tell("State", { ...engine.state(), links: { Main: links.Main?.link?.kind, Sound: links.Sound?.link?.kind }, seen: synthetic?.seen() }); },
   // The page wants it over at once, also when the server does not answer.
-  Close() { over = true; if (engine) obey(engine.wish({ Leave: {} })); setTimeout(finish, 1000); },
+  Close() { over = true; if (!join) return finish(); if (engine) obey(engine.wish({ Leave: {} })); setTimeout(finish, 1000); },
 };
 
 // What the page sends while the engine still loads waits for it, in order.

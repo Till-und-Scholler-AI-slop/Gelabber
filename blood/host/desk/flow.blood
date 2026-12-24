@@ -114,7 +114,7 @@ fn is_text(n: view.Node, s: kit.Style) -> bool {
     true
 }
 
-fn edge(n: view.Node, s: kit.Style) -> f32 { if s.line is .None { 0.0 } else { 1.0 } }
+fn edge(n: view.Node, s: kit.Style) -> f32 { if s.line is .None { 0.0 } else if s.thick { 2.0 } else { 1.0 } }
 
 /// The room between the outside of a node and its content: left, top, right, bottom.
 fn insets(n: view.Node, s: kit.Style) -> (f32, f32, f32, f32) {
@@ -216,6 +216,8 @@ fn Flow.place(mut f: Flow, n: view.Node, up: Env, w: f32, h: f32) -> f32 needs {
         p.layout(iw, f.book)
         content = p.h()
         f.texts.insert(n.id, move p)
+    } else if s.tiles {
+        content = f.tiles(n, s, e, l, t, iw, ih)
     } else if s.row {
         content = f.row(n, s, e, l, t, iw, ih, least)
     } else {
@@ -340,6 +342,31 @@ fn Flow.baseline(f: Flow, n: view.Node) -> f32 {
     0.0
 }
 
+/// Tiles of one size, the rows of them in the middle of the box.
+fn Flow.tiles(mut f: Flow, n: view.Node, s: kit.Style, e: Env, l: f32, t: f32, iw: f32, ih: f32) -> f32 needs { TextHost } {
+    let kids = f.kids(n)
+    if kids.is_empty() { return 0.0 }
+    let gap = s.gap.to_f32()
+    let (cols, w) = kit.tile_fit(kids.len(), iw, ih, gap)
+    let h = w * 9.0 / 16.0
+    let rows = (kids.len() + cols - 1) / cols
+    let all = rows.to_f32() * (h + gap) - gap
+    let y = t + if ih > all { (ih - all) / 2.0 } else { 0.0 }
+    for r in 0..rows {
+        let first = r * cols
+        let end = std.num.min(first + cols, kids.len())
+        let line = (end - first).to_f32() * (w + gap) - gap
+        let x = l + match s.justify { .Center => (iw - line) / 2.0, .End => iw - line, _ => 0.0 }
+        for i in first..end {
+            let _ = f.place(n.kids[kids[i].i], e, w, h)
+            f.put(n.kids[kids[i].i].id, ui.Rect.new(x, y, w, h))
+            x += w + gap
+        }
+        y += h + gap
+    }
+    all
+}
+
 /// Children side by side, in as many lines as they need.
 fn Flow.wrap(mut f: Flow, n: view.Node, s: kit.Style, e: Env, l: f32, t: f32, iw: f32, mut kids: Vec<Kid>) -> f32 needs { TextHost } {
     let gap = s.gap.to_f32()
@@ -403,8 +430,10 @@ fn Flow.pins(mut f: Flow, n: view.Node, e: Env, w: f32, h: f32) needs { TextHost
         let kh = f.place(k, e, kw, -1.0)
         let (x, y): (f32, f32) = match s.pin {
             .TopEnd => (w - kw, 0.0)
+            .BottomStart => (0.0, h - kh)
             .BottomEnd => (w - kw, h - kh)
             .TopStart => (0.0, 0.0)
+            .Middle => ((w - kw) / 2.0, (h - kh) / 2.0)
             _ => ((w - kw) / 2.0, h - kh - (if k.kind is .Status { TOAST_UP } else { PIN_UP }))
         }
         f.put(k.id, ui.Rect.new(x, y, kw, kh))

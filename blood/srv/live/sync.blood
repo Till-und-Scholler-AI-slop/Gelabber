@@ -148,6 +148,14 @@ priv fn World.show_server(mut w: World, i: u64, id: model.Id<model.Server>, all:
     w.sessions[i].holds.insert(id, members.holds.clone())
     for r in rooms { w.sessions[i].rooms.insert(r.id, id) }
     w.hand_own(i, event)
+    for r in rooms { w.hand_call(i, r.id) }
+}
+
+/// The call that runs in a room which somebody sees for the first time.
+priv fn World.hand_call(mut w: World, i: u64, room: model.Id<model.Room>) {
+    let .Some(c) = w.call_in(room) else { return }
+    let at = keep_event(mut w, .Call(.Now(c)))
+    hand(mut w, i, at)
 }
 
 priv fn World.hand_record(mut w: World, i: u64, id: model.Id<model.Server>, mut shared: Shared) {
@@ -193,11 +201,13 @@ priv fn World.hand_rooms(mut w: World, i: u64, st: Stale, all: Vec<model.Room>, 
     let sees: Set<model.Id<model.Room>> = Set.new()
     for r in w.seen_among(user, st.server, all) {
         let _ = sees.insert(r.id)
-        if w.sessions[i].rooms.contains(r.id) && !st.rooms.contains(r.id) { continue }
+        let new = !w.sessions[i].rooms.contains(r.id)
+        if !new && !st.rooms.contains(r.id) { continue }
         w.sessions[i].rooms.insert(r.id, st.server)
         let at = shared.rooms.lookup(r.id) ?? keep_event(mut w, .Server(.Room(r.clone())))
         shared.rooms.insert(r.id, at)
         hand(mut w, i, at)
+        if new { w.hand_call(i, r.id) }
     }
     for (room, server) in w.sessions[i].rooms.entries() {
         if server != st.server || sees.contains(room) { continue }

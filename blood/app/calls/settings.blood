@@ -1,0 +1,241 @@
+/// The page "Audio" of the settings, its shorter forms at the bar, and the test of the microphone.
+namespace app.calls
+
+const RESET_ASK: u64 = 0xca11_0201
+
+pub fn sections(c: app.base.Core, of: app.base.Area) -> Vec<app.base.Section> {
+    if !(of is .You) { return [] }
+    [app.base.Section {
+        key: AUDIO.clone(), title: lang.sound.AUDIO, icon: "mic", group: lang.settings.GROUP_APP, rank: 240
+        holds: [
+            lang.sound.MICROPHONE, lang.sound.GAIN, lang.sound.SEND, lang.sound.BY_KEY, lang.sound.RELEASE, lang.sound.GATE, lang.sound.FILTER, lang.sound.ECHO, lang.sound.EVEN
+            lang.sound.SPEAKER, lang.sound.VOICES, lang.sound.LIVES, lang.sound.DUCK, lang.sound.SPATIAL, lang.sound.CUES, lang.sound.ECONOMY, lang.sound.NAMES, lang.sound.TEST, lang.sound.RESET
+        ]
+    }]
+}
+
+pub fn draw_section(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
+    let v = c.calls.setup.settings
+    kit.group(mut b, kit.Group { title: c.t(lang.sound.INPUT), here: true, saved: c.is_done(INPUT) }) { mut b =>
+        device(c, .Microphone, false, mut b)
+        gain(c, mut b)
+        input_mode(c, mut b)
+        if v.by_key {
+            kit.slider(mut b, kit.Slider { label: c.t(lang.sound.RELEASE), most: model.VOICE_RELEASE_MOST_MS.to_i32(), step: 50, value: v.release_ms.to_i32(), shown: "${v.release_ms} ms" }, .Set(.Slide { knob: .Release, at: "" }), .Set(.Rest(.Release)))
+        } else { gate_of(s, c, mut b) }
+        kit.button(mut b, kit.Button { label: c.t(lang.sound.TEST), icon: "mic" }, .Set(.Test { on: true }))
+    }
+    kit.group(mut b, kit.Group { title: c.t(lang.sound.FILTER), here: true, saved: c.is_done(FILTERS) }) { mut b =>
+        filters(c, true, mut b)
+        if v.filter is .System { kit.switch(mut b, kit.Switch { label: c.t(lang.sound.REDUCE), on: v.system_filter }, .Set(.Turn(.SystemFilter))) }
+        kit.switch(mut b, kit.Switch { label: c.t(lang.sound.ECHO), hint: c.t(lang.sound.ECHO_HINT), on: v.echo }, .Set(.Turn(.Echo)))
+        let music = v.filter is .Original
+        kit.switch(mut b, kit.Switch { label: c.t(lang.sound.EVEN), hint: if music { c.t(lang.sound.EVEN_HINT) } else { "" }, on: v.even_out && !music, flags: if music { view.DISABLED } else { 0 } }, .Set(.Turn(.EvenOut)))
+    }
+    kit.group(mut b, kit.Group { title: c.t(lang.sound.OUTPUT), here: true, saved: c.is_done(OUTPUT) }) { mut b =>
+        device(c, .Speaker, false, mut b)
+        volumes(c, mut b)
+        kit.switch(mut b, kit.Switch { label: c.t(lang.sound.DUCK), on: v.duck_db > 0 }, .Set(.Turn(.Duck)))
+        if v.duck_db > 0 {
+            let of: Vec<kit.Choice> = [kit.Choice { label: c.t(lang.sound.LIGHT) }, kit.Choice { label: c.t(lang.sound.MEDIUM) }, kit.Choice { label: c.t(lang.sound.HARD) }]
+            kit.radios(mut b, kit.Radios { label: c.t(lang.sound.DUCK_HOW), of: move of, at: .Some(if v.duck_db <= DUCKS[0] { 0 } else if v.duck_db <= DUCKS[1] { 1 } else { 2 }) }) { i => Msg.Set(.Duck(i)) }
+            kit.switch(mut b, kit.Switch { label: c.t(lang.sound.DUCK_ME), on: v.duck_for_me }, .Set(.Turn(.DuckForMe)))
+        }
+        kit.switch(mut b, kit.Switch { label: c.t(lang.sound.SPATIAL), hint: c.t(lang.sound.SPATIAL_HINT), on: v.spatial }, .Set(.Turn(.Spatial)))
+    }
+    cues(c, mut b)
+    kit.group(mut b, kit.Group { title: c.t(lang.sound.LINE), here: true, saved: c.is_done(LINE) }) { mut b =>
+        kit.switch(mut b, kit.Switch { label: c.t(lang.sound.ECONOMY), hint: c.t(lang.sound.ECONOMY_HINT), on: v.economy }, .Set(.Turn(.Economy)))
+    }
+    kit.group(mut b, kit.Group { title: c.t(lang.sound.LISTS), here: true, saved: c.is_done(NAMES) }) { mut b =>
+        kit.switch(mut b, kit.Switch { label: c.t(lang.sound.NAMES), hint: c.t(lang.sound.NAMES_HINT), on: c.chose(NAMES, false) }, .Set(.Turn(.Names)))
+    }
+    kit.group(mut b, kit.Group { title: c.t(lang.sound.RESET_TITLE), text: c.t(lang.sound.RESET_TEXT) }) { mut b =>
+        let on = b.opens(.Press, RESET_ASK)
+        kit.button_on(mut b, kit.Button { label: c.t(lang.sound.RESET) }, [on])
+        kit.ask(mut b, RESET_ASK, kit.Ask { title: c.t(lang.sound.RESET_ASK), text: c.t(lang.sound.RESET_TEXT), yes: c.t(lang.sound.RESET_YES) }, .Set(.Defaults))
+    }
+}
+
+/// The devices of a kind, the one that the system prefers first.
+fn listed(c: app.base.Core, kind: app.base.CallKind) -> Vec<(str, str)> {
+    let first = ""
+    let out: Vec<(str, str)> = []
+    let n: u64 = 0
+    for d in c.calls.devices.list {
+        if d.kind != kind { continue }
+        n += 1
+        let name = if d.name.is_empty() { lang.sound.nameless(c.language, n) } else { d.name.clone() }
+        if d.preferred { first = name.clone() }
+        out.push((d.key.clone(), move name))
+    }
+    let all: Vec<(str, str)> = [("", lang.sound.preferred(c.language, first))]
+    for x in out { if !x.0.is_empty() { all.push(x.clone()) } }
+    let chosen = if kind is .Speaker { c.calls.setup.speaker.clone() } else { c.calls.setup.microphone.clone() }
+    if !(all.any { x => x.0 == chosen }) { all.push((move chosen, c.t(lang.sound.GONE))) }
+    all
+}
+
+/// Which device is used. `short` shows them all at once, for a pane that could not open a second one.
+fn device(c: app.base.Core, kind: app.base.CallKind, short: bool, mut b: view.Build<Msg>) {
+    let speaker = kind is .Speaker
+    let label = c.t(if speaker { lang.sound.SPEAKER } else { lang.sound.MICROPHONE })
+    if speaker && !c.calls.devices.speakers {
+        b.words(.Para, "dialog-text", c.t(lang.sound.SPEAKER_FIXED))
+        return
+    }
+    let all = listed(c, kind)
+    let of = [kit.Choice { label: x.1.clone() } for x in all]
+    let chosen = if speaker { c.calls.setup.speaker.clone() } else { c.calls.setup.microphone.clone() }
+    let at: Option<u64> = .None
+    for i in 0..all.len() { if all[i].0 == chosen { at = .Some(i) } }
+    if short { kit.radios(mut b, kit.Radios { label, of: move of, at }) { i => Msg.Set(.Device { kind, key: all[i].0.clone() }) } } else { kit.select(mut b, kit.Select { label, of: move of, at, key: if speaker { 0xca11_0211 } else { 0xca11_0210 } }) { i => Msg.Set(.Device { kind, key: all[i].0.clone() }) } }
+    if !speaker && !c.calls.devices.named { kit.button(mut b, kit.Button { label: c.t(lang.sound.SHOW_NAMES), small: true }, .Set(.Names)) }
+}
+
+fn gain(c: app.base.Core, mut b: view.Build<Msg>) {
+    let n = c.calls.setup.settings.microphone
+    kit.slider(mut b, kit.Slider { label: c.t(lang.sound.GAIN), most: model.VOICE_MICROPHONE_LOUDEST.to_i32(), step: 5, value: n.to_i32(), shown: "$n %" }, .Set(.Slide { knob: .Microphone, at: "" }), .Set(.Rest(.Microphone)))
+}
+
+fn input_mode(c: app.base.Core, mut b: view.Build<Msg>) {
+    let by_key = c.calls.setup.settings.by_key
+    let of: Vec<kit.Choice> = [kit.Choice { label: c.t(lang.sound.BY_VOICE), hint: c.t(lang.sound.BY_VOICE_HINT) }, kit.Choice { label: c.t(lang.sound.BY_KEY), hint: c.t(lang.sound.BY_KEY_HINT) }]
+    kit.radios(mut b, kit.Radios { label: c.t(lang.sound.SEND), of: move of, at: .Some(if by_key { 1 } else { 0 }) }) { i => Msg.Set(.ByKey(i == 1)) }
+    if !by_key && c.calls.here is .Some(h) && h.rights.speak && !h.rights.open_mic { b.words(.Para, "dialog-text", c.t(lang.sound.BY_KEY_HERE)) }
+}
+
+/// From which level on the microphone is heard, with the level itself in the same scale above it.
+fn gate_of(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
+    let gate = c.calls.setup.settings.gate
+    let of: Vec<kit.Choice> = [kit.Choice { label: c.t(lang.sound.GATE_AUTO), hint: c.t(lang.sound.GATE_AUTO_HINT) }, kit.Choice { label: c.t(lang.sound.GATE_ABOVE) }, kit.Choice { label: c.t(lang.sound.GATE_ALWAYS) }]
+    kit.radios(mut b, kit.Radios { label: c.t(lang.sound.GATE), of: move of, at: .Some(match gate { .Automatic => 0, .Above(_) => 1, .Always => 2 }) }) { i => Msg.Set(.Gate(i)) }
+    if c.calls.trial is .Some(g) && !c.calls.tested {
+        let words = "${g.before_gate} dB · ${c.t(if g.open { lang.sound.OPEN } else { lang.sound.CLOSED })}"
+        meter(c.t(lang.sound.LEVEL), g.before_gate, words, mut b)
+    }
+    if gate is .Above(db) { kit.slider(mut b, kit.Slider { label: c.t(lang.sound.THRESHOLD), least: model.VOICE_GATE_LEAST, most: model.VOICE_GATE_MOST, value: db, shown: "$db dB" }, .Set(.Slide { knob: .Gate, at: "" }), .Set(.Rest(.Gate))) }
+    level(s, c, mut b)
+}
+
+/// Starts and ends the look at the level, and says when nothing comes.
+fn level(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
+    let on = c.calls.trial.is_some() && !c.calls.tested
+    if on && is_dead(s, c) { b.words(.Status, "error", c.t(lang.sound.TEST_DEAD)) }
+    kit.button(mut b, kit.Button { label: c.t(if on { lang.sound.LOOK_END } else { lang.sound.LOOK }), small: true }, .Set(.Level { on: !on }))
+}
+
+/// A level in dB on the scale of the threshold.
+fn meter(label: str, db: i32, words: str, mut b: view.Build<Msg>) {
+    b.el(.Col, "field") { mut b =>
+        b.el(.Row, "slider-head") { mut b =>
+            b.words(.Para, "grow-label", label)
+            b.words(.Para, "slider-value", words)
+        }
+        kit.progress(mut b, label, std.num.clamp((db - model.VOICE_GATE_LEAST) * 100 / (model.VOICE_GATE_MOST - model.VOICE_GATE_LEAST), 0, 100), words)
+    }
+}
+
+fn filters(c: app.base.Core, hints: bool, mut b: view.Build<Msg>) {
+    let all: [(model.Voice.Filter, lang.Text, lang.Text); 4] = [
+        (.Standard, lang.sound.STANDARD, lang.sound.STANDARD_HINT), (.Strong, lang.sound.STRONG, lang.sound.STRONG_HINT)
+        (.System, lang.sound.OWN_FILTER, lang.sound.OWN_FILTER_HINT), (.Original, lang.sound.NO_FILTER, lang.sound.NO_FILTER_HINT)
+    ]
+    let of: Vec<kit.Choice> = []
+    let at: Option<u64> = .None
+    for i in 0..4 {
+        of.push(kit.Choice { label: c.t(all[i].1), hint: if hints { c.t(all[i].2) } else { "" } })
+        if all[i].0 == c.calls.setup.settings.filter { at = .Some(i) }
+    }
+    kit.radios(mut b, kit.Radios { label: c.t(lang.sound.FILTER), of: move of, at, shown: !hints }) { i => Msg.Set(.Filter(match i { 0 => .Standard, 1 => .Strong, 2 => .System, _ => .Original })) }
+    if c.calls.here is .Some(h) && h.cleaning.why is .Some(why) {
+        b.words(.Status, "field-hint", c.t(match why { .Loading => lang.sound.LOADING, .Slow => lang.sound.SLOW, .NotLoaded | .Damaged => lang.sound.NOT_LOADED }))
+        if !(why is .Loading) { kit.button(mut b, kit.Button { label: c.t(lang.RETRY), small: true }, .Set(.RetryFilter)) }
+    }
+}
+
+fn volumes(c: app.base.Core, mut b: view.Build<Msg>) {
+    let v = c.calls.setup.settings
+    kit.slider(mut b, kit.Slider { label: c.t(lang.sound.VOICES), hint: c.t(lang.sound.LOUDER), most: 200, step: 5, value: place_of(v.voices), shown: "${v.voices} %" }, .Set(.Slide { knob: .Voices, at: "" }), .Set(.Rest(.Voices)))
+    kit.slider(mut b, kit.Slider { label: c.t(lang.sound.LIVES), most: 200, step: 5, value: place_of(v.lives), shown: "${v.lives} %" }, .Set(.Slide { knob: .Lives, at: "" }), .Set(.Rest(.Lives)))
+    kit.switch(mut b, kit.Switch { label: c.t(lang.sound.LIVES_OFF), on: c.calls.setup.lives_off }, .Set(.Turn(.LivesOff)))
+}
+
+struct Sounds { title: lang.Text, by: Toggle, on: bool, of: Vec<model.Voice.Cue> }
+
+fn cues(c: app.base.Core, mut b: view.Build<Msg>) {
+    let x = c.calls.sounds
+    kit.group(mut b, kit.Group { title: c.t(lang.sound.CUES), here: true, saved: c.is_done(CUES) }) { mut b =>
+        kit.switch(mut b, kit.Switch { label: c.t(lang.sound.CUES), on: x.on }, .Set(.Turn(.Cues)))
+        if !x.on { return }
+        kit.slider(mut b, kit.Slider { label: c.t(lang.sound.CUES_VOLUME), step: 5, value: x.percent.to_i32(), shown: "${x.percent} %" }, .Set(.Slide { knob: .Cues, at: "" }), .Set(.Rest(.Cues)))
+        let all: Vec<Sounds> = [
+            Sounds { title: lang.sound.PRESENCE, by: .Presence, on: x.presence, of: [.Joined, .OtherJoined, .Left, .OtherLeft] }
+            Sounds { title: lang.sound.CONTROLS, by: .Controls, on: x.controls, of: [.Muted, .Unmuted, .Deafened, .Undeafened, .CameraOn, .CameraOff] }
+            Sounds { title: lang.sound.OTHERS, by: .Others, on: x.others, of: [.OtherMuted, .OtherUnmuted] }
+            Sounds { title: lang.sound.LIVE_CUES, by: .LiveCues, on: x.lives, of: [.LiveOn, .LiveOff] }
+            Sounds { title: lang.sound.VIEWERS, by: .Viewers, on: x.viewers, of: [.ViewerCame, .ViewerWent] }
+            Sounds { title: lang.sound.KEYS, by: .Keys, on: x.keys, of: [.KeyDown, .KeyUp] }
+        ]
+        for g in all {
+            kit.switch(mut b, kit.Switch { label: c.t(g.title), on: g.on }, .Set(.Turn(g.by)))
+            if !g.on { continue }
+            b.el(.Row, "cue-row") { mut b =>
+                for cue in g.of { kit.button(mut b, kit.Button { label: lang.sound.play(c.language, cue), word: c.t(lang.sound.cue_name(cue)), icon: "play", tone: .Bare, small: true }, .Set(.Hear(cue))) }
+            }
+        }
+    }
+}
+
+/// The settings that are used most, at the arrow beside the microphone.
+fn mic_pane(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
+    device(c, .Microphone, true, mut b)
+    if c.calls.here is .Some(h) && h.unheard { b.words(.Status, "error", c.t(lang.sound.TEST_DEAD)) }
+    if c.calls.trial is .Some(g) && !c.calls.tested { meter(c.t(lang.sound.LEVEL), g.clean, "${g.clean} dB", mut b) }
+    level(s, c, mut b)
+    gain(c, mut b)
+    input_mode(c, mut b)
+    filters(c, false, mut b)
+    let try_it = b.on(.Press, Msg.Set(.Test { on: true }))
+    let shut = b.shuts(.Press)
+    kit.button_on(mut b, kit.Button { label: c.t(lang.sound.TEST), wide: true }, [try_it, shut])
+    more(c, mut b)
+}
+
+/// The same beside the sound.
+fn ears_pane(c: app.base.Core, mut b: view.Build<Msg>) {
+    device(c, .Speaker, true, mut b)
+    volumes(c, mut b)
+    more(c, mut b)
+}
+
+fn more(c: app.base.Core, mut b: view.Build<Msg>) {
+    let go = b.on(.Press, Msg.Settings)
+    let shut = b.shuts(.Press)
+    kit.button_on(mut b, kit.Button { label: c.t(lang.sound.ALL), icon: "settings", wide: true }, [go, shut])
+}
+
+fn draw_test(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
+    let g = c.calls.trial ?? app.base.CallGauge {}
+    kit.dialog(mut b, c.shape is .Phone, c.t(lang.sound.TEST), .Set(.Test { on: false })) { mut b =>
+        b.words(.Para, "dialog-text", c.t(lang.sound.TEST_TEXT))
+        meter(c.t(lang.sound.TEST_BEFORE), g.raw, "${g.raw} dB", mut b)
+        meter(c.t(lang.sound.TEST_AFTER), g.clean, "${g.clean} dB", mut b)
+        if is_dead(s, c) { b.words(.Status, "error", c.t(lang.sound.TEST_DEAD)) } else if g.raw >= CLIPS_DB { b.words(.Status, "error", c.t(lang.sound.TEST_CLIPS)) }
+        device(c, .Microphone, true, mut b)
+        filters(c, false, mut b)
+        b.words(.Para, "field-hint", c.t(lang.sound.RECORD_HINT))
+        b.el(.Row, "cue-row") { mut b =>
+            kit.button(mut b, kit.Button { label: if g.records { "${c.t(lang.sound.RECORD_END)} (${g.taped_ms / 1000} s)" } else { c.t(lang.sound.RECORD) }, tone: if g.records { .Danger } else { .Quiet }, icon: "mic", key: 61 }, .Set(.Record { on: !g.records }))
+            if g.taped_ms > 0 && !g.records {
+                kit.button(mut b, kit.Button { label: c.t(lang.sound.PLAY_RAW), icon: "play" }, .Set(.Replay { clean: false }))
+                kit.button(mut b, kit.Button { label: c.t(lang.sound.PLAY_CLEAN), icon: "play" }, .Set(.Replay { clean: true }))
+                kit.button(mut b, kit.Button { label: c.t(lang.sound.FORGET), icon: "delete", tone: .Bare, words: false }, .Set(.ForgetTape))
+            }
+        }
+        kit.button(mut b, kit.Button { label: c.t(lang.CLOSE), wide: c.shape is .Phone }, .Set(.Test { on: false }))
+    }
+}
+
+/// From here on the microphone is too loud for its own converter.
+const CLIPS_DB: i32 = -1

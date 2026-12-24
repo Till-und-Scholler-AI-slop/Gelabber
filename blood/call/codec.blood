@@ -1,0 +1,71 @@
+/// Which codec the pictures of this client use: one that everybody in the call can show.
+namespace call
+
+/// A way of the host to code pictures.
+@derive(Copy, Eq, Show, std.Json)
+pub struct Coder { pub codec: media.wire.Codec, pub hardware: bool = false }
+
+/// What this device can do with pictures. The host finds it out.
+@derive(Eq, Show, std.Json)
+pub struct Gear { pub shows: Vec<media.wire.Codec> = [], pub codes: Vec<Coder> = [] }
+
+/// Why the codec that the person wants is not used.
+@derive(Copy, Eq, Show, std.Json)
+pub enum Declined {
+    /// This device cannot code it.
+    NotHere
+    /// Somebody in the call cannot show it.
+    NotForAll
+}
+
+/// How the own pictures are coded.
+@derive(Copy, Eq, Show, std.Json)
+pub struct Coded {
+    /// `.None`: this device cannot code pictures at all.
+    pub runs: Option<Coder> = .None
+    pub declined: Option<Declined> = .None
+    /// The hardware failed in this call, so the processor does its work.
+    pub hardware_failed: bool = false
+}
+
+priv fn wished(c: model.Picture.Codec) -> Option<media.wire.Codec> {
+    match c { .Automatic => .None, .Vp8 => .Some(.Vp8), .H264 => .Some(.H264), .Av1 => .Some(.Av1) }
+}
+
+/// The smaller, the better. Hardware first, because it leaves the processor to the voices; after it
+/// what costs the processor least.
+priv fn rank(c: Coder) -> u64 {
+    match c.codec {
+        .Av1 => if c.hardware { 0 } else { 5 }
+        .H264 => if c.hardware { 1 } else { 3 }
+        .Vp8 => 2
+        .Vp9 => 4
+        .Hevc => 6
+    }
+}
+
+/// Chooses for a call in which `others` can show these codecs. Whoever has not said it yet has an
+/// empty list and does not count.
+fn choose(gear: Gear, failed: Vec<Coder>, others: Vec<Vec<media.wire.Codec>>, wish: model.Picture.Codec, software: bool) -> Coded {
+    let can = [c for c in gear.codes if !failed.contains(c) && !(software && c.hardware)]
+    let state = Coded { hardware_failed: failed.any { c => c.hardware } && !software }
+    let best: Option<Coder> = .None
+    let seen: u64 = 0
+    for c in can {
+        let viewers = others.count { o => o.contains(c.codec) }
+        let nicer = if best is .Some(b) {
+            // Without a codec for all, one that most can show.
+            if viewers != seen { viewers > seen } else { sort_key(c, wish) < sort_key(b, wish) }
+        } else { true }
+        if !nicer { continue }
+        best = .Some(c)
+        seen = viewers
+    }
+    state.runs = best
+    if wished(wish) is .Some(w) && !(best is .Some(b) && b.codec == w) {
+        state.declined = .Some(if (can.any { c => c.codec == w }) { .NotForAll } else { .NotHere })
+    }
+    state
+}
+
+priv fn sort_key(c: Coder, wish: model.Picture.Codec) -> u64 { if wished(wish) == .Some(c.codec) { if c.hardware { 0 } else { 1 } } else { 2 + rank(c) } }

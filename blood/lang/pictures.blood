@@ -1,0 +1,75 @@
+/// Cameras and Lives in calls.
+namespace lang.pictures
+
+pub const CAMERA: lang.Text = lang.Text { de: "Kamera", en: "Camera" }
+pub const CAMERA_ON: lang.Text = lang.Text { de: "Kamera einschalten", en: "Turn camera on" }
+pub const CAMERA_OFF: lang.Text = lang.Text { de: "Kamera ausschalten", en: "Turn camera off" }
+pub const PREVIEW: lang.Text = lang.Text { de: "So sehen dich die anderen", en: "This is how others see you" }
+pub const PREVIEW_TEXT: lang.Text = lang.Text { de: "Noch sieht dich niemand.", en: "Nobody sees you yet." }
+pub const PREVIEW_ALWAYS: lang.Text = lang.Text { de: "Vor dem Einschalten zeigen", en: "Show this before turning on" }
+pub const OPENING: lang.Text = lang.Text { de: "Kamera wird geöffnet …", en: "Opening the camera …" }
+pub const AGAIN: lang.Text = lang.Text { de: "Erneut versuchen", en: "Try again" }
+pub const NO_CAMERA_RIGHT: lang.Text = lang.Text { de: "In diesem Kanal darfst du keine Kamera zeigen.", en: "You may not show a camera in this channel." }
+
+pub const LIVE: lang.Text = lang.Text { de: "Live gehen", en: "Go live" }
+pub const LIVE_END: lang.Text = lang.Text { de: "Live beenden", en: "End Live" }
+pub const END: lang.Text = lang.Text { de: "Beenden", en: "End" }
+pub const WATCHED: lang.Text = lang.Text { de: "Lives, denen du zuschaust", en: "Lives you are watching" }
+pub const LIVE_SWITCH: lang.Text = lang.Text { de: "Etwas anderes zeigen", en: "Show something else" }
+pub const LIVE_SOUND: lang.Text = lang.Text { de: "Ton mitsenden", en: "Send the sound" }
+pub const LIVE_SHARP: lang.Text = lang.Text { de: "Text scharf halten", en: "Keep text sharp" }
+pub const LIVE_MENU: lang.Text = lang.Text { de: "Dein Live", en: "Your Live" }
+pub const NO_LIVE_RIGHT: lang.Text = lang.Text { de: "In diesem Server darfst du nicht live gehen.", en: "You may not go live on this server." }
+pub const NO_LIVE_HERE: lang.Text = lang.Text { de: "Live gehen geht nur am Computer. Zuschauen kannst du auch hier.", en: "Going live works only on a computer. You can still watch here." }
+pub const ECHOES: lang.Text = lang.Text { de: "Andere hören ihre Stimmen in deinem Live.", en: "Others hear their own voices in your Live." }
+pub const SOUND_OFF: lang.Text = lang.Text { de: "Ton ausschalten", en: "Turn the sound off" }
+pub const WITH_SOUND: lang.Text = lang.Text { de: "Mit Ton", en: "With sound" }
+pub const NO_SOUND: lang.Text = lang.Text { de: "Ohne Ton", en: "Without sound" }
+pub const NOT_GIVEN: lang.Text = lang.Text { de: "Ohne Ton: nicht freigegeben", en: "Without sound: not shared" }
+pub const SOUND_ENDED: lang.Text = lang.Text { de: "Ohne Ton: der Ton ist zu Ende", en: "Without sound: the sound has ended" }
+
+pub const WATCH: lang.Text = lang.Text { de: "Zuschauen", en: "Watch" }
+pub const UNWATCH: lang.Text = lang.Text { de: "Nicht mehr zuschauen", en: "Stop watching" }
+pub const PIN: lang.Text = lang.Text { de: "Anheften", en: "Pin" }
+pub const UNPIN: lang.Text = lang.Text { de: "Lösen", en: "Unpin" }
+pub const FRONT: lang.Text = lang.Text { de: "Groß zeigen", en: "Show large" }
+pub const HIDE_CAMERA: lang.Text = lang.Text { de: "Kamera ausblenden", en: "Hide camera" }
+pub const SHOW_CAMERA: lang.Text = lang.Text { de: "Kamera einblenden", en: "Show camera" }
+pub const CAMERA_HIDDEN: lang.Text = lang.Text { de: "Kamera ausgeblendet", en: "camera hidden" }
+pub const HIDE_OWN: lang.Text = lang.Text { de: "Eigenes Bild ausblenden", en: "Hide own picture" }
+pub const STILL_SENDS: lang.Text = lang.Text { de: "Deine Kamera ist an", en: "Your camera is on" }
+pub const ONLY_PICTURES: lang.Text = lang.Text { de: "Nur Personen mit Bild", en: "Only people with a picture" }
+pub const VIEW: lang.Text = lang.Text { de: "Ansicht", en: "View" }
+pub const GRID: lang.Text = lang.Text { de: "Kacheln", en: "Tiles" }
+pub const FOCUS: lang.Text = lang.Text { de: "Fokus", en: "Focus" }
+pub const PICTURES: lang.Text = lang.Text { de: "Bilder", en: "Pictures" }
+pub const LOADING: lang.Text = lang.Text { de: "Video wird geladen …", en: "Loading video …" }
+pub const MISSING: lang.Text = lang.Text { de: "Kein Bild empfangen", en: "No picture received" }
+pub const RELOAD: lang.Text = lang.Text { de: "Neu laden", en: "Load again" }
+
+/// "Live von Mira", "Kamera von Mira"
+pub fn live_of(l: model.Language, name: str) -> str { match l { .German => "Live von $name", .English => "Live of $name" } }
+pub fn camera_of(l: model.Language, name: str) -> str { match l { .German => "Kamera von $name", .English => "Camera of $name" } }
+pub fn more_of(l: model.Language, name: str) -> str { match l { .German => "Mehr: $name", .English => "More: $name" } }
+
+/// How many people without a picture the stage leaves out.
+pub fn left_out(l: model.Language, n: u64) -> str {
+    match l {
+        .German => if n == 1 { "1 Person ohne Bild ist ausgeblendet" } else { "$n Personen ohne Bild sind ausgeblendet" }
+        .English => if n == 1 { "1 person without a picture is left out" } else { "$n people without a picture are left out" }
+    }
+}
+
+pub const CAMERA_NOT_FOUND: lang.Text = lang.Text { de: "Keine Kamera gefunden.", en: "No camera found." }
+pub const CAMERA_BLOCKED: lang.Text = lang.Text { de: "Die Kamera ist blockiert. Erlaube sie in den Einstellungen deines Browsers oder Systems.", en: "The camera is blocked. Allow it in the settings of your browser or system." }
+pub const CAMERA_BUSY: lang.Text = lang.Text { de: "Ein anderes Programm benutzt die Kamera.", en: "Another program is using the camera." }
+pub const CAMERA_QUALITY: lang.Text = lang.Text { de: "Die Kamera kann diese Auflösung oder Bildrate nicht.", en: "The camera cannot do this resolution or frame rate." }
+pub const CAMERA_GONE: lang.Text = lang.Text { de: "Die Kamera wurde getrennt.", en: "The camera was disconnected." }
+pub const CAMERA_FAILED: lang.Text = lang.Text { de: "Die Kamera lässt sich nicht öffnen.", en: "The camera cannot be opened." }
+pub const GOES_ON: lang.Text = lang.Text { de: "Das bisherige Bild läuft weiter.", en: "The picture from before goes on." }
+pub const EFFECT_SLOW: lang.Text = lang.Text { de: "Der Hintergrund-Effekt ist für dieses Gerät zu langsam. Die Kamera ist aus.", en: "The background effect is too slow for this device. The camera is off." }
+pub const EFFECT_FAILED: lang.Text = lang.Text { de: "Der Hintergrund-Effekt funktioniert nicht. Die Kamera ist aus.", en: "The background effect does not work. The camera is off." }
+pub const NO_EFFECT: lang.Text = lang.Text { de: "Ohne Effekt einschalten", en: "Turn on without the effect" }
+pub const LIVE_BLOCKED: lang.Text = lang.Text { de: "Der Bildschirm darf nicht gezeigt werden. Erlaube es in den Einstellungen deines Systems.", en: "The screen may not be shown. Allow it in the settings of your system." }
+pub const LIVE_NEXT: lang.Text = lang.Text { de: "Gilt ab dem nächsten Live.", en: "Applies from the next Live on." }
+pub const LIVE_FAILED: lang.Text = lang.Text { de: "Das Live lässt sich nicht starten.", en: "The Live cannot be started." }

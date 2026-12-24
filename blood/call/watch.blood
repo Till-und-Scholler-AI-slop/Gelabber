@@ -25,6 +25,7 @@ struct Tile {
     large: Track
     /// The size on the screen, and the time of its newest picture.
     shown: Option<media.wire.Slot>
+    codec: Option<media.wire.Codec>
     newest: u64
     /// The time of the key frame with which that size took over.
     began: u64
@@ -40,7 +41,7 @@ struct Tile {
 
 fn Tile.new(seat: u16, source: media.wire.Source, size: media.wire.Size) -> Tile {
     Tile {
-        seat, source, size, small: Track {}, large: Track {}, shown: .None, newest: 0, began: 0, lacks: .None
+        seat, source, size, small: Track {}, large: Track {}, shown: .None, codec: .None, newest: 0, began: 0, lacks: .None
         slowest: std.i64.MIN, slowest_before: std.i64.MIN, second: 0, fastest: std.i64.MAX, asked_at: 0
     }
 }
@@ -106,6 +107,8 @@ fn Tile.put(mut t: Tile, h: media.wire.Header, move object: std.bytes.Bytes, sou
         }
         let .Some(codec) = media.wire.picture_codec(r.object.view_of()) else { continue }
         if fresh { t.began = time }
+        let other = t.codec != .Some(codec)
+        t.codec = .Some(codec)
         t.shown = .Some(slot)
         t.lacks = .None
         // The large picture of a moment is coded later than the small one, which may be on the
@@ -118,7 +121,7 @@ fn Tile.put(mut t: Tile, h: media.wire.Header, move object: std.bytes.Bytes, sou
             let way = std.num.max(t.delay() ?? 0, sound ?? std.i64.MIN)
             show_at = .Some(std.num.clamp(taken + way, now_us, now_us + HOLD_MOST))
         }
-        out.push(.Decode { seat: t.seat, source: t.source, slot, fresh, codec, key, time_us: time, show_at, object: r.object })
+        out.push(.Decode { seat: t.seat, source: t.source, slot, fresh: fresh || (other && key), codec, key, time_us: time, show_at, object: r.object })
     }
 }
 

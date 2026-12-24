@@ -34,7 +34,7 @@ test "nobody writes into a category" {
     }
 }
 
-priv fn tell(mut w: World, audience: Audience, event: model.Event) needs { sql.Db } fails { sql.Error } {
+priv fn tell(mut w: World, audience: Audience, event: model.Event) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
     w.act<()>(.None) { mut w => w.tell(audience.clone(), event.clone()) }?
 }
 
@@ -103,7 +103,7 @@ test "a new start reads the same community, and its ids go on growing when the c
     }
 }
 
-priv fn say(mut s: Stage, name: str) needs { sql.Db } fails { sql.Error } {
+priv fn say(mut s: Stage, name: str) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
     let event = renamed(s, name)
     tell(mut s.world, .Server(s.server), event)?
 }

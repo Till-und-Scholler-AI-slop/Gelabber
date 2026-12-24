@@ -23,6 +23,7 @@ pub enum Input {
     Network { up: bool }
     /// A file that a `FilePick`, a drop or a paste brought is on its way: `sent` of `size` bytes.
     Progress { tag: str, sent: i64 }
+    Call(CallTold)
     /// Whether the open conversation is scrolled to its newest message. Told when it changes.
     Newest { newest: bool }
     /// The window came to the front, or something else did.
@@ -54,6 +55,8 @@ pub struct Begin {
     system: str = "linux"
     /// A browser, not our own window.
     browser: bool = false
+    /// The browser can show others a screen. Phones cannot.
+    screens: bool = true
     /// The host can take a colour from the screen.
     dropper: bool = false
 }
@@ -117,6 +120,7 @@ pub enum Fx {
     /// Puts the cursor into the first text field of several lines.
     Write
     Reload
+    Call(CallOrder)
     /// Scrolls the node into sight as little as it takes, without giving it the focus.
     Near { node: u32 }
     /// Only the desktop program is asked this.

@@ -1,0 +1,169 @@
+/// The bar of the running call, under every page, and what it has to say.
+namespace app.calls
+
+const MIC_PANE: u64 = 0xca11_0101
+const EARS_PANE: u64 = 0xca11_0102
+const BEFORE_PANE: u64 = 0xca11_0103
+const PEOPLE_PANE: u64 = 0xca11_0104
+/// So many faces stand in the bar.
+const FACES: u64 = 3
+
+pub fn draw_bar(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
+    let .Some(room) = c.calls.place() else { return }
+    let phone = c.shape is .Phone
+    b.leaf(view.Node { kind: .Col, look: "line-across", flags: view.QUIET })
+    notes(s, c, mut b)
+    b.enter(view.Node { kind: .Section, look: if phone { "call-bar-phone" } else { "call-bar" }, label: c.t(lang.calls.CALL) })
+    b.el(.Row, "call-side") { mut b =>
+        let on = b.on(.Press, Msg.Show)
+        let (name, server) = names(c, room)
+        let line = status(c, room)
+        b.enter(view.Node { kind: .Button, look: "call-place", label: "${c.t(lang.calls.SHOW)}: $name, $line", on: [on] })
+        b.enter(view.Node { kind: .Col, look: if is_good(c) { "call-good" } else { "call-weak" }, flags: view.QUIET })
+        kit.icon(mut b, "signal", 20)
+        b.leave()
+        b.el(.Col, "grow") { mut b =>
+            b.words(.Para, "call-name", if phone || server.is_empty() { name } else { "$server · $name" })
+            b.words(.Para, "call-time", line)
+        }
+        b.leave()
+        // The state is news to a screen reader only when the call breaks or comes back, not each second.
+        b.enter(view.Node { kind: .Status, look: "" , key: 41, label: if c.calls.here is .Some(h) && h.reach is .Broken { c.t(lang.calls.BROKEN) } else { "" } })
+        b.leave()
+        if !phone { faces(c, room, mut b) }
+    }
+    b.el(.Row, "call-controls") { mut b =>
+        if holds(c) { push_button(c, false, mut b) }
+        b.el(.Row, "call-pair") { mut b =>
+            mic(c, c.shape is .Wide, mut b)
+            if !phone { kit.popover_button(mut b, kit.Button { label: c.t(lang.sound.MIC_PANE), tone: .Bare, icon: "up", words: false, small: true }, MIC_PANE) { mut b => mic_pane(s, c, mut b) } }
+        }
+        if !phone {
+            b.el(.Row, "call-pair") { mut b =>
+                ears(c, c.shape is .Wide, mut b)
+                kit.popover_button(mut b, kit.Button { label: c.t(lang.sound.EARS_PANE), tone: .Bare, icon: "up", words: false, small: true }, EARS_PANE) { mut b => ears_pane(c, mut b) }
+            }
+        }
+        if !phone {
+            eye(c, mut b)
+            screen(c, mut b)
+        }
+        if phone { kit.button(mut b, kit.Button { label: c.t(lang.calls.LEAVE), tone: .Danger, icon: "hang-up", words: false }, Msg.Leave) }
+    }
+    if !phone { b.el(.Row, "call-side-end") { mut b => kit.button(mut b, kit.Button { label: c.t(lang.calls.LEAVE), tone: .Danger, icon: "hang-up" }, Msg.Leave) } }
+    b.leave()
+}
+
+fn is_good(c: app.base.Core) -> bool { c.calls.here is .Some(h) && h.reach is .In && c.calls.going.is_none() }
+
+/// Up to three faces of the others, who speaks first, and behind them how loud everybody is.
+fn faces(c: app.base.Core, id: model.Id<model.Room>, mut b: view.Build<Msg>) {
+    let people = [p.clone() for p in c.present(id) if p.user != c.me]
+    if people.is_empty() { return }
+    let first = [p.clone() for p in people if p.speaks]
+    for p in people { if !p.speaks { first.push(p.clone()) } }
+    let on = b.opens(.Press, PEOPLE_PANE)
+    b.enter(view.Node { kind: .Button, look: "call-faces", label: "${c.t(lang.calls.PEOPLE)}: ${lang.calls.people(c.language, people.len() + 1)}", flags: if b.is_open(PEOPLE_PANE) { view.EXPANDED } else { 0 }, on: [on] })
+    for p in first.slice(0, std.num.min(FACES, first.len())) { face(c, p, 24, .Panel, mut b) }
+    if first.len() > FACES { b.words(.Para, "call-time", "+${first.len() - FACES}") }
+    b.leave()
+    b.layer(PEOPLE_PANE, view.Node { kind: .Popover, look: "popover", label: c.t(lang.calls.PEOPLE) }) { mut b =>
+        b.words(.Heading, "call-name", c.t(lang.calls.PEOPLE))
+        for p in people {
+            b.enter(view.Node { kind: .Row, look: "call-loudness", key: key_of(p) })
+            face(c, p, 32, .Raised, mut b)
+            b.el(.Col, "grow") { mut b => loudness(c, p.user, false, c.person(p.user), mut b) }
+            marks(c, p, 16, mut b)
+            b.leave()
+        }
+    }
+}
+
+/// Why the microphone cannot be opened now, or nothing.
+fn lock_of(c: app.base.Core, own: app.base.OwnMic) -> str {
+    match own {
+        .Tested => c.t(lang.calls.TESTED)
+        .Locked { why } => locked(c, why)
+        _ => ""
+    }
+}
+
+fn mic(c: app.base.Core, words: bool, mut b: view.Build<Msg>) {
+    let own = c.own_mic()
+    let off = !(own is .Open | .Key)
+    let missing = c.calls.here is .Some(h) && h.fault.is_some()
+    let why = lock_of(c, own)
+    let label = if missing { c.t(lang.calls.NO_MIC) } else { c.t(if off { lang.calls.UNMUTE } else { lang.calls.MUTE }) }
+    let word = if missing { c.t(lang.calls.NO_MIC) } else if own is .Key { c.t(if c.calls.talks { lang.calls.PUSHED } else { lang.sound.BY_KEY }) } else { c.t(lang.calls.MIC) }
+    kit.button(mut b, kit.Button { label, tone: if off || missing { .Off } else { .Quiet }, icon: if off || missing { "mic-off" } else { "mic" }, words, word, flags: if why.is_empty() { 0 } else { view.DISABLED }, why }, Msg.Mute)
+}
+
+fn ears(c: app.base.Core, words: bool, mut b: view.Build<Msg>) {
+    let off = c.calls.deafened
+    kit.button(mut b, kit.Button { label: c.t(if off { lang.calls.UNDEAFEN } else { lang.calls.DEAFEN }), tone: if off { .Off } else { .Quiet }, icon: if off { "ears-off" } else { "ears" }, words, word: c.t(lang.calls.SOUND) }, Msg.Deafen)
+}
+
+/// Whether to offer a button that is held to talk: under a finger there is no key.
+fn holds(c: app.base.Core) -> bool { c.coarse && c.calls.here.is_some() && c.own_mic() is .Key }
+
+fn push_button(c: app.base.Core, large: bool, mut b: view.Build<Msg>) {
+    let down = b.on(.Hold, Msg.Talk { down: true })
+    let up = b.on(.Free, Msg.Talk { down: false })
+    kit.button_on(mut b, kit.Button { label: c.t(if c.calls.talks { lang.calls.PUSHED } else { lang.calls.PUSH }), icon: "mic", tone: if c.calls.talks { .Main } else { .Quiet }, wide: large, words: large, key: 43 }, [down, up])
+}
+
+fn names(c: app.base.Core, room: model.Id<model.Room>) -> (str, str) {
+    let .Some(r) = c.room_at(room) else { return ("", "") }
+    let server = if r.server is .Some(id) && c.server_at(id) is .Some(s) { s.name.clone() } else { "" }
+    (r.name.clone(), server)
+}
+
+/// How long the call runs, or why it does not.
+fn status(c: app.base.Core, room: model.Id<model.Room>) -> str {
+    if c.calls.going is .Some(_) { return c.t(lang.calls.JOINING) }
+    match c.calls.here {
+        .Some(h) => match h.reach { .Opening => c.t(lang.calls.JOINING), .Broken => c.t(lang.calls.BROKEN), .In => time(c, room) }
+        .None => ""
+    }
+}
+
+fn time(c: app.base.Core, room: model.Id<model.Room>) -> str { if c.calls.at(room) is .Some(x) { lang.calls.length(c.now_ms - x.since_ms) } else { lang.calls.length(0) } }
+
+/// The one thing that keeps the others from hearing us, or us from hearing them, with its remedy.
+fn notes(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
+    let .Some(h) = c.calls.here else { return }
+    if h.blocked {
+        note(c, lang.calls.BLOCKED, 51, mut b) { mut b => kit.button(mut b, kit.Button { label: c.t(lang.calls.START_SOUND), tone: .Main, small: true }, Msg.StartSound) }
+    } else if h.deaf is .Some(_) {
+        note(c, lang.calls.NO_SOUND, 52, mut b) { mut b => kit.button(mut b, kit.Button { label: c.t(lang.RETRY), small: true }, Msg.Again) }
+    } else if h.fault is .Some(f) && h.rights.speak {
+        note(c, match f { .Denied => lang.calls.MIC_DENIED, .Missing => lang.calls.MIC_MISSING, .Broken => lang.calls.MIC_BROKEN }, 53, mut b) { mut b =>
+            kit.button(mut b, kit.Button { label: c.t(lang.RETRY), small: true }, Msg.Again)
+            choose_mic(c, mut b)
+        }
+    } else if h.unheard && !s.unheard_shut && !c.is_quiet() {
+        note(c, lang.calls.UNHEARD, 54, mut b) { mut b =>
+            choose_mic(c, mut b)
+            kit.button(mut b, kit.Button { label: c.t(lang.calls.SHUT_NOTE), tone: .Bare, icon: "close", words: false, small: true }, Msg.ShutUnheard)
+        }
+    } else if c.own_mic() is .Held {
+        note(c, lang.calls.HELD, 55, mut b) { mut b => kit.button(mut b, kit.Button { label: c.t(lang.calls.UNMUTE), small: true }, Msg.Mute) }
+    } else if c.now_ms < s.works_ms && !c.is_quiet() {
+        note(c, lang.calls.WORKS_AGAIN, 56, mut b) { mut _ => }
+    }
+}
+
+fn note(c: app.base.Core, text: lang.Text, key: u64, mut b: view.Build<Msg>, end: (mut view.Build<Msg>) -> ()) {
+    b.enter(view.Node { kind: .Row, look: "call-note", key })
+    kit.icon(mut b, if key == 56 { "check" } else { "warning" }, 16)
+    b.words(.Status, "grow", c.t(text))
+    end(mut b)
+    b.leave()
+}
+
+fn choose_mic(c: app.base.Core, mut b: view.Build<Msg>) {
+    if c.shape is .Phone { kit.button(mut b, kit.Button { label: c.t(lang.calls.CHOOSE_MIC), small: true }, Msg.Settings) } else {
+        let on = b.opens(.Press, MIC_PANE)
+        kit.button_on(mut b, kit.Button { label: c.t(lang.calls.CHOOSE_MIC), small: true }, [on])
+    }
+}

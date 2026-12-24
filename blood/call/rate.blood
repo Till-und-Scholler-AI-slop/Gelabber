@@ -5,7 +5,7 @@
 namespace call
 
 pub const RATE_LEAST: u64 = 100_000
-priv const RATE_FIRST: u64 = 800_000
+priv const RATE_FIRST: u64 = 5_000_000
 priv const LOOK_EVERY: i64 = 400 * MS
 /// Climbs fast until the first setback, then carefully. In thousandths.
 priv const CLIMB_FAST: u64 = 1_250
@@ -30,6 +30,9 @@ pub struct Uplink {
 }
 
 pub fn Uplink.new() -> Uplink { Uplink {} }
+
+/// The connection is a new one. What the line carries it still knows.
+pub fn Uplink.again(mut u: Uplink) { u = Uplink { rate: u.rate, climb: u.climb } }
 
 pub fn Uplink.rate(u: Uplink) -> u64 { u.rate }
 
@@ -74,7 +77,8 @@ pub fn Uplink.reported(mut u: Uplink, slot: media.wire.Slot, seq: u32, now_us: i
 /// Pictures of `slot` that wait are given up.
 pub fn Uplink.forget(mut u: Uplink, slot: media.wire.Slot) { u.flying.retain() { f => f.slot != slot } }
 
-/// Looks at the queue and corrects the rate. `most` is what the pictures could use.
+/// Looks at the queue and corrects the rate. `most` is what the pictures could use:
+/// the rate does not climb beyond it.
 pub fn Uplink.look(mut u: Uplink, most: u64, now_us: i64) {
     if now_us < u.next_look { return }
     let span = std.num.max(now_us - u.last_look, 1).to_u64()
@@ -91,9 +95,8 @@ pub fn Uplink.look(mut u: Uplink, most: u64, now_us: i64) {
         u.rate = std.num.max(carried * 85 / 100, RATE_LEAST)
     } else if sent * 10 >= u.rate * 6 && u.age(now_us) < u.limit() * 2 / 3 {
         // Only a rate that was used, and left no queue, proves that there is room for more.
-        u.rate = u.rate * u.climb / 1_000
+        u.rate = std.num.max(u.rate, std.num.min(u.rate * u.climb / 1_000, most))
     }
-    u.rate = std.num.clamp(u.rate, RATE_LEAST, std.num.max(most, RATE_LEAST))
     // The way may have become longer.
     u.fastest += u.fastest / 200
 }

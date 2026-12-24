@@ -6,13 +6,13 @@ import { fileURLToPath } from "node:url";
 const root = fileURLToPath(new URL("../../..", import.meta.url));
 
 export async function startServer(http) {
-  const child = spawn(`${root}/.out/calls`, ["serve", "--http", String(http), "--udp", String(http + 1), "--web", `${root}/.out/web`], { stdio: ["ignore", "pipe", "inherit"] });
+  const child = spawn(`${root}/.out/calls`, ["serve", "--http", String(http), "--udp", String(http + 1), "--web", `${root}/.out/calls-web`], { stdio: ["ignore", "pipe", "inherit"] });
   await new Promise((ready, no) => { child.stdout.once("data", ready); child.once("exit", () => no(new Error("calls serve did not start: tools/build.sh calls.main"))); });
   // A test that is stopped from outside takes the server with it.
   process.once("exit", () => child.kill());
   for (const s of ["SIGTERM", "SIGINT"]) process.once(s, () => process.exit(1));
   const get = (path) => fetch(`http://127.0.0.1:${http}${path}`).then((r) => r.json());
-  return { http, get, stop: async () => { const gone = new Promise((r) => child.once("exit", r)); await get("/stop").catch(() => child.kill()); await gone; } };
+  return { http, get, kill: () => child.kill("SIGKILL"), stop: async () => { const gone = new Promise((r) => child.once("exit", r)); await get("/stop").catch(() => child.kill()); await gone; } };
 }
 
 // Any use of a sound device or a real camera ends the test. The pages here bring their own samples.

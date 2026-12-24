@@ -17,6 +17,18 @@ pub struct Fake {
     invites: Vec<model.Invite> = []
     messages: Vec<model.Message> = []
     files: Vec<model.File> = []
+    calls: Vec<model.Call> = []
+    /// The seat that the call engine of the client's host has a ticket for or sits on.
+    seat: Option<model.Seat> = .None
+    /// The call engine stays on its way until `let_in`.
+    hold_calls: bool = false
+    /// What our camera and Live show, and why they do not.
+    camera: Option<app.base.CallShot> = .None
+    live: Option<app.base.CallShot> = .None
+    no_camera: Option<app.base.CallNo> = .None
+    no_live: Option<app.base.CallNo> = .None
+    live_sound: app.base.CallSound = .On
+    echoes: bool = false
     /// What is in the files that a person picks, by the name the host gives them.
     texts: Map<str, str> = Map.new()
     /// The files that the client offered, each with its name and its text.
@@ -35,7 +47,9 @@ pub struct Fake {
     notice: notice.Settings = notice.Settings {}
     /// The client was there once.
     priv met: bool = false
-    priv calls: Option<model.Message.Calls> = .None
+    priv called: Option<model.Message.Calls> = .None
+    /// The devices of the machine.
+    plugged: app.base.CallDevices = app.base.CallDevices {}
     /// Who put which emoji under which message, in the order in which they did.
     reactions: Vec<(model.Id<model.Message>, str, model.Id<model.User>)> = []
     /// How many people `@everyone` would call.
@@ -146,7 +160,7 @@ pub fn Fake.write(mut f: Fake, who: model.Id<model.User>, room: model.Id<model.R
 
 /// The same with whom it calls.
 pub fn Fake.write_to(mut f: Fake, who: model.Id<model.User>, room: model.Id<model.Room>, text: str, calls: Option<model.Message.Calls>) -> model.Id<model.Message> {
-    f.calls = calls.clone()
+    f.called = calls.clone()
     f.write(who, room, text)
 }
 
@@ -154,7 +168,7 @@ fn Fake.post(mut f: Fake, who: model.Id<model.User>, room: model.Id<model.Room>,
 
 fn Fake.post_answer(mut f: Fake, who: model.Id<model.User>, room: model.Id<model.Room>, move text: str, move files: Vec<model.File>, key: str, answers: Option<model.Message.Answer>) -> model.Message {
     let original: Option<model.Message.Original> = match answers { .Some(a) => .Some(f.original(a.id)), .None => .None }
-    let calls = std.mem.replace(mut f.calls, .None) ?? model.Message.Calls { people: mark.parse(text).mentions().people }
+    let calls = std.mem.replace(mut f.called, .None) ?? model.Message.Calls { people: mark.parse(text).mentions().people }
     if answers is .Some(a) && a.call && original is .Some(o) && o.author is .Some(u) && u != who { calls.people.push(u) }
     f.put(model.Message {
         id: model.Id<model.Message> { n: f.id() }, room, author: who, text: move text, files: move files, made_ms: f.now_ms, answers: original
@@ -318,6 +332,10 @@ fn Fake.perform(mut f: Fake, x: app.base.Fx) {
         }
         .Desk(o) => f.orders.push(o.clone())
         .Upload { tag, file, path } => f.upload(tag, file, path)
+        .Call(o) => {
+            f.done.push(x.clone())
+            f.engine(o)
+        }
         _ => f.done.push(x.clone())
     }
 }
@@ -426,6 +444,7 @@ fn Fake.greet(mut f: Fake, after: Option<model.Seen>) {
         for m in f.members[i].members { if m.user != me { people.push(f.user(m.user)) } }
     }
     f.push(.Welcome { session: SESSION.clone(), seq: f.seq, release: f.release.clone(), start: model.Start { look: f.look.clone(),
+        calls: model.Call.Start { calls: f.calls.clone() },
         public: PUBLIC.clone()
         accounts: model.Account.Start { me, people: move people }, servers: model.Server.Start { servers: move mine, rooms: move rooms, boards: move boards, members: move members }, notify: f.notify_start(me)
         contact: f.contact.clone(), operator: f.operator.clone()
@@ -484,6 +503,7 @@ fn Fake.act(mut f: Fake, c: model.Command) -> model.Reply fails { model.Refusal 
             }
             fail .Missing
         }
+        .Call(c) => f.call_act(me, c)?
         .Invite(x) => f.invite(me, x)?
         .Message(.Send { key, room, text, files, answers }) => {
             let clean = model.Message.clean(text, files.len())?

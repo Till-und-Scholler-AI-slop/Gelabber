@@ -1,0 +1,77 @@
+namespace call
+
+/// Lets an engine without a call hear `blocks` of 10 ms and answers how loud it played them back.
+fn Engine.hums(mut e: Engine, blocks: u64) -> f32 needs { opus.Native } {
+    let out = Vec.filled(2 * dsp.BLOCK, 0.0f32)
+    let sum: f32 = 0.0
+    for k in 0..blocks {
+        e.play(mut out, k.to_i64() * 10_000)
+        sum += dsp.rms(out)
+    }
+    sum / blocks.to_f32()
+}
+
+test "VOX-072 the test shows how loud the microphone is before and after what works on it, and sends nothing" {
+    provide { opus.Native } {
+        let e = Engine.alone(0)?
+        defer e.close()
+        e.tune(model.Voice.Settings { gate: .Above(-20), even_out: false })
+        for n in 0u64..50 { e.mic(tone(n, 0.03), n.to_i64() * 10_000)? }
+        let quiet = e.gauge()
+        assert quiet.raw > -40 && quiet.raw < -30 && quiet.clean == -100 && !quiet.open
+        for n in 50u64..100 { e.mic(tone(n, 0.5), n.to_i64() * 10_000)? }
+        let loud = e.gauge()
+        assert loud.raw > -12 && loud.raw < -6 && loud.clean > -14 && loud.open
+        for d in move e.take() { assert !(move d is .Send { .. }) }
+    }
+}
+
+test "VOX-073 a recording of at most 8 s plays back as it came in and as others would hear it" {
+    provide { opus.Native } {
+        let e = Engine.alone(0)?
+        defer e.close()
+        e.tune(model.Voice.Settings { gate: .Above(-20), even_out: false })
+        e.record(true)
+        for n in 0u64..900 { e.mic(tone(n, 0.05), n.to_i64() * 10_000)? }
+        assert !e.records() && e.recorded_ms() == 8_000
+        e.replay(false)
+        assert e.hums(100) > 0.02
+        // The gate lets nobody hear it.
+        e.replay(true)
+        assert e.hums(100) < 0.001
+        e.forget_tape()
+        assert e.recorded_ms() == 0 && !e.chimes()
+    }
+}
+
+test "VOX-024 an open microphone that gives nothing for 8 s is noticed, and so is its next sound" {
+    provide { opus.Native } {
+        let e = joined(model.Call.Rights {})?
+        defer e.close()
+        let nothing: Vec<f32> = Vec.filled(dsp.BLOCK, 0.0)
+        let told: Vec<(bool, u64)> = []
+        for n in 1u64..3_000 {
+            // Muted from second 10 to 20: that says nothing about the microphone.
+            if n == 1_000 { e.set(true, false) }
+            if n == 2_000 { e.set(false, false) }
+            if n < 2_900 { e.mic(nothing, n.to_i64() * 10_000)? } else { e.mic(tone(n, 0.1), n.to_i64() * 10_000)? }
+            for d in move e.take() { if move d is .Tell(.Unheard { on }) { told.push((on, n)) } }
+        }
+        assert told.len() == 4
+        assert told[0].0 && told[0].1 >= 800 && told[0].1 <= 802
+        assert !told[1].0 && told[1].1 == 1_000
+        assert told[2].0 && told[2].1 >= 2_800 && told[2].1 <= 2_802
+        assert !told[3].0 && told[3].1 == 2_900
+    }
+}
+
+test "VOX-033 where the channel wants a key the microphone waits for one, whatever the settings say" {
+    provide { opus.Native } {
+        let e = joined(model.Call.Rights { open_mic: false })?
+        defer e.close()
+        e.tune(model.Voice.Settings { by_key: false })
+        assert e.speaks_for(1, 100, 0.3)? == []
+        e.talk(true, 1_010 * SMS)
+        assert words(e.speaks_for(101, 100, 0.3)?) >= 49
+    }
+}

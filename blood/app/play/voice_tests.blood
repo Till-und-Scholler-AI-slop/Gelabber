@@ -1,0 +1,545 @@
+/// What somebody sets for their calls, and what they can do about the others there.
+namespace app.play
+
+/// In the call of "Wohnzimmer" with Mira, who came first.
+fn with_mira(b: app.base.Begin) -> (Play, Sample) {
+    let s = sample()
+    s.fake.sit(s.mira, s.lounge, model.Call.State {})
+    let p = Play.start(std.mem.replace(mut s.fake, app.fake.Fake.new(NOW)), b)
+    if b.width < 640 && p.has("Zurück") { p.press("Zurück") }
+    p.press("Wohnzimmer")
+    p.press("Beitreten")
+    p.wait(3_000)
+    (move p, move s)
+}
+
+/// The settings that the host has now.
+fn setup(p: Play) -> app.base.CallSetup {
+    let out = app.base.CallSetup {}
+    for o in orders(p) { match o { .Join { setup, .. } => out = setup.clone(), .Tune { setup, .. } => out = setup.clone(), .Test { setup, .. } => out = setup.clone(), _ => {} } }
+    out
+}
+
+/// The newest order for the call engine.
+fn last(p: Play) -> app.base.CallOrder {
+    let all = orders(p)
+    all[all.len() - 1].clone()
+}
+
+fn slide(mut p: Play, label: str, at: str) {
+    p.type_into(label, at)
+    p.at(p.control(label), .Settle, at)
+}
+
+fn audio(mut p: Play) { p.tell(.Went { path: "/settings/audio" }) }
+
+/// Gives a right to everybody on the server "Sofa", or takes it.
+fn let_all(mut p: Play, s: Sample, right: model.Flag, on: bool) {
+    let flag = model.Flags.of([right])
+    for b in p.fake.boards.clone() { if b.server == s.sofa { p.fake.put_board(model.Board { base: if on { b.base.union(flag) } else { b.base.minus(flag) }, ..b.clone() }) } }
+    p.settle()
+}
+
+test "VOX-001 a voice channel is joined from its page, a free seat, a double click on its row and the row's menu" {
+    for way in 0..4 {
+        let s = sample()
+        let p = Play.start(move s.fake, begin_wide())
+        let row = p.control("Wohnzimmer")
+        match way {
+            0 => {
+                p.press("Wohnzimmer")
+                p.press("Beitreten")
+            }
+            1 => {
+                p.press("Wohnzimmer")
+                p.at(seat_on(p.app.screen.root), .Press, "")
+            }
+            2 => p.at(row, .Twice, "")
+            _ => {
+                p.at(row, .Context, "")
+                p.press("Beitreten")
+            }
+        }
+        assert joins(p) == 1 && p.has("Verlassen")
+    }
+}
+
+/// The first free seat of the stage, or 0.
+fn seat_on(n: view.Node) -> u32 {
+    if n.look == "call-free" { return n.id }
+    for k in n.kids {
+        let id = seat_on(k)
+        if id != 0 { return id }
+    }
+    0
+}
+
+fn seats_on(n: view.Node) -> u64 {
+    if n.look == "call-free" { return 1 }
+    let sum: u64 = 0
+    for k in n.kids { sum += seats_on(k) }
+    sum
+}
+
+test "VOX-015 three seats are free where nobody is, one beside others, and none in a full channel or in the call" {
+    let s = sample()
+    s.fake.sit(s.mira, s.kitchen, model.Call.State {})
+    let p = Play.start(move s.fake, begin_wide())
+    p.press("Wohnzimmer")
+    assert seats_on(p.app.screen.root) == 3
+    p.press("Küche")
+    assert seats_on(p.app.screen.root) == 1
+    for r in p.fake.rooms.clone() { if r.id == s.lounge { p.fake.put_room(model.Room { most: 2, ..r.clone() }) } }
+    p.settle()
+    p.press("Wohnzimmer, 0/2")
+    assert seats_on(p.app.screen.root) == 2
+    p.press("Beitreten")
+    assert seats_on(p.app.screen.root) == 0
+}
+
+test "VOX-002 whoever may not join reads why, and finds no button and no free seat" {
+    let s = sample()
+    s.fake.me = .Some(s.mira)
+    let p = Play.start(std.mem.replace(mut s.fake, app.fake.Fake.new(NOW)), begin_wide())
+    let_all(mut p, s, .JoinVoice, false)
+    p.press("Wohnzimmer, gesperrt")
+    assert p.says("Keine Berechtigung für Sprachkanäle.") && !p.has("Beitreten") && seats_on(p.app.screen.root) == 0
+    p.at(p.control("Wohnzimmer, gesperrt"), .Twice, "")
+    assert joins(p) == 0
+}
+
+test "VOX-003 the list says how many are in a channel with a limit, and a full one says so" {
+    let s = sample()
+    s.fake.me = .Some(s.mira)
+    s.fake.sit(s.till, s.lounge, model.Call.State {})
+    for r in s.fake.rooms.clone() { if r.id == s.lounge { s.fake.put_room(model.Room { most: 1, ..r.clone() }) } }
+    let p = Play.start(move s.fake, begin_wide())
+    p.press("Wohnzimmer, 1/1")
+    assert p.says("Dieser Kanal ist voll.") && !p.has("Beitreten")
+}
+
+test "VOX-012 the next call starts with the microphone and the sound as the last one left them" {
+    let (p, s) = with_mira(begin_wide())
+    p.press("Ton ausschalten")
+    p.press("Verlassen")
+    // Before joining the same buttons stand beside it.
+    assert p.has("Ton einschalten") && p.has("Mikrofon einschalten")
+    p.press("Beitreten")
+    let o = orders(p)
+    assert o[o.len() - 1] is .Join { muted: true, deafened: true, .. }
+}
+
+test "VOX-013 microphone, sound, devices and volumes can be set on the page before joining" {
+    let s = sample()
+    s.fake.plugged = plugged()
+    let p = Play.start(move s.fake, begin_wide())
+    p.press("Wohnzimmer")
+    p.press("Mikrofon ausschalten")
+    p.press("Anrufeinstellungen")
+    p.press("Tischmikrofon")
+    slide(mut p, "Lautstärke der Stimmen", "150")
+    p.press("Mikrofon testen")
+    assert orders(p).any { o => o is .Test { on: true, .. } }
+    p.press("Schließen")
+    p.press("Beitreten")
+    let o = orders(p)
+    assert o[o.len() - 1] is .Join { muted, setup, .. } && muted && setup.microphone == "usb" && setup.settings.voices == 250
+}
+
+fn plugged() -> app.base.CallDevices {
+    app.base.CallDevices { list: [
+        app.base.CallDevice { kind: .Microphone, key: "", name: "Eingebautes Mikrofon", preferred: true }
+        app.base.CallDevice { kind: .Microphone, key: "usb", name: "Tischmikrofon" }
+        app.base.CallDevice { kind: .Speaker, key: "head", name: "Kopfhörer" }
+    ] }
+}
+
+test "VOX-068 a device is chosen before and during a call, and the choice stays on this device" {
+    let (p, s) = with_mira(begin_wide())
+    p.fake.plugged = plugged()
+    audio(mut p)
+    p.wait(3_000)
+    assert p.has("Mikrofon: Systemstandard (Eingebautes Mikrofon)")
+    p.press("Mikrofon: Systemstandard (Eingebautes Mikrofon)")
+    p.press("Tischmikrofon")
+    assert setup(p).microphone == "usb"
+    p.press("Lautsprecher: Systemstandard")
+    p.press("Kopfhörer")
+    assert setup(p).speaker == "head"
+    // What was chosen and is unplugged now is still what was chosen.
+    p.fake.plugged = app.base.CallDevices {}
+    p.wait(3_000)
+    assert p.has("Mikrofon: Gewähltes Gerät (nicht angeschlossen)")
+}
+
+test "VOX-070 a browser without device names offers to ask for them" {
+    let (p, s) = with_mira(begin_wide())
+    p.fake.plugged = app.base.CallDevices { list: [app.base.CallDevice { kind: .Microphone, key: "x", name: "" }], named: false }
+    audio(mut p)
+    p.wait(3_000)
+    p.press("Gerätenamen anzeigen")
+    assert p.fake.done.any { x => x is .Call(.Devices { ask: true }) }
+}
+
+test "VOX-071 where the phone decides the speaker, the settings say so and offer none" {
+    let (p, s) = with_mira(begin_wide())
+    p.fake.plugged = app.base.CallDevices { speakers: false }
+    audio(mut p)
+    p.wait(3_000)
+    assert p.says("Wo der Ton herauskommt, entscheidet dein Browser oder dein Handy.") && !p.has("Lautsprecher: Systemstandard")
+}
+
+test "VOX-056 VOX-049 VOX-060 the volumes of voices, microphone and Lives change a running call and stay" {
+    let (p, s) = with_mira(begin_wide())
+    audio(mut p)
+    slide(mut p, "Lautstärke der Stimmen", "50")
+    assert setup(p).settings.voices == 50
+    // The right half of the slider goes from 100 to 400 %.
+    slide(mut p, "Lautstärke der Stimmen", "200")
+    assert setup(p).settings.voices == 400 && p.says("400 %")
+    slide(mut p, "Mikrofonverstärkung", "200")
+    slide(mut p, "Live-Ton", "150")
+    assert setup(p).settings.microphone == 200 && setup(p).settings.lives == 250
+    p.press("Live-Ton stummschalten")
+    assert setup(p).settings.lives == 0
+    p.press("Live-Ton stummschalten")
+    assert setup(p).settings.lives == 250
+    assert p.says("250 %")
+}
+
+test "APP-183 APP-185 APP-190 APP-191 APP-192 APP-194 APP-199 the switches of the page reach the running call" {
+    let (p, s) = with_mira(begin_wide())
+    audio(mut p)
+    p.press("Echo-Unterdrückung")
+    p.press("Lautstärke automatisch anpassen")
+    p.press("Live-Ton absenken, wenn jemand spricht")
+    p.press("Auch wenn du selbst sprichst")
+    p.press("Räumlicher Klang")
+    p.press("Sparmodus")
+    let x = setup(p).settings
+    assert !x.echo && !x.even_out && x.duck_for_me && x.spatial && x.economy
+    // Medium first.
+    assert x.duck_db == 12
+    p.press("Leicht")
+    assert setup(p).settings.duck_db == 6
+    p.press("Live-Ton absenken, wenn jemand spricht")
+    assert setup(p).settings.duck_db == 0 && !p.has("Leicht")
+}
+
+test "VOX-039 VOX-048 one of four noise filters runs, and the system's own can be told to leave the noise in" {
+    let (p, s) = with_mira(begin_wide())
+    audio(mut p)
+    assert setup(p).settings.filter is .Standard && !p.has("Rauschunterdrückung")
+    p.press("Stark")
+    assert setup(p).settings.filter is .Strong
+    p.press("Filter des Systems")
+    p.press("Rauschunterdrückung")
+    assert setup(p).settings.filter is .System && !setup(p).settings.system_filter
+    p.press("Aus (Musik)")
+    p.press_disabled("Lautstärke automatisch anpassen")
+}
+
+test "VOX-030 APP-180 voice activity and push-to-talk are chosen here, with the time after the key" {
+    let (p, s) = with_mira(begin_wide())
+    audio(mut p)
+    assert !setup(p).settings.by_key && !p.has("Nachlaufzeit")
+    p.press("Push-to-Talk")
+    slide(mut p, "Nachlaufzeit", "350")
+    assert setup(p).settings.by_key && setup(p).settings.release_ms == 350 && p.says("350 ms")
+}
+
+test "VOX-053 the level stands over the threshold and says whether anything is sent, without muting anybody" {
+    let (p, s) = with_mira(begin_wide())
+    audio(mut p)
+    p.press("Ab einer Schwelle")
+    assert setup(p).settings.gate == .Above(-50) && p.says("-50 dB")
+    p.press("Pegel prüfen")
+    p.tell(.Call(.Gauge { gauge: app.base.CallGauge { raw: -30, clean: -32, before_gate: -31, open: true } }))
+    assert p.says("-31 dB · Wird gesendet") && !p.fake.calls[0].sitters.any { x => x.seat.user == s.rafi && x.state.muted }
+    p.tell(.Call(.Gauge { gauge: app.base.CallGauge { raw: -70, clean: -90, before_gate: -72 } }))
+    assert p.says("-72 dB · Unter der Schwelle: Stille")
+    // Nobody leaves a microphone open by forgetting this.
+    p.wait(30_000)
+    assert p.has("Pegel prüfen") && orders(p).any { o => o is .Test { on: false, .. } }
+}
+
+test "VOX-074 VOX-072 VOX-073 a test shows two levels, records, compares, and mutes for the others meanwhile" {
+    let (p, s) = with_mira(begin_wide())
+    audio(mut p)
+    p.press("Mikrofon testen")
+    assert p.fake.calls[0].sitters.any { x => x.seat.user == s.rafi && x.state.muted }
+    p.tell(.Call(.Gauge { gauge: app.base.CallGauge { raw: -20, clean: -26 } }))
+    assert p.says("-20 dB") && p.says("-26 dB") && !p.has("Ohne Filter anhören")
+    p.tell(.Call(.Gauge { gauge: app.base.CallGauge { raw: 0 } }))
+    assert p.says("Dein Mikrofon übersteuert. Stell es leiser.")
+    p.press("Aufnehmen")
+    p.tell(.Call(.Gauge { gauge: app.base.CallGauge { raw: -20, taped_ms: 4_000 } }))
+    p.press("Ohne Filter anhören")
+    p.press("Mit Filter anhören")
+    p.press("Aufnahme löschen")
+    let o = orders(p)
+    assert o.contains(.Record { on: true }) && o.contains(.Replay { clean: false }) && o.contains(.Replay { clean: true }) && o.contains(.ForgetTape)
+    p.tell(.Call(.Gauge { gauge: app.base.CallGauge { raw: -100 } }))
+    p.wait(8_000)
+    assert p.says("Kein Signal von diesem Gerät.")
+    p.press("Schließen")
+    assert !p.fake.calls[0].sitters.any { x => x.seat.user == s.rafi && x.state.muted }
+}
+
+test "VOX-154 one press puts the sound back to its defaults after a question, and keeps devices, push-to-talk and people" {
+    let (p, s) = with_mira(begin_wide())
+    p.fake.plugged = plugged()
+    audio(mut p)
+    p.wait(3_000)
+    p.press("Mikrofon: Systemstandard (Eingebautes Mikrofon)")
+    p.press("Tischmikrofon")
+    p.press("Push-to-Talk")
+    p.press("Stark")
+    slide(mut p, "Lautstärke der Stimmen", "20")
+    p.press("Auf Standard zurücksetzen")
+    assert setup(p).settings.voices == 20
+    p.press("Zurücksetzen")
+    assert setup(p).settings == (model.Voice.Settings { by_key: true }) && setup(p).microphone == "usb"
+}
+
+test "VOX-219 call sounds are switched as a whole or in six groups, played on a press, and have a volume" {
+    let (p, s) = with_mira(begin_wide())
+    audio(mut p)
+    p.press("Eigene Schalter")
+    p.press("Verlassen")
+    p.press("„Jemand tritt bei“ anhören")
+    let heard = rung(p)
+    assert heard[heard.len() - 1] is .OtherJoined
+    slide(mut p, "Lautstärke der Signaltöne", "80")
+    p.press("„Jemand tritt bei“ anhören")
+    let percent: u32 = 0
+    for x in p.fake.done { if x is .Call(.Chime { percent: n, .. }) { percent = n } }
+    assert percent == 80
+    p.press("Signaltöne")
+    assert !p.has("Kommen und Gehen")
+}
+
+test "VOX-058 VOX-059 one person gets another volume or silence for us alone, in every channel, until it is reset" {
+    let (p, s) = with_mira(begin_wide())
+    p.press("Mira Lang: Lautstärke und mehr")
+    slide(mut p, "Lautstärke", "150")
+    assert setup(p).voices == [app.base.CallVolume { user: s.mira, percent: 250 }]
+    p.press("Für mich stummschalten")
+    assert setup(p).voices[0].percent == 0 && p.app.screen.root.find(.Item, "Mira Lang, für dich stumm") != 0
+    p.press("Für mich stummschalten")
+    assert setup(p).voices[0].percent == 250
+    p.press("Zurücksetzen")
+    assert setup(p).voices.is_empty()
+    // Nobody else hears of it.
+    assert !p.fake.asked.any { x => x is .Call(.Silence { .. }) }
+}
+
+test "VOX-061 the Live of one person has a volume of its own" {
+    let (p, s) = with_mira(begin_wide())
+    p.fake.sit(s.mira, s.lounge, model.Call.State { live: true })
+    p.settle()
+    p.press("Mira Lang: Lautstärke und mehr")
+    slide(mut p, "Lautstärke des Lives", "180")
+    assert setup(p).lives == [app.base.CallVolume { user: s.mira, percent: 180 }]
+}
+
+test "VOX-146 VOX-145 the bar names the call on every page, shows faces, and sets everybody's volume" {
+    let (p, s) = with_mira(begin_wide())
+    p.press("allgemein")
+    assert p.says("Sofa · Wohnzimmer")
+    p.press("Im Anruf: 2 Personen")
+    slide(mut p, "Mira Lang", "50")
+    assert setup(p).voices == [app.base.CallVolume { user: s.mira, percent: 50 }]
+    p.press("Anruf anzeigen: Wohnzimmer, 0:03")
+    assert p.app.screen.root.find(.Item, "Mira Lang") != 0
+}
+
+test "VOX-151 the arrows beside microphone and sound open what is set most, and lead to all of it" {
+    let (p, s) = with_mira(begin_wide())
+    p.press("Mikrofon einstellen")
+    assert p.has("Mikrofonverstärkung") && p.has("Stark") && p.has("Push-to-Talk") && p.has("Pegel prüfen")
+    p.press("Ton einstellen")
+    assert p.has("Lautstärke der Stimmen") && p.has("Live-Ton stummschalten") && !p.has("Mikrofonverstärkung")
+    p.press("Alle Audioeinstellungen")
+    assert p.has("Räumlicher Klang")
+}
+
+test "VOX-184 VOX-185 VOX-186 VOX-187 a moderator mutes, deafens, moves and removes somebody from their tile" {
+    let (p, s) = with_mira(begin_wide())
+    p.press("Mira Lang: Lautstärke und mehr")
+    p.press("Für alle stummschalten")
+    assert p.fake.asked.any { x => x == .Call(.Silence { server: s.sofa, user: s.mira, muted: true, deafened: false }) }
+    p.press("Verschieben nach")
+    p.press("Küche")
+    assert p.fake.asked.any { x => x == .Call(.Fetch { user: s.mira, room: s.kitchen }) }
+}
+
+test "a member sees nothing of what moderators can do" {
+    let s = sample()
+    s.fake.me = .Some(s.mira)
+    s.fake.sit(s.till, s.lounge, model.Call.State {})
+    let p = Play.start(move s.fake, begin_wide())
+    p.press("Till: Lautstärke und mehr")
+    assert p.has("Lautstärke") && !p.has("Für alle stummschalten") && !p.has("Aus dem Anruf entfernen") && !p.has("Verschieben nach")
+}
+
+test "VOX-188 VOX-186 whoever is muted by a moderator is told, and their button says why it is locked" {
+    let (p, s) = with_mira(begin_wide())
+    p.fake.silence(s.sofa, s.rafi, true, false)
+    p.settle()
+    assert p.says("Ein Moderator hat dich stummgeschaltet.")
+    p.press_disabled("Mikrofon einschalten")
+    p.fake.silence(s.sofa, s.rafi, false, false)
+    p.settle()
+    assert p.says("Du darfst wieder sprechen. Dein Mikrofon ist noch aus.")
+}
+
+test "VOX-029 VOX-027 whoever may not speak joins muted, and who gets the right opens the microphone themselves" {
+    let s = sample()
+    s.fake.me = .Some(s.mira)
+    let p = Play.start(std.mem.replace(mut s.fake, app.fake.Fake.new(NOW)), begin_wide())
+    let_all(mut p, s, .Speak, false)
+    p.press("Wohnzimmer")
+    p.press("Beitreten")
+    assert p.fake.calls[0].sitters[0].state.muted
+    p.press_disabled("Mikrofon einschalten")
+    let_all(mut p, s, .Speak, true)
+    assert p.fake.calls[0].sitters[0].state.muted && p.says("Du darfst jetzt sprechen. Dein Mikrofon ist noch aus.") && joins(p) == 1
+    p.press("Mikrofon einschalten")
+    assert !p.fake.calls[0].sitters[0].state.muted
+}
+
+test "VOX-033 where only push-to-talk is allowed it holds whatever somebody chose, and only there" {
+    let s = sample()
+    s.fake.me = .Some(s.mira)
+    let p = Play.start(std.mem.replace(mut s.fake, app.fake.Fake.new(NOW)), begin_wide())
+    let_all(mut p, s, .OpenMic, false)
+    p.press("Wohnzimmer")
+    p.press("Beitreten")
+    p.press("Mikrofon einstellen")
+    assert p.says("In diesem Kanal darfst du nur mit Push-to-Talk sprechen.") && !setup(p).settings.by_key
+}
+
+test "VOX-032 on a touch screen a button is held to talk" {
+    let (p, s) = with_mira(app.base.Begin { width: 390, coarse: true, ..begin_wide() })
+    assert !p.has("Zum Sprechen gedrückt halten")
+    p.press("Alle Audioeinstellungen")
+    p.press("Push-to-Talk")
+    p.press("Zurück")
+    p.press("Anruf anzeigen: Wohnzimmer, 0:03")
+    p.at(p.control("Zum Sprechen gedrückt halten"), .Hold, "")
+    assert last(p) is .Talk { down: true } && p.has("Du sprichst")
+    p.at(p.control("Du sprichst"), .Free, "")
+    assert last(p) is .Talk { down: false }
+}
+
+test "VOX-023 a missing microphone is named in the bar with two ways out, and the call goes on" {
+    let (p, s) = with_mira(begin_wide())
+    p.tell(.Call(.Trouble { what: .Microphone, how: .Denied, why: "NotAllowedError" }))
+    assert p.says("Gelabber darf dein Mikrofon nicht benutzen.") && p.has("Kein Mikrofon") && p.has("Verlassen")
+    p.press("Erneut versuchen")
+    assert last(p) is .Tune { reopen: true, .. }
+    p.press("Mikrofon wählen")
+    assert p.has("Mikrofonverstärkung")
+    p.tell(.Call(.Works { what: .Microphone }))
+    assert !p.says("Gelabber darf dein Mikrofon nicht benutzen.")
+}
+
+test "VOX-024 VOX-025 a microphone without a signal is named until it sends again, which is said for four seconds" {
+    let (p, s) = with_mira(begin_wide())
+    p.tell(.Call(.Unheard { on: true }))
+    assert p.says("Dein Mikrofon liefert kein Signal. Niemand hört dich.") && p.has("Mikrofon wählen")
+    p.press("Hinweis schließen")
+    assert !p.says("Dein Mikrofon liefert kein Signal.")
+    p.tell(.Call(.Unheard { on: false }))
+    assert p.says("Mikrofon sendet wieder")
+    p.wait(4_000)
+    assert !p.says("Mikrofon sendet wieder")
+    p.tell(.Call(.Unheard { on: true }))
+    p.tell(.Call(.Unheard { on: false }))
+    p.press("Mikrofon ausschalten")
+    assert !p.says("Mikrofon sendet wieder")
+}
+
+test "VOX-066 a browser that holds the sound back gets one button that starts it" {
+    let (p, s) = with_mira(begin_wide())
+    p.tell(.Call(.Blocked { on: true }))
+    assert p.says("Der Browser blockiert den Ton.")
+    p.press("Ton starten")
+    assert last(p) is .StartSound
+    p.tell(.Call(.Blocked { on: false }))
+    assert !p.has("Ton starten")
+}
+
+test "VOX-192 VOX-193 people in a call write a line about it that the list shows, change it and take it away" {
+    let (p, s) = with_mira(begin_wide())
+    p.press("Kanalstatus festlegen")
+    p.type_into("Kanalstatus", "Wir planen den Samstag")
+    p.submit("Kanalstatus")
+    assert p.fake.calls[0].status == "Wir planen den Samstag" && !p.has("Kanalstatus")
+    p.press("Kanalstatus ändern")
+    p.type_into("Kanalstatus", "Kochen")
+    p.press("Speichern")
+    assert p.fake.calls[0].status == "Kochen"
+    p.press("Verlassen")
+    // Rafi owns the server, so he clears it from outside, but does not write there.
+    assert p.says("Kochen") && !p.has("Kanalstatus ändern")
+    p.press("Kanalstatus entfernen")
+    assert p.fake.calls[0].status == "" && !p.says("Kochen")
+}
+
+test "VOX-014 VOX-195 the list and the page say who is in a channel, muted, live or muted for us, without joining" {
+    let s = sample()
+    s.fake.sit(s.mira, s.lounge, model.Call.State { muted: true, live: true })
+    s.fake.sit(s.till, s.lounge, model.Call.State { deafened: true, muted: true })
+    let p = Play.start(move s.fake, begin_wide())
+    assert p.app.screen.root.find(.Item, "Mira Lang, Live, stumm") != 0 && p.app.screen.root.find(.Item, "Till, hört nichts") != 0
+    p.press("Wohnzimmer")
+    assert p.says("Mira Lang und Till · 0:00") && joins(p) == 0
+}
+
+test "VOX-196 more than eight people shrink to faces in the list, until somebody unfolds them or wants names always" {
+    let s = sample()
+    for i in 0..10 {
+        let id = s.fake.add_person("Gast $i", "gast$i")
+        for m in mut s.fake.members { if m.server == s.sofa { m.members.push(model.Member { user: id, joined_ms: NOW }) } }
+        s.fake.sit(id, s.lounge, model.Call.State { live: i == 9 })
+    }
+    let p = Play.start(move s.fake, begin_wide())
+    assert p.says("+2") && p.app.screen.root.find(.Item, "Gast 3") == 0
+    p.press("10 Personen, Live")
+    assert p.app.screen.root.find(.Item, "Gast 3") != 0
+    p.press("10 Personen, Live")
+    audio(mut p)
+    p.press("Teilnehmernamen immer anzeigen")
+    p.tell(.Went { path: "/" })
+    p.press("Sofa")
+    assert p.app.screen.root.find(.Item, "Gast 3") != 0 && !p.has("10 Personen, Live")
+}
+
+test "SRV-019 whoever was away is taken to the channel for it and told why" {
+    let (p, s) = with_mira(begin_wide())
+    p.fake.send(s.kitchen, .Away { min: 15 })
+    p.settle()
+    assert p.says("Du warst 15 Minuten nicht aktiv und bist jetzt in „Küche“.") && p.says("Sofa · Küche") && joins(p) == 2
+}
+
+test "SRV-019 a client in a call tells the server once a minute that somebody is there, where the server asks" {
+    let (p, s) = with_mira(begin_wide())
+    p.press("allgemein")
+    assert awakes(p) == 0
+    for b in p.fake.boards.clone() { if b.server == s.sofa { p.fake.put_board(model.Board { away: .Some(model.Call.Away { room: s.kitchen, after_min: 5 }), ..b.clone() }) } }
+    p.settle()
+    p.press("pläne")
+    p.press("allgemein")
+    assert awakes(p) == 1
+    p.wait(60_000)
+    p.press("pläne")
+    assert awakes(p) == 2
+}
+
+fn awakes(p: Play) -> u64 {
+    let n: u64 = 0
+    for x in p.fake.asked { if x is .Call(.Awake) { n += 1 } }
+    n
+}

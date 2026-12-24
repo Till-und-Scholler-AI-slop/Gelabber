@@ -1,0 +1,45 @@
+/// Finds the person in a stream of pictures.
+namespace veil
+
+/// Rows and columns of the picture that the network looks at, and of the mask. Each picture is
+/// squeezed to this square, as MediaPipe does it, so that wide and upright ones go through one model.
+pub const SIDE: u64 = 256
+
+/// Below the first a pixel is background, above the second it is the person. Doubtful ones lean to the
+/// background: a frayed edge is better than a piece of the room.
+const EDGE: [f32; 2] = [0.4, 0.8]
+/// How much a new answer counts against the last one, so that edges do not flicker. What turns into
+/// background follows faster.
+const APPEARS: f32 = 0.6
+const VANISHES: f32 = 0.85
+
+pub struct Finder {
+    priv network: Network
+    priv smooth: Vec<f32>
+    priv started: bool = false
+    /// How much of each pixel is the person, from 0 to 255.
+    pub mask: Vec<u8>
+}
+
+/// `file` is `model/selfie_segmentation.tflite`.
+pub fn Finder.open(file: [u8]) -> Finder fails { Broken } {
+    let network = Network.new(parse(file)?)?
+    if network.seen != (Shape { rows: SIDE, columns: SIDE, channels: 3 }) || network.said != (Shape { rows: SIDE, columns: SIDE, channels: 1 }) { fail broken("a model for another size") }
+    Finder { network: move network, smooth: Vec.filled(SIDE * SIDE, 0.0), mask: Vec.filled(SIDE * SIDE, 0) }
+}
+
+/// Looks at `red, green, blue` of every pixel, from 0 to 1, and renews the mask.
+pub fn Finder.look(mut f: Finder, fill: (mut [f32]) -> ()) {
+    let size = SIDE * SIDE * 3
+    let slot = f.network.input
+    fill(mut f.network.slots[slot].items.slice_mut(0, size))
+    f.network.run()
+    let now = f.network.slots[f.network.output].view_of()
+    for i in 0..SIDE * SIDE {
+        let share: f32 = if !f.started { 1.0 } else if now[i] < f.smooth[i] { VANISHES } else { APPEARS }
+        f.smooth[i] = f.smooth[i] + (now[i] - f.smooth[i]) * share
+        let inside = std.num.clamp((f.smooth[i] - EDGE[0]) / (EDGE[1] - EDGE[0]), 0.0, 1.0)
+        f.mask[i] = (inside * inside * (3.0 - 2.0 * inside) * 255.0 + 0.5).to_u8()
+    }
+    f.started = true
+}

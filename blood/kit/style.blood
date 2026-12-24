@@ -22,7 +22,7 @@ pub enum Justify { Start, Center, End, Between }
 
 /// Where a node lies that takes no room in its parent.
 @derive(Copy, Eq, Show)
-pub enum Pin { No, TopEnd, BottomEnd, Bottom, TopStart }
+pub enum Pin { No, TopEnd, BottomStart, BottomEnd, Bottom, TopStart, Middle }
 
 /// What changes in a state. `toward` mixes the fill that many percent towards the ink.
 @derive(Copy, Eq, Show)
@@ -40,6 +40,9 @@ pub struct Style {
     row: bool = false
     /// Children that do not fit go to the next line.
     wrap: bool = false
+    /// Children are boxes of 16 to 9, all of one size, as large as they can be without scrolling. The name
+    /// of such a look ends in `-tiles`: that is how the browser's script finds it.
+    tiles: bool = false
     w: Size = .Auto
     h: Size = .Auto
     max_w: u16 = 0
@@ -53,6 +56,8 @@ pub struct Style {
     ink: Color = .None
     /// A border of 1 on all sides. A line on one side is a node of its own.
     line: Color = .None
+    /// The border is 2 wide.
+    thick: bool = false
     radius: Radius = .None
     shadow: u8 = 0
     text: Type = .Inherit
@@ -94,3 +99,22 @@ pub fn Type.font(t: Type) -> (u16, u16, u16) {
 
 /// A look has a name of small letters and `-`, starting with the name of its package's subject.
 pub struct Look { name: str, is: Style }
+
+/// Columns and width of `n` tiles of 16 to 9 that fill a box best (LOOK.md 3.3). Without a height, below 0,
+/// they are as many in a row as stay readable.
+pub fn tile_fit(n: u64, w: f32, h: f32, gap: f32) -> (u64, f32) {
+    let best: (u64, f32) = (1, 0.0)
+    for cols in 1u64..=5 {
+        if cols > std.num.max<u64>(n, 1) { break }
+        let across = (w - (cols - 1).to_f32() * gap) / cols.to_f32()
+        if h < 0.0 {
+            if cols == 1 || across >= 160.0 { best = (cols, across) }
+            continue
+        }
+        let rows = (n + cols - 1) / cols
+        let down = (h - (rows - 1).to_f32() * gap) / rows.to_f32() * 16.0 / 9.0
+        let size = std.num.min<f32>(across, down)
+        if size > best.1 { best = (cols, size) }
+    }
+    best
+}

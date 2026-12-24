@@ -107,7 +107,10 @@ fn state(name: str, on: str, p: Paint, s: Style, mut out: str) {
 pub fn Style.css(s: Style, name: str, mut out: str) {
     out.push(".$name{")
     if s.row { out.push("display:flex;flex-direction:row;") }
+    // Boxes are columns already, buttons are not.
+    else if !s.tiles && (s.gap > 0 || !(s.align is .Stretch) || !(s.justify is .Start)) { out.push("display:flex;flex-direction:column;") }
     if s.wrap { out.push("flex-wrap:wrap;") }
+    if s.tiles { out.push("display:flex;flex-direction:row;flex-wrap:wrap;align-content:center;${if s.h is .Fill { "" } else { "--by-width:1;" }}") }
     size_css("width", s.w, false, mut out)
     size_css("height", s.h, s.dense, mut out)
     if s.max_w > 0 { out.push("max-width:${px(s.max_w)};") }
@@ -119,7 +122,7 @@ pub fn Style.css(s: Style, name: str, mut out: str) {
     match s.justify { .Start => {}, .Center => out.push("justify-content:center;"), .End => out.push("justify-content:flex-end;"), .Between => out.push("justify-content:space-between;") }
     if !(s.bg is .None) { out.push("background:${fill_of(s.bg)};") }
     if !(s.ink is .None) { out.push("color:${var_of(s.ink)};") }
-    if !(s.line is .None) { out.push("border:1px solid ${var_of(s.line)};") }
+    if !(s.line is .None) { out.push("border:${if s.thick { "2px" } else { "1px" }} solid ${var_of(s.line)};") }
     if !(s.radius is .None) { out.push("border-radius:${if s.radius is .Full { "999px" } else { "var(--lr-r-${s.radius.name()})" }};") }
     if s.shadow > 0 { out.push("box-shadow:var(--lr-shadow-${s.shadow});") }
     if !(s.text is .Inherit) {
@@ -134,11 +137,14 @@ pub fn Style.css(s: Style, name: str, mut out: str) {
     match s.pin {
         .No => {}
         .TopEnd => out.push("position:absolute;top:0;inset-inline-end:0;")
+        .BottomStart => out.push("position:absolute;bottom:0;inset-inline-start:0;")
+        .Middle => out.push("position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);")
         .TopStart => out.push("position:absolute;top:0;inset-inline-start:0;")
         .BottomEnd => out.push("position:absolute;bottom:0;inset-inline-end:0;")
         .Bottom => out.push("position:absolute;bottom:0;inset-inline:0;margin-inline:auto;width:fit-content;")
     }
     out.push("}\n")
+    if s.tiles { out.push(".$name>*{width:var(--tile,240px);aspect-ratio:16/9;flex:none;}\n") }
     if s.reveal { out.push("@media(hover:hover){.$name{opacity:0}:is(article,li):is(:hover,:focus-within) .$name,.$name:has([aria-expanded=true]){opacity:1}}\n") }
     if s.hover != (Paint {}) {
         out.push("@media(hover:hover){")

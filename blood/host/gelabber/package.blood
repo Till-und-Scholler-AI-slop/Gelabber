@@ -13,6 +13,9 @@ Package {
         Dep { name: "srv.live", caps: [.Clock, .Fs, .Stdio] }
         Dep { name: "srv.app", caps: [.Clock, .Fs, .Stdio] }
         Dep { name: "edge", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
+        Dep { name: "media.wire", caps: [.Clock] }
+        Dep { name: "media.edge", allow_ffi: true, caps: [.Net, .Clock, .Random, .Scheduler] }
+        Dep { name: "quic", allow_ffi: true, caps: [.Net, .Clock] }
         Dep { name: "sql", source: .Blood, caps: [.Clock] }
         Dep { name: "sql.sqlite", source: .Blood, caps: [.Clock, .Fs, .Stdio] }
     ]
