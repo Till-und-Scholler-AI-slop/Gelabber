@@ -375,7 +375,7 @@ test "APP-064 SRV-072 the list shows channels and categories in their order, and
     let (sofa, plans, lounge) = (y.s.sofa, y.s.plans, y.s.lounge)
     for r in mut y.s.fake.rooms {
         if r.id == lounge { r.most = 4 }
-        if r.id == y.garden { r.seen_by = .Some(model.Admits {}) }
+        if r.id == y.garden { r.seen_by = .Some(model.Admits { people: [y.s.mira] }) }
     }
     for x in mut y.s.fake.servers { if x.id == sofa { x.banner = .Some(model.Id<model.File> { n: 77 }) } }
     y.s.fake.notice.choices = [model.Notify.Choice { place: .Room(y.s.kitchen), muted_ms: .Some(model.FOR_EVER) }]
@@ -451,7 +451,7 @@ test "APP-318 who speaks, is live, muted or away and what is unread also has a s
         p.fake.show(mira, x, .None)
         p.settle()
         let at = people_row(p, "Mira Lang")
-        assert at.words().contains(word)
+        assert at.label.contains(", $word")
         let of: Vec<str> = []
         shapes(at, mut of)
         assert of.len() == 1 && of[0] == look
@@ -467,6 +467,6 @@ fn people_row(p: Play, name: str) -> view.Node {
 }
 
 fn find_row(n: view.Node, name: str, mut out: view.Node) {
-    if n.look == "person" && n.words().contains(name) { out = n.clone() }
+    if n.look == "members-one" && n.label.starts_with(name) { out = n.clone() }
     for k in n.kids { find_row(k, name, mut out) }
 }
