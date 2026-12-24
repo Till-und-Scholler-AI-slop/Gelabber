@@ -1,0 +1,29 @@
+namespace host.desk
+
+fn image_of(n: u32) -> ui.ImageId {
+    let .Some(slot) = ui.ExternalSlot.new(n) else { return ui.ImageId.none() }
+    ui.ImageId.external(slot)
+}
+
+fn painted(d: Desk) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for k in d.pictures.keys_view() { out.push(k) }
+    out.sort()
+    out
+}
+
+test "pictures that were out of sight longest leave the memory first, and those on the screen never do" {
+    let d = Desk.new(1280.0, 800.0, false)
+    let mine = view.Node { kind: .Image, href: "/api/files/1" }
+    let shown = picture_key(mine.href, 0.0, 0.0)
+    d.keep_picture(shown, image_of(1), 100)
+    d.keep_picture(2, image_of(2), 100)
+    d.sight(view.Node { kind: .Main })
+    d.keep_picture(3, image_of(3), 100)
+    d.flow.at = [ui.Rect.zero()]
+    d.sight(mine)
+    assert d.fade(300).is_empty()
+    assert d.fade(250) == [image_of(2)]
+    assert d.fade(50) == [image_of(3)]
+    assert painted(d) == [shown]
+}

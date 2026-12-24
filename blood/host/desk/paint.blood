@@ -286,7 +286,7 @@ fn Desk.live(d: Desk, n: view.Node, p: Rich, c: Ctx, x: f32, y: f32, mut v: ui.V
         if tag & T_EMOJI != 0 {
             let size = ui.Size { w: rw, h: rw }
             if p.picture(run) is .Some(href) {
-                if d.pictures.lookup(picture_key(href, rw, rw)) is .Some(id) { v.image("e", size, id) } else { v.rect("e", ui.Box { w: .Fixed { pt: rw }, h: .Fixed { pt: rw } }) }
+                if d.pictures.lookup(picture_key(href, rw, rw)) is .Some(x) { v.image("e", size, x.id) } else { v.rect("e", ui.Box { w: .Fixed { pt: rw }, h: .Fixed { pt: rw } }) }
             } else {
                 match d.emoji.lookup(emoji_key(p.run(run), emoji_px(run))) ?? .None {
                     .Some(id) => v.image("e", size, id)

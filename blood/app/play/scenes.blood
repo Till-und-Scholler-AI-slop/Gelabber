@@ -255,6 +255,8 @@ pub fn scenes() -> Vec<str> {
         "leave"
         "reactors"
         "files"
+        "films"
+        "film-whole"
         "link-cards"
         "sounds"
         "recorder"
@@ -535,6 +537,7 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
     if friendly.contains(name) { s.befriend() }
     if name.starts_with("profile") || name.starts_with("person-card") || name == "card-pane" { s.introduce() }
     if name == "sounds" { s.show_sounds() }
+    if name.starts_with("film") { s.show_films() }
     if name.starts_with("files") || name.starts_with("viewer") { s.show_files() }
     if name == "text-files" || name.starts_with("reader") { s.show_texts() }
     if name == "share" { s.share_some() }
@@ -1122,6 +1125,12 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
     }
     if name == "field-menu" { p.tell(.Desk(.Field(app.base.Field { marked: false, filled: true, fixed: false }))) }
     if name == "leave" { p.tell(.Follow { href: "https://bahn.example/see" }) }
+    if name.starts_with("film") && !b.browser {
+        p.press("Abspielen: Sprung vom Steg.mp4")
+        p.tell(.Player { told: .At { path: "/api/files/9130", ms: 7_400, of_ms: 65_000 } })
+        p.tell(.Player { told: .Failed { path: "/api/files/9132" } })
+        if name == "film-whole" { p.press("Vollbild: Sprung vom Steg.mp4") }
+    }
     if name == "attached" || name == "file-edit" || name == "file-cut" { p.wait_with_files() }
     if name == "drop" { p.tell(.Drag { over: true }) }
     if name == "attach-menu" {
