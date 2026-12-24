@@ -6,6 +6,7 @@ const SIGNED_OUT: Text = Text { de: "Du bist abgemeldet. Melde dich neu an.", en
 const DISABLED: Text = Text { de: "Dieses Konto ist gesperrt.", en: "This account is disabled." }
 const MISSING: Text = Text { de: "Das gibt es nicht mehr.", en: "This no longer exists." }
 const FORBIDDEN: Text = Text { de: "Dafür fehlt dir die Berechtigung.", en: "You are not allowed to do this." }
+const STALE: Text = Text { de: "Das wurde inzwischen auf einem anderen Gerät geändert.", en: "This was changed on another device in the meantime." }
 const BROKEN: Text = Text { de: "Der Server hatte einen Fehler. Versuch es noch einmal.", en: "The server had an error. Try again." }
 
 pub fn refusal(l: model.Language, r: model.Refusal) -> str {
@@ -22,6 +23,7 @@ pub fn refusal(l: model.Language, r: model.Refusal) -> str {
         .Account(no) => account(l, no)
         .Bad { field, why } => bad(field, why).to(l)
         .File(p) => lang.files.problem(l, p)
+        .Stale => STALE.to(l)
         .Broken => BROKEN.to(l)
     }
 }
@@ -62,6 +64,8 @@ fn bad(field: model.Field, why: model.Why) -> Text {
         (.Reason, .Long) => Text { de: "Höchstens 500 Zeichen.", en: "At most 500 characters." }
         (.Reason, _) => Text { de: "Schreib eine Begründung.", en: "Write a reason." }
         (.End, _) => Text { de: "Das Ende muss in der Zukunft und nach dem Beginn liegen.", en: "The end has to be in the future and after the start." }
+        (.Theme, .Long) => Text { de: "Höchstens 50 eigene Farbschemas.", en: "At most 50 themes of your own." }
+        (.Theme, _) => Text { de: "Dieses Farbschema ist ungültig.", en: "This theme is not valid." }
         (.Setting(s), _) => bad_setting(s, why)
     }
 }

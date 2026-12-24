@@ -8,6 +8,8 @@ pub fn main() -> u8 {
         let from = number(args, 0, 0)
         let count = number(args, 1, 1)
         let length = number(args, 2, 200)
+        // So many towns may be played to find the few deeds that matter.
+        let tries = number(args, 3, 300)
         let bad: u64 = 0
         let all: Map<str, u64> = Map.new()
         for seed in from..from + count {
@@ -17,7 +19,7 @@ pub fn main() -> u8 {
             if r.bad.is_empty() { continue }
             bad += 1
             say("seed $seed fails: ${r.bad[0]}")
-            let deeds = sim.shrink(seed, sim.plan(seed, length, sim.DEVICES), 300)
+            let deeds = sim.shrink(seed, sim.plan(seed, length, sim.DEVICES), tries)
             say("${deeds.len()} deeds are enough:\n${sim.live(seed, deeds).words()}\n")
         }
         say("${count - bad} of $count seeds pass. $all")

@@ -1,4 +1,4 @@
-/// `tools.sim FROM [COUNT] [LENGTH]`: plays the town under many seeds, or tells the story of one. A failure is cut down to the few
+/// `tools.sim FROM [COUNT] [LENGTH] [TRIES]`: plays the town under many seeds, or tells the story of one. A failure is cut down to the few
 /// deeds that cause it and told as a story.
 Package {
     name: "tools.sim"

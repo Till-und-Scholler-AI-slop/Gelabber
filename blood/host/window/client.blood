@@ -28,6 +28,10 @@ pub enum Task {
     /// The person chose these files for the node `id`.
     Attach { id: u32, paths: Vec<str> }
     Show { path: str }
+    /// Writes a text there, and asks where it should stay.
+    Write { path: str, text: str }
+    /// The text of a file, for the client.
+    Read { tag: str, path: str }
     Call(host.system.Call)
     /// The installer lies there.
     Install { path: str }
@@ -190,6 +194,8 @@ fn Client.perform(mut c: Client, move f: app.base.Fx) {
         .Upload { tag, file, path } => {
             if c.files.lookup(file) is .Some(from) { c.orders.push(.Upload { tag: move tag, from, path: move path, token: c.token.clone() }) }
         }
+        .Keep { name, text, .. } => c.tasks.push(.Write { path: "${c.loaded}/$name", text: move text })
+        .Read { tag, file } => { if c.files.remove(file) is .Some(path) { c.tasks.push(.Read { tag: move tag, path: move path }) } }
         .Forget { file } => { let _ = c.files.remove(file) }
         .Save { key, value } => {
             c.kept.saved.retain { s => s.key != key }
@@ -201,7 +207,7 @@ fn Client.perform(mut c: Client, move f: app.base.Fx) {
         .Reload => c.tasks.push(.Browse { href: c.at.address() })
         .Desk(o) => c.tasks.push(.Order(move o))
         // The window follows the system in this; `Desk` does the others.
-        .Look { .. } | .Newest | .Write | .Copy { .. } | .Focus { .. } | .Sight { .. } | .Announce { .. } | .Go { .. } | .Leave => {}
+        .Look { .. } | .Newest | .Write | .Copy { .. } | .Focus { .. } | .Sight { .. } | .Near { .. } | .Visit { .. } | .Announce { .. } | .Go { .. } | .Leave | .Dropper { .. } => {}
     }
 }
 

@@ -8,11 +8,22 @@ pub struct Attached {
     from: app.base.Picked
     sent: i64 = 0
     made: Option<model.File> = .None
+    /// When the server had it, by the clock of this device.
+    made_ms: i64 = 0
     failed: Option<str> = .None
 }
 
+/// The server deletes what nobody sends within an hour.
+const KEPT_MS: i64 = 50 * 60_000
+
 /// What stands in the composer of one room.
-pub struct Draft { text: str = "", files: Vec<Attached> = [], wrong: Option<model.Refusal> = .None }
+pub struct Draft {
+    text: str = ""
+    files: Vec<Attached> = []
+    wrong: Option<model.Refusal> = .None
+    /// Goes off by itself as soon as its files are there.
+    leaves: bool = false
+}
 
 /// A message that the server has not confirmed.
 pub struct Outgoing { key: str, room: model.Id<model.Room>, text: str, files: Vec<model.File>, made_ms: i64, failed: Option<model.Refusal> = .None }
@@ -175,16 +186,33 @@ pub fn ready(d: Draft) -> bool {
 
 fn send(mut s: State, mut c: app.base.Core) {
     let .Some(room) = c.room else { return }
-    let d = take_draft(mut s, c)
+    send_draft(mut s, room, mut c)
+    update(mut s, .ToNewest, mut c)
+}
+
+fn send_draft(mut s: State, room: model.Id<model.Room>, mut c: app.base.Core) {
+    let d = s.drafts.remove(room) ?? return
     if !ready(d) {
-        keep_draft(mut s, c, move d)
+        s.drafts.insert(room, move d)
+        return
+    }
+    d.leaves = false
+    for f in mut d.files {
+        if c.now_ms - f.made_ms < KEPT_MS { continue }
+        f.made = .None
+        f.sent = 0
+        d.leaves = true
+        c.fx.push(upload_of(f.from))
+    }
+    if d.leaves {
+        s.drafts.insert(room, move d)
         return
     }
     let clean = try model.Message.clean(d.text, d.files.len())
     match clean {
         .Err(r) => {
             d.wrong = .Some(r.clone())
-            keep_draft(mut s, c, move d)
+            s.drafts.insert(room, move d)
         }
         .Ok(text) => {
             let files: Vec<model.File> = []
@@ -195,7 +223,6 @@ fn send(mut s: State, mut c: app.base.Core) {
             let o = Outgoing { key: c.key(), room, text: text.clone(), files: move files, made_ms: c.now_ms }
             c.ask(.Message(command_of(o)))
             s.outgoing.push(move o)
-            update(mut s, .ToNewest, mut c)
         }
     }
 }
@@ -206,6 +233,8 @@ fn command_of(o: Outgoing) -> model.Message.Command {
     .Send { key: o.key.clone(), room: o.room, text: o.text.clone(), files: move ids }
 }
 
+fn upload_of(p: app.base.Picked) -> app.base.Fx { .Upload { tag: "$UPLOAD${p.file}", file: p.file.clone(), path: "/api/files?name=${query(p.name)}" } }
+
 fn attach(mut s: State, json: str, mut c: app.base.Core) {
     let .Ok(picked) = try std.json.decode<Vec<app.base.Picked>>(json) else { return }
     let d = take_draft(mut s, c)
@@ -215,7 +244,7 @@ fn attach(mut s: State, json: str, mut c: app.base.Core) {
             c.fx.push(.Forget { file: p.file.clone() })
             continue
         }
-        c.fx.push(.Upload { tag: "$UPLOAD${p.file}", file: p.file.clone(), path: "/api/files?name=${query(p.name)}" })
+        c.fx.push(upload_of(p))
         d.files.push(Attached { from: p.clone() })
     }
     keep_draft(mut s, c, move d)
@@ -304,7 +333,7 @@ pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
             if s.deleting == .Some(id) { s.deleting = .None }
             if s.editing is .Some(e) && e.id == id { s.editing = .None }
         }
-        .Http { tag, status, body } => { if tag.starts_with(UPLOAD) { uploaded(mut s, tag[UPLOAD.len()..tag.len()].clone(), status, body, c) } }
+        .Http { tag, status, body } => { if tag.starts_with(UPLOAD) { uploaded(mut s, tag[UPLOAD.len()..tag.len()].clone(), status, body, mut c) } }
         .Progress { tag, sent } => {
             if tag.starts_with(UPLOAD) {
                 let file = tag[UPLOAD.len()..tag.len()].clone()
@@ -363,17 +392,22 @@ fn refused(mut s: State, cmd: model.Message.Command, r: model.Refusal, mut c: ap
     }
 }
 
-fn uploaded(mut s: State, file: str, status: i64, body: str, c: app.base.Core) {
+fn uploaded(mut s: State, file: str, status: i64, body: str, mut c: app.base.Core) {
     let made: Option<model.File> = if status / 100 == 2 { (try std.json.decode<model.File>(body)).ok() } else { .None }
     let why: Option<str> = if made.is_some() { .None } else if status == 0 { .Some(c.t(lang.messages.UPLOAD_FAILED)) } else {
         .Some(match (try std.json.decode<model.Refusal>(body)).ok() { .Some(r) => lang.refusal(c.language, r), .None => c.t(lang.messages.UPLOAD_FAILED) })
     }
-    s.drafts.for_each_mut { _, mut d =>
+    let leaving: Vec<model.Id<model.Room>> = []
+    s.drafts.for_each_mut { room, mut d =>
         for f in mut d.files {
             if f.from.file == file {
                 f.made = made.clone()
+                f.made_ms = c.now_ms
+                if why.is_some() { d.leaves = false }
                 f.failed = why.clone()
             }
         }
+        if d.leaves && ready(d) { leaving.push(room) }
     }
+    for room in leaving { send_draft(mut s, room, mut c) }
 }

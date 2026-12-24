@@ -9,6 +9,7 @@ pub struct Fake {
     people: Vec<Person> = []
     /// Who holds the cookie of the client's browser.
     me: Option<model.Id<model.User>> = .None
+    look: model.Look.Doc = model.Look.Doc {}
     servers: Vec<model.Server> = []
     members: Vec<model.Server.Members> = []
     boards: Vec<model.Board> = []
@@ -16,6 +17,12 @@ pub struct Fake {
     invites: Vec<model.Invite> = []
     messages: Vec<model.Message> = []
     files: Vec<model.File> = []
+    /// What is in the files that a person picks, by the name the host gives them.
+    texts: Map<str, str> = Map.new()
+    /// The files that the client offered, each with its name and its text.
+    offered: Vec<(str, str)> = []
+    /// What the dropper finds on the screen.
+    under: str = "#336699"
     contact: model.Contact.Start = model.Contact.Start { instance: "chat.example.test" }
     operator: Option<model.Operator.Start> = .None
     /// What is wrong with the installation.
@@ -49,10 +56,14 @@ pub struct Fake {
     asked: Vec<model.Command> = []
     /// What the client asked of its host and nobody carries out here.
     done: Vec<app.base.Fx> = []
+    /// How often the client tried to connect.
+    attempts: u64 = 0
     priv next: i64 = 100
     priv seq: u64 = 0
     priv log: Vec<(u64, model.Event)> = []
     priv keys: Map<str, model.Reply> = Map.new()
+    /// The connection stands, but nothing comes back.
+    mute: bool = false
     priv connected: bool = false
     priv greeted: bool = false
     priv timers: Vec<Timer> = []
@@ -264,6 +275,7 @@ pub fn Fake.finish_uploads(mut f: Fake) -> Vec<app.base.Input> {
 fn Fake.perform(mut f: Fake, x: app.base.Fx) {
     match x {
         .Open => {
+            f.attempts += 1
             f.greeted = false
             f.connected = f.up
             f.out.push(if f.connected { .Opened } else { .Closed })
@@ -277,6 +289,12 @@ fn Fake.perform(mut f: Fake, x: app.base.Fx) {
             let (status, answer) = f.http(path, body)
             f.out.push(.Http { tag: tag.clone(), status, body: move answer })
         }
+        .Keep { name, text, .. } => f.offered.push((name.clone(), text.clone()))
+        .Read { tag, file } => {
+            let text = f.texts.remove(file)
+            f.out.push(.Http { tag: tag.clone(), status: if text.is_some() { 200 } else { 0 }, body: text ?? "" })
+        }
+        .Dropper { tag } => f.out.push(.Http { tag: tag.clone(), status: 200, body: f.under.clone() })
         .After { tag, ms } => {
             f.timers.retain { t => t.tag != tag }
             f.timers.push(Timer { tag: tag.clone(), at_ms: f.now_ms + ms })
@@ -347,6 +365,7 @@ fn Fake.hear(mut f: Fake, text: str) {
             }
             f.greet(after)
         }
+        .Beat => if !f.mute { f.push(.Beat) }
         .Ask { id, command } => {
             f.asked.push(command.clone())
             let r = try f.obey(command)
@@ -388,7 +407,7 @@ fn Fake.greet(mut f: Fake, after: Option<model.Seen>) {
         for r in f.rooms { if r.server == .Some(f.servers[i].id) { rooms.push(r.clone()) } }
         for m in f.members[i].members { if m.user != me { people.push(f.user(m.user)) } }
     }
-    f.push(.Welcome { session: SESSION.clone(), seq: f.seq, release: f.release.clone(), start: model.Start {
+    f.push(.Welcome { session: SESSION.clone(), seq: f.seq, release: f.release.clone(), start: model.Start { look: f.look.clone(),
         public: PUBLIC.clone()
         accounts: model.Account.Start { me, people: move people }, servers: model.Server.Start { servers: move mine, rooms: move rooms, boards: move boards, members: move members }, notify: f.notify_start(me)
         contact: f.contact.clone(), operator: f.operator.clone()
@@ -516,6 +535,13 @@ fn Fake.act(mut f: Fake, c: model.Command) -> model.Reply fails { model.Refusal 
         .Contact(x) => f.contact_act(me, x)?
         .Operator(x) => f.operate(x)?
         .File(c) => .File(f.file_act(c)?)
+        .Look(.Put { doc }) => {
+            doc.check()?
+            if doc.revision != f.look.revision { fail .Stale }
+            f.look = model.Look.Doc { revision: doc.revision + 1, ..doc.clone() }
+            f.tell(.Look(.Changed(f.look.clone())))
+            .Look(.Put(f.look.clone()))
+        }
     }
 }
 

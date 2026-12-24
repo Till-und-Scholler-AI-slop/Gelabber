@@ -15,11 +15,20 @@ pub fn marks_in(text: str) -> Vec<str> {
         let from = text.find_from("q", at) ?? break
         let end = from + 1
         while end < text.len() && text.byte(end) >= '0' && text.byte(end) <= '9' { end += 1 }
-        if end > from + 1 && end < text.len() && text.byte(end) == 'z' { out.push(text[from..end + 1].clone()) }
+        if end > from + 1 && end < text.len() && text.byte(end) == 'z' && stands_alone(text, from, end + 1) { out.push(text[from..end + 1].clone()) }
         at = end
     }
     out
 }
+
+/// Whether no letter or digit touches it: an invite code may hold the same letters by chance.
+priv fn stands_alone(text: str, from: u64, to: u64) -> bool {
+    // As in \n of JSON, where the letter belongs to the line break.
+    let escaped = from > 1 && text.byte(from - 2) == '\\'
+    (from == 0 || escaped || !is_letter(text.byte(from - 1))) && (to == text.len() || !is_letter(text.byte(to)))
+}
+
+priv fn is_letter(b: u8) -> bool { b >= '0' && b <= '9' || b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' }
 
 /// A message, a description or another text of several lines.
 pub fn long_text(kind: u64, mark: str, name: str) -> str {

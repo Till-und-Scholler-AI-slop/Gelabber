@@ -306,6 +306,7 @@ fn happen(mut t: Town, mut e: edge.Edge, deed: Deed) needs { Works, Fate } fails
         .Resize { device, width } => {
             let i = device % t.devices.len()
             t.devices[i].begin.width = width.to_i64()
+            t.devices[i].begin.coarse = width < 720
             t.devices[i].tell(.Sized { width: width.to_i64(), coarse: width < 720, dark: true })
         }
         .Weather { kind } => {
@@ -318,7 +319,11 @@ fn happen(mut t: Town, mut e: edge.Edge, deed: Deed) needs { Works, Fate } fails
             std.sim.Env.advance_ns(asleep * MS)
             pass(mut t, mut e, (ms - asleep).to_i64())?
         }
-        .Rule { which } => line = rule(mut t, mut e, which)?
+        .Rule { which } => {
+            line = rule(mut t, mut e, which)?
+            // The server tells what happened outside of a command within a second.
+            pass(mut t, mut e, 1100)?
+        }
         .Look => look(mut t, mut e)?
         .Restart | .PowerCut => {}
     }

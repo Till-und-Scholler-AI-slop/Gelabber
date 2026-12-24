@@ -325,10 +325,22 @@ pub fn Device.tell(mut d: Device, move i: app.base.Input) { d.inputs.push(move i
 /// Closes every menu and dialog, stops editing and searching.
 pub fn Device.calm(mut d: Device, now: i64) needs { Air } {
     d.granted.clear()
+    // A theme that somebody tries or edits, and whatever else is not stored yet.
+    d.app.s.settings.trying = .None
+    d.app.s.core.news.push(.Discard)
+    d.app.s.core.leaving = .None
+    d.app.input(now, .Timer { tag: "sim" })
+    d.app.s.settings.edit = .None
+    d.app.s.settings.shown = 0
+    d.app.input(now, .Timer { tag: "sim" })
+    d.carry_out(now)
     for _ in 0..12 {
         let all: Vec<Chance> = []
         chances(front(d.app.screen.root), mut all)
-        let .Some(c) = all.find({ c => c.event is .Dismiss | .Cancel }) else {
+        // Some questions have to be answered.
+        let next = all.find({ c => c.event is .Dismiss | .Cancel })
+        if next.is_none() && d.app.screen.root.count(.Dialog) > 0 { next = all.find({ c => c.event is .Press }) }
+        let .Some(c) = next else {
             let id = searched(d.app.screen.root)
             if id == 0 { return }
             let _ = d.act(now, id, .Input, "")

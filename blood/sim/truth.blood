@@ -88,10 +88,13 @@ fn check_device(mut t: Town, mut e: edge.Edge, i: u64) needs { Works, Fate } fai
     let b = app.base.Begin { now_ms: srv.live.now_ms(), path: t.devices[i].path(), seed: t.devices[i].begin.seed + 1000, ..t.devices[i].begin.clone() }
     let at = t.devices.len()
     t.devices.push_linear(Device.new(t.devices[i].owner, PORT, t.devices[i].token, b))
+    let from = t.devices[i].path()
     let _ = rest(mut t, mut e)?
     compare_core(mut t, i, at)
     let (path, thinks) = (t.devices[i].path(), t.devices[i].app.s.core.address())
     if path != thinks { t.report.bad.push("$me is at $thinks, and the browser says $path") }
+    let leads = t.devices[at].path()
+    if leads != path { t.report.bad.push("$me is at $path, and a new start at $from leads to $leads") }
     compare_screens(mut t, i, at, path)
     for r in t.devices[at].app.s.core.rooms.clone() {
         if !t.report.bad.is_empty() { break }
@@ -119,6 +122,10 @@ fn check_device(mut t: Town, mut e: edge.Edge, i: u64) needs { Works, Fate } fai
 fn check_files(mut t: Town, mut e: edge.Edge, i: u64) needs { Works } fails { std.sys.IoError } {
     let all: Vec<str> = []
     files_in(t.devices[i].app.screen.root, mut all)
+    // One that waits in the composer may be gone from the server, and goes up again when it is sent.
+    let waiting: Vec<str> = []
+    t.devices[i].app.s.messages.drafts.for_each { _, d => for f in d.files { if f.made is .Some(x) { waiting.push("${x.id.n}") } } }
+    all.retain { path => !waiting.any({ id => path.contains(id) }) }
     let n = all.len()
     for path in all.slice(if n > 6 { n - 6 } else { 0 }, n) {
         count(mut t.report.seen, "files opened")

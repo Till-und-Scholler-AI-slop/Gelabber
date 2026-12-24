@@ -90,6 +90,8 @@ A package that uses a Blood package with capabilities has to list them in the `D
 
 ## 4. Tests
 
+Whole towns of people, a server and their devices run in `sim`; `docs/TOWN.md` says what a new subject owes them.
+
 Put rules into plain values plus commands. Those tests are pure, so Blood caches them. Tests with in-memory
 services run again every time (22 % of the tests in the measured workspace).
 
@@ -391,32 +393,11 @@ the scenes `parts`, `parts-menu`, `parts-select`, `parts-ask` and `parts-card`.
   `tools/web.sh demo && tools/build.sh tools.shot.main && tools/shot.sh /tmp/pictures my-scene`.
 - **Real browsers and programs:** `tools/web-test.sh` for a change in `host/web/site/dom.js`, `tools/live.sh` for both clients at the real server.
 
-## 10. The simulated town, planted defects, and what a title claims
+**Colours, sizes and motion.** `app.settings` decides them (`State.put_on`), `Core.dress` holds them, and the hosts draw
+them. A look with `apart: true` and everything in it takes the colours that a theme can give the sidebars, and one with
+`dense: true` follows the density of lists. `Core.points()` is the width in points as they are drawn; compare with that and
+never with `Core.width`. Never write a colour, a radius or a duration of your own. For a colour that somebody chose there is
+`view.More.Tint` (bring text through `kit.ensure` first) and `kit.color_field`, a field with sliders whose steps
+`kit.turned` works out. A shortcut with `anywhere: true` also works over an open dialog.
 
-`sim` runs the real server and four real clients of three people in one process, on a simulated network, clock and
-disk. The people press whatever their screens offer, the network breaks, the server loses power, somebody changes roles
-and lists meanwhile. At every rest a client that lived through all of it has to equal one that starts now, a stranger who
-sends what others asked for gets nothing but `Missing`, and no text reaches anybody who may not read it.
-
-```sh
-blood test sim                                        # eight towns, with every landing
-tools/build.sh tools.sim.main && .out/tools.sim 0 200 # 200 seeds of 200 deeds; a failure is cut down to its cause
-.out/tools.sim 41 1 100                               # one town, told line by line
-```
-
-What a new subject has to do for it:
-
-- **Mostly nothing.** New controls on the screen are used, new commands are repeated by strangers, new state in `Core`
-  shows on the screen of the client that starts anew.
-- A new service of the server gets its stand-in in `Machine` and a place in `Works` (`sim/town.blood`).
-- A new `Fx` that answers with an `Input` gets an arm in `Device.perform` (`sim/device.blood`).
-- A command that carries text to a new place gets an arm in `spot_of` (`sim/secrets.blood`), and a new kind of place one
-  in `reads_from`. That function repeats the rules of `pkg rights` on purpose and without looking at it.
-- A right that changes in a new way gets an arm in `rule` (`sim/landlords.blood`).
-
-`tools/mutate.py PACKAGE_DIR --suite own=PACKAGE_DIR --suite sim=sim` plants defects one by one in the files here, puts them back,
-and says which suite finds each. A defect that nobody finds is a missing test, or code that does nothing.
-
-`tools/progress` leaves a function open when it has a client and a server side and tests claim only one.
-`tools/claims.py --read MSG-062` prints the function with its rules and the
-tests below it, for the question no script answers.
+**Small files.** `Fx.Keep` offers a text as a file, `Fx.Read` brings the text of a file that somebody picked.

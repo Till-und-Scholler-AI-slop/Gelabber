@@ -28,15 +28,45 @@ pub struct Link {
     tries: u64 = 0
     /// The version of the server, empty before its first answer.
     release: str = ""
+    /// Whether the device has a network, as far as it knows.
+    up: bool = true
+    /// When the connection broke, when it stood again after a break that was shown, and when the server
+    /// said something. 0 for never.
+    priv gone_ms: i64 = 0
+    priv back_ms: i64 = 0
+    priv heard_ms: i64 = 0
+    /// When the client asked whether anybody is there, without an answer yet.
+    priv beat_ms: i64 = 0
     priv seen: Option<model.Seen> = .None
     priv next: u64 = 1
     priv random: u64 = 1
 }
 
-/// A silent server is given up after this time. It answers in well under a second.
+/// An answer that takes longer does not come. The server answers in well under a second.
 const ANSWER_MS: i64 = 10_000
-const PAUSES: [i64; 6] = [300, 1000, 2000, 4000, 8000, 15_000]
+/// After so much silence the client asks whether anybody is there, and gives up as long after that.
+const BEAT_MS: i64 = 15_000
+/// The first attempt after a break starts at once, and each later one after twice the time.
+const PAUSE_FIRST: i64 = 200
+const PAUSE_MOST: i64 = 2000
+/// Before the server ever answered. The person sees how long it takes.
+const START_PAUSES: [i64; 4] = [2000, 5000, 15_000, 30_000]
+/// A short break is nobody's business.
+const QUIET_MS: i64 = 3000
 pub const TIMER: str = "link"
+/// The timer for what the person sees of the connection.
+pub const SHOWN: str = "link.shown"
+
+/// What a person has to know about the connection.
+@derive(Copy, Eq, Show)
+pub enum Trouble {
+    None
+    /// The device has no network.
+    Offline
+    Broken
+    /// It stands again, for the first seconds after a break that was shown.
+    Restored
+}
 
 /// What the connection has to say to the rest of the client.
 @derive(Eq, Show)
@@ -57,8 +87,15 @@ pub fn Link.draw(mut l: Link) -> u64 {
     l.random
 }
 
-/// Whether the person should know that the connection is gone. One quick attempt goes unnoticed.
-pub fn Link.broken(l: Link) -> bool { l.tries > 1 && !(l.phase is .Live | .Off | .SignedOut | .Outdated) }
+pub fn Link.trouble(l: Link, now: i64) -> Trouble {
+    if l.phase is .Off | .SignedOut | .Outdated { return .None }
+    if !l.up { return .Offline }
+    if l.gone_ms > 0 { return if now - l.gone_ms >= QUIET_MS { .Broken } else { .None } }
+    if l.back_ms > 0 && now - l.back_ms < QUIET_MS { .Restored } else { .None }
+}
+
+/// Whether the server has not answered since the client started, and when it is asked again.
+pub fn Link.unreached(l: Link) -> Option<i64> { if l.seen is .None && l.tries > 0 && l.phase is .Waiting { at_ms } { .Some(at_ms) } else { .None } }
 
 pub fn Link.open(mut l: Link, now: i64, mut fx: Vec<Fx>) {
     l.phase = .Opening
@@ -66,13 +103,44 @@ pub fn Link.open(mut l: Link, now: i64, mut fx: Vec<Fx>) {
     fx.push(.After { tag: TIMER.clone(), ms: ANSWER_MS })
 }
 
-/// Tries again at once, because the network is back or the person asked for it.
-pub fn Link.hurry(mut l: Link, now: i64, mut fx: Vec<Fx>) { if l.phase is .Waiting { .. } { l.open(now, mut fx) } }
+/// Tries again at once, because the person asked for it or looks at the window again.
+pub fn Link.hurry(mut l: Link, now: i64, mut fx: Vec<Fx>) {
+    if l.phase is .Waiting { .. } { l.open(now, mut fx) } else if l.phase is .Live && l.beat_ms == 0 && now - l.heard_ms >= BEAT_MS { l.beat(now, mut fx) }
+}
+
+/// The device lost its network or has it again.
+pub fn Link.network(mut l: Link, now: i64, up: bool, mut fx: Vec<Fx>) {
+    let was = l.up
+    l.up = up
+    if !up {
+        // Nobody has to wait to learn this.
+        if was { l.gone_ms = now - QUIET_MS }
+        return
+    }
+    // The old connection may have died without a word.
+    if !was && l.phase is .Live | .Opening | .Greeting {
+        fx.push(.Hang)
+        l.open(now, mut fx)
+    } else { l.hurry(now, mut fx) }
+}
+
+fn Link.beat(mut l: Link, now: i64, mut fx: Vec<Fx>) {
+    l.beat_ms = now
+    fx.push(.Say { text: std.json.encode(model.FromClient.Beat) })
+    l.arm(now, mut fx)
+}
+
+/// Sets the timer to the next moment at which something has to be there.
+fn Link.arm(mut l: Link, now: i64, mut fx: Vec<Fx>) {
+    let at = (if l.beat_ms > 0 { l.beat_ms } else { l.heard_ms }) + BEAT_MS
+    if !l.asked.is_empty() { at = std.num.min(at, l.asked[0].sent_ms + ANSWER_MS) }
+    fx.push(.After { tag: TIMER.clone(), ms: std.num.max<i64>(at - now, 0) })
+}
 
 /// Ends the connection for good. Commands without an answer are dropped with it.
 pub fn Link.leave(mut l: Link, mut fx: Vec<Fx>) {
     fx.push(.Hang)
-    l = Link { phase: .SignedOut, next: l.next, random: l.random }
+    l = Link { phase: .SignedOut, up: l.up, next: l.next, random: l.random }
 }
 
 pub fn Link.ask(mut l: Link, now: i64, move command: model.Command, mut fx: Vec<Fx>) {
@@ -81,9 +149,9 @@ pub fn Link.ask(mut l: Link, now: i64, move command: model.Command, mut fx: Vec<
     if l.phase is .Live {
         a.sent_ms = now
         fx.push(say(a))
-        if l.asked.is_empty() { fx.push(.After { tag: TIMER.clone(), ms: ANSWER_MS }) }
     }
     l.asked.push(move a)
+    if l.phase is .Live && l.asked.len() == 1 { l.arm(now, mut fx) }
 }
 
 fn say(a: Asked) -> Fx { Fx.Say { text: std.json.encode(model.FromClient.Ask { id: a.id, command: a.command.clone() }) } }
@@ -100,13 +168,32 @@ pub fn Link.closed(mut l: Link, now: i64, mut fx: Vec<Fx>) {
 }
 
 fn Link.pause(mut l: Link, now: i64, mut fx: Vec<Fx>) {
-    let most = PAUSES[std.num.min(l.tries, PAUSES.len() - 1)]
+    let tries = l.tries
     l.tries += 1
+    if l.seen is .None {
+        let ms = START_PAUSES[std.num.min(tries, START_PAUSES.len() - 1)]
+        l.phase = .Waiting { at_ms: now + ms }
+        fx.push(.After { tag: TIMER.clone(), ms })
+        fx.push(.After { tag: SHOWN.clone(), ms: 1000 })
+        return
+    }
+    if l.gone_ms == 0 {
+        l.gone_ms = now
+        fx.push(.After { tag: SHOWN.clone(), ms: QUIET_MS })
+    }
+    if tries == 0 {
+        l.open(now, mut fx)
+        return
+    }
+    let most = if tries > 4 { PAUSE_MOST } else { std.num.min(PAUSE_FIRST << (tries - 1).to_i64(), PAUSE_MOST) }
     // Up to half of it is random, so that all clients of a restarted server do not come at once.
     let ms = most - (l.draw() % (most / 2).to_u64()).to_i64()
     l.phase = .Waiting { at_ms: now + ms }
     fx.push(.After { tag: TIMER.clone(), ms })
 }
+
+/// The seconds until the next attempt go by.
+pub fn Link.shown(mut l: Link, mut fx: Vec<Fx>) { if l.unreached().is_some() { fx.push(.After { tag: SHOWN.clone(), ms: 1000 }) } }
 
 fn Link.give_up(mut l: Link, now: i64, mut fx: Vec<Fx>) {
     fx.push(.Hang)
@@ -120,9 +207,10 @@ pub fn Link.timer(mut l: Link, now: i64, mut fx: Vec<Fx>) {
         }
         .Opening | .Greeting => l.give_up(now, mut fx)
         .Live => {
-            if l.asked.is_empty() { return }
-            let late = l.asked[0].sent_ms + ANSWER_MS
-            if now >= late { l.give_up(now, mut fx) } else { fx.push(.After { tag: TIMER.clone(), ms: late - now }) }
+            let late = !l.asked.is_empty() && now >= l.asked[0].sent_ms + ANSWER_MS
+            if late || l.beat_ms > 0 && now >= l.beat_ms + BEAT_MS { l.give_up(now, mut fx) }
+            else if l.beat_ms == 0 && now >= l.heard_ms + BEAT_MS { l.beat(now, mut fx) }
+            else { l.arm(now, mut fx) }
         }
         .Off | .Outdated | .SignedOut => {}
     }
@@ -131,6 +219,8 @@ pub fn Link.timer(mut l: Link, now: i64, mut fx: Vec<Fx>) {
 pub fn Link.text(mut l: Link, now: i64, text: str, mut fx: Vec<Fx>, mut out: Vec<Heard>) {
     let got = try std.json.decode<model.FromServer>(text)
     // A server that is newer than us by a minor version may say things we do not know.
+    l.heard_ms = now
+    l.beat_ms = 0
     let .Ok(m) = move got else { return }
     match move m {
         .Welcome { session, seq, release, start } => {
@@ -170,17 +260,23 @@ pub fn Link.text(mut l: Link, now: i64, text: str, mut fx: Vec<Fx>, mut out: Vec
             out.push(.Event(move event))
         }
         .Passing { event } => out.push(.Event(move event))
+        .Beat => {}
     }
 }
 
 fn Link.live(mut l: Link, now: i64, mut fx: Vec<Fx>) {
+    if l.trouble(now) is .Broken | .Offline {
+        l.back_ms = now
+        fx.push(.After { tag: SHOWN.clone(), ms: QUIET_MS })
+    }
     l.phase = .Live
     l.tries = 0
+    l.gone_ms = 0
     for a in mut l.asked {
         a.sent_ms = now
         fx.push(say(a))
     }
-    if !l.asked.is_empty() { fx.push(.After { tag: TIMER.clone(), ms: ANSWER_MS }) }
+    l.arm(now, mut fx)
 }
 
 fn Link.take(mut l: Link, id: u64) -> Option<Asked> {
