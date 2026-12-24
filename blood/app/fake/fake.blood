@@ -28,6 +28,8 @@ pub struct Fake {
     no_camera: Option<app.base.CallNo> = .None
     no_live: Option<app.base.CallNo> = .None
     live_sound: app.base.CallSound = .On
+    /// What the host offers for a Live. Empty when the system asks by itself.
+    screens: Vec<app.base.CallScreen> = []
     echoes: bool = false
     /// What is in the files that a person picks, by the name the host gives them.
     texts: Map<str, str> = Map.new()
@@ -95,6 +97,8 @@ pub struct Fake {
     orders: Vec<app.base.DeskOrder> = []
     /// Commands in the order they came, also the repeated ones.
     asked: Vec<model.Command> = []
+    /// What the client said of its window.
+    window: model.Notify.Window = model.Notify.Window {}
     /// What the client asked of its host and nobody carries out here.
     done: Vec<app.base.Fx> = []
     /// How often the client tried to connect.
@@ -475,7 +479,7 @@ fn Fake.obey(mut f: Fake, c: model.Command) -> model.Reply fails { model.Refusal
         .Message(.Send { key, .. } | .Forward { key, .. }) => key.clone()
         _ => ""
     }
-    if f.refuse is .Some(r) && !(c is .Message(.Read { .. }) | .Notify(.Seen { .. })) { fail r.clone() }
+    if f.refuse is .Some(r) && !(c is .Message(.Read { .. }) | .Notify(.Seen { .. } | .Window(_))) { fail r.clone() }
     if !key.is_empty() && f.keys.lookup(key) is .Some(r) { return r }
     let r = f.act(c)?
     if !key.is_empty() { f.keys.insert(move key, r.clone()) }

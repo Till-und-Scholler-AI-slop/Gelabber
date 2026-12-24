@@ -66,9 +66,12 @@ fn is_own(cue: model.Voice.Cue) -> bool {
 /// Plays a sound of the program, unless the person does not want it. It cuts the one before.
 pub fn Core.ring(mut c: Core, cue: model.Voice.Cue) { if c.calls.sounds.has(cue) && (!c.calls.deafened || is_own(cue)) { c.ring_anyway(cue) } }
 
+/// How loud the sounds of the program are, in percent.
+pub fn Core.loudness(c: Core) -> u32 { c.calls.sounds.percent * std.num.min(c.calls.setup.settings.voices, 100) / 100 }
+
 /// The same for whoever pressed "play" in the settings.
 pub fn Core.ring_anyway(mut c: Core, cue: model.Voice.Cue) {
-    let percent = c.calls.sounds.percent * std.num.min(c.calls.setup.settings.voices, 100) / 100
+    let percent = c.loudness()
     if percent > 0 { c.fx.push(.Call(.Chime { cue, percent })) }
 }
 
@@ -216,7 +219,7 @@ fn Calls.hear(mut c: Calls, t: CallTold) {
         .Unheard { on } => h.unheard = on
         .Blocked { on } => h.blocked = on
         .Coded { coded } => h.coded = coded
-        .Ended { .. } | .Devices { .. } | .Gauge { .. } | .NeedsTicket | .Returned | .Camera { .. } | .Live { .. } | .Cameras { .. } | .Seen { .. } => {}
+        .Ended { .. } | .Devices { .. } | .Gauge { .. } | .NeedsTicket | .Returned | .Camera { .. } | .Live { .. } | .Cameras { .. } | .Screens { .. } | .Seen { .. } => {}
     }
     c.here = .Some(move h)
 }

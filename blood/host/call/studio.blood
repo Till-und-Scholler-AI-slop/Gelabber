@@ -1,0 +1,373 @@
+/// Our camera and our Live: what is open, and what is about to take its place. Opening can take seconds, so
+/// `fetch` does that on a thread of its own while the call goes on.
+namespace host.call
+
+/// What is asked of that thread.
+enum Want {
+    Model(call.Model)
+    Camera { n: u64, want: app.base.CallCamera }
+    Screens { n: u64 }
+    Screen { n: u64, want: app.base.CallLive, from: app.base.CallFrom }
+}
+
+/// What it answers.
+enum Found {
+    /// The file of a noise filter came, or did not.
+    Model { model: call.Model, bytes: Option<Vec<u8>> }
+    Camera { n: u64, got: std.Result<Open, app.base.CallNo>, cameras: Vec<app.base.CallDevice> }
+    Screens { n: u64, got: std.Result<Vec<app.base.CallScreen>, app.base.CallNo> }
+    Screen { n: u64, got: std.Result<Open, app.base.CallNo> }
+}
+
+/// A capture, and what it was opened for. The size is that of its pictures, once one came.
+@derive(Copy)
+struct Open { id: u32, rate: u32, width: u32 = 0, height: u32 = 0 }
+
+/// What the client of the call has to do.
+@derive(Copy)
+enum Hand {
+    /// Shows the others this capture from now on. `frame` was its first picture.
+    Give { source: media.wire.Source, open: Open, frame: u32, sound: bool }
+    /// The sound goes with the picture, or no longer.
+    Sound { open: Open, on: bool }
+    End { source: media.wire.Source }
+}
+
+/// How long a source may take to its first picture. Until then the one before goes on.
+const FIRST_PICTURE: i64 = 5_000_000
+/// While the system asks the person, the answer is looked for this often.
+const ASK_AGAIN: i64 = 1_000_000
+
+/// One of the two sources.
+struct Own {
+    source: media.wire.Source
+    /// Counts what was asked for. The answer to an older question is thrown away.
+    n: u64 = 0
+    coming: Option<Open> = .None
+    until: i64 = 0
+    open: Option<Open> = .None
+    /// The client of the call holds the capture, and shows it to the others.
+    given: bool = false
+    /// The last picture, while we hold the capture.
+    frame: Option<u32> = .None
+    /// Whether the sound goes with it.
+    sound: bool = false
+}
+
+/// What comes out of the studio.
+struct Out { told: Vec<app.base.CallTold> = [], wants: Vec<Want> = [], hands: Vec<Hand> = [] }
+
+struct Studio {
+    camera: Own = Own { source: .Camera }
+    live: Own = Own { source: .Live }
+    out: Out = Out {}
+    camera_want: Option<app.base.CallCamera> = .None
+    /// The others get the camera as soon as it shows something.
+    air: bool = false
+    /// When to look whether the person has answered the system.
+    again: Option<i64> = .None
+    live_want: Option<app.base.CallLive> = .None
+    /// Counts the questions for a list of screens.
+    lists: u64 = 0
+    /// The person wants another background, and this program cannot put one behind them yet.
+    veiled: bool = false
+}
+
+/// Whether there is something to look after between two orders.
+fn Studio.works(s: Studio) -> bool { s.again.is_some() || s.camera.works() || s.live.works() }
+
+fn Studio.order(mut s: Studio, o: app.base.CallOrder) needs { media.host.Devices, Wall } {
+    match o {
+        .Camera { want: .None, .. } => {
+            s.camera_want = .None
+            s.again = .None
+            s.camera.end(mut s.out)
+        }
+        .Camera { want: .Some(w), air } => {
+            s.air = air
+            if s.veiled {
+                s.hide()
+                return
+            }
+            // The camera that is open goes on air as it is.
+            let same = s.camera_want is .Some(old) && old == w
+            if same && s.camera.open.is_some() {
+                if air { s.camera.give(mut s.out) }
+                s.camera.tell(.None, mut s.out)
+                return
+            }
+            s.camera_want = .Some(w.clone())
+            s.camera.n += 1
+            s.out.wants.push(.Camera { n: s.camera.n, want: w.clone() })
+        }
+        .Live { want: .None, .. } => {
+            s.live_want = .None
+            s.lists += 1
+            s.live.end(mut s.out)
+        }
+        .Live { want: .Some(w), pick } => s.go_live(w, pick)
+        .Look { settings } => {
+            s.veiled = !(settings.background is .Off)
+            if s.veiled && s.camera_want.is_some() { s.hide() }
+        }
+        _ => {}
+    }
+}
+
+/// Nobody sees a room that the person wanted to hide.
+fn Studio.hide(mut s: Studio) needs { media.host.Devices, Wall } {
+    s.camera_want = .None
+    s.camera.end(mut s.out)
+    s.camera.tell(.Some(.EffectBroken), mut s.out)
+}
+
+fn Studio.go_live(mut s: Studio, w: app.base.CallLive, pick: bool) {
+    if pick && w.from is .None {
+        s.lists += 1
+        s.out.wants.push(.Screens { n: s.lists })
+        return
+    }
+    let was = s.live_want
+    let from: Option<app.base.CallFrom> = if pick { w.from } else if was is .Some(x) { x.from } else { .None }
+    let .Some(from) = from else { return }
+    let next = app.base.CallLive { from: .Some(from), ..w }
+    s.live_want = .Some(next)
+    let same = was is .Some(x) && x.lines == next.lines && x.rate == next.rate
+    if !pick && same && s.live.open.is_some() {
+        s.live.sound = next.sound
+        if s.live.given { if s.live.open is .Some(open) { s.out.hands.push(.Sound { open, on: next.sound }) } }
+        s.live.tell(.None, mut s.out)
+        return
+    }
+    s.live.n += 1
+    s.out.wants.push(.Screen { n: s.live.n, want: next, from })
+}
+
+/// The other thread has an answer.
+fn Studio.found(mut s: Studio, f: Found, now: i64) needs { media.host.Devices } {
+    match f {
+        .Model { .. } => {}
+        .Camera { n, got, cameras } => {
+            if n == s.camera.n && got is .Err(.Blocked) && media.host.Devices.ask_for(.Camera) {
+                s.again = .Some(now + ASK_AGAIN)
+                return
+            }
+            if !cameras.is_empty() { s.out.told.push(.Cameras { cameras: cameras.clone() }) }
+            s.camera.opened(n, got, false, now, mut s.out)
+        }
+        .Screens { n, got } => {
+            if n != s.lists { return }
+            match got {
+                .Ok(screens) => s.out.told.push(.Screens { screens: screens.clone() })
+                .Err(why) => {
+                    if why is .Blocked { let _ = media.host.Devices.ask_for(.Screen) }
+                    s.live.tell(.Some(why), mut s.out)
+                }
+            }
+        }
+        .Screen { n, got } => s.live.opened(n, got, s.live_want is .Some(w) && w.sound, now, mut s.out)
+    }
+}
+
+fn Studio.tick(mut s: Studio, now: i64) needs { media.host.Devices, Wall } {
+    if s.again is .Some(at) && now >= at && s.camera_want is .Some(w) {
+        s.again = .None
+        s.out.wants.push(.Camera { n: s.camera.n, want: w.clone() })
+    }
+    let lines = if s.camera_want is .Some(w) { w.lines ?? 0 } else { 0 }
+    s.camera.tick(s.air, lines, now, mut s.out)
+    s.live.tick(true, 0, now, mut s.out)
+}
+
+/// The call is over, and its client has closed what it held.
+fn Studio.left(mut s: Studio) needs { media.host.Devices, Wall } {
+    s.lists += 1
+    s.live_want = .None
+    s.air = false
+    // What was given is closed already.
+    if s.camera.given { s.camera.open = .None }
+    if s.live.given { s.live.open = .None }
+    s.camera.given = false
+    s.live.given = false
+    s.live.end(mut s.out)
+    if s.camera.open is .None { s.camera.end(mut s.out) }
+    s.out.hands.clear()
+}
+
+fn Own.works(o: Own) -> bool { o.coming.is_some() || o.open.is_some() && !o.given }
+
+fn Own.shot(o: Own) -> app.base.Shot { app.base.Shot { seat: 0, source: o.source } }
+
+fn Own.tell(o: Own, why: Option<app.base.CallNo>, mut out: Out) {
+    let shows: Option<app.base.CallShot> = if o.open is .Some(x) {
+        .Some(app.base.CallShot { width: x.width, height: x.height, rate: x.rate, sound: if o.sound { .On } else { .Off } })
+    } else { .None }
+    out.told.push(if o.source is .Camera { .Camera { shows, why } } else { .Live { shows, why } })
+}
+
+fn Own.opened(mut o: Own, n: u64, got: std.Result<Open, app.base.CallNo>, sound: bool, now: i64, mut out: Out) needs { media.host.Devices } {
+    match got {
+        .Err(why) => if n == o.n { o.tell(.Some(why), mut out) }
+        .Ok(open) => {
+            if n != o.n {
+                media.host.Devices.capture_close(open.id)
+                return
+            }
+            o.drop_coming()
+            o.coming = .Some(open)
+            o.until = now + FIRST_PICTURE
+            o.sound = sound
+        }
+    }
+}
+
+fn Own.drop_coming(mut o: Own) needs { media.host.Devices } {
+    if o.coming is .Some(x) { media.host.Devices.capture_close(x.id) }
+    o.coming = .None
+}
+
+/// Closes what we hold ourselves.
+fn Own.drop_open(mut o: Own) needs { media.host.Devices } {
+    if o.frame is .Some(f) { media.host.Devices.frame_drop(f) }
+    o.frame = .None
+    if !o.given && o.open is .Some(x) { media.host.Devices.capture_close(x.id) }
+    o.open = .None
+}
+
+/// Closes everything and says so to the client of the call.
+fn Own.end(mut o: Own, mut out: Out) needs { media.host.Devices, Wall } {
+    o.n += 1
+    o.drop_coming()
+    if o.given { out.hands.push(.End { source: o.source }) }
+    o.drop_open()
+    o.given = false
+    Wall.hang(o.shot(), .None)
+}
+
+/// Hands the capture that is open to the client of the call.
+fn Own.give(mut o: Own, mut out: Out) {
+    if o.given { return }
+    let .Some(open) = o.open else { return }
+    let .Some(frame) = std.mem.replace(mut o.frame, .None) else { return }
+    o.given = true
+    out.hands.push(.Give { source: o.source, open, frame, sound: o.sound })
+}
+
+fn Own.tick(mut o: Own, air: bool, lines: u32, now: i64, mut out: Out) needs { media.host.Devices, Wall } {
+    if o.coming is .Some(next) {
+        match (try media.host.Devices.capture_next(next.id, 0)) {
+            .Ok(.Some(p)) => {
+                let (width, height) = (try media.host.Devices.frame_size(p.frame)).ok() ?? (0, 0)
+                o.coming = .None
+                // The client closes the one before by itself when it gets another.
+                o.drop_open()
+                o.given = false
+                o.open = .Some(Open { width, height, ..next })
+                o.frame = .Some(p.frame)
+                o.show()
+                if air { o.give(mut out) }
+                o.tell(if lines > height { .Some(.Quality) } else { .None }, mut out)
+            }
+            .Ok(.None) => if now >= o.until {
+                o.drop_coming()
+                o.tell(.Some(.Broken), mut out)
+            }
+            .Err(_) => {
+                o.drop_coming()
+                o.tell(.Some(.Broken), mut out)
+            }
+        }
+    }
+    if o.given { return }
+    let .Some(open) = o.open else { return }
+    match (try media.host.Devices.capture_next(open.id, 0)) {
+        .Ok(.Some(p)) => {
+            if o.frame is .Some(old) { media.host.Devices.frame_drop(old) }
+            o.frame = .Some(p.frame)
+            o.show()
+        }
+        .Ok(.None) => {}
+        .Err(_) => o.gone(mut out)
+    }
+}
+
+fn Own.show(o: Own) needs { media.host.Devices, Wall } {
+    if o.frame is .Some(f) && (try media.host.Devices.frame_share(f)) is .Ok(copy) { Wall.hang(o.shot(), .Some(copy)) }
+}
+
+/// The camera was pulled out, or the shared window closed.
+fn Own.gone(mut o: Own, mut out: Out) needs { media.host.Devices, Wall } {
+    o.end(mut out)
+    o.tell(.Some(.Gone), mut out)
+}
+
+// ---- the thread that opens ----
+
+fn no(t: media.host.Trouble) -> app.base.CallNo {
+    match t {
+        .NoDevice => .NotFound
+        .Denied => .Blocked
+        .NotResponding => .Busy
+        _ => .Broken
+    }
+}
+
+/// As wide as 16 to 9 asks for, and even, as codecs want it.
+fn even(n: u32) -> u32 { n / 2 * 2 }
+
+fn cameras() -> Vec<app.base.CallDevice> needs { media.host.Devices } {
+    let all = (try media.host.Devices.list()).ok() ?? []
+    [app.base.CallDevice { kind: .Camera, key: d.key.clone(), name: d.name.clone(), preferred: d.preferred } for d in all if d.kind is .Camera]
+}
+
+fn open_camera(want: app.base.CallCamera) -> Open needs { media.host.Devices } fails { app.base.CallNo } {
+    let id: u32 = 0
+    if !want.device.is_empty() {
+        for d in media.host.Devices.list() catch { t => fail no(t) } { if d.kind is .Camera && d.key == want.device { id = d.id } }
+        if id == 0 { fail .NotFound }
+    }
+    let height = want.lines ?? 720
+    let rate = want.rate ?? 30
+    let config = media.host.CaptureConfig { what: .Camera(id), width: even(height * 16 / 9), height, fps: rate, sound: false }
+    Open { id: media.host.Devices.capture_open(config) catch { t => fail no(t) }, rate }
+}
+
+fn screens() -> Vec<app.base.CallScreen> needs { media.host.Devices } fails { app.base.CallNo } {
+    let all = media.host.Devices.screen_sources(false) catch { t => fail no(t) }
+    // Windows without a name are parts of the system that nobody means.
+    [app.base.CallScreen { from: app.base.CallFrom { id: s.id, window: s.kind is .Window }, name: s.title.clone(), width: s.width, height: s.height } for s in all if s.kind is .Display || !s.title.is_empty() && s.width >= 100 && s.height >= 100]
+}
+
+/// Always with its sound, so that it can be switched on later without another start.
+fn open_screen(want: app.base.CallLive, from: app.base.CallFrom) -> Open needs { media.host.Devices } fails { app.base.CallNo } {
+    for s in screens()? {
+        if s.from != from { continue }
+        // The size is in points, and most screens have up to two pixels to one.
+        let height = std.num.max(2, even(std.num.min(want.lines ?? 1080, 2 * s.height)))
+        let width = std.num.max(2, even((height.to_u64() * s.width.to_u64() / s.height.to_u64()).to_u32()))
+        let rate = want.rate ?? 30
+        let config = media.host.CaptureConfig { what: if from.window { .Window(from.id) } else { .Display(from.id) }, width, height, fps: rate, sound: true }
+        return Open { id: media.host.Devices.capture_open(config) catch { t => fail no(t) }, rate }
+    }
+    fail .NotFound
+}
+
+/// Does what the call may not wait for, until `wants` closes: fetches the files of the noise filters from the
+/// server, and opens cameras and screens.
+fn fetch(at: host.net.Place, wants: std.sync.Channel<Want>, orders: std.sync.Channel<Order>, bells: Bells) needs { host.net.Reach, media.host.Devices } {
+    while true {
+        let got = try wants.recv()
+        let .Ok(want) = move got else { return }
+        let found: Found = match want {
+            .Model(model) => .Model { model, bytes: host.net.get(at, match model { .Standard => "/calls/standard.weights", .Strong => "/calls/strong.weights" }, MODEL_MOST) }
+            .Camera { n, want } => {
+                let got = try open_camera(want)
+                .Camera { n, got, cameras: cameras() }
+            }
+            .Screens { n } => .Screens { n, got: try screens() }
+            .Screen { n, want, from } => .Screen { n, got: try open_screen(want, from) }
+        }
+        let _ = orders.try_send(.Found(move found))
+        bells.orders.ring()
+    }
+}

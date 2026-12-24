@@ -37,6 +37,9 @@ pub shareable extern service Native {
     priv fn frame_size(id: u32, mut width: u32, mut height: u32, mut format: u32) -> i32 = "gab_frame_size"
     priv fn frame_native(id: u32) -> u64 = "gab_frame_native"
     priv fn frame_drop(id: u32) -> i32 = "gab_frame_drop"
+    priv fn frame_share(id: u32) -> u32 = "gab_frame_share"
+    priv fn frame_read(id: u32, mirrored: u32, mut bgra: [u8]) -> i32 = "gab_frame_read"
+    priv fn ask_for(what: u32) -> i32 = "gab_ask_for"
     priv fn frames_alive() -> u32 = "gab_frames_alive"
     priv fn encoder_open(mut c: RawVideoConfig, mut error: i32, mut system_error: i32) -> u32 = "gab_encoder_open"
     priv fn encoder_push(id: u32, frame: u32, pts_us: i64, key: u32) -> i32 = "gab_encoder_push"
@@ -175,6 +178,13 @@ pub layer Mac: media.host.Devices needs { Native } {
     }
     fn frame_native(frame: u32) -> u64 { Native.frame_native(frame) }
     fn frame_drop(frame: u32) { let _ = Native.frame_drop(frame) }
+    fn frame_share(frame: u32) -> u32 fails { media.host.Trouble } {
+        let id = Native.frame_share(frame)
+        if id == 0 { fail .StaleHandle }
+        id
+    }
+    fn frame_read(frame: u32, mirrored: bool, mut bgra: [u8]) fails { media.host.Trouble } { ok(Native.frame_read(frame, flag(mirrored), mut bgra))? }
+    fn ask_for(what: media.host.Guarded) -> bool { Native.ask_for(match what { .Microphone => 0, .Camera => 1, .Screen => 2 }) == 1 }
     fn frames_alive() -> u32 { Native.frames_alive() }
 
     fn encoder_open(c: media.host.VideoConfig) -> u32 fails { media.host.Trouble } {

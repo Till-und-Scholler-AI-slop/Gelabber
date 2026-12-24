@@ -118,6 +118,8 @@ pub struct Desk {
     panes: Map<u32, f32> = Map.new()
     /// The control under the pointer, the one whose tooltip shows, and that tooltip.
     rest: u32 = 0
+    /// What stays because the pointer or the focus is on it.
+    stays: u32 = 0
     pub tip: u32 = 0
     tip_at: ui.Rect = ui.Rect.zero()
     tip_text: Vec<Rich> = []
@@ -130,6 +132,7 @@ pub struct Desk {
     /// Uploaded pictures by `picture_key`.
     pub icons: Map<u64, ui.ImageId> = Map.new()
     pub pictures: Map<u64, ui.ImageId> = Map.new()
+    pub streams: Vec<Stream> = []
 }
 
 const TIP: str = "desk.tip"
@@ -348,6 +351,7 @@ pub fn Desk.on(mut d: Desk, mut a: app.shell.App, now: i64, move m: Msg) needs {
             d.reach(a, id, false)
             // The keyboard came here and not the pointer.
             d.tip = if d.rest == id { 0 } else { id }
+            d.stay(mut a, now)
         }
         .Blur { id } => {
             if d.flow.editor.id == id {
@@ -356,6 +360,7 @@ pub fn Desk.on(mut d: Desk, mut a: app.shell.App, now: i64, move m: Msg) needs {
             }
             if d.focus == id { d.focus = 0 }
             if d.tip == id { d.tip = 0 }
+            d.stay(mut a, now)
         }
         .Over { id, y } => {
             d.hover_row(a.screen.root, id, key_at(d.row_at(a.screen.root, id, y)))
@@ -367,12 +372,14 @@ pub fn Desk.on(mut d: Desk, mut a: app.shell.App, now: i64, move m: Msg) needs {
         }
         .Rest { id } => {
             d.rest = id
+            d.stay(mut a, now)
             d.asks.push(.After { tag: TIP.clone(), ms: if d.tip != 0 { 0 } else { 500 } })
             return
         }
         .Unrest { id } => {
             if d.rest == id { d.rest = 0 }
             d.tip = 0
+            d.stay(mut a, now)
         }
         .Context { id, x, y } => {
             d.point = .Some((x, y))
@@ -435,6 +442,17 @@ pub fn Desk.on(mut d: Desk, mut a: app.shell.App, now: i64, move m: Msg) needs {
         .Bell | .Closing => return
     }
     d.after(mut a, now)
+}
+
+/// Something that goes away by itself stays while the pointer or the focus is on it.
+fn Desk.stay(mut d: Desk, mut a: app.shell.App, now: i64) {
+    let on: u32 = 0
+    for id in [d.rest, d.focus] { if on == 0 && id != 0 { on = a.screen.root.hearer(id, .Stay) } }
+    if on == d.stays { return }
+    let was = d.stays
+    d.stays = on
+    if was != 0 && a.screen.root.at(was).is_some() { let _ = a.act(now, was, .Stay, "0") }
+    if on != 0 { let _ = a.act(now, on, .Stay, "1") }
 }
 
 /// Tells the nearest node around `id` that hears it.

@@ -36,6 +36,9 @@ pub enum Task {
     /// The installer lies there.
     Install { path: str }
     Order(app.base.DeskOrder)
+    Notice(app.base.Banner)
+    NoNotice { tag: str }
+    AskNotices
 }
 
 /// Goes off `ms` after `Client.wind` set `at`, a time of the clock that never goes back, in milliseconds.
@@ -60,6 +63,9 @@ pub struct Client {
     pub call: Vec<host.call.Order> = []
     /// Counts the calls. News of an older one is dropped.
     called: u64 = 0
+    /// What the thread of the call knows of our boxes, and room for a picture that has to be copied.
+    boxes: Vec<host.call.Box> = []
+    pixels: Vec<u8> = []
     /// Loaded files lie here, and only this person can read them.
     loaded: str
     /// Counts the live connections. News of an older one is dropped.
@@ -226,6 +232,12 @@ fn Client.perform(mut c: Client, move f: app.base.Fx) {
         // A newer program is on the server's page.
         .Reload => c.tasks.push(.Browse { href: c.at.address() })
         .Desk(o) => c.tasks.push(.Order(move o))
+        .Show(b) => {
+            if b.percent > 0 { c.call.push(host.call.Order.Do { turn: c.called, what: .Chime { cue: .Message, percent: b.percent } }) }
+            c.tasks.push(.Notice(move b))
+        }
+        .Hide { tag } => c.tasks.push(.NoNotice { tag: move tag })
+        .AskNotices => c.tasks.push(.AskNotices)
         // The window follows the system in this; `Desk` does the others.
         .Look { .. } | .Newest | .Write | .Copy { .. } | .Focus { .. } | .Sight { .. } | .Near { .. } | .Visit { .. } | .Announce { .. } | .Go { .. } | .Leave | .Dropper { .. } => {}
     }

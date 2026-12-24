@@ -1,0 +1,215 @@
+/// What becomes of something that was told: a card in the window, the sound, a notice of the system.
+/// The window in front shows cards. One behind others asks the system, once for all windows together.
+namespace app.notify
+
+/// Under these names a device keeps what it announces and how.
+pub const POPUPS: str = "notify.popups"
+pub const SOUND: str = "notify.sound"
+pub const SOUND_OPEN: str = "notify.sound-open"
+pub const BANNERS: str = "notify.banners"
+
+pub fn kind_key(kind: model.Notify.Kind) -> str {
+    match kind {
+        .Direct => "notify.kind.direct"
+        .Server => "notify.kind.server"
+        .Request => "notify.kind.request"
+        .Voice => "notify.kind.voice"
+    }
+}
+
+/// What is older came while the connection was gone, and the badges tell of it.
+const FRESH_MS: i64 = 30_000
+/// More about the same within this time is counted on the card that stands there.
+const STACK_MS: i64 = 1600
+const CARDS_MOST: u64 = 4
+/// The system hears of one conversation at most this often, and the person of the sound.
+const GAP_MS: i64 = 5000
+/// Another window may show the message right now, and its word needs a moment to come here.
+const WAIT_MS: i64 = 400
+/// A card stays at least this long after the pointer has left it.
+const LEFT_MS: i64 = 2000
+const CARDS: str = "notify.cards"
+const DUE: str = "notify.due"
+const ROOM: str = "room."
+
+pub struct Card { key: u64, tell: app.base.Tell, count: i64 = 1, at_ms: i64, ends_ms: i64 }
+
+struct Due { tell: app.base.Tell, count: i64, at_ms: i64 }
+
+/// A notice of the system that nobody has taken away yet.
+struct Shown { tag: str, count: i64, at_ms: i64 }
+
+pub struct Telling {
+    cards: Vec<Card> = []
+    /// The pointer or the focus is on them.
+    stays: bool = false
+    due: Vec<Due> = []
+    shown: Vec<Shown> = []
+    rang_ms: i64 = 0
+    /// By how much the clock here is ahead of the server's, or the shortest way of a message so far.
+    lag_ms: Option<i64> = .None
+    /// What the server knows of this window.
+    window: Option<model.Notify.Window> = .None
+    lives: Vec<Live> = []
+}
+
+fn banners_on(c: app.base.Core) -> bool { c.may is .Yes && c.chose(BANNERS, c.desk.is_some()) }
+
+/// Another device or window of the person has it.
+fn is_elsewhere(c: app.base.Core, tag: str) -> bool {
+    if c.windows.announces && c.desk.is_none() { return true }
+    for r in c.windows.open { if tag == "$ROOM${r.n}" { return true } }
+    false
+}
+
+/// A new message as something to tell, unless the person wants to hear nothing there.
+fn of_message(c: app.base.Core, m: model.Message) -> Option<app.base.Tell> {
+    let .Some(room) = c.room_at(m.room) else { return .None }
+    let called = c.is_called(m)
+    if m.author == c.me || !c.rule(room).announces(called) { return .None }
+    let name = c.person_in(room.server, m.author)
+    let direct = room.server.is_none()
+    let line = c.line_of(m)
+    .Some(app.base.Tell {
+        kind: if direct { .Direct } else { .Server }
+        tag: "$ROOM${room.id.n}"
+        title: if called && !direct { lang.notify.mentioned(c.language, name) } else { name.clone() }
+        place: if direct { "" } else { c.place_of(room.id) }
+        text: if line.is_empty() { c.t(lang.notify.A_MESSAGE) } else { line }
+        hidden: lang.notify.new_from(c.language, name)
+        path: "${c.path_of(room)}?m=${m.id.n}"
+        user: .Some(m.author)
+        made_ms: m.made_ms
+        direct: called || direct
+        hold_ms: if called { app.base.HOLD_LONG_MS } else { app.base.HOLD_MS }
+    })
+}
+
+fn shows(c: app.base.Core, t: app.base.Tell) -> bool { !c.place.is_settings() && c.place == app.base.Address.of(t.path).place }
+
+/// Decides what happens with it.
+fn tell(mut s: Telling, t: app.base.Tell, mut c: app.base.Core) {
+    let way = c.now_ms - t.made_ms
+    let lag = std.num.min(s.lag_ms ?? way, way)
+    s.lag_ms = .Some(lag)
+    if way - lag > FRESH_MS { return }
+    if !c.front {
+        if banners_on(c) && c.chose(kind_key(t.kind), true) { wait(mut s, t, mut c) }
+        return
+    }
+    if shows(c, t) {
+        if c.chose(SOUND_OPEN, false) { ring(mut s, mut c) }
+        return
+    }
+    if !c.chose(POPUPS, true) { return }
+    show_card(mut s, t, mut c)
+    if t.direct && !is_elsewhere(c, t.tag) { ring(mut s, mut c) }
+}
+
+/// Whether the sound may be heard now. It counts as heard then.
+fn may_ring(mut s: Telling, c: app.base.Core) -> bool {
+    if !c.chose(SOUND, true) || c.calls.deafened || c.now_ms - s.rang_ms < GAP_MS { return false }
+    s.rang_ms = c.now_ms
+    true
+}
+
+fn ring(mut s: Telling, mut c: app.base.Core) { if may_ring(mut s, c) { c.ring_anyway(.Message) } }
+
+fn show_card(mut s: Telling, t: app.base.Tell, mut c: app.base.Core) {
+    let count: i64 = 1
+    let key = c.now_ms.to_u64() * 8 + s.cards.len()
+    for x in s.cards { if x.tell.tag == t.tag && c.now_ms - x.at_ms <= STACK_MS { count = x.count + 1; key = x.key } }
+    s.cards.retain { x => x.key != key }
+    while s.cards.len() >= CARDS_MOST { let _ = s.cards.try_remove(0) }
+    s.cards.push(Card { key, tell: t.clone(), count, at_ms: c.now_ms, ends_ms: c.now_ms + t.hold_ms })
+    c.announce("${head(c, t)}. ${if c.notice.prefs.hide { "" } else { t.text }}")
+    wind_cards(s, mut c)
+}
+
+/// How a card or a notice begins.
+fn head(c: app.base.Core, t: app.base.Tell) -> str {
+    if c.notice.prefs.hide { t.hidden.clone() } else if t.place.is_empty() { t.title.clone() } else { "${t.title} · ${t.place}" }
+}
+
+/// One timer for all cards, for the one that ends first.
+fn wind_cards(s: Telling, mut c: app.base.Core) {
+    if s.stays || s.cards.is_empty() { return }
+    let next = s.cards[0].ends_ms
+    for x in s.cards { next = std.num.min(next, x.ends_ms) }
+    c.fx.push(.After { tag: CARDS.clone(), ms: std.num.max(next - c.now_ms, 1) })
+}
+
+fn stay(mut s: Telling, on: bool, mut c: app.base.Core) {
+    s.stays = on
+    if on { return }
+    for x in mut s.cards { x.ends_ms = std.num.max(x.ends_ms, c.now_ms + LEFT_MS) }
+    wind_cards(s, mut c)
+}
+
+fn shut_card(mut s: Telling, key: u64) {
+    s.cards.retain { x => x.key != key }
+    // No pointer leaves a card that is gone.
+    if s.cards.is_empty() { s.stays = false }
+}
+
+/// Lets the system wait a moment, and longer when it showed something about the same just now.
+fn wait(mut s: Telling, t: app.base.Tell, mut c: app.base.Core) {
+    let at = c.now_ms + WAIT_MS
+    for x in s.shown { if x.tag == t.tag { at = std.num.max(at, x.at_ms + GAP_MS) } }
+    let count: i64 = 1
+    for x in s.due { if x.tell.tag == t.tag { count = x.count + 1; at = x.at_ms } }
+    s.due.retain { x => x.tell.tag != t.tag }
+    s.due.push(Due { tell: t.clone(), count, at_ms: at })
+    wind_due(s, mut c)
+}
+
+fn wind_due(s: Telling, mut c: app.base.Core) {
+    if s.due.is_empty() { return }
+    let next = s.due[0].at_ms
+    for x in s.due { next = std.num.min(next, x.at_ms) }
+    c.fx.push(.After { tag: DUE.clone(), ms: std.num.max(next - c.now_ms, 1) })
+}
+
+/// Shows what waited long enough and is still new.
+fn show_due(mut s: Telling, mut c: app.base.Core) {
+    let rest: Vec<Due> = []
+    for x in std.mem.replace(mut s.due, []) {
+        if x.at_ms > c.now_ms { rest.push(x.clone()); continue }
+        if c.front || !banners_on(c) || is_elsewhere(c, x.tell.tag) || is_read(c, x.tell.tag) { continue }
+        let count = x.count
+        for y in s.shown { if y.tag == x.tell.tag { count += y.count } }
+        s.shown.retain { y => y.tag != x.tell.tag }
+        s.shown.push(Shown { tag: x.tell.tag.clone(), count, at_ms: c.now_ms })
+        // A phone sounds by itself.
+        let loud = !c.coarse && may_ring(mut s, c)
+        c.fx.push(.Show(app.base.Banner {
+            tag: x.tell.tag.clone(), title: head(c, x.tell), path: x.tell.path.clone()
+            text: if count > 1 { lang.notify.many(c.language, count) } else if c.notice.prefs.hide { "" } else { x.tell.text.clone() }
+            picture: match x.tell.user { .Some(id) => c.picture_of(id), .None => "" }
+            percent: if loud { c.loudness() } else { 0 }
+            quiet: !c.coarse || !c.chose(SOUND, true)
+        }))
+    }
+    s.due = move rest
+    wind_due(s, mut c)
+}
+
+/// Whether the conversation behind the tag has nothing new any more.
+fn is_read(c: app.base.Core, tag: str) -> bool {
+    if !tag.starts_with(ROOM) { return false }
+    for id in c.unread.keys_view() { if tag == "$ROOM${id.n}" { return false } }
+    true
+}
+
+/// Takes away the cards and notices of conversations that were read, here or on another device.
+fn take_read(mut s: Telling, mut c: app.base.Core) {
+    for x in s.shown { if is_read(c, x.tag) { c.fx.push(.Hide { tag: x.tag.clone() }) } }
+    s.shown.retain { x => !is_read(c, x.tag) }
+    s.cards.retain { x => !is_read(c, x.tell.tag) }
+}
+
+fn take_all(mut s: Telling, mut c: app.base.Core) {
+    s.due.clear()
+    s.shown.clear()
+    c.fx.push(.Hide { tag: "" })
+}
