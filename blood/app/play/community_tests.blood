@@ -148,15 +148,33 @@ test "SRV-021 the owner deletes the server after typing its name" {
     assert !p.has("Sofa") && !p.has("Name des Servers zur Bestätigung")
 }
 
-test "members find only their own sections in the settings of a server" {
+/// The sections that stand in the settings of "Sofa" for this person.
+fn sections_for(who: model.Id<model.User>, rights: Vec<model.Flag>) -> Vec<str> {
     let s = sample()
-    s.fake.me = .Some(s.mira)
-    let p = Play.start(move s.fake, begin_wide())
-    p.press("Sofa")
-    p.press("Servermenü")
-    p.press("Servereinstellungen")
-    assert p.has("Server verlassen") && !p.has("Regeln") && !p.has("Freigabe") && !p.has("Gefahrenzone")
+    s.fake.directory = true
+    let id = model.Id<model.Role> { n: s.fake.id() }
+    s.fake.boards[0].roles.push(model.Role { id, server: s.sofa, name: "Helfer", flags: model.Flags.of(rights) })
+    for m in mut s.fake.members[0].members { if m.user == who { m.roles = [id] } }
+    s.fake.me = .Some(who)
+    let p = Play.start(move s.fake, app.base.Begin { path: "/s/${s.sofa.n}/settings/members", ..begin_wide() })
+    let out: Vec<str> = []
+    for x in SECTIONS { if p.has(x) { out.push(x.clone()) } }
+    out
 }
+
+const SECTIONS: [str; 17] = [
+    "Allgemein", "Regeln", "Rollen", "Bots", "Integrationen", "Mitglieder", "Sperren", "Sicherheit", "Meldungen", "Protokoll", "Einladungen", "Freigabe", "Beitrittsanfragen", "Verzeichnis", "Servervorlage", "Gefahrenzone", "Server verlassen"
+]
+
+test "SRV-075 the settings of a server are open to every member, each with the sections they may use" {
+    let s = sample()
+    assert sections_for(s.mira, []) == ["Mitglieder", "Server verlassen"]
+    assert sections_for(s.mira, [.ManageServer]) == ["Allgemein", "Regeln", "Rollen", "Bots", "Integrationen", "Mitglieder", "Sicherheit", "Protokoll", "Einladungen", "Server verlassen"]
+    assert sections_for(s.mira, [.ModerateMembers]) == ["Mitglieder", "Sperren", "Sicherheit", "Meldungen", "Protokoll", "Beitrittsanfragen", "Server verlassen"]
+    // The owner has everything, and deletes the server in place of leaving it.
+    assert sections_for(s.rafi, []) == SECTIONS[0..16].to_vec()
+}
+
 
 test "SRV-004 the rooms of a starter carry the reader's language until somebody renames one" {
     let s = sample()

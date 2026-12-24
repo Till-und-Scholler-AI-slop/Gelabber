@@ -75,6 +75,12 @@ fn Fake.join_act(mut f: Fake, me: model.Id<model.User>, c: model.Join.Command) -
     }
 }
 
+/// Somebody was banned, and does not wait any more.
+fn Fake.drop_joins(mut f: Fake, server: model.Id<model.Server>, user: model.Id<model.User>) {
+    for j in f.joins.clone() { if j.server == server && j.person.id == user && j.state is .Open { f.tell(.Join(.Settled { server, id: j.id })) } }
+    f.joins.retain { j => j.server != server || j.person.id != user || !(j.state is .Open) }
+}
+
 fn Fake.decide(mut f: Fake, me: model.Id<model.User>, id: model.Id<model.Join>, state: model.JoinState) fails { model.Refusal } {
     for i in 0..f.joins.len() {
         let j = f.joins[i].clone()

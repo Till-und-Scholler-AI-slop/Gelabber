@@ -10,9 +10,9 @@ Package {
         Dep { name: "media.wire", caps: [.Clock] }
         Dep { name: "media.host" }
         Dep { name: "media.mac", allow_ffi: true }
-        Dep { name: "media.client", allow_ffi: true, caps: [.Net, .Clock] }
+        Dep { name: "media.client", allow_ffi: true, caps: [.Net, .Clock, .Fs] }
         Dep { name: "call", allow_ffi: true, caps: [.Clock] }
         Dep { name: "opus", allow_ffi: true }
-        Dep { name: "quic", allow_ffi: true, caps: [.Net, .Clock] }
+        Dep { name: "quic", allow_ffi: true, caps: [.Net, .Clock, .Fs] }
     ]
 }
