@@ -86,6 +86,7 @@ fn bad(field: model.Field, why: model.Why) -> Text {
         (.Word, .Long) => Text { de: "Höchstens 100 Wörter mit je 32 Zeichen.", en: "At most 100 words of 32 characters each." }
         (.Word, _) => Text { de: "Ein Wort enthält Zeichen, die nicht erlaubt sind.", en: "A word contains characters that are not allowed." }
         (.End, _) => Text { de: "Das Ende muss in der Zukunft und nach dem Beginn liegen.", en: "The end has to be in the future and after the start." }
+        (.Limit, _) => Text { de: "Diese Zahl ist hier nicht möglich.", en: "This number is not possible here." }
         (.Theme, .Long) => Text { de: "Höchstens 50 eigene Farbschemas.", en: "At most 50 themes of your own." }
         (.Theme, _) => Text { de: "Dieses Farbschema ist ungültig.", en: "This theme is not valid." }
         (.Setting(s), _) => bad_setting(s, why)

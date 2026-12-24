@@ -28,6 +28,8 @@ pub struct App {
     priv waiting: Map<u64, Waiting>
     priv tickets: u64
     priv answers: Vec<(u64, srv.live.Response)>
+    /// What the media thread told and nobody has worked on yet.
+    priv call_news: Vec<model.Call.News>
 }
 
 /// Brings the database up to date and reads what is needed all the time.
@@ -36,7 +38,7 @@ pub fn App.open(move settings: srv.live.Settings) -> App needs { sql.Db, sql.sql
     store.bring_up(tables())?
     let w = srv.live.World.open(move settings)?
     prepare(mut w)?
-    App { world: w, backing_up: false, conns: Map.new(), waiting: Map.new(), tickets: 0, answers: [] }
+    App { world: w, backing_up: false, conns: Map.new(), waiting: Map.new(), tickets: 0, answers: [], call_news: [] }
 }
 
 /// Who a session cookie stands for, or why it stands for nobody. The edge asks before it opens a connection.
@@ -255,6 +257,36 @@ priv fn App.mail_went(mut a: App, p: srv.live.Posted, done: jobs.Done) needs { s
     }
     // The database did not take it. The mail goes out once more rather than never.
     if kept is .None { a.world.mail_left(p.id) }
+}
+
+/// The media thread told something about the calls.
+pub fn App.hear_calls(mut a: App, move news: Vec<model.Call.News>) needs { sql.Db, std.sys.Clock } {
+    a.call_news.append_cloned(news)
+    while !a.call_news.is_empty() {
+        let n = a.call_news[0].clone()
+        if n is .Speaks { .. } {
+            // Many of them, and they change nothing that is stored or told.
+            a.world.call_news(n, srv.live.now_ms())
+            let _ = try a.call_news.remove(0)
+            continue
+        }
+        let done: Option<()> = try a.world.act<()>(.None) { mut w => srv.calls.hear(mut w, n) }
+        // The database did not take it. The next second tries again, in the same order.
+        if done is .None { return }
+        let _ = try a.call_news.remove(0)
+    }
+}
+
+/// What the media thread has to do now.
+pub fn App.take_call_orders(mut a: App) -> Vec<srv.live.CallOrder> { a.world.take_call_orders() }
+
+/// Does what is due. The edge calls it once a second.
+pub fn App.beat(mut a: App) needs { sql.Db, std.sys.Clock } {
+    a.hear_calls([])
+    let _: Option<()> = try a.world.act<()>(.None) { mut w =>
+        let now = srv.live.now_ms()
+        every_second(mut w, now)?
+    }
 }
 
 /// Clears up. The edge calls it once a minute.

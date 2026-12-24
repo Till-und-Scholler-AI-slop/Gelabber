@@ -2,10 +2,12 @@
 /// Built by `tools/web-calls.sh`; it runs nowhere else.
 Package {
     name: "media.wasm"
-    ffi: Ffi { symbols: ["call_*", "cos", "acos", "exp", "exp2", "log", "log10"] }
+    ffi: Ffi { symbols: ["call_*", "veil_*", "cos", "acos", "exp", "exp2", "log", "log10"] }
     deps: [
         Dep { name: "media.wire", caps: [.Clock] }
         Dep { name: "media.web", allow_ffi: true, caps: [.Clock] }
+        Dep { name: "model", caps: [.Clock] }
         Dep { name: "opus", allow_ffi: true }
+        Dep { name: "veil", caps: [.Clock] }
     ]
 }

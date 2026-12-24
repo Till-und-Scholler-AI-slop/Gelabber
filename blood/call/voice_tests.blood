@@ -279,10 +279,11 @@ fn loads(todo: Vec<Do>) -> u64 { todo.count { d => d is .Load { model } && model
 test "VOX-055 a filter's model is used only when it is the very file, and a download that hangs is tried again later" {
     provide { std.sys.Host, opus.Native } {
         let weights = std.sys.Fs.read("dsp/rnnoise.weights")?
-        let e = Engine.open("ticket", 0)?
+        let e = joined(model.Call.Rights {})?
         defer e.close()
         let tries: Vec<i64> = []
         for s in 0i64..1_000 {
+            for lane in [media.wire.Lane.Main, .Sound] { e.receive(lane, say(.Here, s.to_u32() + 1), s * 1_000 * SMS)? }
             e.on_time((s * 1_000 + 100) * SMS)
             if loads(e.take()) > 0 { tries.push(s) }
         }

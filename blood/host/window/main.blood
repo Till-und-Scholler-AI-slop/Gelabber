@@ -150,7 +150,26 @@ struct Life {
     program: str
 }
 
-fn run(move l: Life, lock: std.os.Fd) needs { Machine } fails { std.sys.IoError, std.os.Errno } {
+/// Runs with the devices of this machine, or with `GELABBER_SYNTHETIC` set with none of them: then a
+/// voice out of numbers speaks in a call, and nothing is heard.
+fn run_with_devices(move l: Life, lock: std.os.Fd) needs { Machine, quic.Native, opus.Native, media.mac.Native } fails { std.sys.IoError, std.os.Errno } {
+    if std.sys.Env.var("GELABBER_SYNTHETIC") is .Some(_) {
+        let stop: std.sync.Channel<bool> = std.sync.Channel.new(0)
+        defer std.sync.Channel.release(move stop)
+        provide { media.host.Fake } {
+            scope {
+                let time = fork { host.call.pretend(stop) }
+                defer {
+                    std.sync.Channel.close(stop)
+                    std.tasks.Task.join_ok(move time)
+                }
+                run(move l, lock)?
+            }
+        }
+    } else if std.os.target() is .MacOs { provide { media.mac.Mac } { run(move l, lock)? } } else { provide { media.host.Absent } { run(move l, lock)? } }
+}
+
+fn run(move l: Life, lock: std.os.Fd) needs { Machine, host.call.Machine } fails { std.sys.IoError, std.os.Errno } {
     let bells = Bells.new()?
     host.outside.begin(bells.news.rings)
     if !(l.system is .Linux) {
@@ -180,7 +199,7 @@ fn run(move l: Life, lock: std.os.Fd) needs { Machine } fails { std.sys.IoError,
     }
 }
 
-fn live(move l: Life, bells: Bells, lock: std.os.Fd) needs { Machine, host.system.Outside } fails { std.sys.IoError, std.os.Errno } {
+fn live(move l: Life, bells: Bells, lock: std.os.Fd) needs { Machine, host.call.Machine, host.system.Outside } fails { std.sys.IoError, std.os.Errno } {
     let Life { at, kept, start, system, folder, program } = move l
     let level = std.sys.Env.var("GELABBER_LOG") ?? ""
     let file = host.system.start_file(system, settings_of(system))
@@ -207,13 +226,15 @@ fn live(move l: Life, bells: Bells, lock: std.os.Fd) needs { Machine, host.syste
     let orders: std.sync.Channel<host.net.Order> = std.sync.Channel.new(0)
     let line: std.sync.Channel<host.net.LineOrder> = std.sync.Channel.new(0)
     let news: std.sync.Channel<host.net.News> = std.sync.Channel.new(0)
+    let call: std.sync.Channel<host.call.Order> = std.sync.Channel.new(0)
+    let told: std.sync.Channel<host.call.News> = std.sync.Channel.new(0)
     if !start.link.is_empty() { let _ = news.try_send(.Called(.Open { link: start.link.clone() })) }
     bells.news.ring()
     scope {
-        let net = fork { network(at, orders, line, news, bells) }
+        let net = fork { network(at, orders, line, news, call, told, bells) }
         let others = fork { listen("$folder/private", news, bells.news) }
         defer {
-            hang_up(orders, line, bells)
+            hang_up(orders, line, call, bells)
             std.tasks.Task.join_ok(move net)
             std.tasks.Task.join_ok(move others)
         }
@@ -221,7 +242,7 @@ fn live(move l: Life, bells: Bells, lock: std.os.Fd) needs { Machine, host.syste
         host.desk.fonts(mut r)
         while true {
             let open = provide { System.Live(r.window_handle(ui.app.MAIN), system, folder, program) } {
-                let open = turn(mut r, mut c, mut a, orders, line, news, bells)
+                let open = turn(mut r, mut c, mut a, orders, line, news, call, told, bells)
                 if !open { settle(mut c) }
                 open
             }
@@ -239,6 +260,8 @@ fn live(move l: Life, bells: Bells, lock: std.os.Fd) needs { Machine, host.syste
     std.sync.Channel.release(move orders)
     std.sync.Channel.release(move line)
     std.sync.Channel.release(move news)
+    std.sync.Channel.release(move call)
+    std.sync.Channel.release(move told)
 }
 
 /// Starts this program once more. It outlives the copy that ends.
@@ -283,7 +306,7 @@ fn system_language() -> str needs { std.sys.Env, std.sys.Process } {
 }
 
 pub fn main() -> u8 {
-    provide { ui.WindowHost, ui.desktop.DesktopSys, host.net.Pipes, host.outside.Native, std.sys.Host, std.tasks.PoolTasks } {
+    provide { ui.WindowHost, ui.desktop.DesktopSys, host.net.Pipes, host.outside.Native, std.sys.Host, std.tasks.PoolTasks, quic.Native, opus.Native, media.mac.Native } {
         provide { ui.desktop.Host.Live } {
             let system = this_system()
             let folder = home(system)
@@ -306,7 +329,7 @@ pub fn main() -> u8 {
                     return 2
                 }
                 kept.address = at.address()
-                run(Life { at, kept: move kept, start, system, folder, program }, lock)?
+                run_with_devices(Life { at, kept: move kept, start, system, folder, program }, lock)?
                 0
             } catch {
                 std.sys.IoError { .. } => failed()

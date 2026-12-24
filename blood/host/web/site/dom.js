@@ -4,6 +4,7 @@
 import { hands } from './hands.js'
 import { sounds } from './sound.js'
 import { canvases } from './canvas.js'
+import { calls } from './call.js'
 
 // By `Kind.code`.
 const TAGS = [
@@ -12,13 +13,13 @@ const TAGS = [
   'strong', 'em', 's', 'code', 'a', 'button', 'button', 'img', 'time',
   'svg', 'button', 'img', 'video', 'form', 'input', 'textarea', 'label',
   'dialog', 'dialog', 'div', 'div',
-  'button', 'button', 'div', 'button', 'div', 'button', 'input', 'div', 'div', 'dialog', 'u', 'span',
+  'button', 'button', 'div', 'button', 'div', 'button', 'input', 'div', 'div', 'dialog', 'div', 'u', 'span',
   'div', 'svg', 'div',
 ]
 const FEED = 8, LINK = 20, MENTION = 21, SPOILER = 22, EMOJI = 23, TIME = 24, ICON = 25, BUTTON = 26, IMAGE = 27,
   VIDEO = 28, FORM = 29, FIELD = 30, AREA = 31, PICK = 32, DIALOG = 33, MENU = 34, STATUS = 35, ALERT = 36,
-  SWITCH = 37, CHECK = 38, GROUP = 39, RADIO = 40, TABS = 41, TAB = 42, SLIDER = 43, PROGRESS = 44, GRIP = 45, POPOVER = 46, SPAN = 48,
-  CANVAS = 49, INK = 50
+  SWITCH = 37, CHECK = 38, GROUP = 39, RADIO = 40, TABS = 41, TAB = 42, SLIDER = 43, PROGRESS = 44, GRIP = 45, POPOVER = 46, STREAM = 47, SPAN = 49,
+  CANVAS = 50, INK = 51
 const ROLES = { [FEED]: 'feed', [MENU]: 'menu', [STATUS]: 'status', [ALERT]: 'alert', [SWITCH]: 'switch', [CHECK]: 'checkbox', [GROUP]: 'radiogroup',
   [RADIO]: 'radio', [TABS]: 'tablist', [TAB]: 'tab', [PROGRESS]: 'progressbar', [GRIP]: 'separator' }
 // By the place in `EVENTS`.
@@ -287,7 +288,7 @@ export async function start(root, wasm, { carry = {}, begin = {}, machine } = {}
         }
         case 7: attr(el, 'class', 1, str()); break
         case 8: flags(el, u32(), el._fresh); break
-        case 9: { const s = str(); if (el._kind === LINK) { attr(el, 'href', s, s); attr(el, 'target', !ours(s), '_blank') } else el.src = s; break }
+        case 9: { const s = str(); if (el._kind === LINK) { attr(el, 'href', s, s); attr(el, 'target', !ours(s), '_blank') } else if (el._kind === STREAM) el.dataset.stream = s; else el.src = s; break }
         case 10: label(el, str()); break
         case 11: el._hint = str(); hinted(el); break
         case 12: {
@@ -335,6 +336,30 @@ export async function start(root, wasm, { carry = {}, begin = {}, machine } = {}
 
   // Browsers without `field-sizing` need help with the height of a text area.
   const grow = el => { if (el._kind === AREA && !CSS.supports('field-sizing', 'content')) { el.style.height = 'auto'; el.style.height = `${el.scrollHeight}px` } }
+
+  // ---- tiles -------------------------------------------------------------------------------
+  // The browser's half of `kit.tile_fit`: columns and width of boxes of 16 to 9 that fill `el` best.
+  function fit(el) {
+    const s = getComputedStyle(el), gap = parseFloat(s.columnGap) || 0, n = el.childElementCount
+    const w = el.clientWidth - parseFloat(s.paddingLeft) - parseFloat(s.paddingRight), h = el.clientHeight - parseFloat(s.paddingTop) - parseFloat(s.paddingBottom)
+    // Without a height of its own: as many in a row as stay readable.
+    const free = s.getPropertyValue('--by-width')
+    let best = 0
+    for (let cols = 1; cols <= Math.min(5, n); cols++) {
+      const rows = Math.ceil(n / cols)
+      const across = (w - (cols - 1) * gap) / cols
+      if (free) { if (cols === 1 || across >= 160) best = across; continue }
+      best = Math.max(best, Math.min((w - (cols - 1) * gap) / cols, (h - (rows - 1) * gap) / rows * 16 / 9))
+    }
+    el.style.setProperty('--tile', `${Math.floor(best * 100) / 100}px`)
+  }
+  const boxes = new ResizeObserver(all => { for (const { target } of all) fit(target) })
+  function tiles() {
+    for (const el of root.querySelectorAll('[class$="-tiles"]')) {
+      if (!el._fits) { el._fits = true; boxes.observe(el) }
+      if (el._count !== el.childElementCount) { el._count = el.childElementCount; fit(el) }
+    }
+  }
 
   // ---- layers ------------------------------------------------------------------------------
   function show(el) {
@@ -478,6 +503,8 @@ export async function start(root, wasm, { carry = {}, begin = {}, machine } = {}
     if (!n) return
     const held = new Map(feeds().map(f => [f, anchor(f)])), was = before()
     if (n > 1) apply(take((p, size) => x.app_patch(handle, p, size)))
+    tiles()
+    theCall.look(root.querySelectorAll('[data-stream]'))
     for (const f of feeds()) { hold(f, held.get(f)); away(f); ask(f) }
     refocus(was)
     const fx = JSON.parse(text.decode(take((p, size) => x.app_effects(handle, p, size))))
@@ -510,6 +537,7 @@ export async function start(root, wasm, { carry = {}, begin = {}, machine } = {}
   let named = 0
   const keep = f => { const file = `f${++named}`; files.set(file, f); return { file, name: f.name, size: f.size, mime: f.type } }
   const sound = sounds({ root, tell, keep, machine })
+  const theCall = calls(tell)
   const effects = {
     Player: sound.Player,
     Recorder: sound.Recorder,
@@ -625,6 +653,7 @@ export async function start(root, wasm, { carry = {}, begin = {}, machine } = {}
     Visit({ href }) { open(href, '_blank', 'noopener,noreferrer') },
     Write() { root.querySelector('main textarea')?.focus({ preventScroll: true }) },
     Reload() { location.reload() },
+    Call: theCall.order,
     ...carry,
   }
 
@@ -857,7 +886,7 @@ export async function start(root, wasm, { carry = {}, begin = {}, machine } = {}
   const [p, n] = put(JSON.stringify({
     // As far as a number goes in JSON.
     seed: Number(crypto.getRandomValues(new BigUint64Array(1))[0] >> 11n),
-    now_ms: Date.now(), zone_min: -new Date().getTimezoneOffset(), width: wide(), ...wishes(), language: navigator.languages.find(l => /^(de|en)/i.test(l)) ?? navigator.language, saved, path: here(), system, browser: true, dropper: 'EyeDropper' in window, ...begin,
+    now_ms: Date.now(), zone_min: -new Date().getTimezoneOffset(), width: wide(), ...wishes(), language: navigator.languages.find(l => /^(de|en)/i.test(l)) ?? navigator.language, saved, path: here(), system, browser: true, dropper: 'EyeDropper' in window, screens: !!navigator.mediaDevices?.getDisplayMedia, ...begin,
   }))
   hands({ root, act, wants, context: (target, at) => context(target, at), opened: () => !!root.querySelector(LAYERS) })
   const handle = x.app_begin(p, n)

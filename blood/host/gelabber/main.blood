@@ -9,7 +9,7 @@ priv const DRAIN_MS: u64 = 5_000
 priv const FAR_THREADS: u64 = 8
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, std.os.Libc, std.tasks.PoolTasks, Callers } {
+    provide { std.sys.Host, std.os.Libc, std.tasks.PoolTasks, quic.Native, media.edge.Crypto, Callers } {
         let args = std.os.args()
         let vars: Map<str, str> = Map.new()
         for name in NAMES { if std.sys.Env.var(name) is .Some(v) { vars.insert(name.clone(), v) } }
@@ -26,6 +26,10 @@ pub fn main() -> u8 {
             }
             std.sys.IoError { kind, path } => {
                 say("cannot use $path: ${std.text.show(kind)}")
+                1
+            }
+            NoCalls { why } => {
+                say("calls do not work: $why")
                 1
             }
             store.Mismatch { subject, step } => {
@@ -48,7 +52,7 @@ priv fn is_free(lock: std.os.Fd) -> bool needs { std.sys.Fs } {
     got is .Some(_)
 }
 
-priv fn serve(s: Settings) -> u8 needs { edge.Callers, Machine, std.tasks.Tasks } fails { sql.Error, store.Mismatch, std.sys.IoError } {
+priv fn serve(s: Settings) -> u8 needs { edge.Callers, Machine, quic.Native, media.edge.Crypto, std.tasks.Tasks } fails { sql.Error, store.Mismatch, std.sys.IoError, NoCalls } {
     if !std.sys.Fs.exists(s.data)? { std.sys.Fs.create_dir_mode(s.data, 0o700)? }
     let lock = std.sys.Fs.open("${s.data}/lock", .ReadWriteCreate)?
     defer std.sys.Fs.close_quiet(move lock)
@@ -68,32 +72,38 @@ priv fn serve(s: Settings) -> u8 needs { edge.Callers, Machine, std.tasks.Tasks 
     0
 }
 
-priv fn run(s: Settings, todo: std.sync.Channel<(u64, jobs.Job)>, far: std.sync.Channel<(u64, jobs.Job)>, done: std.sync.Channel<(u64, jobs.Done)>) needs { sql.Db, sql.sqlite.Sqlite, jobs.Jobs, jobs.Outside, edge.Callers, Machine, std.tasks.Tasks } fails { sql.Error, store.Mismatch, std.sys.IoError } {
+priv fn run(s: Settings, todo: std.sync.Channel<(u64, jobs.Job)>, far: std.sync.Channel<(u64, jobs.Job)>, done: std.sync.Channel<(u64, jobs.Done)>) needs { sql.Db, sql.sqlite.Sqlite, jobs.Jobs, jobs.Outside, edge.Callers, Machine, quic.Native, media.edge.Crypto, std.tasks.Tasks } fails { sql.Error, store.Mismatch, std.sys.IoError, NoCalls } {
     let live = s.live.clone()
     if live.accounts.key.is_empty() { live.accounts.key = own_secret(s.data)? }
     let web = if s.web.is_empty() { edge.Assets.none() } else { edge.Assets.load(s.web)? }
     web.add("/emoji.txt", mark.EMOJI_DATA)
     let app = srv.app.App.open(srv.live.Settings { demo: web.has("/demo/index.html"), ..live })?
-    let e = edge.Edge.open(move app, move web, edge.Options { address: s.address, proxies: s.proxies.clone() })?
+    let e = edge.Edge.open(move app, move web, edge.Options { address: s.address, media: true, proxies: s.proxies.clone() })?
     defer e.close()
     let signals = std.sys.Signals.open([.Int, .Term])?
     defer { let _ = try signals.close() }
     let waker = e.waker()?
     defer std.sys.Waker.release(move waker)
-    say("listening on port ${e.port()?}, public address ${s.live.public}")
+    let (calls, worker) = open_calls(s.calls, e.waker()?)?
+    defer calls.close()
+    defer worker.close_drain() { move w => w.close() }
+    say("listening on port ${e.port()?}, calls on UDP port ${calls.port()}, public address ${s.live.public}")
     scope {
         let first = fork { jobs.work(todo, done, waker) }
         let second = fork { jobs.work(todo, done, waker) }
         let far_ones = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
         for _ in 0..FAR_THREADS { far_ones.push_linear(fork { jobs.work(far, done, waker) }) }
+        let third = fork { media.edge.run(worker)? }
         defer {
             std.sync.Channel.close(todo)
             std.sync.Channel.close(far)
             std.tasks.Task.join_ok(move first)
             std.tasks.Task.join_ok(move second)
             far_ones.drain_with { move t => std.tasks.Task.join_ok(move t) }
+            calls.stop()
+            if move (third.join()) is .Err(why) { say("the thread of the calls ended: $why") }
         }
-        loop_until_stopped(mut e, s, signals)?
+        loop_until_stopped(mut e, mut calls, s, signals)?
     }
     say("stopped, ${e.stats}")
 }
@@ -107,17 +117,48 @@ priv fn write_log(mut e: edge.Edge) needs { std.sys.Stdio } {
 }
 
 /// A backup is done in small pieces between two turns, so nobody notices it.
-priv fn loop_until_stopped(mut e: edge.Edge, s: Settings, signals: std.sys.SignalWatcher) needs { sql.Db, sql.sqlite.Sqlite, jobs.Jobs, edge.Callers, Machine } fails { sql.Error, std.sys.IoError } {
+priv fn loop_until_stopped(mut e: edge.Edge, mut calls: media.edge.Calls, s: Settings, signals: std.sys.SignalWatcher) needs { sql.Db, sql.sqlite.Sqlite, jobs.Jobs, edge.Callers, media.edge.Crypto, Machine } fails { sql.Error, std.sys.IoError, NoCalls } {
     let desk = new_desk(s)?
     defer close_desk(move desk)
+    e.app.world.seats.door = .Some(calls.door())
     while !e.stopped() {
+        if calls.renew() catch { why => fail NoCalls { why: "no certificate can be made, $why" } } { e.app.world.seats.door = .Some(calls.door()) }
         e.turn(if e.app.backing_up { 0 } else { 1000 })?
+        serve_calls(mut e, calls)
         e.app.backing_up = work(mut desk)
         report(mut desk, mut e.app.world)
         write_log(mut e)
         if std.sys.Signals.try_recv(signals)? is .Some(_) {
             say("stopping")
+            calls.stop()
             e.stop(DRAIN_MS)?
+        }
+    }
+}
+
+/// The media thread does not start, or cannot go on.
+priv struct NoCalls { why: str }
+
+priv fn open_calls(at: std.sys.SocketAddr, move waker: std.sys.Waker) -> (media.edge.Calls, std.sync.Channel<media.edge.Worker>)
+    needs { quic.Native, media.edge.Crypto, Machine } fails { NoCalls } {
+    media.edge.Calls.open(media.edge.EdgeConfig { address: at }, move waker) catch { _ => fail NoCalls { why: "the UDP port ${at.text()} cannot be opened, or this machine makes no certificate" } }
+}
+
+/// What goes between the thread of the calls and the rest of the server.
+priv fn serve_calls(mut e: edge.Edge, calls: media.edge.Calls) needs { sql.Db, Machine } {
+    while e.take_guest() is .Some(g) {
+        let (fd, head) = g.take()
+        calls.adopt(move fd, move head)
+    }
+    let news = calls.news()
+    if !news.is_empty() {
+        e.app.hear_calls(move news)
+        e.carry_out()
+    }
+    for o in e.app.take_call_orders() {
+        match o {
+            .Change { seat, rights } => calls.change(seat, rights)
+            .Remove { seat, why } => calls.remove(seat, why)
         }
     }
 }

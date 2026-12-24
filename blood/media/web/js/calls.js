@@ -6,7 +6,8 @@
 //   call.show(seat, "Camera", "Large", canvas);
 //   await call.leave();
 //
-// `join` is `model.Call.Join`. `onEvent(name, fields)` gets what media/web/bridge.blood calls
+// `join` is `model.Call.Join`. Without one there is no call, only the devices and the engine: for a test
+// of the microphone, or a sound of the program. `onEvent(name, fields)` gets what media/web/bridge.blood calls
 // `Act.Tell`, and Way, Detour, Trouble, Blank, Dark, State and Closed from the worker.
 import { Engine } from "./engine.js";
 import { Sound } from "./sound.js";
@@ -15,18 +16,24 @@ let module;
 const compiled = () => (module ??= fetch(new URL("./calls.wasm", import.meta.url)).then((r) => r.arrayBuffer()).then(WebAssembly.compile));
 const RETRY_SOUND = 2000;
 
+// Its own small instance, only to ask what to ask devices for: "microphone", "camera" or "screen".
+let asker;
+const asks = () => (asker ??= compiled().then((module) => Engine.load(module)));
+export const constraints = async (kind, wish) => (await asks()).constraints(kind, wish);
+
 export class Call {
   // `detour` skips WebTransport, `synthetic` brings its own voice and pictures and opens no device.
   static async join({ join, host = location.hostname, ws = `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/media`, onEvent = () => {}, detour, synthetic }) {
     const c = new Call();
     const wasm = await compiled();
-    // Its own small instance, only to ask what to ask devices for.
-    c.asks = await Engine.load(wasm);
+    c.asks = await asks();
     c.onEvent = onEvent;
     c.sound = null;
     c.shared = {};
     c.settings = null;
     c.voice = {};
+    c.background = "Off";
+    c.veil = null;
     c.waiting = [];
     c.closed = new Promise((r) => (c.finished = r));
     c.worker = new Worker(new URL("./worker.js", import.meta.url), { type: "module" });
@@ -55,6 +62,9 @@ export class Call {
     return new Promise((answer) => { this.waiting.push(answer); this.send("State"); });
   }
 
+  // After NeedsTicket: `join` is a new `model.Call.Join` for the same channel.
+  renew(join) { this.send("Renew", { join }); }
+
   // ---- sound ----
 
   // Opens microphone and loudspeaker, or other ones. `microphone: null` only listens.
@@ -68,7 +78,10 @@ export class Call {
     const sound = (this.sound = new Sound((name, port) => this.send(name, { port }, [port]), (why) => this.lost(why)));
     try {
       const { heard } = await sound.open({ constraints, speaker });
-      if (heard) this.onEvent("Trouble", { what: "microphone", why: heard });
+      if (heard) this.onEvent("Trouble", { what: "microphone", ...heard });
+      else if (microphone) this.onEvent("Works", { what: "microphone" });
+      this.onEvent("Works", { what: "sound" });
+      sound.onBlocked = (blocked) => this.onEvent("Blocked", { blocked });
       if (this.shared.Live && this.sound === sound) sound.live(this.shared.Live);
       this.delays = setInterval(() => this.wish({ SpeakerDelay: { us: sound.delay() } }), 1000);
     } catch (e) {
@@ -100,9 +113,52 @@ export class Call {
 
   // ---- pictures ----
 
-  async shareCamera({ device = "", width = 1280, height = 720, fps = 30 } = {}) {
+  // With a background other than "Off" (model.Picture.Background) nothing of the room leaves the page.
+  // An effect that cannot go on ends the camera, and says why as Trouble of the part "background".
+  async shareCamera({ device = "", width = 1280, height = 720, fps = 30, background = this.background } = {}) {
+    this.background = background;
     const stream = await navigator.mediaDevices.getUserMedia(this.asks.constraints("camera", { device, width, height, fps }));
-    this.share("Camera", stream, fps);
+    this.share("Camera", stream, fps, background);
+  }
+
+  // Another background, also while the camera is on.
+  behind(background) {
+    const old = this.background;
+    this.background = background;
+    const stream = this.shared.Camera;
+    if (!stream || old === background) return;
+    if (this.veil && background !== "Off") return this.veil.postMessage(["Choose", { effect: background }]);
+    const fresh = new MediaStream(stream.getTracks().map((t) => t.clone()));
+    this.share("Camera", fresh, this.fps, background);
+  }
+
+  // A thread that puts something else behind the person. Its pictures leave through `port`, and into
+  // every canvas sent to it as "Canvas".
+  static hider(effect, over, port) {
+    const veil = new Worker(new URL("./veil-worker.js", import.meta.url), { type: "module" });
+    veil.onmessage = ({ data: [, { why }] }) => over(why);
+    veil.onerror = () => over("Broken");
+    compiled().then((module) => veil.postMessage(["Start", { module, effect, port }], port ? [port] : []));
+    return veil;
+  }
+
+  // The same for a camera that is in no call yet.
+  static veiled(stream, effect, over) {
+    const veil = Call.hider(effect, over);
+    Call.feed(stream.getVideoTracks()[0], (name, fields, move) => veil.postMessage([name, fields], move), () => true);
+    return veil;
+  }
+
+  // Where the pictures of a camera with an effect go.
+  hide(effect) {
+    const { port1, port2 } = new MessageChannel();
+    const veil = (this.veil = Call.hider(effect, (why) => {
+      if (this.veil !== veil) return;
+      this.stopSharing("Camera");
+      this.onEvent("Trouble", { what: "background", why });
+    }, port1));
+    this.send("Pictures", { source: "Camera", port: port2 }, [port2]);
+    return (name, fields, move) => veil.postMessage([name, fields], move);
   }
 
   async shareScreen({ width = 1920, height = 1080, fps = 30, sound = true } = {}) {
@@ -111,37 +167,53 @@ export class Call {
     this.sound?.live(stream);
   }
 
-  share(source, stream, fps) {
+  share(source, stream, fps, background = "Off") {
     if (!this.worker) return void stream.getTracks().forEach((t) => t.stop());
     this.dark(source);
     this.shared[source] = stream;
+    if (source === "Camera") this.fps = fps;
+    const hidden = background !== "Off";
+    // The effect draws no more than that.
+    if (hidden) fps = Math.min(fps, 30);
+    const to = hidden ? this.hide(background) : (...what) => this.send(...what);
     const track = stream.getVideoTracks()[0];
-    const { width, height } = track.getSettings();
     // The person can also stop it in the browser's own bar.
     track.onended = () => this.stopSharing(source);
+    if (!Call.feed(track, to, () => this.worker, source) && !hidden) this.send("Pictures", { source });
+    this.offer(source, stream, fps);
+  }
+
+  // Says how large and fast the pictures of `stream` are, also when they have changed.
+  offer(source, stream, fps) {
+    const { width, height } = stream.getVideoTracks()[0].getSettings();
+    this.wish({ Share: { source, width, height, fps, sound: source === "Live" && stream.getAudioTracks().some((t) => t.enabled) } });
+  }
+
+  // Gives the pictures of `track` to a thread. False: they come one by one, as `read` says.
+  static feed(track, to, goes, source) {
     if ("MediaStreamTrackProcessor" in window) {
       const { readable } = new MediaStreamTrackProcessor({ track });
-      this.send("Pictures", { source, stream: readable }, [readable]);
-    } else {
-      try {
-        const copy = track.clone();
-        this.send("Pictures", { source, track: copy }, [copy]);
-      } catch {
-        this.send("Pictures", { source });
-        this.read(source, track);
-      }
+      to("Pictures", { source, stream: readable }, [readable]);
+      return true;
     }
-    this.wish({ Share: { source, width, height, fps, sound: source === "Live" && stream.getAudioTracks().length > 0 } });
+    try {
+      const copy = track.clone();
+      to("Pictures", { source, track: copy }, [copy]);
+      return true;
+    } catch {
+      Call.read(source, track, to, goes);
+      return false;
+    }
   }
 
   // Firefox has no MediaStreamTrackProcessor: a video element shows the track, and each picture is copied.
-  async read(source, track) {
+  static async read(source, track, to, goes) {
     const video = Object.assign(document.createElement("video"), { muted: true, playsInline: true, srcObject: new MediaStream([track]) });
     await video.play();
     const next = () => {
-      if (track.readyState !== "live" || !this.worker) return void (video.srcObject = null);
+      if (track.readyState !== "live" || !goes()) return void (video.srcObject = null);
       const frame = new VideoFrame(video);
-      this.send("Frame", { source, frame }, [frame]);
+      to("Frame", { source, frame }, [frame]);
       video.requestVideoFrameCallback(next);
     };
     video.requestVideoFrameCallback(next);
@@ -161,6 +233,7 @@ export class Call {
   dark(source) {
     for (const t of this.shared[source]?.getTracks() ?? []) { t.onended = null; t.stop(); }
     delete this.shared[source];
+    if (source === "Camera") { this.veil?.terminate(); this.veil = null; }
   }
 
   // Shows a picture of somebody in `canvas`, in the size "Small" or "Large"; "Off" ends it. A canvas
@@ -182,9 +255,18 @@ export class Call {
     this.wish({ Tune: { settings } });
     if (this.sound && JSON.stringify(this.processing()) !== old) this.openSound(this.settings);
   }
+  // `settings` is model.Picture.Settings.
+  look(settings) { this.wish({ Look: { settings } }); this.behind(settings.background ?? "Off"); }
   talk(down) { this.wish({ Talk: { down } }); }
   place(places) { this.wish({ Place: { places } }); }
   retryFilter() { this.wish("RetryFilter"); }
+  chime(cue, percent) { this.wish({ Chime: { cue, percent } }); }
+  gauge(on) { this.wish({ Gauge: { on } }); }
+  record(on) { this.wish({ Record: { on } }); }
+  replay(clean) { this.wish({ Replay: { clean } }); }
+  forgetTape() { this.wish("ForgetTape"); }
+  // Browsers start no sound before somebody pressed something on the page.
+  startSound() { return this.sound?.start(); }
 
   async leave() {
     await this.closeSound();

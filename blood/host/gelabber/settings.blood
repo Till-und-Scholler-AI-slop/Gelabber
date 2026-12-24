@@ -3,12 +3,31 @@
 namespace gelabber
 
 /// Every variable the program reads. `main` fetches them, so that this file needs no environment.
-pub const NAMES: [str; 24] = [
-    "GELABBER_ADDRESS", "GELABBER_DATA", "GELABBER_PUBLIC", "GELABBER_WEB", "GELABBER_PROXIES", "GELABBER_LOG", "GELABBER_OPERATORS"
-    "GELABBER_MAIL", "GELABBER_MAIL_FROM", "GELABBER_REGISTRATION", "GELABBER_LEAST_AGE", "GELABBER_SECRET", "GELABBER_PLAIN_HTTP"
-    "GELABBER_WRONG_PASSWORDS", "GELABBER_WRONG_PASSWORDS_ALL", "GELABBER_SIGN_IN_HOURS", "GELABBER_SIGN_IN_ENDS_HOURS", "GELABBER_DELETE_DAYS"
-    "GELABBER_GOOGLE_CLIENT", "GELABBER_GOOGLE_SECRET", "GELABBER_GOOGLE_ISSUER"
-    "GELABBER_BACKUPS", "GELABBER_BACKUPS_KEEP"
+pub const NAMES: [str; 25] = [
+    "GELABBER_ADDRESS"
+    "GELABBER_DATA"
+    "GELABBER_PUBLIC"
+    "GELABBER_WEB"
+    "GELABBER_PROXIES"
+    "GELABBER_LOG"
+    "GELABBER_OPERATORS"
+    "GELABBER_MAIL"
+    "GELABBER_MAIL_FROM"
+    "GELABBER_REGISTRATION"
+    "GELABBER_LEAST_AGE"
+    "GELABBER_SECRET"
+    "GELABBER_PLAIN_HTTP"
+    "GELABBER_WRONG_PASSWORDS"
+    "GELABBER_WRONG_PASSWORDS_ALL"
+    "GELABBER_SIGN_IN_HOURS"
+    "GELABBER_SIGN_IN_ENDS_HOURS"
+    "GELABBER_DELETE_DAYS"
+    "GELABBER_GOOGLE_CLIENT"
+    "GELABBER_GOOGLE_SECRET"
+    "GELABBER_GOOGLE_ISSUER"
+    "GELABBER_BACKUPS"
+    "GELABBER_BACKUPS_KEEP"
+    "GELABBER_CALLS"
     "GELABBER_GIF_KEY"
 ]
 
@@ -17,6 +36,8 @@ pub struct Settings {
     data: str
     /// Empty: no web client, only the desktop client can connect.
     web: str
+    /// Where the sound and pictures of calls come in, over UDP.
+    calls: std.sys.SocketAddr
     proxies: edge.Proxies
     /// None: backups are made only by the command.
     daily: Option<Daily>
@@ -47,6 +68,11 @@ pub fn read(vars: Map<str, str>) -> Settings fails { Wrong } {
     if !live.is_local() && !plain && !(url.starts_with("https://") && is_host(url[8..])) {
         fail Wrong { name: "GELABBER_PUBLIC", advice: "write the address people type, such as https://chat.example.org; plain http works only for localhost" }
     }
+    // A proxy in front of the server brings no UDP, so clients have to reach it from everywhere.
+    let alone = at.text().starts_with("127.") || at.text().starts_with("[::1]")
+    let calls = if of(vars, "GELABBER_CALLS") is .Some(c) {
+        std.sys.SocketAddr.parse(c) catch { std.Malformed { .. } => fail Wrong { name: "GELABBER_CALLS", advice: "write an IP address and a UDP port, such as 0.0.0.0:8080" } }
+    } else if live.is_local() || !alone { at } else { std.sys.SocketAddr.unspecified(at.port()) }
     // `none` and not an empty value, which counts as not set.
     let listed = of(vars, "GELABBER_PROXIES")
     let proxies = match listed {
@@ -79,6 +105,7 @@ pub fn read(vars: Map<str, str>) -> Settings fails { Wrong } {
     for name in NAMES {
         let value = match name {
             "GELABBER_ADDRESS" => at.text()
+            "GELABBER_CALLS" => calls.text()
             "GELABBER_DATA" => data.clone()
             "GELABBER_PUBLIC" => url.clone()
             "GELABBER_WEB" => web.clone()
@@ -94,7 +121,7 @@ pub fn read(vars: Map<str, str>) -> Settings fails { Wrong } {
         }
         fixed.push(model.Operator.Fixed { name: name.clone(), value, given: of(vars, name) is .Some(_), hidden: name.ends_with("SECRET") || name.ends_with("_KEY") })
     }
-    Settings { address: at, data, web, proxies, daily, live: srv.live.Settings { log, operators, mail, mail_from, gif_key, fixed, accounts: rules(vars)?, idle_ms: idle_ms(vars)?, ..live } }
+    Settings { address: at, calls, data, web, proxies, daily, live: srv.live.Settings { log, operators, mail, mail_from, gif_key, fixed, accounts: rules(vars)?, idle_ms: idle_ms(vars)?, ..live } }
 }
 
 /// Where mail goes, without the name and the password.
