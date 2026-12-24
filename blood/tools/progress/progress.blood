@@ -48,7 +48,7 @@ pub fn is_id(word: str) -> bool {
 }
 
 /// What a test begins with, and a step of a test against the real server.
-const BEGINS: [str; 3] = ["test \"", "test('", "await step('"]
+const BEGINS: [str; 4] = ["test \"", "test('", "it('", "await step('"]
 
 /// The ids at the start of every test title in a Blood or JavaScript source.
 pub fn tested(source: str, mut into: Set<str>) {
