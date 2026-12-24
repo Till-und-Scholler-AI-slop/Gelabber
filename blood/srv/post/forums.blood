@@ -1,0 +1,52 @@
+/// Posts of a forum as a list shows them, and what a new message does to its post.
+namespace srv.post
+
+pub fn head(w: srv.live.World, room: model.Id<model.Room>) -> Option<model.Post> needs { sql.Db } fails { sql.Error } {
+    let .Some(t) = w.thread(room) else { return .None }
+    let .Some(r) = w.rooms.get_cloned(room) else { return .None }
+    let .Some(server) = r.server else { return .None }
+    let .Some(forum) = r.parent else { return .None }
+    let p = model.Post { room, forum, server, title: r.name, author: t.author, active_ms: t.active_ms, tags: t.tags, pinned_ms: t.pinned_ms, closed: t.closed }
+    if t.first is .Some(id) && row_at(id)? is .Some(m) {
+        p.first = .Some(id)
+        p.text = mark.excerpt(m.text, model.POST_BEGINS_MOST)
+        p.files = files_of(m)?
+    }
+    let all = sql"SELECT count(*) FROM (SELECT 1 FROM messages WHERE room = $room LIMIT ${model.REPLIES_MOST + 1})".scalar<i64>()?
+    p.replies = std.num.min(if p.first is .Some(_) { all - 1 } else { all }, model.REPLIES_MOST)
+    .Some(p)
+}
+
+/// Tells everybody who may read the post how it is now.
+pub fn tell_post(mut w: srv.live.World, room: model.Id<model.Room>) needs { sql.Db } fails { sql.Error } {
+    if head(w, room)? is .Some(p) { w.tell(.Readers { room, of: [srv.live.Written { room, made_ms: room.made_ms() }], not: .None }, .Post(.Post(p.clone()))) }
+}
+
+/// Takes a post away with all that was written in it.
+pub fn drop_post(mut w: srv.live.World, room: model.Id<model.Room>) needs { sql.Db } fails { sql.Error } {
+    let .Some(r) = w.rooms.get_cloned(room) else { return }
+    if r.kind == .Post && r.parent is .Some(forum) { w.tell(.Room(forum), .Post(.Gone { forum, post: room })) }
+    w.drop_room(room)?
+}
+
+/// A post in which nothing is left goes when the messages of a person are cleared away.
+priv fn drop_empty(mut w: srv.live.World, room: model.Id<model.Room>) needs { sql.Db } fails { sql.Error } {
+    if w.rooms.get_view(room) is .Some(r) && r.kind is .Post && sql"SELECT id FROM messages WHERE room = $room LIMIT 1".scalar_opt<i64>()? is .None { drop_post(mut w, room)? }
+}
+
+/// A new message moves its post up, and its author follows it from then on. Whoever does not have the post
+/// in their client yet gets it in front of the message.
+priv fn moves_post(mut w: srv.live.World, m: model.Message) needs { sql.Db } fails { sql.Error } {
+    let .Some(t) = w.thread(m.room) else { return }
+    let opens = t.first.is_none()
+    let woke = m.made_ms - t.active_ms > model.QUIET_MS
+    w.put_thread(srv.live.Thread { first: .Some(t.first ?? m.id), active_ms: std.num.max(m.made_ms, t.active_ms), ..t })?
+    let follows = m.line.is_none() && srv.live.follow(m.author, m.room, true, false)?
+    let .Some(p) = head(w, m.room)? else { return }
+    if opens { tell_post(mut w, m.room)? } else if m.calls is .Some(c) {
+        // Whoever is named there may never have heard of the post.
+        for user in c.people { if srv.live.reads(w, user, m.room, m.made_ms) { w.tell(.User(user), .Post(.Post(p.clone()))) } }
+    }
+    for user in if woke { srv.live.followers(m.room)? } else { srv.live.far_followers(m.room)? } { w.tell(.User(user), .Post(.Follows { post: p.clone(), on: true })) }
+    if !woke && follows { w.tell(.User(m.author), .Post(.Follows { post: p.clone(), on: true })) }
+}

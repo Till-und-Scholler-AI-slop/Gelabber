@@ -88,7 +88,8 @@ pub fn Core.up(mut c: Core) {
             let (name, entry) = part_of(section)
             if section.is_empty() || !(c.shape is .Phone) { c.leave_settings() } else { c.back_to(.Settings { of, section: if entry > 0 { name } else { "" } }) }
         }
-        .Room { server, .. } | .Overview(server) | .Board(server) => c.back_to(.Server(server))
+        .Room { server, room } => c.back_to(match c.post(room) { .Some(p) => .Room { server, room: p.forum }, .None => .Server(server) })
+        .Overview(server) | .Board(server) => c.back_to(.Server(server))
         .Talk(_) | .Friends | .Requests | .Official => c.back_to(.Home)
         _ => c.back_to(.Start)
     }
@@ -170,6 +171,8 @@ fn Core.stand(mut c: Core) {
         .Room { server, room } => {
             c.server = .Some(server)
             c.show(if c.room_at(room) is .Some(r) && r.server == .Some(server) { .Some(room) } else { .None })
+            // It may be a post, and the server names only those that somebody asks for.
+            if c.room is .None && c.server_at(server).is_some() && !c.posts.missed.contains(room) { c.seek([room]) }
         }
         .Talk(room) => {
             c.server = .None

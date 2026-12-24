@@ -11,6 +11,7 @@ priv fn tables() -> Vec<store.Tables> {
     all.push(srv.live.bond_tables())
     all.push(srv.live.circle_tables())
     all.push(srv.live.program_tables())
+    all.push(srv.live.forum_tables())
     all.push(srv.accounts.tables())
     all.push(srv.post.tables())
     all.push(srv.people.tables())
@@ -55,6 +56,7 @@ priv fn handle(mut w: srv.live.World, who: srv.live.Actor, move cmd: model.Comma
         .Plan(c) => srv.servers.handle_plan(mut w, who, move c)?
         .Find(c) => srv.servers.handle_found(mut w, who, move c)?
         .Message(c) => srv.messages.handle(mut w, who, move c)?
+        .Post(c) => srv.forums.handle(mut w, who, move c)?
         .People(c) => srv.people.handle(mut w, who, move c)?
         .Talk(c) => srv.talks.handle(mut w, who, move c)?
         .Poll(c) => srv.polls.handle(mut w, who, move c)?
@@ -95,6 +97,7 @@ priv fn handle(mut w: srv.live.World, who: srv.live.Actor, move cmd: model.Comma
 priv fn only_reads(cmd: model.Command) -> bool {
     match cmd {
         .Message(.Read { .. }) => true
+        .Post(.Read { .. } | .Know { .. }) => true
         .File(.Shared { .. } | .Links { .. } | .Allowance) => true
         .Gif(.Trending { .. } | .Search { .. } | .Kept) => true
         .Notify(.Seen { .. } | .Count { .. } | .Peek { .. } | .Mentions { .. } | .Window(_)) => true
@@ -120,6 +123,7 @@ priv fn start(mut w: srv.live.World, who: srv.live.Actor) -> model.Start needs {
         servers: srv.servers.start(w, who)?
         social: srv.people.start(w, who)?
         talks: srv.talks.start(w, who, newest(w, who)?)
+        posts: srv.forums.start(w, who)?
         later: srv.later.start(who)?
         gifs: srv.gifs.start(w)
         calls: srv.calls.start(w, who)
@@ -242,6 +246,7 @@ priv fn shares(w: srv.live.World, user: model.Id<model.User>, p: model.Account.P
     }
     if p.messages {
         all.append_cloned(srv.post.share(user))
+        all.append_cloned(srv.forums.share(user))
         all.append_cloned(srv.polls.share(user))
         all.append_cloned(srv.later.share(user))
     }

@@ -1,0 +1,173 @@
+/// The posts of forums that this client knows: those on an open page, the followed ones, and whatever an
+/// address or a list named. They stand beside `Core.rooms`, because the server never sends all of them.
+namespace app.base
+
+pub struct Posts {
+    all: Map<model.Id<model.Room>, model.Post> = Map.new()
+    follows: Vec<model.Id<model.Room>> = []
+    /// Asked for, and no answer yet.
+    sought: Vec<model.Id<model.Room>> = []
+    /// Of those that were asked for, what the server did not find. It is not asked for again until the next start.
+    missed: Vec<model.Id<model.Room>> = []
+}
+
+pub fn Core.post(c: Core, id: model.Id<model.Room>) -> Option<model.Post> { c.posts.all.get_cloned(id) }
+
+pub fn Core.is_followed(c: Core, id: model.Id<model.Room>) -> bool { c.posts.follows.contains(id) }
+
+/// Whether the server was asked for the post behind an address and has not answered.
+pub fn Core.is_sought(c: Core, id: model.Id<model.Room>) -> bool { c.posts.sought.contains(id) }
+
+/// The title of a post, or a name for one without.
+pub fn Core.post_title(c: Core, p: model.Post) -> str { if p.title.is_empty() { lang.forums.untitled(c.language, c.person_in(.Some(p.server), p.author)) } else { p.title.clone() } }
+
+/// The tags of a post that its forum still has, in the order of the forum.
+pub fn Core.tags_of(c: Core, p: model.Post) -> Vec<model.Tag> {
+    let out: Vec<model.Tag> = []
+    if c.room_at(p.forum) is .Some(f) { for t in f.tags.all { if p.tags.contains(t.n) { out.push(t.clone()) } } }
+    out
+}
+
+/// Asks for posts that something on the screen names and that this client does not know.
+pub fn Core.seek(mut c: Core, ids: Vec<model.Id<model.Room>>) {
+    let new: Vec<model.Id<model.Room>> = []
+    for id in ids { if new.len() < model.POSTS_AT_ONCE && !new.contains(id) && !c.posts.sought.contains(id) && !c.posts.missed.contains(id) && c.room_at(id) is .None { new.push(id) } }
+    if new.is_empty() { return }
+    for id in new { c.posts.sought.push(id) }
+    c.ask(.Post(.Know { posts: move new }))
+}
+
+/// Takes an answer of the server.
+fn Core.take_posts(mut c: Core, command: model.Command, reply: model.Reply) {
+    match reply {
+        .Post(.Page { posts, people, follows, .. }) => {
+            for u in people { c.meet(u) }
+            for p in posts {
+                c.posts.all.insert(p.room, p.clone())
+                c.set_follow(p.room, follows.contains(p.room))
+            }
+        }
+        .Post(.Opened { post, .. }) => c.posts.all.insert(post.room, post.clone())
+        _ => return
+    }
+    c.rev += 1
+    let .Post(.Know { posts }) = command else { return }
+    c.posts.sought.retain { x => !posts.contains(x) }
+    let .Post(.Page { posts: found, .. }) = reply else { return }
+    for id in posts {
+        if found.any({ p => p.room == id }) { continue }
+        c.posts.missed.push(id)
+        c.lose_post(id)
+        if c.room == .Some(id) { c.room = .None }
+    }
+    if c.place.room() is .Some(room) && posts.contains(room) { c.stand() }
+}
+
+/// The server could not say which posts there are. Whoever comes to one again asks again.
+fn Core.give_up_posts(mut c: Core, command: model.Command) { if command is .Post(.Know { posts }) { c.posts.sought.retain { x => !posts.contains(x) } } }
+
+fn Core.set_follow(mut c: Core, id: model.Id<model.Room>, on: bool) {
+    c.posts.follows.retain { x => x != id }
+    if on { c.posts.follows.push(id) } else { let _ = c.unread.remove(id) }
+}
+
+fn Core.lose_post(mut c: Core, id: model.Id<model.Room>) {
+    let _ = c.posts.all.remove(id)
+    c.posts.follows.retain { x => x != id }
+    let _ = c.unread.remove(id)
+    let _ = c.histories.remove(id)
+    let _ = c.last.remove(id)
+}
+
+/// Forgets the posts for which `gone` holds, because their forum or server is gone.
+fn Core.lose_posts(mut c: Core, gone: (model.Post) -> bool) {
+    let ids: Vec<model.Id<model.Room>> = []
+    for p in c.posts.all.values_view() { if gone(p) { ids.push(p.room) } }
+    for id in ids { c.lose_post(id) }
+}
+
+/// The start names only followed posts. The open one stays known until the server says how it is now.
+fn Core.begin_posts(mut c: Core, s: model.Post.Start) {
+    let open: Option<model.Post> = if c.room is .Some(id) { c.post(id) } else { .None }
+    c.posts = Posts {}
+    for u in s.people { c.meet(u) }
+    for p in s.follows {
+        c.posts.all.insert(p.room, p.clone())
+        c.posts.follows.push(p.room)
+    }
+    if open is .Some(p) {
+        c.posts.all.insert(p.room, p.clone())
+        c.posts.sought.push(p.room)
+        c.ask(.Post(.Know { posts: [p.room] }))
+    }
+}
+
+fn Core.apply_post(mut c: Core, e: model.Post.Event) {
+    c.rev += 1
+    match e {
+        .Post(p) => {
+            c.posts.missed.retain { x => x != p.room }
+            c.posts.all.insert(p.room, p.clone())
+        }
+        .Follows { post, on } => {
+            c.posts.all.insert(post.room, post.clone())
+            c.set_follow(post.room, on)
+        }
+        .Gone { forum, post } => {
+            let was = c.post(post)
+            c.lose_post(post)
+            if c.room != .Some(post) && c.place.room() != .Some(post) { return }
+            if was is .Some(p) {
+                c.say(lang.forums.deleted(c.language, c.post_title(p)))
+                let to = Place.Room { server: p.server, room: forum }
+                if c.place.is_settings() { c.behind = move to } else { c.turn(move to) }
+            }
+            c.room = if c.room == .Some(post) { .None } else { c.room }
+        }
+    }
+}
+
+/// What a message changes about its post, so that lists show it without asking.
+fn Core.note_post(mut c: Core, e: model.Message.Event) {
+    match e {
+        .New { message: m, .. } => c.with_post(m.room) { mut p =>
+            p.active_ms = std.num.max(p.active_ms, m.made_ms)
+            if p.first != .Some(m.id) { p.replies = std.num.min(p.replies + 1, model.REPLIES_MOST) }
+        }
+        .Edited(m) => c.with_post(m.room) { mut p =>
+            if p.first == .Some(m.id) {
+                p.text = mark.excerpt(m.text, model.POST_BEGINS_MOST)
+                p.files = m.files.clone()
+            }
+        }
+        .Deleted { room, id } => c.with_post(room) { mut p =>
+            if p.first == .Some(id) {
+                p.first = .None
+                p.text = ""
+                p.files = []
+            } else if p.replies < model.REPLIES_MOST { p.replies = std.num.max(p.replies - 1, 0) }
+        }
+        _ => {}
+    }
+}
+
+fn Core.with_post(mut c: Core, id: model.Id<model.Room>, change: (mut model.Post) -> ()) {
+    let .Some(p) = c.post(id) else { return }
+    change(mut p)
+    c.posts.all.insert(id, move p)
+}
+
+/// The unread state of a forum is that of the posts in it which the person follows.
+fn Core.forum_badge(c: Core, forum: model.Id<model.Room>) -> notice.Badge {
+    let sum = notice.Badge {}
+    for id in c.posts.follows { if c.posts.all.get_view(id) is .Some(p) && p.forum == forum { sum = sum.plus(c.badge(p.as_room())) } }
+    sum
+}
+
+/// Followed posts of a forum with something new, the one that was active last first.
+pub fn Core.unread_posts(c: Core, forum: model.Id<model.Room>) -> Vec<model.Post> {
+    let out: Vec<model.Post> = []
+    for id in c.posts.follows { if c.posts.all.get_view(id) is .Some(p) && p.forum == forum && !c.badge(p.as_room()).is_empty() { out.push(p.to_owned()) } }
+    out.sort_by { a, b => b.active_ms.cmp(a.active_ms) }
+    out
+}

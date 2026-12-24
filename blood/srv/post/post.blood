@@ -53,7 +53,7 @@ pub fn send(mut w: srv.live.World, author: model.Id<model.User>, room: model.Id<
     m.cards = cards_of(mut w, m)?
     note_active(mut w, author, room)?
     w.note_written(room, author, alone)?
-    tell_new(mut w, m, key, old, alone)
+    tell_new(mut w, m, key, old, alone)?
     .Sent { message: m, notice: reach.notice }
 }
 
@@ -69,7 +69,8 @@ priv fn insert(m: model.Message, from: Option<From>, alone: bool) needs { sql.Db
 }
 
 /// Readers who may not read the original hear only that there is one.
-priv fn tell_new(mut w: srv.live.World, m: model.Message, key: str, old: Option<Row>, alone: bool) {
+priv fn tell_new(mut w: srv.live.World, m: model.Message, key: str, old: Option<Row>, alone: bool) needs { sql.Db } fails { sql.Error } {
+    moves_post(mut w, m)?
     if alone {
         w.tell(.User(m.author), .Message(.New { message: m.clone(), key: key.clone() }))
         return
@@ -119,6 +120,7 @@ pub fn forward(mut w: srv.live.World, who: model.Id<model.User>, m: model.Messag
     let open = model.Message { forwarded: .Some(.From { room: from.room, message: from.message }), ..copy.clone() }
     w.note_written(room, who, alone)?
     let mine = if srv.live.reads(w, who, from.room, from.made_ms) { open.clone() } else { copy.clone() }
+    moves_post(mut w, copy)?
     if alone { w.tell(.User(who), .Message(.New { message: mine.clone(), key: key.clone() })) } else {
         w.tell(.Readers { room, of: [], not: .Some(place.clone()) }, .Message(.New { message: copy.clone(), key: key.clone() }))
         w.tell(.Readers { room, of: [place], not: .None }, .Message(.New { message: open.clone(), key: key.clone() }))
@@ -131,7 +133,7 @@ pub fn note(mut w: srv.live.World, about: model.Id<model.User>, room: model.Id<m
     let m = model.Message { id: w.new_id(), room, author: about, text: "", made_ms: srv.live.now_ms(), line: .Some(line) }
     let alone = w.writes_alone(room, about)
     insert(m, .None, alone)?
-    tell_new(mut w, m, "", .None, alone)
+    tell_new(mut w, m, "", .None, alone)?
     m
 }
 

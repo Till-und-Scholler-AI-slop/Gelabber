@@ -49,8 +49,6 @@ pub enum Action {
 /// What a message carries, as far as it matters.
 @derive(Copy, Eq, Show)
 pub struct Letter {
-    /// The post is closed.
-    closed: bool = false
     files: bool = false
     /// Nothing but text: no file, GIF, poll, mention or link.
     plain: bool = true
@@ -165,7 +163,7 @@ priv fn Access.check_writes(a: Access, now_ms: i64) fails { model.Refusal } {
 
 priv fn Access.check_letter(a: Access, letter: Letter, now_ms: i64) fails { model.Refusal } {
     a.check_writes(now_ms)?
-    if letter.closed { fail .Denied(.PostClosed) }
+    if a.closed { fail .Denied(.PostClosed) }
     if letter.files { a.need(.SendFiles, now_ms)? }
 }
 
