@@ -34,6 +34,8 @@ pub struct App {
     priv conns: Map<u64, Conn>
     priv programs: Map<u64, Program>
     priv waiting: Map<u64, Waiting>
+    /// The jobs that ask another service: which one, and when that began.
+    priv outside: Map<u64, (str, u64)>
     priv tickets: u64
     priv answers: Vec<(u64, srv.live.Response)>
     /// One archive is being made.
@@ -48,7 +50,7 @@ pub fn App.open(move settings: srv.live.Settings) -> App needs { sql.Db, sql.sql
     store.bring_up(tables())?
     let w = srv.live.World.open(move settings)?
     prepare(mut w)?
-    App { world: w, backing_up: false, conns: Map.new(), programs: Map.new(), waiting: Map.new(), tickets: 0, answers: [], call_news: [] }
+    App { world: w, backing_up: false, conns: Map.new(), programs: Map.new(), waiting: Map.new(), outside: Map.new(), tickets: 0, answers: [], call_news: [] }
 }
 
 /// Who a session cookie stands for, or why it stands for nobody. The edge asks before it opens a connection.
@@ -248,10 +250,24 @@ pub fn refused(no: model.Refusal) -> srv.live.Response {
 
 priv fn busy() -> model.Refusal { .TooOften { wait_ms: 1000 } }
 
+/// The service outside that a job asks, as the numbers of the operator name it.
+fn service_of(j: jobs.Job) -> Option<str> {
+    match j {
+        .Mail { .. } => .Some("mail")
+        .Unfold(_) => .Some("links")
+        .Gif(_) => .Some("gifs")
+        .Ask(f) => .Some(if srv.gifs.asks(f.url) { "gifs" } else { "sign-in" })
+        _ => .None
+    }
+}
+
+fn now_us() -> u64 needs { std.sys.Clock } { std.sys.Clock.now() / 1000 }
+
 /// False when too much is waiting already.
-fn App.submit(mut a: App, job: jobs.Job, move who: Waiting) -> bool needs { jobs.Jobs } {
+fn App.submit(mut a: App, job: jobs.Job, move who: Waiting) -> bool needs { jobs.Jobs, std.sys.Clock } {
     if a.waiting.len() >= JOBS_MOST { return false }
     a.tickets += 1
+    if service_of(job) is .Some(name) { a.outside.insert(a.tickets, (name, now_us())) }
     a.waiting.insert(a.tickets, move who)
     jobs.Jobs.submit(a.tickets, job.clone())
     true
@@ -262,6 +278,7 @@ pub fn App.jobs_waiting(a: App) -> u64 { a.waiting.len() }
 /// Goes on with everything whose job is finished.
 pub fn App.work_off(mut a: App) needs { sql.Db, jobs.Jobs, std.sys.Clock, std.sys.Random } {
     while jobs.Jobs.finished() is .Some((ticket, done)) {
+        if a.outside.remove(ticket) is .Some((name, since)) { a.world.meters.took("gelabber_upstream_request_duration_seconds{upstream=\"$name\"}", now_us() - since) }
         let .Some(waits) = a.waiting.remove(ticket) else { continue }
         match move waits {
             .Command { conn, who, id, command } => { if a.conns.contains(conn) { a.command(conn, who, id, command.clone(), .Some(done)) } }

@@ -239,6 +239,54 @@ priv fn beats(mut a: App, seconds: i64) needs { sql.Db, std.sys.Clock, std.sys.C
     }
 }
 
+/// Another world outside: every page has a title and a picture, and the GIF service knows no GIF.
+priv layer Answering(): jobs.Jobs needs { std.sys.Fs } {
+    let queue: std.sync.Mutex<Vec<(u64, jobs.Job)>> = std.sync.Mutex.new(Vec.new<(u64, jobs.Job)>())
+    fn submit(ticket: u64, move job: jobs.Job) { queue.with { mut q => q.push((ticket, move job)) } }
+    fn finished() -> Option<(u64, jobs.Done)> {
+        let next: Option<(u64, jobs.Job)> = queue.with { mut q => q.try_remove(0) }
+        let .Some((ticket, job)) = next else { return .None }
+        .Some((ticket, match job {
+            .Ask(_) => .Told(.Some(jobs.Fetched { status: 200, body: std.bytes.of_str("{\"result\":true,\"data\":{\"data\":[],\"has_next\":false}}") }))
+            .Unfold(l) => .Unfolded(jobs.Unfolded { found: .Some(jobs.Found { kind: .Page, page: cards.Page { title: "A page" }, pictures: [(l.ids[0], jobs.Kept { look: upload.Look { mime: "image/webp", width: 40, height: 20 }, size: 900 })] }) })
+            other => jobs.alone(other)
+        }))
+    }
+}
+
+test "OPS-078 the numbers count what the GIF service and other pages were asked, how long it took and what came of it" {
+    provide { std.sys.Clock.Test, srv.live.Dice, std.sys.MemFs, sql.sqlite.Memory, store.Single, Answering() } {
+        let a = App.open(srv.live.Settings { gif_key: "key" })?
+        let token = register(mut a, "anna")
+        let who = a.who(token)?
+        a.connect(7, who)
+        a.hear(7, hello(.None))
+        a.hear(7, asked(1, .Server(.Create { key: "k", name: "Home" })))
+        let room: Option<model.Id<model.Room>> = .None
+        a.world.rooms.for_each { id, r => if r.kind is .Text { room = .Some(id) } }
+        let .Some(text) = room else { assert false }
+        for n in 0..2 {
+            a.hear(7, asked(10 + n, .Gif(.Search { text: "cat", page: 1 })))
+            std.sys.Clock.Test.advance(std.time.nanos(300_000_000))
+            a.work_off()
+        }
+        for n in 0..2 {
+            a.hear(7, asked(20 + n, .Message(.Send { room: text, key: "m$n", text: "https://page.example/" })))
+            a.work_off()
+            std.sys.Clock.Test.advance(std.time.nanos(700_000_000))
+            a.work_off()
+        }
+        let seen = a.world.meters.text([]).lines()
+        for line in [
+            "gelabber_cache_total{cache=\"gifs\",result=\"hit\"} 1", "gelabber_cache_total{cache=\"gifs\",result=\"miss\"} 1"
+            "gelabber_link_previews_total{outcome=\"card\"} 1", "gelabber_link_previews_total{outcome=\"cached\"} 1", "gelabber_link_preview_images_total{outcome=\"kept\"} 1"
+            "# TYPE gelabber_upstream_request_duration_seconds histogram"
+            "gelabber_upstream_request_duration_seconds_bucket{upstream=\"gifs\",le=\"0.250000\"} 0", "gelabber_upstream_request_duration_seconds_bucket{upstream=\"gifs\",le=\"0.500000\"} 1"
+            "gelabber_upstream_request_duration_seconds_count{upstream=\"gifs\"} 1", "gelabber_upstream_request_duration_seconds_sum{upstream=\"links\"} 0.700000"
+        ] { assert seen.contains(line) }
+    }
+}
+
 test "OPS-129 an open connection closes within ten seconds after its sign-in is over" {
     provide { std.sys.Clock.Test, srv.live.Dice, std.sys.MemFs, sql.sqlite.Memory, store.Single, jobs.Jobs.Inline } {
         let a = open()?
