@@ -307,10 +307,12 @@ fn count(s: State, server: model.Id<model.Server>, mut c: app.base.Core) {
     if s.prune is .Some(p) { c.ask(.Member(.Prune { server, idle_ms: p.for_ms, with_roles: p.with_roles, really: false })) }
 }
 
+/// The page of the log that comes next starts before this entry.
+fn Log.end(l: Log) -> Option<model.Id<model.Audit>> { if l.entries.is_empty() { .None } else { .Some(l.entries[l.entries.len() - 1].id) } }
+
 fn read_log(mut s: State, server: model.Id<model.Server>, mut c: app.base.Core) {
     s.log.busy = true
-    let before: Option<model.Id<model.Audit>> = if s.log.entries.is_empty() { .None } else { .Some(s.log.entries[s.log.entries.len() - 1].id) }
-    c.ask(.Audit(.Read { server, by: s.log.by, kind: s.log.kind, before }))
+    c.ask(.Audit(.Read { server, by: s.log.by, kind: s.log.kind, before: s.log.end() }))
 }
 
 pub fn safety_of(c: app.base.Core, server: model.Id<model.Server>) -> model.Safety {
@@ -374,9 +376,9 @@ pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
             s.pausing = .None
             if cmd is .Words { .. } { s.failed = .Some(refusal.clone()) } else if cmd is .SetWords { .. } { s.guard.wrong = .Some(refusal.clone()) } else if cmd is .Set { .. } && !typing { s.guard.no = lang.refusal(c.language, refusal) } else { c.fault(lang.refusal(c.language, refusal)) }
         }
-        .Yes { command: .Audit(.Read { by, kind, .. }), reply: .Audit(.Page { entries, people, more }) } => {
-            // An answer to an earlier choice of filters.
-            if by != s.log.by || kind != s.log.kind { return }
+        .Yes { command: .Audit(.Read { by, kind, before, .. }), reply: .Audit(.Page { entries, people, more }) } => {
+            // An answer to an earlier choice of filters, or a page that is here already.
+            if by != s.log.by || kind != s.log.kind || before != s.log.end() { return }
             for p in people { c.meet(p) }
             for e in entries { s.log.entries.push(e.clone()) }
             s.log.more = more

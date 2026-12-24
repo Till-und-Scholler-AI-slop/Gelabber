@@ -267,6 +267,8 @@ pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
         .Yes { command: .Talk(.Open { user }), reply: .Talk(.Opened(room)) } => hear_opened(mut s, user, .Ok(room), mut c)
         .No { command: .Talk(.Open { user }), refusal } => hear_opened(mut s, user, .Err(refusal.clone()), mut c)
         .Event(.Message(.New { message, .. })) => { if c.place is .Overview(_) && message.author != c.me { s.home.news.push(message.clone()) } }
+        .Event(.Message(.Edited(m))) => for x in mut s.home.news { if x.id == m.id { x = m.clone() } }
+        .Event(.Message(.Deleted { id, .. })) => s.home.news.retain { x => x.id != id }
         .Timer { tag } => {
             if tag == FIND { search(mut s, mut c) }
         }
