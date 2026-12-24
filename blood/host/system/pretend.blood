@@ -12,7 +12,9 @@ pub struct Seen {
     pub moved: Option<Place> = .None
     pub secrets: Vec<(str, str)> = []
     pub keys: Vec<app.base.Hotkey> = []
+    pub draws_alone: bool = false
     pub chooses: Vec<(str, str)> = []
+    pub looks: Vec<str> = []
     pub starts: Option<bool> = .None
     /// The notices that stand there now.
     pub notices: Vec<app.base.Banner> = []
@@ -22,6 +24,8 @@ pub struct Pretended {
     /// The system has a tray, and a password store that is open.
     pub tray: bool = true
     pub store: bool = true
+    /// There is a program that draws without a graphics card.
+    pub drawer: bool = true
     /// Dialogs and the list of what starts by itself answer with signs, as in a Flatpak.
     pub later: bool = false
     pub place: Option<Place> = .None
@@ -34,6 +38,7 @@ pub service Stage {
     fn feed(s: Sign);
     fn set(tray: bool, store: bool);
     fn answer_later();
+    fn no_drawer();
     fn stand(p: Place);
     fn seen() -> Seen;
 }
@@ -44,6 +49,7 @@ pub layer Outside.Pretend: Outside, Stage {
     fn feed(s: Sign) { std.sync.Shared.with_mutex<Pretended, ()>(all, |mut p: Pretended| { p.signs.push(s.clone()) }) }
     fn set(tray: bool, store: bool) { std.sync.Shared.with_mutex<Pretended, ()>(all, |mut p: Pretended| { p.tray = tray; p.store = store }) }
     fn answer_later() { std.sync.Shared.with_mutex<Pretended, ()>(all, |mut p: Pretended| { p.later = true }) }
+    fn no_drawer() { std.sync.Shared.with_mutex<Pretended, ()>(all, |mut p: Pretended| { p.drawer = false }) }
     fn stand(at: Place) { std.sync.Shared.with_mutex<Pretended, ()>(all, |mut p: Pretended| { p.place = .Some(at) }) }
     fn seen() -> Seen { std.sync.Shared.with_mutex<Pretended, Seen>(all, |mut p: Pretended| { p.seen.clone() }) }
 
@@ -77,6 +83,12 @@ pub layer Outside.Pretend: Outside, Stage {
             true
         })
     }
+    fn draw_alone() -> bool {
+        std.sync.Shared.with_mutex<Pretended, bool>(all, |mut p: Pretended| {
+            p.seen.draws_alone = p.drawer
+            p.drawer
+        })
+    }
     fn show(b: app.base.Banner) {
         std.sync.Shared.with_mutex<Pretended, ()>(all, |mut p: Pretended| {
             p.seen.notices.retain { x => x.tag != b.tag }
@@ -88,6 +100,12 @@ pub layer Outside.Pretend: Outside, Stage {
     fn choose(title: str, save_as: str) -> bool {
         std.sync.Shared.with_mutex<Pretended, bool>(all, |mut p: Pretended| {
             if p.later { p.seen.chooses.push((title.clone(), save_as.clone())) }
+            p.later
+        })
+    }
+    fn look(path: str) -> bool {
+        std.sync.Shared.with_mutex<Pretended, bool>(all, |mut p: Pretended| {
+            if p.later { p.seen.looks.push(path.clone()) }
             p.later
         })
     }

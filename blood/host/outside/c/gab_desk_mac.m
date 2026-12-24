@@ -163,7 +163,8 @@ void gab_desk_unnotice(const uint8_t *name, size_t len) {
     else [centre() removeAllDeliveredNotifications];
 }
 
-void gab_desk_begin(int32_t bell) {
+void gab_desk_begin(int32_t bell, const uint8_t *id, size_t id_len) {
+    (void)id; (void)id_len;
     g_bell = bell;
     if (g_desk) return;
     g_desk = [GabDesk new];
