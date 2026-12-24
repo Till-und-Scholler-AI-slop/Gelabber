@@ -137,12 +137,8 @@ fn Core.arrive(mut c: Core, move to: Address) {
     c.place = to.place.clone()
     c.side = to.side
     c.mark = to.mark.clone()
-    if !(c.session is .In) {
-        c.point(to.mark, .None)
-        return
-    }
     let from = c.room
-    c.stand()
+    if c.session is .In { c.stand() }
     c.news.push(.Went)
     c.point(to.mark, from)
 }

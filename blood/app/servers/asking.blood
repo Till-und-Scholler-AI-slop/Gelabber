@@ -102,6 +102,8 @@ fn load_past(mut s: State, before: Option<model.Id<model.Join>>, mut c: app.base
 
 /// Another place is open. Loads what its page shows.
 fn enter(mut s: State, mut c: app.base.Core) {
+    // A server answers only people who are signed in. `Started` comes here again.
+    if !(c.session is .In) { return }
     match c.place.clone() {
         .Settings { of: .Server { server }, section } => {
             s.desk = Desk {}

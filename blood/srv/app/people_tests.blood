@@ -10,7 +10,7 @@ priv fn rows<T: sql.Row>(what: str, of: str) -> Vec<T> needs { sql.Db } fails { 
 
 /// Columns that name a person and whose rows do not go with them. Either the row stays with the number, or
 /// `forget` and the clean-ups take it away.
-priv const STAYS: [str; 18] = [
+priv const STAYS: [str; 20] = [
     "messages.author"
     "servers.owner"
     "reactions.user"
@@ -29,6 +29,8 @@ priv const STAYS: [str; 18] = [
     "server_log.by"
     "server_log.user"
     "flags.author"
+    "room_links.author"
+    "card_work.author"
 ]
 priv const PERSON: [str; 12] = ["user", "owner", "author", "maker", "person", "by", "by_user", "operator", "friend", "other", "asker", "asked"]
 
