@@ -1,0 +1,482 @@
+/// Everything before somebody is in: one card with a form, and what the server says to it. The pages
+/// are `app.base.Way`, the steps inside of one are `Stage`.
+namespace app.accounts
+
+@derive(Eq, Show)
+pub enum Stage {
+    Form
+    /// A mail with a link to confirm the address went out. The password stays, so that this page can sign
+    /// in by itself.
+    Inbox
+    /// A mail with a link to a new password went out, if there is such an account.
+    Mailed
+    Second { step: str }
+    /// The account is on its way out.
+    Leaving { step: str, gone_ms: Option<i64> }
+    /// A provider vouched for the address, and names are still missing.
+    Names { step: str, email: str }
+    /// This device shows a code that another one lets in.
+    Code { code: str, wait: str, until_ms: i64, round: u64 }
+    /// The person signs this app in with their browser.
+    Browser { code: str, wait: str, until_ms: i64 }
+    /// Signed in with a new password; these providers do not open the account any more.
+    Cut { providers: Vec<str> }
+    /// The app that opened this page is signed in.
+    Handed
+    /// The account has its new address.
+    Moved
+}
+
+pub struct Door {
+    stage: Stage = .Form
+    email: str = ""
+    password: str = ""
+    name: str = ""
+    username: str = ""
+    /// The person typed a username, so the name does not suggest one any more.
+    username_own: bool = false
+    invite: str = ""
+    adult: bool = false
+    code: str = ""
+    /// What this server offers. None until it answered.
+    sight: Option<model.Door.Sight> = .None
+    /// The app that waits for this page to sign it in.
+    guest: Option<model.Account.Device> = .None
+    busy: bool = false
+    /// What the server or the form itself did not like.
+    wrong: Option<model.Refusal> = .None
+    offline: bool = false
+    /// No attempt before this time.
+    until_ms: i64 = 0
+    /// No other mail before this time.
+    again_ms: i64 = 0
+    asked_ms: i64 = 0
+    /// The server let the person in, and the client connects.
+    entered: bool = false
+}
+
+@derive(Eq, Show)
+pub enum DoorMsg {
+    To(app.base.Way)
+    Email { text: str }
+    Password { text: str }
+    Name { text: str }
+    Username { text: str }
+    Invite { text: str }
+    Code { text: str }
+    Adult
+    Enter
+    /// Back to the form, whatever the step was.
+    Restart
+    /// The address was confirmed elsewhere.
+    Confirmed
+    Again
+    Passkey
+    Provider(str)
+    Device
+    Restore
+    /// Goes on as somebody who is signed in here already.
+    As(model.Id<model.User>)
+    /// After a new password, into the app or to the page about security.
+    In { security: bool }
+    Retry
+}
+
+impl view.Typed for DoorMsg {
+    fn with_text(move m: DoorMsg, text: str) -> DoorMsg {
+        match m {
+            .Email { .. } => .Email { text: text.clone() }
+            .Password { .. } => .Password { text: text.clone() }
+            .Name { .. } => .Name { text: text.clone() }
+            .Username { .. } => .Username { text: text.clone() }
+            .Invite { .. } => .Invite { text: text.clone() }
+            .Code { .. } => .Code { text: text.clone() }
+            _ => m
+        }
+    }
+}
+
+const TAG: str = "door."
+const LOOK: str = "door.look"
+const ENTER: str = "door.enter"
+const QUIET: str = "door.quiet"
+const AGAIN: str = "door.again"
+const WAIT: str = "door.wait"
+const KEY: str = "door.key"
+const GUEST: str = "door.guest"
+const SWITCH: str = "door.switch"
+const TICK: str = "door.tick"
+const TARGET: str = "target"
+const PROVIDER: str = "provider"
+/// The other tabs see from it who is signed in here.
+pub const ACCOUNT: str = "account"
+const DAY_MS: i64 = 86_400_000
+const COOL_MS: i64 = 60_000
+const WAIT_MS: i64 = 2500
+/// So many codes in a row, and then somebody has to ask for the next one.
+const ROUNDS: u64 = 10
+
+/// The page that the card stands for now.
+pub fn way(c: app.base.Core) -> app.base.Way { match c.place { .Door(w) => w, _ => .SignIn } }
+
+/// The code of the app that this page signs in, or nothing.
+fn guest_of(c: app.base.Core) -> str {
+    if way(c) is .App { return c.mark.clone() }
+    if way(c) is .Back { return kept_provider(c).1 }
+    ""
+}
+
+/// What was kept before the browser left for a provider: the secret of the way there, and `guest_of`.
+fn kept_provider(c: app.base.Core) -> (str, str) {
+    let parts = (c.kept(PROVIDER) ?? "").split(" ")
+    (parts[0].clone(), if parts.len() > 1 { parts[1].clone() } else { "" })
+}
+
+fn send(mut s: Door, mut c: app.base.Core, tag: str, a: model.Door.Ask) { post(mut s, mut c, tag, "/api/door", std.json.encode(a)) }
+
+fn post(mut s: Door, mut c: app.base.Core, tag: str, path: str, move body: str) {
+    let guest = guest_of(c)
+    let to = if guest.is_empty() { path.clone() } else { "$path?app=$guest" }
+    if tag == ENTER || tag == KEY || tag == SWITCH {
+        s.busy = true
+        s.wrong = .None
+        s.offline = false
+    }
+    c.fx.push(.Http { tag: tag.clone(), method: "POST", path: to, body: move body })
+}
+
+/// The card is on the screen, or another page of it.
+fn Door.arrive(mut s: Door, mut c: app.base.Core) {
+    s.stage = .Form
+    s.wrong = .None
+    s.offline = false
+    s.busy = false
+    s.code = ""
+    if !(c.place is .Door(_) | .Start | .Lost { .. } | .Parts) { c.save(TARGET, "${c.now_ms} ${c.place.path()}") }
+    if s.sight is .None { send(mut s, mut c, LOOK, .Look) }
+    match way(c) {
+        .Register => { if !c.mark.is_empty() { s.invite = c.mark.clone() } else if s.invite.is_empty() { s.invite = invited(c) } }
+        .App => {
+            s.guest = .None
+            send(mut s, mut c, GUEST, .App { code: c.mark.clone() })
+        }
+        .Back => send(mut s, mut c, ENTER, .Back { wait: kept_provider(c).0, theirs: c.mark.clone() })
+        .Move => send(mut s, mut c, ENTER, .Move { link: c.mark.clone() })
+        _ => {}
+    }
+}
+
+/// Where the person wanted to go before they had to sign in.
+pub fn target(c: app.base.Core) -> Option<app.base.Place> {
+    let parts = (c.kept(TARGET) ?? "").split(" ")
+    if parts.len() != 2 { return .None }
+    let at = std.num.parse_i64(parts[0]) catch { std.Malformed { .. } => return .None, std.Overflow { .. } => return .None }
+    if c.now_ms - at > DAY_MS { return .None }
+    let to = app.base.Address.of(parts[1]).place
+    if to is .Door(_) | .Lost { .. } { .None } else { .Some(to) }
+}
+
+/// The code of the server that somebody was invited to. It also opens a server that takes only invited people.
+fn invited(c: app.base.Core) -> str { if target(c) is .Some(.Invite { code }) { code } else { "" } }
+
+pub fn Door.update(mut s: Door, move m: DoorMsg, mut c: app.base.Core) {
+    match move m {
+        .To(w) => c.go(.Door(w))
+        .Email { text } => s.email = move text
+        .Password { text } => s.password = move text
+        .Name { text } => {
+            s.name = move text
+            if !s.username_own { s.username = suggested(s.name) }
+        }
+        .Username { text } => {
+            s.username_own = !text.is_empty()
+            s.username = move text
+        }
+        .Invite { text } => s.invite = move text
+        .Code { text } => s.code = move text
+        .Adult => s.adult = !s.adult
+        .Enter => s.enter(mut c)
+        .Restart => {
+            let gone = s.stage is .Handed
+            s.stage = .Form
+            s.wrong = .None
+            s.code = ""
+            if way(c) is .Reset | .Verify | .Move | .Back || gone { c.turn(.Door(.SignIn)) }
+        }
+        .Confirmed => s.look_again(mut c)
+        .Again => {
+            if s.busy || c.now_ms < s.again_ms { return }
+            s.wrong = (try model.Account.check_email(s.email)).err()
+            if s.wrong.is_none() { send(mut s, mut c, AGAIN, .Again { email: s.email.clone() }) }
+        }
+        .Passkey => {
+            if s.busy { return }
+            if !c.browser { send(mut s, mut c, ENTER, .NewDevice { app: true }) } else {
+                send(mut s, mut c, KEY, .PasskeyAsk { step: if s.stage is .Second { step } { step.clone() } else { "" } })
+            }
+        }
+        .Provider(id) => { if !s.busy { send(mut s, mut c, ENTER, if c.browser { .Provider { provider: id.clone() } } else { .NewDevice { app: true } }) } }
+        .Device => { if !s.busy { send(mut s, mut c, ENTER, .NewDevice { app: false }) } }
+        .Restore => { if s.stage is .Leaving { step, .. } && !s.busy { send(mut s, mut c, ENTER, .Restore { step: step.clone() }) } }
+        .As(user) => {
+            if user == c.me && c.session is .In { leave_door(mut c) } else { send(mut s, mut c, SWITCH, .Switch { user }) }
+        }
+        .In { security } => {
+            if security { c.save(TARGET, "${c.now_ms} /settings/security") }
+            come_in(mut s, mut c)
+        }
+        .Retry => s.arrive(mut c)
+    }
+}
+
+fn Door.enter(mut s: Door, mut c: app.base.Core) {
+    if s.busy || c.now_ms < s.until_ms { return }
+    s.offline = false
+    let email = s.email.trim().clone()
+    match s.stage.clone() {
+        .Second { step } => {
+            if s.code.trim().is_empty() { s.wrong = .Some(.Bad { field: .Code, why: .Empty }) } else { send(mut s, mut c, ENTER, .Code { step, code: s.code.trim().clone() }) }
+            return
+        }
+        .Names { step } => {
+            s.wrong = (try check_names(s)).err()
+            if s.wrong.is_none() { s.wrong = s.unready() }
+            if s.wrong.is_none() { send(mut s, mut c, ENTER, .Join { step, name: s.name.clone(), username: tidy(s.username), language: c.language, invite: s.invite.trim().clone(), adult: s.adult }) }
+            return
+        }
+        _ => {}
+    }
+    match way(c) {
+        .Register => {
+            let form = model.Account.Register { email, password: s.password.clone(), name: s.name.clone(), username: tidy(s.username), language: c.language, invite: s.invite.trim().clone(), adult: s.adult }
+            s.wrong = (try model.Account.check(form)).err()
+            if s.wrong.is_none() { s.wrong = s.unready() }
+            if s.wrong.is_none() { post(mut s, mut c, ENTER, "/api/register", std.json.encode(form)) }
+        }
+        .Forgot => {
+            s.wrong = (try model.Account.check_email(email)).err()
+            if s.wrong.is_none() { send(mut s, mut c, ENTER, .Forgot { email }) }
+        }
+        .Reset => {
+            s.wrong = (try model.Account.check_password(s.password)).err()
+            if s.wrong.is_none() { send(mut s, mut c, ENTER, .Reset { link: c.mark.clone(), password: s.password.clone() }) }
+        }
+        .Verify => {
+            s.wrong = (try need_password(s)).err()
+            let other = tidy(s.username)
+            if s.wrong.is_none() { send(mut s, mut c, ENTER, .Confirm { link: c.mark.clone(), password: s.password.clone(), username: if other.is_empty() { .None } else { .Some(other) } }) }
+        }
+        _ => {
+            s.wrong = if email.is_empty() { .Some(.Bad { field: .Email, why: .Empty }) } else { (try need_password(s)).err() }
+            if s.wrong.is_none() { post(mut s, mut c, ENTER, "/api/sign-in", std.json.encode(model.Account.SignIn { email, password: s.password.clone() })) }
+        }
+    }
+}
+
+/// Only what is empty: a rule about good passwords helps nobody who already has one.
+fn need_password(s: Door) fails { model.Refusal } { if s.password.is_empty() { fail .Bad { field: .Password, why: .Empty } } }
+
+fn check_names(s: Door) fails { model.Refusal } {
+    model.Account.check_name(s.name)?
+    model.Account.check_username(tidy(s.username))?
+}
+
+/// What the instance itself asks of a new person.
+fn Door.unready(s: Door) -> Option<model.Refusal> {
+    let .Some(x) = s.sight else { return .None }
+    if x.invited_only && s.invite.trim().is_empty() { return .Some(.Account(.InviteNeeded)) }
+    if x.least_age > 0 && !s.adult { return .Some(.Account(.TooYoung)) }
+    .None
+}
+
+/// A username as it is sent: `@Lena ` is `lena`.
+pub fn tidy(typed: str) -> str {
+    let s = std.text.ascii_lower_str(typed.trim())
+    if s.starts_with("@") { s[1..].clone() } else { s }
+}
+
+/// The username that a name suggests: "Lena Müller" gives `lena.mueller`. Empty when nothing of the
+/// name can stand in one.
+pub fn suggested(name: str) -> str {
+    let out = ""
+    for c in std.text.lower(name).chars() {
+        let part = match c {
+            _ if c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '_' => std.text.from_scalar(c)
+            ' ' | '-' | '.' => if out.is_empty() || out.ends_with(".") { "" } else { "." }
+            0xE4 => "ae", 0xF6 => "oe", 0xFC => "ue", 0xDF => "ss", 0xE6 => "ae", 0xF8 => "o"
+            0xE7 => "c", 0xF1 => "n", 0xFD | 0xFF => "y"
+            _ if c >= 0xE0 && c <= 0xE5 => "a", _ if c >= 0xE8 && c <= 0xEB => "e", _ if c >= 0xEC && c <= 0xEF => "i"
+            _ if c >= 0xF2 && c <= 0xF5 => "o", _ if c >= 0xF9 && c <= 0xFB => "u"
+            0x105 => "a", 0x107 | 0x10D => "c", 0x119 | 0x11B => "e", 0x142 => "l", 0x144 | 0x148 => "n", 0x159 => "r", 0x15B | 0x161 => "s", 0x17A | 0x17C | 0x17E => "z"
+            _ => ""
+        }
+        if out.len() + part.len() > model.USERNAME_MOST { break }
+        out.push(part)
+    }
+    while out.ends_with(".") { out = out[..out.len() - 1].clone() }
+    out
+}
+
+/// Asks quietly whether the address is confirmed by now. That sends no other mail.
+fn Door.look_again(mut s: Door, mut c: app.base.Core) {
+    if s.busy || !(s.stage is .Inbox) || s.password.is_empty() { return }
+    s.asked_ms = c.now_ms
+    s.wrong = .None
+    post(mut s, mut c, QUIET, "/api/sign-in", std.json.encode(model.Account.SignIn { email: s.email.trim(), password: s.password.clone(), quiet: true }))
+}
+
+/// The browser holds a session now, or another one: the client starts from nothing with it.
+fn come_in(mut s: Door, mut c: app.base.Core) {
+    s.busy = true
+    s.entered = true
+    if c.session is .In { begin_anew(mut c) } else { c.link.open(c.now_ms, mut c.fx) }
+}
+
+/// Goes from the card to where the person was before it or wanted to go.
+pub fn leave_door(mut c: app.base.Core) {
+    let to = target(c) ?? app.base.Place.Start
+    c.save(TARGET, "")
+    c.turn(move to)
+}
+
+/// Whether the tag belongs to a request of the card.
+pub fn Door.hear(mut s: Door, tag: str, status: i64, body: str, mut c: app.base.Core) -> bool {
+    if !tag.starts_with(TAG) { return false }
+    if tag == KEY && status == 200 {
+        s.busy = false
+        let got = try std.json.decode<model.Passkey.Answer>(body)
+        // The first answer is what the server asks of a passkey, the second one is the passkey's.
+        if got is .Ok(answer) {
+            send(mut s, mut c, ENTER, .PasskeyIn { step: if s.stage is .Second { step } { step.clone() } else { "" }, answer: answer.clone() })
+            return true
+        }
+    }
+    if tag == ENTER || tag == AGAIN || tag == KEY || tag == SWITCH { s.busy = false }
+    if status == 0 {
+        // Whoever closes the browser's window for passkeys knows that they did.
+        if tag == ENTER || tag == AGAIN || tag == SWITCH { s.offline = true }
+        if tag == WAIT { c.fx.push(.After { tag: WAIT.clone(), ms: WAIT_MS }) }
+        if tag == LOOK { c.fx.push(.After { tag: LOOK.clone(), ms: 5000 }) }
+        return true
+    }
+    if status / 100 == 2 {
+        let got = try std.json.decode<model.Door.Reply>(body)
+        if got is .Ok(r) { s.take(tag, r, mut c) } else { s.wrong = .Some(.Broken) }
+    } else { s.refused(tag, (try std.json.decode<model.Refusal>(body)).ok() ?? model.Refusal.Broken, mut c) }
+    true
+}
+
+fn Door.take(mut s: Door, tag: str, r: model.Door.Reply, mut c: app.base.Core) {
+    match r.clone() {
+        .Sight(x) => {
+            s.sight = .Some(move x)
+        }
+        .In { .. } => come_in(mut s, mut c)
+        .InWithout { providers, .. } => {
+            s.password = ""
+            s.stage = .Cut { providers }
+        }
+        .Mailed => {
+            s.stage = if way(c) is .Forgot { .Mailed } else { .Inbox }
+            if tag != AGAIN && s.stage is .Mailed { return }
+            s.cool(mut c, COOL_MS)
+        }
+        .Second { step } => {
+            s.code = ""
+            s.stage = .Second { step }
+            c.focus("door.code")
+        }
+        .Leaving { step, gone_ms } => s.stage = .Leaving { step, gone_ms }
+        .Shown { code, wait, until_ms } => {
+            if code.len() > 8 {
+                c.fx.push(.Depart { href: "${c.home}/sign-in/app#$code" })
+                s.stage = .Browser { code, wait, until_ms }
+            } else {
+                let round: u64 = if s.stage is .Code { round, .. } { round + 1 } else { 1 }
+                s.stage = .Code { code, wait, until_ms, round }
+                c.fx.push(.After { tag: TICK.clone(), ms: 1000 })
+            }
+            c.fx.push(.After { tag: WAIT.clone(), ms: WAIT_MS })
+        }
+        .Waiting => c.fx.push(.After { tag: WAIT.clone(), ms: WAIT_MS })
+        .Passkey(ask) => {
+            s.busy = true
+            c.fx.push(.Passkey { tag: KEY.clone(), ask })
+        }
+        .Go { address, wait } => {
+            s.busy = true
+            c.save(PROVIDER, "$wait ${guest_of(c)}")
+            c.fx.push(.Depart { href: address })
+        }
+        .Newcomer { step, name, email } => {
+            s.name = name
+            s.username = suggested(s.name)
+            s.username_own = false
+            if s.invite.is_empty() { s.invite = invited(c) }
+            s.stage = .Names { step, email }
+        }
+        .App(d) => s.guest = .Some(d)
+        .Handed => s.stage = .Handed
+        .Done => { if way(c) is .Move { s.stage = .Moved } }
+        // These two end a way that began on the page about security.
+        .Connected { .. } | .Renewed => {
+            if r is .Connected { provider } { c.say(lang.accounts.connected(c.language, provider)) }
+            c.turn(.Settings { of: .You, section: "security" })
+        }
+    }
+}
+
+/// No other mail for a while. The button counts down.
+fn Door.cool(mut s: Door, mut c: app.base.Core, ms: i64) {
+    s.again_ms = c.now_ms + ms
+    c.fx.push(.After { tag: TICK.clone(), ms: 1000 })
+}
+
+fn Door.refused(mut s: Door, tag: str, no: model.Refusal, mut c: app.base.Core) {
+    if tag == LOOK { return }
+    // The page of the app cannot name it, but a sign-in there will say the same.
+    if tag == GUEST && !(no is .Account(.Old)) { return }
+    if tag == WAIT {
+        if no is .TooOften { wait_ms } {
+            c.fx.push(.After { tag: WAIT.clone(), ms: wait_ms.to_i64() })
+            return
+        }
+        // The code has run out. The next one comes by itself for a while.
+        if s.stage is .Code { round, .. } && no is .Account(.Old) && round < ROUNDS {
+            send(mut s, mut c, ENTER, .NewDevice { app: false })
+            return
+        }
+        s.stage = .Form
+    }
+    if no is .TooOften { wait_ms } {
+        if tag == AGAIN { s.cool(mut c, wait_ms.to_i64()) } else {
+            s.until_ms = c.now_ms + wait_ms.to_i64()
+            c.fx.push(.After { tag: TICK.clone(), ms: 1000 })
+        }
+        return
+    }
+    if no is .Account(.Unconfirmed) {
+        // The server has just sent another link, except for the quiet question.
+        if tag != QUIET {
+            s.stage = .Inbox
+            s.cool(mut c, COOL_MS)
+            return
+        }
+    }
+    if no is .Account(.Old) && s.stage is .Second { .. } | .Leaving { .. } | .Names { .. } { s.stage = .Form }
+    s.wrong = .Some(no.clone())
+}
+
+/// Whether the timer was one of the card's.
+pub fn Door.rang(mut s: Door, tag: str, mut c: app.base.Core) -> bool {
+    if !tag.starts_with(TAG) { return false }
+    if tag == LOOK { send(mut s, mut c, LOOK, .Look) }
+    if tag == WAIT {
+        match s.stage.clone() { .Code { wait, .. } | .Browser { wait, .. } => send(mut s, mut c, WAIT, .Wait { wait }), _ => {} }
+    }
+    if tag == TICK && (c.now_ms < s.until_ms || c.now_ms < s.again_ms || s.stage is .Code { .. }) { c.fx.push(.After { tag: TICK.clone(), ms: 1000 }) }
+    true
+}
+
+/// The window came to the front: whoever confirmed the address in their mail program is signed in.
+pub fn Door.wake(mut s: Door, mut c: app.base.Core) { if c.front && c.now_ms - s.asked_ms >= 10_000 { s.look_again(mut c) } }

@@ -1,0 +1,95 @@
+namespace srv.accounts
+
+priv fn has_account(who: srv.live.Actor, name: str) needs { sql.Db } fails { sql.Error } {
+    let _ = sql"INSERT INTO accounts(user, email, password, language) VALUES(${who.user}, ${"$name@example.org"}, 'x', 'de')".exec()?
+}
+
+/// Till's time to wait is over.
+priv fn end_till(mut s: srv.live.Stage) needs { sql.Db, std.sys.Clock, std.sys.Clock.TestControl } fails { sql.Error } {
+    let _ = sql"UPDATE accounts SET away = 'leaving', gone_ms = 5 WHERE user = ${s.till.user}".exec()?
+    std.sys.Clock.Test.advance(std.time.millis(10))
+    s.world.act<()>(.None) { mut w => tick(mut w)? }?
+}
+
+priv fn owner(s: srv.live.Stage) -> Option<model.Id<model.User>> { match s.world.servers.get_view(s.server) { .Some(c) => .Some(c.server.owner), .None => .None } }
+
+test "ACC-124 the server of an account that ends goes to the highest role, then to the longest member" {
+    for case in 0..4 {
+        provide { std.sys.Clock.Test, srv.live.Dice, std.sys.MemFs, sql.sqlite.Memory, store.Single } {
+            let s = srv.live.Stage.open([tables()])?
+            for (who, name) in [(s.till.clone(), "till"), (s.rafi.clone(), "rafi"), (s.eva.clone(), "eva")] { has_account(who, name)? }
+            let (server, eva) = (s.server, s.eva.user)
+            std.sys.Clock.Test.advance(std.time.millis(1))
+            s.world.act<()>(.None) { mut w => w.put_member(server, eva, 1)? }?
+            // Rafi is there longer. In the first case Eva stands above him, in the second one her role is one that everybody can take.
+            if case < 2 { let _ = s.role("Helpers", [], [s.eva.clone()])? }
+            if case == 1 {
+                let board = s.world.servers.values()[0].board.clone()
+                board.roles[0].self_assignable = true
+                s.world.act<()>(.None) { mut w => w.put_board(board)? }?
+            }
+            if case == 3 { bar(mut s.world, s.rafi.user, "", .None)? }
+            end_till(mut s)?
+            assert owner(s) == .Some(if case == 0 || case == 3 { s.eva.user } else { s.rafi.user })
+            assert s.world.member(s.server, s.till.user).is_none()
+        }
+    }
+}
+
+test "a server without another member ends with its owner, and the number of a person outlives everything about them" {
+    provide { std.sys.Clock.Test, srv.live.Dice, std.sys.MemFs, sql.sqlite.Memory, store.Single } {
+        let s = srv.live.Stage.open([tables()])?
+        has_account(s.till, "till")?
+        has_account(s.rafi, "rafi")?
+        let (server, rafi, till) = (s.server, s.rafi.user, s.till.user)
+        s.world.act<()>(.None) { mut w => w.drop_member(server, rafi)? }?
+        let _ = sql"INSERT INTO sign_ins(id, user, token, made_ms, seen_ms) VALUES(1, $till, 'a', 0, 0)".exec()?
+        let _ = sql"INSERT INTO links(id, hash, kind, user, email, until_ms) VALUES(1, 'a', 'reset', $till, '', 9000)".exec()?
+        let _ = sql"INSERT INTO passkeys(id, user, key, public, count, name, made_ms) VALUES(1, $till, 'a', '', 1, '', 0)".exec()?
+        let _ = sql"INSERT INTO identities(id, user, provider, subject, email, made_ms) VALUES(1, $till, 'a', 'a', '', 0)".exec()?
+        let _ = sql"INSERT INTO homes(user, network, seen_ms) VALUES($till, 'a', 0)".exec()?
+        let _ = sql"INSERT INTO invitations(id, code, email, note, made_ms, used_by) VALUES(1, 'a', '', '', 0, $till)".exec()?
+        end_till(mut s)?
+        assert owner(s).is_none() && s.world.rooms.is_empty() && s.world.people.len() == 3
+        assert s.world.people.lookup(till) == .Some(model.User { id: till, name: "", username: "~${till.n}", state: .Gone })
+        for q in [sql"SELECT count(*) FROM accounts WHERE user = $till", sql"SELECT count(*) FROM sign_ins", sql"SELECT count(*) FROM links", sql"SELECT count(*) FROM passkeys", sql"SELECT count(*) FROM identities", sql"SELECT count(*) FROM homes", sql"SELECT count(*) FROM invitations WHERE used_by IS NOT NULL"] {
+            assert q.scalar<i64>()? == 0
+        }
+        assert sql"SELECT count(*) FROM invitations".scalar<i64>()? == 1
+        assert leftovers()? == [Leftover { user: till, keep: true }]
+        forgotten(till)?
+        assert leftovers()?.is_empty()
+        // The address and the username are free.
+        has_account(s.eva, "till")?
+        let eva = s.eva.user
+        s.world.act<()>(.None) { mut w => w.put_person(model.User { id: eva, name: "Till", username: "till" })? }?
+    }
+}
+
+test "ACC-122 operators and shut accounts are never deleted as unused, and at most fifty go in an hour" {
+    provide { std.sys.Clock.Test, srv.live.Dice, std.sys.MemFs, sql.sqlite.Memory, store.Single } {
+        let s = srv.live.Stage.open([tables()])?
+        s.world.settings.accounts.unused_days = 365
+        s.world.settings.operators = ["till@example.org"].to_vec()
+        has_account(s.till, "till")?
+        has_account(s.rafi, "rafi")?
+        bar(mut s.world, s.rafi.user, "", .None)?
+        for i in 0..70 {
+            let id: model.Id<model.User> = s.world.new_id()
+            s.world.act<()>(.None) { mut w => w.put_person(model.User { id, name: "x", username: "x$i" })? }?
+            has_account(srv.live.Actor { user: id, sign_in: s.till.sign_in }, "x$i")?
+        }
+        std.sys.Clock.Test.advance(std.time.millis(400 * srv.live.DAY_MS))
+        // Without mail nobody can be warned, and the notice is as long all the same.
+        s.world.act<()>(.None) { mut w => tick(mut w)? }?
+        assert accounts_left()? == 72
+        std.sys.Clock.Test.advance(std.time.millis(30 * srv.live.DAY_MS))
+        for _ in 0..3 { s.world.act<()>(.None) { mut w => tick(mut w)? }? }
+        assert accounts_left()? == 22
+        std.sys.Clock.Test.advance(std.time.millis(srv.live.HOUR_MS))
+        s.world.act<()>(.None) { mut w => tick(mut w)? }?
+        assert accounts_left()? == 2
+    }
+}
+
+priv fn accounts_left() -> i64 needs { sql.Db } fails { sql.Error } { sql"SELECT count(*) FROM accounts".scalar<i64>()? }

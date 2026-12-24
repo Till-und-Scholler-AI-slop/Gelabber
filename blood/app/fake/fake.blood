@@ -73,6 +73,14 @@ pub struct Fake {
     hold_uploads: bool = false
     /// Every command that changes something is refused with this.
     refuse: Option<model.Refusal> = .None
+    /// What the card for people who are not signed in shows.
+    door: model.Door.Sight = model.Door.Sight { passkeys: true }
+    /// What the next requests around signing in get instead of the usual answer.
+    door_says: Vec<model.Door.Reply> = []
+    /// They are refused with this.
+    door_no: Option<model.Refusal> = .None
+    /// The page "Sicherheit" of whoever looks.
+    security: Option<model.Account.Security> = .None
     /// The version this server says it has.
     release: str = ""
     /// What the desktop program was asked for. A test takes them out.
@@ -114,7 +122,7 @@ pub fn Fake.add_person(mut f: Fake, name: str, username: str) -> model.Id<model.
     id
 }
 
-fn Fake.user(f: Fake, id: model.Id<model.User>) -> model.User {
+pub fn Fake.user(f: Fake, id: model.Id<model.User>) -> model.User {
     for p in f.people { if p.user.id == id { return p.user.clone() } }
     model.User { id, name: "?", username: "?" }
 }
@@ -350,6 +358,11 @@ fn no(status: i64, r: model.Refusal) -> (i64, str) { (status, std.json.encode(r)
 
 fn Fake.http(mut f: Fake, path: str, body: str) -> (i64, str) {
     if !f.up { return (0, "") }
+    let look = path.starts_with("/api/door") && (try std.json.decode<model.Door.Ask>(body)) is .Ok(.Look)
+    if !look && path != "/api/sign-out" && f.door_says.try_remove(0) is .Some(r) { return (200, std.json.encode(r)) }
+    if !look && path != "/api/sign-out" && f.door_no is .Some(r) { return no(403, r) }
+    // What the card does with real answers is played in `app/real`.
+    if path.starts_with("/api/door") { return if look { (200, std.json.encode(model.Door.Reply.Sight(f.door.clone()))) } else { no(400, .Broken) } }
     if path == "/api/sign-out" {
         f.me = .None
         f.cut(true)
@@ -360,7 +373,7 @@ fn Fake.http(mut f: Fake, path: str, body: str) -> (i64, str) {
         for p in f.people {
             if p.email == model.Account.plain_email(form.email) && p.password == form.password {
                 f.me = .Some(p.user.id)
-                return (200, "{\"id\":${p.user.id.n}}")
+                return (200, std.json.encode(model.Door.Reply.In { id: p.user.id }))
             }
         }
         return no(401, .Bad { field: .Password, why: .Wrong })
@@ -378,7 +391,7 @@ fn Fake.http(mut f: Fake, path: str, body: str) -> (i64, str) {
         f.people[last].email = move email
         f.people[last].password = form.password.clone()
         f.me = .Some(id)
-        return (201, "{\"id\":${id.n}}")
+        return (201, std.json.encode(model.Door.Reply.In { id }))
     }
     (404, "")
 }
@@ -470,6 +483,8 @@ fn Fake.act(mut f: Fake, c: model.Command) -> model.Reply fails { model.Refusal 
             f.tell(.Account(.Changed(f.user(me))))
             .Done
         }
+        .Account(.Look) => if f.security is .Some(x) { .Account(.Security(x.clone())) } else { fail .Broken }
+        .Account(.CodesAfresh { .. }) => .Account(.Codes(["Q7ZM-4KPX-2RTC-9DHV", "M3XW-8JNB-6QLF-5SGA", "T9RK-2VCH-7PMD-3XWQ", "H4LJ-6ZTN-8BKS-2RFM", "W8PC-3GQX-5VHD-7JTL", "B2FN-9MSR-4XLK-6CZP", "D6VT-7HWG-3NQJ-8KBX", "X5SM-2LRP-9CFT-4GHN", "J7KQ-5BDZ-6WMV-3TPS", "R3HG-8XNC-2JLT-9QFW"]))
         .Account(_) => fail .Broken
         .Server(.Create { name, .. }) => {
             model.check_line(.Name, name, model.SERVER_NAME_MOST)?
