@@ -1,0 +1,62 @@
+/// What the client announces to the person: a card in the window, the program's sound, a notice of the
+/// system. Every subject tells what happened; `app.notify` decides whether and how the person hears of it.
+namespace app.base
+
+@derive(Eq, Show)
+pub struct Tell {
+    kind: model.Notify.Kind
+    /// What it is about. The next one about the same is counted in or takes its place.
+    tag: str
+    title: str
+    /// The channel and its server. Empty for a direct conversation.
+    place: str = ""
+    text: str = ""
+    /// All that is said while the person hides contents: who, and neither what nor where.
+    hidden: str
+    /// Where a click leads.
+    path: str
+    /// Whose picture stands beside it.
+    user: Option<model.Id<model.User>> = .None
+    made_ms: i64
+    /// It is for this person in particular: it stays longer and has a sound.
+    direct: bool = false
+    hold_ms: i64 = HOLD_MS
+}
+
+pub const HOLD_MS: i64 = 6000
+/// A mention, a reminder, a changed event.
+pub const HOLD_LONG_MS: i64 = 12_000
+
+/// Something happened that the person may want to hear of.
+pub fn Core.tell(mut c: Core, move t: Tell) { c.news.push(.Tell(move t)) }
+
+/// What the system lets the program show.
+@derive(Copy, Eq, Show, std.Json)
+pub enum May {
+    Yes
+    /// The person has to allow it first.
+    Ask
+    /// They or the browser refused.
+    Blocked
+    /// Only an address with HTTPS gets them.
+    Insecure
+    /// On an iPhone only the installed app gets them.
+    Install
+    /// The system has nothing for it.
+    No
+}
+
+/// A notice of the system. One with the same `tag` takes the place of the one before.
+@derive(Eq, Show, std.Json)
+pub struct Banner {
+    tag: str
+    title: str
+    text: str
+    path: str
+    /// The address of a picture, or empty.
+    picture: str = ""
+    /// How loud the program's own sound is with it, 0 for none.
+    percent: u32 = 0
+    /// The system makes no sound of its own with it.
+    quiet: bool = false
+}

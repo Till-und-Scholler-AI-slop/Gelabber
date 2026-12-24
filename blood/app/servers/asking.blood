@@ -172,7 +172,7 @@ fn draw_mine(c: app.base.Core, mut b: view.Build<Msg>) {
         b.el(.Col, "state") { mut b => kit.message(mut b, "inbox", c.t(lang.joining.NONE_MINE), c.t(lang.joining.NONE_MINE_TEXT)) }
         return
     }
-    b.enter(view.Node { kind: .List, look: "cards", label: c.t(lang.joining.MINE) })
+    b.enter(view.Node { kind: .List, look: "card-list", label: c.t(lang.joining.MINE) })
     for a in c.joins.asked {
         b.enter(view.Node { kind: .Item, look: "join-row", key: a.id.n.to_u64() })
         kit.avatar(mut b, a.name, a.server.n, 40)
@@ -238,7 +238,7 @@ fn draw_links(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
         b.words(.Para, "dialog-text", c.t(lang.joining.NO_INVITES))
         return
     }
-    b.enter(view.Node { kind: .List, look: "cards", label: c.t(lang.joining.INVITES) })
+    b.enter(view.Node { kind: .List, look: "card-list", label: c.t(lang.joining.INVITES) })
     for i in s.desk.invites {
         b.enter(view.Node { kind: .Item, look: "join-row", key: view.key_of(i.code) })
         kit.avatar(mut b, i.maker.name, i.maker.id.n, 32)

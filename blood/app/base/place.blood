@@ -92,15 +92,17 @@ pub enum Side {
     Chat
 }
 
-/// A whole address. `mark` is what stood behind `#`.
+/// A whole address. `mark` is what stood behind `#`. `message` is the one to show in the conversation; it
+/// comes from outside, as in a notice of the system, and does not stay in the address.
 @derive(Eq, Show)
-pub struct Address { place: Place, side: Option<Side> = .None, mark: str = "" }
+pub struct Address { place: Place, side: Option<Side> = .None, mark: str = "", message: Option<model.Id<model.Message>> = .None }
 
 pub fn Address.of(path: str) -> Address {
     let (rest, mark) = cut(path, "#")
     let (way, query) = cut(rest, "?")
     let side: Option<Side> = .None
     let (find, tongue, theme) = ("", "", "")
+    let message: Option<model.Id<model.Message>> = .None
     for q in query.split("&") {
         let (key, value) = cut(q, "=")
         match key {
@@ -108,11 +110,12 @@ pub fn Address.of(path: str) -> Address {
             "find" => find = words(value)
             "language" => tongue = words(value)
             "topic" => theme = words(value)
+            "m" => { if number(value) > 0 { message = .Some(model.Id<model.Message> { n: number(value) }) } }
             _ => {}
         }
     }
     let place: Place = match place_of(way) { .Discover { .. } => .Discover { find, tongue, theme }, other => other }
-    Address { place, side, mark }
+    Address { place, side, mark, message }
 }
 
 /// What stands before the first `at` in `s`, and after it.

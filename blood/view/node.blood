@@ -82,18 +82,21 @@ pub enum Event {
     Walk, Take
     /// A plain key on a row that has the focus, such as `e` or `Delete`.
     Key
+    /// The pointer or the focus came onto the node or into it (`1`), or left it (`0`).
+    Stay
 }
 
 /// The events by the number a host sends.
-pub const EVENTS: [Event; 21] = [
+pub const EVENTS: [Event; 22] = [
     .Press, .Input, .Submit, .Context, .Files, .Dismiss, .Older, .Newer, .Cancel, .Settle
     .Drop, .Nudge, .SwipeLeft, .SwipeRight, .SwipeEdge, .Twice, .Hold, .Free, .Walk, .Take, .Key
+    .Stay
 ]
 
 pub fn Event.bit(e: Event) -> u32 {
     match e {
         .Press => 1, .Input => 2, .Submit => 4, .Context => 8, .Files => 16, .Dismiss => 32, .Older => 64, .Newer => 128, .Cancel => 256, .Settle => 512
-        .Drop => 1024, .Nudge => 2048, .SwipeLeft => 4096, .SwipeRight => 8192, .SwipeEdge => 16384, .Twice => 32768, .Hold => 65536, .Free => 131072, .Walk => 262144, .Take => 524288, .Key => 1048576
+        .Drop => 1024, .Nudge => 2048, .SwipeLeft => 4096, .SwipeRight => 8192, .SwipeEdge => 16384, .Twice => 32768, .Hold => 65536, .Free => 131072, .Walk => 262144, .Take => 524288, .Key => 1048576, .Stay => 2097152
     }
 }
 
