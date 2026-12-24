@@ -11,6 +11,7 @@ pub struct State {
     moderation: app.moderation.State = app.moderation.State {}
     reports: app.reports.State = app.reports.State {}
     notify: app.notify.State = app.notify.State {}
+    search: app.search.State = app.search.State {}
     parts: app.parts.State = app.parts.State {}
     desktop: app.desktop.State = app.desktop.State {}
     settings: app.settings.State = app.settings.State {}
@@ -31,6 +32,7 @@ pub enum Msg {
     Moderation(app.moderation.Msg)
     Reports(app.reports.Msg)
     Notify(app.notify.Msg)
+    Search(app.search.Msg)
     Parts(app.parts.Msg)
     Desktop(app.desktop.Msg)
     Settings(app.settings.Msg)
@@ -82,6 +84,7 @@ impl view.Typed for Msg {
             .Moderation(x) => .Moderation(view.Typed.with_text(move x, text))
             .Reports(x) => .Reports(view.Typed.with_text(move x, text))
             .Notify(x) => .Notify(view.Typed.with_text(move x, text))
+            .Search(x) => .Search(view.Typed.with_text(move x, text))
             .Parts(x) => .Parts(view.Typed.with_text(move x, text))
             .Desktop(x) => .Desktop(view.Typed.with_text(move x, text))
             .Settings(x) => .Settings(view.Typed.with_text(move x, text))
@@ -107,6 +110,7 @@ pub fn update(mut s: State, move m: Msg) {
         .Moderation(x) => app.moderation.update(mut s.moderation, move x, mut s.core)
         .Reports(x) => app.reports.update(mut s.reports, move x, mut s.core)
         .Notify(x) => app.notify.update(mut s.notify, move x, mut s.core)
+        .Search(x) => app.search.update(mut s.search, move x, mut s.core)
         .Parts(x) => app.parts.update(mut s.parts, move x, mut s.core)
         .Desktop(x) => app.desktop.update(mut s.desktop, move x, mut s.core)
         .Settings(x) => app.settings.update(mut s.settings, move x, mut s.core)
@@ -160,6 +164,7 @@ pub fn hear(mut s: State) {
             app.servers.hear(mut s.servers, n, mut s.core)
             app.messages.hear(mut s.messages, n, mut s.core)
             app.notify.hear(mut s.notify, n, mut s.core)
+            app.search.hear(mut s.search, n, mut s.core)
             app.desktop.hear(mut s.desktop, n, mut s.core)
             app.roles.hear(mut s.roles, n, mut s.core)
             app.moderation.hear(mut s.moderation, n, mut s.core)
@@ -248,6 +253,7 @@ pub fn shortcuts(s: State) -> Vec<app.base.Short<Msg>> {
     let out = own_shortcuts(s)
     for x in app.settings.shortcuts(s.settings, s.core) { out.push(app.base.Short<Msg> { key: x.key.clone(), what: x.what.clone(), msg: .Settings(x.msg.clone()), anywhere: x.anywhere }) }
     for x in app.notify.shortcuts(s.notify, s.core) { out.push(app.base.Short<Msg> { key: x.key.clone(), what: x.what.clone(), msg: .Notify(x.msg.clone()), anywhere: x.anywhere }) }
+    for x in app.search.shortcuts(s.search, s.core) { out.push(app.base.Short<Msg> { key: x.key.clone(), what: x.what.clone(), msg: .Search(x.msg.clone()), anywhere: x.anywhere }) }
     for x in app.parts.shortcuts(s.parts, s.core) { out.push(app.base.Short<Msg> { key: x.key.clone(), what: x.what.clone(), msg: .Parts(x.msg.clone()), anywhere: x.anywhere }) }
     out
 }
@@ -277,6 +283,8 @@ pub fn looks() -> Vec<kit.Look> {
     for l in app.moderation.looks() { out.push(l.clone()) }
     for l in app.reports.looks() { out.push(l.clone()) }
     for l in app.notify.looks() { out.push(l.clone()) }
+    for l in app.search.looks() { out.push(l.clone()) }
+    for l in app.hits.looks() { out.push(l.clone()) }
     for l in app.parts.looks() { out.push(l.clone()) }
     for l in app.settings.looks() { out.push(l.clone()) }
     for l in app.contact.looks() { out.push(l.clone()) }

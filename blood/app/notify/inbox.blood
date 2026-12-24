@@ -7,8 +7,6 @@ pub enum InboxTab { Unread, Mentions }
 /// Rooms of one question, and the lines that the server sends of each.
 const PEEK_ROOMS: u64 = 20
 const LINES: u64 = 3
-/// A hit shows this much of a message.
-const HIT_MOST: u64 = 240
 
 pub struct Inbox {
     tab: InboxTab = .Unread
@@ -203,7 +201,7 @@ fn unread_tab(s: Inbox, c: app.base.Core, mut b: view.Build<Msg>) {
             kit.button(mut b, kit.Button { label: lang.notify.read_place(c.language, place), tone: .Bare, icon: "check", words: false, small: true }, Msg.Read(.Room(r.id)))
         }
         if s.lines.get_view(r.id) is .Some(lines) {
-            for m in lines.view_of() { hit(mut b, c, m, "", Msg.Inbox(.Message { room: r.id, id: m.id })) }
+            for m in lines.view_of() { app.hits.row(mut b, c, app.hits.Line.of(c, m, ""), Msg.Inbox(.Message { room: r.id, id: m.id })) }
         } else { kit.skeleton(mut b, 1, false) }
         b.leave()
     }
@@ -221,24 +219,7 @@ fn mentions_tab(s: Inbox, c: app.base.Core, mut b: view.Build<Msg>) {
         return
     }
     b.enter(view.Node { kind: .Col, look: "inbox", key: 2 })
-    for m in s.mentions { hit(mut b, c, m, c.place_of(m.room), Msg.Inbox(.Message { room: m.room, id: m.id })) }
+    for m in s.mentions { app.hits.row(mut b, c, app.hits.Line.of(c, m, c.place_of(m.room)), Msg.Inbox(.Message { room: m.room, id: m.id })) }
     if s.older { kit.button(mut b, kit.Button { label: c.t(lang.notify.OLDER), flags: if s.loading { view.BUSY } else { 0 } }, Msg.Inbox(.Older)) }
-    b.leave()
-}
-
-/// A message in a list of the side pane: who, when, where and how it begins. A press opens it.
-pub fn hit<Msg: std.Storable>(mut b: view.Build<Msg>, c: app.base.Core, m: model.Message, place: str, move open: Msg) {
-    let server: Option<model.Id<model.Server>> = match c.room_at(m.room) { .Some(r) => r.server, .None => .None }
-    let (who, when, text) = (c.person_in(server, m.author), c.soon(m.made_ms), mark.cut_line(c.line_of(m), HIT_MOST))
-    let on = b.on(.Press, move open)
-    b.enter(view.Node { kind: .Button, look: "hit", key: view.mix(m.id.n.to_u64(), 13) | 1, label: if place.is_empty() { "$who, $when: $text" } else { "$who, $place, $when: $text" }, on: [on] })
-    b.enter(view.Node { kind: .Row, look: "hit-head" })
-    b.words(.Para, "hit-name", who)
-    b.enter(view.Node { kind: .Time, look: "message-time", label: lang.Moment.at(m.made_ms, c.zone_min).full(c.language) })
-    b.run(when)
-    b.leave()
-    b.leave()
-    if !place.is_empty() { b.words(.Para, "hit-place", place) }
-    b.words(.Para, "hit-text", text)
     b.leave()
 }

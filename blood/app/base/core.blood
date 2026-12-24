@@ -54,6 +54,8 @@ pub enum News {
     /// draft does it for its own.
     Store
     Discard
+    /// Somebody wants to see what this person wrote on the server.
+    MessagesOf { server: model.Id<model.Server>, user: model.Id<model.User> }
     /// Somebody wants to report this to the operator, or with `flag` show it to the moderators.
     Report { about: model.Report.About, flag: bool }
     SignedOut
@@ -233,6 +235,14 @@ pub fn Core.bring(mut c: Core, list: u64, row: u64) { c.wants.push(.Row { list, 
 
 /// Tells a screen reader what others see happen.
 pub fn Core.announce(mut c: Core, move text: str) { c.fx.push(.Announce { text: move text, now: false }) }
+
+/// Opens the search of the server for everything that somebody wrote there. The one who asks has it checked
+/// that the person may moderate.
+pub fn Core.messages_of(mut c: Core, server: model.Id<model.Server>, user: model.Id<model.User>) {
+    if c.server != .Some(server) || c.place.is_settings() { c.open_server(server) }
+    c.open_side(.Search)
+    c.news.push(.MessagesOf { server, user })
+}
 
 /// Opens the dialog that reports something to the operator, or shows a message to the moderators.
 pub fn Core.report(mut c: Core, move about: model.Report.About, flag: bool) { c.news.push(.Report { about: move about, flag }) }
