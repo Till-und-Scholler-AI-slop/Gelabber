@@ -37,12 +37,13 @@ struct Tile {
     second: i64
     fastest: i64
     asked_at: i64
+    ails: Ails
 }
 
 fn Tile.new(seat: u16, source: media.wire.Source, size: media.wire.Size) -> Tile {
     Tile {
         seat, source, size, small: Track {}, large: Track {}, shown: .None, codec: .None, newest: 0, began: 0, lacks: .None
-        slowest: std.i64.MIN, slowest_before: std.i64.MIN, second: 0, fastest: std.i64.MAX, asked_at: 0
+        slowest: std.i64.MIN, slowest_before: std.i64.MIN, second: 0, fastest: std.i64.MAX, asked_at: 0, ails: Ails {}
     }
 }
 

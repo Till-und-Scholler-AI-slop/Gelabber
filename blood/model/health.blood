@@ -5,9 +5,19 @@ namespace model
 pub const CALL_MEASURED_EVERY_MS: i64 = 2_000
 /// And so often the pictures alone, while somebody reads their numbers.
 pub const CALL_PICTURES_EVERY_MS: i64 = 1_000
+/// And so often the pictures alone, while somebody reads their numbers.
+pub const CALL_PICTURES_EVERY_MS: i64 = 1_000
 
 @derive(Copy, Eq, Show, std.Json)
 pub enum Call.Stream { Voice, LiveSound, Camera, CameraSmall, Live, LiveSmall }
+
+/// What keeps a Live from being as good as it was meant.
+@derive(Copy, Eq, Show, std.Json)
+pub enum Call.Limit { Device, Line }
+
+/// Whose Live that is, 0 for our own. For the Live of somebody else it is our own line that is too weak.
+@derive(Copy, Eq, Show, std.Json)
+pub struct Call.Limited { seat: u16, by: Call.Limit }
 
 /// How sound and pictures travel.
 @derive(Copy, Eq, Show, std.Json)
@@ -23,6 +33,8 @@ pub struct Call.Flow {
     stream: Call.Stream
     /// Whose it is, `.None` for our own.
     user: Option<Id<User>> = .None
+    /// The number of their seat, 0 for our own.
+    seat: u16 = 0
     /// The number of their seat, 0 for our own.
     seat: u16 = 0
     codec: str = ""
