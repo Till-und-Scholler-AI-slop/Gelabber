@@ -1,0 +1,52 @@
+/// Reports as the operators work through them. Whether somebody is an operator is not asked here;
+/// `srv.operator` does that before.
+namespace srv.reports
+
+/// The id of the last report, 0 without one.
+pub fn newest() -> i64 needs { sql.Db } fails { sql.Error } { sql"SELECT id FROM reports ORDER BY id DESC LIMIT 1".scalar_opt<i64>()? ?? 0 }
+
+pub fn count_reports() -> i64 needs { sql.Db } fails { sql.Error } { sql"SELECT COUNT(*) FROM reports INDEXED BY reports_open WHERE done_ms IS NULL".scalar<i64>()? }
+
+/// How many came after this id.
+pub fn came_after(id: i64) -> i64 needs { sql.Db } fails { sql.Error } { sql"SELECT COUNT(*) FROM reports WHERE id > $id".scalar<i64>()? }
+
+/// The open reports about a server, the oldest first.
+pub fn open_about(server: model.Id<model.Server>) -> Vec<model.Id<model.Report>> needs { sql.Db } fails { sql.Error } {
+    store.ids<model.Report>(sql"SELECT id FROM reports INDEXED BY reports_open WHERE kind = 'server' AND target = $server AND done_ms IS NULL ORDER BY id")?
+}
+
+/// The servers with open reports about them.
+pub fn reported() -> Set<model.Id<model.Server>> needs { sql.Db } fails { sql.Error } {
+    let out: Set<model.Id<model.Server>> = Set.new()
+    for id in store.ids<model.Server>(sql"SELECT target AS id FROM reports INDEXED BY reports_open WHERE done_ms IS NULL AND kind = 'server'")? { let _ = out.insert(id) }
+    out
+}
+
+/// One page, and one more if others follow. The open ones from old to new, the closed ones from new to old.
+pub fn some_reports(done: bool, about: Option<model.Id<model.Server>>, skip: i64, most: i64) -> Vec<model.Id<model.Report>> needs { sql.Db } fails { sql.Error } {
+    match (done, about) {
+        (false, .None) => store.ids<model.Report>(sql"SELECT id FROM reports INDEXED BY reports_open WHERE done_ms IS NULL ORDER BY id LIMIT $most OFFSET $skip")?
+        (true, .None) => store.ids<model.Report>(sql"SELECT id FROM reports INDEXED BY reports_done WHERE done_ms > 0 ORDER BY done_ms DESC LIMIT $most OFFSET $skip")?
+        (false, .Some(s)) => store.ids<model.Report>(sql"SELECT id FROM reports INDEXED BY reports_open WHERE kind = 'server' AND target = $s AND done_ms IS NULL ORDER BY id LIMIT $most OFFSET $skip")?
+        (true, .Some(s)) => store.ids<model.Report>(sql"SELECT id FROM reports INDEXED BY reports_about WHERE kind = 'server' AND target = $s AND done_ms > 0 ORDER BY done_ms DESC LIMIT $most OFFSET $skip")?
+    }
+}
+
+@derive(sql.Row)
+priv struct Told { by: model.Id<model.User>, about: str, reason: str, details: str, seen: str, done_ms: Option<i64>, done_by: Option<model.Id<model.User>>, acted: bool, note: str }
+
+pub fn report_at(w: srv.live.World, id: model.Id<model.Report>) -> Option<model.Operator.Report> needs { sql.Db } fails { sql.Error } {
+    let .Some(r) = sql"SELECT by, about, reason, details, seen, done_ms, done_by, acted, note FROM reports WHERE id = $id".query_opt<Told>()? else { return .None }
+    let about: model.Report.About = read(r.about)?
+    let there = match about {
+        .Server(s) => w.servers.contains(s)
+        .Message(m) => srv.post.find(m)?.is_some()
+        .Person { user, .. } => w.people.get_view(user) is .Some(u) && u.state != .Gone
+    }
+    let done: Option<model.Operator.Closed> = .None
+    if r.done_ms is .Some(at_ms) { done = .Some(model.Operator.Closed { at_ms, by: if r.done_by is .Some(u) { srv.accounts.email_of(u)? ?? "" } else { "" }, acted: r.acted, note: r.note.clone() }) }
+    .Some(model.Operator.Report {
+        id, by: w.people.get_cloned(r.by) ?? model.User { id: r.by, name: "", username: "", state: .Gone }, by_email: srv.accounts.email_of(r.by)? ?? "", about, reason: read(r.reason)?, details: r.details.clone(), seen: read(r.seen)?
+        at_ms: id.made_ms(), there, done
+    })
+}

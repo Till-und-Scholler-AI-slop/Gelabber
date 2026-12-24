@@ -82,9 +82,10 @@ test "OPS-076 the numbers count requests, for programs inside the network only" 
             for _ in 0..3 { let _ = ask(mut e, mut w, "GET", "/api/gone", "", "", [])? }
             let seen = ask(mut e, mut w, "GET", "/metrics", "", "", [])?
             assert seen.status == 200
-            for line in ["gelabber_http_requests_total{method=\"GET\",status=\"404\"} 3", "gelabber_http_request_duration_seconds_count 3", "gelabber_http_request_duration_seconds_bucket{le=\"+Inf\"} 3", "gelabber_live_connections 0"] {
+            for line in ["gelabber_http_requests_total{method=\"GET\",status=\"404\"} 3", "gelabber_http_request_duration_seconds_count 3", "gelabber_http_request_duration_seconds_bucket{le=\"+Inf\"} 3", "gelabber_live_connections 0", "gelabber_calls 0", "gelabber_call_people 0", "gelabber_uploads_bytes 0"] {
                 assert seen.text().lines().contains(line)
             }
+            assert seen.text().lines().any({ l => l.starts_with("gelabber_database_bytes ") && l.len() > 28 })
             // A proxy names whom it speaks for, or asks under the public name.
             assert ask(mut e, mut w, "GET", "/metrics", "", "X-Forwarded-For: 203.0.113.9\r\n", [])?.status == 404
             w.talk.write(std.bytes.of_str("GET /metrics HTTP/1.1\r\nHost: chat.example.org\r\n\r\n"))

@@ -9,6 +9,17 @@ pub struct State {
     notice: Notice = Notice {}
     config: Config = Config {}
     work: Work = Work {}
+    /// What stands in the search field. The address takes it a moment later.
+    typed: str = ""
+    accounts: List<model.Operator.Account> = new_list<model.Operator.Account>()
+    account: Option<model.Operator.AccountCard> = .None
+    servers: List<model.Operator.Server> = new_list<model.Operator.Server>()
+    server: Option<model.Operator.Server> = .None
+    reports: List<model.Operator.Report> = new_list<model.Operator.Report>()
+    report: Option<model.Operator.Report> = .None
+    invitations: List<model.Invitation> = new_list<model.Invitation>()
+    inviting: Inviting = Inviting {}
+    step: Step = Step {}
 }
 
 @derive(Eq, Show)
@@ -28,8 +39,25 @@ pub enum Msg {
     List
     Reply { text: str }
     Answer
-    Finish(bool)
+    Mark(bool)
     Delete
+    /// Of the open list: its filter, a search, and an entry.
+    Which(u64)
+    Typed { text: str }
+    Entry(i64)
+    /// An entry of any section.
+    Visit { section: str, id: i64 }
+    ReportsAbout(model.Id<model.Server>)
+    Talk { room: model.Id<model.Room>, message: model.Id<model.Message> }
+    /// What happens without a dialog.
+    Do(model.Operator.Command)
+    Begin(Act)
+    Change(Change)
+    Finish
+    Quit
+    Invite(Invite)
+    Mails
+    Badge
 }
 
 impl view.Typed for Msg {
@@ -38,6 +66,9 @@ impl view.Typed for Msg {
             .Notice { of, .. } => .Notice { of, text: text.clone() }
             .Set { of, .. } => .Set { of, text: text.clone() }
             .Reply { .. } => .Reply { text: text.clone() }
+            .Typed { .. } => .Typed { text: text.clone() }
+            .Change(x) => .Change(x.with_text(text))
+            .Invite(x) => .Invite(x.with_text(text))
             other => other
         }
     }
@@ -72,17 +103,49 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
             load(mut s, mut c)
         }
         .Skip(skip) => {
-            s.work.skip = skip
+            match at(c).0 {
+                "accounts" => s.accounts.skip = skip
+                "servers" => s.servers.skip = skip
+                "reports" => s.reports.skip = skip
+                "invitations" => s.invitations.skip = skip
+                _ => s.work.skip = skip
+            }
             load(mut s, mut c)
         }
+        .Which(i) => {
+            match at(c).0 {
+                "accounts" => s.accounts = List { which: i }
+                "servers" => s.servers = List { which: i }
+                "reports" => s.reports = List { which: i }
+                _ => s.invitations = List { which: i }
+            }
+            load(mut s, mut c)
+        }
+        .Typed { text } => {
+            let now = text.is_empty()
+            s.typed = move text
+            if now { c.search("") } else { c.fx.push(.After { tag: FIND.clone(), ms: FIND_MS }) }
+        }
+        .Entry(id) => c.go(.Settings { of: .Operator, section: "${at(c).0}-$id" })
+        .Visit { section, id } => c.go(.Settings { of: .Operator, section: "$section-$id" })
+        .ReportsAbout(id) => c.visit("/operator/reports?find=${id.n}")
+        .Talk { room, message } => c.open_message(room, message)
+        .Do(cmd) => ask(mut c, move cmd)
+        .Begin(act) => begin(mut s, act, mut c)
+        .Change(x) => change(mut s, x, mut c)
+        .Finish => do_step(mut s, mut c)
+        .Quit => s.step = Step {}
+        .Invite(x) => invite(mut s, x, mut c)
+        .Mails => { if c.operator is .Some(o) { ask(mut c, .Choose(model.Operator.Choices { report_mail: !o.choices.report_mail, ..o.choices })) } }
+        .Badge => { if c.operator is .Some(o) { ask(mut c, .Choose(model.Operator.Choices { badge: !o.choices.badge, ..o.choices })) } }
         .Open(id) => c.go(.Settings { of: .Operator, section: "feedback-${id.n}" })
-        .List => c.back_to(.Settings { of: .Operator, section: "feedback" })
+        .List => c.back_to(.Settings { of: .Operator, section: at(c).0 })
         .Reply { text } => {
             s.work.reply = move text
             s.work.wrong = .None
         }
         .Answer => answer(mut s.work, mut c)
-        .Finish(done) => { if s.work.entry is .Some(e) { ask(mut c, .Feedback(.Finish { id: e.id, done })) } }
+        .Mark(done) => { if s.work.entry is .Some(e) { ask(mut c, .Feedback(.Finish { id: e.id, done })) } }
         .Delete => { if s.work.entry is .Some(e) { ask(mut c, .Feedback(.Delete { id: e.id })) } }
     }
 }
@@ -104,13 +167,55 @@ fn load(mut s: State, mut c: app.base.Core) {
             if s.work.entry is .Some(e) && e.id != id { s.work.leave() }
             ask(mut c, .Feedback(.Open { id }))
         }
+        "accounts" => {
+            let id = model.Id<model.User> { n: entry }
+            if entry == 0 { ask(mut c, .Accounts { find: c.find.trim(), which: model.OPERATOR_WHICH[s.accounts.which], skip: s.accounts.skip }) } else {
+                if s.account is .Some(x) && x.account.user.id != id { s.account = .None }
+                ask(mut c, .Account { id })
+            }
+        }
+        "servers" => {
+            let id = model.Id<model.Server> { n: entry }
+            if entry == 0 { ask(mut c, .Servers { find: c.find.trim(), which: model.OPERATOR_SERVERS[s.servers.which], skip: s.servers.skip }) } else {
+                if s.server is .Some(x) && x.server != id { s.server = .None }
+                ask(mut c, .Server { id })
+            }
+        }
+        "reports" => {
+            let id = model.Id<model.Report> { n: entry }
+            if entry == 0 { ask(mut c, .Reports { done: s.reports.which == 1, about: about(c), skip: s.reports.skip }) } else {
+                if s.report is .Some(x) && x.id != id { s.report = .None }
+                ask(mut c, .Report { id })
+            }
+        }
+        "invitations" => ask(mut c, .Invitations { which: model.OPERATOR_INVITATIONS[s.invitations.which], skip: s.invitations.skip })
         _ => {}
     }
 }
 
 pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
     match news {
-        .Started | .Went => load(mut s, mut c)
+        .Started => load(mut s, mut c)
+        .Went => {
+            s.step = Step {}
+            // Another search starts at the first page.
+            if s.typed.trim() != c.find {
+                s.typed = c.find.clone()
+                s.accounts.skip = 0
+                s.servers.skip = 0
+                s.reports.skip = 0
+            }
+            load(mut s, mut c)
+        }
+        .Timer { tag } => {
+            if tag == FIND && at(c).1 == 0 && s.typed.trim() != c.find {
+                s.accounts.skip = 0
+                s.servers.skip = 0
+                c.search(s.typed.trim())
+            }
+            if tag == HEIRS { look_for_heirs(mut s, mut c) }
+        }
+        .Event(.Operator(.Reports(_))) => { if at(c).0 == "reports" { load(mut s, mut c) } }
         .Event(.Operator(.Feedback(_))) => { if at(c).0 == "feedback" { load(mut s, mut c) } }
         .Store => { if at(c).0 == "config" { s.config.store(mut c) } }
         .Discard => s.config.forget()
@@ -139,13 +244,67 @@ fn answered(mut s: State, cmd: model.Operator.Command, reply: model.Reply, mut c
             c.say(c.t(lang.operator.PUBLISHED))
         }
         .Feedback(w) => worked(mut s.work, w, reply, mut c)
-        _ => {}
+        _ => office(mut s, cmd, reply, mut c)
     }
 }
 
-fn refused(mut s: State, cmd: model.Operator.Command, no: model.Refusal, mut c: app.base.Core) {
+/// Answers about accounts, servers, invitations and reports.
+fn office(mut s: State, cmd: model.Operator.Command, reply: model.Reply, mut c: app.base.Core) {
+    match reply {
+        .Operator(.Accounts { rows, all }) => {
+            if cmd is .Accounts { find, which, skip } && find == c.find.trim() && which == model.OPERATOR_WHICH[s.accounts.which] && skip == s.accounts.skip && !take(mut s.accounts, rows, all, false) { load(mut s, mut c) }
+        }
+        .Operator(.Servers { rows, all }) => {
+            if cmd is .Servers { find, which, skip } && find == c.find.trim() && which == model.OPERATOR_SERVERS[s.servers.which] && skip == s.servers.skip && !take(mut s.servers, rows, all, false) { load(mut s, mut c) }
+        }
+        .Operator(.Invitations { rows, all }) => {
+            if cmd is .Invitations { which, skip } && which == model.OPERATOR_INVITATIONS[s.invitations.which] && skip == s.invitations.skip && !take(mut s.invitations, rows, all, false) { load(mut s, mut c) }
+        }
+        .Operator(.Reports { rows, all, more }) => {
+            if cmd is .Reports { done, about: of, skip } && done == (s.reports.which == 1) && of == about(c) && skip == s.reports.skip && !take(mut s.reports, rows, all, more) { load(mut s, mut c) }
+        }
+        .Operator(.Account(x)) => s.account = .Some(x.clone())
+        .Operator(.Server(x)) => s.server = .Some(x.clone())
+        .Operator(.Report(x)) => s.report = .Some(x.clone())
+        .Operator(.Heirs { people, all }) => { if cmd is .Heirs { server, find } { heirs_came(mut s, server, find, people, all) } }
+        _ => {}
+    }
     match cmd {
-        .Overview | .Settings | .Feedback(.List { .. } | .Open { .. }) => s.wrong = .Some(no.clone())
+        .MailConfirm { .. } => c.say(c.t(lang.operator.MAILED_AGAIN))
+        .Invite { .. } => {
+            s.inviting = Inviting {}
+            s.invitations = new_list<model.Invitation>()
+            load(mut s, mut c)
+        }
+        .Revoke { .. } => load(mut s, mut c)
+        .Write { .. } => {
+            c.say(c.t(lang.operator.WRITTEN))
+            load(mut s, mut c)
+        }
+        .HandOver { .. } => c.say(c.t(lang.operator.HANDED))
+        .Close { .. } => c.say(c.t(lang.operator.REPORT_CLOSED))
+        .Delete { .. } => {
+            s.account = .None
+            c.say(c.t(lang.operator.ACCOUNT_DELETED))
+            c.back_to(.Settings { of: .Operator, section: "accounts" })
+        }
+        _ => {}
+    }
+    if s.step.sent(cmd) { s.step = Step {} }
+}
+
+fn refused(mut s: State, cmd: model.Operator.Command, no: model.Refusal, mut c: app.base.Core) {
+    if s.step.sent(cmd) {
+        s.step.busy = false
+        s.step.wrong = .Some(no.clone())
+        return
+    }
+    match cmd {
+        .Invite { .. } => {
+            s.inviting.busy = false
+            s.inviting.wrong = .Some(no.clone())
+        }
+        .Accounts { .. } | .Account { .. } | .Servers { .. } | .Server { .. } | .Reports { .. } | .Report { .. } | .Invitations { .. } | .Overview | .Settings | .Feedback(.List { .. } | .Open { .. }) => s.wrong = .Some(no.clone())
         .Set { .. } => s.config.refused(no, mut c)
         .PutNotice(_) => {
             s.notice.busy = false
@@ -173,6 +332,10 @@ pub fn sections(c: app.base.Core, of: app.base.Area) -> Vec<app.base.Section> {
         app.base.Section { key: "overview", title: lang.operator.OVERVIEW, icon: "info", group: lang.operator.INSTANCE, rank: 100, holds: [lang.operator.ACCOUNTS, lang.operator.SERVERS, lang.operator.FILES] }
         app.base.Section { key: "notice", title: lang.operator.NOTICE, icon: "bell", group: lang.operator.INSTANCE, rank: 110 }
         app.base.Section { key: "config", title: lang.operator.CONFIG, icon: "settings", group: lang.operator.INSTANCE, rank: 120, holds: move holds }
+        app.base.Section { key: "accounts", title: lang.operator.ACCOUNTS, icon: "person", group: lang.operator.PEOPLE, rank: 200 }
+        app.base.Section { key: "servers", title: lang.operator.SERVERS, icon: "server", group: lang.operator.PEOPLE, rank: 210 }
+        app.base.Section { key: "invitations", title: lang.operator.INVITATIONS, icon: "link", group: lang.operator.PEOPLE, rank: 220 }
+        app.base.Section { key: "reports", title: lang.operator.REPORTS, icon: "flag", group: lang.operator.PEOPLE, rank: 230, count: o.waiting.reports }
         app.base.Section { key: "feedback", title: lang.contact.FEEDBACK, icon: "chat", group: lang.operator.PEOPLE, rank: 240, count: o.waiting.feedback }
     ]
 }

@@ -103,8 +103,13 @@ pub enum Server.Event {
     Gone { server: Id<Server>, user: Id<User> }
     /// All holds this person may know of, in place of the earlier ones.
     Holds { server: Id<Server>, holds: Vec<Hold> }
+    /// An operator blocked it, or lifted the block.
+    Blocked { server: Id<Server>, bar: Option<Bar> }
 }
+
+@derive(Eq, Show, std.Json)
+pub struct Server.Blocked { server: Id<Server>, bar: Bar }
 
 /// The people themselves are in `Account.Start`.
 @derive(Eq, Show, std.Json)
-pub struct Server.Start { servers: Vec<Server>, rooms: Vec<Room>, boards: Vec<Board> = [], members: Vec<Server.Members> = [] }
+pub struct Server.Start { servers: Vec<Server>, rooms: Vec<Room>, boards: Vec<Board> = [], members: Vec<Server.Members> = [], blocked: Vec<Server.Blocked> = [] }
