@@ -69,6 +69,8 @@ pub enum Msg {
     Edit(Change)
     Enlarge(model.Id<model.User>)
     Unlarge
+    /// Opens one's own profile for this server.
+    Here(model.Id<model.Server>)
     /// Goes to a server that both are on.
     Visit(model.Id<model.Server>)
 }
@@ -178,6 +180,11 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
         .Edit(x) => change(mut s.edit, move x, mut c)
         .Enlarge(id) => s.large = .Some(id)
         .Unlarge => s.large = .None
+        .Here(server) => {
+            s.edit.server = .Some(server)
+            s.edit.wrong = []
+            c.go(.Settings { of: .You, section: "profile" })
+        }
         .Visit(server) => c.go(.Server(server))
         .LetRequests => let_in(mut s, 0, model.LetIn { message_requests: !c.social.mine.let_in.message_requests, ..c.social.mine.let_in }, mut c)
         .LetFriends(n) => let_in(mut s, 2, model.LetIn { friends_from: LET_FRIENDS[n], ..c.social.mine.let_in }, mut c)

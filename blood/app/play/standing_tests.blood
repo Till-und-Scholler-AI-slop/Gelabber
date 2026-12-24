@@ -156,3 +156,21 @@ test "OPS-034 closing the dialog after a report blocks nobody" {
     p.press("Schließen")
     assert !p.app.s.core.social.blocks(p.fake.person("till")) && !p.has("Till blockieren")
 }
+
+test "APP-073 SRV-119 the menu of a server leads to one's own profile there, but not while looking at it as another role" {
+    for width in [1280i64, 390i64] {
+        let (p, roles) = standing("rafi", width)
+        let (me, sofa) = (p.fake.person("rafi"), p.sofa())
+        p.tell(.Went { path: "/s/${sofa.n}" })
+        p.press("Servermenü")
+        p.press("Dein Serverprofil")
+        assert p.has("Profil für: Sofa")
+        p.type_into("Anzeigename", "Käpt'n")
+        p.press("Speichern")
+        assert p.app.s.core.person_in(.Some(sofa), me) == "Käpt'n" && p.fake.user(me).name == "Rafi"
+        p.app.s.core.view_as(sofa, roles.moderation)
+        p.tell(.Went { path: "/s/${sofa.n}" })
+        p.press("Servermenü")
+        assert !p.has("Dein Serverprofil")
+    }
+}

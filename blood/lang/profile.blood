@@ -39,6 +39,7 @@ pub const OWN_HINT: lang.Text = lang.Text { de: "Sechs Zeichen wie 3366ff", en: 
 pub const PREVIEW: lang.Text = lang.Text { de: "So sehen dich andere", en: "How others see you" }
 pub const WHERE: lang.Text = lang.Text { de: "Profil für", en: "Profile for" }
 pub const EVERYWHERE: lang.Text = lang.Text { de: "Überall", en: "Everywhere" }
+pub const HERE_ROW: lang.Text = lang.Text { de: "Dein Serverprofil", en: "Your server profile" }
 pub const HERE_TEXT: lang.Text = lang.Text { de: "Was du leer lässt, kommt aus deinem Profil für überall.", en: "What you leave empty comes from your profile for everywhere." }
 pub const HERE: lang.Text = lang.Text { de: "Profil auf diesem Server", en: "Profile on this server" }
 pub const COMMON_SERVERS: lang.Text = lang.Text { de: "Gemeinsame Server", en: "Servers in common" }

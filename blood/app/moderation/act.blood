@@ -155,6 +155,12 @@ fn pausing(c: app.base.Core, p: Pausing, phone: bool, mut b: view.Build<Msg>) {
     }
 }
 
+/// Stops all joins of a server, or lets people in again.
+pub fn pause_row(c: app.base.Core, server: model.Id<model.Server>, mut b: view.Build<Msg>) {
+    if !c.can(server, .PauseJoins) { return }
+    if safety_of(c, server).is_paused(c.now_ms) { kit.menu_row(mut b, kit.Item { icon: "shield", label: c.t(lang.moderation.UNPAUSE) }, .Resume) } else { kit.menu_row(mut b, kit.Item { icon: "shield", label: "${c.t(lang.moderation.PAUSE)} …" }, .Pause) }
+}
+
 /// The strip while nobody can join, for those who can end it.
 pub fn draw_notice(c: app.base.Core, mut b: view.Build<Msg>) {
     let .Some(server) = c.server else { return }

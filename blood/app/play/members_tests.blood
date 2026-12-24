@@ -99,7 +99,7 @@ test "APP-038 a server with 5000 members mounts a few rows and draws only those 
     p.fake.show(p.fake.person("gast0"), .Busy, .None)
     p.wait(1)
     assert p.listed().any({ x => x == "Gast 0, Nicht stören" })
-    assert p.app.build.tree.built < 20
+    assert p.app.drawn() < 20
 }
 
 test "APP-039 beside a limited channel stands only who may see it, and which roles that are" {

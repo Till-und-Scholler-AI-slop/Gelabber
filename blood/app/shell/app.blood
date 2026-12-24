@@ -10,6 +10,9 @@ pub struct App {
     priv mark: app.base.Mark = .None
 }
 
+/// How many rows the last picture drew anew.
+pub fn App.drawn(a: App) -> u64 { a.build.tree.built }
+
 pub fn App.begin(b: app.base.Begin) -> App {
     let a = App { s: State { core: app.base.Core.new(b) }, build: view.Build.new<Msg>(), screen: view.Screen.new<Msg>() }
     let c = a.s.core.kept("signed-in")
