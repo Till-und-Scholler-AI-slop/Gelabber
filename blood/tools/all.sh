@@ -5,14 +5,14 @@
 # media/mac and host/calls_mac stay out: they reach the system's sound service (see docs/ARCHITECTURE.md).
 set -eu
 cd "$(dirname "$0")/.."
-GELABBER_LANDING=1; . tools/env.sh
+export GELABBER_LANDING=1; . tools/env.sh
 free=$(df -Pk . | awk 'NR==2 {print int($4/1048576)}')
-[ "$free" -ge 15 ] || { echo "only $free GB free on this disk, tools/all.sh needs 15: tell the lead"; exit 3; }
+[ "$free" -ge 10 ] || { echo "only $free GB free on this disk, tools/all.sh needs 10: tell the lead"; exit 3; }
 calls="sfu call opus dsp veil media/wire media/host media/edge media/line media/client media/web media/wasm media/sim/sim_tests.blood"
 edge="store jobs edge edge/client host/gelabber model rights mark notice"
 client="lang view kit app host/net host/dbus host/outside host/system host/window host/stage tools/progress tools/shot tools/site tools/ride tools/demo tools/testkit"
 mkdir -p .out/all; rm -f .out/all/*
-python3 tools/deps.py; tools/native.sh
+tools/native.sh
 tools/trim.sh .blood/*
 part() {
     name=$1; shift
@@ -22,6 +22,7 @@ part() {
     ( start=$(date +%s); code=0; "$@" > ".out/all/$name.log" 2>&1 || code=$?; echo "$code $(($(date +%s) - start))" > ".out/all/$name.code" ) &
 }
 client_part() { blood --db .blood/client check && blood --db .blood/client test --timeout 120 $client; }
+part deps env BLOOD_DB=.blood/deps python3 tools/deps.py
 part calls blood --db .blood/calls test --timeout 120 $calls
 part sim-a blood --db .blood/sim-a test media/sim/long_tests.blood --seeds 0:4
 part sim-b blood --db .blood/sim-b test media/sim/long_tests.blood --seeds 4:4

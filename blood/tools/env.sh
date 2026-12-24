@@ -6,6 +6,8 @@ export BLOOD_JOBS=4
 export BLOOD_TEST_TIMEOUT_MS=120000
 # People work on the same computer, and landing is for everybody: both come before one agent's builds.
 [ -n "${GELABBER_LANDING:-}" ] || renice 10 $$ > /dev/null 2>&1 || true
+# Only a few commands that compile run at a time on this computer, see tools/bin/blood.
+if [ -x tools/bin/blood ] && command -v python3 > /dev/null; then case ":$PATH:" in *":$PWD/tools/bin:"*) ;; *) PATH="$PWD/tools/bin:$PATH"; export PATH;; esac; fi
 # A database that an older Blood made can bring refusals of the old packages with it, so each version starts anew.
 if [ -f workspace.blood ]; then
     blood_pin=$(sed -n 's/.*toolchain: "\(.*\)".*/\1/p' workspace.blood)

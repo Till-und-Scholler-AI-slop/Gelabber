@@ -254,7 +254,11 @@ fn Desk.walk(mut d: Desk, a: app.shell.App, id: u32, by: i64, page: bool) {
     let h = d.flow.at[id.to_u64()].h
     let stops: Vec<u64> = []
     for i in 0..n.kids.len() { if find_kind(n.kids[i], .Article) != 0 { stops.push(i) } }
-    if stops.is_empty() { return }
+    if stops.is_empty() {
+        // A list of buttons, not of messages.
+        d.want = first_of(n)
+        return
+    }
     let roll = d.take_roll(n)
     let at: i64 = -1
     for i in 0..stops.len() { if n.kids[stops[i]].key == roll.cursor { at = i.to_i64() } }
@@ -276,8 +280,6 @@ fn Desk.walk(mut d: Desk, a: app.shell.App, id: u32, by: i64, page: bool) {
     if r.y < 0.0 { d.scroll(a, id, r.y) } else if r.y + r.h > h { d.scroll(a, id, std.num.min<f32>(r.y, r.y + r.h - h)) }
 }
 
-/// Scrolls everything around the node `id` until it is in sight; with `middle` a row of a list goes to
-/// the middle of it, and anything else to the top of its pane.
 /// Moves the list so that the row is among the drawn ones. False if there is no such list or row.
 fn Desk.mount(mut d: Desk, mut a: app.shell.App, list: u64, row: u64) -> bool needs { TextHost } {
     if list == 0 { return false }
@@ -291,6 +293,8 @@ fn Desk.mount(mut d: Desk, mut a: app.shell.App, list: u64, row: u64) -> bool ne
     true
 }
 
+/// Scrolls everything around the node `id` until it is in sight; with `middle` a row of a list goes to
+/// the middle of it, and anything else to the top of its pane.
 fn Desk.reach(mut d: Desk, a: app.shell.App, id: u32, middle: bool) {
     let way: Vec<u32> = []
     let _ = trail(a.screen.root, id, mut way)
