@@ -549,7 +549,7 @@ test "SRV-031 everybody who sees a channel knows since when somebody is live the
         std.sys.Clock.Test.advance(std.time.nanos(60_000_000_000))
         let _ = s.heard(rafi)?
         news(mut s, .Watched { seat: mine.clone(), viewers: 3 })?
-        let told = model.Call.Sitter { seat: mine.clone(), state: live, airs: .Some(model.Call.Airs { since_ms: began, viewers: 3 }) }
+        let told = model.Call.Sitter { seat: mine.clone(), state: live, spot: 1, airs: .Some(model.Call.Airs { since_ms: began, viewers: 3 }) }
         assert s.heard(rafi)? == [.Call(.Sits(told.clone()))] && s.heard(eva)?.is_empty()
         // A muted microphone does not begin the Live anew.
         news(mut s, .Changed { seat: mine.clone(), now: model.Call.State { muted: true, ..live } })?

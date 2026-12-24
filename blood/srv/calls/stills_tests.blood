@@ -34,6 +34,7 @@ test "VOX-104 the picture of a Live comes from its own device, one in ten second
         // Nobody is live yet.
         assert still(mut s, .Some(till.clone()), .Post, at, grey(640, 360)?) == .Err(.Missing)
         news(mut s, .Changed { seat: seat.clone(), now: model.Call.State { live: true } })?
+        let airs = start(s.world, rafi).calls[0].sitters[0].airs
         let _ = s.heard(rafi)?
         assert still(mut s, .Some(rafi.clone()), .Post, at, grey(640, 360)?) == .Err(.Missing)
         assert still(mut s, .None, .Post, at, grey(640, 360)?) == .Err(.SignedOut)
@@ -41,7 +42,7 @@ test "VOX-104 the picture of a Live comes from its own device, one in ten second
         assert version(s, rafi) == 0
         assert still(mut s, .Some(till.clone()), .Post, at, grey(640, 360)?) is .Ok(.Some(.Json { status: 200, .. }))
         let v = version(s, rafi)
-        assert v > 0 && s.heard(rafi)? == [.Call(.Sits(model.Call.Sitter { seat: seat.clone(), state: model.Call.State { live: true }, still: v, spot: 1 }))]
+        assert v > 0 && s.heard(rafi)? == [.Call(.Sits(model.Call.Sitter { seat: seat.clone(), state: model.Call.State { live: true }, still: v, spot: 1, airs }))]
         assert still(mut s, .Some(till.clone()), .Post, at, grey(640, 360)?) is .Err(.TooOften { .. })
         assert still(mut s, .Some(till.clone()), .Post, at) is .Ok(.Some(_))
         assert version(s, rafi) == 0 && still(mut s, .Some(rafi.clone()), .Get, "$at.$v") == .Err(.Missing)

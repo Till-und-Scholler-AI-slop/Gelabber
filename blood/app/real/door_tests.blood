@@ -530,12 +530,12 @@ test "ACC-012 a password that everybody tries first is refused at every form tha
     }
 }
 
-test "ACC-017 a new account and its mails speak the language that was picked, else that of the browser, else German" {
+test "ACC-017 a new account and its mails speak the language that was picked, else that of the browser, else English" {
     provide { World } {
         let t = Town.open(settings())?
         advance(NOW)
         let people: u64 = 0
-        for (language, picks, german) in [("de-AT", "", true), ("en-GB", "", false), ("en-GB", "Deutsch", true), ("de-DE", "English", false), ("", "", true)] {
+        for (language, picks, german) in [("de-AT", "", true), ("en-GB", "", false), ("en-GB", "Deutsch", true), ("de-DE", "English", false), ("fr-FR", "", false), ("", "", false)] {
             people += 1
             let d = t.visit(app.base.Begin { language: language.clone(), ..browser("/register") })
             if !picks.is_empty() { t.press(d, picks) }

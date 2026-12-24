@@ -16,6 +16,8 @@ pub struct Edit {
     tag: Option<(str, str)> = .None
     /// The limit of a voice channel, not stored yet.
     most: Option<str> = .None
+    /// An accent of one's own while somebody types it.
+    accent: str = ""
     /// Who shall get the server.
     to: Option<model.Id<model.User>> = .None
 }

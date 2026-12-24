@@ -72,6 +72,17 @@ test "SRV-011 the accent of a server replaces that of the theme there, and every
     assert p.app.s.core.dress.colors[at] == own
 }
 
+test "SRV-011 a colour that is typed wrong is forgotten when somebody leaves the settings" {
+    let p = settings_of(sample())
+    let usual = p.hint("Akzentfarbe: Eigene Farbe")
+    p.type_into("Akzentfarbe: Eigene Farbe", "kein Blau")
+    assert p.hint("Akzentfarbe: Eigene Farbe") != usual
+    let here = p.app.s.core.place.path()
+    p.tell(.Visit { path: "/settings/themes" })
+    p.tell(.Visit { path: here })
+    assert p.hint("Akzentfarbe: Eigene Farbe") == usual && p.typed("Akzentfarbe: Eigene Farbe") == ""
+}
+
 test "SRV-003 a new server gets the picture that was chosen for it, and stays when the picture fails" {
     for fails in [false, true] {
         let s = sample()
