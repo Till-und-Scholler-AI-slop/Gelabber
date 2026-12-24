@@ -187,7 +187,7 @@ priv fn listen_in(mut t: Town, mut e: edge.Edge) -> Vec<str> needs { Works } fai
             }
             let silent = t.devices[j].app.s.core.is_quiet()
             if p.user != b.seat.user || p.muted != silent { wrong.push("${who(t, i)} sees ${who(t, j)} otherwise than they are: $p") }
-            let should = !silent && b.rights.speak && b.rights.open_mic && a.rights.hear && !t.devices[i].app.s.core.calls.deafened
+            let should = t.devices[j].app.s.core.own_mic() is .Open && b.rights.speak && a.rights.hear && !t.devices[i].app.s.core.calls.deafened
             let does = t.devices[i].is_calling() && (t.devices[i].phones[0].loudest.lookup(b.number) ?? 0.0) > 0.01
             count(mut t.report.seen, if should { "voices heard" } else { "voices kept away" })
             if should != does { wrong.push("${who(t, i)} ${if should { "does not hear" } else { "hears" }} ${who(t, j)}: ${a.rights} ${b.rights} $p") }

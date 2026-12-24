@@ -53,7 +53,7 @@ priv fn mails() -> Vec<Mail> needs { sql.Db } fails { sql.Error } {
     all
 }
 
-test "a person tells the operators something, once for each key and five times an hour" {
+test "OPS-046 a person tells the operators something, once for each key and five times an hour" {
     provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
         let s = stage()?
         let (rafi, eva) = (s.rafi.clone(), s.eva.clone())
@@ -88,7 +88,7 @@ test "OPS-059 operators get a mail about feedback and replies, with the first li
     }
 }
 
-test "OPS-052 a person sees the answers, is told once by mail, and opens a finished entry by writing" {
+test "OPS-050 OPS-052 a person sees the answers, is told once by mail, and opens a finished entry by writing" {
     provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
         let s = stage()?
         let (rafi, eva) = (s.rafi.clone(), s.eva.clone())
@@ -122,7 +122,7 @@ test "OPS-052 a person sees the answers, is told once by mail, and opens a finis
     }
 }
 
-test "an operator finishes, opens and deletes an entry, and every operator sees how much waits" {
+test "OPS-004 OPS-057 an operator finishes, opens and deletes an entry, and every operator sees how much waits" {
     provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
         let s = stage()?
         let (till, rafi) = (s.till.clone(), s.rafi.clone())
@@ -132,7 +132,12 @@ test "an operator finishes, opens and deletes an entry, and every operator sees 
         let _ = works(mut s, .Finish { id, done: true })?
         assert listed(mut s, false)?.is_empty() && s.heard(till)? == [model.Event.Operator(.Feedback(0))]
         let _ = works(mut s, .Finish { id, done: false })?
-        let _ = works(mut s, .Delete { id })?
+        assert listed(mut s, false)?.len() == 1 && start(s.world, rafi)?.feedback == .Some(0)
+        let shot = picture(mut s, rafi.user, model.File { mime: "image/png", size: 9, width: 8, height: 8, ..BLANK })?
+        let _ = does(mut s, rafi, .Send { key: "2", kind: .Problem, text: "Look", about: model.Feedback.About {}, picture: .Some(shot) })?
+        assert store.find_file(shot)? is .Some(_)
+        for e in listed(mut s, false)? { let _ = works(mut s, .Delete { id: e.id })? }
+        assert store.find_file(shot)? is .None
         assert listed(mut s, false)?.is_empty() && listed(mut s, true)?.is_empty() && refuses_work(mut s, .Open { id })
     }
 }
@@ -187,7 +192,7 @@ test "OPS-054 the form takes five an hour from one network and twenty from all, 
     }
 }
 
-test "the answer to a visitor goes by mail, and its state is there to see" {
+test "OPS-056 the answer to a visitor goes by mail, and its state is there to see" {
     provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
         let s = stage()?
         let _ = form(mut s, "203.0.113.1", "lang=en&kind=problem&email=bert%40example.org&text=It+breaks")?
@@ -203,6 +208,9 @@ test "the answer to a visitor goes by mail, and its state is there to see" {
             arrived(link, ok)?
             assert works(mut s, .Open { id })? is .Entry(now) && now.answers[0].mail == .Some(state)
         }
+        let _ = works(mut s, .Answer { id, text: "Again" })?
+        arrived(sql"SELECT link FROM mails".scalar<i64>()?, false)?
+        assert works(mut s, .Open { id })? is .Entry(now) && now.answers[1].mail == .Some(.Failed)
         s.world.settings.mail = .None
         assert refuses_work(mut s, .Answer { id, text: "x" })
     }
@@ -215,7 +223,86 @@ priv fn numbers(mut s: srv.live.Stage, who: model.Id<model.User>, size: i64) -> 
     id
 }
 
-test "OPS-058 the numbers of a call come only with a problem, up to 256 KiB, and carry the number of the entry in their name" {
+priv const BLANK: model.File = model.File { id: model.Id<model.File> { n: 0 }, name: "shot", mime: "", size: 0 }
+
+/// A picture as the upload found it, sent to nobody yet.
+priv fn picture(mut s: srv.live.Stage, who: model.Id<model.User>, f: model.File) -> model.Id<model.File> needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let id: model.Id<model.File> = s.world.new_id()
+    store.add_file(model.File { id, ..f.clone() }, who, 0)?
+    id
+}
+
+test "OPS-047 one picture comes with feedback: PNG, JPEG or WebP, 5 MiB and 8192 pixels at most, and only one's own" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let (rafi, eva) = (s.rafi.clone(), s.eva.clone())
+        let good = model.File { mime: "image/webp", size: 5_242_880, width: 8192, height: 8192, ..BLANK }
+        for wrong in [model.File { mime: "image/gif", ..good.clone() }, model.File { mime: "application/pdf", ..good.clone() }, model.File { size: 5_242_881, ..good.clone() }, model.File { width: 8193, ..good.clone() }, model.File { height: 8193, ..good.clone() }, model.File { width: 0, height: 0, ..good.clone() }] {
+            let id = picture(mut s, eva.user, wrong)?
+            assert refuses(mut s, eva, .Send { key: "${id.n}", kind: .Idea, text: "Look", about: model.Feedback.About {}, picture: .Some(id) })
+        }
+        let hers = picture(mut s, eva.user, good)?
+        assert refuses(mut s, rafi, .Send { key: "hers", kind: .Idea, text: "Look", about: model.Feedback.About {}, picture: .Some(hers) })
+        for mime in ["image/png", "image/jpeg", "image/webp"] {
+            let id = picture(mut s, rafi.user, model.File { mime: mime.clone(), ..good.clone() })?
+            let _ = does(mut s, rafi, .Send { key: "${id.n}", kind: .Idea, text: "Look", about: model.Feedback.About {}, picture: .Some(id) })?
+            assert listed(mut s, false)?.any({ e => e.picture is .Some(f) && f.id == id && f.mime == mime })
+        }
+    }
+}
+
+test "OPS-050 one's own feedback comes in pages of 20, takes 30 replies an hour, and an entry 200 messages" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let rafi = s.rafi.clone()
+        for i in 0..21 {
+            if i % 5 == 0 { std.sys.Clock.Test.advance(std.time.nanos(3_600_000_000_000)) }
+            std.sys.Clock.Test.advance(std.time.nanos(1_000_000))
+            send(mut s, rafi, "$i", "No. $i")?
+        }
+        let .Contact(.Feedback(first)) = does(mut s, rafi, .Mine {})? else { assert false }
+        let .Contact(.Feedback(rest)) = does(mut s, rafi, .Mine { skip: 20 })? else { assert false }
+        assert first.all == 21 && first.entries.len() == 20 && first.entries[0].text == "No. 20" && rest.entries.len() == 1 && rest.entries[0].text == "No. 0"
+        let id = rest.entries[0].id
+        for i in 0..200 {
+            if i % 30 == 0 {
+                if i > 0 { assert refuses(mut s, rafi, .Answer { id, text: "too fast" }) }
+                std.sys.Clock.Test.advance(std.time.nanos(3_600_000_000_000))
+            }
+            let _ = does(mut s, rafi, .Answer { id, text: "more" })?
+        }
+        std.sys.Clock.Test.advance(std.time.nanos(3_600_000_000_000))
+        assert refuses(mut s, rafi, .Answer { id, text: "full" }) && refuses_work(mut s, .Answer { id, text: "full" })
+    }
+}
+
+test "OPS-055 operators list feedback by state and kind, 50 to a page, and read all that came with an entry" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let rafi = s.rafi.clone()
+        for i in 0..51 {
+            if i % 5 == 0 { std.sys.Clock.Test.advance(std.time.nanos(3_600_000_000_000)) }
+            std.sys.Clock.Test.advance(std.time.nanos(1_000_000))
+            send(mut s, rafi, "$i", "No. $i")?
+        }
+        std.sys.Clock.Test.advance(std.time.nanos(3_600_000_000_000))
+        let shot = picture(mut s, rafi.user, model.File { mime: "image/png", size: 9, width: 8, height: 8, ..BLANK })?
+        let log = numbers(mut s, rafi.user, 9)?
+        let _ = does(mut s, rafi, .Send { key: "p", kind: .Problem, text: "It stutters", about: model.Feedback.About { program: "desktop", system: "macos", page: "/servers/1/rooms/2" }, picture: .Some(shot), details: .Some(log) })?
+        // Nobody has opened the link in the mail yet.
+        let _ = form(mut s, "203.0.113.1", "lang=en&kind=praise&email=bert%40example.org&text=Nice")?
+        let .Feedback(first) = works(mut s, .List { done: false })? else { assert false }
+        let .Feedback(rest) = works(mut s, .List { done: false, skip: 50 })? else { assert false }
+        assert first.entries.len() == 50 && first.more && first.entries[0].text == "It stutters" && first.entries[1].text == "No. 50" && rest.entries.len() == 2 && !rest.more
+        let .Feedback(problems) = works(mut s, .List { done: false, kind: .Some(.Problem) })? else { assert false }
+        let .Feedback(praise) = works(mut s, .List { done: false, kind: .Some(.Praise) })? else { assert false }
+        assert problems.entries.len() == 1 && praise.entries.is_empty()
+        let .Entry(e) = works(mut s, .Open { id: problems.entries[0].id })? else { assert false }
+        assert e.picture is .Some(f) && f.id == shot && e.inside is .Some(i) && i.details is .Some(d) && d.id == log && i.about.page == "/servers/1/rooms/2" && i.about.program == "desktop"
+    }
+}
+
+test "OPS-048 OPS-058 the numbers of a call come only with a problem, up to 256 KiB, and carry the number of the entry in their name" {
     provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
         let s = stage()?
         let (rafi, eva) = (s.rafi.clone(), s.eva.clone())

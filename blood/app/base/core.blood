@@ -70,12 +70,16 @@ pub enum News {
     Chosen { tag: str }
     /// Somebody asked for the quick switcher.
     Find
+    /// Somebody wants a link that invites people to this server.
+    Invite(model.Id<model.Server>)
     /// Somebody wants to go to another server with the desktop program.
     OtherServer
     /// The bar "Ungespeicherte Änderungen": store what is changed, or forget it. Every subject with a
     /// draft does it for its own.
     Store
     Discard
+    /// Somebody wants to write to the person of this name.
+    WriteTo { name: str }
     /// Somebody wants to see what this person wrote on the server.
     MessagesOf { server: model.Id<model.Server>, user: model.Id<model.User> }
     /// Somebody wants to report this to the operator, or with `flag` show it to the moderators.
@@ -114,8 +118,6 @@ pub enum Aim {
     After { room: model.Id<model.Room>, id: model.Id<model.Message> }
 }
 
-/// The setting of this device under which moving pictures wait for a press.
-pub const STILL: str = "files.still"
 pub struct Windows { open: Vec<model.Id<model.Room>> = [], announces: bool = false }
 
 pub struct Core {
@@ -215,6 +217,8 @@ pub struct Core {
     /// Where the open conversation has to be shown. `app.messages` takes it when it has the rows.
     aim: Option<Aim> = .None
     taste: model.Message.Taste = model.Message.Taste {}
+    /// Messages of blocked people that the person opened. Leaving the conversation folds them again.
+    unfolded: Set<model.Id<model.Message>> = Set.new()
     /// The new messages of the open room began behind this one, when it was opened.
     line: Option<model.Id<model.Message>> = .None
 
@@ -384,6 +388,17 @@ pub fn Core.person_in(c: Core, server: Option<model.Id<model.Server>>, id: model
     if c.social.nicks.get_view(id) is .Some(own) { return own.to_owned() }
     if server is .Some(s) && c.member(s, id) is .Some(m) && m.name is .Some(name) { return name.clone() }
     match c.people.get_view(id) { .Some(u) => u.name.clone(), .None => c.t(lang.SOMEBODY) }
+}
+
+/// Whether a message is hidden behind a line that counts the messages of blocked people. The two of a
+/// direct conversation cannot write to each other then, and what is there stays readable.
+pub fn Core.folds(c: Core, room: model.Id<model.Room>, author: model.Id<model.User>, id: model.Id<model.Message>) -> bool {
+    c.social.blocks(author) && !c.unfolded.contains(id) && !(c.room_at(room) is .Some(r) && r.kind is .Direct)
+}
+
+pub fn Core.unfold(mut c: Core, all: Vec<model.Id<model.Message>>) {
+    for id in all { let _ = c.unfolded.insert(id) }
+    c.rev += 1
 }
 
 /// Who wrote a message. A webhook can give itself a name for every one.

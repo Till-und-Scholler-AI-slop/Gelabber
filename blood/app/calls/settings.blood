@@ -216,10 +216,18 @@ fn ears_pane(c: app.base.Core, mut b: view.Build<Msg>) {
     more(c, mut b)
 }
 
-fn more(c: app.base.Core, mut b: view.Build<Msg>) {
-    let go = b.on(.Press, Msg.Settings)
+/// The same beside the Live, before it starts and while it runs.
+fn live_pane(c: app.base.Core, mut b: view.Build<Msg>) {
+    live_settings(c, 0xca11_0316, mut b)
+    all_of(c.t(lang.pictures.VIDEO_ALL), Msg.VideoSettings, mut b)
+}
+
+fn more(c: app.base.Core, mut b: view.Build<Msg>) { all_of(c.t(lang.sound.ALL), Msg.Settings, mut b) }
+
+fn all_of(label: str, move to: Msg, mut b: view.Build<Msg>) {
+    let go = b.on(.Press, move to)
     let shut = b.shuts(.Press)
-    kit.button_on(mut b, kit.Button { label: c.t(lang.sound.ALL), icon: "settings", wide: true }, [go, shut])
+    kit.button_on(mut b, kit.Button { label: label.clone(), icon: "settings", wide: true }, [go, shut])
 }
 
 fn draw_test(s: State, c: app.base.Core, mut b: view.Build<Msg>) {

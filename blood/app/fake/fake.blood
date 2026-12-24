@@ -593,6 +593,12 @@ fn Fake.act(mut f: Fake, c: model.Command) -> model.Reply fails { model.Refusal 
         .Profile(c) => f.profile_act(me, c)?
         .Account(.Look) => if f.security is .Some(x) { .Account(.Security(x.clone())) } else { fail .Broken }
         .Account(.CodesAfresh { .. }) => .Account(.Codes(["Q7ZM-4KPX-2RTC-9DHV", "M3XW-8JNB-6QLF-5SGA", "T9RK-2VCH-7PMD-3XWQ", "H4LJ-6ZTN-8BKS-2RFM", "W8PC-3GQX-5VHD-7JTL", "B2FN-9MSR-4XLK-6CZP", "D6VT-7HWG-3NQJ-8KBX", "X5SM-2LRP-9CFT-4GHN", "J7KQ-5BDZ-6WMV-3TPS", "R3HG-8XNC-2JLT-9QFW"]))
+        .Account(.Delete { .. }) | .Account(.Rest { .. }) => {
+            let owned: Vec<model.Id<model.Server>> = []
+            for s in f.servers { if s.owner == me { owned.push(s.id) } }
+            if owned.is_empty() { fail .Broken }
+            fail .Account(.Owner { servers: owned })
+        }
         .Account(_) => fail .Broken
         .Server(x) => f.server_act(me, x)?
         .Join(x) => f.join_act(me, x)?

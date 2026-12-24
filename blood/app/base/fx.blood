@@ -141,6 +141,7 @@ pub enum Fx {
     CopyPicture { tag: str, path: str }
     /// Hands the file at `path` to the menu with which a phone shares things.
     Share { path: str, name: str, mime: str }
+    ShareLink { href: str }
     /// Asks for what another app shared to this one. It then belongs to `owner`. The answer is an `Input.Http`
     /// with a `Handed` of `app.messages`; its files can be uploaded like picked ones.
     TakeShare { tag: str, owner: str }

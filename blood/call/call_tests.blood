@@ -163,6 +163,28 @@ test "VOX-180 a picture that is missing for half a second is replaced by a key f
     assert t.look(1_700 * SMS) is .None
 }
 
+test "VOX-181 a refused picture is asked for again after 250 ms, then after twice as long each time" {
+    let t = Tile.new(2, .Camera, .Large)
+    let now = 1_000 * SMS
+    let n: u32 = 0
+    for wait in [250i64, 500, 1_000, 2_000] {
+        n += 2
+        let out: Vec<Do> = []
+        let (h, b) = shot(.Camera, n - 1, true, now)
+        t.put(h, move b, .None, now, mut out)
+        assert shown(out).len() == 1
+        t.broke(now)
+        assert !t.is_given_up() && t.look(now + (wait - 1) * SMS) is .None
+        // What comes meanwhile is not worth a try.
+        let (h2, b2) = shot(.Camera, n, true, now + 10 * SMS)
+        t.put(h2, move b2, .None, now + 10 * SMS, mut out)
+        assert shown(out).len() == 1
+        now += wait * SMS
+        assert t.look(now) is .Some(ask) && ask.kind == .KeyWanted && ask.track == media.wire.Track { seat: 2, slot: .Camera }
+        now += 40 * SMS
+    }
+}
+
 // ---- the whole engine against a server made of a few lines ----
 
 fn say(m: media.wire.ToClient, seq: u32) -> std.bytes.Bytes { media.wire.write_control(seq, m) }
@@ -220,7 +242,7 @@ test "a client says who it is on both connections, and everything it wants after
         e.receive(.Main, say(.Welcome { seat: 1, rights: model.Call.Rights {}, people: [person(2)] }, 0), 0)?
         let todo = e.take()
         assert uttered(todo) == [.Shows { codecs: [] }, .Set { muted: true, deafened: false }, .Share { source: .Camera, offer: .Some(CAM) }]
-        assert told(todo) == [.Joined { seat: 1 }, .Changed { person: person(2) }]
+        assert told(todo) == [.Joined { seat: 1 }, .Changed { person: person(2) }, .Rights(model.Call.Rights {})]
         assert e.people().len() == 1
     }
 }
@@ -354,5 +376,52 @@ test "damaged objects from the network change nothing" (seed: u64) {
         }
         assert out.all { x => x >= -1.0 && x <= 1.0 }
         assert e.seat() == 1
+    }
+}
+
+/// Everybody's pictures come once more, each with a key frame. Answers whose are shown.
+fn seen_of(mut e: Engine, seq: u32, now: i64) -> Vec<(u16, media.wire.Source)> needs { opus.Native } fails { opus.Error } {
+    for (seat, slot) in [(2u16, media.wire.Slot.Camera), (2, .Live), (3, .Camera)] {
+        let h = media.wire.Header { kind: .Picture, flags: media.wire.FLAG_KEY, track: media.wire.Track { seat, slot }, seq, time_us: now.to_u64() }
+        e.receive(.Main, media.wire.write_picture(h, .H264, 0, [1]), now)?
+    }
+    let all: Vec<(u16, media.wire.Source)> = []
+    for d in e.take() { if d is .Decode { seat, source, .. } { all.push((seat, source)) } }
+    all
+}
+
+test "VOX-181 a source that is refused five times is given up without harming the rest, until somebody asks for it anew" {
+    provide { opus.Native } {
+        let e = Engine.open("ticket", 0)?
+        defer e.close()
+        e.gear(Gear { shows: [.H264], codes: [WAY] })
+        e.up(.Main, 0)
+        e.receive(.Main, say(.Welcome { seat: 1, rights: model.Call.Rights {}, people: [person(2), person(3)] }, 0), 0)?
+        e.show(2, .Camera, .Large)
+        e.show(2, .Live, .Large)
+        e.show(3, .Camera, .Large)
+        let now = 1_000 * SMS
+        for n in 1u32..=4 {
+            assert seen_of(mut e, n * 2, now)? == [(2, .Camera), (2, .Live), (3, .Camera)]
+            e.broke(2, .Camera, now)
+            e.broke(2, .Live, now)
+            assert seen_of(mut e, n * 2 + 1, now)? == [(3, .Camera)]
+            now += 2_000 * SMS
+            e.on_time(now)
+        }
+        assert seen_of(mut e, 200, now)? == [(2, .Camera), (2, .Live), (3, .Camera)]
+        e.broke(2, .Camera, now)
+        e.broke(2, .Live, now)
+        let todo = e.take()
+        let asked = uttered(todo)
+        // The sound of a Live comes only with a picture.
+        assert asked == [.Want { seat: 2, source: .Camera, size: .Off }, .Want { seat: 2, source: .Live, size: .Small }]
+        assert todo.any({ d => d is .Blank { seat: 2, source: .Camera } }) && todo.any({ d => d is .Blank { seat: 2, source: .Live } })
+        now += 5_000 * SMS
+        e.on_time(now)
+        assert seen_of(mut e, 201, now)? == [(3, .Camera)]
+        e.show(2, .Camera, .Off)
+        e.show(2, .Camera, .Large)
+        assert seen_of(mut e, 202, now)? == [(2, .Camera), (3, .Camera)]
     }
 }

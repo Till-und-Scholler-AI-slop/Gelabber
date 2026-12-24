@@ -537,6 +537,28 @@ test "VOX-094 resolution and rate of a Live are chosen before it and change it w
     assert p.says("Gilt ab dem nächsten Live.")
 }
 
+test "the arrow beside the Live button sets quality, sharp text and sound before a Live and while it runs" {
+    let p = joined(sample(), begin_wide())
+    p.press("Live einstellen")
+    assert !p.has("Alle Details")
+    p.press("Auflösung: Automatisch (bis 1080p)")
+    p.press("1440p")
+    p.press("Live einstellen")
+    p.press("Text scharf halten")
+    assert live_orders(p).is_empty() && last_look(p).live_lines == .Some(1440) && last_look(p).sharp
+    p.press("Live gehen")
+    p.press("Bildrate: Automatisch (bis 30 FPS)")
+    p.press("60 FPS")
+    let asked: Vec<(Option<u32>, Option<u32>)> = []
+    for o in orders(p) { if o is .Live { want: .Some(w), .. } { asked.push((w.lines, w.rate)) } }
+    assert asked == [(.Some(1440), .None), (.Some(1440), .Some(60))]
+    p.press("Live einstellen")
+    p.press("Alle Videoeinstellungen")
+    assert p.app.s.core.place is .Settings { section, .. } && section == "video"
+    let phone = joined(sample(), app.base.Begin { width: 390, coarse: true, ..begin_wide() })
+    assert !phone.has("Live einstellen")
+}
+
 test "VOX-176 one codec is preferred, and a call that cannot have it says so" {
     let p = joined(sample(), begin_wide())
     at_video(mut p)

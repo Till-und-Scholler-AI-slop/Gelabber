@@ -106,7 +106,7 @@ export async function scene(page, name, coarse = false) {
     if (kind === 'Type') await control(page, s.into).fill(s.text)
     if (kind === 'Pick') await page.getByLabel(s.with, { exact: true }).setInputFiles({ name: s.name, mimeType: s.name.endsWith('.png') ? 'image/png' : 'text/plain', buffer: Buffer.alloc(48_200) })
     if (step === 'Up') await page.getByRole('feed').first().evaluate(el => { el.scrollTop -= 2000 })
-    if (kind === 'Context') await page.getByRole('button', { name: s.on, exact: true }).first().click({ button: 'right' })
+    if (kind === 'Context') await page.getByRole('button', { name: s.on, exact: true }).or(page.getByRole('link', { name: s.on, exact: true })).first().click({ button: 'right' })
     if (kind === 'Menu') await page.locator('article', { hasText: s.on }).last().click({ button: 'right', position: { x: 200, y: 12 } })
   }
 }

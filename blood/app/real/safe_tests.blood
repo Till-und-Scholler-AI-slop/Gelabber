@@ -431,3 +431,55 @@ test "ACC-110 without a password the typed address stands in for it" {
         assert t.has(a, "Passwort vergessen?")
     }
 }
+
+test "ACC-112 the servers that are in the way of the end are handed over or deleted in its dialog" {
+    provide { World } {
+        let t = Town.open(settings())?
+        advance(NOW)
+        let a = t.visit(browser("/"))
+        t.join(a, "Anna")?
+        t.found(a)
+        t.press(a, "Server hinzufügen")
+        t.type_into(a, "Name des Servers", "Küche")
+        t.press(a, "Erstellen")
+        let b = t.visit(browser("/"))
+        t.wait(61_000)
+        t.join(b, "Bert")?
+        t.let_in("Bert")?
+        t.load(a, "/settings/security")
+        t.press(a, "Konto löschen")
+        t.type_into(a, PASSWORD_NOW, "right horse")
+        t.press(a, "Konto löschen")
+        assert t.says(a, "Dir gehören noch diese Server.") && t.says(a, "2 Mitglieder") && t.says(a, "Niemand sonst ist Mitglied.")
+        assert item_has(t, a, "Küche", "Server übergeben").1
+
+        press_in(mut t, a, "Sofa", "Server übergeben")
+        t.press(a, "Zurück")
+        press_in(mut t, a, "Sofa", "Server übergeben")
+        press_in(mut t, a, "Sofa", "Neuer Besitzer: Auswählen")
+        t.press(a, "Bert (@bert)")
+        press_in(mut t, a, "Sofa", "Server übergeben")
+        assert item_has(t, a, "Sofa", "Server löschen").0 == 0 && t.says(a, "Küche")
+
+        press_in(mut t, a, "Küche", "Server löschen")
+        assert item_has(t, a, "Küche", "Server löschen").1
+        t.type_into(a, "Name des Servers zur Bestätigung", "Küche")
+        press_in(mut t, a, "Küche", "Server löschen")
+        assert t.says(a, "Dir gehört kein Server mehr.")
+
+        t.press(a, "Konto löschen")
+        assert !t.says(a, "@anna") && t.says(b, "Sofa")
+        let sofa = t.server.world.servers.values()
+        assert sofa.len() == 1 && t.server.world.people.get_view(sofa[0].server.owner) is .Some(u) && u.name == "Bert"
+    }
+}
+
+/// The button `name` in the entry about `server`, and whether it is off.
+fn item_has(t: Town, d: u64, server: str, name: str) -> (u32, bool) {
+    let root = t.on[d].app.screen.root
+    let .Some(row) = root.at(root.find(.Item, server)) else { return (0, false) }
+    let id = row.find(.Button, name)
+    (id, match row.at(id) { .Some(n) => n.has(view.DISABLED), .None => false })
+}
+
+fn press_in(mut t: Town, d: u64, server: str, name: str) needs { sql.Db, jobs.Jobs, std.sys.Clock, std.sys.Random, std.sys.Fs } { t.at(d, item_has(t, d, server, name).0, .Press, "") }

@@ -52,7 +52,7 @@ priv fn those(mut s: srv.live.Stage, which: model.Operator.WhichServers) -> str 
     std.text.join(names, " ")
 }
 
-test "accounts are found by name, user name, address and id, by what is with them, and the newest is first" {
+test "OPS-010 accounts are found by name, user name, address and id, by what is with them, and the newest is first" {
     provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
         let s = office()?
         let rafi = s.rafi.user
