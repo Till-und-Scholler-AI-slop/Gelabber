@@ -66,10 +66,18 @@ everywhere(it => {
     await page.mouse.move(pane.x + 200, pane.y + pane.height - 150, { steps: 6 })
     const held = await view.boundingBox()
     assert.ok(held.x < pane.x + 100, String(held.x))
+    await page.evaluate(() => {
+      window.path = []
+      const look = () => { const r = document.querySelector('[data-corner]')?.getBoundingClientRect(); if (r) window.path.push([r.x, r.y]); requestAnimationFrame(look) }
+      addEventListener('pointerup', look, { once: true })
+    })
     await page.mouse.up()
-    // Right after the pointer went up the view still stands where the hand left it, and nothing moves yet.
-    await page.waitForFunction(end => { const el = document.querySelector('[data-corner]'); return !el.style.translate && el.getBoundingClientRect().x < end && !el.getAnimations().length }, pane.x + 40)
+    // It rests when it stood at one place for 20 frames, which is longer than it glides.
+    await page.waitForFunction(() => window.path.length > 20 && window.path.slice(-20).every(at => String(at) === String(window.path.at(-1))))
     const now = await view.boundingBox()
+    // It went there once and straight: no frame is farther away than the one before.
+    const left = (await page.evaluate(() => window.path)).map(([x, y]) => Math.hypot(x - now.x, y - now.y))
+    assert.ok(left.every((d, i) => !i || d <= left[i - 1] + 1), left.map(Math.round).join(' '))
     assert.ok(now.x < pane.x + 40 && now.y > pane.y + pane.height / 2 && now.y + now.height <= field.y, JSON.stringify([now, field]))
     // It was dragged and not pressed, so the page is still this one.
     await view.locator('[data-stream]').click()
