@@ -4,7 +4,7 @@ name: gelabber
 
 services:
   server:
-    image: gelabber:${GELABBER_VERSION:-latest}
+    image: ${GELABBER_IMAGE:-gelabber:latest}
     build:
       context: ../..
       dockerfile: blood/deploy/Dockerfile

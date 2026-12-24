@@ -127,11 +127,14 @@ pub fn handle(mut w: srv.live.World, who: srv.live.Actor, move cmd: model.Operat
         .CodesOff { id } => {
             if id == me.user { fail .Operator(.AnOperator) }
             if srv.accounts.drop_codes(mut w, id)? {
-                w.mail_with(.Person(id), lang.mail.codes_off(w.settings.public, w.settings.instance(), contact(w, srv.accounts.language_of(id)?)), reply_to(w), 0)?
+                w.mail_with(.Person(id), lang.mail.codes_off(w.settings.public, w.settings.instance(), w.whom_to_ask(srv.accounts.language_of(id)?)), reply_to(w), 0)?
             }
             did(mut w, me, "accounts.totp_off", id)?
         }
-        .Delete { .. } => fail .Missing
+        .Delete { id, email, note, fates } => {
+            delete(mut w, me, id, email, note, fates)?
+            .Yes(.Done)
+        }
         .Servers { find, which, skip } => {
             let got = servers(w, find, which, skip)?
             record(mut w, me, "servers.list", 0, "")?
@@ -195,7 +198,7 @@ priv fn did(mut w: srv.live.World, me: Operator, act: str, id: model.Id<model.Us
 /// None for everybody who is no operator.
 pub fn start(w: srv.live.World, who: srv.live.Actor) -> Option<model.Operator.Start> needs { sql.Db } fails { sql.Error } {
     if operator(w, who)? is .None { return .None }
-    .Some(model.Operator.Start { waiting: model.Operator.Waiting { reports: srv.reports.count_reports()?, feedback: srv.contact.open_feedback()? }, choices: choices(who.user)?, mail: w.sends_mail(), invited_only: w.settings.accounts.invited_only, warnings: warnings(w) })
+    .Some(model.Operator.Start { waiting: model.Operator.Waiting { reports: srv.reports.count_reports()?, feedback: srv.contact.open_feedback()? }, choices: choices(who.user)?, mail: w.sends_mail(), invited_only: w.is_on(.InvitedOnly), warnings: warnings(w) })
 }
 
 @derive(sql.Row)

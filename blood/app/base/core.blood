@@ -363,6 +363,7 @@ pub fn Core.input(mut c: Core, now: i64, move i: Input) {
         .Text { text } => c.link.text(now, text, mut c.fx, mut heard)
         .Closed => c.link.closed(now, mut c.fx)
         .Http { tag, status, body } => {
+            if status == 500 && (try std.json.decode<model.Failure>(body)) is .Ok(f) { c.failed(f.reference) }
             c.news.push(.Http { tag: move tag, status, body: move body })
         }
         .Timer { tag } => {
@@ -449,6 +450,7 @@ fn Core.take(mut c: Core, move h: Heard) {
             if reply is .Notify(.Counted(u)) { c.note_unread(u) }
             c.news.push(.Yes { command: move command, reply: move reply })
         }
+        .Failed { reference } => c.failed(reference)
         .No { command, refusal } => c.news.push(.No { command: move command, refusal: move refusal })
         .SignedOut { why } => {
             c.ended = why

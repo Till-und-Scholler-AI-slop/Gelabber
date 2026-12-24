@@ -134,10 +134,7 @@ pub fn update(mut s: State, move m: Msg) {
         .Reset => s.core.news.push(.Discard)
         .Stay => s.core.leaving = .None
         .Leave => s.core.leave_anyway()
-        .Choose { key, tag } => {
-            s.core.shut_toast(key)
-            s.core.news.push(.Chosen { tag: move tag })
-        }
+        .Choose { key, tag } => s.core.press_notice(key, move tag)
         .ShutToast(key) => s.core.shut_toast(key)
         .Hurry => s.core.link.hurry(s.core.now_ms, mut s.core.fx)
         .Reload => s.core.fx.push(.Reload)

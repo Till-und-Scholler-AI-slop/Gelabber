@@ -170,6 +170,59 @@ test "OPS-097 OPS-098 another site can neither change anything nor listen" {
     }
 }
 
+test "OPS-196 a server with a public address in https keeps to it: the cookie, the pages and the live connection" {
+    provide { Sims } {
+        std.sim.Env.seed(1)
+        provide { Host, sql.sqlite.Memory } {
+            let e = with_web(srv.live.Settings { public: "https://chat.example.org", files: "/data/files" })?
+            defer e.close()
+            let w = edge.client.Wire.connect(PORT)?
+            defer w.close()
+            let form = std.json.encode(model.Account.Register { email: "till@example.org", password: "right horse", name: "Till", username: "till" })
+            let made = ask(mut e, mut w, "POST", "/api/register", "", "", std.bytes.of_str(form))?
+            let cookie = made.field("Set-Cookie")
+            assert made.status == 201 && cookie.contains("; Secure") && cookie.contains("; HttpOnly; SameSite=Lax")
+            assert made.field("Strict-Transport-Security") == "max-age=31536000"
+            let token = cookie[4..cookie.find(";")?].clone()
+            assert from_page(mut e, "http://chat.example.org", token)? == (403, 403)
+            assert from_page(mut e, "https://chat.example.org", token)? == (101, 200)
+        }
+        provide { Host, sql.sqlite.Memory } {
+            let e = open(options())?
+            defer e.close()
+            let w = edge.client.Wire.connect(PORT)?
+            defer w.close()
+            let form = std.json.encode(model.Account.Register { email: "till@example.org", password: "right horse", name: "Till", username: "till" })
+            assert !ask(mut e, mut w, "POST", "/api/register", "", "", std.bytes.of_str(form))?.field("Set-Cookie").contains("Secure")
+        }
+    }
+}
+
+test "OPS-106 whoever asks too often hears how long to wait, for their own address alone, and may go on after that" {
+    provide { Sims } {
+        std.sim.Env.seed(1)
+        provide { Host, sql.sqlite.Memory } {
+            let e = open(options())?
+            defer e.close()
+            e.app.world.set(.SignInsPerMinute, "2")?
+            let w = edge.client.Wire.connect(PORT)?
+            defer w.close()
+            let form = std.bytes.of_str(std.json.encode(model.Account.SignIn { email: "till@example.org", password: "wrong horse" }))
+            let here = "X-Forwarded-For: 203.0.113.9\r\n"
+            for _ in 0..2 { assert ask(mut e, mut w, "POST", "/api/sign-in", "", here, form.clone())?.status == 401 }
+            let no = ask(mut e, mut w, "POST", "/api/sign-in", "", here, form.clone())?
+            let wait = std.num.parse_u64(no.field("Retry-After"))?
+            assert no.status == 429 && wait > 0 && wait <= 60
+            assert std.json.decode<model.Refusal>(no.text())? is .TooOften { wait_ms } && (wait_ms + 999) / 1000 == wait
+            assert ask(mut e, mut w, "POST", "/api/sign-in", "", "X-Forwarded-For: 198.51.100.7\r\n", form.clone())?.status == 401
+            // Reading is not counted.
+            assert ask(mut e, mut w, "GET", "/", "", here, [])?.status != 429
+            std.sim.Env.advance(std.time.nanos(wait * 1_000_000_000))
+            assert ask(mut e, mut w, "POST", "/api/sign-in", "", here, form)?.status == 401
+        }
+    }
+}
+
 test "a live connection without a session says so and ends" {
     provide { Sims } {
         std.sim.Env.seed(1)
@@ -315,7 +368,7 @@ priv fn is_open() -> bool needs { std.sys.Net } {
     }
 }
 
-test "stopping says goodbye and lets a running answer finish" {
+test "OPS-167 stopping says goodbye and lets a running answer finish" {
     provide { Sims } {
         std.sim.Env.seed(1)
         provide { Host, sql.sqlite.Memory } {

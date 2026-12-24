@@ -250,7 +250,7 @@ test "no command reads a whole table" {
             let _ = sql"UPDATE accounts SET gone_ms = 1, keep = 0 WHERE user = $n".exec()?
             for m in 0i64..40 { let _ = sql"UPDATE messages SET author = $n WHERE id = ${n * 10 + m}".exec()? }
         }
-        a.world.settings.accounts.unused_days = 365
+        a.world.set(.UnusedDays, "365")?
         for _ in 0..3 { a.clear_up() }
         assert sql"SELECT count(*) FROM messages WHERE author >= 600 AND author <= 602".scalar<i64>()? < 120
         // Afterwards all people and rooms are read again, as at the start. The end of a person itself goes through

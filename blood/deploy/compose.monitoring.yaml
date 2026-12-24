@@ -1,0 +1,41 @@
+# Numbers over time with a ready dashboard at http://127.0.0.1:3000, for whoever wants it. Switched on in `.env`:
+#   COMPOSE_FILE=compose.yaml:compose.monitoring.yaml
+#   GELABBER_GRAFANA_PASSWORD=…
+# Everybody who reaches the port sees the dashboard; only `admin` with the password changes it.
+services:
+  prometheus:
+    image: prom/prometheus:v3.17.0
+    restart: unless-stopped
+    command: [--config.file=/etc/prometheus/prometheus.yml, --storage.tsdb.retention.time=15d]
+    volumes:
+      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus:/prometheus
+
+  grafana:
+    image: grafana/grafana:13.4.0
+    restart: unless-stopped
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GELABBER_GRAFANA_PASSWORD:?write a password for Grafana into .env}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /etc/grafana/provisioning/dashboards/gelabber.json
+    volumes:
+      - ./monitoring/grafana/source.yaml:/etc/grafana/provisioning/datasources/source.yaml:ro
+      - ./monitoring/grafana/dashboards.yaml:/etc/grafana/provisioning/dashboards/dashboards.yaml:ro
+      - ./monitoring/grafana/gelabber.json:/etc/grafana/provisioning/dashboards/gelabber.json:ro
+      - grafana:/var/lib/grafana
+    ports:
+      - ${GELABBER_GRAFANA_PORT:-127.0.0.1:3000}:3000
+
+  # Processor, memory and disk of the machine. The machine's own /proc lists the machine's disks.
+  machine:
+    image: prom/node-exporter:v1.13.1
+    restart: unless-stopped
+    command: [--path.rootfs=/host, --path.procfs=/host/proc, --path.sysfs=/host/sys]
+    volumes:
+      - /:/host:ro,rslave
+
+volumes:
+  prometheus:
+  grafana:

@@ -56,6 +56,13 @@ pub fn World.mail_with(mut w: World, to: Recipient, letter: lang.Letter, reply_t
 
 pub fn World.sends_mail(w: World) -> bool { w.settings.mail is .Some(_) }
 
+/// How a mail names whoever runs the server: the contact they chose, or else their imprint.
+pub fn World.whom_to_ask(w: World, l: model.Language) -> str {
+    let line = w.line(.Contact)
+    if !line.is_empty() { return line }
+    "${w.settings.public}${match l { .German => "/de/impressum", .English => "/en/imprint" }}"
+}
+
 /// The name of the instance in a mail.
 pub fn Settings.instance(s: Settings) -> str { s.public.replace("https://", "").replace("http://", "") }
 

@@ -33,8 +33,18 @@ priv fn is_inside(e: Edge, i: u64, r: Incoming) -> bool {
     r.forwarded.is_empty() && Proxies.private().has(plain_ip(e.peers[i].caller)) && (r.host != name || e.app.world.settings.is_local())
 }
 
-priv fn gauges(e: Edge) -> Vec<(str, u64)> {
-    [("gelabber_live_connections", e.sockets()), ("gelabber_people", e.app.world.people.len()), ("gelabber_servers", e.app.world.servers.len()), ("gelabber_jobs_waiting", e.app.jobs_waiting())].to_vec()
+priv fn gauges(e: Edge) -> Vec<(str, u64)> needs { sql.Db } {
+    let (calls, people, _) = e.app.world.call_counts()
+    let out = [
+        ("gelabber_live_connections", e.sockets()), ("gelabber_people", e.app.world.people.len()), ("gelabber_servers", e.app.world.servers.len())
+        ("gelabber_jobs_waiting", e.app.jobs_waiting()), ("gelabber_calls", calls), ("gelabber_call_people", people)
+    ].to_vec()
+    let pages: Option<i64> = try sql"PRAGMA page_count".scalar<i64>()
+    let size: Option<i64> = try sql"PRAGMA page_size".scalar<i64>()
+    if pages is .Some(n) && size is .Some(each) { out.push(("gelabber_database_bytes", (n * each).to_u64())) }
+    let uploads: Option<i64> = try sql"SELECT COALESCE(SUM(bytes), 0) FROM weights".scalar<i64>()
+    if uploads is .Some(n) { out.push(("gelabber_uploads_bytes", n.to_u64())) }
+    out
 }
 
 /// Whether the database answers and an upload could be written. The reason is a word here and a

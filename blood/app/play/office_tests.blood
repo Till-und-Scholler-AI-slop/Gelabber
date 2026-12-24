@@ -91,6 +91,34 @@ test "OPS-013 OPS-014 OPS-015 an operator sends the mail again, confirms by hand
     assert !p.has("Zwei-Faktor-Anmeldung ausschalten")
 }
 
+fn Play.press_in(mut p: Play, group: str, name: str) {
+    let id = match p.app.screen.root.at(p.app.screen.root.find(.Group, group)) { .Some(g) => control(g, name), .None => 0 }
+    assert id != 0
+    p.at(id, .Press, "")
+}
+
+test "OPS-016 an operator deletes an account after its address, a note and a decision about each of its servers" {
+    let (p, o) = at_work("/operator/accounts")
+    p.press("Lena Vogt (@lena), lena@example.test, Nicht bestätigt")
+    p.press("Konto löschen")
+    assert p.says("lässt sich nicht wiederherstellen") && p.says("Was passiert mit seinen Servern?")
+    p.press("Konto löschen")
+    assert p.says("Wähle, was mit diesem Server passiert.") && p.fake.accounts.any({ a => a.user.id == o.lena })
+    p.press_in("Lenas Küche", "Löschen")
+    p.press_in("Schachclub", "Übergeben")
+    p.press("Neuer Besitz: Mitglied wählen")
+    p.press("Mira Lang (@mira)")
+    p.type_into("Notiz", "Betrug mit Karten")
+    p.type_into("Adresse des Kontos eingeben", "rafi@example.test")
+    p.press("Konto löschen")
+    assert p.fake.accounts.any({ a => a.user.id == o.lena }) && p.hint("Adresse des Kontos eingeben").contains("Adresse")
+    p.type_into("Adresse des Kontos eingeben", "lena@example.test")
+    p.press("Konto löschen")
+    assert p.says("Das Konto ist gelöscht.") && p.app.s.core.place.path() == "/operator/accounts" && !p.says("@lena")
+    p.press("Server")
+    assert p.says("Schachclub") && p.says("Mira") && !p.says("Lenas Küche")
+}
+
 test "OPS-017 OPS-018 an operator writes officially to a person and reads what was written before" {
     let (p, o) = at_work("/")
     p.tell(.Went { path: "/operator/accounts-${o.lena.n}" })

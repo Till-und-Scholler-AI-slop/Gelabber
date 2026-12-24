@@ -1,37 +1,18 @@
-/// What the operator decides about accounts.
+/// What is fixed about accounts when the server starts.
 namespace gelabber
 
 /// The rules out of the environment. Without `GELABBER_SECRET` the key is missing; `own_secret` has one.
 priv fn rules(vars: Map<str, str>) -> srv.live.Rules fails { Wrong } {
-    let invited_only = match of(vars, "GELABBER_REGISTRATION") {
-        .None | .Some("open") => false
-        .Some("invitation") => true
-        _ => fail Wrong { name: "GELABBER_REGISTRATION", advice: "write open or invitation" }
-    }
     let secret = of(vars, "GELABBER_SECRET") ?? ""
     if !secret.is_empty() && secret.len() < 32 { fail Wrong { name: "GELABBER_SECRET", advice: "write at least 32 random characters, such as the output of: openssl rand -hex 32" } }
-    srv.live.Rules {
-        invited_only, providers: providers(vars)?, key: std.bytes.of_str(secret), plain_http: may_be_plain(vars)?
-        least_age: number(vars, "GELABBER_LEAST_AGE", 0, 1, 99)?
-        wrong_here: number(vars, "GELABBER_WRONG_PASSWORDS", 10, 1, 10_000)?.to_u64()
-        wrong_everywhere: number(vars, "GELABBER_WRONG_PASSWORDS_ALL", 100, 1, 1_000_000)?.to_u64()
-        fixed_ms: number(vars, "GELABBER_SIGN_IN_ENDS_HOURS", 0, 1, 87_600)? * srv.live.HOUR_MS
-        grace_days: number(vars, "GELABBER_DELETE_DAYS", 14, 0, 365)?
-        unused_days: number(vars, "GELABBER_UNUSED_DAYS", 0, 365, 3_650)?
-    }
+    srv.live.Rules { providers: providers(vars)?, key: std.bytes.of_str(secret), plain_http: may_be_plain(vars)? }
 }
 
 /// What holds for one of the variables here, for the operator's page. A secret stays one.
 priv fn account_value(vars: Map<str, str>, name: str) -> str {
     if name.ends_with("SECRET") { return "" }
     of(vars, name) ?? match name {
-        "GELABBER_REGISTRATION" => "open"
         "GELABBER_PLAIN_HTTP" => "no"
-        "GELABBER_WRONG_PASSWORDS" => "10"
-        "GELABBER_WRONG_PASSWORDS_ALL" => "100"
-        "GELABBER_SIGN_IN_HOURS" => "336"
-        "GELABBER_DELETE_DAYS" => "14"
-        "GELABBER_UNUSED_DAYS" => "0"
         "GELABBER_GOOGLE_ISSUER" => GOOGLE.clone()
         _ => ""
     }
@@ -54,22 +35,9 @@ priv fn providers(vars: Map<str, str>) -> Vec<srv.live.Provider> fails { Wrong }
     [srv.live.Provider { id: "google", name: "Google", issuer, client, secret }].to_vec()
 }
 
-/// After how long without use a sign-in ends. It cannot outlast the end that every sign-in has.
-priv fn idle_ms(vars: Map<str, str>) -> i64 fails { Wrong } {
-    let end = number(vars, "GELABBER_SIGN_IN_ENDS_HOURS", 87_600, 1, 87_600)?
-    number(vars, "GELABBER_SIGN_IN_HOURS", std.num.min(336, end), 1, end)? * srv.live.HOUR_MS
-}
-
 /// Plain http lets everybody on the way read passwords. Only somebody who says so gets it.
 priv fn may_be_plain(vars: Map<str, str>) -> bool fails { Wrong } {
     match of(vars, "GELABBER_PLAIN_HTTP") { .None | .Some("no") => false, .Some("yes") => true, _ => fail Wrong { name: "GELABBER_PLAIN_HTTP", advice: "write yes or no" } }
-}
-
-priv fn number(vars: Map<str, str>, name: str, usual: i64, least: i64, most: i64) -> i64 fails { Wrong } {
-    let .Some(text) = of(vars, name) else { return usual }
-    let n: Option<i64> = try std.num.parse_i64(text)
-    if n is .Some(x) && x >= least && x <= most { return x }
-    fail Wrong { name: name.clone(), advice: "write a number from $least to $most" }
 }
 
 /// The key of a server whose operator set none. It is made at the first start and stays in the data

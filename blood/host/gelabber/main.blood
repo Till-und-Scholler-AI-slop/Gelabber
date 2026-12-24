@@ -141,6 +141,7 @@ priv fn serve_calls(mut e: edge.Edge, calls: media.edge.Calls) needs { sql.Db, M
         let (fd, head) = g.take()
         calls.adopt(move fd, move head)
     }
+    e.app.world.meters.counted("gelabber_call_sent_bytes_total", calls.sent_bytes())
     let news = calls.news()
     if !news.is_empty() {
         e.app.hear_calls(move news)

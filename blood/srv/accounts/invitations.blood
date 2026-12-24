@@ -47,7 +47,7 @@ priv fn plain_code(typed: str) -> str { std.text.ascii_upper_str(typed.replace("
 /// Whether this code lets the owner of `email` make an account. `guest`: it is a valid invite to one
 /// of the servers here. A code that does not work never says why.
 priv fn check_invite(w: srv.live.World, code: str, email: str, guest: bool) needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
-    if !w.settings.accounts.invited_only { return }
+    if !w.is_on(.InvitedOnly) { return }
     if code.trim().is_empty() { fail .Account(.InviteNeeded) }
     if invitation(code)? is .Some(i) {
         let now = srv.live.now_ms()
@@ -59,7 +59,7 @@ priv fn check_invite(w: srv.live.World, code: str, email: str, guest: bool) need
 
 /// Uses up the personal invitation, if the code is one. Of two people with one code the first is in.
 priv fn spend_invite(w: srv.live.World, code: str, user: model.Id<model.User>) needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
-    if !w.settings.accounts.invited_only || code.is_empty() { return }
+    if !w.is_on(.InvitedOnly) || code.is_empty() { return }
     let .Some(i) = invitation(code)? else { return }
     if i.used_ms is .Some(_) { fail .Account(.InviteBad) }
     let _ = sql"UPDATE invitations SET used_ms = ${srv.live.now_ms()}, used_by = $user WHERE id = ${i.id}".exec()?
