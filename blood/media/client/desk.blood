@@ -372,16 +372,29 @@ priv fn Desk.move_pictures(mut d: Desk, mut e: call.Engine, i: u64, now_us: i64)
 priv fn Desk.push(mut d: Desk, mut e: call.Engine, source: media.wire.Source, frame: u32, taken_us: i64, now_us: i64) needs { media.host.Devices } {
     for i in 0..d.coders.len() {
         if d.coders[i].slot.source() != .Some(source) || !e.wants_picture(d.coders[i].slot, now_us) { continue }
-        if (try media.host.Devices.encoder_push(d.coders[i].id, frame, taken_us, d.coders[i].key)) is .Err(t) { d.trouble = .Some(t) } else { d.coders[i].key = false }
+        if (try media.host.Devices.encoder_push(d.coders[i].id, frame, taken_us, d.coders[i].key)) is .Err(t) { d.encoder_fails(i, t, mut e) } else { d.coders[i].key = false }
     }
+}
+
+/// An encoder that worked and gives up, as when the driver of the graphics card starts anew, does not come back.
+priv fn Desk.encoder_fails(mut d: Desk, i: u64, t: media.host.Trouble, mut e: call.Engine) {
+    d.trouble = .Some(t)
+    // These say something about the picture and nothing about the encoder.
+    if !(t is .StaleHandle | .BadArgument) { e.cannot_code(d.coders[i].coding.coder) }
 }
 
 priv fn Desk.collect_coded(mut d: Desk, mut e: call.Engine, now_us: i64) needs { media.host.Devices } {
     for i in 0..d.coders.len() {
-        while (try media.host.Devices.encoder_next(d.coders[i].id, mut d.bytes, 0)) is .Ok(next) && next is .Some(p) {
-            // The encoder left the picture out to keep the bitrate.
-            if p.len == 0 { continue }
-            e.picture(d.coders[i].slot, d.coders[i].coding.coder.codec, p.key, p.pts_us, d.bytes.view_of()[0..p.len], now_us)
+        while true {
+            match (try media.host.Devices.encoder_next(d.coders[i].id, mut d.bytes, 0)) {
+                // Without a byte: the encoder left the picture out to keep the bitrate.
+                .Ok(.Some(p)) => if p.len > 0 { e.picture(d.coders[i].slot, d.coders[i].coding.coder.codec, p.key, p.pts_us, d.bytes.view_of()[0..p.len], now_us) }
+                .Ok(.None) => break
+                .Err(t) => {
+                    d.encoder_fails(i, t, mut e)
+                    break
+                }
+            }
         }
     }
 }

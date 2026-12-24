@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node --test --test-concurrency=3 dom.test.mjs demo.test.mjs parts.test.mjs frame.test.mjs sw.test.mjs start.test.mjs"
+    "test": "node --test --test-concurrency=3 *.test.mjs"
   },
   "devDependencies": {
     "playwright-core": "1.65.1"
