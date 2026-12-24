@@ -100,6 +100,17 @@ test "MSG-095 own emoji come first after a colon, and their name becomes the emo
     assert sent(p)[1].1 == "Und <:Party:$PARTY> ganz ohne Liste"
 }
 
+test "MSG-022 a plus and one emoji of the server react to the newest message, and with a word behind it is a message" {
+    let s = with_emoji()
+    let p = open(mut s)
+    draft(mut p, "+:katze:")
+    p.press("Senden")
+    assert p.fake.reactions.len() == 1 && p.fake.reactions[0].1 == "<:katze:$CAT>" && sent(p).is_empty() && p.field(FIELD) == ""
+    draft(mut p, "+:katze: ja")
+    p.press("Senden")
+    assert p.fake.reactions.len() == 1 && sent(p)[0].1 == "+<:katze:$CAT> ja"
+}
+
 test "MSG-097 own emoji are pictures in messages and reactions of their server, large when they stand alone, and names elsewhere" {
     let s = with_emoji()
     let (mira, trips) = (s.mira, s.trips)
