@@ -29,6 +29,8 @@ linear struct Ear {
     came: u64
     reported_at: i64
     missed: u64
+    /// Of the last report: how many packets were missing, and of how many.
+    lost_of: (u64, u64)
     damaged: u64
 }
 
@@ -36,7 +38,7 @@ fn Ear.open(seat: u16, slot: media.wire.Slot, c: u64, first: u32, now_us: i64) -
     Ear {
         seat, slot, buffer: dsp.Jitter.new(c), decoder: opus.Decoder.open(c.to_u32())?, pcm: Vec.filled(dsp.PACKET * c, 0.0), block: Vec.filled(dsp.BLOCK * c, 0.0)
         volume: dsp.Volume.even(0.0), level: 0.0, speaking: dsp.Speaking.new(), side: 0.0, offset: .None, sounded_at: 0, waits_ms: 0
-        before: if first == 0 { 0 } else { first - 1 }, most: first, came: 0, reported_at: now_us, missed: 0, damaged: 0
+        before: if first == 0 { 0 } else { first - 1 }, most: first, came: 0, reported_at: now_us, missed: 0, lost_of: (0, 0), damaged: 0
     }
 }
 
@@ -91,6 +93,7 @@ fn Ear.report(mut e: Ear, now_us: i64) -> Option<media.wire.ToServer> {
     e.reported_at = now_us
     let sent = (e.most - e.before).to_u64()
     let permille: u64 = if sent < 10 { 0 } else { (sent - std.num.min(e.came, sent)) * 1_000 / sent }
+    e.lost_of = (sent - std.num.min(e.came, sent), sent)
     e.before = e.most
     e.came = 0
     let was = e.missed

@@ -1,0 +1,70 @@
+/// The way through the web server, for a network that lets no UDP through. Whoever owns the client
+/// holds the WebSockets: it carries out what `Client.detours` answers, and tells what came of it.
+namespace media.client
+
+pub enum Detour {
+    Open { lane: media.wire.Lane }
+    /// What is not `sure` is worth nothing when it comes late. `picture` names the track of a picture,
+    /// which everything else may overtake.
+    Send { lane: media.wire.Lane, sure: bool, picture: Option<media.wire.Slot>, object: std.bytes.Bytes }
+    /// Pictures of this track that still wait are worth nothing any more.
+    Forget { slot: media.wire.Slot }
+    /// What was sent before still has to leave.
+    Close { lane: media.wire.Lane }
+}
+
+/// A WebSocket that opens or is open.
+@derive(Copy)
+priv struct Side { lane: media.wire.Lane, up: bool }
+
+pub fn Client.detours(mut c: Client) -> Vec<Detour> { std.mem.take(mut c.detours) }
+
+fn Client.side(c: Client, lane: media.wire.Lane) -> Option<Side> {
+    for s in c.sides { if s.lane == lane { return .Some(s) } }
+    .None
+}
+
+/// UDP did not answer, so that this call goes on without it.
+fn Client.go_round(mut c: Client, lane: media.wire.Lane) {
+    c.blocked = true
+    c.sides.push(Side { lane, up: false })
+    c.detours.push(.Open { lane })
+}
+
+fn Client.end_detour(mut c: Client, lane: media.wire.Lane) {
+    if c.side(lane) is .None { return }
+    c.sides.retain() { s => s.lane != lane }
+    c.detours.push(.Close { lane })
+}
+
+/// Sends over the WebSocket, if it is open.
+fn Client.send_round(mut c: Client, lane: media.wire.Lane, sure: bool, move object: std.bytes.Bytes) {
+    if !(c.side(lane) is .Some(s) && s.up) { return }
+    let head = media.wire.Header.read(object.view_of())
+    let picture: Option<media.wire.Slot> = if head is .Some(h) && h.kind is .Picture { .Some(h.track.slot) } else { .None }
+    c.detours.push(.Send { lane, sure, picture, object: move object })
+}
+
+pub fn Client.detour_up(mut c: Client, lane: media.wire.Lane, now_ns: u64) needs { quic.Native, opus.Native, media.host.Devices, std.sys.Random } fails { opus.Error } {
+    if !(c.side(lane) is .Some(s) && !s.up) { return }
+    c.sides.retain() { s => s.lane != lane }
+    c.sides.push(Side { lane, up: true })
+    c.engine.way(.Web)
+    c.engine.up(lane, us(now_ns))
+    c.obey(now_ns)?
+}
+
+pub fn Client.detour_object(mut c: Client, lane: media.wire.Lane, move object: std.bytes.Bytes, now_ns: u64) needs { quic.Native, opus.Native, media.host.Devices, std.sys.Random } fails { opus.Error } {
+    if !(c.side(lane) is .Some(s) && s.up) { return }
+    c.engine.receive(lane, move object, us(now_ns))?
+    c.obey(now_ns)?
+}
+
+pub fn Client.detour_down(mut c: Client, lane: media.wire.Lane, now_ns: u64) needs { quic.Native, opus.Native, media.host.Devices, std.sys.Random } fails { opus.Error } {
+    let .Some(s) = c.side(lane) else { return }
+    c.sides.retain() { x => x.lane != lane }
+    // Neither way leads there, so that the next try begins with the better one.
+    if !s.up { c.blocked = false }
+    c.engine.down(lane, us(now_ns))
+    c.obey(now_ns)?
+}

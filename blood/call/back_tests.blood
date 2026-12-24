@@ -10,7 +10,7 @@ fn Engine.live(mut e: Engine, at: i64, ms: i64, there: bool, mut seq: u32) -> Ve
         e.on_time(now)
         for d in e.take() {
             match d {
-                .Tell(.Cleaning(_)) => ()
+                .Tell(.Cleaning(_) | .Health(_)) => ()
                 .Tell(x) => all.push((at + t * 50, x.clone()))
                 .Connect { lane } => if !there { e.down(lane, now) }
                 .Send { lane, object, .. } => if there && media.wire.read_control<media.wire.ToServer>(object.view_of()) is .Some(.Here) {
@@ -32,7 +32,7 @@ fn Engine.tries(mut e: Engine, at: i64, ms: i64) -> (Vec<i64>, Vec<Event>) {
         let now = at + t * 50
         e.on_time(now * SMS)
         for d in e.take() {
-            if d is .Tell(x) && !(x is .Cleaning(_)) { heard.push(x.clone()) }
+            if d is .Tell(x) && !(x is .Cleaning(_) | .Health(_)) { heard.push(x.clone()) }
             if d is .Connect { lane } {
                 if lane is .Main { asked.push(now) }
                 e.down(lane, now * SMS)
@@ -65,7 +65,7 @@ test "VOX-160 a connection that broke, or says nothing for ten seconds, is made 
         let after: Vec<Event> = []
         for t in 1i64..=230 {
             e.on_time((60_500 + t * 50) * SMS)
-            for x in told(e.take()) { if !(x is .Cleaning(_)) { after.push(x.clone()) } }
+            for x in told(e.take()) { if !(x is .Cleaning(_) | .Health(_)) { after.push(x.clone()) } }
         }
         assert after == [.Broken]
     }
