@@ -58,7 +58,7 @@ pub linear struct Line {
     priv broken: bool
 }
 
-pub fn Line.open(tls: quic.ClientTlsCtx, local: std.sys.SocketAddr, remote: std.sys.SocketAddr, now_ns: u64) -> Line needs { quic.Native } fails { h3.Error } {
+pub fn Line.open(tls: quic.ClientTlsCtx, local: std.sys.SocketAddr, remote: std.sys.SocketAddr, now_ns: u64) -> Line needs { quic.Native, std.sys.Random } fails { h3.Error } {
     let conn = h3.Connection.client_with_tls(tls, SERVER_NAME, transport(), h3.Config { raw_alpn: RAW_ALPN }, local, remote, now_ns)?
     Line {
         conn: move conn, local, remote, streams: Map.new(), held: 0, inbox: [], leaving: [], out: std.bytes.Bytes.zeroed(PACKETS_PER_WRITE * PACKET_MOST)

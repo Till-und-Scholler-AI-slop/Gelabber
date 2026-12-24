@@ -37,7 +37,7 @@ pub fn Client.join(j: model.Call.Join, move address: Address, now_ns: u64) -> Cl
 
 /// Goes on in another seat, after `NeedsTicket`. The devices stay open. A server that started anew
 /// has other certificates and maybe another port.
-pub fn Client.renew(mut c: Client, j: model.Call.Join, move address: Address, now_ns: u64) needs { quic.Native, opus.Native, media.host.Devices } fails { quic.Error, opus.Error } {
+pub fn Client.renew(mut c: Client, j: model.Call.Join, move address: Address, now_ns: u64) needs { quic.Native, opus.Native, media.host.Devices, std.sys.Random } fails { quic.Error, opus.Error } {
     let tls = media.line.trust(j.certificates)?
     std.mem.replace(mut c.tls, move tls).close()
     c.address = move address
@@ -111,7 +111,7 @@ pub fn Client.loads(mut c: Client) -> Vec<call.Model> { std.mem.take(mut c.loads
 
 // ---- packets ----
 
-pub fn Client.on_udp(mut c: Client, lane: media.wire.Lane, packet: [u8], now_ns: u64) needs { quic.Native, opus.Native, media.host.Devices } fails { opus.Error } {
+pub fn Client.on_udp(mut c: Client, lane: media.wire.Lane, packet: [u8], now_ns: u64) needs { quic.Native, opus.Native, media.host.Devices, std.sys.Random } fails { opus.Error } {
     let .Some(i) = c.cable(lane) else { return }
     c.cables[i].line.on_udp(packet, now_ns)
     c.listen(i, now_ns)?
@@ -123,7 +123,7 @@ priv fn Client.cable(c: Client, lane: media.wire.Lane) -> Option<u64> {
 }
 
 /// Hands what arrived to the engine.
-priv fn Client.listen(mut c: Client, i: u64, now_ns: u64) needs { quic.Native, opus.Native, media.host.Devices } fails { opus.Error } {
+priv fn Client.listen(mut c: Client, i: u64, now_ns: u64) needs { quic.Native, opus.Native, media.host.Devices, std.sys.Random } fails { opus.Error } {
     let lane = c.cables[i].lane
     if !c.cables[i].up && c.cables[i].line.is_up() {
         c.cables[i].up = true
@@ -134,7 +134,7 @@ priv fn Client.listen(mut c: Client, i: u64, now_ns: u64) needs { quic.Native, o
 }
 
 /// Everything there is to do every 10 ms.
-pub fn Client.tick(mut c: Client, now_ns: u64) needs { quic.Native, opus.Native, media.host.Devices } fails { opus.Error } {
+pub fn Client.tick(mut c: Client, now_ns: u64) needs { quic.Native, opus.Native, media.host.Devices, std.sys.Random } fails { opus.Error } {
     c.desk.tick(mut c.engine, us(now_ns))?
     c.on_time(now_ns)?
 }
@@ -146,7 +146,7 @@ pub fn Client.next_deadline(c: Client) -> u64 needs { quic.Native } {
     at
 }
 
-pub fn Client.on_time(mut c: Client, now_ns: u64) needs { quic.Native, opus.Native, media.host.Devices } fails { opus.Error } {
+pub fn Client.on_time(mut c: Client, now_ns: u64) needs { quic.Native, opus.Native, media.host.Devices, std.sys.Random } fails { opus.Error } {
     let i: u64 = 0
     while i < c.cables.len() {
         c.cables[i].line.on_time(now_ns)
@@ -189,7 +189,7 @@ priv fn Client.keep(mut c: Client, lane: media.wire.Lane, i: u64, b: media.line.
 }
 
 /// Does what the engine asks for.
-priv fn Client.obey(mut c: Client, now_ns: u64) needs { quic.Native, opus.Native, media.host.Devices } fails { opus.Error } {
+priv fn Client.obey(mut c: Client, now_ns: u64) needs { quic.Native, opus.Native, media.host.Devices, std.sys.Random } fails { opus.Error } {
     for d in move c.engine.take() {
         match move d {
             .Connect { lane } => {

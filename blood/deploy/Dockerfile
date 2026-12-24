@@ -1,15 +1,15 @@
 # The server with its web client. The context is the whole repository: the fonts are outside of blood/.
 #   docker build -f blood/deploy/Dockerfile .
 # The first stage alone is our Linux test machine:
-#   docker build -t blood-linux:0.0.20 --target toolchain -f deploy/Dockerfile ..
+#   docker build -t blood-linux:0.0.21 --target toolchain -f deploy/Dockerfile ..
 # For another version of Blood change VERSION and both hashes (they stand in the release notes and in SHA256SUMS.txt).
 ARG DEBIAN=debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979
 FROM ${DEBIAN} AS toolchain
-ENV VERSION=0.0.20
+ENV VERSION=0.0.21
 RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends clang lld libc6-dev libgcc-14-dev libstdc++-14-dev ca-certificates git curl >/dev/null && rm -rf /var/lib/apt/lists/*
 RUN set -eu; case $(dpkg --print-architecture) in \
-      arm64) a=arm64 h=0a743a752bc9577bb88f3b4a73ca159025f5397d893754c868adaec1799b280c;; \
-      amd64) a=x86_64 h=84c56ebaf9043debfb346ecb1e1463bfe58f95ad533884f2b26b890d7d7d91c7;; esac; \
+      arm64) a=arm64 h=6b64e1616218c160e4d42788cf559bff881f454b457e60e7df96f60ffa298870;; \
+      amd64) a=x86_64 h=d04da5052614a835d88a8b8f8e6a49d1a0351bdb8d20b0428f71d397247ab53c;; esac; \
     curl -fsSL -o /tmp/b.tgz "https://github.com/anomalyco/blood/releases/download/v$VERSION/blood-$VERSION-linux-$a.tar.gz"; \
     echo "$h  /tmp/b.tgz" | sha256sum -c -; mkdir -p /opt/blood; tar -xzf /tmp/b.tgz -C /opt/blood; rm /tmp/b.tgz; ln -s /opt/blood/blood /usr/local/bin/blood; blood --version
 WORKDIR /w
