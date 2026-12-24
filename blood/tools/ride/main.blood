@@ -72,6 +72,9 @@ const TALK: u64 = 54
 
 fn hello(i: u64) -> str { "Nummer $i" }
 
+/// Till in the call, muted, with a camera and a Live.
+const LIVE_ME: str = "Till, Live, stumm, Kamera an"
+
 const BOX: str = "Nachricht an #neue-fotos"
 
 /// Makes an account, a server and a channel, and talks in it, with the server gone for a while.
@@ -94,7 +97,7 @@ fn first_life() -> Vec<Do> {
         .Press { name: "Live gehen" }, .Has { name: "Bildschirm 1" }, .Shot { name: "choose" }, .Press { name: "Bildschirm 1" }, .Streams { count: 2 }, .Shot { name: "live" }
         .Press { name: "Dein Live" }, .Press { name: "Vorschaubild zeigen" }, .Says { text: "Vorschau sichtbar für Mitglieder" }, .Pictures, .Server { what: "guest" }, .Says { text: "niemand empfängt es" }
         // The server starts anew during the call. Nobody presses anything, and the camera and the Live go on.
-        .Server { what: "stop" }, .Says { text: "Verbindung unterbrochen, wird wiederhergestellt …" }, .Server { what: "start" }, .Silent { text: "Verbindung unterbrochen" }, .Streams { count: 2 }, .Lists { name: "Till, stumm" }, .Shot { name: "again" }
+        .Lists { name: LIVE_ME }, .Server { what: "stop" }, .Says { text: "Verbindung unterbrochen, wird wiederhergestellt …" }, .Server { what: "start" }, .Silent { text: "Verbindung unterbrochen" }, .Streams { count: 2 }, .Lists { name: LIVE_ME }, .Shot { name: "again" }
         .Press { name: "Verlassen" }, .Has { name: "Beitreten" }
         // Somebody else becomes a friend and is called.
         .Press { name: "Direktnachrichten" }, .Server { what: "friend" }, .Press { name: "Freunde, 1 wartet" }, .Press { name: "Ausstehend, 1" }, .Press { name: "Annehmen: Rafi" }, .Press { name: "Alle" }
