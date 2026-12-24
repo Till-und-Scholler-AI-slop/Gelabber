@@ -1,0 +1,69 @@
+/// The Live we watch, small on every page but that of the call.
+namespace app.calls
+
+/// How wide the view is. A small one has its size on every screen, a large one grows with the window.
+pub fn float_width(c: app.base.Core) -> i64 {
+    let w = c.points()
+    if c.calls.pictures.look.float_large { std.num.clamp<i64>(w / 2, 240, 640) } else { std.num.clamp<i64>(w * 3 / 10, 240, 360) }
+}
+
+/// In a corner of the page. A phone has no room for that and gets a strip instead.
+pub fn draw_float(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
+    let .Some(x) = floated(s.stage, c) else { return }
+    let phone = c.shape is .Phone
+    let look = if phone { "float-strip" } else { match c.calls.pictures.look.float_corner { .TopLeft => "float-top-left", .TopRight => "float-top-right", .BottomLeft => "float-bottom-left", .BottomRight => "float-bottom-right" } }
+    let w = float_width(c)
+    let on: Vec<view.On> = if phone { [] } else { [b.on(.Corner, Msg.Scene(.See(.Dropped { text: "" })))] }
+    b.enter(view.Node { kind: .Section, look: look.clone(), key: 28, w: if phone { 0 } else { w.to_u32() }, label: lang.watching.floating(c.language, title_of(c, x)), on: move on })
+    if phone { float_picture(s, c, x, 96, 54, mut b) }
+    b.el(.Row, "float-bar") { mut b =>
+        let room = if c.calls.place() is .Some(id) && c.room_at(id) is .Some(r) { r.name.clone() } else { "" }
+        kit.button(mut b, kit.Button { label: lang.watching.back_to(c.language, room), tone: .Bare, icon: "back", words: false, small: true }, Msg.Scene(.See(.Back(x))))
+        kit.live(mut b)
+        b.words(.Para, "float-name", c.person(owner(c, x)))
+        steps(s, c, x, mut b)
+        if !phone { kit.popover_button(mut b, kit.Button { label: c.t(lang.watching.PLACE), tone: .Bare, icon: "move", words: false, small: true }, 0xf10a) { mut b => float_menu(c, x, mut b) } }
+        kit.button(mut b, kit.Button { label: c.t(lang.watching.PUT_AWAY), tone: .Bare, icon: "minus", words: false, small: true }, Msg.Scene(.See(.PutAway(x.seat))))
+    }
+    // Its padding and its line lie around the picture.
+    if !phone { float_picture(s, c, x, w - 10, (w - 10) * 9 / 16, mut b) }
+    b.leave()
+}
+
+fn float_picture(s: State, c: app.base.Core, x: app.base.Shot, w: i64, h: i64, mut b: view.Build<Msg>) {
+    b.enter(view.Node { kind: .Col, look: "float-picture", key: 1, w: w.to_u32(), h: h.to_u32() })
+    let on = b.on(.Press, Msg.Scene(.See(.Back(x))))
+    b.leaf(view.Node { kind: .Stream, look: "shot", key: shot_key(x), href: x.name(), label: title_of(c, x), on: [on] })
+    if !(c.shape is .Phone) { late_words(s, c, x, mut b) }
+    stutter(s, c, x, mut b)
+    b.leave()
+}
+
+/// From one Live to the next, where there are several.
+fn steps(s: State, c: app.base.Core, x: app.base.Shot, mut b: view.Build<Msg>) {
+    let all = floaters(s.stage, c)
+    if all.len() < 2 { return }
+    let n: u64 = 0
+    for i in 0..all.len() { if all[i] == x { n = i + 1 } }
+    b.enter(view.Node { kind: .Row, look: "float-steps", key: 2, label: lang.watching.nth(c.language, n, all.len()) })
+    kit.button(mut b, kit.Button { label: c.t(lang.watching.PREVIOUS), tone: .Bare, icon: "previous", words: false, small: true }, Msg.Scene(.See(.Step(-1))))
+    b.words(.Para, "airing-more", "$n/${all.len()}")
+    kit.button(mut b, kit.Button { label: c.t(lang.watching.NEXT), tone: .Bare, icon: "next", words: false, small: true }, Msg.Scene(.See(.Step(1))))
+    b.leave()
+}
+
+fn float_menu(c: app.base.Core, x: app.base.Shot, mut b: view.Build<Msg>) {
+    let look = c.calls.pictures.look
+    let at: Option<u64> = .None
+    for i in 0..4 { if CORNERS[i].1 == look.float_corner { at = .Some(i) } }
+    kit.radios(mut b, kit.Radios { label: c.t(lang.watching.CORNER), of: [kit.Choice { label: c.t(k.2) } for k in CORNERS], at }) { i => Msg.Scene(.See(.Corner(CORNERS[i].1))) }
+    kit.radios(mut b, kit.Radios { label: c.t(lang.watching.SIZE), of: [kit.Choice { label: c.t(lang.watching.SMALL) }, kit.Choice { label: c.t(lang.watching.LARGE) }], at: .Some(if look.float_large { 1 } else { 0 }) }) { i => Msg.Scene(.See(.Large(i == 1))) }
+    live_loudness(c, owner(c, x), mut b)
+    kit.button(mut b, kit.Button { label: c.t(lang.pictures.UNWATCH), icon: "eye-off", small: true, wide: true }, Msg.Scene(.Unwatch(x.seat)))
+}
+
+/// In the bar of the call: the view was put away, and this brings it back.
+fn float_back(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
+    if s.stage.float.hidden.is_empty() || !elsewhere_now(c) || !c.calls.pictures.look.float { return }
+    kit.button(mut b, kit.Button { label: c.t(lang.watching.BRING_BACK), icon: "window", words: false }, Msg.Scene(.See(.BringBack)))
+}

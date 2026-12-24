@@ -50,12 +50,12 @@ priv fn post(mut s: srv.live.Stage, who: srv.live.Actor, text: str, calls: Optio
 }
 
 /// The unread state that a fresh client of this person gets for the text room.
-priv fn unread(s: srv.live.Stage, who: srv.live.Actor) -> model.Unread needs { sql.Db } fails { sql.Error } {
+priv fn unread(s: srv.live.Stage, who: srv.live.Actor) -> model.Unread needs { sql.Db, std.sys.Clock } fails { sql.Error } {
     for u in start(s.world, who)?.unread { if u.room == s.text { return u.clone() } }
     model.Unread { room: s.text, upto: model.Id<model.Message> { n: 0 } }
 }
 
-priv fn counts(s: srv.live.Stage, who: srv.live.Actor) -> (i64, i64) needs { sql.Db } fails { sql.Error } {
+priv fn counts(s: srv.live.Stage, who: srv.live.Actor) -> (i64, i64) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
     let u = unread(s, who)?
     (u.count, u.calls)
 }

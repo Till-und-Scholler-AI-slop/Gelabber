@@ -12,6 +12,8 @@ struct Heard {
     room: model.Id<model.Room>
     mine: model.Call.State
     others: Vec<Other>
+    /// Who watches our Live.
+    viewers: Vec<model.Id<model.User>>
 }
 
 struct Other { user: model.Id<model.User>, state: model.Call.State, came_ms: i64 }
@@ -28,7 +30,7 @@ fn seen(c: app.base.Core, room: model.Id<model.Room>, last: Option<Heard>) -> He
         if last is .Some(l) { for o in l.others { if o.user == p.user { came = o.came_ms } } }
         others.push(Other { user: p.user, state: p.state, came_ms: came })
     }
-    Heard { room, mine, others: move others }
+    Heard { room, mine, others: move others, viewers: if mine.live { viewers(c, app.base.Shot { seat: 0, source: .Live }).watching } else { [] } }
 }
 
 /// Rings for what changed in the call since the last look.
@@ -42,8 +44,11 @@ fn listen(mut s: State, mut c: app.base.Core) {
     if last is .Some(l) && l.room != h.seat.room { last = .None }
     let now = seen(c, h.seat.room, last)
     let cue = if last is .Some(l) { change(l, now, c.now_ms) } else { Option.Some(model.Voice.Cue.Joined) }
+    // Somebody begins or stops to watch our Live.
+    let came = last is .Some(l) && now.viewers.any({ x => !l.viewers.contains(x) })
+    let went = last is .Some(l) && l.mine.live && now.mine.live && l.viewers.any({ x => !now.viewers.contains(x) })
     s.heard = .Some(move now)
-    if cue is .Some(x) { c.ring(x) }
+    if cue is .Some(x) { c.ring(x) } else if came || went { viewer(mut s, came, mut c) }
 }
 
 fn change(old: Heard, new: Heard, now_ms: i64) -> Option<model.Voice.Cue> {
@@ -67,8 +72,8 @@ fn change(old: Heard, new: Heard, now_ms: i64) -> Option<model.Voice.Cue> {
     out
 }
 
-/// Somebody begins or stops to watch our Live.
-pub fn viewer(mut s: State, came: bool, mut c: app.base.Core) {
+/// The first of several within two seconds rings.
+fn viewer(mut s: State, came: bool, mut c: app.base.Core) {
     if c.now_ms < s.viewed_ms + VIEWERS_EVERY_MS { return }
     s.viewed_ms = c.now_ms
     c.ring(if came { .ViewerCame } else { .ViewerWent })

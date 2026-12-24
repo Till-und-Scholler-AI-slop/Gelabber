@@ -37,7 +37,7 @@ fn viewer(s: State, c: app.base.Core, v: Viewer, mut b: view.Build<Msg>) {
         tool(mut b, c.t(lang.CLOSE), "close", false, "Esc", Msg.Close)
     }
     b.el(.Row, "files-stage") { mut b =>
-        if many && !phone { tool(mut b, c.t(lang.files.BEFORE), "back", v.at == 0, "←", Msg.Step(-1)) }
+        if many && !phone { tool(mut b, c.t(lang.files.BEFORE), "previous", v.at == 0, "←", Msg.Step(-1)) }
         if f.spoiler && !is_open(s, key_of(f)) { b.el(.Col, "files-middle") { mut b => cover(c, key_of(f), 320, 240, mut b) } } else if s.lost.contains(address(f, 9)) { b.el(.Col, "files-middle") { mut b => lost(c, f, address(f, 9), 320, 240, mut b) } } else { large(s, c, v, f, mut b) }
         if many && !phone { tool(mut b, c.t(lang.files.AFTER), "next", v.at + 1 == v.all.len(), "→", Msg.Step(1)) }
     }

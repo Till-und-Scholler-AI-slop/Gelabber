@@ -57,6 +57,10 @@ void gab_desk_badge(const uint8_t *text, size_t len);
 void gab_desk_icon(const uint8_t *rgba, size_t rgba_len, uint32_t size);
 void gab_desk_flash(void);
 void gab_desk_raise(void);
+// Whether the window fills the screen: 0 when nobody can tell, 1 no, 2 yes.
+uint32_t gab_desk_full(void);
+// Keeps the screen from going dark or locking while `on`, and says why where the system shows that. 0 when it refuses.
+uint32_t gab_desk_light(uint32_t on, const uint8_t *reason, size_t len);
 
 // Left, top, width, height in points from the top left of the first screen, and 1 when the window is
 // maximised. Answers how many numbers it wrote.

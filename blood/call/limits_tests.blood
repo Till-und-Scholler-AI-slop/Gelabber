@@ -1,0 +1,115 @@
+namespace call
+
+test "VOX-125 a sign counts after ten seconds without a break, and goes ten seconds after it ended" {
+    let s = Sign {}
+    let counted: Vec<i64> = []
+    for t in 0i64..60 {
+        // It is there from 5 to 12, too short, and from 20 to 35.
+        s = s.follow((t >= 5 && t < 12) || (t >= 20 && t < 35), t * 1_000 * SMS)
+        if s.counts { counted.push(t) }
+    }
+    assert counted == [t for t in 30i64..45]
+}
+
+/// Our Live for `seconds`, of which the encoder manages every `nth` picture. What the server hears of
+/// it, with the second, and what the window hears.
+fn aired(mut e: Engine, seconds: i64, nth: i64, left_out: bool) -> (Vec<(i64, Option<model.Call.Limit>)>, Vec<Vec<model.Call.Limited>>) needs { opus.Native } fails { opus.Error } {
+    let said: Vec<(i64, Option<model.Call.Limit>)> = []
+    let shown: Vec<Vec<model.Call.Limited>> = []
+    let n: i64 = 0
+    let seq: u32 = 2
+    for t in 1i64..=seconds * 100 {
+        let now = t * 10 * SMS
+        if t % 3 == 0 && e.wants_picture(.Live, now) {
+            n += 1
+            if n % nth == 0 { e.picture(.Live, .H264, true, now, [1], now) } else if left_out { e.left_out(.Live) }
+        }
+        e.on_time(now)
+        for d in e.take() {
+            if d is .Tell(.Limits(all)) { shown.push(all.clone()) }
+            let .Send { object, .. } = d else { continue }
+            if media.wire.Header.read(object.view_of()) is .Some(h) && h.kind == .Picture { e.receive(.Main, media.wire.Header { kind: .Report, track: h.track, seq: h.seq, time_us: h.time_us }.alone(), now)? }
+            if media.wire.read_control<media.wire.ToServer>(object.view_of()) is .Some(.Limited { by }) { said.push((t / 100, by)) }
+            if media.wire.read_control<media.wire.ToServer>(object.view_of()) is .Some(.Here) {
+                e.receive(.Main, say(.Here, seq), now)?
+                seq += 1
+            }
+        }
+    }
+    (said, shown)
+}
+
+fn on_air(offer: media.wire.Offer) -> Engine needs { opus.Native } fails { opus.Error } {
+    let e = joined(model.Call.Rights {})?
+    errdefer e.close()
+    e.share(.Live, .Some(offer), 30)
+    e.receive(.Main, say(.Send { source: .Live, small: false, large: true }, 1), 0)?
+    e
+}
+
+const HUGE: media.wire.Offer = media.wire.Offer { width: 7680, height: 4320 }
+
+test "VOX-126 the call hears when this device is too slow for the Live, or its line, and nothing else" {
+    provide { opus.Native } {
+        let slow = on_air(SCREEN)?
+        defer slow.close()
+        let (said, shown) = aired(mut slow, 14, 2, false)?
+        assert said.len() == 1 && said[0].0 >= 10 && said[0].0 <= 12 && said[0].1 == .Some(.Device)
+        assert shown == [[model.Call.Limited { seat: 0, by: .Device }]]
+        // The encoder leaves pictures out by itself: that is not the device.
+        let thrifty = on_air(SCREEN)?
+        defer thrifty.close()
+        let (kept, calm) = aired(mut thrifty, 14, 2, true)?
+        assert kept.is_empty() && calm.is_empty()
+        let good = on_air(SCREEN)?
+        defer good.close()
+        let (fine, still) = aired(mut good, 14, 1, false)?
+        assert fine.is_empty() && still.is_empty()
+    }
+}
+
+test "VOX-126 a line that carries only a smaller picture is told, but not where the person set the limit" {
+    provide { opus.Native } {
+        let narrow = on_air(HUGE)?
+        defer narrow.close()
+        let (said, _) = aired(mut narrow, 12, 1, false)?
+        assert said.len() == 1 && said[0].1 == .Some(.Line)
+        let own = on_air(HUGE)?
+        defer own.close()
+        own.tune(model.Voice.Settings { upload: .Some(1_000_000) })
+        let (heard, _) = aired(mut own, 12, 1, false)?
+        assert heard.is_empty()
+    }
+}
+
+test "VOX-125 our own line is the cause only when a picture stopped and sound got lost" {
+    let ends: Vec<bool> = []
+    for (stops, lost) in [(true, true), (true, false), (false, true)] {
+        let t = Tile.new(2, .Live, .Large)
+        for s in 0i64..15 {
+            // Every third second something waits for a picture that is missing.
+            t.large.stuck_at = if stops && s % 3 == 0 { .Some((s * 1_000 - 300) * SMS) } else { .None }
+            t.suffers(lost && s % 3 == 0, s * 1_000 * SMS)
+        }
+        ends.push(t.ails.sign.counts)
+    }
+    assert ends == [true, false, false]
+}
+
+test "VOX-114 the server hears again what a viewer chose, whenever the Live begins to come" {
+    provide { opus.Native } {
+        let e = joined(model.Call.Rights {})?
+        defer e.close()
+        e.prefer(2, .Smooth)
+        let _ = e.take()
+        e.show(2, .Live, .Large)
+        assert uttered(e.take()) == [.Want { seat: 2, source: .Live, size: .Large }, .Prefer { seat: 2, keep: .Smooth }]
+        e.show(2, .Live, .Small)
+        assert uttered(e.take()) == [.Want { seat: 2, source: .Live, size: .Small }]
+        e.prefer(2, .AsSent)
+        assert uttered(e.take()) == [.Prefer { seat: 2, keep: .AsSent }]
+        e.look(model.Picture.Settings { sharp: !model.Picture.Settings {}.sharp })
+        e.share(.Live, .Some(SCREEN), 30)
+        assert uttered(e.take()).any { m => m is .Share { offer: .Some(o), .. } && o.sharp != model.Picture.Settings {}.sharp }
+    }
+}

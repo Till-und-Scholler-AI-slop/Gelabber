@@ -135,7 +135,7 @@ pub fn draw_pane(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
         if !hidden.is_empty() { app.hits.folded(mut b, c, lang.messages.folded(c.language, hidden.len()), Msg.Reveal(hidden.clone())) }
         match p.tab {
             .Pictures => pictures(s, c, hidden, mut b)
-            .Others => b.el(.List, "files-list") { mut b => for x in p.files { if !hidden.contains(x.message) { row(c, x.message, x.author, x.made_ms, mut b) { mut b => file(s, c, x.file, mut b) } } } }
+            .Others => b.el(.List, "files-list") { mut b => for x in p.files { if !hidden.contains(x.message) { row(c, x.message, x.author, x.made_ms, mut b) { mut b => file(s, c, x.file, .None, mut b) } } } }
             .Links => b.el(.List, "files-list") { mut b => for x in p.links { if !hidden.contains(x.message) { row(c, x.message, x.author, x.made_ms, mut b) { mut b => link(x, mut b) } } } }
         }
         if p.wrong is .Some(r) { b.words(.Alert, "field-error", lang.refusal(c.language, r)) }

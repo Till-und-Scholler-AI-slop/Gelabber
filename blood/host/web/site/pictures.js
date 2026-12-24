@@ -29,6 +29,11 @@ export function pictures(tell, synthetic) {
   const source = name => name.split(' ')[1], seat = name => Number(name.split(' ')[0])
   const size = el => el.clientWidth >= LARGE ? 'Large' : 'Small'
 
+  // Some browsers play nothing, not even without sound, before somebody has pressed something.
+  let standing = false
+  const stand = on => { if (on !== standing) { standing = on; tell({ Standing: { on } }) } }
+  const play = video => { video.play().then(() => stand(false), e => { if (e.name === 'NotAllowedError') stand(true) }) }
+
   // A canvas can be handed to another thread only once, so every box gets a fresh one.
   function fill(el, name) {
     if (seat(name) === 0) {
@@ -39,7 +44,11 @@ export function pictures(tell, synthetic) {
         const canvas = document.createElement('canvas'), away = canvas.transferControlToOffscreen()
         cloth.postMessage(['Canvas', { canvas: away }], [away])
         el.replaceChildren(canvas)
-      } else el.replaceChildren(Object.assign(document.createElement('video'), { muted: true, autoplay: true, playsInline: true, srcObject: new MediaStream([track(own.stream)]) }))
+      } else {
+        const video = Object.assign(document.createElement('video'), { muted: true, playsInline: true, srcObject: new MediaStream([track(own.stream)]) })
+        el.replaceChildren(video)
+        play(video)
+      }
       // Whoever sees themselves expects a mirror; the others get the picture as it is.
       el.firstChild.style.transform = source(name) === 'Camera' ? 'scaleX(-1)' : ''
     } else if (call) {
@@ -200,6 +209,8 @@ export function pictures(tell, synthetic) {
     orders: {
       Camera, Live,
       Watch({ seats }) { watched = seats; ask() },
+      StartPictures() { for (const el of shown.keys()) { const video = el.querySelector('video'); if (video) play(video) } },
+      Prefer({ seat, keep }) { call?.prefer(seat, keep) },
       Reload({ seat, source }) {
         call?.show(seat, source, 'Off')
         again(name => name === `${seat} ${source}`)

@@ -264,3 +264,21 @@ test "a recorded file goes to the server from this computer, and is deleted once
     c.perform(.Forget { file: own.file.clone() }, 0)
     assert c.tasks.is_empty()
 }
+
+test "VOX-131 the window is switched to the whole screen and back, and a person who leaves it by the system's own way is told to the client" {
+    let c = start(Kept {})
+    assert !c.fill(.Some(false), app.play.NOW)
+    c.perform(.Whole { on: true }, app.play.NOW)
+    assert c.fill(.Some(false), app.play.NOW) && !c.fill(.Some(false), app.play.NOW) && !c.fill(.Some(true), app.play.NOW)
+    c.perform(.Whole { on: false }, app.play.NOW)
+    assert c.fill(.Some(true), app.play.NOW) && !c.fill(.Some(false), app.play.NOW)
+    // By the green button of a Mac.
+    c.perform(.Whole { on: true }, app.play.NOW)
+    assert c.fill(.Some(false), app.play.NOW) && !c.fill(.Some(true), app.play.NOW)
+    assert !c.fill(.Some(false), app.play.NOW) && !c.whole && c.fill is .No
+    // Whoever had the window that large keeps it so.
+    c.perform(.Whole { on: true }, app.play.NOW)
+    assert !c.fill(.Some(true), app.play.NOW) && !c.fill(.Some(true), app.play.NOW)
+    c.perform(.Whole { on: false }, app.play.NOW)
+    assert !c.fill(.Some(true), app.play.NOW)
+}
