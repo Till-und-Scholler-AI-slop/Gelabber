@@ -140,14 +140,14 @@ test "APP-083 without an open conversation there are friends and a way to start 
     assert q.has("Mira Lang") && q.has("Wochenende am See") && q.has("Neue Unterhaltung") && !q.has("Alle")
 }
 
-test "a new direct message counts on its row and on the tile above the servers, until it is read" {
+test "a new direct message counts on its row and beside the face above the servers, until it is read" {
     let (p, s) = friendly("/d/friends", 1280)
     let i = p.fake.talks.find_index({ t => t.room.kind is .Direct && t.people.contains(s.mira) }) ?? 0
     let room = p.fake.talks[i].room.id
     let before = p.has("Direktnachrichten, 2 warten")
     let _ = p.fake.write(s.mira, room, "Bist du noch wach?")
     p.settle()
-    assert before && p.has("Direktnachrichten, 3 warten")
+    assert before && p.has("Direktnachrichten, 2 warten")
     assert p.has("Mira Lang, 1 ungelesene Benachrichtigung")
     p.press("Mira Lang, 1 ungelesene Benachrichtigung")
     sight(mut p, true, true)

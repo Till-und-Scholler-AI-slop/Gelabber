@@ -35,6 +35,9 @@ fn themes(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
         }
         if s.refused is .Some(why) { b.words(.Alert, "field-error", c.t(why)) }
     }
+    kit.group(mut b, kit.Group { title: c.t(lang.themes.ACCENTS), everywhere: true, mark: "accents" }) { mut b =>
+        kit.switch(mut b, kit.Switch { label: c.t(lang.themes.ACCENTS_ON), hint: c.t(lang.themes.ACCENTS_TEXT), on: d.server_accents, saved: c.is_done(ACCENTS) }, Msg.Accents(!d.server_accents))
+    }
     kit.group(mut b, kit.Group { title: c.t(lang.themes.PAIR), text: c.t(lang.themes.PAIR_TEXT), everywhere: true, mark: "pair" }) { mut b =>
         for dark in [false, true] {
             let ids: Vec<str> = []

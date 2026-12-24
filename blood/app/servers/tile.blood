@@ -1,0 +1,82 @@
+/// What a server says on its tile about people who talk there and about those who wait, and the same in words.
+namespace app.servers
+
+/// The most telling thing about the calls of a server.
+@derive(Copy, Eq, Show)
+enum Stir {
+    Quiet
+    Voice
+    /// The person talks there.
+    Mine
+    Live
+}
+
+/// Channels with a call, and names in each, that the words about a tile tell.
+const ROOMS_TOLD: u64 = 2
+const NAMES_TOLD: u64 = 3
+/// Requests that a tile still counts.
+const JOINS_MOST: u64 = 9
+
+fn is_live(c: app.base.Core, room: model.Id<model.Room>) -> bool { c.present(room).any { p => p.state.live } }
+
+fn stir_of(c: app.base.Core, server: model.Id<model.Server>) -> Stir {
+    let out = Stir.Quiet
+    for r in c.rooms {
+        if r.server != .Some(server) || !(r.kind is .Voice) { continue }
+        if is_live(c, r.id) { return .Live }
+        if c.calls.place() == .Some(r.id) { out = .Mine } else if out is .Quiet && !c.present(r.id).is_empty() { out = .Voice }
+    }
+    out
+}
+
+fn Stir.or(a: Stir, b: Stir) -> Stir { if a is .Live || b is .Live { .Live } else if a is .Mine || b is .Mine { .Mine } else if a is .Voice || b is .Voice { .Voice } else { .Quiet } }
+
+/// The mark at the upper corner. Each has its own shape.
+fn draw_stir(x: Stir, mut b: view.Build<Msg>) {
+    if x is .Quiet { return }
+    b.enter(view.Node { kind: .Col, look: "rail-stir", flags: view.QUIET })
+    match x {
+        .Live => kit.live(mut b)
+        .Mine => b.el(.Row, "rail-mine") { mut b => kit.icon(mut b, "mic", 12) }
+        _ => b.el(.Row, "rail-voice") { mut b => kit.icon(mut b, "voice-room", 12) }
+    }
+    b.leave()
+}
+
+/// Requests to join that the person may answer.
+fn asks_for(c: app.base.Core, server: model.Id<model.Server>) -> u64 { if c.can(server, .ManageJoins) { waiting(c, server).len() } else { 0 } }
+
+fn draw_joins(n: u64, mut b: view.Build<Msg>) {
+    if n == 0 { return }
+    b.enter(view.Node { kind: .Row, look: "rail-joins", flags: view.QUIET })
+    kit.icon(mut b, "people", 12)
+    b.run(if n > JOINS_MOST { "$JOINS_MOST+" } else { "$n" })
+    b.leave()
+}
+
+fn told(l: model.Language, names: Vec<str>) -> str {
+    let shown = std.text.join(names.slice(0, std.num.min<u64>(names.len(), NAMES_TOLD)), ", ")
+    if names.len() > NAMES_TOLD { lang.rail.and_more(l, shown, names.len() - NAMES_TOLD) } else { shown }
+}
+
+/// Everything that the marks of a tile say, and where it leads, a line each.
+fn lines_about(c: app.base.Core, x: model.Server, badge: notice.Badge) -> Vec<str> {
+    let out: Vec<str> = []
+    let busy = c.rooms_of(x.id, .Voice).filter({ r => !c.present(r.id).is_empty() })
+    for i in 0..std.num.min<u64>(busy.len(), ROOMS_TOLD) {
+        let r = busy[i].clone()
+        out.push("${c.room_name(r)}: ${told(c.language, [c.person(p.user) for p in c.present(r.id)])}")
+    }
+    if busy.len() > ROOMS_TOLD { out.push(lang.rail.more_calls(c.language, busy.len() - ROOMS_TOLD)) }
+    let live: Vec<str> = []
+    for r in busy { for p in c.present(r.id) { if p.state.live { live.push(c.person(p.user)) } } }
+    if !live.is_empty() { out.push("Live: ${told(c.language, live)}") }
+    if !badge.is_empty() { out.push(lang.notify.badge(c.language, badge.count, badge.dot)) }
+    let joins = asks_for(c, x.id)
+    if joins > 0 { out.push(lang.rail.joins(c.language, joins)) }
+    if is_silenced(c, x.id) { out.push(c.t(lang.rail.MUTED)) }
+    out.push(lang.rail.opens(c.language, match c.landing(x.id) { .Some(room) => match c.room_at(room) { .Some(r) => "#${c.room_name(r)}", .None => "" }, .None => c.t(lang.overview.TITLE) }))
+    out
+}
+
+fn is_silenced(c: app.base.Core, server: model.Id<model.Server>) -> bool { c.notice.server_rule(server, c.now_ms).muted_ms > 0 }

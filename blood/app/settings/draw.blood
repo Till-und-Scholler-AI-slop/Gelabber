@@ -94,3 +94,11 @@ pub fn draw_layers(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
 fn one(c: app.base.Core, mut b: view.Build<Msg>, title: lang.Text, label: lang.Text, hint: lang.Text, key: str, msg: Msg) {
     kit.group(mut b, kit.Group { title: c.t(title), here: true, saved: c.is_done(key), mark: key.clone() }) { mut b => kit.switch(mut b, kit.Switch { label: c.t(label), hint: c.t(hint), on: c.kept(key) == .Some("yes") }, msg.clone()) }
 }
+
+/// Conversations that stay on this device.
+pub fn draw_copies(c: app.base.Core, mut b: view.Build<Msg>) {
+    if c.web.is_none() { return }
+    kit.group(mut b, kit.Group { title: c.t(lang.settings.OFFLINE), here: true, mark: "saved-conversations" }) { mut b =>
+        kit.switch(mut b, kit.Switch { label: c.t(lang.settings.COPIES), hint: c.t(lang.settings.COPIES_HINT), on: c.keeps_copies(), saved: c.is_done(app.base.COPIES) }, Msg.Copies)
+    }
+}

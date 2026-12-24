@@ -42,7 +42,7 @@ test "ACC-169 a page without input for 15 minutes counts as left, and any input 
 test "ACC-169 with the browser's permission 5 minutes without input on the whole computer are enough" {
     let p = browsed(SET, true)
     p.press(ALL)
-    assert p.fake.done.any({ x => x == app.base.Fx.Watch { on: true } })
+    assert p.fake.done.any({ x => x == app.base.Fx.Sense { on: true } })
     // The browser's own question is not answered yet.
     assert !p.is_on(ALL)
     p.tell(.Watching { on: true })
@@ -52,7 +52,7 @@ test "ACC-169 with the browser's permission 5 minutes without input on the whole
     p.wait(MINUTES)
     assert told_away(p) == [true]
     p.press(ALL)
-    assert p.fake.done.any({ x => x == app.base.Fx.Watch { on: false } }) && !p.is_on(ALL) && p.app.s.core.kept("notify.watch") == .Some("no")
+    assert p.fake.done.any({ x => x == app.base.Fx.Sense { on: false } }) && !p.is_on(ALL) && p.app.s.core.kept("notify.watch") == .Some("no")
     p.wait(5 * MINUTES)
     assert told_away(p) == [true, false]
 }

@@ -138,8 +138,7 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
             c.fx.push(.Desk(.Edit(act)))
         }
         .Copy { text } => {
-            c.fx.push(.Copy { text: move text })
-            c.say(c.t(lang.COPIED))
+            c.to_clipboard(move text)
         }
     }
 }

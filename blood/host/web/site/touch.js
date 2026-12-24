@@ -22,7 +22,7 @@ export function touches(tell) {
     return eye
   }
   return {
-    async Watch({ on }) {
+    async Sense({ on }) {
       stop?.abort()
       stop = null
       if (!on) return

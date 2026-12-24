@@ -141,7 +141,7 @@ everywhere(it => {
     await other(page, 'Noch eine')
     assert.ok(Math.abs(await row.evaluate(e => e.getBoundingClientRect().top) - was) < 1)
     await page.locator('.to-newest-button').click()
-    await page.getByText('Noch eine').waitFor()
+    await page.getByText('Noch eine', { exact: true }).waitFor()
     assert.ok((await place(page)).end < 2)
   })
 
@@ -419,7 +419,7 @@ everywhere(it => {
     await page.clock.runFor(31_000)
     await page.mouse.move(5, 5)
     assert.deepEqual(await told(page), ['Used', 'Used'])
-    const watch = on => page.evaluate(async on => { told.length = 0; await mine.Watch({ on }); return told }, on)
+    const watch = on => page.evaluate(async on => { told.length = 0; await mine.Sense({ on }); return told }, on)
     await page.clock.runFor(31_000)
     assert.deepEqual(await watch(true), [{ Watching: { on: false } }])
     await page.evaluate(() => { window.leave = 'asks' })

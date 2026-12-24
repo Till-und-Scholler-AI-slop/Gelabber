@@ -144,3 +144,132 @@ test "APP-024 a client that is too old for the server stops with a page that lea
         assert p.fake.done.contains(app.base.Fx.Reload)
     }
 }
+
+test "APP-019 a window too many says that another one has to be closed, and asks again every 30 seconds" {
+    let s = sample()
+    s.fake.full = true
+    let p = Play.start(move s.fake, known(begin_wide()))
+    assert p.says("Zu viele Fenster sind offen") && p.says("Schließ Gelabber in einem anderen Fenster") && p.says("Nächster Versuch in 30 s")
+    let was = p.attempts()
+    for _ in 0..29 { p.wait(1000) }
+    assert p.attempts() == was && p.says("Nächster Versuch in 1 s")
+    p.wait(1000)
+    assert p.attempts() == was + 1 && p.says("Nächster Versuch in 30 s")
+    p.fake.full = false
+    for _ in 0..30 { p.wait(1000) }
+    assert p.attempts() == was + 2 && p.has("Nachricht an #allgemein") && !p.says("Zu viele Fenster")
+    // One that was open keeps showing what it has.
+    p.fake.restart()
+    p.fake.full = true
+    p.settle()
+    assert p.says("Zu viele Fenster sind offen") && p.says("Wer kommt am Samstag") && !p.says(LOST)
+    p.fake.full = false
+    p.press("Erneut verbinden")
+    assert !p.says("Zu viele Fenster")
+}
+
+test "APP-021 a server that does not answer is shown with the operator's status page, but not while the device is offline" {
+    let address = "https://status.example/"
+    let s = sample()
+    s.fake.status = address.clone()
+    let p = Play.start(move s.fake, begin_wide())
+    p.fake.cut(false)
+    p.settle()
+    p.wait(3100)
+    assert p.link("Zur Statusseite") == address
+    p.tell(.Network { up: false })
+    assert !p.has("Zur Statusseite")
+    // The next start knows the page although the server never answered.
+    for (page, there) in [(address.clone(), true), ("", false), ("javascript:alert(1)", false)] {
+        let t = sample()
+        t.fake.up = false
+        let q = Play.start(move t.fake, app.base.Begin { saved: [app.base.Saved { key: "signed-in", value: "yes" }, app.base.Saved { key: "status-page", value: page.clone() }], ..begin_wide() })
+        assert q.says("Der Server antwortet nicht.") && q.has("Zur Statusseite") == there
+        q.tell(.Network { up: false })
+        assert !q.has("Zur Statusseite")
+    }
+}
+
+/// How often a text stands in the open conversation.
+fn count(p: Play, text: str) -> u64 { p.messages().filter({ m => m.contains(text) }).len() }
+
+test "MSG-219 messages, changes, reactions, reads and typing arrive by themselves, also after a break, and nothing shows twice" {
+    let s = sample()
+    let (rafi, mira, till, general, plans) = (s.rafi, s.mira, s.till, s.general, s.plans)
+    let p = Play.start(move s.fake, begin_wide())
+    let first = p.fake.write(mira, general, "Eins")
+    p.settle()
+    assert count(p, "Eins") == 1
+    p.fake.edit(first, "Zwei")
+    p.fake.react(till, first, "🎉")
+    p.fake.tell(.Message(.Typing { room: general, user: till, for_ms: 6000 }))
+    let other = p.fake.write(mira, plans, "Woanders")
+    p.settle()
+    assert count(p, "Eins") == 0 && count(p, "Zwei") == 1 && p.says("🎉") && p.says("Till schreibt …") && p.has("pläne, ungelesen")
+    p.fake.stand(rafi, plans, other)
+    p.settle()
+    assert p.has("pläne")
+    // A short break: what was missed comes after it, with the client's own message only once.
+    p.fake.cut(false)
+    p.settle()
+    p.type_into("Nachricht an #allgemein", "Von mir")
+    p.submit("Nachricht an #allgemein")
+    let missed = p.fake.write(till, general, "Verpasst")
+    p.fake.edit(first, "Drei")
+    p.fake.up = true
+    p.wait(2000)
+    assert count(p, "Verpasst") == 1 && count(p, "Drei") == 1 && count(p, "Zwei") == 0 && count(p, "Von mir") == 1
+    // After a long one the server has forgotten the client. The open conversation and the open list of
+    // pins load anew, and what was deleted is gone.
+    p.press("Angeheftete Nachrichten")
+    p.fake.cut(false)
+    p.settle()
+    let _ = p.fake.delete(missed)
+    p.fake.pin(mira, first)
+    let _ = p.fake.write(till, general, "Danach")
+    p.fake.restart()
+    p.wait(2000)
+    assert count(p, "Verpasst") == 0 && count(p, "Danach") == 1 && count(p, "Von mir") == 1
+    // In the conversation and in the list.
+    assert p.app.screen.root.words().split("Drei").len() == 3
+}
+
+test "APP-028 a request without an answer says what went wrong, with what the system says where it says something" {
+    let s = sample()
+    s.fake.me = .None
+    let p = Play.start(move s.fake, begin_wide())
+    p.type_into("E-Mail-Adresse", "mira@example.test")
+    p.type_into("Passwort", "correct horse")
+    p.fake.up = false
+    for (why, words) in [
+        (app.base.Lost.Unreached, "Der Server ist nicht erreichbar.")
+        (.Late, "Der Server hat nicht rechtzeitig geantwortet.")
+        (.Insecure, "Es gibt keine sichere Verbindung zum Server.")
+        (.Cut, "Die Verbindung wurde unterbrochen.")
+    ] {
+        for detail in ["", "os error 61"] {
+            p.fake.lost = .Some((why, detail.clone()))
+            p.press("Anmelden")
+            assert p.says(words) && p.says("Details: os error 61") == !detail.is_empty()
+        }
+    }
+    // The first connection of a start.
+    let t = sample()
+    t.fake.up = false
+    t.fake.lost = .Some((.Insecure, "expired"))
+    let q = Play.start(move t.fake, known(begin_wide()))
+    assert q.says("Der Server antwortet nicht.") && q.says("Es gibt keine sichere Verbindung zum Server.") && q.says("Details: expired")
+}
+
+test "APP-030 the digits of a fault of the server can be copied, and stay when that does not work" {
+    let p = usual()
+    p.fake.breaks = .Some("5f0c2a9be1d47730")
+    p.type_into("Nachricht an #allgemein", "Hallo")
+    p.submit("Nachricht an #allgemein")
+    p.fake.no_clipboard = true
+    p.press("Kennung kopieren")
+    assert p.says("Kopieren hat nicht geklappt.") && !p.says("Kopiert.") && p.says("5f0c2a9be1d47730")
+    p.fake.no_clipboard = false
+    p.press("Kennung kopieren")
+    assert p.fake.done.contains(app.base.Fx.Copy { text: "5f0c2a9be1d47730" }) && p.says("Kopiert.") && !p.says("5f0c2a9be1d47730")
+}

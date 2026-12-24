@@ -208,5 +208,5 @@ fn read(s: State, id: model.Id<model.Feedback>, mut c: app.base.Core) {
 /// The part of the settings that this subject brings. Without an operator nobody would read feedback.
 pub fn sections(c: app.base.Core, of: app.base.Area) -> Vec<app.base.Section> {
     if !(of is .You) || c.contact.feedback.is_none() { return [] }
-    [app.base.Section { key: "feedback", title: lang.contact.FEEDBACK, icon: "chat", group: lang.settings.GROUP_APP, rank: 290, holds: [lang.contact.GIVE, lang.contact.MINE] }]
+    [app.base.Section { key: "feedback", title: lang.contact.FEEDBACK, icon: "chat", group: lang.settings.GROUP_ACCOUNT, rank: 130, holds: [lang.contact.GIVE, lang.contact.MINE] }]
 }

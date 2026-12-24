@@ -67,3 +67,6 @@ pub const ICON: lang.Text = lang.Text { de: "App-Symbol", en: "App icon" }
 pub const AMBER: lang.Text = lang.Text { de: "Bernstein", en: "Amber" }
 pub const ICON_WEB: lang.Text = lang.Text { de: "Beim Start, beim Anmelden und im Tab des Browsers. Das Symbol der installierten App bleibt gleich.", en: "At the start, at the sign-in and in the browser’s tab. The icon of the installed app stays the same." }
 pub const ICON_DESK: lang.Text = lang.Text { de: "Beim Start, beim Anmelden, am Fenster und im Infobereich.", en: "At the start, at the sign-in, on the window and in the notification area." }
+pub const COPIES: lang.Text = lang.Text { de: "Zuletzt geöffnete Unterhaltungen speichern", en: "Keep recent conversations" }
+pub const OFFLINE: lang.Text = lang.Text { de: "Ohne Verbindung lesen", en: "Reading without a connection" }
+pub const COPIES_HINT: lang.Text = lang.Text { de: "Dann kannst du sie gleich nach dem Start und ohne Verbindung lesen. Gespeichert werden die 50 neuesten Nachrichten der 20 Unterhaltungen, die du zuletzt geöffnet hast, bis zu 30 Tage lang. Beim Ausschalten und beim Abmelden werden sie gelöscht.", en: "You can then read them right after the start and without a connection. This keeps the 50 newest messages of the 20 conversations you opened last, for up to 30 days. Switching this off and signing out delete them." }

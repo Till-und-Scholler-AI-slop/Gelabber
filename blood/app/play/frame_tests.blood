@@ -212,6 +212,19 @@ test "a server that had no channel to show opens the first one that comes" {
     assert p.address() == was
 }
 
+test "a channel whose address was opened while it was hidden is there as soon as it comes back" {
+    let p = start("/", 1280)
+    let (was, room) = (p.address(), p.app.s.core.room ?? model.Id<model.Room> { n: 0 })
+    let hidden = p.app.s.core.room_at(room) ?? return
+    p.fake.tell(.Server(.RoomGone(room)))
+    p.settle()
+    p.tell(.Went { path: was.clone() })
+    assert p.app.s.core.room is .None
+    p.fake.tell(.Server(.Room(hidden)))
+    p.settle()
+    assert p.address() == was && p.app.s.core.room == .Some(room)
+}
+
 test "nothing stays unread in a server that the person has left" {
     let s = sample()
     let (mira, trips) = (s.mira, s.trips)

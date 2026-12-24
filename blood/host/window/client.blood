@@ -41,6 +41,8 @@ pub enum Task {
     Notice { banner: app.base.Banner, face: Option<host.system.Icon> }
     NoNotice { tag: str }
     AskNotices
+    /// A screen reader says this, `now` even if it is speaking.
+    Say { text: str, now: bool }
 }
 
 /// A notice that waits for its picture.
@@ -156,10 +158,12 @@ pub fn Client.hear(mut c: Client, move n: host.net.News, now: i64) {
             c.app.input(now, match move what {
                 .Opened => .Opened
                 .Text { text } => .Text { text: move text }
+                .Lost { why, detail } => .Failed { why, detail: move detail }
                 .Closed => .Closed
             })
         }
-        .Answer { tag, status, body, token } => {
+        .Answer { tag, status, body, token, lost } => {
+            if move lost is .Some((why, detail)) { c.app.input(now, .Failed { why, detail: move detail }) }
             if move token is .Some(t) {
                 c.token = move t
                 c.tasks.push(.Session)
@@ -388,11 +392,14 @@ fn Client.perform(mut c: Client, move f: app.base.Fx, now: i64) {
         }
         .AskNotices => c.tasks.push(.AskNotices)
         .Choose { node } => { if node != 0 { c.tasks.push(.Choose { id: node }) } }
+        .Announce { text, now } => c.tasks.push(.Say { text: move text, now })
         // `Begin.browser` is false here, so nobody asks. The program shows notices itself while it runs.
         .Follow { .. } | .Unfollow => {}
+        // The desktop holds the keys of a call: `DeskOrder.Hotkeys`.
+        .Watch { .. } => {}
         // The window follows the system in this; `Desk` does the others.
-        .Look { .. } | .Newest | .Write | .Copy { .. } | .Focus { .. } | .Sight { .. } | .Near { .. } | .Visit { .. } | .Announce { .. } | .Go { .. } | .Leave
-        | .Dropper { .. } | .Shrink { .. } | .CopyPicture { .. } | .Share { .. } | .ShareLink { .. } | .Undrawn { .. } | .ToSystem | .Mark(_) | .Watch { .. } => {}
+        .Look { .. } | .Newest | .Write | .Copy { .. } | .Focus { .. } | .Sight { .. } | .Near { .. } | .Visit { .. } | .Go { .. } | .Leave
+        | .Dropper { .. } | .Shrink { .. } | .CopyPicture { .. } | .Share { .. } | .ShareLink { .. } | .Undrawn { .. } | .ToSystem | .Mark(_) | .Sense { .. } => {}
     }
 }
 

@@ -6,7 +6,7 @@ namespace host.window
 /// The person's own window, clipboard, files and programs. Everything of ours lies in `folder`.
 layer System.Live(window: u64, system: app.base.System, folder: str, program: str): System needs { host.outside.Native, ui.WindowHost, ui.desktop.Host, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio } {
     fn keep(text: str) { if (try std.sys.Fs.write_atomic("$folder/private/state.json", std.bytes.of_str(text))) is .Err(why) { note("The session and the settings are not kept, $folder/private cannot be written: ${std.text.show(why.kind)}") } }
-    fn copy(text: str) { let _ = ui.engine.host_clipboard_write(window, text) }
+    fn copy(text: str) -> bool { ui.engine.host_clipboard_write(window, text) }
     fn paste() -> Option<str> { ui.engine.host_clipboard_read(window) }
     fn choose() -> Option<Vec<str>> { if (try ui.desktop.open_files(ui.desktop.OpenFileOptions { allows_multiple: true })) is .Ok(p) { .Some(p.clone() ?? []) } else { .None } }
     fn look(path: str) -> app.base.Looked { host.system.look(path, own()) }

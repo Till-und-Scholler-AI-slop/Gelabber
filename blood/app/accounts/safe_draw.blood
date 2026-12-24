@@ -7,19 +7,19 @@ fn draw_safe(s: Safe, c: app.base.Core, mut b: view.Build<SafeMsg>) {
         if s.failed { kit.button(mut b, kit.Button { label: c.t(lang.TRY_AGAIN) }, SafeMsg.Retry) }
         return
     }
-    kit.group(mut b, kit.Group { title: c.t(lang.accounts.EMAIL) }) { mut b =>
+    kit.group(mut b, kit.Group { title: c.t(lang.accounts.EMAIL), mark: "email" }) { mut b =>
         let note = if x.confirmed || !x.mail { "" } else { c.t(lang.security.UNCONFIRMED) }
         row(mut b, 1, "", if s.shown { x.email.clone() } else { hidden(x.email) }, note) { mut b =>
             kit.button(mut b, kit.Button { label: c.t(if s.shown { lang.security.HIDE } else { lang.security.SHOW }), tone: .Bare, small: true }, SafeMsg.Show)
             kit.button(mut b, kit.Button { label: c.t(lang.security.CHANGE), small: true, mark: "safe.email" }, SafeMsg.Open(.Email))
         }
     }
-    kit.group(mut b, kit.Group { title: c.t(lang.accounts.PASSWORD) }) { mut b =>
+    kit.group(mut b, kit.Group { title: c.t(lang.accounts.PASSWORD), mark: "password" }) { mut b =>
         if !x.password { b.words(.Para, "dialog-text", c.t(lang.security.PASSWORD_NONE)) }
         b.el(.Row, "safe-end") { mut b => kit.button(mut b, kit.Button { label: c.t(if x.password { lang.security.PASSWORD_CHANGE } else { lang.security.PASSWORD_SET }) }, SafeMsg.Open(.Password)) }
     }
     if x.codes {
-        kit.group(mut b, kit.Group { title: c.t(lang.security.SECOND), text: c.t(lang.security.SECOND_TEXT) }) { mut b =>
+        kit.group(mut b, kit.Group { title: c.t(lang.security.SECOND), text: c.t(lang.security.SECOND_TEXT), mark: "two-factor" }) { mut b =>
             if x.second is .Some(on) {
                 b.words(.Para, "", lang.security.second_on(c.language, day(c, on.since_ms), on.left))
                 b.el(.Row, "safe-end") { mut b =>
@@ -38,7 +38,7 @@ fn draw_safe(s: Safe, c: app.base.Core, mut b: view.Build<SafeMsg>) {
 }
 
 fn draw_leaving(c: app.base.Core, mut b: view.Build<SafeMsg>) {
-    kit.group(mut b, kit.Group { title: c.t(lang.security.END) }) { mut b =>
+    kit.group(mut b, kit.Group { title: c.t(lang.security.END), mark: "delete-account" }) { mut b =>
         b.el(.Row, "safe-end") { mut b =>
             kit.button(mut b, kit.Button { label: c.t(lang.security.REST) }, SafeMsg.Open(.Rest))
             kit.button(mut b, kit.Button { label: c.t(lang.security.DELETE), tone: .Danger }, SafeMsg.Open(.Delete))
@@ -47,7 +47,7 @@ fn draw_leaving(c: app.base.Core, mut b: view.Build<SafeMsg>) {
 }
 
 fn passkeys(x: model.Account.Security, c: app.base.Core, mut b: view.Build<SafeMsg>) {
-    kit.group(mut b, kit.Group { title: c.t(lang.security.PASSKEYS), text: c.t(lang.security.PASSKEYS_TEXT) }) { mut b =>
+    kit.group(mut b, kit.Group { title: c.t(lang.security.PASSKEYS), text: c.t(lang.security.PASSKEYS_TEXT), mark: "passkeys" }) { mut b =>
         for p in x.passkeys {
             let used: Option<str> = match p.used_ms { .Some(ms) => .Some(day(c, ms)), .None => .None }
             row(mut b, p.id.n.to_u64(), "key", p.name, lang.security.passkey_line(c.language, day(c, p.made_ms), used)) { mut b =>
@@ -83,7 +83,7 @@ fn connections(x: model.Account.Security, c: app.base.Core, mut b: view.Build<Sa
 }
 
 fn devices(x: model.Account.Security, c: app.base.Core, mut b: view.Build<SafeMsg>) {
-    kit.group(mut b, kit.Group { title: c.t(lang.security.DEVICES) }) { mut b =>
+    kit.group(mut b, kit.Group { title: c.t(lang.security.DEVICES), mark: "devices" }) { mut b =>
         for d in x.devices {
             let name = device_name(d, c)
             row_with(mut b, d.id.n.to_u64(), "screen", name, lang.security.device_line(c.language, day(c, d.made_ms), when(c, d.seen_ms)), { mut b =>

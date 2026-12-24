@@ -152,7 +152,7 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
         .Push => flip_push(mut s, mut c)
         .Watch => {
             s.watch = if c.watching { .No } else { .Asks }
-            c.fx.push(.Watch { on: !c.watching })
+            c.fx.push(.Sense { on: !c.watching })
             if !c.watching { return }
             c.watching = false
             c.choose(WATCH, false)
@@ -191,7 +191,7 @@ pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
     hear_telling(mut s, news, mut c)
     match news {
         .Started | .Opened(_) => {
-            if news is .Started && !c.watching && c.chose(WATCH, false) { c.fx.push(.Watch { on: true }) }
+            if news is .Started && !c.watching && c.chose(WATCH, false) { c.fx.push(.Sense { on: true }) }
             s.told = .None
             s.left = false
             read_on(mut s, mut c)
@@ -215,7 +215,7 @@ pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
             c.choose(WATCH, c.watching)
         }
         // Another page of this browser turned it on or off.
-        .Kept { key } => if key == WATCH { c.fx.push(.Watch { on: c.chose(WATCH, false) }) }
+        .Kept { key } => if key == WATCH { c.fx.push(.Sense { on: c.chose(WATCH, false) }) }
         .Went => {
             s.open = .None
             read_on(mut s, mut c)

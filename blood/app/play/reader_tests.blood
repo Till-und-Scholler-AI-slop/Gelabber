@@ -1,0 +1,60 @@
+/// What a screen reader hears.
+namespace app.play
+
+fn told(p: Play) -> Vec<str> {
+    let out: Vec<str> = []
+    for f in p.fake.done { if f is .Announce { text, .. } { out.push(text.clone()) } }
+    out
+}
+
+/// The words of every node of this kind.
+fn of_kind(n: view.Node, kind: view.Kind, mut out: Vec<str>) {
+    if n.kind == kind { out.push(n.words()) }
+    for k in n.kids { of_kind(k, kind, mut out) }
+}
+
+fn statuses(p: Play) -> Vec<str> {
+    let out: Vec<str> = []
+    of_kind(p.app.screen.root, .Status, mut out)
+    out
+}
+
+test "APP-316 MSG-233 a screen reader hears new messages, who writes, notices, the connection and where a moved channel went" {
+    let s = sample()
+    let (mira, rafi, general, plans, trips) = (s.mira, s.rafi, s.general, s.plans, s.trips)
+    let p = Play.start(move s.fake, begin_wide())
+    // In the open conversation, except what the person wrote, and in another place as a notice.
+    says(mut p, general, mira, "Kommst du?", .None)
+    says(mut p, general, rafi, "Ja", .None)
+    assert told(p) == ["Mira Lang: Kommst du?"]
+    p.fake.done.clear()
+    says(mut p, trips, mira, "Rafi, dein Seil", .Some(model.Message.Calls { people: [rafi] }))
+    assert told(p).len() == 1 && told(p)[0].contains("Rafi, dein Seil")
+    p.fake.tell(.Message(.Typing { room: general, user: mira, for_ms: 5000, dots: .Still }))
+    p.settle()
+    assert statuses(p).contains("Mira Lang schreibt …")
+    // A notice waits for its turn, and what went wrong does not.
+    p.app.s.core.say("Notiz")
+    p.app.s.core.fault("Das ging nicht.")
+    p.tell(.Network { up: true })
+    let alerts: Vec<str> = []
+    of_kind(p.app.screen.root, .Alert, mut alerts)
+    assert statuses(p).any({ x => x.contains("Notiz") }) && alerts.any({ x => x.contains("Das ging nicht.") })
+    p.tell(.Network { up: false })
+    assert statuses(p).any({ x => x.contains(lang.NO_NETWORK.de) })
+    p.tell(.Network { up: true })
+    p.settle()
+    p.fake.done.clear()
+    p.at(p.control("pläne"), .Nudge, "-1")
+    let _ = plans
+    assert told(p).len() == 1 && told(p)[0].contains("pläne") && told(p)[0].contains("1")
+}
+
+test "whoever reads elsewhere hears nothing twice" {
+    let s = sample()
+    let (mira, general) = (s.mira, s.general)
+    let p = Play.start(move s.fake, begin_wide())
+    p.tell(.Front { front: false })
+    says(mut p, general, mira, "Leise", .None)
+    assert told(p).is_empty()
+}

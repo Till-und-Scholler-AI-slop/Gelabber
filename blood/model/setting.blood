@@ -34,6 +34,7 @@ pub enum Setting {
     FramesBurst
     TypingSeconds
     AwayMinutes
+    MissedEvents
     /// Uploads: MiB per file, MiB per person and day, and how often.
     UploadMb, UploadDayMb, UploadsPerHour
     LinkCards, LinkCardsClosed, LinkCardsPerMinute
@@ -71,6 +72,7 @@ pub const SETTINGS: [Setting; 39] = [
     .FramesBurst
     .TypingSeconds
     .AwayMinutes
+    .MissedEvents
     .UploadMb
     .UploadDayMb
     .UploadsPerHour
@@ -116,7 +118,7 @@ pub fn Setting.group(s: Setting) -> Setting.Group {
         .Contact => .People
         .InvitedOnly | .LeastAge | .SignInHours | .SignInEndsHours | .GraceDays | .UnusedDays | .ExportHours | .ExportMegabytes => .Accounts
         .PublicPages | .OperatorName | .OperatorStreet | .OperatorCity | .OperatorEmail | .OperatorPhone | .Responsible | .ReportEmail | .SourceLink | .GuideLink | .StatusLink => .Pages
-        .SignInsPerMinute | .WrongPasswords | .WrongPasswordsAll | .MessagesPerMinute | .ChangesPerMinute | .FramesPerMinute | .FramesBurst | .TypingSeconds | .AwayMinutes => .Limits
+        .SignInsPerMinute | .WrongPasswords | .WrongPasswordsAll | .MessagesPerMinute | .ChangesPerMinute | .FramesPerMinute | .FramesBurst | .TypingSeconds | .AwayMinutes | .MissedEvents => .Limits
         .UploadMb | .UploadDayMb | .UploadsPerHour => .Uploads
         .LinkCards | .LinkCardsClosed | .LinkCardsPerMinute => .Links
         .GifFilter | .GifKeptMinutes | .GifsPerMinute | .GifPicturesPerMinute => .Gifs
@@ -158,6 +160,7 @@ pub fn Setting.kind(s: Setting) -> Setting.Kind {
         .GifPicturesPerMinute => .Number { least: 0, usual: 240, most: 100_000 }
         .TypingSeconds => .Number { least: 3, usual: 6, most: 60 }
         .AwayMinutes => .Number { least: 1, usual: 5, most: 240 }
+        .MissedEvents => .Number { least: 16, usual: 256, most: 4096 }
     }
 }
 

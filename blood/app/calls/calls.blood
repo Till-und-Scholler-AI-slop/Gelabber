@@ -51,6 +51,7 @@ pub struct State {
     /// Until when the bar says that the microphone is heard again.
     works_ms: i64 = 0
     stage: Stage = Stage {}
+    keys: Keys = Keys {}
     last: Option<Last> = .None
     /// The host was asked to fill the screen.
     whole: bool = false
@@ -77,6 +78,7 @@ pub enum Msg {
     Talk { down: bool }
     /// Opens the microphone or the speaker once more.
     Again
+    Key(KeyMsg)
     StartSound
     StartPictures
     /// Loads the page anew.
@@ -110,6 +112,7 @@ pub enum Msg {
 impl view.Typed for Msg {
     fn with_text(move m: Msg, text: str) -> Msg {
         match move m {
+            .Key(.Pressed { .. }) => .Key(.Pressed { key: text.clone() })
             .Set(.Slide { knob, .. }) => .Set(.Slide { knob, at: text.clone() })
             .WriteStatus { .. } => .WriteStatus { text: text.clone() }
             .Scene(.See(.ZoomAt { .. })) => .Scene(.See(.ZoomAt { text: text.clone() }))
@@ -149,6 +152,7 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
         }
         .Talk { down } => talk(down, mut c)
         .Again => push(true, mut c)
+        .Key(x) => on_key(mut s, x, mut c)
         .StartSound => c.fx.push(.Call(.StartSound))
         .StartPictures => c.fx.push(.Call(.StartPictures))
         .Reload => c.fx.push(.Reload)
@@ -160,8 +164,7 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
         .Numbers => c.go(.Settings { of: .You, section: NUMBERS.clone() })
         .KeepNumbers => { if c.call_report() is .Some(text) { c.fx.push(.Keep { name: "gelabber-call.json", mime: "application/json", text: move text }) } }
         .CopyNumbers => { if c.call_report() is .Some(text) {
-            c.fx.push(.Copy { text: move text })
-            c.say(c.t(lang.COPIED))
+            c.to_clipboard(move text)
         } }
         .TellNumbers => {
             c.calls.tells = true
@@ -188,6 +191,7 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
     }
     listen(mut s, mut c)
     hold(mut s, mut c)
+    watch_keys(mut s, mut c)
 }
 
 fn keep(mut c: app.base.Core) {
@@ -306,6 +310,7 @@ fn stop(mut s: State, room: model.Id<model.Room>, move text: str, mut c: app.bas
 pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
     hear_calls(mut s, news, mut c)
     hear_pictures(mut s, news, mut c)
+    watch_keys(mut s, mut c)
 }
 
 fn hear_calls(mut s: State, news: app.base.News, mut c: app.base.Core) {
@@ -317,6 +322,9 @@ fn hear_calls(mut s: State, news: app.base.News, mut c: app.base.Core) {
             .Open | .Quit => {}
         }
         .Used => awake(mut s, mut c)
+        .Desk(.Hotkey { act, down }) => { for x in app.base.CALL_ACTS { if x.sign() == act { pressed(mut s, x, down, mut c) } } }
+        .Desk(.Bound(keys)) => s.keys.bound = keys.clone()
+        .Held { key, down } => held(mut s, key, down, mut c)
         .Started => {
             if c.calls.here.is_none() { remember(mut c) }
             return_to_call(mut s, mut c)
