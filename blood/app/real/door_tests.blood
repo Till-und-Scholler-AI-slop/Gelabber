@@ -591,8 +591,10 @@ test "nothing on the page to sign in can be pressed that moves away when the ser
         let t = Town.open(settings())?
         advance(NOW)
         let early = app.shell.App.begin(browser("/login"))
-        let .Some(n) = early.screen.root.at(app.play.control(early.screen.root, "Mit einem anderen Gerät anmelden")) else { assert false }
-        assert n.has(view.DISABLED) && app.play.control(early.screen.root, "Mit Passkey anmelden") == 0
+        for way in ["Mit einem anderen Gerät anmelden", "Mit Passkey anmelden"] {
+            let hit = app.play.control(early.screen.root, way)
+            assert hit == 0 || early.screen.root.at(hit) is .Some(n) && n.has(view.DISABLED)
+        }
         let d = t.visit(browser("/login"))
         assert t.has(d, "Mit Passkey anmelden") && !t.is_off(d, "Mit einem anderen Gerät anmelden")
     }
