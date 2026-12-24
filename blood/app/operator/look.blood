@@ -9,6 +9,7 @@ pub fn looks() -> Vec<kit.Look> { [
     kit.Look { name: "op-time", is: kit.Style { w: .Px(240) } }
     kit.Look { name: "op-facts", is: kit.Style { w: .Fill, gap: 8 } }
     kit.Look { name: "op-fact", is: kit.Style { row: true, w: .Fill, gap: 16, text: .Body, ink: .Text } }
+    kit.Look { name: "op-what", is: kit.Style { w: .Px(160), text: .Body, ink: .Muted } }
     kit.Look { name: "op-number", is: kit.Style { text: .Label, ink: .Text, strong: true } }
     kit.Look { name: "op-fixed", is: kit.Style { row: true, wrap: true, w: .Fill, gap: 8, align: .Baseline, text: .Body, ink: .Text } }
     kit.Look { name: "op-name", is: kit.Style { w: .Px(240), text: .Small, ink: .Muted } }

@@ -31,13 +31,15 @@ fn draw_accounts(s: State, failed: bool, c: app.base.Core, mut b: view.Build<Msg
         let on = b.on(.Press, Msg.Entry(a.user.id.n))
         b.enter(view.Node { kind: .Button, look: "op-line", label: "${a.user.name} (@${a.user.username}), ${a.email}, ${c.t(standing(a))}", on: [on] })
         kit.avatar(mut b, a.user.name, a.user.id.n, 32)
+        let much = if a.standing is .Pending { day(a.made_ms, c) } else { "${lang.operator.servers(c.language, a.servers)} · ${lang.operator.sign_ins(c.language, a.sign_ins)} · ${day(a.made_ms, c)}" }
         b.el(.Col, "op-names") { mut b =>
             b.words(.Para, "op-title", a.user.name)
             b.words(.Para, "op-under", if a.email.is_empty() { "@${a.user.username}" } else { "@${a.user.username} · ${a.email}" })
+            if c.shape is .Phone { b.words(.Para, "op-under", much) }
         }
         b.el(.Col, "op-side") { mut b =>
             if a.operator { kit.chip(mut b, c.t(lang.operator.OPERATOR)) } else if !(a.standing is .Fine) || !a.confirmed { b.words(.Para, if a.standing is .Disabled { .. } | .Leaving { .. } { "op-bad" } else { "op-state" }, c.t(standing(a))) }
-            b.words(.Para, "op-under", if a.standing is .Pending { day(a.made_ms, c) } else { "${lang.operator.servers(c.language, a.servers)} · ${lang.operator.sign_ins(c.language, a.sign_ins)} · ${day(a.made_ms, c)}" })
+            if !(c.shape is .Phone) { b.words(.Para, "op-under", much) }
         }
         b.leave()
         b.leave()
@@ -110,7 +112,7 @@ fn draw_account(s: State, failed: bool, c: app.base.Core, mut b: view.Build<Msg>
 fn asked(label: lang.Text, a: kit.Ask, move cmd: model.Operator.Command, c: app.base.Core, mut b: view.Build<Msg>) {
     let key = view.key_of("ask.${label.en}")
     let open = b.opens(.Press, key)
-    kit.button_on(mut b, kit.Button { label: c.t(label), tone: if a.danger { .Danger } else { .Quiet } }, [open])
+    kit.button_on(mut b, kit.Button { label: c.t(label) }, [open])
     kit.ask(mut b, key, a, Msg.Do(move cmd))
 }
 

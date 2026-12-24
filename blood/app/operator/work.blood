@@ -107,7 +107,7 @@ fn author(e: model.Feedback, c: app.base.Core) -> str {
 
 fn fact(what: str, value: str, mut b: view.Build<Msg>) {
     b.el(.Item, "contact-fact") { mut b =>
-        b.words(.Para, "contact-what", what)
+        b.words(.Para, "op-what", what)
         b.words(.Para, "grow", value)
     }
 }
