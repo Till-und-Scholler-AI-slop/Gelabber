@@ -1,0 +1,314 @@
+/// The events of a server on its first page: what is planned, who is going, and the form for one.
+namespace app.servers
+
+@derive(Copy, Eq, Show)
+pub enum PlanLine { Title, About, StartDay, StartTime, EndDay, EndTime }
+
+@derive(Eq, Show)
+pub enum PlanMsg {
+    New
+    Edit(model.Id<model.Plan>)
+    Cancel(model.Id<model.Plan>)
+    Go { id: model.Id<model.Plan>, on: bool }
+    Write { line: PlanLine, text: str }
+    Room(model.Id<model.Room>)
+    Save
+}
+
+/// What stands in the form.
+struct Planning {
+    /// None makes a new one.
+    of: Option<model.Plan> = .None
+    room: Option<model.Id<model.Room>> = .None
+    title: str = ""
+    about: str = ""
+    start_day: str = ""
+    start_time: str = ""
+    end_day: str = ""
+    end_time: str = ""
+    /// Somebody pressed the button, so what is missing shows.
+    tried: bool = false
+}
+
+struct Plans {
+    /// Of the server whose first page is open.
+    all: Vec<model.Plan> = []
+    of: Option<model.Id<model.Server>> = .None
+    form: Planning = Planning {}
+}
+
+/// People whose faces stand beside an event.
+const GOING_SHOWN: u64 = 5
+
+fn PlanMsg.with_text(move m: PlanMsg, text: str) -> PlanMsg { match move m { .Write { line, .. } => .Write { line, text: text.clone() }, other => other } }
+
+fn load_plans(mut s: State, server: model.Id<model.Server>, mut c: app.base.Core) {
+    if s.plans.of != .Some(server) { s.plans.all = [] }
+    s.plans.of = .Some(server)
+    c.ask(.Plan(.List { server }))
+}
+
+fn plan_at(s: State, id: model.Id<model.Plan>) -> Option<model.Plan> {
+    for p in s.plans.all { if p.id == id { return .Some(p.clone()) } }
+    .None
+}
+
+/// Day and time as the fields of a form take them.
+fn day_of(c: app.base.Core, ms: i64) -> (str, str) {
+    let m = lang.Moment.at(ms, c.zone_min)
+    ("${m.year}-${lang.two(m.month)}-${lang.two(m.day)}", m.clock())
+}
+
+fn on_plan(mut s: State, move m: PlanMsg, mut c: app.base.Core) {
+    match move m {
+        .New => {
+            let .Some(server) = c.server else { return }
+            open_plan_form(mut s, mut c)
+            let rooms = plan_rooms(c, server)
+            s.plans.form = Planning { room: if rooms.is_empty() { .None } else { .Some(rooms[0].id) }, start_day: day_of(c, c.now_ms).0 }
+        }
+        .Edit(id) => {
+            let .Some(p) = plan_at(s, id) else { return }
+            open_plan_form(mut s, mut c)
+            let start = day_of(c, p.text.start_ms)
+            let end = match p.text.end_ms { .Some(ms) => day_of(c, ms), .None => ("", "") }
+            s.plans.form = Planning { of: .Some(p.clone()), room: .Some(p.room), title: p.text.title.clone(), about: p.text.about.clone(), start_day: start.0.clone(), start_time: start.1.clone(), end_day: end.0.clone(), end_time: end.1.clone() }
+        }
+        .Cancel(id) => c.ask(.Plan(.Cancel { id }))
+        .Go { id, on } => c.ask(.Plan(.Go { id, on }))
+        .Room(id) => s.plans.form.room = .Some(id)
+        .Write { line, text } => {
+            s.wrong = .None
+            match line {
+                .Title => s.plans.form.title = move text
+                .About => s.plans.form.about = move text
+                .StartDay => s.plans.form.start_day = move text
+                .StartTime => s.plans.form.start_time = move text
+                .EndDay => s.plans.form.end_day = move text
+                .EndTime => s.plans.form.end_time = move text
+            }
+        }
+        .Save => save_plan(mut s, mut c)
+    }
+}
+
+fn open_plan_form(mut s: State, mut c: app.base.Core) {
+    s.form = .Plan
+    s.wrong = .None
+    s.busy = false
+    s.key = c.key()
+}
+
+fn save_plan(mut s: State, mut c: app.base.Core) {
+    if s.busy { return }
+    s.plans.form.tried = true
+    for line in [PlanLine.Title, .StartDay, .StartTime, .EndDay, .EndTime] { if plan_wrong(s, c, line).is_some() { return } }
+    let .Some(text) = plan_text(s.plans.form, c) else { return }
+    let old: Option<i64> = match s.plans.form.of { .Some(p) => .Some(p.text.start_ms), .None => .None }
+    let clean = text.clean(c.now_ms, old) catch { no => {
+        s.wrong = .Some(no)
+        return
+    } }
+    let .Some(room) = s.plans.form.room else { return }
+    s.busy = true
+    s.wrong = .None
+    match s.plans.form.of {
+        .Some(p) => c.ask(.Plan(.Change { id: p.id, text: clean }))
+        .None => c.ask(.Plan(.Make { key: s.key.clone(), room, text: clean }))
+    }
+}
+
+fn has_end(f: Planning) -> bool { !f.end_day.trim().is_empty() || !f.end_time.trim().is_empty() }
+
+/// None while a day or a time cannot be read. An end without a day is on the day of the start.
+fn plan_text(f: Planning, c: app.base.Core) -> Option<model.Plan.Text> {
+    let .Some(start_ms) = lang.Moment.read(f.start_day, f.start_time, c.zone_min) else { return .None }
+    let end_ms: Option<i64> = .None
+    if has_end(f) {
+        let .Some(ms) = lang.Moment.read(if f.end_day.trim().is_empty() { f.start_day.clone() } else { f.end_day.clone() }, f.end_time, c.zone_min) else { return .None }
+        end_ms = .Some(ms)
+    }
+    .Some(model.Plan.Text { title: f.title.clone(), about: f.about.clone(), start_ms, end_ms })
+}
+
+/// What is wrong with a field, once somebody tried to save.
+fn plan_wrong(s: State, c: app.base.Core, line: PlanLine) -> Option<str> {
+    let f: view Planning = s.plans.form
+    if !f.tried { return .None }
+    let old: Option<i64> = match f.of { .Some(p) => .Some(p.text.start_ms), .None => .None }
+    let no: Option<model.Refusal> = match plan_text(f, c) { .Some(t) => (try t.clean(c.now_ms, old)).err(), .None => .None }
+    let text: Option<lang.Text> = match line {
+        .Title => if f.title.trim().is_empty() { return .Some(lang.refusal(c.language, .Bad { field: .Name, why: .Empty })) } else { .None }
+        .About => .None
+        .StartDay => if lang.read_day(f.start_day) is .None { .Some(lang.plans.NEEDS_DAY) } else { .None }
+        .StartTime => {
+            if lang.read_clock(f.start_time) is .None { .Some(lang.plans.NEEDS_TIME) } else if no is .Some(.Bad { field: .Hours, why: .Long }) { .Some(lang.plans.FAR) } else if no is .Some(.Bad { field: .Hours, .. }) { .Some(lang.plans.PAST) } else { .None }
+        }
+        .EndDay => if !f.end_day.trim().is_empty() && lang.read_day(f.end_day) is .None { .Some(lang.plans.NEEDS_DAY) } else { .None }
+        .EndTime => {
+            if has_end(f) && lang.read_clock(f.end_time) is .None { .Some(lang.plans.NEEDS_TIME) } else if no is .Some(.Bad { field: .End, why: .Long }) { .Some(lang.plans.ENDS_LATE) } else if no is .Some(.Bad { field: .End, .. }) { .Some(lang.plans.ENDS_BEFORE) } else { .None }
+        }
+    }
+    match text { .Some(t) => .Some(c.t(t)), .None => .None }
+}
+
+fn hear_plan(mut s: State, cmd: model.Plan.Command, reply: model.Reply, mut c: app.base.Core) {
+    match cmd {
+        .List { server } => {
+            if s.plans.of != .Some(server) { return }
+            if reply is .Plan(.List(all)) { s.plans.all = all.clone() }
+        }
+        .Make { .. } | .Change { .. } => { if s.form is .Plan { done(mut s) } }
+        _ => {}
+    }
+}
+
+fn hear_no_plan(mut s: State, cmd: model.Plan.Command, no: model.Refusal, mut c: app.base.Core) {
+    match cmd {
+        .Make { .. } | .Change { .. } => {
+            s.busy = false
+            s.wrong = .Some(no.clone())
+        }
+        .List { .. } => {}
+        _ => c.fault(lang.refusal(c.language, no))
+    }
+}
+
+/// What others did with the events of the open page, and the word to somebody who is going.
+fn hear_planned(mut s: State, e: model.Plan.Event, mut c: app.base.Core) {
+    match e {
+        .Put(p) => {
+            if s.plans.of != .Some(p.server) { return }
+            s.plans.all.retain { x => x.id != p.id }
+            if p.is_over(c.now_ms) { return }
+            s.plans.all.push(p.clone())
+            s.plans.all.sort_by { a, b => a.text.start_ms.cmp(b.text.start_ms).then(a.id.cmp(b.id)) }
+        }
+        .Going { id, user, on } => {
+            for p in mut s.plans.all {
+                if p.id != id { continue }
+                p.going.retain { x => x != user }
+                if on { p.going.push(user) }
+            }
+        }
+        .Gone(id) => s.plans.all.retain { x => x.id != id }
+        .Told { plan, news, at_ms } => {
+            let .Some(room) = c.room_at(plan.room) else { return }
+            let title = lang.plans.news(c.language, news, plan.text.title)
+            c.tell(app.base.Tell {
+                kind: .Server, tag: "plan.${plan.id.n}", title: title, place: c.place_of(plan.room), text: if news is .Moved { plan_time(c, plan) } else { "" }
+                hidden: c.t(lang.plans.HIDDEN), path: if news is .Begins { c.path_of(room) } else { app.base.Place.Overview(plan.server).path() }
+                made_ms: at_ms, direct: true, hold_ms: app.base.HOLD_LONG_MS
+            })
+        }
+    }
+}
+
+/// Voice channels in which this person may plan something.
+fn plan_rooms(c: app.base.Core, server: model.Id<model.Server>) -> Vec<model.Room> { if c.can(server, .MakeEvent) { c.rooms_of(server, .Voice).filter({ r => c.shows(r) }) } else { [] } }
+
+fn plan_time(c: app.base.Core, p: model.Plan) -> str {
+    let today = lang.Moment.at(c.now_ms, c.zone_min)
+    let start = lang.Moment.at(p.text.start_ms, c.zone_min)
+    let out = "${start.coming(c.language, today)}, ${start.clock()}"
+    if p.text.end_ms is .Some(ms) {
+        let end = lang.Moment.at(ms, c.zone_min)
+        out.push(if end.day_number == start.day_number { "–${end.clock()}" } else { " – ${end.coming(c.language, today)}, ${end.clock()}" })
+    }
+    out
+}
+
+fn draw_plans(s: State, c: app.base.Core, h: model.Server, mut b: view.Build<Msg>) {
+    let may = !plan_rooms(c, h.id).is_empty()
+    let all = if s.plans.of == .Some(h.id) { s.plans.all.filter({ p => !p.is_over(c.now_ms) && c.room_at(p.room) is .Some(r) && c.shows(r) }) } else { [] }
+    if all.is_empty() && !may { return }
+    b.enter(view.Node { kind: .Section, look: "overview-part", label: c.t(lang.plans.TITLE) })
+    b.el(.Row, "overview-line") { mut b =>
+        b.words(.Heading, "overview-title", c.t(lang.plans.TITLE))
+        if may { kit.button(mut b, kit.Button { label: c.t(lang.plans.NEW), icon: "plus", small: true }, Msg.Plan(.New)) }
+    }
+    if all.is_empty() { b.words(.Para, "field-hint", c.t(lang.plans.NONE)) }
+    for p in all { draw_plan(c, p, mut b) }
+    b.leave()
+}
+
+fn draw_plan(c: app.base.Core, p: model.Plan, mut b: view.Build<Msg>) {
+    let runs = p.is_running(c.now_ms)
+    let mine = p.going.contains(c.me)
+    b.enter(view.Node { kind: .Article, look: "missed", key: p.id.n.to_u64(), label: "${p.text.title}, ${plan_time(c, p)}" })
+    b.el(.Row, "overview-line") { mut b =>
+        b.words(.Heading, "found-name", p.text.title)
+        if runs { kit.chip(mut b, c.t(lang.plans.RUNNING)) }
+        b.leaf(view.Node { kind: .Col, look: "grow", flags: view.QUIET })
+        if c.can(p.server, .ChangeEvent { yours: p.maker == .Some(c.me) }) { plan_menu(c, p, mut b) }
+    }
+    b.words(.Para, "plan-time", plan_time(c, p))
+    let where = c.place_name(.Room(p.room))
+    b.words(.Para, "field-hint", match p.maker { .Some(u) => "$where · ${lang.plans.by(c.language, c.person_in(.Some(p.server), u))}", .None => where })
+    for line in p.text.about.split("\n") { if !line.trim().is_empty() { b.words(.Para, "join-text", line) } }
+    b.el(.Row, "overview-line") { mut b =>
+        if !p.going.is_empty() {
+            b.enter(view.Node { kind: .List, look: "plan-faces", label: c.t(lang.plans.GOING) })
+            for u in p.going.slice(0, std.num.min(GOING_SHOWN, p.going.len())) {
+                let name = c.person_in(.Some(p.server), u)
+                b.enter(view.Node { kind: .Item, look: "call-item", key: u.n.to_u64(), label: name.clone(), more: [.Tip { text: name.clone() }] })
+                kit.avatar(mut b, name, u.n, 24)
+                b.leave()
+            }
+            b.leave()
+            b.words(.Para, "field-hint", lang.plans.going(c.language, p.going.len()))
+        }
+        b.leaf(view.Node { kind: .Col, look: "grow", flags: view.QUIET })
+        if runs && c.calls.place() != .Some(p.room) { kit.button(mut b, kit.Button { label: c.t(lang.calls.JOIN), icon: "voice-room", small: true }, Msg.Call(.Join(p.room))) }
+        b.enter(view.Node { kind: .Row, look: "plan-go", key: 9 })
+        kit.chip_choice(mut b, c.t(lang.plans.GO), mine, Msg.Plan(.Go { id: p.id, on: !mine }))
+        b.leave()
+    }
+    b.leave()
+}
+
+fn plan_menu(c: app.base.Core, p: model.Plan, mut b: view.Build<Msg>) {
+    let key = view.mix(p.id.n.to_u64(), 97) | 1
+    kit.menu_button(mut b, kit.Button { label: lang.rooms.menu_of(c.language, p.text.title), tone: .Bare, icon: "more", words: false, small: true }, key) { mut b =>
+        kit.menu_item(mut b, "edit", c.t(lang.plans.EDIT), false, Msg.Plan(.Edit(p.id)))
+        kit.menu_line(mut b)
+        kit.menu_ask(mut b, "close", c.t(lang.plans.CANCEL), view.mix(p.id.n.to_u64(), 98) | 1, kit.Ask { title: lang.plans.cancel_title(c.language, p.text.title), text: c.t(lang.plans.CANCEL_TEXT), yes: c.t(lang.plans.CANCEL) }, Msg.Plan(.Cancel(p.id)))
+    }
+}
+
+fn draw_plan_form(s: State, c: app.base.Core, phone: bool, mut b: view.Build<Msg>) {
+    let .Some(server) = c.server else { return }
+    let f: view Planning = s.plans.form
+    let making = f.of is .None
+    let title = c.t(if making { lang.plans.NEW } else { lang.plans.EDIT })
+    kit.dialog(mut b, phone, title, Msg.Shut) { mut b =>
+        let on = b.on(.Submit, Msg.Plan(.Save))
+        b.enter(view.Node { kind: .Form, look: "form", label: title.clone(), on: [on] })
+        kit.field(mut b, kit.Field { label: c.t(lang.plans.NAME), value: f.title.clone(), error: plan_wrong(s, c, .Title), limit: model.PLAN_TITLE_MOST, flags: view.AUTOFOCUS, key: 1 }, Msg.Plan(.Write { line: .Title, text: "" }))
+        if making {
+            let rooms = plan_rooms(c, server)
+            let of: Vec<kit.Choice> = [kit.Choice { label: c.room_name(r) } for r in rooms]
+            let at: Option<u64> = .None
+            for i in 0..rooms.len() { if f.room == .Some(rooms[i].id) { at = .Some(i) } }
+            let ids: Vec<model.Id<model.Room>> = [r.id for r in rooms]
+            kit.select(mut b, kit.Select { label: c.t(lang.plans.ROOM), of: move of, at, key: 2 }) { i => Msg.Plan(.Room(ids[i])) }
+        }
+        plan_times(s, c, .StartDay, .StartTime, mut b)
+        plan_times(s, c, .EndDay, .EndTime, mut b)
+        kit.field(mut b, kit.Field { label: c.t(lang.plans.ABOUT), value: f.about.clone(), limit: model.PLAN_TEXT_MOST, lines: true, key: 5 }, Msg.Plan(.Write { line: .About, text: "" }))
+        // The fields say most of what is wrong; this is what the server alone knows.
+        if s.wrong is .Some(no) { b.words(.Alert, "field-error", lang.refusal(c.language, no)) }
+        kit.dialog_end(mut b, phone, c.t(lang.CANCEL), Msg.Shut, kit.Button { label: c.t(if making { lang.plans.PLAN } else { lang.SAVE }), tone: .Main, flags: view.SENDS | (if s.busy { view.BUSY } else { 0 }) }, Msg.Plan(.Save))
+        b.leave()
+    }
+}
+
+/// A day and a time beside each other.
+fn plan_times(s: State, c: app.base.Core, day: PlanLine, time: PlanLine, mut b: view.Build<Msg>) {
+    let start = day is .StartDay
+    let f: view Planning = s.plans.form
+    b.enter(view.Node { kind: .Row, look: "plan-times", key: if start { 3 } else { 4 } })
+    b.el(.Col, "plan-half") { mut b => kit.field(mut b, kit.Field { label: c.t(if start { lang.plans.START_DAY } else { lang.plans.END_DAY }), value: if start { f.start_day.clone() } else { f.end_day.clone() }, error: plan_wrong(s, c, day), kind: "date" }, Msg.Plan(.Write { line: day, text: "" })) }
+    b.el(.Col, "plan-half") { mut b => kit.field(mut b, kit.Field { label: c.t(if start { lang.plans.START_TIME } else { lang.plans.END_TIME }), value: if start { f.start_time.clone() } else { f.end_time.clone() }, error: plan_wrong(s, c, time), kind: "time" }, Msg.Plan(.Write { line: time, text: "" })) }
+    b.leave()
+}

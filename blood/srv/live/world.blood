@@ -95,6 +95,8 @@ pub struct World {
     conn: u64
     seats: Seats
     rings: Rings
+    /// What a post keeps beside its room.
+    priv threads: Map<model.Id<model.Room>, Thread>
     /// Goes up whenever somebody may have won or lost a right. Who keeps something open that a
     /// right allowed, such as a seat in a call, then asks again.
     laws: u64
@@ -147,7 +149,7 @@ pub struct World {
 pub fn World.open(move settings: Settings) -> World needs { sql.Db, std.sys.Random } fails { sql.Error } {
     let w = World {
         settings, people: Map.new(), servers: Map.new(), rooms: Map.new()
-        programs: Map.new(), gates: Gates {}, bonds: Bonds.new(), circles: Map.new(), pairs: Map.new(), conn: 0
+        programs: Map.new(), gates: Gates {}, bonds: Bonds.new(), circles: Map.new(), pairs: Map.new(), conn: 0, threads: Map.new()
         laws: 0, rules: Map.new(), stale: [], setup: Map.new(), proxy_silent: false, legal: Map.new(), archive_waits: true, sign_ins_ms: 0
         meters: Meters.new(), notes: [], seats: Seats {}, rings: Rings {}
         sessions: [], texts: Tail.new(8192), out: [], told: [], done: .None, again: false

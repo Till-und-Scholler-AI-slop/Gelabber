@@ -1,0 +1,44 @@
+/// The window fills the screen while the client wants that. The toolkit can only switch between the two, and the
+/// person can do that, too.
+namespace host.window
+
+@derive(Copy, Eq, Show)
+pub enum Fill {
+    No
+    /// On its way. `ours`: the window did not fill the screen before, so it goes back afterwards.
+    Asked { ours: bool }
+    There { ours: bool }
+}
+
+/// Brings the window closer to what the client wants. `full` is what the system says now. True when the
+/// window has to be switched.
+pub fn Client.fill(mut c: Client, full: Option<bool>, now: i64) -> bool {
+    match c.fill {
+        .No => {
+            if !c.whole { return false }
+            c.fill = .Asked { ours: full != .Some(true) }
+            full != .Some(true)
+        }
+        .Asked { ours } => {
+            if c.whole {
+                if full == .Some(true) { c.fill = .There { ours } }
+                return false
+            }
+            // A Mac takes a moment to get there and does not hear anything meanwhile.
+            if full == .Some(false) { return false }
+            c.fill = .No
+            ours
+        }
+        .There { ours } => {
+            if full == .Some(false) {
+                c.fill = .No
+                if c.whole { c.app.input(now, .Whole { on: false }) }
+                c.whole = false
+                return false
+            }
+            if c.whole { return false }
+            c.fill = .No
+            ours
+        }
+    }
+}

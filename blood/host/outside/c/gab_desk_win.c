@@ -375,6 +375,16 @@ void gab_desk_raise(void) {
     SetForegroundWindow(w);
 }
 
+uint32_t gab_desk_full(void) {
+    HWND w = window();
+    return !w ? 0 : (GetWindowLongPtrW(w, GWL_STYLE) & WS_CAPTION) == WS_CAPTION ? 1 : 2;
+}
+
+uint32_t gab_desk_light(uint32_t on, const uint8_t *reason, size_t len) {
+    (void)reason; (void)len;
+    return SetThreadExecutionState(ES_CONTINUOUS | (on ? ES_DISPLAY_REQUIRED | ES_SYSTEM_REQUIRED : 0)) != 0;
+}
+
 // The whole window as the system keeps it, and its inside in points, because a program sizes that.
 uint32_t gab_desk_place(float *out, size_t n) {
     HWND w = window();

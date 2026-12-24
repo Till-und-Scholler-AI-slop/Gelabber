@@ -76,3 +76,80 @@ test "SRV-032 APP-079 what the person missed is read, answered and marked read o
     p.press("Als gelesen markieren")
     assert p.says("Alles gelesen") && !p.says("Die Tomaten sind reif.")
 }
+
+test "MSG-142 SRV-032 the missed ones stand there as they read: without marks, a line of the server in its words, and folded from a blocked person" {
+    let s = sample()
+    s.miss()
+    let (mira, till, plans) = (s.mira, s.till, s.plans)
+    let _ = s.fake.write(mira, plans, "Bis **Samstag**")
+    let _ = s.fake.put(model.Message { id: model.Id<model.Message> { n: s.fake.id() }, room: plans, author: mira, text: "", made_ms: NOW, line: .Some(.Joined) }, "")
+    s.fake.read(plans, model.Id<model.Message> { n: 1 })
+    s.fake.social.blocks.push(model.Blocked { user: till, since_ms: NOW })
+    let p = Play.start(move s.fake, begin_wide())
+    p.press("Übersicht")
+    assert p.says("Bis Samstag") && p.says(lang.talks.joined(.German, "Mira Lang")) && !p.says("Datei")
+    assert p.says("1 blockierte Nachricht") && !p.says("Die Tomaten sind reif.")
+}
+
+test "SRV-030 the overview greets by the time of day and shows who talks where, the own call first, then the fullest" {
+    let s = sample()
+    let (sofa, mira, kitchen, lounge) = (s.sofa, s.mira, s.kitchen, s.lounge)
+    let more = [s.fake.add_person("P$i", "p$i") for i in 0..8]
+    let path = "/s/${sofa.n}/overview"
+    let p = Play.start(move s.fake, app.base.Begin { path: path.clone(), ..begin_wide() })
+    assert p.says("Guten Tag, Rafi") && p.says("Gerade spricht niemand.")
+    p.fake.sit(mira, lounge, model.Call.State { live: true })
+    for u in more { p.fake.sit(u, kitchen, model.Call.State {}) }
+    p.settle()
+    assert p.says("+2") && !p.says("Gerade spricht niemand.")
+    assert calls_shown(p) == ["Küche", "Wohnzimmer"]
+    assert p.says("Live")
+    let button = in_article(p, "Wohnzimmer", "Beitreten")
+    p.at(button, .Press, "")
+    assert p.app.s.core.calls.place() == .Some(lounge)
+    p.tell(.Went { path })
+    assert calls_shown(p) == ["Wohnzimmer", "Küche"]
+    assert in_article(p, "Wohnzimmer", "Beitreten") == 0 && in_article(p, "Wohnzimmer", "Öffnen") != 0
+}
+
+priv fn articles(n: view.Node, mut out: Vec<view.Node>) {
+    if n.kind == .Article { out.push(n.clone()) }
+    for k in n.kids { articles(k, mut out) }
+}
+
+/// The voice channels on the page from top to bottom.
+priv fn calls_shown(p: Play) -> Vec<str> {
+    let all: Vec<view.Node> = []
+    articles(p.app.screen.root, mut all)
+    [n.label.split(",")[0].clone() for n in all if n.label.contains("Personen") || n.label.contains("Person")]
+}
+
+priv fn in_article(p: Play, name: str, button: str) -> u32 {
+    let all: Vec<view.Node> = []
+    articles(p.app.screen.root, mut all)
+    for n in all { if n.label.starts_with(name) { return control(n, button) } }
+    0
+}
+
+test "SRV-148 every member sees that the server is in the directory, and how strangers get in" {
+    for (asks, says) in [(false, "Steht unter „Entdecken“, alle können beitreten."), (true, "Steht unter „Entdecken“, Beitritt auf Anfrage.")] {
+        let s = sample()
+        s.publish()
+        s.fake.me = .Some(s.mira)
+        for x in mut s.fake.servers { if x.id == s.sofa { x.asks = asks } }
+        let sofa = s.sofa
+        let p = Play.start(move s.fake, app.base.Begin { path: "/s/${sofa.n}/overview", ..begin_wide() })
+        assert p.says(says)
+    }
+}
+
+test "SRV-165 the rules stand on the overview, with their marks" {
+    let s = sample()
+    s.fake.me = .Some(s.mira)
+    for x in mut s.fake.servers { if x.id == s.sofa { x.rules = "Seid **nett**."; x.welcome = "Hallo *du*." } }
+    let sofa = s.sofa
+    let p = Play.start(move s.fake, app.base.Begin { path: "/s/${sofa.n}/overview", ..begin_wide() })
+    assert p.says("Hallo du.")
+    p.press("Regeln")
+    assert p.says("Seid nett.") && !p.has("Zustimmen")
+}

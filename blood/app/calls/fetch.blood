@@ -113,7 +113,7 @@ fn draw_fetch(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
     let phone = c.shape is .Phone
     let server = room.server ?? return
     kit.dialog(mut b, phone, c.t(lang.calls.FETCH), Msg.Fetching(.Shut)) { mut b =>
-        b.words(.Para, "dialog-text", lang.calls.fetch_text(c.language, room.name))
+        b.words(.Para, "dialog-text", lang.calls.fetch_text(c.language, c.room_name(room)))
         if f.people is .Some(all) {
             if all.is_empty() { b.words(.Para, "call-hint", c.t(lang.calls.NOBODY_TO_FETCH)) } else { choices(f, c, server, all, mut b) }
         } else if f.wrong.is_none() { kit.skeleton(mut b, 3, true) }

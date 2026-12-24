@@ -80,7 +80,7 @@ test "SRV-135 a pasted link, a bare code in capitals and a link to another place
     assert p.says("6 Mitglieder")
 }
 
-test "a member leaves after a question, and the server is gone from the rail" {
+test "SRV-022 a member leaves after a question, and the server is gone from the rail" {
     let s = sample()
     s.fake.me = .Some(s.mira)
     let p = Play.start(move s.fake, begin_wide())

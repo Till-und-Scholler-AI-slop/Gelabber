@@ -29,16 +29,16 @@ fn viewer(s: State, c: app.base.Core, v: Viewer, mut b: view.Build<Msg>) {
             if v.all[v.at].by is .Some(by) { b.words(.Para, "files-by", "${c.person(by.author)} · ${lang.Moment.at(by.made_ms, c.zone_min).full(c.language)}") }
         }
         if !phone {
-            tool(mut b, c.t(lang.files.SMALLER), "minus", v.zoom == ZOOMS[0], "−", Msg.Zoom(-1))
-            b.words(.Status, "files-zoom", "${v.zoom} %")
-            tool(mut b, c.t(lang.files.LARGER), "plus", v.zoom == ZOOMS[ZOOMS.len() - 1], "+", Msg.Zoom(1))
+            tool(mut b, c.t(lang.files.SMALLER), "minus", v.zoom <= ZOOMS[0], "−", Msg.Zoom(-1))
+            b.words(.Status, "files-zoom", "${near(v.zoom)} %")
+            tool(mut b, c.t(lang.files.LARGER), "plus", v.zoom >= ZOOMS[ZOOMS.len() - 1], "+", Msg.Zoom(1))
         }
         actions(c, v, f, mut b)
         tool(mut b, c.t(lang.CLOSE), "close", false, "Esc", Msg.Close)
     }
     b.el(.Row, "files-stage") { mut b =>
-        if many && !phone { tool(mut b, c.t(lang.files.BEFORE), "back", v.at == 0, "←", Msg.Step(-1)) }
-        if f.spoiler && !is_open(s, key_of(f)) { b.el(.Col, "files-middle") { mut b => cover(c, key_of(f), 320, 240, mut b) } } else { large(c, v, f, many, mut b) }
+        if many && !phone { tool(mut b, c.t(lang.files.BEFORE), "previous", v.at == 0, "←", Msg.Step(-1)) }
+        if f.spoiler && !is_open(s, key_of(f)) { b.el(.Col, "files-middle") { mut b => cover(c, key_of(f), 320, 240, mut b) } } else if s.lost.contains(address(f, 9)) { b.el(.Col, "files-middle") { mut b => lost(c, f, address(f, 9), 320, 240, mut b) } } else { large(s, c, v, f, mut b) }
         if many && !phone { tool(mut b, c.t(lang.files.AFTER), "next", v.at + 1 == v.all.len(), "→", Msg.Step(1)) }
     }
     if !f.alt.is_empty() { b.words(.Para, "files-caption", f.alt) }
@@ -46,19 +46,16 @@ fn viewer(s: State, c: app.base.Core, v: Viewer, mut b: view.Build<Msg>) {
 }
 
 /// The room for the picture: the window without the bar, and without the arrows beside it.
-fn large(c: app.base.Core, v: Viewer, f: model.File, many: bool, mut b: view.Build<Msg>) {
-    let twice = b.on(.Twice, Msg.Whole)
-    let on: Vec<view.On> = [twice]
-    if many && v.zoom == 100 {
-        let next = b.on(.SwipeLeft, Msg.Step(1))
-        let last = b.on(.SwipeRight, Msg.Step(-1))
-        on.push(next)
-        on.push(last)
-    }
-    b.enter(view.Node { kind: .Section, look: "files-large", key: view.mix(key_of(f), v.zoom.to_u64()) | 1, label: picture_words(c, f), on: move on })
-    if v.zoom == 100 { b.leaf(view.Node { kind: .Image, look: "files-whole", href: address(f, 9), flags: view.QUIET }) } else {
-        let (w, h) = fit(f, 960, 640)
-        b.leaf(view.Node { kind: .Image, look: "files-zoomed", href: address(f, 9), w: w * v.zoom / 100, h: h * v.zoom / 100, flags: view.QUIET })
+fn large(s: State, c: app.base.Core, v: Viewer, f: model.File, mut b: view.Build<Msg>) {
+    let on: Vec<view.On> = [b.on(.Pen, Msg.Pen { text: "" }), b.on(.Twice, Msg.Whole)]
+    b.enter(view.Node { kind: .Canvas, look: "files-large", key: 1, label: picture_words(c, f), on: move on })
+    if s.stage.w > 0 {
+        let (w, h) = v.size(s.stage)
+        // A finger that goes on to the next picture takes this one along.
+        let along = match v.hold { .Some(g) if v.zoom <= ZOOMS[0] && v.all.len() > 1 => (g.to_x - g.x).to_f64(), _ => 0.0 }
+        let x = spot((s.stage.w.to_f64() - w) / 2.0 + v.x + along)
+        let y = spot((s.stage.h.to_f64() - h) / 2.0 + v.y)
+        b.leaf(view.Node { kind: .Image, look: "files-zoomed", key: key_of(f), href: address(f, 9), label: picture_words(c, f), w: std.num.max<i32>(spot(w), 1).to_u32(), h: std.num.max<i32>(spot(h), 1).to_u32(), flags: view.QUIET, more: [.Spot { x, y, name: "" }] })
     }
     b.leave()
 }
@@ -71,15 +68,30 @@ fn picture_rows(c: app.base.Core, f: model.File, author: Option<model.Id<model.U
     if author == .Some(c.me) { kit.menu_item(mut b, "edit", c.t(lang.files.WORDS), false, Msg.EditSent(f.clone())) }
 }
 
+fn save_row(c: app.base.Core, f: model.File, mut b: view.Build<Msg>) {
+    let shut = b.shuts(.Press)
+    b.enter(view.Node { kind: .Link, look: "menu-item", href: address(f, 9), label: c.t(lang.files.SAVE_AS), on: [shut] })
+    kit.icon(mut b, "download", 16)
+    b.words(.Para, "grow", c.t(lang.files.SAVE_AS))
+    b.leave()
+}
+
+/// The menu on any other file in a message.
+fn file_menu(c: app.base.Core, f: model.File, m: model.Message, key: u64, mut b: view.Build<Msg>) {
+    b.layer(key, view.Node { kind: .Menu, look: "menu", label: c.t(lang.files.MORE_FILE) }) { mut b =>
+        save_row(c, f, mut b)
+        kit.menu_item(mut b, "link", c.t(lang.files.COPY_LINK), false, Msg.CopyLink(f.clone()))
+        if m.author == c.me { kit.menu_item(mut b, if f.spoiler { "eye" } else { "eye-off" }, c.t(if f.spoiler { lang.files.NO_SPOILER } else { lang.files.SPOILER }), false, Msg.CoverSent(f.clone())) }
+        kit.menu_line(mut b)
+        kit.menu_open(mut b, kit.Item { icon: "more", label: c.t(lang.messages.MORE) }, app.base.message_menu(m.id))
+    }
+}
+
 /// The menu on a picture in a message.
 fn picture_menu(c: app.base.Core, f: model.File, m: model.Message, at: u64, key: u64, mut b: view.Build<Msg>) {
     b.layer(key, view.Node { kind: .Menu, look: "menu", label: c.t(lang.files.MORE) }) { mut b =>
         kit.menu_item(mut b, "expand", c.t(lang.files.READ), false, Msg.Look { message: m.id, at })
-        let shut = b.shuts(.Press)
-        b.enter(view.Node { kind: .Link, look: "menu-item", href: address(f, 9), label: c.t(lang.files.SAVE_AS), on: [shut] })
-        kit.icon(mut b, "download", 16)
-        b.words(.Para, "grow", c.t(lang.files.SAVE_AS))
-        b.leave()
+        save_row(c, f, mut b)
         picture_rows(c, f, .Some(m.author), mut b)
         kit.menu_line(mut b)
         kit.menu_open(mut b, kit.Item { icon: "more", label: c.t(lang.messages.MORE) }, app.base.message_menu(m.id))

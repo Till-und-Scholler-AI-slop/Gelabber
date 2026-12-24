@@ -27,7 +27,7 @@ priv fn lines(mut s: srv.live.Stage, who: srv.live.Actor) -> Vec<Option<i64>> fa
     out
 }
 
-priv fn unread(s: srv.live.Stage, who: srv.live.Actor) -> i64 needs { sql.Db } fails { sql.Error } {
+priv fn unread(s: srv.live.Stage, who: srv.live.Actor) -> i64 needs { sql.Db, std.sys.Clock } fails { sql.Error } {
     let n: i64 = 0
     for u in srv.notify.start(s.world, who)?.unread { n += u.count }
     n

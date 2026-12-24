@@ -1,0 +1,190 @@
+/// The servers of a person as they stand on the rail: their order and the folders that group them. It is
+/// kept with the account, so that it is the same on all their devices.
+namespace model
+
+pub const FOLDER_NAME_MOST: u64 = 32
+
+/// Without a name it is called after its servers. `colour` is one of `ROLE_COLOURS`.
+@derive(Eq, Show, std.Json)
+pub struct Rail.Folder { id: i64, name: str = "", colour: u32 = 0, servers: Vec<Id<Server>> }
+
+@derive(Eq, Show, std.Json)
+pub enum Rail.Item { Server(Id<Server>), Folder(Rail.Folder) }
+
+@derive(Eq, Show, std.Json)
+pub struct Rail { items: Vec<Rail.Item> = [] }
+
+/// A tile of the rail.
+@derive(Eq, Show)
+pub enum Rail.Spot { Server(Id<Server>), Folder(i64) }
+
+pub fn Rail.Item.spot(i: Rail.Item) -> Rail.Spot { match i { .Server(id) => .Server(id), .Folder(f) => .Folder(f.id) } }
+
+pub fn Rail.folder(r: Rail, id: i64) -> Option<Rail.Folder> {
+    for i in r.items { if i is .Folder(f) && f.id == id { return .Some(f.clone()) } }
+    .None
+}
+
+/// The folder that a server is in.
+pub fn Rail.folder_of(r: Rail, server: Id<Server>) -> Option<Rail.Folder> {
+    for i in r.items { if i is .Folder(f) && f.servers.contains(server) { return .Some(f.clone()) } }
+    .None
+}
+
+/// All servers from top to bottom.
+pub fn Rail.order(r: Rail) -> Vec<Id<Server>> {
+    let out: Vec<Id<Server>> = []
+    for i in r.items { match i { .Server(id) => out.push(id), .Folder(f) => { for id in f.servers { out.push(id) } } } }
+    out
+}
+
+/// The rail for exactly these servers. Those it does not know yet come last.
+pub fn Rail.fitted(r: Rail, servers: Vec<Id<Server>>) -> Rail {
+    let left: Set<Id<Server>> = Set.new()
+    for id in servers { let _ = left.insert(id) }
+    let items: Vec<Rail.Item> = []
+    for i in r.items {
+        match i {
+            .Server(id) => { if left.remove(id) { items.push(.Server(id)) } }
+            .Folder(f) => {
+                let inside: Vec<Id<Server>> = []
+                for id in f.servers { if left.remove(id) { inside.push(id) } }
+                items.push(.Folder(Rail.Folder { servers: inside, ..f.clone() }))
+            }
+        }
+    }
+    for id in servers { if left.remove(id) { items.push(.Server(id)) } }
+    dissolved(items)
+}
+
+/// What a client sends in, with clean names.
+pub fn Rail.checked(r: Rail) -> Rail fails { Refusal } {
+    let ids: Set<i64> = Set.new()
+    let items: Vec<Rail.Item> = []
+    for i in r.items {
+        match i {
+            .Server(id) => items.push(.Server(id))
+            .Folder(f) => {
+                if !ids.insert(f.id) || f.colour > ROLE_COLOURS { fail .Bad { field: .Text, why: .Wrong } }
+                if !f.name.trim().is_empty() { check_line(.Name, f.name, FOLDER_NAME_MOST)? }
+                items.push(.Folder(Rail.Folder { name: f.name.trim().clone(), ..f.clone() }))
+            }
+        }
+    }
+    Rail { items }
+}
+
+/// A folder holds at least two. What is left of a smaller one stands in its place.
+priv fn dissolved(items: Vec<Rail.Item>) -> Rail {
+    let out: Vec<Rail.Item> = []
+    for i in items {
+        if i is .Folder(f) && f.servers.len() < 2 { for id in f.servers { out.push(.Server(id)) } } else { out.push(i.clone()) }
+    }
+    Rail { items: out }
+}
+
+/// A folder stays here, however few it holds then.
+priv fn without(items: Vec<Rail.Item>, what: Rail.Spot) -> Vec<Rail.Item> {
+    let out: Vec<Rail.Item> = []
+    for i in items {
+        if i.spot() == what { continue }
+        match i {
+            .Server(id) => out.push(.Server(id))
+            .Folder(f) => out.push(.Folder(Rail.Folder { servers: f.servers.filter({ x => Rail.Spot.Server(x) != what }), ..f.clone() }))
+        }
+    }
+    out
+}
+
+/// Puts a tile before another one, or last: on the rail itself, or into a folder. A folder goes into none.
+pub fn Rail.moved(r: Rail, what: Rail.Spot, into: Option<i64>, before: Option<Rail.Spot>) -> Rail {
+    if before == .Some(what.clone()) { return r.clone() }
+    let rest = without(r.items, what)
+    let out: Vec<Rail.Item> = []
+    if into is .Some(folder) {
+        let .Server(server) = what else { return r.clone() }
+        if r.folder(folder).is_none() { return r.clone() }
+        for i in rest {
+            let .Folder(f) = i else { out.push(i.clone()); continue }
+            if f.id != folder { out.push(i.clone()); continue }
+            let inside: Vec<Id<Server>> = []
+            for id in f.servers {
+                if before == .Some(.Server(id)) { inside.push(server) }
+                inside.push(id)
+            }
+            if !inside.contains(server) { inside.push(server) }
+            out.push(.Folder(Rail.Folder { servers: inside, ..f.clone() }))
+        }
+        return dissolved(out)
+    }
+    let item: Rail.Item = match what { .Server(id) => .Server(id), .Folder(id) => match r.folder(id) { .Some(f) => .Folder(f), .None => return r.clone() } }
+    let put = false
+    for i in rest {
+        if before == .Some(i.spot()) {
+            out.push(item.clone())
+            put = true
+        }
+        out.push(i.clone())
+    }
+    if !put { out.push(item) }
+    dissolved(out)
+}
+
+/// The tiles among which this one moves: those of its folder, or those of the rail itself.
+pub fn Rail.beside(r: Rail, what: Rail.Spot) -> Vec<Rail.Spot> {
+    if what is .Server(id) && r.folder_of(id) is .Some(f) { return [Rail.Spot.Server(x) for x in f.servers] }
+    [i.spot() for i in r.items]
+}
+
+/// One place up or down. At the end it stays.
+pub fn Rail.stepped(r: Rail, what: Rail.Spot, up: bool) -> Rail {
+    let row = r.beside(what)
+    let into: Option<i64> = if what is .Server(id) && r.folder_of(id) is .Some(f) { .Some(f.id) } else { .None }
+    for i in 0..row.len() {
+        if row[i] != what { continue }
+        if up && i == 0 || !up && i + 1 == row.len() { return r.clone() }
+        let before: Option<Rail.Spot> = if up { .Some(row[i - 1]) } else if i + 2 < row.len() { .Some(row[i + 2]) } else { .None }
+        return r.moved(what, into, before)
+    }
+    r.clone()
+}
+
+/// A new folder with these servers, where the first of them stood.
+pub fn Rail.grouped(r: Rail, name: str, servers: Vec<Id<Server>>) -> Rail {
+    if servers.len() < 2 { return r.clone() }
+    let id: i64 = 1
+    for i in r.items { if i is .Folder(f) && f.id >= id { id = f.id + 1 } }
+    let made: Rail.Item = .Folder(Rail.Folder { id, name: name.trim().clone(), servers: servers.clone() })
+    let stood: Rail.Spot = match r.folder_of(servers[0]) { .Some(f) => .Folder(f.id), .None => .Server(servers[0]) }
+    let out: Vec<Rail.Item> = []
+    for i in r.items {
+        if i.spot() == stood { out.push(made.clone()) }
+        match i {
+            .Server(x) => { if !servers.contains(x) { out.push(.Server(x)) } }
+            .Folder(f) => out.push(.Folder(Rail.Folder { servers: f.servers.filter({ x => !servers.contains(x) }), ..f.clone() }))
+        }
+    }
+    dissolved(out)
+}
+
+/// Out of its folder, to right below it.
+pub fn Rail.taken_out(r: Rail, server: Id<Server>) -> Rail {
+    let .Some(f) = r.folder_of(server) else { return r.clone() }
+    let next: Option<Rail.Spot> = .None
+    for i in 0..r.items.len() { if r.items[i].spot() == .Folder(f.id) && i + 1 < r.items.len() { next = .Some(r.items[i + 1].spot()) } }
+    r.moved(.Server(server), .None, next)
+}
+
+/// The servers of a folder in its place.
+pub fn Rail.ungrouped(r: Rail, folder: i64) -> Rail {
+    let out: Vec<Rail.Item> = []
+    for i in r.items { if i is .Folder(f) && f.id == folder { for id in f.servers { out.push(.Server(id)) } } else { out.push(i.clone()) } }
+    Rail { items: out }
+}
+
+/// The folder with another name or colour.
+pub fn Rail.relabelled(r: Rail, folder: i64, name: str, colour: u32) -> Rail {
+    let out: Vec<Rail.Item> = []
+    for i in r.items { if i is .Folder(f) && f.id == folder { out.push(.Folder(Rail.Folder { name: name.trim().clone(), colour, ..f.clone() })) } else { out.push(i.clone()) } }
+    Rail { items: out }
+}

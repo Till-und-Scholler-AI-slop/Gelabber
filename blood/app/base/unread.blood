@@ -19,6 +19,7 @@ fn Core.my_roles(c: Core, server: Option<model.Id<model.Server>>) -> Vec<model.I
 
 /// What the entry of a room shows. Nothing for the one that is being read.
 pub fn Core.badge(c: Core, room: model.Room) -> notice.Badge {
+    if room.kind is .Forum { return c.forum_badge(room.id) }
     let .Some(u) = c.unread.get_view(room.id) else { return notice.Badge {} }
     // A request counts as one, however much was written in it.
     if c.room == .Some(room.id) && c.is_reading() || room.server.is_none() && c.talk(room.id) is .Some(t) && t.request is .ToMe { return notice.Badge {} }
@@ -67,9 +68,12 @@ fn Core.count(mut c: Core, e: model.Event) {
         .Message(.New { message: m, .. }) => {
             // Whoever writes has read; the server says so to all their devices.
             if m.author == c.me { return }
+            let post = c.room_at(m.room) is .Some(r) && r.kind is .Post || c.room_at(m.room) is .None
+            // Only whoever follows a post has unread replies there.
+            if post && !c.is_followed(m.room) { return }
             let u = c.unread.remove(m.room) ?? model.Unread { room: m.room, upto: model.Id<model.Message> { n: m.id.n - 1 }, since_ms: m.made_ms }
             u.count = std.num.min(u.count + 1, model.UNREAD_MOST)
-            if c.is_called(m) { u.calls += 1 }
+            if post || c.is_called(m) { u.calls += 1 }
             c.unread.insert(m.room, move u)
         }
         // A closed server or a role had hidden it, and what is unread there went with it.
@@ -88,7 +92,7 @@ fn Core.count(mut c: Core, e: model.Event) {
 pub fn Core.place_name(c: Core, p: model.Notify.Place) -> str {
     match p {
         .Server(id) => match c.server_at(id) { .Some(x) => x.name, .None => "" }
-        .Room(id) => match c.room_at(id) { .Some(r) => if r.server.is_some() && r.kind is .Text { "#${r.name}" } else { r.name }, .None => "" }
+        .Room(id) => match c.room_at(id) { .Some(r) => if r.server.is_some() && r.kind is .Text { "#${c.room_name(r)}" } else { c.room_name(r) }, .None => "" }
     }
 }
 

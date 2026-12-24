@@ -38,10 +38,15 @@ pub struct Around {
     updates: str = ""
     /// A start in the background waits this long for a tray, by the clock that never goes back.
     waits: i64 = 0
+    /// The system was asked to keep the screen on, and refused until this time.
+    lit: bool = false
+    dark_until: Option<i64> = .None
 }
 
 /// How long a system may take after the sign-in to have a tray.
 const TRAY_MS: i64 = 5000
+/// A system that does not keep the screen on is asked again after this long.
+const LIGHT_MS: i64 = 60_000
 
 fn Around.logs_call(a: Around) -> bool { a.media && a.desk.log_verbose }
 
@@ -105,10 +110,26 @@ pub fn Around.tend(mut a: Around, mut c: Client, now: i64, clock: i64, front: bo
         c.app.input(now, .Front { front })
         heard = true
     }
+    a.light(mut c, now)
     if a.told == .Some(a.desk.clone()) { return heard }
     a.told = .Some(a.desk.clone())
     c.app.input(now, .Desk(.Is(a.desk.clone())))
     true
+}
+
+/// Nobody watches in a window that is in the tray.
+fn Around.light(mut a: Around, mut c: Client, now: i64) needs { host.system.Outside } {
+    let on = c.light && !a.hidden
+    let due = a.dark_until is .Some(t) && now >= t
+    if on == a.lit && !(on && due) { return }
+    a.lit = on
+    a.dark_until = .None
+    if !host.system.Outside.keep_light(on, c.app.s.core.t(lang.desktop.WHY_LIGHT)) && on { a.again(mut c, now) }
+}
+
+fn Around.again(mut a: Around, mut c: Client, now: i64) {
+    a.dark_until = .Some(now + LIGHT_MS)
+    c.alarms.push(Alarm { tag: "host.light", ms: LIGHT_MS })
 }
 
 fn Around.sign(mut a: Around, mut c: Client, move s: host.system.Sign, now: i64) -> Option<app.base.DeskNews> needs { host.system.Outside } {
@@ -143,6 +164,10 @@ fn Around.sign(mut a: Around, mut c: Client, move s: host.system.Sign, now: i64)
             a.chosen(mut c, move paths)
         }
         .Looked(l) => .Some(.Looked(move l))
+        .Dark => {
+            if a.lit { a.again(mut c, now) }
+            .None
+        }
         .AutoStart { on } => {
             let now: app.base.AutoStart = match on {
                 .Some(is) => if is { .On } else { .Off }

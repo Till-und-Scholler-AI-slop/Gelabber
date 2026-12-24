@@ -170,3 +170,26 @@ test "a room that is gone leaves the index within minutes" {
         assert sql"SELECT count(*) FROM found".scalar<i64>()? == 0
     }
 }
+
+test "MSG-161 up to 25 posts are found by their title, the newest first, and a filter for people leaves them out" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let (rafi, eva, server) = (s.rafi.clone(), s.eva.clone(), s.server)
+        let made = s.world.act<Vec<model.Id<model.Room>>>(.None) { mut w =>
+            let forum: model.Id<model.Room> = w.new_id()
+            w.put_room(model.Room { id: forum, kind: .Forum, name: "fragen", server: .Some(server) })?
+            let out: Vec<model.Id<model.Room>> = []
+            for i in 0i64..27 {
+                let id: model.Id<model.Room> = w.new_id()
+                w.put_room(model.Room { id, kind: .Post, name: if i == 0 { "Etwas anderes" } else { "Welches Zelt $i" }, server: .Some(server), parent: .Some(forum) })?
+                out.push(id)
+            }
+            out
+        }?
+        let .Search(.Found { posts, hits, .. }) = ask(mut s, rafi, .Search(.Find(model.Search { place: .Server(server), text: "zelt" })))? else { assert false }
+        assert posts.len() == 25 && posts[0] == made[26] && hits.is_empty()
+        let .Search(.Found { posts: of_rafi, .. }) = ask(mut s, rafi, .Search(.Find(model.Search { place: .Server(server), text: "zelt", from: .Some(rafi.user) })))? else { assert false }
+        assert of_rafi.is_empty()
+        assert refusal(mut s, eva, model.Search { place: .Server(server), text: "zelt" })? == .Some(.Missing)
+    }
+}

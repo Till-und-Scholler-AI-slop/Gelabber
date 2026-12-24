@@ -10,6 +10,8 @@ pub struct Seen {
     /// Every icon that the program gave its window.
     pub icons: Vec<Icon> = []
     pub flashes: u64 = 0
+    /// What it was told about the light of the screen, in turn.
+    pub lights: Vec<bool> = []
     pub raised: u64 = 0
     pub moved: Option<Place> = .None
     pub secrets: Vec<(str, str)> = []
@@ -34,6 +36,7 @@ pub struct Pretended {
     /// Dialogs and the list of what starts by itself answer with signs, as in a Flatpak.
     pub later: bool = false
     pub place: Option<Place> = .None
+    pub full: Option<bool> = .None
     pub signs: Vec<Sign> = []
     pub seen: Seen = Seen {}
 }
@@ -72,6 +75,13 @@ pub layer Outside.Pretend: Outside, Stage {
     fn badge(text: str) { std.sync.Shared.with_mutex<Pretended, ()>(all, |mut p: Pretended| { p.seen.badge = text.clone() }) }
     fn flash() { std.sync.Shared.with_mutex<Pretended, ()>(all, |mut p: Pretended| { p.seen.flashes += 1 }) }
     fn raise() { std.sync.Shared.with_mutex<Pretended, ()>(all, |mut p: Pretended| { p.seen.raised += 1 }) }
+    fn is_full() -> Option<bool> { std.sync.Shared.with_mutex<Pretended, Option<bool>>(all, |mut p: Pretended| { p.full }) }
+    fn keep_light(on: bool, reason: str) -> bool {
+        std.sync.Shared.with_mutex<Pretended, bool>(all, |mut p: Pretended| {
+            p.seen.lights.push(on)
+            p.store
+        })
+    }
     fn place() -> Option<Place> { std.sync.Shared.with_mutex<Pretended, Option<Place>>(all, |mut p: Pretended| { p.place }) }
     fn move_to(at: Place) { std.sync.Shared.with_mutex<Pretended, ()>(all, |mut p: Pretended| { p.seen.moved = .Some(at) }) }
     fn screens() -> Vec<Rect> { [Rect { x: 0.0, y: 0.0, w: 1920.0, h: 1080.0 }] }

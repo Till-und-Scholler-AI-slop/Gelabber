@@ -61,15 +61,14 @@ fn is_elsewhere(c: app.base.Core, tag: str) -> bool {
     false
 }
 
-/// A new message as something to tell, unless the person wants to hear nothing there.
+/// A new message as something to tell, unless the person wants to hear nothing there. A line that the
+/// server wrote only counts as unread.
 fn of_message(c: app.base.Core, m: model.Message) -> Option<app.base.Tell> {
     let .Some(room) = c.room_at(m.room) else { return .None }
     let called = c.is_called(m)
     // Of a request only its beginning is told, without a word of what a stranger wrote.
     if room.server.is_none() && c.talk(m.room) is .Some(t) && t.request is .ToMe { return .None }
-    // A call has rung by itself.
-    if m.line is .Some(.Call { .. }) { return .None }
-    if m.author == c.me || !c.rule(room).announces(called) { return .None }
+    if m.author == c.me || m.line.is_some() || !c.rule(room).announces(called) { return .None }
     let writer = c.writer_in(room.server, m.author, m.hook)
     let name = if m.hook.is_none() && c.is_bot(m.author) { "${c.t(lang.bots.BOT)} $writer" } else { writer }
     let direct = room.server.is_none()

@@ -1,0 +1,39 @@
+/// The structure of a server as a link, from which others make a server of their own. The address of one
+/// is `<public>/template/<code>`.
+namespace model
+
+/// What the owner sees of the link of their server.
+@derive(Eq, Show, std.Json)
+pub struct Template { code: str, server: Id<Server>, made_ms: i64, synced_ms: i64 }
+
+/// What somebody sees behind the link.
+@derive(Eq, Show, std.Json)
+pub struct Template.Card { code: str, name: str, about: str = "", layout: Layout }
+
+@derive(Eq, Show, std.Json)
+pub enum Template.Command {
+    /// The link of a server, if there is one.
+    Get { server: Id<Server> }
+    /// Makes the link, or brings it up to date with the server as it is now.
+    Keep { server: Id<Server> }
+    Drop { server: Id<Server> }
+    Look { code: str }
+}
+
+@derive(Eq, Show, std.Json)
+pub enum Template.Reply { Own(Option<Template>), Card(Template.Card) }
+
+pub fn Template.link(public: str, code: str) -> str { "$public/template/$code" }
+
+/// The code in a link to a template of this installation, or in a bare code.
+pub fn Template.read(public: str, pasted: str) -> Option<str> {
+    let s = pasted.trim()
+    if Invite.clean_code(s) is .Some(code) { return .Some(code) }
+    let .Some(at) = (try s.find("/template/")).ok() else { return .None }
+    let host = bare_host(s[..at].clone())
+    if !host.is_empty() && host != bare_host(public.clone()) { return .None }
+    let rest = s[at + 10..].clone()
+    let end = rest.len()
+    for mark in ["/", "?", "#", " "] { end = std.num.min(end, rest.find(mark) ?? rest.len()) }
+    Invite.clean_code(rest[..end])
+}

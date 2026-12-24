@@ -16,6 +16,10 @@ pub enum Form {
     Rules
     Transfer
     DeleteServer
+    Plan
+    /// Groups this server with others.
+    NewFolder(model.Id<model.Server>)
+    RenameFolder(i64)
 }
 
 pub struct State {
@@ -34,8 +38,19 @@ pub struct State {
     home: Overview = Overview {}
     giving: Giving = Giving {}
     into: Coming = Coming {}
+    templates: Templates = Templates {}
+    plans: Plans = Plans {}
+    /// Picked for a new folder.
+    ticked: Vec<model.Id<model.Server>> = []
+    /// Who sees what is made in a new category. None: everybody.
+    only: Option<Vec<model.Id<model.Role>>> = .None
+    /// How the servers stood before what is not saved yet, and how many changes that is.
+    rail_was: Option<model.Rail> = .None
+    rail_sent: u64 = 0
     /// Just made or joined, and shown as soon as it arrives.
     coming: Option<model.Id<model.Server>> = .None
+    /// The person has just come in there and has not been asked about its rules.
+    newcomer: Option<model.Id<model.Server>> = .None
     /// The one that is coming was just made by this person.
     fresh: bool = false
 }
@@ -49,6 +64,8 @@ pub enum Msg {
     Kind(model.RoomKind)
     Parent(Option<model.Id<model.Room>>)
     Outline(model.Outline)
+    Limit(bool)
+    LimitTo(model.Id<model.Role>)
     Name { text: str }
     Create
     Shut
@@ -70,6 +87,9 @@ pub enum Msg {
     Find(FindMsg)
     Home(HomeMsg)
     Invite(InviteMsg)
+    Template(TemplateMsg)
+    Plan(PlanMsg)
+    Rail(RailMsg)
     /// Something with the call of a channel in the list. `app.shell` hands it on.
     Call(app.calls.Msg)
     /// What tells the person of new things in a place.
@@ -77,7 +97,7 @@ pub enum Msg {
 }
 
 impl view.Typed for Msg {
-    fn with_text(move m: Msg, text: str) -> Msg { match move m { .Name { .. } => .Name { text: text.clone() }, .Invite(x) => .Invite(x.with_text(text)), .Call(x) => .Call(x.with_text(text)), .List(x) => .List(x.with_text(text)), .Edit(x) => .Edit(x.with_text(text)), .Ask(x) => .Ask(x.with_text(text)), .Find(x) => .Find(x.with_text(text)), .Home(x) => .Home(x.with_text(text)), other => other } }
+    fn with_text(move m: Msg, text: str) -> Msg { match move m { .Name { .. } => .Name { text: text.clone() }, .Invite(x) => .Invite(x.with_text(text)), .Call(x) => .Call(x.with_text(text)), .List(x) => .List(x.with_text(text)), .Template(x) => .Template(x.with_text(text)), .Plan(x) => .Plan(x.with_text(text)), .Rail(x) => .Rail(x.with_text(text)), .Edit(x) => .Edit(x.with_text(text)), .Ask(x) => .Ask(x.with_text(text)), .Find(x) => .Find(x.with_text(text)), .Home(x) => .Home(x.with_text(text)), other => other } }
 }
 
 pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
@@ -87,17 +107,27 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
         .People => c.flip_side(.Members)
         .New(form) => {
             s.into = Coming {}
+            s.templates.pasted = ""
             s.form = form
             s.name = ""
             s.wrong = .None
             s.busy = false
             s.outline = .Empty
             s.key = c.key()
+            s.ticked = []
+            s.only = .None
+            if s.form is .RenameFolder(id) && c.rail.folder(id) is .Some(f) { s.name = f.name.clone() }
             if s.form is .NewRoom { from: .Some(id), .. } && c.room_at(id) is .Some(r) { s.name = free_name(c, r) }
         }
         .Kind(kind) => { if s.form is .NewRoom { parent, from, .. } { s.form = .NewRoom { kind, parent, from } } }
         .Parent(parent) => { if s.form is .NewRoom { kind, from, .. } { s.form = .NewRoom { kind, parent, from } } }
         .Outline(o) => s.outline = o
+        .Limit(on) => s.only = if on { .Some([]) } else { .None }
+        .LimitTo(role) => {
+            let now = s.only.clone() ?? []
+            if now.contains(role) { now.retain { x => x != role } } else { now.push(role) }
+            s.only = .Some(move now)
+        }
         .Name { text } => s.name = move text
         .Create => create(mut s, mut c)
         .Shut => {
@@ -117,6 +147,9 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
             c.ask(.Server(.AcceptRules { server, rules_ms }))
         } }
         .List(x) => on_list(mut s, move x, mut c)
+        .Template(x) => on_template(mut s, move x, mut c)
+        .Plan(x) => on_plan(mut s, move x, mut c)
+        .Rail(x) => on_rail(mut s, move x, mut c)
         .Edit(x) => on_edit(mut s, move x, mut c)
         .Ask(x) => on_ask(mut s, move x, mut c)
         .Find(x) => on_find(mut s, move x, mut c)
@@ -140,6 +173,8 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
 fn create(mut s: State, mut c: app.base.Core) {
     if s.busy { return }
     s.wrong = .None
+    if s.form is .NewFolder(_) | .RenameFolder(_) { return save_folder(mut s, mut c) }
+    if s.form is .NewServer && takes_template(mut s, mut c) { return }
     let made: Result<model.Server.Command, model.Refusal> = try command(s, c)
     match move made {
         .Err(r) => s.wrong = .Some(move r)
@@ -158,7 +193,7 @@ fn command(s: State, c: app.base.Core) -> model.Server.Command fails { model.Ref
             if from is .Some(id) && c.room_at(id) is .Some(r) { changes = [.Topic(r.topic.clone()), .Warning(r.warning), .SeenBy(r.seen_by.clone()), .UsedBy(r.used_by.clone())] }
             .AddRoom { key: s.key.clone(), server, kind, name: model.Room.clean_name(kind, s.name)?, parent, changes }
         }
-        .NewCategory => .AddRoom { key: s.key.clone(), server, kind: .Category, name: model.Room.clean_name(.Category, s.name)?, parent: .None }
+        .NewCategory => .AddRoom { key: s.key.clone(), server, kind: .Category, name: model.Room.clean_name(.Category, s.name)?, parent: .None, changes: match s.only { .Some(roles) => [.SeenBy(.Some(model.Admits { roles: roles.clone() }))], .None => [] } }
         _ => {
             model.check_line(.Name, s.name, model.SERVER_NAME_MOST)?
             .Create { key: s.key.clone(), name: s.name.trim().clone(), layout: if s.outline is .Empty { .None } else { .Some(lang.layouts.layout(c.language, s.outline)) } }
@@ -188,14 +223,20 @@ pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
                     done(mut s)
                     if c.room_at(id) is .Some(r) { if r.kind is .Text { c.open_room(id) } else { c.sight(spot_name(if r.kind is .Category { .Category(id) } else { .Room(id) })) } }
                 }
+                _ if cmd is .Arrange { .. } => arranged(mut s)
                 _ => { if cmd is .Leave { .. } | .AcceptRules { .. } { done(mut s) } else { kept(mut s, cmd, mut c) } }
             }
         }
         .Invite(server) => update(mut s, .Invite(.Give(server)), mut c)
         .Yes { command: .Invite(cmd), reply } => hear_invite(mut s, cmd, reply, mut c)
         .No { command: .Invite(cmd), refusal } => hear_no_invite(mut s, cmd, refusal, mut c)
-        .Yes { command: .Call(cmd), .. } => arranged(mut s, cmd, .None, mut c)
-        .No { command: .Call(cmd), refusal } => arranged(mut s, cmd, .Some(refusal.clone()), mut c)
+        .Yes { command: .Call(cmd), .. } => call_set(mut s, cmd, .None, mut c)
+        .No { command: .Call(cmd), refusal } => call_set(mut s, cmd, .Some(refusal.clone()), mut c)
+        .Yes { command: .Plan(cmd), reply } => hear_plan(mut s, cmd, reply, mut c)
+        .No { command: .Plan(cmd), refusal } => hear_no_plan(mut s, cmd, refusal, mut c)
+        .Event(.Plan(e)) => hear_planned(mut s, e, mut c)
+        .Yes { command: .Template(cmd), reply } => hear_template(mut s, cmd, reply, mut c)
+        .No { command: .Template(cmd), refusal } => hear_no_template(mut s, cmd, refusal, mut c)
         .Yes { command: .Join(cmd), reply } => hear_join(mut s, cmd, reply, mut c)
         .No { command: .Join(cmd), refusal } => hear_no_join(mut s, cmd, refusal, mut c)
         .Yes { command: .Find(cmd), reply } => hear_find(mut s, cmd, reply, mut c)
@@ -207,19 +248,28 @@ pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
         .Yes { command: .Message(.Send { key, .. }), .. } => hear_sent(mut s, key, .None, mut c)
         .No { command: .Message(.Send { key, .. }), refusal } => hear_sent(mut s, key, .Some(refusal.clone()), mut c)
         .Event(.Message(.New { message, .. })) => { if c.place is .Overview(_) && message.author != c.me { s.home.news.push(message.clone()) } }
-        .Timer { tag } => { if tag == FIND { search(mut s, mut c) } }
+        .Timer { tag } => {
+            if tag == FIND { search(mut s, mut c) }
+        }
         .No { command: .Server(cmd), refusal } => {
             s.busy = false
             match cmd {
                 .Change { .. } | .ChangeRoom { .. } => refused(mut s, cmd, refusal)
                 // There is no form in which the reason could stand.
                 .MoveRoom { .. } | .DeleteRoom { .. } | .AskRulesAgain { .. } | .Confirm { .. } => c.fault(lang.refusal(c.language, refusal))
+                .Arrange { .. } => not_arranged(mut s, mut c)
                 _ => s.wrong = .Some(refusal.clone())
             }
         }
         .Store => store(mut s, mut c)
         .Discard => s.edit = Edit {}
-        .Started => enter(mut s, mut c)
+        .Started => {
+            s.rail_was = .None
+            s.rail_sent = 0
+            enter(mut s, mut c)
+        }
+        // What another device did before our own change is over by then.
+        .Event(.Server(.Arranged(rail))) => { if s.rail_sent == 0 { c.put_rail(rail) } }
         .Went => {
             s.edit = Edit {}
             enter(mut s, mut c)
@@ -228,6 +278,7 @@ pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
             if s.coming == .Some(server.id) { arrive(mut s, server.id, mut c) }
             else if c.place is .Start { c.open_server(server.id) }
         }
+        .Event(.Server(.Holds { server, .. })) => meet_rules(mut s, server, c)
         .Event(.Join(e)) => hear_joins(e, mut c)
         .SignedOut => s = State {}
         _ => {}
@@ -255,4 +306,6 @@ fn arrive(mut s: State, id: model.Id<model.Server>, mut c: app.base.Core) {
         return
     }
     c.open_server(id)
+    s.newcomer = .Some(id)
+    meet_rules(mut s, id, c)
 }

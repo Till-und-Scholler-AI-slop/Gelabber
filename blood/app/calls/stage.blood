@@ -9,7 +9,6 @@ fn stage(s: State, c: app.base.Core, room: model.Room, people: Vec<app.base.Pres
         hints(c, 0, mut b)
         return
     }
-    let phone = c.shape is .Phone
     let rest = without_picture(c, people)
     if view_of(s.stage, c, all) is .Focus {
         let front = front_of(s.stage, c, all)
@@ -22,26 +21,31 @@ fn stage(s: State, c: app.base.Core, room: model.Room, people: Vec<app.base.Pres
             for p in rest { card(c, room, p, mut b) }
             b.leave()
         }
-    } else {
-        // A phone gives the whole width to every Live that plays, and half of it to the rest.
-        let large = [x for x in all if phone && x.source is .Live && x.seat != 0 && plays(c, x)]
-        if !large.is_empty() {
-            b.enter(view.Node { kind: .List, look: "stage-phone-lives", key: 26, label: c.t(lang.pictures.WATCHED) })
-            for x in large { shot(s, c, x, false, mut b) }
-            b.leave()
-        }
-        if all.len() > large.len() {
-            b.enter(view.Node { kind: .List, look: if phone { "stage-phone-tiles" } else { "stage-tiles" }, key: 23, label: c.t(lang.pictures.PICTURES) })
-            for x in all { if !large.contains(x) { shot(s, c, x, false, mut b) } }
-            b.leave()
-        }
-        if phone { rows(c, room, rest, mut b) } else if !rest.is_empty() {
-            b.enter(view.Node { kind: .List, look: "stage-row", key: 24, label: c.t(lang.calls.PEOPLE) })
-            for p in rest { card(c, room, p, mut b) }
-            b.leave()
-        }
-    }
+    } else { grid(s, c, room, people, all, mut b) }
     hints(c, if c.calls.pictures.look.only_pictures { people.len() - pictured(c, people) } else { 0 }, mut b)
+}
+
+/// All pictures as tiles, and who has none under them.
+fn grid(s: State, c: app.base.Core, room: model.Room, people: Vec<app.base.Present>, all: Vec<app.base.Shot>, mut b: view.Build<Msg>) {
+    let phone = c.shape is .Phone
+    let rest = without_picture(c, people)
+    // A phone gives the whole width to every Live that plays, and half of it to the rest.
+    let large = [x for x in all if phone && x.source is .Live && x.seat != 0 && plays(c, x)]
+    if !large.is_empty() {
+        b.enter(view.Node { kind: .List, look: "stage-phone-lives", key: 26, label: c.t(lang.pictures.WATCHED) })
+        for x in large { shot(s, c, x, false, mut b) }
+        b.leave()
+    }
+    if all.len() > large.len() {
+        b.enter(view.Node { kind: .List, look: if phone { "stage-phone-tiles" } else { "stage-tiles" }, key: 23, label: c.t(lang.pictures.PICTURES) })
+        for x in all { if !large.contains(x) { shot(s, c, x, false, mut b) } }
+        b.leave()
+    }
+    if phone { rows(c, room, rest, mut b) } else if !rest.is_empty() {
+        b.enter(view.Node { kind: .List, look: "stage-row", key: 24, label: c.t(lang.calls.PEOPLE) })
+        for p in rest { card(c, room, p, mut b) }
+        b.leave()
+    }
 }
 
 /// Who stands on the stage with a camera picture.
@@ -93,11 +97,14 @@ fn shot_key(x: app.base.Shot) -> u64 { view.mix(x.seat.to_u64() * 2 + (if x.sour
 fn shot(s: State, c: app.base.Core, x: app.base.Shot, small: bool, mut b: view.Build<Msg>) {
     let user = owner(c, x)
     let name = c.person(user)
-    let title = if x.source is .Live { lang.pictures.live_of(c.language, name) } else { lang.pictures.camera_of(c.language, name) }
+    let title = title_of(c, x)
     let look = if small { "shot-small" } else if c.shape is .Phone && x.source is .Live && x.seat != 0 && plays(c, x) { "shot-phone" } else { "shot-box" }
     b.enter(view.Node { kind: .Item, look: if loud(c, x) { "$look-loud" } else { look.clone() }, key: shot_key(x), label: title.clone(), on: if x.seat == 0 || !plays(c, x) { [] } else { [b.opens(.Context, more_key(x))] } })
     if plays(c, x) {
-        b.leaf(view.Node { kind: .Stream, look: "shot", key: 1, href: x.name(), label: title.clone(), flags: view.QUIET })
+        let twice = b.on(.Twice, Msg.Scene(.See(.Whole(.Some(x)))))
+        let on: Vec<view.On> = if small { [] } else { [twice] }
+        let more = if small { [] } else { zooming(s, c, x, mut on, mut b) }
+        b.leaf(view.Node { kind: .Stream, look: "shot", key: 1, href: x.name(), label: title.clone(), flags: view.QUIET, more: move more, on: move on })
         if !small { late_words(s, c, x, mut b) }
     } else {
         b.el(.Col, "shot-closed") { mut b =>
@@ -112,13 +119,16 @@ fn shot(s: State, c: app.base.Core, x: app.base.Shot, small: bool, mut b: view.B
     }
     if x.source is .Live { b.el(.Row, "shot-chip") { mut b =>
         kit.live(mut b)
+        if !small { viewer_count(c, x, mut b) }
         if x.seat == 0 && !small && c.calls.here is .Some(h) && h.flows is .Some(_) { b.words(.Para, "shot-fact", sent(c)) }
+        if !small { zoom_label(s, c, x, mut b) }
     } }
     if (x.source is .Camera || x.seat != 0) && c.calls.pictures.look.numbers && !small && !(c.shape is .Phone) && reading(c, x) is .Some(r) {
         b.el(.Row, "shot-numbers") { mut b => b.words(.Para, "shot-fact", r.words(c, true)) }
     }
     if x == (app.base.Shot { seat: 0, source: .Live }) && !small { own_live(c, mut b) }
-    shot_tools(s, c, x, user, title, small, mut b)
+    stutter(s, c, x, mut b)
+    shot_tools(s, c, x, title, small, mut b)
     b.leave()
 }
 
@@ -155,19 +165,27 @@ fn sent(c: app.base.Core) -> str {
 /// The pane with everything about the person of a picture.
 fn more_key(x: app.base.Shot) -> u64 { view.mix(shot_key(x), 3) | 1 }
 
-fn shot_tools(s: State, c: app.base.Core, x: app.base.Shot, user: model.Id<model.User>, title: str, small: bool, mut b: view.Build<Msg>) {
+fn shot_tools(s: State, c: app.base.Core, x: app.base.Shot, title: str, small: bool, mut b: view.Build<Msg>) {
     b.el(.Row, "shot-tools") { mut b =>
         if small { kit.button(mut b, kit.Button { label: "${c.t(lang.pictures.FRONT)}: $title", icon: "expand", words: false, small: true }, Msg.Scene(.Front(x))) }
         let pinned = s.stage.pinned == .Some(x)
         if !small && !(c.shape is .Phone) { kit.button(mut b, kit.Button { label: "${c.t(if pinned { lang.pictures.UNPIN } else { lang.pictures.PIN })}: $title", icon: "pin", words: false, small: true }, Msg.Scene(if pinned { .Unpin } else { .Pin(x) })) }
-        let mine = x.seat == 0
-        if !mine && (x.source is .Camera || plays(c, x)) {
-            kit.popover_button(mut b, kit.Button { label: lang.pictures.more_of(c.language, title), icon: "more", words: false, small: true }, more_key(x)) { mut b =>
-                if x.source is .Live && plays(c, x) { kit.button(mut b, kit.Button { label: c.t(lang.pictures.UNWATCH), icon: "eye-off", small: true, wide: true }, Msg.Scene(.Unwatch(x.seat))) }
-                let .Some(id) = c.calls.place() else { return }
-                let .Some(room) = c.room_at(id) else { return }
-                for p in c.present(id) { if p.user == user { person(c, room, p, more_key(x), mut b) } }
-            }
+        if !small && plays(c, x) { kit.button(mut b, kit.Button { label: "${c.t(lang.watching.WHOLE)}: $title", word: c.t(lang.watching.WHOLE), icon: "full", words: false, small: true }, Msg.Scene(.See(.Whole(.Some(x))))) }
+        more_button(s, c, x, mut b)
+    }
+}
+
+/// Opens everything about the person of a picture.
+fn more_button(s: State, c: app.base.Core, x: app.base.Shot, mut b: view.Build<Msg>) {
+    let user = owner(c, x)
+    let title = title_of(c, x)
+    if x.seat != 0 && (x.source is .Camera || plays(c, x)) {
+        kit.popover_button(mut b, kit.Button { label: lang.pictures.more_of(c.language, title), icon: "more", words: false, small: true }, more_key(x)) { mut b =>
+            if x.source is .Live && plays(c, x) { kit.button(mut b, kit.Button { label: c.t(lang.pictures.UNWATCH), icon: "eye-off", small: true, wide: true }, Msg.Scene(.Unwatch(x.seat))) }
+            if x.source is .Live && plays(c, x) { keeps(s, c, x.seat, mut b) }
+            let .Some(id) = c.calls.place() else { return }
+            let .Some(room) = c.room_at(id) else { return }
+            for p in c.present(id) { if p.user == user { person(c, room, p, more_key(x), mut b) } }
         }
     }
 }
@@ -176,7 +194,10 @@ fn shot_tools(s: State, c: app.base.Core, x: app.base.Shot, user: model.Id<model
 fn own_live(c: app.base.Core, mut b: view.Build<Msg>) {
     let .Some(now) = c.calls.pictures.live.shot else { return }
     b.el(.Row, "shot-foot") { mut b =>
-        b.words(.Para, "shot-fact", c.t(match now.sound { .On => lang.pictures.WITH_SOUND, .Off => lang.pictures.NO_SOUND, .NotGiven => lang.pictures.NOT_GIVEN, .Ended => lang.pictures.SOUND_ENDED }))
+        // Of all programs together nobody expects that they play something now.
+        let program = c.calls.setup.system.live().name.clone()
+        let silent = now.sound is .On && c.calls.pictures.live.silent && !program.is_empty()
+        if silent { b.words(.Status, "shot-fact", lang.pictures.silent(c.language, program)) } else { b.words(.Para, "shot-fact", c.t(match now.sound { .On => lang.pictures.WITH_SOUND, .Off => lang.pictures.NO_SOUND, .NotGiven => lang.pictures.NOT_GIVEN, .Ended => lang.pictures.SOUND_ENDED })) }
         kit.button(mut b, kit.Button { label: c.t(lang.pictures.LIVE_END), tone: .Danger, small: true }, Msg.Scene(.LiveEnd))
     }
 }
@@ -218,7 +239,10 @@ fn screen(c: app.base.Core, mut b: view.Build<Msg>) {
         kit.button(mut b, kit.Button { label: c.t(lang.pictures.LIVE), icon: "screen", words: is_roomy(c) }, Msg.Scene(.Live))
         return
     }
-    kit.menu_button(mut b, kit.Button { label: c.t(lang.pictures.LIVE_MENU), tone: .Main, icon: "screen", words: is_roomy(c) }, 0x11FE) { mut b =>
+    let n = own_viewers(c)
+    let label = if n == 0 { c.t(lang.pictures.LIVE_MENU) } else { lang.watching.list_viewers(c.language, c.t(lang.pictures.LIVE_MENU), n) }
+    kit.menu_button(mut b, kit.Button { label, word: if n == 0 { c.t(lang.pictures.LIVE_MENU) } else { "${c.t(lang.pictures.LIVE_MENU)} · $n" }, tone: .Main, icon: "screen", words: is_roomy(c) }, 0x11FE) { mut b =>
+        kit.menu_more(mut b, "eye", lang.watching.viewers(c.language, n), 0x11FF) { mut b => viewer_list(c, viewers(c, app.base.Shot { seat: 0, source: .Live }), mut b) }
         kit.menu_item(mut b, "screen", c.t(lang.pictures.LIVE_SWITCH), false, Msg.Scene(.LiveSwitch))
         kit.menu_row(mut b, kit.Item { icon: "ears", label: c.t(lang.pictures.LIVE_SOUND), on: .Some(wants_sound(c)) }, Msg.Scene(.LiveSound))
         kit.menu_row(mut b, kit.Item { icon: "eye", label: c.t(lang.pictures.LIVE_SHARP), on: .Some(p.look.sharp) }, Msg.Scene(.LiveSharp))
@@ -232,7 +256,7 @@ fn screen(c: app.base.Core, mut b: view.Build<Msg>) {
 pub fn draw_tools(s: State, c: app.base.Core, room: model.Id<model.Room>, mut b: view.Build<Msg>) {
     if c.room_at(room) is .Some(r) && is_talk(c, room) { call_button(c, r, mut b) }
     if c.calls.place() != .Some(room) { return }
-    if c.room_at(room) is .Some(r) { fetch_button(c, r, mut b) }
+    if !(c.shape is .Phone) && c.room_at(room) is .Some(r) { fetch_button(c, r, mut b) }
     let look = c.calls.pictures.look
     let all = shots(s.stage, c)
     let phone = c.shape is .Phone
@@ -243,6 +267,8 @@ pub fn draw_tools(s: State, c: app.base.Core, room: model.Id<model.Room>, mut b:
             let now = view_of(s.stage, c, all)
             kit.menu_row(mut b, kit.Item { label: c.t(lang.pictures.GRID), icon: "tiles", on: .Some(now is .Grid), one_of: true }, Msg.Scene(.View(.Grid)))
             kit.menu_row(mut b, kit.Item { label: c.t(lang.pictures.FOCUS), icon: "expand", on: .Some(now is .Focus), one_of: true }, Msg.Scene(.View(.Focus)))
+            if may_cinema(s.stage, c) { kit.menu_row(mut b, kit.Item { label: c.t(lang.watching.CINEMA), icon: "cinema", keys: "K" }, Msg.Scene(.See(.Cinema))) }
+            if c.fills { kit.menu_row(mut b, kit.Item { label: c.t(lang.watching.WHOLE_STAGE), icon: "full" }, Msg.Scene(.See(.Whole(.None)))) }
             kit.menu_line(mut b)
         }
         kit.menu_row(mut b, kit.Item { label: c.t(lang.pictures.HIDE_OWN), icon: "eye-off", on: .Some(look.hide_own) }, Msg.Scene(.HideOwn))
@@ -251,6 +277,7 @@ pub fn draw_tools(s: State, c: app.base.Core, room: model.Id<model.Room>, mut b:
         if phone {
             kit.menu_line(mut b)
             kit.menu_item(mut b, "screen", c.t(lang.pictures.LIVE), false, Msg.Scene(.Live))
+            if c.room_at(room) is .Some(r) && r.kind is .Voice { kit.menu_item(mut b, "people", c.t(lang.calls.FETCH), false, Msg.Fetching(.Open(room))) }
         }
     }
 }

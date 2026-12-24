@@ -1,6 +1,7 @@
 // macOS: what `pkg/ui` leaves to the program. See gab_desk.h.
 #import <AppKit/AppKit.h>
 #import <Carbon/Carbon.h>
+#import <IOKit/pwr_mgt/IOPMLib.h>
 #import <MediaPlayer/MediaPlayer.h>
 #import <Security/Security.h>
 #import <UserNotifications/UserNotifications.h>
@@ -284,6 +285,21 @@ void gab_desk_raise(void) {
     if (w.isMiniaturized) [w deminiaturize:nil];
     [w makeKeyAndOrderFront:nil];
     [NSApp activateIgnoringOtherApps:YES];
+}
+
+uint32_t gab_desk_full(void) {
+    NSWindow *w = window();
+    return !w ? 0 : (w.styleMask & NSWindowStyleMaskFullScreen) ? 2 : 1;
+}
+
+uint32_t gab_desk_light(uint32_t on, const uint8_t *reason, size_t len) {
+    static IOPMAssertionID held = kIOPMNullAssertionID;
+    if (held != kIOPMNullAssertionID && !on) {
+        IOPMAssertionRelease(held);
+        held = kIOPMNullAssertionID;
+    }
+    if (!on || held != kIOPMNullAssertionID) return 1;
+    return IOPMAssertionCreateWithName(kIOPMAssertionTypePreventUserIdleDisplaySleep, kIOPMAssertionLevelOn, (__bridge CFStringRef)text_of(reason, len), &held) == kIOReturnSuccess;
 }
 
 static CGFloat first_height(void) { return NSScreen.screens.firstObject.frame.size.height; }

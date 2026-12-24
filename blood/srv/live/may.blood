@@ -19,6 +19,7 @@ pub fn access(w: World, user: model.Id<model.User>, room: model.Id<model.Room>) 
     let ruled = if r.kind == .Post { r.parent ?? room } else { room }
     let .Some(rule) = w.rules.get_view(ruled) else { fail .Missing }
     let a = if r.kind == .Post { s.is.post_access(rule) } else { s.is.access(rule) }
+    if r.kind == .Post && w.threads.get_view(room) is .Some(t) { a.closed = t.closed }
     if r.kind == .Category { a.sees = w.rooms_seen(user, server).any({ x => x.id == room }) }
     if !a.sees { fail .Missing }
     a

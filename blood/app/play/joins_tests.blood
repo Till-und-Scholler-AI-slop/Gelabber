@@ -263,7 +263,7 @@ test "SRV-144 SRV-145 SRV-146 the owner lists the server, says how strangers get
     assert p.sofa_kept().listing is .None && p.sofa_kept().about == "Wir und unser Sofa."
 }
 
-test "a server for adults and one that the operator took out cannot be listed" {
+test "SRV-149 a server for adults and one that the operator took out cannot be listed" {
     let s = sample()
     s.fake.directory = true
     for x in mut s.fake.servers { if x.id == s.sofa { x.adult = true; x.about = "Wir." } }
@@ -277,7 +277,7 @@ test "a server for adults and one that the operator took out cannot be listed" {
     for x in mut t.fake.servers { if x.id == t.sofa { x.about = "Wir." } }
     let q = Play.start(move t.fake, begin_wide())
     q.settings("Verzeichnis")
-    assert q.says("Der Betreiber hat den Server aus dem Verzeichnis genommen: Werbung")
+    assert q.says("Der Betreiber hat den Server aus dem Verzeichnis genommen: Werbung") && q.has("Betreiber kontaktieren")
     q.press_disabled("Im Verzeichnis zeigen")
 }
 
@@ -292,4 +292,38 @@ test "the tag of a server waits for the button and stands in the preview at once
     p.press("Speichern")
     assert p.sofa_kept().listing is .Some(l) && l.tag == "SEE" && l.tag_icon == "🌊" && l.open
     assert !p.says("Ungespeicherte Änderungen")
+}
+
+test "SRV-164 a request appears in the list by itself, and is told only when the server says so, later ones together" {
+    let s = sample()
+    let sofa = s.sofa
+    let names = ["Kim", "Lou", "Max"]
+    let people = [s.fake.add_person(n, std.text.lower(n)) for n in names]
+    let p = Play.start(move s.fake, begin_wide())
+    p.tell(.Front { front: true })
+    let first = p.fake.add_join(sofa, people[0], "")
+    p.fake.tell(.Join(.Waiting { server: sofa, count: 1, person: .Some(first.person.clone()) }))
+    p.settle()
+    assert p.says("Kim möchte beitreten")
+    p.wait(60_000)
+    for i in 1..3 { let _ = p.fake.add_join(sofa, people[i], "") }
+    p.settle()
+    assert !p.says("Lou möchte beitreten") && !p.says("2 neue Beitrittsanfragen") && p.app.s.core.joins.open.len() == 3
+    p.wait(240_000)
+    p.fake.tell(.Join(.Waiting { server: sofa, count: 2, person: .None }))
+    p.settle()
+    assert p.says("2 neue Beitrittsanfragen")
+}
+
+test "SRV-164 nobody is told of requests on a server that they muted" {
+    let s = sample()
+    let sofa = s.sofa
+    let kim = s.fake.add_person("Kim", "kim")
+    s.fake.notice.choices = [model.Notify.Choice { place: .Server(sofa), muted_ms: .Some(model.FOR_EVER) }]
+    let p = Play.start(move s.fake, begin_wide())
+    p.tell(.Front { front: true })
+    let j = p.fake.add_join(sofa, kim, "")
+    p.fake.tell(.Join(.Waiting { server: sofa, count: 1, person: .Some(j.person.clone()) }))
+    p.settle()
+    assert !p.says("Kim möchte beitreten") && p.app.s.core.joins.open.len() == 1
 }

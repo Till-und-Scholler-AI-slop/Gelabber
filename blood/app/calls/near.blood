@@ -33,13 +33,23 @@ pub fn draw_airing(c: app.base.Core, mut b: view.Build<Msg>) {
     let all = airing(c)
     if all.is_empty() { return }
     let first = all[0].clone()
-    let words = lang.pictures.is_live(c.language, [if u == c.me { "" } else { c.person(u) } for u in first.people], first.room.name)
+    let words = lang.pictures.is_live(c.language, [if u == c.me { "" } else { c.person(u) } for u in first.people], c.room_name(first.room))
     b.enter(view.Node { kind: .Section, look: if c.shape is .Phone { "airing-strip" } else { "airing" }, label: c.t(lang.pictures.AIRING), key: 41 })
     kit.live(mut b)
     b.words(.Para, "airing-words", words)
     if all.len() > 1 { b.words(.Para, "airing-more", "+${all.len() - 1}") }
     if way(c, first) is .Some(w) { kit.button(mut b, kit.Button { label: c.t(w), small: true }, Msg.Scene(.WatchIn(first.room.id))) }
     b.leave()
+}
+
+/// The way to the Live of somebody whose profile is on the screen, on whichever server they are live.
+pub fn draw_watch(c: app.base.Core, user: model.Id<model.User>, look: str, mut b: view.Build<Msg>) {
+    for x in c.calls.sitting(user) {
+        if !x.state.live { continue }
+        let .Some(room) = c.room_at(x.seat.room) else { continue }
+        if way(c, Airing { room: room.clone(), people: [user] }) is .None || user == c.me { return }
+        for p in c.present(room.id) { if p.user == user { return b.el(.Col, look) { mut b => watch_button(c, room, p, mut b) } } }
+    }
 }
 
 /// The way to somebody's Live, at the person themselves.

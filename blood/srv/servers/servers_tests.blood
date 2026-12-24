@@ -6,7 +6,7 @@ priv fn names(rooms: Vec<model.Room>) -> Vec<str> {
     out
 }
 
-test "a new server has a text and a voice room, and its maker owns it" {
+test "SRV-001 a new server has a text and a voice room, and its maker owns it" {
     provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
         let s = open()?
         let eva = s.eva.clone()
@@ -18,13 +18,14 @@ test "a new server has a text and a voice room, and its maker owns it" {
         assert (try srv.live.need_server(s.world, eva, id, .Manage)).is_ok()
         let server = model.Server { id, name: "Book club", owner: eva.user, greet: .Some(rooms[1].id) }
         assert s.heard(eva)? == [.Server(.Joined { server, board: model.Board { server: id, base: model.Flags.usual() }, members: s.world.members_seen(eva.user, id), rooms, people: s.world.people_of([eva.user]) })]
+        for name in ["  ", "x".repeat(101), "a\nb"] { assert (try ask(mut s, eva, .Server(.Create { key: "bad", name: name.clone() }))) is .Err(.Bad { field: .Name, .. }) }
         // Sent again, it answers the same and makes nothing.
         assert ask(mut s, eva, .Server(.Create { key: "k", name: "Book club" }))? == got
         assert s.world.servers.len() == 2 && s.heard(eva)?.is_empty()
     }
 }
 
-test "who joins gets the whole server, the others get the new member" {
+test "SRV-006 SRV-133 who joins gets the whole server, the others get the new member" {
     provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
         let s = open()?
         let eva = s.eva.clone()
@@ -45,10 +46,16 @@ test "who joins gets the whole server, the others get the new member" {
         assert first.members.len() == 1 && first.members[0].server == server && first.members[0].members.len() == 3 && first.members[0].members.any({ m => m.user == eva.user })
         assert ask(mut s, eva, take_it(code))? == .Yes(.Invite(.In(server)))
         assert s.heard(till)?.is_empty()
+        // For somebody who is not in it the server does not exist, and what is closed to a member is not named.
+        let fred = newcomer(mut s, "fred")?
+        assert start(s.world, fred)?.servers.is_empty() && (try ask(mut s, fred, .Server(.Leave { server }))) == .Err(.Missing)
+        let text = s.text
+        s.limit(text, [], [])?
+        assert !start(s.world, eva)?.rooms.any({ r => r.id == text }) && start(s.world, till)?.rooms.any({ r => r.id == text })
     }
 }
 
-test "a member leaves and hears nothing more, the owner cannot leave" {
+test "SRV-022 a member leaves and hears nothing more, the owner cannot leave" {
     provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
         let s = open()?
         let till = s.till.clone()
@@ -65,7 +72,7 @@ test "a member leaves and hears nothing more, the owner cannot leave" {
     }
 }
 
-test "the owner adds rooms, once per key and only where they fit" {
+test "SRV-040 SRV-041 SRV-057 the owner adds rooms, once per key and only where they fit" {
     provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
         let s = open()?
         let till = s.till.clone()

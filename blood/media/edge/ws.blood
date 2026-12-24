@@ -7,6 +7,8 @@ priv const WS_GUID: str = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 priv const REQUEST_MOST: u64 = 16_384
 /// Sound that waits behind this much is dropped.
 priv const SOUND_BACKLOG: u64 = 65_536
+/// Messages and answers to pings that wait. A client that lets more pile up is not reading.
+priv const SURE_BACKLOG: u64 = 1_048_576
 /// Pictures that wait for a client. More than this and it is not reading.
 priv const PICTURES_BACKLOG: u64 = 16_777_216
 
@@ -30,7 +32,16 @@ struct WsLink {
 
 fn WsLink.new() -> WsLink { WsLink {} }
 fn WsLink.is_closed(w: WsLink) -> bool { w.phase is .Closed }
-fn WsLink.close(mut w: WsLink) { w.phase = .Closed }
+
+/// Ends the link together with everything that still waits. Whoever does not read would hold it for ever.
+fn WsLink.give_up(mut w: WsLink) {
+    w.phase = .Closed
+    w.outbox.clear()
+    w.sent = 0
+    w.leaving_since = .None
+    w.pictures.clear()
+    w.waiting = 0
+}
 fn WsLink.backlog(w: WsLink) -> u64 { w.outbox.len() - w.sent + w.waiting }
 
 /// Since when the oldest picture waits.
@@ -116,7 +127,7 @@ priv fn WsLink.next_frame(mut w: WsLink, mut done: Vec<std.bytes.Bytes>) -> bool
     } else if opcode == 8 {
         w.phase = .Closed
     } else if opcode == 9 && len <= 125 {
-        w.push_frame(0xa, body.view_of())
+        w.push_sure(0xa, body.view_of())
     }
     w.drop_front(head + len)
     true
@@ -125,7 +136,13 @@ priv fn WsLink.next_frame(mut w: WsLink, mut done: Vec<std.bytes.Bytes>) -> bool
 /// Queues sound or control. Sound is dropped when too much waits already.
 fn WsLink.send(mut w: WsLink, sure: bool, object: [u8]) {
     if !(w.phase is .Open) || (!sure && w.outbox.len() - w.sent > SOUND_BACKLOG) { return }
-    w.push_frame(2, object)
+    w.push_sure(2, object)
+}
+
+/// Queues what must not be left out. The picture on its way counts apart from it.
+priv fn WsLink.push_sure(mut w: WsLink, opcode: u8, body: [u8]) {
+    let picture = if w.leaving_since is .Some(_) { media.wire.OBJECT_MOST } else { 0 }
+    if w.outbox.len() - w.sent > SURE_BACKLOG + picture { w.give_up() } else { w.push_frame(opcode, body) }
 }
 
 /// Queues a picture. `false` when the client does not read any more.

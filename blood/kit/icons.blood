@@ -2,7 +2,7 @@
 /// as SVG symbols, the desktop as pictures of the same paths.
 namespace kit
 
-pub const ICONS: [(str, str); 106] = [
+pub const ICONS: [(str, str); 112] = [
     ("bold", "M7 5h6a3.5 3.5 0 0 1 0 7H7zM7 12h7a3.5 3.5 0 0 1 0 7H7z")
     ("italic", "M10 5h8M6 19h8M14 5l-4 14")
     ("underline", "M7 4v7a5 5 0 0 0 10 0V4M5 20h14")
@@ -57,6 +57,12 @@ pub const ICONS: [(str, str); 106] = [
     ("search", "M4 11a7 7 0 1 0 14 0 7 7 0 1 0-14 0M16 16l5 5")
     ("minus", "M5 12h14")
     ("next", "m9 6 6 6-6 6")
+    ("previous", "m15 6-6 6 6 6")
+    ("cinema", "M3 8h18v8H3zM3 4h18M3 20h18")
+    ("full", "M9 4H6a2 2 0 0 0-2 2v3M20 9V6a2 2 0 0 0-2-2h-3M4 15v3a2 2 0 0 0 2 2h3M15 20h3a2 2 0 0 0 2-2v-3")
+    ("unfull", "M9 4v3a2 2 0 0 1-2 2H4M20 9h-3a2 2 0 0 1-2-2V4M4 15h3a2 2 0 0 1 2 2v3M15 20v-3a2 2 0 0 1 2-2h3")
+    ("move", "M12 3v18M3 12h18M9 6l3-3 3 3M9 18l3 3 3-3M6 9l-3 3 3 3M18 9l3 3-3 3")
+    ("window", "M3 7a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM12 12h6v4h-6z")
     ("settings", "M4 7h10M18 7h2M4 17h2M10 17h10M14 7a2 2 0 1 0 4 0 2 2 0 1 0-4 0M6 17a2 2 0 1 0 4 0 2 2 0 1 0-4 0")
     ("pin", "M9 3h6l-1 7 4 4H6l4-4-1-7ZM12 14v7")
     ("bell", "M6 16V10a6 6 0 0 1 12 0v6l2 2H4l2-2ZM10 21h4")

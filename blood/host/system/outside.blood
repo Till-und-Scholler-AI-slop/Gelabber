@@ -10,6 +10,8 @@ pub enum Sign {
     Media { act: app.base.TrayAct }
     TrayGone
     TrayHere
+    /// The system does not keep the screen on, although it was asked to.
+    Dark
     Link { href: str }
     Dropped { x: f32, y: f32, paths: Vec<str> }
     /// The person wants to see the window.
@@ -57,6 +59,10 @@ pub service Outside {
     fn flash();
     /// Brings the window to the front, also out of the tray.
     fn raise();
+    /// Whether the window fills the screen. `.None` where nobody can tell.
+    fn is_full() -> Option<bool>;
+    /// Keeps the screen from going dark while `on`. False when the system refuses, and `Sign.Dark` when it does so later.
+    fn keep_light(on: bool, reason: str) -> bool;
     fn place() -> Option<Place>;
     fn move_to(p: Place);
     /// The usable part of every screen.

@@ -1,0 +1,166 @@
+/// Who may do what with the posts of a forum. How a post stands in a list is in `srv.post`, because every
+/// message in it changes that.
+namespace srv.forums
+
+pub fn handle(mut w: srv.live.World, who: srv.live.Actor, move cmd: model.Post.Command) -> srv.live.Answer needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    match cmd {
+        .Read { forum, sort, tags, after } => return .Yes(.Post(read(w, who, forum, sort, tags, after)?))
+        .Know { posts } => {
+            if posts.len() > model.POSTS_AT_ONCE { fail .Bad { field: .Room, why: .Long } }
+            let there = posts.filter({ id => srv.live.reads(w, who.user, id, id.made_ms()) })
+            return .Yes(.Post(page(w, who.user, there, false)?))
+        }
+        .Open { key, forum, title, text, files, tags } => return .Yes(.Post(open(mut w, who, key, forum, title, srv.post.Letter { text, files }, tags)?))
+        .Change { post, change: c } => change(mut w, who, post, c)?
+        .Follow { post, on } => {
+            let _ = thread(w, who, post, .See)?
+            if !srv.live.follow(who.user, post, on, true)? { return .Yes(.Done) }
+            // Following begins now. What stands there already is not new.
+            if on { srv.notify.read_room(mut w, who.user, post)? }
+            if srv.post.head(w, post)? is .Some(p) { w.tell(.User(who.user), .Post(.Follows { post: p.clone(), on })) }
+        }
+        .Delete { post } => {
+            let t = thread(w, who, post, .DeletePost)?
+            if w.rooms.get_cloned(post) is .Some(r) && r.server is .Some(server) { w.audit(who, server, .PostDeleted, srv.live.Entry { user: .Some(t.author), name: r.name.clone() })? }
+            srv.post.drop_post(mut w, post)?
+        }
+    }
+    .Yes(.Done)
+}
+
+/// What a client needs for its first screen.
+pub fn start(w: srv.live.World, who: srv.live.Actor) -> model.Post.Start needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let .Page { posts, people, .. } = page(w, who.user, srv.live.followed(w, who.user, srv.live.now_ms())?, false)? else { return model.Post.Start {} }
+    model.Post.Start { follows: posts, people }
+}
+
+/// The post, if this person sees it and may do that.
+priv fn thread(w: srv.live.World, who: srv.live.Actor, post: model.Id<model.Room>, action: rights.Action) -> srv.live.Thread needs { std.sys.Clock } fails { model.Refusal } {
+    let _ = srv.live.need_room(w, who, post, .See)?
+    let .Some(t) = w.thread(post) else { fail .Missing }
+    let yours = t.author == who.user
+    let what = match action {
+        .RenamePost { .. } => rights.Action.RenamePost { yours }
+        .TagPost { .. } => rights.Action.TagPost { yours }
+        _ => action
+    }
+    let _ = srv.live.need_room(w, who, post, what)?
+    // Older posts do not exist for whoever may not read what was before them.
+    if !srv.live.reads(w, who.user, post, post.made_ms()) { fail .Missing }
+    t
+}
+
+priv fn page(w: srv.live.World, user: model.Id<model.User>, rooms: Vec<model.Id<model.Room>>, more: bool) -> model.Post.Reply needs { sql.Db } fails { sql.Error } {
+    let posts: Vec<model.Post> = []
+    let authors: Vec<model.Id<model.User>> = []
+    let follows: Vec<model.Id<model.Room>> = []
+    for id in rooms {
+        let .Some(p) = srv.post.head(w, id)? else { continue }
+        authors.push(p.author)
+        if srv.live.follows(user, id)? { follows.push(id) }
+        posts.push(p.clone())
+    }
+    .Page { posts, people: w.people_of(authors), follows, more }
+}
+
+priv fn read(w: srv.live.World, who: srv.live.Actor, forum: model.Id<model.Room>, sort: model.Post.Sort, tags: Vec<i64>, after: Option<model.Post.Edge>) -> model.Post.Reply needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    let _ = srv.live.need_room(w, who, forum, .See)?
+    let .Some(f) = w.rooms.get_cloned(forum) else { fail .Missing }
+    if f.kind != .Forum { fail .Denied(.WrongRoom) }
+    let from = srv.live.reads_from(w, who.user, forum)?
+    let pinned: Vec<(i64, i64)> = []
+    let rest: Vec<(i64, i64)> = []
+    for t in w.threads_of(forum) {
+        if t.room.made_ms() < from || !tags.is_empty() && !t.tags.any({ n => tags.contains(n) }) { continue }
+        let ms = match sort { .Active => t.active_ms, .Newest => t.room.made_ms() }
+        if t.pinned_ms is .Some(at) { pinned.push((at, t.room.n)) }
+        else if after is .None || after is .Some(e) && (ms < e.ms || ms == e.ms && t.room.n < e.room.n) { rest.push((ms, t.room.n)) }
+    }
+    pinned.sort_by { a, b => b.0.cmp(a.0).then(b.1.cmp(a.1)) }
+    rest.sort_by { a, b => b.0.cmp(a.0).then(b.1.cmp(a.1)) }
+    let out: Vec<model.Id<model.Room>> = []
+    if after is .None { for (_, n) in pinned { if !f.gallery || shows(w, n)? { out.push(model.Id<model.Room> { n }) } } }
+    let taken: u64 = 0
+    for (_, n) in rest {
+        // A picture that is gone leaves its tile behind.
+        if f.gallery && !shows(w, n)? { continue }
+        if taken == model.POSTS_PAGE { return page(w, who.user, out, true)? }
+        taken += 1
+        out.push(model.Id<model.Room> { n })
+    }
+    page(w, who.user, out, false)?
+}
+
+/// Whether the post of a media channel still has a file to show.
+priv fn shows(w: srv.live.World, post: i64) -> bool needs { sql.Db } fails { sql.Error } {
+    let room = model.Id<model.Room> { n: post }
+    let .Some(t) = w.thread(room) else { return false }
+    let .Some(first) = t.first else { return false }
+    !store.files_between(room, first, first)?.is_empty()
+}
+
+priv fn check_tags(f: model.Room, tags: Vec<i64>) fails { model.Refusal } {
+    for n in tags { if !f.tags.all.any({ t => t.n == n }) { fail .Bad { field: .Tags, why: .Wrong } } }
+    if tags.is_empty() && f.tags.required && !f.tags.all.is_empty() { fail .Bad { field: .Tags, why: .Empty } }
+}
+
+/// Each once, in the order of the forum.
+priv fn sorted(f: model.Room, tags: Vec<i64>) -> Vec<i64> {
+    let out: Vec<i64> = []
+    for t in f.tags.all { if tags.contains(t.n) { out.push(t.n) } }
+    out
+}
+
+priv fn open(mut w: srv.live.World, who: srv.live.Actor, key: str, forum: model.Id<model.Room>, title: str, letter: srv.post.Letter, tags: Vec<i64>) -> model.Post.Reply needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    if store.made_before(who.user, key)? is .Some(made) {
+        let id = model.Id<model.Room> { n: made }
+        if w.rooms.get_view(id) is .Some(r) && r.parent == .Some(forum) && srv.post.head(w, id)? is .Some(post) { return .Opened { post: post.clone(), notice: .None } }
+        fail .Bad { field: .Key, why: .Taken }
+    }
+    let _ = srv.live.need_room(w, who, forum, .StartPost(srv.post.weigh(letter)))?
+    let .Some(f) = w.rooms.get_cloned(forum) else { fail .Missing }
+    let name = model.Post.clean_title(title, f.gallery)?
+    if f.gallery && letter.files.is_empty() { fail .Bad { field: .Files, why: .Empty } }
+    check_tags(f, tags)?
+    srv.post.count(mut w, who.user)?
+    let id: model.Id<model.Room> = w.new_id()
+    w.put_room(model.Room { id, kind: .Post, name, server: f.server, parent: .Some(forum) })?
+    w.put_thread(srv.live.Thread { room: id, author: who.user, active_ms: srv.live.now_ms(), tags: sorted(f, tags) })?
+    let .Sent { notice, .. } = srv.post.send(mut w, who.user, id, letter, key)? else { fail .Broken }
+    store.remember(who.user, key, id.n, srv.live.now_ms())?
+    let .Some(post) = srv.post.head(w, id)? else { fail .Broken }
+    .Opened { post, notice }
+}
+
+priv fn change(mut w: srv.live.World, who: srv.live.Actor, post: model.Id<model.Room>, c: model.Post.Change) needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    let action: rights.Action = match c { .Title(_) => .RenamePost { yours: false }, .Tags(_) => .TagPost { yours: false }, .Pinned(_) => .Pin, .Closed(_) => .ClosePost }
+    let t = thread(w, who, post, action)?
+    let .Some(r) = w.rooms.get_cloned(post) else { fail .Missing }
+    let .Some(forum) = r.parent else { fail .Missing }
+    let .Some(f) = w.rooms.get_cloned(forum) else { fail .Missing }
+    match c {
+        .Title(title) => {
+            let name = model.Post.clean_title(title, f.gallery)?
+            if name == r.name { return }
+            w.put_room(model.Room { name, ..r })?
+        }
+        .Tags(tags) => {
+            check_tags(f, tags)?
+            w.put_thread(srv.live.Thread { tags: sorted(f, tags), ..t })?
+        }
+        .Pinned(on) => {
+            if on == t.pinned_ms.is_some() { return }
+            let all = w.threads_of(forum).filter({ x => x.pinned_ms.is_some() })
+            if on && all.len() >= model.POST_PINS_MOST { fail .Denied(.TooMany) }
+            // Two pins of one moment still have an order.
+            let now = srv.live.now_ms()
+            for x in all { now = std.num.max(now, (x.pinned_ms ?? 0) + 1) }
+            w.put_thread(srv.live.Thread { pinned_ms: if on { .Some(now) } else { .None }, ..t })?
+        }
+        .Closed(on) => {
+            if on == t.closed { return }
+            w.put_thread(srv.live.Thread { closed: on, ..t })?
+        }
+    }
+    srv.post.tell_post(mut w, post)?
+}

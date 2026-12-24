@@ -65,6 +65,8 @@ pub enum Msg {
     Listen
     Open(u64)
     ShutCard(u64)
+    /// The button of a card.
+    Choose(u64)
     /// Ends the previews of a voice channel's chat, from one of them.
     NoPreview(u64)
     /// The pointer or the focus came onto a card (`1`) or left it (`0`).
@@ -149,6 +151,12 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
             if !path.is_empty() { c.visit(path) }
         }
         .ShutCard(key) => shut_card(mut s.telling, key)
+        .Choose(key) => {
+            let tag: str = ""
+            for x in s.telling.cards { if x.key == key && x.tell.button is .Some(t) { tag = t.1.clone() } }
+            shut_card(mut s.telling, key)
+            if !tag.is_empty() { c.news.push(.Chosen { tag: move tag }) }
+        }
         .NoPreview(key) => {
             shut_card(mut s.telling, key)
             c.choose(PREVIEW, false)

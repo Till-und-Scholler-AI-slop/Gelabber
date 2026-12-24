@@ -18,6 +18,8 @@ pub enum Ask {
     Hide { tag: str }
     /// The call for the media controls.
     Card(Option<app.base.CallCard>)
+    /// Keeps the screen on, or lets it go dark.
+    Light { on: bool, reason: str }
 }
 
 /// A notice on the screen, by the number that the desktop gave it.
@@ -32,6 +34,7 @@ enum Awaited {
     Keys
     Folder { path: str }
     Start
+    Light
     Service
     Notice { tag: str, path: str }
 }
@@ -58,10 +61,17 @@ struct Talk {
     urgent: bool = false
     stands: Vec<Stands> = []
     card: Option<app.base.CallCard> = .None
+    /// The screen has to stay on: by a request to the portal, or by the number the desktop gave.
+    lit: bool = false
+    light: str = ""
+    lamp: Option<u32> = .None
 }
 
 const NOTICES: str = "org.freedesktop.Notifications"
 const NOTICES_AT: str = "/org/freedesktop/Notifications"
+
+const SAVER: str = "org.freedesktop.ScreenSaver"
+const SAVER_AT: str = "/org/freedesktop/ScreenSaver"
 
 const PORTAL: str = "org.freedesktop.portal.Desktop"
 const PORTAL_AT: str = "/org/freedesktop/portal/desktop"
@@ -121,6 +131,19 @@ fn Talk.ask(mut t: Talk, move a: Ask) {
             t.requests.retain { r => !(r.1 is .Session) && !(r.1 is .Keys) }
             t.keys = move keys
             if t.keys.is_empty() { t.signs.push(.Bound { keys: [] }) } else { t.request(SHORTCUTS, "CreateSession", [], [("session_handle_token", text("gelabber${t.asked + 1}"))], .Session) }
+        }
+        .Light { on, reason } => {
+            t.lit = on
+            if !t.light.is_empty() && !on { let _ = t.say(host.dbus.call(PORTAL, t.light, REQUEST, "Close", [])) }
+            if t.lamp is .Some(n) && !on { let _ = t.say(host.dbus.call(SAVER, SAVER_AT, SAVER, "UnInhibit", [.U32(n)])) }
+            if !on {
+                t.light = ""
+                t.lamp = .None
+            } else if t.flatpak {
+                // 8: the session does not count as idle.
+                t.request("org.freedesktop.portal.Inhibit", "Inhibit", [text(""), .U32(8)], [("reason", text(reason))], .Light)
+                t.light = request_at(t.name, "gelabber${t.asked}")
+            } else { t.await(host.dbus.call(SAVER, SAVER_AT, SAVER, "Inhibit", [text("Gelabber"), text(reason)]), .Light) }
         }
         .Notices => t.await(host.dbus.call(NOTICES, NOTICES_AT, NOTICES, "GetServerInformation", []), .Service)
         .Show { banner: b, face } => {
@@ -237,6 +260,14 @@ fn Talk.answered(mut t: Talk, what: Awaited, m: host.dbus.Message) {
     match what {
         .TrayName => if ok { t.await(host.dbus.call(WATCHER, "/StatusNotifierWatcher", PROPERTIES, "Get", [text(WATCHER), text("IsStatusNotifierHostRegistered")]), .TrayHost) } else { t.signs.push(.TrayGone) }
         .TrayHost => t.signs.push(if ok && m.body.len() == 1 && m.body[0].number() == .Some(1) { .TrayHere } else { .TrayGone })
+        .Light => if !ok {
+            let _ = t.forget(what)
+            t.light = ""
+            t.signs.push(.Dark)
+        } else if !t.flatpak && m.body.len() == 1 && m.body[0].number() is .Some(n) {
+            // It may have been let go meanwhile.
+            if t.lit { t.lamp = .Some(n.to_u32()) } else { let _ = t.say(host.dbus.call(SAVER, SAVER_AT, SAVER, "UnInhibit", [.U32(n.to_u32())])) }
+        }
         .Service => t.signs.push(.Notices { may: if ok { .Yes } else { .No } })
         .Notice { tag, path } => if ok && m.body.len() == 1 && m.body[0].number() is .Some(id) {
             t.stands.retain { s => s.tag != tag }
@@ -312,6 +343,10 @@ fn Talk.response(mut t: Talk, what: Awaited, code: i64, results: host.dbus.Value
             t.request(SHORTCUTS, "BindShortcuts", [.Path(handle), .List { of: "(sa{sv})", items: move list }, text("")], [], .Keys)
         }
         .Keys => if code == 0 { t.signs.push(t.bound(if results.at("shortcuts") is .Some(l) { l.items() } else { [] })) } else { t.no_keys(if code == 1 { .Refused } else { .Unsupported }) }
+        .Light => if code != 0 {
+            t.light = ""
+            t.signs.push(.Dark)
+        }
         .Start => t.signs.push(.AutoStart { on: if code == 0 { .Some(results.at("autostart") is .Some(a) && a.number() == .Some(1)) } else { .None } })
         _ => {}
     }

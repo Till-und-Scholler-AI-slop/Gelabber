@@ -127,9 +127,11 @@ await step('OPS-080 OPS-276 a call at an address of its own: join, hear, count, 
   await press(rafi, 'Watch: Live of Till')
   await plays(rafi, 'Live')
   await picture(rafi, 'watching')
-  // Under another page its sound goes on, and the camera is not fetched any more.
+  // Over another page the Live goes on in a small view, and the camera is not fetched any more.
   await press(rafi, 'neue-fotos')
-  await rafi.waitForFunction(() => !document.querySelector('[data-stream]'))
+  await rafi.locator('[data-corner] [data-stream$=Live]').waitFor()
+  await rafi.waitForFunction(() => !document.querySelector('[data-stream$=Camera]'))
+  await plays(rafi, 'Live')
   await press(rafi, 'Küche')
   await plays(rafi, 'Live')
   await press(till, 'Live beenden')
@@ -244,7 +246,33 @@ await step('messages, edited and deleted', async () => {
   await press(till, 'Löschen')
   await says(till, 'Zweite, besser').waitFor({ state: 'detached' })
 })
-await step('a picture', async () => {
+await step('MSG-142 an answer, a reaction and a pin arrive, and messages of a blocked person fold until they are unblocked', async () => {
+  await write(till, 'Wer kommt mit?')
+  const author = rafi.getByRole('feed').getByRole('link', { name: 'Till', exact: true }).first()
+  await says(rafi, 'Wer kommt mit?').click({ button: 'right' })
+  await press(rafi, 'Reply')
+  await write(rafi, 'Me')
+  const answer = till.getByRole('article').filter({ hasText: 'Me' }).last()
+  await answer.hover()
+  await answer.getByRole('button', { name: /reagieren$/ }).first().click()
+  await rafi.getByRole('button', { name: /1 reaction$/ }).click()
+  await till.getByRole('button', { name: /2 Reaktionen$/ }).waitFor()
+  await answer.getByText('Me', { exact: true }).click({ button: 'right' })
+  await press(till, 'Anheften')
+  await till.getByRole('dialog').getByRole('button', { name: 'Anheften', exact: true }).click()
+  await rafi.getByRole('feed').getByText('Pinned', { exact: true }).waitFor()
+  await author.click({ button: 'right' })
+  await press(rafi, 'Block')
+  await rafi.getByRole('dialog').getByRole('button', { name: 'Block', exact: true }).click()
+  await rafi.getByText('Reply to a blocked message').waitFor()
+  assert.equal(await says(rafi, 'Wer kommt mit?').count(), 0)
+  await picture(rafi, 'folded')
+  await rafi.getByRole('button', { name: /blocked messages?: Show$/ }).last().click()
+  await author.click({ button: 'right' })
+  await press(rafi, 'Unblock')
+  await rafi.getByText('Reply to a blocked message').waitFor({ state: 'detached' })
+})
+await step('MSG-071 OPS-151 a picture, which only the people of its channel can load, also in parts', async () => {
   const png = await rafi.screenshot()
   await till.locator('input[type=file]').setInputFiles({ name: 'bild.png', mimeType: 'image/png', buffer: png })
   await till.getByText('bild.png').waitFor()
@@ -255,6 +283,17 @@ await step('a picture', async () => {
   await img.waitFor()
   await till.waitForFunction(() => [...document.querySelectorAll('[role=feed] img')].every(i => i.complete && i.naturalWidth === 800))
   await picture(till, 'picture')
+  const theirs = rafi.getByRole('feed').locator('img')
+  await theirs.waitFor()
+  const src = new URL(await theirs.getAttribute('src'), url).href
+  const [whole, part] = await rafi.evaluate(async src => {
+    const all = await fetch(src), some = await fetch(src, { headers: { range: 'bytes=2-9' } })
+    return [[all.status, [...new Uint8Array(await all.arrayBuffer())]], [some.status, some.headers.get('content-range'), [...new Uint8Array(await some.arrayBuffer())]]]
+  }, src)
+  assert.equal(whole[0], 200)
+  assert.deepEqual(part, [206, `bytes 2-9/${whole[1].length}`, whole[1].slice(2, 10)])
+  // This request carries no session.
+  assert.equal((await fetch(src)).status, 401)
 })
 await step('110 messages and back up to the first', async () => {
   // Nobody may send more than 60 in a minute.

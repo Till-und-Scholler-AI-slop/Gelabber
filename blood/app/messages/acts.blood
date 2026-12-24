@@ -104,7 +104,7 @@ fn message_menu(s: State, c: app.base.Core, m: model.Message, can: May, mut b: v
     }
     if !m.reactions.is_empty() { kit.menu_item(mut b, "people", c.t(lang.messages.WHO_REACTED), false, Msg.Reactors { id, emoji: m.reactions[0].emoji.clone() }) }
     if !m.text.is_empty() { kit.menu_row(mut b, kit.Item { icon: "copy", label: c.t(lang.messages.COPY_TEXT), keys: "C" }, Msg.CopyText(id)) }
-    if can.edit && !m.cards.is_empty() { kit.menu_item(mut b, "eye-off", c.t(lang.messages.DROP_CARDS), false, Msg.DropCards(id)) }
+    if can.delete && !m.cards.is_empty() { kit.menu_item(mut b, "eye-off", c.t(lang.messages.DROP_CARDS), false, Msg.DropCards(id)) }
     kit.menu_item(mut b, "link", c.t(lang.messages.COPY_LINK), false, Msg.CopyLink(id))
     if m.author != c.me { kit.menu_row(mut b, kit.Item { icon: "unread", label: c.t(lang.notify.MARK_UNREAD), keys: c.key_name(app.base.Key { key: "Enter", alt: true }) }, Msg.KeepUnread(id)) }
     let foreign = m.author != c.me && m.line.is_none() && c.viewed_as.is_none()

@@ -101,8 +101,10 @@ priv fn original(r: Row) -> model.Message.Original needs { sql.Db } fails { sql.
         let files = files_of(r)?
         what = .File
         if !files.is_empty() {
-            if files[0].mime.starts_with("image/") { what = .Picture }
-            text = files[0].name.clone()
+            if files[0].spoiler { what = .Covered } else {
+                if files[0].mime.starts_with("image/") { what = .Picture }
+                text = files[0].name.clone()
+            }
         }
     }
     model.Message.Original { id: r.id, what, author: .Some(r.author), hook: r.hook.clone(), text }

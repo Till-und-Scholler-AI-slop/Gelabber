@@ -94,8 +94,8 @@ export function canvases({ root, act }) {
       e.preventDefault()
       const lines = e.deltaMode ? 20 : 1, [x, y] = at(e)
       if (e.ctrlKey || e.metaKey) tell(`zoom ${x} ${y} ${Math.round(1000 * Math.exp(-Math.max(-50, Math.min(50, e.deltaY * lines)) / 200))}`)
-      else if (e.shiftKey && !e.deltaX) tell(`drift ${-Math.round(e.deltaY * lines)} 0`)
-      else tell(`drift ${-Math.round(e.deltaX * lines)} ${-Math.round(e.deltaY * lines)}`)
+      else if (e.shiftKey && !e.deltaX) tell(`wheel ${x} ${y} ${-Math.round(e.deltaY * lines)} 0`)
+      else tell(`wheel ${x} ${y} ${-Math.round(e.deltaX * lines)} ${-Math.round(e.deltaY * lines)}`)
     }, { passive: false })
   }
 }

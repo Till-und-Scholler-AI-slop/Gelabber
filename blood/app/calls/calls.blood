@@ -39,6 +39,9 @@ pub struct State {
     viewed_ms: i64 = 0
     /// When we last told the server that somebody sits at this device.
     awake_ms: i64 = 0
+    /// Somebody watches, and the host keeps the screen on. That lasts a moment longer.
+    lit: bool = false
+    light: bool = false
     /// What a moderator took from us on the server of our call: the voice, the hearing.
     barred: model.Call.State = model.Call.State {}
     /// The dialog that tests the microphone is open.
@@ -55,6 +58,8 @@ pub struct State {
     works_ms: i64 = 0
     stage: Stage = Stage {}
     last: Option<Last> = .None
+    /// The host was asked to fill the screen.
+    whole: bool = false
 }
 
 @derive(Eq, Show)
@@ -89,6 +94,7 @@ pub enum Msg {
     /// Opens the microphone or the speaker once more.
     Again
     StartSound
+    StartPictures
     /// Loads the page anew.
     Reload
     /// The page of our call.
@@ -123,6 +129,9 @@ impl view.Typed for Msg {
             .Set(.Slide { knob, .. }) => .Set(.Slide { knob, at: text.clone() })
             .WriteStatus { .. } => .WriteStatus { text: text.clone() }
             .Fetching(.Find { .. }) => .Fetching(.Find { text: text.clone() })
+            .Scene(.See(.ZoomAt { .. })) => .Scene(.See(.ZoomAt { text: text.clone() }))
+            .Scene(.See(.PanBy { .. })) => .Scene(.See(.PanBy { text: text.clone() }))
+            .Scene(.See(.Dropped { .. })) => .Scene(.See(.Dropped { text: text.clone() }))
             other => other
         }
     }
@@ -170,6 +179,7 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
         .Talk { down } => talk(down, mut c)
         .Again => push(true, mut c)
         .StartSound => c.fx.push(.Call(.StartSound))
+        .StartPictures => c.fx.push(.Call(.StartPictures))
         .Reload => c.fx.push(.Reload)
         .Show => { if c.calls.place() is .Some(room) { c.open_room(room) } }
         .Set(x) => on_change(mut s, x, mut c)
@@ -424,6 +434,7 @@ fn hear_calls(mut s: State, news: app.base.News, mut c: app.base.Core) {
             if c.calls.trial.is_some() { level_on(false, mut s, mut c) }
             c.calls.tested = false
             if s.kept.is_some() { c.save(KEPT, "") }
+            if s.light { c.fx.push(.Light { on: false }) }
             s = State {}
             c.fx.push(.Call(.Leave))
         }
@@ -451,7 +462,7 @@ fn tell_reach(mut s: State, mut c: app.base.Core) {
 
 /// The server sends this device to another channel.
 fn sent_on(mut s: State, room: model.Id<model.Room>, why: model.Call.Sent, mut c: app.base.Core) {
-    let name = if c.room_at(room) is .Some(r) { r.name.clone() } else { "" }
+    let name = if c.room_at(room) is .Some(r) { c.room_name(r) } else { "" }
     c.say(lang.calls.sent(c.language, why, name))
     go(mut s, room, false, .Always, mut c)
 }

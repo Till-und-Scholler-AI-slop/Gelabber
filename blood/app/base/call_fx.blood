@@ -75,6 +75,8 @@ pub enum CallOrder {
     RetryFilter
     /// The browser lets the sound start now, because somebody pressed something.
     StartSound
+    /// The same for the own pictures, after `CallTold.Standing`.
+    StartPictures
     /// Tells `Devices` as they are now. `ask`: the browser may ask for the microphone, to learn the names.
     Devices { ask: bool }
     /// Opens the microphone without a call, or watches that of the call, and tells `Gauge`.
@@ -92,6 +94,8 @@ pub enum CallOrder {
     Live { want: Option<CallLive>, pick: bool }
     /// The Lives that play here. The others neither come over the network nor are heard.
     Watch { seats: Vec<u16> }
+    /// What the Live of `seat` gives up first on a weak line, until its seat is gone.
+    Prefer { seat: u16, keep: media.wire.Keep }
     /// Asks for a picture anew that does not come.
     Reload { seat: u16, source: media.wire.Source }
     /// How pictures are sent and shown, for this call and the next ones.
@@ -147,12 +151,18 @@ pub enum CallTold {
     Works { what: CallPart }
     /// The microphone is open and gives no sound at all, or does so again.
     Unheard { on: bool }
+    /// What was chosen for the sound of our Live gives none at all, or does so again.
+    LiveSilent { on: bool }
     /// The browser holds the sound back until somebody presses something.
     Blocked { on: bool }
+    /// The browser does not play the own camera or Live until somebody presses something.
+    Standing { on: bool }
     /// Every `model.CALL_MEASURED_EVERY_MS` while we are in.
     Health { health: model.Call.Health }
     /// Every `model.CALL_PICTURES_EVERY_MS` while we are live or `numbers` is on. Our own have the seat 0.
     Pictures { flows: Vec<model.Call.Flow> }
+    /// The Lives that are held back now, all of them.
+    Limits { limits: Vec<model.Call.Limited> }
     Devices { devices: CallDevices }
     /// What of `CallSystem` was asked for, and the device that was opened does not do.
     Refused { bare: bool, all_echo: bool }

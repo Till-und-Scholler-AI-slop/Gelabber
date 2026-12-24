@@ -49,13 +49,16 @@ pub fn handle_invite(mut w: srv.live.World, who: srv.live.Actor, move cmd: model
             .Yes(.Invite(.List(out)))
         }
         .Revoke { code } => {
-            revoke(w, who, code)?
+            revoke(mut w, who, code)?
             .Yes(.Done)
         }
         .RevokeAll { server } => {
             let _ = srv.live.need_server(w, who, server, .RevokeInvite { yours: false })?
             let rows = working(server)?
-            for r in rows { drop_invite(r.code)? }
+            for r in rows {
+                drop_invite(r.code)?
+                w.audit(who, server, .InviteRevoked, srv.live.Entry { name: r.code.clone() })?
+            }
             .Yes(.Invite(.Revoked { count: rows.len().to_i64() }))
         }
         .Look { code } => .Yes(.Invite(.Card(look(w, .Some(who.clone()), code)?)))
@@ -91,6 +94,7 @@ priv fn make_invite(mut w: srv.live.World, who: srv.live.Actor, key: str, server
     let code = new_code()
     let _ = sql"INSERT INTO invites(code, server, maker, made_ms, hours, ends_ms, uses_most, roles) VALUES($code, $server, ${who.user}, $now, ${terms.hours}, $ends, ${terms.uses}, $roles)".exec()?
     store.remember(who.user, key, 0, now)?
+    w.audit(who, server, .InviteAdded, srv.live.Entry { name: code.clone() })?
     let .Some(made) = find_invite(code)? else { fail .Broken }
     .Made { invite: invite_of(w, made)?, fresh: true }
 }
@@ -109,10 +113,11 @@ priv fn new_code() -> str needs { std.sys.Random } {
     out
 }
 
-priv fn revoke(w: srv.live.World, who: srv.live.Actor, code: str) needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+priv fn revoke(mut w: srv.live.World, who: srv.live.Actor, code: str) needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
     let .Some(r) = find_invite(code)? else { fail .Missing }
     let _ = srv.live.need_server(w, who, r.server, .RevokeInvite { yours: r.maker == who.user })?
     drop_invite(r.code)?
+    w.audit(who, r.server, .InviteRevoked, srv.live.Entry { name: r.code.clone() })?
 }
 
 /// A link that is unknown, over, used up or revoked is `Missing`, so that trying codes teaches nothing.

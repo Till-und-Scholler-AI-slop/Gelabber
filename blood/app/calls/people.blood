@@ -130,12 +130,17 @@ pub fn menu_rows(c: app.base.Core, room: model.Room, mut b: view.Build<Msg>) {
     if !now.is_empty() && c.may(room.id, .SetStatus { seated: is_seated(c, room.id) }) { kit.menu_row(mut b, kit.Item { icon: "close", label: c.t(lang.calls.STATUS_CLEAR) }, Msg.ClearStatus(room.id)) }
 }
 
-/// What stands under the row of a voice channel in the list: its status and who sits there.
-pub fn draw_below(c: app.base.Core, room: model.Room, mut b: view.Build<Msg>) {
+/// What stands under the row of a voice channel in the list: its status and who sits there, with
+/// `faces` as pictures only.
+pub fn draw_below(c: app.base.Core, room: model.Room, faces: bool, mut b: view.Build<Msg>) {
     let status = status_of(c, room.id)
     if !status.is_empty() { b.words(.Para, "room-status", status) }
     let people = c.present(room.id)
     if people.is_empty() { return }
+    if faces {
+        only_faces(c, room, people, mut b)
+        return
+    }
     if people.len() <= CROWD || c.chose(NAMES, false) {
         sitters(c, room, people, mut b)
         return
@@ -145,6 +150,22 @@ pub fn draw_below(c: app.base.Core, room: model.Room, mut b: view.Build<Msg>) {
     crowd(c, people, fold, open, mut b)
     if open { sitters(c, room, people, mut b) }
 }
+
+fn only_faces(c: app.base.Core, room: model.Room, people: Vec<app.base.Present>, mut b: view.Build<Msg>) {
+    b.enter(view.Node { kind: .List, look: "sitters-faces", label: c.t(lang.calls.PEOPLE) })
+    for p in people {
+        b.enter(view.Node { kind: .Item, look: "call-item", key: key_of(p), label: described(c, p), more: [.Tip { text: described(c, p) }] })
+        enter_person(c, p, IN_LIST, "sitter-face", mut b)
+        face(c, p, 20, .Bg, mut b)
+        b.leave()
+        pane(c, room, p, IN_LIST, mut b)
+        b.leave()
+    }
+    b.leave()
+}
+
+/// The names of those in a call, for the row of their channel while the list shows only their pictures.
+pub fn names_in(c: app.base.Core, room: model.Id<model.Room>) -> str { std.text.join([c.person(p.user) for p in c.present(room)], ", ") }
 
 fn crowd(c: app.base.Core, people: Vec<app.base.Present>, fold: u64, open: bool, mut b: view.Build<Msg>) {
     let first: Vec<app.base.Present> = []
@@ -211,9 +232,15 @@ fn loudness(c: app.base.Core, user: model.Id<model.User>, live: bool, name: str,
     let l = volume(c.calls.setup.lives, user)
     kit.slider(mut b, kit.Slider { label: if name.is_empty() { c.t(lang.calls.VOLUME) } else { name.clone() }, most: 200, step: 5, value: place_of(v.percent), shown: "${v.percent} %", key: view.mix(user.n.to_u64(), 31) | 1 }, .Set(.Slide { knob: .Person(user), at: "" }), .Set(.Rest(.Person(user))))
     if !name.is_empty() { return }
-    if live { kit.slider(mut b, kit.Slider { label: c.t(lang.calls.LIVE_VOLUME), most: LIVE_MOST.to_i32(), step: 5, value: l.percent.to_i32(), shown: "${l.percent} %", key: view.mix(user.n.to_u64(), 33) | 1 }, .Set(.Slide { knob: .Live(user), at: "" }), .Set(.Rest(.Live(user)))) }
+    if live { live_loudness(c, user, mut b) }
     kit.switch(mut b, kit.Switch { label: c.t(lang.calls.HUSH), on: v.off }, .Set(.Hush(user)))
     if v.off || v.percent != 100 || l.percent != 100 { kit.button(mut b, kit.Button { label: c.t(lang.calls.PLAIN), small: true }, .Set(.Plain(user))) }
+}
+
+/// How loud somebody's Live is.
+fn live_loudness(c: app.base.Core, user: model.Id<model.User>, mut b: view.Build<Msg>) {
+    let l = volume(c.calls.setup.lives, user)
+    kit.slider(mut b, kit.Slider { label: c.t(lang.calls.LIVE_VOLUME), most: LIVE_MOST.to_i32(), step: 5, value: l.percent.to_i32(), shown: "${l.percent} %", key: view.mix(user.n.to_u64(), 33) | 1 }, .Set(.Slide { knob: .Live(user), at: "" }), .Set(.Rest(.Live(user))))
 }
 
 fn may_do(c: app.base.Core, server: model.Id<model.Server>, user: model.Id<model.User>, what: rights.PersonAction) -> bool {
@@ -250,7 +277,7 @@ fn moderate(c: app.base.Core, room: model.Room, user: model.Id<model.User>, plac
     if deafens { kit.switch(mut b, kit.Switch { label: c.t(lang.calls.DEAFEN_OTHER), on: m.deafened }, .Silence { server, user, muted: m.muted, deafened: !m.deafened }) }
     if !to.is_empty() {
         kit.menu_button(mut b, kit.Button { label: c.t(lang.calls.MOVE), icon: "voice-room", wide: true }, view.mix(user.n.to_u64(), place + 16) | 1) { mut b =>
-            for r in to { kit.menu_row(mut b, kit.Item { icon: "voice-room", label: r.name.clone() }, .Fetch { user, room: r.id }) }
+            for r in to { kit.menu_row(mut b, kit.Item { icon: "voice-room", label: c.room_name(r) }, .Fetch { user, room: r.id }) }
         }
     }
     if removes {

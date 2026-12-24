@@ -93,6 +93,7 @@ fn Engine.look_closely(mut e: Engine, now_us: i64) {
         for f in hears { sends.push(f.clone()) }
         e.todo.push(.Tell(.Pictures(move sends)))
     }
+    e.judge(now_us)
     e.meter.seen.clear()
     e.meter.seen_from = now_us
 }

@@ -80,13 +80,13 @@ try:
 
     # The launcher finds the window by its class, and the title bar follows the theme.
     assert '= "gelabber-blood", ' in run("xprop", "-id", w, "WM_CLASS"), run("xprop", "-id", w, "WM_CLASS")
-    picture("1-start")
     until("the sign-in is drawn", lambda: shines(560, 450))
+    picture("1-start")
     until("the title bar is dark", lambda: '"dark"' in run("xprop", "-id", w, "_GTK_THEME_VARIANT"))
-    click(w, 686, 673)
+    click(w, 614, 673)
     until("it turns light with the theme", lambda: '"light"' in run("xprop", "-id", w, "_GTK_THEME_VARIANT"))
     picture("1-light")
-    click(w, 686, 673)
+    click(w, 614, 673)
     until("and dark again", lambda: '"dark"' in run("xprop", "-id", w, "_GTK_THEME_VARIANT"))
     until("the sign-in is drawn again", lambda: shines(560, 450))
 
@@ -118,10 +118,14 @@ try:
     # A server with a channel, and in it a file that is chosen with the dialog of the desktop.
     until("the page behind is back", lambda: shines(790, 514))
     click(w, 792, 457)
-    until("the dialog for a new server is drawn", lambda: shines(830, 532))
+    until("the dialog for a new server is drawn", lambda: shines(830, 540, 160))
     write("Sofa")
     keys("Return")
-    until("the server is open", lambda: "allgemein" in run("xdotool", "getwindowname", w))
+    until("it offers a link for others", lambda: shines(775, 350))
+    keys("Escape")
+    until("the server is open", lambda: not shines(775, 350))
+    click(w, 142, 154)
+    until("its channel is open", lambda: "allgemein" in run("xdotool", "getwindowname", w))
     click(w, 343, 763)
     until("the desktop is asked for files", lambda: desk.portal.asked[-1][0] == "OpenFile")
     assert desk.portal.asked[-1][1:] == ("Datei anhängen", {"handle_token": "gelabber_file", "modal": True, "multiple": True}), desk.portal.asked
@@ -140,7 +144,7 @@ try:
     picture("4-menu")
     keys("Escape")
     desk.portal.files = ["/tmp/desk/home/saved ü.txt"]
-    click(w, 724, 275)
+    click(w, 959, 351)
     until("the desktop is asked where to save", lambda: desk.portal.asked[-1][0] == "SaveFile")
     assert desk.portal.asked[-1][2]["current_name"] == "a b.txt", desk.portal.asked
     until("the file is saved there", lambda: os.path.exists(desk.portal.files[0]) and open(desk.portal.files[0]).read() == "from Linux\n")

@@ -213,7 +213,7 @@ fn refused(mut s: State, cmd: model.Server.Command, no: model.Refusal) {
 }
 
 /// What became of a setting for calls.
-fn arranged(mut s: State, cmd: model.Call.Command, no: Option<model.Refusal>, mut c: app.base.Core) {
+fn call_set(mut s: State, cmd: model.Call.Command, no: Option<model.Refusal>, mut c: app.base.Core) {
     let key = match cmd {
         .SetAway { .. } => AWAY.clone()
         .Arrange { most, .. } => if s.edit.most is .Some(t) && (t.trim() == "$most" || t.trim().is_empty() && most == 0) { MOST.clone() } else { QUALITY.clone() }
@@ -241,6 +241,7 @@ pub fn sections(c: app.base.Core, of: app.base.Area) -> Vec<app.base.Section> {
                 out.push(app.base.Section { key: "approval", title: lang.community.APPROVAL, icon: "people", group: lang.community.GROUP_JOINING, rank: 310, holds: [lang.community.ASKS, lang.community.QUESTION, lang.community.MUST_ANSWER] })
                 if c.directory { out.push(app.base.Section { key: "directory", title: lang.joining.LISTING, icon: "compass", group: lang.community.GROUP_JOINING, rank: 330, holds: [lang.joining.LISTED, lang.joining.DOOR, lang.joining.TAG] }) }
             }
+            if c.can(server, .ManageAsOwner) { out.push(app.base.Section { key: "template", title: lang.templates.TITLE, icon: "copy", group: lang.community.GROUP_OWNER, rank: 800, holds: [lang.templates.MAKE, lang.templates.SYNC, lang.templates.DROP] }) }
             if c.mine(server).is_some() {
                 let owner = c.can(server, .Delete)
                 out.push(app.base.Section { key: "danger", title: if owner { lang.community.DANGER } else { lang.community.LEAVING }, icon: if owner { "warning" } else { "sign-out" }, group: if owner { lang.community.GROUP_OWNER } else { lang.community.GROUP_SERVER }, rank: 900, holds: if owner { [lang.community.TRANSFER, lang.community.DELETE] } else { [] } })
@@ -271,6 +272,7 @@ pub fn draw_section(s: State, c: app.base.Core, key: str, mut b: view.Build<Msg>
         "requests" => draw_requests(s, c, h, mut b)
         "invites" => draw_links(s, c, mut b)
         "directory" => draw_listing(s, c, h, mut b)
+        "template" => draw_own_template(s, c, h, mut b)
         _ => danger(s, c, h, mut b)
     }
 }

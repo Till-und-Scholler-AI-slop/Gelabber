@@ -12,6 +12,7 @@ priv fn tables() -> Vec<store.Tables> {
     all.push(srv.live.circle_tables())
     all.push(srv.live.ring_tables())
     all.push(srv.live.program_tables())
+    all.push(srv.live.forum_tables())
     all.push(srv.accounts.tables())
     all.push(srv.post.tables())
     all.push(srv.people.tables())
@@ -27,6 +28,9 @@ priv fn tables() -> Vec<store.Tables> {
     all.push(srv.servers.invite_tables())
     all.push(srv.whiteboard.tables())
     all.push(srv.servers.join_tables())
+    all.push(srv.servers.template_tables())
+    all.push(srv.servers.plan_tables())
+    all.push(srv.servers.rail_tables())
     all.push(srv.contact.tables())
     all.push(srv.operator.tables())
     all.push(srv.looks.tables())
@@ -50,8 +54,11 @@ priv fn handle(mut w: srv.live.World, who: srv.live.Actor, move cmd: model.Comma
         .Server(c) => srv.servers.handle(mut w, who, move c)?
         .Invite(c) => srv.servers.handle_invite(mut w, who, move c)?
         .Join(c) => srv.servers.handle_join(mut w, who, move c)?
+        .Template(c) => srv.servers.handle_template(mut w, who, move c)?
+        .Plan(c) => srv.servers.handle_plan(mut w, who, move c)?
         .Find(c) => srv.servers.handle_found(mut w, who, move c)?
         .Message(c) => srv.messages.handle(mut w, who, move c)?
+        .Post(c) => srv.forums.handle(mut w, who, move c)?
         .People(c) => srv.people.handle(mut w, who, move c)?
         .Talk(c) => srv.talks.handle(mut w, who, move c)?
         .Poll(c) => srv.polls.handle(mut w, who, move c)?
@@ -92,6 +99,7 @@ priv fn handle(mut w: srv.live.World, who: srv.live.Actor, move cmd: model.Comma
 priv fn only_reads(cmd: model.Command) -> bool {
     match cmd {
         .Message(.Read { .. }) => true
+        .Post(.Read { .. } | .Know { .. }) => true
         .File(.Shared { .. } | .Links { .. } | .Allowance) => true
         .Gif(.Trending { .. } | .Search { .. } | .Kept) => true
         .Notify(.Seen { .. } | .Count { .. } | .Peek { .. } | .Mentions { .. } | .Window(_)) => true
@@ -100,6 +108,7 @@ priv fn only_reads(cmd: model.Command) -> bool {
         .Contact(.Official | .Feedback(.Mine { .. })) => true
         .Operator(_) => true
         .Later(.Read) => true
+        .Plan(.List { .. }) => true
         .Poll(.Voters { .. }) => true
         .Bot(.List { .. }) | .Hook(.List { .. }) => true
         .Call(.Reach { .. }) => true
@@ -117,6 +126,7 @@ priv fn start(mut w: srv.live.World, who: srv.live.Actor) -> model.Start needs {
         servers: srv.servers.start(w, who)?
         social: srv.people.start(w, who)?
         talks: srv.talks.start(w, who, newest(w, who)?)
+        posts: srv.forums.start(w, who)?
         later: srv.later.start(who)?
         gifs: srv.gifs.start(w)
         calls: srv.calls.start(w, who)
@@ -191,6 +201,7 @@ priv fn tick(mut w: srv.live.World) needs { sql.Db, std.sys.Clock, std.sys.Fs } 
     srv.search.tick(w)?
     srv.whiteboard.tick()?
     srv.servers.tick()?
+    srv.servers.tick_plans()?
     srv.servers.tick_joins(mut w)?
     srv.messages.clear_graves()?
     // Behind those that delete messages, so that the bytes go in the same minute.
@@ -211,6 +222,7 @@ priv fn every_second(mut w: srv.live.World, now_ms: i64) needs { sql.Db, std.sys
     srv.push.beat(mut w)?
     srv.accounts.beat(mut w, now_ms)?
     srv.bots.beat(mut w, now_ms)?
+    srv.servers.begin_plans(mut w, now_ms)?
 }
 
 /// What the archive of a person holds. A subject that keeps something of a person adds a line, and
@@ -222,6 +234,7 @@ priv fn shares(w: srv.live.World, user: model.Id<model.User>, p: model.Account.P
         all.append_cloned(srv.live.share_memberships(w, user))
         all.append_cloned(srv.servers.share_invites(user))
         all.append_cloned(srv.servers.share_joins(user))
+        all.append_cloned(srv.servers.share_plans(user))
         all.append_cloned(srv.people.share(user))
         all.append_cloned(srv.profile.share(user)?)
         all.append_cloned(srv.gifs.share(user))
@@ -236,6 +249,7 @@ priv fn shares(w: srv.live.World, user: model.Id<model.User>, p: model.Account.P
     }
     if p.messages {
         all.append_cloned(srv.post.share(user))
+        all.append_cloned(srv.forums.share(user))
         all.append_cloned(srv.polls.share(user))
         all.append_cloned(srv.later.share(user))
     }

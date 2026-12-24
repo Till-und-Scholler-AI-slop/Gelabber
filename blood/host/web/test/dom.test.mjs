@@ -95,6 +95,17 @@ everywhere(it => {
     await page.getByRole('menu').waitFor({ state: 'detached' })
   })
 
+  it('a menu that opens from a row of a menu stands where that row was', {}, async page => {
+    await scene(page, 'rail')
+    await page.getByRole('button', { name: /^Werkstatt/ }).first().click({ button: 'right' })
+    const row = page.getByRole('menuitem', { name: 'Zu Ordner hinzufügen' })
+    const was = await row.boundingBox()
+    await row.click()
+    await row.waitFor({ state: 'detached' })
+    const now = await page.getByRole('menu').boundingBox()
+    assert.ok(Math.abs(now.x - was.x) < 2 && now.y >= was.y, `the menu stands at ${now.x}, ${now.y}, the row was at ${was.x}, ${was.y}`)
+  })
+
   it('APP-033 a dialog keeps the focus inside, starts on the harmless button and gives it back', {}, async page => {
     await scene(page, 'delete')
     assert.equal(await focused(page), 'Abbrechen')
@@ -475,6 +486,16 @@ everywhere(it => {
     assert.equal(await row.locator('.message-face').evaluate(el => el.tabIndex), -1)
     await row.locator('.message-face').click()
     await page.getByRole('complementary', { name: 'Profil' }).getByRole('heading', { name: 'Mira Lang' }).waitFor()
+  })
+
+  it('a notice is as wide as its words, and the composer below it can be pressed', {}, async page => {
+    await scene(page, 'talk')
+    await page.locator('article').last().click({ button: 'right' })
+    await page.getByRole('menuitem', { name: 'Text kopieren', exact: true }).click()
+    const notice = page.locator('.toast')
+    await notice.waitFor()
+    assert.ok(await notice.evaluate(n => n.scrollWidth <= n.clientWidth))
+    await page.locator('main textarea').last().click({ timeout: 2000 })
   })
 
   it('MSG-140 on a phone a long press on a link brings its own sheet, and opening it from there asks first', { width: 390, touch: true }, async page => {

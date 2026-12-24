@@ -1,0 +1,88 @@
+/// The structure of a server as a link.
+namespace srv.servers
+
+pub fn template_tables() -> store.Tables {
+    store.Tables {
+        subject: "templates"
+        steps: ["CREATE TABLE templates(code TEXT PRIMARY KEY, server INTEGER NOT NULL UNIQUE REFERENCES servers(id) ON DELETE CASCADE, layout TEXT NOT NULL, made_ms INTEGER NOT NULL, synced_ms INTEGER NOT NULL) WITHOUT ROWID;"]
+    }
+}
+
+@derive(sql.Row)
+priv struct TemplateRow { code: str, server: model.Id<model.Server>, layout: str, made_ms: i64, synced_ms: i64 }
+
+priv const LOOKS_A_MINUTE: srv.live.Rate = srv.live.Rate { most: 30, per_ms: srv.live.MINUTE_MS }
+
+priv fn template_of(server: model.Id<model.Server>) -> Option<model.Template> needs { sql.Db } fails { sql.Error } {
+    let .Some(r) = sql"SELECT code, server, layout, made_ms, synced_ms FROM templates WHERE server = $server".query_opt<TemplateRow>()? else { return .None }
+    .Some(model.Template { code: r.code.clone(), server: r.server, made_ms: r.made_ms, synced_ms: r.synced_ms })
+}
+
+pub fn handle_template(mut w: srv.live.World, who: srv.live.Actor, move cmd: model.Template.Command) -> srv.live.Answer needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, model.Refusal } {
+    match cmd {
+        .Get { server } => {
+            let _ = srv.live.need_server(w, who, server, .ManageAsOwner)?
+            .Yes(.Template(.Own(template_of(server)?)))
+        }
+        .Keep { server } => {
+            let _ = srv.live.need_server(w, who, server, .ManageAsOwner)?
+            let layout = std.json.encode(layout_of(w, server)?)
+            let now = srv.live.now_ms()
+            if template_of(server)? is .Some(old) {
+                let _ = sql"UPDATE templates SET layout = $layout, synced_ms = $now WHERE code = ${old.code}".exec()?
+                w.audit(who, server, .TemplateRenewed, srv.live.Entry {})?
+            } else {
+                let _ = sql"INSERT INTO templates(code, server, layout, made_ms, synced_ms) VALUES(${new_code()}, $server, $layout, $now, $now)".exec()?
+                w.audit(who, server, .TemplateAdded, srv.live.Entry {})?
+            }
+            .Yes(.Template(.Own(template_of(server)?)))
+        }
+        .Drop { server } => {
+            let _ = srv.live.need_server(w, who, server, .ManageAsOwner)?
+            if template_of(server)? is .None { return .Yes(.Done) }
+            let _ = sql"DELETE FROM templates WHERE server = $server".exec()?
+            w.audit(who, server, .TemplateDeleted, srv.live.Entry {})?
+            .Yes(.Done)
+        }
+        .Look { code } => {
+            w.limit("template", "${who.user.n}", LOOKS_A_MINUTE)?
+            let .Some(clean) = model.Invite.clean_code(code) else { fail .Missing }
+            let .Some(r) = sql"SELECT code, server, layout, made_ms, synced_ms FROM templates WHERE code = $clean".query_opt<TemplateRow>()? else { fail .Missing }
+            let .Some(c) = w.servers.get_view(r.server) else { fail .Missing }
+            let layout = std.json.decode<model.Layout>(r.layout) catch { std.json.Bad { .. } => fail .Broken }
+            .Yes(.Template(.Card(model.Template.Card { code: r.code.clone(), name: c.server.name.clone(), about: c.server.about.clone(), layout })))
+        }
+    }
+}
+
+/// The roles and rooms of a server without its people, its messages and its pictures.
+priv fn layout_of(w: srv.live.World, server: model.Id<model.Server>) -> model.Layout fails { model.Refusal } {
+    let .Some(c) = w.servers.get_view(server) else { fail .Missing }
+    let roles = c.board.roles.clone()
+    // The base right of an administrator is refused in a layout, and so nobody could use the link.
+    let out = model.Layout { base: c.board.base }
+    for r in roles { out.roles.push(model.Layout.Role { name: r.name.clone(), flags: r.flags, about: r.about.clone(), colour: r.colour, second: r.second, icon: r.icon.clone(), apart: r.apart, self_assignable: r.self_assignable, mentionable: r.mentionable }) }
+    let all = w.rooms_of(server).filter({ r => !(r.kind is .Post) })
+    let loose = all.filter({ r => !(r.kind is .Category) && r.parent is .None })
+    for r in loose { out.rooms.push(plain_room(r, .None, roles)) }
+    for g in all {
+        if !(g.kind is .Category) { continue }
+        let at = out.rooms.len()
+        out.rooms.push(plain_room(g, .None, roles))
+        for r in all { if r.parent == .Some(g.id) { out.rooms.push(plain_room(r, .Some(at), roles)) } }
+    }
+    if out.rooms.len() > model.LAYOUT_ROOMS_MOST || out.roles.len() > model.ROLES_MOST { fail .Denied(.TooMany) }
+    out
+}
+
+priv fn plain_room(r: model.Room, parent: Option<u64>, roles: Vec<model.Role>) -> model.Layout.Room {
+    model.Layout.Room { kind: r.kind, name: r.name.clone(), starter: r.starter, parent, topic: r.topic.clone(), warning: r.warning, gallery: r.gallery, tags: r.tags.clone(), seen_by: places(r.seen_by, roles), used_by: places(r.used_by, roles) }
+}
+
+/// Single people do not come along, so a list of nothing but people is empty and leaves the owner.
+priv fn places(of: Option<model.Admits>, roles: Vec<model.Role>) -> Option<Vec<u64>> {
+    let .Some(a) = of else { return .None }
+    let out: Vec<u64> = []
+    for i in 0..roles.len() { if a.roles.contains(roles[i].id) { out.push(i) } }
+    .Some(out)
+}

@@ -260,6 +260,14 @@ void gab_desk_raise(void) {
     ask(&x, "_NET_ACTIVE_WINDOW", 2, XCB_CURRENT_TIME, 0, 0);
 }
 
+uint32_t gab_desk_full(void) {
+    X x;
+    if (!window(&x)) return 0;
+    uint32_t state[32], count = numbers(&x, x.w, "_NET_WM_STATE", state, 32), full = atom(x.c, "_NET_WM_STATE_FULLSCREEN");
+    for (uint32_t i = 0; i < count; i++) if (state[i] == full) return 2;
+    return 1;
+}
+
 uint32_t gab_desk_place(float *out, size_t n) {
     X x;
     if (n < 5 || !window(&x)) return 0;
@@ -337,6 +345,7 @@ uint32_t gab_desk_screens(float *out, size_t n) {
 #else
 void gab_desk_flash(void) {}
 void gab_desk_raise(void) {}
+uint32_t gab_desk_full(void) { return 0; }
 uint32_t gab_desk_place(float *out, size_t n) {
     (void)out; (void)n;
     return 0;
@@ -347,6 +356,12 @@ uint32_t gab_desk_screens(float *out, size_t n) {
     return 0;
 }
 #endif
+
+// The desktop is asked for this over its bus, see `talk.blood`.
+uint32_t gab_desk_light(uint32_t on, const uint8_t *reason, size_t len) {
+    (void)on; (void)reason; (void)len;
+    return 0;
+}
 
 // `pkg/ui` draws every glyph in one colour here, and the colour fonts of Linux hold pictures.
 #if __has_include(<fontconfig/fontconfig.h>) && __has_include(<ft2build.h>) && __has_include(<hb-ft.h>)

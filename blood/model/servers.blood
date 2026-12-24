@@ -65,6 +65,8 @@ pub struct Room {
     /// People at once in a voice channel. Zero is no limit.
     most: i64 = 0
     quality: Call.Quality = Call.Quality.Standard
+    /// Of a forum, for its posts.
+    tags: Tags = Tags {}
 }
 
 /// What people confirm before they see a channel for the first time. Each one includes those before it.
@@ -170,6 +172,8 @@ pub enum Server.Command {
     AskRulesAgain { server: Id<Server> }
     /// The person saw the warning of a channel, or without one that the server is for adults.
     Confirm { server: Id<Server>, room: Option<Id<Room>>, warning: Warning }
+    /// The order of the person's own servers and their folders.
+    Arrange { rail: Rail }
 }
 
 /// One field each, so that two people who change different ones do not undo each other.
@@ -193,7 +197,19 @@ pub enum Server.Change {
 }
 
 @derive(Eq, Show, std.Json)
-pub enum Room.Change { Name(str), Topic(str), Warning(Warning), SeenBy(Option<Admits>), UsedBy(Option<Admits>) }
+pub enum Room.Change {
+    Name(str)
+    Topic(str)
+    Warning(Warning)
+    SeenBy(Option<Admits>)
+    UsedBy(Option<Admits>)
+    /// A tag of a forum, new when its `n` is zero.
+    Tag(Tag)
+    /// Also off every post that has it.
+    DropTag(i64)
+    /// Whether every new post needs one.
+    MustTag(bool)
+}
 
 /// What a person confirmed: a channel's warning, or without a channel that they may be on a server for adults.
 @derive(Eq, Show, std.Json)
@@ -223,6 +239,8 @@ pub enum Server.Event {
     Holds { server: Id<Server>, holds: Vec<Hold> }
     /// On another device of this person.
     Confirmed(Confirmed)
+    /// The person arranged their servers, here or on another device.
+    Arranged(Rail)
     /// An operator blocked it, or lifted the block.
     Blocked { server: Id<Server>, bar: Option<Bar> }
 }
@@ -238,5 +256,6 @@ pub struct Server.Start {
     boards: Vec<Board> = []
     members: Vec<Server.Members> = []
     confirmed: Vec<Confirmed> = []
+    rail: Rail = Rail {}
     blocked: Vec<Server.Blocked> = []
 }

@@ -5,6 +5,9 @@ const PICTURE_W: i64 = 480
 const PICTURE_H: i64 = 360
 const FILM_W: i64 = 420
 const FILM_H: i64 = 240
+/// A film in a link card.
+const CARD_W: u32 = 432
+const CARD_H: u32 = 243
 const TILES: u64 = 4
 /// Larger moving pictures play only in the large view.
 const PLAYS_MOST: i64 = 5_242_880
@@ -54,7 +57,15 @@ pub fn draw(s: State, c: app.base.Core, m: model.Message, mut b: view.Build<Msg>
             for i in 0..shown { picture(s, c, m, pictures[i], w, h, if i + 1 == shown { pictures.len() - shown } else { 0 }, mut b) }
         }
     }
-    for f in m.files { if !is_picture(f) { file(s, c, f, mut b) } }
+    for f in m.files {
+        if is_picture(f) { continue }
+        let menu = view.mix(key_of(f), 0x3e4) | 1
+        let around = b.opens(.Context, menu)
+        b.enter(view.Node { kind: .Col, look: "files-one", key: view.mix(key_of(f), 0x3e5) | 1, on: [around] })
+        file(s, c, f, .Some(menu), mut b)
+        file_menu(c, f, m, menu, mut b)
+        b.leave()
+    }
     if c.taste.cards { for i in 0..m.cards.len() { card(s, c, m, i, mut b) } }
 }
 
@@ -66,13 +77,19 @@ fn picture(s: State, c: app.base.Core, m: model.Message, n: u64, w: u32, h: u32,
         return
     }
     let plays = moves_now(s, c, f)
+    // The smaller versions of a moving picture stand still.
+    let path = if f.moves && plays { address(f, 9) } else { sharp(f, std.num.max(w, h)) }
+    if s.lost.contains(path) {
+        lost(c, f, path, w, h, mut b)
+        return
+    }
     let on = b.on(.Press, Msg.Look { message: m.id, at: n })
-    b.enter(view.Node { kind: .Col, look: "files-seat", w, h, key: key_of(f) })
+    let near: Vec<view.On> = if f.moves && f.size <= PLAYS_MOST && c.at_rest() && !c.coarse { [b.on(.Stay, Msg.Point { key: key_of(f), on: "" })] } else { [] }
+    b.enter(view.Node { kind: .Col, look: "files-seat", w, h, key: key_of(f), on: move near })
     let menu = view.mix(key_of(f), 0x3e4) | 1
     let around = b.opens(.Context, menu)
-    b.enter(view.Node { kind: .Button, look: "files-picture", w, h, label: picture_words(c, f), on: [on, around] })
-    // The smaller versions of a moving picture stand still.
-    b.leaf(view.Node { kind: .Image, look: "files-image", href: if f.moves && plays { address(f, 9) } else { sharp(f, std.num.max(w, h)) }, w, h, flags: view.QUIET })
+    b.enter(view.Node { kind: .Button, look: "files-picture", w, h, label: picture_words(c, f), more: ground(f), on: [on, around] })
+    b.leaf(view.Node { kind: .Image, look: "files-image", href: path, w, h, flags: view.QUIET })
     if more > 0 { b.words(.Para, "files-more", "+$more") }
     b.leave()
     picture_menu(c, f, m, n, menu, mut b)
@@ -100,7 +117,23 @@ fn picture(s: State, c: app.base.Core, m: model.Message, n: u64, w: u32, h: u32,
 /// Whether a moving picture moves in the message.
 pub fn moves_now(s: State, c: app.base.Core, f: model.File) -> bool {
     if !f.moves || f.size > PLAYS_MOST { return false }
-    c.taste.plays != s.turned.contains(key_of(f))
+    !c.at_rest() != s.turned.contains(key_of(f)) || c.at_rest() && s.pointed == key_of(f)
+}
+
+/// The average colour of a picture, which fills its frame until it is here.
+fn ground(f: model.File) -> Vec<view.More> { if f.colour is .Some(n) { [.Tint { fill: .Some(n) }] } else { [] } }
+
+/// In place of a picture that did not come, as large as it would be. The file itself may still be there.
+fn lost(c: app.base.Core, f: model.File, path: str, w: u32, h: u32, mut b: view.Build<Msg>) {
+    b.enter(view.Node { kind: .Section, look: "files-lost", key: key_of(f), w, h, label: picture_words(c, f) })
+    if h >= 100 { b.words(.Para, "files-lost-text", c.t(lang.files.LOST)) }
+    b.el(.Row, "files-lost-row") { mut b =>
+        kit.button(mut b, kit.Button { label: c.t(lang.files.RELOAD), icon: "retry", tone: .Bare, words: w >= 320, small: true }, Msg.Reload { path: path.clone() })
+        b.enter(view.Node { kind: .Link, look: "icon-button", href: address(f, 9), label: "${c.t(lang.files.SAVE_AS)}: ${f.name}" })
+        kit.icon(mut b, "download", 20)
+        b.leave()
+    }
+    b.leave()
 }
 
 fn cover(c: app.base.Core, key: u64, w: u32, h: u32, mut b: view.Build<Msg>) {
@@ -111,7 +144,8 @@ fn cover(c: app.base.Core, key: u64, w: u32, h: u32, mut b: view.Build<Msg>) {
     b.leave()
 }
 
-fn file(s: State, c: app.base.Core, f: model.File, mut b: view.Build<Msg>) {
+/// A file that is no picture. `menu` is the key of its menu, where it has one.
+fn file(s: State, c: app.base.Core, f: model.File, menu: Option<u64>, mut b: view.Build<Msg>) {
     let size = lang.size(c.language, f.size)
     if f.spoiler && !is_open(s, key_of(f)) {
         cover(c, key_of(f), 320, 64, mut b)
@@ -131,7 +165,10 @@ fn file(s: State, c: app.base.Core, f: model.File, mut b: view.Build<Msg>) {
         return
     }
     if c.desk is .None {
-        b.enter(view.Node { kind: .Link, look: "files-card", key: key_of(f), label: "${f.name}, $size", href: address(f, 9) })
+        // A browser shows its own menu on a link that has none.
+        let on: Vec<view.On> = []
+        if menu is .Some(key) { on.push(b.opens(.Context, key)) }
+        b.enter(view.Node { kind: .Link, look: "files-card", key: key_of(f), label: "${f.name}, $size", href: address(f, 9), on: move on })
         card_words(f, size, mut b)
         kit.icon(mut b, "download", 20)
         b.leave()
@@ -176,6 +213,7 @@ fn card(s: State, c: app.base.Core, m: model.Message, n: u64, mut b: view.Build<
     }
     let site = if x.site.is_empty() { host_of(x.url) } else { x.site.clone() }
     b.enter(view.Node { kind: .Section, look: "files-page", key, label: "${c.t(lang.files.LINK_CARD)}: ${if x.title.is_empty() { site.clone() } else { x.title.clone() }}" })
+    if x.colour is .Some(n) { b.leaf(view.Node { kind: .Col, look: "files-page-colour", w: 32, h: 4, flags: view.QUIET, more: [.Tint { fill: .Some(n) }] }) }
     b.el(.Row, "files-page-row") { mut b =>
         b.el(.Col, "files-page-text") { mut b =>
             b.words(.Para, "files-size", if x.author.is_empty() { site.clone() } else { "$site · ${x.author}" })
@@ -188,21 +226,39 @@ fn card(s: State, c: app.base.Core, m: model.Message, n: u64, mut b: view.Build<
         }
         if x.pictures.len() == 1 && x.pictures[0].width < 2 * x.pictures[0].height && !is_film(x) { card_picture(c, x, 0, 96, 96, mut b) }
     }
-    if is_film(x) || x.pictures.len() == 1 && x.pictures[0].width >= 2 * x.pictures[0].height {
+    if is_film(x) && s.playing == key { player(s, c, x, site, mut b) } else if is_film(x) || x.pictures.len() == 1 && x.pictures[0].width >= 2 * x.pictures[0].height {
         if !x.pictures.is_empty() {
-            let (w, h) = fit(x.pictures[0], 432, 243)
+            let (w, h) = fit(x.pictures[0], CARD_W.to_i64(), CARD_H.to_i64())
             card_picture(c, x, 0, w, h, mut b)
         }
     } else if x.pictures.len() > 1 {
         b.el(.Row, "files-grid") { mut b => for i in 0..x.pictures.len() { card_picture(c, x, i, 104, 104, mut b) } }
     }
-    if is_film(x) {
-        b.enter(view.Node { kind: .Link, look: "files-page-play", href: x.url.clone() })
-        kit.icon(mut b, "play", 16)
-        b.run(lang.files.play_at(c.language, site))
+    if is_film(x) && !(s.playing == key) {
+        // Our own window has no player for films, and none for the pages of others.
+        if c.browser {
+            let on = b.on(.Press, Msg.PlayCard(key))
+            b.enter(view.Node { kind: .Button, look: "files-page-play", on: [on] })
+            kit.icon(mut b, "play", 16)
+            b.words(.Para, "files-page-play-words", lang.files.play_from(c.language, if x.video.is_empty() { host_of(x.url) } else { "YouTube" }))
+        } else {
+            b.enter(view.Node { kind: .Link, look: "files-page-play", href: x.url.clone() })
+            kit.icon(mut b, "play", 16)
+            b.run(lang.files.play_at(c.language, site))
+        }
         b.leave()
     }
     b.leave()
+}
+
+/// What a link leads to, playing in its card. From here on its site sees the person.
+fn player(s: State, c: app.base.Core, x: model.Card, site: str, mut b: view.Build<Msg>) {
+    let label = if x.title.is_empty() { site.clone() } else { x.title.clone() }
+    if !x.video.is_empty() {
+        b.leaf(view.Node { kind: .Frame, look: "film-picture", w: CARD_W, h: CARD_H, label, href: "https://www.youtube-nocookie.com/embed/${x.video}?autoplay=1" })
+    } else if s.dead.contains(x.url) { b.words(.Alert, "field-error", c.t(lang.files.NOT_PLAYED)) } else {
+        b.leaf(view.Node { kind: .Video, look: "film-picture", w: CARD_W, h: if x.kind is .Sound { 54 } else { CARD_H }, label, href: x.url.clone(), more: [.Film { rate: app.media.rate(c).to_i32(), runs: true }] })
+    }
 }
 
 fn is_film(x: model.Card) -> bool { !x.video.is_empty() || x.kind is .Film | .Sound }

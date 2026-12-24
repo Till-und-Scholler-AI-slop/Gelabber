@@ -203,6 +203,7 @@ test "no command reads a whole table" {
             .Join(.Decided { server, before: .Some(model.Id<model.Join> { n: 400 }) })
             .Server(.Change { server, changes: [.Rules("Be kind")] })
             .Server(.AskRulesAgain { server })
+            .Server(.Arrange { rail: model.Rail {} })
             .People(.Code { fresh: true })
             .People(.Ask(.Name("other7")))
             .People(.Withdraw { user: other(7) })

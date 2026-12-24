@@ -1,7 +1,7 @@
 /// Smaller versions of a picture for the conversation, and the colour that stands in for it while it loads.
 namespace upload
 
-priv struct Made { all: Vec<Vec<u8>>, colour: u32 }
+priv struct Made { all: Vec<Vec<u8>>, colour: Option<u32> }
 
 priv const QUALITY: u32 = 80
 
@@ -83,19 +83,17 @@ priv fn encode(p: image.Image, profile: [u8], quality: u32 = QUALITY) -> Vec<u8>
     std.bytes.Bytes.into_vec(move out)
 }
 
-/// As 0xRRGGBB. What is clear does not count.
-priv fn average(p: image.Image) -> u32 {
+/// As 0xRRGGBB. A picture with clear parts has none, because it would show through them.
+priv fn average(p: image.Image) -> Option<u32> {
     let sum: [u64; 3] = [0, 0, 0]
-    let weight: u64 = 0
     let i: u64 = 0
     while i + 3 < p.pixels.len() {
-        let a = p.pixels[i + 3].to_u64()
-        for k in 0..3u64 { sum[k] += p.pixels[i + k].to_u64() * a }
-        weight += a
+        if p.pixels[i + 3] != 255 { return .None }
+        for k in 0..3u64 { sum[k] += p.pixels[i + k].to_u64() }
         i += 4
     }
-    if weight == 0 { return 0 }
+    if i == 0 { return .None }
     let out: u32 = 0
-    for k in 0..3u64 { out = (out << 8) | (sum[k] / weight).to_u32() }
-    out
+    for k in 0..3u64 { out = (out << 8) | (sum[k] / (i / 4)).to_u32() }
+    .Some(out)
 }

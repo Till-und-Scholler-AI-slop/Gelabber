@@ -131,6 +131,21 @@ test "on a phone the header of a conversation gives its room to the call while i
     assert p.has("Nachrichten suchen")
 }
 
+test "VOX-202 on a phone the people for a voice channel are fetched from its menu" {
+    let s = sample()
+    let lounge = s.lounge
+    let begin = begin_phone()
+    begin.path = "/s/${s.sofa.n}/c/${lounge.n}"
+    let p = Play.start(move s.fake, begin)
+    p.press("Beitreten")
+    assert !p.has("Leute holen")
+    p.press("Ansicht")
+    p.press("Leute holen")
+    p.press("Mira Lang")
+    p.press("Klingeln")
+    assert p.says("Es klingelt bei 1 Person.")
+}
+
 test "VOX-214 whoever blocks the other one of a call is out of it, says so, and can call no more" {
     let s = sample()
     let talk = s.fake.add_talk(s.mira, .None)
