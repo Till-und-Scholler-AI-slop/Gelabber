@@ -1,0 +1,26 @@
+/// The first page of a server.
+namespace lang.overview
+
+pub const TITLE: lang.Text = lang.Text { de: "Übersicht", en: "Overview" }
+pub const WELCOME: lang.Text = lang.Text { de: "Willkommen", en: "Welcome" }
+pub const MORE: lang.Text = lang.Text { de: "Mehr anzeigen", en: "Show more" }
+pub const LESS: lang.Text = lang.Text { de: "Weniger anzeigen", en: "Show less" }
+pub const FIRST_STEPS: lang.Text = lang.Text { de: "Erste Schritte", en: "First steps" }
+pub const HIDE: lang.Text = lang.Text { de: "Ausblenden", en: "Hide" }
+pub const DONE: lang.Text = lang.Text { de: "Erledigt", en: "Done" }
+pub const STEP_WELCOME: lang.Text = lang.Text { de: "Willkommenstext schreiben", en: "Write a welcome text" }
+pub const STEP_SETTINGS: lang.Text = lang.Text { de: "Servereinstellungen ansehen", en: "Look at the server settings" }
+pub const MISSED: lang.Text = lang.Text { de: "Verpasst", en: "Missed" }
+pub const CAUGHT_UP: lang.Text = lang.Text { de: "Alles gelesen", en: "All caught up" }
+pub const SENT: lang.Text = lang.Text { de: "Gesendet.", en: "Sent." }
+pub const FILE: lang.Text = lang.Text { de: "Datei", en: "File" }
+pub const VEILED: lang.Text = lang.Text { de: "Der Text steht hier, sobald du den Kanal geöffnet hast.", en: "The text shows here once you opened the channel." }
+pub const OPEN_ROOM: lang.Text = lang.Text { de: "Öffnen", en: "Open" }
+
+pub fn answer(l: model.Language, room: str) -> str { match l { .German => "Nachricht an #$room", .English => "Message #$room" } }
+pub fn waiting(l: model.Language, n: u64) -> str {
+    match l { .German => if n == 1 { "1 Beitrittsanfrage wartet." } else { "$n Beitrittsanfragen warten." }, .English => if n == 1 { "1 join request is waiting." } else { "$n join requests are waiting." } }
+}
+pub fn more_rooms(l: model.Language, n: u64) -> str {
+    match l { .German => if n == 1 { "In 1 weiteren Kanal gibt es Neues." } else { "In $n weiteren Kanälen gibt es Neues." }, .English => if n == 1 { "1 more channel has something new." } else { "$n more channels have something new." } }
+}

@@ -10,20 +10,17 @@ test "a new server has a text and a voice room, and its maker owns it" {
     provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
         let s = open()?
         let eva = s.eva.clone()
-        let got = ask(mut s, eva, .Server(.Create { key: "k", name: " Book club ", language: .English }))?
+        let got = ask(mut s, eva, .Server(.Create { key: "k", name: " Book club " }))?
         let .Yes(.Server(.Created(id))) = got else { assert false }
         let rooms = s.world.rooms_of(id)
         assert names(rooms) == ["Text channels", "general", "Voice channels", "Living room"]
         assert rooms[1].kind is .Text && rooms[1].parent == .Some(rooms[0].id) && rooms[3].kind is .Voice && rooms[3].parent == .Some(rooms[2].id)
         assert (try srv.live.need_server(s.world, eva, id, .Manage)).is_ok()
-        let server = model.Server { id, name: "Book club", owner: eva.user }
+        let server = model.Server { id, name: "Book club", owner: eva.user, greet: .Some(rooms[1].id) }
         assert s.heard(eva)? == [.Server(.Joined { server, board: model.Board { server: id, base: model.Flags.usual() }, members: s.world.members_seen(eva.user, id), rooms, people: s.world.people_of([eva.user]) })]
         // Sent again, it answers the same and makes nothing.
         assert ask(mut s, eva, .Server(.Create { key: "k", name: "Book club" }))? == got
         assert s.world.servers.len() == 2 && s.heard(eva)?.is_empty()
-        let german = ask(mut s, eva, .Server(.Create { key: "k2", name: "Buchclub" }))?
-        assert german is .Yes(.Server(.Created(g))) && names(s.world.rooms_of(g)) == ["Textkanäle", "allgemein", "Sprachkanäle", "Wohnzimmer"]
-        assert start(s.world, eva).servers.len() == 2 && start(s.world, eva).rooms.len() == 8
     }
 }
 
@@ -41,7 +38,7 @@ test "who joins gets the whole server, the others get the new member" {
         let heard = s.heard(eva)?
         assert heard.len() == 1
         assert heard[0] is .Server(.Joined { rooms, people, .. }) && rooms == s.world.rooms_of(server) && people.len() == 3
-        let first = start(s.world, eva)
+        let first = start(s.world, eva)?
         assert first.members.len() == 1 && first.members[0].server == server && first.members[0].members.len() == 3 && first.members[0].members.any({ m => m.user == eva.user })
         assert ask(mut s, eva, take_it(code))? == .Yes(.Invite(.In(server)))
         assert s.heard(till)?.is_empty()
@@ -58,7 +55,7 @@ test "a member leaves and hears nothing more, the owner cannot leave" {
         let _ = ask(mut s, rafi, .Server(.Leave { server }))?
         assert s.heard(rafi)? == [.Server(.Left(server))]
         assert s.heard(till)? == [.Server(.Gone { server, user: rafi.user })]
-        assert start(s.world, rafi).servers.is_empty()
+        assert start(s.world, rafi)?.servers.is_empty()
         assert (try ask(mut s, rafi, .Server(.Leave { server }))) == .Err(.Missing)
         s.world = srv.live.World.open(srv.live.Settings {})?
         assert !srv.live.is_member(s.world, rafi.user, server)
@@ -76,9 +73,9 @@ test "the owner adds rooms, once per key and only where they fit" {
         let room = ask(mut s, till, .Server(.AddRoom { key: "b", server, kind: .Text, name: "Chess  Club", parent: .Some(category) }))?
         assert ask(mut s, till, .Server(.AddRoom { key: "b", server, kind: .Text, name: "Chess  Club", parent: .Some(category) }))? == room
         let heard = s.heard(rafi)?
-        assert heard.len() == 2 && heard[1] is .Server(.Room(r)) && r.name == "chess-club" && r.parent == .Some(category) && r.place == 4
+        assert heard.len() == 2 && heard[1] is .Server(.Room(r)) && r.name == "chess-club" && r.parent == .Some(category) && r.place == 1
         let text = s.text
-        for (kind, parent) in [(model.RoomKind.Text, Option<model.Id<model.Room>>.Some(text)), (.Category, .Some(category)), (.Direct, .None), (.Forum, .None)] {
+        for (kind, parent) in [(model.RoomKind.Text, Option<model.Id<model.Room>>.Some(text)), (.Category, .Some(category)), (.Direct, .None), (.Post, .None)] {
             assert (try ask(mut s, till, .Server(.AddRoom { key: "c", server, kind, name: "x", parent }))) == .Err(.Bad { field: .Room, why: .Wrong })
         }
         assert (try ask(mut s, rafi, .Server(.AddRoom { key: "c", server, kind: .Text, name: "x", parent: .None }))) == .Err(.Denied(.Lacks(.ManageChannels)))

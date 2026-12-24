@@ -9,7 +9,7 @@ fn composer(s: State, c: app.base.Core, room: model.Room, mut b: view.Build<Msg>
     for o in s.outgoing { if o.room == room.id && o.failed.is_some() { failed += 1 } }
     if failed > 0 { kit.button(mut b, kit.Button { label: lang.messages.unsent(c.language, failed), icon: "warning", tone: .Bare, small: true, key: 5 }, Msg.ToFailed) }
     let d = draft_of(s, c)
-    let label = lang.messages.write_to(c.language, room.name)
+    let label = lang.messages.write_to(c.language, c.room_name(room))
     let go = ready(d)
     let on: Vec<view.On> = [b.on(.Submit, Msg.Send), b.on(.Files, Msg.Files { json: "" })]
     b.enter(view.Node { kind: .Form, look: "composer", key: view.mix(room.id.n.to_u64(), 9) | 1, label: label.clone(), on: move on })

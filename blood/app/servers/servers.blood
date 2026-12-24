@@ -1,6 +1,6 @@
 namespace app.servers
 
-@derive(Copy, Eq, Show)
+@derive(Eq, Show)
 pub enum Form {
     None
     NewServer
@@ -8,7 +8,14 @@ pub enum Form {
     Invite
     /// Asks before the person leaves the open server.
     Leave
-    NewRoom { kind: model.RoomKind }
+    /// `from` is the channel that it copies.
+    NewRoom { kind: model.RoomKind, parent: Option<model.Id<model.Room>>, from: Option<model.Id<model.Room>> }
+    NewCategory
+    /// Asks to join a server.
+    Ask
+    Rules
+    Transfer
+    DeleteServer
 }
 
 pub struct State {
@@ -19,10 +26,18 @@ pub struct State {
     key: str = ""
     busy: bool = false
     wrong: Option<model.Refusal> = .None
+    outline: model.Outline = .Empty
+    edit: Edit = Edit {}
+    asking: Asking = Asking {}
+    desk: Desk = Desk {}
+    finding: Finding = Finding {}
+    home: Overview = Overview {}
     giving: Giving = Giving {}
     into: Coming = Coming {}
     /// Just made or joined, and shown as soon as it arrives.
     coming: Option<model.Id<model.Server>> = .None
+    /// The one that is coming was just made by this person.
+    fresh: bool = false
 }
 
 @derive(Eq, Show)
@@ -32,15 +47,27 @@ pub enum Msg {
     People
     New(Form)
     Kind(model.RoomKind)
+    Parent(Option<model.Id<model.Room>>)
+    Outline(model.Outline)
     Name { text: str }
     Create
     Shut
     PickRoles
-    Settings(model.Id<model.Server>)
     /// What members showed to the moderators.
     Flags(model.Id<model.Server>)
     Report(model.Id<model.Server>)
     Leave
+    Settings(model.Id<model.Server>)
+    Requests(model.Id<model.Server>)
+    /// `whole` when the server is for adults, and not only this channel.
+    Confirm { room: model.Id<model.Room>, warning: model.Warning, whole: bool }
+    /// The rules of this version.
+    Accept(i64)
+    List(ListMsg)
+    Edit(EditMsg)
+    Ask(AskMsg)
+    Find(FindMsg)
+    Home(HomeMsg)
     Invite(InviteMsg)
     /// Something with the call of a channel in the list. `app.shell` hands it on.
     Call(app.calls.Msg)
@@ -49,7 +76,7 @@ pub enum Msg {
 }
 
 impl view.Typed for Msg {
-    fn with_text(move m: Msg, text: str) -> Msg { match move m { .Name { .. } => .Name { text: text.clone() }, .Invite(x) => .Invite(x.with_text(text)), .Call(x) => .Call(x.with_text(text)), other => other } }
+    fn with_text(move m: Msg, text: str) -> Msg { match move m { .Name { .. } => .Name { text: text.clone() }, .Invite(x) => .Invite(x.with_text(text)), .Call(x) => .Call(x.with_text(text)), .List(x) => .List(x.with_text(text)), .Edit(x) => .Edit(x.with_text(text)), .Ask(x) => .Ask(x.with_text(text)), .Find(x) => .Find(x.with_text(text)), .Home(x) => .Home(x.with_text(text)), other => other } }
 }
 
 pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
@@ -63,27 +90,36 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
             s.name = ""
             s.wrong = .None
             s.busy = false
+            s.outline = .Empty
             s.key = c.key()
+            if s.form is .NewRoom { from: .Some(id), .. } && c.room_at(id) is .Some(r) { s.name = free_name(c, r) }
         }
-        .Kind(kind) => { if s.form is .NewRoom { .. } { s.form = .NewRoom { kind } } }
+        .Kind(kind) => { if s.form is .NewRoom { parent, from, .. } { s.form = .NewRoom { kind, parent, from } } }
+        .Parent(parent) => { if s.form is .NewRoom { kind, from, .. } { s.form = .NewRoom { kind, parent, from } } }
+        .Outline(o) => s.outline = o
         .Name { text } => s.name = move text
         .Create => create(mut s, mut c)
         .Shut => {
             take_back(mut s, mut c)
             s.form = .None
         }
-        .PickRoles => {
-            c.news.push(.Chosen { tag: "roles.pick" })
+        .Settings(server) => c.go(.Settings { of: .Server { server }, section: "" })
+        .Requests(server) => c.go(.Settings { of: .Server { server }, section: "requests" })
+        .Confirm { room, warning, whole } => {
+            if c.room_at(room) is .Some(r) && r.server is .Some(server) { c.ask(.Server(.Confirm { server, room: if whole { .None } else { .Some(room) }, warning })) }
         }
-        .Settings(server) => {
-            c.go(.Settings { of: .Server { server }, section: "" })
-        }
-        .Flags(server) => {
-            c.go(.Settings { of: .Server { server }, section: "flags" })
-        }
-        .Report(server) => {
-            c.report(.Server(server), false)
-        }
+        .Accept(rules_ms) => { if c.server is .Some(server) && !s.busy {
+            s.busy = true
+            c.ask(.Server(.AcceptRules { server, rules_ms }))
+        } }
+        .List(x) => on_list(mut s, move x, mut c)
+        .Edit(x) => on_edit(mut s, move x, mut c)
+        .Ask(x) => on_ask(mut s, move x, mut c)
+        .Find(x) => on_find(mut s, move x, mut c)
+        .Home(x) => on_home(mut s, move x, mut c)
+        .PickRoles => c.news.push(.Chosen { tag: "roles.pick" })
+        .Flags(server) => c.go(.Settings { of: .Server { server }, section: "flags" })
+        .Report(server) => c.report(.Server(server), false)
         .Leave => { if c.server is .Some(server) && !s.busy {
             s.busy = true
             c.ask(.Server(.Leave { server }))
@@ -110,39 +146,86 @@ fn create(mut s: State, mut c: app.base.Core) {
 }
 
 fn command(s: State, c: app.base.Core) -> model.Server.Command fails { model.Refusal } {
+    let server = c.server ?? model.Id<model.Server> { n: 0 }
     match s.form {
-        .NewServer | .None | .Join | .Invite | .Leave => {
-            model.check_line(.Name, s.name, model.SERVER_NAME_MOST)?
-            .Create { key: s.key.clone(), name: s.name.trim().clone(), language: c.language }
+        .NewRoom { kind, parent, from } => {
+            let changes: Vec<model.Room.Change> = []
+            if from is .Some(id) && c.room_at(id) is .Some(r) { changes = [.Topic(r.topic.clone()), .Warning(r.warning), .SeenBy(r.seen_by.clone()), .UsedBy(r.used_by.clone())] }
+            .AddRoom { key: s.key.clone(), server, kind, name: model.Room.clean_name(kind, s.name)?, parent, changes }
         }
-        .NewRoom { kind } => {
-            let name = model.Room.clean_name(kind, s.name)?
-            .AddRoom { key: s.key.clone(), server: c.server ?? model.Id<model.Server> { n: 0 }, kind, name, parent: .None }
+        .NewCategory => .AddRoom { key: s.key.clone(), server, kind: .Category, name: model.Room.clean_name(.Category, s.name)?, parent: .None }
+        _ => {
+            model.check_line(.Name, s.name, model.SERVER_NAME_MOST)?
+            .Create { key: s.key.clone(), name: s.name.trim().clone(), layout: if s.outline is .Empty { .None } else { .Some(lang.layouts.layout(c.language, s.outline)) } }
         }
     }
+}
+
+/// The name of a copy: the next one with a number that no channel beside it has.
+fn free_name(c: app.base.Core, r: model.Room) -> str {
+    let gap = if r.kind is .Text | .Forum { "-" } else { " " }
+    let name = c.room_name(r)
+    let beside = if r.server is .Some(server) { c.rooms_of(server, r.kind) } else { [] }
+    let n: u64 = 2
+    while beside.any({ x => c.room_name(x) == "$name$gap$n" }) { n += 1 }
+    "$name$gap$n"
 }
 
 pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
     match news {
         .Yes { command: .Server(cmd), reply } => {
             match reply {
-                .Server(.Created(id)) => arrive(mut s, id, mut c)
+                .Server(.Created(id)) => {
+                    s.fresh = true
+                    arrive(mut s, id, mut c)
+                }
                 .Server(.Added(id)) => {
                     done(mut s)
-                    if c.room_at(id) is .Some(r) && r.kind is .Text { c.open_room(id) }
+                    if c.room_at(id) is .Some(r) { if r.kind is .Text { c.open_room(id) } else { c.sight(spot_name(if r.kind is .Category { .Category(id) } else { .Room(id) })) } }
                 }
-                _ => { if cmd is .Leave { .. } { done(mut s) } }
+                _ => { if cmd is .Leave { .. } | .AcceptRules { .. } { done(mut s) } else { kept(mut s, cmd, mut c) } }
             }
         }
         .Yes { command: .Invite(cmd), reply } => hear_invite(mut s, cmd, reply, mut c)
-        .No { command: .Invite(cmd), refusal } => hear_no_invite(mut s, cmd, refusal)
-        .No { command: .Server(_), refusal } => {
+        .No { command: .Invite(cmd), refusal } => hear_no_invite(mut s, cmd, refusal, mut c)
+        .Yes { command: .Join(cmd), reply } => hear_join(mut s, cmd, reply, mut c)
+        .No { command: .Join(cmd), refusal } => hear_no_join(mut s, cmd, refusal, mut c)
+        .Yes { command: .Find(cmd), reply } => hear_find(mut s, cmd, reply, mut c)
+        .No { command: .Find(cmd), refusal } => hear_no_find(mut s, cmd, refusal, mut c)
+        .Yes { command: .Notify(.Peek { .. }), reply: .Notify(.Peeked { messages, .. }) } => {
+            s.home.news = messages.clone()
+            s.home.loaded = true
+        }
+        .Yes { command: .Message(.Send { key, .. }), .. } => hear_sent(mut s, key, .None, mut c)
+        .No { command: .Message(.Send { key, .. }), refusal } => hear_sent(mut s, key, .Some(refusal.clone()), mut c)
+        .Event(.Message(.New { message, .. })) => { if c.place is .Overview(_) && message.author != c.me { s.home.news.push(message.clone()) } }
+        .Timer { tag } => { if tag == FIND { search(mut s, mut c) } }
+        .No { command: .Server(cmd), refusal } => {
             s.busy = false
-            s.wrong = .Some(refusal.clone())
+            match cmd {
+                .Change { .. } | .ChangeRoom { .. } => refused(mut s, cmd, refusal)
+                // There is no form in which the reason could stand.
+                .MoveRoom { .. } | .DeleteRoom { .. } | .AskRulesAgain { .. } | .Confirm { .. } => c.fault(lang.refusal(c.language, refusal))
+                _ => s.wrong = .Some(refusal.clone())
+            }
+        }
+        .Store => store(mut s, mut c)
+        .Discard => s.edit = Edit {}
+        .Started => enter(mut s, mut c)
+        .Went => {
+            s.edit = Edit {}
+            enter(mut s, mut c)
         }
         .Event(.Server(.Joined { server, .. })) => {
             if s.coming == .Some(server.id) { arrive(mut s, server.id, mut c) }
             else if c.place is .Start { c.open_server(server.id) }
+        }
+        .Event(.Join(.Mine(a))) => {
+            match a.state {
+                .Accepted => c.say(lang.joining.taken_in(c.language, a.name))
+                .Declined => c.say(lang.joining.turned_down(c.language, a.name))
+                .Open => {}
+            }
         }
         .SignedOut => s = State {}
         _ => {}
@@ -163,5 +246,11 @@ fn arrive(mut s: State, id: model.Id<model.Server>, mut c: app.base.Core) {
         return
     }
     s.coming = .None
+    // Nobody but its owner is on a new server yet, so the next thing is to ask people in.
+    if std.mem.replace(mut s.fresh, false) {
+        c.go(.Overview(id))
+        on_invite(mut s, .Give(id), mut c)
+        return
+    }
     c.open_server(id)
 }
