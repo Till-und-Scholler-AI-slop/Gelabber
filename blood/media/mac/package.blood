@@ -1,10 +1,10 @@
-/// `media.mac`: `media.host.Devices` on macOS, over a small host in C and Objective-C in `c/`.
-/// Tests run it with a stand-in for CoreAudio and never open a device.
+/// `media.mac`: `media.host.Devices` on a computer, over a small host in C and Objective-C in `c/`. macOS has all of it,
+/// Linux and Windows the sound. Tests run it with a stand-in for the system's sound and never open a device.
 Package {
     name: "media.mac"
     caps: []
     test_caps: [.Fs]
-    deps: [Dep { name: "media.host" }]
+    deps: [Dep { name: "media.host" }, Dep { name: "dsp" }]
     ffi: Ffi {
         symbols: ["gab_*"]
         macos: Link {
@@ -13,7 +13,17 @@ Package {
             c_sources: ["c/gab_worker.c", "c/gab_sound.c", "c/gab_stand_in.c", "c/gab_sound_mac.m", "c/gab_streams.c", "c/gab_video_mac.m", "c/gab_capture_mac.m"]
             frameworks: ["AVFoundation", "AudioToolbox", "CoreAudio", "CoreGraphics", "CoreMedia", "CoreVideo", "Foundation", "IOSurface", "ScreenCaptureKit", "VideoToolbox"]
         }
-        linux: Link { include_dirs: ["c"], c_flags: ["-std=c11", "-Wall", "-Wextra", "-O2"], c_sources: ["c/gab_absent.c"] }
-        windows: Link { include_dirs: ["c"], c_flags: ["-std=c11", "-Wall", "-Wextra", "-O2"], c_sources: ["c/gab_absent.c"] }
+        linux: Link {
+            include_dirs: ["c"]
+            c_flags: ["-std=gnu11", "-D_GNU_SOURCE", "-Wall", "-Wextra", "-O2"]
+            c_sources: ["c/gab_worker.c", "c/gab_sound.c", "c/gab_stand_in.c", "c/gab_sound_linux.c", "c/gab_picture.c", "c/gab_absent.c"]
+            libs: ["m", "pthread", "dl"]
+        }
+        windows: Link {
+            include_dirs: ["c"]
+            c_flags: ["-std=gnu11", "-Wall", "-Wextra", "-O2"]
+            c_sources: ["c/gab_worker.c", "c/gab_sound.c", "c/gab_sound_win.c", "c/gab_picture.c", "c/gab_absent.c"]
+            libs: ["ole32", "avrt", "user32"]
+        }
     }
 }

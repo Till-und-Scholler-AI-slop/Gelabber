@@ -60,3 +60,34 @@ test "VOX-044 the sounds of the desktop app itself play in the call, so they are
         assert played > 0.2 && heard < 0.001
     }
 }
+
+test "VOX-026 a call goes on with the microphone the system prefers when its own is pulled out, and without any the person still hears the others" {
+    provide { media.host.Fake, opus.Native } {
+        let e = call.Engine.open("ticket", 0)?
+        defer e.close()
+        let d = Desk.new()
+        defer d.close()
+        d.open_sound(media.host.SoundConfig { microphone: 7 }, 0)
+        let first = d.sound ?? 0
+        assert first != 0
+        media.host.World.unplug(first)
+        d.tick(mut e, media.host.World.now_us())?
+        d.tick(mut e, media.host.World.now_us())?
+        assert d.sound.is_some() && d.sound != .Some(first) && d.config.microphone == 0 && !d.listens && d.trouble is .None
+        // That one goes, too.
+        media.host.World.microphone(false)
+        media.host.World.unplug(d.sound ?? 0)
+        for _ in 0u64..3 {
+            d.tick(mut e, media.host.World.now_us())?
+            media.host.World.pass_blocks(1)
+        }
+        assert d.listens && d.trouble is .None
+        let only = d.sound ?? 0
+        e.chime([(0.4 * std.f64.sin(2.0 * std.f64.PI * 440.0 * i.to_f64() / 48_000.0)).to_f32() for i in 0u64..4_800])
+        for _ in 0u64..8 {
+            media.host.World.pass_blocks(1)
+            d.tick(mut e, media.host.World.now_us())?
+        }
+        assert dsp.rms(media.host.World.heard(only)) > 0.05
+    }
+}

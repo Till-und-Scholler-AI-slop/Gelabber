@@ -19,10 +19,20 @@ pub struct Calls {
     setup: CallSetup = CallSetup {}
     sounds: CallSounds = CallSounds {}
     devices: CallDevices = CallDevices {}
+    /// What just happened to the microphone of the call. `app.calls` takes it.
+    plug: Option<Plug> = .None
     /// The levels, while the person looks at them.
     trial: Option<CallGauge> = .None
     /// The person tests their microphone, and nobody else shall hear that.
     tested: bool = false
+}
+
+@derive(Copy, Eq, Show)
+pub enum Plug {
+    /// It is gone, and the one the system prefers takes over.
+    Lost
+    /// The one the person chose is there again.
+    Back
 }
 
 /// Which sounds of the program are heard in a call.
@@ -178,9 +188,28 @@ fn Calls.put(mut c: Calls, call: model.Call) {
     if !call.sitters.is_empty() { c.running.push(call.clone()) }
 }
 
+priv fn CallDevices.microphone(d: CallDevices, key: str) -> bool { d.list.any { x => x.kind is .Microphone && x.key == key } }
+
+/// What the new list says about the microphone in use: the chosen one, or that of the system while it is not there.
+priv fn plug(old: CallDevices, new: CallDevices, chosen: str) -> Option<Plug> {
+    let key = chosen.clone()
+    if chosen.is_empty() || !old.microphone(chosen) {
+        if !chosen.is_empty() && !old.list.is_empty() && new.microphone(chosen) { return .Some(.Back) }
+        key = ""
+        for x in old.list { if x.kind is .Microphone && x.preferred { key = x.key.clone() } }
+    }
+    if !key.is_empty() && !new.microphone(key) { .Some(.Lost) } else { .None }
+}
+
 /// Takes the news of the call engine about the people.
 fn Calls.hear(mut c: Calls, t: CallTold) {
-    if t is .Devices { devices } { c.devices = devices.clone() }
+    if t is .Devices { devices } {
+        if c.here is .Some(h) {
+            // Whoever only listens for want of a microphone gets any that comes.
+            c.plug = if h.fault is .Some(.Missing) && devices.list.any({ x => x.kind is .Microphone }) { .Some(.Back) } else { plug(c.devices, devices, c.setup.microphone) }
+        }
+        c.devices = devices.clone()
+    }
     if t is .Gauge { gauge } && c.trial.is_some() { c.trial = .Some(gauge) }
     c.pictures.hear(t)
     let .Some(h) = std.mem.replace(mut c.here, .None) else { return }

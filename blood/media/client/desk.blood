@@ -39,6 +39,8 @@ struct Desk {
     wants_sound: bool = false
     retry_at: i64 = 0
     written: u64 = 0
+    /// There is no microphone, so only the others are heard.
+    listens: bool = false
     /// Why there is no sound, or no picture.
     trouble: Option<media.host.Trouble> = .None
     coders: Vec<Coder> = []
@@ -91,6 +93,7 @@ fn Desk.open_sound(mut d: Desk, config: media.host.SoundConfig, now_us: i64) nee
     d.config = media.host.SoundConfig { raw: d.config.raw, ..config }
     d.wants_sound = true
     d.written = 0
+    d.listens = false
     match (try media.host.Devices.sound_open(d.config)) {
         .Ok(id) => {
             d.sound = .Some(id)
@@ -102,6 +105,12 @@ fn Desk.open_sound(mut d: Desk, config: media.host.SoundConfig, now_us: i64) nee
                 d.sound = .Some(id)
                 d.config = o
                 d.trouble = .Some(t)
+                return
+            }
+            if t is .NoDevice && d.config.mode is .Voice && (try media.host.Devices.sound_open(media.host.SoundConfig { mode: .Output, ..d.config })) is .Ok(id) {
+                d.sound = .Some(id)
+                d.listens = true
+                d.trouble = .None
                 return
             }
             d.lost_sound(t, now_us)
@@ -118,12 +127,14 @@ fn Desk.keep_echo(mut d: Desk, raw: bool, now_us: i64) needs { media.host.Device
 }
 
 priv fn Desk.lost_sound(mut d: Desk, t: media.host.Trouble, now_us: i64) needs { media.host.Devices } {
+    let ran = d.sound.is_some()
     if d.sound is .Some(s) { media.host.Devices.sound_close(s) }
     d.sound = .None
     d.trouble = .Some(t)
     // The device that was chosen may be gone; the one the system prefers comes next.
     d.config = media.host.SoundConfig { microphone: 0, speaker: 0, ..d.config }
-    d.retry_at = now_us + RETRY_SOUND
+    // One that was pulled out has left its place to another one already.
+    d.retry_at = if ran && t is .NoDevice { now_us } else { now_us + RETRY_SOUND }
 }
 
 fn Desk.open_source(mut d: Desk, source: media.wire.Source, config: media.host.CaptureConfig) needs { media.host.Devices } fails { media.host.Trouble } {
