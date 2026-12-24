@@ -1,0 +1,163 @@
+namespace app.play
+
+fn open_report(mut s: Sample, path: str, width: i64) -> Play { Play.start(std.mem.replace(mut s.fake, app.fake.Fake.new(NOW)), app.base.Begin { path: path.clone(), width, coarse: width < 720, ..begin_wide() }) }
+
+test "OPS-032 a message is reported to the operator with a reason, and other needs details" {
+    for width in [1280i64, 390i64] {
+        let s = sample()
+        let p = open_report(mut s, "/s/${s.sofa.n}/c/${s.general.n}", width)
+        p.context("Zug ab Hauptbahnhof")
+        p.press("Melden …")
+        assert p.says("Meldung zur Nachricht von Ada.")
+        p.press("Melden")
+        assert p.says("Bitte einen Grund wählen.")
+        p.press("Sonstiges")
+        p.press("Melden")
+        assert p.says("Bei „Sonstiges“ bitte kurz beschreiben, worum es geht.")
+        assert p.fake.reports.is_empty()
+        p.type_into("Details", "Der Link führt woanders hin.")
+        p.press("Melden")
+        assert p.says("Danke, der Betreiber sieht es sich an.")
+        assert p.fake.reports.len() == 1
+        assert p.fake.reports[0] is .Send { about: .Message(_), reason: .Other, details } && details == "Der Link führt woanders hin."
+    }
+}
+
+test "OPS-032 a refused report keeps what was typed and says why" {
+    let s = sample()
+    let p = open_report(mut s, "/s/${s.sofa.n}/c/${s.general.n}", 1280)
+    p.context("Zug ab Hauptbahnhof")
+    p.press("Melden …")
+    p.press("Spam")
+    p.type_into("Details", "Schon das dritte Mal.")
+    p.fake.refuse = .Some(.TooOften { wait_ms: 60_000 })
+    p.press("Melden")
+    assert p.says(lang.refusal(.German, .TooOften { wait_ms: 60_000 }))
+    p.fake.refuse = .None
+    p.press("Melden")
+    assert p.fake.reports.len() == 1
+}
+
+test "nobody reports their own message" {
+    let s = sample()
+    let p = open_report(mut s, "/s/${s.sofa.n}/c/${s.general.n}", 1280)
+    p.context("Einkaufsliste")
+    assert !p.has("Melden …") && !p.has("An Moderation melden …")
+}
+
+test "SRV-189 a member shows a message to the moderators of the server" {
+    let s = sample()
+    let p = open_report(mut s, "/s/${s.sofa.n}/c/${s.general.n}", 1280)
+    p.context("Zug ab Hauptbahnhof")
+    p.press("An Moderation melden …")
+    assert p.says("Die Moderation dieses Servers sieht die Meldung, nicht der Betreiber.")
+    p.press("Belästigung")
+    p.press("Melden")
+    assert p.says("Danke, die Moderation sieht es sich an.")
+    assert p.fake.flags.len() == 1 && p.fake.reports.is_empty()
+}
+
+test "OPS-031 a member reports a server from its menu, and its owner cannot" {
+    let s = sample()
+    s.fake.me = .Some(s.till)
+    let p = open_report(mut s, "/s/${s.sofa.n}/c/${s.general.n}", 1280)
+    p.press("Servermenü")
+    p.press("Server melden …")
+    assert p.says("Meldung zu Sofa. Sie geht an den Betreiber.")
+    p.press("Rechtswidrige Inhalte")
+    p.press("Melden")
+    assert p.fake.reports.len() == 1 && p.fake.reports[0] is .Send { about: .Server(_), .. }
+
+    let own = sample()
+    let q = open_report(mut own, "/s/${own.sofa.n}/c/${own.general.n}", 1280)
+    q.press("Servermenü")
+    assert !q.has("Server melden …")
+}
+
+test "OPS-033 a person is reported by name" {
+    let s = sample()
+    let till = s.till
+    let p = open_report(mut s, "/s/${s.sofa.n}/c/${s.general.n}", 1280)
+    p.app.s.core.report(.Person { user: till, on: p.app.s.core.server }, false)
+    p.tell(.Timer { tag: "" })
+    assert p.says("Till melden")
+    p.press("Belästigung")
+    p.press("Melden")
+    assert p.fake.reports.len() == 1 && p.fake.reports[0] is .Send { about: .Person { user, .. }, .. } && user == till
+}
+
+test "SRV-190 the moderators see open flags as they came, and the menu of the server counts them" {
+    for width in [1280i64, 390i64] {
+        let s = sample()
+        let _ = s.reported()
+        let p = open_report(mut s, "/s/${s.sofa.n}/settings/flags", width)
+        assert p.says("2 offene Meldungen")
+        for text in ["Verkaufe zwei Karten", "Spam", "Gemeldet von Mira Lang", "Der Link führt auf eine andere Seite."] { assert p.says(text) }
+        assert p.app.screen.root.unnamed() == []
+        assert strange_icons(p.app.screen.root) == []
+        p.app.s.core.go(.Server(p.app.s.core.server ?? model.Id<model.Server> { n: 0 }))
+        p.tell(.Timer { tag: "" })
+        p.press("Servermenü")
+        assert p.has("2 offene Meldungen")
+    }
+}
+
+test "SRV-190 whoever moderates nothing sees no flags" {
+    let s = sample()
+    let _ = s.reported()
+    s.fake.me = .Some(s.till)
+    let p = open_report(mut s, "/s/${s.sofa.n}/c/${s.general.n}", 1280)
+    p.press("Servermenü")
+    assert !p.has("2 offene Meldungen")
+}
+
+test "SRV-191 a moderator marks a flag as done, deletes the message or goes to it" {
+    let s = sample()
+    let _ = s.reported()
+    let p = open_report(mut s, "/s/${s.sofa.n}/settings/flags", 1280)
+    p.press("Nachricht löschen …")
+    assert p.says("Nachricht löschen?")
+    p.press("Löschen")
+    assert !p.says("Verkaufe zwei Karten")
+    assert p.says("1 offene Meldung")
+    p.press("Zur Nachricht")
+    assert p.app.s.core.place is .Room { .. }
+    assert p.says("Zug ab Hauptbahnhof")
+    p.app.s.core.go(.Settings { of: .Server { server: p.app.s.core.server ?? model.Id<model.Server> { n: 0 } }, section: "flags" })
+    p.tell(.Timer { tag: "" })
+    p.press("Erledigt")
+    assert p.fake.flags.is_empty()
+    assert p.says("Keine offenen Meldungen.")
+}
+
+test "SRV-191 going to an old message loads the page around it" {
+    let s = sample()
+    s.fill(400)
+    let old = model.Id<model.Message> { n: 0 }
+    for m in s.fake.messages { if m.text == "Nachricht 20" { old = m.id } }
+    let _ = s.fake.add_flag(s.rafi, old, .Spam, "")?
+    let p = open_report(mut s, "/s/${s.sofa.n}/settings/flags", 1280)
+    p.press("Zur Nachricht")
+    assert has_message(p.app.s.core, old)
+    assert p.says("Nachricht 20")
+}
+
+test "SRV-193 whoever reported hears that it was handled, until they put it away" {
+    let s = sample()
+    let _ = s.reported()
+    let p = open_report(mut s, "/s/${s.sofa.n}/c/${s.general.n}", 1280)
+    assert p.says("Deine Meldung zu Kai wurde bearbeitet.")
+    assert p.says("Deine Meldung zur Nachricht von Kai wurde bearbeitet.")
+    p.press("Ausblenden")
+    p.press("Ausblenden")
+    assert !p.says("wurde bearbeitet.")
+    assert p.fake.notices.is_empty()
+    p.fake.add_notice(.Server, "Marktplatz", true)
+    p.settle()
+    assert p.says("Deine Meldung zu Marktplatz wurde bearbeitet.")
+}
+
+fn has_message(c: app.base.Core, id: model.Id<model.Message>) -> bool {
+    for h in c.histories.values_view() { if h.at(id).is_some() { return true } }
+    false
+}

@@ -30,6 +30,8 @@ pub struct State {
     loading: Vec<(model.Id<model.Room>, Side)> = []
     /// Why the open room has no messages to show.
     failed: Option<model.Refusal> = .None
+    /// The message to show as soon as its page is here.
+    seek: Option<(model.Id<model.Room>, model.Id<model.Message>)> = .None
 }
 
 @derive(Eq, Show)
@@ -54,6 +56,7 @@ pub enum Msg {
     AskDelete(model.Id<model.Message>)
     Delete
     KeepIt
+    Report { id: model.Id<model.Message>, flag: bool }
     Picture(model.Id<model.Message>, u64)
     ClosePicture
     /// Only in the desktop program: the file opens in the program that the system has for it.
@@ -127,6 +130,10 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
         .StopEdit => {
             s.editing = .None
             c.fx.push(.Write)
+        }
+        .Report { id, flag } => {
+            s.menu = .None
+            c.report(.Message(id), flag)
         }
         .KeepUnread(id) => {
             s.menu = .None
@@ -300,6 +307,13 @@ pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
             // On a phone the cursor would bring up the keyboard over the messages.
             if !c.coarse { c.fx.push(.Write) }
         }
+        .Seek { room, message: id } => {
+            if c.histories.get_view(room) is .Some(h) && h.find(id).is_some() { reveal(room, id, mut c) } else {
+                s.seek = .Some((room, id))
+                s.loading.push((room, .Newest))
+                c.ask(.Message(.Read { room, part: .Around(id) }))
+            }
+        }
         .Started => {
             // Pages for the old state of the room are of no use; the new one comes with the newest page.
             s.loading.clear()
@@ -325,6 +339,8 @@ pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
     }
 }
 
+fn reveal(room: model.Id<model.Room>, id: model.Id<model.Message>, mut c: app.base.Core) { c.reveal(feed_key(room), message_key(id)) }
+
 fn answered(mut s: State, cmd: model.Message.Command, reply: model.Reply, mut c: app.base.Core) {
     match cmd {
         .Read { room, part } => {
@@ -335,6 +351,10 @@ fn answered(mut s: State, cmd: model.Message.Command, reply: model.Reply, mut c:
                 h.page(part, messages.clone(), older, newer)
                 h.new_pin = new_pin
                 c.histories.insert(room, move h)
+            }
+            if part is .Around(id) && s.seek == .Some((room, id)) {
+                s.seek = .None
+                reveal(room, id, mut c)
             }
         }
         .Send { key, .. } => {

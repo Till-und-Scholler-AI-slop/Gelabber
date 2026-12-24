@@ -10,9 +10,25 @@ priv fn rows<T: sql.Row>(what: str, of: str) -> Vec<T> needs { sql.Db } fails { 
 
 /// Columns that name a person and whose rows do not go with them. Either the row stays with the number, or
 /// `forget` and the clean-ups take it away.
-priv const STAYS: [str; 14] = [
-    "messages.author", "servers.owner", "reactions.user", "pins.by_user", "pins_seen.user", "crowds.user", "mails.user", "keys.user"
-    "upload_days.user", "upload_plans.user", "files.owner", "audit.operator", "answers.operator", "forgetting.user"
+priv const STAYS: [str; 18] = [
+    "messages.author"
+    "servers.owner"
+    "reactions.user"
+    "pins.by_user"
+    "pins_seen.user"
+    "crowds.user"
+    "mails.user"
+    "keys.user"
+    "upload_days.user"
+    "upload_plans.user"
+    "files.owner"
+    "audit.operator"
+    "answers.operator"
+    "forgetting.user"
+    "bans.by"
+    "server_log.by"
+    "server_log.user"
+    "flags.author"
 ]
 priv const PERSON: [str; 12] = ["user", "owner", "author", "maker", "person", "by", "by_user", "operator", "friend", "other", "asker", "asked"]
 
@@ -27,6 +43,8 @@ test "ACC-116 every table says what becomes of its rows when a person goes, and 
             let first: Vec<str> = []
             for i in rows<Named>("index_list", t.name)? { first.push(rows<Named>("index_info", i.name)?[0].name.clone()) }
             for r in rows<Reference>("foreign_key_list", t.name)? {
+                // What hangs on a membership goes with it.
+                if r.r#table == "members" && r.on_delete == "CASCADE" { gone.push(r.r#from.clone()) }
                 if r.r#table != "people" { continue }
                 seen += 1
                 if r.on_delete != "NO ACTION" { gone.push(r.r#from.clone()) }

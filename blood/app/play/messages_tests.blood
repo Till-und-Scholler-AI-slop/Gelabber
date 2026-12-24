@@ -97,7 +97,7 @@ test "the menu of somebody else's message has nothing that is not allowed" {
     let p = Play.start(move s.fake, begin_wide())
     p.context("Ich bin dabei")
     let menu = p.app.screen.root.at(p.app.screen.root.find(.Menu, "Aktionen zur Nachricht"))
-    assert menu is .Some(m) && m.words() == "Text kopierenAb hier als ungelesen markieren"
+    assert menu is .Some(m) && m.words() == "Text kopierenAb hier als ungelesen markierenAn Moderation melden …Melden …"
     p.press("Text kopieren")
     assert p.fake.done.contains(app.base.Fx.Copy { text: "Ich bin dabei, wenn wir vor zehn losfahren." })
 }

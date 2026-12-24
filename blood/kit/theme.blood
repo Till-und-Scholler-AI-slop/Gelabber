@@ -11,10 +11,12 @@ pub enum Color {
     Live, OnLive, LiveText, Online, Idle, Busy, Offline
     Line, Outline, Media, OnMedia, Scrim
     Tile1, Tile2, Tile3, Tile4, Tile5, Tile6, Tile7, Tile8
+    /// What managers choose for a role, by its number.
+    Role1, Role2, Role3, Role4, Role5, Role6, Role7, Role8, Role9, Role10, Role11, Role12
 }
 
 /// Every colour with its name in the style sheet. The place in this table is its place in a `Theme`.
-pub const COLORS: [(Color, str); 43] = [
+pub const COLORS: [(Color, str); 55] = [
     (.Bg, "bg"), (.Panel, "panel"), (.Rail, "rail"), (.Field, "field"), (.Raised, "raised"), (.Hover, "hover"), (.Pressed, "pressed")
     (.Selected, "selected"), (.TintAccent, "tint-accent"), (.TintDanger, "tint-danger"), (.TintLive, "tint-live")
     (.Text, "text"), (.Muted, "muted"), (.Disabled, "disabled"), (.Accent, "accent"), (.OnAccent, "on-accent"), (.AccentText, "accent-text"), (.Focus, "focus")
@@ -22,6 +24,7 @@ pub const COLORS: [(Color, str); 43] = [
     (.Live, "live"), (.OnLive, "on-live"), (.LiveText, "live-text"), (.Online, "online"), (.Idle, "idle"), (.Busy, "busy"), (.Offline, "offline")
     (.Line, "line"), (.Outline, "outline"), (.Media, "media"), (.OnMedia, "on-media"), (.Scrim, "scrim")
     (.Tile1, "tile-1"), (.Tile2, "tile-2"), (.Tile3, "tile-3"), (.Tile4, "tile-4"), (.Tile5, "tile-5"), (.Tile6, "tile-6"), (.Tile7, "tile-7"), (.Tile8, "tile-8")
+    (.Role1, "role-1"), (.Role2, "role-2"), (.Role3, "role-3"), (.Role4, "role-4"), (.Role5, "role-5"), (.Role6, "role-6"), (.Role7, "role-7"), (.Role8, "role-8"), (.Role9, "role-9"), (.Role10, "role-10"), (.Role11, "role-11"), (.Role12, "role-12")
 ]
 
 /// What a person chooses: today's theme files hold the same eight colours. Each is `0xRRGGBB`.
@@ -50,6 +53,10 @@ const WHITE: u32 = 0xffffff
 const INK: u32 = 0x111111
 const TILES: [Color; 8] = [.Tile1, .Tile2, .Tile3, .Tile4, .Tile5, .Tile6, .Tile7, .Tile8]
 const HUES: [f64; 8] = [18.0, 42.0, 88.0, 145.0, 188.0, 214.0, 258.0, 322.0]
+
+/// Amber, blue, green, pink, violet, coral, red, yellow, lime, teal, indigo, fuchsia.
+pub const ROLES: [Color; 12] = [.Role1, .Role2, .Role3, .Role4, .Role5, .Role6, .Role7, .Role8, .Role9, .Role10, .Role11, .Role12]
+const ROLE_INKS: [u32; 12] = [0xe0a04a, 0x6fb3d9, 0x85d69b, 0xd98fb8, 0xb29ae6, 0xe08f6f, 0xef8a8a, 0xd9c95a, 0xa8d65e, 0x5ccdb8, 0x8f9cf2, 0xd77fe0]
 
 pub fn derive(p: Palette) -> Theme { derive_by(p, Rules {}) }
 
@@ -101,6 +108,7 @@ pub fn derive_by(given: Palette, r: Rules) -> Theme {
     t.set(.DangerText, ensure(fade(if p.dark { 0xf39b98 } else { 0xa12b29 }, r.bright), all, r.text))
     t.set(.SuccessText, ensure(green, all, r.text))
     t.set(.WarningText, ensure(amber, all, r.text))
+    for i in 0..ROLES.len() { t.set(ROLES[i], ensure(fade(ROLE_INKS[i], r.bright), all, r.text)) }
     let on: Vec<u32> = [t.get(.Bg), t.get(.Panel), t.get(.Field)]
     let shown = ensure(live, on, r.edge)
     t.set(.Live, shown)

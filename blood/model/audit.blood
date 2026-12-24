@@ -1,0 +1,95 @@
+/// What a server's log says about who did what to it.
+namespace model
+
+pub const AUDIT_PAGE: i64 = 50
+pub const AUDIT_KEPT_MS: i64 = 7_776_000_000
+
+/// What a log can be filtered by.
+@derive(Copy, Eq, Show, std.Json)
+pub enum Audit.Kind { Members, Roles, Categories, Rooms, Invites, Server, Messages }
+
+pub const AUDIT_KINDS: [Audit.Kind; 7] = [.Members, .Roles, .Categories, .Rooms, .Invites, .Server, .Messages]
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum Audit.Action {
+    MemberRemoved, MemberBanned, BanLifted, MemberPruned, TimedOut, TimeoutLifted, VoiceDisconnected, VoiceMoved, VoiceMuted
+    VoiceUnmuted, VoiceDeafened, VoiceUndeafened, NicknameReset
+
+    RoleAdded, RoleChanged, RoleDeleted, RolesOrdered, RoleGiven, RoleTaken
+    CategoryAdded, CategoryChanged, CategoryDeleted, CategoryShared, CategoryMoved
+    RoomAdded, RoomChanged, RoomDeleted, PostDeleted, RoomMoved
+    InviteAdded, InviteRevoked
+
+    ServerChanged, PictureSet, PictureRemoved, BannerSet, BannerRemoved, EmojiAdded, EmojiRenamed, EmojiDeleted, Transferred
+    ListingChanged, SafetyChanged, JoinsPaused, JoinsResumed, TemplateAdded, TemplateRenewed, TemplateDeleted, RulesAskedAgain
+    BoardCleared, BotAdded, BotChanged, BotToken, BotDeleted, WebhookAdded, WebhookChanged, WebhookToken, WebhookDeleted
+    ReactionRemoved, ReactionsCleared
+}
+
+pub fn Audit.Action.kind(a: Audit.Action) -> Audit.Kind {
+    match a {
+        .MemberRemoved | .MemberBanned | .BanLifted | .MemberPruned | .TimedOut | .TimeoutLifted | .VoiceDisconnected | .VoiceMoved
+        | .VoiceMuted | .VoiceUnmuted | .VoiceDeafened | .VoiceUndeafened | .NicknameReset => .Members
+        .RoleAdded | .RoleChanged | .RoleDeleted | .RolesOrdered | .RoleGiven | .RoleTaken => .Roles
+        .CategoryAdded | .CategoryChanged | .CategoryDeleted | .CategoryShared | .CategoryMoved => .Categories
+        .RoomAdded | .RoomChanged | .RoomDeleted | .PostDeleted | .RoomMoved => .Rooms
+        .InviteAdded | .InviteRevoked => .Invites
+        .ServerChanged | .PictureSet | .PictureRemoved | .BannerSet | .BannerRemoved | .EmojiAdded | .EmojiRenamed | .EmojiDeleted
+        | .Transferred | .ListingChanged | .SafetyChanged | .JoinsPaused | .JoinsResumed | .TemplateAdded | .TemplateRenewed
+        | .TemplateDeleted | .RulesAskedAgain | .BoardCleared | .BotAdded | .BotChanged | .BotToken | .BotDeleted | .WebhookAdded
+        | .WebhookChanged | .WebhookToken | .WebhookDeleted => .Server
+        .ReactionRemoved | .ReactionsCleared => .Messages
+    }
+}
+
+/// What an edit changed. A subject adds what it can change, and `lang.audit` its name.
+@derive(Copy, Eq, Show, std.Json)
+pub enum Audit.What {
+    Name, About, Colour, Icon, Apart, Mentionable, SelfAssignable, Rights, Order, Members
+    SeenBy, UsedBy, Topic, Category, Limit, Slow, Adult
+    Wait, AccountAge, MentionsMost, BlockedWords, PausedUntil, TalksPaused, TimeoutUntil
+    Rules, Welcome, AwayRoom, AwayAfter, Listed, Approval, Tags, Quality, Region, Expires, Uses, Owner, Channel
+}
+
+@derive(Eq, Show, std.Json)
+pub enum Audit.Value {
+    None
+    /// A long text is not repeated in the log.
+    Long
+    Text(str)
+    Is(bool)
+    Count(i64)
+    /// A stretch of time.
+    Span { ms: i64 }
+    At { ms: i64 }
+    Rights(Flags)
+    /// Zero is none.
+    Colours { first: u32, second: u32 }
+    List(Vec<str>)
+}
+
+@derive(Eq, Show, std.Json)
+pub struct Audit.Change { what: Audit.What, old: Audit.Value, new: Audit.Value }
+
+/// One entry. Its id says when it happened. `name` is what the role, the channel or whatever it was
+/// about was called then, so it can be read after that is gone.
+@derive(Eq, Show, std.Json)
+pub struct Audit {
+    id: Id<Audit>
+    by: Id<User>
+    action: Audit.Action
+    user: Option<Id<User>> = .None
+    name: str = ""
+    reason: str = ""
+    changes: Vec<Audit.Change> = []
+}
+
+@derive(Eq, Show, std.Json)
+pub enum Audit.Command {
+    /// The newest entries before one, by one person and of one kind if asked for.
+    Read { server: Id<Server>, by: Option<Id<User>>, kind: Option<Audit.Kind>, before: Option<Id<Audit>> }
+}
+
+/// `people` are those of the entries that still have an account.
+@derive(Eq, Show, std.Json)
+pub enum Audit.Reply { Page { entries: Vec<Audit>, people: Vec<User>, more: bool } }
