@@ -82,6 +82,7 @@ priv fn add_room(mut w: srv.live.World, who: srv.live.Actor, key: str, move r: m
     r.id = w.new_id()
     w.put_room(r)?
     store.remember(who.user, key, r.id.n, srv.live.now_ms())?
+    w.audit(who, server, if r.kind == .Category { .CategoryAdded } else { .RoomAdded }, srv.live.Entry { name: r.name })?
     r.id
 }
 
@@ -114,6 +115,7 @@ priv fn change_room(mut w: srv.live.World, who: srv.live.Actor, id: model.Id<mod
     if r == old { return }
     for t in old.tags.all { if !r.tags.all.any({ x => x.n == t.n }) { w.drop_tag(id, t.n)? } }
     w.put_room(r)?
+    log_room(mut w, who, old, r)?
 }
 
 /// A move changes nothing about who sees the channel.
@@ -138,12 +140,15 @@ priv fn move_room(mut w: srv.live.World, who: srv.live.Actor, id: model.Id<model
         let there = model.Room { place: i.to_i64() + 1, ..row[i].clone() }
         if w.rooms.get_view(there.id) != .Some(there) { w.put_room(there)? }
     }
+    if w.rooms.get_cloned(id) is .Some(new) { log_room(mut w, who, old, new)? }
 }
 
 priv fn delete_room(mut w: srv.live.World, who: srv.live.Actor, id: model.Id<model.Room>) needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
     let r = managed(w, who, id)?
+    cancel_plans(mut w, id, who.user)?
     w.drop_room(id)?
     let .Some(server) = r.server else { return }
+    w.audit(who, server, if r.kind == .Category { .CategoryDeleted } else { .RoomDeleted }, srv.live.Entry { name: r.name })?
     if w.servers.get_view(server) is .Some(c) && c.server.greet == .Some(id) { w.put_server(model.Server { greet: .None, ..c.server.clone() })? }
 }
 

@@ -10,6 +10,15 @@ pub fn share_joins(user: model.Id<model.User>) -> Vec<srv.live.Share> {
     [.Rows { path: "join_requests.json", of: sql"SELECT id, NULL AS room, json_object('server', server, 'at', ${srv.live.stamp_of(sql"made_ms")}, 'text', text, 'state', state) AS text FROM joins WHERE person = $user", by: sql"id" }]
 }
 
+/// The events that the person made, those they are going to, and how they arranged their servers.
+pub fn share_plans(user: model.Id<model.User>) -> Vec<srv.live.Share> {
+    [
+        .Rows { path: "events.json", of: sql"SELECT id, room, json_object('server', server, 'title', title, 'text', about, 'starts_at', ${srv.live.stamp_of(sql"start_ms")}, 'ends_at', ${srv.live.stamp_of(sql"end_ms")}) AS text FROM plans WHERE maker = $user", by: sql"id" }
+        .Rows { path: "events_going.json", of: sql"SELECT plan AS id, NULL AS room, json_object('event', plan, 'since', ${srv.live.stamp_of(sql"at_ms")}) AS text FROM going WHERE user = $user", by: sql"plan" }
+        .Rows { path: "server_order.json", of: sql"SELECT user AS id, NULL AS room, rail AS text FROM rails WHERE user = $user", by: sql"user" }
+    ]
+}
+
 /// One file for each server that the person owns: how it is set up. Other members do not appear in it, a
 /// channel only says how many of them it names.
 pub fn share(w: srv.live.World, user: model.Id<model.User>) -> Vec<srv.live.Share> needs { sql.Db } fails { sql.Error } {

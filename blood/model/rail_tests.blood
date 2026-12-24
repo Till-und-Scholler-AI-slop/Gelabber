@@ -1,0 +1,86 @@
+/// Moving servers and folders on the rail.
+namespace model
+
+priv fn id(n: i64) -> Id<Server> { Id<Server> { n } }
+priv fn tile(n: i64) -> Rail.Spot { .Server(id(n)) }
+
+/// `1 [2 3] 4` for a server, a folder with two, and another server.
+priv fn drawn(r: Rail) -> str {
+    let out: Vec<str> = []
+    for i in r.items {
+        match i {
+            .Server(x) => out.push("${x.n}")
+            .Folder(f) => out.push("[${std.text.join([ "${x.n}" for x in f.servers ], " ")}]")
+        }
+    }
+    std.text.join(out, " ")
+}
+
+priv fn row(n: i64) -> Rail {
+    let ids: Vec<Id<Server>> = []
+    for i in 1..=n { ids.push(id(i)) }
+    Rail {}.fitted(ids)
+}
+
+test "a server moves on the rail, into a folder, inside it and out" {
+    let r = row(5).grouped("Spiele", [id(2), id(4)])
+    assert drawn(r) == "1 [2 4] 3 5"
+    assert drawn(r.moved(tile(5), .None, .Some(tile(1)))) == "5 1 [2 4] 3"
+    assert drawn(r.moved(tile(1), .None, .None)) == "[2 4] 3 5 1"
+    assert drawn(r.moved(tile(3), .Some(1), .Some(tile(4)))) == "1 [2 3 4] 5"
+    assert drawn(r.moved(tile(3), .Some(1), .None)) == "1 [2 4 3] 5"
+    assert drawn(r.moved(.Folder(1), .None, .Some(tile(1)))) == "[2 4] 1 3 5"
+    assert drawn(r.moved(.Folder(1), .Some(1), .None)) == "1 [2 4] 3 5"
+    assert drawn(r.moved(tile(1), .Some(9), .None)) == "1 [2 4] 3 5"
+    let three = r.moved(tile(3), .Some(1), .None)
+    assert drawn(three.taken_out(id(2))) == "1 [4 3] 2 5"
+    // One server alone is no folder.
+    assert drawn(r.taken_out(id(2))) == "1 4 2 3 5"
+    assert drawn(r.ungrouped(1)) == "1 2 4 3 5"
+}
+
+test "a server and a folder go one step up or down among those beside them" {
+    let r = row(4).grouped("", [id(2), id(3)])
+    assert drawn(r) == "1 [2 3] 4"
+    assert drawn(r.stepped(tile(1), false)) == "[2 3] 1 4"
+    assert drawn(r.stepped(tile(4), true)) == "1 4 [2 3]"
+    assert drawn(r.stepped(tile(1), true)) == drawn(r) && drawn(r.stepped(tile(4), false)) == drawn(r)
+    assert drawn(r.stepped(tile(3), true)) == "1 [3 2] 4" && drawn(r.stepped(tile(3), false)) == drawn(r)
+    assert drawn(r.stepped(.Folder(1), false)) == "1 4 [2 3]"
+}
+
+test "a folder keeps its name and colour, and one that is too large or strange is refused" {
+    let r = row(3).grouped(" Spiele ", [id(1), id(2)]).relabelled(1, "Runde", 4)
+    assert r.folder(1) is .Some(f) && f.name == "Runde" && f.colour == 4 && f.servers == [id(1), id(2)]
+    let long = ""
+    for _ in 0..=FOLDER_NAME_MOST { long.push("x") }
+    assert (try r.checked()) is .Ok(_)
+    assert (try r.relabelled(1, long, 0).checked()) is .Err(_)
+    assert (try r.relabelled(1, "", ROLE_COLOURS + 1).checked()) is .Err(_)
+    let twice = Rail { items: [r.items[0].clone(), r.items[0].clone()] }
+    assert (try twice.checked()) is .Err(_)
+}
+
+test "whatever is moved, every server stands on the rail once and no folder has fewer than two" (seed: u64) {
+    let dice = std.rand.seeded(seed)
+    let r = row(7)
+    for _ in 0..100 {
+        let n = dice.below(7).to_i64() + 1
+        let m = dice.below(7).to_i64() + 1
+        let folder = dice.below(3).to_i64() + 1
+        r = match dice.below(7) {
+            0 => r.moved(tile(n), .None, .Some(tile(m)))
+            1 => r.moved(tile(n), .Some(folder), .Some(tile(m)))
+            2 => r.moved(.Folder(folder), .None, .Some(tile(m)))
+            3 => r.stepped(tile(n), m % 2 == 0)
+            4 => { if n == m { r.taken_out(id(n)) } else { r.grouped("", [id(n), id(m)]) } }
+            5 => r.taken_out(id(n))
+            _ => r.ungrouped(folder)
+        }
+        let order = r.order()
+        order.sort_by { a, b => a.n.cmp(b.n) }
+        assert order == row(7).order()
+        for i in r.items { if i is .Folder(f) { assert f.servers.len() >= 2 } }
+        assert r.checked()? == r && r.fitted(r.order()) == r
+    }
+}

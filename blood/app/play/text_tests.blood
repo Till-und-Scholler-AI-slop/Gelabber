@@ -85,8 +85,9 @@ test "MSG-039 addresses become links, and one that hides its address tells it" {
     assert last_row(reads("[bank.example](https://example.org/z)")).words().contains("bank.example (https://example.org/z)")
 }
 
+/// The links of a text: the face and the name beside it lead to the person.
 fn links_in(n: view.Node, mut out: Vec<view.Node>) {
-    if n.kind is .Link && n.look != "message-name" { out.push(n.clone()) }
+    if n.kind is .Link && n.look != "message-name" && n.look != "message-face" { out.push(n.clone()) }
     for k in n.kids { links_in(k, mut out) }
 }
 

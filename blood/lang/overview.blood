@@ -17,6 +17,14 @@ pub const FILE: lang.Text = lang.Text { de: "Datei", en: "File" }
 pub const VEILED: lang.Text = lang.Text { de: "Der Text steht hier, sobald du den Kanal geöffnet hast.", en: "The text shows here once you opened the channel." }
 pub const OPEN_ROOM: lang.Text = lang.Text { de: "Öffnen", en: "Open" }
 
+pub const VOICES: lang.Text = lang.Text { de: "Sprachkanäle", en: "Voice channels" }
+pub const NOBODY: lang.Text = lang.Text { de: "Gerade spricht niemand.", en: "Nobody is talking right now." }
+
+pub fn greeting(l: model.Language, hour: i64, name: str) -> str {
+    let (de, en) = if hour >= 5 && hour < 11 { ("Guten Morgen", "Good morning") } else if hour >= 11 && hour < 18 { ("Guten Tag", "Good afternoon") } else { ("Guten Abend", "Good evening") }
+    match l { .German => "$de, $name", .English => "$en, $name" }
+}
+
 pub fn answer(l: model.Language, room: str) -> str { match l { .German => "Nachricht an #$room", .English => "Message #$room" } }
 pub fn waiting(l: model.Language, n: u64) -> str {
     match l { .German => if n == 1 { "1 Beitrittsanfrage wartet." } else { "$n Beitrittsanfragen warten." }, .English => if n == 1 { "1 join request is waiting." } else { "$n join requests are waiting." } }

@@ -73,7 +73,7 @@ fn offer(s: State, c: app.base.Core) -> Option<Offer> {
     if s.at is .Draft && w.text.starts_with("/") && !w.text[0..to].contains(" ") && !w.text[0..to].contains("\n") && to > 0 {
         let typed = std.text.lower(w.text[1..to].clone())
         let rows: Vec<Offered> = []
-        for x in COMMANDS { if x.name().starts_with(typed) { rows.push(.Command(x)) } }
+        for x in commands(c.gifs) { if x.name().starts_with(typed) { rows.push(.Command(x)) } }
         return if rows.is_empty() { .None } else { .Some(Offer { from: 0, to, label: c.t(lang.messages.COMMANDS), rows: move rows }) }
     }
     if word_after(w, '@', 32) is .Some(from) {
@@ -245,7 +245,7 @@ fn draw_offers(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
             .Room(id) => {
                 let voice = match c.room_at(id) { .Some(r) => r.kind is .Voice, .None => false }
                 kit.icon(mut b, if voice { "voice-room" } else { "text-room" }, 16)
-                b.words(.Para, "suggestion-name", match c.room_at(id) { .Some(r) => r.name.clone(), .None => "" })
+                b.words(.Para, "suggestion-name", match c.room_at(id) { .Some(r) => c.room_name(r), .None => "" })
             }
             .Emoji { emoji, name } => {
                 app.text.emoji(mut b, emoji)

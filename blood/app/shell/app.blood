@@ -173,6 +173,7 @@ pub fn App.act(mut a: App, now: i64, id: u32, e: view.Event, text: str) -> bool 
         match x {
             .Tell(m) => update(mut a.s, m.clone())
             .Copy { text } => a.s.core.to_clipboard(text.clone())
+            .Share { href } => a.s.core.fx.push(.ShareLink { href: href.clone() })
             _ => {}
         }
     }

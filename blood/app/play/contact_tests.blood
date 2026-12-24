@@ -102,7 +102,44 @@ test "OPS-049 the form lists what goes along, and sends nothing else" {
     assert p.fake.feedback[0].inside is .Some(i) && i.about == model.Feedback.About { program: "web", system: "linux", version: model.RELEASE.clone(), language: .German, page: place.clone() }
 }
 
-test "official messages have a place of their own without an answer, and count as read when they are seen" {
+test "OPS-039 the operators have a row of their own above the conversations, from their first message on" {
+    let p = visit("/d", sample())
+    assert !p.has("Betreiber von chat.example.test, Offiziell")
+    p.fake.write_officially("Dein Server **Sofa** ist wieder im Verzeichnis.")
+    p.settle()
+    assert p.has("Betreiber von chat.example.test, Offiziell, 1 ungelesene Benachrichtigung") && p.says("Dein Server Sofa ist wieder im Verzeichnis.")
+    p.press("Betreiber von chat.example.test, Offiziell, 1 ungelesene Benachrichtigung")
+    assert p.app.s.core.place is .Official && p.has("Betreiber von chat.example.test, Offiziell")
+    assert p.says("Hier kannst du nicht antworten.") && !p.has("Nachricht an Betreiber")
+}
+
+test "OPS-040 a message of the operators is told like a direct one and is new until somebody looks at it" {
+    let p = Play.start(move sample().fake, begin_telling())
+    p.fake.write_officially("Morgen ist **Wartung**.")
+    p.settle()
+    assert p.has("Nachricht der Betreiber: Morgen ist Wartung.") && chimes(p) == 1
+    assert p.app.s.core.mark() == .Count { n: 1 }
+    p.press("Nachricht der Betreiber: Morgen ist Wartung.")
+    assert p.app.s.core.place is .Official && p.app.s.core.contact.unread == 0 && !p.has("Nachricht der Betreiber: Morgen ist Wartung.")
+    p.tell(.Front { front: false })
+    p.fake.write_officially("Sie dauert länger.")
+    p.settle()
+    p.wait(400)
+    let shown = banners(p)
+    assert shown.len() == 1 && shown[0].title == "Nachricht der Betreiber" && shown[0].text == "Sie dauert länger." && shown[0].path == "/d/operator"
+    assert p.app.s.core.contact.unread == 1
+    p.tell(.Front { front: true })
+    assert p.app.s.core.contact.unread == 0 && hidden(p).contains(shown[0].tag)
+    p.fake.tell(.Notify(.Prefs(model.Notify.Prefs { hide: true })))
+    p.settle()
+    p.tell(.Front { front: false })
+    p.fake.write_officially("Geheim")
+    p.settle()
+    p.wait(6000)
+    assert banners(p).len() == 2 && banners(p)[1].title == "Nachricht der Betreiber" && banners(p)[1].text.is_empty()
+}
+
+test "OPS-039 OPS-040 the page of the operators takes no answer and counts as read when it is seen" {
     let s = sample()
     s.fake.contact.reach = "hilfe@example.test"
     s.fake.write_officially("Dein Server **Sofa** ist wieder im Verzeichnis.")

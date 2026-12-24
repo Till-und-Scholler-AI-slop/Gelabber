@@ -230,6 +230,21 @@ test "ACC-154 ACC-162 a card is there for people near, and a small one for those
     }
 }
 
+test "OPS-009 a card says that somebody is an operator once they chose it, and not after their address left the list" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = srv.live.Stage.open([srv.accounts.tables(), srv.operator.tables(), tables()])?
+        let (rafi, till) = (s.rafi.clone(), s.till.clone())
+        for who in [till.user, rafi.user] { let _ = sql"INSERT INTO accounts(user, email, password, language) VALUES($who, ${"${who.n}@example.org"}, '', 'de')".exec()? }
+        s.world.settings.operators = ["${till.user.n}@example.org"]
+        assert card_for(mut s, rafi, till)? is .Some(c) && !c.operator
+        let _ = s.world.act<srv.live.Answer>(.None) { mut w => srv.operator.handle(mut w, till, .Choose(model.Operator.Choices { badge: true, report_mail: false }))? }?
+        assert card_for(mut s, rafi, till)? is .Some(c) && c.operator
+        assert card_for(mut s, till, rafi)? is .Some(c) && !c.operator
+        s.world.settings.operators = []
+        assert card_for(mut s, rafi, till)? is .Some(c) && !c.operator
+    }
+}
+
 test "ACC-164 nobody writes to an account that is deactivated or deleted, and its card tells nothing" {
     provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
         let s = srv.live.Stage.open([tables()])?

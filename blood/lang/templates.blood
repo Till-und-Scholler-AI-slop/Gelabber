@@ -1,0 +1,24 @@
+/// The structure of a server as a link.
+namespace lang.templates
+
+pub const TITLE: lang.Text = lang.Text { de: "Servervorlage", en: "Server template" }
+pub const ABOUT: lang.Text = lang.Text { de: "Wer den Link öffnet, kann daraus einen eigenen Server mit denselben Kanälen, Rollen und Rechten machen. Nachrichten, Mitglieder, Einladungen, Emojis und Bilder kommen nicht mit.", en: "Whoever opens the link can make a server of their own from it, with the same channels, roles and permissions. Messages, members, invites, emoji and pictures do not come along." }
+pub const MAKE: lang.Text = lang.Text { de: "Vorlagenlink erstellen", en: "Create template link" }
+pub const SYNC: lang.Text = lang.Text { de: "Abgleichen", en: "Sync" }
+pub const SYNC_TEXT: lang.Text = lang.Text { de: "Änderungen am Server kommen erst mit dem Abgleichen in den Link.", en: "Changes to the server reach the link only when you sync it." }
+pub const SYNCED: lang.Text = lang.Text { de: "Der Link entspricht jetzt dem Server.", en: "The link now matches the server." }
+pub const DROP: lang.Text = lang.Text { de: "Vorlagenlink löschen", en: "Delete template link" }
+pub const DROP_TEXT: lang.Text = lang.Text { de: "Server, die daraus entstanden sind, bleiben.", en: "Servers made from it stay." }
+pub const COPY: lang.Text = lang.Text { de: "Link kopieren", en: "Copy link" }
+pub const GONE: lang.Text = lang.Text { de: "Diese Vorlage gibt es nicht", en: "This template does not exist" }
+pub const GONE_TEXT: lang.Text = lang.Text { de: "Der Link ist falsch, oder jemand hat ihn gelöscht.", en: "The link is wrong, or somebody deleted it." }
+pub const USE: lang.Text = lang.Text { de: "Vorlage (optional)", en: "Template (optional)" }
+pub const USE_HINT: lang.Text = lang.Text { de: "Link oder Code einer Servervorlage", en: "Link or code of a server template" }
+pub const NOT_ONE: lang.Text = lang.Text { de: "Das ist kein Link zu einer Vorlage.", en: "This is not a link to a template." }
+pub const ROLES: lang.Text = lang.Text { de: "Rollen", en: "Roles" }
+pub const LIMITED: lang.Text = lang.Text { de: "nur für bestimmte Rollen", en: "for certain roles only" }
+
+pub fn from(l: model.Language, name: str) -> str { match l { .German => "Vorlage von „$name“", .English => "Template of “$name”" } }
+pub fn last(l: model.Language, ms: i64, zone_min: i64) -> str { let at = lang.Moment.at(ms, zone_min).full(l); match l { .German => "Zuletzt abgeglichen: $at", .English => "Last synced: $at" } }
+/// The names are those of channels that not everybody sees.
+pub fn reveals(l: model.Language, names: str) -> str { match l { .German => "Der Link zeigt auch die Namen dieser beschränkten Kanäle: $names.", .English => "The link also shows the names of these limited channels: $names." } }
