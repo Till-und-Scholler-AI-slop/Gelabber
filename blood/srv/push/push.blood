@@ -181,14 +181,14 @@ priv fn message_push(w: srv.live.World, t: Target, m: model.Message, room: model
     }
 }
 
-/// The text of a message, or the names of its files. Nothing of either leaves a channel whose warning the person
-/// has not confirmed.
+/// The text of a message, or the names of its files. What is covered does not tell its name, and nothing of either
+/// leaves a channel whose warning the person has not confirmed.
 priv fn line_of(w: srv.live.World, m: model.Message, server: Option<model.Id<model.Server>>, to: model.Id<model.User>, l: model.Language) -> str needs { sql.Db } fails { sql.Error } {
     if w.is_veiled(to, m.room)? { return lang.overview.VEILED.to(l) }
     let text = plain(w, m.text, server, to, l)
     if !text.is_empty() { return text }
     let names: Vec<str> = []
-    for f in m.files { names.push(f.name.clone()) }
+    for f in m.files { names.push(if f.spoiler { "Spoiler" } else { f.name.clone() }) }
     std.text.join(names, ", ")
 }
 

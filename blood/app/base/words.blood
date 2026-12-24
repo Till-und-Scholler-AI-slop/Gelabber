@@ -9,6 +9,7 @@ pub fn Core.gist(c: Core, m: model.Message) -> str {
     if !text.is_empty() { return text }
     if m.files.is_empty() { return "" }
     let f: view model.File = m.files[0]
+    if f.spoiler { return "Spoiler" }
     let what = if f.voice is .Some(_) { lang.talks.VOICE } else if f.mime.starts_with("image/") { lang.talks.PICTURE } else if f.mime.starts_with("video/") { lang.talks.VIDEO } else if f.mime.starts_with("audio/") { lang.talks.SOUND } else { lang.talks.FILE }
     if m.files.len() == 1 { c.t(what) } else { lang.talks.files(c.language, m.files.len()) }
 }

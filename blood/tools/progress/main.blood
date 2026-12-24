@@ -8,7 +8,7 @@ fn collect(dir: str, mut seen: Set<str>) needs { std.sys.Fs } fails { std.sys.Io
         let path = std.path.join(dir, e.name)
         if e.kind is .Dir {
             collect(path, mut seen)?
-        } else if e.name.ends_with(".blood") || e.name.ends_with(".test.mjs") {
+        } else if e.name.ends_with(".blood") || e.name.ends_with(".test.mjs") || e.name == "live.mjs" {
             tested(std.sys.Fs.read_text(path)?, path, mut seen)
         }
     }

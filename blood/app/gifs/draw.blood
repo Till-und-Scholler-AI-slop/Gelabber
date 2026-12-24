@@ -76,7 +76,7 @@ fn tile(s: State, c: app.base.Core, g: model.Gif, mut b: view.Build<Msg>) {
     b.enter(view.Node { kind: .Col, look: "gifs-seat", key: view.key_of(g.slug), w, h })
     let on = b.on(.Press, Msg.Pick { slug: g.slug.clone() })
     b.enter(view.Node { kind: .Button, look: "gifs-tile", w, h, label: title.clone(), on: [on] })
-    b.leaf(view.Node { kind: .Image, look: "gifs-image", href: if !c.taste.plays && !g.still.is_empty() { g.still.clone() } else { g.path.clone() }, w, h, flags: view.QUIET })
+    b.leaf(view.Node { kind: .Image, look: "gifs-image", href: if c.at_rest() && !g.still.is_empty() { g.still.clone() } else { g.path.clone() }, w, h, flags: view.QUIET })
     b.leave()
     draw_star(s, c, g.slug, title, mut b)
     b.leave()

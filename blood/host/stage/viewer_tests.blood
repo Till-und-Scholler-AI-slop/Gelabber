@@ -1,0 +1,39 @@
+/// The large view of a picture and the dialog that cuts one, in the window.
+namespace host.stage
+
+fn picture_in(n: view.Node) -> Option<(i32, i32, u32)> {
+    if n.kind is .Image && n.spot() is .Some((x, y, _)) { return .Some((x, y, n.w)) }
+    for k in n.kids { if picture_in(k) is .Some(p) { return .Some(p) } }
+    .None
+}
+
+fn Win.picture(t: Win) -> (i32, i32, u32) {
+    let p = picture_in(t.s.play.app.screen.root)
+    assert p is .Some(_)
+    p ?? (0, 0, 0)
+}
+
+test "the wheel and a double click make a picture larger where the pointer is, and it goes with the hand" {
+    let t = win("viewer", 1280.0, 800.0)
+    let was = t.picture()
+    let (x, y) = t.middle("group", "Bild IMG_9101.jpg")
+    t.wheel(x, y, -120.0)
+    let larger = t.picture()
+    assert larger.2 > was.2 && near((larger.0 * 2).to_i64() + larger.2.to_i64(), (was.0 * 2).to_i64() + was.2.to_i64())
+    t.wheel(x, y, 120.0)
+    assert t.picture() == was
+    t.click_at(x, y)
+    t.click_at(x, y)
+    let twice = t.picture()
+    assert twice.2 == was.2 * 2
+    t.pull(x, y, x + 50.0, y + 20.0)
+    assert near((t.picture().0 - twice.0).to_i64(), 50)
+}
+
+test "the corners of a picture that is cut follow the pointer" {
+    let t = win("file-cut", 1280.0, 800.0)
+    let (x, y) = t.middle("button", "Ecke oben links")
+    t.pull(x, y, x + 60.0, y + 40.0)
+    let (now_x, now_y) = t.middle("button", "Ecke oben links")
+    assert near((now_x - x).to_i64(), 60) && near((now_y - y).to_i64(), 40)
+}

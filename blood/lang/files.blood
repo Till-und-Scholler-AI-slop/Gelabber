@@ -50,6 +50,7 @@ pub const NO_WORDS: lang.Text = lang.Text { de: "ohne Beschreibung", en: "no des
 pub const WORDS: lang.Text = lang.Text { de: "Bildbeschreibung", en: "Picture description" }
 pub const WORDS_HINT: lang.Text = lang.Text { de: "Für Menschen, die das Bild nicht sehen können.", en: "For people who cannot see the picture." }
 pub const PLAY: lang.Text = lang.Text { de: "Abspielen", en: "Play" }
+pub const NOT_PLAYED: lang.Text = lang.Text { de: "Das lässt sich hier nicht abspielen. Der Link oben öffnet die Seite.", en: "This cannot be played here. The link above opens the page." }
 pub const STAND_STILL: lang.Text = lang.Text { de: "Anhalten", en: "Pause" }
 pub const SHOW_SPOILER: lang.Text = lang.Text { de: "Spoiler anzeigen", en: "Show spoiler" }
 pub const LINK_CARD: lang.Text = lang.Text { de: "Linkvorschau", en: "Link preview" }
@@ -106,9 +107,34 @@ pub const COPY_LINK: lang.Text = lang.Text { de: "Link kopieren", en: "Copy link
 pub const SHARE: lang.Text = lang.Text { de: "Teilen", en: "Share" }
 pub const NOT_COPIED: lang.Text = lang.Text { de: "Das Bild wurde nicht kopiert", en: "The picture was not copied" }
 
+/// `site` is where it loads from.
+pub fn play_from(l: model.Language, site: str) -> str { match l { .German => "Abspielen (lädt von $site)", .English => "Play (loads from $site)" } }
 pub fn play_at(l: model.Language, site: str) -> str { match l { .German => "Auf $site abspielen", .English => "Play on $site" } }
 pub fn uploading(l: model.Language, name: str) -> str { match l { .German => "$name wird hochgeladen", .English => "Uploading $name" } }
 pub fn edit(l: model.Language, name: str) -> str { match l { .German => "$name bearbeiten", .English => "Edit $name" } }
 pub fn remove(l: model.Language, name: str) -> str { match l { .German => "$name entfernen", .English => "Remove $name" } }
 pub fn cancel(l: model.Language, name: str) -> str { match l { .German => "Hochladen von $name abbrechen", .English => "Cancel the upload of $name" } }
 pub fn part(l: model.Language, percent: i64, size: i64) -> str { match l { .German => "$percent % von ${lang.size(l, size)}", .English => "$percent % of ${lang.size(l, size)}" } }
+
+pub const TODAY: lang.Text = lang.Text { de: "Uploads", en: "Uploads" }
+pub const NOT_BACK: lang.Text = lang.Text { de: "Gelöschte Dateien geben nichts zurück.", en: "Deleted files give nothing back." }
+pub const TODAY_UNKNOWN: lang.Text = lang.Text { de: "Die heutigen Uploads lassen sich gerade nicht laden.", en: "Today's uploads cannot be loaded right now." }
+
+pub fn used(l: model.Language, used: i64, most: Option<i64>) -> str {
+    let n = lang.size(l, used)
+    match most {
+        .Some(m) => match l { .German => "Heute hochgeladen: $n von ${lang.size(l, m)}", .English => "Uploaded today: $n of ${lang.size(l, m)}" }
+        .None => match l { .German => "Heute hochgeladen: $n. Es gibt kein Tageslimit.", .English => "Uploaded today: $n. There is no daily limit." }
+    }
+}
+pub fn anew(l: model.Language, clock: str) -> str { match l { .German => "Um $clock Uhr beginnt das Limit neu.", .English => "The limit starts anew at $clock." } }
+pub fn at_most(l: model.Language, one: i64, together: i64) -> str {
+    match l {
+        .German => "Eine Datei darf höchstens ${lang.size(l, one)} groß sein, alle Dateien einer Nachricht zusammen ${lang.size(l, together)}."
+        .English => "A file may have at most ${lang.size(l, one)}, all files of a message together ${lang.size(l, together)}."
+    }
+}
+pub const LOST: lang.Text = lang.Text { de: "Bild nicht geladen", en: "Picture not loaded" }
+pub const RELOAD: lang.Text = lang.Text { de: "Neu laden", en: "Load again" }
+pub const MORE_FILE: lang.Text = lang.Text { de: "Aktionen zur Datei", en: "File actions" }
+pub const NO_SPOILER: lang.Text = lang.Text { de: "Nicht mehr verdecken", en: "No longer hide" }
