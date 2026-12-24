@@ -64,17 +64,55 @@ test "SRV-200 SRV-201 the overview shows who planned what and who is going, and 
     assert !p.says("Lesekreis")
 }
 
-test "whoever is going is told that an event begins, was moved or cancelled" {
-    let s = sample()
-    let (mira, lounge) = (s.mira, s.lounge)
-    let id = s.fake.add_plan(mira, lounge, model.Plan.Text { title: "Lesekreis", start_ms: NOW + HOUR_MS })
-    let p = Play.start(move s.fake, begin_wide())
-    p.tell(.Front { front: true })
+/// Tells that the event of `reading` begins, was moved or is off, and shows what stands on the screen then.
+fn news(mut p: Play, id: model.Id<model.Plan>, news: model.Plan.News) {
     let .Some(plan) = p.fake.plan(id) else { assert false }
-    for (news, words) in [(model.Plan.News.Moved, "„Lesekreis“ wurde verschoben"), (.Cancelled, "„Lesekreis“ wurde abgesagt"), (.Begins, "„Lesekreis“ beginnt jetzt")] {
-        let at_ms = p.fake.now_ms
-        p.fake.tell(.Plan(.Told { plan: plan.clone(), news, at_ms }))
-        p.settle()
+    p.fake.tell(.Plan(.Told { plan: plan.clone(), news, at_ms: p.fake.now_ms }))
+    p.settle()
+}
+
+test "SRV-204 whoever is going is told that an event begins, with the way into its channel, and that it was moved or cancelled" {
+    let s = sample()
+    let (mira, lounge, plans, sofa) = (s.mira, s.lounge, s.plans, s.sofa)
+    let id = s.fake.add_plan(mira, lounge, model.Plan.Text { title: "Lesekreis", start_ms: NOW + HOUR_MS })
+    let p = Play.start(move s.fake, begin_telling())
+    p.tell(.Front { front: true })
+    for (what, words) in [(model.Plan.News.Moved, "„Lesekreis“ wurde verschoben"), (.Cancelled, "„Lesekreis“ wurde abgesagt")] {
+        news(mut p, id, what)
         assert p.says(words)
+    }
+    p.wait(13_000)
+    let rung = chimes(p)
+    news(mut p, id, .Begins)
+    assert p.says("„Lesekreis“ beginnt jetzt") && chimes(p) == rung + 1
+    p.press("„Lesekreis“ beginnt jetzt · Wohnzimmer · Sofa")
+    assert p.app.s.core.room == .Some(lounge)
+    p.tell(.Went { path: "/s/${sofa.n}/c/${plans.n}" })
+    // Behind another window the system says it, and nothing of the title once the person hides contents.
+    p.tell(.Front { front: false })
+    news(mut p, id, .Begins)
+    p.wait(2000)
+    assert banners(p).len() == 1 && banners(p)[0].title.contains("„Lesekreis“ beginnt jetzt")
+    p.fake.notice.prefs = model.Notify.Prefs { hide: true }
+    p.fake.tell(.Notify(.Prefs(model.Notify.Prefs { hide: true })))
+    news(mut p, id, .Begins)
+    p.wait(2000)
+    assert banners(p).len() == 2 && banners(p)[1].title == "Neues zu einem Event" && !banners(p)[1].text.contains("Lesekreis")
+    p.fake.tell(.Notify(.Prefs(model.Notify.Prefs {})))
+    // Muted or left alone, only the card comes, without a sound.
+    for quiet in [true, false] {
+        if quiet { p.fake.set_choice(model.Notify.Choice { place: .Server(sofa), muted_ms: .Some(model.FOR_EVER) }) } else {
+            p.fake.set_choice(model.Notify.Choice { place: .Server(sofa) })
+            p.fake.tell(.People(.Mine(model.Mine { mode: .Busy })))
+        }
+        p.tell(.Front { front: false })
+        news(mut p, id, .Begins)
+        p.wait(2000)
+        assert banners(p).len() == 2
+        p.tell(.Front { front: true })
+        let before = chimes(p)
+        news(mut p, id, .Begins)
+        assert p.says("„Lesekreis“ beginnt jetzt") && chimes(p) == before
+        p.wait(13_000)
     }
 }

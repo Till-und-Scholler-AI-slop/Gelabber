@@ -57,3 +57,57 @@ test "SRV-021 SRV-023 SRV-024 the owner hands the server on and stays a member, 
         assert s.world.servers.len() == 0 && s.world.rooms.len() == 0
     }
 }
+
+test "SRV-028 every change to a server reaches each member who is online, and nobody else" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = open()?
+        let (till, rafi, eva, server) = (s.till.clone(), s.rafi.clone(), s.eva.clone(), s.server)
+        let code = link(mut s, till, model.Invite.Terms {})?
+        let _ = s.heard(rafi)?
+        let _ = s.heard(eva)?
+        // Settings, the ways in, and a channel from its beginning to its end.
+        let _ = ask(mut s, till, set(server, .Name("Garden")))?
+        assert s.heard(rafi)?.any({ e => e is .Server(.Changed(x)) && x.name == "Garden" })
+        let .Yes(.Server(.Added(room))) = ask(mut s, till, .Server(.AddRoom { key: "k", server, kind: .Text, name: "plants", parent: .None }))? else { assert false }
+        assert s.heard(rafi)?.any({ e => e is .Server(.Room(r)) && r.id == room })
+        let _ = ask(mut s, till, .Server(.ChangeRoom { room, changes: [.Name("trees")] }))?
+        assert s.heard(rafi)?.any({ e => e is .Server(.Room(r)) && r.name == "trees" })
+        let _ = ask(mut s, till, .Server(.DeleteRoom { room }))?
+        assert s.heard(rafi)?.any({ e => e is .Server(.RoomGone(gone)) && gone == room })
+        // Who may do what.
+        let role = s.role("Host", [.ManageChannels], [rafi.clone()])?
+        assert s.heard(rafi)?.any({ e => e is .Server(.Board(b)) && b.roles.any({ r => r.id == role }) })
+        assert s.heard(eva)?.is_empty()
+        // People who come and go, and a new owner.
+        let _ = ask(mut s, eva, take_it(code))?
+        assert s.heard(rafi)?.any({ e => e is .Server(.Arrived { user, .. }) && user.id == eva.user })
+        let _ = ask(mut s, eva, .Server(.Leave { server }))?
+        assert s.heard(rafi)?.any({ e => e is .Server(.Gone { user, .. }) && user == eva.user })
+        let _ = s.heard(eva)?
+        let _ = ask(mut s, till, to(server, rafi.user))?
+        assert s.heard(rafi)?.any({ e => e is .Server(.Changed(x)) && x.owner == rafi.user })
+        assert s.heard(eva)?.is_empty()
+    }
+}
+
+test "SRV-252 of two people who change one server at once each keeps what they changed, and a change is made whole or not at all" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = open()?
+        let (till, rafi, server) = (s.till.clone(), s.rafi.clone(), s.server)
+        let _ = s.role("Manager", [.ManageServer, .ManageChannels], [rafi.clone()])?
+        // Both saw the same server before. Each sends only what they touched.
+        let _ = ask(mut s, till, set(server, .Name("Garden")))?
+        let _ = ask(mut s, rafi, set(server, .About("Plants and trees")))?
+        // The second of these is wrong, so the first is not made either.
+        assert (try ask(mut s, rafi, .Server(.Change { server, changes: [.Name("Half"), .Accent(.Some(0x1000000))] }))).is_err()
+        let kept = s.world.servers_of(till.user)
+        assert kept[0].name == "Garden" && kept[0].about == "Plants and trees"
+        // Whoever changes what somebody else has just deleted is told.
+        let .Yes(.Server(.Added(room))) = ask(mut s, till, .Server(.AddRoom { key: "k", server, kind: .Text, name: "plants", parent: .None }))? else { assert false }
+        let _ = ask(mut s, till, .Server(.DeleteRoom { room }))?
+        assert (try ask(mut s, rafi, .Server(.ChangeRoom { room, changes: [.Name("trees")] }))) == .Err(.Missing)
+        // The database says the same as the memory.
+        s.world = srv.live.World.open(srv.live.Settings {})?
+        assert s.world.servers_of(till.user) == kept
+    }
+}

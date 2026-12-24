@@ -199,6 +199,7 @@ fn hear_planned(mut s: State, e: model.Plan.Event, mut c: app.base.Core) {
                 kind: .Server, tag: "plan.${plan.id.n}", title: title, place: c.place_of(plan.room), text: if news is .Moved { plan_time(c, plan) } else { "" }
                 hidden: c.t(lang.plans.HIDDEN), path: if news is .Begins { c.path_of(room) } else { app.base.Place.Overview(plan.server).path() }
                 made_ms: at_ms, direct: true, hold_ms: app.base.HOLD_LONG_MS
+                still: !c.notice.server_rule(plan.server, c.now_ms).announces(true), promised: true
             })
         }
     }

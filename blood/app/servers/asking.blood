@@ -219,9 +219,15 @@ fn draw_requests(s: State, c: app.base.Core, h: model.Server, mut b: view.Build<
 
 fn draw_join(c: app.base.Core, j: model.Join, mut b: view.Build<Msg>) {
     b.enter(view.Node { kind: .Article, look: "join-row", key: j.id.n.to_u64() })
-    kit.avatar(mut b, j.person.name, j.person.id.n, 40)
+    kit.face(mut b, c.face(j.person.id, 40))
     b.el(.Col, "grow") { mut b =>
-        b.words(.Para, "person-name", j.person.name)
+        // Of somebody who was answered long ago there is no card.
+        if c.people.contains(j.person.id) {
+            let card = b.opens(.Press, app.base.person_card(j.person.id))
+            b.enter(view.Node { kind: .Button, look: "join-who", on: [card] })
+            b.words(.Para, "person-name", c.person(j.person.id))
+            b.leave()
+        } else { b.words(.Para, "person-name", j.person.name) }
         b.words(.Para, "person-user", "@${j.person.username} · ${c.moment(j.made_ms).full(c.language)}")
         if !j.text.is_empty() { b.words(.Para, "join-text", j.text) }
         if j.invited_by is .Some(u) { b.words(.Para, "person-user", lang.joining.invited_by(c.language, u.name)) }
@@ -234,6 +240,8 @@ fn draw_join(c: app.base.Core, j: model.Join, mut b: view.Build<Msg>) {
             b.el(.Row, "join-do") { mut b =>
                 kit.button(mut b, kit.Button { label: c.t(lang.joining.DECLINE), small: true }, Msg.Ask(.Decline(j.id)))
                 kit.button(mut b, kit.Button { label: c.t(lang.joining.ACCEPT), tone: .Main, small: true }, Msg.Ask(.Accept(j.id)))
+                kit.button(mut b, kit.Button { label: c.t(lang.joining.ASK_BACK), small: true }, Msg.Write(j.person.id))
+                if app.moderation.may(c, j.server, j.person.id, .Ban) { kit.button(mut b, kit.Button { label: "${c.t(lang.moderation.BAN)} …", small: true }, Msg.Moderate(.Act { deed: .Ban, users: [j.person.id] })) }
             }
         }
     }

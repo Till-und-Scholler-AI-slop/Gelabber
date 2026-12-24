@@ -3,6 +3,7 @@ namespace lang.joining
 
 pub const ASK: lang.Text = lang.Text { de: "Beitritt anfragen", en: "Ask to join" }
 pub const SEND: lang.Text = lang.Text { de: "Anfrage senden", en: "Send request" }
+pub const ASK_BACK: lang.Text = lang.Text { de: "Rückfrage stellen", en: "Ask a question" }
 pub const MESSAGE: lang.Text = lang.Text { de: "Deine Nachricht", en: "Your message" }
 pub const MESSAGE_HINT: lang.Text = lang.Text { de: "Wer hier moderiert, liest sie und sieht dein Profil.", en: "The moderators read it and see your profile." }
 pub const NEEDS_ANSWER: lang.Text = lang.Text { de: "Dieser Server möchte eine Antwort.", en: "This server asks for an answer." }
