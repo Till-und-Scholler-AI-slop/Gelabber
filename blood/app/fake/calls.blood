@@ -16,7 +16,7 @@ pub fn Fake.sit(mut f: Fake, who: model.Id<model.User>, room: model.Id<model.Roo
 }
 
 /// Media packets name a seat by a small number, so seats count for themselves.
-fn Fake.seat_id(mut f: Fake) -> i64 {
+pub fn Fake.seat_id(mut f: Fake) -> i64 {
     f.seats += 1
     f.seats
 }
