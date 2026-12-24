@@ -223,6 +223,7 @@ fn screen(c: app.base.Core, mut b: view.Build<Msg>) {
         kit.menu_row(mut b, kit.Item { icon: "ears", label: c.t(lang.pictures.LIVE_SOUND), on: .Some(wants_sound(c)) }, Msg.Scene(.LiveSound))
         kit.menu_row(mut b, kit.Item { icon: "eye", label: c.t(lang.pictures.LIVE_SHARP), on: .Some(p.look.sharp) }, Msg.Scene(.LiveSharp))
         kit.menu_line(mut b)
+        live_hears_rows(c, mut b)
         kit.menu_row(mut b, kit.Item { icon: "close", label: c.t(lang.pictures.END), danger: true, keys: c.key_name(c.combo("l", true)) }, Msg.Scene(.LiveEnd))
     }
 }
@@ -289,6 +290,7 @@ fn offer(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
             offers(c, all, true, mut b)
         }
         kit.switch(mut b, kit.Switch { label: c.t(lang.pictures.LIVE_SOUND), on: wants_sound(c) }, Msg.Scene(.LiveSound))
+        live_hears(c, mut b)
         kit.button(mut b, kit.Button { label: c.t(lang.CANCEL), wide: phone }, Msg.Scene(.LiveShut))
     }
 }

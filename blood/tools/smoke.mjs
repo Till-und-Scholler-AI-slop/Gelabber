@@ -15,8 +15,8 @@ if (!again) {
     check("the owner sees the second person arrive", (await a.heard(e => e.Server?.Arrived)).user.name === "rafi")
     const room = joined.rooms.find(r => r.kind === "Text").id
     for (let n = 0; n < 60; n++) await b.ask({ Message: { 0: { Send: { key: `k${n}`, room, text: `nr ${n}` } } } })
-    const sent = (await a.ask({ Message: { 0: { Send: { key: "p", room, text: "Look", files: [Number(file)] } } } })).Message.Sent
-    check("the other one hears a message with a picture", (await b.heard(e => e.Message?.New?.message.files.length && e.Message.New)).message.id === sent.id)
+    const sent = (await a.ask({ Message: { 0: { Send: { key: "p", room, text: "Look", files: [Number(file)] } } } })).Message.Sent.message
+    check("the other one hears a message with a picture", (await b.heard(e => e.Message?.New?.message.files?.length && e.Message.New)).message.id === sent.id)
     await a.ask({ Message: { 0: { Edit: { id: sent.id, text: "Look here" } } } })
     check("and its change", (await b.heard(e => e.Message?.Edited)).text === "Look here")
     const first = (await b.heard(e => e.Message?.New)).message
@@ -31,5 +31,5 @@ const newest = (await b.ask({ Message: { 0: { Read: { room, part: "Newest" } } }
 const older = (await b.ask({ Message: { 0: { Read: { room, part: { Before: { 0: newest.messages[0].id } } } } } })).Message.Page
 const all = [...older.messages, ...newest.messages]
 check("60 messages in two pages, each once", all.length === 60 && newest.messages.length === 50 && !older.older && all.at(-1).text === "Look here")
-check("the same key makes nothing new", all.find(m => m.text === "nr 5").id === twice.Message.Sent.id)
+check("the same key makes nothing new", all.find(m => m.text === "nr 5").id === twice.Message.Sent.message.id)
 process.exit(0)

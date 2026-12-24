@@ -67,6 +67,19 @@ pub const DUCK_ME: lang.Text = lang.Text { de: "Auch wenn du selbst sprichst", e
 pub const SPATIAL: lang.Text = lang.Text { de: "Räumlicher Klang", en: "Spatial sound" }
 pub const SPATIAL_HINT: lang.Text = lang.Text { de: "Du hörst jede Stimme von da, wo die Person auf dem Bildschirm steht.", en: "You hear each voice from where the person is on the screen." }
 
+pub const ALL_ECHO: lang.Text = lang.Text { de: "Echo aller Programme entfernen", en: "Remove the echo of all programs" }
+pub const ALL_ECHO_HINT: lang.Text = lang.Text { de: "Auch Spiele und Musik aus deinen Lautsprechern hören die anderen dann nicht. Der Ton bleibt auf diesem Gerät.", en: "The others then do not hear games and music from your speakers either. The sound stays on this device." }
+pub const ALL_ECHO_FAILS: lang.Text = lang.Text { de: "Der Ton der anderen Programme lässt sich gerade nicht lesen. Entfernt wird nur das Echo des Anrufs.", en: "The sound of the other programs cannot be read right now. Only the echo of the call is removed." }
+pub const BARE: lang.Text = lang.Text { de: "Mikrofon ohne die Filter von Windows", en: "Microphone without the filters of Windows" }
+pub const BARE_HINT: lang.Text = lang.Text { de: "Auch die Filter des Herstellers fallen dann weg.", en: "This leaves out the filters of the manufacturer too." }
+pub const BARE_MISSING: lang.Text = lang.Text { de: "Dieses Mikrofon kann das nicht.", en: "This microphone cannot do that." }
+pub const LOWER: lang.Text = lang.Text { de: "Andere Programme leiser stellen, wenn jemand spricht", en: "Turn other programs down while someone speaks" }
+pub const LOWER_HINT: lang.Text = lang.Text { de: "Danach sind sie wieder so laut wie vorher. Ein Programm, dessen Ton in deinem Live läuft, bleibt gleich laut.", en: "Afterwards they are as loud as before. A program whose sound is in your Live keeps its volume." }
+pub const LOWER_MISSING: lang.Text = lang.Text { de: "Hier nicht möglich. Unter Linux muss dafür PipeWire oder PulseAudio laufen.", en: "Not possible here. On Linux, PipeWire or PulseAudio has to run for this." }
+pub const LOWER_HOW: lang.Text = lang.Text { de: "Wie stark andere Programme leiser werden", en: "How far other programs go down" }
+pub const HEARS: lang.Text = lang.Text { de: "Ton im Live", en: "Sound in the Live" }
+pub const HEARS_ALL: lang.Text = lang.Text { de: "Alle außer Gelabber", en: "All except Gelabber" }
+
 pub const CUES: lang.Text = lang.Text { de: "Signaltöne", en: "Call sounds" }
 pub const CUES_VOLUME: lang.Text = lang.Text { de: "Lautstärke der Signaltöne", en: "Volume of call sounds" }
 pub const PRESENCE: lang.Text = lang.Text { de: "Kommen und Gehen", en: "Coming and going" }
@@ -105,6 +118,8 @@ pub const RESET_DONE: lang.Text = lang.Text { de: "Audioeinstellungen zurückges
 
 /// The device that the system prefers, by name where it is known.
 pub fn preferred(l: model.Language, name: str) -> str { if name.is_empty() { SYSTEM.to(l) } else { "${SYSTEM.to(l)} ($name)" } }
+/// A program that was chosen and plays nothing now.
+pub fn quiet(l: model.Language, name: str) -> str { match l { .German => "$name (gerade still)", .English => "$name (quiet now)" } }
 /// A device without a name yet.
 pub fn nameless(l: model.Language, n: u64) -> str { match l { .German => "Gerät $n", .English => "Device $n" } }
 

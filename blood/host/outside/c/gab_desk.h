@@ -53,6 +53,8 @@ uint32_t gab_desk_take(uint8_t *out, size_t cap, uint64_t *len);
 // FLAGS is a digit of 1 (can be picked), 2 (is on) and 4 (heading). Answers 0 when there is no tray.
 uint32_t gab_desk_tray(const uint8_t *rgba, size_t rgba_len, uint32_t size, const uint8_t *tip, size_t tip_len, const uint8_t *items, size_t items_len);
 void gab_desk_badge(const uint8_t *text, size_t len);
+// The icon of the running program on the dock, the taskbar and the window, as for the tray.
+void gab_desk_icon(const uint8_t *rgba, size_t rgba_len, uint32_t size);
 void gab_desk_flash(void);
 void gab_desk_raise(void);
 

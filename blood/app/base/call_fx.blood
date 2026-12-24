@@ -14,7 +14,30 @@ pub struct CallSetup {
     lives: Vec<CallVolume> = []
     /// No Live is heard at all.
     lives_off: bool = false
+    system: CallSystem = CallSystem {}
 }
+
+/// What only the desktop program asks of its system.
+@derive(Eq, Show, std.Json)
+pub struct CallSystem {
+    /// The microphone without the effects of the system and its driver.
+    bare: bool = false
+    /// The echo of everything that the loudspeaker plays is taken out, not only that of the call.
+    all_echo: bool = false
+    /// So many dB other programs go down while somebody speaks. At 0 they stay as they are.
+    lower_db: u32 = 0
+    /// Whose sound goes with a Live. An empty `app` stands for all programs but ours.
+    hears: CallProgram = CallProgram { app: "", name: "" }
+    /// The program of the window that the Live shows, until the person chooses another one.
+    hears_now: Option<CallProgram> = .None
+}
+
+/// Whose sound the Live has now.
+pub fn CallSystem.live(s: CallSystem) -> CallProgram { if s.hears_now is .Some(p) { p.clone() } else { s.hears.clone() } }
+
+/// Another program on this device, by the name it keeps and the one that people know.
+@derive(Eq, Show, std.Json)
+pub struct CallProgram { app: str, name: str }
 
 /// `off` is silent and keeps the volume for later.
 @derive(Eq, Show, std.Json)
@@ -25,6 +48,8 @@ pub fn CallSetup.sent(s: CallSetup) -> CallSetup {
     let out = s.clone()
     for v in mut out.voices { if v.off { v.percent = 0 } }
     if s.lives_off { out.settings.lives = 0 }
+    out.system.hears = s.system.live()
+    out.system.hears_now = .None
     out
 }
 
@@ -85,7 +110,14 @@ pub struct CallLive { lines: Option<u32> = .None, rate: Option<u32> = .None, sou
 pub struct CallFrom { id: u32, window: bool = false }
 
 @derive(Eq, Show, std.Json)
-pub struct CallScreen { from: CallFrom, name: str, width: u32, height: u32 }
+pub struct CallScreen {
+    from: CallFrom
+    name: str
+    width: u32
+    height: u32
+    /// The program of a window, where its sound can go with it.
+    program: Option<CallProgram> = .None
+}
 
 /// What the host tells of its call. After `Leave`, or a new `Join`, it tells nothing more of the
 /// old one.
@@ -122,6 +154,8 @@ pub enum CallTold {
     /// Every `model.CALL_PICTURES_EVERY_MS` while we are live or `numbers` is on. Our own have the seat 0.
     Pictures { flows: Vec<model.Call.Flow> }
     Devices { devices: CallDevices }
+    /// What of `CallSystem` was asked for, and the device that was opened does not do.
+    Refused { bare: bool, all_echo: bool }
     Gauge { gauge: CallGauge }
     /// The own camera shows this now, `.None` when it is closed. `why` says what did not work: with a picture
     /// the old one goes on.
@@ -186,10 +220,31 @@ pub struct CallDevices {
     named: bool = true
     /// Somebody else, the browser or the phone, decides where the sound comes out.
     speakers: bool = true
+    can: CallCan = CallCan {}
+    /// The programs that play something now.
+    programs: Vec<CallProgram> = []
 }
 
 @derive(Eq, Show, std.Json)
-pub struct CallDevice { kind: CallKind, key: str, name: str, preferred: bool = false }
+pub struct CallDevice {
+    kind: CallKind
+    key: str
+    name: str
+    preferred: bool = false
+    /// A microphone that `CallSystem.bare` works with.
+    bare: bool = false
+}
+
+/// What of `CallSystem` there is here.
+@derive(Copy, Eq, Show, std.Json)
+pub struct CallCan {
+    bare: bool = false
+    all_echo: bool = false
+    /// `.Some(false)` where it would be, but the system does not let us now.
+    lower: Option<bool> = .None
+    /// A Live can have the sound of one program alone.
+    hears: bool = false
+}
 
 @derive(Copy, Eq, Show, std.Json)
 pub enum CallKind { Microphone, Speaker, Camera }

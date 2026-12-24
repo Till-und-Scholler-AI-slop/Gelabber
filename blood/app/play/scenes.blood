@@ -17,6 +17,8 @@ pub fn scenes() -> Vec<str> {
     [
         "sign-in"
         "sign-in-wrong"
+        "sign-in-app"
+        "sign-in-install"
         "register"
         "account"
         "sign-in-full"
@@ -97,6 +99,8 @@ pub fn scenes() -> Vec<str> {
         "no-answer"
         "too-old"
         "restored"
+        "install"
+        "about"
         "parts"
         "parts-menu"
         "parts-select"
@@ -163,6 +167,8 @@ pub fn scenes() -> Vec<str> {
         "cards-offer"
         "call-pictures"
         "call-live"
+        "call-offer"
+        "audio-system"
         "call-watch"
         "call-camera"
         "call-line"
@@ -180,6 +186,8 @@ priv fn address(name: str, entry: i64) -> str {
         "settings-list" => "/settings"
         "settings-notify" => "/settings/notifications"
         "app" | "app-update" | "app-offer" => "/settings/app"
+        "install" => "/settings/app"
+        "about" => "/settings/about"
         "feedback" | "feedback-thread" => "/settings/feedback"
         "official" => "/d/operator"
         "operator" => "/operator/overview"
@@ -200,7 +208,7 @@ priv fn address(name: str, entry: i64) -> str {
         "forgot" => "/forgot-password"
         "reset" => "/reset-password#abc"
         "verify" | "old-link" => "/verify-email#abc"
-        "audio" | "call-test" => "/settings/audio"
+        "audio" | "audio-system" | "call-test" => "/settings/audio"
         "video" => "/settings/video"
         "call-numbers-none" => "/settings/call-numbers"
         "themes" | "theme-menu" | "theme-edit" | "theme-color" | "theme-try" => "/settings/themes"
@@ -215,7 +223,25 @@ priv fn address(name: str, entry: i64) -> str {
 pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
     let s = sample()
     if !b.dark { s.fake.look.active = "light" }
-    let outside: Vec<str> = ["sign-in", "sign-in-wrong", "register", "sign-in-full", "register-full", "mailed", "second", "device-code", "names", "leaving", "blocked", "forgot", "reset", "verify", "old-link"]
+    let outside: Vec<str> = [
+        "sign-in"
+        "sign-in-wrong"
+        "sign-in-app"
+        "sign-in-install"
+        "register"
+        "sign-in-full"
+        "register-full"
+        "mailed"
+        "second"
+        "device-code"
+        "names"
+        "leaving"
+        "blocked"
+        "forgot"
+        "reset"
+        "verify"
+        "old-link"
+    ]
     if outside.contains(name) { s.fake.me = .None }
     if name == "sign-in" || name == "sign-in-wrong" || name == "register" { s.fake.door.here.clear() }
     s.fake.door_says = said_first(name)
@@ -228,6 +254,20 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
         s.fake.door.pages = [model.Door.Page.Imprint, .Privacy, .Terms].to_vec()
     }
     if name == "blocked" || name == "old-link" { s.fake.door_no = .Some(if name == "blocked" { model.Refusal.Disabled { reason: "Werbung in mehreren Kanälen.", until_ms: .Some(NOW + 3 * DAY) } } else { model.Refusal.Account(.Old) }) }
+    // What only the desktop program shows.
+    if name == "audio-system" || name == "call-live" || name == "call-offer" {
+        s.fake.plugged = app.base.CallDevices {
+            list: [app.base.CallDevice { kind: .Microphone, key: "", name: "Eingebautes Mikrofon", preferred: true, bare: true }]
+            can: app.base.CallCan { bare: true, all_echo: true, lower: .Some(true), hears: true }
+            programs: [app.base.CallProgram { app: "game.exe", name: "Fahrsimulator" }, app.base.CallProgram { app: "music", name: "Musik" }]
+        }
+    }
+    if name == "call-offer" {
+        s.fake.screens = [
+            app.base.CallScreen { from: app.base.CallFrom { id: 1 }, name: "Display 1", width: 1920, height: 1080 }
+            app.base.CallScreen { from: app.base.CallFrom { id: 7, window: true }, name: "Urlaub.txt", width: 800, height: 600 }
+        ]
+    }
     s.fake.door.mail = true
     s.fake.door.contact = "admin@chat.example"
     if name == "no-server" {
@@ -352,6 +392,8 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
         "video" => [.Press { name: "Vorschau zeigen" }, .Press { name: "Meer" }, .Press { name: "Eigenes Limit" }]
         "call-camera" => [.Press { name: "Kamera einschalten" }]
         "call-pictures" => [.Press { name: "Kamera einschalten" }, .Press { name: "Kamera einschalten" }]
+        "audio-system" => [.Press { name: "Echo aller Programme entfernen" }, .Press { name: "Andere Programme leiser stellen, wenn jemand spricht" }]
+        "call-offer" => if b.width < 720 { [] } else { [.Press { name: "Live gehen" }] }
         "call-watch" => [.Press { name: "Zuschauen: Live von Mira Lang" }]
         "call-live" => if b.width < 720 { [.Press { name: "Zuschauen: Live von Mira Lang" }] } else { [.Press { name: "Live gehen" }, .Press { name: "Dein Live" }] }
         "roles-look" => [.Press { name: "Spielleitung, 2 Mitglieder" }]
@@ -373,6 +415,7 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
         "account" => [.Press { name: "Dein Konto" }]
         "office-disable" => [.Press { name: "Konto sperren" }]
         "office-delete" => [.Press { name: "Konto löschen" }]
+        "sign-in-install" => [.Press { name: "Gelabber als App installieren" }]
         _ => []
     }
     let on_lists: Vec<str> = [
@@ -442,7 +485,7 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
             p.tell(.Went { path: "/settings/call-numbers" })
         }
     }
-    if name == "call-pictures" || name == "call-live" || name == "call-watch" || name == "call-camera" {
+    if name == "call-pictures" || name == "call-live" || name == "call-watch" || name == "call-camera" || name == "call-offer" {
         p.press("Beitreten")
         p.app.s.core.set_look(model.Picture.Settings { numbers: name == "call-watch", ..p.app.s.core.calls.pictures.look })
         let seat = p.fake.person_seat(s.mira)
@@ -478,6 +521,9 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
             p.type_into("Pfad", "Urlaub 2.jpg")
         }
         if name == "app-update" { p.tell(.Desk(.Update(.Newest { version: "0.35.0", page: "https://example.org", installs: false }))) }
+    }
+    if name == "sign-in-app" || name == "sign-in-install" || name == "install" {
+        p.tell(.Web(app.base.Web { engine: if phone { .Safari } else { .Chromium }, ios: phone, secure: true, can_ask: !phone }))
     }
     if name == "no-answer" {
         let t = sample()
@@ -557,6 +603,6 @@ fn strange_icons(n: view.Node) -> Vec<str> {
 }
 
 fn gather_strange(n: view.Node, mut out: Vec<str>) {
-    if n.kind is .Icon && kit.icon_path(n.text).is_none() { out.push(n.text.clone()) }
+    if n.kind is .Icon && !kit.has_icon(n.text) { out.push(n.text.clone()) }
     for k in n.kids { gather_strange(k, mut out) }
 }

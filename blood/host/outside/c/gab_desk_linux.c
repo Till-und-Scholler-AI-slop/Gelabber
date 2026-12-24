@@ -184,6 +184,8 @@ uint32_t gab_desk_tray(const uint8_t *rgba, size_t rgba_len, uint32_t size, cons
     return 0;
 }
 void gab_desk_badge(const uint8_t *text, size_t len) { (void)text; (void)len; }
+// A Linux desktop shows the icon of the installed program and takes no other.
+void gab_desk_icon(const uint8_t *rgba, size_t rgba_len, uint32_t size) { (void)rgba; (void)rgba_len; (void)size; }
 int32_t gab_desk_secret_get(const uint8_t *name, size_t name_len, uint8_t *out, size_t cap, uint64_t *len) {
     (void)name; (void)name_len; (void)out; (void)cap;
     *len = 0;

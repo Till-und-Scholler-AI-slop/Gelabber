@@ -9,4 +9,6 @@ void gab_picture_drop(gab_picture_data *p);
 uint32_t gab_frame_wrap(gab_picture_data *p);          /* takes over the holder; 0 when the table is full */
 gab_picture_data *gab_frame_use(uint32_t id);          /* pair with gab_frame_done */
 void gab_frame_done(uint32_t id);
+/* In NV12 and this size, with black beside it where the shape is another one. NULL without memory. */
+gab_picture_data *gab_picture_fit(const uint8_t *data, size_t row, uint32_t width, uint32_t height, uint32_t format, uint32_t to_width, uint32_t to_height);
 #endif

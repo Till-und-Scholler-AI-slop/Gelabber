@@ -137,6 +137,8 @@ pub linear struct Engine {
     priv live_gains: Map<i64, f32>
     priv settings: model.Voice.Settings
     priv ducker: dsp.Ducker
+    /// Whether somebody else is heard to speak now.
+    spoken: bool = false
     /// Where people are on the screen, by seat, from -1 at the left to 1.
     priv places: Map<u16, f32>
     /// Sounds of the program itself that wait to be played.

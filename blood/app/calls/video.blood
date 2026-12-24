@@ -144,6 +144,7 @@ fn draw_video(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
             b.words(.Para, "field-hint", c.t(lang.pictures.QUALITY_HINT))
             kit.switch(mut b, kit.Switch { label: c.t(lang.pictures.LIVE_SHARP), hint: c.t(if look.sharp { lang.pictures.SHARP_ON } else { lang.pictures.SHARP_OFF }), on: look.sharp }, Msg.Scene(.LiveSharp))
             kit.switch(mut b, kit.Switch { label: c.t(lang.pictures.LIVE_SOUND), hint: c.t(lang.pictures.SOUND_HINT), on: wants_sound(c) }, Msg.Scene(.LiveSound))
+            live_hears(c, mut b)
         }
     }
     kit.group(mut b, kit.Group { title: c.t(lang.pictures.WATCHING), here: true, saved: c.is_done(SEEN) }) { mut b =>

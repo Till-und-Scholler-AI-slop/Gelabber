@@ -19,6 +19,8 @@ pub struct Calls {
     setup: CallSetup = CallSetup {}
     sounds: CallSounds = CallSounds {}
     devices: CallDevices = CallDevices {}
+    /// The sound of the system could not be read for the echo, when the devices were opened last.
+    deaf_echo: bool = false
     /// What just happened to the microphone of the call. `app.calls` takes it.
     plug: Option<Plug> = .None
     /// The levels, while the person looks at them.
@@ -218,6 +220,7 @@ fn Calls.hear(mut c: Calls, t: CallTold) {
         }
         c.devices = devices.clone()
     }
+    if t is .Refused { all_echo, .. } { c.deaf_echo = all_echo }
     if t is .Gauge { gauge } && c.trial.is_some() { c.trial = .Some(gauge) }
     c.pictures.hear(t)
     let .Some(h) = std.mem.replace(mut c.here, .None) else { return }
@@ -262,7 +265,7 @@ fn Calls.hear(mut c: Calls, t: CallTold) {
         .Pictures { flows } => h.flows = .Some(flows.clone())
         // The numbers of an old Live are not those of the next.
         .Live { shows, .. } => { if shows is .None { h.flows = .None } }
-        .Ended { .. } | .Devices { .. } | .Gauge { .. } | .NeedsTicket | .Returned | .Camera { .. } | .Cameras { .. } | .Screens { .. } | .Seen { .. } => {}
+        .Ended { .. } | .Devices { .. } | .Gauge { .. } | .NeedsTicket | .Returned | .Camera { .. } | .Cameras { .. } | .Screens { .. } | .Seen { .. } | .Refused { .. } => {}
     }
     c.here = .Some(move h)
 }
