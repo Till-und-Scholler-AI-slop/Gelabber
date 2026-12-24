@@ -87,7 +87,7 @@ test "VOX-172 VOX-178 a line that is behind gets the small size, then nothing, a
 test "a Live ends for everybody when the right to it is taken back, and its sound with it" {
     let s = stage()
     let a = s.joins(1, model.Call.Rights {})
-    let _ = s.joins(2, model.Call.Rights {})
+    let b = s.joins(2, model.Call.Rights {})
     let _ = s.joins(3, model.Call.Rights {})
     s.says(main_of(1), .Share { source: .Live, offer: .Some(HD) })
     s.says(main_of(2), .Want { seat: a, source: .Live, size: .Large })
@@ -98,7 +98,7 @@ test "a Live ends for everybody when the right to it is taken back, and its soun
     s.r.change(person_seat(1).id, model.Call.Rights { live: false }, s.now, mut s.out)
     assert s.sends(1, frame(a, .Live, 2, true)) == []
     assert s.sends(1, sound) == []
-    assert s.hears(main_of(3)) == [.Person(media.wire.Person { seat: a, user: person_seat(1).user })]
+    assert s.hears(main_of(3)) == [.Person(media.wire.Person { seat: b, user: person_seat(2).user }), .Person(media.wire.Person { seat: a, user: person_seat(1).user })]
     s.says(main_of(1), .Share { source: .Live, offer: .Some(HD) })
     assert s.sends(1, frame(a, .Live, 3, true)) == []
 }
@@ -198,4 +198,105 @@ test "OPS-082 VOX-178 a line that cannot carry the large size is tried ever more
     // The first time was no try.
     assert s.r.tries == 4 && s.r.tries_failed == 4 && s.r.reduced() == 1
     assert small > 1_000
+}
+
+/// Whose Lives everybody watches, as `line` heard it last.
+fn watching(s: Stage, line: Line) -> Vec<(u16, Vec<u16>)> {
+    let last: Vec<(u16, Vec<u16>)> = []
+    for m in s.hears(line) {
+        let .Person(p) = m else { continue }
+        last.retain { x => x.0 != p.seat }
+        last.push((p.seat, p.watches.clone()))
+    }
+    last
+}
+
+test "VOX-103 everybody in the call hears who watches a Live, and nobody hears who looks at a camera" {
+    let s = stage()
+    let a = s.joins(1, model.Call.Rights {})
+    let b = s.joins(2, model.Call.Rights {})
+    let _ = s.joins(3, model.Call.Rights {})
+    s.says(main_of(1), .Share { source: .Live, offer: .Some(HD) })
+    s.says(main_of(1), .Share { source: .Camera, offer: .Some(HD) })
+    s.out.clear()
+    s.says(main_of(2), .Want { seat: a, source: .Camera, size: .Large })
+    assert watching(s, main_of(1)).is_empty()
+    s.says(main_of(2), .Want { seat: a, source: .Live, size: .Small })
+    assert watching(s, main_of(1)) == [(b, [a])] && watching(s, main_of(3)) == [(b, [a])]
+    s.out.clear()
+    // Another size is no news.
+    s.says(main_of(2), .Want { seat: a, source: .Live, size: .Large })
+    assert watching(s, main_of(1)).is_empty()
+    let _ = s.joins(4, model.Call.Rights {})
+    let told: Vec<u16> = []
+    for m in s.hears(main_of(4)) { if m is .Welcome { people, .. } { for p in people { if p.seat == b { told = p.watches.clone() } } } }
+    assert told == [a]
+    s.out.clear()
+    s.says(main_of(2), .Want { seat: a, source: .Live, size: .Off })
+    assert watching(s, main_of(1)) == [(b, [])]
+    s.says(main_of(2), .Want { seat: a, source: .Live, size: .Small })
+    s.out.clear()
+    s.says(main_of(1), .Share { source: .Live, offer: .None })
+    assert watching(s, main_of(3)).contains((b, []))
+}
+
+/// Two people watch the Live of the first, and the line of the second one falls behind again and again
+/// for `ns`. What the second one gets.
+fn weak(sharp: bool, keep: Option<media.wire.Keep>, ns: u64) -> Vec<media.wire.Slot> {
+    let s = stage()
+    let a = s.joins(1, model.Call.Rights {})
+    for n in 2i64..=3 { let _ = s.joins(n, model.Call.Rights {}) }
+    s.says(main_of(1), .Share { source: .Live, offer: .Some(media.wire.Offer { sharp, ..HD }) })
+    for n in 2i64..=3 { s.says(main_of(n), .Want { seat: a, source: .Live, size: .Large }) }
+    if keep is .Some(k) { s.says(main_of(2), .Prefer { seat: a, keep: k }) }
+    let got: Vec<media.wire.Slot> = []
+    let seq: u32 = 0
+    let end = s.now + ns
+    while s.now < end {
+        seq += 1
+        s.r.waits(main_of(2), .None)
+        s.passes(100 * MS)
+        for slot in [media.wire.Slot.Live, .LiveSmall] {
+            let all = s.sends(1, frame(a, slot, seq, true))
+            if all.contains(main_of(2)) {
+                got.push(slot)
+                if slot is .Live { s.r.waits(main_of(2), .Some(s.now - WAITS_MOST - MS)) }
+            }
+            // The other one has a good line and loses nothing.
+            if slot is .Live { assert all.contains(main_of(3)) }
+        }
+        let _ = s.sends(1, frame(a, .Live, seq + 1, false))
+        seq += 1
+    }
+    got
+}
+
+test "VOX-114 on a weak line a Live gets smaller, or stays sharp and leaves pictures out, as the viewer or the sender chose" {
+    let smooth = weak(false, .None, 4 * SECOND)
+    assert smooth.contains(.LiveSmall)
+    let sharp = weak(false, .Some(.Sharp), 4 * SECOND)
+    assert !sharp.contains(.LiveSmall) && sharp.len() >= 3 && sharp.len() < 20
+    // The sender chose sharp text; the viewer may want it otherwise.
+    assert !weak(true, .None, 4 * SECOND).contains(.LiveSmall)
+    assert weak(true, .Some(.Smooth), 4 * SECOND).contains(.LiveSmall)
+    // A line that never gets better has to take the small one in the end.
+    assert weak(true, .None, 60 * SECOND).contains(.LiveSmall)
+}
+
+test "VOX-126 everybody hears what holds a Live back, and it is forgotten with the Live" {
+    let s = stage()
+    let a = s.joins(1, model.Call.Rights {})
+    let _ = s.joins(2, model.Call.Rights {})
+    s.says(main_of(1), .Limited { by: .Some(.Device) })
+    s.says(main_of(1), .Share { source: .Live, offer: .Some(HD) })
+    s.out.clear()
+    s.says(main_of(1), .Limited { by: .Some(.Line) })
+    s.says(main_of(1), .Limited { by: .Some(.Line) })
+    let heard = s.hears(main_of(2))
+    assert heard.len() == 1 && heard[0] is .Person(p) && p.seat == a && p.limited == .Some(.Line)
+    s.says(main_of(1), .Share { source: .Live, offer: .None })
+    s.out.clear()
+    s.says(main_of(1), .Share { source: .Live, offer: .Some(HD) })
+    let again = s.hears(main_of(2))
+    assert again.len() == 1 && again[0] is .Person(q) && q.limited is .None
 }

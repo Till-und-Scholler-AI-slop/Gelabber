@@ -145,6 +145,24 @@ everywhere(it => {
     assert.ok((await place(page)).end < 2)
   })
 
+  it('a list of posts keeps its place when the guidelines open above it or a post moves up, and shows at its top what is new', { height: 420 }, async page => {
+    await scene(page, 'forum')
+    const post = page.getByRole('button', { name: /^Welcher Weg/ }), below = () => post.evaluate(e => e.getBoundingClientRect().top - e.closest('[role=feed]').getBoundingClientRect().top)
+    await control(page, 'Richtlinien').click()
+    assert.equal((await place(page)).top, 0)
+    await control(page, 'Richtlinien').click()
+    await list(page).evaluate(f => { f.scrollTop = 160 })
+    const was = await below()
+    await control(page, 'Richtlinien').click()
+    assert.ok(Math.abs(await below() - was) < 2)
+    await control(page, 'Richtlinien').click()
+    await list(page).evaluate(f => { f.scrollTop = 0 })
+    await other(page, 'Doch, seit gestern.')
+    const first = page.getByRole('button', { name: /^Brauchen wir einen Parkschein/ })
+    assert.equal((await place(page)).top, 0)
+    assert.ok((await first.boundingBox()).y < (await post.boundingBox()).y)
+  })
+
   it('scrolling up loads the whole history, and no row jumps', {}, async page => {
     await scene(page, 'talk-old')
     await list(page).hover()
@@ -486,6 +504,16 @@ everywhere(it => {
     assert.equal(await row.locator('.message-face').evaluate(el => el.tabIndex), -1)
     await row.locator('.message-face').click()
     await page.getByRole('complementary', { name: 'Profil' }).getByRole('heading', { name: 'Mira Lang' }).waitFor()
+  })
+
+  it('a notice is as wide as its words, and the composer below it can be pressed', {}, async page => {
+    await scene(page, 'talk')
+    await page.locator('article').last().click({ button: 'right' })
+    await page.getByRole('menuitem', { name: 'Text kopieren', exact: true }).click()
+    const notice = page.locator('.toast')
+    await notice.waitFor()
+    assert.ok(await notice.evaluate(n => n.scrollWidth <= n.clientWidth))
+    await page.locator('main textarea').last().click({ timeout: 2000 })
   })
 
   it('MSG-140 on a phone a long press on a link brings its own sheet, and opening it from there asks first', { width: 390, touch: true }, async page => {

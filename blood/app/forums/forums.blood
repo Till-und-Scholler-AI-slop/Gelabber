@@ -66,6 +66,7 @@ pub enum Msg {
     Follow(model.Id<model.Room>, bool)
     Link(model.Id<model.Room>)
     MarkRead(model.Id<model.Room>)
+    Side(app.base.Side)
     Rename(model.Id<model.Room>)
     Retag(model.Id<model.Room>)
     NewTitle { text: str }
@@ -140,6 +141,7 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
         .Back => c.up()
         .Follow(post, on) => c.ask(.Post(.Follow { post, on }))
         .Link(id) => c.to_clipboard("${c.public}${c.room_path(id, .None)}")
+        .Side(side) => c.open_side(side.clone())
         .MarkRead(id) => c.mark_read(.Room(id))
         .Rename(id) => { if c.post(id) is .Some(p) { s.change = .Some(Change { post: id, title: .Some(p.title) }) } }
         .Retag(id) => { if c.post(id) is .Some(p) { s.change = .Some(Change { post: id, tags: c.tags_of(p).map({ t => t.n }) }) } }

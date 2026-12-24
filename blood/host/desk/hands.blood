@@ -1,9 +1,19 @@
 /// What hands do beyond a click and typing: the arrow keys in groups, sliders, edges, dragging.
 namespace host.desk
 
-/// Something that is being dragged: the name of `view.More.Drag`, where it was taken, where it is, and
-/// where it would land.
-pub struct Held { id: u32, name: str, dx: f32, dy: f32, x: f32, y: f32, goal: Option<(u32, view.Beside)> = .None }
+/// How something is dragged.
+@derive(Eq, Show)
+pub enum Hold {
+    /// By the name of `view.More.Drag`, to a place that takes it.
+    Name(str)
+    /// Into a corner of the pane around it.
+    Corner
+    /// An enlarged picture moves in its box.
+    Picture
+}
+
+/// Something that is being dragged: where it was taken, where it is, and where it would land.
+pub struct Held { id: u32, by: Hold, dx: f32, dy: f32, x: f32, y: f32, x0: f32, y0: f32, goal: Option<(u32, view.Beside)> = .None }
 
 fn Desk.menu_items(d: Desk, root: view.Node) -> Vec<u32> {
     let out: Vec<u32> = []
@@ -174,49 +184,74 @@ fn Desk.slid(mut d: Desk, mut a: app.shell.App, now: i64, id: u32) {
     if value is .Some(v) { d.does(mut a, now, id, .Settle, "$v") }
 }
 
-/// The nearest node around `id` that can be dragged, with its name.
-fn dragged(root: view.Node, id: u32) -> Option<(u32, str)> {
+/// The nearest node around `id` that can be dragged.
+fn dragged(root: view.Node, id: u32) -> Option<(u32, Hold)> {
     let way: Vec<u32> = []
     let _ = trail(root, id, mut way)
-    let hit: Option<(u32, str)> = .None
-    for up in way { if root.at(up) is .Some(n) { for m in n.more { if m is .Drag { name } { hit = .Some((up, name.clone())) } } } }
+    let hit: Option<(u32, Hold)> = .None
+    for up in way {
+        let .Some(n) = root.at(up) else { continue }
+        for m in n.more { if m is .Drag { name } { hit = .Some((up, .Name(name.clone()))) } }
+        if n.hears(.Corner) { hit = .Some((up, .Corner)) }
+        if n.hears(.Pan) && n.zoom() is .Some((percent, _, _)) && percent > 100 { hit = .Some((up, .Picture)) }
+    }
     hit
+}
+
+/// How far a view is from its place while a hand carries it to a corner.
+fn Desk.pulled(d: Desk, n: view.Node, r: ui.Rect) -> (f32, f32) {
+    let .Some(h) = d.held else { return (0.0, 0.0) }
+    if h.id != n.id || !(h.by is .Corner) { return (0.0, 0.0) }
+    (std.num.max<f32>(h.x - h.dx - h.x0, -r.x), std.num.max<f32>(h.y - h.dy - h.y0, -r.y))
 }
 
 /// How far a hand may shake while it clicks.
 const SHAKE: f32 = 4.0
 
-fn Desk.drag(mut d: Desk, a: app.shell.App, id: u32, x: f32, y: f32) {
+fn Desk.drag(mut d: Desk, mut a: app.shell.App, now: i64, id: u32, x: f32, y: f32) {
     if d.held is .None {
         let .Some((x0, y0)) = d.grab else { return }
         if std.f32.abs(x - x0) < SHAKE && std.f32.abs(y - y0) < SHAKE { return }
-        let .Some((from, name)) = dragged(a.screen.root, id) else { return }
+        let .Some((from, by)) = dragged(a.screen.root, id) else { return }
         let r = d.rect_of(a.screen.root, from) ?? ui.Rect.zero()
-        d.held = .Some(Held { id: from, name, dx: x - r.x, dy: y - r.y, x, y })
+        d.held = .Some(Held { id: from, by, dx: x0 - r.x, dy: y0 - r.y, x: x0, y: y0, x0: r.x, y0: r.y })
         d.tip = 0
     }
     let h = std.mem.replace(mut d.held, .None)
-    if move h is .Some(now) {
-        now.x = x
-        now.y = y
-        now.goal = d.goal_at(a.screen.root, now.id, now.name, x, y)
-        d.held = .Some(move now)
-    }
+    let .Some(held) = move h else { return }
+    let (was_x, was_y) = (held.x, held.y)
+    held.x = x
+    held.y = y
+    if held.by is .Picture && d.rect_of(a.screen.root, held.id) is .Some(r) { d.does(mut a, now, held.id, .Pan, "${parts(x - was_x, r.w)} ${parts(y - was_y, r.h)}") }
+    let named = held.by is .Name(_)
+    if held.by is .Name(name) { held.goal = d.goal_at(a.screen.root, held.id, name, x, y) }
+    d.held = .Some(move held)
     // Near the edge of a pane the pane moves along.
-    if d.pane_at(a.screen.root, x, y) is .Some((pane, r)) { if y < r.y + 24.0 { d.scroll(a, pane, -12.0) } else if y > r.y + r.h - 24.0 { d.scroll(a, pane, 12.0) } }
+    if named && d.pane_at(a.screen.root, x, y) is .Some((pane, r)) { if y < r.y + 24.0 { d.scroll(a, pane, -12.0) } else if y > r.y + r.h - 24.0 { d.scroll(a, pane, 12.0) } }
 }
 
 /// Lets go. What never moved away from its place was clicked.
 fn Desk.drop(mut d: Desk, mut a: app.shell.App, now: i64, id: u32) {
     let grab = std.mem.replace(mut d.grab, .None)
     let h = std.mem.replace(mut d.held, .None)
-    if h is .None {
+    let .Some(done) = move h else {
         if grab.is_some() { d.press(mut a, now, id) }
         return
     }
-    if move h is .Some(done) && done.goal is .Some((id, at)) {
-        let _ = a.act(now, id, .Drop, "${done.name} ${match at { .Before => "before", .After => "after", .Into => "into" }}")
-    }
+    if done.by is .Corner { return d.corner(mut a, now, done) }
+    let .Name(name) = done.by else { return }
+    if done.goal is .Some((goal, at)) { let _ = a.act(now, goal, .Drop, "$name ${match at { .Before => "before", .After => "after", .Into => "into" }}") }
+}
+
+/// Into the corner of the pane that the middle of the view is nearest to.
+fn Desk.corner(mut d: Desk, mut a: app.shell.App, now: i64, h: Held) {
+    let .Some(r) = d.rect_of(a.screen.root, h.id) else { return }
+    let way: Vec<u32> = []
+    let _ = trail(a.screen.root, h.id, mut way)
+    if way.len() < 2 { return }
+    let .Some(pane) = d.rect_of(a.screen.root, way[way.len() - 2]) else { return }
+    let (x, y) = (h.x - h.dx + r.w / 2.0, h.y - h.dy + r.h / 2.0)
+    let _ = a.act(now, h.id, .Corner, "${if y < pane.y + pane.h / 2.0 { "Top" } else { "Bottom" }}${if x < pane.x + pane.w / 2.0 { "Left" } else { "Right" }}")
 }
 
 /// Where it would land: the innermost node under the pointer that takes this kind.

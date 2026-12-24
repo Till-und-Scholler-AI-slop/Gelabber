@@ -23,7 +23,7 @@ priv fn segments(b: [u8]) -> Vec<Seg> fails { Odd } {
         if mark == 0x01 || (mark >= 0xD0 && mark <= 0xD7) { continue }
         if mark == 0 || mark == 0xD8 { fail Odd {} }
         let n = big(b, at, 2)?
-        if n < 2 { fail Odd {} }
+        if n < 2 || out.len() == PARTS_MOST { fail Odd {} }
         let _ = part(b, at, n)?
         let body = at + 2
         at += n
@@ -113,6 +113,7 @@ priv fn webp_chunks(b: [u8]) -> Vec<Chunk> fails { Odd } {
     while at + 8 <= last {
         let n = little(b, at + 4, 4)?
         let _ = part(b, at + 8, n)?
+        if out.len() == PARTS_MOST { fail Odd {} }
         let to = at + 8 + n + (n & 1)
         out.push(Chunk { name: at, body: at + 8, end: at + 8 + n, to: std.num.min(to, b.len()) })
         at = to

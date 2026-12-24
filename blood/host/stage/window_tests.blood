@@ -459,3 +459,26 @@ test "MSG-092 the arrows go through the list of emoji by rows and columns, and S
 
 /// The emoji in the open list that has the focus.
 fn Win.cell(t: Win) -> str { match t.s.play.app.screen.root.at(t.s.desk.focus) { .Some(n) => if n.look == "emoji-cell" { n.words() } else { "" }, .None => "" } }
+
+/// How far below the top of the list of posts the row of this one begins.
+fn Win.post_at(t: Win, title: str) -> f32 {
+    let list = t.find("group", "Beiträge") ?? ui.Rect.zero()
+    for n in t.seen() { if n.role == "button" && n.label.starts_with(title) { return n.at.y - list.y } }
+    -9999.0
+}
+
+test "a list of posts keeps its place when the guidelines open above it, and shows at its top what is new" {
+    let t = win("forum", 1280.0, 420.0)
+    t.wheel(600.0, 300.0, 160.0)
+    let was = t.post_at("Hat jemand")
+    t.click("button", "Richtlinien")
+    assert std.f32.abs(t.post_at("Hat jemand") - was) < 1.0
+    t.click("button", "Richtlinien")
+    t.wheel(600.0, 300.0, -900.0)
+    let s = t.s.play.fake.posts.clone()
+    let mira = t.s.play.fake.people[1].user.id
+    for p in s { if p.title.starts_with("Brauchen") { let _ = t.s.play.fake.write(mira, p.room, "Doch, seit gestern.") } }
+    t.tell(.Out { id: t.s.list() })
+    t.tell(.Pages { id: t.s.list(), n: 0 })
+    assert t.post_at("Was wir mitnehmen") >= 0.0 && t.post_at("Brauchen wir") > t.post_at("Was wir mitnehmen") && t.post_at("Brauchen wir") < t.post_at("Hat jemand")
+}

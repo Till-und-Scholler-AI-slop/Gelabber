@@ -11,10 +11,12 @@ pub fn draw_bar(c: app.base.Core, p: model.Post, mut b: view.Build<Msg>) {
         kit.icon(mut b, "next", 16)
     }
     b.words(.Heading, "bar-title", c.post_title(p))
-    if p.closed { if phone { kit.icon(mut b, "lock", 16) } else { kit.chip(mut b, c.t(lang.forums.CLOSED)) } }
+    if p.closed { kit.icon(mut b, "lock", 16) }
     if !phone {
         let on = c.is_followed(p.room)
-        kit.button(mut b, kit.Button { label: c.t(if on { lang.forums.UNFOLLOW } else { lang.forums.FOLLOW }), word: c.t(if on { lang.forums.FOLLOWING } else { lang.forums.FOLLOW }), why: c.t(lang.forums.FOLLOW_TEXT), small: true, icon: if on { "check" } else { "bell" } }, Msg.Follow(p.room, !on))
+        let label = c.t(if on { lang.forums.UNFOLLOW } else { lang.forums.FOLLOW })
+        // Beside an open pane the title needs the room.
+        if c.page_width() < 800 { kit.button(mut b, kit.Button { label, why: c.t(lang.forums.FOLLOW_TEXT), tone: .Bare, icon: "bell", words: false, flags: if on { view.SELECTED } else { 0 } }, Msg.Follow(p.room, !on)) } else { kit.button(mut b, kit.Button { label, word: c.t(if on { lang.forums.FOLLOWING } else { lang.forums.FOLLOW }), why: c.t(lang.forums.FOLLOW_TEXT), small: true, icon: if on { "check" } else { "bell" } }, Msg.Follow(p.room, !on)) }
     }
     kit.menu_button(mut b, kit.Button { label: c.t(lang.forums.ACTIONS), tone: .Bare, icon: "more", words: false }, menu_key(p.room)) { mut b => rows(c, p, mut b) }
 }
@@ -28,6 +30,11 @@ fn rows(c: app.base.Core, p: model.Post, mut b: view.Build<Msg>) {
     if c.unread.contains(id) { kit.menu_item(mut b, "check", c.t(lang.notify.MARK_READ), false, Msg.MarkRead(id)) }
     kit.menu_item(mut b, if on { "bell-off" } else { "bell" }, c.t(if on { lang.forums.UNFOLLOW } else { lang.forums.FOLLOW }), false, Msg.Follow(id, !on))
     kit.menu_item(mut b, "link", c.t(lang.forums.COPY_LINK), false, Msg.Link(id))
+    // The header of a phone has no room for these two.
+    if c.shape is .Phone && c.room == .Some(id) {
+        kit.menu_item(mut b, "pin", c.t(lang.messages.PINS), false, Msg.Side(.Pins))
+        kit.menu_item(mut b, "file", c.t(lang.files.SHOW_ALL), false, Msg.Side(.Files))
+    }
     let tags = c.room_at(p.forum) is .Some(f) && !f.tags.all.is_empty() && c.may(id, .TagPost { yours: mine })
     let names = c.may(id, .RenamePost { yours: mine })
     let pins = c.may(id, .Pin)
@@ -62,7 +69,7 @@ pub fn draw_turns(s: State, c: app.base.Core, p: model.Post, mut b: view.Build<M
     let n = p.files.len()
     if n < 2 { return }
     b.enter(view.Node { kind: .Group, look: "post-turns", label: c.t(lang.forums.FILES) })
-    kit.button(mut b, kit.Button { label: c.t(lang.forums.FILE_BEFORE), tone: .Bare, icon: "back", words: false }, Msg.Turn(-1))
+    kit.button(mut b, kit.Button { label: c.t(lang.forums.FILE_BEFORE), tone: .Bare, icon: "previous", words: false }, Msg.Turn(-1))
     b.words(.Status, "post-small", "${std.num.min(s.at, n - 1) + 1} / $n")
     kit.button(mut b, kit.Button { label: c.t(lang.forums.FILE_NEXT), tone: .Bare, icon: "next", words: false }, Msg.Turn(1))
     b.leave()
@@ -78,7 +85,7 @@ pub fn draw_layers(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
         let on = b.on(.Submit, Msg.Store)
         b.enter(view.Node { kind: .Form, look: "form", on: [on] })
         if x.title is .Some(t) { kit.field(mut b, kit.Field { label: c.t(if is_gallery(c, p.forum) { lang.forums.TITLE_FREE } else { lang.forums.TITLE }), value: t.clone(), limit: model.POST_TITLE_MOST, flags: view.AUTOFOCUS, error: error.clone() }, Msg.NewTitle { text: "" }) } else {
-            if c.room_at(p.forum) is .Some(f) { chips(c, f, x.tags, lang.forums.TAGS, mut b) { n => Msg.NewTag(n) } }
+            if c.room_at(p.forum) is .Some(f) { b.el(.Col, "forum-chips-in") { mut b => chips(c, f, x.tags, lang.forums.TAGS, mut b) { n => Msg.NewTag(n) } } }
             if error is .Some(e) { b.words(.Alert, "field-error", e) }
         }
         kit.dialog_end(mut b, phone, c.t(lang.CANCEL), Msg.Shut, kit.Button { label: c.t(lang.SAVE), tone: .Main, flags: view.SENDS | (if x.busy { view.BUSY } else { 0 }) }, Msg.Store)

@@ -243,6 +243,9 @@ export class Call {
     if (canvas) { const c = canvas.transferControlToOffscreen(); this.send("Canvas", { seat, source, canvas: c }, [c]); }
   }
 
+  // What the Live of `seat` gives up first on a weak line: "AsSent", "Sharp" or "Smooth".
+  prefer(seat, keep) { this.wish({ Prefer: { seat, keep } }); }
+
   // ---- the rest ----
 
   set({ muted, deafened }) { this.wish({ Set: { muted, deafened } }); }

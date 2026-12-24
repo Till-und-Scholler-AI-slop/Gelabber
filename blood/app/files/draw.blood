@@ -62,7 +62,7 @@ pub fn draw(s: State, c: app.base.Core, m: model.Message, mut b: view.Build<Msg>
         let menu = view.mix(key_of(f), 0x3e4) | 1
         let around = b.opens(.Context, menu)
         b.enter(view.Node { kind: .Col, look: "files-one", key: view.mix(key_of(f), 0x3e5) | 1, on: [around] })
-        file(s, c, f, mut b)
+        file(s, c, f, .Some(menu), mut b)
         file_menu(c, f, m, menu, mut b)
         b.leave()
     }
@@ -72,7 +72,7 @@ pub fn draw(s: State, c: app.base.Core, m: model.Message, mut b: view.Build<Msg>
 /// One file of a message as large as this frame allows, for a page that shows them one at a time.
 pub fn draw_large(s: State, c: app.base.Core, m: model.Message, n: u64, most_w: i64, most_h: i64, mut b: view.Build<Msg>) {
     let f = m.files[n].clone()
-    if !is_picture(f) { return file(s, c, f, mut b) }
+    if !is_picture(f) { return file(s, c, f, .None, mut b) }
     let (w, h) = fit(f, most_w, most_h)
     picture(s, c, m, n, w, h, 0, mut b)
 }
@@ -152,7 +152,8 @@ fn cover(c: app.base.Core, key: u64, w: u32, h: u32, mut b: view.Build<Msg>) {
     b.leave()
 }
 
-fn file(s: State, c: app.base.Core, f: model.File, mut b: view.Build<Msg>) {
+/// A file that is no picture. `menu` is the key of its menu, where it has one.
+fn file(s: State, c: app.base.Core, f: model.File, menu: Option<u64>, mut b: view.Build<Msg>) {
     let size = lang.size(c.language, f.size)
     if f.spoiler && !is_open(s, key_of(f)) {
         cover(c, key_of(f), 320, 64, mut b)
@@ -172,7 +173,10 @@ fn file(s: State, c: app.base.Core, f: model.File, mut b: view.Build<Msg>) {
         return
     }
     if c.desk is .None {
-        b.enter(view.Node { kind: .Link, look: "files-card", key: key_of(f), label: "${f.name}, $size", href: address(f, 9) })
+        // A browser shows its own menu on a link that has none.
+        let on: Vec<view.On> = []
+        if menu is .Some(key) { on.push(b.opens(.Context, key)) }
+        b.enter(view.Node { kind: .Link, look: "files-card", key: key_of(f), label: "${f.name}, $size", href: address(f, 9), on: move on })
         card_words(f, size, mut b)
         kit.icon(mut b, "download", 20)
         b.leave()

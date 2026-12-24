@@ -107,7 +107,10 @@ fn conversation(s: State, mut b: view.Build<Msg>) {
     }
     line(mut b)
     if room.server.is_some() && room.kind is .Text && !room.topic.is_empty() && c.veil(id) is .None { b.part({ move x => Msg.Servers(move x) }) { mut b => app.servers.draw_topic(c, room, mut b) } }
-    if c.shape is .Phone { airing(s, mut b) }
+    if c.shape is .Phone {
+        airing(s, mut b)
+        float(s, mut b)
+    }
     notices(s, mut b)
     if !(c.veil(id) is .None) {
         b.part({ move x => Msg.Servers(move x) }) { mut b => app.servers.draw_veil(c, id, mut b) }
@@ -229,8 +232,8 @@ fn airing(s: State, mut b: view.Build<Msg>) { b.part({ move x => Msg.Calls(move 
 /// The buttons in the header of a conversation, from left to right. Each opens or closes a side pane.
 fn room_tools(s: State, mut b: view.Build<Msg>) {
     if !(s.core.shape is .Phone) { airing(s, mut b) }
-    // A forum has no messages of its own to pin or to list files from.
-    if !(s.core.room is .Some(id) && s.core.is_forum(id)) {
+    // A forum has no messages of its own to pin or to list files from. On a phone a post has both in its menu.
+    if !(s.core.room is .Some(id) && (s.core.is_forum(id) || s.core.shape is .Phone && s.core.post(id).is_some())) {
         b.part({ move x => Msg.Messages(move x) }) { mut b => app.messages.draw_actions(s.messages, s.core, mut b) }
         b.part({ move x => Msg.Messages(.Files(move x)) }) { mut b => app.files.draw_pane_button(s.core, mut b) }
     }
@@ -281,7 +284,10 @@ fn side_body(s: State, mut b: view.Build<Msg>) {
     match c.side ?? app.base.Side.Members {
         .Members if c.server.is_none() => b.part({ move x => Msg.Talks(move x) }) { mut b => app.talks.draw_members(c, mut b) }
         .Members => b.part({ move x => Msg.Servers(move x) }) { mut b => app.servers.draw_people(c, mut b) }
-        .Profile(id) => b.part({ move x => Msg.People(move x) }) { mut b => app.people.draw_profile(s.people, c, id, mut b) }
+        .Profile(id) => {
+            b.part({ move x => Msg.Calls(move x) }) { mut b => app.calls.draw_watch(c, id, "side-watch", mut b) }
+            b.part({ move x => Msg.People(move x) }) { mut b => app.people.draw_profile(s.people, c, id, mut b) }
+        }
         .Pins => b.part({ move x => Msg.Messages(move x) }) { mut b => app.messages.draw_pins(s.messages, c, mut b) }
         .Files => b.part({ move x => Msg.Messages(.Files(move x)) }) { mut b => app.files.draw_pane(s.messages.files, c, mut b) }
         .Inbox => b.part({ move x => Msg.Notify(move x) }) { mut b => app.notify.draw_inbox(s.notify, c, mut b) }

@@ -47,7 +47,7 @@ fn may_open(c: app.base.Core, forum: model.Id<model.Room>) -> bool { c.may(forum
 fn top(s: State, c: app.base.Core, forum: model.Room, p: Page, mut b: view.Build<Msg>) {
     b.enter(view.Node { kind: .Col, look: "forum-top", key: 1 })
     b.el(.Row, "forum-tools") { mut b =>
-        if !forum.topic.trim().is_empty() { kit.button(mut b, kit.Button { label: c.t(lang.forums.GUIDELINES), icon: "info", flags: if p.guide { view.EXPANDED | view.SELECTED } else { 0 } }, Msg.Guide) }
+        if !forum.topic.trim().is_empty() { kit.button(mut b, kit.Button { label: c.t(lang.forums.GUIDELINES), icon: "info", words: !(c.shape is .Phone), flags: if p.guide { view.EXPANDED | view.SELECTED } else { 0 } }, Msg.Guide) }
         let sort = sort_of(c)
         kit.menu_button(mut b, kit.Button { label: c.t(match sort { .Active => lang.forums.BY_ACTIVITY, .Newest => lang.forums.BY_AGE }), icon: "chevron", tone: .Bare }, view.key_of("forum-sort")) { mut b =>
             kit.menu_row(mut b, kit.Item { label: c.t(lang.forums.BY_ACTIVITY), on: .Some(sort is .Active), one_of: true, key: 1 }, Msg.Sort(.Active))
@@ -177,16 +177,21 @@ fn row(c: app.base.Core, p: model.Post, mut b: view.Build<Msg>) {
         b.el(.Row, "post-by") { mut b =>
             kit.face(mut b, c.face(p.author, 20))
             b.words(.Para, "post-author", c.person(p.author))
-            kit.icon(mut b, "chat", 14)
-            b.words(.Para, "post-small", lang.forums.replies(c.language, p.replies))
-            kit.icon(mut b, "clock", 14)
-            b.words(.Para, "post-small", c.soon(p.active_ms))
+            fact("chat", lang.forums.replies(c.language, p.replies), mut b)
+            fact("clock", c.soon(p.active_ms), mut b)
         }
     }
     if !hidden && front(p) is .Some(f) { small(c, p, f, 84, 84, mut b) }
     b.leave()
     menu_layer(c, p, mut b)
     b.leave()
+}
+
+fn fact(icon: str, text: str, mut b: view.Build<Msg>) {
+    b.el(.Row, "post-fact") { mut b =>
+        kit.icon(mut b, icon, 14)
+        b.words(.Para, "post-small", text)
+    }
 }
 
 fn small(c: app.base.Core, p: model.Post, f: model.File, w: u32, h: u32, mut b: view.Build<Msg>) {
