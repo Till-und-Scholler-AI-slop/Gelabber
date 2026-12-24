@@ -339,6 +339,52 @@ test "APP-289 a file under a message opens in the system's program and can still
     assert t.p.has("Herunterladen: Packliste für das Wochenende.pdf")
 }
 
+test "APP-249 the browser installs the page as an app, or says how it is done there" {
+    let p = browser("mac", [])
+    let good = app.base.Web { engine: .Chromium, secure: true }
+    p.tell(.Went { path: "/settings/app" })
+    p.tell(.Web(app.base.Web { can_ask: true, ..good.clone() }))
+    p.press("App installieren")
+    assert p.fake.done.contains(app.base.Fx.ToSystem)
+    p.tell(.Web(app.base.Web { asked: .Open, ..good.clone() }))
+    let button = p.app.screen.root.at(p.control("App installieren"))
+    assert button is .Some(n) && n.has(view.BUSY)
+    p.tell(.Web(app.base.Web { asked: .No, ..good.clone() }))
+    assert p.says("Du hast die Installation abgebrochen.") && !p.has("App installieren") && p.says("rechts in der Adressleiste")
+    p.tell(.Web(app.base.Web { asked: .Yes, ..good.clone() }))
+    assert p.says("Dein Browser richtet die App ein.")
+    p.tell(.Web(app.base.Web { installed: true, ..good.clone() }))
+    assert p.says("auf diesem Gerät als App installiert") && !p.says("Adressleiste")
+    p.tell(.Web(app.base.Web { engine: .Chromium }))
+    assert p.says("Zum Installieren braucht es HTTPS.") && !p.says("Adressleiste")
+    // Each browser has a way of its own.
+    for (engine, text) in [(app.base.Engine.Safari, "Zum Dock hinzufügen"), (app.base.Engine.Firefox, "Firefox kann hier keine"), (app.base.Engine.Other, "zum Beispiel in Chrome oder Edge")] {
+        p.tell(.Web(app.base.Web { engine, ..good.clone() }))
+        assert p.says(text)
+    }
+    p.tell(.Web(app.base.Web { engine: .Other, ios: true, ..good.clone() }))
+    assert p.says("1. Öffne Gelabber in Safari.") && p.says("2. Tippe auf „Teilen“")
+}
+
+test "the page to sign in tells of the app where it helps, and never in the app itself" {
+    let s = sample()
+    s.fake.me = .None
+    let p = Play.start(std.mem.replace(mut s.fake, app.fake.Fake.new(NOW)), app.base.Begin { system: "linux", browser: true, ..begin_wide() })
+    let title = "Gelabber als App installieren"
+    assert !p.has(title)
+    p.tell(.Web(app.base.Web { engine: .Chromium, secure: true }))
+    assert !p.has(title)
+    p.tell(.Web(app.base.Web { engine: .Chromium, secure: true, can_ask: true }))
+    p.press(title)
+    p.press("App installieren")
+    assert p.fake.done.contains(app.base.Fx.ToSystem)
+    p.tell(.Web(app.base.Web { engine: .Chromium, secure: true, installed: true, alone: true }))
+    p.press("Schließen")
+    assert !p.has(title)
+    p.tell(.Web(app.base.Web { engine: .Safari, ios: true, secure: true }))
+    assert p.has(title)
+}
+
 test "APP-287 the picker of the window goes through folders, takes a typed path and says when there is no file" {
     let t = seat(facts())
     let home: app.base.Looked = .Folder { path: "/home/x", up: .Some("/home"), entries: [app.base.FolderEntry { name: "Pictures", size: .None }, app.base.FolderEntry { name: "a.png", size: .Some(2048) }], more: false }

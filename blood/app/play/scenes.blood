@@ -17,6 +17,8 @@ pub fn scenes() -> Vec<str> {
     [
         "sign-in"
         "sign-in-wrong"
+        "sign-in-app"
+        "sign-in-install"
         "register"
         "account"
         "sign-in-full"
@@ -97,6 +99,8 @@ pub fn scenes() -> Vec<str> {
         "no-answer"
         "too-old"
         "restored"
+        "install"
+        "about"
         "parts"
         "parts-menu"
         "parts-select"
@@ -182,6 +186,8 @@ priv fn address(name: str, entry: i64) -> str {
         "settings-list" => "/settings"
         "settings-notify" => "/settings/notifications"
         "app" | "app-update" | "app-offer" => "/settings/app"
+        "install" => "/settings/app"
+        "about" => "/settings/about"
         "feedback" | "feedback-thread" => "/settings/feedback"
         "official" => "/d/operator"
         "operator" => "/operator/overview"
@@ -217,7 +223,25 @@ priv fn address(name: str, entry: i64) -> str {
 pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
     let s = sample()
     if !b.dark { s.fake.look.active = "light" }
-    let outside: Vec<str> = ["sign-in", "sign-in-wrong", "register", "sign-in-full", "register-full", "mailed", "second", "device-code", "names", "leaving", "blocked", "forgot", "reset", "verify", "old-link"]
+    let outside: Vec<str> = [
+        "sign-in"
+        "sign-in-wrong"
+        "sign-in-app"
+        "sign-in-install"
+        "register"
+        "sign-in-full"
+        "register-full"
+        "mailed"
+        "second"
+        "device-code"
+        "names"
+        "leaving"
+        "blocked"
+        "forgot"
+        "reset"
+        "verify"
+        "old-link"
+    ]
     if outside.contains(name) { s.fake.me = .None }
     if name == "sign-in" || name == "sign-in-wrong" || name == "register" { s.fake.door.here.clear() }
     s.fake.door_says = said_first(name)
@@ -391,6 +415,7 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
         "account" => [.Press { name: "Dein Konto" }]
         "office-disable" => [.Press { name: "Konto sperren" }]
         "office-delete" => [.Press { name: "Konto löschen" }]
+        "sign-in-install" => [.Press { name: "Gelabber als App installieren" }]
         _ => []
     }
     let on_lists: Vec<str> = [
@@ -498,6 +523,9 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
         }
         if name == "app-update" { p.tell(.Desk(.Update(.Newest { version: "0.35.0", page: "https://example.org", installs: false }))) }
     }
+    if name == "sign-in-app" || name == "sign-in-install" || name == "install" {
+        p.tell(.Web(app.base.Web { engine: if phone { .Safari } else { .Chromium }, ios: phone, secure: true, can_ask: !phone }))
+    }
     if name == "no-answer" {
         let t = sample()
         t.fake.up = false
@@ -576,6 +604,6 @@ fn strange_icons(n: view.Node) -> Vec<str> {
 }
 
 fn gather_strange(n: view.Node, mut out: Vec<str>) {
-    if n.kind is .Icon && kit.icon_path(n.text).is_none() { out.push(n.text.clone()) }
+    if n.kind is .Icon && !kit.has_icon(n.text) { out.push(n.text.clone()) }
     for k in n.kids { gather_strange(k, mut out) }
 }

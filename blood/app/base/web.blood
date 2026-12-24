@@ -1,0 +1,34 @@
+/// What a client has in a browser and not in a program of its own: it can become an app of the system.
+/// The host tells with `Input.Web`, and `app.desktop` says how.
+namespace app.base
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum Engine {
+    /// Chrome, Edge and their kin: an icon in the address bar.
+    Chromium
+    /// On a Mac: "Add to Dock".
+    Safari
+    Firefox
+    Other
+}
+
+/// What became of the browser's question.
+@derive(Copy, Eq, Show, std.Json)
+pub enum Installing { Not, Open, Yes, No, Failed }
+
+/// Told at the start and whenever something of it changes.
+@derive(Eq, Show, std.Json)
+pub struct Web {
+    engine: Engine = .Other
+    /// An iPhone or iPad, where only the person can do it.
+    ios: bool = false
+    /// Browsers only take what came over HTTPS.
+    secure: bool = false
+    /// The app is there: this window belongs to it, or it was set up a moment ago.
+    installed: bool = false
+    /// This window belongs to the app.
+    alone: bool = false
+    /// The browser lets the page open its question.
+    can_ask: bool = false
+    asked: Installing = .Not
+}

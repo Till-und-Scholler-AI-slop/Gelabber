@@ -205,6 +205,9 @@ fn editor(s: State, e: Edit, c: app.base.Core, mut b: view.Build<Msg>) {
 }
 
 pub fn looks() -> Vec<kit.Look> { [
+    kit.Look { name: "about-text", is: kit.Style { w: .Fill, text: .Body, ink: .Text } }
+    kit.Look { name: "about-row", is: kit.Style { row: true, wrap: true, w: .Fill, gap: 12, align: .Center } }
+    kit.Look { name: "about-link", is: kit.Style { ink: .AccentText, text: .Label, pad: kit.sides(4, 4) } }
     kit.Look { name: "keys-row", is: kit.Style { row: true, w: .Fill, min_h: 32, gap: 16, align: .Center } }
     kit.Look { name: "keys-key", is: kit.Style { pad: kit.sides(8, 2), radius: .Sm, bg: .Field, text: .Small, ink: .Text } }
     kit.Look { name: "theme-chips", is: kit.Style { row: true, wrap: true, w: .Fill, gap: 8, align: .Center } }

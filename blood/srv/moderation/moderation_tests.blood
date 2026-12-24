@@ -104,7 +104,9 @@ test "SRV-176 a moderator removes a member below them, with a reason for the log
         assert (try ask(mut s, rafi, .Remove { server, users: [rafi.user], reason: "" })) == .Err(.Denied(.Oneself))
         assert (try ask(mut s, rafi, .Remove { server, users: [eva.user], reason: "x".repeat(501) })) == .Err(.Bad { field: .Reason, why: .Long })
         assert ask(mut s, rafi, remove)? == .Member(.Spared([]))
-        assert !srv.live.is_member(s.world, eva.user, server) && s.heard(eva)? == [.Server(.Left(server))]
+        let told = s.heard(eva)?
+        assert !srv.live.is_member(s.world, eva.user, server) && told.len() == 2 && told[0] == .Server(.Left(server))
+        assert told[1] is .Server(.PutOut { server: from, name, banned: false }) && from == server && !name.is_empty()
         assert s.heard(till)? == [.Server(.Gone { server, user: eva.user })]
         let entry = log(s)?[0].clone()
         assert entry.action == .MemberRemoved && entry.reason == "Spam" && entry.user == .Some(eva.user) && entry.by == rafi.user

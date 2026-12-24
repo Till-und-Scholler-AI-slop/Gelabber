@@ -1,17 +1,15 @@
 /// The app's icon with what the tray has to say, as a picture that every system takes.
 namespace host.system
 
-/// The app's icon: two speech bubbles. In a field of 256 by 256.
-pub const APP_ICON: str = "<rect x='8' y='8' width='240' height='240' rx='56' fill='#17191a'/><path d='M76 52h69a32 32 0 0 1 32 32v24a32 32 0 0 1-32 32H85v30l-24-34a32 32 0 0 1-17-28V84a32 32 0 0 1 32-32z' fill='#ea9d5d'/><path d='M128 116h55a32 32 0 0 1 32 32v17a32 32 0 0 1-13 26l-22 32v-26h-52a32 32 0 0 1-32-32v-17a32 32 0 0 1 32-32z' fill='#f8f4ef'/>"
-
 const GREEN: str = "#4cb86c"
 const RED: str = "#e5484d"
 const LIGHT: str = "#f2f3f4"
 const RING: str = "#17191a"
 
-pub fn icon_svg(call: app.base.TrayCall, mark: app.base.Mark) -> str {
+/// `which` is the colouring, as in `Dress.icon`.
+pub fn icon_svg(which: str, call: app.base.TrayCall, mark: app.base.Mark) -> str {
     let out = "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 256 256'>"
-    out.push(APP_ICON)
+    out.push(kit.logo(which))
     // The call stands left and what is unread right, so that both can be seen.
     if !(call is .None) { out.push(disc(60, if call is .On { GREEN } else { RED })) }
     if call is .Silent { out.push("<path d='M34 196h52' stroke='#ffffff' stroke-width='16' stroke-linecap='round'/>") }
@@ -29,7 +27,7 @@ fn disc(x: u32, color: str) -> str { "<circle cx='$x' cy='196' r='56' fill='$RIN
 @derive(Eq, Show)
 pub struct Icon { size: u32, rgba: Vec<u8> }
 
-pub fn icon(call: app.base.TrayCall, mark: app.base.Mark, size: u32) -> Icon {
-    let .Ok(s) = try svg.render(icon_svg(call, mark), size.to_u64(), size.to_u64()) else { return Icon { size: 0, rgba: [] } }
+pub fn icon(which: str, call: app.base.TrayCall, mark: app.base.Mark, size: u32) -> Icon {
+    let .Ok(s) = try svg.render(icon_svg(which, call, mark), size.to_u64(), size.to_u64()) else { return Icon { size: 0, rgba: [] } }
     Icon { size, rgba: s.pixels.clone() }
 }
