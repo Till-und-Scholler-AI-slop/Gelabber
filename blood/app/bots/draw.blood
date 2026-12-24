@@ -49,7 +49,7 @@ fn bot_row(s: State, c: app.base.Core, x: model.Bot, mut b: view.Build<Msg>) {
     b.enter(view.Node { kind: .Item, look: "mod-entry", key: view.mix(x.user.n.to_u64(), 1) | 1 })
     kit.face(mut b, c.face(x.user, 40))
     b.el(.Col, "mod-lines") { mut b =>
-        named(name, c.t(lang.bots.BOT), mut b)
+        b.words(.Para, "mod-name", name)
         b.words(.Para, "field-hint", lang.bots.made(c.language, made_by(c, x.by), date(c, x.made_ms)))
         b.words(.Para, "field-hint", match x.used_ms { .Some(ms) => lang.bots.used(c.language, c.when(ms)), .None => c.t(lang.bots.UNUSED) })
         roles(c, server, x.user, name, mut b)
@@ -57,13 +57,6 @@ fn bot_row(s: State, c: app.base.Core, x: model.Bot, mut b: view.Build<Msg>) {
     // Whoever stands below a bot changes nothing about it.
     if ranks_above(c, server, x.user) { buttons(c, .Bot, x.user, name, may_renew(c, server, x.user), mut b) }
     b.leave()
-}
-
-fn named(name: str, label: str, mut b: view.Build<Msg>) {
-    b.el(.Row, "mod-names") { mut b =>
-        b.words(.Para, "mod-name", name)
-        kit.chip(mut b, label)
-    }
 }
 
 fn made_by(c: app.base.Core, by: Option<model.Id<model.User>>) -> str { match by { .Some(u) if !c.is_gone(u) => c.person(u), _ => "" } }
@@ -111,11 +104,11 @@ fn hooks(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
         b.enter(view.Node { kind: .Item, look: "mod-entry", key: view.mix(h.user.n.to_u64(), 1) | 1 })
         kit.face(mut b, c.face(h.user, 40))
         b.el(.Col, "mod-lines") { mut b =>
-            named(name, c.t(lang.bots.HOOK), mut b)
+            b.words(.Para, "mod-name", name)
             if room_here(c) is .None && c.room_at(h.room) is .Some(r) { b.words(.Para, "mod-small", "#${c.room_name(r)}") }
             b.words(.Para, "field-hint", lang.bots.made(c.language, made_by(c, h.by), date(c, h.made_ms)))
             b.words(.Para, "field-hint", lang.bots.ends_in(c.language, h.end))
-            if h.calls { b.words(.Para, "field-hint", c.t(lang.bots.CALLS)) }
+            if h.calls { b.words(.Para, "field-hint", c.t(lang.bots.MAY_CALL)) }
         }
         buttons(c, .Hook, h.user, name, !h.calls || c.may(h.room, .MentionCrowd), mut b)
         b.leave()

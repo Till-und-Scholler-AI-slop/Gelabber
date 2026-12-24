@@ -4,7 +4,7 @@
 set -eu
 cd "$(dirname "$0")/../.."
 out=$(mkdir -p "${1:?usage: build.sh OUT_DIR}" && cd "$1" && pwd)
-[ -n "${NOBUILD:-}" ] || BLOOD_CC=$PWD/tools/cross/mingw/cc tools/build.sh host.window.main --target x86_64-pc-windows-msvc
+[ -n "${NOBUILD:-}" ] || { blood pkg fetch; BLOOD_CC=$PWD/tools/cross/mingw/cc tools/build.sh host.window.main --target x86_64-pc-windows-msvc; }
 [ "$(head -c 2 .out/host.window)" = MZ ] || { echo ".out/host.window is no program for Windows" >&2; exit 1; }
 version=$(sed -n 's/^pub const RELEASE: str = "\(.*\)"$/\1/p' model/release.blood)
 work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
