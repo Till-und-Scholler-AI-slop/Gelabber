@@ -16,7 +16,7 @@ const within = (promise, ms, why) => {
   let timer
   return Promise.race([promise, new Promise((_, no) => { timer = setTimeout(() => no(new Error(why)), ms) })]).finally(() => clearTimeout(timer))
 }
-const engine = () => within(import('/calls/calls.js'), LOADS_WITHIN, `the call engine did not load within ${LOADS_WITHIN} ms`)
+const engine = () => within(import('/calls/calls.js'), LOADS_WITHIN, `the call engine did not load within ${LOADS_WITHIN} ms`).catch(e => { throw Object.assign(e, { how: 'Missing' }) })
 
 async function plugged(ask) {
   if (synthetic) return { list: [{ kind: 'Microphone', key: 'synthetic', name: 'Synthetic', preferred: true }], named: true, speakers: false }
@@ -45,7 +45,7 @@ export function calls(tell) {
   const told = {
     Joined: ({ seat }) => ({ seat }), Changed: ({ person }) => ({ person }), Gone: ({ seat }) => ({ seat }), Speaks: ({ seat, on }) => ({ seat, on }),
     Rights: rights => ({ rights }), Cleaning: cleaning => ({ cleaning }), Broken: () => null, NeedsTicket: () => null, Returned: () => null, Ended: ({ why }) => ({ why }), Unheard: ({ on }) => ({ on }),
-    Coded: ({ runs, declined, hardware_failed }) => ({ coded: { codec: runs?.codec ?? null, hardware: runs?.hardware ?? false, declined, hardware_failed } }),
+    Health: health => ({ health }), Coded: ({ runs, declined, hardware_failed }) => ({ coded: { codec: runs?.codec ?? null, hardware: runs?.hardware ?? false, declined, hardware_failed } }),
     Trouble: ({ what, how, why }) => ({ what: PARTS[what] ?? 'Engine', how: how ?? 'Broken', why: String(why) }),
     Works: ({ what }) => ({ what: PARTS[what] }), Blocked: ({ blocked }) => ({ on: blocked }),
     Gauge: ({ gauge, records, taped_ms, plays }) => ({ gauge: { ...gauge, records, taped_ms, plays } }),
@@ -58,7 +58,12 @@ export function calls(tell) {
   }
   const devices = ({ microphone, speaker }) => ({ microphone: { device: microphone }, speaker })
 
+  // The browser asks in its own words before somebody closes the page of a call.
+  const guard = e => { e.preventDefault(); e.returnValue = '' }
+  const unguard = () => removeEventListener('beforeunload', guard)
+
   async function leave() {
+    unguard()
     const old = call
     turn++
     call = null
@@ -77,23 +82,25 @@ export function calls(tell) {
 
   // Opens the engine without a call once, whoever needs it.
   function alone() {
-    return (lone ??= (async () => {
+    if (lone) return lone
+    const mine = lone = (async () => {
       const { Call } = await engine()
-      let mine
-      const c = await Call.join({ synthetic, onEvent: (name, fields) => {
+      return Call.join({ synthetic, onEvent: (name, fields) => {
         if (lone !== mine) return
         if (name === 'Quiet' && !test) return shut()
         if (told[name] && test) say(name, told[name](fields ?? {}))
       } })
-      mine = lone
-      return c
-    })())
+    })()
+    // The next one tries again.
+    mine.catch(() => { if (lone === mine) lone = null })
+    return mine
   }
 
   const orders = {
     async Join({ join, muted, deafened, setup: how }) {
       shut()
       leave()
+      addEventListener('beforeunload', guard)
       const mine = turn
       wants = { muted, deafened }
       setup = how
@@ -117,7 +124,7 @@ export function calls(tell) {
         call.gauge(gauges)
         if (!synthetic) call.openSound(devices(setup))
       } catch (e) {
-        hear('Trouble', { what: 'engine', why: e.message })
+        hear('Trouble', { what: 'engine', how: e.how, why: e.message })
         hear('Ended', { why: 'Lost' })
       }
     },
@@ -135,7 +142,8 @@ export function calls(tell) {
     async Chime({ cue, percent }) {
       let c = call
       if (!c) {
-        c = await alone()
+        // A sound of the program is not worth a word when it cannot be played.
+        try { c = await alone() } catch { return }
         if (!test && !c.sound && !synthetic) await c.openSound({ microphone: null, speaker: setup?.speaker ?? '' })
       }
       c.chimes = true
@@ -168,5 +176,5 @@ export function calls(tell) {
     const [name] = typeof order === 'string' ? [order] : Object.keys(order)
     return orders[name](order[name] ?? {})
   }
-  return { order, look: seen.look }
+  return { order, unguard, look: seen.look }
 }

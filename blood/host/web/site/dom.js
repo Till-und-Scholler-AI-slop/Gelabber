@@ -526,6 +526,7 @@ export async function start(root, wasm, { carry = {}, begin = {}, machine } = {}
     dead = true
     console.error(error)
     dispatchEvent(new CustomEvent('gelabber-stopped'))
+    theCall.unguard()
     location.reload()
   }
 
@@ -541,6 +542,8 @@ export async function start(root, wasm, { carry = {}, begin = {}, machine } = {}
   const keep = f => { const file = `f${++named}`; files.set(file, f); return { file, name: f.name, size: f.size, mime: f.type } }
   const sound = sounds({ root, tell, keep, machine })
   const theCall = calls(tell)
+  // What belongs to this page alone is in the storage of its tab.
+  const shelf = key => key.startsWith('tab.') ? sessionStorage : localStorage
   const effects = {
     Player: sound.Player,
     Recorder: sound.Recorder,
@@ -597,7 +600,7 @@ export async function start(root, wasm, { carry = {}, begin = {}, machine } = {}
       try { body = (await new EyeDropper().open()).sRGBHex; status = 200 } catch {}
       tell({ Http: { tag, status, body } })
     },
-    Save({ key, value }) { try { localStorage.setItem(`g.${key}`, value) } catch {} },
+    Save({ key, value }) { try { shelf(key).setItem(`g.${key}`, value) } catch {} },
     async Copy({ text }) {
       try { await navigator.clipboard.writeText(text) } catch {
         // Without HTTPS there is no clipboard object.
@@ -655,7 +658,7 @@ export async function start(root, wasm, { carry = {}, begin = {}, machine } = {}
     Leave({ to }) { if (history.state?.from === to) history.back(); else if (to !== here()) history.pushState({ from: here() }, '', to) },
     Visit({ href }) { open(href, '_blank', 'noopener,noreferrer') },
     Write() { root.querySelector('main textarea')?.focus({ preventScroll: true }) },
-    Reload() { location.reload() },
+    Reload() { theCall.unguard(); location.reload() },
     Depart({ href }) { location.assign(href) },
     async Passkey({ tag, ask }) {
       let status = 0, body = ''
@@ -906,7 +909,16 @@ export async function start(root, wasm, { carry = {}, begin = {}, machine } = {}
 
   // ---- start -------------------------------------------------------------------------------
   const saved = []
-  try { for (const [key, value] of Object.entries(localStorage)) if (key.startsWith('g.')) saved.push({ key: key.slice(2), value }) } catch {}
+  try {
+    for (const [key, value] of Object.entries(localStorage)) if (key.startsWith('g.')) saved.push({ key: key.slice(2), value })
+    // A tab that was duplicated has a copy, while the page that wrote it is still open.
+    const gone = sessionStorage.getItem('gone')
+    sessionStorage.removeItem('gone')
+    for (const [key, value] of Object.entries(sessionStorage)) if (key.startsWith('g.')) gone ? saved.push({ key: key.slice(2), value }) : sessionStorage.removeItem(key)
+    addEventListener('pagehide', () => sessionStorage.setItem('gone', 'yes'))
+    // Back and forward can bring a page to life again.
+    addEventListener('pageshow', e => { if (e.persisted) sessionStorage.removeItem('gone') })
+  } catch {}
   const [p, n] = put(JSON.stringify({
     // As far as a number goes in JSON.
     seed: Number(crypto.getRandomValues(new BigUint64Array(1))[0] >> 11n),

@@ -6,6 +6,8 @@ namespace host.window
 @derive(Eq, Show)
 pub enum End {
     Quit
+    /// The installer of a new version goes on and starts it.
+    Replaced
     /// Ends and starts anew, and opens this address.
     Again { link: str }
 }
@@ -50,6 +52,9 @@ fn has(kept: Kept, key: str) -> bool {
 fn Around.stays(a: Around, c: Client) -> bool { a.desk.tray && a.desk.can_hide && c.app.s.core.chose(app.desktop.TO_TRAY, false) }
 
 pub fn Around.close(mut a: Around, c: Client) { if a.stays(c) { a.hidden = true } else { a.ends = .Some(.Quit) } }
+
+/// Whoever quits has left the call, too. After a crash or an update it goes on.
+pub fn Kept.quit(mut k: Kept, how: End) { if !(how is .Replaced) { k.saved.retain { s => !s.key.starts_with("tab.") } } }
 
 fn Around.show(mut a: Around) {
     a.hidden = false

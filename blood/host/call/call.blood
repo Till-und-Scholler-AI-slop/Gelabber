@@ -505,6 +505,7 @@ fn told(e: call.Event) -> app.base.CallTold {
         .Rights(rights) => .Rights { rights }
         .Cleaning(c) => .Cleaning { cleaning: app.base.CallCleaning { runs: filter(c.runs), why: without(c.why) } }
         .Unheard { on } => .Unheard { on }
+        .Health(health) => .Health { health: health.clone() }
         .Coded(c) => .Coded { coded: app.base.CallCoded { codec: if c.runs is .Some(r) { .Some(r.codec) } else { .None }, hardware: c.runs is .Some(r) && r.hardware, declined: declined(c.declined), hardware_failed: c.hardware_failed } }
         .Broken => .Broken
         .NeedsTicket => .NeedsTicket

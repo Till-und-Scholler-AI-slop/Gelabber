@@ -16,6 +16,16 @@ pub struct State {
     over: Option<Over> = .None
     /// The server was asked for another seat, because ours is gone and the engine wants to go on.
     renewing: bool = false
+    /// When the last seats came that took the place of a lost one.
+    renewals: Vec<i64> = []
+    /// The server says that the one for the calls does not answer it.
+    silent: bool = false
+    /// The host could not load its call engine.
+    unloaded: bool = false
+    /// What the host has written down about our call.
+    kept: Option<KeptCall> = .None
+    /// The state of the connection that a screen reader has told.
+    reach: Option<app.base.Reach> = .None
     /// Another device of ours sat in a call, too, when ours last worked.
     beside: bool = false
     ticking: bool = false
@@ -42,7 +52,12 @@ pub struct State {
 }
 
 @derive(Eq, Show)
-pub struct Over { room: model.Id<model.Room>, text: str }
+pub struct Over {
+    room: model.Id<model.Room>
+    text: str
+    /// Set when nobody wanted it to end.
+    cause: Option<Cause> = .None
+}
 
 @derive(Eq, Show)
 pub enum Msg {
@@ -58,6 +73,8 @@ pub enum Msg {
     /// Opens the microphone or the speaker once more.
     Again
     StartSound
+    /// Loads the page anew.
+    Reload
     /// The page of our call.
     Show
     Scene(Scene)
@@ -65,6 +82,11 @@ pub enum Msg {
     /// The page with everything about sound.
     Settings
     ShutUnheard
+    /// The page with everything that was measured, as a file, as text, or for the operators.
+    Numbers
+    KeepNumbers
+    CopyNumbers
+    TellNumbers
     /// The status of the channel: the field opens, takes text, stores it or closes.
     WriteStatus { text: str }
     /// Opens that field on the page of the channel.
@@ -118,10 +140,21 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
         .Talk { down } => talk(down, mut c)
         .Again => push(true, mut c)
         .StartSound => c.fx.push(.Call(.StartSound))
+        .Reload => c.fx.push(.Reload)
         .Show => { if c.calls.place() is .Some(room) { c.open_room(room) } }
         .Set(x) => on_change(mut s, x, mut c)
         .Settings => c.go(.Settings { of: .You, section: AUDIO.clone() })
         .ShutUnheard => s.unheard_shut = true
+        .Numbers => c.go(.Settings { of: .You, section: NUMBERS.clone() })
+        .KeepNumbers => { if c.call_report() is .Some(text) { c.fx.push(.Keep { name: "gelabber-call.json", mime: "application/json", text: move text }) } }
+        .CopyNumbers => { if c.call_report() is .Some(text) {
+            c.fx.push(.Copy { text: move text })
+            c.say(c.t(lang.COPIED))
+        } }
+        .TellNumbers => {
+            c.calls.tells = true
+            c.go(.Settings { of: .You, section: "feedback" })
+        }
         .WriteStatus { text } => {
             if s.writes is .None { c.focus(STATUS) }
             s.writes = .Some(text.clone())
@@ -142,6 +175,7 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
         .Fetch { user, room } => c.ask(.Call(.Fetch { user, room }))
     }
     listen(mut s, mut c)
+    hold(mut s, mut c)
 }
 
 fn keep(mut c: app.base.Core) {
@@ -188,11 +222,11 @@ fn elsewhere(c: app.base.Core) -> bool {
 fn go(mut s: State, room: model.Id<model.Room>, alone: bool, mut c: app.base.Core) {
     s.over = .None
     s.renewing = false
-    ask(room, alone, mut c)
+    c.note(.Asked)
+    ask(room, if c.calls.here is .Some(h) { .Some(h.seat.id) } else { .None }, alone, mut c)
 }
 
-fn ask(room: model.Id<model.Room>, alone: bool, mut c: app.base.Core) {
-    let leaving: Option<model.Id<model.Seat>> = if c.calls.here is .Some(h) { .Some(h.seat.id) } else { .None }
+fn ask(room: model.Id<model.Room>, leaving: Option<model.Id<model.Seat>>, alone: bool, mut c: app.base.Core) {
     c.calls.going = .Some(room)
     c.ask(.Call(.Join { room, leaving, alone }))
 }
@@ -201,7 +235,9 @@ fn leave(mut s: State, mut c: app.base.Core) {
     s.renewing = false
     c.calls.going = .None
     let .Some(h) = std.mem.replace(mut c.calls.here, .None) else { return }
+    c.note(.Ended { why: .Left })
     c.ring(.Left)
+    c.announce(c.t(lang.calls.OUT))
     put_away(mut s, h.seat.room, mut c)
     c.fx.push(.Call(.Leave))
     // The engine says goodbye itself. This is for the case that it cannot reach the server.
@@ -215,7 +251,8 @@ fn end(mut s: State, why: model.Call.Why, mut c: app.base.Core) {
     c.fx.push(.Call(.Leave))
     s.renewing = false
     if c.calls.going.is_some() { return }
-    stop(mut s, h.seat.room, lang.calls.ended(c.language, why), mut c)
+    c.note(.Ended { why })
+    if why is .Lost | .Ticket | .Closing { give_up(mut s, h.seat.room, cause(s, h, c), mut c) } else { stop(mut s, h.seat.room, lang.calls.ended(c.language, why), mut c) }
 }
 
 /// Asks for another seat in the room of our call.
@@ -227,14 +264,29 @@ fn renew(mut s: State, mut c: app.base.Core) {
         end(mut s, .Elsewhere, mut c)
         return
     }
+    let seat = h.seat.clone()
+    if is_futile(mut s, c.now_ms) {
+        c.calls.here = .None
+        put_away(mut s, seat.room, mut c)
+        c.fx.push(.Call(.Leave))
+        c.ask(.Call(.Leave { seat: seat.id }))
+        c.note(.Ended { why: .Ticket })
+        give_up(mut s, seat.room, .Unsure, mut c)
+        return
+    }
     s.renewing = true
-    c.ask(.Call(.Join { room: h.seat.room, leaving: .Some(h.seat.id), alone: false }))
+    c.ask(.Call(.Join { room: seat.room, leaving: .Some(seat.id), alone: false }))
 }
 
-fn stop(mut s: State, room: model.Id<model.Room>, move text: str, mut c: app.base.Core) {
+/// The call is over without us having left it.
+fn close_call(mut c: app.base.Core) {
     c.calls.going = .None
     c.calls.talks = false
     c.ring(.Left)
+}
+
+fn stop(mut s: State, room: model.Id<model.Room>, move text: str, mut c: app.base.Core) {
+    close_call(mut c)
     s.over = .Some(Over { room, text: text.clone() })
     if c.room != .Some(room) { c.say(move text) }
 }
@@ -248,13 +300,17 @@ fn hear_calls(mut s: State, news: app.base.News, mut c: app.base.Core) {
     match news {
         .Started => {
             if c.calls.here.is_none() { remember(mut c) }
+            return_to_call(mut s, mut c)
         }
         .Yes { command: .Call(.Join { room, .. }), reply: .Call(.Seat { seat, rights, join }) } => {
+            s.silent = false
             if s.renewing && c.calls.going.is_none() && std.mem.replace(mut c.calls.here, .None) is .Some(h) {
                 s.renewing = false
+                s.renewals.push(c.now_ms)
                 h.seat = seat.clone()
                 h.rights = rights
                 c.calls.here = .Some(move h)
+                c.note(.Seated)
                 c.fx.push(.Call(.Renew { join: join.clone() }))
                 // A right may be another one since then.
                 set(mut c)
@@ -271,15 +327,25 @@ fn hear_calls(mut s: State, news: app.base.News, mut c: app.base.Core) {
             c.calls.here = .Some(app.base.Here { seat: seat.clone(), rights })
             c.calls.held = false
             c.calls.talks = false
+            s.renewals = []
+            s.unloaded = false
             s.barred = barred(c)
+            c.note(.Seated)
             c.fx.push(.Call(.Join { join: join.clone(), muted: c.is_quiet(), deafened: c.calls.deafened, setup: c.calls.setup.sent() }))
         }
         .No { command: .Call(.SetStatus { .. } | .Silence { .. } | .Remove { .. } | .Fetch { .. }), refusal } => c.fault(refused(c, refusal))
         .No { command: .Call(.Join { room, .. }), refusal } => {
-            if c.calls.going == .Some(room) { stop(mut s, room, refused(c, refusal), mut c) } else if s.renewing {
+            if c.calls.going == .Some(room) {
+                c.note(.Refused { why: refused(c, refusal) })
+                stop(mut s, room, refused(c, refusal), mut c)
+            } else if s.renewing {
                 s.renewing = false
                 // While the server gets its calls going again, the engine goes on trying.
-                if refusal is .Broken { return }
+                if refusal is .Broken {
+                    s.silent = true
+                    return
+                }
+                c.note(.Refused { why: refused(c, refusal) })
                 put_away(mut s, room, mut c)
                 c.calls.here = .None
                 c.fx.push(.Call(.Leave))
@@ -288,12 +354,14 @@ fn hear_calls(mut s: State, news: app.base.News, mut c: app.base.Core) {
         }
         .Call(.Joined { .. }) => s.beside = elsewhere(c)
         .Call(.NeedsTicket) => renew(mut s, mut c)
+        .Call(.Trouble { what: .Engine, how: .Missing, .. }) => s.unloaded = true
         .Call(.Returned) => c.say(c.t(lang.calls.RETURNED))
         .Call(.Ended { why }) => end(mut s, why, mut c)
         // The others see on our seat whether anybody can hear us.
         .Call(.Rights { .. }) => set(mut c)
         .Call(.Unheard { on }) => {
             s.unheard_shut = false
+            if on { c.announce(c.t(lang.calls.UNHEARD)) }
             if !on && !c.is_quiet() {
                 s.works_ms = c.now_ms + WORKS_MS
                 c.announce(c.t(lang.calls.WORKS_AGAIN))
@@ -308,6 +376,7 @@ fn hear_calls(mut s: State, news: app.base.News, mut c: app.base.Core) {
         }
         .Event(.Call(_)) => { if c.calls.here is .Some(h) && h.reach is .In { s.beside = elsewhere(c) } }
         .Event(.Server(.RoomGone(room))) => { if c.calls.going == .Some(room) { c.calls.going = .None } }
+        .Chosen { tag } => chosen(mut s, tag, mut c)
         .Timer { tag } => {
             if tag == CLOCK { s.ticking = false }
             if tag == DEVICES { s.reading = false }
@@ -316,6 +385,7 @@ fn hear_calls(mut s: State, news: app.base.News, mut c: app.base.Core) {
         .SignedOut => {
             if c.calls.trial.is_some() { level_on(false, mut s, mut c) }
             c.calls.tested = false
+            if s.kept.is_some() { c.save(KEPT, "") }
             s = State {}
             c.fx.push(.Call(.Leave))
         }
@@ -328,6 +398,17 @@ fn hear_calls(mut s: State, news: app.base.News, mut c: app.base.Core) {
     }
     read_devices(mut s, mut c)
     listen(mut s, mut c)
+    hold(mut s, mut c)
+    tell_reach(mut s, mut c)
+}
+
+/// Says once for a screen reader how the connection has changed. What ends a call says so itself.
+fn tell_reach(mut s: State, mut c: app.base.Core) {
+    let now: Option<app.base.Reach> = if c.calls.here is .Some(h) { .Some(h.reach) } else { .None }
+    let before = std.mem.replace(mut s.reach, now)
+    if before == now { return }
+    if now is .Some(.Broken) { c.announce(c.t(lang.calls.BROKEN)) }
+    if now is .Some(.In) && c.calls.here is .Some(h) { c.announce(if before is .Some(.Broken) { c.t(lang.calls.BACK) } else { lang.calls.joined(c.language, names(c, h.seat.room).0) }) }
 }
 
 /// The server sends this device to another channel.

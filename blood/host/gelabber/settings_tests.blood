@@ -75,7 +75,7 @@ test "OPS-229 the key of the GIF service switches the GIF search on" {
     for bad in ["a/b", "a b", "a?b"] { assert blamed("GELABBER_GIF_KEY=$bad") == "GELABBER_GIF_KEY" }
 }
 
-test "calls come in on the same port as everything else, from everywhere if the server is public" {
+test "OPS-274 calls come in on the same port as everything else, from everywhere if the server is public" {
     assert from([])?.calls == std.sys.SocketAddr.parse("127.0.0.1:8080")?
     assert from(["GELABBER_ADDRESS=127.0.0.1:9000", "GELABBER_PUBLIC=https://chat.example.org"])?.calls == std.sys.SocketAddr.parse("0.0.0.0:9000")?
     assert from(["GELABBER_CALLS=10.0.0.2:4433"])?.calls == std.sys.SocketAddr.parse("10.0.0.2:4433")?

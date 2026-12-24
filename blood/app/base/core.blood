@@ -394,6 +394,7 @@ pub fn Core.input(mut c: Core, now: i64, move i: Input) {
         .Progress { tag, sent } => c.news.push(.Progress { tag: move tag, sent })
         .Call(t) => {
             c.calls.hear(t)
+            c.calls.write_down(t, now)
             c.news.push(.Call(move t))
         }
         .Newest { newest } => {

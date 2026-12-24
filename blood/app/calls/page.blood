@@ -73,8 +73,10 @@ fn enter(s: State, c: app.base.Core, room: model.Room, no: Option<model.Refusal>
         }
         let again = s.over is .Some(o) && o.room == room.id
         if again && s.over is .Some(o) { b.words(.Alert, "error", o.text) }
+        let cause: Option<Cause> = if again && s.over is .Some(o) { o.cause } else { .None }
         b.el(.Row, if c.shape is .Phone { "call-enter-phone" } else { "call-controls" }) { mut b =>
-            kit.button(mut b, kit.Button { label: c.t(if again { lang.calls.JOIN_AGAIN } else { lang.calls.JOIN }), tone: .Main, icon: "voice-room", key: 7 }, Msg.Join(room.id))
+            // The same files are missing until the page is a new one.
+            if cause is .Some(.Unloaded) { kit.button(mut b, kit.Button { label: c.t(lang.RELOAD), tone: .Main, icon: "retry", key: 8 }, Msg.Reload) } else { kit.button(mut b, kit.Button { label: c.t(if again { lang.calls.JOIN_AGAIN } else { lang.calls.JOIN }), tone: .Main, icon: "voice-room", key: 7 }, Msg.Join(room.id)) }
             // Whoever sits in another call has these buttons in the bar.
             if c.calls.place().is_none() {
                 mic(c, false, mut b)
@@ -85,6 +87,7 @@ fn enter(s: State, c: app.base.Core, room: model.Room, no: Option<model.Refusal>
                     ears_pane(c, mut b)
                 }
             }
+            if cause is .Some(.Silent | .Blocked) { kit.button(mut b, kit.Button { label: c.t(lang.quality.NUMBERS), key: 9 }, Msg.Numbers) }
         }
         if c.calls.place() is .Some(old) && c.room_at(old) is .Some(r) { b.words(.Para, "call-hint", lang.calls.moves_from(c.language, r.name)) }
     }

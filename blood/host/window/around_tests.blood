@@ -216,3 +216,12 @@ test "a desktop that keeps the list of what starts by itself has the last word" 
         assert a.desk.auto_start is .Refused && !c.kept.starts
     }
 }
+
+test "VOX-164 whoever quits the program has left the call, and a new version goes back into it" {
+    let had: Vec<app.base.Saved> = [app.base.Saved { key: "tab.call", value: "{}" }, app.base.Saved { key: "muted", value: "yes" }]
+    for (how, left) in [(End.Quit, 1u64), (.Again { link: "" }, 1), (.Replaced, 2)] {
+        let k = Kept { saved: had.clone() }
+        k.quit(how)
+        assert k.saved.len() == left && k.saved[left - 1].key == "muted"
+    }
+}

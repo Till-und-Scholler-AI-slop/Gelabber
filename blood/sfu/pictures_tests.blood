@@ -63,7 +63,7 @@ test "a sender that sends only one size serves everybody with it" {
     assert s.sends(1, frame(a, .CameraSmall, 2, true)) == [main_of(2), main_of(3)]
 }
 
-test "a line that is behind gets the small size, then nothing, and is tried again; nobody else notices" {
+test "VOX-172 VOX-178 a line that is behind gets the small size, then nothing, and is tried again; nobody else notices" {
     let s = stage()
     let a = watched_camera(mut s)
     let _ = s.sends(1, frame(a, .Camera, 1, true))
@@ -145,4 +145,40 @@ test "a viewer is only sent pictures it can decode, whatever overtakes, breaks o
         }
     }
     assert broken == []
+}
+
+test "VOX-177 a line that is behind for a moment keeps the size of its picture" {
+    let s = stage()
+    let a = watched_camera(mut s)
+    let _ = s.sends(1, frame(a, .Camera, 1, true))
+    s.r.waits(main_of(2), .Some(s.now))
+    s.passes(WAITS_MOST - 50 * MS)
+    assert s.sends(1, frame(a, .Camera, 2, false)) == [main_of(2), main_of(3)]
+    s.r.waits(main_of(2), .None)
+    s.passes(5 * SECOND)
+    assert s.sends(1, frame(a, .Camera, 3, false)) == [main_of(2), main_of(3)]
+}
+
+test "VOX-178 a line that cannot carry the large size is tried ever more rarely, and gets the small one between" {
+    let s = stage()
+    let a = watched_camera(mut s)
+    let seq: u32 = 1
+    let tries: Vec<u64> = []
+    let small: u64 = 0
+    let began = s.now
+    // Each time the large size comes, the line falls behind.
+    while s.now < began + 120 * SECOND {
+        s.passes(100 * MS)
+        seq += 1
+        s.r.waits(main_of(2), .None)
+        if s.sends(1, frame(a, .CameraSmall, seq, true)).contains(main_of(2)) { small += 1 }
+        if !s.sends(1, frame(a, .Camera, seq, true)).contains(main_of(2)) { continue }
+        tries.push((s.now - began) / SECOND)
+        s.r.waits(main_of(2), .Some(s.now - WAITS_MOST - MS))
+        s.passes(100 * MS)
+        seq += 1
+        let _ = s.sends(1, frame(a, .Camera, seq, false))
+    }
+    assert tries == [0, 4, 12, 28, 60]
+    assert small > 1_000
 }
