@@ -235,3 +235,14 @@ pub fn Sample.programs(mut s: Sample) {
     let _ = s.fake.write_as(site, s.general, "", "Der Parkplatz am Nordufer ist bis Freitag gesperrt.")
     let _ = s.fake.write_as(site, s.general, "Kran 3", "Fertig um 14 Uhr.")
 }
+
+fn Sample.group_talk(s: Sample) -> model.Id<model.Room> {
+    for t in s.fake.talks { if t.room.kind is .Group { return t.room.id } }
+    s.general
+}
+
+/// The conversation with Mira.
+fn Sample.mira_talk(s: Sample, f: app.fake.Fake) -> model.Id<model.Room> {
+    for t in f.talks { if t.room.kind is .Direct && t.people.contains(s.mira) { return t.room.id } }
+    s.general
+}

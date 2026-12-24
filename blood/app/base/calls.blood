@@ -3,6 +3,10 @@ namespace app.base
 
 pub struct Calls {
     running: Vec<model.Call> = []
+    /// What rings for this person. `app.calls` decides how long this device shows it.
+    rings: Vec<model.Call.Ring> = []
+    /// How it goes with those whom the person calls.
+    calling: Vec<model.Call.Calling> = []
     /// Where the person wants to be, until the server has given them a seat there. A call that runs
     /// goes on meanwhile.
     going: Option<model.Id<model.Room>> = .None
@@ -190,7 +194,23 @@ fn Calls.apply(mut c: Calls, e: model.Call.Event) {
         }
         // `pkg app.calls` follows with this device.
         .Go { .. } => {}
+        .Rings(r) => {
+            c.rings.retain { x => x.room != r.room }
+            c.rings.push(r.clone())
+        }
+        .RingOver(room) => c.rings.retain { x => x.room != room }
+        .Calling(x) => {
+            c.calling.retain { y => y.room != x.room }
+            if !x.people.is_empty() { c.calling.push(x.clone()) }
+        }
     }
+}
+
+/// The room is gone for this person, and its call with it.
+fn Calls.forget(mut c: Calls, room: model.Id<model.Room>) {
+    c.running.retain { x => x.room != room }
+    c.rings.retain { x => x.room != room }
+    c.calling.retain { x => x.room != room }
 }
 
 fn Calls.put(mut c: Calls, call: model.Call) {

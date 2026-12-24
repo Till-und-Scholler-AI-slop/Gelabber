@@ -42,6 +42,11 @@ pub fn World.is_spent(w: World, what: str, whose: str, rate: Rate) -> bool needs
     w.limits.counts.lookup(w.limits.key(what, whose)) is .Some(c) && c.until_ms > now_ms() && c.n >= rate.most
 }
 
+/// How long `limit` would refuse. This counts nothing.
+pub fn World.spent_ms(w: World, what: str, whose: str, rate: Rate) -> u64 needs { std.sys.Clock } {
+    if w.is_spent(what, whose, rate) && w.limits.counts.lookup(w.limits.key(what, whose)) is .Some(c) { (c.until_ms - now_ms()).to_u64() } else { 0 }
+}
+
 /// Allows nothing of this kind for a while: a service we ask wants to be left alone. It holds even if the
 /// command that found out is refused.
 pub fn World.pause(mut w: World, what: str, ms: i64) needs { std.sys.Clock } { w.limits.counts.insert(w.limits.key("pause", what), Count { n: 1, until_ms: now_ms() + ms }) }

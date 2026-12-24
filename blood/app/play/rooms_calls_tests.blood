@@ -1,0 +1,155 @@
+/// The settings for calls of a channel and a server, the running calls beside the friends, and what stands before a join.
+namespace app.play
+
+fn lounge_kept(p: Play, s: Sample) -> model.Room {
+    for r in p.fake.rooms { if r.id == s.lounge { return r.clone() } }
+    model.Room { id: s.lounge, kind: .Voice, name: "" }
+}
+
+/// Where the page says it.
+fn stands(p: Play, text: str) -> u64 { p.app.screen.root.words().find(text) ?? 0 }
+
+fn begun(mut s: Sample, begin: app.base.Begin) -> Play { Play.start(std.mem.replace(mut s.fake, app.fake.Fake.new(NOW)), begin) }
+
+test "VOX-003 the settings of a voice channel take a limit from 1 to 99 or none, and say what is wrong with another" {
+    let s = sample()
+    let p = begun(mut s, begin_wide())
+    p.menu_on("Wohnzimmer")
+    p.press("Kanal bearbeiten")
+    p.type_into("Höchstens so viele Leute", "100")
+    p.press("Speichern")
+    assert p.hint("Höchstens so viele Leute") == "Gib eine Zahl von 1 bis 99 ein, oder nichts." && lounge_kept(p, s).most == 0
+    p.type_into("Höchstens so viele Leute", "2")
+    p.press("Speichern")
+    assert lounge_kept(p, s).most == 2 && p.says("Gespeichert")
+    p.type_into("Höchstens so viele Leute", "")
+    p.press("Speichern")
+    assert lounge_kept(p, s).most == 0
+    // What the server refuses stands at the field.
+    p.fake.refuse = .Some(.Denied(.Lacks(.ManageChannels)))
+    p.type_into("Höchstens so viele Leute", "3")
+    p.press("Speichern")
+    assert lounge_kept(p, s).most == 0 && !p.hint("Höchstens so viele Leute").is_empty()
+    p.fake.refuse = .None
+    p.press("Zurück")
+    p.menu_on("allgemein")
+    p.press("Kanal bearbeiten")
+    assert !p.has("Höchstens so viele Leute") && !p.has("Musik")
+}
+
+test "VOX-168 the quality of a voice channel is chosen in its settings" {
+    let s = sample()
+    let p = begun(mut s, begin_wide())
+    p.menu_on("Wohnzimmer")
+    p.press("Kanal bearbeiten")
+    p.press("Musik")
+    assert lounge_kept(p, s).quality is .Music && p.says("Gespeichert")
+    p.press("Standard")
+    assert lounge_kept(p, s).quality is .Standard
+}
+
+test "SRV-018 the channel for people who are away is off, begins with 15 minutes, and is turned off again" {
+    let s = sample()
+    let p = begun(mut s, begin_wide())
+    p.settings("Allgemein")
+    assert p.has("AFK-Kanal: Keiner") && !p.says("Verschieben nach")
+    p.choose_in("AFK-Kanal: Keiner", "Küche")
+    assert p.fake.boards[0].away == .Some(model.Call.Away { room: s.kitchen, after_min: 15 })
+    p.choose_in("Verschieben nach: 15 Minuten", "1 Stunde")
+    assert p.fake.boards[0].away == .Some(model.Call.Away { room: s.kitchen, after_min: 60 })
+    p.choose_in("AFK-Kanal: Küche", "Wohnzimmer")
+    assert p.fake.boards[0].away == .Some(model.Call.Away { room: s.lounge, after_min: 60 })
+    p.choose_in("AFK-Kanal: Wohnzimmer", "Keiner")
+    assert p.fake.boards[0].away is .None && !p.says("Verschieben nach")
+}
+
+test "VOX-199 ACC-189 the running calls stand above the friends: Lives first, then those of friends, and never who is blocked" {
+    let s = sample()
+    s.fake.sit(s.till, s.lounge, model.Call.State {})
+    s.fake.sit(s.mira, s.kitchen, model.Call.State { live: true })
+    let p = begun(mut s, begin_wide())
+    p.visit(.Friends)
+    assert p.says("Gerade aktiv") && stands(p, "Küche · Sofa") < stands(p, "Wohnzimmer · Sofa")
+    assert p.has("Zuschauen: Küche · Sofa")
+    p.press("Beitreten: Wohnzimmer · Sofa")
+    assert p.app.s.core.room == .Some(s.lounge) && p.app.s.core.calls.place() == .Some(s.lounge)
+    p.press("Verlassen")
+    p.visit(.Friends)
+    p.app.s.core.ask(.People(.Block { user: s.till }))
+    p.settle()
+    assert !p.says("Wohnzimmer · Sofa") && p.says("Küche · Sofa")
+}
+
+test "VOX-199 five calls are shown at first, and the rest after a press" {
+    let s = sample()
+    for i in 0..6 {
+        let room = s.fake.add_room(s.sofa, .Voice, "Raum $i")
+        s.fake.sit(s.till, room, model.Call.State {})
+    }
+    let p = begun(mut s, begin_wide())
+    p.visit(.Friends)
+    assert !p.says("Raum 5 · Sofa") && p.says("Raum 4 · Sofa")
+    p.press("Alle anzeigen (6)")
+    assert p.says("Raum 5 · Sofa")
+    p.press("Weniger anzeigen")
+    assert !p.says("Raum 5 · Sofa")
+}
+
+test "VOX-194 the page of a channel says how long its call runs, also for who does not sit in it" {
+    let s = sample()
+    s.fake.sit(s.till, s.lounge, model.Call.State {})
+    let p = begun(mut s, begin_wide())
+    p.press("Wohnzimmer")
+    for (seconds, text) in [(7u64, "0:07"), (747, "12:34"), (2_968, "1:02:02")] {
+        for _ in 0..seconds { p.wait(1_000) }
+        assert p.says(text)
+    }
+}
+
+test "VOX-004 who is in a timeout, before the rules or in the waiting time reads until when instead of a button" {
+    for (why, text) in [(model.Denial.TimedOut { until_ms: NOW + 3_600_000 }, "Du hast eine Auszeit bis "), (.Waiting { until_ms: NOW + 3_600_000 }, "Neue Mitglieder müssen noch etwas warten. Ab ")] {
+        let s = sample()
+        let p = begun(mut s, begin_wide())
+        p.press("Wohnzimmer")
+        p.fake.refuse = .Some(.Denied(why.clone()))
+        p.press("Beitreten")
+        assert p.says("$text${p.app.s.core.when(NOW + 3_600_000)}") && joins(p) == 0 && !p.has("Verlassen")
+    }
+}
+
+test "VOX-005 the warning of a channel comes before everything else that a join asks" {
+    let s = sample()
+    for r in mut s.fake.rooms { if r.id == s.lounge { r.warning = .Adult } }
+    s.fake.sit(s.rafi, s.kitchen, model.Call.State {})
+    let p = begun(mut s, begin_wide())
+    p.press("Wohnzimmer")
+    assert p.has("Ich bin 18 oder älter") && !p.has("Beitreten") && !p.has("Zusätzlich beitreten")
+    p.press("Ich bin 18 oder älter")
+    p.press("Beitreten")
+    assert p.has("Zusätzlich beitreten") && joins(p) == 0
+    p.press("Zusätzlich beitreten")
+    assert joins(p) == 1
+}
+
+test "VOX-016 somebody whose connection died is gone from the list and the page by themselves" {
+    let s = sample()
+    s.fake.sit(s.mira, s.lounge, model.Call.State {})
+    let p = begun(mut s, begin_wide())
+    p.press("Wohnzimmer")
+    p.press("Beitreten")
+    assert p.app.screen.root.find(.Item, "Mira Lang") != 0
+    let seat = p.fake.calls[0].sitters[0].seat.clone()
+    p.fake.rise(seat, .Lost)
+    p.settle()
+    assert p.app.screen.root.find(.Item, "Mira Lang") == 0 && p.has("Verlassen")
+}
+
+test "VOX-187 VOX-188 whoever is deafened by a moderator is told, and their button says why it is locked" {
+    let (p, s) = with_mira(begin_wide())
+    p.fake.silence(s.sofa, s.rafi, false, true)
+    p.settle()
+    p.press_disabled("Ton einschalten")
+    p.fake.silence(s.sofa, s.rafi, false, false)
+    p.settle()
+    assert p.has("Ton ausschalten")
+}

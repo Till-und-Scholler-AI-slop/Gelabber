@@ -1,14 +1,14 @@
 /// The cards at the edge of the window: what was told, and the offer of the browser's notices.
 namespace app.notify
 
-/// On a phone the cards stand under the top, where they do not cover what somebody writes.
+fn offers(s: State, c: app.base.Core) -> bool { !(s.offer is .No) && c.calls.here.is_none() }
+
+pub fn has_cards(s: State, c: app.base.Core) -> bool { !s.telling.cards.is_empty() || offers(s, c) }
+
+/// `app.shell` puts them into one column with the cards of those who ring.
 pub fn draw_cards(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
-    let offers = !(s.offer is .No) && c.calls.here.is_none()
-    if s.telling.cards.is_empty() && !offers { return }
-    b.enter(view.Node { kind: .Col, look: if c.shape is .Phone { "cards-phone" } else { "cards" }, key: 91, label: c.t(lang.notify.TITLE) })
     for x in s.telling.cards { card(x, c, mut b) }
-    if offers { offer_card(s.offer, c, mut b) }
-    b.leave()
+    if offers(s, c) { offer_card(s.offer, c, mut b) }
 }
 
 fn card(x: Card, c: app.base.Core, mut b: view.Build<Msg>) {

@@ -237,3 +237,22 @@ test "MSG-173 a deleted account takes its unanswered requests with it, and the o
         assert again.talks_of(rafi.user) == [group] && !again.rooms.contains(talk) && !again.rooms.contains(request)
     }
 }
+
+test "VOX-217 somebody who is added to a group while its call runs sees the call, and it does not ring for them" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = srv.live.Stage.open([srv.post.tables(), srv.links.tables()])?
+        let (till, rafi, eva) = (s.till.clone(), s.rafi.clone(), s.eva.clone())
+        befriend(mut s, till, rafi)?
+        befriend(mut s, till, eva)?
+        let room = opened(mut s, till, .Group { key: "a", people: [rafi.user, eva.user], name: "" })?
+        let _ = ask(mut s, eva, .Leave { room })?
+        let seat = model.Seat { id: s.world.new_id(), room, user: till.user }
+        let now = srv.live.now_ms()
+        s.world.act<()>(.None) { mut w => w.give_seat(srv.live.Sitting { seat: seat.clone(), sign_in: till.sign_in, rights: model.Call.Rights {}, asked_ms: now, active_ms: now }) }?
+        s.world.act<()>(.None) { mut w => w.call_news(.Joined(seat.clone()), now) }?
+        let _ = s.heard(eva)?
+        assert ask(mut s, till, .Add { room, people: [eva.user] })? is .Yes(_)
+        let got = s.heard(eva)?
+        assert got.any({ e => e is .Call(.Now(c)) && c.room == room && c.sitters.len() == 1 }) && !got.any({ e => e is .Call(.Rings(_)) })
+    }
+}

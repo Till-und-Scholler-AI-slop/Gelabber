@@ -10,6 +10,7 @@ priv fn tables() -> Vec<store.Tables> {
     all.push(srv.live.tables())
     all.push(srv.live.bond_tables())
     all.push(srv.live.circle_tables())
+    all.push(srv.live.ring_tables())
     all.push(srv.live.program_tables())
     all.push(srv.accounts.tables())
     all.push(srv.post.tables())
@@ -38,6 +39,7 @@ priv fn tables() -> Vec<store.Tables> {
 priv fn prepare(mut w: srv.live.World) needs { sql.Db, std.sys.Clock, std.sys.Fs } fails { sql.Error, std.sys.IoError } {
     srv.files.sweep(w)?
     srv.push.load(mut w)?
+    srv.calls.load(mut w)
     srv.pages.load(mut w)
 }
 
@@ -100,6 +102,7 @@ priv fn only_reads(cmd: model.Command) -> bool {
         .Later(.Read) => true
         .Poll(.Voters { .. }) => true
         .Bot(.List { .. }) | .Hook(.List { .. }) => true
+        .Call(.Reach { .. }) => true
         _ => false
     }
 }

@@ -1,0 +1,178 @@
+/// Ringing. A call that begins in a conversation rings everybody else there, once. Into a voice channel somebody
+/// who sits in it rings one other member.
+namespace srv.calls
+
+priv const EVERY: srv.live.Rate = srv.live.Rate { most: 1, per_ms: model.RING_EVERY_MS }
+/// So many people one caller rings into voice channels.
+priv const PEOPLE: srv.live.Rate = srv.live.Rate { most: 10, per_ms: 600_000 }
+/// So often one person is rung into them, by everybody together.
+priv const ONE: srv.live.Rate = srv.live.Rate { most: 5, per_ms: 600_000 }
+
+priv fn blocked(w: srv.live.World, a: model.Id<model.User>, b: model.Id<model.User>) -> bool { w.blocks(a, b) || w.blocks(b, a) }
+
+/// What the caller may know of it.
+priv fn calling(room: model.Id<model.Room>, t: srv.live.TalkCall) -> model.Call.Calling {
+    let out = model.Call.Calling { room }
+    for c in t.callees {
+        let now: model.Call.Heard = match c.stance {
+            .Rings => .Rings
+            .Apart => if t.rings { .Rings } else { .Silent }
+            .Silent => .Silent
+            .Declined => .Declined
+            .TooSoon => .TooSoon
+            .Came => continue
+        }
+        out.people.push(model.Call.Callee { user: c.user, now })
+    }
+    out
+}
+
+/// Keeps how a call goes and tells the caller.
+priv fn put(mut w: srv.live.World, room: model.Id<model.Room>, t: srv.live.TalkCall) needs { sql.Db } fails { sql.Error } {
+    let told = w.rings.talks.get_view(room) is .Some(was) && calling(room, was) == calling(room, t)
+    w.put_talk_call(room, t)?
+    if !told { w.tell(.User(t.by), .Call(.Calling(calling(room, t)))) }
+}
+
+/// Somebody sat down in a conversation. The first one begins a call.
+priv fn came(mut w: srv.live.World, room: model.Id<model.Room>, user: model.Id<model.User>, now: i64) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let .Some(t) = w.rings.talks.lookup(room) else { return begin(mut w, room, user, now)? }
+    if user == t.by { return }
+    let known = false
+    for c in mut t.callees {
+        if c.user != user { continue }
+        known = true
+        c.stance = .Came
+    }
+    if !known { t.callees.push(srv.live.Callee { user, stance: .Came }) }
+    t.met = true
+    put(mut w, room, t)?
+}
+
+priv fn begin(mut w: srv.live.World, room: model.Id<model.Room>, by: model.Id<model.User>, now: i64) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let t = srv.live.TalkCall { by, since_ms: now, seen_ms: now }
+    // Whoever closed the conversation, or never saw it, has it before it rings there.
+    w.note_written(room, by, false)?
+    for user in w.circle(room) {
+        if user == by || !(w.people.get_view(user) is .Some(p) && p.state is .Here) { continue }
+        let stance: srv.live.Stance = if w.is_limited("ring", "${by.n}:${user.n}", EVERY) { .TooSoon } else if blocked(w, user, by) { .Apart } else { .Rings }
+        t.callees.push(srv.live.Callee { user, stance })
+        if stance is .Rings {
+            w.tell(.User(user), .Call(.Rings(model.Call.Ring { room, by, at_ms: now })))
+            w.push_ring(room, by, user)
+        }
+    }
+    put(mut w, room, t)?
+}
+
+/// The person takes the call, or does not want it. It stops ringing on all their devices.
+priv fn answered(mut w: srv.live.World, room: model.Id<model.Room>, user: model.Id<model.User>, comes: bool) needs { sql.Db } fails { sql.Error } {
+    if w.rings.asked.remove((user, room)).is_some() { w.tell(.User(user), .Call(.RingOver(room))) }
+    let .Some(t) = w.rings.talks.lookup(room) else { return }
+    for c in mut t.callees {
+        if c.user != user || !(c.stance is .Rings) { continue }
+        c.stance = if comes { .Came } else { .Declined }
+        w.tell(.User(user), .Call(.RingOver(room)))
+    }
+    if w.rings.talks.get_view(room) != .Some(t) { put(mut w, room, t)? }
+}
+
+/// Once a second: what stops ringing, and which call is over.
+priv fn tend(mut w: srv.live.World, now: i64) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    for (user, room) in w.rings.asked.keys_view().to_vec() {
+        let .Some(r) = w.rings.asked.lookup((user, room)) else { continue }
+        if now < r.at_ms + model.RING_ANSWER_MS && !w.blocks(user, r.by) && (try srv.live.seat_rights(w, user, room, now)).is_ok() { continue }
+        let _ = w.rings.asked.remove((user, room))
+        w.tell(.User(user), .Call(.RingOver(room)))
+    }
+    for room in w.rings.talks.keys_view().to_vec() {
+        let .Some(kept) = w.rings.talks.lookup(room) else { continue }
+        if !w.has_call(room) {
+            finish(mut w, room, kept)?
+            continue
+        }
+        if w.call_in(room).is_some() { w.note_seen(room, now)? }
+        if !kept.rings { continue }
+        let .Some(t) = w.rings.talks.lookup(room) else { continue }
+        let was = t.clone()
+        t.rings = now < t.since_ms + model.RING_MS
+        for c in mut t.callees {
+            if !(c.stance is .Rings) { continue }
+            let apart = blocked(w, c.user, t.by) || w.chair(room, c.user).is_none()
+            if !apart && t.rings { continue }
+            c.stance = if apart { .Apart } else { .Silent }
+            w.tell(.User(c.user), .Call(.RingOver(room)))
+        }
+        if t != was { put(mut w, room, t)? }
+    }
+}
+
+/// Leaves a line in the conversation. It is new only for those who missed the call.
+priv fn finish(mut w: srv.live.World, room: model.Id<model.Room>, t: srv.live.TalkCall) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    w.drop_talk_call(room)?
+    for c in t.callees { if c.stance is .Rings { w.tell(.User(c.user), .Call(.RingOver(room))) } }
+    if !calling(room, t).people.is_empty() { w.tell(.User(t.by), .Call(.Calling(model.Call.Calling { room }))) }
+    if !w.rooms.contains(room) || !w.people.contains(t.by) || t.callees.all({ c => c.stance is .TooSoon }) { return }
+    let line = srv.post.note(mut w, t.by, room, .Call { lasted_ms: if t.met { .Some(t.seen_ms - t.since_ms) } else { .None } })?
+    if w.writes_alone(room, t.by) { return }
+    w.note_written(room, t.by, false)?
+    for user in w.circle(room) {
+        let missed = t.callees.any({ c => c.user == user && c.stance is .Rings | .Silent })
+        if user != t.by && !missed { srv.notify.pass(mut w, user, line)? }
+    }
+}
+
+/// What this person's devices show of it: who rings, and how the call goes that they began.
+priv fn ringing(w: srv.live.World, user: model.Id<model.User>) -> (Vec<model.Call.Ring>, Vec<model.Call.Calling>) {
+    let rings: Vec<model.Call.Ring> = []
+    w.rings.asked.for_each { at, r => if at.0 == user { rings.push(r.clone()) } }
+    let mine: Vec<model.Call.Calling> = []
+    w.rings.talks.for_each { room, t =>
+        if t.callees.any({ c => c.user == user && c.stance is .Rings }) { rings.push(model.Call.Ring { room, by: t.by, at_ms: t.since_ms }) }
+        if t.by == user {
+            let out = calling(room, t)
+            if !out.people.is_empty() { mine.push(out) }
+        }
+    }
+    (rings, mine)
+}
+
+/// Whoever rings others into a voice channel sits there.
+priv fn check_caller(w: srv.live.World, who: srv.live.Actor, room: model.Id<model.Room>) needs { std.sys.Clock } fails { model.Refusal } {
+    if srv.live.need_room(w, who, room, .Ring)?.kind != .Voice { fail .Denied(.WrongRoom) }
+    if !w.people_in(room).contains(who.user) { fail .Forbidden }
+}
+
+/// Whom somebody can ring into their voice channel. It does not say who blocked them.
+priv fn reach(w: srv.live.World, who: srv.live.Actor, room: model.Id<model.Room>) -> model.Call.Reply needs { std.sys.Clock } fails { model.Refusal } {
+    check_caller(w, who, room)?
+    let now = srv.live.now_ms()
+    let inside = w.people_in(room)
+    let out: Vec<model.Call.Reach> = []
+    if w.rooms.get_view(room) is .Some(r) && r.server is .Some(server) && w.servers.get_view(server) is .Some(c) {
+        for user in c.members.keys_view() {
+            if inside.contains(user) || !srv.live.may_be_rung(w, who.user, user, room, now) { continue }
+            out.push(model.Call.Reach { user, wait_ms: w.spent_ms("ring_in", "${who.user.n}:${user.n}", EVERY).to_i64() })
+        }
+    }
+    .Reach(out)
+}
+
+priv fn ring(mut w: srv.live.World, who: srv.live.Actor, room: model.Id<model.Room>, user: model.Id<model.User>) needs { std.sys.Clock } fails { model.Refusal } {
+    check_caller(w, who, room)?
+    let now = srv.live.now_ms()
+    if user == who.user { fail .Denied(.Oneself) }
+    if w.blocks(who.user, user) { fail .Denied(.Blocked) }
+    if !srv.live.may_be_rung(w, who.user, user, room, now) { fail .Denied(.NotTaken) }
+    if w.people_in(room).contains(user) { return }
+    let pair = "${who.user.n}:${user.n}"
+    // The narrower limit speaks first, and what it refuses costs nothing of the other one.
+    if !w.is_spent("ring_in", pair, EVERY) { w.limit("ring_people", "${who.user.n}", PEOPLE)? }
+    w.limit("ring_in", pair, EVERY)?
+    // Neither a block nor how often others rang them is told to the caller.
+    if w.blocks(user, who.user) || w.is_limited("rung", "${user.n}", ONE) { return }
+    let r = model.Call.Ring { room, by: who.user, at_ms: now }
+    w.rings.asked.insert((user, room), r.clone())
+    w.tell(.User(user), .Call(.Rings(r)))
+    w.push_ring(room, who.user, user)
+}

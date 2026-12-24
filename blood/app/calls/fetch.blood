@@ -1,0 +1,141 @@
+/// The dialog "Leute holen": members who may come into the voice channel, to ring them.
+namespace app.calls
+
+/// It stands open for this channel.
+struct Fetching {
+    room: model.Id<model.Room>
+    /// Whom the server names, with the time from which each can be rung again. `.None` until it has answered.
+    people: Option<Vec<(model.Id<model.User>, i64)>> = .None
+    picked: Vec<model.Id<model.User>> = []
+    find: str = ""
+    /// So many answers are missing.
+    waits: u64 = 0
+    rung: u64 = 0
+    wrong: Option<model.Refusal> = .None
+}
+
+@derive(Eq, Show)
+pub enum FetchMsg {
+    Open(model.Id<model.Room>)
+    Find { text: str }
+    Pick(model.Id<model.User>)
+    Ring
+    /// A link for somebody who is no member.
+    Invite(model.Id<model.Server>)
+    Shut
+}
+
+fn on_fetch(mut s: State, m: FetchMsg, mut c: app.base.Core) {
+    match m {
+        .Open(room) => {
+            s.fetches = .Some(Fetching { room })
+            c.ask(.Call(.Reach { room }))
+            return
+        }
+        .Shut => { s.fetches = .None; return }
+        .Invite(server) => {
+            s.fetches = .None
+            c.news.push(.Invite(server))
+            return
+        }
+        _ => {}
+    }
+    let .Some(f) = std.mem.replace(mut s.fetches, .None) else { return }
+    match m {
+        .Find { text } => f.find = text.clone()
+        .Pick(user) => { if f.picked.contains(user) { f.picked.retain { x => x != user } } else { f.picked.push(user) } }
+        .Ring => {
+            if f.waits == 0 {
+                f.wrong = .None
+                f.rung = 0
+                f.waits = f.picked.len()
+                for user in f.picked { c.ask(.Call(.Ring { room: f.room, user })) }
+            }
+        }
+        _ => {}
+    }
+    s.fetches = .Some(move f)
+}
+
+fn hear_fetch(mut s: State, news: app.base.News, mut c: app.base.Core) {
+    if news is .Timer { tag } && tag == FETCH_AGAIN && s.fetches is .Some(f) { wind_fetch(f, mut c) }
+    let .Some(f) = std.mem.replace(mut s.fetches, .None) else { return }
+    // Only from the channel itself can anybody be rung.
+    if c.calls.place() != .Some(f.room) { return }
+    match news {
+        .Yes { command: .Call(.Reach { room }), reply: .Call(.Reach(list)) } if room == f.room => {
+            f.people = .Some([(x.user, if x.wait_ms > 0 { c.now_ms + x.wait_ms } else { 0 }) for x in list])
+            f.picked.retain { u => list.any { x => x.user == u && x.wait_ms == 0 } }
+            wind_fetch(f, mut c)
+        }
+        .No { command: .Call(.Reach { room }), refusal } if room == f.room => f.wrong = .Some(refusal.clone())
+        .Yes { command: .Call(.Ring { room, user }), .. } if room == f.room => {
+            f.rung += 1
+            f.picked.retain { x => x != user }
+            answered(mut f, mut c)
+        }
+        .No { command: .Call(.Ring { room, .. }), refusal } if room == f.room => {
+            f.wrong = .Some(refusal.clone())
+            answered(mut f, mut c)
+        }
+        _ => {}
+    }
+    if f.waits == 0 && f.rung > 0 && f.wrong.is_none() { return }
+    s.fetches = .Some(move f)
+}
+
+/// One of the rings has its answer.
+fn answered(mut f: Fetching, mut c: app.base.Core) {
+    f.waits = f.waits.saturating_sub(1)
+    if f.waits > 0 { return }
+    if f.rung > 0 { c.say(lang.calls.ringing(c.language, f.rung)) }
+    if f.wrong.is_some() { c.ask(.Call(.Reach { room: f.room })) }
+}
+
+const FETCH_AGAIN: str = "ring-again"
+
+/// Draws once more when the next one can be rung again.
+fn wind_fetch(f: Fetching, mut c: app.base.Core) {
+    let next: i64 = 0
+    if f.people is .Some(all) { for (_, at) in all { if at > c.now_ms && (next == 0 || at < next) { next = at } } }
+    if next > 0 { c.fx.push(.After { tag: FETCH_AGAIN.clone(), ms: std.num.min(next - c.now_ms, 1_000) }) }
+}
+
+/// The button that opens it, in the header of the channel.
+fn fetch_button(c: app.base.Core, room: model.Room, mut b: view.Build<Msg>) {
+    if room.kind != .Voice || c.calls.here is .None { return }
+    kit.button(mut b, kit.Button { label: c.t(lang.calls.FETCH), tone: .Bare, icon: "people", words: false }, Msg.Fetching(.Open(room.id)))
+}
+
+fn draw_fetch(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
+    let .Some(f) = s.fetches else { return }
+    let .Some(room) = c.room_at(f.room) else { return }
+    let phone = c.shape is .Phone
+    let server = room.server ?? return
+    kit.dialog(mut b, phone, c.t(lang.calls.FETCH), Msg.Fetching(.Shut)) { mut b =>
+        b.words(.Para, "dialog-text", lang.calls.fetch_text(c.language, room.name))
+        if f.people is .Some(all) {
+            if all.is_empty() { b.words(.Para, "call-hint", c.t(lang.calls.NOBODY_TO_FETCH)) } else { choices(f, c, server, all, mut b) }
+        } else if f.wrong.is_none() { kit.skeleton(mut b, 3, true) }
+        if f.wrong is .Some(why) { b.words(.Alert, "field-error", if why is .Denied(.NotTaken) { c.t(lang.calls.CANNOT_FETCH) } else { refused(c, why) }) }
+        if c.can(server, .Invite) { kit.button(mut b, kit.Button { label: c.t(lang.calls.INVITE), tone: .Bare, icon: "link", small: true }, Msg.Fetching(.Invite(server))) }
+        kit.dialog_end(mut b, phone, c.t(lang.CLOSE), Msg.Fetching(.Shut), kit.Button { label: c.t(lang.calls.RING), tone: .Main, icon: "bell", flags: if f.waits > 0 { view.BUSY } else if f.picked.is_empty() { view.DISABLED } else { 0 }, why: if f.picked.is_empty() { c.t(lang.calls.PICK_FIRST) } else { "" } }, Msg.Fetching(.Ring))
+    }
+}
+
+fn choices(f: Fetching, c: app.base.Core, server: model.Id<model.Server>, all: Vec<(model.Id<model.User>, i64)>, mut b: view.Build<Msg>) {
+    kit.search(mut b, kit.Search { label: c.t(lang.moderation.FIND), value: f.find.clone(), flags: view.AUTOFOCUS, key: 1 }, Msg.Fetching(.Find { text: "" }))
+    let want = std.text.lower(f.find.trim())
+    let rows = [(std.text.lower(c.person_in(.Some(server), x.0)), x.0, x.1) for x in all]
+    rows.retain { x => x.0.contains(want) }
+    rows.sort_by { x, y => x.0.cmp(y.0).then(x.1.n.cmp(y.1.n)) }
+    b.enter(view.Node { kind: .List, look: "live-offers", label: c.t(lang.calls.FETCH_WHO), key: 2 })
+    for (_, user, at) in rows {
+        b.enter(view.Node { kind: .Item, look: "offer-item", key: view.mix(user.n.to_u64(), 1) | 1 })
+        let waits = at > c.now_ms
+        kit.check(mut b, kit.Check { label: c.person_in(.Some(server), user), on: f.picked.contains(user), hint: if waits { lang.calls.rung_again(c.language, at - c.now_ms) } else { "" }, flags: if waits { view.DISABLED } else { 0 } }, Msg.Fetching(.Pick(user)))
+        b.leave()
+    }
+    b.leave()
+    if rows.is_empty() { b.words(.Para, "call-hint", c.t(lang.calls.NOBODY_FOUND)) }
+}

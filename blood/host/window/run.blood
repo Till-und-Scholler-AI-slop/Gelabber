@@ -240,6 +240,7 @@ fn serve(mut r: ui.app.Runner<ui.app.Main, host.desk.Msg>, mut c: Client, mut a:
             .Notice { banner, face } => host.system.Outside.show(banner, face)
             .NoNotice { tag } => host.system.Outside.hide(tag)
             .AskNotices => host.system.Outside.ask_notices()
+            .Named { card } => host.system.Outside.name_call(card)
             .Call(call) => a.called(mut c, move call, now_ms())
             .Session => {
                 sign_in(mut c.kept, c.token)

@@ -130,6 +130,7 @@ pub fn next(mut w: srv.live.World) -> bool needs { sql.Db, std.sys.Clock } fails
         .Official { to, text, id } => official(mut w, to, text, id.n)?
         .CallBegan { room, by } => in_voice(mut w, room, by, false)?
         .WentLive { room, by } => in_voice(mut w, room, by, true)?
+        .Rings { room, by, to } => rings(mut w, room, by, to)?
         .Told { audience, event } => told(mut w, audience, event)?
     }
     true

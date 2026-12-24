@@ -44,6 +44,11 @@ pub struct Fake {
     later: model.Later.Start = model.Later.Start {}
     votes: Vec<(model.Id<model.Message>, model.Id<model.User>, u64)> = []
     calls: Vec<model.Call> = []
+    /// What rings for `me`, and whom they call.
+    rings: Vec<model.Call.Ring> = []
+    /// Whom the client rang into a channel, and when.
+    rang: Vec<(model.Id<model.User>, i64)> = []
+    calling: Vec<model.Call.Calling> = []
     /// The seat that the call engine of the client's host has a ticket for or sits on.
     seat: Option<model.Seat> = .None
     seats: i64 = 0
@@ -546,7 +551,7 @@ fn Fake.greet(mut f: Fake, after: Option<model.Seen>) {
         for m in f.members[i].members { if m.user != me { people.push(f.user(m.user)) } }
     }
     f.push(.Welcome { session: SESSION.clone(), seq: f.seq, release: f.release.clone(), start: model.Start { look: f.look.clone(), taste: f.taste,
-        calls: model.Call.Start { calls: f.calls.clone() },
+        calls: model.Call.Start { calls: f.calls.clone(), rings: f.rings.clone(), calling: f.calling.clone() },
         public: PUBLIC.clone()
         gifs: model.Gif.Start { on: f.has_gifs }
         directory: f.directory

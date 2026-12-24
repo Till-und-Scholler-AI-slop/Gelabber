@@ -179,6 +179,7 @@ fn Fake.quit(mut f: Fake) {
 
 /// The member and the server of a room, as `pkg rights` sees them.
 fn Fake.law_at(f: Fake, room: model.Id<model.Room>, user: model.Id<model.User>) -> rights.Access fails { model.Refusal } {
+    if f.talk(room) is .Some(t) { return f.talk_law(t, user)? }
     for r in f.rooms {
         if r.id != room { continue }
         for i in 0..f.servers.len() {
@@ -253,13 +254,17 @@ fn Fake.seats_of(f: Fake, user: model.Id<model.User>) -> Vec<model.Seat> {
 
 fn Fake.call_act(mut f: Fake, me: model.Id<model.User>, c: model.Call.Command) -> model.Reply fails { model.Refusal } {
     match c {
-        .Join { room, leaving, alone } => {
+        .Join { room, leaving, alone, when } => {
+            let runs = f.calls.any({ x => x.room == room })
+            if when is .Rung && !f.rings.any({ x => x.room == room }) || when is .Runs && !runs && f.talk(room).is_some() { fail .Missing }
             let inside: Set<model.Id<model.User>> = Set.new()
             for call in f.calls { if call.room == room { for s in call.sitters { let _ = inside.insert(s.seat.user) } } }
             f.law_at(room, me)?.check(.Join { inside: inside.len(), moved: false, back: inside.contains(me) }, f.now_ms)?
             let rights = f.seat_rights(room, me)?
             for s in f.seats_of(me) { if alone || leaving == .Some(s.id) { f.rise(s, if alone { .Elsewhere } else { .Moved }) } }
             let seat = model.Seat { id: model.Id<model.Seat> { n: f.seat_id() }, room, user: me }
+            f.ring_over(room)
+            if !runs && f.talk(room) is .Some(t) { f.call_all(t, me) }
             // The ticket names the seat, so that `engine` finds it.
             return .Call(.Seat { seat: seat.clone(), rights, join: model.Call.Join { ticket: std.json.encode(seat), udp: 1, hashes: [], certificates: "" } })
         }
@@ -293,6 +298,13 @@ fn Fake.call_act(mut f: Fake, me: model.Id<model.User>, c: model.Call.Command) -
             f.put_board(model.Board { away: away.clone(), ..f.boards[i].clone() })
         }
         .Awake => {}
+        .Decline { room } => f.ring_over(room)
+        .Reach { room } => return .Call(.Reach(f.reach(room, me)))
+        .Ring { room, user } => {
+            if !f.reach(room, me).any({ x => x.user == user && x.wait_ms == 0 }) { fail .Missing }
+            // Whether it rings there is nothing that the caller hears.
+            f.rang.push((user, f.now_ms))
+        }
     }
     .Done
 }
@@ -301,4 +313,61 @@ fn Fake.call_act(mut f: Fake, me: model.Id<model.User>, c: model.Call.Command) -
 pub fn Fake.write_status(mut f: Fake, room: model.Id<model.Room>, text: str) {
     for call in mut f.calls { if call.room == room { call.status = text.clone() } }
     for call in f.calls { if call.room == room { f.tell(.Call(.Now(call.clone()))) } }
+}
+
+/// Whether somebody may call in a conversation.
+fn Fake.talk_law(f: Fake, t: model.Talk, user: model.Id<model.User>) -> rights.Access fails { model.Refusal } {
+    if !t.people.contains(user) { fail .Missing }
+    if t.room.kind is .Group { return rights.group_access(0) }
+    let request: rights.Request = match t.request { .None => .None, .ToMe => .ToMe, .FromMe { sent } => .FromMe { sent } }
+    rights.Talk { block: if f.social.blocks.any({ b => t.people.contains(b.user) }) { .Mine } else { .None }, request }.access()
+}
+
+/// Somebody wants the client's person in a call. In a conversation they sit there already.
+pub fn Fake.ring(mut f: Fake, by: model.Id<model.User>, room: model.Id<model.Room>) {
+    let ring = model.Call.Ring { room, by, at_ms: f.now_ms }
+    f.rings.retain { x => x.room != room }
+    f.rings.push(ring.clone())
+    f.tell(.Call(.Rings(ring)))
+}
+
+/// It is answered on some device, or over.
+pub fn Fake.ring_over(mut f: Fake, room: model.Id<model.Room>) {
+    if !f.rings.any({ x => x.room == room }) { return }
+    f.rings.retain { x => x.room != room }
+    f.tell(.Call(.RingOver(room)))
+}
+
+fn Fake.call_all(mut f: Fake, t: model.Talk, me: model.Id<model.User>) {
+    f.put_calling(model.Call.Calling { room: t.room.id, people: [model.Call.Callee { user: x, now: .Rings } for x in t.people if x != me] })
+}
+
+fn Fake.put_calling(mut f: Fake, x: model.Call.Calling) {
+    f.calling.retain { y => y.room != x.room }
+    if !x.people.is_empty() { f.calling.push(x.clone()) }
+    f.tell(.Call(.Calling(x.clone())))
+}
+
+/// What becomes of somebody whom the client's person calls. `.None` when they came.
+pub fn Fake.answers(mut f: Fake, who: model.Id<model.User>, room: model.Id<model.Room>, now: Option<model.Call.Heard>) {
+    let i = f.calling.find_index({ x => x.room == room }) ?? return
+    let people: Vec<model.Call.Callee> = []
+    for x in f.calling[i].people { if x.user != who { people.push(x.clone()) } else if now is .Some(h) { people.push(model.Call.Callee { user: who, now: h }) } }
+    f.put_calling(model.Call.Calling { room, people })
+    if now is .None { f.sit(who, room, model.Call.State {}) }
+}
+
+/// Whom `me` can ring into a voice channel.
+fn Fake.reach(f: Fake, room: model.Id<model.Room>, me: model.Id<model.User>) -> Vec<model.Call.Reach> {
+    let out: Vec<model.Call.Reach> = []
+    for i in 0..f.servers.len() {
+        if !f.rooms.any({ r => r.id == room && r.server == .Some(f.servers[i].id) }) { continue }
+        for m in f.members[i].members {
+            if m.user == me || f.seats_of(m.user).any({ s => s.room == room }) { continue }
+            let wait: i64 = 0
+            for (user, at) in f.rang { if user == m.user { wait = std.num.max(at + model.RING_EVERY_MS - f.now_ms, 0) } }
+            out.push(model.Call.Reach { user: m.user, wait_ms: wait })
+        }
+    }
+    out
 }

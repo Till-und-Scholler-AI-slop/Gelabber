@@ -1,6 +1,11 @@
 /// The settings of a server, its rules, handing it over and deleting it.
 namespace lang.community
 
+pub const AWAY: lang.Text = lang.Text { de: "AFK-Kanal", en: "AFK channel" }
+pub const AWAY_HINT: lang.Text = lang.Text { de: "Wer in einem Anruf lange nichts tut, wird hierher verschoben und hört und spricht dort nicht.", en: "Whoever does nothing in a call for long is moved here, where nobody hears or speaks." }
+pub const AWAY_NONE: lang.Text = lang.Text { de: "Keiner", en: "None" }
+pub const AWAY_AFTER: lang.Text = lang.Text { de: "Verschieben nach", en: "Move after" }
+pub fn minutes(l: model.Language, n: i64) -> str { match l { .German => if n == 60 { "1 Stunde" } else { "$n Minuten" }, .English => if n == 60 { "1 hour" } else { "$n minutes" } } }
 pub const SETTINGS: lang.Text = lang.Text { de: "Servereinstellungen", en: "Server settings" }
 pub const GROUP_SERVER: lang.Text = lang.Text { de: "Server", en: "Server" }
 pub const GROUP_JOINING: lang.Text = lang.Text { de: "Beitritt", en: "Joining" }

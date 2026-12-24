@@ -310,6 +310,7 @@ test "no command reads a whole table" {
             .Operator(.Feedback(.Open { id: model.Id<model.Feedback> { n: 77 } }))
             .Search(.Find(model.Search { place: .Room(room), text: "wort xx" }))
             .Search(.Find(model.Search { place: .Server(server), from: .Some(who.user), oldest_first: true }))
+            .Call(.Decline { room: direct })
             .Notify(.Seen { room, upto: model.Id<model.Message> { n: 500 } })
             .Notify(.Unread { id: model.Id<model.Message> { n: 300 } })
             .Notify(.Count { room })

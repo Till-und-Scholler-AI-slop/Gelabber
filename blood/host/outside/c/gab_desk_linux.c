@@ -167,6 +167,8 @@ void gab_desk_draw_alone(void) {
 void gab_desk_notice(const uint8_t *lines, size_t len, const uint8_t *rgba, size_t rgba_len, uint32_t size) { (void)lines; (void)len; (void)rgba; (void)rgba_len; (void)size; }
 void gab_desk_unnotice(const uint8_t *name, size_t len) { (void)name; (void)len; }
 void gab_desk_ask_notices(void) {}
+// `media.blood` does this over the bus.
+void gab_desk_call(const uint8_t *lines, size_t len) { (void)lines; (void)len; }
 void gab_desk_begin(int32_t bell, const uint8_t *id, size_t id_len) {
     (void)bell;
     char *name = text_of(id, id_len);

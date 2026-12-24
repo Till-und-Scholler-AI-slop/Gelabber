@@ -46,6 +46,8 @@ pub enum News {
     Follow { href: str }
     /// Show this message in its place. `from` is the room that was open before.
     Jump { room: model.Id<model.Room>, message: model.Id<model.Message>, from: Option<model.Id<model.Room>> }
+    /// The person took the call of this room outside of the page, on a notice of the system.
+    Answer(model.Id<model.Room>)
     /// Another room is on the screen.
     Opened(model.Id<model.Room>)
     /// `Core.newest` changed.
@@ -288,6 +290,7 @@ pub fn Core.new(b: Begin) -> Core {
     c.mark = at.mark.clone()
     c.point(at.mark, .None)
     if at.message is .Some(id) && at.place.room() is .Some(room) { c.aim = .Some(.At { room, id }) }
+    if at.answer && at.place.room() is .Some(room) { c.news.push(.Answer(room)) }
     c.language = if b.language.starts_with("de") { .German } else { .English }
     if c.kept("language") is .Some(l) { c.language = if l == "de" { .German } else { .English } }
     c
@@ -642,6 +645,8 @@ fn Core.begin(mut c: Core, move s: model.Start) {
     c.confirmed = s.servers.confirmed.clone()
     for t in c.talks { c.rooms.push(t.room.clone()) }
     c.calls.running = s.calls.calls.clone()
+    c.calls.rings = s.calls.rings.clone()
+    c.calls.calling = s.calls.calling.clone()
     c.unread = Map.new()
     for u in s.notify.unread { c.note_unread(u) }
     c.notice = notice.Settings { choices: s.notify.choices.clone(), usual: s.notify.usual.clone(), prefs: s.notify.prefs }

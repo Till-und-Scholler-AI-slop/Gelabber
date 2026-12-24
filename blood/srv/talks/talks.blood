@@ -134,6 +134,7 @@ priv fn add(mut w: srv.live.World, me: model.Id<model.User>, room: model.Id<mode
     let now = srv.live.now_ms()
     for id in new { w.put_chair(srv.live.Chair { room, user: id, added_ms: now })? }
     w.tell_talk(room)
+    if w.call_in(room) is .Some(c) { for id in new { w.tell(.User(id), .Call(.Now(c.clone()))) } }
     for id in new { let _ = srv.post.note(mut w, id, room, .GroupAdded { by: me })? }
 }
 

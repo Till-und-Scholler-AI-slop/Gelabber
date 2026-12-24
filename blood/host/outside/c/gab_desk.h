@@ -15,6 +15,7 @@ enum {
     GAB_NEWS_TRAY_HERE = 7,
     GAB_NEWS_NOTICES = 8, // whether notices can be shown: "0" there is no service, "1" yes, "2" the person is not asked yet, "3" they said no
     GAB_NEWS_NOTICE = 9,  // the address of the notice that was pressed
+    GAB_NEWS_MEDIA = 10,  // a key of the media controls: "mute" or "leave"
 };
 
 // Everything that the program writes to stderr goes to the end of this file from now on, a crash too.
@@ -82,6 +83,10 @@ void gab_desk_notice(const uint8_t *lines, size_t len, const uint8_t *rgba, size
 void gab_desk_unnotice(const uint8_t *name, size_t len);
 // Lets the system ask the person; the answer is news.
 void gab_desk_ask_notices(void);
+
+// Names the call in the media controls of the system and takes their keys. Three lines: its name, its place, and
+// "1" when we are muted. Without a text there is no call any more.
+void gab_desk_call(const uint8_t *lines, size_t len);
 
 // Draws one emoji `size` pixels high and wide into `out`, RGBA with straight alpha. 0 when it has no picture, or when
 // `pkg/ui` draws emoji on this system itself.

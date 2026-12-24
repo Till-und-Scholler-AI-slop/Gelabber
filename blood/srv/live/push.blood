@@ -22,13 +22,15 @@ pub enum PushNews {
     /// Somebody sat down in a voice channel where nobody was.
     CallBegan { room: model.Id<model.Room>, by: model.Id<model.User> }
     WentLive { room: model.Id<model.Room>, by: model.Id<model.User> }
+    /// Somebody wants `to` in a call.
+    Rings { room: model.Id<model.Room>, by: model.Id<model.User>, to: model.Id<model.User> }
     /// A request, its answer, or a reminder: whatever is told beside messages.
     Told { audience: Audience, event: model.Event }
 }
 
-/// A device that was told of a call, or of a Live of `live`, and has to hear when it is over.
+/// A device that was told of a call, of a Live of `live`, or that it `rings`, and has to hear when it is over.
 @derive(Eq, Show)
-pub struct Rang { room: model.Id<model.Room>, live: Option<model.Id<model.User>>, tag: str, user: model.Id<model.User>, device: model.Id<PushDevice> }
+pub struct Rang { room: model.Id<model.Room>, live: Option<model.Id<model.User>>, rings: bool = false, tag: str, user: model.Id<model.User>, device: model.Id<PushDevice> }
 
 /// Each class has its own room in the queue, so that a lively channel holds up nobody's direct messages.
 @derive(Copy, Eq, Hash, Show)
@@ -58,7 +60,8 @@ pub struct Pushes {
 priv fn note_push(mut w: World, t: Told) {
     if w.pushes.users.is_empty() { return }
     match t.event {
-        .Message(.New { message, .. }) => w.pushes.news.push(.Said(message.clone()))
+        // A missed call has rung already.
+        .Message(.New { message, .. }) => if !(message.line is .Some(.Call { .. })) { w.pushes.news.push(.Said(message.clone())) }
         .Message(.Deleted { room, id }) => w.pushes.news.push(.Gone { room, message: id })
         .Notify(.Unread(u)) => if t.audience is .User(user) && w.pushes.users.contains(user) { w.pushes.news.push(.Read { user, room: u.room, upto: u.upto }) }
         .Notify(.Reacted { room, message, emoji, by, others }) => if t.audience is .User(to) && w.pushes.users.contains(to) {

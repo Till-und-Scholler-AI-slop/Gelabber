@@ -366,7 +366,7 @@ pub fn App.hear_calls(mut a: App, move news: Vec<model.Call.News>) needs { sql.D
             let _ = try a.call_news.remove(0)
             continue
         }
-        let done: Option<()> = try a.world.act<()>(.None) { mut w => srv.calls.hear(mut w, n) }
+        let done: Option<()> = try a.world.act<()>(.None) { mut w => srv.calls.hear(mut w, n)? }
         // The database did not take it. The next second tries again, in the same order.
         if done is .None { return }
         let _ = try a.call_news.remove(0)

@@ -39,7 +39,7 @@ pub fn keep_talking(asks: std.sync.Channel<Ask>, signs: std.sync.Channel<host.sy
             }
             .AutoStart { .. } => .Some(.AutoStart { on: .None })
             .Notices => .Some(.Notices { may: .No })
-            .Show { .. } | .Hide { .. } => .None
+            .Show { .. } | .Hide { .. } | .Card(_) => .None
         }
         if move nothing is .Some(s) {
             let _ = signs.try_send(move s)
@@ -98,6 +98,7 @@ pub layer Linux(asks: std.sync.Channel<Ask>, picks: std.sync.Channel<Pick>, sign
     fn show(b: app.base.Banner, face: Option<host.system.Icon>) { tell(asks, wake, .Show { banner: b.clone(), face: face.clone() }) }
     fn hide(tag: str) { tell(asks, wake, .Hide { tag: tag.clone() }) }
     fn ask_notices() { tell(asks, wake, .Notices) }
+    fn name_call(card: Option<app.base.CallCard>) { tell(asks, wake, .Card(card.clone())) }
     fn emoji(text: str, px: u32) -> Option<Vec<u8>> { draw_emoji(text, px) }
     fn reveal(path: str) -> bool {
         tell(asks, wake, .Reveal { path: path.clone() })

@@ -5,16 +5,14 @@ namespace app.notify
 /// Under these names a device keeps what it announces and how.
 pub const POPUPS: str = "notify.popups"
 pub const PREVIEW: str = "notify.preview"
-pub const SOUND: str = "notify.sound"
 pub const SOUND_OPEN: str = "notify.sound-open"
-pub const BANNERS: str = "notify.banners"
 
 pub fn kind_key(kind: model.Notify.Kind) -> str {
     match kind {
         .Direct => "notify.kind.direct"
         .Server => "notify.kind.server"
         .Request => "notify.kind.request"
-        .Voice => "notify.kind.voice"
+        .Voice => app.base.VOICE_NOTICES.clone()
     }
 }
 
@@ -56,8 +54,6 @@ pub struct Telling {
     lives: Vec<Live> = []
 }
 
-fn banners_on(c: app.base.Core) -> bool { c.may is .Yes && c.chose(BANNERS, c.desk.is_some()) }
-
 /// Another device or window of the person has it.
 fn is_elsewhere(c: app.base.Core, tag: str) -> bool {
     if c.windows.announces && c.desk.is_none() { return true }
@@ -71,6 +67,8 @@ fn of_message(c: app.base.Core, m: model.Message) -> Option<app.base.Tell> {
     let called = c.is_called(m)
     // Of a request only its beginning is told, without a word of what a stranger wrote.
     if room.server.is_none() && c.talk(m.room) is .Some(t) && t.request is .ToMe { return .None }
+    // A call has rung by itself.
+    if m.line is .Some(.Call { .. }) { return .None }
     if m.author == c.me || !c.rule(room).announces(called) { return .None }
     let writer = c.writer_in(room.server, m.author, m.hook)
     let name = if m.hook.is_none() && c.is_bot(m.author) { "${c.t(lang.bots.BOT)} $writer" } else { writer }
@@ -106,7 +104,7 @@ fn tell(mut s: Telling, t: app.base.Tell, mut c: app.base.Core) {
     s.lag_ms = .Some(lag)
     if way - lag > FRESH_MS || c.social.is_busy() || (t.user is .Some(who) && c.social.blocks(who)) { return }
     if !c.front {
-        if banners_on(c) && c.chose(kind_key(t.kind), true) { wait(mut s, t, mut c) }
+        if c.shows_banners() && c.chose(kind_key(t.kind), true) { wait(mut s, t, mut c) }
         return
     }
     if shows(c, t) && !t.always {
@@ -120,7 +118,7 @@ fn tell(mut s: Telling, t: app.base.Tell, mut c: app.base.Core) {
 
 /// Whether the sound may be heard now. It counts as heard then.
 fn may_ring(mut s: Telling, c: app.base.Core) -> bool {
-    if !c.chose(SOUND, true) || c.calls.deafened || c.now_ms - s.rang_ms < GAP_MS { return false }
+    if !c.chose(app.base.SOUND, true) || c.calls.deafened || c.now_ms - s.rang_ms < GAP_MS { return false }
     s.rang_ms = c.now_ms
     true
 }
@@ -187,7 +185,7 @@ fn show_due(mut s: Telling, mut c: app.base.Core) {
     let rest: Vec<Due> = []
     for x in std.mem.replace(mut s.due, []) {
         if x.at_ms > c.now_ms { rest.push(x.clone()); continue }
-        if c.front || c.social.is_busy() || !banners_on(c) || is_elsewhere(c, x.tell.tag) || is_read(c, x.tell.tag) { continue }
+        if c.front || c.social.is_busy() || !c.shows_banners() || is_elsewhere(c, x.tell.tag) || is_read(c, x.tell.tag) { continue }
         let count = x.count
         for y in s.shown { if y.tag == x.tell.tag { count += y.count } }
         s.shown.retain { y => y.tag != x.tell.tag }
@@ -199,7 +197,7 @@ fn show_due(mut s: Telling, mut c: app.base.Core) {
             text: if count > 1 { lang.notify.many(c.language, count) } else if c.notice.prefs.hide { "" } else { x.tell.text.clone() }
             picture: match x.tell.user { .Some(id) => c.picture_of(id), .None => "" }
             percent: if loud { c.loudness() } else { 0 }
-            quiet: !c.coarse || !c.chose(SOUND, true)
+            quiet: !c.coarse || !c.chose(app.base.SOUND, true)
         }))
     }
     s.due = move rest

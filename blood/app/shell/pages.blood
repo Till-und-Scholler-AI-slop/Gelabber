@@ -21,6 +21,7 @@ fn place_page(s: State, mut b: view.Build<Msg>) {
         .Home | .Friends | .Friend { .. } => {
             top(c, "people", c.t(lang.people.FRIENDS), mut b)
             notices(s, mut b)
+            b.part({ move x => Msg.Calls(move x) }) { mut b => app.calls.draw_active(c, mut b) }
             b.part({ move x => Msg.People(move x) }) { mut b => app.people.draw_friends(s.people, c, mut b) }
         }
         .Requests => {
@@ -114,6 +115,7 @@ fn conversation(s: State, mut b: view.Build<Msg>) {
     if room.kind is .Voice {
         b.part({ move x => Msg.Calls(move x) }) { mut b => app.calls.draw_page(s.calls, c, room, mut b) }
     } else {
+        if room.server.is_none() { b.part({ move x => Msg.Calls(move x) }) { mut b => app.calls.draw_talk(s.calls, c, room, mut b) } }
         messages(s, mut b)
     }
 }
@@ -182,12 +184,16 @@ fn airing(s: State, mut b: view.Build<Msg>) { b.part({ move x => Msg.Calls(move 
 /// The buttons in the header of a conversation, from left to right. Each opens or closes a side pane.
 fn room_tools(s: State, mut b: view.Build<Msg>) {
     if !(s.core.shape is .Phone) { airing(s, mut b) }
-    b.part({ move x => Msg.Messages(move x) }) { mut b => app.messages.draw_actions(s.messages, s.core, mut b) }
-    b.part({ move x => Msg.Messages(.Files(move x)) }) { mut b => app.files.draw_pane_button(s.core, mut b) }
+    // During the call of a conversation the buttons of the call need the room.
+    let full = s.core.shape is .Phone && s.core.room is .Some(id) && s.core.talk(id).is_some() && s.core.calls.place() == .Some(id)
+    if !full {
+        b.part({ move x => Msg.Messages(move x) }) { mut b => app.messages.draw_actions(s.messages, s.core, mut b) }
+        b.part({ move x => Msg.Messages(.Files(move x)) }) { mut b => app.files.draw_pane_button(s.core, mut b) }
+    }
     // On a phone it stands under the list of channels, and here the name needs the room.
     if !(s.core.shape is .Phone) { b.part({ move x => Msg.Notify(move x) }) { mut b => app.notify.draw_inbox_button(s.core, mut b) } }
     let voice = s.core.room is .Some(id) && s.core.is_voice(id)
-    if !(voice && s.core.shape is .Phone) { b.part({ move x => Msg.Search(move x) }) { mut b => app.search.draw_button(s.core, mut b) } }
+    if !full && !(voice && s.core.shape is .Phone) { b.part({ move x => Msg.Search(move x) }) { mut b => app.search.draw_button(s.core, mut b) } }
     if s.core.room is .Some(id) { b.part({ move x => Msg.Calls(move x) }) { mut b => app.calls.draw_tools(s.calls, s.core, id, mut b) } }
     if s.core.room is .Some(id) && s.core.room_at(id) is .Some(room) && voice { chat_button(s.core, room, mut b) }
     b.part({ move x => Msg.Servers(move x) }) { mut b => app.servers.draw_people_button(s.core, mut b) }

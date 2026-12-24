@@ -248,6 +248,7 @@ priv fn load(mut w: World) needs { sql.Db } fails { sql.Error } {
     load_programs(mut w)?
     load_bonds(mut w)?
     load_circles(mut w)?
+    load_rings(mut w)?
     w.touched = false
 }
 
