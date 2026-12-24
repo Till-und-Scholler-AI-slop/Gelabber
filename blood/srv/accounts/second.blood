@@ -6,7 +6,7 @@ priv const CODE_EVERY_S: i64 = 30
 priv const CODES_RATE: srv.live.Rate = srv.live.Rate { most: 5, per_ms: 900_000 }
 
 /// The code of an app for one step of time.
-priv fn code_at(secret: [u8], step: i64) -> str {
+pub fn code_at(secret: [u8], step: i64) -> str {
     let b = std.bytes.Bytes.new()
     b.push_u64_be(step.to_u64())
     let mac = std.crypto.hmac_sha1(secret, b)

@@ -157,7 +157,7 @@ fn draw_found(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
             if i < f.tongues.len() { tongues[i + 1].label = "${lang.joining.tongue(model.TONGUES[i])} (${f.tongues[i]})" }
             if model.TONGUES[i] == tongue { at = i + 1 }
         }
-        kit.select(mut b, kit.Select { label: c.t(lang.joining.TONGUE), of: move tongues, at: .Some(at), key: 86 }) { i => Msg.Find(.Tongue(i)) }
+        b.el(.Col, "filter") { mut b => kit.select(mut b, kit.Select { label: c.t(lang.joining.TONGUE), of: tongues.clone(), at: .Some(at), key: 86 }) { i => Msg.Find(.Tongue(i)) } }
         let themes: Vec<kit.Choice> = [kit.Choice { label: c.t(lang.joining.ANY) }]
         let on: u64 = 0
         for i in 0..model.SUBJECTS.len() {
@@ -165,7 +165,7 @@ fn draw_found(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
             themes.push(kit.Choice { label: "${lang.joining.theme(c.language, model.SUBJECTS[i])}$n" })
             if theme_word(model.SUBJECTS[i]) == theme { on = i + 1 }
         }
-        kit.select(mut b, kit.Select { label: c.t(lang.joining.THEME), of: move themes, at: .Some(on), key: 87 }) { i => Msg.Find(.Theme(i)) }
+        b.el(.Col, "filter") { mut b => kit.select(mut b, kit.Select { label: c.t(lang.joining.THEME), of: themes.clone(), at: .Some(on), key: 87 }) { i => Msg.Find(.Theme(i)) } }
     }
     if f.wrong is .Some(r) {
         b.words(.Alert, "field-error", lang.refusal(c.language, r))
@@ -214,7 +214,7 @@ fn draw_listing(s: State, c: app.base.Core, h: model.Server, mut b: view.Build<M
     let why = if h.adult { c.t(lang.joining.NOT_ADULT) } else if h.about.is_empty() { c.t(lang.joining.NEEDS_ABOUT) } else { "" }
     if s.finding.standing is .Some(d) { kit.notice(mut b, kit.Notice { text: lang.joining.delisted(c.language, d, c.zone_min), mood: .Danger, inside: true }) { mut _ => {} } }
     let off = !on && (!why.is_empty() || s.finding.standing.is_some())
-    kit.group(mut b, kit.Group { title: c.t(lang.joining.LISTING) }) { mut b =>
+    b.el(.Col, "set-group") { mut b =>
         kit.switch(mut b, kit.Switch { label: c.t(lang.joining.LISTED), hint: if off && !why.is_empty() { why.clone() } else { c.t(lang.joining.LISTED_HINT) }, on, saved: c.is_done("server.listing"), error: s.edit.why(c, "server.listing"), flags: if off { view.DISABLED } else { 0 } }, if on { Msg.Find(.Unlist) } else { Msg.Find(.List(now.clone())) })
     }
     if !on { return }

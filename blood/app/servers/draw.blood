@@ -136,7 +136,7 @@ pub fn draw_people(c: app.base.Core, mut b: view.Build<Msg>) {
         kit.avatar(mut b, p.name, p.id.n, 32)
         b.el(.Col, "grow") { mut b =>
             b.words(.Para, "person-name", p.name)
-            b.words(.Para, "person-user", "@${p.username}")
+            b.words(.Para, "person-user", c.handle(p))
         }
         b.leave()
     }

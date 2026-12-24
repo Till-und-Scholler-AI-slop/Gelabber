@@ -21,6 +21,24 @@ pub fn scenes() -> Vec<str> {
         "sign-in-wrong"
         "register"
         "account"
+        "sign-in-full"
+        "register-full"
+        "mailed"
+        "second"
+        "device-code"
+        "names"
+        "leaving"
+        "blocked"
+        "forgot"
+        "reset"
+        "verify"
+        "old-link"
+        "security"
+        "security-second"
+        "security-codes"
+        "security-delete"
+        "security-device"
+        "sign-out"
         "no-server"
         "new-server"
         "new-room"
@@ -165,6 +183,11 @@ priv fn address(name: str, entry: i64) -> str {
         "operator-feedback" => "/operator/feedback"
         "operator-entry" => "/operator/feedback-$entry"
         "operator-config" => "/operator/config"
+        "security" | "security-second" | "security-codes" | "security-delete" | "security-device" => "/settings/security"
+        "register-full" => "/register"
+        "forgot" => "/forgot-password"
+        "reset" => "/reset-password#abc"
+        "verify" | "old-link" => "/verify-email#abc"
         "audio" | "call-test" => "/settings/audio"
         "themes" | "theme-menu" | "theme-edit" | "theme-color" | "theme-try" => "/settings/themes"
         "keys" => "/settings/keys"
@@ -181,7 +204,21 @@ priv fn address(name: str, entry: i64) -> str {
 pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
     let s = sample()
     if !b.dark { s.fake.look.active = "light" }
-    if name.starts_with("sign-in") || name == "register" { s.fake.me = .None }
+    let outside: Vec<str> = ["sign-in", "sign-in-wrong", "register", "sign-in-full", "register-full", "mailed", "second", "device-code", "names", "leaving", "blocked", "forgot", "reset", "verify", "old-link"]
+    if outside.contains(name) { s.fake.me = .None }
+    if name == "sign-in" || name == "sign-in-wrong" || name == "register" { s.fake.door.here.clear() }
+    s.fake.door_says = said_first(name)
+    if name == "register-full" {
+        s.fake.door.invited_only = true
+        s.fake.door.least_age = 16
+    }
+    if name == "sign-in-full" || name == "register-full" {
+        s.fake.door.providers = [model.Door.Provider { id: "google", name: "Google" }].to_vec()
+        s.fake.door.pages = [model.Door.Page.Imprint, .Privacy, .Terms].to_vec()
+    }
+    if name == "blocked" || name == "old-link" { s.fake.door_no = .Some(if name == "blocked" { model.Refusal.Disabled { reason: "Werbung in mehreren Kanälen.", until_ms: .Some(NOW + 3 * DAY) } } else { model.Refusal.Account(.Old) }) }
+    s.fake.door.mail = true
+    s.fake.door.contact = "admin@chat.example"
     if name == "no-server" {
         let id = s.fake.add_person("Neu Hier", "neu")
         s.fake.me = .Some(id)
@@ -251,6 +288,20 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
     let steps: Vec<Step> = match name {
         "sign-in-wrong" => [.Type { into: "E-Mail-Adresse", text: "mira@example.test" }, .Type { into: "Passwort", text: "falsch" }, .Press { name: "Anmelden" }]
         "register" => [.Press { name: "Konto erstellen" }, .Type { into: "E-Mail-Adresse", text: "neu@example.test" }, .Type { into: "Anzeigename", text: "Neu Hier" }, .Type { into: "Benutzername", text: "Neu Hier" }, .Type { into: "Passwort", text: "lang genug" }, .Press { name: "Konto erstellen" }]
+        "mailed" | "second" | "leaving" | "blocked" | "names" => [.Type { into: "E-Mail-Adresse", text: "mira@example.test" }, .Type { into: "Passwort", text: "correct horse" }, .Press { name: "Anmelden" }]
+        "device-code" => [.Press { name: "Mit einem anderen Gerät anmelden" }]
+        "old-link" => [.Type { into: "Passwort", text: "correct horse" }, .Press { name: "Bestätigen" }]
+        "sign-out" => {
+            let steps: Vec<Step> = [.Type { into: "Nachricht an #allgemein", text: "Ich bringe den Grill mit." }]
+            if b.width < 720 { steps.push(.Press { name: "Zurück" }) }
+            steps.push(.Press { name: "Dein Konto" })
+            steps.push(.Press { name: "Abmelden" })
+            steps
+        }
+        "security-second" => [.Press { name: "Neue Codes" }]
+        "security-codes" => [.Press { name: "Neue Codes" }, .Type { into: "Code", text: "123456" }, .Press { name: "Neue Codes" }]
+        "security-delete" => [.Press { name: "Konto löschen" }]
+        "security-device" => [.Press { name: "Neues Gerät anmelden" }]
         "write" => [.Type { into: "Nachricht an #allgemein", text: "Ich bringe den Grill mit.\nWer hat noch Kohle?" }]
         "sending" => [.Type { into: "Nachricht an #allgemein", text: "Das hier kam zu schnell." }, .Press { name: "Senden" }]
         "edit" => [.Menu { on: "Passt mir auch" }, .Press { name: "Bearbeiten" }]
@@ -386,7 +437,7 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
         "invite-page" => "/invite/$code"
         _ => if name.starts_with("roles") { "$home/settings/roles" } else { address(name, entry) }
     }
-    let p = Play.start(std.mem.replace(mut s.fake, app.fake.Fake.new(NOW)), app.base.Begin { browser: name == "app-offer", path, ..b.clone() })
+    let p = Play.start(std.mem.replace(mut s.fake, app.fake.Fake.new(NOW)), app.base.Begin { browser: b.browser || name == "app-offer", path, ..b.clone() })
     if name == "talk-old" || name == "empty-room" { p.press("pläne") } else if phone && !name.starts_with("call") && p.has("allgemein") && !on_lists.contains(name) { p.press("allgemein") }
     if name.starts_with("call") && name != "call-test" {
         p.press(if name == "call-many" { "Wohnzimmer, 10/12" } else { "Wohnzimmer" })
@@ -426,6 +477,18 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
         }
     }
     (move p, move steps)
+}
+
+/// What the server says about the first form of a scene.
+fn said_first(name: str) -> Vec<model.Door.Reply> {
+    match name {
+        "mailed" => [.Mailed]
+        "second" => [.Second { step: "s" }]
+        "leaving" => [.Leaving { step: "s", gone_ms: .Some(NOW + 9 * DAY) }]
+        "names" => [.Newcomer { step: "s", name: "Mira Lang", email: "mira@example.test" }]
+        "device-code" => [.Shown { code: "K7MPQ4XR", wait: "w", until_ms: NOW + 120_000 }]
+        _ => []
+    }
 }
 
 /// Two messages of the operators, one with a link and a list.

@@ -158,7 +158,7 @@ fn draw_asking(s: State, c: app.base.Core, phone: bool, mut b: view.Build<Msg>) 
         b.words(.Para, "dialog-text", c.t(lang.joining.ASKS_HINT))
         let on = b.on(.Submit, Msg.Ask(.Send))
         b.enter(view.Node { kind: .Form, look: "form", label: title.clone(), on: [on] })
-        let error: Option<str> = match s.wrong { .Some(r) => .Some(lang.refusal(c.language, r)), .None => .None }
+        let error: Option<str> = match s.wrong { .Some(.Bad { why: .Empty, .. }) => .Some(c.t(lang.joining.NEEDS_ANSWER)), .Some(r) => .Some(lang.refusal(c.language, r)), .None => .None }
         kit.field(mut b, kit.Field { label: if a.question.is_empty() { c.t(lang.joining.MESSAGE) } else { a.question.clone() }, value: a.text.clone(), hint: c.t(lang.joining.MESSAGE_HINT), error: move error, flags: view.AUTOFOCUS, key: 1, limit: model.ANSWER_MOST }, Msg.Ask(.Text { text: "" }))
         kit.dialog_end(mut b, phone, c.t(lang.CANCEL), Msg.Shut, kit.Button { label: c.t(lang.joining.SEND), tone: .Main, flags: view.SENDS | (if s.busy { view.BUSY } else { 0 }) }, Msg.Ask(.Send))
         b.leave()

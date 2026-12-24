@@ -19,7 +19,7 @@ pub fn looks() -> Vec<kit.Look> { [
     kit.Look { name: "head", is: kit.Style { row: true, w: .Fill, h: .Px(48), pad: kit.sides(16, 0), gap: 8, align: .Center } }
     kit.Look { name: "head-title", is: kit.Style { w: .Fill, text: .Head, ink: .Text, cut: true } }
     kit.Look { name: "server-head", is: kit.Style { row: true, w: .Fill, h: .Px(48), pad: kit.sides(16, 0), gap: 8, align: .Center, hover: kit.OVER, pressed: kit.DOWN } }
-    kit.Look { name: "rooms", is: kit.Style { w: .Fill, h: .Fill, pad: kit.sides(8, 0), scroll: true } }
+    kit.Look { name: "rooms", is: kit.Style { w: .Fill, h: .Fill, pad: kit.sides(8, 8), scroll: true } }
     kit.Look { name: "group", is: kit.Style { row: true, w: .Fill, pad: kit.Pad { t: 12, r: 0, b: 4, l: 8 }, align: .Center } }
     kit.Look { name: "group-fold", is: kit.Style { row: true, w: .Fill, h: .Px(28), gap: 4, align: .Center, radius: .Md, text: .Caps, ink: .Muted, hover: kit.Paint { ink: .Text } } }
     kit.Look { name: "group-name", is: kit.Style { w: .Fill, cut: true } }
@@ -32,7 +32,9 @@ pub fn looks() -> Vec<kit.Look> { [
     kit.Look { name: "room-more", is: kit.Style { row: true, h: .Fill, pad: kit.sides(2, 2), align: .Center, pin: .TopEnd, reveal: true } }
     kit.Look { name: "rooms-none", is: kit.Style { w: .Fill, pad: kit.sides(8, 16), text: .Body, ink: .Muted } }
     kit.Look { name: "rules", is: kit.Style { w: .Fill, max_h: 400, gap: 8, scroll: true } }
-    kit.Look { name: "discover", is: kit.Style { w: .Fill, h: .Fill, max_w: 768, pad: kit.sides(24, 24), gap: 16, scroll: true } }
+    kit.Look { name: "page-scroll", is: kit.Style { w: .Fill, h: .Fill, scroll: true } }
+    kit.Look { name: "filter", is: kit.Style { w: .Px(240) } }
+    kit.Look { name: "discover", is: kit.Style { w: .Fill, max_w: 768, pad: kit.sides(24, 24), gap: 16 } }
     kit.Look { name: "filters", is: kit.Style { row: true, wrap: true, w: .Fill, gap: 12 } }
     kit.Look { name: "cards", is: kit.Style { w: .Fill, gap: 8 } }
     kit.Look { name: "found", is: kit.Style { row: true, w: .Fill, pad: kit.all(12), gap: 12, align: .Center, radius: .Lg, line: .Line } }
@@ -42,7 +44,7 @@ pub fn looks() -> Vec<kit.Look> { [
     kit.Look { name: "join-text", is: kit.Style { w: .Fill, text: .Body, ink: .Text } }
     kit.Look { name: "join-do", is: kit.Style { row: true, w: .Fill, pad: kit.Pad { t: 8 }, gap: 8 } }
     kit.Look { name: "invite-page", is: kit.Style { w: .Px(360), pad: kit.all(24), gap: 12, radius: .Xl, line: .Line } }
-    kit.Look { name: "overview", is: kit.Style { w: .Fill, h: .Fill, max_w: 768, pad: kit.sides(24, 24), gap: 24, scroll: true } }
+    kit.Look { name: "overview", is: kit.Style { w: .Fill, max_w: 768, pad: kit.sides(24, 24), gap: 24 } }
     kit.Look { name: "overview-head", is: kit.Style { w: .Fill, gap: 4 } }
     kit.Look { name: "overview-name", is: kit.Style { w: .Fill, text: .Title, ink: .Text } }
     kit.Look { name: "overview-part", is: kit.Style { w: .Fill, gap: 8 } }
@@ -51,6 +53,7 @@ pub fn looks() -> Vec<kit.Look> { [
     kit.Look { name: "overview-line", is: kit.Style { row: true, w: .Fill, gap: 8, align: .Center } }
     kit.Look { name: "overview-step", is: kit.Style { row: true, w: .Fill, h: .Px(40), gap: 12, align: .Center, text: .Body, ink: .Text } }
     kit.Look { name: "overview-done", is: kit.Style { w: .Fill, text: .Body, ink: .Muted } }
+    kit.Look { name: "overview-note", is: kit.Style { text: .Small, ink: .Muted } }
     kit.Look { name: "missed", is: kit.Style { w: .Fill, pad: kit.all(12), gap: 8, radius: .Lg, line: .Line } }
     kit.Look { name: "missed-line", is: kit.Style { row: true, w: .Fill, gap: 8, align: .Center } }
     kit.Look { name: "missed-who", is: kit.Style { text: .Body, strong: true, ink: .Text } }

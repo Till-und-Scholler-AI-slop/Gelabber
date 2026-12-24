@@ -30,7 +30,7 @@ fn plain(s: State, title: lang.Text, mut b: view.Build<Msg>, body: (mut view.Bui
     }
     line(mut b)
     notices(s, mut b)
-    b.part({ move x => Msg.Servers(move x) }) { mut b => body(mut b) }
+    b.el(.Col, "page-scroll") { mut b => b.part({ move x => Msg.Servers(move x) }) { mut b => body(mut b) } }
 }
 
 /// A page that has only this to say, with the way back.

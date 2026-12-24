@@ -234,6 +234,18 @@ test "no command reads a whole table" {
         a.clear_up()
         assert std.text.join(Meter.guilty(), "\n") == ""
 
+        // Three accounts end and take what they wrote along, while everybody else counts as unused.
+        for n in [600i64, 601, 602] {
+            let _ = sql"UPDATE accounts SET gone_ms = 1, keep = 0 WHERE user = $n".exec()?
+            for m in 0i64..40 { let _ = sql"UPDATE messages SET author = $n WHERE id = ${n * 10 + m}".exec()? }
+        }
+        a.world.settings.accounts.unused_days = 365
+        for _ in 0..3 { a.clear_up() }
+        assert sql"SELECT count(*) FROM messages WHERE author >= 600 AND author <= 602".scalar<i64>()? < 120
+        // Afterwards all people and rooms are read again, as at the start. The end of a person itself goes through
+        // twenty tables, and `people_tests` sees to it that each of them has an index for that.
+        assert std.text.join(Meter.guilty().filter({ s => s.contains(" WHERE ") && !s.contains("DELETE FROM people") }), "\n") == ""
+
         // The meter sees a scan when there is one.
         let _ = sql"SELECT count(*) FROM messages WHERE text = 'y'".scalar<i64>()?
         assert Meter.guilty().len() == 1
