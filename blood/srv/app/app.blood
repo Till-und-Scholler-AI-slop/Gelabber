@@ -105,7 +105,7 @@ priv fn App.greet(mut a: App, conn: u64, who: srv.live.Actor, version: u32, afte
 }
 
 priv fn App.command(mut a: App, conn: u64, who: srv.live.Actor, id: u64, move command: model.Command, done: Option<jobs.Done>) needs { sql.Db, jobs.Jobs, std.sys.Clock, std.sys.Random } {
-    a.world.conn = conn
+    a.world.asked_on(conn)
     let got = try a.do_command(who, command, done)
     // It may have ended its own sign-in or been cut off while the job ran.
     if !a.conns.contains(conn) { return }

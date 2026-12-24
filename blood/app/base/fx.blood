@@ -36,6 +36,12 @@ pub enum Input {
     Front { front: bool }
     /// Only a browser says this.
     Web(Web)
+    /// Whether the system shows notices of the program. Told when it changes.
+    Notices { may: May }
+    /// The browser holds back sounds until the person clicks somewhere.
+    Hushed { on: bool }
+    /// The person pressed a notice of the system.
+    Visit { path: str }
     /// Only the desktop program says this.
     Desk(DeskNews)
 }
@@ -73,6 +79,8 @@ pub struct Begin {
     screens: bool = true
     /// The host can take a colour from the screen.
     dropper: bool = false
+    /// Whether the system shows notices of the program.
+    may: May = .No
 }
 
 /// A key that somebody pressed, with what was held beside it. `typing` is true inside a field.
@@ -155,6 +163,12 @@ pub enum Fx {
     Near { node: u32 }
     /// Opens the browser's question whether to install the page as an app. Only while `Web.can_ask` is true.
     ToSystem
+    /// A notice of the system. When several windows of a browser ask for the same, one of them shows it.
+    Show(Banner)
+    /// Takes the notice away, and all of them when `tag` is empty.
+    Hide { tag: str }
+    /// Lets the browser or the system ask the person. The answer comes as `Input.Notices`.
+    AskNotices
     /// Only the desktop program is asked this.
     Desk(DeskOrder)
 }

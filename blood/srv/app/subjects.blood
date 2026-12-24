@@ -67,7 +67,7 @@ priv fn only_reads(cmd: model.Command) -> bool {
         .Message(.Read { .. }) => true
         .File(.Shared { .. } | .Links { .. } | .Allowance) => true
         .Gif(.Trending { .. } | .Search { .. } | .Kept) => true
-        .Notify(.Seen { .. } | .Count { .. } | .Peek { .. } | .Mentions { .. }) => true
+        .Notify(.Seen { .. } | .Count { .. } | .Peek { .. } | .Mentions { .. } | .Window(_)) => true
         .Drawing(_) => true
         .Contact(.Official | .Feedback(.Mine { .. })) => true
         .Operator(_) => true

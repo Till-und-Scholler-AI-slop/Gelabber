@@ -75,8 +75,6 @@ pub struct World {
     people: Map<model.Id<model.User>, model.User>
     servers: Map<model.Id<model.Server>, Community>
     rooms: Map<model.Id<model.Room>, model.Room>
-    /// The connection whose command runs.
-    conn: u64
     seats: Seats
     /// Goes up whenever somebody may have won or lost a right. Who keeps something open that a
     /// right allowed, such as a seat in a call, then asks again.
@@ -102,6 +100,8 @@ pub struct World {
     priv limits: Limits
     /// Kinds of work for the threads of which there is none right now.
     priv resting: Set<str>
+    /// The connection whose command runs.
+    priv asking: Option<u64>
     /// Mails that a thread sends right now.
     priv mailing: Set<model.Id<Posted>>
     /// Nothing has to go out before.
@@ -120,11 +120,11 @@ pub struct World {
 /// The server as the database knows it. Its tables have to be there already.
 pub fn World.open(move settings: Settings) -> World needs { sql.Db, std.sys.Random } fails { sql.Error } {
     let w = World {
-        settings, people: Map.new(), servers: Map.new(), rooms: Map.new(), conn: 0
+        settings, people: Map.new(), servers: Map.new(), rooms: Map.new()
         laws: 0, rules: Map.new(), stale: [], setup: Map.new(), proxy_silent: false, legal: Map.new()
         meters: Meters.new(), notes: [], seats: Seats {}
         sessions: [], texts: Tail.new(8192), out: [], told: [], done: .None, again: false
-        limits: Limits { salt: secret() }, resting: Set.new(), mailing: Set.new(), mail_at: 0, mail_broke_ms: .None, backup_broke_ms: .None
+        limits: Limits { salt: secret() }, asking: .None, resting: Set.new(), mailing: Set.new(), mail_at: 0, mail_broke_ms: .None, backup_broke_ms: .None
         last_id: 0, kept_id: 0, touched: false
     }
     load(mut w)?

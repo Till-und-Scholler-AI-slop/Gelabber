@@ -3,7 +3,7 @@ namespace srv.whiteboard
 priv fn open() -> srv.live.Stage needs { sql.Db, sql.sqlite.Sqlite, std.sys.Clock, std.sys.Random } fails { sql.Error, store.Mismatch, model.Refusal } { srv.live.Stage.open([tables()])? }
 
 priv fn ask(mut s: srv.live.Stage, who: srv.live.Actor, c: model.Drawing.Command) -> model.Reply needs { sql.Db, std.sys.Clock } fails { model.Refusal } {
-    s.world.conn = who.user.n.to_u64()
+    s.world.asked_on(who.user.n.to_u64())
     let a = s.world.act<srv.live.Answer>(.None) { mut w => handle(mut w, who, c.clone())? } catch {
         sql.Error.Connection | sql.Error.Busy | sql.Error.Timeout | sql.Error.UniqueViolation | sql.Error.ForeignKeyViolation | sql.Error.Constraint
         | sql.Error.Syntax { .. } | sql.Error.NotFound | sql.Error.Decode | sql.Error.Transaction | sql.Error.MigrationMismatch { .. }

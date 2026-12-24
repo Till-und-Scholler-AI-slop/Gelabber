@@ -38,6 +38,8 @@ pub fn keep_talking(asks: std.sync.Channel<Ask>, signs: std.sync.Channel<host.sy
                 .None
             }
             .AutoStart { .. } => .Some(.AutoStart { on: .None })
+            .Notices => .Some(.Notices { may: .No })
+            .Show(_) | .Hide { .. } => .None
         }
         if move nothing is .Some(s) {
             let _ = signs.try_send(move s)
@@ -90,6 +92,9 @@ pub layer Linux(asks: std.sync.Channel<Ask>, picks: std.sync.Channel<Pick>, sign
         tell(asks, wake, .Hotkeys(keys.clone()))
         .None
     }
+    fn show(b: app.base.Banner) { tell(asks, wake, .Show(b.clone())) }
+    fn hide(tag: str) { tell(asks, wake, .Hide { tag: tag.clone() }) }
+    fn ask_notices() { tell(asks, wake, .Notices) }
     fn choose(title: str, save_as: str) -> bool { picks.try_send(Pick { title: title.clone(), save_as: save_as.clone() }).is_ok() }
     fn reveal(path: str) -> bool {
         tell(asks, wake, .Reveal { path: path.clone() })

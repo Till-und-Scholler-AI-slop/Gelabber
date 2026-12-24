@@ -23,6 +23,7 @@ priv struct Session {
     holds: Map<model.Id<model.Server>, Vec<model.Hold>>
     /// The server whose whiteboard is open there.
     board: Option<model.Id<model.Server>> = .None
+    window: model.Notify.Window
 }
 
 /// What a connection has to do. `conn` is the number that the caller of `connect` gave it.
@@ -51,7 +52,7 @@ pub fn World.enter(mut w: World, conn: u64, move who: Actor) -> str needs { std.
         for r in w.rooms_seen(who.user, s.id) { rooms.insert(r.id, s.id) }
         holds.insert(s.id, w.holds_seen(who.user, s.id))
     }
-    w.sessions.push(Session { name: name.clone(), who, conn: .Some(conn), events: Tail.new(EVENTS_KEPT), left_ms: 0, servers, rooms, holds })
+    w.sessions.push(Session { name: name.clone(), who, conn: .Some(conn), events: Tail.new(EVENTS_KEPT), left_ms: 0, servers, rooms, holds, window: model.Notify.Window {} })
     name
 }
 
@@ -83,6 +84,35 @@ pub fn World.leave(mut w: World, conn: u64) needs { std.sys.Clock } {
     let .Some(i) = w.sessions.find_index({ s => s.conn == .Some(conn) }) else { return }
     w.sessions[i].conn = .None
     w.sessions[i].left_ms = now_ms()
+    if w.sessions[i].window != (model.Notify.Window {}) {
+        w.tell_windows(w.sessions[i].who.user)
+        deliver(mut w)
+    }
+}
+
+/// The next command comes from this connection.
+pub fn World.asked_on(mut w: World, conn: u64) { w.asking = .Some(conn) }
+
+/// Keeps what the asking window says of itself, and tells the other ones of the same person.
+pub fn World.put_window(mut w: World, window: model.Notify.Window) {
+    let conn = w.asking
+    let .Some(i) = w.sessions.find_index({ s => s.conn.is_some() && s.conn == conn }) else { return }
+    if w.sessions[i].window == window { return }
+    w.sessions[i].window = window.clone()
+    w.tell_windows(w.sessions[i].who.user)
+}
+
+/// What the connected windows of a person say of themselves.
+pub fn World.windows(w: World, user: model.Id<model.User>) -> Vec<model.Notify.Window> { [s.window.clone() for s in w.sessions if s.who.user == user && s.conn.is_some()] }
+
+priv fn World.tell_windows(mut w: World, user: model.Id<model.User>) {
+    let open: Vec<model.Id<model.Room>> = []
+    let announces = false
+    for x in w.windows(user) {
+        if x.announces { announces = true }
+        if x.front && x.room is .Some(r) && !open.contains(r) { open.push(r) }
+    }
+    w.tell_now(.User(user), .Notify(.Windows { open, announces }))
 }
 
 /// Ends every session of a sign-in and its connections. Their clients learn why.

@@ -48,6 +48,10 @@ pub enum News {
     Opened(model.Id<model.Room>)
     /// `Core.newest` changed.
     Newest
+    /// Something happened that the person may want to hear of.
+    Tell(Tell)
+    /// `Core.may` changed, because the person answered or changed it in the browser.
+    May
     /// Somebody wants to set what notifies them there.
     Notices(model.Notify.Place)
     /// `Core.aim` is set for the room that is open.
@@ -94,6 +98,7 @@ pub enum Aim {
 
 /// The setting of this device under which moving pictures wait for a press.
 pub const STILL: str = "files.still"
+pub struct Windows { open: Vec<model.Id<model.Room>> = [], announces: bool = false }
 
 pub struct Core {
     link: Link = Link {}
@@ -163,6 +168,12 @@ pub struct Core {
     /// Only rooms with something new. `badge` says what a list shows.
     unread: Map<model.Id<model.Room>, model.Unread> = Map.new()
     notice: notice.Settings = notice.Settings {}
+    /// Whether the system shows notices of the program.
+    may: May = .No
+    /// The browser holds back sounds until the person clicks somewhere.
+    hushed: bool = false
+    /// The conversations in front in any window of this person, and whether a desktop app of theirs announces.
+    windows: Windows = Windows {}
     /// The open conversation is scrolled to its newest message.
     newest: bool = true
     /// The open conversation stays unread, because the person wants it.
@@ -227,6 +238,7 @@ pub fn Core.new(b: Begin) -> Core {
         home: b.home.clone()
         dropper: b.dropper
         screens: b.screens
+        may: b.may
     }
     c.shape = shape_of(b.width)
     let at = Address.of(b.path)
@@ -235,6 +247,7 @@ pub fn Core.new(b: Begin) -> Core {
     c.find = at.find
     c.mark = at.mark.clone()
     c.point(at.mark, .None)
+    if at.message is .Some(id) && at.place.room() is .Some(room) { c.aim = .Some(.At { room, id }) }
     c.language = if b.language.starts_with("de") { .German } else { .English }
     if c.kept("language") is .Some(l) { c.language = if l == "de" { .German } else { .English } }
     c
@@ -431,6 +444,13 @@ pub fn Core.input(mut c: Core, now: i64, move i: Input) {
             c.news.push(.Front)
         }
         .Web(w) => c.web = .Some(move w)
+        .Notices { may } => {
+            // Also when nothing changed: somebody may wait for the answer.
+            c.may = may
+            c.news.push(.May)
+        }
+        .Hushed { on } => c.hushed = on
+        .Visit { path } => c.visit(path)
         .Desk(n) => {
             if n is .Is(d) {
                 // Rows that stand already show a file differently inside the program.
@@ -487,6 +507,7 @@ pub fn Core.forget(mut c: Core) {
     c.flags = Map.new()
     c.unread = Map.new()
     c.notice = notice.Settings {}
+    c.windows = Windows {}
     c.server = .None
     c.room = .None
     c.guard = false

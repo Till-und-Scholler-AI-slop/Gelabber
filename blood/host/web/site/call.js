@@ -87,6 +87,10 @@ export function calls(tell) {
       const { Call } = await engine()
       return Call.join({ synthetic, onEvent: (name, fields) => {
         if (lone !== mine) return
+        if (name === 'Blocked') {
+          tell({ Hushed: { on: fields.blocked } })
+          if (fields.blocked) addEventListener('pointerdown', () => c.startSound(), { once: true, capture: true })
+        }
         if (name === 'Quiet' && !test) return shut()
         if (told[name] && test) say(name, told[name](fields ?? {}))
       } })

@@ -6,8 +6,8 @@ pub fn World.open_board(mut w: World, server: model.Id<model.Server>) { w.watch(
 pub fn World.close_board(mut w: World) { w.watch(.None) }
 
 priv fn World.watch(mut w: World, server: Option<model.Id<model.Server>>) {
-    let conn = w.conn
-    if w.sessions.find_index({ s => s.conn == .Some(conn) }) is .Some(i) { w.sessions[i].board = server }
+    let conn = w.asking
+    if w.sessions.find_index({ s => s.conn.is_some() && s.conn == conn }) is .Some(i) { w.sessions[i].board = server }
 }
 
 /// Whether the session `i` hears an event. Being told of a board takes having it open, besides the right to.

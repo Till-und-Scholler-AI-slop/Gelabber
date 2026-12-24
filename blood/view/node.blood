@@ -98,14 +98,17 @@ pub enum Event {
     /// The cursor or the selection of a field moved without a change of its text. The text of the event
     /// holds both ends as UTF-16 counts: `3 7`.
     Caret
+    /// The pointer or the focus came onto the node or into it (`1`), or left it (`0`).
+    Stay
 }
 
 /// The events by the number a host sends.
-pub const EVENTS: [Event; 23] = [
+pub const EVENTS: [Event; 24] = [
     .Press, .Input, .Submit, .Context, .Files, .Dismiss, .Older, .Newer, .Cancel, .Settle
     .Drop, .Nudge, .SwipeLeft, .SwipeRight, .SwipeEdge, .Twice, .Hold, .Free, .Walk, .Take, .Key
     .Caret
     .Pen
+    .Stay
 ]
 
 pub fn Event.bit(e: Event) -> u32 {
@@ -114,6 +117,7 @@ pub fn Event.bit(e: Event) -> u32 {
         .Drop => 1024, .Nudge => 2048, .SwipeLeft => 4096, .SwipeRight => 8192, .SwipeEdge => 16384, .Twice => 32768, .Hold => 65536, .Free => 131072, .Walk => 262144, .Take => 524288, .Key => 1048576
         .Caret => 2097152
         .Pen => 4194304
+        .Stay => 8388608
     }
 }
 
