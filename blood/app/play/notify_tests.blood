@@ -24,7 +24,7 @@ test "MSG-148 a room opens at its first new message, a bar leads there, and Esca
     assert p.says("Nachricht 0.") && !p.says("Nachricht 89.") && p.says("Neu") && sights(p) == before + 1
     assert p.says("90 neue Nachrichten seit 14:20") && p.has("pläne, ungelesen")
     // To the end by the button, and back to the first one by the bar and by the keys.
-    p.press("Zu den neuesten Nachrichten")
+    p.press("90 neue Nachrichten")
     assert p.says("Nachricht 89.") && !p.says("Nachricht 0.")
     p.press("Zur ersten neuen Nachricht")
     assert p.says("Nachricht 0.")

@@ -53,6 +53,17 @@ pub fn scenes() -> Vec<str> {
         "delete"
         "picture"
         "offline"
+        "talk-more"
+        "offer"
+        "format"
+        "time"
+        "command"
+        "answer"
+        "forward"
+        "pins"
+        "emoji"
+        "leave"
+        "reactors"
         "call-empty"
         "call-before"
         "call"
@@ -205,6 +216,7 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
     }
     if name == "finder-unread" { s.leave_unread() }
     if name == "talk-old" { s.fill(400) }
+    if name == "talk-more" || name == "pins" || name == "reactors" { s.liven() }
     if name.starts_with("call") && name != "call-empty" && name != "call-test" && name != "call-numbers-none" {
         let shows = name == "call-pictures" || name == "call-live"
         s.fake.sit(s.mira, s.lounge, model.Call.State { camera: shows, live: name == "call-live" })
@@ -272,6 +284,15 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
         "edit" => [.Menu { on: "Passt mir auch" }, .Press { name: "Bearbeiten" }]
         "menu" => [.Menu { on: "Passt mir auch" }]
         "delete" => [.Menu { on: "Passt mir auch" }, .Press { name: "Löschen" }]
+        "offer" => [.Type { into: "Nachricht an #allgemein", text: "Fragst du mal @" }]
+        "command" => [.Type { into: "Nachricht an #allgemein", text: "/s" }]
+        "format" => [.Type { into: "Nachricht an #allgemein", text: "Das ist **wirklich** *schön*, siehe `see.png` und ||psst||" }, .Press { name: "Formatierung" }]
+        "time" => [.Type { into: "Nachricht an #allgemein", text: "Los geht es @zei" }, .Press { name: "Zeit einfügen" }]
+        "answer" => [.Menu { on: "Ich bin dabei" }, .Press { name: "Antworten" }]
+        "forward" => [.Menu { on: "Ich bin dabei" }, .Press { name: "Weiterleiten" }, .Press { name: "#pläne · Sofa" }]
+        "pins" => [.Press { name: "Angeheftete Nachrichten" }]
+        "emoji" => [.Menu { on: "Passt mir auch" }, .Press { name: "Reagieren" }]
+        "reactors" => [.Menu { on: "Ich habe Platz" }, .Press { name: "Reaktionen ansehen" }]
         "picture" => [.Press { name: "Bild see.png" }]
         "new-server" => [.Press { name: "Server hinzufügen" }, .Type { into: "Name des Servers", text: "Spieleabend" }]
         "new-room" => [.Press { name: "Textkanal erstellen" }, .Type { into: "Name des Kanals", text: "Neue Fotos" }]
@@ -410,6 +431,7 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
         p.settle()
     }
     if name == "sending" { p.fake.refuse = .Some(.TooOften { wait_ms: 3000 }) }
+    if name == "leave" { p.tell(.Follow { href: "https://bahn.example/see" }) }
     if name == "app" || name == "app-update" || name == "app-file" {
         p.tell(.Desk(.Is(app.base.Desk { system: .Linux, setup: .Archive, version: "0.34.0", address: "https://chat.example.org", tray: name == "app-update", can_hide: true, auto_start: .On })))
         if name == "app-file" {

@@ -1,0 +1,64 @@
+/// The list of all emoji, in a popover that somebody opened with `kit.popover_button`.
+namespace app.text
+
+const WIDE: u64 = 9
+
+struct Shelf { title: str, cells: Vec<mark.Glyph> }
+
+/// `key` is that of the popover. `choose` makes the message for the emoji that was taken.
+pub fn picker<Msg: std.Storable>(mut b: view.Build<Msg>, c: app.base.Core, used: Used, key: u64, choose: (str) -> Msg) {
+    let .Some(table) = c.emoji else {
+        b.words(.Status, "state-text", c.t(lang.LOADING))
+        return
+    }
+    let query = b.filter(key)
+    let on: Vec<view.On> = [b.filters(key)]
+    kit.search_on(mut b, kit.Search { label: c.t(lang.messages.FIND_EMOJI), value: query.clone(), flags: view.AUTOFOCUS }, on, [])
+    let tone = tone(c)
+    let shelves: Vec<Shelf> = []
+    if query.trim().is_empty() {
+        let often: Vec<mark.Glyph> = []
+        for x in used.top(c.now_ms, 16) { often.push(mark.Glyph { emoji: x.clone(), name: table.name(x, c.language) ?? "" }) }
+        if !often.is_empty() { shelves.push(Shelf { title: c.t(lang.messages.OFTEN), cells: move often }) }
+        for g in 0..table.groups.len() { shelves.push(Shelf { title: if c.language is .German { table.groups[g].german.clone() } else { table.groups[g].english.clone() }, cells: [] }) }
+        let first = shelves.len() - table.groups.len()
+        for r in table.rows { shelves[first + r.group].cells.push(mark.Glyph { emoji: r.in_tone(tone), name: r.words(c.language).name.clone() }) }
+    } else {
+        let hits = table.find(query, c.language, tone)
+        if hits.is_empty() { b.words(.Status, "state-text", c.t(lang.kit.NOTHING)) } else { shelves.push(Shelf { title: "", cells: move hits }) }
+    }
+    // A title, or some cells of a shelf.
+    let rows: Vec<(u64, u64)> = []
+    for s in 0..shelves.len() {
+        if !shelves[s].title.is_empty() { rows.push((s, 0)) }
+        let at: u64 = 0
+        while at < shelves[s].cells.len() {
+            rows.push((s, at + 1))
+            at += WIDE
+        }
+    }
+    let salt = view.key_of(query)
+    b.feed(view.Node { kind: .Feed, look: "emoji-list", key: view.mix(key, 0xe) | 1, label: c.t(lang.messages.EMOJI) }, rows.len(), { i => view.mix(salt, i + 1) | 1 }, { _ => view.mix(c.rev, salt) }) { i, mut b =>
+        let (s, at) = rows[i]
+        if at == 0 { b.words(.Heading, "emoji-title", shelves[s].title) } else {
+            b.enter(view.Node { kind: .Row, look: "emoji-row" })
+            for n in at - 1..std.num.min(at - 1 + WIDE, shelves[s].cells.len()) {
+                let g = shelves[s].cells[n].clone()
+                let press = b.on(.Press, choose(g.emoji))
+                let shut = b.shuts(.Press)
+                b.enter(view.Node { kind: .Button, look: "emoji-cell", key: n + 1, label: g.name.clone(), on: [shut, press] })
+                b.run(g.emoji)
+                b.leave()
+            }
+            b.leave()
+        }
+    }
+}
+
+/// The tone this person likes, from 1 to 5, or 0.
+pub fn tone(c: app.base.Core) -> u64 {
+    match c.kept("tone.${c.me.n}") ?? "" { "1" => 1, "2" => 2, "3" => 3, "4" => 4, "5" => 5, _ => 0 }
+}
+
+/// One emoji for a chip or a button.
+pub fn emoji<Msg: std.Storable>(mut b: view.Build<Msg>, x: str) { b.words(.Span, "emoji", if x.starts_with("<") { ":${x.split(":")[1]}:" } else { x.clone() }) }

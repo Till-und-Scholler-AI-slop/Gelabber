@@ -33,7 +33,7 @@ pub fn draw_official(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
                 let when = lang.Moment.at(o.made_ms, c.zone_min).full(c.language)
                 b.enter(view.Node { kind: .Article, look: "contact-said", label: "${c.t(lang.contact.OPERATORS)}, $when", key: o.id.n.to_u64() })
                 b.words(.Para, "contact-when", when)
-                app.messages.markdown(mut b, o.text)
+                app.text.draw(mut b, c, o.text, app.text.Reading { key: o.id.n.to_u64() })
                 b.leave()
             }
             b.leave()

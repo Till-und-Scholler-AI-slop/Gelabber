@@ -274,6 +274,7 @@ fn stakes(s: State) -> Vec<str> {
 /// The shortcuts that work now. Of two with the same key the first one counts.
 pub fn shortcuts(s: State) -> Vec<app.base.Short<Msg>> {
     let out = own_shortcuts(s)
+    for x in app.messages.shortcuts(s.messages, s.core) { out.push(app.base.Short<Msg> { key: x.key.clone(), what: x.what.clone(), msg: .Messages(x.msg.clone()), anywhere: x.anywhere }) }
     for x in app.calls.shortcuts(s.calls, s.core) { out.push(app.base.Short<Msg> { key: x.key.clone(), what: x.what.clone(), msg: .Calls(x.msg.clone()) }) }
     for x in app.settings.shortcuts(s.settings, s.core) { out.push(app.base.Short<Msg> { key: x.key.clone(), what: x.what.clone(), msg: .Settings(x.msg.clone()), anywhere: x.anywhere }) }
     for x in app.notify.shortcuts(s.notify, s.core) { out.push(app.base.Short<Msg> { key: x.key.clone(), what: x.what.clone(), msg: .Notify(x.msg.clone()), anywhere: x.anywhere }) }
@@ -304,6 +305,7 @@ pub fn looks() -> Vec<kit.Look> {
     for l in app.shell.own_looks() { out.push(l.clone()) }
     for l in app.accounts.looks() { out.push(l.clone()) }
     for l in app.servers.looks() { out.push(l.clone()) }
+    for l in app.text.looks() { out.push(l.clone()) }
     for l in app.messages.looks() { out.push(l.clone()) }
     for l in app.calls.looks() { out.push(l.clone()) }
     for l in app.roles.looks() { out.push(l.clone()) }

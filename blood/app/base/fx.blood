@@ -17,6 +17,8 @@ pub enum Input {
     Sized { width: i64, coarse: bool, dark: bool, strong: bool = false, still: bool = false }
     /// The person went to another address: back, forward, a link of the app.
     Went { path: str }
+    /// Somebody pressed a link, and not to have it in a window of its own.
+    Follow { href: str }
     /// The computer found or lost its network.
     Network { up: bool }
     /// A file that a `FilePick`, a drop or a paste brought is on its way: `sent` of `size` bytes.
@@ -102,6 +104,8 @@ pub enum Fx {
     After { tag: str, ms: i64 }
     /// Sends the file that the host keeps under `file` to `path`; answers as `Input.Http`.
     Upload { tag: str, file: str, path: str }
+    /// Makes a file of a text and keeps it under `file`, as if somebody had picked it.
+    Note { file: str, name: str, text: str }
     /// Forgets the file, and stops its upload.
     Forget { file: str }
     /// Keeps a value for the next start. What begins with `tab.` belongs to this page alone: it is there
@@ -134,6 +138,8 @@ pub enum Fx {
     Announce { text: str, now: bool }
     /// Another address in the bar of the browser. `replace` leaves no step to go back to.
     Go { path: str, replace: bool }
+    /// Opens an address outside of the app.
+    Visit { href: str }
     /// Back to the address `to`: one step back in the history if that is what stands there, and otherwise
     /// a new step. The client shows it already.
     Leave { to: str }
@@ -143,8 +149,6 @@ pub enum Fx {
     Write
     Reload
     Call(CallOrder)
-    /// Opens an address outside of the app, which stays.
-    Visit { href: str }
     /// Scrolls the node into sight as little as it takes, without giving it the focus.
     Near { node: u32 }
     /// A notice of the system. When several windows of a browser ask for the same, one of them shows it.
