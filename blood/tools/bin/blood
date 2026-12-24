@@ -3,7 +3,7 @@
 
 One of them takes 2 to 8 GB of memory and all the cores it gets. Ten at once filled the memory and the disk with swap, and every one
 of them took many times as long. The landing does not wait, and a command inside of one that has its turn does not either."""
-import fcntl, os, sys, time
+import fcntl, os, subprocess, sys, time
 
 HEAVY = {"check", "test", "build", "bench", "lint", "profile"}
 WITH_VALUE = {"--db", "--store-branch", "--color", "--format", "--self-profile-trace"}
@@ -44,4 +44,7 @@ if verb(args) in HEAVY and not {"-h", "--help", "--list"} & set(args) and not os
     # The turn lasts as long as this process, which becomes `blood`. What it starts and leaves behind must not hold it.
     os.set_inheritable(mine, True)
     os.environ["GELABBER_TURN"] = "1"
+    # Before it works in a database, because nobody else does then.
+    db = next((b for a, b in zip(args, args[1:]) if a == "--db"), ".blood/store-main")
+    subprocess.run([os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "trim.sh"), db], stdout=subprocess.DEVNULL)
 os.execv(program, [program, *args])
