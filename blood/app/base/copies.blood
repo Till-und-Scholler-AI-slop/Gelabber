@@ -209,7 +209,7 @@ fn Core.show_copies(mut c: Core) {
 pub fn Core.copy_of(c: Core, room: model.Id<model.Room>) -> History {
     let h = History {}
     if !c.keeps_copies() { return h }
-    for m in c.copied_messages(room) { h.rows.push(Entry { message: m.clone() }) }
+    for m in c.copied_messages(room) { h.rows.push(Entry.of(m.clone())) }
     h.copy = !(c.kept(copy_key(room)) ?? "").is_empty()
     h
 }
@@ -223,7 +223,7 @@ fn Core.copied_messages(c: Core, room: model.Id<model.Room>) -> Vec<model.Messag
 fn Core.mend_copy(mut c: Core, room: model.Id<model.Room>, e: model.Message.Event) {
     if !(e is .Edited(_) | .Deleted { .. }) || !c.copied_rooms().any({ x => x.room == room }) { return }
     let h = History {}
-    for m in c.copied_messages(room) { h.rows.push(Entry { message: m.clone() }) }
+    for m in c.copied_messages(room) { h.rows.push(Entry.of(m.clone())) }
     match e {
         .Edited(m) => h.edit(m)
         .Deleted { id, .. } => h.drop(id)

@@ -271,6 +271,13 @@ fn hear_telling(mut s: State, news: app.base.News, mut c: app.base.Core) {
             if t.direct { offer(mut s, mut c) }
             tell(mut s.telling, t, mut c)
         }
+        .Event(.Contact(.Official(o))) => {
+            offer(mut s, mut c)
+            tell(mut s.telling, app.base.Tell {
+                kind: .Direct, tag: OFFICIAL.clone(), title: c.t(lang.notify.OFFICIAL), text: c.plain(o.text, .None), hidden: c.t(lang.notify.OFFICIAL)
+                path: app.base.Place.Official.path(), made_ms: o.made_ms, direct: true
+            }, mut c)
+        }
         .Event(.Notify(.Reacted { room, message, emoji, by, others })) => if c.room_at(room) is .Some(r) {
             c.meet(by)
             let name = c.person_in(r.server, by.id)

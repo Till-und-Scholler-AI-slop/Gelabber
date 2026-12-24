@@ -135,12 +135,12 @@ fn conversation(s: State, mut b: view.Build<Msg>) {
     if room.kind is .Voice {
         b.part({ move x => Msg.Calls(move x) }) { mut b => app.calls.draw_page(s.calls, c, room, mut b) }
     } else {
-        talk(s, mut b)
+        messages(s, mut b)
     }
 }
 
 /// The messages of the open room, with the field to write under them.
-fn talk(s: State, mut b: view.Build<Msg>) {
+fn messages(s: State, mut b: view.Build<Msg>) {
     b.el(.Col, "talk-frame") { mut b =>
         b.part({ move x => Msg.Messages(move x) }) { mut b => app.messages.draw(s.messages, s.core, mut b) }
         b.part({ move x => Msg.Notify(move x) }) { mut b => app.notify.draw_bar(s.core, mut b) }
@@ -229,7 +229,7 @@ fn side_title(s: State) -> str {
 
 /// Where the stage is out of sight its name stands before the word.
 fn side_heading(s: State) -> str {
-    if s.core.side == .Some(.Chat) && !(s.core.shape is .Wide) && s.core.room is .Some(id) && s.core.room_at(id) is .Some(room) { return "${room.name} · ${side_title(s)}" }
+    if s.core.side == .Some(.Chat) && !(s.core.shape is .Wide) && s.core.room is .Some(id) && s.core.room_at(id) is .Some(room) { return "${s.core.room_name(room)} · ${side_title(s)}" }
     side_title(s)
 }
 
@@ -256,7 +256,7 @@ fn side_body(s: State, mut b: view.Build<Msg>) {
         .Pins => b.part({ move x => Msg.Messages(move x) }) { mut b => app.messages.draw_pins(s.messages, c, mut b) }
         .Files => b.part({ move x => Msg.Messages(.Files(move x)) }) { mut b => app.files.draw_pane(s.messages.files, c, mut b) }
         .Inbox => b.part({ move x => Msg.Notify(move x) }) { mut b => app.notify.draw_inbox(s.notify, c, mut b) }
-        .Chat => talk(s, mut b)
+        .Chat => messages(s, mut b)
         .Search => b.part({ move x => Msg.Search(move x) }) { mut b => app.search.draw(s.search, c, mut b) }
     }
 }

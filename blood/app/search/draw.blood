@@ -187,11 +187,16 @@ fn found(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
             let on = b.on(.Press, Msg.Post(id))
             b.enter(view.Node { kind: .Button, look: "find-offer", key: id.n.to_u64() | 1, on: [on] })
             kit.icon(mut b, "chat", 16)
-            b.words(.Para, "menu-words", r.name)
+            b.words(.Para, "menu-words", c.room_name(r))
             b.leave()
         }
     }
-    for h in s.hits { app.hits.row(mut b, c, h, Msg.Hit { room: h.room, id: h.id }) }
+    let at: u64 = 0
+    while at < s.hits.len() {
+        let hidden = app.hits.run(c, at, s.hits.len()) { i => (s.hits[i].room, s.hits[i].author, s.hits[i].id) }
+        if hidden.is_empty() { app.hits.row(mut b, c, s.hits[at], Msg.Hit { room: s.hits[at].room, id: s.hits[at].id }) } else { b.el(.Col, "hit-folded") { mut b => app.hits.folded(mut b, c, lang.messages.folded(c.language, hidden.len()), Msg.Unfold(hidden.clone())) } }
+        at += std.num.max(hidden.len(), 1)
+    }
     if s.more { kit.button(mut b, kit.Button { label: c.t(lang.search.MORE), flags: if s.loading { view.BUSY } else { 0 } }, Msg.More) }
     b.leave()
 }

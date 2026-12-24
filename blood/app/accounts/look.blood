@@ -25,6 +25,8 @@ pub fn looks() -> Vec<kit.Look> { [
     kit.Look { name: "safe-head", is: kit.Style { row: true, wrap: true, w: .Fill, gap: 8, align: .Center } }
     kit.Look { name: "safe-name", is: kit.Style { text: .Body } }
     kit.Look { name: "safe-end", is: kit.Style { row: true, wrap: true, w: .Fill, gap: 8 } }
+    kit.Look { name: "safe-owned", is: kit.Style { w: .Fill, gap: 16 } }
+    kit.Look { name: "safe-own", is: kit.Style { w: .Fill, gap: 8 } }
     kit.Look { name: "safe-key", is: kit.Style { w: .Fill, text: .Body, strong: true } }
     kit.Look { name: "safe-codes", is: kit.Style { row: true, wrap: true, w: .Fill, gap: 8, justify: .Center } }
     kit.Look { name: "safe-code", is: kit.Style { w: .Px(192), pad: kit.sides(4, 6), radius: .Md, bg: .Field, text: .Body, center: true } }

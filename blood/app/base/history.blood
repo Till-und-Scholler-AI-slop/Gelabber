@@ -2,7 +2,16 @@
 namespace app.base
 
 /// `rev` changes when the message does, so that a view knows what to draw again.
-pub struct Entry { message: model.Message, rev: u64 = 0 }
+pub struct Entry {
+    message: model.Message
+    /// Made of the whole message, so that one that left and came back otherwise is drawn anew.
+    rev: u64
+}
+
+fn Entry.of(move m: model.Message) -> Entry {
+    let rev = view.key_of(std.text.show(m))
+    Entry { message: move m, rev }
+}
 
 pub struct History {
     rows: Vec<Entry> = []
@@ -42,14 +51,12 @@ pub fn History.find(h: History, id: model.Id<model.Message>) -> Option<u64> {
 /// Puts a message where its id belongs. A message that is already there is replaced.
 pub fn History.put(mut h: History, move m: model.Message) {
     if h.find(m.id) is .Some(at) {
-        if h.rows[at].message == m { return }
-        h.rows[at].message = move m
-        h.rows[at].rev += 1
+        h.rows[at] = Entry.of(move m)
         return
     }
     let at = h.rows.len()
     while at > 0 && h.rows[at - 1].message.id.n > m.id.n { at -= 1 }
-    let _ = try h.rows.insert(at, Entry { message: move m })
+    let _ = try h.rows.insert(at, Entry.of(move m))
 }
 
 pub fn History.drop(mut h: History, id: model.Id<model.Message>) {
@@ -61,8 +68,7 @@ pub fn History.drop(mut h: History, id: model.Id<model.Message>) {
 fn History.show_original(mut h: History, o: model.Message.Original) {
     for i in 0..h.rows.len() {
         if h.rows[i].message.answers is .Some(old) && old.id == o.id {
-            h.rows[i].message.answers = .Some(o.clone())
-            h.rows[i].rev += 1
+            h.rows[i] = Entry.of(model.Message { answers: .Some(o.clone()), ..h.rows[i].message.clone() })
         }
     }
 }
@@ -72,12 +78,8 @@ pub fn History.page(mut h: History, part: model.Message.Part, move messages: Vec
     match part {
         .Newest | .Around(_) | .At(_) => {
             // What we had may be far away from this page, or hold messages that were deleted meanwhile.
-            let before = std.mem.replace(mut h.rows, [])
-            for m in messages {
-                let rev: u64 = 0
-                for e in before { if e.message.id == m.id { rev = if e.message == m { e.rev } else { e.rev + 1 } } }
-                h.rows.push(Entry { message: m.clone(), rev })
-            }
+            h.rows = []
+            for m in messages { h.rows.push(Entry.of(m.clone())) }
             h.older = older
             h.newer = newer
             h.fresh = true

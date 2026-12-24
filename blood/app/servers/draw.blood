@@ -137,13 +137,15 @@ pub fn draw_people(c: app.base.Core, mut b: view.Build<Msg>) {
     let all = people_of(c, id)
     let people = all.filter({ p => !p.bot })
     let bots = all.filter({ p => p.bot })
-    draw_group(c, people, lang.servers.member_count(c.language, people.len()), c.t(lang.servers.MEMBERS), mut b)
-    if !bots.is_empty() { draw_group(c, bots, c.t(lang.bots.BOTS), c.t(lang.bots.BOTS), mut b) }
+    b.el(.Col, "people-groups") { mut b =>
+        draw_group(c, people, lang.servers.member_count(c.language, people.len()), c.t(lang.servers.MEMBERS), mut b)
+        if !bots.is_empty() { draw_group(c, bots, c.t(lang.bots.BOTS), c.t(lang.bots.BOTS), mut b) }
+    }
 }
 
 fn draw_group(c: app.base.Core, people: Vec<model.User>, title: str, label: str, mut b: view.Build<Msg>) {
     b.words(.Heading, "people-title", title)
-    b.enter(view.Node { kind: .List, look: "people-list", label: label.clone() })
+    b.enter(view.Node { kind: .List, look: "people-group", label: label.clone() })
     for p in people {
         let more = b.opens(.Context, app.base.person_menu(p.id))
         b.enter(view.Node { kind: .Item, look: "person-item", key: view.mix(p.id.n.to_u64(), 1) | 1, on: [more] })

@@ -75,11 +75,14 @@ fn picture_rows(c: app.base.Core, f: model.File, author: Option<model.Id<model.U
 fn picture_menu(c: app.base.Core, f: model.File, m: model.Message, at: u64, key: u64, mut b: view.Build<Msg>) {
     b.layer(key, view.Node { kind: .Menu, look: "menu", label: c.t(lang.files.MORE) }) { mut b =>
         kit.menu_item(mut b, "expand", c.t(lang.files.READ), false, Msg.Look { message: m.id, at })
-        b.enter(view.Node { kind: .Link, look: "menu-item", href: address(f, 9), label: c.t(lang.files.SAVE_AS) })
+        let shut = b.shuts(.Press)
+        b.enter(view.Node { kind: .Link, look: "menu-item", href: address(f, 9), label: c.t(lang.files.SAVE_AS), on: [shut] })
         kit.icon(mut b, "download", 16)
         b.words(.Para, "grow", c.t(lang.files.SAVE_AS))
         b.leave()
         picture_rows(c, f, .Some(m.author), mut b)
+        kit.menu_line(mut b)
+        kit.menu_open(mut b, kit.Item { icon: "more", label: c.t(lang.messages.MORE) }, app.base.message_menu(m.id))
     }
 }
 

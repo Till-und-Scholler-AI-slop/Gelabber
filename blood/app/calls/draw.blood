@@ -8,7 +8,7 @@ pub fn draw_layers(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
     if s.testing { draw_test(s, c, mut b) }
     if s.asks is .None { return }
     let there = ""
-    for x in c.calls.sitting(c.me) { if c.room_at(x.seat.room) is .Some(r) { there = r.name.clone() } }
+    for x in c.calls.sitting(c.me) { if c.room_at(x.seat.room) is .Some(r) { there = c.room_name(r) } }
     kit.dialog(mut b, c.shape is .Phone, c.t(lang.calls.ELSEWHERE_TITLE), Msg.Shut) { mut b =>
         b.words(.Para, "dialog-text", lang.calls.elsewhere(c.language, there))
         kit.button(mut b, kit.Button { label: c.t(lang.calls.ELSEWHERE_HERE), tone: .Main, wide: true, flags: view.AUTOFOCUS }, Msg.Go { alone: true })

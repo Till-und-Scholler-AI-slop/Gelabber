@@ -140,7 +140,14 @@ pub fn draw_pins(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
         }
     } else if p.rows is .Some(rows) {
         if rows.is_empty() { b.el(.Col, "state") { mut b => kit.message(mut b, "pin", c.t(lang.messages.NO_PINS), c.t(lang.messages.NO_PINS_TEXT)) } }
-        b.el(.List, "pins-list") { mut b => for m in rows { pinned(c, m, mut b) } }
+        b.el(.List, "pins-list") { mut b =>
+            let at: u64 = 0
+            while at < rows.len() {
+                let hidden = app.hits.run(c, at, rows.len()) { i => (rows[i].room, rows[i].author, rows[i].id) }
+                if hidden.is_empty() { pinned(c, rows[at], mut b) } else { b.el(.Item, "pinned") { mut b => app.hits.folded(mut b, c, lang.messages.folded(c.language, hidden.len()), Msg.Unfold(hidden.clone())) } }
+                at += std.num.max(hidden.len(), 1)
+            }
+        }
     } else { kit.skeleton(mut b, 4, true) }
 }
 

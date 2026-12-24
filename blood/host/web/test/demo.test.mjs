@@ -6,7 +6,7 @@ everywhere(it => {
   it('OPS-179 a visitor writes, joins a call and changes sound, picture and colours without an account, and nothing of it stays', {}, async page => {
     await page.goto(`${ORIGIN}/demo/index.html?language=de`)
     const press = name => control(page, name).click(), chosen = name => page.getByRole('radio', { name, exact: true }).and(page.locator('[aria-checked=true]')).waitFor()
-    await page.getByRole('feed').getByRole('button', { name: /see\.png/ }).locator('img').first().evaluate(i => i.decode())
+    await page.getByRole('feed').getByRole('button', { name: 'Bild see.png' }).locator('img').first().evaluate(i => i.decode())
     await page.locator('main textarea').last().fill('Hallo von hier')
     await page.keyboard.press('Enter')
     await page.getByRole('feed').getByText('Hallo von hier', { exact: true }).waitFor()
@@ -33,6 +33,6 @@ everywhere(it => {
     const colour = () => page.evaluate(() => getComputedStyle(document.body).backgroundColor), dark = await colour()
     await press('Gelabber Hell')
     await page.waitForFunction(old => getComputedStyle(document.body).backgroundColor !== old, dark)
-    assert.deepEqual(await page.evaluate(() => [Object.keys(localStorage).filter(k => k !== 'undrawn').length, sessionStorage.length, document.cookie]), [0, 0, ''])
+    assert.deepEqual(await page.evaluate(() => [localStorage.length, sessionStorage.length, document.cookie]), [0, 0, ''])
   })
 })

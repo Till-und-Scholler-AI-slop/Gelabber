@@ -87,9 +87,13 @@ pub fn follow(mut w: srv.live.World, m: model.Message, may: bool) -> Vec<model.C
         }
         if card is .Some(id) {
             use_card(m.room, m.id, place, id, l.address, l.hidden)?
+            count(mut w, "cached")
             continue
         }
-        if !within_limits(mut w, m, cards.host_of(u)) { continue }
+        if !within_limits(mut w, m, cards.host_of(u)) {
+            count(mut w, "limited")
+            continue
+        }
         // Whoever posts an address that is being asked waits for the same answer.
         let free = sql"SELECT free_ms FROM card_work WHERE page = $page LIMIT 1".scalar_opt<i64>()? ?? 0
         let _ = sql"INSERT INTO card_work(room, message, place, page, url, hidden, author, at_ms, free_ms) VALUES(${m.room}, ${m.id}, $place, $page, ${l.address}, ${l.hidden}, ${m.author}, $now, $free)".exec()?
@@ -99,6 +103,8 @@ pub fn follow(mut w: srv.live.World, m: model.Message, may: bool) -> Vec<model.C
     for (_, c) in between(m.room, m.id, m.id)? { out.push(c.clone()) }
     out
 }
+
+priv fn count(mut w: srv.live.World, outcome: str) { w.meters.count("gelabber_link_previews_total{outcome=\"$outcome\"}") }
 
 /// Hosts whose pages the operator does not want to be asked.
 priv fn closed(w: srv.live.World) -> Vec<str> {

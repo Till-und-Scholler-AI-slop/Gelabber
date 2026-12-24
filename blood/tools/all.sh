@@ -27,7 +27,7 @@ part calls blood --db .blood/calls test --timeout 120 $calls
 part sim-a blood --db .blood/sim-a test media/sim/long_tests.blood --seeds 0:4
 part sim-b blood --db .blood/sim-b test media/sim/long_tests.blood --seeds 4:4
 # One test sends every command there is to a server full of data. It takes a minute on a quiet computer.
-part server blood --db .blood/server test --timeout 120 '--timeout=srv.app.no command reads a whole table=600' srv
+part server tools/as-one.py srv test --timeout 120 '--timeout=srv.app.no command reads a whole table=600' srv
 part edge blood --db .blood/edge test --timeout 120 $edge
 part client client_part
 # Whole towns of people, a server and their devices.

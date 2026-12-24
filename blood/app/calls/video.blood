@@ -75,13 +75,14 @@ fn video_section() -> app.base.Section {
     }
 }
 
-fn quality(c: app.base.Core, lines: Option<u32>, rate: Option<u32>, of_live: bool, mut b: view.Build<Msg>) {
+/// `key` is of the first select; the page and the bar may be open at the same time.
+fn quality(c: app.base.Core, lines: Option<u32>, rate: Option<u32>, of_live: bool, key: u64, mut b: view.Build<Msg>) {
     let sizes: Vec<kit.Choice> = [kit.Choice { label: c.t(lang.pictures.LINES_AUTO) }]
     for n in model.PICTURE_LINES { sizes.push(kit.Choice { label: "${n}p" }) }
     let rates: Vec<kit.Choice> = [kit.Choice { label: c.t(lang.pictures.RATE_AUTO) }]
     for n in model.PICTURE_RATES { rates.push(kit.Choice { label: lang.pictures.per_second(c.language, n) }) }
-    kit.select(mut b, kit.Select { label: c.t(lang.pictures.LINES), of: move sizes, at: .Some(place_in(lines, model.PICTURE_LINES)), key: if of_live { 0xca11_0312 } else { 0xca11_0310 } }) { i => Msg.Scene(.Pick { what: if of_live { .LiveLines } else { .CameraLines }, at: i }) }
-    kit.select(mut b, kit.Select { label: c.t(lang.pictures.RATE), of: move rates, at: .Some(place_in(rate, model.PICTURE_RATES)), key: if of_live { 0xca11_0313 } else { 0xca11_0311 } }) { i => Msg.Scene(.Pick { what: if of_live { .LiveRate } else { .CameraRate }, at: i }) }
+    kit.select(mut b, kit.Select { label: c.t(lang.pictures.LINES), of: move sizes, at: .Some(place_in(lines, model.PICTURE_LINES)), key }) { i => Msg.Scene(.Pick { what: if of_live { .LiveLines } else { .CameraLines }, at: i }) }
+    kit.select(mut b, kit.Select { label: c.t(lang.pictures.RATE), of: move rates, at: .Some(place_in(rate, model.PICTURE_RATES)), key: key + 1 }) { i => Msg.Scene(.Pick { what: if of_live { .LiveRate } else { .CameraRate }, at: i }) }
 }
 
 fn place_in(n: Option<u32>, all: [u32; 5]) -> u64 {
@@ -123,6 +124,16 @@ fn draw_preview(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
     if !own.is_on() { kit.button(mut b, kit.Button { label: c.t(if on { lang.pictures.TRY_END } else { lang.pictures.TRY }), icon: "camera" }, Msg.Scene(.Try { on: !on })) }
 }
 
+/// All that is set for a Live, on the page and in the bar.
+fn live_settings(c: app.base.Core, key: u64, mut b: view.Build<Msg>) {
+    let look = c.calls.pictures.look
+    quality(c, look.live_lines, look.live_rate, true, key, mut b)
+    b.words(.Para, "field-hint", c.t(lang.pictures.QUALITY_HINT))
+    kit.switch(mut b, kit.Switch { label: c.t(lang.pictures.LIVE_SHARP), hint: c.t(if look.sharp { lang.pictures.SHARP_ON } else { lang.pictures.SHARP_OFF }), on: look.sharp }, Msg.Scene(.LiveSharp))
+    kit.switch(mut b, kit.Switch { label: c.t(lang.pictures.LIVE_SOUND), hint: c.t(lang.pictures.SOUND_HINT), on: wants_sound(c) }, Msg.Scene(.LiveSound))
+    live_hears(c, mut b)
+}
+
 fn draw_video(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
     let look = c.calls.pictures.look
     kit.group(mut b, kit.Group { title: c.t(lang.pictures.CAMERA), here: true, saved: c.is_done(FILM), mark: "camera" }) { mut b =>
@@ -131,7 +142,7 @@ fn draw_video(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
         let at: Option<u64> = .None
         for i in 0..all.len() { if all[i].0 == c.calls.pictures.device { at = .Some(i) } }
         kit.select(mut b, kit.Select { label: c.t(lang.pictures.DEVICE), of: [kit.Choice { label: x.1.clone() } for x in all], at, key: 0xca11_0314 }) { i => Msg.Scene(.Device(all[i].0.clone())) }
-        quality(c, look.camera_lines, look.camera_rate, false, mut b)
+        quality(c, look.camera_lines, look.camera_rate, false, 0xca11_0310, mut b)
         let chosen: Option<u64> = .None
         for i in 0..6 { if BACKGROUNDS[i].0 == look.background { chosen = .Some(i) } }
         kit.radios(mut b, kit.Radios { label: c.t(lang.pictures.BACKGROUND), of: [kit.Choice { label: c.t(x.1) } for x in BACKGROUNDS], at: chosen }) { i => Msg.Scene(.Pick { what: .Background, at: i }) }
@@ -140,11 +151,7 @@ fn draw_video(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
     }
     if c.screens {
         kit.group(mut b, kit.Group { title: c.t(lang.pictures.LIVE_TITLE), here: true, saved: c.is_done(LIVES), mark: "live" }) { mut b =>
-            quality(c, look.live_lines, look.live_rate, true, mut b)
-            b.words(.Para, "field-hint", c.t(lang.pictures.QUALITY_HINT))
-            kit.switch(mut b, kit.Switch { label: c.t(lang.pictures.LIVE_SHARP), hint: c.t(if look.sharp { lang.pictures.SHARP_ON } else { lang.pictures.SHARP_OFF }), on: look.sharp }, Msg.Scene(.LiveSharp))
-            kit.switch(mut b, kit.Switch { label: c.t(lang.pictures.LIVE_SOUND), hint: c.t(lang.pictures.SOUND_HINT), on: wants_sound(c) }, Msg.Scene(.LiveSound))
-            live_hears(c, mut b)
+            live_settings(c, 0xca11_0312, mut b)
         }
     }
     kit.group(mut b, kit.Group { title: c.t(lang.pictures.WATCHING), here: true, saved: c.is_done(SEEN) }) { mut b =>

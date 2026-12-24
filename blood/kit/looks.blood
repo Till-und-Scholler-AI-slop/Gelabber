@@ -165,7 +165,7 @@ fn plain() -> Vec<Look> { [
     Look { name: "dot", is: Style { w: .Px(6), h: .Px(6), ..DOT } }
     Look { name: "dot-on", is: Style { w: .Px(6), h: .Px(6), bg: .Accent, ..DOT } }
     Look { name: "live", is: Style { bg: .Live, ink: .OnLive, ..BADGE } }
-    Look { name: "chip", is: Style { row: false, ..CHIP } }
+    Look { name: "chip", is: CHIP }
     Look { name: "chip-off", is: Style { pad: Pad { t: 0, r: 2, b: 0, l: 8 }, ..CHIP } }
     Look { name: "chip-x", is: Style { row: true, w: .Px(20), h: .Px(20), align: .Center, justify: .Center, radius: .Sm, ink: .Muted, hover: Paint { bg: .Hover, ink: .Text }, pressed: DOWN } }
     Look { name: "chip-choice", is: Style { hover: FILLED, selected: Paint { bg: .Selected, ink: .Text, strong: true }, ..CHIP } }

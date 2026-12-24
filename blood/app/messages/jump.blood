@@ -75,7 +75,9 @@ fn show_aim(room: model.Id<model.Room>, mut c: app.base.Core) -> bool {
         }
     }
     let .Some(i) = at else { return false }
-    let row = message_key(h.rows[i].message.id)
+    let there = h.rows[i].message.id
+    let row = message_key(there)
+    if !still { c.unfold([there]) }
     c.aim = .None
     // Until the host has scrolled there and says where the end is.
     c.newest = false

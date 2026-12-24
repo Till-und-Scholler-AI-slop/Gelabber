@@ -54,3 +54,10 @@ test "somebody who ignores @everyone is still called by name and by role" {
     assert calls_them(model.Message.Calls { people: [me] }, me, [], true) && calls_them(model.Message.Calls { roles: [role] }, me, [role], true)
     assert !calls_them(model.Message.Calls { roles: [role] }, me, [], false)
 }
+
+test "settings stand in one order, whichever was made last" {
+    let s = Settings {}
+    for n in [3i64, 2, 9, 2] { s.put(model.Notify.Choice { place: .Room(room_id(n)), level: .Some(.Mentions) }) }
+    s.put(model.Notify.Choice { place: .Server(server()), level: .Some(.Nothing) })
+    assert [c.place.clone() for c in s.choices] == [model.Notify.Place.Server(server()), .Room(room_id(2)), .Room(room_id(3)), .Room(room_id(9))]
+}

@@ -33,6 +33,7 @@ pub fn arrived(mut w: srv.live.World, page: str, done: jobs.Done) needs { sql.Db
     // Nobody waits any more, but the answer is good for the next one.
     let payer: Option<model.Id<model.User>> = if waiting.is_empty() { .None } else { .Some(waiting[0].author) }
     let body = if u.found is .Some(f) { card_of(mut w, f, payer)? } else { "" }
+    count(mut w, if !u.dead.is_empty() { "dead" } else if body.is_empty() { "nothing" } else { "card" })
     let id = w.new_id<model.Card>().n
     let _ = sql"INSERT INTO link_cards(id, url, body, asked_ms, seen_ms, check_ms) VALUES($id, $page, $body, $now, $now, ${now + srv.live.DAY_MS})".exec()?
     for one in waiting { let _ = sql"DELETE FROM card_work WHERE id = ${one.id}".exec()? }
@@ -53,6 +54,7 @@ priv fn card_of(mut w: srv.live.World, f: jobs.Found, payer: Option<model.Id<mod
     let nobody = model.Id<model.User> { n: 0 }
     let pictures: Vec<model.File> = []
     for (n, k) in f.pictures {
+        let before = pictures.len()
         let file = model.File {
             id: model.Id<model.File> { n }, name: if f.kind is .Picture && !f.page.title.is_empty() { f.page.title.clone() } else { "picture" }, mime: k.look.mime.clone(), size: k.size
             width: k.look.width, height: k.look.height, moves: k.look.moves, small: k.small, colour: k.look.colour
@@ -64,6 +66,7 @@ priv fn card_of(mut w: srv.live.World, f: jobs.Found, payer: Option<model.Id<mod
             store.count_upload(file.id, who, k.size, now)?
             pictures.push(move file)
         } else { store.drop_file(file.id)? }
+        w.meters.count("gelabber_link_preview_images_total{outcome=\"${if pictures.len() > before { "kept" } else { "dropped" }}\"}")
     }
     if f.kind is .Picture && pictures.is_empty() || f.page.title.is_empty() && f.page.text.is_empty() && pictures.is_empty() && f.video.is_empty() && f.kind is .Page { return "" }
     let p = f.page.clone()

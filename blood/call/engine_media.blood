@@ -141,10 +141,14 @@ pub fn Engine.picture(mut e: Engine, slot: media.wire.Slot, codec: media.wire.Co
     e.todo.push(.Send { lane: .Main, sure: true, object: move object })
 }
 
-/// The decoder of a tile refused a picture. A key frame is asked for.
+/// The decoder of a tile refused a picture. It is asked for again a little later, and given up in the end. A Live
+/// that nobody can see here still has its sound, which comes only together with a picture.
 pub fn Engine.broke(mut e: Engine, seat: u16, source: media.wire.Source, now_us: i64) {
     let .Some(i) = e.tile(seat, source) else { return }
-    if e.tiles[i].broke(now_us) is .Some(h) { e.todo.push(.Send { lane: .Main, sure: true, object: h.alone() }) }
+    e.tiles[i].broke(now_us)
+    if !e.tiles[i].is_given_up() { return }
+    e.todo.push(.Blank { seat, source })
+    e.say(.Want { seat, source, size: if source is .Live { .Small } else { .Off } })
 }
 
 fn Engine.wants_key(mut e: Engine, slot: media.wire.Slot) {

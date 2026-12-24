@@ -243,6 +243,24 @@ test "MSG-033 a message goes to several places, and each failure says its reason
     assert p.says("Nicht gesendet. Dafür brauchst du")
 }
 
+test "a place that is taken off the list after a failure leaves nothing behind for the next one" {
+    let s = sample()
+    let (plans, general) = (s.plans, s.general)
+    let p = open(mut s)
+    p.context("Ich bin dabei")
+    p.press("Weiterleiten")
+    p.press("#pläne · Sofa")
+    p.fake.refuse = .Some(.Broken)
+    p.press("Weiterleiten")
+    p.press("#pläne · Sofa")
+    p.press("#allgemein · Sofa")
+    p.fake.refuse = .None
+    p.press("Weiterleiten")
+    let last = p.fake.messages[p.fake.messages.len() - 1]
+    assert last.room == general && last.forwarded is .Some(_)
+    assert !p.fake.messages.any({ m => m.room == plans && m.forwarded is .Some(_) })
+}
+
 test "MSG-025 a file leaves a message when the edit is saved, and an empty rest asks" {
     let s = sample()
     let p = open(mut s)
@@ -431,6 +449,33 @@ test "MSG-016 a slash lists the commands, and an unknown one is not sent" {
     p.type_into(FIELD, "//gibtsnicht")
     p.press("Senden")
     assert last_sent(p) == "/gibtsnicht"
+}
+
+test "MSG-017 /gif opens the search with the words behind it, where there is one" {
+    let s = sample()
+    let p = open(mut s)
+    p.type_into(FIELD, "/gif dance")
+    p.press("Senden")
+    assert p.typed("Search KLIPY") == "dance" && p.has("Happy dance") && !p.has("Hello there")
+    assert p.field(FIELD) == ""
+    let other = sample()
+    other.fake.has_gifs = false
+    let q = open(mut other)
+    q.type_into(FIELD, "/")
+    assert q.has("/spoiler") && !q.has("/gif")
+    q.type_into(FIELD, "/gif dance")
+    assert q.says("Diesen Befehl gibt es nicht")
+}
+
+test "MSG-020 /msg opens the search for somebody to write to, with the name filled in" {
+    let s = sample()
+    let mira = s.mira
+    let p = open(mut s)
+    p.type_into(FIELD, "/msg @Mira")
+    p.press("Senden")
+    assert p.typed("Name, Benutzername oder Spitzname") == "Mira" && p.field(FIELD) == ""
+    p.submit("Name, Benutzername oder Spitzname")
+    assert p.fake.asked.any({ x => x is .Talk(.Open { user }) && user == mira })
 }
 
 test "MSG-019 /spoiler, /me and /shrug change the text on its way" {
