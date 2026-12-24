@@ -6,6 +6,7 @@ pub fn draw_section(s: State, c: app.base.Core, key: str, mut b: view.Build<Msg>
         "themes" => if s.edit is .Some(e) { editor(s, e, c, mut b) } else { themes(s, c, mut b) }
         "keys" => keys(c, mut b)
         "advanced" => advanced(c, mut b)
+        "about" => about(s, c, mut b)
         _ => appearance(s, c, mut b)
     }
 }
@@ -51,6 +52,7 @@ fn appearance(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
         let of: Vec<kit.Choice> = [kit.Choice { label: c.t(lang.settings.AMBER) }, kit.Choice { label: c.t(lang.settings.LIGHT) }, kit.Choice { label: c.t(lang.settings.DARK) }]
         kit.radios(mut b, kit.Radios { label: c.t(lang.settings.ICON), of: move of, at: .Some(at), shown: false }) { i => Msg.Icon(i) }
     }
+    b.el(.Row, "about-row") { mut b => away(mut b, c.t(lang.public.ACCESSIBILITY_TITLE), "${c.home}${match c.language { .German => "/de/barrierefreiheit", .English => "/en/accessibility" }}") }
 }
 
 fn language(c: app.base.Core, mut b: view.Build<Msg>) {

@@ -24,7 +24,10 @@ fn notices(s: State, mut b: view.Build<Msg>) {
         .None => {}
     }
     if c.browser && is_new(c) {
-        kit.notice(mut b, kit.Notice { icon: "download", text: c.t(lang.NEW_VERSION), key: 82 }) { mut b => kit.button(mut b, kit.Button { label: c.t(lang.RELOAD), small: true }, Msg.Reload) }
+        kit.notice(mut b, kit.Notice { icon: "download", text: c.t(lang.NEW_VERSION), key: 82 }) { mut b =>
+            // Loading the page again would end the call.
+            if c.calls.place().is_none() { kit.button(mut b, kit.Button { label: c.t(lang.RELOAD), small: true }, Msg.Reload) }
+        }
     }
 }
 

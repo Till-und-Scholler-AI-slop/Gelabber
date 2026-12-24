@@ -80,7 +80,7 @@ fn lists(s: State, mut b: view.Build<Msg>) {
         b.leave()
         return
     }
-    b.node(view.Node { kind: .Col, look: "rooms-pane", w: if phone { 0 } else { s.core.rooms_width().to_u32() } }) { mut b =>
+    b.node(view.Node { kind: .Col, look: if phone { "rooms-pane-phone" } else { "rooms-pane" }, w: if phone { 0 } else { s.core.rooms_width().to_u32() } }) { mut b =>
         if phone { notices(s, mut b) }
         b.enter(view.Node { kind: .Col, look: "rooms-top" })
         if s.core.place is .Settings { of, section } { setting_list(s, of, section, mut b) } else {
