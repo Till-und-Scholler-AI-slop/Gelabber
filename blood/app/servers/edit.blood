@@ -16,9 +16,6 @@ pub struct Edit {
     tag: Option<(str, str)> = .None
     /// The limit of a voice channel, not stored yet.
     most: Option<str> = .None
-    /// The accent colour, not stored yet, and what is typed as one while it is none.
-    accent: Option<Option<u32>> = .None
-    typed: str = ""
     /// Who shall get the server.
     to: Option<model.Id<model.User>> = .None
 }
@@ -27,11 +24,6 @@ pub struct Edit {
 pub enum EditMsg {
     Write { what: Write, text: str }
     Set(model.Server.Change)
-    /// With an accent colour of its own, or without.
-    Coloured(bool)
-    Hex { text: str }
-    Turn { axis: u64, to: str }
-    Dropper
     Warn(model.Warning)
     /// How many people a voice channel takes, as typed.
     Most { text: str }
@@ -52,11 +44,8 @@ const WARNING: str = "room.warning"
 const MOST: str = "room.most"
 const QUALITY: str = "room.quality"
 const AWAY: str = "server.away"
-const ACCENT: str = "server.accent"
-/// A colour that somebody took from the screen.
-const ACCENT_DROP: str = "server-accent"
 
-fn EditMsg.with_text(move m: EditMsg, text: str) -> EditMsg { match move m { .Write { what, .. } => .Write { what, text: text.clone() }, .Most { .. } => .Most { text: text.clone() }, .Hex { .. } => .Hex { text: text.clone() }, .Turn { axis, .. } => .Turn { axis, to: text.clone() }, other => other } }
+fn EditMsg.with_text(move m: EditMsg, text: str) -> EditMsg { match move m { .Write { what, .. } => .Write { what, text: text.clone() }, .Most { .. } => .Most { text: text.clone() }, other => other } }
 
 fn Write.key(w: Write) -> str { match w { .Name => "server.name", .About => "server.about", .Welcome => "server.welcome", .Rules => "server.rules", .Question => "server.question", .RoomName => "room.name", .Topic => "room.topic" } }
 
@@ -111,7 +100,7 @@ fn Edit.why(e: Edit, c: app.base.Core, key: str) -> str {
 
 fn Edit.forgive(mut e: Edit, key: str) { e.wrong.retain { x => x.0 != key } }
 
-pub fn draft(s: State) -> app.base.Draft { if s.edit.storing { .Storing } else if s.edit.texts.is_empty() && s.edit.tag is .None && s.edit.accent is .None && s.edit.typed.is_empty() { .None } else { .Changed } }
+pub fn draft(s: State) -> app.base.Draft { if s.edit.storing { .Storing } else if s.edit.texts.is_empty() && s.edit.tag is .None { .None } else { .Changed } }
 
 fn on_edit(mut s: State, move m: EditMsg, mut c: app.base.Core) {
     match move m {
@@ -124,14 +113,6 @@ fn on_edit(mut s: State, move m: EditMsg, mut c: app.base.Core) {
             s.edit.forgive(key_of(x))
             if open_server(c) is .Some(h) { c.ask(.Server(.Change { server: h.id, changes: [move x] })) }
         }
-        .Coloured(on) => s.edit.colour(if on { .Some(accent_here(c)) } else { .None }, c)
-        .Hex { text } => {
-            if kit.color_of(text) is .Some(rgb) { s.edit.colour(.Some(rgb), c) }
-            // What is written in three digits is a colour already, and somebody may go on typing.
-            if text.trim().len() != 7 || kit.color_of(text) is .None { s.edit.typed = move text }
-        }
-        .Turn { axis, to } => { if s.edit.accent_of(c) is .Some(now) { s.edit.colour(.Some(kit.turned(now, axis, to)), c) } }
-        .Dropper => c.fx.push(.Dropper { tag: ACCENT_DROP.clone() })
         .Warn(w) => {
             s.edit.forgive(WARNING)
             if open_room(c) is .Some(r) { c.ask(.Server(.ChangeRoom { room: r.id, changes: [.Warning(w)] })) }
@@ -181,24 +162,10 @@ fn on_edit(mut s: State, move m: EditMsg, mut c: app.base.Core) {
     }
 }
 
-fn accent_here(c: app.base.Core) -> u32 { kit.Theme { dark: c.dress.dark, colors: c.dress.colors.clone() }.get(.Accent) }
-
-fn Edit.accent_of(e: Edit, c: app.base.Core) -> Option<u32> { e.accent ?? match open_server(c) { .Some(h) => h.accent, .None => .None } }
-
-fn Edit.colour(mut e: Edit, now: Option<u32>, c: app.base.Core) {
-    e.forgive(ACCENT)
-    e.typed = ""
-    let was: Option<u32> = match open_server(c) { .Some(h) => h.accent, .None => .None }
-    e.accent = if now == was { .None } else { .Some(now) }
-}
-
 /// Sends everything that is typed as one command, so that it is stored together or not at all.
 fn store(mut s: State, mut c: app.base.Core) {
     if draft(s) is .None || s.edit.storing { return }
-    // The field says already that this is no colour.
-    if !s.edit.typed.is_empty() && kit.color_of(s.edit.typed) is .None { return }
     let of_server: Vec<model.Server.Change> = []
-    if s.edit.accent is .Some(x) { of_server.push(.Accent(x)) }
     let of_room: Vec<model.Room.Change> = []
     for (what, text) in s.edit.texts {
         match what {
@@ -279,7 +246,7 @@ pub fn sections(c: app.base.Core, of: app.base.Area) -> Vec<app.base.Section> {
     match of {
         .Server { server } => {
             if c.can(server, .Manage) {
-                out.push(app.base.Section { key: "general", title: lang.community.GENERAL, icon: "settings", group: lang.community.GROUP_SERVER, rank: 10, holds: [lang.community.NAME, lang.community.ABOUT, lang.community.WELCOME, lang.community.ACCENT, lang.community.GREET, lang.community.ADULT, lang.community.AWAY] })
+                out.push(app.base.Section { key: "general", title: lang.community.GENERAL, icon: "settings", group: lang.community.GROUP_SERVER, rank: 10, holds: [lang.community.NAME, lang.server_look.PICTURE, lang.server_look.BANNER, lang.community.ACCENT, lang.community.ABOUT, lang.community.WELCOME, lang.community.GREET, lang.community.ADULT, lang.community.AWAY] })
                 out.push(app.base.Section { key: "rules", title: lang.community.RULES, icon: "check", group: lang.community.GROUP_SERVER, rank: 20, holds: [lang.community.MUST_ACCEPT, lang.community.ASK_AGAIN] })
                 out.push(app.base.Section { key: "stats", title: lang.stats.TITLE, icon: "signal", group: lang.community.GROUP_SERVER, rank: 90, holds: [lang.stats.ACTIVE, lang.stats.JOINED, lang.stats.LEFT, lang.stats.ASKED, lang.stats.TEXTS, lang.stats.VOICES] })
             }
@@ -339,14 +306,7 @@ fn general(s: State, c: app.base.Core, h: model.Server, mut b: view.Build<Msg>) 
         write(s, c, .About, kit.Field { label: c.t(lang.community.ABOUT), value: "", hint: c.t(lang.community.ABOUT_HINT), limit: model.SERVER_ABOUT_MOST }, mut b)
         write(s, c, .Welcome, kit.Field { label: c.t(lang.community.WELCOME), value: "", hint: c.t(lang.community.WELCOME_HINT), limit: model.WELCOME_MOST, lines: true }, mut b)
     }
-    let accent = s.edit.accent_of(c)
-    kit.group(mut b, kit.Group { title: c.t(lang.community.ACCENT) }) { mut b =>
-        kit.switch(mut b, kit.Switch { label: c.t(lang.community.ACCENT_ON), hint: c.t(lang.community.ACCENT_TEXT), on: accent.is_some() }, Msg.Edit(.Coloured(accent.is_none())))
-        if accent is .Some(rgb) {
-            let error = if s.edit.typed.is_empty() || kit.color_of(s.edit.typed).is_some() { "" } else { c.t(lang.themes.HEX_WRONG) }
-            kit.color_field(mut b, kit.ColorField { label: c.t(lang.community.ACCENT), value: rgb, typed: s.edit.typed.clone(), key: view.key_of(ACCENT), dropper: c.dropper, error }, Msg.Edit(.Hex { text: "" }), { axis => Msg.Edit(.Turn { axis, to: "" }) }, Msg.Edit(.Dropper))
-        }
-    }
+    draw_looks(s, c, h, mut b)
     kit.group(mut b, kit.Group { title: c.t(lang.community.ARRIVING) }) { mut b =>
         let of: Vec<kit.Choice> = [kit.Choice { label: c.t(lang.community.GREET_NONE) }]
         let to: Vec<Option<model.Id<model.Room>>> = [.None]

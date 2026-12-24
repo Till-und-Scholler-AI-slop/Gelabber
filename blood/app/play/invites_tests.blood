@@ -7,7 +7,7 @@ priv fn copied(p: Play) -> Vec<str> {
     out
 }
 
-test "a link is there when the dialog opens, and one that nobody copied is taken back" {
+test "SRV-125 a link is there when the dialog opens, and one that nobody copied is taken back" {
     let s = sample()
     let p = Play.start(move s.fake, begin_wide())
     p.press("Servermenü")
@@ -33,7 +33,7 @@ test "a link is there when the dialog opens, and one that nobody copied is taken
     assert p.fake.invites.len() == 1 && p.fake.invites[0].code == kept
 }
 
-test "other limits give another link, and the unseen one before goes away" {
+test "SRV-126 other limits give another link, and the unseen one before goes away" {
     let s = sample()
     let p = Play.start(move s.fake, begin_wide())
     p.press("Servermenü")
@@ -43,7 +43,7 @@ test "other limits give another link, and the unseen one before goes away" {
     assert p.fake.invites.len() == 1 && p.fake.invites[0].terms == model.Invite.Terms { hours: .Some(24), uses: .Some(5) }
     assert p.says("Gilt bis 24. Dezember 2026, 14:20 Uhr · noch nicht genutzt")
     p.press("Ohne Ende")
-    p.press("Unbegrenzt")
+    p.press("Beliebig")
     assert p.says("Gilt, bis ihn jemand widerruft")
     p.press("Link kopieren")
     p.press("Neuer Link")
@@ -96,47 +96,4 @@ test "SRV-022 a member leaves after a question, and the server is gone from the 
     assert !p.has("Sofa") && p.has("Klettergruppe Nord")
     p.press("Servermenü")
     assert !p.has("Server verlassen")
-}
-
-test "MSG-177 SRV-129 a friend gets the link as a message, and trying again never sends it twice" {
-    let s = sample()
-    let (mira, jule) = (s.mira, s.fake.add_person("Jule", "jule"))
-    s.fake.befriend(jule, false)
-    if !s.fake.social.friends.any({ f => f.user == mira }) { s.fake.befriend(mira, false) }
-    let p = Play.start(move s.fake, begin_wide())
-    let place = p.app.s.core.place.clone()
-    p.press("Servermenü")
-    p.press("Leute einladen")
-    let code = p.fake.invites[0].code.clone()
-    // Whoever is there already is marked and gets nothing.
-    assert p.says("Mitglied") && !p.has("Senden: Mira Lang") && !p.has("Suchen")
-    p.fake.refuse_texts = .Some(.Broken)
-    p.press("Senden: Jule")
-    assert p.says(lang.refusal(.German, .Broken)) && !p.says("Gesendet")
-    p.fake.refuse_texts = .None
-    p.press("Senden: Jule")
-    assert p.says("Gesendet") && !p.has("Senden: Jule")
-    let got: Vec<str> = []
-    for m in p.fake.messages { if m.text.contains(code) { got.push(m.text.clone()) } }
-    assert got == ["https://chat.example/invite/$code"]
-    // The conversation was made for it, and the person stays where they are.
-    assert p.app.s.core.place == place && p.fake.talks.any({ t => t.people.contains(jule) })
-    // Somebody has the link now, so closing the dialog does not take it back.
-    p.press("Schließen")
-    assert p.fake.invites.len() == 1
-}
-
-test "SRV-129 with more than eight friends there is a field to find one" {
-    let s = sample()
-    for i in 0..9 {
-        let id = s.fake.add_person("Freund $i", "freund$i")
-        s.fake.befriend(id, false)
-    }
-    let p = Play.start(move s.fake, begin_wide())
-    p.press("Servermenü")
-    p.press("Leute einladen")
-    p.type_into("Freunde suchen", "freund 7")
-    assert p.has("Senden: Freund 7") && !p.has("Senden: Freund 3")
-    p.type_into("Freunde suchen", "xyz")
-    assert p.says("Niemand gefunden")
 }

@@ -113,7 +113,7 @@ fn busiest(c: app.base.Core, title: str, none: str, of: Vec<model.Server.Busy>, 
 fn table(c: app.base.Core, measures: Vec<Measure>, weeks: Vec<model.Server.Week>, mut b: view.Build<Msg>) {
     b.enter(view.Node { kind: .Col, look: "stat-table" })
     b.enter(view.Node { kind: .Row, look: "stat-row", flags: view.QUIET })
-    b.words(.Para, "stat-head", c.t(lang.stats.WEEK))
+    b.words(.Para, "stat-head-week", c.t(lang.stats.WEEK))
     for m in measures { b.words(.Para, "stat-head", c.t(m.column())) }
     b.leave()
     b.enter(view.Node { kind: .List, look: "stat-rows", label: c.t(lang.stats.TABLE) })
@@ -124,7 +124,7 @@ fn table(c: app.base.Core, measures: Vec<Measure>, weeks: Vec<model.Server.Week>
         let said = "${c.t(lang.stats.WEEK)} ${monday_of(c, w)}"
         for m in measures { said.push(", ${c.t(m.name())}: ${lang.stats.number(c.language, m.of(w))}") }
         b.enter(view.Node { kind: .Item, look: "stat-row", key: (w.monday_ms / 1000).to_u64(), label: said })
-        b.words(.Para, "stat-cell", monday_of(c, w))
+        b.words(.Para, "stat-cell-week", monday_of(c, w))
         for m in measures { b.words(.Para, "stat-cell", if m.of(w) is .Some(n) { lang.number(c.language, n) } else { "<3" }) }
         b.leave()
     }
@@ -148,6 +148,9 @@ fn number_looks() -> Vec<kit.Look> {
         kit.Look { name: "stat-table", is: kit.Style { w: .Fill, gap: 8 } }
         kit.Look { name: "stat-rows", is: kit.Style { w: .Fill, gap: 8 } }
         kit.Look { name: "stat-row", is: kit.Style { row: true, w: .Fill, gap: 8 } }
+        // "21. Dezember" in one line, also on a phone.
+        kit.Look { name: "stat-head-week", is: kit.Style { w: .Px(104), text: .Small, ink: .Muted } }
+        kit.Look { name: "stat-cell-week", is: kit.Style { w: .Px(104), text: .Body, ink: .Text } }
         kit.Look { name: "stat-head", is: kit.Style { w: .Fill, text: .Small, ink: .Muted } }
         kit.Look { name: "stat-cell", is: kit.Style { w: .Fill, text: .Body, ink: .Text } }
     ]

@@ -92,6 +92,8 @@ pub enum Msg {
     Do
     Shut
     LiftTimeout(model.Id<model.User>)
+    /// Every link into the server.
+    RevokeInvites
     ResetName(model.Id<model.User>)
     Messages(model.Id<model.User>)
     Give { role: model.Id<model.Role>, users: Vec<model.Id<model.User>>, on: bool }
@@ -202,6 +204,7 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
         }
 
         .LiftBan(user) => c.ask(.Member(.LiftBan { server, user }))
+        .RevokeInvites => c.ask(.Invite(.RevokeAll { server }))
 
         .Wait(i) => set_guard(mut s, server, WAIT, { mut g => g.wait_ms = model.WAITS[i] }, mut c)
         .Age(i) => set_guard(mut s, server, AGE, { mut g => g.account_age_ms = model.ACCOUNT_AGES[i] }, mut c)

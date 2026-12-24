@@ -130,9 +130,13 @@ fn is_folded(c: app.base.Core, h: model.Server) -> bool { !h.welcome.is_empty() 
 pub fn draw_overview(s: State, calls: app.calls.State, c: app.base.Core, mut b: view.Build<Msg>) {
     let .Some(h) = server_here(c) else { return }
     b.el(.Col, "overview") { mut b =>
+        draw_banner(h.banner, if c.shape is .Phone { "banner-page-small" } else { "banner-page" }, mut b)
         b.el(.Col, "overview-head") { mut b =>
             b.words(.Para, "overview-greeting", lang.overview.greeting(c.language, lang.Moment.at(c.now_ms, c.zone_min).hour, c.person(c.me)))
-            b.words(.Heading, "overview-name", h.name)
+            b.el(.Row, "overview-line") { mut b =>
+                if h.picture.is_some() { draw_face(h.name, h.id, h.picture, 40, mut b) }
+                b.words(.Heading, "overview-name", h.name)
+            }
             if !h.about.is_empty() { b.words(.Para, "join-text", h.about) }
             b.words(.Para, "field-hint", lang.servers.member_count(c.language, c.members_of(h.id).len()))
             b.el(.Row, "overview-ways") { mut b =>

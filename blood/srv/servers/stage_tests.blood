@@ -6,8 +6,8 @@ priv fn open() -> srv.live.Stage needs { sql.Db, sql.sqlite.Sqlite, std.sys.Cloc
 }
 
 /// Runs a command as the server does: all of it or nothing.
-priv fn ask(mut s: srv.live.Stage, who: srv.live.Actor, cmd: model.Command) -> srv.live.Answer needs { sql.Db, std.sys.Clock, std.sys.Random } fails { model.Refusal } {
-    s.world.act<srv.live.Answer>(.None) { mut w =>
+priv fn ask(mut s: srv.live.Stage, who: srv.live.Actor, cmd: model.Command, done: Option<jobs.Done> = .None) -> srv.live.Answer needs { sql.Db, std.sys.Clock, std.sys.Random } fails { model.Refusal } {
+    s.world.act<srv.live.Answer>(done) { mut w =>
         match cmd.clone() {
             .Server(c) => handle(mut w, who, move c)?
             .Invite(c) => handle_invite(mut w, who, move c)?
@@ -40,3 +40,19 @@ priv fn wait(ms: i64) needs { std.sys.Clock.TestControl } { std.sys.Clock.TestCo
 priv fn take_it(code: str) -> model.Command { .Invite(.Take { code: code.clone() }) }
 priv fn look_at(code: str) -> model.Command { .Invite(.Look { code: code.clone() }) }
 priv fn revoke_it(code: str) -> model.Command { .Invite(.Revoke { code: code.clone() }) }
+
+/// An upload of this person, and the command that makes a part of it the picture or banner of the server.
+priv fn put_up(s: srv.live.Stage, who: srv.live.Actor, part: model.Profile.Part, n: i64) -> model.Command needs { sql.Db } fails { sql.Error } {
+    let file = model.Id<model.File> { n }
+    store.add_file(model.File { id: file, name: "ours.jpg", mime: "image/jpeg", size: 9, width: 800, height: 600 }, who.user, 0)?
+    .Server(.Picture { server: s.server, part, file, cut: model.Cut { x: 100, y: 0, w: 600 } })
+}
+
+/// Has it cut as well. The answer is the file that came out.
+priv fn hung(mut s: srv.live.Stage, who: srv.live.Actor, part: model.Profile.Part, n: i64) -> model.Id<model.File> needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, model.Refusal } {
+    let cmd = put_up(s, who, part, n)?
+    let .Later(.Cut { id, .. }) = ask(mut s, who, cmd.clone())? else { fail .Broken }
+    let kept = jobs.Kept { look: upload.Look { mime: "image/jpeg", width: 256, height: 256 }, size: 7 }
+    assert ask(mut s, who, cmd, .Some(.Cut { id, kept }))? == .Yes(.Done)
+    model.Id<model.File> { n: id }
+}

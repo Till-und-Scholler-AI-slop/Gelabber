@@ -30,7 +30,7 @@ priv fn seen(w: srv.live.World, id: model.Id<model.Server>, sums: Sums) -> Optio
 }
 
 /// It stands in the directory now.
-priv fn is_listed(w: srv.live.World, c: srv.live.Community, out: Map<model.Id<model.Server>, model.Delisted>) -> bool { w.settings.directory && srv.servers.is_listed(c) && !out.contains(c.server.id) }
+priv fn is_listed(w: srv.live.World, c: srv.live.Community, out: Map<model.Id<model.Server>, model.Delisted>) -> bool { w.is_on(.Directory) && srv.servers.is_listed(c) && !out.contains(c.server.id) }
 
 priv fn out_of(out: Map<model.Id<model.Server>, model.Delisted>, id: model.Id<model.Server>) -> Option<model.Bar> {
     let .Some(d) = out.lookup(id) else { return .None }

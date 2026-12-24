@@ -8,7 +8,7 @@ priv const FINDS_A_MINUTE: srv.live.Rate = srv.live.Rate { most: 60, per_ms: srv
 priv struct DelistedRow { server: model.Id<model.Server>, reason: str, until_ms: i64 }
 
 pub fn handle_found(mut w: srv.live.World, who: srv.live.Actor, move cmd: model.Found.Command) -> srv.live.Answer needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
-    if !w.settings.directory { fail .Missing }
+    if !w.is_on(.Directory) { fail .Missing }
     match cmd {
         .Find { text, tongue, theme, after } => {
             if model.length(text) > model.FIND_MOST { fail .Bad { field: .Text, why: .Long } }
@@ -87,7 +87,7 @@ priv fn people_in(c: srv.live.Community) -> i64 {
 /// Refuses unless this person finds the server in the directory.
 priv fn need_found(w: srv.live.World, who: srv.live.Actor, server: model.Id<model.Server>) needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
     let .Some(c) = w.servers.get_view(server) else { fail .Missing }
-    if !w.settings.directory || found_of(who, c) is .None || delisted()?.contains(server) { fail .Missing }
+    if !w.is_on(.Directory) || found_of(who, c) is .None || delisted()?.contains(server) { fail .Missing }
 }
 
 priv fn find(w: srv.live.World, who: srv.live.Actor, text: str, tongue: Option<str>, theme: Option<model.Subject>, after: u64) -> model.Found.Reply needs { sql.Db, std.sys.Clock } fails { sql.Error } {
@@ -113,7 +113,7 @@ priv fn find(w: srv.live.World, who: srv.live.Actor, text: str, tongue: Option<s
 }
 
 priv fn check_listing(w: srv.live.World, s: model.Server, l: model.Listing) needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
-    if !w.settings.directory || delisted()?.contains(s.id) { fail .Missing }
+    if !w.is_on(.Directory) || delisted()?.contains(s.id) { fail .Missing }
     if s.adult { fail .Bad { field: .Room, why: .Wrong } }
     if !model.TONGUES.any({ t => t == l.tongue }) { fail .Bad { field: .Text, why: .Wrong } }
     if !l.tag.is_empty() || !l.tag_icon.is_empty() { model.check_tag(l.tag)? }

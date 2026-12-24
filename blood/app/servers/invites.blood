@@ -1,17 +1,5 @@
-/// Links into a server: handing one out, and getting in with one.
+/// Getting into a server with a link.
 namespace app.servers
-
-/// The dialog that hands out a link.
-pub struct Giving {
-    server: Option<model.Id<model.Server>> = .None
-    terms: model.Invite.Terms = model.Invite.Terms {}
-    invite: Option<model.Invite> = .None
-    /// Made for this dialog, and nobody got it yet. Such a link is taken back in the end.
-    loose: bool = false
-    wrong: Option<model.Refusal> = .None
-    /// Typed to find a friend in the list.
-    find: str = ""
-}
 
 /// What the person found behind a link that they pasted or opened.
 pub struct Coming {
@@ -28,13 +16,6 @@ pub struct Coming {
 pub enum InviteMsg {
     /// Opens the dialog for a server.
     Give(model.Id<model.Server>)
-    Hours(i64)
-    Uses(i64)
-    Another
-    Copy
-    FindFriend { text: str }
-    /// Sends the link to this friend.
-    Send(model.Id<model.User>)
     Pasted { text: str }
     Check
     /// A link that somebody opened or pressed.
@@ -42,7 +23,7 @@ pub enum InviteMsg {
     Take
 }
 
-fn InviteMsg.with_text(move m: InviteMsg, text: str) -> InviteMsg { match move m { .Pasted { .. } => .Pasted { text: text.clone() }, .FindFriend { .. } => .FindFriend { text: text.clone() }, other => other } }
+fn InviteMsg.with_text(move m: InviteMsg, text: str) -> InviteMsg { match move m { .Pasted { .. } => .Pasted { text: text.clone() }, other => other } }
 
 fn on_invite(mut s: State, move m: InviteMsg, mut c: app.base.Core) {
     match move m {
@@ -51,23 +32,6 @@ fn on_invite(mut s: State, move m: InviteMsg, mut c: app.base.Core) {
             s.giving = Giving { server: .Some(id) }
             make(mut s, false, mut c)
         }
-        .Hours(n) => {
-            s.giving.terms.hours = if n == 0 { .None } else { .Some(n) }
-            make(mut s, false, mut c)
-        }
-        .Uses(n) => {
-            s.giving.terms.uses = if n == 0 { .None } else { .Some(n) }
-            make(mut s, false, mut c)
-        }
-        .Another => make(mut s, true, mut c)
-        .Copy => {
-            if s.giving.invite is .Some(i) {
-                s.giving.loose = false
-                c.to_clipboard(model.Invite.link(c.public, i.code))
-            }
-        }
-        .FindFriend { text } => s.giving.find = move text
-        .Send(user) => post_link(mut s, user, mut c)
         .Pasted { text } => s.into = Coming { typed: move text }
         .Check => check_pasted(mut s, mut c)
         .Follow { code } => {
@@ -82,21 +46,6 @@ fn on_invite(mut s: State, move m: InviteMsg, mut c: app.base.Core) {
             }
         }
     }
-}
-
-/// Asks for a link with the terms on the screen.
-fn make(mut s: State, another: bool, mut c: app.base.Core) {
-    let .Some(server) = s.giving.server else { return }
-    take_back(mut s, mut c)
-    s.giving.wrong = .None
-    c.ask(.Invite(.Make { key: c.key(), server, terms: s.giving.terms.clone(), another }))
-}
-
-/// Revokes the link on the screen if nobody can have it, so that no unseen link keeps working.
-fn take_back(mut s: State, mut c: app.base.Core) {
-    let old = std.mem.replace(mut s.giving.invite, .None)
-    if s.giving.loose && old is .Some(i) { c.ask(.Invite(.Revoke { code: i.code.clone() })) }
-    s.giving.loose = false
 }
 
 fn check_pasted(mut s: State, mut c: app.base.Core) {
@@ -116,6 +65,9 @@ fn check_pasted(mut s: State, mut c: app.base.Core) {
     }
 }
 
+/// Whether this is the link that the person pasted or opened.
+fn is_pasted(s: State, c: app.base.Core, code: str) -> bool { model.Invite.read(c.public, s.into.typed) == .Code(code.clone()) }
+
 fn hear_invite(mut s: State, cmd: model.Invite.Command, reply: model.Reply, mut c: app.base.Core) {
     match reply {
         .Invite(.Made { invite, fresh }) => {
@@ -126,6 +78,8 @@ fn hear_invite(mut s: State, cmd: model.Invite.Command, reply: model.Reply, mut 
             } else if fresh { c.ask(.Invite(.Revoke { code: invite.code.clone() })) }
         }
         .Invite(.Card(card)) => {
+            // The cards in messages ask as well.
+            if !s.into.busy || !is_pasted(s, c, card.code) { return }
             s.into.busy = false
             s.into.card = .Some(card.clone())
         }
@@ -142,7 +96,8 @@ fn hear_invite(mut s: State, cmd: model.Invite.Command, reply: model.Reply, mut 
 fn hear_no_invite(mut s: State, cmd: model.Invite.Command, no: model.Refusal, mut c: app.base.Core) {
     match cmd {
         .Make { .. } => s.giving.wrong = .Some(no.clone())
-        .Look { .. } | .Take { .. } => {
+        .Look { code } | .Take { code } => {
+            if !s.into.busy || !is_pasted(s, c, code) { return }
             s.into.busy = false
             if no is .Missing { s.into.wrong = .Some(lang.invites.DEAD) } else { s.into.refused = .Some(no.clone()) }
             if no is .Missing { s.into.card = .None }
@@ -150,32 +105,6 @@ fn hear_no_invite(mut s: State, cmd: model.Invite.Command, no: model.Refusal, mu
         // Such a link does not work any more, which is what the person wanted.
         .Revoke { code } if no is .Missing => s.desk.invites.retain { i => i.code != code }
         _ => c.fault(lang.refusal(c.language, no))
-    }
-}
-
-fn draw_giving(s: State, c: app.base.Core, phone: bool, mut b: view.Build<Msg>) {
-    let name = match s.giving.server { .Some(id) => match c.server_at(id) { .Some(x) => x.name, .None => "" }, .None => "" }
-    kit.dialog(mut b, phone, lang.invites.title(c.language, name), Msg.Shut) { mut b =>
-        b.words(.Para, "dialog-text", c.t(lang.invites.HINT))
-        b.el(.Row, "link-row") { mut b =>
-            let link = match s.giving.invite { .Some(i) => model.Invite.link(c.public, i.code).replace("https://", ""), .None => c.t(lang.LOADING) }
-            b.enter(view.Node { kind: .Para, look: "link-box", label: c.t(lang.invites.LINK) })
-            b.run(link)
-            b.leave()
-            kit.button(mut b, kit.Button { label: c.t(lang.invites.COPY), tone: .Main, icon: "copy", flags: if s.giving.invite is .None { view.DISABLED } else { view.AUTOFOCUS } }, Msg.Invite(.Copy))
-        }
-        if s.giving.wrong is .Some(r) { b.words(.Alert, "field-error", lang.refusal(c.language, r)) }
-        if s.giving.invite is .Some(i) { b.words(.Para, "field-hint", lang.invites.state(c.language, i, c.zone_min)) }
-        b.words(.Para, "field-label", c.t(lang.invites.HOW_LONG))
-        b.el(.Row, "choices") { mut b =>
-            for n in lang.invites.HOURS { choice(mut b, lang.invites.hours(c.language, n), s.giving.terms.hours == if n == 0 { .None } else { .Some(n) }, Msg.Invite(.Hours(n))) }
-        }
-        b.words(.Para, "field-label", c.t(lang.invites.HOW_OFTEN))
-        b.el(.Row, "choices") { mut b =>
-            for n in lang.invites.USES { choice(mut b, lang.invites.uses(c.language, n), s.giving.terms.uses == if n == 0 { .None } else { .Some(n) }, Msg.Invite(.Uses(n))) }
-        }
-        if s.giving.server is .Some(server) { draw_friends(s, c, server, mut b) }
-        kit.dialog_end(mut b, phone, c.t(lang.CLOSE), Msg.Shut, kit.Button { label: c.t(lang.invites.ANOTHER) }, Msg.Invite(.Another))
     }
 }
 
@@ -205,8 +134,9 @@ fn draw_coming(s: State, c: app.base.Core, phone: bool, mut b: view.Build<Msg>) 
 
 /// The server behind a link, and why it cannot be joined.
 fn draw_invited(s: State, c: app.base.Core, card: model.Invite.Card, mut b: view.Build<Msg>) {
+    draw_banner(card.banner, "banner-card", mut b)
     b.el(.Row, "invite-card") { mut b =>
-        kit.avatar(mut b, card.name, card.server.n, 40)
+        draw_face(card.name, card.server, card.picture, 48, mut b)
         b.el(.Col, "grow") { mut b =>
             b.words(.Heading, "invite-name", card.name)
             b.words(.Para, "field-hint", lang.servers.member_count(c.language, card.members.to_u64()))
@@ -238,6 +168,11 @@ pub fn draw_invite_page(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
                 draw_invited(s, c, card, mut b)
                 let yes = invite_step(s, c, card)
                 kit.button(mut b, kit.Button { wide: true, ..yes.0.clone() }, yes.1)
+                if c.in_program(app.base.Place.Invite { code: card.code.clone() }.path()) is .Some(href) {
+                    b.enter(view.Node { kind: .Link, look: "quiet-wide", href })
+                    b.run(c.t(lang.invites.IN_PROGRAM))
+                    b.leave()
+                }
             }
             return
         }

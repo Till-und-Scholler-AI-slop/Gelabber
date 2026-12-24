@@ -192,7 +192,7 @@ fn draw_found(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
 
 /// A server as strangers see it, with the one thing to do about it.
 fn draw_card(s: State, c: app.base.Core, x: model.Found, mut b: view.Build<Msg>) {
-    kit.avatar(mut b, x.name, x.server.n, 40)
+    draw_face(x.name, x.server, x.picture, 40, mut b)
     b.el(.Col, "grow") { mut b =>
         b.el(.Row, "found-head") { mut b =>
             b.words(.Heading, "found-name", x.name)
@@ -242,7 +242,7 @@ fn draw_listing(s: State, c: app.base.Core, h: model.Server, mut b: view.Build<M
     }
     kit.group(mut b, kit.Group { title: c.t(lang.joining.PREVIEW) }) { mut b =>
         b.el(.Row, "found") { mut b =>
-            kit.avatar(mut b, h.name, h.id.n, 40)
+            draw_face(h.name, h.id, h.picture, 40, mut b)
             b.el(.Col, "grow") { mut b =>
                 b.el(.Row, "found-head") { mut b =>
                     b.words(.Heading, "found-name", h.name)

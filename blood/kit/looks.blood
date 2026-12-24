@@ -155,6 +155,18 @@ fn plain() -> Vec<Look> { [
     Look { name: "qr-dark", is: Style { bg: .Media } }
     Look { name: "qr-light", is: Style {} }
 
+    Look { name: "badge-words", is: Style { text: .Small, ink: .Text } }
+    Look { name: "pick-button", is: Style { row: true, h: .Px(36), pad: sides(12, 0), gap: 8, align: .Center, justify: .Center, radius: .Md, line: .Outline, text: .Label, ink: .Text, hover: OVER, pressed: DOWN } }
+    Look { name: "pick-words", is: Style { text: .Label, ink: .Text } }
+    Look { name: "hues", is: Style { row: true, wrap: true, gap: 4, align: .Center } }
+    Look { name: "hue", is: Style { w: .Px(36), h: .Px(36), align: .Center, justify: .Center, radius: .Full, hover: OVER } }
+    Look { name: "hue-on", is: Style { w: .Px(36), h: .Px(36), align: .Center, justify: .Center, radius: .Full, line: .Text } }
+    Look { name: "hue-dot", is: Style { radius: .Full } }
+    Look { name: "hue-usual", is: Style { row: true, h: .Px(36), pad: sides(12, 0), align: .Center, radius: .Full, line: .Outline, hover: OVER, selected: Paint { bg: .Selected } } }
+    Look { name: "face-square", is: Style { radius: .Lg } }
+    Look { name: "tile", is: Style { radius: .Lg, bg: .Field, ..AVATAR } }
+    Look { name: "tile-tiny", is: Style { radius: .Sm, bg: .Field, text: .Small, ..AVATAR } }
+    Look { name: "tile-large", is: Style { radius: .Lg, bg: .Field, text: .Display, ..AVATAR } }
     Look { name: "face", is: Style { radius: .Full } }
     Look { name: "seat", is: Style {} }
     Look { name: "speaks", is: Style { bg: .Online, ..DOT } }

@@ -1,0 +1,51 @@
+namespace app.invites
+
+const CARD: kit.Style = kit.Style { w: .Fill, max_w: 456, pad: kit.all(12), gap: 8, radius: .Lg, line: .Line, bg: .Panel }
+
+pub fn looks() -> Vec<kit.Look> { [
+    // As high as with a server in it, so that nothing moves when the answer comes.
+    kit.Look { name: "invited", is: kit.Style { min_h: 66, justify: .Center, ..CARD } }
+    kit.Look { name: "invited-row", is: kit.Style { row: true, w: .Fill, gap: 12, align: .Center } }
+    kit.Look { name: "invited-words", is: kit.Style { w: .Fill, gap: 2 } }
+    kit.Look { name: "invited-name", is: kit.Style { w: .Fill, text: .Body, strong: true, ink: .Text, cut: true } }
+    kit.Look { name: "invited-text", is: kit.Style { w: .Fill, text: .Small, ink: .Muted } }
+] }
+
+/// The cards of a message with this text.
+pub fn draw(s: State, c: app.base.Core, text: str, mut b: view.Build<Msg>) {
+    for code in codes(c.public, text) {
+        let card: Option<model.Invite.Card> = match s.known.get_view(code) { .Some(k) => k.card.clone(), .None => .None }
+        let label = match card { .Some(x) => "${c.t(lang.invites.CARD)}: ${x.name}", .None => c.t(lang.invites.CARD) }
+        b.enter(view.Node { kind: .Section, look: "invited", key: view.mix(view.key_of(code), 5) | 1, label })
+        let refused: Option<model.Refusal> = match s.known.get_view(code) { .Some(k) => k.refused.clone(), .None => .None }
+        if card is .Some(x) { server(s, c, x, mut b) } else if refused is .None { b.words(.Status, "invited-text", c.t(lang.LOADING)) }
+        if refused is .Some(r) { b.words(if card.is_some() { .Alert } else { .Para }, if card.is_some() { "field-error" } else { "invited-text" }, if r is .Missing { c.t(lang.invites.DEAD) } else { c.why(r) }) }
+        b.leave()
+    }
+}
+
+fn server(s: State, c: app.base.Core, x: model.Invite.Card, mut b: view.Build<Msg>) {
+    b.el(.Row, "invited-row") { mut b =>
+        kit.face(mut b, kit.Face { name: x.name.clone(), id: x.server.n, size: 40, square: true, picture: match x.picture { .Some(f) => app.people.picture_at(f, false), .None => "" } })
+        b.el(.Col, "invited-words") { mut b =>
+            b.words(.Para, "invited-name", x.name)
+            b.words(.Para, "invited-text", lang.servers.member_count(c.language, x.members.to_u64()))
+        }
+        way(s, c, x, mut b)
+    }
+}
+
+/// Whether the person is there changes while the card stands.
+fn way(s: State, c: app.base.Core, x: model.Invite.Card, mut b: view.Build<Msg>) {
+    if c.server_at(x.server).is_some() {
+        kit.button(mut b, kit.Button { label: "${c.t(lang.invites.OPEN)}: ${x.name}", word: c.t(lang.invites.OPEN), small: true }, Msg.Open(x.server))
+    } else if x.asks {
+        let waits = c.joins.asked.any({ a => a.server == x.server && a.state is .Open })
+        let word = c.t(if waits { lang.invites.ASKED } else { lang.joining.ASK })
+        kit.button(mut b, kit.Button { label: "$word: ${x.name}", word, tone: if waits { .Quiet } else { .Main }, small: true }, Msg.Page { code: x.code.clone() })
+    } else {
+        let busy = s.known.get_view(x.code) is .Some(k) && k.busy
+        let word = c.t(lang.servers.JOIN)
+        kit.button(mut b, kit.Button { label: "$word: ${x.name}", word, tone: .Main, small: true, flags: if busy { view.BUSY } else { 0 } }, Msg.Take { code: x.code.clone() })
+    }
+}

@@ -32,12 +32,13 @@ pub struct State {
     wrong: Option<model.Refusal> = .None
     outline: model.Outline = .Empty
     edit: Edit = Edit {}
+    face: Faces = Faces {}
     asking: Asking = Asking {}
     desk: Desk = Desk {}
     finding: Finding = Finding {}
     home: Overview = Overview {}
     giving: Giving = Giving {}
-    postings: Vec<Posting> = []
+    deliveries: Vec<Delivery> = []
     into: Coming = Coming {}
     templates: Templates = Templates {}
     plans: Plans = Plans {}
@@ -86,10 +87,12 @@ pub enum Msg {
     Accept(i64)
     List(ListMsg)
     Edit(EditMsg)
+    Face(FaceMsg)
     Ask(AskMsg)
     Find(FindMsg)
     Home(HomeMsg)
     Invite(InviteMsg)
+    Give(GiveMsg)
     Template(TemplateMsg)
     Plan(PlanMsg)
     Numbers(NumbersMsg)
@@ -107,7 +110,7 @@ pub enum Msg {
 }
 
 impl view.Typed for Msg {
-    fn with_text(move m: Msg, text: str) -> Msg { match move m { .Name { .. } => .Name { text: text.clone() }, .Invite(x) => .Invite(x.with_text(text)), .Call(x) => .Call(x.with_text(text)), .List(x) => .List(x.with_text(text)), .Template(x) => .Template(x.with_text(text)), .Plan(x) => .Plan(x.with_text(text)), .Rail(x) => .Rail(x.with_text(text)), .Edit(x) => .Edit(x.with_text(text)), .Ask(x) => .Ask(x.with_text(text)), .Find(x) => .Find(x.with_text(text)), .Home(x) => .Home(x.with_text(text)), other => other } }
+    fn with_text(move m: Msg, text: str) -> Msg { match move m { .Name { .. } => .Name { text: text.clone() }, .Invite(x) => .Invite(x.with_text(text)), .Give(x) => .Give(x.with_text(text)), .Call(x) => .Call(x.with_text(text)), .List(x) => .List(x.with_text(text)), .Template(x) => .Template(x.with_text(text)), .Plan(x) => .Plan(x.with_text(text)), .Rail(x) => .Rail(x.with_text(text)), .Edit(x) => .Edit(x.with_text(text)), .Face(x) => .Face(x.with_text(text)), .Ask(x) => .Ask(x.with_text(text)), .Find(x) => .Find(x.with_text(text)), .Home(x) => .Home(x.with_text(text)), other => other } }
 }
 
 pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
@@ -119,6 +122,7 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
         .New(form) => {
             s.into = Coming {}
             s.templates.pasted = ""
+            s.face = Faces {}
             s.form = form
             s.name = ""
             s.wrong = .None
@@ -163,6 +167,7 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
         .Numbers(x) => on_numbers(mut s, x, mut c)
         .Rail(x) => on_rail(mut s, move x, mut c)
         .Edit(x) => on_edit(mut s, move x, mut c)
+        .Face(x) => on_face(mut s, move x, mut c)
         .Ask(x) => on_ask(mut s, move x, mut c)
         .Find(x) => on_find(mut s, move x, mut c)
         .Home(x) => on_home(mut s, move x, mut c)
@@ -175,6 +180,7 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
             c.ask(.Server(.Leave { server }))
         } }
         .Invite(x) => on_invite(mut s, move x, mut c)
+        .Give(x) => on_giving(mut s, move x, mut c)
         .Write(user) => c.ask(.Talk(.Open { user }))
         .Call(_) | .Moderate(_) | .Person(_) => {}
         .Notify(place, a) => {
@@ -225,6 +231,7 @@ fn free_name(c: app.base.Core, r: model.Room) -> str {
 }
 
 pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
+    if hear_face(mut s, news, mut c) { return }
     match news {
         .Yes { command: .Server(cmd), reply } => {
             match reply {
@@ -261,14 +268,14 @@ pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
         }
         .Yes { command: .Message(.Send { key, .. }), .. } => {
             hear_sent(mut s, key, .None, mut c)
-            posted(mut s, { p => p.key == key }, .None, mut c)
+            delivered(mut s, key, .None, mut c)
         }
         .No { command: .Message(.Send { key, .. }), refusal } => {
             hear_sent(mut s, key, .Some(refusal.clone()), mut c)
-            posted(mut s, { p => p.key == key }, .Some(refusal.clone()), mut c)
+            delivered(mut s, key, .Some(refusal.clone()), mut c)
         }
-        .Yes { command: .Talk(.Open { user }), reply: .Talk(.Opened(room)) } => post_into(s, user, room, mut c)
-        .No { command: .Talk(.Open { user }), refusal } => posted(mut s, { p => p.user == user }, .Some(refusal.clone()), mut c)
+        .Yes { command: .Talk(.Open { user }), reply: .Talk(.Opened(room)) } => hear_opened(mut s, user, .Ok(room), mut c)
+        .No { command: .Talk(.Open { user }), refusal } => hear_opened(mut s, user, .Err(refusal.clone()), mut c)
         .Yes { command: .File(.Newest { server }), reply: .File(.Newest { files, people }) } => {
             for u in people { c.meet(u) }
             if s.home.files_of == .Some(server) { s.home.files = files.clone() }
@@ -283,7 +290,6 @@ pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
             s.home.news.retain { x => x.id != id }
             s.home.files.retain { x => x.of.message != id }
         }
-        .Http { tag, status, body } => if tag == ACCENT_DROP && status == 200 && kit.color_of(body) is .Some(rgb) { s.edit.colour(.Some(rgb), c) }
         .Timer { tag } => {
             if tag == FIND { search(mut s, mut c) }
         }

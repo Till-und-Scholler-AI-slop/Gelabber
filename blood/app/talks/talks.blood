@@ -161,18 +161,11 @@ fn carry_out(mut s: State, mut c: app.base.Core) {
     }
 }
 
-/// Whether the answer is about a conversation that somebody else asked for without wanting to show it.
-fn takes_aside(cmd: model.Talk.Command, mut c: app.base.Core) -> bool {
-    let .Open { user } = cmd else { return false }
-    let mine = c.aside.contains(user)
-    c.aside.retain { x => x != user }
-    mine
-}
-
 pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
     match news {
+        .Yes { command: .Talk(.Open { user }), .. } if c.aside.contains(user) => step_aside(user, mut c)
+        .No { command: .Talk(.Open { user }), .. } if c.aside.contains(user) => step_aside(user, mut c)
         .Yes { command: .Talk(cmd), reply } => {
-            if takes_aside(cmd, mut c) { return }
             s.busy = false
             if reply is .Talk(.Opened(room)) {
                 s.form = .None
@@ -187,8 +180,7 @@ pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
             s.search = name.clone()
         }
         .Went => match c.place { .Talk(room) => c.save(LAST, "${room.n}"), .Friends | .Requests => c.save(LAST, ""), _ => {} }
-        .No { command: .Talk(cmd), refusal } => {
-            if takes_aside(cmd, mut c) { return }
+        .No { command: .Talk(_), refusal } => {
             s.busy = false
             if s.form is .Group { .. } | .Rename(_) { s.wrong = .Some(refusal.clone()) } else { c.fault(lang.refusal(c.language, refusal)) }
         }
@@ -197,6 +189,11 @@ pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
         .SignedOut => s = State {}
         _ => {}
     }
+}
+
+/// Whoever wrote into this conversation from elsewhere stays where they are.
+fn step_aside(user: model.Id<model.User>, mut c: app.base.Core) {
+    if c.aside.find_index({ x => x == user }) is .Some(at) { let _ = try c.aside.remove(at) }
 }
 
 fn tell(mut c: app.base.Core, tag: str, title: str, to: app.base.Place, user: model.Id<model.User>) {

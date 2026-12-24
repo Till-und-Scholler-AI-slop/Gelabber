@@ -1,0 +1,26 @@
+/// A colour out of eight, the usual one, or one of one's own.
+namespace kit
+
+/// `usual` is the word for no colour at all. `typed` stands in the field, and `error` under it.
+pub struct Hues { label: str, usual: str, own: str, hint: str, of: Vec<(str, u32)>, now: Option<u32>, typed: str, error: Option<str> = .None, key: u64 = 0 }
+
+pub fn hues<Msg: std.Storable>(mut b: view.Build<Msg>, p: Hues, pick: (Option<u32>) -> Msg, move wrote: Msg) {
+    b.words(.Para, "field-label", p.label)
+    b.enter(view.Node { kind: .Group, look: "hues", label: p.label.clone() })
+    let on = b.on(.Press, pick(.None))
+    b.enter(view.Node { kind: .Radio, look: "hue-usual", label: "${p.label}: ${p.usual}", flags: if p.now is .None { view.CHECKED } else { 0 }, on: [on] })
+    b.words(.Para, "badge-words", p.usual)
+    b.leave()
+    for (name, n) in p.of {
+        let here = p.now == .Some(n)
+        let on = b.on(.Press, pick(.Some(n)))
+        b.enter(view.Node { kind: .Radio, look: if here { "hue-on" } else { "hue" }, label: "${p.label}: $name", flags: if here { view.CHECKED } else { 0 }, on: [on] })
+        b.leaf(view.Node { kind: .Col, look: "hue-dot", w: 24, h: 24, flags: view.QUIET, more: [.Tint { fill: .Some(n) }] })
+        b.leave()
+    }
+    b.leave()
+    field(mut b, Field { label: "${p.label}: ${p.own}", value: p.typed.clone(), hint: p.hint.clone(), error: p.error.clone(), key: p.key }, move wrote)
+}
+
+/// Six characters, with or without a `#` before them. What is still being typed is none.
+pub fn whole_color(text: str) -> Option<u32> { if text.trim().replace("#", "").len() == 6 { color_of(text) } else { .None } }

@@ -103,6 +103,18 @@ test "ACC-050 ACC-051 ACC-052 ACC-053 ACC-054 a passkey is added, listed, used f
     }
 }
 
+test "the ways in besides a password appear together, so that none of them moves under the mouse" {
+    provide { World } {
+        let t = Town.open(settings())?
+        advance(NOW)
+        let b = browser("/login")
+        t.on.push(Device { app: app.shell.App.begin(b), begin: b.clone(), agent: FIREFOX.clone() })
+        assert t.has(0, "Anmelden") && !t.has(0, "Mit einem anderen Gerät anmelden")
+        t.settle()
+        assert t.has(0, "Mit Passkey anmelden") && t.has(0, "Mit einem anderen Gerät anmelden")
+    }
+}
+
 test "ACC-055 ACC-063 ACC-056 the desktop program signs in through a page of the browser, which only helps the program that asked" {
     provide { World } {
         let t = Town.open(settings())?
