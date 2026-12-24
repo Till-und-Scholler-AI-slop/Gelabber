@@ -140,6 +140,8 @@ pub enum Msg {
     DoNotCall
     /// Sends what is too long as a file.
     AsFile
+    /// Polls, saved and scheduled messages stand beside the messages and belong to `app.later`.
+    Later(app.later.Msg)
     Files(app.files.Msg)
     Older
     Newer

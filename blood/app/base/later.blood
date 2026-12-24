@@ -2,7 +2,20 @@
 namespace app.base
 
 /// What somebody saved and what waits for its time.
-pub struct Later { saved: Vec<model.Saved> = [], scheduled: Vec<model.Scheduled> = [] }
+pub struct Later {
+    saved: Vec<model.Saved> = []
+    scheduled: Vec<model.Scheduled> = []
+    /// What this person picked in a poll and the server has not confirmed.
+    voting: Map<model.Id<model.Message>, Vec<u64>> = Map.new()
+}
+
+/// What this person picked in the poll of a message, from the moment they pressed.
+pub fn Later.picks(l: Later, id: model.Id<model.Message>, p: model.Poll) -> Vec<u64> { l.voting.lookup(id) ?? p.mine.clone() }
+
+pub fn Later.planned(l: Later, id: model.Id<model.Scheduled>) -> Option<model.Scheduled> {
+    for s in l.scheduled { if s.id == id { return .Some(s.clone()) } }
+    .None
+}
 
 pub fn Later.saved_at(l: Later, message: model.Id<model.Message>) -> Option<model.Saved> {
     for s in l.saved { if s.message == message { return .Some(s.clone()) } }

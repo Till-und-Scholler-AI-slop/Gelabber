@@ -50,6 +50,8 @@ pub enum News {
     Opened(model.Id<model.Room>)
     /// `Core.newest` changed.
     Newest
+    /// What stood in the field for messages of this room goes out later.
+    Planned(model.Id<model.Room>)
     /// Something happened that the person may want to hear of.
     Tell(Tell)
     /// `Core.may` changed, because the person answered or changed it in the browser.

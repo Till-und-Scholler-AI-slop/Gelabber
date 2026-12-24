@@ -154,6 +154,11 @@ pub fn span(l: model.Language, ms: i64) -> str {
     match l { .German => "${ms / 1000} Sekunden", .English => "${ms / 1000} seconds" }
 }
 
+/// The day as a field for dates holds it. The browser's own field takes only the first form and shows it as the person is used to.
+pub fn Moment.day_field(m: Moment, l: model.Language, typed: bool) -> str {
+    if typed && l is .German { "${two(m.day)}.${two(m.month)}.${m.year}" } else { "${m.year}-${two(m.month)}-${two(m.day)}" }
+}
+
 /// A day like `31.12.2026` or `2026-12-31` and a time like `18:30`, on the person's clock. None: one of
 /// them does not exist.
 pub fn Moment.read(day: str, clock: str, zone_min: i64) -> Option<i64> {

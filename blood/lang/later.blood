@@ -1,0 +1,110 @@
+/// Saved messages, reminders, messages that go out later, and polls.
+namespace lang.later
+
+pub const PANE: lang.Text = lang.Text { de: "Für später", en: "For later" }
+pub const SAVED: lang.Text = lang.Text { de: "Gespeichert", en: "Saved" }
+pub const PLANNED: lang.Text = lang.Text { de: "Geplant", en: "Scheduled" }
+pub const SAVE: lang.Text = lang.Text { de: "Für später speichern", en: "Save for later" }
+pub const UNSAVE: lang.Text = lang.Text { de: "Aus „Gespeichert“ entfernen", en: "Remove from Saved" }
+pub const REMIND: lang.Text = lang.Text { de: "Erinnern …", en: "Remind me …" }
+pub const CHANGE_REMINDER: lang.Text = lang.Text { de: "Erinnerung ändern …", en: "Change reminder …" }
+pub const REMINDER: lang.Text = lang.Text { de: "Erinnerung", en: "Reminder" }
+pub const REMIND_TEXT: lang.Text = lang.Text { de: "Wann möchtest du an diese Nachricht erinnert werden?", en: "When do you want to be reminded of this message?" }
+pub const SET_REMINDER: lang.Text = lang.Text { de: "Erinnern", en: "Remind me" }
+pub const NO_SAVED: lang.Text = lang.Text { de: "Nichts gespeichert", en: "Nothing saved" }
+pub const NO_SAVED_TEXT: lang.Text = lang.Text { de: "Im Menü einer Nachricht speicherst du sie hier. Nur du siehst das.", en: "Save a message here from its menu. Only you see it." }
+pub const DONE: lang.Text = lang.Text { de: "Erledigt", en: "Done" }
+pub const SHOW: lang.Text = lang.Text { de: "Anzeigen", en: "Show" }
+pub const REMOVE: lang.Text = lang.Text { de: "Entfernen", en: "Remove" }
+pub const GONE: lang.Text = lang.Text { de: "Diese Nachricht gibt es für dich nicht mehr.", en: "This message is no longer available to you." }
+pub const SAVED_FULL: lang.Text = lang.Text { de: "Du hast schon 500 Nachrichten gespeichert. Entferne erst eine.", en: "You have saved 500 messages already. Remove one first." }
+pub const REMINDED_GONE: lang.Text = lang.Text { de: "Erinnerung an eine Nachricht, die es nicht mehr gibt.", en: "Reminder of a message that is gone." }
+
+pub const SCHEDULE: lang.Text = lang.Text { de: "Senden planen …", en: "Schedule message …" }
+pub const SCHEDULE_TITLE: lang.Text = lang.Text { de: "Senden planen", en: "Schedule message" }
+pub const SCHEDULE_TEXT: lang.Text = lang.Text { de: "Der Server sendet die Nachricht, auch wenn du nicht da bist.", en: "The server sends the message, even when you are away." }
+pub const PLAN: lang.Text = lang.Text { de: "Planen", en: "Schedule" }
+pub const WRITE_FIRST: lang.Text = lang.Text { de: "Schreib erst eine Nachricht.", en: "Write a message first." }
+pub const EDIT_TITLE: lang.Text = lang.Text { de: "Geplante Nachricht", en: "Scheduled message" }
+pub const MESSAGE: lang.Text = lang.Text { de: "Nachricht", en: "Message" }
+pub const NO_PLANNED: lang.Text = lang.Text { de: "Nichts geplant", en: "Nothing scheduled" }
+pub const NO_PLANNED_TEXT: lang.Text = lang.Text { de: "Neben dem Nachrichtenfeld planst du unter „Mehr zur Nachricht“, wann eine Nachricht gesendet wird.", en: "Choose when a message is sent under “More for this message” beside the message field." }
+pub const SEND_NOW: lang.Text = lang.Text { de: "Jetzt senden", en: "Send now" }
+pub const DROP_TITLE: lang.Text = lang.Text { de: "Geplante Nachricht löschen?", en: "Delete scheduled message?" }
+pub const DROP_TEXT: lang.Text = lang.Text { de: "Sie wird dann nicht gesendet.", en: "It will not be sent." }
+pub const PLANNED_FULL: lang.Text = lang.Text { de: "Du hast schon 25 geplante Nachrichten. Sende oder lösche erst eine.", en: "You already have 25 scheduled messages. Send or delete one first." }
+pub const NOT_SENT: lang.Text = lang.Text { de: "Nicht gesendet.", en: "Not sent." }
+pub const TOO_LATE: lang.Text = lang.Text { de: "Der Server war zu dieser Zeit nicht erreichbar.", en: "The server was not running at that time." }
+pub const NO_ACCESS: lang.Text = lang.Text { de: "Du hast keinen Zugang mehr zu dieser Unterhaltung.", en: "You no longer have access to this conversation." }
+
+pub const WHEN: lang.Text = lang.Text { de: "Zeitpunkt", en: "Time" }
+pub const IN_30: lang.Text = lang.Text { de: "In 30 Minuten", en: "In 30 minutes" }
+pub const IN_HOUR: lang.Text = lang.Text { de: "In 1 Stunde", en: "In 1 hour" }
+pub const IN_3: lang.Text = lang.Text { de: "In 3 Stunden", en: "In 3 hours" }
+pub const TOMORROW: lang.Text = lang.Text { de: "Morgen um 9:00", en: "Tomorrow at 9:00" }
+pub const MONDAY: lang.Text = lang.Text { de: "Montag um 9:00", en: "Monday at 9:00" }
+pub const OTHER: lang.Text = lang.Text { de: "Anderer Zeitpunkt", en: "Another time" }
+pub const DATE: lang.Text = lang.Text { de: "Tag", en: "Day" }
+pub const CLOCK: lang.Text = lang.Text { de: "Uhrzeit", en: "Time of day" }
+pub const NO_TIME: lang.Text = lang.Text { de: "Diesen Zeitpunkt gibt es nicht.", en: "There is no such time." }
+
+pub const POLL: lang.Text = lang.Text { de: "Umfrage", en: "Poll" }
+pub const START_POLL: lang.Text = lang.Text { de: "Umfrage starten", en: "Start a poll" }
+pub const START: lang.Text = lang.Text { de: "Starten", en: "Start" }
+pub const QUESTION: lang.Text = lang.Text { de: "Frage", en: "Question" }
+pub const ADD_ANSWER: lang.Text = lang.Text { de: "Antwort hinzufügen", en: "Add an answer" }
+pub const MANY: lang.Text = lang.Text { de: "Mehrere Antworten erlauben", en: "Allow several answers" }
+pub const RUNS: lang.Text = lang.Text { de: "Dauer", en: "Duration" }
+pub const HOURS: [lang.Text; 4] = [
+    lang.Text { de: "1 Stunde", en: "1 hour" }, lang.Text { de: "1 Tag", en: "1 day" }, lang.Text { de: "3 Tage", en: "3 days" }, lang.Text { de: "1 Woche", en: "1 week" }
+]
+pub const PICK_ONE: lang.Text = lang.Text { de: "Wähle eine Antwort", en: "Pick one answer" }
+pub const PICK_MANY: lang.Text = lang.Text { de: "Mehrere Antworten möglich", en: "You can pick several answers" }
+pub const NO_VOTES: lang.Text = lang.Text { de: "Noch keine Stimmen", en: "No votes yet" }
+pub const ENDED: lang.Text = lang.Text { de: "Beendet", en: "Ended" }
+pub const ENDS_NOW: lang.Text = lang.Text { de: "Endet gleich", en: "Ends in a moment" }
+pub const WON: lang.Text = lang.Text { de: "Gewonnen", en: "Winner" }
+pub const END_POLL: lang.Text = lang.Text { de: "Umfrage beenden", en: "End poll" }
+pub const END_TITLE: lang.Text = lang.Text { de: "Umfrage beenden?", en: "End poll?" }
+pub const END_TEXT: lang.Text = lang.Text { de: "Danach kann niemand mehr abstimmen.", en: "Nobody can vote after that." }
+
+pub fn button(l: model.Language, due: u64) -> str {
+    if due == 0 { return PANE.to(l) }
+    match l {
+        .German => if due == 1 { "Für später, 1 Erinnerung fällig" } else { "Für später, $due Erinnerungen fällig" }
+        .English => if due == 1 { "For later, 1 reminder due" } else { "For later, $due reminders due" }
+    }
+}
+
+pub fn remind_at(l: model.Language, when: str) -> str { match l { .German => "Erinnerung: $when", .English => "Reminder: $when" } }
+pub fn due_since(l: model.Language, when: str) -> str { match l { .German => "Fällig seit: $when", .English => "Due since: $when" } }
+pub fn will_send(l: model.Language, when: str) -> str { match l { .German => "Wird gesendet: $when", .English => "Will be sent: $when" } }
+
+/// The line above the field for messages.
+pub fn planned_here(l: model.Language, n: u64) -> str {
+    match l { .German => if n == 1 { "1 Nachricht geplant" } else { "$n Nachrichten geplant" }, .English => if n == 1 { "1 message scheduled" } else { "$n messages scheduled" } }
+}
+
+pub fn answer(l: model.Language, n: u64) -> str { match l { .German => "Antwort $n", .English => "Answer $n" } }
+pub fn drop_answer(l: model.Language, n: u64) -> str { match l { .German => "Antwort $n entfernen", .English => "Remove answer $n" } }
+pub fn votes(l: model.Language, n: i64, share: i64) -> str {
+    match l { .German => if n == 1 { "1 Stimme, $share %" } else { "$n Stimmen, $share %" }, .English => if n == 1 { "1 vote, $share%" } else { "$n votes, $share%" } }
+}
+pub fn voters(l: model.Language, n: i64) -> str {
+    match l { .German => if n == 1 { "1 Person hat abgestimmt" } else { "$n Leute haben abgestimmt" }, .English => if n == 1 { "1 person voted" } else { "$n people voted" } }
+}
+pub fn votes_for(l: model.Language, answer: str) -> str { match l { .German => "Stimmen für „$answer“", .English => "Votes for “$answer”" } }
+pub fn blocked_voters(l: model.Language, n: i64) -> str {
+    match l { .German => if n == 1 { "Und 1 Person, die du blockiert hast" } else { "Und $n Leute, die du blockiert hast" }, .English => if n == 1 { "And 1 person you blocked" } else { "And $n people you blocked" } }
+}
+
+/// How long a poll still runs, rounded up.
+pub fn runs(l: model.Language, left_ms: i64) -> str {
+    let minutes = (left_ms + 59_999) / 60_000
+    if minutes <= 1 { return ENDS_NOW.to(l) }
+    if minutes < 60 { return match l { .German => "Noch $minutes Minuten", .English => "$minutes minutes left" } }
+    let hours = (minutes + 59) / 60
+    if hours < 24 { return match l { .German => if hours == 1 { "Noch 1 Stunde" } else { "Noch $hours Stunden" }, .English => if hours == 1 { "1 hour left" } else { "$hours hours left" } } }
+    let days = (hours + 23) / 24
+    match l { .German => if days == 1 { "Noch 1 Tag" } else { "Noch $days Tage" }, .English => if days == 1 { "1 day left" } else { "$days days left" } }
+}

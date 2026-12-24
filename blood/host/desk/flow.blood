@@ -462,7 +462,7 @@ fn Flow.pins(mut f: Flow, n: view.Node, e: Env, w: f32, h: f32) needs { TextHost
             .BottomEnd => (w - kw, h - kh)
             .TopStart => (0.0, 0.0)
             .Middle => ((w - kw) / 2.0, (h - kh) / 2.0)
-            _ => ((w - kw) / 2.0, h - kh - (if k.kind is .Status { TOAST_UP } else { PIN_UP }))
+            _ => ((w - kw) / 2.0, h - kh - (if k.look == "toasts" { TOAST_UP } else { PIN_UP }))
         }
         f.put(k.id, ui.Rect.new(x, y, kw, kh))
     }

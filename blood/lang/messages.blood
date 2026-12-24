@@ -42,6 +42,7 @@ pub fn start(l: model.Language, room: str) -> str { match l { .German => "Hier b
 
 pub const REPLY: lang.Text = lang.Text { de: "Antworten", en: "Reply" }
 pub const REPLY_QUIET: lang.Text = lang.Text { de: "Antworten, ohne zu benachrichtigen", en: "Reply without notifying" }
+pub const MORE_WAYS: lang.Text = lang.Text { de: "Mehr zur Nachricht", en: "More for this message" }
 pub const STOP_REPLY: lang.Text = lang.Text { de: "Nicht antworten", en: "Cancel the reply" }
 pub const COMMANDS: lang.Text = lang.Text { de: "Befehle", en: "Commands" }
 pub const PEOPLE_AND_ROLES: lang.Text = lang.Text { de: "Leute und Rollen", en: "People and roles" }

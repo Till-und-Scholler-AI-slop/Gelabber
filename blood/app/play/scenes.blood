@@ -180,6 +180,15 @@ pub fn scenes() -> Vec<str> {
         "asked"
         "new-group"
         "privacy"
+        "ways"
+        "poll"
+        "poll-new"
+        "poll-who"
+        "saved"
+        "remind"
+        "planned"
+        "plan"
+        "plan-edit"
         "talk-more"
         "answer"
         "forward"
@@ -516,6 +525,28 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
         "direct" => [.Press { name: "Mira Lang" }]
         "direct-blocked" => [.Press { name: "Mira Lang" }]
         "direct-new" => [.Press { name: "Till" }]
+        "ways" => [.Type { into: "Nachricht an #allgemein", text: "Bis morgen!" }, .Press { name: "Mehr zur Nachricht" }]
+        "poll" => [.Press { name: "An den See, 1 Stimme, 50 %" }]
+        "poll-who" => [.Press { name: "An den See, 1 Stimme, 50 %" }, .Press { name: "2 Stimmen, 67 %, Stimmen für „An den See“" }]
+        "poll-new" => [.Press { name: "Mehr zur Nachricht" }, .Press { name: "Umfrage starten" }, .Type { into: "Frage", text: "Wohin fahren wir am Samstag?" }, .Type { into: "Antwort 1", text: "An den See" }, .Type { into: "Antwort 2", text: "In die Berge, wenn das Wetter hält und alle wollen" }, .Press { name: "Antwort hinzufügen" }, .Type { into: "Antwort 3", text: "Ins Kino" }]
+        "saved" => {
+            let steps: Vec<Step> = [.Menu { on: "So sah es dort" }, .Press { name: "Für später speichern" }, .Menu { on: "Ich bin dabei" }, .Press { name: "Erinnern …" }, .Press { name: "Erinnern" }]
+            if b.width < 720 { steps.push(.Press { name: "Zurück" }) }
+            steps.push(.Press { name: "Für später" })
+            steps
+        }
+        "remind" => [.Menu { on: "Ich bin dabei" }, .Press { name: "Erinnern …" }, .Press { name: "Anderer Zeitpunkt" }]
+        "plan" => [.Type { into: "Nachricht an #allgemein", text: "Bis morgen!" }, .Press { name: "Mehr zur Nachricht" }, .Press { name: "Senden planen …" }]
+        "planned" | "plan-edit" => {
+            let steps: Vec<Step> = []
+            for text in ["Bis morgen!", "Denkt an die Schlafsäcke, es wird kalt.\nTreffpunkt ist um neun."] {
+                steps.push(.Type { into: "Nachricht an #allgemein", text: text.clone() })
+                for x in ["Mehr zur Nachricht", "Senden planen …", "Planen"] { steps.push(.Press { name: x.clone() }) }
+            }
+            steps.push(.Press { name: "2 Nachrichten geplant" })
+            if name == "plan-edit" { steps.push(.Press { name: "Bearbeiten" }) }
+            steps
+        }
         "group" => [.Press { name: "Wochenende am See" }, .Press { name: "Mitglieder" }]
         "new-group" => [.Press { name: "Neue Unterhaltung" }, .Press { name: "Gruppe erstellen" }, .Press { name: "Mira Lang" }]
         "sign-in-wrong" => [.Type { into: "E-Mail-Adresse", text: "mira@example.test" }, .Type { into: "Passwort", text: "falsch" }, .Press { name: "Anmelden" }]
@@ -791,6 +822,14 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
         p.app.s.core.browser = true
         p.tell(.Notices { may: .Ask })
         let _ = p.fake.write_to(s.mira, s.plans, "Kommst du am Samstag mit?", mentions(s.rafi))
+        p.settle()
+    }
+    if name == "poll" || name == "poll-who" {
+        let poll = model.Poll { question: "Wohin fahren wir am Samstag?", options: ["An den See", "In die Berge, wenn das Wetter hält und alle wollen", "Ins Kino"], counts: [0, 0, 0], ends_ms: NOW + 23 * 60 * MINUTE }
+        let id = model.Id<model.Message> { n: p.fake.id() }
+        let _ = p.fake.put(model.Message { id, room: s.general, author: s.mira, text: "", made_ms: NOW, poll: .Some(move poll) }, "")
+        let _ = try p.fake.vote(s.mira, id, [0])
+        let _ = try p.fake.vote(s.till, id, [1])
         p.settle()
     }
     if name == "sending" { p.fake.refuse = .Some(.TooOften { wait_ms: 3000 }) }

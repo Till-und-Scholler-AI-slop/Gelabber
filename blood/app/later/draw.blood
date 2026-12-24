@@ -1,0 +1,160 @@
+/// The pane with what is saved and what is scheduled, and what stands of it beside messages.
+namespace app.later
+
+pub fn draw_button(c: app.base.Core, mut b: view.Build<Msg>) {
+    let due = c.later.due()
+    b.el(.Row, "later-button") { mut b =>
+        kit.button(mut b, kit.Button { label: lang.later.button(c.language, due), tone: .Bare, icon: "bookmark", words: false, flags: if c.side == .Some(.Later) { view.EXPANDED } else { 0 } }, Msg.Flip)
+        if due > 0 { b.el(.Row, "later-count") { mut b => kit.badge(mut b, due, "") } }
+    }
+}
+
+/// What the menu of a message offers.
+pub fn draw_menu(c: app.base.Core, m: model.Message, mut b: view.Build<Msg>) {
+    if m.line.is_some() { return }
+    let s = c.later.saved_at(m.id)
+    kit.menu_item(mut b, "bookmark", c.t(if s.is_some() { lang.later.UNSAVE } else { lang.later.SAVE }), false, if s.is_some() { Msg.Unsave(m.id) } else { Msg.Save(m.id) })
+    kit.menu_item(mut b, "clock", c.t(if s is .Some(x) && x.remind_ms.is_some() { lang.later.CHANGE_REMINDER } else { lang.later.REMIND }), false, Msg.Remind(m.id))
+}
+
+/// The mark of a saved message, under it.
+pub fn draw_mark(c: app.base.Core, id: model.Id<model.Message>, mut b: view.Build<Msg>) {
+    let .Some(s) = c.later.saved_at(id) else { return }
+    b.el(.Row, if s.due { "later-mark-due" } else { "later-mark" }) { mut b =>
+        kit.icon(mut b, if s.remind_ms.is_some() { "clock" } else { "bookmark" }, 16)
+        b.run(state_of(c, s))
+    }
+}
+
+fn state_of(c: app.base.Core, s: model.Saved) -> str {
+    match s.remind_ms {
+        .Some(at) => if s.due { lang.later.due_since(c.language, c.soon(at)) } else { lang.later.remind_at(c.language, c.soon(at)) }
+        .None => c.t(lang.later.SAVED)
+    }
+}
+
+/// The rows of the menu beside the field for messages. `plan` is what stands in it, if it can be sent.
+pub fn draw_more(c: app.base.Core, plan: Option<Plan>, mut b: view.Build<Msg>) {
+    kit.menu_item(mut b, "poll", c.t(lang.later.START_POLL), false, Msg.Ask)
+    let row = kit.Item { icon: "clock", label: c.t(lang.later.SCHEDULE) }
+    match plan {
+        .Some(p) => kit.menu_row(mut b, row, Msg.Plan(p.clone()))
+        .None => kit.menu_row(mut b, kit.Item { flags: view.DISABLED, why: c.t(lang.later.WRITE_FIRST), ..row }, Msg.Shut)
+    }
+}
+
+/// Above the field: how many messages wait for their time here.
+pub fn draw_waiting(c: app.base.Core, room: model.Id<model.Room>, mut b: view.Build<Msg>) {
+    let n = c.later.waiting_in(room)
+    if n > 0 { b.el(.Row, "later-waiting") { mut b => kit.button(mut b, kit.Button { label: lang.later.planned_here(c.language, n), icon: "clock", tone: .Bare, small: true }, Msg.Planned) } }
+}
+
+pub fn draw_layers(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
+    if s.when is .Some(w) { when_dialog(c, w, mut b) }
+    if s.asking is .Some(a) { asking_dialog(c, a, mut b) }
+    if s.voters is .Some(v) { voters_dialog(c, v, mut b) }
+}
+
+pub fn draw_pane(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
+    b.el(.Col, "later-tabs") { mut b =>
+        kit.tabs(mut b, c.t(lang.later.PANE), [kit.Tab { label: c.t(lang.later.SAVED), count: c.later.saved.len() }, kit.Tab { label: c.t(lang.later.PLANNED), count: c.later.scheduled.len() }], if s.planned { 1 } else { 0 }) { i => Msg.Tab(i) }
+    }
+    if s.planned { planned(c, mut b) } else { saved(s, c, mut b) }
+}
+
+fn empty(icon: str, title: str, text: str, mut b: view.Build<Msg>) { b.el(.Col, "state") { mut b => kit.message(mut b, icon, title, text) } }
+
+fn saved(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
+    let all = c.later.saved.clone()
+    if all.is_empty() {
+        empty("bookmark", c.t(lang.later.NO_SAVED), c.t(lang.later.NO_SAVED_TEXT), mut b)
+        return
+    }
+    if s.failed is .Some(r) {
+        b.el(.Col, "state") { mut b =>
+            kit.message(mut b, "warning", c.t(lang.messages.NOT_LOADED), c.why(r))
+            kit.button(mut b, kit.Button { label: c.t(lang.TRY_AGAIN) }, Msg.Reload)
+        }
+        return
+    }
+    let .Some(rows) = s.rows else {
+        kit.skeleton(mut b, 4, true)
+        return
+    }
+    all.sort_by { x, y => y.saved_ms.cmp(x.saved_ms) }
+    b.enter(view.Node { kind: .List, look: "later-list", label: c.t(lang.later.SAVED) })
+    for x in all {
+        let at = rows.find_index { m => m.id == x.message }
+        let m: Option<model.Message> = match at { .Some(i) => .Some(rows[i].clone()), .None => .None }
+        saved_row(c, x, m, mut b)
+    }
+    b.leave()
+}
+
+fn saved_row(c: app.base.Core, s: model.Saved, found: Option<model.Message>, mut b: view.Build<Msg>) {
+    let id = s.message
+    b.enter(view.Node { kind: .Item, look: "later-row", key: id.n.to_u64() })
+    if found is .Some(m) {
+        b.words(.Para, "later-place", place(c, s.room))
+        b.el(.Row, "later-head") { mut b =>
+            b.words(.Para, "later-name", c.person(m.author))
+            b.words(.Para, "later-time", c.soon(m.made_ms))
+        }
+        b.words(.Para, "later-text", c.gist(m))
+        if !m.text.is_empty() && !m.files.is_empty() { b.words(.Para, "later-time", lang.talks.files(c.language, m.files.len())) }
+    } else { b.words(.Para, "later-time", c.t(lang.later.GONE)) }
+    if s.remind_ms.is_some() { draw_mark(c, id, mut b) }
+    b.el(.Row, "later-buttons") { mut b =>
+        if found.is_some() {
+            kit.button(mut b, kit.Button { label: c.t(lang.later.SHOW), small: true }, Msg.Show { room: s.room, message: id })
+            if s.remind_ms.is_some() { kit.button(mut b, kit.Button { label: c.t(lang.later.DONE), small: true, tone: .Bare, icon: "check" }, Msg.Done(id)) }
+            kit.button(mut b, kit.Button { label: c.t(if s.remind_ms.is_some() { lang.later.CHANGE_REMINDER } else { lang.later.REMIND }), small: true, tone: .Bare, icon: "clock", words: false }, Msg.Remind(id))
+        }
+        kit.button(mut b, kit.Button { label: c.t(lang.later.REMOVE), small: true, tone: .Bare, icon: "close", words: false }, Msg.Unsave(id))
+    }
+    b.leave()
+}
+
+fn planned(c: app.base.Core, mut b: view.Build<Msg>) {
+    if c.later.scheduled.is_empty() {
+        empty("clock", c.t(lang.later.NO_PLANNED), c.t(lang.later.NO_PLANNED_TEXT), mut b)
+        return
+    }
+    b.enter(view.Node { kind: .List, look: "later-list", label: c.t(lang.later.PLANNED) })
+    for x in c.later.scheduled { planned_row(c, x, mut b) }
+    b.leave()
+}
+
+fn planned_row(c: app.base.Core, x: model.Scheduled, mut b: view.Build<Msg>) {
+    let id = x.id
+    b.enter(view.Node { kind: .Item, look: "later-row", key: id.n.to_u64() })
+    b.el(.Row, "later-head") { mut b =>
+        b.words(.Para, "later-place", place(c, x.room))
+        b.words(.Para, "later-time", c.soon(x.at_ms))
+    }
+    if !x.text.is_empty() { b.words(.Para, "later-text", mark.short_lines(x.text, c)) }
+    if !x.files.is_empty() { b.words(.Para, "later-time", lang.talks.files(c.language, x.files.len())) }
+    if x.failed is .Some(r) { b.words(.Alert, "field-error", "${c.t(lang.later.NOT_SENT)} ${unsent(c, r)}") }
+    b.el(.Row, "later-buttons") { mut b =>
+        kit.button(mut b, kit.Button { label: c.t(lang.later.SEND_NOW), small: true }, Msg.SendNow(id))
+        kit.button(mut b, kit.Button { label: c.t(lang.messages.EDIT), small: true, tone: .Bare, icon: "edit" }, Msg.Move(id))
+        let key = view.mix(0x64726f70, id.n.to_u64()) | 1
+        kit.button_on(mut b, kit.Button { label: c.t(lang.DELETE), small: true, tone: .Bare, icon: "delete", words: false }, [b.opens(.Press, key)])
+        kit.ask(mut b, key, kit.Ask { title: c.t(lang.later.DROP_TITLE), text: c.t(lang.later.DROP_TEXT), yes: c.t(lang.DELETE) }, Msg.Drop(id))
+    }
+    b.leave()
+}
+
+/// Why it did not go out.
+fn unsent(c: app.base.Core, r: model.Refusal) -> str {
+    match r {
+        .Bad { field: .Time, .. } => c.t(lang.later.TOO_LATE)
+        .Missing | .Forbidden => c.t(lang.later.NO_ACCESS)
+        _ => c.why(r)
+    }
+}
+
+fn place(c: app.base.Core, id: model.Id<model.Room>) -> str {
+    let .Some(r) = c.room_at(id) else { return "" }
+    if r.server is .Some(s) && c.server_at(s) is .Some(x) { "${c.place_name(.Room(id))} · ${x.name}" } else { c.title(r) }
+}

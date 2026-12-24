@@ -1,0 +1,70 @@
+/// The dialog that asks for a time: some that people often want, or any other.
+namespace app.later
+
+const HOUR_MS: i64 = 3_600_000
+
+/// The offered times with their names. The dialog adds "Anderer Zeitpunkt".
+fn offers(c: app.base.Core, of: Purpose) -> Vec<(lang.Text, i64)> {
+    let today = lang.Moment.at(c.now_ms, c.zone_min)
+    let tomorrow = nine(c, today.day_number + 1)
+    match of {
+        .Remind(_) => [(lang.later.IN_30, c.now_ms + HOUR_MS / 2), (lang.later.IN_HOUR, c.now_ms + HOUR_MS), (lang.later.IN_3, c.now_ms + 3 * HOUR_MS), (lang.later.TOMORROW, tomorrow)]
+        .Send(_) => [(lang.later.IN_HOUR, c.now_ms + HOUR_MS), (lang.later.TOMORROW, tomorrow), (lang.later.MONDAY, nine(c, today.day_number + 7 - today.weekday))]
+        // What was planned once has a time already, which stands in the fields.
+        .Move(_) => []
+    }
+}
+
+/// Nine in the morning of a day.
+fn nine(c: app.base.Core, day: i64) -> i64 { (day * 1440 + 540 - c.zone_min) * 60_000 }
+
+fn open_when(c: app.base.Core, move of: Purpose, old: Option<i64>) -> When {
+    let at = lang.Moment.at(old ?? (c.now_ms / HOUR_MS + 2) * HOUR_MS, c.zone_min)
+    let pick = if old is .Some(_) { offers(c, of).len() } else { 0 }
+    When { of: move of, pick, date: at.day_field(c.language, c.desk.is_some()), clock: at.clock() }
+}
+
+/// The chosen time, or none when there is no such time.
+fn moment(c: app.base.Core, w: When) -> Option<i64> {
+    let of = offers(c, w.of)
+    if w.pick < of.len() { .Some(of[w.pick].1) } else { lang.Moment.read(w.date, w.clock, c.zone_min) }
+}
+
+fn when_dialog(c: app.base.Core, w: When, mut b: view.Build<Msg>) {
+    let phone = c.shape is .Phone
+    let (title, text, yes): (lang.Text, Option<lang.Text>, lang.Text) = match w.of {
+        .Remind(_) => (lang.later.REMINDER, .Some(lang.later.REMIND_TEXT), lang.later.SET_REMINDER)
+        .Send(_) => (lang.later.SCHEDULE_TITLE, .Some(lang.later.SCHEDULE_TEXT), lang.later.PLAN)
+        .Move(_) => (lang.later.EDIT_TITLE, .None, lang.SAVE)
+    }
+    kit.dialog(mut b, phone, c.t(title), Msg.Shut) { mut b =>
+        let go = b.on(.Submit, Msg.Do)
+        b.enter(view.Node { kind: .Form, look: "form", label: c.t(title), on: [go] })
+        if text is .Some(t) { b.words(.Para, "dialog-text", c.t(t)) }
+        if w.of is .Move(id) {
+            let files = match c.later.planned(id) { .Some(x) => x.files.len(), .None => 0 }
+            kit.field(mut b, kit.Field { label: c.t(lang.later.MESSAGE), value: w.text.clone(), lines: true, limit: model.MESSAGE_TEXT_MOST, key: 4, flags: view.AUTOFOCUS, hint: if files > 0 { lang.talks.files(c.language, files) } else { "" } }, Msg.Text { text: "" })
+        }
+        let of = offers(c, w.of)
+        if !of.is_empty() {
+            let rows: Vec<kit.Choice> = []
+            for x in of { rows.push(kit.Choice { label: c.t(x.0), hint: c.soon(x.1) }) }
+            rows.push(kit.Choice { label: c.t(lang.later.OTHER) })
+            kit.radios(mut b, kit.Radios { label: c.t(lang.later.WHEN), of: move rows, at: .Some(w.pick), shown: false, key: 1 }) { i => Msg.Pick(i) }
+        }
+        let wrong: Option<str> = match w.wrong {
+            .Some(.Bad { field: .Time, why: .Wrong }) => .Some(c.t(lang.later.NO_TIME))
+            .Some(r) => .Some(reason(c, w.of is .Remind(_), r))
+            .None => .None
+        }
+        if w.pick >= of.len() {
+            b.el(.Row, "when-fields") { mut b =>
+                kit.field(mut b, kit.Field { label: c.t(lang.later.DATE), value: w.date.clone(), kind: "date", key: 2 }, Msg.Date { text: "" })
+                kit.field(mut b, kit.Field { label: c.t(lang.later.CLOCK), value: w.clock.clone(), kind: "time", key: 3 }, Msg.Clock { text: "" })
+            }
+        }
+        if wrong is .Some(x) { b.words(.Alert, "field-error", x) }
+        kit.dialog_end(mut b, phone, c.t(lang.CANCEL), Msg.Shut, kit.Button { label: c.t(yes), tone: .Main, flags: view.SENDS | (if w.busy { view.BUSY } else { 0 }) }, Msg.Do)
+        b.leave()
+    }
+}

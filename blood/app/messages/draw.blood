@@ -137,6 +137,7 @@ fn row(s: State, c: app.base.Core, h: app.base.History, i: u64, mut b: view.Buil
             if m.answers is .Some(o) { original(c, o, .Some(m.id), mut b) }
             headed(c, m.author, m.hook, m.made_ms, joins, mut b) { mut b => content(s, c, m, mut b) }
             if c.taste.reactions { reactions(s, c, m, mut b) }
+            b.part({ move x => Msg.Later(move x) }) { mut b => app.later.draw_mark(c, m.id, mut b) }
         }
     }
     tools(s, c, m, menu, mut b)
@@ -168,6 +169,7 @@ fn content(s: State, c: app.base.Core, m: model.Message, mut b: view.Build<Msg>)
         return
     }
     body(c, m, mut b)
+    if m.poll is .Some(p) { b.part({ move x => Msg.Later(move x) }) { mut b => app.later.draw_poll(c, m, p, mut b) } }
     b.part({ move x => Msg.Files(move x) }) { mut b => app.files.draw(s.files, c, m, mut b) }
 }
 

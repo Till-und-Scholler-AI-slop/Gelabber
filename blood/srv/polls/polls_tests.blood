@@ -25,7 +25,7 @@ priv fn seen(s: srv.live.Stage, who: srv.live.Actor, id: model.Id<model.Message>
     fail .Missing
 }
 
-test "a poll has a question and two to ten different answers, and one key makes it once" {
+test "MSG-113 a poll has a question and two to ten different answers, and one key makes it once" {
     provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
         let s = srv.live.Stage.open([srv.post.tables(), srv.links.tables()])?
         let (till, rafi) = (s.till.clone(), s.rafi.clone())
@@ -44,7 +44,7 @@ test "a poll has a question and two to ten different answers, and one key makes 
     }
 }
 
-test "a vote counts at once for everybody, changes and goes, and one answer means one" {
+test "MSG-114 a vote counts at once for everybody, changes and goes, and one answer means one" {
     provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
         let s = srv.live.Stage.open([srv.post.tables(), srv.links.tables()])?
         let (till, rafi, eva) = (s.till.clone(), s.rafi.clone(), s.eva.clone())
@@ -68,7 +68,7 @@ test "a vote counts at once for everybody, changes and goes, and one answer mean
     }
 }
 
-test "several answers of one person count as one voter, and who voted is shown without the blocked" {
+test "MSG-116 several answers of one person count as one voter, and who voted is shown without the blocked" {
     provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
         let s = srv.live.Stage.open([srv.post.tables(), srv.links.tables()])?
         let (till, rafi) = (s.till.clone(), s.rafi.clone())
@@ -85,7 +85,7 @@ test "several answers of one person count as one voter, and who voted is shown w
     }
 }
 
-test "a poll ends at its time or by its author, and a line names the winner" {
+test "MSG-117 MSG-118 a poll ends at its time or by its author, and a line names the winner" {
     provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
         let s = srv.live.Stage.open([srv.post.tables(), srv.links.tables()])?
         let (till, rafi) = (s.till.clone(), s.rafi.clone())

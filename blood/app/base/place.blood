@@ -90,6 +90,8 @@ pub enum Side {
     Profile(model.Id<model.User>)
     /// The conversation of a voice channel.
     Chat
+    /// What is saved and what is scheduled.
+    Later
 }
 
 /// A whole address. `mark` is what stood behind `#`, `find` what a list there is searched for. `message` is the
@@ -244,6 +246,7 @@ pub fn Side.name(s: Side) -> str {
         .Inbox => "inbox"
         .Profile(id) => "profile-${id.n}"
         .Chat => "chat"
+        .Later => "later"
     }
 }
 
@@ -255,6 +258,7 @@ pub fn Side.of(name: str) -> Option<Side> {
         "search" => .Some(.Search)
         "inbox" => .Some(.Inbox)
         "chat" => .Some(.Chat)
+        "later" => .Some(.Later)
         _ => if name.starts_with("profile-") && number(name["profile-".len()..name.len()]) > 0 { .Some(.Profile(model.Id<model.User> { n: number(name["profile-".len()..name.len()]) })) } else { .None }
     }
 }

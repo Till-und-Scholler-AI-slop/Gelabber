@@ -15,6 +15,7 @@ Package {
         Dep { name: "app.messages", caps: [.Clock] }
         Dep { name: "app.people", caps: [.Clock] }
         Dep { name: "app.talks", caps: [.Clock] }
+        Dep { name: "app.later", caps: [.Clock] }
         Dep { name: "app.calls", caps: [.Clock] }
         Dep { name: "app.roles", caps: [.Clock] }
         Dep { name: "app.moderation", caps: [.Clock] }
