@@ -45,7 +45,7 @@ fn active_row(c: app.base.Core, x: Active, mut b: view.Build<Msg>) {
     b.enter(view.Node { kind: .Item, look: "active-row", key: view.mix(x.room.id.n.to_u64(), 7) | 1 })
     if x.live { kit.live(mut b) }
     b.enter(view.Node { kind: .Row, look: "active-faces", flags: view.QUIET })
-    for p in x.people.slice(0, std.num.min(ACTIVE_FACES, x.people.len())) { kit.face(mut b, kit.Face { name: c.person(p.user), id: p.user.n, size: 24, picture: c.picture_of(p.user), on: .Bg }) }
+    for p in x.people.slice(0, std.num.min(ACTIVE_FACES, x.people.len())) { kit.face(mut b, kit.Face { on: .Bg, ..c.face(p.user, 24) }) }
     b.leave()
     b.el(.Col, "grow") { mut b =>
         b.words(.Para, "call-name", who)

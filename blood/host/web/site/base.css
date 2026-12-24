@@ -111,6 +111,10 @@ dialog.finder-phone { margin: 0; max-width: none; max-height: none; width: 100vw
 [data-over] { position: fixed; inset: auto; margin: 0; max-height: calc(100dvh - 16px); max-width: calc(100vw - 16px) }
 [data-over]::backdrop { background: none }
 [data-over][data-sheet] { inset: auto 0 0; width: 100vw; max-width: none; border-end-start-radius: 0; border-end-end-radius: 0; padding-block-end: max(8px, env(safe-area-inset-bottom)) }
+/* The card of a person has room and colour of its own, down to the edge of the screen. */
+.popover-card { background: none }
+.popover-card[data-sheet] { padding-block-end: 0 }
+.popover-card[data-sheet] > .card-sheet { padding-block-end: max(16px, env(safe-area-inset-bottom)) }
 [data-over][data-sheet]::backdrop { background: var(--lr-veil) }
 .menu-find { position: sticky; top: 0; z-index: 1; margin-block-end: 4px }
 .toasts { margin-block-end: 96px; max-width: calc(100% - 32px); z-index: 1 }

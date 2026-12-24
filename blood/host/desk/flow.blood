@@ -20,6 +20,8 @@ pub struct Flow {
     icons: Set<(str, u32, kit.Color, bool)> = Set.new()
     /// How much higher the rows of lists are than usual.
     dense: i32 = 0
+    /// The effects that play once: the id and the key of each.
+    shows: Vec<(u32, u64)> = []
     /// The lines of a canvas, and the size of the notes under its lens where that is not their own.
     inks: Map<u32, Inked> = Map.new()
     zooms: Map<u32, i32> = Map.new()
@@ -41,6 +43,7 @@ fn Flow.screen(mut f: Flow, root: view.Node, w: f32, h: f32) needs { TextHost } 
     f.inner.clear()
     f.icons.clear()
     f.zooms.clear()
+    f.shows.clear()
     f.turn += 1
     f.put(root.id, ui.Rect.new(0.0, 0.0, w, h))
     let _ = f.place(root, Env { read: f.read }, w, h)
@@ -482,6 +485,12 @@ fn Flow.pins(mut f: Flow, n: view.Node, e: Env, w: f32, h: f32) needs { TextHost
     for k in n.kids {
         let s = f.style(k)
         if s.pin is .No || k.kind.is_layer() { continue }
+        if s.pin is .Cover {
+            let line = edge(n, f.style(n))
+            f.put(k.id, ui.Rect.new(line, line, w - 2.0 * line, h - 2.0 * line))
+            if kit.art_of(k.look) is .Some(a) && a.plays() { f.shows.push((k.id, k.key)) }
+            continue
+        }
         let (l, t, r, b) = (s.inset.l.to_f32(), s.inset.t.to_f32(), s.inset.r.to_f32(), s.inset.b.to_f32())
         let most = w - l - r
         let kw = if s.w is .Fill { most } else { std.num.min<f32>(f.wide(k, e), most) }

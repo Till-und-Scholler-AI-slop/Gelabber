@@ -22,7 +22,11 @@ pub enum Justify { Start, Center, End, Between }
 
 /// Where a node lies that takes no room in its parent.
 @derive(Copy, Eq, Show)
-pub enum Pin { No, TopEnd, BottomStart, BottomEnd, Bottom, TopStart, Middle }
+pub enum Pin {
+    No, TopEnd, BottomStart, BottomEnd, Bottom, TopStart, Middle
+    /// As large as the parent.
+    Cover
+}
 
 /// What changes in a state. `toward` mixes the fill that many percent towards the ink.
 @derive(Copy, Eq, Show)
@@ -65,6 +69,9 @@ pub struct Style {
     shadow: u8 = 0
     text: Type = .Inherit
     strong: bool = false
+    /// The weight of a word in a text, in place of the text's own. 0 leaves it.
+    weight: u16 = 0
+    lean: bool = false
     center: bool = false
     /// The text stays on one line and ends in "…".
     cut: bool = false

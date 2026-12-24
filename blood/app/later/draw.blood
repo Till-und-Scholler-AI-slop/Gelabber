@@ -97,7 +97,7 @@ fn saved_row(c: app.base.Core, s: model.Saved, found: Option<model.Message>, mut
     if found is .Some(m) {
         b.words(.Para, "later-place", place(c, s.room))
         b.el(.Row, "later-head") { mut b =>
-            b.words(.Para, "later-name", c.person(m.author))
+            c.sign(m.author, "later-name", mut b)
             b.words(.Para, "later-time", c.soon(m.made_ms))
         }
         b.words(.Para, "later-text", c.gist(m))
