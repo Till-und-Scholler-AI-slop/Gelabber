@@ -30,6 +30,7 @@ pub fn looks() -> Vec<kit.Look> { [
     kit.Look { name: "card-open", is: kit.Style { row: true, w: .Fill, min_h: 32, pad: kit.sides(8, 4), gap: 8, align: .Center, radius: .Md, text: .Label, ink: .Text, hover: kit.OVER, pressed: kit.DOWN } }
     kit.Look { name: "card-large", is: kit.Style { radius: .Lg } }
     kit.Look { name: "badges", is: kit.Style { row: true, wrap: true, w: .Fill, gap: 4 } }
+    kit.Look { name: "badge-item", is: kit.Style { row: true } }
     kit.Look { name: "badge-one", is: kit.Style { row: true, h: .Px(24), pad: kit.sides(8, 2), gap: 4, align: .Center, radius: .Sm, bg: .Field, ink: .Text } }
     kit.Look { name: "badge-press", is: kit.Style { row: true, h: .Px(24), pad: kit.sides(8, 2), gap: 4, align: .Center, radius: .Sm, bg: .Field, ink: .Text, hover: kit.OVER, pressed: kit.DOWN } }
     kit.Look { name: "badge-words", is: kit.Style { text: .Small, ink: .Text } }

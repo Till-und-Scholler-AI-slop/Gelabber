@@ -258,6 +258,8 @@ fn hear_profile(mut s: State, news: app.base.News, mut c: app.base.Core) -> bool
         .Yes { command: .Profile(.Card { user, server }), reply: .Profile(.Card(card)) } => {
             c.meet(card.user)
             for f in card.friends { c.meet(f) }
+            // The top of an open conversation offers to become friends.
+            if c.social.takes_ask(user) != .Some(card.asks) { c.rev += 1 }
             c.social.takes.insert(user, card.asks)
             s.cards.insert(user, Kept { server, card: card.clone() })
         }

@@ -146,7 +146,8 @@ fn draw_add(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
         b.words(.Para, "friends-text", c.t(lang.people.OWN_CODE_TEXT))
         if s.code.is_empty() { b.words(.Status, "friends-text", c.t(lang.LOADING)) } else {
             b.words(.Para, "friends-code-text", s.code)
-            kit.qr(mut b, c.t(lang.people.CODE_PICTURE), link(c, s.code))
+            // In a row it keeps its own width.
+            b.el(.Row, "friends-buttons") { mut b => kit.qr(mut b, c.t(lang.people.CODE_PICTURE), link(c, s.code)) }
             b.el(.Row, "friends-buttons") { mut b =>
                 kit.button(mut b, kit.Button { label: c.t(lang.people.COPY_LINK), icon: "link" }, Msg.CopyLink)
                 kit.button(mut b, kit.Button { label: c.t(lang.people.COPY_CODE), icon: "copy" }, Msg.CopyCode)

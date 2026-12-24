@@ -68,7 +68,7 @@ test "MSG-114 a vote counts at once for everybody, changes and goes, and one ans
     }
 }
 
-test "MSG-116 several answers of one person count as one voter, and who voted is shown without the blocked" {
+test "MSG-115 MSG-116 several answers of one person count as one voter, and who voted is shown without the blocked" {
     provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
         let s = srv.live.Stage.open([srv.post.tables(), srv.links.tables()])?
         let (till, rafi) = (s.till.clone(), s.rafi.clone())

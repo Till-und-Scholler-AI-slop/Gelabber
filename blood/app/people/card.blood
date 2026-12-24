@@ -139,7 +139,7 @@ fn badges(c: app.base.Core, f: Face, live: bool, mut b: view.Build<Msg>) {
     for (icon, name, how) in all {
         let open = live && f.badge == icon
         if open { told = how.clone() }
-        b.enter(view.Node { kind: .Item, key: view.key_of(icon) })
+        b.enter(view.Node { kind: .Item, look: "badge-item", key: view.key_of(icon) })
         // Neither a finger nor a keyboard can hover, so a press writes the meaning out.
         if live {
             let on = b.on(.Press, Msg.Badge(icon.clone()))

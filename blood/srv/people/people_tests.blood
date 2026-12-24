@@ -221,7 +221,17 @@ test "a private nickname is for friends only, stays when the friendship ends and
     }
 }
 
-test "somebody is away when all of their devices are, and offline when the last one leaves" {
+test "OPS-204 every client hears after how many minutes somebody counts as away, five or what the operator set" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = srv.live.Stage.open([tables()])?
+        let rafi = s.rafi.clone()
+        assert start(s.world, rafi)?.away_minutes == 5
+        s.world.act<()>(.None) { mut w => w.set(.AwayMinutes, "12")? }?
+        assert start(s.world, rafi)?.away_minutes == 12
+    }
+}
+
+test "ACC-168 somebody is away when all of their devices are, and offline when the last one leaves" {
     provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
         let s = srv.live.Stage.open([tables()])?
         let (till, rafi) = (s.till.clone(), s.rafi.clone())

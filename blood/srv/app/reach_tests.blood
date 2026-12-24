@@ -208,7 +208,7 @@ priv fn outcome(mut a: App, who: srv.live.Actor, text: str, there: Map<str, Vec<
     } catch {
         sql.Error.Connection | sql.Error.Busy | sql.Error.Timeout | sql.Error.UniqueViolation | sql.Error.ForeignKeyViolation | sql.Error.Constraint
         | sql.Error.Syntax { .. } | sql.Error.NotFound | sql.Error.Decode | sql.Error.Transaction | sql.Error.MigrationMismatch { .. }
-        | sql.Error.Usage | sql.Error.Internal => ()
+        | sql.Error.Usage | sql.Error.Internal => why = model.Refusal.Broken
         no => why = no.clone()
     }
     a.world.forgive()

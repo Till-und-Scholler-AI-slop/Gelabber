@@ -178,3 +178,17 @@ test "MSG-059 the menu of files on a phone starts a poll as well" {
     p.press("Umfrage starten")
     assert p.has("Frage") && !p.has("Foto aufnehmen")
 }
+
+test "MSG-170 whoever is no friend yet gets three messages, and sees how many are left" {
+    let (p, _) = at_sofa({ _ => })
+    let eva = p.fake.add_person("Eva", "eva")
+    let room = p.fake.add_talk(eva, .FromMe { sent: 0 })
+    p.settle()
+    p.went("/d/${room.n}")
+    for left in ["Noch 3 Nachrichten", "Noch 2 Nachrichten", "Noch 1 Nachricht,"] {
+        assert p.says(left)
+        p.type_into("Nachricht an Eva", "Hallo")
+        p.press("Senden")
+    }
+    assert !p.has("Nachricht an Eva") && p.says("Warte, bis die Person deine Anfrage annimmt.")
+}

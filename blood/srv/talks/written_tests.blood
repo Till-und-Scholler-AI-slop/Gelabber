@@ -94,7 +94,7 @@ test "after a no the asker writes on alone, and a second thought shows the reque
     }
 }
 
-test "the list hears which message is the newest when the last one is deleted" {
+test "MSG-167 the list hears which message is the newest when the last one is deleted" {
     provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
         let s = srv.live.Stage.open([srv.post.tables(), srv.links.tables()])?
         let (till, eva) = (s.till.clone(), s.eva.clone())
