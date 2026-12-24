@@ -315,11 +315,15 @@ fn draw_room(c: app.base.Core, r: model.Room, of: Spot, manage: bool, mut b: vie
     let press: Vec<view.On> = [b.on(.Press, Msg.Room(r.id))]
     if voice { press.push(b.on(.Twice, Msg.Call(.Join(r.id)))) }
     let badge = c.badge(r)
+    let pen = !here && c.drafted.contains(r.id)
+    let label = if voice { app.calls.row_label(c, r) } else { named(c, name, badge) }
+    if pen { label.push(", ${c.t(lang.servers.DRAFT)}") }
     let look = if here { "room-here" } else if !badge.is_empty() { "room-new" } else if c.rule(r).muted_ms > 0 { "room-muted" } else { "room" }
-    b.enter(view.Node { kind: .Button, look, flags: if here { view.SELECTED } else { 0 }, label: named(c, if voice { app.calls.row_label(c, r) } else { name }, badge), more: grip, on: press })
+    b.enter(view.Node { kind: .Button, look, flags: if here { view.SELECTED } else { 0 }, label, more: grip, on: press })
     kit.dot(mut b, badge.dot)
     kit.icon(mut b, app.base.room_icon(r), 16)
     b.words(.Para, "room-name", name)
+    if pen { kit.icon(mut b, "edit", 14) }
     if r.seen_by.is_some() { kit.icon(mut b, "lock", 16) }
     if badge.count > 0 { kit.badge(mut b, badge.count.to_u64(), "") }
     if voice { b.part({ move x => Msg.Call(move x) }) { mut b => app.calls.draw_row_end(c, r, mut b) } }

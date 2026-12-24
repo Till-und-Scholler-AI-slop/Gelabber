@@ -108,6 +108,8 @@ fn seats(c: app.base.Core, room: model.Room, mut b: view.Build<Msg>) {
 /// What else the row of a voice channel says to a screen reader.
 pub fn row_label(c: app.base.Core, room: model.Room) -> str {
     let out = c.room_name(room)
+    let badge = c.badge(room)
+    if !badge.is_empty() { out.push(", ${lang.notify.badge(c.language, badge.count, badge.dot)}") }
     if room.most > 0 { out.push(", ${c.present(room.id).len()}/${room.most}") }
     if gate(c, room) is .Some(.Denied(.Lacks(_))) { out.push(", ${c.t(lang.calls.LOCKED)}") }
     out
