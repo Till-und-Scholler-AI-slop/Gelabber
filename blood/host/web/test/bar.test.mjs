@@ -40,6 +40,18 @@ everywhere(it => {
     await calls.waitFor()
   })
 
+  it('APP-041 a long name of a channel ends before the buttons beside it, at any width', {}, async page => {
+    await scene(page, 'talk')
+    await control(page, 'fotos-vom-letzten-ausflug-ans-meer').click()
+    const name = page.locator('.bar-heading > .bar-name')
+    await name.getByText('fotos-vom').waitFor()
+    for (const width of [1280, 760, 390, 320]) {
+      await page.setViewportSize({ width, height: 700 })
+      const [end, next] = await name.evaluate(el => [el.getBoundingClientRect().right, el.parentElement.nextElementSibling.getBoundingClientRect().left])
+      assert.ok(end <= next, `at ${width} the name ends at ${end}, the next one begins at ${next}`)
+    }
+  })
+
   it('APP-056 the words beside a tile come after 200 milliseconds, and beside the next one at once', {}, async page => {
     await scene(page, 'bar')
     const tip = page.locator('#tip')
