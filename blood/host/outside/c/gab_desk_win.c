@@ -551,6 +551,8 @@ int32_t gab_desk_secret_set(const uint8_t *name, size_t name_len, const uint8_t 
 
 // ---- keys -----------------------------------------------------------------------------------------
 // Hooks see a key go up as well and take it from nobody. They only exist while there are keys to watch.
+#define WHATEVER 16u
+#define BUTTONS 0x401
 typedef struct {
     char act[64];
     uint32_t mods;
@@ -560,16 +562,15 @@ typedef struct {
 
 static Key g_keys[KEYS_MOST];
 static size_t g_key_count;
+static bool g_listens;
 static SRWLOCK g_keys_mu = SRWLOCK_INIT;
 static DWORD g_hook_thread;
+static bool g_hooked;
+
+static bool held(int vk) { return GetAsyncKeyState(vk) < 0; }
 
 static uint32_t mods_now(void) {
-    uint32_t m = 0;
-    if (GetAsyncKeyState(VK_CONTROL) < 0) m |= 1;
-    if (GetAsyncKeyState(VK_SHIFT) < 0) m |= 2;
-    if (GetAsyncKeyState(VK_MENU) < 0) m |= 4;
-    if (GetAsyncKeyState(VK_LWIN) < 0 || GetAsyncKeyState(VK_RWIN) < 0) m |= 8;
-    return m;
+    return (held(VK_CONTROL) ? 1u : 0u) | (held(VK_SHIFT) ? 2u : 0u) | (held(VK_MENU) ? 4u : 0u) | (held(VK_LWIN) || held(VK_RWIN) ? 8u : 0u);
 }
 
 static void say_key(const Key *k, bool down) {
@@ -577,26 +578,67 @@ static void say_key(const Key *k, bool down) {
     put(GAB_NEWS_KEY, text, (size_t)snprintf(text, sizeof text, "%d\t%s", down ? 1 : 0, k->act));
 }
 
-static void key(int code, bool down) {
-    uint32_t mods = down ? mods_now() : 0;
+// Told while the keyboard belongs to a window of ours. `vk` is 0 for a button.
+static void say_press(int code, DWORD vk, uint32_t mods, bool down) {
+    static bool pressed[0x500];
+    if (code < 0 || code >= 0x500 || pressed[code] == down) return;
+    DWORD of = 0, thread = GetWindowThreadProcessId(GetForegroundWindow(), &of);
+    if (down && of != GetCurrentProcessId()) return;
+    pressed[code] = down;
+    wchar_t w[2] = {0};
+    char sign[8] = {0};
+    // The top bit marks a key that waits for the next one.
+    if (vk) w[0] = (wchar_t)(MapVirtualKeyExW(vk, MAPVK_VK_TO_CHAR, GetKeyboardLayout(thread)) & 0xFFFF);
+    if (w[0] > 32 && w[0] != 127) {
+        CharLowerW(w);
+        WideCharToMultiByte(CP_UTF8, 0, w, 1, sign, sizeof sign - 1, NULL, NULL);
+    }
+    char text[48];
+    put(GAB_NEWS_PRESS, text, (size_t)snprintf(text, sizeof text, "%d\t%u\t%d\t%s", down ? 1 : 0, mods, code, sign));
+}
+
+static void key(int code, DWORD vk, bool down, bool alt_gr) {
+    uint32_t mods = mods_now();
+    bool writes = held(VK_RMENU);
     AcquireSRWLockExclusive(&g_keys_mu);
     for (size_t i = 0; i < g_key_count; i++) {
         Key *k = &g_keys[i];
-        // A key that repeats says nothing new, and it comes up even if the others were let go first.
-        if (k->code != code || k->down == down || (down && (mods & k->mods) != k->mods)) continue;
+        // A key that repeats says nothing new, and it comes up even if the others were let go first. With Alt Gr,
+        // which holds Ctrl and Alt, somebody writes.
+        if (k->code != code || k->down == down) continue;
+        if (down && !(k->mods & WHATEVER) && (k->mods != mods || (writes && (mods & 5u)))) continue;
         k->down = down;
         say_key(k, down);
     }
+    bool listens = g_listens;
     ReleaseSRWLockExclusive(&g_keys_mu);
+    if (listens) say_press(code, vk, mods | (alt_gr ? 16u : 0u), down);
+}
+
+// Modifiers, function keys and Pause by the virtual key, which tells them apart; the others by their place.
+static int code_of(const KBDLLHOOKSTRUCT *k) {
+    DWORD v = k->vkCode;
+    if ((v >= VK_F1 && v <= VK_F24) || (v >= VK_LSHIFT && v <= VK_RMENU) || v == VK_PAUSE || v == VK_LWIN || v == VK_RWIN) return (int)(0x200 | v);
+    if (k->scanCode) return (int)((k->scanCode & 0xFF) | ((k->flags & LLKHF_EXTENDED) ? 0x100 : 0));
+    // Another program pressed it and named no place.
+    UINT s = MapVirtualKeyW(v, MAPVK_VK_TO_VSC_EX);
+    return s ? (int)((s & 0xFF) | ((s >> 8) ? 0x100 : 0)) : -1;
 }
 
 static LRESULT CALLBACK on_key(int n, WPARAM wp, LPARAM lp) {
-    if (n == HC_ACTION) key((int)((const KBDLLHOOKSTRUCT *)lp)->vkCode, wp == WM_KEYDOWN || wp == WM_SYSKEYDOWN);
+    static bool alt_gr;
+    if (n == HC_ACTION) {
+        const KBDLLHOOKSTRUCT *k = (const KBDLLHOOKSTRUCT *)lp;
+        bool down = wp == WM_KEYDOWN || wp == WM_SYSKEYDOWN;
+        // Windows makes up a left Ctrl with this place just before Alt Gr.
+        if (k->scanCode == 0x21D) alt_gr = down;
+        else key(code_of(k), k->vkCode, down, alt_gr && (k->vkCode == VK_RMENU || held(VK_RMENU)));
+    }
     return CallNextHookEx(NULL, n, wp, lp);
 }
 
 static LRESULT CALLBACK on_mouse(int n, WPARAM wp, LPARAM lp) {
-    if (n == HC_ACTION && (wp == WM_XBUTTONDOWN || wp == WM_XBUTTONUP)) key(HIWORD(((const MSLLHOOKSTRUCT *)lp)->mouseData) == XBUTTON1 ? VK_XBUTTON1 : VK_XBUTTON2, wp == WM_XBUTTONDOWN);
+    if (n == HC_ACTION && (wp == WM_XBUTTONDOWN || wp == WM_XBUTTONUP)) key(HIWORD(((const MSLLHOOKSTRUCT *)lp)->mouseData) == XBUTTON1 ? BUTTONS : BUTTONS + 1, 0, wp == WM_XBUTTONDOWN, false);
     return CallNextHookEx(NULL, n, wp, lp);
 }
 
@@ -605,11 +647,37 @@ static DWORD WINAPI hooks(void *ready) {
     PeekMessageW(&m, NULL, WM_USER, WM_USER, PM_NOREMOVE);
     HHOOK k = SetWindowsHookExW(WH_KEYBOARD_LL, on_key, GetModuleHandleW(NULL), 0);
     HHOOK p = SetWindowsHookExW(WH_MOUSE_LL, on_mouse, GetModuleHandleW(NULL), 0);
+    g_hooked = k && p;
     SetEvent((HANDLE)ready);
     while (GetMessageW(&m, NULL, 0, 0) > 0) {}
     if (k) UnhookWindowsHookEx(k);
     if (p) UnhookWindowsHookEx(p);
     return 0;
+}
+
+// Without the hooks no key works.
+static bool follow(void) {
+    bool wanted = g_key_count > 0 || g_listens;
+    if (wanted && !g_hook_thread) {
+        HANDLE ready = CreateEventW(NULL, TRUE, FALSE, NULL);
+        HANDLE t = ready ? CreateThread(NULL, 0, hooks, ready, 0, &g_hook_thread) : NULL;
+        g_hooked = false;
+        if (!t) return false;
+        // The thread rings `ready` once, so it is closed only when that is over.
+        if (WaitForSingleObject(ready, 2000) == WAIT_OBJECT_0) CloseHandle(ready);
+        CloseHandle(t);
+    } else if (!wanted && g_hook_thread) {
+        PostThreadMessageW(g_hook_thread, WM_QUIT, 0, 0);
+        g_hook_thread = 0;
+    }
+    return g_hooked;
+}
+
+void gab_desk_listen(uint32_t on) {
+    AcquireSRWLockExclusive(&g_keys_mu);
+    g_listens = on;
+    ReleaseSRWLockExclusive(&g_keys_mu);
+    (void)follow();
 }
 
 uint32_t gab_desk_keys(const uint8_t *lines, size_t len, uint8_t *out, size_t cap) {
@@ -633,21 +701,8 @@ uint32_t gab_desk_keys(const uint8_t *lines, size_t len, uint8_t *out, size_t ca
         if (works) g_keys[g_key_count++] = k;
         out[n++] = works ? '1' : '3';
     }
-    bool wanted = g_key_count > 0;
     ReleaseSRWLockExclusive(&g_keys_mu);
-    if (wanted && !g_hook_thread) {
-        HANDLE ready = CreateEventW(NULL, TRUE, FALSE, NULL);
-        HANDLE t = ready ? CreateThread(NULL, 0, hooks, ready, 0, &g_hook_thread) : NULL;
-        if (t) {
-            WaitForSingleObject(ready, 2000);
-            CloseHandle(t);
-        }
-        // Without the hooks no key works.
-        if (!t) for (uint32_t i = 0; i < n; i++) out[i] = '3';
-    } else if (!wanted && g_hook_thread) {
-        PostThreadMessageW(g_hook_thread, WM_QUIT, 0, 0);
-        g_hook_thread = 0;
-    }
+    if (!follow()) for (uint32_t i = 0; i < n; i++) out[i] = '3';
     return n;
 }
 

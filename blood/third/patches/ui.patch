@@ -95,10 +95,10 @@ index ced0191..18f177c 100644
 -    ]
  }
 diff --git a/ui/linux/shell_linux.c b/ui/linux/shell_linux.c
-index 7577119..48e8277 100644
+index 7577119..e01ed15 100644
 --- a/ui/linux/shell_linux.c
 +++ b/ui/linux/shell_linux.c
-@@ -4,10 +4,17 @@
+@@ -4,10 +4,21 @@
  // and public blood_linux_* / blood_ui_* entry points; delegates protocol specifics to
  // wayland_linux.c (Wayland xdg-shell + text-input-v3) and x11_linux.c (XCB + RandR).
  #define _POSIX_C_SOURCE 200809L
@@ -113,10 +113,14 @@ index 7577119..48e8277 100644
 +// title on Wayland and after the program file on X11.
 +void blood_linux_app_id(const char *id) { snprintf(g_app_id, sizeof(g_app_id), "%s", id); }
 +
++static UiLinuxHand g_hand;
++// Tells `f` every key and button by its place, as evdev numbers them.
++void blood_linux_hand(UiLinuxHand f) { g_hand = f; }
++
  #if UI_LINUX_HAS_SHELL
  UI_LINUX_DEP_LIB("wayland-client");
  UI_LINUX_DEP_LIB("xkbcommon");
-@@ -388,6 +395,11 @@ UI_LINUX_INTERNAL void push_point(LinuxShell *s, uint32_t kind, uint32_t mods, d
+@@ -388,6 +399,11 @@ UI_LINUX_INTERNAL void push_point(LinuxShell *s, uint32_t kind, uint32_t mods, d
      push(s, (HostEvent){ .kind = kind, .mods = mods, .a = clamp_fp16(x_pt), .b = clamp_fp16(y_pt), .t_ns = mono_ns() });
  }
  
@@ -128,7 +132,30 @@ index 7577119..48e8277 100644
  UI_LINUX_INTERNAL float ui_scale_of(const LinuxShell *s) {
      return (s && s->ui_scale > 0.0f) ? s->ui_scale : 1.0f;
  }
-@@ -798,6 +810,7 @@ uint64_t blood_linux_open_kind(uint64_t w, uint64_t h, const uint8_t *title, uin
+@@ -681,6 +697,22 @@ UI_LINUX_INTERNAL void key_down_sym_repeat(LinuxShell *s, xkb_keysym_t sym, uint
+     }
+ }
+ 
++// `sign` is what the key writes by itself; Alt Gr counts as 16 of the modifiers.
++UI_LINUX_INTERNAL void hand(LinuxShell *s, uint32_t code, bool down) {
++    if (!g_hand) return;
++    uint32_t mods = s->xkb_st ? xkb_mods(s->xkb_st) : 0u, sign = 0u;
++    if (s->xkb_st && xkb_state_mod_name_is_active(s->xkb_st, "Mod5", XKB_STATE_MODS_EFFECTIVE) > 0) mods |= 16u;
++    if (s->xkb_st && s->xkb_map && code < 0x100u) {
++        const xkb_keysym_t *syms = NULL;
++        xkb_layout_index_t layout = xkb_state_key_get_layout(s->xkb_st, code + 8u);
++        if (layout != XKB_LAYOUT_INVALID && xkb_keymap_key_get_syms_by_level(s->xkb_map, code + 8u, layout, 0, &syms) == 1) {
++            if (syms[0] == XKB_KEY_ISO_Level3_Shift) mods |= 16u;
++            sign = xkb_keysym_to_utf32(syms[0]);
++        }
++    }
++    g_hand(code, down, mods, sign);
++}
++
+ // One pressed key (an xkb keycode) as the HostEvent the Mac host would send for it.
+ UI_LINUX_INTERNAL void key_down_repeat(LinuxShell *s, uint32_t key, bool is_repeat) {
+     if (!s->xkb_st) return;
+@@ -798,6 +830,7 @@ uint64_t blood_linux_open_kind(uint64_t w, uint64_t h, const uint8_t *title, uin
      s->is_panel = base_kind == UI_WINDOW_FLOATING_PANEL || s->is_overlay;
      s->no_key = (kind & UI_WINDOW_NO_KEY) != 0 || s->is_overlay;
      s->ignores_mouse = (kind & UI_WINDOW_IGNORES_MOUSE) != 0;
@@ -136,7 +163,7 @@ index 7577119..48e8277 100644
      s->activating = (kind & UI_WINDOW_ACTIVATING) != 0 && !s->no_key;
      if ((kind & UI_WINDOW_HEADLESS_DAEMON) != 0) {
          s->headless_daemon = true;
-@@ -1736,6 +1749,16 @@ uint64_t blood_linux_present(
+@@ -1736,6 +1769,16 @@ uint64_t blood_linux_present(
                           strokes, stroke_count, images, image_count, clips, clip_count, flags, sidebar_w_milli);
  }
  
@@ -153,7 +180,7 @@ index 7577119..48e8277 100644
  // Shows or hides the window; 1 when it changed. Wayland unmaps by committing no buffer, and maps
  
  // Shows or hides the window; 1 when it changed. Wayland unmaps by committing no buffer, and maps
-@@ -1881,7 +1904,7 @@ uint64_t blood_ui_capabilities(void) {
+@@ -1881,7 +1924,7 @@ uint64_t blood_ui_capabilities(void) {
      return 0uLL;
  #endif
  #if UI_LINUX_HAS_WGPU
@@ -162,7 +189,7 @@ index 7577119..48e8277 100644
      // Before open, only an X11-only session guarantees positioning. Window.open
      // also probes the selected backend in case Wayland falls back to X11.
      const char *wl = getenv("WAYLAND_DISPLAY");
-@@ -2028,7 +2051,8 @@ uint64_t blood_ui_set_theme(uint64_t host, uint64_t light) {
+@@ -2028,7 +2071,8 @@ uint64_t blood_ui_set_theme(uint64_t host, uint64_t light) {
      BORROW_SHELL(s, host);
      if (!s || s->dead || light > 1uLL) return 0u;
      s->theme_light = light != 0uLL;
@@ -172,7 +199,7 @@ index 7577119..48e8277 100644
  }
  
  uint64_t blood_ui_set_window_level(uint64_t host, uint64_t level) {
-@@ -2255,10 +2279,16 @@ uint64_t blood_ui_upload_external_pixels(
+@@ -2255,10 +2299,16 @@ uint64_t blood_ui_upload_external_pixels(
      uint64_t host, uint64_t slot, const uint8_t *pixels, uint64_t pixels_len,
      uint64_t w, uint64_t h, uint64_t row_bytes, uint64_t order
  ) {
@@ -192,7 +219,7 @@ index 7577119..48e8277 100644
  // This backend has no external texture leases.
  uint64_t blood_ui_gpu_fence(uint64_t host, uint64_t token) { (void)host; (void)token; return 0u; }
  uint64_t blood_ui_evict_icon(uint64_t host, const uint8_t *key, uint64_t key_len) {
-@@ -2480,6 +2510,11 @@ uint64_t blood_linux_present(
+@@ -2480,6 +2530,11 @@ uint64_t blood_linux_present(
      return 0;
  }
  
@@ -205,7 +232,7 @@ index 7577119..48e8277 100644
      (void)host;
      errno = ENOSYS;
 diff --git a/ui/linux/shell_linux.h b/ui/linux/shell_linux.h
-index 17cd2bd..af4be4c 100644
+index 17cd2bd..0d6af0e 100644
 --- a/ui/linux/shell_linux.h
 +++ b/ui/linux/shell_linux.h
 @@ -295,6 +295,7 @@ UI_LINUX_INTERNAL void     drain_wake(LinuxShell *s);
@@ -216,11 +243,28 @@ index 17cd2bd..af4be4c 100644
  UI_LINUX_INTERNAL float    ui_scale_of(const LinuxShell *s);
  UI_LINUX_INTERNAL float    effective_scale(const LinuxShell *s);
  UI_LINUX_INTERNAL void     ui_linux_wayland_gpu_dims(LinuxShell *s, float es, uint32_t *gw_out, uint32_t *gh_out, float *es_out);
+@@ -305,6 +306,7 @@ UI_LINUX_INTERNAL uint32_t xkb_mods(struct xkb_state *st);
+ UI_LINUX_INTERNAL void     compose_reset(LinuxShell *s);
+ UI_LINUX_INTERNAL void     key_down(LinuxShell *s, uint32_t key);
+ UI_LINUX_INTERNAL void     key_down_sym_repeat(LinuxShell *s, xkb_keysym_t sym, uint32_t text_ch, bool is_repeat);
++UI_LINUX_INTERNAL void     hand(LinuxShell *s, uint32_t code, bool down);
+ UI_LINUX_INTERNAL void     key_down_repeat(LinuxShell *s, uint32_t key, bool is_repeat);
+ #if UI_LINUX_HAS_TEXT_INPUT
+ UI_LINUX_INTERNAL void     ui_linux_ime_queue_commit_locked(LinuxShell *s, const uint8_t *bytes, uint32_t len, bool composed, uint64_t ts);
 diff --git a/ui/linux/ui_linux.h b/ui/linux/ui_linux.h
-index aba7165..bcca30e 100644
+index aba7165..bfe8191 100644
 --- a/ui/linux/ui_linux.h
 +++ b/ui/linux/ui_linux.h
-@@ -239,6 +239,7 @@ uint64_t ui_gpu_render_scene(
+@@ -24,6 +24,8 @@ typedef uint16_t blood_f16x2 __attribute__((vector_size(4)));
+ #endif
+ #include "../ui_host_abi.h"
+ 
++typedef void (*UiLinuxHand)(uint32_t code, uint32_t down, uint32_t mods, uint32_t sign);
++
+ // Optional desktop headers: headless Linux hosts without -dev packages compile fail-closed stubs
+ // (NULL / 0 / false with errno = ENOSYS) instead of failing the whole batch at C compile time.
+ #if defined(__has_include)
+@@ -239,6 +241,7 @@ uint64_t ui_gpu_render_scene(
  void     ui_gpu_set_icon_run_prefix(UiGpu *g, uint32_t count);
  bool     ui_gpu_register_face(UiGpu *g, uint32_t face, const uint8_t *spec, uint64_t spec_len, uint32_t weight);
  uint32_t ui_gpu_upload_image(UiGpu *g, uint32_t image, const uint8_t *rgba, uint64_t len, uint32_t w, uint32_t h);
@@ -229,10 +273,22 @@ index aba7165..bcca30e 100644
  // Headless only: the last frame as an 8-bit straight-alpha sRGB PNG.
  UiText  *ui_gpu_text(UiGpu *g);
 diff --git a/ui/linux/wayland_linux.c b/ui/linux/wayland_linux.c
-index e9cc922..37e044e 100644
+index e9cc922..131ac22 100644
 --- a/ui/linux/wayland_linux.c
 +++ b/ui/linux/wayland_linux.c
-@@ -574,7 +574,7 @@ static void ptr_button(void *d, struct wl_pointer *p, uint32_t ser, uint32_t t,
+@@ -470,6 +470,7 @@ static void kbd_key(void *d, struct wl_keyboard *k, uint32_t ser, uint32_t t, ui
+     (void)k; (void)t;
+     LinuxShell *s = d;
+     if (s->no_key) return;
++    hand(s, key, state == WL_KEYBOARD_KEY_STATE_PRESSED);
+     uint32_t kc = key + 8u;
+     if (state == WL_KEYBOARD_KEY_STATE_PRESSED) {
+         wl_clip_set_serial(s, ser);
+@@ -571,10 +572,11 @@ static void ptr_button(void *d, struct wl_pointer *p, uint32_t ser, uint32_t t,
+     (void)p; (void)t;
+     LinuxShell *s = d;
+     if (state == WL_POINTER_BUTTON_STATE_PRESSED) wl_clip_set_serial(s, ser);
++    if (button == 0x113u || button == 0x114u) hand(s, button, state == WL_POINTER_BUTTON_STATE_PRESSED);
      if (button == 0x110u) {
          s->ptr_down = state == WL_POINTER_BUTTON_STATE_PRESSED;
          push_point(s, s->ptr_down ? EV_DOWN : EV_UP, xkb_mods(s->xkb_st), s->ptr_x, s->ptr_y);
@@ -241,7 +297,7 @@ index e9cc922..37e044e 100644
  }
  // Wayland scrolls down by positive points; the Mac's deltas run the other way, a wheel notch at 24.
  static void ptr_axis(void *d, struct wl_pointer *p, uint32_t t, uint32_t axis, wl_fixed_t v) {
-@@ -1088,7 +1088,8 @@ UI_LINUX_INTERNAL bool open_wayland(LinuxShell *s) {
+@@ -1088,7 +1090,8 @@ UI_LINUX_INTERNAL bool open_wayland(LinuxShell *s) {
          wl_surface_set_buffer_scale(s->wl_surf, sc);
          s->wl_buffer_scale = sc;
      }
@@ -330,7 +386,7 @@ index f2313a6..1e15748 100644
      (void)g; (void)image;
  }
 diff --git a/ui/linux/x11_linux.c b/ui/linux/x11_linux.c
-index 3d807a5..b0ae644 100644
+index 3d807a5..f2b1b52 100644
 --- a/ui/linux/x11_linux.c
 +++ b/ui/linux/x11_linux.c
 @@ -365,6 +365,15 @@ static xcb_atom_t intern(xcb_connection_t *c, const char *name) {
@@ -366,15 +422,60 @@ index 3d807a5..b0ae644 100644
      if (ui_shell_core_is_visible(&s->core)) xcb_map_window(s->xcb, s->xwin);
      xcb_flush(s->xcb);
      UiSurface sd = { .kind = UI_SURFACE_XCB, .display = s->xcb, .xcb_window = s->xwin };
-@@ -1221,6 +1231,8 @@ UI_LINUX_INTERNAL void pump_x11(LinuxShell *s) {
+@@ -1160,6 +1170,8 @@ UI_LINUX_INTERNAL void pump_x11(LinuxShell *s) {
+     X11ClipState *cs = x11_clip_find(s);
+     xcb_generic_event_t *ev;
+     bool exposed = false;
++    // A key that repeats comes up and goes down in one moment, so one that came up waits for what follows.
++    uint32_t up = 0u;
+     while ((ev = xcb_poll_for_event(s->xcb)) != NULL) {
+         uint8_t type = ev->response_type & 0x7Fu;
+         bool synthetic = (ev->response_type & 0x80u) != 0u;
+@@ -1182,6 +1194,8 @@ UI_LINUX_INTERNAL void pump_x11(LinuxShell *s) {
+             bool is_rep = x11_repeat_consume_press(
+                 &s->x11_has_rel, s->x11_last_rel_detail, s->x11_last_rel_time,
+                 synthetic, (uint8_t)kp->detail, (uint32_t)kp->time, (uint32_t)XCB_CURRENT_TIME);
++            if (up && !(is_rep && up == kp->detail)) hand(s, up - 8u, false);
++            up = 0u;
+             if (!s->no_key && s->xkb_st) {
+                 uint32_t eff_group = x11_effective_group(kp->state, s->x11_has_xkb, s->x11_mod_mode_switch);
+                 xkb_state_update_mask(s->xkb_st, x11_state_mods(s, kp->state), 0, 0, 0, 0, eff_group);
+@@ -1195,12 +1209,15 @@ UI_LINUX_INTERNAL void pump_x11(LinuxShell *s) {
+                 } else {
+                     key_down_repeat(s, kp->detail, is_rep);
+                 }
++                if (!is_rep) hand(s, kp->detail - 8u, true);
+             }
+         } else if (type == XCB_KEY_RELEASE) {
+             const xcb_key_release_event_t *kr = (const xcb_key_release_event_t *)ev;
+             x11_repeat_record_release(
+                 &s->x11_has_rel, &s->x11_last_rel_detail, &s->x11_last_rel_time,
+                 s->no_key, synthetic, (uint8_t)kr->detail, (uint32_t)kr->time, (uint32_t)XCB_CURRENT_TIME);
++            if (up) hand(s, up - 8u, false);
++            up = s->no_key ? 0u : kr->detail;
+         } else if (type == XCB_FOCUS_IN || type == XCB_FOCUS_OUT) {
+             s->x11_has_rel = false;
+             compose_reset(s);
+@@ -1221,6 +1238,11 @@ UI_LINUX_INTERNAL void pump_x11(LinuxShell *s) {
                  if (bp->detail == 1) {
                      push_point(s, type == XCB_BUTTON_PRESS ? EV_DOWN : EV_UP, x11_pointer_mods(s, bp->state),
                                 bp->event_x / effective_scale(s), bp->event_y / effective_scale(s));
 +                } else if (bp->detail == 3) {
 +                    push_right(s, type == XCB_BUTTON_PRESS ? EV_DOWN : EV_UP, bp->event_x / effective_scale(s), bp->event_y / effective_scale(s));
++                } else if (bp->detail == 8 || bp->detail == 9) {
++                    if (s->xkb_st) xkb_state_update_mask(s->xkb_st, x11_state_mods(s, bp->state), 0, 0, 0, 0, x11_effective_group(bp->state, s->x11_has_xkb, s->x11_mod_mode_switch));
++                    hand(s, bp->detail == 8 ? 0x113u : 0x114u, type == XCB_BUTTON_PRESS);
                  } else if (type == XCB_BUTTON_PRESS && (bp->detail == 4 || bp->detail == 5)) {
                      ui_linux_push(s, (HostEvent){ .kind = EV_SCROLL, .mods = x11_pointer_mods(s, bp->state),
                                                   .b = (bp->detail == 4 ? 24 : -24) * 16, .t_ns = mono_ns() });
+@@ -1312,6 +1334,7 @@ UI_LINUX_INTERNAL void pump_x11(LinuxShell *s) {
+         }
+         free(ev);
+     }
++    if (up) hand(s, up - 8u, false);
+     if (exposed) ui_linux_request_repaint(s);
+ }
+ 
 diff --git a/ui/mac/build-metallib.sh b/ui/mac/build-metallib.sh
 old mode 100755
 new mode 100644
@@ -391,6 +492,28 @@ index 1522eb3..08e50ac 100644
  // TextRun.face slots 0..6 are the system faces; from FACE_USER on an app registers its own.
  #define FACE_MONO         4
  #define FACE_LIGHT        5
+diff --git a/ui/mac/shell_mac.m b/ui/mac/shell_mac.m
+index 42c9c2e..931a385 100644
+--- a/ui/mac/shell_mac.m
++++ b/ui/mac/shell_mac.m
+@@ -52,6 +52,9 @@
+ // displays with triple buffering while rejecting stale or bogus post-sleep/mock timestamps).
+ #define UI_DISPLAY_LINK_MAX_LEAD_NS 100000000uLL
+ 
++// Sees every event before the shell does.
++void (*blood_mac_sees)(NSEvent *e);
++
+ typedef struct {
+     float x;
+     float y;
+@@ -2905,6 +2908,7 @@ static uint64_t blood_ui_poll_impl(
+         NSEvent *e = [NSApp nextEventMatchingMask:NSEventMaskAny untilDate:until inMode:NSDefaultRunLoopMode dequeue:YES];
+         while (e) {
+             NSEventType t = e.type;
++            if (blood_mac_sees) blood_mac_sees(e);
+             if (t != NSEventTypeApplicationDefined) {
+                 uint64_t dst_handle = 0uLL;
+                 MacShell *dst __attribute__((cleanup(shell_borrow_cleanup))) =
 diff --git a/ui/package.blood b/ui/package.blood
 index ce00934..b24459b 100644
 --- a/ui/package.blood

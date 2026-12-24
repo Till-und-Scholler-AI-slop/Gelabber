@@ -112,3 +112,16 @@ bool gab_stream_is_key(uint32_t codec, const uint8_t *p, size_t n, bool runs) {
     for (size_t i = 0; i + 3 < n; i++) if (!p[i] && !p[i + 1] && p[i + 2] == 1) { int t = codec == GAB_H264 ? p[i + 3] & 31 : p[i + 3] >> 1 & 63; runs |= t == (codec == GAB_H264 ? 7 : 33); key |= codec == GAB_H264 ? t == 5 : t >= 16 && t <= 21; }
     return key && runs;
 }
+
+bool gab_stream_is_spare(uint32_t codec, const uint8_t *p, size_t n) {
+    bool any = false; if (codec > GAB_HEVC) return false;
+    for (size_t i = 0; i + 4 < n; i++) {
+        if (p[i] || p[i + 1] || p[i + 2] != 1) continue;
+        uint8_t head = p[i + 3]; bool slice, spare;
+        if (codec == GAB_H264) { slice = (head & 31) >= 1 && (head & 31) <= 5; spare = !(head >> 5 & 3); }
+        else { int t = head >> 1 & 63; slice = t < 32; spare = (t < 16 && !(t & 1)) || (p[i + 4] & 7) > 1; }   /* the second byte ends with the layer in time, from 1 */
+        if (slice && !spare) return false;
+        any |= slice; i += 3;
+    }
+    return any;
+}

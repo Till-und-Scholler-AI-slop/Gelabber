@@ -120,14 +120,19 @@ test "while a key is recorded no other shortcut works" {
     assert p.key(app.base.Key { key: "k", ctrl: true }) && p.has("Wohin?")
 }
 
-test "VOX-036 VOX-038 in the program the desktop holds the keys that somebody assigned, during a call, and the page says how it calls them" {
+test "APP-130 VOX-036 VOX-038 in the program the desktop holds the keys that somebody assigned, during a call, and the page says where each works" {
     let p = at_keys(begin_wide())
     p.tell(.Desk(.Is(facts())))
+    assert p.says(lang.callkeys.WHERE_PROGRAM.de) && p.count(lang.callkeys.USUAL.de) == 3
     assign(mut p, "Kamera", app.base.Key { key: "F9", code: "F9" })
-    assign(mut p, "Push-to-Talk", app.base.Key { key: "F8", code: "F8" })
-    assert std.text.join(hotkeys(p), ", ") == "talk F8, camera F9"
-    p.tell(.Desk(.Bound([app.base.Bound { act: "talk", shown: "F8 (KDE)" }, app.base.Bound { act: "camera", wrong: .Some(.Taken) }])))
-    assert p.says("Gilt überall als F8 (KDE).") && p.says(lang.callkeys.TAKEN.de)
+    assign(mut p, "Push-to-Talk", app.base.Key { key: "z", code: "KeyY", alt: true })
+    assign(mut p, "Anruf verlassen", app.base.Key { key: "Mouse5", code: "Mouse5" })
+    assert std.text.join(hotkeys(p), ", ") == "talk Alt+KeyY z, camera F9 F9, leave Mouse5 Mouse5"
+    // Until the desktop has answered, and wherever it does not take the key, the window watches it.
+    assert hotkeys_told(p) == ["Alt+KeyY", "F9", "Mouse5"] && p.says(lang.callkeys.UNTRIED.de)
+    p.tell(.Desk(.Bound([app.base.Bound { act: "talk", shown: "Alt+Z (KDE)" }, app.base.Bound { act: "camera", wrong: .Some(.Taken) }, app.base.Bound { act: "leave" }])))
+    assert p.says("Gilt überall als Alt+Z (KDE).") && p.says(lang.callkeys.TAKEN.de) && p.says("Gilt überall als Maustaste 5.")
+    assert hotkeys_told(p) == ["F9"]
     p.app.s.core.calls.setup.settings.by_key = true
     p.tell(.Desk(.Hotkey { act: "talk", down: true }))
     assert last(p) is .Talk { down: true }
@@ -135,8 +140,32 @@ test "VOX-036 VOX-038 in the program the desktop holds the keys that somebody as
     assert last(p) is .Talk { down: false }
     // The usual one is not the desktop's.
     assert p.key(combo_key("m", "KeyM"))
+    assert camera_order(p).is_none()
+    p.tell(.Held { key: "F9", down: true })
+    assert camera_order(p).is_some()
+    p.app.s.core.close_camera()
     p.press("Verlassen")
-    assert hotkeys(p).is_empty()
+    assert hotkeys(p).is_empty() && hotkeys_told(p).is_empty() && p.says("Gilt überall als Alt+Z (KDE).")
+    // What held for the old key says nothing about a new one.
+    assign(mut p, "Kamera", app.base.Key { key: "F8", code: "F8" })
+    assert p.says(lang.callkeys.UNTRIED.de) && !p.says(lang.callkeys.TAKEN.de)
+}
+
+test "VOX-038 each reason why a key does not work everywhere is said" {
+    for (why, text) in [(app.base.Unbound.Unsupported, lang.callkeys.UNSUPPORTED), (.Refused, lang.callkeys.REFUSED), (.Unassigned, lang.callkeys.UNASSIGNED), (.Guarded, lang.callkeys.GUARDED), (.Unknown, lang.callkeys.UNKNOWN)] {
+        let p = at_keys(begin_wide())
+        p.tell(.Desk(.Is(facts())))
+        assign(mut p, "Push-to-Talk", app.base.Key { key: "ShiftRight", code: "ShiftRight" })
+        p.tell(.Desk(.Bound([app.base.Bound { act: "talk", wrong: .Some(why) }])))
+        assert p.says(text.de) && hotkeys_told(p) == ["ShiftRight"]
+    }
+}
+
+test "VOX-037 in a browser the page says that the keys work only while its tab is in front" {
+    let p = at_keys(begin_wide())
+    assert p.says(lang.callkeys.WHERE.de) && !p.says(lang.callkeys.USUAL.de)
+    assign(mut p, "Push-to-Talk", app.base.Key { key: "F8", code: "F8" })
+    assert hotkeys(p).is_empty() && hotkeys_told(p) == ["F8"] && !p.says(lang.callkeys.UNTRIED.de)
 }
 
 fn hotkeys(p: Play) -> Vec<str> {
@@ -144,7 +173,7 @@ fn hotkeys(p: Play) -> Vec<str> {
     for o in p.fake.orders {
         if o is .Hotkeys(all) {
             out = []
-            for k in all { out.push("${k.act} ${k.keys}") }
+            for k in all { out.push("${k.act} ${k.keys} ${k.sign}") }
         }
     }
     out

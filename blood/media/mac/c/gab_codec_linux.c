@@ -22,11 +22,12 @@ static bool put_in(gab_chain *c, const uint8_t *data, size_t n, int64_t pts_us) 
 }
 
 /* ---- encoder ---- */
-typedef struct { gab_chain chain; notes in; uint32_t shape, bits, fps; const char *part; GstSample *waits; } encoder;
-/* What each of them calls the same wishes: a steady rate, no pictures from the future, key frames only when asked. */
-static void wishes(const char *part, uint32_t bits, char *out, size_t cap) {
+typedef struct { gab_chain chain; notes in; uint32_t codec, shape, bits, fps; const char *part; GstSample *waits; } encoder;
+/* What each of them calls the same wishes: a steady rate, no pictures from the future, key frames only when asked. Only the
+ * encoder of NVIDIA can leave pictures out of what later ones build on. */
+static void wishes(const char *part, uint32_t bits, bool spares, char *out, size_t cap) {
     uint32_t k = bits / 1000;
-    if (!strncmp(part, "nv", 2)) snprintf(out, cap, "zerolatency=true rc-mode=cbr bframes=0 gop-size=-1 bitrate=%u", k);
+    if (!strncmp(part, "nv", 2)) snprintf(out, cap, "zerolatency=true rc-mode=cbr bframes=0 gop-size=-1 bitrate=%u%s", k, spares ? " nonref-p=true" : "");
     else if (!strncmp(part, "vaapi", 5)) snprintf(out, cap, "rate-control=cbr max-bframes=0 keyframe-period=0 bitrate=%u", k);
     else if (!strncmp(part, "va", 2)) snprintf(out, cap, "rate-control=cbr b-frames=0 key-int-max=1024 target-usage=6 bitrate=%u", k);
     else if (!strcmp(part, "x264enc")) snprintf(out, cap, "tune=zerolatency speed-preset=superfast bframes=0 key-int-max=1000000 bitrate=%u", k);
@@ -38,7 +39,7 @@ uint32_t gab_encoder_open(gab_video_config *c, int32_t *error, int32_t *system_e
     if (!c->width || !c->height || (c->width | c->height) & 1 || !c->fps || !c->bitrate) { *error = GAB_BAD_ARGUMENT; return 0; }
     const char *part = gab_gst_first(c->codec == GAB_HEVC ? HEVC_CARD : c->software ? H264_SOFT : H264_CARD), *name = c->codec == GAB_HEVC ? "h265" : "h264"; if (!part) return 0;
     encoder *e = calloc(1, sizeof *e); if (!e) { *error = GAB_NO_MEMORY; return 0; }
-    char how[256], text[1024]; e->in.lock = (gab_lock)GAB_LOCK_INIT; e->bits = c->bitrate; e->fps = c->fps; e->part = part; wishes(part, c->bitrate, how, sizeof how);
+    char how[256], text[1024]; e->in.lock = (gab_lock)GAB_LOCK_INIT; e->codec = c->codec; e->bits = c->bitrate; e->fps = c->fps; e->part = part; wishes(part, c->bitrate, c->spares, how, sizeof how);
     snprintf(text, sizeof text, "appsrc name=in is-live=true format=time ! videoconvert ! videoscale ! video/x-raw,format={NV12,I420},width=%u,height=%u,colorimetry=bt709 ! %s name=coder %s ! "
              "%sparse config-interval=-1 ! video/x-%s,stream-format=byte-stream,alignment=au ! appsink name=out sync=false", c->width, c->height, part, how, name, name);
     if (!gab_chain_open(&e->chain, text) || !e->chain.in || !e->chain.coder) { encoder_free(e); return 0; }
@@ -71,7 +72,7 @@ int32_t gab_encoder_next(uint32_t id, uint8_t *out, size_t cap, gab_packet *p, u
             bool any = note_take(&e->in, pts, &n);
             /* The encoder left out the picture before this one. The packet stays for the next call. */
             if (any && n.pts_us < pts) { *p = (gab_packet){ .pts_us = n.pts_us }; gab_gst.gst_buffer_unmap(b, &m); gab_table_done(&encoders, id); return GAB_OK; }
-            memcpy(out, m.data, m.size); *p = (gab_packet){ pts, (uint32_t)m.size, !GST_BUFFER_FLAG_IS_SET(b, GST_BUFFER_FLAG_DELTA_UNIT), any ? (uint32_t)(gab_now_ns() / 1000 - n.at) : 0, 0 }; rc = GAB_OK;
+            memcpy(out, m.data, m.size); *p = (gab_packet){ pts, (uint32_t)m.size, !GST_BUFFER_FLAG_IS_SET(b, GST_BUFFER_FLAG_DELTA_UNIT), any ? (uint32_t)(gab_now_ns() / 1000 - n.at) : 0, gab_stream_is_spare(e->codec, m.data, m.size) }; rc = GAB_OK;
         }
         gab_gst.gst_buffer_unmap(b, &m);
     }

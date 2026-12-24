@@ -17,6 +17,8 @@ pub enum Sign {
     /// The person wants to see the window.
     Reopen
     Hotkey { act: str, down: bool }
+    /// A key of our window by its place on the keyboard, while `listen` is on.
+    Press { key: app.base.Key, down: bool }
     /// What became of the keys that `hotkeys` had no answer for yet.
     Bound { keys: Vec<app.base.Bound> }
     /// The files after `choose`, or none when the person changed their mind. `.None`: there is nothing
@@ -78,6 +80,8 @@ pub service Outside {
     fn draw_alone() -> bool;
     /// Exactly these keys work from now on while another program is in front. `.None` when a sign tells later.
     fn hotkeys(keys: Vec<app.base.Hotkey>) -> Option<Vec<app.base.Bound>>;
+    /// Tells every key of our window with `Sign.Press`, and the fourth and fifth button of the mouse.
+    fn listen(on: bool);
     /// A notice of the system, with the picture of whoever it is about. One with the same tag takes the place of
     /// the one before.
     fn show(b: app.base.Banner, face: Option<Icon>);

@@ -97,6 +97,7 @@ pub struct Client {
     /// The newest version there is.
     offer: Option<host.system.Offer> = .None
     pub pictures: Map<str, image.Image> = Map.new()
+    hand: Hand = Hand {}
     faceless: Vec<Faceless> = []
     /// When the client last heard that somebody uses the window.
     used: i64 = 0
@@ -397,12 +398,28 @@ fn Client.perform(mut c: Client, move f: app.base.Fx, now: i64) {
         .Announce { text, now } => c.tasks.push(.Say { text: move text, now })
         // `Begin.browser` is false here, so nobody asks. The program shows notices itself while it runs.
         .Follow { .. } | .Unfollow => {}
-        // The desktop holds the keys of a call: `DeskOrder.Hotkeys`.
-        .Watch { .. } => {}
+        // The other keys of a call are held by the desktop: `DeskOrder.Hotkeys`.
+        .Watch { keys } => {
+            c.let_go(now)
+            c.hand.watched = move keys
+        }
         // The window follows the system in this; `Desk` does the others.
         .Look { .. } | .Newest | .Write | .Copy { .. } | .Focus { .. } | .Sight { .. } | .Near { .. } | .Visit { .. } | .Go { .. } | .Leave
         | .Dropper { .. } | .Shrink { .. } | .CopyPicture { .. } | .Share { .. } | .ShareLink { .. } | .Undrawn { .. } | .ToSystem | .Mark(_) | .Sense { .. } => {}
     }
+}
+
+fn Client.handed(mut c: Client, move what: Handed, now: i64) {
+    match move what {
+        .Nothing => {}
+        .Took { key } => c.desk.took(mut c.app, now, std.json.encode(key))
+        .Held { key, down } => c.app.input(now, .Held { key: move key, down })
+    }
+}
+
+fn Client.let_go(mut c: Client, now: i64) {
+    let what = c.hand.let_go()
+    c.handed(move what, now)
 }
 
 pub fn Client.fetch(mut c: Client, move href: str, goal: host.net.Goal) { c.orders.push(.Download { href: move href, token: c.token.clone(), folder: c.loaded.clone(), goal }) }

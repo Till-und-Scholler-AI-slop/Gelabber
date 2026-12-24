@@ -11,8 +11,8 @@ pub enum Out {
     Send { to: Line, object: std.bytes.Bytes }
     /// Close it once everything sent before has left.
     Close { line: Line }
-    /// Pictures of `track` that have not left yet are of no use any more.
-    DropUnfinished { line: Line, track: media.wire.Track }
+    /// Pictures of `track` that have not left yet are of no use any more, or only those on which nothing builds.
+    DropUnfinished { line: Line, track: media.wire.Track, spares: bool }
     News(model.Call.News)
 }
 
@@ -74,6 +74,8 @@ priv struct Member {
     seen: Map<media.wire.Slot, Latest> = Map.new()
     asked: Map<media.wire.Slot, u64> = Map.new()
     told: Map<media.wire.Source, Sizes> = Map.new()
+    /// What its large Live needs without the pictures that can be left out.
+    flow: Flow = Flow {}
     pace: Pace = Pace {}
 }
 

@@ -169,14 +169,14 @@ fn Desk.close_source(mut d: Desk, source: media.wire.Source) needs { media.host.
 fn Desk.code(mut d: Desk, slot: media.wire.Slot, coding: call.Coding) -> bool needs { media.host.Devices } {
     for i in 0..d.coders.len() {
         let c = d.coders[i].coding
-        if d.coders[i].slot != slot || c.width != coding.width || c.height != coding.height || c.fps != coding.fps || c.coder != coding.coder { continue }
+        if d.coders[i].slot != slot || c.width != coding.width || c.height != coding.height || c.fps != coding.fps || c.coder != coding.coder || c.spares != coding.spares { continue }
         d.coders[i].coding = coding
         if (try media.host.Devices.encoder_bitrate(d.coders[i].id, coding.bits)) is .Err(t) { d.trouble = .Some(t) }
         return true
     }
     d.stop(slot)
     let .Some(codec) = known(coding.coder.codec) else { return false }
-    let config = media.host.VideoConfig { codec, width: coding.width, height: coding.height, fps: coding.fps, bitrate: coding.bits, software: !coding.coder.hardware }
+    let config = media.host.VideoConfig { codec, width: coding.width, height: coding.height, fps: coding.fps, bitrate: coding.bits, software: !coding.coder.hardware, spares: coding.spares }
     match (try media.host.Devices.encoder_open(config)) {
         .Ok(id) => {
             d.coders.push(Coder { slot, id, coding, key: true })
@@ -389,7 +389,7 @@ priv fn Desk.collect_coded(mut d: Desk, mut e: call.Engine, now_us: i64) needs {
         while true {
             match (try media.host.Devices.encoder_next(d.coders[i].id, mut d.bytes, 0)) {
                 // Without a byte: the encoder left the picture out to keep the bitrate.
-                .Ok(.Some(p)) => if p.len > 0 { e.picture(d.coders[i].slot, d.coders[i].coding.coder.codec, p.key, p.pts_us, d.bytes.view_of()[0..p.len], now_us) } else { e.left_out(d.coders[i].slot) }
+                .Ok(.Some(p)) => if p.len > 0 { e.picture(d.coders[i].slot, d.coders[i].coding.coder.codec, p.key, p.spare, p.pts_us, d.bytes.view_of()[0..p.len], now_us) } else { e.left_out(d.coders[i].slot) }
                 .Ok(.None) => break
                 .Err(t) => {
                     d.encoder_fails(i, t, mut e)

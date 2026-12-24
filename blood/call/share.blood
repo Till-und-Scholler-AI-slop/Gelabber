@@ -5,6 +5,8 @@ namespace call
 priv const PIXELS_PER_BIT: u64 = 10
 /// With fewer bits than one for this many pixels, fewer pixels or pictures look better.
 priv const PIXELS_PER_BIT_MOST: u64 = 33
+/// Half of fewer pictures a second than this is no moving picture any more.
+priv const SPARES_FROM: u32 = 10
 /// With less than this a large picture looks worse than a small one.
 priv const CAMERA_LARGE_LEAST: u64 = 250_000
 priv const LIVE_LARGE_LEAST: u64 = 400_000
@@ -19,7 +21,16 @@ priv const ECONOMY_RATE: u32 = 15
 
 /// What an encoder of the host has to do.
 @derive(Copy, Eq, Show)
-pub struct Coding { pub width: u32, pub height: u32, pub fps: u32, pub bits: u32, pub coder: Coder }
+pub struct Coding {
+    pub width: u32
+    pub height: u32
+    pub fps: u32
+    pub bits: u32
+    pub coder: Coder
+    /// Nothing builds on every second picture (`L1T2`), so that a viewer whose line is narrow gets half of them, in
+    /// full size. An encoder that cannot do that codes them all alike.
+    pub spares: bool = false
+}
 
 /// One size of one source.
 @derive(Copy)
@@ -27,6 +38,8 @@ struct Layer {
     slot: media.wire.Slot
     coding: Option<Coding> = .None
     seq: u32 = 1
+    /// The number of the last picture on which others may build.
+    base: u32 = 0
     /// Until a key frame comes, its pictures are of no use to anybody.
     needs_key: bool = true
     /// When the next picture is due, so that there are not more than wanted.
@@ -164,6 +177,7 @@ fn divide(rate: u64, camera: Option<Sharing>, live: Option<Sharing>, t: Thrift, 
 priv fn Wanted.fit(w: Wanted, bits: u64, coder: Coder, now: Option<Coding>) -> Coding {
     let full = Coding { width: w.width, height: w.height, fps: w.fps, bits: bits.to_u32(), coder }
     if w.slot.is_small() { return full }
+    let live = w.slot is .Live
     let steps: [(u64, u64); 4] = if w.sharp { [(1, 1), (2, 3), (1, 2), (1, 4)] } else { [(1, 1), (2, 3), (1, 2), (1, 2)] }
     let last = full
     for (a, b) in steps {
@@ -172,6 +186,7 @@ priv fn Wanted.fit(w: Wanted, bits: u64, coder: Coder, now: Option<Coding>) -> C
         } else {
             Coding { width: even(w.width.to_u64() * a / b), height: even(w.height.to_u64() * a / b), ..full }
         }
+        c.spares = live && c.fps >= SPARES_FROM
         last = c
         let need = flow(c.width, c.height, c.fps) / PIXELS_PER_BIT_MOST
         let more = now is .Some(n) && flow(n.width, n.height, n.fps) < flow(c.width, c.height, c.fps)
@@ -208,5 +223,5 @@ priv fn share_out(rate: u64, all: Vec<Wanted>) -> Vec<u64> {
 /// Whether an encoder has to hear about the difference.
 fn Coding.differs(a: Coding, b: Coding) -> bool {
     let near = std.num.max(a.bits, b.bits) - std.num.min(a.bits, b.bits)
-    a.width != b.width || a.height != b.height || a.fps != b.fps || a.coder != b.coder || near.to_u64() * 100 > a.bits.to_u64() * CHANGE_LEAST
+    a.width != b.width || a.height != b.height || a.fps != b.fps || a.coder != b.coder || a.spares != b.spares || near.to_u64() * 100 > a.bits.to_u64() * CHANGE_LEAST
 }

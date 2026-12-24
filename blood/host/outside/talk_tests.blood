@@ -90,7 +90,7 @@ test "the desktop is asked for the keys and says which it gave" {
     let first = ask.body[1].items()[0].items()
     assert first[0].str() == .Some("ptt") && first[1].at("preferred_trigger") is .Some(k) && k.str() == .Some("CTRL+m")
     t.hear(host.dbus.signal("/org/freedesktop/portal/desktop/request/1_42/gelabber2", REQUEST, "Response", [.U32(0), host.dbus.options([("shortcuts", .List { of: "(sa{sv})", items: [named("ptt", "Strg+M")] })])]))
-    assert takes(mut t) == [.Bound { keys: [app.base.Bound { act: "ptt", shown: "Strg+M" }, app.base.Bound { act: "mute", wrong: .Some(.Taken) }] }]
+    assert takes(mut t) == [.Bound { keys: [app.base.Bound { act: "ptt", shown: "Strg+M" }, app.base.Bound { act: "mute", wrong: .Some(.Unassigned) }] }]
 }
 
 fn press(session: str, member: str) -> host.dbus.Message { host.dbus.signal(PORTAL_AT, SHORTCUTS, member, [.Path(session.clone()), text("ptt"), .U64(1), host.dbus.options([])]) }
