@@ -154,7 +154,8 @@ fn sign_in(s: Door, c: app.base.Core, mut b: view.Build<DoorMsg>) {
     b.el(.Col, "enter-ways") { mut b =>
         if s.offers_passkeys() && (c.passkeys || !c.browser) { kit.button(mut b, kit.Button { label: c.t(lang.accounts.WITH_PASSKEY), icon: "key", wide: true, flags: resting(s) }, DoorMsg.Passkey) }
         providers(s, c, mut b)
-        if !(way(c) is .App) { kit.button(mut b, kit.Button { label: c.t(lang.accounts.WITH_DEVICE), icon: "screen", wide: true, flags: resting(s) }, DoorMsg.Device) }
+        // What the server offers comes in above it, and a press at that moment would hit something else.
+        if !(way(c) is .App) { kit.button(mut b, kit.Button { label: c.t(lang.accounts.WITH_DEVICE), icon: "screen", wide: true, flags: if s.sight is .None { view.DISABLED } else { resting(s) } }, DoorMsg.Device) }
     }
     other(mut b, c.t(lang.accounts.NO_ACCOUNT), c.t(lang.accounts.REGISTER), .Register)
 }

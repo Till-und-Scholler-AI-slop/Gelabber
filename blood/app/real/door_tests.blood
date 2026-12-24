@@ -585,3 +585,15 @@ test "ACC-024 a wrong password and an unknown address read the same, and a forei
         }
     }
 }
+
+test "nothing on the page to sign in can be pressed that moves away when the server says what it offers" {
+    provide { World } {
+        let t = Town.open(settings())?
+        advance(NOW)
+        let early = app.shell.App.begin(browser("/login"))
+        let .Some(n) = early.screen.root.at(app.play.control(early.screen.root, "Mit einem anderen Gerät anmelden")) else { assert false }
+        assert n.has(view.DISABLED) && app.play.control(early.screen.root, "Mit Passkey anmelden") == 0
+        let d = t.visit(browser("/login"))
+        assert t.has(d, "Mit Passkey anmelden") && !t.is_off(d, "Mit einem anderen Gerät anmelden")
+    }
+}
