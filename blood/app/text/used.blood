@@ -1,0 +1,60 @@
+/// How often this person takes which emoji. Each use counts half after thirty days.
+namespace app.text
+
+const HALF_MS: i64 = 30 * 24 * 3_600_000
+const KEPT: u64 = 60
+
+@derive(Eq, Show, std.Json)
+pub struct Use { emoji: str, weight: f64, at_ms: i64 }
+
+@derive(Eq, Show, std.Json)
+pub struct Used { list: Vec<Use> = [] }
+
+fn Use.now(u: Use, now: i64) -> f64 {
+    let left = u.weight
+    let age = now - u.at_ms
+    while age >= HALF_MS {
+        left = left / 2.0
+        age -= HALF_MS
+    }
+    left * (1.0 - 0.5 * age.to_f64() / HALF_MS.to_f64())
+}
+
+pub fn Used.add(mut u: Used, emoji: str, now: i64) {
+    let weight = 1.0
+    for x in u.list { if x.emoji == emoji { weight += x.now(now) } }
+    u.list.retain { x => x.emoji != emoji }
+    u.list.push(Use { emoji: emoji.clone(), weight, at_ms: now })
+    if u.list.len() > KEPT {
+        let last = u.top(now, KEPT + 1)[KEPT].clone()
+        u.list.retain { x => x.emoji != last }
+    }
+}
+
+/// The ones taken most, at most `most`.
+pub fn Used.top(u: Used, now: i64, most: u64) -> Vec<str> {
+    let all: Vec<(f64, str)> = []
+    for x in u.list { all.push((x.now(now), x.emoji.clone())) }
+    all.sort_by { a, b => if a.0 > b.0 { .Less } else if a.0 < b.0 { .Greater } else { .Equal } }
+    let out: Vec<str> = []
+    for x in all { if out.len() < most { out.push(x.1.clone()) } }
+    out
+}
+
+/// The same, filled up with thumbs up, heart and laughing.
+pub fn Used.quick(u: Used, now: i64, most: u64) -> Vec<str> {
+    let out = u.top(now, most)
+    for x in ["👍", "❤️", "😂", "🎉", "😮", "😢"] { if out.len() < most && !out.contains(x) { out.push(x.clone()) } }
+    out
+}
+
+test "MSG-100 the emoji taken most come first, and an old habit fades" {
+    let u = Used {}
+    assert u.quick(0, 3) == ["👍", "❤️", "😂"]
+    for _ in 0..4 { u.add("🐌", 0) }
+    u.add("🚲", 0)
+    assert u.quick(0, 3) == ["🐌", "🚲", "👍"]
+    let later = 4 * HALF_MS
+    u.add("🚲", later)
+    assert u.top(later, 2) == ["🚲", "🐌"]
+}

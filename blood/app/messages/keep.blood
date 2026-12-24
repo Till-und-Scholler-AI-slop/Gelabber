@@ -1,0 +1,52 @@
+/// Drafts and unsent messages on this device, for each account by itself.
+namespace app.messages
+
+const SAVE: str = "messages.save"
+const SAVE_MS: i64 = 500
+const DRAFT_MS: i64 = 7 * 24 * 3_600_000
+
+@derive(Eq, Show, std.Json)
+struct KeptDraft { room: model.Id<model.Room>, text: str, answers: Option<model.Message.Answer> = .None, at_ms: i64 }
+
+/// Somebody types: one write after a pause is enough.
+fn keep_soon(s: State, mut c: app.base.Core) {
+    mark_drafts(s, mut c)
+    c.fx.push(.After { tag: SAVE.clone(), ms: SAVE_MS })
+}
+
+fn keep(s: State, mut c: app.base.Core) {
+    mark_drafts(s, mut c)
+    if s.owner == 0 { return }
+    let drafts: Vec<KeptDraft> = []
+    for room in s.drafts.keys_view() {
+        if s.drafts.get_view(room) is .Some(d) && (!d.text.is_empty() || d.answers.is_some()) {
+            drafts.push(KeptDraft { room, text: d.text.source(), answers: d.answers.clone(), at_ms: d.at_ms })
+        }
+    }
+    c.save("drafts.${s.owner}", if drafts.is_empty() { "" } else { std.json.encode(drafts) })
+    c.save("outbox.${s.owner}", if s.outgoing.is_empty() { "" } else { std.json.encode(s.outgoing) })
+}
+
+/// Tells the lists of channels where a draft waits.
+fn mark_drafts(s: State, mut c: app.base.Core) {
+    c.drafted = []
+    for room in s.drafts.keys_view() { if s.drafts.get_view(room) is .Some(d) && !d.is_empty() { c.drafted.push(room) } }
+}
+
+/// Brings back what an earlier run kept, once it is known who is here.
+fn restore(mut s: State, mut c: app.base.Core) {
+    if s.owner == c.me.n { return }
+    s = State { owner: c.me.n }
+    if c.kept("emoji.${s.owner}") is .Some(text) && (try std.json.decode<app.text.Used>(text)) is .Ok(u) { s.used = u.clone() }
+    s.quick = s.used.quick(c.now_ms, 3)
+    if c.kept("drafts.${s.owner}") is .Some(text) && (try std.json.decode<Vec<KeptDraft>>(text)) is .Ok(list) {
+        for k in list {
+            if c.now_ms - k.at_ms > DRAFT_MS { continue }
+            s.drafts.insert(k.room, Draft { text: app.text.Written.of(k.text, c), answers: k.answers.clone(), at_ms: k.at_ms })
+        }
+    }
+    if c.kept("outbox.${s.owner}") is .Some(text) && (try std.json.decode<Vec<Outgoing>>(text)) is .Ok(list) {
+        for o in list { s.outgoing.push(Outgoing { asked: false, slow: true, ..o.clone() }) }
+    }
+    mark_drafts(s, mut c)
+}

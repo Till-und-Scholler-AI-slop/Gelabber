@@ -37,7 +37,8 @@ pub const LIGHT: Palette = Palette { dark: false, background: 0xf8f5f0, panel: 0
 /// All colours of a theme in the order of `COLORS`, as `0xRRGGBB`.
 pub struct Theme { dark: bool, colors: Vec<u32> }
 
-fn place(c: Color) -> u64 {
+/// The place of a colour in `COLORS`.
+pub fn place(c: Color) -> u64 {
     for i in 0..COLORS.len() { if COLORS[i].0 == c { return i } }
     0
 }

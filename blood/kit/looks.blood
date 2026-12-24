@@ -135,6 +135,7 @@ fn plain() -> Vec<Look> { [
     Look { name: "sheet-end", is: Style { w: .Fill, gap: 8, pad: Pad { t: 8 } } }
 
     Look { name: "menu", is: Style { w: .Px(220), pad: all(4), bg: .Raised, radius: .Lg, shadow: 1 } }
+    Look { name: "menu-wide", is: Style { w: .Px(300), pad: all(4), bg: .Raised, radius: .Lg, shadow: 1 } }
     Look { name: "menu-item", is: ITEM }
     Look { name: "menu-danger", is: Style { ink: .DangerText, ..ITEM } }
     Look { name: "menu-line", is: Style { w: .Fill, h: .Px(9), pad: sides(0, 4), bg: .None } }
