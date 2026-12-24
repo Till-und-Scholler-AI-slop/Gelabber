@@ -1,14 +1,16 @@
 #!/usr/bin/env python3
-"""usage: tools/as-one.py FOLDER ARGS... : runs `blood ARGS` where all packages below FOLDER are a single one called FOLDER.
+"""usage: tools/as-one.py FOLDER[:PART] ARGS... : runs `blood ARGS` where all packages below FOLDER are a single one called FOLDER.
+Two at the same time need a PART each, any word: it gives them a mirror and a database of their own.
 
 Blood links one test program per package and compiles all that it reaches again for each. The server has thirty packages on one
 common core, so its tests took 648 s apart and 203 s as one. The packages stay what they are: this works in a mirror of the
-workspace, .out/one-FOLDER, and `blood check` with tools/deps.py watch over the borders in the real one."""
+workspace, .out/one-FOLDER-PART, and `blood check` with tools/deps.py watch over the borders in the real one."""
 import os, re, shutil, subprocess, sys
-folder, args = sys.argv[1], sys.argv[2:]
+(folder, _, part), args = sys.argv[1].partition(":"), sys.argv[2:]
+one = f"one-{folder}-{part}".rstrip("-")
 if "--update" in args: sys.exit("--update would change the mirror: run it in the workspace")
 root = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")); os.chdir(root)
-mirror = f".out/one-{folder}"
+mirror = f".out/{one}"
 def read(path):
     with open(path) as f: return f.read()
 def write(path, text):
@@ -42,6 +44,21 @@ def lists(deps, tests): return f"deps: [{', '.join(join(e) for _, e in sorted(de
 files = set(subprocess.run(["git", "ls-files", "-co", "--exclude-standard"], stdout=subprocess.PIPE, text=True, check=True).stdout.splitlines())
 files = {f for f in files if os.path.isfile(f)}
 def inside(name): return name == folder or name.startswith(folder + ".")
+
+# Packages outside that stand on FOLDER stay out of the mirror: its tests cannot need them, and each would have to grant
+# what all of FOLDER may do.
+packages, needs = {}, {}
+for f in files:
+    if os.path.basename(f) == "package.blood":
+        names = re.findall(r'\bname:\s*"([^"]+)"', re.sub(r"(?m)^\s*//.*\n?", "", read(f)))
+        packages[os.path.dirname(f)], needs[names[0]] = names[0], set(names[1:])
+above = set()
+while more := {n for n in needs if not inside(n) and n not in above and any(inside(d) or d in above for d in needs[n])}: above |= more
+out = {d for d, n in packages.items() if n in above}
+def owner(f):
+    while f and (f := os.path.dirname(f)) not in packages: pass
+    return f
+files = {f for f in files if owner(f) not in out}
 made, deps, tests = {}, {}, {}
 for f in sorted(files):
     if os.path.basename(f) != "package.blood": continue
@@ -54,16 +71,11 @@ for f in sorted(files):
             for n, e in of.items():
                 if not inside(n): to.setdefault(n, []).extend(e)
         made[f] = None
-    elif any(map(inside, [*own, *own_tests])):
-        for of in own, own_tests:
-            mine = [e for n in list(of) if inside(n) for e in of.pop(n)]
-            if mine: of[folder] = [re.sub(r'\bname:\s*"[^"]+"', f'name: "{folder}"', e) for e in mine]
-        if folder in own and folder in own_tests: own[folder] += own_tests.pop(folder)
-        made[f] = left[:left.rindex("}")].rstrip() + f"\n    {lists(own, own_tests)}\n}}\n"
 if None not in made.values(): sys.exit(f"no package below {folder}/")
 for n in set(deps) & set(tests): deps[n] += tests.pop(n)
 made[f"{folder}/package.blood"] = f'Package {{\n    name: "{folder}"\n    {lists(deps, tests)}\n}}\n'
 made["workspace.blood"] = read("workspace.blood").replace(f'"{folder}/*"', f'"{folder}"')
+for d in out: made["workspace.blood"] = re.sub(rf'"{re.escape(d)}",?', "", made["workspace.blood"])
 
 for base, dirs, names in os.walk(mirror):
     if base == mirror: dirs[:] = [d for d in dirs if d not in (".blood", ".out")]
@@ -79,4 +91,4 @@ for f, text in made.items():
     if text is not None: write(os.path.join(mirror, f), text)
 os.chdir(mirror)
 if subprocess.run(["blood", "pkg", "lock"], stdout=subprocess.DEVNULL).returncode: sys.exit("`blood pkg lock` fails in the mirror")
-os.execvp("blood", ["blood", "--db", os.path.join(root, ".blood", f"one-{folder}"), *args])
+os.execvp("blood", ["blood", "--db", os.path.join(root, ".blood", one), *args])
