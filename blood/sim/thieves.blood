@@ -99,6 +99,8 @@ fn steal(mut t: Town, mut e: edge.Edge, at: u64) needs { Works, Fate } fails { s
     for c in t.devices[at].granted {
         // These pass over what the person cannot see, without a word about it.
         if c is .Notify(.ReadAll(_) | .Restore { .. } | .Peek { .. } | .Window(_)) { continue }
+        // Closing a drawing ends only one's own looking at it.
+        if c is .Drawing(.Close { .. }) { continue }
         t.report.bad.push("$owner may not see it and still gets an answer: $c")
     }
     if t.devices[at].refused.contains(.Forbidden) { t.report.bad.push("$owner learns that something is there that $owner may not see") }
