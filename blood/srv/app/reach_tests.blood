@@ -425,6 +425,6 @@ test "what a stranger, a plain member and one with a time-out can do at all" {
         assert changes(member, "$EVERYBODY $MEMBERS".split(" ")) == ""
         assert changes(quiet, member) == HELD_BACK
         let _ = yes(mut t.a, t.till, .Operator(.Disable { id: t.rafi.user, bar: model.Bar { why: "Spam" } }))?
-        assert (try t.a.who(t.cookie)) is .Err(.Disabled { .. })
+        assert (try t.a.who(t.cookie)) is .Err(.Account(.Ended(.Disabled)))
     }
 }
