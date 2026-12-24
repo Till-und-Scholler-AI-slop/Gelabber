@@ -21,8 +21,8 @@ with the Skill tool before you write Blood.
 
 ## Memory is what this computer runs out of
 
-On 24 December at 18:29 the memory was full and macOS restarted. One `blood` command takes up to 14 GB, and other projects
-run here too.
+On 24 December at 18:29 the memory was full and macOS restarted. One `blood` command takes several GB, and other
+projects run here too.
 
 1. Source `. tools/env.sh` in every shell. `blood` then waits for one of two turns on the whole computer and for free memory,
    and says so. Give such commands a timeout of 10 minutes, or run them in the background. Never go around it.
