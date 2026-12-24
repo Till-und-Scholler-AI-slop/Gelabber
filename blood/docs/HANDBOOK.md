@@ -245,7 +245,8 @@ tools/upgrade.sh 0.0.22                # install, release notes, pin, lock, chec
 ```
 
 It ran from 0.0.19 to 0.0.21. By hand after it: put the version and hashes into `deploy/Dockerfile` and
-`packaging/linux/Dockerfile`, build the images, run `tools/full.sh`, and land. Then every worktree merges. Its database starts anew.
+`packaging/linux/Dockerfile`, build the images, run `tools/full.sh`, and land. Then every worktree merges.
+`tools/env.sh` starts its database anew, because one that 0.0.20 made refused code of `http` that 0.0.21 no longer has.
 
 | What `tools/upgrade.sh` prints | What can go |
 |---|---|
