@@ -98,8 +98,8 @@ export async function start(root, wasm, { carry = {}, begin = {}, machine } = {}
   // ---- patches -----------------------------------------------------------------------------
   const nodes = [null, root]
   root._id = 1
-  let stood = null // where it stood then
   let opener = null // what was used last, so that a menu knows where to stand
+  let stood = null // where that was then
   let point = null // where the pointer asked for a menu
   let pressed = false // whether the opener is a button that also closes its menu
 
@@ -410,6 +410,7 @@ export async function start(root, wasm, { carry = {}, begin = {}, machine } = {}
   // ---- layers ------------------------------------------------------------------------------
   function show(el) {
     // A menu that closes over what its button opens stands no more; then its own button counts.
+    const used = opener
     while (opener && opener !== root && !usable(opener)) opener = opener.closest(LAYERS)?._opener
     el._opener = opener
     el._button = pressed ? opener : null
@@ -423,13 +424,13 @@ export async function start(root, wasm, { carry = {}, begin = {}, machine } = {}
     if (root.querySelector('dialog:modal')) { el.removeAttribute('popover'); el.showModal() } else el.showPopover()
     // A dialog takes the focus when it opens, but whoever reads suggestions goes on typing.
     if (aside && writing) writing.focus({ preventScroll: true })
-    if (!sheet) stand(el, by, aside)
+    if (!sheet) stand(el, aside || by === used ? by : null, aside)
     point = null
     if (!aside) wanted = el.querySelector('input,textarea') ?? el.querySelector('[aria-checked=true]') ?? el.querySelector(FOCUSABLE) ?? el
   }
   // Below its button, or at the pointer, and inside the window. A field's suggestions stand above it.
-  // A menu that opens from a menu takes its place, so by then the row that opened it is gone.
-  function use(el) { opener = el; stood = el.getBoundingClientRect() }
+  // What opens from a menu that closes stands where its row was.
+  function openedBy(el) { opener = el; stood = el.getBoundingClientRect() }
 
   function stand(el, by, above) {
     const box = el.getBoundingClientRect(), at = by?.isConnected ? by.getBoundingClientRect() : stood ?? { left: 8, right: 8, top: 8, bottom: 8 }
@@ -754,7 +755,7 @@ export async function start(root, wasm, { carry = {}, begin = {}, machine } = {}
     const link = e.target.closest('a')
     if (link && !(e.ctrlKey || e.metaKey || e.shiftKey || e.altKey)) {
       const href = link.getAttribute('href') ?? ''
-      if (link._flags & FOREIGN || ours(href)) { e.preventDefault(); use(link); tell({ Follow: { href } }) }
+      if (link._flags & FOREIGN || ours(href)) { e.preventDefault(); openedBy(link); tell({ Follow: { href } }) }
       return
     }
     const el = wants(e.target, PRESS)
@@ -767,7 +768,7 @@ export async function start(root, wasm, { carry = {}, begin = {}, machine } = {}
     // Letting go of the edge of a pane is no press, and what a pointer does on a canvas is told there. Enter is a press.
     if (!el || off(el) || el.type === 'submit' || (el._kind === GRIP || el.dataset.spot) && e.detail) return
     if (e.shiftKey && el._on >> AGAIN & 1) { act(el, AGAIN); return }
-    use(el); pressed = true
+    openedBy(el); pressed = true
     act(el, PRESS)
   })
   root.addEventListener('submit', e => { e.preventDefault(); if (!e.submitter || !off(e.submitter)) use(e.target, SUBMIT) })
@@ -828,7 +829,7 @@ export async function start(root, wasm, { carry = {}, begin = {}, machine } = {}
   const context = (target, at) => {
     const el = wants(target, CONTEXT)
     if (!el) return false
-    use(el); point = at; pressed = false
+    openedBy(el); point = at; pressed = false
     act(el, CONTEXT)
     return true
   }
@@ -1019,7 +1020,7 @@ export async function start(root, wasm, { carry = {}, begin = {}, machine } = {}
     if (e.key === 'Escape' && near) { if (el === near) effects.Write(); else near.focus(); return true }
     const erases = e.key === 'Delete' || e.key === 'Backspace'
     if (el === near && (e.key.length === 1 && e.key !== ' ' || erases) && near._on >> KEY & 1) {
-      use(near)
+      openedBy(near)
       act(near, KEY, erases ? e.shiftKey ? 'Shift+Delete' : 'Delete' : e.key)
       if (told || erases) return true
     }

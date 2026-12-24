@@ -88,8 +88,8 @@ everywhere(it => {
 
   it('a menu that opens from a row of a menu stands where that row was', {}, async page => {
     await scene(page, 'rail')
-    await page.getByRole('navigation', { name: 'Server' }).getByRole('button', { name: /^Chor/ }).first().click({ button: 'right' })
-    const row = page.getByRole('menuitem', { name: /^In Ordner/ })
+    await page.getByRole('button', { name: /^Werkstatt/ }).first().click({ button: 'right' })
+    const row = page.getByRole('menuitem', { name: 'Zu Ordner hinzufügen' })
     const was = await row.boundingBox()
     await row.click()
     await row.waitFor({ state: 'detached' })
