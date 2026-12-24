@@ -1,0 +1,49 @@
+/// What an operator sees of the calls.
+namespace media.edge
+
+/// The state of the media thread at one moment. What begins with a verb counts since the start.
+@derive(Copy, Eq, Show)
+pub struct Numbers {
+    pub calls: u64 = 0
+    pub people: u64 = 0
+    /// Connections over UDP, and over the port of the website where UDP is blocked.
+    pub by_quic: u64 = 0
+    pub by_websocket: u64 = 0
+    /// How much the time between packets varies, on average over all connections over UDP.
+    pub jitter_us: u64 = 0
+    /// People with smaller pictures than they asked for.
+    pub reduced: u64 = 0
+    pub sent_bytes: u64 = 0
+    pub sent_packets: u64 = 0
+    pub lost_packets: u64 = 0
+    pub sent_sounds: u64 = 0
+    pub sent_pictures: u64 = 0
+    /// Pictures that were given up or never begun because a line was behind.
+    pub left_out_pictures: u64 = 0
+    pub refused: u64 = 0
+    pub tried_sizes: u64 = 0
+    pub failed_sizes: u64 = 0
+}
+
+pub fn Node.numbers(n: Node) -> Numbers needs { quic.Native } {
+    let vary: u64 = 0
+    for slot in 0..n.links.len() { vary += n.links[slot].conn.stats().rttvar_ns / 1_000 }
+    let s = n.stats
+    Numbers {
+        calls: n.rooms.calls(), people: n.rooms.seats(), by_quic: n.links.len(), by_websocket: n.ws.len(), jitter_us: vary / std.num.max(n.links.len(), 1)
+        reduced: n.rooms.reduced(), sent_bytes: s.bytes_out, sent_packets: s.udp_out, lost_packets: s.udp_lost, sent_sounds: s.sounds_out, sent_pictures: s.pictures_out
+        left_out_pictures: s.pictures_reset + n.rooms.left_out, refused: s.refused, tried_sizes: n.rooms.tries, failed_sizes: n.rooms.tries_failed
+    }
+}
+
+/// The names Prometheus gets them under.
+pub fn Numbers.gauges(n: Numbers) -> Vec<(str, u64)> {
+    [
+        ("gelabber_calls", n.calls), ("gelabber_call_people", n.people), ("gelabber_call_connections_quic", n.by_quic)
+        ("gelabber_call_connections_websocket", n.by_websocket), ("gelabber_call_jitter_microseconds", n.jitter_us), ("gelabber_call_people_reduced", n.reduced)
+        ("gelabber_call_sent_bytes_total", n.sent_bytes), ("gelabber_call_sent_packets_total", n.sent_packets), ("gelabber_call_lost_packets_total", n.lost_packets)
+        ("gelabber_call_sent_sounds_total", n.sent_sounds), ("gelabber_call_sent_pictures_total", n.sent_pictures)
+        ("gelabber_call_left_out_pictures_total", n.left_out_pictures), ("gelabber_call_refused_total", n.refused)
+        ("gelabber_call_size_tries_total", n.tried_sizes), ("gelabber_call_size_tries_failed_total", n.failed_sizes)
+    ].to_vec()
+}

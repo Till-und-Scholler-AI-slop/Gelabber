@@ -171,9 +171,16 @@ fn refuse(orders: std.sync.Channel<Order>, news: std.sync.Channel<News>, bells: 
 /// Why no call begins.
 struct NoCall { why: str }
 
-fn begin(at: host.net.Place, join: model.Call.Join, turn: u64, mut poller: std.sys.Poller) -> Running needs { Machine } fails { NoCall } {
-    let found = host.net.find(host.net.Place { port: join.udp, ..at.clone() }) catch { _ => fail NoCall { why: "the name of the server has no address" } }
+/// Where the pictures and voices go: `at` is the server, whose calls may have an address of their own.
+fn way_to(at: host.net.Place, join: model.Call.Join) -> std.sys.SocketAddr needs { host.net.Reach } fails { NoCall } {
+    let to = host.net.Place { host: if join.host.is_empty() { at.host.clone() } else { join.host.clone() }, port: join.udp, secure: at.secure }
+    let found = host.net.find(to) catch { _ => fail NoCall { why: "the name of the server has no address" } }
     if found.is_empty() { fail NoCall { why: "the server has no address of version 4" } }
+    found[0]
+}
+
+fn begin(at: host.net.Place, join: model.Call.Join, turn: u64, mut poller: std.sys.Poller) -> Running needs { Machine } fails { NoCall } {
+    let server = way_to(at, join)?
     let any = std.sys.SocketAddr.v4(std.sys.Ipv4Addr.from_bits(0), 0)
     let main = quic.UdpSocket.bind(any) catch { _ => fail NoCall { why: "no UDP port is free" } }
     errdefer main.close()
@@ -181,9 +188,9 @@ fn begin(at: host.net.Place, join: model.Call.Join, turn: u64, mut poller: std.s
     errdefer sound.close()
     main.register(mut poller, MAIN) catch { _ => fail NoCall { why: "the system does not watch a socket" } }
     sound.register(mut poller, SOUND) catch { _ => fail NoCall { why: "the system does not watch a socket" } }
-    let address = media.client.Address { local_main: main.local_addr(), local_sound: sound.local_addr(), server: found[0] }
+    let address = media.client.Address { local_main: main.local_addr(), local_sound: sound.local_addr(), server }
     let client = media.client.Client.join(join, move address, std.sys.Clock.now()) catch { _ => fail NoCall { why: "the engine does not start with the ticket of the server" } }
-    Running { turn, client: move client, main: move main, sound: move sound, server: found[0], turns: [0, 0] }
+    Running { turn, client: move client, main: move main, sound: move sound, server, turns: [0, 0] }
 }
 
 fn end(move c: Running) needs { Machine } {
@@ -195,9 +202,7 @@ fn end(move c: Running) needs { Machine } {
 
 /// Goes on in the seat that `join` names, over the same sockets.
 fn Running.renew(mut c: Running, at: host.net.Place, join: model.Call.Join) needs { Machine } fails { NoCall } {
-    let found = host.net.find(host.net.Place { port: join.udp, ..at.clone() }) catch { _ => fail NoCall { why: "the name of the server has no address" } }
-    if found.is_empty() { fail NoCall { why: "the server has no address of version 4" } }
-    c.server = found[0]
+    c.server = way_to(at, join)?
     let address = media.client.Address { local_main: c.main.local_addr(), local_sound: c.sound.local_addr(), server: c.server }
     c.client.renew(join, move address, std.sys.Clock.now()) catch { _ => fail NoCall { why: "the engine does not go on with the ticket of the server" } }
 }

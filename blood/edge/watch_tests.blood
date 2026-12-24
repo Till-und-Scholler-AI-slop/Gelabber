@@ -80,8 +80,10 @@ test "OPS-076 the numbers count requests, for programs inside the network only" 
             let w = edge.client.Wire.connect(PORT)?
             defer w.close()
             for _ in 0..3 { let _ = ask(mut e, mut w, "GET", "/api/gone", "", "", [])? }
+            e.gauges = [("gelabber_calls", 2u64), ("gelabber_call_sent_bytes_total", 70u64)].to_vec()
             let seen = ask(mut e, mut w, "GET", "/metrics", "", "", [])?
             assert seen.status == 200
+            for line in ["# TYPE gelabber_calls gauge", "gelabber_calls 2", "# TYPE gelabber_call_sent_bytes_total counter", "gelabber_call_sent_bytes_total 70"] { assert seen.text().lines().contains(line) }
             for line in ["gelabber_http_requests_total{method=\"GET\",status=\"404\"} 3", "gelabber_http_request_duration_seconds_count 3", "gelabber_http_request_duration_seconds_bucket{le=\"+Inf\"} 3", "gelabber_live_connections 0"] {
                 assert seen.text().lines().contains(line)
             }
@@ -96,6 +98,19 @@ test "OPS-076 the numbers count requests, for programs inside the network only" 
             let w = edge.client.Wire.connect(PORT)?
             defer w.close()
             assert ask(mut e, mut w, "GET", "/metrics", "", "", [])?.status == 404
+        }
+    }
+}
+
+test "OPS-276 a page may reach the calls at an address of their own" {
+    provide { Sims } {
+        std.sim.Env.seed(1)
+        provide { Host, sql.sqlite.Memory } {
+            let e = with_web(srv.live.Settings { public: "https://chat.example.org", calls_host: "calls.example.org", files: "/data/files" })?
+            defer e.close()
+            let w = edge.client.Wire.connect(PORT)?
+            defer w.close()
+            assert ask(mut e, mut w, "GET", "/", "", "", [])?.field("Content-Security-Policy").contains("wss://chat.example.org:* https://calls.example.org:*;")
         }
     }
 }

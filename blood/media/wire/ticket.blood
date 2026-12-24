@@ -41,6 +41,7 @@ pub fn Signer.read(s: Signer, text: str) -> Option<Ticket> {
 pub struct Door {
     pub signer: Signer
     /// As in `model.Call.Join`.
+    pub host: str = ""
     pub udp: u16
     pub hashes: Vec<str>
     pub certificates: str
@@ -49,5 +50,5 @@ pub struct Door {
 /// What a client needs to take `seat`. The ticket counts for `CALL_TICKET_LASTS_MS`.
 pub fn Door.join(d: Door, seat: model.Seat, rights: model.Call.Rights, now_ns: u64) -> model.Call.Join {
     let ticket = d.signer.sign(Ticket { seat: seat.clone(), rights, until_ns: now_ns + model.CALL_TICKET_LASTS_MS * 1_000_000 })
-    model.Call.Join { ticket, udp: d.udp, hashes: d.hashes.clone(), certificates: d.certificates.clone() }
+    model.Call.Join { ticket, host: d.host.clone(), udp: d.udp, hashes: d.hashes.clone(), certificates: d.certificates.clone() }
 }

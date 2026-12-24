@@ -201,6 +201,42 @@ test "VOX-183 a client whose network blocks UDP joins over WebSocket, and each w
     }
 }
 
+test "OPS-080 the numbers of the calls: who is in them, how they are connected, and what was sent and lost" {
+    provide { quic.Native, Crypto, std.sys.Clock.Live, std.sys.Random.Fixed } {
+        let c = Certificate.new(unix_now())?
+        let node = Node.new(c, media.wire.Signer.with_key([1]), local(443))?
+        defer node.close()
+        assert node.numbers() == Numbers {}
+        let now = NOW
+        let (ws, by_ws) = node.joins_by_ws(1)
+        let greeted = node.numbers()
+        assert greeted.calls == 1 && greeted.people == 1 && greeted.by_websocket == 1 && greeted.by_quic == 0
+        assert greeted.sent_bytes > 0 && greeted.sent_packets == 0
+        let tls = media.line.trust(std.bytes.to_str(c.cert_pem.view_of())?)?
+        defer tls.close()
+        let line = media.line.Line.open(tls, local(1), local(443), NOW)?
+        defer line.close()
+        settle(mut node, mut line, local(1), mut now)
+        line.send(true, hello(node.ticket(a_seat(2), model.Call.Rights {}, NOW), .Main).view_of())
+        settle(mut node, mut line, local(1), mut now)
+        let one = media.wire.write_sound(media.wire.Header { kind: .Sound, flags: media.wire.FLAG_LOUD, track: media.wire.Track { seat: by_ws, slot: .Voice }, seq: 5 }, [], [1, 2, 3])
+        node.ws_received(ws, frame(2, true, one.view_of()).view_of(), NOW)
+        // This packet never arrives, and later ones show that.
+        while node.write_udp(now) is .Some(_) {}
+        for seq in 6u32..30 {
+            let next = media.wire.write_sound(media.wire.Header { kind: .Sound, flags: media.wire.FLAG_LOUD, track: media.wire.Track { seat: by_ws, slot: .Voice }, seq }, [], [1, 2, 3])
+            node.ws_received(ws, frame(2, true, next.view_of()).view_of(), now)
+            settle(mut node, mut line, local(1), mut now)
+        }
+        let n = node.numbers()
+        assert n.people == 2 && n.calls == 1 && n.by_quic == 1 && n.sent_sounds == 25
+        assert n.lost_packets == 1 && n.sent_packets > 25
+        assert n.sent_bytes > greeted.sent_bytes + n.sent_packets * 20
+        node.ws_closed(ws, now)
+        assert node.numbers().by_websocket == 0
+    }
+}
+
 test "WebSocket frames are read however the network cuts them, in fragments too" (seed: u64) {
     let rng = std.rand.seeded(seed)
     let wire = std.bytes.Bytes.new()

@@ -159,7 +159,7 @@ test "VOX-177 a line that is behind for a moment keeps the size of its picture" 
     assert s.sends(1, frame(a, .Camera, 3, false)) == [main_of(2), main_of(3)]
 }
 
-test "VOX-178 a line that cannot carry the large size is tried ever more rarely, and gets the small one between" {
+test "OPS-082 VOX-178 a line that cannot carry the large size is tried ever more rarely, gets the small one between, and each try is counted" {
     let s = stage()
     let a = watched_camera(mut s)
     let seq: u32 = 1
@@ -180,5 +180,7 @@ test "VOX-178 a line that cannot carry the large size is tried ever more rarely,
         let _ = s.sends(1, frame(a, .Camera, seq, false))
     }
     assert tries == [0, 4, 12, 28, 60]
+    // The first time was no try.
+    assert s.r.tries == 4 && s.r.tries_failed == 4 && s.r.reduced() == 1
     assert small > 1_000
 }

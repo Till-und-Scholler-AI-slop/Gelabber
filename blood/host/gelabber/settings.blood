@@ -3,7 +3,7 @@
 namespace gelabber
 
 /// Every variable the program reads. `main` fetches them, so that this file needs no environment.
-pub const NAMES: [str; 25] = [
+pub const NAMES: [str; 26] = [
     "GELABBER_ADDRESS"
     "GELABBER_DATA"
     "GELABBER_PUBLIC"
@@ -29,6 +29,7 @@ pub const NAMES: [str; 25] = [
     "GELABBER_BACKUPS"
     "GELABBER_BACKUPS_KEEP"
     "GELABBER_CALLS"
+    "GELABBER_CALLS_PUBLIC"
 ]
 
 pub struct Settings {
@@ -38,6 +39,8 @@ pub struct Settings {
     web: str
     /// Where the sound and pictures of calls come in, over UDP.
     calls: std.sys.SocketAddr
+    /// The port clients send that to, when a router changes it on the way. 0: the one of `calls`.
+    calls_port: u16
     proxies: edge.Proxies
     /// None: backups are made only by the command.
     daily: Option<Daily>
@@ -73,6 +76,9 @@ pub fn read(vars: Map<str, str>) -> Settings fails { Wrong } {
     let calls = if of(vars, "GELABBER_CALLS") is .Some(c) {
         std.sys.SocketAddr.parse(c) catch { std.Malformed { .. } => fail Wrong { name: "GELABBER_CALLS", advice: "write an IP address and a UDP port, such as 0.0.0.0:8080" } }
     } else if live.is_local() || !alone { at } else { std.sys.SocketAddr.unspecified(at.port()) }
+    let (calls_host, calls_port) = if of(vars, "GELABBER_CALLS_PUBLIC") is .Some(c) {
+        reached(c) ?? fail Wrong { name: "GELABBER_CALLS_PUBLIC", advice: "write the name or IPv4 address that calls reach from outside, such as 203.0.113.7 or calls.example.org:4433" }
+    } else { ("", 0u16) }
     // `none` and not an empty value, which counts as not set.
     let listed = of(vars, "GELABBER_PROXIES")
     let proxies = match listed {
@@ -103,6 +109,7 @@ pub fn read(vars: Map<str, str>) -> Settings fails { Wrong } {
         let value = match name {
             "GELABBER_ADDRESS" => at.text()
             "GELABBER_CALLS" => calls.text()
+            "GELABBER_CALLS_PUBLIC" => of(vars, name) ?? ""
             "GELABBER_DATA" => data.clone()
             "GELABBER_PUBLIC" => url.clone()
             "GELABBER_WEB" => web.clone()
@@ -117,7 +124,18 @@ pub fn read(vars: Map<str, str>) -> Settings fails { Wrong } {
         }
         fixed.push(model.Operator.Fixed { name: name.clone(), value, given: of(vars, name) is .Some(_), hidden: name.ends_with("SECRET") })
     }
-    Settings { address: at, calls, data, web, proxies, daily, live: srv.live.Settings { log, operators, mail, mail_from, fixed, accounts: rules(vars)?, idle_ms: idle_ms(vars)?, ..live } }
+    Settings { address: at, calls, calls_port, data, web, proxies, daily, live: srv.live.Settings { log, calls_host, operators, mail, mail_from, fixed, accounts: rules(vars)?, idle_ms: idle_ms(vars)?, ..live } }
+}
+
+/// A host with or without a port.
+priv fn reached(text: str) -> Option<(str, u16)> {
+    let at = text.find(":") ?? text.len()
+    let port: u64 = 0
+    if at < text.len() {
+        port = std.num.parse_u64(text[at + 1..]) ?? 0
+        if port == 0 || port > 65_535 { return .None }
+    }
+    if is_host(text[..at]) { .Some((text[..at].clone(), port.to_u16())) } else { .None }
 }
 
 /// Where mail goes, without the name and the password.

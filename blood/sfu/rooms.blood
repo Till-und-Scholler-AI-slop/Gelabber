@@ -83,11 +83,24 @@ pub struct Rooms {
     priv next_tick: u64 = 0
     /// Pictures that a viewer did not get because its line was behind or it waited for a key frame.
     pub left_out: u64 = 0
+    /// How often a line was given a larger size again, and how often it could not carry that.
+    pub tries: u64 = 0
+    pub tries_failed: u64 = 0
 }
 
 pub fn Rooms.new(move signer: media.wire.Signer) -> Rooms { Rooms { signer: move signer } }
 
 pub fn Rooms.seats(r: Rooms) -> u64 { r.by_seat.len() }
+
+/// Calls with somebody in them.
+pub fn Rooms.calls(r: Rooms) -> u64 { r.rooms.len() }
+
+/// People who get a picture smaller than they asked for, or none, because their line is too slow.
+pub fn Rooms.reduced(r: Rooms) -> u64 {
+    let n: u64 = 0
+    for i in r.by_seat.values() { if r.members[i].views.values().any({ v => !(v.most is .Large) }) { n += 1 } }
+    n
+}
 
 // ---- the main server ----
 

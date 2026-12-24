@@ -77,6 +77,16 @@ test "OPS-274 calls come in on the same port as everything else, from everywhere
     assert blamed("GELABBER_CALLS=4433") == "GELABBER_CALLS"
 }
 
+test "OPS-276 calls can have an address and a port of their own that clients send them to" {
+    let usual = from([])?
+    assert usual.live.calls_host == "" && usual.calls_port == 0
+    let named = from(["GELABBER_CALLS_PUBLIC=203.0.113.7:4433"])?
+    assert named.live.calls_host == "203.0.113.7" && named.calls_port == 4433
+    let only = from(["GELABBER_CALLS_PUBLIC=calls.example.org"])?
+    assert only.live.calls_host == "calls.example.org" && only.calls_port == 0
+    for bad in ["https://a.org", "a.org:0", "a.org:70000", "a.org:x", ":4433", "[::1]:4433", "a b"] { assert blamed("GELABBER_CALLS_PUBLIC=$bad") == "GELABBER_CALLS_PUBLIC" }
+}
+
 test "the operator's page lists what the start fixed, and no password" {
     let all = from(["GELABBER_PUBLIC=https://chat.example.org", "GELABBER_MAIL=smtp://me:geheim@mail.example.org"])?.live.fixed
     assert all.len() == NAMES.len()

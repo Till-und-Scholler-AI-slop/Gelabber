@@ -112,6 +112,8 @@ pub linear struct Edge {
     priv sweep_at: u64
     priv clear_up_at: u64
     priv stop_at: Option<u64>
+    /// Numbers of the rest of the program, for `/metrics`.
+    gauges: Vec<(str, u64)> = []
     stats: Stats
 }
 

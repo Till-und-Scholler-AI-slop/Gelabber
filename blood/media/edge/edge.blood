@@ -9,12 +9,17 @@ priv const UDP_TOKEN: u64 = 1
 priv const ORDERS_TOKEN: u64 = 2
 /// Longest sleep of the thread, in case a wake-up gets lost.
 priv const NAP: u64 = 500 * MS
+/// How often the thread tells its numbers.
+priv const TELLS_EVERY: u64 = 2_000 * MS
 /// The thread stops this long after it was asked to, so that everybody hears why.
 priv const FAREWELL: u64 = 100 * MS
 
 pub struct EdgeConfig {
     /// Where UDP comes in. Port 0 lets the system choose.
     pub address: std.sys.SocketAddr
+    /// Where clients find that from outside, as in `model.Call.Join`. Port 0 is the one of `address`.
+    pub host: str = ""
+    pub port: u16 = 0
 }
 
 /// A TCP connection that asked for `/media` with an upgrade, and what was read of it so far, from
@@ -33,9 +38,11 @@ pub linear struct Calls {
     priv signer: media.wire.Signer
     priv certificates: Certificates
     priv port: u16
+    priv outside: (str, u16)
     priv orders: std.sync.Sink<Order>
     priv guests: std.sync.Sink<Guest>
     priv news: std.sync.Channel<model.Call.News>
+    priv numbers: std.sync.Channel<Numbers>
     priv waker: std.sys.Waker
 }
 
@@ -48,6 +55,7 @@ pub linear struct Worker {
     priv orders: std.sync.Channel<Order>
     priv guests: std.sync.Channel<Guest>
     priv news: std.sync.Sink<model.Call.News>
+    priv numbers: std.sync.Sink<Numbers>
     priv heard: std.sys.Waker
 }
 
@@ -69,12 +77,15 @@ pub fn Calls.open(config: EdgeConfig, move heard: std.sys.Waker) -> (Calls, std.
     let orders: std.sync.Channel<Order> = std.sync.Channel.unbounded()
     let guests: std.sync.Channel<Guest> = std.sync.Channel.unbounded()
     let news: std.sync.Channel<model.Call.News> = std.sync.Channel.unbounded()
+    let numbers: std.sync.Channel<Numbers> = std.sync.Channel.unbounded()
     let port = udp.local_addr().port()
     let certificate = certificates.current.clone()
     let tell = news.sink()
-    let calls = Calls { signer: signer.clone(), certificates: move certificates, port, orders: orders.sink(), guests: guests.sink(), news: move news, waker: move waker }
+    let count = numbers.sink()
+    let outside = (config.host.clone(), if config.port == 0 { port } else { config.port })
+    let calls = Calls { signer: signer.clone(), certificates: move certificates, port, outside: move outside, orders: orders.sink(), guests: guests.sink(), news: move news, numbers: move numbers, waker: move waker }
     let post: std.sync.Channel<Worker> = std.sync.Channel.unbounded()
-    match move post.try_send(Worker { udp: move udp, poller: move poller, certificate: move certificate, signer: move signer, orders: move orders, guests: move guests, news: move tell, heard: move heard }) {
+    match move post.try_send(Worker { udp: move udp, poller: move poller, certificate: move certificate, signer: move signer, orders: move orders, guests: move guests, news: move tell, numbers: move count, heard: move heard }) {
         .Ok(_) => {}
         .Err(.Full { item }) | .Err(.Closed { item }) => item.close()
     }
@@ -87,7 +98,7 @@ pub fn Calls.port(c: Calls) -> u16 { c.port }
 /// What is needed to let somebody in: `Door.join` makes the ticket. The seat exists for others from the
 /// news `Joined` on, and until the news `Left`. Take a new door whenever `renew` says so.
 pub fn Calls.door(c: Calls) -> media.wire.Door {
-    media.wire.Door { signer: c.signer.clone(), udp: c.port, hashes: c.certificates.hashes(), certificates: c.certificates.pem() }
+    media.wire.Door { signer: c.signer.clone(), host: c.outside.0.clone(), udp: c.outside.1, hashes: c.certificates.hashes(), certificates: c.certificates.pem() }
 }
 
 /// Changes to the next certificate when it is time, and answers whether that happened. Call it every
@@ -121,14 +132,22 @@ pub fn Calls.news(c: Calls) -> Vec<model.Call.News> {
     all
 }
 
+/// The latest numbers of the thread, when there are new ones.
+pub fn Calls.numbers(c: Calls) -> Option<Numbers> {
+    let all: Vec<Numbers> = []
+    let _ = c.numbers.drain(mut all)
+    if all.is_empty() { .None } else { .Some(all[all.len() - 1]) }
+}
+
 /// Ends all calls and the thread. `Worker.run` returns soon after.
 pub fn Calls.stop(c: Calls) { c.order(.Stop) }
 
 pub fn Calls.close(move c: Calls) {
-    let Calls { orders, guests, news, waker, .. } = move c
+    let Calls { orders, guests, news, numbers, waker, .. } = move c
     orders.release()
     guests.release()
     news.release()
+    numbers.release()
     waker.release()
 }
 
@@ -155,12 +174,13 @@ pub struct Broken { pub why: str }
 /// Serves until `Calls.stop`, or until the network of the machine fails.
 pub fn run(post: std.sync.Channel<Worker>) needs { quic.Native, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } fails { Broken } {
     let .Ok(w) = post.try_recv() else { fail Broken { why: "it ran already" } }
-    let Worker { udp, poller, certificate, signer, orders, guests, news, heard } = move w
+    let Worker { udp, poller, certificate, signer, orders, guests, news, numbers, heard } = move w
     defer udp.close()
     defer { let _ = try std.sys.Poll.close(mut poller) }
     defer orders.release()
     defer guests.close_drain() { move g => g.turn_away() }
     defer news.release()
+    defer numbers.release()
     defer heard.release()
     let node = Node.new(certificate, move signer, udp.local_addr()) catch { e => fail Broken { why: "$e" } }
     defer node.close()
@@ -169,6 +189,7 @@ pub fn run(post: std.sync.Channel<Worker>) needs { quic.Native, std.sys.Net, std
     let events: Vec<std.sys.PollEvent> = Vec.with_capacity(64)
     let buf = std.bytes.Bytes.with_capacity(65_536)
     let ends: Option<u64> = .None
+    let tells_at: u64 = 0
     while !(ends is .Some(t) && std.sys.Clock.now() >= t) {
         let now = std.sys.Clock.now()
         // A flood of packets may not keep the timers waiting.
@@ -200,6 +221,10 @@ pub fn run(post: std.sync.Channel<Worker>) needs { quic.Native, std.sys.Net, std
             told = true
         }
         if told { heard.wake() }
+        if now >= tells_at {
+            let _ = numbers.try_send(node.numbers())
+            tells_at = now + TELLS_EVERY
+        }
         let after = std.sys.Clock.now()
         let at = std.num.min(node.next_deadline() ?? std.u64.MAX, ends ?? std.u64.MAX)
         events.clear()
@@ -209,12 +234,13 @@ pub fn run(post: std.sync.Channel<Worker>) needs { quic.Native, std.sys.Net, std
 
 /// Closes a worker that never ran.
 pub fn Worker.close(move w: Worker) needs { std.sys.Net, std.sys.Poll } {
-    let Worker { udp, poller, orders, guests, news, heard, .. } = move w
+    let Worker { udp, poller, orders, guests, news, numbers, heard, .. } = move w
     udp.close()
     let _ = try std.sys.Poll.close(mut poller)
     orders.release()
     guests.close_drain() { move g => g.turn_away() }
     news.release()
+    numbers.release()
     heard.release()
 }
 

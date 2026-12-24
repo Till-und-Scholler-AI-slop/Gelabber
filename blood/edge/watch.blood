@@ -34,7 +34,9 @@ priv fn is_inside(e: Edge, i: u64, r: Incoming) -> bool {
 }
 
 priv fn gauges(e: Edge) -> Vec<(str, u64)> {
-    [("gelabber_live_connections", e.sockets()), ("gelabber_people", e.app.world.people.len()), ("gelabber_servers", e.app.world.servers.len()), ("gelabber_jobs_waiting", e.app.jobs_waiting())].to_vec()
+    let all = [("gelabber_live_connections", e.sockets()), ("gelabber_people", e.app.world.people.len()), ("gelabber_servers", e.app.world.servers.len()), ("gelabber_jobs_waiting", e.app.jobs_waiting())].to_vec()
+    for g in e.gauges { all.push(g.clone()) }
+    all
 }
 
 /// Whether the database answers and an upload could be written. The reason is a word here and a
@@ -91,6 +93,7 @@ priv fn common_fields(s: srv.live.Settings) -> str {
 priv fn policy_of(s: srv.live.Settings) -> str {
     let host = s.public[(s.public.find("//") ?? 0) + 2..].clone()
     let name = host[..host.find_from(":", host.find("]") ?? 0) ?? host.len()]
+    let more = if s.calls_host.is_empty() || s.calls_host == name { "" } else { " https://${s.calls_host}:*" }
     let calls = if s.is_local() { "http://$name:* ws://$name:* https://$name:* wss://$name:*" } else { "https://$name:* wss://$name:*" }
-    "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' https: data: blob:; media-src 'self' https: data: blob:; connect-src 'self' $calls; frame-src https://www.youtube-nocookie.com; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+    "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' https: data: blob:; media-src 'self' https: data: blob:; connect-src 'self' $calls$more; frame-src https://www.youtube-nocookie.com; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
 }

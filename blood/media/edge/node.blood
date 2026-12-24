@@ -31,6 +31,8 @@ priv linear struct QuicLink {
     queues_since: Option<u64>
     /// Bytes of unfinished objects that it sent.
     held: u64
+    /// Packets that were lost, as counted in `Stats` already.
+    lost: u64
 }
 
 /// A picture on its way to one receiver.
@@ -58,6 +60,9 @@ priv struct WsPeer { link: WsLink, ends: Option<u64> }
 pub struct Stats {
     pub udp_in: u64 = 0
     pub udp_out: u64 = 0
+    pub udp_lost: u64 = 0
+    /// Over UDP and over WebSocket.
+    pub bytes_out: u64 = 0
     pub sounds_in: u64 = 0
     pub sounds_out: u64 = 0
     pub pictures_in: u64 = 0
@@ -193,7 +198,7 @@ pub fn Node.on_udp(mut n: Node, packet: [u8], from: std.sys.SocketAddr, now_ns: 
             n.slot_of.insert(id, n.links.len())
             n.links.push_linear(QuicLink {
                 id, remote: from, conn: move conn, cids: [], first_dcid: .Some(head.dcid), session: .None, opened: now_ns, ends: .None
-                dirty: true, dead: false, pictures: [], queues_since: .None, held: 0
+                dirty: true, dead: false, pictures: [], queues_since: .None, held: 0, lost: 0
             })
             n.drain(n.links.len() - 1, now_ns)
         }
@@ -484,6 +489,7 @@ pub fn Node.write_udp(mut n: Node, now_ns: u64) -> Option<media.line.Batch> need
         }
         if b.packet_count > 0 {
             n.stats.udp_out += b.packet_count
+            n.stats.bytes_out += b.total_bytes
             return .Some(media.line.Batch { remote: n.links[slot].remote, packets: b.packet_count, bytes: b.total_bytes })
         }
     }
@@ -505,6 +511,8 @@ priv fn Node.measure(mut n: Node, slot: u64, now_ns: u64) needs { quic.Native } 
     }
     n.links[slot].pictures = move open
     let t = n.links[slot].conn.stats()
+    n.stats.udp_lost += t.pkt_lost - n.links[slot].lost
+    n.links[slot].lost = t.pkt_lost
     n.links[slot].queues_since = if t.smoothed_rtt_ns > QUEUE_MOST && t.smoothed_rtt_ns - QUEUE_MOST > t.min_rtt_ns { .Some(n.links[slot].queues_since ?? now_ns) } else { .None }
     if n.links[slot].queues_since is .Some(q) { oldest = .Some(std.num.min(oldest ?? q, q)) }
     n.rooms.waits(sfu.Line { id: n.links[slot].id }, oldest)
@@ -556,14 +564,17 @@ pub fn Node.ws_waiting(n: Node, id: u64) -> u64 { if n.ws.get_view(id) is .Some(
 /// start, and answers how many it took.
 pub fn Node.ws_flush(mut n: Node, id: u64, send: |std.bytes.Bytes, u64| -> u64) {
     let since: Option<u64> = .None
+    let sent: u64 = 0
     let _ = n.ws.modify(id) { mut w =>
         while w.link.backlog() > 0 {
             let took = send(w.link.outbox, w.link.sent)
             if took == 0 { break }
             w.link.left(took)
+            sent += took
         }
         since = w.link.waits_since()
     }
+    n.stats.bytes_out += sent
     n.rooms.waits(sfu.Line { id }, since)
 }
 

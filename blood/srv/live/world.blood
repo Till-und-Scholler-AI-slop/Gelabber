@@ -4,6 +4,8 @@ namespace srv.live
 pub struct Settings {
     /// The address people type into the browser, without a slash at the end.
     public: str = "http://localhost:8080"
+    /// The name or address of the calls, when it is not that of `public`.
+    calls_host: str = ""
     /// The folder of the uploads.
     files: str = "files"
     /// The folder of the operator's own legal texts.
