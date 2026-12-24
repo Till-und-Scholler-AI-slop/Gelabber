@@ -113,7 +113,7 @@ test "SRV-134 a link that is unknown, over, used up or revoked gets one answer" 
 }
 
 priv fn page(mut s: srv.live.Stage, who: Option<srv.live.Actor>, code: str) -> model.Invite.Card needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal, std.json.Bad } {
-    let got = request(s.world, who, srv.live.Request { method: .Get, path: "/api/invites/$code" })?
+    let got = request(mut s.world, who, srv.live.Request { method: .Get, path: "/api/invites/$code" })?
     let .Some(.Json { status: 200, body, .. }) = got else { fail .Broken }
     std.json.decode<model.Invite.Card>(body)?
 }
@@ -131,7 +131,7 @@ test "the page of a link names the server without an account, and who invites on
     }
 }
 
-test "a link hands out the roles that its maker may still give" {
+test "SRV-127 a link hands out the roles that its maker may still give" {
     provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
         let s = open()?
         let till = s.till.clone()

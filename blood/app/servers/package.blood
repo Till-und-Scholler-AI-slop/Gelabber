@@ -10,6 +10,7 @@ Package {
         Dep { name: "kit", caps: [.Clock] }
         Dep { name: "app.base", caps: [.Clock] }
         Dep { name: "app.people", caps: [.Clock] }
+        Dep { name: "app.cut", caps: [.Clock] }
         Dep { name: "app.contact", caps: [.Clock] }
         Dep { name: "app.calls", caps: [.Clock] }
         Dep { name: "app.notify", caps: [.Clock] }

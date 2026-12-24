@@ -332,7 +332,7 @@ export async function start(root, wasm, { carry = {}, begin = {}, machine } = {}
         }
         case 7: attr(el, 'class', 1, str()); break
         case 8: flags(el, u32(), el._fresh); break
-        case 9: { const s = str(); if (el._kind === LINK) { attr(el, 'href', s, s); attr(el, 'target', !ours(s), '_blank') } else if (el._kind === STREAM) el.dataset.stream = s; else (el._img ?? el).src = s; break }
+        case 9: { const s = str(); if (el._kind === LINK) { attr(el, 'href', s, s); attr(el, 'target', !ours(s) && !s.startsWith('gelabber:'), '_blank') } else if (el._kind === STREAM) el.dataset.stream = s; else (el._img ?? el).src = s; break }
         case 10: label(el, str()); break
         case 11: el._hint = str(); hinted(el); break
         case 12: {
@@ -1116,6 +1116,7 @@ export async function start(root, wasm, { carry = {}, begin = {}, machine } = {}
     system,
     browser: true,
     passkeys: !!globalThis.PublicKeyCredential,
+    shares: !!navigator.share,
     scans: scans(),
     dropper: 'EyeDropper' in window, bright: matchMedia('(dynamic-range: high)').matches && CSS.supports('dynamic-range-limit', 'standard'),
     screens: !!navigator.mediaDevices?.getDisplayMedia,

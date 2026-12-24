@@ -32,3 +32,11 @@ pub struct Web {
     can_ask: bool = false
     asked: Installing = .Not
 }
+
+/// A place of this server as a link that opens it in the desktop program. Only a browser on a system that has the
+/// program gets one.
+pub fn Core.in_program(c: Core, path: str) -> Option<str> {
+    if !c.browser || c.system != "windows" && c.system != "linux" { return .None }
+    let home = if c.public.is_empty() { c.home.clone() } else { c.public.clone() }
+    .Some("gelabber://${home.replace("https://", "").replace("http://", "")}$path")
+}

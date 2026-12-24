@@ -66,10 +66,26 @@ pub fn handle_invite(mut w: srv.live.World, who: srv.live.Actor, move cmd: model
     }
 }
 
-/// `GET /api/invites/<code>`: what the page of a link shows to somebody who is not signed in.
-pub fn request(w: srv.live.World, who: Option<srv.live.Actor>, r: srv.live.Request) -> Option<srv.live.Response> needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+/// What one address may ask about links in a minute: for cards, and for pictures.
+priv const LOOKS: srv.live.Rate = srv.live.Rate { most: 30, per_ms: srv.live.MINUTE_MS }
+
+/// `GET /api/invites/<code>`: what the page of a link shows to somebody who is not signed in. Its picture and its
+/// banner are below it, `/files/<id>`, for as long as the link works.
+pub fn request(mut w: srv.live.World, who: Option<srv.live.Actor>, r: srv.live.Request) -> Option<srv.live.Response> needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
     if !(r.method is .Get) || !r.path.starts_with("/api/invites/") { return .None }
-    .Some(.Json { status: 200, body: std.json.encode(look(w, who, r.path["/api/invites/".len()..])?) })
+    let parts = r.path["/api/invites/".len()..].clone().split("/")
+    let network = srv.live.network_of(r.from)
+    if parts.len() == 1 {
+        w.limit("invite", network, LOOKS)?
+        return .Some(.Json { status: 200, body: std.json.encode(look(w, who, parts[0])?) })
+    }
+    if parts.len() != 3 || parts[1] != "files" { return .None }
+    w.limit("invite-picture", network, LOOKS)?
+    let card = look(w, who, parts[0])?
+    let id = model.Id<model.File> { n: std.num.parse_i64(parts[2]) ?? 0 }
+    if card.picture != .Some(id) && card.banner != .Some(id) { fail .Missing }
+    let .Some(held) = store.find_file(id)? else { fail .Missing }
+    .Some(.File { file: held.file.clone(), path: w.settings.file_path(held.body) })
 }
 
 pub fn tick() needs { sql.Db, std.sys.Clock } fails { sql.Error } {

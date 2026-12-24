@@ -151,6 +151,9 @@ pub enum Server.Command {
     /// Without a layout it gets the rooms of `Layout.usual`.
     Create { key: str, name: str, layout: Option<Layout> = .None }
     Change { server: Id<Server>, changes: Vec<Server.Change> }
+    /// Makes a part of an upload its picture or its banner.
+    Picture { server: Id<Server>, part: Profile.Part, file: Id<File>, cut: Cut }
+    NoPicture { server: Id<Server>, part: Profile.Part }
     /// To another member. Only they can give it back.
     Transfer { server: Id<Server>, to: Id<User> }
     /// With everything in it, for good.

@@ -20,6 +20,7 @@ pub fn looks() -> Vec<kit.Look> { [
     kit.Look { name: "rail-folder", is: kit.Style { ink: .Muted } }
     kit.Look { name: "rail-faces", is: kit.Style { row: true, wrap: true, w: .Px(36), gap: 4, justify: .Center } }
     kit.Look { name: "rail-face", is: kit.Style { w: .Px(16), h: .Px(16), radius: .Sm, bg: .Pressed, align: .Center, justify: .Center } }
+    kit.Look { name: "rail-face-picture", is: kit.Style { radius: .Sm } }
     kit.Look { name: "rail-face-text", is: kit.Style { text: .Small, ink: .Text } }
     kit.Look { name: "rail-add", is: kit.Style { bg: .None, line: .Outline, ink: .Muted, hover: kit.Paint { bg: .Hover, ink: .Text }, ..TILE } }
     kit.Look { name: "head", is: kit.Style { row: true, w: .Fill, h: .Px(48), pad: kit.sides(16, 0), gap: 8, align: .Center } }
@@ -43,6 +44,15 @@ pub fn looks() -> Vec<kit.Look> { [
     kit.Look { name: "discover", is: kit.Style { w: .Fill, max_w: 768, pad: kit.sides(24, 24), gap: 16 } }
     kit.Look { name: "filters", is: kit.Style { row: true, wrap: true, w: .Fill, gap: 12 } }
     kit.Look { name: "overview-ways", is: kit.Style { row: true, wrap: true, gap: 8 } }
+    kit.Look { name: "server-look", is: kit.Style { row: true, w: .Fill, gap: 16, align: .Center } }
+    kit.Look { name: "server-look-words", is: kit.Style { w: .Fill, gap: 4 } }
+    kit.Look { name: "server-look-do", is: kit.Style { row: true, wrap: true, gap: 8, align: .Center } }
+    kit.Look { name: "banner-look", is: kit.Style { radius: .Md } }
+    kit.Look { name: "banner-rooms", is: kit.Style { w: .Fill, h: .Px(75), radius: .Md } }
+    kit.Look { name: "over-rooms", is: kit.Style { w: .Fill, pad: kit.Pad { b: 8 } } }
+    kit.Look { name: "banner-card", is: kit.Style { w: .Fill, h: .Px(104), radius: .Md } }
+    kit.Look { name: "banner-page", is: kit.Style { w: .Fill, h: .Px(240), radius: .Xl } }
+    kit.Look { name: "banner-page-small", is: kit.Style { w: .Fill, h: .Px(114), radius: .Lg } }
     kit.Look { name: "server-cards", is: kit.Style { w: .Fill, gap: 8 } }
     kit.Look { name: "found", is: kit.Style { row: true, w: .Fill, pad: kit.all(12), gap: 12, align: .Center, radius: .Lg, line: .Line } }
     kit.Look { name: "found-head", is: kit.Style { row: true, w: .Fill, gap: 8, align: .Center } }
@@ -95,6 +105,11 @@ pub fn looks() -> Vec<kit.Look> { [
     kit.Look { name: "link-row", is: kit.Style { row: true, w: .Fill, gap: 8, align: .Center } }
     kit.Look { name: "link-box", is: kit.Style { w: .Fill, pad: kit.sides(12, 8), radius: .Md, bg: .Field, text: .Body, ink: .Text, cut: true } }
     kit.Look { name: "invite-card", is: kit.Style { row: true, w: .Fill, gap: 12, align: .Center } }
+    kit.Look { name: "give-part", is: kit.Style { w: .Fill, gap: 8 } }
+    kit.Look { name: "give-roles", is: kit.Style { row: true, wrap: true, w: .Fill, gap: 8 } }
+    kit.Look { name: "give-friends", is: kit.Style { w: .Fill, max_h: 220, pad: kit.Pad { r: 12 }, gap: 4, scroll: true } }
+    kit.Look { name: "give-friend", is: kit.Style { row: true, w: .Fill, min_h: 44, gap: 12, align: .Center } }
+    kit.Look { name: "give-there", is: kit.Style { text: .Small, ink: .Muted, pad: kit.sides(12, 0) } }
     kit.Look { name: "open-there", is: kit.Style { text: .Body, ink: .AccentText } }
     kit.Look { name: "invite-name", is: kit.Style { w: .Fill, text: .Head, ink: .Text, cut: true } }
 ] }

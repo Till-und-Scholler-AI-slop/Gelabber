@@ -43,6 +43,10 @@ fn themes(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
             kit.select(mut b, kit.Select { label: c.t(if dark { lang.themes.BY_NIGHT } else { lang.themes.BY_DAY }), of: move of, at: at_of(ids, now), key: if dark { 72 } else { 71 } }) { i => Msg.Pair { dark, id: ids[i].clone() } }
         }
     }
+    let follows = s.doc().server_accents
+    kit.group(mut b, kit.Group { title: c.t(lang.server_look.FOLLOW), everywhere: true, saved: c.is_done(FOLLOW), mark: FOLLOW.clone() }) { mut b =>
+        kit.switch(mut b, kit.Switch { label: c.t(lang.server_look.FOLLOW), hint: c.t(lang.server_look.FOLLOW_HINT), on: follows }, Msg.Follow(!follows))
+    }
     kit.group(mut b, kit.Group { title: c.t(lang.themes.ALONE), here: true, saved: c.is_done(ALONE), mark: ALONE }) { mut b =>
         let ids: Vec<str> = [""]
         let of: Vec<kit.Choice> = [kit.Choice { label: c.t(lang.themes.LIKE_ACCOUNT) }]

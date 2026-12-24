@@ -71,7 +71,7 @@ article[style*="translate: -"]::after { content: ""; position: absolute; inset-i
 article[data-far]::after { background: var(--lr-accent-text) }
 [style*=aspect-ratio] { max-width: 100% }
 [role=feed] img { max-width: 100%; max-height: 100%; background: var(--lr-field) }
-[class^=files] img, [class^=gifs] img { object-fit: cover }
+[class^=files] img, [class^=gifs] img, img[class^=banner], img[class^=face] { object-fit: cover }
 article button { max-width: 100% }
 /* Large text on a phone breaks into lines instead of leaving the window. */
 .to-newest { display: none; margin-block-end: 12px; max-width: calc(100% - 16px); flex-wrap: wrap; justify-content: center }

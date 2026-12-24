@@ -7,7 +7,7 @@ priv fn copied(p: Play) -> Vec<str> {
     out
 }
 
-test "a link is there when the dialog opens, and one that nobody copied is taken back" {
+test "SRV-125 a link is there when the dialog opens, and one that nobody copied is taken back" {
     let s = sample()
     let p = Play.start(move s.fake, begin_wide())
     p.press("Servermenü")
@@ -33,7 +33,7 @@ test "a link is there when the dialog opens, and one that nobody copied is taken
     assert p.fake.invites.len() == 1 && p.fake.invites[0].code == kept
 }
 
-test "other limits give another link, and the unseen one before goes away" {
+test "SRV-126 other limits give another link, and the unseen one before goes away" {
     let s = sample()
     let p = Play.start(move s.fake, begin_wide())
     p.press("Servermenü")
@@ -43,7 +43,7 @@ test "other limits give another link, and the unseen one before goes away" {
     assert p.fake.invites.len() == 1 && p.fake.invites[0].terms == model.Invite.Terms { hours: .Some(24), uses: .Some(5) }
     assert p.says("Gilt bis 24. Dezember 2026, 14:20 Uhr · noch nicht genutzt")
     p.press("Ohne Ende")
-    p.press("Unbegrenzt")
+    p.press("Beliebig")
     assert p.says("Gilt, bis ihn jemand widerruft")
     p.press("Link kopieren")
     p.press("Neuer Link")

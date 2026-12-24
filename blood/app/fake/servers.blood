@@ -46,6 +46,18 @@ fn Fake.server_act(mut f: Fake, me: model.Id<model.User>, c: model.Server.Comman
             f.keep_server(s)
             .Done
         }
+        .Picture { server, part, file, .. } => {
+            let s = f.owned(me, server)?
+            let _ = f.file(file)?
+            let id = model.Id<model.File> { n: f.id() }
+            f.keep_server(if part is .Face { model.Server { picture: .Some(id), ..s } } else { model.Server { banner: .Some(id), ..s } })
+            .Done
+        }
+        .NoPicture { server, part } => {
+            let s = f.owned(me, server)?
+            f.keep_server(if part is .Face { model.Server { picture: .None, ..s } } else { model.Server { banner: .None, ..s } })
+            .Done
+        }
         .Transfer { server, to } => {
             let s = f.owned(me, server)?
             f.keep_server(model.Server { owner: to, ..s })

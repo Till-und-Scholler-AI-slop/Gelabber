@@ -9,6 +9,8 @@ pub enum Op {
     /// Stores a theme and wears it.
     Keep(model.Theme)
     Drop(str)
+    /// Whether servers bring their own accent.
+    Follow(bool)
 }
 
 /// What this device keeps of changes that the server does not have yet, for when the app closes.
@@ -70,6 +72,7 @@ fn after(given: model.Look.Doc, op: Op) -> model.Look.Doc {
             if !known { d.own.push(t.clone()) }
             d.active = t.id.clone()
         }
+        .Follow(on) => d.server_accents = on
         .Drop(id) => {
             d.own.retain { t => t.id != id }
             if d.active == id { d.active = "dark" }
@@ -114,11 +117,25 @@ pub fn State.worn(s: State, c: app.base.Core) -> model.Theme {
     s.theme(id) ?? s.theme(if c.system_dark { "dark" } else { "light" }) ?? kit.presets()[0].clone()
 }
 
+/// The accent of the server that is open. Who tries or changes a theme sees the one of the theme.
+fn State.accent(s: State, c: app.base.Core) -> Option<u32> {
+    if s.trying.is_some() || s.edit.is_some() || c.place is .Settings { of: .You | .Operator, .. } || !s.doc().server_accents { return .None }
+    let .Some(id) = c.server else { return .None }
+    c.server_at(id).and_then({ move x => x.accent })
+}
+
+/// Dresses again when the person came to a server with another accent.
+fn State.follow(mut s: State, mut c: app.base.Core) {
+    let now = s.accent(c)
+    if now != s.followed { s.put_on(mut c) }
+}
+
 /// Draws everything in the colours and sizes that hold now.
-pub fn State.put_on(s: State, mut c: app.base.Core) {
+pub fn State.put_on(mut s: State, mut c: app.base.Core) {
+    s.followed = s.accent(c)
     let t = s.trying.clone() ?? s.worn(c)
     if s.edit is .Some(e) { t = e.now.clone() }
-    let x = kit.dress(t, .None, brightness(c))
+    let x = kit.dress(t, s.followed, brightness(c))
     let stripes: Vec<app.base.Stripe> = []
     for r in x.runs {
         let (of, from) = match r.of { .Background => ("bg", x.main.get(.Bg)), .Accent => ("accent", x.main.get(.Accent)), .Side => match x.side { .Some(y) => ("side", y.get(.Panel)), .None => ("panel", x.main.get(.Panel)) } }

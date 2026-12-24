@@ -94,9 +94,9 @@ test "ACC-038 whoever comes with an invite hears so while signing in, and stands
         t.press(a, "Link kopieren")
         let link = t.on[a].copied[HOME.len()..].clone()
         let b = t.visit(browser(link))
-        assert t.says(b, "Du wurdest auf einen Server eingeladen.")
+        assert t.says(b, "Sofa") && t.says(b, "1 Mitglied") && t.has(b, "Anmelden")
         t.press(b, "Konto erstellen")
-        assert t.says(b, "Du wurdest auf einen Server eingeladen.")
+        assert t.says(b, "Du bist zu „Sofa“ eingeladen.")
         t.registers(b, "Bert")
         t.confirms(b)?
         assert t.says(b, "Anna lädt dich ein.") && t.says(b, "Sofa") && t.has(b, "Beitreten")

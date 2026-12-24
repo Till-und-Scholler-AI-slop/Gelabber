@@ -101,21 +101,10 @@ fn hues(e: Edit, c: app.base.Core, accent: bool, mut b: view.Build<Msg>) {
     let title = c.t(if accent { lang.profile.ACCENT } else { lang.profile.GROUND })
     let now = if accent { e.now.wear.accent } else { e.now.profile.colour }
     let typed = if accent { e.now.own.accent.clone() } else { e.now.own.ground.clone() }
-    b.words(.Para, "field-label", title)
-    b.enter(view.Node { kind: .Group, look: "hues", label: title.clone() })
-    let on = b.on(.Press, Msg.Edit(.Hue { accent, to: .None }))
-    b.enter(view.Node { kind: .Radio, look: "hue-usual", label: "$title: ${c.t(lang.profile.USUAL)}", flags: if now is .None { view.CHECKED } else { 0 }, on: [on] })
-    b.words(.Para, "badge-words", c.t(lang.profile.USUAL))
-    b.leave()
-    for (name, n) in lang.profile.HUES {
-        let on = b.on(.Press, Msg.Edit(.Hue { accent, to: .Some(n) }))
-        b.enter(view.Node { kind: .Radio, look: if now == .Some(n) { "hue-on" } else { "hue" }, label: "$title: ${c.t(name)}", flags: if now == .Some(n) { view.CHECKED } else { 0 }, on: [on] })
-        b.leaf(view.Node { kind: .Col, look: "hue-dot", w: 24, h: 24, flags: view.QUIET, more: [.Tint { fill: .Some(n) }] })
-        b.leave()
-    }
-    b.leave()
     let bad: Option<str> = if !typed.trim().is_empty() && hue(typed) is .None { wrong(e, .Colour) } else { .None }
-    kit.field(mut b, kit.Field { label: "$title: ${c.t(lang.profile.OWN)}", value: typed, hint: c.t(lang.profile.OWN_HINT), error: bad, key: if accent { 6 } else { 5 } }, Msg.Edit(.OwnHue { accent, text: "" }))
+    let of: Vec<(str, u32)> = []
+    for (name, n) in lang.profile.HUES { of.push((c.t(name), n)) }
+    kit.hues(mut b, kit.Hues { label: title, usual: c.t(lang.profile.USUAL), own: c.t(lang.profile.OWN), hint: c.t(lang.profile.OWN_HINT), of: move of, now, typed, error: bad, key: if accent { 6 } else { 5 } }, { to => Msg.Edit(.Hue { accent, to }) }, Msg.Edit(.OwnHue { accent, text: "" }))
 }
 
 /// The card with what is typed. Nobody else sees it before it is stored.

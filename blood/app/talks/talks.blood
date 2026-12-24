@@ -161,6 +161,8 @@ fn carry_out(mut s: State, mut c: app.base.Core) {
 
 pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
     match news {
+        .Yes { command: .Talk(.Open { user }), .. } if c.aside.contains(user) => step_aside(user, mut c)
+        .No { command: .Talk(.Open { user }), .. } if c.aside.contains(user) => step_aside(user, mut c)
         .Yes { command: .Talk(cmd), reply } => {
             s.busy = false
             if reply is .Talk(.Opened(room)) {
@@ -185,6 +187,11 @@ pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
         .SignedOut => s = State {}
         _ => {}
     }
+}
+
+/// Whoever wrote into this conversation from elsewhere stays where they are.
+fn step_aside(user: model.Id<model.User>, mut c: app.base.Core) {
+    if c.aside.find_index({ x => x == user }) is .Some(at) { let _ = try c.aside.remove(at) }
 }
 
 fn tell(mut c: app.base.Core, tag: str, title: str, to: app.base.Place, user: model.Id<model.User>) {

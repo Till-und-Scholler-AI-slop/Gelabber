@@ -1,0 +1,107 @@
+/// What stands behind the links of a conversation. Each is asked for once per visit, because a link can end meanwhile.
+namespace app.invites
+
+/// Further links of a message get no card.
+const MOST: u64 = 3
+/// So many links of a message are looked at.
+const LINKS_MOST: u64 = 20
+
+pub struct Known {
+    card: Option<model.Invite.Card> = .None
+    /// Why there is no card, or why joining did not work.
+    refused: Option<model.Refusal> = .None
+    /// The person joins right now.
+    busy: bool = false
+    /// The visit in which it was asked for.
+    visit: u64 = 0
+}
+
+pub struct State {
+    known: Map<str, Known> = Map.new()
+    room: Option<model.Id<model.Room>> = .None
+    /// Counts how often a conversation was opened.
+    visit: u64 = 0
+    /// Changes with everything that a card shows.
+    rev: u64 = 0
+}
+
+@derive(Eq, Show)
+pub enum Msg {
+    Take { code: str }
+    Open(model.Id<model.Server>)
+    /// To the page of the link, which has the form for a request.
+    Page { code: str }
+}
+
+/// The links into servers of this installation that a text shows openly.
+pub fn codes(public: str, text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    if !text.contains("/invite/") { return out }
+    for l in mark.parse(text).links(text, LINKS_MOST) {
+        if l.hidden || l.quiet || out.len() == MOST { continue }
+        if model.Invite.read(public, l.address) is .Code(code) && !out.contains(code) { out.push(code) }
+    }
+    out
+}
+
+pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
+    match m {
+        .Take { code } => {
+            if s.known.get_view(code) is .Some(k) && k.busy { return }
+            change(mut s, code) { mut k =>
+                k.busy = true
+                k.refused = .None
+            }
+            c.ask(.Invite(.Take { code: code.clone() }))
+        }
+        .Open(server) => c.open_server(server)
+        .Page { code } => c.visit(app.base.Place.Invite { code: code.clone() }.path())
+    }
+}
+
+pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
+    match news {
+        .Yes { command: .Invite(.Look { code }), reply: .Invite(.Card(card)) } => change(mut s, code) { mut k =>
+            k.card = .Some(card.clone())
+            k.refused = .None
+        }
+        .No { command: .Invite(.Look { code }), refusal } => change(mut s, code) { mut k =>
+            k.card = .None
+            k.refused = .Some(refusal.clone())
+        }
+        .Yes { command: .Invite(.Take { code }), .. } => change(mut s, code) { mut k => k.busy = false }
+        .No { command: .Invite(.Take { code }), refusal } => change(mut s, code) { mut k =>
+            k.busy = false
+            k.refused = .Some(refusal.clone())
+            if refusal is .Missing { k.card = .None }
+        }
+        .Yes { command: .Message(.Read { .. }), .. } | .Yes { command: .Message(.Send { .. }), .. } | .Event(.Message(.New { .. })) | .Event(.Message(.Edited(_))) | .Opened(_) | .Went | .Started => look(mut s, mut c)
+        _ => {}
+    }
+}
+
+fn change(mut s: State, code: str, how: (mut Known) -> ()) {
+    if !s.known.contains(code) { return }
+    let _ = s.known.modify(code, how)
+    s.rev += 1
+}
+
+/// Asks what is behind the links of the open conversation.
+fn look(mut s: State, mut c: app.base.Core) {
+    let .Some(room) = c.room else { return }
+    if s.room != .Some(room) {
+        s.room = .Some(room)
+        s.visit += 1
+    }
+    let wanted: Vec<str> = []
+    if c.histories.get_view(room) is .Some(h) {
+        for r in h.rows {
+            for code in codes(c.public, r.message.text) { if !(s.known.get_view(code) is .Some(k) && k.visit == s.visit) && !wanted.contains(code) { wanted.push(code.clone()) } }
+        }
+    }
+    for code in wanted {
+        let old = s.known.remove(code) ?? Known {}
+        s.known.insert(code.clone(), Known { visit: s.visit, ..old })
+        c.ask(.Invite(.Look { code: code.clone() }))
+    }
+}

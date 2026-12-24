@@ -152,3 +152,7 @@ pub const NOT_HERE: lang.Text = lang.Text { de: "Dieses Konto ist hier nicht meh
 
 /// The account of a browser that its notices are for.
 pub fn gets_pushes(l: model.Language, name: str) -> str { match l { .German => "$name, Push auf diesem Gerät", .English => "$name, push on this device" } }
+
+pub fn invited_to(l: model.Language, server: str) -> str {
+    match l { .German => "Du bist zu „$server“ eingeladen. Danach geht es dort weiter.", .English => "You are invited to “$server”. You go on there afterwards." }
+}
