@@ -84,3 +84,25 @@ test "the Tab key goes from the servers over the channels to the messages and th
     for name in order { if at < want.len() && name == want[at] { at += 1 } }
     assert at == want.len()
 }
+
+test "OPS-074 whoever meets an error of the server sees its digits and can copy them, but not for an ordinary refusal" {
+    let p = usual()
+    p.fake.breaks = .Some("5f0c2a9be1d47730")
+    p.type_into("Nachricht an #allgemein", "Hallo")
+    p.submit("Nachricht an #allgemein")
+    assert p.says("findet ihn unter der Kennung 5f0c2a9be1d47730.")
+    p.press("Kennung kopieren")
+    assert p.fake.done.any({ x => x is .Copy { text } && text == "5f0c2a9be1d47730" }) && p.says("Kopiert.") && !p.says("Kennung 5f")
+    let s = sample()
+    s.fake.me = .None
+    let out = visit("/", s)
+    out.type_into("E-Mail-Adresse", "mira@example.test")
+    out.type_into("Passwort", "correct horse")
+    out.fake.breaks = .Some("00c2a9be1d477301")
+    out.press("Anmelden")
+    assert out.says("unter der Kennung 00c2a9be1d477301.")
+    out.fake.door_no = .Some(.Bad { field: .Password, why: .Wrong })
+    out.app.s.core.toasts = []
+    out.press("Anmelden")
+    assert !out.says("Kennung")
+}

@@ -59,6 +59,7 @@ fn conversation(s: State, mut b: view.Build<Msg>) {
         room_tools(s, mut b)
     }
     line(mut b)
+    if c.shape is .Phone { airing(s, mut b) }
     notices(s, mut b)
     if !(c.veil(id) is .None) {
         b.part({ move x => Msg.Servers(move x) }) { mut b => app.servers.draw_veil(c, id, mut b) }
@@ -89,8 +90,11 @@ fn official(s: State, mut b: view.Build<Msg>) {
     b.part({ move x => Msg.Contact(move x) }) { mut b => app.contact.draw_official(s.contact, c, mut b) }
 }
 
+fn airing(s: State, mut b: view.Build<Msg>) { b.part({ move x => Msg.Calls(move x) }) { mut b => app.calls.draw_airing(s.core, mut b) } }
+
 /// The buttons in the header of a conversation, from left to right. Each opens or closes a side pane.
 fn room_tools(s: State, mut b: view.Build<Msg>) {
+    if !(s.core.shape is .Phone) { airing(s, mut b) }
     b.part({ move x => Msg.Messages(move x) }) { mut b => app.messages.draw_actions(s.messages, s.core, mut b) }
     // On a phone it stands under the list of channels, and here the name needs the room.
     if !(s.core.shape is .Phone) { b.part({ move x => Msg.Notify(move x) }) { mut b => app.notify.draw_inbox_button(s.core, mut b) } }

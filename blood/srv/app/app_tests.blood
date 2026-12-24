@@ -124,7 +124,7 @@ test "every subject counts its own tables, and no two share a name" {
     for t in tables() { assert seen.insert(t.subject.clone()) }
 }
 
-test "a command that breaks the server gives its person a number that the operator finds in the log" {
+test "OPS-074 a command that breaks the server gives its person a number that the operator finds in the log" {
     provide { std.sys.Clock.Test, srv.live.Dice, std.sys.MemFs, sql.sqlite.Memory, store.Single, jobs.Jobs.Inline } {
         let a = open()?
         let token = register(mut a, "anna")
@@ -140,6 +140,12 @@ test "a command that breaks the server gives its person a number that the operat
         assert refusal == .Broken && reference.len() == 16
         let lines = a.world.take_notes()
         assert lines.len() == 1 && lines[0].contains("\"id\":\"$reference\",\"command\":\"Message.Edit\"") && !lines[0].contains("private")
+        sql.exec_script("DROP TABLE accounts")?
+        let (status, body, _) = post(mut a, "/api/sign-in", "", std.json.encode(model.Account.SignIn { email: "anna@example.org", password: "private words" }))
+        let shown = std.json.decode<model.Failure>(body)?.reference
+        let more = a.world.take_notes()
+        assert status == 500 && shown.len() == 16 && shown != reference
+        assert more.len() == 1 && more[0].contains("\"id\":\"$shown\",\"request\":\"/api/sign-in\"") && !more[0].contains("private")
     }
 }
 
@@ -151,7 +157,7 @@ priv fn sent(folder: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoErr
     out
 }
 
-test "a mail goes out once its command is kept, in the language of its person" {
+test "OPS-135 a mail goes out as plain text once its command is kept, in the language of its person" {
     provide { std.sys.Clock.Test, srv.live.Dice, std.sys.MemFs, sql.sqlite.Memory, store.Single, jobs.Jobs.Inline } {
         let a = App.open(srv.live.Settings {})?
         let token = register(mut a, "anna")
@@ -168,6 +174,7 @@ test "a mail goes out once its command is kept, in the language of its person" {
         for _ in 0..3 { a.work_off() }
         let mails = sent("/mail")?
         assert mails.len() == 2
+        assert mails.all({ m => m.contains("Content-Type: text/plain; charset=utf-8") && !m.contains("html") })
         assert mails.any({ m => m.contains("To: <anna@example.org>") && m.contains("Subject: Titel\r\n") })
         assert mails.any({ m => m.contains("To: <bert@example.org>") && m.contains("Subject: Title\r\n") })
         assert sql"SELECT count(*) FROM mails".scalar<i64>()? == 0

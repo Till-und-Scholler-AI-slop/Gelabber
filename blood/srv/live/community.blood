@@ -13,6 +13,8 @@ pub struct Community {
     members: Map<model.Id<model.User>, Seat>
     /// Also of people who left, so that nobody gets rid of a timeout by coming back.
     timeouts: Map<model.Id<model.User>, i64>
+    /// An operator blocked it.
+    blocked: Option<model.Bar> = .None
 }
 
 pub struct Seat {
@@ -238,6 +240,7 @@ priv fn load(mut w: World) needs { sql.Db } fails { sql.Error } {
         let member = model.Member { user: m.user, joined_ms: m.joined_ms, roles, name: m.name.clone(), picture: m.picture, muted: m.muted, deafened: m.deafened }
         let _ = w.servers.modify(m.server, { mut c => seat(mut c, member, Marks { accepted_rules: m.accepted_rules, choosing: m.choosing, active_ms: m.active_ms }, false) })
     }
+    load_blocked(mut w)?
     for r in move sql"SELECT id, kind, name, server, parent, place, seen_by, used_by, topic, warning, starter, gallery, most, quality FROM rooms WHERE kind <> 'gone'".query_as<model.Room>()? { w.rooms.insert(r.id, move r) }
     for id in w.servers.keys() { w.judge(id) }
     w.touched = false

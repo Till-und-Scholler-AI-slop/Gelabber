@@ -67,12 +67,14 @@ pub fn start(w: srv.live.World, who: srv.live.Actor) -> model.Server.Start needs
     let rooms: Vec<model.Room> = []
     let boards: Vec<model.Board> = []
     let members: Vec<model.Server.Members> = []
+    let blocked: Vec<model.Server.Blocked> = []
     for s in servers {
         rooms.append_cloned(w.rooms_seen(who.user, s.id))
         if w.servers.get_view(s.id) is .Some(c) { boards.push(c.board.clone()) }
         members.push(w.members_seen(who.user, s.id))
+        if w.blocked(s.id) is .Some(bar) { blocked.push(model.Server.Blocked { server: s.id, bar }) }
     }
-    model.Server.Start { servers, rooms, boards, members, confirmed: srv.live.confirmed(who.user)? }
+    model.Server.Start { servers, rooms, boards, members, confirmed: srv.live.confirmed(who.user)?, blocked }
 }
 
 priv fn create(mut w: srv.live.World, who: srv.live.Actor, key: str, name: str, layout: Option<model.Layout>) -> model.Id<model.Server> needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {

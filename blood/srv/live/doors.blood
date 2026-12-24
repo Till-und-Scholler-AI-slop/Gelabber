@@ -22,6 +22,7 @@ pub fn blocked_words(server: model.Id<model.Server>) -> Vec<str> needs { sql.Db 
 pub fn check_entry(w: World, user: model.Id<model.User>, server: model.Id<model.Server>, link_admits: bool) -> rights.Entry needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
     let .Some(c) = w.servers.get_view(server) else { fail .Missing }
     let .Some(u) = w.people.get_view(user) else { fail .Missing }
+    if c.blocked.is_some() { fail .Missing }
     if c.board.safety.closed { fail .Denied(.ServerClosed) }
     if ban_of(server, user)? is .Some(b) { fail .Banned { reason: b.reason.clone() } }
     rights.Gate {

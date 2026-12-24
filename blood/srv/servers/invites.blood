@@ -120,7 +120,7 @@ priv fn look(w: srv.live.World, who: Option<srv.live.Actor>, code: str) -> model
     let .Some(r) = find_invite(code)? else { fail .Missing }
     let .Some(c) = w.servers.get_view(r.server) else { fail .Missing }
     let inside = match who { .Some(me) => c.members.contains(me.user), .None => false }
-    if !inside && !r.works(srv.live.now_ms()) { fail .Missing }
+    if !inside && (c.blocked.is_some() || !r.works(srv.live.now_ms())) { fail .Missing }
     model.Invite.Card {
         code: r.code.clone(), server: r.server, name: c.server.name.clone(), picture: c.server.picture, members: people_in(c), ends_ms: r.ends_ms
         about: c.server.about.clone(), banner: c.server.banner, accent: c.server.accent, asks: c.server.asks && !admits_directly(w, r), question: c.server.question.clone(), must_answer: c.server.must_answer
@@ -180,8 +180,8 @@ priv fn working(server: model.Id<model.Server>) -> Vec<InviteRow> needs { sql.Db
 }
 
 /// Whether somebody could join a server with this code.
-pub fn invite_works(code: str) -> bool needs { sql.Db, std.sys.Clock } fails { sql.Error } {
-    find_invite(code)? is .Some(r) && r.works(srv.live.now_ms())
+pub fn invite_works(w: srv.live.World, code: str) -> bool needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    find_invite(code)? is .Some(r) && r.works(srv.live.now_ms()) && w.blocked(r.server) is .None
 }
 
 priv fn find_invite(code: str) -> Option<InviteRow> needs { sql.Db } fails { sql.Error } {

@@ -139,6 +139,8 @@ pub struct Core {
     operator: Option<model.Operator.Start> = .None
     servers: Vec<model.Server> = []
     rooms: Vec<model.Room> = []
+    /// Servers that the operators blocked. They have no channels here.
+    blocked: Map<model.Id<model.Server>, model.Bar> = Map.new()
     /// The address of the installation. Links to its servers and channels start with it.
     public: str = ""
     /// The same before the server said so: where the page came from, or what the desktop program is set to.
@@ -182,6 +184,8 @@ pub struct Core {
     ended: Option<model.Account.End> = .None
     place: Place = .Start
     side: Option<Side> = .None
+    /// What the list on the page is searched for. The entries of the list keep it.
+    find: str = ""
     /// What stood behind `#` in the address. For a `Door` it is the secret of the link.
     mark: str = ""
     /// The page under the settings.
@@ -235,6 +239,7 @@ pub fn Core.new(b: Begin) -> Core {
     let at = Address.of(b.path)
     c.place = at.place.clone()
     c.side = at.side
+    c.find = at.find
     c.mark = at.mark.clone()
     c.point(at.mark, .None)
     if at.message is .Some(id) && at.place.room() is .Some(room) { c.aim = .Some(.At { room, id }) }
@@ -383,6 +388,7 @@ pub fn Core.input(mut c: Core, now: i64, move i: Input) {
         .Text { text } => c.link.text(now, text, mut c.fx, mut heard)
         .Closed => c.link.closed(now, mut c.fx)
         .Http { tag, status, body } => {
+            if status == 500 && (try std.json.decode<model.Failure>(body)) is .Ok(f) { c.failed(f.reference) }
             c.news.push(.Http { tag: move tag, status, body: move body })
         }
         .Timer { tag } => {
@@ -473,6 +479,7 @@ fn Core.take(mut c: Core, move h: Heard) {
             if reply is .Notify(.Counted(u)) { c.note_unread(u) }
             c.news.push(.Yes { command: move command, reply: move reply })
         }
+        .Failed { reference } => c.failed(reference)
         .No { command, refusal } => c.news.push(.No { command: move command, refusal: move refusal })
         .SignedOut { why } => {
             c.ended = why
@@ -489,6 +496,7 @@ pub fn Core.forget(mut c: Core) {
     c.servers = []
     c.rooms = []
     c.realms = Map.new()
+    c.blocked = Map.new()
     c.histories = Map.new()
     c.calls = Calls {}
     c.viewed_as = .None
@@ -528,6 +536,8 @@ fn Core.begin(mut c: Core, move s: model.Start) {
     c.unread = Map.new()
     for u in s.notify.unread { c.note_unread(u) }
     c.notice = notice.Settings { choices: s.notify.choices.clone(), usual: s.notify.usual.clone(), prefs: s.notify.prefs }
+    c.blocked = Map.new()
+    for b in s.servers.blocked { c.blocked.insert(b.server, b.bar.clone()) }
     c.push_key = s.notify.push.clone()
     c.realms = Map.new()
     for i in 0..std.num.min(s.servers.boards.len(), s.servers.members.len()) {
@@ -570,6 +580,7 @@ fn Core.apply(mut c: Core, e: model.Event) {
             c.servers.retain { s => s.id != id }
             c.rooms.retain { r => r.server != .Some(id) }
             let _ = c.realms.remove(id)
+            let _ = c.blocked.remove(id)
             if c.place.server() == .Some(id) || c.server == .Some(id) { c.turn(.Start) }
         }
         .Server(.Room(r)) => c.put_room(r)
@@ -583,6 +594,17 @@ fn Core.apply(mut c: Core, e: model.Event) {
                 if c.place.is_settings() && c.behind is .Room { server, .. } { c.behind = .Server(server) }
                 if c.place.room() == .Some(id) && c.server is .Some(s) { c.turn(.Server(s)) }
             }
+        }
+        .Server(.Blocked { server, bar }) => {
+            match bar {
+                .Some(b) => {
+                    c.blocked.insert(server, b.clone())
+                    // What was open there is shut, so its page says why.
+                    if c.server == .Some(server) && c.place.room() is .Some(_) { c.turn(.Server(server)) }
+                }
+                .None => { let _ = c.blocked.remove(server) }
+            }
+            c.rev += 1
         }
         .Server(.Arrived { server, member, user }) => {
             c.meet(user)

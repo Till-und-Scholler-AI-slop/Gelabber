@@ -221,8 +221,20 @@ pub enum Server.Event {
     Holds { server: Id<Server>, holds: Vec<Hold> }
     /// On another device of this person.
     Confirmed(Confirmed)
+    /// An operator blocked it, or lifted the block.
+    Blocked { server: Id<Server>, bar: Option<Bar> }
 }
+
+@derive(Eq, Show, std.Json)
+pub struct Server.Blocked { server: Id<Server>, bar: Bar }
 
 /// The people themselves are in `Account.Start`.
 @derive(Eq, Show, std.Json)
-pub struct Server.Start { servers: Vec<Server>, rooms: Vec<Room>, boards: Vec<Board> = [], members: Vec<Server.Members> = [], confirmed: Vec<Confirmed> = [] }
+pub struct Server.Start {
+    servers: Vec<Server>
+    rooms: Vec<Room>
+    boards: Vec<Board> = []
+    members: Vec<Server.Members> = []
+    confirmed: Vec<Confirmed> = []
+    blocked: Vec<Server.Blocked> = []
+}

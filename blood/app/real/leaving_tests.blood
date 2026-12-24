@@ -77,9 +77,8 @@ test "half ACC-116 ACC-111 without its messages an account takes them along" {
 
 test "ACC-122 ACC-123 ACC-124 an account that nobody uses gets two mails, goes, and its server has a new owner" {
     provide { World } {
-        let s = settings()
-        s.accounts.unused_days = 365
-        let t = Town.open(move s)?
+        let t = Town.open(settings())?
+        t.server.world.set(.UnusedDays, "365")?
         advance(NOW)
         let (a, b) = t.two()?
         t.load(a, "/")
@@ -114,9 +113,8 @@ test "ACC-122 ACC-123 ACC-124 an account that nobody uses gets two mails, goes, 
 
 test "ACC-122 ACC-123 using the account once keeps it" {
     provide { World } {
-        let s = settings()
-        s.accounts.unused_days = 365
-        let t = Town.open(move s)?
+        let t = Town.open(settings())?
+        t.server.world.set(.UnusedDays, "365")?
         advance(NOW)
         let a = t.visit(browser("/"))
         t.join(a, "Anna")?
