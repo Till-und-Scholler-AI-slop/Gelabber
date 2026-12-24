@@ -24,6 +24,8 @@ pub struct Case {
     question: u64
     yes: bool
     closed: bool
+    /// A post that a moderator closed.
+    shut: bool
 }
 
 @derive(Eq, Show)
@@ -66,7 +68,7 @@ priv fn draw_case(mut t: std.Tape) -> Case {
         roles, has_rules: t.pick(5) == 0, wait_ms: if t.pick(4) == 0 { 10 } else { 0 }, kind: kinds[t.pick(5)]
         seen_open: t.pick(2) == 0, used_open: t.pick(2) == 0, seen_roles: draw_numbers(mut t, 15, 6)
         used_roles: draw_numbers(mut t, 15, 6), seen_people: draw_numbers(mut t, 1, 4), used_people: draw_numbers(mut t, 1, 4)
-        away: t.pick(6) == 0, question: t.pick(QUESTIONS), yes: t.pick(2) == 0, closed: t.pick(20) == 0
+        away: t.pick(6) == 0, question: t.pick(QUESTIONS), yes: t.pick(2) == 0, closed: t.pick(20) == 0, shut: t.pick(4) == 0
     }
 }
 
@@ -144,7 +146,8 @@ priv fn Case.plain(c: Case) -> str {
         0 => ""
         1 => {
             if c.kind == .Forum || c.kind == .Category { return "WrongRoom" }
-            c.may_write()
+            let no = c.may_write()
+            if no.is_empty() && c.kind == .Post && c.shut { "PostClosed" } else { no }
         }
         2 => {
             if c.kind != .Forum { return "WrongRoom" }
@@ -207,7 +210,7 @@ priv fn Case.real(c: Case) -> str {
         kind: c.kind, seen_by: c.list(s, c.seen_open, c.seen_roles, c.seen_people)
         used_by: c.list(s, c.used_open, c.used_roles, c.used_people), away: c.away
     }
-    let a = m.access(room)
+    let a = Access { closed: c.kind == .Post && c.shut, ..m.access(room) }
     if c.question == 10 { return short(try a.check_speaks(NOW)) }
     let action: Action = match c.question {
         0 => .See
@@ -249,7 +252,7 @@ test "the random servers give every answer now and then" {
         true
     }
     let wanted: Vec<str> = [
-        "", "missing", "Lacks", "TimedOut", "Rules", "Waiting", "NotListed", "WrongRoom", "NotYours", "AwayRoom", "Muted"
+        "", "missing", "Lacks", "TimedOut", "Rules", "Waiting", "NotListed", "WrongRoom", "NotYours", "AwayRoom", "Muted", "PostClosed"
         "ServerClosed", "Oneself", "TheOwner", "Bot", "Rank"
     ]
     for w in wanted { assert (seen.lookup(w) ?? 0) >= 5 }

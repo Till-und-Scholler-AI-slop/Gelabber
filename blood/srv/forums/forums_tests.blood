@@ -1,0 +1,302 @@
+namespace srv.forums
+
+/// Whatever a person or the clock does in these tests.
+priv enum Deed { Post(model.Post.Command), Say(model.Message.Command), Manage(model.Server.Command), Forget }
+
+/// Runs a command as the server does: all of it or nothing.
+priv fn run(mut s: srv.live.Stage, who: srv.live.Actor, deed: Deed) -> srv.live.Answer needs { sql.Db, std.sys.Clock } fails { model.Refusal } {
+    s.world.act<srv.live.Answer>(.None) { mut w =>
+        match deed {
+            .Post(c) => handle(mut w, who, c.clone())?
+            .Say(c) => srv.messages.handle(mut w, who, c.clone())?
+            .Manage(c) => srv.servers.handle(mut w, who, c.clone())?
+            .Forget => {
+                for _ in 0..3 { let _ = srv.post.forget(mut w, who.user, false)? }
+                .Yes(.Done)
+            }
+        }
+    } catch {
+        sql.Error.Connection | sql.Error.Busy | sql.Error.Timeout | sql.Error.UniqueViolation | sql.Error.ForeignKeyViolation | sql.Error.Constraint
+        | sql.Error.Syntax { .. } | sql.Error.NotFound | sql.Error.Decode | sql.Error.Transaction | sql.Error.MigrationMismatch { .. }
+        | sql.Error.Usage | sql.Error.Internal => fail model.Refusal.Broken
+        no => fail no
+    }
+}
+
+priv fn ask(mut s: srv.live.Stage, who: srv.live.Actor, cmd: model.Post.Command) -> srv.live.Answer needs { sql.Db, std.sys.Clock } fails { model.Refusal } { run(mut s, who, .Post(cmd.clone()))? }
+priv fn say(mut s: srv.live.Stage, who: srv.live.Actor, cmd: model.Message.Command) -> srv.live.Answer needs { sql.Db, std.sys.Clock } fails { model.Refusal } { run(mut s, who, .Say(cmd.clone()))? }
+priv fn manage(mut s: srv.live.Stage, who: srv.live.Actor, room: model.Id<model.Room>, c: model.Room.Change) -> srv.live.Answer needs { sql.Db, std.sys.Clock } fails { model.Refusal } { run(mut s, who, .Manage(.ChangeRoom { room, changes: [c.clone()] }))? }
+
+priv fn stage() -> srv.live.Stage needs { sql.Db, sql.sqlite.Sqlite, std.sys.Clock, std.sys.Random } fails { sql.Error, store.Mismatch } { srv.live.Stage.open([srv.post.tables(), srv.links.tables(), srv.notify.tables()])? }
+
+/// A forum with the tags 1 "Frage" and 2 "Fertig".
+priv fn a_forum(mut s: srv.live.Stage, gallery: bool) -> model.Id<model.Room> needs { sql.Db, std.sys.Clock } fails { model.Refusal } {
+    let till = s.till.clone()
+    let server = s.server
+    let .Yes(.Server(.Added(id))) = run(mut s, till, .Manage(.AddRoom { key: "f$gallery", server, kind: .Forum, name: "board$gallery", parent: .None, gallery }))? else { fail .Broken }
+    for name in ["Frage", "Fertig"] { let _ = manage(mut s, till, id, .Tag(model.Tag { n: 0, name: name.clone() }))? }
+    id
+}
+
+priv fn asks(forum: model.Id<model.Room>, title: str, tags: Vec<i64>) -> model.Post.Command { .Open { key: title.clone(), forum, title: title.clone(), text: "About $title", tags: tags.clone() } }
+
+priv fn opened(mut s: srv.live.Stage, who: srv.live.Actor, forum: model.Id<model.Room>, title: str, tags: Vec<i64>) -> model.Post needs { sql.Db, std.sys.Clock } fails { model.Refusal } {
+    let .Yes(.Post(.Opened { post, .. })) = ask(mut s, who, asks(forum, title, tags))? else { fail .Broken }
+    post
+}
+
+priv fn listed(mut s: srv.live.Stage, who: srv.live.Actor, forum: model.Id<model.Room>, sort: model.Post.Sort, tags: Vec<i64>) -> Vec<str> needs { sql.Db, std.sys.Clock } fails { model.Refusal } {
+    let .Yes(.Post(.Page { posts, .. })) = ask(mut s, who, .Read { forum, sort, tags: tags.clone() })? else { fail .Broken }
+    let out: Vec<str> = []
+    for p in posts { out.push(p.title.clone()) }
+    out
+}
+
+priv fn post_of(mut s: srv.live.Stage, who: srv.live.Actor, room: model.Id<model.Room>) -> model.Post needs { sql.Db, std.sys.Clock } fails { model.Refusal } {
+    let .Yes(.Post(.Page { posts, .. })) = ask(mut s, who, .Know { posts: [room] })? else { fail .Broken }
+    if posts.is_empty() { fail .Missing }
+    posts[0].clone()
+}
+
+priv fn reply(mut s: srv.live.Stage, who: srv.live.Actor, room: model.Id<model.Room>, text: str) -> model.Message needs { sql.Db, std.sys.Clock } fails { model.Refusal } {
+    let .Yes(.Message(.Sent { message, .. })) = say(mut s, who, .Send { key: text.clone(), room, text: text.clone() })? else { fail .Broken }
+    message
+}
+
+test "MSG-182 a post needs a title and a text or a file, whoever may write opens it, and one key opens it once" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let (till, rafi, eva) = (s.till.clone(), s.rafi.clone(), s.eva.clone())
+        let forum = a_forum(mut s, false)?
+        let _ = s.heard(rafi)?
+        for (title, text, field, why) in [(" ", "x", model.Field.Title, model.Why.Empty), ("x".repeat(101), "x", .Title, .Long), ("a", " ", .Text, .Empty)] {
+            assert (try ask(mut s, till, .Open { key: "bad", forum, title: title.clone(), text: text.clone() })) == .Err(.Bad { field, why })
+        }
+        assert (try ask(mut s, eva, asks(forum, "a", []))) == .Err(.Missing)
+        let room = s.text
+        assert (try ask(mut s, till, .Open { key: "bad", forum: room, title: "a", text: "x" })) == .Err(.Denied(.WrongRoom))
+        assert listed(mut s, till, forum, .Active, [])? == []
+        let p = opened(mut s, till, forum, " Which tent? ", [2, 1])?
+        assert p.title == "Which tent?" && p.text == "About Which tent?" && p.tags == [1, 2] && p.replies == 0 && p.first.is_some() && !p.closed
+        assert opened(mut s, till, forum, " Which tent? ", [])?.room == p.room && listed(mut s, rafi, forum, .Active, [])? == ["Which tent?"]
+        // Its place in the list comes before the message, so that a client knows where that belongs.
+        let got = s.heard(rafi)?.filter({ e => e is .Post(_) | .Message(_) })
+        assert got.len() == 2 && got[0] == .Post(.Post(p.clone())) && got[1] is .Message(.New { message, .. }) && message.room == p.room
+    }
+}
+
+test "MSG-183 posts stand in the order of the last message or of their age, the pinned ones first, and pages follow each other" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let (till, rafi) = (s.till.clone(), s.rafi.clone())
+        let forum = a_forum(mut s, false)?
+        let rooms: Vec<model.Id<model.Room>> = []
+        for name in ["one", "two", "three"] {
+            rooms.push(opened(mut s, till, forum, name, [])?.room)
+            std.sys.Clock.Test.advance(std.time.nanos(1_000_000_000))
+        }
+        assert listed(mut s, rafi, forum, .Active, [])? == ["three", "two", "one"]
+        let _ = reply(mut s, rafi, rooms[0], "hello")?
+        assert listed(mut s, rafi, forum, .Active, [])? == ["one", "three", "two"] && listed(mut s, rafi, forum, .Newest, [])? == ["three", "two", "one"]
+        assert post_of(mut s, till, rooms[0])?.replies == 1
+        let _ = ask(mut s, till, .Change { post: rooms[1], change: .Pinned(true) })?
+        assert listed(mut s, rafi, forum, .Newest, [])? == ["two", "three", "one"]
+        for i in 0..model.POSTS_PAGE { let _ = ask(mut s, if i < 15 { till } else { rafi }, asks(forum, "n$i", []))? }
+        let .Yes(.Post(.Page { posts, more, .. })) = ask(mut s, rafi, .Read { forum, sort: .Newest })? else { assert false }
+        assert posts.len() == model.POSTS_PAGE + 1 && more
+        let .Yes(.Post(.Page { posts: rest, more: again, .. })) = ask(mut s, rafi, .Read { forum, sort: .Newest, after: .Some(posts[posts.len() - 1].edge(.Newest)) })? else { assert false }
+        assert rest.len() == 2 && rest[0].title == "three" && rest[1].title == "one" && !again
+    }
+}
+
+test "MSG-184 a forum shows the posts with any of the chosen tags" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let till = s.till.clone()
+        let forum = a_forum(mut s, false)?
+        for (name, tags) in [("none", Vec<i64>.new()), ("one", [1i64].to_vec()), ("two", [2i64].to_vec()), ("both", [1i64, 2].to_vec())] { let _ = opened(mut s, till, forum, name, tags)? }
+        assert listed(mut s, till, forum, .Newest, [1])? == ["both", "one"] && listed(mut s, till, forum, .Newest, [1, 2])? == ["both", "two", "one"]
+        assert (try ask(mut s, till, asks(forum, "bad", [7]))) == .Err(.Bad { field: .Tags, why: .Wrong })
+    }
+}
+
+test "MSG-185 replies are messages, and the post tells how many there are" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let (till, rafi) = (s.till.clone(), s.rafi.clone())
+        let forum = a_forum(mut s, false)?
+        let p = opened(mut s, till, forum, "tent", [])?
+        let m = reply(mut s, rafi, p.room, "the red one")?
+        let _ = say(mut s, till, .React { id: m.id, emoji: "👍" })?
+        let .Yes(.Message(.Page { messages, .. })) = say(mut s, till, .Read { room: p.room, part: .Newest })? else { assert false }
+        assert messages.len() == 2 && messages[1].text == "the red one" && messages[1].reactions.len() == 1
+        assert post_of(mut s, rafi, p.room)?.replies == 1
+        // The author takes back what they asked. Title and replies stay.
+        let _ = say(mut s, till, .Delete { id: messages[0].id })?
+        let left = post_of(mut s, rafi, p.room)?
+        assert left.first.is_none() && left.text == "" && left.title == "tent" && left.replies == 1
+    }
+}
+
+test "MSG-186 whoever opens a post or replies follows it, until they stop, and only then its replies count as new" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let (till, rafi) = (s.till.clone(), s.rafi.clone())
+        let forum = a_forum(mut s, false)?
+        let room = opened(mut s, till, forum, "tent", [])?.room
+        assert start(s.world, till)?.follows.len() == 1 && start(s.world, rafi)?.follows.is_empty()
+        assert srv.notify.start(s.world, rafi)?.unread.is_empty()
+        let _ = reply(mut s, rafi, room, "a")?
+        assert srv.notify.start(s.world, till)?.unread.any({ u => u.room == room && u.count == 1 })
+        assert start(s.world, rafi)?.follows.len() == 1
+        let _ = s.heard(rafi)?
+        let _ = ask(mut s, rafi, .Follow { post: room, on: false })?
+        assert s.heard(rafi)?.any({ e => e is .Post(.Follows { on: false, .. }) }) && start(s.world, rafi)?.follows.is_empty()
+        // A reply does not bring back what somebody ended.
+        let _ = reply(mut s, rafi, room, "b")?
+        let _ = reply(mut s, till, room, "c")?
+        assert start(s.world, rafi)?.follows.is_empty()
+        let _ = ask(mut s, rafi, .Follow { post: room, on: true })?
+        assert start(s.world, rafi)?.follows.len() == 1 && srv.notify.start(s.world, rafi)?.unread.is_empty()
+        // A quiet post wakes with the next reply.
+        std.sys.Clock.Test.advance(std.time.nanos(((model.QUIET_MS + 1000) * 1_000_000).to_u64()))
+        assert start(s.world, rafi)?.follows.is_empty()
+        let _ = s.heard(rafi)?
+        let _ = reply(mut s, till, room, "d")?
+        let got = s.heard(rafi)?.filter({ e => e is .Post(_) | .Message(_) })
+        assert got.len() == 2 && got[0] is .Post(.Follows { on: true, .. }) && got[1] is .Message(_)
+        assert start(s.world, rafi)?.follows.len() == 1
+    }
+}
+
+test "MSG-187 the author renames a post and changes its tags, a moderator only the tags" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let (till, rafi) = (s.till.clone(), s.rafi.clone())
+        let forum = a_forum(mut s, false)?
+        let room = opened(mut s, rafi, forum, "tent", [])?.room
+        let own = opened(mut s, till, forum, "stove", [])?.room
+        let _ = s.heard(till)?
+        let _ = ask(mut s, rafi, .Change { post: room, change: .Title(" big tent ") })?
+        assert s.heard(till)?.any({ e => e is .Post(.Post(p)) && p.title == "big tent" })
+        assert (try ask(mut s, till, .Change { post: room, change: .Title("x") })) == .Err(.Denied(.NotYours))
+        let _ = ask(mut s, till, .Change { post: room, change: .Tags([2]) })?
+        let _ = ask(mut s, rafi, .Change { post: room, change: .Tags([1]) })?
+        assert post_of(mut s, till, room)?.tags == [1]
+        assert (try ask(mut s, rafi, .Change { post: own, change: .Tags([1]) })) == .Err(.Denied(.Lacks(.ManageMessages)))
+    }
+}
+
+test "MSG-188 whoever may pin puts posts on top, the last one first and fifty at most" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let (till, rafi) = (s.till.clone(), s.rafi.clone())
+        let forum = a_forum(mut s, false)?
+        let rooms: Vec<model.Id<model.Room>> = []
+        for i in 0..model.POST_PINS_MOST + 1 {
+            rooms.push(opened(mut s, till, forum, "p$i", [])?.room)
+            // Nobody writes so many messages at once.
+            std.sys.Clock.Test.advance(std.time.nanos(10_000_000_000))
+        }
+        assert (try ask(mut s, rafi, .Change { post: rooms[0], change: .Pinned(true) })) == .Err(.Denied(.Lacks(.PinMessages)))
+        for i in 0..model.POST_PINS_MOST { let _ = ask(mut s, till, .Change { post: rooms[i], change: .Pinned(true) })? }
+        assert (try ask(mut s, till, .Change { post: rooms[50], change: .Pinned(true) })) == .Err(.Denied(.TooMany))
+        let names = listed(mut s, rafi, forum, .Active, [])?
+        assert names[0] == "p49" && names[49] == "p0" && names[50] == "p50"
+        let _ = ask(mut s, till, .Change { post: rooms[49], change: .Pinned(false) })?
+        assert listed(mut s, rafi, forum, .Active, [])?[0] == "p48"
+    }
+}
+
+test "MSG-189 a closed post takes no replies until a moderator opens it, and the rest goes on" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let (till, rafi) = (s.till.clone(), s.rafi.clone())
+        let forum = a_forum(mut s, false)?
+        let p = opened(mut s, rafi, forum, "tent", [])?
+        let first = p.first ?? model.Id<model.Message> { n: 0 }
+        assert (try ask(mut s, rafi, .Change { post: p.room, change: .Closed(true) })) == .Err(.Denied(.Lacks(.ManageMessages)))
+        let _ = ask(mut s, till, .Change { post: p.room, change: .Closed(true) })?
+        assert post_of(mut s, rafi, p.room)?.closed
+        for who in [till.clone(), rafi.clone()] { assert (try reply(mut s, who, p.room, "x")) == .Err(.Denied(.PostClosed)) }
+        let _ = say(mut s, till, .React { id: first, emoji: "👍" })?
+        let _ = say(mut s, rafi, .Edit { id: first, text: "better" })?
+        assert post_of(mut s, rafi, p.room)?.text == "better"
+        let _ = ask(mut s, till, .Change { post: p.room, change: .Closed(false) })?
+        let _ = reply(mut s, rafi, p.room, "y")?
+    }
+}
+
+test "MSG-190 a moderator deletes a post with its replies and the log keeps its title" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let (till, rafi) = (s.till.clone(), s.rafi.clone())
+        let forum = a_forum(mut s, false)?
+        let room = opened(mut s, rafi, forum, "tent", [])?.room
+        assert (try ask(mut s, rafi, .Delete { post: room })) == .Err(.Denied(.Lacks(.ManageMessages)))
+        let _ = s.heard(rafi)?
+        let _ = ask(mut s, till, .Delete { post: room })?
+        assert s.heard(rafi)?.contains(.Post(.Gone { forum, post: room })) && listed(mut s, rafi, forum, .Active, [])? == []
+        assert (try say(mut s, rafi, .Read { room, part: .Newest })) == .Err(.Missing)
+        let server = s.server
+        let .Yes(.Audit(.Page { entries, .. })) = srv.live.read_log(s.world, till, .Read { server, by: .None, kind: .Some(.Rooms), before: .None })? else { assert false }
+        assert entries.any({ e => e.action is .PostDeleted && e.name == "tent" && e.user == .Some(rafi.user) })
+        // What somebody who was banned wrote goes, and with it a post in which nothing else stands.
+        let gone = opened(mut s, rafi, forum, "alone", [])?.room
+        let kept = opened(mut s, rafi, forum, "answered", [])?.room
+        let _ = reply(mut s, till, kept, "yes")?
+        let _ = run(mut s, rafi, .Forget)?
+        assert !s.world.rooms.contains(gone) && listed(mut s, till, forum, .Active, [])? == ["answered"]
+    }
+}
+
+test "MSG-192 a post of a media channel begins with a file and goes from the list with its last one" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let (till, rafi) = (s.till.clone(), s.rafi.clone())
+        let forum = a_forum(mut s, true)?
+        assert (try ask(mut s, till, .Open { key: "a", forum, title: "", text: "x" })) == .Err(.Bad { field: .Files, why: .Empty })
+        let file: model.Id<model.File> = s.world.new_id()
+        store.add_file(model.File { id: file, name: "a.png", mime: "image/png", size: 5, width: 4, height: 3 }, till.user, srv.live.now_ms())?
+        let .Yes(.Post(.Opened { post, .. })) = ask(mut s, till, .Open { key: "a", forum, title: " ", text: "", files: [file] })? else { assert false }
+        assert post.title == "" && post.files.len() == 1 && post.files[0].id == file && listed(mut s, rafi, forum, .Active, [])? == [""]
+        let _ = say(mut s, till, .Delete { id: post.first ?? model.Id<model.Message> { n: 0 } })?
+        assert listed(mut s, rafi, forum, .Active, [])? == []
+    }
+}
+
+test "SRV-048 a forum can ask for a tag, which counts as soon as it has one" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let (till, rafi) = (s.till.clone(), s.rafi.clone())
+        let forum = a_forum(mut s, false)?
+        let _ = manage(mut s, till, forum, .MustTag(true))?
+        assert (try ask(mut s, rafi, asks(forum, "a", []))) == .Err(.Bad { field: .Tags, why: .Empty })
+        let _ = opened(mut s, rafi, forum, "b", [1])?
+        for n in [1i64, 2] { let _ = manage(mut s, till, forum, .DropTag(n))? }
+        let _ = opened(mut s, rafi, forum, "c", [])?
+        let room = s.text
+        assert (try manage(mut s, till, room, .MustTag(true))) == .Err(.Bad { field: .Room, why: .Wrong })
+        assert (try manage(mut s, rafi, forum, .MustTag(false))) is .Err(.Denied(_))
+    }
+}
+
+test "SRV-049 a forum has twenty tags with names of their own, and a deleted one leaves its posts" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let (till, rafi) = (s.till.clone(), s.rafi.clone())
+        let forum = a_forum(mut s, false)?
+        assert (try manage(mut s, till, forum, .Tag(model.Tag { n: 0, name: "FRAGE" }))) == .Err(.Bad { field: .Name, why: .Taken })
+        assert (try manage(mut s, till, forum, .Tag(model.Tag { n: 0, name: "x".repeat(33) }))) == .Err(.Bad { field: .Name, why: .Long })
+        assert (try manage(mut s, till, forum, .Tag(model.Tag { n: 9, name: "x" }))) == .Err(.Missing)
+        assert (try manage(mut s, rafi, forum, .Tag(model.Tag { n: 0, name: "x" }))) is .Err(.Denied(_))
+        let p = opened(mut s, rafi, forum, "tent", [1, 2])?
+        let _ = s.heard(rafi)?
+        let _ = manage(mut s, till, forum, .Tag(model.Tag { n: 1, name: "Question", emoji: "❓" }))?
+        assert s.heard(rafi)?.any({ e => e is .Server(.Room(r)) && r.tags.all[0] == model.Tag { n: 1, name: "Question", emoji: "❓" } })
+        let _ = manage(mut s, till, forum, .DropTag(1))?
+        assert post_of(mut s, rafi, p.room)?.tags == [2]
+        for i in 0..19 { let _ = manage(mut s, till, forum, .Tag(model.Tag { n: 0, name: "t$i" }))? }
+        assert (try manage(mut s, till, forum, .Tag(model.Tag { n: 0, name: "more" }))) == .Err(.Denied(.TooMany))
+    }
+}
