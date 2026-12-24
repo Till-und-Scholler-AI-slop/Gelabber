@@ -163,7 +163,7 @@ test "MSG-204 behind other windows the system shows one notice for a conversatio
     says(mut p, photos, mira, "Bild", .None)
     p.wait(400)
     assert banners(p).len() == 3 && banners(p)[2].percent == 0
-    p.fake.stand(s.rafi, plans, p.fake.messages[p.fake.messages.len() - 1].id)
+    p.fake.stand(s.rafi, plans, model.Id<model.Message> { n: std.i64.MAX })
     p.settle()
     assert std.text.join(hidden(p), " ") == both[0].tag
     p.tell(.Visit { path: banners(p)[2].path.clone() })
