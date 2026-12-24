@@ -287,20 +287,25 @@ test "SRV-226 a bot reads the pinned messages, and with the right to it pins and
     }
 }
 
-test "a bot writes into a post whose id it knows and not into the forum itself, and hears when the post is closed" {
+test "SRV-227 a bot writes into a post whose id it knows and not into the forum itself, and hears when the post is closed" {
     provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
         let s = stage()?
         let server = s.server
         let b = robot(mut s, "Wetter")?
+        let owner = s.till.user
         let forum: model.Id<model.Room> = s.world.new_id()
         let post: model.Id<model.Room> = s.world.new_id()
         s.world.act<()>(.None) { mut w =>
             w.put_room(model.Room { id: forum, kind: .Forum, name: "ideas", server: .Some(server), place: 3 })?
             w.put_room(model.Room { id: post, kind: .Post, name: "Snow", server: .Some(server), parent: .Some(forum) })?
+            w.put_thread(srv.live.Thread { room: post, author: owner, active_ms: 0 })?
         }?
         assert send(mut s, b, .Post, "/api/channels/${post.n}/messages", "{\"content\":\"Soon\"}").status == 201 && get(mut s, b, "/api/channels/${post.n}/messages").has("Soon")
         assert send(mut s, b, .Post, "/api/channels/${forum.n}/messages", "{\"content\":\"Soon\"}").status == 403
-        assert refused(srv.live.Request { method: .Post, path: "/api/channels/7/messages" }, .Denied(.PostClosed), "") is .Json { status: 409, body, .. } && body.contains("\"error\":\"post_closed\"")
+        assert !get(mut s, b, "/api/servers/${server.n}").has("Snow")
+        s.world.act<()>(.None) { mut w => w.put_thread(srv.live.Thread { room: post, author: owner, active_ms: 0, closed: true })? }?
+        let no = send(mut s, b, .Post, "/api/channels/${post.n}/messages", "{\"content\":\"Late\"}")
+        assert no.status == 409 && no.has("\"error\":\"post_closed\"")
     }
 }
 

@@ -41,6 +41,8 @@ pub struct Layout.Room {
     /// None is everyone. A list with nobody on it leaves the owner and the administrators.
     seen_by: Option<Vec<u64>> = .None
     used_by: Option<Vec<u64>> = .None
+    /// Of a forum.
+    tags: Tags = Tags {}
 }
 
 /// One text and one voice channel, each in a category.
