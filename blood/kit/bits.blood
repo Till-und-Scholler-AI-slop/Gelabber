@@ -96,9 +96,10 @@ pub fn dot<Msg: std.Storable>(mut b: view.Build<Msg>, on: bool) {
 
 pub fn live<Msg: std.Storable>(mut b: view.Build<Msg>) { b.words(.Para, "live", say(b, lang.kit.LIVE)) }
 
-/// A small fact. `Chip.off` is the name of the button that removes it: "Rolle Moderator entfernen".
-pub fn chip<Msg: std.Storable>(mut b: view.Build<Msg>, label: str) { b.words(.Para, "chip", label) }
+/// A small fact about what stands beside it. A box and no paragraph, because those give way in a narrow row and break.
+pub fn chip<Msg: std.Storable>(mut b: view.Build<Msg>, label: str) { b.el(.Row, "chip") { mut b => b.run(label) } }
 
+/// A small fact with a button that removes it. `off` is the name of that button: "Rolle Moderator entfernen".
 pub fn chip_off<Msg: std.Storable>(mut b: view.Build<Msg>, label: str, off: str, move msg: Msg) {
     let on = b.on(.Press, move msg)
     b.enter(view.Node { kind: .Row, look: "chip-off", key: view.key_of(label) })

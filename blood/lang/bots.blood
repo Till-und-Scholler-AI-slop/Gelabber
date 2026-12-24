@@ -37,6 +37,7 @@ pub const COPY_ADDRESS: lang.Text = lang.Text { de: "Adresse kopieren", en: "Cop
 pub const DELETE_BOT_TEXT: lang.Text = lang.Text { de: "Das Token gilt sofort nicht mehr. Die Nachrichten des Bots bleiben stehen.", en: "The token stops working at once. The bot's messages stay." }
 pub const DELETE_HOOK_TEXT: lang.Text = lang.Text { de: "Die Adresse gilt sofort nicht mehr. Die Nachrichten des Webhooks bleiben stehen.", en: "The address stops working at once. The webhook's messages stay." }
 pub const CALLS: lang.Text = lang.Text { de: "Erwähnungen erlauben", en: "Allow mentions" }
+pub const MAY_CALL: lang.Text = lang.Text { de: "Darf alle und Rollen erwähnen", en: "May mention everyone and roles" }
 pub const CALLS_HINT: lang.Text = lang.Text { de: "@everyone, @here und Rollen in seinen Nachrichten benachrichtigen Mitglieder. Einzelne Personen erreicht er immer.", en: "@everyone, @here and roles in its messages notify members. It always reaches single people." }
 pub const CALLS_NOT: lang.Text = lang.Text { de: "Das kann nur einschalten, wer selbst alle erwähnen darf.", en: "Only someone who may mention everyone can turn this on." }
 pub const TOKEN_NOT: lang.Text = lang.Text { de: "Dieser Bot darf mehr als du oder sieht Kanäle, die du nicht siehst. Ein neues Token bekommt nur, wer mindestens so viel darf.", en: "This bot may do more than you, or sees channels you do not see. Only someone with at least its permissions gets a new token." }
