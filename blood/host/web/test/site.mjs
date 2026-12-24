@@ -135,3 +135,14 @@ export const control = (page, name) => page.locator('button:not(article:not(:hov
   .or(page.getByRole('menuitem', { name, exact: true })).or(page.getByRole('menuitemcheckbox', { name, exact: true })).or(page.getByRole('menuitemradio', { name, exact: true })).or(page.getByRole('menuitemradio', { name, exact: true })).or(page.getByRole('textbox', { name, exact: true })).or(page.getByRole('link', { name, exact: true }))
   .or(page.getByRole('tab', { name, exact: true })).or(page.getByRole('switch', { name, exact: true })).or(page.getByRole('checkbox', { name, exact: true })).or(page.getByRole('radio', { name, exact: true }))
   .or(page.getByLabel(name, { exact: true }))).filter({ visible: true }).last()
+
+/** The client of this page stops at the next input once `breaks` is set. */
+export const brittle = page => page.addInitScript(() => {
+  const instantiate = WebAssembly.instantiate
+  WebAssembly.instantiate = async (...of) => {
+    const made = await instantiate(...of), { exports } = made
+    // The module of the calls is not the client.
+    if (!exports?.app_input) return made
+    return { exports: { ...exports, app_input: (...with_) => { if (globalThis.breaks) { breaks = false; throw new WebAssembly.RuntimeError('unreachable') } return exports.app_input(...with_) } } }
+  }
+})

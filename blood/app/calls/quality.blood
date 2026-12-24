@@ -231,6 +231,7 @@ fn happened(c: app.base.Core, what: app.base.CallHappened) -> str {
         .Joined => c.t(lang.quality.JOINED)
         .Broken => c.t(lang.quality.LOST)
         .Slept => c.t(lang.quality.SLEPT)
+        .Resumed => c.t(lang.quality.RESUMED)
         .Trouble { what, how } => "${c.t(part_name(what))}: ${c.t(match how { .Denied => lang.quality.DENIED, .Missing => lang.quality.MISSING, .Broken => lang.quality.FAILS })}"
         .Works { what } => "${c.t(part_name(what))}: ${c.t(lang.quality.WORKS)}"
         .Unheard { on } => c.t(if on { lang.quality.UNHEARD } else { lang.quality.HEARD_AGAIN })

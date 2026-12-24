@@ -79,3 +79,4 @@ pub fn put_out(l: model.Language, name: str, banned: bool) -> str {
 }
 pub const BROKEN: lang.Text = lang.Text { de: "Diese Seite ist auf einen Fehler gestoßen.", en: "This page ran into an error." }
 pub const BROKEN_TEXT: lang.Text = lang.Text { de: "Der Rest von Gelabber läuft weiter. Lade neu, um die Seite wieder zu sehen.", en: "The rest of Gelabber keeps working. Reload to see the page again." }
+pub const BROKEN_IN_CALL: lang.Text = lang.Text { de: "Der Rest von Gelabber und dein Anruf laufen weiter. Neu laden unterbricht den Anruf und beendet Kamera und Live.", en: "The rest of Gelabber and your call keep going. Reloading interrupts the call and ends your camera and Live." }

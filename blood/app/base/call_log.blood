@@ -43,6 +43,8 @@ pub enum CallHappened {
     Broken
     /// The program stood still, as on a phone that was put away.
     Slept
+    /// The client broke, and the next one took its call over. What was measured before is lost.
+    Resumed
     Trouble { what: CallPart, how: CallFault }
     Works { what: CallPart }
     Unheard { on: bool }
@@ -53,7 +55,7 @@ pub enum CallHappened {
 pub fn Core.note(mut c: Core, what: CallHappened) { c.calls.note(what, c.now_ms) }
 
 fn Calls.note(mut c: Calls, what: CallHappened, now_ms: i64) {
-    if what is .Asked { c.log = .Some(CallLog { began_ms: now_ms }) }
+    if what is .Asked | .Resumed { c.log = .Some(CallLog { began_ms: now_ms }) }
     let .Some(l) = std.mem.replace(mut c.log, .None) else { return }
     if l.moments.len() == MOMENTS { let _ = try l.moments.remove(0) }
     l.moments.push(CallMoment { at_ms: now_ms - l.began_ms, what: what.clone() })

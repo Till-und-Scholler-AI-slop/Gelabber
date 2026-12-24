@@ -26,6 +26,8 @@ pub struct Stage {
     lives: Vec<Known> = []
     /// Whose Lives start to play as soon as we are in.
     resume: Vec<model.Id<model.User>> = []
+    /// Lives that the host plays since before this client began.
+    kept: Vec<KeptLive> = []
     /// Who was live before we came. Their Lives do not count as new.
     before: Vec<model.Id<model.User>> = []
     /// What the dialog offers for a Live. The host asks for it where the system has no such dialog.
@@ -311,6 +313,10 @@ fn lives(mut s: State, mut c: app.base.Core) {
             known.seat = seat
             known.gone_ms = .None
             starts = known.watched
+        } else if s.stage.kept.find_index({ k => k.seat == seat }) is .Some(i) {
+            known.keep = s.stage.kept[i].keep
+            let _ = s.stage.kept.try_remove(i)
+            starts = true
         } else if s.stage.resume.contains(user) { starts = true } else {
             starts = c.calls.pictures.look.watch_new && !s.stage.before.contains(user) && c.calls.pictures.watched.len() < ALONE_MOST
         }
