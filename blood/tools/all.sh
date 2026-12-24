@@ -12,7 +12,7 @@ calls="sfu call opus dsp veil media/wire media/host media/edge media/line media/
 edge="store jobs edge edge/client host/gelabber model rights mark notice"
 client="lang view kit app host/net host/dbus host/outside host/system host/window host/stage tools/progress tools/shot tools/site tools/ride tools/demo tools/testkit"
 mkdir -p .out/all; rm -f .out/all/*
-python3 tools/deps.py; tools/native.sh
+tools/native.sh
 tools/trim.sh .blood/*
 part() {
     name=$1; shift
@@ -22,6 +22,7 @@ part() {
     ( start=$(date +%s); code=0; "$@" > ".out/all/$name.log" 2>&1 || code=$?; echo "$code $(($(date +%s) - start))" > ".out/all/$name.code" ) &
 }
 client_part() { blood --db .blood/client check && blood --db .blood/client test --timeout 120 $client; }
+part deps env BLOOD_DB=.blood/deps python3 tools/deps.py
 part calls blood --db .blood/calls test --timeout 120 $calls
 part sim-a blood --db .blood/sim-a test media/sim/long_tests.blood --seeds 0:4
 part sim-b blood --db .blood/sim-b test media/sim/long_tests.blood --seeds 4:4
