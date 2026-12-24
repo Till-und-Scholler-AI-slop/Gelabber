@@ -1,0 +1,331 @@
+/// The side pane "Suche".
+namespace app.search
+
+/// A search starts when nobody has typed for this long.
+const PAUSE_MS: i64 = 300
+const TIMER: str = "search.typed"
+/// Kept on the device.
+const WHERE: str = "search.where"
+const LAST: str = "search.last"
+const LAST_MOST: u64 = 8
+/// The field, for the focus.
+const FIELD: str = "search-field"
+
+/// Where to look, seen from the page that is open.
+@derive(Copy, Eq, Show)
+pub enum Scope { Room, Server, Directs }
+
+pub struct State {
+    scope: Scope = .Room
+    query: Query = Query {}
+    oldest_first: bool = false
+    /// The suggestion that Enter takes.
+    at: u64 = 0
+    /// The days in the menu, as they are typed.
+    first: str = ""
+    last: str = ""
+    /// What the hits belong to. None before the first search.
+    asked: Option<model.Search> = .None
+    loading: bool = false
+    wrong: Option<model.Refusal> = .None
+    hits: Vec<app.hits.Line> = []
+    count: i64 = 0
+    more: bool = false
+    posts: Vec<model.Id<model.Room>> = []
+    /// The searches before, the newest first.
+    recent: Vec<Query> = []
+}
+
+@derive(Eq, Show)
+pub enum Msg {
+    Flip
+    /// Opens the pane, for the open conversation or for as much as there is.
+    Open { wide: bool }
+    Close
+    Type { text: str }
+    Walk { by: str }
+    /// Enter: the suggestion, or the search without waiting.
+    Take
+    Pick(u64)
+    Scope(Scope)
+    From(Option<model.Id<model.User>>)
+    Mentions(Option<model.Id<model.User>>)
+    Has(model.Search.Kind)
+    FirstDay { text: str }
+    LastDay { text: str }
+    Days
+    NoDays
+    Oldest(bool)
+    More
+    Again
+    Hit { room: model.Id<model.Room>, id: model.Id<model.Message> }
+    Post(model.Id<model.Room>)
+    Recent(u64)
+    Forget
+}
+
+impl view.Typed for Msg {
+    fn with_text(move m: Msg, text: str) -> Msg {
+        match m {
+            .Type { .. } => .Type { text: text.clone() }
+            .Walk { .. } => .Walk { by: text.clone() }
+            .FirstDay { .. } => .FirstDay { text: text.clone() }
+            .LastDay { .. } => .LastDay { text: text.clone() }
+            other => other
+        }
+    }
+}
+
+/// A row under the field that finishes what is typed.
+@derive(Eq, Show)
+enum Offer {
+    From(model.Id<model.User>)
+    Mentions(model.Id<model.User>)
+    Has(model.Search.Kind)
+}
+
+/// The places that can be searched from here.
+fn scopes(c: app.base.Core) -> Vec<Scope> {
+    let out: Vec<Scope> = []
+    if c.room.is_some() { out.push(.Room) }
+    if c.server.is_some() { out.push(.Server) }
+    out.push(.Directs)
+    out
+}
+
+/// The chosen place, or the nearest one that there is.
+fn State.scope_now(s: State, c: app.base.Core) -> Scope {
+    let all = scopes(c)
+    if all.contains(s.scope) { s.scope } else { all[0] }
+}
+
+fn State.server(s: State, c: app.base.Core) -> Option<model.Id<model.Server>> { if s.scope_now(c) is .Directs { .None } else { c.server } }
+
+fn offers(s: State, c: app.base.Core) -> Vec<Offer> {
+    let out: Vec<Offer> = []
+    let text = s.query.text.clone()
+    let all = pieces(text)
+    if all.is_empty() || all[all.len() - 1].to < text.len() { return out }
+    let last = all[all.len() - 1]
+    let .Some((word, value)) = typed(text[last.from..last.to].clone()) else { return out }
+    match word {
+        .From => for id in suggested(c, s.server(c), value) { out.push(.From(id)) }
+        .Mentions => for id in suggested(c, s.server(c), value) { out.push(.Mentions(id)) }
+        .Has => for k in KINDS { if app.base.folded(c.t(kind_name(k))).starts_with(app.base.folded(value)) { out.push(.Has(k)) } }
+        _ => {}
+    }
+    out
+}
+
+const KINDS: [model.Search.Kind; 4] = [.Image, .Video, .File, .Link]
+
+fn kind_name(k: model.Search.Kind) -> lang.Text { match k { .File => lang.search.FILE, .Image => lang.search.IMAGE, .Video => lang.search.VIDEO, .Link => lang.search.LINK } }
+
+pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
+    match m {
+        .Flip => { if is_open(c) { c.close_side() } else { open(mut s, false, mut c) } }
+        .Open { wide } => open(mut s, wide, mut c)
+        .Close => c.close_side()
+        .Type { text } => {
+            s.query.text = move text
+            s.at = 0
+            s.query.read(c, s.server(c), false)
+            c.fx.push(.After { tag: TIMER, ms: PAUSE_MS })
+        }
+        .Walk { by } => {
+            let n = offers(s, c).len()
+            if n > 0 { s.at = if by == "-1" { (s.at + n - 1) % n } else { (s.at + 1) % n } }
+        }
+        .Take => {
+            let n = offers(s, c).len()
+            if n > 0 { pick(mut s, std.num.min(s.at, n - 1), c) } else {
+                s.query.read(c, s.server(c), true)
+                remember(mut s, mut c)
+            }
+            run(mut s, mut c)
+        }
+        .Pick(i) => {
+            pick(mut s, i, c)
+            c.focus(FIELD)
+            run(mut s, mut c)
+        }
+        .Scope(x) => {
+            choose(mut s, x, mut c)
+            run(mut s, mut c)
+        }
+        .From(who) => {
+            s.query.from = who
+            run(mut s, mut c)
+        }
+        .Mentions(who) => {
+            s.query.mentions = who
+            run(mut s, mut c)
+        }
+        .Has(k) => {
+            if s.query.has.contains(k) { s.query.has.retain { x => x != k } } else { s.query.has.push(k) }
+            run(mut s, mut c)
+        }
+        .FirstDay { text } => s.first = move text
+        .LastDay { text } => s.last = move text
+        .Days => {
+            s.query.first = lang.read_day(s.first)
+            s.query.last = lang.read_day(s.last)
+            run(mut s, mut c)
+        }
+        .NoDays => {
+            s.query.first = .None
+            s.query.last = .None
+            s.first = ""
+            s.last = ""
+            run(mut s, mut c)
+        }
+        .Oldest(x) => {
+            s.oldest_first = x
+            run(mut s, mut c)
+        }
+        .More => {
+            let .Some(q) = s.asked.clone() else { return }
+            if s.loading || !s.more || s.hits.is_empty() { return }
+            q.beyond = .Some(s.hits[s.hits.len() - 1].id)
+            ask(mut s, move q, mut c)
+        }
+        .Again => { if s.asked.clone() is .Some(q) { ask(mut s, q, mut c) } }
+        .Hit { room, id } => {
+            remember(mut s, mut c)
+            c.open_message(room, id)
+        }
+        .Post(room) => c.open_room(room)
+        .Recent(i) => {
+            if i >= s.recent.len() { return }
+            s.query = s.recent[i].clone()
+            run(mut s, mut c)
+        }
+        .Forget => {
+            s.recent = []
+            c.save(LAST, "")
+        }
+    }
+}
+
+fn is_open(c: app.base.Core) -> bool { c.side == .Some(.Search) }
+
+fn open(mut s: State, wide: bool, mut c: app.base.Core) {
+    if wide { choose(mut s, if c.server.is_some() { .Server } else { .Directs }, mut c) } else if is_open(c) && c.room.is_some() { choose(mut s, .Room, mut c) }
+    if !is_open(c) { c.open_side(.Search) }
+    c.focus(FIELD)
+    run(mut s, mut c)
+}
+
+fn choose(mut s: State, x: Scope, mut c: app.base.Core) {
+    s.scope = x
+    c.save(WHERE, match x { .Room => "room", .Server => "server", .Directs => "directs" })
+}
+
+fn pick(mut s: State, i: u64, c: app.base.Core) {
+    let all = offers(s, c)
+    if i >= all.len() { return }
+    match all[i] {
+        .From(id) => s.query.from = .Some(id)
+        .Mentions(id) => s.query.mentions = .Some(id)
+        .Has(k) => { if !s.query.has.contains(k) { s.query.has.push(k) } }
+    }
+    let text = s.query.text.clone()
+    let ps = pieces(text)
+    s.query.text = text[0..ps[ps.len() - 1].from].clone()
+    s.at = 0
+}
+
+/// Asks the server for the first page, if it is another question than the last one.
+fn run(mut s: State, mut c: app.base.Core) {
+    // What is still being typed as a filter is not looked for as a word.
+    let q = s.query.clone()
+    if !offers(s, c).is_empty() {
+        let ps = pieces(q.text)
+        q.text = q.text[0..ps[ps.len() - 1].from].clone()
+    }
+    if q.is_empty() {
+        s.asked = .None
+        s.loading = false
+        s.wrong = .None
+        s.hits = []
+        return
+    }
+    let place: model.Search.Place = match s.scope_now(c) {
+        .Room => match c.room { .Some(id) => .Room(id), .None => return }
+        .Server => match c.server { .Some(id) => .Server(id), .None => return }
+        .Directs => .Directs
+    }
+    let to = q.on(move place, s.oldest_first, c.zone_min)
+    if s.asked == .Some(to.clone()) && s.wrong.is_none() { return }
+    ask(mut s, move to, mut c)
+}
+
+fn ask(mut s: State, move q: model.Search, mut c: app.base.Core) {
+    s.loading = true
+    s.wrong = .None
+    s.asked = .Some(q.clone())
+    c.ask(.Search(.Find(q)))
+}
+
+fn remember(mut s: State, mut c: app.base.Core) {
+    if s.query.is_empty() { return }
+    let q = s.query.clone()
+    q.text = q.text.trim()
+    s.recent.retain { x => x != q }
+    let _ = try s.recent.insert(0, move q)
+    s.recent.truncate(LAST_MOST)
+    c.save(LAST, std.json.encode(s.recent))
+}
+
+pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
+    match news {
+        .Started => {
+            if c.kept(WHERE) is .Some(x) { s.scope = if x == "server" { .Server } else if x == "directs" { .Directs } else { .Room } }
+            if c.kept(LAST) is .Some(x) && !x.is_empty() { s.recent = try { std.json.decode(x)? } catch { std.json.Bad { .. } => [] } }
+        }
+        .Timer { tag } => { if tag == TIMER { run(mut s, mut c) } }
+        .MessagesOf { server, user } => {
+            if c.server != .Some(server) { return }
+            s.query = Query { from: .Some(user) }
+            choose(mut s, .Server, mut c)
+            run(mut s, mut c)
+        }
+        .Yes { command: .Search(.Find(q)), reply: .Search(.Found { hits, people, count, more, posts }) } => {
+            // Somebody typed on, so this is the answer to an old question.
+            if s.asked != .Some(q.clone()) { return }
+            for u in people { c.meet(u) }
+            s.loading = false
+            if q.beyond.is_none() {
+                s.hits = []
+                s.count = count ?? 0
+                s.posts = posts.clone()
+            }
+            let words = mark.Search.read(q.text)
+            for h in hits { s.hits.push(line(c, h, words, !(q.place is .Room(_)))) }
+            s.more = more
+        }
+        .No { command: .Search(.Find(q)), refusal } => {
+            if s.asked != .Some(q.clone()) { return }
+            s.loading = false
+            s.wrong = .Some(refusal.clone())
+        }
+        .Event(.Message(.Deleted { id, .. })) => s.hits.retain { h => h.id != id }
+        .SignedOut => s = State {}
+        _ => {}
+    }
+}
+
+fn line(c: app.base.Core, h: model.Search.Hit, words: mark.Search, placed: bool) -> app.hits.Line {
+    let server: Option<model.Id<model.Server>> = match c.room_at(h.room) { .Some(r) => r.server, .None => .None }
+    let plain = c.plain(h.text, server)
+    let text = if plain.is_empty() { std.text.join(h.files, ", ") } else { plain }
+    app.hits.Line { room: h.room, id: h.id, author: h.author, made_ms: h.made_ms, text: text.clone(), place: if placed { c.place_of(h.room) } else { "" }, marks: words.marks(text) }
+}
+
+pub fn shortcuts(s: State, c: app.base.Core) -> Vec<app.base.Short<Msg>> {
+    if c.place.is_settings() || !(c.session is .In) { return [] }
+    [
+        app.base.Short<Msg> { key: c.combo("f", false), what: c.t(lang.search.HERE), msg: .Open { wide: false } }
+        app.base.Short<Msg> { key: c.combo("f", true), what: c.t(lang.search.EVERYWHERE), msg: .Open { wide: true } }
+    ]
+}

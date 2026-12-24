@@ -1,0 +1,13 @@
+/// The side pane that finds messages again.
+Package {
+    name: "app.search"
+    deps: [
+        Dep { name: "model", caps: [.Clock] }
+        Dep { name: "lang", caps: [.Clock] }
+        Dep { name: "view" }
+        Dep { name: "kit", caps: [.Clock] }
+        Dep { name: "mark", caps: [.Clock] }
+        Dep { name: "app.base", caps: [.Clock] }
+        Dep { name: "app.hits", caps: [.Clock] }
+    ]
+}

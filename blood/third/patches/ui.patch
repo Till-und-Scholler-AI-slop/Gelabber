@@ -1,0 +1,675 @@
+diff --git a/ui/app/package.blood b/ui/app/package.blood
+index 3f7b92c..6877c65 100644
+--- a/ui/app/package.blood
++++ b/ui/app/package.blood
+@@ -7,8 +7,4 @@ Package {
+         Dep { name: "ui", allow_ffi: true },
+         Dep { name: "ui.tokens" },
+     ]
+-    batches: [
+-        Batch { name: "ui.app", include: ["pkg/ui/app/*.blood"], exclude: ["pkg/ui/app/*_tests.blood"] }
+-        Batch { name: "tests", marks: [.Test, .Leaf], include: ["pkg/ui/app/*_tests.blood"] }
+-    ]
+ }
+\ No newline at end of file
+diff --git a/ui/app/runner.blood b/ui/app/runner.blood
+index b6a8fd3..9958217 100644
+--- a/ui/app/runner.blood
++++ b/ui/app/runner.blood
+@@ -1994,6 +1994,14 @@ priv fn advance_route<WinId: std.Copy + std.Eq, Msg: std.Clone>(mut r: ui.app.Ru
+         // Match polled event by monotonic window sequence id (safe across removals mid-batch).
+         let .Some(ix) = find_live_seq(r, seq) else { continue }
+         if ev.kind == ui.engine.EV_QUIT {
++            // Quitting the app is not closing its window, which may only hide it.
++            if ev.mods & ui.QUIT_APP != 0u32 && handle_quit_request(mut r, true) {
++                commit_all_carried_wakes(mut r)
++                clear_pending_shell(mut r)
++                clear_carried_on_quit(mut r)
++                r.phase = .Idle
++                return .Done
++            }
+             let wid = r.live[ix].id
+             let slot_seq = r.live[ix].seq
+             let close_idx = live_close_msg_idx(r, ix)
+diff --git a/ui/authority/package.blood b/ui/authority/package.blood
+index a78b769..40ec03b 100644
+--- a/ui/authority/package.blood
++++ b/ui/authority/package.blood
+@@ -2,8 +2,4 @@
+ Package {
+     name: "ui.authority"
+     caps: []
+-    batches: [
+-        Batch { name: "ui.authority", include: ["pkg/ui/authority/*.blood"], exclude: ["pkg/ui/authority/*_tests.blood"] }
+-        Batch { name: "tests", marks: [.Test, .Leaf], include: ["pkg/ui/authority/*_tests.blood"] }
+-    ]
+ }
+diff --git a/ui/build-shaders.sh b/ui/build-shaders.sh
+old mode 100755
+new mode 100644
+diff --git a/ui/desktop/package.blood b/ui/desktop/package.blood
+index 83e4f3a..d588304 100644
+--- a/ui/desktop/package.blood
++++ b/ui/desktop/package.blood
+@@ -6,7 +6,6 @@ Package {
+     name: "ui.desktop"
+     src: "."
+     caps: []
+-    test_caps: [.Env, .Fs, .Process]
+     deps: []
+     ffi: Ffi {
+         symbols: ["blood_ui_desktop_*"]
+@@ -26,8 +25,4 @@ Package {
+             libs: ["shell32", "ole32", "oleaut32", "user32", "uuid"]
+         }
+     }
+-    batches: [
+-        Batch { name: "ui.desktop", include: ["pkg/ui/desktop/*.blood"], exclude: ["pkg/ui/desktop/*_tests.blood"] }
+-        Batch { name: "tests", marks: [.Test, .Leaf], include: ["pkg/ui/desktop/*_tests.blood"] }
+-    ]
+ }
+diff --git a/ui/doc/package.blood b/ui/doc/package.blood
+index 7ad57cc..fecf7f7 100644
+--- a/ui/doc/package.blood
++++ b/ui/doc/package.blood
+@@ -2,8 +2,4 @@
+ Package {
+     name: "ui.doc"
+     caps: []
+-    batches: [
+-        Batch { name: "ui.doc", include: ["pkg/ui/doc/*.blood"], exclude: ["pkg/ui/doc/*_tests.blood"] }
+-        Batch { name: "tests", marks: [.Test, .Leaf], include: ["pkg/ui/doc/*_tests.blood"] }
+-    ]
+ }
+diff --git a/ui/handoff/package.blood b/ui/handoff/package.blood
+index ced0191..18f177c 100644
+--- a/ui/handoff/package.blood
++++ b/ui/handoff/package.blood
+@@ -2,8 +2,4 @@
+ Package {
+     name: "ui.handoff"
+     caps: []
+-    batches: [
+-        Batch { name: "ui.handoff", include: ["pkg/ui/handoff/*.blood"], exclude: ["pkg/ui/handoff/*_tests.blood"] }
+-        Batch { name: "tests", marks: [.Test, .Leaf], include: ["pkg/ui/handoff/*_tests.blood"] }
+-    ]
+ }
+diff --git a/ui/linux/shell_linux.c b/ui/linux/shell_linux.c
+index 7577119..7674a88 100644
+--- a/ui/linux/shell_linux.c
++++ b/ui/linux/shell_linux.c
+@@ -4,10 +4,17 @@
+ // and public blood_linux_* / blood_ui_* entry points; delegates protocol specifics to
+ // wayland_linux.c (Wayland xdg-shell + text-input-v3) and x11_linux.c (XCB + RandR).
+ #define _POSIX_C_SOURCE 200809L
++#include <stdio.h>
+ #include "ui_linux.h"
+ #include "../ui_ime.h"
+ #include "../ui_inbox.h"
+ 
++static char g_app_id[256];
++
++// The name of the program's launcher entry, before its first window. Without it a window is called after its
++// title on Wayland and after the program file on X11.
++void blood_linux_app_id(const char *id) { snprintf(g_app_id, sizeof(g_app_id), "%s", id); }
++
+ #if UI_LINUX_HAS_SHELL
+ UI_LINUX_DEP_LIB("wayland-client");
+ UI_LINUX_DEP_LIB("xkbcommon");
+@@ -388,6 +395,11 @@ UI_LINUX_INTERNAL void push_point(LinuxShell *s, uint32_t kind, uint32_t mods, d
+     push(s, (HostEvent){ .kind = kind, .mods = mods, .a = clamp_fp16(x_pt), .b = clamp_fp16(y_pt), .t_ns = mono_ns() });
+ }
+ 
++// The right button, marked in `mods` as on the Mac.
++UI_LINUX_INTERNAL void push_right(LinuxShell *s, uint32_t kind, double x_pt, double y_pt) {
++    push(s, (HostEvent){ .kind = kind, .mods = 1u << 16, .a = clamp_fp16(x_pt), .b = clamp_fp16(y_pt), .t_ns = mono_ns() });
++}
++
+ UI_LINUX_INTERNAL float ui_scale_of(const LinuxShell *s) {
+     return (s && s->ui_scale > 0.0f) ? s->ui_scale : 1.0f;
+ }
+@@ -1736,6 +1748,16 @@ uint64_t blood_linux_present(
+                          strokes, stroke_count, images, image_count, clips, clip_count, flags, sidebar_w_milli);
+ }
+ 
++// The X11 window with its connection and pixels per point, for a program that asks the window manager
++// for more than this shell does. 0 on Wayland and without a screen.
++uint32_t blood_linux_x11_window(uint64_t host, void **connection, float *scale) {
++    BORROW_SHELL(s, host);
++    if (!s || s->dead || s->kind != UI_SURFACE_XCB || !s->xcb) return 0u;
++    *connection = s->xcb;
++    *scale = effective_scale(s);
++    return s->xwin;
++}
++
+ // Shows or hides the window; 1 when it changed. Wayland unmaps by committing no buffer, and maps
+ 
+ // Shows or hides the window; 1 when it changed. Wayland unmaps by committing no buffer, and maps
+@@ -1881,7 +1903,7 @@ uint64_t blood_ui_capabilities(void) {
+     return 0uLL;
+ #endif
+ #if UI_LINUX_HAS_WGPU
+-    uint64_t caps = UI_CAP_UI_SCALE;
++    uint64_t caps = UI_CAP_UI_SCALE | UI_CAP_EXTERNAL_TEX;
+     // Before open, only an X11-only session guarantees positioning. Window.open
+     // also probes the selected backend in case Wayland falls back to X11.
+     const char *wl = getenv("WAYLAND_DISPLAY");
+@@ -2028,7 +2050,8 @@ uint64_t blood_ui_set_theme(uint64_t host, uint64_t light) {
+     BORROW_SHELL(s, host);
+     if (!s || s->dead || light > 1uLL) return 0u;
+     s->theme_light = light != 0uLL;
+-    return s->kind == UI_SURFACE_HEADLESS ? 1u : 0u;
++    if (s->kind == UI_SURFACE_XCB) x11_set_theme(s);
++    return s->kind == UI_SURFACE_WAYLAND ? 0u : 1u;
+ }
+ 
+ uint64_t blood_ui_set_window_level(uint64_t host, uint64_t level) {
+@@ -2255,10 +2278,16 @@ uint64_t blood_ui_upload_external_pixels(
+     uint64_t host, uint64_t slot, const uint8_t *pixels, uint64_t pixels_len,
+     uint64_t w, uint64_t h, uint64_t row_bytes, uint64_t order
+ ) {
+-    (void)host; (void)slot; (void)pixels; (void)pixels_len; (void)w; (void)h; (void)row_bytes; (void)order;
+-    return 0u;
++    BORROW_SHELL(s, host);
++    if (!s || !s->gpu || slot > UINT32_MAX || w > UINT32_MAX || h > UINT32_MAX || row_bytes > UINT32_MAX) return 0u;
++    return ui_gpu_upload_external(s->gpu, (uint32_t)slot, pixels, pixels_len, (uint32_t)w, (uint32_t)h, (uint32_t)row_bytes, (uint32_t)order) ? 1u : 0u;
++}
++uint64_t blood_ui_clear_external_texture(uint64_t host, uint64_t slot) {
++    BORROW_SHELL(s, host);
++    if (!s || !s->gpu || slot == 0u || slot > UI_MAX_EXTERNAL) return 0u;
++    ui_gpu_release_image(s->gpu, UI_IMAGE_EXTERNAL | (uint32_t)slot);
++    return 1u;
+ }
+-uint64_t blood_ui_clear_external_texture(uint64_t host, uint64_t slot) { (void)host; (void)slot; return 0u; }
+ // This backend has no external texture leases.
+ uint64_t blood_ui_gpu_fence(uint64_t host, uint64_t token) { (void)host; (void)token; return 0u; }
+ uint64_t blood_ui_evict_icon(uint64_t host, const uint8_t *key, uint64_t key_len) {
+@@ -2480,6 +2509,11 @@ uint64_t blood_linux_present(
+     return 0;
+ }
+ 
++uint32_t blood_linux_x11_window(uint64_t host, void **connection, float *scale) {
++    (void)host; (void)connection; (void)scale;
++    return 0u;
++}
++
+ uint64_t blood_linux_toggle_fullscreen(uint64_t host) {
+     (void)host;
+     errno = ENOSYS;
+diff --git a/ui/linux/shell_linux.h b/ui/linux/shell_linux.h
+index 17cd2bd..af4be4c 100644
+--- a/ui/linux/shell_linux.h
++++ b/ui/linux/shell_linux.h
+@@ -295,6 +295,7 @@ UI_LINUX_INTERNAL void     drain_wake(LinuxShell *s);
+ UI_LINUX_INTERNAL void     set_focus(LinuxShell *s, bool on);
+ UI_LINUX_INTERNAL int32_t  clamp_fp16(double v);
+ UI_LINUX_INTERNAL void     push_point(LinuxShell *s, uint32_t kind, uint32_t mods, double x_pt, double y_pt);
++UI_LINUX_INTERNAL void     push_right(LinuxShell *s, uint32_t kind, double x_pt, double y_pt);
+ UI_LINUX_INTERNAL float    ui_scale_of(const LinuxShell *s);
+ UI_LINUX_INTERNAL float    effective_scale(const LinuxShell *s);
+ UI_LINUX_INTERNAL void     ui_linux_wayland_gpu_dims(LinuxShell *s, float es, uint32_t *gw_out, uint32_t *gh_out, float *es_out);
+diff --git a/ui/linux/ui_linux.h b/ui/linux/ui_linux.h
+index aba7165..bcca30e 100644
+--- a/ui/linux/ui_linux.h
++++ b/ui/linux/ui_linux.h
+@@ -239,6 +239,7 @@ uint64_t ui_gpu_render_scene(
+ void     ui_gpu_set_icon_run_prefix(UiGpu *g, uint32_t count);
+ bool     ui_gpu_register_face(UiGpu *g, uint32_t face, const uint8_t *spec, uint64_t spec_len, uint32_t weight);
+ uint32_t ui_gpu_upload_image(UiGpu *g, uint32_t image, const uint8_t *rgba, uint64_t len, uint32_t w, uint32_t h);
++bool     ui_gpu_upload_external(UiGpu *g, uint32_t slot, const uint8_t *px, uint64_t len, uint32_t w, uint32_t h, uint32_t row_bytes, uint32_t order);
+ void     ui_gpu_release_image(UiGpu *g, uint32_t image);
+ // Headless only: the last frame as an 8-bit straight-alpha sRGB PNG.
+ UiText  *ui_gpu_text(UiGpu *g);
+diff --git a/ui/linux/wayland_linux.c b/ui/linux/wayland_linux.c
+index e9cc922..37e044e 100644
+--- a/ui/linux/wayland_linux.c
++++ b/ui/linux/wayland_linux.c
+@@ -574,7 +574,7 @@ static void ptr_button(void *d, struct wl_pointer *p, uint32_t ser, uint32_t t,
+     if (button == 0x110u) {
+         s->ptr_down = state == WL_POINTER_BUTTON_STATE_PRESSED;
+         push_point(s, s->ptr_down ? EV_DOWN : EV_UP, xkb_mods(s->xkb_st), s->ptr_x, s->ptr_y);
+-    }
++    } else if (button == 0x111u) push_right(s, state == WL_POINTER_BUTTON_STATE_PRESSED ? EV_DOWN : EV_UP, s->ptr_x, s->ptr_y);
+ }
+ // Wayland scrolls down by positive points; the Mac's deltas run the other way, a wheel notch at 24.
+ static void ptr_axis(void *d, struct wl_pointer *p, uint32_t t, uint32_t axis, wl_fixed_t v) {
+@@ -1088,7 +1088,8 @@ UI_LINUX_INTERNAL bool open_wayland(LinuxShell *s) {
+         wl_surface_set_buffer_scale(s->wl_surf, sc);
+         s->wl_buffer_scale = sc;
+     }
+-    app_id_of(s->title, reg->app_id, sizeof(reg->app_id));
++    if (g_app_id[0]) memcpy(reg->app_id, g_app_id, sizeof(reg->app_id));
++    else app_id_of(s->title, reg->app_id, sizeof(reg->app_id));
+     if (reg->manager) {
+         reg->request = has_staged_layer ? staged_layer : (LayerRequest){
+             .layer = s->is_overlay ? ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY : ZWLR_LAYER_SHELL_V1_LAYER_TOP,
+diff --git a/ui/linux/wgpu_linux.c b/ui/linux/wgpu_linux.c
+index 8a7db31..b8d68c9 100644
+--- a/ui/linux/wgpu_linux.c
++++ b/ui/linux/wgpu_linux.c
+@@ -50,7 +50,7 @@ UI_LINUX_DEP_LIB("wgpu_native");
+ _Static_assert(MAX_CLIPS == UI_CLIP_CAP, "MAX_CLIPS must match ui_clips.h UI_CLIP_CAP");
+ #define MAX_IMAGE_INSTS 1024u
+ // Image ids are 1..MAX_IMAGES; 0 names none.
+-#define MAX_IMAGES      256u
++#define MAX_IMAGES      2048u
+ 
+ // One uploaded image: its texture and the bind group image_fs reads it through. Releasing them
+ // while a submitted frame still reads them is safe: wgpu keeps a resource alive for its work.
+@@ -58,6 +58,7 @@ typedef struct {
+     WGPUTexture     tex;
+     WGPUTextureView view;
+     WGPUBindGroup   group;
++    uint32_t        w, h, order; // external slots only: what the texture was made for
+ } Image;
+ 
+ // Refcounted device-lost latch shared by UiGpu and async wait states (DeviceWait, MapWait) whose
+@@ -911,6 +912,43 @@ static uint32_t image_index(uint32_t id) {
+     return id && id <= MAX_IMAGES ? id - 1 : UINT32_MAX;
+ }
+ 
++// Puts new pixels into external slot 'slot'. A frame of the same size and byte order goes into the
++// texture the slot has: the queue runs a write after every submit made before it, so a frame that
++// is still being drawn keeps its picture.
++bool ui_gpu_upload_external(UiGpu *g, uint32_t slot, const uint8_t *px, uint64_t len, uint32_t w, uint32_t h, uint32_t row_bytes, uint32_t order) {
++    if (!g || !g->device || is_device_lost(g) || !px || slot == 0 || slot > UI_MAX_EXTERNAL || w == 0 || h == 0 || w > g->max_dim || h > g->max_dim) return false;
++    uint32_t rb = row_bytes >= w * 4u ? row_bytes : w * 4u;
++    if ((uint64_t)rb * h > len) return false;
++    Image *im = &g->images[MAX_IMAGES + slot - 1];
++    if (!im->tex || im->w != w || im->h != h || im->order != order) {
++        WGPUTextureDescriptor td = WGPU_TEXTURE_DESCRIPTOR_INIT;
++        td.usage = WGPUTextureUsage_TextureBinding | WGPUTextureUsage_CopyDst;
++        td.size = (WGPUExtent3D){ w, h, 1 };
++        td.format = order == PixelOrder_Bgra8 ? WGPUTextureFormat_BGRA8UnormSrgb : WGPUTextureFormat_RGBA8UnormSrgb;
++        Image next = { .tex = wgpuDeviceCreateTexture(g->device, &td), .w = w, .h = h, .order = order };
++        if (!next.tex) return false;
++        next.view = wgpuTextureCreateView(next.tex, NULL);
++        WGPUBindGroupEntry be[2];
++        memset(be, 0, sizeof(be));
++        be[0].binding = 0; be[0].textureView = next.view;
++        be[1].binding = 1; be[1].sampler = g->linear;
++        WGPUBindGroupDescriptor bgd = WGPU_BIND_GROUP_DESCRIPTOR_INIT;
++        bgd.layout = g->image_bgl; bgd.entryCount = 2; bgd.entries = be;
++        next.group = next.view ? wgpuDeviceCreateBindGroup(g->device, &bgd) : NULL;
++        if (!next.group) { drop_image(&next); return false; }
++        drop_image(im);
++        *im = next;
++    }
++    WGPUTexelCopyTextureInfo dst = WGPU_TEXEL_COPY_TEXTURE_INFO_INIT;
++    dst.texture = im->tex;
++    WGPUTexelCopyBufferLayout lay = WGPU_TEXEL_COPY_BUFFER_LAYOUT_INIT;
++    lay.bytesPerRow = rb;
++    lay.rowsPerImage = h;
++    WGPUExtent3D ext = { w, h, 1 };
++    wgpuQueueWriteTexture(g->queue, &dst, px, (size_t)rb * h, &lay, &ext);
++    return true;
++}
++
+ // Copies tight RGBA rows into a w by h texture, through as many staging buffers as the device's
+ // largest one calls for. False, with nothing submitted, when there is no memory for them.
+ static bool fill_texture(UiGpu *g, WGPUTexture tex, const uint8_t *rgba, uint32_t w, uint32_t h) {
+@@ -2025,6 +2063,12 @@ uint32_t ui_gpu_upload_image(UiGpu *g, uint32_t image, const uint8_t *rgba, uint
+     return 0;
+ }
+ 
++bool ui_gpu_upload_external(UiGpu *g, uint32_t slot, const uint8_t *px, uint64_t len, uint32_t w, uint32_t h, uint32_t row_bytes, uint32_t order) {
++    (void)g; (void)slot; (void)px; (void)len; (void)w; (void)h; (void)row_bytes; (void)order;
++    errno = ENOSYS;
++    return false;
++}
++
+ void ui_gpu_release_image(UiGpu *g, uint32_t image) {
+     (void)g; (void)image;
+ }
+diff --git a/ui/linux/x11_linux.c b/ui/linux/x11_linux.c
+index 3d807a5..bd5c36a 100644
+--- a/ui/linux/x11_linux.c
++++ b/ui/linux/x11_linux.c
+@@ -365,6 +365,15 @@ static xcb_atom_t intern(xcb_connection_t *c, const char *name) {
+     return a;
+ }
+ 
++// The title bar is the window manager's. GNOME, Cinnamon and others draw it dark or light after this property.
++static void x11_set_theme(LinuxShell *s) {
++    const char *variant = s->theme_light ? "light" : "dark";
++    xcb_atom_t name = intern(s->xcb, "_GTK_THEME_VARIANT"), utf8 = intern(s->xcb, "UTF8_STRING");
++    if (name == XCB_ATOM_NONE || utf8 == XCB_ATOM_NONE) return;
++    xcb_change_property(s->xcb, XCB_PROP_MODE_REPLACE, s->xwin, name, utf8, 8, (uint32_t)strlen(variant), variant);
++    xcb_flush(s->xcb);
++}
++
+ static void x11_set_identity(LinuxShell *s) {
+     // EWMH §5.13 requires WM_CLIENT_MACHINE (no trailing NUL) whenever _NET_WM_PID is published.
+     char host[256];
+@@ -394,7 +403,7 @@ static void x11_set_identity(LinuxShell *s) {
+     // ICCCM WM_CLASS: two consecutive NUL-terminated STRINGs (instance\0Class\0) derived from the
+     // executable name so multiple windows of the same app share a stable class.
+     char buf[512];
+-    size_t pos = x11_format_wm_class(inst, buf);
++    size_t pos = x11_format_wm_class(g_app_id[0] ? g_app_id : inst, buf);
+     xcb_change_property(s->xcb, XCB_PROP_MODE_REPLACE, s->xwin, XCB_ATOM_WM_CLASS, XCB_ATOM_STRING, 8u, (uint32_t)pos, buf);
+ }
+ 
+@@ -1221,6 +1230,8 @@ UI_LINUX_INTERNAL void pump_x11(LinuxShell *s) {
+                 if (bp->detail == 1) {
+                     push_point(s, type == XCB_BUTTON_PRESS ? EV_DOWN : EV_UP, x11_pointer_mods(s, bp->state),
+                                bp->event_x / effective_scale(s), bp->event_y / effective_scale(s));
++                } else if (bp->detail == 3) {
++                    push_right(s, type == XCB_BUTTON_PRESS ? EV_DOWN : EV_UP, bp->event_x / effective_scale(s), bp->event_y / effective_scale(s));
+                 } else if (type == XCB_BUTTON_PRESS && (bp->detail == 4 || bp->detail == 5)) {
+                     ui_linux_push(s, (HostEvent){ .kind = EV_SCROLL, .mods = x11_pointer_mods(s, bp->state),
+                                                  .b = (bp->detail == 4 ? 24 : -24) * 16, .t_ns = mono_ns() });
+diff --git a/ui/mac/build-metallib.sh b/ui/mac/build-metallib.sh
+old mode 100755
+new mode 100644
+diff --git a/ui/mac/metal_mac.m b/ui/mac/metal_mac.m
+index 846e857..ea79fb0 100644
+--- a/ui/mac/metal_mac.m
++++ b/ui/mac/metal_mac.m
+@@ -92,7 +92,7 @@ _Static_assert(MAX_CLIPS == UI_CLIP_CAP, "MAX_CLIPS must match ui_clips.h UI_CLI
+ #define WIDTH_MAX_BYTES   96
+ #define CTFRAME_CACHE_SIZE 128
+ // Image ids are 1..MAX_IMAGES; 0 names none.
+-#define MAX_IMAGES       256
++#define MAX_IMAGES       2048
+ // TextRun.face slots 0..6 are the system faces; from FACE_USER on an app registers its own.
+ #define FACE_MONO         4
+ #define FACE_LIGHT        5
+diff --git a/ui/package.blood b/ui/package.blood
+index ce00934..b24459b 100644
+--- a/ui/package.blood
++++ b/ui/package.blood
+@@ -4,7 +4,6 @@
+ Package {
+     name: "ui"
+     caps: []
+-    test_caps: [.Env, .Fs, .Process, .Stdio]
+     deps: [
+         Dep { name: "abi" },
+         Dep { name: "ui.authority" },
+@@ -13,7 +12,6 @@ Package {
+         Dep { name: "ui.render_plan" },
+         Dep { name: "ui.tokens" },
+     ]
+-    test_deps: [Dep { name: "verify" }]
+     ffi: .Some { value: Ffi {
+         symbols: ["blood_ui_*", "blood_mac_*", "blood_linux_*"]
+         // Common C sources would root desktop callbacks even in a zero-import WebAssembly build.
+@@ -50,11 +48,7 @@ Package {
+             c_sources: ["linux/wayland_stubs.c", "win/d3d12_win.c", "win/text_win.c", "win/shell_win.c", "win/uia_win.c"]
+             include_dirs: ["win", "mac"]
+             c_flags: ["-std=c23", "-DWIN32_LEAN_AND_MEAN", "-DNOMINMAX", "-DUNICODE", "-D_UNICODE", "-DCOBJMACROS"]
+-            libs: ["d3d12", "dxgi", "dwrite", "dcomp", "dwmapi", "imm32", "ole32", "oleaut32", "dxguid", "user32", "gdi32"]
++            libs: ["d3d12", "dxgi", "dwrite", "dcomp", "dwmapi", "imm32", "ole32", "oleaut32", "dxguid", "user32", "gdi32", "ws2_32"]
+         }
+     } }
+-    batches: [
+-        Batch { name: "ui", include: ["pkg/ui/*.blood"], exclude: ["pkg/ui/*_tests.blood"] }
+-        Batch { name: "tests", marks: [.Test, .Leaf], include: ["pkg/ui/*_tests.blood"] }
+-    ]
+ }
+diff --git a/ui/render_plan/package.blood b/ui/render_plan/package.blood
+index 9e73f6a..ff01b0c 100644
+--- a/ui/render_plan/package.blood
++++ b/ui/render_plan/package.blood
+@@ -2,8 +2,4 @@
+ Package {
+     name: "ui.render_plan"
+     caps: []
+-    batches: [
+-        Batch { name: "ui.render_plan", include: ["pkg/ui/render_plan/*.blood"], exclude: ["pkg/ui/render_plan/*_tests.blood"] }
+-        Batch { name: "tests", marks: [.Test, .Leaf], include: ["pkg/ui/render_plan/*_tests.blood"] }
+-    ]
+ }
+diff --git a/ui/tokens/package.blood b/ui/tokens/package.blood
+index a653ce9..e64af33 100644
+--- a/ui/tokens/package.blood
++++ b/ui/tokens/package.blood
+@@ -4,8 +4,4 @@
+ Package {
+     name: "ui.tokens"
+     caps: []
+-    batches: [
+-        Batch { name: "ui.tokens", include: ["pkg/ui/tokens/*.blood"], exclude: ["pkg/ui/tokens/*_tests.blood"] }
+-        Batch { name: "tests", marks: [.Test, .Leaf], include: ["pkg/ui/tokens/*.blood"] }
+-    ]
+ }
+diff --git a/ui/view.blood b/ui/view.blood
+index 44e06b3..d2080e7 100644
+--- a/ui/view.blood
++++ b/ui/view.blood
+@@ -2973,6 +2973,18 @@ pub fn View.describe<Msg>(mut v: ui.View<Msg>, flags: u8, value: str) {
+     push_describe_mark(mut v, node, flags, at, value.len().to_u32())
+ }
+ 
++/// Tells a screen reader that the node declared last is a text field the app draws itself: its name
++/// and the text in it.
++pub fn View.describe_field<Msg>(mut v: ui.View<Msg>, label: str, value: str) {
++    let .Some(node) = last_scoped_node(v) else { return }
++    let at = v.decl.bytes.len().to_u32()
++    std.buf.push_str(mut v.decl.bytes.items, label)
++    let value_at = v.decl.bytes.len().to_u32()
++    std.buf.push_str(mut v.decl.bytes.items, value)
++    v.decl.marks.push(ui.engine.Mark { node, field_label: .Some((at, label.len().to_u32())), multiline_field: true, flags: 0u8, value_at, value_len: value.len().to_u32() })
++    v.edit_gen = v.edit_gen.wrapping_add(1u64)
++}
++
+ /// Like `View.describe`, copying a UTF-8 byte slice directly into `Decl.bytes` in bulk.
+ pub fn View.describe_bytes<Msg>(mut v: ui.View<Msg>, flags: u8, value: [u8]) {
+     let .Some(node) = last_scoped_node(v) else { return }
+diff --git a/ui/win/build-dxil.sh b/ui/win/build-dxil.sh
+old mode 100755
+new mode 100644
+diff --git a/ui/win/d3d12_win.c b/ui/win/d3d12_win.c
+index 805dcce..9504a43 100644
+--- a/ui/win/d3d12_win.c
++++ b/ui/win/d3d12_win.c
+@@ -47,7 +47,7 @@
+ _Static_assert(MAX_CLIPS == UI_CLIP_CAP, "MAX_CLIPS must match ui_clips.h UI_CLIP_CAP");
+ #define MAX_STROKES        4096u
+ #define MAX_IMAGE_INSTS    1024u
+-#define MAX_IMAGES         256u
++#define MAX_IMAGES         2048u
+ #define MAX_IMAGE_DIM      16384u
+ 
+ // Shader-visible SRV descriptor heap layout (340 slots total, 0 sampler heap):
+diff --git a/ui/win/fd_watch_win.h b/ui/win/fd_watch_win.h
+new file mode 100644
+index 0000000..fea75ac
+--- /dev/null
++++ b/ui/win/fd_watch_win.h
+@@ -0,0 +1,121 @@
++// Read readiness for blood_ui_watch_fd on Windows, where the descriptor is a socket: one thread polls every
++// armed one and posts one event for each that became readable, which disarms it until blood_ui_rearm_fd.
++// The caller keeps the socket open for as long as it is watched.
++#pragma once
++
++#define FD_WATCH_CAP 64u
++
++typedef struct {
++    uint64_t host;
++    int32_t fd;
++    uint32_t kind, gen;
++    bool used, armed;
++} FdWatch;
++
++static FdWatch g_fd_watch[FD_WATCH_CAP];
++static SRWLOCK g_fd_watch_mu = SRWLOCK_INIT;
++// A datagram socket that is connected to itself, to end a poll early.
++static SOCKET g_fd_watch_wake = INVALID_SOCKET;
++
++static void fd_watch_poke(void) { (void)send(g_fd_watch_wake, "!", 1, 0); }
++
++static DWORD WINAPI fd_watch_loop(void *arg) {
++    (void)arg;
++    for (;;) {
++        WSAPOLLFD p[FD_WATCH_CAP + 1u];
++        uint32_t slot[FD_WATCH_CAP + 1u], gen[FD_WATCH_CAP + 1u];
++        ULONG n = 1;
++        p[0] = (WSAPOLLFD){ .fd = g_fd_watch_wake, .events = POLLRDNORM };
++        AcquireSRWLockShared(&g_fd_watch_mu);
++        for (uint32_t i = 0u; i < FD_WATCH_CAP; i++) {
++            if (!g_fd_watch[i].used || !g_fd_watch[i].armed) continue;
++            p[n] = (WSAPOLLFD){ .fd = (SOCKET)g_fd_watch[i].fd, .events = POLLRDNORM };
++            slot[n] = i;
++            gen[n++] = g_fd_watch[i].gen;
++        }
++        ReleaseSRWLockShared(&g_fd_watch_mu);
++        if (WSAPoll(p, n, -1) <= 0) {
++            Sleep(10);
++            continue;
++        }
++        if (p[0].revents) {
++            char buf[64];
++            while (recv(g_fd_watch_wake, buf, sizeof buf, 0) > 0) {}
++        }
++        for (ULONG i = 1; i < n; i++) {
++            if (!p[i].revents) continue;
++            FdWatch w = { 0 };
++            AcquireSRWLockExclusive(&g_fd_watch_mu);
++            FdWatch *live = &g_fd_watch[slot[i]];
++            if (live->used && live->armed && live->gen == gen[i]) {
++                live->armed = false;
++                w = *live;
++            }
++            ReleaseSRWLockExclusive(&g_fd_watch_mu);
++            if (w.used) (void)blood_ui_post_event(w.host, w.kind, 0u, w.fd, 0);
++        }
++    }
++}
++
++// Caller holds g_fd_watch_mu.
++static bool fd_watch_start_locked(void) {
++    if (g_fd_watch_wake != INVALID_SOCKET) return true;
++    WSADATA data;
++    if (WSAStartup(MAKEWORD(2, 2), &data) != 0) return false;
++    SOCKET s = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
++    if (s == INVALID_SOCKET) return false;
++    struct sockaddr_in at = { .sin_family = AF_INET, .sin_addr.s_addr = htonl(INADDR_LOOPBACK) };
++    int len = sizeof at;
++    u_long on = 1;
++    if (bind(s, (struct sockaddr *)&at, len) != 0 || getsockname(s, (struct sockaddr *)&at, &len) != 0 ||
++        connect(s, (struct sockaddr *)&at, len) != 0 || ioctlsocket(s, FIONBIO, &on) != 0) {
++        closesocket(s);
++        return false;
++    }
++    g_fd_watch_wake = s;
++    HANDLE t = CreateThread(NULL, 0, fd_watch_loop, NULL, 0, NULL);
++    if (!t) {
++        g_fd_watch_wake = INVALID_SOCKET;
++        closesocket(s);
++        return false;
++    }
++    CloseHandle(t);
++    return true;
++}
++
++// Caller holds g_fd_watch_mu.
++static FdWatch *fd_watch_at_locked(uint64_t watch) {
++    uint32_t i = (uint32_t)(watch & 0xffffu);
++    if (i == 0u || i > FD_WATCH_CAP) return NULL;
++    FdWatch *w = &g_fd_watch[i - 1u];
++    return w->used && w->gen == (uint32_t)(watch >> 16u) ? w : NULL;
++}
++
++static uint64_t fd_watch_add(uint64_t host, int32_t fd, uint32_t kind) {
++    if (host == 0u || fd < 0) return 0u;
++    uint64_t watch = 0u;
++    AcquireSRWLockExclusive(&g_fd_watch_mu);
++    if (fd_watch_start_locked()) {
++        for (uint32_t i = 0u; i < FD_WATCH_CAP && watch == 0u; i++) {
++            FdWatch *w = &g_fd_watch[i];
++            if (w->used) continue;
++            *w = (FdWatch){ .host = host, .fd = fd, .kind = kind, .gen = w->gen + 1u, .used = true, .armed = true };
++            watch = ((uint64_t)w->gen << 16u) | (i + 1u);
++        }
++    }
++    ReleaseSRWLockExclusive(&g_fd_watch_mu);
++    if (watch != 0u) fd_watch_poke();
++    return watch;
++}
++
++static uint64_t fd_watch_change(uint64_t watch, bool used) {
++    AcquireSRWLockExclusive(&g_fd_watch_mu);
++    FdWatch *w = fd_watch_at_locked(watch);
++    if (w) w->used = w->armed = used;
++    ReleaseSRWLockExclusive(&g_fd_watch_mu);
++    if (w) fd_watch_poke();
++    return w ? 1u : 0u;
++}
++
++static uint64_t fd_watch_rearm(uint64_t watch) { return fd_watch_change(watch, true); }
++static uint64_t fd_watch_remove(uint64_t watch) { return fd_watch_change(watch, false); }
+diff --git a/ui/win/shell_win.c b/ui/win/shell_win.c
+index d1e0ae4..439266a 100644
+--- a/ui/win/shell_win.c
++++ b/ui/win/shell_win.c
+@@ -23,6 +23,7 @@
+ #ifndef COBJMACROS
+ #define COBJMACROS
+ #endif
++#include <winsock2.h>
+ #include <windows.h>
+ #include <objbase.h>
+ #include <dwmapi.h>
+@@ -1229,7 +1230,20 @@ static LRESULT CALLBACK blood_win_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM
+             s->mouse_tracked = false;
+             return 0;
+ 
+-        // Primary button only until the host event wire carries button identity (matches macOS/X11/Wayland).
++        // The right button, marked in `mods` as on the Mac.
++        case WM_RBUTTONDOWN:
++        case WM_RBUTTONUP: {
++            float es = effective_scale(s);
++            (void)push_event_shell(s, (HostEvent){
++                .kind = msg == WM_RBUTTONDOWN ? EV_DOWN : EV_UP,
++                .mods = win_current_mods() | 1u << 16,
++                .a = clamp_fp16((double)win_lparam_x(lp) / (double)es),
++                .b = clamp_fp16((double)win_lparam_y(lp) / (double)es),
++                .t_ns = mono_ns(),
++            });
++            return 0;
++        }
++
+         case WM_LBUTTONDOWN: {
+             SetCapture(hwnd);
+             float es = effective_scale(s);
+@@ -3561,6 +3575,8 @@ uint64_t blood_ui_set_ime_cursor(uint64_t host, const UiImeCursor *cursor, uint6
+     return 1uLL;
+ }
+ 
++#include "fd_watch_win.h"
++
+ // 42. blood_ui_ime_preedit
+ uint64_t blood_ui_ime_preedit(uint64_t host, uint8_t *out, uint64_t out_cap) {
+     BORROW_SHELL(s, host);
+@@ -3589,23 +3605,14 @@ uint64_t blood_ui_ime_commit(uint64_t host, uint8_t *out, uint64_t out_cap) {
+     return n;
+ }
+ 
+-// 44. blood_ui_watch_fd (unsupported on Windows; returns 0 cleanly)
+-uint64_t blood_ui_watch_fd(uint64_t host, int32_t fd, uint32_t event_kind) {
+-    (void)host; (void)fd; (void)event_kind;
+-    return 0uLL;
+-}
++// 44. blood_ui_watch_fd
++uint64_t blood_ui_watch_fd(uint64_t host, int32_t fd, uint32_t event_kind) { return fd_watch_add(host, fd, event_kind); }
+ 
+-// 45. blood_ui_rearm_fd (unsupported on Windows; returns 0 cleanly)
+-uint64_t blood_ui_rearm_fd(uint64_t watch) {
+-    (void)watch;
+-    return 0uLL;
+-}
++// 45. blood_ui_rearm_fd
++uint64_t blood_ui_rearm_fd(uint64_t watch) { return fd_watch_rearm(watch); }
+ 
+-// 46. blood_ui_unwatch_fd (unsupported on Windows; returns 0 cleanly)
+-uint64_t blood_ui_unwatch_fd(uint64_t watch) {
+-    (void)watch;
+-    return 0uLL;
+-}
++// 46. blood_ui_unwatch_fd
++uint64_t blood_ui_unwatch_fd(uint64_t watch) { return fd_watch_remove(watch); }
+ 
+ // 47. blood_ui_font_features (unsupported on Windows; returns 0 cleanly)
+ uint64_t blood_ui_font_features(uint64_t host, uint64_t face, const uint8_t *features, uint64_t features_len) {

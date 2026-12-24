@@ -1,6 +1,6 @@
 # Findings for the Blood project
 
-Not reported yet. Each has a reproduction on 0.0.20.
+Not reported yet. Each was found on 0.0.20. Most were not tried again on 0.0.21.
 
 | Where | What | Our way around |
 |---|---|---|
@@ -11,7 +11,7 @@ Not reported yet. Each has a reproduction on 0.0.20.
 | compiler | `assert a == b` for two long `Vec` prints both whole, without the place where they differ | join the differences to a text and compare that with `""` |
 | `pkg/ui` | does not compile on Linux as a normal dependency ("GNU-style inline assembly is disabled") | workspace member |
 | `pkg/ui` | colour emoji are grey in text runs; 256 pictures per window; no text role for a custom editor | own pictures; patches |
-| `pkg/ui` | on Linux, the Wayland app id and the X11 class come from the title of the first window, so a launcher entry never matches; the title bar of an X11 window does not learn the theme of `set_theme`; and it calls `wl_proxy_marshal_flags`, which wayland before 1.20 lacks | `third/patches/ui-08…`; `packaging/linux/old-wayland.h` |
+| `pkg/ui` | on Linux, the Wayland app id and the X11 class come from the title of the first window, so a launcher entry never matches; the title bar of an X11 window does not learn the theme of `set_theme`; and it calls `wl_proxy_marshal_flags`, which wayland before 1.20 lacks | `third/patches/ui.patch`; `packaging/linux/old-wayland.h` |
 | `pkg/ui/app` | in the turn that opens a window, `on_change` reaches the update before the window has a handle to measure text with | `host/window/run.blood` sends the size once more |
 | compiler | a `linear struct` that holds only channels cannot be borrowed by a `fork` ("parallel callbacks can only read captures"), each channel alone can | the channels are single parameters |
 | compiler | a closure with `needs { ui.WindowHost }` given to a function that forks is refused, also when it runs outside of the `fork` | the `scope` stands in the caller |

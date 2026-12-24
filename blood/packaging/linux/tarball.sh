@@ -1,15 +1,16 @@
 #!/bin/sh
-# usage: packaging/linux/tarball.sh OUT_DIR : builds the program and packs OUT_DIR/gelabber-blood-linux-x64.tar.gz (or -arm64).
-# Runs in the image of packaging/linux/Dockerfile. NOBUILD=1 packs the program that is there.
+# usage: packaging/linux/tarball.sh OUT_DIR [x64|arm64] : builds the program and packs OUT_DIR/gelabber-blood-linux-x64.tar.gz
+# (or -arm64). Runs in the image of packaging/linux/Dockerfile. NOBUILD=1 packs the program that is there.
 set -eu
 cd "$(dirname "$0")/../.."
 out=$(mkdir -p "${1:?usage: tarball.sh OUT_DIR}" && cd "$1" && pwd)
-case $(uname -m) in x86_64) arch=x64;; aarch64) arch=arm64;; *) echo "no package for $(uname -m)" >&2; exit 1;; esac
-[ -n "${NOBUILD:-}" ] || BLOOD_CC=$PWD/packaging/linux/cc tools/build.sh host.window.main
+case ${2:-$(uname -m)} in x86_64|x64) arch=x64 cpu=x86_64;; aarch64|arm64) arch=arm64 cpu=aarch64;; *) echo "no package for ${2:-$(uname -m)}" >&2; exit 1;; esac
+lib=/usr/local/lib; [ "$cpu" = "$(uname -m)" ] || lib=/usr/local/lib/$cpu-linux-gnu
+[ -n "${NOBUILD:-}" ] || BLOOD_CC=$PWD/packaging/linux/cc tools/build.sh host.window.main --target "$cpu-unknown-linux-gnu"
 name=gelabber-blood-linux-$arch
 work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
 pkg=$work/$name; mkdir "$pkg"
-cp .out/host.window "$pkg/gelabber-blood"; cp /usr/local/lib/libwgpu_native.so "$pkg/"
+cp .out/host.window "$pkg/gelabber-blood"; cp "$lib/libwgpu_native.so" "$pkg/"
 chmod 755 "$pkg/gelabber-blood" "$pkg/libwgpu_native.so"
 patchelf --set-rpath '$ORIGIN' "$pkg/gelabber-blood"
 install -m755 packaging/linux/install.sh "$pkg/"
