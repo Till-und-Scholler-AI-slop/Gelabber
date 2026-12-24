@@ -18,6 +18,21 @@ test "a new person registers and lands on the empty start page" {
     assert p.app.s.accounts.door.password == ""
 }
 
+test "the ways to sign in appear at once, so that none moves under somebody's finger" {
+    let first = app.shell.App.begin(begin_wide())
+    for name in ["Mit einem anderen Gerät anmelden", "Mit Passkey anmelden", "Anmelden"] { assert control(first.screen.root, name) == 0 }
+    let p = empty()
+    assert p.has("Mit einem anderen Gerät anmelden") && p.has("Mit Passkey anmelden") && p.has("Anmelden")
+    // Without an answer the password still works.
+    let f = app.fake.Fake.new(NOW)
+    f.up = false
+    let away = Play.start(move f, begin_wide())
+    assert away.has("Mit einem anderen Gerät anmelden") && !away.has("Mit Passkey anmelden") && away.has("Anmelden")
+    away.fake.up = true
+    away.wait(5_100)
+    assert away.has("Mit Passkey anmelden")
+}
+
 test "a form names the wrong field before anything is sent, and keeps what was typed" {
     let p = empty()
     p.press("Konto erstellen")

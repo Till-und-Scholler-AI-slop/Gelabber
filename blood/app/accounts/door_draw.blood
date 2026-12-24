@@ -64,6 +64,11 @@ pub fn draw_door(s: Door, c: app.base.Core, mut b: view.Build<DoorMsg>) {
 }
 
 fn form_page(s: Door, c: app.base.Core, mut b: view.Build<DoorMsg>) {
+    // What the server offers decides which buttons stand here. One that came later would push the next under somebody's finger.
+    if s.sight is .None && !s.unsaid && way(c) is .SignIn | .Device | .App | .Register {
+        kit.skeleton(mut b, 5, false)
+        return
+    }
     match way(c) {
         .SignIn | .Device | .App => sign_in(s, c, mut b)
         .Register => {

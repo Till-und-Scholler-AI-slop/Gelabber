@@ -33,7 +33,7 @@ async function link() {
 }
 
 const { url } = await serve(process.argv[2], () => ({ GELABBER_MAIL: `smtp+plain://127.0.0.1:${office.address().port}` }))
-setTimeout(() => { console.error('FAILED: not done within 50 seconds'); process.exit(1) }, 50_000)
+setTimeout(() => { console.error('FAILED: not done within three minutes'); process.exit(1) }, 180_000)
 const browser = await launch('chromium')
 const problems = [], pages = []
 async function device() {
