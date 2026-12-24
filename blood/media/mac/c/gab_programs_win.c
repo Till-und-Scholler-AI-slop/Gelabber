@@ -1,6 +1,5 @@
 /* The audio sessions of Windows: one for each program and device, with one volume. What programs play comes from the
  * "process loopback" of Windows 10 2004 and later, which takes the sound of a process and those it started. */
-#define INITGUID
 #include "gab_mix.h"
 #include "gab_programs.h"
 #include "gab_win.h"
