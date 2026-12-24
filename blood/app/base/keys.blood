@@ -13,6 +13,7 @@ pub fn Core.mac(c: Core) -> bool { c.system == "mac" }
 /// Whether `pressed` is this shortcut. A letter alone is only one while nobody writes, and a key that is
 /// held down is pressed once.
 pub fn Key.hit(k: Key, pressed: Key) -> bool {
+    if !k.code.is_empty() { return !pressed.repeat && k.combo() == pressed.combo() && !(pressed.typing && k.types() && !(k.ctrl || k.meta || k.alt)) }
     if pressed.repeat || k.key != pressed.key || k.ctrl != pressed.ctrl || k.meta != pressed.meta || k.alt != pressed.alt { return false }
     if k.key.len() == 1 && !(k.ctrl || k.meta || k.alt) { return !pressed.typing }
     k.shift == pressed.shift
@@ -31,7 +32,19 @@ pub fn Core.key_name(c: Core, k: Key) -> str {
         "End" => if de { "Ende" } else { "End" }
         "Escape" => "Esc"
         " " => if de { "Leertaste" } else { "Space" }
-        _ => std.text.upper(k.key)
+        "Insert" => if de { "Einfg" } else { "Insert" }
+        "ScrollLock" => if de { "Rollen" } else { "Scroll Lock" }
+        "CapsLock" => if de { "Feststelltaste" } else { "Caps Lock" }
+        "Mouse4" | "Mouse5" => "${if de { "Maustaste" } else { "Mouse button" }} ${k.key[5..]}"
+        "ControlLeft" => if de { "Strg links" } else { "Left Ctrl" }
+        "ControlRight" => if de { "Strg rechts" } else { "Right Ctrl" }
+        "ShiftLeft" => if de { "Umschalt links" } else { "Left Shift" }
+        "ShiftRight" => if de { "Umschalt rechts" } else { "Right Shift" }
+        "AltLeft" => if de { "Alt links" } else { "Left Alt" }
+        "AltRight" => if de { "Alt rechts" } else { "Right Alt" }
+        "MetaLeft" => if de { "Super links" } else { "Left Super" }
+        "MetaRight" => if de { "Super rechts" } else { "Right Super" }
+        _ => if k.key.starts_with("Numpad") { "Num ${k.key[6..]}" } else if k.key.len() <= 2 { std.text.upper(k.key) } else { k.key.clone() }
     }
     if c.mac() { return "${if k.ctrl { "⌃" } else { "" }}${if k.alt { "⌥" } else { "" }}${if k.shift { "⇧" } else { "" }}${if k.meta { "⌘" } else { "" }}$last" }
     "${if k.ctrl { if de { "Strg+" } else { "Ctrl+" } } else { "" }}${if k.alt { "Alt+" } else { "" }}${if k.shift { if de { "Umschalt+" } else { "Shift+" } } else { "" }}${if k.meta { "Meta+" } else { "" }}$last"

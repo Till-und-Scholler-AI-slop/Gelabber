@@ -1,10 +1,11 @@
-// What a hand does beyond a click: rest on a control, drag, resize, swipe, hold down.
+// What a hand does beyond a click: rest on a control, drag, resize, move the page aside, hold down.
 import { off } from './dom.js'
+import { alone, ios } from './install.js'
 
-const INPUT = 1, SETTLE = 9, DROP = 10, LEFT = 12, RIGHT = 13, EDGE = 14, HOLD = 16, FREE = 17, ZOOM = 25, PAN = 26, CORNER = 27
+const INPUT = 1, CANCEL = 8, SETTLE = 9, DROP = 10, EDGE = 14, HOLD = 16, FREE = 17, KEY = 20, ZOOM = 25, PAN = 26, CORNER = 27
 const GRIP = 45, AWAY = 40
 
-export function hands({ root, act, wants, opened }) {
+export function hands({ root, act, wants, opened, slides, tell }) {
   // ---- tooltips ----------------------------------------------------------------------------
   const tip = Object.assign(document.createElement('div'), { id: 'tip', popover: 'manual' })
   tip.setAttribute('aria-hidden', 'true')
@@ -45,7 +46,7 @@ export function hands({ root, act, wants, opened }) {
     const found = told(e.target)
     if (found?.[0] === shown) return
     hide()
-    if (found) timer = setTimeout(show, Date.now() - left < 400 ? 0 : 500, found)
+    if (found) timer = setTimeout(show, Date.now() - left < 400 ? 0 : found[0].closest('.rail') ? 200 : 500, found)
   })
   root.addEventListener('pointerleave', hide)
   addEventListener('pointerdown', hide, true)
@@ -158,36 +159,28 @@ export function hands({ root, act, wants, opened }) {
   addEventListener('keydown', e => { if (drag?.ghost && e.key === 'Escape') { eat(e); drop(false) } }, true)
   root.addEventListener('dragstart', e => { if (e.target.closest?.('[data-drag]')) e.preventDefault() })
 
-  // ---- swiping -----------------------------------------------------------------------------
-  let swipe = null
-  addEventListener('touchstart', e => {
-    const t = e.touches[0]
-    // Fingers on a canvas draw.
-    swipe = e.touches.length === 1 && !e.target.closest?.('[data-canvas]') ? { x: t.clientX, y: t.clientY, target: e.target, dx: 0 } : null
-  }, { passive: true })
-  addEventListener('touchmove', e => {
-    if (!swipe) return
-    const t = e.touches[0], dx = t.clientX - swipe.x, dy = t.clientY - swipe.y
-    if (!swipe.way) {
-      if (Math.hypot(dx, dy) < 10) return
-      if (Math.abs(dx) <= Math.abs(dy)) { swipe = null; return }
-      const event = dx < 0 ? LEFT : swipe.x <= 20 ? EDGE : RIGHT
-      swipe.way = event; swipe.el = wants(swipe.target, event)
-      if (!swipe.el) { swipe = null; return }
-      swipe.el.style.transition = 'none'
-    }
-    swipe.dx = dx
-    if (swipe.way !== EDGE) swipe.el.style.translate = `${Math.max(-80, Math.min(80, dx))}px`
-  }, { passive: true })
-  const settle = done => {
-    const w = swipe
-    swipe = null
-    if (!w?.el) return
-    w.el.style.transition = w.el.style.translate = ''
-    if (done && (w.way === LEFT ? w.dx < -60 : w.dx > 60)) act(w.el, w.way)
+  // ---- swiping the page --------------------------------------------------------------------
+  // With touch events: the browser takes the pointer away as soon as a finger could scroll. A row that
+  // follows the finger is in dom.js. In a tab of Safari on iOS the edge belongs to the browser.
+  const START = 20, FAR = 60
+  let slide = null
+  if (!ios || alone()) {
+    addEventListener('touchstart', e => {
+      const t = e.touches[0]
+      // Fingers on a canvas draw.
+      slide = e.touches.length === 1 && !opened() && !e.target.closest?.('[data-canvas]') && !(visualViewport?.scale > 1.01) ? { x: t.clientX, y: t.clientY, target: e.target } : null
+    }, { passive: true })
+    addEventListener('touchend', e => {
+      const from = slide, t = e.changedTouches[0]
+      slide = null
+      if (!from || e.touches.length) return
+      const x = t.clientX - from.x, y = t.clientY - from.y
+      if (Math.abs(x) <= FAR || Math.abs(x) <= Math.abs(y) || x > 0 && from.x > START) return
+      const page = wants(from.target, EDGE)
+      if (page && (x > 0 || !slides(from.target, page))) act(page, EDGE, x > 0 ? '1' : '-1')
+    }, { passive: true })
+    addEventListener('touchcancel', () => { slide = null })
   }
-  addEventListener('touchend', () => settle(true))
-  addEventListener('touchcancel', () => settle(false))
 
   // ---- holding down ------------------------------------------------------------------------
   let down = null
@@ -204,6 +197,59 @@ export function hands({ root, act, wants, opened }) {
   addEventListener('blur', free)
   root.addEventListener('keydown', e => { if (!e.repeat && (e.key === ' ' || e.key === 'Enter')) hold(wants(e.target, HOLD)) })
   root.addEventListener('keyup', e => { if (e.key === ' ' || e.key === 'Enter') free() })
+
+  // ---- the keys of a call ------------------------------------------------------------------
+  const MOUSE = { 3: 'Mouse4', 4: 'Mouse5' }, ALONE = /^(Control|Shift|Alt|Meta)(Left|Right)$/
+  let watched = [], held = '', single = ''
+  const press = (e, code) => ({ key: e.key ?? code, code: e.key === 'AltGraph' || e.getModifierState('AltGraph') ? 'AltGraph' : code, ctrl: e.ctrlKey, alt: e.altKey, shift: e.shiftKey, meta: e.metaKey })
+  const combo = k => [k.ctrl && 'Ctrl', k.alt && 'Alt', k.shift && 'Shift', k.meta && 'Meta', k.code].filter(Boolean).join('+')
+  /** The button that takes the next key as its own. */
+  const recorder = () => { const el = document.activeElement; return el?.tagName === 'BUTTON' && el._on >> KEY & 1 ? el : null }
+  const letGo = () => { if (held) { const key = held; held = ''; tell({ Held: { key, down: false } }) } }
+  function goDown(key, e) {
+    if (held || opened() || !watched.includes(key)) return false
+    held = key
+    if (!ALONE.test(key)) eat(e)
+    tell({ Held: { key, down: true } })
+    return true
+  }
+  addEventListener('keydown', e => {
+    const el = recorder()
+    if (el) {
+      if (e.code === 'Tab' && !e.ctrlKey && !e.altKey && !e.metaKey) return
+      eat(e)
+      single = ALONE.test(e.code) ? e.code : ''
+      if (!e.repeat && !single) act(el, KEY, JSON.stringify(press(e, e.code)))
+      return
+    }
+    if (!watched.length) return
+    // Held down it repeats, and must not write or scroll meanwhile.
+    if (e.repeat) { if (held && held.split('+').at(-1) === e.code) eat(e); return }
+    const writes = e.target.matches?.('textarea,input:not([type=range],[type=checkbox])') && !(e.ctrlKey || e.altKey || e.metaKey) && e.key.length === 1
+    if (!writes) goDown(ALONE.test(e.code) ? e.code : combo(press(e, e.code)), e)
+  }, true)
+  addEventListener('keyup', e => {
+    const el = recorder()
+    if (el && single === e.code) act(el, KEY, JSON.stringify({ key: e.code, code: e.key === 'AltGraph' ? 'AltGraph' : e.code }))
+    single = ''
+    // Of a combination the first key that goes up ends it. A Mac tells nothing of the others while ⌘ is down.
+    if (held && (held.split('+').at(-1) === e.code || held.includes('+') && ALONE.test(e.code))) letGo()
+  }, true)
+  addEventListener('mousedown', e => {
+    const code = MOUSE[e.button], el = recorder()
+    if (!code) return
+    const k = press(e, code)
+    if (el) { eat(e); act(el, KEY, JSON.stringify(k)) } else goDown(combo(k), e)
+  }, true)
+  // Without this the browser goes back a page.
+  for (const name of ['mouseup', 'auxclick']) addEventListener(name, e => {
+    const code = MOUSE[e.button]
+    if (!code || !watched.some(k => k.endsWith(code)) && !recorder()) return
+    eat(e)
+    if (held.endsWith(code)) letGo()
+  }, true)
+  addEventListener('blur', letGo)
+  root.addEventListener('focusout', e => { if (e.target._on >> KEY & 1 && e.target.tagName === 'BUTTON' && document.hasFocus()) act(e.target, CANCEL) })
 
   // ---- an enlarged picture -----------------------------------------------------------------
   const STEP = 25
@@ -304,6 +350,8 @@ export function hands({ root, act, wants, opened }) {
   for (const name of ['pointerdown', 'keydown', 'focusin']) addEventListener(name, wake, true)
 
   return {
+    /** The keys of a call that count now. */
+    watch(keys) { letGo(); watched = keys },
     /** After every change of the page. */
     look() {
       glide()

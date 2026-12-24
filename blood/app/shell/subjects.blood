@@ -53,6 +53,10 @@ pub enum Msg {
     Go(app.base.Place)
     /// One level up: the arrow at the top left.
     Up
+    /// A finger moves the page of a phone: `Core.slide`.
+    Slide { by: str }
+    /// The focus goes over the lists to the page.
+    Skip
     /// A section of the settings that are open.
     Section(str)
     Side(app.base.Side)
@@ -114,6 +118,7 @@ impl view.Typed for Msg {
             .Bots(x) => .Bots(view.Typed.with_text(move x, text))
             .Operator(x) => .Operator(view.Typed.with_text(move x, text))
             .Find { .. } => .Find { text: text.clone() }
+            .Slide { .. } => .Slide { by: text.clone() }
             .FinderText { .. } => .FinderText { text: text.clone() }
             .FinderWalk { .. } => .FinderWalk { by: text.clone() }
             .RoomsWidth { .. } => .RoomsWidth { to: text.clone() }
@@ -152,6 +157,8 @@ pub fn update(mut s: State, move m: Msg) {
         .Operator(x) => app.operator.update(mut s.operator, move x, mut s.core)
         .Go(p) => s.core.go(move p)
         .Up => s.core.up()
+        .Slide { by } => s.core.slide(by)
+        .Skip => s.core.wants.push(.Focus { mark: MAIN.clone() })
         .Section(key) => s.core.open_section(key)
         .Side(x) => s.core.flip_side(x)
         .CloseSide => s.core.close_side()
@@ -278,13 +285,19 @@ fn sections(s: State, of: app.base.Area) -> Vec<Found> {
 
 fn draw_section(s: State, by: By, of: app.base.Area, key: str, mut b: view.Build<Msg>) {
     match by {
+        .People => {
+            b.part({ move x => Msg.People(move x) }) { mut b => app.people.draw_section(s.people, s.core, key, mut b) }
+            if key == "privacy" { b.part({ move x => Msg.Settings(move x) }) { mut b => app.settings.draw_copies(s.core, mut b) } }
+        }
+        .Settings => {
+            if key == "keys" { b.part({ move x => Msg.Calls(move x) }) { mut b => app.calls.draw_keys(s.calls, s.core, mut b) } }
+            b.part({ move x => Msg.Settings(move x) }) { mut b => app.settings.draw_section(s.settings, s.core, key, mut b) }
+        }
         .Security => {
             b.part({ move x => Msg.Accounts(move x) }) { mut b => app.accounts.draw_section(s.accounts, s.core, mut b) }
             b.part({ move x => Msg.Messages(.Files(move x)) }) { mut b => app.files.draw_allowance(s.messages.files, s.core, mut b) }
             b.part({ move x => Msg.Accounts(move x) }) { mut b => app.accounts.draw_end(s.accounts, s.core, mut b) }
         }
-        .Settings => b.part({ move x => Msg.Settings(move x) }) { mut b => app.settings.draw_section(s.settings, s.core, key, mut b) }
-        .People => b.part({ move x => Msg.People(move x) }) { mut b => app.people.draw_section(s.people, s.core, key, mut b) }
         .Servers => b.part({ move x => Msg.Servers(move x) }) { mut b => app.servers.draw_section(s.servers, s.core, key, mut b) }
         .Calls => b.part({ move x => Msg.Calls(move x) }) { mut b => app.calls.draw_section(s.calls, s.core, key, mut b) }
         .Notify => b.part({ move x => Msg.Notify(move x) }) { mut b => app.notify.draw_section(s.notify, s.core, key, mut b) }
@@ -322,6 +335,8 @@ fn stakes(s: State) -> Vec<str> {
 
 /// The shortcuts that work now. Of two with the same key the first one counts.
 pub fn shortcuts(s: State) -> Vec<app.base.Short<Msg>> {
+    // The next key is being assigned, whatever else it does.
+    if s.core.calls.records.is_some() { return [] }
     let out: Vec<app.base.Short<Msg>> = []
     for x in app.talks.shortcuts(s.core) { out.push(app.base.Short<Msg> { key: x.key.clone(), what: x.what.clone(), msg: .Talks(x.msg.clone()), anywhere: x.anywhere }) }
     for x in own_shortcuts(s) { out.push(x.clone()) }

@@ -91,7 +91,7 @@ test "VOX-162 a seat that is lost four times within a minute is given up, and on
     }
 }
 
-test "VOX-166 a page that cannot load the part for calls says so and offers to load it anew" {
+test "VOX-166 APP-016 a page that cannot load the part for calls says so and offers to load it anew" {
     let s = sample()
     s.fake.hold_calls = true
     let p = Play.start(move s.fake, app.base.Begin { browser: true, ..begin_wide() })

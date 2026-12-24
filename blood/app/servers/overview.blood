@@ -149,7 +149,7 @@ fn draw_welcome(s: State, c: app.base.Core, h: model.Server, mut b: view.Build<M
     let shut = is_folded(c, h)
     let fold = b.on(.Press, Msg.Home(.Fold))
     b.enter(view.Node { kind: .Section, look: "overview-part", label: c.t(lang.overview.WELCOME) })
-    b.enter(view.Node { kind: .Button, look: "overview-fold", flags: if shut { 0 } else { view.EXPANDED }, label: c.t(lang.overview.WELCOME), on: [fold] })
+    b.enter(view.Node { kind: .Button, look: "overview-fold", flags: if shut { view.SHUT } else { view.EXPANDED }, label: c.t(lang.overview.WELCOME), on: [fold] })
     kit.icon(mut b, if shut { "next" } else { "chevron" }, 16)
     b.words(.Para, "overview-title", c.t(lang.overview.WELCOME))
     b.leave()
@@ -276,7 +276,8 @@ fn draw_missed_room(s: State, c: app.base.Core, r: model.Room, most: u64, mut b:
     }
     if c.veil(r.id) is .None {
         let new: Vec<model.Message> = []
-        for m in s.home.news { if m.room == r.id { new.push(m.clone()) } }
+        let read: i64 = match c.unread.get_view(r.id) { .Some(u) => u.upto.n, .None => 0 }
+        for m in s.home.news { if m.room == r.id && m.id.n > read { new.push(m.clone()) } }
         for i in (if new.len() > most { new.len() - most } else { 0 })..new.len() { draw_line(c, new[i], mut b) }
         if c.may(r.id, .Write(rights.Letter { files: false, plain: true })) { draw_answer(s, c, r, name, mut b) }
     } else { b.words(.Para, "field-hint", c.t(lang.overview.VEILED)) }

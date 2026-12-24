@@ -29,6 +29,10 @@ pub const RESTING: lang.Text = lang.Text { de: "Deaktiviertes Konto", en: "Deact
 /// Who sees a channel that no role is let into.
 pub const ONLY_ADMINS: lang.Text = lang.Text { de: "Nur Inhaber und Administratoren", en: "Only the owner and administrators" }
 pub const NO_SERVER_TITLE: lang.Text = lang.Text { de: "Du bist noch auf keinem Server", en: "You are not on a server yet" }
+pub const WITH_INVITE: lang.Text = lang.Text { de: "Mit Einladung beitreten", en: "Join with an invite" }
+pub const SET_PICTURE: lang.Text = lang.Text { de: "Profilbild wählen", en: "Choose a profile picture" }
+pub const INSTALL: lang.Text = lang.Text { de: "Gelabber als App installieren", en: "Install Gelabber as an app" }
+pub fn welcome(l: model.Language, name: str) -> str { match l { .German => "Willkommen, $name!", .English => "Welcome, $name!" } }
 pub const NO_SERVER: lang.Text = lang.Text { de: "Erstelle einen Server für deine Gruppe oder lass dich auf einen einladen.", en: "Create a server for your group, or ask someone to invite you to theirs." }
 pub const NO_ROOM: lang.Text = lang.Text { de: "Dieser Server hat noch keinen Kanal.", en: "This server has no channel yet." }
 

@@ -5,7 +5,7 @@ namespace tools.ride
 /// The files of the test instead of the person's clipboard, dialogs and browser.
 layer Pretend(folder: str): host.window.System needs { std.sys.Fs } {
     fn keep(text: str) { let _ = try std.sys.write_text("$folder/state.json", text) }
-    fn copy(text: str) { let _ = try std.sys.write_text("$folder/clipboard", text) }
+    fn copy(text: str) -> bool { (try std.sys.write_text("$folder/clipboard", text)).is_ok() }
     fn paste() -> Option<str> { try std.sys.Fs.read_text("$folder/clipboard") }
     fn choose() -> Option<Vec<str>> { .Some(["$folder/bild.png"]) }
     fn look(path: str) -> app.base.Looked { host.system.look(path, folder) }

@@ -227,7 +227,7 @@ fn wrong(s: Door, c: app.base.Core, field: model.Field) -> Option<str> {
 
 /// What is wrong with no single field.
 fn note(s: Door, c: app.base.Core, mut b: view.Build<DoorMsg>) {
-    let text = if s.offline { c.t(lang.OFFLINE) } else {
+    let text = if s.offline { c.why_lost() } else {
         match s.wrong { .None | .Some(.Bad { field: .Email | .Password | .Name | .Username | .Code, .. }) | .Some(.Account(.InviteNeeded | .InviteBad)) => return, .Some(r) => lang.refusal(c.language, r) }
     }
     b.enter(view.Node { kind: .Alert, look: "error", key: 20 })

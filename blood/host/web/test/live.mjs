@@ -182,6 +182,8 @@ await step('VOX-159 VOX-164 the browser asks before a call is closed, and a relo
 })
 await step('VOX-166 a call whose program does not load says so', async () => {
   await till.route('**/calls/calls.js', r => r.abort())
+  // It was loaded soon after the start.
+  await till.reload()
   await press(till, 'Küche')
   await press(till, 'Beitreten')
   await till.getByText('Der Teil für Anrufe ließ sich nicht laden', { exact: false }).waitFor()

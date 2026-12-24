@@ -204,3 +204,4 @@ pub fn calls(l: model.Language, n: u64, at_most: bool) -> str {
 pub const LOSE_UNSENT: lang.Text = lang.Text { de: "Nachrichten, die noch nicht angekommen sind", en: "Messages that have not arrived yet" }
 pub const LOSE_DRAFTS: lang.Text = lang.Text { de: "Angefangene Nachrichten", en: "Messages you have started" }
 pub const LOSE_EDIT: lang.Text = lang.Text { de: "Eine offene Bearbeitung", en: "An open edit" }
+pub const COPY: lang.Text = lang.Text { de: "Gespeicherte Kopie. Schreiben kannst du wieder, sobald du verbunden bist.", en: "Saved copy. You can write again as soon as you are connected." }

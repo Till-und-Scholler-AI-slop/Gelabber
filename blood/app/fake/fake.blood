@@ -175,6 +175,14 @@ pub struct Fake {
     priv seq: u64 = 0
     priv log: Vec<(u64, model.Event)> = []
     priv keys: Map<str, model.Reply> = Map.new()
+    /// As many windows of this person are connected as the server allows.
+    full: bool = false
+    /// Why requests and connections fail while the server is not `up`, if the host knows it.
+    lost: Option<(app.base.Lost, str)> = .None
+    /// The system does not let the client copy.
+    no_clipboard: bool = false
+    /// The page the operator names for the time when the server does not answer.
+    status: str = ""
     /// The connection stands, but nothing comes back.
     mute: bool = false
     priv connected: bool = false
@@ -392,12 +400,15 @@ pub fn Fake.finish_uploads(mut f: Fake) -> Vec<app.base.Input> {
     std.mem.replace(mut f.held, [])
 }
 
+fn Fake.say_lost(mut f: Fake) { if f.lost is .Some((why, detail)) { f.out.push(.Failed { why, detail: detail.clone() }) } }
+
 fn Fake.perform(mut f: Fake, x: app.base.Fx) {
     match x {
         .Open => {
             f.attempts += 1
             f.greeted = false
             f.connected = f.up
+            if !f.connected { f.say_lost() }
             f.out.push(if f.connected { .Opened } else { .Closed })
         }
         .Say { text } => { if f.connected { f.hear(text) } }
@@ -408,6 +419,7 @@ fn Fake.perform(mut f: Fake, x: app.base.Fx) {
         .Http { tag, path, body, .. } => {
             f.posted.push((path.clone(), body.clone()))
             let (status, answer) = f.http(path, body)
+            if status == 0 { f.say_lost() }
             f.out.push(.Http { tag: tag.clone(), status, body: move answer })
         }
         .Keep { name, text, .. } => f.offered.push((name.clone(), text.clone()))
@@ -437,6 +449,10 @@ fn Fake.perform(mut f: Fake, x: app.base.Fx) {
         .Call(o) => {
             f.done.push(x.clone())
             f.engine(o)
+        }
+        .Copy { .. } => {
+            f.done.push(x.clone())
+            f.out.push(.Copied { ok: !f.no_clipboard })
         }
         _ => f.done.push(x.clone())
     }
@@ -550,6 +566,11 @@ fn Fake.greet(mut f: Fake, after: Option<model.Seen>) {
             return
         }
     }
+    if f.full {
+        f.push(.Full)
+        f.cut(true)
+        return
+    }
     let me = f.me ?? model.Id<model.User> { n: 0 }
     let mine: Vec<model.Server> = []
     let members: Vec<model.Server.Members> = []
@@ -571,6 +592,7 @@ fn Fake.greet(mut f: Fake, after: Option<model.Seen>) {
         public: PUBLIC.clone()
         gifs: model.Gif.Start { on: f.has_gifs }
         directory: f.directory
+        status: f.status.clone()
         joins: f.start_joins(me)
         accounts: model.Account.Start { me, people: move people }
         servers: model.Server.Start { servers: move mine, rooms: move rooms, boards: move boards, members: move members, confirmed: f.confirmed.clone(), rail: f.rail.clone(), blocked: f.shut.clone() }

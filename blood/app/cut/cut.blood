@@ -110,7 +110,7 @@ fn arrived(mut now: Option<Fresh>, status: i64, body: str, shape: Shape, mut c: 
     let made: Option<model.File> = if status == 201 { (try std.json.decode<model.File>(body)).ok() } else { .None }
     let .Some(file) = made else {
         now = .None
-        c.fault(match (try std.json.decode<model.Refusal>(body)).ok() { .Some(r) => lang.refusal(c.language, r), .None => c.t(lang.profile.UPLOAD_FAILED) })
+        c.fault(if status == 0 { c.why_lost() } else { match (try std.json.decode<model.Refusal>(body)).ok() { .Some(r) => lang.refusal(c.language, r), .None => c.t(lang.profile.UPLOAD_FAILED) } })
         return .None
     }
     if !file.mime.starts_with("image/") || file.width == 0 {
