@@ -340,6 +340,8 @@ everywhere(it => {
       await page.evaluate(z => { document.documentElement.style.fontSize = `${16 * z}px`; document.querySelector('.to-newest').parentElement.setAttribute('data-away', '') }, zoom)
       const out = await page.evaluate(() => [...document.querySelectorAll('#app *')].filter(e => e.checkVisibility() && e.getBoundingClientRect().right > innerWidth + 1).map(e => `${e.tagName}.${e.getAttribute('class')}`))
       assert.deepEqual(out, [], `at ${width} times ${zoom}`)
+      const words = await page.locator('.composer-text').evaluate(el => el.clientWidth / parseFloat(getComputedStyle(el).fontSize))
+      assert.ok(words > 4.5, `room for only ${words} em of text at ${width} times ${zoom}`)
     }
   })
 

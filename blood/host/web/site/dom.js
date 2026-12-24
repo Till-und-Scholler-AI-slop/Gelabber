@@ -541,7 +541,7 @@ export async function start(root, wasm, { carry = {}, begin = {}, machine } = {}
     if (dead) return
     dead = true
     console.error(error)
-    if (globalThis.broken) broken(true, theCall.runs()); else location.reload()
+    if (globalThis.broken) broken(true, theCall.runs() && theCall.unguard); else location.reload()
   }
 
   const canvas = canvases({ root, act })

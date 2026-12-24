@@ -6,13 +6,13 @@ const NAME = `offline ${PARTS.join(' ')}`
 
 // A new version waits until every window of the old one is closed or reloaded: nothing here reloads one,
 // and a call in it goes on.
-addEventListener('install', e => e.waitUntil(caches.open(NAME).then(cache => cache.addAll(PARTS.map(path => new Request(path, { cache: 'reload' }))))))
-addEventListener('activate', e => e.waitUntil((async () => {
+self.addEventListener('install', e => e.waitUntil(caches.open(NAME).then(cache => cache.addAll(PARTS.map(path => new Request(path, { cache: 'reload' }))))))
+self.addEventListener('activate', e => e.waitUntil((async () => {
   for (const name of await caches.keys()) if (name.startsWith('offline ') && name !== NAME) await caches.delete(name)
-  await clients.claim()
+  await self.clients.claim()
 })()))
 
-addEventListener('fetch', e => {
+self.addEventListener('fetch', e => {
   const url = new URL(e.request.url)
   if (e.request.mode === 'navigate' && e.request.method === 'GET' && !url.pathname.startsWith('/api/')) {
     e.respondWith(fetch(e.request).catch(async error => await caches.match('/offline.html') ?? Promise.reject(error)))
