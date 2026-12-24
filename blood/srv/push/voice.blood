@@ -18,7 +18,7 @@ priv fn in_voice(mut w: srv.live.World, id: model.Id<model.Room>, by: model.Id<m
     let name = name_in(w, by, .Some(server))
     let tag = if live { "live.${server.n}.${by.n}" } else { "call.${id.n}" }
     for user in w.pushes.users.items_view().to_vec() {
-        if user == by || (try srv.live.seat_rights(w, user, id, now)).is_err() { continue }
+        if user == by || w.is_busy(user) || w.blocks(user, by) || (try srv.live.seat_rights(w, user, id, now)).is_err() { continue }
         // Their app is open: in front, or in a call where they see it.
         if w.windows(user).any({ x => x.front }) || sits_on(w, user, server) { continue }
         let s = srv.notify.settings_of(user, .Some(server))?

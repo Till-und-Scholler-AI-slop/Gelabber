@@ -29,8 +29,8 @@ priv fn tables() -> Vec<store.Tables> {
     all.push(srv.contact.tables())
     all.push(srv.operator.tables())
     all.push(srv.looks.tables())
-    all.push(srv.messages.tables())
     all.push(srv.bots.tables())
+    all.push(srv.messages.tables())
     all
 }
 
@@ -188,7 +188,7 @@ priv fn tick(mut w: srv.live.World) needs { sql.Db, std.sys.Clock, std.sys.Fs } 
     srv.search.tick(w)?
     srv.whiteboard.tick()?
     srv.servers.tick()?
-    srv.servers.tick_joins()?
+    srv.servers.tick_joins(mut w)?
     srv.messages.clear_graves()?
     // Behind those that delete messages, so that the bytes go in the same minute.
     srv.files.tick(mut w)?

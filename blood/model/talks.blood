@@ -54,6 +54,10 @@ pub enum Talk.Event {
     Gone(Id<Room>)
     /// The newest message is another one now, without a new one having come.
     Last { room: Id<Room>, last: Option<Message> }
+    /// `by` wrote for the first time, and `Changed` came before. What they wrote waits for the answer.
+    Asked { room: Id<Room>, by: Id<User> }
+    /// `by` said yes to the request of the one who hears this.
+    Accepted { room: Id<Room>, by: Id<User> }
 }
 
 @derive(Eq, Show, std.Json)

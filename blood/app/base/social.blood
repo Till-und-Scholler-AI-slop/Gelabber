@@ -65,6 +65,16 @@ pub fn Social.ask(s: Social, id: model.Id<model.User>) -> Option<model.Ask> {
     .None
 }
 
+/// Friend requests that wait for an answer of this person.
+pub fn Social.waiting(s: Social) -> u64 {
+    let n: u64 = 0
+    for a in s.asks { if !a.mine { n += 1 } }
+    n
+}
+
+/// Do not disturb: nothing pops up or sounds. What is unread still counts.
+pub fn Social.is_busy(s: Social) -> bool { s.mine.mode is .Busy }
+
 pub fn Social.blocks(s: Social, id: model.Id<model.User>) -> bool { s.blocks.any({ x => x.user == id }) }
 
 /// The layers that hold the menu and the card of a person. Whoever draws a person opens them, with

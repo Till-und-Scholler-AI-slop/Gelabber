@@ -86,7 +86,7 @@ fn lists(s: State, mut b: view.Build<Msg>) {
     let phone = s.core.shape is .Phone
     b.enter(view.Node { kind: .Row, look: if phone { "lists-phone" } else { "lists" }, w: if phone { 0 } else { (app.base.RAIL_W + (if s.core.is_folded() { 0 } else { s.core.rooms_width() })).to_u32() }, key: 1 })
     b.enter(view.Node { kind: .Nav, look: "rail", label: s.core.t(lang.servers.SERVERS) })
-    b.part({ move x => Msg.Talks(move x) }) { mut b => app.talks.draw_home(s.core, app.people.waiting(s.core), mut b) }
+    b.part({ move x => Msg.Talks(move x) }) { mut b => app.talks.draw_home(s.core, mut b) }
     b.part({ move x => Msg.Servers(move x) }) { mut b => app.servers.draw_rail(s.servers, s.core, mut b) }
     b.leave()
     if !phone && s.core.is_folded() {
@@ -98,7 +98,7 @@ fn lists(s: State, mut b: view.Build<Msg>) {
         b.enter(view.Node { kind: .Col, look: "rooms-top" })
         if s.core.place is .Settings { of, section } && s.core.shut_out() is .None { setting_list(s, of, section, mut b) }
         else if phone && s.core.place is .Start { b.part({ move x => Msg.Servers(move x) }) { mut b => app.servers.draw_empty(s.core, mut b) } }
-        else if s.core.server.is_none() { b.part({ move x => Msg.Talks(move x) }) { mut b => app.talks.draw_list(s.talks, s.core, app.people.waiting(s.core), mut b) } }
+        else if s.core.server.is_none() { b.part({ move x => Msg.Talks(move x) }) { mut b => app.talks.draw_list(s.talks, s.core, mut b) } }
         else { b.part({ move x => Msg.Servers(move x) }) { mut b => app.servers.draw_rooms(s.servers, s.core, mut b) }
         }
         b.leave()

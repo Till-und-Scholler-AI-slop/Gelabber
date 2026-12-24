@@ -134,6 +134,9 @@ pub fn World.put_manners(mut w: World, user: model.Id<model.User>, move m: Manne
     w.bonds.manners.insert(user, move m)
 }
 
+/// Whether somebody wants to be left alone: nothing pops up, sounds or is pushed. What is unread still counts.
+pub fn World.is_busy(w: World, user: model.Id<model.User>) -> bool { w.bonds.manners.get_view(user) is .Some(m) && m.mode is .Busy }
+
 /// How `me` stands to `other`.
 pub fn World.bond(w: World, me: model.Id<model.User>, other: model.Id<model.User>) -> rights.Bond {
     rights.Bond {

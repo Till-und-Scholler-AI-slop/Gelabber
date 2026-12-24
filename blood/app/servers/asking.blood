@@ -255,3 +255,24 @@ fn draw_links(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
     b.leave()
     ask_button(mut b, kit.Button { label: c.t(lang.joining.REVOKE_ALL) }, 85, kit.Ask { title: "${c.t(lang.joining.REVOKE_ALL)}?", text: c.t(lang.joining.REVOKE_ALL_TEXT), yes: c.t(lang.joining.REVOKE_ALL) }, Msg.Ask(.RevokeAll))
 }
+
+/// Tells moderators of new requests, and whoever asked of the answer.
+fn hear_joins(e: model.Join.Event, mut c: app.base.Core) {
+    match e {
+        .Waiting { server, count, person } => {
+            let .Some(at) = c.server_at(server) else { return }
+            if !c.notice.server_rule(server, c.now_ms).announces(true) { return }
+            let title = lang.notify.asks_to_join(c.language, person, count)
+            c.tell(app.base.Tell {
+                kind: .Server, tag: "joins.${server.n}", title: title.clone(), place: at.name.clone(), hidden: title, path: app.base.Place.Settings { of: .Server { server }, section: "requests" }.path()
+                user: match person { .Some(p) => .Some(p.id), .None => .None }, made_ms: c.now_ms, direct: true
+            })
+        }
+        .Mine(a) => {
+            if a.state is .Open { return }
+            let (title, to) = if a.state is .Accepted { (c.t(lang.notify.JOIN_YES), app.base.Place.Overview(a.server)) } else { (c.t(lang.notify.JOIN_NO), app.base.Place.JoinRequests) }
+            c.tell(app.base.Tell { kind: .Request, tag: "joined.${a.server.n}", title: title.clone(), place: a.name.clone(), hidden: title, path: to.path(), made_ms: c.now_ms, direct: true })
+        }
+        .New(_) | .Settled { .. } | .Withdrawn(_) => {}
+    }
+}

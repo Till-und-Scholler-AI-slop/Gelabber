@@ -14,7 +14,7 @@ pub enum Ask {
     AutoStart { on: bool, reason: str }
     /// Whether the desktop has a service for notices.
     Notices
-    Show(app.base.Banner)
+    Show { banner: app.base.Banner, face: Option<host.system.Icon> }
     Hide { tag: str }
 }
 
@@ -120,10 +120,11 @@ fn Talk.ask(mut t: Talk, move a: Ask) {
             if t.keys.is_empty() { t.signs.push(.Bound { keys: [] }) } else { t.request(SHORTCUTS, "CreateSession", [], [("session_handle_token", text("gelabber${t.asked + 1}"))], .Session) }
         }
         .Notices => t.await(host.dbus.call(NOTICES, NOTICES_AT, NOTICES, "GetServerInformation", []), .Service)
-        .Show(b) => {
+        .Show { banner: b, face } => {
             let old: u32 = 0
             for s in t.stands { if s.tag == b.tag { old = s.id } }
             let hints = [("desktop-entry", text(app_id(t.flatpak))), ("category", text("im.received")), ("suppress-sound", host.dbus.Value.Bool(b.quiet))].to_vec()
+            if face is .Some(i) { hints.push(("image-data", .Struct([.I32(i.size.to_i32()), .I32(i.size.to_i32()), .I32(i.size.to_i32() * 4), .Bool(true), .I32(8), .I32(4), .Bytes(i.rgba.clone())]))) }
             let body: Vec<host.dbus.Value> = [text("Gelabber"), .U32(old), text(app_id(t.flatpak)), text(b.title), text(as_markup(b.text)), .List { of: "s", items: [text("default"), text("")] }, host.dbus.options(move hints), .I32(-1)]
             t.await(host.dbus.call(NOTICES, NOTICES_AT, NOTICES, "Notify", move body), .Notice { tag: b.tag.clone(), path: b.path.clone() })
         }

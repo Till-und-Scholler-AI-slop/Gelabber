@@ -162,7 +162,8 @@ pub fn World.readers(w: World, room: model.Id<model.Room>) -> Vec<model.Id<model
     out
 }
 
-priv fn hears(w: World, who: model.Id<model.User>, audience: Audience) -> bool {
+/// Whether this person belongs to an audience right now.
+pub fn hears(w: World, who: model.Id<model.User>, audience: Audience) -> bool {
     match audience {
         .Everyone => true
         .User(id) => who == id

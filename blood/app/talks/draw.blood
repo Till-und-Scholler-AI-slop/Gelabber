@@ -1,12 +1,12 @@
 namespace app.talks
 
 /// The tile above the servers that leads to conversations and friends.
-pub fn draw_home(c: app.base.Core, waiting: u64, mut b: view.Build<Msg>) {
+pub fn draw_home(c: app.base.Core, mut b: view.Build<Msg>) {
     let on = b.on(.Press, Msg.Home)
     let here = c.server.is_none()
     let unread = notice.Badge {}
     for t in c.talks_listed() { unread = unread.plus(c.badge(t.room)) }
-    let n = waiting + requests(c).len() + unread.count.to_u64()
+    let n = c.social.waiting() + c.requests().len() + unread.count.to_u64()
     let name = c.t(lang.talks.TALKS)
     b.enter(view.Node { kind: .Row, look: "rail-row", key: 3 })
     b.leaf(view.Node { kind: .Col, look: if here { "rail-mark-on" } else { "rail-mark" }, flags: view.QUIET })
@@ -17,15 +17,8 @@ pub fn draw_home(c: app.base.Core, waiting: u64, mut b: view.Build<Msg>) {
     b.leave()
 }
 
-/// Message requests that wait for an answer of this person.
-pub fn requests(c: app.base.Core) -> Vec<model.Talk> {
-    let out: Vec<model.Talk> = []
-    for t in c.talks { if t.request is .ToMe && !t.closed { out.push(t.clone()) } }
-    out
-}
-
 /// The sidebar of home.
-pub fn draw_list(s: State, c: app.base.Core, waiting: u64, mut b: view.Build<Msg>) {
+pub fn draw_list(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
     b.el(.Row, "head") { mut b =>
         b.words(.Heading, "head-title", c.t(lang.talks.TALKS))
         kit.menu_button(mut b, kit.Button { label: c.t(lang.talks.NEW), tone: .Bare, icon: "plus", words: false, small: true }, 0x74616c6b) { mut b =>
@@ -38,8 +31,8 @@ pub fn draw_list(s: State, c: app.base.Core, waiting: u64, mut b: view.Build<Msg
     b.leaf(view.Node { kind: .Col, look: "line-across", flags: view.QUIET })
     b.enter(view.Node { kind: .Nav, look: "rooms", label: c.t(lang.talks.TALKS) })
     b.el(.Col, "talks-places") { mut b =>
-        place(c, .Friends, "people", c.t(lang.people.FRIENDS), waiting, mut b)
-        place(c, .Requests, "inbox", c.t(lang.talks.REQUESTS), requests(c).len(), mut b)
+        place(c, .Friends, "people", c.t(lang.people.FRIENDS), c.social.waiting(), mut b)
+        place(c, .Requests, "inbox", c.t(lang.talks.REQUESTS), c.requests().len(), mut b)
     }
     let all = c.talks_listed()
     if all.is_empty() {
@@ -231,7 +224,7 @@ pub fn draw_above(c: app.base.Core, room: model.Id<model.Room>, mut b: view.Buil
 
 /// The page of message requests.
 pub fn draw_requests(c: app.base.Core, mut b: view.Build<Msg>) {
-    let all = requests(c)
+    let all = c.requests()
     if all.is_empty() {
         b.el(.Col, "state") { mut b => kit.message(mut b, "inbox", c.t(lang.talks.NO_REQUESTS), c.t(lang.talks.NO_REQUESTS_TEXT)) }
         return

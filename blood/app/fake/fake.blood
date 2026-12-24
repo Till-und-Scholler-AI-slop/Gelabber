@@ -708,8 +708,12 @@ fn Fake.page(f: Fake, room: model.Id<model.Room>, part: model.Message.Part) -> m
         .Around(_) | .At(_) => (if at > n / 2 { at - n / 2 } else { 0 }, std.num.min(at + n / 2, all.len()))
     }
     let page: Vec<model.Message> = []
-    for m in all.slice(first, end) { page.push(f.dressed(m)) }
-    .Page { messages: page, people: [], older: first > 0, newer: end < all.len(), new_pin: false }
+    let people: Vec<model.User> = []
+    for m in all.slice(first, end) {
+        page.push(f.dressed(m))
+        if !people.any({ u => u.id == m.author }) { people.push(f.user(m.author)) }
+    }
+    .Page { messages: page, people, older: first > 0, newer: end < all.len(), new_pin: false }
 }
 
 /// Makes a link of this person.

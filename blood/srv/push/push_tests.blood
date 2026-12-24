@@ -59,6 +59,10 @@ priv fn looks(mut s: srv.live.Stage, who: srv.live.Actor, front: bool, room: Opt
     s.world.put_window(model.Notify.Window { front, room })
 }
 
+priv fn tells(mut s: srv.live.Stage, to: srv.live.Audience, events: [model.Event]) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    s.world.act<()>(.None) { mut w => for e in events { w.tell(to.clone(), e.clone()) } }?
+}
+
 test "MSG-212 a push names the sender, the place and 180 characters of the text, and nothing of it when contents are hidden" {
     provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
         let s = stage()?
@@ -75,6 +79,134 @@ test "MSG-212 a push names the sender, the place and 180 characters of the text,
         s.world.act<()>(.None) { mut w => let _ = srv.notify.handle(mut w, rafi, .Prefs(model.Notify.Prefs { hide: true }))? }?
         let (_, hidden) = post(mut s, till, "secret", for_rafi(s))?
         assert says(hidden[0])? is .Show { title, body, .. } && title == "New message from till" && body.is_empty()
+    }
+}
+
+test "MSG-212 a time in a message goes out as it is, for the device to write it" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let (till, rafi) = (s.till.clone(), s.rafi.clone())
+        follows(mut s, rafi, device("push.example.org/1"))?
+        let (_, got) = post(mut s, till, "At <t:1800009000:t> or <t:1800009000:R>?", .None)?
+        assert says(got[0])? is .Show { body, language, .. } && body == "At ${model.push_time(1_800_009_000, true)} or ${model.push_time(1_800_009_000, false)}?" && language == .English
+    }
+}
+
+test "MSG-201 whoever is on do not disturb gets no push of any kind, and nobody gets one from somebody they block" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let (till, rafi, room) = (s.till.clone(), s.rafi.clone(), s.text)
+        follows(mut s, rafi, device("push.example.org/1"))?
+        follows(mut s, till, device("push.example.org/2"))?
+        chooses(mut s, rafi, .Choose(model.Notify.Choice { place: .Server(s.server), calls: true }))?
+        s.world.act<()>(.None) { mut w => w.put_manners(rafi.user, srv.live.Manners { mode: .Busy })? }?
+        assert post(mut s, till, "Hey", for_rafi(s))?.1.is_empty()
+        let voice = s.voice
+        let _ = sit(mut s, till, voice)?
+        assert out(mut s)?.is_empty()
+        let by = model.User { id: till.user, name: "till", username: "till" }
+        s.world.act<()>(.None) { mut w => w.tell(.User(rafi.user), .Notify(.Reacted { room, message: model.Id<model.Message> { n: 5 }, emoji: "👍", by: by.clone(), others: 0 })) }?
+        s.world.act<()>(.None) { mut w => w.tell(.User(rafi.user), .Contact(.Official(model.Official { id: model.Id<model.Official> { n: 6 }, text: "Hello", made_ms: srv.live.now_ms() }))) }?
+        assert out(mut s)?.is_empty()
+        s.world.act<()>(.None) { mut w => w.put_manners(rafi.user, srv.live.Manners {})? }?
+        assert post(mut s, till, "Still there?", for_rafi(s))?.1.len() == 1
+        s.world.act<()>(.None) { mut w => w.put_block(rafi.user, till.user, srv.live.now_ms())? }?
+        assert post(mut s, till, "Hey", for_rafi(s))?.1.is_empty()
+    }
+}
+
+test "MSG-207 requests, their answers and reminders are pushed, each with its own words and target" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let (till, rafi, room, server) = (s.till.clone(), s.rafi.clone(), s.text, s.server)
+        follows(mut s, rafi, device("push.example.org/1"))?
+        let by = model.User { id: till.user, name: "till", username: "till" }
+        let m = model.Message { id: s.world.new_id(), room, author: till.user, text: "**Bring** the key", made_ms: srv.live.now_ms() }
+        let asked = model.Asked { id: model.Id<model.Join> { n: 8 }, server, name: "Home", picture: .None, made_ms: 1, state: .Declined }
+        let mine: [model.Event] = [
+            .People(.Asked { ask: model.Ask { user: till.user, mine: false, at_ms: 1 }, person: by.clone(), loud: true })
+            .People(.Befriended { friend: model.Friend { user: till.user, since_ms: 1 }, person: by.clone(), loud: true })
+            .Talk(.Asked { room: model.Id<model.Room> { n: 7 }, by: till.user })
+            .Talk(.Accepted { room: model.Id<model.Room> { n: 7 }, by: till.user })
+            .Join(.Mine(asked.clone()))
+            .Join(.Mine(model.Asked { state: .Accepted, ..asked.clone() }))
+            .Later(.Due { saved: model.Saved { message: m.id, room, saved_ms: 1, due: true }, message: .Some(m.clone()), person: .Some(by.clone()) })
+        ]
+        let quiet: [model.Event] = [
+            .People(.Asked { ask: model.Ask { user: till.user, mine: false, at_ms: 1 }, person: by.clone(), loud: false })
+            .Join(.Mine(model.Asked { state: .Open, ..asked.clone() }))
+            .Later(.Due { saved: model.Saved { message: m.id, room, saved_ms: 1, due: true }, message: .None, person: .None })
+        ]
+        let expected = [
+            ("till sent you a friend request", "", "/d/friends")
+            ("till accepted your friend request", "", "/d/friends")
+            ("till wants to message you", "", "/d/requests")
+            ("till accepted your message request", "", "/d/7")
+            ("Your request to join was not accepted", "Home", "/join-requests")
+            ("Your request to join was accepted", "Home", "/s/${server.n}/overview")
+            ("Reminder: message from till", "Bring the key", "/s/${server.n}/c/${room.n}?m=${m.id.n}")
+        ]
+        tells(mut s, .User(rafi.user), quiet)?
+        assert out(mut s)?.is_empty()
+        tells(mut s, .User(rafi.user), mine)?
+        let got = out(mut s)?
+        assert got.len() == expected.len()
+        for i in 0..got.len() { assert says(got[i])? is .Show { title, body, path, .. } && (title, body, path) == expected[i] }
+        // Whoever hides contents reads who, but not what. A reminder comes also where requests are switched off.
+        s.world.act<()>(.None) { mut w => let _ = srv.notify.handle(mut w, rafi, .Prefs(model.Notify.Prefs { hide: true }))? }?
+        follows(mut s, rafi, model.Notify.Device { kinds: .Some([.Direct]), ..device("push.example.org/1") })?
+        tells(mut s, .User(rafi.user), mine)?
+        let hidden = out(mut s)?
+        assert hidden.len() == 1 && says(hidden[0])? is .Show { title, body, .. } && title == "Reminder of a saved message" && body.is_empty()
+        // Nothing goes out while the app is in front.
+        looks(mut s, rafi, true, .None)
+        tells(mut s, .User(rafi.user), mine)?
+        assert out(mut s)?.is_empty()
+    }
+}
+
+test "SRV-164 moderators get a push of requests to join, but not from somebody they block nor where the server is muted" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let (till, rafi, eva, server) = (s.till.clone(), s.rafi.clone(), s.eva.clone(), s.server)
+        follows(mut s, rafi, device("push.example.org/1"))?
+        follows(mut s, till, device("push.example.org/2"))?
+        let who = model.User { id: eva.user, name: "eva", username: "eva" }
+        let to = srv.live.Audience.Holders { server, any: model.Flags.of([.ModerateMembers]) }
+        let one: [model.Event] = [.Join(.Waiting { server, count: 1, person: .Some(who) })]
+        let many: [model.Event] = [.Join(.Waiting { server, count: 3, person: .None })]
+        tells(mut s, to, one)?
+        // Till owns the server, and Rafi may not answer requests.
+        let got = out(mut s)?
+        assert got.len() == 1 && says(got[0])? is .Show { title, body, path, .. } && title == "eva wants to join" && body == "Home" && path == "/s/${server.n}/settings/requests"
+        s.world.act<()>(.None) { mut w => w.put_block(till.user, eva.user, srv.live.now_ms())? }?
+        tells(mut s, to, one)?
+        assert out(mut s)?.is_empty()
+        tells(mut s, to, many)?
+        assert says(out(mut s)?[0])? is .Show { title, .. } && title == "3 new requests to join"
+        chooses(mut s, till, .Choose(model.Notify.Choice { place: .Server(server), level: .Some(.Nothing) }))?
+        tells(mut s, to, many)?
+        assert out(mut s)?.is_empty()
+    }
+}
+
+test "MSG-207 of a message request nothing is pushed that a stranger wrote" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let (till, rafi) = (s.till.clone(), s.rafi.clone())
+        follows(mut s, rafi, device("push.example.org/1"))?
+        let room: model.Id<model.Room> = s.world.new_id()
+        s.world.act<()>(.None) { mut w =>
+            w.put_room(model.Room { id: room, kind: .Direct, name: "" })?
+            for who in [till.user, rafi.user] { w.put_chair(srv.live.Chair { room, user: who, added_ms: 1 })? }
+            w.put_knock(srv.live.Knock { room, asker: till.user, sent: 0 })?
+        }?
+        s.text = room
+        let (_, got) = post(mut s, till, "Buy this", .None)?
+        assert got.is_empty()
+        s.world.act<()>(.None) { mut w => w.drop_knock(room)? }?
+        let (_, then) = post(mut s, till, "Hello", .None)?
+        assert then.len() == 1
     }
 }
 

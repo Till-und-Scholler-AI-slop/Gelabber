@@ -80,7 +80,7 @@ test "strangers are refused, people of one server send a request, and nobody wri
     }
 }
 
-test "a request takes three plain messages, counts them, and a yes makes it an ordinary conversation" {
+test "MSG-207 a request takes three plain messages, tells of itself once, and a yes makes it an ordinary conversation" {
     provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
         let s = srv.live.Stage.open([srv.post.tables(), srv.links.tables()])?
         let (till, rafi) = (s.till.clone(), s.rafi.clone())
@@ -88,12 +88,15 @@ test "a request takes three plain messages, counts them, and a yes makes it an o
         assert list(s, till)[0].request == .FromMe { sent: 0 } && list(s, rafi).is_empty()
         assert can_write(s, till, room, false) == .Some(.Denied(.RequestPlain))
         for _ in 0..3 { write(mut s, till, room)? }
+        assert s.heard(rafi)?.filter({ e => e == .Talk(.Asked { room, by: till.user }) }).len() == 1
         assert can_write(s, till, room, true) == .Some(.Denied(.RequestFull))
         assert list(s, rafi)[0].request == .ToMe && list(s, till)[0].request == .FromMe { sent: 3 }
         assert can_write(s, rafi, room, true) == .Some(.Denied(.Unanswered))
         assert refused(mut s, till, .Answer { room, yes: true }) == .Some(.Missing)
         assert refused(mut s, rafi, .Close { room }) == .Some(.Denied(.WrongRoom))
+        let _ = s.heard(till)?
         assert ask(mut s, rafi, .Answer { room, yes: true })? is .Yes(_)
+        assert s.heard(till)?.contains(.Talk(.Accepted { room, by: rafi.user }))
         assert can_write(s, rafi, room, false) is .None && can_write(s, till, room, false) is .None
         assert list(s, till)[0].request is .None
     }

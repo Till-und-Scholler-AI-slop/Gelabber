@@ -43,6 +43,13 @@ pub fn Core.title(c: Core, r: model.Room) -> str {
     }
 }
 
+/// Message requests that wait for an answer of this person.
+pub fn Core.requests(c: Core) -> Vec<model.Talk> {
+    let out: Vec<model.Talk> = []
+    for t in c.talks { if t.request is .ToMe && !t.closed { out.push(t.clone()) } }
+    out
+}
+
 /// Conversations in the order of the list: pinned ones, then the one written to last.
 pub fn Core.talks_listed(c: Core) -> Vec<model.Talk> {
     let out: Vec<model.Talk> = []
@@ -80,6 +87,7 @@ fn Core.take_talk(mut c: Core, e: model.Talk.Event) {
             let _ = c.histories.remove(room)
             if c.place == .Talk(room) { c.turn(.Home) }
         }
+        .Asked { .. } | .Accepted { .. } => {}
         .Last { room, last } => { if last is .Some(m) { c.last.insert(room, m.clone()) } else { let _ = c.last.remove(room) } }
     }
 }

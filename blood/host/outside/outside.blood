@@ -27,7 +27,7 @@ pub shareable extern service Native {
     priv fn secret_get(name: [u8], mut out: [u8], mut len: u64) -> i32 = "gab_desk_secret_get"
     priv fn secret_set(name: [u8], secret: [u8]) -> i32 = "gab_desk_secret_set"
     priv fn keys(lines: [u8], mut out: [u8]) -> u32 = "gab_desk_keys"
-    priv fn notice(lines: [u8]) = "gab_desk_notice"
+    priv fn notice(lines: [u8], rgba: [u8], size: u32) = "gab_desk_notice"
     priv fn unnotice(name: [u8]) = "gab_desk_unnotice"
     priv fn ask_notices() = "gab_desk_ask_notices"
 }
@@ -119,7 +119,10 @@ pub layer Live(system: app.base.System): host.system.Outside needs { Native } {
         .Some(all)
     }
     fn draw_alone() -> bool { draw_alone() }
-    fn show(b: app.base.Banner) { Native.notice(std.bytes.of_str(notice_lines(b)).view_of()) }
+    fn show(b: app.base.Banner, face: Option<host.system.Icon>) {
+        let i = face.clone() ?? host.system.Icon { size: 0, rgba: [] }
+        Native.notice(std.bytes.of_str(notice_lines(b)).view_of(), i.rgba.view_of(), i.size)
+    }
     fn hide(tag: str) { Native.unnotice(std.bytes.of_str(tag).view_of()) }
     fn ask_notices() { Native.ask_notices() }
     fn choose(title: str, save_as: str) -> bool { false }

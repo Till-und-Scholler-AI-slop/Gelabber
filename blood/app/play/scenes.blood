@@ -254,6 +254,14 @@ pub fn scenes() -> Vec<str> {
         "notify-menu"
         "settings-notify"
         "server-notify"
+        "bots"
+        "bots-none"
+        "bot-token"
+        "bot-edit"
+        "hooks"
+        "hook-new"
+        "hooks-room"
+        "bots-talk"
         "inbox"
         "inbox-mentions"
         "search"
@@ -261,6 +269,7 @@ pub fn scenes() -> Vec<str> {
         "search-days"
         "search-none"
         "cards"
+        "cards-asks"
         "cards-offer"
         "call-pictures"
         "call-live"
@@ -478,6 +487,7 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
     if name.starts_with("feedback") || name.starts_with("operator") { busy_office(mut s.fake, name) }
     let code = if name == "join-card" || name == "invite-page" { s.fake.add_invite(s.sofa, s.mira, model.Invite.Terms {}).code } else { "" }
     if name.starts_with("roles") { let _ = s.roles() }
+    if (name.starts_with("bot") || name.starts_with("hook")) && name != "bots-none" { s.programs() }
     if name == "flags" || name == "notices" || name == "server-menu" { let _ = s.reported() }
     if name == "held" {
         let _ = s.moderation()
@@ -619,6 +629,9 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
         "roles-rights" => [.Press { name: "Moderation, 1 Mitglied" }, .Press { name: "Rechte" }, .Press { name: "Sprechen" }]
         "roles-members" => [.Press { name: "Spielleitung, 2 Mitglieder" }, .Press { name: "Mitglieder, 2" }]
         "roles-rooms" => [.Press { name: "Spielleitung, 2 Mitglieder" }, .Press { name: "Sichtbarkeit" }]
+        "bot-token" => [.Press { name: "Bot erstellen" }, .Type { into: "Name", text: "Fahrplan" }, .Press { name: "Erstellen" }]
+        "bot-edit" => [.Press { name: "Wetterfrosch bearbeiten" }]
+        "hook-new" => [.Press { name: "Webhook erstellen" }, .Type { into: "Name", text: "Kalender" }]
         "roles-add" => [.Press { name: "Moderation, 1 Mitglied" }, .Press { name: "Mitglieder, 1" }, .Press { name: "Mitglieder hinzufügen" }, .Press { name: "Till" }]
         "roles-view" => [.Press { name: "Mehr zu „Spielleitung“" }, .Press { name: "Als diese Rolle ansehen" }]
         "access" => [.Press { name: "Hinzufügen" }]
@@ -694,6 +707,10 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
         "flags" | "flags-none" => "$home/settings/flags"
         "mod-audit" => "$home/settings/audit"
         "server-notify" => "$home/settings/notifications"
+        "bots" | "bots-none" | "bot-token" | "bot-edit" => "$home/settings/bots"
+        "hooks" | "hook-new" => "$home/settings/integrations"
+        "hooks-room" => "$home/c/${s.general.n}/settings/integrations"
+        "bots-talk" => "$home/c/${s.general.n}?side=members"
         "roles-pick" => "/"
         "board" | "board-note" | "board-empty" | "board-full" | "board-held" | "board-clear" => "$home/whiteboard"
         "invite-page" => "/invite/$code"
@@ -754,6 +771,16 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
             p.settle()
         }
         let _ = p.fake.write_to(s.till, s.photos, "Die Bilder vom Meer sind da.", mentions(s.rafi))
+        p.settle()
+    }
+    if name == "cards-asks" {
+        let mira = p.fake.user(s.mira)
+        let m = model.Message { id: p.fake.write(s.till, s.photos, "Bring bitte die große Decke mit."), room: s.photos, author: s.till, text: "Bring bitte die große Decke mit.", made_ms: NOW }
+        for e in [
+            model.Event.People(.Asked { ask: model.Ask { user: s.mira, mine: false, at_ms: NOW }, person: mira.clone(), loud: true })
+            .Join(.Waiting { server: s.sofa, count: 3, person: .None })
+            .Later(.Due { saved: model.Saved { message: m.id, room: m.room, saved_ms: NOW, due: true }, message: .Some(m.clone()), person: .Some(p.fake.user(s.till)) })
+        ] { p.fake.tell(e.clone()) }
         p.settle()
     }
     if name == "settings-notify" {

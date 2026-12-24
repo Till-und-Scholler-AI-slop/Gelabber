@@ -120,13 +120,6 @@ pub fn State.shown_tab(s: State, c: app.base.Core) -> Tab {
     if c.social.friends.any({ f => c.social.presence(f.user) != .Offline }) { .Online } else { .All }
 }
 
-/// Friend requests that wait for an answer of this person.
-pub fn waiting(c: app.base.Core) -> u64 {
-    let n: u64 = 0
-    for a in c.social.asks { if !a.mine { n += 1 } }
-    n
-}
-
 pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
     match move m {
         .Tab(t) => {
@@ -276,9 +269,13 @@ pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
         }
         // Somebody else was faster; the event says how it stands now.
         .No { command: .People(cmd), refusal } => { if !(refusal is .Missing) || !(cmd is .Answer { .. } | .Withdraw { .. } | .Part { .. } | .Unblock { .. }) { c.fault(lang.refusal(c.language, refusal)) } }
-        .Event(.People(.Asked { ask, loud: true, .. })) => c.say(lang.people.wants(c.language, c.person(ask.user)))
-        .Event(.People(.Befriended { friend, loud: true, .. })) => c.say(lang.people.friends_now(c.language, c.person(friend.user)))
+        .Event(.People(.Asked { ask, loud: true, .. })) => tell(mut c, "ask.${ask.user.n}", lang.notify.asks_friend(c.language, c.person(ask.user)), ask.user)
+        .Event(.People(.Befriended { friend, loud: true, .. })) => tell(mut c, "friend.${friend.user.n}", lang.notify.friend_yes(c.language, c.person(friend.user)), friend.user)
         .SignedOut => s = State {}
         _ => {}
     }
+}
+
+fn tell(mut c: app.base.Core, tag: str, title: str, user: model.Id<model.User>) {
+    c.tell(app.base.Tell { kind: .Request, tag: tag.clone(), title: title.clone(), hidden: title.clone(), path: app.base.Place.Friends.path(), user: .Some(user), made_ms: c.now_ms, direct: true })
 }
