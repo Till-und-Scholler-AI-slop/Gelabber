@@ -69,6 +69,7 @@ fn top(s: State, c: app.base.Core, room: model.Room, h: app.base.History, mut b:
             b.words(.Alert, "field-error", "${c.t(lang.messages.NOT_LOADED)}. ${c.why(x.1)}")
             kit.button(mut b, kit.Button { label: c.t(lang.TRY_AGAIN), small: true, icon: "retry" }, Msg.More(x.0))
         } else if h.older { b.words(.Status, "state-text", c.t(lang.LOADING)) } else {
+            if c.post(room.id) is .Some(p) { return title(c, p, mut b) }
             kit.icon(mut b, match room.kind { .Direct => "chat", .Group => "people", _ => app.base.room_icon(room) }, 24)
             b.words(.Heading, "feed-start", if room.kind is .Voice { c.t(lang.messages.START_VOICE) } else if room.server is .None { lang.talks.start(c.language, c.title(room)) } else { lang.messages.start(c.language, c.room_name(room)) })
             if room.server is .Some(server) { start_of_channel(c, server, room, h.rows.is_empty(), mut b) }
@@ -156,6 +157,13 @@ fn folded_from(c: app.base.Core, h: app.base.History, i: u64) -> Vec<model.Id<mo
         out.push(h.rows[at].message.id)
     }
     out
+}
+
+/// What a post is about, above its first message.
+fn title(c: app.base.Core, p: model.Post, mut b: view.Build<Msg>) {
+    b.words(.Heading, "feed-title", c.post_title(p))
+    let tags = c.tags_of(p)
+    if !tags.is_empty() { b.el(.Row, "feed-tags") { mut b => for t in tags { kit.chip(mut b, if t.emoji.is_empty() { t.name.clone() } else { "${t.emoji} ${t.name}" }) } } }
 }
 
 /// Everything that `row` reads.
@@ -259,7 +267,10 @@ fn content(s: State, c: app.base.Core, m: model.Message, mut b: view.Build<Msg>)
         return
     }
     body(c, m, mut b)
-    b.part({ move x => Msg.Files(move x) }) { mut b => app.files.draw(s.files, c, m, mut b) }
+    let shown = m.clone()
+    // The page of a media channel shows them large above the replies.
+    if c.post(m.room) is .Some(p) && p.first == .Some(m.id) && c.room_at(p.forum) is .Some(f) && f.gallery { shown.files = [] }
+    b.part({ move x => Msg.Files(move x) }) { mut b => app.files.draw(s.files, c, shown, mut b) }
 }
 
 /// The text with its marks.

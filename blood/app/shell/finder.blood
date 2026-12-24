@@ -35,6 +35,11 @@ fn server_name(c: app.base.Core, r: model.Room) -> str {
     if r.server is .Some(id) && c.server_at(id) is .Some(x) { x.name.clone() } else { "" }
 }
 
+fn post_hit(c: app.base.Core, p: model.Post) -> Hit {
+    let forum = if c.room_at(p.forum) is .Some(f) { "#${c.room_name(f)} · ${server_name(c, f)}" } else { "" }
+    Hit { name: c.post_title(p), where: forum, icon: "chat", to: .To(.Room { server: p.server, room: p.room }), badge: c.badge(p.as_room()) }
+}
+
 /// Among equals the unread ones come first.
 fn order(h: Hit) -> u64 { h.rank * 2 + (if h.badge.is_empty() { 1 } else { 0 }) }
 
@@ -57,11 +62,13 @@ fn hits(s: State, f: Finder) -> Vec<Hit> {
     } }
     for r in c.rooms {
         let voice = r.kind is .Voice
-        if !(r.kind is .Text) && !voice || !kind.is_empty() && kind != (if voice { "!" } else { "#" }) { continue }
+        if !(r.kind is .Text | .Forum) && !voice || !kind.is_empty() && kind != (if voice { "!" } else { "#" }) { continue }
         let .Some(server) = r.server else { continue }
-        let h = Hit { name: c.room_name(r), where: server_name(c, r), icon: if voice { "voice-room" } else { "text-room" }, to: .To(.Room { server, room: r.id }), badge: c.badge(r) }
+        let h = Hit { name: c.room_name(r), where: server_name(c, r), icon: app.base.room_icon(r), to: .To(.Room { server, room: r.id }), badge: c.badge(r) }
         if all { out.push(move h) } else { hit(mut out, add, move h) }
     }
+    // Without a word there would be too many posts.
+    if kind.is_empty() || kind == "#" { for p in c.posts.all.values_view() { hit(mut out, add, post_hit(c, p)) } }
     if kind.is_empty() {
         for x in c.servers { hit(mut out, add, Hit { name: c.t(lang.whiteboard.TITLE), where: x.name.clone(), icon: "whiteboard", to: .To(.Board(x.id)) }) }
         for x in sections(s, .You) { hit(mut out, add, Hit { name: c.t(x.it.title), where: c.t(lang.settings.TITLE), icon: x.it.icon.clone(), to: .To(.Settings { of: .You, section: x.it.key.clone() }) }) }
@@ -112,6 +119,10 @@ fn suggested(c: app.base.Core) -> Vec<Hit> {
     for r in c.rooms {
         let badge = c.badge(r)
         if badge.is_empty() { continue }
+        if r.kind is .Forum {
+            for p in c.unread_posts(r.id) { out.push(post_hit(c, p)) }
+            continue
+        }
         let place: app.base.Place = if r.server is .Some(server) { .Room { server, room: r.id } } else { .Talk(r.id) }
         out.push(Hit { name: c.room_name(r), where: server_name(c, r), icon: "text-room", to: .To(place), badge })
     }
@@ -132,7 +143,7 @@ fn recent(c: app.base.Core, mut out: Vec<Hit>) {
         for h in out { if h.to == .To(p.clone()) { known = true } }
         if known || p == c.place || !c.is_there(p) { continue }
         match p {
-            .Room { server, room } => { if c.room_at(room) is .Some(r) && c.server_at(server) is .Some(x) { out.push(Hit { name: c.room_name(r), where: x.name.clone(), icon: if r.kind is .Voice { "voice-room" } else { "text-room" }, to: .To(p.clone()) }) } }
+            .Room { server, room } => { if c.room_at(room) is .Some(r) && c.server_at(server) is .Some(x) { out.push(Hit { name: c.room_name(r), where: x.name.clone(), icon: if r.kind is .Post { "chat" } else { app.base.room_icon(r) }, to: .To(p.clone()) }) } }
             .Server(id) | .Overview(id) => { if c.server_at(id) is .Some(x) { out.push(Hit { name: x.name.clone(), where: c.t(lang.shell.SERVER), icon: "server", to: .To(p.clone()) }) } }
             .Board(id) => { if c.server_at(id) is .Some(x) { out.push(Hit { name: c.t(lang.whiteboard.TITLE), where: x.name.clone(), icon: "whiteboard", to: .To(p.clone()) }) } }
             _ => {}

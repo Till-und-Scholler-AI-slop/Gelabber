@@ -4,15 +4,23 @@ namespace app.messages
 /// From here on the field says how many characters are left.
 const LEFT_SHOWN: i64 = 200
 
+/// The field for the text and files of a new post. Its page has the button that sends them.
+pub fn draw_text(s: State, c: app.base.Core, room: model.Room, mut b: view.Build<Msg>) { composer(s, c, room, mut b) }
+
+/// Whether a new post goes as soon as its files are there.
+pub fn is_waiting(s: State, room: model.Id<model.Room>) -> bool { s.drafts.get_view(room) is .Some(d) && d.waits }
+
 fn composer(s: State, c: app.base.Core, room: model.Room, mut b: view.Build<Msg>) {
+    let forum = room.kind is .Forum
     let failed: u64 = 0
     for o in s.outgoing { if o.room == room.id && o.failed.is_some() { failed += 1 } }
     if failed > 0 { kit.button(mut b, kit.Button { label: lang.messages.unsent(c.language, failed), icon: "warning", tone: .Bare, small: true, key: 5 }, Msg.ToFailed) }
     let d = draft_of(s, c)
-    let label = lang.people.message_to(c.language, c.title(room))
-    let takes_files = c.may(room.id, .Write(rights.Letter { files: true }))
+    let label = if forum { c.t(lang.forums.TEXT) } else { lang.people.message_to(c.language, c.title(room)) }
+    let takes_files = c.may(room.id, writing(c, room.id, rights.Letter { files: true }))
     let go = ready(s, room.id) && (takes_files || !app.files.waits_in(s.files, .Some(room.id)))
-    let on: Vec<view.On> = [b.on(.Submit, Msg.Send)]
+    let on: Vec<view.On> = []
+    if !forum { on.push(b.on(.Submit, Msg.Send)) }
     if takes_files { on.push(b.on(.Files, Msg.Files(.Picked { json: "" }))) }
     b.enter(view.Node { kind: .Form, look: "composer", key: view.mix(room.id.n.to_u64(), 9) | 1, label: label.clone(), on: move on })
     if d.answers is .Some(a) { answer_bar(c, a, mut b) }
@@ -27,25 +35,25 @@ fn composer(s: State, c: app.base.Core, room: model.Room, mut b: view.Build<Msg>
         // A phone has room for the field only while each button stands there when it is of use.
         let phone = c.shape is .Phone
         let none = app.files.pile(s.files, room.id).is_empty()
-        let speaks = takes_files && none && d.text.is_empty() && !d.waits
+        let speaks = !forum && takes_files && none && d.text.is_empty() && !d.waits
         if !phone || d.text.is_empty() { b.part({ move x => Msg.Files(.Gifs(move x)) }) { mut b => app.gifs.draw_button(s.files.gifs, c, mut b) } }
         let field: Vec<view.On> = [b.on(.Input, Msg.Write { text: "" })]
         hears(s, c, .Draft, mut b, mut field)
         // Escape leaves what is being answered.
         if d.answers.is_some() { field.push(b.on(.Cancel, Msg.StopReply)) }
-        if none && d.is_empty() { field.push(b.on(.Key, Msg.EditLast)) }
+        if none && d.is_empty() && !forum { field.push(b.on(.Key, Msg.EditLast)) }
         // Beside a call the field is narrow, and the channel's name stands right there.
-        b.leaf(view.Node { kind: .Area, look: "composer-text", text: d.text.text.clone(), label: label.clone(), hint: if room.kind is .Voice { c.t(lang.messages.MESSAGE) } else { label.clone() }, flags: if d.text.in_code() { view.BREAKS } else { 0 }, more: extras(c, d.text, "composer", c.may(room.id, .MentionCrowd)), on: move field })
+        b.leaf(view.Node { kind: .Area, look: "composer-text", text: d.text.text.clone(), label: label.clone(), hint: if room.kind is .Voice { c.t(lang.messages.MESSAGE) } else { label.clone() }, flags: if forum || d.text.in_code() { view.BREAKS } else { 0 }, more: extras(c, d.text, "composer", c.may(room.id, .MentionCrowd)), on: move field })
         if !phone || !d.text.is_empty() || s.formats { kit.button(mut b, kit.Button { label: c.t(lang.messages.FORMATS), tone: .Bare, icon: "format", words: false, flags: if s.formats { view.SELECTED } else { 0 } }, Msg.Formats) }
         emoji_button(s, c, .Draft, mut b)
         // A voice message stands alone, so its button gives way to the one that sends.
         if speaks { b.part({ move x => Msg.Files(.Media(move x)) }) { mut b => app.media.draw_button(s.files.media, c, mut b) } }
-        if !phone || !speaks { kit.button(mut b, kit.Button { label: c.t(if d.waits { lang.messages.SENDS_LATER } else { lang.messages.SEND }), tone: if go { .Main } else { .Bare }, icon: "send", words: false, flags: view.SENDS | (if d.waits { view.BUSY } else if go { 0 } else { view.DISABLED }) }, Msg.Send) }
+        if !forum && (!phone || !speaks) { kit.button(mut b, kit.Button { label: c.t(if d.waits { lang.messages.SENDS_LATER } else { lang.messages.SEND }), tone: if go { .Main } else { .Bare }, icon: "send", words: false, flags: view.SENDS | (if d.waits { view.BUSY } else if go { 0 } else { view.DISABLED }) }, Msg.Send) }
     }
     b.part({ move x => Msg.Files(.Media(move x)) }) { mut b => app.media.draw_hint(s.files.media, c, mut b) }
     count(c, d.text, mut b)
     if kit.count(d.text.source()) > model.MESSAGE_TEXT_MOST && takes_files { kit.button(mut b, kit.Button { label: c.t(lang.messages.AS_FILE), icon: "file", small: true }, Msg.AsFile) }
-    if command_note(s, c, d) is .Some(note) { b.words(.Status, "field-error", note) }
+    if !forum && command_note(s, c, d) is .Some(note) { b.words(.Status, "field-error", note) }
     if d.wrong is .Some(r) { b.words(.Alert, "field-error", c.why(r)) }
     b.leave()
 }

@@ -31,7 +31,7 @@ EOF
     "$dir/start"
     ok=0
     .out/tools.ride "http://localhost:$port" "$dir" ${WINDOW:+window} || ok=1
-    if [ -n "${OUT:-}" ]; then for f in picture call camera sea choose live gone back failed guests/watch guests/failed; do [ ! -f "$dir/$f.png" ] || cp "$dir/$f.png" "$OUT/desk-$(basename $f).png"; done; fi
+    if [ -n "${OUT:-}" ]; then for f in picture post forum call camera sea choose live gone back failed guests/watch guests/failed; do [ ! -f "$dir/$f.png" ] || cp "$dir/$f.png" "$OUT/desk-$(basename $f).png"; done; fi
     [ $ok = 0 ] || exit 1
 fi
 if [ $which != desk ]; then

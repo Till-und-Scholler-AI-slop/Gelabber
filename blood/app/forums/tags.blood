@@ -1,0 +1,67 @@
+/// The tags of a forum, a page in the settings of its channel.
+namespace app.forums
+
+const SECTION: str = "tags"
+
+pub fn sections(c: app.base.Core, of: app.base.Area) -> Vec<app.base.Section> {
+    let .Room { room, .. } = of else { return [] }
+    if !(c.room_at(room) is .Some(r) && r.kind is .Forum) || !c.may(room, .ManageRoom) { return [] }
+    [app.base.Section { key: SECTION.clone(), title: lang.forums.TAGS, icon: "list", group: lang.settings.GROUP_ROOM, rank: 15, holds: [lang.forums.TAG_ADD, lang.forums.REQUIRED] }]
+}
+
+/// The forum whose settings are open.
+fn forum_set(c: app.base.Core) -> Option<model.Room> {
+    let .Settings { of: .Room { room, .. }, .. } = c.place else { return .None }
+    match c.room_at(room) { .Some(r) if r.kind is .Forum => .Some(r), _ => .None }
+}
+
+pub fn draw_section(c: app.base.Core, mut b: view.Build<Msg>) {
+    let .Some(f) = forum_set(c) else { return }
+    kit.group(mut b, kit.Group { title: c.t(lang.forums.TAGS), text: lang.forums.tags_text(c.language, model.TAGS_MOST) }) { mut b =>
+        if f.tags.all.is_empty() { b.words(.Para, "field-hint", c.t(lang.forums.TAGS_NONE)) } else {
+            b.enter(view.Node { kind: .List, look: "tags", label: c.t(lang.forums.TAGS) })
+            for t in f.tags.all { tag_row(c, t, mut b) }
+            b.leave()
+        }
+        let full = f.tags.all.len() >= model.TAGS_MOST
+        b.el(.Row, "tags-add") { mut b => kit.button(mut b, kit.Button { label: c.t(lang.forums.TAG_ADD), icon: "plus", why: if full { c.t(lang.forums.TAGS_FULL) } else { "" }, flags: if full { view.DISABLED } else { 0 } }, Msg.EditTag(0)) }
+    }
+    kit.group(mut b, kit.Group { title: c.t(lang.forums.NEW) }) { mut b =>
+        kit.switch(mut b, kit.Switch { label: c.t(lang.forums.REQUIRED), hint: c.t(lang.forums.REQUIRED_TEXT), on: f.tags.required }, Msg.MustTag(!f.tags.required))
+    }
+}
+
+fn tag_row(c: app.base.Core, t: model.Tag, mut b: view.Build<Msg>) {
+    b.enter(view.Node { kind: .Item, look: "tags-row", key: t.n.to_u64() * 2 + 1 })
+    b.words(.Para, "tags-emoji", t.emoji)
+    b.words(.Para, "tags-name", t.name)
+    kit.button(mut b, kit.Button { label: lang.forums.change_tag(c.language, t.name), tone: .Bare, icon: "edit", words: false }, Msg.EditTag(t.n))
+    let key = view.mix(t.n.to_u64(), 0x7a9) | 1
+    let open = b.opens(.Press, key)
+    kit.button_on(mut b, kit.Button { label: lang.forums.delete_tag(c.language, t.name), tone: .Bare, icon: "delete", words: false }, [open])
+    kit.ask(mut b, key, kit.Ask { title: "${lang.forums.delete_tag(c.language, t.name)}?", text: lang.forums.delete_tag_text(c.language, t.name), yes: c.t(lang.DELETE) }, Msg.DropTag(t.n))
+    b.leave()
+}
+
+fn tag_dialog(s: State, c: app.base.Core, t: Tagging, phone: bool, mut b: view.Build<Msg>) {
+    kit.dialog(mut b, phone, c.t(if t.n == 0 { lang.forums.TAG_ADD } else { lang.forums.TAG_CHANGE }), Msg.Shut) { mut b =>
+        let on = b.on(.Submit, Msg.PutTag)
+        b.enter(view.Node { kind: .Form, look: "form", on: [on] })
+        let error: Option<str> = match t.wrong {
+            .Some(.Bad { field: .Name, why: .Empty }) => .Some(c.t(lang.forums.TAG_NAMELESS))
+            .Some(.Bad { field: .Name, why: .Taken }) => .Some(c.t(lang.forums.TAG_TAKEN))
+            .Some(.Denied(.TooMany)) => .Some(c.t(lang.forums.TAGS_FULL))
+            .Some(r) => .Some(c.why(r))
+            .None => .None
+        }
+        kit.field(mut b, kit.Field { label: c.t(lang.forums.TAG_NAME), value: t.name.clone(), limit: model.TAG_NAME_MOST, flags: view.AUTOFOCUS, error, key: 1 }, Msg.TagName { text: "" })
+        b.el(.Row, "tags-pick") { mut b =>
+            if !t.emoji.is_empty() { b.words(.Para, "tags-emoji", t.emoji) }
+            let key = view.key_of("tags.emoji")
+            kit.popover_button(mut b, kit.Button { label: c.t(lang.forums.TAG_EMOJI), icon: "react" }, key) { mut b => app.text.picker(mut b, c, s.used, key) { emoji => Msg.TagEmoji(emoji.clone()) } }
+            if !t.emoji.is_empty() { kit.button(mut b, kit.Button { label: c.t(lang.forums.TAG_NO_EMOJI), tone: .Bare, icon: "close", words: false }, Msg.TagEmoji("")) }
+        }
+        kit.dialog_end(mut b, phone, c.t(lang.CANCEL), Msg.Shut, kit.Button { label: c.t(lang.SAVE), tone: .Main, flags: view.SENDS | (if t.busy { view.BUSY } else { 0 }) }, Msg.PutTag)
+        b.leave()
+    }
+}

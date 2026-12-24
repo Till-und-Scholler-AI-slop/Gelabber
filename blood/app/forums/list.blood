@@ -1,0 +1,223 @@
+/// The page of a forum: what it is for, tags to filter by, and its posts. A media channel shows theirs as a grid.
+namespace app.forums
+
+const GAP: i64 = 12
+/// A tile is at least so wide, and on a phone two stand side by side.
+const TILE: i64 = 200
+const EDGE: i64 = 16
+
+pub fn feed_key(forum: model.Id<model.Room>) -> u64 { view.mix(forum.n.to_u64(), 0x4f) | 1 }
+fn post_key(post: model.Id<model.Room>) -> u64 { view.mix(post.n.to_u64(), 0x51) | 1 }
+/// The menu of a post, in the list and in its header.
+fn menu_key(post: model.Id<model.Room>) -> u64 { view.mix(post.n.to_u64(), 0x53) | 1 }
+
+/// Everything below the header.
+pub fn draw(s: State, c: app.base.Core, forum: model.Room, mut b: view.Build<Msg>) {
+    let .Some(p) = s.page else { return }
+    let posts = listed(s, c, forum)
+    b.enter(view.Node { kind: .Col, look: "forum", key: feed_key(forum.id) ^ 2 })
+    top(s, c, forum, p, mut b)
+    if p.failed is .Some(r) && posts.is_empty() {
+        b.el(.Col, "state") { mut b =>
+            kit.message(mut b, "warning", c.t(lang.forums.NOT_LOADED), c.why(r))
+            kit.button(mut b, kit.Button { label: c.t(lang.TRY_AGAIN) }, Msg.Again)
+        }
+    } else if posts.is_empty() && !p.known { b.el(.Col, "forum-bones") { mut b => kit.skeleton(mut b, 5, false) } } else if posts.is_empty() { none(c, forum, p, mut b) } else { feed(s, c, forum, p, posts, mut b) }
+    b.leave()
+}
+
+fn none(c: app.base.Core, forum: model.Room, p: Page, mut b: view.Build<Msg>) {
+    b.el(.Col, "state") { mut b =>
+        if !p.tags.is_empty() {
+            kit.message(mut b, "search", c.t(lang.forums.NONE_TAGGED), "")
+            kit.button(mut b, kit.Button { label: c.t(lang.forums.SHOW_ALL) }, Msg.AllTags)
+            return
+        }
+        let writes = may_open(c, forum.id)
+        kit.message(mut b, app.base.room_icon(forum), c.t(lang.forums.NO_POSTS), c.t(if writes { lang.forums.NO_POSTS_TEXT } else { lang.forums.NO_POSTS_READER }))
+    }
+}
+
+/// Why nobody of this person's rights starts a post there.
+pub fn barred(c: app.base.Core, forum: model.Id<model.Room>) -> Option<model.Refusal> { c.why_not(forum, .StartPost(rights.Letter {})) }
+
+fn may_open(c: app.base.Core, forum: model.Id<model.Room>) -> bool { c.may(forum, .StartPost(rights.Letter {})) }
+
+/// Guidelines, tags, the order, and the button for a new post.
+fn top(s: State, c: app.base.Core, forum: model.Room, p: Page, mut b: view.Build<Msg>) {
+    b.enter(view.Node { kind: .Col, look: "forum-top", key: 1 })
+    b.el(.Row, "forum-tools") { mut b =>
+        if !forum.topic.trim().is_empty() { kit.button(mut b, kit.Button { label: c.t(lang.forums.GUIDELINES), icon: "info", flags: if p.guide { view.EXPANDED | view.SELECTED } else { 0 } }, Msg.Guide) }
+        let sort = sort_of(c)
+        kit.menu_button(mut b, kit.Button { label: c.t(match sort { .Active => lang.forums.BY_ACTIVITY, .Newest => lang.forums.BY_AGE }), icon: "chevron", tone: .Bare }, view.key_of("forum-sort")) { mut b =>
+            kit.menu_row(mut b, kit.Item { label: c.t(lang.forums.BY_ACTIVITY), on: .Some(sort is .Active), one_of: true, key: 1 }, Msg.Sort(.Active))
+            kit.menu_row(mut b, kit.Item { label: c.t(lang.forums.BY_AGE), on: .Some(sort is .Newest), one_of: true, key: 2 }, Msg.Sort(.Newest))
+        }
+        b.leaf(view.Node { kind: .Col, look: "grow", flags: view.QUIET })
+        if may_open(c, forum.id) { kit.button(mut b, kit.Button { label: c.t(lang.forums.NEW), tone: .Main, icon: "plus" }, Msg.New) }
+    }
+    if p.guide { guide(c, forum, mut b) }
+    if !forum.tags.all.is_empty() { chips(c, forum, p.tags, lang.forums.FILTER, mut b) { n => Msg.Tag(n) } }
+    b.leave()
+}
+
+fn guide(c: app.base.Core, forum: model.Room, mut b: view.Build<Msg>) {
+    if forum.topic.trim().is_empty() { return }
+    b.enter(view.Node { kind: .Section, look: "forum-guide", key: 5, label: c.t(lang.forums.GUIDELINES) })
+    app.text.draw(mut b, c, forum.topic, app.text.Reading { key: feed_key(forum.id) })
+    b.leave()
+}
+
+fn tag_words(t: model.Tag) -> str { if t.emoji.is_empty() { t.name.clone() } else { "${t.emoji} ${t.name}" } }
+
+/// All tags of the forum, of which any number can be chosen.
+fn chips(c: app.base.Core, forum: model.Room, on: Vec<i64>, label: lang.Text, mut b: view.Build<Msg>, choose: (i64) -> Msg) {
+    b.enter(view.Node { kind: .Group, look: "forum-chips", label: c.t(label) })
+    for t in forum.tags.all { kit.chip_choice(mut b, tag_words(t), on.contains(t.n), choose(t.n)) }
+    b.leave()
+}
+
+/// How many tiles stand side by side, and how wide each is.
+fn columns(c: app.base.Core) -> (u64, i64) {
+    // A list of tiles may have a bar at its side to scroll with.
+    let w = c.page_width() - 2 * EDGE - 12
+    let n = std.num.max<i64>((w + GAP) / (TILE + GAP), 2)
+    (n.to_u64(), std.num.max<i64>((w - (n - 1) * GAP) / n, 96))
+}
+
+fn per_row(c: app.base.Core, forum: model.Room) -> u64 { if forum.gallery { columns(c).0 } else { 1 } }
+
+/// The row of the feed that holds a post.
+fn row_of(s: State, c: app.base.Core, forum: model.Room, post: model.Id<model.Room>) -> u64 {
+    let all = listed(s, c, forum)
+    let n = per_row(c, forum)
+    for i in 0..all.len() { if all[i].room == post { return post_key(all[i / n * n].room) } }
+    0
+}
+
+fn feed(s: State, c: app.base.Core, forum: model.Room, p: Page, posts: Vec<model.Post>, mut b: view.Build<Msg>) {
+    let n = per_row(c, forum)
+    let rows = (posts.len() + n - 1) / n
+    let on = b.on(.Newer, Msg.More)
+    let last: u64 = if p.failed.is_some() || p.upto.is_some() { 1 } else { 0 }
+    b.feed(view.Node { kind: .Feed, look: "forum-feed", key: feed_key(forum.id), label: c.t(lang.forums.POSTS), on: [on] }, rows + last, { i => if i == rows { 3 } else { post_key(posts[i * n].room) } }, { i => if i == rows { view.mix(c.rev, if p.failed.is_some() { 1 } else { 2 }) } else { row_stamp(c, posts, i, n) } }) { i, mut b =>
+        if i == rows {
+            b.el(.Col, "forum-end") { mut b =>
+                if p.failed is .Some(r) {
+                    b.words(.Alert, "field-error", "${c.t(lang.forums.NOT_LOADED)}. ${c.why(r)}")
+                    kit.button(mut b, kit.Button { label: c.t(lang.TRY_AGAIN), small: true, icon: "retry" }, Msg.Again)
+                } else { b.words(.Status, "state-text", c.t(lang.LOADING)) }
+            }
+        } else if forum.gallery {
+            b.el(.Row, "forum-tiles-row") { mut b => for k in i * n..std.num.min((i + 1) * n, posts.len()) { tile(s, c, forum, posts[k], columns(c).1.to_u32(), mut b) } }
+        } else { row(c, posts[i], mut b) }
+    }
+}
+
+/// Everything that a row reads.
+fn row_stamp(c: app.base.Core, posts: Vec<model.Post>, i: u64, n: u64) -> u64 {
+    let x = view.mix(c.rev, n * 4096 + columns(c).1.to_u64())
+    for k in i * n..std.num.min((i + 1) * n, posts.len()) {
+        let p: view model.Post = posts[k]
+        let badge = c.badge(p.as_room())
+        x = view.mix(view.mix(x, post_key(p.room)), view.mix(p.active_ms.to_u64(), p.replies.to_u64() * 4 + (if badge.dot { 1 } else { 0 })))
+        x = view.mix(view.mix(x, badge.count.to_u64()), view.mix(view.key_of(p.text), view.key_of(p.title)))
+        x = view.mix(x, (p.pinned_ms ?? 0).to_u64() * 2 + (if p.closed { 1 } else { 0 }))
+        for f in p.files { x = view.mix(x, f.id.n.to_u64() * 2 + (if f.spoiler { 1 } else { 0 })) }
+        for t in p.tags { x = view.mix(x, t.to_u64() + 7) }
+    }
+    x
+}
+
+/// What a post is called in a list. Of somebody blocked only that is said.
+fn name_of(c: app.base.Core, p: model.Post) -> str { if c.social.blocks(p.author) { c.t(lang.forums.BLOCKED) } else { c.post_title(p) } }
+
+/// Pin and lock as words, for a screen reader.
+fn spoken(c: app.base.Core, p: model.Post, badge: notice.Badge) -> str {
+    let out: Vec<str> = [name_of(c, p)]
+    if p.pinned_ms.is_some() { out.push(c.t(lang.forums.PINNED)) }
+    if p.closed { out.push(c.t(lang.forums.CLOSED)) }
+    if badge.count > 0 { out.push(lang.forums.unread(c.language, badge.count)) }
+    out.push(c.person(p.author))
+    out.push(lang.forums.replies(c.language, p.replies))
+    std.text.join(out, ", ")
+}
+
+fn marks(p: model.Post, badge: notice.Badge, mut b: view.Build<Msg>) {
+    if p.pinned_ms.is_some() { kit.icon(mut b, "pin", 16) }
+    if p.closed { kit.icon(mut b, "lock", 16) }
+    if badge.count > 0 { kit.badge(mut b, badge.count.to_u64(), "") } else if badge.dot { kit.dot(mut b, true) }
+}
+
+/// The first picture or film of a post that a list can show small.
+fn front(p: model.Post) -> Option<model.File> {
+    for f in p.files { if app.files.is_picture(f) || f.mime.starts_with("video/") && f.small > 0 { return .Some(f.clone()) } }
+    .None
+}
+
+fn covered(c: app.base.Core, p: model.Post, f: model.File) -> bool { f.spoiler || c.room_at(p.forum) is .Some(r) && r.warning is .Spoiler }
+
+fn row(c: app.base.Core, p: model.Post, mut b: view.Build<Msg>) {
+    let badge = c.badge(p.as_room())
+    let hidden = c.social.blocks(p.author)
+    let on: Vec<view.On> = [b.on(.Press, Msg.Open(p.room)), b.opens(.Context, menu_key(p.room))]
+    b.enter(view.Node { kind: .Col, look: "post-item" })
+    b.enter(view.Node { kind: .Button, look: if badge.is_empty() { "post-row" } else { "post-row-new" }, label: spoken(c, p, badge), on: move on })
+    b.el(.Col, "post-words") { mut b =>
+        b.el(.Row, "post-head") { mut b =>
+            marks(p, badge, mut b)
+            b.words(.Heading, "post-title", name_of(c, p))
+        }
+        if !hidden {
+            let begins = c.plain(p.text, .Some(p.server))
+            b.words(.Para, "post-text", if !begins.is_empty() { begins } else if !p.files.is_empty() { lang.forums.files(c.language, p.files.len()) } else { "" })
+            let tags = c.tags_of(p)
+            if !tags.is_empty() { b.el(.Row, "post-tags") { mut b => for t in tags { kit.chip(mut b, tag_words(t)) } } }
+        }
+        b.el(.Row, "post-by") { mut b =>
+            kit.face(mut b, c.face(p.author, 20))
+            b.words(.Para, "post-author", c.person(p.author))
+            kit.icon(mut b, "chat", 14)
+            b.words(.Para, "post-small", lang.forums.replies(c.language, p.replies))
+            kit.icon(mut b, "clock", 14)
+            b.words(.Para, "post-small", c.soon(p.active_ms))
+        }
+    }
+    if !hidden && front(p) is .Some(f) { small(c, p, f, 84, 84, mut b) }
+    b.leave()
+    menu_layer(c, p, mut b)
+    b.leave()
+}
+
+fn small(c: app.base.Core, p: model.Post, f: model.File, w: u32, h: u32, mut b: view.Build<Msg>) {
+    b.enter(view.Node { kind: .Col, look: "post-picture", w, h })
+    if covered(c, p, f) { kit.icon(mut b, "eye-off", 20) } else { b.leaf(view.Node { kind: .Image, look: "post-image", href: app.files.address(f, if w > 260 { 1 } else { 0 }), w, h, flags: view.QUIET }) }
+    if f.mime.starts_with("video/") { b.el(.Row, "post-plays") { mut b => kit.icon(mut b, "play", 16) } }
+    if p.files.len() > 1 { b.words(.Para, "post-more", "+${p.files.len() - 1}") }
+    b.leave()
+}
+
+/// A post of a media channel: its first file, and below it the title and the replies.
+fn tile(s: State, c: app.base.Core, forum: model.Room, p: model.Post, w: u32, mut b: view.Build<Msg>) {
+    let badge = c.badge(p.as_room())
+    let hidden = c.social.blocks(p.author)
+    let on: Vec<view.On> = [b.on(.Press, Msg.Open(p.room)), b.opens(.Context, menu_key(p.room))]
+    b.enter(view.Node { kind: .Col, look: "post-tile-item", w, key: post_key(p.room) })
+    b.enter(view.Node { kind: .Button, look: "post-tile", label: spoken(c, p, badge), on: move on })
+    let h = w * 3 / 4
+    if !hidden && front(p) is .Some(f) { small(c, p, f, w, h, mut b) } else {
+        b.enter(view.Node { kind: .Col, look: "post-picture", w, h })
+        kit.icon(mut b, if hidden || p.files.is_empty() { "eye-off" } else { app.files.icon_of(p.files[0]) }, 24)
+        if !hidden && !p.files.is_empty() { b.words(.Para, "post-file", p.files[0].name) }
+        b.leave()
+    }
+    b.el(.Row, "post-tile-head") { mut b =>
+        marks(p, badge, mut b)
+        b.words(.Heading, "post-tile-title", name_of(c, p))
+        kit.icon(mut b, "chat", 14)
+        b.words(.Para, "post-small", if p.replies >= model.REPLIES_MOST { "999+" } else { "${p.replies}" })
+    }
+    b.leave()
+    menu_layer(c, p, mut b)
+    b.leave()
+}

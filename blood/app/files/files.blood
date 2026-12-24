@@ -359,8 +359,9 @@ pub fn shown(s: State) -> Option<model.File> { match s.viewer { .Some(v) => .Som
 /// A message of the open room.
 fn find(c: app.base.Core, id: model.Id<model.Message>) -> Option<model.Message> {
     let .Some(r) = c.room else { return .None }
-    let .Some(h) = c.histories.get_view(r) else { return .None }
-    match h.find(id) { .Some(at) => .Some(h.rows[at].message.clone()), .None => .None }
+    if c.histories.get_view(r) is .Some(h) && h.find(id) is .Some(at) { return .Some(h.rows[at].message.clone()) }
+    // The first message of a post stands above it, also while the conversation shows a later part.
+    if c.post(r) is .Some(p) && p.first == .Some(id) { c.opening(p) } else { .None }
 }
 
 /// The room in whose composer a file waits.

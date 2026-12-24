@@ -59,6 +59,7 @@ fn State.next_unread(mut s: State, by: i64, called: bool) {
     let c = s.core
     let .Some(server) = c.server else { return }
     let all = c.rooms_of(server, .Text)
+    for f in c.rooms_of(server, .Forum) { for p in c.unread_posts(f.id) { all.push(p.as_room()) } }
     let n = all.len().to_i64()
     let at: i64 = if by > 0 { -1 } else { n }
     for i in 0..n { if c.room == .Some(all[i.to_u64()].id) { at = i } }

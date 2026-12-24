@@ -1,0 +1,439 @@
+/// What people do with forums and their posts.
+namespace app.forums
+
+/// How this device sorts the posts of every forum.
+const SORT: str = "forums.sort"
+const KEEP: str = "forums.keep"
+const KEEP_MS: i64 = 500
+const DRAFT_MS: i64 = 7 * 24 * 3_600_000
+
+/// The forum that is open, or was before one of its posts. The posts themselves are in `Core.posts`.
+pub struct Page {
+    forum: model.Id<model.Room>
+    /// Only posts with one of these.
+    tags: Vec<i64> = []
+    /// Posts up to here are known. None when all are, or none.
+    upto: Option<model.Post.Edge> = .None
+    known: bool = false
+    loading: bool = false
+    failed: Option<model.Refusal> = .None
+    guide: bool = false
+}
+
+/// A post that somebody writes. Its text and files are in the field of the forum, with `app.messages`.
+@derive(Eq, Show, std.Json)
+pub struct Fresh { forum: model.Id<model.Room>, title: str = "", tags: Vec<i64> = [], at_ms: i64 = 0 }
+
+/// The command that opens it, until the server has answered.
+struct Sending { forum: model.Id<model.Room>, key: str }
+
+/// Another title or other tags for a post.
+pub struct Change { post: model.Id<model.Room>, title: Option<str> = .None, tags: Vec<i64> = [], wrong: Option<model.Refusal> = .None, busy: bool = false }
+
+/// A tag of the forum whose settings are open. Zero is a new one.
+pub struct Tagging { forum: model.Id<model.Room>, n: i64, name: str, emoji: str, wrong: Option<model.Refusal> = .None, busy: bool = false }
+
+pub struct State {
+    page: Option<Page> = .None
+    fresh: Vec<Fresh> = []
+    /// Why the post cannot be opened.
+    wrong: Option<model.Refusal> = .None
+    sending: Option<Sending> = .None
+    change: Option<Change> = .None
+    tagging: Option<Tagging> = .None
+    /// The post that was open last, to come back to its place in the list.
+    last: Option<model.Id<model.Room>> = .None
+    /// The file of the open post that stands large.
+    at: u64 = 0
+    used: app.text.Used = app.text.Used {}
+    owner: i64 = 0
+}
+
+@derive(Eq, Show)
+pub enum Msg {
+    Sort(model.Post.Sort)
+    Tag(i64)
+    AllTags
+    Guide
+    More
+    Again
+    Open(model.Id<model.Room>)
+    New
+    Title { text: str }
+    Pick(i64)
+    Publish
+    Back
+    Follow(model.Id<model.Room>, bool)
+    Link(model.Id<model.Room>)
+    MarkRead(model.Id<model.Room>)
+    Rename(model.Id<model.Room>)
+    Retag(model.Id<model.Room>)
+    NewTitle { text: str }
+    NewTag(i64)
+    Store
+    Shut
+    Pin(model.Id<model.Room>, bool)
+    Close(model.Id<model.Room>, bool)
+    Delete(model.Id<model.Room>)
+    /// Another file of the open post.
+    Turn(i64)
+    EditTag(i64)
+    TagName { text: str }
+    TagEmoji(str)
+    PutTag
+    DropTag(i64)
+    MustTag(bool)
+}
+
+impl view.Typed for Msg {
+    fn with_text(move m: Msg, text: str) -> Msg {
+        match m {
+            .Title { .. } => .Title { text: text.clone() }
+            .NewTitle { .. } => .NewTitle { text: text.clone() }
+            .TagName { .. } => .TagName { text: text.clone() }
+            _ => m
+        }
+    }
+}
+
+fn sort_of(c: app.base.Core) -> model.Post.Sort { if c.kept(SORT) == .Some("newest") { .Newest } else { .Active } }
+
+/// The open forum.
+fn forum_here(c: app.base.Core) -> Option<model.Room> {
+    let .Some(id) = c.room else { return .None }
+    match c.room_at(id) { .Some(r) if r.kind is .Forum => .Some(r), _ => .None }
+}
+
+/// The open post.
+pub fn post_here(c: app.base.Core) -> Option<model.Post> { match c.room { .Some(id) => c.post(id), .None => .None } }
+
+fn is_gallery(c: app.base.Core, forum: model.Id<model.Room>) -> bool { c.room_at(forum) is .Some(r) && r.gallery }
+
+pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
+    match move m {
+        .Sort(by) => {
+            c.save(SORT, match by { .Newest => "newest", .Active => "" })
+            afresh(mut s, mut c)
+        }
+        .Tag(n) => {
+            with_page(mut s) { mut p => flip(mut p.tags, n) }
+            afresh(mut s, mut c)
+        }
+        .AllTags => {
+            with_page(mut s) { mut p => p.tags = [] }
+            afresh(mut s, mut c)
+        }
+        .Guide => with_page(mut s) { mut p => p.guide = !p.guide }
+        .More => more(mut s, mut c)
+        .Again => {
+            with_page(mut s) { mut p => p.failed = .None }
+            ask_page(mut s, mut c)
+        }
+        .Open(id) => c.open_room(id)
+        .New => {
+            if forum_here(c) is .Some(f) && f.server is .Some(server) { c.go(.NewPost { server, room: f.id }) }
+            c.focus(TITLE)
+        }
+        .Title { text } => change_fresh(mut s, mut c) { mut f => f.title = text.clone() }
+        .Pick(n) => change_fresh(mut s, mut c) { mut f => flip(mut f.tags, n) }
+        .Publish => publish(mut s, mut c)
+        .Back => c.up()
+        .Follow(post, on) => c.ask(.Post(.Follow { post, on }))
+        .Link(id) => c.to_clipboard("${c.public}${c.room_path(id, .None)}")
+        .MarkRead(id) => c.mark_read(.Room(id))
+        .Rename(id) => { if c.post(id) is .Some(p) { s.change = .Some(Change { post: id, title: .Some(p.title) }) } }
+        .Retag(id) => { if c.post(id) is .Some(p) { s.change = .Some(Change { post: id, tags: c.tags_of(p).map({ t => t.n }) }) } }
+        .NewTitle { text } => { if std.mem.replace(mut s.change, .None) is .Some(x) { s.change = .Some(Change { title: .Some(text.clone()), wrong: .None, ..x }) } }
+        .NewTag(n) => {
+            if std.mem.replace(mut s.change, .None) is .Some(x) {
+                let tags = x.tags.clone()
+                flip(mut tags, n)
+                s.change = .Some(Change { tags, wrong: .None, ..x })
+            }
+        }
+        .Store => store(mut s, mut c)
+        .Shut => {
+            s.change = .None
+            s.tagging = .None
+        }
+        .Pin(post, on) => c.ask(.Post(.Change { post, change: .Pinned(on) }))
+        .Close(post, on) => c.ask(.Post(.Change { post, change: .Closed(on) }))
+        .Delete(post) => c.ask(.Post(.Delete { post }))
+        .Turn(by) => { if post_here(c) is .Some(p) && !p.files.is_empty() { s.at = turned(std.num.min(s.at, p.files.len() - 1), by, p.files.len()) } }
+        .EditTag(n) => {
+            let .Some(f) = forum_set(c) else { return }
+            let t = model.Tag { n: 0, name: "" }
+            for x in f.tags.all { if x.n == n { t = x.clone() } }
+            s.tagging = .Some(Tagging { forum: f.id, n: t.n, name: t.name, emoji: t.emoji })
+        }
+        .TagName { text } => { if std.mem.replace(mut s.tagging, .None) is .Some(x) { s.tagging = .Some(Tagging { name: text.clone(), wrong: .None, ..x }) } }
+        .TagEmoji(emoji) => { if std.mem.replace(mut s.tagging, .None) is .Some(x) { s.tagging = .Some(Tagging { emoji: emoji.clone(), wrong: .None, ..x }) } }
+        .PutTag => put_tag(mut s, mut c)
+        .DropTag(n) => { if forum_set(c) is .Some(f) { c.ask(.Server(.ChangeRoom { room: f.id, changes: [.DropTag(n)] })) } }
+        .MustTag(on) => { if forum_set(c) is .Some(f) { c.ask(.Server(.ChangeRoom { room: f.id, changes: [.MustTag(on)] })) } }
+    }
+}
+
+fn flip(mut of: Vec<i64>, n: i64) { if of.contains(n) { of.retain { x => x != n } } else { of.push(n) } }
+
+/// The place `by` steps on in a ring of `n`.
+fn turned(at: u64, by: i64, n: u64) -> u64 { ((at.to_i64() + by + n.to_i64()) % n.to_i64()).to_u64() }
+
+fn with_page(mut s: State, change: (mut Page) -> ()) {
+    let .Some(p) = std.mem.replace(mut s.page, .None) else { return }
+    change(mut p)
+    s.page = .Some(move p)
+}
+
+/// Other posts are wanted: the list starts at its top again.
+fn afresh(mut s: State, mut c: app.base.Core) {
+    with_page(mut s) { mut p =>
+        p.upto = .None
+        p.known = false
+        p.failed = .None
+        p.loading = false
+    }
+    ask_page(mut s, mut c)
+}
+
+fn question(p: Page, c: app.base.Core) -> model.Post.Command { .Read { forum: p.forum, sort: sort_of(c), tags: p.tags.clone(), after: p.upto.clone() } }
+
+fn ask_page(mut s: State, mut c: app.base.Core) {
+    with_page(mut s) { mut p =>
+        if p.loading { return }
+        p.loading = true
+        c.ask(.Post(question(p, c)))
+    }
+}
+
+fn more(mut s: State, mut c: app.base.Core) { if s.page is .Some(p) && p.known && p.upto.is_some() && p.failed.is_none() { ask_page(mut s, mut c) } }
+
+/// The posts that the list shows, from top to bottom: the pinned ones, then as far as the server was asked.
+fn listed(s: State, c: app.base.Core, forum: model.Room) -> Vec<model.Post> {
+    let .Some(p) = s.page else { return [] }
+    let sort = sort_of(c)
+    let pinned: Vec<model.Post> = []
+    let rest: Vec<model.Post> = []
+    for x in c.posts.all.values_view() {
+        if x.forum != forum.id || forum.gallery && x.files.is_empty() { continue }
+        if !p.tags.is_empty() && !x.tags.any({ n => p.tags.contains(n) }) { continue }
+        if x.pinned_ms.is_some() {
+            pinned.push(x.clone())
+            continue
+        }
+        // One that is known from elsewhere stands behind a gap.
+        if p.upto is .Some(e) && before(e, x.edge(sort)) { continue }
+        rest.push(x.clone())
+    }
+    pinned.sort_by { a, b => (b.pinned_ms ?? 0).cmp(a.pinned_ms ?? 0) }
+    rest.sort_by { a, b => if before(a.edge(sort), b.edge(sort)) { .Less } else { .Greater } }
+    pinned.append_move(move rest)
+    pinned
+}
+
+/// Whether `a` stands above `b` in a list.
+fn before(a: model.Post.Edge, b: model.Post.Edge) -> bool { a.ms > b.ms || a.ms == b.ms && a.room.n > b.room.n }
+
+pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
+    match news {
+        .Started => {
+            restore(mut s, mut c)
+            // What is known of the posts is as old as the last connection.
+            if s.page is .Some(p) {
+                if c.room_at(p.forum) is .None { s.page = .None } else { afresh(mut s, mut c) }
+            }
+            come(mut s, mut c)
+        }
+        .Opened(_) => come(mut s, mut c)
+        .Went => {
+            s.wrong = .None
+            s.change = .None
+            s.tagging = .None
+        }
+        .Yes { command: .Post(q), reply } => answered(mut s, q, reply, mut c)
+        .No { command: .Post(q), refusal } => refused(mut s, q, refusal, mut c)
+        .Yes { command: .Server(.ChangeRoom { room, .. }), .. } => { if s.tagging is .Some(t) && t.forum == room && t.busy { s.tagging = .None } }
+        .No { command: .Server(.ChangeRoom { room, changes }), refusal } => {
+            if s.tagging is .Some(t) && t.forum == room && t.busy {
+                if std.mem.replace(mut s.tagging, .None) is .Some(x) { s.tagging = .Some(Tagging { wrong: .Some(refusal.clone()), busy: false, ..x }) }
+            } else if changes.any({ x => x is .DropTag(_) | .MustTag(_) }) { c.fault(c.why(refusal)) }
+        }
+        .Composed { room, text, files } => open_post(mut s, room, text, files, mut c)
+        // Somebody wrote in a post that the list has not reached yet, so it belongs at the top now.
+        .Event(.Message(.New { message, .. })) => { if s.page.is_some() && c.room_at(message.room) is .None { c.seek([message.room]) } }
+        .Event(.Server(.Room(r))) => {
+            // A deleted tag filters nothing.
+            if s.page is .Some(p) && p.forum == r.id && p.tags.any({ n => !r.tags.all.any({ t => t.n == n }) }) {
+                let left: Vec<i64> = []
+                for t in r.tags.all { if p.tags.contains(t.n) { left.push(t.n) } }
+                with_page(mut s) { mut p => p.tags = left.clone() }
+                afresh(mut s, mut c)
+            }
+        }
+        .Event(.Server(.RoomGone(id))) => { if s.page is .Some(p) && p.forum == id { s.page = .None } }
+        .Timer { tag } => { if tag == KEEP { keep(s, mut c) } }
+        .SignedOut => {
+            if !(c.session is .Out) { keep(s, mut c) } else if s.owner != 0 { c.save(kept_under(s), "") }
+            s = State {}
+        }
+        _ => {}
+    }
+}
+
+/// A forum or one of its posts is on the screen.
+fn come(mut s: State, mut c: app.base.Core) {
+    s.at = 0
+    let .Some(f) = forum_here(c) else {
+        // The list stays as it was only for somebody who comes back from one of its posts.
+        let inside = post_here(c) is .Some(p) && s.page is .Some(x) && x.forum == p.forum
+        if inside { s.last = c.room } else { s.page = .None }
+        return
+    }
+    let stays = s.page is .Some(p) && p.forum == f.id
+    if stays {
+        if s.last is .Some(id) { c.bring(feed_key(f.id), row_of(s, c, f, id)) }
+        s.last = .None
+        return
+    }
+    s.page = .Some(Page { forum: f.id })
+    ask_page(mut s, mut c)
+}
+
+fn answered(mut s: State, q: model.Post.Command, reply: model.Reply, mut c: app.base.Core) {
+    match q {
+        .Read { .. } => {
+            let .Post(.Page { posts, more, .. }) = reply else { return }
+            let sort = sort_of(c)
+            with_page(mut s) { mut p =>
+                if question(p, c) != q { return }
+                p.loading = false
+                p.known = true
+                let last: Option<model.Post.Edge> = .None
+                for x in posts { if x.pinned_ms.is_none() { last = .Some(x.edge(sort)) } }
+                p.upto = if more { last.clone() } else { .None }
+            }
+        }
+        .Open { key, forum, .. } => {
+            let .Post(.Opened { post, notice }) = reply else { return }
+            if !(s.sending is .Some(x) && x.key == key) { return }
+            s.sending = .None
+            s.fresh.retain { f => f.forum != forum }
+            keep(s, mut c)
+            if notice is .Some(n) { c.say(c.t(match n { .LeftOut => lang.messages.LEFT_OUT, .CrowdTooOften => lang.messages.CROWD_TOO_OFTEN })) }
+            if c.place == (app.base.Place.NewPost { server: post.server, room: forum }) { c.turn(.Room { server: post.server, room: post.room }) }
+        }
+        .Change { post, .. } => { if s.change is .Some(x) && x.post == post { s.change = .None } }
+        _ => {}
+    }
+}
+
+fn refused(mut s: State, q: model.Post.Command, refusal: model.Refusal, mut c: app.base.Core) {
+    match q {
+        .Read { .. } => with_page(mut s) { mut p =>
+            if question(p, c) == q {
+                p.loading = false
+                p.failed = .Some(refusal.clone())
+            }
+        }
+        .Open { key, .. } => {
+            if s.sending is .Some(x) && x.key == key {
+                s.sending = .None
+                s.wrong = .Some(refusal.clone())
+            }
+        }
+        .Change { post, change } => {
+            if change is .Title(_) | .Tags(_) && std.mem.replace(mut s.change, .None) is .Some(x) && x.post == post {
+                s.change = .Some(Change { wrong: .Some(refusal.clone()), busy: false, ..x })
+                return
+            }
+            c.fault(if change is .Pinned(_) && refusal is .Denied(.TooMany) { c.t(lang.forums.PINS_FULL) } else { c.why(refusal) })
+        }
+        .Follow { .. } | .Delete { .. } => c.fault(c.why(refusal))
+        .Know { .. } => {}
+    }
+}
+
+fn fresh_of(s: State, forum: model.Id<model.Room>) -> Fresh {
+    for f in s.fresh { if f.forum == forum { return f.clone() } }
+    Fresh { forum }
+}
+
+fn change_fresh(mut s: State, mut c: app.base.Core, change: (mut Fresh) -> ()) {
+    let .Some(f) = forum_here(c) else { return }
+    let x = fresh_of(s, f.id)
+    change(mut x)
+    x.at_ms = c.now_ms
+    s.wrong = .None
+    s.fresh.retain { y => y.forum != f.id }
+    if !x.title.is_empty() || !x.tags.is_empty() { s.fresh.push(move x) }
+    c.fx.push(.After { tag: KEEP.clone(), ms: KEEP_MS })
+}
+
+fn kept_under(s: State) -> str { "$KEEP.${s.owner}" }
+
+fn keep(s: State, mut c: app.base.Core) { if s.owner != 0 { c.save(kept_under(s), if s.fresh.is_empty() { "" } else { std.json.encode(s.fresh) }) } }
+
+fn restore(mut s: State, mut c: app.base.Core) {
+    if s.owner == c.me.n { return }
+    s = State { owner: c.me.n }
+    if c.kept(kept_under(s)) is .Some(text) && (try std.json.decode<Vec<Fresh>>(text)) is .Ok(list) {
+        for f in list { if c.now_ms - f.at_ms <= DRAFT_MS { s.fresh.push(f.clone()) } }
+    }
+}
+
+/// The tags that this post would get: those that the forum still has.
+fn picked(f: model.Room, x: Fresh) -> Vec<i64> {
+    let out: Vec<i64> = []
+    for t in f.tags.all { if x.tags.contains(t.n) { out.push(t.n) } }
+    out
+}
+
+/// Checks what stands here, and then `app.messages` gives the text and the files.
+fn publish(mut s: State, mut c: app.base.Core) {
+    let .Some(f) = forum_here(c) else { return }
+    if s.sending.is_some() { return }
+    let x = fresh_of(s, f.id)
+    s.wrong = (try model.Post.clean_title(x.title, f.gallery)).err()
+    if s.wrong.is_none() && f.tags.required && !f.tags.all.is_empty() && picked(f, x).is_empty() { s.wrong = .Some(.Bad { field: .Tags, why: .Empty }) }
+    if s.wrong is .Some(.Bad { field: .Title, .. }) { c.focus(TITLE) }
+    if s.wrong.is_none() { c.news.push(.Compose { room: f.id }) }
+}
+
+fn open_post(mut s: State, forum: model.Id<model.Room>, text: str, files: Vec<model.Id<model.File>>, mut c: app.base.Core) {
+    let .Some(f) = c.room_at(forum) else { return }
+    if s.sending.is_some() { return }
+    if files.is_empty() && (f.gallery || text.is_empty()) {
+        s.wrong = .Some(.Bad { field: if f.gallery { .Files } else { .Text }, why: .Empty })
+        return
+    }
+    let x = fresh_of(s, forum)
+    let key = c.key()
+    s.sending = .Some(Sending { forum, key: key.clone() })
+    c.ask(.Post(.Open { key, forum, title: x.title.trim().clone(), text: text.clone(), files: files.clone(), tags: picked(f, x) }))
+}
+
+fn store(mut s: State, mut c: app.base.Core) {
+    let .Some(x) = std.mem.replace(mut s.change, .None) else { return }
+    let wrong: Option<model.Refusal> = .None
+    if x.title is .Some(t) {
+        let gallery = c.post(x.post) is .Some(p) && is_gallery(c, p.forum)
+        wrong = (try model.Post.clean_title(t, gallery)).err()
+    }
+    if wrong.is_none() && !x.busy { c.ask(.Post(.Change { post: x.post, change: match x.title { .Some(t) => .Title(t.trim().clone()), .None => .Tags(x.tags.clone()) } })) }
+    s.change = .Some(Change { busy: wrong.is_none(), wrong, ..x })
+}
+
+fn put_tag(mut s: State, mut c: app.base.Core) {
+    let .Some(x) = std.mem.replace(mut s.tagging, .None) else { return }
+    let tag = model.Tag { n: x.n, name: x.name.clone(), emoji: x.emoji.clone() }
+    let wrong: Option<model.Refusal> = .None
+    if c.room_at(x.forum) is .Some(f) {
+        let tags = f.tags.clone()
+        wrong = (try tags.put(tag)).err()
+    }
+    if wrong.is_none() && !x.busy {
+        if !x.emoji.is_empty() { s.used.add(x.emoji, c.now_ms) }
+        c.ask(.Server(.ChangeRoom { room: x.forum, changes: [.Tag(tag)] }))
+    }
+    s.tagging = .Some(Tagging { busy: wrong.is_none(), wrong, ..x })
+}

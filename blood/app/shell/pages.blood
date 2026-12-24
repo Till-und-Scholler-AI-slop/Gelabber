@@ -18,6 +18,7 @@ fn place_page(s: State, mut b: view.Build<Msg>) {
     }
     match c.place {
         .Room { .. } | .Talk(_) => conversation(s, mut b)
+        .NewPost { room, .. } => new_post(s, room, mut b)
         .Home | .Friends | .Friend { .. } => {
             top(c, "people", c.t(lang.people.FRIENDS), mut b)
             notices(s, mut b)
@@ -97,7 +98,7 @@ fn conversation(s: State, mut b: view.Build<Msg>) {
     b.el(.Row, "bar") { mut b =>
         if c.shape is .Phone { back(c, mut b) }
         if c.can_fold() { kit.button(mut b, kit.Button { label: c.t(if c.is_folded() { lang.shell.UNFOLD } else { lang.shell.FOLD }), tone: .Bare, icon: "sidebar", words: false, keys: c.key_name(app.base.Key { key: "s", alt: true, ..c.combo("", false) }) }, Msg.Fold) }
-        if room.server.is_none() { b.part({ move x => Msg.Talks(move x) }) { mut b => app.talks.draw_bar(c, id, mut b) } } else {
+        if room.server.is_none() { b.part({ move x => Msg.Talks(move x) }) { mut b => app.talks.draw_bar(c, id, mut b) } } else if c.post(id) is .Some(p) { b.part({ move x => Msg.Forums(move x) }) { mut b => app.forums.draw_bar(c, p, mut b) } } else {
             kit.icon(mut b, app.base.room_icon(room), 20)
             b.words(.Heading, "bar-title", c.room_name(room))
         }
@@ -115,9 +116,52 @@ fn conversation(s: State, mut b: view.Build<Msg>) {
     b.part({ move x => Msg.Servers(move x) }) { mut b => app.servers.draw_rules_notice(c, mut b) }
     if room.kind is .Voice {
         b.part({ move x => Msg.Calls(move x) }) { mut b => app.calls.draw_page(s.calls, c, room, mut b) }
+    } else if room.kind is .Forum {
+        b.part({ move x => Msg.Forums(move x) }) { mut b => app.forums.draw(s.forums, c, room, mut b) }
     } else {
+        if c.post(id) is .Some(p) { stage(s, p, mut b) }
         messages(s, mut b)
     }
+}
+
+/// The files of a post in a media channel, one at a time.
+fn stage(s: State, p: model.Post, mut b: view.Build<Msg>) {
+    let c = s.core
+    let .Some(n) = app.forums.large(s.forums, c, p) else { return }
+    let .Some(m) = c.opening(p) else { return }
+    b.el(.Col, "post-stage") { mut b =>
+        let most = std.num.min<i64>(c.page_width() - 32, 960)
+        b.part({ move x => Msg.Messages(.Files(move x)) }) { mut b => app.files.draw_large(s.messages.files, c, m, n, most, if c.shape is .Phone { 240 } else { 380 }, mut b) }
+        b.part({ move x => Msg.Forums(move x) }) { mut b => app.forums.draw_turns(s.forums, c, p, mut b) }
+    }
+}
+
+/// The page for a new post: title and tags, the field that every message is written in, and the button.
+fn new_post(s: State, id: model.Id<model.Room>, mut b: view.Build<Msg>) {
+    let c = s.core
+    let .Some(room) = c.room_at(id) else { return }
+    b.el(.Row, "bar") { mut b =>
+        if c.shape is .Phone { back(c, mut b) }
+        kit.icon(mut b, app.base.room_icon(room), 20)
+        b.words(.Heading, "bar-title", lang.forums.new_in(c.language, c.room_name(room)))
+        if !(c.shape is .Phone) { kit.button(mut b, kit.Button { label: c.t(lang.CLOSE), tone: .Bare, icon: "close", words: false }, Msg.Up) }
+    }
+    line(mut b)
+    notices(s, mut b)
+    if app.forums.barred(c, id) is .Some(r) {
+        b.el(.Col, "state") { mut b => kit.message(mut b, "lock", c.t(lang.shell.DENIED), c.why(r)) }
+        return
+    }
+    b.enter(view.Node { kind: .Col, look: "forum-write", key: view.mix(id.n.to_u64(), 0x4e) | 1 })
+    b.el(.Col, "forum-form") { mut b =>
+        b.part({ move x => Msg.Forums(move x) }) { mut b => app.forums.draw_new(s.forums, c, room, mut b) }
+        b.el(.Col, "forum-text") { mut b =>
+            b.part({ move x => Msg.Forums(move x) }) { mut b => app.forums.draw_text_label(c, room, mut b) }
+            b.part({ move x => Msg.Messages(move x) }) { mut b => app.messages.draw_text(s.messages, c, room, mut b) }
+        }
+        b.part({ move x => Msg.Forums(move x) }) { mut b => app.forums.draw_end(s.forums, c, room, app.messages.is_waiting(s.messages, id), mut b) }
+    }
+    b.leave()
 }
 
 /// The messages of the open room, with the field to write under them.
@@ -132,7 +176,8 @@ fn messages(s: State, mut b: view.Build<Msg>) {
         app.talks.draw_above(s.core, id, mut b)
         closed = app.talks.draw_foot(s.core, id, mut b)
     }
-    if !closed { b.part({ move x => Msg.Messages(move x) }) { mut b => app.messages.draw_composer(s.messages, s.core, mut b) } }
+    if closed { return }
+    if s.core.post(id) is .Some(p) && p.closed { b.part({ move x => Msg.Forums(move x) }) { mut b => app.forums.draw_closed(s.core, p, mut b) } } else { b.part({ move x => Msg.Messages(move x) }) { mut b => app.messages.draw_composer(s.messages, s.core, mut b) } }
 }
 
 /// The name under which `Core.focus` finds the button.
@@ -184,8 +229,11 @@ fn airing(s: State, mut b: view.Build<Msg>) { b.part({ move x => Msg.Calls(move 
 /// The buttons in the header of a conversation, from left to right. Each opens or closes a side pane.
 fn room_tools(s: State, mut b: view.Build<Msg>) {
     if !(s.core.shape is .Phone) { airing(s, mut b) }
-    b.part({ move x => Msg.Messages(move x) }) { mut b => app.messages.draw_actions(s.messages, s.core, mut b) }
-    b.part({ move x => Msg.Messages(.Files(move x)) }) { mut b => app.files.draw_pane_button(s.core, mut b) }
+    // A forum has no messages of its own to pin or to list files from.
+    if !(s.core.room is .Some(id) && s.core.is_forum(id)) {
+        b.part({ move x => Msg.Messages(move x) }) { mut b => app.messages.draw_actions(s.messages, s.core, mut b) }
+        b.part({ move x => Msg.Messages(.Files(move x)) }) { mut b => app.files.draw_pane_button(s.core, mut b) }
+    }
     // On a phone it stands under the list of channels, and here the name needs the room.
     if !(s.core.shape is .Phone) { b.part({ move x => Msg.Notify(move x) }) { mut b => app.notify.draw_inbox_button(s.core, mut b) } }
     let voice = s.core.room is .Some(id) && s.core.is_voice(id)

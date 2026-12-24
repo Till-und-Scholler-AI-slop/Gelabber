@@ -48,6 +48,7 @@ fn more(mut s: State, side: Side, mut c: app.base.Core) {
 
 /// Shows the open room: at what `Core.aim` names, or else at its newest message.
 fn settle_in(mut s: State, room: model.Id<model.Room>, mut c: app.base.Core) {
+    if c.is_forum(room) { return }
     if c.aim is .Some(.At { room: other, .. } | .After { room: other, .. }) && other != room { c.aim = .None }
     if show_aim(room, mut c) { return }
     let part = match c.aim { .Some(.At { id, .. }) => model.Message.Part.Around(id), .Some(.After { id, .. }) => model.Message.Part.At(id), .None => model.Message.Part.Newest }
@@ -90,7 +91,7 @@ fn show_aim(room: model.Id<model.Room>, mut c: app.base.Core) -> bool {
 }
 
 fn read(mut s: State, room: model.Id<model.Room>, side: Side, mut c: app.base.Core) {
-    if s.loading.contains((room, side)) { return }
+    if s.loading.contains((room, side)) || c.is_forum(room) { return }
     let part = model.Message.Part.Newest
     if c.histories.get_view(room) is .Some(h) {
         if !h.rows.is_empty() {

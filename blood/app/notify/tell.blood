@@ -68,7 +68,9 @@ fn is_elsewhere(c: app.base.Core, tag: str) -> bool {
 /// A new message as something to tell, unless the person wants to hear nothing there.
 fn of_message(c: app.base.Core, m: model.Message) -> Option<app.base.Tell> {
     let .Some(room) = c.room_at(m.room) else { return .None }
-    let called = c.is_called(m)
+    // In a post somebody who follows it is called by every reply, and nobody else but by name.
+    let called = if room.kind is .Post { c.is_followed(m.room) || m.calls is .Some(x) && x.people.contains(c.me) } else { c.is_called(m) }
+    if room.kind is .Post && !called { return .None }
     // Of a request only its beginning is told, without a word of what a stranger wrote.
     if room.server.is_none() && c.talk(m.room) is .Some(t) && t.request is .ToMe { return .None }
     if m.author == c.me || !c.rule(room).announces(called) { return .None }

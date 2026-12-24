@@ -62,7 +62,7 @@ enum Do {
 const PATIENCE_MS: u64 = 10_000
 
 /// More than one page of a conversation, and with the others fewer than a person may write in a minute.
-const TALK: u64 = 54
+const TALK: u64 = 52
 
 fn hello(i: u64) -> str { "Nummer $i" }
 
@@ -79,6 +79,9 @@ fn first_life() -> Vec<Do> {
         .Write { text: "Hallo **zusammen**" }, .Says { text: "zusammen" }
         .Write { text: "Zweite" }, .Menu { on: "Zweite" }, .Press { name: "Löschen" }, .Press { name: "Löschen" }, .Silent { text: "Zweite" }
         .Press { name: "Datei anhängen" }, .Says { text: "bild.png" }, .Type { into: BOX.clone(), text: "Mit Bild" }, .Press { name: "Senden" }, .Pictures, .Shot { name: "picture" }
+        .Press { name: "Kanal in „Textkanäle“ erstellen" }, .Press { name: "Forum" }, .Type { into: "Name des Kanals", text: "Fragen" }, .Press { name: "Erstellen" }, .Press { name: "Neuer Beitrag" }
+        .Type { into: "Titel", text: "Wer bringt den Grill?" }, .Type { into: "Text", text: "Meiner ist kaputt." }, .Press { name: "Veröffentlichen" }, .Says { text: "Meiner ist kaputt." }
+        .Type { into: "Nachricht an Wer bringt den Grill?", text: "Ich." }, .Press { name: "Senden" }, .Says { text: "Ich." }, .Shot { name: "post" }, .Press { name: "Zurück zu fragen" }, .Says { text: "1 Antwort" }, .Shot { name: "forum" }
         // The voice is one out of numbers, which goes through the call engine and the server.
         .Press { name: "Kanal in „Sprachkanäle“ erstellen" }, .Press { name: "Sprache" }, .Type { into: "Name des Kanals", text: "Küche" }, .Press { name: "Erstellen" }, .Press { name: "Küche" }
         .Press { name: "Beitreten" }, .Lists { name: "Till, spricht" }, .Shot { name: "call" }, .Press { name: "Mikrofon ausschalten" }, .Lists { name: "Till, stumm" }
