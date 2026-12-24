@@ -1,0 +1,433 @@
+namespace app.real
+
+const PASSWORD_NOW: str = "Aktuelles Passwort"
+
+fn with_key() -> srv.live.Settings {
+    let s = settings()
+    s.accounts.key = std.bytes.of_str("a key of thirty-two bytes, or so")
+    s
+}
+
+test "ACC-042 ACC-043 ACC-046 the second factor is turned on with a code of the app, and the recovery codes warn before they are lost" {
+    provide { World } {
+        let t = Town.open(with_key())?
+        advance(NOW)
+        let a = t.visit(browser("/"))
+        t.join(a, "Anna")?
+        t.load(a, "/settings/security")
+        t.press(a, "Einschalten")
+        t.type_into(a, PASSWORD_NOW, "wrong horse")
+        t.press(a, "Weiter")
+        assert !t.hint(a, PASSWORD_NOW).is_empty()
+        t.type_into(a, PASSWORD_NOW, "right horse")
+        t.press(a, "Weiter")
+        assert t.on[a].app.screen.root.find(.Section, "QR-Code für die Authenticator-App") != 0
+        t.press(a, "Schlüssel kopieren")
+        let key = t.on[a].copied.clone()
+        assert t.says(a, key)
+        t.type_into(a, "Code", "000000")
+        t.press(a, "Einschalten")
+        assert !t.hint(a, "Code").is_empty()
+        t.type_into(a, "Code", code(key, 0)?)
+        t.press(a, "Einschalten")
+        // Closing without having kept them warns once.
+        t.press(a, "Fertig")
+        assert t.says(a, "Du hast die Codes noch nicht kopiert oder gespeichert.")
+        t.press(a, "Als Datei speichern")
+        let (name, text) = t.on[a].kept[0].clone()
+        assert name == "gelabber-codes.txt" && text.trim().lines().len() == 10 && t.says(a, text.lines()[0])
+        t.press(a, "Fertig")
+        assert t.says(a, "An seit 23. Dezember 2026. Noch 10 Wiederherstellungscodes.")
+    }
+}
+
+test "ACC-044 ACC-045 a code brings new recovery codes, and a code turns the second factor off" {
+    provide { World } {
+        let t = Town.open(with_key())?
+        advance(NOW)
+        let a = t.visit(browser("/"))
+        t.join(a, "Anna")?
+        let (key, codes) = t.second(a)?
+        t.wait(30_000)
+        t.press(a, "Neue Codes")
+        t.type_into(a, "Code", code(key, 0)?)
+        t.press(a, "Neue Codes")
+        t.press(a, "Kopieren")
+        let fresh = t.on[a].copied.split("\n")
+        assert fresh.len() == 10 && !fresh.contains(codes[0])
+        t.press(a, "Fertig")
+        t.press(a, "Ausschalten")
+        t.type_into(a, "Code", codes[0])
+        t.press(a, "Ausschalten")
+        assert !t.hint(a, "Code").is_empty()
+        t.type_into(a, "Code", fresh[0])
+        t.press(a, "Ausschalten")
+        assert t.has(a, "Einschalten") && t.says(a, "Die Zwei-Faktor-Anmeldung ist aus.")
+    }
+}
+
+test "ACC-050 ACC-051 ACC-052 ACC-053 ACC-054 a passkey is added, listed, used for signing in and removed" {
+    provide { World } {
+        let t = Town.open(settings())?
+        advance(NOW)
+        let a = t.visit(browser("/"))
+        t.join(a, "Anna")?
+        t.on[a].key = .Some(srv.pretend.new_key("one"))
+        t.load(a, "/settings/security")
+        t.press(a, "Passkey hinzufügen")
+        t.type_into(a, PASSWORD_NOW, "right horse")
+        t.press(a, "Weiter")
+        assert !t.hint(a, "Name").starts_with("Zum Beispiel")
+        t.type_into(a, "Name", "Laptop")
+        t.press(a, "Weiter")
+        assert t.says(a, "Laptop") && t.says(a, "Hinzugefügt 23. Dezember 2026, noch nie benutzt")
+        assert t.mails()?.len() == 1
+        let b = t.visit(browser("/login"))
+        t.on[b].key = t.on[a].key.clone()
+        t.press(b, "Mit Passkey anmelden")
+        assert t.says(b, "@anna")
+        t.load(a, "/settings/security")
+        assert t.says(a, "zuletzt benutzt 23. Dezember 2026")
+        t.press(a, "Entfernen")
+        assert t.says(a, "Passkey „Laptop“ entfernen?")
+        t.type_into(a, PASSWORD_NOW, "right horse")
+        t.press(a, "Entfernen")
+        assert !t.says(a, "Laptop") && t.says(b, "@anna")
+        let c = t.visit(browser("/login"))
+        t.on[c].key = t.on[b].key.clone()
+        t.press(c, "Mit Passkey anmelden")
+        assert !t.says(c, "@anna")
+        // A browser without passkeys does not offer them.
+        let d = t.visit(app.base.Begin { passkeys: false, ..browser("/login") })
+        assert !t.has(d, "Mit Passkey anmelden")
+    }
+}
+
+test "ACC-055 ACC-063 ACC-056 the desktop program signs in through a page of the browser, which only helps the program that asked" {
+    provide { World } {
+        let t = Town.open(settings())?
+        advance(NOW)
+        let a = t.visit(browser("/"))
+        t.join(a, "Anna")?
+        t.on[a].key = .Some(srv.pretend.new_key("one"))
+        t.load(a, "/settings/security")
+        t.press(a, "Passkey hinzufügen")
+        t.type_into(a, "Name", "Laptop")
+        t.type_into(a, PASSWORD_NOW, "right horse")
+        t.press(a, "Weiter")
+
+        let d = t.visit(app.base.Begin { browser: false, passkeys: false, scans: false, ..browser("/login") })
+        t.press(d, "Mit Passkey anmelden")
+        assert t.on[d].visited.len() == 1 && t.on[d].visited[0].starts_with("$HOME/sign-in/app#")
+        let page = t.on[d].visited[0][HOME.len()..].clone()
+        // Both show the same letters, so that nobody signs in the program of somebody else.
+        assert t.says(d, "Melde dich im Browser an") && t.says(d, page["/sign-in/app#".len()..].clone()[..4])
+        t.press(d, "Abbrechen")
+        assert t.has(d, "Passwort vergessen?")
+        t.press(d, "Mit Passkey anmelden")
+        let second = t.on[d].visited[1][HOME.len()..].clone()
+        let b = t.visit(browser(second))
+        assert t.says(b, "Bei der App anmelden") && t.says(b, "Gelabber für Linux")
+        t.on[b].key = t.on[a].key.clone()
+        t.press(b, "Mit Passkey anmelden")
+        assert t.says(b, "Die App ist angemeldet") && !t.says(b, "@anna")
+        t.wait(3000)
+        assert t.says(d, "@anna")
+
+        t.load(d, "/settings/security")
+        assert t.has(d, "Entfernen")
+        t.press(d, "Im Browser hinzufügen")
+        assert t.on[d].visited[2] == "$HOME/settings/security"
+        // The list is new when the window comes back to the front.
+        t.press(a, "Entfernen")
+        t.type_into(a, PASSWORD_NOW, "right horse")
+        t.press(a, "Entfernen")
+        t.tell(d, .Front { front: false })
+        t.tell(d, .Front { front: true })
+        assert !t.has(d, "Entfernen")
+    }
+}
+
+test "ACC-064 ACC-065 a provider is connected and disconnected, but never the last way in" {
+    provide { World } {
+        let t = Town.open(with_provider())?
+        advance(NOW)
+        let a = t.visit(browser("/"))
+        t.join(a, "Anna")?
+        t.load(a, "/settings/security")
+        t.press(a, "Verbinden")
+        t.type_into(a, PASSWORD_NOW, "right horse")
+        t.press(a, "Weiter")
+        assert t.on[a].app.s.core.place == .Settings { of: .You, section: "security" } && t.says(a, "anna@example.org")
+        t.press(a, "Trennen")
+        t.press(a, "Trennen")
+        assert t.has(a, "Verbinden") && t.says(a, "Nicht verbunden")
+
+        // This account has no password, so its provider is the only way in.
+        let b = t.visit(browser("/login"))
+        t.on[b].person = srv.pretend.Person { subject: "b-1", email: "bert@example.org", name: "Bert" }
+        t.press(b, "Mit Test anmelden")
+        t.press(b, "Konto erstellen")
+        t.load(b, "/settings/security")
+        t.press(b, "Trennen")
+        t.press(b, "Trennen")
+        assert t.has(b, "Trennen") && t.on[b].app.screen.root.count(.Alert) == 1
+    }
+}
+
+test "ACC-066 an account without a password sets one, after signing in once more when the sign-in is old" {
+    provide { World } {
+        let t = Town.open(with_provider())?
+        advance(NOW)
+        let a = t.visit(browser("/login"))
+        t.press(a, "Mit Test anmelden")
+        t.press(a, "Konto erstellen")
+        t.wait(11 * 60_000)
+        t.load(a, "/settings/security")
+        t.press(a, "Passwort festlegen")
+        assert t.says(a, "Dein Konto hat kein Passwort, nach dem wir fragen können.") && !t.has(a, "Neues Passwort")
+        t.press(a, "Mit Test anmelden")
+        // The dialog is open again after the way to the provider and back.
+        t.type_into(a, "Neues Passwort", "right horse")
+        t.press(a, "Speichern")
+        assert t.has(a, "Passwort ändern")
+        let b = t.visit(browser("/login"))
+        t.sign_in(b, "Anna")
+        assert t.says(b, "@anna")
+    }
+}
+
+test "ACC-067 ACC-068 ACC-069 a new device shows a code that a signed-in one lets in, with the second factor" {
+    provide { World } {
+        let t = Town.open(with_key())?
+        advance(NOW)
+        let a = t.visit(browser("/"))
+        t.join(a, "Anna")?
+        let (key, _) = t.second(a)?
+        let b = t.visit(app.base.Begin { browser: false, passkeys: false, ..browser("/login") })
+        t.press(b, "Mit einem anderen Gerät anmelden")
+        let first = shown(t, b)
+        assert first.len() == 9 && t.says(b, "Neuer Code in 120 s")
+        t.wait(125_000)
+        let next = shown(t, b)
+        assert next.len() == 9 && next != first
+        t.press(a, "Neues Gerät anmelden")
+        t.type_into(a, "Code des neuen Geräts", first)
+        t.press(a, "Weiter")
+        assert t.on[a].app.screen.root.count(.Alert) == 1
+        t.type_into(a, "Code des neuen Geräts", std.text.lower(next).replace("-", " "))
+        t.press(a, "Weiter")
+        assert t.says(a, "Ist das dein Gerät?") && t.says(a, "Gelabber für Linux") && t.says(a, "14:2")
+        t.press(a, "Anmelden")
+        assert !t.hint(a, "Code").is_empty() && !t.says(b, "@anna")
+        t.type_into(a, "Code", code(key, 0)?)
+        t.press(a, "Anmelden")
+        t.wait(3000)
+        assert t.says(b, "@anna")
+    }
+}
+
+/// The code of eight letters that a new device shows.
+fn shown(t: Town, d: u64) -> str { if t.on[d].app.s.accounts.door.stage is .Code { code, .. } { "${code[..4]}-${code[4..]}" } else { "" } }
+
+test "ACC-070 the code of a new device is scanned, or its address opens the question" {
+    provide { World } {
+        let t = Town.open(settings())?
+        advance(NOW)
+        let a = t.visit(browser("/"))
+        t.join(a, "Anna")?
+        t.load(a, "/settings/security")
+        let b = t.visit(browser("/login"))
+        t.press(b, "Mit einem anderen Gerät anmelden")
+        t.press(a, "Neues Gerät anmelden")
+        t.press(a, "QR-Code scannen")
+        assert t.says(a, "Gelabber darf die Kamera nicht benutzen.")
+        t.on[a].seen = .Some("$HOME/approve-device#${shown(t, b).replace("-", "")}")
+        t.press(a, "QR-Code scannen")
+        assert t.says(a, "Ist das dein Gerät?") && t.says(a, "Firefox unter Linux")
+        t.press(a, "Anmelden")
+        t.wait(3000)
+        assert t.says(b, "@anna")
+        // The phone's own camera opens the address. Somebody who is not signed in does that first.
+        let c = t.visit(browser("/login"))
+        t.press(c, "Mit einem anderen Gerät anmelden")
+        let d = t.visit(browser("/approve-device#${shown(t, c).replace("-", "")}"))
+        t.sign_in(d, "Anna")
+        assert t.says(d, "Ist das dein Gerät?")
+        let e = t.visit(app.base.Begin { browser: false, scans: false, ..browser("/login") })
+        t.sign_in(e, "Anna")
+        t.load(e, "/settings/security")
+        t.press(e, "Neues Gerät anmelden")
+        assert !t.has(e, "QR-Code scannen")
+    }
+}
+
+test "ACC-074 ACC-075 the address is hidden until it is asked for, and a new password ends the other sessions" {
+    provide { World } {
+        let t = Town.open(settings())?
+        advance(NOW)
+        let a = t.visit(browser("/"))
+        t.join(a, "Anna")?
+        let b = t.visit(browser("/login"))
+        t.sign_in(b, "Anna")
+        t.load(a, "/settings/security")
+        assert t.says(a, "a•••@example.org") && !t.says(a, "anna@example.org")
+        t.press(a, "Zeigen")
+        assert t.says(a, "anna@example.org")
+        t.press(a, "Passwort ändern")
+        t.type_into(a, "Neues Passwort", "a new horse")
+        t.type_into(a, PASSWORD_NOW, "wrong horse")
+        t.press(a, "Speichern")
+        assert !t.hint(a, PASSWORD_NOW).is_empty() && t.says(b, "@anna")
+        t.type_into(a, PASSWORD_NOW, "right horse")
+        t.press(a, "Speichern")
+        assert t.says(a, "Dein neues Passwort gilt.") && t.says(a, "@anna")
+        assert !t.says(b, "@anna") && t.says(b, "Passwort")
+    }
+}
+
+test "ACC-076 ACC-077 ACC-078 a new address counts once its link was opened, and the old one is told" {
+    provide { World } {
+        let t = Town.open(settings())?
+        advance(NOW)
+        let other = t.visit(browser("/"))
+        t.join(other, "Bert")?
+        let a = t.visit(browser("/"))
+        t.join(a, "Anna")?
+        t.load(a, "/settings/security")
+        for address in ["bert@example.org", "new@example.org"] {
+            t.press(a, "Ändern")
+            t.type_into(a, "Neue E-Mail-Adresse", address)
+            t.type_into(a, PASSWORD_NOW, "right horse")
+            t.press(a, "Weiter")
+            assert t.says(a, "Sieh in dein neues Postfach")
+            t.press(a, "Fertig")
+        }
+        let got = t.mails()?
+        assert got.len() == 2 && got[0].0 == "bert@example.org" && !got[0].2.contains("confirm-email") && got[1].0 == "new@example.org"
+        t.load(other, got[1].2)
+        assert t.says(other, "Ab jetzt meldest du dich mit dieser Adresse an.")
+        let last = t.mails()?
+        assert last.len() == 1 && last[0].0 == "anna@example.org"
+        assert t.says(a, "@anna") && t.says(a, "n•••@example.org")
+        let b = t.visit(browser("/login"))
+        t.type_into(b, "E-Mail-Adresse", "new@example.org")
+        t.type_into(b, "Passwort", "right horse")
+        t.press(b, "Anmelden")
+        assert t.says(b, "@anna")
+    }
+}
+
+test "ACC-079 without mail a new address is shown once more and then counts at once" {
+    provide { World } {
+        let t = Town.open(srv.live.Settings { public: HOME })?
+        advance(NOW)
+        let a = t.visit(browser("/register"))
+        t.type_into(a, "Anzeigename", "Anna")
+        t.type_into(a, "E-Mail-Adresse", "anna@example.org")
+        t.type_into(a, "Passwort", "right horse")
+        t.press(a, "Konto erstellen")
+        t.load(a, "/settings/security")
+        t.press(a, "Ändern")
+        t.type_into(a, "Neue E-Mail-Adresse", "new@example.org")
+        t.type_into(a, PASSWORD_NOW, "right horse")
+        t.press(a, "Weiter")
+        assert t.says(a, "Stimmt die Adresse?") && t.says(a, "new@example.org")
+        t.press(a, "Speichern")
+        assert t.says(a, "n•••@example.org")
+    }
+}
+
+test "ACC-087 ACC-089 ACC-090 ACC-091 ACC-092 the devices stand on the page, and one or all others are signed out at once" {
+    provide { World } {
+        let t = Town.open(settings())?
+        advance(NOW)
+        let a = t.visit(browser("/"))
+        t.join(a, "Anna")?
+        t.wait(1000)
+        let b = t.visit(app.base.Begin { browser: false, ..browser("/login") })
+        t.sign_in(b, "Anna")
+        t.wait(1000)
+        let c = t.visit(browser("/login"))
+        t.sign_in(c, "Anna")
+        t.load(a, "/settings/security")
+        let words = t.words(a)
+        assert (words.find("Dieses Gerät") ?? 9999) < (words.find("Gelabber für Linux") ?? 0) && words.contains("Neu") && words.contains("Angemeldet 23. Dezember 2026, zuletzt aktiv")
+        t.at(a, button_in(t, a, "Gelabber für Linux (0.4)", "Abmelden"), .Press, "")
+        assert t.says(a, "Gelabber für Linux (0.4) abmelden?")
+        t.type_into(a, PASSWORD_NOW, "right horse")
+        t.press(a, "Abmelden")
+        assert !t.says(b, "@anna") && t.says(b, "abgemeldet") && t.says(c, "@anna") && !t.says(a, "(0.4)")
+        t.press(a, "Alle anderen abmelden")
+        t.type_into(a, PASSWORD_NOW, "right horse")
+        t.press(a, "Alle anderen abmelden")
+        assert !t.says(c, "@anna") && t.says(a, "@anna") && !t.has(a, "Alle anderen abmelden")
+    }
+}
+
+/// The button `name` of the row that is about `row`.
+fn button_in(t: Town, d: u64, row: str, name: str) -> u32 {
+    let root = t.on[d].app.screen.root
+    match root.at(root.find(.Row, row)) { .Some(n) => n.find(.Button, name), .None => 0 }
+}
+
+test "ACC-113 ACC-115 ACC-110 ACC-114 ACC-111 a deleted account is signed out everywhere, keeps its date, and comes back when somebody signs in" {
+    provide { World } {
+        let t = Town.open(settings())?
+        advance(NOW)
+        let a = t.visit(browser("/"))
+        t.join(a, "Anna")?
+        let b = t.visit(browser("/login"))
+        t.sign_in(b, "Anna")
+        t.load(a, "/settings/security")
+        t.press(a, "Konto löschen")
+        assert t.says(a, "6. Januar 2027") && t.says(a, "Archiv") && t.on[a].app.s.accounts.safe.keep
+        t.type_into(a, PASSWORD_NOW, "right horse")
+        t.press(a, "Konto löschen")
+        assert !t.says(a, "@anna") && !t.says(b, "@anna") && t.says(b, "gelöscht")
+        let mail = t.mails()?
+        assert mail.len() == 1 && mail[0].0 == "anna@example.org"
+        t.sign_in(b, "Anna")
+        assert t.says(b, "Konto wiederherstellen?") && t.says(b, "6. Januar 2027")
+        t.press(b, "Abbrechen")
+        assert !t.says(b, "@anna")
+        t.sign_in(b, "Anna")
+        t.press(b, "Wiederherstellen")
+        assert t.says(b, "@anna")
+    }
+}
+
+test "ACC-117 an account put to rest looks like that to others until its person signs in and restores it" {
+    provide { World } {
+        let t = Town.open(settings())?
+        advance(NOW)
+        let a = t.visit(browser("/"))
+        t.join(a, "Anna")?
+        t.load(a, "/settings/security")
+        t.press(a, "Konto deaktivieren")
+        t.type_into(a, PASSWORD_NOW, "right horse")
+        t.press(a, "Deaktivieren")
+        assert !t.says(a, "@anna") && t.says(a, "deaktiviert")
+        t.sign_in(a, "Anna")
+        assert t.says(a, "Konto wiederherstellen?")
+        t.press(a, "Wiederherstellen")
+        assert t.says(a, "@anna")
+    }
+}
+
+test "ACC-110 without a password the typed address stands in for it" {
+    provide { World } {
+        let t = Town.open(with_provider())?
+        advance(NOW)
+        let a = t.visit(browser("/login"))
+        t.press(a, "Mit Test anmelden")
+        t.press(a, "Konto erstellen")
+        t.load(a, "/settings/security")
+        t.press(a, "Konto löschen")
+        t.press(a, "Konto löschen")
+        assert !t.hint(a, "Deine E-Mail-Adresse, zur Bestätigung").is_empty()
+        t.type_into(a, "Deine E-Mail-Adresse, zur Bestätigung", "anna@example.org")
+        t.press(a, "Konto löschen")
+        assert t.has(a, "Passwort vergessen?")
+    }
+}
