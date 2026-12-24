@@ -91,15 +91,17 @@ fn group(c: app.base.Core, id: model.Id<model.Server>, kind: model.RoomKind, bui
         let badge = c.badge(r)
         b.enter(view.Node { kind: .Item, look: "room-item", key: view.mix(r.id.n.to_u64(), 1) | 1 })
         let quiet = c.rule(r).muted_ms > 0
+        let pen = !here && c.drafted.contains(r.id)
         let on: Vec<view.On> = [on]
         if voice {
             on.push(b.on(.Twice, Msg.Call(.Join(r.id))))
             on.push(b.opens(.Context, app.calls.menu_of(r)))
         } else { on.push(b.opens(.Context, menu_key(r.id.n))) }
-        b.enter(view.Node { kind: .Button, look: if here { "room-here" } else if badge.dot || badge.count > 0 { "room-new" } else if quiet { "room-muted" } else { "room" }, flags: if here { view.SELECTED } else { 0 }, label: if voice { app.calls.row_label(c, r) } else { named(c, r.name, badge) }, on })
+        b.enter(view.Node { kind: .Button, look: if here { "room-here" } else if badge.dot || badge.count > 0 { "room-new" } else if quiet { "room-muted" } else { "room" }, flags: if here { view.SELECTED } else { 0 }, label: if voice { app.calls.row_label(c, r) } else { if pen { "${named(c, r.name, badge)}, ${c.t(lang.servers.DRAFT)}" } else { named(c, r.name, badge) } }, on })
         kit.dot(mut b, badge.dot)
         kit.icon(mut b, if voice { "voice-room" } else { "text-room" }, 16)
         b.words(.Para, "room-name", r.name)
+        if pen { kit.icon(mut b, "edit", 14) }
         if badge.count > 0 { kit.badge(mut b, badge.count.to_u64(), "") }
         if voice { b.part({ move x => Msg.Call(move x) }) { mut b => app.calls.draw_row_end(c, r, mut b) } }
         b.leave()

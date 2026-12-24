@@ -61,7 +61,7 @@ pub struct Editing {
 /// A place in a conversation to come back to. Without a message it is the end.
 pub struct Place { room: model.Id<model.Room>, message: Option<model.Id<model.Message>> }
 
-pub struct Writer { room: model.Id<model.Room>, user: model.Id<model.User>, until_ms: i64 }
+pub struct Writer { room: model.Id<model.Room>, user: model.Id<model.User>, until_ms: i64, dots: model.Message.Dots = .Moving }
 
 /// The dialog that says who reacted. `people` is absent until the server said it.
 pub struct Reactors { id: model.Id<model.Message>, emoji: str, people: Option<Vec<model.Id<model.User>>> = .None }
@@ -97,6 +97,11 @@ pub struct State {
     stuck: Option<(Side, model.Refusal)> = .None
     back: Vec<Place> = []
     writers: Vec<Writer> = []
+    /// Which of the dots beside them is bright. It goes on while somebody writes.
+    beat: u64 = 0
+    beats: bool = false
+    /// Until when the example in the settings moves.
+    example_ms: i64 = 0
     /// When we last said that this person is writing.
     said_ms: i64 = 0
     reactors: Option<Reactors> = .None
@@ -204,6 +209,8 @@ pub enum Msg {
     Twice { id: model.Id<model.Message>, by: str }
     /// A plain key on the message that has the focus.
     Key { id: model.Id<model.Message>, key: str }
+    /// On the page of the settings.
+    Pick(Pick)
 }
 
 impl view.Typed for Msg {

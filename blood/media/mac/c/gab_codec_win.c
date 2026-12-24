@@ -1,6 +1,5 @@
 /* Encoders and decoders of Media Foundation. Each has a thread of its own: some of them answer at once, those of a graphics
  * card when they like. */
-#define INITGUID
 #include "gab_media_win.h"
 #include "gab_notes.h"
 #include "gab_streams.h"

@@ -62,6 +62,11 @@ pub fn scenes() -> Vec<str> {
         "command"
         "answer"
         "forward"
+        "compact"
+        "pen"
+        "field-menu"
+        "chat-settings"
+        "chat-settings-end"
         "pins"
         "emoji"
         "leave"
@@ -169,6 +174,7 @@ pub fn scenes() -> Vec<str> {
         "call-live"
         "call-offer"
         "audio-system"
+        "call-watch"
         "call-camera"
         "call-line"
         "call-numbers"
@@ -212,6 +218,8 @@ priv fn address(name: str, entry: i64) -> str {
         "call-numbers-none" => "/settings/call-numbers"
         "themes" | "theme-menu" | "theme-edit" | "theme-color" | "theme-try" => "/settings/themes"
         "keys" => "/settings/keys"
+        "chat-settings" => "/settings/chat"
+        "chat-settings-end" => "/settings/chat#trusted"
         "advanced" => "/settings/advanced"
         "lost" => "/quatsch"
         _ => "/"
@@ -278,8 +286,8 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
     if name == "airing" { s.fake.sit(s.mira, s.lounge, model.Call.State { live: true }) }
     if name == "talk-more" || name == "pins" || name == "reactors" { s.liven() }
     if name.starts_with("call") && name != "call-empty" && name != "call-test" && name != "call-numbers-none" {
-        let shows = name == "call-pictures" || name == "call-live"
-        s.fake.sit(s.mira, s.lounge, model.Call.State { camera: shows, live: name == "call-live" })
+        let shows = name == "call-pictures" || name == "call-live" || name == "call-watch"
+        s.fake.sit(s.mira, s.lounge, model.Call.State { camera: shows, live: name == "call-live" || name == "call-watch" })
         s.fake.sit(s.till, s.lounge, model.Call.State { muted: true, deafened: true })
         s.fake.sit(s.fake.people[3].user.id, s.lounge, model.Call.State { muted: true })
     }
@@ -346,6 +354,7 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
         "menu" => [.Menu { on: "Passt mir auch" }]
         "delete" => [.Menu { on: "Passt mir auch" }, .Press { name: "Löschen" }]
         "offer" => [.Type { into: "Nachricht an #allgemein", text: "Fragst du mal @" }]
+        "pen" => [.Type { into: "Nachricht an #allgemein", text: "Bis morgen" }, .Press { name: if b.width < 720 { "Zurück" } else { "pläne" } }]
         "command" => [.Type { into: "Nachricht an #allgemein", text: "/s" }]
         "format" => [.Type { into: "Nachricht an #allgemein", text: "Das ist **wirklich** *schön*, siehe `see.png` und ||psst||" }, .Press { name: "Formatierung" }]
         "time" => [.Type { into: "Nachricht an #allgemein", text: "Los geht es @zei" }, .Press { name: "Zeit einfügen" }]
@@ -393,6 +402,7 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
         "call-pictures" => [.Press { name: "Kamera einschalten" }, .Press { name: "Kamera einschalten" }]
         "audio-system" => [.Press { name: "Echo aller Programme entfernen" }, .Press { name: "Andere Programme leiser stellen, wenn jemand spricht" }]
         "call-offer" => if b.width < 720 { [] } else { [.Press { name: "Live gehen" }] }
+        "call-watch" => [.Press { name: "Zuschauen: Live von Mira Lang" }]
         "call-live" => if b.width < 720 { [.Press { name: "Zuschauen: Live von Mira Lang" }] } else { [.Press { name: "Live gehen" }, .Press { name: "Dein Live" }] }
         "roles-look" => [.Press { name: "Spielleitung, 2 Mitglieder" }]
         "roles-rights" => [.Press { name: "Moderation, 1 Mitglied" }, .Press { name: "Rechte" }, .Press { name: "Sprechen" }]
@@ -483,8 +493,11 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
             p.tell(.Went { path: "/settings/call-numbers" })
         }
     }
-    if name == "call-pictures" || name == "call-live" || name == "call-camera" || name == "call-offer" {
+    if name == "call-pictures" || name == "call-live" || name == "call-watch" || name == "call-camera" || name == "call-offer" {
         p.press("Beitreten")
+        p.app.s.core.set_look(model.Picture.Settings { numbers: name == "call-watch", ..p.app.s.core.calls.pictures.look })
+        let seat = p.fake.person_seat(s.mira)
+        p.tell(.Call(.Pictures { flows: [pixels(0, .Camera, 720, 1_300_000), pixels(0, .Live, 1080, 2_100_000), pixels(seat, .Camera, 540, 900_000), pixels(seat, .Live, 1440, 3_400_000)] }))
     }
     if name == "cards" {
         for text in ["Kommst du am Samstag mit?", "Bring bitte die große Decke mit, die beim letzten Mal so praktisch war."] {
@@ -505,6 +518,13 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
         p.settle()
     }
     if name == "sending" { p.fake.refuse = .Some(.TooOften { wait_ms: 3000 }) }
+    if name == "compact" {
+        p.app.s.core.choose("compact", true)
+        p.app.s.core.rev += 1
+        p.fake.tell(.Message(.Typing { room: s.general, user: s.mira, for_ms: 6000 }))
+        p.settle()
+    }
+    if name == "field-menu" { p.tell(.Desk(.Field(app.base.Field { marked: false, filled: true, fixed: false }))) }
     if name == "leave" { p.tell(.Follow { href: "https://bahn.example/see" }) }
     if name == "app" || name == "app-update" || name == "app-file" {
         p.tell(.Desk(.Is(app.base.Desk { system: .Linux, setup: .Archive, version: "0.34.0", address: "https://chat.example.org", tray: name == "app-update", can_hide: true, auto_start: .On })))

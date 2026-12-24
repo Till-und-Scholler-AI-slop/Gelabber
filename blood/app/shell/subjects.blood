@@ -185,7 +185,20 @@ pub fn hear(mut s: State) {
             app.operator.hear(mut s.operator, n, mut s.core)
         }
     }
-    app.desktop.show(mut s.desktop, mut s.core)
+    app.desktop.show(mut s.desktop, mark(s.core), talk(s.core), mut s.core)
+}
+
+/// What is unread, for everything outside of the page: the title of the window, the tray and the taskbar.
+fn mark(c: app.base.Core) -> app.base.Mark {
+    let all = c.total_badge()
+    if all.count > 0 { .Count { n: all.count } } else if all.outside && !c.chose(app.notify.NO_DOT, false) { .Some } else { .None }
+}
+
+/// Our call as the tray shows it.
+fn talk(c: app.base.Core) -> Option<app.desktop.Talk> {
+    let .Some(h) = c.calls.here else { return .None }
+    let room = match c.room_at(h.seat.room) { .Some(r) => r.name.clone(), .None => "" }
+    .Some(app.desktop.Talk { room, muted: c.is_quiet(), deafened: c.calls.deafened, mute_locked: app.calls.lock_of(c, c.own_mic()) })
 }
 
 /// What the frame itself does with a piece of news.
@@ -220,6 +233,7 @@ enum By {
     Contact
     Operator
     Desktop
+    Messages
 }
 
 /// The sections that this person may use, in their order.
@@ -234,6 +248,7 @@ fn sections(s: State, of: app.base.Area) -> Vec<Found> {
     for x in app.reports.sections(s.core, of) { out.push(Found { of: .Reports, it: x.clone() }) }
     for x in app.contact.sections(s.core, of) { out.push(Found { of: .Contact, it: x.clone() }) }
     for x in app.operator.sections(s.core, of) { out.push(Found { of: .Operator, it: x.clone() }) }
+    for x in app.messages.sections(s.core, of) { out.push(Found { of: .Messages, it: x.clone() }) }
     for x in app.desktop.sections(s.core, of) { out.push(Found { of: .Desktop, it: x.clone() }) }
     out.sort_by { a, b => a.it.rank.cmp(b.it.rank) }
     out
@@ -250,6 +265,7 @@ fn draw_section(s: State, by: By, of: app.base.Area, key: str, mut b: view.Build
         .Reports => b.part({ move x => Msg.Reports(move x) }) { mut b => app.reports.draw_section(s.reports, s.core, mut b) }
         .Contact => b.part({ move x => Msg.Contact(move x) }) { mut b => app.contact.draw_feedback(s.contact, s.core, mut b) }
         .Operator => b.part({ move x => Msg.Operator(move x) }) { mut b => app.operator.draw_section(s.operator, s.core, key, mut b) }
+        .Messages => b.part({ move x => Msg.Messages(move x) }) { mut b => app.messages.draw_section(s.messages, s.core, mut b) }
         .Desktop => b.part({ move x => Msg.Desktop(move x) }) { mut b => app.desktop.draw_section(s.desktop, s.core, mut b) }
     }
 }

@@ -228,7 +228,7 @@ test "each channel keeps its own draft" {
     p.press("allgemein")
     let other = p.app.screen.root.at(p.control("Nachricht an #allgemein"))
     assert other is .Some(n) && n.text.is_empty()
-    p.press("pläne")
+    p.press("pläne, Entwurf")
     let mine = p.app.screen.root.at(p.control(COMPOSER))
     assert mine is .Some(n) && n.text == "angefangen"
 }

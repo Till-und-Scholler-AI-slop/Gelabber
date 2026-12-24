@@ -149,5 +149,6 @@ fn template(a: model.Audit.Action) -> lang.Text {
         .WebhookDeleted => lang.Text { de: "{a} hat den Webhook „{n}“ gelöscht", en: "{a} deleted the webhook “{n}”" }
         .ReactionRemoved => lang.Text { de: "{a} hat die Reaktion {n} von {u} entfernt", en: "{a} removed the reaction {n} of {u}" }
         .ReactionsCleared => lang.Text { de: "{a} hat alle Reaktionen {n} entfernt", en: "{a} removed all reactions {n}" }
+        .MessageDeleted => lang.Text { de: "{a} hat eine Nachricht von {u} in „{n}“ gelöscht", en: "{a} deleted a message of {u} in “{n}”" }
     }
 }

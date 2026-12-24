@@ -72,7 +72,7 @@ test "MSG-031 an answer calls the author of the original, unless its writer says
     }
 }
 
-test "a mention calls who can read the room, each once, and nobody through code or oneself" {
+test "MSG-026 a mention calls who can read the room, each once, and nobody through code or oneself" {
     provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
         let s = stage()?
         let till = s.till.clone()
@@ -87,7 +87,7 @@ test "a mention calls who can read the room, each once, and nobody through code 
     }
 }
 
-test "@everyone calls with the right to it, three times in ten minutes, and an edit keeps it" {
+test "MSG-050 OPS-125 @everyone calls with the right to it, three times in ten minutes, and an edit keeps it" {
     provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
         let s = stage()?
         let till = s.till.clone()
@@ -107,7 +107,7 @@ test "@everyone calls with the right to it, three times in ten minutes, and an e
     }
 }
 
-test "a role calls who holds it and reads the room, if it may be mentioned" {
+test "MSG-049 a role calls who holds it and reads the room, if it may be mentioned" {
     provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
         let s = stage()?
         let till = s.till.clone()
@@ -172,7 +172,7 @@ test "MSG-025 an edit takes files out for good, and a message keeps text or a fi
     }
 }
 
-test "a message goes on with its own files, names its first original and calls nobody" {
+test "MSG-035 a message goes on with its own files, names its first original and calls nobody" {
     provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
         let s = stage()?
         let till = s.till.clone()
@@ -203,7 +203,7 @@ test "a message goes on with its own files, names its first original and calls n
     }
 }
 
-test "a reaction counts once per person and emoji, and everybody hears it" {
+test "MSG-099 a reaction counts once per person and emoji, and everybody hears it" {
     provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
         let s = stage()?
         let till = s.till.clone()
@@ -232,10 +232,11 @@ test "a reaction counts once per person and emoji, and everybody hears it" {
         let _ = ask(mut s, till, .Unreact { id: m.id, emoji: "<:cat:77>", user: .Some(rafi.user) })?
         let _ = ask(mut s, till, .ClearReaction { id: m.id, emoji: "👍" })?
         assert look(mut s, rafi)?[0].reactions.is_empty()
+        assert logged(s)? == ["cleared 👍", "removed <:cat:77>"]
     }
 }
 
-test "a message takes twenty different emoji" {
+test "MSG-099 a message takes twenty different emoji" {
     provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
         let s = stage()?
         let till = s.till.clone()
@@ -247,7 +248,7 @@ test "a message takes twenty different emoji" {
     }
 }
 
-test "pins stand newest first, at most fifty, and are new until somebody looks" {
+test "MSG-119 MSG-120 pins stand newest first, at most fifty, and are new until somebody looks" {
     provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
         let s = stage()?
         let till = s.till.clone()

@@ -51,6 +51,11 @@ fn App.show(mut a: App) {
 fn App.want(mut a: App) {
     let wants = std.mem.replace(mut a.s.core.wants, [])
     for w in wants {
+        // The page that an address leads to is drawn only for somebody who is signed in.
+        if w is .Sight { mark } && !(a.s.core.session is .In) && a.screen.root.marked(mark) == 0 {
+            a.s.core.sight(mark)
+            continue
+        }
         let fx: app.base.Fx = match w {
             .Focus { mark } => .Focus { node: a.screen.root.marked(mark) }
             .Sight { mark } => .Sight { node: a.screen.root.marked(mark) }
@@ -78,8 +83,11 @@ pub fn row_of(n: view.Node, list: u64, row: u64) -> u32 {
 /// The name of the window: how much is unread, what is open, then the app.
 fn name(c: app.base.Core) -> str {
     let out = ""
-    let badge = c.total_badge()
-    if badge.count > 0 { out.push("(${lang.notify.number(badge.count)}) ") } else if badge.outside && c.kept(app.notify.NO_DOT) != .Some("yes") { out.push("• ") }
+    match mark(c) {
+        .Count { n } => out.push("(${lang.notify.number(n)}) ")
+        .Some => out.push("• ")
+        .None => {}
+    }
     if c.room is .Some(id) && c.room_at(id) is .Some(r) {
         out.push(if r.server.is_some() { "#${r.name} · " } else { "${r.name} · " })
         if r.server is .Some(s) && c.server_at(s) is .Some(x) { out.push("${x.name} – ") }

@@ -126,29 +126,45 @@ fn row(s: State, c: app.base.Core, h: app.base.History, i: u64, mut b: view.Buil
     if c.coarse && may(c, m).react { on.push(b.on(.Twice, Msg.Twice { id: m.id, by: "" })) }
     if c.coarse && may_write(c, m.room) { on.push(b.on(.SwipeLeft, Msg.Reply { id: m.id, call: true })) }
     let look = if c.is_called(m) { "message-called" } else { "message" }
-    b.enter(view.Node { kind: .Article, look: if joins { "$look-next" } else { look }, on: move on })
+    b.enter(view.Node { kind: .Article, look: if joins || is_compact(c) { "$look-next" } else { look }, on: move on })
     if m.line is .Some(l) { app_line(c, m, l, mut b) } else {
         side(c, m.author, m.made_ms, joins, mut b)
         b.el(.Col, "message-body") { mut b =>
             if m.answers is .Some(o) { original(c, o, .Some(m.id), mut b) }
-            if !joins { who(c, m.author, m.made_ms, mut b) }
-            if m.forwarded is .Some(f) { from_where(c, m.id, f, mut b) }
-            let editing = false
-            for e in s.edits {
-                if e.id != m.id { continue }
-                editing = true
-                editor(s, c, m, e, mut b)
-            }
-            if !editing {
-                body(c, m, mut b)
-                for n in 0..m.files.len() { file(c, m, n, mut b) }
-            }
-            reactions(s, c, m, mut b)
+            headed(c, m.author, m.made_ms, joins, mut b) { mut b => content(s, c, m, mut b) }
+            if c.taste.reactions { reactions(s, c, m, mut b) }
         }
     }
     tools(s, c, m, menu, mut b)
     b.leave()
     b.leave()
+}
+
+/// The name of the author over what they wrote, or beside it.
+fn headed(c: app.base.Core, author: model.Id<model.User>, ms: i64, joins: bool, mut b: view.Build<Msg>, body: (mut view.Build<Msg>) -> ()) {
+    if !is_compact(c) {
+        if !joins { who(c, author, ms, mut b) }
+        body(mut b)
+        return
+    }
+    b.enter(view.Node { kind: .Row, look: "message-line" })
+    name(c, author, "message-by", mut b)
+    b.enter(view.Node { kind: .Col, look: "message-rest" })
+    body(mut b)
+    b.leave()
+    b.leave()
+}
+
+/// What somebody wrote, or the field that changes it.
+fn content(s: State, c: app.base.Core, m: model.Message, mut b: view.Build<Msg>) {
+    if m.forwarded is .Some(f) { from_where(c, m.id, f, mut b) }
+    for e in s.edits {
+        if e.id != m.id { continue }
+        editor(s, c, m, e, mut b)
+        return
+    }
+    body(c, m, mut b)
+    for n in 0..m.files.len() { file(c, m, n, mut b) }
 }
 
 /// The text with its marks.
@@ -172,7 +188,7 @@ fn body(c: app.base.Core, m: model.Message, mut b: view.Build<Msg>) {
 
 /// Whether spoilers are shown without a click.
 fn spoilers_open(c: app.base.Core, room: model.Id<model.Room>) -> bool {
-    match c.kept("spoilers") ?? "" { "always" => true, "mine" => c.may(room, .Delete { yours: false }), _ => false }
+    match c.kept(SPOILERS) ?? "" { "always" => true, "mine" => c.may(room, .Delete { yours: false }), _ => false }
 }
 
 /// What a message answers, on one line. `from` is the message it stands in, or none in the composer.
@@ -252,6 +268,7 @@ fn day_line(c: app.base.Core, ms: i64, mut b: view.Build<Msg>) {
 
 /// The column left of the text: the picture of the author, or the time while the pointer is there.
 fn side(c: app.base.Core, author: model.Id<model.User>, ms: i64, joins: bool, mut b: view.Build<Msg>) {
+    if is_compact(c) { return b.el(.Col, "message-clock") { mut b => time(c, ms, "message-time", mut b) } }
     b.el(.Col, "message-side") { mut b =>
         if joins { time(c, ms, "message-late", mut b) } else { kit.avatar(mut b, c.person(author), author.n, 40) }
     }
@@ -264,11 +281,15 @@ fn time(c: app.base.Core, ms: i64, look: str, mut b: view.Build<Msg>) {
     b.leave()
 }
 
+fn name(c: app.base.Core, author: model.Id<model.User>, look: str, mut b: view.Build<Msg>) {
+    b.enter(view.Node { kind: .Link, look: look.clone(), label: c.person(author), href: c.person_path(author) })
+    kit.tinted(mut b, c.person(author), c.tint(author))
+    b.leave()
+}
+
 fn who(c: app.base.Core, author: model.Id<model.User>, ms: i64, mut b: view.Build<Msg>) {
     b.el(.Row, "message-head") { mut b =>
-        b.enter(view.Node { kind: .Link, look: "message-name", label: c.person(author), href: c.person_path(author) })
-        kit.tinted(mut b, c.person(author), c.tint(author))
-        b.leave()
+        name(c, author, "message-name", mut b)
         time(c, ms, "message-time", mut b)
     }
 }
@@ -331,14 +352,15 @@ fn file_words(c: app.base.Core, f: model.File, mut b: view.Build<Msg>) {
 
 fn outgoing(c: app.base.Core, o: Outgoing, joins: bool, mut b: view.Build<Msg>) {
     b.enter(view.Node { kind: .Col, look: "row" })
-    b.enter(view.Node { kind: .Article, look: if joins { "message-next" } else { "message" }, flags: if o.failed.is_none() { view.BUSY } else { 0 } })
+    b.enter(view.Node { kind: .Article, look: if joins || is_compact(c) { "message-next" } else { "message" }, flags: if o.failed.is_none() { view.BUSY } else { 0 } })
     side(c, c.me, o.made_ms, joins, mut b)
     b.el(.Col, "message-body") { mut b =>
         if o.answers is .Some(a) && message(c, a.id) is .Some(m) { original(c, original_of(m), .None, mut b) }
-        if !joins { who(c, c.me, o.made_ms, mut b) }
-        b.el(.Col, "message-waits") { mut b =>
-            if !o.text.is_empty() { app.text.draw(mut b, c, o.text, app.text.Reading { key: view.key_of(o.key) }) }
-            for f in o.files { b.words(.Para, "file-size", f.name) }
+        headed(c, c.me, o.made_ms, joins, mut b) { mut b =>
+            b.el(.Col, "message-waits") { mut b =>
+                if !o.text.is_empty() { app.text.draw(mut b, c, o.text, app.text.Reading { key: view.key_of(o.key) }) }
+                for f in o.files { b.words(.Para, "file-size", f.name) }
+            }
         }
         let key = o.key.clone()
         if o.failed is .Some(r) {
@@ -368,13 +390,35 @@ fn original_of(m: model.Message) -> model.Message.Original {
 /// Who writes now, in a line that always takes its room.
 fn writers(s: State, c: app.base.Core, room: model.Id<model.Room>, mut b: view.Build<Msg>) {
     let names: Vec<str> = []
-    for w in s.writers { if w.room == room && w.until_ms > c.now_ms { names.push(c.person(w.user)) } }
+    let one: Option<model.Message.Dots> = .None
+    for w in s.writers {
+        if w.room != room || w.until_ms <= c.now_ms { continue }
+        names.push(c.person(w.user))
+        one = .Some(w.dots)
+    }
     b.el(.Status, "writers") { mut b =>
         if !names.is_empty() {
-            b.leaf(view.Node { kind: .Col, look: "writers-dots", flags: view.QUIET })
-            b.run(lang.messages.writing(c.language, names))
+            // Several people write in the same way for everybody.
+            dots(if one is .Some(d) && names.len() == 1 { d } else { .Moving }, if c.dress.still { 0 } else { s.beat }, mut b)
+            b.words(.Para, "writers-words", lang.messages.writing(c.language, names))
         }
     }
+}
+
+/// Moves the dots on after a moment.
+fn beat(mut s: State, mut c: app.base.Core) {
+    if s.beats { return }
+    s.beats = true
+    c.fx.push(.After { tag: BEAT.clone(), ms: BEAT_MS })
+}
+
+fn dots(kind: model.Message.Dots, beat: u64, mut b: view.Build<Msg>) {
+    b.enter(view.Node { kind: .Row, look: "writers-dots", flags: view.QUIET })
+    for i in 0..3u64 {
+        let on = match kind { .Moving => beat % 3 == i, .Pulsing => beat % 2 == 0, .Still => true }
+        b.leaf(view.Node { kind: .Col, look: if on { "writers-dot-on" } else { "writers-dot" } })
+    }
+    b.leave()
 }
 
 /// Stands in place of the composer and says who writes here, or from when on.

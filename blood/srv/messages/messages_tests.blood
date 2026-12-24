@@ -11,7 +11,7 @@ priv fn ask(mut s: srv.live.Stage, who: srv.live.Actor, cmd: model.Message.Comma
 }
 
 priv fn stage() -> srv.live.Stage needs { sql.Db, sql.sqlite.Sqlite, std.sys.Clock, std.sys.Random } fails { sql.Error, store.Mismatch } {
-    let s = srv.live.Stage.open([srv.post.tables()])?
+    let s = srv.live.Stage.open([srv.post.tables(), tables()])?
     s.world.set(.MessagesPerMinute, "1000")?
     s
 }
@@ -53,7 +53,7 @@ test "a message reaches everybody in the room with its files, and nobody else" {
     }
 }
 
-test "the same key posts once, also when the text differs, and belongs to one room" {
+test "MSG-002 the same key posts once, also when the text differs, and belongs to one room" {
     provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
         let s = stage()?
         let rafi = s.rafi.clone()
@@ -69,7 +69,7 @@ test "the same key posts once, also when the text differs, and belongs to one ro
     }
 }
 
-test "only the author edits, the author and the owner delete" {
+test "MSG-023 MSG-028 only the author edits, and moderators delete too, which the log names" {
     provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
         let s = stage()?
         let till = s.till.clone()
@@ -90,7 +90,19 @@ test "only the author edits, the author and the owner delete" {
         assert s.heard(rafi)? == [.Message(.Deleted { room, id: mine.id })]
         assert page(mut s, rafi, .Newest)?.texts == ["Hi"]
         assert (try ask(mut s, till, .Delete { id: mine.id })) == .Err(.Missing)
+        // One's own needs no right and no entry.
+        let own = post(mut s, rafi, "k3", "Oh")?
+        assert ask(mut s, rafi, .Delete { id: own.id })? == done
+        assert logged(s)? == ["deleted general"]
     }
+}
+
+/// The newest entry first: what was done, and to what.
+priv fn logged(s: srv.live.Stage) -> Vec<str> needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    let .Yes(.Audit(.Page { entries, .. })) = srv.live.read_log(s.world, s.till, .Read { server: s.server, by: .None, kind: .Some(.Messages), before: .None })? else { fail .Broken }
+    let out: Vec<str> = []
+    for e in entries { out.push("${if e.action is .MessageDeleted { "deleted" } else if e.action is .ReactionRemoved { "removed" } else { "cleared" }} ${e.name}") }
+    out
 }
 
 test "for somebody outside, a room and its messages do not exist" {
@@ -125,7 +137,7 @@ test "a message without text and file, or with somebody else's file, is refused 
     }
 }
 
-test "a room is read in pages in both directions and around a message" {
+test "MSG-128 a room is read in pages in both directions and around a message" {
     provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
         let s = stage()?
         let rafi = s.rafi.clone()

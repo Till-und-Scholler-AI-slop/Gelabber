@@ -42,9 +42,6 @@ const PINNING: u64 = 8
 const DELETION: u64 = 10
 fn layer_of(id: model.Id<model.Message>, which: u64) -> u64 { view.mix(view.mix(0x3e00, which), id.n.to_u64()) | 1 }
 
-/// What two taps on a message react with.
-const FAVOURITE: str = "👍"
-
 /// What this person may do with a message.
 struct May { write: bool, react: bool, edit: bool, delete: bool, pin: bool, forward: bool }
 
