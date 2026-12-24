@@ -32,7 +32,7 @@ Few hands, because every later package copies what is built here.
 - [x] Server: `edge`, `store`, `jobs`, `srv.live`; register, sign in, one server, one channel, send and
       receive a message, upload a picture
 - [x] Client: `view`, `kit`, `app.base`; the same screens in the browser and on the desktop
-- [ ] `sim`: server and two clients in one test on a bad network
+- [x] `sim`: server and two clients in one test on a bad network
 - [x] `tools/shot`: pictures of any screen, web and desktop, light and dark, wide and phone
 - [x] Calls without a screen: `sfu`, `call`, `dsp`, `opus` on the fake host, moved in from the prototypes
 
