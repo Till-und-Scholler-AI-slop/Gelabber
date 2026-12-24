@@ -1,12 +1,6 @@
 /// What the operator of a server asks of people who come in.
 namespace app.real
 
-fn strict() -> srv.live.Settings {
-    let s = settings()
-    s.accounts.invited_only = true
-    s
-}
-
 /// Sends the form of the registration page, which stays as it is afterwards if the server refuses.
 fn Town.registers(mut t: Town, d: u64, name: str) needs { sql.Db, jobs.Jobs, std.sys.Clock, std.sys.Random, std.sys.Fs } {
     t.type_into(d, "Anzeigename", name)
@@ -34,7 +28,7 @@ test "ACC-006 ACC-007 ACC-008 where people need an invitation the page asks for 
         advance(NOW)
         let a = t.visit(browser("/"))
         t.join(a, "Anna")?
-        t.server.world.settings.accounts.invited_only = true
+        t.server.world.set(.InvitedOnly, "yes")?
         let open = t.invitation("")?
         let hers = t.invitation("dora@example.org")?
 
@@ -66,8 +60,8 @@ test "ACC-009 ACC-010 ACC-034 the page asks for the age and names what the opera
     provide { World } {
         let s = settings()
         s.legal = "/legal"
-        s.accounts.least_age = 16
         let t = Town.open(move s)?
+        t.server.world.set(.LeastAge, "16")?
         advance(NOW)
         let a = t.visit(browser("/register"))
         assert t.has(a, "Ich bin mindestens 16 Jahre alt.") && !t.says(a, "Mit dem Konto stimmst du zu:") && !t.has(a, "Datenschutz")

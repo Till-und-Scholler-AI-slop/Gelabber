@@ -32,7 +32,7 @@ priv fn tick_leaving(mut w: srv.live.World, now: i64) needs { sql.Db, std.sys.Cl
         remove(mut w, a)?
         ended = true
     }
-    let days = w.settings.accounts.unused_days
+    let days = w.number(.UnusedDays)
     if days > 0 && tick_unused(mut w, days * srv.live.DAY_MS, now)? { ended = true }
     if ended { w.read_again()? }
 }
@@ -47,6 +47,14 @@ priv fn remove(mut w: srv.live.World, a: Holder) needs { sql.Db, std.sys.Clock }
     end_all(mut w, user, .None, .Deleted)?
     w.end_person(user)?
     let _ = sql"INSERT INTO forgetting(user, keep) VALUES($user, ${a.keep}) ON CONFLICT(user) DO UPDATE SET keep = excluded.keep".exec()?
+}
+
+/// An operator ends an account at once, with everything it wrote. Each server of its person has a new owner by
+/// then, or is gone.
+pub fn end_account(mut w: srv.live.World, user: model.Id<model.User>) needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    let .Some(a) = account(user)? else { fail .Missing }
+    remove(mut w, Holder { keep: false, ..a })?
+    w.read_again()?
 }
 
 /// Gives each server of this person to the member who stands highest there, and of those to the one who is

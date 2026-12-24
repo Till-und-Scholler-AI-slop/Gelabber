@@ -6,6 +6,17 @@ namespace model
 @derive(Copy, Eq, Hash, Show, std.Json)
 pub enum Setting {
     Contact
+    InvitedOnly
+    LeastAge
+    SignInsPerMinute
+    WrongPasswords
+    WrongPasswordsAll
+    SignInHours
+    SignInEndsHours
+    GraceDays
+    UnusedDays
+    ExportHours
+    ExportMegabytes
     PublicPages
     OperatorName
     OperatorStreet
@@ -25,8 +36,19 @@ pub enum Setting {
 }
 
 /// In the order of the page.
-pub const SETTINGS: [Setting; 17] = [
+pub const SETTINGS: [Setting; 28] = [
     .Contact
+    .InvitedOnly
+    .LeastAge
+    .SignInsPerMinute
+    .WrongPasswords
+    .WrongPasswordsAll
+    .SignInHours
+    .SignInEndsHours
+    .GraceDays
+    .UnusedDays
+    .ExportHours
+    .ExportMegabytes
     .PublicPages
     .OperatorName
     .OperatorStreet
@@ -49,7 +71,7 @@ pub const SETTINGS: [Setting; 17] = [
 pub struct Setting.Value { of: Setting, value: str }
 
 @derive(Copy, Eq, Show, std.Json)
-pub enum Setting.Group { People, Pages, Limits }
+pub enum Setting.Group { People, Accounts, Pages, Limits }
 
 @derive(Copy, Eq, Show)
 pub enum Setting.Shape {
@@ -63,6 +85,7 @@ pub enum Setting.Shape {
 @derive(Copy, Eq, Show)
 pub enum Setting.Kind {
     Switch { usual: bool }
+    /// `usual` is allowed too when it lies under `least`: a 0 that turns it off.
     Number { least: i64, usual: i64, most: i64 }
     /// Empty means that there is none.
     Line { most: u64, shape: Setting.Shape }
@@ -71,15 +94,26 @@ pub enum Setting.Kind {
 pub fn Setting.group(s: Setting) -> Setting.Group {
     match s {
         .Contact => .People
+        .InvitedOnly | .LeastAge | .SignInHours | .SignInEndsHours | .GraceDays | .UnusedDays | .ExportHours | .ExportMegabytes => .Accounts
         .PublicPages | .OperatorName | .OperatorStreet | .OperatorCity | .OperatorEmail | .OperatorPhone | .Responsible | .ReportEmail | .SourceLink | .GuideLink | .StatusLink => .Pages
-        .MessagesPerMinute | .ChangesPerMinute | .FramesPerMinute | .FramesBurst | .TypingSeconds => .Limits
+        .SignInsPerMinute | .WrongPasswords | .WrongPasswordsAll | .MessagesPerMinute | .ChangesPerMinute | .FramesPerMinute | .FramesBurst | .TypingSeconds => .Limits
     }
 }
 
 pub fn Setting.kind(s: Setting) -> Setting.Kind {
     match s {
         .Contact => .Line { most: 300, shape: .Contact }
-        .PublicPages => .Switch { usual: false }
+        .PublicPages | .InvitedOnly => .Switch { usual: false }
+        .LeastAge => .Number { least: 1, usual: 0, most: 99 }
+        .SignInsPerMinute => .Number { least: 1, usual: 20, most: 100_000 }
+        .WrongPasswords => .Number { least: 1, usual: 10, most: 10_000 }
+        .WrongPasswordsAll => .Number { least: 1, usual: 100, most: 1_000_000 }
+        .SignInHours => .Number { least: 1, usual: 336, most: 87_600 }
+        .SignInEndsHours => .Number { least: 1, usual: 0, most: 87_600 }
+        .GraceDays => .Number { least: 0, usual: 14, most: 365 }
+        .UnusedDays => .Number { least: 365, usual: 0, most: 3650 }
+        .ExportHours => .Number { least: 1, usual: 168, most: 720 }
+        .ExportMegabytes => .Number { least: 1, usual: 10_240, most: 1_048_576 }
         .OperatorName | .OperatorStreet | .OperatorCity => .Line { most: 200, shape: .Any }
         .OperatorPhone => .Line { most: 60, shape: .Any }
         .Responsible => .Line { most: 300, shape: .Any }
@@ -108,9 +142,9 @@ pub fn Setting.clean(s: Setting, typed: str) -> str fails { Refusal } {
     let value = typed.trim()
     match s.kind() {
         .Switch { .. } => { if value != "yes" && value != "no" { fail .Bad { field, why: .Wrong } } }
-        .Number { least, most, .. } => {
+        .Number { least, usual, most } => {
             let n = std.num.parse_i64(value) catch { _ => fail .Bad { field, why: if value.is_empty() { .Empty } else { .Letters } } }
-            if n < least { fail .Bad { field, why: .Short } }
+            if n < least && n != usual { fail .Bad { field, why: .Short } }
             if n > most { fail .Bad { field, why: .Long } }
             return "$n"
         }

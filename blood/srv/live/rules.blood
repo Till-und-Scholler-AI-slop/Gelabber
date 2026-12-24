@@ -1,26 +1,7 @@
 namespace srv.live
 
-/// What the operator decides about accounts.
+/// What is fixed about accounts when the server starts. The rest is in `model.Setting`.
 pub struct Rules {
-    /// A new account needs an invitation.
-    invited_only: bool = false
-    /// The age a new person has to confirm; 0 for none.
-    least_age: i64 = 0
-    /// Wrong passwords from one network on one account in a quarter of an hour.
-    wrong_here: u64 = 10
-    /// The same from all networks together that this account has not used lately.
-    wrong_everywhere: u64 = 100
-    /// Requests to the front door from one network in a minute.
-    door_per_minute: u64 = 20
-    /// A sign-in ends this long after it was made, used or not; 0 for never.
-    fixed_ms: i64 = 0
-    /// Deleted accounts can come back for so long.
-    grace_days: i64 = 14
-    /// Accounts that nobody used for so long are deleted; 0 for never.
-    unused_days: i64 = 0
-    /// How long a finished archive of somebody's data stays, and how large it may be.
-    archive_ms: i64 = 604_800_000
-    archive_most: u64 = 10_737_418_240
     /// Sign-ins over a connection that is not encrypted.
     plain_http: bool = false
     /// Encrypts the secrets of second factors. Empty: this server has none.
@@ -33,3 +14,16 @@ pub struct Rules {
 /// are what it calls this server.
 @derive(Eq, Show)
 pub struct Provider { id: str, name: str, issuer: str, client: str, secret: str }
+
+/// A sign-in ends this long after it was made, used or not; 0 for never.
+pub fn World.fixed_ms(w: World) -> i64 { w.number(.SignInEndsHours) * HOUR_MS }
+
+/// How large an archive of somebody's data may be.
+pub fn World.archive_most(w: World) -> u64 { w.number(.ExportMegabytes).to_u64() * 1_048_576 }
+
+/// After how long without use a sign-in ends. It cannot outlast the end that every sign-in has.
+pub fn World.idle_ms(w: World) -> i64 {
+    let idle = w.number(.SignInHours) * HOUR_MS
+    let end = w.fixed_ms()
+    if end > 0 { std.num.min(idle, end) } else { idle }
+}

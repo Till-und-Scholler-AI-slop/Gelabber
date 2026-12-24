@@ -47,7 +47,7 @@ priv fn App.go_on(mut a: App, move m: Making) needs { sql.Db, jobs.Jobs, std.sys
     }
     let job: jobs.Job = if m.at < m.shares.len() || !s.notes.is_empty() { .Note { folder, notes: s.notes.clone() } } else {
         m.packing = true
-        .Pack { pieces: m.pieces(folder), to: "$folder.zip", most: a.world.settings.accounts.archive_most, at_ms: srv.live.now_ms() }
+        .Pack { pieces: m.pieces(folder), to: "$folder.zip", most: a.world.archive_most(), at_ms: srv.live.now_ms() }
     }
     let of = m.of.clone()
     if !a.submit(job, .Archive(move m)) {

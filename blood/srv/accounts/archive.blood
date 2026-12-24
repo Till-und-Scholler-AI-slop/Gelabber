@@ -85,7 +85,7 @@ pub fn archive_made(mut w: srv.live.World, a: Archive, how: jobs.Packed) needs {
     let now = srv.live.now_ms()
     match how {
         .Size(bytes) => {
-            let until = now + w.settings.accounts.archive_ms
+            let until = now + w.number(.ExportHours) * srv.live.HOUR_MS
             let _ = sql"UPDATE archives SET state = $READY, bytes = $bytes, until_ms = $until WHERE user = ${a.user}".exec()?
             w.mail(.Person(a.user), lang.mail.archive(w.settings.public, w.settings.instance(), until))?
             w.tell(.User(a.user), .Account(.Security))

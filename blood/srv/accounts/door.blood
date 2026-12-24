@@ -85,19 +85,22 @@ priv fn but_kept(no: model.Refusal) -> srv.live.Response { .Json { status: srv.l
 priv fn knock(mut w: srv.live.World, r: srv.live.Request) needs { std.sys.Clock } fails { model.Refusal } {
     // Everybody seems to call from here when a proxy on this computer does not say who they are.
     if r.from.is_empty() || r.from == "127.0.0.1" || r.from == "::1" { return }
-    w.limit("door", srv.live.network_of(r.from), srv.live.Rate { most: w.settings.accounts.door_per_minute, per_ms: srv.live.MINUTE_MS })?
+    w.limit("door", srv.live.network_of(r.from), srv.live.Rate { most: w.number(.SignInsPerMinute).to_u64(), per_ms: srv.live.MINUTE_MS })?
 }
 
-/// The same for every address, so that it tells nothing about any of them.
-priv fn limit_mail(mut w: srv.live.World, email: str) needs { std.sys.Clock } fails { model.Refusal } {
-    w.limit("mail to", email, srv.live.Rate { most: 6, per_ms: srv.live.HOUR_MS })?
-}
+priv const MAILS: srv.live.Rate = srv.live.Rate { most: 5, per_ms: srv.live.HOUR_MS }
+
+/// False when the address got enough mails of this kind. Whoever asked for the mail gets the usual answer,
+/// so that nobody learns what others asked for. Every kind counts by itself: one cannot use up another.
+priv fn may_mail(mut w: srv.live.World, kind: str, email: str) -> bool needs { std.sys.Clock } { !w.is_limited("mail", "$kind $email", MAILS) }
+
+/// The same for an operator, who is told how long to wait.
+priv fn limit_mail(mut w: srv.live.World, kind: str, email: str) needs { std.sys.Clock } fails { model.Refusal } { w.limit("mail", "$kind $email", MAILS)? }
 
 priv fn look(w: srv.live.World, r: srv.live.Request) -> srv.live.Response needs { sql.Db, std.sys.Clock } fails { sql.Error } {
     let ids: Vec<model.Id<model.User>> = []
     for (_, who) in keepers(w, r.token)?.1 { ids.push(who.user) }
-    let a = w.settings.accounts
-    answer(200, .Sight(model.Door.Sight { invited_only: a.invited_only, least_age: a.least_age, mail: w.sends_mail(), contact: w.line(.Contact), here: w.people_of(ids), providers: offered(w), passkeys: passkey_host(w.settings) is .Some(_), pages: published(w) }), .None)
+    answer(200, .Sight(model.Door.Sight { invited_only: w.is_on(.InvitedOnly), least_age: w.number(.LeastAge), mail: w.sends_mail(), contact: w.line(.Contact), here: w.people_of(ids), providers: offered(w), passkeys: passkey_host(w.settings) is .Some(_), pages: published(w) }), .None)
 }
 
 priv fn published(w: srv.live.World) -> Vec<model.Door.Page> {
@@ -130,13 +133,12 @@ priv fn register(mut w: srv.live.World, r: srv.live.Request, a: model.Account.Re
     knock(mut w, r)?
     model.Account.check(a)?
     check_new_password(a.password)?
-    if w.settings.accounts.least_age > 0 && !a.adult { fail .Account(.TooYoung) }
+    if w.number(.LeastAge) > 0 && !a.adult { fail .Account(.TooYoung) }
     let email = srv.live.plain_email(a.email)
     check_invite(w, a.invite, email, guest)?
     check_username_free(a.username)?
     let known = account_at(email)? is .Some(_)
     if known && !w.sends_mail() { fail .Bad { field: .Email, why: .Taken } }
-    if w.sends_mail() { limit_mail(mut w, email)? }
     let .Some(.Hashed(hash)) = w.job_done() else { return .Later(.Hash { password: a.password.clone(), salt: srv.live.random(16) }) }
     let now = srv.live.now_ms()
     let adult_ms: Option<i64> = if a.adult { .Some(now) } else { .None }
@@ -148,6 +150,7 @@ priv fn register(mut w: srv.live.World, r: srv.live.Request, a: model.Account.Re
         let user = settle(mut w, new, false)?
         return sign_in_here(mut w, r, 201, user, [])?
     }
+    if !may_mail(mut w, "confirm", email) { return answer(202, .Mailed, .None) }
     if known {
         w.mail(.Address { address: email.clone(), language: a.language }, lang.mail.known_already(w.settings.public, w.settings.instance()))?
         return answer(202, .Mailed, .None)
@@ -185,7 +188,7 @@ priv fn again(mut w: srv.live.World, r: srv.live.Request, typed: str) -> srv.liv
     if !w.sends_mail() { fail .Account(.NoMail) }
     model.Account.check_email(typed)?
     let email = srv.live.plain_email(typed)
-    limit_mail(mut w, email)?
+    if !may_mail(mut w, "confirm", email) { return answer(200, .Mailed, .None) }
     if account_at(email)? is .Some(a) {
         if a.confirmed_ms is .None { mail_confirm(mut w, .Person(a.user), email, model.Language.read(a.language))? }
     } else if waiting_at(email)? is .Some(p) { mail_confirm(mut w, .Waiting(p.id), email, model.Language.read(p.language))? }
@@ -224,9 +227,8 @@ priv const GUESSES_MS: i64 = 900_000
 
 /// Counts a password that may be wrong. `forgive` takes it back.
 priv fn count_guess(mut w: srv.live.World, email: str, user: Option<model.Id<model.User>>, from: str) needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
-    let rules = w.settings.accounts
-    let here = rules.wrong_here
-    let everywhere = rules.wrong_everywhere
+    let here = w.number(.WrongPasswords).to_u64()
+    let everywhere = w.number(.WrongPasswordsAll).to_u64()
     w.limit("password", "$email ${srv.live.network_of(from)}", srv.live.Rate { most: here, per_ms: GUESSES_MS })?
     if user is .Some(u) && is_home(u, from, srv.live.now_ms())? { return }
     w.limit("password everywhere", email, srv.live.Rate { most: everywhere, per_ms: GUESSES_MS })?
@@ -266,7 +268,7 @@ priv fn sign_in(mut w: srv.live.World, r: srv.live.Request, s: model.Account.Sig
 
 /// The password was right, but nobody showed that the address is theirs. That takes a new mail.
 priv fn remind(mut w: srv.live.World, to: Target, email: str, language: str) -> srv.live.Response needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error } {
-    if !w.is_limited("reminder", email, srv.live.Rate { most: 6, per_ms: srv.live.HOUR_MS }) { mail_confirm(mut w, to, email, model.Language.read(language))? }
+    if may_mail(mut w, "confirm", email) { mail_confirm(mut w, to, email, model.Language.read(language))? }
     but_kept(.Account(.Unconfirmed))
 }
 
@@ -295,7 +297,7 @@ priv fn forgot(mut w: srv.live.World, r: srv.live.Request, typed: str) -> srv.li
     if !w.sends_mail() { fail .Account(.NoMail) }
     model.Account.check_email(typed)?
     let email = srv.live.plain_email(typed)
-    limit_mail(mut w, email)?
+    if !may_mail(mut w, "reset", email) { return answer(200, .Mailed, .None) }
     let to: Option<(Target, str)> = if account_at(email)? is .Some(a) { .Some((.Person(a.user), a.language.clone())) } else if waiting_at(email)? is .Some(p) { .Some((.Waiting(p.id), p.language.clone())) } else { .None }
     if to is .Some((target, language)) {
         let (id, link) = new_link(mut w, "reset", target, email, 1)?
@@ -343,10 +345,8 @@ priv fn move_address(mut w: srv.live.World, r: srv.live.Request, link: str) -> s
 }
 
 priv fn mail_moved(mut w: srv.live.World, a: Holder, to: str) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
-    let contact = w.line(.Contact)
     let language = model.Language.read(a.language)
-    if contact.is_empty() { contact = "${w.settings.public}${if language is .German { "/de/impressum" } else { "/en/imprint" }}" }
-    w.mail(.Address { address: a.email.clone(), language }, lang.mail.moved(w.settings.public, w.settings.instance(), model.Account.masked(to), contact))?
+    w.mail(.Address { address: a.email.clone(), language }, lang.mail.moved(w.settings.public, w.settings.instance(), model.Account.masked(to), w.whom_to_ask(language)))?
 }
 
 // A device that shows a code

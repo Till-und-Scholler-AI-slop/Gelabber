@@ -69,19 +69,18 @@ test "ACC-118 ACC-120 ACC-121 somebody asks for their data, is told by mail when
 
 test "ACC-118 ACC-121 a second archive is refused while the first is made, one that is too large says so, and a broken one is tried three times" {
     provide { World } {
-        let s = settings()
-        s.accounts.archive_most = 100
-        let t = Town.open(move s)?
+        let t = Town.open(settings())?
+        t.server.world.set(.ExportMegabytes, "0")?
         advance(NOW)
         let (a, _) = t.two()?
         let _ = t.mails()?
         t.asks(a, [])
         t.settle()
-        assert t.says(a, "Das Archiv wäre größer als 100 B. Lass deine Dateien weg und versuche es erneut.")
+        assert t.says(a, "Das Archiv wäre größer als 0 B. Lass deine Dateien weg und versuche es erneut.")
         t.asks(a, ["Gesendete Dateien"])
         t.settle()
-        assert t.says(a, "Das Archiv wäre größer als 100 B. Wähle weniger aus und versuche es erneut.") && t.mails()?.is_empty()
-        t.server.world.settings.accounts.archive_most = 1_000_000
+        assert t.says(a, "Das Archiv wäre größer als 0 B. Wähle weniger aus und versuche es erneut.") && t.mails()?.is_empty()
+        t.server.world.set(.ExportMegabytes, "1")?
         // Nothing can be written where a file stands in place of the folder.
         std.sys.Fs.remove_tree("archives")?
         std.sys.Fs.write("archives", [])?

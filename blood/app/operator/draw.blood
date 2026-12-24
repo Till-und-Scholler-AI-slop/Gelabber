@@ -11,6 +11,10 @@ pub fn draw_section(s: State, c: app.base.Core, key: str, mut b: view.Build<Msg>
     match key {
         "notice" => draw_notice(s, c, mut b)
         "config" => draw_config(s, c, mut b)
+        "accounts" => if at(c).1 > 0 { draw_account(s, failed, c, mut b) } else { draw_accounts(s, failed, c, mut b) }
+        "servers" => if at(c).1 > 0 { draw_server(s, failed, c, mut b) } else { draw_servers(s, failed, c, mut b) }
+        "invitations" => draw_invitations(s, failed, c, mut b)
+        "reports" => if at(c).1 > 0 { draw_report(s, failed, c, mut b) } else { draw_reports(s, failed, c, mut b) }
         "feedback" => if at(c).1 > 0 { draw_entry(s.work, failed, c, mut b) } else { draw_list(s.work, failed, c, mut b) }
         _ => draw_overview(s, failed, c, mut b)
     }
@@ -54,7 +58,19 @@ fn draw_overview(s: State, failed: bool, c: app.base.Core, mut b: view.Build<Msg
     numbers(lang.operator.SERVERS, [(lang.operator.ALL, .Some(o.servers.all)), (lang.operator.BLOCKED, o.servers.blocked), (lang.operator.UNLISTED, o.servers.unlisted)], .None, c, mut b)
     numbers(lang.operator.MESSAGES, [(lang.operator.DAY, .Some(o.messages.day)), (lang.operator.WEEK, .Some(o.messages.week)), (lang.operator.DIRECT_WEEK, .Some(o.messages.direct_week))], .None, c, mut b)
     numbers(lang.operator.FILES, [(lang.operator.COUNT, .Some(o.files.count))], .Some([(lang.operator.BYTES, o.files.bytes), (lang.operator.TODAY, o.files.today)]), c, mut b)
+    draw_choices(c, mut b)
 }
+
+/// What this operator wants for themselves.
+fn draw_choices(c: app.base.Core, mut b: view.Build<Msg>) {
+    let .Some(o) = c.operator else { return }
+    kit.group(mut b, kit.Group { title: c.t(lang.operator.YOURS) }) { mut b =>
+        if o.mail { kit.switch(mut b, kit.Switch { label: c.t(lang.operator.REPORT_MAILS), hint: c.t(lang.operator.REPORT_MAILS_TEXT), on: o.choices.report_mail, key: 1 }, Msg.Mails) }
+        kit.switch(mut b, kit.Switch { label: c.t(lang.operator.BADGE), on: o.choices.badge, key: 2 }, Msg.Badge)
+    }
+}
+
+pub fn draw_layers(s: State, c: app.base.Core, mut b: view.Build<Msg>) { if s.step.act is .Some(act) { draw_step(s, act, c, mut b) } }
 
 fn numbers(title: lang.Text, counts: Vec<(lang.Text, Option<i64>)>, sizes: Option<Vec<(lang.Text, i64)>>, c: app.base.Core, mut b: view.Build<Msg>) {
     kit.group(mut b, kit.Group { title: c.t(title) }) { mut b =>

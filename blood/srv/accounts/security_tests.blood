@@ -95,7 +95,7 @@ test "half ACC-044 ACC-045 new spare codes replace the old ones, and a code swit
 test "half ACC-048 five wrong codes in a row close the second factor for a quarter of an hour" {
     provide { std.sys.Clock.Test, srv.live.Dice, std.sys.MemFs, sql.sqlite.Memory, store.Single } {
         let s = srv.live.Stage.open([tables()])?
-        s.world.settings.accounts.door_per_minute = 1000
+        s.world.set(.SignInsPerMinute, "1000")?
         std.sys.Clock.Test.advance(after(1_000_000_000))
         let .Some(me) = who(s.world, anna(mut s))? else { assert false }
         let (_, codes) = switch_on(mut s, me)?
@@ -274,14 +274,14 @@ test "ACC-080 ACC-081 a sign-in ends after two weeks without use, use keeps it, 
             std.sys.Clock.Test.advance(after(13 * srv.live.DAY_MS))
             assert who(s.world, token)? is .Some(_)
         }
-        s.world.settings.accounts.fixed_ms = 40 * srv.live.DAY_MS
+        s.world.set(.SignInEndsHours, "960")?
         assert who(s.world, token)? is .Some(_)
-        s.world.settings.accounts.fixed_ms = 38 * srv.live.DAY_MS
+        s.world.set(.SignInEndsHours, "912")?
         assert who(s.world, token)? is .None
-        s.world.settings.accounts.fixed_ms = 0
+        s.world.set(.SignInEndsHours, "0")?
         std.sys.Clock.Test.advance(after(13 * srv.live.DAY_MS))
         assert who(s.world, token)? is .Some(_)
-        s.world.settings.idle_ms = srv.live.HOUR_MS
+        s.world.set(.SignInHours, "1")?
         std.sys.Clock.Test.advance(after(2 * srv.live.HOUR_MS))
         assert who(s.world, token)? is .None && why_out(s.world, token)? == .Account(.Ended(.Unused))
         tick(mut s.world)?
@@ -304,7 +304,7 @@ test "ACC-080 an open connection is use, but not beyond a fixed end" {
         }
         assert who(s.world, token)? is .Some(_)
         let _ = s.world.take_out()
-        s.world.settings.accounts.fixed_ms = 7 * srv.live.DAY_MS
+        s.world.set(.SignInEndsHours, "168")?
         s.world.act<()>(.None) { mut w => beat(mut w, srv.live.now_ms())? }?
         assert s.world.take_out().len() == 2
     }
@@ -368,7 +368,7 @@ test "ACC-041 a kind of device that is new to the account sends its owner a mail
 test "half ACC-094 ACC-095 ACC-098 five accounts share one browser, and one signs out without the others" {
     provide { std.sys.Clock.Test, srv.live.Dice, std.sys.MemFs, sql.sqlite.Memory, store.Single } {
         let s = srv.live.Stage.open([tables()])?
-        s.world.settings.accounts.door_per_minute = 1000
+        s.world.set(.SignInsPerMinute, "1000")?
         let cookie = ""
         for i in 1..=6 { let _ = enroll(mut s, entry("p$i@example.org", "p_$i")) }
         for i in 1..=5 { cookie = send(mut s, "/api/sign-in", cookie, sign_in_of(i)).cookie }
