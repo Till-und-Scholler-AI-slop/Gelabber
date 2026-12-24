@@ -84,6 +84,7 @@ fn plan(src: str, files: bool, w: Ways) -> Plan {
     }
     if src.starts_with("+") {
         let rest = src[1..src.len()].trim_end().clone()
+        if model.Emoji.id_in(rest) is .Some(_) { return .React(rest) }
         let found = mark.emoji_in(rest)
         if found.len() == 1 && found[0].from == 0 && found[0].to == rest.len() { return .React(rest) }
     }
