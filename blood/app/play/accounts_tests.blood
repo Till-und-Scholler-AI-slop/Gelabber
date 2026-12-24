@@ -53,6 +53,16 @@ test "a wrong password and a server that is away are told apart" {
     assert p.says("@mira")
 }
 
+test "the way in with another device stays under the pointer when the other ways arrive" {
+    let f = app.fake.Fake.new(NOW)
+    f.door.providers = [model.Door.Provider { id: "google", name: "Google" }].to_vec()
+    let p = Play.start(move f, begin_wide())
+    let words = p.app.screen.root.words()
+    let own = try { words.find("Mit einem anderen Gerät anmelden")? } catch { NotFound => words.len() }
+    let late = try { words.find("Mit Google anmelden")? } catch { NotFound => 0 }
+    assert own < late
+}
+
 test "signing out shows the form and forgets the conversation" {
     let s = sample()
     let p = Play.start(move s.fake, begin_wide())

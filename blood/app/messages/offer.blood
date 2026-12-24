@@ -70,7 +70,7 @@ fn offer(s: State, c: app.base.Core) -> Option<Offer> {
     let .Some(room) = c.room else { return .None }
     let .Some(r) = c.room_at(room) else { return .None }
     let to = w.from
-    if s.at is .Draft && w.text.starts_with("/") && !w.text[0..to].contains(" ") && !w.text[0..to].contains("\n") && to > 0 {
+    if s.at is .Draft && !(r.kind is .Forum) && w.text.starts_with("/") && !w.text[0..to].contains(" ") && !w.text[0..to].contains("\n") && to > 0 {
         let typed = std.text.lower(w.text[1..to].clone())
         let rows: Vec<Offered> = []
         for x in commands(ways(c)) { if x.name().starts_with(typed) { rows.push(.Command(x)) } }

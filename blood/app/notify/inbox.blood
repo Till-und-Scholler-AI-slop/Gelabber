@@ -60,6 +60,7 @@ fn listed(c: app.base.Core, only: Option<model.Id<model.Server>>) -> Vec<model.R
         if only.is_some() && p != only { continue }
         let of: Vec<model.Room> = []
         for r in c.rooms { if r.server == p && c.unread.contains(r.id) && c.rule(r).muted_ms == 0 && !c.badge(r).is_empty() { of.push(r.clone()) } }
+        for id in c.posts.follows { if c.unread.contains(id) && c.room_at(id) is .Some(r) && r.server == p && c.rule(r).muted_ms == 0 && !c.badge(r).is_empty() { of.push(r.clone()) } }
         of.sort_by { a, b => if a.place == b.place { a.id.n.cmp(b.id.n) } else { a.place.cmp(b.place) } }
         out.append_move(move of)
     }
@@ -167,6 +168,7 @@ fn note(mut s: Inbox, news: app.base.News, mut c: app.base.Core) {
             s.loading = false
             if before is .None { s.mentions.clear() }
             for m in messages { s.mentions.push(m.clone()) }
+            c.seek(messages.map({ m => m.room }))
             s.older = older
         }
         .No { command: .Notify(.Mentions { .. }), refusal } => {

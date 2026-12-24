@@ -1,0 +1,37 @@
+/// The page on which somebody writes a new post. Its text and files stand between the two parts drawn here, in
+/// the field of `app.messages`.
+namespace app.forums
+
+const TITLE: str = "post-title"
+
+/// Guidelines, title and tags.
+pub fn draw_new(s: State, c: app.base.Core, forum: model.Room, mut b: view.Build<Msg>) {
+    let x = fresh_of(s, forum.id)
+    guide(c, forum, mut b)
+    let of_title: Option<str> = if s.wrong is .Some(r) && r is .Bad { field: .Title, .. } { .Some(why(c, r)) } else { .None }
+    kit.field(mut b, kit.Field { label: c.t(if forum.gallery { lang.forums.TITLE_FREE } else { lang.forums.TITLE }), value: x.title.clone(), limit: model.POST_TITLE_MOST, error: of_title, mark: TITLE, key: 2 }, Msg.Title { text: "" })
+    if forum.tags.all.is_empty() { return }
+    b.enter(view.Node { kind: .Col, look: "field", key: 3 })
+    b.words(.Para, "field-label", c.t(lang.forums.TAGS))
+    chips(c, forum, picked(forum, x), lang.forums.TAGS, mut b) { n => Msg.Pick(n) }
+    if s.wrong is .Some(r) && r is .Bad { field: .Tags, .. } { b.words(.Alert, "field-error", why(c, r)) } else if forum.tags.required { b.words(.Para, "field-hint", c.t(lang.forums.NEEDS_TAG)) }
+    b.leave()
+}
+
+/// The label over the field for the text.
+pub fn draw_text_label(c: app.base.Core, forum: model.Room, mut b: view.Build<Msg>) {
+    b.enter(view.Node { kind: .Para, look: "field-label", flags: view.QUIET })
+    b.run(c.t(if forum.gallery { lang.forums.TEXT_FREE } else { lang.forums.TEXT }))
+    b.leave()
+}
+
+/// What a post needs, why it did not go, and the button. `waits` while files are on their way.
+pub fn draw_end(s: State, c: app.base.Core, forum: model.Room, waits: bool, mut b: view.Build<Msg>) {
+    let files = c.may(forum.id, .StartPost(rights.Letter { files: true }))
+    b.words(.Para, "field-hint", c.t(if forum.gallery { if files { lang.forums.NEEDS_FILE } else { lang.forums.NO_FILES } } else { lang.forums.TEXT_HINT }))
+    if s.wrong is .Some(r) && !(r is .Bad { field: .Title | .Tags, .. }) { b.words(.Alert, "field-error", why(c, r)) }
+    b.enter(view.Node { kind: .Row, look: if c.shape is .Phone { "sheet-end" } else { "forum-publish" }, key: 4 })
+    let wide = c.shape is .Phone
+    kit.button(mut b, kit.Button { label: c.t(lang.forums.PUBLISH), tone: .Main, wide, flags: if waits || s.sending.is_some() { view.BUSY } else { 0 } }, Msg.Publish)
+    b.leave()
+}

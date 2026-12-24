@@ -62,6 +62,19 @@ pub fn scenes() -> Vec<str> {
         "join"
         "join-card"
         "talk"
+        "forum"
+        "forum-guide"
+        "forum-new"
+        "forum-wrong"
+        "forum-tags"
+        "forum-tag"
+        "forum-room"
+        "post"
+        "post-menu"
+        "post-tags"
+        "post-closed"
+        "media"
+        "media-post"
         "talk-old"
         "empty-room"
         "write"
@@ -615,6 +628,7 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
         let _ = try s.fake.role(s.rafi, .Access { room: s.general, seen_by: .None, used_by: .Some(model.Admits { roles: [r.moderation, r.news] }) })
         s.fake.me = .Some(s.till)
     }
+    let hall: Option<Hall> = if name.starts_with("forum") || name.starts_with("post") || name.starts_with("media") { .Some(s.open_forums()) } else { .None }
     let limited = if name == "access" || name == "members-limited" { s.roles().rest } else { s.plans }
     if name == "members" {
         let _ = s.roles()
@@ -782,6 +796,13 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
         "new-from-template" => [.Press { name: "Server hinzufügen" }, .Type { into: "Name des Servers", text: "Turnverein" }, .Type { into: "Vorlage (optional)", text: "hallo" }, .Press { name: "Erstellen" }]
         "overview-new" => [.Press { name: "Server hinzufügen" }, .Type { into: "Name des Servers", text: "Spieleabend" }, .Press { name: "Erstellen" }, .Press { name: "Schließen" }]
         "talk-old" => [.Up]
+        "forum-guide" => [.Press { name: "Richtlinien" }]
+        "forum-new" => [.Type { into: "Titel", text: "Wer bringt den Grill mit?" }, .Type { into: "Text", text: "Meiner ist kaputt.\nKohle habe **ich**." }, .Press { name: "⛺ Ausrüstung" }]
+        "forum-wrong" => [.Press { name: "Veröffentlichen" }]
+        "forum-tag" => [.Press { name: "„Anfahrt“ ändern" }]
+        "forum-room" => [.Press { name: "Textkanal erstellen" }, .Press { name: "Forum" }, .Type { into: "Name des Kanals", text: "Fragen" }]
+        "post-menu" => [.Press { name: "Aktionen für den Beitrag" }]
+        "post-tags" => [.Press { name: "Aktionen für den Beitrag" }, .Press { name: "Tags ändern" }]
         "parts-menu" => [.Press { name: "Mehr" }]
         "parts-select" => [.Press { name: "Land: Auswählen" }]
         "parts-ask" => [.Press { name: "Mehr" }, .Press { name: "Alles löschen" }]
@@ -872,6 +893,7 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
         "search-none"
         "new-server"
         "new-room"
+        "forum-room"
         "account"
         "finder"
         "finder-none"
@@ -951,7 +973,7 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
         "plans" | "new-plan" => "$home/overview"
         "template" => "/template/temp23456789"
         "own-template" => "$home/settings/template"
-        _ => if name.starts_with("roles") { "$home/settings/roles" } else { address(name, entry) }
+        _ => if hall is .Some(h) { h.path(name, home) } else if name.starts_with("roles") { "$home/settings/roles" } else { address(name, entry) }
     }
     let p = Play.start(std.mem.replace(mut s.fake, app.fake.Fake.new(NOW)), app.base.Begin { browser: b.browser || name == "app-offer", path, ..b.clone() })
     if name == "talk-old" || name == "empty-room" { p.press("pläne") } else if phone && !name.starts_with("call") && p.has("allgemein") && !on_lists.contains(name) { p.press("allgemein") }

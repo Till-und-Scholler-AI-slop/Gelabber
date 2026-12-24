@@ -43,6 +43,8 @@ priv fn moves_post(mut w: srv.live.World, m: model.Message) needs { sql.Db } fai
     w.put_thread(srv.live.Thread { first: .Some(t.first ?? m.id), active_ms: std.num.max(m.made_ms, t.active_ms), ..t })?
     let follows = m.line.is_none() && srv.live.follow(m.author, m.room, true, false)?
     let .Some(p) = head(w, m.room)? else { return }
+    // Clients count the message when it arrives behind this.
+    if p.first != .Some(m.id) { p.replies -= 1 }
     if opens { tell_post(mut w, m.room)? } else if m.calls is .Some(c) {
         // Whoever is named there may never have heard of the post.
         for user in c.people { if srv.live.reads(w, user, m.room, m.made_ms) { w.tell(.User(user), .Post(.Post(p.clone()))) } }

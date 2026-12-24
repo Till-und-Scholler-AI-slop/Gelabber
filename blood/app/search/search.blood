@@ -303,6 +303,10 @@ pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
                 s.count = count ?? 0
                 s.posts = posts.clone()
             }
+            // A post that this client does not know has no title yet.
+            let rooms = posts.clone()
+            for h in hits { rooms.push(h.room) }
+            c.seek(rooms)
             let words = mark.Search.read(q.text)
             for h in hits { s.hits.push(line(c, h, words, !(q.place is .Room(_)))) }
             s.more = more
@@ -312,6 +316,7 @@ pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
             s.loading = false
             s.wrong = .Some(refusal.clone())
         }
+        .Yes { command: .Post(.Know { .. }), .. } => { for h in mut s.hits { if !h.place.is_empty() { h.place = c.place_of(h.room) } } }
         .Event(.Message(.Deleted { id, .. })) => s.hits.retain { h => h.id != id }
         .SignedOut => s = State {}
         _ => {}

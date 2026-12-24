@@ -45,5 +45,6 @@ pub fn Core.line_of(c: Core, m: model.Message) -> str {
 /// A channel with its server, for a list over all of them: "#pläne · Sofa".
 pub fn Core.place_of(c: Core, room: model.Id<model.Room>) -> str {
     let name = c.place_name(.Room(room))
+    if c.post(room) is .Some(p) && c.room_at(p.forum) is .Some(f) { name = "$name · #${c.room_name(f)}" }
     if c.room_at(room) is .Some(r) && r.server is .Some(s) && c.server_at(s) is .Some(x) { "$name · ${x.name}" } else { name }
 }

@@ -69,6 +69,14 @@ pub fn draw(s: State, c: app.base.Core, m: model.Message, mut b: view.Build<Msg>
     if c.taste.cards { for i in 0..m.cards.len() { card(s, c, m, i, mut b) } }
 }
 
+/// One file of a message as large as this frame allows, for a page that shows them one at a time.
+pub fn draw_large(s: State, c: app.base.Core, m: model.Message, n: u64, most_w: i64, most_h: i64, mut b: view.Build<Msg>) {
+    let f = m.files[n].clone()
+    if !is_picture(f) { return file(s, c, f, .None, mut b) }
+    let (w, h) = fit(f, most_w, most_h)
+    picture(s, c, m, n, w, h, 0, mut b)
+}
+
 /// One picture of a message. `more` is how many further ones the last tile stands for.
 fn picture(s: State, c: app.base.Core, m: model.Message, n: u64, w: u32, h: u32, more: u64, mut b: view.Build<Msg>) {
     let f = m.files[n].clone()

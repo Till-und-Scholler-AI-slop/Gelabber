@@ -1,0 +1,357 @@
+/// Forums, media channels and their posts, as a person uses them.
+namespace app.play
+
+/// The client at the forum, or at `more` behind its address.
+fn enter(width: i64 = 1280) -> (Play, Hall, model.Id<model.User>) {
+    let s = sample()
+    let h = s.open_forums()
+    let (sofa, mira) = (s.sofa, s.mira)
+    (Play.start(move s.fake, app.base.Begin { path: "/s/${sofa.n}/c/${h.forum.n}", width, coarse: width < 720, ..begin_wide() }), h, mira)
+}
+
+/// Where a text stands among the words of the screen.
+priv fn spot(p: Play, text: str) -> u64 { p.app.screen.root.words().find(text) catch { NotFound => std.u64.MAX } }
+
+const TENT: str = "Hat jemand ein Zelt übrig?"
+const ROUTE: str = "Welcher Weg führt"
+const PARKING: str = "Brauchen wir einen Parkschein?"
+const RULES: str = "Was wir mitnehmen"
+
+/// The first button whose name begins like this.
+fn button_like(n: view.Node, start: str) -> u32 {
+    if n.kind is .Button && n.name().starts_with(start) { return n.id }
+    for kid in n.kids {
+        let id = button_like(kid, start)
+        if id != 0 { return id }
+    }
+    0
+}
+
+/// Opens the post whose row begins with this title.
+fn open_post(mut p: Play, title: str) {
+    let id = button_like(p.app.screen.root, title)
+    assert id != 0
+    p.at(id, .Press, "")
+}
+
+fn shows_row(p: Play, title: str) -> bool { button_like(p.app.screen.root, title) != 0 }
+
+fn answer(mut p: Play, title: str, text: str) {
+    p.type_into("Nachricht an $title", text)
+    p.submit("Nachricht an $title")
+}
+
+test "MSG-183 a forum lists its posts, pinned first, then by activity or by age, and the device keeps the order" {
+    let (p, h, mira) = enter()
+    assert spot(p, RULES) < spot(p, TENT) && spot(p, TENT) < spot(p, ROUTE) && spot(p, ROUTE) < spot(p, PARKING)
+    assert p.says("Meins hat ein Loch") && p.says("2 Antworten") && p.says("⛺ Ausrüstung")
+    // A reply moves a post up while somebody looks, and counts.
+    let _ = p.fake.write_to(mira, h.route, "Ich fahre vor.", .None)
+    p.settle()
+    assert spot(p, ROUTE) < spot(p, TENT) && p.says("1 Antwort")
+    p.press("Letzte Aktivität")
+    p.press("Neueste")
+    assert spot(p, TENT) < spot(p, ROUTE)
+    assert p.app.s.core.kept("forums.sort") == .Some("newest")
+}
+
+test "MSG-183 thousands of posts come page by page, and coming back keeps the place" {
+    let s = sample()
+    let h = s.open_forums()
+    for i in 0i64..120 {
+        s.fake.now_ms = NOW - 30 * DAY + i * MINUTE
+        let _ = s.fake.add_post(s.mira, h.forum, "Alte Frage $i", "Text $i")
+    }
+    s.fake.now_ms = NOW
+    let sofa = s.sofa
+    let p = Play.start(move s.fake, app.base.Begin { path: "/s/${sofa.n}/c/${h.forum.n}", ..begin_wide() })
+    assert shows_row(p, "Alte Frage 119") && !shows_row(p, "Alte Frage 5,")
+    for _ in 0..4 { p.at(p.app.screen.root.find(.Feed, "Beiträge"), .Newer, "") }
+    assert shows_row(p, "Alte Frage 5,") && shows_row(p, "Alte Frage 0,")
+    open_post(mut p, "Alte Frage 5,")
+    p.press("Zurück zu fragen")
+    assert shows_row(p, "Alte Frage 5,")
+}
+
+test "MSG-183 a list that does not come says so, and an empty one asks for the first post" {
+    let s = sample()
+    let h = s.open_forums()
+    let empty = s.fake.add_room(s.sofa, .Forum, "leer")
+    let sofa = s.sofa
+    s.fake.refuse_reads = true
+    let p = Play.start(move s.fake, app.base.Begin { path: "/s/${sofa.n}/c/${h.forum.n}", ..begin_wide() })
+    assert p.says("Die Beiträge konnten nicht geladen werden")
+    p.fake.refuse_reads = false
+    p.press("Erneut versuchen")
+    assert shows_row(p, TENT)
+    p.visit(.Room { server: sofa, room: empty })
+    assert p.says("Noch kein Beitrag") && p.has("Neuer Beitrag")
+}
+
+test "MSG-184 tags filter the list: a post with any of them stays" {
+    let (p, _, _) = enter()
+    p.press("🚗 Anfahrt")
+    assert shows_row(p, ROUTE) && shows_row(p, PARKING) && !shows_row(p, TENT) && !shows_row(p, RULES)
+    p.press("⛺ Ausrüstung")
+    assert shows_row(p, ROUTE) && shows_row(p, TENT)
+    p.press("🚗 Anfahrt")
+    p.press("⛺ Ausrüstung")
+    assert shows_row(p, TENT) && shows_row(p, PARKING)
+}
+
+test "MSG-182 a post is written with title, text, file and tag, and opens at once" {
+    let (p, h, _) = enter()
+    p.press("Neuer Beitrag")
+    assert p.says("Eine Frage je Beitrag.")
+    p.press("Veröffentlichen")
+    assert p.says("Gib dem Beitrag einen Titel.")
+    p.type_into("Titel", "Wer bringt den Grill?")
+    p.press("Veröffentlichen")
+    assert p.says("Schreib einen Text oder hänge eine Datei an.")
+    p.type_into("Text", "Ich habe *keinen*.")
+    p.pick("Text", "grill.png")
+    p.press("⛺ Ausrüstung")
+    p.press("Veröffentlichen")
+    let made = p.fake.posts[p.fake.posts.len() - 1].clone()
+    assert made.title == "Wer bringt den Grill?" && made.tags == [2] && made.forum == h.forum
+    assert p.messages().len() == 1 && p.has("Nachricht an Wer bringt den Grill?")
+    // The page for the next one is empty.
+    p.press("Zurück zu fragen")
+    assert shows_row(p, "Wer bringt den Grill?")
+    p.press("Neuer Beitrag")
+    assert p.field("Titel") == "" && p.field("Text") == ""
+}
+
+test "MSG-182 what somebody began to write survives leaving and starting again" {
+    let (p, _, _) = enter()
+    p.press("Neuer Beitrag")
+    p.type_into("Titel", "Halb fertig")
+    p.type_into("Text", "Noch nicht alles")
+    p.press("pläne")
+    p.wait(2_000)
+    p.app.s.core.up()
+    p.press("fragen, Entwurf")
+    p.press("Neuer Beitrag")
+    assert p.field("Titel") == "Halb fertig" && p.field("Text") == "Noch nicht alles"
+}
+
+test "SRV-048 a forum that wants a tag says so before a post goes out" {
+    let s = sample()
+    let h = s.open_forums()
+    s.alter_room(h.forum) { mut r => r.tags.required = true }
+    let sofa = s.sofa
+    let p = Play.start(move s.fake, app.base.Begin { path: "/s/${sofa.n}/c/${h.forum.n}/new", ..begin_wide() })
+    let before = p.fake.posts.len()
+    p.type_into("Titel", "Ohne Tag")
+    p.type_into("Text", "Hallo")
+    p.press("Veröffentlichen")
+    assert p.fake.posts.len() == before && p.says("Wähle mindestens einen Tag.")
+    p.press("Erledigt")
+    p.press("Veröffentlichen")
+    assert p.fake.posts.len() == before + 1
+}
+
+test "MSG-185 a post is a conversation under its title, and replies come in live" {
+    let (p, h, mira) = enter()
+    open_post(mut p, TENT)
+    assert p.messages().len() == 3 && p.has("Zurück zu fragen")
+    answer(mut p, TENT, "Ich habe auch noch eins.")
+    assert p.messages()[3] == "Ich habe auch noch eins."
+    let _ = p.fake.write_to(mira, h.tent, "Dann nehmen wir beide.", .None)
+    p.settle()
+    assert p.messages()[4] == "Dann nehmen wir beide."
+    p.press("Zurück zu fragen")
+    assert p.says("4 Antworten")
+}
+
+test "MSG-185 the address of a post opens it, and one that is gone says so" {
+    let s = sample()
+    let h = s.open_forums()
+    let sofa = s.sofa
+    let p = Play.start(move s.fake, app.base.Begin { path: "/s/${sofa.n}/c/${h.route.n}", ..begin_wide() })
+    assert p.messages().len() == 1 && p.has("Zurück zu fragen")
+    p.tell(.Visit { path: "/s/${sofa.n}/c/99999" })
+    assert p.says("nicht")
+}
+
+test "MSG-186 whoever answers follows, replies then call, and stopping lasts" {
+    let (p, h, mira) = enter()
+    let _ = p.fake.write_to(mira, h.tent, "Noch da?", .None)
+    p.settle()
+    assert p.has("fragen")
+    open_post(mut p, TENT)
+    assert p.has("Folgen")
+    answer(mut p, TENT, "Ja!")
+    assert p.has("Nicht mehr folgen")
+    p.press("pläne")
+    let _ = p.fake.write_to(mira, h.tent, "Gut.", .None)
+    p.settle()
+    assert p.has("fragen, 1 ungelesene Benachrichtigung")
+    p.press("fragen, 1 ungelesene Benachrichtigung")
+    assert shows_row(p, "$TENT, 1 ungelesene Antwort")
+    open_post(mut p, TENT)
+    p.press("Nicht mehr folgen")
+    p.press("pläne")
+    let _ = p.fake.write_to(mira, h.tent, "Bis dann.", .None)
+    p.settle()
+    assert p.has("fragen")
+}
+
+test "MSG-187 authors change title and tags, moderators only the tags of others" {
+    let (p, h, _) = enter()
+    open_post(mut p, RULES)
+    p.press("Aktionen für den Beitrag")
+    p.press("Titel ändern")
+    p.type_into("Titel", "")
+    p.press("Speichern")
+    assert p.says("Gib dem Beitrag einen Titel.")
+    p.type_into("Titel", "Packliste")
+    p.press("Speichern")
+    assert p.fake.posts.any({ x => x.room == h.rules && x.title == "Packliste" }) && p.app.screen.root.count(.Dialog) == 0
+    p.press("Zurück zu fragen")
+    open_post(mut p, TENT)
+    p.press("Aktionen für den Beitrag")
+    assert !p.has("Titel ändern")
+    p.press("Tags ändern")
+    p.press("Erledigt")
+    p.press("Speichern")
+    assert p.fake.posts.any({ x => x.room == h.tent && x.tags == [2, 3] })
+}
+
+test "MSG-188 a pinned post stands first, and an unpinned one goes back to its place" {
+    let (p, _, _) = enter()
+    open_post(mut p, PARKING)
+    p.press("Aktionen für den Beitrag")
+    p.press("Beitrag anpinnen")
+    p.press("Zurück zu fragen")
+    assert spot(p, PARKING) < spot(p, RULES)
+    open_post(mut p, PARKING)
+    p.press("Aktionen für den Beitrag")
+    p.press("Beitrag abpinnen")
+    p.press("Zurück zu fragen")
+    assert spot(p, PARKING) > spot(p, ROUTE)
+}
+
+test "MSG-189 a closed post says so in place of the field, and a moderator opens it again" {
+    let (p, _, _) = enter()
+    open_post(mut p, PARKING)
+    assert p.says("Dieser Beitrag ist geschlossen.") && !p.has("Nachricht an $PARKING")
+    p.press("Beitrag wieder öffnen")
+    assert p.has("Nachricht an $PARKING")
+    p.press("Aktionen für den Beitrag")
+    p.press("Beitrag schließen")
+    assert p.says("Dieser Beitrag ist geschlossen.")
+}
+
+test "MSG-190 deleting asks with the title, and whoever is in the post comes to the forum" {
+    let (p, h, _) = enter()
+    open_post(mut p, TENT)
+    p.press("Aktionen für den Beitrag")
+    p.press("Beitrag löschen")
+    assert p.says("„$TENT“ und alle Antworten werden gelöscht")
+    p.press("Löschen")
+    assert !p.fake.posts.any({ x => x.room == h.tent }) && p.says("wurde gelöscht")
+    assert shows_row(p, ROUTE) && !shows_row(p, TENT)
+    // Somebody else deletes it while the person reads.
+    open_post(mut p, ROUTE)
+    p.fake.drop_post(h.route)
+    p.settle()
+    assert p.says("wurde gelöscht") && shows_row(p, PARKING)
+}
+
+test "SRV-049 the tags of a forum are made, changed and deleted in its settings" {
+    let s = sample()
+    let h = s.open_forums()
+    let sofa = s.sofa
+    let p = Play.start(move s.fake, app.base.Begin { path: "/s/${sofa.n}/c/${h.forum.n}/settings/tags", ..begin_wide() })
+    p.press("Tag hinzufügen")
+    p.type_into("Name des Tags", "anfahrt")
+    p.press("Speichern")
+    assert p.says("Diesen Tag gibt es schon.")
+    p.type_into("Name des Tags", "Essen")
+    p.press("Speichern")
+    assert p.says("Essen") && p.app.screen.root.count(.Dialog) == 0
+    p.press("„Essen“ ändern")
+    p.type_into("Name des Tags", "Kochen")
+    p.press("Speichern")
+    assert p.has("„Kochen“ ändern") && !p.has("„Essen“ ändern")
+    p.press("„Anfahrt“ löschen")
+    p.press("Löschen")
+    assert !p.has("„Anfahrt“ ändern")
+    p.press("Neue Beiträge brauchen einen Tag")
+    assert p.fake.rooms.any({ r => r.id == h.forum && r.tags.required && r.tags.all.len() == 3 })
+}
+
+test "MSG-192 a media channel shows pictures and films, and its posts their files one at a time" {
+    let s = sample()
+    let h = s.open_forums()
+    let sofa = s.sofa
+    let p = Play.start(move s.fake, app.base.Begin { path: "/s/${sofa.n}/c/${h.media.n}", ..begin_wide() })
+    assert shows_row(p, "Drei vom Samstag") && shows_row(p, "Beitrag von Mira Lang") && p.says("+2")
+    open_post(mut p, "Drei vom Samstag")
+    assert p.has("Bild IMG_9340.jpg") && !p.has("Bild IMG_9341.jpg") && p.says("1 / 3")
+    p.press("Nächste Datei")
+    assert p.has("Bild IMG_9341.jpg") && !p.has("Bild IMG_9340.jpg") && p.says("2 / 3")
+    p.press("Vorherige Datei")
+    p.press("Vorherige Datei")
+    assert p.says("3 / 3")
+    // Without its files it leaves the grid.
+    p.press("Zurück zu bilder-vom-see")
+    p.press("Neuer Beitrag")
+    p.press("Veröffentlichen")
+    assert p.says("mindestens ein Bild") && p.fake.posts.len() == 10
+    p.pick("Text", "steg.png")
+    p.press("Veröffentlichen")
+    assert p.fake.posts.len() == 11
+}
+
+test "MSG-161 the search names posts by their title above the messages" {
+    let (p, _, _) = enter()
+    p.press("Nachrichten suchen")
+    p.type_into("Nachrichten suchen", "Zelt")
+    p.wait(1_000)
+    assert p.says("Beiträge") && p.has(TENT)
+    p.press(TENT)
+    assert p.has("Nachricht an $TENT")
+}
+
+/// Makes a channel of this kind from the list of channels.
+fn make(mut p: Play, kind: str, name: str) {
+    p.press("Textkanal erstellen")
+    p.press(kind)
+    p.type_into("Name des Kanals", name)
+    p.press("Erstellen")
+}
+
+test "SRV-042 a manager makes a forum, which opens empty and takes posts and no messages" {
+    let s = sample()
+    let p = Play.start(move s.fake, begin_wide())
+    make(mut p, "Forum", "Neue Fragen")
+    assert p.fake.rooms.any({ r => r.name == "neue-fragen" && r.kind is .Forum && !r.gallery })
+    assert p.says("Noch kein Beitrag") && p.has("Neuer Beitrag") && !p.has("Nachricht an #neue-fragen")
+}
+
+test "SRV-043 a manager makes a media channel, and its copy is one too" {
+    let s = sample()
+    let p = Play.start(move s.fake, begin_wide())
+    make(mut p, "Medien", "Bilder")
+    assert p.fake.rooms.any({ r => r.name == "bilder" && r.kind is .Forum && r.gallery })
+    p.menu_on("bilder")
+    p.press("Kanal duplizieren")
+    p.press("Erstellen")
+    assert p.fake.rooms.any({ r => r.name == "bilder-2" && r.gallery })
+}
+
+test "SRV-047 guidelines written in the settings stand at the top of the forum and on the page for a new post" {
+    let s = sample()
+    let h = s.open_forums()
+    let sofa = s.sofa
+    let p = Play.start(move s.fake, app.base.Begin { path: "/s/${sofa.n}/c/${h.media.n}/settings/general", ..begin_wide() })
+    p.type_into("Richtlinien", "Nur **eigene** Bilder.")
+    p.press("Speichern")
+    p.visit(.Room { server: sofa, room: h.media })
+    p.press("Richtlinien")
+    assert p.says("Nur eigene Bilder.")
+    p.press("Neuer Beitrag")
+    assert p.says("Nur eigene Bilder.")
+}

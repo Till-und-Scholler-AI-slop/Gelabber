@@ -9,7 +9,7 @@ pub enum Form {
     /// Asks before the person leaves the open server.
     Leave
     /// `from` is the channel that it copies.
-    NewRoom { kind: model.RoomKind, parent: Option<model.Id<model.Room>>, from: Option<model.Id<model.Room>> }
+    NewRoom { kind: model.RoomKind, parent: Option<model.Id<model.Room>>, from: Option<model.Id<model.Room>>, gallery: bool = false }
     NewCategory
     /// Asks to join a server.
     Ask
@@ -64,7 +64,8 @@ pub enum Msg {
     People
     Go(app.base.Place)
     New(Form)
-    Kind(model.RoomKind)
+    /// A forum with `gallery` is a media channel.
+    Kind(model.RoomKind, bool)
     Parent(Option<model.Id<model.Room>>)
     Outline(model.Outline)
     Limit(bool)
@@ -132,8 +133,8 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
             if s.form is .RenameFolder(id) && c.rail.folder(id) is .Some(f) { s.name = f.name.clone() }
             if s.form is .NewRoom { from: .Some(id), .. } && c.room_at(id) is .Some(r) { s.name = free_name(c, r) }
         }
-        .Kind(kind) => { if s.form is .NewRoom { parent, from, .. } { s.form = .NewRoom { kind, parent, from } } }
-        .Parent(parent) => { if s.form is .NewRoom { kind, from, .. } { s.form = .NewRoom { kind, parent, from } } }
+        .Kind(kind, gallery) => { if s.form is .NewRoom { parent, from, .. } { s.form = .NewRoom { kind, parent, from, gallery } } }
+        .Parent(parent) => { if s.form is .NewRoom { kind, from, gallery, .. } { s.form = .NewRoom { kind, parent, from, gallery } } }
         .Outline(o) => s.outline = o
         .Limit(on) => s.only = if on { .Some([]) } else { .None }
         .LimitTo(role) => {
@@ -204,10 +205,10 @@ fn create(mut s: State, mut c: app.base.Core) {
 fn command(s: State, c: app.base.Core) -> model.Server.Command fails { model.Refusal } {
     let server = c.server ?? model.Id<model.Server> { n: 0 }
     match s.form {
-        .NewRoom { kind, parent, from } => {
+        .NewRoom { kind, parent, from, gallery } => {
             let changes: Vec<model.Room.Change> = []
             if from is .Some(id) && c.room_at(id) is .Some(r) { changes = [.Topic(r.topic.clone()), .Warning(r.warning), .SeenBy(r.seen_by.clone()), .UsedBy(r.used_by.clone())] }
-            .AddRoom { key: s.key.clone(), server, kind, name: model.Room.clean_name(kind, s.name)?, parent, changes }
+            .AddRoom { key: s.key.clone(), server, kind, name: model.Room.clean_name(kind, s.name)?, parent, changes, gallery }
         }
         .NewCategory => .AddRoom { key: s.key.clone(), server, kind: .Category, name: model.Room.clean_name(.Category, s.name)?, parent: .None, changes: match s.only { .Some(roles) => [.SeenBy(.Some(model.Admits { roles: roles.clone() }))], .None => [] } }
         _ => {
@@ -238,7 +239,7 @@ pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
                 }
                 .Server(.Added(id)) => {
                     done(mut s)
-                    if c.room_at(id) is .Some(r) { if r.kind is .Text { c.open_room(id) } else { c.sight(spot_name(if r.kind is .Category { .Category(id) } else { .Room(id) })) } }
+                    if c.room_at(id) is .Some(r) { if r.kind is .Text | .Forum { c.open_room(id) } else { c.sight(spot_name(if r.kind is .Category { .Category(id) } else { .Room(id) })) } }
                 }
                 _ if cmd is .Arrange { .. } => arranged(mut s)
                 _ => { if cmd is .Leave { .. } | .AcceptRules { .. } { done(mut s) } else { kept(mut s, cmd, mut c) } }

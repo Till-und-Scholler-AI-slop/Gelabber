@@ -10,6 +10,8 @@ pub fn looks() -> Vec<kit.Look> { [
     kit.Look { name: "talk", is: kit.Style { w: .Fill, h: .Fill } }
     kit.Look { name: "feed", is: kit.Style { w: .Fill, h: .Fill, pad: kit.Pad { b: 12 }, scroll: true } }
     kit.Look { name: "feed-top", is: kit.Style { w: .Fill, pad: kit.Pad { t: 32, r: 16, b: 8, l: 16 }, gap: 8, align: .Start, ink: .Muted } }
+    kit.Look { name: "feed-title", is: kit.Style { w: .Fill, text: .Title, ink: .Text } }
+    kit.Look { name: "feed-tags", is: kit.Style { row: true, wrap: true, w: .Fill, gap: 4 } }
     kit.Look { name: "feed-start", is: kit.Style { text: .Title, ink: .Text } }
     kit.Look { name: "feed-text", is: kit.Style { max_w: 640, text: .Body, ink: .Muted } }
     kit.Look { name: "feed-tools", is: kit.Style { row: true, wrap: true, gap: 8, pad: kit.Pad { t: 4 } } }

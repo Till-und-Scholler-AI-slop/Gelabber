@@ -62,6 +62,10 @@ pub enum News {
     Follow { href: str }
     /// Show this message in its place. `from` is the room that was open before.
     Jump { room: model.Id<model.Room>, message: model.Id<model.Message>, from: Option<model.Id<model.Room>> }
+    /// The text and files that stand in the composer of a forum are wanted for a new post.
+    Compose { room: model.Id<model.Room> }
+    /// Here they are, all of them with the server. They stay in the composer until the post is open.
+    Composed { room: model.Id<model.Room>, text: str, files: Vec<model.Id<model.File>> }
     /// The person took the call of this room outside of the page, on a notice of the system.
     Answer(model.Id<model.Room>)
     /// Another room is on the screen.

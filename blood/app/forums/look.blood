@@ -1,0 +1,52 @@
+namespace app.forums
+
+const ROW: kit.Style = kit.Style { row: true, w: .Fill, pad: kit.all(12), gap: 16, align: .Start, radius: .Lg, line: .Line, bg: .Panel, ink: .Text, hover: kit.OVER, pressed: kit.DOWN }
+
+pub fn looks() -> Vec<kit.Look> { [
+    kit.Look { name: "forum", is: kit.Style { w: .Fill, h: .Fill } }
+    kit.Look { name: "forum-top", is: kit.Style { w: .Fill, pad: kit.Pad { t: 12, r: 16, b: 8, l: 16 }, gap: 12 } }
+    kit.Look { name: "forum-tools", is: kit.Style { row: true, w: .Fill, gap: 8, align: .Center } }
+    kit.Look { name: "forum-chips", is: kit.Style { row: true, wrap: true, w: .Fill, gap: 8 } }
+    // A dialog has the colour of the chips.
+    kit.Look { name: "forum-chips-in", is: kit.Style { w: .Fill, pad: kit.all(8), radius: .Md, bg: .Bg } }
+    kit.Look { name: "forum-guide", is: kit.Style { w: .Fill, max_h: 240, pad: kit.all(12), gap: 4, radius: .Lg, line: .Line, text: .Read, reads: true, scroll: true } }
+    kit.Look { name: "forum-bones", is: kit.Style { w: .Fill, h: .Fill, pad: kit.all(16) } }
+    kit.Look { name: "forum-feed", is: kit.Style { w: .Fill, h: .Fill, pad: kit.Pad { b: 16 }, scroll: true } }
+    kit.Look { name: "forum-end", is: kit.Style { w: .Fill, pad: kit.all(16), gap: 8, align: .Center } }
+    kit.Look { name: "forum-tiles-row", is: kit.Style { row: true, w: .Fill, pad: kit.sides(16, 6), gap: 12, align: .Start } }
+    kit.Look { name: "forum-write", is: kit.Style { w: .Fill, h: .Fill, pad: kit.all(16), scroll: true, align: .Center } }
+    kit.Look { name: "forum-form", is: kit.Style { w: .Fill, max_w: 720, gap: 16 } }
+    kit.Look { name: "forum-text", is: kit.Style { w: .Fill, gap: 4 } }
+    kit.Look { name: "forum-publish", is: kit.Style { row: true, w: .Fill, justify: .End } }
+
+    kit.Look { name: "post-item", is: kit.Style { w: .Fill, pad: kit.sides(16, 4) } }
+    kit.Look { name: "post-row", is: ROW }
+    kit.Look { name: "post-row-new", is: kit.Style { line: .AccentText, ..ROW } }
+    kit.Look { name: "post-words", is: kit.Style { w: .Fill, gap: 6 } }
+    kit.Look { name: "post-head", is: kit.Style { row: true, w: .Fill, gap: 8, align: .Center } }
+    kit.Look { name: "post-title", is: kit.Style { w: .Fill, text: .Head, ink: .Text, cut: true } }
+    kit.Look { name: "post-text", is: kit.Style { w: .Fill, text: .Body, ink: .Muted, cut: true } }
+    kit.Look { name: "post-tags", is: kit.Style { row: true, wrap: true, w: .Fill, gap: 4 } }
+    kit.Look { name: "post-by", is: kit.Style { row: true, wrap: true, w: .Fill, gap: 6, align: .Center, ink: .Muted } }
+    kit.Look { name: "post-author", is: kit.Style { max_w: 200, pad: kit.Pad { r: 8 }, text: .Small, strong: true, ink: .Text, cut: true } }
+    kit.Look { name: "post-fact", is: kit.Style { row: true, gap: 6, align: .Center, ink: .Muted } }
+    kit.Look { name: "post-small", is: kit.Style { pad: kit.Pad { r: 8 }, text: .Small, ink: .Muted } }
+    kit.Look { name: "post-picture", is: kit.Style { radius: .Md, bg: .Field, ink: .Muted, gap: 8, align: .Center, justify: .Center } }
+    kit.Look { name: "post-image", is: kit.Style { radius: .Md } }
+    kit.Look { name: "post-file", is: kit.Style { w: .Fill, pad: kit.sides(12, 0), text: .Small, center: true, cut: true } }
+    kit.Look { name: "post-more", is: kit.Style { row: true, h: .Px(24), pad: kit.sides(8, 0), align: .Center, radius: .Md, bg: .Raised, ink: .Text, text: .Small, strong: true, pin: .BottomEnd } }
+    kit.Look { name: "post-plays", is: kit.Style { row: true, w: .Px(28), h: .Px(28), align: .Center, justify: .Center, radius: .Full, bg: .Raised, ink: .Text, pin: .Middle } }
+    kit.Look { name: "post-tile-item", is: kit.Style {} }
+    kit.Look { name: "post-tile", is: kit.Style { w: .Fill, gap: 4, radius: .Lg, ink: .Text, hover: kit.OVER, pressed: kit.DOWN } }
+    kit.Look { name: "post-tile-head", is: kit.Style { row: true, w: .Fill, h: .Px(28), pad: kit.sides(4, 0), gap: 6, align: .Center, ink: .Muted } }
+    kit.Look { name: "post-tile-title", is: kit.Style { w: .Fill, text: .Label, ink: .Text, cut: true } }
+    kit.Look { name: "post-stage", is: kit.Style { w: .Fill, pad: kit.sides(16, 8), gap: 4, align: .Center } }
+    kit.Look { name: "post-turns", is: kit.Style { row: true, gap: 8, align: .Center } }
+
+    kit.Look { name: "tags", is: kit.Style { w: .Fill, radius: .Md, line: .Line } }
+    kit.Look { name: "tags-row", is: kit.Style { row: true, w: .Fill, min_h: 44, pad: kit.sides(12, 4), gap: 8, align: .Center } }
+    kit.Look { name: "tags-emoji", is: kit.Style { row: true, w: .Px(28), justify: .Center, text: .Head } }
+    kit.Look { name: "tags-name", is: kit.Style { w: .Fill, text: .Body, ink: .Text, cut: true } }
+    kit.Look { name: "tags-add", is: kit.Style { row: true, w: .Fill } }
+    kit.Look { name: "tags-pick", is: kit.Style { row: true, w: .Fill, gap: 8, align: .Center } }
+] }

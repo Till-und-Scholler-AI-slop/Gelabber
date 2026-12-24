@@ -365,7 +365,7 @@ fn draw_steps(c: app.base.Core, of: Spot, mut b: view.Build<Msg>) {
 /// One channel. Everything that a row shows about it stands here.
 fn draw_room(c: app.base.Core, r: model.Room, of: Spot, manage: bool, mut b: view.Build<Msg>) {
     let voice = r.kind is .Voice
-    let here = c.room == .Some(r.id)
+    let here = c.room == .Some(r.id) || c.room is .Some(id) && c.post(id) is .Some(p) && p.forum == r.id
     let name = c.room_name(r)
     let pinned = of is .Pin(_)
     let moves = manage || pinned
@@ -419,7 +419,7 @@ fn room_menu(c: app.base.Core, r: model.Room, of: Spot, manage: bool, mut b: vie
     if !manage { return }
     kit.menu_line(mut b)
     kit.menu_item(mut b, "edit", c.t(lang.rooms.EDIT), false, Msg.List(.Settings(r.id)))
-    kit.menu_item(mut b, "copy", c.t(lang.rooms.DUPLICATE), false, Msg.New(.NewRoom { kind: r.kind, parent: r.parent, from: .Some(r.id) }))
+    kit.menu_item(mut b, "copy", c.t(lang.rooms.DUPLICATE), false, Msg.New(.NewRoom { kind: r.kind, parent: r.parent, from: .Some(r.id), gallery: r.gallery }))
     if !(of is .Pin(_)) { draw_steps(c, of, mut b) }
     let server = r.server ?? model.Id<model.Server> { n: 0 }
     let categories = c.categories(server)

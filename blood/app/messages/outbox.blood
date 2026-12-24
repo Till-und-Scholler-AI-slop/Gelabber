@@ -34,6 +34,7 @@ fn converted(c: app.base.Core, text: str) -> str {
 
 /// `sure` answers the question about `@everyone`.
 fn send(mut s: State, room: model.Id<model.Room>, sure: bool, mut c: app.base.Core) {
+    if c.is_forum(room) { return compose(mut s, room, sure, mut c) }
     if !ready(s, room) || !may_write(c, room) { return }
     let now = s.drafts.lookup(room) ?? Draft {}
     let files = app.files.pile(s.files, room)
@@ -69,6 +70,29 @@ fn send(mut s: State, room: model.Id<model.Room>, sure: bool, mut c: app.base.Co
             if c.room == .Some(room) { to_newest(mut s, mut c) }
         }
     }
+}
+
+/// Gives the text and the files of a new post to `app.forums`, as soon as every file is there.
+fn compose(mut s: State, room: model.Id<model.Room>, sure: bool, mut c: app.base.Core) {
+    if app.files.broken(app.files.pile(s.files, room)) || !may_write(c, room) { return }
+    let words = converted(c, (s.drafts.lookup(room) ?? Draft {}).text.source())
+    if !sure {
+        s.calling = crowd_of(c, room, words)
+        if s.calling.is_some() { return }
+    }
+    s.offers = false
+    app.files.renew(mut s.files, room, mut c)
+    let waits = app.files.busy(app.files.pile(s.files, room))
+    let wrong: Option<model.Refusal> = if kit.count(words) > model.MESSAGE_TEXT_MOST { .Some(.Bad { field: .Text, why: .Long }) } else { .None }
+    let d = s.drafts.remove(room) ?? Draft {}
+    d.waits = waits && wrong.is_none()
+    d.wrong = wrong.clone()
+    if !d.is_empty() || wrong.is_some() { s.drafts.insert(room, move d) }
+    if waits || wrong.is_some() { return }
+    // What was said about the files has to reach the server before the post does.
+    let files = app.files.take(mut s.files, room, mut c)
+    app.files.give_back(mut s.files, room, files)
+    c.news.push(.Composed { room, text: words.trim().clone(), files: files.map({ f => f.id }) })
 }
 
 /// Sends the messages whose last file has arrived. One whose file failed waits for the person again.

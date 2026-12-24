@@ -44,6 +44,8 @@ pub const DELETE_CATEGORY_TEXT: lang.Text = lang.Text { de: "Ihre Kanäle bleibe
 pub const SAME_NAME: lang.Text = lang.Text { de: "Es gibt schon einen Kanal mit diesem Namen.", en: "There already is a channel with this name." }
 pub const TEXT_HINT: lang.Text = lang.Text { de: "Nachrichten, Bilder und Dateien", en: "Messages, pictures and files" }
 pub const VOICE_HINT: lang.Text = lang.Text { de: "Miteinander sprechen, mit Kamera und Bildschirm", en: "Talk to each other, with camera and screen" }
+pub const FORUM_HINT: lang.Text = lang.Text { de: "Beiträge mit Titel, Tags und eigenen Antworten", en: "Posts with a title, tags and replies of their own" }
+pub const MEDIA_HINT: lang.Text = lang.Text { de: "Bilder und Videos als Raster", en: "Pictures and videos in a grid" }
 
 pub const GENERAL: lang.Text = lang.Text { de: "Allgemein", en: "General" }
 pub const NAME: lang.Text = lang.Text { de: "Name", en: "Name" }

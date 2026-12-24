@@ -2,7 +2,10 @@
 namespace app.base
 
 /// The name to show. One that a new server came with is in the reader's language.
-pub fn Core.room_name(c: Core, r: model.Room) -> str { match r.starter { .Some(s) => lang.layouts.starter(c.language, s), .None => r.name.clone() } }
+pub fn Core.room_name(c: Core, r: model.Room) -> str {
+    if r.starter is .Some(s) { return lang.layouts.starter(c.language, s) }
+    match c.post(r.id) { .Some(p) => c.post_title(p), .None => r.name.clone() }
+}
 
 /// What stands in one row of the channel list, in the order of the server: the channels of a category,
 /// or without one the voice channels or all others.

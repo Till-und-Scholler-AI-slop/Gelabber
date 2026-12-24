@@ -146,6 +146,24 @@ everywhere(it => {
     assert.ok((await place(page)).end < 2)
   })
 
+  it('a list of posts keeps its place when the guidelines open above it or a post moves up, and shows at its top what is new', { height: 420 }, async page => {
+    await scene(page, 'forum')
+    const post = page.getByRole('button', { name: /^Welcher Weg/ }), below = () => post.evaluate(e => e.getBoundingClientRect().top - e.closest('[role=feed]').getBoundingClientRect().top)
+    await control(page, 'Richtlinien').click()
+    assert.equal((await place(page)).top, 0)
+    await control(page, 'Richtlinien').click()
+    await list(page).evaluate(f => { f.scrollTop = 160 })
+    const was = await below()
+    await control(page, 'Richtlinien').click()
+    assert.ok(Math.abs(await below() - was) < 2)
+    await control(page, 'Richtlinien').click()
+    await list(page).evaluate(f => { f.scrollTop = 0 })
+    await other(page, 'Doch, seit gestern.')
+    const first = page.getByRole('button', { name: /^Brauchen wir einen Parkschein/ })
+    assert.equal((await place(page)).top, 0)
+    assert.ok((await first.boundingBox()).y < (await post.boundingBox()).y)
+  })
+
   it('scrolling up loads the whole history, and no row jumps', {}, async page => {
     await scene(page, 'talk-old')
     await list(page).hover()
