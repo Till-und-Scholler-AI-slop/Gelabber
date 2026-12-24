@@ -129,6 +129,8 @@ pub struct Here {
     coded: CallCoded = CallCoded {}
     /// The last measurement, `.None` before the first and while the connection is broken.
     health: Option<model.Call.Health> = .None
+    /// What each picture is now, while somebody reads it.
+    flows: Option<Vec<model.Call.Flow>> = .None
 }
 
 pub fn Calls.at(c: Calls, room: model.Id<model.Room>) -> Option<model.Call> {
@@ -241,6 +243,7 @@ fn Calls.hear(mut c: Calls, t: CallTold) {
         .Broken => {
             h.reach = .Broken
             h.health = .None
+            h.flows = .None
             h.loud = false
             for p in mut h.people { p.speaks = false }
         }
@@ -256,7 +259,10 @@ fn Calls.hear(mut c: Calls, t: CallTold) {
         .Blocked { on } => h.blocked = on
         .Coded { coded } => h.coded = coded
         .Health { health } => h.health = .Some(health.clone())
-        .Ended { .. } | .Devices { .. } | .Gauge { .. } | .NeedsTicket | .Returned | .Camera { .. } | .Live { .. } | .Cameras { .. } | .Screens { .. } | .Seen { .. } => {}
+        .Pictures { flows } => h.flows = .Some(flows.clone())
+        // The numbers of an old Live are not those of the next.
+        .Live { shows, .. } => { if shows is .None { h.flows = .None } }
+        .Ended { .. } | .Devices { .. } | .Gauge { .. } | .NeedsTicket | .Returned | .Camera { .. } | .Cameras { .. } | .Screens { .. } | .Seen { .. } => {}
     }
     c.here = .Some(move h)
 }
