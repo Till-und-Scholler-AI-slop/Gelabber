@@ -50,11 +50,11 @@ fn feed(s: State, c: app.base.Core, room: model.Room, h: app.base.History, mut b
     }
 }
 
-/// Row 0 says where the room begins, or that older messages are coming. Then come the messages, and
-/// last the ones that wait.
 fn feed_key(room: model.Id<model.Room>) -> u64 { view.mix(room.n.to_u64(), 3) | 1 }
 fn message_key(id: model.Id<model.Message>) -> u64 { view.mix(id.n.to_u64(), 5) | 1 }
 
+/// Row 0 says where the room begins, or that older messages are coming. Then come the messages, and
+/// last the ones that wait.
 fn row_key(h: app.base.History, waiting: Vec<Outgoing>, i: u64) -> u64 {
     let n = h.rows.len()
     if i == 0 { 1 } else if i <= n { message_key(h.rows[i - 1].message.id) } else { view.key_of(waiting[i - n - 1].key) }

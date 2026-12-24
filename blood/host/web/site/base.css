@@ -114,6 +114,8 @@ button[aria-busy=true]::before { content: ""; width: 16px; height: 16px; border-
 @media (pointer: coarse) {
   /* `#_` only lifts these rules over the looks. */
   :is(button, label, #_) { min-height: 44px }
+  :is(.tabs, #_) { height: 44px }
+  :is(.tab-words, #_) { height: 42px }
   :is(.chip-x, .chip-choice, #_) { min-height: 32px }
   input[type=range] { height: 44px !important }
   :is(.icon-button, .icon-button-sm, .icon-button-main, #_) { min-width: 44px }

@@ -187,7 +187,10 @@ fn Core.show(mut c: Core, room: Option<model.Id<model.Room>>) {
     c.line = .None
     if room is .Some(id) {
         if c.room_at(id) is .Some(r) && r.server is .Some(s) { c.save("room.${s.n}", "${id.n}") }
-        if c.unread.get_view(id) is .Some(u) { c.line = .Some(u.upto) }
+        if c.unread.get_view(id) is .Some(u) {
+            c.line = .Some(u.upto)
+            if c.aim.is_none() { c.aim = .Some(.After { room: id, id: u.upto }) }
+        }
         c.news.push(.Opened(id))
     }
 }
@@ -211,6 +214,22 @@ pub fn Core.open_room(mut c: Core, id: model.Id<model.Room>) {
 }
 
 const WHO: str = "who"
+
+/// Shows one message with those around it. On a small screen the pane with the list it came from makes
+/// room, and going back leads there again.
+pub fn Core.open_message(mut c: Core, room: model.Id<model.Room>, id: model.Id<model.Message>) {
+    c.aim = .Some(.At { room, id })
+    if !(c.shape is .Wide) && c.side.is_some() { c.travel(Address { place: c.place.clone() }, .Step) }
+    if c.room == .Some(room) && !c.place.is_settings() { c.news.push(.Aimed) } else { c.open_room(room) }
+}
+
+/// Shows the first message that was new when the room was opened, or that came since.
+pub fn Core.open_new(mut c: Core) {
+    let .Some(room) = c.room else { return }
+    let .Some(id) = c.line else { return }
+    c.aim = .Some(.After { room, id })
+    c.news.push(.Aimed)
+}
 
 fn Core.kept_side(c: Core, p: Place) -> Option<Side> {
     let kind = p.kind()

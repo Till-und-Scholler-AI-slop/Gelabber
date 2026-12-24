@@ -163,6 +163,8 @@ pub enum Message.Part {
     After(Id<Message>)
     /// The message with those around it.
     Around(Id<Message>)
+    /// The same around a place in the conversation, whether or not a message is there.
+    At(Id<Message>)
 }
 
 @derive(Eq, Show, std.Json)

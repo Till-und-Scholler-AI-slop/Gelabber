@@ -89,6 +89,7 @@ fn Env.enter(up: Env, n: view.Node, s: kit.Style) -> Env {
         e.over = .None
     }
     if n.kind is .Button | .FilePick | .Menu | .Tab { e.line = true }
+    // A paragraph wraps in a button too, such as a message in a list of hits.
     if n.kind is .Switch | .Check | .Radio | .Para | .Heading { e.line = false }
     if s.center { e.center = true }
     if s.cut { e.cut = true }
@@ -393,7 +394,7 @@ fn Flow.pins(mut f: Flow, n: view.Node, e: Env, w: f32, h: f32) needs { TextHost
     for k in n.kids {
         let s = f.style(k)
         if s.pin is .No || k.kind.is_layer() { continue }
-        let kw = std.num.min<f32>(f.wide(k, e), w)
+        let kw = if s.w is .Fill { w } else { std.num.min<f32>(f.wide(k, e), w) }
         let kh = f.place(k, e, kw, -1.0)
         let (x, y): (f32, f32) = match s.pin {
             .TopEnd => (w - kw, 0.0)

@@ -150,5 +150,6 @@ test "a new direct message counts on its row and on the tile above the servers, 
     assert before && p.has("Direktnachrichten, 3 warten")
     assert p.has("Mira Lang, 1 ungelesene Benachrichtigung")
     p.press("Mira Lang, 1 ungelesene Benachrichtigung")
+    sight(mut p, true, true)
     assert p.has("Mira Lang") && p.has("Direktnachrichten, 2 warten")
 }

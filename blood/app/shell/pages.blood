@@ -68,8 +68,10 @@ fn conversation(s: State, mut b: view.Build<Msg>) {
     }
     line(mut b)
     notices(s, mut b)
-    b.part({ move x => Msg.Notify(move x) }) { mut b => app.notify.draw_bar(c, mut b) }
-    b.part({ move x => Msg.Messages(move x) }) { mut b => app.messages.draw(s.messages, c, mut b) }
+    b.el(.Col, "talk-frame") { mut b =>
+        b.part({ move x => Msg.Messages(move x) }) { mut b => app.messages.draw(s.messages, c, mut b) }
+        b.part({ move x => Msg.Notify(move x) }) { mut b => app.notify.draw_bar(c, mut b) }
+    }
     let closed = false
     b.part({ move x => Msg.Talks(move x) }) { mut b =>
         app.talks.draw_above(c, id, mut b)
@@ -94,6 +96,7 @@ fn official(s: State, mut b: view.Build<Msg>) {
 
 /// The buttons in the header of a conversation, from left to right. Each opens or closes a side pane.
 fn room_tools(s: State, mut b: view.Build<Msg>) {
+    b.part({ move x => Msg.Notify(move x) }) { mut b => app.notify.draw_inbox_button(s.core, mut b) }
     b.part({ move x => Msg.Servers(move x) }) { mut b => app.servers.draw_people_button(s.core, mut b) }
     b.part({ move x => Msg.Talks(move x) }) { mut b => app.talks.draw_tools(s.core, mut b) }
 }
@@ -130,6 +133,7 @@ fn side_body(s: State, mut b: view.Build<Msg>) {
         .Members if c.server.is_none() => b.part({ move x => Msg.Talks(move x) }) { mut b => app.talks.draw_members(c, mut b) }
         .Members => b.part({ move x => Msg.Servers(move x) }) { mut b => app.servers.draw_people(c, mut b) }
         .Profile(id) => b.part({ move x => Msg.People(move x) }) { mut b => app.people.draw_profile(s.people, c, id, mut b) }
+        .Inbox => b.part({ move x => Msg.Notify(move x) }) { mut b => app.notify.draw_inbox(s.notify, c, mut b) }
         _ => b.el(.Col, "state") { mut b => kit.message(mut b, "info", c.t(lang.shell.MISSING), c.t(lang.shell.MISSING_TEXT)) }
     }
 }

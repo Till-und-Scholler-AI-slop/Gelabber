@@ -408,10 +408,11 @@ export async function start(root, wasm, { carry = {}, begin = {} } = {}) {
     const held = new Map(feeds().map(f => [f, anchor(f)])), was = before()
     if (n > 1) apply(take((p, size) => x.app_patch(handle, p, size)))
     for (const f of feeds()) { hold(f, held.get(f)); away(f); ask(f) }
-    sight()
     refocus(was)
     const fx = JSON.parse(text.decode(take((p, size) => x.app_effects(handle, p, size))))
     for (const f of fx) { const [name] = typeof f === 'string' ? [f] : Object.keys(f); effects[name](f[name] ?? {}) }
+    // Only now the lists stand where the client wants them.
+    sight()
   }
   const here = () => location.pathname + location.search + location.hash
   const tell = message => turn(() => { const [p, n] = put(JSON.stringify(message)); return x.app_input(handle, Date.now(), p, n) })
@@ -499,12 +500,15 @@ export async function start(root, wasm, { carry = {}, begin = {} } = {}) {
     Focus({ node }) { const el = nodes[node]; if (usable(el)) { el.focus(); el.scrollIntoView({ block: 'nearest' }) } },
     Near({ node }) { nodes[node]?.scrollIntoView({ block: 'nearest' }) },
     Visit({ href }) { window.open(href, '_blank', 'noopener') },
-    Sight({ node }) {
+    Sight({ node, still }) {
       const el = nodes[node]
       if (!el?.isConnected) return
       const f = el.closest('[role=feed]')
       if (f) f._stay = false
       el.scrollIntoView({ block: f ? 'center' : 'start' })
+      // What the client believes about the end of the list is open again.
+      if (f) { seen.newest = undefined; scrolled(f) }
+      if (still) return
       const goal = el.matches(FOCUSABLE) ? el : el.querySelector('article') ?? el.querySelector('h2')
       if (goal) { goal.tabIndex = goal.tabIndex < 0 ? -1 : 0; goal.focus({ preventScroll: true }) }
       el.classList.remove('seen'); void el.offsetWidth; el.classList.add('seen')
