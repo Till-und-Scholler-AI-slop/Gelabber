@@ -105,7 +105,10 @@ pub struct Fake {
     drawings: Vec<model.Drawing> = []
     priv erased: Vec<model.Drawing> = []
     board_full: bool = false
-    priv called: Option<model.Message.Calls> = .None
+    /// Whom the next message calls, if not those it names.
+    called: Option<model.Message.Calls> = .None
+    /// What the server remarks about the next message of the client.
+    remark: Option<model.Message.Notice> = .None
     /// What lies at an address: files that somebody reads.
     bodies: Map<str, str> = Map.new()
     /// The devices of the machine.
@@ -325,14 +328,27 @@ pub fn Fake.pin(mut f: Fake, who: model.Id<model.User>, id: model.Id<model.Messa
 pub fn Fake.edit(mut f: Fake, id: model.Id<model.Message>, text: str) {
     let now = f.now_ms
     let hit: Option<model.Message> = .None
+    let named = mark.parse(text).mentions().people
+    let new = false
     for m in mut f.messages {
         if m.id == id {
             m.text = text.clone()
+            if f.me is .Some(me) && m.author != me && named.contains(me) {
+                let calls = m.calls.clone() ?? model.Message.Calls {}
+                if !calls.people.contains(me) {
+                    calls.people.push(me)
+                    m.calls = .Some(move calls)
+                    new = true
+                }
+            }
             m.edited_ms = .Some(now)
             hit = .Some(m.clone())
         }
     }
-    if hit is .Some(m) { f.tell(.Message(.Edited(m.clone()))) }
+    if hit is .Some(m) {
+        f.tell(.Message(.Edited(m.clone())))
+        if new { f.tell(.Message(.Named(m.clone()))) }
+    }
 }
 
 pub fn Fake.delete(mut f: Fake, id: model.Id<model.Message>) -> bool {
@@ -628,7 +644,7 @@ fn Fake.act(mut f: Fake, c: model.Command) -> model.Reply fails { model.Refusal 
             let clean = model.Message.clean(text, files.len())?
             let with: Vec<model.File> = []
             for id in files { for x in f.files { if x.id == id { with.push(x.clone()) } } }
-            .Message(.Sent { message: f.post_answer(me, room, move clean, move with, key, answers), notice: .None })
+            .Message(.Sent { message: f.post_answer(me, room, move clean, move with, key, answers), notice: std.mem.replace(mut f.remark, .None) })
         }
         .Message(.Edit { id, text, files }) => {
             let .Some(old) = f.message(id) else { fail .Missing }

@@ -123,7 +123,8 @@ priv fn is_apple(endpoint: str) -> bool { push.origin(endpoint, ["push.apple.com
 pub fn next(mut w: srv.live.World) -> bool needs { sql.Db, std.sys.Clock } fails { sql.Error } {
     let .Some(news) = w.pushes.news.try_remove(0) else { return false }
     match move news {
-        .Said(m) => said(mut w, m)?
+        .Said(m) => said(mut w, m, .None)?
+        .Named { to, message } => said(mut w, message, .Some(to))?
         .Gone { room, message } => gone(mut w, room, message)?
         .Read { user, room, upto } => read(mut w, user, room, upto)?
         .Reacted { to, room, message, emoji, by, others } => reacted(mut w, to, room, message, emoji, by, others)?
@@ -136,7 +137,8 @@ pub fn next(mut w: srv.live.World) -> bool needs { sql.Db, std.sys.Clock } fails
     true
 }
 
-priv fn said(mut w: srv.live.World, m: model.Message) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+/// With `only` an edit calls these people for the first time, and nobody else hears of it.
+priv fn said(mut w: srv.live.World, m: model.Message, only: Option<Vec<model.Id<model.User>>>) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
     let .Some(room) = w.rooms.get_cloned(m.room) else { return }
     let crowded = false
     if room.server is .Some(s) && w.servers.get_view(s) is .Some(c) { crowded = c.members.len() > CROWD }
@@ -145,6 +147,7 @@ priv fn said(mut w: srv.live.World, m: model.Message) needs { sql.Db, std.sys.Cl
     let quiet = everyone && (crowded || w.is_limited("push-everyone", "${(room.server ?? model.Id<model.Server> { n: 0 }).n}", EVERYONE))
     let ordinary: Option<bool> = .None
     for user in w.pushes.users.items_view().to_vec() {
+        if only is .Some(ids) && !ids.contains(user) { continue }
         // Of a request only its beginning is told, without a word of what a stranger wrote.
         if w.knock(m.room) is .Some(k) && k.asker != user { continue }
         if user == m.author || w.is_busy(user) || w.blocks(user, m.author) || !srv.live.reads(w, user, m.room, m.made_ms) { continue }
@@ -159,6 +162,7 @@ priv fn said(mut w: srv.live.World, m: model.Message) needs { sql.Db, std.sys.Cl
         }
         if !rule.announces(called) { continue }
         if !called {
+            if only.is_some() { continue }
             if windows.any({ x => x.front }) || crowded && !srv.notify.chose_all(user, room)? { continue }
             if ordinary is .None { ordinary = .Some(!w.is_limited("push-ordinary", "${m.room.n}", ORDINARY)) }
             if ordinary == .Some(false) { continue }

@@ -304,7 +304,7 @@ pub fn Core.new(b: Begin) -> Core {
     c.mark = at.mark.clone()
     c.point(at.mark, .None)
     if at.message is .Some(id) && at.place.room() is .Some(room) { c.aim = .Some(.At { room, id }) }
-    c.language = if b.language.starts_with("de") { .German } else { .English }
+    c.language = if b.language.is_empty() || b.language.starts_with("de") { .German } else { .English }
     if c.kept("language") is .Some(l) { c.language = if l == "de" { .German } else { .English } }
     c
 }
@@ -845,7 +845,7 @@ fn Core.apply_join(mut c: Core, e: model.Join.Event) {
 fn Core.apply_message(mut c: Core, e: model.Message.Event) {
     match e { .New { message, .. } => c.note_last(message, true), .Edited(message) => c.note_last(message, false), _ => {} }
     let room = match e {
-        .New { message, .. } | .Edited(message) => message.room
+        .New { message, .. } | .Edited(message) | .Named(message) => message.room
         .Deleted { room, .. } | .Cards { room, .. } | .Reacted { room, .. } | .ReactionCleared { room, .. } | .Pinned { room, .. } | .Unpinned { room, .. } | .Typing { room, .. } => room
         .PinsSeen(room) => room
         .Likes(t) => {
@@ -892,7 +892,7 @@ fn Core.apply_message(mut c: Core, e: model.Message.Event) {
             }
         }
         .PinsSeen(_) => h.new_pin = false
-        .Typing { .. } | .Likes(_) => {}
+        .Typing { .. } | .Likes(_) | .Named(_) => {}
     }
     c.histories.insert(room, move h)
 }

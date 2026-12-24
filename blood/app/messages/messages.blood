@@ -439,7 +439,7 @@ fn happened(mut s: State, e: model.Message.Event, mut c: app.base.Core) {
         .Reacted { id, emoji, .. } => follow_reactors(s, id, emoji, mut c)
         .ReactionCleared { id, emoji, .. } => follow_reactors(s, id, emoji, mut c)
         .Pinned { room, .. } => { if s.pins is .Some(p) && p.room == room { c.ask(.Message(.Pins { room })) } }
-        .Likes(_) => {}
+        .Likes(_) | .Named(_) => {}
         .Typing { room, user, for_ms, dots } => {
             if user == c.me { return }
             s.writers.retain { w => w.room != room || w.user != user }

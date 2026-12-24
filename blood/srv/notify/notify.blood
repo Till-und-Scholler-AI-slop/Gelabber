@@ -179,12 +179,12 @@ priv fn reacted(mut w: srv.live.World, room: model.Id<model.Room>, id: model.Id<
     let author = m.author
     let .Some(r) = w.rooms.get_cloned(room) else { return }
     let .Some(from) = w.people.get_cloned(by) else { return }
-    if author == by || !srv.live.reads(w, author, room, m.made_ms) { return }
+    if author == by || w.blocks(author, by) || !srv.live.reads(w, author, room, m.made_ms) { return }
     let wants = prefs(author)?.reactions
     if wants is .Off || wants is .Direct && r.server.is_some() { return }
     if !rule_of(author, r)?.announces(true) { return }
     if w.is_limited("reaction-notice", "${id.n}", REACTED) { return }
-    let others = sql"SELECT count(DISTINCT user) FROM reactions WHERE room = $room AND message = $id AND user <> $author AND user <> $by".scalar_opt<i64>()? ?? 0
+    let others = sql"SELECT count(DISTINCT user) FROM reactions WHERE room = $room AND message = $id AND user <> $author AND user <> $by AND user NOT IN (SELECT blocked FROM blocks WHERE user = $author)".scalar_opt<i64>()? ?? 0
     w.tell(.User(author), .Notify(.Reacted { room, message: id, emoji: emoji.clone(), by: from, others }))
 }
 

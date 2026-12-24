@@ -38,6 +38,9 @@ pub fn draw_profile(s: State, c: app.base.Core, id: model.Id<model.User>, mut b:
 /// What a card is drawn from: what the server told, or what somebody is typing.
 struct Face { user: model.User, name: str, picture: str, profile: Option<model.Profile>, card: Option<model.Profile.Card> = .None, server: Option<model.Id<model.Server>> = .None }
 
+/// The picture that moves if it can, or its first moment for whoever wants no motion.
+fn whole(c: app.base.Core, id: model.Id<model.User>) -> str { c.picture(id, c.at_rest()) }
+
 /// The card of a person, 320 wide.
 pub fn draw_card(s: State, c: app.base.Core, id: model.Id<model.User>, mut b: view.Build<Msg>) {
     let name = c.person(id)
@@ -47,7 +50,7 @@ pub fn draw_card(s: State, c: app.base.Core, id: model.Id<model.User>, mut b: vi
     let server: Option<model.Id<model.Server>> = if kept is .Some(k) && k.server == c.server { c.server } else { .None }
     let profile: Option<model.Profile> = match card { .Some(x) => with_here(x.profile.clone(), if server.is_some() { x.here.clone() } else { .None }), .None => .None }
     b.el(.Col, "about-card") { mut b =>
-        top(c, Face { user: user.clone(), name: name.clone(), picture: c.picture(id, false), profile: profile.clone(), card: card.clone(), server }, true, mut b)
+        top(c, Face { user: user.clone(), name: name.clone(), picture: whole(c, id), profile: profile.clone(), card: card.clone(), server }, true, mut b)
         if id == c.me { return kit.button(mut b, kit.Button { label: c.t(lang.people.SET_STATUS), wide: true, icon: "edit" }, open_status(c)) }
         if user.bot || user.username.is_empty() || !(user.state is .Here) { return }
         b.el(.Row, "friends-buttons") { mut b =>
@@ -194,7 +197,7 @@ fn common(c: app.base.Core, x: model.Profile.Card, mut b: view.Build<Msg>) {
 /// The picture of a card over everything else.
 fn draw_large(c: app.base.Core, id: model.Id<model.User>, mut b: view.Build<Msg>) {
     kit.dialog(mut b, c.shape is .Phone, c.person(id), Msg.Unlarge) { mut b =>
-        b.leaf(view.Node { kind: .Image, look: "card-large", href: c.picture(id, false), label: lang.profile.picture_of(c.language, c.person(id)), w: 288, h: 288 })
+        b.leaf(view.Node { kind: .Image, look: "card-large", href: whole(c, id), label: lang.profile.picture_of(c.language, c.person(id)), w: 288, h: 288 })
         kit.button(mut b, kit.Button { label: c.t(lang.CLOSE), wide: true }, Msg.Unlarge)
     }
 }

@@ -104,8 +104,9 @@ priv fn note_active(mut w: srv.live.World, who: model.Id<model.User>, room: mode
 /// Copies a message into another room, in the name of who forwards it. A copy of a copy names the
 /// first original.
 pub fn forward(mut w: srv.live.World, who: model.Id<model.User>, m: model.Message, room: model.Id<model.Room>, key: str) -> model.Message.Reply needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
-    if m.line.is_some() || m.poll.is_some() { fail .Denied(.Fixed) }
     let .Some(r) = row_at(m.id)? else { fail .Missing }
+    // A message that only its author sees would come out of hiding.
+    if m.line.is_some() || m.poll.is_some() || r.alone { fail .Denied(.Fixed) }
     let from = if r.origin is .Some(message) && r.origin_room is .Some(place) { From { message, room: place, made_ms: r.origin_ms ?? 0 } } else { From { message: m.id, room: m.room, made_ms: m.made_ms } }
     let now = srv.live.now_ms()
     let copy = model.Message { id: w.new_id(), room, author: who, text: m.text.clone(), made_ms: now, forwarded: .Some(.Elsewhere) }
@@ -151,7 +152,21 @@ pub fn change(mut w: srv.live.World, old: model.Message, text: str, keep: Option
     let _ = sql"UPDATE messages SET text = $clean, edited_ms = $now, calls = $calls WHERE id = ${old.id}".exec()?
     let m = model.Message { text: clean, edited_ms: .Some(now), calls: reach.calls, files, ..old.clone() }
     m.cards = cards_of(mut w, m)?
-    w.tell(hearers, .Message(.Edited(move m)))
+    let alone = hearers is .User(_)
+    w.tell(hearers, .Message(.Edited(m.clone())))
+    if !alone { name_new(mut w, old, m) }
+}
+
+/// Whom an edit calls for the first time hears of it as of a new message. In a conversation without a server
+/// everybody has heard of the message already.
+priv fn name_new(mut w: srv.live.World, old: model.Message, m: model.Message) {
+    if w.rooms.get_view(m.room) is .Some(r) && r.server.is_none() { return }
+    let before = called(w, old)
+    let new: Vec<model.Id<model.User>> = []
+    for who in called(w, m) { if !before.contains(who) && srv.live.reads(w, who, m.room, m.made_ms) { new.push(who) } }
+    if new.is_empty() { return }
+    for who in new { w.tell(.User(who), .Message(.Named(m.clone()))) }
+    w.push_named(move new, m)
 }
 
 /// The author of the original, if the message called them for the answer. What it named stays called.

@@ -180,8 +180,10 @@ fn inline<Msg: std.Storable>(mut b: view.Build<Msg>, c: app.base.Core, d: mark.D
         }
         .Person(id) => named(mut b, c.person_path(model.Id<model.User> { n: id }), mark.Names.person(c, model.Id<model.User> { n: id }))
         .Role(id) => {
-            b.enter(view.Node { kind: .Span, look: "mention" })
-            b.run(mark.Names.role(c, model.Id<model.Role> { n: id }))
+            let role = model.Id<model.Role> { n: id }
+            let colour = match c.role_at(role) { .Some(x) => x.colour, .None => 0 }
+            b.enter(view.Node { kind: .Span, look: if colour == 0 { "mention" } else { "mention-$colour" } })
+            b.run(mark.Names.role(c, role))
             b.leave()
         }
         .Room(id) => {
