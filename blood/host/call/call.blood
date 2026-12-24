@@ -446,7 +446,7 @@ fn Gauge.say(mut g: Gauge, e: call.Engine, turn: u64, news: std.sync.Channel<New
 }
 
 /// The orders that concern nothing but the engine.
-fn simple(mut e: call.Engine, what: app.base.CallOrder) needs { std.sys.Clock } {
+pub fn simple(mut e: call.Engine, what: app.base.CallOrder) needs { std.sys.Clock } {
     match what {
         .Talk { down } => e.talk(down, now_us())
         .Chime { cue, percent } => e.chime(call.cue_at(cue, percent))
@@ -458,7 +458,8 @@ fn simple(mut e: call.Engine, what: app.base.CallOrder) needs { std.sys.Clock } 
     }
 }
 
-fn tune(mut e: call.Engine, s: app.base.CallSetup) {
+/// Settings and volumes.
+pub fn tune(mut e: call.Engine, s: app.base.CallSetup) {
     e.tune(s.settings)
     e.volumes(gains(s.voices), gains(s.lives))
 }
@@ -466,7 +467,7 @@ fn tune(mut e: call.Engine, s: app.base.CallSetup) {
 fn gains(all: Vec<app.base.CallVolume>) -> Vec<(i64, f32)> { [(v.user.n, v.percent.to_f32() / 100.0) for v in all] }
 
 /// The devices the person chose, or those the system prefers while a chosen one is not there.
-fn voice(s: app.base.CallSetup) -> media.host.SoundConfig needs { media.host.Devices } {
+pub fn voice(s: app.base.CallSetup) -> media.host.SoundConfig needs { media.host.Devices } {
     let c = media.host.SoundConfig { bare: s.system.bare, all_echo: s.system.all_echo }
     if s.microphone.is_empty() && s.speaker.is_empty() { return c }
     for d in (try media.host.Devices.list()).ok() ?? [] {
@@ -477,7 +478,8 @@ fn voice(s: app.base.CallSetup) -> media.host.SoundConfig needs { media.host.Dev
     c
 }
 
-fn devices() -> app.base.CallDevices needs { media.host.Devices, media.host.Programs } {
+/// All that the system has, in the words of the app.
+pub fn devices() -> app.base.CallDevices needs { media.host.Devices, media.host.Programs } {
     let can = media.host.Devices.sound_can()
     let programs = try media.host.Programs.list()
     let plays = programs is .Ok(_)
@@ -554,7 +556,8 @@ fn Running.pictures(mut c: Running, news: std.sync.Channel<News>, bells: Bells) 
     if fresh { bells.news.ring() }
 }
 
-fn told(e: call.Event) -> app.base.CallTold {
+/// The same in the words of the app.
+pub fn told(e: call.Event) -> app.base.CallTold {
     match e {
         .Joined { seat } => .Joined { seat }
         .Changed { person } => .Changed { person: person.clone() }

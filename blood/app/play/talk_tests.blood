@@ -602,3 +602,10 @@ test "MSG-138 a message that has the focus takes keys, also the one that makes i
     p.key_on("Ich bin dabei", "r")
     assert p.says("Antwort an")
 }
+
+test "an address with the pins shows them at the start" {
+    let s = sample()
+    let path = "/s/${s.sofa.n}/c/${s.plans.n}?side=pins"
+    let p = Play.start(move s.fake, app.base.Begin { path, ..begin_wide() })
+    assert p.says("Nichts angeheftet")
+}

@@ -29,6 +29,8 @@ part sim-b blood --db .blood/sim-b test media/sim/long_tests.blood --seeds 4:4
 part server blood --db .blood/server test --timeout 120 '--timeout=srv.app.no command reads a whole table=600' srv
 part edge blood --db .blood/edge test --timeout 120 $edge
 part client client_part
+# Whole towns of people, a server and their devices.
+part town blood --db .blood/town test --timeout 120 sim
 wait
 bad=0
 for l in .out/all/*.log; do

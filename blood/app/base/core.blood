@@ -605,7 +605,10 @@ fn Core.begin(mut c: Core, move s: model.Start) {
         open.insert(r, History { fresh: false, rows: std.mem.replace(mut h.rows, []) })
     }
     c.histories = move open
-    if c.side.is_none() && c.shape is .Wide { c.side = c.kept_side(c.place) }
+    if c.side.is_none() && c.shape is .Wide && c.kept_side(c.place) is .Some(side) {
+        c.side = .Some(side)
+        c.fx.push(.Go { path: c.address(), replace: true })
+    }
 }
 
 /// What an event changes for all subjects.
@@ -650,7 +653,11 @@ fn Core.apply(mut c: Core, e: model.Event) {
             let _ = c.blocked.remove(id)
             if c.place.server() == .Some(id) || c.server == .Some(id) { c.turn(.Start) }
         }
-        .Server(.Room(r)) => c.put_room(r)
+        .Server(.Room(r)) => {
+            c.put_room(r)
+            // It may be the first channel that this person sees here.
+            if c.place is .Server(id) && r.server == .Some(id) && !(c.shape is .Phone) { c.stand() }
+        }
         .Server(.Confirmed(x)) => c.keep_confirmed(x)
         .Server(.RoomGone(id)) => {
             if c.room == .Some(id) && c.room_at(id) is .Some(r) && c.quits.is_none() { c.fault(lang.shell.room_gone(c.language, r.name)) }
