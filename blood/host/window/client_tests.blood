@@ -153,3 +153,47 @@ test "APP-278 the title bar turns light and dark with the theme the person chose
     c.step(.Press { id: app.play.control(c.app.screen.root, "Dunkel") })
     assert title_bar(c) is .Dark
 }
+
+fn Client.sounds(mut c: Client, move o: app.base.PlayOrder) { c.perform(.Player { order: move o }) }
+
+test "a sound is fetched once with the session, begins where the person wants it by then, and is fetched again after it failed" {
+    let c = start(Kept {}, "abc")
+    c.orders.clear()
+    let play = app.base.PlayOrder.Play { path: "/api/files/7", at_ms: 1000, speaker: "Regal" }
+    c.sounds(play.clone())
+    assert c.sound.is_empty() && c.orders.len() == 1 && c.orders[0] is .Sound { href, token } && href == "/api/files/7" && token == "abc"
+    c.sounds(.Go { at_ms: 3000 })
+    c.news(.Sound { href: "/api/files/7", bytes: .Some([1, 2]) })
+    assert c.sound.len() == 1 && c.sound[0] is .Loaded { path, at_ms, speaker, bytes } && path == "/api/files/7" && at_ms == 3000 && speaker == "Regal" && bytes.len() == 2
+    c.sounds(play.clone())
+    assert c.orders.len() == 1 && c.sound.len() == 2 && c.sound[1] is .Player(.Play { .. })
+    c.hear_sound(.Player(.Failed { path: "/api/files/7" }), app.play.NOW)
+    c.sounds(play.clone())
+    assert c.orders.len() == 2
+    // Whoever stops it before it is here hears nothing later.
+    c.sounds(.End)
+    c.sound.clear()
+    c.news(.Sound { href: "/api/files/7", bytes: .Some([1, 2]) })
+    assert c.sound.is_empty()
+}
+
+test "a recorded file goes to the server from this computer, and is deleted once nobody needs it" {
+    let c = start(Kept {}, "abc")
+    c.orders.clear()
+    let voice = c.name_file("/tmp/downloads/voice-1.ogg", 900)
+    assert voice.mime == "audio/ogg" && voice.name == "voice-1.ogg"
+    c.perform(.Upload { tag: "u", file: voice.file.clone(), path: "/api/files?voice=2000" })
+    assert c.orders.len() == 1 && c.orders[0] is .Upload { from, .. } && from == "/tmp/downloads/voice-1.ogg"
+    c.tasks.clear()
+    c.perform(.Forget { file: voice.file.clone() })
+    assert c.tasks.contains(.Drop { path: "/tmp/downloads/voice-1.ogg" })
+    // One that comes after the person left is not needed at all.
+    c.hear_sound(.Taped { path: "/tmp/downloads/voice-2.ogg", size: 900, ms: 2000 }, app.play.NOW)
+    c.step(.Bell)
+    assert c.tasks.contains(.Drop { path: "/tmp/downloads/voice-2.ogg" })
+    // A file of the person stays.
+    let own = c.name_file("/home/till/voice-1.ogg", 900)
+    c.tasks.clear()
+    c.perform(.Forget { file: own.file.clone() })
+    assert c.tasks.is_empty()
+}

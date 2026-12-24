@@ -114,6 +114,11 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
             let .Some(room) = c.room else { return }
             if s.recording.is_some() { return }
             s.hint = false
+            // The call has the microphone, and everybody in it would listen.
+            if c.calls.here.is_some() {
+                c.say(c.t(lang.media.IN_CALL))
+                return
+            }
             // It would be heard in the recording.
             s.stop(mut c)
             s.recording = .Some(Recording { room })
@@ -171,6 +176,15 @@ fn State.discard(mut s: State, mut c: app.base.Core) {
     if r.file is .Some(f) { c.fx.push(.Forget { file: f.file.clone() }) }
 }
 
+/// A call begins and needs the microphone. What was said until now waits for the person.
+fn State.make_way(mut s: State, mut c: app.base.Core) {
+    let .Some(r) = s.recording else { return }
+    if r.phase is .Opening { s.discard(mut c) } else if r.phase is .Runs {
+        s.recording = .Some(Recording { phase: .Closing, ..r.clone() })
+        c.fx.push(.Recorder { order: .Stop })
+    }
+}
+
 fn State.send(mut s: State, mut c: app.base.Core) {
     let .Some(r) = move std.mem.take(mut s.recording) else { return }
     r.goes = true
@@ -203,6 +217,7 @@ pub fn bars(levels: Vec<u8>) -> str {
 }
 
 pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
+    if c.calls.here.is_some() { s.make_way(mut c) }
     match news {
         .Player(told) => s.told(told)
         .Recorder(told) => s.taped(told, mut c)
@@ -259,7 +274,10 @@ fn State.told(mut s: State, told: app.base.PlayTold) {
 }
 
 fn State.taped(mut s: State, told: app.base.RecordTold, mut c: app.base.Core) {
-    let .Some(r) = move std.mem.take(mut s.recording) else { return }
+    let .Some(r) = move std.mem.take(mut s.recording) else {
+        if told is .Done { file, .. } { c.fx.push(.Forget { file: file.file.clone() }) }
+        return
+    }
     match told {
         .Runs => { if r.phase is .Opening { r.phase = .Runs } }
         .Loud { level } => {

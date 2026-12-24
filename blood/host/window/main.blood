@@ -31,6 +31,7 @@ layer System.Live(window: u64, system: app.base.System, folder: str, program: st
     fn show(path: str) -> bool { host.outside.open_file(path) }
     fn reveal(path: str) { let _ = try ui.desktop.reveal_file(path) }
     fn forget_files() { host.system.empty("$folder/private/loaded") }
+    fn drop(path: str) { let _ = try std.sys.Fs.remove(path) }
     fn open_logs() { if system is .Linux { let _ = host.outside.open_file(folder) } else { let _ = try ui.desktop.reveal_file("$folder/gelabber.log") } }
     fn log(line: str) { note(line) }
     fn start_with(on: bool) -> app.base.AutoStart {
@@ -229,13 +230,15 @@ fn live(move l: Life, bells: Bells, lock: std.os.Fd) needs { Machine, host.call.
     let news: std.sync.Channel<host.net.News> = std.sync.Channel.new(0)
     let call: std.sync.Channel<host.call.Order> = std.sync.Channel.new(0)
     let told: std.sync.Channel<host.call.News> = std.sync.Channel.new(0)
+    let sound: std.sync.Channel<host.player.Order> = std.sync.Channel.new(0)
+    let heard: std.sync.Channel<Heard> = std.sync.Channel.new(0)
     if !start.link.is_empty() { let _ = news.try_send(.Called(.Open { link: start.link.clone() })) }
     bells.news.ring()
     scope {
-        let net = fork { network(at, folder, orders, line, news, call, told, bells) }
+        let net = fork { network(at, folder, orders, line, news, call, told, sound, heard, "$folder/private/loaded", bells) }
         let others = fork { listen("$folder/private", news, bells.news) }
         defer {
-            hang_up(orders, line, call, bells)
+            hang_up(orders, line, call, sound, bells)
             std.tasks.Task.join_ok(move net)
             std.tasks.Task.join_ok(move others)
         }
@@ -243,7 +246,7 @@ fn live(move l: Life, bells: Bells, lock: std.os.Fd) needs { Machine, host.call.
         host.desk.fonts(mut r)
         while true {
             let open = provide { System.Live(r.window_handle(ui.app.MAIN), system, folder, program) } {
-                let open = turn(mut r, mut c, mut a, orders, line, news, call, told, bells)
+                let open = turn(mut r, mut c, mut a, orders, line, news, call, told, sound, heard, bells)
                 if !open { settle(mut c) }
                 open
             }
@@ -267,6 +270,8 @@ fn live(move l: Life, bells: Bells, lock: std.os.Fd) needs { Machine, host.call.
     std.sync.Channel.release(move news)
     std.sync.Channel.release(move call)
     std.sync.Channel.release(move told)
+    std.sync.Channel.release(move sound)
+    std.sync.Channel.release(move heard)
 }
 
 /// Starts this program once more. It outlives the copy that ends.

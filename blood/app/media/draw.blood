@@ -42,7 +42,10 @@ pub fn draw_film(s: State, c: app.base.Core, f: model.File, w: u32, h: u32, mut 
 /// somebody holds it, or letting go of it would be lost.
 pub fn draw_button(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
     let on: Vec<view.On> = if c.coarse { [b.on(.Hold, Msg.Hold), b.on(.Free, Msg.Free { text: "" })] } else { [b.on(.Press, Msg.Record)] }
-    b.enter(view.Node { kind: .Button, look: "icon-button", key: 77, label: c.t(lang.media.RECORD), on })
+    let calls = c.calls.here.is_some()
+    let why: Vec<view.More> = if calls { [.Tip { text: c.t(lang.media.IN_CALL) }] } else { [] }
+    // A finger sees no tooltip, so there the press says why.
+    b.enter(view.Node { kind: .Button, look: "icon-button", key: 77, label: c.t(lang.media.RECORD), flags: if calls && !c.coarse { view.DISABLED } else { 0 }, more: move why, on })
     kit.icon(mut b, "mic", 20)
     b.leave()
 }

@@ -18,6 +18,7 @@ layer Files: System {
     fn show(path: str) -> bool { true }
     fn reveal(path: str) {}
     fn forget_files() {}
+    fn drop(path: str) {}
     fn open_logs() {}
     fn log(line: str) {}
     fn start_with(on: bool) -> app.base.AutoStart { if on { .On } else { .Off } }
