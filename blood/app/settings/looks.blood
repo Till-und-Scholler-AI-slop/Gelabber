@@ -129,7 +129,7 @@ pub fn State.put_on(s: State, mut c: app.base.Core) {
         side: match x.side { .Some(y) => y.colors.clone(), .None => [] }
         stripes: move stripes
         corners: match x.corners { .Clear => "clear", .Soft => "soft", .Terminal => "terminal" }
-        size: drawn(c), dense: match c.kept(DENSE) { .Some("-4") => -4, .Some("4") => 4, _ => 0 }
+        size: drawn(c), read: c.reading(), dense: match c.kept(DENSE) { .Some("-4") => -4, .Some("4") => 4, _ => 0 }
         still: match c.kept(MOTION) { .Some("still") => true, .Some("full") => false, _ => c.system_still }
         icon: icon_of(c)
     }
