@@ -16,6 +16,8 @@ pub const ROOM_NAME: lang.Text = lang.Text { de: "Name des Kanals", en: "Channel
 pub const KIND: lang.Text = lang.Text { de: "Art", en: "Type" }
 pub const TEXT_ROOM: lang.Text = lang.Text { de: "Text", en: "Text" }
 pub const VOICE_ROOM: lang.Text = lang.Text { de: "Sprache", en: "Voice" }
+/// Beside a channel with a message that somebody has started.
+pub const DRAFT: lang.Text = lang.Text { de: "Entwurf", en: "Draft" }
 pub const TEXT_ROOMS: lang.Text = lang.Text { de: "Textkanäle", en: "Text channels" }
 pub const VOICE_ROOMS: lang.Text = lang.Text { de: "Sprachkanäle", en: "Voice channels" }
 pub const MEMBERS: lang.Text = lang.Text { de: "Mitglieder", en: "Members" }

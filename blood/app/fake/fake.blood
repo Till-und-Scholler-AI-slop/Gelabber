@@ -10,6 +10,7 @@ pub struct Fake {
     /// Who holds the cookie of the client's browser.
     me: Option<model.Id<model.User>> = .None
     look: model.Look.Doc = model.Look.Doc {}
+    taste: model.Message.Taste = model.Message.Taste {}
     servers: Vec<model.Server> = []
     members: Vec<model.Server.Members> = []
     boards: Vec<model.Board> = []
@@ -85,6 +86,8 @@ pub struct Fake {
     hold_uploads: bool = false
     /// Every command that changes something is refused with this.
     refuse: Option<model.Refusal> = .None
+    /// Only new texts are refused, with this.
+    refuse_texts: Option<model.Refusal> = .None
     /// Pages of messages do not come.
     refuse_reads: bool = false
     /// What the card for people who are not signed in shows.
@@ -482,7 +485,7 @@ fn Fake.greet(mut f: Fake, after: Option<model.Seen>) {
         for r in f.rooms { if r.server == .Some(f.servers[i].id) { rooms.push(r.clone()) } }
         for m in f.members[i].members { if m.user != me { people.push(f.user(m.user)) } }
     }
-    f.push(.Welcome { session: SESSION.clone(), seq: f.seq, release: f.release.clone(), start: model.Start { look: f.look.clone(),
+    f.push(.Welcome { session: SESSION.clone(), seq: f.seq, release: f.release.clone(), start: model.Start { look: f.look.clone(), taste: f.taste,
         calls: model.Call.Start { calls: f.calls.clone() },
         public: PUBLIC.clone()
         accounts: model.Account.Start { me, people: move people }, servers: model.Server.Start { servers: move mine, rooms: move rooms, boards: move boards, members: move members }, notify: f.notify_start(me)
@@ -501,6 +504,7 @@ fn Fake.obey(mut f: Fake, c: model.Command) -> model.Reply fails { model.Refusal
         _ => ""
     }
     if f.refuse is .Some(r) && !(c is .Message(.Read { .. }) | .Notify(.Seen { .. } | .Window(_))) { fail r.clone() }
+    if f.refuse_texts is .Some(r) && c is .Message(.Send { .. }) { fail r.clone() }
     if f.refuse_reads && c is .Message(.Read { .. }) { fail .Broken }
     if !key.is_empty() && f.keys.lookup(key) is .Some(r) { return r }
     let r = f.act(c)?
@@ -616,6 +620,11 @@ fn Fake.act(mut f: Fake, c: model.Command) -> model.Reply fails { model.Refusal 
             .Message(.Pins { messages: all, people: [] })
         }
         .Message(.Typing { .. }) => .Done
+        .Message(.Like(t)) => {
+            f.taste = t
+            f.tell(.Message(.Likes(t)))
+            .Done
+        }
         .Message(.Crowd { .. }) => .Message(.Crowd(f.crowd))
         .Contact(x) => f.contact_act(me, x)?
         .Operator(x) => f.operate(x)?
