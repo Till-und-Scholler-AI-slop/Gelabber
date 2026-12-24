@@ -123,10 +123,10 @@ test "SRV-182 SRV-183 a timeout has a length, shows at the member and is lifted 
     p.press("Auszeit geben …")
     p.press("10 Minuten")
     p.press("Auszeit geben")
-    assert app.moderation.timeout_of(p.app.s.core, p.sofa(), w.ada) == .Some(p.fake.now_ms + 600_000)
+    assert p.app.s.core.timeout_of(p.sofa(), w.ada) == .Some(p.fake.now_ms + 600_000)
     p.press("Aktionen für Zugfahrerin")
     p.press("Auszeit aufheben")
-    assert app.moderation.timeout_of(p.app.s.core, p.sofa(), w.ada).is_none()
+    assert p.app.s.core.timeout_of(p.sofa(), w.ada).is_none()
 }
 
 test "SRV-122 a moderator resets a nickname without a question" {
@@ -239,12 +239,12 @@ test "SRV-184 a member in a timeout sees until when in place of the composer, an
 
 test "SRV-184 moderators see the timeout of a member, and other members do not" {
     let (p, w) = open_mod("members", 1280, true)
-    assert app.moderation.timeout_of(p.app.s.core, p.sofa(), w.lea).is_some()
+    assert p.app.s.core.timeout_of(p.sofa(), w.lea).is_some()
     let s = sample()
     let v = s.moderation()
     s.fake.me = .Some(s.till)
     let q = Play.start(std.mem.replace(mut s.fake, app.fake.Fake.new(NOW)), begin_wide())
-    assert app.moderation.timeout_of(q.app.s.core, s.sofa, v.lea).is_none()
+    assert q.app.s.core.timeout_of(s.sofa, v.lea).is_none()
 }
 
 test "SRV-064 the composer of a limited channel says who writes there" {
@@ -270,4 +270,29 @@ test "SRV-254 a refused step names its reason and changes nothing" {
     p.press("Spitznamen zurücksetzen")
     assert p.says(lang.refusal(.German, .Denied(.Rank)))
     assert p.app.s.core.person(w.ada) == "Zugfahrerin"
+}
+
+test "SRV-196 SRV-197 SRV-198 every entry of the log is a sentence, and its values are words and not numbers of the program" {
+    let changes: Vec<model.Audit.Change> = [
+        model.Audit.Change { what: .Quality, old: .Count(128_000), new: .Count(256_000) }
+        model.Audit.Change { what: .Limit, old: .Count(0), new: .Count(5) }
+        model.Audit.Change { what: .Colour, old: .None, new: .Colours { first: 0x3b82f6, second: 0 } }
+        model.Audit.Change { what: .AwayAfter, old: .None, new: .Span { ms: 900_000 } }
+        model.Audit.Change { what: .MustAccept, old: .Is(false), new: .Is(true) }
+        model.Audit.Change { what: .Question, old: .None, new: .Long }
+    ]
+    for (l, words, lines) in [
+        ("de", ["Mira Lang hat Till in den Sprachkanal „Sofaecke“ verschoben", "Mira Lang hat Till für alle stummgeschaltet"], ["Tonqualität: 128 kbit/s → 256 kbit/s", "Personenlimit: unbegrenzt → 5", "Farbe: nichts → #3b82f6", "Abwesend nach: nichts → 15 Minuten", "Regeln müssen angenommen werden: aus → an", "Frage an neue Mitglieder geändert"])
+        ("en", ["Mira Lang moved Till to the voice channel “Sofaecke”", "Mira Lang muted Till for everyone"], ["Sound quality: 128 kbit/s → 256 kbit/s", "Limit of people: unlimited → 5", "Colour: nothing → #3b82f6", "Away after: nothing → 15 minutes", "Rules must be accepted: off → on", "Question to new members changed"])
+    ] {
+        let s = sample()
+        for (action, name) in [(model.Audit.Action.VoiceMoved, "Sofaecke"), (.VoiceMuted, ""), (.RoomChanged, "Sofaecke")] {
+            let e = model.Audit { id: model.Id<model.Audit> { n: s.fake.id() }, by: s.mira, action, user: if action == .RoomChanged { .None } else { .Some(s.till) }, name: name.clone(), changes: if action == .RoomChanged { changes.clone() } else { [] } }
+            s.fake.audit.push((s.sofa, e))
+        }
+        let p = Play.start(std.mem.replace(mut s.fake, app.fake.Fake.new(NOW)), app.base.Begin { path: "/s/${s.sofa.n}/settings/audit", language: l.clone(), ..begin_wide() })
+        assert p.app.screen.root.words().split(words[1]).len() == 2
+        for x in words { assert p.says(x) }
+        for x in lines { assert p.says(x) }
+    }
 }

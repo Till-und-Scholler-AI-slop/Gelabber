@@ -309,6 +309,7 @@ fn ask(c: app.base.Core, a: Ask, phone: bool, mut b: view.Build<Msg>) {
     let (title, text, yes, danger): (str, str, str, bool) = match a {
         .Lose { .. } => (c.t(lang.settings.LOSE), c.t(lang.settings.LOSE_TEXT), c.t(lang.settings.LOSE_YES), true)
         .Drop(role) => (lang.roles.drop_title(c.language, name_of(c, .Some(role))), c.t(lang.roles.DROP_TEXT), c.t(lang.DELETE), true)
+        .Flip(f) if !f.on && thrown_out(c, f) > 0 => (lang.roles.cut_title(c.language, c.t(lang.flag(f.flag)), name_of(c, f.role)), lang.roles.cut_text(c.language, thrown_out(c, f)), c.t(lang.roles.SWITCH_OFF), true)
         .Flip(f) => match f.flag {
             .Administrator => (lang.roles.grant_title(c.language, name_of(c, f.role)), c.t(lang.roles.GRANT_TEXT), c.t(lang.roles.GRANT), false)
             .ManageServer => (c.t(lang.roles.OWN), c.t(lang.roles.OWN_TEXT), c.t(lang.roles.SWITCH_OFF), true)

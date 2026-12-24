@@ -13,13 +13,6 @@ pub fn may(c: app.base.Core, server: model.Id<model.Server>, user: model.Id<mode
     user != c.me && done.is_ok()
 }
 
-/// When the timeout of a member ends, for those who may know of it.
-pub fn timeout_of(c: app.base.Core, server: model.Id<model.Server>, user: model.Id<model.User>) -> Option<i64> {
-    let .Some(r) = c.realms.get_view(server) else { return .None }
-    for h in r.holds { if h.user == user && h.timeout_until_ms > c.now_ms { return .Some(h.timeout_until_ms) } }
-    .None
-}
-
 /// Whether the person looking may give or take this role, or change nothing about this member.
 pub fn may_give(c: app.base.Core, server: model.Id<model.Server>, m: model.Member, role: model.Id<model.Role>) -> bool {
     if c.viewed_as.is_some() { return false }
@@ -53,7 +46,7 @@ pub fn person_rows(c: app.base.Core, server: model.Id<model.Server>, user: model
         }
         if m.name.is_some() && may(c, server, user, .ResetName) { kit.menu_row(mut b, kit.Item { icon: "edit", label: c.t(lang.moderation.RESET_NAME) }, .ResetName(user)) }
         if may(c, server, user, .TimeOut) {
-            if timeout_of(c, server, user).is_some() { kit.menu_row(mut b, kit.Item { icon: "clock", label: c.t(lang.moderation.LIFT) }, .LiftTimeout(user)) }
+            if c.timeout_of(server, user).is_some() { kit.menu_row(mut b, kit.Item { icon: "clock", label: c.t(lang.moderation.LIFT) }, .LiftTimeout(user)) }
             kit.menu_row(mut b, kit.Item { icon: "clock", label: "${c.t(lang.moderation.TIME_OUT)} …" }, .Act { deed: .TimeOut, users: [user] })
         }
         if may(c, server, user, .Remove) { kit.menu_row(mut b, kit.Item { icon: "sign-out", label: "${c.t(lang.moderation.REMOVE)} …", danger: true }, .Act { deed: .Remove, users: [user] }) }

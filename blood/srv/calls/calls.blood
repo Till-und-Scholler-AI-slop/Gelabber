@@ -75,17 +75,29 @@ priv fn seats_on(w: srv.live.World, server: model.Id<model.Server>, user: model.
 
 priv fn silence(mut w: srv.live.World, who: srv.live.Actor, server: model.Id<model.Server>, user: model.Id<model.User>, muted: bool, deafened: bool) needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
     let m = subject_of(w, who, server, user, .Mute)?
-    if m.muted != muted || m.deafened != deafened { w.change_member(server, model.Member { muted, deafened, ..m })? }
+    if m.muted == muted && m.deafened == deafened { return }
+    w.change_member(server, model.Member { muted, deafened, ..m })?
+    if m.muted != muted { w.audit(who, server, if muted { .VoiceMuted } else { .VoiceUnmuted }, srv.live.Entry { user: .Some(user) })? }
+    if m.deafened != deafened { w.audit(who, server, if deafened { .VoiceDeafened } else { .VoiceUndeafened }, srv.live.Entry { user: .Some(user) })? }
 }
 
-priv fn remove(mut w: srv.live.World, who: srv.live.Actor, server: model.Id<model.Server>, user: model.Id<model.User>) needs { std.sys.Clock } fails { model.Refusal } {
+priv fn room_name(w: srv.live.World, room: model.Id<model.Room>) -> str { match w.rooms.get_view(room) { .Some(r) => r.name.clone(), .None => "" } }
+
+priv fn remove(mut w: srv.live.World, who: srv.live.Actor, server: model.Id<model.Server>, user: model.Id<model.User>) needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
     let _ = subject_of(w, who, server, user, .Disconnect)?
     let seats = seats_on(w, server, user)
     if seats.is_empty() { fail .Missing }
-    for s in seats { w.take_seat(s.seat.id, .Moderator) }
+    let told: Vec<model.Id<model.Room>> = []
+    for s in seats {
+        w.take_seat(s.seat.id, .Moderator)
+        // Two devices in one call are one person in it.
+        if told.contains(s.seat.room) { continue }
+        told.push(s.seat.room)
+        w.audit(who, server, .VoiceDisconnected, srv.live.Entry { user: .Some(user), name: room_name(w, s.seat.room) })?
+    }
 }
 
-priv fn fetch(mut w: srv.live.World, who: srv.live.Actor, user: model.Id<model.User>, room: model.Id<model.Room>) needs { std.sys.Clock } fails { model.Refusal } {
+priv fn fetch(mut w: srv.live.World, who: srv.live.Actor, user: model.Id<model.User>, room: model.Id<model.Room>) needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
     let mine = srv.live.access(w, who.user, room)?
     if mine.kind != .Voice { fail .Denied(.WrongRoom) }
     let .Some(server) = (w.rooms.get_view(room) ?? fail .Missing).server else { fail .Missing }
@@ -94,7 +106,13 @@ priv fn fetch(mut w: srv.live.World, who: srv.live.Actor, user: model.Id<model.U
     srv.live.access(w, user, room)?.check(.Join { inside: 0, moved: true, back: false }, now)?
     let seats = seats_on(w, server, user)
     if seats.is_empty() { fail .Missing }
-    for s in seats { if s.seat.room != room { w.send_seat(s, room, .Moderator, now) } }
+    let moves = false
+    for s in seats {
+        if s.seat.room == room { continue }
+        moves = true
+        w.send_seat(s, room, .Moderator, now)
+    }
+    if moves { w.audit(who, server, .VoiceMoved, srv.live.Entry { user: .Some(user), name: room_name(w, room) })? }
 }
 
 priv fn arrange(mut w: srv.live.World, who: srv.live.Actor, room: model.Id<model.Room>, most: i64, quality: model.Call.Quality) needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
@@ -104,8 +122,17 @@ priv fn arrange(mut w: srv.live.World, who: srv.live.Actor, room: model.Id<model
     let _ = srv.live.need_server(w, who, server, .ManageRooms)?
     if r.kind != .Voice { fail .Denied(.WrongRoom) }
     if most < 0 || most > model.CALL_LIMIT_MOST { fail .Bad { field: .Limit, why: .Wrong } }
-    if r.most != most || r.quality != quality { w.put_room(model.Room { most, quality, ..r })? }
+    if r.most == most && r.quality == quality { return }
+    w.put_room(model.Room { most, quality, ..r.clone() })?
+    let changes = srv.live.changed([
+        (.Limit, .Count(r.most), .Count(most))
+        (.Quality, .Count(r.quality.voice_most().to_i64()), .Count(quality.voice_most().to_i64()))
+    ])
+    w.audit(who, server, .RoomChanged, srv.live.Entry { name: r.name.clone(), changes })?
 }
+
+priv fn away_room(w: srv.live.World, a: Option<model.Call.Away>) -> model.Audit.Value { match a { .Some(x) => .Text(room_name(w, x.room)), .None => .None } }
+priv fn away_after(a: Option<model.Call.Away>) -> model.Audit.Value { match a { .Some(x) => .Span { ms: x.after_min * srv.live.MINUTE_MS }, .None => .None } }
 
 priv fn set_away(mut w: srv.live.World, who: srv.live.Actor, server: model.Id<model.Server>, away: Option<model.Call.Away>) needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
     let _ = srv.live.need_server(w, who, server, .Manage)?
@@ -116,5 +143,9 @@ priv fn set_away(mut w: srv.live.World, who: srv.live.Actor, server: model.Id<mo
         if !model.CALL_AWAY_AFTER.any({ m => m == a.after_min }) { fail .Bad { field: .Limit, why: .Wrong } }
     }
     let .Some(c) = w.servers.get_view(server) else { fail .Missing }
+    let old = c.board.away.clone()
+    if old == away { return }
     w.put_board(model.Board { away: away.clone(), ..c.board.clone() })?
+    let changes = srv.live.changed([(.AwayRoom, away_room(w, old), away_room(w, away)), (.AwayAfter, away_after(old), away_after(away))])
+    w.audit(who, server, .ServerChanged, srv.live.Entry { changes })?
 }

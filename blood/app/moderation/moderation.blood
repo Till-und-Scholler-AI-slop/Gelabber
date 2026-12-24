@@ -371,9 +371,12 @@ pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
             s.pausing = .None
             if cmd is .Words { .. } { s.failed = .Some(refusal.clone()) } else if cmd is .SetWords { .. } { s.guard.wrong = .Some(refusal.clone()) } else if cmd is .Set { .. } && !typing { s.guard.no = lang.refusal(c.language, refusal) } else { c.fault(lang.refusal(c.language, refusal)) }
         }
-        .Yes { command: .Audit(.Read { by, kind, .. }), reply: .Audit(.Page { entries, people, more }) } => {
+        .Yes { command: .Audit(.Read { by, kind, before, .. }), reply: .Audit(.Page { entries, people, more }) } => {
             // An answer to an earlier choice of filters.
             if by != s.log.by || kind != s.log.kind { return }
+            // Whoever opens the page twice in a row asks twice for the same entries.
+            let last: Option<model.Id<model.Audit>> = if s.log.entries.is_empty() { .None } else { .Some(s.log.entries[s.log.entries.len() - 1].id) }
+            if before is .None { s.log.entries = [] } else if before != last { return }
             for p in people { c.meet(p) }
             for e in entries { s.log.entries.push(e.clone()) }
             s.log.more = more

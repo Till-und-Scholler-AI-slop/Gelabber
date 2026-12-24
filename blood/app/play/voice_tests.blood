@@ -97,7 +97,7 @@ test "VOX-015 three seats are free where nobody is, one beside others, and none 
     assert seats_on(p.app.screen.root) == 0
 }
 
-test "VOX-002 whoever may not join reads why, and finds no button and no free seat" {
+test "VOX-002 SRV-089 whoever may not join reads why, and finds no button and no free seat" {
     let s = sample()
     s.fake.me = .Some(s.mira)
     let p = Play.start(std.mem.replace(mut s.fake, app.fake.Fake.new(NOW)), begin_wide())
@@ -428,7 +428,7 @@ test "VOX-188 VOX-186 whoever is muted by a moderator is told, and their button 
     assert p.says("Du darfst wieder sprechen. Dein Mikrofon ist noch aus.")
 }
 
-test "VOX-029 VOX-027 whoever may not speak joins muted, and who gets the right opens the microphone themselves" {
+test "VOX-029 VOX-027 SRV-065 whoever may not speak joins muted, and who gets the right opens the microphone themselves" {
     let s = sample()
     s.fake.me = .Some(s.mira)
     let p = Play.start(std.mem.replace(mut s.fake, app.fake.Fake.new(NOW)), begin_wide())

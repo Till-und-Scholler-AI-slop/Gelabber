@@ -14,7 +14,38 @@ fn Fake.seat(f: Fake, i: u64, user: model.Id<model.User>) -> rights.Member fails
     law.member_of(f.members[i].members[at], hold, f.user(user).bot)
 }
 
-fn Fake.tell_board(mut f: Fake, i: u64) { f.tell(.Server(.Board(f.boards[i].clone()))) }
+fn Fake.tell_board(mut f: Fake, i: u64) {
+    f.tell(.Server(.Board(f.boards[i].clone())))
+    f.tell_rooms(f.servers[i].id)
+}
+
+/// Whether the person of the client may not see this channel. The server does not name it then.
+fn Fake.hides(f: Fake, r: model.Room) -> bool {
+    let .Some(me) = f.me else { return false }
+    // A category stands there for the sake of its channels.
+    if r.server is .None || r.kind is .Category | .Post { return false }
+    match (try f.law_at(r.id, me)) { .Ok(a) => !a.may(.See, f.now_ms), .Err(_) => false }
+}
+
+/// Since when the person of the client may read this conversation.
+fn Fake.history_from(f: Fake, room: model.Id<model.Room>) -> i64 {
+    let .Some(me) = f.me else { return 0 }
+    match (try f.law_at(room, me)) { .Ok(a) => a.history_from_ms, .Err(_) => 0 }
+}
+
+/// A channel is there or another one than before.
+fn Fake.tell_room(mut f: Fake, r: model.Room) {
+    if !f.hides(r) {
+        let _ = f.hidden.remove(r.id)
+        return f.tell(.Server(.Room(r.clone())))
+    }
+    if f.hidden.insert(r.id) { f.tell(.Server(.RoomGone(r.id))) }
+}
+
+/// The channels of a server that its person sees now and did not see before, or the other way round.
+fn Fake.tell_rooms(mut f: Fake, server: model.Id<model.Server>) {
+    for r in f.rooms.clone() { if r.server == .Some(server) && f.hides(r) != f.hidden.contains(r.id) { f.tell_room(r) } }
+}
 
 fn Fake.names(f: Fake, i: u64, but: Option<model.Id<model.Role>>) -> Vec<str> {
     let out: Vec<str> = []
@@ -116,7 +147,7 @@ pub fn Fake.role(mut f: Fake, me: model.Id<model.User>, c: model.Role.Command) -
                 if f.rooms[i].id != room { continue }
                 f.rooms[i].seen_by = seen_by.clone()
                 f.rooms[i].used_by = used_by.clone()
-                f.tell(.Server(.Room(f.rooms[i].clone())))
+                f.tell_room(f.rooms[i].clone())
             }
         }
         .ShareAccess { category, rooms } => {
@@ -125,7 +156,7 @@ pub fn Fake.role(mut f: Fake, me: model.Id<model.User>, c: model.Role.Command) -
                 if !rooms.contains(f.rooms[i].id) { continue }
                 f.rooms[i].seen_by = f.rooms[from].seen_by.clone()
                 f.rooms[i].used_by = f.rooms[from].used_by.clone()
-                f.tell(.Server(.Room(f.rooms[i].clone())))
+                f.tell_room(f.rooms[i].clone())
             }
         }
     }
@@ -135,4 +166,5 @@ pub fn Fake.role(mut f: Fake, me: model.Id<model.User>, c: model.Role.Command) -
 fn Fake.put_roles(mut f: Fake, i: u64, at: u64, roles: Vec<model.Id<model.Role>>) {
     f.members[i].members[at].roles = roles.clone()
     f.tell(.Server(.Member { server: f.servers[i].id, member: f.members[i].members[at].clone() }))
+    f.tell_rooms(f.servers[i].id)
 }

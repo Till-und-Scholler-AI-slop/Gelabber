@@ -1,7 +1,7 @@
 /// What each right opens, asked the way a client asks: without it, with it, and after it is taken.
 namespace srv.app
 
-priv fn ask(mut s: srv.live.Stage, who: srv.live.Actor, cmd: model.Command) -> model.Reply needs { sql.Db, std.sys.Clock, std.sys.Random } fails { model.Refusal } {
+fn ask(mut s: srv.live.Stage, who: srv.live.Actor, cmd: model.Command) -> model.Reply needs { sql.Db, std.sys.Clock, std.sys.Random } fails { model.Refusal } {
     let got = s.world.act<srv.live.Answer>(.None) { mut w => handle(mut w, who, cmd.clone())? } catch {
         sql.Error.Connection | sql.Error.Busy | sql.Error.Timeout | sql.Error.UniqueViolation | sql.Error.ForeignKeyViolation | sql.Error.Constraint
         | sql.Error.Syntax { .. } | sql.Error.NotFound | sql.Error.Decode | sql.Error.Transaction | sql.Error.MigrationMismatch { .. }
@@ -12,7 +12,7 @@ priv fn ask(mut s: srv.live.Stage, who: srv.live.Actor, cmd: model.Command) -> m
     reply
 }
 
-priv fn stage() -> srv.live.Stage needs { sql.Db, sql.sqlite.Sqlite, std.sys.Clock, std.sys.Random } fails { sql.Error, store.Mismatch } {
+fn stage() -> srv.live.Stage needs { sql.Db, sql.sqlite.Sqlite, std.sys.Clock, std.sys.Random } fails { sql.Error, store.Mismatch } {
     let s = srv.live.Stage.open([srv.post.tables(), srv.links.tables(), srv.servers.invite_tables(), srv.servers.join_tables(), srv.reports.tables()])?
     s.world.set(.MessagesPerMinute, "1000")?
     s
@@ -33,7 +33,7 @@ priv fn take(mut s: srv.live.Stage, who: srv.live.Actor, role: model.Id<model.Ro
     let _ = ask(mut s, till, .Role(.Members { server, role, add: [], remove: [who.user] }))?
 }
 
-priv fn write(mut s: srv.live.Stage, who: srv.live.Actor, key: str, text: str, files: Vec<model.Id<model.File>>) -> model.Message needs { sql.Db, std.sys.Clock, std.sys.Random } fails { model.Refusal } {
+fn write(mut s: srv.live.Stage, who: srv.live.Actor, key: str, text: str, files: Vec<model.Id<model.File>>) -> model.Message needs { sql.Db, std.sys.Clock, std.sys.Random } fails { model.Refusal } {
     let room = s.text
     let .Message(.Sent { message, .. }) = ask(mut s, who, .Message(.Send { key: key.clone(), room, text: text.clone(), files: files.clone() }))? else { fail .Broken }
     message
@@ -176,5 +176,126 @@ test "SRV-095 making a link needs its right, and a link goes on working when the
         assert ask(mut s, eva, .Invite(.Take { code: invite.code.clone() }))? == .Invite(.In(server))
         let _ = give(mut s, rafi, [.CreateInvites])?
         assert ask(mut s, rafi, .Invite(.Make { key: "b", server, terms: model.Invite.Terms {}, another: true }))? is .Invite(.Made { fresh: true, .. })
+    }
+}
+
+/// Takes a seat in the voice channel and sits down in it.
+priv fn sit(mut s: srv.live.Stage, who: srv.live.Actor) -> model.Seat needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, model.Refusal } {
+    s.world.seats.door = .Some(media.wire.Door { signer: media.wire.Signer.with_key([1, 2, 3]), udp: 9, hashes: ["h"], certificates: "c" })
+    let room = s.voice
+    let .Call(.Seat { seat, .. }) = ask(mut s, who, .Call(.Join { room, leaving: .None, alone: false }))? else { fail .Broken }
+    s.world.act<()>(.None) { mut w => srv.calls.hear(mut w, .Joined(seat.clone())) }?
+    let _ = s.world.take_call_orders()
+    seat
+}
+
+test "SRV-081 whoever may delete messages takes away what others wrote, their cards and reactions, and pins" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let (till, rafi) = (s.till.clone(), s.rafi.clone())
+        let m = write(mut s, till, "k1", "Hello", [])?
+        for emoji in ["👍", "🎉"] { let _ = ask(mut s, till, .Message(.React { id: m.id, emoji: emoji.clone() }))? }
+        let steps: Vec<model.Command> = [
+            .Message(.Unreact { id: m.id, emoji: "👍", user: .Some(till.user) })
+            .Message(.ClearReaction { id: m.id, emoji: "🎉" })
+            .Message(.DropCards { id: m.id })
+            .Message(.Pin { id: m.id })
+            .Message(.Unpin { id: m.id })
+            .Message(.Delete { id: m.id })
+        ]
+        for step in steps { assert (try ask(mut s, rafi, step)) is .Err(.Denied(.Lacks(_))) }
+        let role = give(mut s, rafi, [.ManageMessages])?
+        for step in steps { assert ask(mut s, rafi, step)? == .Done }
+        assert texts(mut s, till, .Newest)?.is_empty()
+        take(mut s, rafi, role)?
+        let next = write(mut s, till, "k2", "Again", [])?
+        assert (try ask(mut s, rafi, .Message(.Delete { id: next.id }))) == lacks(.ManageMessages)
+    }
+}
+
+test "SRV-082 pinning has a right of its own that members do not have, and deleting messages includes it" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let (till, rafi) = (s.till.clone(), s.rafi.clone())
+        let m = write(mut s, till, "k1", "Hello", [])?
+        assert (try ask(mut s, rafi, .Message(.Pin { id: m.id }))) == lacks(.PinMessages)
+        for flag in [model.Flag.PinMessages, .ManageMessages] {
+            let role = give(mut s, rafi, [flag])?
+            assert ask(mut s, rafi, .Message(.Pin { id: m.id }))? == .Done && ask(mut s, rafi, .Message(.Unpin { id: m.id }))? == .Done
+            take(mut s, rafi, role)?
+            assert (try ask(mut s, rafi, .Message(.Pin { id: m.id }))) == lacks(.PinMessages)
+        }
+        let _ = give(mut s, rafi, [.PinMessages])?
+        assert (try ask(mut s, rafi, .Message(.Delete { id: m.id }))) == lacks(.ManageMessages)
+    }
+}
+
+test "SRV-089 SRV-091 SRV-093 a right that is switched off ends the call or what is sent in it at once" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let (rafi, voice) = (s.rafi.clone(), s.voice)
+        let mine = sit(mut s, rafi)?
+        for (flag, less) in [(model.Flag.Speak, model.Call.Rights { speak: false, open_mic: false }), (.Camera, model.Call.Rights { camera: false }), (.GoLive, model.Call.Rights { live: false })] {
+            all_may(mut s, flag, false)?
+            assert s.world.take_call_orders() == [.Change { seat: mine.id, rights: less }]
+            all_may(mut s, flag, true)?
+            assert s.world.take_call_orders() == [.Change { seat: mine.id, rights: model.Call.Rights {} }]
+        }
+        all_may(mut s, .JoinVoice, false)?
+        assert s.world.take_call_orders() == [.Remove { seat: mine.id, why: .Removed }]
+        assert (try ask(mut s, rafi, .Call(.Join { room: voice, leaving: .None, alone: false }))) == lacks(.JoinVoice)
+        // A role gives it back to one person, and taking the role ends that call as well.
+        let role = give(mut s, rafi, [.JoinVoice])?
+        let again = sit(mut s, rafi)?
+        take(mut s, rafi, role)?
+        assert s.world.take_call_orders() == [.Remove { seat: again.id, why: .Removed }]
+    }
+}
+
+test "SRV-094 removing, banning and a timeout need the right to moderate, and end a running call at once" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let (till, rafi, eva, server) = (s.till.clone(), s.rafi.clone(), s.eva.clone(), s.server)
+        s.world.act<()>(.None) { mut w => w.put_member(server, eva.user, 1)? }?
+        let steps: Vec<model.Command> = [
+            .Member(.TimeOut { server, user: eva.user, for_ms: model.TIMEOUTS[0], reason: "" })
+            .Member(.Remove { server, users: [eva.user], reason: "" })
+            .Member(.Ban { server, users: [eva.user], reason: "", wipe_ms: 0 })
+        ]
+        for step in steps { assert (try ask(mut s, rafi, step)) == lacks(.ModerateMembers) }
+        let _ = give(mut s, rafi, [.ModerateMembers])?
+        for step in steps {
+            let seat = sit(mut s, eva)?
+            let _ = ask(mut s, rafi, step)?
+            assert s.world.take_call_orders() == [.Remove { seat: seat.id, why: .Removed }] && s.world.sittings().is_empty()
+            s.world.act<()>(.None) { mut w =>
+                w.put_timeout(server, eva.user, 0)?
+                if w.member(server, eva.user) is .None { w.put_member(server, eva.user, 1)? }
+            }?
+        }
+        assert (try ask(mut s, rafi, .Member(.Remove { server, users: [till.user], reason: "" }))) == .Err(.Denied(.TheOwner))
+    }
+}
+
+/// How many addresses wait to be asked for a card.
+priv fn cards_asked() -> i64 needs { sql.Db } fails { sql.Error } { sql"SELECT COUNT(*) FROM card_work".scalar<i64>()? }
+
+test "SRV-087 a link gets its card by the right that its author has when it is written" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let rafi = s.rafi.clone()
+        all_may(mut s, .EmbedLinks, false)?
+        let plain = write(mut s, rafi, "k1", "https://a.example", [])?
+        assert plain.text == "https://a.example" && cards_asked()? == 0
+        all_may(mut s, .EmbedLinks, true)?
+        // The old message stays as it was written.
+        assert cards_asked()? == 0
+        let _ = write(mut s, rafi, "k2", "https://b.example", [])?
+        assert cards_asked()? == 1
+        // One role that has it is enough.
+        all_may(mut s, .EmbedLinks, false)?
+        let _ = give(mut s, rafi, [.EmbedLinks])?
+        let _ = write(mut s, rafi, "k3", "https://c.example", [])?
+        assert cards_asked()? == 2
     }
 }

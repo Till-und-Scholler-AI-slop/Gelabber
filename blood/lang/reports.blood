@@ -11,6 +11,7 @@ pub const DETAILS: lang.Text = lang.Text { de: "Details", en: "Details" }
 pub const DETAILS_HINT: lang.Text = lang.Text { de: "Bei „Sonstiges“ nötig.", en: "Required for “Other”." }
 pub const DETAILS_MISSING: lang.Text = lang.Text { de: "Bei „Sonstiges“ bitte kurz beschreiben, worum es geht.", en: "For “Other”, please describe briefly what it is about." }
 pub const SENT: lang.Text = lang.Text { de: "Danke, der Betreiber sieht es sich an.", en: "Thanks, the operator will look at it." }
+pub const THANKS: lang.Text = lang.Text { de: "Meldung gesendet", en: "Report sent" }
 pub const FLAGGED: lang.Text = lang.Text { de: "Danke, die Moderation sieht es sich an.", en: "Thanks, the moderators will look at it." }
 pub const FLAG_LEAD: lang.Text = lang.Text { de: "Die Moderation dieses Servers sieht die Meldung, nicht der Betreiber.", en: "This server's moderators see this, not the operator." }
 
@@ -36,6 +37,8 @@ pub fn reason(r: model.Report.Reason) -> lang.Text {
     }
 }
 
+pub fn block(l: model.Language, name: str) -> str { match l { .German => "$name blockieren", .English => "Block $name" } }
+pub fn block_too(l: model.Language, name: str) -> str { match l { .German => "Du kannst $name auch blockieren.", .English => "You can also block $name." } }
 pub fn person(l: model.Language, name: str) -> str { match l { .German => "$name melden", .English => "Report $name" } }
 
 /// Says who gets the report and what they see of it.

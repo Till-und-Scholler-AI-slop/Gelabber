@@ -72,3 +72,6 @@ pub fn changes_again(l: model.Language, wait_ms: u64) -> str {
     if days == 1 { return match l { .German => "Du hast ihn schon zweimal geändert. Morgen geht es wieder.", .English => "You have changed it twice already. It works again tomorrow." } }
     match l { .German => "Du hast ihn schon zweimal geändert. In $days Tagen geht es wieder.", .English => "You have changed it twice already. It works again in $days days." }
 }
+
+/// Above the profile for one server while its owner is in a timeout there.
+pub fn held(l: model.Language, when: str) -> str { match l { .German => "Du hast hier eine Auszeit bis $when. Bis dahin änderst du dein Profil auf diesem Server nicht.", .English => "You are timed out here until $when. Until then you cannot change your profile on this server." } }

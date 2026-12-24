@@ -1,0 +1,158 @@
+/// Somebody as a member of one server: their card, their menu, and what they call themselves there.
+namespace app.play
+
+/// "Sofa" with roles, seen by `me`; the list of members is open.
+fn standing(me: str, width: i64) -> (Play, Roles) {
+    let s = sample()
+    let roles = s.roles()
+    s.befriend()
+    s.introduce()
+    let (sofa, general) = (s.sofa, s.general)
+    s.fake.me = .Some(s.fake.person(me))
+    (Play.start(move s.fake, app.base.Begin { path: "/s/${sofa.n}/c/${general.n}?side=members", width, coarse: width < 720, ..begin_wide() }), move roles)
+}
+
+fn Play.row_of(p: Play, name: str) -> u32 { p.control(p.listed()[p.place_of(name)]) }
+
+/// Opens the menu of a member and says what is in it.
+fn Play.offers(mut p: Play, name: str) -> Vec<str> {
+    if p.app.screen.root.kids.any({ k => k.kind.is_layer() }) { p.press_away() }
+    p.at(p.row_of(name), .Context, "")
+    let out: Vec<str> = []
+    if p.app.screen.root.at(p.app.screen.root.find(.Menu, name)) is .Some(n) { items(n, mut out) }
+    out
+}
+
+fn items(n: view.Node, mut out: Vec<str>) {
+    if n.kind is .Button | .Check | .Radio { out.push(n.name()) }
+    for k in n.kids { items(k, mut out) }
+}
+
+test "SRV-123 the card of a member shows roles, since when and who owns the server" {
+    for width in [1280i64, 390i64] {
+        let (p, _) = standing("till", width)
+        p.at(p.row_of("Mira Lang"), .Press, "")
+        assert p.says("Moderation") && p.says("Spielleitung") && p.says("Auf diesem Server seit ")
+        assert p.has("Nachricht") && p.has("Mehr: Mira Lang")
+        p.press_away()
+        p.at(p.row_of("Rafi"), .Press, "")
+        assert p.app.screen.root.at(p.app.screen.root.find(.List, "Abzeichen")) is .Some(n) && n.words().contains("Besitzt diesen Server")
+    }
+}
+
+test "SRV-123 the menu of a member holds what the person looking may do, and nothing else" {
+    let deeds = ["Rollen", "Auszeit geben …", "Vom Server entfernen …", "Sperren …"]
+    // The owner may do all of it and hand the server over.
+    let (owner, _) = standing("rafi", 1280)
+    let all = owner.offers("Till")
+    for d in deeds { assert all.contains(d) }
+    assert all.contains("Server übergeben …") && all.contains("Melden …")
+    // Mira moderates: people below, but not the owner, and the server is not Mira's to give.
+    let (moderator, _) = standing("mira", 1280)
+    let below = moderator.offers("Till")
+    assert below.contains("Auszeit geben …") && below.contains("Sperren …") && !below.contains("Server übergeben …")
+    let above = moderator.offers("Rafi")
+    for d in deeds { assert !above.contains(d) }
+    // Till has no such right.
+    let (member, _) = standing("till", 1280)
+    let none = member.offers("Mira Lang")
+    for d in deeds { assert !none.contains(d) }
+    assert none.contains("Nachricht") && none.contains("Melden …") && !none.contains("Server übergeben …")
+}
+
+test "SRV-123 the owner hands the server over from the menu of a member" {
+    let (p, _) = standing("rafi", 1280)
+    let till = p.fake.person("till")
+    let _ = p.offers("Till")
+    p.press("Server übergeben …")
+    p.type_into("Name des Servers zur Bestätigung", "Sofa")
+    p.press("Server übergeben")
+    assert p.fake.servers[0].owner == till
+}
+
+test "SRV-119 SRV-120 what somebody is called on a server stands there, and leaving it empty brings back the account's" {
+    let (p, _) = standing("rafi", 1280)
+    let me = p.fake.person("rafi")
+    p.tell(.Went { path: "/settings/profile" })
+    p.press("Profil für: Überall")
+    p.press("Sofa")
+    p.type_into("Anzeigename", "Käpt'n")
+    p.type_into("Pronomen", "sie/ihr")
+    p.press("Speichern")
+    assert p.app.s.core.person(me) == "Käpt'n"
+    // Nothing is kept of a name that the server refuses, and the reason stands under the field.
+    p.fake.refuse = .Some(.Bad { field: .Name, why: .Taken })
+    p.type_into("Anzeigename", "Rafi (Betreiber)")
+    p.press("Speichern")
+    assert !p.hint("Anzeigename").is_empty() && p.app.s.core.person(me) == "Käpt'n"
+    p.fake.refuse = .None
+    p.type_into("Anzeigename", "")
+    p.type_into("Pronomen", "")
+    p.press("Speichern")
+    assert p.app.s.core.person(me) == "Rafi"
+}
+
+test "SRV-119 SRV-120 SRV-121 during a timeout the profile on that server says until when and takes nothing" {
+    let s = sample()
+    s.fake.me = .Some(s.till)
+    let _ = try s.fake.member(s.rafi, .TimeOut { server: s.sofa, user: s.till, for_ms: 3_600_000, reason: "" })
+    let p = Play.start(move s.fake, app.base.Begin { path: "/settings/profile", ..begin_wide() })
+    assert p.has("Profilbild wählen") && p.has("Banner wählen")
+    p.press("Profil für: Überall")
+    p.press("Sofa")
+    assert p.says("Du hast hier eine Auszeit bis") && !p.has("Profilbild wählen") && !p.has("Banner wählen")
+    assert p.app.screen.root.at(p.control("Anzeigename")) is .Some(n) && n.has(view.FIXED) && n.text == "Till"
+    // What is empty has nothing to say.
+    assert !p.has("Pronomen") && !p.has("Über mich") && !p.says("höchstens 20 MB")
+    p.wait(3_600_100)
+    assert !p.says("Du hast hier eine Auszeit bis") && p.has("Profilbild wählen") && p.has("Pronomen")
+}
+
+test "SRV-121 a server gets a picture and a banner of its own, seen there only" {
+    let (p, _) = standing("rafi", 1280)
+    let (me, sofa) = (p.fake.person("rafi"), p.sofa())
+    p.tell(.Went { path: "/settings/profile" })
+    let before = p.fake.user(me).picture
+    p.press("Profil für: Überall")
+    p.press("Sofa")
+    p.pick("Profilbild wählen", "see.png")
+    p.press("Speichern")
+    p.pick("Banner wählen", "see.png")
+    p.press("Speichern")
+    let own = p.app.s.core.member(sofa, me).and_then({ move m => m.picture }) ?? model.Id<model.File> { n: 0 }
+    assert own.n != 0
+    assert p.fake.user(me).picture == before && p.fake.here.get_cloned((sofa, me)) is .Some(h) && h.banner.is_some()
+    assert p.app.s.core.picture(me, false).contains("${own.n}")
+    p.press("Profilbild entfernen")
+    assert p.app.s.core.member(sofa, me) is .Some(m) && m.picture is .None
+}
+
+test "OPS-034 whoever reported a person or a message can block the author in the same dialog" {
+    for width in [1280i64, 390i64] {
+        let (p, _) = standing("rafi", width)
+        let till = p.fake.person("till")
+        let _ = p.offers("Till")
+        p.press("Melden …")
+        p.press("Belästigung")
+        p.press("Melden")
+        assert p.fake.reports.len() == 1 && p.says("Danke, der Betreiber sieht es sich an.") && !p.app.s.core.social.blocks(till)
+        p.press("Till blockieren")
+        assert p.app.s.core.social.blocks(till) && !p.has("Till blockieren")
+        // Whoever is blocked already is not offered again.
+        let _ = p.offers("Till")
+        p.press("Melden …")
+        p.press("Belästigung")
+        p.press("Melden")
+        assert p.fake.reports.len() == 2 && !p.has("Till blockieren")
+    }
+}
+
+test "OPS-034 closing the dialog after a report blocks nobody" {
+    let (p, _) = standing("rafi", 1280)
+    let _ = p.offers("Till")
+    p.press("Melden …")
+    p.press("Belästigung")
+    p.press("Melden")
+    p.press("Schließen")
+    assert !p.app.s.core.social.blocks(p.fake.person("till")) && !p.has("Till blockieren")
+}

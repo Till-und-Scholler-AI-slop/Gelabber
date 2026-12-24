@@ -1,0 +1,162 @@
+namespace app.play
+
+/// "Sofa" with roles, somebody in every state of presence, a bot and a call. `me` looks at #allgemein.
+fn crowded(me: str, width: i64, path: str) -> (Play, Roles) {
+    let s = sample()
+    let roles = s.roles()
+    s.befriend()
+    let _ = s.fake.add_bot(s.sofa, s.rafi, "Wetterfrosch")
+    let sofa = s.sofa
+    s.fake.me = .Some(s.fake.person(me))
+    (Play.start(move s.fake, app.base.Begin { path: "/s/${sofa.n}$path", width, coarse: width < 720, ..begin_wide() }), move roles)
+}
+
+/// Headings and people from top to bottom, as a screen reader says them.
+fn Play.listed(p: Play) -> Vec<str> {
+    let out: Vec<str> = []
+    let .Some(n) = p.app.screen.root.at(p.app.screen.root.find(.Feed, "Mitglieder")) else { return out }
+    named(n, mut out)
+    out
+}
+
+fn named(n: view.Node, mut out: Vec<str>) {
+    if n.kind is .Button { out.push(n.name()) }
+    for k in n.kids { named(k, mut out) }
+}
+
+fn Play.place_of(p: Play, name: str) -> u64 {
+    let all = p.listed()
+    for i in 0..all.len() { if all[i].starts_with(name) { return i } }
+    let _ = dbg("no $name in: ${std.text.join(all, " | ")}")
+    assert false
+    0
+}
+
+test "APP-038 SRV-103 the members stand under their highest separate role, then by presence, and empty groups are left out" {
+    let (p, _) = crowded("rafi", 1280, "/c/${sample().general.n}")
+    let all = p.listed()
+    // Mira has both roles, and the higher one decides. Till does not want to be disturbed and is there all the same.
+    assert p.place_of("Moderation · 1") < p.place_of("Mira Lang") && p.place_of("Mira Lang") < p.place_of("Spielleitung · 1")
+    assert p.place_of("Spielleitung · 1") < p.place_of("Till") && p.place_of("Till") < p.place_of("Online · 1")
+    assert p.place_of("Online · 1") < p.place_of("Rafi") && p.place_of("Rafi") < p.place_of("Abwesend · 1")
+    assert p.place_of("Abwesend · 1") < p.place_of("Ada") && p.place_of("Ada") < p.place_of("Bots · 1")
+    assert p.place_of("Bots · 1") < p.place_of("Wetterfrosch") && p.place_of("Wetterfrosch") < p.place_of("Offline · 1")
+    assert p.place_of("Offline · 1") < p.place_of("Jo mit") && all.len() == 12
+    assert !all.any { x => x.starts_with("Musik") }
+}
+
+test "APP-038 somebody who comes, goes or loses their role changes the group at once" {
+    let (p, roles) = crowded("rafi", 1280, "")
+    let (mira, till) = (p.fake.person("mira"), p.fake.person("till"))
+    p.fake.show(till, .Offline, .None)
+    p.wait(1)
+    assert !p.listed().any({ x => x.starts_with("Spielleitung") }) && p.place_of("Offline · 2") < p.place_of("Till")
+    let _ = p.fake.role(p.fake.servers[0].owner, .Members { server: p.sofa(), role: roles.moderation, add: [], remove: [mira] })?
+    p.wait(1)
+    assert !p.listed().any({ x => x.starts_with("Moderation") }) && p.place_of("Spielleitung · 1") < p.place_of("Mira Lang")
+}
+
+test "APP-038 people stand by the name that is shown, without regard to case and accents" {
+    let s = sample()
+    for (name, user) in [("Zoe", "zoe"), ("ändy", "andy"), ("Anton", "anton"), ("Émile", "emile"), ("Ben", "ben")] {
+        let id = s.fake.add_person(name, user)
+        s.fake.add_member(s.sofa, id)
+        s.fake.show(id, .Online, .None)
+    }
+    let p = Play.start(move s.fake, begin_wide())
+    assert p.place_of("ändy") < p.place_of("Anton") && p.place_of("Anton") < p.place_of("Ben") && p.place_of("Ben") < p.place_of("Émile") && p.place_of("Émile") < p.place_of("Zoe")
+}
+
+test "APP-038 a group folds and stays folded, and many people offline start folded" {
+    let s = sample()
+    let sofa = s.sofa
+    for i in 0..120u64 {
+        let id = s.fake.add_person("Gast $i", "gast$i")
+        s.fake.add_member(sofa, id)
+    }
+    s.befriend()
+    let p = Play.start(move s.fake, begin_wide())
+    // Mira and Till are there as well, and Jo is not.
+    assert p.has("Online · 3") && p.has("Offline · 121") && !p.listed().any({ x => x.starts_with("Gast") })
+    p.press("Offline · 121")
+    assert p.listed().any({ x => x.starts_with("Gast 7") })
+    p.press("pläne")
+    assert p.listed().any({ x => x.starts_with("Gast 7") })
+    p.press("Online · 3")
+    assert !p.listed().any({ x => x.starts_with("Rafi") })
+}
+
+test "APP-038 a server with 5000 members mounts a few rows and draws only those that change" {
+    let s = sample()
+    let sofa = s.sofa
+    for i in 0..5000u64 {
+        let id = s.fake.add_person("Gast $i", "gast$i")
+        s.fake.add_member(sofa, id)
+        s.fake.show(id, .Online, .None)
+    }
+    let p = Play.start(move s.fake, begin_wide())
+    assert p.has("Online · 5000") && p.listed().len() <= view.MOUNT_MOST
+    p.fake.show(p.fake.person("gast0"), .Busy, .None)
+    p.wait(1)
+    assert p.listed().any({ x => x == "Gast 0, Nicht stören" })
+    assert p.app.build.tree.built < 20
+}
+
+test "APP-039 beside a limited channel stands only who may see it, and which roles that are" {
+    for width in [1280i64, 390i64] {
+        let (_, r) = crowded("rafi", 1280, "")
+        let (p, _) = crowded("rafi", width, "/c/${r.rest.n}?side=members")
+        assert p.says("Zugriff: Moderation, Spielleitung") && p.says("3 Mitglieder")
+        // The owner sees every channel.
+        assert p.has("Rafi, du, Online, Inhaber") || p.listed().any({ x => x.starts_with("Rafi") })
+        assert !p.listed().any({ x => x.starts_with("Ada") || x.starts_with("Jo mit") || x.starts_with("Wetterfrosch") })
+        // Whoever is let in stands there at once.
+        let _ = p.fake.role(p.fake.servers[0].owner, .Access { room: r.rest, seen_by: .Some(model.Admits { roles: [r.moderation], people: [p.fake.person("ada.b")] }), used_by: .None })?
+        p.wait(1)
+        assert p.says("Zugriff: Moderation, Ada") && p.listed().any({ x => x.starts_with("Ada") }) && !p.listed().any({ x => x.starts_with("Till") })
+    }
+}
+
+test "APP-039 a channel that nobody was let into says who sees it all the same" {
+    let s = sample()
+    s.furnish()
+    let sofa = s.sofa
+    let room = model.Id<model.Room> { n: 0 }
+    for r in s.fake.rooms { if r.name == "umbau-küche" { room = r.id } }
+    let p = Play.start(move s.fake, app.base.Begin { path: "/s/${sofa.n}/c/${room.n}?side=members", ..begin_wide() })
+    assert p.says("Zugriff: Nur Inhaber und Administratoren") && p.says("1 Mitglied")
+}
+
+test "APP-040 a row says who somebody is, what they say and where they talk" {
+    let s = sample()
+    let _ = s.roles()
+    s.befriend()
+    let (sofa, mira, till) = (s.sofa, s.mira, s.till)
+    let voice = s.fake.add_room(sofa, .Voice, "Sofaecke")
+    s.fake.sit(mira, voice, model.Call.State { live: true })
+    s.fake.sit(till, voice, model.Call.State { muted: true })
+    let _ = s.fake.add_bot(sofa, s.rafi, "Wetterfrosch")
+    let p = Play.start(move s.fake, begin_wide())
+    assert p.has("Mira Lang, Online, Live in Sofaecke, 🌲 Im Wald, abends wieder da")
+    assert p.has("Till, Nicht stören, Sofaecke, stumm") && p.has("Rafi, du, Online, Inhaber, 🎬 Im Kino") && p.has("Wetterfrosch, Bot")
+    // What the label says is there to see as well.
+    assert p.says("Live in Sofaecke · 🌲 Im Wald, abends wieder da") && p.says("Sofaecke · Nicht stören")
+    // The colour of the highest role is on the name.
+    let row = p.app.screen.root.at(p.control("Mira Lang, Online, Live in Sofaecke, 🌲 Im Wald, abends wieder da"))
+    let looks: Set<str> = Set.new()
+    if row is .Some(n) { n.looks(mut looks) }
+    assert looks.contains("tint-2")
+    p.fake.stand_up(mira, voice)
+    p.wait(1)
+    assert p.has("Mira Lang, Online, 🌲 Im Wald, abends wieder da")
+}
+
+test "APP-040 a press opens the profile, the right button and a long press the menu" {
+    let (p, _) = crowded("rafi", 1280, "")
+    let row = p.control(p.listed()[p.place_of("Ada")])
+    p.at(row, .Press, "")
+    assert p.says("@ada.b")
+    p.press_away()
+    p.at(row, .Context, "")
+    assert p.has("Profil") && p.has("Nachricht")
+}

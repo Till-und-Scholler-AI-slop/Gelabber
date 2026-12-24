@@ -9,6 +9,8 @@ pub struct Social {
     /// Only people who are not offline or have a status.
     shown: Map<model.Id<model.User>, model.Shown> = Map.new()
     mine: model.Mine = model.Mine {}
+    /// Rises whenever `shown` changes. `Core.rev` does not: somebody comes or goes all the time.
+    seen: u64 = 0
 }
 
 fn Social.of(s: model.People.Start) -> Social {
@@ -36,7 +38,10 @@ fn Social.apply(mut s: Social, e: model.People.Event) {
         }
         .Unblocked { user } => s.blocks.retain { x => x.user != user }
         .Nick(n) => { if n.name.is_empty() { let _ = s.nicks.remove(n.user) } else { s.nicks.insert(n.user, n.name.clone()) } }
-        .Shown(x) => { if x.presence is .Offline && x.status is .None { let _ = s.shown.remove(x.user) } else { s.shown.insert(x.user, x.clone()) } }
+        .Shown(x) => {
+            if x.presence is .Offline && x.status is .None { let _ = s.shown.remove(x.user) } else { s.shown.insert(x.user, x.clone()) }
+            s.seen += 1
+        }
         .Mine(m) => s.mine = m
     }
 }

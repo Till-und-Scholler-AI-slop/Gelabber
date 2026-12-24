@@ -40,6 +40,9 @@ pub const MESSAGE: lang.Text = lang.Text { de: "Nachricht", en: "Message" }
 pub const START_VOICE: lang.Text = lang.Text { de: "Hier beginnt der Chat dieses Sprachkanals.", en: "This is the start of this voice channel’s chat." }
 pub fn start(l: model.Language, room: str) -> str { match l { .German => "Hier beginnt #$room.", .English => "This is the start of #$room." } }
 
+pub fn since_joining(l: model.Language, day: str) -> str { match l { .German => "Nachrichten seit deinem Beitritt am $day", .English => "Messages since you joined on $day" } }
+pub const NO_OLDER: lang.Text = lang.Text { de: "Ältere siehst du nur mit der Berechtigung „Verlauf lesen“.", en: "You can see older ones only with the permission “Read history”." }
+
 pub const REPLY: lang.Text = lang.Text { de: "Antworten", en: "Reply" }
 pub const REPLY_QUIET: lang.Text = lang.Text { de: "Antworten, ohne zu benachrichtigen", en: "Reply without notifying" }
 pub const STOP_REPLY: lang.Text = lang.Text { de: "Nicht antworten", en: "Cancel the reply" }

@@ -1,0 +1,265 @@
+/// What somebody finds on a server with a right, without it, and at the moment it is given or taken.
+namespace app.play
+
+/// Till, a member without a role, reads #allgemein. The owner gives and takes meanwhile.
+fn as_till(width: i64) -> (Play, Sample) {
+    let s = sample()
+    s.fake.me = .Some(s.till)
+    let (sofa, general) = (s.sofa, s.general)
+    let p = Play.start(std.mem.replace(mut s.fake, app.fake.Fake.new(NOW)), app.base.Begin { path: "/s/${sofa.n}/c/${general.n}", width, coarse: width < 720, ..begin_wide() })
+    (move p, move s)
+}
+
+/// A role with these rights for Till.
+fn give(mut p: Play, s: Sample, flags: [model.Flag]) -> model.Id<model.Role> {
+    let made: Option<model.Reply> = try p.fake.role(s.rafi, .Add { key: "h", server: s.sofa, name: "Helfer ${p.fake.boards[0].roles.len()}" })
+    let id = if made is .Some(.Role(.Added(x))) { x } else { model.Id<model.Role> { n: 0 } }
+    let edits: Vec<model.Role.Edit> = []
+    for flag in flags { edits.push(.Allow { flag, on: true }) }
+    let _ = try p.fake.role(s.rafi, .Change { server: s.sofa, role: id, edits: move edits })
+    let _ = try p.fake.role(s.rafi, .Members { server: s.sofa, role: id, add: [s.till], remove: [] })
+    p.settle()
+    id
+}
+
+fn take(mut p: Play, s: Sample, role: model.Id<model.Role>) {
+    let _ = try p.fake.role(s.rafi, .Members { server: s.sofa, role, add: [], remove: [s.till] })
+    p.settle()
+}
+
+/// Whether the menu of the server has a row `name`.
+fn offers(mut p: Play, name: str) -> bool {
+    p.press("Servermenü")
+    let out = p.has(name)
+    p.press_away()
+    out
+}
+
+/// The words of the menu of the message that says `text`.
+fn menu_of(mut p: Play, text: str) -> str {
+    p.context(text)
+    let out = match p.app.screen.root.at(p.app.screen.root.find(.Menu, "Aktionen zur Nachricht")) { .Some(n) => n.words(), .None => "" }
+    p.press_away()
+    out
+}
+
+const OF_MIRA: str = "drei Leute"
+
+test "SRV-084 whoever loses the right to write reads why at once, still reacts, and writes again when it is back" {
+    for width in [1280i64, 390i64] {
+        let (p, s) = as_till(width)
+        assert p.has("Nachricht an #allgemein") && menu_of(mut p, "Skript für die Wetterabfrage").contains("Bearbeiten")
+        let_all(mut p, s, .SendMessages, false)
+        assert !p.has("Nachricht an #allgemein") && p.says(lang.moderation.held(.German, .Lacks(.SendMessages), ""))
+        let menu = menu_of(mut p, "Skript für die Wetterabfrage")
+        assert !menu.contains("Bearbeiten") && p.has("Reagieren")
+        let_all(mut p, s, .SendMessages, true)
+        assert p.has("Nachricht an #allgemein")
+    }
+}
+
+test "SRV-085 without the right to files the button stays and is greyed out, and the text still goes" {
+    let (p, s) = as_till(1280)
+    let_all(mut p, s, .SendFiles, false)
+    p.press_disabled("Datei anhängen")
+    p.type_into("Nachricht an #allgemein", "Ohne Bild")
+    p.press("Senden")
+    assert p.says("Ohne Bild")
+    let_all(mut p, s, .SendFiles, true)
+    assert p.app.screen.root.at(p.control("Datei anhängen")) is .Some(n) && !n.has(view.DISABLED)
+}
+
+test "SRV-086 without the right to react nothing offers it" {
+    let (p, s) = as_till(1280)
+    assert p.has("Reagieren")
+    let_all(mut p, s, .AddReactions, false)
+    assert !p.has("Reagieren") && p.has("Nachricht an #allgemein")
+}
+
+test "SRV-081 SRV-082 the menu of somebody else's message deletes and pins only with the right to it" {
+    let (p, s) = as_till(1280)
+    let none = menu_of(mut p, OF_MIRA)
+    assert !none.contains("Löschen") && !none.contains("Anheften")
+    let pins = give(mut p, s, [.PinMessages])
+    let some = menu_of(mut p, OF_MIRA)
+    assert some.contains("Anheften") && !some.contains("Löschen")
+    take(mut p, s, pins)
+    assert !menu_of(mut p, OF_MIRA).contains("Anheften")
+    let _ = give(mut p, s, [.ManageMessages])
+    let all = menu_of(mut p, OF_MIRA)
+    assert all.contains("Anheften") && all.contains("Löschen")
+}
+
+test "SRV-083 SRV-104 only roles that may be mentioned are offered, and all of them and everybody with the right" {
+    let s = sample()
+    let _ = s.roles()
+    s.fake.me = .Some(s.till)
+    let (sofa, general) = (s.sofa, s.general)
+    let p = Play.start(std.mem.replace(mut s.fake, app.fake.Fake.new(NOW)), app.base.Begin { path: "/s/${sofa.n}/c/${general.n}", ..begin_wide() })
+    p.type_into("Nachricht an #allgemein", "@mo")
+    assert !p.says("@Moderation")
+    p.type_into("Nachricht an #allgemein", "@spiel")
+    assert p.says("@Spielleitung")
+    p.type_into("Nachricht an #allgemein", "@every")
+    assert !p.says("@everyone")
+    let _ = give(mut p, s, [.MentionEveryone])
+    p.type_into("Nachricht an #allgemein", "@mo")
+    assert p.says("@Moderation")
+    p.type_into("Nachricht an #allgemein", "@every")
+    assert p.says("@everyone")
+}
+
+test "SRV-104 a role in a message has its colour, and a press says its name and how many it calls" {
+    let s = sample()
+    let r = s.roles()
+    let _ = s.fake.write(s.mira, s.general, "Hallo <@&${r.games.n}>, um acht?")
+    let p = Play.start(move s.fake, begin_wide())
+    let chip = p.control("@Spielleitung")
+    assert p.app.screen.root.at(chip) is .Some(n) && n.kind == .Mention && n.look == "mention-3"
+    p.at(chip, .Press, "")
+    assert p.app.screen.root.at(p.app.screen.root.find(.Popover, "Spielleitung")) is .Some(n) && n.words().contains("2 Mitglieder")
+}
+
+test "SRV-095 whoever may not invite finds no way to, and gets it back with the right" {
+    let (p, s) = as_till(1280)
+    p.press("Servermenü")
+    assert p.has("Leute einladen")
+    p.press_away()
+    let_all(mut p, s, .CreateInvites, false)
+    p.press("Servermenü")
+    assert !p.has("Leute einladen")
+    p.press_away()
+    let _ = give(mut p, s, [.CreateInvites])
+    p.press("Servermenü")
+    assert p.has("Leute einladen")
+}
+
+test "SRV-078 without the right to see channels none is there, and they come back with it" {
+    let (p, s) = as_till(1280)
+    assert p.has("allgemein") && p.has("pläne")
+    let_all(mut p, s, .ViewChannels, false)
+    assert !p.has("allgemein") && !p.has("pläne")
+    let_all(mut p, s, .ViewChannels, true)
+    assert p.has("allgemein") && p.has("pläne")
+}
+
+test "SRV-080 SRV-079 SRV-077 what may be managed is offered, each right its own part" {
+    let (p, s) = as_till(1280)
+    assert !offers(mut p, "Kanal erstellen")
+    let rooms = give(mut p, s, [.ManageChannels])
+    assert offers(mut p, "Kanal erstellen")
+    p.tell(.Went { path: "/s/${s.sofa.n}/settings/roles" })
+    assert !p.has("Rolle erstellen")
+    take(mut p, s, rooms)
+    let server = give(mut p, s, [.ManageServer])
+    p.tell(.Went { path: "/s/${s.sofa.n}/settings/roles" })
+    assert p.has("Rolle erstellen")
+    take(mut p, s, server)
+    assert !p.has("Rolle erstellen")
+}
+
+test "SRV-079 SRV-096 SRV-097 a manager sees locked what is above them or not theirs to give, with the reason" {
+    let s = sample()
+    let r = s.roles()
+    s.fake.me = .Some(s.mira)
+    let (p, _) = open_with(move s, r.clone(), 1280)
+    // Mira's own role stands as high as Mira does.
+    p.press("Moderation, 1 Mitglied")
+    p.press_disabled("Name")
+    p.press("Musik, 0 Mitglieder")
+    p.press("Rechte")
+    // Mira holds the right to delete messages, but neither of these.
+    p.press_disabled("Kanäle verwalten")
+    p.press_disabled("Administrator")
+    assert p.says(lang.refusal(.German, .Denied(.NotHeld(.ManageChannels))))
+    p.press("Nachrichten löschen")
+    assert p.role(r.music).flags.has(.ManageMessages)
+}
+
+test "SRV-107 SRV-076 what every member may do has no switch for administrators and holds for everybody at once" {
+    let (p, _) = open_roles(1280)
+    p.press("Alle Mitglieder, 5 Mitglieder")
+    assert !p.has("Administrator") && p.is_on("Nachrichten senden")
+    p.press("Nachrichten senden")
+    let (server, till) = (p.sofa(), p.fake.person("till"))
+    assert p.app.s.core.seat(server, till) is .Some(m) && !m.held.has(.SendMessages)
+    p.press("Rückgängig")
+    assert p.app.s.core.seat(server, till) is .Some(m) && m.held.has(.SendMessages)
+}
+
+test "SRV-089 SRV-094 a right that is taken, a timeout, a removal and a ban end the call on the screen at once" {
+    for how in 0..4 {
+        let (p, s) = as_till(1280)
+        p.press("Wohnzimmer")
+        p.press("Beitreten")
+        assert p.app.s.core.calls.here is .Some(_)
+        let user = s.till
+        match how {
+            0 => let_all(mut p, s, .JoinVoice, false)
+            1 => { let _ = try p.fake.member(s.rafi, .TimeOut { server: s.sofa, user, for_ms: 3_600_000, reason: "" }) }
+            2 => { let _ = try p.fake.member(s.rafi, .Remove { server: s.sofa, users: [user], reason: "" }) }
+            _ => { let _ = try p.fake.member(s.rafi, .Ban { server: s.sofa, users: [user], reason: "", wipe_ms: 0 }) }
+        }
+        p.fake.review()
+        p.settle()
+        assert p.app.s.core.calls.here is .None && !p.has("Verlassen")
+        assert how != 0 || p.says("Keine Berechtigung für Sprachkanäle.")
+        assert how != 1 || p.says("Auszeit")
+    }
+}
+
+test "SRV-179 the author of a message who has left can still be banned from there" {
+    let s = sample()
+    let _ = try s.fake.member(s.rafi, .Remove { server: s.sofa, users: [s.till], reason: "" })
+    let p = Play.start(std.mem.replace(mut s.fake, app.fake.Fake.new(NOW)), begin_wide())
+    p.at(p.app.screen.root.find(.Link, "Till"), .Context, "")
+    assert p.has("Sperren …") && !p.has("Auszeit geben …") && !p.has("Vom Server entfernen …")
+    p.press("Sperren …")
+    p.press("Sperren")
+    assert p.fake.bans.any({ x => x.1.user == s.till })
+}
+
+test "SRV-088 without the right to the history a channel says that it starts for this person when they joined" {
+    for may in [true, false] {
+        let s = sample()
+        let (sofa, general, till) = (s.sofa, s.general, s.till)
+        let old = s.fake.messages.filter { m => m.room == general }
+        assert old.len() >= 2
+        let joined = old[old.len() - 1].made_ms
+        for r in mut s.fake.members { if r.server == sofa { for m in mut r.members { if m.user == till { m.joined_ms = joined } } } }
+        if !may { for b in mut s.fake.boards { if b.server == sofa { b.base = b.base.with(.ReadHistory, false) } } }
+        s.fake.me = .Some(till)
+        let p = Play.start(std.mem.replace(mut s.fake, app.fake.Fake.new(NOW)), app.base.Begin { path: "/s/${sofa.n}/c/${general.n}", ..begin_wide() })
+        assert p.says("Hier beginnt #allgemein.") == may
+        assert p.says("Nachrichten seit deinem Beitritt am") != may && p.says("nur mit der Berechtigung „Verlauf lesen“") != may
+        assert p.has(old[0].text) == may || p.says(old[0].text) == may
+        assert p.says("Passt mir auch.")
+    }
+}
+
+test "SRV-059 SRV-066 a channel starts with the access of its category, and a manager gives it to others that stand in it" {
+    let s = sample()
+    let r = s.roles()
+    let sofa = s.sofa
+    let projects = s.fake.add_room(sofa, .Category, "Projekte")
+    let garden = s.fake.add_room(sofa, .Text, "garten")
+    for x in mut s.fake.rooms {
+        if x.id == garden { x.parent = .Some(projects) }
+        if x.id == projects { x.seen_by = .Some(model.Admits { roles: [r.games], people: [] }) }
+    }
+    let p = Play.start(std.mem.replace(mut s.fake, app.fake.Fake.new(NOW)), begin_wide())
+    p.press("Kanal in „Projekte“ erstellen")
+    p.type_into("Name des Kanals", "geheim")
+    p.press("Erstellen")
+    let made = p.fake.rooms[p.fake.rooms.len() - 1].clone()
+    assert made.name == "geheim" && made.seen_by is .Some(a) && a.roles == [r.games].to_vec()
+    p.app.s.core.go(.Settings { of: .Room { server: sofa, room: projects }, section: "access" })
+    p.tell(.Timer { tag: "" })
+    assert p.says("Was dort bisher galt, geht verloren.")
+    // The new one is like its category already.
+    p.press_disabled("geheim")
+    p.press_disabled("Zugriff übernehmen")
+    p.press("garten")
+    p.press("Zugriff übernehmen")
+    assert p.app.s.core.room_at(garden) is .Some(x) && x.seen_by is .Some(b) && b.roles == [r.games].to_vec()
+}
