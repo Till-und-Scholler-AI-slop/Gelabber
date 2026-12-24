@@ -153,7 +153,7 @@ fn writes_in(mut s: State, at: Where) {
 pub fn stakes(s: State, c: app.base.Core) -> Vec<str> {
     let out: Vec<str> = []
     if !s.outgoing.is_empty() { out.push(c.t(lang.messages.LOSE_UNSENT)) }
-    if s.drafts.len() > 0 || !app.files.rooms(s.files).is_empty() { out.push(c.t(lang.messages.LOSE_DRAFTS)) }
+    if !c.drafted.is_empty() { out.push(c.t(lang.messages.LOSE_DRAFTS)) }
     if !s.edits.is_empty() { out.push(c.t(lang.messages.LOSE_EDIT)) }
     out
 }
