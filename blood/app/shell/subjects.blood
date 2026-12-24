@@ -295,11 +295,12 @@ fn draw_layers(s: State, mut b: view.Build<Msg>) {
     b.part({ move x => Msg.Messages(move x) }) { mut b => app.messages.draw_layers(s.messages, s.core, mut b) }
     b.part({ move x => Msg.Calls(move x) }) { mut b => app.calls.draw_layers(s.calls, s.core, mut b) }
     b.part({ move x => Msg.Notify(move x) }) { mut b => app.notify.draw_layers(s.notify, s.core, mut b) }
-    b.part({ move x => Msg.Desktop(move x) }) { mut b => app.desktop.draw_layers(s.desktop, s.core, mut b) }
     b.part({ move x => Msg.Roles(move x) }) { mut b => app.roles.draw_layers(s.roles, s.core, mut b) }
     b.part({ move x => Msg.Moderation(move x) }) { mut b => app.moderation.draw_layers(s.moderation, s.core, mut b) }
     b.part({ move x => Msg.Reports(move x) }) { mut b => app.reports.draw_layers(s.reports, s.core, mut b) }
     b.part({ move x => Msg.Settings(move x) }) { mut b => app.settings.draw_layers(s.settings, s.core, mut b) }
+    // Files are chosen from within the others.
+    b.part({ move x => Msg.Desktop(move x) }) { mut b => app.desktop.draw_layers(s.desktop, s.core, mut b) }
 }
 
 /// All looks, for the style sheet and for the desktop.

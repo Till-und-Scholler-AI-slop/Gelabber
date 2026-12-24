@@ -1,0 +1,3 @@
+celt/x86/pitch_sse.c
+celt/x86/pitch_sse2.c
+celt/x86/vq_sse2.c

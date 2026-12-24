@@ -1,5 +1,5 @@
-# A Linux desktop to build the desktop program for and to play it on, on top of tools/linux/Dockerfile:
-#   docker build -t blood-linux:0.0.21 tools/linux
+# A Linux desktop to build the desktop program for and to play it on, on top of the first stage of deploy/Dockerfile:
+#   docker build -t blood-linux:0.0.21 --target toolchain - < deploy/Dockerfile
 #   docker build -t blood-linux-desk:0.0.21 -f tools/linux/Dockerfile.desk tools/linux
 # It has what `third/ui` needs, a driver that draws without a graphics card, and the programs of a desktop.
 FROM blood-linux:0.0.21

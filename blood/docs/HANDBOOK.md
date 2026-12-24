@@ -199,7 +199,7 @@ or copy it only.
 `tools/gate.sh srv/messages` runs `blood check` (all packages), `tools/deps.py`, `blood lint srv/messages` and
 `blood test srv/messages`. Exit 0 means you are done. Before a merge the integrator runs `tools/full.sh`: all tests in a
 fresh Linux arm64 container (150,000 lines, 4,220 tests: about 1 minute). Build its image once:
-`docker build -t blood-linux:0.0.21 --target toolchain -f deploy/Dockerfile ..`.
+`docker build -t blood-linux:0.0.21 --target toolchain - < deploy/Dockerfile`.
 
 ### Landing
 

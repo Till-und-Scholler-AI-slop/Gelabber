@@ -1088,7 +1088,8 @@ UI_LINUX_INTERNAL bool open_wayland(LinuxShell *s) {
         wl_surface_set_buffer_scale(s->wl_surf, sc);
         s->wl_buffer_scale = sc;
     }
-    app_id_of(s->title, reg->app_id, sizeof(reg->app_id));
+    if (g_app_id[0]) memcpy(reg->app_id, g_app_id, sizeof(reg->app_id));
+    else app_id_of(s->title, reg->app_id, sizeof(reg->app_id));
     if (reg->manager) {
         reg->request = has_staged_layer ? staged_layer : (LayerRequest){
             .layer = s->is_overlay ? ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY : ZWLR_LAYER_SHELL_V1_LAYER_TOP,

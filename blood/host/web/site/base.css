@@ -116,6 +116,9 @@ label:has(:focus-visible) { outline: 2px solid var(--lr-focus); outline-offset: 
 [data-drop] { outline: 2px dashed var(--lr-accent-text); outline-offset: -2px }
 
 button[aria-busy=true] { pointer-events: none }
+/* Around the cards the window can still be pressed. */
+.cards, .cards-phone { pointer-events: none }
+.cards > *, .cards-phone > * { pointer-events: auto }
 button[aria-busy=true]::before { content: ""; width: 16px; height: 16px; border-radius: 50%; border: 2px solid currentColor; border-inline-start-color: transparent; animation: turn .8s linear infinite }
 @keyframes turn { to { rotate: 1turn } }
 

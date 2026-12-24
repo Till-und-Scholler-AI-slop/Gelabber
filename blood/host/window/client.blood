@@ -36,6 +36,9 @@ pub enum Task {
     /// The installer lies there.
     Install { path: str }
     Order(app.base.DeskOrder)
+    Notice(app.base.Banner)
+    NoNotice { tag: str }
+    AskNotices
 }
 
 /// Goes off `ms` after `Client.wind` set `at`, a time of the clock that never goes back, in milliseconds.
@@ -229,6 +232,12 @@ fn Client.perform(mut c: Client, move f: app.base.Fx) {
         // A newer program is on the server's page.
         .Reload => c.tasks.push(.Browse { href: c.at.address() })
         .Desk(o) => c.tasks.push(.Order(move o))
+        .Show(b) => {
+            if b.percent > 0 { c.call.push(host.call.Order.Do { turn: c.called, what: .Chime { cue: .Message, percent: b.percent } }) }
+            c.tasks.push(.Notice(move b))
+        }
+        .Hide { tag } => c.tasks.push(.NoNotice { tag: move tag })
+        .AskNotices => c.tasks.push(.AskNotices)
         // The window follows the system in this; `Desk` does the others.
         .Look { .. } | .Newest | .Write | .Copy { .. } | .Focus { .. } | .Sight { .. } | .Near { .. } | .Visit { .. } | .Announce { .. } | .Go { .. } | .Leave | .Dropper { .. } | .ToSystem => {}
     }

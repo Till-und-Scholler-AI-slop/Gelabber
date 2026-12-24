@@ -1,0 +1,44 @@
+# The Flatpak of the desktop program: the archive of packaging/linux/tarball.sh as it is. repo.sh puts the archive and the
+# filled-in metainfo next to a copy of this file.
+id: io.github.till_und_scholler_ai_slop.GelabberBlood
+runtime: org.freedesktop.Platform
+runtime-version: '26.08'
+sdk: org.freedesktop.Sdk
+command: gelabber-blood
+finish-args:
+  - --share=network
+  # The window on Wayland, and on X11 with its shared memory where there is no Wayland.
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --share=ipc
+  # Microphone and speakers; PipeWire for the pictures and the sound of a shared screen.
+  - --socket=pulseaudio
+  - --filesystem=xdg-run/pipewire-0
+  # The camera and the graphics card.
+  - --device=all
+  # Tray, notifications and the store that keeps the sign-in.
+  - --talk-name=org.kde.StatusNotifierWatcher
+  - --talk-name=org.freedesktop.Notifications
+  - --talk-name=org.freedesktop.secrets
+  # No folder of the person: files, links, keys, screens and starting by itself go through the portals, which need nothing.
+modules:
+  - name: gelabber-blood
+    buildsystem: simple
+    build-options:
+      no-debuginfo: true
+      strip: false
+    sources:
+      - type: archive
+        path: gelabber-blood-linux.tar.gz
+      - type: file
+        path: io.github.till_und_scholler_ai_slop.GelabberBlood.metainfo.xml
+    build-commands:
+      # The program finds libwgpu_native.so next to itself.
+      - install -Dm755 -t /app/lib/gelabber-blood gelabber-blood libwgpu_native.so
+      - mkdir -p /app/bin && ln -s ../lib/gelabber-blood/gelabber-blood /app/bin/gelabber-blood
+      - install -Dm644 gelabber-blood.png "/app/share/icons/hicolor/256x256/apps/$FLATPAK_ID.png"
+      - sed -e "s/^Icon=.*/Icon=$FLATPAK_ID/" -e "s/^StartupWMClass=.*/StartupWMClass=$FLATPAK_ID/" gelabber-blood.desktop > "$FLATPAK_ID.desktop"
+      - desktop-file-validate "$FLATPAK_ID.desktop"
+      - install -Dm644 -t /app/share/applications "$FLATPAK_ID.desktop"
+      - install -Dm644 -t /app/share/metainfo "$FLATPAK_ID.metainfo.xml"
+      - install -Dm644 -t "/app/share/licenses/$FLATPAK_ID" THIRD-PARTY-NOTICES.txt

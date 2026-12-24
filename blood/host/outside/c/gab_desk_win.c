@@ -194,10 +194,14 @@ static void menu(void) {
     }
 }
 
+// The one notice that the tray's icon can have. Windows shows it as a toast.
+static char *g_notice_path, *g_notice_name;
+
 static LRESULT CALLBACK small_proc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
     if (msg == WM_TRAY) {
         if (LOWORD(lp) == NIN_SELECT || LOWORD(lp) == NIN_KEYSELECT) put(GAB_NEWS_TRAY, "-1", 2);
         if (LOWORD(lp) == WM_CONTEXTMENU) menu();
+        if (LOWORD(lp) == NIN_BALLOONUSERCLICK && g_notice_path) put(GAB_NEWS_NOTICE, g_notice_path, strlen(g_notice_path));
         return 0;
     }
     // The taskbar started anew and forgot everything.
@@ -251,6 +255,7 @@ uint32_t gab_desk_tray(const uint8_t *rgba, size_t rgba_len, uint32_t size, cons
     if (g_shown) Shell_NotifyIconW(NIM_MODIFY, &g_tray);
     else if (Shell_NotifyIconW(NIM_ADD, &g_tray)) {
         Shell_NotifyIconW(NIM_SETVERSION, &g_tray);
+        if (!g_shown) put(GAB_NEWS_NOTICES, "1", 1);
         g_shown = true;
         atexit(tray_off);
     }
@@ -258,8 +263,54 @@ uint32_t gab_desk_tray(const uint8_t *rgba, size_t rgba_len, uint32_t size, cons
     return g_shown;
 }
 
+// ---- notices --------------------------------------------------------------------------------------
+static void balloon(const char *title, const char *text, bool quiet) {
+    if (!g_shown) return;
+    NOTIFYICONDATAW n = {.cbSize = sizeof n, .hWnd = g_small, .uID = 1, .uFlags = NIF_INFO, .dwInfoFlags = NIIF_USER | NIIF_LARGE_ICON | (quiet ? NIIF_NOSOUND : 0), .hBalloonIcon = g_icon};
+    wchar_t *a = wide((const uint8_t *)title, strlen(title)), *b = wide((const uint8_t *)text, strlen(text));
+    if (a) wcsncpy(n.szInfoTitle, a, sizeof n.szInfoTitle / sizeof *n.szInfoTitle - 1);
+    // An empty text takes the notice away.
+    if (b) wcsncpy(n.szInfo, *b || !*title ? b : L" ", sizeof n.szInfo / sizeof *n.szInfo - 1);
+    free(a);
+    free(b);
+    Shell_NotifyIconW(NIM_MODIFY, &n);
+}
+
+void gab_desk_notice(const uint8_t *lines, size_t len) {
+    char *all = malloc(len + 1), *l[5];
+    if (!all) return;
+    memcpy(all, lines, len);
+    all[len] = 0;
+    char *at = all;
+    for (int i = 0; i < 5; i++) {
+        l[i] = at;
+        char *end = at ? strchr(at, '\n') : NULL;
+        if (end) *end = 0;
+        at = end ? end + 1 : NULL;
+    }
+    if (l[4]) {
+        free(g_notice_name);
+        free(g_notice_path);
+        g_notice_name = _strdup(l[0]);
+        g_notice_path = _strdup(l[1]);
+        balloon(l[3], l[4], l[2][0] == '1');
+    }
+    free(all);
+}
+
+void gab_desk_unnotice(const uint8_t *name, size_t len) {
+    if (!g_notice_name || (len && (strlen(g_notice_name) != len || memcmp(g_notice_name, name, len)))) return;
+    free(g_notice_name);
+    free(g_notice_path);
+    g_notice_name = g_notice_path = NULL;
+    balloon("", "", true);
+}
+
+void gab_desk_ask_notices(void) {}
+
 // ---- links, files and the window ------------------------------------------------------------------
-void gab_desk_begin(int32_t bell) {
+void gab_desk_begin(int32_t bell, const uint8_t *id, size_t id_len) {
+    (void)id; (void)id_len;
     g_bell = (SOCKET)bell;
     if (g_small) return;
     SetCurrentProcessExplicitAppUserModelID(APP_ID);

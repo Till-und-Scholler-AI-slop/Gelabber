@@ -2,6 +2,7 @@
 #import <AppKit/AppKit.h>
 #import <Carbon/Carbon.h>
 #import <Security/Security.h>
+#import <UserNotifications/UserNotifications.h>
 #import <objc/runtime.h>
 #include <fcntl.h>
 #include <pthread.h>
@@ -112,12 +113,64 @@ static NSWindow *window(void) { return (__bridge NSWindow *)blood_mac_nswindow(g
 @end
 static GabDesk *g_desk;
 
-void gab_desk_begin(int32_t bell) {
+// ---- notices ------------------------------------------------------------------------------------
+@interface GabNotices : NSObject <UNUserNotificationCenterDelegate>
+@end
+
+@implementation GabNotices
+- (void)userNotificationCenter:(UNUserNotificationCenter *)c didReceiveNotificationResponse:(UNNotificationResponse *)r withCompletionHandler:(void (^)(void))done {
+    NSString *path = r.notification.request.content.userInfo[@"path"];
+    if ([r.actionIdentifier isEqualToString:UNNotificationDefaultActionIdentifier] && [path isKindOfClass:NSString.class]) put(GAB_NEWS_NOTICE, path);
+    done();
+}
+@end
+
+static GabNotices *g_notices;
+
+// A program outside of a bundle has no such centre, and asking for one ends it.
+static UNUserNotificationCenter *centre(void) { return NSBundle.mainBundle.bundleIdentifier ? UNUserNotificationCenter.currentNotificationCenter : nil; }
+
+static void tell_notices(void) {
+    [centre() getNotificationSettingsWithCompletionHandler:^(UNNotificationSettings *s) {
+        put(GAB_NEWS_NOTICES, s.authorizationStatus == UNAuthorizationStatusNotDetermined ? @"2" : s.authorizationStatus == UNAuthorizationStatusDenied ? @"3" : @"1");
+    }];
+}
+
+static void begin_notices(void) {
+    if (!centre()) { put(GAB_NEWS_NOTICES, @"0"); return; }
+    g_notices = [GabNotices new];
+    centre().delegate = g_notices;
+    tell_notices();
+}
+
+void gab_desk_ask_notices(void) {
+    [centre() requestAuthorizationWithOptions:UNAuthorizationOptionAlert | UNAuthorizationOptionSound completionHandler:^(BOOL ok, NSError *e) { (void)ok; (void)e; tell_notices(); }];
+}
+
+void gab_desk_notice(const uint8_t *lines, size_t len) {
+    NSArray<NSString *> *l = [text_of(lines, len) componentsSeparatedByString:@"\n"];
+    if (l.count != 5) return;
+    UNMutableNotificationContent *n = [UNMutableNotificationContent new];
+    n.userInfo = @{@"path": l[1]};
+    if (![l[2] isEqualToString:@"1"]) n.sound = UNNotificationSound.defaultSound;
+    n.title = l[3];
+    n.body = l[4];
+    [centre() addNotificationRequest:[UNNotificationRequest requestWithIdentifier:l[0] content:n trigger:nil] withCompletionHandler:nil];
+}
+
+void gab_desk_unnotice(const uint8_t *name, size_t len) {
+    if (len) [centre() removeDeliveredNotificationsWithIdentifiers:@[text_of(name, len)]];
+    else [centre() removeAllDeliveredNotifications];
+}
+
+void gab_desk_begin(int32_t bell, const uint8_t *id, size_t id_len) {
+    (void)id; (void)id_len;
     g_bell = bell;
     if (g_desk) return;
     g_desk = [GabDesk new];
     [NSAppleEventManager.sharedAppleEventManager setEventHandler:g_desk andSelector:@selector(address:reply:) forEventClass:kInternetEventClass andEventID:kAEGetURL];
     [NSNotificationCenter.defaultCenter addObserver:g_desk selector:@selector(active:) name:NSApplicationDidBecomeActiveNotification object:nil];
+    begin_notices();
 }
 
 // ---- right clicks and dropped files -------------------------------------------------------------

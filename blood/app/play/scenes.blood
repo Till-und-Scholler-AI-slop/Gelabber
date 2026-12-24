@@ -67,6 +67,7 @@ pub fn scenes() -> Vec<str> {
         "app"
         "app-update"
         "app-offer"
+        "app-file"
         "settings"
         "settings-list"
         "members"
@@ -140,6 +141,8 @@ pub fn scenes() -> Vec<str> {
         "search-filters"
         "search-days"
         "search-none"
+        "cards"
+        "cards-offer"
         "call-pictures"
         "call-live"
         "call-camera"
@@ -381,9 +384,30 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
     if name == "call-pictures" || name == "call-live" || name == "call-camera" {
         p.press("Beitreten")
     }
+    if name == "cards" {
+        for text in ["Kommst du am Samstag mit?", "Bring bitte die große Decke mit, die beim letzten Mal so praktisch war."] {
+            let _ = p.fake.write_to(s.mira, s.plans, text, mentions(s.rafi))
+            p.settle()
+        }
+        let _ = p.fake.write_to(s.till, s.photos, "Die Bilder vom Meer sind da.", mentions(s.rafi))
+        p.settle()
+    }
+    if name == "cards-offer" {
+        p.app.s.core.browser = true
+        p.tell(.Notices { may: .Ask })
+        let _ = p.fake.write_to(s.mira, s.plans, "Kommst du am Samstag mit?", mentions(s.rafi))
+        p.settle()
+    }
     if name == "sending" { p.fake.refuse = .Some(.TooOften { wait_ms: 3000 }) }
-    if name == "app" || name == "app-update" {
+    if name == "app" || name == "app-update" || name == "app-file" {
         p.tell(.Desk(.Is(app.base.Desk { system: .Linux, setup: .Archive, version: "0.34.0", address: "https://chat.example.org", tray: name == "app-update", can_hide: true, auto_start: .On })))
+        if name == "app-file" {
+            let entries: Vec<app.base.FolderEntry> = []
+            for x in ["Bilder", "Dokumente", "Downloads", "Musik"] { entries.push(app.base.FolderEntry { name: x.clone(), size: .None }) }
+            for i in 0..9 { entries.push(app.base.FolderEntry { name: "Urlaub ${i + 1}.jpg", size: .Some(1_480_000 + 210_000 * i.to_i64()) }) }
+            p.tell(.Desk(.Looked(.Folder { path: "/home/mira", up: .Some("/home"), entries, more: false })))
+            p.type_into("Pfad", "Urlaub 2.jpg")
+        }
         if name == "app-update" { p.tell(.Desk(.Update(.Newest { version: "0.35.0", page: "https://example.org", installs: false }))) }
     }
     if name == "sign-in-app" || name == "sign-in-install" || name == "install" {
@@ -406,6 +430,8 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
     }
     (move p, move steps)
 }
+
+fn mentions(who: model.Id<model.User>) -> Option<model.Message.Calls> { .Some(model.Message.Calls { people: [who] }) }
 
 /// What the server says about the first form of a scene.
 fn said_first(name: str) -> Vec<model.Door.Reply> {

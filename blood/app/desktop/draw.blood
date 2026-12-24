@@ -69,6 +69,7 @@ fn why_text(why: app.base.NoUpdate) -> lang.Text {
 
 pub fn draw_layers(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
     if s.tells { draw_telling(c, mut b) }
+    if s.picker is .Some(p) { draw_picker(p, c, mut b) }
     let .Some(t) = s.asks else { return }
     let phone = c.shape is .Phone
     kit.dialog(mut b, phone, lang.desktop.switch_to(c.language, t.host), Msg.Stay) { mut b =>

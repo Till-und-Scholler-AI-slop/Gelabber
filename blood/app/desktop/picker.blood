@@ -1,0 +1,93 @@
+/// Choosing a file in the window, for a system that has no dialog of its own. The program looks into the folders.
+namespace app.desktop
+
+pub struct Picker {
+    folder: str
+    up: Option<str> = .None
+    entries: Vec<app.base.FolderEntry> = []
+    more: bool = false
+    closed: bool = false
+    /// What stands in the field: a name in this folder or a whole path.
+    path: str = ""
+    wrong: bool = false
+}
+
+@derive(Eq, Show)
+pub enum Pick {
+    Path { text: str }
+    Up
+    /// One of the entries. A folder opens, a file goes into the field.
+    Entry { at: u64 }
+    Open
+    Stop
+}
+
+fn pick(mut s: State, move m: Pick, mut c: app.base.Core) {
+    let .Some(p) = s.picker else { return }
+    match move m {
+        .Path { text } => s.picker = .Some(Picker { path: move text, wrong: false, ..p.clone() })
+        .Up => if p.up is .Some(up) { look(up, mut c) }
+        .Entry { at } => {
+            if at >= p.entries.len() { return }
+            let name = p.entries[at].name.clone()
+            if p.entries[at].size is .None { look(inside(p, name), mut c) } else { s.picker = .Some(Picker { path: move name, wrong: false, ..p.clone() }) }
+        }
+        .Open => if p.path.is_empty() { s.picker = .Some(Picker { wrong: true, ..p.clone() }) } else { look(inside(p, p.path), mut c) }
+        .Stop => {
+            s.picker = .None
+            c.fx.push(.Desk(.Take { path: "" }))
+        }
+    }
+}
+
+fn look(path: str, mut c: app.base.Core) { c.fx.push(.Desk(.Look { path: path.clone() })) }
+
+fn inside(p: Picker, name: str) -> str {
+    let whole = name.starts_with("/") || name.starts_with("\\") || name.starts_with("~") || (name.len() > 1 && name.byte(1) == ':')
+    if whole { name.clone() } else if p.folder.ends_with("/") { "${p.folder}$name" } else { "${p.folder}/$name" }
+}
+
+fn looked(mut s: State, l: app.base.Looked, mut c: app.base.Core) {
+    match l {
+        .Folder { path, up, entries, more } => s.picker = .Some(Picker { folder: path.clone(), up: up.clone(), entries: entries.clone(), more })
+        // The way back up is the folder that is shown already.
+        .Closed { path } => s.picker = .Some(Picker { folder: path.clone(), up: if s.picker is .Some(p) { .Some(p.folder.clone()) } else { .None }, closed: true })
+        .File { path } => {
+            if s.picker is .None { return }
+            s.picker = .None
+            c.fx.push(.Desk(.Take { path: path.clone() }))
+        }
+        .Nothing { path } => s.picker = .Some(if s.picker is .Some(p) { Picker { wrong: true, ..p.clone() } } else { Picker { folder: path.clone(), closed: true } })
+    }
+}
+
+fn draw_picker(p: Picker, c: app.base.Core, mut b: view.Build<Msg>) {
+    let phone = c.shape is .Phone
+    kit.dialog(mut b, phone, c.t(lang.desktop.CHOOSE_FILE), Msg.Pick(.Stop)) { mut b =>
+        b.words(.Para, "dialog-text", c.t(lang.desktop.NO_CHOOSER))
+        b.enter(view.Node { kind: .Row, look: "pick-top", key: 1 })
+        kit.button(mut b, kit.Button { label: c.t(lang.desktop.FOLDER_UP), icon: "back", words: false, small: true, flags: if p.up is .None { view.DISABLED } else { 0 } }, Msg.Pick(.Up))
+        b.words(.Status, "pick-folder", p.folder)
+        b.leave()
+        b.enter(view.Node { kind: .List, look: "pick-list", key: view.key_of(p.folder), label: p.folder.clone() })
+        if p.closed { b.words(.Para, "pick-note", c.t(lang.desktop.FOLDER_CLOSED)) } else if p.entries.is_empty() { b.words(.Para, "pick-note", c.t(lang.desktop.FOLDER_EMPTY)) }
+        for i in 0..p.entries.len() {
+            let e = p.entries[i]
+            let on = b.on(.Press, Msg.Pick(.Entry { at: i }))
+            b.enter(view.Node { kind: .Button, look: if e.size.is_some() && e.name == p.path { "pick-on" } else { "pick-row" }, on: [on] })
+            kit.icon(mut b, if e.size is .None { "folder" } else { "file" }, 16)
+            b.words(.Para, "pick-name", e.name)
+            if e.size is .Some(n) { b.words(.Para, "pick-size", lang.size(c.language, n)) }
+            b.leave()
+        }
+        if p.more { b.words(.Para, "pick-note", c.t(lang.desktop.FOLDER_LONG)) }
+        b.leave()
+        let submit = b.on(.Submit, Msg.Pick(.Open))
+        b.enter(view.Node { kind: .Form, look: "pick-form", key: 3, label: c.t(lang.desktop.PATH), on: [submit] })
+        kit.field(mut b, kit.Field { label: c.t(lang.desktop.PATH), value: p.path.clone(), error: if p.wrong { .Some(c.t(lang.desktop.PATH_WRONG)) } else { .None }, flags: view.AUTOFOCUS }, Msg.Pick(.Path { text: "" }))
+        kit.dialog_end(mut b, phone, c.t(lang.CANCEL), Msg.Pick(.Stop), kit.Button { label: c.t(lang.desktop.OPEN_FILE), tone: .Main, flags: view.SENDS }, Msg.Pick(.Open))
+        b.leave()
+    }
+}
+
+const ROW: kit.Style = kit.Style { row: true, w: .Fill, min_h: 32, pad: kit.sides(8, 0), gap: 8, align: .Center, radius: .Sm, text: .Body, ink: .Text, hover: kit.OVER, pressed: kit.DOWN }
