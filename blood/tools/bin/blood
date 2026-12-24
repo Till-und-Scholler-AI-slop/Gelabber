@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
-"""blood for everybody who sourced tools/env.sh : at most GELABBER_TURNS (3) commands that compile run at a time on this computer.
+"""blood for everybody who sourced tools/env.sh : at most GELABBER_TURNS (2) commands that compile run at a time on this computer.
 
-One of them takes 2 to 8 GB of memory and all the cores it gets. Ten at once filled the memory and the disk with swap, and every one
-of them took many times as long. The landing does not wait, and a command inside of one that has its turn does not either."""
+One of them takes up to 14 GB of memory and all the cores it gets. On 24 December 2026 nine parts of a landing and three agents
+filled the memory until macOS gave up and restarted. So nothing that compiles starts while less than 45 % of the memory is free,
+and tools/all.sh runs two parts at a time. The landing does not wait for a turn, and a command inside of one that has its turn
+does not either."""
 import fcntl, os, subprocess, sys, time
 
 HEAVY = {"check", "test", "build", "bench", "lint", "profile"}
@@ -23,10 +25,26 @@ def verb(args):
         elif not a.startswith("-"): return a
     return ""
 
+def room():
+    """Waits until 45 % of the memory is free and the last one to start had 20 s to take what it needs."""
+    def level():
+        got = subprocess.run(["/usr/sbin/sysctl", "-n", "kern.memorystatus_level"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True).stdout
+        return int(got) if got.strip().isdigit() else 100
+    last = os.path.expanduser("~/.cache/gelabber-turns/last"); os.makedirs(os.path.dirname(last), exist_ok=True)
+    with open(last, "a") as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        said = False
+        while (free := level()) < 45 or (free < 75 and time.time() - os.path.getmtime(last) < 20):
+            if free < 45 and not said: said = True; print(f"blood: waiting for memory, {free} % is free", file=sys.stderr, flush=True)
+            time.sleep(2)
+        os.utime(last)
+
 args, program = sys.argv[1:], real()
-if verb(args) in HEAVY and not {"-h", "--help", "--list"} & set(args) and not os.environ.get("GELABBER_LANDING") and not os.environ.get("GELABBER_TURN"):
+heavy = verb(args) in HEAVY and not {"-h", "--help", "--list"} & set(args)
+if heavy and os.environ.get("GELABBER_LANDING"): room()
+if heavy and not os.environ.get("GELABBER_LANDING") and not os.environ.get("GELABBER_TURN"):
     folder = os.path.expanduser("~/.cache/gelabber-turns"); os.makedirs(folder, exist_ok=True)
-    slots = [os.open(f"{folder}/{i}", os.O_CREAT | os.O_RDWR, 0o600) for i in range(int(os.environ.get("GELABBER_TURNS", "3")))]
+    slots = [os.open(f"{folder}/{i}", os.O_CREAT | os.O_RDWR, 0o600) for i in range(int(os.environ.get("GELABBER_TURNS", "2")))]
     def free():
         for s in slots:
             try: fcntl.flock(s, fcntl.LOCK_EX | fcntl.LOCK_NB); return s
@@ -41,10 +59,11 @@ if verb(args) in HEAVY and not {"-h", "--help", "--list"} & set(args) and not os
         while (mine := free()) is None: time.sleep(0.5)
         print(f"blood: its turn after {time.monotonic() - since:.0f} s", file=sys.stderr, flush=True)
     os.close(line)
+    room()
     # The turn lasts as long as this process, which becomes `blood`. What it starts and leaves behind must not hold it.
     os.set_inheritable(mine, True)
     os.environ["GELABBER_TURN"] = "1"
     # Before it works in a database, because nobody else does then.
-    db = next((b for a, b in zip(args, args[1:]) if a == "--db"), ".blood/store-main")
+    db = next((b for a, b in zip(args, args[1:]) if a == "--db"), os.environ.get("BLOOD_DB", ".blood/store-main"))
     subprocess.run([os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "trim.sh"), db], stdout=subprocess.DEVNULL)
 os.execv(program, [program, *args])
