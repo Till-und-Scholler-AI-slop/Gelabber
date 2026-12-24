@@ -111,7 +111,7 @@ test "VOX-004 who is in a timeout, before the rules or in the waiting time reads
         let s = sample()
         let p = begun(mut s, begin_wide())
         p.press("Wohnzimmer")
-        p.fake.refuse = .Some(.Denied(why.clone()))
+        p.fake.refuse = .Some(.Denied(why))
         p.press("Beitreten")
         assert p.says("$text${p.app.s.core.when(NOW + 3_600_000)}") && joins(p) == 0 && !p.has("Verlassen")
     }

@@ -207,6 +207,8 @@ await step('VOX-208 VOX-209 VOX-210 VOX-213 a call in a conversation: ring, answ
   assert.equal(await rafi.getByRole('region', { name: 'Till is calling' }).count(), 0)
   await press(till, 'Verlassen')
   await rafi.getByText('Till called, less than a minute.').first().waitFor()
+  // The next step wants a page that has not loaded the program for calls.
+  await till.reload()
   for (const page of [till, rafi]) { await page.getByRole('button', { name: /^Sofa/ }).first().click(); await press(page, 'neue-fotos') }
 })
 await step('VOX-166 a call whose program does not load says so', async () => {
