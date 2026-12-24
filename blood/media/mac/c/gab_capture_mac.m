@@ -198,6 +198,15 @@ int32_t gab_capture_next(uint32_t id, gab_picture *p, uint32_t timeout_ms) {
     gab_table_done(&captures, id); return rc;
 }
 int32_t gab_capture_sound(uint32_t id, float *stereo, size_t n) { GabCapture *g = gab_table_use(&captures, id); if (!g) return GAB_BAD_HANDLE; int32_t got = (int32_t)gab_ring_pop(&g->sound, stereo, (uint32_t)(n & ~1ul)); gab_table_done(&captures, id); return got; }
+/* A window comes with the sound of its program, a screen with that of all. The system tells no other choice. */
+int32_t gab_capture_hear(uint32_t id, const char *app, size_t n) { (void)id; (void)app; (void)n; return GAB_NOT_SUPPORTED; }
+int32_t gab_screen_pick(gab_source *out) { (void)out; return GAB_NOT_SUPPORTED; }
+void gab_screen_pick_end(void) {}
+/* macOS lets no program change how loud another one is. */
+int32_t gab_programs_list(gab_program *out, size_t n) { (void)out; (void)n; return GAB_NOT_SUPPORTED; }
+int32_t gab_programs_volume(uint32_t id, float *volumes, size_t n) { (void)id; (void)volumes; (void)n; return GAB_NOT_SUPPORTED; }
+int32_t gab_programs_set(uint32_t id, const float *volumes, size_t n) { (void)id; (void)volumes; (void)n; return GAB_NOT_SUPPORTED; }
+void gab_programs_rest(void) {}
 int32_t gab_capture_get_stats(uint32_t id, gab_capture_stats *s) { GabCapture *g = gab_table_use(&captures, id); if (!g) return GAB_BAD_HANDLE; *s = (gab_capture_stats){ g->delivered, g->idle, g->replaced, g->sound_samples, g->stopped_with, 0 }; gab_table_done(&captures, id); return GAB_OK; }
 int32_t gab_capture_close(uint32_t id) {
     GabCapture *g = gab_table_take(&captures, id); if (!g) return GAB_BAD_HANDLE;

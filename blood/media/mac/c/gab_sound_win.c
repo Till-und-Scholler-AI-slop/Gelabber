@@ -172,3 +172,4 @@ static int32_t w_open(gab_sound *s, int32_t *system_error) {
     return GAB_OK;
 }
 const gab_sound_driver gab_system_sound = { w_open, w_start, w_stop, w_dispose, w_list, false };
+uint32_t gab_sound_can(void) { return GAB_CAN_BARE | GAB_CAN_ALL_ECHO; }

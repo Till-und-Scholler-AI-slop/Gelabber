@@ -139,3 +139,5 @@ bool gab_is_realtime(void) {
     kern_return_t rc = thread_policy_get(pthread_mach_thread_np(pthread_self()), THREAD_TIME_CONSTRAINT_POLICY, (thread_policy_t)&p, &n, &def);
     return rc == KERN_SUCCESS && !def && p.computation > 0;
 }
+/* The system has no such modes: its echo cancellation is told what is played, and gives the microphone without effects. */
+uint32_t gab_sound_can(void) { return 0; }

@@ -146,3 +146,4 @@ static int32_t p_open(gab_sound *s, int32_t *system_error) {
 }
 const gab_sound_driver gab_system_sound = { p_open, p_start, p_stop, p_dispose, p_list, false };
 bool gab_is_realtime(void) { int how = sched_getscheduler(0) & ~SCHED_RESET_ON_FORK; return how == SCHED_FIFO || how == SCHED_RR; }
+uint32_t gab_sound_can(void) { return 0; }

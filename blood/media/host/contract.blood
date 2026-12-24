@@ -42,7 +42,7 @@ pub fn check_handles() -> Option<str> needs { Devices } fails { Trouble } {
 /// only until the next key frame.
 pub fn check_video() -> Option<str> needs { Devices } fails { Trouble } {
     let before = Devices.frames_alive()
-    let e = Devices.encoder_open(VideoConfig { width: 640, height: 360, bitrate: 4000000, low_latency: false })?
+    let e = Devices.encoder_open(VideoConfig { width: 640, height: 360, bitrate: 4000000, low_latency: false, software: !Devices.video_can(.H264).codes_in_hardware })?
     defer Devices.encoder_close(e)
     let d = Devices.decoder_open(.H264, .Bgra)?
     defer Devices.decoder_close(d)

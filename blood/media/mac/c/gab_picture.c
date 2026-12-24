@@ -65,4 +65,9 @@ int32_t gab_frame_read(uint32_t id, uint32_t mirrored, uint8_t *out, size_t n) {
     }
     gab_frame_done(id); return rc;
 }
+int32_t gab_frame_write(uint32_t id, const uint8_t *in, size_t n) {
+    gab_picture_data *f = gab_frame_use(id); if (!f) return GAB_BAD_HANDLE;
+    int32_t rc = f->format != GAB_BGRA || n < f->size ? GAB_BAD_ARGUMENT : GAB_OK; if (!rc) memcpy(f->data, in, f->size);
+    gab_frame_done(id); return rc;
+}
 uint32_t gab_frames_alive(void) { return frames.alive; }
