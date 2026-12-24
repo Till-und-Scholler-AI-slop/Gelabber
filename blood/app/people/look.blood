@@ -33,7 +33,6 @@ pub fn looks() -> Vec<kit.Look> { [
     kit.Look { name: "badge-item", is: kit.Style { row: true } }
     kit.Look { name: "badge-one", is: kit.Style { row: true, h: .Px(24), pad: kit.sides(8, 2), gap: 4, align: .Center, radius: .Sm, bg: .Field, ink: .Text } }
     kit.Look { name: "badge-press", is: kit.Style { row: true, h: .Px(24), pad: kit.sides(8, 2), gap: 4, align: .Center, radius: .Sm, bg: .Field, ink: .Text, hover: kit.OVER, pressed: kit.DOWN } }
-    kit.Look { name: "badge-words", is: kit.Style { text: .Small, ink: .Text } }
     kit.Look { name: "profile-row", is: kit.Style { row: true, w: .Fill, gap: 16, align: .Center } }
     kit.Look { name: "profile-words", is: kit.Style { w: .Fill, gap: 4 } }
     kit.Look { name: "profile-banner", is: kit.Style { w: .Px(288), h: .Px(96), radius: .Md } }
@@ -41,11 +40,4 @@ pub fn looks() -> Vec<kit.Look> { [
     kit.Look { name: "address-form", is: kit.Style { w: .Fill, gap: 8 } }
     kit.Look { name: "faces", is: kit.Style { row: true, wrap: true, gap: 8 } }
     kit.Look { name: "faces-one", is: kit.Style { align: .Center, gap: 4 } }
-    kit.Look { name: "pick-button", is: kit.Style { row: true, h: .Px(36), pad: kit.sides(12, 0), gap: 8, align: .Center, justify: .Center, radius: .Md, line: .Outline, text: .Label, ink: .Text, hover: kit.OVER, pressed: kit.DOWN } }
-    kit.Look { name: "pick-words", is: kit.Style { text: .Label, ink: .Text } }
-    kit.Look { name: "hues", is: kit.Style { row: true, wrap: true, gap: 4, align: .Center } }
-    kit.Look { name: "hue", is: kit.Style { w: .Px(36), h: .Px(36), align: .Center, justify: .Center, radius: .Full, hover: kit.OVER } }
-    kit.Look { name: "hue-on", is: kit.Style { w: .Px(36), h: .Px(36), align: .Center, justify: .Center, radius: .Full, line: .Text } }
-    kit.Look { name: "hue-dot", is: kit.Style { radius: .Full } }
-    kit.Look { name: "hue-usual", is: kit.Style { row: true, h: .Px(36), pad: kit.sides(12, 0), align: .Center, radius: .Full, line: .Outline, hover: kit.OVER, selected: kit.Paint { bg: .Selected } } }
 ] }

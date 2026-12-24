@@ -53,6 +53,7 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
             s.time = .None
             write_on(at, mut c)
         }
+        .Invites(x) => app.invites.update(mut s.invites, move x, mut c)
         .Files(x) => {
             app.files.update(mut s.files, move x, mut c)
             mark_drafts(s, mut c)
@@ -338,6 +339,12 @@ fn passed(mut s: State, key: str, refusal: Option<model.Refusal>, mut c: app.bas
 }
 
 pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
+    listen(mut s, news, mut c)
+    // Last, because it looks at the messages that came with the news.
+    app.invites.hear(mut s.invites, news, mut c)
+}
+
+fn listen(mut s: State, news: app.base.News, mut c: app.base.Core) {
     // Before the files hear of it, because it throws away what an earlier account had.
     if news is .Started { restore(mut s, mut c) }
     app.files.hear(mut s.files, news, mut c)

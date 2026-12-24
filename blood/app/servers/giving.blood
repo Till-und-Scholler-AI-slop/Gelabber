@@ -1,0 +1,232 @@
+/// The dialog that hands out a link into a server: its terms, and the ways to somebody else.
+namespace app.servers
+
+/// The dialog that hands out a link.
+pub struct Giving {
+    server: Option<model.Id<model.Server>> = .None
+    terms: model.Invite.Terms = model.Invite.Terms {}
+    invite: Option<model.Invite> = .None
+    /// Made for this dialog, and nobody got it yet. Such a link is taken back in the end.
+    loose: bool = false
+    wrong: Option<model.Refusal> = .None
+    /// What the friends are searched for.
+    find: str = ""
+}
+
+/// How a link gets to a friend. It goes on when the dialog is closed.
+pub struct Delivery {
+    to: model.Id<model.User>
+    code: str
+    /// The same for another try, so that the friend gets the link once.
+    key: str
+    text: str
+    state: Delivery.State = .Going
+}
+
+@derive(Eq, Show)
+pub enum Delivery.State { Going, Sent, Failed(model.Refusal) }
+
+/// From so many friends on there is a field to find one.
+const FIND_FROM: u64 = 9
+
+@derive(Eq, Show)
+pub enum GiveMsg {
+    Hours(i64)
+    Uses(i64)
+    /// Puts the role on the link, or takes it off.
+    Role(model.Id<model.Role>)
+    Another
+    Copy
+    /// The share sheet of the system.
+    Share
+    Find { text: str }
+    /// As a message to this friend.
+    Send(model.Id<model.User>)
+}
+
+fn GiveMsg.with_text(move m: GiveMsg, text: str) -> GiveMsg { match move m { .Find { .. } => .Find { text: text.clone() }, other => other } }
+
+fn on_giving(mut s: State, move m: GiveMsg, mut c: app.base.Core) {
+    match move m {
+        .Hours(n) => {
+            s.giving.terms.hours = if n == 0 { .None } else { .Some(n) }
+            make(mut s, false, mut c)
+        }
+        .Uses(n) => {
+            s.giving.terms.uses = if n == 0 { .None } else { .Some(n) }
+            make(mut s, false, mut c)
+        }
+        .Role(id) => {
+            let .Some(server) = s.giving.server else { return }
+            let had = s.giving.terms.roles.clone()
+            // In the order of the server, so that the same roles are the same terms.
+            let now: Vec<model.Id<model.Role>> = []
+            for r in givable(c, server) { if had.contains(r.id) != (r.id == id) { now.push(r.id) } }
+            s.giving.terms.roles = move now
+            make(mut s, false, mut c)
+        }
+        .Another => make(mut s, true, mut c)
+        .Copy => {
+            if s.giving.invite is .Some(i) {
+                s.giving.loose = false
+                c.to_clipboard(model.Invite.link(c.public, i.code))
+            }
+        }
+        .Share => {
+            if s.giving.invite is .Some(i) {
+                s.giving.loose = false
+                c.fx.push(.ShareLink { href: model.Invite.link(c.public, i.code) })
+            }
+        }
+        .Find { text } => s.giving.find = move text
+        .Send(user) => send_to(mut s, user, mut c)
+    }
+}
+
+/// Asks for a link with the terms on the screen.
+fn make(mut s: State, another: bool, mut c: app.base.Core) {
+    let .Some(server) = s.giving.server else { return }
+    take_back(mut s, mut c)
+    s.giving.wrong = .None
+    c.ask(.Invite(.Make { key: c.key(), server, terms: s.giving.terms.clone(), another }))
+}
+
+/// Revokes the link on the screen if nobody can have it, so that no unseen link keeps working.
+fn take_back(mut s: State, mut c: app.base.Core) {
+    let old = std.mem.replace(mut s.giving.invite, .None)
+    if s.giving.loose && old is .Some(i) { c.ask(.Invite(.Revoke { code: i.code.clone() })) }
+    s.giving.loose = false
+}
+
+/// The roles that this person may put on a link.
+fn givable(c: app.base.Core, server: model.Id<model.Server>) -> Vec<model.Role> {
+    let out: Vec<model.Role> = []
+    if !c.can(server, .Manage) { return out }
+    let .Some(realm) = c.realms.get_view(server) else { return out }
+    let .Some(seat) = realm.members.get_view(c.me) else { return out }
+    for r in realm.board.roles {
+        if (try realm.law.check_roles(seat.is, .PutOnInvite { roles: realm.law.set_of([r.id]) }, c.now_ms)).is_ok() { out.push(r.clone()) }
+    }
+    out
+}
+
+/// Writes the link to a friend. The conversation is opened for that, but not shown.
+fn send_to(mut s: State, user: model.Id<model.User>, mut c: app.base.Core) {
+    let .Some(i) = s.giving.invite else { return }
+    let old: Option<Delivery> = .None
+    for d in s.deliveries { if d.to == user && d.code == i.code { old = .Some(d.clone()) } }
+    if old is .Some(d) { if !(d.state is .Failed(_)) { return } }
+    s.giving.loose = false
+    let key = match old { .Some(d) => d.key.clone(), .None => c.key() }
+    s.deliveries.retain { d => d.to != user || d.state is .Going }
+    let d = Delivery { to: user, code: i.code.clone(), key, text: model.Invite.link(c.public, i.code) }
+    for t in c.talks {
+        if c.partner(t.room.id) == .Some(user) {
+            write_link(d, t.room.id, mut c)
+            s.deliveries.push(move d)
+            return
+        }
+    }
+    s.deliveries.push(move d)
+    c.aside.push(user)
+    c.ask(.Talk(.Open { user }))
+}
+
+fn write_link(d: Delivery, room: model.Id<model.Room>, mut c: app.base.Core) { c.ask(.Message(.Send { key: d.key.clone(), room, text: d.text.clone() })) }
+
+/// The conversation with a friend is there, or it is not to be had.
+fn hear_opened(mut s: State, user: model.Id<model.User>, room: Result<model.Id<model.Room>, model.Refusal>, mut c: app.base.Core) {
+    for d in s.deliveries.clone() {
+        if d.to != user || !(d.state is .Going) { continue }
+        match room {
+            .Ok(id) => write_link(d, id, mut c)
+            .Err(no) => delivered(mut s, d.key, .Some(no.clone()), mut c)
+        }
+    }
+}
+
+fn delivered(mut s: State, key: str, no: Option<model.Refusal>, mut c: app.base.Core) {
+    for d in mut s.deliveries {
+        if d.key != key { continue }
+        d.state = match no { .Some(r) => .Failed(r.clone()), .None => .Sent }
+        // While the dialog is open it says so beside the friend.
+        if no is .Some(r) && !(s.form is .Invite) { c.fault("${lang.invites.not_sent(c.language, c.person(d.to))} ${lang.refusal(c.language, r)}") }
+    }
+}
+
+fn draw_giving(s: State, c: app.base.Core, phone: bool, mut b: view.Build<Msg>) {
+    let name = match s.giving.server { .Some(id) => match c.server_at(id) { .Some(x) => x.name, .None => "" }, .None => "" }
+    let there = s.giving.invite is .Some(_)
+    kit.dialog(mut b, phone, lang.invites.title(c.language, name), Msg.Shut) { mut b =>
+        b.words(.Para, "dialog-text", c.t(lang.invites.HINT))
+        b.el(.Row, "link-row") { mut b =>
+            let link = match s.giving.invite { .Some(i) => model.Invite.link(c.public, i.code).replace("https://", ""), .None => c.t(lang.LOADING) }
+            b.enter(view.Node { kind: .Para, look: "link-box", label: c.t(lang.invites.LINK) })
+            b.run(link)
+            b.leave()
+            kit.button(mut b, kit.Button { label: c.t(lang.invites.COPY), word: c.t(lang.invites.COPY_WORD), tone: .Main, icon: "copy", flags: if there { view.AUTOFOCUS } else { view.DISABLED } }, Msg.Give(.Copy))
+            if c.shares { kit.button(mut b, kit.Button { label: c.t(lang.invites.SHARE), icon: "upload", words: false, flags: if there { 0 } else { view.DISABLED } }, Msg.Give(.Share)) }
+        }
+        if s.giving.wrong is .Some(r) { b.words(.Alert, "field-error", lang.refusal(c.language, r)) }
+        if s.giving.invite is .Some(i) { b.words(.Para, "field-hint", lang.invites.state(c.language, i, c.zone())) }
+        b.words(.Para, "field-label", c.t(lang.invites.HOW_LONG))
+        b.el(.Row, "choices") { mut b =>
+            for n in lang.invites.HOURS { choice(mut b, lang.invites.hours(c.language, n), s.giving.terms.hours == if n == 0 { .None } else { .Some(n) }, Msg.Give(.Hours(n))) }
+        }
+        b.words(.Para, "field-label", c.t(lang.invites.HOW_OFTEN))
+        b.el(.Row, "choices") { mut b =>
+            for n in lang.invites.USES { choice(mut b, lang.invites.uses(c.language, n), s.giving.terms.uses == if n == 0 { .None } else { .Some(n) }, Msg.Give(.Uses(n))) }
+        }
+        if s.giving.server is .Some(server) {
+            draw_given_roles(s, c, server, mut b)
+            draw_friends(s, c, server, mut b)
+        }
+        kit.dialog_end(mut b, phone, c.t(lang.CLOSE), Msg.Shut, kit.Button { label: c.t(lang.invites.ANOTHER) }, Msg.Give(.Another))
+    }
+}
+
+fn draw_given_roles(s: State, c: app.base.Core, server: model.Id<model.Server>, mut b: view.Build<Msg>) {
+    let roles = givable(c, server)
+    if roles.is_empty() { return }
+    b.enter(view.Node { kind: .Section, look: "give-part", label: c.t(lang.invites.ROLES) })
+    b.words(.Para, "field-label", c.t(lang.invites.ROLES))
+    b.el(.Row, "give-roles") { mut b => for r in roles { kit.chip_choice(mut b, r.name, s.giving.terms.roles.contains(r.id), Msg.Give(.Role(r.id))) } }
+    b.words(.Status, "field-hint", c.t(if s.giving.terms.roles.is_empty() { lang.invites.ROLES_HINT } else { lang.invites.ROLES_WARN }))
+    b.leave()
+}
+
+fn draw_friends(s: State, c: app.base.Core, server: model.Id<model.Server>, mut b: view.Build<Msg>) {
+    let all: Vec<model.Id<model.User>> = []
+    for f in c.social.friends { if !c.is_gone(f.user) { all.push(f.user) } }
+    if all.is_empty() { return }
+    all.sort_by { x, y => std.text.lower(c.person(x)).cmp(std.text.lower(c.person(y))) }
+    b.enter(view.Node { kind: .Section, look: "give-part", label: c.t(lang.invites.FRIENDS) })
+    b.words(.Para, "field-label", c.t(lang.invites.FRIENDS))
+    let find = if all.len() >= FIND_FROM { std.text.lower(s.giving.find.trim()) } else { "" }
+    if all.len() >= FIND_FROM { kit.search(mut b, kit.Search { label: c.t(lang.invites.FIND_FRIEND), value: s.giving.find.clone() }, Msg.Give(.Find { text: "" })) }
+    let shown = all.filter { id => find.is_empty() || std.text.lower(c.person(id)).contains(find) || c.people.get_view(id) is .Some(u) && u.username.contains(find) }
+    if shown.is_empty() { b.words(.Status, "field-hint", c.t(lang.kit.NOTHING)) } else {
+        b.enter(view.Node { kind: .List, look: "give-friends", label: c.t(lang.invites.FRIENDS) })
+        for id in shown { draw_friend(s, c, server, id, mut b) }
+        b.leave()
+    }
+    b.leave()
+}
+
+fn draw_friend(s: State, c: app.base.Core, server: model.Id<model.Server>, id: model.Id<model.User>, mut b: view.Build<Msg>) {
+    let code = match s.giving.invite { .Some(i) => i.code.clone(), .None => "" }
+    let state: Option<Delivery.State> = .None
+    for d in s.deliveries { if d.to == id && d.code == code { state = .Some(d.state.clone()) } }
+    let name = c.person(id)
+    b.enter(view.Node { kind: .Item, look: "give-friend", key: id.n.to_u64() })
+    kit.face(mut b, c.face(id, 32))
+    b.el(.Col, "grow") { mut b =>
+        b.words(.Para, "person-name", name)
+        if state is .Some(.Failed(r)) { b.words(.Alert, "field-error", lang.refusal(c.language, r)) } else if c.people.get_view(id) is .Some(u) { b.words(.Para, "person-user", "@${u.username}") }
+    }
+    if c.member(server, id).is_some() { b.words(.Para, "give-there", c.t(lang.invites.IS_THERE)) } else if state is .Some(.Sent) { b.words(.Status, "give-there", c.t(lang.invites.SENT)) } else {
+        let word = c.t(lang.invites.SEND)
+        kit.button(mut b, kit.Button { label: lang.invites.send_to(c.language, name), word, small: true, flags: if code.is_empty() { view.DISABLED } else if state is .Some(.Going) { view.BUSY } else { 0 } }, Msg.Give(.Send(id)))
+    }
+    b.leave()
+}

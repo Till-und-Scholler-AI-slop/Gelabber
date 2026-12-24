@@ -77,6 +77,7 @@ pub struct State {
     outgoing: Vec<Outgoing> = []
     edits: Vec<Editing> = []
     files: app.files.State = app.files.State {}
+    invites: app.invites.State = app.invites.State {}
     /// Pages we asked for and do not have yet.
     loading: Vec<(model.Id<model.Room>, Side)> = []
     /// Why the open room has no messages to show.
@@ -143,6 +144,7 @@ pub enum Msg {
     /// Polls, saved and scheduled messages stand beside the messages and belong to `app.later`.
     Later(app.later.Msg)
     Files(app.files.Msg)
+    Invites(app.invites.Msg)
     Older
     Newer
     ToNewest

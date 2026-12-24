@@ -100,8 +100,18 @@ test "ACC-050 ACC-051 ACC-052 ACC-053 ACC-054 a passkey is added, listed, used f
         // A browser without passkeys does not offer them.
         let d = t.visit(app.base.Begin { passkeys: false, ..browser("/login") })
         assert !t.has(d, "Mit Passkey anmelden")
-        // The button does not come late: it would push the next one away while somebody presses it.
-        assert app.play.control(app.shell.App.begin(browser("/login")).screen.root, "Mit Passkey anmelden") != 0
+    }
+}
+
+test "the ways in besides a password appear together, so that none of them moves under the mouse" {
+    provide { World } {
+        let t = Town.open(settings())?
+        advance(NOW)
+        let b = browser("/login")
+        t.on.push(Device { app: app.shell.App.begin(b), begin: b.clone(), agent: FIREFOX.clone() })
+        assert t.has(0, "Anmelden") && !t.has(0, "Mit einem anderen Gerät anmelden")
+        t.settle()
+        assert t.has(0, "Mit Passkey anmelden") && t.has(0, "Mit einem anderen Gerät anmelden")
     }
 }
 

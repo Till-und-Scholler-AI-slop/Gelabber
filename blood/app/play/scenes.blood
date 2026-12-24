@@ -50,7 +50,15 @@ pub fn scenes() -> Vec<str> {
         "no-server"
         "new-server"
         "new-room"
+        "server-look"
+        "server-look-cut"
+        "server-banner"
+        "new-server-picture"
+        "invited"
+        "invited-register"
         "invite"
+        "invite-more"
+        "invite-cards"
         "join"
         "join-card"
         "talk"
@@ -457,6 +465,8 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
         "reset"
         "verify"
         "old-link"
+        "invited"
+        "invited-register"
     ]
     if outside.contains(name) { s.fake.me = .None }
     if name == "sign-in" || name == "sign-in-wrong" || name == "register" { s.fake.door.here.clear() }
@@ -567,6 +577,7 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
     if name.starts_with("bar") { s.throng() }
     if name.starts_with("plans") || name == "new-plan" || name == "rooms-faces" { s.plan() }
     if name.contains("template") { s.share_layout() }
+    if name.starts_with("server-look") || name == "server-banner" || name.starts_with("invited") || name == "invite-page" { s.adorn() }
     if name == "invite-page" {
         s.queue()
         let id = s.fake.add_person("Kim", "kim")
@@ -583,7 +594,9 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
     if name == "blocked-server" { s.fake.me = .Some(s.mira) }
     if name == "call-report" { s.fake.run_it() }
     if name.starts_with("feedback") || name.starts_with("operator") { busy_office(mut s.fake, name) }
-    let code = if name == "join-card" || name == "invite-page" { s.fake.add_invite(s.sofa, s.mira, model.Invite.Terms {}).code } else { "" }
+    let code = if name == "join-card" || name == "invite-page" || name.starts_with("invited") { s.fake.add_invite(s.sofa, s.mira, model.Invite.Terms {}).code } else { "" }
+    if name == "invite-more" { s.around() }
+    if name == "invite-cards" { s.hand_out() }
     if name.starts_with("roles") { let _ = s.roles() }
     if (name.starts_with("bot") || name.starts_with("hook")) && name != "bots-none" { s.programs() }
     if name == "flags" || name == "notices" || name == "server-menu" { let _ = s.reported() }
@@ -768,6 +781,10 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
         "parts-ask" => [.Press { name: "Mehr" }, .Press { name: "Alles löschen" }]
         "parts-card" => [.Press { name: "Mira" }]
         "invite" => [.Press { name: "Servermenü" }, .Press { name: "Leute einladen" }]
+        "invite-more" => [.Press { name: "Servermenü" }, .Press { name: "Leute einladen" }, .Press { name: "Musik" }, .Press { name: "An Fenja Harms senden" }]
+        "server-look-cut" => [.Pick { with: "Serverbanner wählen", name: "see.png" }]
+        "new-server-picture" => [.Press { name: "Server hinzufügen" }, .Type { into: "Name des Servers", text: "Spieleabend" }, .Pick { with: "Serverbild wählen", name: "see.png" }, .Press { name: "Speichern" }]
+        "invited-register" => [.Press { name: "Konto erstellen" }]
         "join" => [.Press { name: "Server hinzufügen" }, .Press { name: "Beitreten" }]
         "join-card" => [.Press { name: "Server hinzufügen" }, .Press { name: "Beitreten" }, .Type { into: "Einladungslink oder Code", text: code.clone() }, .Press { name: "Weiter" }]
         "theme-menu" => [.Press { name: "Mehr zu Nord" }]
@@ -854,6 +871,11 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
         "finder-unread"
         "no-server"
         "invite"
+        "invite-more"
+        "server-look"
+        "server-look-cut"
+        "server-banner"
+        "new-server-picture"
         "join"
         "join-card"
         "server-menu"
@@ -915,7 +937,9 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
         "members-limited" => "$home/c/${limited.n}?side=members"
         "roles-pick" => "/"
         "board" | "board-note" | "board-empty" | "board-full" | "board-held" | "board-clear" => "$home/whiteboard"
-        "invite-page" => "/invite/$code"
+        "invite-page" | "invited" | "invited-register" => "/invite/$code"
+        "server-look" | "server-look-cut" => "$home/settings/general"
+        "server-banner" => "$home/overview"
         "plans" | "new-plan" => "$home/overview"
         "template" => "/template/temp23456789"
         "own-template" => "$home/settings/template"

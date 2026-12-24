@@ -17,6 +17,8 @@ pub enum Setting {
     UnusedDays
     ExportHours
     ExportMegabytes
+    /// People find servers in a public list.
+    Directory
     PublicPages
     OperatorName
     OperatorStreet
@@ -42,7 +44,7 @@ pub enum Setting {
 }
 
 /// In the order of the page.
-pub const SETTINGS: [Setting; 40] = [
+pub const SETTINGS: [Setting; 41] = [
     .Contact
     .InvitedOnly
     .LeastAge
@@ -55,6 +57,7 @@ pub const SETTINGS: [Setting; 40] = [
     .UnusedDays
     .ExportHours
     .ExportMegabytes
+    .Directory
     .PublicPages
     .OperatorName
     .OperatorStreet
@@ -89,7 +92,7 @@ pub const SETTINGS: [Setting; 40] = [
 pub struct Setting.Value { of: Setting, value: str }
 
 @derive(Copy, Eq, Show, std.Json)
-pub enum Setting.Group { People, Accounts, Pages, Limits, Uploads, Links, Gifs }
+pub enum Setting.Group { People, Accounts, Servers, Pages, Limits, Uploads, Links, Gifs }
 
 @derive(Copy, Eq, Show)
 pub enum Setting.Shape {
@@ -117,6 +120,7 @@ pub fn Setting.group(s: Setting) -> Setting.Group {
     match s {
         .Contact => .People
         .InvitedOnly | .LeastAge | .SignInHours | .SignInEndsHours | .GraceDays | .UnusedDays | .ExportHours | .ExportMegabytes => .Accounts
+        .Directory => .Servers
         .PublicPages | .OperatorName | .OperatorStreet | .OperatorCity | .OperatorEmail | .OperatorPhone | .Responsible | .ReportEmail | .SourceLink | .GuideLink | .StatusLink => .Pages
         .SignInsPerMinute | .WrongPasswords | .WrongPasswordsAll | .MessagesPerMinute | .ChangesPerMinute | .FramesPerMinute | .FramesBurst | .TypingSeconds | .AwayMinutes | .MissedEvents => .Limits
         .UploadMb | .UploadDayMb | .UploadsPerHour => .Uploads
@@ -128,7 +132,7 @@ pub fn Setting.group(s: Setting) -> Setting.Group {
 pub fn Setting.kind(s: Setting) -> Setting.Kind {
     match s {
         .Contact => .Line { most: 300, shape: .Contact }
-        .PublicPages | .InvitedOnly => .Switch { usual: false }
+        .PublicPages | .InvitedOnly | .Directory => .Switch { usual: false }
         .LeastAge => .Number { least: 1, usual: 0, most: 99 }
         .SignInsPerMinute => .Number { least: 1, usual: 20, most: 100_000 }
         .WrongPasswords => .Number { least: 1, usual: 10, most: 10_000 }

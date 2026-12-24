@@ -18,8 +18,8 @@ pub enum On { Bg, Panel, Rail, Raised, Field }
 fn On.look(o: On) -> str { match o { .Bg => "on-bg", .Panel => "on-panel", .Rail => "on-rail", .Raised => "on-raised", .Field => "on-field" } }
 
 /// The face of a person, or of a server with `square`. `picture` is its address; without one the first
-/// letter stands on the colour that `id` picks. `speaking` draws the ring around it.
-pub struct Face { name: str, id: i64, size: u32 = 32, picture: str = "", presence: Option<Presence> = .None, on: On = .Panel, speaking: bool = false }
+/// letter stands on the colour that `id` picks, and for a server the first two on a plain field. `speaking` draws the ring around it.
+pub struct Face { name: str, id: i64, size: u32 = 32, picture: str = "", presence: Option<Presence> = .None, on: On = .Panel, speaking: bool = false, square: bool = false }
 
 /// A person's face without any mark.
 pub fn avatar<Msg: std.Storable>(mut b: view.Build<Msg>, name: str, id: i64, size: u32) { face(mut b, Face { name: name.clone(), id, size }) }
@@ -52,7 +52,13 @@ pub fn tint(id: i64) -> u64 { (view.mix(id.to_u64(), 7) % 8) + 1 }
 
 fn bare_face<Msg: std.Storable>(mut b: view.Build<Msg>, p: Face) {
     if !p.picture.is_empty() {
-        b.leaf(view.Node { kind: .Image, look: "face", href: p.picture.clone(), w: p.size, h: p.size, flags: view.QUIET })
+        b.leaf(view.Node { kind: .Image, look: if p.square { "face-square" } else { "face" }, href: p.picture.clone(), w: p.size, h: p.size, flags: view.QUIET })
+        return
+    }
+    if p.square {
+        b.enter(view.Node { kind: .Col, look: if p.size >= 64 { "tile-large" } else if p.size < 24 { "tile-tiny" } else { "tile" }, w: p.size, h: p.size, flags: view.QUIET })
+        b.run(if p.size < 24 { initial(p.name) } else { initials(p.name) })
+        b.leave()
         return
     }
     let n = tint(p.id)
@@ -88,6 +94,18 @@ pub fn initial(name: str) -> str {
     let s = name.trim()
     if s.is_empty() { return "?" }
     std.text.upper(s[0..s.floor_char_boundary(first_len(s))])
+}
+
+/// The first letters of the first two words, for a server.
+pub fn initials(name: str) -> str {
+    let out = ""
+    let n: u64 = 0
+    for w in name.split(" ") {
+        if n == 2 || w.is_empty() { continue }
+        out.push(initial(w))
+        n += 1
+    }
+    out
 }
 
 fn first_len(s: str) -> u64 { std.text.decode_char(s, 0).len }

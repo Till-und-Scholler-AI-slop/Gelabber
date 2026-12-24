@@ -1,0 +1,18 @@
+/// The picture, the banner and the accent of a server.
+namespace lang.server_look
+
+pub const PICTURE: lang.Text = lang.Text { de: "Serverbild", en: "Server picture" }
+pub const PICTURE_HINT: lang.Text = lang.Text { de: "Steht in der Serverleiste und auf Einladungen. PNG, JPEG, WebP oder GIF, höchstens 20 MB.", en: "Shown in the server rail and on invites. PNG, JPEG, WebP or GIF, at most 20 MB." }
+pub const BANNER: lang.Text = lang.Text { de: "Banner", en: "Banner" }
+pub const BANNER_HINT: lang.Text = lang.Text { de: "Steht über den Kanälen, auf der Übersicht und auf Einladungen, drei Mal so breit wie hoch.", en: "Shown above the channels, on the overview and on invites, three times as wide as high." }
+pub const PICK_PICTURE: lang.Text = lang.Text { de: "Serverbild wählen", en: "Choose server picture" }
+pub const PICK_BANNER: lang.Text = lang.Text { de: "Serverbanner wählen", en: "Choose server banner" }
+pub const DROP_PICTURE: lang.Text = lang.Text { de: "Serverbild entfernen", en: "Remove server picture" }
+pub const DROP_BANNER: lang.Text = lang.Text { de: "Serverbanner entfernen", en: "Remove server banner" }
+pub const CUT_PICTURE: lang.Text = lang.Text { de: "Ausschnitt für das Serverbild", en: "Crop the server picture" }
+pub const CUT_BANNER: lang.Text = lang.Text { de: "Ausschnitt für das Serverbanner", en: "Crop the server banner" }
+pub const PICTURE_KEPT: lang.Text = lang.Text { de: "Das Serverbild ist gespeichert.", en: "The server picture is saved." }
+pub const BANNER_KEPT: lang.Text = lang.Text { de: "Das Serverbanner ist gespeichert.", en: "The server banner is saved." }
+/// The server was made, and only its picture is missing.
+pub const NO_PICTURE_YET: lang.Text = lang.Text { de: "Der Server ist da, nur sein Bild nicht. Du kannst es in den Servereinstellungen noch einmal wählen.", en: "The server is there, but its picture is not. You can choose it again in the server settings." }
+pub const ACCENT_HINT: lang.Text = lang.Text { de: "Gilt auf diesem Server für alle, die Serverfarben nicht abgeschaltet haben. Sechs Zeichen wie 3366ff.", en: "Applies on this server to everybody who has not turned server colours off. Six characters such as 3366ff." }
