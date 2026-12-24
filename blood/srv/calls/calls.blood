@@ -3,7 +3,10 @@ namespace srv.calls
 
 pub fn handle(mut w: srv.live.World, who: srv.live.Actor, move cmd: model.Call.Command) -> srv.live.Answer needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
     match cmd {
-        .Join { room, leaving, alone } => return .Yes(.Call(join(mut w, who, room, leaving, alone)?))
+        .Join { room, leaving, alone, when } => return .Yes(.Call(join(mut w, who, room, leaving, alone, when)?))
+        .Reach { room } => return .Yes(.Call(reach(w, who, room)?))
+        .Ring { room, user } => ring(mut w, who, room, user)?
+        .Decline { room } => answered(mut w, room, who.user, false)?
         .Leave { seat } => {
             // Leaving twice is no fault.
             if w.sitting(seat) is .Some(s) && s.seat.user == who.user { w.take_seat(seat, .Left) }
@@ -21,24 +24,40 @@ pub fn handle(mut w: srv.live.World, who: srv.live.Actor, move cmd: model.Call.C
 
 /// The calls this person sees.
 pub fn start(w: srv.live.World, who: srv.live.Actor) -> model.Call.Start {
-    model.Call.Start { calls: [c.clone() for c in w.calls() if srv.live.sees(w, who.user, c.room)] }
+    let (rings, calling) = ringing(w, who.user)
+    model.Call.Start { calls: [c.clone() for c in w.calls() if srv.live.sees(w, who.user, c.room)], rings, calling }
 }
 
 /// What the media thread told since the last time.
-pub fn hear(mut w: srv.live.World, n: model.Call.News) needs { std.sys.Clock } { w.call_news(n, srv.live.now_ms()) }
+pub fn hear(mut w: srv.live.World, n: model.Call.News) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let now = srv.live.now_ms()
+    // The last call here ended within this second, and its line goes before the next one.
+    if n is .Joined(seat) && !w.has_call(seat.room) && w.rings.talks.lookup(seat.room) is .Some(t) { finish(mut w, seat.room, t)? }
+    w.call_news(n, now)
+    if n is .Joined(seat) && w.circles.contains(seat.room) && w.sitting(seat.id).is_some() { came(mut w, seat.room, seat.user, now)? }
+}
+
+/// Once, before the first client.
+pub fn load(mut w: srv.live.World) needs { std.sys.Clock } { w.await_talks(srv.live.now_ms()) }
 
 /// Once a second. A timeout ends and begins without any command.
 pub fn beat(mut w: srv.live.World, now: i64) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
     w.tidy_seats(now)
     w.review_seats(now)
     w.send_idle(now)
+    tend(mut w, now)?
 }
 
-priv fn join(mut w: srv.live.World, who: srv.live.Actor, room: model.Id<model.Room>, leaving: Option<model.Id<model.Seat>>, alone: bool) -> model.Call.Reply needs { std.sys.Clock } fails { model.Refusal } {
+priv fn join(mut w: srv.live.World, who: srv.live.Actor, room: model.Id<model.Room>, leaving: Option<model.Id<model.Seat>>, alone: bool, when: model.Call.When) -> model.Call.Reply needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
     let now = srv.live.now_ms()
     let inside = w.people_in(room)
     let moved = leaving is .Some(l) && w.sitting(l) is .Some(s) && s.seat.user == who.user && s.goes is .Some((to, _)) && to == room
     srv.live.access(w, who.user, room)?.check(.Join { inside: inside.len(), moved, back: inside.contains(who.user) }, now)?
+    match when {
+        .Always => {}
+        .Runs => if w.circles.contains(room) && !w.has_call(room) { fail .Missing }
+        .Rung => if !w.was_rung(room, who.user, now) { fail .Missing }
+    }
     let rights = srv.live.seat_rights(w, who.user, room, now)?
     let others: u64 = 0
     for s in w.sittings_of(who.user) {
@@ -49,6 +68,7 @@ priv fn join(mut w: srv.live.World, who: srv.live.Actor, room: model.Id<model.Ro
     let seat = model.Seat { id: w.new_id(), room, user: who.user }
     let pass = door.join(seat, rights, std.sys.Clock.now())
     w.give_seat(srv.live.Sitting { seat: seat.clone(), sign_in: who.sign_in, rights, asked_ms: now, active_ms: now })
+    answered(mut w, room, who.user, true)?
     .Seat { seat, rights, join: pass }
 }
 
@@ -81,20 +101,14 @@ priv fn silence(mut w: srv.live.World, who: srv.live.Actor, server: model.Id<mod
     if m.deafened != deafened { w.audit(who, server, if deafened { .VoiceDeafened } else { .VoiceUndeafened }, srv.live.Entry { user: .Some(user) })? }
 }
 
-priv fn room_name(w: srv.live.World, room: model.Id<model.Room>) -> str { match w.rooms.get_view(room) { .Some(r) => r.name.clone(), .None => "" } }
-
 priv fn remove(mut w: srv.live.World, who: srv.live.Actor, server: model.Id<model.Server>, user: model.Id<model.User>) needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
     let _ = subject_of(w, who, server, user, .Disconnect)?
     let seats = seats_on(w, server, user)
     if seats.is_empty() { fail .Missing }
-    let told: Vec<model.Id<model.Room>> = []
-    for s in seats {
-        w.take_seat(s.seat.id, .Moderator)
-        // Two devices in one call are one person in it.
-        if told.contains(s.seat.room) { continue }
-        told.push(s.seat.room)
-        w.audit(who, server, .VoiceDisconnected, srv.live.Entry { user: .Some(user), name: room_name(w, s.seat.room) })?
-    }
+    for s in seats { w.take_seat(s.seat.id, .Moderator) }
+    let rooms: Vec<model.Id<model.Room>> = []
+    for s in seats { if !rooms.contains(s.seat.room) { rooms.push(s.seat.room) } }
+    for r in rooms { w.audit(who, server, .VoiceDisconnected, srv.live.Entry { user: .Some(user), name: name_of(w, r) })? }
 }
 
 priv fn fetch(mut w: srv.live.World, who: srv.live.Actor, user: model.Id<model.User>, room: model.Id<model.Room>) needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
@@ -106,14 +120,20 @@ priv fn fetch(mut w: srv.live.World, who: srv.live.Actor, user: model.Id<model.U
     srv.live.access(w, user, room)?.check(.Join { inside: 0, moved: true, back: false }, now)?
     let seats = seats_on(w, server, user)
     if seats.is_empty() { fail .Missing }
-    let moves = false
-    for s in seats {
-        if s.seat.room == room { continue }
-        moves = true
-        w.send_seat(s, room, .Moderator, now)
-    }
-    if moves { w.audit(who, server, .VoiceMoved, srv.live.Entry { user: .Some(user), name: room_name(w, room) })? }
+    if seats.all({ s => s.seat.room == room }) { return }
+    for s in seats { if s.seat.room != room { w.send_seat(s, room, .Moderator, now) } }
+    w.audit(who, server, .VoiceMoved, srv.live.Entry { user: .Some(user), name: name_of(w, room) })?
 }
+
+priv fn name_of(w: srv.live.World, room: model.Id<model.Room>) -> str { if w.rooms.get_view(room) is .Some(r) { r.name.clone() } else { "" } }
+
+priv fn limit_told(most: i64) -> model.Audit.Value { if most == 0 { .None } else { .Count(most) } }
+
+priv fn quality_told(q: model.Call.Quality) -> model.Audit.Value { .Text("${q.voice_most() / 1000} kbit/s") }
+
+priv fn away_told(w: srv.live.World, away: Option<model.Call.Away>) -> model.Audit.Value { if away is .Some(a) { .Text(name_of(w, a.room)) } else { .None } }
+
+priv fn after_told(away: Option<model.Call.Away>) -> model.Audit.Value { if away is .Some(a) { .Span { ms: a.after_min * 60_000 } } else { .None } }
 
 priv fn arrange(mut w: srv.live.World, who: srv.live.Actor, room: model.Id<model.Room>, most: i64, quality: model.Call.Quality) needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
     let _ = srv.live.access(w, who.user, room)?
@@ -123,16 +143,11 @@ priv fn arrange(mut w: srv.live.World, who: srv.live.Actor, room: model.Id<model
     if r.kind != .Voice { fail .Denied(.WrongRoom) }
     if most < 0 || most > model.CALL_LIMIT_MOST { fail .Bad { field: .Limit, why: .Wrong } }
     if r.most == most && r.quality == quality { return }
-    w.put_room(model.Room { most, quality, ..r.clone() })?
-    let changes = srv.live.changed([
-        (.Limit, .Count(r.most), .Count(most))
-        (.Quality, .Count(r.quality.voice_most().to_i64()), .Count(quality.voice_most().to_i64()))
-    ])
-    w.audit(who, server, .RoomChanged, srv.live.Entry { name: r.name.clone(), changes })?
+    let changes = srv.live.changed([(.Limit, limit_told(r.most), limit_told(most)), (.Quality, quality_told(r.quality), quality_told(quality))])
+    let name = r.name.clone()
+    w.put_room(model.Room { most, quality, ..r })?
+    w.audit(who, server, .RoomChanged, srv.live.Entry { name, changes })?
 }
-
-priv fn away_room(w: srv.live.World, a: Option<model.Call.Away>) -> model.Audit.Value { match a { .Some(x) => .Text(room_name(w, x.room)), .None => .None } }
-priv fn away_after(a: Option<model.Call.Away>) -> model.Audit.Value { match a { .Some(x) => .Span { ms: x.after_min * srv.live.MINUTE_MS }, .None => .None } }
 
 priv fn set_away(mut w: srv.live.World, who: srv.live.Actor, server: model.Id<model.Server>, away: Option<model.Call.Away>) needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
     let _ = srv.live.need_server(w, who, server, .Manage)?
@@ -146,6 +161,6 @@ priv fn set_away(mut w: srv.live.World, who: srv.live.Actor, server: model.Id<mo
     let old = c.board.away.clone()
     if old == away { return }
     w.put_board(model.Board { away: away.clone(), ..c.board.clone() })?
-    let changes = srv.live.changed([(.AwayRoom, away_room(w, old), away_room(w, away)), (.AwayAfter, away_after(old), away_after(away))])
+    let changes = srv.live.changed([(.AwayRoom, away_told(w, old), away_told(w, away)), (.AwayAfter, after_told(old), after_told(away))])
     w.audit(who, server, .ServerChanged, srv.live.Entry { changes })?
 }

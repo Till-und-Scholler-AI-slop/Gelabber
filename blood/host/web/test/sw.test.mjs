@@ -79,6 +79,23 @@ test('MSG-214 a notice goes when its message was read elsewhere, and says so whe
   assert.deepEqual(w.shown, [])
 })
 
+test('VOX-205 VOX-216 MSG-216 somebody who rings is a notice that takes the call when it is pressed, and goes when it is answered or over', async () => {
+  const ring = { Show: { tag: 'ring.4', title: 'Mira ruft an', body: '', path: '/d/4?answer=1', picture: '', message: 0, room: 0, many: '', read: '' } }
+  const told = [], page = { url: 'https://chat.example.org/s/1', visibilityState: 'hidden', postMessage: m => told.push(m.visit), focus: async () => {} }
+  for (const pages of [[], [page]]) {
+    const w = worker(pages)
+    await w.push(show(7, 'Hallo'))
+    await w.push(ring)
+    assert.equal(w.shown.length, 2)
+    await w.push({ Read: { tag: 'ring.4', upto: 0 } })
+    assert.deepEqual(w.shown.map(n => n.title), ['Mira'])
+    await w.push(ring)
+    await w.click(w.shown[1])
+    assert.deepEqual([...w.opened, ...told], ['/d/4?answer=1'])
+    assert.equal(w.shown.length, 1)
+  }
+})
+
 test('a browser that gives the device another address tells the server', async () => {
   const w = worker()
   await w.renew({ newSubscription: { toJSON: () => ({ endpoint: 'https://push.example.org/2', keys: { p256dh: 'p', auth: 'a' } }) } })

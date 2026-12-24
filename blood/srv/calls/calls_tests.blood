@@ -11,7 +11,7 @@ priv fn ask(mut s: srv.live.Stage, who: srv.live.Actor, cmd: model.Call.Command)
 }
 
 priv fn news(mut s: srv.live.Stage, n: model.Call.News) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
-    s.world.act<()>(.None) { mut w => hear(mut w, n) }?
+    s.world.act<()>(.None) { mut w => hear(mut w, n)? }?
 }
 
 /// A second goes by.
@@ -23,7 +23,7 @@ priv fn second(mut s: srv.live.Stage) needs { sql.Db, std.sys.Clock } fails { sq
 }
 
 priv fn stage() -> srv.live.Stage needs { sql.Db, sql.sqlite.Sqlite, std.sys.Clock, std.sys.Random } fails { sql.Error, store.Mismatch } {
-    let s = srv.live.Stage.open([])?
+    let s = srv.live.Stage.open([srv.post.tables(), srv.links.tables(), srv.notify.tables()])?
     s.world.seats.door = .Some(media.wire.Door { signer: media.wire.Signer.with_key([1, 2, 3]), udp: 9, hashes: ["h"], certificates: "c" })
     s
 }
@@ -532,7 +532,7 @@ test "SRV-197 SRV-198 the limit and the quality of a channel and the channel for
         let _ = ask(mut s, till, .SetAway { server, away: .None })?
         let got = logged(s)?
         assert got.map({ e => e.action }) == [.RoomChanged, .ServerChanged, .ServerChanged]
-        assert got[0].name == "Living room" && got[0].changes == [model.Audit.Change { what: .Limit, old: .Count(0), new: .Count(5) }]
+        assert got[0].name == "Living room" && got[0].changes == [model.Audit.Change { what: .Limit, old: .None, new: .Count(5) }]
         assert got[1].changes == [
             model.Audit.Change { what: .AwayRoom, old: .None, new: .Text("Living room") }, model.Audit.Change { what: .AwayAfter, old: .None, new: .Span { ms: 900_000 } }
         ]

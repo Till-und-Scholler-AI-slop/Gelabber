@@ -89,7 +89,7 @@ fn enter(s: State, c: app.base.Core, room: model.Room, no: Option<model.Refusal>
             }
             if cause is .Some(.Silent) { kit.button(mut b, kit.Button { label: c.t(lang.quality.NUMBERS), key: 9 }, Msg.Numbers) }
         }
-        if c.calls.place() is .Some(old) && c.room_at(old) is .Some(r) { b.words(.Para, "call-hint", lang.calls.moves_from(c.language, c.room_name(r))) }
+        if c.calls.place() is .Some(old) { b.words(.Para, "call-hint", lang.calls.moves_from(c.language, names(c, old).0)) }
     }
 }
 
@@ -102,7 +102,9 @@ fn sheet(c: app.base.Core, mut b: view.Build<Msg>) {
         let off = !(own is .Open | .Key)
         let locked = lock_of(c, own)
         round(mut b, Round { icon: if off { "mic-off" } else { "mic" }, word: c.t(lang.calls.MIC), label: c.t(if off { lang.calls.UNMUTE } else { lang.calls.MUTE }), look: if off { "call-round-off" } else { "call-round" }, why: locked }, Msg.Mute)
-        round(mut b, Round { icon: if c.calls.deafened { "ears-off" } else { "ears" }, word: c.t(lang.calls.SOUND), label: c.t(if c.calls.deafened { lang.calls.UNDEAFEN } else { lang.calls.DEAFEN }), look: if c.calls.deafened { "call-round-off" } else { "call-round" } }, Msg.Deafen)
+        let barred_ears = ears_lock(c)
+        let deaf = c.calls.deafened || !barred_ears.is_empty()
+        round(mut b, Round { icon: if deaf { "ears-off" } else { "ears" }, word: c.t(lang.calls.SOUND), label: c.t(if deaf { lang.calls.UNDEAFEN } else { lang.calls.DEAFEN }), look: if deaf { "call-round-off" } else { "call-round" }, why: barred_ears }, Msg.Deafen)
         let films = c.calls.pictures.camera.is_on()
         round(mut b, Round { icon: "camera", word: c.t(lang.pictures.CAMERA), label: c.t(if films { lang.pictures.CAMERA_OFF } else { lang.pictures.CAMERA_ON }), look: if films { "call-round-on" } else { "call-round" } }, Msg.Scene(.Camera))
         round(mut b, Round { icon: "settings", word: c.t(lang.sound.AUDIO), label: c.t(lang.sound.ALL), look: "call-round" }, Msg.Settings)

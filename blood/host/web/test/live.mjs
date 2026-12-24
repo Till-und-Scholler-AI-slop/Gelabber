@@ -180,6 +180,41 @@ await step('VOX-159 VOX-164 the browser asks before a call is closed, and a relo
   await press(till, 'neue-fotos')
   assert.equal(asked.length, 1)
 })
+await step('VOX-208 VOX-209 VOX-210 VOX-213 a call in a conversation: ring, answer, hear, hang up, and a call that nobody took', async () => {
+  await press(till, 'Direktnachrichten')
+  // Whoever is no friend yet can only be asked for a conversation, and not be called.
+  await press(rafi, 'Direct messages')
+  await press(rafi, 'Friends')
+  await press(rafi, 'Add')
+  await control(rafi, 'Username or friend code').fill('till')
+  await press(rafi, 'Send request')
+  await press(till, 'Freunde, 1 wartet')
+  await press(till, 'Ausstehend, 1')
+  await press(till, 'Annehmen: Rafi')
+  await press(till, 'Alle')
+  await press(till, 'Nachricht: Rafi')
+  await press(till, 'Anrufen')
+  // It rings on whatever page the other one is.
+  await rafi.getByRole('region', { name: 'Till is calling' }).waitFor()
+  await picture(rafi, 'rung')
+  await press(rafi, 'Accept')
+  await hears(rafi, 'till')
+  await hears(till, 'rafi')
+  assert.equal(await rafi.getByRole('region', { name: 'Till is calling' }).count(), 0)
+  await picture(till, 'direct-call')
+  await press(rafi, 'Leave')
+  await press(till, 'Verlassen')
+  await rafi.getByText('Till called, less than a minute.').first().waitFor()
+  // The second one within two minutes does not ring, and the caller is told.
+  await press(till, 'Anrufen')
+  await till.getByText('Gerade erst angerufen').waitFor()
+  assert.equal(await rafi.getByRole('region', { name: 'Till is calling' }).count(), 0)
+  await press(till, 'Verlassen')
+  await rafi.getByText('Till called, less than a minute.').first().waitFor()
+  // The next step wants a page that has not loaded the program for calls.
+  await till.reload()
+  for (const page of [till, rafi]) { await page.getByRole('button', { name: /^Sofa/ }).first().click(); await press(page, 'neue-fotos') }
+})
 await step('VOX-166 a call whose program does not load says so', async () => {
   await till.route('**/calls/calls.js', r => r.abort())
   // It was loaded soon after the start.

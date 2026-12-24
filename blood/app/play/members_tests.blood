@@ -15,13 +15,13 @@ fn crowded(me: str, width: i64, path: str) -> (Play, Roles) {
 fn Play.listed(p: Play) -> Vec<str> {
     let out: Vec<str> = []
     let .Some(n) = p.app.screen.root.at(p.app.screen.root.find(.Feed, "Mitglieder")) else { return out }
-    named(n, mut out)
+    row_names(n, mut out)
     out
 }
 
-fn named(n: view.Node, mut out: Vec<str>) {
+fn row_names(n: view.Node, mut out: Vec<str>) {
     if n.kind is .Button { out.push(n.name()) }
-    for k in n.kids { named(k, mut out) }
+    for k in n.kids { row_names(k, mut out) }
 }
 
 fn Play.place_of(p: Play, name: str) -> u64 {

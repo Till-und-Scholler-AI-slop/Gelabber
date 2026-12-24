@@ -94,6 +94,7 @@ pub struct World {
     /// The connection whose command runs.
     conn: u64
     seats: Seats
+    rings: Rings
     /// What a post keeps beside its room.
     priv threads: Map<model.Id<model.Room>, Thread>
     /// Goes up whenever somebody may have won or lost a right. Who keeps something open that a
@@ -150,7 +151,7 @@ pub fn World.open(move settings: Settings) -> World needs { sql.Db, std.sys.Rand
         settings, people: Map.new(), servers: Map.new(), rooms: Map.new()
         programs: Map.new(), gates: Gates {}, bonds: Bonds.new(), circles: Map.new(), pairs: Map.new(), conn: 0, threads: Map.new()
         laws: 0, rules: Map.new(), stale: [], setup: Map.new(), proxy_silent: false, legal: Map.new(), archive_waits: true, sign_ins_ms: 0
-        meters: Meters.new(), notes: [], seats: Seats {}
+        meters: Meters.new(), notes: [], seats: Seats {}, rings: Rings {}
         sessions: [], texts: Tail.new(8192), out: [], told: [], done: .None, again: false
         limits: Limits { salt: secret() }, asking: .None, resting: Set.new(), mailing: Set.new(), mail_at: 0, mail_broke_ms: .None, backup_broke_ms: .None
         pushes: Pushes { users: Set.new(), news: [], out: [] }, late_joins: []

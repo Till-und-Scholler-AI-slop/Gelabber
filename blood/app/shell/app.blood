@@ -8,6 +8,7 @@ pub struct App {
     pub screen: view.Screen<Msg>
     priv title: str = ""
     priv mark: app.base.Mark = .None
+    priv card: Option<app.base.CallCard> = .None
 }
 
 /// How many rows the last picture drew anew.
@@ -36,6 +37,11 @@ fn App.show(mut a: App) {
     let mark = a.s.core.mark()
     if mark != a.mark && a.s.core.browser { a.s.core.fx.push(.Mark(mark)) }
     a.mark = mark
+    let card = call_card(a.s.core)
+    if card != a.card {
+        a.s.core.fx.push(.Named { card: card.clone() })
+        a.card = move card
+    }
     a.build.tree.tongue = if a.s.core.language is .German { 0 } else { 1 }
     a.build.tree.caps = a.s.core.caps
     a.build.tree.phone = a.s.core.shape is .Phone
@@ -106,6 +112,20 @@ fn name(c: app.base.Core) -> str {
     }
     out.push(lang.APP)
     out
+}
+
+/// Our call for a locked screen, which anybody can read.
+fn call_card(c: app.base.Core) -> Option<app.base.CallCard> {
+    let .Some(h) = c.calls.here else { return .None }
+    let card = app.base.CallCard { title: c.t(lang.calls.IN_APP), muted: c.is_quiet() }
+    if c.notice.prefs.hide { return .Some(move card) }
+    let .Some(r) = c.room_at(h.seat.room) else { return .Some(move card) }
+    card.title = c.title(r)
+    if r.server is .Some(id) && c.server_at(id) is .Some(s) {
+        card.place = s.name
+        if s.picture is .Some(f) { card.picture = "/api/files/${f.n}?small=0" }
+    }
+    .Some(move card)
 }
 
 /// The host tells something.

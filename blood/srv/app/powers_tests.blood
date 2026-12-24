@@ -184,7 +184,7 @@ priv fn sit(mut s: srv.live.Stage, who: srv.live.Actor) -> model.Seat needs { sq
     s.world.seats.door = .Some(media.wire.Door { signer: media.wire.Signer.with_key([1, 2, 3]), udp: 9, hashes: ["h"], certificates: "c" })
     let room = s.voice
     let .Call(.Seat { seat, .. }) = ask(mut s, who, .Call(.Join { room, leaving: .None, alone: false }))? else { fail .Broken }
-    s.world.act<()>(.None) { mut w => srv.calls.hear(mut w, .Joined(seat.clone())) }?
+    s.world.act<()>(.None) { mut w => srv.calls.hear(mut w, .Joined(seat.clone()))? }?
     let _ = s.world.take_call_orders()
     seat
 }

@@ -1,0 +1,65 @@
+/// The call as a player of the desktop (MPRIS): its keys and the controls of a locked screen mute and hang up.
+namespace host.outside
+
+const PLAYER: str = "org.mpris.MediaPlayer2.Player"
+const PLAYERS: str = "org.mpris.MediaPlayer2"
+const PLAYER_AT: str = "/org/mpris/MediaPlayer2"
+
+/// The name on the bus under which panels find it. A sandbox lets a program take this one.
+fn player_name(flatpak: bool) -> str { "$PLAYERS.${app_id(flatpak)}" }
+
+fn about_player(flatpak: bool) -> Vec<(str, host.dbus.Value)> {
+    let none: host.dbus.Value = .List { of: "s", items: [] }
+    [("CanQuit", .Bool(false)), ("CanRaise", .Bool(true)), ("HasTrackList", .Bool(false)), ("Identity", text("Gelabber")), ("DesktopEntry", text(app_id(flatpak))), ("SupportedUriSchemes", none.clone()), ("SupportedMimeTypes", none)]
+}
+
+/// A microphone that is on counts as playing.
+fn playing(card: Option<app.base.CallCard>) -> Vec<(str, host.dbus.Value)> {
+    let can = card.is_some()
+    let about: Vec<(str, host.dbus.Value)> = []
+    let status = "Stopped"
+    if card is .Some(c) {
+        status = if c.muted { "Paused" } else { "Playing" }
+        about = [("mpris:trackid", .Path("/de/tillhome/gelabber/call")), ("xesam:title", text(c.title)), ("xesam:artist", .List { of: "s", items: if c.place.is_empty() { [] } else { [text(c.place)] } })]
+    }
+    [
+        ("PlaybackStatus", text(status)), ("Metadata", host.dbus.options(move about)), ("Rate", .F64(1.0)), ("MinimumRate", .F64(1.0)), ("MaximumRate", .F64(1.0)), ("Volume", .F64(1.0)), ("Position", .I64(0))
+        ("CanControl", .Bool(true)), ("CanPlay", .Bool(can)), ("CanPause", .Bool(can)), ("CanGoNext", .Bool(false)), ("CanGoPrevious", .Bool(false)), ("CanSeek", .Bool(false))
+    ]
+}
+
+/// What the panels are told after a change.
+fn player_changed(card: Option<app.base.CallCard>) -> host.dbus.Message {
+    host.dbus.signal(PLAYER_AT, PROPERTIES, "PropertiesChanged", [text(PLAYER), host.dbus.options(playing(card)), .List { of: "s", items: [] }])
+}
+
+/// Answers what a panel asks of the player. The act is what the person did there.
+fn player_hears(card: Option<app.base.CallCard>, flatpak: bool, m: host.dbus.Message) -> (Option<host.dbus.Message>, Option<app.base.TrayAct>) {
+    let act: Option<app.base.TrayAct> = .None
+    let answer: Option<Vec<host.dbus.Value>> = .None
+    match m.interface {
+        "org.freedesktop.DBus.Properties" => {
+            let all = if m.body.len() > 0 && m.body[0].str() == .Some(PLAYER.clone()) { playing(card) } else { about_player(flatpak) }
+            if m.member == "GetAll" { answer = .Some([host.dbus.options(move all)]) } else if m.member == "Get" && m.body.len() == 2 {
+                let want = m.body[1].str() ?? ""
+                for a in all { if a.0 == want { answer = .Some([host.dbus.Value.any(a.1.clone())]) } }
+            }
+        }
+        "org.mpris.MediaPlayer2" => { if m.member == "Raise" { act = .Some(.Open); answer = .Some([]) } }
+        "org.mpris.MediaPlayer2.Player" => {
+            answer = .Some([])
+            if card is .Some(c) {
+                match m.member {
+                    "PlayPause" => act = .Some(.Mute)
+                    "Play" => if c.muted { act = .Some(.Mute) }
+                    "Pause" => if !c.muted { act = .Some(.Mute) }
+                    "Stop" => act = .Some(.Leave)
+                    _ => {}
+                }
+            }
+        }
+        _ => {}
+    }
+    let back = if move answer is .Some(body) { m.reply(move body) } else { m.refuse("org.freedesktop.DBus.Error.UnknownMethod", "${m.interface}.${m.member}") }
+    (if m.quiet { .None } else { .Some(move back) }, act)
+}

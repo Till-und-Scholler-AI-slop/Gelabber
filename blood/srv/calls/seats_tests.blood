@@ -1,0 +1,126 @@
+/// Who gets a seat, and what the others see of the person in it.
+namespace srv.calls
+
+test "VOX-001 a member who may join takes a seat in a voice channel, and without the right or the channel nobody does" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let (till, rafi, eva, voice, server) = (s.till.clone(), s.rafi.clone(), s.eva.clone(), s.voice, s.server)
+        assert (try seat(mut s, eva, voice, .None, false)) == .Err(.Missing)
+        let .Some(c) = s.world.servers.get_view(server) else { assert false }
+        let board = c.board.clone()
+        s.world.act<()>(.None) { mut w => w.put_board(model.Board { base: board.base.minus(model.Flags.of([.JoinVoice])), ..board.clone() })? }?
+        assert (try seat(mut s, rafi, voice, .None, false)) == .Err(.Denied(.Lacks(.JoinVoice)))
+        // A role gives the right back.
+        let _ = s.role("Sprecher", [.JoinVoice], [rafi.clone()])?
+        let mine = sit(mut s, rafi, voice)?
+        assert mine.user == rafi.user && s.world.people_in(voice).contains(rafi.user)
+        assert start(s.world, till).calls[0].sitters.len() == 1
+        s.limit(voice, [], [till.user])?
+        assert (try seat(mut s, rafi, voice, .None, false)) == .Err(.Missing)
+    }
+}
+
+test "VOX-195 who sits in a channel, with camera and Live, goes to everybody who sees it, and to nobody else" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let (till, rafi, voice) = (s.till.clone(), s.rafi.clone(), s.voice)
+        let mine = sit(mut s, till, voice)?
+        assert s.heard(rafi)?.any({ e => e is .Call(.Now(c)) && c.sitters.len() == 1 && c.sitters[0].seat == mine })
+        let shows = model.Call.State { camera: true, live: true }
+        news(mut s, .Changed { seat: mine.clone(), now: shows })?
+        assert s.heard(rafi)? == [.Call(.Sits(model.Call.Sitter { seat: mine.clone(), state: shows }))]
+        // The channel becomes one that only Till sees.
+        s.limit(voice, [], [till.user])?
+        let _ = s.heard(rafi)?
+        news(mut s, .Changed { seat: mine.clone(), now: model.Call.State {} })?
+        assert s.heard(rafi)?.is_empty() && start(s.world, rafi).calls.is_empty() && start(s.world, till).calls.len() == 1
+        news(mut s, .Left { seat: mine, why: .Left })?
+        assert s.heard(rafi)?.is_empty()
+    }
+}
+
+test "VOX-020 VOX-021 everybody who sees the channel sees who is muted and who hears nothing, also who looks later" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let (till, rafi, eva, voice) = (s.till.clone(), s.rafi.clone(), s.eva.clone(), s.voice)
+        let mine = sit(mut s, rafi, voice)?
+        for state in [model.Call.State { muted: true }, model.Call.State { muted: true, deafened: true }, model.Call.State {}] {
+            let _ = s.heard(till)?
+            news(mut s, .Changed { seat: mine.clone(), now: state })?
+            let sitter = model.Call.Sitter { seat: mine.clone(), state }
+            assert s.heard(till)? == [.Call(.Sits(sitter.clone()))] && start(s.world, till).calls[0].sitters == [sitter]
+            assert s.heard(eva)?.is_empty()
+        }
+    }
+}
+
+test "VOX-027 VOX-029 a server that lets only a role speak seats its members without a microphone, and the right comes into the running call" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let (rafi, voice, server) = (s.rafi.clone(), s.voice, s.server)
+        let .Some(c) = s.world.servers.get_view(server) else { assert false }
+        let board = c.board.clone()
+        s.world.act<()>(.None) { mut w => w.put_board(model.Board { base: board.base.minus(model.Flags.of([.Speak, .Camera])), ..board.clone() })? }?
+        let mine = sit(mut s, rafi, voice)?
+        let listens = rights_of(s, rafi)
+        assert !listens.speak && !listens.open_mic && !listens.camera && listens.hear
+        let _ = s.world.take_call_orders()
+        let _ = s.role("Sprecher", [.Speak, .Camera], [rafi.clone()])?
+        assert s.world.take_call_orders() == [.Change { seat: mine.id, rights: model.Call.Rights {} }]
+        // It is the same seat.
+        assert s.world.sittings_of(rafi.user)[0].seat == mine
+    }
+}
+
+test "VOX-188 a member learns that a moderator muted, deafened, moved or removed them" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let (till, rafi, voice, server) = (s.till.clone(), s.rafi.clone(), s.voice, s.server)
+        let other = add_voice(mut s, "Küche")?
+        let mine = sit(mut s, rafi, voice)?
+        for (muted, deafened) in [(true, false), (false, true), (false, false)] {
+            let _ = s.heard(rafi)?
+            let _ = ask(mut s, till, .Silence { server, user: rafi.user, muted, deafened })?
+            assert s.heard(rafi)?.any { e => e is .Server(.Member { member, .. }) && member.user == rafi.user && member.muted == muted && member.deafened == deafened }
+        }
+        let _ = ask(mut s, till, .Fetch { user: rafi.user, room: other })?
+        assert s.heard(rafi)? == [.Call(.Go { seat: mine.id, room: other, why: .Moderator })]
+        let _ = ask(mut s, till, .Remove { server, user: rafi.user })?
+        assert s.heard(rafi)? == [.Call(.Rose { seat: mine, why: .Moderator })]
+    }
+}
+
+priv fn log_of(s: srv.live.Stage) -> Vec<model.Audit> needs { sql.Db, std.sys.Clock } fails { model.Refusal, sql.Error } {
+    let got = srv.live.read_log(s.world, s.till, .Read { server: s.server, by: .None, kind: .None, before: .None })?
+    if got is .Yes(.Audit(.Page { entries, .. })) { entries.clone() } else { [] }
+}
+
+test "VOX-186 VOX-187 VOX-184 VOX-185 the log says who muted, deafened, moved and removed whom, once for each change" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let (till, rafi, voice, server) = (s.till.clone(), s.rafi.clone(), s.voice, s.server)
+        let other = add_voice(mut s, "Küche")?
+        let _ = sit(mut s, rafi, voice)?
+        for (muted, deafened) in [(true, false), (true, false), (true, true), (false, false)] { let _ = ask(mut s, till, .Silence { server, user: rafi.user, muted, deafened })? }
+        let _ = ask(mut s, till, .Fetch { user: rafi.user, room: other })?
+        let _ = ask(mut s, till, .Remove { server, user: rafi.user })?
+        let log = log_of(s)?
+        log.reverse()
+        assert [e.action for e in log] == [.VoiceMuted, .VoiceDeafened, .VoiceUnmuted, .VoiceUndeafened, .VoiceMoved, .VoiceDisconnected]
+        for e in log { assert e.by == till.user && e.user == .Some(rafi.user) }
+        assert log[4].name == "Küche" && !log[5].name.is_empty()
+    }
+}
+
+test "the log says how a voice channel and the channel for people who are away were changed" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let (till, voice, server) = (s.till.clone(), s.voice, s.server)
+        assert arrange_as(mut s, till, voice, 5, .High)? && arrange_as(mut s, till, voice, 5, .High)?
+        let _ = ask(mut s, till, .SetAway { server, away: .Some(model.Call.Away { room: voice, after_min: 15 }) })?
+        let log = log_of(s)?
+        assert log.len() == 2 && log[0].action is .ServerChanged && log[1].action is .RoomChanged
+        assert log[1].changes == [model.Audit.Change { what: .Limit, old: .None, new: .Count(5) }, model.Audit.Change { what: .Quality, old: .Text("128 kbit/s"), new: .Text("192 kbit/s") }]
+        assert log[0].changes[1] == (model.Audit.Change { what: .AwayAfter, old: .None, new: .Span { ms: 900_000 } })
+    }
+}
