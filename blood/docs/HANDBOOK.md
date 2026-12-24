@@ -212,12 +212,12 @@ not run `tools/all.sh` yourself: on 24 December seven full runs at once filled t
 What makes a full run quick, measured on 24 December on a busy computer:
 
 - **Packages of one folder as one program.** Blood links one test program per package and compiles everything it reaches
-  again for each. `tools/as-one.py srv` joins the thirty packages of the server in a mirror (`.out/one-srv`): 203 s and
-  not 648 s. It does the same for `app/`. The packages themselves stay, and `blood check` with `tools/deps.py` guards them.
-- **Optimised tests where servers start.** A new database gets 250 tables and indexes, which takes 7 s in a plain program
-  and 0.7 s in an optimised one. So `edge/` and `app/real` run with `--release`: `edge/` takes
-  335 s and not 972 s. It keeps all checks of the language. It does not pay for the server's own tests, where compiling is the long part.
+  again for each. `tools/as-one.py srv` joins the thirty packages of the server in a mirror (`.out/one-srv-a`): 203 s and
+  not 648 s. The packages themselves stay, and `blood check` with `tools/deps.py` guards them. For `app/` it gains nothing.
 - **Many parts at once.** `tools/all.sh` runs nine at a time, the longest first.
+- **No `--release`.** The tests themselves run ten times as fast with it, but a change in a package that everybody uses
+  means optimising everything again: `edge/` took 754 s in a full run and 603 s without. For one package alone, tested again
+  and again, it pays: `blood test --release edge` took 335 s and not 972 s.
 
 A new folder of tests has to get into one of the parts in `tools/all.sh`.
 
