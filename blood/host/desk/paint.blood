@@ -283,7 +283,11 @@ fn Desk.live(d: Desk, n: view.Node, p: Rich, c: Ctx, x: f32, y: f32, mut v: ui.V
         count += 1
         let g = place_at(mut v, view.mix(n.id.to_u64(), count), rx, if tag & T_EMOJI != 0 { ry + (rh - rw) / 2.0 } else { ry }, none)
         if tag & T_EMOJI != 0 {
-            v.icon("e", p.run(run), ui.Size { w: rw, h: rw }, ui.IconSpec { kind: .Emoji, pt_size: rw, tint: .Native {} })
+            let size = ui.Size { w: rw, h: rw }
+            match d.emoji.lookup(emoji_key(p.run(run), emoji_px(run))) ?? .None {
+                .Some(id) => v.image("e", size, id)
+                .None => v.icon("e", p.run(run), size, ui.IconSpec { kind: .Emoji, pt_size: rw, tint: .Native {} })
+            }
             v.decorative()
         }
         if tag >> LIVE != 0 {

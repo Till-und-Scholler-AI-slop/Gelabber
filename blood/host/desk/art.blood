@@ -115,3 +115,51 @@ pub fn Desk.upload_picture(mut d: Desk, mut win: ui.Window, n: Need, file: image
         d.pictures.insert(picture_key(n.href, n.w, n.h), win.upload_image(i.pixels, i.w.to_u64(), i.h.to_u64()))
     }
 }
+
+/// An emoji on the screen that nobody has drawn yet, and how many pixels it is high and wide.
+@derive(Eq, Show)
+pub struct Face { pub text: str, pub px: u32 }
+
+fn emoji_key(text: str, px: u32) -> u64 { view.mix(view.key_of(text), px.to_u64()) }
+
+fn emoji_px(run: ui.tokens.PositionedRun) -> u32 { std.f32.ceil(ui.engine.points(run.width)).to_u32() * SCALE }
+
+pub fn Desk.faces(d: Desk) -> Vec<Face> {
+    let out: Vec<Face> = []
+    for id in d.flow.texts.keys_view() {
+        let .Some(p) = d.flow.texts.get_view(id) else { continue }
+        for run in p.out.runs {
+            if p.tag(run) & T_EMOJI == 0 { continue }
+            let f = Face { text: p.run(run).to_owned(), px: emoji_px(run) }
+            if f.px > 0 && !d.emoji.contains(emoji_key(f.text, f.px)) && !out.contains(f) { out.push(move f) }
+        }
+    }
+    out
+}
+
+/// Takes the picture of `f`, or `.None` when the system has none.
+pub fn Desk.upload_face(mut d: Desk, mut win: ui.Window, f: Face, rgba: Option<Vec<u8>>) needs { ui.WindowHost } {
+    if d.emoji.len() >= FACES_MOST { for id in d.old_faces() { win.release_image(id) } }
+    d.keep_face(f, if rgba is .Some(p) && d.emoji.len() < FACES_MOST { .Some(win.upload_image(p, f.px.to_u64(), f.px.to_u64())) } else { .None })
+}
+
+pub fn Desk.keep_face(mut d: Desk, f: Face, id: Option<ui.ImageId>) { d.emoji.insert(emoji_key(f.text, f.px), id) }
+
+/// The window holds 2048 pictures. Somebody who scrolls through all emoji would fill it with them.
+const FACES_MOST: u64 = 800
+
+/// Forgets the emoji that are not on the screen, and answers their pictures.
+pub fn Desk.old_faces(mut d: Desk) -> Vec<ui.ImageId> {
+    let seen: Set<u64> = Set.new()
+    for id in d.flow.texts.keys_view() {
+        if d.flow.texts.get_view(id) is .Some(p) { for run in p.out.runs { if p.tag(run) & T_EMOJI != 0 { let _ = seen.insert(emoji_key(p.run(run), emoji_px(run))) } } }
+    }
+    let kept: Map<u64, Option<ui.ImageId>> = Map.new()
+    let old: Vec<ui.ImageId> = []
+    for k in d.emoji.keys_view() {
+        let is = d.emoji.lookup(k) ?? .None
+        if seen.contains(k) { kept.insert(k, is) } else if is is .Some(id) { old.push(id) }
+    }
+    d.emoji = move kept
+    old
+}

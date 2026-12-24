@@ -345,3 +345,80 @@ uint32_t gab_desk_screens(float *out, size_t n) {
     return 0;
 }
 #endif
+
+// `pkg/ui` draws every glyph in one colour here, and the colour fonts of Linux hold pictures.
+#if __has_include(<fontconfig/fontconfig.h>) && __has_include(<ft2build.h>) && __has_include(<hb-ft.h>)
+#include <fontconfig/fontconfig.h>
+#include <ft2build.h>
+#include FT_FREETYPE_H
+#include <hb-ft.h>
+
+static hb_font_t *g_emoji;
+static FT_Face g_emoji_face;
+
+static bool emoji_font(void) {
+    static bool tried;
+    if (tried) return g_emoji != NULL;
+    tried = true;
+    FT_Library lib;
+    if (!FcInit() || FT_Init_FreeType(&lib)) return false;
+    FcPattern *want = FcNameParse((const FcChar8 *)"emoji:color=true:lang=und-zsye"), *got = NULL;
+    FcResult res;
+    if (want) {
+        FcConfigSubstitute(NULL, want, FcMatchPattern);
+        FcDefaultSubstitute(want);
+        got = FcFontMatch(NULL, want, &res);
+        FcPatternDestroy(want);
+    }
+    FcChar8 *file = NULL;
+    int index = 0;
+    if (got && FcPatternGetString(got, FC_FILE, 0, &file) == FcResultMatch) {
+        FcPatternGetInteger(got, FC_INDEX, 0, &index);
+        if (!FT_New_Face(lib, (const char *)file, index, &g_emoji_face) && FT_HAS_COLOR(g_emoji_face) && g_emoji_face->num_fixed_sizes > 0) {
+            int best = 0;
+            for (int i = 1; i < g_emoji_face->num_fixed_sizes; i++) if (g_emoji_face->available_sizes[i].height > g_emoji_face->available_sizes[best].height) best = i;
+            if (!FT_Select_Size(g_emoji_face, best)) g_emoji = hb_ft_font_create_referenced(g_emoji_face);
+        }
+    }
+    if (got) FcPatternDestroy(got);
+    return g_emoji != NULL;
+}
+
+uint32_t gab_desk_emoji(const uint8_t *text, size_t len, uint32_t size, uint8_t *out, size_t cap) {
+    if (!size || size > 1024 || cap < (size_t)size * size * 4 || len > 256 || !emoji_font()) return 0;
+    hb_buffer_t *buf = hb_buffer_create();
+    hb_buffer_add_utf8(buf, (const char *)text, (int)len, 0, (int)len);
+    hb_buffer_guess_segment_properties(buf);
+    hb_shape(g_emoji, buf, NULL, 0);
+    unsigned n = 0;
+    const hb_glyph_info_t *info = hb_buffer_get_glyph_infos(buf, &n);
+    uint32_t glyph = n ? info[0].codepoint : 0;
+    hb_buffer_destroy(buf);
+    if (!glyph || FT_Load_Glyph(g_emoji_face, glyph, FT_LOAD_COLOR | FT_LOAD_RENDER)) return 0;
+    const FT_Bitmap *b = &g_emoji_face->glyph->bitmap;
+    if (b->pixel_mode != FT_PIXEL_MODE_BGRA || !b->width || !b->rows) return 0;
+    // Each pixel is the mean of what it covers. The colours are multiplied with alpha there and not here.
+    memset(out, 0, (size_t)size * size * 4);
+    float k = (float)(b->width > b->rows ? b->width : b->rows) / (float)size;
+    float left = ((float)size * k - (float)b->width) / 2, top = ((float)size * k - (float)b->rows) / 2;
+    for (uint32_t y = 0; y < size; y++) for (uint32_t x = 0; x < size; x++) {
+        float x0 = (float)x * k - left, y0 = (float)y * k - top, x1 = x0 + k, y1 = y0 + k, sum[4] = {0};
+        for (int v = (int)floorf(y0); (float)v < y1; v++) for (int u = (int)floorf(x0); (float)u < x1; u++) {
+            if (u < 0 || v < 0 || u >= (int)b->width || v >= (int)b->rows) continue;
+            float w = (fminf(x1, (float)u + 1) - fmaxf(x0, (float)u)) * (fminf(y1, (float)v + 1) - fmaxf(y0, (float)v));
+            const uint8_t *p = b->buffer + (ptrdiff_t)v * b->pitch + (ptrdiff_t)u * 4;
+            for (int c = 0; c < 4; c++) sum[c] += w * p[c];
+        }
+        if (sum[3] <= 0) continue;
+        uint8_t *q = out + ((size_t)y * size + x) * 4;
+        for (int c = 0; c < 3; c++) q[c] = (uint8_t)lrintf(fminf(255, sum[2 - c] * 255 / sum[3]));
+        q[3] = (uint8_t)lrintf(fminf(255, sum[3] / (k * k)));
+    }
+    return 1;
+}
+#else
+uint32_t gab_desk_emoji(const uint8_t *text, size_t len, uint32_t size, uint8_t *out, size_t cap) {
+    (void)text; (void)len; (void)size; (void)out; (void)cap;
+    return 0;
+}
+#endif

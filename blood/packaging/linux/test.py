@@ -84,6 +84,7 @@ first = f"{HOME}/apps/Gelabber $1 \"neu\""
 unpack(first)
 missing = [line for line in run("ldd", f"{first}/gelabber-blood").split("\n") if "not found" in line]
 assert not missing, missing
+assert open(f"{first}/THIRD-PARTY-NOTICES.txt", encoding="utf-8").read().startswith("Third-party software")
 subprocess.Popen([f"{first}/gelabber-blood", "--server", SERVER], cwd="/")
 w = until("the program starts with the address of the server", window)
 drawn("1-first")
