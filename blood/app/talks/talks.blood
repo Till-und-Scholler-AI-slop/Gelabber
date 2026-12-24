@@ -161,9 +161,18 @@ fn carry_out(mut s: State, mut c: app.base.Core) {
     }
 }
 
+/// Whether the answer is about a conversation that somebody else asked for without wanting to show it.
+fn takes_aside(cmd: model.Talk.Command, mut c: app.base.Core) -> bool {
+    let .Open { user } = cmd else { return false }
+    let mine = c.aside.contains(user)
+    c.aside.retain { x => x != user }
+    mine
+}
+
 pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
     match news {
         .Yes { command: .Talk(cmd), reply } => {
+            if takes_aside(cmd, mut c) { return }
             s.busy = false
             if reply is .Talk(.Opened(room)) {
                 s.form = .None
@@ -178,7 +187,8 @@ pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
             s.search = name.clone()
         }
         .Went => match c.place { .Talk(room) => c.save(LAST, "${room.n}"), .Friends | .Requests => c.save(LAST, ""), _ => {} }
-        .No { command: .Talk(_), refusal } => {
+        .No { command: .Talk(cmd), refusal } => {
+            if takes_aside(cmd, mut c) { return }
             s.busy = false
             if s.form is .Group { .. } | .Rename(_) { s.wrong = .Some(refusal.clone()) } else { c.fault(lang.refusal(c.language, refusal)) }
         }

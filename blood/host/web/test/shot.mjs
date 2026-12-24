@@ -7,7 +7,7 @@ await mkdir(out, { recursive: true })
 const browser = await launch('chromium')
 let bad = 0
 const one = async ([name, phone, dark]) => {
-  const page = await open(browser, { width: phone ? 390 : 1280, height: 800, dark, touch: phone })
+  const page = await open(browser, { width: phone ? 390 : 1280, height: Number(process.env.SHOT_HEIGHT ?? 800), dark, touch: phone })
   try {
     await scene(page, name, phone)
     await page.waitForFunction(() => [...document.images].every(i => i.complete))

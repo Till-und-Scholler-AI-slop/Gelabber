@@ -101,6 +101,8 @@ pub enum Call.News {
     Speaks { seat: Seat, on: bool }
     /// What a person shows and how they set their sound.
     Changed { seat: Seat, now: Call.State }
+    /// So many other people watch the Live of this seat now.
+    Watched { seat: Seat, viewers: i64 }
 }
 
 @derive(Copy, Eq, Show, std.Json)
@@ -113,7 +115,16 @@ pub struct Call.State {
 
 /// Somebody in a call, as everybody knows them who sees the room.
 @derive(Eq, Show, std.Json)
-pub struct Call.Sitter { seat: Seat, state: Call.State = Call.State {} }
+pub struct Call.Sitter {
+    seat: Seat
+    state: Call.State = Call.State {}
+    /// Set while they are live.
+    airs: Option<Call.Airs> = .None
+}
+
+/// A Live as people know it who are not in its call.
+@derive(Copy, Eq, Show, std.Json)
+pub struct Call.Airs { since_ms: i64, viewers: i64 = 0 }
 
 /// A running call from outside. Nobody sits in a call that is over.
 @derive(Eq, Show, std.Json)

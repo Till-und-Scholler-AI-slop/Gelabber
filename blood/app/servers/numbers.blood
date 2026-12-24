@@ -1,0 +1,161 @@
+/// The statistics in the settings of a server: a small chart for each number, the busiest channels, and
+/// the same numbers as a table.
+namespace app.servers
+
+struct Numbers {
+    of: Option<model.Id<model.Server>> = .None
+    got: Option<model.Server.Stats> = .None
+    failed: bool = false
+    /// The table is open.
+    table: bool = false
+}
+
+@derive(Copy, Eq, Show)
+pub enum NumbersMsg { Again, Table }
+
+/// The column of a chart is so many steps high at most.
+const STAT_STEPS: i64 = 20
+
+fn load_numbers(mut s: State, server: model.Id<model.Server>, mut c: app.base.Core) {
+    // What is known stays while the newer numbers are on their way.
+    if s.numbers.of != .Some(server) { s.numbers = Numbers { of: .Some(server) } }
+    s.numbers.failed = false
+    c.ask(.Server(.Stats { server }))
+}
+
+fn on_numbers(mut s: State, m: NumbersMsg, mut c: app.base.Core) {
+    match m {
+        .Again => if open_server(c) is .Some(h) { load_numbers(mut s, h.id, mut c) }
+        .Table => s.numbers.table = !s.numbers.table
+    }
+}
+
+/// One of the numbers of a week.
+@derive(Copy, Eq, Show)
+enum Measure { Active, Joined, Left, Asked }
+
+fn Measure.of(m: Measure, w: model.Server.Week) -> Option<i64> { match m { .Active => w.active, .Joined => w.joined, .Left => w.left, .Asked => w.asked } }
+fn Measure.name(m: Measure) -> lang.Text { match m { .Active => lang.stats.ACTIVE, .Joined => lang.stats.JOINED, .Left => lang.stats.LEFT, .Asked => lang.stats.ASKED } }
+fn Measure.column(m: Measure) -> lang.Text { match m { .Active => lang.stats.COLUMN_ACTIVE, .Joined => lang.stats.COLUMN_JOINED, .Left => lang.stats.COLUMN_LEFT, .Asked => lang.stats.COLUMN_ASKED } }
+
+fn monday_of(c: app.base.Core, w: model.Server.Week) -> str { lang.Moment.at(w.monday_ms, 0).short_date(c.language, lang.Moment.at(c.now_ms, 0)) }
+
+fn draw_numbers(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
+    let .Some(x) = s.numbers.got else {
+        if s.numbers.failed {
+            b.words(.Para, "dialog-text", c.t(lang.stats.FAILED))
+            b.el(.Row, "set-row") { mut b => kit.button(mut b, kit.Button { label: c.t(lang.RETRY), icon: "retry" }, Msg.Numbers(.Again)) }
+        } else { b.words(.Status, "dialog-text", c.t(lang.stats.LOADING)) }
+        return
+    }
+    let measures: Vec<Measure> = [.Active, .Joined, .Left]
+    if x.asks { measures.push(.Asked) }
+    b.words(.Para, "dialog-text", c.t(lang.stats.TEXT))
+    b.words(.Para, "field-hint", "${lang.stats.since(c.language, lang.Moment.at(x.since_ms, c.zone_min).date(c.language))} ${c.t(lang.stats.FEW_TEXT)}")
+    for m in measures { chart(c, m, x.weeks, mut b) }
+    busiest(c, c.t(lang.stats.TEXTS), c.t(lang.stats.NO_TEXTS), x.texts, false, mut b)
+    busiest(c, c.t(lang.stats.VOICES), c.t(lang.stats.NO_VOICES), x.voices, true, mut b)
+    b.el(.Row, "set-row") { mut b => kit.button(mut b, kit.Button { label: c.t(lang.stats.TABLE), icon: if s.numbers.table { "chevron-up" } else { "chevron" }, flags: if s.numbers.table { view.EXPANDED } else { 0 } }, Msg.Numbers(.Table)) }
+    if s.numbers.table { table(c, measures, x.weeks, mut b) }
+}
+
+/// Where a number stands among the others, in halves. One that is not told is 1 or 2.
+fn halves(n: Option<i64>) -> i64 { if n is .Some(x) { 2 * x } else { 3 } }
+
+fn chart(c: app.base.Core, m: Measure, weeks: Vec<model.Server.Week>, mut b: view.Build<Msg>) {
+    let hint = match m { .Active => c.t(lang.stats.ACTIVE_HINT), .Left => c.t(lang.stats.LEFT_HINT), _ => "" }
+    kit.group(mut b, kit.Group { title: c.t(m.name()), text: hint }) { mut b =>
+        let top: i64 = 1
+        for w in weeks { top = std.num.max(top, halves(m.of(w))) }
+        b.enter(view.Node { kind: .Col, look: "stat-chart", flags: view.QUIET })
+        b.enter(view.Node { kind: .Row, look: "stat-weeks" })
+        for w in weeks {
+            let n = m.of(w)
+            b.enter(view.Node { kind: .Col, look: "stat-week", more: [.Tip { text: "${c.t(lang.stats.WEEK)} ${monday_of(c, w)}: ${lang.stats.number(c.language, n)}" }] })
+            b.words(.Para, "stat-count", lang.stats.short(n))
+            if n != .Some(0) { b.leaf(view.Node { kind: .Col, look: "stat-bar-${std.num.max(1, (halves(n) * STAT_STEPS + top / 2) / top)}${if n is .None { "-few" } else { "" }}" }) }
+            b.leave()
+        }
+        b.leave()
+        b.leaf(view.Node { kind: .Col, look: "line-across" })
+        b.el(.Row, "stat-days") { mut b =>
+            if weeks.len() > 1 { b.words(.Para, "stat-day", monday_of(c, weeks[0])) }
+            b.words(.Para, "stat-day-last", c.t(lang.stats.THIS_WEEK))
+        }
+        b.leave()
+    }
+}
+
+fn busiest(c: app.base.Core, title: str, none: str, of: Vec<model.Server.Busy>, voice: bool, mut b: view.Build<Msg>) {
+    kit.group(mut b, kit.Group { title: title.clone() }) { mut b =>
+        let top: i64 = 1
+        let any = false
+        for x in of { top = std.num.max(top, halves(x.count)) }
+        b.enter(view.Node { kind: .List, look: "stat-busy", label: title.clone() })
+        for x in of {
+            // One that this page does not know was deleted just now.
+            let .Some(r) = c.room_at(x.room) else { continue }
+            any = true
+            b.enter(view.Node { kind: .Item, look: "stat-room", key: r.id.n.to_u64() })
+            b.el(.Row, "stat-words") { mut b =>
+                b.words(.Para, "stat-name", c.room_name(r))
+                b.words(.Para, "stat-count", if voice { lang.stats.minutes(c.language, x.count) } else { lang.stats.messages(c.language, x.count) })
+            }
+            b.leaf(view.Node { kind: .Progress, look: "progress", flags: view.QUIET, more: [.Range { least: 0, most: 100, value: (halves(x.count) * 100 / top).to_i32() }] })
+            b.leave()
+        }
+        b.leave()
+        if !any { b.words(.Para, "field-hint", none) }
+    }
+}
+
+/// The newest week on top.
+fn table(c: app.base.Core, measures: Vec<Measure>, weeks: Vec<model.Server.Week>, mut b: view.Build<Msg>) {
+    b.enter(view.Node { kind: .Col, look: "stat-table" })
+    b.enter(view.Node { kind: .Row, look: "stat-row", flags: view.QUIET })
+    b.words(.Para, "stat-head", c.t(lang.stats.WEEK))
+    for m in measures { b.words(.Para, "stat-head", c.t(m.column())) }
+    b.leave()
+    b.enter(view.Node { kind: .List, look: "stat-rows", label: c.t(lang.stats.TABLE) })
+    let i = weeks.len()
+    while i > 0 {
+        i -= 1
+        let w = weeks[i].clone()
+        let said = "${c.t(lang.stats.WEEK)} ${monday_of(c, w)}"
+        for m in measures { said.push(", ${c.t(m.name())}: ${lang.stats.number(c.language, m.of(w))}") }
+        b.enter(view.Node { kind: .Item, look: "stat-row", key: (w.monday_ms / 1000).to_u64(), label: said })
+        b.words(.Para, "stat-cell", monday_of(c, w))
+        for m in measures { b.words(.Para, "stat-cell", if m.of(w) is .Some(n) { lang.number(c.language, n) } else { "<3" }) }
+        b.leave()
+    }
+    b.leave()
+    b.leave()
+}
+
+fn number_looks() -> Vec<kit.Look> {
+    let out = [
+        kit.Look { name: "stat-chart", is: kit.Style { w: .Fill, gap: 4 } }
+        kit.Look { name: "stat-weeks", is: kit.Style { row: true, w: .Fill, h: .Px(104), gap: 2, align: .End } }
+        kit.Look { name: "stat-week", is: kit.Style { w: .Fill, h: .Fill, gap: 4, align: .Center, justify: .End } }
+        kit.Look { name: "stat-count", is: kit.Style { text: .Small, ink: .Muted } }
+        kit.Look { name: "stat-days", is: kit.Style { row: true, w: .Fill, justify: .End } }
+        kit.Look { name: "stat-day", is: kit.Style { w: .Fill, text: .Small, ink: .Muted } }
+        kit.Look { name: "stat-day-last", is: kit.Style { text: .Small, ink: .Muted } }
+        kit.Look { name: "stat-busy", is: kit.Style { w: .Fill, gap: 12 } }
+        kit.Look { name: "stat-room", is: kit.Style { w: .Fill, gap: 4 } }
+        kit.Look { name: "stat-words", is: kit.Style { row: true, w: .Fill, gap: 8, align: .Center } }
+        kit.Look { name: "stat-name", is: kit.Style { w: .Fill, text: .Body, ink: .Text, cut: true } }
+        kit.Look { name: "stat-table", is: kit.Style { w: .Fill, gap: 8 } }
+        kit.Look { name: "stat-rows", is: kit.Style { w: .Fill, gap: 8 } }
+        kit.Look { name: "stat-row", is: kit.Style { row: true, w: .Fill, gap: 8 } }
+        kit.Look { name: "stat-head", is: kit.Style { w: .Fill, text: .Small, ink: .Muted } }
+        kit.Look { name: "stat-cell", is: kit.Style { w: .Fill, text: .Body, ink: .Text } }
+    ]
+    for i in 1i64..=STAT_STEPS {
+        let bar = kit.Style { w: .Fill, max_w: 24, h: .Px((4 * i).to_u16()), radius: .Sm }
+        out.push(kit.Look { name: "stat-bar-$i", is: kit.Style { bg: .Accent, ..bar } })
+        // Only an outline: how high it really is nobody is told.
+        out.push(kit.Look { name: "stat-bar-$i-few", is: kit.Style { line: .AccentText, ..bar } })
+    }
+    out
+}

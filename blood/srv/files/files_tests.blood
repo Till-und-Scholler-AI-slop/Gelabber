@@ -337,3 +337,39 @@ test "MSG-064 a waiting picture is cut into another file, with what was said abo
         assert sent is .None
     }
 }
+
+/// Rafi sends a file into a room at this message.
+priv fn put_file(s: srv.live.Stage, room: model.Id<model.Room>, message: i64, picture: bool) needs { sql.Db } fails { sql.Error, model.Refusal } {
+    let file = model.File { id: model.Id<model.File> { n: message + 7 }, name: "f$message", mime: if picture { "image/png" } else { "text/plain" }, size: 1, width: if picture { 9 } else { 0 }, height: if picture { 9 } else { 0 } }
+    store.add_file(file, s.rafi.user, 0)?
+    let _ = store.attach(model.Id<model.Message> { n: message }, room, s.rafi.user, [file.id])?
+}
+
+priv fn newest_for(mut s: srv.live.Stage, who: srv.live.Actor) -> Vec<str> needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    let server = s.server
+    let .Yes(.File(.Newest { files, .. })) = s.world.act<srv.live.Answer>(.None) { mut w => handle(mut w, who, .Newest { server })? }? else { return [] }
+    [x.of.file.name.clone() for x in files]
+}
+
+test "SRV-033 the newest files of a server come from every channel the member may read, pictures or not, and from no other" {
+    provide { std.sys.Clock.Test, srv.live.Dice, std.sys.MemFs, sql.sqlite.Memory, store.Single } {
+        let s = srv.live.Stage.open([srv.links.tables()])?
+        let (till, rafi, eva, text, voice, server) = (s.till.clone(), s.rafi.clone(), s.eva.clone(), s.text, s.voice, s.server)
+        let secret: model.Id<model.Room> = s.world.new_id()
+        s.world.act<()>(.None) { mut w => w.put_room(model.Room { id: secret, kind: .Text, name: "secret", server: .Some(server), place: 3 })? }?
+        s.limit(secret, [], [till.user])?
+        let first = model.first_id<model.Message>(srv.live.now_ms()).n + 1000
+        put_file(s, text, first, true)?
+        put_file(s, voice, first + 1, false)?
+        put_file(s, secret, first + 2, true)?
+        put_file(s, text, first + 3, false)?
+        assert newest_for(mut s, rafi)? == ["f${first + 3}", "f${first + 1}", "f$first"]
+        assert newest_for(mut s, till)? == ["f${first + 3}", "f${first + 2}", "f${first + 1}", "f$first"]
+        let outside: Option<Vec<str>> = try newest_for(mut s, eva)
+        assert outside is .None
+        // No more than twelve, whichever channel they are in.
+        for i in 10i64..30 { put_file(s, if i % 2 == 0 { text } else { voice }, first + i, i % 3 == 0)? }
+        let all = newest_for(mut s, rafi)?
+        assert all.len() == 12 && all[0] == "f${first + 29}" && all[11] == "f${first + 18}"
+    }
+}

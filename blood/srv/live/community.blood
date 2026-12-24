@@ -283,7 +283,7 @@ priv fn World.judge_room(mut w: World, r: model.Room) {
     if r.server is .Some(s) && w.servers.get_view(s) is .Some(c) { w.rules.insert(r.id, c.law.room_of(r)) }
 }
 
-priv fn World.is_bot(w: World, user: model.Id<model.User>) -> bool {
+fn World.is_bot(w: World, user: model.Id<model.User>) -> bool {
     match w.people.get_view(user) { .Some(u) => u.bot, .None => false }
 }
 
@@ -307,7 +307,7 @@ pub fn is_username_free(username: str, user: model.Id<model.User>) -> bool needs
 /// Takes a person out for good. What the tables declare as theirs (`REFERENCES people(id) ON DELETE CASCADE`)
 /// goes with them, and `SET NULL` forgets who it was. Their number stays without a name, for the messages
 /// and lists that name it. Call `read_again` after the last one: other subjects keep people in memory too.
-pub fn World.end_person(mut w: World, user: model.Id<model.User>) needs { sql.Db } fails { sql.Error } {
+pub fn World.end_person(mut w: World, user: model.Id<model.User>) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
     let .Some(was) = w.people.get_cloned(user) else { return }
     for s in w.servers_of(user) { w.drop_member(s.id, user)? }
     end_talks(mut w, user)?
@@ -522,8 +522,14 @@ pub fn World.put_timeout(mut w: World, server: model.Id<model.Server>, user: mod
     mark(mut w, server, .Holds)
 }
 
-/// Somebody leaves or is made to. Channels that named them forget them.
-pub fn World.drop_member(mut w: World, server: model.Id<model.Server>, user: model.Id<model.User>) needs { sql.Db } fails { sql.Error } {
+/// Somebody leaves or is made to.
+pub fn World.drop_member(mut w: World, server: model.Id<model.Server>, user: model.Id<model.User>) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    if !w.is_bot(user) { w.count(server, .Gone)? }
+    w.end_member(server, user)?
+}
+
+/// Ends a membership. Channels that named the member forget them.
+fn World.end_member(mut w: World, server: model.Id<model.Server>, user: model.Id<model.User>) needs { sql.Db } fails { sql.Error } {
     if w.member(server, user) is .Some(m) && (m.muted || m.deafened) {
         // Nobody gets rid of it by coming back.
         let _ = sql"INSERT INTO silences(server, user, muted, deafened) VALUES($server, $user, ${m.muted}, ${m.deafened}) ON CONFLICT(server, user) DO UPDATE SET muted = excluded.muted, deafened = excluded.deafened".exec()?

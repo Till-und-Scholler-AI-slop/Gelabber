@@ -149,6 +149,22 @@ fn Rooms.tell_watch(mut r: Rooms, i: u64, source: media.wire.Source, mut out: Ve
     if source is .Live { r.tell_others(i, .Person(r.person(i)), mut out) }
 }
 
+/// Tells the main server how many people watch the Live of member `i`, when that changed. A person counts once,
+/// on whatever number of devices they watch, and nobody counts for their own Live.
+fn Rooms.tell_viewers(mut r: Rooms, i: u64, mut out: Vec<Out>) {
+    let people: Set<i64> = Set.new()
+    if r.members[i].live.is_some() {
+        let w = Watched { seat: r.members[i].seat, source: .Live }
+        for m in r.everybody(i) {
+            if r.members[m].views.contains(w) && r.members[m].who.user != r.members[i].who.user { let _ = people.insert(r.members[m].who.user.n) }
+        }
+    }
+    let now = people.len().to_i64()
+    if r.members[i].viewers == now { return }
+    r.members[i].viewers = now
+    out.push(.News(.Watched { seat: r.members[i].who.clone(), viewers: now }))
+}
+
 fn Rooms.drop_unfinished(r: Rooms, i: u64, seat: u16, slot: Option<media.wire.Slot>, mut out: Vec<Out>) {
     if r.members[i].main is .Some(line) && slot is .Some(s) { out.push(.DropUnfinished { line, track: media.wire.Track { seat, slot: s } }) }
 }

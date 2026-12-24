@@ -520,7 +520,27 @@ test "MSG-021 s/old/new changes the last own message and says why it cannot" {
     assert p.says("„Montag“ steht nicht in deiner letzten Nachricht.") && last_sent(p) == "Bis Samstag"
 }
 
-test "a plus and one emoji react to the newest message" {
+test "MSG-001 what somebody writes goes out into a channel, the chat of a voice channel and a conversation, and what others write is there at once" {
+    let s = sample()
+    let (mira, lounge) = (s.mira, s.lounge)
+    let talk = s.fake.add_talk(mira, .None)
+    for (path, room, name) in [("/s/${s.sofa.n}/c/${s.general.n}", s.general, "#allgemein"), ("/s/${s.sofa.n}/c/${lounge.n}", lounge, "Wohnzimmer"), ("/d/${talk.n}", talk, "Mira Lang")] {
+        let p = Play.start(s.fake.clone(), app.base.Begin { path: path.clone(), ..begin_wide() })
+        if room == lounge { p.press("Chat öffnen") }
+        let field = "Nachricht an $name"
+        p.type_into(field, "   ")
+        p.press_disabled("Senden")
+        p.type_into(field, "Bis gleich")
+        p.press("Senden")
+        assert last_sent(p) == "Bis gleich" && p.fake.messages[p.fake.messages.len() - 1].room == room
+        assert p.field(field) == "" && p.says("Bis gleich")
+        let _ = p.fake.write(mira, room, "Ja, bis gleich!")
+        p.settle()
+        assert p.says("Ja, bis gleich!")
+    }
+}
+
+test "MSG-022 a plus and one emoji react to the newest message" {
     let s = sample()
     let p = open(mut s)
     p.type_into(FIELD, "+🎉")
@@ -531,6 +551,23 @@ test "a plus and one emoji react to the newest message" {
     p.type_into(FIELD, "+1")
     p.press("Senden")
     assert p.fake.messages.len() == n + 1 && last_sent(p) == "+1"
+}
+
+test "MSG-022 a plus and an emoji say why there is nothing to react to, and pass over what a blocked person wrote" {
+    let s = sample()
+    let (general, plans, mira, till) = (s.general, s.plans, s.mira, s.till)
+    s.fake.messages.retain { m => m.room != plans }
+    let theirs = s.fake.write(till, general, "Das bleibt")
+    let hidden = s.fake.write(mira, general, "Das ist verdeckt")
+    s.fake.social.blocks.push(model.Blocked { user: mira, since_ms: s.fake.now_ms })
+    let p = open(mut s)
+    p.type_into(FIELD, "+🎉")
+    p.press("Senden")
+    assert p.fake.reactions.len() == 1 && p.fake.reactions[0].0 == theirs && theirs != hidden
+    p.press("pläne")
+    p.type_into("Nachricht an #pläne", "+🎉")
+    p.press("Senden")
+    assert p.says("Hier ist noch keine Nachricht.") && p.field("Nachricht an #pläne") == "+🎉" && p.fake.reactions.len() == 1
 }
 
 test "MSG-044 @zeit asks for a time and puts one in that everybody reads on their own clock" {
@@ -581,9 +618,22 @@ test "MSG-048 @ and the first letters name a person, by any of their names" {
     assert !suggests(p) && p.field(FIELD) == "Hallo @til"
 }
 
-test "a colon and two letters find an emoji by its name" {
+test "MSG-095 a colon and two letters find up to eight emoji by their names in both languages" {
     let s = sample()
     let p = open(mut s)
+    // A German and an English name lead to the same one, whatever the app speaks.
+    for name in [":pizza", ":Lachen", ":laugh"] {
+        p.type_into(FIELD, name)
+        assert suggests(p)
+        let list = p.app.screen.root.find(.Menu, "Emoji")
+        assert p.app.screen.root.at(list) is .Some(x) && x.count(.Button) > 0 && x.count(.Button) <= 8
+    }
+    p.type_into(FIELD, ":p")
+    assert !suggests(p)
+    // A whole name becomes the emoji without the list, and in code it stays.
+    p.type_into(FIELD, "Heute :pizza: und `:pizza:` und :gibtesnicht:")
+    p.press("Senden")
+    assert last_sent(p) == "Heute 🍕 und `:pizza:` und :gibtesnicht:"
     p.type_into(FIELD, "um 12:30")
     assert !suggests(p)
     p.type_into(FIELD, "Fest :konfet")

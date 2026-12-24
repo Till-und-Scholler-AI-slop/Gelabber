@@ -52,7 +52,7 @@ pub fn World.programs_of(w: World, server: model.Id<model.Server>, hooks: bool) 
 /// Nobody uses it any more. Its name stays for what it wrote.
 pub fn World.end_program(mut w: World, user: model.Id<model.User>) needs { sql.Db } fails { sql.Error } {
     let .Some(p) = w.programs.lookup(user) else { return }
-    if p.room is .None { w.drop_member(p.server, user)? }
+    if p.room is .None { w.end_member(p.server, user)? }
     let _ = sql"UPDATE programs SET ended = 1 WHERE user = $user".exec()?
     w.touched = true
     let _ = w.programs.remove(user)

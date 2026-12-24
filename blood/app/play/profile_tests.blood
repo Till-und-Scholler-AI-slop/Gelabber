@@ -178,3 +178,39 @@ test "leaving out a change brings the page back to what is stored" {
     p.press("Zurücksetzen")
     assert !p.says("xyz") && !p.has("Zurücksetzen")
 }
+
+test "ACC-157 VOX-200 a profile shows the voice channel somebody sits in, with the way there" {
+    let (p, s) = card_of_mira({ mut s =>
+        let (mira, lounge) = (s.mira, s.lounge)
+        // A channel that this person cannot see is not told, and its name still less.
+        s.fake.sit(mira, model.Id<model.Room> { n: 424_242 }, model.Call.State { live: true })
+        s.fake.sit(mira, lounge, model.Call.State {})
+    })
+    assert p.says("In Wohnzimmer · Sofa") && !p.has("Zuschauen")
+    p.press("Beitreten: Wohnzimmer")
+    assert p.fake.seat is .Some(x) && x.room == s.lounge && p.app.s.core.room == .Some(s.lounge)
+}
+
+test "VOX-200 the channel somebody is live in comes first, and that of a blocked person is not shown" {
+    let (p, s) = card_of_mira({ mut s =>
+        let (mira, lounge, kitchen) = (s.mira, s.lounge, s.kitchen)
+        s.fake.sit(mira, lounge, model.Call.State {})
+        s.fake.sit(mira, kitchen, model.Call.State { live: true })
+    })
+    assert p.says("Live in Küche · Sofa") && p.has("Zuschauen") && !p.says("In Wohnzimmer")
+    p.press("Live in Küche · Sofa")
+    // Looking at the channel is not joining it.
+    assert p.app.s.core.room == .Some(s.kitchen) && p.fake.seat is .None
+
+    let (q, _) = card_of_mira({ mut s =>
+        let (mira, lounge) = (s.mira, s.lounge)
+        s.fake.sit(mira, lounge, model.Call.State { live: true })
+    })
+    q.press("Mira Lang")
+    q.press("Profil")
+    assert q.says("Live in Wohnzimmer · Sofa")
+    q.press("Mehr: Mira Lang")
+    q.press("Blockieren")
+    q.press("Blockieren")
+    assert q.says("Du blockierst diese Person.") && !q.says("Live in Wohnzimmer · Sofa")
+}

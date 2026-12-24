@@ -76,6 +76,8 @@ pub enum Msg {
     Join(model.Id<model.Room>)
     /// The same from another page, which the page of the call takes the place of.
     Enter(model.Id<model.Room>)
+    /// Only opens the page of a channel.
+    Visit(model.Id<model.Room>)
     /// The answer to the question about the other devices.
     Go { alone: bool }
     /// Yes to any other question before a join.
@@ -143,6 +145,7 @@ impl view.Typed for Msg {
 pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
     match m {
         .Join(room) => join(mut s, room, mut c)
+        .Visit(room) => c.open_room(room)
         .Enter(room) => {
             c.open_room(room)
             join(mut s, room, mut c)

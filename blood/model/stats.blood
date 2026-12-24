@@ -1,0 +1,42 @@
+/// The weekly numbers of a server. They count and name nobody.
+namespace model
+
+/// The weeks shown, the running one included.
+pub const STATS_WEEKS: i64 = 12
+/// The weeks the busiest channels are counted over, likewise.
+pub const STATS_ROOM_WEEKS: i64 = 4
+/// The busiest channels of a kind that are shown.
+pub const STATS_ROOMS_MOST: u64 = 5
+/// How long the sums are kept, the running week included.
+pub const STATS_KEPT_WEEKS: i64 = 53
+
+const WEEK_MS: i64 = 604_800_000
+/// The first Monday after 1970 began, which was a Thursday.
+const FIRST_MONDAY_MS: i64 = 345_600_000
+
+/// A count that is None where it is 1 or 2, because so few could be somebody one knows.
+@derive(Eq, Show, std.Json)
+pub struct Server.Week { monday_ms: i64, active: Option<i64>, joined: Option<i64>, left: Option<i64>, asked: Option<i64> }
+
+/// Messages of a text channel or of the posts of a forum, minutes of a voice channel.
+@derive(Eq, Show, std.Json)
+pub struct Server.Busy { room: Id<Room>, count: Option<i64> }
+
+@derive(Eq, Show, std.Json)
+pub struct Server.Stats {
+    /// When counting began.
+    since_ms: i64
+    /// The oldest first. The last one still runs.
+    weeks: Vec<Server.Week>
+    /// People ask to join here, or did in these weeks.
+    asks: bool
+    texts: Vec<Server.Busy>
+    voices: Vec<Server.Busy>
+}
+
+/// Weeks run from Monday to Sunday in UTC and are numbered.
+pub fn Server.Week.of(at_ms: i64) -> i64 { (at_ms - FIRST_MONDAY_MS) / WEEK_MS }
+pub fn Server.Week.monday_of(week: i64) -> i64 { FIRST_MONDAY_MS + week * WEEK_MS }
+
+/// The number as it is told.
+pub fn Server.Week.told(n: i64) -> Option<i64> { if n == 1 || n == 2 { .None } else { .Some(n) } }

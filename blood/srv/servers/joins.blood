@@ -113,6 +113,7 @@ pub fn handle_join(mut w: srv.live.World, who: srv.live.Actor, move cmd: model.J
 priv fn admit(mut w: srv.live.World, user: model.Id<model.User>, server: model.Id<model.Server>, roles: Vec<model.Id<model.Role>>, came: model.Came) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
     w.put_member(server, user, srv.live.now_ms())?
     w.introduce(user, server)
+    w.count(server, .Joined)?
     srv.live.put_came(server, user, came)?
     if !roles.is_empty() && w.member(server, user) is .Some(m) { w.change_member(server, model.Member { roles: roles.clone(), ..m })? }
     drop_joins_of(mut w, server, user)?
@@ -186,6 +187,7 @@ priv fn ask_to_join(mut w: srv.live.World, who: srv.live.Actor, server: model.Id
     }
     let _ = sql"INSERT INTO joins(id, server, person, text, made_ms, code, invited_by, state) VALUES(${r.id}, $server, ${who.user}, ${r.text}, $now, ${r.code}, ${r.invited_by}, $OPEN)".exec()?
     w.put_applicant(who.user, server)?
+    w.count(server, .Asked)?
     w.tell(.Holders { server, any: model.Flags.of([.ModerateMembers]) }, .Join(.New(join_of(w, r))))
     if w.is_limited("joins", "${server.n}", CALLED) { w.late_joins.push(r.id) } else { call_moderators(mut w, server, [r.clone()]) }
     let asked = asked_of(w, r)

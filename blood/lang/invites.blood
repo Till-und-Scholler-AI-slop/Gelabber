@@ -17,6 +17,11 @@ pub const OPEN: lang.Text = lang.Text { de: "Zum Server", en: "Go to server" }
 pub const OPEN_THERE: lang.Text = lang.Text { de: "Im Browser öffnen", en: "Open in browser" }
 pub const LEAVE: lang.Text = lang.Text { de: "Server verlassen", en: "Leave server" }
 
+pub const FRIENDS: lang.Text = lang.Text { de: "An Freunde senden", en: "Send to friends" }
+pub const SEND: lang.Text = lang.Text { de: "Senden", en: "Send" }
+pub const SENT: lang.Text = lang.Text { de: "Gesendet", en: "Sent" }
+pub const MEMBER: lang.Text = lang.Text { de: "Mitglied", en: "Member" }
+
 pub const HOURS: [i64; 4] = [1, 24, 168, 0]
 pub const USES: [i64; 4] = [1, 5, 25, 0]
 
@@ -54,6 +59,7 @@ pub fn until(l: model.Language, ms: i64, zone_min: i64) -> str {
     let at = lang.Moment.at(ms, zone_min).full(l)
     match l { .German => "Gilt bis $at", .English => "Works until $at" }
 }
+pub fn not_sent(l: model.Language, name: str) -> str { match l { .German => "Die Einladung an $name wurde nicht gesendet.", .English => "The invite to $name was not sent." } }
 pub fn title(l: model.Language, server: str) -> str { match l { .German => "Leute zu „$server“ einladen", .English => "Invite people to “$server”" } }
 pub fn from(l: model.Language, name: str) -> str { match l { .German => "$name lädt dich ein.", .English => "$name invites you." } }
 pub fn elsewhere(l: model.Language, host: str) -> str {

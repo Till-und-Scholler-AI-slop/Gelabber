@@ -4,9 +4,15 @@ const TILE: kit.Style = kit.Style { row: true, w: .Px(44), h: .Px(44), align: .C
 const MARKED: kit.Style = kit.Style { row: true, w: .Px(18), h: .Px(18), align: .Center, justify: .Center, radius: .Full, bg: .Raised, line: .Line, ink: .Text }
 const MARK: kit.Style = kit.Style { w: .Px(4), h: .Px(24), radius: .Sm }
 const ROOM: kit.Style = kit.Style { row: true, w: .Fill, h: .Px(32), dense: true, pad: kit.Pad { r: 36 }, gap: 8, align: .Center, radius: .Md, text: .Body, ink: .Muted, hover: kit.Paint { bg: .Hover, ink: .Text }, pressed: kit.DOWN }
-const CHOICE: kit.Style = kit.Style { row: true, w: .Fill, h: .Px(36), pad: kit.sides(4, 0), align: .Center, justify: .Center, radius: .Md, line: .Outline, text: .Label, ink: .Text, hover: kit.OVER, pressed: kit.DOWN }
+const CHOICE: kit.Style = kit.Style { row: true, w: .Fill, h: .Px(36), pad: kit.sides(2, 0), align: .Center, justify: .Center, radius: .Md, line: .Outline, text: .Label, ink: .Text, hover: kit.OVER, pressed: kit.DOWN }
 
-pub fn looks() -> Vec<kit.Look> { [
+pub fn looks() -> Vec<kit.Look> {
+    let out = own_looks()
+    out.append_cloned(number_looks())
+    out
+}
+
+fn own_looks() -> Vec<kit.Look> { [
     kit.Look { name: "rail", is: kit.Style { apart: true, w: .Px(64), h: .Fill, bg: .Rail } }
     kit.Look { name: "rail-scroll", is: kit.Style { w: .Fill, h: .Fill, pad: kit.sides(0, 12), gap: 8, scroll: true } }
     kit.Look { name: "rail-stir", is: kit.Style { pin: .TopEnd } }
@@ -27,7 +33,7 @@ pub fn looks() -> Vec<kit.Look> { [
     kit.Look { name: "rail-mark-new", is: kit.Style { h: .Px(8), bg: .Accent, ..MARK } }
     kit.Look { name: "rail-badge", is: kit.Style { pin: .BottomEnd } }
     kit.Look { name: "rail-tile", is: TILE }
-    kit.Look { name: "tile-small", is: kit.Style { align: .Center, justify: .Center, radius: .Md, text: .Caps, strong: true, bg: .Field, ink: .Text } }
+    kit.Look { name: "tile-small", is: kit.Style { row: true, align: .Center, justify: .Center, radius: .Md, text: .Caps, strong: true, bg: .Field, ink: .Text } }
     kit.Look { name: "rail-here", is: kit.Style { bg: .Selected, hover: kit.Paint {}, ..TILE } }
     kit.Look { name: "rail-folder", is: kit.Style { ink: .Muted } }
     kit.Look { name: "rail-faces", is: kit.Style { row: true, wrap: true, w: .Px(36), gap: 4, justify: .Center } }
@@ -89,6 +95,13 @@ pub fn looks() -> Vec<kit.Look> { [
     kit.Look { name: "template-group", is: kit.Style { row: true, w: .Fill, h: .Px(32), gap: 8, align: .Center, text: .Label, strong: true, ink: .Muted } }
     kit.Look { name: "template-room", is: kit.Style { row: true, w: .Fill, h: .Px(32), gap: 8, align: .Center, text: .Body, ink: .Text } }
     kit.Look { name: "template-roles", is: kit.Style { row: true, wrap: true, w: .Fill, gap: 8 } }
+    kit.Look { name: "overview-files", is: kit.Style { row: true, wrap: true, w: .Fill, gap: 8 } }
+    kit.Look { name: "overview-file-item", is: kit.Style { w: .Fill, max_w: 356 } }
+    kit.Look { name: "overview-file", is: kit.Style { row: true, w: .Fill, pad: kit.all(8), gap: 12, align: .Center, radius: .Lg, line: .Line, ink: .Text, hover: kit.OVER, pressed: kit.DOWN } }
+    kit.Look { name: "overview-thumb", is: kit.Style { radius: .Md, bg: .Field } }
+    kit.Look { name: "overview-thumb-none", is: kit.Style { row: true, w: .Px(48), h: .Px(48), align: .Center, justify: .Center, radius: .Md, bg: .Field, ink: .Muted } }
+    kit.Look { name: "overview-file-words", is: kit.Style { w: .Fill, gap: 2 } }
+    kit.Look { name: "overview-file-by", is: kit.Style { w: .Fill, text: .Small, ink: .Muted, cut: true } }
     kit.Look { name: "missed", is: kit.Style { w: .Fill, pad: kit.all(12), gap: 8, radius: .Lg, line: .Line } }
     kit.Look { name: "missed-line", is: kit.Style { row: true, w: .Fill, gap: 8, align: .Center } }
     kit.Look { name: "missed-who", is: kit.Style { text: .Body, strong: true, ink: .Text } }
@@ -110,6 +123,9 @@ pub fn looks() -> Vec<kit.Look> { [
     kit.Look { name: "choice-on", is: kit.Style { bg: .Selected, line: .AccentText, strong: true, hover: kit.Paint {}, ..CHOICE } }
     kit.Look { name: "link-row", is: kit.Style { row: true, w: .Fill, gap: 8, align: .Center } }
     kit.Look { name: "link-box", is: kit.Style { w: .Fill, pad: kit.sides(12, 8), radius: .Md, bg: .Field, text: .Body, ink: .Text, cut: true } }
+    kit.Look { name: "invite-friends", is: kit.Style { w: .Fill, max_h: 240, gap: 4, scroll: true } }
+    kit.Look { name: "invite-friend", is: kit.Style { row: true, w: .Fill, gap: 12, align: .Center } }
+    kit.Look { name: "invite-state", is: kit.Style { text: .Small, ink: .Muted } }
     kit.Look { name: "invite-card", is: kit.Style { row: true, w: .Fill, gap: 12, align: .Center } }
     kit.Look { name: "open-there", is: kit.Style { text: .Body, ink: .AccentText } }
     kit.Look { name: "invite-name", is: kit.Style { w: .Fill, text: .Head, ink: .Text, cut: true } }

@@ -9,6 +9,8 @@ pub struct Sitting {
     sign_in: model.Id<model.Account.SignIn>
     rights: model.Call.Rights
     state: model.Call.State = model.Call.State {}
+    /// Set while they are live.
+    airs: Option<model.Call.Airs> = .None
     /// When the ticket was handed out.
     asked_ms: i64
     /// None until the device has used its ticket.
@@ -50,6 +52,8 @@ priv struct Running {
     status: str = ""
     /// Nobody is there since then, because the last connection broke.
     lost_ms: Option<i64> = .None
+    /// Who is there, since when, and how many of their minutes are counted.
+    counted: Vec<(model.Id<model.User>, i64, i64)> = []
 }
 
 pub struct Seats {
@@ -102,10 +106,13 @@ pub fn World.people_in(w: World, room: model.Id<model.Room>) -> Set<model.Id<mod
     out
 }
 
+/// What everybody hears about a seat who sees the room.
+fn sitter_of(s: Sitting) -> model.Call.Sitter { model.Call.Sitter { seat: s.seat.clone(), state: s.state, airs: s.airs } }
+
 /// The running call of a room, as it is told to people who see the room.
 pub fn World.call_in(w: World, room: model.Id<model.Room>) -> Option<model.Call> {
     let .Some(run) = w.seats.running.get_view(room) else { return .None }
-    let sitters: Vec<model.Call.Sitter> = [model.Call.Sitter { seat: s.seat.clone(), state: s.state } for s in w.sittings_in(room) if s.joined_ms.is_some()]
+    let sitters: Vec<model.Call.Sitter> = [sitter_of(s) for s in w.sittings_in(room) if s.joined_ms.is_some()]
     if sitters.is_empty() { .None } else { .Some(model.Call { room, since_ms: run.since_ms, status: w.seats.status_of(room) ?? run.status.clone(), sitters }) }
 }
 
@@ -173,7 +180,7 @@ pub fn World.call_news(mut w: World, n: model.Call.News, now_ms: i64) {
             let runs = w.call_in(seat.room).is_some()
             if s.joined_ms is .None { let _ = w.seats.all.modify(seat.id) { mut s => s.joined_ms = .Some(now_ms) } }
             if runs {
-                w.tell(.Room(seat.room), .Call(.Sits(model.Call.Sitter { seat: seat.clone(), state: s.state })))
+                w.tell(.Room(seat.room), .Call(.Sits(sitter_of(s))))
             } else {
                 let back = w.seats.running.lookup(seat.room) is .Some(r) && r.lost_ms is .Some(at) && now_ms - at <= CALL_LOST_MS
                 if back { let _ = w.seats.running.modify(seat.room) { mut r => r.lost_ms = .None } } else {
@@ -192,15 +199,59 @@ pub fn World.call_news(mut w: World, n: model.Call.News, now_ms: i64) {
         .Changed { seat, now } => {
             let .Some(was) = w.sitting(seat.id) else { return }
             if now.live && !was.state.live { w.seats.changes.push(.Push(.WentLive { room: seat.room, by: seat.user })) }
-            let _ = w.seats.all.modify(seat.id) { mut s => s.state = now }
+            let airs: Option<model.Call.Airs> = if !now.live { .None } else if was.airs.is_some() { was.airs } else { .Some(model.Call.Airs { since_ms: now_ms }) }
+            let _ = w.seats.all.modify(seat.id) { mut s =>
+                s.state = now
+                s.airs = airs
+            }
             w.note_awake(seat.user, now_ms)
-            w.tell(.Room(seat.room), .Call(.Sits(model.Call.Sitter { seat: seat.clone(), state: now })))
+            w.tell(.Room(seat.room), .Call(.Sits(sitter_of(Sitting { state: now, airs, ..was }))))
+        }
+        // Whoever is watched has done nothing themselves, so this keeps nobody awake.
+        .Watched { seat, viewers } => {
+            let .Some(was) = w.sitting(seat.id) else { return }
+            let .Some(a) = was.airs else { return }
+            let airs: Option<model.Call.Airs> = .Some(model.Call.Airs { viewers, ..a })
+            let _ = w.seats.all.modify(seat.id) { mut s => s.airs = airs }
+            w.tell(.Room(seat.room), .Call(.Sits(sitter_of(Sitting { airs, ..was }))))
         }
         .Speaks { seat, on } => {
             let _ = w.seats.all.modify(seat.id) { mut s => s.speaks = on }
             w.note_awake(seat.user, now_ms)
         }
     }
+}
+
+/// How many minutes began in each call since the last time. A person counts once, however many devices they have there.
+pub fn World.begun_minutes(mut w: World, now_ms: i64) -> Vec<(model.Id<model.Room>, i64)> {
+    if w.seats.running.is_empty() { return [] }
+    let there: Map<model.Id<model.Room>, Vec<model.Id<model.User>>> = Map.new()
+    for s in w.seats.all.values_view() {
+        if s.joined_ms is .None || w.is_bot(s.seat.user) { continue }
+        let users = there.lookup(s.seat.room) ?? []
+        if !users.contains(s.seat.user) { users.push(s.seat.user) }
+        there.insert(s.seat.room, users)
+    }
+    let out: Vec<(model.Id<model.Room>, i64)> = []
+    for room in there.keys() {
+        let .Some(r) = w.seats.running.get_cloned(room) else { continue }
+        let counted: Vec<(model.Id<model.User>, i64, i64)> = []
+        let new: i64 = 0
+        for user in there.lookup(room) ?? [] {
+            let (since, was) = (now_ms, 0i64)
+            for (u, at, n) in r.counted {
+                if u != user { continue }
+                since = at
+                was = n
+            }
+            let begun = (now_ms - since) / MINUTE_MS + 1
+            new += begun - was
+            counted.push((user, since, begun))
+        }
+        let _ = w.seats.running.modify(room) { mut r => r.counted = counted.clone() }
+        if new > 0 { out.push((room, new)) }
+    }
+    out
 }
 
 /// Drops promises that nobody took up, ends the calls of devices that did not follow, and forgets

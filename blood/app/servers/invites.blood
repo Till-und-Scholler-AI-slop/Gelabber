@@ -9,6 +9,8 @@ pub struct Giving {
     /// Made for this dialog, and nobody got it yet. Such a link is taken back in the end.
     loose: bool = false
     wrong: Option<model.Refusal> = .None
+    /// Typed to find a friend in the list.
+    find: str = ""
 }
 
 /// What the person found behind a link that they pasted or opened.
@@ -30,6 +32,9 @@ pub enum InviteMsg {
     Uses(i64)
     Another
     Copy
+    FindFriend { text: str }
+    /// Sends the link to this friend.
+    Send(model.Id<model.User>)
     Pasted { text: str }
     Check
     /// A link that somebody opened or pressed.
@@ -37,7 +42,7 @@ pub enum InviteMsg {
     Take
 }
 
-fn InviteMsg.with_text(move m: InviteMsg, text: str) -> InviteMsg { match move m { .Pasted { .. } => .Pasted { text: text.clone() }, other => other } }
+fn InviteMsg.with_text(move m: InviteMsg, text: str) -> InviteMsg { match move m { .Pasted { .. } => .Pasted { text: text.clone() }, .FindFriend { .. } => .FindFriend { text: text.clone() }, other => other } }
 
 fn on_invite(mut s: State, move m: InviteMsg, mut c: app.base.Core) {
     match move m {
@@ -61,6 +66,8 @@ fn on_invite(mut s: State, move m: InviteMsg, mut c: app.base.Core) {
                 c.to_clipboard(model.Invite.link(c.public, i.code))
             }
         }
+        .FindFriend { text } => s.giving.find = move text
+        .Send(user) => post_link(mut s, user, mut c)
         .Pasted { text } => s.into = Coming { typed: move text }
         .Check => check_pasted(mut s, mut c)
         .Follow { code } => {
@@ -167,6 +174,7 @@ fn draw_giving(s: State, c: app.base.Core, phone: bool, mut b: view.Build<Msg>) 
         b.el(.Row, "choices") { mut b =>
             for n in lang.invites.USES { choice(mut b, lang.invites.uses(c.language, n), s.giving.terms.uses == if n == 0 { .None } else { .Some(n) }, Msg.Invite(.Uses(n))) }
         }
+        if s.giving.server is .Some(server) { draw_friends(s, c, server, mut b) }
         kit.dialog_end(mut b, phone, c.t(lang.CLOSE), Msg.Shut, kit.Button { label: c.t(lang.invites.ANOTHER) }, Msg.Invite(.Another))
     }
 }

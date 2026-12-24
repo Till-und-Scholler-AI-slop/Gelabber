@@ -73,6 +73,9 @@ priv fn fill(server: i64, room: i64, user: i64) needs { sql.Db } fails { sql.Err
             let decided: i64 = if i <= 50 { 0 } else { 9_000_000_000_000 }
             let _ = tx.exec(sql"INSERT INTO joins(id, server, person, text, made_ms, state, decided_ms) VALUES($n, ${if at_home { server } else { 1 + n % 500 }}, $n, 'Hello', 0, $state, $decided)")?
             let _ = tx.exec(sql"INSERT INTO rooms(id, kind, name, server, place) VALUES($n, 'text', $long, ${if at_home { server } else { 1 + n % 500 }}, $n)")?
+            let _ = tx.exec(sql"INSERT INTO stats(server, week) VALUES($server, $n)")?
+            let _ = tx.exec(sql"INSERT INTO stats_rooms(room, week, count) VALUES($n, $n, 1)")?
+            let _ = tx.exec(sql"INSERT INTO stats_active(server, user, week) VALUES($server, $n, $n)")?
             let _ = tx.exec(sql"INSERT INTO reads(user, room, upto) VALUES($n, $n, 1)")?
             let _ = tx.exec(sql"INSERT INTO notify_choices(user, place, choice) VALUES($n, $n, '')")?
         }
@@ -204,6 +207,7 @@ test "no command reads a whole table" {
             .Server(.Change { server, changes: [.Rules("Be kind")] })
             .Server(.AskRulesAgain { server })
             .Server(.Arrange { rail: model.Rail {} })
+            .Server(.Stats { server })
             .People(.Code { fresh: true })
             .People(.Ask(.Name("other7")))
             .People(.Withdraw { user: other(7) })
@@ -279,6 +283,7 @@ test "no command reads a whole table" {
             .File(.Shared { room, kind: .Others, before: .Some(90_000) })
             .File(.Describe { id: model.Id<model.File> { n: 9_996 }, alt: "x" })
             .File(.Cover { id: model.Id<model.File> { n: 9_996 }, spoiler: true })
+            .File(.Newest { server })
             .File(.Allowance)
             .File(.Links { room, before: .None })
             .Message(.Send { key: "l", room, text: "https://9.example https://new.example" })

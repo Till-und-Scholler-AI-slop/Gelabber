@@ -34,7 +34,13 @@ pub fn hear(mut w: srv.live.World, n: model.Call.News) needs { sql.Db, std.sys.C
     // The last call here ended within this second, and its line goes before the next one.
     if n is .Joined(seat) && !w.has_call(seat.room) && w.rings.talks.lookup(seat.room) is .Some(t) { finish(mut w, seat.room, t)? }
     w.call_news(n, now)
-    if n is .Joined(seat) && w.circles.contains(seat.room) && w.sitting(seat.id).is_some() { came(mut w, seat.room, seat.user, now)? }
+    let .Joined(seat) = n else { return }
+    if w.sitting(seat.id) is .None { return }
+    if w.circles.contains(seat.room) { came(mut w, seat.room, seat.user, now)? }
+    if w.rooms.get_view(seat.room) is .Some(r) && r.server is .Some(server) {
+        w.note_active(server, seat.user)?
+        w.count_active(server, seat.user)?
+    }
 }
 
 /// Once, before the first client.
@@ -45,6 +51,7 @@ pub fn beat(mut w: srv.live.World, now: i64) needs { sql.Db, std.sys.Clock } fai
     w.tidy_seats(now)
     w.review_seats(now)
     w.send_idle(now)
+    for (room, n) in w.begun_minutes(now) { w.count_in(room, n)? }
     tend(mut w, now)?
 }
 

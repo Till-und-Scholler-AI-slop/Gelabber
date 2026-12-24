@@ -491,3 +491,57 @@ test "VOX-168 the quality of a channel sets how good microphones sound, in calls
         }
     }
 }
+
+test "SRV-031 everybody who sees a channel knows since when somebody is live there and how many watch" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let (till, rafi, eva, voice) = (s.till.clone(), s.rafi.clone(), s.eva.clone(), s.voice)
+        let mine = sit(mut s, till, voice)?
+        let live = model.Call.State { live: true }
+        news(mut s, .Changed { seat: mine.clone(), now: live })?
+        let began = srv.live.now_ms()
+        std.sys.Clock.Test.advance(std.time.nanos(60_000_000_000))
+        let _ = s.heard(rafi)?
+        news(mut s, .Watched { seat: mine.clone(), viewers: 3 })?
+        let told = model.Call.Sitter { seat: mine.clone(), state: live, airs: .Some(model.Call.Airs { since_ms: began, viewers: 3 }) }
+        assert s.heard(rafi)? == [.Call(.Sits(told.clone()))] && s.heard(eva)?.is_empty()
+        // A muted microphone does not begin the Live anew.
+        news(mut s, .Changed { seat: mine.clone(), now: model.Call.State { muted: true, ..live } })?
+        assert start(s.world, rafi).calls[0].sitters[0].airs == told.airs
+        news(mut s, .Changed { seat: mine.clone(), now: model.Call.State {} })?
+        assert start(s.world, rafi).calls[0].sitters[0].airs is .None
+        // The media thread counted this before it heard of the end.
+        news(mut s, .Watched { seat: mine, viewers: 2 })?
+        assert start(s.world, rafi).calls[0].sitters[0].airs is .None
+    }
+}
+
+test "SRV-211 every minute that begins in a voice channel counts, for a person once however many devices they have there" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let (till, rafi, server, voice) = (s.till.clone(), s.rafi.clone(), s.server, s.voice)
+        // Whoever did something within the hour is not noted again.
+        std.sys.Clock.Test.advance(std.time.nanos(7_200_000_000_000))
+        let came = srv.live.now_ms()
+        let mine = sit(mut s, till, voice)?
+        let other = sit(mut s, till, voice)?
+        second(mut s)?
+        // The call goes on when the first device leaves it, and with it the minute.
+        news(mut s, .Left { seat: mine, why: .Left })?
+        std.sys.Clock.Test.advance(std.time.nanos(59_000_000_000))
+        second(mut s)?
+        let minutes = sql"SELECT sum(count) FROM stats_rooms WHERE room = $voice"
+        assert minutes.scalar<i64>()? == 1
+        let _ = sit(mut s, rafi, voice)?
+        std.sys.Clock.Test.advance(std.time.nanos(2_000_000_000))
+        second(mut s)?
+        assert minutes.scalar<i64>()? == 3
+        news(mut s, .Left { seat: other, why: .Left })?
+        std.sys.Clock.Test.advance(std.time.nanos(125_000_000_000))
+        second(mut s)?
+        assert minutes.scalar<i64>()? == 5
+        // Who sits in a call takes part, without a single word.
+        assert sql"SELECT active FROM stats WHERE server = $server".scalar<i64>()? == 2
+        assert s.world.servers.get_view(server) is .Some(c) && c.members.get_view(rafi.user) is .Some(m) && m.marks.active_ms > came
+    }
+}

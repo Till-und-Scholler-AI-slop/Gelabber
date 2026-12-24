@@ -70,6 +70,40 @@ test "SRV-084 whoever may not send messages reads and reacts, but writes and edi
     }
 }
 
+test "MSG-003 a refused message says why, a timeout and a waiting time until when, and nobody gets it" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let (till, rafi, eva, server, room) = (s.till.clone(), s.rafi.clone(), s.eva.clone(), s.server, s.text)
+        let .Some(c) = s.world.servers.get_view(server) else { assert false }
+        let board = c.board.clone()
+        let letter = model.Command.Message(.Send { key: "k", room, text: "Hello" })
+        assert (try ask(mut s, eva, letter)) == .Err(.Missing)
+        // An operator blocked the server.
+        let bar = model.Bar { why: "Spam", until_ms: .None }
+        s.world.act<()>(.None) { mut w => w.block(server, .Some(bar.clone()))? }?
+        assert (try ask(mut s, rafi, letter)) == .Err(.Blocked(bar))
+        s.world.act<()>(.None) { mut w =>
+            w.block(server, .None)?
+            w.put_board(model.Board { safety: model.Safety { has_rules: true }, ..board.clone() })?
+        }?
+        assert (try ask(mut s, rafi, letter)) == .Err(.Denied(.Rules))
+        s.world.act<()>(.None) { mut w => w.put_board(model.Board { safety: model.Safety { wait_ms: 1_000_000_000_000 }, ..board.clone() })? }?
+        assert (try ask(mut s, rafi, letter)) is .Err(.Denied(.Waiting { until_ms })) && until_ms > srv.live.now_ms()
+        let until = srv.live.now_ms() + 60_000
+        s.world.act<()>(.None) { mut w =>
+            w.put_board(board.clone())?
+            w.put_timeout(server, rafi.user, until)?
+        }?
+        assert (try ask(mut s, rafi, letter)) == .Err(.Denied(.TimedOut { until_ms: until }))
+        assert texts(mut s, till, .Newest)?.is_empty()
+        // The key was not used up, so the same message goes out as soon as it may.
+        std.sys.Clock.Test.advance(std.time.nanos(61_000_000_000))
+        assert ask(mut s, rafi, letter)? is .Message(.Sent { .. }) && texts(mut s, till, .Newest)? == ["Hello"]
+        s.world.set(.MessagesPerMinute, "1")?
+        assert (try ask(mut s, rafi, .Message(.Send { key: "k2", room, text: "Again" }))) is .Err(.TooOften { wait_ms }) && wait_ms > 0
+    }
+}
+
 test "SRV-085 whoever may not send files sends text, and a file stays with them" {
     provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
         let s = stage()?

@@ -21,6 +21,10 @@ pub const OPEN_ROOM: lang.Text = lang.Text { de: "Öffnen", en: "Open" }
 pub const VOICES: lang.Text = lang.Text { de: "Sprachkanäle", en: "Voice channels" }
 pub const NOBODY: lang.Text = lang.Text { de: "Gerade spricht niemand.", en: "Nobody is talking right now." }
 
+pub const LIVES: lang.Text = lang.Text { de: "Lives", en: "Lives" }
+pub const VOICE: lang.Text = lang.Text { de: "Sprachnachricht", en: "Voice message" }
+pub const FILES: lang.Text = lang.Text { de: "Neueste Dateien", en: "Newest files" }
+
 pub fn greeting(l: model.Language, hour: i64, name: str) -> str {
     let (de, en) = if hour >= 5 && hour < 11 { ("Guten Morgen", "Good morning") } else if hour >= 11 && hour < 18 { ("Guten Tag", "Good afternoon") } else { ("Guten Abend", "Good evening") }
     match l { .German => "$de, $name", .English => "$en, $name" }
@@ -33,3 +37,5 @@ pub fn waiting(l: model.Language, n: u64) -> str {
 pub fn more_rooms(l: model.Language, n: u64) -> str {
     match l { .German => if n == 1 { "In 1 weiteren Kanal gibt es Neues." } else { "In $n weiteren Kanälen gibt es Neues." }, .English => if n == 1 { "1 more channel has something new." } else { "$n more channels have something new." } }
 }
+/// The name of a file on the page, for whoever hears it: a press leads to its message.
+pub fn file(l: model.Language, name: str, by: str) -> str { match l { .German => "$name von $by, zur Nachricht", .English => "$name from $by, go to message" } }

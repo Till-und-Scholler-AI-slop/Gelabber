@@ -134,6 +134,10 @@ pub fn handle(mut w: srv.live.World, who: srv.live.Actor, move cmd: model.File.C
             for l in links { authors.push(l.author) }
             .Yes(.File(.Links { links, people: w.people_of(authors), more }))
         }
+        .Newest { server } => {
+            count_page(mut w, who)?
+            .Yes(.File(newest(w, who, server)?))
+        }
         .Allowance => {
             let now = srv.live.now_ms()
             let day = w.upload_day_most()
@@ -201,6 +205,36 @@ priv fn shared(w: srv.live.World, who: srv.live.Actor, room: model.Id<model.Room
         files.push(model.File.Shared { file: held.file.clone(), message, author: held.owner, made_ms: message.made_ms(), at })
     }
     .Shared { files, people: w.people_of(authors), more }
+}
+
+/// Posts of a forum are not among them: they may be many, and each would cost a look into the table.
+priv fn newest(w: srv.live.World, who: srv.live.Actor, server: model.Id<model.Server>) -> model.File.Reply needs { sql.Db } fails { sql.Error, model.Refusal } {
+    if !srv.live.is_member(w, who.user, server) { fail .Missing }
+    let most = model.NEWEST_FILES.to_u64()
+    let found: Vec<(store.Held, i64)> = []
+    let least: i64 = 0
+    for r in w.rooms_of(server) {
+        if !(r.kind is .Text | .Voice) { continue }
+        let a: Option<rights.Access> = try srv.live.access(w, who.user, r.id)
+        let .Some(access) = a else { continue }
+        for kind in [model.File.Kind.Pictures, .Others] {
+            // Once there are enough, only what is newer than all of them is read.
+            let since = model.Id<model.Message> { n: std.num.max(srv.live.first_seen(access), least) }
+            found.append_cloned(store.files_shown(r.id, kind, std.i64.MAX, since, model.NEWEST_FILES)?)
+            found.sort_by { x, y => y.1.cmp(x.1) }
+            found.truncate(most)
+            if found.len() == most { least = found[most - 1].1 / 16 }
+        }
+    }
+    let files: Vec<model.File.Placed> = []
+    let authors: Vec<model.Id<model.User>> = []
+    for (held, at) in found {
+        let .Some(message) = held.message else { continue }
+        let .Some(room) = held.room else { continue }
+        authors.push(held.owner)
+        files.push(model.File.Placed { room, of: model.File.Shared { file: held.file.clone(), message, author: held.owner, made_ms: message.made_ms(), at } })
+    }
+    .Newest { files, people: w.people_of(authors) }
 }
 
 /// Clears what a crash left behind: halves of uploads, and bytes the database never heard of.

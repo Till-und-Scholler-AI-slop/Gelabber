@@ -8,6 +8,8 @@ pub const FILE_NAME_MOST: u64 = 255
 pub const ALT_MOST: u64 = 1000
 /// Files of a conversation per page.
 pub const SHARED_PAGE: i64 = 30
+/// Newest files of a server. A page shows fewer, because it leaves out what it shows elsewhere.
+pub const NEWEST_FILES: i64 = 12
 pub const VOICE_MS_LEAST: i64 = 300
 pub const VOICE_MS_MOST: i64 = 600_000
 /// Loudness of a voice message from its start to its end, one hex digit each.
@@ -60,6 +62,8 @@ pub enum File.Command {
     Shared { room: Id<Room>, kind: File.Kind, before: Option<i64> }
     /// Links in the messages of a conversation, in the same order.
     Links { room: Id<Room>, before: Option<i64> }
+    /// The newest files in the text and voice channels of a server that the person may read.
+    Newest { server: Id<Server> }
     /// How much this person may still upload today.
     Allowance
 }
@@ -69,12 +73,17 @@ pub enum File.Reply {
     File(File)
     Shared { files: Vec<File.Shared>, people: Vec<User>, more: bool }
     Links { links: Vec<File.Link>, people: Vec<User>, more: bool }
+    Newest { files: Vec<File.Placed>, people: Vec<User> }
     Allowance(File.Allowance)
 }
 
 /// A file in the list of a conversation.
 @derive(Eq, Show, std.Json)
 pub struct File.Shared { file: File, message: Id<Message>, author: Id<User>, made_ms: i64, at: i64 }
+
+/// A file in the list of a server.
+@derive(Eq, Show, std.Json)
+pub struct File.Placed { room: Id<Room>, of: File.Shared }
 
 /// `title` is what the page calls itself, if the server has asked it.
 @derive(Eq, Show, std.Json)

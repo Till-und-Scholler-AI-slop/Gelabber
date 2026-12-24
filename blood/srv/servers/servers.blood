@@ -63,6 +63,7 @@ pub fn handle(mut w: srv.live.World, who: srv.live.Actor, move cmd: model.Server
             arrange(mut w, who, rail)?
             .Yes(.Done)
         }
+        .Stats { server } => .Yes(.Server(.Stats(srv.live.read_stats(w, who, server)?)))
     }
 }
 

@@ -104,6 +104,8 @@ priv fn is_kept_out(name: str) -> bool {
         "applicants" => true
         // How far somebody read, for whom that is on their screen.
         "reads" | "pins_seen" | "crowds" => true
+        // That somebody was active this week, so that they count once. `servers.json` says when they last were.
+        "stats_active" => true
         // Known devices and networks: `devices.json` has the first, and the second are not readable.
         "kinds" | "homes" => true
         // Notes of moderators and operators, which name more people than the one who asks.

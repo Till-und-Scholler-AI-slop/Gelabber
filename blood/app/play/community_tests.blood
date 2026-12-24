@@ -227,3 +227,29 @@ test "SRV-167 whoever has just come in is shown the rules, and may put them off"
     p.press("Zustimmen")
     assert !p.says("Stimme den Regeln zu")
 }
+
+test "SRV-011 a manager gives the server an accent colour, by its number, a slider or none, and it colours the app of who is there" {
+    let s = sample()
+    let sofa = s.sofa
+    let p = Play.start(move s.fake, begin_wide())
+    p.settings("Allgemein")
+    assert !p.has("Akzentfarbe")
+    p.press("Eigene Akzentfarbe")
+    p.type_into("Akzentfarbe", "#12")
+    p.press("Speichern")
+    assert p.hint("Akzentfarbe") == "Schreib die Farbe so: #1a2b3c" && p.sofa_kept().accent is .None
+    p.type_into("Akzentfarbe", "#3366CC")
+    p.press("Speichern")
+    assert p.sofa_kept().accent == .Some(0x3366CC) && !p.says("Ungespeicherte Änderungen")
+    p.press("Akzentfarbe: Farbe einstellen")
+    p.at(p.control("Farbton"), .Input, "0")
+    p.press_away()
+    p.press("Speichern")
+    assert p.sofa_kept().accent is .Some(red) && red >> 16 == 0xCC
+    p.tell(.Went { path: "/s/${sofa.n}" })
+    assert p.app.s.core.dress.colors == kit.dress(kit.presets()[0], p.sofa_kept().accent, 100).main.colors
+    p.settings("Allgemein")
+    p.press("Eigene Akzentfarbe")
+    p.press("Speichern")
+    assert p.sofa_kept().accent is .None
+}

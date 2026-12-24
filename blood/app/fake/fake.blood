@@ -23,6 +23,7 @@ pub struct Fake {
     joins: Vec<model.Join> = []
     templates: Vec<(model.Template, model.Template.Card)> = []
     plans: Vec<model.Plan> = []
+    stats: Option<model.Server.Stats> = .None
     delisted: Option<model.Delisted> = .None
     directory: bool = false
     /// By the person who is signed in.
