@@ -137,7 +137,6 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
             s.failed = .None
             if c.room is .Some(r) { read(mut s, r, .Newest, mut c) }
             follow_pins(mut s, mut c)
-            if std.mem.replace(mut s.later, .None) is .Some(to) && c.room_at(to.0).is_some() { go(mut s, to.0, to.1, mut c) }
         }
         // Two clicks of a mouse mark a word.
         .Twice { id, by } => { if by == "touch" && message(c, id) is .Some(m) && may(c, m).react { react(mut s, id, FAVOURITE, mut c) } }
@@ -320,23 +319,22 @@ pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
             s.at = .Draft
             s.offers = false
             s.calling = .None
-            let known = match c.histories.get_view(room) { .Some(h) => h.fresh, .None => false }
-            if !known { read(mut s, room, .Newest, mut c) }
-            c.fx.push(.Newest)
+            settle_in(mut s, room, mut c)
             // On a phone the cursor would bring up the keyboard over the messages.
             if !c.coarse { c.fx.push(.Write) }
         }
         .Went => follow_pins(mut s, mut c)
         // An address that leads to a message is known before anything of the server is.
-        .Jump { room, message: to, from } => if c.session is .In { if c.room_at(room).is_some() { jump(mut s, room, to, match from { .Some(r) => .Some(Place { room: r, message: .None }), .None => .None }, mut c) } } else { s.later = .Some((room, to)) }
+        .Jump { room, message: to, from } => if c.session is .In { if c.room_at(room).is_some() { jump(mut s, room, to, match from { .Some(r) => .Some(Place { room: r, message: .None }), .None => .None }, mut c) } } else { c.aim = .Some(.At { room, id: to }) }
         .Started => {
             restore(mut s, mut c)
             // Pages for the old state of the room are of no use; the new one comes with the newest page.
             s.loading.clear()
-            if c.room is .Some(r) { read(mut s, r, .Newest, mut c) }
+            if c.room is .Some(r) { if c.histories.contains(r) { read(mut s, r, .Newest, mut c) } else { settle_in(mut s, r, mut c) } }
             if c.emoji is .None { c.fx.push(.Http { tag: EMOJI.clone(), method: "GET", path: "/emoji.txt", body: "" }) }
             pump(mut s, mut c)
         }
+        .Aimed => { if c.room is .Some(r) { settle_in(mut s, r, mut c) } }
         .Yes { command: .Message(cmd), reply } => answered(mut s, cmd, reply, mut c)
         .No { command: .Message(cmd), refusal } => refused(mut s, cmd, refusal, mut c)
         .Event(.Message(e)) => happened(mut s, e, mut c)
@@ -437,7 +435,11 @@ fn answered(mut s: State, cmd: model.Message.Command, reply: model.Reply, mut c:
                 h.page(part, messages.clone(), older, newer)
                 h.new_pin = new_pin
                 c.histories.insert(room, move h)
-                if c.room == .Some(room) { arrive(mut s, room, mut c) }
+                if c.aim is .Some(_) && c.room == .Some(room) && !show_aim(room, mut c) && side_of(part) is .Newest {
+                    // Behind the place nothing is left.
+                    if part is .Around(_) | .At(_) { c.aim = .None }
+                    settle_in(mut s, room, mut c)
+                }
             }
         }
         .Send { key, .. } => {
@@ -476,15 +478,18 @@ fn refused(mut s: State, cmd: model.Message.Command, r: model.Refusal, mut c: ap
     match cmd {
         .Read { room, part } => {
             s.loading.retain { l => l != (room, side_of(part)) }
+            if part is .Around(_) && c.aim is .Some(_) {
+                // The conversation is there all the same.
+                c.aim = .None
+                c.fault(c.t(lang.messages.GONE))
+                if c.room == .Some(room) { settle_in(mut s, room, mut c) }
+                return
+            }
             if c.room != .Some(room) { return }
-            match part {
-                .Around(_) => {
-                    s.goal = .None
-                    c.say(c.t(lang.messages.GONE))
-                }
+            match side_of(part) {
                 .Newest => s.failed = .Some(r.clone())
-                .Before(_) => s.stuck = .Some((.Older, r.clone()))
-                .After(_) => s.stuck = .Some((.Newer, r.clone()))
+                .Older => s.stuck = .Some((.Older, r.clone()))
+                .Newer => s.stuck = .Some((.Newer, r.clone()))
             }
         }
         .Send { key, .. } => {

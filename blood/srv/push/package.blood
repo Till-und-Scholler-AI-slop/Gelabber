@@ -1,0 +1,21 @@
+/// Tells people of new things while the app is closed, through the push service of their browser.
+Package {
+    name: "srv.push"
+    deps: [
+        Dep { name: "model", caps: [.Clock] }
+        Dep { name: "mark", caps: [.Clock] }
+        Dep { name: "notice", caps: [.Clock] }
+        Dep { name: "lang", caps: [.Clock] }
+        Dep { name: "store", caps: [.Clock, .Fs, .Stdio] }
+        Dep { name: "jobs", caps: [.Clock] }
+        Dep { name: "srv.live", caps: [.Clock, .Fs, .Stdio] }
+        Dep { name: "srv.notify", caps: [.Clock, .Fs, .Stdio] }
+        Dep { name: "sql", source: .Blood, caps: [.Clock] }
+        Dep { name: "tls", source: .Blood, caps: [.Fs] }
+    ]
+    test_deps: [
+        Dep { name: "srv.post", caps: [.Clock, .Fs, .Stdio] }
+        Dep { name: "srv.messages", caps: [.Clock, .Fs, .Stdio] }
+        Dep { name: "sql.sqlite", source: .Blood, caps: [.Clock, .Fs, .Stdio] }
+    ]
+}

@@ -100,7 +100,9 @@ pub enum Fx {
     Look { dress: Dress, language: str }
     /// Puts the focus on a node, or scrolls it into sight. `App` makes these from `Core.focus` and `Core.sight`.
     Focus { node: u32 }
-    Sight { node: u32 }
+    /// `still`: without a light on it, and the focus stays where it is.
+    /// `list` and `row` are the keys of a feed and its row, for a host that mounts only the rows in sight.
+    Sight { node: u32, still: bool = false, list: u64 = 0, row: u64 = 0 }
     /// A screen reader says this, `now` even if it is speaking.
     Announce { text: str, now: bool }
     /// Another address in the bar of the browser. `replace` leaves no step to go back to.
