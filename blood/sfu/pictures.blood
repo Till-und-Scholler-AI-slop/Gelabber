@@ -165,6 +165,11 @@ fn Rooms.tell_sizes(mut r: Rooms, owner: u64, source: media.wire.Source, mut out
         }
     }
     if (r.members[owner].told.lookup(source) ?? Sizes {}) == now { return }
+    if r.members[owner].pace.sizes >= CHANGES_MOST {
+        r.members[owner].pace.sizes_wait = true
+        return
+    }
+    r.members[owner].pace.sizes += 1
     r.members[owner].told.insert(source, now)
     r.tell(owner, .Send { source, small: now.small, large: now.large }, mut out)
 }
