@@ -9,6 +9,12 @@
   "display": "standalone",
   "handle_links": "preferred",
   "launch_handler": { "client_mode": ["focus-existing", "auto"] },
+  "share_target": {
+    "action": "/share",
+    "method": "POST",
+    "enctype": "multipart/form-data",
+    "params": { "text": "text", "url": "url", "files": [{ "name": "files", "accept": ["image/*", "video/*", "application/pdf"] }] }
+  },
   "background_color": "#17191a",
   "theme_color": "#17191a",
   "icons": [

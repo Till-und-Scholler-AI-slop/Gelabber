@@ -235,6 +235,9 @@ fn Client.perform(mut c: Client, move f: app.base.Fx) {
         .Player { order } => { if order is .Play { path, .. } { c.told.push(.Player { told: .Failed { path: path.clone() } }) } }
         .Recorder { order } => { if order is .Start { .. } { c.told.push(.Recorder { told: .No { why: .Broken } }) } }
         .Depart { href } => c.tasks.push(.Browse { href: move href })
+        // Nothing shares to a window.
+        .TakeShare { tag, .. } => c.told.push(.Http { tag: move tag, status: 404, body: "" })
+        .DropShare { .. } => {}
         // Only a browser talks to passkeys, and `Begin.passkeys` said so.
         .Passkey { .. } | .Scan { .. } => {}
         .Call(o) => {

@@ -12,8 +12,33 @@ addEventListener('activate', e => e.waitUntil((async () => {
   await clients.claim()
 })()))
 
+// Another app shares something to the installed one. It waits in the browser until the page has asked for the
+// conversation (share.js reads it, under the same names).
+async function keepShare(request) {
+  const form = await request.formData(), text = name => typeof form.get(name) === 'string' ? form.get(name) : ''
+  const share = { at: Date.now(), text: text('text'), url: text('url'), files: form.getAll('files').filter(f => typeof f !== 'string') }
+  const db = await new Promise((ok, no) => {
+    const open = indexedDB.open('gelabber-share', 1)
+    open.onupgradeneeded = () => open.result.createObjectStore('shares')
+    open.onsuccess = () => ok(open.result)
+    open.onerror = () => no(open.error)
+  })
+  try {
+    await new Promise((ok, no) => {
+      const all = db.transaction('shares', 'readwrite')
+      all.oncomplete = ok
+      all.onabort = () => no(all.error)
+      all.objectStore('shares').put(share, 'waiting')
+    })
+  } finally { db.close() }
+}
+
 addEventListener('fetch', e => {
   const url = new URL(e.request.url)
+  if (e.request.mode === 'navigate' && e.request.method === 'POST' && url.origin === location.origin && url.pathname === '/share') {
+    const to = path => Response.redirect(new URL(path, url).href, 303)
+    return e.respondWith(keepShare(e.request).then(() => to('/share'), () => to('/share?failed=1')))
+  }
   if (e.request.mode === 'navigate' && e.request.method === 'GET' && !url.pathname.startsWith('/api/')) {
     e.respondWith(fetch(e.request).catch(async error => await caches.match('/offline.html') ?? Promise.reject(error)))
   } else if (e.request.method === 'GET' && PARTS.includes(url.pathname)) {

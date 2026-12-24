@@ -138,6 +138,11 @@ pub enum Fx {
     CopyPicture { tag: str, path: str }
     /// Hands the file at `path` to the menu with which a phone shares things.
     Share { path: str, name: str, mime: str }
+    /// Asks for what another app shared to this one. It then belongs to `owner`. The answer is an `Input.Http`
+    /// with a `Handed` of `app.messages`; its files can be uploaded like picked ones.
+    TakeShare { tag: str, owner: str }
+    /// Nothing of the share from that moment is kept any longer, or of any one when `at_ms` is 0.
+    DropShare { at_ms: i64 }
     Player { order: PlayOrder }
     Recorder { order: RecordOrder }
     /// Leaves the app for another page. The desktop program opens it in the person's browser and stays.

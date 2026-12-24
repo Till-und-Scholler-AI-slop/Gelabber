@@ -115,6 +115,8 @@ pub struct Fake {
     hold_uploads: bool = false
     /// Every command that changes something is refused with this.
     refuse: Option<model.Refusal> = .None
+    /// What another app shared, as the browser hands it over.
+    shared: Option<str> = .None
     /// Pages of messages do not come.
     refuse_reads: bool = false
     /// What the card for people who are not signed in shows.
@@ -382,6 +384,14 @@ fn Fake.perform(mut f: Fake, x: app.base.Fx) {
         .Shrink { tag, file, .. } => {
             f.done.push(x.clone())
             f.out.push(.Http { tag: tag.clone(), status: 200, body: std.json.encode(app.base.Picked { file: file.clone(), name: "zwei.jpg", size: 400_000, mime: "image/jpeg" }) })
+        }
+        .TakeShare { tag, .. } => {
+            f.done.push(x.clone())
+            f.out.push(.Http { tag: tag.clone(), status: if f.shared.is_some() { 200 } else { 404 }, body: f.shared.clone() ?? "" })
+        }
+        .DropShare { .. } => {
+            f.done.push(x.clone())
+            f.shared = .None
         }
         .Dropper { tag } => f.out.push(.Http { tag: tag.clone(), status: 200, body: f.under.clone() })
         .After { tag, ms } => {

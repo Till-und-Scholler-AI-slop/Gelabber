@@ -157,4 +157,40 @@ everywhere(it => {
       assert.ok(await mine.evaluate(() => window.stays))
     } finally { await close(); await web.off() }
   })
+
+  it('APP-251 what another app shares waits in the browser, for its person and until it is taken', {}, async page => {
+    const web = await site(), [mine, close] = await free(page)
+    try {
+      await mine.goto(web.at)
+      await mine.evaluate(async () => {
+        await navigator.serviceWorker.ready
+        if (!navigator.serviceWorker.controller) await new Promise(done => { navigator.serviceWorker.oncontrollerchange = done })
+      }).catch(() => {})
+      await mine.reload()
+      // As the system does it: a form is sent to the address that the manifest names.
+      const { share_target: to } = JSON.parse(await readFile(`${OUT.pathname}/manifest.webmanifest`))
+      await Promise.all([mine.waitForURL('**/share'), mine.evaluate(({ action, method, enctype, params }) => {
+        const form = Object.assign(document.createElement('form'), { action, method, enctype })
+        const field = (name, value) => form.append(Object.assign(document.createElement('textarea'), { name, value }))
+        field(params.text, 'Schau mal'); field(params.url, 'https://example.org/a')
+        const files = Object.assign(document.createElement('input'), { type: 'file', name: params.files[0].name }), all = new DataTransfer()
+        all.items.add(new File(['abc'], 'see.png', { type: 'image/png' }))
+        files.files = all.files
+        form.append(files)
+        document.body.append(form)
+        form.submit()
+      }, to)])
+      const seen = owner => mine.evaluate(async owner => {
+        const { takeShare, told } = await import('/share.js')
+        const had = await takeShare(owner)
+        return had && [told(had), ...await Promise.all(had.files.map(async f => `${f.name} ${f.type} ${await f.text()}`))]
+      }, owner)
+      const all = ['Schau mal\nhttps://example.org/a', 'see.png image/png abc']
+      assert.deepEqual(await seen('1'), all)
+      // A second look, as after loading the page again.
+      assert.deepEqual(await seen('1'), all)
+      assert.equal(await seen('2'), null)
+      assert.equal(await seen('1'), null)
+    } finally { await close(); await web.off() }
+  })
 })

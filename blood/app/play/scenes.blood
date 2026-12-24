@@ -177,6 +177,13 @@ pub fn scenes() -> Vec<str> {
         "links-pane"
         "attached"
         "file-edit"
+        "file-cut"
+        "text-files"
+        "reader"
+        "reader-formatted"
+        "drop"
+        "attach-menu"
+        "share"
         "viewer"
         "viewer-menu"
         "gifs"
@@ -292,6 +299,7 @@ priv fn address(name: str, entry: i64) -> str {
         "direct" | "direct-blocked" | "direct-new" | "group" | "new-group" | "my-menu" | "status" => "/d"
         "asked" => "/d/requests"
         "privacy" => "/settings/privacy"
+        "share" => "/share"
         "profile" | "profile-changed" | "profile-crop" | "profile-here" => "/settings/profile"
         "card-pane" => "/d"
         "office-accounts" => "/operator/accounts"
@@ -349,6 +357,8 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
     if name.starts_with("profile") || name == "person-card" || name == "card-pane" { s.introduce() }
     if name == "sounds" { s.show_sounds() }
     if name.starts_with("files") || name.starts_with("viewer") { s.show_files() }
+    if name == "text-files" || name.starts_with("reader") { s.show_texts() }
+    if name == "share" { s.share_some() }
     if name == "link-cards" || name == "links-pane" { s.show_cards() }
     if name == "board" || name == "board-note" || name == "board-full" || name == "board-held" || name == "board-clear" { s.show_board() }
     if name == "board-full" { s.fake.board_full = true }
@@ -467,6 +477,10 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
         "reactors" => [.Menu { on: "Ich habe Platz" }, .Press { name: "Reaktionen ansehen" }]
         "picture" => [.Press { name: "Bild see.png" }]
         "file-edit" => [.Press { name: "see.png bearbeiten" }]
+        "file-cut" => [.Press { name: "see.png zuschneiden und drehen" }]
+        "reader" => [.Press { name: "Groß anzeigen: fahrplan.rs" }]
+        "reader-formatted" => [.Press { name: "Groß anzeigen: lies-mich.md" }, .Press { name: "Formatiert" }]
+        "attach-menu" => if b.coarse { [.Press { name: "Datei anhängen" }] } else { [] }
         "board-note" => [.Press { name: "Notiz" }, .Press { name: "Notiz" }, .Type { into: "Notiz schreiben", text: "Wer bringt den Grill mit?" }]
         "board" | "board-empty" => [.Press { name: "Stift" }]
         "board-clear" => [.Press { name: "Leeren" }]
@@ -662,7 +676,12 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
     }
     if name == "sending" { p.fake.refuse = .Some(.TooOften { wait_ms: 3000 }) }
     if name == "leave" { p.tell(.Follow { href: "https://bahn.example/see" }) }
-    if name == "attached" || name == "file-edit" { p.wait_with_files() }
+    if name == "attached" || name == "file-edit" || name == "file-cut" { p.wait_with_files() }
+    if name == "drop" { p.tell(.Drag { over: true }) }
+    if name == "attach-menu" {
+        p.app.s.core.browser = true
+        p.tell(.Front { front: true })
+    }
     if name == "recorder" { p.speak() }
     if name == "app" || name == "app-update" || name == "app-file" {
         p.tell(.Desk(.Is(app.base.Desk { system: .Linux, setup: .Archive, version: "0.34.0", address: "https://chat.example.org", tray: name == "app-update", can_hide: true, auto_start: .On })))

@@ -373,6 +373,9 @@ fn attach(mut s: State, room: model.Id<model.Room>, picked: Vec<app.base.Picked>
     c.fx.push(.Write)
 }
 
+/// Why this file will not be taken, for a file that nobody attached yet.
+pub fn too_large(s: State, p: app.base.Picked) -> Option<model.Refusal> { refused(s, 0, [], p) }
+
 /// Why a file is not even uploaded. The server checks all of it again.
 fn refused(s: State, now_ms: i64, all: Vec<Attached>, p: app.base.Picked) -> Option<model.Refusal> {
     if all.len() >= model.MESSAGE_FILES_MOST { return .Some(.Bad { field: .Files, why: .Long }) }

@@ -122,6 +122,8 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
         .ForwardNote { text } => change_forward(mut s) { mut f => f.note = text.clone() }
         .ForwardTo(room) => change_forward(mut s) { mut f => f.pick(room) }
         .ForwardSend => forward(mut s, mut c)
+        .ShareFind { text } => { if move std.mem.take(mut s.share) is .Some(x) { s.share = .Some(Sharing { find: text.clone(), ..x }) } }
+        .ShareTo(room) => share_to(mut s, room, mut c)
         .CloseForward => s.forward = .None
         .Leave => {
             if std.mem.replace(mut s.leaving, .None) is .Some(l) {
@@ -331,10 +333,14 @@ pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
             s.offers = false
             s.calling = .None
             settle_in(mut s, room, mut c)
+            give_share(mut s, room, mut c)
             // On a phone the cursor would bring up the keyboard over the messages.
             if !c.coarse { c.fx.push(.Write) }
         }
-        .Went => follow_pins(mut s, mut c)
+        .Went => {
+            follow_pins(mut s, mut c)
+            follow_share(mut s, mut c)
+        }
         // An address that leads to a message is known before anything of the server is.
         .Jump { room, message: to, from } => if c.session is .In { if c.room_at(room).is_some() { jump(mut s, room, to, match from { .Some(r) => .Some(Place { room: r, message: .None }), .None => .None }, mut c) } } else { c.aim = .Some(.At { room, id: to }) }
         .Started => {
@@ -343,6 +349,7 @@ pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
             if c.room is .Some(r) { if c.histories.contains(r) { read(mut s, r, .Newest, mut c) } else { settle_in(mut s, r, mut c) } }
             if c.emoji is .None { c.fx.push(.Http { tag: EMOJI.clone(), method: "GET", path: "/emoji.txt", body: "" }) }
             pump(mut s, mut c)
+            follow_share(mut s, mut c)
         }
         .Aimed => { if c.room is .Some(r) { settle_in(mut s, r, mut c) } }
         .Yes { command: .Message(cmd), reply } => answered(mut s, cmd, reply, mut c)
@@ -353,9 +360,11 @@ pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
                 c.emoji = .Some(mark.EmojiTable.read(body))
                 c.rev += 1
             }
+            if tag == SHARED { handed(mut s, status, body, mut c) }
             send_waiting(mut s, mut c)
         }
         .Timer { tag } => {
+            if tag == SHARE_ENDS { share_ends(mut s, mut c) }
             if tag == SAVE { keep(s, mut c) }
             if tag == SLOW { for o in mut s.outgoing { if o.failed is .None && c.now_ms - o.made_ms >= SLOW_MS { o.slow = true } } }
             if tag == TYPING { s.writers.retain { w => w.until_ms > c.now_ms } }
@@ -363,6 +372,7 @@ pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
         .Follow { href } => follow(mut s, href, mut c)
         .SignedOut => {
             if s.owner != 0 { for what in ["drafts", "outbox"] { c.save("$what.${s.owner}", "") } }
+            c.fx.push(.DropShare { at_ms: 0 })
             s = State {}
         }
         _ => {}

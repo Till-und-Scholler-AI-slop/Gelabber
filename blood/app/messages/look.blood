@@ -81,6 +81,13 @@ pub fn looks() -> Vec<kit.Look> { [
     kit.Look { name: "answer-call", is: kit.Style { row: true, h: .Px(32), gap: 8, align: .Center, text: .Small, ink: .Muted } }
     kit.Look { name: "writers", is: kit.Style { row: true, w: .Fill, h: .Px(20), pad: kit.sides(4, 0), gap: 6, align: .Center, text: .Small, ink: .Muted, cut: true } }
     kit.Look { name: "writers-dots", is: kit.Style { w: .Px(6), h: .Px(6), radius: .Full, bg: .Muted } }
+    kit.Look { name: "share-page", is: kit.Style { w: .Fill, h: .Fill, pad: kit.all(16), gap: 12, scroll: true } }
+    kit.Look { name: "share-hint", is: kit.Style { max_w: 640, text: .Body, ink: .Muted } }
+    kit.Look { name: "share-files", is: kit.Style { w: .Fill, max_w: 640, gap: 4 } }
+    kit.Look { name: "share-file", is: kit.Style { w: .Fill, gap: 2 } }
+    kit.Look { name: "share-name", is: kit.Style { w: .Fill, text: .Body, cut: true } }
+    kit.Look { name: "share-places", is: kit.Style { w: .Fill, max_w: 640 } }
+    kit.Look { name: "share-place", is: kit.Style { row: true, w: .Fill, h: .Px(44), pad: kit.sides(12, 0), gap: 12, align: .Center, radius: .Md, ink: .Text, hover: kit.Paint { bg: .Hover }, pressed: kit.DOWN } }
     kit.Look { name: "targets", is: kit.Style { w: .Fill, max_h: 280, scroll: true } }
     kit.Look { name: "leave-address", is: kit.Style { w: .Fill, pad: kit.sides(12, 8), radius: .Md, bg: .Field, text: .Body, ink: .Muted, max_h: 160, scroll: true } }
     kit.Look { name: "leave-host", is: kit.Style { ink: .Text, strong: true } }

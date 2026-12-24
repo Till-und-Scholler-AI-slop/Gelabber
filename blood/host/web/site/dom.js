@@ -6,6 +6,7 @@ import { sounds } from './sound.js'
 import { canvases } from './canvas.js'
 import { passkey } from './passkey.js'
 import { scan, scans } from './scan.js'
+import { dropShare, takeShare, told as toldBy } from './share.js'
 
 import { calls } from './call.js'
 import { notices } from './notices.js'
@@ -554,6 +555,8 @@ export async function start(root, wasm, { carry = {}, begin = {}, machine } = {}
   const wishes = () => Object.fromEntries(Object.entries(asks).map(([name, m]) => [name, m.matches]))
   const hang = () => { if (socket) { socket.onopen = socket.onclose = socket.onmessage = null; socket.close(); socket = null } }
   let named = 0
+  // The worker says so in the address when it could not keep a share.
+  const asked = location.search
   const keep = f => { const file = `f${++named}`; files.set(file, f); return { file, name: f.name, size: f.size, mime: f.type } }
   const sound = sounds({ root, tell, keep, machine })
   const theCall = calls(tell)
@@ -645,6 +648,15 @@ export async function start(root, wasm, { carry = {}, begin = {}, machine } = {}
         await navigator.share(navigator.canShare?.({ files: [file] }) ? { files: [file] } : { url: new URL(path, location.href).href })
       } catch {}
     },
+    async TakeShare({ tag, owner }) {
+      let body = '', status = new URLSearchParams(asked).has('failed') ? 507 : 404
+      try {
+        const had = await takeShare(owner)
+        if (had) { status = 200; body = JSON.stringify({ at_ms: had.at, text: toldBy(had), files: had.files.map(keep) }) }
+      } catch (e) { console.warn('nothing shared can be read', e) }
+      tell({ Http: { tag, status, body } })
+    },
+    DropShare({ at_ms }) { dropShare(at_ms).catch(() => {}) },
     Title({ text }) { document.title = text },
     Look({ dress, language }) { wear(dress, language) },
     Newest() { for (const f of feeds()) if (sticky(f)) { f._stay = true; f.scrollTop = f.scrollHeight; away(f) } },
