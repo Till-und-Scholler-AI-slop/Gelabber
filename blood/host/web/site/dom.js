@@ -42,8 +42,8 @@ export const off = el => el.disabled || el.getAttribute('aria-disabled') === 'tr
 const text = new TextDecoder(), bytes = new TextEncoder()
 
 /** The emoji of a list, set apart by spaces, that the fonts here have no picture for. None that is known without
- * a canvas or a font for emoji. The browser remembers the answer, because measuring takes a while. */
-async function undrawn(list) {
+ * a canvas or a font for emoji. With `keeps` the browser remembers the answer, because measuring takes a while. */
+async function undrawn(list, keeps) {
   const key = `${list.length} ${navigator.userAgent}`
   try { const [k, v] = JSON.parse(localStorage.getItem('undrawn')); if (k === key) return v } catch {}
   const size = 24, c = Object.assign(document.createElement('canvas'), { width: size * 2, height: size }).getContext('2d', { willReadFrequently: true })
@@ -64,7 +64,7 @@ async function undrawn(list) {
     if (!draws(s)) none.push(s)
     if (performance.now() - since > 8) { await new Promise(r => setTimeout(r)); since = performance.now() }
   }
-  try { localStorage.setItem('undrawn', JSON.stringify([key, none.join(' ')])) } catch {}
+  if (keeps) try { localStorage.setItem('undrawn', JSON.stringify([key, none.join(' ')])) } catch {}
   return none.join(' ')
 }
 
@@ -690,7 +690,7 @@ export async function start(root, wasm, { carry = {}, begin = {}, machine } = {}
     DropShare({ at_ms }) { dropShare(at_ms).catch(() => {}) },
     Title({ text }) { document.title = text },
     Look({ dress, language }) { wear(dress, language) },
-    async Undrawn({ tag, emoji }) { const none = await undrawn(emoji); tell({ Http: { tag, status: none === null ? 0 : 200, body: none ?? '' } }) },
+    async Undrawn({ tag, emoji }) { const none = await undrawn(emoji, !begin.scene); tell({ Http: { tag, status: none === null ? 0 : 200, body: none ?? '' } }) },
     Newest() { for (const f of feeds()) if (sticky(f)) { f._stay = true; f.scrollTop = f.scrollHeight; away(f) } },
     Focus({ node }) { const el = nodes[node]; if (usable(el)) { el.focus(); el.scrollIntoView({ block: 'nearest' }) } },
     Choose({ node }) { nodes[node]?._input?.click() },
@@ -764,7 +764,8 @@ export async function start(root, wasm, { carry = {}, begin = {}, machine } = {}
     // A button that sends its form speaks through `submit`.
     // Letting go of the edge of a pane is no press, and what a pointer does on a canvas is told there. Enter is a press.
     if (!el || off(el) || el.type === 'submit' || (el._kind === GRIP || el.dataset.spot) && e.detail) return
-    if (e.shiftKey && el._on >> AGAIN & 1) { act(el, AGAIN); return }
+    // Firefox does not say it of a press with the Enter key.
+    if ((e.shiftKey || !e.detail && shifted) && el._on >> AGAIN & 1) { act(el, AGAIN); return }
     opener = el; pressed = true
     act(el, PRESS)
   })
@@ -934,6 +935,8 @@ export async function start(root, wasm, { carry = {}, begin = {}, machine } = {}
     if (e.key !== 'CapsLock' && on !== caps) tell({ Caps: { on: caps = on } })
   }
   addEventListener('keydown', lock); addEventListener('keyup', lock)
+  let shifted = false
+  for (const name of ['keydown', 'keyup']) addEventListener(name, e => { shifted = e.shiftKey }, true)
   addEventListener('keydown', e => {
     if (e.isComposing || e.keyCode === 229 || e.defaultPrevented) return
     const el = e.target, layer = el.closest?.(LAYERS), top = [...root.querySelectorAll('dialog:popover-open')].at(-1)
