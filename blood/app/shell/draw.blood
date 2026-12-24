@@ -89,8 +89,11 @@ fn lists(s: State, mut b: view.Build<Msg>) {
     let phone = s.core.shape is .Phone
     b.enter(view.Node { kind: .Row, look: if phone { "lists-phone" } else { "lists" }, w: if phone { 0 } else { (app.base.RAIL_W + (if s.core.is_folded() { 0 } else { s.core.rooms_width() })).to_u32() }, key: 1 })
     b.enter(view.Node { kind: .Nav, look: "rail", label: s.core.t(lang.servers.SERVERS) })
-    b.part({ move x => Msg.Talks(move x) }) { mut b => app.talks.draw_home(s.core, mut b) }
-    b.part({ move x => Msg.Servers(move x) }) { mut b => app.servers.draw_rail(s.servers, s.core, mut b) }
+    b.el(.Col, "rail-scroll") { mut b =>
+        b.part({ move x => Msg.Talks(move x) }) { mut b => app.talks.draw_home(s.core, mut b) }
+        b.part({ move x => Msg.Servers(move x) }) { mut b => app.servers.draw_rail(s.servers, s.core, mut b) }
+    }
+    for up in [true, false] { kit.edge(mut b, up, 1, s.core.t(lang.rail.CALLS), false) }
     b.leave()
     if !phone && s.core.is_folded() {
         b.leave()

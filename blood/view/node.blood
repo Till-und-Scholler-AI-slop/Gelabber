@@ -190,6 +190,23 @@ pub enum More {
     Lens { x: i32, y: i32, zoom: i32 }
     /// Where the node stands in its `Plane` or `Canvas`, and the name that `Pen` tells for it.
     Spot { x: i32, y: i32, name: str }
+    /// Calls for the person. A higher `rank` is more urgent.
+    Calls { rank: u32 }
+    /// A button over one end of the box around it. It shows only while something in there with this `rank`,
+    /// and nothing more urgent, calls from beyond that end. Pressed, it brings the nearest of those into sight.
+    Edge { up: bool, rank: u32 }
+}
+
+/// What `More.Edge` says.
+pub fn Node.edge(n: Node) -> Option<(bool, u32)> {
+    for m in n.more { if m is .Edge { up, rank } { return .Some((up, rank)) } }
+    .None
+}
+
+/// What `More.Calls` says, or 0.
+pub fn Node.calls(n: Node) -> u32 {
+    for m in n.more { if m is .Calls { rank } { return rank } }
+    0
 }
 
 /// What `More.Tint` says of the fill and of the text.

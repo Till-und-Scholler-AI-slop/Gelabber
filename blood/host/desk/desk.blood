@@ -132,6 +132,8 @@ pub struct Desk {
     no_roll: Roll = Roll {}
     /// A list that stays at its end is not there.
     left: bool = false
+    /// The edge buttons that show, each with the row it leads to.
+    calling: Map<u32, u32> = Map.new()
     /// The slider that the hand holds.
     sliding: u32 = 0
     /// Where the hand last was on the picture that it holds.
@@ -197,6 +199,7 @@ pub fn Desk.settle(mut d: Desk, mut a: app.shell.App) needs { TextHost } {
         if d.flow.feeds.len() == lists || !d.roll_all(mut a) { break }
     }
     d.left = d.away(a.screen.root)
+    d.calling = d.beyond(a.screen.root)
     d.tidy_panes()
     d.lay_tip(a.screen.root)
     d.flow.tidy()
@@ -281,7 +284,8 @@ fn gather_autos(n: view.Node, mut out: Vec<u32>) {
     for k in n.kids { gather_autos(k, mut out) }
 }
 
-fn control(n: view.Node) -> bool { (button_like(n) || n.kind is .Field | .Area | .Slider) && !n.has(view.DISABLED) }
+/// Whether the keyboard goes there. What is quiet is a second way to a place, for the pointer.
+fn control(n: view.Node) -> bool { (button_like(n) || n.kind is .Field | .Area | .Slider) && n.flags & (view.DISABLED | view.QUIET) == 0 }
 
 fn first_control(n: view.Node) -> u32 {
     // In a list of choices the chosen one.
@@ -424,7 +428,7 @@ pub fn Desk.on(mut d: Desk, mut a: app.shell.App, now: i64, move m: Msg) needs {
         .Rest { id } => {
             d.rest = id
             d.stay(mut a, now)
-            d.asks.push(.After { tag: TIP.clone(), ms: if d.tip != 0 { 0 } else { 500 } })
+            d.asks.push(.After { tag: TIP.clone(), ms: if d.tip != 0 { 0 } else if a.screen.root.at(id) is .Some(n) && n.look.starts_with("rail-") { 200 } else { 500 } })
             return
         }
         .Unrest { id } => {
@@ -592,6 +596,11 @@ fn Desk.press(mut d: Desk, mut a: app.shell.App, now: i64, id: u32) {
             if n.has(view.DISABLED) || n.has(view.BUSY) { return }
             (n.has(view.SENDS), n.kind is .FilePick)
         }
+    }
+    if d.calling.lookup(id) is .Some(row) {
+        d.reach(a, row, true)
+        if a.screen.root.at(row) is .Some(n) { d.want = first_of(n) }
+        return
     }
     if picks {
         d.asks.push(.Files { id })

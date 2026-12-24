@@ -251,7 +251,7 @@ fn Core.show(mut c: Core, room: Option<model.Id<model.Room>>) {
     c.line = .None
     if room is .Some(id) {
         // Coming back to a server opens a conversation, not the page of a call.
-        if c.room_at(id) is .Some(r) && r.server is .Some(s) && r.kind is .Text { c.save("room.${s.n}", "${id.n}") }
+        if c.room_at(id) is .Some(r) && r.server is .Some(s) && r.kind is .Text { c.save(c.last_key(s), "${id.n}") }
         if c.unread.get_view(id) is .Some(u) {
             c.line = .Some(u.upto)
             if c.aim.is_none() { c.aim = .Some(.After { room: id, id: u.upto }) }
@@ -261,18 +261,34 @@ fn Core.show(mut c: Core, room: Option<model.Id<model.Room>>) {
     }
 }
 
+fn Core.last_key(c: Core, server: model.Id<model.Server>) -> str { "room.${c.me.n}.${server.n}" }
+
+/// The channel that was open last in a server, if it is still there.
+fn Core.kept_room(c: Core, id: model.Id<model.Server>) -> Option<model.Id<model.Room>> {
+    let last = c.kept(c.last_key(id)) ?? ""
+    for r in c.rooms_of(id, .Text) { if "${r.id.n}" == last { return .Some(r.id) } }
+    .None
+}
+
 /// The channel that was open last in a server, or else its first one.
 fn Core.last_room(c: Core, id: model.Id<model.Server>) -> Option<model.Id<model.Room>> {
     if c.blocked.contains(id) { return .None }
+    if c.kept_room(id) is .Some(room) { return .Some(room) }
     let rooms = c.rooms_of(id, .Text)
-    let last = c.kept("room.${id.n}") ?? ""
-    for r in rooms { if "${r.id.n}" == last { return .Some(r.id) } }
     if rooms.is_empty() { .None } else { .Some(rooms[0].id) }
 }
 
-/// Shows a server and, where there is space for it, the channel that was open there before.
+/// The channel to which a press on a server leads. None means its overview: on the first visit, and while people
+/// talk there, because the overview shows who.
+pub fn Core.landing(c: Core, id: model.Id<model.Server>) -> Option<model.Id<model.Room>> {
+    if c.rooms.any({ r => r.server == .Some(id) && r.kind is .Voice && !c.present(r.id).is_empty() }) { return .None }
+    c.kept_room(id)
+}
+
+/// Shows a server. A phone shows its channels first.
 pub fn Core.open_server(mut c: Core, id: model.Id<model.Server>) {
-    if !(c.shape is .Phone) && c.last_room(id) is .Some(room) { c.go(.Room { server: id, room }) } else { c.go(.Server(id)) }
+    if c.shape is .Phone || c.blocked.contains(id) { return c.go(.Server(id)) }
+    c.go(match c.landing(id) { .Some(room) => .Room { server: id, room }, .None => .Overview(id) })
 }
 
 pub fn Core.open_room(mut c: Core, id: model.Id<model.Room>) {

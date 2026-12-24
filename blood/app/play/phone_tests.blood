@@ -55,11 +55,11 @@ test "APP-049 on a phone the bar shows the open place and its server, and the se
     let s = sample()
     let p = small(mut s, "/")
     p.press("allgemein")
-    assert with_look(p.app.screen.root, "tile-small") == ["S"] && with_look(p.app.screen.root, "bar-title") == ["allgemein"]
+    assert with_look(p.app.screen.root, "tile-small") == ["S"] && with_look(p.app.screen.root, "bar-name") == ["allgemein"]
     p.press("Zurück")
     p.press("Klettergruppe Nord")
     p.press("touren")
-    assert with_look(p.app.screen.root, "tile-small") == ["KN"] && with_look(p.app.screen.root, "bar-title") == ["touren"]
+    assert with_look(p.app.screen.root, "tile-small") == ["KN"] && with_look(p.app.screen.root, "bar-name") == ["touren"]
     p.press("Zurück")
     p.press("Dein Konto")
     p.press("Einstellungen")

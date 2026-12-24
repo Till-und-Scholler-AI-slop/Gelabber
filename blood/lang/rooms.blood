@@ -12,6 +12,16 @@ pub const DUPLICATE: lang.Text = lang.Text { de: "Kanal duplizieren", en: "Dupli
 pub const HIDE_MUTED: lang.Text = lang.Text { de: "Ohne stumme Kanäle", en: "Hide muted channels" }
 pub const FACES_ONLY: lang.Text = lang.Text { de: "Teilnehmer nur als Avatare", en: "Participants as avatars only" }
 pub const ALL_HIDDEN: lang.Text = lang.Text { de: "Alle Kanäle sind stummgeschaltet und ausgeblendet.", en: "All channels are muted and hidden." }
+pub fn details(l: model.Language, name: str) -> str { match l { .German => "$name, Details", .English => "$name, details" } }
+pub fn of_server(l: model.Language, voice: bool, server: str) -> str {
+    match l {
+        .German => if voice { "Sprachkanal in $server" } else { "Textkanal in $server" }
+        .English => if voice { "Voice channel in $server" } else { "Text channel in $server" }
+    }
+}
+
+pub const NEW_BEYOND: lang.Text = lang.Text { de: "Neue Nachrichten", en: "New messages" }
+pub const CALLS_BEYOND: lang.Text = lang.Text { de: "Erwähnungen", en: "Mentions" }
 pub const UP: lang.Text = lang.Text { de: "Nach oben", en: "Move up" }
 pub const DOWN: lang.Text = lang.Text { de: "Nach unten", en: "Move down" }
 pub const MOVE_TO: lang.Text = lang.Text { de: "Verschieben nach …", en: "Move to…" }

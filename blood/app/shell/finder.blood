@@ -69,15 +69,31 @@ fn hits(s: State, f: Finder) -> Vec<Hit> {
         if !kind.is_empty() && kind != mark { continue }
         let place: app.base.Place = if r.server is .Some(server) { .Room { server, room: r.id } } else { .Talk(r.id) }
         let h = Hit { name: c.room_name(r), where: server_name(c, r), icon: icon_of(r.kind), to: .To(place), badge: c.badge(r) }
-        if all { out.push(move h) } else { hit(mut out, add, move h) }
+        let partner = c.partner(r.id)
+        if partner is .Some(id) && is_blocked(c, id) { continue }
+        if all { out.push(move h) } else if partner is .Some(id) {
+            if best(names_of(c, id), typed) is .Some(rank) {
+                h.rank = rank
+                out.push(move h)
+            }
+        } else { hit(mut out, add, move h) }
     }
+    if kind.is_empty() || kind == "#" { for x in c.posts.all.values_view() {
+        let .Some(forum) = c.room_at(x.forum) else { continue }
+        let h = Hit { name: c.post_title(x), where: "${server_name(c, forum)} › ${c.room_name(forum)}", icon: icon_of(.Post), to: .To(.Room { server: x.server, room: x.room }), badge: if c.is_followed(x.room) { c.badge(x.as_room()) } else { notice.Badge {} } }
+        if all { out.push(move h) } else { hit(mut out, add, move h) }
+    } }
     if kind.is_empty() {
         for x in c.servers { hit(mut out, add, Hit { name: c.t(lang.whiteboard.TITLE), where: x.name.clone(), icon: "whiteboard", to: .To(.Board(x.id)) }) }
         for h in settings(s, add) { out.push(h.clone()) }
     }
     if kind.is_empty() || kind == "@" { for h in people(c, add, if kind.is_empty() { PEOPLE } else { HITS }) { out.push(h.clone()) } }
     // A bare code looks like a word, so it only counts when nothing has that name.
-    if out.is_empty() && kind.is_empty() && text.len() >= 6 && model.Invite.clean_code(text) is .Some(code) { out.push(Hit { name: c.t(lang.shell.OPEN_INVITE), where: code.clone(), icon: "link", to: .To(.Invite { code }) }) }
+    if out.is_empty() && kind.is_empty() && model.Invite.clean_code(text) is .Some(code) {
+        // Nobody can tell the two by their looks.
+        out.push(Hit { name: c.t(lang.shell.OPEN_INVITE), where: code.clone(), icon: "link", to: .To(.Invite { code: code.clone() }) })
+        out.push(Hit { name: c.t(lang.shell.OPEN_TEMPLATE), where: code.clone(), icon: "link", to: .To(.Template { code }) })
+    }
     out.sort_by { a, b => order(a).cmp(order(b)) }
     while out.len() > HITS { let _ = out.try_pop() }
     out
@@ -123,15 +139,26 @@ fn settings(s: State, typed: str) -> Vec<Hit> {
     out
 }
 
-/// People by the name that is shown, their username, and the names they have on servers.
+fn is_blocked(c: app.base.Core, user: model.Id<model.User>) -> bool { c.social.blocks.any({ x => x.user == user }) }
+
+/// The name that is shown, the username, and the names on servers.
+fn names_of(c: app.base.Core, user: model.Id<model.User>) -> Vec<str> {
+    let out: Vec<str> = [c.person(user)]
+    if c.people.get_view(user) is .Some(u) {
+        out.push(u.name.clone())
+        out.push(u.username.clone())
+    }
+    for x in c.servers { if c.member(x.id, user) is .Some(m) && m.name is .Some(n) { out.push(n.clone()) } }
+    out
+}
+
+/// People without a conversation. Those with one are found as that.
 fn people(c: app.base.Core, typed: str, most: u64) -> Vec<Hit> {
     let out: Vec<Hit> = []
     for u in c.people.values_view() {
-        if u.id == c.me { continue }
+        if u.id == c.me || is_blocked(c, u.id) || c.talks.any({ t => t.room.kind is .Direct && t.people.contains(u.id) }) { continue }
         let name = c.person(u.id)
-        let names: Vec<str> = [name.clone(), u.name.clone(), u.username.clone()]
-        for x in c.servers { if c.member(x.id, u.id) is .Some(m) && m.name is .Some(n) { names.push(n.clone()) } }
-        if best(names, typed) is .Some(rank) { out.push(Hit { name, where: "@${u.username}", icon: "person", to: .Person(u.id), rank }) }
+        if best(names_of(c, u.id), typed) is .Some(rank) { out.push(Hit { name, where: "@${u.username}", icon: "person", to: .Person(u.id), rank }) }
     }
     out.sort_by { a, b => if a.rank == b.rank { app.base.folded(a.name).cmp(app.base.folded(b.name)) } else { a.rank.cmp(b.rank) } }
     while out.len() > most { let _ = out.try_pop() }
@@ -146,6 +173,7 @@ fn linked(c: app.base.Core, text: str) -> Option<Hit> {
         .Elsewhere { host, address } => return .Some(Hit { name: c.t(lang.shell.OPEN_THERE), where: host, icon: "link", to: .Outside(address) })
         .Nothing => {}
     }
+    if model.Template.read(c.public, text) is .Some(code) { return .Some(Hit { name: c.t(lang.shell.OPEN_TEMPLATE), where: code.clone(), icon: "link", to: .To(.Template { code }) }) }
     let bare = text.replace("https://", "").replace("http://", "")
     let own = c.public.replace("https://", "").replace("http://", "")
     if own.is_empty() || !bare.starts_with("$own/") { return .None }

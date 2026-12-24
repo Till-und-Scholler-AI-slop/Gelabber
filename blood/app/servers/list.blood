@@ -179,7 +179,26 @@ fn nudge(mut c: app.base.Core, of: Spot, up: bool) {
 /// The name of a row for dragging and for the focus.
 fn spot_name(of: Spot) -> str { match of { .Loose => "loose:0", .Category(id) => "category:${id.n}", .Room(id) => "room:${id.n}", .Pin(id) => "pin:${id.n}" } }
 
-/// The channels of the open server.
+/// The name of the open channel over its page. Pressed, it shows what there is to know about the channel.
+pub fn draw_name(c: app.base.Core, r: model.Room, mut b: view.Build<Msg>) {
+    let key = view.mix(r.id.n.to_u64(), 76) | 1
+    let name = c.room_name(r)
+    let on = b.opens(.Press, key)
+    b.el(.Heading, "bar-heading") { mut b =>
+        b.enter(view.Node { kind: .Button, look: "bar-name", label: lang.rooms.details(c.language, name), flags: if b.is_open(key) { view.EXPANDED } else { view.SHUT }, on: [on] })
+        b.run(name)
+        b.leave()
+    }
+    b.layer(key, view.Node { kind: .Popover, look: "popover", label: lang.rooms.details(c.language, name) }) { mut b =>
+        b.el(.Col, "topic-all") { mut b =>
+            b.words(.Heading, "overview-title", name)
+            if r.server is .Some(id) && c.server_at(id) is .Some(x) { b.words(.Para, "topic-line", lang.rooms.of_server(c.language, r.kind is .Voice, x.name)) }
+            if !r.topic.is_empty() { app.text.draw(mut b, c, r.topic, app.text.Reading { key: view.mix(r.id.n.to_u64(), 77), big: false }) }
+            if r.server is .Some(server) && c.can(server, .ManageRooms) { kit.button(mut b, kit.Button { label: c.t(lang.rooms.EDIT), icon: "edit", small: true }, Msg.List(.Settings(r.id))) }
+        }
+    }
+}
+
 /// What a channel is about, in one line over its messages. Pressed, it shows all of it.
 pub fn draw_topic(c: app.base.Core, r: model.Room, mut b: view.Build<Msg>) {
     let key = view.mix(r.id.n.to_u64(), 73) | 1
@@ -209,6 +228,7 @@ pub fn draw_rooms(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
     }
     draw_head(c, here, mut b)
     b.leaf(view.Node { kind: .Col, look: "line-across", flags: view.QUIET })
+    b.enter(view.Node { kind: .Col, look: "rooms-frame" })
     b.enter(view.Node { kind: .Nav, look: "rooms", label: c.t(lang.servers.ROOMS) })
     let pins: Vec<model.Room> = []
     for p in marked(c, PINS, id) { if c.room_at(p) is .Some(r) && r.server == .Some(id) && c.shows(r) { pins.push(r) } }
@@ -247,6 +267,12 @@ pub fn draw_rooms(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
     if texts.is_empty() && voices.is_empty() && categories.is_empty() {
         let any = c.rooms.any({ r => r.server == .Some(id) && !(r.kind is .Category) && c.shows(r) })
         if any { b.words(.Para, "rooms-none", c.t(lang.rooms.ALL_HIDDEN)) } else if !manage { b.words(.Para, "rooms-none", c.t(lang.rooms.NONE)) }
+    }
+    b.leave()
+    let all = c.server_badge(.Some(id))
+    for up in [true, false] {
+        if all.dot { kit.edge(mut b, up, 1, c.t(lang.rooms.NEW_BEYOND), true) }
+        if all.count > 0 { kit.edge(mut b, up, 2, c.t(lang.rooms.CALLS_BEYOND), true) }
     }
     b.leave()
 }
@@ -352,21 +378,24 @@ fn draw_room(c: app.base.Core, r: model.Room, of: Spot, manage: bool, mut b: vie
         more = [.Takes { kinds: if pinned { "pin" } else { "room" } }]
         grip.push(.Drag { name: spot_name(of) })
     }
+    let badge = c.badge(r)
+    if !badge.is_empty() { more.push(.Calls { rank: if badge.count > 0 { 2 } else { 1 } }) }
     b.enter(view.Node { kind: .Item, look: "room-item", key: view.mix(r.id.n.to_u64(), if pinned { 3 } else { 1 }) | 1, more, on })
     let press: Vec<view.On> = [b.on(.Press, Msg.Room(r.id))]
     if voice { press.push(b.on(.Twice, Msg.Call(.Join(r.id)))) }
-    let badge = c.badge(r)
     let pen = !here && c.drafted.contains(r.id)
     let label = if voice { app.calls.row_label(c, r) } else { named(c, name, badge) }
     let faces = voice && r.server is .Some(server) && chose(c, FACES_ONLY, server)
     if faces && !c.present(r.id).is_empty() { label.push(", ${app.calls.names_in(c, r.id)}") }
+    let muted = c.rule(r).muted_ms > 0
     if pen { label.push(", ${c.t(lang.servers.DRAFT)}") }
-    let look = if here { "room-here" } else if !badge.is_empty() { "room-new" } else if c.rule(r).muted_ms > 0 { "room-muted" } else { "room" }
-    b.enter(view.Node { kind: .Button, look, flags: if here { view.SELECTED } else { 0 }, label, more: grip, on: press })
+    let look = if here { "room-here" } else if !badge.is_empty() { "room-new" } else if muted { "room-muted" } else { "room" }
+    b.enter(view.Node { kind: .Button, look, flags: if here { view.SELECTED } else { 0 }, label, hint: if muted { c.t(lang.rail.MUTED) } else { "" }, more: grip, on: press })
     kit.dot(mut b, badge.dot)
     kit.icon(mut b, app.base.room_icon(r), 16)
     b.words(.Para, "room-name", name)
     if pen { kit.icon(mut b, "edit", 14) }
+    if muted { kit.icon(mut b, "bell-off", 14) }
     if r.seen_by.is_some() { kit.icon(mut b, "lock", 16) }
     if badge.count > 0 { kit.badge(mut b, badge.count.to_u64(), "") }
     if voice { b.part({ move x => Msg.Call(move x) }) { mut b => app.calls.draw_row_end(c, r, mut b) } }

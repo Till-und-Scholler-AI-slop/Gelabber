@@ -103,8 +103,13 @@ pub fn draw_empty(c: app.base.Core, mut b: view.Build<Msg>) {
         if c.server.is_some() {
             kit.message(mut b, "text-room", c.t(lang.servers.NO_ROOM), "")
         } else {
-            kit.message(mut b, "chat", c.t(lang.servers.NO_SERVER_TITLE), c.t(lang.servers.NO_SERVER))
-            kit.button(mut b, kit.Button { label: c.t(lang.servers.NEW_SERVER), tone: .Main, icon: "plus" }, Msg.New(.NewServer))
+            kit.message(mut b, "chat", lang.servers.welcome(c.language, c.person(c.me)), "${c.t(lang.servers.NO_SERVER_TITLE)}. ${c.t(lang.servers.NO_SERVER)}")
+            b.el(.Row, "overview-ways") { mut b =>
+                kit.button(mut b, kit.Button { label: c.t(lang.servers.NEW_SERVER), tone: .Main, icon: "plus" }, Msg.New(.NewServer))
+                kit.button(mut b, kit.Button { label: c.t(lang.servers.WITH_INVITE), icon: "link" }, Msg.New(.Join))
+            }
+            if c.picture(c.me).is_empty() { kit.button(mut b, kit.Button { label: c.t(lang.servers.SET_PICTURE), tone: .Bare, icon: "person", small: true }, Msg.Go(.Settings { of: .You, section: "profile" })) }
+            if c.web is .Some(w) && !w.installed && (w.can_ask || w.ios) { kit.button(mut b, kit.Button { label: c.t(lang.servers.INSTALL), tone: .Bare, icon: "download", small: true }, Msg.Go(.Settings { of: .You, section: "app" })) }
         }
     }
 }

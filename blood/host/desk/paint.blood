@@ -142,6 +142,7 @@ fn Ctx.into(c: Ctx, n: view.Node, s: kit.Style, r: ui.Rect) -> Ctx { Ctx { e: c.
 fn Desk.hidden(d: Desk, n: view.Node, s: kit.Style, c: Ctx) -> bool {
     if n.kind.is_layer() { return true }
     if n.look == "to-newest" { return !d.left }
+    if n.edge().is_some() { return !d.calling.contains(n.id) }
     if c.w < s.roomy.to_f32() { return true }
     if !s.reveal { return false }
     if d.flow.coarse { return true }

@@ -416,7 +416,7 @@ pub fn Core.why_lost(c: Core) -> str {
 /// Opens the search of the server for everything that somebody wrote there. The one who asks has it checked
 /// that the person may moderate.
 pub fn Core.messages_of(mut c: Core, server: model.Id<model.Server>, user: model.Id<model.User>) {
-    if c.server != .Some(server) || c.place.is_settings() { c.open_server(server) }
+    if c.server != .Some(server) || c.place.is_settings() { c.go(.Server(server)) }
     c.open_side(.Search)
     c.news.push(.MessagesOf { server, user })
 }

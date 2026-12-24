@@ -75,6 +75,8 @@ iframe { display: block; border: 0 }
 [class^=files] img, [class^=gifs] img { object-fit: cover }
 article button { max-width: 100% }
 /* Large text on a phone breaks into lines instead of leaving the window. */
+[data-edge]:not([data-out]) { display: none }
+.rail-scroll { scrollbar-width: none }
 .to-newest { display: none; margin-block-end: 12px; max-width: calc(100% - 16px); flex-wrap: wrap; justify-content: center }
 .to-newest-button { max-width: 100%; height: auto; min-height: 2rem; white-space: normal }
 [data-away] > .to-newest { display: flex }

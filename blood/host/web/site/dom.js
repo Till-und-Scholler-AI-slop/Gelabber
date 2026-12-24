@@ -199,6 +199,7 @@ export async function start(root, wasm, { carry = {}, begin = {}, again = null, 
     let inks
     if (el._tinted) el.style.background = el.style.color = ''
     el._tip = el._drag = el._takes = el._range = el._typing = el._tinted = undefined
+    delete el.dataset.calls
     for (let n = u8(); n; n--) switch (u8()) {
       case 0: el._tip = [str(), str()]; break
       case 1: ranged(el, [i32(), i32(), i32(), i32(), i32()]); break
@@ -226,6 +227,9 @@ export async function start(root, wasm, { carry = {}, begin = {}, again = null, 
         break
       }
       case 13: under(el, [i32(), i32(), i32(), i32(), i32()]); break
+      case 14: el.dataset.calls = u32(); break
+      // The arrow keys reach the row itself, so this is no stop of its own.
+      case 15: el._edge = [!!u8(), u32()]; el.dataset.edge = ''; el.tabIndex = -1; break
     }
     if (tip || el._tip) {
       attr(el, 'aria-description', el._tip?.[0], el._tip?.[0].replaceAll('\n', '. '))
@@ -506,6 +510,30 @@ export async function start(root, wasm, { carry = {}, begin = {}, again = null, 
     }
   }
 
+  // ---- what calls from out of sight --------------------------------------------------------
+  /** The rows beyond the end of the box where the button `edge` lies, the nearest first, and the most urgent rank among them. */
+  function beyond(edge) {
+    const [up] = edge._edge, frame = edge.parentNode, box = frame.getBoundingClientRect()
+    const out = []
+    for (const el of frame.querySelectorAll('[data-calls]')) {
+      if (!usable(el)) continue
+      const b = el.getBoundingClientRect(), middle = (b.top + b.bottom) / 2
+      if (up ? middle < box.top : middle > box.bottom) out.push([el, up ? box.top - middle : middle - box.bottom])
+    }
+    const rank = Math.max(0, ...out.map(([el]) => +el.dataset.calls))
+    return [rank, out.filter(([el]) => +el.dataset.calls === rank).sort((a, b) => a[1] - b[1]).map(([el]) => el)]
+  }
+  function edges() { for (const el of root.querySelectorAll('[data-edge]')) attr(el, 'data-out', beyond(el)[0] === el._edge[1]) }
+  function fetchNearest(edge) {
+    const [row] = beyond(edge)[1]
+    if (!row) return
+    row.scrollIntoView({ block: 'center' })
+    ;(row.matches(FOCUSABLE) ? row : row.querySelector(FOCUSABLE))?.focus({ preventScroll: true })
+    edges()
+  }
+  root.addEventListener('scroll', e => { if (e.target.querySelector?.('[data-calls]')) edges() }, { capture: true, passive: true })
+  addEventListener('resize', edges)
+
   // ---- the feeds ---------------------------------------------------------------------------
   // `_stay` marks a feed that is scrolled to its end.
   const NEAR = 800
@@ -592,6 +620,7 @@ export async function start(root, wasm, { carry = {}, begin = {}, again = null, 
     tiles()
     theCall.look(root.querySelectorAll('[data-stream]'))
     for (const f of feeds()) { hold(f, held.get(f)); away(f); ask(f) }
+    edges()
     refocus(was)
     const fx = JSON.parse(text.decode(take((p, size) => x.app_effects(handle, p, size))))
     told ||= fx.length > 0
@@ -804,6 +833,8 @@ export async function start(root, wasm, { carry = {}, begin = {}, again = null, 
       if (link._on >> PRESS & 1) act(link, PRESS)
       return
     }
+    const edge = e.target.closest('[data-edge]')
+    if (edge) { fetchNearest(edge); return }
     const el = wants(e.target, PRESS)
     if (e.target.matches('dialog:modal') && !el) {
       const b = e.target.getBoundingClientRect()

@@ -1,18 +1,52 @@
 namespace app.talks
 
-/// The tile above the servers that leads to conversations and friends.
+/// Conversations that stand as faces above the servers. The tile over them counts what is in the others.
+const FACES: u64 = 5
+const HOME_MENU: u64 = 0x686f_6d65
+
+/// The conversations with something for the person, the newest first.
+fn calling(c: app.base.Core) -> Vec<model.Talk> {
+    let out: Vec<model.Talk> = []
+    for t in c.talks_listed() { if c.badge(t.room).count > 0 { out.push(t.clone()) } }
+    out.sort_by { a, b => c.newest_in(b).cmp(c.newest_in(a)) }
+    out
+}
+
+/// What stands above the servers: the way to conversations and friends, and those with something new.
 pub fn draw_home(c: app.base.Core, mut b: view.Build<Msg>) {
     let on = b.on(.Press, Msg.Home)
     let here = c.server.is_none()
-    let unread = notice.Badge {}
-    for t in c.talks_listed() { unread = unread.plus(c.badge(t.room)) }
-    let n = c.social.waiting() + c.requests().len() + (unread.count + c.contact.unread).to_u64()
+    let new = calling(c)
+    let rest: i64 = c.contact.unread
+    for i in FACES..std.num.max<u64>(new.len(), FACES) { rest += c.badge(new[i].room).count }
+    let n = c.social.waiting() + c.requests().len() + rest.to_u64()
     let name = c.t(lang.talks.TALKS)
-    b.enter(view.Node { kind: .Row, look: "rail-row", key: 3 })
+    let menu = b.opens(.Context, HOME_MENU)
+    b.enter(view.Node { kind: .Row, look: "rail-row", key: 3, on: [menu] })
     b.leaf(view.Node { kind: .Col, look: if here { "rail-mark-on" } else { "rail-mark" }, flags: view.QUIET })
-    b.enter(view.Node { kind: .Button, look: if here { "rail-here" } else { "rail-tile" }, flags: if here { view.SELECTED } else { 0 }, label: if n > 0 { "$name, ${lang.talks.waiting(c.language, n)}" } else { name }, on: [on] })
+    b.enter(view.Node { kind: .Button, look: if here { "rail-here" } else { "rail-tile" }, flags: if here { view.SELECTED } else { 0 }, label: if n > 0 { "$name, ${lang.talks.waiting(c.language, n)}" } else { name.clone() }, on: [on] })
     kit.icon(mut b, "chat", 24)
     b.el(.Col, "rail-badge") { mut b => kit.badge(mut b, n, lang.talks.waiting(c.language, n)) }
+    b.leave()
+    b.layer(HOME_MENU, view.Node { kind: .Menu, look: "menu", label: name.clone() }) { mut b =>
+        kit.menu_item(mut b, "check", c.t(lang.talks.READ_ALL), false, Msg.Read(.Directs))
+        kit.menu_item(mut b, "check", c.t(lang.talks.READ_EVERYTHING), false, Msg.Read(.All))
+    }
+    b.leave()
+    for i in 0..std.num.min<u64>(new.len(), FACES) { draw_calling(c, new[i], mut b) }
+}
+
+fn draw_calling(c: app.base.Core, t: model.Talk, mut b: view.Build<Msg>) {
+    let id = t.room.id
+    let here = c.room == .Some(id)
+    let title = c.title(t.room)
+    let badge = c.badge(t.room)
+    b.enter(view.Node { kind: .Row, look: "rail-row", key: view.mix(id.n.to_u64(), 4) | 1 })
+    b.leaf(view.Node { kind: .Col, look: if here { "rail-mark-on" } else { "rail-mark-new" }, flags: view.QUIET })
+    let on = b.on(.Press, Msg.Open(id))
+    b.enter(view.Node { kind: .Button, look: if here { "rail-here" } else { "rail-tile" }, flags: if here { view.SELECTED } else { 0 }, label: "$title, ${lang.notify.badge(c.language, badge.count, false)}", on: [on] })
+    face(c, t, 40, .Rail, mut b)
+    b.el(.Col, "rail-badge") { mut b => kit.badge(mut b, badge.count.to_u64(), "") }
     b.leave()
     b.leave()
 }
@@ -158,8 +192,15 @@ fn leave(c: app.base.Core, t: model.Talk, mut b: view.Build<Msg>) {
 /// The name of the open conversation in the bar above it, with its tools.
 pub fn draw_bar(c: app.base.Core, room: model.Id<model.Room>, mut b: view.Build<Msg>) {
     let .Some(t) = c.talk(room) else { return }
+    let title = c.title(t.room)
     face(c, t, 24, .Bg, mut b)
-    b.words(.Heading, "bar-title", c.title(t.room))
+    if who(c) is .None { return b.words(.Heading, "bar-title", title) }
+    let on = b.on(.Press, Msg.Who)
+    b.el(.Heading, "bar-heading") { mut b =>
+        b.enter(view.Node { kind: .Button, look: "bar-name", label: lang.rooms.details(c.language, title), on: [on] })
+        b.run(title)
+        b.leave()
+    }
 }
 
 /// The buttons of an open conversation: who is in it, and the menu of a group.

@@ -414,6 +414,7 @@ test "APP-118 APP-121 an arrow enters the links and buttons of a message, and Es
     assert t.s.desk.focus == list
     t.key(.Right)
     let first = t.s.desk.focus
+    if t.s.play.app.screen.root.at(t.s.desk.stood(t.s.play.app.screen.root, list)) is .Some(m) { looks_of(m) }
     assert first != list && t.s.play.app.screen.root.at(t.s.desk.stood(t.s.play.app.screen.root, list)) is .Some(m) && m.at(first).is_some()
     t.key(.Right)
     assert t.s.desk.focus != first && t.s.desk.focus != list
@@ -459,3 +460,8 @@ test "MSG-092 the arrows go through the list of emoji by rows and columns, and S
 
 /// The emoji in the open list that has the focus.
 fn Win.cell(t: Win) -> str { match t.s.play.app.screen.root.at(t.s.desk.focus) { .Some(n) => if n.look == "emoji-cell" { n.words() } else { "" }, .None => "" } }
+
+fn looks_of(n: view.Node) {
+    if n.kind is .Button | .Link | .Field { dbg("CTL ${n.id} ${n.look} ${n.name()} ${n.flags}") }
+    for k in n.kids { looks_of(k) }
+}

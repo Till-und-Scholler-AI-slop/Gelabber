@@ -46,7 +46,7 @@ export function hands({ root, act, wants, opened, slides, tell }) {
     const found = told(e.target)
     if (found?.[0] === shown) return
     hide()
-    if (found) timer = setTimeout(show, Date.now() - left < 400 ? 0 : 500, found)
+    if (found) timer = setTimeout(show, Date.now() - left < 400 ? 0 : found[0].closest('.rail') ? 200 : 500, found)
   })
   root.addEventListener('pointerleave', hide)
   addEventListener('pointerdown', hide, true)

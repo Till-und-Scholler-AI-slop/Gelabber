@@ -16,7 +16,12 @@ pub struct State {
 
 /// What the person wants although something would be lost.
 @derive(Eq, Show)
-pub enum Going { Out, AllOut, To(model.Id<model.User>) }
+pub enum Going {
+    Out
+    AllOut
+    To(model.Id<model.User>)
+    Reload
+}
 
 /// `failed`: the server did not answer, so the person may still be signed in.
 @derive(Eq, Show)
@@ -40,6 +45,7 @@ pub enum Msg {
     Find
     /// To a place of the menu.
     Visit(app.base.Place)
+    Help
     Dark
     Language
     OtherServer
@@ -80,11 +86,15 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
         .Go(to) => {
             s.menu = false
             if to is .To(user) && user == c.me { return }
-            let asks = !lost(to, c).is_empty() || !(to is .To(_)) && !c.chose(QUIETLY, false)
+            let asks = !lost(to, c).is_empty() || to is .Out | .AllOut && !c.chose(QUIETLY, false)
             s.leaving = .Some(Leaving { to })
             if !asks { leave(mut s, mut c) }
         }
         .GoNow => leave(mut s, mut c)
+        .Help => {
+            s.menu = false
+            c.fx.push(.Visit { href: "${c.public}${c.t(lang.accounts.HELP_PATH)}" })
+        }
         .Quietly => c.choose(QUIETLY, !c.chose(QUIETLY, false))
         .Add => {
             s.menu = false
@@ -126,7 +136,7 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
 
 fn lost(to: Going, c: app.base.Core) -> Vec<str> {
     let out = c.stakes.clone()
-    if !(to is .To(_)) { for x in c.written_here { out.push(x.clone()) } }
+    if to is .Out | .AllOut { for x in c.written_here { out.push(x.clone()) } }
     out
 }
 
@@ -137,6 +147,7 @@ fn leave(mut s: State, mut c: app.base.Core) {
     if l.busy { return }
     s.leaving = .Some(Leaving { to: l.to.clone(), busy: true })
     match l.to {
+        .Reload => c.fx.push(.Reload)
         .Out => c.fx.push(.Http { tag: LEAVE.clone(), method: "POST", path: "/api/sign-out", body: "" })
         .AllOut => c.fx.push(.Http { tag: LEAVE.clone(), method: "POST", path: "/api/door", body: std.json.encode(model.Door.Ask.SignOutAll) })
         .To(user) => c.fx.push(.Http { tag: CHANGE.clone(), method: "POST", path: "/api/door", body: std.json.encode(model.Door.Ask.Switch { user }) })
