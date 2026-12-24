@@ -37,11 +37,19 @@ pub fn draw(s: State, mut b: view.Build<Msg>) {
 
 fn draw_in(s: State, mut b: view.Build<Msg>) {
     let c = s.core
+    if app.calls.cover_of(s.calls, c) is .Some(x) {
+        b.el(.Col, "app-out") { mut b =>
+            b.part({ move x => Msg.Calls(move x) }) { mut b => app.calls.draw_cover(s.calls, c, x, mut b) }
+            if x is .Cinema(_) { call_bar(s, mut b) }
+        }
+        return
+    }
     let beside = c.side.is_some() && c.shut_out() is .None
     let over = beside && c.shape is .Narrow
     b.el(.Row, "app") { mut b =>
         if c.shape is .Phone {
             b.el(.Col, "frame") { mut b =>
+                if !(c.level() is .Page && c.room.is_some()) { float(s, mut b) }
                 match c.level() { .Lists => lists(s, mut b), .Page => page(s, mut b), .Side => side(s, mut b) }
                 // The page of the call has its own controls.
                 if !(c.level() is .Page && c.room == c.calls.place()) { call_bar(s, mut b) }
@@ -118,8 +126,12 @@ fn lists(s: State, mut b: view.Build<Msg>) {
 fn page(s: State, mut b: view.Build<Msg>) {
     b.enter(view.Node { kind: .Main, look: "main-pane", key: 2 })
     if s.core.place is .Settings { of, section } && s.core.shut_out() is .None { setting_page(s, of, section, mut b) } else { place_page(s, mut b) }
+    if !(s.core.shape is .Phone) { float(s, mut b) }
     b.leave()
 }
+
+/// The Live that somebody watches while they read elsewhere.
+fn float(s: State, mut b: view.Build<Msg>) { b.part({ move x => Msg.Calls(move x) }) { mut b => app.calls.draw_float(s.calls, s.core, mut b) } }
 
 /// The arrow at the top left of a phone, and of the settings.
 fn back(c: app.base.Core, mut b: view.Build<Msg>) {

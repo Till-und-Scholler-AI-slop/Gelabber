@@ -51,6 +51,7 @@ pub enum Command {
     Plan(Plan.Command)
     Find(Found.Command)
     Message(Message.Command)
+    Post(Post.Command)
     People(People.Command)
     Talk(Talk.Command)
     Poll(Poll.Command)
@@ -85,6 +86,7 @@ pub enum Reply {
     Plan(Plan.Reply)
     Found(Found.Reply)
     Message(Message.Reply)
+    Post(Post.Reply)
     People(People.Reply)
     Talk(Talk.Reply)
     Poll(Poll.Reply)
@@ -114,6 +116,7 @@ pub enum Event {
     Join(Join.Event)
     Plan(Plan.Event)
     Message(Message.Event)
+    Post(Post.Event)
     People(People.Event)
     Talk(Talk.Event)
     Poll(Poll.Event)
@@ -141,6 +144,7 @@ pub struct Start {
     servers: Server.Start
     social: People.Start = People.Start {}
     talks: Talk.Start = Talk.Start {}
+    posts: Post.Start = Post.Start {}
     later: Later.Start = Later.Start {}
     gifs: Gif.Start = Gif.Start {}
     calls: Call.Start = Call.Start {}
@@ -225,6 +229,9 @@ pub enum Field {
     Sticky
     Drawing
     Theme
+    /// Of a post.
+    Title
+    Tags
 }
 
 @derive(Copy, Eq, Show, std.Json)

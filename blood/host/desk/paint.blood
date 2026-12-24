@@ -131,7 +131,9 @@ fn Desk.layer(d: Desk, n: view.Node, mut v: ui.View<Msg>) {
     v.end(g)
 }
 
+/// What makes a node one that a hand can take: a name for it, a corner it can go to, or a picture that is enlarged.
 fn name_bit(n: view.Node) -> u32 {
+    if n.hears(.Corner) || n.zoom() is .Some((percent, _, _)) && percent > 100 { return DRAGS }
     for m in n.more { if m is .Drag { .. } { return DRAGS } }
     0
 }
@@ -143,6 +145,7 @@ fn Desk.hidden(d: Desk, n: view.Node, s: kit.Style, c: Ctx) -> bool {
     if n.kind.is_layer() { return true }
     if n.look == "to-newest" { return !d.left }
     if c.w < s.roomy.to_f32() { return true }
+    if s.rests && d.rests && !opened(n) && !(d.rest != 0 && n.at(d.rest).is_some()) && !(d.tip != 0 && n.at(d.tip).is_some()) { return true }
     if !s.reveal { return false }
     if d.flow.coarse { return true }
     !c.near && !opened(n)
@@ -333,10 +336,11 @@ fn Desk.box(d: Desk, n: view.Node, s: kit.Style, up: Ctx, mut v: ui.View<Msg>) {
     // What stands over text must also be drawn over it. A mark on a picture is only drawn after it.
     let lifted = !(s.pin is .No) && !n.kind.is_layer() && !n.has(view.QUIET)
     let was = d.enter(s)
-    let g = place_at(mut v, n.id.to_u64(), up.x + r.x, up.y + r.y, if lifted { v.style(ui.Style { overlay: true, blocks_input: false }) } else { v.style(ui.Style {}) })
+    let (dx, dy) = d.pulled(n, r)
+    let g = place_at(mut v, n.id.to_u64(), up.x + r.x + dx, up.y + r.y + dy, if lifted { v.style(ui.Style { overlay: true, blocks_input: false }) } else { v.style(ui.Style {}) })
     if n.kind is .Icon { d.icon(n, c, r, mut v) }
     else if n.kind is .Image { d.image(n, s, r, mut v) }
-    else if n.kind is .Stream { d.stream(n, s, r, mut v) }
+    else if n.kind is .Stream { d.stream(n, s, c, r, mut v) }
     else if button_like(n) { d.button(n, s, c, r, mut v) }
     else if n.kind is .Field | .Area { d.text_field(n, s, c, r, mut v) }
     else if n.kind is .Feed { d.list(n, c, r, mut v) }

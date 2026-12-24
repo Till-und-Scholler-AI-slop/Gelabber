@@ -126,7 +126,10 @@ pub fn draw_overview(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
             b.words(.Heading, "overview-name", h.name)
             if !h.about.is_empty() { b.words(.Para, "join-text", h.about) }
             b.words(.Para, "field-hint", lang.servers.member_count(c.language, c.members_of(h.id).len()))
-            b.el(.Row, "overview-ways") { mut b => kit.button(mut b, kit.Button { label: c.t(lang.whiteboard.TITLE), icon: "whiteboard", small: true }, Msg.Whiteboard(h.id)) }
+            b.el(.Row, "overview-ways") { mut b =>
+                if !h.rules.is_empty() { kit.button(mut b, kit.Button { label: c.t(lang.community.RULES), icon: "check", small: true }, Msg.New(.Rules)) }
+                kit.button(mut b, kit.Button { label: c.t(lang.whiteboard.TITLE), icon: "whiteboard", small: true }, Msg.Whiteboard(h.id))
+            }
             if h.listing is .Some(l) && c.directory { b.words(.Para, "field-hint", lang.joining.listed(c.language, l.open && !h.asks)) }
         }
         let waits = waiting(c, h.id).len()
@@ -153,7 +156,7 @@ fn draw_welcome(s: State, c: app.base.Core, h: model.Server, mut b: view.Build<M
     if !shut {
         let long = h.welcome.len() > WELCOME_SHORT
         let text = if long && !s.home.whole { "${h.welcome[0..h.welcome.floor_char_boundary(WELCOME_SHORT)].trim()} …" } else { h.welcome.clone() }
-        for line in text.split("\n") { if !line.trim().is_empty() { b.words(.Para, "join-text", line) } }
+        app.text.draw(mut b, c, text, app.text.Reading { key: view.mix(h.id.n.to_u64(), 71), big: false })
         if long { b.el(.Row, "set-row") { mut b => kit.button(mut b, kit.Button { label: c.t(if s.home.whole { lang.overview.LESS } else { lang.overview.MORE }), small: true }, Msg.Home(.Whole)) } }
     }
     b.leave()
@@ -280,13 +283,18 @@ fn draw_missed_room(s: State, c: app.base.Core, r: model.Room, most: u64, mut b:
     b.leave()
 }
 
-/// One message in one line.
+/// One message in one line. What the server wrote names the person itself.
 fn draw_line(c: app.base.Core, m: model.Message, mut b: view.Build<Msg>) {
+    if c.folds(m.room, m.author, m.id) {
+        b.words(.Para, "field-hint", lang.messages.folded(c.language, 1))
+        return
+    }
     let who = c.writer(m.author, m.hook)
+    let text = c.line_of(m).replace("\n", " ")
     b.el(.Row, "missed-line") { mut b =>
         kit.avatar(mut b, who, m.author.n, 24)
-        b.words(.Para, "missed-who", who)
-        b.words(.Para, "missed-text", if m.text.is_empty() { c.t(lang.overview.FILE) } else { m.text.replace("\n", " ") })
+        if m.line is .None { b.words(.Para, "missed-who", who) }
+        b.words(.Para, "missed-text", if text.is_empty() { c.t(lang.overview.FILE) } else { text })
     }
 }
 

@@ -19,16 +19,23 @@ pub fn draw_rules_notice(c: app.base.Core, mut b: view.Build<Msg>) {
     kit.notice(mut b, kit.Notice { text: c.t(lang.community.RULES_OPEN), icon: "info" }) { mut b => kit.button(mut b, kit.Button { label: c.t(lang.community.READ_RULES), small: true }, Msg.New(.Rules)) }
 }
 
+/// Shows the rules to somebody who has just come in, as soon as the server says that they are still open.
+fn meet_rules(mut s: State, server: model.Id<model.Server>, c: app.base.Core) {
+    if s.newcomer != .Some(server) || !c.my_hold(server).rules_open { return }
+    s.newcomer = .None
+    if c.server == .Some(server) && s.form is .None { s.form = .Rules }
+}
+
 fn draw_rules(s: State, c: app.base.Core, phone: bool, mut b: view.Build<Msg>) {
     let .Some(id) = c.server else { return }
     let .Some(h) = c.server_at(id) else { return }
     let open = c.my_hold(id).rules_open
     kit.dialog(mut b, phone, c.t(lang.community.RULES), Msg.Shut) { mut b =>
         b.enter(view.Node { kind: .Col, look: "rules", label: c.t(lang.community.RULES) })
-        for line in h.rules.lines() { b.words(.Para, "dialog-text", line) }
+        app.text.draw(mut b, c, h.rules, app.text.Reading { key: view.mix(h.id.n.to_u64(), 72), big: false })
         b.leave()
         if s.wrong is .Some(r) { b.words(.Alert, "field-error", lang.refusal(c.language, r)) }
-        if open { kit.dialog_end(mut b, phone, c.t(lang.CANCEL), Msg.Shut, kit.Button { label: c.t(lang.community.ACCEPT), tone: .Main, flags: if s.busy { view.BUSY } else { 0 } }, Msg.Accept(h.rules_ms)) }
+        if open { kit.dialog_end(mut b, phone, c.t(lang.community.LATER), Msg.Shut, kit.Button { label: c.t(lang.community.ACCEPT), tone: .Main, flags: if s.busy { view.BUSY } else { 0 } }, Msg.Accept(h.rules_ms)) }
         else { b.el(.Row, if phone { "sheet-end" } else { "dialog-end" }) { mut b => kit.button(mut b, kit.Button { label: c.t(lang.CLOSE), wide: phone }, Msg.Shut) } }
     }
 }

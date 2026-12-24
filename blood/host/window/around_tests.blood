@@ -296,3 +296,28 @@ test "APP-281 the button on the taskbar has the number of what is unread up to n
         }
     }
 }
+
+test "VOX-121 the screen stays on while the client watches in a window that is there, and a system that refuses is asked again" {
+    provide { host.system.Outside.Pretend, Files } {
+        let a = Around { desk: a_desk() }
+        let c = start(wants(["signed-in"]))
+        go(mut a, mut c)
+        c.perform(.Light { on: true }, app.play.NOW)
+        go(mut a, mut c)
+        go(mut a, mut c)
+        assert host.system.Stage.seen().lights == [true]
+        a.hidden = true
+        a.desk.tray = true
+        go(mut a, mut c)
+        assert host.system.Stage.seen().lights == [true, false]
+        a.hidden = false
+        host.system.Stage.set(true, false)
+        go(mut a, mut c)
+        go(mut a, mut c)
+        assert host.system.Stage.seen().lights == [true, false, true]
+        let _ = a.tend(mut c, app.play.NOW + 61_000, 1000, true)
+        c.perform(.Light { on: false }, app.play.NOW)
+        let _ = a.tend(mut c, app.play.NOW + 62_000, 1000, true)
+        assert host.system.Stage.seen().lights == [true, false, true, true, false]
+    }
+}

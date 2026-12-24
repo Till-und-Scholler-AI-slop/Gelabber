@@ -102,7 +102,7 @@ test "SRV-205 whoever is going hears once that an event begins, and past ones di
         let till = s.till.clone()
         let rafi = s.rafi.clone()
         let now = srv.live.now_ms()
-        let id = plan(mut s, till, "a", model.Plan.Text { title: "Spieleabend", start_ms: now + HOUR })?
+        let _ = plan(mut s, till, "a", model.Plan.Text { title: "Spieleabend", start_ms: now + HOUR })?
         let _ = s.heard(till)?
         let _ = s.heard(rafi)?
         s.world.act<()>(.None) { mut w => begin_plans(mut w, now + HOUR - 1)? }?

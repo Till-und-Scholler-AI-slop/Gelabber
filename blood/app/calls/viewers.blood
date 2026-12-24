@@ -1,0 +1,58 @@
+/// Who watches a Live: the count on the picture and on the own button, and the list behind it.
+namespace app.calls
+
+struct Viewers { watching: Vec<model.Id<model.User>>, idle: Vec<model.Id<model.User>> }
+
+/// Everybody in our call but the sender, by name. We know our own part before the server repeats it.
+fn viewers(c: app.base.Core, x: app.base.Shot) -> Viewers {
+    let out = Viewers { watching: [], idle: [] }
+    let .Some(h) = c.calls.here else { return out }
+    let sender = owner(c, x)
+    let seat = if x.seat == 0 { h.number } else { x.seat }
+    for p in c.present(h.seat.room) {
+        if p.user == sender { continue }
+        let on = p.user == c.me && c.calls.pictures.watched.contains(x.seat) || h.people.any({ q => q.user == p.user && q.watches.contains(seat) })
+        if on { out.watching.push(p.user) } else { out.idle.push(p.user) }
+    }
+    out
+}
+
+/// How many watch the own Live.
+fn own_viewers(c: app.base.Core) -> u64 { viewers(c, app.base.Shot { seat: 0, source: .Live }).watching.len() }
+
+/// An eye and the count, on the picture. It opens the list.
+fn viewer_count(c: app.base.Core, x: app.base.Shot, mut b: view.Build<Msg>) {
+    let v = viewers(c, x)
+    let n = v.watching.len()
+    let key = view.mix(shot_key(x), 0x5ee) | 1
+    let on = b.opens(.Press, key)
+    b.enter(view.Node { kind: .Button, look: "shot-viewers", key, label: lang.watching.list_viewers(c.language, title_of(c, x), n), flags: if b.is_open(key) { view.EXPANDED } else { 0 }, on: [on] })
+    kit.icon(mut b, "eye", 16)
+    b.run("$n")
+    b.leave()
+    b.layer(key, view.Node { kind: .Popover, look: "popover", label: lang.watching.viewers(c.language, n) }) { mut b =>
+        b.words(.Heading, "call-name", lang.watching.viewers(c.language, n))
+        viewer_list(c, v, mut b)
+    }
+}
+
+fn viewer_list(c: app.base.Core, v: Viewers, mut b: view.Build<Msg>) {
+    b.el(.Col, "viewers") { mut b =>
+        viewer_rows(c, v.watching, lang.watching.viewers(c.language, v.watching.len()), 1, mut b)
+        if v.idle.is_empty() { return }
+        b.words(.Heading, "offers-title", c.t(lang.watching.IDLE))
+        viewer_rows(c, v.idle, c.t(lang.watching.IDLE), 2, mut b)
+    }
+}
+
+fn viewer_rows(c: app.base.Core, people: Vec<model.Id<model.User>>, label: str, key: u64, mut b: view.Build<Msg>) {
+    if people.is_empty() { return }
+    b.enter(view.Node { kind: .List, look: "offers-list", key, label: label.clone() })
+    for id in people {
+        b.enter(view.Node { kind: .Item, look: "viewer", key: view.mix(id.n.to_u64(), key) | 1 })
+        kit.avatar(mut b, c.person(id), id.n, 24)
+        b.words(.Para, "call-name", c.person(id))
+        b.leave()
+    }
+    b.leave()
+}

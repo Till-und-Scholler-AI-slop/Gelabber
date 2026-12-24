@@ -17,10 +17,15 @@ priv fn name_of(w: srv.live.World, room: Option<model.Id<model.Room>>) -> model.
 
 priv fn is_warned(r: model.Room) -> bool { r.warning != .None }
 
+priv fn tags_named(r: model.Room) -> model.Audit.Value {
+    if r.tags.all.is_empty() { return .None }
+    .Text(std.text.join(r.tags.all.map({ t => if t.emoji.is_empty() { t.name.clone() } else { "${t.emoji} ${t.name}" } }), ", "))
+}
+
 fn log_room(mut w: srv.live.World, who: srv.live.Actor, old: model.Room, new: model.Room) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
     let .Some(server) = new.server else { return }
     let category = new.kind == .Category
-    if old.name == new.name && old.topic == new.topic && old.warning == new.warning && old.most == new.most && old.quality == new.quality {
+    if old.name == new.name && old.topic == new.topic && old.warning == new.warning && old.most == new.most && old.quality == new.quality && old.tags == new.tags {
         if old.parent == new.parent && old.place == new.place { return }
         let changes = srv.live.changed([(.Category, name_of(w, old.parent), name_of(w, new.parent))])
         w.audit(who, server, if category { .CategoryMoved } else { .RoomMoved }, srv.live.Entry { name: new.name.clone(), changes })?
@@ -33,6 +38,8 @@ fn log_room(mut w: srv.live.World, who: srv.live.Actor, old: model.Room, new: mo
         (.Quality, .Count(old.quality.voice_most().to_i64()), .Count(new.quality.voice_most().to_i64()))
     ])
     note_text(mut changes, .Topic, old.topic, new.topic)
+    let tags = model.Audit.Change { what: .Tags, old: tags_named(old), new: tags_named(new) }
+    if tags.old != tags.new { changes.push(tags) }
     w.audit(who, server, if category { .CategoryChanged } else { .RoomChanged }, srv.live.Entry { name: new.name.clone(), changes })?
 }
 

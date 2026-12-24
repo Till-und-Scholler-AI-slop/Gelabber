@@ -33,6 +33,7 @@ pub const ASK_AGAIN_TEXT: lang.Text = lang.Text { de: "Alle Mitglieder außer di
 pub const ASKED_AGAIN: lang.Text = lang.Text { de: "Alle Mitglieder werden erneut gefragt.", en: "All members are asked again." }
 pub const RULES_OPEN: lang.Text = lang.Text { de: "Stimme den Regeln zu, um hier mitzumachen.", en: "Accept the rules to take part here." }
 pub const READ_RULES: lang.Text = lang.Text { de: "Regeln lesen", en: "Read the rules" }
+pub const LATER: lang.Text = lang.Text { de: "Später", en: "Later" }
 pub const ACCEPT: lang.Text = lang.Text { de: "Zustimmen", en: "Accept" }
 
 pub const APPROVAL: lang.Text = lang.Text { de: "Freigabe", en: "Approval" }

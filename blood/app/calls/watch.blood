@@ -1,0 +1,290 @@
+/// How pictures are looked at: one over the page or the screen, enlarged, or small on other pages.
+namespace app.calls
+
+/// What lies over the page of the call.
+@derive(Copy, Eq, Show)
+pub enum Cover {
+    /// One picture over everything but the bar of the call.
+    Cinema(app.base.Shot)
+    /// One picture over the screen, or over the page where the host cannot do that.
+    One(app.base.Shot)
+    /// The stage with all its tiles over the screen.
+    All
+}
+
+/// The visible part of a picture. The middle of it is in ten-thousandths of the picture.
+@derive(Copy, Eq, Show)
+pub struct Zoom { shot: app.base.Shot, percent: i64 = 100, x: i64 = 5000, y: i64 = 5000 }
+
+const ZOOM_MOST: i64 = 400
+const ZOOM_STEP: i64 = 25
+/// An arrow key moves by a tenth of the box.
+const ZOOM_WALK: i64 = 1000
+
+/// `percent` more or less, so that the point at `u`, `v` of the box stays where it is.
+fn Zoom.by(z: Zoom, percent: i64, u: i64, v: i64) -> Zoom {
+    let to = std.num.clamp<i64>(z.percent + percent, 100, ZOOM_MOST)
+    Zoom { shot: z.shot, percent: to, x: z.x + (u - 5000) * 100 / z.percent - (u - 5000) * 100 / to, y: z.y + (v - 5000) * 100 / z.percent - (v - 5000) * 100 / to }.inside()
+}
+
+/// The picture follows a hand that moves by `dx`, `dy` of the box.
+fn Zoom.pan(z: Zoom, dx: i64, dy: i64) -> Zoom { Zoom { x: z.x - dx * 100 / z.percent, y: z.y - dy * 100 / z.percent, ..z }.inside() }
+
+fn Zoom.inside(z: Zoom) -> Zoom {
+    let half = 500_000 / z.percent
+    Zoom { x: std.num.clamp<i64>(z.x, half, 10_000 - half), y: std.num.clamp<i64>(z.y, half, 10_000 - half), ..z }
+}
+
+/// The small view on other pages.
+pub struct Float {
+    /// The one that the person stepped to.
+    chosen: Option<app.base.Shot> = .None
+    /// Seats whose Live plays on without a picture.
+    hidden: Vec<u16> = []
+    /// What it showed last, to say when that ends.
+    shows: Option<Known> = .None
+    ended: Option<model.Id<model.User>> = .None
+}
+
+@derive(Eq, Show)
+pub enum See {
+    Cinema
+    /// `.None` is the whole stage.
+    Whole(Option<app.base.Shot>)
+    /// Takes away what lies on top.
+    Uncover
+    /// The text of `view.Event.Zoom` and of `Pan`.
+    ZoomAt { text: str }
+    PanBy { text: str }
+    ZoomBy(i64)
+    Walk { x: i64, y: i64 }
+    Entire
+    /// The view was dropped near this corner, by the name the host gives it.
+    Dropped { text: str }
+    Corner(model.Picture.Corner)
+    Large(bool)
+    Step(i64)
+    PutAway(u16)
+    BringBack
+    /// To the call, with this picture in front.
+    Back(app.base.Shot)
+}
+
+const ENDED: str = "call-float-ended"
+/// A Live that comes back within this time did not end.
+const ENDED_MS: i64 = 1000
+/// Cinema needs a window that is wider than this.
+const CINEMA_OVER: i64 = 800
+
+fn see(mut s: State, m: See, mut c: app.base.Core) {
+    let look = c.calls.pictures.look
+    match m {
+        .Cinema => s.stage.cinema = !s.stage.cinema && may_cinema(s.stage, c)
+        .Whole(.Some(x)) => { if plays(c, x) { s.stage.whole = .Some(x) } }
+        .Whole(.None) => s.stage.whole_stage = c.fills
+        .Uncover => { if s.stage.whole.is_some() { s.stage.whole = .None } else if s.stage.whole_stage { s.stage.whole_stage = false } else { s.stage.cinema = false } }
+        .ZoomAt { text } => {
+            let n = numbers(text)
+            if n.len() == 3 { zoom(mut s, c) { z => z.by(n[0], n[1], n[2]) } }
+        }
+        .PanBy { text } => {
+            let n = numbers(text)
+            if n.len() == 2 { zoom(mut s, c) { z => z.pan(n[0], n[1]) } }
+        }
+        .ZoomBy(steps) => zoom(mut s, c) { z => z.by(steps * ZOOM_STEP, 5000, 5000) }
+        .Walk { x, y } => zoom(mut s, c) { z => z.pan(-x * ZOOM_WALK, -y * ZOOM_WALK) }
+        .Entire => s.stage.zoom = .None
+        .Dropped { text } => {
+            for x in CORNERS { if x.0 == text { place(x.1, mut c) } }
+        }
+        .Corner(x) => place(x, mut c)
+        .Large(large) => {
+            c.set_look(model.Picture.Settings { float_large: large, ..look })
+            c.announce(lang.watching.sized(c.language, c.t(if large { lang.watching.LARGE } else { lang.watching.SMALL })))
+        }
+        .Step(by) => {
+            let all = floaters(s.stage, c)
+            let n = all.len().to_i64()
+            for i in 0..all.len() {
+                if n < 2 || floated(s.stage, c) != .Some(all[i]) { continue }
+                s.stage.float.chosen = .Some(all[((i.to_i64() + by + n) % n).to_u64()])
+                return
+            }
+        }
+        .PutAway(seat) => s.stage.float.hidden.push(seat)
+        .BringBack => s.stage.float.hidden.clear()
+        .Back(x) => {
+            s.stage.front = .Some(x)
+            if c.calls.place() is .Some(room) { c.open_room(room) }
+        }
+    }
+}
+
+/// Whole numbers parted by spaces, or nothing if one of them is none.
+fn numbers(text: str) -> Vec<i64> {
+    let out: Vec<i64> = []
+    for part in text.split(" ") { out.push(std.num.parse_i64(part) catch { std.Malformed { .. } => return [], std.Overflow { .. } => return [] }) }
+    for n in out { if n < -100_000 || n > 100_000 { return [] } }
+    out
+}
+
+fn zoom(mut s: State, c: app.base.Core, change: (Zoom) -> Zoom) {
+    let .Some(shot) = zoomable(s.stage, c, shots(s.stage, c)) else { return }
+    let now = change(if s.stage.zoom is .Some(z) && z.shot == shot { z } else { Zoom { shot } })
+    s.stage.zoom = if now.percent == 100 { .None } else { .Some(now) }
+}
+
+/// The page of our call is what the person looks at.
+/// The call is on the screen, and no side pane lies over it. In a wide window that stands beside it.
+fn at_call(c: app.base.Core) -> bool { c.calls.here.is_some() && c.room.is_some() && c.room == c.calls.place() && (c.side.is_none() || c.shape is .Wide) }
+
+fn may_cinema(s: Stage, c: app.base.Core) -> bool { c.points() > CINEMA_OVER && at_call(c) && shots(s, c).any({ x => plays(c, x) }) }
+
+pub fn cover_of(s: State, c: app.base.Core) -> Option<Cover> { covering(s.stage, c) }
+
+fn covering(s: Stage, c: app.base.Core) -> Option<Cover> {
+    if !s.cinema && !s.whole_stage && s.whole is .None || !at_call(c) { return .None }
+    let all = shots(s, c)
+    if s.whole is .Some(x) && all.contains(x) && plays(c, x) { return .Some(.One(x)) }
+    if all.is_empty() { return .None }
+    if s.whole_stage { return .Some(.All) }
+    if s.cinema && may_cinema(s, c) { .Some(.Cinema(front_of(s, c, [x for x in all if plays(c, x)]))) } else { .None }
+}
+
+/// The picture that can be enlarged now: a watched Live of somebody else that stands in front.
+fn zoomable(s: Stage, c: app.base.Core, all: Vec<app.base.Shot>) -> Option<app.base.Shot> {
+    if all.is_empty() || !at_call(c) { return .None }
+    let x: app.base.Shot = match covering(s, c) {
+        .Some(.One(x)) => x
+        .Some(.Cinema(x)) => x
+        .Some(.All) => return .None
+        .None => if view_of(s, c, all) is .Focus { front_of(s, c, all) } else { return .None }
+    }
+    if x.source is .Live && x.seat != 0 && plays(c, x) { .Some(x) } else { .None }
+}
+
+/// The Lives that can stand in the small view, in the order in which they began.
+fn floaters(s: Stage, c: app.base.Core) -> Vec<app.base.Shot> {
+    [app.base.Shot { seat: k.seat, source: .Live } for k in s.lives if k.gone_ms.is_none() && c.calls.pictures.watched.contains(k.seat) && !s.float.hidden.contains(k.seat)]
+}
+
+fn elsewhere_now(c: app.base.Core) -> bool { c.calls.here.is_some() && c.session is .In && c.room != c.calls.place() }
+
+/// What the small view shows, if there is one now.
+fn floated(s: Stage, c: app.base.Core) -> Option<app.base.Shot> {
+    if !c.calls.pictures.look.float || !elsewhere_now(c) { return .None }
+    let all = floaters(s, c)
+    for want in [s.float.chosen, s.pinned] { if want is .Some(x) && all.contains(x) { return want } }
+    if all.is_empty() { .None } else { .Some(all[0]) }
+}
+
+const CORNERS: [(str, model.Picture.Corner, lang.Text); 4] = [
+    ("TopLeft", .TopLeft, lang.watching.TOP_LEFT)
+    ("TopRight", .TopRight, lang.watching.TOP_RIGHT)
+    ("BottomLeft", .BottomLeft, lang.watching.BOTTOM_LEFT)
+    ("BottomRight", .BottomRight, lang.watching.BOTTOM_RIGHT)
+]
+
+fn place(corner: model.Picture.Corner, mut c: app.base.Core) {
+    if c.calls.pictures.look.float_corner == corner { return }
+    c.set_look(model.Picture.Settings { float_corner: corner, ..c.calls.pictures.look })
+    for x in CORNERS { if x.1 == corner { c.announce(lang.watching.moved(c.language, c.t(x.2))) } }
+}
+
+/// Runs after everything that may change the pictures: takes away covers without a picture, and hears that
+/// the Live of the small view has ended.
+fn follow_view(mut s: State, mut c: app.base.Core) {
+    let all = shots(s.stage, c)
+    if s.stage.whole is .Some(x) && !(at_call(c) && all.contains(x) && plays(c, x)) { s.stage.whole = .None }
+    if s.stage.whole_stage && !(at_call(c) && !all.is_empty()) { s.stage.whole_stage = false }
+    if s.stage.cinema && !may_cinema(s.stage, c) { s.stage.cinema = false }
+    if s.stage.zoom is .Some(z) && zoomable(s.stage, c, all) != .Some(z.shot) { s.stage.zoom = .None }
+    s.stage.float.hidden.retain { x => c.calls.pictures.watched.contains(x) }
+    let was = std.mem.replace(mut s.stage.float.shows, .None)
+    if was is .Some(k) && s.stage.lives.any({ x => x.seat == k.seat && x.gone_ms.is_some() }) && elsewhere_now(c) {
+        s.stage.float.ended = .Some(k.user)
+        c.fx.push(.After { tag: ENDED, ms: ENDED_MS })
+    }
+    if floated(s.stage, c) is .Some(x) { for k in s.stage.lives { if k.seat == x.seat && k.gone_ms.is_none() { s.stage.float.shows = .Some(k.clone()) } } }
+    let live = c.calls.pictures.live.is_on()
+    s.stage.shut.retain { x => if x.0 == 0 { live } else { s.stage.lives.any({ k => k.seat == x.0 && k.gone_ms.is_none() }) } }
+    tell_whole(mut s, mut c)
+    tell_light(mut s, mut c)
+}
+
+const LIGHT: str = "call-light"
+/// After a picture stopped, the screen stays on this long.
+const LIGHT_LASTS_MS: i64 = 5_000
+
+/// Somebody watches a picture that somebody else sends. The own one and talk do not count. Whoever holds a phone
+/// in a call wants to hang up without unlocking it.
+fn wants_light(s: Stage, c: app.base.Core) -> bool {
+    let .Some(h) = c.calls.here else { return false }
+    if c.coarse { return true }
+    if !(h.reach is .In) { return false }
+    let sees = [x for x in c.calls.pictures.seen if x.seat != 0 && plays(c, x)]
+    if at_call(c) { sees.any { x => !(x.source is .Camera) || !c.hides(owner(c, x)) } } else { floated(s, c) is .Some(x) && sees.contains(x) }
+}
+
+fn tell_light(mut s: State, mut c: app.base.Core) {
+    let on = wants_light(s.stage, c)
+    if on == s.lit { return }
+    s.lit = on
+    if !on {
+        c.fx.push(.After { tag: LIGHT, ms: LIGHT_LASTS_MS })
+        return
+    }
+    if s.light { return }
+    s.light = true
+    c.fx.push(.Light { on })
+}
+
+/// Tells the host when the screen should be ours, or no longer.
+fn tell_whole(mut s: State, mut c: app.base.Core) {
+    let on = c.fills && (s.stage.whole.is_some() || s.stage.whole_stage)
+    if on == s.whole { return }
+    s.whole = on
+    c.fx.push(.Whole { on })
+}
+
+fn hear_view(mut s: State, news: app.base.News, mut c: app.base.Core) {
+    match news {
+        // The system or the browser took the screen back.
+        .Whole { on: false } => {
+            s.whole = false
+            s.stage.whole = .None
+            s.stage.whole_stage = false
+        }
+        .Timer { tag } => {
+            if tag == LIGHT && !s.lit && s.light {
+                s.light = false
+                c.fx.push(.Light { on: false })
+            }
+            if tag != ENDED { return }
+            let .Some(user) = std.mem.replace(mut s.stage.float.ended, .None) else { return }
+            if !s.stage.lives.any({ k => k.user == user && k.gone_ms.is_none() }) { c.say(lang.watching.ended(c.language, c.person(user))) }
+        }
+        _ => {}
+    }
+}
+
+const WAYS: [(str, i64, i64); 4] = [("ArrowLeft", -1, 0), ("ArrowRight", 1, 0), ("ArrowUp", 0, -1), ("ArrowDown", 0, 1)]
+
+/// The keys that work on pictures now. All but Escape are single ones, so they are left alone while somebody writes.
+fn view_keys(s: State, c: app.base.Core) -> Vec<app.base.Short<Msg>> {
+    let out: Vec<app.base.Short<Msg>> = []
+    let cover = covering(s.stage, c)
+    if cover.is_some() { out.push(app.base.Short<Msg> { key: app.base.Key { key: "Escape" }, what: c.t(if cover is .Some(.Cinema(_)) { lang.watching.LEAVE_CINEMA } else { lang.watching.LEAVE_WHOLE }), msg: .Scene(.See(.Uncover)) }) }
+    if cover is .Some(.One(_) | .All) {
+        let what = c.t(if c.is_quiet() { lang.calls.UNMUTE } else { lang.calls.MUTE })
+        out.push(app.base.Short<Msg> { key: app.base.Key { key: "m" }, what: what.clone(), msg: .Mute })
+        out.push(app.base.Short<Msg> { key: app.base.Key { key: " " }, what: move what, msg: .Mute })
+    } else if may_cinema(s.stage, c) { out.push(app.base.Short<Msg> { key: app.base.Key { key: "k" }, what: c.t(lang.watching.CINEMA), msg: .Scene(.See(.Cinema)) }) }
+    let .Some(x) = zoomable(s.stage, c, shots(s.stage, c)) else { return out }
+    out.push(app.base.Short<Msg> { key: app.base.Key { key: "+" }, what: c.t(lang.watching.LARGER), msg: .Scene(.See(.ZoomBy(1))) })
+    if !(s.stage.zoom is .Some(z) && z.shot == x) { return out }
+    out.push(app.base.Short<Msg> { key: app.base.Key { key: "-" }, what: c.t(lang.watching.SMALLER), msg: .Scene(.See(.ZoomBy(-1))) })
+    out.push(app.base.Short<Msg> { key: app.base.Key { key: "0" }, what: c.t(lang.watching.ENTIRE), msg: .Scene(.See(.Entire)) })
+    for w in WAYS { out.push(app.base.Short<Msg> { key: app.base.Key { key: w.0.clone() }, what: c.t(lang.watching.MOVE), msg: .Scene(.See(.Walk { x: w.1, y: w.2 })) }) }
+    out
+}

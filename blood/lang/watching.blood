@@ -1,0 +1,61 @@
+/// Pictures over the whole page, the whole screen, enlarged, and small on other pages.
+namespace lang.watching
+
+pub const CINEMA: lang.Text = lang.Text { de: "Kino", en: "Cinema" }
+pub const LEAVE_CINEMA: lang.Text = lang.Text { de: "Kino verlassen", en: "Leave cinema" }
+pub const WHOLE: lang.Text = lang.Text { de: "Vollbild", en: "Full screen" }
+pub const WHOLE_STAGE: lang.Text = lang.Text { de: "Bühne im Vollbild", en: "Stage in full screen" }
+pub const LEAVE_WHOLE: lang.Text = lang.Text { de: "Vollbild beenden", en: "Leave full screen" }
+pub const LEAVE: lang.Text = lang.Text { de: "Kino oder Vollbild verlassen", en: "Leave cinema or full screen" }
+pub const MIC_THERE: lang.Text = lang.Text { de: "Mikrofon im Vollbild ein- oder ausschalten", en: "Turn the microphone on or off in full screen" }
+pub const CONTROLS: lang.Text = lang.Text { de: "Steuerung", en: "Controls" }
+
+pub const LARGER: lang.Text = lang.Text { de: "Live vergrößern", en: "Zoom into the Live" }
+pub const SMALLER: lang.Text = lang.Text { de: "Live verkleinern", en: "Zoom out of the Live" }
+pub const ENTIRE: lang.Text = lang.Text { de: "Ganze Ansicht", en: "Whole picture" }
+pub const MOVE: lang.Text = lang.Text { de: "Ausschnitt verschieben", en: "Move the visible part" }
+
+pub const PREVIOUS: lang.Text = lang.Text { de: "Vorheriges Live", en: "Previous Live" }
+pub const NEXT: lang.Text = lang.Text { de: "Nächstes Live", en: "Next Live" }
+pub const PLACE: lang.Text = lang.Text { de: "Position, Größe und Ton", en: "Position, size and sound" }
+pub const CORNER: lang.Text = lang.Text { de: "Position", en: "Position" }
+pub const TOP_LEFT: lang.Text = lang.Text { de: "Oben links", en: "Top left" }
+pub const TOP_RIGHT: lang.Text = lang.Text { de: "Oben rechts", en: "Top right" }
+pub const BOTTOM_LEFT: lang.Text = lang.Text { de: "Unten links", en: "Bottom left" }
+pub const BOTTOM_RIGHT: lang.Text = lang.Text { de: "Unten rechts", en: "Bottom right" }
+pub const SIZE: lang.Text = lang.Text { de: "Größe", en: "Size" }
+pub const SMALL: lang.Text = lang.Text { de: "Klein", en: "Small" }
+pub const LARGE: lang.Text = lang.Text { de: "Groß", en: "Large" }
+pub const PUT_AWAY: lang.Text = lang.Text { de: "Bild ausblenden, der Ton läuft weiter", en: "Hide the picture, the sound goes on" }
+pub const BRING_BACK: lang.Text = lang.Text { de: "Bild einblenden", en: "Show the picture" }
+pub const ELSEWHERE: lang.Text = lang.Text { de: "Live auf anderen Seiten zeigen", en: "Show a Live on other pages" }
+pub const ELSEWHERE_HINT: lang.Text = lang.Text { de: "Das Live, dem du zuschaust, bleibt klein in einer Ecke zu sehen.", en: "The Live you watch stays in sight, small in a corner." }
+
+pub const NO_ENCODER: lang.Text = lang.Text { de: "Die Videokodierung deiner Hardware ist ausgefallen", en: "Your hardware’s video encoder failed" }
+pub const OWN_DEVICE: lang.Text = lang.Text { de: "Dein Gerät kommt nicht mit", en: "Your device can’t keep up" }
+pub const OWN_LINE: lang.Text = lang.Text { de: "Deine Leitung bremst das Live", en: "Your connection slows the Live down" }
+pub const LINE_HERE: lang.Text = lang.Text { de: "Deine Verbindung bremst das Bild", en: "Your connection slows the picture down" }
+pub const LESS: lang.Text = lang.Text { de: "Qualität senken", en: "Lower the quality" }
+pub const RATHER_SMOOTH: lang.Text = lang.Text { de: "Flüssig statt scharf", en: "Smooth, not sharp" }
+pub const BE_SMOOTH: lang.Text = lang.Text { de: "Bildqualität: Flüssig", en: "Picture quality: smooth" }
+pub const QUALITY: lang.Text = lang.Text { de: "Bildqualität", en: "Picture quality" }
+pub const AS_SENT: lang.Text = lang.Text { de: "Wie gesendet", en: "As sent" }
+pub const AS_SENT_HINT: lang.Text = lang.Text { de: "Wie beim Senden eingestellt.", en: "As the sender set it." }
+pub const SHARP: lang.Text = lang.Text { de: "Text scharf", en: "Sharp text" }
+pub const SHARP_HINT: lang.Text = lang.Text { de: "Bei schwacher Verbindung sinkt zuerst die Bildrate.", en: "On a weak connection the frame rate drops first." }
+pub const SMOOTH: lang.Text = lang.Text { de: "Flüssig", en: "Smooth" }
+pub const SMOOTH_HINT: lang.Text = lang.Text { de: "Bei schwacher Verbindung sinkt zuerst die Auflösung.", en: "On a weak connection the resolution drops first." }
+
+pub fn held_back(l: model.Language, name: str, device: bool) -> str { match l { .German => if device { "Das Gerät von $name kommt nicht mit" } else { "Die Leitung von $name bremst das Live" }, .English => if device { "$name’s device can’t keep up" } else { "$name’s connection slows the Live down" } } }
+
+pub const NOBODY: lang.Text = lang.Text { de: "Niemand schaut zu", en: "Nobody’s watching" }
+pub const IDLE: lang.Text = lang.Text { de: "Im Kanal, schaut nicht zu", en: "In the channel, not watching" }
+
+pub fn viewers(l: model.Language, n: u64) -> str { match l { .German => if n == 0 { NOBODY.de.clone() } else if n == 1 { "1 schaut zu" } else { "$n schauen zu" }, .English => if n == 0 { NOBODY.en.clone() } else { "$n watching" } } }
+pub fn list_viewers(l: model.Language, live: str, n: u64) -> str { match l { .German => "$live: ${viewers(l, n)}", .English => "$live: ${viewers(l, n)}" } }
+pub fn back_to(l: model.Language, room: str) -> str { match l { .German => "Zurück zu $room", .English => "Back to $room" } }
+pub fn floating(l: model.Language, live: str) -> str { match l { .German => "$live in der schwebenden Ansicht", .English => "$live in the floating view" } }
+pub fn moved(l: model.Language, corner: str) -> str { match l { .German => "Verschoben: $corner", .English => "Moved: $corner" } }
+pub fn sized(l: model.Language, size: str) -> str { match l { .German => "Größe: $size", .English => "Size: $size" } }
+pub fn nth(l: model.Language, n: u64, all: u64) -> str { match l { .German => "Live $n von $all", .English => "Live $n of $all" } }
+pub fn ended(l: model.Language, name: str) -> str { match l { .German => "Live von $name ist beendet", .English => "The Live of $name has ended" } }

@@ -76,7 +76,7 @@ priv fn layout_of(w: srv.live.World, server: model.Id<model.Server>) -> model.La
 }
 
 priv fn plain_room(r: model.Room, parent: Option<u64>, roles: Vec<model.Role>) -> model.Layout.Room {
-    model.Layout.Room { kind: r.kind, name: r.name.clone(), starter: r.starter, parent, topic: r.topic.clone(), warning: r.warning, gallery: r.gallery, seen_by: places(r.seen_by, roles), used_by: places(r.used_by, roles) }
+    model.Layout.Room { kind: r.kind, name: r.name.clone(), starter: r.starter, parent, topic: r.topic.clone(), warning: r.warning, gallery: r.gallery, tags: r.tags.clone(), seen_by: places(r.seen_by, roles), used_by: places(r.used_by, roles) }
 }
 
 /// Single people do not come along, so a list of nothing but people is empty and leaves the owner.

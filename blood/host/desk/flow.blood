@@ -454,15 +454,17 @@ fn Flow.pins(mut f: Flow, n: view.Node, e: Env, w: f32, h: f32) needs { TextHost
     for k in n.kids {
         let s = f.style(k)
         if s.pin is .No || k.kind.is_layer() { continue }
-        let kw = if s.w is .Fill { w } else { std.num.min<f32>(f.wide(k, e), w) }
+        let (l, t, r, b) = (s.inset.l.to_f32(), s.inset.t.to_f32(), s.inset.r.to_f32(), s.inset.b.to_f32())
+        let most = w - l - r
+        let kw = if s.w is .Fill { most } else { std.num.min<f32>(f.wide(k, e), most) }
         let kh = f.place(k, e, kw, -1.0)
         let (x, y): (f32, f32) = match s.pin {
-            .TopEnd => (w - kw, 0.0)
-            .BottomStart => (0.0, h - kh)
-            .BottomEnd => (w - kw, h - kh)
-            .TopStart => (0.0, 0.0)
+            .TopEnd => (w - kw - r, t)
+            .BottomStart => (l, h - kh - b)
+            .BottomEnd => (w - kw - r, h - kh - b)
+            .TopStart => (l, t)
             .Middle => ((w - kw) / 2.0, (h - kh) / 2.0)
-            _ => ((w - kw) / 2.0, h - kh - (if k.look == "toasts" { TOAST_UP } else { PIN_UP }))
+            _ => ((w - kw) / 2.0, h - kh - (if b > 0.0 { b } else if k.kind is .Status { TOAST_UP } else { PIN_UP }))
         }
         f.put(k.id, ui.Rect.new(x, y, kw, kh))
     }

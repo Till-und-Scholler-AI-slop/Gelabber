@@ -1,0 +1,178 @@
+/// Forums and their posts, as the server keeps them.
+namespace app.fake
+
+/// Somebody opens a post in a forum. Gives its room.
+pub fn Fake.add_post(mut f: Fake, who: model.Id<model.User>, forum: model.Id<model.Room>, title: str, text: str, files: Vec<model.File> = [], tags: Vec<i64> = []) -> model.Id<model.Room> {
+    let room = model.Id<model.Room> { n: f.id() }
+    let server = model.Id<model.Server> { n: 0 }
+    for r in f.rooms { if r.id == forum { server = r.server ?? server } }
+    let p = model.Post { room, forum, server, title: title.clone(), author: who, active_ms: f.now_ms, tags: tags.clone() }
+    f.rooms.push(p.as_room())
+    f.posts.push(p)
+    let _ = f.post(who, room, text.clone(), files.clone(), "")
+    room
+}
+
+/// The post as a list shows it now.
+fn Fake.head(f: Fake, room: model.Id<model.Room>) -> Option<model.Post> {
+    for p in f.posts {
+        if p.room != room { continue }
+        let out = p.clone()
+        let all: i64 = 0
+        for m in f.messages {
+            if m.room != room { continue }
+            all += 1
+            if p.first == .Some(m.id) {
+                out.text = mark.excerpt(m.text, model.POST_BEGINS_MOST)
+                out.files = m.files.clone()
+            }
+        }
+        if p.first is .Some(id) && f.message(id) is .Some(_) { all -= 1 } else { out.first = .None }
+        out.replies = std.num.min(all, model.REPLIES_MOST)
+        return .Some(move out)
+    }
+    .None
+}
+
+fn Fake.tell_post(mut f: Fake, room: model.Id<model.Room>) { if f.head(room) is .Some(p) { f.tell(.Post(.Post(p.clone()))) } }
+
+/// A message in a post moves that up, and its author follows it. The first one makes it known.
+fn Fake.note_post(mut f: Fake, m: model.Message) {
+    let opens = false
+    let there = false
+    for p in mut f.posts {
+        if p.room != m.room { continue }
+        there = true
+        opens = p.first.is_none()
+        if opens { p.first = .Some(m.id) }
+        p.active_ms = m.made_ms
+    }
+    if !there { return }
+    if opens { f.tell_post(m.room) }
+    if f.me == .Some(m.author) && !f.follows.contains(m.room) && !f.unfollowed.contains(m.room) { f.follow_post(m.room, true) }
+}
+
+/// The person at the client follows a post, or no longer.
+pub fn Fake.follow_post(mut f: Fake, room: model.Id<model.Room>, on: bool) {
+    f.follows.retain { x => x != room }
+    f.unfollowed.retain { x => x != room }
+    if on { f.follows.push(room) } else { f.unfollowed.push(room) }
+    if f.head(room) is .Some(post) { f.tell(.Post(.Follows { post: post.clone(), on })) }
+}
+
+fn Fake.alter_post(mut f: Fake, room: model.Id<model.Room>, change: (mut model.Post) -> ()) {
+    for p in mut f.posts { if p.room == room { change(mut p) } }
+    f.tell_post(room)
+}
+
+/// A moderator closes a post or opens it again.
+pub fn Fake.close_post(mut f: Fake, room: model.Id<model.Room>, on: bool) { f.alter_post(room) { mut p => p.closed = on } }
+
+pub fn Fake.pin_post(mut f: Fake, room: model.Id<model.Room>, on: bool) {
+    let at = f.now_ms + f.id()
+    f.alter_post(room) { mut p => p.pinned_ms = if on { .Some(at) } else { .None } }
+}
+
+pub fn Fake.drop_post(mut f: Fake, room: model.Id<model.Room>) {
+    let forum: Option<model.Id<model.Room>> = .None
+    for p in f.posts { if p.room == room { forum = .Some(p.forum) } }
+    let .Some(from) = forum else { return }
+    f.posts.retain { p => p.room != room }
+    f.rooms.retain { r => r.id != room }
+    f.messages.retain { m => m.room != room }
+    f.tell(.Post(.Gone { forum: from, post: room }))
+}
+
+fn Fake.is_closed(f: Fake, room: model.Id<model.Room>) -> bool { f.posts.any({ p => p.room == room && p.closed }) }
+
+/// Whether replies in this room are no news: a post that the person does not follow.
+fn Fake.is_idle_post(f: Fake, room: model.Id<model.Room>) -> bool { f.posts.any({ p => p.room == room }) && !f.follows.contains(room) }
+
+fn Fake.post_start(f: Fake) -> model.Post.Start {
+    let out = model.Post.Start {}
+    for id in f.follows { if f.head(id) is .Some(p) { out.follows.push(p.clone()) } }
+    out
+}
+
+fn Fake.page_of(f: Fake, posts: Vec<model.Post>, more: bool) -> model.Reply {
+    let people: Vec<model.User> = []
+    let follows: Vec<model.Id<model.Room>> = []
+    for p in posts {
+        people.push(f.user(p.author))
+        if f.follows.contains(p.room) { follows.push(p.room) }
+    }
+    .Post(.Page { posts: posts.clone(), people, follows, more })
+}
+
+fn Fake.forum_act(mut f: Fake, me: model.Id<model.User>, c: model.Post.Command) -> model.Reply fails { model.Refusal } {
+    match c {
+        .Read { forum, sort, tags, after } => {
+            if f.refuse_reads { fail .Broken }
+            let pinned: Vec<model.Post> = []
+            let rest: Vec<model.Post> = []
+            let gallery = f.rooms.any({ r => r.id == forum && r.gallery })
+            for x in f.posts {
+                if x.forum != forum || !tags.is_empty() && !x.tags.any({ n => tags.contains(n) }) { continue }
+                let .Some(p) = f.head(x.room) else { continue }
+                if gallery && p.files.is_empty() { continue }
+                if p.pinned_ms.is_some() { pinned.push(p.clone()) } else { rest.push(p.clone()) }
+            }
+            pinned.sort_by { a, b => (b.pinned_ms ?? 0).cmp(a.pinned_ms ?? 0) }
+            rest.sort_by { a, b => b.edge(sort).ms.cmp(a.edge(sort).ms).then(b.room.n.cmp(a.room.n)) }
+            if after is .Some(e) {
+                pinned = []
+                rest.retain { p => p.edge(sort).ms < e.ms || p.edge(sort).ms == e.ms && p.room.n < e.room.n }
+            }
+            let more = rest.len() > model.POSTS_PAGE
+            rest.truncate(model.POSTS_PAGE)
+            for p in rest { pinned.push(p.clone()) }
+            f.page_of(pinned, more)
+        }
+        .Know { posts } => {
+            let out: Vec<model.Post> = []
+            for id in posts { if f.head(id) is .Some(p) { out.push(p.clone()) } }
+            f.page_of(out, false)
+        }
+        .Open { forum, title, text, files, tags, .. } => {
+            let r = f.forum_at(forum)?
+            let name = model.Post.clean_title(title, r.gallery)?
+            if r.gallery && files.is_empty() { fail .Bad { field: .Files, why: .Empty } }
+            if tags.is_empty() && r.tags.required && !r.tags.all.is_empty() { fail .Bad { field: .Tags, why: .Empty } }
+            let clean = model.Message.clean(text, files.len())?
+            let with: Vec<model.File> = []
+            for id in files { for x in f.files { if x.id == id { with.push(x.clone()) } } }
+            let room = f.add_post(me, forum, name, clean, with, tags)
+            let .Some(post) = f.head(room) else { fail .Broken }
+            .Post(.Opened { post: post.clone(), notice: .None })
+        }
+        .Change { post, change } => {
+            if f.head(post) is .None { fail .Missing }
+            match change {
+                .Title(t) => {
+                    let name = model.Post.clean_title(t, false)?
+                    for r in mut f.rooms { if r.id == post { r.name = name.clone() } }
+                    f.alter_post(post) { mut p => p.title = name.clone() }
+                }
+                .Tags(all) => f.alter_post(post) { mut p => p.tags = all.clone() }
+                .Pinned(on) => f.pin_post(post, on)
+                .Closed(on) => f.close_post(post, on)
+            }
+            .Done
+        }
+        .Follow { post, on } => {
+            if f.head(post) is .None { fail .Missing }
+            f.follow_post(post, on)
+            .Done
+        }
+        .Delete { post } => {
+            if f.head(post) is .None { fail .Missing }
+            f.drop_post(post)
+            .Done
+        }
+    }
+}
+
+fn Fake.forum_at(f: Fake, id: model.Id<model.Room>) -> model.Room fails { model.Refusal } {
+    for r in f.rooms { if r.id == id && r.kind is .Forum { return r.clone() } }
+    fail .Missing
+}

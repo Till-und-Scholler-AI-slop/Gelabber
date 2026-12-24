@@ -17,7 +17,11 @@ pub fn forget(mut w: srv.live.World, user: model.Id<model.User>, keep: bool) -> 
     if !polls.is_empty() { return false }
     if !keep {
         let ids = store.ids<model.Message>(sql"SELECT id FROM messages WHERE author = $user LIMIT $FORGET_AT_ONCE")?
-        for id in ids { if row_at(id)? is .Some(r) { remove(mut w, model.Message { id, room: r.room, author: user, text: "", made_ms: r.made_ms })? } }
+        for id in ids {
+            let .Some(r) = row_at(id)? else { continue }
+            remove(mut w, model.Message { id, room: r.room, author: user, text: "", made_ms: r.made_ms })?
+            drop_empty(mut w, r.room)?
+        }
         if !ids.is_empty() { return false }
     }
     let _ = sql"DELETE FROM pins_seen WHERE user = $user".exec()?
