@@ -283,7 +283,7 @@ fn hear_profile(mut s: State, news: app.base.News, mut c: app.base.Core) -> bool
             ask_mine(s.edit, mut c)
         }
         // Nobody near any more: what everybody sees of them is on the card.
-        .No { command: .Profile(.Card { .. }), .. } => {}
+        .No { command: .Profile(.Card { user, .. }), refusal } => if refusal is .Missing { let _ = s.cards.remove(user) }
         .No { command: .Profile(cmd), refusal } => {
             if cmd is .Picture { part, .. } && app.cut.refused(mut s.edit.fresh, refusal, shape(part)) { return true }
             if cmd is .Save { .. } | .Username(_) | .Here { .. } { s.edit.storing = s.edit.storing.saturating_sub(1) }

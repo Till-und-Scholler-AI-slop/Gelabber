@@ -285,7 +285,11 @@ test "ACC-154 of somebody who shares nothing any more the card has no more than 
     s.introduce()
     let p = Play.start(std.mem.replace(mut s.fake, app.fake.Fake.new(NOW)), app.base.Begin { path: "/d/friends", ..begin_wide() })
     p.press("Mehr: Mira Lang")
+    p.press("Profil")
+    assert p.says("Bergsteigerin")
+    p.press_away()
     p.fake.refuse = .Some(.Missing)
+    p.press("Mehr: Mira Lang")
     p.press("Profil")
     assert p.says("@mira") && !p.says("Bergsteigerin") && !p.says(lang.refusal(.German, .Missing))
 }
