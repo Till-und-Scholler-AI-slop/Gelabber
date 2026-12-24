@@ -125,6 +125,9 @@ pub enum Notify.Command {
     Peek { rooms: Vec<Id<Room>> }
     /// Messages that called the person, newest first.
     Mentions { before: Option<Id<Message>> }
+    /// This browser gets notices while the app is closed.
+    Follow(Notify.Device)
+    Unfollow { endpoint: str }
 }
 
 @derive(Eq, Show, std.Json)
@@ -157,4 +160,6 @@ pub struct Notify.Start {
     /// Servers with another level than `All`.
     usual: Vec<Notify.Usual> = []
     prefs: Notify.Prefs = Notify.Prefs {}
+    /// What a browser signs up with for pushes. Empty when this server sends none.
+    push: str = ""
 }

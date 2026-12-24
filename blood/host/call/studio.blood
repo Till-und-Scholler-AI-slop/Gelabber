@@ -4,6 +4,8 @@ namespace host.call
 
 /// What is asked of that thread.
 enum Want {
+    /// The network that finds a person in a picture.
+    Person
     Model(call.Model)
     Camera { n: u64, want: app.base.CallCamera }
     Screens { n: u64 }
@@ -13,6 +15,7 @@ enum Want {
 
 /// What it answers.
 enum Found {
+    Person { bytes: Option<Vec<u8>> }
     /// The file of a noise filter came, or did not.
     Model { model: call.Model, bytes: Option<Vec<u8>> }
     Camera { n: u64, got: std.Result<Open, app.base.CallNo>, cameras: Vec<app.base.CallDevice> }
@@ -39,6 +42,8 @@ enum Hand {
 /// How long a source may take to its first picture. Until then the one before goes on.
 const FIRST_PICTURE: i64 = 5_000_000
 /// While the system asks the person, the answer is looked for this often.
+/// The same while the background is drawn for the first time, which is given up by itself after 20 s.
+const FIRST_DRAWN: i64 = 25_000_000
 const ASK_AGAIN: i64 = 1_000_000
 
 /// One of the two sources.
@@ -77,14 +82,16 @@ struct Studio {
     picked: Option<app.base.CallScreen> = .None
     /// The program whose sound goes with the Live, empty for all.
     hears: str = ""
-    /// The person wants another background, and this program cannot put one behind them yet.
-    veiled: bool = false
+    /// The person wants nobody to see their room.
+    hides: bool = false
+    /// The network that finds the person was asked for.
+    asked: bool = false
 }
 
 /// Whether there is something to look after between two orders.
 fn Studio.works(s: Studio) -> bool { s.again.is_some() || s.camera.works() || s.live.works() }
 
-fn Studio.order(mut s: Studio, o: app.base.CallOrder) needs { media.host.Devices, Wall } {
+fn Studio.order(mut s: Studio, o: app.base.CallOrder) needs { media.host.Devices, Wall, Wardrobe, std.sys.Clock } {
     match o {
         .Camera { want: .None, .. } => {
             s.camera_want = .None
@@ -93,10 +100,6 @@ fn Studio.order(mut s: Studio, o: app.base.CallOrder) needs { media.host.Devices
         }
         .Camera { want: .Some(w), air } => {
             s.air = air
-            if s.veiled {
-                s.hide()
-                return
-            }
             // The camera that is open goes on air as it is.
             let same = s.camera_want is .Some(old) && old == w
             if same && s.camera.open.is_some() {
@@ -104,9 +107,7 @@ fn Studio.order(mut s: Studio, o: app.base.CallOrder) needs { media.host.Devices
                 s.camera.tell(.None, mut s.out)
                 return
             }
-            s.camera_want = .Some(w.clone())
-            s.camera.n += 1
-            s.out.wants.push(.Camera { n: s.camera.n, want: w.clone() })
+            s.open_camera(w)
         }
         .Live { want: .None, .. } => {
             s.live_want = .None
@@ -116,18 +117,33 @@ fn Studio.order(mut s: Studio, o: app.base.CallOrder) needs { media.host.Devices
         }
         .Live { want: .Some(w), pick } => s.go_live(w, pick)
         .Look { settings } => {
-            s.veiled = !(settings.background is .Off)
-            if s.veiled && s.camera_want.is_some() { s.hide() }
+            let hides = !(settings.background is .Off)
+            let first = hides && !s.hides
+            s.hides = hides
+            if hides { s.want_person() }
+            Wardrobe.choose(settings.background, now_us())
+            // Every picture that is on its way still has the room in it.
+            if first && s.camera_want is .Some(w) {
+                let want = w.clone()
+                s.camera.end(mut s.out)
+                s.open_camera(want)
+            }
         }
         _ => {}
     }
 }
 
-/// Nobody sees a room that the person wanted to hide.
-fn Studio.hide(mut s: Studio) needs { media.host.Devices, Wall } {
-    s.camera_want = .None
-    s.camera.end(mut s.out)
-    s.camera.tell(.Some(.EffectBroken), mut s.out)
+fn Studio.open_camera(mut s: Studio, w: app.base.CallCamera) needs { Wardrobe } {
+    if s.hides { s.want_person() }
+    s.camera_want = .Some(w.clone())
+    s.camera.n += 1
+    s.out.wants.push(.Camera { n: s.camera.n, want: w.clone() })
+}
+
+fn Studio.want_person(mut s: Studio) needs { Wardrobe } {
+    if s.asked || Wardrobe.has_file() { return }
+    s.asked = true
+    s.out.wants.push(.Person)
 }
 
 fn Studio.go_live(mut s: Studio, w: app.base.CallLive, pick: bool) needs { media.host.Devices } {
@@ -169,8 +185,12 @@ fn Studio.hear(mut s: Studio, app: str) needs { media.host.Devices } {
 }
 
 /// The other thread has an answer.
-fn Studio.found(mut s: Studio, f: Found, now: i64) needs { media.host.Devices } {
+fn Studio.found(mut s: Studio, f: Found, now: i64) needs { media.host.Devices, Wardrobe } {
     match f {
+        .Person { bytes } => {
+            s.asked = false
+            Wardrobe.file(bytes.clone())
+        }
         .Model { .. } => {}
         .Camera { n, got, cameras } => {
             if n == s.camera.n && got is .Err(.Blocked) && media.host.Devices.ask_for(.Camera) {
@@ -178,7 +198,7 @@ fn Studio.found(mut s: Studio, f: Found, now: i64) needs { media.host.Devices } 
                 return
             }
             if !cameras.is_empty() { s.out.told.push(.Cameras { cameras: cameras.clone() }) }
-            s.camera.opened(n, got, false, now, mut s.out)
+            s.camera.opened(n, got, false, now + if s.hides { FIRST_DRAWN } else { FIRST_PICTURE }, mut s.out)
         }
         .Screens { n, got } => {
             if n != s.lists { return }
@@ -201,7 +221,7 @@ fn Studio.found(mut s: Studio, f: Found, now: i64) needs { media.host.Devices } 
             s.picked = .Some(screen.clone())
             s.go_live(app.base.CallLive { from: .Some(screen.from), ..w }, true)
         }
-        .Screen { n, got } => s.live.opened(n, got, s.live_want is .Some(w) && w.sound, now, mut s.out)
+        .Screen { n, got } => s.live.opened(n, got, s.live_want is .Some(w) && w.sound, now + FIRST_PICTURE, mut s.out)
     }
 }
 
@@ -242,7 +262,7 @@ fn Own.tell(o: Own, why: Option<app.base.CallNo>, mut out: Out) {
     out.told.push(if o.source is .Camera { .Camera { shows, why } } else { .Live { shows, why } })
 }
 
-fn Own.opened(mut o: Own, n: u64, got: std.Result<Open, app.base.CallNo>, sound: bool, now: i64, mut out: Out) needs { media.host.Devices } {
+fn Own.opened(mut o: Own, n: u64, got: std.Result<Open, app.base.CallNo>, sound: bool, until: i64, mut out: Out) needs { media.host.Devices } {
     match got {
         .Err(why) => if n == o.n { o.tell(.Some(why), mut out) }
         .Ok(open) => {
@@ -252,7 +272,7 @@ fn Own.opened(mut o: Own, n: u64, got: std.Result<Open, app.base.CallNo>, sound:
             }
             o.drop_coming()
             o.coming = .Some(open)
-            o.until = now + FIRST_PICTURE
+            o.until = until
             o.sound = sound
         }
     }
@@ -309,9 +329,9 @@ fn Own.tick(mut o: Own, air: bool, lines: u32, now: i64, mut out: Out) needs { m
                 o.drop_coming()
                 o.tell(.Some(.Broken), mut out)
             }
-            .Err(_) => {
+            .Err(t) => {
                 o.drop_coming()
-                o.tell(.Some(.Broken), mut out)
+                o.tell(.Some(ended(t, .Broken)), mut out)
             }
         }
     }
@@ -322,9 +342,10 @@ fn Own.tick(mut o: Own, air: bool, lines: u32, now: i64, mut out: Out) needs { m
             if o.frame is .Some(old) { media.host.Devices.frame_drop(old) }
             o.frame = .Some(p.frame)
             o.show()
+            if air { o.give(mut out) }
         }
         .Ok(.None) => {}
-        .Err(_) => o.gone(mut out)
+        .Err(t) => o.gone(t, mut out)
     }
 }
 
@@ -333,10 +354,13 @@ fn Own.show(o: Own) needs { media.host.Devices, Wall } {
 }
 
 /// The camera was pulled out, or the shared window closed.
-fn Own.gone(mut o: Own, mut out: Out) needs { media.host.Devices, Wall } {
+fn Own.gone(mut o: Own, t: media.host.Trouble, mut out: Out) needs { media.host.Devices, Wall } {
     o.end(mut out)
-    o.tell(.Some(.Gone), mut out)
+    o.tell(.Some(ended(t, .Gone)), mut out)
 }
+
+/// Why pictures stopped to come: the background, or `other`.
+fn ended(t: media.host.Trouble, other: app.base.CallNo) -> app.base.CallNo { match t { .EffectSlow => .EffectSlow, .EffectLate => .EffectLate, .EffectBroken => .EffectBroken, _ => other } }
 
 // ---- the thread that opens ----
 
@@ -405,6 +429,7 @@ fn fetch(at: host.net.Place, wants: std.sync.Channel<Want>, orders: std.sync.Cha
         let got = try wants.recv()
         let .Ok(want) = move got else { return }
         let found: Found = match want {
+            .Person => .Person { bytes: host.net.get(at, "/calls/person.weights", MODEL_MOST) }
             .Model(model) => .Model { model, bytes: host.net.get(at, match model { .Standard => "/calls/standard.weights", .Strong => "/calls/strong.weights" }, MODEL_MOST) }
             .Camera { n, want } => {
                 let got = try open_camera(want)

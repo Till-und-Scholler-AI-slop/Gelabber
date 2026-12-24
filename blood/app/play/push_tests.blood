@@ -1,0 +1,51 @@
+/// Notices while the app is closed, as the person switches them on.
+namespace app.play
+
+const PUSH_SWITCH: str = "Auch, wenn Gelabber geschlossen ist"
+
+fn on_page(may: app.base.May, key: str, move saved: Vec<app.base.Saved>) -> Play {
+    let s = sample()
+    s.fake.push = key.clone()
+    Play.start(move s.fake, app.base.Begin { browser: true, may, path: "/settings/notifications", saved, ..begin_wide() })
+}
+
+fn signed_up(p: Play) -> Vec<model.Notify.Command> {
+    let out: Vec<model.Notify.Command> = []
+    for c in p.fake.asked { if c is .Notify(x) && x is .Follow(_) | .Unfollow { .. } { out.push(x.clone()) } }
+    out
+}
+
+fn asks_browser(p: Play) -> u64 { p.fake.done.filter({ x => x == app.base.Fx.Follow { key: "schluessel" } }).len() }
+
+test "MSG-210 a device signs up after the person allowed it, says again what it wants, and signs off" {
+    let p = on_page(.Ask, "schluessel", [])
+    p.press(PUSH_SWITCH)
+    assert p.fake.done.any({ x => x is .AskNotices }) && asks_browser(p) == 0
+    p.tell(.Notices { may: .Yes })
+    assert asks_browser(p) == 1 && signed_up(p).is_empty()
+    p.tell(.Following { endpoint: "https://push.example.org/1", p256dh: "p", auth: "a" })
+    assert signed_up(p) == [.Follow(model.Notify.Device { endpoint: "https://push.example.org/1", p256dh: "p", auth: "a", kinds: .Some(model.NOTIFY_KINDS.to_vec()), language: .German })]
+    assert p.app.s.core.kept("notify.push") == .Some("yes")
+    // Another choice of what it wants to hear goes to the server too.
+    p.press(lang.notify.kind(.Voice).to(.German))
+    assert asks_browser(p) == 2
+    p.tell(.Following { endpoint: "https://push.example.org/1", p256dh: "p", auth: "a" })
+    assert signed_up(p)[1] is .Follow(d) && d.kinds is .Some(k) && k.len() == 3 && !k.contains(.Voice)
+    p.press(PUSH_SWITCH)
+    assert p.fake.done.any({ x => x is .Unfollow })
+    p.tell(.Unfollowed { endpoint: "https://push.example.org/1" })
+    assert signed_up(p)[2] == .Unfollow { endpoint: "https://push.example.org/1" } && !p.app.s.core.chose("notify.push", false)
+}
+
+test "MSG-210 at the next start the device signs up by itself, and a browser that cannot says so" {
+    let p = on_page(.Yes, "schluessel", [app.base.Saved { key: "notify.push", value: "yes" }])
+    assert asks_browser(p) == 1
+    p.tell(.Following { endpoint: "", p256dh: "", auth: "" })
+    assert p.says("Der Browser konnte dieses Gerät nicht anmelden.") && signed_up(p).is_empty() && !p.app.s.core.chose("notify.push", false)
+}
+
+test "MSG-217 a server without a key speaks of no pushes" {
+    let p = on_page(.Yes, "", [app.base.Saved { key: "notify.push", value: "yes" }])
+    assert !p.has(PUSH_SWITCH) && !p.fake.done.any({ x => x is .Follow { .. } })
+    assert on_page(.Yes, "schluessel", []).has(PUSH_SWITCH)
+}

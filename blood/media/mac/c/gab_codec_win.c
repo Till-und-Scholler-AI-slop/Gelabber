@@ -102,6 +102,16 @@ static IMFMediaType *type_of(const GUID *kind, const gab_video_config *v) {
     IMFMediaType_SetUINT32(m, &MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive);
     IMFMediaType_SetUINT32(m, &MF_MT_YUV_MATRIX, MFVideoTransferMatrix_BT709); IMFMediaType_SetUINT32(m, &MF_MT_VIDEO_NOMINAL_RANGE, MFNominalRange_16_235); return m;
 }
+/* What the pictures of a decoder look like. It takes nothing before that is settled, and may think otherwise once it has read the stream. */
+static bool choose(coder *c) {
+    DROP(c->gives); GUID kind; IMFMediaType *m = NULL;
+    for (DWORD i = 0; SUCCEEDED(IMFTransform_GetOutputAvailableType(c->t, c->to, i, &m)); i++) {
+        if (SUCCEEDED(IMFMediaType_GetGUID(m, &MF_MT_SUBTYPE, &kind)) && IsEqualGUID(&kind, &MFVideoFormat_NV12) && SUCCEEDED(IMFTransform_SetOutputType(c->t, c->to, m, 0))) { c->gives = m; break; }
+        DROP(m);
+    }
+    MFT_OUTPUT_STREAM_INFO info = { 0 }; if (!c->gives || FAILED(IMFTransform_GetOutputStreamInfo(c->t, c->to, &info))) return false;
+    c->brings = info.dwFlags & (MFT_OUTPUT_STREAM_PROVIDES_SAMPLES | MFT_OUTPUT_STREAM_CAN_PROVIDE_SAMPLES); c->room = info.cbSize; return true;
+}
 static bool begin(coder *c, bool encodes, bool on_card) {
     IMFAttributes *about = NULL; UINT32 later = 0; DWORD in = 0, out = 0; MFT_OUTPUT_STREAM_INFO info = { 0 };
     if (SUCCEEDED(IMFTransform_GetAttributes(c->t, &about))) {
@@ -123,17 +133,8 @@ static bool begin(coder *c, bool encodes, bool on_card) {
     DROP(packed); DROP(plain); if (FAILED(rc)) return false;
     if (encodes && SUCCEEDED(IMFTransform_GetOutputStreamInfo(c->t, c->to, &info))) { c->brings = info.dwFlags & (MFT_OUTPUT_STREAM_PROVIDES_SAMPLES | MFT_OUTPUT_STREAM_CAN_PROVIDE_SAMPLES); c->room = info.cbSize; }
     if (encodes) IMFTransform_GetOutputCurrentType(c->t, c->to, &c->gives);
+    if (!encodes) choose(c);
     IMFTransform_ProcessMessage(c->t, MFT_MESSAGE_NOTIFY_BEGIN_STREAMING, 0); return SUCCEEDED(IMFTransform_ProcessMessage(c->t, MFT_MESSAGE_NOTIFY_START_OF_STREAM, 0));
-}
-/* The decoder says what its pictures look like once it has read the stream. */
-static bool choose(coder *c) {
-    DROP(c->gives); GUID kind; IMFMediaType *m = NULL;
-    for (DWORD i = 0; SUCCEEDED(IMFTransform_GetOutputAvailableType(c->t, c->to, i, &m)); i++) {
-        if (SUCCEEDED(IMFMediaType_GetGUID(m, &MF_MT_SUBTYPE, &kind)) && IsEqualGUID(&kind, &MFVideoFormat_NV12) && SUCCEEDED(IMFTransform_SetOutputType(c->t, c->to, m, 0))) { c->gives = m; break; }
-        DROP(m);
-    }
-    MFT_OUTPUT_STREAM_INFO info = { 0 }; if (!c->gives || FAILED(IMFTransform_GetOutputStreamInfo(c->t, c->to, &info))) return false;
-    c->brings = info.dwFlags & (MFT_OUTPUT_STREAM_PROVIDES_SAMPLES | MFT_OUTPUT_STREAM_CAN_PROVIDE_SAMPLES); c->room = info.cbSize; return true;
 }
 static IMFSample *sample_of(size_t room, const void *data, size_t n, int64_t pts_us, uint32_t fps) {
     IMFSample *s = NULL; IMFMediaBuffer *b = NULL; BYTE *to; bool ok = SUCCEEDED(gab_mf.MFCreateSample(&s)) && SUCCEEDED(gab_mf.MFCreateMemoryBuffer((DWORD)room, &b)) && SUCCEEDED(IMFSample_AddBuffer(s, b));

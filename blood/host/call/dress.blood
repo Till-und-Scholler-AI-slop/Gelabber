@@ -1,0 +1,248 @@
+/// Puts the background that the person chose behind them. A layer over the devices hands out the pictures
+/// of a camera, so that whoever takes them cannot get one with the room in it.
+namespace host.call
+
+/// A camera that is open.
+struct Worn {
+    camera: u32
+    /// When its pictures may go out. `.None` until the first is worked on.
+    watch: veil.Watch
+    done: Option<media.host.Picture> = .None
+    broke: Option<media.host.Trouble> = .None
+}
+
+struct Room {
+    effect: model.Picture.Background = model.Picture.Background.Off
+    /// The network that finds the person.
+    file: Vec<u8> = []
+    worn: Vec<Worn> = []
+}
+
+/// What the drawing thread works on.
+@derive(Copy)
+struct Fitting { camera: u32, effect: model.Picture.Background }
+
+/// What comes from a camera next.
+@derive(Copy)
+enum Look {
+    /// The person wants no effect: the picture as the camera gives it.
+    Plain
+    Nothing
+    Dressed(media.host.Picture)
+    Broke(media.host.Trouble)
+}
+
+/// The place where the thread that draws leaves its pictures.
+shareable service Wardrobe {
+    fn choose(effect: model.Picture.Background, now_us: i64)
+    /// `.None`: the network could not be had.
+    fn file(move bytes: Option<Vec<u8>>)
+    fn has_file() -> bool
+    fn copy_file() -> Vec<u8>
+    fn on(camera: u32, now_us: i64)
+    fn off(camera: u32)
+    fn look(camera: u32, now_us: i64) -> Look
+    fn job() -> Option<Fitting>
+    /// Whether the picture that is there now should be drawn. `put` or `broke` has to follow.
+    fn begins(camera: u32, now_us: i64) -> bool
+    fn put(f: Fitting, p: media.host.Picture, now_us: i64)
+    fn broke(camera: u32, t: media.host.Trouble)
+}
+
+/// `wakes` gets a word when there may be something to draw.
+layer Hooks(wakes: std.sync.Channel<bool>): Wardrobe needs { media.host.Devices } {
+    let room: std.sync.Shared<std.sync.Mutex<Room>> = std.sync.Shared.new_mutex<Room>(Room {})
+
+    fn choose(effect: model.Picture.Background, now_us: i64) {
+        let old = room.with_mutex { mut r =>
+            let old: Vec<u32> = []
+            if r.effect == effect { return old }
+            // Another effect goes on with the pictures that are there; the first one starts anew.
+            let first = r.effect is .Off
+            r.effect = effect
+            for w in mut r.worn {
+                if first { w.watch = veil.Watch.open(now_us) }
+                if std.mem.replace(mut w.done, .None) is .Some(p) { old.push(p.frame) }
+            }
+            old
+        }
+        for f in old { media.host.Devices.frame_drop(f) }
+        let _ = wakes.try_send(true)
+    }
+    fn file(move bytes: Option<Vec<u8>>) {
+        room.with_mutex { mut r =>
+            if bytes is .Some(b) { r.file = b.clone() } else { for w in mut r.worn { w.broke = .Some(.EffectBroken) } }
+        }
+        let _ = wakes.try_send(true)
+    }
+    fn has_file() -> bool { room.with_mutex { mut r => !r.file.is_empty() } }
+    fn copy_file() -> Vec<u8> { room.with_mutex { mut r => r.file.clone() } }
+    fn on(camera: u32, now_us: i64) {
+        room.with_mutex { mut r => r.worn.push(Worn { camera, watch: veil.Watch.open(now_us) }) }
+        let _ = wakes.try_send(true)
+    }
+    fn off(camera: u32) {
+        let old = room.with_mutex { mut r =>
+            let old: Option<u32> = .None
+            for w in r.worn { if w.camera == camera && w.done is .Some(p) { old = .Some(p.frame) } }
+            r.worn.retain { w => w.camera != camera }
+            old
+        }
+        if old is .Some(f) { media.host.Devices.frame_drop(f) }
+    }
+    fn look(camera: u32, now_us: i64) -> Look {
+        room.with_mutex { mut r =>
+            if r.effect is .Off { return .Plain }
+            for w in mut r.worn {
+                if w.camera != camera { continue }
+                if w.broke is .Some(t) { return .Broke(t) }
+                if w.watch.over(now_us) is .Some(why) { return .Broke(match why { .Slow => .EffectSlow, .Late => .EffectLate, .Broken => .EffectBroken }) }
+                return if std.mem.replace(mut w.done, .None) is .Some(p) { .Dressed(p) } else { .Nothing }
+            }
+            // It is no camera.
+            .Plain
+        }
+    }
+    fn job() -> Option<Fitting> {
+        room.with_mutex { mut r =>
+            if r.effect is .Off || r.file.is_empty() { return Option<Fitting>.None }
+            for w in r.worn { if w.broke.is_none() { return .Some(Fitting { camera: w.camera, effect: r.effect }) } }
+            .None
+        }
+    }
+    fn begins(camera: u32, now_us: i64) -> bool {
+        room.with_mutex { mut r =>
+            for w in mut r.worn { if w.camera == camera { return w.watch.takes(now_us) } }
+            false
+        }
+    }
+    fn put(f: Fitting, p: media.host.Picture, now_us: i64) {
+        let old = room.with_mutex { mut r =>
+            for w in mut r.worn {
+                if w.camera != f.camera { continue }
+                if !w.watch.done(now_us) || r.effect != f.effect { break }
+                let was = std.mem.replace(mut w.done, .Some(p))
+                return if was is .Some(x) { Option<u32>.Some(x.frame) } else { Option<u32>.None }
+            }
+            Option<u32>.Some(p.frame)
+        }
+        if old is .Some(x) { media.host.Devices.frame_drop(x) }
+    }
+    fn broke(camera: u32, t: media.host.Trouble) { room.with_mutex { mut r => for w in mut r.worn { if w.camera == camera { w.broke = .Some(t) } } } }
+}
+
+/// Draws until `wakes` closes. It takes the pictures of the camera itself, with the devices below the layer.
+fn dress(wakes: std.sync.Channel<bool>) needs { media.host.Devices, Wardrobe, std.sys.Clock } {
+    // One at most, and none before the network is there.
+    let cloth: Vec<veil.Veil> = []
+    let worn = model.Picture.Background.Off
+    let pixels: Vec<u8> = []
+    while true {
+        let .Some(f) = Wardrobe.job() else {
+            if (try wakes.recv()) is .Err(_) { return }
+            continue
+        }
+        if wakes.try_recv() is .Err(.Closed) { return }
+        if cloth.is_empty() {
+            match (try veil.Veil.open(Wardrobe.copy_file(), f.effect)) {
+                .Ok(v) => cloth.push(move v)
+                .Err(_) => {
+                    Wardrobe.broke(f.camera, .EffectBroken)
+                    continue
+                }
+            }
+            worn = f.effect
+        }
+        if worn != f.effect {
+            cloth[0].choose(f.effect)
+            worn = f.effect
+        }
+        fit(f, mut cloth[0], mut pixels)
+    }
+}
+
+/// Takes one picture and hangs it up with the room replaced.
+fn fit(f: Fitting, mut v: veil.Veil, mut pixels: Vec<u8>) needs { media.host.Devices, Wardrobe, std.sys.Clock } {
+    let next = match (try media.host.Devices.capture_next(f.camera, 20)) {
+        .Ok(p) => p
+        .Err(t) => {
+            Wardrobe.broke(f.camera, t)
+            return
+        }
+    }
+    let .Some(p) = next else { return }
+    defer media.host.Devices.frame_drop(p.frame)
+    if !Wardrobe.begins(f.camera, now_us()) { return }
+    let done: Option<u32> = try drawn(p.frame, mut v, mut pixels)
+    if done is .Some(frame) { Wardrobe.put(f, media.host.Picture { frame, ..p }, now_us()) } else { Wardrobe.broke(f.camera, .EffectBroken) }
+}
+
+fn drawn(from: u32, mut v: veil.Veil, mut pixels: Vec<u8>) -> u32 needs { media.host.Devices } fails { media.host.Trouble, veil.Broken } {
+    let (w, h) = media.host.Devices.frame_size(from)?
+    let size = w.to_u64() * h.to_u64() * 4
+    if pixels.len() != size { pixels = Vec.filled(size, 0) }
+    media.host.Devices.frame_read(from, false, mut pixels)?
+    v.draw(.Bgra, w.to_u64(), h.to_u64(), mut pixels)?
+    let to = media.host.Devices.frame_new(w, h, .Bgra)?
+    errdefer media.host.Devices.frame_drop(to)
+    media.host.Devices.frame_write(to, pixels)?
+    to
+}
+
+/// The devices as everything else sees them.
+layer Dressed: media.host.Devices needs { media.host.Devices, Wardrobe, std.sys.Clock } {
+    fn list() -> Vec<media.host.Device> fails { media.host.Trouble } { media.host.Devices.list()? }
+    fn sound_can() -> media.host.SoundCan { media.host.Devices.sound_can() }
+    fn sound_open(c: media.host.SoundConfig) -> u32 fails { media.host.Trouble } { media.host.Devices.sound_open(c)? }
+    fn sound_write(sound: u32, pcm: [f32]) -> u64 fails { media.host.Trouble } { media.host.Devices.sound_write(sound, pcm)? }
+    fn sound_read(sound: u32, mut pcm: [f32]) -> u64 fails { media.host.Trouble } { media.host.Devices.sound_read(sound, mut pcm)? }
+    fn sound_wait(sound: u32, readable: u32, writable: u32, timeout_ms: u32) -> bool fails { media.host.Trouble } { media.host.Devices.sound_wait(sound, readable, writable, timeout_ms)? }
+    fn sound_stats(sound: u32) -> media.host.SoundStats fails { media.host.Trouble } { media.host.Devices.sound_stats(sound)? }
+    fn sound_close(sound: u32) { media.host.Devices.sound_close(sound) }
+    fn frame_new(width: u32, height: u32, format: media.host.PixelFormat) -> u32 fails { media.host.Trouble } { media.host.Devices.frame_new(width, height, format)? }
+    fn frame_pattern(frame: u32, step: u32) fails { media.host.Trouble } { media.host.Devices.frame_pattern(frame, step)? }
+    fn frame_pixel(frame: u32, x: u32, y: u32) -> u32 fails { media.host.Trouble } { media.host.Devices.frame_pixel(frame, x, y)? }
+    fn frame_size(frame: u32) -> (u32, u32) fails { media.host.Trouble } { media.host.Devices.frame_size(frame)? }
+    fn frame_native(frame: u32) -> u64 { media.host.Devices.frame_native(frame) }
+    fn frame_drop(frame: u32) { media.host.Devices.frame_drop(frame) }
+    fn frame_share(frame: u32) -> u32 fails { media.host.Trouble } { media.host.Devices.frame_share(frame)? }
+    fn frame_read(frame: u32, mirrored: bool, mut bgra: [u8]) fails { media.host.Trouble } { media.host.Devices.frame_read(frame, mirrored, mut bgra)? }
+    fn frame_write(frame: u32, bgra: [u8]) fails { media.host.Trouble } { media.host.Devices.frame_write(frame, bgra)? }
+    fn frames_alive() -> u32 { media.host.Devices.frames_alive() }
+    fn video_can(codec: media.host.VideoCodec) -> media.host.VideoCan { media.host.Devices.video_can(codec) }
+    fn encoder_open(c: media.host.VideoConfig) -> u32 fails { media.host.Trouble } { media.host.Devices.encoder_open(c)? }
+    fn encoder_push(encoder: u32, frame: u32, pts_us: i64, key: bool) fails { media.host.Trouble } { media.host.Devices.encoder_push(encoder, frame, pts_us, key)? }
+    fn encoder_next(encoder: u32, mut out: [u8], timeout_ms: u32) -> Option<media.host.Packet> fails { media.host.Trouble } { media.host.Devices.encoder_next(encoder, mut out, timeout_ms)? }
+    fn encoder_bitrate(encoder: u32, bits_per_second: u32) fails { media.host.Trouble } { media.host.Devices.encoder_bitrate(encoder, bits_per_second)? }
+    fn encoder_close(encoder: u32) { media.host.Devices.encoder_close(encoder) }
+    fn decoder_open(codec: media.host.VideoCodec, format: media.host.PixelFormat) -> u32 fails { media.host.Trouble } { media.host.Devices.decoder_open(codec, format)? }
+    fn decoder_push(decoder: u32, data: [u8], pts_us: i64) fails { media.host.Trouble } { media.host.Devices.decoder_push(decoder, data, pts_us)? }
+    fn decoder_next(decoder: u32, timeout_ms: u32) -> Option<media.host.Picture> fails { media.host.Trouble } { media.host.Devices.decoder_next(decoder, timeout_ms)? }
+    fn decoder_close(decoder: u32) { media.host.Devices.decoder_close(decoder) }
+    fn ask_for(what: media.host.Guarded) -> bool { media.host.Devices.ask_for(what) }
+    fn screen_allowed() -> bool { media.host.Devices.screen_allowed() }
+    fn screen_sources(own: bool) -> Vec<media.host.Source> fails { media.host.Trouble } { media.host.Devices.screen_sources(own)? }
+    fn screen_pick() -> media.host.Source fails { media.host.Trouble } { media.host.Devices.screen_pick()? }
+    fn screen_pick_end() { media.host.Devices.screen_pick_end() }
+    fn capture_open(c: media.host.CaptureConfig) -> u32 fails { media.host.Trouble } {
+        let id = media.host.Devices.capture_open(c)?
+        if c.what is .Camera(_) { Wardrobe.on(id, now_us()) }
+        id
+    }
+    fn capture_next(screen: u32, timeout_ms: u32) -> Option<media.host.Picture> fails { media.host.Trouble } {
+        match Wardrobe.look(screen, now_us()) {
+            .Plain => media.host.Devices.capture_next(screen, timeout_ms)?
+            .Nothing => .None
+            .Dressed(p) => .Some(p)
+            .Broke(t) => fail t
+        }
+    }
+    fn capture_sound(screen: u32, mut stereo: [f32]) -> u64 fails { media.host.Trouble } { media.host.Devices.capture_sound(screen, mut stereo)? }
+    fn capture_hear(screen: u32, app: str) fails { media.host.Trouble } { media.host.Devices.capture_hear(screen, app)? }
+    fn capture_stats(screen: u32) -> media.host.CaptureStats fails { media.host.Trouble } { media.host.Devices.capture_stats(screen)? }
+    fn capture_close(screen: u32) {
+        Wardrobe.off(screen)
+        media.host.Devices.capture_close(screen)
+    }
+    fn clock_us() -> u64 { media.host.Devices.clock_us() }
+}

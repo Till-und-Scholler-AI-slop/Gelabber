@@ -5,18 +5,18 @@ const RESET_ASK: u64 = 0xca11_0201
 
 pub fn sections(c: app.base.Core, of: app.base.Area) -> Vec<app.base.Section> {
     if !(of is .You) { return [] }
-    [app.base.Section {
+    [video_section(), app.base.Section {
         key: AUDIO.clone(), title: lang.sound.AUDIO, icon: "mic", group: lang.settings.GROUP_APP, rank: 240
         holds: [
             lang.sound.MICROPHONE, lang.sound.GAIN, lang.sound.SEND, lang.sound.BY_KEY, lang.sound.RELEASE, lang.sound.GATE, lang.sound.FILTER, lang.sound.ECHO, lang.sound.EVEN
             lang.sound.SPEAKER, lang.sound.VOICES, lang.sound.LIVES, lang.sound.DUCK, lang.sound.LOWER, lang.sound.SPATIAL, lang.sound.CUES, lang.sound.ECONOMY, lang.sound.NAMES, lang.sound.TEST, lang.sound.RESET
         ]
     }
-    app.base.Section { key: NUMBERS.clone(), title: lang.quality.NUMBERS, icon: "signal", group: lang.settings.GROUP_APP, rank: 241, holds: [lang.quality.TITLE, lang.quality.PING, lang.quality.LOSS, lang.quality.HISTORY] }]
+    app.base.Section { key: NUMBERS.clone(), title: lang.quality.NUMBERS, icon: "signal", group: lang.settings.GROUP_APP, rank: 242, holds: [lang.quality.TITLE, lang.quality.PING, lang.quality.LOSS, lang.quality.HISTORY] }]
 }
 
 pub fn draw_section(s: State, c: app.base.Core, key: str, mut b: view.Build<Msg>) {
-    if key == NUMBERS { draw_numbers(c, mut b) } else { draw_audio(s, c, mut b) }
+    if key == VIDEO { draw_video(s, c, mut b) } else if key == NUMBERS { draw_numbers(c, mut b) } else { draw_audio(s, c, mut b) }
 }
 
 fn draw_audio(s: State, c: app.base.Core, mut b: view.Build<Msg>) {

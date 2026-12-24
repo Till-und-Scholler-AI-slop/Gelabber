@@ -56,6 +56,13 @@ pub fn World.mail_with(mut w: World, to: Recipient, letter: lang.Letter, reply_t
 
 pub fn World.sends_mail(w: World) -> bool { w.settings.mail is .Some(_) }
 
+/// How a mail names whoever runs the server: the contact they chose, or else their imprint.
+pub fn World.whom_to_ask(w: World, l: model.Language) -> str {
+    let line = w.line(.Contact)
+    if !line.is_empty() { return line }
+    "${w.settings.public}${match l { .German => "/de/impressum", .English => "/en/imprint" }}"
+}
+
 /// The name of the instance in a mail.
 pub fn Settings.instance(s: Settings) -> str { s.public.replace("https://", "").replace("http://", "") }
 
@@ -83,11 +90,15 @@ pub fn World.mail_done(mut w: World, id: model.Id<Posted>) needs { sql.Db } fail
     let _ = sql"DELETE FROM mails WHERE id = $id".exec()?
 }
 
-pub fn World.mail_failed(mut w: World, p: Posted, again: bool) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+/// The log names nobody, but mail servers like to repeat the address that they refuse.
+priv fn without_addresses(text: str) -> str { std.text.join([if word.contains("@") { "…" } else { word.clone() } for word in text.split(" ")], " ") }
+
+/// `why` is what the mail server said.
+pub fn World.mail_failed(mut w: World, p: Posted, again: bool, why: str) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
     let over = !again || p.tries >= PAUSES_MS.len().to_i64()
     w.mail_broke_ms = .Some(now_ms())
     w.meters.count("gelabber_mail_failed_total{given_up=\"${if over { "yes" } else { "no" }}\"}")
-    w.note(.Warn, "a mail was not sent", [("mail", "${p.id.n}"), ("tries", "${p.tries + 1}")].to_vec())
+    w.note(.Warn, "a mail was not sent", [("mail", "${p.id.n}"), ("tries", "${p.tries + 1}"), ("why", without_addresses(why))].to_vec())
     if over { return w.mail_done(p.id)? }
     w.mail_left(p.id)
     let next = now_ms() + PAUSES_MS[p.tries.to_u64()]

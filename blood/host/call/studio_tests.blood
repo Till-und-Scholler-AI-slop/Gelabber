@@ -3,16 +3,31 @@ namespace host.call
 
 const NOW: i64 = 1_000_000
 
+/// Nobody wants a background.
+layer Naked: Wardrobe {
+    fn choose(_effect: model.Picture.Background, _now_us: i64) {}
+    fn file(move _bytes: Option<Vec<u8>>) {}
+    fn has_file() -> bool { true }
+    fn copy_file() -> Vec<u8> { [] }
+    fn on(_camera: u32, _now_us: i64) {}
+    fn off(_camera: u32) {}
+    fn look(_camera: u32, _now_us: i64) -> Look { .Plain }
+    fn job() -> Option<Fitting> { .None }
+    fn begins(_camera: u32, _now_us: i64) -> bool { false }
+    fn put(_f: Fitting, _p: media.host.Picture, _now_us: i64) {}
+    fn broke(_camera: u32, _t: media.host.Trouble) {}
+}
+
 fn camera(air: bool, device: str = "") -> app.base.CallOrder { .Camera { want: .Some(app.base.CallCamera { device: device.clone() }), air } }
 fn live(id: u32, window: bool, sound: bool = true, lines: Option<u32> = .None) -> app.base.CallOrder {
     .Live { want: .Some(app.base.CallLive { sound, lines, from: .Some(app.base.CallFrom { id, window }) }), pick: true }
 }
 
 /// Does what the thread beside the call does, and looks after the studio once.
-fn Studio.turn(mut s: Studio, now: i64 = NOW) needs { media.host.Devices, Wall } {
+fn Studio.turn(mut s: Studio, now: i64 = NOW) needs { media.host.Devices, Wall, Wardrobe } {
     for w in std.mem.take(mut s.out.wants) {
         match w {
-            .Model(_) => {}
+            .Model(_) | .Person => {}
             .Camera { n, want } => s.found(.Camera { n, got: try open_camera(want), cameras: cameras() }, now)
             .Screens { n } => s.found(asked(n), now)
             .Screen { n, want, from, known, hears } => s.found(.Screen { n, got: try open_screen(want, from, known, hears) }, now)
@@ -39,7 +54,7 @@ fn on_wall() -> Vec<(str, bool)> needs { media.host.Devices, Wall } {
 }
 
 test "VOX-076 the desktop app shows the own camera to its person only, until they say yes" {
-    provide { media.host.Fake, Pins } {
+    provide { media.host.Fake, Pins, Naked, std.sys.Clock.Fixed } {
         let s = Studio {}
         s.order(camera(false))
         s.turn()
@@ -53,7 +68,7 @@ test "VOX-076 the desktop app shows the own camera to its person only, until the
 }
 
 test "VOX-083 on the desktop another camera takes over with its first picture, and one that fails leaves the old one running" {
-    provide { media.host.Fake, Pins } {
+    provide { media.host.Fake, Pins, Naked, std.sys.Clock.Fixed } {
         let s = Studio {}
         s.order(camera(true))
         s.turn()
@@ -73,7 +88,7 @@ test "VOX-083 on the desktop another camera takes over with its first picture, a
 }
 
 test "VOX-084 a camera of the desktop that cannot be opened says why, and one that shows nothing is given up" {
-    provide { media.host.Fake, Pins } {
+    provide { media.host.Fake, Pins, Naked, std.sys.Clock.Fixed } {
         let s = Studio {}
         media.host.World.forbid(true, false)
         s.order(camera(false))
@@ -93,7 +108,7 @@ test "VOX-084 a camera of the desktop that cannot be opened says why, and one th
 }
 
 test "while the system asks the person for the camera, the answer is waited for" {
-    provide { media.host.Fake, Pins } {
+    provide { media.host.Fake, Pins, Naked, std.sys.Clock.Fixed } {
         let s = Studio {}
         media.host.World.forbid(true, true)
         s.order(camera(false))
@@ -106,22 +121,8 @@ test "while the system asks the person for the camera, the answer is waited for"
     }
 }
 
-test "a camera with a background that this program cannot draw stays dark" {
-    provide { media.host.Fake, Pins } {
-        let s = Studio {}
-        s.order(camera(true))
-        s.turn()
-        let _ = s.last()
-        s.order(.Look { settings: model.Picture.Settings { background: .Blur } })
-        assert s.last() == .Camera { shows: .None, why: .Some(.EffectBroken) } && s.camera.open is .None
-        s.order(camera(true))
-        s.turn()
-        assert s.camera.open is .None && s.out.wants.is_empty()
-    }
-}
-
 test "VOX-093 on the desktop a Live goes over to another window with its first picture, and stays where it was if that fails" {
-    provide { media.host.Fake, Pins } {
+    provide { media.host.Fake, Pins, Naked, std.sys.Clock.Fixed } {
         let s = Studio {}
         s.order(live(1, false))
         s.turn()
@@ -139,7 +140,7 @@ test "VOX-093 on the desktop a Live goes over to another window with its first p
 }
 
 test "VOX-096 the sound of a Live is switched on and off while it runs, without another start" {
-    provide { media.host.Fake, Pins } {
+    provide { media.host.Fake, Pins, Naked, std.sys.Clock.Fixed } {
         let s = Studio {}
         s.order(live(1, false, false))
         s.turn()
@@ -153,7 +154,7 @@ test "VOX-096 the sound of a Live is switched on and off while it runs, without 
 }
 
 test "the screens and windows are named before a Live starts, and a refusal says why" {
-    provide { media.host.Fake, Pins } {
+    provide { media.host.Fake, Pins, Naked, std.sys.Clock.Fixed } {
         let s = Studio {}
         s.order(.Live { want: .Some(app.base.CallLive {}), pick: true })
         s.turn()
@@ -167,7 +168,7 @@ test "the screens and windows are named before a Live starts, and a refusal says
 }
 
 test "a source that was closed before it opened is thrown away, and in the end nothing stays open" {
-    provide { media.host.Fake, Pins } {
+    provide { media.host.Fake, Pins, Naked, std.sys.Clock.Fixed } {
         let s = Studio {}
         s.order(camera(false))
         s.order(live(1, false))
@@ -192,20 +193,20 @@ fn Studio.sends(s: Studio) -> Option<(u32, u32, str)> needs { media.host.Devices
 }
 
 test "VOX-092 a Live ends by itself when its window closes, and says why" {
-    provide { media.host.Fake, Pins } {
+    provide { media.host.Fake, Pins, Naked, std.sys.Clock.Fixed } {
         let s = Studio {}
         s.order(live(2, true))
         s.turn()
         assert s.live.open.is_some()
         media.host.World.end_captures()
         // The client of the call has the capture, and says this of it.
-        s.live.gone(mut s.out)
+        s.live.gone(.NoDevice, mut s.out)
         assert s.last() == .Live { shows: .None, why: .Some(.Gone) } && s.live.open is .None
     }
 }
 
 test "VOX-108 where the system has a dialog of its own for the screen, that one asks, and what was chosen there goes live" {
-    provide { media.host.Fake, Pins } {
+    provide { media.host.Fake, Pins, Naked, std.sys.Clock.Fixed } {
         let s = Studio {}
         media.host.World.dialog(.Some(2))
         s.order(.Live { want: .Some(app.base.CallLive { lines: .Some(720), sound: true }), pick: true })
@@ -225,7 +226,7 @@ test "VOX-108 where the system has a dialog of its own for the screen, that one 
 }
 
 test "what is chosen in the dialog after the Live was called off shows nothing" {
-    provide { media.host.Fake, Pins } {
+    provide { media.host.Fake, Pins, Naked, std.sys.Clock.Fixed } {
         let s = Studio {}
         media.host.World.dialog(.Some(1))
         s.order(.Live { want: .Some(app.base.CallLive {}), pick: true })
@@ -237,7 +238,7 @@ test "what is chosen in the dialog after the Live was called off shows nothing" 
 }
 
 test "VOX-099 a Live has the sound of one program from its first moment, and of another one without a new start" {
-    provide { media.host.Fake, Pins } {
+    provide { media.host.Fake, Pins, Naked, std.sys.Clock.Fixed } {
         let s = Studio {}
         s.hear("music")
         s.order(live(1, false))

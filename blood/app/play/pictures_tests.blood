@@ -426,3 +426,194 @@ test "VOX-100 a window brings the sound of its program along, and a choice durin
     p.press("Bildschirm 1")
     assert hears(p) == "music"
 }
+
+/// The settings, open at the page "Video".
+fn at_video(mut p: Play) { p.visit(.Settings { of: .You, section: "video" }) }
+
+/// Goes to a place as a link does.
+fn Play.visit(mut p: Play, place: app.base.Place) {
+    p.tell(.Went { path: app.base.Address { place: place.clone() }.path() })
+}
+
+/// Chooses from a list. `part` is the heading above it, as several parts have the same lists.
+fn Play.choose(mut p: Play, part: str, list: str, one: str) {
+    let id: u32 = 0
+    let root: view view.Node = p.app.screen.root
+    let at = root.find(.Section, part)
+    if root.at(at) is .Some(n) { id = n.find(.Button, list) }
+    assert id != 0
+    p.act(id, .Press, "")
+    p.press(one)
+}
+
+/// How the host was told to code and send pictures last.
+fn last_look(p: Play) -> model.Picture.Settings {
+    let last = model.Picture.Settings {}
+    for x in p.fake.done { if x is .Call(.Look { settings }) { last = settings } }
+    last
+}
+
+/// What the camera was asked for last.
+fn last_camera(p: Play) -> Option<app.base.CallCamera> {
+    let last: Option<app.base.CallCamera> = .None
+    for o in orders(p) { if o is .Camera { want, .. } { last = want.clone() } }
+    last
+}
+
+test "VOX-077 the settings show the camera to its person alone, with every change, and close it when they are left" {
+    let p = Play.start(sample().fake.clone(), begin_wide())
+    at_video(mut p)
+    assert camera_order(p) is .None
+    p.press("Vorschau zeigen")
+    assert camera_order(p) == .Some((true, false)) && pictures(p) == ["0 Camera"] && p.says("Nur du siehst dieses Bild.")
+    p.choose("Kamera", "Auflösung: Automatisch (bis 1080p)", "480p")
+    assert last_camera(p) is .Some(w) && w.lines == .Some(480) && camera_order(p) == .Some((true, false))
+    p.visit(.Start)
+    assert camera_order(p) == .Some((false, false))
+    p.fake.no_camera = .Some(.Busy)
+    at_video(mut p)
+    p.press("Vorschau zeigen")
+    assert p.says("Ein anderes Programm benutzt die Kamera.") && pictures(p).is_empty()
+    p.fake.no_camera = .None
+    p.press("Erneut versuchen")
+    assert pictures(p) == ["0 Camera"]
+}
+
+test "VOX-079 a background is chosen once for this device, and resetting everything else keeps it" {
+    let p = Play.start(sample().fake.clone(), begin_wide())
+    at_video(mut p)
+    p.press("Meer")
+    p.press("Video nur in Software kodieren")
+    assert last_look(p).background is .Sea && last_look(p).software
+    p.press("Video zurücksetzen")
+    p.press("Zurücksetzen")
+    assert last_look(p) == model.Picture.Settings { background: .Sea }
+    let saved = p.app.s.core.saved.clone()
+    let again = Play.start(std.mem.replace(mut p.fake, app.fake.Fake.new(NOW)), app.base.Begin { saved, ..begin_wide() })
+    assert again.app.s.core.calls.pictures.look.background is .Sea
+}
+
+test "VOX-080 a camera whose background fails goes dark, says why, and goes on without it only when the person says so" {
+    for (why, words) in [(app.base.CallNo.EffectSlow, "Der Hintergrund-Effekt ist für dieses Gerät zu langsam."), (app.base.CallNo.EffectBroken, "Der Hintergrund-Effekt funktioniert nicht.")] {
+        let p = joined(sample(), begin_wide())
+        at_video(mut p)
+        p.press("Weichzeichnen")
+        p.press("Kamera einschalten")
+        p.press("Kamera einschalten")
+        p.tell(.Call(.Camera { shows: .None, why: .Some(why) }))
+        assert p.says(words) && pictures(p).is_empty() && p.has("Kamera einschalten")
+        p.press("Ohne Effekt einschalten")
+        assert last_look(p).background is .Off && camera_order(p) == .Some((true, true))
+    }
+}
+
+test "VOX-082 VOX-083 resolution and rate of the camera change while it is on, and what it cannot do is said" {
+    let p = joined(sample(), begin_wide())
+    p.press("Kamera einschalten")
+    p.press("Kamera einschalten")
+    at_video(mut p)
+    p.choose("Kamera", "Auflösung: Automatisch (bis 1080p)", "2160p")
+    p.choose("Kamera", "Bildrate: Automatisch (bis 30 FPS)", "60 FPS")
+    assert last_camera(p) == .Some(app.base.CallCamera { device: "", lines: .Some(2160), rate: .Some(60) }) && camera_order(p) == .Some((true, true))
+    p.tell(.Call(.Camera { shows: .Some(app.base.CallShot { width: 1280, height: 720, rate: 30 }), why: .Some(.Quality) }))
+    assert p.says("Die Kamera kann diese Auflösung oder Bildrate nicht.") && p.fake.calls[0].sitters[0].state.camera
+    p.tell(.Call(.Cameras { cameras: [app.base.CallDevice { kind: .Camera, key: "usb", name: "Kamera am Schreibtisch" }] }))
+    p.choose("Kamera", "Gerät: Systemstandard", "Kamera am Schreibtisch")
+    assert last_camera(p) is .Some(w) && w.device == "usb"
+    p.tell(.Call(.Camera { shows: .Some(app.base.CallShot { width: 1280, height: 720, rate: 30 }), why: .Some(.Busy) }))
+    assert p.says("Das bisherige Bild läuft weiter.") && p.fake.calls[0].sitters[0].state.camera
+}
+
+test "VOX-094 resolution and rate of a Live are chosen before it and change it while it runs" {
+    let p = joined(sample(), begin_wide())
+    at_video(mut p)
+    p.choose("Live", "Auflösung: Automatisch (bis 1080p)", "1440p")
+    p.press("Live gehen")
+    p.choose("Live", "Bildrate: Automatisch (bis 30 FPS)", "60 FPS")
+    let asked: Vec<(Option<u32>, Option<u32>, bool)> = []
+    for o in orders(p) { if o is .Live { want: .Some(w), pick } { asked.push((w.lines, w.rate, pick)) } }
+    assert asked == [(.Some(1440), .None, true), (.Some(1440), .Some(60), false)]
+    p.tell(.Call(.Live { shows: .Some(app.base.CallShot { width: 1920, height: 1080, rate: 30 }), why: .Some(.NextTime) }))
+    assert p.says("Gilt ab dem nächsten Live.")
+}
+
+test "VOX-176 one codec is preferred, and a call that cannot have it says so" {
+    let p = joined(sample(), begin_wide())
+    at_video(mut p)
+    p.press("AV1")
+    assert last_look(p).codec is .Av1
+    p.tell(.Call(.Coded { coded: app.base.CallCoded { codec: .Some(.Vp8), declined: .Some(.NotForAll) } }))
+    assert p.says("Nicht alle im Anruf können AV1 empfangen.")
+    p.tell(.Call(.Coded { coded: app.base.CallCoded { codec: .Some(.Av1) } }))
+    assert !p.says("Nicht alle im Anruf können AV1 empfangen.")
+    p.press("Automatisch")
+    assert last_look(p).codec is .Automatic
+}
+
+test "APP-212 all pictures together get a limit that starts at 10 Mbit/s" {
+    let p = Play.start(sample().fake.clone(), begin_wide())
+    at_video(mut p)
+    p.press("Eigenes Limit")
+    assert p.says("10 Mbit/s") && p.app.s.core.calls.setup.settings.upload == .Some(10_000_000)
+    p.act(p.control("Kamera und Live zusammen"), .Input, "1")
+    assert p.says("0,5 Mbit/s")
+    p.act(p.control("Kamera und Live zusammen"), .Settle, "1")
+    let told: Option<u64> = .None
+    for x in p.fake.done { if x is .Call(.Tune { setup, .. }) { told = setup.settings.upload } }
+    assert told == .Some(500_000)
+    p.press("Ohne Limit")
+    assert p.app.s.core.calls.setup.settings.upload is .None
+}
+
+test "APP-042 the header names a Live on this server and leads to it" {
+    for b in [begin_wide(), phone()] {
+        let s = sample()
+        let mira = s.mira
+        s.fake.sit(mira, s.lounge, model.Call.State { live: true })
+        let p = Play.start(move s.fake, b)
+        p.press("allgemein")
+        assert p.says("Mira Lang ist live in Wohnzimmer")
+        p.press("Zuschauen")
+        assert joins(p) == 1 && watched(p) == [p.fake.person_seat(mira)] && p.has("Mikrofon einschalten")
+        assert !p.says("Mira Lang ist live in Wohnzimmer")
+    }
+}
+
+test "watching from outside joins muted and without a camera, and in another call it only opens the channel" {
+    let s = sample()
+    let (mira, lounge) = (s.mira, s.lounge)
+    s.fake.sit(mira, lounge, model.Call.State { live: true })
+    let p = Play.start(move s.fake, begin_wide())
+    p.press("Mira Lang: Lautstärke und mehr")
+    p.press("Zuschauen")
+    let muted = false
+    for o in orders(p) { if o is .Join { muted: m, .. } { muted = m } }
+    assert joins(p) == 1 && muted && watched(p) == [p.fake.person_seat(mira)] && camera_order(p) is .None
+
+    let t = sample()
+    let (kitchen, hall) = (t.kitchen, t.lounge)
+    t.fake.sit(t.mira, hall, model.Call.State { live: true })
+    let q = Play.start(move t.fake, begin_wide())
+    q.press("Küche")
+    q.press("Beitreten")
+    q.press("allgemein")
+    q.press("Zum Kanal")
+    assert q.app.s.core.room == .Some(hall) && joins(q) == 1 && q.app.s.core.calls.place() == .Some(kitchen)
+}
+
+test "VOX-141 the tile of another person opens all that can be done with them, by its button and by a right click" {
+    for right in [false, true] {
+        for state in [model.Call.State {}, model.Call.State { camera: true }] {
+            let s = sample()
+            let mira = s.mira
+            s.fake.sit(mira, s.lounge, state)
+            let p = joined(move s, begin_wide())
+            let button = p.control(if state.camera { "Mehr: Kamera von Mira Lang" } else { "Mira Lang: Lautstärke und mehr" })
+            if right { p.at(p.app.screen.root.hearer(button, .Context), .Context, "") } else { p.act(button, .Press, "") }
+            assert p.has("Lautstärke") && p.has("Für mich stummschalten") && p.has("Für alle stummschalten") && p.has("Aus dem Anruf entfernen")
+            assert p.has("Kamera ausblenden") == state.camera
+            p.press("Profil")
+            assert p.app.s.core.side == .Some(app.base.Side.Profile(mira))
+        }
+    }
+}

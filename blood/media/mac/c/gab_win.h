@@ -2,7 +2,6 @@
 #ifndef GAB_WIN_H
 #define GAB_WIN_H
 #include "gab_common.h"
-#define COBJMACROS
 #include <objbase.h>
 #define DROP(p) do { if (p) { IUnknown_Release((IUnknown *)(p)); (p) = NULL; } } while (0)
 /* Cut off after a whole character where it is too long. */

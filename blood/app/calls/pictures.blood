@@ -15,6 +15,8 @@ pub struct Stage {
     front: Option<app.base.Shot> = .None
     /// The dialog with the own picture is open.
     confirms: bool = false
+    /// The settings show the camera to the person alone.
+    tries: bool = false
     lives: Vec<Known> = []
     /// Whose Lives start to play as soon as we are in.
     resume: Vec<model.Id<model.User>> = []
@@ -57,8 +59,15 @@ pub enum Scene {
     Front(app.base.Shot)
     View(View)
     Hide { user: model.Id<model.User>, hide: bool }
+    Profile(model.Id<model.User>)
     HideOwn
     OnlyPictures
+    /// The preview in the settings.
+    Try { on: bool }
+    Device(str)
+    Pick { what: Pick, at: u64 }
+    Flip(Flag)
+    Defaults
     Reload(app.base.Shot)
 }
 
@@ -74,7 +83,7 @@ fn play(mut s: State, m: Scene, mut c: app.base.Core) {
     let look = c.calls.pictures.look
     match m {
         .Camera => camera(mut s, mut c)
-        .Look => c.open_camera(false)
+        .Look => c.open_camera(c.calls.pictures.camera.air)
         .OnAir => {
             s.stage.confirms = false
             c.open_camera(true)
@@ -113,10 +122,8 @@ fn play(mut s: State, m: Scene, mut c: app.base.Core) {
             unwatch(mut s, seat, mut c)
         }
         .WatchIn(room) => {
-            if c.calls.place().is_some() {
-                if c.room_at(room) is .Some(r) && r.server is .Some(server) { c.go(.Room { server, room }) }
-                return
-            }
+            c.open_room(room)
+            if c.calls.place().is_some() || c.calls.sitting(c.me).any({ x => x.seat.room == room && x.state.live }) { return }
             c.calls.muted = true
             s.stage.resume = live_people(c, room)
             join(mut s, room, mut c)
@@ -130,8 +137,29 @@ fn play(mut s: State, m: Scene, mut c: app.base.Core) {
         .Front(shot) => s.stage.front = .Some(shot)
         .View(v) => s.stage.view = .Some(v)
         .Hide { user, hide } => c.hide_camera(user, hide)
+        .Profile(user) => c.open_side(.Profile(user))
         .HideOwn => c.set_look(model.Picture.Settings { hide_own: !look.hide_own, ..look })
         .OnlyPictures => c.set_look(model.Picture.Settings { only_pictures: !look.only_pictures, ..look })
+        .Try { on } => {
+            s.stage.tries = on
+            if on { c.open_camera(false) } else { c.close_camera() }
+        }
+        .Device(key) => {
+            c.set_camera(key)
+            c.done(FILM)
+            film_again(mut c)
+        }
+        .Pick { what, at } => pick(what, at, mut c)
+        .Flip(what) => flip(what, mut c)
+        .Defaults => {
+            let was = c.calls.pictures.look
+            c.set_look(model.Picture.Settings { background: was.background })
+            c.calls.setup.settings.upload = .None
+            store(mut c)
+            push(false, mut c)
+            film_again(mut c)
+            c.say(c.t(lang.pictures.RESET_DONE))
+        }
         .Reload(shot) => {
             s.stage.waits.retain { w => w.shot != shot }
             s.stage.waits.push(Wait { shot, since_ms: c.now_ms })
@@ -144,6 +172,7 @@ fn play(mut s: State, m: Scene, mut c: app.base.Core) {
 
 fn camera(mut s: State, mut c: app.base.Core) {
     let own = c.calls.pictures.camera
+    s.stage.tries = false
     if own.is_on() {
         c.close_camera()
         return
@@ -323,6 +352,12 @@ fn put_away(mut s: State, room: model.Id<model.Room>, mut c: app.base.Core) {
 fn hear_pictures(mut s: State, news: app.base.News, mut c: app.base.Core) {
     match news {
         .Started => c.recall_pictures()
+        .Went => {
+            let there = c.place is .Settings { section, .. } && section == VIDEO
+            if !s.stage.tries || there { return }
+            s.stage.tries = false
+            if !c.calls.pictures.camera.is_on() { c.close_camera() }
+        }
         .Call(.Joined { .. }) => {
             let .Some(h) = c.calls.here else { return }
             if s.stage.before.is_empty() { s.stage.before = live_people(c, h.seat.room) }
@@ -341,7 +376,7 @@ fn hear_pictures(mut s: State, news: app.base.News, mut c: app.base.Core) {
         }
         .Call(.Camera { shows, why }) => {
             // In the dialog the reason stands where the picture would be.
-            if !s.stage.confirms && why is .Some(w) { no_camera(w, shows.is_some(), mut c) }
+            if !s.stage.confirms && !s.stage.tries && why is .Some(w) { no_camera(w, shows.is_some(), mut c) }
         }
         .Call(.Screens { screens }) => {
             // Nothing is live before the person has chosen.

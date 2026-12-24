@@ -1,0 +1,79 @@
+/// Servers as an operator works on them.
+namespace app.operator
+
+/// One line of a list that leads to the page of the server.
+fn server_line(o: model.Operator.Server, section: str, c: app.base.Core, mut b: view.Build<Msg>) {
+    b.enter(view.Node { kind: .Item, look: "op-item", key: o.server.n.to_u64() })
+    let on = b.on(.Press, Msg.Visit { section: section.clone(), id: o.server.n })
+    let state: Option<lang.Text> = if o.blocked.is_some() { .Some(lang.operator.BLOCKED) } else if o.delisted.is_some() { .Some(lang.operator.DELISTED) } else { .None }
+    b.enter(view.Node { kind: .Button, look: "op-line", label: "${o.name}, ${lang.operator.owned_by(c.language, o.owner.name)}${if state is .Some(t) { ", ${c.t(t)}" } else { "" }}", on: [on] })
+    kit.avatar(mut b, o.name, o.server.n, 32)
+    let much = "${lang.operator.members(c.language, o.members)} · ${lang.size(c.language, o.bytes)}"
+    b.el(.Col, "op-names") { mut b =>
+        b.words(.Para, "op-title", o.name)
+        b.words(.Para, "op-under", lang.operator.owned_by(c.language, "${o.owner.name} (@${o.owner.username})"))
+        if c.shape is .Phone { b.words(.Para, "op-under", much) }
+    }
+    b.el(.Col, "op-side") { mut b =>
+        if state is .Some(t) { b.words(.Para, "op-bad", c.t(t)) }
+        if o.reports > 0 { b.words(.Para, "op-bad", lang.operator.open_reports(c.language, o.reports)) }
+        if !(c.shape is .Phone) { b.words(.Para, "op-under", much) }
+    }
+    b.leave()
+    b.leave()
+}
+
+fn draw_servers(s: State, failed: bool, c: app.base.Core, mut b: view.Build<Msg>) {
+    kit.search(mut b, kit.Search { label: c.t(lang.operator.SEARCH_SERVERS), value: s.typed.clone(), key: 1 }, Msg.Typed { text: "" })
+    let l: view List<model.Operator.Server> = s.servers
+    let of: Vec<lang.Text> = []
+    for w in model.OPERATOR_SERVERS { of.push(lang.operator.which_servers(w)) }
+    filters(l.which, of, c, mut b)
+    let .Some(rows) = l.rows else {
+        if !failed { kit.skeleton(mut b, 6, true) }
+        return
+    }
+    if rows.is_empty() {
+        nothing("people", lang.operator.NO_SERVER, lang.operator.NO_SERVER_TEXT, c, mut b)
+        return
+    }
+    b.enter(view.Node { kind: .List, look: "op-list", key: 3 })
+    for o in rows { server_line(o, "servers", c, mut b) }
+    b.leave()
+    pages(l.skip, rows.len(), l.all, l.more, c, mut b)
+}
+
+fn draw_server(s: State, failed: bool, c: app.base.Core, mut b: view.Build<Msg>) {
+    back(lang.operator.ALL_SERVERS, c, mut b)
+    let .Some(o) = s.server else {
+        if !failed { kit.skeleton(mut b, 4, true) }
+        return
+    }
+    let id = o.server
+    kit.group(mut b, kit.Group { title: o.name.clone(), key: 1 }) { mut b =>
+        if o.blocked is .Some(x) { barred(lang.operator.BLOCKED, x, c, mut b) }
+        if o.delisted is .Some(x) { barred(lang.operator.DELISTED, x, c, mut b) }
+        b.el(.List, "contact-about") { mut b =>
+            fact(c.t(lang.operator.OWNER), "${o.owner.name} (@${o.owner.username})", mut b)
+            if !o.owner_email.is_empty() { fact(c.t(lang.operator.EMAIL), o.owner_email, mut b) }
+            fact(c.t(lang.operator.MEMBERS), lang.number(c.language, o.members), mut b)
+            fact(c.t(lang.operator.FILES), lang.size(c.language, o.bytes), mut b)
+            fact(c.t(lang.operator.DIRECTORY), c.t(if o.listed { lang.operator.LISTED } else { lang.operator.NOT_LISTED }), mut b)
+            fact(c.t(lang.operator.REPORTS), lang.operator.open_reports(c.language, o.reports), mut b)
+            fact(c.t(lang.operator.MADE), when(id.made_ms(), c), mut b)
+            fact(c.t(lang.operator.ID), "${id.n}", mut b)
+        }
+        b.el(.Row, "op-row") { mut b =>
+            kit.button(mut b, kit.Button { label: c.t(lang.operator.OPEN_ACCOUNT) }, Msg.Visit { section: "accounts", id: o.owner.id.n })
+            begins(lang.operator.WRITE, .Write(o.owner.id), c, mut b)
+            if o.reports > 0 { kit.button(mut b, kit.Button { label: c.t(lang.operator.SEE_REPORTS) }, Msg.ReportsAbout(id)) }
+            begins(lang.operator.HAND_OVER, .HandOver(id), c, mut b)
+            if o.delisted.is_some() { kit.button(mut b, kit.Button { label: c.t(lang.operator.RELIST) }, Msg.Do(.Relist { server: id })) } else if o.listed { begins(lang.operator.DELIST, .Delist(id), c, mut b) }
+            if o.blocked.is_some() { kit.button(mut b, kit.Button { label: c.t(lang.operator.UNBLOCK) }, Msg.Do(.Unblock { server: id })) } else { begins(lang.operator.BLOCK, .Block(id), c, mut b) }
+        }
+    }
+}
+
+fn barred(what: lang.Text, x: model.Bar, c: app.base.Core, mut b: view.Build<Msg>) {
+    kit.notice(mut b, kit.Notice { mood: .Danger, icon: "ban", text: "${c.t(what)}: ${x.why} ${ends(x.until_ms, c)}", inside: true, key: view.key_of(what.en) }) { mut _ => {} }
+}

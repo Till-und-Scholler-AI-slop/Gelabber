@@ -50,7 +50,7 @@ struct Desk {
     screens: Vec<Screen> = []
     shown: Vec<Shown> = []
     /// Cameras and screens that ended by themselves.
-    lost: Vec<media.wire.Source> = []
+    lost: Vec<(media.wire.Source, media.host.Trouble)> = []
     mic: Vec<f32>
     speaker: Vec<f32>
     live: Vec<f32>
@@ -297,7 +297,7 @@ fn Desk.tick(mut d: Desk, mut e: call.Engine, now_us: i64) needs { media.host.De
     d.shown.clear()
     d.move_sound(mut e, now_us)?
     for i in 0..d.sources.len() { d.move_pictures(mut e, i, now_us)? }
-    let ended: Vec<media.wire.Source> = [s for s in d.lost if d.sources.any({ x => x.source == s })]
+    let ended: Vec<media.wire.Source> = [l.0 for l in d.lost if d.sources.any({ x => x.source == l.0 })]
     for s in ended {
         e.share(s, .None, 0)
         d.close_source(s)
@@ -354,7 +354,7 @@ priv fn Desk.move_pictures(mut d: Desk, mut e: call.Engine, i: u64, now_us: i64)
         d.rest = d.rest.slice(at, d.rest.len())
     }
     match (try media.host.Devices.capture_next(id, 0)) {
-        .Err(_) => d.lost.push(source)
+        .Err(t) => d.lost.push((source, t))
         .Ok(next) => if next is .Some(p) {
             if d.sources[i].last is .Some(old) { media.host.Devices.frame_drop(old) }
             d.sources[i].last = .Some(p.frame)
