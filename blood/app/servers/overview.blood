@@ -224,13 +224,18 @@ fn draw_missed_room(s: State, c: app.base.Core, r: model.Room, most: u64, mut b:
     b.leave()
 }
 
-/// One message in one line.
+/// One message in one line. What the server wrote names the person itself.
 fn draw_line(c: app.base.Core, m: model.Message, mut b: view.Build<Msg>) {
+    if c.folds(m.room, m.author, m.id) {
+        b.words(.Para, "field-hint", lang.messages.folded(c.language, 1))
+        return
+    }
     let who = c.writer(m.author, m.hook)
+    let text = c.line_of(m).replace("\n", " ")
     b.el(.Row, "missed-line") { mut b =>
         kit.avatar(mut b, who, m.author.n, 24)
-        b.words(.Para, "missed-who", who)
-        b.words(.Para, "missed-text", if m.text.is_empty() { c.t(lang.overview.FILE) } else { m.text.replace("\n", " ") })
+        if m.line is .None { b.words(.Para, "missed-who", who) }
+        b.words(.Para, "missed-text", if text.is_empty() { c.t(lang.overview.FILE) } else { text })
     }
 }
 

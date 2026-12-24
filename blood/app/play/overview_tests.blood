@@ -76,3 +76,17 @@ test "SRV-032 APP-079 what the person missed is read, answered and marked read o
     p.press("Als gelesen markieren")
     assert p.says("Alles gelesen") && !p.says("Die Tomaten sind reif.")
 }
+
+test "MSG-142 SRV-032 the missed ones stand there as they read: without marks, a line of the server in its words, and folded from a blocked person" {
+    let s = sample()
+    s.miss()
+    let (mira, till, plans) = (s.mira, s.till, s.plans)
+    let _ = s.fake.write(mira, plans, "Bis **Samstag**")
+    let _ = s.fake.put(model.Message { id: model.Id<model.Message> { n: s.fake.id() }, room: plans, author: mira, text: "", made_ms: NOW, line: .Some(.Joined) }, "")
+    s.fake.read(plans, model.Id<model.Message> { n: 1 })
+    s.fake.social.blocks.push(model.Blocked { user: till, since_ms: NOW })
+    let p = Play.start(move s.fake, begin_wide())
+    p.press("Übersicht")
+    assert p.says("Bis Samstag") && p.says(lang.talks.joined(.German, "Mira Lang")) && !p.says("Datei")
+    assert p.says("1 blockierte Nachricht") && !p.says("Die Tomaten sind reif.")
+}
