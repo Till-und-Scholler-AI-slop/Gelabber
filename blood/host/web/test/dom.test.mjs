@@ -79,6 +79,11 @@ everywhere(it => {
     assert.ok(menu.y + menu.height <= 800)
     await page.mouse.click(600, 60)
     await page.getByRole('menu').waitFor({ state: 'detached' })
+    // A press on the very message that was asked for its menu is a press beside the menu, too.
+    await page.mouse.click(box.x + 200, box.y + 20, { button: 'right' })
+    await page.getByRole('menu').waitFor()
+    await page.locator('article').last().getByRole('button', { name: 'Antworten' }).click()
+    await page.getByRole('menu').waitFor({ state: 'detached' })
   })
 
   it('APP-033 a dialog keeps the focus inside, starts on the harmless button and gives it back', {}, async page => {
