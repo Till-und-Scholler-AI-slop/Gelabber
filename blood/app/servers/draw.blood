@@ -78,6 +78,7 @@ fn server_menu(c: app.base.Core, here: model.Server, mut b: view.Build<Msg>) {
     }
     let waits = waiting(c, id).len()
     if c.can(id, .ManageJoins) && (here.asks || waits > 0) { kit.menu_item(mut b, "inbox", if waits == 0 { c.t(lang.joining.REQUESTS) } else { "${c.t(lang.joining.REQUESTS)} ($waits)" }, false, Msg.Requests(id)) }
+    b.part({ move x => Msg.Moderate(move x) }) { mut b => app.moderation.pause_row(c, id, mut b) }
     if c.flags.lookup(id) is .Some(n) && n > 0 { kit.menu_item(mut b, "flag", lang.reports.open(c.language, n), false, Msg.Flags(id)) }
     if !c.pickable(id).is_empty() { kit.menu_item(mut b, "shield", c.t(lang.roles.PICK_TITLE), false, Msg.PickRoles) }
     if !here.rules.is_empty() { kit.menu_item(mut b, "check", c.t(lang.community.RULES), false, Msg.New(.Rules)) }

@@ -128,6 +128,7 @@ pub const PAUSE_HINT: lang.Text = lang.Text { de: "Niemand kommt auf den Server,
 pub const PAUSE_TALKS: lang.Text = lang.Text { de: "Auch neue Direktnachrichten pausieren", en: "Also pause new direct messages" }
 pub const PAUSE_TALKS_HINT: lang.Text = lang.Text { de: "Gilt für Mitglieder, die nicht befreundet sind und keinen anderen Server teilen.", en: "For members who are not friends and share no other server." }
 pub const RESUME: lang.Text = lang.Text { de: "Wieder öffnen", en: "Open again" }
+pub const UNPAUSE: lang.Text = lang.Text { de: "Beitritte wieder öffnen", en: "Open joins again" }
 pub const UNTIL_RESUMED: lang.Text = lang.Text { de: "Bis ich wieder öffne", en: "Until I open again" }
 
 pub fn paused(l: model.Language, until: str) -> str {
