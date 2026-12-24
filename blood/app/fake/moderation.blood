@@ -88,6 +88,7 @@ pub fn Fake.member(mut f: Fake, me: model.Id<model.User>, c: model.Member.Comman
             let (fit, spared) = f.sort_out(i, me, users, .Ban)?
             for u in fit {
                 f.drop_member(i, u)
+                f.drop_joins(server, u)
                 if wipe_ms > 0 { f.wipe(server, u, f.now_ms - wipe_ms) }
                 f.bans.push((server, model.Ban { user: u, by: me, at_ms: f.now_ms, reason: reason.clone() }))
                 f.log_of(server, me, .MemberBanned, .Some(u), "", reason, [])

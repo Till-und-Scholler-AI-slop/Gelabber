@@ -91,6 +91,10 @@ pub enum Msg {
     Template(TemplateMsg)
     Plan(PlanMsg)
     Rail(RailMsg)
+    /// Begins a conversation with somebody who asks to join.
+    Write(model.Id<model.User>)
+    /// What a moderator does from here. `app.shell` hands it on.
+    Moderate(app.moderation.Msg)
     /// Something with the call of a channel in the list. `app.shell` hands it on.
     Call(app.calls.Msg)
     /// What tells the person of new things in a place.
@@ -165,7 +169,8 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
             c.ask(.Server(.Leave { server }))
         } }
         .Invite(x) => on_invite(mut s, move x, mut c)
-        .Call(_) => {}
+        .Write(user) => c.ask(.Talk(.Open { user }))
+        .Call(_) | .Moderate(_) => {}
         .Notify(place, a) => {
             app.notify.act(a, place, mut c)
         }
