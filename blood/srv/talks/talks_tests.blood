@@ -103,6 +103,21 @@ test "MSG-207 a request takes three plain messages, tells of itself once, and a 
     }
 }
 
+test "two who open the same conversation both keep it, and the request is from whoever writes first" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = srv.live.Stage.open([srv.post.tables(), srv.links.tables()])?
+        let (till, rafi) = (s.till.clone(), s.rafi.clone())
+        let room = opened(mut s, rafi, .Open { user: till.user })?
+        assert opened(mut s, till, .Open { user: rafi.user })? == room
+        // Neither learns that the other one has thought about writing.
+        for who in [rafi.clone(), till.clone()] { assert list(s, who)[0].request == .FromMe { sent: 0 } }
+        assert can_write(s, till, room, true) is .None
+        write(mut s, rafi, room)?
+        assert list(s, rafi)[0].request == .FromMe { sent: 1 } && list(s, till)[0].request == .ToMe
+        assert s.heard(till)?.contains(.Talk(.Asked { room, by: rafi.user }))
+    }
+}
+
 test "a declined request is gone for one side, and the other does not learn it" {
     provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
         let s = srv.live.Stage.open([srv.post.tables(), srv.links.tables()])?

@@ -273,7 +273,8 @@ fn draw_missed_room(s: State, c: app.base.Core, r: model.Room, most: u64, mut b:
     }
     if c.veil(r.id) is .None {
         let new: Vec<model.Message> = []
-        for m in s.home.news { if m.room == r.id { new.push(m.clone()) } }
+        let read: i64 = match c.unread.get_view(r.id) { .Some(u) => u.upto.n, .None => 0 }
+        for m in s.home.news { if m.room == r.id && m.id.n > read { new.push(m.clone()) } }
         for i in (if new.len() > most { new.len() - most } else { 0 })..new.len() { draw_line(c, new[i], mut b) }
         if c.may(r.id, .Write(rights.Letter { files: false, plain: true })) { draw_answer(s, c, r, name, mut b) }
     } else { b.words(.Para, "field-hint", c.t(lang.overview.VEILED)) }

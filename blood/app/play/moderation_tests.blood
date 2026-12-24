@@ -204,6 +204,16 @@ test "SRV-194 SRV-195 the audit log says who did what to whom, and is filtered b
     assert p.says("Verkauft Konten")
 }
 
+test "an audit log that was asked for twice shows every entry once" {
+    let (p, _) = open_mod("audit", 1280, true)
+    let once = p.app.s.moderation.log.entries.len()
+    let ask = model.Command.Audit(.Read { server: p.sofa(), by: .None, kind: .None, before: .None })
+    p.app.s.core.ask(ask.clone())
+    p.app.s.core.ask(ask)
+    p.settle()
+    assert once > 0 && p.app.s.moderation.log.entries.len() == once
+}
+
 test "a member without rights finds no section of a server and none of its pages" {
     let s = sample()
     let _ = s.moderation()

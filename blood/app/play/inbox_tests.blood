@@ -33,6 +33,25 @@ test "MSG-056 the inbox lists what is unread with its newest lines, without what
     assert p.key(app.base.Key { key: "i", ctrl: true }) && !p.says("Alles gelesen.")
 }
 
+test "the open inbox shows a message as its author changed it" {
+    let s = sample()
+    let (mira, rafi, plans) = (s.mira, s.rafi, s.plans)
+    let p = Play.start(move s.fake, begin_wide())
+    assert p.key(app.base.Key { key: "i", ctrl: true })
+    says(mut p, plans, mira, "Um acht?", .Some(model.Message.Calls { people: [rafi] }))
+    p.settle()
+    let id = p.fake.messages[p.fake.messages.len() - 1].id
+    // With the time in front, because a card has the text too.
+    assert p.says("14:20Um acht?")
+    p.fake.edit(id, "Um neun?")
+    p.settle()
+    assert p.says("14:20Um neun?") && !p.says("14:20Um acht?")
+    p.press("Erwähnungen")
+    p.fake.edit(id, "Um zehn?")
+    p.settle()
+    assert p.says("Um zehn?") && !p.says("Um neun?")
+}
+
 test "MSG-055 the inbox lists who mentioned the person, also where it is muted, and a press opens the message" {
     let s = sample()
     let (mira, rafi, plans) = (s.mira, s.rafi, s.plans)

@@ -12,6 +12,9 @@ pub struct Chair { room: model.Id<model.Room>, user: model.Id<model.User>, added
 @derive(Eq, Show, sql.Row)
 pub struct Knock { room: model.Id<model.Room>, asker: model.Id<model.User>, sent: i64, declined: bool = false }
 
+/// Whether the request is this person's. While nothing is written it is of both, and then of whoever wrote first.
+pub fn Knock.is_of(k: Knock, user: model.Id<model.User>) -> bool { k.sent == 0 || k.asker == user }
+
 pub struct Circle { people: Map<model.Id<model.User>, Chair>, knock: Option<Knock> }
 
 pub fn circle_tables() -> store.Tables {
@@ -163,7 +166,7 @@ priv fn private_access(w: World, user: model.Id<model.User>, r: model.Room) -> r
     let bond = w.bond(user, other)
     let request = match w.knock(r.id) {
         .None => rights.Request.None
-        .Some(k) => if k.asker == user { rights.Request.FromMe { sent: k.sent.to_u64() } } else { rights.Request.ToMe }
+        .Some(k) => if k.is_of(user) { rights.Request.FromMe { sent: k.sent.to_u64() } } else { rights.Request.ToMe }
     }
     rights.Talk { block: bond.block, peer: w.doors(other).peer, request, paused: bond.shared == .Paused && !bond.friends }.access()
 }
@@ -175,15 +178,13 @@ pub fn World.talk_for(w: World, room: model.Id<model.Room>, user: model.Id<model
     if chair.unseen || w.has_declined(room, user) { return .None }
     let request = match w.knock(room) {
         .None => model.Talk.Request.None
-        .Some(k) => if k.asker == user { model.Talk.Request.FromMe { sent: k.sent.to_u64() } } else { model.Talk.Request.ToMe }
+        .Some(k) => if k.is_of(user) { model.Talk.Request.FromMe { sent: k.sent.to_u64() } } else { model.Talk.Request.ToMe }
     }
     .Some(model.Talk { room: r, people: w.circle(room), request, pinned_ms: chair.pinned_ms, closed: chair.closed })
 }
 
 /// Tells one person, or everybody in it, how a conversation is now.
 pub fn World.tell_talk_to(mut w: World, room: model.Id<model.Room>, user: model.Id<model.User>) {
-    // Nobody hears of a request before the first message is there.
-    if w.knock(room) is .Some(k) && k.sent == 0 && k.asker != user { return }
     if w.talk_for(room, user) is .Some(talk) { w.tell(.User(user), .Talk(.Changed { talk: talk.clone(), people: w.people_of(talk.people) })) }
 }
 
@@ -194,6 +195,7 @@ pub fn World.tell_talk(mut w: World, room: model.Id<model.Room>) { for id in w.c
 pub fn World.note_written(mut w: World, room: model.Id<model.Room>, author: model.Id<model.User>, alone: bool) needs { sql.Db } fails { sql.Error } {
     if !w.circles.contains(room) { return }
     let knock = w.knock(room)
+    if knock is .Some(k) && k.is_of(author) { knock = .Some(Knock { asker: author, ..k }) }
     if knock is .Some(k) && k.asker == author { w.put_knock(Knock { sent: k.sent + 1, ..k })? }
     for id in w.circle(room) {
         if alone && id != author { continue }
