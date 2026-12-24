@@ -1,6 +1,7 @@
 /* Pictures on macOS. A frame is a CVPixelBuffer over an IOSurface, so the encoder, the decoder,
  * ScreenCaptureKit and Metal all work on the same memory. */
 #include "gab_frames.h"
+#include "gab_streams.h"
 #include "gab_worker.h"
 #include <CoreMedia/CoreMedia.h>
 #include <VideoToolbox/VideoToolbox.h>
@@ -111,14 +112,16 @@ static void encoder_free(encoder *e) {
 }
 static void run_encoder(gab_job *j) { @autoreleasepool {
     gab_video_config *c = &((encoder_job *)j)->config; encoder *e = j->object;
-    NSMutableDictionary *spec = [NSMutableDictionary dictionaryWithObject:@YES forKey:(id)kVTVideoEncoderSpecification_EnableHardwareAcceleratedVideoEncoder];
-    if (c->low_latency) spec[(id)kVTVideoEncoderSpecification_EnableLowLatencyRateControl] = @YES;
+    NSMutableDictionary *spec = [NSMutableDictionary dictionaryWithObject:c->software ? @NO : @YES forKey:(id)kVTVideoEncoderSpecification_EnableHardwareAcceleratedVideoEncoder];
+    if (!c->software) spec[(id)kVTVideoEncoderSpecification_RequireHardwareAcceleratedVideoEncoder] = @YES;
+    /* Only the hardware knows this mode. */
+    if (c->low_latency && !c->software) spec[(id)kVTVideoEncoderSpecification_EnableLowLatencyRateControl] = @YES;
     OSStatus rc = VTCompressionSessionCreate(NULL, (int32_t)c->width, (int32_t)c->height, c->codec == GAB_H264 ? kCMVideoCodecType_H264 : kCMVideoCodecType_HEVC, (CFDictionaryRef)spec, NULL, NULL, on_encoded, e, &e->vt);
     if (!rc) {
         VTSessionSetProperty(e->vt, kVTCompressionPropertyKey_RealTime, kCFBooleanTrue);
         VTSessionSetProperty(e->vt, kVTCompressionPropertyKey_AllowFrameReordering, kCFBooleanFalse);
         VTSessionSetProperty(e->vt, kVTCompressionPropertyKey_PrioritizeEncodingSpeedOverQuality, kCFBooleanTrue);
-        VTSessionSetProperty(e->vt, kVTCompressionPropertyKey_ProfileLevel, c->codec == GAB_HEVC ? kVTProfileLevel_HEVC_Main_AutoLevel : c->low_latency ? kVTProfileLevel_H264_ConstrainedHigh_AutoLevel : kVTProfileLevel_H264_High_AutoLevel);
+        VTSessionSetProperty(e->vt, kVTCompressionPropertyKey_ProfileLevel, c->codec == GAB_HEVC ? kVTProfileLevel_HEVC_Main_AutoLevel : c->low_latency && !c->software ? kVTProfileLevel_H264_ConstrainedHigh_AutoLevel : kVTProfileLevel_H264_High_AutoLevel);
         set_number(e->vt, kVTCompressionPropertyKey_ExpectedFrameRate, c->fps); set_number(e->vt, kVTCompressionPropertyKey_MaxKeyFrameInterval, 1 << 20);
         rc = set_bitrate(e, c->bitrate); if (!rc) rc = VTCompressionSessionPrepareToEncodeFrames(e->vt);
     }
@@ -126,7 +129,7 @@ static void run_encoder(gab_job *j) { @autoreleasepool {
 } }
 static void undo_encoder(gab_job *j) { encoder_free(j->object); free(j); }
 uint32_t gab_encoder_open(gab_video_config *c, int32_t *error, int32_t *system_error) {
-    *error = GAB_OK; *system_error = 0; if (c->codec == GAB_AV1) { *error = GAB_NOT_SUPPORTED; return 0; }
+    *error = GAB_OK; *system_error = 0; if (c->codec > GAB_HEVC) { *error = GAB_NOT_SUPPORTED; return 0; }
     encoder *e = calloc(1, sizeof *e); encoder_job *k = calloc(1, sizeof *k); if (!e || !k) { free(e); free(k); *error = GAB_NO_MEMORY; return 0; }
     queue_init(&e->done); e->codec = c->codec; *k = (encoder_job){ .job = { .run = run_encoder, .undo = undo_encoder, .object = e }, .config = *c };
     int32_t rc = gab_ask(&video_worker, &k->job); if (rc) { *error = rc; return 0; }
@@ -175,8 +178,15 @@ int32_t gab_encoder_next(uint32_t id, uint8_t *out, size_t cap, gab_packet *p, u
 int32_t gab_encoder_bitrate(uint32_t id, uint32_t bps) { encoder *e = gab_table_use(&encoders, id); if (!e) return GAB_BAD_HANDLE; OSStatus rc = set_bitrate(e, bps); gab_table_done(&encoders, id); return rc; }
 int32_t gab_encoder_close(uint32_t id) { encoder *e = gab_table_take(&encoders, id); if (!e) return GAB_BAD_HANDLE; encoder_free(e); return GAB_OK; }
 
-/* ---- decoder: Annex B in, frames out. H.264 and HEVC; the session is rebuilt when the parameter
- * sets change (new size). ---- */
+/* ---- decoder: a stream in, frames out. H.264 and HEVC come as Annex B; the session is rebuilt when
+ * the parameter sets change (new size), for VP9 and AV1 when the head of a key frame does. ---- */
+static bool decodes(uint32_t codec) {
+    if (codec <= GAB_HEVC) return true;
+    static dispatch_once_t once; dispatch_once(&once, ^{ VTRegisterSupplementalVideoDecoderIfAvailable(kCMVideoCodecType_VP9); });
+    return VTIsHardwareDecodeSupported(codec == GAB_VP9 ? kCMVideoCodecType_VP9 : kCMVideoCodecType_AV1);
+}
+/* Asking for encoders wakes the sound service, so this says what every Mac with our system has. */
+uint32_t gab_video_can(uint32_t codec) { return (codec <= GAB_VP9 && decodes(codec) ? GAB_SHOWS : 0) | (codec <= GAB_HEVC ? GAB_CODES | GAB_CODES_IN_HARDWARE : 0); }
 typedef struct { uint8_t *data; size_t len; } blob;
 typedef struct { VTDecompressionSessionRef vt; CMVideoFormatDescriptionRef format; queue done; uint32_t codec, out_format; blob sets[3]; bool dirty; _Atomic int32_t last_error; } decoder;
 static void on_decoded(void *ref, void *frame_ref, OSStatus status, VTDecodeInfoFlags info, CVImageBufferRef img, CMTime pts, CMTime dur) {
@@ -188,20 +198,38 @@ static int set_slot(uint32_t codec, uint8_t first) {   /* H.264: SPS 7, PPS 8. H
     if (codec == GAB_H264) { int t = first & 31; return t == 7 ? 0 : t == 8 ? 1 : -1; }
     int t = first >> 1 & 63; return t >= 32 && t <= 34 ? t - 32 : -1;
 }
+static void stop_session(decoder *d) {
+    if (d->vt) { VTDecompressionSessionWaitForAsynchronousFrames(d->vt); VTDecompressionSessionInvalidate(d->vt); CFRelease(d->vt); d->vt = NULL; }
+    if (d->format) { CFRelease(d->format); d->format = NULL; }
+}
+static OSStatus start_session(decoder *d) {
+    CFDictionaryRef a = frame_attributes(d->out_format, 0, 0); VTDecompressionOutputCallbackRecord cb = { on_decoded, d };
+    OSStatus rc = VTDecompressionSessionCreate(NULL, d->format, (CFDictionaryRef)@{ (id)kVTVideoDecoderSpecification_EnableHardwareAcceleratedVideoDecoder: @YES }, a, &cb, &d->vt); CFRelease(a);
+    if (!rc) VTSessionSetProperty(d->vt, kVTDecompressionPropertyKey_RealTime, kCFBooleanTrue);
+    d->dirty = rc != noErr; return rc;
+}
 static OSStatus rebuild(decoder *d) { @autoreleasepool {
     size_t n = d->codec == GAB_H264 ? 2 : 3; const uint8_t *ps[3]; size_t len[3];
     for (size_t i = 0; i < n; i++) { if (!d->sets[i].len) return kVTVideoDecoderBadDataErr; ps[i] = d->sets[i].data; len[i] = d->sets[i].len; }
-    if (d->vt) { VTDecompressionSessionWaitForAsynchronousFrames(d->vt); VTDecompressionSessionInvalidate(d->vt); CFRelease(d->vt); d->vt = NULL; }
-    if (d->format) { CFRelease(d->format); d->format = NULL; }
+    stop_session(d);
     OSStatus rc = d->codec == GAB_H264 ? CMVideoFormatDescriptionCreateFromH264ParameterSets(NULL, n, ps, len, 4, &d->format) : CMVideoFormatDescriptionCreateFromHEVCParameterSets(NULL, n, ps, len, 4, NULL, &d->format);
-    if (rc) return rc;
-    CFDictionaryRef a = frame_attributes(d->out_format, 0, 0); VTDecompressionOutputCallbackRecord cb = { on_decoded, d };
-    rc = VTDecompressionSessionCreate(NULL, d->format, (CFDictionaryRef)@{ (id)kVTVideoDecoderSpecification_EnableHardwareAcceleratedVideoDecoder: @YES }, a, &cb, &d->vt); CFRelease(a);
-    if (!rc) VTSessionSetProperty(d->vt, kVTDecompressionPropertyKey_RealTime, kCFBooleanTrue);
-    d->dirty = rc != noErr; return rc;
+    return rc ? rc : start_session(d);
+} }
+/* VP9 and AV1: a picture goes in as it is. */
+static OSStatus take_stream(decoder *d, const uint8_t *data, size_t n, uint8_t *out, size_t *len) { @autoreleasepool {
+    gab_stream s = {0}; bool av1 = d->codec == GAB_AV1; int head = av1 ? gab_av1_stream(data, n, &s) : gab_vp9_stream(data, n, &s);
+    if (head < 0 || (!head && d->dirty)) return kVTVideoDecoderBadDataErr;
+    if (av1) *len = gab_av1_strip(data, n, out); else { memcpy(out, data, n); *len = n; }
+    blob *b = &d->sets[0]; if (!head || (!d->dirty && b->len == sizeof s && !memcmp(b->data, &s, sizeof s))) return noErr;
+    uint8_t *copy = realloc(b->data, sizeof s); if (!copy) return GAB_NO_MEMORY; memcpy(copy, &s, sizeof s); b->data = copy; b->len = sizeof s;
+    stop_session(d);
+    NSDictionary *atoms = @{ av1 ? @"av1C" : @"vpcC": [NSData dataWithBytes:s.box length:s.len] };
+    NSDictionary *ext = @{ (id)kCMFormatDescriptionExtension_SampleDescriptionExtensionAtoms: atoms };
+    OSStatus rc = CMVideoFormatDescriptionCreate(NULL, av1 ? kCMVideoCodecType_AV1 : kCMVideoCodecType_VP9, (int32_t)s.width, (int32_t)s.height, (CFDictionaryRef)ext, &d->format);
+    return rc ? rc : start_session(d);
 } }
 uint32_t gab_decoder_open(uint32_t codec, uint32_t format, int32_t *error) {
-    *error = GAB_OK; if (codec > GAB_HEVC) { *error = GAB_NOT_SUPPORTED; return 0; }
+    *error = GAB_OK; if (codec > GAB_VP9 || !decodes(codec)) { *error = GAB_NOT_SUPPORTED; return 0; }
     decoder *d = calloc(1, sizeof *d); if (!d) { *error = GAB_NO_MEMORY; return 0; }
     queue_init(&d->done); d->codec = codec; d->out_format = format; d->dirty = true;
     uint32_t id = gab_table_put(&decoders, d); if (!id) { queue_free(&d->done); free(d); *error = GAB_NO_MEMORY; } return id;
@@ -212,14 +240,16 @@ static size_t next_start(const uint8_t *p, size_t n, size_t from, size_t *code) 
 }
 int32_t gab_decoder_push(uint32_t id, const uint8_t *data, size_t n, int64_t pts_us) {
     decoder *d = gab_table_use(&decoders, id); if (!d) return GAB_BAD_HANDLE;
-    uint8_t *avcc = malloc(n + n / 3 + 16); size_t at = 0, code; OSStatus rc = avcc ? noErr : GAB_NO_MEMORY; size_t start = next_start(data, n, 0, &code);
+    uint8_t *avcc = malloc(n + n / 3 + 16); size_t at = 0, code; OSStatus rc = avcc ? noErr : GAB_NO_MEMORY; bool stream = d->codec > GAB_HEVC;
+    if (stream && !rc && n) rc = take_stream(d, data, n, avcc, &at);
+    size_t start = stream ? n : next_start(data, n, 0, &code);
     while (!rc && start < n) {
         size_t next = next_start(data, n, start, &code), len = code - start; int slot = len ? set_slot(d->codec, data[start]) : -1;
         if (slot >= 0) { blob *b = &d->sets[slot]; if (b->len != len || memcmp(b->data, data + start, len)) { uint8_t *copy = realloc(b->data, len); if (!copy) { rc = GAB_NO_MEMORY; break; } memcpy(copy, data + start, len); b->data = copy; b->len = len; d->dirty = true; } }
         else if (len) { avcc[at] = (uint8_t)(len >> 24); avcc[at + 1] = (uint8_t)(len >> 16); avcc[at + 2] = (uint8_t)(len >> 8); avcc[at + 3] = (uint8_t)len; memcpy(avcc + at + 4, data + start, len); at += 4 + len; }
         start = next;
     }
-    if (!rc && at && d->dirty) rc = rebuild(d);
+    if (!rc && at && d->dirty && !stream) rc = rebuild(d);
     if (!rc && at) {
         CMBlockBufferRef b = NULL; CMSampleBufferRef sb = NULL; CMSampleTimingInfo t = { kCMTimeInvalid, CMTimeMake(pts_us, 1000000), kCMTimeInvalid };
         rc = CMBlockBufferCreateWithMemoryBlock(NULL, avcc, at, kCFAllocatorMalloc, NULL, 0, at, 0, &b); if (!rc) avcc = NULL;
@@ -238,7 +268,6 @@ int32_t gab_decoder_next(uint32_t id, gab_picture *p, uint32_t timeout_ms) {
 }
 int32_t gab_decoder_close(uint32_t id) {
     decoder *d = gab_table_take(&decoders, id); if (!d) return GAB_BAD_HANDLE;
-    if (d->vt) { VTDecompressionSessionWaitForAsynchronousFrames(d->vt); VTDecompressionSessionInvalidate(d->vt); CFRelease(d->vt); }
-    if (d->format) CFRelease(d->format); for (int i = 0; i < 3; i++) free(d->sets[i].data);
+    stop_session(d); for (int i = 0; i < 3; i++) free(d->sets[i].data);
     queue_free(&d->done); free(d); return GAB_OK;
 }

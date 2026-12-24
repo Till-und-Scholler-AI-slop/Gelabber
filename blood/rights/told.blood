@@ -5,6 +5,7 @@ namespace rights
 pub fn Server.of(s: model.Server, b: model.Board) -> Server {
     Server {
         owner: s.owner, base: b.base, roles: b.roles.clone(), closed: b.safety.closed, has_rules: b.safety.has_rules
+        away: if b.away is .Some(a) { .Some(a.room) } else { .None }
         wait_ms: b.safety.wait_ms, account_age_ms: b.safety.account_age_ms
     }
 }
@@ -18,7 +19,7 @@ pub fn Server.member_of(s: Server, m: model.Member, hold: model.Hold, bot: bool)
 }
 
 pub fn Server.room_of(s: Server, r: model.Room) -> Room {
-    Room { kind: r.kind, seen_by: s.list_of(r.seen_by), used_by: s.list_of(r.used_by) }
+    Room { kind: r.kind, seen_by: s.list_of(r.seen_by), used_by: s.list_of(r.used_by), away: s.away == .Some(r.id), limit: std.num.max(r.most, 0).to_u64() }
 }
 
 priv fn Server.list_of(s: Server, a: Option<model.Admits>) -> List {

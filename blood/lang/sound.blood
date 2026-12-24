@@ -1,0 +1,138 @@
+/// Everything somebody sets about the sound of their calls.
+namespace lang.sound
+
+pub const AUDIO: lang.Text = lang.Text { de: "Audio", en: "Audio" }
+pub const ALL: lang.Text = lang.Text { de: "Alle Audioeinstellungen", en: "All audio settings" }
+pub const HERE: lang.Text = lang.Text { de: "Anrufeinstellungen", en: "Call settings" }
+pub const MIC_PANE: lang.Text = lang.Text { de: "Mikrofon einstellen", en: "Microphone settings" }
+pub const EARS_PANE: lang.Text = lang.Text { de: "Ton einstellen", en: "Sound settings" }
+
+pub const INPUT: lang.Text = lang.Text { de: "Eingabe", en: "Input" }
+pub const MICROPHONE: lang.Text = lang.Text { de: "Mikrofon", en: "Microphone" }
+pub const SYSTEM: lang.Text = lang.Text { de: "Systemstandard", en: "System default" }
+pub const GONE: lang.Text = lang.Text { de: "Gewähltes Gerät (nicht angeschlossen)", en: "Chosen device (not connected)" }
+pub const SHOW_NAMES: lang.Text = lang.Text { de: "Gerätenamen anzeigen", en: "Show device names" }
+pub const GAIN: lang.Text = lang.Text { de: "Mikrofonverstärkung", en: "Microphone gain" }
+pub const SEND: lang.Text = lang.Text { de: "Sprachübertragung", en: "Voice input" }
+pub const BY_VOICE: lang.Text = lang.Text { de: "Sprachaktivierung", en: "Voice activity" }
+pub const BY_VOICE_HINT: lang.Text = lang.Text { de: "Das Mikrofon sendet, sobald du sprichst.", en: "The microphone sends as soon as you speak." }
+pub const BY_KEY: lang.Text = lang.Text { de: "Push-to-Talk", en: "Push-to-talk" }
+pub const BY_KEY_HINT: lang.Text = lang.Text { de: "Das Mikrofon sendet nur, solange du die Taste hältst.", en: "The microphone sends only while you hold the key." }
+pub const BY_KEY_HERE: lang.Text = lang.Text { de: "In diesem Kanal darfst du nur mit Push-to-Talk sprechen.", en: "In this channel you may only speak with push-to-talk." }
+pub const RELEASE: lang.Text = lang.Text { de: "Nachlaufzeit", en: "Release delay" }
+
+pub const GATE: lang.Text = lang.Text { de: "Eingabeempfindlichkeit", en: "Input sensitivity" }
+pub const GATE_AUTO: lang.Text = lang.Text { de: "Automatisch", en: "Automatic" }
+pub const GATE_AUTO_HINT: lang.Text = lang.Text { de: "Gelabber erkennt selbst, wann du sprichst.", en: "Gelabber notices by itself when you speak." }
+pub const GATE_ABOVE: lang.Text = lang.Text { de: "Ab einer Schwelle", en: "Above a threshold" }
+pub const GATE_ALWAYS: lang.Text = lang.Text { de: "Immer senden", en: "Always send" }
+pub const THRESHOLD: lang.Text = lang.Text { de: "Schwelle", en: "Threshold" }
+pub const LEVEL: lang.Text = lang.Text { de: "Pegel deines Mikrofons", en: "Level of your microphone" }
+pub const LOOK: lang.Text = lang.Text { de: "Pegel prüfen", en: "Check level" }
+pub const LOOK_END: lang.Text = lang.Text { de: "Prüfen beenden", en: "Stop checking" }
+pub const OPEN: lang.Text = lang.Text { de: "Wird gesendet", en: "Being sent" }
+pub const CLOSED: lang.Text = lang.Text { de: "Unter der Schwelle: Stille", en: "Below the threshold: silence" }
+
+pub const FILTER: lang.Text = lang.Text { de: "Rauschfilter", en: "Noise filter" }
+pub const STANDARD: lang.Text = lang.Text { de: "Standard", en: "Standard" }
+pub const STANDARD_HINT: lang.Text = lang.Text { de: "Nimmt Rauschen heraus.", en: "Removes noise." }
+pub const STRONG: lang.Text = lang.Text { de: "Stark", en: "Strong" }
+pub const STRONG_HINT: lang.Text = lang.Text { de: "Nimmt auch Tippen und Klicken heraus und braucht mehr Rechenleistung.", en: "Removes typing and clicks too and needs more computing power." }
+pub const OWN_FILTER: lang.Text = lang.Text { de: "Filter des Systems", en: "The system's filter" }
+pub const OWN_FILTER_HINT: lang.Text = lang.Text { de: "Der Filter deines Browsers oder Betriebssystems.", en: "The filter of your browser or operating system." }
+pub const NO_FILTER: lang.Text = lang.Text { de: "Aus (Musik)", en: "Off (music)" }
+pub const NO_FILTER_HINT: lang.Text = lang.Text { de: "Kein Filter, in Stereo.", en: "No filter, in stereo." }
+pub const REDUCE: lang.Text = lang.Text { de: "Rauschunterdrückung", en: "Noise suppression" }
+pub const ECHO: lang.Text = lang.Text { de: "Echo-Unterdrückung", en: "Echo cancellation" }
+pub const ECHO_HINT: lang.Text = lang.Text { de: "Für Lautsprecher. Mit Kopfhörern kannst du sie ausschalten.", en: "For speakers. With headphones you can turn it off." }
+pub const EVEN: lang.Text = lang.Text { de: "Lautstärke automatisch anpassen", en: "Adjust the level automatically" }
+pub const EVEN_HINT: lang.Text = lang.Text { de: "Nicht mit ausgeschaltetem Rauschfilter.", en: "Not while the noise filter is off." }
+pub const LOADING: lang.Text = lang.Text { de: "Der Rauschfilter wird geladen …", en: "Loading the noise filter …" }
+pub const NOT_LOADED: lang.Text = lang.Text { de: "Der Rauschfilter ließ sich nicht laden. Bis dahin läuft ein einfacherer.", en: "The noise filter could not be loaded. A simpler one runs until then." }
+pub const SLOW: lang.Text = lang.Text { de: "Dieses Gerät ist für den starken Filter zu langsam. Es läuft der einfachere.", en: "This device is too slow for the strong filter. The simpler one runs." }
+
+pub const OUTPUT: lang.Text = lang.Text { de: "Ausgabe", en: "Output" }
+pub const SPEAKER: lang.Text = lang.Text { de: "Lautsprecher", en: "Speaker" }
+pub const SPEAKER_FIXED: lang.Text = lang.Text { de: "Wo der Ton herauskommt, entscheidet dein Browser oder dein Handy.", en: "Your browser or phone decides where the sound comes out." }
+pub const VOICES: lang.Text = lang.Text { de: "Lautstärke der Stimmen", en: "Volume of voices" }
+pub const LOUDER: lang.Text = lang.Text { de: "Über 100 % wird der Ton digital verstärkt.", en: "Above 100 % the sound is amplified digitally." }
+pub const LIVES: lang.Text = lang.Text { de: "Live-Ton", en: "Live sound" }
+pub const LIVES_OFF: lang.Text = lang.Text { de: "Live-Ton stummschalten", en: "Mute Live sound" }
+pub const DUCK: lang.Text = lang.Text { de: "Live-Ton absenken, wenn jemand spricht", en: "Lower Live sound while someone speaks" }
+pub const DUCK_HOW: lang.Text = lang.Text { de: "Wie stark der Live-Ton sinkt", en: "How far Live sound goes down" }
+pub const LIGHT: lang.Text = lang.Text { de: "Leicht", en: "Light" }
+pub const MEDIUM: lang.Text = lang.Text { de: "Mittel", en: "Medium" }
+pub const HARD: lang.Text = lang.Text { de: "Stark", en: "Strong" }
+pub const DUCK_ME: lang.Text = lang.Text { de: "Auch wenn du selbst sprichst", en: "Also when you speak yourself" }
+pub const SPATIAL: lang.Text = lang.Text { de: "Räumlicher Klang", en: "Spatial sound" }
+pub const SPATIAL_HINT: lang.Text = lang.Text { de: "Du hörst jede Stimme von da, wo die Person auf dem Bildschirm steht.", en: "You hear each voice from where the person is on the screen." }
+
+pub const CUES: lang.Text = lang.Text { de: "Signaltöne", en: "Call sounds" }
+pub const CUES_VOLUME: lang.Text = lang.Text { de: "Lautstärke der Signaltöne", en: "Volume of call sounds" }
+pub const PRESENCE: lang.Text = lang.Text { de: "Kommen und Gehen", en: "Coming and going" }
+pub const CONTROLS: lang.Text = lang.Text { de: "Eigene Schalter", en: "Own controls" }
+pub const OTHERS: lang.Text = lang.Text { de: "Andere schalten stumm", en: "Others muting" }
+pub const LIVE_CUES: lang.Text = lang.Text { de: "Live", en: "Live" }
+pub const VIEWERS: lang.Text = lang.Text { de: "Zuschauer", en: "Viewers" }
+pub const KEYS: lang.Text = lang.Text { de: "Sprechtaste", en: "Talk key" }
+
+pub const LINE: lang.Text = lang.Text { de: "Verbindung", en: "Connection" }
+pub const ECONOMY: lang.Text = lang.Text { de: "Sparmodus", en: "Economy mode" }
+pub const ECONOMY_HINT: lang.Text = lang.Text { de: "Für langsame Verbindungen: Sprache, Live-Ton und Bilder brauchen weniger Daten.", en: "For slow connections: voice, Live sound and pictures need less data." }
+pub const LISTS: lang.Text = lang.Text { de: "Kanalliste", en: "Channel list" }
+pub const NAMES: lang.Text = lang.Text { de: "Teilnehmernamen immer anzeigen", en: "Always show participants' names" }
+pub const NAMES_HINT: lang.Text = lang.Text { de: "Sonst stehen bei mehr als acht Personen nur ihre Bilder in der Liste.", en: "Otherwise the list shows only pictures for more than eight people." }
+
+pub const TEST: lang.Text = lang.Text { de: "Mikrofon testen", en: "Test microphone" }
+pub const TEST_TEXT: lang.Text = lang.Text { de: "Nur du hörst dich. Im Anruf bist du so lange stumm.", en: "Only you hear yourself. In a call you are muted meanwhile." }
+pub const TEST_BEFORE: lang.Text = lang.Text { de: "Eingangspegel", en: "Input level" }
+pub const TEST_AFTER: lang.Text = lang.Text { de: "Nach dem Rauschfilter", en: "After the noise filter" }
+pub const TEST_CLIPS: lang.Text = lang.Text { de: "Dein Mikrofon übersteuert. Stell es leiser.", en: "Your microphone clips. Turn it down." }
+pub const TEST_DEAD: lang.Text = lang.Text { de: "Kein Signal von diesem Gerät.", en: "No signal from this device." }
+pub const RECORD: lang.Text = lang.Text { de: "Aufnehmen", en: "Record" }
+pub const RECORD_END: lang.Text = lang.Text { de: "Aufnahme beenden", en: "Stop recording" }
+pub const RECORD_HINT: lang.Text = lang.Text { de: "Höchstens acht Sekunden. Die Aufnahme bleibt auf diesem Gerät und verschwindet, wenn du den Test schließt.", en: "Eight seconds at most. The recording stays on this device and is gone when you close the test." }
+pub const PLAY_RAW: lang.Text = lang.Text { de: "Ohne Filter anhören", en: "Play without filter" }
+pub const PLAY_CLEAN: lang.Text = lang.Text { de: "Mit Filter anhören", en: "Play with filter" }
+pub const FORGET: lang.Text = lang.Text { de: "Aufnahme löschen", en: "Delete recording" }
+
+pub const RESET_TITLE: lang.Text = lang.Text { de: "Audio zurücksetzen", en: "Reset audio" }
+pub const RESET: lang.Text = lang.Text { de: "Auf Standard zurücksetzen", en: "Reset to defaults" }
+pub const RESET_ASK: lang.Text = lang.Text { de: "Audioeinstellungen zurücksetzen?", en: "Reset the audio settings?" }
+pub const RESET_TEXT: lang.Text = lang.Text { de: "Geräte, Push-to-Talk und die Lautstärken einzelner Personen bleiben.", en: "Devices, push-to-talk and the volumes of single people stay." }
+pub const RESET_YES: lang.Text = lang.Text { de: "Zurücksetzen", en: "Reset" }
+pub const RESET_DONE: lang.Text = lang.Text { de: "Audioeinstellungen zurückgesetzt.", en: "Audio settings reset." }
+
+/// The device that the system prefers, by name where it is known.
+pub fn preferred(l: model.Language, name: str) -> str { if name.is_empty() { SYSTEM.to(l) } else { "${SYSTEM.to(l)} ($name)" } }
+/// A device without a name yet.
+pub fn nameless(l: model.Language, n: u64) -> str { match l { .German => "Gerät $n", .English => "Device $n" } }
+
+pub fn play(l: model.Language, cue: model.Voice.Cue) -> str {
+    let what = cue_name(cue).to(l)
+    match l { .German => "„$what“ anhören", .English => "Play “$what”" }
+}
+
+pub fn cue_name(cue: model.Voice.Cue) -> lang.Text {
+    match cue {
+        .Joined => lang.Text { de: "Du trittst bei", en: "You join" }
+        .OtherJoined => lang.Text { de: "Jemand tritt bei", en: "Someone joins" }
+        .Left => lang.Text { de: "Du gehst", en: "You leave" }
+        .OtherLeft => lang.Text { de: "Jemand geht", en: "Someone leaves" }
+        .Muted => lang.Text { de: "Mikrofon aus", en: "Microphone off" }
+        .Unmuted => lang.Text { de: "Mikrofon an", en: "Microphone on" }
+        .Deafened => lang.Text { de: "Ton aus", en: "Sound off" }
+        .Undeafened => lang.Text { de: "Ton an", en: "Sound on" }
+        .CameraOn => lang.Text { de: "Kamera an", en: "Camera on" }
+        .CameraOff => lang.Text { de: "Kamera aus", en: "Camera off" }
+        .OtherMuted => lang.Text { de: "Jemand ist stumm", en: "Someone is muted" }
+        .OtherUnmuted => lang.Text { de: "Jemand ist nicht mehr stumm", en: "Someone is no longer muted" }
+        .LiveOn => lang.Text { de: "Live beginnt", en: "Live starts" }
+        .LiveOff => lang.Text { de: "Live endet", en: "Live ends" }
+        .ViewerCame => lang.Text { de: "Jemand schaut dir zu", en: "Someone watches you" }
+        .ViewerWent => lang.Text { de: "Jemand schaut nicht mehr zu", en: "Someone stopped watching" }
+        .KeyDown => lang.Text { de: "Taste gedrückt", en: "Key pressed" }
+        .KeyUp => lang.Text { de: "Taste losgelassen", en: "Key released" }
+        .Message => lang.Text { de: "Neue Nachricht", en: "New message" }
+    }
+}

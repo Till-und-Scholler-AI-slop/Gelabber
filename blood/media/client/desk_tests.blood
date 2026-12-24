@@ -22,3 +22,41 @@ test "VOX-041 the desktop app notices that the strong filter is too slow for it 
         assert e.cleaning().why == .Some(.Slow)
     }
 }
+
+/// How loud the microphone of a call is while the program itself plays a chime of 440 Hz, from 0 to 1.
+priv fn chime_in_microphone(settings: model.Voice.Settings) -> (f32, f32) needs { media.host.Devices, media.host.World, opus.Native } fails { opus.Error } {
+    let e = call.Engine.open("ticket", 0)?
+    defer e.close()
+    e.tune(settings)
+    let d = Desk.new()
+    defer d.close()
+    d.keep_echo(!settings.echo, 0)
+    d.open_sound(media.host.SoundConfig {}, 0)
+    media.host.World.room(0.5)
+    e.chime([(0.4 * std.f64.sin(2.0 * std.f64.PI * 440.0 * i.to_f64() / 48_000.0)).to_f32() for i in 0u64..48_000])
+    let heard: f32 = 0.0
+    let played: f32 = 0.0
+    for _ in 0u64..90 {
+        media.host.World.pass_blocks(1)
+        d.tick(mut e, media.host.World.now_us())?
+        heard = std.f32.max(heard, dsp.rms(d.mic))
+        if d.sound is .Some(s) { played = std.f32.max(played, dsp.rms(media.host.World.heard(s))) }
+    }
+    (heard, played)
+}
+
+test "VOX-043 echo cancellation is on unless the person switches it off, in every mode of the filter" {
+    provide { media.host.Fake, opus.Native } {
+        for filter in [model.Voice.Filter.Standard, .Strong, .System, .Original] {
+            assert chime_in_microphone(model.Voice.Settings { filter })?.0 < 0.001
+            assert chime_in_microphone(model.Voice.Settings { filter, echo: false })?.0 > 0.1
+        }
+    }
+}
+
+test "VOX-044 the sounds of the desktop app itself play in the call, so they are cancelled like voices" {
+    provide { media.host.Fake, opus.Native } {
+        let (heard, played) = chime_in_microphone(model.Voice.Settings {})?
+        assert played > 0.2 && heard < 0.001
+    }
+}

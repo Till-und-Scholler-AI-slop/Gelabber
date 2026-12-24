@@ -192,6 +192,10 @@ priv fn range_of(text: str, size: u64) -> Option<(u64, u64)> {
 /// connection waits for.
 priv fn settle(mut e: Edge, i: u64) needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock } {
     if e.fds[i] is .None { return }
+    if e.peers[i].mode is .Guest(_) {
+        if std.mem.replace(mut e.peers[i].mode, .Waiting) is .Guest(head) { hand_to_media(mut e, i, head.clone()) }
+        return
+    }
     loop {
         match push(mut e, i) {
             .Failed => {

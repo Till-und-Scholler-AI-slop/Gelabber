@@ -1,0 +1,125 @@
+/// Our own camera and Live, and what of the others' pictures is seen here.
+namespace app.base
+
+/// One picture of a call. We ourselves are the seat 0.
+@derive(Copy, Eq, Show)
+pub struct Shot { seat: u16, source: media.wire.Source }
+
+/// The `href` of a `Stream` that shows it: `12 Live`.
+pub fn Shot.name(s: Shot) -> str { "${s.seat} ${match s.source { .Camera => "Camera", .Live => "Live" }}" }
+
+pub struct Pictures {
+    look: model.Picture.Settings = model.Picture.Settings {}
+    /// The camera that the person chose, by the name the host gave it; empty for the system's.
+    device: str = ""
+    cameras: Vec<CallDevice> = []
+    camera: Own = Own {}
+    live: Own = Own {}
+    /// The Lives that play here, by seat.
+    watched: Vec<u16> = []
+    /// Whose cameras the person does not want to see, in every server.
+    hidden: Vec<model.Id<model.User>> = []
+    /// Pictures that came through, and those that stopped coming.
+    seen: Vec<Shot> = []
+}
+
+/// A camera or Live of ours.
+pub struct Own {
+    /// The host was asked for it and has not answered.
+    opening: bool = false
+    /// What comes out of it now.
+    shot: Option<CallShot> = .None
+    /// The others get it. Before that only we see it.
+    air: bool = false
+    why: Option<CallNo> = .None
+}
+
+pub fn Own.is_on(o: Own) -> bool { o.air && (o.opening || o.shot.is_some()) }
+
+const LOOK: str = "pictures"
+const DEVICE: str = "camera"
+/// More than anybody hides by hand.
+const HIDDEN_MOST: u64 = 256
+
+fn hidden_key(c: Core) -> str { "hidden-cameras-${c.me.n}" }
+
+/// Reads what this device kept.
+pub fn Core.recall_pictures(mut c: Core) {
+    let p = Pictures {}
+    if c.kept(LOOK) is .Some(text) { p.look = ((try std.json.decode<model.Picture.Settings>(text)).ok() ?? model.Picture.Settings {}).tidy() }
+    p.device = c.kept(DEVICE) ?? ""
+    if c.kept(hidden_key(c)) is .Some(text) {
+        for part in text.split(" ") {
+            let n = std.num.parse_i64(part) catch { std.Malformed { .. } => continue, std.Overflow { .. } => continue }
+            p.hidden.push(model.Id<model.User> { n })
+        }
+    }
+    p.camera = std.mem.replace(mut c.calls.pictures.camera, Own {})
+    p.live = std.mem.replace(mut c.calls.pictures.live, Own {})
+    p.watched = std.mem.replace(mut c.calls.pictures.watched, [])
+    p.seen = std.mem.replace(mut c.calls.pictures.seen, [])
+    p.cameras = std.mem.replace(mut c.calls.pictures.cameras, [])
+    c.calls.pictures = move p
+    c.fx.push(.Call(.Look { settings: c.calls.pictures.look }))
+}
+
+/// Changes the picture settings, keeps them and tells the host.
+pub fn Core.set_look(mut c: Core, look: model.Picture.Settings) {
+    if c.calls.pictures.look == look { return }
+    c.calls.pictures.look = look
+    c.save(LOOK, std.json.encode(look))
+    c.fx.push(.Call(.Look { settings: look }))
+}
+
+pub fn Core.set_camera(mut c: Core, device: str) {
+    c.calls.pictures.device = device.clone()
+    c.save(DEVICE, device)
+}
+
+/// Hides somebody's camera, or shows it again. Nobody is told; the media service just stops sending it.
+pub fn Core.hide_camera(mut c: Core, user: model.Id<model.User>, hide: bool) {
+    c.calls.pictures.hidden.retain { u => u != user }
+    if hide { c.calls.pictures.hidden.push(user) }
+    while c.calls.pictures.hidden.len() > HIDDEN_MOST { let _ = c.calls.pictures.hidden.try_remove(0) }
+    c.save(hidden_key(c), std.text.join([("${u.n}") for u in c.calls.pictures.hidden], " "))
+}
+
+pub fn Core.hides(c: Core, user: model.Id<model.User>) -> bool { c.calls.pictures.hidden.contains(user) }
+
+/// Asks the host for the camera as the settings want it, for us alone or for the others too.
+pub fn Core.open_camera(mut c: Core, air: bool) {
+    let p = std.mem.replace(mut c.calls.pictures, Pictures {})
+    p.camera.opening = true
+    p.camera.why = .None
+    p.camera.air = air
+    let want = CallCamera { device: p.device.clone(), lines: p.look.camera_lines, rate: p.look.camera_rate }
+    c.calls.pictures = move p
+    c.fx.push(.Call(.Camera { want: .Some(want), air }))
+}
+
+pub fn Core.close_camera(mut c: Core) {
+    if !(c.calls.pictures.camera.opening || c.calls.pictures.camera.shot.is_some()) { return }
+    c.calls.pictures.camera = Own {}
+    c.fx.push(.Call(.Camera { want: .None, air: false }))
+}
+
+/// Takes what the host tells of pictures.
+fn Pictures.hear(mut p: Pictures, t: CallTold) {
+    match t {
+        .Camera { shows, why } => p.camera = told(p.camera, shows, why)
+        .Live { shows, why } => p.live = told(p.live, shows, why)
+        .Cameras { cameras } => p.cameras = cameras.clone()
+        .Seen { seat, source, on } => {
+            let shot = Shot { seat, source }
+            p.seen.retain { x => x != shot }
+            if on { p.seen.push(shot) }
+        }
+        .Gone { seat } => {
+            p.seen.retain { x => x.seat != seat }
+            p.watched.retain { x => x != seat }
+        }
+        _ => {}
+    }
+}
+
+fn told(o: Own, shows: Option<CallShot>, why: Option<CallNo>) -> Own { Own { opening: false, shot: shows, air: o.air && shows.is_some(), why } }

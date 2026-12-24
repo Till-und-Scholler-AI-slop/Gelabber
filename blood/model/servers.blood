@@ -28,6 +28,9 @@ pub struct Room {
     seen_by: Option<Admits> = .None
     /// Who writes in a text channel or a forum, who speaks in a voice channel.
     used_by: Option<Admits> = .None
+    /// People at once in a voice channel. Zero is no limit.
+    most: i64 = 0
+    quality: Call.Quality = Call.Quality.Standard
 }
 
 @derive(Copy, Eq, Show, std.Json)

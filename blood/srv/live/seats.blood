@@ -1,0 +1,242 @@
+/// Who sits in which call. This is memory only: a call does not outlive the server. The media thread
+/// has the last word about who is there; commands hand out seats and take them back.
+namespace srv.live
+
+/// One device of a person in a call, or on its way there.
+@derive(Eq, Show)
+pub struct Sitting {
+    seat: model.Seat
+    sign_in: model.Id<model.Account.SignIn>
+    rights: model.Call.Rights
+    state: model.Call.State = model.Call.State {}
+    /// When the ticket was handed out.
+    asked_ms: i64
+    /// None until the device has used its ticket.
+    joined_ms: Option<i64> = .None
+    /// When the person last did something, on any of their devices.
+    active_ms: i64
+    speaks: bool = false
+    /// The device was told to go to this channel, and has until then to do it.
+    goes: Option<(model.Id<model.Room>, i64)> = .None
+}
+
+/// How long a device has to follow into another channel before its call ends.
+pub const FOLLOW_MS: i64 = 10_000
+/// A call that everybody lost at the same time goes on when one of them is back so soon.
+priv const CALL_LOST_MS: i64 = 30_000
+
+/// What the media thread has to do.
+@derive(Eq, Show)
+pub enum CallOrder {
+    Change { seat: model.Id<model.Seat>, rights: model.Call.Rights }
+    Remove { seat: model.Id<model.Seat>, why: model.Call.Why }
+}
+
+/// A seat is given or taken only when the command that did it succeeds.
+priv enum SeatChange {
+    Give(Sitting)
+    Limit { seat: model.Id<model.Seat>, rights: model.Call.Rights }
+    /// `by_us` is false when the media thread itself said that the seat is empty.
+    Take { seat: model.Id<model.Seat>, why: model.Call.Why, by_us: bool }
+    Go { seat: model.Id<model.Seat>, room: model.Id<model.Room>, until_ms: i64 }
+    Status { room: model.Id<model.Room>, text: str }
+}
+
+@derive(Eq, Show)
+priv struct Running {
+    since_ms: i64
+    status: str = ""
+    /// Nobody is there since then, because the last connection broke.
+    lost_ms: Option<i64> = .None
+}
+
+pub struct Seats {
+    priv all: Map<model.Id<model.Seat>, Sitting> = Map.new()
+    /// The rooms with a call.
+    priv running: Map<model.Id<model.Room>, Running> = Map.new()
+    priv changes: Vec<SeatChange> = []
+    priv orders: Vec<CallOrder> = []
+    /// None while no media thread runs.
+    door: Option<media.wire.Door> = .None
+}
+
+pub fn World.take_call_orders(mut w: World) -> Vec<CallOrder> { std.mem.replace(mut w.seats.orders, []) }
+
+priv fn Seats.is_ending(s: Seats, id: model.Id<model.Seat>) -> bool { s.changes.any { c => c is .Take { seat, .. } && seat == id } }
+
+/// The seats that are taken or promised.
+pub fn World.sittings(w: World) -> Vec<Sitting> {
+    let out: Vec<Sitting> = []
+    for s in w.seats.all.values_view() { if !w.seats.is_ending(s.seat.id) { out.push(s.clone()) } }
+    out
+}
+
+pub fn World.sitting(w: World, seat: model.Id<model.Seat>) -> Option<Sitting> {
+    if w.seats.is_ending(seat) { return .None }
+    w.seats.all.get_cloned(seat)
+}
+
+pub fn World.sittings_of(w: World, user: model.Id<model.User>) -> Vec<Sitting> { [s.clone() for s in w.sittings() if s.seat.user == user] }
+pub fn World.sittings_in(w: World, room: model.Id<model.Room>) -> Vec<Sitting> { [s.clone() for s in w.sittings() if s.seat.room == room] }
+
+/// How many people are in a call, each counted once however many devices they have there.
+pub fn World.people_in(w: World, room: model.Id<model.Room>) -> Set<model.Id<model.User>> {
+    let out: Set<model.Id<model.User>> = Set.new()
+    for s in w.sittings_in(room) { let _ = out.insert(s.seat.user) }
+    out
+}
+
+/// The running call of a room, as it is told to people who see the room.
+pub fn World.call_in(w: World, room: model.Id<model.Room>) -> Option<model.Call> {
+    let .Some(run) = w.seats.running.get_view(room) else { return .None }
+    let sitters: Vec<model.Call.Sitter> = [model.Call.Sitter { seat: s.seat.clone(), state: s.state } for s in w.sittings_in(room) if s.joined_ms.is_some()]
+    if sitters.is_empty() { .None } else { .Some(model.Call { room, since_ms: run.since_ms, status: w.seats.status_of(room) ?? run.status.clone(), sitters }) }
+}
+
+pub fn World.calls(w: World) -> Vec<model.Call> {
+    let out: Vec<model.Call> = []
+    for room in w.seats.running.keys_view() { if w.call_in(room) is .Some(c) { out.push(c) } }
+    out
+}
+
+/// Promises a seat. It is empty for everybody else until the device comes.
+pub fn World.give_seat(mut w: World, move s: Sitting) { w.seats.changes.push(.Give(move s)) }
+
+/// Takes a seat back, also one that nobody sits on yet.
+pub fn World.take_seat(mut w: World, seat: model.Id<model.Seat>, why: model.Call.Why) {
+    let .Some(s) = w.sitting(seat) else { return }
+    if s.joined_ms.is_some() { w.tell(.Room(s.seat.room), .Call(.Rose { seat: s.seat.clone(), why })) }
+    w.seats.changes.push(.Take { seat, why, by_us: true })
+}
+
+/// Sends the device to another channel. It keeps its seat until it has one there.
+pub fn World.send_seat(mut w: World, s: Sitting, room: model.Id<model.Room>, why: model.Call.Sent, now_ms: i64) {
+    w.tell(.User(s.seat.user), .Call(.Go { seat: s.seat.id, room, why }))
+    w.seats.changes.push(.Go { seat: s.seat.id, room, until_ms: now_ms + FOLLOW_MS })
+}
+
+/// What the people in a call write about it. It ends with the call.
+pub fn World.set_call_status(mut w: World, room: model.Id<model.Room>, text: str) {
+    w.seats.changes.push(.Status { room, text: text.clone() })
+    if w.call_in(room) is .Some(c) { w.tell(.Room(room), .Call(.Now(c))) }
+}
+
+/// The status that the command which runs has just set.
+priv fn Seats.status_of(s: Seats, room: model.Id<model.Room>) -> Option<str> {
+    let out: Option<str> = .None
+    for c in s.changes { if c is .Status { room: r, text } && r == room { out = .Some(text.clone()) } }
+    out
+}
+
+/// This person did something, so they are not away.
+pub fn World.note_awake(mut w: World, user: model.Id<model.User>, now_ms: i64) {
+    for s in w.sittings_of(user) { let _ = w.seats.all.modify(s.seat.id) { mut s => s.active_ms = now_ms } }
+}
+
+/// The rights of everybody in a call again, after something changed that they may hang on, and as
+/// time passes. Whoever may no longer sit there is cut from the call.
+pub fn World.review_seats(mut w: World, now_ms: i64) {
+    if w.seats.all.is_empty() { return }
+    for s in w.sittings() {
+        match (try seat_rights(w, s.seat.user, s.seat.room, now_ms)) {
+            .Err(_) => w.take_seat(s.seat.id, .Removed)
+            .Ok(rights) => if rights != s.rights { w.seats.changes.push(.Limit { seat: s.seat.id, rights }) }
+        }
+    }
+}
+
+/// What the media thread told. Runs inside `World.act`.
+pub fn World.call_news(mut w: World, n: model.Call.News, now_ms: i64) {
+    match n {
+        .Joined(seat) => {
+            let .Some(s) = w.sitting(seat.id) else {
+                // Taken back while the device was on its way in.
+                w.seats.changes.push(.Take { seat: seat.id, why: .Removed, by_us: true })
+                return
+            }
+            let runs = w.call_in(seat.room).is_some()
+            if s.joined_ms is .None { let _ = w.seats.all.modify(seat.id) { mut s => s.joined_ms = .Some(now_ms) } }
+            if runs {
+                w.tell(.Room(seat.room), .Call(.Sits(model.Call.Sitter { seat: seat.clone(), state: s.state })))
+            } else {
+                let back = w.seats.running.lookup(seat.room) is .Some(r) && r.lost_ms is .Some(at) && now_ms - at <= CALL_LOST_MS
+                if back { let _ = w.seats.running.modify(seat.room) { mut r => r.lost_ms = .None } } else { w.seats.running.insert(seat.room, Running { since_ms: now_ms }) }
+                if w.call_in(seat.room) is .Some(c) { w.tell(.Room(seat.room), .Call(.Now(c))) }
+            }
+        }
+        .Left { seat, why } => {
+            if w.sitting(seat.id) is .None { return }
+            w.tell(.Room(seat.room), .Call(.Rose { seat: seat.clone(), why }))
+            w.seats.changes.push(.Take { seat: seat.id, why, by_us: false })
+        }
+        .Changed { seat, now } => {
+            if w.sitting(seat.id) is .None { return }
+            let _ = w.seats.all.modify(seat.id) { mut s =>
+                s.state = now
+            }
+            w.note_awake(seat.user, now_ms)
+            w.tell(.Room(seat.room), .Call(.Sits(model.Call.Sitter { seat: seat.clone(), state: now })))
+        }
+        .Speaks { seat, on } => {
+            let _ = w.seats.all.modify(seat.id) { mut s => s.speaks = on }
+            w.note_awake(seat.user, now_ms)
+        }
+    }
+}
+
+/// Drops promises that nobody took up, ends the calls of devices that did not follow, and forgets
+/// calls that nobody came back to.
+pub fn World.tidy_seats(mut w: World, now_ms: i64) {
+    for s in w.sittings() {
+        if s.joined_ms is .None && now_ms > s.asked_ms + model.CALL_TICKET_LASTS_MS.to_i64() {
+            w.seats.changes.push(.Take { seat: s.seat.id, why: .Lost, by_us: false })
+        } else if s.goes is .Some((_, until)) && now_ms > until { w.take_seat(s.seat.id, .Removed) }
+    }
+    w.seats.running.retain { _, r => r.lost_ms is .None || (r.lost_ms ?? 0) + CALL_LOST_MS >= now_ms }
+}
+
+/// Sends whoever did nothing for long to the channel for it.
+pub fn World.send_idle(mut w: World, now_ms: i64) {
+    for s in w.sittings() {
+        if s.joined_ms is .None || s.goes is .Some(_) || s.speaks || s.state.camera || s.state.live { continue }
+        let .Some(r) = w.rooms.get_view(s.seat.room) else { continue }
+        let .Some(server) = r.server else { continue }
+        let .Some(c) = w.servers.get_view(server) else { continue }
+        let .Some(away) = c.board.away else { continue }
+        if away.room == s.seat.room || now_ms - s.active_ms < away.after_min * MINUTE_MS { continue }
+        if (try seat_rights(w, s.seat.user, away.room, now_ms)).is_ok() { w.send_seat(s, away.room, .Away { min: away.after_min }, now_ms) }
+    }
+}
+
+/// Carries out what the command that just succeeded decided about seats.
+priv fn settle_seats(mut w: World, now_ms: i64) {
+    let emptied: Vec<(model.Id<model.Room>, bool)> = []
+    for c in move std.mem.replace(mut w.seats.changes, []) {
+        match move c {
+            .Give(s) => w.seats.all.insert(s.seat.id, move s)
+            .Limit { seat, rights } => {
+                let _ = w.seats.all.modify(seat) { mut s => s.rights = rights }
+                w.seats.orders.push(.Change { seat, rights })
+            }
+            .Go { seat, room, until_ms } => { let _ = w.seats.all.modify(seat) { mut s => s.goes = .Some((room, until_ms)) } }
+            .Status { room, text } => { let _ = w.seats.running.modify(room) { mut r => r.status = text.clone() } }
+            .Take { seat, why, by_us } => {
+                if by_us { w.seats.orders.push(.Remove { seat, why }) }
+                let .Some(gone) = w.seats.all.remove(seat) else { continue }
+                if gone.joined_ms.is_some() { emptied.push((gone.seat.room, why == .Lost)) }
+            }
+        }
+    }
+    for (room, lost) in emptied {
+        let waits = lost
+        let taken = false
+        for s in w.seats.all.values_view() {
+            if s.seat.room != room { continue }
+            // The last one goes on with the call on another device.
+            waits = true
+            if s.joined_ms.is_some() { taken = true }
+        }
+        if taken { continue }
+        if waits { let _ = w.seats.running.modify(room) { mut r => r.lost_ms = .Some(now_ms) } } else { let _ = w.seats.running.remove(room) }
+    }
+}
