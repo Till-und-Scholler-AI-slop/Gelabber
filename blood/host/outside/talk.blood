@@ -16,6 +16,8 @@ pub enum Ask {
     Notices
     Show { banner: app.base.Banner, face: Option<host.system.Icon> }
     Hide { tag: str }
+    /// The call for the media controls.
+    Card(Option<app.base.CallCard>)
     /// Keeps the screen on, or lets it go dark.
     Light { on: bool, reason: str }
 }
@@ -62,6 +64,7 @@ struct Talk {
     /// Which of the settings for less motion ask for it.
     stills: [bool; 3] = [false, false, false]
     stands: Vec<Stands> = []
+    card: Option<app.base.CallCard> = .None
     /// The screen has to stay on: by a request to the portal, or by the number the desktop gave.
     lit: bool = false
     light: str = ""
@@ -161,6 +164,14 @@ fn Talk.ask(mut t: Talk, move a: Ask) {
             for s in t.stands.clone() { if tag.is_empty() || s.tag == tag { let _ = t.say(host.dbus.call(NOTICES, NOTICES_AT, NOTICES, "CloseNotification", [.U32(s.id)])) } }
             t.stands.retain { s => !tag.is_empty() && s.tag != tag }
         }
+        .Card(card) => {
+            let name = player_name(t.flatpak)
+            if t.card.is_none() && card.is_some() { let _ = t.say(host.dbus.call(host.dbus.BUS, BUS_AT, host.dbus.BUS, "RequestName", [text(name), .U32(0)])) }
+            t.card = move card
+            let _ = t.say(player_changed(t.card))
+            // Panels show a player for as long as somebody has its name.
+            if t.card.is_none() { let _ = t.say(host.dbus.call(host.dbus.BUS, BUS_AT, host.dbus.BUS, "ReleaseName", [text(name)])) }
+        }
         .Reveal { path } => t.await(host.dbus.call("org.freedesktop.FileManager1", "/org/freedesktop/FileManager1", "org.freedesktop.FileManager1", "ShowItems", [.List { of: "s", items: [text(uri_of(path))] }, text("")]), .Folder { path: path.clone() })
         .AutoStart { on, reason } => t.request("org.freedesktop.portal.Background", "RequestBackground", [text("")], [("reason", text(reason)), ("autostart", .Bool(on)), ("commandline", .List { of: "s", items: [text(host.system.ID), text(host.system.BY_SYSTEM)] }), ("dbus-activatable", .Bool(false))], .Start)
     }
@@ -227,6 +238,11 @@ fn Talk.bound(t: Talk, list: Vec<host.dbus.Value>) -> host.system.Sign {
 
 fn Talk.hear(mut t: Talk, m: host.dbus.Message) {
     match m.kind {
+        .Call if m.path == PLAYER_AT => {
+            let (answer, act) = player_hears(t.card, t.flatpak, m)
+            if answer is .Some(a) { let _ = t.say(a.clone()) }
+            if act is .Some(x) { t.signs.push(.Media { act: x }) }
+        }
         .Call => {
             let (answer, sign) = t.panel.hear(m)
             if answer is .Some(a) { let _ = t.say(a.clone()) }

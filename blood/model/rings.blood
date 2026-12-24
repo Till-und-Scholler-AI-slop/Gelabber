@@ -1,0 +1,48 @@
+/// Ringing: a call in a conversation rings everybody else there, and in a voice channel somebody rings one
+/// other member.
+namespace model
+
+/// So long a call in a conversation rings.
+pub const RING_MS: i64 = 30_000
+/// So long the word stays on the screen that somebody is wanted in a voice channel.
+pub const RING_CARD_MS: i64 = 120_000
+/// So long it can still be answered, because a push may be read much later.
+pub const RING_ANSWER_MS: i64 = 3_600_000
+/// One caller rings the same person once in this long.
+pub const RING_EVERY_MS: i64 = 120_000
+
+/// `by` wants this person in the call of `room`.
+@derive(Eq, Show, std.Json)
+pub struct Call.Ring { room: Id<Room>, by: Id<User>, at_ms: i64 }
+
+/// How it goes with somebody whom a call rings, as far as the caller may know.
+@derive(Copy, Eq, Show, std.Json)
+pub enum Call.Heard {
+    Rings
+    Silent
+    Declined
+    /// The caller rang them a moment ago, so this time nothing rings.
+    TooSoon
+}
+
+@derive(Eq, Show, std.Json)
+pub struct Call.Callee { user: Id<User>, now: Call.Heard }
+
+/// Whom the call that this person began in `room` rings. Whoever came is not in it any more.
+@derive(Eq, Show, std.Json)
+pub struct Call.Calling { room: Id<Room>, people: Vec<Call.Callee> = [] }
+
+/// Somebody who can be rung into a voice channel, now or after `wait_ms`.
+@derive(Eq, Show, std.Json)
+pub struct Call.Reach { user: Id<User>, wait_ms: i64 = 0 }
+
+/// What has to be true for a join. Without it, somebody who comes a moment too late into a conversation would
+/// begin a call there that nobody asked for.
+@derive(Copy, Eq, Show, std.Json)
+pub enum Call.When {
+    Always
+    /// A call runs there. Nothing is asked of a voice channel.
+    Runs
+    /// The person was rung into it and has not answered.
+    Rung
+}

@@ -1,0 +1,320 @@
+namespace app.play
+
+fn begin_phone() -> app.base.Begin { app.base.Begin { width: 390, coarse: true, ..begin_wide() } }
+
+/// The notices of the system that stand there now: their tags and addresses.
+fn notices_of(p: Play) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    for x in p.fake.done {
+        if x is .Show(n) { out.push((n.tag.clone(), n.path.clone())) }
+        if x is .Hide { tag } { out.retain { y => y.0 != tag } }
+    }
+    out
+}
+
+fn last_join(p: Play) -> Option<model.Call.Command> {
+    let out: Option<model.Call.Command> = .None
+    for x in p.fake.asked { if x is .Call(c) && c is .Join { .. } { out = .Some(c.clone()) } }
+    out
+}
+
+/// Somebody calls the client's person in their conversation.
+fn called(mut p: Play, by: model.Id<model.User>, room: model.Id<model.Room>) {
+    p.fake.sit(by, room, model.Call.State {})
+    p.fake.ring(by, room)
+    p.settle()
+}
+
+test "VOX-209 VOX-210 a call in a conversation shows its card on every page, sounds every six seconds and is taken with one press" {
+    for begin in [begin_wide(), begin_phone()] {
+        let s = sample()
+        let talk = s.fake.add_talk(s.mira, .None)
+        let p = Play.start(move s.fake, begin)
+        called(mut p, s.mira, talk)
+        assert p.says("Mira Lang ruft an") && p.has("Annehmen") && p.has("Ablehnen") && chimes(p) == 1
+        p.wait(6_000)
+        assert chimes(p) == 2
+        p.press("Annehmen")
+        assert joins(p) == 1 && !p.has("Annehmen") && p.app.s.core.room == .Some(talk)
+        assert last_join(p) is .Some(.Join { when: .Rung, .. })
+        let heard = chimes(p)
+        p.wait(12_000)
+        assert chimes(p) == heard
+    }
+}
+
+test "VOX-210 a call that is declined, taken elsewhere or over stops here, and it stops by itself" {
+    for how in 0..4 {
+        let s = sample()
+        let talk = s.fake.add_talk(s.mira, .None)
+        let p = Play.start(move s.fake, begin_wide())
+        called(mut p, s.mira, talk)
+        if how == 0 { p.press("Ablehnen") }
+        if how == 1 || how == 2 {
+            p.fake.ring_over(talk)
+            p.settle()
+        }
+        if how == 3 { p.wait(30_000) }
+        assert !p.has("Annehmen") && joins(p) == 0
+        assert p.fake.asked.any({ x => x is .Call(.Decline { .. }) }) == (how == 0)
+    }
+}
+
+test "VOX-210 without the window in front the system says who calls, and its notice takes the call" {
+    let s = sample()
+    let talk = s.fake.add_talk(s.mira, .None)
+    let p = Play.start(move s.fake, begin_telling())
+    p.tell(.Front { front: false })
+    called(mut p, s.mira, talk)
+    assert notices_of(p) == [("ring.${talk.n}", "/d/${talk.n}?answer=1")]
+    p.tell(.Front { front: true })
+    p.tell(.Visit { path: "/d/${talk.n}?answer=1" })
+    assert joins(p) == 1 && notices_of(p).is_empty()
+    assert p.app.s.core.address() == "/d/${talk.n}"
+}
+
+test "VOX-210 a push that opens the page takes the call, and a call that is over is not begun anew" {
+    for over in [false, true] {
+        let s = sample()
+        let talk = s.fake.add_talk(s.mira, .None)
+        s.fake.sit(s.mira, talk, model.Call.State {})
+        s.fake.ring(s.mira, talk)
+        if over { s.fake.ring_over(talk) }
+        let begin = begin_wide()
+        begin.path = "/d/${talk.n}?answer=1"
+        let p = Play.start(move s.fake, begin)
+        assert joins(p) == (if over { 0 } else { 1 }) && p.says("Dieser Anruf ist schon vorbei.") == over
+    }
+}
+
+test "VOX-205 a push for a voice channel leads into its call, and only onto its page when the server knows the ring no more" {
+    for over in [false, true] {
+        let s = sample()
+        s.fake.sit(s.mira, s.lounge, model.Call.State {})
+        s.fake.ring(s.mira, s.lounge)
+        if over { s.fake.ring_over(s.lounge) }
+        let begin = begin_wide()
+        begin.path = "/s/${s.sofa.n}/c/${s.lounge.n}?answer=1"
+        let p = Play.start(move s.fake, begin)
+        assert p.app.s.core.room == .Some(s.lounge) && joins(p) == (if over { 0 } else { 1 })
+        assert p.has("Verlassen") != over && p.says("Dieser Anruf ist schon vorbei.") == over
+    }
+}
+
+test "VOX-212 the call of a conversation goes on for whoever stays, and is gone from the screen with its last person" {
+    let s = sample()
+    let talk = s.fake.add_talk(s.mira, .None)
+    let p = Play.start(move s.fake, begin_wide())
+    p.visit(.Talk(talk))
+    p.press("Anrufen")
+    p.fake.sit(s.mira, talk, model.Call.State {})
+    p.settle()
+    p.press("Verlassen")
+    assert p.says("Anruf · 1 Person") && p.has("Beitreten")
+    p.press("Beitreten")
+    p.fake.stand_up(s.mira, talk)
+    p.settle()
+    assert p.has("Verlassen")
+    p.press("Verlassen")
+    assert !p.says("Anruf · ") && !p.has("Beitreten") && p.has("Anrufen")
+}
+
+test "on a phone the header of a conversation gives its room to the call while it runs" {
+    let s = sample()
+    let talk = s.fake.add_talk(s.mira, .None)
+    let p = Play.start(move s.fake, begin_phone())
+    p.visit(.Talk(talk))
+    assert p.has("Nachrichten suchen")
+    p.press("Anrufen")
+    assert !p.has("Nachrichten suchen") && p.has("Ansicht")
+    p.press("Verlassen")
+    assert p.has("Nachrichten suchen")
+}
+
+test "VOX-202 on a phone the people for a voice channel are fetched from its menu" {
+    let s = sample()
+    let lounge = s.lounge
+    let begin = begin_phone()
+    begin.path = "/s/${s.sofa.n}/c/${lounge.n}"
+    let p = Play.start(move s.fake, begin)
+    p.press("Beitreten")
+    assert !p.has("Leute holen")
+    p.press("Ansicht")
+    p.press("Leute holen")
+    p.press("Mira Lang")
+    p.press("Klingeln")
+    assert p.says("Es klingelt bei 1 Person.")
+}
+
+test "VOX-214 whoever blocks the other one of a call is out of it, says so, and can call no more" {
+    let s = sample()
+    let talk = s.fake.add_talk(s.mira, .None)
+    let p = Play.start(move s.fake, begin_wide())
+    p.visit(.Talk(talk))
+    p.press("Anrufen")
+    p.fake.sit(s.mira, talk, model.Call.State {})
+    p.settle()
+    p.app.s.core.ask(.People(.Block { user: s.mira }))
+    p.settle()
+    assert !p.has("Verlassen") && p.app.s.core.calls.here.is_none() && p.says("Du darfst in diesem Anruf nicht mehr sein.")
+    assert !p.has("Erneut anrufen")
+}
+
+test "a link that somebody presses in the app takes no call" {
+    let s = sample()
+    let talk = s.fake.add_talk(s.mira, .None)
+    let p = Play.start(move s.fake, begin_wide())
+    called(mut p, s.mira, talk)
+    p.tell(.Follow { href: "/d/${talk.n}?answer=1" })
+    assert joins(p) == 0 && p.has("Annehmen")
+}
+
+test "VOX-211 the caller sees who is rung, who does not answer and who said no" {
+    let s = sample()
+    let group = s.fake.add_group("Garten", [s.mira, s.till])
+    let p = Play.start(move s.fake, begin_wide())
+    p.visit(.Talk(group))
+    p.press("Anrufen")
+    assert last_join(p) is .Some(.Join { when: .Always, .. })
+    assert p.says("Mira Lang: Klingelt")
+    p.fake.answers(s.mira, group, .Some(.Declined))
+    p.settle()
+    assert p.says("Mira Lang: Abgelehnt")
+    p.fake.answers(s.mira, group, .Some(.Silent))
+    p.settle()
+    assert p.says("Mira Lang: Keine Antwort")
+    p.fake.answers(s.mira, group, .Some(.TooSoon))
+    p.settle()
+    assert p.says("Mira Lang: Gerade erst angerufen")
+    p.fake.answers(s.mira, group, .None)
+    p.settle()
+    assert !p.says("Mira Lang: Gerade erst angerufen") && p.fake.calls[0].sitters.len() == 2
+}
+
+test "VOX-217 a call in a conversation shows above its messages who is in it, and joining it begins no other" {
+    for begin in [begin_wide(), begin_phone()] {
+        let s = sample()
+        let group = s.fake.add_group("Garten", [s.mira, s.till])
+        s.fake.sit(s.mira, group, model.Call.State {})
+        let p = Play.start(move s.fake, begin)
+        p.visit(.Talk(group))
+        assert p.says("Mira Lang") && p.has("Beitreten") && !p.has("Anrufen")
+        p.press("Beitreten")
+        assert last_join(p) is .Some(.Join { when: .Runs, .. })
+        // The messages stay beside the stage, and nothing of a voice channel is there.
+        assert p.has("Nachricht an Garten") && p.has("Verlassen") && !p.has("Leute holen") && !p.has("Kanalstatus festlegen")
+        p.press("Verlassen")
+        assert p.has("Beitreten") && p.has("Nachricht an Garten")
+    }
+}
+
+test "VOX-215 changing between the call of a conversation and another one asks first and names the one that ends" {
+    let s = sample()
+    let talk = s.fake.add_talk(s.mira, .None)
+    let p = Play.start(move s.fake, begin_wide())
+    p.press("Wohnzimmer")
+    p.press("Beitreten")
+    called(mut p, s.mira, talk)
+    p.press("Annehmen")
+    assert joins(p) == 1 && p.says("Anruf wechseln?") && p.says("Du verlässt dann „Wohnzimmer“.")
+    p.press("Abbrechen")
+    assert joins(p) == 1 && p.fake.calls.any { x => x.room == s.lounge }
+    p.press("Beitreten")
+    p.press("Wechseln")
+    assert joins(p) == 2 && !p.fake.calls.any({ x => x.room == s.lounge })
+    p.visit(.Room { server: s.sofa, room: s.kitchen })
+    p.press("Beitreten")
+    assert joins(p) == 2 && p.says("Du verlässt dann „Mira Lang“.")
+    p.press("Wechseln")
+    assert joins(p) == 3
+}
+
+test "VOX-006 a blocked person in the channel is named first, once until the page is closed" {
+    let s = sample()
+    s.fake.social.blocks.push(model.Blocked { user: s.mira, since_ms: 1 })
+    s.fake.sit(s.mira, s.lounge, model.Call.State {})
+    let p = Play.start(move s.fake, begin_wide())
+    p.press("Wohnzimmer")
+    p.press("Beitreten")
+    assert joins(p) == 0 && p.says("Ihr werdet euch gegenseitig hören.")
+    p.press("Abbrechen")
+    assert joins(p) == 0 && !p.says("Ihr werdet euch gegenseitig hören.")
+    p.press("Beitreten")
+    p.press("Trotzdem beitreten")
+    assert joins(p) == 1
+    p.press("Verlassen")
+    p.press("Beitreten")
+    assert joins(p) == 2
+}
+
+test "VOX-202 VOX-206 whoever rang somebody reads that it rings, also when it does not, and can do it again after two minutes" {
+    let s = sample()
+    let p = Play.start(move s.fake, begin_wide())
+    p.press("Wohnzimmer")
+    p.press("Beitreten")
+    p.press("Leute holen")
+    p.press("Mira Lang")
+    p.press("Klingeln")
+    assert p.says("Es klingelt bei 1 Person.")
+    p.press("Leute holen")
+    p.press_disabled("Mira Lang")
+    assert p.says("Gerade erst geholt, wieder in 2:00")
+    p.wait(60_000)
+    assert p.says("Gerade erst geholt, wieder in 1:00")
+    p.wait(60_000)
+    assert !p.says("Gerade erst geholt")
+    p.press("Mira Lang")
+    p.press("Klingeln")
+    assert p.fake.rang.len() == 2
+}
+
+test "VOX-204 somebody who is wanted in a voice channel joins with one press or puts it off, and hears it once" {
+    for later in [false, true] {
+        let s = sample()
+        let p = Play.start(move s.fake, begin_wide())
+        p.fake.ring(s.mira, s.lounge)
+        p.settle()
+        assert p.says("Mira Lang holt dich in einen Anruf") && p.says("Sofa") && chimes(p) == 1
+        p.wait(20_000)
+        assert chimes(p) == 1 && p.has("Später")
+        if later {
+            p.press("Später")
+            assert joins(p) == 0 && p.fake.asked.any { x => x is .Call(.Decline { .. }) }
+        } else {
+            p.press("Beitreten")
+            assert joins(p) == 1 && p.fake.calls[0].room == s.lounge
+        }
+        assert !p.has("Später")
+    }
+}
+
+test "VOX-204 the card goes after two minutes, and under do not disturb it comes without a sound" {
+    let s = sample()
+    s.fake.social.mine.mode = .Busy
+    let p = Play.start(move s.fake, begin_wide())
+    p.fake.ring(s.mira, s.lounge)
+    p.settle()
+    assert p.has("Später") && chimes(p) == 0
+    p.wait(119_000)
+    assert p.has("Später")
+    p.wait(1_000)
+    assert !p.has("Später")
+}
+
+test "VOX-202 VOX-203 VOX-207 whoever sits in a voice channel picks members there and rings them, or takes an invite link" {
+    let s = sample()
+    let p = Play.start(move s.fake, begin_wide())
+    p.press("Wohnzimmer")
+    assert !p.has("Leute holen")
+    p.press("Beitreten")
+    p.press("Leute holen")
+    assert p.has("Mira Lang")
+    p.press("Mira Lang")
+    p.press("Klingeln")
+    let rung = [x.clone() for x in p.fake.asked if x is .Call(.Ring { .. })]
+    assert rung == [model.Command.Call(.Ring { room: s.lounge, user: s.mira })]
+    assert p.says("Es klingelt bei 1 Person.") && !p.has("Klingeln")
+    p.press("Leute holen")
+    p.press("Einladungslink erstellen")
+    assert !p.has("Klingeln") && p.fake.asked.any { x => x is .Invite(.Make { .. }) }
+}

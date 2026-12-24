@@ -37,11 +37,35 @@ priv fn in_voice(mut w: srv.live.World, id: model.Id<model.Room>, by: model.Id<m
     }
 }
 
+/// Somebody wants this person in a call. The push is kept no longer than it would ring.
+priv fn rings(mut w: srv.live.World, id: model.Id<model.Room>, by: model.Id<model.User>, to: model.Id<model.User>) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let .Some(room) = w.rooms.get_cloned(id) else { return }
+    // Whoever sits in a call of the server has the app open.
+    if !w.pushes.users.contains(to) || w.is_busy(to) || !w.rings_for(id, to) || room.server is .Some(server) && sits_on(w, to, server) { return }
+    if w.windows(to).any({ x => x.front }) || !w.has_push_room(.Direct) { return }
+    let s = srv.notify.settings_of(to, room.server)?
+    let rule = s.rule(room, srv.live.now_ms())
+    if rule.muted_ms > 0 || rule.direct && rule.level is .Nothing { return }
+    let name = name_in(w, by, room.server)
+    let tag = "ring.${id.n}"
+    let keep_s = (if rule.direct { model.RING_MS } else { model.RING_CARD_MS }) / 1000
+    for t in targets(w, to)? {
+        if !kinds_of(t.kinds).contains(.Voice) { continue }
+        let l = model.Language.read(t.language)
+        let title = if rule.direct { lang.notify.calls_you(l, name) } else { lang.notify.wants_you(l, name) }
+        let body = if s.prefs.hide { "" } else if rule.direct { room.name.clone() } else { lang.notify.rung_into(l, room.name) }
+        put(mut w, t, .Show { tag: tag.clone(), title, body, language: l, path: "${path_of(room)}?answer=1", picture: if s.prefs.hide { "" } else { picture_of(w, by) } }, About { class: .Direct, number: id.n, keep_s })
+        w.pushes.rang.retain { r => r.tag != tag || r.device != t.id }
+        w.pushes.rang.push(srv.live.Rang { room: id, live: .None, rings: true, tag: tag.clone(), user: to, device: t.id })
+    }
+}
+
 priv fn sits_on(w: srv.live.World, user: model.Id<model.User>, server: model.Id<model.Server>) -> bool {
     w.sittings_of(user).any { s => w.rooms.get_view(s.seat.room) is .Some(r) && r.server == .Some(server) }
 }
 
 priv fn goes_on(w: srv.live.World, r: srv.live.Rang) -> bool {
+    if r.rings { return w.rings_for(r.room, r.user) }
     match r.live {
         .Some(by) => w.sittings_of(by).any { s => s.state.live && s.seat.room == r.room }
         .None => w.call_in(r.room).is_some()

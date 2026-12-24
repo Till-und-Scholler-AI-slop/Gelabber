@@ -30,14 +30,14 @@ pub fn draw_section(s: State, c: app.base.Core, key: str, mut b: view.Build<Msg>
         turn(PREVIEW, true, lang.notify.PREVIEW, c.t(lang.notify.PREVIEW_HINT), c, mut b)
         banners(c, mut b)
         draw_push(s, c, mut b)
-        turn(SOUND, true, lang.notify.SOUND, c.t(if c.coarse { lang.notify.SOUND_PHONE } else { lang.notify.SOUND_HINT }), c, mut b)
+        turn(app.base.SOUND, true, lang.notify.SOUND, c.t(if c.coarse { lang.notify.SOUND_PHONE } else { lang.notify.SOUND_HINT }), c, mut b)
         if c.hushed { b.words(.Status, "field-hint", c.t(lang.notify.HUSHED)) }
         b.enter(view.Node { kind: .Row, look: "choices" })
         kit.button(mut b, kit.Button { label: c.t(lang.notify.LISTEN), icon: "voice-room", small: true }, Msg.Listen)
         b.leave()
         turn(SOUND_OPEN, false, lang.notify.SOUND_OPEN, c.t(lang.notify.SOUND_OPEN_HINT), c, mut b)
     }
-    if banners_on(c) || push_on(c) {
+    if c.shows_banners() || push_on(c) {
         kit.group(mut b, kit.Group { title: c.t(lang.notify.KINDS) }) { mut b =>
             for k in model.NOTIFY_KINDS { turn(kind_key(k), true, lang.notify.kind(k), "", c, mut b) }
         }
@@ -84,5 +84,5 @@ fn banners(c: app.base.Core, mut b: view.Build<Msg>) {
         .No => .Some(if c.desk.is_some() { lang.notify.MAY_NOT_DESK } else { lang.notify.MAY_NOT })
     }
     let can = c.may is .Yes | .Ask
-    kit.switch(mut b, kit.Switch { label: c.t(lang.notify.BANNERS), hint: match hint { .Some(h) => c.t(h), .None => "" }, on: banners_on(c), saved: c.is_done(BANNERS), flags: if can { 0 } else { view.DISABLED } }, Msg.Banners)
+    kit.switch(mut b, kit.Switch { label: c.t(lang.notify.BANNERS), hint: match hint { .Some(h) => c.t(h), .None => "" }, on: c.shows_banners(), saved: c.is_done(app.base.BANNERS), flags: if can { 0 } else { view.DISABLED } }, Msg.Banners)
 }

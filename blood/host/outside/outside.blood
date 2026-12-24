@@ -33,6 +33,7 @@ pub shareable extern service Native {
     priv fn notice(lines: [u8], rgba: [u8], size: u32) = "gab_desk_notice"
     priv fn unnotice(name: [u8]) = "gab_desk_unnotice"
     priv fn ask_notices() = "gab_desk_ask_notices"
+    priv fn call(lines: [u8]) = "gab_desk_call"
     priv fn emoji(text: [u8], size: u32, mut out: [u8]) -> u32 = "gab_desk_emoji"
 }
 
@@ -136,6 +137,7 @@ pub layer Live(system: app.base.System): host.system.Outside needs { Native } {
     }
     fn hide(tag: str) { Native.unnotice(std.bytes.of_str(tag).view_of()) }
     fn ask_notices() { Native.ask_notices() }
+    fn name_call(card: Option<app.base.CallCard>) { Native.call(std.bytes.of_str(call_lines(card)).view_of()) }
     fn emoji(text: str, px: u32) -> Option<Vec<u8>> { draw_emoji(text, px) }
     fn choose(title: str, save_as: str) -> bool { false }
     fn look(path: str) -> bool { false }
@@ -176,6 +178,7 @@ fn sign(kind: u32, text: str) -> Option<host.system.Sign> {
         7 => .Some(.TrayHere)
         8 => .Some(.Notices { may: match text { "1" => .Yes, "2" => .Ask, "3" => .Blocked, _ => .No } })
         9 => .Some(.Notice { path: text.clone() })
+        10 => match text { "mute" => .Some(.Media { act: .Mute }), "leave" => .Some(.Media { act: .Leave }), _ => .None }
         _ => .None
     }
 }
@@ -207,6 +210,9 @@ fn one_line(s: str) -> str { s.replace("\n", " ") }
 /// Its name, the address behind it, whether it makes no sound, its title and its text.
 fn notice_lines(b: app.base.Banner) -> str { std.text.join([one_line(b.tag), one_line(b.path), if b.quiet { "1" } else { "0" }, one_line(b.title), one_line(b.text)], "\n") }
 
+/// Its name, its place, and whether we are muted. Nothing when there is no call.
+fn call_lines(card: Option<app.base.CallCard>) -> str { if card is .Some(c) { std.text.join([one_line(c.title), one_line(c.place), if c.muted { "1" } else { "0" }], "\n") } else { "" } }
+
 fn key_lines(system: app.base.System, keys: Vec<app.base.Hotkey>) -> str {
     let out = ""
     for k in keys {
@@ -223,6 +229,7 @@ test "what comes from the system is read, and nonsense is skipped" {
     assert sign(5, "0\tptt") == .Some(.Hotkey { act: "ptt", down: false })
     assert sign(8, "3") == .Some(.Notices { may: .Blocked })
     assert sign(9, "/d/4?m=7") == .Some(.Notice { path: "/d/4?m=7" })
+    assert sign(10, "leave") == .Some(.Media { act: .Leave })
     assert sign(99, "") is .None
 }
 
