@@ -66,6 +66,8 @@ test "VOX-105 the picture stands in the header, on the overview and in the list 
     let seat = p.fake.calls[0].sitters[0].seat.id.n
     p.fake.put_still(seat, 7)
     p.settle()
+    assert stills(p) == ["/api/stills/$seat.7"]
+    p.press("Mitglieder ausblenden")
     assert stills(p) == ["/api/stills/$seat.7", "/api/stills/$seat.7"]
     p.press("Übersicht")
     assert p.says("Gerade live") && stills(p).len() == 2

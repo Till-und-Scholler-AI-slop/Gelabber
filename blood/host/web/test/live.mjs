@@ -281,8 +281,10 @@ await step('the server goes away and comes back, and a message written meanwhile
   await till.getByText('Keine Verbindung.', { exact: false }).waitFor()
   await picture(till, 'gone')
   await start()
-  await press(till, 'Erneut verbinden')
-  await till.getByText('Keine Verbindung.', { exact: false }).waitFor({ state: 'detached' })
+  // The client may be back by itself before the press.
+  const back = till.getByText('Keine Verbindung.', { exact: false }).waitFor({ state: 'detached' })
+  await Promise.any([press(till, 'Erneut verbinden'), back])
+  await back
   await write(till, 'Wieder da')
   await says(rafi, 'Wieder da').waitFor()
   await till.reload()

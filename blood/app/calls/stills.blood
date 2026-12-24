@@ -81,11 +81,11 @@ pub fn draw_lives(c: app.base.Core, server: model.Id<model.Server>, mut b: view.
         b.enter(view.Node { kind: .Item, look: "live-card", key: view.mix(key_of(p), r.id.n.to_u64()) | 1 })
         if still_of(c, r, p).is_empty() { b.el(.Col, "live-blank") { mut b => kit.avatar(mut b, name, p.user.n, 48) } } else { draw_still(c, r, p, "live-still", mut b) }
         b.el(.Col, "live-words") { mut b =>
-            b.el(.Row, "airing") { mut b =>
+            b.words(.Para, "call-name", name)
+            b.el(.Row, "lives-line") { mut b =>
                 kit.live(mut b)
-                b.words(.Para, "call-name", name)
+                b.words(.Para, "lives-room", c.room_name(r))
             }
-            b.words(.Para, "lives-room", c.room_name(r))
         }
         if way(c, Airing { room: r.clone(), people: [p.user] }) is .Some(w) { kit.button(mut b, kit.Button { label: c.t(w), small: true }, Msg.Scene(.WatchIn(r.id))) }
         b.leave()

@@ -29,8 +29,11 @@ fn own_looks() -> Vec<kit.Look> { [
     kit.Look { name: "live-card", is: kit.Style { row: true, w: .Fill, pad: kit.all(12), gap: 12, align: .Center, radius: .Lg, line: .Line } }
     kit.Look { name: "live-still", is: kit.Style { w: .Px(128), h: .Px(72), radius: .Md } }
     kit.Look { name: "live-blank", is: kit.Style { w: .Px(128), h: .Px(72), radius: .Md, bg: .Field, align: .Center, justify: .Center } }
+    kit.Look { name: "lives-line", is: kit.Style { row: true, w: .Fill, gap: 8, align: .Center } }
     kit.Look { name: "live-words", is: kit.Style { w: .Fill, gap: 4 } }
     kit.Look { name: "airing-words", is: kit.Style { max_w: 280, text: .Small, cut: true } }
+    // Here the sign and the button keep their size, and the words give way.
+    kit.Look { name: "airing-words-strip", is: kit.Style { w: .Fill, text: .Small, cut: true } }
     kit.Look { name: "airing-more", is: kit.Style { text: .Small, ink: .Muted } }
 
     kit.Look { name: "call-page", is: kit.Style { w: .Fill, h: .Fill, pad: kit.all(16), gap: 16 } }

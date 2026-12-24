@@ -36,7 +36,9 @@ fn Fake.person_in(f: Fake, s: model.Call.Sitter) -> media.wire.Person {
 }
 
 fn Fake.seat_down(mut f: Fake, seat: model.Seat, state: model.Call.State) {
-    let sitter = model.Call.Sitter { seat: seat.clone(), spot: f.spot_of(seat), state }
+    // A still picture goes with its Live.
+    let still = if state.live { f.still_in(seat) } else { 0 }
+    let sitter = model.Call.Sitter { seat: seat.clone(), spot: f.spot_of(seat), state, still }
     let fresh = true
     for call in mut f.calls {
         if call.room != seat.room { continue }
@@ -50,6 +52,11 @@ fn Fake.seat_down(mut f: Fake, seat: model.Seat, state: model.Call.State) {
         f.tell(.Call(.Now(move call)))
     } else { f.tell(.Call(.Sits(sitter.clone()))) }
     if f.seat is .Some(mine) && mine.room == seat.room && mine.id != seat.id { f.out.push(.Call(.Changed { person: f.person_in(sitter) })) }
+}
+
+fn Fake.still_in(f: Fake, seat: model.Seat) -> i64 {
+    for call in f.calls { for s in call.sitters { if s.seat.id == seat.id { return s.still } } }
+    0
 }
 
 /// The place of a seat, or the one it gets.

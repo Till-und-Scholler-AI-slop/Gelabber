@@ -769,6 +769,7 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
         "own-template"
         "new-from-template"
         "overview"
+        "overview-live"
         "overview-new"
     ]
     let phone = b.width < 720
