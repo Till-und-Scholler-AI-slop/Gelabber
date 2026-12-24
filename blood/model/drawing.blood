@@ -21,7 +21,7 @@ pub const POINT_LASTS_MS: i64 = 30_000
 @derive(Copy, Eq, Show, std.Json)
 pub enum Drawing.Colour { Text, Accent, Red, Amber, Green, Blue, Violet }
 
-pub const DRAWING_COLOURS: [Drawing.Colour; 7] = [.Text, .Accent, .Red, .Amber, .Green, .Blue, .Violet]
+pub const DRAWING_COLOURS: [Drawing.Colour; 7] = [.Text, .Pink, .Red, .Amber, .Green, .Blue, .Violet]
 
 @derive(Copy, Eq, Show, std.Json)
 pub enum Drawing.Size { Thin, Medium, Thick }

@@ -775,17 +775,17 @@ export async function start(root, wasm, { carry = {}, begin = {}, machine } = {}
   const unnamed = f => f.type.startsWith('image/') && /^(image\.\w+)?$/.test(f.name) ? new File([f], '', { type: f.type }) : f
   root.addEventListener('paste', e => { if (e.clipboardData.files.length && give(taker(), [...e.clipboardData.files].map(unnamed))) e.preventDefault() })
   // A picture dragged from the page itself carries a file too, but nobody means to attach it.
-  let own = false, over = false
+  let inside = false, over = false
   const drags = on => { if (on !== over) { over = on; tell({ Drag: { over } }) } }
-  addEventListener('dragstart', () => { own = true })
-  addEventListener('dragend', () => { own = false })
-  addEventListener('dragover', e => { if (e.dataTransfer.types.includes('Files')) { e.preventDefault(); if (!own) drags(true) } })
+  addEventListener('dragstart', () => { inside = true })
+  addEventListener('dragend', () => { inside = false })
+  addEventListener('dragover', e => { if (e.dataTransfer.types.includes('Files')) { e.preventDefault(); if (!inside) drags(true) } })
   addEventListener('dragleave', e => { if (!e.relatedTarget) drags(false) })
   addEventListener('drop', e => {
     if (!e.dataTransfer.files.length) return
     e.preventDefault()
     drags(false)
-    if (!own && !give(taker(), e.dataTransfer.files)) tell('Stray')
+    if (!inside && !give(taker(), e.dataTransfer.files)) tell('Stray')
   })
 
   // Menus of a message. The browser's own menu stays for selected text, links and fields.

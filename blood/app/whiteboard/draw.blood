@@ -15,10 +15,10 @@ const TOOLS: [ToolRow; 6] = [
 const SIZES: [(model.Drawing.Size, str, lang.Text); 3] = [(.Thin, "thin", lang.whiteboard.THIN), (.Medium, "medium", lang.whiteboard.MEDIUM), (.Thick, "thick", lang.whiteboard.THICK)]
 
 /// The end of the names of its looks.
-fn colour_name(c: model.Drawing.Colour) -> str { match c { .Text => "text", .Accent => "accent", .Red => "red", .Amber => "amber", .Green => "green", .Blue => "blue", .Violet => "violet" } }
+fn colour_name(c: model.Drawing.Colour) -> str { match c { .Text => "text", .Pink => "pink", .Red => "red", .Amber => "amber", .Green => "green", .Blue => "blue", .Violet => "violet" } }
 
 fn colour_said(c: model.Drawing.Colour) -> lang.Text {
-    match c { .Text => lang.whiteboard.TEXT, .Accent => lang.whiteboard.ACCENT, .Red => lang.whiteboard.RED, .Amber => lang.whiteboard.AMBER, .Green => lang.whiteboard.GREEN, .Blue => lang.whiteboard.BLUE, .Violet => lang.whiteboard.VIOLET }
+    match c { .Text => lang.whiteboard.TEXT, .Pink => lang.whiteboard.PINK, .Red => lang.whiteboard.RED, .Amber => lang.whiteboard.AMBER, .Green => lang.whiteboard.GREEN, .Blue => lang.whiteboard.BLUE, .Violet => lang.whiteboard.VIOLET }
 }
 
 /// The button in the header that empties the board.
@@ -164,9 +164,9 @@ fn zoom(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
 
 fn tools(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
     if barred(s, c) is .Some(why) {
-        b.enter(view.Node { kind: .Row, look: "board-note", key: 1 })
+        b.enter(view.Node { kind: .Status, look: "board-note", key: 1 })
         kit.icon(mut b, "lock", 16)
-        b.words(.Status, "board-why", c.why(why))
+        b.words(.Para, "board-why", c.why(why))
         b.leave()
         return
     }
@@ -174,9 +174,9 @@ fn tools(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
     let full = is_full(s)
     let draws = s.tool is .Pen | .Rectangle | .Arrow
     if full {
-        b.enter(view.Node { kind: .Row, look: "board-note", key: 2 })
+        b.enter(view.Node { kind: .Status, look: "board-note", key: 2 })
         kit.icon(mut b, "warning", 16)
-        b.words(.Status, "board-why", c.t(lang.whiteboard.FULL))
+        b.words(.Para, "board-why", c.t(lang.whiteboard.FULL))
         b.leave()
     }
     if phone && !full && (draws || s.tool is .Note) {
