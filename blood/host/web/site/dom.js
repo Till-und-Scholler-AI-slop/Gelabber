@@ -749,6 +749,8 @@ export async function start(root, wasm, { carry = {}, begin = {}, machine } = {}
   const wants = (target, event) => { for (let el = target; el && el !== root.parentNode; el = el.parentNode) if (el._on >> event & 1) return el; return null }
   const use = (target, event, s) => { const el = wants(target, event); if (el) act(el, event, s); return !!el }
 
+  let shifted = false
+  for (const type of ['keydown', 'keyup']) addEventListener(type, e => { shifted = e.shiftKey }, true)
   root.addEventListener('click', e => {
     const link = e.target.closest('a')
     if (link && !(e.ctrlKey || e.metaKey || e.shiftKey || e.altKey)) {
@@ -767,7 +769,8 @@ export async function start(root, wasm, { carry = {}, begin = {}, machine } = {}
     // A button that sends its form speaks through `submit`.
     // Letting go of the edge of a pane is no press, and what a pointer does on a canvas is told there. Enter is a press.
     if (!el || off(el) || el.type === 'submit' || (el._kind === GRIP || el.dataset.spot) && e.detail) return
-    if (e.shiftKey && el._on >> AGAIN & 1) { act(el, AGAIN); return }
+    // Firefox leaves Shift out of the click that a key makes.
+    if ((e.shiftKey || !e.detail && shifted) && el._on >> AGAIN & 1) { act(el, AGAIN); return }
     opener = el; pressed = true
     act(el, PRESS)
   })
