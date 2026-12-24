@@ -38,6 +38,23 @@ Server = https://till-und-scholler-ai-slop.github.io/Gelabber/blood/$arch
 - `ARCH_REPO_GPG_KEY` holds the private key. Without it the scripts sign with a key that lasts one day.
 - The app id of the Flatpak is permanent once somebody has installed it: settings and permissions hang on it.
 - The setup is not signed with a certificate, so Windows warns at its first start.
-- Only a real Windows computer shows whether the window draws, and whether the program updates itself during a call.
-  `windows/test/README.md` says what to try there.
+- `latest-blood.json` has to lie next to the setup in the release. The program asks for it:
+  `{"version": "v0.35.0", "platforms": {"windows-x86_64": {"url": "https://…-setup.exe", "signature": "…"}}}`.
+  The signature is what `@tauri-apps/cli signer sign --app-version 0.35.0 SETUP` writes with the release key.
 - `python3 packaging/notices.py` writes the licences anew after a library changed; `--check` says whether that is due.
+
+## On a real Windows computer
+
+Wine draws no window and keeps no app id on a shortcut, and there is no Windows computer among our machines. So nobody has
+seen the program run on Windows yet. Somebody with one should go through this list:
+
+1. The setup asks nothing about an administrator, and the window opens and draws, also with "Draw without the graphics card".
+2. The title bar turns dark and light with the theme.
+3. The taskbar has one button for the program, also when it was started from the start menu, with the number of unread
+   messages on it. The number is back after Explorer restarts.
+4. The tray icon opens the window, and a second start brings it forward.
+5. "Attach a file" and "Save" open the dialogs of Windows, and a picture can be pasted.
+6. A `gelabber://` link in the browser opens in the program.
+7. With a signed setup of a newer version in a release: the notice loads it, the program restarts, and a call that was
+   running goes on. A setup with a wrong signature is refused, and the notice says so.
+8. The uninstaller asks about settings and sign-in. After Yes, `%APPDATA%\gelabber-blood` is gone.

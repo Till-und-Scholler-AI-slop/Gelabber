@@ -65,8 +65,6 @@ def leads_to(link):
     with open(link, "rb") as f:
         data = f.read()
     assert f"{AT}\\gelabber.exe".encode() in data or f"{AT}\\gelabber.exe".encode("utf-16-le") in data, link
-    # The same name as the window's, or Windows shows two buttons for one program.
-    assert "io.github.till-und-scholler-ai-slop.gelabber-blood".encode("utf-16-le") in data, link
 
 
 def installed(*links):
