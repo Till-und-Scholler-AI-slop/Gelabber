@@ -18,6 +18,16 @@ pub fn Core.partner(c: Core, room: model.Id<model.Room>) -> Option<model.Id<mode
     .None
 }
 
+/// What decides in a conversation without a server. That the other one blocked this person or is away
+/// only the server knows, and it says so when it matters.
+fn Core.talk_access(c: Core, room: model.Id<model.Room>) -> rights.Access fails { model.Refusal } {
+    let .Some(t) = c.talk(room) else { fail .Missing }
+    if t.room.kind is .Group { return rights.group_access(0) }
+    let .Some(other) = c.partner(room) else { return rights.Talk { peer: .Gone }.access() }
+    let request: rights.Request = match t.request { .None => .None, .ToMe => .ToMe, .FromMe { sent } => .FromMe { sent } }
+    rights.Talk { block: if c.social.blocks(other) { .Mine } else { .None }, request }.access()
+}
+
 /// What a room is called where somebody reads it: "#general", "Mira", "Mira, Till".
 pub fn Core.title(c: Core, r: model.Room) -> str {
     match r.kind {

@@ -1,20 +1,6 @@
 /// A message in one line of plain words, for lists, replies and notifications.
 namespace app.base
 
-impl mark.Names for Core {
-    fn person(c: Core, id: model.Id<model.User>) -> str { "@${c.person(id)}" }
-    fn role(c: Core, id: model.Id<model.Role>) -> str {
-        for r in c.realms.values_view() { for x in r.board.roles { if x.id == id { return "@${x.name}" } } }
-        "@${c.t(lang.SOMEBODY)}"
-    }
-    fn room(c: Core, id: model.Id<model.Room>) -> str { match c.room_at(id) { .Some(r) => c.title(r), .None => "#…" } }
-    fn time(c: Core, at_s: i64, style: mark.TimeStyle) -> str {
-        let m = lang.Moment.at(at_s * 1000, c.zone_min)
-        if style is .Clock { m.clock() } else { m.full(c.language) }
-    }
-    fn emoji(_c: Core, _id: i64, name: str) -> str { ":$name:" }
-}
-
 /// What a message says: its text without marks, or what it is when it has none.
 pub fn Core.gist(c: Core, m: model.Message) -> str {
     if m.line is .Some(line) { return c.line(line, m.author) }

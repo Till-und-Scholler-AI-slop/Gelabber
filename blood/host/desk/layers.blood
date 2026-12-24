@@ -9,6 +9,10 @@ fn Desk.seek(d: Desk, n: view.Node, id: u32, x: f32, y: f32) -> Option<ui.Rect> 
     let r = d.flow.at[n.id.to_u64()]
     if n.id == id { return .Some(ui.Rect.new(x + r.x, y + r.y, r.w, r.h)) }
     let up = d.pane(n.id)
+    if d.flow.texts.get_view(n.id) is .Some(p) {
+        let (l, t, _, _) = insets(n, d.flow.style(n))
+        if p.word(id) is .Some(w) { return .Some(w.offset(x + r.x + l, y + r.y + t)) }
+    }
     for k in n.kids { if d.seek(k, id, x + r.x, y + r.y - up) is .Some(hit) { return .Some(hit) } }
     .None
 }
@@ -77,7 +81,7 @@ fn suggestions(root: view.Node) -> u32 {
 fn told(root: view.Node, id: u32) -> (str, str, str) {
     let .Some(n) = root.at(id) else { return ("", "", "") }
     let (more, keys) = n.tip() ?? ("", "")
-    let name = if n.words().is_empty() && !(n.kind is .Field | .Area | .Slider | .Grip | .Cutter) { n.label.clone() } else { "" }
+    let name = if tells(n) || n.words().is_empty() && !(n.kind is .Field | .Area | .Slider | .Grip | .Cutter) { n.label.clone() } else { "" }
     (name, more, keys)
 }
 

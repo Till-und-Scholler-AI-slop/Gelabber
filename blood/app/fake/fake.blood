@@ -91,6 +91,8 @@ pub struct Fake {
     hold_uploads: bool = false
     /// Every command that changes something is refused with this.
     refuse: Option<model.Refusal> = .None
+    /// Pages of messages do not come.
+    refuse_reads: bool = false
     /// The version this server says it has.
     release: str = ""
     /// What the desktop program was asked for. A test takes them out.
@@ -145,6 +147,10 @@ pub fn Fake.add_server(mut f: Fake, name: str, people: Vec<model.Id<model.User>>
     f.members.push(model.Server.Members { server: id, members: move members })
     f.boards.push(model.Board { server: id, base: model.Flags.usual() })
     id
+}
+
+pub fn Fake.add_member(mut f: Fake, server: model.Id<model.Server>, user: model.Id<model.User>) {
+    for m in mut f.members { if m.server == server { m.members.push(model.Member { user, joined_ms: f.now_ms }) } }
 }
 
 pub fn Fake.add_room(mut f: Fake, server: model.Id<model.Server>, kind: model.RoomKind, name: str) -> model.Id<model.Room> {
@@ -369,6 +375,7 @@ fn no(status: i64, r: model.Refusal) -> (i64, str) { (status, std.json.encode(r)
 
 fn Fake.http(mut f: Fake, path: str, body: str) -> (i64, str) {
     if !f.up { return (0, "") }
+    if path == "/emoji.txt" { return (200, mark.EMOJI_DATA.clone()) }
     if path == "/api/sign-out" {
         f.me = .None
         f.cut(true)
@@ -480,6 +487,7 @@ fn Fake.obey(mut f: Fake, c: model.Command) -> model.Reply fails { model.Refusal
         _ => ""
     }
     if f.refuse is .Some(r) && !(c is .Message(.Read { .. }) | .Notify(.Seen { .. })) { fail r.clone() }
+    if f.refuse_reads && c is .Message(.Read { .. }) { fail .Broken }
     if !key.is_empty() && f.keys.lookup(key) is .Some(r) { return r }
     let r = f.act(c)?
     if !key.is_empty() { f.keys.insert(move key, r.clone()) }

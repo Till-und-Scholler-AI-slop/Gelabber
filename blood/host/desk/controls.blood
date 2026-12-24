@@ -134,10 +134,14 @@ fn Desk.text_field(d: Desk, n: view.Node, s: kit.Style, c: Ctx, r: ui.Rect, mut 
     let id = n.id
     let off = n.has(view.DISABLED)
     let many = n.kind is .Area
+    let breaks = n.has(view.BREAKS)
+    // An empty field hears the arrow that has nowhere to go.
+    let calls = n.hears(.Key) && n.text.is_empty()
     let asks = n.hears(.Walk)
     v.on_input() { move e =>
         if off { .Pass } else if e.kind is .Wheel { dy, .. } { if c.pane != 0 { .Send(.Scroll { id: c.pane, dy }) } else { .Pass } }
-        else if asks && offered(id, e) is .Some(m) { .Send(m) } else { typed(id, many, move e, x, y) }
+        else if asks && offered(id, e) is .Some(m) { .Send(m) } else if many && breaks && e.kind is .Key { key: .Enter, .. } { .Send(.Edit { id, op: .Type { text: "\n" } }) }
+        else if calls && plain(e.mods) && e.kind is .Key { key: .Up, .. } { .Send(.Does { id, event: .Key, text: "ArrowUp" }) } else { typed(id, many, move e, x, y) }
     }
 }
 
@@ -203,14 +207,14 @@ fn Desk.list(d: Desk, n: view.Node, up: Ctx, r: ui.Rect, mut v: ui.View<Msg>) {
             .Down { button: .Right, .. } => .Send(.ContextRow { id, x: e.x, y: e.y })
             .Key { key, .. } => match key {
                 .PageUp => .Send(.Pages { id, n: -1 })
-                .PageDown => .Send(.Pages { id, n: 1 })
+                .PageDown => if e.mods.shift { .Pass } else { .Send(.Pages { id, n: 1 }) }
                 .Home => .Send(.ToStart { id })
-                .End => .Send(.ToEnd { id })
+                .End => if e.mods.cmd || e.mods.ctrl { .Pass } else { .Send(.ToEnd { id }) }
                 .Up => .Send(.Walk { id, by: -1 })
                 .Down => .Send(.Walk { id, by: 1 })
-                .Enter => .Send(.Pick { id })
-                .Delete | .Backspace => if stood { .Send(.Letter { id, key: "Delete" }) } else { .Pass }
-                .Char { ch } => if stood && plain(e.mods) { .Send(.Letter { id, key: char_text(ch) }) } else { .Pass }
+                .Enter => if stood && e.mods.opt { .Send(.Letter { id, key: "Alt+Enter" }) } else { .Send(.Pick { id }) }
+                .Delete | .Backspace => if stood { .Send(.Letter { id, key: if e.mods.shift { "Shift+Delete" } else { "Delete" } }) } else { .Pass }
+                .Char { ch } => if stood && !(e.mods.cmd || e.mods.ctrl || e.mods.opt) { .Send(.Letter { id, key: char_text(ch) }) } else { .Pass }
                 _ => .Pass
             }
             _ => .Pass

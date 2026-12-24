@@ -140,14 +140,14 @@ test "what is typed goes to where the caret stands" {
 
 test "the menu of a message works with the arrow keys and gives the focus back" {
     let t = win("menu", 1280.0, 800.0)
-    assert t.focused() == "Bearbeiten"
-    t.key(.Down)
-    assert t.focused() == "Text kopieren"
-    t.key(.Down)
-    t.key(.Down)
-    assert t.focused() == "Bearbeiten"
+    assert t.focused() == "Mit Daumen hoch reagieren"
     t.key(.End)
     assert t.focused() == "Löschen"
+    t.key(.Up)
+    assert t.focused() == "Link kopieren"
+    t.key(.Down)
+    t.key(.Down)
+    assert t.focused() == "Antworten"
     t.key(.Escape)
     assert t.find("button", "Löschen") is .None
     assert t.focused() == BOX
@@ -220,7 +220,7 @@ test "somebody who reads further up stays there, and a button leads back" {
     t.tell(.Out { id: t.s.list() })
     t.tell(.Pages { id: t.s.list(), n: 0 })
     assert t.find("text", name) == before
-    t.click("button", "Zu den neuesten Nachrichten")
+    t.click("button", "1 neue Nachricht")
     assert t.in_sight("Neu von Mira") == ["Neu von Mira"]
 }
 
@@ -237,11 +237,14 @@ test "at sign-in the fields take what is typed, Tab goes on and Enter sends" {
     assert t.find("button", "Dein Konto").is_some()
 }
 
-test "a link opens in the browser of the system" {
+test "a link that somebody wrote asks first, then opens in the browser of the system" {
     let t = win("talk", 1280.0, 800.0)
     t.wheel(600.0, 300.0, -600.0)
     t.click("button", "https://bahn.example/see")
-    assert t.s.asks == [host.desk.Ask.Browse { href: "https://bahn.example/see" }]
+    let see = host.desk.Ask.Browse { href: "https://bahn.example/see" }
+    assert !t.s.asks.contains(see)
+    t.click("button", "Seite öffnen")
+    assert t.s.asks.contains(see)
 }
 
 test "a narrow window shows one pane at a time" {
@@ -259,4 +262,61 @@ test "a window that gets narrower keeps its text in it" {
         t.tell(.Sized { w, h: 600.0 })
         for n in t.seen() { assert n.at.x >= -1.0 && n.at.x + n.at.w <= w + 1.0 }
     }
+}
+
+/// The last inline node of the kind that has a name.
+fn last_named(n: view.Node, kind: view.Kind) -> Option<view.Node> {
+    let out: Option<view.Node> = if n.kind == kind && !n.label.is_empty() { .Some(n.clone()) } else { .None }
+    for k in n.kids { if last_named(k, kind) is .Some(x) { out = .Some(x.clone()) } }
+    out
+}
+
+test "MSG-044 the pointer on a time or an emoji in a message says what it is" {
+    let t = win("talk", 1280.0, 800.0)
+    t.click("field", BOX)
+    t.type("Um <t:1798131600:t> 🎉")
+    t.key(.Enter)
+    for x in [(view.Kind.Time, "2026"), (view.Kind.Span, ":")] {
+        let n = last_named(t.s.play.app.screen.root, x.0) ?? view.Node { kind: .Group }
+        assert n.label.contains(x.1)
+        let at = t.s.desk.rect_of(t.s.play.app.screen.root, n.id) ?? ui.Rect.zero()
+        assert at.w > 0.0
+        t.feed(.Move { x: at.x + at.w / 2.0, y: at.y + at.h / 2.0 })
+        t.ring("desk.tip")
+        assert t.s.desk.tip == n.id && t.s.desk.tip_at.w > 0.0
+    }
+    t.feed(.Move { x: 5.0, y: 5.0 })
+    assert t.s.desk.tip == 0
+}
+
+test "MSG-138 the arrow, page and end keys move from message to message" {
+    let t = win("talk-old", 1280.0, 800.0)
+    let list = t.s.play.app.screen.root.find(.Feed, "Nachrichten")
+    for _ in 0..40 { if t.s.desk.focus != list { t.tell(.Next { by: 1 }) } }
+    t.key(.Up)
+    let from = t.on(list)
+    assert from > 0
+    t.key(.Up)
+    assert t.on(list) == from - 1
+    t.key(.PageUp)
+    let page = t.on(list)
+    assert page < from - 5
+    t.key(.PageDown)
+    assert t.on(list) > page + 4
+    t.key(.End)
+    assert t.on(list) == 400
+}
+
+/// The number of the message on which the keys stand.
+fn Win.on(t: Win, list: u32) -> u64 {
+    let root = t.s.play.app.screen.root
+    let words = match root.at(t.s.desk.stood(root, list)) { .Some(n) => n.words(), .None => "" }
+    let at = words.find("Nachricht ") catch { NotFound => return 0 }
+    let n: u64 = 0
+    for i in at + 10..words.len() {
+        let b = words.byte(i)
+        if b < '0' || b > '9' { break }
+        n = n * 10 + (b - '0').to_u64()
+    }
+    n
 }

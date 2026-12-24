@@ -39,12 +39,26 @@ form > div > textarea:focus-visible { outline: none }
 a { color: var(--lr-accent-text); text-underline-offset: 2px }
 a:not([class]) { overflow-wrap: anywhere }
 /* Weaker than any look, so that a link that looks like a button has its colour. */
-:where(a[class]) { text-decoration: none; color: inherit }
+a:where([class]) { text-decoration: none; color: inherit }
 strong { font-weight: 600 }
 code, pre { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: .9em }
 code { background: var(--lr-field); border-radius: 4px; padding: 1px 4px }
 pre { white-space: pre-wrap; overflow-wrap: anywhere; width: fit-content }
 blockquote { display: flex; flex-direction: column; border-inline-start: 3px solid var(--lr-outline) }
+.inks { display: block; position: absolute; overflow: hidden; pointer-events: none; white-space: pre-wrap; overflow-wrap: anywhere }
+[data-inked] { position: relative; color: transparent !important; caret-color: var(--lr-text) }
+[data-inked]::selection { color: transparent }
+.ink-strong { text-shadow: .35px 0, -.35px 0 }
+.ink-em { font-style: oblique 10deg }
+.ink-under { text-decoration: underline }
+.ink-strike { text-decoration: line-through }
+.ink-under.ink-strike { text-decoration: underline line-through }
+.ink-code, .ink-spoiler { background: var(--lr-raised); border-radius: 3px }
+.ink-mark { color: var(--lr-muted) }
+.ink-unit { color: var(--lr-accent-text); background: var(--lr-tint-accent); border-radius: 3px }
+.spoiler { background: var(--lr-field); border-radius: 4px }
+.spoiler:not([data-shown]) { background: var(--lr-muted); color: transparent; cursor: pointer }
+.spoiler:not([data-shown]) * { visibility: hidden }
 article ul { display: block; list-style: disc }
 article li { display: list-item }
 
@@ -102,6 +116,9 @@ kbd { font: inherit; font-weight: 400; color: var(--lr-muted); margin-inline-sta
 [data-dragging] * { cursor: grabbing !important; user-select: none }
 .unseen { position: fixed; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap }
 
+/* With large text the buttons of a header give way before one of them leaves the window. */
+:is(.bar > .icon-button, .bar > .pins-button, .pins-button > .icon-button, #_) { flex-shrink: 1; min-width: 36px }
+
 /* A picker is a label over the browser's own field for files. */
 label input { position: absolute; inset: 0; opacity: 0; cursor: pointer; font-size: 0 }
 label:has(:focus-visible) { outline: 2px solid var(--lr-focus); outline-offset: 2px }
@@ -114,9 +131,10 @@ button[aria-busy=true]::before { content: ""; width: 16px; height: 16px; border-
 @media (pointer: coarse) {
   /* `#_` only lifts these rules over the looks. */
   :is(button, label, #_) { min-height: 44px }
+  :is(.chip-x, .chip-choice, .reaction, .reaction-mine, .reaction-add, #_) { min-height: 32px }
+  :is(.spoiler, .mention, #_) { min-height: 0 }
   :is(.tabs, #_) { height: 44px }
   :is(.tab-words, #_) { height: 42px }
-  :is(.chip-x, .chip-choice, #_) { min-height: 32px }
   input[type=range] { height: 44px !important }
   :is(.icon-button, .icon-button-sm, .icon-button-main, .icon-button-off, .icon-button-danger, #_) { min-width: 44px }
   .message-tools { display: none }

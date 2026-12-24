@@ -139,11 +139,24 @@ fn Screen.more<Msg: std.Storable + std.Clone>(mut s: Screen<Msg>, n: Node) {
                 s.out.push_byte(if into { 1 } else { 0 })
             }
             .Window { width, height, x, y, w } => {
-                s.out.push_byte(7)
+                s.out.push_byte(9)
                 for n in [width, height, x, y, w] { s.out.push_u32_le(n.cast_unsigned()) }
             }
             // Only `App` looks for marks.
             .Mark { .. } => s.out.push_byte(4)
+            .Caret { from, to } => {
+                s.out.push_byte(7)
+                s.out.push_u32_le(from)
+                s.out.push_u32_le(to)
+            }
+            .Inks { of } => {
+                s.out.push_byte(8)
+                s.out.push_u32_le(of.len().to_u32())
+                for (count, look) in of {
+                    s.out.push_u32_le(count)
+                    s.out.push_u32_le(look)
+                }
+            }
             .Typing { kind } => {
                 s.out.push_byte(5)
                 s.str(kind)
@@ -275,7 +288,7 @@ pub fn Screen.does<Msg: std.Storable + std.Clone + Typed>(s: Screen<Msg>, id: u3
     if id.to_u64() >= s.on.len() { return out }
     for o in s.on[id.to_u64()] {
         if o.event != event { continue }
-        out.push(match o.act { .Tell(m) => .Tell(m.clone().with_text(text)), .Open { key, keep, from } => .Open { key, keep, from }, .Shut { keep } => .Shut { keep }, .Filter { key } => .Filter { key }, .Flip { key } => .Flip { key } })
+        out.push(match o.act { .Tell(m) => .Tell(m.clone().with_text(text)), .Open { key, keep, from } => .Open { key, keep, from }, .Shut { keep } => .Shut { keep }, .Filter { key } => .Filter { key }, .Flip { key } => .Flip { key }, .Copy { text } => .Copy { text: text.clone() } })
     }
     out
 }

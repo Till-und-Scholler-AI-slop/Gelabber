@@ -125,7 +125,7 @@ pub fn Build.part<Msg: std.Storable, In: std.Storable>(mut b: Build<Msg>, wrap: 
     b.tree = std.mem.replace(mut inner.tree, Tree {})
     for a in mut inner.acts {
         if move std.mem.take(mut a) is .Some(x) {
-            b.acts.push(.Some(match move x { .Tell(m) => .Tell(wrap(move m)), .Open { key, keep, from } => .Open { key, keep, from }, .Shut { keep } => .Shut { keep }, .Filter { key } => .Filter { key }, .Flip { key } => .Flip { key } }))
+            b.acts.push(.Some(match move x { .Tell(m) => .Tell(wrap(move m)), .Open { key, keep, from } => .Open { key, keep, from }, .Shut { keep } => .Shut { keep }, .Filter { key } => .Filter { key }, .Flip { key } => .Flip { key }, .Copy { text } => .Copy { text } }))
         } else { b.acts.push(.None) }
     }
 }

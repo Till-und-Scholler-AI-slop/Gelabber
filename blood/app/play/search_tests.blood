@@ -50,7 +50,7 @@ test "MSG-159 filters are typed or picked, stand as chips, and are taken away ag
     p.press("Nachrichten suchen")
     find(mut p, "von:mi")
     // One name is offered, and Enter takes it.
-    assert p.has("Mira Lang") && !p.has("Till")
+    assert p.app.screen.root.at(p.app.screen.root.find(.Group, "Vorschläge")) is .Some(n) && n.words().contains("Mira Lang") && !n.words().contains("Till")
     p.at(p.control("Nachrichten suchen"), .Take, "")
     assert p.has("Filter „Von: Mira Lang“ entfernen") && p.says("3 Treffer")
     find(mut p, "hat:bild ")

@@ -1,0 +1,262 @@
+/// What a field suggests while somebody writes: people, roles and `@everyone` after `@`, channels after
+/// `#`, emoji after `:`, and commands after a `/` at the start.
+namespace app.messages
+
+const OFFERS_MOST: u64 = 8
+
+/// A field with a text for a message: the new one, or the one that is changed, by its number.
+@derive(Copy, Eq, Show)
+pub enum Where { Draft, Edit(i64) }
+
+@derive(Eq, Show)
+pub enum Offered {
+    Person(model.Id<model.User>)
+    Role(model.Id<model.Role>)
+    /// `@everyone` and `@here`.
+    Crowd { here: bool }
+    Time
+    Room(model.Id<model.Room>)
+    Emoji { emoji: str, name: str }
+    Command(Command)
+}
+
+/// The rows for the bytes `from..to` of the text.
+pub struct Offer { from: u64, to: u64, label: str, rows: Vec<Offered> }
+
+fn written(s: State, c: app.base.Core, at: Where) -> Option<app.text.Written> {
+    match at {
+        .Draft => .Some(draft_of(s, c).text)
+        .Edit(id) => {
+            for e in s.edits { if e.id.n == id { return .Some(e.text.clone()) } }
+            .None
+        }
+    }
+}
+
+fn change_text(mut s: State, mut c: app.base.Core, at: Where, change: (mut app.text.Written) -> ()) {
+    match at {
+        .Draft => change_draft(mut s, mut c) { mut d => change(mut d.text) }
+        .Edit(id) => for e in mut s.edits {
+            if e.id.n == id {
+                change(mut e.text)
+                e.wrong = .None
+            }
+        }
+    }
+}
+
+/// The word behind `sign` that ends at the cursor, by where it starts. `most` counts its letters.
+fn word_after(w: app.text.Written, sign: u8, most: u64) -> Option<u64> {
+    let i = w.from
+    while i > 0 {
+        i -= 1
+        let b = w.text.byte(i)
+        if b == ' ' || b == '\n' || b == '\t' { return .None }
+        if b != sign { continue }
+        if i > 0 && !(w.text.byte(i - 1) is ' ' | '\n' | '\t' | '(') { return .None }
+        for u in w.units { if u.from <= i && i < u.from + u.shown.len() { return .None } }
+        return if model.length(w.text[i + 1..w.from].clone()) <= most { .Some(i) } else { .None }
+    }
+    .None
+}
+
+fn starts_with_letter(s: str) -> bool { !s.is_empty() && !(s.byte(0) < 0x80 && !(s.byte(0) >= 'a' && s.byte(0) <= 'z')) }
+
+/// What the field `at` suggests now, or nothing.
+fn offer(s: State, c: app.base.Core) -> Option<Offer> {
+    if !s.offers { return .None }
+    let .Some(w) = written(s, c, s.at) else { return .None }
+    if w.from != w.to || w.in_code() { return .None }
+    let .Some(room) = c.room else { return .None }
+    let .Some(r) = c.room_at(room) else { return .None }
+    let to = w.from
+    if s.at is .Draft && w.text.starts_with("/") && !w.text[0..to].contains(" ") && !w.text[0..to].contains("\n") && to > 0 {
+        let typed = std.text.lower(w.text[1..to].clone())
+        let rows: Vec<Offered> = []
+        for x in COMMANDS { if x.name().starts_with(typed) { rows.push(.Command(x)) } }
+        return if rows.is_empty() { .None } else { .Some(Offer { from: 0, to, label: c.t(lang.messages.COMMANDS), rows: move rows }) }
+    }
+    if word_after(w, '@', 32) is .Some(from) {
+        let rows = callable(c, r, std.text.lower(w.text[from + 1..to].clone()))
+        return if rows.is_empty() { .None } else { .Some(Offer { from, to, label: c.t(lang.messages.PEOPLE_AND_ROLES), rows: move rows }) }
+    }
+    if word_after(w, '#', 32) is .Some(from) {
+        let find = std.text.lower(w.text[from + 1..to].clone())
+        if !starts_with_letter(find) { return .None }
+        let first: Vec<Offered> = []
+        let later: Vec<Offered> = []
+        for x in c.rooms {
+            if x.server != r.server || x.server.is_none() || x.kind is .Post { continue }
+            let name = std.text.lower(x.name)
+            if name.starts_with(find) { first.push(.Room(x.id)) } else if name.contains(find) { later.push(.Room(x.id)) }
+        }
+        let rows = cut(move first, later)
+        return if rows.is_empty() { .None } else { .Some(Offer { from, to, label: c.t(lang.messages.CHANNELS), rows: move rows }) }
+    }
+    if word_after(w, ':', 82) is .Some(from) && c.emoji is .Some(table) {
+        let find = std.text.lower(w.text[from + 1..to].clone())
+        if !starts_with_letter(find) { return .None }
+        let rows: Vec<Offered> = []
+        for i in table.suggest(find, s.used.top(c.now_ms, 50), OFFERS_MOST) {
+            let g = table.rows[i]
+            rows.push(.Emoji { emoji: g.in_tone(app.text.tone(c)), name: g.words(c.language).name.clone() })
+        }
+        return if rows.is_empty() { .None } else { .Some(Offer { from, to, label: c.t(lang.messages.EMOJI), rows: move rows }) }
+    }
+    .None
+}
+
+fn cut(move first: Vec<Offered>, later: Vec<Offered>) -> Vec<Offered> {
+    for x in later { first.push(x.clone()) }
+    while first.len() > OFFERS_MOST { let _ = first.try_pop() }
+    first
+}
+
+/// Who `@` and the letters after it may mean: those whose name begins so come first.
+fn callable(c: app.base.Core, room: model.Room, find: str) -> Vec<Offered> {
+    let first: Vec<Offered> = []
+    let later: Vec<Offered> = []
+    for id in c.readers(room.id) {
+        if id == c.me { continue }
+        let begins = false
+        let holds = false
+        for name in names_of(c, room, id) {
+            let low = std.text.lower(name)
+            if low.starts_with(find) { begins = true } else if low.contains(find) { holds = true }
+        }
+        if begins { first.push(.Person(id)) } else if holds { later.push(.Person(id)) }
+    }
+    let crowd = c.may(room.id, .MentionCrowd)
+    if room.server is .Some(server) && c.realms.get_view(server) is .Some(realm) {
+        for x in realm.board.roles {
+            if x.id.n == server.n || !(x.mentionable || crowd) { continue }
+            let low = std.text.lower(x.name)
+            if low.starts_with(find) { first.push(.Role(x.id)) } else if low.contains(find) { later.push(.Role(x.id)) }
+        }
+    }
+    if crowd {
+        if "everyone".starts_with(find) { first.push(.Crowd { here: false }) }
+        if "here".starts_with(find) { first.push(.Crowd { here: true }) }
+    }
+    if !find.is_empty() && (std.text.lower(c.t(lang.messages.TIME_WORD)).starts_with(find) || "time".starts_with(find)) { first.push(.Time) }
+    cut(move first, later)
+}
+
+/// Every name by which this person may look for somebody.
+fn names_of(c: app.base.Core, room: model.Room, id: model.Id<model.User>) -> Vec<str> {
+    let out = [c.person(id)]
+    if c.people.get_view(id) is .Some(u) {
+        out.push(u.name.clone())
+        out.push(u.username.clone())
+    }
+    if room.server is .Some(server) && c.member(server, id) is .Some(m) && m.name is .Some(n) { out.push(n.clone()) }
+    out
+}
+
+/// How many members hold the role.
+fn holders(c: app.base.Core, id: model.Id<model.Role>) -> u64 {
+    let n: u64 = 0
+    for r in c.realms.values_view() { for m in r.members.values_view() { if m.member.roles.contains(id) { n += 1 } } }
+    n
+}
+
+/// Moves the mark in the list, round its ends.
+fn walk(mut s: State, by: str, mut c: app.base.Core) {
+    let .Some(o) = offer(s, c) else { return }
+    let n = o.rows.len()
+    s.row = if by == "-1" { if s.row == 0 { n - 1 } else { std.num.min(s.row, n) - 1 } } else { (s.row + 1) % n }
+    c.announce(said(c, o.rows[s.row]))
+}
+
+/// Puts row `n` in place of what was typed.
+fn take(mut s: State, n: u64, mut c: app.base.Core) {
+    let .Some(o) = offer(s, c) else { return }
+    let row = o.rows[std.num.min(n, o.rows.len() - 1)].clone()
+    s.offers = false
+    s.row = 0
+    if row is .Time {
+        change_text(mut s, mut c, s.at) { mut w => w.put(o.from, o.to, "", "") }
+        ask_time(mut s, mut c)
+        return
+    }
+    let (shown, token) = match row {
+        .Person(id) => ("@${c.person(id)}", "<@${id.n}>")
+        .Role(id) => (mark.Names.role(c, id), "<@&${id.n}>")
+        .Crowd { here } => (if here { "@here" } else { "@everyone" }, "")
+        .Room(id) => (mark.Names.room(c, id), "<#${id.n}>")
+        .Emoji { emoji, .. } => (emoji.clone(), "")
+        .Command(x) => ("/${x.name()}", "")
+        .Time => ("", "")
+    }
+    if row is .Emoji { emoji, .. } { use_emoji(mut s, mut c, emoji) }
+    let at = s.at
+    change_text(mut s, mut c, at) { mut w =>
+        w.put(o.from, o.to, shown, token)
+        w.space()
+    }
+    write_on(at, mut c)
+}
+
+/// Puts the cursor back into the field.
+fn write_on(at: Where, mut c: app.base.Core) { match at { .Draft => c.focus("composer"), .Edit(id) => c.focus("edit.$id") } }
+
+/// A row in words, for a screen reader.
+fn said(c: app.base.Core, o: Offered) -> str {
+    match o {
+        .Person(id) => c.person(id)
+        .Role(id) => mark.Names.role(c, id)
+        .Crowd { here } => if here { "@here" } else { "@everyone" }
+        .Time => c.t(lang.messages.TIME_OFFER)
+        .Room(id) => mark.Names.room(c, id)
+        .Emoji { name, .. } => name.clone()
+        .Command(x) => "/${x.name()}"
+    }
+}
+
+fn draw_offers(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
+    let .Some(o) = offer(s, c) else { return }
+    let on = b.on(.Dismiss, Msg.Hush)
+    b.enter(view.Node { kind: .Menu, look: "offers", key: 0x0ffe5, label: o.label.clone(), flags: view.ASIDE, on: [on] })
+    for i in 0..o.rows.len() {
+        let press = b.on(.Press, Msg.Take(i))
+        let here = i == std.num.min(s.row, o.rows.len() - 1)
+        b.enter(view.Node { kind: .Button, look: if here { "offer-here" } else { "offer" }, key: i + 1, label: said(c, o.rows[i]), flags: if here { view.SELECTED } else { 0 }, on: [press] })
+        let row = o.rows[i].clone()
+        match row {
+            .Person(id) => {
+                kit.avatar(mut b, c.person(id), id.n, 24)
+                b.words(.Para, "offer-name", c.person(id))
+                if c.people.get_view(id) is .Some(u) { b.words(.Para, "offer-more", "@${u.username}") }
+            }
+            .Role(id) => {
+                kit.icon(mut b, "shield", 16)
+                b.words(.Para, "offer-name", mark.Names.role(c, id))
+                b.words(.Para, "offer-more", lang.messages.holders(c.language, holders(c, id)))
+            }
+            .Crowd { here } => {
+                kit.icon(mut b, "people", 16)
+                b.words(.Para, "offer-name", if here { "@here" } else { "@everyone" })
+                b.words(.Para, "offer-more", c.t(if here { lang.messages.HERE_ABOUT } else { lang.messages.EVERYONE_ABOUT }))
+            }
+            .Time => {
+                kit.icon(mut b, "clock", 16)
+                b.words(.Para, "offer-name", c.t(lang.messages.TIME_OFFER))
+            }
+            .Room(id) => {
+                let voice = match c.room_at(id) { .Some(r) => r.kind is .Voice, .None => false }
+                kit.icon(mut b, if voice { "voice-room" } else { "text-room" }, 16)
+                b.words(.Para, "offer-name", match c.room_at(id) { .Some(r) => r.name.clone(), .None => "" })
+            }
+            .Emoji { emoji, name } => {
+                app.text.emoji(mut b, emoji)
+                b.words(.Para, "offer-name", ":${mark.short_name(name)}:")
+            }
+            .Command(x) => {
+                b.words(.Para, "offer-name", "/${x.name()}")
+                b.words(.Para, "offer-more", c.t(x.about()))
+            }
+        }
+        b.leave()
+    }
+    b.leave()
+}

@@ -13,7 +13,7 @@ pub enum Tone {
 /// `view.DISABLED`, `view.BUSY`, `view.SELECTED`, `view.SENDS`. `why` says in the tooltip why it is off,
 /// `keys` is its shortcut, `mark` a name for `Core.focus`. `word` is what stands there when the label is
 /// too long for it.
-pub struct Button { label: str, tone: Tone = .Quiet, icon: str = "", words: bool = true, word: str = "", wide: bool = false, small: bool = false, flags: u32 = 0, key: u64 = 0, why: str = "", keys: str = "", mark: str = "" }
+pub struct Button { label: str, tone: Tone = .Quiet, icon: str = "", words: bool = true, word: str = "", wide: bool = false, small: bool = false, flags: u32 = 0, key: u64 = 0, why: str = "", keys: str = "", mark: str = "", look: str = "" }
 
 pub fn button<Msg: std.Storable>(mut b: view.Build<Msg>, p: Button, move msg: Msg) {
     let on = b.on(.Press, move msg)
@@ -22,7 +22,7 @@ pub fn button<Msg: std.Storable>(mut b: view.Build<Msg>, p: Button, move msg: Ms
 
 /// A button with reactions of any kind, such as `b.opens(.Press, key)`.
 pub fn button_on<Msg: std.Storable>(mut b: view.Build<Msg>, p: Button, on: Vec<view.On>) {
-    let look = if !p.words { match p.tone { .Main => if p.small { "icon-button-main-sm" } else { "icon-button-main" }, .Danger => "icon-button-danger", .Off => "icon-button-off", _ => if p.small { "icon-button-sm" } else { "icon-button" } } } else {
+    let look = if !p.look.is_empty() { p.look.clone() } else if !p.words { match p.tone { .Main => if p.small { "icon-button-main-sm" } else { "icon-button-main" }, .Danger => "icon-button-danger", .Off => "icon-button-off", _ => if p.small { "icon-button-sm" } else { "icon-button" } } } else {
         match p.tone {
             .Main => if p.wide { "main-wide" } else if p.small { "main-sm" } else { "main" }
             .Quiet => if p.wide { "quiet-wide" } else if p.small { "quiet-sm" } else { "quiet" }
@@ -141,6 +141,12 @@ pub fn menu_line<Msg: std.Storable>(mut b: view.Build<Msg>) {
 pub fn menu_button<Msg: std.Storable>(mut b: view.Build<Msg>, p: Button, key: u64, body: (mut view.Build<Msg>) -> ()) {
     opener(mut b, p, key)
     b.layer(key, view.Node { kind: .Menu, look: "menu", label: p.label.clone() }) { mut b => body(mut b) }
+}
+
+/// The same for a menu with long rows or many keys.
+pub fn wide_menu_button<Msg: std.Storable>(mut b: view.Build<Msg>, p: Button, key: u64, body: (mut view.Build<Msg>) -> ()) {
+    opener(mut b, p, key)
+    b.layer(key, view.Node { kind: .Menu, look: "menu-wide", label: p.label.clone() }) { mut b => body(mut b) }
 }
 
 /// The same with a box for anything, at most 420 wide.
