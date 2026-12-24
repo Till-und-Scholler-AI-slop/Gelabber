@@ -17,6 +17,8 @@ pub struct State {
     edit: Option<Edit> = .None
     /// Why the last file was no theme.
     refused: Option<lang.Text> = .None
+    /// The legal pages of this instance, once it said which it has.
+    pages: Option<Vec<model.Door.Page>> = .None
 }
 
 /// A theme in the editor.
@@ -80,6 +82,7 @@ pub enum Msg {
     Load
     HideHint
     CopyId
+    CopyText(str)
 }
 
 impl view.Typed for Msg {
@@ -162,6 +165,10 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
             c.fx.push(.Copy { text: "${c.me.n}" })
             c.say(c.t(lang.COPIED))
         }
+        .CopyText(t) => {
+            c.fx.push(.Copy { text: move t })
+            c.say(c.t(lang.COPIED))
+        }
         .HideHint => {
             c.choose(NO_HINT, true)
         }
@@ -190,6 +197,8 @@ fn State.keep(mut s: State, key: str, value: str, mut c: app.base.Core) {
 pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
     match news {
         .Started => {
+            s.offers_news(mut c)
+            s.asks_pages(mut c)
             s.server = c.looks.clone()
             if s.flown == 0 { s.resume(mut c) }
             s.put_on(mut c)
@@ -208,13 +217,16 @@ pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
             if !c.system_strong { c.choose(NO_HINT, false) }
             s.put_on(mut c)
         }
+        .Timer { tag } => { if tag == NEWS { s.tells_news(mut c) } }
+        .Chosen { tag } => { if tag == NEWS { c.visit("/settings/about#whats-new") } }
         .Went => {
+            s.asks_pages(mut c)
             if s.edit.is_some() && !(c.place is .Settings { of: .You, .. }) {
                 s.edit = .None
                 s.put_on(mut c)
             }
         }
-        .Http { tag, status, body } => s.brought(tag, status, body, mut c)
+        .Http { tag, status, body } => if tag == PAGES { s.brought_pages(body) } else { s.brought(tag, status, body, mut c) }
         .Store => { if s.edit.is_some() { s.store(mut c) } }
         .Discard => s.discard(mut c)
         .SignedOut => {
@@ -235,6 +247,7 @@ pub fn sections(c: app.base.Core, of: app.base.Area) -> Vec<app.base.Section> {
         app.base.Section { key: "themes", title: lang.themes.TITLE, icon: "palette", group: lang.settings.GROUP_APP, rank: 210, holds: [lang.themes.GALLERY, lang.themes.PAIR, lang.themes.OWN, lang.themes.ALONE] }
         app.base.Section { key: "language", title: lang.settings.LANGUAGE, icon: "language", group: lang.settings.GROUP_APP, rank: 220, holds: [lang.settings.TONGUE] }
         app.base.Section { key: "advanced", title: lang.settings.ADVANCED, icon: "settings", group: lang.settings.GROUP_APP, rank: 290, holds: [lang.settings.ID] }
+        app.base.Section { key: "about", title: lang.about.TITLE, icon: "info", group: lang.settings.GROUP_APP, rank: 299, holds: [lang.about.VERSION, lang.about.NEWS, lang.about.INSTANCE, lang.about.LICENCES] }
     ]
     // Nobody has these keys on glass.
     if !c.coarse { out.push(app.base.Section { key: "keys", title: lang.shell.KEYS, icon: "keyboard", group: lang.settings.GROUP_APP, rank: 250, holds: [lang.shell.GENERAL, lang.shell.WRITING, lang.shell.LISTS] }) }

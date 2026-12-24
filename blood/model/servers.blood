@@ -206,6 +206,8 @@ pub enum Server.Reply { Created(Id<Server>), Added(Id<Room>) }
 pub enum Server.Event {
     Joined { server: Server, board: Board, members: Server.Members, rooms: Vec<Room>, people: Vec<User> }
     Changed(Server)
+    /// A moderator took this person off the server. It comes after `Left` and says why.
+    PutOut { server: Id<Server>, name: str, banned: bool }
     /// This person is no longer on it, or it is gone.
     Left(Id<Server>)
     /// New for this person, or changed.

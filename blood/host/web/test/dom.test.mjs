@@ -81,7 +81,7 @@ everywhere(it => {
     await page.getByRole('menu').waitFor({ state: 'detached' })
   })
 
-  it('a dialog keeps the focus inside, starts on the harmless button and gives it back', {}, async page => {
+  it('APP-033 a dialog keeps the focus inside, starts on the harmless button and gives it back', {}, async page => {
     await scene(page, 'delete')
     assert.equal(await focused(page), 'Abbrechen')
     for (let i = 0; i < 4; i++) {
@@ -321,6 +321,19 @@ everywhere(it => {
       await page.evaluate(z => { document.documentElement.style.fontSize = `${16 * z}px`; document.querySelector('.to-newest').parentElement.setAttribute('data-away', '') }, zoom)
       const out = await page.evaluate(() => [...document.querySelectorAll('#app *')].filter(e => e.checkVisibility() && e.getBoundingClientRect().right > innerWidth + 1).map(e => `${e.tagName}.${e.getAttribute('class')}`))
       assert.deepEqual(out, [], `at ${width} times ${zoom}`)
+    }
+  })
+
+  it('APP-048 on glass every button and row is at least 44 pixels high', { width: 390, touch: true }, async page => {
+    for (const name of ['talk', 'settings-list', 'settings', 'finder', 'account', 'sign-in', 'inbox', 'about', 'call']) {
+      await scene(page, name, true)
+      await page.evaluate(() => document.fonts.ready.then(() => {}))
+      // A link inside a text is as high as its line. What is smaller to the eye may take fingers around it.
+      const low = await page.evaluate(() => [...document.querySelectorAll('button, [role=button], [role=menuitem], [role=radio], [role=switch], [role=tab], input, textarea')].filter(e => e.checkVisibility() && !e.closest('article') && !['file', 'hidden'].includes(e.type)).filter(e => {
+        const after = getComputedStyle(e, '::after'), own = e.getBoundingClientRect().height
+        return Math.max(own, after.content !== 'none' && after.position === 'absolute' ? parseFloat(after.height) || 0 : 0) < 43.5
+      }).map(e => `${e.className} ${e.ariaLabel ?? e.textContent} ${e.getBoundingClientRect().height}`))
+      assert.deepEqual(low, [], name)
     }
   })
 

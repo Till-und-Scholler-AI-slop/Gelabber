@@ -1,0 +1,96 @@
+/// Settings, About: which version this is, what is new in it, whose server it is, and the work of others.
+namespace app.settings
+
+const SEEN: str = "news-seen"
+const NEWS: str = "whats-new"
+const NEWS_MS: i64 = 3_000
+const PAGES: str = "about-pages"
+const RELEASE_PAGE: str = "https://github.com/Till-und-Scholler-AI-slop/Gelabber/releases/tag/v"
+
+/// The newest note that this version has and that is newer than `seen`. Nothing seen yet is a first
+/// start, with nothing to catch up on.
+fn unseen(release: str, seen: str) -> Option<lang.whats_new.Note> {
+    let .Some(now) = model.Release.read(release) else { return .None }
+    let .Some(old) = model.Release.read(seen) else { return .None }
+    for n in lang.whats_new.NOTES {
+        if model.Release.read(n.version) is .Some(v) && !v.is_newer(now) { return if v.is_newer(old) { .Some(n.clone()) } else { .None } }
+    }
+    .None
+}
+
+fn State.offers_news(s: State, mut c: app.base.Core) {
+    if c.kept(SEEN) is .Some(_) { c.fx.push(.After { tag: NEWS.clone(), ms: NEWS_MS }) } else { c.save(SEEN, model.RELEASE) }
+}
+
+/// A call keeps the screen for itself, so the news wait until it is over.
+fn State.tells_news(s: State, mut c: app.base.Core) {
+    if !(c.session is .In) { return }
+    if c.calls.place().is_some() {
+        c.fx.push(.After { tag: NEWS.clone(), ms: NEWS_MS })
+        return
+    }
+    let found = unseen(model.RELEASE, c.kept(SEEN) ?? "")
+    // Whoever went back to an older version is not told the same again later.
+    let ahead = model.Release.read(c.kept(SEEN) ?? "") is .Some(old) && model.Release.read(model.RELEASE) is .Some(now) && old.is_newer(now)
+    if !ahead { c.save(SEEN, model.RELEASE) }
+    if found is .Some(n) { c.offer(lang.about.new_in(c.language, n.version), c.t(lang.about.LOOK), NEWS.clone()) }
+}
+
+/// The legal pages are a matter of the server, which says so to anybody.
+fn State.asks_pages(s: State, mut c: app.base.Core) {
+    if s.pages.is_none() && c.place is .Settings { of: .You, section } && section == "about" {
+        c.fx.push(.Http { tag: PAGES.clone(), method: "POST", path: "/api/door", body: std.json.encode(model.Door.Ask.Look) })
+    }
+}
+
+fn State.brought_pages(mut s: State, body: str) {
+    if (try std.json.decode<model.Door.Reply>(body)) is .Ok(.Sight(x)) { s.pages = .Some(x.pages.clone()) }
+}
+
+/// Where this runs, as it helps in a report about a fault.
+fn platform(c: app.base.Core) -> str {
+    let system = match c.system { "windows" => "Windows", "mac" => "macOS", "linux" => "Linux", "android" => "Android", "ios" => "iOS", _ => "" }
+    if c.browser { lang.about.in_browser(c.language, system) } else { system.clone() }
+}
+
+fn away(mut b: view.Build<Msg>, words: str, href: str) {
+    b.enter(view.Node { kind: .Link, look: "about-link", href: href.clone() })
+    b.run(words)
+    b.leave()
+}
+
+fn about(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
+    let version = "Gelabber ${model.RELEASE} (${platform(c)})"
+    kit.group(mut b, kit.Group { title: c.t(lang.about.VERSION) }) { mut b =>
+        b.words(.Para, "about-text", version)
+        b.el(.Row, "about-row") { mut b =>
+            kit.button(mut b, kit.Button { label: c.t(lang.about.COPY), icon: "copy", small: true }, Msg.CopyText(version.clone()))
+            away(mut b, c.t(lang.about.RELEASE_PAGE), "$RELEASE_PAGE${model.RELEASE}")
+        }
+    }
+    kit.group(mut b, kit.Group { title: c.t(lang.about.NEWS), mark: NEWS }) { mut b =>
+        for n in lang.whats_new.NOTES {
+            b.words(.Heading, "field-label", n.version)
+            b.words(.Para, "about-text", c.t(n.text))
+        }
+    }
+    kit.group(mut b, kit.Group { title: c.t(lang.about.INSTANCE) }) { mut b =>
+        let at = if c.desk is .Some(d) { d.address.clone() } else { c.public.clone() }
+        b.words(.Para, "about-text", at)
+        b.el(.Row, "about-row") { mut b =>
+            kit.button(mut b, kit.Button { label: c.t(lang.about.ADDRESS), icon: "copy", small: true }, Msg.CopyText(at.clone()))
+            if s.pages is .Some(all) {
+                for p in all {
+                    let (words, path) = match p { .Imprint => (lang.accounts.IMPRINT, "/imprint"), .Privacy => (lang.accounts.PRIVACY, "/privacy"), .Terms => (lang.accounts.TERMS, "/terms") }
+                    away(mut b, c.t(words), "${c.home}$path")
+                }
+            }
+        }
+        if s.pages is .Some(all) && all.is_empty() { b.words(.Para, "field-hint", c.t(lang.about.NO_PAGES)) }
+    }
+    kit.group(mut b, kit.Group { title: c.t(lang.about.LICENCES), text: c.t(lang.about.LICENCES_TEXT) }) { mut b =>
+        b.el(.Row, "about-row") { mut b =>
+            for (name, file) in [("Inter", "inter"), ("Opus", "opus"), ("RNNoise", "rnnoise"), ("DeepFilterNet", "deepfilternet"), ("MediaPipe", "mediapipe")] { away(mut b, name, "${c.home}/licences/$file.txt") }
+        }
+    }
+}
