@@ -772,6 +772,8 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
         }
         let _ = p.fake.write_to(s.till, s.photos, "Die Bilder vom Meer sind da.", mentions(s.rafi))
         p.settle()
+        p.fake.write_officially("Heute Nacht spielen wir ein **Update** ein.")
+        p.settle()
     }
     if name == "cards-asks" {
         let mira = p.fake.user(s.mira)

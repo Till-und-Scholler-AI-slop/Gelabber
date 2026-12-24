@@ -42,7 +42,9 @@ test "a function of both sides stays open until each has a test" {
     assert slices(list, Map.new(), seen, Map.new())[0].open == ["MSG-001  Someone writes.  (no test of the client)"]
     tested(title, "./app/play/a_tests.blood", mut seen)
     assert slices(list, Map.new(), seen, Map.new())[0].tested == 1
-    let whole: Set<str> = Set.new()
-    tested(title, "./tools/smoke.test.mjs", mut whole)
-    assert slices(list, Map.new(), whole, Map.new())[0].tested == 1
+    for path in ["./srv/pages/a_tests.blood", "./app/real/a_tests.blood", "./tools/smoke.test.mjs"] {
+        let whole: Set<str> = Set.new()
+        tested(title, path, mut whole)
+        assert slices(list, Map.new(), whole, Map.new())[0].tested == 1
+    }
 }

@@ -6,7 +6,7 @@ pub fn draw_home(c: app.base.Core, mut b: view.Build<Msg>) {
     let here = c.server.is_none()
     let unread = notice.Badge {}
     for t in c.talks_listed() { unread = unread.plus(c.badge(t.room)) }
-    let n = c.social.waiting() + c.requests().len() + unread.count.to_u64()
+    let n = c.social.waiting() + c.requests().len() + (unread.count + c.contact.unread).to_u64()
     let name = c.t(lang.talks.TALKS)
     b.enter(view.Node { kind: .Row, look: "rail-row", key: 3 })
     b.leaf(view.Node { kind: .Col, look: if here { "rail-mark-on" } else { "rail-mark" }, flags: view.QUIET })
@@ -35,10 +35,11 @@ pub fn draw_list(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
         place(c, .Requests, "inbox", c.t(lang.talks.REQUESTS), c.requests().len(), mut b)
     }
     let all = c.talks_listed()
-    if all.is_empty() {
+    if all.is_empty() && c.contact.official is .None {
         b.words(.Para, "talks-none", c.t(lang.talks.NONE_TITLE))
     } else {
         b.enter(view.Node { kind: .List, look: "room-list", label: c.t(lang.talks.TALKS), key: 5 })
+        if c.contact.official is .Some(o) { official_row(c, o, mut b) }
         for t in all { row(c, t, mut b) }
         b.leave()
     }
@@ -53,6 +54,29 @@ fn place(c: app.base.Core, to: app.base.Place, icon: str, label: str, n: u64, mu
     kit.icon(mut b, icon, 16)
     b.words(.Para, "room-name", label)
     kit.badge(mut b, n, "$n")
+    b.leave()
+}
+
+/// The messages of the operators. No other row has the shield and the chip, so nobody can pose as them.
+fn official_row(c: app.base.Core, o: model.Official, mut b: view.Build<Msg>) {
+    let here = c.place is .Official
+    let title = lang.contact.operators_of(c.language, c.contact.instance)
+    let unread = c.contact.unread
+    let line = if shows_preview(c) { c.plain(o.text, .None) } else { "" }
+    b.enter(view.Node { kind: .Item, look: if here { "talk-here" } else { "talk-row" }, key: 1 })
+    let on = b.on(.Press, Msg.Go(.Official))
+    let name = "$title, ${c.t(lang.contact.OFFICIAL)}"
+    b.enter(view.Node { kind: .Button, look: "talk-open", flags: if here { view.SELECTED } else { 0 }, label: if unread > 0 { "$name, ${lang.notify.badge(c.language, unread, false)}" } else { name }, hint: line.clone(), on: [on] })
+    b.el(.Col, "talk-shield") { mut b => kit.icon(mut b, "shield", 20) }
+    b.el(.Col, "grow") { mut b =>
+        b.el(.Row, "talk-top") { mut b =>
+            b.words(.Para, if unread > 0 { "talk-name-new" } else { "talk-name" }, c.t(lang.contact.OPERATORS))
+            kit.chip(mut b, c.t(lang.contact.OFFICIAL))
+        }
+        if !line.is_empty() { b.words(.Para, "talk-line", line) }
+    }
+    kit.badge(mut b, unread.to_u64(), "")
+    b.leave()
     b.leave()
 }
 
