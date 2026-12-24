@@ -104,10 +104,10 @@ test "a scheduled message goes out at its time with its files, as an answer, and
         assert st.scheduled.len() == 1 && st.scheduled[0].text == "later" && st.scheduled[0].files.len() == 1
         // The clean-up leaves the waiting file alone.
         assert store.unused_files(now + 10 * 86_400_000)?.is_empty()
-        srv.later.send_out(mut s.world, now + 3_599_000)?
+        srv.later.send_out(mut s.world, now + 3_599_000, [])?
         assert texts(s)? == ["one"]
-        srv.later.send_out(mut s.world, now + 3_600_000)?
-        srv.later.send_out(mut s.world, now + 3_601_000)?
+        srv.later.send_out(mut s.world, now + 3_600_000, [])?
+        srv.later.send_out(mut s.world, now + 3_601_000, [])?
         assert texts(s)? == ["one", "later"] && start(rafi)?.scheduled.is_empty()
         let .Page { messages, .. } = srv.post.read(s.world, till.user, room, .Newest)? else { assert false }
         assert messages[1].files.len() == 1 && messages[1].author == rafi.user && messages[1].answers is .Some(o) && o.id == old
@@ -144,18 +144,18 @@ test "what cannot go out stays with its reason, a full minute is tried again, an
         let _ = ask(mut s, till, .Schedule { key: "b", room, text: "b", at_ms: now + 60_000 })?
         s.world.set(.MessagesPerMinute, "1")?
         for id in [rafi.user, till.user] { srv.post.count(mut s.world, id)? }
-        srv.later.send_out(mut s.world, now + 60_000)?
+        srv.later.send_out(mut s.world, now + 60_000, [])?
         assert start(rafi)?.scheduled[0].failed is .None && texts(s)?.is_empty()
         s.world.set(.MessagesPerMinute, "60")?
         let role = s.role("quiet", [], [till.clone()])?
         s.limit(room, [role], [])?
-        srv.later.send_out(mut s.world, now + 89_000)?
+        srv.later.send_out(mut s.world, now + 89_000, [])?
         assert texts(s)?.is_empty()
-        srv.later.send_out(mut s.world, now + 90_000)?
+        srv.later.send_out(mut s.world, now + 90_000, [])?
         assert texts(s)? == ["b"]
         assert start(rafi)?.scheduled[0].failed == .Some(.Missing)
         let _ = ask(mut s, till, .Schedule { key: "c", room, text: "c", at_ms: now + 60_000 })?
-        srv.later.send_out(mut s.world, now + 60_000 + 86_400_001)?
+        srv.later.send_out(mut s.world, now + 60_000 + 86_400_001, [])?
         assert start(till)?.scheduled[0].failed == .Some(.Bad { field: .Time, why: .Long })
         // Failed ones go after a month.
         std.sys.Clock.Test.advance(ms(2_592_000_000 + 2 * 86_400_000))

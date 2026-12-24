@@ -44,11 +44,13 @@ priv fn means(w: srv.live.World, user: model.Id<model.User>, server: Option<mode
     w.roles_of(user, server).contains(model.Id<model.Role> { n: who })
 }
 
-/// Counts what lies behind `after`.
+/// Counts what lies behind `after` and what this person may read.
 priv fn count(w: srv.live.World, user: model.Id<model.User>, room: model.Id<model.Room>, after: i64) -> model.Unread needs { sql.Db } fails { sql.Error } {
     let out = model.Unread { room, upto: model.Id<model.Message> { n: after } }
+    let .Ok(from) = (try srv.live.reads_from(w, user, room)) else { return out }
+    let after = std.num.max(after, model.first_id<model.Message>(from).n - 1)
     let first: i64 = 0
-    for m in sql"SELECT id, author FROM messages WHERE room = $room AND pos > $after ORDER BY pos LIMIT $LOOK_MOST".query_as<Late>()? {
+    for m in sql"SELECT id, author FROM messages WHERE room = $room AND pos > $after AND alone = 0 ORDER BY pos LIMIT $LOOK_MOST".query_as<Late>()? {
         if m.author == user.n { continue }
         if out.count == 0 { first = m.id }
         out.count += 1

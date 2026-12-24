@@ -1,0 +1,430 @@
+/// Who reaches what: every command there is, sent by somebody who may not.
+namespace srv.app
+
+/// The commands as text, made by the compiler from the types. So a new command is in it by itself.
+@deriver(srv.app.derive_shapes)
+priv trait Shapes { fn shapes() -> str }
+
+@derive(Shapes)
+priv struct Everything { command: model.Command }
+
+/// One line per type (`=` a struct, `|` an enum), then its variants (`-`) and fields (`.`).
+@budget(max_steps: 40000000)
+priv fn derive_shapes(s: std.meta.Schema) -> std.meta.DerivePlan {
+    try {
+        let std.meta.DefShape.Struct { fields, .. } = std.meta.def_info(s, s.target).shape else { fail std.meta.Refused { field: "", reason: "a struct" } }
+        let seen: Set<str> = Set.new()
+        let open: Vec<std.meta.Def> = []
+        let text = ""
+        let _ = spell(s, fields[0].ty, mut open)?
+        while !open.is_empty() {
+            let def = open.pop() ?? break
+            let info = std.meta.def_info(s, def)
+            if !seen.insert(info.path.clone()) { continue }
+            match info.shape {
+                .Struct { fields: its, .. } => {
+                    text.push("=${info.path}\n")
+                    for f in its { text.push(".${f.name} ${spell(s, f.ty, mut open)?}\n") }
+                }
+                .Enum { variants, .. } => {
+                    text.push("|${info.path}\n")
+                    for v in variants {
+                        text.push("-${v.name}\n")
+                        for f in v.fields { text.push(".${f.name} ${spell(s, f.ty, mut open)?}\n") }
+                    }
+                }
+                _ => fail std.meta.Refused { field: info.path.clone(), reason: "neither a struct nor an enum" }
+            }
+        }
+        let b = std.meta.builder(s)
+        let body = quote { $text }
+        std.meta.emit_one(b, "shapes", std.meta.OverflowMode.Default, body)
+    } catch { std.meta.Refused { field, reason } => std.meta.DerivePlan.Refuse { field, reason } }
+}
+
+/// `str`, `bool`, `num`, `#` an id of something, `?` an option, `*` a list, `@` a type of ours.
+priv fn spell(s: std.meta.Schema, ty: std.meta.Ty, mut open: Vec<std.meta.Def>) -> str fails { std.meta.Refused } {
+    if std.meta.instance_item(s, ty, "std.Option") is .Some(t) { return "?${spell(s, t, mut open)?}" }
+    if std.meta.instance_item(s, ty, "std.Vec") is .Some(t) { return "*${spell(s, t, mut open)?}" }
+    if std.meta.instance_item(s, ty, "model.Id") is .Some(t) {
+        let std.meta.TyNode.Named { def, .. } = std.meta.ty_node(s, t) else { fail std.meta.Refused { field: "", reason: "an id of nothing" } }
+        return "#${std.meta.def_info(s, def).path}"
+    }
+    match std.meta.ty_node(s, ty) {
+        .Str => "str"
+        .Bool => "bool"
+        .Scalar { .. } => "num"
+        .Named { def, .. } => {
+            open.push(def)
+            "@${std.meta.def_info(s, def).path}"
+        }
+        _ => fail std.meta.Refused { field: "", reason: "a type this walk does not know" }
+    }
+}
+
+priv struct Arm { name: str, fields: Vec<(str, str)> }
+priv struct Kind { is_enum: bool, arms: Vec<Arm> }
+
+priv fn kinds() -> Map<str, Kind> {
+    let out: Map<str, Kind> = Map.new()
+    let name = ""
+    let now = Kind { is_enum: false, arms: [] }
+    for line in Shapes.shapes<Everything>().lines() {
+        let rest: str = line[1..].clone()
+        match line.byte(0) {
+            '=' | '|' => {
+                if !name.is_empty() { out.insert(name, now) }
+                name = rest
+                now = Kind { is_enum: line.byte(0) == '|', arms: if line.byte(0) == '|' { [] } else { [Arm { name: "", fields: [] }] } }
+            }
+            '-' => now.arms.push(Arm { name: rest, fields: [] })
+            _ => {
+                let gap = rest.find(" ") ?? 0
+                let field: str = rest[..gap].clone()
+                let its: str = rest[gap + 1..].clone()
+                now.arms[now.arms.len() - 1].fields.push((field, its))
+            }
+        }
+    }
+    out.insert(name, now)
+    out
+}
+
+/// Texts and numbers that pass the checks of the field with this name, so that a command gets as far as its rights.
+priv fn plain(field: str) -> str {
+    match field {
+        "hours" => "24", "page" => "1", "for_ms" => "3600000", "wait_ms" => "60000", "idle_ms" => "2592000000", "account_age_ms" => "3600000"
+        "at_ms" | "until_ms" | "ends_ms" | "start_ms" => "$SOON"
+        "wipe_ms" | "skip" | "bits" | "option" | "picks" | "after" | "parent" | "second" | "since_ms" | "mentions_most" => "0"
+        "w" | "h" | "x" | "y" | "to_x" | "to_y" | "points" => "20"
+        _ => "5"
+    }
+}
+
+priv const SOON: i64 = 7_200_000
+
+priv fn word(field: str) -> str {
+    match field {
+        "emoji" | "icon" | "tag_icon" => "👍", "email" => "new@example.org", "tongue" => "de", "tag" => "TAG", "username" => "newname"
+        "endpoint" => "https://push.example.org/x", "password" => "right horse", "new" => "right horse 2", "bars" => "", "options" => "one", _ => "word"
+    }
+}
+
+/// Values of a type as JSON: the first one is the usual one, and each of the others differs from it in one place,
+/// so that every variant and every field comes up. The usual list and option hold something when it is `full`,
+/// and nothing otherwise. `<kind/n>` stands for the id number n of a kind.
+priv fn values(all: Map<str, Kind>, there: Map<str, Vec<i64>>, full: bool, kind: str, field: str, depth: u64) -> Vec<str> {
+    let rest: str = kind[1..].clone()
+    if depth > 9 { return [] }
+    match kind.byte(0) {
+        's' => [std.json.encode(word(field))]
+        'b' => ["false", "true"]
+        'n' => [plain(field)]
+        '?' => {
+            either("null", values(all, there, full, rest, field, depth + 1), full)
+        }
+        '*' => {
+            if field == "options" { return ["[\"one\",\"two\"]"] }
+            if field == "points" { return ["[10,10,20,20]"] }
+            either("[]", [ "[$v]" for v in values(all, there, full, rest, field, depth + 1) ], full)
+        }
+        '#' => [ "<$rest/$i>" for i in 0..(there.lookup(rest) ?? []).len() ]
+        _ => {
+            // In JSON a number.
+            if rest == "model.Flags" { return ["0", "1"] }
+            let .Some(k) = all.get_cloned(rest) else { return [] }
+            let out: Vec<str> = []
+            for a in k.arms {
+                if !k.is_enum { return records(all, there, full, a.fields, field, depth) }
+                if a.fields.is_empty() { out.push("\"${a.name}\"") } else { for v in records(all, there, full, a.fields, a.name.clone(), depth) { out.push("{\"${a.name}\":$v}") } }
+            }
+            out
+        }
+    }
+}
+
+priv fn either(none: str, some: Vec<str>, full: bool) -> Vec<str> {
+    let out: Vec<str> = if full { some.clone() } else { [none.clone()] }
+    if full { out.push(none.clone()) } else { out.append_cloned(some) }
+    out
+}
+
+/// `name` stands for a field without one of its own.
+priv fn records(all: Map<str, Kind>, there: Map<str, Vec<i64>>, full: bool, fields: Vec<(str, str)>, name: str, depth: u64) -> Vec<str> {
+    let each: Vec<Vec<str>> = [ values(all, there, full, f.1, if f.0 == "0" { name } else { f.0 }, depth + 1) for f in fields ]
+    let out: Vec<str> = []
+    for i in 0..fields.len() {
+        for j in 0..each[i].len() {
+            if j == 0 && i > 0 { continue }
+            let parts: Vec<str> = []
+            for k in 0..fields.len() { if !each[k].is_empty() { parts.push("\"${fields[k].0}\":${each[k][if k == i { j } else { 0 }]}") } }
+            out.push("{${std.text.join(parts, ",")}}")
+        }
+    }
+    out
+}
+
+/// Every command with its name, such as `Message.Read`.
+priv fn commands(there: Map<str, Vec<i64>>) -> Vec<(str, str)> {
+    let all = kinds()
+    let out: Vec<(str, str)> = []
+    let .Some(top) = all.get_cloned("model.Command") else { return out }
+    for subject in top.arms {
+        let .Some(k) = all.get_cloned(subject.fields[0].1[1..]) else { continue }
+        for a in k.arms {
+            let one: Map<str, Kind> = all.clone()
+            one.insert("one", Kind { is_enum: true, arms: [a.clone()] })
+            for full in [true, false] { for v in values(one, there, full, "@one", "", 0) { out.push(("${subject.name}.${a.name}", "{\"${subject.name}\":{\"0\":$v}}")) } }
+        }
+    }
+    out
+}
+
+/// Puts the numbers in. `made_up`: numbers that nothing has.
+priv fn filled(text: str, there: Map<str, Vec<i64>>, made_up: bool, soon: i64) -> str {
+    let out = text.replace(":$SOON", ":$soon")
+    if !out.contains("<") { return out }
+    for kind in there.keys_view() {
+        let ids = there.lookup(kind) ?? []
+        for i in 0..ids.len() { out = out.replace("<$kind/$i>", "${if made_up { NOWHERE + i.to_i64() } else { ids[i] }}") }
+    }
+    out
+}
+
+priv const NOWHERE: i64 = 987_654_300
+
+/// What came of a command: `yes`, or the refusal with every id left out. Everything it did is taken back.
+priv fn outcome(mut a: App, who: srv.live.Actor, text: str, there: Map<str, Vec<i64>>) -> str needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error } {
+    let got: Option<model.Command> = try std.json.decode<model.Command>(text)
+    let .Some(cmd) = got else { return "unread" }
+    let said = "yes"
+    let done = false
+    let why = model.Refusal.Broken
+    a.world.act<()>(.None) { mut w =>
+        if handle(mut w, who, cmd.clone())? is .Yes(reply) && std.json.encode(reply).contains(SECRET) { said = "yes, with a secret" }
+        done = true
+        // Takes everything back.
+        fail model.Refusal.Stale
+    } catch {
+        sql.Error.Connection | sql.Error.Busy | sql.Error.Timeout | sql.Error.UniqueViolation | sql.Error.ForeignKeyViolation | sql.Error.Constraint
+        | sql.Error.Syntax { .. } | sql.Error.NotFound | sql.Error.Decode | sql.Error.Transaction | sql.Error.MigrationMismatch { .. }
+        | sql.Error.Usage | sql.Error.Internal => ()
+        no => why = no.clone()
+    }
+    a.world.forgive()
+    if done { return said }
+    let out = std.json.encode(why)
+    for ids in there.values_view() {
+        for i in 0..ids.len() { out = out.replace("${ids[i]}", "?").replace("${NOWHERE + i.to_i64()}", "?") }
+    }
+    out
+}
+
+/// Stands in every name and text that only Till and Olga may know.
+priv const SECRET: str = "geheim"
+
+/// A command that has to work, with a job if it needs one.
+priv fn yes(mut a: App, who: srv.live.Actor, cmd: model.Command) -> model.Reply needs { sql.Db, std.sys.Clock, std.sys.Random, std.test.Asserts } fails { sql.Error } {
+    let out = model.Reply.Done
+    let why = "it waits for a job"
+    let answer = srv.live.Answer.Yes(.Done)
+    a.world.act<()>(.None) { mut w =>
+        answer = handle(mut w, who, cmd.clone())?
+        pass_on(mut w)?
+    } catch {
+        sql.Error.Connection | sql.Error.Busy | sql.Error.Timeout | sql.Error.UniqueViolation | sql.Error.ForeignKeyViolation | sql.Error.Constraint
+        | sql.Error.Syntax { .. } | sql.Error.NotFound | sql.Error.Decode | sql.Error.Transaction | sql.Error.MigrationMismatch { .. }
+        | sql.Error.Usage | sql.Error.Internal => why = "the database"
+        no => why = std.json.encode(no)
+    }
+    a.world.forgive()
+    match answer {
+        .Yes(r) if why == "it waits for a job" => out = r.clone()
+        _ => { assert why == std.json.encode(cmd) }
+    }
+    out
+}
+
+priv struct Town { a: App, till: srv.live.Actor, olga: srv.live.Actor, rafi: srv.live.Actor, eva: srv.live.Actor, hidden: Map<str, Vec<i64>>, open: Map<str, Vec<i64>>, cookie: str }
+
+priv fn numbers(q: sql.Query) -> Vec<i64> needs { sql.Db } fails { sql.Error } { [ x.n for x in store.ids<model.User>(q)? ] }
+
+/// Till runs the installation and two servers. Rafi is a plain member of the first, Eva of none, and Olga of the
+/// second, where there is something of every kind. Till's first server has a channel that Rafi does not see.
+priv fn town() -> Town needs { sql.Db, sql.sqlite.Sqlite, jobs.Jobs, std.sys.Clock, std.sys.Clock.TestControl, std.sys.Fs, std.sys.Random, std.test.Asserts } fails { sql.Error, store.Mismatch, std.sys.IoError, model.Refusal } {
+    std.sys.Clock.Test.advance(std.time.nanos(1_800_000_000_000_000_000))
+    let a = App.open(srv.live.Settings { files: "/data/files", gif_key: "key", operators: ["till@example.org"], directory: true, accounts: srv.live.Rules {} })?
+    let people: Vec<srv.live.Actor> = []
+    let cookies: Vec<str> = []
+    for name in ["till", "olga", "rafi", "eva", "mara"] {
+        let token = register(mut a, name)
+        people.push(a.who(token)?)
+        cookies.push(token)
+        std.sys.Clock.Test.advance(std.time.seconds(120))
+    }
+    a.world.settings.mail = .Some(.Folder { path: "/mail" })
+    let (till, olga, rafi, eva, mara) = (people[0].clone(), people[1].clone(), people[2].clone(), people[3].clone(), people[4].clone())
+    let _ = yes(mut a, olga, .Profile(.Save { name: "Olga $SECRET", wear: model.Wear {}, profile: model.Profile { about: "$SECRET" } }))?
+    let homes: Vec<model.Id<model.Server>> = []
+    let rooms: Vec<Vec<i64>> = []
+    let notes: Vec<Vec<i64>> = []
+    let files: Vec<Vec<i64>> = []
+    for at in 0u64..2 {
+        let name = if at == 0 { "$SECRET vault" } else { "Home" }
+        let guest = if at == 0 { olga.clone() } else { rafi.clone() }
+        let word = if at == 0 { SECRET } else { "open" }
+        let .Server(.Created(server)) = yes(mut a, till, .Server(.Create { key: "s$at", name: name.clone() }))? else { fail .Broken }
+        let .Invite(.Made { invite, .. }) = yes(mut a, till, .Invite(.Make { key: "i$at", server, terms: model.Invite.Terms {} }))? else { fail .Broken }
+        let _ = yes(mut a, guest, .Invite(.Take { code: invite.code.clone() }))?
+        let its: Vec<i64> = []
+        for kind in [model.RoomKind.Text, .Voice, .Forum, .Category] {
+            let .Server(.Added(room)) = yes(mut a, till, .Server(.AddRoom { key: "r$at${its.len()}", server, kind, name: "$word ${its.len()}", parent: .None }))? else { fail .Broken }
+            its.push(room.n)
+        }
+        let room = model.Id<model.Room> { n: its[0] }
+        if at == 1 {
+            // The last one is hidden from Rafi.
+            let .Server(.Added(closed)) = yes(mut a, till, .Server(.AddRoom { key: "closed", server, kind: .Text, name: "$SECRET", parent: .None, changes: [.SeenBy(.Some(model.Admits {}))] }))? else { fail .Broken }
+            rooms[0].push(closed.n)
+            let .Message(.Sent { message, .. }) = yes(mut a, till, .Message(.Send { key: "hush", room: closed, text: SECRET }))? else { fail .Broken }
+            notes[0].push(message.id.n)
+        }
+        let f = model.File { id: a.world.new_id(), name: "$word.png", mime: "image/png", size: 5, width: 2, height: 1 }
+        let free = model.File { id: a.world.new_id(), ..f.clone() }
+        store.add_file(f, till.user, srv.live.now_ms())?
+        store.add_file(free, till.user, srv.live.now_ms())?
+        let .Message(.Sent { message, .. }) = yes(mut a, till, .Message(.Send { key: "m$at", room, text: "$word words https://example.org/$word", files: [f.id] }))? else { fail .Broken }
+        let .Message(.Sent { message: poll, .. }) = yes(mut a, till, .Poll(.Start { key: "p$at", room, question: "$word?", options: ["$word a", "$word b"], many: false, hours: 24 }))? else { fail .Broken }
+        let _ = yes(mut a, till, .Message(.React { id: message.id, emoji: "👍" }))?
+        let _ = yes(mut a, till, .Message(.Pin { id: message.id }))?
+        let _ = yes(mut a, till, .Later(.Save { message: message.id }))?
+        let _ = yes(mut a, till, .Later(.Schedule { key: "l$at", room, text: "$word later", at_ms: srv.live.now_ms() + SOON }))?
+        let _ = yes(mut a, guest, .Report(.Flag { message: message.id, reason: .Spam, details: "$word" }))?
+        let _ = yes(mut a, guest, .Report(.Send { about: .Message(message.id), reason: .Spam, details: "$word" }))?
+        let _ = yes(mut a, till, .Role(.Add { key: "o$at", server, name: "$word" }))?
+        let _ = yes(mut a, till, .Bot(.Add { key: "b$at", server, name: "$word bot" }))?
+        let _ = yes(mut a, till, .Hook(.Add { key: "h$at", room, name: "$word hook" }))?
+        let voice = model.Id<model.Room> { n: its[1] }
+        let _ = yes(mut a, till, .Plan(.Make { key: "e$at", room: voice, text: model.Plan.Text { title: "$word", start_ms: srv.live.now_ms() + SOON } }))?
+        let _ = yes(mut a, till, .Drawing(.Open { server }))?
+        let _ = yes(mut a, till, .Drawing(.Draw { key: "d$at", server, shape: .Note { colour: .Red, x: 1, y: 1, text: word.clone() } }))?
+        let _ = yes(mut a, till, .Server(.Change { server, changes: [.Asks(true), .About("$word"), .Rules("$word")] }))?
+        // The link of a plain member leads to a request.
+        let .Invite(.Made { invite: asks, .. }) = yes(mut a, guest, .Invite(.Make { key: "j$at", server, terms: model.Invite.Terms {} }))? else { fail .Broken }
+        let _ = yes(mut a, mara, .Join(.Ask { server, code: .Some(asks.code.clone()), text: "$word" }))?
+        let _ = yes(mut a, till, .Safety(.SetWords { server, words: ["$word"] }))?
+        homes.push(server)
+        rooms.push(its)
+        notes.push([message.id.n, poll.id.n])
+        files.push([f.id.n, free.id.n])
+    }
+    // Till and Olga write to each other, alone and with Mara.
+    for (x, y) in [(till.clone(), olga.clone()), (till.clone(), mara.clone()), (olga.clone(), mara.clone())] {
+        a.world.act<()>(.None) { mut w => w.put_friends(x.user, y.user, srv.live.now_ms())? }?
+    }
+    let .Talk(.Opened(direct)) = yes(mut a, till, .Talk(.Open { user: olga.user }))? else { fail .Broken }
+    let .Talk(.Opened(group)) = yes(mut a, till, .Talk(.Group { key: "g", people: [olga.user, mara.user], name: "$SECRET" }))? else { fail .Broken }
+    for room in [direct, group] {
+        let .Message(.Sent { message, .. }) = yes(mut a, till, .Message(.Send { key: "t${room.n}", room, text: SECRET }))? else { fail .Broken }
+        rooms[0].push(room.n)
+        notes[0].push(message.id.n)
+    }
+    let _ = yes(mut a, till, .Contact(.Feedback(.Send { key: "f", kind: .Idea, text: SECRET, about: model.Feedback.About {} })))?
+    let _ = yes(mut a, till, .Operator(.Invite { key: "in", note: SECRET }))?
+    let _ = sql"INSERT INTO passkeys(user, key, public, count, name, made_ms) VALUES(${till.user}, 'x', '', 1, $SECRET, 0)".exec()?
+    let _ = sql"INSERT INTO report_notices(id, user, kind, name, by_operator, at_ms) VALUES(77, ${till.user}, '\"Message\"', $SECRET, 1, 0)".exec()?
+    let made: Vec<Map<str, Vec<i64>>> = []
+    for at in 0..2 {
+        let server = homes[at]
+        let m: Map<str, Vec<i64>> = Map.new()
+        let users: Vec<i64> = if at == 0 { [olga.user.n] } else { [till.user.n, rafi.user.n] }
+        users.append_cloned(numbers(sql"SELECT user AS id FROM programs WHERE server = $server")?)
+        m.insert("model.User", users)
+        m.insert("model.Server", [server.n])
+        m.insert("model.Room", rooms[at].clone())
+        m.insert("model.Message", notes[at].clone())
+        m.insert("model.File", files[at].clone())
+        m.insert("model.Role", numbers(sql"SELECT id FROM roles WHERE server = $server")?)
+        m.insert("model.Join", numbers(sql"SELECT id FROM joins WHERE server = $server")?)
+        m.insert("model.Drawing", numbers(sql"SELECT id FROM drawings WHERE server = $server")?)
+        m.insert("model.Plan", numbers(sql"SELECT id FROM plans WHERE server = $server")?)
+        m.insert("model.Audit", numbers(sql"SELECT id FROM server_log WHERE server = $server LIMIT 1")?)
+        m.insert("model.Scheduled", numbers(sql"SELECT id FROM scheduled")?)
+        let reports = numbers(sql"SELECT id FROM flags WHERE server = $server")?
+        reports.append_cloned(numbers(sql"SELECT id FROM reports")?)
+        reports.push(77)
+        m.insert("model.Report", reports)
+        m.insert("model.Invitation", numbers(sql"SELECT id FROM invitations")?)
+        m.insert("model.Feedback", numbers(sql"SELECT id FROM feedback")?)
+        m.insert("model.Passkey", numbers(sql"SELECT id FROM passkeys")?)
+        m.insert("model.Account.SignIn", [till.sign_in.n])
+        m.insert("model.Seat", [1])
+        m.insert("model.Notice", [1])
+        made.push(m)
+    }
+    Town { a, till, olga, rafi, eva, hidden: made[0].clone(), open: made[1].clone(), cookie: cookies[2].clone() }
+}
+
+/// These tell that a person with this number exists, or is a bot. A number alone leads to no name.
+priv const TELL_OF_PEOPLE: [str; 3] = ["People.Block", "Talk.Open", "Report.Send"]
+
+test "whoever names something hidden hears the same as if it did not exist" {
+    provide { std.sys.Clock.Test, srv.live.Dice, std.sys.MemFs, sql.sqlite.Memory, store.Single, jobs.Jobs.Inline } {
+        let t = town()?
+        let odd: Set<str> = Set.new()
+        let count: u64 = 0
+        let soon = srv.live.now_ms() + SOON
+        for (name, text) in commands(t.hidden) {
+            for (who, actor) in [("Eva", t.eva.clone()), ("Rafi", t.rafi.clone())] {
+                let real = outcome(mut t.a, actor, filled(text, t.hidden, false, soon), t.hidden)?
+                count += 1
+                if real == "unread" { let _ = odd.insert("$name cannot be read: $text") }
+                if real.contains("secret") { let _ = odd.insert("$who $name shows a secret: $text") }
+                let none = outcome(mut t.a, actor, filled(text, t.hidden, true, soon), t.hidden)?
+                if real != none && !TELL_OF_PEOPLE.to_vec().contains(name) { let _ = odd.insert("$who $name: $real, and $none for nothing: $text") }
+            }
+        }
+        assert count > 500
+        assert std.text.join(odd.items_view().to_vec(), "\n") == ""
+    }
+}
+
+/// The names of the commands that work for somebody, with what is in this place.
+priv fn powers(mut a: App, who: srv.live.Actor, there: Map<str, Vec<i64>>) -> Vec<str> needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error } {
+    let out: Vec<str> = []
+    let soon = srv.live.now_ms() + SOON
+    for (name, text) in commands(there) { if !out.contains(name) && outcome(mut a, who, filled(text, there, false, soon), there)?.starts_with("yes") { out.push(name.clone()) } }
+    out
+}
+
+/// What is in one list and not in the other: `+` is new, `-` is gone.
+priv fn changes(now: Vec<str>, before: Vec<str>) -> str {
+    let out: Vec<str> = []
+    for n in now { if !before.contains(n) { out.push("+$n") } }
+    for n in before { if !now.contains(n) { out.push("-$n") } }
+    std.text.join(out, " ")
+}
+
+/// Everybody with an account, whatever server they name: their own things, and what is public.
+priv const EVERYBODY: str = "Account.Speak Account.Look Account.ChangePassword Account.ChangeEmail Account.SignOutOthers Account.PasskeyProof Account.PasskeyStart Account.Connect Account.Rest Account.Delete Account.Archive Profile.Save Profile.Username Profile.NoPicture Profile.Mine Server.Create Server.Arrange Join.Decline Find.Find Message.Like People.Block People.Code People.LetIn People.Mode People.Status People.Idle Later.Unsave Later.Remind Later.Read Call.Leave Call.Awake Report.Send Report.Mine Notify.ReadAll Notify.Restore Notify.Prefs Notify.Window Notify.Peek Notify.Mentions Notify.Unfollow Search.Find Contact.Official Contact.OfficialSeen Contact.Feedback File.Allowance Gif.Trending Gif.Search Gif.Pick Gif.Kept Gif.Keep Gif.Unkeep Drawing.Close"
+/// What a plain member may do besides, where the server leaves all rights as they are.
+priv const MEMBERS: str = "Profile.Here Profile.Card Server.Leave Invite.Make Invite.List Plan.Go Plan.List Find.Join Message.Send Message.Read Message.Forward Message.React Message.Unreact Message.Reactors Message.Pins Message.Typing Message.Crowd People.Ask Talk.Open Poll.Start Poll.Vote Poll.Voters Later.Save Later.Schedule Role.Chosen Member.Name Report.Flag Notify.Seen Notify.Unread Notify.Count Notify.Choose File.Shared File.Links Drawing.Open Drawing.Draw Drawing.Erase Drawing.Point"
+/// What a time-out takes away again.
+priv const HELD_BACK: str = ""
+
+test "what a stranger, a plain member and one with a time-out can do at all" {
+    provide { std.sys.Clock.Test, srv.live.Dice, std.sys.MemFs, sql.sqlite.Memory, store.Single, jobs.Jobs.Inline } {
+        let t = town()?
+        let stranger = powers(mut t.a, t.eva, t.hidden)?
+        let member = powers(mut t.a, t.rafi, t.open)?
+        let server = model.Id<model.Server> { n: (t.open.lookup("model.Server") ?? [0])[0] }
+        let _ = yes(mut t.a, t.till, .Member(.TimeOut { server, user: t.rafi.user, for_ms: 3_600_000, reason: "" }))?
+        let quiet = powers(mut t.a, t.rafi, t.open)?
+        // A new command that shows up here has to be right for these people.
+        assert changes(stranger, EVERYBODY.split(" ")) == ""
+        assert changes(member, "$EVERYBODY $MEMBERS".split(" ")) == ""
+        assert changes(quiet, member) == HELD_BACK
+        let _ = yes(mut t.a, t.till, .Operator(.Disable { id: t.rafi.user, bar: model.Bar { why: "Spam" } }))?
+        assert (try t.a.who(t.cookie)) is .Err(.Disabled { .. })
+    }
+}
