@@ -192,6 +192,7 @@ fn serve(at: host.net.Place, mut c: Running, setup: app.base.CallSetup, mut look
     c.write()
     c.client.open_sound(voice(setup), std.sys.Clock.now())
     let trouble: Option<media.host.Trouble> = .None
+    let listens = false
     let gauge = Gauge {}
     // We have left, and a last sound is still playing.
     let left = false
@@ -265,6 +266,10 @@ fn serve(at: host.net.Place, mut c: Running, setup: app.base.CallSetup, mut look
             // The sound is tried again all the time, so the answer only has to come.
             if trouble is .Some(.Denied) { let _ = media.host.Devices.ask_for(.Microphone) }
             tell(news, bells, c.turn, sound_news(trouble))
+        }
+        if c.client.listens() != listens {
+            listens = !listens
+            tell(news, bells, c.turn, if listens { .Trouble { what: .Microphone, how: .Missing, why: "NoDevice" } } else { .Works { what: .Microphone } })
         }
         gauge.say(c.client.engine, c.turn, news, bells)
         let over = false

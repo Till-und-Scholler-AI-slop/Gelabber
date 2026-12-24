@@ -359,6 +359,11 @@ fn hear_calls(mut s: State, news: app.base.News, mut c: app.base.Core) {
         .Call(.Ended { why }) => end(mut s, why, mut c)
         // The others see on our seat whether anybody can hear us.
         .Call(.Rights { .. }) => set(mut c)
+        .Call(.Devices { .. }) => match std.mem.replace(mut c.calls.plug, .None) {
+            .Some(.Lost) => c.fault(c.t(if c.calls.devices.list.any({ x => x.kind is .Microphone }) { lang.calls.MIC_GONE } else { lang.calls.MIC_LAST }))
+            .Some(.Back) => push(true, mut c)
+            .None => {}
+        }
         .Call(.Unheard { on }) => {
             s.unheard_shut = false
             if on { c.announce(c.t(lang.calls.UNHEARD)) }
