@@ -34,6 +34,9 @@ part edge plain edge edge
 part town plain town sim
 part hosts plain hosts host/net host/dbus host/outside host/system host/window host/stage tools/shot tools/site tools/ride tools/demo
 part app plain app app
+# What people start. The tests never link these two, so a function that is missing in C shows only here.
+programs() { GELABBER_DB="$PWD/.blood/programs" tools/build.sh gelabber.main --dev && GELABBER_DB="$PWD/.blood/programs" tools/build.sh host.window.main --dev; }
+part programs programs
 client() { blood --db .blood/client check && plain client lang view kit tools/progress tools/testkit; }
 part client client
 # The page in a real browser, with a server inside the page. It takes the optimised build: tools/web-test.sh says why.
