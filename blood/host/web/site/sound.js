@@ -19,14 +19,15 @@ export function sounds({ root, tell, keep, machine = {} }) {
   const player = told => tell({ Player: { told } })
 
   // ---- one sound at a time -----------------------------------------------------------------
-  let now = null, el = null
+  // `goal` is where the client wants it, in seconds: a file that is still on its way forgets it.
+  let now = null, el = null, goal = 0
   const at = () => now && player({ At: { path: now, ms: Math.round(el.currentTime * 1000), of_ms: Number.isFinite(el.duration) ? Math.round(el.duration * 1000) : 0 } })
   function made() {
     if (el) return el
     el = new Player()
     el.preload = 'auto'
     el.addEventListener('timeupdate', () => { if (!el.paused) at() })
-    el.addEventListener('loadedmetadata', at)
+    el.addEventListener('loadedmetadata', () => { if (Math.abs(el.currentTime - goal) > .5) el.currentTime = goal; at() })
     el.addEventListener('ended', () => { const path = now; now = null; if (path) player({ Ended: { path } }) })
     el.addEventListener('error', () => { const path = now; now = null; if (path) player({ Failed: { path } }) })
     return el
@@ -37,13 +38,13 @@ export function sounds({ root, tell, keep, machine = {} }) {
       made()
       pauseFilms()
       if (now !== path) { now = path; el.src = path }
-      el.currentTime = at_ms / 1000
+      el.currentTime = goal = at_ms / 1000
       el.setSinkId?.(speaker).catch(() => {})
       // A newer order ends this promise with an error, which is not a broken file.
       el.play().catch(e => { if (e.name === 'NotAllowedError') player({ Paused: { path } }) })
     },
     Pause() { el?.pause() },
-    Go({ at_ms }) { if (now) { el.currentTime = at_ms / 1000 } },
+    Go({ at_ms }) { if (now) el.currentTime = goal = at_ms / 1000 },
     End() { now = null; if (el) { el.pause(); el.removeAttribute('src'); el.load() } },
   }
 
@@ -58,11 +59,11 @@ export function sounds({ root, tell, keep, machine = {} }) {
     for (const f of films()) if (f !== e.target && (f.volume !== volume || f.muted !== muted)) { f.volume = volume; f.muted = muted }
   }, true)
   root.addEventListener('error', e => { if (e.target.matches('video[controls]')) player({ Failed: { path: e.target.getAttribute('src') } }) }, true)
-  /** Makes a `video` one that a person plays. */
-  function film(el, rate) {
+  /** Makes a `video` one that a person plays. `runs`: they have pressed play already. */
+  function film(el, rate, runs) {
     if (!el.controls) {
       const { volume = 1, muted = false } = kept.get()
-      el.autoplay = false; el.controls = true; el.preload = 'metadata'; el.volume = volume; el.muted = muted
+      el.autoplay = runs; el.controls = true; el.preload = 'metadata'; el.volume = volume; el.muted = muted
       // The speed is one choice for all films, with a button of its own.
       el.setAttribute('controlslist', 'noplaybackrate')
     }

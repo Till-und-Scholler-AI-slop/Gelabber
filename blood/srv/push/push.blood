@@ -181,12 +181,12 @@ priv fn message_push(w: srv.live.World, t: Target, m: model.Message, room: model
     }
 }
 
-/// The text of a message, or the names of its files.
+/// The text of a message, or the names of its files. What is covered does not tell its name.
 priv fn line_of(w: srv.live.World, m: model.Message, server: Option<model.Id<model.Server>>, to: model.Id<model.User>, l: model.Language) -> str {
     let text = plain(w, m.text, server, to, l)
     if !text.is_empty() { return text }
     let names: Vec<str> = []
-    for f in m.files { names.push(f.name.clone()) }
+    for f in m.files { names.push(if f.spoiler { "Spoiler" } else { f.name.clone() }) }
     std.text.join(names, ", ")
 }
 

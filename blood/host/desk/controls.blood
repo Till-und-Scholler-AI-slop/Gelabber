@@ -13,13 +13,14 @@ fn Desk.icon(d: Desk, n: view.Node, c: Ctx, r: ui.Rect, mut v: ui.View<Msg>) {
 /// Names an uploaded icon.
 pub fn icon_key(name: str, size: u32, rgb: u32) -> u64 { view.mix(view.key_of(name), view.mix(size.to_u64(), rgb.to_u64())) }
 
-/// Names an uploaded picture. It is uploaded in the size it is shown in.
+/// Names an uploaded picture. It is uploaded in the size it is shown in, or in its own on a canvas, where every turn
+/// of the wheel shows it in another one.
 pub fn picture_key(href: str, w: f32, h: f32) -> u64 { view.mix(view.key_of(href), view.mix(w.to_u64(), h.to_u64())) }
 
 fn Desk.image(d: Desk, n: view.Node, s: kit.Style, r: ui.Rect, mut v: ui.View<Msg>) {
     let mask = v.style(ui.Style { bg: .Some(if s.h is .Fill { ui.Color.clear() } else { d.ink(.Field) }), radius: d.radius(s, r), clip_children: true, transition: .Snap })
     let g = v.open_stack("b", ui.Box { w: .Fixed { pt: r.w }, h: .Fixed { pt: r.h }, style: mask })
-    if d.pictures.lookup(picture_key(n.href, r.w, r.h)) is .Some(id) {
+    if d.pictures.lookup(if n.spot().is_some() { picture_key(n.href, 0.0, 0.0) } else { picture_key(n.href, r.w, r.h) }) is .Some(id) {
         v.image("i", ui.Size { w: r.w, h: r.h }, id)
         v.describe(0, n.label)
     }
