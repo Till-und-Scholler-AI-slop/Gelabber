@@ -157,6 +157,10 @@ pub fn scenes() -> Vec<str> {
         "call-pictures"
         "call-live"
         "call-camera"
+        "call-line"
+        "call-numbers"
+        "call-numbers-none"
+        "call-over"
     ]
 }
 
@@ -184,6 +188,7 @@ priv fn address(name: str, entry: i64) -> str {
         "reset" => "/reset-password#abc"
         "verify" | "old-link" => "/verify-email#abc"
         "audio" | "call-test" => "/settings/audio"
+        "call-numbers-none" => "/settings/call-numbers"
         "themes" | "theme-menu" | "theme-edit" | "theme-color" | "theme-try" => "/settings/themes"
         "keys" => "/settings/keys"
         "advanced" => "/settings/advanced"
@@ -218,7 +223,7 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
     if name == "finder-unread" { s.leave_unread() }
     if name == "talk-old" { s.fill(400) }
     if name == "talk-more" || name == "pins" || name == "reactors" { s.liven() }
-    if name.starts_with("call") && name != "call-empty" && name != "call-test" {
+    if name.starts_with("call") && name != "call-empty" && name != "call-test" && name != "call-numbers-none" {
         let shows = name == "call-pictures" || name == "call-live"
         s.fake.sit(s.mira, s.lounge, model.Call.State { camera: shows, live: name == "call-live" })
         s.fake.sit(s.till, s.lounge, model.Call.State { muted: true, deafened: true })
@@ -239,6 +244,7 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
         s.fake.read(s.plans, s.fake.messages[s.fake.messages.len() - 60].id)
     }
     if name == "settings-notify" {
+        s.fake.push = "schluessel"
         s.fake.set_choice(model.Notify.Choice { place: .Server(s.sofa), level: .Some(.Mentions), no_everyone: true })
         s.fake.set_choice(model.Notify.Choice { place: .Room(s.photos), muted_ms: .Some(NOW + 180 * MINUTE) })
     }
@@ -316,6 +322,7 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
         "feedback-thread" => [.Press { name: "Verlauf ansehen" }]
         "members" => if b.width < 1120 { [.Press { name: "Mitglieder anzeigen" }] } else { [] }
         "call-person" => [.Press { name: "Mira Lang: Lautstärke und mehr" }]
+        "call-line" => [.Press { name: "Verbindung: gut · 53 ms · 0,4 % Verlust" }]
         "call-pane" => if b.width < 720 { [] } else { [.Press { name: "Mikrofon einstellen" }] }
         "call-test" => [.Press { name: "Mikrofon testen" }]
         "unread-many" => [.Press { name: "pläne, ungelesen" }]
@@ -388,7 +395,7 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
     }
     let p = Play.start(std.mem.replace(mut s.fake, app.fake.Fake.new(NOW)), app.base.Begin { browser: b.browser || name == "app-offer", path, ..b.clone() })
     if name == "talk-old" || name == "empty-room" { p.press("pläne") } else if phone && !name.starts_with("call") && p.has("allgemein") && !on_lists.contains(name) { p.press("allgemein") }
-    if name.starts_with("call") && name != "call-test" {
+    if name.starts_with("call") && name != "call-test" && name != "call-numbers-none" {
         p.press(if name == "call-many" { "Wohnzimmer, 10/12" } else { "Wohnzimmer" })
     }
     if name == "call-person" || name == "call-pane" || name == "call" || name == "call-elsewhere" {
@@ -402,6 +409,18 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
             p.press("allgemein")
         }
     }
+    if name == "call-over" {
+        p.fake.hold_calls = true
+        p.press("Beitreten")
+        p.tell(.Call(.Ended { why: .Lost }))
+    }
+    if name == "call-line" || name == "call-numbers" {
+        p.press("Beitreten")
+        for i in 0u64..40 { p.measure(if i == 17 { model.Call.Health { ping_ms: .Some(420) } } else { measured(i, s.mira) }) }
+        if name == "call-numbers" {
+            p.tell(.Went { path: "/settings/call-numbers" })
+        }
+    }
     if name == "call-pictures" || name == "call-live" || name == "call-camera" {
         p.press("Beitreten")
     }
@@ -412,6 +431,10 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
         }
         let _ = p.fake.write_to(s.till, s.photos, "Die Bilder vom Meer sind da.", mentions(s.rafi))
         p.settle()
+    }
+    if name == "settings-notify" {
+        p.app.s.core.browser = true
+        p.tell(.Notices { may: .Yes })
     }
     if name == "cards-offer" {
         p.app.s.core.browser = true

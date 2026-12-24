@@ -62,6 +62,7 @@ async function connect(lane) {
   mine.link = link;
   away = false;
   tell("Way", { lane, kind: link.kind });
+  obey(engine.wish({ Way: { way: link.kind === "webtransport" ? "Udp" : "Web" } }));
   obey(engine.up(lane));
 }
 
@@ -93,7 +94,7 @@ const DO = {
     if (name === "Ended") end();
     // The server has ended what is not allowed any more; the devices have to go dark too.
     if (name === "Rights") { const r = fields[0]; if (!r.camera) drop("Camera"); if (!r.live) drop("Live"); }
-    tell(name, ["Rights", "Cleaning", "Coded"].includes(name) ? fields[0] : fields);
+    tell(name, ["Rights", "Cleaning", "Coded", "Health"].includes(name) ? fields[0] : fields);
   },
 };
 

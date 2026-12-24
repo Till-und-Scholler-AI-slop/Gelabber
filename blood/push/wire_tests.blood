@@ -1,4 +1,4 @@
-namespace srv.push
+namespace push
 
 priv fn key(s: str) -> [u8; 32] {
     let out: [u8; 32] = [0; 32]
@@ -32,7 +32,7 @@ test "the example of RFC 8291 comes out byte for byte" {
 test "every sealed payload opens in the browser, up to the longest" {
     provide { std.sys.Random.Fixed } {
         let browser = new_key()
-        let auth = std.enc.base64_str(srv.live.random(16), B64)
+        let auth = std.enc.base64_str(random(16), B64)
         // Some browsers write the padding.
         let .Some(to) = Receiver.read("${std.enc.base64_str(public_of(browser), B64)}=", auth) else { assert false }
         for n in [0u64, 1, 500, PAYLOAD_MOST] {

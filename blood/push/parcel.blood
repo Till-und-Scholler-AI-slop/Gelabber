@@ -1,0 +1,54 @@
+/// One push as plain data, ready to be sealed and signed by a thread.
+namespace push
+
+@derive(Eq, Show)
+pub struct Parcel {
+    endpoint: str
+    p256dh: str
+    auth: str
+    private: str
+    contact: str
+    payload: str
+    /// The push service holds it so long for a phone that is off.
+    keep_s: i64
+    urgent: bool = false
+    /// A later push with the same topic takes the place of one that still waits. Empty for none.
+    topic: str = ""
+    now_ms: i64
+}
+
+/// The signature is good for this long; push services allow at most a day.
+const SIGNED_S: i64 = 43_200
+
+/// The address of the push service itself: `https://host`. None for an address that no push may go to.
+pub fn origin(endpoint: str, hosts: Vec<str>) -> Option<str> {
+    let u = std.url.parse(endpoint) catch { std.Malformed { .. } => return .None }
+    if u.scheme != "https" || u.port.is_some() || !u.userinfo.is_empty() { return .None }
+    let host = u.host.clone()
+    for h in hosts { if host == h || host.ends_with(".$h") { return .Some("https://$host") } }
+    .None
+}
+
+/// The headers and the body of the request. None when the keys are no keys.
+pub fn Parcel.wrap(p: Parcel) -> Option<(Vec<(str, str)>, Vec<u8>)> needs { std.sys.Random } {
+    let .Some(to) = Receiver.read(p.p256dh, p.auth) else { return .None }
+    let .Some(vapid) = Vapid.read(p.private, p.contact) else { return .None }
+    let u = std.url.parse(p.endpoint) catch { std.Malformed { .. } => return .None }
+    let .Some(body) = to.seal(p.payload) else { return .None }
+    let heads = [
+        ("Authorization", vapid.sign("https://${u.host}", p.now_ms / 1000 + SIGNED_S))
+        ("Content-Type", "application/octet-stream")
+        ("Content-Encoding", "aes128gcm")
+        ("TTL", "${p.keep_s}")
+        ("Urgency", if p.urgent { "high" } else { "normal" })
+    ].to_vec()
+    if !p.topic.is_empty() { heads.push(("Topic", p.topic.clone())) }
+    .Some((heads, body))
+}
+
+/// Nothing may go out sealed with guessable numbers.
+priv fn random(n: u64) -> Vec<u8> needs { std.sys.Random } {
+    std.sys.Random.bytes(n) catch { std.os.Errno { .. } => { stop_unless(false); [] } }
+}
+
+priv fn stop_unless(ok: bool) requires ok {}

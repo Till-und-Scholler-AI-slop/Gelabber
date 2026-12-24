@@ -6,13 +6,13 @@ const NAME = `offline ${PARTS.join(' ')}`
 
 // A new version waits until every window of the old one is closed or reloaded: nothing here reloads one,
 // and a call in it goes on.
-addEventListener('install', e => e.waitUntil(caches.open(NAME).then(cache => cache.addAll(PARTS.map(path => new Request(path, { cache: 'reload' }))))))
-addEventListener('activate', e => e.waitUntil((async () => {
+self.addEventListener('install', e => e.waitUntil(caches.open(NAME).then(cache => cache.addAll(PARTS.map(path => new Request(path, { cache: 'reload' }))))))
+self.addEventListener('activate', e => e.waitUntil((async () => {
   for (const name of await caches.keys()) if (name.startsWith('offline ') && name !== NAME) await caches.delete(name)
-  await clients.claim()
+  await self.clients.claim()
 })()))
 
-addEventListener('fetch', e => {
+self.addEventListener('fetch', e => {
   const url = new URL(e.request.url)
   if (e.request.mode === 'navigate' && e.request.method === 'GET' && !url.pathname.startsWith('/api/')) {
     e.respondWith(fetch(e.request).catch(async error => await caches.match('/offline.html') ?? Promise.reject(error)))
@@ -31,6 +31,8 @@ function target(path) {
 
 self.addEventListener('notificationclick', e => {
   e.notification.close()
+  const { room, message } = e.notification.data ?? {}
+  if (e.action === READ) return e.waitUntil(ask({ Seen: { room, upto: message } }).catch(() => {}))
   const visit = target(e.notification.data?.path)
   e.waitUntil((async () => {
     const pages = (await self.clients.matchAll({ type: 'window' })).filter(c => new URL(c.url).pathname !== '/demo/')
@@ -40,3 +42,59 @@ self.addEventListener('notificationclick', e => {
     await page.focus()
   })())
 })
+
+// ---- what the server pushes while no window is open -------------------------------------------------
+const PICTURE_WAITS = 400, PICTURE_MOST = 256 * 1024
+const READ = 'read'
+
+// A browser loads a notice's picture without the session, so the worker loads it and hands it over whole.
+async function picture(path) {
+  if (!path?.startsWith('/api/files/')) return
+  const got = await fetch(path, { credentials: 'same-origin' })
+  const kind = got.headers.get('content-type') ?? ''
+  if (!got.ok || !/^image\/(png|jpeg|webp|avif)$/.test(kind)) return
+  const bytes = new Uint8Array(await got.arrayBuffer())
+  if (bytes.length > PICTURE_MOST) return
+  let text = ''
+  for (let at = 0; at < bytes.length; at += 0x8000) text += String.fromCharCode(...bytes.subarray(at, at + 0x8000))
+  return `data:${kind};base64,${btoa(text)}`
+}
+const soon = path => Promise.race([picture(path).catch(() => {}), new Promise(done => setTimeout(done, PICTURE_WAITS))])
+
+// The newest message that a notice stands for. Those of an open window have it in their address.
+const newest = n => n.data?.message || Number(new URLSearchParams(n.data?.path?.split('?')[1]).get('m'))
+
+const pushed = {
+  // Every push shows something: a browser ends the subscription of one that does not.
+  async Show({ tag, title, body, path, picture: face, message, room, many, read }) {
+    const icon = await soon(face)
+    const there = await self.registration.getNotifications({ tag })
+    const newer = message && there.find(n => newest(n) >= message)
+    if (newer) return self.registration.showNotification(newer.title, { body: newer.body, tag, icon: newer.icon || undefined, silent: true, actions: newer.actions, data: newer.data })
+    const count = many ? 1 + Math.max(0, ...there.map(n => n.data?.count ?? 1)) : 1
+    const text = count > 1 ? [body, many.replace('{count}', count)].filter(Boolean).join('\n') : body
+    await self.registration.showNotification(title, { body: text, tag, icon, renotify: true, actions: read ? [{ action: READ, title: read }] : [], data: { path, message, room, count } })
+  },
+  async Gone({ tag, message, title }) {
+    const there = await self.registration.getNotifications({ tag })
+    if (there.some(n => newest(n) === message)) await self.registration.showNotification(title, { tag, silent: true, data: { path: there[0].data.path, count: there[0].data.count - 1 } })
+  },
+  async Read({ tag, upto }) { for (const n of await self.registration.getNotifications({ tag })) if (!(newest(n) > upto)) n.close() },
+}
+
+self.addEventListener('push', e => {
+  let what
+  try { what = Object.entries(e.data.json())[0] } catch { return }
+  if (Object.hasOwn(pushed, what?.[0])) e.waitUntil(pushed[what[0]](what[1]))
+})
+
+const ask = command => fetch('/api/push', { method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json' }, body: JSON.stringify(command) })
+
+// The browser gave this device another address.
+self.addEventListener('pushsubscriptionchange', e => e.waitUntil((async () => {
+  const key = e.oldSubscription?.options.applicationServerKey
+  const now = e.newSubscription ?? (key && await self.registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key }))
+  if (!now) return
+  const { endpoint, keys } = now.toJSON()
+  await ask({ Follow: { 0: { endpoint, p256dh: keys.p256dh, auth: keys.auth, language: navigator.language.startsWith('en') ? 'English' : 'German' } } })
+})()))

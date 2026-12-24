@@ -36,6 +36,9 @@ pub enum Input {
     Web(Web)
     /// Whether the system shows notices of the program. Told when it changes.
     Notices { may: May }
+    /// How the browser is signed up for pushes. Empty when it could not.
+    Following { endpoint: str, p256dh: str, auth: str }
+    Unfollowed { endpoint: str }
     /// The browser holds back sounds until the person clicks somewhere.
     Hushed { on: bool }
     /// The person pressed a notice of the system.
@@ -110,6 +113,8 @@ pub enum Fx {
     Note { file: str, name: str, text: str }
     /// Forgets the file, and stops its upload.
     Forget { file: str }
+    /// Keeps a value for the next start. What begins with `tab.` belongs to this page alone: it is there
+    /// after a reload, a crash or an update, but not in a second tab, and not after somebody quit the program.
     Save { key: str, value: str }
     /// Offers a small text as a file, as a download does.
     Keep { name: str, mime: str, text: str }
@@ -155,6 +160,10 @@ pub enum Fx {
     ToSystem
     /// A notice of the system. When several windows of a browser ask for the same, one of them shows it.
     Show(Banner)
+    /// Lets the browser sign up for notices while the app is closed. Answers as `Input.Following`.
+    Follow { key: str }
+    /// Answers as `Input.Unfollowed`, if it was signed up.
+    Unfollow
     /// Takes the notice away, and all of them when `tag` is empty.
     Hide { tag: str }
     /// Lets the browser or the system ask the person. The answer comes as `Input.Notices`.

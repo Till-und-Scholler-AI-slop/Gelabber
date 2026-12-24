@@ -151,7 +151,7 @@ test "a picture waits for the voice that belongs to it" {
     assert shown(out) == [(1_000_000, true, 1_120 * SMS), (1_033_000, false, 1_083 * SMS)]
 }
 
-test "a picture that is missing for half a second is replaced by a key frame" {
+test "VOX-180 a picture that is missing for half a second is replaced by a key frame" {
     let t = Tile.new(2, .Camera, .Large)
     let out: Vec<Do> = []
     for n in [1u32, 3] {

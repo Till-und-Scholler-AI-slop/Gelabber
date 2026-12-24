@@ -3,15 +3,19 @@ namespace app.calls
 const TILE: kit.Style = kit.Style { w: .Fill, h: .Fill, radius: .Lg, align: .Center, justify: .Center, ink: .Text }
 const BOX: kit.Style = kit.Style { line: .Bg, thick: true, radius: .Lg }
 
-pub fn looks() -> Vec<kit.Look> { [
+pub fn looks() -> Vec<kit.Look> {
+    let out = own_looks()
+    for l in quality_looks() { out.push(l.clone()) }
+    out
+}
+
+fn own_looks() -> Vec<kit.Look> { [
     kit.Look { name: "call-bar", is: kit.Style { row: true, w: .Fill, h: .Px(56), pad: kit.sides(8, 0), gap: 8, align: .Center, bg: .Panel } }
     kit.Look { name: "call-bar-phone", is: kit.Style { row: true, w: .Fill, h: .Px(48), pad: kit.sides(8, 0), gap: 8, align: .Center, bg: .Panel } }
     kit.Look { name: "call-side", is: kit.Style { row: true, w: .Fill, align: .Center } }
     kit.Look { name: "call-side-end", is: kit.Style { row: true, w: .Fill, align: .Center, justify: .End } }
     kit.Look { name: "call-controls", is: kit.Style { row: true, gap: 8, align: .Center } }
     kit.Look { name: "call-place", is: kit.Style { row: true, w: .Fill, max_w: 320, h: .Px(44), pad: kit.sides(8, 0), gap: 8, align: .Center, radius: .Md, ink: .Text, hover: kit.OVER, pressed: kit.DOWN } }
-    kit.Look { name: "call-good", is: kit.Style { ink: .SuccessText } }
-    kit.Look { name: "call-weak", is: kit.Style { ink: .WarningText } }
     kit.Look { name: "call-name", is: kit.Style { w: .Fill, text: .Body, cut: true } }
     kit.Look { name: "call-time", is: kit.Style { w: .Fill, text: .Small, ink: .Muted, cut: true } }
 

@@ -14,6 +14,8 @@ priv struct Voice {
     most: u32 = 0
     came: u64 = 0
     judged: u64 = 0
+    /// Thousandths that did not come in the last window, if there was a voice.
+    lost: Option<u64> = .None
     /// What the listeners miss, by their seat.
     missing: Map<u16, u64> = Map.new()
     repeats: bool = false
@@ -47,7 +49,9 @@ pub fn Rooms.sound(mut r: Rooms, line: Line, h: media.wire.Header, now_ns: u64, 
     for m in room.members {
         if m == i || !r.members[m].rights.hear || r.members[m].deafened { continue }
         if live && !r.members[m].views.contains(watched) { continue }
-        if r.members[m].sound is .Some(l) { to.push(l) } else if r.members[m].main is .Some(l) { to.push(l) }
+        let line = if r.members[m].sound is .Some(l) { l } else if r.members[m].main is .Some(l) { l } else { continue }
+        r.members[m].passed += 1
+        to.push(line)
     }
 }
 
@@ -71,7 +75,8 @@ fn Rooms.look_after_voice(mut r: Rooms, i: u64, now_ns: u64, mut out: Vec<Out>) 
     let came = std.num.min(r.members[i].voice.came, sent)
     r.members[i].voice.before = r.members[i].voice.most
     r.members[i].voice.came = 0
-    let worst: u64 = if sent >= 10 { (sent - came) * 1000 / sent } else { 0 }
+    r.members[i].voice.lost = if sent >= 10 { .Some((sent - came) * 1000 / sent) } else { .None }
+    let worst = r.members[i].voice.lost ?? 0
     for m in r.members[i].voice.missing.values_view() { worst = std.num.max(worst, m) }
     if worst >= REPEAT_UNTIL { r.members[i].voice.bad_at = now_ns }
     let on = if r.members[i].voice.repeats { now_ns < r.members[i].voice.bad_at + REPEAT_LASTS } else { worst >= REPEAT_FROM }

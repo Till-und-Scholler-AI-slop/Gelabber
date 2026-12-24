@@ -1,0 +1,89 @@
+/// The way through the web server, on a network that lets no UDP through. The bytes of the WebSockets
+/// reach the server at once and whole.
+namespace media.sim
+
+/// The WebSocket of one lane. `id` is its number at the server.
+struct Tunnel { person: u64, lane: media.wire.Lane, id: u64, up: bool, got: std.bytes.Bytes }
+
+/// Person `i` reaches the web server from now on.
+pub fn World.web(mut w: World, i: u64) { w.people[i].web = true }
+
+/// Does what the clients want of their WebSockets, and brings them what the server sent.
+fn World.carry(mut w: World) needs { quic.Native, opus.Native, media.host.Devices, std.sys.Random } fails { opus.Error } {
+    for i in 0..w.people.len() {
+        for d in w.people[i].client.detours() {
+            match d {
+                .Open { lane } => {
+                    if !w.people[i].web {
+                        w.people[i].client.detour_down(lane, w.now_ns)?
+                        continue
+                    }
+                    let id = w.node.ws_opened()
+                    w.node.ws_received(id, std.bytes.of_str("GET /media HTTP/1.1\r\nHost: sim\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n"), w.now_ns)
+                    w.tunnels.push(Tunnel { person: i, lane, id, up: false, got: std.bytes.Bytes.new() })
+                }
+                .Send { lane, object, .. } => { if w.tunnel(i, lane) is .Some(t) { w.node.ws_received(w.tunnels[t].id, masked(object.view_of()).view_of(), w.now_ns) } }
+                .Forget { .. } => {}
+                .Close { lane } => {
+                    if w.tunnel(i, lane) is .Some(t) {
+                        w.node.ws_closed(w.tunnels[t].id, w.now_ns)
+                        let _ = w.tunnels.try_remove(t)
+                    }
+                }
+            }
+        }
+    }
+    for t in 0..w.tunnels.len() {
+        let got = std.mem.take(mut w.tunnels[t].got)
+        w.node.ws_flush(w.tunnels[t].id) { b, from =>
+            got.push_bytes(b.view_of()[from..b.len()])
+            b.len() - from
+        }
+        let (person, lane) = (w.tunnels[t].person, w.tunnels[t].lane)
+        if !got.is_empty() && !w.tunnels[t].up {
+            let end = got.len()
+            for i in 3..got.len() { if got.view_of()[i] == '\n' && got.view_of()[i - 2] == '\n' { end = std.num.min(end, i + 1) } }
+            got = rest_of(got, end)
+            w.tunnels[t].up = true
+            w.people[person].client.detour_up(lane, w.now_ns)?
+        }
+        while frame_end(got.view_of()) is .Some((from, end)) {
+            let object = std.bytes.Bytes.new()
+            object.push_bytes(got.view_of()[from..end])
+            got = rest_of(got, end)
+            w.people[person].client.detour_object(lane, move object, w.now_ns)?
+        }
+        w.tunnels[t].got = move got
+    }
+}
+
+fn World.tunnel(w: World, person: u64, lane: media.wire.Lane) -> Option<u64> {
+    for t in 0..w.tunnels.len() { if w.tunnels[t].person == person && w.tunnels[t].lane == lane { return .Some(t) } }
+    .None
+}
+
+fn rest_of(b: std.bytes.Bytes, from: u64) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.new()
+    out.push_bytes(b.view_of()[from..b.len()])
+    out
+}
+
+/// A binary message of a client (RFC 6455). The mask of zeros leaves the bytes as they are.
+fn masked(object: [u8]) -> std.bytes.Bytes {
+    let b = std.bytes.Bytes.with_capacity(object.len() + 14)
+    b.push_byte(0x82)
+    b.push_byte(0x80 | 127)
+    b.push_u64_be(object.len())
+    b.push_u32_be(0)
+    b.push_bytes(object)
+    b
+}
+
+/// Where the first message of the server begins and ends, once all of it is there.
+fn frame_end(b: [u8]) -> Option<(u64, u64)> {
+    if b.len() < 2 { return .None }
+    let ext: u64 = if b[1] == 126 { 2 } else if b[1] == 127 { 8 } else { 0 }
+    if b.len() < 2 + ext { return .None }
+    let size = if ext == 0 { b[1].to_u64() } else { media.wire.number(b, 2, ext) }
+    if b.len() < 2 + ext + size { .None } else { .Some((2 + ext, 2 + ext + size)) }
+}
