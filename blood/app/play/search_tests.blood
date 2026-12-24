@@ -1,0 +1,124 @@
+/// Finding messages again, by words and filters.
+namespace app.play
+
+fn find(mut p: Play, text: str) {
+    p.type_into("Nachrichten suchen", text)
+    p.wait(300)
+}
+
+test "MSG-157 the search looks here, on the server or in direct messages, and keeps the last choice" {
+    let s = sample()
+    let (mira, plans) = (s.mira, s.plans)
+    let p = Play.start(move s.fake, begin_wide())
+    says(mut p, plans, mira, "Der See ist warm.", .None)
+    assert p.key(app.base.Key { key: "f", ctrl: true })
+    assert p.says("Wonach suchst du?")
+    find(mut p, "see samstag")
+    assert p.says("1 Treffer") && p.says("Wer kommt am Samstag mit an den See?") && !p.has("Mira Lang, #pläne · Sofa, 14:20: Der See ist warm.")
+    p.press("Leeren")
+    find(mut p, "see")
+    p.press("Server")
+    assert p.has("Mira Lang, #pläne · Sofa, 14:20: Der See ist warm.")
+    p.press("Direktnachrichten")
+    assert p.says("Keine Nachrichten gefunden.")
+    assert p.key(app.base.Key { key: "f", ctrl: true, shift: true })
+    assert p.has("Mira Lang, #pläne · Sofa, 14:20: Der See ist warm.")
+    // The next start begins with the same place.
+    assert p.app.s.core.kept("search.where") == .Some("server")
+}
+
+test "MSG-158 words are found in any form, phrases, alternatives and exclusions count, and the hit marks them" {
+    let s = sample()
+    let (mira, plans) = (s.mira, s.plans)
+    let p = Play.start(move s.fake, begin_wide())
+    p.press("pläne")
+    says(mut p, plans, mira, "Zwei Häuser am Wald", .None)
+    says(mut p, plans, mira, "Ein Haus am Meer", .None)
+    p.press("Nachrichten suchen")
+    find(mut p, "haus")
+    assert p.says("2 Treffer") && marked(p) == ["Haus", "Häuser"]
+    find(mut p, "haus -wald")
+    assert p.says("1 Treffer") && marked(p) == ["Haus"]
+    find(mut p, "\"am meer\" or zwei")
+    assert p.says("2 Treffer") && marked(p) == ["am", "Meer", "Zwei"]
+}
+
+test "MSG-159 filters are typed or picked, stand as chips, and are taken away again" {
+    let s = sample()
+    let (rafi, till, general) = (s.rafi, s.till, s.general)
+    let p = Play.start(move s.fake, begin_wide())
+    p.press("Nachrichten suchen")
+    find(mut p, "von:mi")
+    // One name is offered, and Enter takes it.
+    assert p.app.screen.root.at(p.app.screen.root.find(.Group, "Vorschläge")) is .Some(n) && n.words().contains("Mira Lang") && !n.words().contains("Till")
+    p.at(p.control("Nachrichten suchen"), .Take, "")
+    assert p.has("Filter „Von: Mira Lang“ entfernen") && p.says("3 Treffer")
+    find(mut p, "hat:bild ")
+    assert p.has("Filter „Enthält: Bild“ entfernen") && p.says("1 Treffer")
+    p.press("Filter „Enthält: Bild“ entfernen")
+    p.press("Filter „Von: Mira Lang“ entfernen")
+    p.press("Enthält")
+    p.press("Link")
+    assert p.says("1 Treffer") && p.says("Zug ab Hauptbahnhof")
+    p.press("Filter „Enthält: Link“ entfernen")
+    // Yesterday, in the person's own calendar.
+    let day = lang.Moment.at(NOW - DAY, p.app.s.core.zone_min)
+    find(mut p, "am:${day.day}.${day.month}.${day.year} ")
+    assert p.says("2 Treffer") && p.says("Einkaufsliste")
+    says(mut p, general, till, "Na, <@${rafi.n}>?", .None)
+    p.press("Filter „Am ${day.date(.German)}“ entfernen")
+    find(mut p, "erwähnt:rafi ")
+    assert p.has("Filter „Erwähnt: Rafi“ entfernen") && p.says("1 Treffer") && p.says("Na, @Rafi?")
+    find(mut p, "am:31.2.2026 ")
+    assert p.says("Keine Nachrichten gefunden.")
+}
+
+test "MSG-160 hits come in pages, the newest or the oldest first, and one opens in its place with a way back" {
+    let s = sample()
+    s.fill(60)
+    let p = Play.start(move s.fake, app.base.Begin { width: 390, ..begin_wide() })
+    p.press("pläne")
+    p.press("Nachrichten suchen")
+    find(mut p, "nachricht")
+    assert p.says("60 Treffer") && p.says("Nachricht 60") && !p.says("Nachricht 30")
+    p.press("Mehr laden")
+    assert p.says("Nachricht 30") && p.says("60 Treffer")
+    p.press("Neueste zuerst")
+    p.press("Älteste zuerst")
+    assert p.says("Nachricht 1") && !p.says("Nachricht 60")
+    let first = lang.Moment.at(NOW - 60 * MINUTE, p.app.s.core.zone_min).clock()
+    p.press("Mira Lang, $first: Nachricht 1")
+    assert !p.says("60 Treffer") && p.says("Nachricht 2")
+    p.press("Nachrichten suchen")
+    assert p.says("60 Treffer")
+    // The search is offered again when nothing is typed.
+    p.press("Leeren")
+    p.wait(300)
+    assert p.says("Letzte Suchen") && p.has("nachricht")
+    p.press("Letzte Suchen löschen")
+    assert !p.has("nachricht")
+}
+
+test "MSG-162 a moderator opens everything that one member wrote, and nobody else can" {
+    let (p, _) = open_mod("members", 1280, false)
+    p.press("Aktionen für Till")
+    p.press("Nachrichten ansehen")
+    assert p.has("Filter „Von: Till“ entfernen") && p.says("2 Treffer") && p.says("Das Skript für die Wetterabfrage")
+    let plain = sample()
+    let (sofa, mira) = (plain.sofa, plain.mira)
+    plain.fake.me = .Some(plain.till)
+    let q = Play.start(move plain.fake, begin_wide())
+    assert !app.moderation.has_rows(q.app.s.core, sofa, mira)
+}
+
+/// The words that the hits mark, from the top.
+fn marked(p: Play) -> Vec<str> {
+    let out: Vec<str> = []
+    marked_in(p.app.screen.root, mut out)
+    out
+}
+
+fn marked_in(n: view.Node, mut out: Vec<str>) {
+    if n.look == "hit-mark" { out.push(n.words()) }
+    for k in n.kids { marked_in(k, mut out) }
+}
