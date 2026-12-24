@@ -1,0 +1,147 @@
+/// Channels and categories: making, changing, moving and deleting them.
+namespace srv.servers
+
+/// What a new or changed room gets, all of it checked.
+priv fn apply(w: srv.live.World, mut r: model.Room, changes: Vec<model.Room.Change>) fails { model.Refusal } {
+    for c in changes {
+        match c {
+            .Name(name) => {
+                r.name = model.Room.clean_name(r.kind, name)?
+                r.starter = .None
+            }
+            .Topic(topic) => {
+                let clean = model.clean_text(topic, model.TOPIC_MOST)?
+                if !clean.is_empty() && !(r.kind is .Text | .Forum) { fail .Bad { field: .Text, why: .Wrong } }
+                r.topic = clean
+            }
+            .Warning(warning) => {
+                if warning != .None && r.kind == .Category { fail .Bad { field: .Room, why: .Wrong } }
+                r.warning = warning
+            }
+            .SeenBy(list) => {
+                check_list(w, r, list)?
+                // People go by themselves when they leave, and a category hands its list on to
+                // channels that know nothing of them.
+                if list is .Some(a) && !a.people.is_empty() && r.kind == .Category { fail .Bad { field: .Roles, why: .Wrong } }
+                r.seen_by = list.clone()
+            }
+            .UsedBy(list) => {
+                check_list(w, r, list)?
+                if list is .Some(a) && !a.people.is_empty() { fail .Bad { field: .Roles, why: .Wrong } }
+                r.used_by = list.clone()
+            }
+        }
+    }
+}
+
+priv fn check_list(w: srv.live.World, r: model.Room, list: Option<model.Admits>) fails { model.Refusal } {
+    let .Some(a) = list else { return }
+    let .Some(server) = r.server else { fail .Missing }
+    let .Some(c) = w.servers.get_view(server) else { fail .Missing }
+    if a.roles.len() > model.ROLES_MOST || a.people.len() > model.LIST_PEOPLE_MOST { fail .Bad { field: .Roles, why: .Long } }
+    for id in a.roles { if !c.board.roles.any({ x => x.id == id }) { fail .Bad { field: .Roles, why: .Wrong } } }
+    for id in a.people { if !c.members.contains(id) { fail .Bad { field: .Roles, why: .Wrong } } }
+}
+
+priv fn add_room(mut w: srv.live.World, who: srv.live.Actor, key: str, move r: model.Room, changes: Vec<model.Room.Change>) -> model.Id<model.Room> needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    let .Some(server) = r.server else { fail .Missing }
+    let _ = srv.live.need_server(w, who, server, .ManageRooms)?
+    if store.made_before(who.user, key)? is .Some(made) {
+        let id = model.Id<model.Room> { n: made }
+        if w.rooms.get_view(id) is .Some(x) && x.server == .Some(server) { return id }
+        fail .Bad { field: .Key, why: .Taken }
+    }
+    if !(r.kind is .Text | .Voice | .Forum | .Category) || r.gallery && r.kind != .Forum { fail .Bad { field: .Room, why: .Wrong } }
+    let all = w.rooms_of(server)
+    if all.len() >= model.ROOMS_MOST { fail .Denied(.TooMany) }
+    r.name = model.Room.clean_name(r.kind, r.name)?
+    if r.parent is .Some(p) {
+        let .Some(category) = category_for(w, who, r, p) else { fail .Bad { field: .Room, why: .Wrong } }
+        r.seen_by = category.seen_by.clone()
+        r.used_by = category.used_by.clone()
+    }
+    apply(w, mut r, changes)?
+    r.place = 1
+    for x in all { if beside(x, r) { r.place = std.num.max(r.place, x.place + 1) } }
+    r.id = w.new_id()
+    w.put_room(r)?
+    store.remember(who.user, key, r.id.n, srv.live.now_ms())?
+    r.id
+}
+
+/// The category `id`, if this person sees it and the room can stand in it.
+priv fn category_for(w: srv.live.World, who: srv.live.Actor, r: model.Room, id: model.Id<model.Room>) -> Option<model.Room> {
+    if r.kind == .Category { return .None }
+    let .Some(c) = w.rooms.get_view(id) else { return .None }
+    if c.kind != .Category || c.server != r.server || !srv.live.sees(w, who.user, id) { return .None }
+    .Some(c.to_owned())
+}
+
+/// Whether two rooms share one row of places. Without a category voice channels stand on their own.
+priv fn beside(a: model.Room, b: model.Room) -> bool {
+    if a.kind == .Category || b.kind == .Category { return a.kind == b.kind }
+    a.parent == b.parent && (a.parent.is_some() || (a.kind == .Voice) == (b.kind == .Voice))
+}
+
+/// A channel or a category that this person may change.
+priv fn managed(w: srv.live.World, who: srv.live.Actor, id: model.Id<model.Room>) -> model.Room needs { std.sys.Clock } fails { model.Refusal } {
+    let _ = srv.live.need_room(w, who, id, .ManageRoom)?
+    let .Some(r) = w.rooms.get_cloned(id) else { fail .Missing }
+    if r.kind == .Post { fail .Denied(.WrongRoom) }
+    r
+}
+
+priv fn change_room(mut w: srv.live.World, who: srv.live.Actor, id: model.Id<model.Room>, changes: Vec<model.Room.Change>) needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    let old = managed(w, who, id)?
+    let r = old.clone()
+    apply(w, mut r, changes)?
+    if r != old { w.put_room(r)? }
+}
+
+/// A move changes nothing about who sees the channel.
+priv fn move_room(mut w: srv.live.World, who: srv.live.Actor, id: model.Id<model.Room>, parent: Option<model.Id<model.Room>>, before: Option<model.Id<model.Room>>) needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    let old = managed(w, who, id)?
+    let .Some(server) = old.server else { fail .Missing }
+    if parent is .Some(p) && category_for(w, who, old, p) is .None { fail .Bad { field: .Room, why: .Wrong } }
+    let r = model.Room { parent, ..old.clone() }
+    let row: Vec<model.Room> = []
+    let found = false
+    for x in w.rooms_of(server) {
+        if x.id == id || !beside(x, r) { continue }
+        if before == .Some(x.id) && srv.live.sees(w, who.user, x.id) {
+            found = true
+            row.push(r.clone())
+        }
+        row.push(x.clone())
+    }
+    if before is .Some(_) && !found { fail .Bad { field: .Room, why: .Wrong } }
+    if !found { row.push(r) }
+    for i in 0..row.len() {
+        let there = model.Room { place: i.to_i64() + 1, ..row[i].clone() }
+        if w.rooms.get_view(there.id) != .Some(there) { w.put_room(there)? }
+    }
+}
+
+priv fn delete_room(mut w: srv.live.World, who: srv.live.Actor, id: model.Id<model.Room>) needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    let r = managed(w, who, id)?
+    w.drop_room(id)?
+    let .Some(server) = r.server else { return }
+    if w.servers.get_view(server) is .Some(c) && c.server.greet == .Some(id) { w.put_server(model.Server { greet: .None, ..c.server.clone() })? }
+}
+
+priv fn confirm(mut w: srv.live.World, who: srv.live.Actor, c: model.Confirmed) needs { sql.Db } fails { sql.Error, model.Refusal } {
+    let _ = srv.live.seat_of(w, who.user, c.server)?
+    let asked = match c.room {
+        .Some(id) => {
+            let _ = srv.live.access(w, who.user, id)?
+            let .Some(r) = w.rooms.get_view(id) else { fail .Missing }
+            if r.server != .Some(c.server) { fail .Missing }
+            r.warning
+        }
+        .None => match w.servers.get_view(c.server) { .Some(s) if s.server.adult => model.Warning.Adult, _ => model.Warning.None }
+    }
+    // A stronger warning that came up meanwhile was not the one they read.
+    if asked != c.warning || asked == .None { fail .Bad { field: .Room, why: .Wrong } }
+    srv.live.confirm(who.user, c)?
+    w.tell(.User(who.user), .Server(.Confirmed(c.clone())))
+}

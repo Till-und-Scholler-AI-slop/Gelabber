@@ -124,11 +124,16 @@ fn hear_invite(mut s: State, cmd: model.Invite.Command, reply: model.Reply, mut 
             s.into.card = .Some(card.clone())
         }
         .Invite(.In(id)) => arrive(mut s, id, mut c)
-        _ => {}
+        .Invite(.List(all)) => s.desk.invites = all.clone()
+        .Invite(.Revoked { count }) => {
+            s.desk.invites = []
+            c.say(lang.joining.revoked(c.language, count))
+        }
+        _ => { if cmd is .Revoke { code } { s.desk.invites.retain { i => i.code != code } } }
     }
 }
 
-fn hear_no_invite(mut s: State, cmd: model.Invite.Command, no: model.Refusal) {
+fn hear_no_invite(mut s: State, cmd: model.Invite.Command, no: model.Refusal, mut c: app.base.Core) {
     match cmd {
         .Make { .. } => s.giving.wrong = .Some(no.clone())
         .Look { .. } | .Take { .. } => {
@@ -136,7 +141,9 @@ fn hear_no_invite(mut s: State, cmd: model.Invite.Command, no: model.Refusal) {
             if no is .Missing { s.into.wrong = .Some(lang.invites.DEAD) } else { s.into.refused = .Some(no.clone()) }
             if no is .Missing { s.into.card = .None }
         }
-        _ => {}
+        // Such a link does not work any more, which is what the person wanted.
+        .Revoke { code } if no is .Missing => s.desk.invites.retain { i => i.code != code }
+        _ => c.fault(lang.refusal(c.language, no))
     }
 }
 
@@ -169,16 +176,9 @@ fn draw_giving(s: State, c: app.base.Core, phone: bool, mut b: view.Build<Msg>) 
 fn draw_coming(s: State, c: app.base.Core, phone: bool, mut b: view.Build<Msg>) {
     let x = s.into.clone()
     if x.card is .Some(card) {
-        b.el(.Row, "invite-card") { mut b =>
-            kit.avatar(mut b, card.name, card.server.n, 40)
-            b.el(.Col, "grow") { mut b =>
-                b.words(.Heading, "invite-name", card.name)
-                b.words(.Para, "field-hint", lang.servers.member_count(c.language, card.members.to_u64()))
-                if card.maker is .Some(u) && u.id != c.me { b.words(.Para, "field-hint", lang.invites.from(c.language, u.name)) }
-            }
-        }
-        if x.refused is .Some(r) { b.words(.Alert, "field-error", lang.refusal(c.language, r)) }
-        kit.dialog_end(mut b, phone, c.t(lang.CANCEL), Msg.Shut, kit.Button { label: c.t(if card.inside { lang.invites.OPEN } else { lang.servers.JOIN }), tone: .Main, flags: if x.busy { view.BUSY } else { view.AUTOFOCUS } }, Msg.Invite(.Take))
+        draw_invited(s, c, card, mut b)
+        let yes = invite_step(s, c, card)
+        kit.dialog_end(mut b, phone, c.t(lang.CANCEL), Msg.Shut, yes.0, yes.1)
         return
     }
     let label = c.t(lang.invites.PASTE)
@@ -194,4 +194,48 @@ fn draw_coming(s: State, c: app.base.Core, phone: bool, mut b: view.Build<Msg>) 
     }
     kit.dialog_end(mut b, phone, c.t(lang.CANCEL), Msg.Shut, kit.Button { label: c.t(lang.invites.CHECK), tone: .Main, flags: view.SENDS | (if x.busy { view.BUSY } else { 0 }) }, Msg.Invite(.Check))
     b.leave()
+}
+
+/// The server behind a link, and why it cannot be joined.
+fn draw_invited(s: State, c: app.base.Core, card: model.Invite.Card, mut b: view.Build<Msg>) {
+    b.el(.Row, "invite-card") { mut b =>
+        kit.avatar(mut b, card.name, card.server.n, 40)
+        b.el(.Col, "grow") { mut b =>
+            b.words(.Heading, "invite-name", card.name)
+            b.words(.Para, "field-hint", lang.servers.member_count(c.language, card.members.to_u64()))
+            if card.maker is .Some(u) && u.id != c.me { b.words(.Para, "field-hint", lang.invites.from(c.language, u.name)) }
+        }
+    }
+    if !card.about.is_empty() { b.words(.Para, "dialog-text", card.about) }
+    if card.ends_ms is .Some(ms) { b.words(.Para, "field-hint", lang.invites.until(c.language, ms, c.zone_min)) }
+    if card.inside { return }
+    if asked_at(c, card.server) is .Some(a) {
+        b.words(.Status, "join-text", if a.state is .Open { c.t(lang.joining.WAITS) } else { "${c.t(lang.joining.DECLINED)}. ${lang.joining.again(c.language, a.again_ms, c.zone_min)}" })
+    } else if card.asks { b.words(.Para, "join-text", c.t(lang.joining.ASKS_HINT)) }
+    if s.into.refused is .Some(r) { b.words(.Alert, "field-error", lang.refusal(c.language, r)) }
+}
+
+/// The one button under it: go there, join or ask.
+fn invite_step(s: State, c: app.base.Core, card: model.Invite.Card) -> (kit.Button, Msg) {
+    let busy: u32 = if s.into.busy { view.BUSY } else { view.AUTOFOCUS }
+    let waits = match asked_at(c, card.server) { .Some(a) => a.state is .Open || a.again_ms > c.now_ms, .None => false }
+    if !card.inside && card.asks { return (kit.Button { label: c.t(lang.joining.ASK), tone: .Main, flags: if waits { view.DISABLED } else { view.AUTOFOCUS } }, Msg.Ask(.Card)) }
+    (kit.Button { label: c.t(if card.inside { lang.invites.OPEN } else { lang.servers.JOIN }), tone: .Main, flags: busy }, Msg.Invite(.Take))
+}
+
+/// The page of a link that somebody opened.
+pub fn draw_invite_page(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
+    b.el(.Col, "state") { mut b =>
+        if s.into.card is .Some(card) {
+            b.el(.Col, "invite-page") { mut b =>
+                draw_invited(s, c, card, mut b)
+                let yes = invite_step(s, c, card)
+                kit.button(mut b, kit.Button { wide: true, ..yes.0.clone() }, yes.1)
+            }
+            return
+        }
+        if s.into.wrong is .Some(t) { kit.message(mut b, "link", c.t(lang.invites.GONE), c.t(t)) }
+        else if s.into.refused is .Some(r) { kit.message(mut b, "warning", c.t(lang.invites.GONE), lang.refusal(c.language, r)) }
+        else { b.words(.Status, "state-text", c.t(lang.LOADING)) }
+    }
 }

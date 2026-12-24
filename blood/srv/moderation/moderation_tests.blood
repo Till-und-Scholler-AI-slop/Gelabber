@@ -24,7 +24,7 @@ priv fn guard(mut s: srv.live.Stage, who: srv.live.Actor, cmd: model.Safety.Comm
 
 /// Why somebody does not get in, or None.
 priv fn turned_away(s: srv.live.Stage, who: srv.live.Actor) -> Option<model.Refusal> needs { sql.Db, std.sys.Clock } {
-    let _ = srv.live.check_entry(s.world, who.user, s.server, false, false) catch {
+    let _ = srv.live.check_entry(s.world, who.user, s.server, false) catch {
         sql.Error.Connection | sql.Error.Busy | sql.Error.Timeout | sql.Error.UniqueViolation | sql.Error.ForeignKeyViolation | sql.Error.Constraint
         | sql.Error.Syntax { .. } | sql.Error.NotFound | sql.Error.Decode | sql.Error.Transaction | sql.Error.MigrationMismatch { .. }
         | sql.Error.Usage | sql.Error.Internal => return .Some(.Broken)

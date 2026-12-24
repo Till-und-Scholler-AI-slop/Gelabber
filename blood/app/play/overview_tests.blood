@@ -1,0 +1,78 @@
+/// The first page of a server.
+namespace app.play
+
+test "SRV-001 a new server opens its first page with a link to send around" {
+    let s = sample()
+    let p = Play.start(move s.fake, begin_wide())
+    p.press("Server hinzufügen")
+    p.type_into("Name des Servers", "Spieleabend")
+    p.press("Erstellen")
+    assert p.address().ends_with("/overview") && p.fake.invites.len() == 1 && p.says("Spieleabend")
+    p.press("Schließen")
+    assert p.says("1 Mitglied") && p.says("Erste Schritte") && p.fake.servers[2].owner == s.rafi
+}
+
+test "SRV-025 the first steps tick themselves off, and go when the owner hides them" {
+    let s = sample()
+    let p = Play.start(move s.fake, begin_wide())
+    p.press("Server hinzufügen")
+    p.type_into("Name des Servers", "Spieleabend")
+    p.press("Erstellen")
+    p.press("Schließen")
+    assert p.has("Willkommenstext schreiben") && p.has("Servereinstellungen ansehen")
+    p.press("Willkommenstext schreiben")
+    p.type_into("Willkommenstext", "Hallo!")
+    p.press("Speichern")
+    p.press("Zurück")
+    assert !p.has("Willkommenstext schreiben") && p.says("Hallo!")
+    p.press("Servereinstellungen ansehen")
+    p.press("Zurück")
+    assert !p.has("Servereinstellungen ansehen") && p.says("Erste Schritte")
+    p.press("Ausblenden")
+    assert !p.says("Erste Schritte")
+}
+
+test "members and owners of old servers see no first steps" {
+    let s = sample()
+    s.fake.me = .Some(s.mira)
+    let p = Play.start(move s.fake, begin_wide())
+    p.press("Sofa")
+    p.press("Übersicht")
+    assert p.says("Alles gelesen") && !p.says("Erste Schritte")
+}
+
+test "SRV-015 SRV-016 the welcome text stands on top, and folded away it stays so until it changes" {
+    let s = sample()
+    s.miss()
+    let p = Play.start(move s.fake, begin_wide())
+    p.press("Übersicht")
+    assert p.says("Schön, dass du da bist.")
+    p.press("Willkommen")
+    assert !p.says("Schön, dass du da bist.")
+    p.press("allgemein")
+    p.press("Übersicht")
+    assert !p.says("Schön, dass du da bist.")
+    let x = p.fake.servers[0].clone()
+    p.fake.keep_server(model.Server { welcome: "Neu hier? ${"Lies das. ".repeat(60)}Ende.", ..x })
+    p.settle()
+    assert p.says("Neu hier?") && !p.says("Ende.")
+    p.press("Mehr anzeigen")
+    assert p.says("Ende.")
+}
+
+test "SRV-032 APP-079 what the person missed is read, answered and marked read on the page" {
+    let s = sample()
+    s.miss()
+    let plans = s.plans
+    let p = Play.start(move s.fake, begin_wide())
+    p.press("Übersicht")
+    assert p.says("Samstag, neun Uhr") && p.says("Ich bringe Brötchen mit.") && p.says("Die Tomaten sind reif.")
+    p.type_into("Nachricht an #pläne", "Bin dabei.")
+    p.submit("Nachricht an #pläne")
+    assert p.fake.messages.any({ m => m.room == plans && m.text == "Bin dabei." })
+    assert p.says("Gesendet.")
+    // Whoever answers has read.
+    assert !p.says("Ich bringe Brötchen mit.")
+    p.press("Als gelesen markieren")
+    assert p.says("Alles gelesen") && !p.says("Die Tomaten sind reif.")
+}

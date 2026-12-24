@@ -15,8 +15,7 @@ fn Fake.need_person(f: Fake, i: u64, me: model.Id<model.User>, user: model.Id<mo
 
 /// Writes an entry into the log of a server.
 pub fn Fake.log_of(mut f: Fake, server: model.Id<model.Server>, by: model.Id<model.User>, action: model.Audit.Action, user: Option<model.Id<model.User>>, name: str, reason: str, changes: Vec<model.Audit.Change>) {
-    // An id says when it was made, so ids of the log count from the time.
-    let id = model.Id<model.Audit> { n: model.first_id<model.Audit>(f.now_ms).n + f.id() }
+    let id = model.Id<model.Audit> { n: f.id() }
     f.audit.push((server, model.Audit { id, by, action, user, name: name.clone(), reason: reason.clone(), changes: changes.clone() }))
 }
 

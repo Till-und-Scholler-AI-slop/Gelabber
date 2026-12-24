@@ -49,9 +49,11 @@ pub enum Msg {
     Slide { id: u32, x: f32 }
     SlideKey { id: u32, key: ui.KeyIn, far: bool }
     Slid { id: u32 }
-    /// Something is dragged to this place of the window, dropped, or not after all.
+    /// Something that can be dragged is pressed, dragged to this place of the window, let go, or not
+    /// after all.
+    Grab { x: f32, y: f32 }
     Drag { id: u32, x: f32, y: f32 }
-    Drop
+    Drop { id: u32 }
     Undrag
     Short { key: app.base.Key }
     /// The Tab key. The toolkit would only know what is in sight.
@@ -134,6 +136,8 @@ pub struct Desk {
     tip_text: Vec<Rich> = []
     /// What is being dragged.
     pub held: Option<Held> = .None
+    /// Where the pointer went down on something that can be dragged.
+    grab: Option<(f32, f32)> = .None
     /// The row that was just looked up.
     pub seen: u32 = 0
     /// Addresses gone through. The last one is where the client is.
@@ -474,8 +478,12 @@ pub fn Desk.on(mut d: Desk, mut a: app.shell.App, now: i64, move m: Msg) needs {
             d.slid(mut a, now, id)
         }
         .Drag { id, x, y } => d.drag(a, id, x, y)
-        .Drop => d.drop(mut a, now)
-        .Undrag => d.held = .None
+        .Drop { id } => d.drop(mut a, now, id)
+        .Grab { x, y } => d.grab = .Some((x, y))
+        .Undrag => {
+            d.held = .None
+            d.grab = .None
+        }
         .Short { key } => { let _ = a.key(now, key) }
         .Next { by } => {
             d.want = a.screen.root.next_stop(d.focus, by)
@@ -515,6 +523,7 @@ fn Desk.does(mut d: Desk, mut a: app.shell.App, now: i64, id: u32, e: view.Event
 fn Desk.escape(mut d: Desk, mut a: app.shell.App, now: i64) -> bool {
     if d.held.is_some() {
         d.held = .None
+        d.grab = .None
         return true
     }
     let aside = suggestions(a.screen.root)
