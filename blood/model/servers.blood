@@ -65,6 +65,8 @@ pub struct Room {
     /// People at once in a voice channel. Zero is no limit.
     most: i64 = 0
     quality: Call.Quality = Call.Quality.Standard
+    /// Of a forum, for its posts.
+    tags: Tags = Tags {}
 }
 
 /// What people confirm before they see a channel for the first time. Each one includes those before it.
@@ -193,7 +195,19 @@ pub enum Server.Change {
 }
 
 @derive(Eq, Show, std.Json)
-pub enum Room.Change { Name(str), Topic(str), Warning(Warning), SeenBy(Option<Admits>), UsedBy(Option<Admits>) }
+pub enum Room.Change {
+    Name(str)
+    Topic(str)
+    Warning(Warning)
+    SeenBy(Option<Admits>)
+    UsedBy(Option<Admits>)
+    /// A tag of a forum, new when its `n` is zero.
+    Tag(Tag)
+    /// Also off every post that has it.
+    DropTag(i64)
+    /// Whether every new post needs one.
+    MustTag(bool)
+}
 
 /// What a person confirmed: a channel's warning, or without a channel that they may be on a server for adults.
 @derive(Eq, Show, std.Json)

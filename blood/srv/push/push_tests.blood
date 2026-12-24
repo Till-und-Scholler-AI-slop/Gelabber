@@ -401,3 +401,27 @@ test "OPS-234 only the push services that the operator named are asked, and with
         assert key(s.world).is_empty() && refuses(mut s, rafi, device("a.push.example.org/1"))
     }
 }
+
+test "MSG-186 a reply in a post pages whoever follows it, as a mention does, and of the others only those it names" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let (till, rafi, server) = (s.till.clone(), s.rafi.clone(), s.server)
+        follows(mut s, rafi, device("push.example.org/1"))?
+        let post_room = s.world.act<model.Id<model.Room>>(.None) { mut w =>
+            let forum: model.Id<model.Room> = w.new_id()
+            w.put_room(model.Room { id: forum, kind: .Forum, name: "fragen", server: .Some(server) })?
+            let id: model.Id<model.Room> = w.new_id()
+            w.put_room(model.Room { id, kind: .Post, name: "Zelt", server: .Some(server), parent: .Some(forum) })?
+            w.put_thread(srv.live.Thread { room: id, author: till.user, active_ms: srv.live.now_ms() })?
+            id
+        }?
+        s.text = post_room
+        assert post(mut s, till, "one", .None)?.1.is_empty()
+        assert post(mut s, till, "all", .Some(model.Message.Calls { everyone: true }))?.1.is_empty()
+        assert post(mut s, till, "you", for_rafi(s))?.1.len() == 1
+        s.world.act<()>(.None) { _ => let _ = srv.live.follow(rafi.user, post_room, true, true)? }?
+        assert post(mut s, till, "two", .None)?.1.len() == 1 && post(mut s, till, "three", .None)?.1.len() == 1
+        s.world.act<()>(.None) { _ => let _ = srv.live.follow(rafi.user, post_room, false, true)? }?
+        assert post(mut s, till, "four", .None)?.1.is_empty()
+    }
+}

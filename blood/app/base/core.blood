@@ -167,7 +167,9 @@ pub struct Core {
     /// Only for somebody who runs this instance.
     operator: Option<model.Operator.Start> = .None
     servers: Vec<model.Server> = []
+    /// All but the posts of forums, which are in `posts`. `room_at` finds both.
     rooms: Vec<model.Room> = []
+    posts: Posts = Posts {}
     /// The installation has a search for moving pictures.
     gifs: bool = false
     /// Servers that the operators blocked. They have no channels here.
@@ -439,7 +441,7 @@ pub fn Core.server_at(c: Core, id: model.Id<model.Server>) -> Option<model.Serve
 
 pub fn Core.room_at(c: Core, id: model.Id<model.Room>) -> Option<model.Room> {
     for r in c.rooms { if r.id == id { return .Some(r.clone()) } }
-    .None
+    if c.posts.all.get_view(id) is .Some(p) { .Some(p.as_room()) } else { .None }
 }
 
 /// The channels of a server in the order of its owner.
@@ -557,10 +559,14 @@ fn Core.take(mut c: Core, move h: Heard) {
         }
         .Yes { command, reply } => {
             if reply is .Notify(.Counted(u)) { c.note_unread(u) }
+            c.take_posts(command, reply)
             c.news.push(.Yes { command: move command, reply: move reply })
         }
         .Failed { reference } => c.failed(reference)
-        .No { command, refusal } => c.news.push(.No { command: move command, refusal: move refusal })
+        .No { command, refusal } => {
+            c.give_up_posts(command)
+            c.news.push(.No { command: move command, refusal: move refusal })
+        }
         .SignedOut { why } => {
             c.ended = why
             c.forget()
@@ -579,6 +585,7 @@ pub fn Core.forget(mut c: Core) {
     c.later = Later {}
     c.servers = []
     c.rooms = []
+    c.posts = Posts {}
     c.realms = Map.new()
     c.blocked = Map.new()
     c.histories = Map.new()
@@ -626,6 +633,7 @@ fn Core.begin(mut c: Core, move s: model.Start) {
     c.rooms = s.servers.rooms.clone()
     c.confirmed = s.servers.confirmed.clone()
     for t in c.talks { c.rooms.push(t.room.clone()) }
+    c.begin_posts(s.posts)
     c.calls.running = s.calls.calls.clone()
     c.unread = Map.new()
     for u in s.notify.unread { c.note_unread(u) }
@@ -685,6 +693,7 @@ fn Core.apply(mut c: Core, e: model.Event) {
             c.quits = .None
             c.servers.retain { s => s.id != id }
             c.rooms.retain { r => r.server != .Some(id) }
+            c.lose_posts() { p => p.server == id }
             let _ = c.realms.remove(id)
             let _ = c.blocked.remove(id)
             if c.place.server() == .Some(id) || c.server == .Some(id) { c.turn(.Start) }
@@ -697,6 +706,13 @@ fn Core.apply(mut c: Core, e: model.Event) {
         .Server(.Confirmed(x)) => c.keep_confirmed(x)
         .Server(.RoomGone(id)) => {
             if c.room == .Some(id) && c.room_at(id) is .Some(r) && c.quits.is_none() { c.fault(lang.shell.room_gone(c.language, r.name)) }
+            // Of an open post only the forum is known to be gone.
+            if c.room is .Some(open) && c.post(open) is .Some(p) && p.forum == id {
+                c.room = .None
+                c.fault(lang.shell.room_gone(c.language, c.post_title(p)))
+                if c.place.is_settings() { c.behind = .Server(p.server) } else { c.turn(.Server(p.server)) }
+            }
+            c.lose_posts() { p => p.forum == id }
             c.rooms.retain { r => r.id != id }
             c.calls.running.retain { x => x.room != id }
             let _ = c.histories.remove(id)
@@ -730,7 +746,11 @@ fn Core.apply(mut c: Core, e: model.Event) {
             // Names and marks of people stand in the rows of a conversation.
             if !(p is .Shown(_)) { c.rev += 1 }
         }
-        .Message(m) => c.apply_message(m)
+        .Message(m) => {
+            c.note_post(m)
+            c.apply_message(m)
+        }
+        .Post(x) => c.apply_post(x)
         .File(.Changed { room, message, file }) => {
             if c.histories.remove(room) is .Some(h) {
                 if h.at(message) is .Some(m) {

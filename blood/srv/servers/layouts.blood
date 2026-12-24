@@ -15,9 +15,18 @@ priv fn check_layout(l: model.Layout) fails { model.Refusal } {
     for i in 0..l.rooms.len() {
         let r = l.rooms[i]
         if !(r.kind is .Text | .Voice | .Forum | .Category) || r.gallery && r.kind != .Forum { fail wrong }
+        if (r.tags.required || !r.tags.all.is_empty()) && r.kind != .Forum { fail wrong }
+        let _ = tags_of(r)?
         if r.parent is .Some(p) && (p >= i || l.rooms[p].kind != .Category || r.kind == .Category) { fail wrong }
         for list in [r.seen_by, r.used_by] { if list is .Some(at) { for n in at { if n >= l.roles.len() { fail wrong } } } }
     }
+}
+
+/// The tags of the layout with numbers of their own, each checked like one that somebody adds.
+priv fn tags_of(r: model.Layout.Room) -> model.Tags fails { model.Refusal } {
+    let out = model.Tags { required: r.tags.required }
+    for t in r.tags.all { out.put(model.Tag { n: 0, name: t.name.clone(), emoji: t.emoji.clone() })? }
+    out
 }
 
 priv fn furnish(mut w: srv.live.World, server: model.Id<model.Server>, l: model.Layout) needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
@@ -41,6 +50,7 @@ priv fn furnish(mut w: srv.live.World, server: model.Id<model.Server>, l: model.
             id, kind: r.kind, name: model.Room.clean_name(r.kind, r.name)?, server: .Some(server), place: i.to_i64() + 1
             parent: match r.parent { .Some(p) => .Some(made[p]), .None => .None }
             seen_by: admits(r.seen_by, roles), used_by: admits(r.used_by, roles), topic, warning: if r.kind == .Category { .None } else { r.warning }, starter: r.starter, gallery: r.gallery
+            tags: tags_of(r)?
         })?
         if greet is .None && r.kind == .Text && r.seen_by is .None && r.used_by is .None { greet = .Some(id) }
     }

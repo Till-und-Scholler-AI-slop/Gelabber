@@ -1,0 +1,104 @@
+/// Forums, media channels and their posts.
+namespace lang.forums
+
+pub const NEW: lang.Text = lang.Text { de: "Neuer Beitrag", en: "New post" }
+pub const PUBLISH: lang.Text = lang.Text { de: "Veröffentlichen", en: "Post" }
+pub const POSTS: lang.Text = lang.Text { de: "Beiträge", en: "Posts" }
+pub const GUIDELINES: lang.Text = lang.Text { de: "Richtlinien", en: "Guidelines" }
+pub const SORT: lang.Text = lang.Text { de: "Sortieren", en: "Sort" }
+pub const BY_ACTIVITY: lang.Text = lang.Text { de: "Letzte Aktivität", en: "Latest activity" }
+pub const BY_AGE: lang.Text = lang.Text { de: "Neueste", en: "Newest" }
+pub const FILTER: lang.Text = lang.Text { de: "Nach Tags filtern", en: "Filter by tag" }
+pub const NO_POSTS: lang.Text = lang.Text { de: "Noch kein Beitrag", en: "No posts yet" }
+pub const NO_POSTS_TEXT: lang.Text = lang.Text { de: "Schreib den ersten.", en: "Write the first one." }
+pub const NO_POSTS_READER: lang.Text = lang.Text { de: "Hier erscheinen Beiträge, sobald jemand einen schreibt.", en: "Posts appear here as soon as somebody writes one." }
+pub const NONE_TAGGED: lang.Text = lang.Text { de: "Kein Beitrag mit diesen Tags", en: "No posts with these tags" }
+pub const SHOW_ALL: lang.Text = lang.Text { de: "Alle Beiträge zeigen", en: "Show all posts" }
+pub const NOT_LOADED: lang.Text = lang.Text { de: "Die Beiträge konnten nicht geladen werden", en: "The posts could not be loaded" }
+pub const PINNED: lang.Text = lang.Text { de: "Angepinnt", en: "Pinned" }
+pub const CLOSED: lang.Text = lang.Text { de: "Geschlossen", en: "Closed" }
+pub const BLOCKED: lang.Text = lang.Text { de: "Beitrag einer blockierten Person", en: "Post by someone you blocked" }
+pub const TITLE: lang.Text = lang.Text { de: "Titel", en: "Title" }
+pub const TITLE_FREE: lang.Text = lang.Text { de: "Titel (optional)", en: "Title (optional)" }
+pub const TEXT: lang.Text = lang.Text { de: "Text", en: "Text" }
+pub const TEXT_FREE: lang.Text = lang.Text { de: "Text (optional)", en: "Text (optional)" }
+pub const TEXT_HINT: lang.Text = lang.Text { de: "Du kannst den Text auch weglassen, wenn du eine Datei anhängst.", en: "You can leave the text out if you attach a file." }
+pub const NEEDS_FILE: lang.Text = lang.Text { de: "Ein Beitrag braucht hier mindestens ein Bild, ein Video oder eine andere Datei.", en: "A post here needs at least one picture, video or other file." }
+pub const NEEDS_TEXT: lang.Text = lang.Text { de: "Schreib einen Text oder hänge eine Datei an.", en: "Write a text or attach a file." }
+pub const NEEDS_TITLE: lang.Text = lang.Text { de: "Gib dem Beitrag einen Titel.", en: "Give the post a title." }
+pub const NEEDS_TAG: lang.Text = lang.Text { de: "Wähle mindestens einen Tag.", en: "Choose at least one tag." }
+pub const NO_FILES: lang.Text = lang.Text { de: "Du darfst hier keine Dateien senden. Ein Beitrag braucht hier aber eine.", en: "You may not send files here, but a post here needs one." }
+pub const TAGS: lang.Text = lang.Text { de: "Tags", en: "Tags" }
+pub const FOLLOW: lang.Text = lang.Text { de: "Folgen", en: "Follow" }
+pub const FOLLOWING: lang.Text = lang.Text { de: "Folge ich", en: "Following" }
+pub const UNFOLLOW: lang.Text = lang.Text { de: "Nicht mehr folgen", en: "Stop following" }
+pub const FOLLOW_TEXT: lang.Text = lang.Text { de: "Du bekommst neue Antworten als ungelesen und als Benachrichtigung.", en: "New replies show as unread and notify you." }
+pub const ACTIONS: lang.Text = lang.Text { de: "Aktionen für den Beitrag", en: "Post actions" }
+pub const RENAME: lang.Text = lang.Text { de: "Titel ändern", en: "Change title" }
+pub const RETAG: lang.Text = lang.Text { de: "Tags ändern", en: "Change tags" }
+pub const PIN: lang.Text = lang.Text { de: "Beitrag anpinnen", en: "Pin post" }
+pub const UNPIN: lang.Text = lang.Text { de: "Beitrag abpinnen", en: "Unpin post" }
+pub const CLOSE: lang.Text = lang.Text { de: "Beitrag schließen", en: "Close post" }
+pub const REOPEN: lang.Text = lang.Text { de: "Beitrag wieder öffnen", en: "Reopen post" }
+pub const REOPEN_SHORT: lang.Text = lang.Text { de: "Wieder öffnen", en: "Reopen" }
+pub const DELETE: lang.Text = lang.Text { de: "Beitrag löschen", en: "Delete post" }
+pub const DELETE_TITLE: lang.Text = lang.Text { de: "Beitrag löschen?", en: "Delete post?" }
+pub const IS_CLOSED: lang.Text = lang.Text { de: "Dieser Beitrag ist geschlossen.", en: "This post is closed." }
+pub const COPY_LINK: lang.Text = lang.Text { de: "Link zum Beitrag kopieren", en: "Copy link to post" }
+pub const FILES: lang.Text = lang.Text { de: "Dateien des Beitrags", en: "Files of the post" }
+pub const FILE_BEFORE: lang.Text = lang.Text { de: "Vorherige Datei", en: "Previous file" }
+pub const FILE_NEXT: lang.Text = lang.Text { de: "Nächste Datei", en: "Next file" }
+pub const TAGS_NONE: lang.Text = lang.Text { de: "Noch keine Tags", en: "No tags yet" }
+pub const TAG_NAME: lang.Text = lang.Text { de: "Name des Tags", en: "Tag name" }
+pub const TAG_EMOJI: lang.Text = lang.Text { de: "Emoji für den Tag", en: "Emoji for the tag" }
+pub const TAG_NO_EMOJI: lang.Text = lang.Text { de: "Emoji entfernen", en: "Remove emoji" }
+pub const TAG_ADD: lang.Text = lang.Text { de: "Tag hinzufügen", en: "Add tag" }
+pub const TAG_CHANGE: lang.Text = lang.Text { de: "Tag ändern", en: "Change tag" }
+pub const TAG_NAMELESS: lang.Text = lang.Text { de: "Gib dem Tag einen Namen.", en: "Give the tag a name." }
+pub const TAG_TAKEN: lang.Text = lang.Text { de: "Diesen Tag gibt es schon.", en: "This tag exists already." }
+pub const TAGS_FULL: lang.Text = lang.Text { de: "Der Kanal hat schon 20 Tags. Lösche zuerst einen.", en: "The channel has 20 tags already. Delete one first." }
+pub const PINS_FULL: lang.Text = lang.Text { de: "In diesem Kanal sind schon 50 Beiträge angepinnt. Pinne zuerst einen ab.", en: "This channel has 50 pinned posts already. Unpin one first." }
+pub const REQUIRED: lang.Text = lang.Text { de: "Neue Beiträge brauchen einen Tag", en: "New posts need a tag" }
+pub const REQUIRED_TEXT: lang.Text = lang.Text { de: "Gilt, sobald der Kanal mindestens einen Tag hat.", en: "Counts as soon as the channel has at least one tag." }
+
+pub fn tags_text(l: model.Language, most: u64) -> str {
+    match l {
+        .German => "Damit lassen sich die Beiträge filtern. Höchstens $most. Ein gelöschter Tag verschwindet auch von allen Beiträgen."
+        .English => "People can filter the posts by them. At most $most. A deleted tag also goes from all posts."
+    }
+}
+
+pub fn untitled(l: model.Language, name: str) -> str { match l { .German => "Beitrag von $name", .English => "Post by $name" } }
+
+pub fn deleted(l: model.Language, title: str) -> str { match l { .German => "Der Beitrag „$title“ wurde gelöscht.", .English => "The post “$title” was deleted." } }
+
+pub fn delete_text(l: model.Language, title: str) -> str {
+    match l {
+        .German => "„$title“ und alle Antworten werden gelöscht. Das lässt sich nicht rückgängig machen."
+        .English => "“$title” and all replies will be deleted. This cannot be undone."
+    }
+}
+
+pub fn replies(l: model.Language, n: i64) -> str {
+    let shown = if n >= model.REPLIES_MOST { match l { .German => "1.000+", .English => "1,000+" } } else { "$n" }
+    match l { .German => if n == 1 { "1 Antwort" } else { "$shown Antworten" }, .English => if n == 1 { "1 reply" } else { "$shown replies" } }
+}
+
+pub fn files(l: model.Language, n: u64) -> str { match l { .German => if n == 1 { "1 Datei" } else { "$n Dateien" }, .English => if n == 1 { "1 file" } else { "$n files" } } }
+
+pub fn unread(l: model.Language, n: i64) -> str { match l { .German => if n == 1 { "1 ungelesene Antwort" } else { "$n ungelesene Antworten" }, .English => if n == 1 { "1 unread reply" } else { "$n unread replies" } } }
+
+pub fn back(l: model.Language, forum: str) -> str { match l { .German => "Zurück zu $forum", .English => "Back to $forum" } }
+
+pub fn new_in(l: model.Language, forum: str) -> str { match l { .German => "Neuer Beitrag in $forum", .English => "New post in $forum" } }
+
+pub fn delete_tag(l: model.Language, name: str) -> str { match l { .German => "„$name“ löschen", .English => "Delete “$name”" } }
+
+pub fn delete_tag_text(l: model.Language, name: str) -> str {
+    match l {
+        .German => "„$name“ verschwindet auch von allen Beiträgen. Die Beiträge bleiben."
+        .English => "“$name” also goes from all posts. The posts stay."
+    }
+}
+
+pub fn change_tag(l: model.Language, name: str) -> str { match l { .German => "„$name“ ändern", .English => "Change “$name”" } }

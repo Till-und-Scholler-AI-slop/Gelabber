@@ -151,6 +151,11 @@ priv fn said(mut w: srv.live.World, m: model.Message) needs { sql.Db, std.sys.Cl
         if windows.any({ x => x.front && x.room == .Some(m.room) }) { continue }
         let rule = srv.notify.rule_of(user, room)?
         let called = rule.direct || notice.calls_them(calls, user, w.roles_of(user, room.server), quiet || rule.no_everyone)
+        if room.kind is .Post {
+            // A reply calls everybody who follows the post, and of the others only those it names.
+            called = calls.people.contains(user) || srv.live.follows(user, room.id)?
+            if !called { continue }
+        }
         if !rule.announces(called) { continue }
         if !called {
             if windows.any({ x => x.front }) || crowded && !srv.notify.chose_all(user, room)? { continue }
