@@ -140,6 +140,11 @@ pub struct Fake {
     refuse_texts: Option<model.Refusal> = .None
     /// Pages of messages do not come.
     refuse_reads: bool = false
+    /// How much was uploaded today, and how much may be.
+    used: i64 = 212_000_000
+    used_most: Option<i64> = .Some(1_073_741_824)
+    /// The server does not say how much that is.
+    refuse_allowance: bool = false
     /// What the card for people who are not signed in shows.
     door: model.Door.Sight = model.Door.Sight { passkeys: true }
     /// What the next requests around signing in get instead of the usual answer.
@@ -273,7 +278,7 @@ pub fn Fake.answer(mut f: Fake, who: model.Id<model.User>, to: model.Id<model.Me
 
 fn Fake.original(f: Fake, id: model.Id<model.Message>) -> model.Message.Original {
     let .Some(m) = f.message(id) else { return model.Message.Original { id, what: .Deleted } }
-    model.Message.Original { id, what: if m.line.is_some() { .Line } else if m.text.is_empty() { .Picture } else { .Text }, author: .Some(m.author), hook: m.hook.clone(), text: mark.excerpt(m.text, mark.REPLY_MOST) }
+    model.Message.Original { id, what: if m.line.is_some() { .Line } else if m.text.is_empty() { if m.files.any({ f => f.spoiler }) { .Covered } else { .Picture } } else { .Text }, author: .Some(m.author), hook: m.hook.clone(), text: mark.excerpt(m.text, mark.REPLY_MOST) }
 }
 
 pub fn Fake.message(f: Fake, id: model.Id<model.Message>) -> Option<model.Message> {

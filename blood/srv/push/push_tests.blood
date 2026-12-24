@@ -33,13 +33,13 @@ priv fn refuses(mut s: srv.live.Stage, who: srv.live.Actor, d: model.Notify.Devi
 priv fn pass(seconds: i64) needs { std.sys.Clock.TestControl } { std.sys.Clock.Test.advance(std.time.nanos(seconds.to_u64() * 1_000_000_000)) }
 
 /// Writes a message as `srv.post` does, and gives what goes out for it.
-priv fn post(mut s: srv.live.Stage, who: srv.live.Actor, text: str, calls: Option<model.Message.Calls>) -> (model.Id<model.Message>, Vec<srv.live.Pushed>) needs { sql.Db, std.sys.Clock, std.sys.Clock.TestControl } fails { sql.Error } {
+priv fn post(mut s: srv.live.Stage, who: srv.live.Actor, text: str, calls: Option<model.Message.Calls>, files: Vec<model.File> = []) -> (model.Id<model.Message>, Vec<srv.live.Pushed>) needs { sql.Db, std.sys.Clock, std.sys.Clock.TestControl } fails { sql.Error } {
     pass(1)
     let room = s.text
     let id: model.Id<model.Message> = s.world.new_id()
     s.world.act<()>(.None) { mut w =>
         let _ = sql"INSERT INTO messages(id, room, author, text, made_ms, pos) VALUES($id, $room, ${who.user}, $text, ${srv.live.now_ms()}, ${id.n})".exec()?
-        w.tell(.Room(room), .Message(.New { message: model.Message { id, room, author: who.user, text: text.clone(), made_ms: srv.live.now_ms(), calls: calls.clone() }, key: "" }))
+        w.tell(.Room(room), .Message(.New { message: model.Message { id, room, author: who.user, text: text.clone(), made_ms: srv.live.now_ms(), calls: calls.clone(), files: files.clone() }, key: "" }))
     }?
     (id, out(mut s)?)
 }
@@ -79,6 +79,17 @@ test "MSG-212 a push names the sender, the place and 180 characters of the text,
         s.world.act<()>(.None) { mut w => let _ = srv.notify.handle(mut w, rafi, .Prefs(model.Notify.Prefs { hide: true }))? }?
         let (_, hidden) = post(mut s, till, "secret", for_rafi(s))?
         assert says(hidden[0])? is .Show { title, body, .. } && title == "New message from till" && body.is_empty()
+    }
+}
+
+test "MSG-063 a push does not tell the name of a covered file" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let (till, rafi) = (s.till.clone(), s.rafi.clone())
+        follows(mut s, rafi, device("push.example.org/1"))?
+        let files = [model.File { id: model.Id<model.File> { n: 900 }, name: "ending.png", mime: "image/png", size: 5, spoiler: true }, model.File { id: model.Id<model.File> { n: 901 }, name: "list.pdf", mime: "application/pdf", size: 5 }].to_vec()
+        let (_, got) = post(mut s, till, "", for_rafi(s), files)?
+        assert says(got[0])? is .Show { body, .. } && body == "Spoiler, list.pdf"
     }
 }
 

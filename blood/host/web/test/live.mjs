@@ -209,7 +209,7 @@ await step('messages, edited and deleted', async () => {
   await press(till, 'Löschen')
   await says(till, 'Zweite, besser').waitFor({ state: 'detached' })
 })
-await step('a picture', async () => {
+await step('MSG-071 OPS-151 a picture, which only the people of its channel can load, also in parts', async () => {
   const png = await rafi.screenshot()
   await till.locator('input[type=file]').setInputFiles({ name: 'bild.png', mimeType: 'image/png', buffer: png })
   await till.getByText('bild.png').waitFor()
@@ -220,6 +220,17 @@ await step('a picture', async () => {
   await img.waitFor()
   await till.waitForFunction(() => [...document.querySelectorAll('[role=feed] img')].every(i => i.complete && i.naturalWidth === 800))
   await picture(till, 'picture')
+  const theirs = rafi.getByRole('feed').locator('img')
+  await theirs.waitFor()
+  const src = new URL(await theirs.getAttribute('src'), url).href
+  const [whole, part] = await rafi.evaluate(async src => {
+    const all = await fetch(src), some = await fetch(src, { headers: { range: 'bytes=2-9' } })
+    return [[all.status, [...new Uint8Array(await all.arrayBuffer())]], [some.status, some.headers.get('content-range'), [...new Uint8Array(await some.arrayBuffer())]]]
+  }, src)
+  assert.equal(whole[0], 200)
+  assert.deepEqual(part, [206, `bytes 2-9/${whole[1].length}`, whole[1].slice(2, 10)])
+  // This request carries no session.
+  assert.equal((await fetch(src)).status, 401)
 })
 await step('110 messages and back up to the first', async () => {
   // Nobody may send more than 60 in a minute.

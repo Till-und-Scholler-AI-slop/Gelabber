@@ -107,6 +107,21 @@ test "MSG-091 OPS-231 an answer serves everybody for ten minutes, and a tired se
     }
 }
 
+test "MSG-089 what is popular comes in pages, and a topic is a search for its word" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = open()?
+        let (rafi, till) = (s.rafi.clone(), s.till.clone())
+        let (first, asked) = run(mut s, rafi, .Trending { page: 1 }, told("a"))?
+        assert url_of(asked).starts_with("https://api.klipy.com/api/v1/$KEY/gifs/trending?") && url_of(asked).contains("page=1&")
+        assert first is .Page { gifs, more } && gifs.len() == 1 && gifs[0].slug == "a" && more
+        assert run(mut s, till, .Trending { page: 1 }, told("b"))? == (first.clone(), .None)
+        let (_, next) = run(mut s, till, .Trending { page: 2 }, told("b"))?
+        assert url_of(next).contains("page=2&")
+        let (_, topic) = run(mut s, till, search_for("hallo"), told("c"))?
+        assert url_of(topic).contains("/gifs/search?") && url_of(topic).ends_with("&q=hallo")
+    }
+}
+
 test "a GIF is loaded once and then belongs to whoever sends it" {
     provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
         let s = open()?
@@ -129,7 +144,7 @@ test "a GIF is loaded once and then belongs to whoever sends it" {
     }
 }
 
-test "a person keeps up to a hundred favourites on all devices" {
+test "MSG-090 a person keeps up to a hundred favourites on all devices" {
     provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
         let s = open()?
         s.world.set(.GifsPerMinute, "0")?
