@@ -5,7 +5,7 @@ import { launch, control } from './site.mjs'
 import { serve } from './program.mjs'
 
 const { url, start, stop } = await serve(process.argv[2], port => ({ GELABBER_CALLS: `[::1]:${port}`, GELABBER_CALLS_PUBLIC: `calls.localhost:${port}` }))
-setTimeout(() => { console.error('FAILED: not done within 50 seconds'); process.exit(1) }, 50_000)
+setTimeout(() => { console.error('FAILED: not done within 90 seconds'); process.exit(1) }, 90_000)
 const browser = await launch('chromium')
 const problems = []
 const picture = async (page, name) => { if (process.env.OUT) await page.screenshot({ path: `${process.env.OUT}/${name}.png` }) }

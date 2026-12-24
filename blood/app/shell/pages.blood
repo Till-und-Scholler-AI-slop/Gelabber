@@ -129,7 +129,8 @@ fn conversation(s: State, mut b: view.Build<Msg>) {
     b.el(.Row, "bar") { mut b =>
         if c.shape is .Phone {
             lists_button(c, mut b)
-            server_face(c, mut b)
+            // During a call its own buttons need the room.
+            if !is_full(c) { server_face(c, mut b) }
         }
         if c.can_fold() { kit.button(mut b, kit.Button { label: c.t(if c.is_folded() { lang.shell.UNFOLD } else { lang.shell.FOLD }), tone: .Bare, icon: "sidebar", words: false, keys: c.key_name(app.base.Key { key: "s", alt: true, ..c.combo("", false) }) }, Msg.Fold) }
         if room.server.is_none() { b.part({ move x => Msg.Talks(move x) }) { mut b => app.talks.draw_bar(c, id, mut b) } } else {
