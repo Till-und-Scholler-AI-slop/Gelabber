@@ -208,7 +208,7 @@ fn side_title(s: State) -> str {
 
 /// Where the stage is out of sight its name stands before the word.
 fn side_heading(s: State) -> str {
-    if s.core.side == .Some(.Chat) && !(s.core.shape is .Wide) && s.core.room is .Some(id) && s.core.room_at(id) is .Some(room) { return "${room.name} · ${side_title(s)}" }
+    if s.core.side == .Some(.Chat) && !(s.core.shape is .Wide) && s.core.room is .Some(id) && s.core.room_at(id) is .Some(room) { return "${s.core.room_name(room)} · ${side_title(s)}" }
     side_title(s)
 }
 

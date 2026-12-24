@@ -224,7 +224,7 @@ fn from_where(c: app.base.Core, id: model.Id<model.Message>, f: model.Message.Or
         kit.icon(mut b, "forward", 16)
         b.run(c.t(lang.messages.FORWARDED))
         if f is .From { room, message: to } && c.room_at(room) is .Some(r) {
-            kit.button(mut b, kit.Button { label: "#${r.name}", tone: .Bare, small: true, look: "place-link" }, Msg.JumpTo { room, message: to, from: .Some(id) })
+            kit.button(mut b, kit.Button { label: "#${c.room_name(r)}", tone: .Bare, small: true, look: "place-link" }, Msg.JumpTo { room, message: to, from: .Some(id) })
         }
     }
 }
