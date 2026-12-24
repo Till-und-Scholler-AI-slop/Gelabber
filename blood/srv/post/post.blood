@@ -51,8 +51,7 @@ pub fn send(mut w: srv.live.World, author: model.Id<model.User>, room: model.Id<
     m.files = store.attach(m.id, room, author, letter.files)?
     model.File.check_together(m.files, m.text, w.message_most().to_i64())?
     m.cards = cards_of(mut w, m)?
-    note_active(mut w, author, room)?
-    w.note_written(room, author, alone)?
+    note_message(mut w, author, room, alone)?
     tell_new(mut w, m, key, old, alone)?
     .Sent { message: m, notice: reach.notice }
 }
@@ -101,6 +100,17 @@ priv fn note_active(mut w: srv.live.World, who: model.Id<model.User>, room: mode
     if w.rooms.get_view(room) is .Some(r) && r.server is .Some(server) { w.note_active(server, who)? }
 }
 
+/// Somebody wrote. Programs are not counted, and neither is what only its author sees.
+priv fn note_message(mut w: srv.live.World, who: model.Id<model.User>, room: model.Id<model.Room>, alone: bool) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    w.note_written(room, who, alone)?
+    let .Some(r) = w.rooms.get_view(room) else { return }
+    let .Some(server) = r.server else { return }
+    w.note_active(server, who)?
+    if alone || w.people.get_view(who) is .Some(u) && u.bot { return }
+    w.count_active(server, who)?
+    w.count_in(room, 1)?
+}
+
 /// Copies a message into another room, in the name of who forwards it. A copy of a copy names the
 /// first original.
 pub fn forward(mut w: srv.live.World, who: model.Id<model.User>, m: model.Message, room: model.Id<model.Room>, key: str) -> model.Message.Reply needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
@@ -119,7 +129,7 @@ pub fn forward(mut w: srv.live.World, who: model.Id<model.User>, m: model.Messag
     copy.cards = cards_of(mut w, copy)?
     let place = srv.live.Written { room: from.room, made_ms: from.made_ms }
     let open = model.Message { forwarded: .Some(.From { room: from.room, message: from.message }), ..copy.clone() }
-    w.note_written(room, who, alone)?
+    note_message(mut w, who, room, alone)?
     let mine = if srv.live.reads(w, who, from.room, from.made_ms) { open.clone() } else { copy.clone() }
     moves_post(mut w, copy)?
     if alone { w.tell(.User(who), .Message(.New { message: mine.clone(), key: key.clone() })) } else {

@@ -1,0 +1,36 @@
+/// The statistics of a server.
+namespace app.play
+
+test "SRV-210 SRV-211 the statistics show weeks as charts and as a table, small numbers only as few, and the busiest channels" {
+    let s = sample()
+    s.fake.stats = .Some(numbers(s))
+    let p = Play.start(move s.fake, begin_wide())
+    p.settings("Statistik")
+    assert p.says("Gezählt wird seit dem") && p.says("Aktive Mitglieder") && p.says("Austritte") && p.says("<3") && p.says("diese Woche")
+    assert p.says("1.412 Nachrichten") && p.says("weniger als 3 Nachrichten") && p.says("2.745 Minuten")
+    assert !p.says("Woche ab")
+    p.press("Wochenzahlen als Tabelle")
+    // Nobody can ask to join here, so there is nothing to say about it.
+    assert p.says("Woche ab") && !p.says("Anfragen")
+    let day = lang.Moment.at(model.Server.Week.monday_of(model.Server.Week.of(NOW)), 0).short_date(.German, lang.Moment.at(NOW, 0))
+    assert p.app.screen.root.find(.Item, "Woche ab $day, Aktive Mitglieder: 12, Neue Mitglieder: weniger als 3, Austritte: 0") != 0
+    p.press("Wochenzahlen als Tabelle")
+    assert !p.says("Woche ab")
+
+    let asking = sample()
+    asking.fake.stats = .Some(model.Server.Stats { asks: true, ..numbers(asking) })
+    let q = Play.start(move asking.fake, begin_wide())
+    q.settings("Statistik")
+    q.press("Wochenzahlen als Tabelle")
+    assert q.says("Anfragen")
+}
+
+test "members have no page with statistics" {
+    let s = sample()
+    s.fake.me = .Some(s.mira)
+    let p = Play.start(move s.fake, begin_wide())
+    p.press("Sofa")
+    p.press("Servermenü")
+    if p.has("Servereinstellungen") { p.press("Servereinstellungen") }
+    assert !p.has("Statistik")
+}

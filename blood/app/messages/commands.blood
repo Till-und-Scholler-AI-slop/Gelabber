@@ -116,7 +116,7 @@ fn run(mut s: State, what: Plan, mut c: app.base.Core) -> bool {
 fn clear_draft(mut s: State, mut c: app.base.Core) { change_draft(mut s, mut c) { mut d => d.text = app.text.Written {} } }
 
 fn replace_last(mut s: State, old: str, new: str, mut c: app.base.Core) {
-    for o in s.outgoing { if c.room == .Some(o.room) { return c.fault(c.t(lang.messages.LAST_WAITS)) } }
+    if last_waits(s, c) { return c.fault(c.t(lang.messages.LAST_WAITS)) }
     let .Some(m) = last_own(c, { m => c.may(m.room, .Edit { yours: true, fixed: m.is_fixed() }) }) else { return c.fault(c.t(lang.messages.NO_OWN)) }
     let at = m.text.find(old) catch { NotFound { .. } => return c.fault(lang.messages.not_in_it(c.language, old)) }
     let text = "${m.text[0..at]}$new${m.text[at + old.len()..m.text.len()]}"
@@ -130,9 +130,14 @@ fn replace_last(mut s: State, old: str, new: str, mut c: app.base.Core) {
     }
 }
 
+/// Whether a message of this person in the open conversation has not reached the server.
+fn last_waits(s: State, c: app.base.Core) -> bool { s.outgoing.any({ o => c.room == .Some(o.room) }) }
+
 fn react_last(mut s: State, emoji: str, mut c: app.base.Core) {
+    if last_waits(s, c) { return c.fault(c.t(lang.messages.LAST_WAITS)) }
     let last: Option<model.Message> = .None
-    if c.room is .Some(r) && c.histories.get_view(r) is .Some(h) && !h.rows.is_empty() { last = .Some(h.rows[h.rows.len() - 1].message.clone()) }
+    // The newest that the person sees: what somebody wrote whom they block is folded away.
+    if c.room is .Some(r) && c.histories.get_view(r) is .Some(h) { for x in h.rows { if !c.folds(r, x.message.author, x.message.id) { last = .Some(x.message.clone()) } } }
     let .Some(m) = last else { return c.fault(c.t(lang.messages.NO_MESSAGE)) }
     if !may(c, m).react { return c.fault(c.t(lang.messages.NO_REACTING)) }
     if !m.reactions.any({ r => r.emoji == emoji && r.mine }) { react(mut s, m.id, emoji, mut c) }

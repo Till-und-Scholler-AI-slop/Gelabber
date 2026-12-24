@@ -144,6 +144,13 @@ fn Fake.server_act(mut f: Fake, me: model.Id<model.User>, c: model.Server.Comman
             f.tell(.Server(.Arranged(f.rail.clone())))
             .Done
         }
+        .Stats { server } => {
+            let i = f.place(server)?
+            f.judged(i, me)?.check(.Manage, f.now_ms)?
+            let monday_ms = model.Server.Week.monday_of(model.Server.Week.of(f.now_ms))
+            let none: Option<i64> = .Some(0)
+            .Server(.Stats(f.stats.clone() ?? model.Server.Stats { since_ms: f.now_ms, weeks: [model.Server.Week { monday_ms, active: none, joined: none, left: none, asked: none }], asks: false, texts: [], voices: [] }))
+        }
     }
 }
 

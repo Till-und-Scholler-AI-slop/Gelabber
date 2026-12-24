@@ -13,6 +13,7 @@ fn tables() -> Vec<store.Tables> {
     all.push(srv.live.ring_tables())
     all.push(srv.live.program_tables())
     all.push(srv.live.forum_tables())
+    all.push(srv.live.stats_tables())
     all.push(srv.accounts.tables())
     all.push(srv.post.tables())
     all.push(srv.people.tables())
@@ -41,6 +42,7 @@ fn tables() -> Vec<store.Tables> {
 
 /// Once, before the first client.
 priv fn prepare(mut w: srv.live.World) needs { sql.Db, std.sys.Clock, std.sys.Fs } fails { sql.Error, std.sys.IoError } {
+    srv.live.begin_stats()?
     srv.files.sweep(w)?
     srv.push.load(mut w)?
     srv.calls.load(mut w)
@@ -100,7 +102,7 @@ priv fn only_reads(cmd: model.Command) -> bool {
     match cmd {
         .Message(.Read { .. }) => true
         .Post(.Read { .. } | .Know { .. }) => true
-        .File(.Shared { .. } | .Links { .. } | .Allowance) => true
+        .File(.Shared { .. } | .Links { .. } | .Newest { .. } | .Allowance) => true
         .Gif(.Trending { .. } | .Search { .. } | .Kept) => true
         .Notify(.Seen { .. } | .Count { .. } | .Peek { .. } | .Mentions { .. } | .Window(_)) => true
         .Profile(.Card { .. } | .Mine { .. }) => true
@@ -109,6 +111,7 @@ priv fn only_reads(cmd: model.Command) -> bool {
         .Operator(_) => true
         .Later(.Read) => true
         .Plan(.List { .. }) => true
+        .Server(.Stats { .. }) => true
         .Poll(.Voters { .. }) => true
         .Bot(.List { .. }) | .Hook(.List { .. }) => true
         .Call(.Reach { .. }) => true
@@ -200,6 +203,7 @@ priv fn tick(mut w: srv.live.World) needs { sql.Db, std.sys.Clock, std.sys.Fs } 
     srv.links.tick(mut w)?
     srv.gifs.tick(mut w)?
     srv.live.tick()?
+    srv.live.tick_stats()?
     srv.post.wipe(mut w)?
     srv.search.tick(w)?
     srv.whiteboard.tick()?

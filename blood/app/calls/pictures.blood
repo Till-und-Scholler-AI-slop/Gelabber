@@ -68,6 +68,8 @@ pub enum Scene {
     Unwatch(u16)
     /// From outside of the call: joins with the microphone off and watches what runs there.
     WatchIn(model.Id<model.Room>)
+    /// The same with only the Live of this person. In our own call it begins there; another call goes on.
+    WatchOne { room: model.Id<model.Room>, user: model.Id<model.User> }
     Pin(app.base.Shot)
     Unpin
     Front(app.base.Shot)
@@ -151,6 +153,24 @@ fn play(mut s: State, m: Scene, mut c: app.base.Core) {
             c.calls.muted = true
             s.stage.resume = live_people(c, room)
             join(mut s, room, mut c)
+        }
+        .WatchOne { room, user } => {
+            c.open_room(room)
+            if c.calls.here is .Some(h) && h.seat.room == room {
+                let seat: Option<u16> = .None
+                for p in h.people { if p.user == user && p.live.is_some() { seat = .Some(p.seat) } }
+                match seat {
+                    .Some(n) => {
+                        s.stage.front = .Some(app.base.Shot { seat: n, source: .Live })
+                        watch(mut s, n, mut c)
+                    }
+                    .None => if user != c.me { s.stage.resume.push(user) }
+                }
+            } else if user != c.me && c.calls.place().is_none() {
+                c.calls.muted = true
+                s.stage.resume = [user]
+                join(mut s, room, mut c)
+            }
         }
         .See(x) => see(mut s, x, mut c)
         .Pin(shot) => {

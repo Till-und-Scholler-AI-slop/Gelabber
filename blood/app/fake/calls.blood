@@ -38,7 +38,9 @@ fn Fake.person_in(f: Fake, s: model.Call.Sitter) -> media.wire.Person {
 fn Fake.seat_down(mut f: Fake, seat: model.Seat, state: model.Call.State) {
     // A still picture goes with its Live.
     let still = if state.live { f.still_in(seat) } else { 0 }
-    let sitter = model.Call.Sitter { seat: seat.clone(), spot: f.spot_of(seat), state, still }
+    let airs: Option<model.Call.Airs> = if state.live { .Some(model.Call.Airs { since_ms: f.now_ms, viewers: f.watchers(seat.user) }) } else { .None }
+    for call in f.calls { for s in call.sitters { if state.live && s.seat.id == seat.id && s.airs is .Some(_) { airs = s.airs } } }
+    let sitter = model.Call.Sitter { seat: seat.clone(), spot: f.spot_of(seat), state, still, airs }
     let fresh = true
     for call in mut f.calls {
         if call.room != seat.room { continue }
@@ -113,10 +115,24 @@ pub fn Fake.stand_up(mut f: Fake, who: model.Id<model.User>, room: model.Id<mode
     for call in f.calls.clone() { if call.room == room { for s in call.sitters { if s.seat.user == who { f.rise(s.seat, .Left) } } } }
 }
 
+fn Fake.watchers(f: Fake, whose: model.Id<model.User>) -> i64 { f.viewers.filter({ v => v.1 == whose }).len().to_i64() }
+
+/// Tells everybody who sees the channel how many watch this Live.
+fn Fake.tell_watchers(mut f: Fake, whose: model.Id<model.User>) {
+    let viewers = f.watchers(whose)
+    let told: Vec<model.Call.Sitter> = []
+    for call in mut f.calls { for s in mut call.sitters { if s.seat.user == whose && s.airs is .Some(a) {
+        s.airs = .Some(model.Call.Airs { viewers, ..a })
+        told.push(s.clone())
+    } } }
+    for s in told { f.tell(.Call(.Sits(s.clone()))) }
+}
+
 /// Somebody in our call begins or stops to watch the Live of `whose`.
 pub fn Fake.watch(mut f: Fake, who: model.Id<model.User>, whose: model.Id<model.User>, on: bool) {
     f.viewers.retain { v => v != (who, whose) }
     if on { f.viewers.push((who, whose)) }
+    f.tell_watchers(whose)
     let .Some(mine) = f.seat.clone() else { return }
     for call in f.calls.clone() { if call.room == mine.room { for s in call.sitters { if s.seat.user == who { f.out.push(.Call(.Changed { person: f.person_in(s) })) } } } }
 }

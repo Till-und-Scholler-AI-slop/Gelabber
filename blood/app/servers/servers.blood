@@ -42,6 +42,7 @@ pub struct State {
     into: Coming = Coming {}
     templates: Templates = Templates {}
     plans: Plans = Plans {}
+    numbers: Numbers = Numbers {}
     /// Picked for a new folder.
     ticked: Vec<model.Id<model.Server>> = []
     /// Who sees what is made in a new category. None: everybody.
@@ -95,6 +96,7 @@ pub enum Msg {
     Give(GiveMsg)
     Template(TemplateMsg)
     Plan(PlanMsg)
+    Numbers(NumbersMsg)
     Rail(RailMsg)
     /// Begins a conversation with somebody who asks to join.
     Write(model.Id<model.User>)
@@ -163,6 +165,7 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
         .List(x) => on_list(mut s, move x, mut c)
         .Template(x) => on_template(mut s, move x, mut c)
         .Plan(x) => on_plan(mut s, move x, mut c)
+        .Numbers(x) => on_numbers(mut s, x, mut c)
         .Rail(x) => on_rail(mut s, move x, mut c)
         .Edit(x) => on_edit(mut s, move x, mut c)
         .Face(x) => on_face(mut s, move x, mut c)
@@ -241,6 +244,7 @@ pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
                     done(mut s)
                     if c.room_at(id) is .Some(r) { if r.kind is .Text | .Forum { c.open_room(id) } else { c.sight(spot_name(if r.kind is .Category { .Category(id) } else { .Room(id) })) } }
                 }
+                .Server(.Stats(x)) => if cmd is .Stats { server } && s.numbers.of == .Some(server) { s.numbers.got = .Some(x.clone()) }
                 _ if cmd is .Arrange { .. } => arranged(mut s)
                 _ => { if cmd is .Leave { .. } | .AcceptRules { .. } { done(mut s) } else { kept(mut s, cmd, mut c) } }
             }
@@ -273,12 +277,24 @@ pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
         }
         .Yes { command: .Talk(.Open { user }), reply: .Talk(.Opened(room)) } => hear_opened(mut s, user, .Ok(room), mut c)
         .No { command: .Talk(.Open { user }), refusal } => hear_opened(mut s, user, .Err(refusal.clone()), mut c)
-        .Event(.Message(.New { message, .. })) => { if c.place is .Overview(_) && message.author != c.me { s.home.news.push(message.clone()) } }
+        .Yes { command: .File(.Newest { server }), reply: .File(.Newest { files, people }) } => {
+            for u in people { c.meet(u) }
+            if s.home.files_of == .Some(server) { s.home.files = files.clone() }
+        }
+        .Event(.File(.Changed { file, .. })) => for x in mut s.home.files { if x.of.file.id == file.id { x.of.file = file.clone() } }
+        .Event(.Message(.New { message, .. })) => {
+            file_came(mut s, message, c)
+            if c.place is .Overview(_) && message.author != c.me { s.home.news.push(message.clone()) }
+        }
         .Event(.Message(.Edited(m))) => for x in mut s.home.news { if x.id == m.id { x = m.clone() } }
-        .Event(.Message(.Deleted { id, .. })) => s.home.news.retain { x => x.id != id }
+        .Event(.Message(.Deleted { id, .. })) => {
+            s.home.news.retain { x => x.id != id }
+            s.home.files.retain { x => x.of.message != id }
+        }
         .Timer { tag } => {
             if tag == FIND { search(mut s, mut c) }
         }
+        .No { command: .Server(.Stats { server }), .. } => if s.numbers.of == .Some(server) { s.numbers.failed = true }
         .No { command: .Server(cmd), refusal } => {
             s.busy = false
             match cmd {

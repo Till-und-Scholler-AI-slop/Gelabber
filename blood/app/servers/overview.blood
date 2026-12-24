@@ -5,6 +5,9 @@ pub struct Overview {
     /// The newest unread messages of the channels on the page.
     news: Vec<model.Message> = []
     loaded: bool = false
+    /// The newest files of the server, and of which one.
+    files: Vec<model.File.Placed> = []
+    files_of: Option<model.Id<model.Server>> = .None
     /// Answers that are typed but not sent.
     answers: Vec<(model.Id<model.Room>, str)> = []
     /// Sent, and not yet confirmed.
@@ -26,6 +29,8 @@ pub enum HomeMsg {
     Answer { room: model.Id<model.Room>, text: str }
     Send(model.Id<model.Room>)
     Read(model.Id<model.Room>)
+    /// To the message that brought a file.
+    File { room: model.Id<model.Room>, message: model.Id<model.Message> }
 }
 
 /// Channels with news that the page shows. More would push everything else off the screen.
@@ -61,6 +66,9 @@ fn shown(c: app.base.Core, r: model.Room, rooms: u64) -> u64 {
 }
 
 fn load_news(mut s: State, server: model.Id<model.Server>, mut c: app.base.Core) {
+    if s.home.files_of != .Some(server) { s.home.files = [] }
+    s.home.files_of = .Some(server)
+    c.ask(.File(.Newest { server }))
     let rooms: Vec<model.Id<model.Room>> = []
     for r in missed(c, server) { if rooms.len() < MISSED_MOST { rooms.push(r.id) } }
     if rooms.is_empty() { s.home.loaded = true } else { c.ask(.Notify(.Peek { rooms })) }
@@ -92,6 +100,7 @@ fn on_home(mut s: State, move m: HomeMsg, mut c: app.base.Core) {
             c.ask(.Message(.Send { key, room, text: text.trim().clone() }))
         }
         .Read(room) => c.mark_read(.Room(room))
+        .File { room, message } => c.open_message(room, message)
     }
 }
 
@@ -118,7 +127,7 @@ fn hear_sent(mut s: State, key: str, no: Option<model.Refusal>, mut c: app.base.
 fn mark_of(text: str) -> str { "${view.key_of(text)}" }
 fn is_folded(c: app.base.Core, h: model.Server) -> bool { !h.welcome.is_empty() && c.kept(own(c, "welcome", h.id)) == .Some(mark_of(h.welcome)) }
 
-pub fn draw_overview(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
+pub fn draw_overview(s: State, calls: app.calls.State, c: app.base.Core, mut b: view.Build<Msg>) {
     let .Some(h) = server_here(c) else { return }
     b.el(.Col, "overview") { mut b =>
         draw_banner(h.banner, if c.shape is .Phone { "banner-page-small" } else { "banner-page" }, mut b)
@@ -142,9 +151,11 @@ pub fn draw_overview(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
         }
         draw_welcome(s, c, h, mut b)
         draw_steps_list(c, h, mut b)
+        b.part({ move x => Msg.Call(move x) }) { mut b => app.calls.draw_lives(calls, c, h.id, mut b) }
         draw_voices(c, h, mut b)
         draw_plans(s, c, h, mut b)
         draw_missed(s, c, h, mut b)
+        draw_files(s, c, h, mut b)
     }
 }
 
@@ -279,13 +290,79 @@ fn draw_missed_room(s: State, c: app.base.Core, r: model.Room, most: u64, mut b:
         kit.button(mut b, kit.Button { label: c.t(lang.overview.OPEN_ROOM), small: true }, Msg.Room(r.id))
     }
     if c.veil(r.id) is .None {
-        let new: Vec<model.Message> = []
-        let read: i64 = match c.unread.get_view(r.id) { .Some(u) => u.upto.n, .None => 0 }
-        for m in s.home.news { if m.room == r.id && m.id.n > read { new.push(m.clone()) } }
-        for i in (if new.len() > most { new.len() - most } else { 0 })..new.len() { draw_line(c, new[i], mut b) }
+        for m in lines_of(s, c, r, most) { draw_line(c, m, mut b) }
         if c.may(r.id, .Write(rights.Letter { files: false, plain: true })) { draw_answer(s, c, r, name, mut b) }
     } else { b.words(.Para, "field-hint", c.t(lang.overview.VEILED)) }
     b.leave()
+}
+
+/// The last `most` new messages of a channel.
+fn lines_of(s: State, c: app.base.Core, r: model.Room, most: u64) -> Vec<model.Message> {
+    let read: i64 = match c.unread.get_view(r.id) { .Some(u) => u.upto.n, .None => 0 }
+    let new = [m.clone() for m in s.home.news if m.room == r.id && m.id.n > read]
+    new.slice(if new.len() > most { new.len() - most } else { 0 }, new.len())
+}
+
+/// Files on the page. The server gives more, because some of them stand under what was missed.
+const FILES_MOST: u64 = 4
+
+/// The files to show: not those that stand on the page already, that a blocked person sent, or that lie behind a warning.
+fn new_files(s: State, c: app.base.Core, h: model.Server) -> Vec<model.File.Placed> {
+    if s.home.files_of != .Some(h.id) { return [] }
+    let there: Set<model.Id<model.Message>> = Set.new()
+    let rooms = missed(c, h.id)
+    for i in 0..std.num.min(rooms.len(), MISSED_MOST) { for m in lines_of(s, c, rooms[i], shown(c, rooms[i], rooms.len())) { let _ = there.insert(m.id) } }
+    let out: Vec<model.File.Placed> = []
+    for x in s.home.files {
+        if out.len() == FILES_MOST { break }
+        let .Some(r) = c.room_at(x.room) else { continue }
+        if !c.shows(r) || !(c.veil(x.room) is .None) || there.contains(x.of.message) || c.folds(x.room, x.of.author, x.of.message) { continue }
+        out.push(x.clone())
+    }
+    out
+}
+
+fn draw_files(s: State, c: app.base.Core, h: model.Server, mut b: view.Build<Msg>) {
+    let files = new_files(s, c, h)
+    if files.is_empty() { return }
+    let several = files.any({ x => x.room != files[0].room })
+    b.enter(view.Node { kind: .Section, look: "overview-part", label: c.t(lang.overview.FILES) })
+    b.words(.Heading, "overview-title", c.t(lang.overview.FILES))
+    b.enter(view.Node { kind: .List, look: "overview-files", label: c.t(lang.overview.FILES) })
+    for x in files { draw_file(c, x, several, mut b) }
+    b.leave()
+    b.leave()
+}
+
+fn draw_file(c: app.base.Core, x: model.File.Placed, several: bool, mut b: view.Build<Msg>) {
+    let f = x.of.file.clone()
+    let who = c.person(x.of.author)
+    let name = if f.voice.is_some() { c.t(lang.overview.VOICE) } else if f.spoiler { "Spoiler" } else if !f.gif.is_empty() { "GIF" } else { f.name.clone() }
+    let on = b.on(.Press, Msg.Home(.File { room: x.room, message: x.of.message }))
+    b.enter(view.Node { kind: .Item, look: "overview-file-item", key: f.id.n.to_u64() })
+    b.enter(view.Node { kind: .Button, look: "overview-file", label: lang.overview.file(c.language, name, who), on: [on] })
+    if app.files.is_picture(f) && !f.spoiler {
+        b.leaf(view.Node { kind: .Image, look: "overview-thumb", href: app.files.address(f, 0), w: 48, h: 48, flags: view.QUIET })
+    } else { b.el(.Row, "overview-thumb-none") { mut b => kit.icon(mut b, if f.spoiler { "eye-off" } else { app.files.icon_of(f) }, 20) } }
+    b.el(.Col, "overview-file-words") { mut b =>
+        b.words(.Para, "found-name", name)
+        let day = lang.Moment.at(x.of.made_ms, c.zone_min).day_name(c.language, lang.Moment.at(c.now_ms, c.zone_min))
+        let place = if several && c.room_at(x.room) is .Some(r) { " · #${c.room_name(r)}" } else { "" }
+        b.words(.Para, "overview-file-by", "$who · $day$place")
+    }
+    b.leave()
+    b.leave()
+}
+
+/// A message with files that just came stands in front of the others.
+fn file_came(mut s: State, m: model.Message, c: app.base.Core) {
+    let .Some(r) = c.room_at(m.room) else { return }
+    if r.server.is_none() || r.server != s.home.files_of || !(r.kind is .Text | .Voice) || m.files.is_empty() { return }
+    let all: Vec<model.File.Placed> = []
+    for i in 0..m.files.len() { all.push(model.File.Placed { room: m.room, of: model.File.Shared { file: m.files[i].clone(), message: m.id, author: m.author, made_ms: m.made_ms, at: m.id.n * 16 + 15 - i.to_i64() } }) }
+    for x in s.home.files { if x.of.message != m.id { all.push(x.clone()) } }
+    all.truncate(model.NEWEST_FILES.to_u64())
+    s.home.files = move all
 }
 
 /// One message in one line. What the server wrote names the person itself.

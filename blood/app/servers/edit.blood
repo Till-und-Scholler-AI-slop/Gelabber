@@ -248,6 +248,7 @@ pub fn sections(c: app.base.Core, of: app.base.Area) -> Vec<app.base.Section> {
             if c.can(server, .Manage) {
                 out.push(app.base.Section { key: "general", title: lang.community.GENERAL, icon: "settings", group: lang.community.GROUP_SERVER, rank: 10, holds: [lang.community.NAME, lang.server_look.PICTURE, lang.server_look.BANNER, lang.community.ACCENT, lang.community.ABOUT, lang.community.WELCOME, lang.community.GREET, lang.community.ADULT, lang.community.AWAY] })
                 out.push(app.base.Section { key: "rules", title: lang.community.RULES, icon: "check", group: lang.community.GROUP_SERVER, rank: 20, holds: [lang.community.MUST_ACCEPT, lang.community.ASK_AGAIN] })
+                out.push(app.base.Section { key: "stats", title: lang.stats.TITLE, icon: "signal", group: lang.community.GROUP_SERVER, rank: 90, holds: [lang.stats.ACTIVE, lang.stats.JOINED, lang.stats.LEFT, lang.stats.ASKED, lang.stats.TEXTS, lang.stats.VOICES] })
             }
             if c.can(server, .Manage) { out.push(app.base.Section { key: "invites", title: lang.joining.INVITES, icon: "link", group: lang.community.GROUP_JOINING, rank: 300, holds: [lang.joining.REVOKE_ALL] }) }
             if c.can(server, .ManageJoins) { out.push(app.base.Section { key: "requests", title: lang.joining.REQUESTS, icon: "inbox", group: lang.community.GROUP_JOINING, rank: 320 }) }
@@ -287,6 +288,7 @@ pub fn draw_section(s: State, c: app.base.Core, key: str, mut b: view.Build<Msg>
         "invites" => draw_links(s, c, mut b)
         "directory" => draw_listing(s, c, h, mut b)
         "template" => draw_own_template(s, c, h, mut b)
+        "stats" => draw_numbers(s, c, mut b)
         _ => danger(s, c, h, mut b)
     }
 }

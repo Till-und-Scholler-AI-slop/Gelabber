@@ -300,3 +300,31 @@ test "VOX-126 everybody hears what holds a Live back, and it is forgotten with t
     let again = s.hears(main_of(2))
     assert again.len() == 1 && again[0] is .Person(q) && q.limited is .None
 }
+
+test "SRV-031 the main server hears how many people watch a Live, each once and nobody their own" {
+    let s = stage()
+    let a = s.joins(1, model.Call.Rights {})
+    for n in 2i64..=3 { let _ = s.joins(n, model.Call.Rights {}) }
+    s.says(main_of(1), .Share { source: .Live, offer: .Some(HD) })
+    s.out.clear()
+    for n in 2i64..=3 { s.says(main_of(n), .Want { seat: a, source: .Live, size: .Large }) }
+    s.passes(SECOND)
+    assert s.news() == [.Watched { seat: person_seat(1), viewers: 2 }]
+    s.out.clear()
+    // Another size is no other viewer, and a camera is nobody's business.
+    s.says(main_of(2), .Want { seat: a, source: .Live, size: .Small })
+    s.says(main_of(1), .Share { source: .Camera, offer: .Some(HD) })
+    s.says(main_of(2), .Want { seat: a, source: .Camera, size: .Large })
+    s.passes(SECOND)
+    assert !s.news().any({ n => n is .Watched { .. } })
+    s.says(main_of(3), .Leave)
+    s.passes(SECOND)
+    assert s.news().contains(.Watched { seat: person_seat(1), viewers: 1 })
+    // Another device of the one who is live.
+    let twin = model.Seat { id: model.Id<model.Seat> { n: 9 }, room: model.Id<model.Room> { n: 1 }, user: model.Id<model.User> { n: 101 } }
+    s.connects(main_of(9), .Main, s.r.ticket(twin, model.Call.Rights {}, s.now))
+    s.says(main_of(9), .Want { seat: a, source: .Live, size: .Large })
+    s.out.clear()
+    s.passes(SECOND)
+    assert !s.news().any({ n => n is .Watched { .. } })
+}

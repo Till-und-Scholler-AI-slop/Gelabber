@@ -36,7 +36,7 @@ fn place_page(s: State, mut b: view.Build<Msg>) {
             b.part({ move x => Msg.Servers(move x) }) { mut b => app.servers.draw_empty(c, mut b) }
         }
         .Board(_) => board(s, mut b)
-        .Overview(id) => overview(s, id, mut b)
+        .Overview(_) => plain(s, lang.overview.TITLE, mut b) { mut b => app.servers.draw_overview(s.servers, s.calls, c, mut b) }
         .Discover { .. } | .JoinRequests => plain(s, if c.directory { lang.joining.DISCOVER } else { lang.joining.MINE }, mut b) { mut b => app.servers.draw_discover(s.servers, c, mut b) }
         .Invite { .. } => plain(s, lang.invites.LINK, mut b) { mut b => app.servers.draw_invite_page(s.servers, c, mut b) }
         .Template { .. } => plain(s, lang.templates.TITLE, mut b) { mut b => app.servers.draw_template_page(s.servers, c, mut b) }
@@ -54,19 +54,6 @@ fn top(c: app.base.Core, icon: str, title: str, mut b: view.Build<Msg>) {
         b.words(.Heading, "bar-title", title)
     }
     line(mut b)
-}
-
-fn overview(s: State, id: model.Id<model.Server>, mut b: view.Build<Msg>) {
-    b.el(.Row, "bar") { mut b =>
-        if s.core.shape is .Phone { back(s.core, mut b) }
-        b.words(.Heading, "bar-title", s.core.t(lang.overview.TITLE))
-    }
-    line(mut b)
-    notices(s, mut b)
-    b.el(.Col, "page-scroll") { mut b =>
-        b.part({ move x => Msg.Calls(move x) }) { mut b => app.calls.draw_lives(s.core, id, mut b) }
-        b.part({ move x => Msg.Servers(move x) }) { mut b => app.servers.draw_overview(s.servers, s.core, mut b) }
-    }
 }
 
 /// A page of the servers' subject under its own title.
@@ -337,7 +324,7 @@ fn side_body(s: State, mut b: view.Build<Msg>) {
         .Members if c.server.is_none() => b.part({ move x => Msg.Talks(move x) }) { mut b => app.talks.draw_members(c, mut b) }
         .Members => b.part({ move x => Msg.Members(move x) }) { mut b => app.members.draw(s.members, c, mut b) }
         .Profile(id) => {
-            b.part({ move x => Msg.Calls(move x) }) { mut b => app.calls.draw_watch(c, id, "side-watch", mut b) }
+            b.part({ move x => Msg.Calls(move x) }) { mut b => app.calls.draw_place(c, id, "side-watch", mut b) }
             b.part({ move x => Msg.People(move x) }) { mut b => app.people.draw_profile(s.people, c, id, mut b) }
         }
         .Pins => b.part({ move x => Msg.Messages(move x) }) { mut b => app.messages.draw_pins(s.messages, c, mut b) }

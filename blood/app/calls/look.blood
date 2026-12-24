@@ -22,15 +22,6 @@ fn own_looks() -> Vec<kit.Look> { [
     kit.Look { name: "airing", is: kit.Style { row: true, h: .Px(40), gap: 8, align: .Center } }
     kit.Look { name: "airing-strip", is: kit.Style { row: true, w: .Fill, h: .Px(48), pad: kit.sides(16, 0), gap: 8, align: .Center, bg: .Panel } }
     kit.Look { name: "airing-still", is: kit.Style { w: .Px(48), h: .Px(27), radius: .Sm } }
-    kit.Look { name: "lives", is: kit.Style { w: .Fill, max_w: 768, pad: kit.Pad { t: 24, r: 24, b: 0, l: 24 }, gap: 8 } }
-    kit.Look { name: "lives-title", is: kit.Style { w: .Fill, text: .Head, ink: .Text } }
-    kit.Look { name: "lives-list", is: kit.Style { w: .Fill, gap: 8 } }
-    kit.Look { name: "lives-room", is: kit.Style { w: .Fill, text: .Small, ink: .Muted, cut: true } }
-    kit.Look { name: "live-card", is: kit.Style { row: true, w: .Fill, pad: kit.all(12), gap: 12, align: .Center, radius: .Lg, line: .Line } }
-    kit.Look { name: "live-still", is: kit.Style { w: .Px(128), h: .Px(72), radius: .Md } }
-    kit.Look { name: "live-blank", is: kit.Style { w: .Px(128), h: .Px(72), radius: .Md, bg: .Field, align: .Center, justify: .Center } }
-    kit.Look { name: "lives-line", is: kit.Style { row: true, w: .Fill, gap: 8, align: .Center } }
-    kit.Look { name: "live-words", is: kit.Style { w: .Fill, gap: 4 } }
     kit.Look { name: "airing-words", is: kit.Style { max_w: 280, text: .Small, cut: true } }
     // Here the sign and the button keep their size, and the words give way.
     kit.Look { name: "airing-words-strip", is: kit.Style { w: .Fill, text: .Small, cut: true } }
@@ -137,6 +128,20 @@ fn own_looks() -> Vec<kit.Look> { [
     kit.Look { name: "stutter-words", is: kit.Style { text: .Small, roomy: 200 } }
     kit.Look { name: "stutter-steps", is: kit.Style { row: true, wrap: true, gap: 4, align: .Center, roomy: 280 } }
     kit.Look { name: "shot-viewers", is: kit.Style { row: true, h: .Px(24), gap: 4, pad: kit.sides(6, 0), align: .Center, radius: .Md, bg: .Scrim, ink: .OnMedia, text: .Small, hover: kit.Paint { bg: .Media } } }
+    kit.Look { name: "sits-in", is: kit.Style { row: true, w: .Fill, min_h: 32, gap: 8, align: .Center, radius: .Md, ink: .Muted, hover: kit.OVER, pressed: kit.DOWN } }
+    kit.Look { name: "sits-words", is: kit.Style { w: .Fill, text: .Body, ink: .Text } }
+    kit.Look { name: "airs-part", is: kit.Style { w: .Fill, gap: 8 } }
+    kit.Look { name: "airs-title", is: kit.Style { w: .Fill, text: .Head, ink: .Text } }
+    kit.Look { name: "airs", is: kit.Style { row: true, wrap: true, w: .Fill, gap: 12 } }
+    kit.Look { name: "air", is: kit.Style { w: .Px(232), ..AIR } }
+    kit.Look { name: "air-phone", is: kit.Style { w: .Fill, ..AIR } }
+    kit.Look { name: "air-picture", is: kit.Style { h: .Px(117), ..AIR_PICTURE } }
+    kit.Look { name: "air-picture-phone", is: kit.Style { h: .Px(180), ..AIR_PICTURE } }
+    kit.Look { name: "air-still", is: kit.Style { w: .Fill, h: .Fill, radius: .Md } }
+    kit.Look { name: "air-chip", is: kit.Style { row: true, gap: 4, align: .Center, pin: .TopStart, inset: kit.all(8) } }
+    kit.Look { name: "air-viewers", is: kit.Style { row: true, h: .Px(18), gap: 4, pad: kit.sides(6, 0), align: .Center, radius: .Full, bg: .Scrim, ink: .OnMedia, text: .Small } }
+    kit.Look { name: "air-name", is: kit.Style { w: .Fill, text: .Body, strong: true, ink: .Text, cut: true } }
+    kit.Look { name: "air-room", is: kit.Style { w: .Fill, text: .Small, ink: .Muted, cut: true } }
     kit.Look { name: "viewers", is: kit.Style { w: .Px(240), max_h: 320, gap: 4, scroll: true } }
     kit.Look { name: "viewer", is: kit.Style { row: true, w: .Fill, h: .Px(32), gap: 8, align: .Center } }
     kit.Look { name: "offers-title", is: kit.Style { text: .Caps, ink: .Muted } }
@@ -189,6 +194,8 @@ fn own_looks() -> Vec<kit.Look> { [
     kit.Look { name: "sitter-name", is: kit.Style { w: .Fill, text: .Label, cut: true } }
 ] }
 
+const AIR: kit.Style = kit.Style { pad: kit.all(12), gap: 8, radius: .Lg, line: .Line }
+const AIR_PICTURE: kit.Style = kit.Style { w: .Fill, align: .Center, justify: .Center, radius: .Md, bg: .Media, ink: .OnMedia }
 const SHOT: kit.Style = kit.Style { gauge: true, bg: .Media, line: .Media, thick: true, radius: .Lg, ink: .OnMedia, align: .Stretch, justify: .Center }
 /// Controls and views that lie over something else.
 const AFLOAT: kit.Style = kit.Style { bg: .Raised, ink: .Text, radius: .Lg, shadow: 2 }

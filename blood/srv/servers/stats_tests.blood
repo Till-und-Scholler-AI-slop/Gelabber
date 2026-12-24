@@ -1,0 +1,157 @@
+/// The weekly numbers of a server.
+namespace srv.servers
+
+priv const DAY: i64 = 24 * HOUR
+priv const WEEK: i64 = 7 * DAY
+
+priv fn numbers(mut s: srv.live.Stage, who: srv.live.Actor) -> model.Server.Stats needs { sql.Db, std.sys.Clock, std.sys.Random } fails { model.Refusal } {
+    let server = s.server
+    let .Yes(.Server(.Stats(x))) = ask(mut s, who, .Server(.Stats { server }))? else { fail .Broken }
+    x
+}
+
+priv fn write(mut s: srv.live.Stage, who: srv.live.Actor, room: model.Id<model.Room>, times: u64) needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    for _ in 0..times { let _ = s.world.act<model.Message.Reply>(.None) { mut w => srv.post.send(mut w, who.user, room, srv.post.Letter { text: "Secret words" }, "")? }? }
+}
+
+/// Lets time pass until a new week begins.
+priv fn next_monday() needs { std.sys.Clock, std.sys.Clock.TestControl } {
+    let now = srv.live.now_ms()
+    wait(model.Server.Week.monday_of(model.Server.Week.of(now) + 1) - now)
+}
+
+test "SRV-210 weeks run from Monday to Sunday in UTC, and one or two are told as few" {
+    let monday: i64 = 1_797_811_200_000
+    let week = model.Server.Week.of(monday)
+    assert model.Server.Week.monday_of(week) == monday
+    assert model.Server.Week.of(monday - 1) == week - 1 && model.Server.Week.of(monday + WEEK - 1) == week && model.Server.Week.of(monday + WEEK) == week + 1
+    assert [model.Server.Week.told(n) for n in [0i64, 1, 2, 3]] == [.Some(0), .None, .None, .Some(3)]
+}
+
+test "SRV-210 a manager reads who came, went, asked and took part in the last twelve weeks, and nobody else does" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        // The ids of servers begin with this day.
+        wait(model.EPOCH_MS)
+        let s = open()?
+        let (till, rafi, eva, server, text) = (s.till.clone(), s.rafi.clone(), s.eva.clone(), s.server, s.text)
+        next_monday()
+        let code = link(mut s, till, model.Invite.Terms {})?
+        let people: Vec<srv.live.Actor> = []
+        for i in 0..4 { people.push(newcomer(mut s, "new$i")?) }
+        for p in people {
+            let _ = ask(mut s, p, take_it(code))?
+            // Somebody who writes twice is one active member.
+            write(mut s, p, text, 2)?
+        }
+        // A program is nobody who takes part or leaves.
+        let bot = srv.live.Actor { user: s.world.new_id(), sign_in: s.world.new_id() }
+        s.world.act<()>(.None) { mut w =>
+            w.put_person(model.User { id: bot.user, name: "Bot", username: "bot", bot: true })?
+            w.put_member(server, bot.user, srv.live.now_ms())?
+        }?
+        write(mut s, bot, text, 1)?
+        s.world.act<()>(.None) { mut w => w.drop_member(server, bot.user)? }?
+        let first = numbers(mut s, till)?
+        let now = first.weeks[first.weeks.len() - 1].clone()
+        assert now.monday_ms == srv.live.now_ms() && now.active == .Some(4) && now.joined == .Some(4) && now.left == .Some(0) && now.asked == .Some(0)
+        // Counting began in the week before, so there is one week more and no empty ones in front of it.
+        assert first.weeks.len() == 2 && first.since_ms == server.made_ms() && !first.asks
+
+        next_monday()
+        for p in people.slice(0, 3) { let _ = ask(mut s, p, .Server(.Leave { server }))? }
+        // Who comes back in the same week and goes on writing is not counted twice.
+        write(mut s, rafi, text, 1)?
+        let second = numbers(mut s, till)?.weeks
+        assert second.len() == 3 && second[1] == now && second[2].left == .Some(3) && second[2].active is .None && second[2].joined == .Some(0)
+
+        set_all(mut s, [.Asks(true)])?
+        assert numbers(mut s, till)?.asks
+        // The link of a moderator would let Eva in without a request.
+        let another = link(mut s, rafi, model.Invite.Terms {})?
+        let _ = asked(mut s, eva, another, "Hello")?
+        set_all(mut s, [.Asks(false)])?
+        // There was a request, so the numbers show how many, although the server takes none any more.
+        let third = numbers(mut s, till)?
+        assert third.asks && third.weeks[2].asked is .None
+
+        wait(20 * WEEK)
+        let late = numbers(mut s, till)?.weeks
+        assert late.len() == 12 && late[11].monday_ms - late[0].monday_ms == 11 * WEEK && late.all({ w => w.active == .Some(0) && w.left == .Some(0) })
+        assert (try numbers(mut s, rafi)) == .Err(.Denied(.Lacks(.ManageServer))) && (try numbers(mut s, eva)) == .Err(.Missing)
+        let _ = s.role("Manager", [.ManageServer], [rafi.clone()])?
+        assert numbers(mut s, rafi)?.weeks.len() == 12
+    }
+}
+
+test "SRV-211 the five busiest channels of four weeks, and only those that the manager sees" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        // The ids of servers begin with this day.
+        wait(model.EPOCH_MS)
+        let s = open()?
+        let (till, rafi, server, voice) = (s.till.clone(), s.rafi.clone(), s.server, s.voice)
+        let _ = s.role("Manager", [.ManageServer], [rafi.clone()])?
+        let rooms: Vec<model.Id<model.Room>> = [s.text]
+        for i in 0i64..6 {
+            let id: model.Id<model.Room> = s.world.new_id()
+            s.world.act<()>(.None) { mut w => w.put_room(model.Room { id, kind: .Text, name: "r$i", server: .Some(server), place: 10 + i })? }?
+            rooms.push(id)
+        }
+        let quiet: model.Id<model.Room> = s.world.new_id()
+        s.world.act<()>(.None) { mut w => w.put_room(model.Room { id: quiet, kind: .Voice, name: "Away", server: .Some(server), place: 30 })? }?
+        // The last two have so few that their numbers are not told: they stand in the order of the list.
+        for (i, n) in [(0u64, 3u64), (1, 9), (2, 5), (3, 4), (4, 1), (5, 2)] {
+            write(mut s, till, rooms[i], n)?
+            s.world.forgive()
+        }
+        let texts = numbers(mut s, rafi)?.texts
+        assert [x.room for x in texts] == [rooms[1], rooms[2], rooms[3], rooms[0], rooms[4]]
+        assert [x.count for x in texts] == [.Some(9), .Some(5), .Some(4), .Some(3), .None]
+        s.limit(rooms[1], [], [till.user])?
+        let seen = numbers(mut s, rafi)?.texts
+        assert seen[0].room == rooms[2] && !seen.any({ x => x.room == rooms[1] })
+        // Time in the channel for those who do nothing is no activity.
+        s.world.act<()>(.None) { mut w =>
+            w.count_in(voice, 90)?
+            w.count_in(quiet, 900)?
+            let .Some(c) = w.servers.get_view(server) else { return }
+            w.put_board(model.Board { away: .Some(model.Call.Away { room: quiet, after_min: 15 }), ..c.board.clone() })?
+        }?
+        assert numbers(mut s, till)?.voices == [model.Server.Busy { room: voice, count: .Some(90) }]
+        wait(4 * WEEK)
+        let old = numbers(mut s, till)?
+        assert old.texts.is_empty() && old.voices.is_empty()
+    }
+}
+
+test "SRV-212 OPS-166 sums go after 53 weeks, who was active when the week is over, and words are never there" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        // The ids of servers begin with this day.
+        wait(model.EPOCH_MS)
+        let s = open()?
+        let (till, text) = (s.till.clone(), s.text)
+        next_monday()
+        srv.live.begin_stats()?
+        let began = srv.live.now_ms()
+        write(mut s, till, text, 1)?
+        assert numbers(mut s, till)?.since_ms == began
+        srv.live.tick_stats()?
+        assert sql"SELECT count(*) FROM stats_active".scalar<i64>()? == 1
+        wait(WEEK)
+        // A second start of the server does not begin anew.
+        srv.live.begin_stats()?
+        srv.live.tick_stats()?
+        assert sql"SELECT count(*) FROM stats_active".scalar<i64>()? == 0 && numbers(mut s, till)?.since_ms == began
+        wait(51 * WEEK)
+        srv.live.tick_stats()?
+        assert sql"SELECT count(*) FROM stats".scalar<i64>()? == 1 && sql"SELECT count(*) FROM stats_rooms".scalar<i64>()? == 1
+        wait(WEEK)
+        srv.live.tick_stats()?
+        assert sql"SELECT count(*) FROM stats".scalar<i64>()? == 0 && sql"SELECT count(*) FROM stats_rooms".scalar<i64>()? == 0
+        for t in ["stats", "stats_rooms", "stats_active", "stats_begun"] {
+            for c in sql.unsafe_raw("PRAGMA table_info('$t')").query_as<Column>()? { assert c.r#type == "INTEGER" }
+        }
+    }
+}
+
+@derive(sql.Row)
+priv struct Column { r#type: str }

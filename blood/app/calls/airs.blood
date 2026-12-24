@@ -1,0 +1,73 @@
+/// The Lives of a server on its first page.
+namespace app.calls
+
+struct OnAir { room: model.Room, sitter: model.Call.Sitter, airs: model.Call.Airs }
+
+/// Everybody who is live on this server, in the order they went live. A person counts once in a channel.
+fn on_air(c: app.base.Core, server: model.Id<model.Server>) -> Vec<OnAir> {
+    let out: Vec<OnAir> = []
+    for r in c.rooms_of(server, .Voice) {
+        if !c.shows(r) { continue }
+        let .Some(call) = c.calls.at(r.id) else { continue }
+        for s in call.sitters {
+            if !s.state.live || out.any({ x => x.room.id == r.id && x.sitter.seat.user == s.seat.user }) { continue }
+            out.push(OnAir { room: r.clone(), sitter: s.clone(), airs: s.airs ?? model.Call.Airs { since_ms: call.since_ms } })
+        }
+    }
+    out.sort_by { a, b => a.airs.since_ms.cmp(b.airs.since_ms).then(a.sitter.seat.id.n.cmp(b.sitter.seat.id.n)) }
+    out
+}
+
+/// The picture of a Live, where this device has it already and no small view of the call shows it.
+fn moving(s: State, c: app.base.Core, x: OnAir) -> Option<app.base.Shot> {
+    let .Some(h) = c.calls.here else { return .None }
+    if h.seat.room != x.room.id { return .None }
+    let own = x.sitter.seat.id == h.seat.id
+    let shot = app.base.Shot { seat: 0, source: .Live }
+    if own { if !c.calls.pictures.live.air || c.calls.pictures.live.shot.is_none() { return .None } } else {
+        for p in h.people { if p.user == x.sitter.seat.user && p.live.is_some() { shot.seat = p.seat } }
+        if shot.seat == 0 || !plays(c, shot) { return .None }
+    }
+    if floated(s.stage, c) == .Some(shot) { .None } else { .Some(shot) }
+}
+
+/// Lives as tiles, with who shows it where to how many, and the way there.
+pub fn draw_lives(s: State, c: app.base.Core, server: model.Id<model.Server>, mut b: view.Build<Msg>) {
+    let all = on_air(c, server)
+    if all.is_empty() { return }
+    b.enter(view.Node { kind: .Section, look: "airs-part", label: c.t(lang.watching.LIVES) })
+    b.words(.Heading, "airs-title", c.t(lang.watching.LIVES))
+    b.enter(view.Node { kind: .List, look: "airs", label: c.t(lang.watching.LIVES) })
+    for x in all { air(s, c, x, mut b) }
+    b.leave()
+    b.leave()
+}
+
+fn air(s: State, c: app.base.Core, x: OnAir, mut b: view.Build<Msg>) {
+    let user = x.sitter.seat.user
+    let name = c.person(user)
+    let room = c.room_name(x.room)
+    let viewers = lang.watching.viewers(c.language, x.airs.viewers.to_u64())
+    let phone = c.shape is .Phone
+    b.enter(view.Node { kind: .Item, look: if phone { "air-phone" } else { "air" }, key: view.mix(x.sitter.seat.id.n.to_u64(), 0xa1) | 1, label: "$name, $room, $viewers" })
+    b.el(.Col, if phone { "air-picture-phone" } else { "air-picture" }) { mut b =>
+        let still: Option<app.base.Present> = .None
+        for p in c.present(x.room.id) { if p.user == user && !still_of(c, x.room, p).is_empty() { still = .Some(p.clone()) } }
+        if moving(s, c, x) is .Some(shot) { b.leaf(view.Node { kind: .Stream, look: "shot", key: shot_key(shot), href: shot.name(), label: name.clone(), flags: view.QUIET }) } else if still is .Some(p) { draw_still(c, x.room, p, "air-still", mut b) } else { kit.avatar(mut b, name, user.n, 40) }
+        b.el(.Row, "air-chip") { mut b =>
+            kit.live(mut b)
+            b.el(.Row, "air-viewers") { mut b =>
+                kit.icon(mut b, "eye", 16)
+                b.run("${x.airs.viewers}")
+            }
+        }
+    }
+    b.words(.Para, "air-name", name)
+    b.words(.Para, "air-room", room)
+    let there = c.calls.place()
+    let no: Option<model.Refusal> = if user == c.me || there == .Some(x.room.id) { .None } else { gate(c, x.room) }
+    let word = c.t(if user == c.me { lang.pictures.TO_OWN } else if there is .Some(r) && r != x.room.id { lang.pictures.TO_ROOM } else { lang.pictures.WATCH })
+    let button = kit.Button { label: "$word: $name", word, icon: "eye", small: true, wide: true, flags: if no.is_some() { view.DISABLED } else { 0 }, why: if no is .Some(why) { lang.refusal(c.language, why) } else { "" } }
+    kit.button(mut b, button, Msg.Scene(.WatchOne { room: x.room.id, user }))
+    b.leave()
+}

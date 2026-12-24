@@ -133,6 +133,8 @@ pub fn scenes() -> Vec<str> {
         "server-menu"
         "server-general"
         "server-rules"
+        "server-stats"
+        "server-stats-table"
         "server-danger"
         "server-delete"
         "rules"
@@ -209,6 +211,7 @@ pub fn scenes() -> Vec<str> {
         "person-menu"
         "person-menu-server"
         "person-card"
+        "person-card-live"
         "block"
         "my-menu"
         "my-hidden"
@@ -361,7 +364,7 @@ pub fn scenes() -> Vec<str> {
 }
 
 /// These need somebody to be friends with.
-const FRIENDLY: [str; 28] = [
+const FRIENDLY: [str; 29] = [
     "person-menu-server"
     "my-hidden"
     "active"
@@ -380,6 +383,7 @@ const FRIENDLY: [str; 28] = [
     "friends-search"
     "person-menu"
     "person-card"
+    "person-card-live"
     "block"
     "my-menu"
     "status"
@@ -411,7 +415,7 @@ priv fn address(name: str, entry: i64) -> str {
         "operator-feedback" => "/operator/feedback"
         "operator-entry" => "/operator/feedback-$entry"
         "operator-config" => "/operator/config"
-        "active" | "friends" | "friends-none" | "friends-pending" | "friends-add" | "friends-search" | "person-menu" | "person-card" | "block" => "/d/friends"
+        "active" | "friends" | "friends-none" | "friends-pending" | "friends-add" | "friends-search" | "person-menu" | "person-card" | "person-card-live" | "block" => "/d/friends"
         "direct-call" | "direct-ringing" | "direct-runs" | "direct" | "direct-blocked" | "direct-new" | "group" | "new-group" | "my-menu" | "my-hidden" | "status" => "/d"
         "asked" => "/d/requests"
         "privacy" => "/settings/privacy"
@@ -519,7 +523,7 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
     if name == "talk-old" { s.fill(400) }
     let friendly = FRIENDLY.to_vec()
     if friendly.contains(name) { s.befriend() }
-    if name.starts_with("profile") || name == "person-card" || name == "card-pane" { s.introduce() }
+    if name.starts_with("profile") || name.starts_with("person-card") || name == "card-pane" { s.introduce() }
     if name == "sounds" { s.show_sounds() }
     if name.starts_with("files") || name.starts_with("viewer") { s.show_files() }
     if name == "text-files" || name.starts_with("reader") { s.show_texts() }
@@ -531,11 +535,12 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
         s.fake.me = .Some(s.till)
         s.fake.members[0].holds = [model.Hold { user: s.till, timeout_until_ms: NOW + 3_600_000 }]
     }
-    if name == "airing" || name == "overview-live" {
+    if name == "airing" {
         s.fake.sit(s.mira, s.lounge, model.Call.State { live: true })
         let seat = s.fake.person_seat(s.mira)
         s.fake.put_still(seat.to_i64(), 1)
     }
+    if name == "person-card-live" { s.fake.sit(s.mira, s.lounge, model.Call.State { live: true }) }
     if name == "folded" {
         s.fake.social.blocks.push(model.Blocked { user: s.mira, since_ms: NOW })
         let first = s.fake.messages[0].id
@@ -592,6 +597,8 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
     if name == "requests" || name == "decided" { s.queue() }
     if name == "invites" { for n in [1i64, 24, 168] { let _ = s.fake.add_invite(s.sofa, if n == 24 { s.mira } else { s.rafi }, model.Invite.Terms { hours: .Some(n), uses: if n == 1 { .Some(5) } else { .None } }) } }
     if name == "overview" { s.miss() }
+    if name == "overview-live" { s.show_lives() }
+    if name.starts_with("server-stats") { s.fake.stats = .Some(numbers(s)) }
     if name.starts_with("rail") || name == "new-folder" { s.sort() }
     if name.starts_with("bar") { s.throng() }
     if name.starts_with("plans") || name == "new-plan" || name == "rooms-faces" { s.plan() }
@@ -656,7 +663,7 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
         "friends-search" => [.Press { name: "Alle" }, .Type { into: "Freunde suchen", text: "@mi" }]
         "person-menu" => [.Press { name: "Mehr: Mira Lang" }]
         "person-menu-server" => [.Context { on: "Ada" }]
-        "person-card" => [.Press { name: "Mehr: Mira Lang" }, .Press { name: "Profil" }]
+        "person-card" | "person-card-live" => [.Press { name: "Mehr: Mira Lang" }, .Press { name: "Profil" }]
         "profile-changed" => [.Type { into: "Über mich", text: "Ich baue **Drachen** und\nfahre Rad." }, .Press { name: "Farbe ohne Banner: Grün" }]
         "profile-crop" => [.Pick { with: "Profilbild wählen", name: "see.png" }]
         "profile-here" => [.Press { name: "Profil für: Überall" }, .Press { name: "Sofa" }]
@@ -788,6 +795,8 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
         "ask" => [.Press { name: "Beitritt anfragen" }, .Press { name: "Anfrage senden" }]
         "my-requests" => [.Press { name: "Beitritt anfragen" }, .Type { into: "Was machst du am liebsten?", text: "Linolschnitt." }, .Press { name: "Anfrage senden" }, .Press { name: "Meine Anfragen, 1" }]
         "overview" | "overview-live" => [.Press { name: "Übersicht" }]
+        "server-stats" => [.Press { name: "Servermenü" }, .Press { name: "Servereinstellungen" }, .Press { name: "Statistik" }]
+        "server-stats-table" => [.Press { name: "Servermenü" }, .Press { name: "Servereinstellungen" }, .Press { name: "Statistik" }, .Press { name: "Wochenzahlen als Tabelle" }]
         "rail-menu" => [.Context { on: "Werkstatt" }, .Press { name: "Zu Ordner hinzufügen" }]
         "bar-menu" => [.Context { on: "Sofa, 1 ungelesene Benachrichtigung" }]
         "new-folder" => [.Context { on: "Werkstatt" }, .Press { name: "Zu Ordner hinzufügen" }, .Press { name: "Neuer Ordner …" }, .Press { name: "Sofa" }]
@@ -915,6 +924,8 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
         "veil"
         "server-general"
         "server-rules"
+        "server-stats"
+        "server-stats-table"
         "server-danger"
         "server-delete"
         "requests"

@@ -1,0 +1,132 @@
+/// The weekly numbers of the servers. They are sums, counted where something happens, and hold neither
+/// names nor words. Only for the running week it is known who was counted, so that nobody counts twice.
+namespace srv.live
+
+pub fn stats_tables() -> store.Tables {
+    store.Tables {
+        subject: "stats"
+        steps: [
+            """
+            CREATE TABLE stats(
+                server INTEGER NOT NULL REFERENCES servers(id) ON DELETE CASCADE, week INTEGER NOT NULL, active INTEGER NOT NULL DEFAULT 0,
+                joined INTEGER NOT NULL DEFAULT 0, gone INTEGER NOT NULL DEFAULT 0, requests INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(server, week)
+            ) WITHOUT ROWID;
+            CREATE INDEX stats_week ON stats(week);
+            CREATE TABLE stats_rooms(
+                room INTEGER NOT NULL REFERENCES rooms(id) ON DELETE CASCADE, week INTEGER NOT NULL, count INTEGER NOT NULL, PRIMARY KEY(room, week)
+            ) WITHOUT ROWID;
+            CREATE INDEX stats_rooms_week ON stats_rooms(week);
+            CREATE TABLE stats_active(
+                server INTEGER NOT NULL REFERENCES servers(id) ON DELETE CASCADE, user INTEGER NOT NULL REFERENCES people(id) ON DELETE CASCADE,
+                week INTEGER NOT NULL, PRIMARY KEY(server, user)
+            ) WITHOUT ROWID;
+            CREATE INDEX stats_active_user ON stats_active(user);
+            CREATE INDEX stats_active_week ON stats_active(week);
+            CREATE TABLE stats_begun(at_ms INTEGER PRIMARY KEY);
+            """
+        ]
+    }
+}
+
+/// What is counted for a server.
+@derive(Copy, Eq, Show)
+pub enum Tally {
+    Active
+    Joined
+    /// Left, was removed or banned, or deleted the account.
+    Gone
+    /// Asked to join.
+    Asked
+}
+
+priv fn Tally.column(t: Tally) -> sql.Query { match t { .Active => sql"active", .Joined => sql"joined", .Gone => sql"gone", .Asked => sql"requests" } }
+
+/// Once, before the first client: from now on numbers are complete.
+pub fn begin_stats() needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    if begun()? is .None { let _ = sql"INSERT INTO stats_begun(at_ms) VALUES(${now_ms()})".exec()? }
+}
+
+priv fn begun() -> Option<i64> needs { sql.Db } fails { sql.Error } { sql"SELECT at_ms FROM stats_begun ORDER BY at_ms LIMIT 1".scalar_opt<i64>()? }
+
+pub fn World.count(mut w: World, server: model.Id<model.Server>, what: Tally) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let week = model.Server.Week.of(now_ms())
+    let _ = sql"INSERT INTO stats(server, week, ${what.column()}) VALUES($server, $week, 1) ON CONFLICT(server, week) DO UPDATE SET ${what.column()} = ${what.column()} + 1".exec()?
+}
+
+/// This member wrote or came into a call. Programs do not count.
+pub fn World.count_active(mut w: World, server: model.Id<model.Server>, user: model.Id<model.User>) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    if w.is_bot(user) || w.member(server, user) is .None { return }
+    let week = model.Server.Week.of(now_ms())
+    if sql"SELECT week FROM stats_active WHERE server = $server AND user = $user".scalar_opt<i64>()? == .Some(week) { return }
+    let _ = sql"INSERT INTO stats_active(server, user, week) VALUES($server, $user, $week) ON CONFLICT(server, user) DO UPDATE SET week = excluded.week".exec()?
+    w.count(server, .Active)?
+}
+
+/// A message, or minutes in a voice channel. What stands in a post counts for its forum, so that it still
+/// does once the post is deleted.
+pub fn World.count_in(mut w: World, room: model.Id<model.Room>, n: i64) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let .Some(r) = w.rooms.get_view(room) else { return }
+    if r.server.is_none() { return }
+    let of = if r.kind is .Post { r.parent ?? room } else { room }
+    let week = model.Server.Week.of(now_ms())
+    let _ = sql"INSERT INTO stats_rooms(room, week, count) VALUES($of, $week, $n) ON CONFLICT(room, week) DO UPDATE SET count = count + excluded.count".exec()?
+}
+
+@derive(sql.Row)
+priv struct WeekRow { week: i64, active: i64, joined: i64, gone: i64, requests: i64 }
+
+/// For those who manage the server. The channels are those that this person sees.
+pub fn read_stats(w: World, who: Actor, server: model.Id<model.Server>) -> model.Server.Stats needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    let _ = need_server(w, who, server, .Manage)?
+    let .Some(c) = w.servers.get_view(server) else { fail .Missing }
+    let now = model.Server.Week.of(now_ms())
+    let since = std.num.max(begun()? ?? 0, server.made_ms())
+    let first = std.num.max(model.Server.Week.of(since), now - model.STATS_WEEKS + 1)
+    let rows = sql"SELECT week, active, joined, gone, requests FROM stats WHERE server = $server AND week >= $first ORDER BY week".query_as<WeekRow>()?
+    let weeks: Vec<model.Server.Week> = []
+    let asks = c.server.asks || c.server.listing is .Some(l) && !l.open
+    let at: u64 = 0
+    for week in first..=now {
+        let r = WeekRow { week, active: 0, joined: 0, gone: 0, requests: 0 }
+        if at < rows.len() && rows[at].week == week {
+            r = rows[at]
+            at += 1
+        }
+        if r.requests > 0 { asks = true }
+        weeks.push(model.Server.Week { monday_ms: model.Server.Week.monday_of(week), active: model.Server.Week.told(r.active), joined: model.Server.Week.told(r.joined), left: model.Server.Week.told(r.gone), asked: model.Server.Week.told(r.requests) })
+    }
+    let texts: Vec<model.Server.Busy> = []
+    let voices: Vec<model.Server.Busy> = []
+    for r in w.rooms_of(server) {
+        // Who does nothing is moved to the channel for that, so time there is no activity.
+        if r.kind is .Category || !sees(w, who.user, r.id) || c.board.away is .Some(a) && a.room == r.id { continue }
+        let n = sql"SELECT coalesce(sum(count), 0) FROM stats_rooms WHERE room = ${r.id} AND week > ${now - model.STATS_ROOM_WEEKS}".scalar<i64>()?
+        if n == 0 { continue }
+        let busy = model.Server.Busy { room: r.id, count: model.Server.Week.told(n) }
+        if r.kind is .Voice { voices.push(busy) } else { texts.push(busy) }
+    }
+    model.Server.Stats { since_ms: since, weeks, asks, texts: busiest(texts), voices: busiest(voices) }
+}
+
+/// Those with a number that is not told keep the order of the list, which tells nothing about them.
+priv fn busiest(all: Vec<model.Server.Busy>) -> Vec<model.Server.Busy> {
+    let out: Vec<model.Server.Busy> = []
+    let told = [x.clone() for x in all if x.count.is_some()]
+    told.sort_by { a, b => (b.count ?? 0).cmp(a.count ?? 0).then(a.room.cmp(b.room)) }
+    out.append_cloned(told)
+    for x in all { if x.count.is_none() { out.push(x.clone()) } }
+    out.truncate(model.STATS_ROOMS_MOST)
+    out
+}
+
+@derive(sql.Row)
+priv struct Cell { id: i64, other: i64 }
+
+/// Once a minute: old weeks go, and who was active as soon as the week is over.
+pub fn tick_stats() needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let now = model.Server.Week.of(now_ms())
+    let kept = now - model.STATS_KEPT_WEEKS
+    for r in sql"SELECT server AS id, user AS other FROM stats_active WHERE week < $now LIMIT 500".query_as<Cell>()? { let _ = sql"DELETE FROM stats_active WHERE server = ${r.id} AND user = ${r.other}".exec()? }
+    for r in sql"SELECT server AS id, week AS other FROM stats WHERE week <= $kept LIMIT 500".query_as<Cell>()? { let _ = sql"DELETE FROM stats WHERE server = ${r.id} AND week = ${r.other}".exec()? }
+    for r in sql"SELECT room AS id, week AS other FROM stats_rooms WHERE week <= $kept LIMIT 500".query_as<Cell>()? { let _ = sql"DELETE FROM stats_rooms WHERE room = ${r.id} AND week = ${r.other}".exec()? }
+}
