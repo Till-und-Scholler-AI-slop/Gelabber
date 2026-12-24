@@ -255,7 +255,7 @@ fn Client.perform(mut c: Client, move f: app.base.Fx) {
         .Follow { .. } | .Unfollow => {}
         // The window follows the system in this; `Desk` does the others.
         .Look { .. } | .Newest | .Write | .Copy { .. } | .Focus { .. } | .Sight { .. } | .Near { .. } | .Visit { .. } | .Announce { .. } | .Go { .. } | .Leave
-        | .Dropper { .. } | .CopyPicture { .. } | .Share { .. } | .ToSystem | .Mark(_) => {}
+        | .Dropper { .. } | .CopyPicture { .. } | .Share { .. } | .Undrawn { .. } | .ToSystem | .Mark(_) => {}
     }
 }
 

@@ -28,6 +28,8 @@ pub struct EmojiRow {
     paired: str
     german: EmojiWords
     english: EmojiWords
+    /// This device has no picture for it, so nobody is offered it.
+    undrawn: bool = false
 }
 
 @derive(Eq, Show)
@@ -70,6 +72,20 @@ pub fn EmojiTable.read(data: str) -> EmojiTable {
         })
     }
     t
+}
+
+/// Those that a font may be too old for, set apart by spaces.
+pub fn EmojiTable.doubtful(t: EmojiTable) -> str {
+    let out: Vec<str> = []
+    for r in t.rows { if r.emoji.byte(0) >= 0xF0 || r.emoji.contains("\u{200D}") { out.push(r.emoji.clone()) } }
+    std.text.join(out, " ")
+}
+
+/// Offers none of these any more.
+pub fn EmojiTable.leave_out(mut t: EmojiTable, undrawn: str) {
+    let gone: Set<str> = Set.new()
+    for x in undrawn.split(" ") { let _ = gone.insert(x.clone()) }
+    for r in mut t.rows { r.undrawn = gone.contains(r.emoji) }
 }
 
 priv fn name_row(mut names: Map<str, u64>, name: str, row: u64) {
@@ -178,6 +194,7 @@ pub fn EmojiTable.find(t: EmojiTable, query: str, language: model.Language, tone
     let terms = std.text.split_whitespace(std.text.lower(query))
     let out: Vec<Glyph> = []
     for row in t.rows {
+        if row.undrawn { continue }
         let words = row.words(language)
         let others: Vec<str> = []
         for term in terms { if !words.all.contains(term) && !row.emoji.contains(term) { others.push(term.clone()) } }
@@ -227,7 +244,7 @@ pub fn EmojiTable.suggest(t: EmojiTable, query: str, used: Vec<str>, most: u64) 
     for i in 0..t.rows.len() {
         let r = t.rows[i]
         let rank = std.num.min(rank_in(r.german, start), rank_in(r.english, start))
-        if rank == NO_MATCH { continue }
+        if rank == NO_MATCH || r.undrawn { continue }
         let use = used.len()
         for u in 0..used.len() { if use == used.len() && without_tones(used[u]) == without_tones(r.emoji) { use = u } }
         found.push((use * 4 + rank, i))
