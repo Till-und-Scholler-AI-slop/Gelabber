@@ -25,14 +25,14 @@ Package {
         Dep { name: "app.whiteboard", caps: [.Clock] }
         Dep { name: "app.shell", caps: [.Clock] }
         Dep { name: "call", allow_ffi: true, caps: [.Clock] }
-        Dep { name: "quic", allow_ffi: true, caps: [.Net, .Clock] }
+        Dep { name: "quic", allow_ffi: true, caps: [.Net, .Clock, .Fs] }
         Dep { name: "opus", allow_ffi: true }
         Dep { name: "media.wire", caps: [.Clock] }
         Dep { name: "media.host" }
-        Dep { name: "media.client", allow_ffi: true, caps: [.Net, .Clock] }
-        Dep { name: "media.edge", allow_ffi: true, caps: [.Net, .Clock, .Random, .Scheduler] }
-        Dep { name: "media.sim", allow_ffi: true, caps: [.Net, .Clock, .Random, .Scheduler] }
-        Dep { name: "media.line", allow_ffi: true, caps: [.Net, .Clock] }
+        Dep { name: "media.client", allow_ffi: true, caps: [.Net, .Clock, .Fs] }
+        Dep { name: "media.edge", allow_ffi: true, caps: [.Net, .Clock, .Random, .Scheduler, .Fs] }
+        Dep { name: "media.sim", allow_ffi: true, caps: [.Net, .Clock, .Random, .Scheduler, .Fs] }
+        Dep { name: "media.line", allow_ffi: true, caps: [.Net, .Clock, .Fs] }
         Dep { name: "host.call", allow_ffi: true, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
         Dep { name: "sql", source: .Blood, caps: [.Clock] }
         Dep { name: "sql.sqlite", source: .Blood, caps: [.Clock, .Fs, .Stdio] }

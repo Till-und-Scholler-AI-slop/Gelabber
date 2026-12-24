@@ -2,18 +2,18 @@
 /// of `media.host` and two connections of `media.line` together, still without a socket or a clock.
 Package {
     name: "media.client"
-    caps: [.Net, .Clock]
+    caps: [.Net, .Clock, .Fs]
     test_caps: [.Fs]
     ffi: Ffi {}
     deps: [
         Dep { name: "model", caps: [.Clock] }
         Dep { name: "media.wire", caps: [.Clock] }
         Dep { name: "media.host" }
-        Dep { name: "media.line", allow_ffi: true, caps: [.Net, .Clock] }
+        Dep { name: "media.line", allow_ffi: true, caps: [.Net, .Clock, .Fs] }
         Dep { name: "call", allow_ffi: true, caps: [.Clock] }
         Dep { name: "dsp" }
         Dep { name: "opus", allow_ffi: true }
-        Dep { name: "quic", allow_ffi: true, caps: [.Net, .Clock] }
-        Dep { name: "h3", allow_ffi: true, caps: [.Net, .Clock] }
+        Dep { name: "quic", allow_ffi: true, caps: [.Net, .Clock, .Fs] }
+        Dep { name: "h3", allow_ffi: true, caps: [.Net, .Clock, .Fs] }
     ]
 }
