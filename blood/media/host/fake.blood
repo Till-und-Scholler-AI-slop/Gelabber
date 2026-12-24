@@ -25,6 +25,12 @@ pub shareable service World {
     fn end_captures()
     /// The person has not allowed the camera and the screen. With `asked` the system waits for their answer.
     fn forbid(on: bool, asked: bool)
+    /// The system has a dialog of its own for the screen, and the person chooses this there; `.None` closes it.
+    fn dialog(picks: Option<u32>)
+    /// The program whose sound goes with this capture, empty for all.
+    fn hears(screen: u32) -> str
+    /// What only some systems have.
+    fn system(can: SoundCan)
     /// Cameras and screens open, but show nothing.
     fn blind(on: bool)
     /// The machine has lost its hardware for coding pictures: such an `encoder_open` fails.
@@ -97,7 +103,7 @@ priv struct FakeDecoder {
     ready: Vec<Picture> = []
 }
 
-priv struct FakeCapture { open: bool = true, ended: bool = false, c: CaptureConfig, next_us: i64, sound: Vec<f32> = [], stats: CaptureStats = CaptureStats {} }
+priv struct FakeCapture { open: bool = true, ended: bool = false, c: CaptureConfig, next_us: i64, sound: Vec<f32> = [], hears: str = "", stats: CaptureStats = CaptureStats {} }
 
 /// What a shown screen sounds like on each side, in Hz.
 pub const LIVE_LEFT: f64 = 1_000.0
@@ -109,6 +115,8 @@ priv struct Machine {
     forbidden: bool = false
     asked: bool = false
     blind: bool = false
+    dialog: Option<Option<u32>> = .None
+    can: SoundCan = SoundCan {}
     voice: Utterance = Utterance.Silence
     no_microphone: bool = false
     toil: u64 = 0
@@ -288,7 +296,7 @@ pub layer Fake: Devices, World {
             m.answers()?
             if m.no_microphone && c.mode is .Voice { fail .NoDevice }
             m.sounds.push(FakeSound {
-                hears: m.voice, loopback: c.mode is .Loopback, raw: c.raw, channels: c.out_channels.to_u64(), room: c.ring_frames.to_u64(), stats: SoundStats { device_rate: 48000, device_frames: 480 }
+                hears: m.voice, loopback: c.mode is .Loopback, raw: c.raw, channels: c.out_channels.to_u64(), room: c.ring_frames.to_u64(), stats: SoundStats { device_rate: 48000, device_frames: 480, bare: c.bare && m.can.bare, all_echo: c.all_echo && m.can.all_echo }
             })
             SOUND + (m.sounds.len() - 1).to_u32()
         }
@@ -452,6 +460,14 @@ pub layer Fake: Devices, World {
             Source { id: 2, kind: .Window, width: 800, height: 600, title: "Fake window" }
         ]
     }
+    fn screen_pick() -> Source fails { Trouble } {
+        match (shop.with_mutex { mut m => m.dialog }) {
+            .None => fail .Unsupported
+            .Some(.None) => fail .Denied
+            .Some(.Some(id)) => Source { id, kind: if id == 1 { .Display } else { .Window }, width: 1280, height: 720, title: "" }
+        }
+    }
+    fn screen_pick_end() {}
     fn capture_open(c: CaptureConfig) -> u32 fails { Trouble } {
         if c.fps == 0 { fail .BadArgument }
         if !(c.what is .Display(1) | .Window(2) | .Camera(0 | CAMERA_ID)) { fail .NoDevice }
@@ -475,11 +491,16 @@ pub layer Fake: Devices, World {
         for i in 0..got.len() { stereo[i] = got[i] }
         got.len()
     }
+    fn capture_hear(screen: u32, app: str) fails { Trouble } { shop.with_mutex { mut m => m.captures[m.capture(screen)?].hears = app.clone() } }
     fn capture_stats(screen: u32) -> CaptureStats fails { Trouble } { shop.with_mutex { mut m => m.captures[m.capture(screen)?].stats } }
     fn capture_close(screen: u32) {
         shop.with_mutex { mut m => if (try place(screen, SCREEN, m.captures.len())) is .Ok(i) { m.captures[i].open = false } }
     }
 
+    fn sound_can() -> SoundCan { shop.with_mutex { mut m => m.can } }
+    fn dialog(picks: Option<u32>) { shop.with_mutex { mut m => m.dialog = .Some(picks) } }
+    fn hears(screen: u32) -> str { shop.with_mutex { mut m => if (try m.capture(screen)) is .Ok(s) { m.captures[s].hears.clone() } else { "" } } }
+    fn system(can: SoundCan) { shop.with_mutex { mut m => m.can = can } }
     fn now_us() -> i64 { shop.with_mutex { mut m => m.now_us() } }
     fn pass_blocks(n: u64) { shop.with_mutex { mut m => for _ in 0..n { m.pass() } } }
     fn speak(sound: u32, what: Utterance) { shop.with_mutex { mut m => if (try m.sound(sound)) is .Ok(s) { m.sounds[s].hears = what } } }

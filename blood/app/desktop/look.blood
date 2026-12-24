@@ -1,0 +1,17 @@
+namespace app.desktop
+
+pub fn looks() -> Vec<kit.Look> { [
+    kit.Look { name: "steps", is: kit.Style { w: .Fill, gap: 4 } }
+    kit.Look { name: "step", is: kit.Style { w: .Fill, text: .Body, ink: .Text } }
+
+    // The picker for files.
+    kit.Look { name: "pick-top", is: kit.Style { row: true, w: .Fill, gap: 8, align: .Center } }
+    kit.Look { name: "pick-folder", is: kit.Style { w: .Fill, text: .Label, ink: .Text, cut: true } }
+    kit.Look { name: "pick-list", is: kit.Style { w: .Fill, h: .Px(260), scroll: true, pad: kit.all(4), radius: .Md, line: .Line } }
+    kit.Look { name: "pick-row", is: ROW }
+    kit.Look { name: "pick-on", is: kit.Style { bg: .Selected, ..ROW } }
+    kit.Look { name: "pick-name", is: kit.Style { w: .Fill, cut: true } }
+    kit.Look { name: "pick-size", is: kit.Style { text: .Small, ink: .Muted } }
+    kit.Look { name: "pick-note", is: kit.Style { w: .Fill, pad: kit.sides(8, 8), text: .Body, ink: .Muted } }
+    kit.Look { name: "pick-form", is: kit.Style { w: .Fill, gap: 8 } }
+] }

@@ -384,6 +384,49 @@ test "VOX-137 without a picture the stage shows people as tiles with what they d
     assert p.app.screen.root.find(.Item, "Till, spricht") != 0
 }
 
+/// The program whose sound the host was told last to put into the Live.
+fn hears(p: Play) -> str { setup(p).system.hears.app.clone() }
+
+test "VOX-099 the desktop app sends the sound of all programs or of one with a Live, and a quiet one stays chosen" {
+    let p = joined_on_desktop()
+    p.fake.plugged = app.base.CallDevices { can: app.base.CallCan { hears: true }, programs: [app.base.CallProgram { app: "music", name: "Musik" }] }
+    p.press("Live gehen")
+    p.wait(3_000)
+    assert hears(p) == "" && p.has("Alle außer Gelabber")
+    p.press("Musik")
+    assert hears(p) == "music"
+    p.press("Bildschirm 1")
+    // Its music has stopped.
+    p.fake.plugged.programs.clear()
+    p.wait(3_000)
+    p.press("Dein Live")
+    assert p.has("Musik (gerade still)")
+    p.press("Alle außer Gelabber")
+    assert hears(p) == ""
+}
+
+test "VOX-100 a window brings the sound of its program along, and a choice during the Live wins" {
+    let p = joined_on_desktop()
+    p.fake.screens[1].program = .Some(app.base.CallProgram { app: "game.exe", name: "Spiel" })
+    p.fake.plugged = app.base.CallDevices { can: app.base.CallCan { hears: true }, programs: [app.base.CallProgram { app: "game.exe", name: "Spiel" }, app.base.CallProgram { app: "music", name: "Musik" }] }
+    p.press("Live gehen")
+    p.press("Urlaub.txt")
+    assert hears(p) == "game.exe"
+    p.wait(3_000)
+    p.press("Dein Live")
+    p.press("Musik")
+    assert hears(p) == "music"
+    // The next window has its own again, and a whole screen what was chosen for good.
+    p.press("Dein Live")
+    p.press("Etwas anderes zeigen")
+    p.press("Urlaub.txt")
+    assert hears(p) == "game.exe"
+    p.press("Dein Live")
+    p.press("Etwas anderes zeigen")
+    p.press("Bildschirm 1")
+    assert hears(p) == "music"
+}
+
 /// The settings, open at the page "Video".
 fn at_video(mut p: Play) { p.visit(.Settings { of: .You, section: "video" }) }
 

@@ -591,3 +591,71 @@ fn awakes(p: Play) -> u64 {
     for x in p.fake.asked { if x is .Call(.Awake) { n += 1 } }
     n
 }
+
+/// The desktop program with a system that can do everything.
+fn on_desktop(mut p: Play) {
+    let d = plugged()
+    d.list[1].bare = true
+    d.can = app.base.CallCan { bare: true, all_echo: true, lower: .Some(true), hears: true }
+    d.programs = [app.base.CallProgram { app: "game.exe", name: "Spiel" }, app.base.CallProgram { app: "music", name: "Musik" }]
+    p.fake.plugged = d
+    audio(mut p)
+    p.wait(3_000)
+}
+
+test "APP-186 VOX-045 on Windows the echo of all programs is taken out on request, and a device that does not do it is named" {
+    let (p, s) = with_mira(begin_wide())
+    audio(mut p)
+    p.wait(3_000)
+    // A browser and the other systems have none of it.
+    assert !p.has("Echo aller Programme entfernen")
+    on_desktop(mut p)
+    assert !setup(p).system.all_echo
+    p.press("Echo aller Programme entfernen")
+    assert setup(p).system.all_echo && last(p) is .Tune { reopen: true, .. }
+    assert !p.says("Entfernt wird nur das Echo des Anrufs.")
+    p.tell(.Call(.Refused { bare: false, all_echo: true }))
+    assert p.says("Entfernt wird nur das Echo des Anrufs.")
+    // It is a part of the echo cancellation.
+    p.press("Echo-Unterdrückung")
+    assert !p.says("Entfernt wird nur das Echo des Anrufs.")
+}
+
+test "APP-187 VOX-046 on Windows a microphone runs without the filters of the system, where it has such a mode" {
+    let (p, s) = with_mira(begin_wide())
+    on_desktop(mut p)
+    assert p.says("Dieses Mikrofon kann das nicht.")
+    p.press("Mikrofon ohne die Filter von Windows")
+    assert !setup(p).system.bare
+    p.press("Mikrofon: Systemstandard (Eingebautes Mikrofon)")
+    p.press("Tischmikrofon")
+    assert !p.says("Dieses Mikrofon kann das nicht.")
+    p.press("Mikrofon ohne die Filter von Windows")
+    assert setup(p).system.bare && last(p) is .Tune { reopen: true, .. }
+}
+
+test "APP-193 VOX-063 other programs go down in three strengths, not at all at first, and the page says where that is impossible" {
+    let (p, s) = with_mira(begin_wide())
+    on_desktop(mut p)
+    assert setup(p).system.lower_db == 0
+    p.press("Andere Programme leiser stellen, wenn jemand spricht")
+    assert setup(p).system.lower_db == 12
+    p.press("Leicht")
+    assert setup(p).system.lower_db == 6
+    p.press("Andere Programme leiser stellen, wenn jemand spricht")
+    assert setup(p).system.lower_db == 0
+    p.fake.plugged.can.lower = .Some(false)
+    p.wait(3_000)
+    assert p.says("Unter Linux muss dafür PipeWire oder PulseAudio laufen.")
+    p.press("Andere Programme leiser stellen, wenn jemand spricht")
+    assert setup(p).system.lower_db == 0
+}
+
+test "what the desktop program was told of its system stays on the device" {
+    let (p, s) = with_mira(begin_wide())
+    on_desktop(mut p)
+    p.press("Echo aller Programme entfernen")
+    p.press("Andere Programme leiser stellen, wenn jemand spricht")
+    let again = p.restart("/settings/audio")
+    assert again.app.s.core.calls.setup.system == app.base.CallSystem { all_echo: true, lower_db: 12 }
+}

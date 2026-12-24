@@ -3,6 +3,7 @@ namespace app.accounts
 /// The one card of LOOK.md 4.1, with what can be chosen before signing in under it.
 pub fn draw_door(s: Door, c: app.base.Core, mut b: view.Build<DoorMsg>) {
     b.el(.Col, "enter-card") { mut b =>
+        b.el(.Row, "enter-mark") { mut b => kit.icon(mut b, "logo-${c.dress.icon}", 64) }
         b.words(.Heading, "enter-title", lang.APP)
         if c.ended is .Some(why) && s.stage is .Form && s.wrong.is_none() { said(mut b, "info", c.t(lang.ended(why))) }
         match s.stage {

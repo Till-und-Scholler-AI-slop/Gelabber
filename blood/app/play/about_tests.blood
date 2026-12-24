@@ -1,0 +1,127 @@
+/// What is new, About, what a running call changes in the frame, and places that go away while they are open.
+namespace app.play
+
+fn Play.count(p: Play, text: str) -> u64 { p.app.screen.root.words().split(text).len() - 1 }
+
+/// A new start of a device that last ran `seen`.
+fn after(seen: str) -> Play {
+    let p = start("/", 1280)
+    p.app.s.core.save("news-seen", seen)
+    p.restart("/")
+}
+
+test "APP-027 after an update the app says once what is new, never on the first start and not during a call" {
+    let first = start("/", 1280)
+    first.wait(60_000)
+    assert !first.says("Neu in Gelabber")
+    let p = after("0.30.0")
+    p.wait(2_999)
+    assert !p.says("Neu in Gelabber")
+    p.wait(1)
+    assert p.says("Neu in Gelabber ${lang.whats_new.NOTES[0].version}")
+    p.press("Ansehen")
+    assert p.address() == "/settings/about" && p.says(lang.whats_new.NOTES[0].text.de)
+    let again = p.restart("/")
+    again.wait(60_000)
+    assert !again.says("Neu in Gelabber")
+    // Somebody who tried a later version and went back knows its news already.
+    let back = after("99.0.0")
+    back.wait(60_000)
+    assert !back.says("Neu in Gelabber") && back.app.s.core.kept("news-seen") == .Some("99.0.0")
+    let calls = after("0.30.0")
+    calls.press("Wohnzimmer")
+    calls.press("Beitreten")
+    calls.wait(30_000)
+    assert !calls.says("Neu in Gelabber")
+    calls.press("Verlassen")
+    calls.wait(3_000)
+    assert calls.says("Neu in Gelabber")
+}
+
+test "APP-239 About names version and platform to copy, the address, the legal pages, the news and the licences" {
+    let s = sample()
+    s.fake.door.pages = [.Imprint, .Privacy]
+    let p = Play.start(move s.fake, app.base.Begin { path: "/settings/about", system: "linux", browser: true, home: "https://chat.example", ..begin_wide() })
+    let version = "Gelabber ${model.RELEASE} (im Browser unter Linux)"
+    assert p.says(version)
+    p.press("Version kopieren")
+    assert p.fake.done.contains(app.base.Fx.Copy { text: version })
+    p.press("Adresse kopieren")
+    assert p.fake.done.contains(app.base.Fx.Copy { text: p.app.s.core.public.clone() })
+    let page = p.app.screen.root.at(p.control("Impressum"))
+    assert page is .Some(n) && n.href == "https://chat.example/imprint"
+    assert p.has("Datenschutz") && !p.has("Nutzungsbedingungen") && p.has("Opus")
+    for n in lang.whats_new.NOTES { assert p.says(n.version) && p.says(n.text.de) }
+    let none = start("/settings/about", 390)
+    assert none.says("hat diese Instanz nicht veröffentlicht")
+}
+
+test "APP-155 the page on the look leads to the one on keyboard use and accessibility, in the language of the app" {
+    let p = start("/settings/appearance", 1280)
+    let link = p.app.screen.root.at(p.control("Tastatur und Barrierefreiheit"))
+    assert link is .Some(n) && n.href.ends_with("/de/barrierefreiheit")
+    p.app.s.core.save("language", "en")
+    let q = p.restart("/settings/appearance")
+    let there = q.app.screen.root.at(q.control("Keyboard and accessibility"))
+    assert there is .Some(n) && n.href.ends_with("/en/accessibility")
+}
+
+test "APP-014 a channel or server that goes away while it is open is named, with who was removed or banned" {
+    let s = sample()
+    let (sofa, plans) = (s.sofa, s.plans)
+    let p = Play.start(move s.fake, begin_wide())
+    p.press("pläne")
+    p.fake.tell(.Server(.RoomGone(plans)))
+    p.settle()
+    assert p.says("Den Kanal #pläne gibt es nicht mehr") && p.address() != "/s/${sofa.n}/c/${plans.n}"
+    p.fake.tell(.Server(.Left(sofa)))
+    p.settle()
+    assert p.says("Du bist nicht mehr auf Sofa") && !p.address().starts_with("/s/${sofa.n}")
+    for (banned, text) in [(false, "Du wurdest von Sofa entfernt."), (true, "Du wurdest von Sofa gebannt.")] {
+        let q = start("/", 1280)
+        q.fake.tell(.Server(.Left(sofa)))
+        q.fake.tell(.Server(.PutOut { server: sofa, name: "Sofa", banned }))
+        q.settle()
+        assert q.says(text) && !q.says("nicht mehr auf Sofa") && !q.address().starts_with("/s/${sofa.n}")
+    }
+}
+
+test "APP-023 a new version of the server offers to load the page again, but during a call it only says so" {
+    let s = sample()
+    let p = Play.start(move s.fake, app.base.Begin { browser: true, ..begin_wide() })
+    p.press("Wohnzimmer")
+    p.press("Beitreten")
+    p.fake.release = "0.34.9"
+    p.fake.restart()
+    for _ in 0..4 { p.wait(20_000) }
+    assert p.says("Der Server hat eine neue Version.") && !p.has("Neu laden")
+    p.press("Verlassen")
+    p.press("Neu laden")
+    assert p.fake.done.contains(app.base.Fx.Reload)
+}
+
+test "APP-112 Ctrl and a comma open the settings, during a call those of the sound" {
+    let p = wide("/")
+    let comma = app.base.Key { key: ",", ctrl: true }
+    assert p.key(comma) && p.address() == "/settings/appearance"
+    p.press("Themes")
+    let _ = p.key(app.base.Key { key: "Escape" })
+    assert p.key(comma) && p.address() == "/settings/themes"
+    let _ = p.key(app.base.Key { key: "Escape" })
+    p.press("Wohnzimmer")
+    p.press("Beitreten")
+    assert p.key(comma) && p.address() == "/settings/audio"
+}
+
+test "APP-113 Ctrl, Alt and V go to the channel of the own call, and do nothing without one" {
+    let p = wide("/")
+    let key = app.base.Key { key: "v", ctrl: true, alt: true }
+    let at = p.address()
+    let _ = p.key(key)
+    assert p.address() == at
+    p.press("Wohnzimmer")
+    p.press("Beitreten")
+    let call = p.address()
+    p.press("allgemein")
+    assert p.address() != call && p.key(key) && p.address() == call
+}
