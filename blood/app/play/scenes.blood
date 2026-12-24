@@ -21,7 +21,7 @@ pub fn scenes() -> Vec<str> {
         "account"
         "sign-in-full"
         "register-full"
-        "inbox"
+        "mailed"
         "second"
         "device-code"
         "names"
@@ -116,6 +116,12 @@ pub fn scenes() -> Vec<str> {
         "held"
         "held-list"
         "unread"
+        "unread-many"
+        "notify"
+        "notify-menu"
+        "settings-notify"
+        "inbox"
+        "inbox-mentions"
     ]
 }
 
@@ -125,6 +131,7 @@ priv fn address(name: str, entry: i64) -> str {
         "parts" | "parts-menu" | "parts-select" | "parts-ask" | "parts-card" => "/parts"
         "settings" => "/settings/appearance"
         "settings-list" => "/settings"
+        "settings-notify" => "/settings/notifications"
         "app" | "app-update" | "app-offer" => "/settings/app"
         "feedback" | "feedback-thread" => "/settings/feedback"
         "official" => "/d/operator"
@@ -151,7 +158,7 @@ priv fn address(name: str, entry: i64) -> str {
 pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
     let s = sample()
     if !b.dark { s.fake.look.active = "light" }
-    let outside: Vec<str> = ["sign-in", "sign-in-wrong", "register", "sign-in-full", "register-full", "inbox", "second", "device-code", "names", "leaving", "blocked", "forgot", "reset", "verify", "old-link"]
+    let outside: Vec<str> = ["sign-in", "sign-in-wrong", "register", "sign-in-full", "register-full", "mailed", "second", "device-code", "names", "leaving", "blocked", "forgot", "reset", "verify", "old-link"]
     if outside.contains(name) { s.fake.me = .None }
     if name == "sign-in" || name == "sign-in-wrong" || name == "register" { s.fake.door.here.clear() }
     s.fake.door_says = said_first(name)
@@ -171,7 +178,15 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
         s.fake.me = .Some(id)
     }
     if name == "talk-old" { s.fill(400) }
-    if name == "unread" { s.leave_unread() }
+    if name == "unread" || name == "settings-notify" || name.starts_with("mailed") { s.leave_unread() }
+    if name == "unread-many" {
+        s.fill(200)
+        s.fake.read(s.plans, s.fake.messages[s.fake.messages.len() - 60].id)
+    }
+    if name == "settings-notify" {
+        s.fake.set_choice(model.Notify.Choice { place: .Server(s.sofa), level: .Some(.Mentions), no_everyone: true })
+        s.fake.set_choice(model.Notify.Choice { place: .Room(s.photos), muted_ms: .Some(NOW + 180 * MINUTE) })
+    }
     if name == "join-card" {
         let id = s.fake.add_person("Jule", "jule")
         s.fake.me = .Some(id)
@@ -196,7 +211,7 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
     let steps: Vec<Step> = match name {
         "sign-in-wrong" => [.Type { into: "E-Mail-Adresse", text: "mira@example.test" }, .Type { into: "Passwort", text: "falsch" }, .Press { name: "Anmelden" }]
         "register" => [.Press { name: "Konto erstellen" }, .Type { into: "E-Mail-Adresse", text: "neu@example.test" }, .Type { into: "Anzeigename", text: "Neu Hier" }, .Type { into: "Benutzername", text: "Neu Hier" }, .Type { into: "Passwort", text: "lang genug" }, .Press { name: "Konto erstellen" }]
-        "inbox" | "second" | "leaving" | "blocked" | "names" => [.Type { into: "E-Mail-Adresse", text: "mira@example.test" }, .Type { into: "Passwort", text: "correct horse" }, .Press { name: "Anmelden" }]
+        "mailed" | "second" | "leaving" | "blocked" | "names" => [.Type { into: "E-Mail-Adresse", text: "mira@example.test" }, .Type { into: "Passwort", text: "correct horse" }, .Press { name: "Anmelden" }]
         "device-code" => [.Press { name: "Mit einem anderen Gerät anmelden" }]
         "old-link" => [.Type { into: "Passwort", text: "correct horse" }, .Press { name: "Bestätigen" }]
         "sign-out" => {
@@ -235,6 +250,11 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
         "folded" => if b.width < 720 { [] } else { [.Press { name: "Kanalliste einklappen" }] }
         "feedback-thread" => [.Press { name: "Verlauf ansehen" }]
         "members" => if b.width < 1120 { [.Press { name: "Mitglieder anzeigen" }] } else { [] }
+        "unread-many" => [.Press { name: "pläne, ungelesen" }]
+        "notify" => [.Press { name: "Servermenü" }, .Press { name: "Benachrichtigungen…" }]
+        "notify-menu" => [.Press { name: "Servermenü" }, .Press { name: "Stummschalten" }]
+        "inbox" => [.Press { name: "Eingang öffnen" }]
+        "inbox-mentions" => [.Press { name: "Eingang öffnen" }, .Press { name: "Erwähnungen" }]
         "roles-look" => [.Press { name: "Spielleitung, 2 Mitglieder" }]
         "roles-rights" => [.Press { name: "Moderation, 1 Mitglied" }, .Press { name: "Rechte" }, .Press { name: "Sprechen" }]
         "roles-members" => [.Press { name: "Spielleitung, 2 Mitglieder" }, .Press { name: "Mitglieder, 2" }]
@@ -254,7 +274,24 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
         "account" => [.Press { name: "Dein Konto" }]
         _ => []
     }
-    let on_lists: Vec<str> = ["settings-list", "new-server", "new-room", "account", "finder", "finder-none", "no-server", "invite", "join", "join-card", "server-menu"]
+    let on_lists: Vec<str> = [
+        "settings-list"
+        "unread-many"
+        "notify"
+        "notify-menu"
+        "inbox"
+        "inbox-mentions"
+        "new-server"
+        "new-room"
+        "account"
+        "finder"
+        "finder-none"
+        "no-server"
+        "invite"
+        "join"
+        "join-card"
+        "server-menu"
+    ]
     let phone = b.width < 720
     let entry = if s.fake.feedback.len() > 1 { s.fake.feedback[1].id.n } else { 0 }
     let home = "/s/${s.sofa.n}"
@@ -296,7 +333,7 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
 /// What the server says about the first form of a scene.
 fn said_first(name: str) -> Vec<model.Door.Reply> {
     match name {
-        "inbox" => [.Mailed]
+        "mailed" => [.Mailed]
         "second" => [.Second { step: "s" }]
         "leaving" => [.Leaving { step: "s", gone_ms: .Some(NOW + 9 * DAY) }]
         "names" => [.Newcomer { step: "s", name: "Mira Lang", email: "mira@example.test" }]

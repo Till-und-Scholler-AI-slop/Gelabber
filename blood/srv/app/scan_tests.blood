@@ -142,6 +142,7 @@ test "no command reads a whole table" {
             .Message(.Read { room, part: .Before(id) })
             .Message(.Read { room, part: .After(id) })
             .Message(.Read { room, part: .Around(id) })
+            .Message(.Read { room, part: .At(id) })
             .Message(.Send { key: "a", room, text: "@everyone @here", answers: .Some(model.Message.Answer { id }) })
             .Message(.Edit { id, text: "z", files: .Some([]) })
             .Message(.Forward { key: "f", id, room })

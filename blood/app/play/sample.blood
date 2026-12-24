@@ -9,6 +9,7 @@ pub struct Sample {
     sofa: model.Id<model.Server>
     general: model.Id<model.Room>
     plans: model.Id<model.Room>
+    photos: model.Id<model.Room>
     /// In the other server.
     trips: model.Id<model.Room>
 }
@@ -29,7 +30,7 @@ pub fn sample() -> Sample {
     let trips = f.add_room(north, .Text, "touren")
     let general = f.add_room(sofa, .Text, "allgemein")
     let plans = f.add_room(sofa, .Text, "pläne")
-    let _ = f.add_room(sofa, .Text, "fotos-vom-letzten-ausflug-ans-meer")
+    let photos = f.add_room(sofa, .Text, "fotos-vom-letzten-ausflug-ans-meer")
     let _ = f.add_room(sofa, .Voice, "Wohnzimmer")
     let _ = f.add_room(sofa, .Voice, "Küche")
     f.me = .Some(rafi)
@@ -37,7 +38,7 @@ pub fn sample() -> Sample {
     f.security = .Some(security())
     talk(mut f, general, rafi, mira, till, ada)
     f.now_ms = NOW
-    Sample { fake: move f, rafi, mira, till, sofa, general, plans, trips }
+    Sample { fake: move f, rafi, mira, till, sofa, general, plans, photos, trips }
 }
 
 /// The account of somebody who has set up everything there is.
