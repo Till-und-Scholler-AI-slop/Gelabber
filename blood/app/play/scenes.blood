@@ -166,6 +166,7 @@ pub fn scenes() -> Vec<str> {
         "call-camera"
         "call-line"
         "call-numbers"
+        "call-report"
         "call-numbers-none"
         "call-over"
     ]
@@ -433,11 +434,15 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
         p.press("Beitreten")
         p.tell(.Call(.Ended { why: .Lost }))
     }
-    if name == "call-line" || name == "call-numbers" {
+    if name == "call-line" || name == "call-numbers" || name == "call-report" {
         p.press("Beitreten")
         for i in 0u64..40 { p.measure(if i == 17 { model.Call.Health { ping_ms: .Some(420) } } else { measured(i, s.mira) }) }
         if name == "call-numbers" {
             p.tell(.Went { path: "/settings/call-numbers" })
+        }
+        if name == "call-report" {
+            p.tell(.Went { path: "/settings/feedback" })
+            for x in ["Problem", "Diagnose des letzten Anrufs", "Diagnose ansehen"] { p.press(x) }
         }
     }
     if name == "call-pictures" || name == "call-live" || name == "call-camera" {

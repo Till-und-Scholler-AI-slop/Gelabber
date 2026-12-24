@@ -103,6 +103,16 @@ test "OPS-055 an operator reads feedback in pages, by state and kind, with every
     assert p.says("Noch nichts erledigt")
 }
 
+test "OPS-058 an operator downloads the numbers of a call that came with a problem" {
+    let s = sample()
+    let bug = s.fake.add_feedback(.Problem, "Der Ton bricht ab", false, "gast@example.test")
+    let numbers = model.File { id: model.Id<model.File> { n: 77 }, name: "gelabber-feedback-${bug.n}.json", mime: "application/json", size: 900 }
+    if s.fake.feedback[0].inside is .Some(i) { s.fake.feedback[0].inside = .Some(model.Feedback.Inside { details: .Some(numbers), ..i.clone() }) }
+    let p = office("/operator/feedback", move s)
+    p.press("Problem, gast@example.test: Der Ton bricht ab")
+    assert p.link("Technische Details herunterladen") == "/api/files/77"
+}
+
 test "OPS-056 an operator answers feedback in the app, and a visitor by mail with the state of that mail" {
     let s = sample()
     let mine = s.fake.add_feedback(.Praise, "Danke!", true, "")

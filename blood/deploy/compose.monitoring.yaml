@@ -4,7 +4,7 @@
 # Everybody who reaches the port sees the dashboard; only `admin` with the password changes it.
 services:
   prometheus:
-    image: prom/prometheus:v3.17.0
+    image: prom/prometheus:v3.17.0@sha256:a6f2ddb4d32d78318cb4b13444db5bc15121785be19b74599ae1067a9a20761c
     restart: unless-stopped
     command: [--config.file=/etc/prometheus/prometheus.yml, --storage.tsdb.retention.time=15d]
     volumes:
@@ -12,7 +12,7 @@ services:
       - prometheus:/prometheus
 
   grafana:
-    image: grafana/grafana:13.4.0
+    image: grafana/grafana:13.4.0@sha256:0dcf4655bb133fe9f477dadc16c89b28d3da234b4598221ea693c391ac0d68b2
     restart: unless-stopped
     environment:
       GF_SECURITY_ADMIN_PASSWORD: ${GELABBER_GRAFANA_PASSWORD:?write a password for Grafana into .env}
@@ -30,7 +30,7 @@ services:
 
   # Processor, memory and disk of the machine. The machine's own /proc lists the machine's disks.
   machine:
-    image: prom/node-exporter:v1.13.1
+    image: prom/node-exporter:v1.13.1@sha256:7296504d4ada44b7d7ab4431e27e9f9900d8488f8d55842f4b12ae2704e16dfe
     restart: unless-stopped
     command: [--path.rootfs=/host, --path.procfs=/host/proc, --path.sysfs=/host/sys]
     volumes:

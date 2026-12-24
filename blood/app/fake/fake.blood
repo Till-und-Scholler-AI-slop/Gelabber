@@ -35,6 +35,8 @@ pub struct Fake {
     texts: Map<str, str> = Map.new()
     /// The files that the client offered, each with its name and its text.
     offered: Vec<(str, str)> = []
+    /// The requests over plain HTTP, each with its path and its body.
+    posted: Vec<(str, str)> = []
     /// What the dropper finds on the screen.
     under: str = "#336699"
     contact: model.Contact.Start = model.Contact.Start { instance: "chat.example.test" }
@@ -341,6 +343,7 @@ fn Fake.perform(mut f: Fake, x: app.base.Fx) {
             f.greeted = false
         }
         .Http { tag, path, body, .. } => {
+            f.posted.push((path.clone(), body.clone()))
             let (status, answer) = f.http(path, body)
             f.out.push(.Http { tag: tag.clone(), status, body: move answer })
         }
