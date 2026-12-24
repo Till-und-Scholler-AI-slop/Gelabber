@@ -137,7 +137,7 @@ test "only what somebody may read is found, and what is changed or deleted leave
         let s = stage()?
         let (till, eva, server) = (s.till.clone(), s.eva.clone(), s.server)
         let id = says(mut s, till, "Geheimnis")?
-        assert refusal(mut s, eva, model.Search { place: .Server(server), text: "geheimnis" })? == .Some(.Missing)
+        for text in ["geheimnis", "!!"] { assert refusal(mut s, eva, model.Search { place: .Server(server), text: text.clone() })? == .Some(.Missing) }
         assert found(mut s, eva, model.Search { place: .Directs, text: "geheimnis" })?.texts.is_empty()
         let _ = ask(mut s, till, .Message(.Edit { id, text: "Harmlos" }))?
         assert texts(mut s, "geheimnis")?.is_empty() && texts(mut s, "harmlos")?.len() == 1

@@ -7,7 +7,7 @@ namespace sim
 fn look(mut t: Town, mut e: edge.Edge) needs { Works, Fate } fails { sql.Error, std.sys.IoError } {
     if !rest(mut t, mut e)? { return }
     count(mut t.report.seen, "looks")
-    check_store(mut t)?
+    check_store(mut t, e.app.world)?
     check_memory(mut t, e)?
     check_calls(mut t, mut e)?
     for i in 0..t.devices.len() {
@@ -47,14 +47,13 @@ fn kept(room: model.Id<model.Room>) -> Vec<Kept> needs { sql.Db } fails { sql.Er
     sql"SELECT id, text, made_ms FROM messages WHERE room = $room ORDER BY room, pos".query_as<Kept>()?
 }
 
-fn check_store(mut t: Town) needs { sql.Db, sql.sqlite.Sqlite } fails { sql.Error } {
+fn check_store(mut t: Town, w: srv.live.World) needs { sql.Db, sql.sqlite.Sqlite } fails { sql.Error } {
     let sound = sql.sqlite.Sqlite.pragma_str("integrity_check")?
     if sound != "ok" { t.report.bad.push("the database is damaged: $sound") }
     let there: Set<model.Id<model.Message>> = Set.new()
     for id in sql"SELECT id FROM messages".query_as<Only>()? { let _ = there.insert(id.id) }
     for id in t.ledger.confirmed.keys_view() {
-        let felled = t.ledger.confirmed.lookup(id) is .Some(room) && t.ledger.felled.contains(room)
-        if !there.contains(id) && !t.ledger.doomed.contains(id) && !felled { t.report.bad.push("message ${id.n} was confirmed and is lost") }
+        if !there.contains(id) && !t.ledger.excuses(w, id) { t.report.bad.push("message ${id.n} was confirmed and is lost") }
     }
 }
 
@@ -86,6 +85,7 @@ fn sorted<T: std.Storable>(move all: Vec<T>, key: T -> i64) -> Vec<T> {
 fn check_device(mut t: Town, mut e: edge.Edge, i: u64) needs { Works, Fate } fails { sql.Error, std.sys.IoError } {
     let me = who(t, i)
     t.devices[i].calm(srv.live.now_ms())
+    read_pins(mut t, mut e, i)?
     let b = app.base.Begin { now_ms: srv.live.now_ms(), path: t.devices[i].path(), seed: t.devices[i].begin.seed + 1000, ..t.devices[i].begin.clone() }
     // What a host keeps for one page alone, such as the call that it sits in.
     b.saved.retain { x => !x.key.starts_with("tab.") }
@@ -93,6 +93,7 @@ fn check_device(mut t: Town, mut e: edge.Edge, i: u64) needs { Works, Fate } fai
     add_device(mut t, Device.new(t.devices[i].owner, PORT, t.devices[i].token, b))
     let from = t.devices[i].path()
     let _ = rest(mut t, mut e)?
+    read_pins(mut t, mut e, at)?
     compare_core(mut t, i, at)
     let (path, thinks) = (t.devices[i].path(), t.devices[i].app.s.core.address())
     if path != thinks { t.report.bad.push("$me is at $thinks, and the browser says $path") }
@@ -123,6 +124,15 @@ fn check_device(mut t: Town, mut e: edge.Edge, i: u64) needs { Works, Fate } fai
     if t.report.bad.is_empty() { steal(mut t, mut e, at)? }
     let twin: Option<Device> = (try t.devices.pop_linear()).ok()
     match move twin { .Some(d) => d.close(), .None => {} }
+}
+
+/// Whoever opened the list of pins too often presses "Try again" a while later.
+fn read_pins(mut t: Town, mut e: edge.Edge, d: u64) needs { Works, Fate } fails { std.sys.IoError } {
+    if !(t.devices[d].app.s.messages.pins is .Some(p) && p.failed.is_some()) { return }
+    pass(mut t, mut e, 60_000)?
+    app.messages.update(mut t.devices[d].app.s.messages, .LoadPins, mut t.devices[d].app.s.core)
+    t.devices[d].tell(.Timer { tag: "sim" })
+    let _ = rest(mut t, mut e)?
 }
 
 /// What the screen shows or links to of the server's files is there.
@@ -214,6 +224,18 @@ fn compare_messages(mut t: Town, i: u64, at: u64, r: model.Room) {
     for b in bad { t.report.bad.push(b.clone()) }
 }
 
+/// Two texts from a little before the first line that differs to a little after the last one.
+fn apart(a: Vec<str>, b: Vec<str>) -> (Vec<str>, Vec<str>) {
+    let most = std.num.min(a.len(), b.len())
+    let from: u64 = 0
+    while from < most && a[from] == b[from] { from += 1 }
+    let tail: u64 = 0
+    while tail < most - from && a[a.len() - 1 - tail] == b[b.len() - 1 - tail] { tail += 1 }
+    let first = if from > 3 { from - 3 } else { 0 }
+    let after = if tail > 3 { tail - 3 } else { 0 }
+    (a.slice(first, a.len() - after), b.slice(first, b.len() - after))
+}
+
 fn compare_screens(mut t: Town, i: u64, at: u64, room: str) needs { Air } {
     // Where the new messages begin stays as it was when this person came, so a new start has its line elsewhere.
     for d in [i, at] {
@@ -230,7 +252,10 @@ fn compare_screens(mut t: Town, i: u64, at: u64, room: str) needs { Air } {
     let me = who(t, i)
     // Only the device itself shows its call.
     let same = mine.frame == fresh.frame || t.devices[i].app.s.core.calls.place().is_some()
-    if !same { t.report.bad.push("$me shows in $room\n    ${std.text.join(mine.frame, " | ")}\n  and a new start\n    ${std.text.join(fresh.frame, " | ")}") }
+    if !same {
+        let (a, b) = apart(mine.frame, fresh.frame)
+        t.report.bad.push("$me shows in $room\n    ${std.text.join(a, " | ")}\n  and a new start\n    ${std.text.join(b, " | ")}")
+    }
     // The first message of a page always stands under its author's name.
     // Whoever comes to many unread messages does not begin at the end.
     let whole = !t.devices[i].begins_early() && !t.devices[at].begins_early()

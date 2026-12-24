@@ -431,7 +431,7 @@ test "APP-279 the tray counts what is meant for the person, has a dot for other 
     t.wait(1_000)
     assert t.shown().mark == .Some && t.shown().tip == "Gelabber: ungelesene Nachrichten"
     // The dot is a matter of taste, as in the title of the window.
-    t.p.app.s.core.choose(app.notify.NO_DOT, true)
+    t.p.app.s.core.choose(app.base.NO_DOT, true)
     let _ = t.p.fake.write(mira, trips, "Noch etwas")
     t.wait(1_000)
     assert t.shown().mark == .None && t.shown().tip == "Gelabber"

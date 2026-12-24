@@ -283,15 +283,19 @@ fn Core.keep_side(mut c: Core, name: str) {
     if kind == "talk" && who { c.save("side.$kind", WHO) } else if !name.starts_with("profile") { c.save("side.$kind", name) }
 }
 
+/// Changes the pane without a step in the history.
+fn Core.put_side(mut c: Core, move side: Option<Side>) {
+    c.side = side
+    c.fx.push(.Go { path: c.address(), replace: true })
+    c.news.push(.Went)
+}
+
 /// The window has another size: what stood beside the page gives way, or comes back.
 fn Core.reshape(mut c: Core, was: Shape) {
     if c.shape == was || !(c.session is .In) { return }
     let side = c.side.clone()
     if c.shape is .Wide { side = c.kept_side(c.place) } else if was is .Wide { side = .None }
-    if side != c.side {
-        c.side = side
-        c.fx.push(.Go { path: c.address(), replace: true })
-    }
+    if side != c.side { c.put_side(side) }
     if was is .Phone && c.place is .Server(_) { c.stand() }
 }
 
