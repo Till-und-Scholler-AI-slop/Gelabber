@@ -1,0 +1,6 @@
+namespace srv.bots
+
+/// The bots that this person gave their token. The token itself stays out: it would let whoever finds the archive write as the bot.
+pub fn share(user: model.Id<model.User>) -> Vec<srv.live.Share> {
+    [.Rows { path: "bots.json", of: sql"SELECT k.user AS id, NULL AS room, json_object('bot', k.user, 'name', p.name, 'server', g.server, 'token_made', ${srv.live.stamp_of(sql"k.made_ms")}, 'token_used', ${srv.live.stamp_of(sql"k.used_ms")}) AS text FROM program_keys k JOIN people p ON p.id = k.user JOIN programs g ON g.user = k.user WHERE k.by = $user", by: sql"k.user" }]
+}

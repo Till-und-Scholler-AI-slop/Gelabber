@@ -74,7 +74,7 @@ priv fn flags(w: srv.live.World, who: srv.live.Actor, server: model.Id<model.Ser
     let last: i64 = 0
     // Flags in channels that this person does not see are passed over, a page at a time.
     while out.len().to_i64() < model.REPORTS_PAGE {
-        let page = sql"SELECT id, server, room, message, author, by, reason, details, seen FROM flags INDEXED BY flags_server WHERE server = $server AND id > $last ORDER BY id LIMIT 50".query_as<FlagRow>()?
+        let page = sql"SELECT id, server, room, message, author, by, reason, details, seen FROM flags WHERE server = $server AND id > $last ORDER BY id LIMIT 50".query_as<FlagRow>()?
         for f in page {
             last = f.id.n
             if out.len().to_i64() == model.REPORTS_PAGE || !srv.live.sees(w, who.user, f.room) { continue }

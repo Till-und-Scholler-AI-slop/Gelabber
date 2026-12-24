@@ -64,12 +64,14 @@ priv fn handle_feedback(mut w: srv.live.World, who: srv.live.Actor, move cmd: mo
                 if !["image/png", "image/jpeg", "image/webp"].to_vec().contains(f.mime) || f.width == 0 { fail .Bad { field: .Files, why: .Wrong } }
                 if f.size > model.FEEDBACK_PICTURE_MOST || f.width > model.FEEDBACK_PICTURE_EDGE || f.height > model.FEEDBACK_PICTURE_EDGE { fail .Bad { field: .Files, why: .Long } }
             }
+            let id: model.Id<model.Feedback> = w.new_id()
             if details is .Some(d) {
                 let .Some(f) = store.keep_file(d, who.user)? else { fail .Bad { field: .Files, why: .Wrong } }
                 if f.size > model.FEEDBACK_DETAILS_MOST || kind != .Problem { fail .Bad { field: .Files, why: .Long } }
+                // Whoever downloads several can tell them apart.
+                store.change_file(model.File { name: "gelabber-feedback-${id.n}.json", ..f })?
             }
             let now = srv.live.now_ms()
-            let id: model.Id<model.Feedback> = w.new_id()
             let _ = sql"INSERT INTO feedback(id, state, kind, text, user, visitor, about, picture, details, made_ms, active_ms, fresh) VALUES($id, $OPEN, ${word_of(kind)}, $clean, ${who.user}, '', ${std.json.encode(about.clean())}, $picture, $details, $now, $now, 0)".exec()?
             store.remember(who.user, key, id.n, now)?
             tell_operators(mut w, id, .None)?

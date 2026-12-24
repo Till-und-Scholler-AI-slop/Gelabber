@@ -1,0 +1,6 @@
+namespace srv.looks
+
+pub fn share(user: model.Id<model.User>) -> Vec<srv.live.Share> needs { sql.Db } fails { sql.Error } {
+    let doc = sql"SELECT doc FROM looks WHERE user = $user".scalar_opt<str>()?
+    match doc { .Some(text) => [.Text { path: "look.json", text: text.clone() }], .None => [] }
+}

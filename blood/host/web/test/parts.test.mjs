@@ -122,4 +122,16 @@ everywhere(it => {
     await swipe(-80)
     assert.equal(await count(), '1 gewischt')
   })
+
+  it('a field for several lines carries its own frame while somebody writes, only the composer lights up as a whole', {}, async page => {
+    const frame = at => at.evaluate(el => getComputedStyle(el).outlineStyle)
+    await scene(page, 'feedback')
+    const field = page.locator('form textarea').first()
+    await field.focus()
+    assert.deepEqual([await frame(field), await frame(page.locator('form.contact-form'))], ['solid', 'none'])
+    await scene(page, 'talk')
+    const text = page.locator('form.composer textarea')
+    await text.focus()
+    assert.deepEqual([await frame(text), await frame(page.locator('form.composer'))], ['none', 'solid'])
+  })
 })

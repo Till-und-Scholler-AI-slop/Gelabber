@@ -1,0 +1,37 @@
+/// What people cannot do to a bot, asked the way a client asks.
+namespace srv.app
+
+/// Till's server with a bot of his.
+priv fn with_bot() -> (srv.live.Stage, model.Id<model.User>) needs { sql.Db, sql.sqlite.Sqlite, std.sys.Clock, std.sys.Clock.TestControl, std.sys.Random } fails { sql.Error, store.Mismatch, model.Refusal } {
+    // Ids count from 2026.
+    std.sys.Clock.Test.advance(std.time.nanos(1_800_000_000_000_000_000))
+    let s = srv.live.Stage.open([srv.post.tables(), srv.links.tables(), srv.servers.invite_tables(), srv.servers.join_tables(), srv.reports.tables(), srv.bots.tables(), srv.people.tables(), srv.notify.tables()])?
+    let (till, server) = (s.till.clone(), s.server)
+    let .Bot(.Token { bot, .. }) = ask(mut s, till, .Bot(.Add { key: "b", server, name: "Build" }))? else { fail .Broken }
+    (move s, bot)
+}
+
+test "SRV-218 a bot is deleted, never removed, banned or cleaned up" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let (s, bot) = with_bot()?
+        let (till, rafi, server) = (s.till.clone(), s.rafi.user, s.server)
+        assert (try ask(mut s, till, .Member(.Remove { server, users: [bot], reason: "" }))) == .Err(.Denied(.Bot))
+        assert (try ask(mut s, till, .Member(.Ban { server, users: [bot], reason: "", wipe_ms: 0 }))) == .Err(.Denied(.Bot))
+        assert ask(mut s, till, .Member(.Remove { server, users: [bot, rafi], reason: "" }))? == .Member(.Spared([bot]))
+        std.sys.Clock.Test.advance(std.time.nanos(400u64 * 24 * 3600 * 1_000_000_000))
+        let _ = ask(mut s, till, .Member(.Prune { server, idle_ms: 30 * 24 * 3_600_000, with_roles: true, really: true }))?
+        assert srv.live.is_member(s.world, bot, server)
+    }
+}
+
+test "SRV-232 nobody writes to a bot, befriends it, takes it into a group or hands it the server" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let (s, bot) = with_bot()?
+        let (till, rafi, server) = (s.till.clone(), s.rafi.clone(), s.server)
+        assert (try ask(mut s, till, .Talk(.Open { user: bot }))) == .Err(.Denied(.Bot))
+        assert (try ask(mut s, till, .Talk(.Group { key: "g", people: [bot, rafi.user], name: "" }))) == .Err(.Person { user: bot, why: .NotFriends })
+        assert (try ask(mut s, till, .People(.Ask(.User(bot))))) == .Err(.Missing)
+        assert (try ask(mut s, till, .Server(.Transfer { server, to: bot }))) == .Err(.Denied(.Bot))
+        assert !s.world.rooms.values_view().any({ r => r.kind is .Direct | .Group }) && s.world.servers.get_view(server) is .Some(c) && c.server.owner == till.user
+    }
+}

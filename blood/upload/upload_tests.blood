@@ -171,6 +171,22 @@ test "MSG-072 OPS-153 a large picture gets versions of 400 and 800 as it is show
     assert back.w == 400 && back.h == 80 && back.pixels[3] == 0 && back.pixels[back.pixels.len() - 1] == 255
 }
 
+test "MSG-064 a picture is turned first and cut then, keeps its type, and what is clear stays clear" {
+    // Red on the left, blue on the right; after a turn to the right the red half is on top.
+    let png = image.png_encode(halves(40, 20))?
+    let top = crop(png, model.File.Cut { turns: 1, x: 5, y: 0, w: 10, h: 20 })?
+    assert top.look.mime == "image/png" && top.look.width == 10 && top.look.height == 20
+    let p = image.decode(top.bytes, image.Caps.default())?
+    assert p.pixels[0] == 250 && p.pixels[p.pixels.len() - 2] == 0
+    let blue = image.decode(crop(png, model.File.Cut { turns: 3, x: 0, y: 0, w: 20, h: 20 })?.bytes, image.Caps.default())?
+    assert blue.pixels[0] == 0 && blue.pixels[2] == 250
+    assert crop(image.jpeg_encode(halves(40, 20), 90)?, model.File.Cut { w: 20, h: 20 })?.look.mime == "image/jpeg"
+    let clear = halves(40, 20)
+    clear.pixels[3] = 0
+    assert crop(image.webp_encode(clear)?, model.File.Cut { w: 10, h: 10 })?.look.mime == "image/webp"
+    assert (try crop(png, model.File.Cut { turns: 1, x: 0, y: 0, w: 40, h: 20 })) is .Err(_)
+}
+
 test "a smaller version keeps the profile that says what its colours mean" {
     let b = image.jpeg_encode(halves(500, 100), 90)?
     let profile: Vec<u8> = b"\xff\xe2\x00\x13ICC_PROFILE\x00\x01\x01abc"
@@ -200,5 +216,37 @@ test "broken files stop nothing, and no photo that is kept still names the camer
             }
         }
         assert kept > 0
+    }
+}
+
+test "ACC-132 ACC-138 a profile picture is the chosen square at 256 points, and a banner 960 by 320 at most" {
+    provide { std.sys.Host } {
+        let b = fixture("photo.jpg")?
+        let raw = take(b, "image/jpeg")?
+        let (w, h) = (raw.look.width, raw.look.height)
+        let face = cut(b, .Face, .Some(model.Cut { x: 0, y: 0, w: std.num.min(w, h) }))?
+        let side = std.num.min(std.num.min(w, h), 256)
+        assert face.look.mime == "image/jpeg" && face.look.width == side && face.look.height == side && face.small.is_empty()
+        assert face.bytes.len().to_i64() <= model.FACE_MOST
+        // A cut that reaches over the edge is moved back into the picture.
+        let odd = cut(b, .Face, .Some(model.Cut { x: 1_000_000, y: -5, w: 1_000_000 }))?
+        assert odd.look.width == side && odd.look.height == side
+        let banner = cut(b, .Banner, .Some(model.Cut { x: 0, y: 0, w }))?
+        assert banner.look.width <= 960 && (banner.look.width / 3 - banner.look.height).abs() <= 1
+        assert (try cut(std.bytes.of_str("<svg xmlns='http://www.w3.org/2000/svg'/>"), .Face, .Some(model.Cut { x: 0, y: 0, w: 1 }))) is .Err(.File(.NotWhatItSays))
+    }
+}
+
+test "ACC-133 ACC-134 a small square that moves is kept as it is with its first frame beside it, any other is refused" {
+    provide { std.sys.Host } {
+        let b = fixture("moving.gif")?
+        let raw = take(b, "image/gif")?
+        let got = try cut(b, .Face, .None)
+        if raw.look.width == raw.look.height {
+            assert got is .Ok(t) && t.look.moves && t.bytes == raw.bytes && t.small.len() == 1 && mime_of(t.small[0]) != "image/gif"
+        } else { assert got is .Err(.File(.Moves)) }
+        // With a cut its first frame becomes a picture that stands still.
+        assert !cut(b, .Face, .Some(model.Cut { x: 0, y: 0, w: 1 }))?.look.moves
+        assert (try cut(fixture("photo.jpg")?, .Face, .None)) is .Err(.File(.Moves))
     }
 }

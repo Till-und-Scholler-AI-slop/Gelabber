@@ -89,13 +89,13 @@ fn accessibility_sections() -> Vec<Section> { [
         title: lang.public.ACCESSIBILITY_KEYBOARD_TITLE
         points: [lang.public.ACCESSIBILITY_KEYBOARD_TAB, lang.public.ACCESSIBILITY_KEYBOARD_LISTS, lang.public.ACCESSIBILITY_KEYBOARD_MENU, lang.public.ACCESSIBILITY_KEYBOARD_ESCAPE, lang.public.ACCESSIBILITY_KEYBOARD_FOCUS]
     }
-    Section { title: lang.public.ACCESSIBILITY_SHORTCUTS_TITLE, lines: [lang.public.ACCESSIBILITY_SHORTCUTS_OPEN, lang.public.ACCESSIBILITY_SHORTCUTS_EXAMPLES, lang.public.ACCESSIBILITY_SHORTCUTS_OWN] }
-    Section { title: lang.public.ACCESSIBILITY_MOTION_TITLE, lines: [lang.public.ACCESSIBILITY_MOTION_SYSTEM, lang.public.ACCESSIBILITY_MOTION_GIFS] }
+    Section { title: lang.public.ACCESSIBILITY_SHORTCUTS_TITLE, lines: [lang.public.ACCESSIBILITY_SHORTCUTS_OPEN, lang.public.ACCESSIBILITY_SHORTCUTS_EXAMPLES] }
+    Section { title: lang.public.ACCESSIBILITY_MOTION_TITLE, lines: [lang.public.ACCESSIBILITY_MOTION_SYSTEM] }
     Section { title: lang.public.ACCESSIBILITY_TEXT_TITLE, lines: [lang.public.ACCESSIBILITY_TEXT_SIZE, lang.public.ACCESSIBILITY_TEXT_DENSITY] }
-    Section { title: lang.public.ACCESSIBILITY_CONTRAST_TITLE, lines: [lang.public.ACCESSIBILITY_CONTRAST_PRESETS, lang.public.ACCESSIBILITY_CONTRAST_OWN, lang.public.ACCESSIBILITY_CONTRAST_SATURATION, lang.public.ACCESSIBILITY_CONTRAST_HDR] }
-    Section { title: lang.public.ACCESSIBILITY_READER_TITLE, lines: [lang.public.ACCESSIBILITY_READER_ALT, lang.public.ACCESSIBILITY_READER_MESSAGES] }
+    Section { title: lang.public.ACCESSIBILITY_CONTRAST_TITLE, lines: [lang.public.ACCESSIBILITY_CONTRAST_PRESETS, lang.public.ACCESSIBILITY_CONTRAST_OWN, lang.public.ACCESSIBILITY_CONTRAST_SATURATION] }
+    Section { title: lang.public.ACCESSIBILITY_READER_TITLE, lines: [lang.public.ACCESSIBILITY_READER_MESSAGES] }
     Section {
         title: lang.public.ACCESSIBILITY_GAPS_TITLE
-        points: [lang.public.ACCESSIBILITY_GAPS_ANNOUNCE, lang.public.ACCESSIBILITY_GAPS_RTL, lang.public.ACCESSIBILITY_GAPS_CAPTIONS, lang.public.ACCESSIBILITY_GAPS_WHITEBOARD, lang.public.ACCESSIBILITY_GAPS_LINUX_MOTION]
+        points: [lang.public.ACCESSIBILITY_GAPS_ANNOUNCE, lang.public.ACCESSIBILITY_GAPS_RTL, lang.public.ACCESSIBILITY_GAPS_CAPTIONS]
     }
 ] }

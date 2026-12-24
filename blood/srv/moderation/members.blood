@@ -3,9 +3,7 @@ namespace srv.moderation
 
 pub fn handle(mut w: srv.live.World, who: srv.live.Actor, move cmd: model.Member.Command) -> srv.live.Answer needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
     match cmd {
-        .Name { server, name } => rename(mut w, who, server, name)?
-        .Card { server, card } => set_card(w, who, server, card)?
-        .ReadCard { server, user } => return .Yes(.Member(.Card(read_card(w, who, server, user)?)))
+        .Name { server, name } => srv.live.rename_member(mut w, who, server, name)?
         .ResetName { server, user } => reset_name(mut w, who, server, user)?
         .Remove { server, users, reason } => return .Yes(.Member(.Spared(remove(mut w, who, server, users, reason)?)))
         .Ban { server, users, reason, wipe_ms } => return .Yes(.Member(.Spared(ban(mut w, who, server, users, reason, wipe_ms)?)))
@@ -16,36 +14,6 @@ pub fn handle(mut w: srv.live.World, who: srv.live.Actor, move cmd: model.Member
         .Prune { server, idle_ms, with_roles, really } => return .Yes(.Member(.Pruned(prune(mut w, who, server, idle_ms, with_roles, really)?)))
     }
     .Yes(.Done)
-}
-
-priv fn rename(mut w: srv.live.World, who: srv.live.Actor, server: model.Id<model.Server>, name: str) needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
-    let _ = srv.live.need_server(w, who, server, .ChangeOwnProfile)?
-    let clean = model.Member.clean_name(name)?
-    if clean is .Some(n) && model.Safety.blocks(srv.live.blocked_words(server)?, n) { fail .Denied(.NameBlocked) }
-    let .Some(m) = w.member(server, who.user) else { fail .Missing }
-    if m.name != clean { w.change_member(server, model.Member { name: clean, ..m })? }
-}
-
-@derive(sql.Row)
-priv struct CardRow { about: str, pronouns: str, banner: Option<model.Id<model.File>> }
-
-priv fn card_of(server: model.Id<model.Server>, user: model.Id<model.User>) -> model.Member.Card needs { sql.Db } fails { sql.Error } {
-    for c in sql"SELECT about, pronouns, banner FROM cards WHERE server = $server AND user = $user".query_as<CardRow>()? {
-        return model.Member.Card { about: c.about.clone(), pronouns: c.pronouns.clone(), banner: c.banner }
-    }
-    model.Member.Card {}
-}
-
-priv fn set_card(w: srv.live.World, who: srv.live.Actor, server: model.Id<model.Server>, card: model.Member.Card) needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
-    let _ = srv.live.need_server(w, who, server, .ChangeOwnProfile)?
-    let c = card.clean()?
-    let _ = sql"INSERT INTO cards(server, user, about, pronouns, banner) VALUES($server, ${who.user}, ${c.about}, ${c.pronouns}, ${c.banner}) ON CONFLICT(server, user) DO UPDATE SET about = excluded.about, pronouns = excluded.pronouns, banner = excluded.banner".exec()?
-}
-
-priv fn read_card(w: srv.live.World, who: srv.live.Actor, server: model.Id<model.Server>, user: model.Id<model.User>) -> model.Member.Card needs { sql.Db } fails { sql.Error, model.Refusal } {
-    let _ = srv.live.seat_of(w, who.user, server)?
-    let _ = srv.live.seat_of(w, user, server)?
-    card_of(server, user)?
 }
 
 priv fn reset_name(mut w: srv.live.World, who: srv.live.Actor, server: model.Id<model.Server>, user: model.Id<model.User>) needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {

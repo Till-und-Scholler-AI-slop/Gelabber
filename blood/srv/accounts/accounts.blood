@@ -104,6 +104,8 @@ pub fn tables() -> store.Tables {
             CREATE INDEX accounts_used ON accounts(unused_gone_ms, used_ms);
             CREATE INDEX servers_owner ON servers(owner);
             """
+            archive_table()
+            "ALTER TABLE sign_ins ADD COLUMN held_ms INTEGER NOT NULL DEFAULT 0;"
         ]
     }
 }

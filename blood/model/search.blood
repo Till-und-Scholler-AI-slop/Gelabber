@@ -36,7 +36,17 @@ pub struct Search {
 }
 
 @derive(Eq, Show, std.Json)
-pub struct Search.Hit { id: Id<Message>, room: Id<Room>, author: Id<User>, made_ms: i64, text: str, files: Vec<str> }
+pub struct Search.Hit {
+    id: Id<Message>
+    room: Id<Room>
+    author: Id<User>
+    made_ms: i64
+    text: str
+    files: Vec<str>
+    /// As in `Message`.
+    @std.Json(omit_empty: true)
+    hook: Option<str> = .None
+}
 
 @derive(Eq, Show, std.Json)
 pub enum Search.Command { Find(Search) }

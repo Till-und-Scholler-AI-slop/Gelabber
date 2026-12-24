@@ -1,0 +1,127 @@
+/// The call of one device: the real call client with a fake sound card. It does what `host.call` does on a thread of its
+/// own, in steps of the town.
+namespace sim
+
+pub const BLOCK_NS: u64 = 10_000_000
+
+pub linear struct Phone {
+    client: media.client.Client
+    /// The first of its two UDP ports, one for each lane. A new call has new ones, as it has new sockets.
+    port: u64
+    /// How loud each of the others was since somebody asked, by their number.
+    loudest: Map<u16, f32>
+}
+
+/// A packet that leaves a device.
+pub struct Mail { port: u64, bytes: std.bytes.Bytes }
+
+fn server_address() -> std.sys.SocketAddr { std.sys.SocketAddr.localhost(443) }
+fn port_of(port: u64, lane: media.wire.Lane) -> u64 { if lane is .Sound { port + 1 } else { port } }
+
+fn address_of(port: u64) -> media.client.Address {
+    media.client.Address { local_main: std.sys.SocketAddr.localhost(port.to_u16()), local_sound: std.sys.SocketAddr.localhost((port + 1).to_u16()), server: server_address() }
+}
+
+/// Carries out an order of the app.
+fn Device.dial(mut d: Device, order: app.base.CallOrder) needs { Air } {
+    match order {
+        .Join { join, muted, deafened, setup } => {
+            d.hang_up_call(true)
+            // Every device has its own range of ports, as if it had its own address.
+            let port = d.first_port + 2 * (d.calls % 1000)
+            d.calls += 1
+            let now = std.sys.Clock.now()
+            let got: Option<media.client.Client> = try media.client.Client.join(join, address_of(port), now)
+            match move got {
+                .Some(c) => {
+                    c.engine.set(muted, deafened)
+                    host.call.tune(mut c.engine, setup)
+                    c.open_sound(host.call.voice(setup), now)
+                    d.phones.push_linear(Phone { client: move c, port, loudest: Map.new() })
+                }
+                .None => d.faults.push("the call does not start")
+            }
+        }
+        .Leave => d.hang_up_call(true)
+        .Renew { join } => {
+            if !d.is_calling() { return }
+            let on: Option<()> = try d.phones[0].client.renew(join, address_of(d.phones[0].port), std.sys.Clock.now())
+            if on.is_none() { d.faults.push("the call does not go on") }
+        }
+        .Set { muted, deafened } => if d.is_calling() { d.phones[0].client.engine.set(muted, deafened) }
+        .Tune { setup, reopen } => {
+            if !d.is_calling() { return }
+            host.call.tune(mut d.phones[0].client.engine, setup)
+            if reopen { d.phones[0].client.open_sound(host.call.voice(setup), std.sys.Clock.now()) }
+        }
+        .Devices { .. } => d.inputs.push(.Call(.Devices { devices: host.call.devices() }))
+        // Moving pictures are the matter of `media.sim`; nothing here opens a camera or a screen.
+        .Camera { want: .Some(_), .. } => d.inputs.push(.Call(.Camera { shows: .None, why: .Some(.Broken) }))
+        .Live { want: .Some(_), .. } => d.inputs.push(.Call(.Live { shows: .None, why: .Some(.Broken) }))
+        _ => if d.is_calling() { host.call.simple(mut d.phones[0].client.engine, order) }
+    }
+}
+
+pub fn Device.is_calling(d: Device) -> bool { d.phones.len() > 0 }
+
+/// Ends the call of the device, with a word to the others or, as when the program is killed, without one.
+fn Device.hang_up_call(mut d: Device, says_so: bool) needs { Air } {
+    if !d.is_calling() { return }
+    if says_so {
+        d.phones[0].client.engine.leave()
+        d.on_call_time()
+        d.post()
+    }
+    std.mem.replace(mut d.phones, Vec.new_linear<Phone>()).drain_with { move p =>
+        let Phone { client, .. } = move p
+        client.close()
+    }
+}
+
+priv fn Device.on_call_time(mut d: Device) needs { Air } { d.phones[0].client.on_time(std.sys.Clock.now()) catch { why => d.faults.push("the call engine: $why") } }
+
+/// Puts the packets that the call wants to send into the mail.
+priv fn Device.post(mut d: Device) needs { Air } {
+    while d.phones[0].client.write_udp(std.sys.Clock.now()) is .Some((lane, packets)) {
+        for p in packets { d.mail.push(Mail { port: port_of(d.phones[0].port, lane), bytes: p.clone() }) }
+    }
+}
+
+/// A packet arrives for the call.
+fn Device.receive(mut d: Device, port: u64, packet: [u8]) needs { Air } {
+    if !d.is_calling() || d.phones[0].port != port / 2 * 2 { return }
+    d.phones[0].client.on_udp(if port % 2 == 1 { .Sound } else { .Main }, packet, std.sys.Clock.now()) catch { why => d.faults.push("the call engine: $why") }
+}
+
+/// What a call does every 10 ms.
+fn Device.beat(mut d: Device) needs { Air } {
+    if !d.is_calling() { return }
+    let now = std.sys.Clock.now()
+    d.phones[0].client.tick(now) catch { why => d.faults.push("the call engine: $why") }
+    d.on_call_time()
+    // Nobody here serves the files of the noise filters, as on a server without them.
+    for m in d.phones[0].client.loads() { d.phones[0].client.engine.loaded(m, .None, (now / 1_000).to_i64()) }
+    for p in d.phones[0].client.engine.people().to_vec() {
+        let level = d.phones[0].client.engine.level(p.seat)
+        if level > (d.phones[0].loudest.lookup(p.seat) ?? 0.0) { d.phones[0].loudest.insert(p.seat, level) }
+    }
+    d.post()
+}
+
+/// Tells the app what the call has to say. True if there was something.
+fn Device.hear_call(mut d: Device, now: i64) -> bool needs { Air } {
+    if !d.is_calling() { return false }
+    let port = d.phones[0].port
+    let events = d.phones[0].client.events()
+    for e in events {
+        d.app.input(now, .Call(host.call.told(e)))
+        d.carry_out(now)
+        // The app may have left, or gone to another call.
+        if !d.is_calling() || d.phones[0].port != port { return true }
+        if e is .Ended { .. } {
+            d.hang_up_call(false)
+            return true
+        }
+    }
+    !events.is_empty()
+}

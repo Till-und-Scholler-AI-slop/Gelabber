@@ -1,0 +1,67 @@
+/// Whether Gelabber answers at an address that somebody typed, and if not, why.
+namespace host.net
+
+const PROBE_PATIENCE: http.ClientTimeout = http.ClientTimeout { connect_ms: 5_000, headers_ms: 10_000, total_ms: 10_000, idle_ms: 10_000 }
+/// Every server says there what a new person has to know, also to somebody without an account.
+const PROBE_PATH: str = "/api/door"
+
+fn probe(address: str) -> app.base.Found needs { Reach } {
+    let .Some(at) = Place.read(address) else { return .No { why: .Stranger, detail: "" } }
+    // The same port is as wrong for the other scheme as it was for the first, so one step is all there is.
+    match probe_at(at) {
+        .Elsewhere { address: to } => if Place.read(to) is .Some(p) && p.secure && !at.secure && p.host == at.host { probe_at(p) } else { .Elsewhere { address: to } }
+        found => found
+    }
+}
+
+fn probe_at(at: Place) -> app.base.Found needs { Reach } {
+    provide { http.DnsLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } {
+        let got = try http.Client.execute(request(at, .Get, PROBE_PATH, "").with_max_response_bytes(65_536).with_timeout(PROBE_PATIENCE))
+        match move got {
+            .Ok(a) => found(at, a.status, a.header("Location") ?? "", std.text.from_utf8_lossy(a.body.view_of()))
+            .Err(why) => no_answer(why)
+        }
+    }
+}
+
+/// What the answer to `PROBE_PATH` says about who gave it.
+fn found(at: Place, status: u16, location: str, body: str) -> app.base.Found {
+    let detail = "HTTP $status"
+    if status >= 300 && status < 400 {
+        let path = location.find_from("/", std.num.min(8, location.len())) catch { std.NotFound => location.len() }
+        if Place.read(location[..path]) is .Some(to) && to != at { return .Elsewhere { address: to.address() } }
+        return .No { why: .Stranger, detail }
+    }
+    if status == 200 && (try std.json.decode<model.Door.Reply>(body)) is .Ok(.Sight(_)) { return .Here { address: at.address() } }
+    // Our own limit has our own words. Another one is of something that stands in front.
+    if status == 429 && (try std.json.decode<model.Refusal>(body)) is .Ok(_) { return .Here { address: at.address() } }
+    .No { why: if status >= 500 || status == 429 { .Trouble } else { .Stranger }, detail }
+}
+
+fn no_answer(e: http.ClientError) -> app.base.Found {
+    let http.ClientError.Request { kind, .. } = e else { return .No { why: .Stranger, detail: std.text.show(e) } }
+    match kind {
+        .Dns { detail, .. } => .No { why: .NotFound, detail: detail.clone() }
+        .Timeout { .. } => .No { why: .Late, detail: "" }
+        .Tls { kind: .BadCert | .UnknownCa | .HostnameMismatch | .Expired, detail } => .No { why: .Certificate, detail: detail.clone() }
+        .Tls { detail, .. } => .No { why: .Secure, detail: detail.clone() }
+        .Connect { detail } => {
+            let said = std.text.lower(detail)
+            .No { why: if said.contains("refused") { .Refused } else if said.contains("timed") { .Late } else if said.contains("network") { .Offline } else { .Unreached }, detail: detail.clone() }
+        }
+        _ => .No { why: .Stranger, detail: std.text.show(kind) }
+    }
+}
+
+test "ACC-101 an answer tells Gelabber from something else, from trouble, and names another address without following it" {
+    let at = Place { host: "chat.example.org", port: 443, secure: true }
+    let sight = std.json.encode(model.Door.Reply.Sight(model.Door.Sight {}))
+    assert found(at, 200, "", sight) == .Here { address: "https://chat.example.org" }
+    assert found(at, 200, "", "<html>") == .No { why: .Stranger, detail: "HTTP 200" }
+    assert found(at, 404, "", "") == .No { why: .Stranger, detail: "HTTP 404" }
+    assert found(at, 502, "", "") == .No { why: .Trouble, detail: "HTTP 502" }
+    assert found(at, 429, "", "slow down") == .No { why: .Trouble, detail: "HTTP 429" }
+    assert found(at, 429, "", std.json.encode(model.Refusal.TooOften { wait_ms: 9 })) == .Here { address: "https://chat.example.org" }
+    assert found(at, 308, "https://new.example.org:8443/api/door", "") == .Elsewhere { address: "https://new.example.org:8443" }
+    assert found(at, 302, "/login", "") == .No { why: .Stranger, detail: "HTTP 302" }
+}

@@ -68,7 +68,6 @@ pub fn Fake.member(mut f: Fake, me: model.Id<model.User>, c: model.Member.Comman
             if clean is .Some(n) && model.Safety.blocks(f.words_of(server), n) { fail .Denied(.NameBlocked) }
             f.put_name(i, me, clean)
         }
-        .Card { .. } | .ReadCard { .. } => return .Member(.Card(model.Member.Card {}))
         .ResetName { server, user } => {
             let i = f.place(server)?
             f.need_person(i, me, user, .ResetName)?

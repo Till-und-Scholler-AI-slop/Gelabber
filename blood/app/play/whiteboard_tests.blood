@@ -1,0 +1,432 @@
+/// The whiteboard on the screen. The canvas is 1000 by 600 and shows the middle of an empty board in its
+/// own middle, so a place of the canvas less (500, 300) is the place on the board.
+namespace app.play
+
+const HOLD: view.Event = .Pen
+
+fn board_in(move s: Sample, b: app.base.Begin) -> Play {
+    let p = Play.start(std.mem.replace(mut s.fake, app.fake.Fake.new(NOW)), app.base.Begin { path: "/s/${s.sofa.n}/whiteboard", ..b.clone() })
+    p.pen("size 1000 600")
+    p
+}
+
+fn board(move s: Sample) -> Play { board_in(s, begin_wide()) }
+
+fn Play.canvas(p: Play) -> u32 { first_of(p.app.screen.root, .Canvas) }
+
+fn first_of(n: view.Node, kind: view.Kind) -> u32 {
+    if n.kind == kind { return n.id }
+    for k in n.kids {
+        let id = first_of(k, kind)
+        if id != 0 { return id }
+    }
+    0
+}
+
+fn Play.pen(mut p: Play, text: str) { p.at(p.canvas(), HOLD, text) }
+
+/// Presses, goes through all places, and lets go.
+fn Play.pull(mut p: Play, points: str, name: str) {
+    let n = points.split(" ")
+    p.pen("down ${n[0]} ${n[1]} 0 $name")
+    if n.len() > 2 { p.pen("move ${std.text.join(n.slice(2, n.len()), " ")} $name") }
+    p.pen("up")
+}
+
+/// Every line on the screen: its look, how thick it is, and its places.
+fn Play.inks(p: Play) -> Vec<str> {
+    let out: Vec<str> = []
+    inks_in(p.app.screen.root, mut out)
+    out
+}
+
+fn inks_in(n: view.Node, mut out: Vec<str>) {
+    if n.kind is .Ink { out.push("${n.look} ${n.w}: ${n.text}") }
+    for k in n.kids { inks_in(k, mut out) }
+}
+
+fn letter(k: str) -> app.base.Key { app.base.Key { key: k.clone() } }
+fn undo_key() -> app.base.Key { app.base.Key { key: "z", ctrl: true } }
+
+fn Play.lens(p: Play) -> (i32, i32, i32) { match p.app.screen.root.at(first_of(p.app.screen.root, .Plane)) { .Some(n) => n.lens(), .None => (0, 0, 0) } }
+
+fn Play.notes(p: Play) -> Vec<str> {
+    let out: Vec<str> = []
+    for d in p.fake.drawings { if d.shape is .Note { x, y, text, .. } { out.push("$x $y $text") } }
+    out
+}
+
+test "VOX-224 the board of a server shows what everybody drew, and follows what happens on it" {
+    let s = sample()
+    let _ = s.draws(s.mira, a_line([0, 0, 40, 0]))
+    let _ = s.draws(s.till, a_note(0, 40, "Zelt mitbringen"))
+    let (mira, sofa) = (s.mira, s.sofa)
+    let p = board(s)
+    assert p.says("Whiteboard")
+    assert p.inks() == ["ink-red 5: 0 0 40 0"]
+    assert p.has("Notiz von Till: Zelt mitbringen")
+    p.fake.tell(.Drawing(.Put { server: sofa, drawings: [model.Drawing { id: model.Id<model.Drawing> { n: 90_000 }, by: mira, shape: a_line([1, 2, 3, 4]) }] }))
+    p.settle()
+    p.wait(1)
+    assert p.inks().contains("ink-red 5: 1 2 3 4")
+    p.press("Schließen")
+    assert p.canvas() == 0
+    assert p.fake.asked.contains(model.Command.Drawing(.Close { server: sofa }))
+}
+
+test "the overview of a server and its voice channels lead to the whiteboard" {
+    for way in ["overview", "voice"] {
+        let s = sample()
+        let _ = s.draws(s.mira, a_line([0, 0, 40, 0]))
+        let path = if way == "overview" { "/s/${s.sofa.n}/overview" } else { "/s/${s.sofa.n}/c/${s.lounge.n}" }
+        let p = Play.start(move s.fake, app.base.Begin { path, ..begin_wide() })
+        p.press("Whiteboard")
+        assert p.inks() == ["ink-red 5: 0 0 40 0"]
+    }
+}
+
+test "the server menu and the quick switcher lead to the whiteboard" {
+    let s = sample()
+    let _ = s.draws(s.mira, a_line([0, 0, 40, 0]))
+    let p = Play.start(move s.fake, begin_wide())
+    p.press("Servermenü")
+    p.press("Whiteboard")
+    assert p.canvas() != 0
+    let _ = p.key(app.base.Key { key: "k", ctrl: true })
+    p.type_into("Wohin?", "whitebo")
+    assert p.app.screen.root.words().split("Whiteboard").len() >= 4
+}
+
+test "VOX-225 a pressed pen draws a line, and one that is too long goes on as another" {
+    let p = board(sample())
+    assert p.key(letter("p"))
+    p.pen("down 500 300 0 ")
+    p.pen("move 510 300 520 310 ")
+    assert p.inks() == ["ink-text 5: 0 0 10 0 20 10"]
+    assert p.fake.drawings.is_empty()
+    p.pen("up")
+    assert p.inks() == ["ink-text 5: 0 0 10 0 20 10"]
+    assert p.fake.drawings.len() == 1
+    p.press("Dick")
+    p.press("Rot")
+    p.pull("400 300", "")
+    assert p.inks()[1] == "ink-red 12: -100 0 -100 0"
+    let far = "0 0"
+    for i in 0..1200 { far.push(if i % 2 == 0 { " 9 ${i % 500}" } else { " 19 ${i % 500}" }) }
+    p.pull(far, "")
+    assert p.fake.drawings.len() == 4
+    for d in p.fake.drawings { assert (try d.shape.clean()).is_ok() }
+    // The second line starts where the first one ended.
+    if p.fake.drawings[2].shape is .Stroke { points: a, .. } && p.fake.drawings[3].shape is .Stroke { points: b, .. } {
+        assert a.len() == 2000
+        assert a.slice(1998, 2000) == b.slice(0, 2)
+    } else { assert false }
+}
+
+test "VOX-226 a drag draws a rectangle or an arrow, in any direction, and a press alone nothing" {
+    let p = board(sample())
+    assert p.key(letter("r"))
+    p.pull("600 400 550 320", "")
+    assert p.fake.drawings[0].shape == .Rectangle { colour: .Text, size: .Medium, x: 50, y: 20, w: 50, h: 80 }
+    assert p.inks() == ["ink-text 5: 50 20 100 20 100 100 50 100 50 20"]
+    p.pull("600 400", "")
+    assert p.fake.drawings.len() == 1
+    p.press("Pfeil")
+    p.pull("500 300 600 300", "")
+    assert p.fake.drawings[1].shape == .Arrow { colour: .Text, size: .Medium, x: 0, y: 0, to_x: 100, to_y: 0 }
+    // The shaft, and from its end both sides of the head.
+    assert p.inks()[1] == "ink-text 5: 0 0 100 0 83 -10 100 0 83 10"
+}
+
+test "VOX-227 a note is written where the press was, and only its author changes it" {
+    let s = sample()
+    let other = s.draws(s.mira, a_note(-300, -200, "Von Mira"))
+    let p = board(s)
+    let start = p.lens()
+    assert p.key(letter("n"))
+    let at = "${start.0 + 40} ${start.1 + 30}"
+    p.pull(at, "")
+    p.type_into("Notiz schreiben", "Wer bringt Holz?")
+    assert p.fake.drawings.len() == 1
+    assert p.key(app.base.Key { key: "Enter", ctrl: true, typing: true })
+    assert p.notes() == ["-300 -200 Von Mira", "40 30 Wer bringt Holz?"]
+    // A press elsewhere ends the writing and does not start the next note.
+    let mine = p.fake.drawings[1].id
+    p.at(p.control("Notiz von Rafi: Wer bringt Holz?"), .Press, "")
+    p.type_into("Notiz schreiben", "Ich bringe Holz.")
+    p.pull("20 500", "")
+    assert p.notes()[1] == "40 30 Ich bringe Holz."
+    assert !p.has("Notiz schreiben")
+    // Two quick presses with the tool for moving open it too.
+    assert p.key(letter("v"))
+    p.pull(at, "${mine.n}")
+    p.pull(at, "${mine.n}")
+    assert p.field("Notiz schreiben") == "Ich bringe Holz."
+    p.type_into("Notiz schreiben", "Doch nicht")
+    p.at(p.control("Notiz schreiben"), .Cancel, "")
+    assert p.notes()[1] == "40 30 Ich bringe Holz."
+    p.pull("10 10", "${other.n}")
+    p.pull("10 10", "${other.n}")
+    assert !p.has("Notiz schreiben")
+    // Too much text stays open and is not sent.
+    p.at(p.control("Notiz von Rafi: Ich bringe Holz."), .Press, "")
+    let long = ""
+    for _ in 0..501 { long.push("a") }
+    p.type_into("Notiz schreiben", long)
+    assert p.says("501 / 500")
+    let _ = p.key(app.base.Key { key: "Enter", ctrl: true, typing: true })
+    assert p.has("Notiz schreiben")
+    // Without words it goes.
+    p.type_into("Notiz schreiben", "  ")
+    assert p.key(app.base.Key { key: "Enter", ctrl: true, typing: true })
+    assert p.notes() == ["-300 -200 Von Mira"]
+}
+
+test "VOX-228 own notes follow the pointer and the arrow keys, those of others do not" {
+    let s = sample()
+    let mine = s.draws(s.rafi, a_note(0, 0, "Meine"))
+    let other = s.draws(s.mira, a_note(0, 200, "Miras"))
+    let p = board(s)
+    p.pull("300 200 330 200 340 215", "${mine.n}")
+    assert p.notes() == ["40 15 Meine", "0 200 Miras"]
+    let start = p.lens()
+    p.pull("300 200 330 200", "${other.n}")
+    assert p.notes()[1] == "0 200 Miras"
+    assert p.lens() == (start.0 + 30, start.1, start.2)
+    p.at(p.control("Notiz von Rafi: Meine"), .Key, "ArrowRight")
+    p.at(p.control("Notiz von Rafi: Meine"), .Key, "Shift+ArrowUp")
+    assert p.notes()[0] == "50 -35 Meine"
+    let theirs = p.app.screen.root.at(p.control("Notiz von Mira Lang: Miras"))
+    assert theirs is .Some(n) && !n.hears(.Key) && !n.hears(.Press)
+    p.at(p.control("Notiz von Rafi: Meine"), .Key, "Delete")
+    assert p.notes() == ["0 200 Miras"]
+}
+
+test "VOX-229 the eraser takes what is one's own, and everybody's only with the right to manage the server" {
+    for owner in [true, false] {
+        let s = sample()
+        if !owner { s.fake.me = .Some(s.till) }
+        let me = if owner { s.rafi } else { s.till }
+        let _ = s.draws(s.mira, a_line([0, 0, 100, 0]))
+        let _ = s.draws(me, a_line([0, 50, 100, 50]))
+        let _ = s.draws(me, a_line([0, 90, 100, 90]))
+        let p = board(s)
+        let (x, y, _) = p.lens()
+        assert p.key(letter("e"))
+        // One fast move across the first two lines. The third stays outside of the reach.
+        p.pen("down ${x + 50} ${y - 60} 0 ")
+        p.pen("move ${x + 50} ${y + 60} ")
+        assert p.inks().len() == (if owner { 1 } else { 2 })
+        p.pen("up")
+        assert p.fake.drawings.len() == (if owner { 1 } else { 2 })
+    }
+}
+
+test "VOX-230 the seven colours are names, so that everybody sees them in their own theme, and no two are alike there" {
+    let p = board(sample())
+    assert p.key(letter("p"))
+    for (name, look) in [("Textfarbe", "text"), ("Rosa", "pink"), ("Rot", "red"), ("Orange", "amber"), ("Grün", "green"), ("Blau", "blue"), ("Violett", "violet")] {
+        p.press(name)
+        p.pull("500 300 520 300", "")
+        assert p.inks().contains("ink-$look 5: 0 0 20 0")
+    }
+    for t in [kit.derive(kit.LIGHT), kit.derive(kit.DARK)] {
+        let seen: Set<u32> = Set.new()
+        for c in [kit.Color.Text, .Role4, .DangerText, .WarningText, .SuccessText, .Role2, .Role5] {
+            assert kit.contrast(t.get(c), t.get(.Bg)) >= 4.5
+            assert seen.insert(t.get(c))
+        }
+    }
+}
+
+test "VOX-231 Undo takes back the own last steps, one after another, and not the erasing of what others drew" {
+    let s = sample()
+    let mine = s.draws(s.rafi, a_note(0, 0, "Meine"))
+    let _ = s.draws(s.mira, a_line([0, 300, 100, 300]))
+    let p = board(s)
+    let (x, y, _) = p.lens()
+    p.press_disabled("Rückgängig")
+    p.pull("300 200 330 200", "${mine.n}")
+    p.at(p.control("Notiz von Rafi: Meine"), .Key, "ArrowRight")
+    p.at(p.control("Notiz von Rafi: Meine"), .Key, "ArrowRight")
+    assert p.key(letter("p"))
+    p.pull("500 300 520 300", "")
+    assert p.fake.drawings.len() == 3
+    p.at(p.control("Notiz von Rafi: Meine"), .Key, "Delete")
+    assert p.key(letter("e"))
+    p.pull("${x + 50} ${y + 300}", "")
+    assert p.fake.drawings.len() == 1
+    // First the note comes back, then the line goes, then both arrow keys together, then the drag.
+    assert p.key(undo_key())
+    assert p.notes() == ["50 0 Meine"]
+    assert p.key(undo_key())
+    assert p.fake.drawings.len() == 1
+    assert p.key(undo_key())
+    assert p.notes() == ["30 0 Meine"]
+    p.press("Rückgängig")
+    assert p.notes() == ["0 0 Meine"]
+    p.press_disabled("Rückgängig")
+}
+
+test "a step that is taken back before the server answered is taken back once it has" {
+    let p = board(sample())
+    assert p.key(letter("p"))
+    p.fake.lose_answers = true
+    p.pull("500 300 520 300", "")
+    let _ = p.key(undo_key())
+    p.fake.lose_answers = false
+    p.fake.cut(true)
+    p.settle()
+    p.wait(20_000)
+    assert p.fake.drawings.is_empty()
+    assert p.inks().is_empty()
+}
+
+test "VOX-232 the view moves, grows in quarters around its middle, and shows everything" {
+    let s = sample()
+    let _ = s.draws(s.mira, a_line([0, 0, 4000, 0]))
+    let p = board(s)
+    // It opens with everything in sight.
+    let open = p.lens()
+    assert open.2 < 250 + 1 && open.2 >= 226
+    p.press("Vergrößern")
+    assert p.lens().2 == 500
+    assert p.says("50 %")
+    for _ in 0..20 { if p.has("Vergrößern") && p.app.screen.root.at(p.control("Vergrößern")) is .Some(n) && !n.has(view.DISABLED) { p.press("Vergrößern") } }
+    assert p.lens().2 == 4000
+    p.press("400 %")
+    assert p.lens().2 == 1000
+    let was = p.lens()
+    p.pen("drift 30 -20")
+    assert p.lens() == (was.0 + 30, was.1 - 20, 1000)
+    // Around a place: what lies there stays there.
+    let here = p.lens()
+    p.pen("zoom ${here.0} ${here.1} 2000")
+    assert p.lens() == (here.0, here.1, 2000)
+    // With Space or the middle button a drag moves the view, whatever the tool.
+    assert p.key(letter("p"))
+    p.pen("down 100 100 1 ")
+    p.pen("move 150 100 ")
+    p.pen("up")
+    assert p.lens() == (here.0 + 50, here.1, 2000)
+    assert p.fake.drawings.len() == 1
+    p.press("Alles zeigen")
+    assert p.lens() == open
+}
+
+test "a board with little on it is not blown up" {
+    let s = sample()
+    let _ = s.draws(s.mira, a_line([0, 0, 10, 0]))
+    let p = board(s)
+    assert p.lens().2 == 1000
+}
+
+test "VOX-233 the pointers of the others move with their names and vanish, the own is told eight times a second" {
+    let s = sample()
+    let (mira, sofa) = (s.mira, s.sofa)
+    let p = board(s)
+    p.fake.tell(.Drawing(.Pointed { server: sofa, user: mira, at: .Some(model.Drawing.Spot { x: 10, y: 20 }) }))
+    p.wait(1)
+    assert p.says("Mira Lang")
+    p.wait(20_000)
+    p.fake.tell(.Drawing(.Pointed { server: sofa, user: mira, at: .Some(model.Drawing.Spot { x: 11, y: 20 }) }))
+    p.wait(1)
+    p.wait(20_000)
+    assert p.says("Mira Lang")
+    p.wait(10_001)
+    assert !p.says("Mira Lang")
+    p.fake.asked.clear()
+    p.pen("over 500 300")
+    p.pen("over 510 300")
+    p.pen("over 520 300")
+    assert points(p) == ["0 0"]
+    p.wait(model.POINT_EVERY_MS)
+    assert points(p) == ["0 0", "20 0"]
+    p.pen("out")
+    assert points(p) == ["0 0", "20 0", "-"]
+}
+
+fn points(p: Play) -> Vec<str> {
+    let out: Vec<str> = []
+    for q in p.fake.asked { if q is .Drawing(.Point { at, .. }) { out.push(match at { .Some(s) => "${s.x} ${s.y}", .None => "-" }) } }
+    out
+}
+
+test "VOX-235 only who manages the server clears the board, after a question" {
+    let s = sample()
+    let _ = s.draws(s.mira, a_line([0, 0, 40, 0]))
+    let p = board(s)
+    p.press("Leeren")
+    assert p.fake.drawings.len() == 1
+    assert p.says("Alles, was alle gezeichnet und geschrieben haben, wird gelöscht.")
+    p.press("Leeren")
+    assert p.fake.drawings.is_empty()
+    assert p.inks().is_empty()
+    let t = sample()
+    t.fake.me = .Some(t.till)
+    let _ = t.draws(t.mira, a_line([0, 0, 40, 0]))
+    assert !board(t).has("Leeren")
+}
+
+test "VOX-236 who may not write sees the board and why the tools are not there" {
+    let s = sample()
+    s.fake.me = .Some(s.till)
+    s.fake.members[0].holds = [model.Hold { user: s.till, timeout_until_ms: NOW + 3_600_000 }]
+    let mine = s.draws(s.till, a_note(0, 0, "Meine"))
+    let p = board(s)
+    assert p.has("Notiz von Till: Meine")
+    assert !p.has("Stift")
+    assert p.says("Auszeit")
+    assert !p.key(letter("p"))
+    let start = p.lens()
+    p.pull("300 200 330 200", "${mine.n}")
+    assert p.notes() == ["0 0 Meine"]
+    assert p.lens() == (start.0 + 30, start.1, start.2)
+}
+
+test "VOX-237 a full board says so and stops drawing until something is gone" {
+    let s = sample()
+    s.fake.board_full = true
+    let mine = s.draws(s.rafi, a_line([0, 0, 100, 0]))
+    let p = board(s)
+    let (x, y, _) = p.lens()
+    assert p.key(letter("p"))
+    p.pull("500 400 520 400", "")
+    assert p.says("Das Whiteboard ist voll.")
+    assert p.inks().len() == 1
+    p.press_disabled("Stift")
+    p.fake.board_full = false
+    p.press("Radierer")
+    p.pull("${x + 50} $y", "")
+    assert !p.says("Das Whiteboard ist voll. Lösche")
+    p.press("Stift")
+    p.pull("500 400 520 400", "")
+    assert p.fake.drawings.len() == 1 && p.fake.drawings[0].id != mine
+}
+
+test "VOX-238 what the server refuses is taken back, and the reason is told" {
+    let s = sample()
+    let mine = s.draws(s.rafi, a_note(0, 0, "Meine"))
+    let p = board(s)
+    p.fake.refuse = .Some(.TooOften { wait_ms: 3000 })
+    p.pull("300 200 330 200", "${mine.n}")
+    assert p.app.screen.root.at(p.control("Notiz von Rafi: Meine")) is .Some(n) && n.spot() is .Some((0, 0, _))
+    assert p.key(letter("p"))
+    p.pull("500 300 520 300", "")
+    assert p.inks().is_empty()
+    assert p.says("Das war zu oft.")
+}
+
+test "VOX-234 after a break the board is read again" {
+    let s = sample()
+    let (mira, sofa) = (s.mira, s.sofa)
+    let _ = s.draws(mira, a_line([0, 0, 40, 0]))
+    let p = board(s)
+    p.fake.cut(false)
+    p.settle()
+    p.fake.drawings = [model.Drawing { id: model.Id<model.Drawing> { n: 95_000 }, by: mira, shape: a_line([5, 5, 6, 6]) }]
+    p.fake.restart()
+    p.fake.up = true
+    for _ in 0..4 { p.wait(20_000) }
+    assert p.inks() == ["ink-red 5: 5 5 6 6"]
+}

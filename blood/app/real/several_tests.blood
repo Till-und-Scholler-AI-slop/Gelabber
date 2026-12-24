@@ -107,3 +107,55 @@ fn Town.follow(mut t: Town, a: u64, b: u64) needs { sql.Db, jobs.Jobs, std.sys.C
     t.on[b].cookie = t.on[a].cookie.clone()
     t.tell(b, .Kept { key: "account", value: t.on[a].app.s.core.kept("account") ?? "" })
 }
+
+test "ACC-099 the list of accounts says which one gets the pushes of this browser" {
+    provide { World } {
+        let s = settings()
+        let (private, public) = push.new_vapid()
+        s.push = .Some(srv.live.Pusher { private, public, contact: "mailto:admin@example.org", hosts: ["push.example.org"] })
+        let t = Town.open(move s)?
+        advance(NOW)
+        let a = t.visit(browser("/"))
+        t.join(a, "Anna")?
+        t.tell(a, .Following { endpoint: "https://push.example.org/1", p256dh: "BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4", auth: "BTBZMqHH6r4Tts7J_aSIgg" })
+        t.press(a, "Dein Konto")
+        assert t.has(a, "Anna (@anna), Push auf diesem Gerät")
+        t.press(a, "Konto hinzufügen")
+        t.wait(61_000)
+        t.join(a, "Bert")?
+        t.press(a, "Dein Konto")
+        assert t.has(a, "Anna (@anna), Push auf diesem Gerät") && !t.says(a, "Bert (@bert)")
+    }
+}
+
+test "ACC-096 a change of the account keeps the drafts of each" {
+    provide { World } {
+        let t = Town.open(settings())?
+        advance(NOW)
+        let a = t.visit(browser("/"))
+        t.join(a, "Anna")?
+        t.found(a)
+        t.type_into(a, "Nachricht an #ideen", "ein Entwurf")
+        t.press(a, "Dein Konto")
+        t.press(a, "Konto hinzufügen")
+        t.wait(61_000)
+        t.join(a, "Bert")?
+        assert !t.says(a, "ideen")
+        t.press(a, "Dein Konto")
+        t.press(a, "Anna (@anna)")
+        assert t.value(a, "Nachricht an #ideen") == "ein Entwurf"
+
+        // Only what this device cannot keep makes it ask.
+        t.at(a, app.play.control(t.on[a].app.screen.root, "Nachricht an #ideen"), .Submit, "")
+        t.press(a, "Bearbeiten")
+        t.type_into(a, "Nachricht an #ideen", "noch einer")
+        t.press(a, "Dein Konto")
+        t.press(a, "Bert (@bert)")
+        assert t.says(a, "Zu Bert wechseln?") && t.says(a, "Eine offene Bearbeitung") && !t.says(a, "Angefangene Nachrichten")
+        t.press(a, "Abbrechen")
+        assert t.has(a, "Nachricht bearbeiten")
+        t.press(a, "Dein Konto")
+        t.press(a, "Abmelden")
+        assert t.says(a, "Eine offene Bearbeitung") && t.says(a, "Angefangene Nachrichten")
+    }
+}

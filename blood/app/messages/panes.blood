@@ -1,11 +1,11 @@
-/// Dialogs, the viewer and the list of pinned messages.
+/// Dialogs and the list of pinned messages.
 namespace app.messages
 
 pub fn draw_layers(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
     if s.reactors is .Some(r) { reactors(c, r, mut b) }
     if s.forward is .Some(f) { forwarding(s, c, f, mut b) }
     if s.leaving is .Some(l) { leaving(c, l.0, l.1, mut b) }
-    if s.picture is .Some(f) { viewer(c, f, mut b) }
+    b.part({ move x => Msg.Files(move x) }) { mut b => app.files.draw_layers(s.files, c, mut b) }
     if s.time is .Some(t) { time_dialog(c, t, mut b) }
     if s.calling is .Some(n) { calling(c, n, mut b) }
     draw_offers(s, c, mut b)
@@ -17,24 +17,6 @@ fn calling(c: app.base.Core, n: Crowd, mut b: view.Build<Msg>) {
         b.words(.Para, "dialog-text", lang.messages.calls(c.language, n.count, n.at_most))
         kit.dialog_end(mut b, c.shape is .Phone, c.t(lang.messages.KEEP_WRITING), Msg.DoNotCall, kit.Button { label: c.t(lang.messages.SEND), tone: .Main }, Msg.CallAll)
     }
-}
-
-fn viewer(c: app.base.Core, f: model.File, mut b: view.Build<Msg>) {
-    let on = b.on(.Dismiss, Msg.ClosePicture)
-    let name = lang.messages.picture(c.language, f.name)
-    b.enter(view.Node { kind: .Dialog, look: "viewer", key: 6, label: name.clone(), on: [on] })
-    b.el(.Row, "viewer-head") { mut b =>
-        b.words(.Para, "viewer-name", f.name)
-        b.enter(view.Node { kind: .Link, look: "viewer-button", href: address(f), label: c.t(lang.messages.DOWNLOAD) })
-        kit.icon(mut b, "download", 20)
-        b.leave()
-        let close = b.on(.Press, Msg.ClosePicture)
-        b.enter(view.Node { kind: .Button, look: "viewer-button", label: c.t(lang.CLOSE), on: [close] })
-        kit.icon(mut b, "close", 20)
-        b.leave()
-    }
-    b.leaf(view.Node { kind: .Image, look: "viewer-image", href: address(f), label: move name, w: f.width.to_u32(), h: f.height.to_u32() })
-    b.leave()
 }
 
 /// Who reacted, one tab for each emoji. Moderators take reactions away here.
@@ -60,8 +42,7 @@ fn reactors(c: app.base.Core, r: Reactors, mut b: view.Build<Msg>) {
                     kit.avatar(mut b, c.person(u), u.n, 32)
                     b.words(.Para, "file-name", c.person(u))
                     if u == c.me || judge {
-                        let msg = if u == c.me { Msg.React { id: r.id, emoji: r.emoji.clone() } } else { Msg.TakeOff { id: r.id, emoji: r.emoji.clone(), user: u } }
-                        kit.button(mut b, kit.Button { label: lang.messages.take_off(c.language, c.person(u)), tone: .Bare, icon: "close", words: false, small: true }, move msg)
+                        kit.button(mut b, kit.Button { label: lang.messages.take_off(c.language, c.person(u)), tone: .Bare, icon: "close", words: false, small: true }, Msg.TakeOff { id: r.id, emoji: r.emoji.clone(), user: u })
                     }
                     b.leave()
                 }
@@ -86,7 +67,7 @@ fn targets(c: app.base.Core, find: str) -> Vec<model.Room> {
 }
 
 fn place_name(c: app.base.Core, r: model.Room) -> str {
-    if r.server is .Some(s) && c.server_at(s) is .Some(x) { "#${r.name} · ${x.name}" } else { "#${r.name}" }
+    if r.server is .Some(s) && c.server_at(s) is .Some(x) { "${c.title(r)} · ${x.name}" } else { c.title(r) }
 }
 
 fn forwarding(s: State, c: app.base.Core, f: Forwarding, mut b: view.Build<Msg>) {
@@ -151,6 +132,7 @@ pub fn draw_actions(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
 /// The pinned messages of the open room, the newest pin first.
 pub fn draw_pins(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
     let .Some(p) = s.pins else { return }
+    if c.room != .Some(p.room) { return }
     if p.failed is .Some(r) {
         b.el(.Col, "state") { mut b =>
             kit.message(mut b, "warning", c.t(lang.messages.NOT_LOADED), c.why(r))
@@ -165,7 +147,8 @@ pub fn draw_pins(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
 fn pinned(c: app.base.Core, m: model.Message, mut b: view.Build<Msg>) {
     b.enter(view.Node { kind: .Item, look: "pinned", key: m.id.n.to_u64() })
     b.el(.Row, "message-head") { mut b =>
-        b.words(.Para, "message-name", c.person(m.author))
+        b.words(.Para, "message-name", c.writer(m.author, m.hook))
+        if c.kind_of(m.author, m.hook) is .Some(kind) { kit.chip(mut b, kind) }
         let at = lang.Moment.at(m.made_ms, c.zone_min)
         b.enter(view.Node { kind: .Time, look: "message-time", label: at.full(c.language) })
         b.run(at.day_name(c.language, lang.Moment.at(c.now_ms, c.zone_min)))

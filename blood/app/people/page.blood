@@ -1,0 +1,161 @@
+/// The page of one's own profile, with the card beside it as others will see it.
+namespace app.people
+
+fn draw_page(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
+    let e: view Edit = s.edit
+    if e.was is .None { return kit.skeleton(mut b, 6, false) }
+    let of: Vec<kit.Choice> = [kit.Choice { label: c.t(lang.profile.EVERYWHERE), icon: "person" }]
+    let at: u64 = 0
+    for i in 0..c.servers.len() {
+        of.push(kit.Choice { label: c.servers[i].name.clone(), icon: "server" })
+        if e.server == .Some(c.servers[i].id) { at = i + 1 }
+    }
+    if of.len() > 1 {
+        kit.select(mut b, kit.Select { label: c.t(lang.profile.WHERE), of: move of, at: .Some(at), key: 0x70726f66, hint: if at > 0 { c.t(lang.profile.HERE_TEXT) } else { "" } }) { n => Msg.Edit(.Where(n)) }
+    }
+    pictures(e, c, mut b)
+    words(e, c, mut b)
+    if e.server is .None { colours(e, c, mut b) }
+    preview(s, c, mut b)
+    if e.server is .None { all_badges(c, mut b) }
+}
+
+fn wrong(e: Edit, f: model.Field) -> Option<str> {
+    for (field, text) in e.wrong { if field == f { return .Some(text.clone()) } }
+    .None
+}
+
+/// Picture and banner as they are now, on the server that is chosen or everywhere.
+fn worn(e: Edit, c: app.base.Core) -> (Option<model.Id<model.File>>, Option<model.Id<model.File>>) {
+    if e.server is .Some(s) { return (match c.member(s, c.me) { .Some(m) => m.picture, .None => .None }, e.here.banner) }
+    (match c.people.get_view(c.me) { .Some(u) => u.picture, .None => .None }, e.now.profile.banner)
+}
+
+fn pictures(e: Edit, c: app.base.Core, mut b: view.Build<Msg>) {
+    let (face, banner) = worn(e, c)
+    kit.group(mut b, kit.Group { title: c.t(lang.profile.PICTURES) }) { mut b =>
+        b.el(.Row, "profile-row") { mut b =>
+            kit.face(mut b, kit.Face { name: c.person(c.me), id: c.me.n, size: 80, picture: if face is .Some(f) { picture_at(f, false) } else { "" } })
+            b.el(.Col, "profile-words") { mut b =>
+                b.words(.Para, "friend-name", c.t(lang.profile.FACE))
+                b.words(.Para, "field-hint", c.t(lang.profile.FACE_HINT))
+                b.el(.Row, "friends-buttons") { mut b =>
+                    pick(c, .Face, mut b)
+                    if face is .Some(_) { kit.button(mut b, kit.Button { label: c.t(lang.profile.DROP_FACE), tone: .Bare, icon: "delete" }, Msg.Edit(.NoPicture(.Face))) }
+                }
+            }
+        }
+        if e.server is .None && !e.faces.is_empty() {
+            b.words(.Para, "field-label", c.t(lang.profile.USED))
+            b.enter(view.Node { kind: .List, look: "faces", label: c.t(lang.profile.USED) })
+            for i in 0..e.faces.len() {
+                let f = e.faces[i].clone()
+                b.enter(view.Node { kind: .Item, look: "faces-one", key: f.id.n.to_u64() })
+                let on = b.on(.Press, Msg.Edit(.Again(f.id)))
+                b.enter(view.Node { kind: .Button, look: "card-face", label: "${c.t(lang.profile.WEAR_AGAIN)} ${i + 1}", flags: if face == .Some(f.id) { view.SELECTED } else { 0 }, on: [on] })
+                b.leaf(view.Node { kind: .Image, look: "face", href: picture_at(f.id, true), w: 48, h: 48, flags: view.QUIET })
+                b.leave()
+                kit.button(mut b, kit.Button { label: "${c.t(lang.profile.DELETE_PICTURE)} ${i + 1}", tone: .Bare, icon: "delete", words: false, small: true }, Msg.Edit(.Forget(f.id)))
+                b.leave()
+            }
+            b.leave()
+        }
+        kit.line(mut b)
+        b.words(.Para, "friend-name", c.t(lang.profile.BANNER))
+        b.words(.Para, "field-hint", c.t(lang.profile.BANNER_HINT))
+        if banner is .Some(f) { b.leaf(view.Node { kind: .Image, look: "profile-banner", href: picture_at(f, false), w: 288, h: 96, flags: view.QUIET }) }
+        b.el(.Row, "friends-buttons") { mut b =>
+            pick(c, .Banner, mut b)
+            if banner is .Some(_) { kit.button(mut b, kit.Button { label: c.t(lang.profile.DROP_BANNER), tone: .Bare, icon: "delete" }, Msg.Edit(.NoPicture(.Banner))) }
+        }
+        b.part({ move x => Msg.Edit(.Cut { part: .Face, what: move x }) }) { mut b => app.cut.draw_progress(e.fresh, c, mut b) }
+    }
+}
+
+fn pick(c: app.base.Core, part: model.Profile.Part, mut b: view.Build<Msg>) {
+    b.part({ move x => Msg.Edit(.Cut { part, what: move x }) }) { mut b => app.cut.draw_pick(c.t(if part is .Face { lang.profile.PICK_FACE } else { lang.profile.PICK_BANNER }), mut b) }
+}
+
+fn words(e: Edit, c: app.base.Core, mut b: view.Build<Msg>) {
+    let here = e.server is .Some(_)
+    let p: view model.Profile = e.now.profile
+    let me = c.people.lookup(c.me)
+    kit.group(mut b, kit.Group { title: c.t(lang.profile.ABOUT_YOU), saved: c.is_done(SAVED) }) { mut b =>
+        kit.field(mut b, kit.Field { label: c.t(lang.profile.NAME), value: if here { e.here_name.clone() } else { e.now.name.clone() }, error: wrong(e, .Name), limit: model.PERSON_NAME_MOST, fill: "name", hint: if here && me is .Some(u) { u.name.clone() } else { "" }, key: 1 }, Msg.Edit(.Name { text: "" }))
+        if !here { kit.field(mut b, kit.Field { label: c.t(lang.profile.USERNAME), value: e.now.username.clone(), error: wrong(e, .Username), hint: c.t(lang.profile.USERNAME_HINT), limit: model.USERNAME_MOST, fill: "nickname", key: 2 }, Msg.Edit(.Username { text: "" })) }
+        kit.field(mut b, kit.Field { label: c.t(lang.profile.PRONOUNS), value: if here { e.here.pronouns.clone() } else { p.pronouns.clone() }, error: wrong(e, .Pronouns), limit: model.PRONOUNS_MOST, key: 3 }, Msg.Edit(.Pronouns { text: "" }))
+        kit.field(mut b, kit.Field { label: c.t(lang.profile.ABOUT), value: if here { e.here.about.clone() } else { p.about.clone() }, error: wrong(e, .Text), hint: c.t(lang.profile.ABOUT_HINT), limit: model.ABOUT_MOST, lines: true, key: 4 }, Msg.Edit(.About { text: "" }))
+    }
+}
+
+fn colours(e: Edit, c: app.base.Core, mut b: view.Build<Msg>) {
+    kit.group(mut b, kit.Group { title: c.t(lang.profile.COLOURS) }) { mut b =>
+        hues(e, c, false, mut b)
+        kit.line(mut b)
+        hues(e, c, true, mut b)
+    }
+}
+
+/// The colours to choose from, and a field for any other.
+fn hues(e: Edit, c: app.base.Core, accent: bool, mut b: view.Build<Msg>) {
+    let title = c.t(if accent { lang.profile.ACCENT } else { lang.profile.GROUND })
+    let now = if accent { e.now.wear.accent } else { e.now.profile.colour }
+    let typed = if accent { e.now.own.accent.clone() } else { e.now.own.ground.clone() }
+    b.words(.Para, "field-label", title)
+    b.enter(view.Node { kind: .Group, look: "hues", label: title.clone() })
+    let on = b.on(.Press, Msg.Edit(.Hue { accent, to: .None }))
+    b.enter(view.Node { kind: .Radio, look: "hue-usual", label: "$title: ${c.t(lang.profile.USUAL)}", flags: if now is .None { view.CHECKED } else { 0 }, on: [on] })
+    b.words(.Para, "badge-words", c.t(lang.profile.USUAL))
+    b.leave()
+    for (name, n) in lang.profile.HUES {
+        let on = b.on(.Press, Msg.Edit(.Hue { accent, to: .Some(n) }))
+        b.enter(view.Node { kind: .Radio, look: if now == .Some(n) { "hue-on" } else { "hue" }, label: "$title: ${c.t(name)}", flags: if now == .Some(n) { view.CHECKED } else { 0 }, on: [on] })
+        b.leaf(view.Node { kind: .Col, look: "hue-dot", w: 24, h: 24, flags: view.QUIET, more: [.Tint { fill: .Some(n) }] })
+        b.leave()
+    }
+    b.leave()
+    let bad: Option<str> = if !typed.trim().is_empty() && hue(typed) is .None { wrong(e, .Colour) } else { .None }
+    kit.field(mut b, kit.Field { label: "$title: ${c.t(lang.profile.OWN)}", value: typed, hint: c.t(lang.profile.OWN_HINT), error: bad, key: if accent { 6 } else { 5 } }, Msg.Edit(.OwnHue { accent, text: "" }))
+}
+
+/// The card with what is typed. Nobody else sees it before it is stored.
+fn preview(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
+    let e: view Edit = s.edit
+    let .Some(me) = c.people.lookup(c.me) else { return }
+    let (face, banner) = worn(e, c)
+    let own: Option<model.Id<model.File>> = if face.is_some() { face } else { me.picture }
+    let named = if e.server is .Some(_) { e.here_name.trim() } else { "" }
+    let name = if !named.is_empty() { named } else if e.now.name.trim().is_empty() { me.name.clone() } else { e.now.name.trim() }
+    let user = model.User { name: name.clone(), username: e.now.username.trim(), wear: .Some(e.now.wear), ..me.clone() }
+    let profile = with_here(.Some(e.now.profile.clone()), if e.server is .Some(_) { .Some(model.Profile.Here { banner, ..e.here.clone() }) } else { .None })
+    kit.group(mut b, kit.Group { title: c.t(lang.profile.PREVIEW) }) { mut b =>
+        b.el(.Col, "profile-card") { mut b => b.el(.Col, "about-card") { mut b => top(c, Face { user: user.clone(), name: name.clone(), picture: if own is .Some(f) { picture_at(f, false) } else { "" }, profile: profile.clone(), server: e.server }, false, mut b) } }
+    }
+}
+
+fn all_badges(c: app.base.Core, mut b: view.Build<Msg>) {
+    kit.group(mut b, kit.Group { title: c.t(lang.profile.BADGES) }) { mut b =>
+        for (icon, name, how) in [("shield", lang.profile.OPERATOR, lang.profile.OPERATOR_HOW), ("server", lang.profile.OWNER, lang.profile.OWNER_HOW)] {
+            badge_row(icon, c.t(name), c.t(how), mut b)
+        }
+        badge_row("clock", lang.profile.years(c.language, 1), c.t(lang.profile.AGE_HOW), mut b)
+    }
+}
+
+fn badge_row(icon: str, name: str, how: str, mut b: view.Build<Msg>) {
+    b.el(.Row, "profile-row") { mut b =>
+        kit.icon(mut b, icon, 20)
+        b.el(.Col, "profile-words") { mut b =>
+            b.words(.Para, "friend-name", name)
+            b.words(.Para, "field-hint", how)
+        }
+    }
+}
+
+/// The dialog that chooses the part of a fresh picture.
+fn draw_fresh(e: Edit, c: app.base.Core, phone: bool, mut b: view.Build<Msg>) {
+    let part = e.fresh_part
+    b.part({ move x => Msg.Edit(.Cut { part, what: move x }) }) { mut b =>
+        let _ = app.cut.draw_frame(e.fresh, shape(part), c, phone, c.t(if part is .Face { lang.profile.CUT_FACE } else { lang.profile.CUT_BANNER }), mut b)
+    }
+}

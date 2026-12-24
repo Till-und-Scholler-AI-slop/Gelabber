@@ -1,0 +1,58 @@
+/// The fake server's side of the GIF search.
+namespace app.fake
+
+/// What there is to find. The search looks into the titles.
+fn all_gifs() -> Vec<model.Gif> {
+    let out: Vec<model.Gif> = []
+    let sizes: [i64] = [124, 220, 165, 293, 124, 390]
+    let titles = ["Hello there", "Happy dance", "Yes yes yes", "No way", "Party time", "Thank you"]
+    for i in 0..titles.len() {
+        let slug = std.text.lower(titles[i]).replace(" ", "-")
+        out.push(model.Gif { slug: slug.clone(), title: titles[i].clone(), width: 220, height: sizes[i], path: "/api/gifs/$slug.webp", still: "/api/gifs/$slug.jpg" })
+    }
+    out
+}
+
+fn Fake.gif_act(mut f: Fake, c: model.Gif.Command) -> model.Gif.Reply fails { model.Refusal } {
+    if !f.has_gifs { fail .Missing }
+    match c {
+        .Trending { .. } => .Page { gifs: all_gifs(), more: false }
+        .Search { text, .. } => {
+            let words = model.Gif.clean_search(text)?
+            let hits = all_gifs()
+            hits.retain { g => std.text.lower(g.title).contains(words) }
+            .Page { gifs: hits, more: false }
+        }
+        .Pick { slug, .. } => {
+            let g = f.gif(slug)?
+            let id = model.Id<model.File> { n: f.id() }
+            let file = model.File { id, name: g.title.clone(), mime: "image/webp", size: 180_000, width: g.width * 2, height: g.height * 2, moves: true, gif: slug.clone() }
+            f.files.push(file.clone())
+            .File(file)
+        }
+        .Kept => .Kept(f.gifs_kept.clone())
+        .Keep { slug } => {
+            let g = f.gif(slug)?
+            if !f.gifs_kept.any({ k => k.slug == slug }) {
+                let all: Vec<model.Gif> = [g]
+                for k in f.gifs_kept { all.push(k.clone()) }
+                f.gifs_kept = move all
+            }
+            f.tell_gifs()
+        }
+        .Unkeep { slug } => {
+            f.gifs_kept.retain { k => k.slug != slug }
+            f.tell_gifs()
+        }
+    }
+}
+
+fn Fake.gif(f: Fake, slug: str) -> model.Gif fails { model.Refusal } {
+    for g in all_gifs() { if g.slug == slug { return g.clone() } }
+    fail .Missing
+}
+
+fn Fake.tell_gifs(mut f: Fake) -> model.Gif.Reply {
+    f.tell(.Gif(.Kept(f.gifs_kept.clone())))
+    .Kept(f.gifs_kept.clone())
+}

@@ -29,6 +29,8 @@ pub service System {
     fn reveal(path: str);
     /// Forgets the files that were loaded to be opened.
     fn forget_files();
+    /// Deletes a file of ours.
+    fn drop(path: str);
     /// Opens the folder with the log.
     fn open_logs();
     /// Writes a line into the log.
@@ -71,10 +73,11 @@ pub fn Bells.new() -> Bells needs { host.net.Pipes } fails { std.os.Errno } {
 }
 
 /// Everything behind the window, until `hang_up`. Requests that are on their way then are waited for.
-pub fn network(at: host.net.Place, folder: str, orders: std.sync.Channel<host.net.Order>, line: std.sync.Channel<host.net.LineOrder>, news: std.sync.Channel<host.net.News>, call: std.sync.Channel<host.call.Order>, told: std.sync.Channel<host.call.News>, bells: Bells) needs { host.call.Machine, std.tasks.Tasks } {
+pub fn network(at: host.net.Place, folder: str, orders: std.sync.Channel<host.net.Order>, line: std.sync.Channel<host.net.LineOrder>, news: std.sync.Channel<host.net.News>, call: std.sync.Channel<host.call.Order>, told: std.sync.Channel<host.call.News>, sound: std.sync.Channel<host.player.Order>, heard: std.sync.Channel<Heard>, loaded: str, bells: Bells) needs { host.call.Machine, std.tasks.Tasks } {
     scope {
         let talk = fork { host.net.hold_line(at, line, bells.line, news, bells.news) }
         let voice = fork { host.call.hold(at, folder, call, told, host.call.Bells { orders: bells.call, news: bells.news, main: bells.main, sound: bells.sound }) }
+        let ear = fork { hold_sound(loaded, sound, heard, bells.news) }
         // So many requests can be on their way at the same time.
         let a = fork { host.net.fetch(at, orders, news, bells.news) }
         let b = fork { host.net.fetch(at, orders, news, bells.news) }
@@ -83,13 +86,15 @@ pub fn network(at: host.net.Place, folder: str, orders: std.sync.Channel<host.ne
         std.tasks.Task.join_ok(move b)
         std.tasks.Task.join_ok(move talk)
         std.tasks.Task.join_ok(move voice)
+        std.tasks.Task.join_ok(move ear)
     }
 }
 
-pub fn hang_up(orders: std.sync.Channel<host.net.Order>, line: std.sync.Channel<host.net.LineOrder>, call: std.sync.Channel<host.call.Order>, bells: Bells) needs { host.net.Pipes } {
+pub fn hang_up(orders: std.sync.Channel<host.net.Order>, line: std.sync.Channel<host.net.LineOrder>, call: std.sync.Channel<host.call.Order>, sound: std.sync.Channel<host.player.Order>, bells: Bells) needs { host.net.Pipes } {
     std.sync.Channel.close(orders)
     std.sync.Channel.close(line)
     std.sync.Channel.close(call)
+    std.sync.Channel.close(sound)
     bells.line.ring()
     bells.call.ring()
 }
@@ -100,7 +105,7 @@ fn now_ms() -> i64 needs { std.sys.Clock } { std.sys.Clock.wall().ns / 1_000_000
 fn title_bar(c: Client) -> ui.tokens.Theme { if c.desk.dark { .Dark } else { .Light } }
 
 /// Waits for the next thing to happen, a key or news, and deals with it. False when the window is closed.
-pub fn turn(mut r: ui.app.Runner<ui.app.Main, host.desk.Msg>, mut c: Client, mut a: Around, orders: std.sync.Channel<host.net.Order>, line: std.sync.Channel<host.net.LineOrder>, news: std.sync.Channel<host.net.News>, call: std.sync.Channel<host.call.Order>, told: std.sync.Channel<host.call.News>, bells: Bells) -> bool needs { ui.WindowHost, System, Glass, host.call.Wall, media.host.Devices, host.net.Pipes, host.system.Outside, std.sys.Clock } {
+pub fn turn(mut r: ui.app.Runner<ui.app.Main, host.desk.Msg>, mut c: Client, mut a: Around, orders: std.sync.Channel<host.net.Order>, line: std.sync.Channel<host.net.LineOrder>, news: std.sync.Channel<host.net.News>, call: std.sync.Channel<host.call.Order>, told: std.sync.Channel<host.call.News>, sound: std.sync.Channel<host.player.Order>, heard_of: std.sync.Channel<Heard>, bells: Bells) -> bool needs { ui.WindowHost, System, Glass, host.call.Wall, media.host.Devices, host.net.Pipes, host.system.Outside, std.sys.Clock } {
     let handle = r.window_handle(ui.app.MAIN)
     if handle != 0 && !c.shown {
         c.shown = true
@@ -142,6 +147,11 @@ pub fn turn(mut r: ui.app.Runner<ui.app.Main, host.desk.Msg>, mut c: Client, mut
                         if a.logs_call() && learned(n) is .Some(line) { System.log(line) }
                         c.hear_call(move n, now_ms())
                     }
+                    while true {
+                        let got = heard_of.try_recv()
+                        let .Ok(n) = move got else { break }
+                        c.hear_sound(move n, now_ms())
+                    }
                 }
                 c.on(move m, now_ms(), mut cmds)
             }
@@ -179,6 +189,8 @@ pub fn turn(mut r: ui.app.Runner<ui.app.Main, host.desk.Msg>, mut c: Client, mut
         for o in move called { let _ = call.try_send(move o) }
         bells.call.ring()
     }
+    let played = std.mem.replace(mut c.sound, [])
+    for o in move played { let _ = sound.try_send(move o) }
     let fresh = false
     let _ = r.with_window(ui.app.MAIN) { mut win => {
         if c.desk.size != c.desk.scale && win.set_ui_scale(c.desk.size.to_u64()) { c.desk.scale = std.f32.round(win.ui_scale() * 1000.0).to_i64() }
@@ -223,8 +235,9 @@ fn serve(mut r: ui.app.Runner<ui.app.Main, host.desk.Msg>, mut c: Client, mut a:
                 System.copy(href)
                 c.app.input(now_ms(), .Desk(.NotOpened { href: move href }))
             }
+            .Drop { path } => System.drop(path)
             .Order(o) => a.order(mut c, move o, now_ms())
-            .Notice(b) => host.system.Outside.show(b)
+            .Notice { banner, face } => host.system.Outside.show(banner, face)
             .NoNotice { tag } => host.system.Outside.hide(tag)
             .AskNotices => host.system.Outside.ask_notices()
             .Call(call) => a.called(mut c, move call, now_ms())

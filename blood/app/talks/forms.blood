@@ -1,0 +1,131 @@
+/// The dialogs that find somebody to write to, make a group, add to it and name it.
+namespace app.talks
+
+pub fn draw_layers(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
+    let phone = c.shape is .Phone
+    match s.form {
+        .None => {}
+        .Find => find(s, c, phone, mut b)
+        .Group { room } => group(s, c, phone, room, mut b)
+        .Rename(_) => {
+            form(s, c, phone, c.t(lang.talks.RENAME), c.t(lang.SAVE), mut b) { mut b =>
+                kit.field(mut b, kit.Field { label: c.t(lang.talks.GROUP_NAME), value: s.name.clone(), hint: c.t(lang.talks.GROUP_NAME_HINT), error: error(s, c), limit: model.GROUP_NAME_MOST, flags: view.AUTOFOCUS }, Msg.Name { text: "" })
+            }
+        }
+    }
+}
+
+const FOUND_MOST: u64 = 50
+
+/// People this person can write to: those with a conversation first, then friends, then everybody on
+/// the same servers.
+pub fn reach(c: app.base.Core, typed: str) -> Vec<model.Id<model.User>> {
+    let seen: Set<model.Id<model.User>> = Set.new()
+    let out: Vec<model.Id<model.User>> = []
+    let talked: Vec<model.Id<model.User>> = []
+    for t in c.talks_listed() { if c.partner(t.room.id) is .Some(id) { talked.push(id) } }
+    let friends: Vec<model.Id<model.User>> = []
+    for f in c.social.friends { friends.push(f.user) }
+    let others: Vec<model.Id<model.User>> = []
+    for x in c.servers { others.append_cloned(c.members_of(x.id)) }
+    let want = std.text.lower(typed.trim())
+    // The order of the conversations says who was written to last, so this group keeps it.
+    for id in talked { if (want.is_empty() || matches(c, id, want)) && seen.insert(id) { out.push(id) } }
+    for group in [app.people.found(c, typed, friends), app.people.found(c, typed, others)] {
+        for id in group {
+            if id == c.me || c.social.blocks(id) { continue }
+            if c.people.get_view(id) is .Some(u) && u.bot { continue }
+            if seen.insert(id) { out.push(id) }
+        }
+    }
+    if out.len() > FOUND_MOST { out.truncate(FOUND_MOST) }
+    out
+}
+
+fn matches(c: app.base.Core, id: model.Id<model.User>, want: str) -> bool { !app.people.found(c, want, [id]).is_empty() }
+
+fn find(s: State, c: app.base.Core, phone: bool, mut b: view.Build<Msg>) {
+    kit.dialog(mut b, phone, c.t(lang.talks.NEW), Msg.Shut) { mut b =>
+        let hits = reach(c, s.search)
+        // Enter writes to the first one found.
+        let first: Vec<view.On> = if hits.is_empty() { [] } else { [b.on(.Submit, Msg.Write(hits[0]))] }
+        b.enter(view.Node { kind: .Form, look: "talks-find", label: c.t(lang.talks.NEW), key: 1, on: first })
+        kit.search(mut b, kit.Search { label: c.t(lang.talks.FIND), value: s.search.clone(), flags: view.AUTOFOCUS, key: 1 }, Msg.Search { text: "" })
+        b.leave()
+        if hits.is_empty() {
+            b.el(.Col, "state") { mut b =>
+                kit.message(mut b, "people", c.t(lang.talks.FIND_NONE), c.t(lang.talks.FIND_NONE_TEXT))
+                kit.button(mut b, kit.Button { label: c.t(lang.people.ADD_FRIEND) }, Msg.AddFriend)
+                kit.button(mut b, kit.Button { label: c.t(lang.talks.DISCOVER), tone: .Bare }, Msg.Discover)
+            }
+            return
+        }
+        b.enter(view.Node { kind: .List, look: "choose-list", label: c.t(lang.talks.FIND_FOUND), key: 2 })
+        for id in hits {
+            let on = b.on(.Press, Msg.Write(id))
+            b.enter(view.Node { kind: .Item, look: "friends-list", key: view.mix(id.n.to_u64(), 1) | 1 })
+            b.enter(view.Node { kind: .Button, look: "pick", label: lang.people.message_to(c.language, c.person(id)), on: [on] })
+            person(c, id, mut b)
+            b.leave()
+            b.leave()
+        }
+        b.leave()
+    }
+}
+
+fn person(c: app.base.Core, id: model.Id<model.User>, mut b: view.Build<Msg>) {
+    kit.face(mut b, kit.Face { presence: .Some(app.people.dot(c.social.presence(id))), on: .Raised, ..c.face(id, 32) })
+    b.el(.Col, "grow") { mut b =>
+        b.words(.Para, "friend-name", c.person(id))
+        if c.people.get_view(id) is .Some(u) { b.words(.Para, "friend-under", "@${u.username}") }
+    }
+}
+
+fn group(s: State, c: app.base.Core, phone: bool, room: Option<model.Id<model.Room>>, mut b: view.Build<Msg>) {
+    let title = c.t(if room is .None { lang.talks.GROUP } else { lang.talks.ADD })
+    let all = pickable(c, s.form)
+    if all.is_empty() {
+        kit.dialog(mut b, phone, title, Msg.Shut) { mut b =>
+            b.el(.Col, "state") { mut b =>
+                kit.message(mut b, "people", c.t(lang.talks.NOBODY_LEFT), c.t(lang.talks.GROUP_ONLY_FRIENDS))
+                kit.button(mut b, kit.Button { label: c.t(lang.people.ADD_FRIEND) }, Msg.AddFriend)
+            }
+        }
+        return
+    }
+    form(s, c, phone, title, if room is .None { c.t(lang.CREATE) } else { c.t(lang.talks.ADD_YES) }, mut b) { mut b =>
+        if !s.picked.is_empty() {
+            b.el(.Row, "pick-chips") { mut b => for id in s.picked { kit.chip_off(mut b, c.person(id), lang.talks.unpick(c.language, c.person(id)), Msg.Pick(id)) } }
+        }
+        kit.search(mut b, kit.Search { label: c.t(lang.people.SEARCH), value: s.search.clone(), flags: view.AUTOFOCUS, key: 1 }, Msg.Search { text: "" })
+        b.enter(view.Node { kind: .List, look: "choose-list", label: c.t(lang.talks.GROUP_WHO), key: 2 })
+        for id in app.people.found(c, s.search, all) {
+            b.enter(view.Node { kind: .Item, look: "friends-list", key: view.mix(id.n.to_u64(), 1) | 1 })
+            kit.check(mut b, kit.Check { label: c.person(id), on: s.picked.contains(id) }, Msg.Pick(id))
+            b.leave()
+        }
+        b.leave()
+        if error(s, c) is .Some(e) { b.words(.Alert, "field-error", e) }
+        if room is .None { kit.field(mut b, kit.Field { label: c.t(lang.talks.GROUP_NAME), value: s.name.clone(), hint: c.t(lang.talks.GROUP_NAME_HINT), limit: model.GROUP_NAME_MOST, key: 3 }, Msg.Name { text: "" }) }
+    }
+}
+
+fn error(s: State, c: app.base.Core) -> Option<str> {
+    match s.wrong {
+        .None => .None
+        .Some(.Bad { field: .People, why: .Short }) => .Some(c.t(if s.form is .Group { room: .Some(_) } { lang.talks.ADD_FEW } else { lang.talks.GROUP_FEW }))
+        .Some(.Bad { field: .People, why: .Long }) => .Some(c.t(lang.talks.GROUP_MANY))
+        .Some(.Person { user, why }) => .Some(lang.talks.not_fitting(c.language, c.person(user), why))
+        .Some(r) => .Some(lang.refusal(c.language, r))
+    }
+}
+
+fn form(s: State, c: app.base.Core, phone: bool, title: str, yes: str, mut b: view.Build<Msg>, body: (mut view.Build<Msg>) -> ()) {
+    kit.dialog(mut b, phone, title, Msg.Shut) { mut b =>
+        let on = b.on(.Submit, Msg.Do)
+        b.enter(view.Node { kind: .Form, look: "form", label: title.clone(), on: [on] })
+        body(mut b)
+        kit.dialog_end(mut b, phone, c.t(lang.CANCEL), Msg.Shut, kit.Button { label: yes.clone(), tone: .Main, flags: view.SENDS | (if s.busy { view.BUSY } else { 0 }) }, Msg.Do)
+        b.leave()
+    }
+}

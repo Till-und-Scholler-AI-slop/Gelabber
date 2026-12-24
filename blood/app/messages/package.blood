@@ -10,5 +10,8 @@ Package {
         Dep { name: "mark", caps: [.Clock] }
         Dep { name: "app.text", caps: [.Clock] }
         Dep { name: "app.base", caps: [.Clock] }
+        Dep { name: "app.files", caps: [.Clock] }
+        Dep { name: "app.media", caps: [.Clock] }
+        Dep { name: "app.gifs", caps: [.Clock] }
     ]
 }

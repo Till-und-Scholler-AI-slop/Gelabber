@@ -1,0 +1,46 @@
+/// The whole system under people who try everything. `tools/sim` runs more seeds and cuts a failure
+/// down to the few deeds that cause it.
+namespace sim
+
+/// Stands in for the real file system and clock, which nothing here reaches.
+priv layer Nowhere = { std.sys.MemFs, std.sys.Clock.Fixed }
+
+@timeout(secs: 120)
+test "whatever people do, nothing is lost, doubled or shown differently to a client that starts anew" (seed: u64) {
+    provide { Nowhere, quic.Native, opus.Native } {
+        let r = live(seed, plan(seed, 60, DEVICES))
+        assert r.words() == ""
+        // A town where nothing happens would pass too.
+        for what in ["hands", "commands", "events"] { assert (r.seen.lookup(what) ?? 0) > 10 }
+        assert (r.seen.lookup("messages compared") ?? 0) > 0
+    }
+}
+
+test "the same seed leads to the same run, down to every text on every line" {
+    provide { Nowhere, quic.Native, opus.Native } {
+        let first = live(3, plan(3, 60, DEVICES))
+        let second = live(3, plan(3, 60, DEVICES))
+        assert first.trace == second.trace && first.story == second.story
+        assert live(4, plan(4, 60, DEVICES)).trace != first.trace
+    }
+}
+
+test "a failure is cut down to the deeds that cause it" {
+    let all: Vec<u64> = []
+    for n in 0..200 { all.push(n) }
+    let asked: u64 = 0
+    let left = cut_down(move all, 500) { some =>
+        asked += 1
+        some.contains(17) && some.contains(160)
+    }
+    assert left == [17, 160]
+    assert asked < 100
+}
+
+test "a mark is found in any text it was put into" {
+    for kind in 0..24 {
+        let text = long_text(kind, mark(12), "till")
+        let blank = text.trim().is_empty()
+        assert marks_in(std.json.encode(text)) == if blank { [] } else { ["q12z"] }
+    }
+}

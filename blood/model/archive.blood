@@ -1,0 +1,24 @@
+/// The archive with everything on this server that belongs to a person.
+namespace model
+
+/// Where the finished archive of whoever asks lies.
+pub const ARCHIVE_PATH: str = "/api/archive"
+
+/// What a person can put into it.
+@derive(Copy, Eq, Show, std.Json)
+pub struct Account.Parts { account: bool = true, messages: bool = true, files: bool = true, servers: bool = true }
+
+pub fn Account.Parts.is_empty(p: Account.Parts) -> bool { !p.account && !p.messages && !p.files && !p.servers }
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum Account.Making {
+    Building
+    Ready { bytes: i64, until_ms: i64 }
+    /// More than the server allows.
+    TooLarge
+    Failed
+}
+
+/// `again_ms` is when the person may ask for the next one.
+@derive(Copy, Eq, Show, std.Json)
+pub struct Account.Archive { parts: Account.Parts, is: Account.Making, asked_ms: i64, again_ms: i64 }

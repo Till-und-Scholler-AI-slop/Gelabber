@@ -26,9 +26,12 @@ part deps env BLOOD_DB=.blood/deps python3 tools/deps.py
 part calls blood --db .blood/calls test --timeout 120 $calls
 part sim-a blood --db .blood/sim-a test media/sim/long_tests.blood --seeds 0:4
 part sim-b blood --db .blood/sim-b test media/sim/long_tests.blood --seeds 4:4
-part server blood --db .blood/server test --timeout 120 srv
+# One test sends every command there is to a server full of data. It takes a minute on a quiet computer.
+part server blood --db .blood/server test --timeout 120 '--timeout=srv.app.no command reads a whole table=600' srv
 part edge blood --db .blood/edge test --timeout 120 $edge
 part client client_part
+# Whole towns of people, a server and their devices.
+part town blood --db .blood/town test --timeout 120 sim
 wait
 bad=0
 for l in .out/all/*.log; do

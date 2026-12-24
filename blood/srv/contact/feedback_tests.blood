@@ -207,3 +207,27 @@ test "the answer to a visitor goes by mail, and its state is there to see" {
         assert refuses_work(mut s, .Answer { id, text: "x" })
     }
 }
+
+/// A file that somebody sent to the server, but to nobody yet.
+priv fn numbers(mut s: srv.live.Stage, who: model.Id<model.User>, size: i64) -> model.Id<model.File> needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let id: model.Id<model.File> = s.world.new_id()
+    store.add_file(model.File { id, name: "gelabber-call.json", mime: "application/json", size }, who, 0)?
+    id
+}
+
+test "OPS-058 the numbers of a call come only with a problem, up to 256 KiB, and carry the number of the entry in their name" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let (rafi, eva) = (s.rafi.clone(), s.eva.clone())
+        let (fine, large, hers) = (numbers(mut s, rafi.user, 262_144)?, numbers(mut s, rafi.user, 262_145)?, numbers(mut s, eva.user, 9)?)
+        for (kind, file) in [(model.Feedback.Kind.Idea, fine), (.Problem, large), (.Problem, hers)] {
+            assert refuses(mut s, rafi, .Send { key: "no ${file.n}", kind, text: "It stutters", about: model.Feedback.About {}, details: .Some(file) })
+        }
+        let _ = does(mut s, rafi, .Send { key: "1", kind: .Problem, text: "It stutters", about: model.Feedback.About {}, details: .Some(fine) })?
+        let all = listed(mut s, false)?
+        assert all.len() == 1 && all[0].inside is .Some(i) && i.details is .Some(f) && f.id == fine && f.name == "gelabber-feedback-${all[0].id.n}.json"
+        // The person sees that they sent it, but not what operators see.
+        let .Contact(.Feedback(mine)) = does(mut s, rafi, .Mine { skip: 0 })? else { assert false }
+        assert mine.entries.len() == 1 && mine.entries[0].inside is .None
+    }
+}

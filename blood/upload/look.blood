@@ -4,6 +4,11 @@ namespace upload
 pub const PICTURE_SIDE_MOST: u64 = 16384
 pub const PICTURE_PIXELS_MOST: u64 = 67_000_000
 
+/// A longer text is a file like any other.
+priv const TEXT_MOST: u64 = 102_400
+priv const HEAD_LINES: u64 = 8
+priv const HEAD_LINE_MOST: u64 = 240
+
 /// Width and height are as shown, and zero for everything but pictures and films.
 @derive(Eq, Show)
 pub struct Look { mime: str, width: i64 = 0, height: i64 = 0, moves: bool = false, colour: Option<u32> = .None }
@@ -56,6 +61,20 @@ priv fn is_text(b: [u8]) -> bool {
     for x in b[0..end] { if x == 0 { return false } }
     for less in 0..4u64 { if end >= less && b[0..end - less].is_valid_utf8() { return true } }
     false
+}
+
+/// The first lines of a text that is short enough to be read in a message, and nothing of every other file.
+pub fn head(b: [u8], mime: str) -> str {
+    if mime != "text/plain" || b.len() > TEXT_MOST || !b.is_valid_utf8() { return "" }
+    let text = std.text.from_utf8_slice(b) catch { std.Malformed { .. } => return "" }
+    let out = ""
+    let all = text.split("\n")
+    for i in 0..std.num.min(all.len(), HEAD_LINES) {
+        if i > 0 { out.push("\n") }
+        let line = all[i].replace("\r", "")
+        out.push(line[0..line.floor_char_boundary(std.num.min(line.len(), HEAD_LINE_MOST))])
+    }
+    out.trim_end().clone()
 }
 
 priv fn no(why: model.File.Problem) -> model.Refusal { .File(why) }

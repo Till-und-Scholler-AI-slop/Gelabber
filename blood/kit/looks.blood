@@ -116,6 +116,9 @@ fn plain() -> Vec<Look> { [
     Look { name: "grow-label", is: Style { w: .Fill, text: .Label, ink: .Text } }
     Look { name: "slider-value", is: Style { text: .Label, ink: .Muted } }
     Look { name: "slider", is: Style { w: .Fill, h: .Px(24) } }
+    Look { name: "cutter", is: Style { w: .Fill, gap: 16, align: .Center } }
+    Look { name: "cutter-round", is: Style { radius: .Full, bg: .Field } }
+    Look { name: "cutter-frame", is: Style { radius: .Md, bg: .Field } }
     Look { name: "progress", is: Style { w: .Fill, h: .Px(4), radius: .Full, bg: .Field } }
     Look { name: "tabs-frame", is: Style { w: .Fill } }
     Look { name: "tabs", is: Style { row: true, w: .Fill, h: .Px(36), gap: 16 } }
@@ -183,6 +186,8 @@ fn plain() -> Vec<Look> { [
     Look { name: "notice-live-in", is: Style { bg: .TintLive, radius: .Md, ..NOTICE } }
     Look { name: "grow", is: Style { w: .Fill } }
     Look { name: "toast", is: TOAST }
+    Look { name: "drop-hint", is: Style { row: true, max_w: 420, pad: sides(20, 16), gap: 12, align: .Center, bg: .Raised, line: .Accent, radius: .Xl, shadow: 2, ink: .Text, pin: .Middle } }
+    Look { name: "drop-words", is: Style { text: .Body, strong: true } }
     Look { name: "toasts", is: Style { gap: 8, align: .Center, pin: .Bottom } }
     Look { name: "toast-bad", is: Style { bg: .TintDanger, ..TOAST } }
     Look { name: "set-group", is: Style { w: .Fill, gap: 12 } }

@@ -64,7 +64,6 @@ pub const GIVE_ROLE: lang.Text = lang.Text { de: "Rolle geben", en: "Give role" 
 pub const TAKE_OUT: lang.Text = lang.Text { de: "Entfernen", en: "Remove" }
 pub const CLEAR: lang.Text = lang.Text { de: "Auswahl aufheben", en: "Clear selection" }
 pub const OWNER: lang.Text = lang.Text { de: "Inhaber", en: "Owner" }
-pub const BOT: lang.Text = lang.Text { de: "Bot", en: "Bot" }
 
 pub fn joined(l: model.Language, date: str) -> str { match l { .German => "Beigetreten am $date", .English => "Joined $date" } }
 pub fn chosen(l: model.Language, n: u64) -> str { match l { .German => "$n ausgewählt", .English => "$n selected" } }

@@ -44,8 +44,8 @@ priv fn card(w: srv.live.World, id: model.Id<model.User>) -> model.Operator.Repl
     let .Some(account) = srv.accounts.seen_by_operator(w, id)? else { fail .Missing }
     let owns: Vec<model.Operator.Server> = []
     if w.servers_of(id).any({ s => s.owner == id }) {
-        let weighed = weights(w)?
-        for s in w.servers_of(id) { if s.owner == id && seen(w, s.id, weighed)? is .Some(x) { owns.push(x) } }
+        let sums = sums(w)?
+        for s in w.servers_of(id) { if s.owner == id && seen(w, s.id, sums)? is .Some(x) { owns.push(x) } }
     }
     .Account(model.Operator.AccountCard { account, owns, written: if w.people.contains(id) { srv.contact.written(w, id)? } else { [] } })
 }
@@ -118,6 +118,10 @@ pub fn tick(mut w: srv.live.World) needs { sql.Db, std.sys.Clock } fails { sql.E
     for id in over {
         w.block(id, .None)?
         record(mut w, SYSTEM, "servers.unblock", id.n, "")?
+    }
+    for id in srv.servers.delistings_over()? {
+        srv.servers.delist(id, .None)?
+        record(mut w, SYSTEM, "servers.relist", id.n, "")?
     }
     mail_reports(mut w)?
 }

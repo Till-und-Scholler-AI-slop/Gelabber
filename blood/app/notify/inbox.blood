@@ -13,6 +13,8 @@ pub struct Inbox {
     /// Only this server.
     only: Option<model.Id<model.Server>> = .None
     lines: Map<model.Id<model.Room>, Vec<model.Message>> = Map.new()
+    /// Rooms whose lines are on their way, or were refused.
+    asked: Vec<model.Id<model.Room>> = []
     mentions: Vec<model.Message> = []
     older: bool = false
     /// The mentions are on their way, or could not come.
@@ -75,11 +77,12 @@ fn load(mut s: Inbox, mut c: app.base.Core) {
     match s.tab {
         .Unread => {
             let need: Vec<model.Id<model.Room>> = []
-            for r in listed(c, .None) { if !s.lines.contains(r.id) { need.push(r.id) } }
+            for r in listed(c, .None) { if !s.lines.contains(r.id) && !s.asked.contains(r.id) { need.push(r.id) } }
             let i: u64 = 0
             while i < need.len() {
                 let end = std.num.min(i + PEEK_ROOMS, need.len())
                 c.ask(.Notify(.Peek { rooms: need.slice(i, end) }))
+                s.asked.append_cloned(need.slice(i, end))
                 i = end
             }
         }
@@ -102,11 +105,17 @@ fn ask_mentions(mut s: Inbox, mut c: app.base.Core) {
 fn is_open(c: app.base.Core) -> bool { c.side == .Some(.Inbox) }
 
 fn hear_inbox(mut s: Inbox, news: app.base.News, mut c: app.base.Core) {
+    note(mut s, news, mut c)
+    // Almost anything can put a room on the list: something new, a setting, or that the person scrolls away.
+    if is_open(c) && s.tab is .Unread { load(mut s, mut c) }
+}
+
+fn note(mut s: Inbox, news: app.base.News, mut c: app.base.Core) {
     match news {
-        .Went => { if is_open(c) && s.lines.is_empty() && s.mentions.is_empty() { load(mut s, mut c) } }
+        .Went => { if is_open(c) && s.tab is .Mentions && s.mentions.is_empty() { load(mut s, mut c) } }
         .Started => {
             s = Inbox { tab: s.tab }
-            if is_open(c) { load(mut s, mut c) }
+            if is_open(c) && s.tab is .Mentions { load(mut s, mut c) }
         }
         .Event(.Message(.New { message: m, .. })) => {
             if m.author == c.me { return }
@@ -116,12 +125,12 @@ fn hear_inbox(mut s: Inbox, news: app.base.News, mut c: app.base.Core) {
                 s.lines.insert(m.room, move old)
             }
             if !is_open(c) { return }
-            if s.tab is .Unread { load(mut s, mut c) } else if c.is_called(m) && !s.loading { let _ = try s.mentions.insert(0, m.clone()) }
+            if s.tab is .Mentions && c.is_called(m) && !s.loading { let _ = try s.mentions.insert(0, m.clone()) }
         }
         // The rest has moved. What stands there now is asked anew.
         .Event(.Notify(.Unread(u))) => {
             let _ = s.lines.remove(u.room)
-            if is_open(c) && s.tab is .Unread { load(mut s, mut c) }
+            s.asked.retain { r => r != u.room }
         }
         .Event(.Message(.Deleted { room, id })) => {
             s.mentions.retain { m => m.id != id }
@@ -132,6 +141,7 @@ fn hear_inbox(mut s: Inbox, news: app.base.News, mut c: app.base.Core) {
         }
         .Yes { command: .Notify(.Peek { rooms }), reply: .Notify(.Peeked { messages, people }) } => {
             for u in people { c.meet(u) }
+            s.asked.retain { r => !rooms.contains(r) }
             for r in rooms {
                 let mine: Vec<model.Message> = []
                 for m in messages { if m.room == r { mine.push(m.clone()) } }

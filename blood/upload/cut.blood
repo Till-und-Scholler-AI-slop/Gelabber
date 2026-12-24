@@ -1,0 +1,64 @@
+/// Pictures for profiles: a part of an upload in the size that is shown, or a small picture that moves.
+namespace upload
+
+/// How strongly a picture is packed when it has to become smaller, one try after the other.
+priv const QUALITIES: [u32; 4] = [90, 80, 65, 45]
+
+/// Without `cut` the picture has to be one that moves, and it stays as it is. Lists show its first frame, which is
+/// its one smaller version.
+pub fn cut(b: [u8], part: model.Profile.Part, cut: Option<model.Cut>) -> Taken fails { model.Refusal } {
+    let mime = mime_of(b)
+    let got: Option<Shot> = if mime.starts_with("image/") && mime != "image/avif" && mime != "image/heic" { try shot(b, mime) } else { .None }
+    let .Some(s) = got else { fail no(.NotWhatItSays) }
+    if s.w == 0 || s.h == 0 { fail no(.NotWhatItSays) }
+    if s.w > PICTURE_SIDE_MOST || s.h > PICTURE_SIDE_MOST || s.w * s.h > PICTURE_PIXELS_MOST { fail no(.TooManyPoints) }
+    let of = cut ?? return moving(b, mime, s)?
+    let made: Option<Taken> = try piece(b, mime, s, part, of)
+    made ?? fail no(.NotWhatItSays)
+}
+
+priv fn most_of(part: model.Profile.Part) -> (u32, u32, i64) {
+    match part {
+        .Face => (model.FACE_SIDE, model.FACE_SIDE, model.FACE_MOST)
+        .Banner => (model.BANNER_WIDTH, model.BANNER_HEIGHT, model.BANNER_MOST)
+    }
+}
+
+priv fn piece(b: [u8], mime: str, s: Shot, part: model.Profile.Part, wanted: model.Cut) -> Taken fails { image.Error } {
+    let whole = turned(image.decode(b, image.Caps { max_pixels: PICTURE_PIXELS_MOST })?, s.turn)
+    let of = wanted.within(part, whole.w.to_i64(), whole.h.to_i64())
+    let (mw, mh, most) = most_of(part)
+    let h = std.num.max(1i64, of.w * mh.to_i64() / mw.to_i64())
+    let small = window(whole, of.x.to_u64(), of.y.to_u64(), of.w.to_u64(), std.num.min(h, whole.h.to_i64() - of.y).to_u64())
+    if small.w > mw || small.h > mh { small = image.resize(small, mw, mh)? }
+    let profile = if mime == "image/jpeg" { profile_of(b) } else { [] }
+    let bytes: Vec<u8> = []
+    for q in QUALITIES {
+        bytes = encode(small, profile, q)?
+        if bytes.len().to_i64() <= most { break }
+    }
+    Taken { look: Look { mime: mime_of(bytes), width: small.w.to_i64(), height: small.h.to_i64(), colour: .Some(average(small)) }, bytes, small: [] }
+}
+
+priv fn window(p: image.Image, x: u64, y: u64, w: u64, h: u64) -> image.Image {
+    let out = std.bytes.Bytes.with_capacity(w * h * 4)
+    for row in y..y + h {
+        let at = (row * p.w.to_u64() + x) * 4
+        out.push_bytes(p.pixels.view_of()[at..at + w * 4])
+    }
+    image.Image { w: w.to_u32(), h: h.to_u32(), pixels: std.bytes.Bytes.into_vec(move out) }
+}
+
+priv fn moving(b: [u8], mime: str, s: Shot) -> Taken fails { model.Refusal } {
+    let fits = s.moves && s.w == s.h && s.w.to_i64() <= model.MOVING_SIDE_MOST && s.clean.len().to_i64() <= model.MOVING_MOST && frames(b, mime) <= model.MOVING_FRAMES_MOST
+    if !fits { fail no(.Moves) }
+    let still: Option<Taken> = try piece(b, mime, s, .Face, model.Cut { x: 0, y: 0, w: s.w.to_i64() })
+    let .Some(first) = still else { fail no(.NotWhatItSays) }
+    Taken { look: Look { mime: mime.clone(), width: s.w.to_i64(), height: s.h.to_i64(), moves: true, colour: first.look.colour }, bytes: s.clean.clone(), small: [first.bytes.clone()] }
+}
+
+/// More than enough for a picture that nobody can walk through.
+priv fn frames(b: [u8], mime: str) -> u64 {
+    let n: Option<u64> = try { if mime == "image/gif" { walk_gif(b)?.frames } else if mime == "image/webp" { webp_frames(b)? } else { std.u64.MAX } }
+    n ?? std.u64.MAX
+}

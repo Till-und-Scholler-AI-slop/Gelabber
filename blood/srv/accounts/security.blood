@@ -7,13 +7,6 @@ priv const FRESH_MS: i64 = 600_000
 pub fn handle(mut w: srv.live.World, who: srv.live.Actor, move cmd: model.Account.Command) -> srv.live.Answer needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, model.Refusal } {
     let a = account(who.user)? ?? fail .Missing
     match cmd {
-        .Rename { name } => {
-            model.Account.check_name(name)?
-            let me = model.User { name: name.trim(), ..w.people.get_cloned(who.user) ?? fail .Missing }
-            w.put_person(me)?
-            w.tell(.Near(who.user), .Account(.Changed(me)))
-            .Yes(.Done)
-        }
         .Speak { language } => {
             let _ = sql"UPDATE accounts SET language = ${language.code()} WHERE user = ${who.user}".exec()?
             .Yes(.Done)
@@ -113,6 +106,10 @@ pub fn handle(mut w: srv.live.World, who: srv.live.Actor, move cmd: model.Accoun
             if a.password.is_empty() && srv.live.plain_email(email) != a.email { fail .Bad { field: .Email, why: .Wrong } }
             leave(mut w, who, a, proof, .Some(keep_messages))?
         }
+        .Archive { parts } => {
+            ask_archive(mut w, who.user, parts)?
+            changed(mut w, who)
+        }
     }
 }
 
@@ -132,6 +129,7 @@ priv fn security(w: srv.live.World, who: srv.live.Actor, a: Holder) -> model.Acc
         devices: devices(w, who)?, grace_days: w.number(.GraceDays), mail: w.sends_mail()
         passkeys_on: passkey_host(w.settings) is .Some(_), passkeys: sql"SELECT id, name, made_ms, used_ms FROM passkeys WHERE user = ${who.user}".query_as<model.Account.Passkey>()?
         providers: offered(w), connected: connected(w, who.user)?, recent: is_recent(who)?
+        archive: archive_of(who.user)?, archive_most: w.archive_most().to_i64()
     }
 }
 

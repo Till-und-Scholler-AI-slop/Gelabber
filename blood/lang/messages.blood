@@ -2,6 +2,9 @@ namespace lang.messages
 
 pub const MESSAGES: lang.Text = lang.Text { de: "Nachrichten", en: "Messages" }
 pub const SEND: lang.Text = lang.Text { de: "Senden", en: "Send" }
+pub const SENDS_LATER: lang.Text = lang.Text { de: "Wird gesendet, sobald die Dateien hochgeladen sind", en: "Sends once the files are uploaded" }
+pub const TO_MESSAGE: lang.Text = lang.Text { de: "Zur Nachricht", en: "Go to message" }
+pub const DROP_CARDS: lang.Text = lang.Text { de: "Linkvorschau entfernen", en: "Remove link preview" }
 pub const ATTACH: lang.Text = lang.Text { de: "Datei anhängen", en: "Attach a file" }
 pub const REMOVE_FILE: lang.Text = lang.Text { de: "Datei entfernen", en: "Remove file" }
 pub const MORE: lang.Text = lang.Text { de: "Aktionen zur Nachricht", en: "Message actions" }
@@ -18,7 +21,6 @@ pub const WAITING: lang.Text = lang.Text { de: "Wartet auf die Verbindung", en: 
 pub const NOT_SENT: lang.Text = lang.Text { de: "Nicht gesendet", en: "Not sent" }
 pub const SEND_AGAIN: lang.Text = lang.Text { de: "Erneut senden", en: "Send again" }
 pub const NOT_LOADED: lang.Text = lang.Text { de: "Die Nachrichten wurden nicht geladen", en: "The messages did not load" }
-pub const DOWNLOAD: lang.Text = lang.Text { de: "Herunterladen", en: "Download" }
 pub const NOT_DOWNLOADED: lang.Text = lang.Text { de: "Die Datei wurde nicht heruntergeladen", en: "The file did not download" }
 pub const DISCARD: lang.Text = lang.Text { de: "Verwerfen", en: "Discard" }
 pub const SPOILER: lang.Text = lang.Text { de: "Spoiler anzeigen", en: "Show spoiler" }
@@ -34,10 +36,9 @@ pub fn to_newest(l: model.Language, new: i64) -> str {
 }
 pub const UPLOAD_FAILED: lang.Text = lang.Text { de: "Hochladen fehlgeschlagen", en: "Upload failed" }
 
-pub fn write_to(l: model.Language, room: str) -> str { match l { .German => "Nachricht an #$room", .English => "Message #$room" } }
+pub const MESSAGE: lang.Text = lang.Text { de: "Nachricht", en: "Message" }
+pub const START_VOICE: lang.Text = lang.Text { de: "Hier beginnt der Chat dieses Sprachkanals.", en: "This is the start of this voice channel’s chat." }
 pub fn start(l: model.Language, room: str) -> str { match l { .German => "Hier beginnt #$room.", .English => "This is the start of #$room." } }
-pub fn picture(l: model.Language, name: str) -> str { match l { .German => "Bild $name", .English => "Picture $name" } }
-pub fn uploading(l: model.Language, percent: i64) -> str { match l { .German => "Wird hochgeladen, $percent %", .English => "Uploading, $percent%" } }
 
 pub const REPLY: lang.Text = lang.Text { de: "Antworten", en: "Reply" }
 pub const REPLY_QUIET: lang.Text = lang.Text { de: "Antworten, ohne zu benachrichtigen", en: "Reply without notifying" }
@@ -82,6 +83,12 @@ pub const FORWARD: lang.Text = lang.Text { de: "Weiterleiten", en: "Forward" }
 pub const FORWARDED: lang.Text = lang.Text { de: "Weitergeleitet", en: "Forwarded" }
 pub const FORWARDED_DONE: lang.Text = lang.Text { de: "Weitergeleitet.", en: "Forwarded." }
 pub const FORWARD_TITLE: lang.Text = lang.Text { de: "Nachricht weiterleiten", en: "Forward message" }
+pub const SHARE_TO: lang.Text = lang.Text { de: "Teilen in …", en: "Share to…" }
+pub const SHARE_FILES: lang.Text = lang.Text { de: "Geteilte Dateien", en: "Shared files" }
+pub const SHARE_HINT: lang.Text = lang.Text { de: "Du siehst die Nachricht noch einmal, bevor du sie sendest.", en: "You’ll see the message once more before you send it." }
+pub const SHARE_NOWHERE: lang.Text = lang.Text { de: "Es gibt keine Unterhaltung, in die du das senden kannst.", en: "There is no conversation you can send this to." }
+pub const SHARE_FAILED: lang.Text = lang.Text { de: "Das Geteilte konnte nicht übernommen werden. Vielleicht hat dein Gerät nicht genug Speicherplatz.", en: "What you shared could not be taken over. Your device may be out of storage space." }
+pub const SHARE_GONE: lang.Text = lang.Text { de: "Es liegt nichts Geteiltes mehr bereit. Teile es noch einmal.", en: "There is nothing shared here any more. Share it again." }
 pub const FIND_PLACE: lang.Text = lang.Text { de: "Unterhaltung suchen", en: "Find a conversation" }
 pub const PLACES: lang.Text = lang.Text { de: "Unterhaltungen, höchstens fünf", en: "Conversations, five at most" }
 pub const COMMENT: lang.Text = lang.Text { de: "Kommentar (freiwillig)", en: "Comment (optional)" }
@@ -158,30 +165,6 @@ fn people(l: model.Language, names: Vec<str>, count: i64) -> str {
 pub fn writing(l: model.Language, names: Vec<str>) -> str {
     let who = people(l, names.slice(0, std.num.min(names.len(), 2)), names.len().to_i64())
     match l { .German => if names.len() == 1 { "$who schreibt …" } else { "$who schreiben …" }, .English => if names.len() == 1 { "$who is typing…" } else { "$who are typing…" } }
-}
-
-/// What the app says about something that happened. `by` is who added somebody.
-pub fn line(l: model.Language, what: model.Message.Line, who: str, by: str) -> str {
-    match l {
-        .German => match what {
-            .Joined => "$who ist jetzt dabei."
-            .Call { lasted_ms: .Some(ms) } => "Anruf von $who, ${lang.lasted(l, ms)}"
-            .Call { lasted_ms: .None } => "Verpasster Anruf von $who"
-            .PollEnded { question, .. } => "Die Umfrage „$question“ ist beendet."
-            .GroupNamed { name } => "$who hat die Gruppe „$name“ genannt."
-            .GroupAdded { .. } => "$by hat $who hinzugefügt."
-            .GroupLeft => "$who hat die Gruppe verlassen."
-        }
-        .English => match what {
-            .Joined => "$who has joined."
-            .Call { lasted_ms: .Some(ms) } => "Call from $who, ${lang.lasted(l, ms)}"
-            .Call { lasted_ms: .None } => "Missed call from $who"
-            .PollEnded { question, .. } => "The poll “$question” has ended."
-            .GroupNamed { name } => "$who named the group “$name”."
-            .GroupAdded { .. } => "$by added $who."
-            .GroupLeft => "$who left the group."
-        }
-    }
 }
 
 pub fn not_in_it(l: model.Language, old: str) -> str { match l { .German => "„$old“ steht nicht in deiner letzten Nachricht.", .English => "“$old” is not in your last message." } }

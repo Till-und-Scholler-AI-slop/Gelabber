@@ -1,0 +1,39 @@
+/// The whole system in one process: the real server, several real clients on a simulated network,
+/// clock and disk, and people who use whatever their screens offer. A seed decides everything.
+/// `town.blood` runs it, `truth.blood` says what must always hold.
+Package {
+    name: "sim"
+    ffi: Ffi {}
+    deps: [
+        Dep { name: "model", caps: [.Clock] }
+        Dep { name: "lang", caps: [.Clock] }
+        Dep { name: "view" }
+        Dep { name: "kit", caps: [.Clock] }
+        Dep { name: "rights", caps: [.Clock] }
+        Dep { name: "store", caps: [.Clock, .Fs, .Stdio] }
+        Dep { name: "jobs", caps: [.Clock, .Fs] }
+        Dep { name: "srv.live", caps: [.Clock, .Fs, .Stdio] }
+        Dep { name: "srv.app", caps: [.Clock, .Fs, .Stdio] }
+        Dep { name: "edge", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
+        Dep { name: "edge.client", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "app.base", caps: [.Clock] }
+        Dep { name: "app.accounts", caps: [.Clock] }
+        Dep { name: "app.files", caps: [.Clock] }
+        Dep { name: "app.messages", caps: [.Clock] }
+        Dep { name: "app.moderation", caps: [.Clock] }
+        Dep { name: "app.search", caps: [.Clock] }
+        Dep { name: "app.shell", caps: [.Clock] }
+        Dep { name: "call", allow_ffi: true, caps: [.Clock] }
+        Dep { name: "quic", allow_ffi: true, caps: [.Net, .Clock] }
+        Dep { name: "opus", allow_ffi: true }
+        Dep { name: "media.wire", caps: [.Clock] }
+        Dep { name: "media.host" }
+        Dep { name: "media.client", allow_ffi: true, caps: [.Net, .Clock] }
+        Dep { name: "media.edge", allow_ffi: true, caps: [.Net, .Clock, .Random, .Scheduler] }
+        Dep { name: "media.sim", allow_ffi: true, caps: [.Net, .Clock, .Random, .Scheduler] }
+        Dep { name: "media.line", allow_ffi: true, caps: [.Net, .Clock] }
+        Dep { name: "host.call", allow_ffi: true, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "sql", source: .Blood, caps: [.Clock] }
+        Dep { name: "sql.sqlite", source: .Blood, caps: [.Clock, .Fs, .Stdio] }
+    ]
+}

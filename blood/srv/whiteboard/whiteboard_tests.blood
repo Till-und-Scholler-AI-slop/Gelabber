@@ -1,0 +1,187 @@
+namespace srv.whiteboard
+
+priv fn open() -> srv.live.Stage needs { sql.Db, sql.sqlite.Sqlite, std.sys.Clock, std.sys.Random } fails { sql.Error, store.Mismatch, model.Refusal } { srv.live.Stage.open([tables()])? }
+
+priv fn ask(mut s: srv.live.Stage, who: srv.live.Actor, c: model.Drawing.Command) -> model.Reply needs { sql.Db, std.sys.Clock } fails { model.Refusal } {
+    s.world.asked_on(who.user.n.to_u64())
+    let a = s.world.act<srv.live.Answer>(.None) { mut w => handle(mut w, who, c.clone())? } catch {
+        sql.Error.Connection | sql.Error.Busy | sql.Error.Timeout | sql.Error.UniqueViolation | sql.Error.ForeignKeyViolation | sql.Error.Constraint
+        | sql.Error.Syntax { .. } | sql.Error.NotFound | sql.Error.Decode | sql.Error.Transaction | sql.Error.MigrationMismatch { .. }
+        | sql.Error.Usage | sql.Error.Internal => fail model.Refusal.Broken
+        no => fail no
+    }
+    let .Yes(r) = a else { fail .Broken }
+    r.clone()
+}
+
+priv fn draw_it(mut s: srv.live.Stage, who: srv.live.Actor, key: str, shape: model.Drawing.Shape) -> model.Id<model.Drawing> needs { sql.Db, std.sys.Clock } fails { model.Refusal } {
+    let .Drawing(.Drawn(id)) = ask(mut s, who, .Draw { key: key.clone(), server: s.server, shape: shape.clone() })? else { fail .Broken }
+    id
+}
+
+/// What somebody sees who opens the board.
+priv fn board(mut s: srv.live.Stage, who: srv.live.Actor) -> Vec<model.Drawing> needs { sql.Db, std.sys.Clock } fails { model.Refusal } {
+    let out: Vec<model.Drawing> = []
+    let after: Option<model.Id<model.Drawing>> = .None
+    loop {
+        let .Drawing(.Page { drawings, more }) = ask(mut s, who, .Open { server: s.server, after })? else { fail .Broken }
+        out.append_cloned(drawings)
+        if !more { return out }
+        after = .Some(out[out.len() - 1].id)
+    }
+}
+
+/// Ids that no command of a test makes.
+priv const FILLER: i64 = 1_000_000
+
+priv fn stroke() -> model.Drawing.Shape { .Stroke { colour: .Red, size: .Medium, points: [0, 0, 10, 10] } }
+priv fn note(text: str) -> model.Drawing.Shape { .Note { colour: .Amber, x: 40, y: -20, text: text.clone() } }
+priv fn later(ms: i64) needs { std.sys.Clock.TestControl } { std.sys.Clock.Test.advance(std.time.nanos((ms * 1_000_000).to_u64())) }
+
+test "VOX-224 members share one board that stays, and nobody else knows of it" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = open()?
+        let (till, rafi, eva) = (s.till.clone(), s.rafi.clone(), s.eva.clone())
+        let a = draw_it(mut s, till, "a", stroke())?
+        let b = draw_it(mut s, rafi, "b", note(" Hallo\r\nihr \n"))?
+        assert board(mut s, rafi)? == [model.Drawing { id: a, by: till.user, shape: stroke() }, model.Drawing { id: b, by: rafi.user, shape: note("Hallo\nihr") }]
+        assert (try board(mut s, eva)) is .Err(.Missing)
+        assert (try draw_it(mut s, eva, "c", stroke())) is .Err(.Missing)
+        // The answer got lost, so the client sends the same command again.
+        assert draw_it(mut s, till, "a", stroke())? == a
+        assert board(mut s, till)?.len() == 2
+    }
+}
+
+@derive(sql.Row)
+priv struct Who { by: model.Id<model.User> }
+
+test "VOX-233 only connections that have the board open hear of it, and pointers are never repeated" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = open()?
+        let (till, rafi) = (s.till.clone(), s.rafi.clone())
+        let server = s.server
+        let _ = draw_it(mut s, till, "a", stroke())?
+        assert s.heard(rafi)?.is_empty()
+        let _ = board(mut s, rafi)?
+        let id = draw_it(mut s, till, "b", stroke())?
+        assert s.heard(rafi)? == [model.Event.Drawing(.Put { server, drawings: [model.Drawing { id, by: till.user, shape: stroke() }] })]
+        let at: Option<model.Drawing.Spot> = .Some(model.Drawing.Spot { x: 3, y: -4 })
+        for _ in 0..25 { let _ = ask(mut s, till, .Point { server, at })? }
+        let told = s.heard(rafi)?
+        assert told.len() == 10 && told[0] == model.Event.Drawing(.Pointed { server, user: till.user, at })
+        let _ = ask(mut s, till, .Point { server, at: .Some(model.Drawing.Spot { x: model.EDGE + 1, y: 0 }) })?
+        assert s.heard(rafi)?.is_empty()
+        // Who chose to be invisible has no pointer.
+        s.world.put_manners(till.user, srv.live.Manners { mode: .Invisible, ..s.world.manners_of(till.user) })?
+        later(1_000)
+        let _ = ask(mut s, till, .Point { server, at })?
+        assert !s.heard(rafi)?.any({ e => e is .Drawing(_) })
+        s.world.put_manners(till.user, srv.live.Manners { mode: .Automatic, ..s.world.manners_of(till.user) })?
+        // Leaving the board takes the pointer away, however fast it moved before.
+        let _ = ask(mut s, till, .Close { server })?
+        assert s.heard(rafi)? == [model.Event.Drawing(.Pointed { server, user: till.user, at: .None })]
+        let _ = ask(mut s, rafi, .Close { server })?
+        let _ = draw_it(mut s, till, "c", stroke())?
+        assert s.heard(rafi)?.is_empty()
+    }
+}
+
+test "a member changes and erases only their own, a manager erases everybody's" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = open()?
+        let (till, rafi) = (s.till.clone(), s.rafi.clone())
+        let server = s.server
+        let mine = draw_it(mut s, rafi, "a", note("eins"))?
+        let theirs = draw_it(mut s, till, "b", note("zwei"))?
+        let line = draw_it(mut s, rafi, "c", stroke())?
+        let _ = ask(mut s, rafi, .Change { id: mine, shape: note("drei") })?
+        assert board(mut s, rafi)?[0].shape == note("drei")
+        assert (try ask(mut s, rafi, .Change { id: theirs, shape: note("x") })) is .Err(.Forbidden)
+        assert (try ask(mut s, till, .Change { id: mine, shape: note("x") })) is .Err(.Forbidden)
+        assert (try ask(mut s, rafi, .Change { id: line, shape: note("x") })) is .Err(.Bad { .. })
+        // All or nothing.
+        assert (try ask(mut s, rafi, .Erase { server, ids: [mine, theirs] })) is .Err(.Forbidden)
+        assert board(mut s, rafi)?.len() == 3
+        let _ = ask(mut s, rafi, .Erase { server, ids: [mine, line] })?
+        let _ = ask(mut s, rafi, .Erase { server, ids: [mine] })?
+        let _ = ask(mut s, rafi, .Back { server, ids: [line, mine] })?
+        // Back in its old place.
+        assert board(mut s, rafi)?.map({ d => d.id }) == [mine, theirs, line]
+        let _ = ask(mut s, till, .Erase { server, ids: [mine] })?
+        assert (try ask(mut s, rafi, .Back { server, ids: [mine] })) is .Err(.Missing)
+        let _ = ask(mut s, rafi, .Erase { server, ids: [line] })?
+        later(model.ERASED_KEPT_MS + 1)
+        tick()?
+        assert (try ask(mut s, rafi, .Back { server, ids: [line] })) is .Err(.Missing)
+        assert board(mut s, rafi)?.map({ d => d.id }) == [theirs]
+    }
+}
+
+test "VOX-235 clearing the board takes the right to manage the server" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = open()?
+        let (till, rafi) = (s.till.clone(), s.rafi.clone())
+        let server = s.server
+        let id = draw_it(mut s, rafi, "a", stroke())?
+        assert (try ask(mut s, rafi, .Clear { server })) is .Err(.Denied(.Lacks(.ManageServer)))
+        let _ = board(mut s, rafi)?
+        let _ = ask(mut s, till, .Clear { server })?
+        assert s.heard(rafi)? == [model.Event.Drawing(.Cleared { server })]
+        assert sql"SELECT by FROM server_log WHERE server = $server".query_as<Who>()?.len() == 1
+        assert board(mut s, rafi)?.is_empty()
+        assert (try ask(mut s, rafi, .Back { server, ids: [id] })) is .Err(.Missing)
+    }
+}
+
+test "VOX-236 who may not write sees the board and hears why they cannot draw" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = open()?
+        let rafi = s.rafi.clone()
+        let server = s.server
+        let mine = draw_it(mut s, rafi, "a", stroke())?
+        let until_ms = srv.live.now_ms() + 60_000
+        s.world.act<()>(.None) { mut w => w.put_timeout(server, rafi.user, until_ms)? }?
+        assert board(mut s, rafi)?.len() == 1
+        assert (try draw_it(mut s, rafi, "b", stroke())) == Result.Err(model.Refusal.Denied(.TimedOut { until_ms }))
+        assert (try ask(mut s, rafi, .Erase { server, ids: [mine] })) == Result.Err(model.Refusal.Denied(.TimedOut { until_ms }))
+    }
+}
+
+test "VOX-237 a board, a stroke, a note and a minute hold only so much" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = open()?
+        let (till, rafi) = (s.till.clone(), s.rafi.clone())
+        let server = s.server
+        let long: Vec<i32> = []
+        for i in 0..2_000 { long.push(0) }
+        let _ = draw_it(mut s, rafi, "a", .Stroke { colour: .Text, size: .Thin, points: long.clone() })?
+        long.push(0)
+        long.push(0)
+        let wrong: Vec<model.Drawing.Shape> = [
+            .Stroke { colour: .Text, size: .Thin, points: long }, .Stroke { colour: .Text, size: .Thin, points: [] }, .Stroke { colour: .Text, size: .Thin, points: [1] }
+            .Stroke { colour: .Text, size: .Thin, points: [0, 100_001] }, .Rectangle { colour: .Text, size: .Thin, x: 0, y: 0, w: 0, h: 5 }
+            .Rectangle { colour: .Text, size: .Thin, x: 99_999, y: 0, w: 2, h: 5 }, .Arrow { colour: .Text, size: .Thin, x: 0, y: 0, to_x: -100_001, to_y: 0 }
+            .Note { colour: .Text, x: 100_001, y: 0, text: "x" }
+        ]
+        for x in wrong { assert (try draw_it(mut s, rafi, "b", x)) == Result.Err(model.Refusal.Bad { field: .Drawing, why: .Wrong }) }
+        assert (try draw_it(mut s, rafi, "b", note("ä".repeat(501)))) == Result.Err(model.Refusal.Bad { field: .Sticky, why: .Long })
+        assert (try draw_it(mut s, rafi, "b", note(" \n"))) == Result.Err(model.Refusal.Bad { field: .Sticky, why: .Empty })
+        let _ = draw_it(mut s, rafi, "b", note("ä".repeat(500)))?
+        sql.tx_write<()> { mut tx =>
+            for i in 2..model.DRAWINGS_MOST { let _ = tx.exec(sql"INSERT INTO drawings(id, server, by, shape, size) VALUES(${FILLER + i}, $server, ${till.user}, ${std.json.encode(stroke())}, 60)")? }
+        }?
+        assert board(mut s, rafi)?.len().to_i64() == model.DRAWINGS_MOST
+        assert (try draw_it(mut s, rafi, "c", stroke())) is .Err(.BoardFull)
+        // Making room still works.
+        let _ = ask(mut s, till, .Erase { server, ids: [model.Id<model.Drawing> { n: FILLER + 2 }] })?
+        let id = draw_it(mut s, rafi, "c", stroke())?
+        later(srv.live.MINUTE_MS)
+        for i in 0..300 {
+            let _ = ask(mut s, rafi, .Erase { server, ids: [id] })?
+            let _ = ask(mut s, rafi, .Back { server, ids: [id] })?
+        }
+        assert (try ask(mut s, rafi, .Erase { server, ids: [id] })) is .Err(.TooOften { .. })
+        let _ = ask(mut s, till, .Erase { server, ids: [id] })?
+    }
+}

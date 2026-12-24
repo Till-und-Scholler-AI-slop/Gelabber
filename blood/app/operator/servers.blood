@@ -9,15 +9,19 @@ fn server_line(o: model.Operator.Server, section: str, c: app.base.Core, mut b: 
     b.enter(view.Node { kind: .Button, look: "op-line", label: "${o.name}, ${lang.operator.owned_by(c.language, o.owner.name)}${if state is .Some(t) { ", ${c.t(t)}" } else { "" }}", on: [on] })
     kit.avatar(mut b, o.name, o.server.n, 32)
     let much = "${lang.operator.members(c.language, o.members)} · ${lang.size(c.language, o.bytes)}"
+    let listed = c.t(lang.operator.which_servers(.Listed))
     b.el(.Col, "op-names") { mut b =>
         b.words(.Para, "op-title", o.name)
         b.words(.Para, "op-under", lang.operator.owned_by(c.language, "${o.owner.name} (@${o.owner.username})"))
-        if c.shape is .Phone { b.words(.Para, "op-under", much) }
+        if c.shape is .Phone {
+            b.words(.Para, "op-under", much)
+            if o.listed { b.words(.Para, "op-under", listed) }
+        }
     }
     b.el(.Col, "op-side") { mut b =>
         if state is .Some(t) { b.words(.Para, "op-bad", c.t(t)) }
         if o.reports > 0 { b.words(.Para, "op-bad", lang.operator.open_reports(c.language, o.reports)) }
-        if !(c.shape is .Phone) { b.words(.Para, "op-under", much) }
+        if !(c.shape is .Phone) { b.words(.Para, "op-under", if o.listed { "$much · $listed" } else { much }) }
     }
     b.leave()
     b.leave()
