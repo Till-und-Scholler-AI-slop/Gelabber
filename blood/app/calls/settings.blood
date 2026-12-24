@@ -5,7 +5,7 @@ const RESET_ASK: u64 = 0xca11_0201
 
 pub fn sections(c: app.base.Core, of: app.base.Area) -> Vec<app.base.Section> {
     if !(of is .You) { return [] }
-    [app.base.Section {
+    [video_section(), app.base.Section {
         key: AUDIO.clone(), title: lang.sound.AUDIO, icon: "mic", group: lang.settings.GROUP_APP, rank: 240
         holds: [
             lang.sound.MICROPHONE, lang.sound.GAIN, lang.sound.SEND, lang.sound.BY_KEY, lang.sound.RELEASE, lang.sound.GATE, lang.sound.FILTER, lang.sound.ECHO, lang.sound.EVEN
@@ -14,7 +14,11 @@ pub fn sections(c: app.base.Core, of: app.base.Area) -> Vec<app.base.Section> {
     }]
 }
 
-pub fn draw_section(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
+pub fn draw_section(s: State, c: app.base.Core, key: str, mut b: view.Build<Msg>) {
+    if key == VIDEO {
+        draw_video(s, c, mut b)
+        return
+    }
     let v = c.calls.setup.settings
     kit.group(mut b, kit.Group { title: c.t(lang.sound.INPUT), here: true, saved: c.is_done(INPUT) }) { mut b =>
         device(c, .Microphone, false, mut b)

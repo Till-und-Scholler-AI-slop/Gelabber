@@ -1,0 +1,49 @@
+/// Lives in the server on the screen, for somebody who reads elsewhere: who is live where, and the way there.
+namespace app.calls
+
+/// A channel in which somebody is live.
+struct Airing { room: model.Room, people: Vec<model.Id<model.User>> }
+
+fn airing(c: app.base.Core) -> Vec<Airing> {
+    let .Some(server) = c.server else { return [] }
+    let out: Vec<Airing> = []
+    for r in c.rooms_of(server, .Voice) {
+        // Whoever is there already sees it.
+        if c.room == .Some(r.id) { continue }
+        // We ourselves come first.
+        let people: Vec<model.Id<model.User>> = [p.user for p in c.present(r.id) if p.state.live && p.user == c.me]
+        for p in c.present(r.id) { if p.state.live && p.user != c.me { people.push(p.user) } }
+        if !people.is_empty() { out.push(Airing { room: r.clone(), people: move people }) }
+    }
+    out
+}
+
+/// What leads to a Live: `.None` when there is nothing to do, because it is on the screen or may not be seen.
+fn way(c: app.base.Core, x: Airing) -> Option<lang.Text> {
+    let there = c.room == .Some(x.room.id)
+    let own = x.people.contains(c.me)
+    if c.calls.place() == .Some(x.room.id) || own && x.people.len() == 1 { return if there { .None } else { .Some(if own { lang.pictures.TO_OWN } else { lang.pictures.TO_ROOM }) } }
+    if gate(c, x.room).is_some() { return .None }
+    if c.calls.place().is_none() { return .Some(lang.pictures.WATCH) }
+    if there { .None } else { .Some(lang.pictures.TO_ROOM) }
+}
+
+/// In the header of a conversation, and on a phone as a strip below it.
+pub fn draw_airing(c: app.base.Core, mut b: view.Build<Msg>) {
+    let all = airing(c)
+    if all.is_empty() { return }
+    let first = all[0].clone()
+    let words = lang.pictures.is_live(c.language, [if u == c.me { "" } else { c.person(u) } for u in first.people], first.room.name)
+    b.enter(view.Node { kind: .Section, look: if c.shape is .Phone { "airing-strip" } else { "airing" }, label: c.t(lang.pictures.AIRING), key: 41 })
+    kit.live(mut b)
+    b.words(.Para, "airing-words", words)
+    if all.len() > 1 { b.words(.Para, "airing-more", "+${all.len() - 1}") }
+    if way(c, first) is .Some(w) { kit.button(mut b, kit.Button { label: c.t(w), small: true }, Msg.Scene(.WatchIn(first.room.id))) }
+    b.leave()
+}
+
+/// The way to somebody's Live, at the person themselves.
+fn watch_button(c: app.base.Core, room: model.Room, p: app.base.Present, mut b: view.Build<Msg>) {
+    if !p.state.live || p.user == c.me { return }
+    if way(c, Airing { room: room.clone(), people: [p.user] }) is .Some(w) { kit.button(mut b, kit.Button { label: c.t(w), icon: "eye", small: true, wide: true }, Msg.Scene(.WatchIn(room.id))) }
+}

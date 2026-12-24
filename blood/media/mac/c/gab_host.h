@@ -40,6 +40,8 @@ uint64_t gab_frame_native(uint32_t id);   /* CVPixelBufferRef, borrowed: valid u
 int32_t  gab_frame_drop(uint32_t id);
 uint32_t gab_frame_share(uint32_t id);    /* another handle to the same picture, 0 when there is none */
 int32_t  gab_frame_read(uint32_t id, uint32_t mirrored, uint8_t *bgra, size_t n);
+/* Fills a BGRA picture from rows without a gap. */
+int32_t gab_frame_write(uint32_t id, const uint8_t *in, size_t n);
 enum { GAB_ASK_MICROPHONE = 0, GAB_ASK_CAMERA = 1, GAB_ASK_SCREEN = 2 };
 int32_t  gab_ask_for(uint32_t what);      /* 1 while the system waits for the person's answer */
 uint32_t gab_frames_alive(void);
