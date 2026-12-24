@@ -2,19 +2,19 @@
 /// engine and the fake machine; every packet, loss, delay and timer follows from the seed.
 Package {
     name: "media.sim"
-    caps: [.Net, .Clock, .Random, .Scheduler]
+    caps: [.Net, .Clock, .Random, .Scheduler, .Fs]
     ffi: Ffi {}
     deps: [
         Dep { name: "model", caps: [.Clock] }
         Dep { name: "media.wire", caps: [.Clock] }
         Dep { name: "media.host" }
-        Dep { name: "media.line", allow_ffi: true, caps: [.Net, .Clock] }
-        Dep { name: "media.edge", allow_ffi: true, caps: [.Net, .Clock, .Random, .Scheduler] }
-        Dep { name: "media.client", allow_ffi: true, caps: [.Net, .Clock] }
+        Dep { name: "media.line", allow_ffi: true, caps: [.Net, .Clock, .Fs] }
+        Dep { name: "media.edge", allow_ffi: true, caps: [.Net, .Clock, .Random, .Scheduler, .Fs] }
+        Dep { name: "media.client", allow_ffi: true, caps: [.Net, .Clock, .Fs] }
         Dep { name: "call", allow_ffi: true, caps: [.Clock] }
         Dep { name: "dsp" }
         Dep { name: "opus", allow_ffi: true }
-        Dep { name: "quic", allow_ffi: true, caps: [.Net, .Clock] }
-        Dep { name: "h3", allow_ffi: true, caps: [.Net, .Clock] }
+        Dep { name: "quic", allow_ffi: true, caps: [.Net, .Clock, .Fs] }
+        Dep { name: "h3", allow_ffi: true, caps: [.Net, .Clock, .Fs] }
     ]
 }

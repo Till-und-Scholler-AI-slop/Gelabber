@@ -116,3 +116,127 @@ test "SRV-026 the owner of a blocked server can only delete it" {
     p.press("Server löschen")
     assert !p.says("Dieser Server ist gesperrt") && !p.app.s.core.servers.any({ x => x.id == sofa })
 }
+
+test "SRV-005 the servers of a person stand in their own order and folders, and a new one comes last" {
+    let s = sample()
+    s.sort()
+    let (mira, rafi) = (s.mira, s.rafi)
+    let p = Play.start(move s.fake, begin_wide())
+    assert [x.name.clone() for x in p.app.s.core.servers] == ["Sofa", "Chor", "Garten", "Werkstatt"]
+    let ids = [x.id for x in p.app.s.core.servers]
+    // On another device.
+    p.fake.tell(.Server(.Arranged(model.Rail {}.fitted([ids[3], ids[1], ids[2], ids[0]]).grouped("Vereine", [ids[1], ids[2]]))))
+    p.settle()
+    assert [x.name.clone() for x in p.app.s.core.servers] == ["Werkstatt", "Chor", "Garten", "Sofa"]
+    let yard = p.fake.add_server("Hof", [mira])
+    p.fake.join(rafi, yard)
+    p.settle()
+    assert p.app.s.core.servers[4].name == "Hof" && p.has("Hof")
+}
+
+test "SRV-006 an open server shows its categories, channels, members, rules and welcome text, and one that is not ours is not found" {
+    let s = sample()
+    s.furnish()
+    s.fake.me = .Some(s.mira)
+    let stranger = s.fake.add_server("Fremde", [s.till])
+    for x in mut s.fake.servers {
+        if x.id != s.sofa { continue }
+        x.welcome = "Schön, dass du da bist."
+        x.rules = "Seid nett."
+    }
+    let p = Play.start(move s.fake, app.base.Begin { path: "/s/${s.sofa.n}/overview", ..begin_wide() })
+    assert p.says("Schön, dass du da bist.") && p.has("Regeln") && p.says("5 Mitglieder")
+    // Also a category without a channel. What is closed to her the server does not send.
+    for x in ["allgemein", "pläne", "Wohnzimmer", "garten", "Werkstatt"] { assert p.has(x) }
+    assert p.says("Projekte") && p.says("Archiv")
+    let gone = Play.start(std.mem.replace(mut p.fake, app.fake.Fake.new(NOW)), app.base.Begin { path: "/s/${stranger.n}/overview", ..begin_wide() })
+    assert !gone.says("Fremde") && gone.says("Das gibt es nicht mehr, oder du darfst es nicht sehen.")
+}
+
+test "SRV-014 the line about somebody who joined stands in its channel and calls nobody" {
+    let s = sample()
+    let (mira, plans, general) = (s.mira, s.plans, s.general)
+    let p = Play.start(move s.fake, begin_telling())
+    p.press("allgemein")
+    let id = model.Id<model.Message> { n: p.fake.id() }
+    let _ = p.fake.put(model.Message { id, room: plans, author: mira, text: "", made_ms: p.fake.now_ms, line: .Some(.Joined) }, "")
+    p.settle()
+    assert p.app.s.core.room == .Some(general) && !p.says("Mira Lang ist jetzt dabei.") && chimes(p) == 0
+    p.tell(.Front { front: false })
+    let next = model.Id<model.Message> { n: p.fake.id() }
+    let _ = p.fake.put(model.Message { id: next, room: plans, author: mira, text: "", made_ms: p.fake.now_ms, line: .Some(.Joined) }, "")
+    p.wait(2000)
+    assert banners(p).is_empty()
+    p.tell(.Front { front: true })
+    p.tell(.Went { path: "/s/${s.sofa.n}/c/${plans.n}" })
+    assert p.says("Mira Lang ist jetzt dabei.")
+}
+
+test "SRV-028 what others change about a server is on the screen without loading" {
+    let s = sample()
+    let (sofa, plans, till) = (s.sofa, s.plans, s.till)
+    let p = Play.start(move s.fake, begin_wide())
+    let .Some(server) = p.app.s.core.server_at(sofa) else { assert false }
+    p.fake.tell(.Server(.Changed(model.Server { name: "Neues Sofa", ..server.clone() })))
+    let .Some(room) = p.app.s.core.room_at(plans) else { assert false }
+    p.fake.tell(.Server(.Room(model.Room { name: "termine", ..room.clone() })))
+    let more = model.Id<model.Room> { n: p.fake.id() }
+    p.fake.tell(.Server(.Room(model.Room { id: more, name: "neuer-kanal", ..room.clone() })))
+    p.fake.tell(.Server(.Gone { server: sofa, user: till }))
+    p.settle()
+    assert p.has("Neues Sofa") && p.has("termine") && !p.has("pläne") && p.has("neuer-kanal") && p.says("4 Mitglieder")
+    p.fake.tell(.Server(.RoomGone(more)))
+    p.settle()
+    assert !p.has("neuer-kanal")
+    // The buttons of a right go with it.
+    p.fake.tell(.Server(.Changed(model.Server { owner: s.mira, ..server.clone() })))
+    p.settle()
+    p.press("Servermenü")
+    assert !p.has("Kategorie erstellen")
+}
+
+test "the menu of a server has what this person may do there, and joins are paused and opened from it" {
+    let s = sample()
+    s.queue()
+    let till = s.till
+    for x in mut s.fake.servers { if x.id == s.sofa { x.rules = "Seid nett." } }
+    let p = Play.start(move s.fake, begin_wide())
+    p.press("Servermenü")
+    for x in ["Ohne stumme Kanäle", "Leute einladen", "Kategorie erstellen", "Beitrittsanfragen (3)", "Regeln", "Servereinstellungen"] { assert p.has(x) }
+    // The owner cannot leave.
+    assert !p.has("Server verlassen")
+    p.press("Beitritte pausieren …")
+    p.press("Beitritte pausieren")
+    assert p.fake.boards[0].safety.is_paused(p.fake.now_ms)
+    p.press("Servermenü")
+    p.press("Beitritte wieder öffnen")
+    assert !p.fake.boards[0].safety.is_paused(p.fake.now_ms)
+    p.fake.me = .Some(till)
+    let other = Play.start(std.mem.replace(mut p.fake, app.fake.Fake.new(NOW)), begin_wide())
+    other.press("Servermenü")
+    for x in ["Beitritte pausieren …", "Kategorie erstellen", "Beitrittsanfragen (3)"] { assert !other.has(x) }
+    assert other.has("Server verlassen") && other.has("Regeln") && other.has("Servereinstellungen")
+}
+
+test "APP-074 the menu of a channel links, pins and mutes it, and for managers edits, copies, moves and deletes it" {
+    let s = sample()
+    s.furnish()
+    let till = s.till
+    let p = Play.start(move s.fake, begin_wide())
+    let everybody = ["Link zum Kanal kopieren", "Oben anheften"]
+    let managers = ["Kanal bearbeiten", "Kanal duplizieren", "Verschieben nach …", "Kanal löschen"]
+    // By a right click, a long press or Shift+F10, which are one event, and from "…".
+    for from_button in [false, true] {
+        if from_button { p.press("Menü von pläne") } else { p.menu_on("pläne") }
+        for x in everybody { assert p.has(x) }
+        for x in managers { assert p.has(x) }
+        p.press_away()
+    }
+    p.menu_on("Wohnzimmer")
+    assert p.has("Beitreten") && p.has("Kanal löschen")
+    p.fake.me = .Some(till)
+    let other = Play.start(std.mem.replace(mut p.fake, app.fake.Fake.new(NOW)), begin_wide())
+    other.menu_on("pläne")
+    for x in everybody { assert other.has(x) }
+    for x in managers { assert !other.has(x) }
+}

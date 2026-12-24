@@ -327,3 +327,26 @@ test "SRV-164 nobody is told of requests on a server that they muted" {
     p.settle()
     assert !p.says("Kim möchte beitreten") && p.app.s.core.joins.open.len() == 1
 }
+
+test "SRV-162 a moderator looks at whoever asks, writes to them, and bans them from the request" {
+    let s = sample()
+    s.queue()
+    let sofa = s.sofa
+    let p = Play.start(move s.fake, begin_wide())
+    let first = p.app.s.core.joins.open[0].person.clone()
+    p.press("Servermenü")
+    p.press("Beitrittsanfragen (3)")
+    // The name opens the card, as everywhere.
+    p.press(first.name)
+    assert p.app.screen.root.find(.Popover, first.name) != 0
+    p.press_away()
+    p.press("Sperren …")
+    assert p.has("Grund (optional)") && p.says(first.name)
+    p.type_into("Grund (optional)", "Werbung")
+    p.press("Sperren")
+    assert p.fake.bans.len() == 1 && p.fake.bans[0].0 == sofa && p.fake.bans[0].1.user == first.id && p.fake.bans[0].1.reason == "Werbung"
+    assert !p.says("@${first.username}") && p.app.s.core.joins.open.len() == 2
+    let next = p.app.s.core.joins.open[0].person.clone()
+    p.press("Rückfrage stellen")
+    assert p.app.s.core.place.path().starts_with("/d/") && p.has("Nachricht an ${next.name}")
+}
