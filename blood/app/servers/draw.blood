@@ -29,6 +29,16 @@ pub fn draw_rail(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
     kit.icon(mut b, "plus", 24)
     b.leave()
     b.leave()
+    if c.directory || !c.joins.asked.is_empty() {
+        let here = c.place is .Discover { .. } | .JoinRequests
+        let go = b.on(.Press, Msg.Find(.Tab(if c.directory { 0 } else { 1 })))
+        b.enter(view.Node { kind: .Row, look: "rail-row" })
+        b.leaf(view.Node { kind: .Col, look: if here { "rail-mark-on" } else { "rail-mark" }, flags: view.QUIET })
+        b.enter(view.Node { kind: .Button, look: if here { "rail-here" } else { "rail-add" }, flags: if here { view.SELECTED } else { 0 }, label: c.t(if c.directory { lang.joining.DISCOVER } else { lang.joining.MINE }), on: [go] })
+        kit.icon(mut b, "compass", 24)
+        b.leave()
+        b.leave()
+    }
     b.leave()
 }
 
@@ -39,6 +49,12 @@ fn place_menu(c: app.base.Core, place: model.Notify.Place, name: str, key: u64, 
     b.layer(key, view.Node { kind: .Menu, look: "menu", label: name.clone() }) { mut b =>
         app.notify.rows(mut b, c, place) { a => Msg.Notify(place.clone(), a) }
     }
+}
+
+/// How the menu of a server, a category or a channel begins: read, mute and what notifies.
+fn notify_rows(c: app.base.Core, place: model.Notify.Place, mut b: view.Build<Msg>) {
+    app.notify.rows(mut b, c, place) { a => Msg.Notify(place.clone(), a) }
+    kit.menu_line(mut b)
 }
 
 /// The name of a place and what is unread in it.
@@ -58,57 +74,37 @@ fn letters(name: str) -> str {
     out
 }
 
-/// The channels of the open server.
-pub fn draw_rooms(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
-    let .Some(id) = c.server else { return }
-    let .Some(here) = c.server_at(id) else { return }
-    let builds = c.can(id, .ManageRooms)
-    b.el(.Row, "head") { mut b =>
-        b.words(.Heading, "head-title", here.name)
-        kit.menu_button(mut b, kit.Button { label: c.t(lang.servers.SERVER_MENU), tone: .Bare, icon: "chevron", words: false, small: true }, view.key_of("server-menu")) { mut b => server_menu(c, id, mut b) }
-    }
-    b.leaf(view.Node { kind: .Col, look: "line-across", flags: view.QUIET })
-    b.enter(view.Node { kind: .Nav, look: "rooms", label: c.t(lang.servers.ROOMS) })
-    group(c, id, .Text, builds, mut b)
-    group(c, id, .Voice, builds, mut b)
+const MENU: u64 = 31
+
+/// The name of the open server, which opens its menu.
+fn draw_head(c: app.base.Core, here: model.Server, mut b: view.Build<Msg>) {
+    let on = b.opens(.Press, MENU)
+    b.enter(view.Node { kind: .Button, look: "server-head", flags: if b.is_open(MENU) { view.EXPANDED } else { 0 }, label: c.t(lang.servers.SERVER_MENU), hint: here.name.clone(), on: [on] })
+    b.words(.Para, "head-title", here.name)
+    kit.icon(mut b, "chevron", 16)
     b.leave()
+    b.layer(MENU, view.Node { kind: .Menu, look: "menu", label: c.t(lang.servers.SERVER_MENU) }) { mut b => server_menu(c, here, mut b) }
 }
 
-fn group(c: app.base.Core, id: model.Id<model.Server>, kind: model.RoomKind, builds: bool, mut b: view.Build<Msg>) {
-    let rooms = c.rooms_of(id, kind)
-    if rooms.is_empty() && !builds { return }
-    let voice = kind is .Voice
-    b.enter(view.Node { kind: .Row, look: "group", key: if voice { 2 } else { 1 } })
-    b.words(.Heading, "group-title", c.t(if voice { lang.servers.VOICE_ROOMS } else { lang.servers.TEXT_ROOMS }))
-    if builds {
-        kit.button(mut b, kit.Button { label: c.t(if voice { lang.servers.NEW_VOICE_ROOM } else { lang.servers.NEW_TEXT_ROOM }), tone: .Bare, icon: "plus", words: false, small: true }, Msg.New(.NewRoom { kind }))
+fn server_menu(c: app.base.Core, here: model.Server, mut b: view.Build<Msg>) {
+    let id = here.id
+    notify_rows(c, .Server(id), mut b)
+    if c.can(id, .Invite) { kit.menu_item(mut b, "people", c.t(lang.invites.INVITE), false, Msg.Invite(.Give(id))) }
+    if c.can(id, .ManageRooms) {
+        kit.menu_item(mut b, "plus", c.t(lang.servers.NEW_ROOM), false, Msg.New(.NewRoom { kind: .Text, parent: .None, from: .None }))
+        kit.menu_item(mut b, "folder", c.t(lang.rooms.NEW_CATEGORY), false, Msg.New(.NewCategory))
     }
-    b.leave()
-    b.enter(view.Node { kind: .List, look: "room-list", key: if voice { 4 } else { 3 } })
-    for r in rooms {
-        let on = b.on(.Press, Msg.Room(r.id))
-        let here = c.room == .Some(r.id)
-        let badge = c.badge(r)
-        b.enter(view.Node { kind: .Item, look: "room-item", key: view.mix(r.id.n.to_u64(), 1) | 1 })
-        let quiet = c.rule(r).muted_ms > 0
-        let pen = !here && c.drafted.contains(r.id)
-        let on: Vec<view.On> = [on]
-        if voice {
-            on.push(b.on(.Twice, Msg.Call(.Join(r.id))))
-            on.push(b.opens(.Context, app.calls.menu_of(r)))
-        } else { on.push(b.opens(.Context, menu_key(r.id.n))) }
-        b.enter(view.Node { kind: .Button, look: if here { "room-here" } else if badge.dot || badge.count > 0 { "room-new" } else if quiet { "room-muted" } else { "room" }, flags: if here { view.SELECTED } else { 0 }, label: if voice { app.calls.row_label(c, r) } else { if pen { "${named(c, r.name, badge)}, ${c.t(lang.servers.DRAFT)}" } else { named(c, r.name, badge) } }, on })
-        kit.dot(mut b, badge.dot)
-        kit.icon(mut b, if voice { "voice-room" } else { "text-room" }, 16)
-        b.words(.Para, "room-name", r.name)
-        if pen { kit.icon(mut b, "edit", 14) }
-        if badge.count > 0 { kit.badge(mut b, badge.count.to_u64(), "") }
-        if voice { b.part({ move x => Msg.Call(move x) }) { mut b => app.calls.draw_row_end(c, r, mut b) } }
-        b.leave()
-        if voice { b.part({ move x => Msg.Call(move x) }) { mut b => app.calls.draw_below(c, r, mut b) } } else { place_menu(c, .Room(r.id), r.name, menu_key(r.id.n), mut b) }
-        b.leave()
+    let waits = waiting(c, id).len()
+    if c.can(id, .ManageJoins) && (here.asks || waits > 0) { kit.menu_item(mut b, "inbox", if waits == 0 { c.t(lang.joining.REQUESTS) } else { "${c.t(lang.joining.REQUESTS)} ($waits)" }, false, Msg.Requests(id)) }
+    if c.flags.lookup(id) is .Some(n) && n > 0 { kit.menu_item(mut b, "flag", lang.reports.open(c.language, n), false, Msg.Flags(id)) }
+    if !c.pickable(id).is_empty() { kit.menu_item(mut b, "shield", c.t(lang.roles.PICK_TITLE), false, Msg.PickRoles) }
+    if !here.rules.is_empty() { kit.menu_item(mut b, "check", c.t(lang.community.RULES), false, Msg.New(.Rules)) }
+    kit.menu_item(mut b, "settings", c.t(lang.community.SETTINGS), false, Msg.Settings(id))
+    if c.can(id, .Leave) {
+        kit.menu_item(mut b, "flag", "${c.t(lang.reports.SERVER)} …", false, Msg.Report(id))
+        kit.menu_line(mut b)
+        kit.menu_item(mut b, "sign-out", c.t(lang.invites.LEAVE), true, Msg.New(.Leave))
     }
-    b.leave()
 }
 
 /// What the main pane says while no conversation is open.
@@ -132,9 +128,7 @@ pub fn draw_people_button(c: app.base.Core, mut b: view.Build<Msg>) {
 
 pub fn draw_people(c: app.base.Core, mut b: view.Build<Msg>) {
     let .Some(id) = c.server else { return }
-    let people: Vec<model.User> = []
-    for u in c.members_of(id) { if c.people.lookup(u) is .Some(p) { people.push(p) } }
-    people.sort_by { x, y => std.text.lower(x.name).cmp(std.text.lower(y.name)) }
+    let people = people_of(c, id)
     b.words(.Heading, "people-title", lang.servers.member_count(c.language, people.len()))
     b.enter(view.Node { kind: .List, look: "people-list", label: c.t(lang.servers.MEMBERS) })
     for p in people {
@@ -162,6 +156,15 @@ pub fn draw_layers(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
                         choice(mut b, c.t(lang.servers.JOIN), join, Msg.New(.Join))
                     }
                 }
+                if !join {
+                    let of: Vec<kit.Choice> = []
+                    let at: u64 = 0
+                    for i in 0..model.OUTLINES.len() {
+                        of.push(kit.Choice { label: lang.layouts.outline(c.language, model.OUTLINES[i]) })
+                        if model.OUTLINES[i] == s.outline { at = i }
+                    }
+                    kit.select(mut b, kit.Select { label: c.t(lang.community.LAYOUT), of: move of, at: .Some(at), key: 83 }) { i => Msg.Outline(model.OUTLINES[i]) }
+                }
                 if join { draw_coming(s, c, phone, mut b) } else { form(s, c, phone, c.t(lang.servers.SERVER_NAME), "", c.t(lang.CREATE), mut b) }
             }
         }
@@ -174,15 +177,38 @@ pub fn draw_layers(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
                 kit.dialog_end(mut b, phone, c.t(lang.CANCEL), Msg.Shut, kit.Button { label: c.t(lang.invites.LEAVE), tone: .Danger, flags: if s.busy { view.BUSY } else { 0 } }, Msg.Leave)
             }
         }
-        .NewRoom { kind } => {
-            kit.dialog(mut b, phone, c.t(lang.servers.NEW_ROOM), Msg.Shut) { mut b =>
-                b.el(.Row, "choices") { mut b =>
-                    choice(mut b, c.t(lang.servers.TEXT_ROOM), kind is .Text, Msg.Kind(.Text))
-                    choice(mut b, c.t(lang.servers.VOICE_ROOM), kind is .Voice, Msg.Kind(.Voice))
-                }
-                form(s, c, phone, c.t(lang.servers.ROOM_NAME), if kind is .Text { c.t(lang.servers.ROOM_NAME_HINT) } else { "" }, c.t(lang.CREATE), mut b)
-            }
+        .NewRoom { kind, parent, from } => draw_new_room(s, c, phone, kind, parent, from, mut b)
+        .NewCategory => {
+            kit.dialog(mut b, phone, c.t(lang.rooms.NEW_CATEGORY), Msg.Shut) { mut b => form(s, c, phone, c.t(lang.rooms.CATEGORY_NAME), "", c.t(lang.CREATE), mut b) }
         }
+        .Ask => draw_asking(s, c, phone, mut b)
+        .Rules => draw_rules(s, c, phone, mut b)
+        .Transfer | .DeleteServer => draw_final(s, c, phone, mut b)
+    }
+}
+
+fn draw_new_room(s: State, c: app.base.Core, phone: bool, kind: model.RoomKind, parent: Option<model.Id<model.Room>>, from: Option<model.Id<model.Room>>, mut b: view.Build<Msg>) {
+    let .Some(server) = c.server else { return }
+    kit.dialog(mut b, phone, c.t(if from.is_some() { lang.rooms.DUPLICATE } else { lang.servers.NEW_ROOM }), Msg.Shut) { mut b =>
+        // The kind of a copy is that of its original.
+        if from.is_none() {
+            let of: Vec<kit.Choice> = [kit.Choice { label: c.t(lang.servers.TEXT_ROOM), hint: c.t(lang.rooms.TEXT_HINT), icon: "text-room" }, kit.Choice { label: c.t(lang.servers.VOICE_ROOM), hint: c.t(lang.rooms.VOICE_HINT), icon: "voice-room" }]
+            kit.radios(mut b, kit.Radios { label: c.t(lang.servers.KIND), of: move of, at: .Some(if kind is .Voice { 1 } else { 0 }) }) { i => Msg.Kind(if i == 1 { .Voice } else { .Text }) }
+        }
+        let categories = c.categories(server)
+        if !categories.is_empty() {
+            let of: Vec<kit.Choice> = [kit.Choice { label: c.t(lang.rooms.NO_CATEGORY) }]
+            let at: u64 = 0
+            for i in 0..categories.len() {
+                of.push(kit.Choice { label: c.room_name(categories[i]) })
+                if parent == .Some(categories[i].id) { at = i + 1 }
+            }
+            kit.select(mut b, kit.Select { label: c.t(lang.rooms.CATEGORY), of: move of, at: .Some(at), key: 82 }) { i => Msg.Parent(if i == 0 { .None } else { .Some(categories[i - 1].id) }) }
+        }
+        let same = false
+        if (try model.Room.clean_name(kind, s.name)).ok() is .Some(clean) { for r in c.rooms_of(server, kind) { if c.room_name(r) == clean { same = true } } }
+        let hint = if same { c.t(lang.rooms.SAME_NAME) } else if kind is .Voice { "" } else { c.t(lang.servers.ROOM_NAME_HINT) }
+        form(s, c, phone, c.t(lang.servers.ROOM_NAME), hint, c.t(lang.CREATE), mut b)
     }
 }
 
@@ -203,16 +229,4 @@ fn form(s: State, c: app.base.Core, phone: bool, label: str, hint: str, yes: str
     kit.field(mut b, kit.Field { label: label.clone(), value: s.name.clone(), hint: hint.clone(), error: move error, flags: view.AUTOFOCUS, key: view.key_of(label) }, Msg.Name { text: "" })
     kit.dialog_end(mut b, phone, c.t(lang.CANCEL), Msg.Shut, kit.Button { label: yes.clone(), tone: .Main, flags: view.SENDS | (if s.busy { view.BUSY } else { 0 }) }, Msg.Create)
     b.leave()
-}
-
-fn server_menu(c: app.base.Core, id: model.Id<model.Server>, mut b: view.Build<Msg>) {
-    app.notify.rows(mut b, c, .Server(id)) { a => Msg.Notify(.Server(id), a) }
-    kit.menu_line(mut b)
-    if c.can(id, .ManageRooms) { kit.menu_item(mut b, "plus", c.t(lang.servers.NEW_ROOM), false, Msg.New(.NewRoom { kind: .Text })) }
-    if c.can(id, .Invite) { kit.menu_item(mut b, "people", c.t(lang.invites.INVITE), false, Msg.Invite(.Give(id))) }
-    if !c.pickable(id).is_empty() { kit.menu_item(mut b, "shield", c.t(lang.roles.PICK_TITLE), false, Msg.PickRoles) }
-    if c.can(id, .Manage) || c.can(id, .ManageJoins) || c.can(id, .ReadSafety) { kit.menu_item(mut b, "settings", c.t(lang.servers.SETTINGS), false, Msg.Settings(id)) }
-    if c.flags.lookup(id) is .Some(n) && n > 0 { kit.menu_item(mut b, "flag", lang.reports.open(c.language, n), false, Msg.Flags(id)) }
-    if c.server_at(id) is .Some(s) && s.owner != c.me { kit.menu_item(mut b, "flag", "${c.t(lang.reports.SERVER)} …", false, Msg.Report(id)) }
-    if c.can(id, .Leave) { kit.menu_item(mut b, "sign-out", c.t(lang.invites.LEAVE), true, Msg.New(.Leave)) }
 }

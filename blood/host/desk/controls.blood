@@ -68,13 +68,14 @@ fn Desk.reacts(d: Desk, n: view.Node, c: Ctx, mut v: ui.View<Msg>) {
     let resting = d.rest == id
     let ears = c.ears | n.bits
     v.on_input() { move e => button_input(id, ears, c, holds, resting, move e) }
-    // A control with a drag handler has no clicks after the pointer moved on it, so only those that can be dragged get one.
+    // A control with a drag handler gets no clicks from the pointer, so only those that can be dragged have one, and
+    // `Desk.drop` makes the click.
     if ears & DRAGS != 0 {
         v.on_drag() { e => match e.kind {
+            .Start => .Some(.Grab { x: e.x, y: e.y })
             .Move => .Some(.Drag { id, x: e.x, y: e.y })
-            .End => .Some(.Drop)
+            .End => .Some(.Drop { id })
             .Cancel => .Some(.Undrag)
-            _ => .None
         } }
     }
 }

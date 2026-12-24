@@ -38,7 +38,14 @@ pub struct Invite.Card {
     /// Absent for somebody who is not signed in.
     maker: Option<User> = .None
     /// The person who asks is a member already.
-    inside: bool = false
+    inside: bool
+    about: str = ""
+    banner: Option<Id<File>> = .None
+    accent: Option<u32> = .None
+    /// The link leads to a request instead.
+    asks: bool = false
+    question: str = ""
+    must_answer: bool = false
 }
 
 @derive(Eq, Show, std.Json)

@@ -130,10 +130,15 @@ priv fn answered(m: model.Message) -> Option<model.Id<model.User>> needs { sql.D
 /// Who hears what happens to a message.
 priv fn readers(m: model.Message) -> srv.live.Audience { .Readers { room: m.room, of: [srv.live.Written { room: m.room, made_ms: m.made_ms }], not: .None } }
 
-/// Takes a message out with everything that hangs on it.
+/// Deletes a message with everything that hangs on it, and tells nobody.
+pub fn erase(room: model.Id<model.Room>, id: model.Id<model.Message>) needs { sql.Db } fails { sql.Error } {
+    let _ = sql"DELETE FROM messages WHERE id = $id".exec()?
+    drop_marks(room, id)?
+    store.drop_files(room, id)?
+}
+
+/// Takes a message out, and tells everybody who could see it.
 pub fn remove(mut w: srv.live.World, m: model.Message) needs { sql.Db } fails { sql.Error } {
-    let _ = sql"DELETE FROM messages WHERE id = ${m.id}".exec()?
-    drop_marks(m)?
-    store.drop_files(m.room, m.id)?
+    erase(m.room, m.id)?
     w.tell(readers(m), .Message(.Deleted { room: m.room, id: m.id }))
 }

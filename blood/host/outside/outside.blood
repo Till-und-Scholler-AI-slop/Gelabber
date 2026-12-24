@@ -30,6 +30,7 @@ pub shareable extern service Native {
     priv fn notice(lines: [u8]) = "gab_desk_notice"
     priv fn unnotice(name: [u8]) = "gab_desk_unnotice"
     priv fn ask_notices() = "gab_desk_ask_notices"
+    priv fn emoji(text: [u8], size: u32, mut out: [u8]) -> u32 = "gab_desk_emoji"
 }
 
 /// `bell` is the socket that wakes the window; it gets a byte for every sign.
@@ -122,10 +123,17 @@ pub layer Live(system: app.base.System): host.system.Outside needs { Native } {
     fn show(b: app.base.Banner) { Native.notice(std.bytes.of_str(notice_lines(b)).view_of()) }
     fn hide(tag: str) { Native.unnotice(std.bytes.of_str(tag).view_of()) }
     fn ask_notices() { Native.ask_notices() }
+    fn emoji(text: str, px: u32) -> Option<Vec<u8>> { draw_emoji(text, px) }
     fn choose(title: str, save_as: str) -> bool { false }
     fn look(path: str) -> bool { false }
     fn reveal(path: str) -> bool { false }
     fn start_with(on: bool, reason: str) -> bool { false }
+}
+
+fn draw_emoji(text: str, px: u32) -> Option<Vec<u8>> needs { Native } {
+    let out = Vec.filled<u8>(px.to_u64() * px.to_u64() * 4, 0)
+    if Native.emoji(std.bytes.of_str(text).view_of(), px, mut out) == 0 { return .None }
+    .Some(move out)
 }
 
 fn place_of() -> Option<host.system.Place> needs { Native } {

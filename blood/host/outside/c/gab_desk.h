@@ -81,3 +81,7 @@ void gab_desk_notice(const uint8_t *lines, size_t len);
 void gab_desk_unnotice(const uint8_t *name, size_t len);
 // Lets the system ask the person; the answer is news.
 void gab_desk_ask_notices(void);
+
+// Draws one emoji `size` pixels high and wide into `out`, RGBA with straight alpha. 0 when it has no picture, or when
+// `pkg/ui` draws emoji on this system itself.
+uint32_t gab_desk_emoji(const uint8_t *text, size_t len, uint32_t size, uint8_t *out, size_t cap);
