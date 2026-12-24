@@ -34,7 +34,7 @@ fn World.watches(mut w: World, i: u64) needs { opus.Native } {
 }
 
 /// Runs one part: two seconds to settle, then `seconds` that count.
-fn World.part(mut w: World, seconds: u64) needs { quic.Native, opus.Native, media.host.Devices, media.host.World } fails { opus.Error } {
+fn World.part(mut w: World, seconds: u64) needs { quic.Native, opus.Native, media.host.Devices, media.host.World, std.sys.Random } fails { opus.Error } {
     let from = w.now_ns
     for step in 1u64..=4 {
         w.run(from + step * 500 * MS)?

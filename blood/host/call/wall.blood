@@ -1,0 +1,32 @@
+/// Where the thread of the call hangs up what a picture shows now, and the window takes it down. A window
+/// that takes nothing for a while misses pictures, and none waits for it.
+namespace host.call
+
+/// A picture that is new. `.None`: there is none any more. The taker drops the frame.
+@derive(Copy)
+pub struct Hung { pub shot: app.base.Shot, pub frame: Option<u32> }
+
+pub shareable service Wall {
+    /// Takes the frame over.
+    fn hang(shot: app.base.Shot, frame: Option<u32>)
+    fn take() -> Vec<Hung>
+}
+
+pub layer Pins: Wall needs { media.host.Devices } {
+    let all: std.sync.Shared<std.sync.Mutex<Vec<Hung>>> = std.sync.Shared.new_mutex<Vec<Hung>>([])
+
+    fn hang(shot: app.base.Shot, frame: Option<u32>) {
+        let old = all.with_mutex { mut hung =>
+            for i in 0..hung.len() {
+                if hung[i].shot != shot { continue }
+                let was = hung[i].frame
+                hung[i].frame = frame
+                return was
+            }
+            hung.push(Hung { shot, frame })
+            Option<u32>.None
+        }
+        if old is .Some(f) { media.host.Devices.frame_drop(f) }
+    }
+    fn take() -> Vec<Hung> { all.with_mutex { mut hung => std.mem.take(mut hung) } }
+}

@@ -224,7 +224,7 @@ fn Calls.hear(mut c: Calls, t: CallTold) {
         .Blocked { on } => h.blocked = on
         .Coded { coded } => h.coded = coded
         .Health { health } => h.health = .Some(health.clone())
-        .Ended { .. } | .Devices { .. } | .Gauge { .. } | .NeedsTicket | .Returned | .Camera { .. } | .Live { .. } | .Cameras { .. } | .Seen { .. } => {}
+        .Ended { .. } | .Devices { .. } | .Gauge { .. } | .NeedsTicket | .Returned | .Camera { .. } | .Live { .. } | .Cameras { .. } | .Screens { .. } | .Seen { .. } => {}
     }
     c.here = .Some(move h)
 }
