@@ -298,6 +298,12 @@ pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
 
 fn hear_calls(mut s: State, news: app.base.News, mut c: app.base.Core) {
     match news {
+        .Desk(.Tray(act)) => match act {
+            .Mute => update(mut s, .Mute, mut c)
+            .Deafen => update(mut s, .Deafen, mut c)
+            .Leave => update(mut s, .Leave, mut c)
+            .Open | .Quit => {}
+        }
         .Started => {
             if c.calls.here.is_none() { remember(mut c) }
             return_to_call(mut s, mut c)

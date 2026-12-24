@@ -3,6 +3,8 @@ namespace model
 
 /// So often the call engine measures.
 pub const CALL_MEASURED_EVERY_MS: i64 = 2_000
+/// And so often the pictures alone, while somebody reads their numbers.
+pub const CALL_PICTURES_EVERY_MS: i64 = 1_000
 
 @derive(Copy, Eq, Show, std.Json)
 pub enum Call.Stream { Voice, LiveSound, Camera, CameraSmall, Live, LiveSmall }
@@ -21,6 +23,8 @@ pub struct Call.Flow {
     stream: Call.Stream
     /// Whose it is, `.None` for our own.
     user: Option<Id<User>> = .None
+    /// The number of their seat, 0 for our own.
+    seat: u16 = 0
     codec: str = ""
     /// Bits per second, measured.
     bits: i64 = 0

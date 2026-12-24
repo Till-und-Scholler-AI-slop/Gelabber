@@ -1,6 +1,5 @@
 /* Cameras through Media Foundation, screens and windows through Windows.Graphics.Capture of Windows 10 1903 and later, which
  * draws the pointer into the picture. Each capture has a thread that brings the pictures into the size that was asked for. */
-#define INITGUID
 #include "gab_media_win.h"
 #include "gab_programs.h"
 #include <d3d11.h>

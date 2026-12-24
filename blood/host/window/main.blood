@@ -220,6 +220,7 @@ fn live(move l: Life, bells: Bells, lock: std.os.Fd) needs { Machine, host.call.
             drawing: if alone { if start.software { .Asked } else { .Chosen } } else { .Card }, can_draw_alone: host.outside.can_draw_alone()
             log_fixed: !level.is_empty(), log_verbose: is_verbose(level)
         }
+        media: std.sys.Env.var("GELABBER_MEDIA_LOG") == .Some("1")
         hidden: stays_away(kept, start.by_system, token), updates: host.system.look_at(std.sys.Env.var("GELABBER_UPDATE_ENDPOINT") ?? "")
     }
     let c = Client.new(at, move kept, token, begin(w)?, h, "$folder/private/loaded")
