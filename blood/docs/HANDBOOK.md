@@ -185,7 +185,7 @@ Linux tests start in a fresh container.
   `let r = try f()` and look at `r`.
 - `needs { ... }` comes before `fails { ... }`, both after the return type.
 - A slice of a text you keep needs `.clone()`: `s[a..b].clone()`. `str` has no `.to_owned()`.
-- `view Vec<T>` given to a generic that wants `[T]` needs `.view_of()` (still so on 0.0.21).
+- `view Vec<T>` given to a generic that wants `[T]` needs `.view_of()` (still so on 0.0.22).
 - A closure that ends a `for` or `if` header needs parentheses. Closures cannot sit in locals or fields.
 - Live layers are called `std.sys.Clock.Live`. `sql.sqlite.Memory` needs `std.sys.Clock` (new in 0.0.20, read).
 - `host effects require native execution`: a test with a `std.Tape` parameter runs in the VM, which has no SIMD, and
