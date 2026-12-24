@@ -222,6 +222,7 @@ priv fn shares(w: srv.live.World, user: model.Id<model.User>, p: model.Account.P
         all.append_cloned(srv.people.share(user))
         all.append_cloned(srv.profile.share(user)?)
         all.append_cloned(srv.gifs.share(user))
+        all.append_cloned(srv.bots.share(user))
         all.append_cloned(srv.whiteboard.share(user))
         all.append_cloned(srv.looks.share(user)?)
         all.append_cloned(srv.notify.share(user)?)
