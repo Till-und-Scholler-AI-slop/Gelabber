@@ -139,7 +139,7 @@ try:
     picture("4-menu")
     keys("Escape")
     desk.portal.files = ["/tmp/desk/home/saved ü.txt"]
-    click(w, 669, 275)
+    click(w, 724, 275)
     until("the desktop is asked where to save", lambda: desk.portal.asked[-1][0] == "SaveFile")
     assert desk.portal.asked[-1][2]["current_name"] == "a b.txt", desk.portal.asked
     until("the file is saved there", lambda: os.path.exists(desk.portal.files[0]) and open(desk.portal.files[0]).read() == "from Linux\n")
@@ -190,9 +190,6 @@ try:
     w = until("without a graphics card the window is there all the same", lambda: window() == front() and front())
     run("sleep", "2")
     picture("7-no-card")
-    run("xdotool", "key", "ctrl+comma")
-    run("sleep", "2")
-    picture("8-no-card-settings")
     p.send_signal(signal.SIGTERM)
     ended(p)
 finally:
