@@ -72,6 +72,7 @@ export async function start(root, wasm, { carry = {}, begin = {}, machine } = {}
   root._id = 1
   let opener = null // what was used last, so that a menu knows where to stand
   let point = null // where the pointer asked for a menu
+  let pressed = false // whether the opener is a button that also closes its menu
 
   function create(kind, id) {
     if (kind === ICON || kind === INK) {
@@ -381,6 +382,7 @@ export async function start(root, wasm, { carry = {}, begin = {}, machine } = {}
     // A menu that closes over what its button opens stands no more; then its own button counts.
     while (opener && opener !== root && !usable(opener)) opener = opener.closest(LAYERS)?._opener
     el._opener = opener
+    el._button = pressed ? opener : null
     if (el._kind === DIALOG) { el.removeAttribute('popover'); el.showModal(); return }
     const writing = document.activeElement
     const aside = el._flags & ASIDE, by = aside ? document.activeElement?.closest('form') : opener
@@ -710,7 +712,7 @@ export async function start(root, wasm, { carry = {}, begin = {}, machine } = {}
     // A button that sends its form speaks through `submit`.
     // Letting go of the edge of a pane is no press, and what a pointer does on a canvas is told there. Enter is a press.
     if (!el || off(el) || el.type === 'submit' || (el._kind === GRIP || el.dataset.spot) && e.detail) return
-    opener = el
+    opener = el; pressed = true
     act(el, PRESS)
   })
   root.addEventListener('submit', e => { e.preventDefault(); if (!e.submitter || !off(e.submitter)) use(e.target, SUBMIT) })
@@ -759,14 +761,14 @@ export async function start(root, wasm, { carry = {}, begin = {}, machine } = {}
   const context = (target, at) => {
     const el = wants(target, CONTEXT)
     if (!el) return false
-    opener = el; point = at
+    opener = el; point = at; pressed = false
     act(el, CONTEXT)
     return true
   }
   addEventListener('pointerdown', e => {
     held = true
     const menu = [...root.querySelectorAll('dialog:popover-open')].at(-1)
-    if (menu && !menu.contains(e.target) && !(menu._opener !== root && menu._opener?.contains(e.target)) && !(menu._flags & ASIDE && document.activeElement?.contains(e.target))) act(menu, DISMISS)
+    if (menu && !menu.contains(e.target) && !menu._button?.contains(e.target) && !(menu._flags & ASIDE && document.activeElement?.contains(e.target))) act(menu, DISMISS)
     if (e.pointerType !== 'touch') return
     const { target, clientX, clientY } = e
     // iOS sends no `contextmenu` for a long press.
