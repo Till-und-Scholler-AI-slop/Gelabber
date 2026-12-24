@@ -22,6 +22,7 @@ fn described(c: app.base.Core, p: app.base.Present) -> str {
     if p.state.live { out.push(", Live") }
     if p.state.deafened { out.push(", ${c.t(lang.calls.DEAFENED)}") } else if p.state.muted { out.push(", ${c.t(lang.calls.MUTED)}") }
     if hushed(c, p.user) { out.push(", ${c.t(lang.calls.HUSHED)}") }
+    if p.state.camera { out.push(", ${c.t(if c.hides(p.user) { lang.pictures.CAMERA_HIDDEN } else { lang.pictures.CAMERA_IS_ON })}") }
     out
 }
 
@@ -60,7 +61,9 @@ fn tiles(c: app.base.Core, room: model.Room, people: Vec<app.base.Present>, free
         kit.avatar(mut b, name, p.user.n, 80)
         b.el(.Row, "call-label") { mut b =>
             marks(c, p, 16, mut b)
+            if p.state.camera { kit.icon(mut b, if c.hides(p.user) { "camera-off" } else { "camera" }, 16) }
             b.words(.Para, "call-label-name", name)
+            if p.state.live { kit.live(mut b) }
         }
         b.leave()
         pane(c, room, p, ON_STAGE, mut b)

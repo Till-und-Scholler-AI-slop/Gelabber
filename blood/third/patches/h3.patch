@@ -1,7 +1,8 @@
-diff -ruN -x native -x .blood -x .out ref/blood-0.0.20/pkg/http/h3/conn.blood spikes/media-transport/vendor/h3/conn.blood
---- ref/blood-0.0.20/pkg/http/h3/conn.blood	2026-12-23 17:46:38
-+++ spikes/media-transport/vendor/h3/conn.blood	2026-12-23 17:07:52
-@@ -17,8 +17,14 @@
+diff --git a/h3/conn.blood b/h3/conn.blood
+index bc472b9..1a73d02 100644
+--- a/h3/conn.blood
++++ b/h3/conn.blood
+@@ -17,8 +17,14 @@ pub linear struct Connection {
      priv qconn: quic.Connection,
      priv state: State,
      priv rx_buf: std.bytes.Bytes,
@@ -13,26 +14,26 @@ diff -ruN -x native -x .blood -x .out ref/blood-0.0.20/pkg/http/h3/conn.blood sp
 +@derive(Copy, Eq)
 +priv enum AlpnMode { Unknown, H3, Raw, Refused }
 +
- /// Opens a sans-I/O HTTP/3 client connection over `quic.ClientTlsCtx`.
+ /// Opens a sans-I/O HTTP/3 client connection over `quic.ClientTlsCtx`, drawing a fresh
+ /// `std.crypto.SipKey` from `std.sys.Random`.
  pub fn Connection.client_with_tls(
-     tls: quic.ClientTlsCtx,
-@@ -34,6 +40,7 @@
+@@ -51,6 +57,7 @@ pub fn Connection.client_with_tls_and_key(
          qconn: move qconn,
-         state: State.new(.Client, h3_config),
+         state: State.with_key(key, .Client, h3_config),
          rx_buf: std.bytes.Bytes.with_capacity(RX_CHUNK_BYTES),
 +        alpn: .Unknown,
      }
  }
  
-@@ -52,6 +59,7 @@
+@@ -86,6 +93,7 @@ pub fn Connection.server_with_tls_and_key(
          qconn: move qconn,
-         state: State.new(.Server, h3_config),
+         state: State.with_key(key, .Server, h3_config),
          rx_buf: std.bytes.Bytes.with_capacity(RX_CHUNK_BYTES),
 +        alpn: .Unknown,
      }
  }
  
-@@ -244,11 +252,12 @@
+@@ -295,11 +303,12 @@ priv fn Connection.ensure_open(c: Connection) needs { quic.Native } fails { Erro
  
  priv fn Connection.ensure_local_streams(mut c: Connection) needs { quic.Native } fails { Error } {
      if c.state.is_protocol_closed() || c.qconn.is_closed() || c.state.local_streams_ready() || !c.qconn.is_handshake_completed() { return }
@@ -46,7 +47,7 @@ diff -ruN -x native -x .blood -x .out ref/blood-0.0.20/pkg/http/h3/conn.blood sp
      if c.qconn.streams_uni_left() < 3u64 { return }
      let ctrl = c.qconn.open_uni_stream() catch { e => fail map_quic_err(e) }
      let qenc = c.qconn.open_uni_stream() catch { e => fail map_quic_err(e) }
-@@ -282,6 +291,21 @@
+@@ -338,6 +347,21 @@ priv fn Connection.apply_actions(mut c: Connection) needs { quic.Native } {
      }
  }
  
@@ -68,7 +69,7 @@ diff -ruN -x native -x .blood -x .out ref/blood-0.0.20/pkg/http/h3/conn.blood sp
  priv fn peer_connect_protocol_enabled(state: State) -> bool {
      match state.peer_settings() {
          .Some(ps) => ps.enable_connect_protocol,
-@@ -297,7 +321,11 @@
+@@ -353,7 +377,11 @@ priv fn Connection.fail_alpn_h3(mut c: Connection) {
  pub fn Connection.poll_transport(mut c: Connection, now_ns: u64) needs { quic.Native } fails { Error } {
      let _ = now_ns
      if c.state.is_protocol_closed() { c.apply_actions(); return }
@@ -81,7 +82,7 @@ diff -ruN -x native -x .blood -x .out ref/blood-0.0.20/pkg/http/h3/conn.blood sp
          c.fail_alpn_h3()
          c.apply_actions()
          return
-@@ -308,10 +336,15 @@
+@@ -364,10 +392,15 @@ pub fn Connection.poll_transport(mut c: Connection, now_ns: u64) needs { quic.Na
      while c.qconn.next_event() is .Some(ev) {
          match ev {
              .HandshakeCompleted => {
@@ -98,18 +99,19 @@ diff -ruN -x native -x .blood -x .out ref/blood-0.0.20/pkg/http/h3/conn.blood sp
                  if !c.state.is_protocol_closed() {
                      c.ensure_local_streams()?
                  }
-@@ -368,6 +401,7 @@
+@@ -424,6 +457,7 @@ pub fn Connection.poll_transport(mut c: Connection, now_ns: u64) needs { quic.Na
              .ConnectionClosed { is_application, code } => {
-                 c.state.events.push(.Closed { is_application, code })
+                 state_emit_closed_once(mut c.state, is_application, code)
              }
 +            .ScidsChanged => c.scids_dirty = true
              _ => ()
          }
      }
-diff -ruN -x native -x .blood -x .out ref/blood-0.0.20/pkg/http/h3/endpoint.blood spikes/media-transport/vendor/h3/endpoint.blood
---- ref/blood-0.0.20/pkg/http/h3/endpoint.blood	2026-12-23 17:46:38
-+++ spikes/media-transport/vendor/h3/endpoint.blood	2026-12-23 17:06:10
-@@ -1032,7 +1032,7 @@
+diff --git a/h3/endpoint.blood b/h3/endpoint.blood
+index fefcfd1..0ce6d41 100644
+--- a/h3/endpoint.blood
++++ b/h3/endpoint.blood
+@@ -1322,7 +1322,7 @@ priv fn Server.drain_conn_state(
              .GoAway { id } => s.events.push(.GoAway { conn_id, id })
              .Datagram { stream_id, data } => s.events.push(.Datagram { conn_id, stream_id, data: move data })
              .Closed { is_application, code } => s.events.push(.PeerClosed { conn_id, is_application, code })
@@ -118,10 +120,11 @@ diff -ruN -x native -x .blood -x .out ref/blood-0.0.20/pkg/http/h3/endpoint.bloo
          }
      }
      let closed_now = false
-diff -ruN -x native -x .blood -x .out ref/blood-0.0.20/pkg/http/h3/frame.blood spikes/media-transport/vendor/h3/frame.blood
---- ref/blood-0.0.20/pkg/http/h3/frame.blood	2026-12-23 17:46:38
-+++ spikes/media-transport/vendor/h3/frame.blood	2026-12-23 17:05:58
-@@ -95,6 +95,10 @@
+diff --git a/h3/frame.blood b/h3/frame.blood
+index a84a377..0c36831 100644
+--- a/h3/frame.blood
++++ b/h3/frame.blood
+@@ -95,6 +95,10 @@ pub fn encode_settings_frame(s: Settings, send_grease: bool, mut out: std.bytes.
      if s.enable_datagram {
          payload_len += varint_size(SETTING_H3_DATAGRAM)? + 1u64
      }
@@ -132,7 +135,7 @@ diff -ruN -x native -x .blood -x .out ref/blood-0.0.20/pkg/http/h3/frame.blood s
      if send_grease {
          // 0x21 + 0x1f * 3 = 0x7e (2-byte varint) with value 0
          payload_len += varint_size(0x7eu64)? + 1u64
-@@ -122,6 +126,12 @@
+@@ -122,6 +126,12 @@ pub fn encode_settings_frame(s: Settings, send_grease: bool, mut out: std.bytes.
          let _ = varint_enc(SETTING_H3_DATAGRAM, mut out)?
          let _ = varint_enc(1u64, mut out)?
      }
@@ -145,7 +148,7 @@ diff -ruN -x native -x .blood -x .out ref/blood-0.0.20/pkg/http/h3/frame.blood s
      if send_grease {
          let _ = varint_enc(0x7eu64, mut out)?
          let _ = varint_enc(0u64, mut out)?
-@@ -184,6 +194,11 @@
+@@ -184,6 +194,11 @@ pub fn decode_settings_payload(payload: [u8]) -> Settings fails { Error } {
                  fail Error.SettingsError { detail: "SETTINGS_H3_DATAGRAM must be 0 or 1" }
              }
              out.enable_datagram = val.value == 1u64
@@ -157,10 +160,11 @@ diff -ruN -x native -x .blood -x .out ref/blood-0.0.20/pkg/http/h3/frame.blood s
          }
      }
      out
-diff -ruN -x native -x .blood -x .out ref/blood-0.0.20/pkg/http/h3/frame_tests.blood spikes/media-transport/vendor/h3/frame_tests.blood
---- ref/blood-0.0.20/pkg/http/h3/frame_tests.blood	2026-12-23 17:46:38
-+++ spikes/media-transport/vendor/h3/frame_tests.blood	2026-12-23 17:49:05
-@@ -717,17 +717,17 @@
+diff --git a/h3/frame_tests.blood b/h3/frame_tests.blood
+index 212695b..ec17e66 100644
+--- a/h3/frame_tests.blood
++++ b/h3/frame_tests.blood
+@@ -808,17 +808,17 @@ test "RFC 9114 §4.3.1 http/https requests require :authority or host" {
      }, [])?
  }
  
@@ -181,12 +185,13 @@ diff -ruN -x native -x .blood -x .out ref/blood-0.0.20/pkg/http/h3/frame_tests.b
          }
      }
      let long_valid = "X-CUSTOM-TOKEN-0123456789!#$%&'*+-.^_`|~"
-diff -ruN -x native -x .blood -x .out ref/blood-0.0.20/pkg/http/h3/package.blood spikes/media-transport/vendor/h3/package.blood
---- ref/blood-0.0.20/pkg/http/h3/package.blood	2026-12-23 17:46:38
-+++ spikes/media-transport/vendor/h3/package.blood	2026-12-23 17:49:09
-@@ -12,14 +12,14 @@
+diff --git a/h3/package.blood b/h3/package.blood
+index f162cf0..2912e78 100644
+--- a/h3/package.blood
++++ b/h3/package.blood
+@@ -15,14 +15,14 @@
  Package {
-     name: "http.h3"
+     name: "h3"
      src: "."
 -    caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler]
 +    caps: [.Net, .Clock]
@@ -199,14 +204,15 @@ diff -ruN -x native -x .blood -x .out ref/blood-0.0.20/pkg/http/h3/package.blood
      batches: [
 -        Batch { name: "h3", include: ["pkg/http/h3/*.blood"], exclude: ["pkg/http/h3/*_tests.blood"] }
 -        Batch { name: "tests", marks: [.Test, .Leaf], include: ["pkg/http/h3/*_tests.blood"] }
-+        Batch { name: "h3", include: ["vendor/h3/*.blood"], exclude: ["vendor/h3/*_tests.blood"] }
-+        Batch { name: "tests", marks: [.Test, .Leaf], include: ["vendor/h3/*_tests.blood"] }
++        Batch { name: "h3", include: ["third/h3/*.blood"], exclude: ["third/h3/*_tests.blood"] }
++        Batch { name: "tests", marks: [.Test, .Leaf], include: ["third/h3/*_tests.blood"] }
      ]
  }
-diff -ruN -x native -x .blood -x .out ref/blood-0.0.20/pkg/http/h3/state.blood spikes/media-transport/vendor/h3/state.blood
---- ref/blood-0.0.20/pkg/http/h3/state.blood	2026-12-23 17:46:38
-+++ spikes/media-transport/vendor/h3/state.blood	2026-12-23 17:48:41
-@@ -27,6 +27,8 @@
+diff --git a/h3/state.blood b/h3/state.blood
+index 915a9e9..ea670dd 100644
+--- a/h3/state.blood
++++ b/h3/state.blood
+@@ -27,6 +27,8 @@ priv enum UniKind {
      Push,
      QpackEncoder,
      QpackDecoder,
@@ -215,7 +221,7 @@ diff -ruN -x native -x .blood -x .out ref/blood-0.0.20/pkg/http/h3/state.blood s
      Ignored,
  }
  
-@@ -49,6 +51,7 @@
+@@ -57,6 +59,7 @@ priv enum FrameMode {
      InHeaders { rem: u64 },
      InSkip { rem: u64 },
      InPushPromiseHead { rem_payload: u64, rem_id: u64 },
@@ -223,10 +229,10 @@ diff -ruN -x native -x .blood -x .out ref/blood-0.0.20/pkg/http/h3/state.blood s
  }
  
  priv struct ReqStream {
-@@ -597,8 +600,10 @@
+@@ -668,8 +671,10 @@ pub fn State.on_stream_reset(mut s: State, stream_id: quic.StreamId, error_code:
+         if s.enforce_critical_tx_limit() && !was_aborted {
              s.events.push(.StreamReset { stream_id, error_code })
          }
-         let _ = s.enforce_critical_tx_limit()
 -    } else {
 -        let _ = s.peer_unis.remove(raw)
 +    } else if s.peer_unis.remove(raw) is .Some(u) {
@@ -236,18 +242,20 @@ diff -ruN -x native -x .blood -x .out ref/blood-0.0.20/pkg/http/h3/state.blood s
      }
  }
  
-@@ -610,9 +615,7 @@
+@@ -681,10 +686,8 @@ pub fn State.on_stop_sending(mut s: State, stream_id: quic.StreamId, error_code:
          s.fail_conn(ERR_CLOSED_CRITICAL_STREAM, "peer requested STOP_SENDING on critical stream")
          return
      }
 -    if stream_id.is_bidirectional() {
+-        state_note_stream_tx_fin(mut s, raw)
 -        let _ = s.pending_tx.remove(raw)
 -    }
++    if stream_id.is_bidirectional() { state_note_stream_tx_fin(mut s, raw) }
 +    let _ = s.pending_tx.remove(raw)
      let _ = error_code
  }
  
-@@ -762,6 +765,9 @@
+@@ -852,6 +855,9 @@ priv fn State.classify_uni_stream(mut s: State, stream_id: quic.StreamId, stream
          }
          return .Push
      }
@@ -257,7 +265,7 @@ diff -ruN -x native -x .blood -x .out ref/blood-0.0.20/pkg/http/h3/state.blood s
      // RFC 9114 §6.2.3: unknown/GREASE unidirectional stream types MUST be ignored
      .Ignored
  }
-@@ -812,6 +818,11 @@
+@@ -902,6 +908,11 @@ priv fn State.dispatch_uni_body(mut s: State, stream_id: quic.StreamId, kind: Un
                  s.fail_conn(ERR_CLOSED_CRITICAL_STREAM, "peer closed QPACK decoder stream")
              }
          }
@@ -269,7 +277,7 @@ diff -ruN -x native -x .blood -x .out ref/blood-0.0.20/pkg/http/h3/state.blood s
          .Ignored => {
              if fin {
                  let _ = s.peer_unis.remove(stream_id.raw())
-@@ -821,6 +832,32 @@
+@@ -911,6 +922,32 @@ priv fn State.dispatch_uni_body(mut s: State, stream_id: quic.StreamId, kind: Un
      }
  }
  
@@ -302,7 +310,7 @@ diff -ruN -x native -x .blood -x .out ref/blood-0.0.20/pkg/http/h3/state.blood s
  // --------------------------------------------------------------------------
  // Control stream frame parser (RFC 9114 §6.2.1 & §7.2)
  // --------------------------------------------------------------------------
-@@ -905,7 +942,7 @@
+@@ -995,7 +1032,7 @@ priv fn State.feed_control_stream(mut s: State, chunk: [u8]) {
              .InData { .. } => {
                  s.ctrl_mode = .NeedHeader
              }
@@ -311,7 +319,7 @@ diff -ruN -x native -x .blood -x .out ref/blood-0.0.20/pkg/http/h3/state.blood s
                  s.ctrl_mode = .NeedHeader
              }
          }
-@@ -1108,6 +1145,14 @@
+@@ -1204,6 +1241,14 @@ priv fn State.on_bidi_data(mut s: State, stream_id: quic.StreamId, chunk: [u8],
                      }
                  }
                  let .Some(fh) = hdr_opt else { break }
@@ -326,7 +334,7 @@ diff -ruN -x native -x .blood -x .out ref/blood-0.0.20/pkg/http/h3/state.blood s
                  if is_reserved_h2_frame(fh.frame_type) {
                      s.fail_conn(ERR_FRAME_UNEXPECTED, "reserved HTTP/2 frame on request stream")
                      return
-@@ -1221,6 +1266,10 @@
+@@ -1317,6 +1362,10 @@ priv fn State.on_bidi_data(mut s: State, stream_id: quic.StreamId, chunk: [u8],
                  let left = rem - take
                  st.mode = if left == 0u64 { .NeedHeader } else { .InSkip { rem: left } }
              }
@@ -337,21 +345,22 @@ diff -ruN -x native -x .blood -x .out ref/blood-0.0.20/pkg/http/h3/state.blood s
              .InPushPromiseHead { rem_payload, rem_id } => {
                  let next_head = s.advance_push_promise_head(rem_payload, rem_id, chunk, off, n, fin)
                  if next_head is .Some((rem_payload2, rem)) {
-@@ -1247,6 +1296,10 @@
-         st.rx_fin = true
-         if st.blocked_headers is .Some(_) {
+@@ -1345,6 +1394,10 @@ priv fn State.on_bidi_data(mut s: State, stream_id: quic.StreamId, chunk: [u8],
              s.streams.insert(raw, move st)
-+            return
-+        }
-+        if st.mode is .InWebTransport {
-+            state_push_webtransport_data(mut s, stream_id, b"", true)
              return
          }
++        if st.mode is .InWebTransport {
++            state_push_webtransport_data(mut s, stream_id, b"", true)
++            return
++        }
          if st.mode is .InPushPromiseHead { .. } {
-diff -ruN -x native -x .blood -x .out ref/blood-0.0.20/pkg/http/h3/types.blood spikes/media-transport/vendor/h3/types.blood
---- ref/blood-0.0.20/pkg/http/h3/types.blood	2026-12-23 17:46:38
-+++ spikes/media-transport/vendor/h3/types.blood	2026-12-23 17:05:58
-@@ -62,6 +62,15 @@
+             s.fail_conn(ERR_FRAME_ERROR, "PUSH_PROMISE truncated before push id")
+             return
+diff --git a/h3/types.blood b/h3/types.blood
+index 98da71d..d57cc01 100644
+--- a/h3/types.blood
++++ b/h3/types.blood
+@@ -65,6 +65,15 @@ pub const SETTING_QPACK_BLOCKED_STREAMS: u64 = 0x07u64
  pub const SETTING_ENABLE_CONNECT_PROTOCOL: u64 = 0x08u64
  pub const SETTING_H3_DATAGRAM: u64 = 0x33u64
  
@@ -367,7 +376,7 @@ diff -ruN -x native -x .blood -x .out ref/blood-0.0.20/pkg/http/h3/types.blood s
  /// Local endpoint role in an HTTP/3 connection.
  @derive(Copy, Eq, Hash, Show)
  pub enum Role {
-@@ -118,6 +127,7 @@
+@@ -121,6 +130,7 @@ pub struct Settings {
      pub qpack_blocked_streams: u64 = 0u64,
      pub enable_connect_protocol: bool = false,
      pub enable_datagram: bool = false,
@@ -375,7 +384,7 @@ diff -ruN -x native -x .blood -x .out ref/blood-0.0.20/pkg/http/h3/types.blood s
  }
  
  /// HTTP/3 connection configuration and defensive resource limits.
-@@ -141,6 +151,8 @@
+@@ -144,6 +154,8 @@ pub struct Config {
      pub send_grease: bool = false,
      /// Maximum buffered outbound bytes per critical unidirectional stream (control, QPACK encoder/decoder) before closing with ERR_EXCESSIVE_LOAD.
      pub max_control_tx_buf: u64 = 262_144u64,
@@ -384,7 +393,7 @@ diff -ruN -x native -x .blood -x .out ref/blood-0.0.20/pkg/http/h3/types.blood s
  }
  
  /// Single HTTP/3 header or pseudo-header field (`name` and `value` as UTF-8 `str`).
-@@ -312,6 +324,10 @@
+@@ -315,6 +327,10 @@ pub enum Event {
      StreamReset { stream_id: quic.StreamId, error_code: u64 },
      GoAway { id: u64 },
      Datagram { stream_id: quic.StreamId, data: std.bytes.Bytes },
@@ -395,10 +404,11 @@ diff -ruN -x native -x .blood -x .out ref/blood-0.0.20/pkg/http/h3/types.blood s
      Closed { is_application: bool, code: u64 },
  }
  
-diff -ruN -x native -x .blood -x .out ref/blood-0.0.20/pkg/http/h3/validate.blood spikes/media-transport/vendor/h3/validate.blood
---- ref/blood-0.0.20/pkg/http/h3/validate.blood	2026-12-23 17:46:38
-+++ spikes/media-transport/vendor/h3/validate.blood	2026-12-23 17:49:05
-@@ -19,7 +19,7 @@
+diff --git a/h3/validate.blood b/h3/validate.blood
+index e3eb2ea..81b7f57 100644
+--- a/h3/validate.blood
++++ b/h3/validate.blood
+@@ -19,7 +19,7 @@ priv enum FieldContext { Request, Response, Trailer }
  /// Returns `true` if `b` is a valid lowercase HTTP/3 header name character (tchar minus A-Z).
  @inline
  priv fn is_valid_h3_name_byte(b: u8) -> bool {
@@ -407,7 +417,7 @@ diff -ruN -x native -x .blood -x .out ref/blood-0.0.20/pkg/http/h3/validate.bloo
  }
  
  /// Validates a regular HTTP/3 header field name (non-empty lowercase `tchar`).
-@@ -91,7 +91,9 @@
+@@ -83,7 +83,9 @@ priv fn parse_content_length(value: [u8]) -> u64 fails { Error } {
  priv fn is_valid_method(value: str) -> bool {
      let bytes: [u8] = value
      let n = bytes.len()
@@ -418,11 +428,10 @@ diff -ruN -x native -x .blood -x .out ref/blood-0.0.20/pkg/http/h3/validate.bloo
  }
  
  /// RFC 3986 §3.1 scheme: ALPHA *( ALPHA / DIGIT / "+" / "-" / "." ).
-@@ -617,4 +619,13 @@
-         }
+@@ -480,3 +482,12 @@ pub fn validate_trailers(headers: Vec<Header>) fails { Error } {
          validate_regular_header(nb, vb, FieldContext.Trailer, mut cl)?
      }
-+}
+ }
 +
 +/// `http.is_tchar` of `pkg/http`, copied so that a media server needs no `http` package, whose
 +/// manifest asks for files, processes and threads.
@@ -431,10 +440,12 @@ diff -ruN -x native -x .blood -x .out ref/blood-0.0.20/pkg/http/h3/validate.bloo
 +        || b == 45u8 || b == 95u8 || b == 46u8 || b == 33u8 || b == 35u8 || b == 36u8
 +        || b == 37u8 || b == 38u8 || b == 39u8 || b == 42u8 || b == 43u8
 +        || b == 94u8 || b == 96u8 || b == 124u8 || b == 126u8
- }
-diff -ruN -x native -x .blood -x .out ref/blood-0.0.20/pkg/http/h3/webtransport.blood spikes/media-transport/vendor/h3/webtransport.blood
---- ref/blood-0.0.20/pkg/http/h3/webtransport.blood	1970-01-01 01:00:00
-+++ spikes/media-transport/vendor/h3/webtransport.blood	2026-12-23 17:38:16
++}
+diff --git a/h3/webtransport.blood b/h3/webtransport.blood
+new file mode 100644
+index 0000000..0a73cc1
+--- /dev/null
++++ b/h3/webtransport.blood
 @@ -0,0 +1,181 @@
 +/// WebTransport over HTTP/3 (draft-ietf-webtrans-http3) on the sans-I/O `Connection`.
 +///
@@ -442,7 +453,7 @@ diff -ruN -x native -x .blood -x .out ref/blood-0.0.20/pkg/http/h3/webtransport.
 +/// `Event.Headers`; `accept_webtransport` answers it. Its streams then arrive as
 +/// `Event.WebTransportStream` and `Event.WebTransportData`, its datagrams as `Event.Datagram`.
 +/// A native client with `Config.raw_alpn` gets the same events without the HTTP/3 layer.
-+namespace http.h3
++namespace h3
 +
 +/// First HTTP/3 error code that carries a WebTransport application error (section 4.4).
 +priv const WT_ERROR_FIRST: u64 = 0x52e4a40fa8dbu64
