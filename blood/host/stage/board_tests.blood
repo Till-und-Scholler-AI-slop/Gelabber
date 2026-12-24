@@ -1,0 +1,98 @@
+/// The whiteboard in the window, under the pointer, the wheel and the keyboard.
+namespace host.stage
+
+const NOTE: str = "Notiz von Rafi: Zeltplatz. Hier ist Schatten."
+
+fn board() -> Win { win("board", 1280.0, 800.0) }
+
+/// The places of every line on the board, as the client drew them.
+fn Win.inks(t: Win) -> Vec<str> {
+    let out: Vec<str> = []
+    inks_in(t.s.play.app.screen.root, mut out)
+    out
+}
+
+fn inks_in(n: view.Node, mut out: Vec<str>) {
+    if n.kind is .Ink { out.push(n.text.clone()) }
+    for k in n.kids { inks_in(k, mut out) }
+}
+
+fn lens_in(n: view.Node) -> Option<(i32, i32, i32)> {
+    if n.kind is .Plane { return .Some(n.lens()) }
+    for k in n.kids { if lens_in(k) is .Some(l) { return .Some(l) } }
+    .None
+}
+
+fn Win.lens(t: Win) -> (i32, i32, i32) {
+    let l = lens_in(t.s.play.app.screen.root)
+    assert l is .Some(_)
+    l ?? (0, 0, 0)
+}
+
+fn numbers(text: str) -> Vec<i64> {
+    let out: Vec<i64> = []
+    for w in text.split(" ") { out.push(std.num.parse_i64(w) catch { _ => 0 }) }
+    out
+}
+
+fn Win.pull(mut t: Win, x: f32, y: f32, to_x: f32, to_y: f32) {
+    t.feed(.Move { x, y })
+    t.feed(.Down { x, y })
+    t.feed(.Move { x: (x + to_x) / 2.0, y: (y + to_y) / 2.0 })
+    t.feed(.Move { x: to_x, y: to_y })
+    t.feed(.Up { x: to_x, y: to_y })
+}
+
+fn near(a: i64, b: i64) -> bool { a - b <= 2 && b - a <= 2 }
+
+test "the pen draws a line on the board where the pointer went" {
+    let t = board()
+    let had = t.inks()
+    let (_, _, zoom) = t.lens()
+    let (x, y) = t.middle("group", "Whiteboard")
+    t.pull(x - 60.0, y + 100.0, x + 60.0, y + 140.0)
+    let fresh = t.inks().filter { l => !had.contains(l) }
+    assert fresh.len() == 1
+    let p = numbers(fresh[0])
+    let n = p.len()
+    assert near((p[n - 2] - p[0]) * zoom.to_i64() / 1000, 120) && near((p[n - 1] - p[1]) * zoom.to_i64() / 1000, 40)
+}
+
+test "an own note goes with the pointer, and the arrow keys move it once it has the focus" {
+    let t = board()
+    t.click("button", "Verschieben")
+    let (_, _, zoom) = t.lens()
+    let part = zoom.to_f32() / 1000.0
+    let was = t.find("button", NOTE) ?? ui.Rect.zero()
+    let (x, y) = t.middle("button", NOTE)
+    t.pull(x, y, x + 40.0, y + 30.0)
+    let held = t.find("button", NOTE) ?? ui.Rect.zero()
+    assert near((held.x - was.x).to_i64(), 40) && near((held.y - was.y).to_i64(), 30)
+    t.tell(.Focus { id: t.s.play.control(NOTE) })
+    t.key(.Right)
+    let moved = t.find("button", NOTE) ?? ui.Rect.zero()
+    assert near((moved.x - held.x).to_i64(), (10.0 * part).to_i64()) && moved.y == held.y
+}
+
+test "the wheel moves the view of the board and what stands on it" {
+    let t = board()
+    let was = t.lens()
+    let note = t.find("button", NOTE) ?? ui.Rect.zero()
+    let (x, y) = t.middle("group", "Whiteboard")
+    t.wheel(x, y, 40.0)
+    assert t.lens() == (was.0, was.1 - 40, was.2)
+    let now = t.find("button", NOTE) ?? ui.Rect.zero()
+    assert near((note.y - now.y).to_i64(), 40)
+}
+
+test "with the space bar held the pointer moves the view and draws nothing" {
+    let t = board()
+    let was = t.lens()
+    let had = t.inks()
+    let (x, y) = t.middle("group", "Whiteboard")
+    t.tell(.PenSpace { on: true })
+    t.pull(x, y + 100.0, x + 30.0, y + 120.0)
+    t.tell(.PenSpace { on: false })
+    assert t.lens() == (was.0 + 30, was.1 + 20, was.2)
+    assert t.inks() == had
+}
