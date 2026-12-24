@@ -83,6 +83,7 @@ pub fn scenes() -> Vec<str> {
         "theme-try"
         "finder"
         "finder-none"
+        "finder-unread"
         "keys"
         "advanced"
         "folded"
@@ -138,6 +139,10 @@ pub fn scenes() -> Vec<str> {
         "settings-notify"
         "inbox"
         "inbox-mentions"
+        "search"
+        "search-filters"
+        "search-days"
+        "search-none"
         "call-pictures"
         "call-live"
         "call-camera"
@@ -181,6 +186,7 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
         let id = s.fake.add_person("Neu Hier", "neu")
         s.fake.me = .Some(id)
     }
+    if name == "finder-unread" { s.leave_unread() }
     if name == "talk-old" { s.fill(400) }
     if name.starts_with("call") && name != "call-empty" && name != "call-test" {
         let shows = name == "call-pictures" || name == "call-live"
@@ -197,7 +203,7 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
         s.fake.write_status(s.lounge, "Wir planen den Samstag")
         for x in s.fake.rooms.clone() { if x.id == s.lounge { s.fake.put_room(model.Room { most: 12, ..x.clone() }) } }
     }
-    if name == "unread" || name == "settings-notify" || name.starts_with("inbox") { s.leave_unread() }
+    if name == "unread" || name == "settings-notify" || name.starts_with("inbox") || name.starts_with("search") { s.leave_unread() }
     if name == "unread-many" {
         s.fill(200)
         s.fake.read(s.plans, s.fake.messages[s.fake.messages.len() - 60].id)
@@ -284,6 +290,7 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
         "theme-color" => [.Press { name: "Neues Theme" }, .Press { name: "Akzent: Farbe einstellen" }]
         "theme-try" => [.Press { name: "Catppuccin Latte" }]
         "finder" => [.Press { name: "Dein Konto" }, .Press { name: "Schnellsuche" }, .Type { into: "Wohin?", text: "a" }]
+        "finder-unread" => [.Press { name: "Dein Konto" }, .Press { name: "Schnellsuche" }]
         "finder-none" => [.Press { name: "Dein Konto" }, .Press { name: "Schnellsuche" }, .Type { into: "Wohin?", text: "xyz" }]
         "folded" => if b.width < 720 { [] } else { [.Press { name: "Kanalliste einklappen" }] }
         "feedback-thread" => [.Press { name: "Verlauf ansehen" }]
@@ -294,6 +301,10 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
         "unread-many" => [.Press { name: "pläne, ungelesen" }]
         "notify" => [.Press { name: "Servermenü" }, .Press { name: "Benachrichtigungen…" }]
         "notify-menu" => [.Press { name: "Servermenü" }, .Press { name: "Stummschalten" }]
+        "search" => [.Press { name: "Nachrichten suchen" }, .Type { into: "Nachrichten suchen", text: "see" }, .Press { name: "Server" }]
+        "search-filters" => [.Press { name: "Nachrichten suchen" }, .Type { into: "Nachrichten suchen", text: "hat:bild von:m" }]
+        "search-days" => [.Press { name: "Nachrichten suchen" }, .Press { name: "Datum" }, .Type { into: "Ab dem", text: "31.2.2026" }]
+        "search-none" => [.Press { name: "Nachrichten suchen" }, .Type { into: "Nachrichten suchen", text: "Mondfahrt " }, .Press { name: "Server" }]
         "inbox" => [.Press { name: "Eingang öffnen" }]
         "inbox-mentions" => [.Press { name: "Eingang öffnen" }, .Press { name: "Erwähnungen" }]
         "call-camera" => [.Press { name: "Kamera einschalten" }]
@@ -324,11 +335,16 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
         "notify-menu"
         "inbox"
         "inbox-mentions"
+        "search"
+        "search-filters"
+        "search-days"
+        "search-none"
         "new-server"
         "new-room"
         "account"
         "finder"
         "finder-none"
+        "finder-unread"
         "no-server"
         "invite"
         "join"

@@ -93,6 +93,7 @@ pub enum Msg {
     Shut
     LiftTimeout(model.Id<model.User>)
     ResetName(model.Id<model.User>)
+    Messages(model.Id<model.User>)
     Give { role: model.Id<model.Role>, users: Vec<model.Id<model.User>>, on: bool }
 
     Find { text: str }
@@ -160,6 +161,7 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
             s.pausing = .None
         }
         .LiftTimeout(user) => c.ask(.Member(.TimeOut { server, user, for_ms: 0, reason: "" }))
+        .Messages(user) => c.messages_of(server, user)
         .ResetName(user) => c.ask(.Member(.ResetName { server, user }))
         .Give { role, users, on } => {
             let none: Vec<model.Id<model.User>> = []

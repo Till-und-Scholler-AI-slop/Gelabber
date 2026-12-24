@@ -246,3 +246,92 @@ test "APP-036 the list of channels folds away by key, button and edge, and the s
     p.press("Zurück")
     assert p.has("pläne")
 }
+
+/// Rafi was away: three mentions in "pläne", and something new in the other server.
+fn away() -> Play {
+    let s = sample()
+    s.leave_unread()
+    Play.start(move s.fake, begin_wide())
+}
+
+test "APP-095 the quick switcher starts with what is unread, then the last places, and marks everything read" {
+    let p = away()
+    p.tell(.Newest { newest: true })
+    p.press("fotos-vom-letzten-ausflug-ans-meer")
+    let _ = p.key(ctrl("k"))
+    let all = p.found()
+    assert all[0].contains("pläne") && all[1].contains("touren") && all[2].contains("allgemein")
+    assert all[all.len() - 1] == "Alle als gelesen markieren"
+    p.press(all[all.len() - 1])
+    assert !p.has("Wohin?") && p.app.s.core.total_badge().is_empty()
+    let _ = p.key(ctrl("k"))
+    assert p.found().len() == 1
+    // Twenty places are remembered, and eight of them are shown.
+    let s = sample()
+    for i in 0..25 { let _ = s.fake.add_room(s.sofa, .Text, "raum-$i") }
+    let q = Play.start(move s.fake, begin_wide())
+    for i in 0..25 { q.press("raum-$i") }
+    assert q.app.s.core.recent().len() == 20
+    let _ = q.key(ctrl("k"))
+    assert q.found().len() == 8 && q.found()[0].contains("raum-23")
+}
+
+test "APP-107 Alt and an arrow go through the channels, with Shift from one unread to the next and around" {
+    let s = sample()
+    let (mira, plans) = (s.mira, s.plans)
+    let far = s.fake.add_room(s.sofa, .Text, "zuletzt")
+    for room in [plans, far] {
+        let first = s.fake.write(mira, room, "Neu.")
+        s.fake.read(room, model.Id<model.Message> { n: first.n - 1 })
+    }
+    let p = Play.start(move s.fake, begin_wide())
+    let down = app.base.Key { key: "ArrowDown", alt: true }
+    let next = app.base.Key { shift: true, ..down.clone() }
+    let _ = p.key(next)
+    assert p.has("Nachricht an #pläne")
+    p.tell(.Newest { newest: true })
+    let _ = p.key(down)
+    assert p.has("Nachricht an #fotos-vom-letzten-ausflug-ans-meer")
+    let _ = p.fake.write(mira, plans, "Noch etwas.")
+    p.settle()
+    let _ = p.key(next)
+    assert p.has("Nachricht an #zuletzt")
+    p.tell(.Newest { newest: true })
+    let _ = p.key(next)
+    assert p.has("Nachricht an #pläne")
+    p.tell(.Newest { newest: true })
+    // Nothing is left.
+    let _ = p.key(next)
+    assert p.has("Nachricht an #pläne")
+}
+
+test "APP-108 Ctrl, Alt, Shift and an arrow go to the next channel with a mention" {
+    let p = away()
+    let mira = p.app.s.core.people.values_view()[1].id
+    let photos = p.app.s.core.rooms_of(p.app.s.core.server ?? model.Id<model.Server> { n: 0 }, .Text)[2].id
+    let _ = p.fake.write(mira, photos, "Ohne Erwähnung.")
+    p.settle()
+    let _ = p.key(app.base.Key { shift: true, ..both("ArrowUp") })
+    assert p.has("Nachricht an #pläne")
+}
+
+test "APP-111 Escape marks the open channel as read when nothing is open, with Shift the whole server" {
+    let s = sample()
+    let (mira, plans) = (s.mira, s.plans)
+    s.leave_unread()
+    let p = Play.start(move s.fake, begin_wide())
+    let escape = app.base.Key { key: "Escape" }
+    // More than fits, so that the new messages are not all in sight.
+    for i in 0..60 { let _ = p.fake.write(mira, plans, "Zeile $i") }
+    p.settle()
+    p.press("pläne, 3 ungelesene Benachrichtigungen")
+    let _ = p.key(ctrl("k"))
+    assert !p.key(escape)
+    p.at(p.app.top_layer(), .Dismiss, "")
+    p.fake.asked = []
+    assert p.key(escape)
+    assert p.fake.asked.len() == 1 && p.fake.asked[0] is .Notify(.ReadAll(.Room(_)))
+    assert !p.app.s.core.total_badge().is_empty()
+    assert p.key(app.base.Key { shift: true, ..escape.clone() })
+    assert p.app.s.core.server_badge(p.app.s.core.server).is_empty() && !p.app.s.core.total_badge().is_empty()
+}
