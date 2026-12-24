@@ -389,3 +389,57 @@ test "an emoji on the screen is drawn once, and its picture is kept as long as i
     assert t.s.desk.old_faces() == [ui.ImageId { raw: 1000 }]
     assert t.s.desk.faces().is_empty()
 }
+
+test "APP-118 APP-121 an arrow enters the links and buttons of a message, and Escape goes back to it and then to the field" {
+    let t = win("talk", 1280.0, 800.0)
+    let list = t.s.play.app.screen.root.find(.Feed, "Nachrichten")
+    for _ in 0..40 { if t.s.desk.focus != list { t.tell(.Next { by: 1 }) } }
+    t.key(.Up)
+    assert t.s.desk.focus == list
+    t.key(.Right)
+    let first = t.s.desk.focus
+    assert first != list && t.s.play.app.screen.root.at(t.s.desk.stood(t.s.play.app.screen.root, list)) is .Some(m) && m.at(first).is_some()
+    t.key(.Right)
+    assert t.s.desk.focus != first && t.s.desk.focus != list
+    t.key(.Left)
+    assert t.s.desk.focus == first
+    t.key(.Left)
+    assert t.s.desk.focus == list
+    t.key(.Right)
+    t.key(.Escape)
+    assert t.s.desk.focus == list
+    t.key(.Escape)
+    assert t.focused() == BOX
+}
+
+test "MSG-092 the arrows go through the list of emoji by rows and columns, and Shift+Enter takes one and keeps it open" {
+    let t = win("talk", 1280.0, 800.0)
+    t.click("button", "Emoji")
+    let list = t.s.play.app.screen.root.find(.Feed, "Emoji")
+    for _ in 0..3 { if t.s.desk.focus != list { t.tell(.Next { by: 1 }) } }
+    t.key(.Down)
+    let first = t.cell()
+    assert first == "😀"
+    t.key(.Right)
+    let second = t.cell()
+    t.key(.Down)
+    let under = t.cell()
+    assert second != first && under != second
+    t.key(.Up)
+    assert t.cell() == second
+    t.feed(.Key { key: .Enter, mods: ui.Mods { shift: true } })
+    assert t.s.play.field(BOX) == second && t.cell() == second
+    t.key(.Enter)
+    assert t.s.play.field(BOX) == "$second$second" && t.cell() == ""
+    // Far down the list the button with the focus is in sight.
+    t.click("button", "Emoji")
+    list = t.s.play.app.screen.root.find(.Feed, "Emoji")
+    for _ in 0..3 { if t.s.desk.focus != list { t.tell(.Next { by: 1 }) } }
+    for _ in 0..40 { t.key(.Down) }
+    let pane = t.s.desk.rect_of(t.s.play.app.screen.root, list) ?? ui.Rect.zero()
+    let at = t.s.desk.rect_of(t.s.play.app.screen.root, t.s.desk.focus) ?? ui.Rect.zero()
+    assert t.cell() != "" && at.h > 0.0 && at.y >= pane.y && at.y + at.h <= pane.y + pane.h
+}
+
+/// The emoji in the open list that has the focus.
+fn Win.cell(t: Win) -> str { match t.s.play.app.screen.root.at(t.s.desk.focus) { .Some(n) => if n.look == "emoji-cell" { n.words() } else { "" }, .None => "" } }

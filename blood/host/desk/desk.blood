@@ -37,6 +37,8 @@ pub enum Msg {
     /// The arrow keys in a list of messages, Enter on the message they stand on, and any other key there.
     Walk { id: u32, by: i64 }
     Pick { id: u32 }
+    /// From the message on which the keys stand to its first link or button.
+    Into { id: u32 }
     Letter { id: u32, key: str }
     /// The arrow keys in a menu.
     Choose { by: i64 }
@@ -172,10 +174,13 @@ pub fn Desk.settle(mut d: Desk, mut a: app.shell.App) needs { TextHost } {
     d.flow.coarse = d.coarse
     for _ in 0..12 {
         d.flow.screen(a.screen.root, d.w, d.h)
-        if !d.roll_all(mut a) { break }
+        if d.roll_all(mut a) { continue }
+        // A menu stands beside its button, which can be in a list. It can hold a list itself.
+        let lists = d.flow.feeds.len()
+        d.lay_layers(a.screen.root)
+        if d.flow.feeds.len() == lists || !d.roll_all(mut a) { break }
     }
     d.left = d.away(a.screen.root)
-    d.lay_layers(a.screen.root)
     d.tidy_panes()
     d.lay_tip(a.screen.root)
     d.flow.tidy()
@@ -443,6 +448,10 @@ pub fn Desk.on(mut d: Desk, mut a: app.shell.App, now: i64, move m: Msg) needs {
         .ToStart { id } => d.stand_at(a, id, false)
         .ToEnd { id } => d.stand_at(a, id, true)
         .Walk { id, by } => d.walk(a, id, by, false)
+        .Into { id } => {
+            let to = match a.screen.root.at(d.stood(a.screen.root, id)) { .Some(m) => first_of(m), .None => 0 }
+            if to != 0 { d.want = to }
+        }
         .Letter { id, key } => d.does(mut a, now, d.stood(a.screen.root, id), .Key, key)
         .Pick { id } => {
             let hit = d.stood(a.screen.root, id)
@@ -513,6 +522,14 @@ fn Desk.escape(mut d: Desk, mut a: app.shell.App, now: i64) -> bool {
     if top != 0 {
         let _ = a.act(now, top, .Dismiss, "")
         return true
+    }
+    if d.flow.editor.id == 0 && d.focus != 0 {
+        // From a button of a message back to the message, and from there to the field.
+        let list = around(a.screen.root, d.focus, { k => k is .Feed })
+        if list != 0 && (list != d.focus || d.stood(a.screen.root, list) != 0) {
+            d.want = if list == d.focus { composer(a.screen.root) } else { list }
+            return true
+        }
     }
     let at = if d.flow.editor.id != 0 { d.flow.editor.id } else { d.focus }
     let form = if at != 0 { a.screen.root.hearer(at, .Cancel) } else { 0 }

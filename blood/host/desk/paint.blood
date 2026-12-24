@@ -136,7 +136,7 @@ fn name_bit(n: view.Node) -> u32 {
     0
 }
 
-fn Ctx.into(c: Ctx, n: view.Node, s: kit.Style, r: ui.Rect) -> Ctx { Ctx { e: c.e.enter(n, s), x: c.x + r.x, y: c.y + r.y, w: r.w, mute: c.mute || n.has(view.QUIET), ears: c.ears | n.bits | name_bit(n), walks: c.walks || n.kind is .Nav | .Group | .Tabs || n.kind is .List && !n.label.is_empty(), ..c } }
+fn Ctx.into(c: Ctx, n: view.Node, s: kit.Style, r: ui.Rect) -> Ctx { Ctx { e: c.e.enter(n, s), x: c.x + r.x, y: c.y + r.y, w: r.w, mute: c.mute || n.has(view.QUIET), ears: c.ears | n.bits | name_bit(n), walks: c.walks || n.kind is .Nav | .Group | .Tabs | .Article | .Feed || n.kind is .List && !n.label.is_empty(), ..c } }
 
 /// Whether the node is out of sight for now: its row is not under the pointer, or the list is at its end.
 fn Desk.hidden(d: Desk, n: view.Node, s: kit.Style, c: Ctx) -> bool {
