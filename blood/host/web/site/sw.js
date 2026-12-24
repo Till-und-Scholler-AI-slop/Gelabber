@@ -64,9 +64,23 @@ const soon = path => Promise.race([picture(path).catch(() => {}), new Promise(do
 // The newest message that a notice stands for. Those of an open window have it in their address.
 const newest = n => n.data?.message || Number(new URLSearchParams(n.data?.path?.split('?')[1]).get('m'))
 
+// The server marks a time in a text and leaves the words to the device, which knows its time zone. What
+// was cut off in the middle of a mark goes.
+function timed(text, language) {
+  const locale = language === 'English' ? 'en-GB' : 'de'
+  return text.replace(/\ufffc(\d*)([cd]?);?/g, (_, at, kind) => {
+    const time = new Date(at * 1000)
+    if (!at || !kind || isNaN(time)) return ''
+    const clock = time.toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
+    if (kind === 'c') return clock
+    return `${time.toLocaleDateString(locale, { day: 'numeric', month: 'long', year: 'numeric' })}, ${clock}${locale === 'de' ? ' Uhr' : ''}`
+  })
+}
+
 const pushed = {
   // Every push shows something: a browser ends the subscription of one that does not.
-  async Show({ tag, title, body, path, picture: face, message, room, many, read }) {
+  async Show({ tag, title, body: raw, language, path, picture: face, message, room, many, read }) {
+    const body = timed(raw, language)
     const icon = await soon(face)
     const there = await self.registration.getNotifications({ tag })
     const newer = message && there.find(n => newest(n) >= message)

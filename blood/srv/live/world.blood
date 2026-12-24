@@ -125,6 +125,8 @@ pub struct World {
     /// When a backup last failed, and none succeeded since.
     backup_broke_ms: Option<i64>
     pushes: Pushes
+    /// Requests to join that came too soon after the last notice to their moderators.
+    late_joins: Vec<model.Id<model.Join>>
     priv last_id: i64
     /// The one of `last_id` that is in the database.
     priv kept_id: i64
@@ -141,7 +143,7 @@ pub fn World.open(move settings: Settings) -> World needs { sql.Db, std.sys.Rand
         meters: Meters.new(), notes: [], seats: Seats {}
         sessions: [], texts: Tail.new(8192), out: [], told: [], done: .None, again: false
         limits: Limits { salt: secret() }, asking: .None, resting: Set.new(), mailing: Set.new(), mail_at: 0, mail_broke_ms: .None, backup_broke_ms: .None
-        pushes: Pushes { users: Set.new(), news: [], out: [] }
+        pushes: Pushes { users: Set.new(), news: [], out: [] }, late_joins: []
         last_id: 0, kept_id: 0, touched: false
     }
     load(mut w)?

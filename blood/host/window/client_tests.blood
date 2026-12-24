@@ -133,13 +133,13 @@ test "a link to a file of our server is downloaded with the session, any other o
 test "news of the running call goes on arriving after the client has asked its host for something else" {
     let c = start(Kept {})
     let join = model.Call.Join { ticket: "", udp: 1, hashes: [], certificates: "" }
-    c.perform(.Call(.Join { join: join.clone(), muted: false, deafened: false, setup: app.base.CallSetup {} }))
+    c.perform(.Call(.Join { join: join.clone(), muted: false, deafened: false, setup: app.base.CallSetup {} }), 0)
     let turn = c.called
-    c.perform(.Call(.Renew { join: join.clone() }))
-    c.perform(.Call(.Watch { seats: [2] }))
+    c.perform(.Call(.Renew { join: join.clone() }), 0)
+    c.perform(.Call(.Watch { seats: [2] }), 0)
     c.hear_call(host.call.News { turn, what: .Camera { shows: .None, why: .Some(.Busy) } }, app.play.NOW)
     assert c.app.s.core.calls.pictures.camera.why == .Some(.Busy)
-    c.perform(.Call(.Leave))
+    c.perform(.Call(.Leave), 0)
     c.hear_call(host.call.News { turn, what: .Camera { shows: .None, why: .Some(.Gone) } }, app.play.NOW)
     assert c.app.s.core.calls.pictures.camera.why == .Some(.Busy)
 }
@@ -152,4 +152,32 @@ test "APP-278 the title bar turns light and dark with the theme the person chose
     assert title_bar(c) is .Light
     c.step(.Press { id: app.play.control(c.app.screen.root, "Dunkel") })
     assert title_bar(c) is .Dark
+}
+
+test "APP-264 a notice waits at most 400 ms for the picture of whoever wrote, and shows it 96 pixels wide" {
+    let c = start(Kept {}, "abc")
+    c.step(.Sized { w: 1280.0, h: 800.0 })
+    c.orders.clear()
+    c.tasks.clear()
+    let b = app.base.Banner { tag: "room.4", title: "Mira", text: "Hallo", path: "/d/4", picture: "/api/files/7" }
+    c.notice(b.clone(), 1000)
+    assert c.tasks.is_empty() && c.orders.len() == 1 && c.orders[0] is .Picture { href, token } && href == b.picture && token == "abc" && c.alarms.any({ a => a.tag == FACES && a.ms == 400 })
+    c.news(.Picture { href: "/api/files/7", picture: .Some(image.Image { w: 200, h: 100, pixels: Vec.filled(80_000, 255) }) })
+    assert c.tasks.len() == 1 && c.tasks[0] is .Notice { banner, face: .Some(i) } && banner.tag == "room.4" && i.size == 96 && i.rgba.len() == 96 * 96 * 4
+    // The next one has it at once.
+    c.notice(b.clone(), 1100)
+    assert c.tasks.len() == 2 && c.tasks[1] is .Notice { face: .Some(_), .. }
+    c.tasks.clear()
+    let slow = app.base.Banner { tag: "room.5", picture: "/api/files/8", ..b.clone() }
+    c.notice(slow.clone(), 2000)
+    c.show_faceless(2399)
+    assert c.tasks.is_empty()
+    c.show_faceless(2400)
+    assert c.tasks == [.Notice { banner: slow.clone(), face: .None }]
+    // Read in the meantime, it does not come any more.
+    c.tasks.clear()
+    c.notice(slow, 3000)
+    c.perform(.Hide { tag: "room.5" }, 3100)
+    c.show_faceless(4000)
+    assert c.tasks == [.NoNotice { tag: "room.5" }]
 }

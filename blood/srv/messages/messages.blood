@@ -24,6 +24,7 @@ pub fn handle(mut w: srv.live.World, who: srv.live.Actor, move cmd: model.Messag
             let m = srv.post.seen(w, who.user, id)?
             let _ = srv.live.need_room(w, who, m.room, .Delete { yours: m.author == who.user && m.line.is_none() })?
             srv.post.remove(mut w, m)?
+            if m.author != who.user { log(mut w, who, m.room, .MessageDeleted, .Some(m.author), .None)? }
         }
         .React { id, emoji } => {
             let m = srv.post.seen(w, who.user, id)?
@@ -34,12 +35,12 @@ pub fn handle(mut w: srv.live.World, who: srv.live.Actor, move cmd: model.Messag
             let m = srv.post.seen(w, who.user, id)?
             let whose = user ?? who.user
             let _ = srv.live.need_room(w, who, m.room, .TakeReaction { yours: whose == who.user })?
-            srv.post.unreact(mut w, whose, m, emoji)?
+            if srv.post.unreact(mut w, whose, m, emoji)? && whose != who.user { log(mut w, who, m.room, .ReactionRemoved, .Some(whose), .Some(emoji))? }
         }
         .ClearReaction { id, emoji } => {
             let m = srv.post.seen(w, who.user, id)?
             let _ = srv.live.need_room(w, who, m.room, .TakeReaction { yours: false })?
-            srv.post.clear_reaction(mut w, m, emoji)?
+            if srv.post.clear_reaction(mut w, m, emoji)? { log(mut w, who, m.room, .ReactionsCleared, .None, .Some(emoji))? }
         }
         .Pin { id } => {
             let m = srv.post.seen(w, who.user, id)?
@@ -57,14 +58,23 @@ pub fn handle(mut w: srv.live.World, who: srv.live.Actor, move cmd: model.Messag
             srv.links.remove(m)?
             w.tell(srv.live.readers_of(m.room, id), .Message(.Cards { room: m.room, id, cards: [] }))
         }
+        .Like(t) => like(mut w, who.user, t)?
         .Typing { room } => {
             let _ = srv.live.need_room(w, who, room, .Write(rights.Letter {}))?
             // Whoever does not take their messages does not learn that they write.
             if w.knock(room) is .Some(_) || w.writes_alone(room, who.user) { return .Yes(.Done) }
-            w.tell_now(.Room(room), .Message(.Typing { room, user: who.user, for_ms: w.number(.TypingSeconds) * 1000 }))
+            w.tell_now(.Room(room), .Message(.Typing { room, user: who.user, for_ms: w.number(.TypingSeconds) * 1000, dots: taste(who.user)?.dots }))
         }
     }
     .Yes(.Done)
+}
+
+/// What a moderator did to somebody's message. `about` is a reaction; without one the entry names the room.
+priv fn log(mut w: srv.live.World, who: srv.live.Actor, room: model.Id<model.Room>, action: model.Audit.Action, user: Option<model.Id<model.User>>, about: Option<str>) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let .Some(r) = w.rooms.get_view(room) else { return }
+    let name = (about ?? r.name).clone()
+    let .Some(server) = r.server else { return }
+    w.audit(who, server, action, srv.live.Entry { user, name })?
 }
 
 /// What it does when somebody presses send, with all rights and limits.

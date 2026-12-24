@@ -147,7 +147,7 @@ pub fn draw_layers(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
     if s.shown is .Some(x) { return secret(x, c, phone, mut b) }
     let .Some(f) = s.form else { return }
     let cutting = false
-    b.part({ move x => Msg.Picture(move x) }) { mut b => cutting = app.cut.draw_frame(s.picture, shape(), c, phone, c.t(lang.profile.CUT_FACE), mut b) }
+    b.part({ move x => Msg.Picture(move x) }) { mut b => cutting = app.cut.draw_frame(s.picture, shape(), c, phone, c.t(lang.bots.CUT), mut b) }
     if !cutting { form(s, c, f, phone, mut b) }
 }
 
@@ -186,8 +186,8 @@ fn picture(s: State, c: app.base.Core, id: model.Id<model.User>, mut b: view.Bui
     b.el(.Row, "profile-row") { mut b =>
         kit.face(mut b, kit.Face { size: 64, ..c.face(id, 64) })
         b.el(.Row, "friends-buttons") { mut b =>
-            b.part({ move x => Msg.Picture(move x) }) { mut b => app.cut.draw_pick(c.t(lang.profile.PICK_FACE), mut b) }
-            if has { kit.button(mut b, kit.Button { label: c.t(lang.profile.DROP_FACE), tone: .Bare, icon: "delete" }, .NoPicture) }
+            b.part({ move x => Msg.Picture(move x) }) { mut b => app.cut.draw_pick(c.t(lang.bots.PICK), mut b) }
+            if has { kit.button(mut b, kit.Button { label: c.t(lang.bots.DROP), tone: .Bare, icon: "delete" }, .NoPicture) }
         }
     }
     b.part({ move x => Msg.Picture(move x) }) { mut b => app.cut.draw_progress(s.picture, c, mut b) }

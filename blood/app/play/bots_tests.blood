@@ -1,0 +1,278 @@
+/// Bots and webhooks in the settings of a server and of a channel, and how they look elsewhere.
+namespace app.play
+
+fn at_bots(move s: Sample, width: i64) -> Play { at_page(move s, "bots", width) }
+fn at_hooks(move s: Sample, width: i64) -> Play { at_page(move s, "integrations", width) }
+
+fn at_page(move s: Sample, page: str, width: i64) -> Play {
+    let path = "/s/${s.sofa.n}/settings/$page"
+    Play.start(std.mem.replace(mut s.fake, app.fake.Fake.new(NOW)), app.base.Begin { path, width, coarse: width < 720, ..begin_wide() })
+}
+
+/// The program of the fake server with this name.
+fn program(p: Play, name: str) -> model.User {
+    for x in p.fake.people { if x.user.bot && x.user.name == name { return x.user.clone() } }
+    model.User { id: model.Id<model.User> { n: 0 }, name: "", username: "" }
+}
+
+test "SRV-213 a manager makes a bot, and its token is on the screen this once" {
+    let s = sample()
+    let sofa = s.sofa
+    let p = at_bots(move s, 1280)
+    assert p.says("Dieser Server hat noch keine Bots.") && p.says("0 von 10")
+    p.press("Bot erstellen")
+    p.press("Erstellen")
+    assert !p.hint("Name").is_empty() && p.fake.bots.is_empty()
+    p.type_into("Name", " Wetterfrosch ")
+    p.press("Erstellen")
+    let bot = program(p, "Wetterfrosch")
+    assert p.fake.bots.len() == 1 && p.fake.bots[0].0 == sofa && p.app.s.core.member(sofa, bot.id).is_some()
+    assert p.says("Token von Wetterfrosch") && p.says("Es wird nur dieses eine Mal angezeigt.")
+    p.press("Token kopieren")
+    let all = copied(p)
+    let token = all[0].clone()
+    assert all.len() == 1 && p.says(token)
+    p.press("Fertig")
+    assert !p.says(token) && p.says("Wetterfrosch") && p.says("1 von 10") && p.says("Erstellt von Rafi am") && p.says("Token noch nicht benutzt")
+}
+
+test "SRV-213 a server with ten bots says so on the button, and somebody who may not manage it has no such page" {
+    let s = sample()
+    let (sofa, rafi, mira) = (s.sofa, s.rafi, s.mira)
+    for i in 0..model.BOTS_MOST { let _ = s.fake.add_bot(sofa, rafi, "Bot Nummer $i") }
+    let p = at_bots(move s, 1280)
+    p.press_disabled("Bot erstellen")
+    assert p.says("10 von 10")
+    let t = sample()
+    t.fake.me = .Some(mira)
+    let q = at_bots(move t, 1280)
+    assert !q.has("Bot erstellen") && !q.has("Bots")
+}
+
+test "SRV-214 the page names who made a bot, when, and when its token was last used" {
+    let s = sample()
+    let (sofa, mira) = (s.sofa, s.mira)
+    let _ = s.fake.add_bot(sofa, mira, "Wetterfrosch")
+    let (_, b) = s.fake.bots[0].clone()
+    s.fake.bots[0] = (sofa, model.Bot { made_ms: NOW - 9 * DAY, used_ms: .Some(NOW - 3 * MINUTE), ..b })
+    let p = at_bots(move s, 1280)
+    assert p.says("Erstellt von Mira Lang am ${lang.Moment.at(NOW - 9 * DAY, p.app.s.core.zone_min).date(.German)}")
+    assert p.says("Token zuletzt benutzt: ") && !p.says("Token noch nicht benutzt")
+    assert p.link("Anleitung für Programme").ends_with("BOTS.md")
+}
+
+test "SRV-214 a page that did not load says why and can be loaded again" {
+    let s = sample()
+    let sofa = s.sofa
+    s.fake.refuse = .Some(.Broken)
+    let p = at_bots(move s, 1280)
+    assert p.has("Erneut versuchen") && !p.says("noch keine Bots")
+    p.fake.refuse = .None
+    let _ = p.fake.add_bot(sofa, p.app.s.core.me, "Wetterfrosch")
+    p.press("Erneut versuchen")
+    assert p.says("Wetterfrosch") && !p.has("Erneut versuchen")
+}
+
+test "SRV-215 a manager gives a bot another name and a picture" {
+    let s = sample()
+    let (sofa, rafi) = (s.sofa, s.rafi)
+    let bot = s.fake.add_bot(sofa, rafi, "Wetterfrosch")
+    let p = at_bots(move s, 1280)
+    p.press("Wetterfrosch bearbeiten")
+    p.type_into("Name", "")
+    p.press("Speichern")
+    assert !p.hint("Name").is_empty() && p.fake.user(bot).name == "Wetterfrosch"
+    p.fake.hold_uploads = true
+    p.pick("Bild wählen", "frosch.png")
+    for i in p.fake.finish_uploads() { p.tell(i.clone()) }
+    assert p.app.screen.root.find(.Cutter, "Ausschnitt des Bildes") != 0
+    p.press("Speichern")
+    let .Some(file) = p.fake.user(bot).picture else { assert false }
+    assert shows(p.app.screen.root, "/api/files/${file.n}?small=0")
+    p.press("Bild entfernen")
+    assert p.fake.user(bot).picture is .None && !p.has("Bild entfernen")
+    p.type_into("Name", "Laubfrosch")
+    p.press("Speichern")
+    assert p.fake.user(bot).name == "Laubfrosch" && p.says("Laubfrosch") && p.app.screen.root.count(.Dialog) == 0
+}
+
+test "SRV-215 SRV-216 SRV-217 whoever stands below a bot cannot change it and gives it only roles below their own" {
+    let s = sample()
+    let r = s.roles()
+    let (sofa, rafi, mira) = (s.sofa, s.rafi, s.mira)
+    let bot = s.fake.add_bot(sofa, rafi, "Wetterfrosch")
+    let high = s.role("Wache", [.Allow { flag: .ModerateMembers, on: true }], [bot])
+    let _ = s.obey(.Order { server: sofa, roles: [high, r.moderation, r.games, r.music, r.news] })
+    s.fake.me = .Some(mira)
+    let p = at_bots(move s, 1280)
+    assert p.says("Wetterfrosch") && !p.has("Wetterfrosch bearbeiten") && !p.has("Neues Token für Wetterfrosch") && !p.has("Wetterfrosch löschen")
+    p.press("Rollen: Wetterfrosch")
+    p.press_disabled("Wache")
+    p.press("Musik")
+    assert p.app.s.core.member(sofa, bot) is .Some(m) && m.roles.contains(high) && m.roles.contains(r.music)
+}
+
+test "SRV-216 a manager gives a bot a role and takes it back" {
+    let s = sample()
+    let r = s.roles()
+    let (sofa, rafi) = (s.sofa, s.rafi)
+    let bot = s.fake.add_bot(sofa, rafi, "Wetterfrosch")
+    let p = at_bots(move s, 1280)
+    p.press("Rollen: Wetterfrosch")
+    p.press("Musik")
+    assert p.app.s.core.member(sofa, bot) is .Some(m) && m.roles.contains(r.music)
+    p.press("Rollen: Wetterfrosch")
+    p.press("Musik")
+    assert p.app.s.core.member(sofa, bot) is .Some(m) && !m.roles.contains(r.music)
+}
+
+test "SRV-217 a new token is asked for first, and one for more rights than the person has is not offered" {
+    let s = sample()
+    let _ = s.roles()
+    let (sofa, rafi, mira) = (s.sofa, s.rafi, s.mira)
+    let bot = s.fake.add_bot(sofa, rafi, "Wetterfrosch")
+    let strong = s.fake.add_bot(sofa, rafi, "Wache")
+    let _ = s.role("Kanäle", [.Allow { flag: .ManageChannels, on: true }], [strong])
+    s.fake.me = .Some(mira)
+    let p = at_bots(move s, 1280)
+    p.press_disabled("Neues Token für Wache")
+    p.press("Neues Token für Wetterfrosch")
+    assert p.says("Das bisherige Token gilt sofort nicht mehr.") && !p.fake.asked.any({ x => x is .Bot(.Renew { .. }) })
+    p.press("Neues Token")
+    assert p.fake.asked.any({ x => x is .Bot(.Renew { bot: b }) && b == bot }) && p.says("Token von Wetterfrosch")
+}
+
+test "SRV-218 a bot is deleted after a question, and its messages keep its name" {
+    let s = sample()
+    let (sofa, rafi, general) = (s.sofa, s.rafi, s.general)
+    let bot = s.fake.add_bot(sofa, rafi, "Wetterfrosch")
+    let _ = s.fake.write(bot, general, "Morgen wird es sonnig.")
+    let p = at_bots(move s, 1280)
+    p.press("Wetterfrosch löschen")
+    assert p.says("Wetterfrosch löschen?") && p.says("Die Nachrichten des Bots bleiben stehen.") && p.fake.bots.len() == 1
+    p.press("Löschen")
+    assert p.fake.bots.is_empty() && p.says("Dieser Server hat noch keine Bots.")
+    p.press("Zurück")
+    p.press("allgemein")
+    assert p.says("Morgen wird es sonnig.") && p.says("Wetterfrosch")
+}
+
+test "SRV-219 a bot is marked on its messages, on its card and in a group of its own, and shows no presence" {
+    let s = sample()
+    let (sofa, rafi, general) = (s.sofa, s.rafi, s.general)
+    let bot = s.fake.add_bot(sofa, rafi, "Wetterfrosch")
+    let _ = s.fake.write(bot, general, "Morgen wird es sonnig.")
+    let p = Play.start(move s.fake, app.base.Begin { path: "/s/${sofa.n}/c/${general.n}?side=members", ..begin_wide() })
+    let line = p.app.screen.root.at(article(p.app.screen.root, "Morgen wird es sonnig."))
+    assert line is .Some(n) && n.words().contains("Wetterfrosch") && n.words().contains("Bot")
+    // The people are counted without it.
+    assert p.says("5 Mitglieder") && p.app.screen.root.at(p.app.screen.root.find(.List, "Bots")) is .Some(n) && n.words().contains("Wetterfrosch") && !n.words().contains("Offline")
+    assert p.app.screen.root.at(p.app.screen.root.find(.List, "Mitglieder")) is .Some(n) && !n.words().contains("Wetterfrosch")
+}
+
+test "SRV-219 a notice says that a bot wrote it" {
+    let s = sample()
+    let (sofa, rafi, plans) = (s.sofa, s.rafi, s.plans)
+    let bot = s.fake.add_bot(sofa, rafi, "Wetterfrosch")
+    let p = Play.start(move s.fake, begin_wide())
+    says(mut p, plans, bot, "Morgen wird es sonnig.", .None)
+    assert p.has("Bot Wetterfrosch · #pläne · Sofa: Morgen wird es sonnig.")
+}
+
+test "SRV-233 a manager makes a webhook for a channel, and its address is on the screen this once" {
+    let s = sample()
+    let plans = s.plans
+    let p = at_hooks(move s, 1280)
+    assert p.says("Dieser Server hat noch keine Webhooks.") && p.says("0 von 50")
+    p.press("Webhook erstellen")
+    p.press("Kanal: #allgemein")
+    p.press("#pläne")
+    p.type_into("Name", "Baustelle")
+    p.press("Erstellen")
+    let hook = program(p, "Baustelle")
+    assert p.fake.hooks.len() == 1 && p.fake.hooks[0].hook.room == plans && p.says("Adresse von Baustelle")
+    p.press("Adresse kopieren")
+    let address = copied(p)[0].clone()
+    assert address.starts_with("${p.app.s.core.public}/api/webhooks/${hook.id.n}/") && p.says(address)
+    p.press("Fertig")
+    assert !p.says(address) && p.says("Baustelle") && p.says("#pläne") && p.says("Adresse endet auf ${address[address.len() - 4..]}")
+}
+
+test "SRV-234 the settings of a channel show its webhooks alone, and a new one writes there" {
+    let s = sample()
+    let (sofa, rafi, general, plans) = (s.sofa, s.rafi, s.general, s.plans)
+    let _ = s.fake.add_hook(general, rafi, "Baustelle")
+    let _ = s.fake.add_hook(plans, rafi, "Kalender")
+    let p = at_hooks(move s, 1280)
+    assert p.says("Baustelle") && p.says("Kalender") && p.says("2 von 50") && p.says("Erstellt von Rafi am") && p.link("Anleitung für Dienste").ends_with("WEBHOOKS.md")
+    let t = sample()
+    let _ = t.fake.add_hook(general, rafi, "Baustelle")
+    let _ = t.fake.add_hook(plans, rafi, "Kalender")
+    let q = Play.start(move t.fake, app.base.Begin { path: "/s/${sofa.n}/c/${plans.n}/settings/integrations", ..begin_wide() })
+    assert q.says("Kalender") && !q.says("Baustelle") && q.says("1 von 10")
+    q.press("Webhook erstellen")
+    assert !q.has("Kanal: #pläne")
+    q.type_into("Name", "Wetter")
+    q.press("Erstellen")
+    assert q.fake.hooks[2].hook.room == plans
+}
+
+test "SRV-235 SRV-236 a manager renames a webhook and lets it mention everybody" {
+    let s = sample()
+    let (rafi, general) = (s.rafi, s.general)
+    let hook = s.fake.add_hook(general, rafi, "Baustelle")
+    let p = at_hooks(move s, 1280)
+    assert !p.says("Erwähnungen erlauben")
+    p.press("Baustelle bearbeiten")
+    p.type_into("Name", "Bauhof")
+    p.press("Erwähnungen erlauben")
+    p.press("Speichern")
+    assert p.fake.hooks[0].hook.calls && p.fake.user(hook).name == "Bauhof" && p.says("Bauhof") && p.says("Erwähnungen erlauben")
+}
+
+test "SRV-236 SRV-237 whoever may not mention everybody neither turns it on nor gets such an address" {
+    let s = sample()
+    let _ = s.roles()
+    let (rafi, mira, general) = (s.rafi, s.mira, s.general)
+    let _ = s.fake.add_hook(general, rafi, "Baustelle")
+    let _ = s.fake.add_hook(general, rafi, "Sirene")
+    s.fake.hooks[1].hook.calls = true
+    s.fake.me = .Some(mira)
+    let p = at_hooks(move s, 1280)
+    p.press("Baustelle bearbeiten")
+    p.press_disabled("Erwähnungen erlauben")
+    p.press("Abbrechen")
+    p.press_disabled("Neue Adresse für Sirene")
+    p.press("Neue Adresse für Baustelle")
+    assert p.says("Die bisherige Adresse gilt sofort nicht mehr.")
+    p.press("Neue Adresse")
+    assert p.says("Adresse von Baustelle") && p.fake.asked.any({ x => x is .Hook(.Renew { .. }) })
+}
+
+test "SRV-238 a webhook is deleted after a question, and its messages stay" {
+    let s = sample()
+    let (rafi, general) = (s.rafi, s.general)
+    let hook = s.fake.add_hook(general, rafi, "Baustelle")
+    let _ = s.fake.write_as(hook, general, "Kran 3", "Fertig um 14 Uhr.")
+    let p = at_hooks(move s, 1280)
+    p.press("Baustelle löschen")
+    assert p.says("Baustelle löschen?") && p.fake.hooks.len() == 1
+    p.press("Löschen")
+    assert p.fake.hooks.is_empty() && p.says("Dieser Server hat noch keine Webhooks.")
+    p.press("Zurück")
+    p.press("allgemein")
+    assert p.says("Fertig um 14 Uhr.") && p.says("Kran 3")
+}
+
+test "SRV-239 a message through a webhook carries its name and the word Webhook, and leads to no profile" {
+    let s = sample()
+    let (rafi, general) = (s.rafi, s.general)
+    let hook = s.fake.add_hook(general, rafi, "Baustelle")
+    let _ = s.fake.write_as(hook, general, "Kran 3", "Fertig um 14 Uhr.")
+    let _ = s.fake.write_as(hook, general, "", "Feierabend.")
+    let p = Play.start(move s.fake, begin_wide())
+    let root = p.app.screen.root.clone()
+    assert root.at(article(root, "Fertig um 14 Uhr.")) is .Some(n) && n.words().contains("Kran 3") && n.words().contains("Webhook") && n.count(.Link) == 0
+    // Another name is another writer.
+    assert root.at(article(root, "Feierabend.")) is .Some(n) && n.words().contains("Baustelle")
+}

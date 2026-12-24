@@ -176,7 +176,13 @@ pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
             s.busy = false
             if s.form is .Group { .. } | .Rename(_) { s.wrong = .Some(refusal.clone()) } else { c.fault(lang.refusal(c.language, refusal)) }
         }
+        .Event(.Talk(.Asked { room, by })) => tell(mut c, "request.${room.n}", lang.notify.asks_to_write(c.language, c.person(by)), .Requests, by)
+        .Event(.Talk(.Accepted { room, by })) => tell(mut c, "yes.${room.n}", lang.notify.may_write(c.language, c.person(by)), .Talk(room), by)
         .SignedOut => s = State {}
         _ => {}
     }
+}
+
+fn tell(mut c: app.base.Core, tag: str, title: str, to: app.base.Place, user: model.Id<model.User>) {
+    c.tell(app.base.Tell { kind: .Request, tag: tag.clone(), title: title.clone(), hidden: title.clone(), path: to.path(), user: .Some(user), made_ms: c.now_ms, direct: true })
 }

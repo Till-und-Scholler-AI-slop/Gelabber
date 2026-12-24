@@ -219,3 +219,18 @@ fn friendly(path: str, width: i64) -> (Play, Sample) {
     let p = Play.start(std.mem.replace(mut s.fake, app.fake.Fake.new(NOW)), app.base.Begin { path: path.clone(), width, coarse: width < 720, ..begin_wide() })
     (move p, move s)
 }
+
+/// Two bots and two webhooks, which have written something.
+pub fn Sample.programs(mut s: Sample) {
+    let frog = s.fake.add_bot(s.sofa, s.rafi, "Wetterfrosch")
+    let _ = s.fake.add_bot(s.sofa, s.mira, "Quizmaster 3000")
+    let _ = s.role("Ansagen", [.Colour { first: 4, second: 0 }], [frog])
+    let old = s.fake.bots[0].1.clone()
+    s.fake.bots[0] = (s.sofa, model.Bot { made_ms: NOW - 40 * DAY, used_ms: .Some(NOW - 4 * MINUTE), ..old })
+    let site = s.fake.add_hook(s.general, s.rafi, "Baustelle")
+    let _ = s.fake.add_hook(s.plans, s.mira, "Kalender der Familie")
+    s.fake.hooks[0].hook.calls = true
+    let _ = s.fake.write(frog, s.general, "Samstag am See: **24 Grad**, kaum Wind, kein Regen.")
+    let _ = s.fake.write_as(site, s.general, "", "Der Parkplatz am Nordufer ist bis Freitag gesperrt.")
+    let _ = s.fake.write_as(site, s.general, "Kran 3", "Fertig um 14 Uhr.")
+}

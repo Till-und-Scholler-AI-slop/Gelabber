@@ -223,13 +223,7 @@ pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
             if s.coming == .Some(server.id) { arrive(mut s, server.id, mut c) }
             else if c.place is .Start { c.open_server(server.id) }
         }
-        .Event(.Join(.Mine(a))) => {
-            match a.state {
-                .Accepted => c.say(lang.joining.taken_in(c.language, a.name))
-                .Declined => c.say(lang.joining.turned_down(c.language, a.name))
-                .Open => {}
-            }
-        }
+        .Event(.Join(e)) => hear_joins(e, mut c)
         .SignedOut => s = State {}
         _ => {}
     }

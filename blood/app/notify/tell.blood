@@ -66,6 +66,8 @@ fn is_elsewhere(c: app.base.Core, tag: str) -> bool {
 fn of_message(c: app.base.Core, m: model.Message) -> Option<app.base.Tell> {
     let .Some(room) = c.room_at(m.room) else { return .None }
     let called = c.is_called(m)
+    // Of a request only its beginning is told, without a word of what a stranger wrote.
+    if room.server.is_none() && c.talk(m.room) is .Some(t) && t.request is .ToMe { return .None }
     if m.author == c.me || !c.rule(room).announces(called) { return .None }
     let writer = c.writer_in(room.server, m.author, m.hook)
     let name = if m.hook.is_none() && c.is_bot(m.author) { "${c.t(lang.bots.BOT)} $writer" } else { writer }
@@ -86,19 +88,19 @@ fn of_message(c: app.base.Core, m: model.Message) -> Option<app.base.Tell> {
     })
 }
 
-fn shows(c: app.base.Core, t: app.base.Tell) -> bool { !c.place.is_settings() && c.place == app.base.Address.of(t.path).place }
+fn shows(c: app.base.Core, t: app.base.Tell) -> bool { c.place == app.base.Address.of(t.path).place }
 
 /// Decides what happens with it.
 fn tell(mut s: Telling, t: app.base.Tell, mut c: app.base.Core) {
     let way = c.now_ms - t.made_ms
     let lag = std.num.min(s.lag_ms ?? way, way)
     s.lag_ms = .Some(lag)
-    if way - lag > FRESH_MS { return }
+    if way - lag > FRESH_MS || c.social.is_busy() || (t.user is .Some(who) && c.social.blocks(who)) { return }
     if !c.front {
         if banners_on(c) && c.chose(kind_key(t.kind), true) { wait(mut s, t, mut c) }
         return
     }
-    if shows(c, t) {
+    if shows(c, t) && !t.always {
         if c.chose(SOUND_OPEN, false) { ring(mut s, mut c) }
         return
     }
@@ -176,7 +178,7 @@ fn show_due(mut s: Telling, mut c: app.base.Core) {
     let rest: Vec<Due> = []
     for x in std.mem.replace(mut s.due, []) {
         if x.at_ms > c.now_ms { rest.push(x.clone()); continue }
-        if c.front || !banners_on(c) || is_elsewhere(c, x.tell.tag) || is_read(c, x.tell.tag) { continue }
+        if c.front || c.social.is_busy() || !banners_on(c) || is_elsewhere(c, x.tell.tag) || is_read(c, x.tell.tag) { continue }
         let count = x.count
         for y in s.shown { if y.tag == x.tell.tag { count += y.count } }
         s.shown.retain { y => y.tag != x.tell.tag }
@@ -195,8 +197,10 @@ fn show_due(mut s: Telling, mut c: app.base.Core) {
     wind_due(s, mut c)
 }
 
-/// Whether the conversation behind the tag has nothing new any more.
+/// Whether what the tag is about is done with: the conversation was read, or the request answered.
 fn is_read(c: app.base.Core, tag: str) -> bool {
+    if tag.starts_with("request.") { return !c.requests().any({ t => tag == "request.${t.room.id.n}" }) }
+    if tag.starts_with("ask.") { return !c.social.asks.any({ a => !a.mine && tag == "ask.${a.user.n}" }) }
     if !tag.starts_with(ROOM) { return false }
     for id in c.unread.keys_view() { if tag == "$ROOM${id.n}" { return false } }
     true

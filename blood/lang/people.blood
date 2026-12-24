@@ -82,7 +82,6 @@ pub fn mode(m: model.Mode) -> lang.Text { match m { .Automatic => AUTOMATIC, .Aw
 
 pub fn asked(l: model.Language, name: str) -> str { match l { .German => "Anfrage an $name gesendet.", .English => "Request sent to $name." } }
 pub fn friends_now(l: model.Language, name: str) -> str { match l { .German => "Du bist jetzt mit $name befreundet.", .English => "You and $name are friends now." } }
-pub fn wants(l: model.Language, name: str) -> str { match l { .German => "$name möchte mit dir befreundet sein.", .English => "$name wants to be your friend." } }
 pub fn part_title(l: model.Language, name: str) -> str { match l { .German => "Freundschaft mit $name beenden?", .English => "Remove $name as a friend?" } }
 pub fn block_title(l: model.Language, name: str) -> str { match l { .German => "$name blockieren?", .English => "Block $name?" } }
 pub fn blocked(l: model.Language, name: str) -> str { match l { .German => "$name ist blockiert.", .English => "$name is blocked." } }

@@ -198,5 +198,6 @@ pub fn World.note_written(mut w: World, room: model.Id<model.Room>, author: mode
         let .Some(c) = w.chair(room, id) else { continue }
         if c.closed { w.put_chair(Chair { closed: false, ..c })? }
         if c.closed || knock is .Some(_) { w.tell_talk_to(room, id) }
+        if knock is .Some(k) && k.sent == 0 && k.asker == author && id != author { w.tell(.User(id), .Talk(.Asked { room, by: author })) }
     }
 }

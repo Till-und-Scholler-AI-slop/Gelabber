@@ -44,7 +44,10 @@ pub fn handle(mut w: srv.live.World, who: srv.live.Actor, move cmd: model.Talk.C
             let chair = chair_of(w, me, room)?
             let .Some(k) = w.knock(room) else { fail .Missing }
             if k.asker == me { fail .Missing }
-            if yes { w.drop_knock(room)? } else {
+            if yes {
+                w.drop_knock(room)?
+                w.tell(.User(k.asker), .Talk(.Accepted { room, by: me }))
+            } else {
                 w.put_knock(srv.live.Knock { declined: true, ..k })?
                 w.put_chair(srv.live.Chair { closed: true, pinned_ms: .None, ..chair })?
                 w.tell(.User(me), .Talk(.Gone(room)))

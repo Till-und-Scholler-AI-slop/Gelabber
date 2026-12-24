@@ -113,6 +113,14 @@ static NSWindow *window(void) { return (__bridge NSWindow *)blood_mac_nswindow(g
 @end
 static GabDesk *g_desk;
 
+// `rgba` with the colours as they are, not yet multiplied with alpha.
+static NSBitmapImageRep *bitmap_of(const uint8_t *rgba, size_t rgba_len, uint32_t size) {
+    if ((size_t)size * size * 4u != rgba_len || size == 0) return nil;
+    NSBitmapImageRep *rep = [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL pixelsWide:size pixelsHigh:size bitsPerSample:8 samplesPerPixel:4 hasAlpha:YES isPlanar:NO colorSpaceName:NSDeviceRGBColorSpace bitmapFormat:NSBitmapFormatAlphaNonpremultiplied bytesPerRow:size * 4u bitsPerPixel:32];
+    if (rep) memcpy(rep.bitmapData, rgba, rgba_len);
+    return rep;
+}
+
 // ---- notices ------------------------------------------------------------------------------------
 @interface GabNotices : NSObject <UNUserNotificationCenterDelegate>
 @end
@@ -147,7 +155,17 @@ void gab_desk_ask_notices(void) {
     [centre() requestAuthorizationWithOptions:UNAuthorizationOptionAlert | UNAuthorizationOptionSound completionHandler:^(BOOL ok, NSError *e) { (void)ok; (void)e; tell_notices(); }];
 }
 
-void gab_desk_notice(const uint8_t *lines, size_t len) {
+// The centre takes pictures only as files, and moves the file away.
+static UNNotificationAttachment *picture_of(const uint8_t *rgba, size_t rgba_len, uint32_t size) {
+    NSData *png = [bitmap_of(rgba, rgba_len, size) representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
+    NSURL *at = [NSURL fileURLWithPath:[NSTemporaryDirectory() stringByAppendingPathComponent:[NSUUID.UUID.UUIDString stringByAppendingString:@".png"]]];
+    if (!png || ![png writeToURL:at atomically:NO]) return nil;
+    UNNotificationAttachment *a = [UNNotificationAttachment attachmentWithIdentifier:@"" URL:at options:nil error:nil];
+    if (!a) [NSFileManager.defaultManager removeItemAtURL:at error:nil];
+    return a;
+}
+
+void gab_desk_notice(const uint8_t *lines, size_t len, const uint8_t *rgba, size_t rgba_len, uint32_t size) {
     NSArray<NSString *> *l = [text_of(lines, len) componentsSeparatedByString:@"\n"];
     if (l.count != 5) return;
     UNMutableNotificationContent *n = [UNMutableNotificationContent new];
@@ -155,6 +173,8 @@ void gab_desk_notice(const uint8_t *lines, size_t len) {
     if (![l[2] isEqualToString:@"1"]) n.sound = UNNotificationSound.defaultSound;
     n.title = l[3];
     n.body = l[4];
+    UNNotificationAttachment *picture = centre() ? picture_of(rgba, rgba_len, size) : nil;
+    if (picture) n.attachments = @[picture];
     [centre() addNotificationRequest:[UNNotificationRequest requestWithIdentifier:l[0] content:n trigger:nil] withCompletionHandler:nil];
 }
 
@@ -223,10 +243,9 @@ void gab_desk_attach(uint64_t host) {
 static NSStatusItem *g_item;
 
 uint32_t gab_desk_tray(const uint8_t *rgba, size_t rgba_len, uint32_t size, const uint8_t *tip, size_t tip_len, const uint8_t *items, size_t items_len) {
-    if ((size_t)size * size * 4u != rgba_len || size == 0) return 0;
     if (!g_item) g_item = [NSStatusBar.systemStatusBar statusItemWithLength:NSSquareStatusItemLength];
-    NSBitmapImageRep *rep = [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL pixelsWide:size pixelsHigh:size bitsPerSample:8 samplesPerPixel:4 hasAlpha:YES isPlanar:NO colorSpaceName:NSDeviceRGBColorSpace bitmapFormat:NSBitmapFormatAlphaNonpremultiplied bytesPerRow:size * 4u bitsPerPixel:32];
-    memcpy(rep.bitmapData, rgba, rgba_len);
+    NSBitmapImageRep *rep = bitmap_of(rgba, rgba_len, size);
+    if (!rep) return 0;
     NSImage *image = [[NSImage alloc] initWithSize:NSMakeSize(18, 18)];
     [image addRepresentation:rep];
     g_item.button.image = image;
@@ -250,10 +269,8 @@ uint32_t gab_desk_tray(const uint8_t *rgba, size_t rgba_len, uint32_t size, cons
 
 // ---- the window from outside ----------------------------------------------------------------------
 void gab_desk_icon(const uint8_t *rgba, size_t rgba_len, uint32_t size) {
-    if ((size_t)size * size * 4u != rgba_len || size == 0) return;
-    NSBitmapImageRep *rep = [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL pixelsWide:size pixelsHigh:size bitsPerSample:8 samplesPerPixel:4 hasAlpha:YES isPlanar:NO colorSpaceName:NSDeviceRGBColorSpace bitmapFormat:NSBitmapFormatAlphaNonpremultiplied bytesPerRow:size * 4 bitsPerPixel:32];
+    NSBitmapImageRep *rep = bitmap_of(rgba, rgba_len, size);
     if (!rep) return;
-    memcpy(rep.bitmapData, rgba, rgba_len);
     NSImage *image = [[NSImage alloc] initWithSize:NSMakeSize(size, size)];
     [image addRepresentation:rep];
     NSApp.applicationIconImage = image;

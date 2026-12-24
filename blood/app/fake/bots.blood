@@ -54,7 +54,7 @@ fn Fake.bot_act(mut f: Fake, me: model.Id<model.User>, c: model.Bot.Command) -> 
             model.Account.check_name(name)?
             if f.bots.filter({ b => b.0 == server }).len() >= model.BOTS_MOST { fail .Denied(.TooMany) }
             let bot = f.add_bot(server, me, name.trim())
-            return .Bot(.Token { bot, token: "${bot.n}.${f.secret()}" })
+            return .Bot(.Token { bot, token: f.secret() })
         }
         .Rename { bot, name } => {
             f.need_bot(me, bot)?
@@ -71,7 +71,7 @@ fn Fake.bot_act(mut f: Fake, me: model.Id<model.User>, c: model.Bot.Command) -> 
         .Renew { bot } => {
             let i = f.need_bot(me, bot)?
             f.seat(i, me)?.check_token(f.seat(i, bot)?, [], f.now_ms)?
-            return .Bot(.Token { bot, token: "${bot.n}.${f.secret()}" })
+            return .Bot(.Token { bot, token: f.secret() })
         }
         .Delete { bot } => {
             let i = f.need_bot(me, bot)?

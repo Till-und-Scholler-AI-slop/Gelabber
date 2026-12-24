@@ -112,7 +112,7 @@ test "a click on a channel opens it" {
     assert t.find("text", "Hier beginnt #pläne.").is_some()
 }
 
-test "a message is typed, broken with Shift+Enter and sent with Enter" {
+test "MSG-004 APP-115 Enter sends, Shift+Enter and Enter in a code block break the line, and Escape drops the answer" {
     let t = win("talk", 1280.0, 800.0)
     t.click("field", BOX)
     t.type("Bis morgen")
@@ -123,6 +123,58 @@ test "a message is typed, broken with Shift+Enter and sent with Enter" {
     assert t.find("text", "Bis morgen\noder übermorgen").is_some()
     assert t.s.play.app.screen.root.at(t.s.play.control(BOX)) is .Some(n) && n.text == ""
     assert t.focused() == BOX
+    t.type("```")
+    t.key(.Enter)
+    t.type("let x = 1")
+    assert t.s.play.app.screen.root.at(t.s.play.control(BOX)) is .Some(n) && n.text == "```\nlet x = 1"
+    t.tell(t.s.message(.Menu { on: "Passt mir auch" }))
+    t.click("button", "Antworten")
+    assert t.find("button", "Nicht antworten").is_some()
+    t.key(.Escape)
+    assert t.find("button", "Nicht antworten") is .None && t.focused() == BOX
+}
+
+test "MSG-230 APP-100 the open conversation takes what is typed, and its field grows with the text" {
+    let t = win("talk", 1280.0, 800.0)
+    t.type("Guten")
+    assert t.s.play.field(BOX) == "Guten"
+    let low = height(t)
+    for _ in 0..4 { t.feed(.Key { key: .Enter, mods: ui.Mods { shift: true } }) }
+    assert height(t) > low + 60.0
+    for _ in 0..60 { t.feed(.Key { key: .Enter, mods: ui.Mods { shift: true } }) }
+    assert height(t) <= 400.0
+}
+
+fn height(t: Win) -> f32 { match t.find("field", BOX) { .Some(x) => x.h, .None => 0.0 } }
+
+test "MSG-015 a field has a menu that cuts, copies, pastes and marks its text" {
+    let t = win("talk", 1280.0, 800.0)
+    t.click("field", BOX)
+    t.type("Bis morgen")
+    t.field_menu()
+    assert t.find("button", "Alles auswählen").is_some()
+    t.click("button", "Alles auswählen")
+    assert t.find("button", "Ausschneiden") is .None && t.focused() == BOX
+    t.field_menu()
+    t.click("button", "Ausschneiden")
+    assert t.s.play.field(BOX) == "" && t.s.asks.contains(host.desk.Ask.Copy { text: "Bis morgen" })
+    t.field_menu()
+    // Nothing is marked now.
+    t.click("button", "Kopieren")
+    assert t.find("button", "Kopieren").is_some()
+    t.click("button", "Einfügen")
+    assert t.s.asks[t.s.asks.len() - 1] is .Paste { id } && id == t.s.play.control(BOX)
+    t.type("Doch")
+    assert t.s.play.field(BOX) == "Doch"
+}
+
+fn Win.field_menu(mut t: Win) { t.feed(.Key { key: .F { n: 10 }, mods: ui.Mods { shift: true } }) }
+
+test "what a page has scrolled past stands above it, not at its top edge" {
+    let t = win("chat-settings-end", 1280.0, 800.0)
+    let .Some(near) = t.find("button", "Beim Anklicken") else { assert false }
+    let .Some(far) = t.find("button", "Kompakt") else { assert false }
+    assert near.y > 300.0 && far.y < 0.0
 }
 
 test "what is typed goes to where the caret stands" {
