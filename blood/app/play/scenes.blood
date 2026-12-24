@@ -141,6 +141,8 @@ pub fn scenes() -> Vec<str> {
         "overview-new"
         "settings"
         "settings-list"
+        "settings-language"
+        "clock-half"
         "members"
         "lost"
         "themes"
@@ -352,6 +354,7 @@ priv fn address(name: str, entry: i64) -> str {
         "settings" => "/settings/appearance"
         "settings-list" => "/settings"
         "settings-notify" => "/settings/notifications"
+        "settings-language" => "/settings/language"
         "app" | "app-update" | "app-offer" => "/settings/app"
         "install" => "/settings/app"
         "about" => "/settings/about"
@@ -508,6 +511,7 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
         for x in s.fake.rooms.clone() { if x.id == s.lounge { s.fake.put_room(model.Room { most: 12, ..x.clone() }) } }
     }
     if name == "unread" || name == "settings-notify" || name.starts_with("inbox") || name.starts_with("search") { s.leave_unread() }
+    if name == "clock-half" || name == "settings-language" { s.fake.taste = model.Message.Taste { clock: .Half } }
     if name == "unread-many" {
         s.fill(200)
         s.fake.read(s.plans, s.fake.messages[s.fake.messages.len() - 60].id)

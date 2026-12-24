@@ -53,5 +53,6 @@ test "ACC-205 a clock of twelve hours has no hour zero, and German adds its word
     let half = Zone { min: 0, half: true }
     let table: [(i64, str); 4] = [(0, "12:00 AM"), (9, "9:00 AM"), (12, "12:00 PM"), (23, "11:00 PM")]
     for (hour, text) in table { assert half.at(hour * 3_600_000).clock() == text }
+    assert half.at(13 * 3_600_000).clock_field() == "13:00"
     assert half.at(0).oclock(.German) == "12:00 AM" && Zone { min: 60 }.at(0).oclock(.German) == "01:00 Uhr" && Zone { min: 60 }.at(0).oclock(.English) == "01:00"
 }

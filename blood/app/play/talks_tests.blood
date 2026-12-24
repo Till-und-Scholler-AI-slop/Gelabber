@@ -153,3 +153,12 @@ test "a new direct message counts on its row and on the tile above the servers, 
     sight(mut p, true, true)
     assert p.has("Mira Lang") && p.has("Direktnachrichten, 2 warten")
 }
+
+test "a conversation shows itself as soon as it is there, also when its address was open before" {
+    let s = sample()
+    let p = Play.start(std.mem.replace(mut s.fake, app.fake.Fake.new(NOW)), begin_wide())
+    let eva = p.fake.add_person("Eva", "eva")
+    let next = p.fake.add_talk(eva, .None)
+    p.tell(.Went { path: "/d/${next.n}" })
+    assert p.app.s.core.room == .Some(next) && p.has("Nachricht an Eva")
+}

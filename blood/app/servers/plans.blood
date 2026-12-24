@@ -56,7 +56,7 @@ fn plan_at(s: State, id: model.Id<model.Plan>) -> Option<model.Plan> {
 /// Day and time as the fields of a form take them.
 fn day_of(c: app.base.Core, ms: i64) -> (str, str) {
     let m = c.moment(ms)
-    ("${m.year}-${lang.two(m.month)}-${lang.two(m.day)}", m.clock())
+    ("${m.year}-${lang.two(m.month)}-${lang.two(m.day)}", m.clock_field())
 }
 
 fn on_plan(mut s: State, move m: PlanMsg, mut c: app.base.Core) {

@@ -43,10 +43,13 @@ pub fn Moment.stamp(m: Moment) -> str { "${m.year}-${two(m.month)}-${two(m.day)}
 
 /// `14:05` or `2:05 PM`.
 pub fn Moment.clock(m: Moment) -> str {
-    if !m.half { return "${two(m.hour)}:${two(m.minute)}" }
+    if !m.half { return m.clock_field() }
     let h = m.hour % 12
     "${if h == 0 { 12 } else { h }}:${two(m.minute)} ${if m.hour < 12 { "AM" } else { "PM" }}"
 }
+
+/// What a field for a time holds, whichever clock the person reads.
+pub fn Moment.clock_field(m: Moment) -> str { "${two(m.hour)}:${two(m.minute)}" }
 
 /// The same within a sentence, where German adds a word.
 pub fn Moment.oclock(m: Moment, l: model.Language) -> str { if l is .German && !m.half { "${m.clock()} Uhr" } else { m.clock() } }

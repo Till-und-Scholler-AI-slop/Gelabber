@@ -106,7 +106,7 @@ test "APP-137 a language that the server does not take goes back, with a notice"
 
 test "ACC-205 the clock goes to twelve or to twenty-four on all devices of the account" {
     let s = sample()
-    let path = "/s/${s.sofa.n}/c/${s.plans.n}"
+    let path = "/s/${s.sofa.n}/c/${s.general.n}"
     let p = Play.start(move s.fake, app.base.Begin { path: path.clone(), ..begin_wide() })
     assert !p.says(" PM") && !p.says(" AM")
     p.tell(.Follow { href: "https://chat.example/settings/language" })
