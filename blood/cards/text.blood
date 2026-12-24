@@ -1,0 +1,120 @@
+/// Texts out of a page, as one line without surprises.
+namespace cards
+
+pub const TITLE_MOST: u64 = 256
+pub const TEXT_MOST: u64 = 350
+pub const NAME_MOST: u64 = 100
+
+priv const NAMED: [(str, str); 31] = [
+    ("amp", "&"), ("lt", "<"), ("gt", ">"), ("quot", "\""), ("apos", "'"), ("nbsp", " "), ("ndash", "–"), ("mdash", "—"), ("hellip", "…")
+    ("lsquo", "‘"), ("rsquo", "’"), ("ldquo", "“"), ("rdquo", "”"), ("bdquo", "„"), ("sbquo", "‚"), ("laquo", "«"), ("raquo", "»"), ("middot", "·")
+    ("bull", "•"), ("copy", "©"), ("reg", "®"), ("trade", "™"), ("euro", "€"), ("auml", "ä"), ("ouml", "ö"), ("uuml", "ü")
+    ("Auml", "Ä"), ("Ouml", "Ö"), ("Uuml", "Ü"), ("szlig", "ß"), ("shy", "")
+]
+
+/// One line of at most `most` characters. What turns the writing direction around is gone, so that
+/// a title cannot spell another address than its card shows.
+pub fn tidy(raw: str, most: u64) -> str {
+    let out = ""
+    let gap = false
+    let n: u64 = 0
+    for c in raw.chars() {
+        if std.text.is_whitespace(c) {
+            gap = !out.is_empty()
+            continue
+        }
+        if c < 32 || c >= 127 && c < 160 || model.is_direction(c) { continue }
+        if n + (if gap { 2 } else { 1 }) > most {
+            // The last character makes room for the mark that says there was more.
+            out = out[0..std.text.char_start_before(out, out.len())].trim_end()
+            out.push("…")
+            return out
+        }
+        if gap {
+            out.push(" ")
+            n += 1
+            gap = false
+        }
+        std.text.push_char(mut out, c)
+        n += 1
+    }
+    out
+}
+
+/// The text with its `&amp;` and `&#8211;` read.
+priv fn decoded(src: str) -> str {
+    let out = ""
+    let at: u64 = 0
+    while at < src.len() {
+        let mark = std.text.find_from(src, "&", at) ?? src.len()
+        out.push(src[at..mark])
+        if mark == src.len() { break }
+        at = mark + 1
+        let end: Option<u64> = .None
+        for k in at..std.num.min(src.len(), mark + 12) {
+            if src.byte(k) == ';' {
+                end = .Some(k)
+                break
+            }
+        }
+        let read: Option<str> = if end is .Some(e) { entity(src[at..e]) } else { .None }
+        if read is .Some(text) && end is .Some(e) {
+            out.push(text)
+            at = e + 1
+        } else { out.push("&") }
+    }
+    out
+}
+
+priv fn entity(name: str) -> Option<str> {
+    if !name.starts_with("#") {
+        for (n, text) in NAMED { if n == name { return .Some(text.clone()) } }
+        return .None
+    }
+    let digits: str = name[1..].clone()
+    let base: u32 = 10
+    if digits.starts_with("x") || digits.starts_with("X") {
+        digits = digits[1..].clone()
+        base = 16
+    }
+    let n: u32 = 0
+    if digits.is_empty() || digits.len() > 7 { return .None }
+    for k in 0..digits.len() {
+        let .Some(d) = digit(digits.byte(k)) else { return .None }
+        if d >= base { return .None }
+        n = n * base + d
+    }
+    let .Some(c) = std.text.Char.check(n) else { return .None }
+    if n == 0 { return .None }
+    let out = ""
+    std.text.push_char(mut out, c)
+    .Some(out)
+}
+
+priv fn digit(c: u8) -> Option<u32> {
+    if c >= '0' && c <= '9' { return .Some((c - '0').to_u32()) }
+    let low = std.text.ascii_lower(c)
+    if low >= 'a' && low <= 'f' { return .Some((low - 'a').to_u32() + 10) }
+    .None
+}
+
+/// Bytes of a page as text. What a page does not say, or says in a set we do not know, is read as UTF-8.
+priv fn text_of(body: [u8], charset: str) -> str {
+    let name = std.text.ascii_lower_str(charset.trim())
+    if name.is_empty() { name = named_charset(body) }
+    if name == "iso-8859-1" || name == "latin1" || name == "windows-1252" || name == "us-ascii" || name == "iso-8859-15" { return std.text.from_windows_1252(body) }
+    std.text.from_utf8_lossy(body)
+}
+
+/// `<meta charset="…">` near the start.
+priv fn named_charset(body: [u8]) -> str {
+    let head = std.text.ascii_lower_str(std.text.from_windows_1252(body[0..std.num.min(body.len(), 4096)]))
+    let .Some(at) = find(head, "charset=", 0) else { return "" }
+    let from = at + 8
+    while from < head.len() && (head.byte(from) == '"' || head.byte(from) == '\'') { from += 1 }
+    let to = from
+    while to < head.len() && (std.text.is_ascii_lower(head.byte(to)) || head.byte(to) >= '0' && head.byte(to) <= '9' || head.byte(to) == '-' || head.byte(to) == '_') { to += 1 }
+    head[from..to].clone()
+}
+
+priv fn find(s: str, what: str, from: u64) -> Option<u64> { if from >= s.len() { .None } else { std.text.find_sub_in(s, from, s.len(), what) } }

@@ -274,7 +274,11 @@ fn Rooms.relieve(mut r: Rooms, i: u64, now_ns: u64, mut out: Vec<Out>) {
     v.skip(was, v.last)
     r.members[i].views.insert(w, v)
     r.drop_unfinished(i, w.seat, .Some(was), mut out)
-    if s.raised_at is .Some(t) { s.failures = if now_ns > t + PROVEN { 0 } else { std.num.min(s.failures + 1, RETRY_DOUBLINGS) } }
+    if s.raised_at is .Some(t) {
+        let held = now_ns > t + PROVEN
+        if !held { r.tries_failed += 1 }
+        s.failures = if held { 0 } else { std.num.min(s.failures + 1, RETRY_DOUBLINGS) }
+    }
     s.raised_at = .None
     s.retry_at = now_ns + (RETRY_FIRST << s.failures)
     s.calm_until = now_ns + CALM
@@ -288,6 +292,7 @@ fn Rooms.relieve(mut r: Rooms, i: u64, now_ns: u64, mut out: Vec<Out>) {
 /// Gives one view the next larger size again when it is time to try, the smallest first.
 fn Rooms.look_after_views(mut r: Rooms, i: u64, now_ns: u64, mut out: Vec<Out>) {
     r.relieve(i, now_ns, mut out)
+    if !r.limits.tries_again { return }
     if now_ns < r.members[i].strain.retry_at || r.members[i].strain.waits_since is .Some(t) && now_ns > t + WAITS_MOST { return }
     let next: Option<Watched> = .None
     for w in r.members[i].views.keys() {
@@ -300,6 +305,7 @@ fn Rooms.look_after_views(mut r: Rooms, i: u64, now_ns: u64, mut out: Vec<Out>) 
     v.most = if v.most is .Off { .Small } else { .Large }
     r.members[i].views.insert(w, v)
     r.members[i].strain.raised_at = .Some(now_ns)
+    r.tries += 1
     r.members[i].strain.retry_at = now_ns + RETRY_FIRST
     let .Some(owner) = r.find(i, w.seat) else { return }
     r.tell_sizes(owner, w.source, mut out)

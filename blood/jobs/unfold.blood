@@ -1,0 +1,136 @@
+/// Finds out what a link leads to: a page and its pictures, a picture, or a film. One job does all of
+/// it, because each step depends on the one before, and nobody waits for it.
+namespace jobs
+
+/// All requests of one link together, and one alone.
+pub const LINK_MS: u64 = 8_000
+pub const ASK_MS: u64 = 5_000
+pub const REDIRECTS_MOST: u64 = 3
+priv const PAGE_MOST: u64 = 1_048_576
+priv const ANSWER_MOST: u64 = 262_144
+/// For one picture, and for all of one card.
+priv const PICTURE_MOST: u64 = 5_242_880
+priv const PICTURE_SIDE_MOST: i64 = 4096
+/// Many sites answer with their preview only to programs that they know.
+priv const NAME: str = "Mozilla/5.0 (compatible; GelabberBot/1.0; like Twitterbot)"
+
+/// `closed` are the hosts that the operator excluded. Pictures go into the folder `files` under the names `ids`.
+@derive(Eq, Show)
+pub struct Link { url: str, closed: Vec<str>, files: str, ids: Vec<i64> }
+
+/// `pictures` holds the name of each one that was stored. `dead` is the site that gave no answer at all.
+@derive(Eq, Show)
+pub struct Unfolded { found: Option<Found> = .None, dead: str = "" }
+
+@derive(Eq, Show)
+pub struct Found { kind: model.Card.Kind, page: cards.Page, video: str = "", pictures: Vec<(i64, Kept)> = [] }
+
+priv struct Trip { closed: Vec<str>, left_ms: u64 = LINK_MS, dead: str = "" }
+
+/// The answer at the end of all redirects, with the address it came from. Each address on the way is
+/// checked like the first one.
+priv fn Trip.load(mut t: Trip, raw: str, wants: Vec<Want>) -> Option<(std.url.Url, Fetched)> needs { Outside } {
+    let at = raw.clone()
+    for _ in 0..=REDIRECTS_MOST {
+        let .Some(u) = cards.allowed(at, t.closed) else { return .None }
+        if t.left_ms == 0 { return .None }
+        let kinds: Vec<str> = []
+        for w in wants { kinds.push(w.kind.clone()) }
+        // The part behind `#` is for the browser only.
+        let ask = Fetch {
+            url: u.href().split("#")[0].clone(), headers: [("User-Agent", NAME), ("Accept", "${std.text.join(kinds, ", ")}, */*;q=0.1"), ("Accept-Encoding", "identity")]
+            wants: wants.clone(), wait_ms: std.num.min(t.left_ms, ASK_MS), plain: true
+        }
+        let .Some(a) = Outside.fetch(ask) else {
+            t.dead = cards.host_of(u)
+            t.left_ms = 0
+            return .None
+        }
+        t.left_ms -= std.num.min(t.left_ms, a.took_ms)
+        if a.status >= 300 && a.status < 400 && !a.to.is_empty() {
+            let next: Option<std.url.Url> = try u.resolve(a.to)
+            let .Some(n) = next else { return .None }
+            at = n.href()
+            continue
+        }
+        return if a.status >= 200 && a.status < 300 { .Some((u, a)) } else { .None }
+    }
+    .None
+}
+
+priv fn unfold(l: Link) -> Unfolded needs { std.sys.Fs, Outside } {
+    let t = Trip { closed: l.closed.clone() }
+    let found = look_at(mut t, l)
+    Unfolded { found, dead: t.dead }
+}
+
+priv fn look_at(mut t: Trip, l: Link) -> Option<Found> needs { std.sys.Fs, Outside } {
+    let .Some(first) = cards.allowed(l.url, l.closed) else { return .None }
+    if cards.youtube_video(first) is .Some(video) {
+        let page = youtube(mut t, video)
+        let pictures = pictures_of(mut t, l, page)
+        // Without a title the picture alone still says what it is.
+        if page.title.is_empty() && pictures.is_empty() { return .None }
+        return .Some(Found { kind: .Page, page, video, pictures })
+    }
+    let any: Vec<Want> = [Want { kind: "text/html", most: PAGE_MOST, cut: true }, Want { kind: "application/xhtml+xml", most: PAGE_MOST, cut: true }, Want { kind: "image/", most: PICTURE_MOST }]
+    let .Some((u, a)) = t.load(l.url, any) else { return .None }
+    let parts = std.text.ascii_lower_str(a.kind).split(";")
+    let kind = parts[0].trim().clone()
+    match kind {
+        "video/mp4" | "video/webm" => .Some(Found { kind: .Film, page: cards.Page { title: cards.file_name(first) } })
+        "audio/mpeg" | "audio/ogg" | "audio/mp4" | "audio/x-m4a" => .Some(Found { kind: .Sound, page: cards.Page { title: cards.file_name(first) } })
+        "text/html" | "application/xhtml+xml" => {
+            let charset = ""
+            for p in parts { if p.trim().starts_with("charset=") { charset = p.replace("charset=", "").replace("\"", "").trim() } }
+            let page = cards.read_page(a.body, charset, u)
+            if page.is_empty() { return .None }
+            let pictures = pictures_of(mut t, l, page)
+            .Some(Found { kind: .Page, page, pictures })
+        }
+        _ => {
+            if l.ids.is_empty() { return .None }
+            let .Some(kept) = store_as(l.files, l.ids[0], a.body, PICTURE_SIDE_MOST) else { return .None }
+            .Some(Found { kind: .Picture, page: cards.Page { title: cards.file_name(first) }, pictures: [(l.ids[0], kept)] })
+        }
+    }
+}
+
+@derive(std.Json)
+priv struct Video { title: str = "", author_name: str = "" }
+
+/// YouTube answers this everywhere, also where its pages first ask about cookies.
+priv fn youtube(mut t: Trip, video: str) -> cards.Page needs { Outside } {
+    let v = Video {}
+    let ask = "https://www.youtube.com/oembed?format=json&url=https%3A%2F%2Fwww.youtube.com%2Fwatch%3Fv%3D$video"
+    if t.load(ask, [Want { kind: "application/json", most: ANSWER_MOST }]) is .Some((_, a)) {
+        let read: Option<Video> = try std.json.decode<Video>(std.text.from_utf8_lossy(a.body))
+        if read is .Some(r) { v = r.clone() }
+    }
+    cards.Page { title: cards.tidy(v.title, cards.TITLE_MOST), text: cards.tidy(v.author_name, cards.NAME_MOST), site: "YouTube", pictures: ["https://i.ytimg.com/vi/$video/hqdefault.jpg"] }
+}
+
+/// A card is worth showing without its pictures, so one that fails is left out.
+priv fn pictures_of(mut t: Trip, l: Link, p: cards.Page) -> Vec<(i64, Kept)> needs { std.sys.Fs, Outside } {
+    let out: Vec<(i64, Kept)> = []
+    let left = PICTURE_MOST
+    for i in 0..std.num.min(p.pictures.len(), l.ids.len()) {
+        let .Some((_, a)) = t.load(p.pictures[i], [Want { kind: "image/", most: left }]) else { continue }
+        let .Some(kept) = store_as(l.files, l.ids[i], a.body, PICTURE_SIDE_MOST) else { continue }
+        left -= std.num.min(left, a.body.len())
+        out.push((l.ids[i], kept))
+    }
+    out
+}
+
+/// Goes the way of an upload, so what the site sends is a picture without hidden data, or nothing.
+priv fn store_as(files: str, id: i64, bytes: Vec<u8>, side_most: i64) -> Option<Kept> needs { std.sys.Fs } {
+    let taken: Option<upload.Taken> = try upload.take(bytes, "")
+    let .Some(got) = taken else { return .None }
+    if !got.look.mime.starts_with("image/") || got.look.width > side_most || got.look.height > side_most { return .None }
+    let part = std.path.join(files, "$id.part")
+    try {
+        write(part, got.bytes)?
+        finish(part, std.path.join(files, "$id"), got)?
+    }
+}

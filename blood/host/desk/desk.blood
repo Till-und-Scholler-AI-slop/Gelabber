@@ -49,12 +49,21 @@ pub enum Msg {
     Slide { id: u32, x: f32 }
     SlideKey { id: u32, key: ui.KeyIn, far: bool }
     Slid { id: u32 }
+    /// A picture under a frame is held here, moved to here, or made larger by so many thousandths.
+    Seize { id: u32, x: f32, y: f32 }
+    Shift { id: u32, x: f32, y: f32 }
+    Zoom { id: u32, by: i64 }
+    Nudged { id: u32, dx: i32, dy: i32 }
     /// Something that can be dragged is pressed, dragged to this place of the window, let go, or not
     /// after all.
     Grab { x: f32, y: f32 }
     Drag { id: u32, x: f32, y: f32 }
     Drop { id: u32 }
     Undrag
+    /// The pointer on a canvas or on a note that lies there, at a place of the window. While the space bar
+    /// is down it moves the view.
+    Pen { id: u32, did: PenDid, x: f32, y: f32 }
+    PenSpace { on: bool }
     Short { key: app.base.Key }
     /// The Tab key. The toolkit would only know what is in sight.
     Next { by: i64 }
@@ -125,6 +134,8 @@ pub struct Desk {
     left: bool = false
     /// The slider that the hand holds.
     sliding: u32 = 0
+    /// Where the hand last was on the picture that it holds.
+    grabbed: ui.Rect = ui.Rect.zero()
     /// How far each pane is scrolled, by its node.
     panes: Map<u32, f32> = Map.new()
     /// The control under the pointer, the one whose tooltip shows, and that tooltip.
@@ -136,6 +147,7 @@ pub struct Desk {
     tip_text: Vec<Rich> = []
     /// What is being dragged.
     pub held: Option<Held> = .None
+    board: Board = Board {}
     /// Where the pointer went down on something that can be dragged.
     grab: Option<(f32, f32)> = .None
     /// The row that was just looked up.
@@ -240,6 +252,7 @@ pub fn Desk.after(mut d: Desk, mut a: app.shell.App, now: i64) needs { TextHost 
         d.reach(a, d.want, false)
         d.settle(mut a)
     }
+    if d.size_board(mut a, now) { d.settle(mut a) }
     d.more(mut a, now)
 }
 
@@ -471,6 +484,18 @@ pub fn Desk.on(mut d: Desk, mut a: app.shell.App, now: i64, move m: Msg) needs {
             d.slide(mut a, now, id, x)
         }
         .SlideKey { id, key, far } => d.slide_key(mut a, now, id, key, far)
+        .Seize { id, x, y } => {
+            d.sliding = id
+            d.grabbed = ui.Rect.new(x, y, 0.0, 0.0)
+        }
+        .Shift { id, x, y } => {
+            let (dx, dy) = ((x - d.grabbed.x).to_i32(), (y - d.grabbed.y).to_i32())
+            if dx == 0 && dy == 0 { return }
+            d.grabbed = ui.Rect.new(d.grabbed.x + dx.to_f32(), d.grabbed.y + dy.to_f32(), 0.0, 0.0)
+            d.does(mut a, now, id, .Input, "move $dx $dy")
+        }
+        .Nudged { id, dx, dy } => d.does(mut a, now, id, .Input, "move $dx $dy")
+        .Zoom { id, by } => d.does(mut a, now, id, .Input, "zoom $by")
         .Slid { id } => {
             d.sliding = 0
             d.slid(mut a, now, id)
@@ -481,6 +506,11 @@ pub fn Desk.on(mut d: Desk, mut a: app.shell.App, now: i64, move m: Msg) needs {
         .Undrag => {
             d.held = .None
             d.grab = .None
+        }
+        .Pen { id, did, x, y } => d.pen(mut a, now, id, did, x, y)
+        .PenSpace { on } => {
+            d.board.space = on
+            return
         }
         .Short { key } => { let _ = a.key(now, key) }
         .Next { by } => {

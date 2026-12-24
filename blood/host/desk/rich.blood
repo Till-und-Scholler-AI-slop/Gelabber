@@ -21,6 +21,15 @@ pub struct Env {
     apart: bool = false
     /// A colour that somebody chose, in place of `ink`.
     tint: Option<u32> = .None
+    /// The size of everything below the lens of a canvas, in permille.
+    zoom: i32 = 1000
+}
+
+/// Size and height of a line, and the weight: under the lens, and as large as the person reads.
+fn Env.font(e: Env) -> (f32, f32, u16) {
+    let (size, line, weight) = e.text.font()
+    let part = e.zoom.to_f32() / 1000.0 * (e.grown.to_f32() / 1000.0)
+    (size.to_f32() * part, line.to_f32() * part, weight)
 }
 
 const T_LINK: u32 = 1
@@ -63,13 +72,6 @@ pub struct Rich {
 
 @derive(Copy)
 struct Mark { bold: bool = false, italic: bool = false, strike: bool = false, under: bool = false, tag: u32 = 0 }
-
-/// Size, line height and weight of the text.
-fn Env.font(e: Env) -> (f32, f32, u16) {
-    let (size, line, weight) = e.text.font()
-    let by = e.grown.to_f32() / 1000.0
-    (size.to_f32() * by, line.to_f32() * by, weight)
-}
 
 fn Env.style(e: Env, m: Mark) -> ui.tokens.TextStyle {
     let (size, line, weight) = e.font()

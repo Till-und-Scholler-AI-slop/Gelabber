@@ -90,6 +90,8 @@ A package that uses a Blood package with capabilities has to list them in the `D
 
 ## 4. Tests
 
+Whole towns of people, a server and their devices run in `sim`; `docs/TOWN.md` says what a new subject owes them.
+
 Put rules into plain values plus commands. Those tests are pure, so Blood caches them. Tests with in-memory
 services run again every time (22 % of the tests in the measured workspace).
 

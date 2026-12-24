@@ -348,6 +348,7 @@ fn adder(s: State, c: app.base.Core, r: model.Role, phone: bool, mut b: view.Bui
 fn picks(s: State, c: app.base.Core, phone: bool, mut b: view.Build<Msg>) {
     let .Some(server) = c.server else { return }
     let mine: Vec<model.Id<model.Role>> = match c.member(server, c.me) { .Some(m) => m.roles.clone(), .None => [] }
+    let may = c.pickable(server).map { r => r.id }
     kit.dialog(mut b, phone, c.t(lang.roles.PICK_TITLE), Msg.Chosen) { mut b =>
         b.words(.Para, "dialog-text", c.t(lang.roles.PICK_HINT))
         b.enter(view.Node { kind: .List, look: "roles-adder", label: c.t(lang.roles.PICK_TITLE) })
@@ -355,7 +356,7 @@ fn picks(s: State, c: app.base.Core, phone: bool, mut b: view.Build<Msg>) {
             if !r.self_assignable { continue }
             let on = mine.contains(r.id)
             b.enter(view.Node { kind: .Item, key: view.mix(r.id.n.to_u64(), 1) | 1 })
-            kit.check(mut b, kit.Check { label: if r.icon.is_empty() { r.name.clone() } else { "${r.icon} ${r.name}" }, hint: r.about.clone(), on }, .Pick { role: r.id, on: !on })
+            kit.check(mut b, kit.Check { label: if r.icon.is_empty() { r.name.clone() } else { "${r.icon} ${r.name}" }, hint: r.about.clone(), on, flags: if may.contains(r.id) { 0 } else { view.DISABLED } }, .Pick { role: r.id, on: !on })
             b.leave()
         }
         b.leave()

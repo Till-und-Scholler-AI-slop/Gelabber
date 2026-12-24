@@ -1,0 +1,176 @@
+/// Bots and webhooks, with the refusals of the real server.
+namespace app.fake
+
+/// A webhook of the fake server and the server it belongs to.
+pub struct Hooked { server: model.Id<model.Server>, hook: model.Hook }
+
+fn Fake.program(mut f: Fake, name: str) -> model.Id<model.User> {
+    let id = model.Id<model.User> { n: f.id() }
+    f.people.push(Person { user: model.User { id, name: name.clone(), username: "~${id.n}", bot: true }, email: "", password: "" })
+    id
+}
+
+/// A bot that is there already. `by` made it.
+pub fn Fake.add_bot(mut f: Fake, server: model.Id<model.Server>, by: model.Id<model.User>, name: str) -> model.Id<model.User> {
+    let id = f.program(name)
+    f.add_member(server, id)
+    f.bots.push((server, model.Bot { user: id, by: .Some(by), made_ms: f.now_ms }))
+    f.tell(.Server(.Arrived { server, member: model.Member { user: id, joined_ms: f.now_ms }, user: f.user(id) }))
+    id
+}
+
+pub fn Fake.add_hook(mut f: Fake, room: model.Id<model.Room>, by: model.Id<model.User>, name: str) -> model.Id<model.User> {
+    let server: Option<model.Id<model.Server>> = .None
+    for r in f.rooms { if r.id == room { server = r.server } }
+    let id = f.program(name)
+    let end = f.secret()[0..model.HOOK_END].clone()
+    if server is .Some(s) { f.hooks.push(Hooked { server: s, hook: model.Hook { user: id, room, end, by: .Some(by), made_ms: f.now_ms } }) }
+    id
+}
+
+/// A message through a webhook, under a name of its own if `name` is not empty.
+pub fn Fake.write_as(mut f: Fake, hook: model.Id<model.User>, room: model.Id<model.Room>, name: str, text: str) -> model.Id<model.Message> {
+    let m = model.Message { id: model.Id<model.Message> { n: f.id() }, room, author: hook, text: text.clone(), made_ms: f.now_ms, hook: .Some(name.clone()) }
+    f.tell(.Account(.Changed(f.user(hook))))
+    f.put(move m, "").id
+}
+
+/// Never the same one twice, and plainly not a real one.
+fn Fake.secret(mut f: Fake) -> str {
+    f.secrets += 1
+    "n${f.secrets}7Kq2-example-of-a-secret-3xWvP"
+}
+
+fn Fake.bot_act(mut f: Fake, me: model.Id<model.User>, c: model.Bot.Command) -> model.Reply fails { model.Refusal } {
+    match c {
+        .List { server } => {
+            f.need(f.place(server)?, me, .Manage)?
+            let bots: Vec<model.Bot> = []
+            for (at, b) in f.bots { if at == server { bots.push(b.clone()) } }
+            return .Bot(.All { people: f.known(bots.map({ b => b.user }), bots.map({ b => b.by })), bots })
+        }
+        .Add { server, name, .. } => {
+            f.need(f.place(server)?, me, .Manage)?
+            model.Account.check_name(name)?
+            if f.bots.filter({ b => b.0 == server }).len() >= model.BOTS_MOST { fail .Denied(.TooMany) }
+            let bot = f.add_bot(server, me, name.trim())
+            return .Bot(.Token { bot, token: f.secret() })
+        }
+        .Rename { bot, name } => {
+            f.need_bot(me, bot)?
+            f.rename(bot, name)?
+        }
+        .Picture { bot, file, cut } => {
+            f.need_bot(me, bot)?
+            f.dress(bot, file, cut)?
+        }
+        .NoPicture { bot } => {
+            f.need_bot(me, bot)?
+            f.put_face(bot, .None)
+        }
+        .Renew { bot } => {
+            let i = f.need_bot(me, bot)?
+            f.seat(i, me)?.check_token(f.seat(i, bot)?, [], f.now_ms)?
+            return .Bot(.Token { bot, token: f.secret() })
+        }
+        .Delete { bot } => {
+            let i = f.need_bot(me, bot)?
+            f.bots.retain { b => b.1.user != bot }
+            f.drop_member(i, bot)
+        }
+    }
+    .Done
+}
+
+fn Fake.hook_act(mut f: Fake, me: model.Id<model.User>, c: model.Hook.Command) -> model.Reply fails { model.Refusal } {
+    match c {
+        .List { server } => {
+            f.need(f.place(server)?, me, .Manage)?
+            let hooks: Vec<model.Hook> = []
+            for h in f.hooks { if h.server == server { hooks.push(h.hook.clone()) } }
+            return .Hook(.All { people: f.known(hooks.map({ h => h.user }), hooks.map({ h => h.by })), hooks })
+        }
+        .Add { room, name, .. } => {
+            let server: Option<model.Id<model.Server>> = .None
+            for r in f.rooms { if r.id == room { server = r.server } }
+            let .Some(s) = server else { fail .Missing }
+            f.need(f.place(s)?, me, .Manage)?
+            model.Account.check_name(name)?
+            if f.hooks.filter({ h => h.hook.room == room }).len() >= model.HOOKS_MOST_IN_ROOM { fail .Denied(.TooMany) }
+            let hook = f.add_hook(room, me, name.trim())
+            return .Hook(.Address { hook, path: f.address(hook) })
+        }
+        .Change { hook, name, calls } => {
+            f.need_hook(me, hook)?
+            f.rename(hook, name)?
+            for h in mut f.hooks { if h.hook.user == hook { h.hook.calls = calls } }
+        }
+        .Picture { hook, file, cut } => {
+            f.need_hook(me, hook)?
+            f.dress(hook, file, cut)?
+        }
+        .NoPicture { hook } => {
+            f.need_hook(me, hook)?
+            f.put_face(hook, .None)
+        }
+        .Renew { hook } => {
+            f.need_hook(me, hook)?
+            return .Hook(.Address { hook, path: f.address(hook) })
+        }
+        .Delete { hook } => {
+            f.need_hook(me, hook)?
+            f.hooks.retain { h => h.hook.user != hook }
+        }
+    }
+    .Done
+}
+
+/// A new address. The list has its end from now on.
+fn Fake.address(mut f: Fake, hook: model.Id<model.User>) -> str {
+    let secret = f.secret()
+    let end = secret[secret.len() - model.HOOK_END..].clone()
+    for h in mut f.hooks { if h.hook.user == hook { h.hook.end = end.clone() } }
+    "/api/webhooks/${hook.n}/$secret"
+}
+
+/// The place of the server whose bot this is, if `me` may change it.
+fn Fake.need_bot(f: Fake, me: model.Id<model.User>, bot: model.Id<model.User>) -> u64 fails { model.Refusal } {
+    for (server, b) in f.bots {
+        if b.user != bot { continue }
+        let i = f.place(server)?
+        f.seat(i, me)?.check_bot(f.seat(i, bot)?, f.now_ms)?
+        return i
+    }
+    fail .Missing
+}
+
+fn Fake.need_hook(f: Fake, me: model.Id<model.User>, hook: model.Id<model.User>) fails { model.Refusal } {
+    for h in f.hooks { if h.hook.user == hook { return f.need(f.place(h.server)?, me, .Manage)? } }
+    fail .Missing
+}
+
+fn Fake.known(f: Fake, programs: Vec<model.Id<model.User>>, makers: Vec<Option<model.Id<model.User>>>) -> Vec<model.User> {
+    let out: Vec<model.User> = []
+    for id in programs { out.push(f.user(id)) }
+    for id in makers { if id is .Some(by) { out.push(f.user(by)) } }
+    out
+}
+
+fn Fake.rename(mut f: Fake, program: model.Id<model.User>, name: str) fails { model.Refusal } {
+    model.Account.check_name(name)?
+    for p in mut f.people { if p.user.id == program { p.user.name = name.trim() } }
+    f.tell(.Account(.Changed(f.user(program))))
+}
+
+fn Fake.dress(mut f: Fake, program: model.Id<model.User>, file: model.Id<model.File>, cut: Option<model.Cut>) fails { model.Refusal } {
+    let raw = f.file(file)?
+    if cut is .None && raw.width != raw.height { fail .File(.Moves) }
+    let made = model.File { id: model.Id<model.File> { n: f.id() }, small: 0, ..raw.clone() }
+    f.files.push(made.clone())
+    f.put_face(program, .Some(made.id))
+}
+
+fn Fake.put_face(mut f: Fake, program: model.Id<model.User>, file: Option<model.Id<model.File>>) {
+    for p in mut f.people { if p.user.id == program { p.user.picture = file } }
+    f.tell(.Account(.Changed(f.user(program))))
+}

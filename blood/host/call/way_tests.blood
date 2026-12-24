@@ -1,0 +1,10 @@
+namespace host.call
+
+test "OPS-276 the desktop sends a call to the address the server names, and to the server itself without one" {
+    provide { std.sys.Host, host.net.Pipes } {
+        let at = host.net.Place { host: "127.0.0.1", port: 443, secure: true }
+        let join = model.Call.Join { ticket: "", udp: 4433, hashes: [], certificates: "" }
+        assert way_to(at, join)? == std.sys.SocketAddr.parse("127.0.0.1:4433")?
+        assert way_to(at, model.Call.Join { host: "203.0.113.7", ..join })? == std.sys.SocketAddr.parse("203.0.113.7:4433")?
+    }
+}

@@ -15,6 +15,8 @@ pub fn Text.to(t: Text, l: model.Language) -> str { match l { .German => t.de.cl
 pub const APP: str = "Gelabber"
 /// The instructions for whoever runs an instance.
 pub const GUIDE: str = "https://github.com/Till-und-Scholler-AI-slop/Gelabber/blob/experimental/blood-rewrite/blood/docs/HOSTING.md"
+pub const BOTS_GUIDE: str = "https://github.com/Till-und-Scholler-AI-slop/Gelabber/blob/experimental/blood-rewrite/blood/docs/BOTS.md"
+pub const HOOKS_GUIDE: str = "https://github.com/Till-und-Scholler-AI-slop/Gelabber/blob/experimental/blood-rewrite/blood/docs/WEBHOOKS.md"
 pub const CANCEL: Text = Text { de: "Abbrechen", en: "Cancel" }
 pub const CREATE: Text = Text { de: "Erstellen", en: "Create" }
 pub const SAVE: Text = Text { de: "Speichern", en: "Save" }
@@ -34,6 +36,7 @@ pub const RESTORED: Text = Text { de: "Die Verbindung steht wieder.", en: "Conne
 pub const CONNECTING: Text = Text { de: "Verbindung wird aufgebaut …", en: "Connecting…" }
 pub const NO_NETWORK: Text = Text { de: "Dieses Gerät ist offline.", en: "This device is offline." }
 pub const NO_ANSWER: Text = Text { de: "Der Server antwortet nicht.", en: "The server does not answer." }
+pub const KEEPS_TRYING: Text = Text { de: "Gelabber versucht es von selbst weiter.", en: "Gelabber keeps trying by itself." }
 pub const NO_ANSWER_TEXT: Text = Text { de: "Du bleibst angemeldet. Gelabber versucht es von selbst weiter.", en: "You stay signed in. Gelabber keeps trying by itself." }
 pub const NEW_VERSION: Text = Text { de: "Der Server hat eine neue Version.", en: "The server has a new version." }
 pub const OUTDATED: Text = Text { de: "Diese Version ist zu alt für den Server", en: "This version is too old for the server" }

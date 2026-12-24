@@ -125,6 +125,7 @@ pub fn draw_overview(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
             b.words(.Heading, "overview-name", h.name)
             if !h.about.is_empty() { b.words(.Para, "join-text", h.about) }
             b.words(.Para, "field-hint", lang.servers.member_count(c.language, c.members_of(h.id).len()))
+            b.el(.Row, "overview-ways") { mut b => kit.button(mut b, kit.Button { label: c.t(lang.whiteboard.TITLE), icon: "whiteboard", small: true }, Msg.Whiteboard(h.id)) }
             if h.listing is .Some(l) && c.directory { b.words(.Para, "field-hint", lang.joining.listed(c.language, l.open && !h.asks)) }
         }
         let waits = waiting(c, h.id).len()
@@ -180,7 +181,7 @@ fn draw_steps_list(c: app.base.Core, h: model.Server, mut b: view.Build<Msg>) {
         b.words(.Heading, "overview-title", c.t(lang.overview.FIRST_STEPS))
         kit.button(mut b, kit.Button { label: c.t(lang.overview.HIDE), tone: .Bare, small: true }, Msg.Home(.HideSteps))
     }
-    b.enter(view.Node { kind: .List, look: "card-list", label: c.t(lang.overview.FIRST_STEPS) })
+    b.enter(view.Node { kind: .List, look: "server-cards", label: c.t(lang.overview.FIRST_STEPS) })
     for x in all {
         b.enter(view.Node { kind: .Item, look: "overview-step" })
         kit.icon(mut b, if x.done { "check" } else { x.icon.clone() }, 20)
@@ -225,7 +226,7 @@ fn draw_missed_room(s: State, c: app.base.Core, r: model.Room, most: u64, mut b:
 
 /// One message in one line.
 fn draw_line(c: app.base.Core, m: model.Message, mut b: view.Build<Msg>) {
-    let who = match c.people.get_view(m.author) { .Some(u) => u.name.clone(), .None => c.t(lang.SOMEBODY) }
+    let who = c.writer(m.author, m.hook)
     b.el(.Row, "missed-line") { mut b =>
         kit.avatar(mut b, who, m.author.n, 24)
         b.words(.Para, "missed-who", who)

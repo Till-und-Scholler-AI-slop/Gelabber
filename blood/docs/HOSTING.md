@@ -17,7 +17,8 @@ answers at <http://localhost>, and only on this machine.
 
 For a server that others reach:
 
-1. Point a name such as `chat.example.org` at the machine, and open the ports 80 and 443 in its firewall.
+1. Point a name such as `chat.example.org` at the machine, and open the ports 80 and 443 in its firewall, and the UDP port
+   4433 for calls.
 2. Set `GELABBER_PUBLIC=https://chat.example.org` and `GELABBER_BIND=0.0.0.0` in `.env`.
 3. Set `GELABBER_OPERATORS` to the address of your account. Whoever has that account runs the server.
 4. `docker compose up -d`, open the address, and register with that address.
@@ -55,6 +56,11 @@ chat.example.org {
 The server believes `X-Forwarded-For` only from private addresses. Name your proxy in `GELABBER_PROXIES` when it has a
 public one. Limits against abuse count by the client's address: when the log says that a proxy hides its clients,
 everybody shares one limit.
+
+Calls do not pass the proxy: their sound and pictures come in on the UDP port 4433 (`GELABBER_CALLS_PORT`). Set
+`GELABBER_BIND=0.0.0.0` and open that port, or everybody's calls take the slower way through the website's port. When
+the name in `GELABBER_PUBLIC` leads to another machine, such as a CDN, set `GELABBER_CALLS_PUBLIC` to the address of
+this one.
 
 ## Legal texts
 

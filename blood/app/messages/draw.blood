@@ -3,8 +3,6 @@ namespace app.messages
 
 /// Messages of one person within this time stand together under one name.
 const JOIN_MS: i64 = 5 * 60_000
-const PICTURE_W: i64 = 480
-const PICTURE_H: i64 = 360
 
 pub fn draw(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
     let .Some(id) = c.room else { return }
@@ -24,6 +22,12 @@ pub fn draw(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
             }
         } else { b.el(.Col, "state") { mut b => b.words(.Status, "state-text", c.t(lang.LOADING)) } }
     }
+}
+
+/// The field for a new message to the open room.
+pub fn draw_composer(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
+    let .Some(id) = c.room else { return }
+    let .Some(room) = c.room_at(id) else { return }
     b.el(.Col, "composer-pane") { mut b =>
         match c.why_not(room.id, .Write(rights.Letter {})) { .Some(.Denied(d)) => held(c, room, d, mut b), .Some(r) => b.words(.Status, "composer-why", c.why(r)), .None => composer(s, c, room, mut b) }
         writers(s, c, room.id, mut b)
@@ -64,8 +68,8 @@ fn top(s: State, c: app.base.Core, room: model.Room, h: app.base.History, mut b:
             b.words(.Alert, "field-error", "${c.t(lang.messages.NOT_LOADED)}. ${c.why(x.1)}")
             kit.button(mut b, kit.Button { label: c.t(lang.TRY_AGAIN), small: true, icon: "retry" }, Msg.More(x.0))
         } else if h.older { b.words(.Status, "state-text", c.t(lang.LOADING)) } else {
-            kit.icon(mut b, "text-room", 24)
-            b.words(.Heading, "feed-start", lang.messages.start(c.language, c.room_name(room)))
+            kit.icon(mut b, match room.kind { .Direct => "chat", .Group => "people", _ => app.base.room_icon(room) }, 24)
+            b.words(.Heading, "feed-start", if room.kind is .Voice { c.t(lang.messages.START_VOICE) } else if room.server is .None { lang.talks.start(c.language, c.title(room)) } else { lang.messages.start(c.language, c.room_name(room)) })
         }
     }
 }
@@ -73,7 +77,12 @@ fn top(s: State, c: app.base.Core, room: model.Room, h: app.base.History, mut b:
 /// Everything that `row` reads.
 fn stamp(s: State, c: app.base.Core, h: app.base.History, i: u64) -> u64 {
     let id = h.rows[i].message.id
-    let x = view.mix(view.mix(c.rev, h.rows[i].rev), if follows(c, h, i) { 1 } else { 2 })
+    let x = view.mix(view.mix(view.mix(c.rev, s.files.rev), h.rows[i].rev), if follows(c, h, i) { 1 } else { 2 })
+    // A timeout ends without any news, and then the buttons come back.
+    let can = may(c, h.rows[i].message)
+    x = view.mix(x, (if can.write { 1 } else { 0 }) + (if can.edit { 2 } else { 0 }) + (if can.delete { 4 } else { 0 }) + (if can.react { 8 } else { 0 }))
+    // Somebody comes back to a conversation and the emoji beside its messages are others.
+    for emoji in s.quick { x = view.mix(x, view.key_of(emoji)) }
     if first_new(c, h, i) { x = view.mix(x, 6) }
     for e in s.edits {
         if e.id != id { continue }
@@ -96,7 +105,7 @@ fn follows(c: app.base.Core, h: app.base.History, i: u64) -> bool {
     if i == 0 || first_new(c, h, i) { return false }
     let m = h.rows[i].message
     let before = h.rows[i - 1].message
-    m.answers.is_none() && m.line.is_none() && before.line.is_none() && near(c, before.author, before.made_ms, m.author, m.made_ms)
+    m.answers.is_none() && m.line.is_none() && before.line.is_none() && before.hook == m.hook && near(c, before.author, before.made_ms, m.author, m.made_ms)
 }
 
 /// The same for a message that waits. `i` counts the rows of the history first.
@@ -123,10 +132,10 @@ fn row(s: State, c: app.base.Core, h: app.base.History, i: u64, mut b: view.Buil
     let look = if c.is_called(m) { "message-called" } else { "message" }
     b.enter(view.Node { kind: .Article, look: if joins || is_compact(c) { "$look-next" } else { look }, on: move on })
     if m.line is .Some(l) { app_line(c, m, l, mut b) } else {
-        side(c, m.author, m.made_ms, joins, mut b)
+        side(c, m.author, m.hook, m.made_ms, joins, mut b)
         b.el(.Col, "message-body") { mut b =>
             if m.answers is .Some(o) { original(c, o, .Some(m.id), mut b) }
-            headed(c, m.author, m.made_ms, joins, mut b) { mut b => content(s, c, m, mut b) }
+            headed(c, m.author, m.hook, m.made_ms, joins, mut b) { mut b => content(s, c, m, mut b) }
             if c.taste.reactions { reactions(s, c, m, mut b) }
         }
     }
@@ -136,14 +145,14 @@ fn row(s: State, c: app.base.Core, h: app.base.History, i: u64, mut b: view.Buil
 }
 
 /// The name of the author over what they wrote, or beside it.
-fn headed(c: app.base.Core, author: model.Id<model.User>, ms: i64, joins: bool, mut b: view.Build<Msg>, body: (mut view.Build<Msg>) -> ()) {
+fn headed(c: app.base.Core, author: model.Id<model.User>, hook: Option<str>, ms: i64, joins: bool, mut b: view.Build<Msg>, body: (mut view.Build<Msg>) -> ()) {
     if !is_compact(c) {
-        if !joins { who(c, author, ms, mut b) }
+        if !joins { who(c, author, hook, ms, mut b) }
         body(mut b)
         return
     }
     b.enter(view.Node { kind: .Row, look: "message-line" })
-    name(c, author, "message-by", mut b)
+    name(c, author, hook, "message-by", mut b)
     b.enter(view.Node { kind: .Col, look: "message-rest" })
     body(mut b)
     b.leave()
@@ -159,12 +168,12 @@ fn content(s: State, c: app.base.Core, m: model.Message, mut b: view.Build<Msg>)
         return
     }
     body(c, m, mut b)
-    for n in 0..m.files.len() { file(c, m, n, mut b) }
+    b.part({ move x => Msg.Files(move x) }) { mut b => app.files.draw(s.files, c, m, mut b) }
 }
 
 /// The text with its marks.
 fn body(c: app.base.Core, m: model.Message, mut b: view.Build<Msg>) {
-    if !m.text.is_empty() {
+    if !m.text.is_empty() && !app.files.only_picture(m) {
         let (everyone, here) = match m.calls { .Some(x) => (x.everyone, !x.here.is_empty()), .None => (false, false) }
         app.text.draw(mut b, c, m.text, app.text.Reading { key: m.id.n.to_u64(), everyone, here, open: spoilers_open(c, m.room) })
     }
@@ -193,17 +202,18 @@ fn original(c: app.base.Core, o: model.Message.Original, from: Option<model.Id<m
         .Text => mark.with_names(o.text, c)
         .Picture => c.t(lang.messages.A_PICTURE)
         .File => c.t(lang.messages.A_FILE)
+        .Poll => "${c.t(lang.talks.POLL)}: ${o.text}"
         .Line => c.t(lang.messages.A_LINE)
         .Deleted => c.t(lang.messages.WAS_DELETED)
         .Hidden => c.t(lang.messages.NOT_YOURS_TO_READ)
     }
     let on: Vec<view.On> = []
     if there { on.push(b.on(.Press, Msg.Jump { to: o.id, from })) }
-    b.enter(view.Node { kind: if there { .Button } else { .Row }, look: "answers", label: if there { lang.messages.answers(c.language, if o.author is .Some(a) { c.person(a) } else { "" }, text) } else { "" }, on: move on })
+    b.enter(view.Node { kind: if there { .Button } else { .Row }, look: "answers", label: if there { lang.messages.answers(c.language, if o.author is .Some(a) { c.writer(a, o.hook) } else { "" }, text) } else { "" }, on: move on })
     kit.icon(mut b, "reply", 16)
     if there && o.author is .Some(a) {
-        kit.avatar(mut b, c.person(a), a.n, 16)
-        b.words(.Para, "answers-name", c.person(a))
+        kit.avatar(mut b, c.writer(a, o.hook), a.n, 16)
+        b.words(.Para, "answers-name", c.writer(a, o.hook))
     }
     b.words(.Para, "answers-text", text)
     b.leave()
@@ -221,12 +231,11 @@ fn from_where(c: app.base.Core, id: model.Id<model.Message>, f: model.Message.Or
 
 /// Something that happened, said by the app.
 fn app_line(c: app.base.Core, m: model.Message, l: model.Message.Line, mut b: view.Build<Msg>) {
-    let name = c.person(m.author)
     let icon = match l { .Joined | .GroupAdded { .. } | .GroupLeft => "people", .Call { .. } => "voice-room", .PollEnded { .. } => "check", .GroupNamed { .. } => "edit" }
     b.el(.Col, "message-side") { mut b => kit.icon(mut b, icon, 20) }
     b.el(.Col, "message-body") { mut b =>
         b.el(.Row, "line-words") { mut b =>
-            b.words(.Para, "line-text", lang.messages.line(c.language, l, name, if l is .GroupAdded { by } { c.person(by) } else { "" }))
+            b.words(.Para, "line-text", c.line(l, m.author))
             time(c, m.made_ms, "message-time", mut b)
         }
     }
@@ -262,10 +271,10 @@ fn day_line(c: app.base.Core, ms: i64, mut b: view.Build<Msg>) {
 }
 
 /// The column left of the text: the picture of the author, or the time while the pointer is there.
-fn side(c: app.base.Core, author: model.Id<model.User>, ms: i64, joins: bool, mut b: view.Build<Msg>) {
+fn side(c: app.base.Core, author: model.Id<model.User>, hook: Option<str>, ms: i64, joins: bool, mut b: view.Build<Msg>) {
     if is_compact(c) { return b.el(.Col, "message-clock") { mut b => time(c, ms, "message-time", mut b) } }
     b.el(.Col, "message-side") { mut b =>
-        if joins { time(c, ms, "message-late", mut b) } else { kit.avatar(mut b, c.person(author), author.n, 40) }
+        if joins { time(c, ms, "message-late", mut b) } else { kit.face(mut b, kit.Face { name: c.writer(author, hook), ..c.face(author, 40) }) }
     }
 }
 
@@ -276,82 +285,31 @@ fn time(c: app.base.Core, ms: i64, look: str, mut b: view.Build<Msg>) {
     b.leave()
 }
 
-fn name(c: app.base.Core, author: model.Id<model.User>, look: str, mut b: view.Build<Msg>) {
-    b.enter(view.Node { kind: .Link, look: look.clone(), label: c.person(author), href: c.person_path(author) })
-    kit.tinted(mut b, c.person(author), c.tint(author))
-    b.leave()
-}
-
-fn who(c: app.base.Core, author: model.Id<model.User>, ms: i64, mut b: view.Build<Msg>) {
-    b.el(.Row, "message-head") { mut b =>
-        name(c, author, "message-name", mut b)
-        time(c, ms, "message-time", mut b)
-    }
-}
-
-/// How large a picture is drawn: its own shape, at most 480 by 360.
-fn fit(f: model.File) -> (u32, u32) {
-    let w = f.width
-    let h = f.height
-    if w > PICTURE_W {
-        h = std.num.max(1, h * PICTURE_W / w)
-        w = PICTURE_W
-    }
-    if h > PICTURE_H {
-        w = std.num.max(1, w * PICTURE_H / h)
-        h = PICTURE_H
-    }
-    (w.to_u32(), h.to_u32())
-}
-
-fn address(f: model.File) -> str { "/api/files/${f.id.n}" }
-
-/// A picture the browser can draw itself. Everything else, also SVG, is a file to download.
-fn drawable(f: model.File) -> bool { f.width > 0 && f.height > 0 && f.mime.starts_with("image/") && f.mime != "image/svg+xml" }
-
-fn file(c: app.base.Core, m: model.Message, n: u64, mut b: view.Build<Msg>) {
-    let f = m.files[n].clone()
-    if drawable(f) {
-        let (w, h) = fit(f)
-        let on = b.on(.Press, Msg.Picture(m.id, n))
-        b.enter(view.Node { kind: .Button, look: "picture", label: lang.messages.picture(c.language, f.name), on: [on] })
-        b.leaf(view.Node { kind: .Image, look: "picture-image", href: address(f), label: lang.messages.picture(c.language, f.name), w, h })
+fn name(c: app.base.Core, author: model.Id<model.User>, hook: Option<str>, look: str, mut b: view.Build<Msg>) {
+    let name = c.writer(author, hook)
+    // A webhook is no member, so there is no profile to open.
+    if hook.is_some() { b.words(.Para, look, name) } else {
+        b.enter(view.Node { kind: .Link, look: look.clone(), label: name.clone(), href: c.person_path(author) })
+        kit.tinted(mut b, name, c.tint(author))
         b.leave()
-        return
     }
-    if c.desk.is_some() {
-        b.el(.Row, "file-both") { mut b =>
-            let on = b.on(.Press, Msg.OpenFile(m.id, n))
-            b.enter(view.Node { kind: .Button, look: "file", label: "${f.name}, ${lang.size(c.language, f.size)}", on: [on] })
-            file_words(c, f, mut b)
-            b.leave()
-            b.enter(view.Node { kind: .Link, look: "icon-button", href: address(f), label: "${c.t(lang.messages.DOWNLOAD)}: ${f.name}" })
-            kit.icon(mut b, "download", 20)
-            b.leave()
-        }
-        return
-    }
-    b.enter(view.Node { kind: .Link, look: "file", label: "${f.name}, ${lang.size(c.language, f.size)}", href: address(f) })
-    file_words(c, f, mut b)
-    kit.icon(mut b, "download", 20)
-    b.leave()
+    if c.kind_of(author, hook) is .Some(kind) { kit.chip(mut b, kind) }
 }
 
-fn file_words(c: app.base.Core, f: model.File, mut b: view.Build<Msg>) {
-    kit.icon(mut b, "file", 24)
-    b.el(.Col, "grow") { mut b =>
-        b.words(.Para, "file-name", f.name)
-        b.words(.Para, "file-size", lang.size(c.language, f.size))
+fn who(c: app.base.Core, author: model.Id<model.User>, hook: Option<str>, ms: i64, mut b: view.Build<Msg>) {
+    b.el(.Row, "message-head") { mut b =>
+        name(c, author, hook, "message-name", mut b)
+        time(c, ms, "message-time", mut b)
     }
 }
 
 fn outgoing(c: app.base.Core, o: Outgoing, joins: bool, mut b: view.Build<Msg>) {
     b.enter(view.Node { kind: .Col, look: "row" })
     b.enter(view.Node { kind: .Article, look: if joins || is_compact(c) { "message-next" } else { "message" }, flags: if o.failed.is_none() { view.BUSY } else { 0 } })
-    side(c, c.me, o.made_ms, joins, mut b)
+    side(c, c.me, .None, o.made_ms, joins, mut b)
     b.el(.Col, "message-body") { mut b =>
         if o.answers is .Some(a) && message(c, a.id) is .Some(m) { original(c, original_of(m), .None, mut b) }
-        headed(c, c.me, o.made_ms, joins, mut b) { mut b =>
+        headed(c, c.me, .None, o.made_ms, joins, mut b) { mut b =>
             b.el(.Col, "message-waits") { mut b =>
                 if !o.text.is_empty() { app.text.draw(mut b, c, o.text, app.text.Reading { key: view.key_of(o.key) }) }
                 for f in o.files { b.words(.Para, "file-size", f.name) }
@@ -361,7 +319,7 @@ fn outgoing(c: app.base.Core, o: Outgoing, joins: bool, mut b: view.Build<Msg>) 
         if o.failed is .Some(r) {
             b.words(.Alert, "field-error", "${c.t(lang.messages.NOT_SENT)}. ${c.why(r)}")
             b.el(.Row, "message-again") { mut b =>
-                if helps(r) { kit.button(mut b, kit.Button { label: c.t(lang.messages.SEND_AGAIN), small: true, icon: "retry" }, Msg.Again { key: key.clone() }) }
+                if helps(r) && may_send(c, o) { kit.button(mut b, kit.Button { label: c.t(lang.messages.SEND_AGAIN), small: true, icon: "retry" }, Msg.Again { key: key.clone() }) }
                 kit.button(mut b, kit.Button { label: c.t(lang.messages.EDIT), small: true, tone: .Bare, icon: "edit" }, Msg.TakeBack { key: key.clone() })
                 kit.button(mut b, kit.Button { label: c.t(lang.messages.DISCARD), tone: .Bare, small: true }, Msg.Discard { key: key.clone() })
             }
@@ -378,8 +336,8 @@ fn outgoing(c: app.base.Core, o: Outgoing, joins: bool, mut b: view.Build<Msg>) 
 
 /// A message as an answer to it shows it.
 fn original_of(m: model.Message) -> model.Message.Original {
-    let what: model.Message.Shape = if m.line.is_some() { .Line } else if !m.text.is_empty() { .Text } else if !m.files.is_empty() && drawable(m.files[0]) { .Picture } else { .File }
-    model.Message.Original { id: m.id, what, author: .Some(m.author), text: mark.excerpt(m.text, mark.REPLY_MOST) }
+    let what: model.Message.Shape = if m.line.is_some() { .Line } else if m.poll.is_some() { .Poll } else if !m.text.is_empty() { .Text } else if !m.files.is_empty() && app.files.is_picture(m.files[0]) { .Picture } else { .File }
+    model.Message.Original { id: m.id, what, author: .Some(m.author), hook: m.hook.clone(), text: if m.poll is .Some(p) { p.question.clone() } else { mark.excerpt(m.text, mark.REPLY_MOST) } }
 }
 
 /// Who writes now, in a line that always takes its room.
@@ -413,20 +371,5 @@ fn dots(kind: model.Message.Dots, beat: u64, mut b: view.Build<Msg>) {
         let on = match kind { .Moving => beat % 3 == i, .Pulsing => beat % 2 == 0, .Still => true }
         b.leaf(view.Node { kind: .Col, look: if on { "writers-dot-on" } else { "writers-dot" } })
     }
-    b.leave()
-}
-
-/// Stands in place of the composer and says who writes here, or from when on.
-fn held(c: app.base.Core, room: model.Room, d: model.Denial, mut b: view.Build<Msg>) {
-    let end: i64 = match d { .TimedOut { until_ms } | .Waiting { until_ms } => until_ms, _ => 0 }
-    let text = lang.moderation.held(c.language, d, c.when(end))
-    if d is .NotListed && room.server is .Some(server) && room.used_by is .Some(list) {
-        let names: Vec<str> = []
-        for id in list.roles { if c.role(server, id) is .Some(r) { names.push(r.name.clone()) } }
-        text = lang.moderation.only_these_write(c.language, names)
-    }
-    b.enter(view.Node { kind: .Row, look: "composer-held", key: view.mix(room.id.n.to_u64(), 10) | 1 })
-    kit.icon(mut b, match d { .TimedOut { .. } | .Waiting { .. } => "clock", .OnlyLooking => "eye", _ => "lock" }, 16)
-    b.words(.Status, "composer-why", text)
     b.leave()
 }

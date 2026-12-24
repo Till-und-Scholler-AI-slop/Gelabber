@@ -1,0 +1,16 @@
+namespace srv.people
+
+/// Whom the person knows, whom they block, how they name others, and their conversations outside of servers.
+/// Others appear with the name they have in public.
+pub fn share(user: model.Id<model.User>) -> Vec<srv.live.Share> {
+    [
+        .Rows { path: "friends.json", of: sql"SELECT f.friend AS id, NULL AS room, json_object('user', f.friend, 'username', p.username, 'since', ${srv.live.stamp_of(sql"f.since_ms")}) AS text FROM friends f JOIN people p ON p.id = f.friend WHERE f.user = $user", by: sql"f.friend" }
+        .Rows { path: "friend_requests_sent.json", of: sql"SELECT a.asked AS id, NULL AS room, json_object('user', a.asked, 'username', p.username, 'at', ${srv.live.stamp_of(sql"a.at_ms")}) AS text FROM friend_asks a JOIN people p ON p.id = a.asked WHERE a.asker = $user", by: sql"a.asked" }
+        .Rows { path: "friend_requests_received.json", of: sql"SELECT a.asker AS id, NULL AS room, json_object('user', a.asker, 'username', p.username, 'at', ${srv.live.stamp_of(sql"a.at_ms")}) AS text FROM friend_asks a JOIN people p ON p.id = a.asker WHERE a.asked = $user", by: sql"a.asker" }
+        .Rows { path: "blocked.json", of: sql"SELECT b.blocked AS id, NULL AS room, json_object('user', b.blocked, 'username', p.username, 'since', ${srv.live.stamp_of(sql"b.since_ms")}) AS text FROM blocks b JOIN people p ON p.id = b.blocked WHERE b.user = $user", by: sql"b.blocked" }
+        .Rows { path: "nicknames.json", of: sql"SELECT n.other AS id, NULL AS room, json_object('user', n.other, 'nickname', n.name) AS text FROM nicks n WHERE n.user = $user", by: sql"n.other" }
+        .Rows { path: "privacy_and_status.json", of: sql"SELECT user AS id, NULL AS room, choice AS text FROM manners WHERE user = $user", by: sql"user" }
+        .Rows { path: "friend_code.json", of: sql"SELECT user AS id, NULL AS room, json_object('code', code) AS text FROM friend_codes WHERE user = $user", by: sql"user" }
+        .Rows { path: "conversations.json", of: sql"SELECT c.room AS id, NULL AS room, json_object('conversation', c.room, 'name', r.name, 'since', ${srv.live.stamp_of(sql"c.added_ms")}, 'pinned_at', ${srv.live.stamp_of(sql"c.pinned_ms")}, 'request_waits', iif(k.asker = c.user, json('true'), json('false'))) AS text FROM chairs c JOIN rooms r ON r.id = c.room LEFT JOIN knocks k ON k.room = c.room WHERE c.user = $user", by: sql"c.room" }
+    ]
+}

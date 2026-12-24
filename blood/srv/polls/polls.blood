@@ -1,0 +1,35 @@
+/// Who may start a poll, vote in it and end it. What a poll holds is with the messages, in `srv.post`.
+namespace srv.polls
+
+pub fn handle(mut w: srv.live.World, who: srv.live.Actor, move cmd: model.Poll.Command) -> srv.live.Answer needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    match cmd {
+        .Start { key, room, question, options, many, hours } => {
+            let _ = srv.live.need_room(w, who, room, .Write(rights.Letter { plain: false }))?
+            if srv.messages.sent_before(w, who, key, room)? is .Some(m) { return .Yes(.Message(.Sent { message: m, notice: .None })) }
+            let poll = model.Poll.fresh(question, options, many, hours, srv.live.now_ms())?
+            let m = srv.post.start_poll(mut w, who.user, room, poll, key)?
+            store.remember(who.user, key, m.id.n, srv.live.now_ms())?
+            return .Yes(.Message(.Sent { message: m, notice: .None }))
+        }
+        .Vote { id, picks } => {
+            let m = srv.post.seen(w, who.user, id)?
+            let _ = srv.live.need_room(w, who, m.room, .React)?
+            srv.post.vote(mut w, who.user, m, picks)?
+        }
+        .Voters { id, option } => return .Yes(.Poll(srv.post.voters(w, who.user, srv.post.seen(w, who.user, id)?, option)?))
+        .End { id } => {
+            let m = srv.post.seen(w, who.user, id)?
+            let _ = srv.live.need_room(w, who, m.room, .EndPoll { yours: m.author == who.user })?
+            srv.post.end_poll(mut w, m)?
+        }
+    }
+    .Yes(.Done)
+}
+
+/// Ends what is over.
+pub fn beat(mut w: srv.live.World, now_ms: i64) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    for id in srv.post.polls_due(now_ms)? {
+        let .Some(m) = srv.post.find(id)? else { continue }
+        srv.post.end_poll(mut w, m)?
+    }
+}

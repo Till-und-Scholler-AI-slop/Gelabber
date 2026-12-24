@@ -1,0 +1,160 @@
+namespace host.player
+
+fn heard(p: Player) -> Vec<f32> needs { media.host.World } { match p.decks[0].out { .Some(id) => media.host.World.heard(id), .None => [] } }
+
+/// Lets `ms` pass, ten at a time, and collects what the player says and plays.
+fn pass(mut p: Player, mut now: i64, ms: i64, mut said: Vec<Told>, mut out: Vec<f32>) needs { Machine, media.host.World } {
+    for _ in 0..ms / 10 {
+        p.tick(now)
+        for t in p.told() { said.push(t.clone()) }
+        if p.decks.len() > 0 { for x in heard(p) { out.push(x) } }
+        media.host.World.pass_blocks(1)
+        now += 10
+    }
+}
+
+fn wave(rate: u64, ms: u64) -> Vec<u8> {
+    let b = std.bytes.Bytes.new()
+    let n = rate * ms / 1000
+    b.push_str("RIFF")
+    b.push_u32_le((36 + 2 * n).to_u32())
+    b.push_str("WAVEfmt ")
+    b.push_u32_le(16)
+    b.push_u16_le(1)
+    b.push_u16_le(1)
+    b.push_u32_le(rate.to_u32())
+    b.push_u32_le((rate * 2).to_u32())
+    b.push_u16_le(2)
+    b.push_u16_le(16)
+    b.push_str("data")
+    b.push_u32_le((2 * n).to_u32())
+    for i in 0..n {
+        let x = (std.f64.sin(2.0 * std.f64.PI * 440.0 * i.to_f64() / rate.to_f64()) * 16000.0).to_i64()
+        b.push_u16_le((if x < 0 { x + 65_536 } else { x }).to_u16())
+    }
+    std.bytes.Bytes.into_vec(move b)
+}
+
+/// How often the left channel crosses zero upwards: its pitch.
+fn crossings(pcm: Vec<f32>) -> u64 {
+    let n: u64 = 0
+    for i in 1..pcm.len() / 2 { if pcm[2 * i - 2] < 0.0 && pcm[2 * i] >= 0.0 { n += 1 } }
+    n
+}
+
+test "what somebody says becomes a file that plays again as they said it" {
+    provide { media.host.Fake, opus.Native } {
+        let p = Player.new()
+        let now: i64 = 0
+        let (said, out): (Vec<Told>, Vec<f32>) = ([], [])
+        p.take(.Recorder(.Start { microphone: "fake-microphone" }), now)
+        media.host.World.speak(p.tapes[0].input, .Tone { hz: 300.0, level: 0.3 })
+        pass(mut p, mut now, 2000, mut said, mut out)
+        p.take(.Recorder(.Stop), now)
+        for t in p.told() { said.push(t.clone()) }
+        assert !p.busy()
+        assert media.host.World.left_open() == 0
+        let louds: Vec<i64> = []
+        let file: Vec<u8> = []
+        for t in said { match t { .Loud { level } => louds.push(level), .Done { bytes, ms } => {
+            assert ms >= 1950 && ms <= 2000
+            file = bytes.clone()
+        }, _ => {} } }
+        // -13.5 dB on a scale from -50 to -10.
+        assert louds.len() == 19 && louds[5] == 91
+        p.take(.Loaded { path: "a", at_ms: 0, speaker: "", bytes: move file }, now)
+        said.clear()
+        pass(mut p, mut now, 2200, mut said, mut out)
+        let pitch = crossings(out)
+        assert pitch >= 575 && pitch <= 605
+        assert said.any { t => t is .Player(.Ended { .. }) }
+        // It plays again without being sent again, and from the middle.
+        out.clear()
+        said.clear()
+        p.take(.Player(.Play { path: "a", at_ms: 1500, speaker: "" }), now)
+        pass(mut p, mut now, 700, mut said, mut out)
+        pitch = crossings(out)
+        assert pitch >= 135 && pitch <= 155
+        p.close()
+        assert media.host.World.left_open() == 0
+    }
+}
+
+test "a file of another rate keeps its pitch, tells its place, and goes on after a pause" {
+    provide { media.host.Fake, opus.Native } {
+        let p = Player.new()
+        let now: i64 = 0
+        let (said, out): (Vec<Told>, Vec<f32>) = ([], [])
+        p.take(.Loaded { path: "a", at_ms: 0, speaker: "fake-speaker", bytes: wave(44_100, 3000) }, now)
+        pass(mut p, mut now, 1000, mut said, mut out)
+        let pitch = crossings(out)
+        assert pitch >= 430 && pitch <= 442
+        let last: i64 = 0
+        for t in said { if t is .Player(.At { ms, of_ms, .. }) {
+            assert of_ms == 3000
+            last = ms
+        } }
+        assert last >= 700 && last <= 1000
+        p.take(.Player(.Pause), now)
+        assert !p.busy() && media.host.World.left_open() == 0
+        assert p.decks[0].place_ms() >= 960 && p.decks[0].place_ms() <= 1000
+        p.take(.Player(.Go { at_ms: 2500 }), now)
+        assert !p.busy()
+        p.take(.Player(.Play { path: "a", at_ms: 2500, speaker: "" }), now)
+        said.clear()
+        pass(mut p, mut now, 700, mut said, mut out)
+        assert said.any { t => t is .Player(.Ended { .. }) }
+        p.close()
+    }
+}
+
+test "what is no sound, and a machine without sound, are said openly" {
+    provide { media.host.Fake, opus.Native } {
+        let p = Player.new()
+        p.take(.Loaded { path: "a", at_ms: 0, speaker: "", bytes: std.bytes.of_str("Vorbis or a picture") }, 0)
+        p.take(.Player(.Play { path: "b", at_ms: 0, speaker: "" }), 0)
+        for t in p.told() { assert t is .Player(.Failed { .. }) }
+        media.host.World.hang()
+        p.take(.Loaded { path: "a", at_ms: 0, speaker: "", bytes: wave(48_000, 100) }, 0)
+        p.take(.Recorder(.Start { microphone: "" }), 0)
+        let said = p.told()
+        assert said[said.len() - 1] is .No { why: .Broken }
+        assert !p.busy()
+        p.close()
+    }
+}
+
+test "a file that is cut off or full of nonsense never stops the program" {
+    let o = Ogg.begin()
+    for _ in 0..20 { o.packet([0xf8u8, 0xff, 0xfe], false, 960) }
+    let whole = o.out.view_of().to_vec()
+    assert Sound.read(whole.clone())?.packets.len() == 20
+    let dice: u64 = 7
+    for n in 0..300u64 {
+        let b = whole.slice(0, whole.len() * (n + 1) / 300)
+        for _ in 0..3 {
+            dice = dice * 48_271 % 2_147_483_647
+            if b.len() > 40 { b[dice % b.len()] = (dice / 1000 % 256).to_u8() }
+        }
+        let _ = try Sound.read(move b)
+    }
+    let w = wave(8000, 20)
+    for n in 0..w.len() { let _ = try Sound.read(w.slice(0, n)) }
+}
+
+/// What the recorder of Chromium writes: no lengths, the head of Opus in the track.
+fn webm_file() -> Vec<u8> {
+    let head = [0x4fu8, 0x70, 0x75, 0x73, 0x48, 0x65, 0x61, 0x64, 1, 1, 0, 0, 0x80, 0xbb, 0, 0, 0, 0, 0]
+    let b = std.bytes.Bytes.new()
+    for x in [0x1au8, 0x45, 0xdf, 0xa3, 0x84, 0x42, 0x86, 0x81, 1, 0x18, 0x53, 0x80, 0x67, 1, 255, 255, 255, 255, 255, 255, 255] { b.push_byte(x) }
+    for x in [0x16u8, 0x54, 0xae, 0x6b, 0x9e, 0xae, 0x9c, 0xd7, 0x81, 1, 0x63, 0xa2, 0x93] { b.push_byte(x) }
+    b.push_bytes(head)
+    for x in [0x1fu8, 0x43, 0xb6, 0x75, 1, 255, 255, 255, 255, 255, 255, 255, 0xe7, 0x81, 0] { b.push_byte(x) }
+    for _ in 0..5 { for x in [0xa3u8, 0x87, 0x81, 0, 0, 0x80, 0xf8, 0xff, 0xfe] { b.push_byte(x) } }
+    std.bytes.Bytes.into_vec(move b)
+}
+
+test "a voice message out of a browser is read, though its file says nothing about lengths" {
+    let s = Sound.read(webm_file())?
+    assert s.packets.len() == 5 && s.channels == 1 && s.frames == 4800
+}

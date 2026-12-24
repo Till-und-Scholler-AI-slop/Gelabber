@@ -98,7 +98,7 @@ test "an upload that breaks off leaves nothing, and a too large one is refused a
             assert std.sys.Fs.list("/data/files")?.is_empty()
             let big = edge.client.Wire.connect(PORT)?
             defer big.close()
-            big.talk.write(std.bytes.of_str("POST /api/files?name=x HTTP/1.1\r\nHost: test\r\nCookie: sid=$token\r\nContent-Length: 100001\r\n\r\n"))
+            big.talk.write(std.bytes.of_str("POST /api/files?name=x HTTP/1.1\r\nHost: test\r\nCookie: sid=$token\r\nContent-Length: 26214401\r\n\r\n"))
             assert answer(mut e, mut big)?.status == 422
             assert std.sys.Fs.list("/data/files")?.is_empty()
         }
@@ -256,7 +256,7 @@ test "a client that asks too fast gets every answer, only later" {
             e.app.world.set(.FramesPerMinute, "120")?
             e.app.world.set(.FramesBurst, "2")?
             let from = std.sys.Clock.now()
-            for n in 0u64..8 { let _ = till.ask(.Account(.Rename { name: "Till $n" })) }
+            for n in 0u64..8 { let _ = till.ask(.Profile(.Save { name: "Till $n", wear: model.Wear {}, profile: model.Profile {} })) }
             settle_down(mut e, mut till)?
             assert till.answers.len() == 8 && till.faults.is_empty() && till.welcomes == 1
             // Two at once at most, then one every half second.
@@ -507,7 +507,8 @@ test "a connection for the pictures and sound of a call leaves the loop with eve
                 e.turn(5)?
                 let guest = e.take_guest()
                 if move guest is .Some(g) {
-                    let (fd, bytes) = g.take()
+                    let (from, fd, bytes) = g.take()
+                    assert from == "127.0.0.1"
                     got = std.bytes.to_str(bytes.view_of()) ?? ""
                     // Whoever took it can answer on it.
                     let _ = try std.sys.Net.send(fd, std.bytes.of_str("HTTP/1.1 101 Switching Protocols\r\nContent-Length: 0\r\n\r\n"))

@@ -72,9 +72,9 @@ priv fn is_clear(p: image.Image) -> bool {
 }
 
 /// `profile` are the pieces of the original that say what its colours mean.
-priv fn encode(p: image.Image, profile: [u8]) -> Vec<u8> fails { image.Error } {
+priv fn encode(p: image.Image, profile: [u8], quality: u32 = QUALITY) -> Vec<u8> fails { image.Error } {
     if is_clear(p) { return image.webp_encode(p)? }
-    let plain = image.jpeg_encode_420(p, QUALITY)?
+    let plain = image.jpeg_encode_420(p, quality)?
     if profile.is_empty() { return plain }
     let out = std.bytes.Bytes.with_capacity(plain.len() + profile.len())
     out.push_bytes(plain.view_of()[0..2])

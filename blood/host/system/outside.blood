@@ -63,8 +63,9 @@ pub service Outside {
     fn draw_alone() -> bool;
     /// Exactly these keys work from now on while another program is in front. `.None` when a sign tells later.
     fn hotkeys(keys: Vec<app.base.Hotkey>) -> Option<Vec<app.base.Bound>>;
-    /// A notice of the system. One with the same tag takes the place of the one before.
-    fn show(b: app.base.Banner);
+    /// A notice of the system, with the picture of whoever it is about. One with the same tag takes the place of
+    /// the one before.
+    fn show(b: app.base.Banner, face: Option<Icon>);
     /// Takes the notice away, and all of them when `tag` is empty.
     fn hide(tag: str);
     /// Lets the system ask the person, where it does. A sign tells the answer.

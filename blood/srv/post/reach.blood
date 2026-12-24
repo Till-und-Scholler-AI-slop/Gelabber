@@ -45,7 +45,7 @@ priv fn distinct<K>(ids: Vec<model.Id<K>>) -> u64 {
 
 /// Oneself, and who cannot read it, are not called.
 priv fn call(w: srv.live.World, mut out: model.Message.Calls, author: model.Id<model.User>, room: model.Id<model.Room>, who: model.Id<model.User>) {
-    if who == author || out.people.contains(who) || !srv.live.sees(w, who, room) { return }
+    if who == author || out.people.contains(who) || w.is_hook(who) || !srv.live.sees(w, who, room) { return }
     out.people.push(who)
 }
 

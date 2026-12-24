@@ -7,6 +7,7 @@ pub struct App {
     priv build: view.Build<Msg>
     pub screen: view.Screen<Msg>
     priv title: str = ""
+    priv mark: app.base.Mark = .None
 }
 
 pub fn App.begin(b: app.base.Begin) -> App {
@@ -29,6 +30,9 @@ fn App.show(mut a: App) {
         a.s.core.fx.push(.Title { text: title.clone() })
         a.title = move title
     }
+    let mark = a.s.core.mark()
+    if mark != a.mark && a.s.core.browser { a.s.core.fx.push(.Mark(mark)) }
+    a.mark = mark
     a.build.tree.tongue = if a.s.core.language is .German { 0 } else { 1 }
     a.build.tree.caps = a.s.core.caps
     a.build.tree.phone = a.s.core.shape is .Phone
@@ -64,9 +68,10 @@ fn App.want(mut a: App) {
             .Sight { mark } => .Sight { node: a.screen.root.marked(mark) }
             .Row { list, row, still } => .Sight { node: row_of(a.screen.root, list, row), still, list, row }
             .Near { mark } => .Near { node: a.screen.root.marked(mark) }
+            .Choose { mark } => .Choose { node: a.screen.root.marked(mark) }
             .Layer { .. } => continue
         }
-        if !(fx is .Focus { node: 0 } | .Sight { node: 0, .. } | .Near { node: 0 }) { a.s.core.fx.push(move fx) }
+        if !(fx is .Focus { node: 0 } | .Sight { node: 0, .. } | .Near { node: 0 } | .Choose { node: 0 }) { a.s.core.fx.push(move fx) }
     }
 }
 
@@ -86,13 +91,13 @@ pub fn row_of(n: view.Node, list: u64, row: u64) -> u32 {
 /// The name of the window: how much is unread, what is open, then the app.
 fn name(c: app.base.Core) -> str {
     let out = ""
-    match mark(c) {
+    match c.mark() {
         .Count { n } => out.push("(${lang.notify.number(n)}) ")
         .Some => out.push("• ")
         .None => {}
     }
     if c.room is .Some(id) && c.room_at(id) is .Some(r) {
-        out.push(if r.server.is_some() { "#${r.name} · " } else { "${r.name} · " })
+        out.push("${c.place_name(.Room(id))} · ")
         if r.server is .Some(s) && c.server_at(s) is .Some(x) { out.push("${x.name} – ") }
     }
     out.push(lang.APP)
@@ -106,10 +111,28 @@ pub fn App.input(mut a: App, now: i64, move i: app.base.Input) {
         a.s.core.fx.push(.Go { path: a.s.core.address(), replace: false })
         if a.act(now, a.top_layer(), .Dismiss, "") { return }
     }
+    if i is .Drag { over: true } { a.s.core.dragged = if taker(a.screen.root) != 0 { .Taken } else { .Refused } }
     a.s.core.guard = !(draft(a.s) is .None)
     a.s.core.input(now, move i)
     hear(mut a.s)
     a.show()
+}
+
+/// The person whose card is open.
+fn open_card(a: App) -> Option<model.Id<model.User>> {
+    if !a.build.tree.open_now.any() { return .None }
+    for id in a.s.core.people.keys_view() { if a.build.tree.open_now.place(app.base.person_card(id)) is .Some(_) { return .Some(id) } }
+    .None
+}
+
+/// The form that takes files, wherever on the window somebody drops them, or 0.
+pub fn taker(n: view.Node) -> u32 {
+    if n.kind is .Form { for on in n.on { if on.event is .Files { return n.id } } }
+    for k in n.kids {
+        let id = taker(k)
+        if id != 0 { return id }
+    }
+    0
 }
 
 /// The dialog, menu or popover over everything else, or 0.
@@ -140,7 +163,12 @@ pub fn App.act(mut a: App, now: i64, id: u32, e: view.Event, text: str) -> bool 
     let acts = a.screen.does(id, e, text)
     if acts.is_empty() { return false }
     // First what is open, so that a subject that opens or closes something has the last word.
+    let card = open_card(a)
     for x in acts { a.build.tree.open_now.act(x, text) }
+    if open_card(a) is .Some(id) && card != .Some(id) {
+        a.s.core.news.push(.Card(id))
+        hear(mut a.s)
+    }
     for x in acts {
         match x {
             .Tell(m) => update(mut a.s, m.clone())

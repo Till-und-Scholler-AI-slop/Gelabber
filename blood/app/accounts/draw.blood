@@ -11,7 +11,8 @@ pub fn draw(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
         kit.button(mut b, kit.Button { label: other_language(c), tone: .Bare, small: true, icon: "language" }, Msg.Language)
         kit.button(mut b, kit.Button { label: other_mode(c), tone: .Bare, small: true, icon: if c.is_dark() { "light" } else { "dark" } }, Msg.Dark)
         if s.door.sight is .Some(x) { for p in x.pages { page_link(c, p, mut b) } }
-        if c.browser && !c.coarse && c.system != "android" { link(mut b, c.t(lang.accounts.TO_APP), APP_PAGE) }
+        if c.desk is .Some(_) { kit.button(mut b, kit.Button { label: c.t(lang.desktop.SETUP_ITEM), tone: .Bare, small: true, icon: "server" }, Msg.OtherServer) }
+        if c.browser && (c.system == "windows" || c.system == "linux") { link(mut b, c.t(lang.accounts.TO_APP), APP_PAGE) }
     }
     b.leave()
 }
@@ -20,18 +21,10 @@ fn other_language(c: app.base.Core) -> str { match c.language { .German => lang.
 fn other_mode(c: app.base.Core) -> str { c.t(if c.is_dark() { lang.accounts.LIGHT } else { lang.accounts.DARK }) }
 
 /// The person's own row under the channels.
-pub fn draw_me(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
-    let me = c.people.lookup(c.me) ?? model.User { id: c.me, name: "", username: "" }
-    b.el(.Row, "me") { mut b =>
-        kit.avatar(mut b, me.name, me.id.n, 32)
-        b.el(.Col, "grow") { mut b =>
-            b.words(.Para, "me-name", me.name)
-            b.words(.Para, "me-user", "@${me.username}")
-        }
-        kit.badge(mut b, news(c).to_u64(), c.t(lang.accounts.NEWS))
-        if !c.newer.is_empty() { kit.button(mut b, kit.Button { label: lang.desktop.newer(c.language, c.newer), tone: .Bare, icon: "download", words: false }, Msg.Visit(.Settings { of: .You, section: "app" })) }
-        kit.button(mut b, kit.Button { label: c.t(lang.accounts.MINE), tone: .Bare, icon: "more", words: false, flags: if s.menu { view.EXPANDED } else { 0 } }, Msg.Menu)
-    }
+pub fn draw_menu_button(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
+    kit.badge(mut b, news(c).to_u64(), c.t(lang.accounts.NEWS))
+    if !c.newer.is_empty() { kit.button(mut b, kit.Button { label: lang.desktop.newer(c.language, c.newer), tone: .Bare, icon: "download", words: false }, Msg.Visit(.Settings { of: .You, section: "app" })) }
+    kit.button(mut b, kit.Button { label: c.t(lang.accounts.MINE), tone: .Bare, icon: "more", words: false, flags: if s.menu { view.EXPANDED } else { 0 } }, Msg.Menu)
 }
 
 /// What waits behind the menu: answers to feedback, words of the operators and, for one of them, open work.
@@ -60,11 +53,15 @@ fn account_menu(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
         if !c.coarse { kit.menu_item(mut b, "keyboard", c.t(lang.shell.KEYS), false, Msg.Visit(.Settings { of: .You, section: "keys" })) }
         kit.menu_line(mut b)
         for u in s.here {
-            if u.id == c.me { continue }
-            kit.menu_row(mut b, kit.Item { icon: "person", label: "${u.name} (@${u.username})", key: u.id.n.to_u64() }, Msg.Go(.To(u.id)))
+            let gets = s.pushed == .Some(u.id)
+            // The current one stands above already, so its row is only there for what it says.
+            if u.id == c.me && !gets { continue }
+            let name = "${u.name} (@${u.username})"
+            kit.menu_row(mut b, kit.Item { icon: "person", label: if gets { lang.accounts.gets_pushes(c.language, name) } else { name }, key: u.id.n.to_u64() }, if u.id == c.me { Msg.Shut } else { Msg.Go(.To(u.id)) })
         }
         let full = s.here.len() >= model.ACCOUNTS_MOST
         kit.menu_row(mut b, kit.Item { icon: "plus", label: c.t(lang.accounts.ADD), flags: if full { view.DISABLED } else { 0 }, why: if full { c.t(lang.accounts.FULL) } else { "" }, key: 1 }, Msg.Add)
+        if c.desk is .Some(_) { kit.menu_row(mut b, kit.Item { icon: "server", label: c.t(lang.desktop.SETUP_ITEM), key: 4 }, Msg.OtherServer) }
         kit.menu_line(mut b)
         kit.menu_row(mut b, kit.Item { icon: "sign-out", label: c.t(lang.accounts.SIGN_OUT), danger: true, key: 2 }, Msg.Go(.Out))
         if s.here.len() > 1 { kit.menu_row(mut b, kit.Item { icon: "sign-out", label: c.t(lang.accounts.SIGN_OUT_ALL), danger: true, key: 3 }, Msg.Go(.AllOut)) }
@@ -74,20 +71,21 @@ fn account_menu(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
 /// The question before a sign-out. It names what the person would lose.
 fn ask_out(s: State, l: Leaving, c: app.base.Core, mut b: view.Build<Msg>) {
     let phone = c.shape is .Phone
+    let lost = lost(l.to, c)
     let title = match l.to {
         .Out => c.t(lang.accounts.SIGN_OUT_ASK)
         .AllOut => c.t(lang.accounts.SIGN_OUT_ALL_ASK)
         .To(user) => lang.accounts.switch_ask(c.language, name_of(s, user))
     }
     kit.dialog(mut b, phone, title, Msg.Shut) { mut b =>
-        if c.stakes.is_empty() { b.words(.Para, "dialog-text", c.t(lang.accounts.LOSES_NOTHING)) } else {
+        if lost.is_empty() { b.words(.Para, "dialog-text", c.t(lang.accounts.LOSES_NOTHING)) } else {
             b.words(.Para, "dialog-text", c.t(lang.accounts.LOSES))
-            b.el(.List, "leave-list") { mut b => for x in c.stakes { b.words(.Item, "", x) } }
+            b.el(.List, "leave-list") { mut b => for x in lost { b.words(.Item, "", x) } }
         }
         if l.failed { alert(mut b, c.t(lang.accounts.STILL_IN)) }
         if !(l.to is .To(_)) { kit.check(mut b, kit.Check { label: c.t(lang.accounts.NOT_ASK), on: c.chose(QUIETLY, false), key: 4 }, Msg.Quietly) }
         let label = if l.failed { c.t(lang.TRY_AGAIN) } else if l.to is .To(_) { c.t(lang.accounts.SWITCH_YES) } else { c.t(lang.accounts.SIGN_OUT) }
-        kit.dialog_end(mut b, phone, c.t(lang.CANCEL), Msg.Shut, kit.Button { label, tone: if c.stakes.is_empty() { .Main } else { .Danger }, flags: if l.busy { view.BUSY } else { 0 } }, Msg.GoNow)
+        kit.dialog_end(mut b, phone, c.t(lang.CANCEL), Msg.Shut, kit.Button { label, tone: if lost.is_empty() { .Main } else { .Danger }, flags: if l.busy { view.BUSY } else { 0 } }, Msg.GoNow)
     }
 }
 

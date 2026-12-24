@@ -1,0 +1,120 @@
+/// Direct conversations and groups as the server keeps them for the person of the client.
+namespace app.fake
+
+/// The direct conversation of the client's person with `user`, in the list from the start.
+pub fn Fake.add_talk(mut f: Fake, user: model.Id<model.User>, request: model.Talk.Request) -> model.Id<model.Room> {
+    f.put_talk(.Direct, "", [user], request)
+}
+
+/// A group with the client's person.
+pub fn Fake.add_group(mut f: Fake, name: str, people: Vec<model.Id<model.User>>) -> model.Id<model.Room> { f.put_talk(.Group, name, people, .None) }
+
+fn Fake.put_talk(mut f: Fake, kind: model.RoomKind, name: str, others: [model.Id<model.User>], request: model.Talk.Request) -> model.Id<model.Room> {
+    let id = model.Id<model.Room> { n: f.id() }
+    let room = model.Room { id, kind, name: name.clone() }
+    let people: Vec<model.Id<model.User>> = []
+    if f.me is .Some(me) { people.push(me) }
+    for user in others { people.push(user) }
+    f.rooms.push(room.clone())
+    f.talks.push(model.Talk { room, people, request })
+    f.tell_talk(id)
+    id
+}
+
+fn Fake.tell_talk(mut f: Fake, id: model.Id<model.Room>) {
+    let .Some(talk) = f.talk(id) else { return }
+    let people: Vec<model.User> = []
+    for x in talk.people { people.push(f.user(x)) }
+    f.tell(.Talk(.Changed { talk, people }))
+}
+
+pub fn Fake.talk(f: Fake, id: model.Id<model.Room>) -> Option<model.Talk> {
+    for t in f.talks { if t.room.id == id { return .Some(t.clone()) } }
+    .None
+}
+
+/// Puts a conversation in place of its older state and tells of it.
+fn Fake.change_talk(mut f: Fake, talk: model.Talk) {
+    for t in mut f.talks { if t.room.id == talk.room.id { t = talk.clone() } }
+    for r in mut f.rooms { if r.id == talk.room.id { r = talk.room.clone() } }
+    f.tell_talk(talk.room.id)
+}
+
+fn Fake.drop_talk(mut f: Fake, id: model.Id<model.Room>) {
+    f.talks.retain { t => t.room.id != id }
+    f.rooms.retain { r => r.id != id }
+    f.tell(.Talk(.Gone(id)))
+}
+
+/// Writing brings a conversation back into the list and counts in a request.
+fn Fake.note_written(mut f: Fake, who: model.Id<model.User>, room: model.Id<model.Room>) {
+    let .Some(t) = f.talk(room) else { return }
+    let request = match t.request { .FromMe { sent } if f.me == .Some(who) => model.Talk.Request.FromMe { sent: sent + 1 }, other => other }
+    if t.closed || request != t.request { f.change_talk(model.Talk { closed: false, request, ..t }) }
+}
+
+fn Fake.talks_act(mut f: Fake, me: model.Id<model.User>, c: model.Talk.Command) -> model.Reply fails { model.Refusal } {
+    match c {
+        .Open { user } => {
+            for t in f.talks.clone() {
+                if t.room.kind != .Direct || !t.people.contains(user) { continue }
+                if t.closed { f.change_talk(model.Talk { closed: false, ..t.clone() }) }
+                return .Talk(.Opened(t.room.id))
+            }
+            if f.social.blocks.any({ b => b.user == user }) { fail .Denied(.Blocked) }
+            let friends = f.social.friends.any({ x => x.user == user })
+            return .Talk(.Opened(f.add_talk(user, if friends { .None } else { .FromMe { sent: 0 } })))
+        }
+        .Group { people, name, .. } => {
+            f.need_friends(people)?
+            return .Talk(.Opened(f.add_group(model.Talk.clean_name(name)?, people)))
+        }
+        .Add { room, people } => {
+            f.need_friends(people)?
+            let t = f.own_talk(room)?
+            let all = t.people.clone()
+            for id in people { if !all.contains(id) { all.push(id) } }
+            f.change_talk(model.Talk { people: all, ..t })
+        }
+        .Rename { room, name } => {
+            let t = f.own_talk(room)?
+            let clean = model.Talk.clean_name(name)?
+            f.change_talk(model.Talk { room: model.Room { name: clean, ..t.room.clone() }, ..t })
+        }
+        .Leave { room } => {
+            let _ = f.own_talk(room)?
+            f.drop_talk(room)
+        }
+        .Pin { room, on } => {
+            let t = f.own_talk(room)?
+            f.change_talk(model.Talk { pinned_ms: if on { .Some(f.now_ms) } else { .None }, ..t })
+        }
+        .Close { room } => {
+            let t = f.own_talk(room)?
+            f.change_talk(model.Talk { closed: true, ..t })
+        }
+        .Answer { room, yes } => {
+            let t = f.own_talk(room)?
+            if yes { f.change_talk(model.Talk { request: .None, ..t }) } else { f.drop_talk(room) }
+        }
+    }
+    .Done
+}
+
+fn Fake.own_talk(f: Fake, room: model.Id<model.Room>) -> model.Talk fails { model.Refusal } { f.talk(room) ?? fail model.Refusal.Missing }
+
+fn Fake.need_friends(f: Fake, people: Vec<model.Id<model.User>>) fails { model.Refusal } {
+    for id in people { if !f.social.friends.any({ x => x.user == id }) { fail .Person { user: id, why: .NotFriends } } }
+}
+
+/// What the client gets with its start. Each conversation comes with its newest message.
+fn Fake.talks_start(f: Fake) -> model.Talk.Start {
+    let out = model.Talk.Start { talks: f.talks.clone() }
+    for t in f.talks {
+        for id in t.people { out.people.push(f.user(id)) }
+        let last: Option<model.Message> = .None
+        for m in f.messages { if m.room == t.room.id { last = .Some(m.clone()) } }
+        if last is .Some(m) { out.last.push(m.clone()) }
+    }
+    out
+}

@@ -180,7 +180,7 @@ fn draw_found(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
         return
     }
     b.words(.Status, "field-hint", lang.joining.count(c.language, f.all))
-    b.enter(view.Node { kind: .List, look: "card-list", label: c.t(lang.joining.DISCOVER) })
+    b.enter(view.Node { kind: .List, look: "server-cards", label: c.t(lang.joining.DISCOVER) })
     for x in f.servers {
         b.enter(view.Node { kind: .Item, look: "found", key: x.server.n.to_u64() })
         draw_card(s, c, x, mut b)

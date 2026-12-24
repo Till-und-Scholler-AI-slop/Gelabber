@@ -45,6 +45,21 @@ test "MSG-030 an answer carries author and beginning of the original, also after
     }
 }
 
+test "whoever sends again because no answer came gets the message as it is now" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let till = s.till.clone()
+        let rafi = s.rafi.clone()
+        let old = post(mut s, till, "k1", "Hi")?
+        let new = answer(mut s, rafi, "k2", "Hello", old.id, true)?
+        let _ = ask(mut s, till, .React { id: new.id, emoji: "🎉" })?
+        let _ = ask(mut s, till, .Pin { id: new.id })?
+        let again = answer(mut s, rafi, "k2", "Hello", old.id, true)?
+        assert again.answers == new.answers && again.reactions.len() == 1 && again.pinned_ms.is_some()
+        assert again == look(mut s, rafi)?[1]
+    }
+}
+
 test "MSG-031 an answer calls the author of the original, unless its writer says no or answers themselves" {
     provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
         let s = stage()?

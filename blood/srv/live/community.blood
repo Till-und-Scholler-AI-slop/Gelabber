@@ -91,10 +91,6 @@ pub fn tables() -> store.Tables {
             ALTER TABLE members ADD COLUMN choosing INTEGER NOT NULL DEFAULT 0;
             ALTER TABLE members ADD COLUMN active_ms INTEGER NOT NULL DEFAULT 0;
             ALTER TABLE members ADD COLUMN came TEXT NOT NULL DEFAULT '"Unknown"';
-            CREATE TABLE cards(
-                server INTEGER NOT NULL, user INTEGER NOT NULL, about TEXT NOT NULL, pronouns TEXT NOT NULL, banner INTEGER,
-                PRIMARY KEY(server, user), FOREIGN KEY(server, user) REFERENCES members(server, user) ON DELETE CASCADE
-            ) WITHOUT ROWID;
             CREATE TABLE bans(
                 server INTEGER NOT NULL REFERENCES servers(id) ON DELETE CASCADE, user INTEGER NOT NULL REFERENCES people(id) ON DELETE CASCADE,
                 by INTEGER NOT NULL, at_ms INTEGER NOT NULL, reason TEXT NOT NULL, PRIMARY KEY(server, user)
@@ -149,6 +145,12 @@ pub fn tables() -> store.Tables {
             ALTER TABLE servers ADD COLUMN question TEXT NOT NULL DEFAULT '';
             ALTER TABLE servers ADD COLUMN must_answer INTEGER NOT NULL DEFAULT 0;
             ALTER TABLE servers ADD COLUMN listing TEXT;
+            """
+            """
+            ALTER TABLE people ADD COLUMN wear TEXT;
+            CREATE TABLE usernames_left(username TEXT PRIMARY KEY, user INTEGER NOT NULL REFERENCES people(id) ON DELETE CASCADE, until_ms INTEGER NOT NULL) WITHOUT ROWID;
+            CREATE INDEX usernames_left_user ON usernames_left(user);
+            CREATE INDEX usernames_left_until ON usernames_left(until_ms);
             """
         ]
     }
@@ -214,7 +216,7 @@ priv fn load(mut w: World) needs { sql.Db } fails { sql.Error } {
     w.servers = Map.new()
     w.rooms = Map.new()
     w.rules = Map.new()
-    for u in move sql"SELECT id, name, username, picture, bot, state FROM people".query_as<model.User>()? { w.people.insert(u.id, move u) }
+    for u in move sql"SELECT id, name, username, picture, bot, state, wear FROM people".query_as<model.User>()? { w.people.insert(u.id, move u) }
     for s in move sql"SELECT id, name, owner, picture, about, welcome, accent, adult, greet, banner, rules, rules_ms, asks, question, must_answer, listing FROM servers".query_as<model.Server>()? { w.servers.insert(s.id, empty(s)) }
     for b in sql"SELECT server, base, wait_ms, account_age_ms, mentions_most, paused_until_ms, talks_paused, has_rules, closed, away, away_after FROM boards".query_as<BoardRow>()? {
         let safety = model.Safety {
@@ -243,6 +245,9 @@ priv fn load(mut w: World) needs { sql.Db } fails { sql.Error } {
     load_blocked(mut w)?
     for r in move sql"SELECT id, kind, name, server, parent, place, seen_by, used_by, topic, warning, starter, gallery, most, quality FROM rooms WHERE kind <> 'gone'".query_as<model.Room>()? { w.rooms.insert(r.id, move r) }
     for id in w.servers.keys() { w.judge(id) }
+    load_programs(mut w)?
+    load_bonds(mut w)?
+    load_circles(mut w)?
     w.touched = false
 }
 
@@ -279,11 +284,21 @@ priv fn World.is_bot(w: World, user: model.Id<model.User>) -> bool {
     match w.people.get_view(user) { .Some(u) => u.bot, .None => false }
 }
 
-/// Adds a person or changes what others see of them. A username in use fails with `UniqueViolation`.
+/// Adds a person or changes what others see of them. A username fails with `UniqueViolation` when somebody has it
+/// or gave it up a short while ago.
 pub fn World.put_person(mut w: World, u: model.User) needs { sql.Db } fails { sql.Error } {
-    let _ = sql"INSERT INTO people(id, name, username, picture, bot, state) VALUES(${u.id}, ${u.name}, ${u.username}, ${u.picture}, ${u.bot}, ${u.state}) ON CONFLICT(id) DO UPDATE SET name = excluded.name, username = excluded.username, picture = excluded.picture, state = excluded.state".exec()?
+    if !is_username_free(u.username, u.id)? { fail .UniqueViolation }
+    let _ = sql"INSERT INTO people(id, name, username, picture, bot, state, wear) VALUES(${u.id}, ${u.name}, ${u.username}, ${u.picture}, ${u.bot}, ${u.state}, ${u.wear}) ON CONFLICT(id) DO UPDATE SET name = excluded.name, username = excluded.username, picture = excluded.picture, state = excluded.state, wear = excluded.wear".exec()?
     w.touched = true
     w.people.insert(u.id, u.clone())
+}
+
+/// Whether this person can take a username. Nobody else has it or gave it up a short while ago.
+pub fn is_username_free(username: str, user: model.Id<model.User>) -> bool needs { sql.Db } fails { sql.Error } {
+    for taken in [sql"SELECT id FROM people WHERE username = $username".scalar_opt<i64>()?, sql"SELECT user FROM usernames_left WHERE username = $username".scalar_opt<i64>()?] {
+        if taken is .Some(n) && n != user.n { return false }
+    }
+    true
 }
 
 /// Takes a person out for good. What the tables declare as theirs (`REFERENCES people(id) ON DELETE CASCADE`)
@@ -292,6 +307,7 @@ pub fn World.put_person(mut w: World, u: model.User) needs { sql.Db } fails { sq
 pub fn World.end_person(mut w: World, user: model.Id<model.User>) needs { sql.Db } fails { sql.Error } {
     let .Some(was) = w.people.get_cloned(user) else { return }
     for s in w.servers_of(user) { w.drop_member(s.id, user)? }
+    end_talks(mut w, user)?
     // Messages refer to the row while it is away; the database looks only when all is done.
     let _ = sql"PRAGMA defer_foreign_keys = ON".exec()?
     let _ = sql"DELETE FROM people WHERE id = $user".exec()?
@@ -318,6 +334,7 @@ pub fn World.put_server(mut w: World, s: model.Server) needs { sql.Db } fails { 
 
 /// Ends a server with everything in it.
 pub fn World.drop_server(mut w: World, id: model.Id<model.Server>) needs { sql.Db } fails { sql.Error } {
+    for user in w.programs.keys() { if w.programs.lookup(user) is .Some(p) && p.server == id { w.end_program(user)? } }
     for r in w.rooms.values_view() { if r.server == .Some(id) { bury(r.id)? } }
     let _ = sql"DELETE FROM servers WHERE id = $id".exec()?
     w.touched = true
@@ -405,6 +422,7 @@ pub fn World.drop_room(mut w: World, id: model.Id<model.Room>) needs { sql.Db } 
         if x.kind == .Post { w.drop_room(x.id)? } else { w.put_room(model.Room { parent: .None, ..x.clone() })? }
     }
     if r.server is .Some(s) && w.servers.get_view(s) is .Some(c) && c.board.away is .Some(a) && a.room == id { w.put_board(model.Board { away: .None, ..c.board.clone() })? }
+    w.end_hooks(id)?
     bury(id)?
     w.touched = true
     let _ = w.rooms.remove(id)

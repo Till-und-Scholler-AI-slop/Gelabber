@@ -143,8 +143,12 @@ pub const SIGN_OUT_ASK: lang.Text = lang.Text { de: "Abmelden?", en: "Sign out?"
 pub const SIGN_OUT_ALL_ASK: lang.Text = lang.Text { de: "Alle Konten abmelden?", en: "Sign out all accounts?" }
 pub fn switch_ask(l: model.Language, name: str) -> str { match l { .German => "Zu $name wechseln?", .English => "Switch to $name?" } }
 pub const LOSES: lang.Text = lang.Text { de: "Das geht dabei verloren:", en: "This will be lost:" }
+pub const LOSE_CALL: lang.Text = lang.Text { de: "Dein Platz im Anruf", en: "Your place in the call" }
 pub const LOSES_NOTHING: lang.Text = lang.Text { de: "Die Einstellungen dieses Geräts bleiben.", en: "The settings of this device stay." }
 pub const NOT_ASK: lang.Text = lang.Text { de: "Nicht mehr fragen, wenn nichts verloren geht", en: "Do not ask again when nothing is lost" }
 pub const SWITCH_YES: lang.Text = lang.Text { de: "Wechseln", en: "Switch" }
 pub const STILL_IN: lang.Text = lang.Text { de: "Der Server hat die Abmeldung nicht bestätigt. Du bist hier vielleicht noch angemeldet.", en: "The server did not confirm the sign-out. You may still be signed in here." }
 pub const NOT_HERE: lang.Text = lang.Text { de: "Dieses Konto ist hier nicht mehr angemeldet.", en: "This account is no longer signed in here." }
+
+/// The account of a browser that its notices are for.
+pub fn gets_pushes(l: model.Language, name: str) -> str { match l { .German => "$name, Push auf diesem Gerät", .English => "$name, push on this device" } }

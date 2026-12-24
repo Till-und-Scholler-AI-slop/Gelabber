@@ -370,7 +370,7 @@ OPS-268	obsolete	The media service has no database or Redis to wait for
 OPS-269	merged	VOX-239
 OPS-270	merged	VOX-239
 OPS-271	merged	VOX-239
-OPS-272	merged	VOX-239
+OPS-272	obsolete	Clients say every four seconds that they are there, and the server only listens; the time of silence is VOX-239
 OPS-273	merged	VOX-239
 OPS-275	obsolete	Only needed for several mediasoup workers
 OPS-277	obsolete	No mediasoup workers

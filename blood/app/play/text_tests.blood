@@ -21,15 +21,15 @@ fn last_in(n: view.Node, mut out: view.Node) {
 }
 
 /// The words of every node of a kind, from the top.
-fn said(n: view.Node, kind: view.Kind) -> Vec<str> {
+fn words_of(n: view.Node, kind: view.Kind) -> Vec<str> {
     let out: Vec<str> = []
-    said_in(n, kind, mut out)
+    words_in(n, kind, mut out)
     out
 }
 
-fn said_in(n: view.Node, kind: view.Kind, mut out: Vec<str>) {
+fn words_in(n: view.Node, kind: view.Kind, mut out: Vec<str>) {
     if n.kind == kind { out.push(n.words()) }
-    for k in n.kids { said_in(k, kind, mut out) }
+    for k in n.kids { words_in(k, kind, mut out) }
 }
 
 fn of_look(n: view.Node, look: str, mut out: Vec<str>) {
@@ -45,11 +45,11 @@ fn with_look(n: view.Node, look: str) -> Vec<str> {
 
 test "MSG-036 a message shows its formats, also one in another, and a backslash shows a mark as typed" {
     let m = last_row(reads("**fett** _schräg_ *auch* __unter__ ~~weg~~ `code` **a _b_** \\*nicht\\*"))
-    assert said(m, .Strong) == ["fett", "a b"]
-    assert said(m, .Em) == ["schräg", "auch", "b"]
-    assert said(m, .Under) == ["unter"]
-    assert said(m, .Strike) == ["weg"]
-    assert said(m, .Code) == ["code"]
+    assert words_of(m, .Strong) == ["fett", "a b"]
+    assert words_of(m, .Em) == ["schräg", "auch", "b"]
+    assert words_of(m, .Under) == ["unter"]
+    assert words_of(m, .Strike) == ["weg"]
+    assert words_of(m, .Code) == ["code"]
     assert m.words().contains("*nicht*")
 }
 
@@ -57,7 +57,7 @@ test "MSG-037 a code block has colours, reads nothing as a mark, and its button 
     let p = reads("```python\nif 3: # **drei** <@1>\n    return \"x\"\n```")
     let m = last_row(p)
     assert with_look(m, "code-word") == ["if ", "return "] && with_look(m, "code-number") == ["3"] && with_look(m, "code-text") == ["\"x\""]
-    assert said(m, .Strong).is_empty() && said(m, .Mention).is_empty()
+    assert words_of(m, .Strong).is_empty() && words_of(m, .Mention).is_empty()
     p.at(control(m, "Code kopieren"), .Press, "")
     assert p.fake.done.contains(app.base.Fx.Copy { text: "if 3: # **drei** <@1>\n    return \"x\"" })
 }
