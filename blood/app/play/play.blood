@@ -123,12 +123,23 @@ pub fn Play.type_into(mut p: Play, label: str, text: str) {
     p.at(id, .Input, text)
 }
 
+/// Escape, which closes the topmost menu or dialog.
+pub fn Play.press_away(mut p: Play) {
+    let top: u32 = 0
+    for n in p.app.screen.root.kids { if n.kind.is_layer() { top = n.id } }
+    assert top != 0
+    p.at(top, .Dismiss, "")
+}
+
 /// Enter in a field sends its form.
 pub fn Play.submit(mut p: Play, label: str) {
     let id = p.control(label)
     assert id != 0
     p.at(id, .Submit, "")
 }
+
+/// What stands in a field.
+pub fn Play.field(p: Play, label: str) -> str { match p.app.screen.root.at(p.control(label)) { .Some(n) => n.text.clone(), .None => "" } }
 
 /// The help or the error under a field.
 pub fn Play.hint(p: Play, label: str) -> str {
@@ -140,6 +151,13 @@ pub fn Play.context(mut p: Play, text: str) {
     let id = article(p.app.screen.root, text)
     assert id != 0
     p.at(id, .Context, "")
+}
+
+/// Sends a key to the message that says `text`.
+pub fn Play.key_on(mut p: Play, text: str, key: str) {
+    let id = article(p.app.screen.root, text)
+    assert id != 0
+    p.at(id, .Key, key)
 }
 
 /// The message that says `text`, or 0.

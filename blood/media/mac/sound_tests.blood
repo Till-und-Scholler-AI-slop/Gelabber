@@ -3,6 +3,7 @@ namespace media.mac
 /// `c/gab_stand_in.c`: a sound device that is only a thread, and a sound service that can hang.
 shareable extern service StandIn {
     fn use_it(deadline_ms: u32) = "gab_stand_in"
+    fn echoes() = "gab_stand_in_echoes"
     fn hang(on: u32) = "gab_stand_in_hang"
     fn rude(on: u32) = "gab_stand_in_rude"
     fn unplug() = "gab_stand_in_unplug"
@@ -40,6 +41,29 @@ test "sound keeps the contract, and a sound service that hangs costs an error an
             assert media.host.Devices.sound_read(voice, mut pcm)? == 480
             assert pcm[0] == pcm[479] && std.f32.abs(pcm[0] - (n % 100).to_f32() / 100.0) < 0.001
         }
+
+        // Where the system leaves the echo of the loudspeaker in, it is taken out here.
+        StandIn.echoes()
+        for raw in [true, false] {
+            let v = media.host.Devices.sound_open(media.host.SoundConfig { raw })?
+            let dice: u64 = 1
+            let loudest: f32 = 0.0
+            for n in 0u64..400 {
+                let out = Vec.filled(960, 0.0f32)
+                for i in 0u64..480 {
+                    dice = dice * 48271 % 2147483647
+                    let x = 0.3 * ((dice % 20001).to_f32() / 10000.0 - 1.0)
+                    out[2 * i] = x
+                    out[2 * i + 1] = x
+                }
+                let _ = media.host.Devices.sound_write(v, out)?
+                assert media.host.Devices.sound_wait(v, 480, 480, 5_000)?
+                while media.host.Devices.sound_read(v, mut pcm)? == 480 { if n > 300 { loudest = std.f32.max(loudest, dsp.rms(pcm)) } }
+            }
+            assert if raw { loudest > 0.05 } else { loudest < 0.01 }
+            media.host.Devices.sound_close(v)
+        }
+        StandIn.use_it(100)
 
         // Its device is pulled out.
         StandIn.unplug()

@@ -1,0 +1,256 @@
+/// The tree of a text as nodes. It needs no messages of a subject: people and channels are links of
+/// the app, and what a spoiler hides is a fold.
+namespace app.text
+
+/// Who reads what. `key` tells the spoilers of this text from those of others.
+pub struct Reading {
+    key: u64
+    /// `@everyone` and `@here` in it called somebody. If not, they are plain text.
+    everyone: bool = false
+    here: bool = false
+    /// Spoilers are open from the start.
+    open: bool = false
+    /// Emoji alone are drawn large.
+    big: bool = true
+}
+
+/// Adds the text as blocks.
+pub fn draw<Msg: std.Storable>(mut b: view.Build<Msg>, c: app.base.Core, src: str, r: Reading) {
+    let d = mark.parse(src)
+    if r.big && mark.is_only_emoji(d, src, []) {
+        b.enter(view.Node { kind: .Para, look: "text-big" })
+        inside(mut b, c, d, src, r, 0, d.nodes.len())
+        b.leave()
+        return
+    }
+    blocks(mut b, c, d, src, r, 0, d.nodes.len())
+}
+
+fn blocks<Msg: std.Storable>(mut b: view.Build<Msg>, c: app.base.Core, d: mark.Doc, src: str, r: Reading, from: u64, to: u64) {
+    let i = from
+    while i < to {
+        block(mut b, c, d, src, r, i)
+        i = d.nodes[i].next
+    }
+}
+
+fn block<Msg: std.Storable>(mut b: view.Build<Msg>, c: app.base.Core, d: mark.Doc, src: str, r: Reading, i: u64) {
+    let n = d.nodes[i]
+    match n.kind {
+        .Quote => {
+            b.enter(view.Node { kind: .Quote, look: "quote" })
+            b.el(.Col, "quote-text") { mut b =>
+                b.enter(view.Node { kind: .Para, look: "text" })
+                inside(mut b, c, d, src, r, i + 1, n.next)
+                b.leave()
+            }
+            b.leave()
+        }
+        .Heading(level) => words(mut b, c, d, src, r, i, "text-h$level")
+        .Small => words(mut b, c, d, src, r, i, "text-small")
+        .List { first } => {
+            b.enter(view.Node { kind: .List, look: "bullets" })
+            let at = i + 1
+            let number = first
+            while at < n.next {
+                item(mut b, c, d, src, r, at, number)
+                number += if number >= 0 { 1 } else { 0 }
+                at = d.nodes[at].next
+            }
+            b.leave()
+        }
+        .CodeBlock { lang } => {
+            let code = d.nodes[i + 1]
+            code_block(mut b, c, src[lang.from..lang.to].clone(), src[code.at.from..code.at.to].clone())
+        }
+        .SpoilerBlock => {
+            let (key, open) = fold(b, r, i)
+            if open { b.el(.Col, "spoiler-block") { mut b => blocks(mut b, c, d, src, r, i + 1, n.next) } } else {
+                let on = b.flips(.Press, key)
+                b.enter(view.Node { kind: .Button, look: "spoiler-cover", on: [on] })
+                b.run(c.t(lang.messages.SPOILER))
+                b.leave()
+            }
+        }
+        _ => words(mut b, c, d, src, r, i, "text")
+    }
+}
+
+/// A block that holds only text.
+fn words<Msg: std.Storable>(mut b: view.Build<Msg>, c: app.base.Core, d: mark.Doc, src: str, r: Reading, i: u64, look: str) {
+    let from = i + 1
+    let end = d.nodes[i].next
+    // Blocks have a distance of their own, so the line breaks at their edges are not drawn as well.
+    let first = ""
+    if i > 0 && from < end && d.nodes[from].kind is .Text && src.byte(d.nodes[from].at.from) == '\n' {
+        first = src[d.nodes[from].at.from + 1..d.nodes[from].at.to].clone()
+        from = d.nodes[from].next
+        if first.is_empty() && from >= end { return }
+    }
+    let last = ""
+    let tail = from
+    while tail < end && d.nodes[tail].next < end { tail = d.nodes[tail].next }
+    if tail < end && d.nodes[tail].kind is .Text && src.byte(d.nodes[tail].at.to - 1) == '\n' {
+        last = src[d.nodes[tail].at.from..d.nodes[tail].at.to - 1].clone()
+        end = tail
+    } else if from >= end && first.ends_with("\n") { first = first[0..first.len() - 1].clone() }
+    b.enter(view.Node { kind: .Para, look: look.clone() })
+    if !first.is_empty() { plain(mut b, c, first) }
+    inside(mut b, c, d, src, r, from, end)
+    if !last.is_empty() { plain(mut b, c, last) }
+    b.leave()
+}
+
+/// Its text, then the lists inside it.
+fn item<Msg: std.Storable>(mut b: view.Build<Msg>, c: app.base.Core, d: mark.Doc, src: str, r: Reading, i: u64, number: i64) {
+    let end = d.nodes[i].next
+    let lists = i + 1
+    while lists < end && !(d.nodes[lists].kind is .List { .. }) { lists = d.nodes[lists].next }
+    b.enter(view.Node { kind: .Item, look: "bullet" })
+    b.words(.Para, "bullet-mark", if number >= 0 { "$number." } else { "•" })
+    b.el(.Col, "grow") { mut b =>
+        b.enter(view.Node { kind: .Para, look: "text" })
+        inside(mut b, c, d, src, r, i + 1, lists)
+        b.leave()
+        blocks(mut b, c, d, src, r, lists, end)
+    }
+    b.leave()
+}
+
+fn inside<Msg: std.Storable>(mut b: view.Build<Msg>, c: app.base.Core, d: mark.Doc, src: str, r: Reading, from: u64, to: u64) {
+    let i = from
+    while i < to {
+        inline(mut b, c, d, src, r, i)
+        i = d.nodes[i].next
+    }
+}
+
+fn inline<Msg: std.Storable>(mut b: view.Build<Msg>, c: app.base.Core, d: mark.Doc, src: str, r: Reading, i: u64) {
+    let n = d.nodes[i]
+    let around: Option<view.Kind> = match n.kind {
+        .Strong => .Some(.Strong)
+        .Em => .Some(.Em)
+        .Underline => .Some(.Under)
+        .Strike => .Some(.Strike)
+        _ => .None
+    }
+    if around is .Some(kind) {
+        b.enter(view.Node { kind })
+        inside(mut b, c, d, src, r, i + 1, n.next)
+        b.leave()
+        return
+    }
+    match n.kind {
+        .Text => plain(mut b, c, src[n.at.from..n.at.to])
+        .Code => {
+            b.enter(view.Node { kind: .Code })
+            b.run(src[n.inner.from..n.inner.to])
+            b.leave()
+        }
+        .Spoiler => {
+            let (key, open) = fold(b, r, i)
+            let on = b.flips(.Press, key)
+            b.enter(view.Node { kind: .Spoiler, look: "spoiler", flags: if open { view.SHOWN } else { 0 }, label: if open { "" } else { c.t(lang.messages.SPOILER) }, on: [on] })
+            inside(mut b, c, d, src, r, i + 1, n.next)
+            b.leave()
+        }
+        .Link { .. } => {
+            let to = d.address(i, src)
+            let shown = words_of(d, src, i)
+            let real = mark.real_address(shown, to)
+            // Without marks of its own a long address is cut.
+            let bare = i + 2 == n.next && d.nodes[i + 1].kind is .Text && real is .None
+            b.enter(view.Node { kind: .Link, href: move to, flags: view.FOREIGN, more: if real is .Some(a) { [.Tip { text: a.clone() }] } else { [] } })
+            if bare { b.run(mark.short_address(shown)) } else { inside(mut b, c, d, src, r, i + 1, n.next) }
+            b.leave()
+        }
+        .Person(id) => named(mut b, c.person_path(model.Id<model.User> { n: id }), mark.Names.person(c, model.Id<model.User> { n: id }))
+        .Role(id) => {
+            b.enter(view.Node { kind: .Span, look: "mention" })
+            b.run(mark.Names.role(c, model.Id<model.Role> { n: id }))
+            b.leave()
+        }
+        .Room(id) => {
+            let room = model.Id<model.Room> { n: id }
+            let name = mark.Names.room(c, room)
+            if c.room_at(room) is .Some(_) { named(mut b, c.room_path(room, .None), name) } else { b.run(name) }
+        }
+        .Time { at_s, style } => {
+            b.enter(view.Node { kind: .Time, look: "time-tag", label: lang.Moment.at(at_s * 1000, c.zone_min).full(c.language) })
+            b.run(mark.Names.time(c, at_s, style))
+            b.leave()
+        }
+        .Emoji { id, name } => own_emoji(mut b, src[name.from..name.to])
+        .Everyone | .Here => {
+            let who = if n.kind is .Here { "@here" } else { "@everyone" }
+            if if n.kind is .Here { r.here } else { r.everyone } {
+                b.enter(view.Node { kind: .Span, look: "mention" })
+                b.run(who)
+                b.leave()
+            } else { b.run(who) }
+        }
+        _ => inside(mut b, c, d, src, r, i + 1, n.next)
+    }
+}
+
+/// A name that leads somewhere in the app.
+fn named<Msg: std.Storable>(mut b: view.Build<Msg>, to: str, name: str) {
+    b.enter(view.Node { kind: .Link, look: "mention", href: to.clone() })
+    b.run(name)
+    b.leave()
+}
+
+/// An emoji that the reader does not have reads as its name.
+fn own_emoji<Msg: std.Storable>(mut b: view.Build<Msg>, name: str) { b.run(":$name:") }
+
+/// Text without marks. Each emoji says its name on hovering.
+fn plain<Msg: std.Storable>(mut b: view.Build<Msg>, c: app.base.Core, text: str) {
+    let from: u64 = 0
+    if c.emoji is .Some(table) {
+        for at in mark.emoji_in(text) {
+            let emoji = text[at.from..at.to]
+            let .Some(name) = table.name(emoji, c.language) else { continue }
+            if at.from > from { b.run(text[from..at.from]) }
+            b.enter(view.Node { kind: .Span, look: "emoji", label: ":${mark.short_name(name)}:" })
+            b.run(emoji)
+            b.leave()
+            from = at.to
+        }
+    }
+    if from < text.len() { b.run(text[from..text.len()]) }
+}
+
+/// The text inside a node as it is read, without its marks.
+fn words_of(d: mark.Doc, src: str, i: u64) -> str {
+    let out = ""
+    for x in i + 1..d.nodes[i].next { if d.nodes[x].kind is .Text { out.push(src[d.nodes[x].at.from..d.nodes[x].at.to]) } }
+    out
+}
+
+/// The name of a spoiler's fold, and whether it is open.
+fn fold<Msg: std.Storable>(b: view.Build<Msg>, r: Reading, i: u64) -> (u64, bool) {
+    let key = view.mix(view.mix(r.key, 0x5b01), i) | 1
+    (key, b.flipped(key) != r.open)
+}
+
+/// Code in the colours of its language, with a button that copies it.
+fn code_block<Msg: std.Storable>(mut b: view.Build<Msg>, c: app.base.Core, lang_name: str, code: str) {
+    b.el(.Col, "code-frame") { mut b =>
+        b.enter(view.Node { kind: .Pre, look: "code" })
+        let at: u64 = 0
+        for t in mark.colours(lang_name, code) {
+            if t.at.from > at { b.run(code[at..t.at.from]) }
+            let look = tint(t.colour)
+            if look.is_empty() { b.run(code[t.at.from..t.at.to]) } else { b.words(.Span, look, code[t.at.from..t.at.to]) }
+            at = t.at.to
+        }
+        if at < code.len() { b.run(code[at..code.len()]) }
+        b.leave()
+        let on = b.copies(.Press, code)
+        kit.button_on(mut b, kit.Button { label: c.t(lang.places.COPY_CODE), tone: .Bare, icon: "copy", words: false, small: true, look: "code-copy" }, [on])
+    }
+}
+
+fn tint(c: mark.Colour) -> str {
+    match c { .Plain => "", .Keyword => "code-word", .Quoted | .Added => "code-text", .Comment | .Sign => "code-quiet", .Number => "code-number", .Call => "code-call", .Removed => "code-gone" }
+}

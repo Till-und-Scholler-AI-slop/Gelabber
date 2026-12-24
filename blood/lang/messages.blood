@@ -9,19 +9,29 @@ pub const COPY_TEXT: lang.Text = lang.Text { de: "Text kopieren", en: "Copy text
 pub const EDIT: lang.Text = lang.Text { de: "Bearbeiten", en: "Edit" }
 pub const EDITED: lang.Text = lang.Text { de: "(bearbeitet)", en: "(edited)" }
 pub const EDITING: lang.Text = lang.Text { de: "Nachricht bearbeiten", en: "Edit message" }
+/// The name of the key.
+pub const DELETE_KEY: lang.Text = lang.Text { de: "Entf", en: "Del" }
 pub const DELETE_TITLE: lang.Text = lang.Text { de: "Nachricht löschen?", en: "Delete message?" }
 pub const DELETE_TEXT: lang.Text = lang.Text { de: "Sie verschwindet für alle. Das lässt sich nicht rückgängig machen.", en: "It disappears for everyone. This cannot be undone." }
 pub const SENDING: lang.Text = lang.Text { de: "Wird gesendet …", en: "Sending…" }
 pub const WAITING: lang.Text = lang.Text { de: "Wartet auf die Verbindung", en: "Waiting for the connection" }
 pub const NOT_SENT: lang.Text = lang.Text { de: "Nicht gesendet", en: "Not sent" }
 pub const SEND_AGAIN: lang.Text = lang.Text { de: "Erneut senden", en: "Send again" }
-pub const GONE: lang.Text = lang.Text { de: "Diese Nachricht gibt es nicht mehr.", en: "This message no longer exists." }
 pub const NOT_LOADED: lang.Text = lang.Text { de: "Die Nachrichten wurden nicht geladen", en: "The messages did not load" }
 pub const DOWNLOAD: lang.Text = lang.Text { de: "Herunterladen", en: "Download" }
 pub const NOT_DOWNLOADED: lang.Text = lang.Text { de: "Die Datei wurde nicht heruntergeladen", en: "The file did not download" }
 pub const DISCARD: lang.Text = lang.Text { de: "Verwerfen", en: "Discard" }
 pub const SPOILER: lang.Text = lang.Text { de: "Spoiler anzeigen", en: "Show spoiler" }
 pub const TO_NEWEST: lang.Text = lang.Text { de: "Zu den neuesten Nachrichten", en: "Go to the newest messages" }
+/// On the button that leads there. `new` is how many came since somebody left the end.
+pub fn to_newest(l: model.Language, new: i64) -> str {
+    if new == 0 { return TO_NEWEST.to(l) }
+    let n = if new > 99 { "99+" } else { "$new" }
+    match l {
+        .German => if new == 1 { "1 neue Nachricht" } else { "$n neue Nachrichten" }
+        .English => if new == 1 { "1 new message" } else { "$n new messages" }
+    }
+}
 pub const UPLOAD_FAILED: lang.Text = lang.Text { de: "Hochladen fehlgeschlagen", en: "Upload failed" }
 
 pub fn write_to(l: model.Language, room: str) -> str { match l { .German => "Nachricht an #$room", .English => "Message #$room" } }
@@ -29,6 +39,162 @@ pub fn start(l: model.Language, room: str) -> str { match l { .German => "Hier b
 pub fn picture(l: model.Language, name: str) -> str { match l { .German => "Bild $name", .English => "Picture $name" } }
 pub fn uploading(l: model.Language, percent: i64) -> str { match l { .German => "Wird hochgeladen, $percent %", .English => "Uploading, $percent%" } }
 
+pub const REPLY: lang.Text = lang.Text { de: "Antworten", en: "Reply" }
+pub const REPLY_QUIET: lang.Text = lang.Text { de: "Antworten, ohne zu benachrichtigen", en: "Reply without notifying" }
+pub const STOP_REPLY: lang.Text = lang.Text { de: "Nicht antworten", en: "Cancel the reply" }
+pub const COMMANDS: lang.Text = lang.Text { de: "Befehle", en: "Commands" }
+pub const PEOPLE_AND_ROLES: lang.Text = lang.Text { de: "Leute und Rollen", en: "People and roles" }
+pub const CHANNELS: lang.Text = lang.Text { de: "Kanäle", en: "Channels" }
+pub const TIME_WORD: lang.Text = lang.Text { de: "zeit", en: "time" }
+pub const TIME_OFFER: lang.Text = lang.Text { de: "Zeit einfügen", en: "Insert a time" }
+pub const TIME_HINT: lang.Text = lang.Text { de: "Alle sehen sie in ihrer eigenen Zeitzone.", en: "Everybody sees it in their own time zone." }
+pub const TIME_DATE: lang.Text = lang.Text { de: "Datum", en: "Date" }
+pub const TIME_CLOCK: lang.Text = lang.Text { de: "Uhrzeit", en: "Time" }
+pub const TIME_FULL: lang.Text = lang.Text { de: "Datum und Uhrzeit", en: "Date and time" }
+pub const TIME_AGO: lang.Text = lang.Text { de: "Abstand zu jetzt", en: "Distance to now" }
+pub const TIME_SHOWN: lang.Text = lang.Text { de: "Anzeige", en: "Shown as" }
+pub const TIME_WRONG: lang.Text = lang.Text { de: "Dieses Datum oder diese Uhrzeit gibt es nicht.", en: "There is no such date or time." }
+pub const INSERT: lang.Text = lang.Text { de: "Einfügen", en: "Insert" }
+pub const HERE_ABOUT: lang.Text = lang.Text { de: "Alle, die gerade online sind", en: "Everybody who is online" }
+pub const EVERYONE_ABOUT: lang.Text = lang.Text { de: "Alle, die den Kanal sehen", en: "Everybody who sees the channel" }
+pub const SPOILER_ABOUT: lang.Text = lang.Text { de: "Den Text verdecken", en: "Hide the text" }
+pub const ME_ABOUT: lang.Text = lang.Text { de: "Den Text kursiv senden", en: "Send the text in italics" }
+pub const SHRUG_ABOUT: lang.Text = lang.Text { de: "¯\\_(ツ)_/¯ anhängen", en: "Add ¯\\_(ツ)_/¯" }
+pub const NO_COMMAND: lang.Text = lang.Text { de: "Diesen Befehl gibt es nicht. Mit // am Anfang wird der Text gesendet.", en: "There is no such command. Start with // to send the text." }
+pub const NEEDS_TEXT: lang.Text = lang.Text { de: "Dieser Befehl braucht einen Text.", en: "This command needs a text." }
+pub const LAST_WAITS: lang.Text = lang.Text { de: "Deine letzte Nachricht ist noch nicht gesendet.", en: "Your last message is not sent yet." }
+pub const NO_OWN: lang.Text = lang.Text { de: "Hier ist keine Nachricht von dir, die du bearbeiten kannst.", en: "There is no message of yours here that you can edit." }
+pub const NO_MESSAGE: lang.Text = lang.Text { de: "Hier ist noch keine Nachricht.", en: "There is no message here yet." }
+pub const NO_REACTING: lang.Text = lang.Text { de: "Du darfst hier nicht reagieren.", en: "You cannot react here." }
+pub const FORMATS: lang.Text = lang.Text { de: "Formatierung", en: "Formatting" }
+pub const BOLD: lang.Text = lang.Text { de: "Fett", en: "Bold" }
+pub const ITALIC: lang.Text = lang.Text { de: "Kursiv", en: "Italic" }
+pub const UNDERLINE: lang.Text = lang.Text { de: "Unterstrichen", en: "Underline" }
+pub const STRIKE: lang.Text = lang.Text { de: "Durchgestrichen", en: "Strikethrough" }
+pub const CODE: lang.Text = lang.Text { de: "Code", en: "Code" }
+pub const QUOTE: lang.Text = lang.Text { de: "Zitat", en: "Quote" }
+pub const AS_FILE: lang.Text = lang.Text { de: "Als Textdatei senden", en: "Send as a text file" }
+pub const CALL_ALL: lang.Text = lang.Text { de: "Alle benachrichtigen?", en: "Notify everybody?" }
+pub const KEEP_WRITING: lang.Text = lang.Text { de: "Weiter schreiben", en: "Keep writing" }
+pub const ANSWERING: lang.Text = lang.Text { de: "Antwort", en: "Reply" }
+pub const CALL_AUTHOR: lang.Text = lang.Text { de: "Benachrichtigen", en: "Notify" }
+pub const FORWARD: lang.Text = lang.Text { de: "Weiterleiten", en: "Forward" }
+pub const FORWARDED: lang.Text = lang.Text { de: "Weitergeleitet", en: "Forwarded" }
+pub const FORWARDED_DONE: lang.Text = lang.Text { de: "Weitergeleitet.", en: "Forwarded." }
+pub const FORWARD_TITLE: lang.Text = lang.Text { de: "Nachricht weiterleiten", en: "Forward message" }
+pub const FIND_PLACE: lang.Text = lang.Text { de: "Unterhaltung suchen", en: "Find a conversation" }
+pub const PLACES: lang.Text = lang.Text { de: "Unterhaltungen, höchstens fünf", en: "Conversations, five at most" }
+pub const COMMENT: lang.Text = lang.Text { de: "Kommentar (freiwillig)", en: "Comment (optional)" }
+pub const SENT: lang.Text = lang.Text { de: "Gesendet", en: "Sent" }
+pub const NOTE_NOT_SENT: lang.Text = lang.Text { de: "Weitergeleitet, aber ohne den Kommentar.", en: "Forwarded, but without the comment." }
+pub const PIN: lang.Text = lang.Text { de: "Anheften", en: "Pin" }
+pub const UNPIN: lang.Text = lang.Text { de: "Nicht mehr anheften", en: "Unpin" }
+pub const PIN_TITLE: lang.Text = lang.Text { de: "Nachricht anheften?", en: "Pin message?" }
+pub const PIN_TEXT: lang.Text = lang.Text { de: "Alle hier finden sie dann unter „Angeheftet“.", en: "Everyone here then finds it under “Pinned”." }
+pub const PINNED: lang.Text = lang.Text { de: "Angeheftet", en: "Pinned" }
+pub const PINNED_DONE: lang.Text = lang.Text { de: "Angeheftet.", en: "Pinned." }
+pub const PINS: lang.Text = lang.Text { de: "Angeheftete Nachrichten", en: "Pinned messages" }
+pub const PINS_NEW: lang.Text = lang.Text { de: "Angeheftete Nachrichten, eine neue", en: "Pinned messages, a new one" }
+pub const NO_PINS: lang.Text = lang.Text { de: "Nichts angeheftet", en: "Nothing pinned" }
+pub const NO_PINS_TEXT: lang.Text = lang.Text { de: "Hefte eine Nachricht über ihr Menü an.", en: "Pin a message from its menu." }
+pub const SHOW: lang.Text = lang.Text { de: "Zur Nachricht", en: "Go to message" }
+pub const BACK_THERE: lang.Text = lang.Text { de: "Zurück zur vorigen Stelle", en: "Back to where you were" }
+pub const GONE: lang.Text = lang.Text { de: "Diese Nachricht gibt es nicht mehr, oder du darfst sie nicht lesen.", en: "This message is gone, or you may not read it." }
+pub const COPY_LINK: lang.Text = lang.Text { de: "Link kopieren", en: "Copy link" }
+pub const REACT: lang.Text = lang.Text { de: "Reagieren", en: "React" }
+pub const REACTIONS: lang.Text = lang.Text { de: "Reaktionen", en: "Reactions" }
+pub const WHO_REACTED: lang.Text = lang.Text { de: "Reaktionen ansehen", en: "See reactions" }
+pub const CLEAR_REACTION: lang.Text = lang.Text { de: "Diese Reaktion bei allen entfernen", en: "Remove this reaction for everyone" }
+pub const FIND_EMOJI: lang.Text = lang.Text { de: "Emoji suchen", en: "Find an emoji" }
+pub const EMOJI: lang.Text = lang.Text { de: "Emoji", en: "Emoji" }
+pub const OFTEN: lang.Text = lang.Text { de: "Oft benutzt", en: "Used often" }
+pub const A_PICTURE: lang.Text = lang.Text { de: "Bild", en: "Picture" }
+pub const A_FILE: lang.Text = lang.Text { de: "Datei", en: "File" }
+pub const A_LINE: lang.Text = lang.Text { de: "Hinweis der App", en: "Note from the app" }
+pub const WAS_DELETED: lang.Text = lang.Text { de: "Gelöschte Nachricht", en: "Deleted message" }
+pub const NOT_YOURS_TO_READ: lang.Text = lang.Text { de: "Nachricht nicht verfügbar", en: "Message not available" }
+pub const GOES: lang.Text = lang.Text { de: "Wird beim Speichern gelöscht", en: "Deleted when you save" }
+pub const PUT_BACK: lang.Text = lang.Text { de: "Datei behalten", en: "Keep the file" }
+pub const NOTHING_LEFT: lang.Text = lang.Text { de: "Von ihr bliebe nichts übrig. Das lässt sich nicht rückgängig machen.", en: "Nothing would be left of it. This cannot be undone." }
+pub const LEFT_OUT: lang.Text = lang.Text { de: "Gesendet. Es waren mehr Personen oder Rollen genannt, als eine Nachricht benachrichtigt.", en: "Sent. It named more people or roles than one message can notify." }
+pub const CROWD_TOO_OFTEN: lang.Text = lang.Text { de: "Gesendet, aber ohne alle zu benachrichtigen: Das war in den letzten Minuten zu oft.", en: "Sent, but without notifying everyone: that was too often in the last minutes." }
+pub const LEAVE_TITLE: lang.Text = lang.Text { de: "Gelabber verlassen?", en: "Leave Gelabber?" }
+pub const LEAVE_TEXT: lang.Text = lang.Text { de: "Dieser Link führt zu einer anderen Seite:", en: "This link leads to another site:" }
+pub const OPEN_PAGE: lang.Text = lang.Text { de: "Seite öffnen", en: "Open site" }
+
+pub fn answers(l: model.Language, who: str, text: str) -> str { match l { .German => "Antwort auf $who: $text", .English => "Reply to $who: $text" } }
+pub fn answering(l: model.Language, who: str) -> str { match l { .German => "Antwort an $who", .English => "Reply to $who" } }
+pub fn by(l: model.Language, who: str) -> str { match l { .German => "Von $who:", .English => "By $who:" } }
+pub fn trust(l: model.Language, host: str) -> str { match l { .German => "$host immer vertrauen", .English => "Always trust $host" } }
+pub fn react_with(l: model.Language, name: str) -> str { match l { .German => "Mit $name reagieren", .English => "React with $name" } }
+pub fn take_off(l: model.Language, who: str) -> str { match l { .German => "Reaktion von $who entfernen", .English => "Remove $who's reaction" } }
+pub fn files(l: model.Language, n: u64) -> str { match l { .German => if n == 1 { "1 Datei" } else { "$n Dateien" }, .English => if n == 1 { "1 file" } else { "$n files" } } }
+pub fn reaction(l: model.Language, name: str, n: i64) -> str { match l { .German => if n == 1 { "$name, 1 Reaktion" } else { "$name, $n Reaktionen" }, .English => if n == 1 { "$name, 1 reaction" } else { "$name, $n reactions" } } }
+pub fn unsent(l: model.Language, n: u64) -> str { match l { .German => if n == 1 { "1 Nachricht nicht gesendet" } else { "$n Nachrichten nicht gesendet" }, .English => if n == 1 { "1 message not sent" } else { "$n messages not sent" } } }
+
+/// How many characters still fit, or how many are too many.
+pub fn left(l: model.Language, n: i64) -> str {
+    match l {
+        .German => if n < 0 { "${-n} Zeichen zu viel" } else { "Noch $n Zeichen" }
+        .English => if n < 0 { if n == -1 { "1 character too many" } else { "${-n} characters too many" } } else if n == 1 { "1 character left" } else { "$n characters left" }
+    }
+}
+
+/// "Ada, Ben und 3 weitere: Daumen hoch".
+pub fn reacted(l: model.Language, names: Vec<str>, count: i64, emoji: str) -> str { "${people(l, names, count)}: $emoji" }
+
+/// Some names of `count` people.
+fn people(l: model.Language, names: Vec<str>, count: i64) -> str {
+    let more = count - names.len().to_i64()
+    let and = match l { .German => "und", .English => "and" }
+    if names.is_empty() { return "$count" }
+    if more > 0 { return "${std.text.join(names, ", ")} $and $more ${match l { .German => if more == 1 { "weitere Person" } else { "weitere" }, .English => "more" }}" }
+    if names.len() == 1 { return names[0].clone() }
+    "${std.text.join(names.slice(0, names.len() - 1), ", ")} $and ${names[names.len() - 1]}"
+}
+
+/// Two names at most, then how many others.
+pub fn writing(l: model.Language, names: Vec<str>) -> str {
+    let who = people(l, names.slice(0, std.num.min(names.len(), 2)), names.len().to_i64())
+    match l { .German => if names.len() == 1 { "$who schreibt …" } else { "$who schreiben …" }, .English => if names.len() == 1 { "$who is typing…" } else { "$who are typing…" } }
+}
+
+/// What the app says about something that happened. `by` is who added somebody.
+pub fn line(l: model.Language, what: model.Message.Line, who: str, by: str) -> str {
+    match l {
+        .German => match what {
+            .Joined => "$who ist jetzt dabei."
+            .Call { lasted_ms: .Some(ms) } => "Anruf von $who, ${lang.lasted(l, ms)}"
+            .Call { lasted_ms: .None } => "Verpasster Anruf von $who"
+            .PollEnded { question, .. } => "Die Umfrage „$question“ ist beendet."
+            .GroupNamed { name } => "$who hat die Gruppe „$name“ genannt."
+            .GroupAdded { .. } => "$by hat $who hinzugefügt."
+            .GroupLeft => "$who hat die Gruppe verlassen."
+        }
+        .English => match what {
+            .Joined => "$who has joined."
+            .Call { lasted_ms: .Some(ms) } => "Call from $who, ${lang.lasted(l, ms)}"
+            .Call { lasted_ms: .None } => "Missed call from $who"
+            .PollEnded { question, .. } => "The poll “$question” has ended."
+            .GroupNamed { name } => "$who named the group “$name”."
+            .GroupAdded { .. } => "$by added $who."
+            .GroupLeft => "$who left the group."
+        }
+    }
+}
+
+pub fn not_in_it(l: model.Language, old: str) -> str { match l { .German => "„$old“ steht nicht in deiner letzten Nachricht.", .English => "“$old” is not in your last message." } }
+
+/// How many members a role has.
+pub fn holders(l: model.Language, n: u64) -> str { match l { .German => if n == 1 { "1 Mitglied" } else { "$n Mitglieder" }, .English => if n == 1 { "1 member" } else { "$n members" } } }
+
+/// What the question before `@everyone` says.
+pub fn calls(l: model.Language, n: u64, at_most: bool) -> str {
+    match l {
+        .German => if at_most { "Höchstens $n Personen bekommen eine Benachrichtigung." } else if n == 1 { "1 Person bekommt eine Benachrichtigung." } else { "$n Personen bekommen eine Benachrichtigung." }
+        .English => if at_most { "At most $n people will be notified." } else if n == 1 { "1 person will be notified." } else { "$n people will be notified." }
+    }
+}
 /// What a sign-out loses.
 pub const LOSE_UNSENT: lang.Text = lang.Text { de: "Nachrichten, die noch nicht angekommen sind", en: "Messages that have not arrived yet" }
 pub const LOSE_DRAFTS: lang.Text = lang.Text { de: "Angefangene Nachrichten", en: "Messages you have started" }

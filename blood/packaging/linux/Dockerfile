@@ -5,7 +5,7 @@ FROM debian:bullseye-slim
 ENV VERSION=0.0.21 WGPU=29.0.1.1 DEBIAN=20260901T000000Z
 RUN printf "deb [check-valid-until=no] http://snapshot.debian.org/archive/%s\n" "debian/$DEBIAN bullseye main" "debian-security/$DEBIAN bullseye-security main" > /etc/apt/sources.list; \
     apt-get update -qq && apt-get install -y -qq --no-install-recommends clang-19 lld-19 libc6-dev libgcc-10-dev libstdc++-10-dev ca-certificates git curl unzip patchelf python3 \
-      libwayland-dev libfreetype-dev libharfbuzz-dev libfontconfig-dev libxkbcommon-dev libxcb1-dev libxcb-randr0-dev >/dev/null && rm -rf /var/lib/apt/lists/*
+      libwayland-dev libfreetype-dev libharfbuzz-dev libfontconfig-dev libxkbcommon-dev libxcb1-dev libxcb-randr0-dev libpulse-dev >/dev/null && rm -rf /var/lib/apt/lists/*
 # A computer with an arm64 processor also builds the archive for x64.
 RUN [ "$(uname -m)" = x86_64 ] || { dpkg --add-architecture amd64; apt-get update -qq; \
     apt-get install -y -qq --no-install-recommends libc6-dev:amd64 libgcc-10-dev:amd64 libstdc++-10-dev:amd64 \

@@ -27,6 +27,8 @@ pub fn Core.key_name(c: Core, k: Key) -> str {
         "Delete" => if de { "Entf" } else { "Delete" }
         "PageUp" => if de { "Bild ↑" } else { "Page up" }
         "PageDown" => if de { "Bild ↓" } else { "Page down" }
+        "Home" => if de { "Pos1" } else { "Home" }
+        "End" => if de { "Ende" } else { "End" }
         "Escape" => "Esc"
         " " => if de { "Leertaste" } else { "Space" }
         _ => std.text.upper(k.key)

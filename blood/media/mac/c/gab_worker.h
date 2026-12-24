@@ -2,10 +2,8 @@
  * a deadline: a service of the system that hangs costs the answer and not the program. */
 #ifndef GAB_WORKER_H
 #define GAB_WORKER_H
-#include <pthread.h>
+#include "gab_port.h"
 #include <stdatomic.h>
-#include <stdbool.h>
-#include <stdint.h>
 
 typedef struct gab_job gab_job;
 struct gab_job {
@@ -17,9 +15,9 @@ struct gab_job {
     gab_job *next; bool done; _Atomic bool alone;
 };
 typedef struct {
-    pthread_mutex_t lock; pthread_cond_t change; bool started; gab_job *first, *last, *running; uint64_t since_ms;
+    gab_mutex lock; gab_change change; bool started; gab_job *first, *last, *running; uint64_t since_ns;
 } gab_worker;
-#define GAB_WORKER_INIT { .lock = PTHREAD_MUTEX_INITIALIZER, .change = PTHREAD_COND_INITIALIZER }
+#define GAB_WORKER_INIT { .lock = GAB_MUTEX_INIT, .change = GAB_CHANGE_INIT }
 
 extern _Atomic uint32_t gab_deadline_ms;
 /* GAB_OK: the job is done and the caller's to free. GAB_NOT_RESPONDING: the worker keeps the job. */

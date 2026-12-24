@@ -17,6 +17,8 @@ pub shareable service World {
     fn heard(sound: u32) -> Vec<f32>
     /// From now on every call about `sound` fails, as after pulling out a headset.
     fn unplug(sound: u32)
+    /// Whether a microphone is plugged in.
+    fn microphone(on: bool)
     /// The next `encoder_push` leaves its frame out.
     fn starve_encoder(encoder: u32)
     /// Every capture that is open ends by itself, as when a camera is pulled out or a window closes.
@@ -108,6 +110,7 @@ priv struct Machine {
     asked: bool = false
     blind: bool = false
     voice: Utterance = Utterance.Silence
+    no_microphone: bool = false
     toil: u64 = 0
     room: f32 = 0.0
     worked: u64 = 0
@@ -281,6 +284,7 @@ pub layer Fake: Devices, World {
         if c.out_channels == 0 || c.out_channels > 2 { fail .BadArgument }
         shop.with_mutex { mut m =>
             m.answers()?
+            if m.no_microphone && c.mode is .Voice { fail .NoDevice }
             m.sounds.push(FakeSound {
                 hears: m.voice, loopback: c.mode is .Loopback, raw: c.raw, channels: c.out_channels.to_u64(), room: c.ring_frames.to_u64(), stats: SoundStats { device_rate: 48000, device_frames: 480 }
             })
@@ -471,6 +475,7 @@ pub layer Fake: Devices, World {
         shop.with_mutex { mut m => if (try m.sound(sound)) is .Ok(s) { std.mem.take(mut m.sounds[s].heard) } else { [] } }
     }
     fn unplug(sound: u32) { shop.with_mutex { mut m => if (try m.sound(sound)) is .Ok(s) { m.sounds[s].gone = true } } }
+    fn microphone(on: bool) { shop.with_mutex { mut m => m.no_microphone = !on } }
     fn starve_encoder(encoder: u32) { shop.with_mutex { mut m => if (try m.encoder(encoder)) is .Ok(e) { m.encoders[e].starve = true } } }
     fn frame_step(frame: u32) -> u32 { shop.with_mutex { mut m => if (try m.frame(frame)) is .Ok(f) { m.frames[f].step } else { 0 } } }
     fn clock_us() -> u64 {
