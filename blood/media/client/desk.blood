@@ -13,7 +13,7 @@ priv const PICTURE_MOST: u64 = 4_000_000
 priv struct Coder { slot: media.wire.Slot, id: u32, coding: call.Coding, key: bool }
 
 /// A camera or screen that is open.
-priv struct Source { source: media.wire.Source, id: u32, last: Option<u32>, last_at: i64 }
+priv struct Source { source: media.wire.Source, id: u32, last: Option<u32>, last_at: i64, quiet: bool = false }
 
 /// Where the pictures of somebody are decoded, and what waits to be shown.
 priv struct Screen {
@@ -29,7 +29,7 @@ priv struct Screen {
 @derive(Copy)
 priv struct Waiting { frame: u32, time: i64, at: i64 }
 
-/// One picture that reached the screen, for whoever measures.
+/// One picture that is new, also of our own camera and Live at the seat 0. The frame stays the desk's.
 @derive(Copy, Eq, Show)
 pub struct Shown { pub seat: u16, pub source: media.wire.Source, pub taken_us: i64, pub at_us: i64, pub frame: u32 }
 
@@ -45,6 +45,8 @@ struct Desk {
     sources: Vec<Source> = []
     screens: Vec<Screen> = []
     shown: Vec<Shown> = []
+    /// Cameras and screens that ended by themselves.
+    lost: Vec<media.wire.Source> = []
     mic: Vec<f32>
     speaker: Vec<f32>
     live: Vec<f32>
@@ -127,6 +129,17 @@ priv fn Desk.lost_sound(mut d: Desk, t: media.host.Trouble, now_us: i64) needs {
 fn Desk.open_source(mut d: Desk, source: media.wire.Source, config: media.host.CaptureConfig) needs { media.host.Devices } fails { media.host.Trouble } {
     d.close_source(source)
     d.sources.push(Source { source, id: media.host.Devices.capture_open(config)?, last: .None, last_at: 0 })
+}
+
+/// Takes over a capture that is open and has shown `frame`. What `source` was before ends with that.
+fn Desk.adopt(mut d: Desk, source: media.wire.Source, id: u32, frame: u32, quiet: bool, now_us: i64) needs { media.host.Devices } {
+    d.close_source(source)
+    d.sources.push(Source { source, id, last: .Some(frame), last_at: now_us - REPEAT_AFTER, quiet })
+}
+
+fn Desk.quiet(mut d: Desk, on: bool) {
+    for s in mut d.sources { if s.source is .Live { s.quiet = on } }
+    d.rest.clear()
 }
 
 fn Desk.close_source(mut d: Desk, source: media.wire.Source) needs { media.host.Devices } {
@@ -229,6 +242,7 @@ fn Desk.blank(mut d: Desk, seat: u16, source: media.wire.Source) needs { media.h
 
 /// The picture of a tile, for the renderer to bind until the next `tick`.
 fn Desk.picture(d: Desk, seat: u16, source: media.wire.Source) -> Option<u32> {
+    if seat == 0 { for s in d.sources { if s.source == source { return s.last } } }
     for s in d.screens { if s.seat == seat && s.source == source { return s.shown } }
     .None
 }
@@ -268,6 +282,11 @@ fn Desk.tick(mut d: Desk, mut e: call.Engine, now_us: i64) needs { media.host.De
     d.shown.clear()
     d.move_sound(mut e, now_us)?
     for i in 0..d.sources.len() { d.move_pictures(mut e, i, now_us)? }
+    let ended: Vec<media.wire.Source> = [s for s in d.lost if d.sources.any({ x => x.source == s })]
+    for s in ended {
+        e.share(s, .None, 0)
+        d.close_source(s)
+    }
     d.collect_coded(mut e, now_us)
     d.present(now_us)
 }
@@ -311,7 +330,7 @@ priv fn Desk.move_pictures(mut d: Desk, mut e: call.Engine, i: u64, now_us: i64)
     let source = d.sources[i].source
     let id = d.sources[i].id
     if source is .Live && (try media.host.Devices.capture_sound(id, mut d.live)) is .Ok(n) {
-        for k in 0..n { d.rest.push(d.live[k]) }
+        if !d.sources[i].quiet { for k in 0..n { d.rest.push(d.live[k]) } }
         let at: u64 = 0
         while d.rest.len() - at >= 2 * dsp.BLOCK {
             e.live_sound(d.rest.view_of()[at..at + 2 * dsp.BLOCK], now_us)?
@@ -320,11 +339,12 @@ priv fn Desk.move_pictures(mut d: Desk, mut e: call.Engine, i: u64, now_us: i64)
         d.rest = d.rest.slice(at, d.rest.len())
     }
     match (try media.host.Devices.capture_next(id, 0)) {
-        .Err(t) => d.trouble = .Some(t)
+        .Err(_) => d.lost.push(source)
         .Ok(next) => if next is .Some(p) {
             if d.sources[i].last is .Some(old) { media.host.Devices.frame_drop(old) }
             d.sources[i].last = .Some(p.frame)
             d.sources[i].last_at = now_us
+            d.shown.push(Shown { seat: 0, source, taken_us: now_us - p.age_us, at_us: now_us, frame: p.frame })
             d.push(mut e, source, p.frame, now_us - p.age_us, now_us)
         } else if d.sources[i].last is .Some(f) && now_us >= d.sources[i].last_at + REPEAT_AFTER {
             d.sources[i].last_at = now_us
