@@ -1,0 +1,399 @@
+namespace app.real
+
+test "ACC-002 ACC-014 ACC-018 a new person sees where to look for the mail, asks for it again, and confirms the address with the password" {
+    provide { World } {
+        let t = Town.open(settings())?
+        advance(NOW)
+        let a = t.visit(browser("/"))
+        t.press(a, "Konto erstellen")
+        t.type_into(a, "Anzeigename", "Anna")
+        t.type_into(a, "E-Mail-Adresse", "anna@example.org")
+        t.type_into(a, "Passwort", "right horse")
+        t.press(a, "Konto erstellen")
+        assert t.says(a, "Sieh in dein Postfach") && t.says(a, "anna@example.org") && !t.says(a, "@anna")
+        let first = t.mails()?
+        assert first.len() == 1 && first[0].0 == "anna@example.org"
+        // The next mail has to wait for a minute.
+        assert t.is_off(a, "Erneut senden (60 s)")
+        t.wait(60_500)
+        t.press(a, "Erneut senden")
+        let second = t.mails()?
+        assert second.len() == 1 && t.is_off(a, "Erneut senden (60 s)")
+        // The link of the first mail is over since the second is out.
+        let b = t.visit(browser(first[0].2))
+        t.type_into(b, "Passwort", "right horse")
+        t.press(b, "Bestätigen")
+        assert t.says(b, "Dieser Link gilt nicht mehr") || t.has(b, "Zur Anmeldung")
+        t.load(b, second[0].2)
+        t.type_into(b, "Passwort", "wrong horse")
+        t.press(b, "Bestätigen")
+        assert t.hint(b, "Passwort") == "Adresse oder Passwort stimmt nicht."
+        t.type_into(b, "Passwort", "right horse")
+        t.press(b, "Bestätigen")
+        assert t.says(b, "@anna") && t.says(b, "Du bist noch auf keinem Server")
+    }
+}
+
+test "ACC-015 the first page signs in by itself once the address was confirmed elsewhere" {
+    provide { World } {
+        let t = Town.open(settings())?
+        advance(NOW)
+        let a = t.visit(browser("/register"))
+        t.type_into(a, "Anzeigename", "Anna")
+        t.type_into(a, "E-Mail-Adresse", "anna@example.org")
+        t.type_into(a, "Passwort", "right horse")
+        t.press(a, "Konto erstellen")
+        t.press(a, "Ich habe die Adresse bestätigt")
+        assert t.says(a, "Die Adresse ist noch nicht bestätigt.")
+        let link = t.mails()?
+        assert link.len() == 1
+        let b = t.visit(browser(link[0].2))
+        t.type_into(b, "Passwort", "right horse")
+        t.press(b, "Bestätigen")
+        // Coming back too soon asks nobody.
+        t.tell(a, .Front { front: false })
+        t.tell(a, .Front { front: true })
+        assert !t.says(a, "@anna")
+        t.tell(a, .Front { front: false })
+        t.wait(10_500)
+        t.tell(a, .Front { front: true })
+        assert t.says(a, "@anna")
+        assert t.mails()?.is_empty()
+    }
+}
+
+test "ACC-003 whoever tries an address that has an account learns nothing, and its owner gets a mail" {
+    provide { World } {
+        let t = Town.open(settings())?
+        advance(NOW)
+        let a = t.visit(browser("/"))
+        t.join(a, "Anna")?
+        let b = t.visit(browser("/register"))
+        t.type_into(b, "Anzeigename", "Bert")
+        t.type_into(b, "E-Mail-Adresse", "anna@example.org")
+        t.type_into(b, "Passwort", "other horse")
+        t.press(b, "Konto erstellen")
+        assert t.says(b, "Sieh in dein Postfach")
+        let got = t.mails()?
+        assert got.len() == 1 && got[0].0 == "anna@example.org" && !got[0].2.contains("verify-email")
+        assert t.says(a, "@anna")
+    }
+}
+
+test "ACC-004 a second attempt with the same address replaces the first one that nobody confirmed" {
+    provide { World } {
+        let t = Town.open(settings())?
+        advance(NOW)
+        let a = t.visit(browser("/register"))
+        for name in ["Falsch", "Richtig"] {
+            t.type_into(a, "Anzeigename", name)
+            t.type_into(a, "E-Mail-Adresse", "anna@example.org")
+            t.type_into(a, "Passwort", "right horse")
+            t.press(a, "Konto erstellen")
+            if name == "Falsch" { t.press(a, "Adresse ändern") }
+        }
+        let links = t.mails()?
+        assert links.len() == 2
+        t.load(a, links[0].2)
+        t.type_into(a, "Passwort", "right horse")
+        t.press(a, "Bestätigen")
+        assert !t.says(a, "@richtig") && !t.says(a, "@falsch")
+        t.load(a, links[1].2)
+        t.type_into(a, "Passwort", "right horse")
+        t.press(a, "Bestätigen")
+        assert t.says(a, "@richtig")
+    }
+}
+
+test "ACC-011 a username is suggested while the name is typed, until the person writes their own" {
+    provide { World } {
+        let t = Town.open(settings())?
+        advance(NOW)
+        let a = t.visit(browser("/register"))
+        t.type_into(a, "Anzeigename", "Lena Müller")
+        assert t.value(a, "Benutzername") == "lena.mueller"
+        t.type_into(a, "Anzeigename", "Élodie  O'Hara-Žák")
+        assert t.value(a, "Benutzername") == "elodie.ohara.zak"
+        t.type_into(a, "Benutzername", "lenchen")
+        t.type_into(a, "Anzeigename", "Lena")
+        assert t.value(a, "Benutzername") == "lenchen"
+    }
+}
+
+test "ACC-019 ACC-020 the right password with an address that was never confirmed brings a new link" {
+    provide { World } {
+        let t = Town.open(settings())?
+        advance(NOW)
+        let a = t.visit(browser("/register"))
+        t.type_into(a, "Anzeigename", "Anna")
+        t.type_into(a, "E-Mail-Adresse", "anna@example.org")
+        t.type_into(a, "Passwort", "right horse")
+        t.press(a, "Konto erstellen")
+        assert t.mails()?.len() == 1
+        t.wait(120_000)
+        let b = t.visit(browser("/login"))
+        t.type_into(b, "E-Mail-Adresse", "anna@example.org")
+        t.type_into(b, "Passwort", "wrong horse")
+        t.press(b, "Anmelden")
+        assert t.hint(b, "Passwort") == "Adresse oder Passwort stimmt nicht." && t.mails()?.is_empty()
+        t.type_into(b, "Passwort", "right horse")
+        t.press(b, "Anmelden")
+        assert t.says(b, "Sieh in dein Postfach")
+        let link = t.mails()?
+        assert link.len() == 1
+        t.load(b, link[0].2)
+        t.type_into(b, "Passwort", "right horse")
+        t.press(b, "Bestätigen")
+        assert t.says(b, "@anna")
+    }
+}
+
+test "ACC-016 whoever followed a link before registering stands there after confirming, also in another tab" {
+    provide { World } {
+        let t = Town.open(settings())?
+        advance(NOW)
+        let a = t.visit(browser("/settings/language"))
+        assert t.has(a, "Anmelden")
+        t.join(a, "Anna")?
+        assert t.on[a].app.s.core.place == .Settings { of: .You, section: "language" }
+        // A page of somebody else is never the target.
+        let b = t.visit(browser("/login"))
+        t.tell(b, .Went { path: "//elsewhere.example/x" })
+        t.join(b, "Bert")?
+        assert t.on[b].app.s.core.place is .Start && t.on[b].visited.is_empty()
+    }
+}
+
+test "ACC-028 ACC-031 whoever signs in again is told why the last session ended and lands where they were" {
+    provide { World } {
+        let t = Town.open(settings())?
+        advance(NOW)
+        let a = t.visit(browser("/"))
+        t.join(a, "Anna")?
+        t.load(a, "/settings/language")
+        let b = t.visit(browser("/"))
+        t.sign_in(b, "Anna")
+        t.load(b, "/settings/security")
+        t.press(b, "Alle anderen abmelden")
+        t.type_into(b, "Aktuelles Passwort", "right horse")
+        t.press(b, "Alle anderen abmelden")
+        assert t.says(a, "abgemeldet") && t.has(a, "Anmelden") && !t.says(a, "@anna")
+        t.sign_in(a, "Anna")
+        assert t.on[a].app.s.core.place == .Settings { of: .You, section: "language" }
+        // The pages for signing in lead somebody who is signed in into the app.
+        t.load(a, "/login")
+        assert t.says(a, "@anna") && !t.has(a, "Passwort vergessen?")
+    }
+}
+
+test "ACC-027 a form at a limit counts down and then works again" {
+    provide { World } {
+        let s = settings()
+        s.accounts.wrong_here = 2
+        let t = Town.open(s)?
+        advance(NOW)
+        let a = t.visit(browser("/"))
+        t.join(a, "Anna")?
+        t.press(a, "Dein Konto")
+        t.press(a, "Abmelden")
+        t.press(a, "Abmelden")
+        for _ in 0..3 {
+            t.type_into(a, "E-Mail-Adresse", "anna@example.org")
+            t.type_into(a, "Passwort", "wrong horse")
+            t.press(a, "Anmelden")
+        }
+        assert t.is_off(a, "Anmelden (900 s)")
+        t.wait(10_000)
+        assert t.is_off(a, "Anmelden (890 s)")
+        t.wait(890_500)
+        t.sign_in(a, "Anna")
+        assert t.says(a, "@anna")
+    }
+}
+
+test "ACC-032 without mail the server says whom to ask for a new password" {
+    provide { World } {
+        let t = Town.open(srv.live.Settings { public: HOME })?
+        t.server.world.set(.Contact, "admin@chat.example")?
+        advance(NOW)
+        let a = t.visit(browser("/login"))
+        t.press(a, "Passwort vergessen?")
+        assert t.says(a, "Dieser Server verschickt keine Mails.") && t.says(a, "admin@chat.example") && !t.has(a, "Link senden")
+    }
+}
+
+test "ACC-033 the card speaks the language of the browser until the person picks another, which stays" {
+    provide { World } {
+        let t = Town.open(settings())?
+        advance(NOW)
+        let a = t.visit(app.base.Begin { language: "en-GB", ..browser("/login") })
+        assert t.has(a, "Sign in") && t.has(a, "Forgot your password?")
+        t.press(a, "Deutsch")
+        assert t.has(a, "Passwort vergessen?")
+        t.load(a, "/register")
+        assert t.has(a, "Anzeigename")
+    }
+}
+
+test "ACC-035 a password can be shown, and caps lock is noticed" {
+    provide { World } {
+        let t = Town.open(settings())?
+        advance(NOW)
+        let a = t.visit(browser("/login"))
+        assert is_secret(t, a)
+        t.press(a, "Passwort zeigen")
+        assert !is_secret(t, a)
+        t.press(a, "Passwort verbergen")
+        assert is_secret(t, a) && !t.says(a, "Feststelltaste")
+        t.tell(a, .Caps { on: true })
+        assert t.says(a, "Die Feststelltaste ist an.")
+        t.tell(a, .Caps { on: false })
+        assert !t.says(a, "Feststelltaste")
+    }
+}
+
+fn is_secret(t: Town, d: u64) -> bool { t.on[d].app.screen.root.at(app.play.control(t.on[d].app.screen.root, "Passwort")) is .Some(n) && n.has(view.SECRET) }
+
+test "ACC-047 ACC-048 after the password comes the code of the app or a recovery code, each once, and wrong ones block" {
+    provide { World } {
+        let s = settings()
+        s.accounts.key = std.bytes.of_str("a key of thirty-two bytes, or so")
+        let t = Town.open(s)?
+        advance(NOW)
+        let a = t.visit(browser("/"))
+        t.join(a, "Anna")?
+        let (key, codes) = t.second(a)?
+        let b = t.visit(browser("/login"))
+        t.wait(30_000)
+        t.sign_in(b, "Anna")
+        assert t.says(b, "Zweiter Schritt") && !t.says(b, "@anna")
+        t.type_into(b, "Code", "000000")
+        t.press(b, "Anmelden")
+        assert !t.hint(b, "Code").is_empty()
+        t.type_into(b, "Code", code(key, 0)?)
+        t.press(b, "Anmelden")
+        assert t.says(b, "@anna")
+        let c = t.visit(browser("/login"))
+        t.sign_in(c, "Anna")
+        t.type_into(c, "Code", codes[0])
+        t.press(c, "Anmelden")
+        assert t.says(c, "@anna")
+        let d = t.visit(browser("/login"))
+        t.sign_in(d, "Anna")
+        t.type_into(d, "Code", codes[0])
+        t.press(d, "Anmelden")
+        assert !t.says(d, "@anna")
+        for _ in 0..5 {
+            t.type_into(d, "Code", "000000")
+            t.press(d, "Anmelden")
+        }
+        assert t.says(d, "Anmelden (")
+        // A step that is too old leads back to the beginning.
+        let e = t.visit(browser("/login"))
+        t.wait(900_000)
+        t.sign_in(e, "Anna")
+        t.wait(301_000)
+        t.type_into(e, "Code", codes[1])
+        t.press(e, "Anmelden")
+        assert t.has(e, "Zur Anmeldung") || t.has(e, "Passwort vergessen?")
+        assert !t.says(e, "@anna")
+    }
+}
+
+test "ACC-057 ACC-058 the first way in through a provider asks for names and makes the account" {
+    provide { World } {
+        let t = Town.open(with_provider())?
+        advance(NOW)
+        let a = t.visit(browser("/login"))
+        t.press(a, "Mit Test anmelden")
+        assert t.says(a, "Wie sollen andere dich sehen?") && t.says(a, "anna@example.org")
+        assert t.value(a, "Anzeigename") == "Anna K." && t.value(a, "Benutzername") == "anna.k"
+        t.type_into(a, "Benutzername", "anna")
+        t.press(a, "Konto erstellen")
+        assert t.says(a, "@anna")
+        // From now on it opens the account at once.
+        let b = t.visit(browser("/login"))
+        t.press(b, "Mit Test anmelden")
+        assert t.says(b, "@anna")
+    }
+}
+
+fn with_provider() -> srv.live.Settings {
+    let s = settings()
+    s.accounts.providers = [srv.live.Provider { id: "test", name: "Test", issuer: srv.pretend.ISSUER, client: "client", secret: "secret" }].to_vec()
+    s
+}
+
+test "ACC-062 a sign-in through a provider that fails says why and leads back" {
+    provide { World } {
+        let t = Town.open(with_provider())?
+        advance(NOW)
+        let a = t.visit(browser("/login"))
+        t.on[a].person.vouched = false
+        t.press(a, "Mit Test anmelden")
+        assert t.says(a, "bestätigt") && !t.says(a, "@")
+        t.press(a, "Zur Anmeldung")
+        assert t.on[a].app.s.core.place == .Door(.SignIn) && t.has(a, "Mit Test anmelden")
+    }
+}
+
+test "ACC-071 ACC-072 ACC-073 a forgotten password is replaced through a mail, which ends other sessions and strange providers" {
+    provide { World } {
+        let t = Town.open(with_provider())?
+        advance(NOW)
+        let a = t.visit(browser("/"))
+        t.join(a, "Anna")?
+        let old = t.visit(browser("/login"))
+        t.sign_in(old, "Anna")
+        t.load(a, "/settings/security")
+        t.press(a, "Verbinden")
+        t.type_into(a, "Aktuelles Passwort", "right horse")
+        t.on[a].person.email = "elsewhere@example.net"
+        t.press(a, "Weiter")
+        assert t.has(a, "Trennen")
+        let _ = t.mails()?
+        let b = t.visit(browser("/login"))
+        t.press(b, "Passwort vergessen?")
+        t.type_into(b, "E-Mail-Adresse", "nobody@example.org")
+        t.press(b, "Link senden")
+        assert t.says(b, "Sieh in dein Postfach") && t.mails()?.is_empty()
+        t.load(b, "/forgot-password")
+        t.type_into(b, "E-Mail-Adresse", "anna@example.org")
+        t.press(b, "Link senden")
+        let link = t.mails()?[0].2.clone()
+        t.load(b, link)
+        t.type_into(b, "Neues Passwort", "short")
+        t.press(b, "Speichern")
+        assert t.hint(b, "Neues Passwort").contains("8 Zeichen")
+        t.type_into(b, "Neues Passwort", "a new horse")
+        t.press(b, "Speichern")
+        assert t.says(b, "Dein neues Passwort gilt") && t.says(b, "Test")
+        assert !t.says(old, "@anna") && !t.says(a, "@anna")
+        t.press(b, "Sicherheit öffnen")
+        assert t.says(b, "Angemeldete Geräte") && t.has(b, "Verbinden")
+        t.load(old, link)
+        t.type_into(old, "Neues Passwort", "another horse")
+        t.press(old, "Speichern")
+        assert t.has(old, "Neuen Link anfordern")
+    }
+}
+
+test "ACC-029 a disabled account hears why, until when, and whom to ask, but only after the right password" {
+    provide { World } {
+        let t = Town.open(settings())?
+        t.server.world.set(.Contact, "admin@chat.example")?
+        advance(NOW)
+        let a = t.visit(browser("/"))
+        t.join(a, "Anna")?
+        let me = t.on[a].app.s.core.me
+        t.server.world.act<()>(.None) { mut w => srv.accounts.bar(mut w, me, "Werbung", .Some(NOW + 3 * 86_400_000))? }?
+        t.settle()
+        let b = t.visit(browser("/login"))
+        t.type_into(b, "E-Mail-Adresse", "anna@example.org")
+        t.type_into(b, "Passwort", "wrong horse")
+        t.press(b, "Anmelden")
+        assert !t.says(b, "gesperrt")
+        t.sign_in(b, "Anna")
+        assert t.says(b, "Dieses Konto ist gesperrt") && t.says(b, "Werbung") && t.says(b, "26. Dezember 2026") && t.says(b, "admin@chat.example") && !t.has(b, "Passwort")
+    }
+}

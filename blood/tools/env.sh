@@ -6,3 +6,8 @@ export BLOOD_JOBS=4
 export BLOOD_TEST_TIMEOUT_MS=120000
 # People work on the same computer, and landing is for everybody: both come before one agent's builds.
 [ -n "${GELABBER_LANDING:-}" ] || renice 10 $$ > /dev/null 2>&1 || true
+# A database that an older Blood made can bring refusals of the old packages with it, so each version starts anew.
+if [ -f workspace.blood ]; then
+    blood_pin=$(sed -n 's/.*toolchain: "\(.*\)".*/\1/p' workspace.blood)
+    if [ "$(cat .blood/made-by 2> /dev/null)" != "$blood_pin" ]; then rm -rf ./.blood; mkdir .blood; echo "$blood_pin" > .blood/made-by; fi
+fi

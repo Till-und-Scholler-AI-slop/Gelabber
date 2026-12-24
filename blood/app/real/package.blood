@@ -1,0 +1,20 @@
+/// The real client in front of the real server, without a network, a browser or a disk. For tests that go
+/// from the screen into the database and back, with several people and devices at once.
+Package {
+    name: "app.real"
+    deps: [
+        Dep { name: "model", caps: [.Clock] }
+        Dep { name: "view" }
+        Dep { name: "app.base", caps: [.Clock] }
+        Dep { name: "app.shell", caps: [.Clock] }
+        Dep { name: "app.play", caps: [.Clock] }
+        Dep { name: "store", caps: [.Clock, .Fs, .Stdio] }
+        Dep { name: "jobs", caps: [.Clock] }
+        Dep { name: "srv.live", caps: [.Clock, .Fs, .Stdio] }
+        Dep { name: "srv.accounts", caps: [.Clock, .Fs, .Stdio] }
+        Dep { name: "srv.app", caps: [.Clock, .Fs, .Stdio] }
+        Dep { name: "srv.pretend", caps: [.Clock, .Fs, .Stdio] }
+        Dep { name: "sql", source: .Blood, caps: [.Clock] }
+        Dep { name: "sql.sqlite", source: .Blood, caps: [.Clock, .Fs, .Stdio] }
+    ]
+}

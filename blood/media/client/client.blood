@@ -79,6 +79,22 @@ pub fn Client.share(mut c: Client, source: media.wire.Source, config: media.host
     c.engine.share(source, .Some(media.wire.Offer { width: config.width, height: config.height, sound }), config.fps)
 }
 
+/// The same with a capture that is open already and has shown `frame`. The source before it ends without a gap.
+/// `offer.sound` says whether its sound goes along.
+pub fn Client.give(mut c: Client, source: media.wire.Source, id: u32, frame: u32, offer: media.wire.Offer, fps: u32, now_ns: u64) needs { media.host.Devices } {
+    c.desk.adopt(source, id, frame, !offer.sound, us(now_ns))
+    c.engine.share(source, .Some(offer), fps)
+}
+
+/// Lets the sound of our Live go out, or not. `offer` is the whole Live.
+pub fn Client.live_sound(mut c: Client, offer: media.wire.Offer, fps: u32) {
+    c.desk.quiet(!offer.sound)
+    c.engine.share(.Live, .Some(offer), fps)
+}
+
+/// Which of our sources ended by themselves since the last call.
+pub fn Client.lost(mut c: Client) -> Vec<media.wire.Source> { std.mem.take(mut c.desk.lost) }
+
 pub fn Client.stop_sharing(mut c: Client, source: media.wire.Source) needs { media.host.Devices } {
     c.desk.close_source(source)
     c.engine.share(source, .None, 0)

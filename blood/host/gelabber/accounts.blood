@@ -17,6 +17,7 @@ priv fn rules(vars: Map<str, str>) -> srv.live.Rules fails { Wrong } {
         wrong_everywhere: number(vars, "GELABBER_WRONG_PASSWORDS_ALL", 100, 1, 1_000_000)?.to_u64()
         fixed_ms: number(vars, "GELABBER_SIGN_IN_ENDS_HOURS", 0, 1, 87_600)? * srv.live.HOUR_MS
         grace_days: number(vars, "GELABBER_DELETE_DAYS", 14, 0, 365)?
+        unused_days: number(vars, "GELABBER_UNUSED_DAYS", 0, 365, 3_650)?
     }
 }
 
@@ -30,6 +31,7 @@ priv fn account_value(vars: Map<str, str>, name: str) -> str {
         "GELABBER_WRONG_PASSWORDS_ALL" => "100"
         "GELABBER_SIGN_IN_HOURS" => "336"
         "GELABBER_DELETE_DAYS" => "14"
+        "GELABBER_UNUSED_DAYS" => "0"
         "GELABBER_GOOGLE_ISSUER" => GOOGLE.clone()
         _ => ""
     }
