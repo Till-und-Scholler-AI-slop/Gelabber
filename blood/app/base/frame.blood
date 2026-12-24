@@ -89,6 +89,13 @@ pub fn Core.up(mut c: Core) {
     }
 }
 
+/// A finger moved the whole page: to the right it uncovers the lists, to the left the page comes back.
+pub fn Core.slide(mut c: Core, by: str) {
+    if !(c.shape is .Phone) || c.place.is_settings() && c.level() is .Lists { return }
+    if by == "1" && !(c.level() is .Lists) { c.up() }
+    if by == "-1" && c.level() is .Lists && c.under.clone() is .Some(page) && c.is_there(page) { c.go(page.clone()) }
+}
+
 enum How { Step, Turn, Back, Told }
 
 /// `Told`: the browser is at the new address already.
@@ -148,11 +155,14 @@ pub fn Core.leave_anyway(mut c: Core) {
 fn Core.arrive(mut c: Core, move to: Address) {
     let settings = to.place.is_settings()
     if settings && !c.place.is_settings() { c.behind = c.place.clone() }
+    let page = c.level() is .Page && !c.place.is_settings()
+    let was = c.place.clone()
     // The pane of the last place does not fit the next one.
     c.place = to.place.clone()
     c.side = to.side
     c.find = to.find
     c.mark = to.mark.clone()
+    if page && c.level() is .Lists && !settings { c.under = .Some(move was) }
     let from = c.room
     if c.session is .In { c.stand() }
     c.news.push(.Went)
@@ -238,6 +248,7 @@ fn Core.show(mut c: Core, room: Option<model.Id<model.Room>>) {
             c.line = .Some(u.upto)
             if c.aim.is_none() { c.aim = .Some(.After { room: id, id: u.upto }) }
         }
+        c.copy_opened(id)
         c.news.push(.Opened(id))
     }
 }
@@ -364,13 +375,12 @@ fn Core.failed(mut c: Core, reference: str) {
 
 /// Somebody pressed the button of a notice. Copies the digits of a failure, or tells the subjects.
 pub fn Core.press_notice(mut c: Core, key: u64, move tag: str) {
-    c.shut_toast(key)
     if !tag.starts_with(REFERENCE) {
+        c.shut_toast(key)
         c.news.push(.Chosen { tag: move tag })
         return
     }
-    c.fx.push(.Copy { text: tag[REFERENCE.len()..].clone() })
-    c.say(c.t(lang.COPIED))
+    c.copy_from(key, tag[REFERENCE.len()..].clone())
 }
 
 fn Core.toast(mut c: Core, move t: Toast, ms: i64) {

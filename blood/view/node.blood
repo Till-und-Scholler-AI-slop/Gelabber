@@ -87,8 +87,10 @@ pub enum Event {
     Drop
     /// Ctrl or ⌘ with Shift and an arrow key: move this one up (`-1`) or down (`1`).
     Nudge
-    /// A finger moved across a row, or in from the left edge of the screen.
-    SwipeLeft, SwipeRight, SwipeEdge
+    /// A finger moved across a row.
+    SwipeLeft, SwipeRight
+    /// A finger moved the page: in from the left edge of the screen (`1`), or from anywhere to the left (`-1`).
+    SwipeEdge
     /// A double click.
     Twice
     /// The button is held down, and let go. For keys that only work while pressed.
@@ -235,6 +237,10 @@ pub const FIXED: u32 = 16384
 pub const FOREIGN: u32 = 32768
 /// A field of several lines where Enter begins a new one now, as in an open code block.
 pub const BREAKS: u32 = 65536
+/// A feed that has more rows than it knows of, so that a screen reader names no number.
+pub const ENDLESS: u32 = 131_072
+/// It would open something below itself, and is shut: the other side of `EXPANDED` where that is a state of the list.
+pub const SHUT: u32 = 262_144
 
 /// A node's reaction to an event. `act` is the number of what it does in the frame. (A generic struct
 /// that holds itself does not link in Blood 0.0.20, so a node cannot hold the message.)

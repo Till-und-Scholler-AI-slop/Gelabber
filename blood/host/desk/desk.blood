@@ -357,8 +357,6 @@ pub fn Desk.effect(mut d: Desk, mut a: app.shell.App, now: i64, f: app.base.Fx) 
             if d.past.len() > 1 && d.past[d.past.len() - 2] == to { let _ = d.past.try_pop() } else { d.past.push(to.clone()) }
             return true
         }
-        // `pkg/ui` has no way to make the system speak a sentence.
-        .Announce { .. } => return true
         _ => return false
     }
     d.settle(mut a)

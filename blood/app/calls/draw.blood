@@ -3,6 +3,7 @@ namespace app.calls
 /// The dialogs of the calls.
 pub fn draw_layers(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
     confirm(s, c, mut b)
+    ask_move(s, c, mut b)
     offer(s, c, mut b)
     if s.testing { draw_test(s, c, mut b) }
     if s.asks is .None { return }

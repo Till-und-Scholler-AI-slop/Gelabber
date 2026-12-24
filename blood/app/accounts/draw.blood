@@ -85,7 +85,7 @@ fn ask_out(s: State, l: Leaving, c: app.base.Core, mut b: view.Build<Msg>) {
         if l.failed { alert(mut b, c.t(lang.accounts.STILL_IN)) }
         if !(l.to is .To(_)) { kit.check(mut b, kit.Check { label: c.t(lang.accounts.NOT_ASK), on: c.chose(QUIETLY, false), key: 4 }, Msg.Quietly) }
         let label = if l.failed { c.t(lang.TRY_AGAIN) } else if l.to is .To(_) { c.t(lang.accounts.SWITCH_YES) } else { c.t(lang.accounts.SIGN_OUT) }
-        kit.dialog_end(mut b, phone, c.t(lang.CANCEL), Msg.Shut, kit.Button { label, tone: if lost.is_empty() { .Main } else { .Danger }, flags: if l.busy { view.BUSY } else { 0 } }, Msg.GoNow)
+        kit.dialog_end(mut b, phone, c.t(lang.CANCEL), Msg.Shut, kit.Button { label, tone: if lost.is_empty() { .Main } else { .Danger }, flags: if l.busy { view.BUSY } else if lost.is_empty() { view.AUTOFOCUS } else { 0 } }, Msg.GoNow)
     }
 }
 

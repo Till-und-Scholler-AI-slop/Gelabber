@@ -1,0 +1,115 @@
+/// Every fixed key. The settings list them, and nobody can assign one to something else.
+namespace app.base
+
+/// One line of the list.
+pub struct Fixed { key: Key, what: lang.Text }
+
+/// The fixed keys by their groups. Whoever adds a key adds its line here.
+pub fn Core.fixed_keys(c: Core) -> Vec<(lang.Text, Vec<Fixed>)> {
+    let ctrl = c.combo("", false)
+    let both = Key { alt: true, ..ctrl.clone() }
+    let all: Vec<(lang.Text, Vec<Fixed>)> = [
+        (lang.shell.GENERAL, [
+            Fixed { key: c.combo("k", false), what: lang.shell.FINDER }
+            Fixed { key: c.combo("/", false), what: lang.shell.KEYS }
+            Fixed { key: Key { key: ",", ctrl: true }, what: lang.settings.TITLE }
+            Fixed { key: Key { key: "s", ..both.clone() }, what: lang.shell.FOLD }
+            Fixed { key: Key { key: "v", ..both.clone() }, what: lang.shell.TO_CALL }
+            Fixed { key: Key { key: "y", ..both.clone() }, what: lang.servers.MEMBERS }
+            Fixed { key: Key { key: "c" }, what: lang.shell.CHAT_FLIP }
+            Fixed { key: Key { key: "ArrowUp", alt: true }, what: lang.shell.ROOM_UP }
+            Fixed { key: Key { key: "ArrowDown", alt: true }, what: lang.shell.ROOM_DOWN }
+            Fixed { key: Key { key: "ArrowUp", alt: true, shift: true }, what: lang.shell.UNREAD_UP }
+            Fixed { key: Key { key: "ArrowDown", alt: true, shift: true }, what: lang.shell.UNREAD_DOWN }
+            Fixed { key: Key { key: "ArrowUp", shift: true, ..both.clone() }, what: lang.shell.CALL_UP }
+            Fixed { key: Key { key: "ArrowDown", shift: true, ..both.clone() }, what: lang.shell.CALL_DOWN }
+            Fixed { key: Key { key: "ArrowUp", ..both.clone() }, what: lang.shell.SERVER_UP }
+            Fixed { key: Key { key: "ArrowDown", ..both.clone() }, what: lang.shell.SERVER_DOWN }
+            Fixed { key: c.combo("f", false), what: lang.search.HERE }
+            Fixed { key: c.combo("f", true), what: lang.search.EVERYWHERE }
+            Fixed { key: c.combo("i", false), what: lang.notify.OPEN_INBOX }
+            Fixed { key: Key { key: "PageUp", shift: true }, what: lang.notify.TO_FIRST }
+            Fixed { key: Key { key: "Escape", shift: true }, what: lang.notify.READ_SERVER }
+            Fixed { key: Key { key: "F6" }, what: lang.shell.NEXT_PANE }
+            Fixed { key: Key { key: "Escape" }, what: lang.shell.ESCAPE }
+        ])
+        (lang.shell.WRITING, [
+            Fixed { key: Key { key: "Enter" }, what: lang.messages.SEND }
+            Fixed { key: Key { key: "Enter", shift: true }, what: lang.shell.NEW_LINE }
+            Fixed { key: Key { key: "a", ..both.clone() }, what: lang.messages.ATTACH }
+            Fixed { key: Key { key: "g", ..both.clone() }, what: lang.gifs.OPEN }
+            Fixed { key: Key { key: "ArrowUp" }, what: lang.shell.EDIT_LAST }
+            Fixed { key: c.combo("b", false), what: lang.messages.BOLD }
+            Fixed { key: c.combo("i", false), what: lang.messages.ITALIC }
+            Fixed { key: c.combo("u", false), what: lang.messages.UNDERLINE }
+            Fixed { key: Key { alt: true, ..c.combo("o", false) }, what: lang.messages.OPEN_EMOJI }
+        ])
+        (lang.shell.ON_MESSAGE, [
+            Fixed { key: Key { key: "R" }, what: lang.messages.REPLY }
+            Fixed { key: Key { key: "R", shift: true }, what: lang.messages.REPLY_QUIET }
+            Fixed { key: Key { key: "E" }, what: lang.messages.EDIT }
+            Fixed { key: Key { key: "C" }, what: lang.messages.COPY_TEXT }
+            Fixed { key: Key { key: "+" }, what: lang.messages.REACT }
+            Fixed { key: Key { key: "Delete" }, what: lang.DELETE }
+            Fixed { key: Key { key: "Delete", shift: true }, what: lang.shell.DELETE_AT_ONCE }
+            Fixed { key: Key { key: "Enter", alt: true }, what: lang.notify.MARK_UNREAD }
+            Fixed { key: Key { key: "PageUp" }, what: lang.shell.PAGE_UP }
+            Fixed { key: Key { key: "PageDown" }, what: lang.shell.PAGE_DOWN }
+            Fixed { key: Key { key: "PageDown", shift: true }, what: lang.messages.TO_NEWEST }
+            Fixed { key: c.combo("End", false), what: lang.messages.TO_NEWEST }
+        ])
+        (lang.files.PICTURE, [
+            Fixed { key: Key { key: "ArrowLeft" }, what: lang.files.BEFORE }
+            Fixed { key: Key { key: "ArrowRight" }, what: lang.files.AFTER }
+            Fixed { key: Key { key: "+" }, what: lang.files.LARGER }
+            Fixed { key: Key { key: "-" }, what: lang.files.SMALLER }
+            Fixed { key: Key { key: "0" }, what: lang.files.WHOLE }
+        ])
+        (lang.whiteboard.TITLE, [
+            Fixed { key: Key { key: "v" }, what: lang.whiteboard.MOVE }
+            Fixed { key: Key { key: "p" }, what: lang.whiteboard.PEN }
+            Fixed { key: Key { key: "n" }, what: lang.whiteboard.NOTE }
+            Fixed { key: Key { key: "r" }, what: lang.whiteboard.RECTANGLE }
+            Fixed { key: Key { key: "a" }, what: lang.whiteboard.ARROW }
+            Fixed { key: Key { key: "e" }, what: lang.whiteboard.ERASER }
+            Fixed { key: c.combo("z", false), what: lang.whiteboard.UNDO }
+            Fixed { key: c.combo("Enter", false), what: lang.whiteboard.SAVE }
+            Fixed { key: Key { key: "+" }, what: lang.whiteboard.IN }
+            Fixed { key: Key { key: "-" }, what: lang.whiteboard.OUT }
+        ])
+        (lang.shell.LISTS, [
+            Fixed { key: Key { key: "ArrowUp" }, what: lang.shell.ROW_UP }
+            Fixed { key: Key { key: "ArrowDown" }, what: lang.shell.ROW_DOWN }
+            Fixed { key: Key { key: "Home" }, what: lang.shell.ROW_FIRST }
+            Fixed { key: Key { key: "End" }, what: lang.shell.ROW_LAST }
+            Fixed { key: Key { key: "F10", shift: true }, what: lang.shell.ROW_MENU }
+            Fixed { key: c.combo("ArrowUp", true), what: lang.shell.MOVE_UP }
+            Fixed { key: c.combo("ArrowDown", true), what: lang.shell.MOVE_DOWN }
+        ])
+    ]
+    if c.desk is .Some(_) { all[0].1.push(Fixed { key: c.combo("s", true), what: lang.desktop.SETUP_OTHER }) }
+    if !c.browser {
+        all[0].1.push(Fixed { key: c.combo("+", false), what: lang.settings.LARGER })
+        all[0].1.push(Fixed { key: c.combo("-", false), what: lang.settings.SMALLER })
+        all[0].1.push(Fixed { key: c.combo("0", false), what: lang.settings.USUAL })
+    }
+    all
+}
+
+/// What Gelabber does with these keys already, for somebody who wants them for something else.
+pub fn Core.use_of(c: Core, k: Key) -> Option<lang.Text> {
+    let plain = !(k.ctrl || k.meta || k.alt)
+    for (_, rows) in c.fixed_keys() {
+        for r in rows {
+            if r.key.ctrl != k.ctrl || r.key.meta != k.meta || r.key.alt != k.alt || r.key.shift != k.shift { continue }
+            if std.text.lower(r.key.key) == std.text.lower(k.key) && !(plain && (k.types() || k.key.starts_with("Arrow"))) { return .Some(r.what.clone()) }
+        }
+    }
+    let main = if c.mac() { k.meta && !k.ctrl } else { k.ctrl && !k.meta }
+    if !main || k.alt { return .None }
+    // Also where the signs stand on other keys, as on a German keyboard.
+    let sizes: Vec<str> = ["Equal", "BracketRight", "NumpadAdd", "Minus", "Slash", "NumpadSubtract", "Digit0", "Numpad0"]
+    if sizes.contains(k.code) { return .Some(lang.callkeys.SIZE) }
+    if k.shift { return .None }
+    match k.key { "c" => .Some(lang.callkeys.COPY), "v" => .Some(lang.callkeys.PASTE), "z" => .Some(lang.callkeys.UNDO), _ => .None }
+}

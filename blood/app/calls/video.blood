@@ -125,7 +125,7 @@ fn draw_preview(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
 
 fn draw_video(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
     let look = c.calls.pictures.look
-    kit.group(mut b, kit.Group { title: c.t(lang.pictures.CAMERA), here: true, saved: c.is_done(FILM) }) { mut b =>
+    kit.group(mut b, kit.Group { title: c.t(lang.pictures.CAMERA), here: true, saved: c.is_done(FILM), mark: "camera" }) { mut b =>
         draw_preview(s, c, mut b)
         let all = cameras(c)
         let at: Option<u64> = .None
@@ -139,7 +139,7 @@ fn draw_video(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
         kit.switch(mut b, kit.Switch { label: c.t(lang.pictures.PREVIEW_ALWAYS), on: look.ask_first }, Msg.Scene(.AskFirst))
     }
     if c.screens {
-        kit.group(mut b, kit.Group { title: c.t(lang.pictures.LIVE_TITLE), here: true, saved: c.is_done(LIVES) }) { mut b =>
+        kit.group(mut b, kit.Group { title: c.t(lang.pictures.LIVE_TITLE), here: true, saved: c.is_done(LIVES), mark: "live" }) { mut b =>
             quality(c, look.live_lines, look.live_rate, true, mut b)
             b.words(.Para, "field-hint", c.t(lang.pictures.QUALITY_HINT))
             kit.switch(mut b, kit.Switch { label: c.t(lang.pictures.LIVE_SHARP), hint: c.t(if look.sharp { lang.pictures.SHARP_ON } else { lang.pictures.SHARP_OFF }), on: look.sharp }, Msg.Scene(.LiveSharp))

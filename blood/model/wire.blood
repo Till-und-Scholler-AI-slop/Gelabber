@@ -29,6 +29,8 @@ pub enum FromServer {
     Back { seq: u64 }
     /// The client is too old and has to load anew.
     Outdated { version: u32 }
+    /// Too many windows of this person are connected. The client comes again when one may be closed.
+    Full
     Yes { id: u64, reply: Reply }
     /// With the id 0 and before anything else: there is no session behind the connection, and it ends.
     /// `reference` is there when the server failed. The operator finds the same digits in the log.
@@ -131,6 +133,8 @@ pub struct Start {
     public: str = ""
     /// Whether this installation has a public directory of servers.
     directory: bool = false
+    /// The page that says how this installation is doing, empty when there is none.
+    status: str = ""
     joins: Join.Start = Join.Start {}
     accounts: Account.Start
     servers: Server.Start

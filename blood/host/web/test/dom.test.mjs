@@ -121,7 +121,7 @@ everywhere(it => {
     await other(page, 'Noch eine')
     assert.ok(Math.abs(await row.evaluate(e => e.getBoundingClientRect().top) - was) < 1)
     await page.locator('.to-newest-button').click()
-    await page.getByText('Noch eine').waitFor()
+    await page.getByText('Noch eine', { exact: true }).waitFor()
     assert.ok((await place(page)).end < 2)
   })
 

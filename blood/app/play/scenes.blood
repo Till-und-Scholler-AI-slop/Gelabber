@@ -139,6 +139,7 @@ pub fn scenes() -> Vec<str> {
         "advanced"
         "folded"
         "no-answer"
+        "saved-copy"
         "too-old"
         "restored"
         "install"
@@ -853,6 +854,18 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
         t.fake.up = false
         p = Play.start(move t.fake, app.base.Begin { saved: [app.base.Saved { key: "signed-in", value: "yes" }], ..b.clone() })
     }
+    if name == "saved-copy" {
+        p.tell(.Web(app.base.Web { installed: true, alone: true, secure: true }))
+        if phone { p.press("Zurück") }
+        p.press("pläne")
+        if phone { p.press("Zurück") }
+        p.press("allgemein")
+        p.wait(2_100)
+        let t = sample()
+        t.fake.up = false
+        p = Play.start(move t.fake, app.base.Begin { saved: p.app.s.core.saved.clone(), browser: true, ..b.clone() })
+        p.tell(.Web(app.base.Web { installed: true, alone: true, secure: true }))
+    }
     if name == "too-old" { p.tell(.Text { text: std.json.encode(model.FromServer.Outdated { version: 2 }) }) }
     if name == "offline" || name == "restored" {
         p.fake.cut(false)
@@ -917,6 +930,7 @@ test "every scene can be played on a wide screen and on a phone" {
             for s in steps { p.step(s) }
             assert p.app.screen.root.unnamed() == []
             assert strange_icons(p.app.screen.root) == []
+            assert careless(p.app.screen.root) == []
         }
     }
 }

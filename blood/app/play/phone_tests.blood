@@ -1,0 +1,86 @@
+/// The frame on a phone and in a small window: one pane at a time.
+namespace app.play
+
+fn small(mut s: Sample, path: str) -> Play { Play.start(std.mem.replace(mut s.fake, app.fake.Fake.new(NOW)), app.base.Begin { path: path.clone(), width: 390, coarse: true, ..begin_wide() }) }
+
+/// A finger moves the page under the control `name`: `1` to the right, `-1` to the left.
+fn swipe(mut p: Play, name: str, by: str) { p.at(p.app.screen.root.hearer(p.control(name), .SwipeEdge), .SwipeEdge, by) }
+
+test "APP-043 on a phone the lists lie under the page, whose arrow counts what waits there" {
+    let s = sample()
+    let (mira, rafi, general, trips, north) = (s.mira, s.rafi, s.general, s.trips, s.fake.servers[1].id)
+    let p = small(mut s, "/")
+    assert p.has("pläne") && p.has("Sofa") && !p.has(FIELD)
+    // Another server only changes the channels.
+    p.press("Klettergruppe Nord")
+    assert p.has("touren") && p.app.s.core.place == .Server(north)
+    p.press("Sofa")
+    p.press("allgemein")
+    assert p.has(FIELD) && !p.has("pläne") && p.has("Zurück")
+    says(mut p, trips, mira, "Hallo", .None)
+    assert p.has("Zurück, ungelesen")
+    says(mut p, trips, mira, "Rafi?", .Some(model.Message.Calls { people: [rafi] }))
+    assert p.has("Zurück, 1 ungelesene Benachrichtigung")
+    for _ in 0..120 { says(mut p, trips, mira, "Rafi!", .Some(model.Message.Calls { people: [rafi] })) }
+    assert p.has("Zurück, mehr als 99 ungelesene Benachrichtigungen") && p.says("99+")
+    p.press("Zurück, mehr als 99 ungelesene Benachrichtigungen")
+    assert p.has("pläne") && !p.has(FIELD)
+    // Going back in the browser does the same.
+    p.press("allgemein")
+    p.tell(.Went { path: "/s/${p.app.s.core.servers[0].id.n}" })
+    assert p.has("pläne") && !p.has(FIELD) && p.app.s.core.room != .Some(general)
+}
+
+test "a finger moves the lists over the page and away again, and does nothing where nothing lies under it" {
+    let s = sample()
+    let p = small(mut s, "/")
+    swipe(mut p, "pläne", "-1")
+    assert p.has("pläne")
+    p.press("pläne")
+    let there = p.address()
+    swipe(mut p, "Zurück", "-1")
+    assert p.address() == there
+    swipe(mut p, "Zurück", "1")
+    assert p.has("allgemein") && !p.has("Zurück")
+    // The page that they covered comes back, also after a look at another server.
+    p.press("Klettergruppe Nord")
+    swipe(mut p, "touren", "-1")
+    assert p.address() == there
+    p.press("Mitglieder anzeigen")
+    swipe(mut p, "Zurück", "1")
+    assert p.address() == there
+}
+
+test "APP-049 on a phone the bar shows the open place and its server, and the settings are a list, one page per section and the way back" {
+    let s = sample()
+    let p = small(mut s, "/")
+    p.press("allgemein")
+    assert with_look(p.app.screen.root, "tile-small") == ["S"] && with_look(p.app.screen.root, "bar-title") == ["allgemein"]
+    p.press("Zurück")
+    p.press("Klettergruppe Nord")
+    p.press("touren")
+    assert with_look(p.app.screen.root, "tile-small") == ["KN"] && with_look(p.app.screen.root, "bar-title") == ["touren"]
+    p.press("Zurück")
+    p.press("Dein Konto")
+    p.press("Einstellungen")
+    assert p.has("Darstellung") && p.has("Benachrichtigungen") && !p.says("Wie das System")
+    p.press("Darstellung")
+    assert p.says("Wie das System") && !p.has("Benachrichtigungen") && with_look(p.app.screen.root, "bar-title") == ["Darstellung"]
+    p.press("Zurück")
+    assert p.has("Benachrichtigungen")
+    p.press("Zurück")
+    assert p.has("touren")
+}
+
+test "APP-050 a window of 480 by 360 on a computer shows the lists or the page, as a phone does" {
+    let s = sample()
+    let p = Play.start(move s.fake, app.base.Begin { width: 1280, ..begin_wide() })
+    assert p.has("pläne") && p.has(FIELD)
+    p.tell(.Sized { width: 480, coarse: false, dark: true })
+    assert p.has(FIELD) && !p.has("pläne")
+    p.press("Zurück")
+    assert p.has("pläne") && !p.has(FIELD)
+    p.press("allgemein")
+    p.tell(.Sized { width: 1280, coarse: false, dark: true })
+    assert p.has("pläne") && p.has(FIELD)
+}

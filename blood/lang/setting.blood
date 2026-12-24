@@ -157,6 +157,10 @@ pub fn setting(s: model.Setting) -> SettingText {
             name: Text { de: "Tipphinweis in Sekunden", en: "Typing notice in seconds" }
             about: Text { de: "So lange steht da, dass jemand schreibt, nachdem die letzte Taste gedrückt wurde.", en: "How long it says that somebody is typing after their last key." }
         }
+        .MissedEvents => SettingText {
+            name: Text { de: "Verpasste Ereignisse", en: "Missed events" }
+            about: Text { de: "So viele Ereignisse bekommt ein Gerät nach einer kurzen Unterbrechung nachgereicht. Hat es mehr verpasst, lädt es alles neu.", en: "How many events a device gets afterwards when its connection was cut for a short time. If it missed more, it loads everything anew." }
+        }
     }
 }
 

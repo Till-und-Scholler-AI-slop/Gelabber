@@ -14,6 +14,7 @@ pub fn looks() -> Vec<kit.Look> { [
     kit.Look { name: "rail-mark-new", is: kit.Style { h: .Px(8), bg: .Accent, ..MARK } }
     kit.Look { name: "rail-badge", is: kit.Style { pin: .BottomEnd } }
     kit.Look { name: "rail-tile", is: TILE }
+    kit.Look { name: "tile-small", is: kit.Style { align: .Center, justify: .Center, radius: .Md, text: .Caps, strong: true, bg: .Field, ink: .Text } }
     kit.Look { name: "rail-here", is: kit.Style { bg: .Selected, hover: kit.Paint {}, ..TILE } }
     kit.Look { name: "rail-add", is: kit.Style { bg: .None, line: .Outline, ink: .Muted, hover: kit.Paint { bg: .Hover, ink: .Text }, ..TILE } }
     kit.Look { name: "head", is: kit.Style { row: true, w: .Fill, h: .Px(48), pad: kit.sides(16, 0), gap: 8, align: .Center } }

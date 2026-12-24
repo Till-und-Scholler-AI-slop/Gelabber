@@ -13,7 +13,7 @@ pub fn draw(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
                 kit.message(mut b, "warning", c.t(lang.messages.NOT_LOADED), c.why(r))
                 kit.button(mut b, kit.Button { label: c.t(lang.TRY_AGAIN) }, Msg.Retry)
             }
-        } else if c.histories.get_view(id) is .Some(h) && (h.fresh || !h.rows.is_empty()) {
+        } else if c.histories.get_view(id) is .Some(h) && (h.fresh || h.copy || !h.rows.is_empty()) {
             feed(s, c, room, h, mut b)
             // The host shows it only while the newest message is out of sight.
             b.el(.Row, "to-newest") { mut b =>
@@ -29,7 +29,7 @@ pub fn draw_composer(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
     let .Some(id) = c.room else { return }
     let .Some(room) = c.room_at(id) else { return }
     b.el(.Col, "composer-pane") { mut b =>
-        match c.why_not(room.id, .Write(rights.Letter {})) { .Some(.Denied(d)) => held(c, room, d, mut b), .Some(r) => b.words(.Status, "composer-why", c.why(r)), .None => composer(s, c, room, mut b) }
+        if c.histories.get_view(room.id) is .Some(h) && h.copy { b.words(.Para, "composer-why", c.t(lang.messages.COPY)) } else { match c.why_not(room.id, .Write(rights.Letter {})) { .Some(.Denied(d)) => held(c, room, d, mut b), .Some(r) => b.words(.Status, "composer-why", c.why(r)), .None => composer(s, c, room, mut b) } }
         writers(s, c, room.id, mut b)
     }
 }
@@ -40,7 +40,7 @@ fn feed(s: State, c: app.base.Core, room: model.Room, h: app.base.History, mut b
     let n = h.rows.len()
     let older = b.on(.Older, Msg.Older)
     let newer = b.on(.Newer, Msg.Newer)
-    let node = view.Node { kind: .Feed, look: "feed", key: feed_key(room.id), flags: view.STICKY, label: c.t(lang.messages.MESSAGES), on: [older, newer] }
+    let node = view.Node { kind: .Feed, look: "feed", key: feed_key(room.id), flags: view.STICKY | (if h.older || h.newer { view.ENDLESS } else { 0 }), label: c.t(lang.messages.MESSAGES), on: [older, newer] }
     b.feed(move node, n + 1 + waiting.len(), { i => row_key(h, waiting, i) }, { i => row_stamp(s, c, h, waiting, i) }) { i, mut b =>
         if i == 0 { top(s, c, room, h, mut b) } else if i <= n { row(s, c, h, i - 1, mut b) } else { outgoing(c, waiting[i - n - 1], joined(c, h, waiting, i - 1), mut b) }
     }

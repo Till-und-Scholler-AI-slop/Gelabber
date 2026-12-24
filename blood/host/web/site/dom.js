@@ -31,8 +31,10 @@ const ROLES = { [FEED]: 'feed', [MENU]: 'menu', [STATUS]: 'status', [ALERT]: 'al
 const PRESS = 0, INPUT = 1, SUBMIT = 2, CONTEXT = 3, FILES = 4, DISMISS = 5, OLDER = 6, NEWER = 7, CANCEL = 8, SETTLE = 9,
   NUDGE = 11, TWICE = 15, WALK = 18, TAKE = 19, KEY = 20, CARET = 21, STAY = 23, AGAIN = 24, SWIPE_LEFT = 12, SWIPE_RIGHT = 13
 const DISABLED = 1, SELECTED = 2, EXPANDED = 4, SECRET = 8, AUTOFOCUS = 16, SENDS = 32, INVALID = 64, BUSY = 128,
-  SHOWN = 256, STICKY = 512, QUIET = 1024, CHECKED = 2048, MIXED = 4096, ASIDE = 8192, FIXED = 16384, FOREIGN = 32768, BREAKS = 65536
+  SHOWN = 256, STICKY = 512, QUIET = 1024, CHECKED = 2048, MIXED = 4096, ASIDE = 8192, FIXED = 16384, FOREIGN = 32768, BREAKS = 65536, ENDLESS = 131072, SHUT = 262144
 
+// The answer to an input that the client cannot read: `UNKNOWN` in web.blood.
+const UNKNOWN = 0xffffffff
 const SVG = 'http://www.w3.org/2000/svg'
 const FOCUSABLE = 'button:not(:disabled),a[href],input:not(:disabled),textarea:not(:disabled),[tabindex]'
 const PRESSED = [BUTTON, MENTION, SPOILER, SWITCH, CHECK, RADIO, TAB]
@@ -69,10 +71,14 @@ async function undrawn(list) {
 }
 
 /** Starts the client in `root`. `carry` replaces effects by name, for tests and pictures. */
-export async function start(root, wasm, { carry = {}, begin = {}, machine } = {}) {
-  const { instance } = await WebAssembly.instantiateStreaming(fetch(wasm), {})
-  const x = instance.exports
-  x.__wasm_call_ctors?.()
+export async function start(root, wasm, { carry = {}, begin = {}, again = null, machine } = {}) {
+  const module = await WebAssembly.compileStreaming(fetch(wasm))
+  const awake = async () => {
+    const { exports } = await WebAssembly.instantiate(module, {})
+    exports.__wasm_call_ctors?.()
+    return exports
+  }
+  let x = await awake(), handle = 0, born = 0
 
   // ---- memory ------------------------------------------------------------------------------
   // One block for what crosses the boundary. It grows and is never given back.
@@ -154,7 +160,7 @@ export async function start(root, wasm, { carry = {}, begin = {}, machine } = {}
     switch (el._kind) {
       case BUTTON:
         attr(el, 'aria-current', f & SELECTED)
-        attr(el, 'aria-expanded', f & EXPANDED)
+        attr(el, 'aria-expanded', f & (EXPANDED | SHUT), String(!(f & SHUT)))
         el.type = f & SENDS ? 'submit' : 'button'
         break
       case SPOILER: attr(el, 'data-shown', f & SHOWN); break
@@ -450,7 +456,7 @@ export async function start(root, wasm, { carry = {}, begin = {}, machine } = {}
 
   // Lists and groups are one stop of the Tab key; the arrow keys walk inside.
   const GROUPS = '[role=radiogroup],[role=tablist]'
-  const entries = nav => [...nav.querySelectorAll('button,a[href]')].filter(b => !b.previousElementSibling?.matches?.('button,a[href]') && usable(b))
+  const entries = nav => [...nav.querySelectorAll('button,a[href]')].filter(b => (b.closest('li')?.querySelector('button,a[href]') ?? b) === b && !b.previousElementSibling?.matches?.('button,a[href]') && usable(b))
   function stops() {
     for (const g of root.querySelectorAll(GROUPS)) {
       const all = [...g.querySelectorAll('button')], on = all.find(b => b.ariaChecked === 'true' || b.ariaSelected === 'true') ?? all[0]
@@ -459,6 +465,17 @@ export async function start(root, wasm, { carry = {}, begin = {}, machine } = {}
     for (const nav of root.querySelectorAll('nav')) {
       const all = [...nav.querySelectorAll('button,a[href]')], on = all.find(b => b === document.activeElement) ?? all.find(b => b.ariaCurrent) ?? entries(nav)[0]
       for (const b of all) b.tabIndex = b === on ? 0 : -1
+    }
+    // Only a part of a long list is here. What a screen reader counts is the whole one.
+    for (const f of feeds()) {
+      const [before, after] = f._more ?? [0, 0], size = f._flags & ENDLESS ? -1 : before + f.childElementCount + after
+      let at = before
+      for (const row of f.children) {
+        at += 1
+        const a = row.matches('article') ? row : row.querySelector('article')
+        if (a?.ariaPosInSet !== String(at)) a?.setAttribute('aria-posinset', at)
+        if (a?.ariaSetSize !== String(size)) a?.setAttribute('aria-setsize', size)
+      }
     }
   }
 
@@ -483,12 +500,21 @@ export async function start(root, wasm, { carry = {}, begin = {}, machine } = {}
   // ---- the feeds ---------------------------------------------------------------------------
   // `_stay` marks a feed that is scrolled to its end.
   const NEAR = 800
+  // A request without an answer after this time gets none.
+  const PATIENCE = 30000
+  const IDLE_WITHIN = 5000
   const feeds = () => [...root.querySelectorAll('[role=feed]')]
   const atEnd = el => el.scrollHeight - el.scrollTop - el.clientHeight < 40
   const sticky = el => el._flags & STICKY
   const away = el => { if (sticky(el)) el.parentNode?.toggleAttribute('data-away', !el._stay) }
+  // The browser tells of a scroll only with the next frame. Who left the end since then stays there.
+  function follows(f) {
+    if (f.scrollTop < f._at - 1 && f.scrollHeight >= f._tall && !atEnd(f)) return scrolled(f)
+    f.scrollTop = f.scrollHeight
+    f._at = f.scrollTop; f._tall = f.scrollHeight
+  }
   // A font that arrives late or a wider window changes the height of rows without any patch.
-  const rows = new ResizeObserver(() => { for (const f of feeds()) if (f._stay) f.scrollTop = f.scrollHeight })
+  const rows = new ResizeObserver(() => { for (const f of feeds()) if (f._stay) follows(f) })
 
   function scrolled(el) {
     el._stay = sticky(el) && atEnd(el) && !el._more?.[1]
@@ -531,7 +557,7 @@ export async function start(root, wasm, { carry = {}, begin = {}, machine } = {}
   }
   function hold(el, held) {
     for (const row of el.children) if (!row._seen) { row._seen = true; rows.observe(row) }
-    if (el._stay) el.scrollTop = el.scrollHeight
+    if (el._stay) follows(el)
     else for (const [row, top] of held ?? []) if (row.isConnected) { el.scrollTop += row.getBoundingClientRect().top - top; break }
   }
 
@@ -565,14 +591,16 @@ export async function start(root, wasm, { carry = {}, begin = {}, machine } = {}
     sight()
   }
   const here = () => location.pathname + location.search + location.hash
-  const tell = message => turn(() => { const [p, n] = put(JSON.stringify(message)); return x.app_input(handle, Date.now(), p, n) })
+  const tell = message => turn(() => { const [p, n] = put(JSON.stringify(message)); const len = x.app_input(handle, Date.now(), p, n) >>> 0; if (len !== UNKNOWN) return len; console.error('no such input', Object.keys(message)[0]); return 0 })
   const act = (el, event, s = '') => turn(() => { const [p, n] = put(s); return el._id && nodes[el._id] === el ? x.app_act(handle, Date.now(), el._id, event, p, n) : 0 })
   // After a trap the module's memory is not to be trusted any more.
   function stop(error) {
     if (dead) return
     dead = true
     console.error(error)
-    if (globalThis.broken) broken(true, theCall.runs() && theCall.unguard); else location.reload()
+    const card = () => { if (globalThis.broken) broken(true, theCall.runs() && theCall.unguard); else location.reload() }
+    // A new client knows nothing of a call that runs. One that breaks at once would break again.
+    if (theCall.runs() || Date.now() - born < 5000) card(); else revive().catch(why => { console.error(why); card() })
   }
 
   const canvas = canvases({ root, act })
@@ -605,11 +633,15 @@ export async function start(root, wasm, { carry = {}, begin = {}, machine } = {}
     Say({ text }) { if (socket?.readyState === 1) socket.send(text) },
     Hang: hang,
     async Http({ tag, method, path, body }) {
-      let status = 0, answer = ''
+      let status = 0, answer = '', begun = false
       try {
-        const r = await fetch(path, { method, body: body || undefined, headers: body ? { 'content-type': 'application/json' } : {} })
+        const r = await fetch(path, { method, body: body || undefined, headers: body ? { 'content-type': 'application/json' } : {}, signal: AbortSignal.timeout(PATIENCE) })
+        begun = true
         answer = await r.text(); status = r.status
-      } catch {}
+      } catch (e) {
+        // A browser says no more than this, for a bad certificate too.
+        tell({ Lost: { why: e.name === 'TimeoutError' ? 'Late' : begun ? 'Cut' : 'Unreached' } })
+      }
       tell({ Http: { tag, status, body: answer } })
     },
     After({ tag, ms }) {
@@ -621,10 +653,10 @@ export async function start(root, wasm, { carry = {}, begin = {}, machine } = {}
       const r = new XMLHttpRequest(), f = files.get(file)
       sending.set(file, r)
       const done = status => { sending.delete(file); tell({ Http: { tag, status, body: status ? r.responseText : '' } }) }
-      let said = 0
-      r.upload.onprogress = e => { if (e.timeStamp - said > 200) { said = e.timeStamp; tell({ Progress: { tag, sent: e.loaded } }) } }
+      let said = 0, begun = false
+      r.upload.onprogress = e => { begun = true; if (e.timeStamp - said > 200) { said = e.timeStamp; tell({ Progress: { tag, sent: e.loaded } }) } }
       r.onload = () => done(r.status)
-      r.onerror = () => done(0)
+      r.onerror = () => { tell({ Lost: { why: begun ? 'Cut' : 'Unreached' } }); done(0) }
       r.open('POST', path)
       r.setRequestHeader('content-type', f.type || 'application/octet-stream')
       r.send(f)
@@ -648,13 +680,16 @@ export async function start(root, wasm, { carry = {}, begin = {}, machine } = {}
       try { body = (await new EyeDropper().open()).sRGBHex; status = 200 } catch {}
       tell({ Http: { tag, status, body } })
     },
-    Save({ key, value }) { try { shelf(key).setItem(`g.${key}`, value) } catch {} },
+    Save({ key, value }) { try { value ? shelf(key).setItem(`g.${key}`, value) : shelf(key).removeItem(`g.${key}`) } catch {} },
     async Copy({ text }) {
+      let ok = true
       try { await navigator.clipboard.writeText(text) } catch {
-        // Without HTTPS there is no clipboard object.
-        const t = Object.assign(document.createElement('textarea'), { value: text })
-        document.body.append(t); t.select(); document.execCommand('copy'); t.remove()
+        // Without HTTPS there is no clipboard object. What lies over the page must hold the field, or it
+        // could not be selected.
+        const t = Object.assign(document.createElement('textarea'), { value: text }), was = document.activeElement
+        ;(was?.closest('dialog') ?? document.body).append(t); t.select(); ok = document.execCommand('copy'); t.remove(); was?.focus()
       }
+      tell({ Copied: { ok } })
     },
     async CopyPicture({ tag, path }) {
       let status = 0
@@ -689,8 +724,8 @@ export async function start(root, wasm, { carry = {}, begin = {}, machine } = {}
     Title({ text }) { document.title = text },
     Look({ dress, language }) { wear(dress, language) },
     async Undrawn({ tag, emoji }) { const none = await undrawn(emoji); tell({ Http: { tag, status: none === null ? 0 : 200, body: none ?? '' } }) },
-    Newest() { for (const f of feeds()) if (sticky(f)) { f._stay = true; f.scrollTop = f.scrollHeight; away(f) } },
-    Focus({ node }) { const el = nodes[node]; if (usable(el)) { el.focus(); el.scrollIntoView({ block: 'nearest' }) } },
+    Newest() { for (const f of feeds()) if (sticky(f)) { f._stay = true; f._at = 0; follows(f); away(f) } },
+    Focus({ node }) { const el = nodes[node]; if (usable(el)) { if (!el.matches(FOCUSABLE)) el.tabIndex = -1; el.focus(); el.scrollIntoView({ block: 'nearest' }) } },
     Choose({ node }) { nodes[node]?._input?.click() },
     async Shrink({ tag, file, side, quality }) {
       try {
@@ -714,11 +749,13 @@ export async function start(root, wasm, { carry = {}, begin = {}, machine } = {}
       if (goal) { goal.tabIndex = goal.tabIndex < 0 ? -1 : 0; goal.focus({ preventScroll: true }) }
       el.classList.remove('seen'); void el.offsetWidth; el.classList.add('seen')
     },
+    Watch({ keys }) { theHands.watch(keys) },
     Announce({ text, now }) {
-      const el = document.getElementById(now ? 'say-now' : 'say')
-      if (!el) return
-      // The same words again are only spoken when the text changes.
-      el.textContent = el.textContent === text ? `${text}\u00a0` : text
+      const line = document.createElement('p')
+      line.textContent = text
+      // A line of its own each time, so that two in a row are both spoken.
+      document.getElementById(now ? 'say-now' : 'say')?.append(line)
+      setTimeout(() => line.remove(), 10_000)
     },
     // Each step knows where it came from, so that closing something and going back are the same step.
     Go({ path, replace }) { if (path !== here()) replace ? history.replaceState(history.state, '', path) : history.pushState({ from: here() }, '', path) },
@@ -820,11 +857,13 @@ export async function start(root, wasm, { carry = {}, begin = {}, machine } = {}
   })
 
   // Menus of a message. The browser's own menu stays for selected text, links and fields.
+  const LISTS = 'nav,.bar,.head,.lists,.lists-phone,.people-list'
   let held = false, press = null, late = 0, tapped = { at: 0, x: 0, y: 0 }
   const context = (target, at) => {
     const el = wants(target, CONTEXT)
     if (!el) return false
-    opener = el; point = at; pressed = false
+    // A row takes no focus itself. It goes back to the entry in it that had it.
+    opener = !at && el.contains(document.activeElement) ? document.activeElement : el; point = at; pressed = false
     act(el, CONTEXT)
     return true
   }
@@ -853,7 +892,7 @@ export async function start(root, wasm, { carry = {}, begin = {}, machine } = {}
   const EDGE = 24, TRAVEL = 60, FOLLOWS = 96
   let swipe = null
   const slides = (el, row) => {
-    for (; el && el !== row; el = el.parentElement) if (el.matches('audio,video,input,textarea,[role=slider],dialog') || /auto|scroll/.test(getComputedStyle(el).overflowX)) return true
+    for (; el && el !== row; el = el.parentElement) if (el.matches('audio,video,input,textarea,[role=slider],dialog') || el.scrollWidth > el.clientWidth + 1 && /auto|scroll/.test(getComputedStyle(el).overflowX)) return true
     return false
   }
   const goBack = () => {
@@ -896,13 +935,16 @@ export async function start(root, wasm, { carry = {}, begin = {}, machine } = {}
   addEventListener('click', e => { if (Date.now() - late < 400) { e.preventDefault(); e.stopPropagation() } }, true)
   root.addEventListener('contextmenu', e => {
     if (late && Date.now() - late < 1000) { e.preventDefault(); return }
-    if (e.target.closest('a,input,textarea') || !getSelection().isCollapsed || !wants(e.target, CONTEXT)) return
+    const finger = e.pointerType === 'touch'
+    // On bars and lists a finger that stays means our menu or none, also on a link.
+    if (finger && !e.target.closest('input,textarea') && e.target.closest(LISTS)) { e.preventDefault(); if (!wants(e.target, CONTEXT)) return }
+    else if (e.target.closest('a,input,textarea') || !getSelection().isCollapsed || !wants(e.target, CONTEXT)) return
     e.preventDefault()
-    if (e.pointerType === 'touch') { clearTimeout(press?.timer); press = null }
-    const keyboard = e.button !== 2 && e.pointerType !== 'touch', at = keyboard || e.pointerType === 'touch' ? null : [e.clientX, e.clientY]
+    if (finger) { clearTimeout(press?.timer); press = null }
+    const keyboard = e.button !== 2 && !finger, at = keyboard || finger ? null : [e.clientX, e.clientY]
     // The button is still down here, and its release would press the item under it.
-    if (held && !keyboard && e.pointerType !== 'touch') addEventListener('pointerup', () => setTimeout(() => context(e.target, at)), { once: true })
-    else { context(e.target, at); if (e.pointerType === 'touch') late = Date.now() }
+    if (held && !keyboard && !finger) addEventListener('pointerup', () => setTimeout(() => context(e.target, at)), { once: true })
+    else { context(e.target, at); if (finger) late = Date.now() }
   })
 
   root.addEventListener('cancel', e => { if (e.target.matches('dialog')) { e.preventDefault(); act(e.target, DISMISS) } }, true)
@@ -920,7 +962,7 @@ export async function start(root, wasm, { carry = {}, begin = {}, machine } = {}
     // A German one has Y where others have Z, and only what it writes tells.
     const key = e.metaKey && e.altKey && /^Key[A-Z]$/.test(e.code) && !/^[a-z]$/i.test(e.key) ? e.key === '\u00a5' ? 'y' : e.code[3].toLowerCase() : e.key.length === 1 ? e.key.toLowerCase() : e.key
     let used = false
-    turn(() => { const [p, n] = put(JSON.stringify({ key, ctrl: e.ctrlKey, meta: e.metaKey, alt: e.altKey, shift: e.shiftKey, repeat: e.repeat, typing: writes(e.target) })); const len = x.app_key(handle, Date.now(), p, n); used = len > 0; return len })
+    turn(() => { const [p, n] = put(JSON.stringify({ key, code: e.code, ctrl: e.ctrlKey, meta: e.metaKey, alt: e.altKey, shift: e.shiftKey, repeat: e.repeat, typing: writes(e.target) })); const len = x.app_key(handle, Date.now(), p, n); used = len > 0; return len })
     return used
   }
   let caps = false
@@ -990,6 +1032,8 @@ export async function start(root, wasm, { carry = {}, begin = {}, machine } = {}
       el.value = Math.max(least, Math.min(most, Number(el.value) + by * (leap || step)))
       fill(el)
       act(el, INPUT, el.value)
+      // The browser says `change` only for a step of its own.
+      use(el, SETTLE, el.value)
       return true
     }
     if (el._kind === GRIP) {
@@ -1035,6 +1079,8 @@ export async function start(root, wasm, { carry = {}, begin = {}, machine } = {}
     const list = feed ?? nav
     if (!list || e.shiftKey && e.key !== 'F10') return false
     if (e.key === 'F10' && e.shiftKey || e.key === 'ContextMenu') return context(el, null)
+    // An entry that holds others opens to the right and shuts to the left.
+    if (nav && (e.key === 'ArrowRight' || e.key === 'ArrowLeft') && el.ariaExpanded === String(e.key === 'ArrowLeft') && !el.getAttribute('aria-haspopup')) { el.click(); return true }
     // Beside an entry stand its own buttons.
     const row = el.closest('li,article') ?? el.parentElement
     if ((e.key === 'ArrowRight' || e.key === 'ArrowLeft') && el !== list) {
@@ -1067,7 +1113,7 @@ export async function start(root, wasm, { carry = {}, begin = {}, machine } = {}
   addEventListener('resize', () => { if (innerWidth !== width) { width = innerWidth; sized() } })
   for (const m of Object.values(asks)) m.addEventListener('change', sized)
   addEventListener('popstate', () => tell({ Went: { path: here() } }))
-  addEventListener('storage', e => { if (e.key?.startsWith('g.') && e.newValue !== null) tell({ Kept: { key: e.key.slice(2), value: e.newValue } }) })
+  addEventListener('storage', e => { if (e.key?.startsWith('g.')) tell({ Kept: { key: e.key.slice(2), value: e.newValue ?? '' } }) })
   addEventListener('offline', () => tell({ Network: { up: false } }))
   addEventListener('online', () => tell({ Network: { up: true } }))
   addEventListener('focus', sight)
@@ -1075,46 +1121,71 @@ export async function start(root, wasm, { carry = {}, begin = {}, machine } = {}
   document.addEventListener('visibilitychange', () => { sight(); if (!document.hidden) tell({ Network: { up: navigator.onLine } }) })
 
   // ---- start -------------------------------------------------------------------------------
-  const saved = []
   try {
-    for (const [key, value] of Object.entries(localStorage)) if (key.startsWith('g.')) saved.push({ key: key.slice(2), value })
     // A tab that was duplicated has a copy, while the page that wrote it is still open.
     const gone = sessionStorage.getItem('gone')
     sessionStorage.removeItem('gone')
-    for (const [key, value] of Object.entries(sessionStorage)) if (key.startsWith('g.')) gone ? saved.push({ key: key.slice(2), value }) : sessionStorage.removeItem(key)
+    if (!gone) for (const key of Object.keys(sessionStorage)) if (key.startsWith('g.')) sessionStorage.removeItem(key)
     addEventListener('pagehide', () => sessionStorage.setItem('gone', 'yes'))
     // Back and forward can bring a page to life again.
     addEventListener('pageshow', e => { if (e.persisted) sessionStorage.removeItem('gone') })
   } catch {}
-  const [p, n] = put(JSON.stringify({
-    // As far as a number goes in JSON.
-    seed: Number(crypto.getRandomValues(new BigUint64Array(1))[0] >> 11n),
-    now_ms: Date.now(),
-    zone_min: -new Date().getTimezoneOffset(),
-    width: wide(),
-    ...wishes(),
-    language: navigator.languages.find(l => /^(de|en)/i.test(l)) ?? navigator.language,
-    saved,
-    path: here(),
-    home: location.origin,
-    system,
-    browser: true,
-    passkeys: !!globalThis.PublicKeyCredential,
-    scans: scans(),
-    dropper: 'EyeDropper' in window, bright: matchMedia('(dynamic-range: high)').matches && CSS.supports('dynamic-range-limit', 'standard'),
-    screens: !!navigator.mediaDevices?.getDisplayMedia,
-    may: theNotices.may(),
-    ...begin,
-  }))
-  hands({ root, act, wants, context: (target, at) => context(target, at), opened: () => !!root.querySelector(LAYERS) })
-  const handle = x.app_begin(p, n)
-  if (!handle) throw Error('the client did not start')
-  turn(() => 2)
+  function saved() {
+    const all = []
+    try { for (const shelf of [localStorage, sessionStorage]) for (const [key, value] of Object.entries(shelf)) if (key.startsWith('g.')) all.push({ key: key.slice(2), value }) } catch {}
+    return all
+  }
+  function birth(crashed) {
+    const [p, n] = put(JSON.stringify({
+      // As far as a number goes in JSON.
+      seed: Number(crypto.getRandomValues(new BigUint64Array(1))[0] >> 11n),
+      now_ms: Date.now(),
+      zone_min: -new Date().getTimezoneOffset(),
+      width: wide(),
+      ...wishes(),
+      language: navigator.languages.find(l => /^(de|en)/i.test(l)) ?? navigator.language,
+      saved: saved(),
+      path: here(),
+      home: location.origin,
+      system,
+      browser: true,
+      passkeys: !!globalThis.PublicKeyCredential,
+      scans: scans(),
+      dropper: 'EyeDropper' in window, bright: matchMedia('(dynamic-range: high)').matches && CSS.supports('dynamic-range-limit', 'standard'),
+      screens: !!navigator.mediaDevices?.getDisplayMedia,
+      may: theNotices.may(),
+      crashed,
+      ...begin,
+    }))
+    handle = x.app_begin(p, n)
+    if (!handle) throw Error('the client did not start')
+    born = Date.now()
+    dead = false
+    turn(() => 2)
+    if (!navigator.onLine) tell({ Network: { up: false } })
+    theNotices.front(!document.hidden && document.hasFocus())
+  }
+  /** A new client in the same page. It shows an error where the old one broke, and everything else. */
+  async function revive() {
+    hang()
+    for (const timer of timers.values()) clearTimeout(timer)
+    timers.clear()
+    queue.length = pad = room = 0
+    x = await awake()
+    nodes.length = 2
+    opener = null
+    root.replaceChildren()
+    theHands.watch([])
+    birth(true)
+    again?.(tell)
+  }
+  const theHands = hands({ root, act, wants, slides, tell, context: (target, at) => context(target, at), opened: () => !!root.querySelector(LAYERS) })
+  birth(false)
   document.getElementById('splash')?.remove()
-  if (!navigator.onLine) tell({ Network: { up: false } })
-  theNotices.front(!document.hidden && document.hasFocus())
+  // The server may have another version by the time somebody joins a call.
+  if (globalThis.requestIdleCallback) requestIdleCallback(theCall.prepare, { timeout: IDLE_WITHIN }); else setTimeout(theCall.prepare, IDLE_WITHIN / 2)
   return {
-    tell, act, nodes, memory: x.memory,
+    tell, act, nodes, get memory() { return x.memory },
     /** For modules with more exports than the client: read a text, or write one and paint. */
     read: name => text.decode(take((p, n) => x[name](handle, p, n))),
     write: (name, s) => turn(() => { const [p, n] = put(s); return x[name](handle, p, n) }),

@@ -1,0 +1,210 @@
+/// The keys of the call: assigning them, and what they do while a call runs.
+namespace app.calls
+
+const RECORDER: str = "record-key"
+
+@derive(Eq, Show)
+pub enum KeyMsg {
+    /// The next key is for this action.
+    Record(app.base.CallAct)
+    Stop
+    /// A key as JSON, while one is recorded.
+    Pressed { key: str }
+    Clear(app.base.CallAct)
+    /// The answer to the question whether the key should leave the other action.
+    Move
+    Stay
+    /// The key of an action, while a call runs.
+    Does(app.base.CallAct)
+}
+
+/// Another action has the key already.
+@derive(Eq, Show)
+pub struct Moving { act: app.base.CallAct, from: app.base.CallAct, key: app.base.Key }
+
+/// What the person and the hosts know about the keys.
+pub struct Keys {
+    /// Why the last key was not taken.
+    refused: Option<(app.base.CallAct, str)> = .None
+    moving: Option<Moving> = .None
+    /// What the browser watches, and what the desktop was asked for.
+    watched: Vec<str> = []
+    asked: Vec<app.base.Hotkey> = []
+    bound: Vec<app.base.Bound> = []
+}
+
+/// What browsers keep for themselves. `Mod` is ⌘ on a Mac and Ctrl elsewhere.
+const BROWSERS: [str; 17] = [
+    "Mod+KeyW", "Mod+KeyT", "Mod+KeyN", "Shift+Mod+KeyW", "Shift+Mod+KeyT", "Shift+Mod+KeyN", "Mod+KeyQ", "Mod+KeyR", "Mod+Tab", "Shift+Mod+Tab"
+    "Ctrl+Tab", "Ctrl+Shift+Tab", "Mod+PageUp", "Mod+PageDown", "F5", "F11", "Alt+F4"
+]
+
+/// Why this key cannot be the one of `act`.
+fn refusal(c: app.base.Core, act: app.base.CallAct, k: app.base.Key) -> Option<str> {
+    let own: Vec<str> = ["Escape", "Enter", "NumpadEnter", "Backspace"]
+    if own.contains(k.code) { return .Some(c.t(lang.callkeys.FIXED)) }
+    // On a Mac, Option writes characters unless ⌘ is held too.
+    let writes = c.mac() && k.alt && !k.meta && k.types() && (k.key == "Dead" || k.key.len() > 1 && k.key.byte(0) >= 128)
+    if k.code == "AltGraph" || writes { return .Some(c.t(lang.callkeys.ALT_GR)) }
+    if !(act is .Talk) {
+        if k.is_mod() { return .Some(c.t(lang.callkeys.ALONE)) }
+        if k.types() && !(k.ctrl || k.alt || k.meta) { return .Some(c.t(lang.callkeys.TYPES)) }
+    }
+    if !k.is_mod() && c.use_of(k.plain()) is .Some(what) { return .Some(lang.callkeys.ours(c.language, c.t(what))) }
+    let combo = k.combo()
+    for x in BROWSERS {
+        // `Key.combo` has Shift before ⌘ and after Ctrl.
+        let here = if c.mac() { x.replace("Mod", "Meta") } else { x.replace("Shift+Mod", "Ctrl+Shift").replace("Mod", "Ctrl") }
+        if here == combo { return .Some(c.t(lang.callkeys.BROWSER)) }
+    }
+    .None
+}
+
+fn on_key(mut s: State, m: KeyMsg, mut c: app.base.Core) {
+    match m {
+        .Record(act) => {
+            s.keys.refused = .None
+            c.calls.records = .Some(act)
+            c.focus(RECORDER)
+        }
+        .Stop => c.calls.records = .None
+        .Pressed { key } => {
+            let .Some(act) = std.mem.replace(mut c.calls.records, .None) else { return }
+            let .Ok(k) = try std.json.decode<app.base.Key>(key) else { return }
+            if k.code == "Escape" { return }
+            if refusal(c, act, k) is .Some(why) {
+                s.keys.refused = .Some((act, why.clone()))
+                return
+            }
+            let new = k.plain()
+            for x in app.base.CALL_ACTS {
+                if x != act && c.bind(x) is .Some(old) && old.combo() == new.combo() {
+                    s.keys.moving = .Some(Moving { act, from: x, key: move new })
+                    return
+                }
+            }
+            bind(act, .Some(move new), mut c)
+        }
+        .Clear(act) => {
+            s.keys.refused = .None
+            bind(act, .None, mut c)
+        }
+        .Move => {
+            let .Some(x) = std.mem.replace(mut s.keys.moving, .None) else { return }
+            bind(x.from, .None, mut c)
+            bind(x.act, .Some(x.key.clone()), mut c)
+        }
+        .Stay => s.keys.moving = .None
+        .Does(act) => does(mut s, act, mut c)
+    }
+}
+
+const STORED: str = "call-keys"
+
+fn bind(act: app.base.CallAct, move key: Option<app.base.Key>, mut c: app.base.Core) {
+    c.calls.binds.retain { b => b.act != act }
+    c.calls.binds.push(app.base.Bind { act, key: move key })
+    c.save(STORED, std.json.encode(c.calls.binds))
+    c.done(STORED)
+}
+
+fn remember_keys(mut c: app.base.Core) { if c.kept(STORED) is .Some(text) && (try std.json.decode<Vec<app.base.Bind>>(text)) is .Ok(x) { c.calls.binds = x.clone() } }
+
+fn does(mut s: State, act: app.base.CallAct, mut c: app.base.Core) {
+    if c.calls.place() is .None { return }
+    match act {
+        // It is held, and not pressed: `talk`.
+        .Talk => {}
+        .Mute => update(mut s, .Mute, mut c)
+        .Deafen => update(mut s, .Deafen, mut c)
+        .Camera => update(mut s, .Scene(.Camera), mut c)
+        .Live => update(mut s, .Scene(if c.calls.pictures.live.is_on() { .LiveEnd } else { .Live }), mut c)
+        .Leave => update(mut s, .Leave, mut c)
+        .Mode => {
+            let by_key = !c.calls.setup.settings.by_key
+            update(mut s, .Set(.ByKey(by_key)), mut c)
+            c.say(c.t(if by_key { lang.sound.BY_KEY } else { lang.sound.BY_VOICE }))
+        }
+    }
+}
+
+/// The host saw one of our keys go down or up.
+fn held(mut s: State, combo: str, down: bool, mut c: app.base.Core) {
+    for act in app.base.CALL_ACTS { if c.bind(act) is .Some(k) && k.combo() == combo { pressed(mut s, act, down, mut c) } }
+}
+
+fn pressed(mut s: State, act: app.base.CallAct, down: bool, mut c: app.base.Core) { if act is .Talk { talk(down, mut c) } else if down { does(mut s, act, mut c) } }
+
+/// The desktop holds this key for us, also while the window is in front.
+fn is_everywhere(s: State, act: app.base.CallAct) -> Option<str> {
+    for b in s.keys.bound { if b.act == act.sign() && b.wrong.is_none() && s.keys.asked.any({ a => a.act == b.act }) { return .Some(b.shown.clone()) } }
+    .None
+}
+
+pub fn shortcuts(s: State, c: app.base.Core) -> Vec<app.base.Short<Msg>> {
+    let out: Vec<app.base.Short<Msg>> = []
+    if c.calls.place() is .None { return out }
+    for act in app.base.CALL_ACTS {
+        if act is .Talk || is_everywhere(s, act).is_some() { continue }
+        if c.bind(act) is .Some(k) && !k.code.starts_with("Mouse") { out.push(app.base.Short<Msg> { key: k.clone(), what: c.t(act.text()), msg: .Key(.Does(act)) }) }
+    }
+    out
+}
+
+/// Tells the host which keys it has to watch while a call runs.
+fn watch_keys(mut s: State, mut c: app.base.Core) {
+    let on = c.calls.here.is_some() && c.calls.records.is_none()
+    if c.desk.is_some() {
+        let want: Vec<app.base.Hotkey> = []
+        // The usual combinations stay in the window: other programs have them too.
+        if on { for act in app.base.CALL_ACTS { if c.has_bound(act) && c.bind(act) is .Some(k) { want.push(app.base.Hotkey { act: act.sign(), keys: k.combo(), label: c.t(act.text()) }) } } }
+        if want == s.keys.asked { return }
+        s.keys.asked = want.clone()
+        c.fx.push(.Desk(.Hotkeys(move want)))
+        return
+    }
+    let want: Vec<str> = []
+    if on { for act in app.base.CALL_ACTS { if c.bind(act) is .Some(k) && (act is .Talk || k.code.starts_with("Mouse")) { want.push(k.combo()) } } }
+    if want == s.keys.watched { return }
+    s.keys.watched = want.clone()
+    c.fx.push(.Watch { keys: move want })
+}
+
+/// The group on the page of all keys.
+pub fn draw_keys(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
+    kit.group(mut b, kit.Group { title: c.t(lang.callkeys.TITLE), text: c.t(if c.desk.is_some() { lang.callkeys.WHERE_PROGRAM } else { lang.callkeys.WHERE }), here: true, saved: c.is_done(STORED), mark: "call" }) { mut b =>
+        for act in app.base.CALL_ACTS { key_row(s, c, act, mut b) }
+    }
+}
+
+fn key_row(s: State, c: app.base.Core, act: app.base.CallAct, mut b: view.Build<Msg>) {
+    let key = c.bind(act)
+    let records = c.calls.records == .Some(act)
+    b.enter(view.Node { kind: .Row, look: "call-bind", key: act_key(act) })
+    b.words(.Para, "grow", c.t(act.text()))
+    if records {
+        let ears: Vec<view.On> = [b.on(.Key, Msg.Key(.Pressed { key: "" })), b.on(.Press, Msg.Key(.Stop)), b.on(.Cancel, Msg.Key(.Stop))]
+        kit.button_on(mut b, kit.Button { label: c.t(lang.callkeys.PRESS), tone: .Main, small: true, mark: RECORDER.clone(), key: 1 }, ears)
+    } else {
+        b.words(.Para, if key.is_some() { "call-key-name" } else { "call-key-none" }, if key is .Some(k) { c.key_name(k) } else { c.t(lang.callkeys.NONE) })
+        kit.button(mut b, kit.Button { label: lang.callkeys.of(c.language, lang.callkeys.ASSIGN, act.text()), word: c.t(lang.callkeys.ASSIGN), small: true, key: 2 }, Msg.Key(.Record(act)))
+        if key.is_some() { kit.button(mut b, kit.Button { label: lang.callkeys.of(c.language, lang.callkeys.CLEAR, act.text()), word: c.t(lang.callkeys.CLEAR), tone: .Bare, small: true, key: 3 }, Msg.Key(.Clear(act))) }
+    }
+    b.leave()
+    if s.keys.refused is .Some((what, why)) && what == act { b.words(.Alert, "field-error", why) }
+    if is_everywhere(s, act) is .Some(shown) && !shown.is_empty() { b.words(.Para, "dialog-text", lang.callkeys.everywhere(c.language, shown)) }
+    for x in s.keys.bound {
+        if x.act == act.sign() && x.wrong is .Some(why) { b.words(.Status, "dialog-text", c.t(match why { .Taken => lang.callkeys.TAKEN, .Unsupported => lang.callkeys.UNSUPPORTED, .Refused => lang.callkeys.REFUSED })) }
+    }
+}
+
+fn act_key(act: app.base.CallAct) -> u64 { view.key_of(act.sign()) }
+
+fn ask_move(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
+    let .Some(x) = s.keys.moving else { return }
+    let phone = c.shape is .Phone
+    kit.dialog(mut b, phone, c.t(lang.callkeys.MOVE_TITLE), Msg.Key(.Stay)) { mut b =>
+        b.words(.Para, "dialog-text", lang.callkeys.move_text(c.language, c.key_name(x.key), c.t(x.from.text())))
+        kit.dialog_end(mut b, phone, c.t(lang.CANCEL), Msg.Key(.Stay), kit.Button { label: c.t(lang.callkeys.MOVE), tone: .Main, flags: view.AUTOFOCUS }, Msg.Key(.Move))
+    }
+}

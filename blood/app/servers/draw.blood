@@ -40,6 +40,13 @@ pub fn draw_rail(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
     }
 }
 
+/// The tile of a server beside a title.
+pub fn small_tile(c: app.base.Core, x: model.Server, mut b: view.Build<Msg>) {
+    b.enter(view.Node { kind: .Col, look: "tile-small", w: 28, h: 28, flags: view.QUIET })
+    b.run(letters(x.name))
+    b.leave()
+}
+
 fn menu_key(n: i64) -> u64 { view.mix(n.to_u64(), 21) | 1 }
 
 /// The menu of a server or a channel, opened on its entry in the list.

@@ -21,7 +21,7 @@ pub fn draw_section(s: State, c: app.base.Core, key: str, mut b: view.Build<Msg>
 
 fn draw_audio(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
     let v = c.calls.setup.settings
-    kit.group(mut b, kit.Group { title: c.t(lang.sound.INPUT), here: true, saved: c.is_done(INPUT) }) { mut b =>
+    kit.group(mut b, kit.Group { title: c.t(lang.sound.INPUT), here: true, saved: c.is_done(INPUT), mark: "input" }) { mut b =>
         device(c, .Microphone, false, mut b)
         gain(c, mut b)
         input_mode(c, mut b)
@@ -30,7 +30,7 @@ fn draw_audio(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
         } else { gate_of(s, c, mut b) }
         kit.button(mut b, kit.Button { label: c.t(lang.sound.TEST), icon: "mic" }, .Set(.Test { on: true }))
     }
-    kit.group(mut b, kit.Group { title: c.t(lang.sound.FILTER), here: true, saved: c.is_done(FILTERS) }) { mut b =>
+    kit.group(mut b, kit.Group { title: c.t(lang.sound.FILTER), here: true, saved: c.is_done(FILTERS), mark: "voice-processing" }) { mut b =>
         filters(c, true, mut b)
         if v.filter is .System { kit.switch(mut b, kit.Switch { label: c.t(lang.sound.REDUCE), on: v.system_filter }, .Set(.Turn(.SystemFilter))) }
         kit.switch(mut b, kit.Switch { label: c.t(lang.sound.ECHO), hint: c.t(lang.sound.ECHO_HINT), on: v.echo }, .Set(.Turn(.Echo)))
@@ -38,7 +38,7 @@ fn draw_audio(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
         let music = v.filter is .Original
         kit.switch(mut b, kit.Switch { label: c.t(lang.sound.EVEN), hint: if music { c.t(lang.sound.EVEN_HINT) } else { "" }, on: v.even_out && !music, flags: if music { view.DISABLED } else { 0 } }, .Set(.Turn(.EvenOut)))
     }
-    kit.group(mut b, kit.Group { title: c.t(lang.sound.OUTPUT), here: true, saved: c.is_done(OUTPUT) }) { mut b =>
+    kit.group(mut b, kit.Group { title: c.t(lang.sound.OUTPUT), here: true, saved: c.is_done(OUTPUT), mark: "output" }) { mut b =>
         device(c, .Speaker, false, mut b)
         volumes(c, mut b)
         kit.switch(mut b, kit.Switch { label: c.t(lang.sound.DUCK), on: v.duck_db > 0 }, .Set(.Turn(.Duck)))

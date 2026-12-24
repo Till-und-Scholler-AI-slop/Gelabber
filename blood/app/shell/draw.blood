@@ -40,8 +40,11 @@ fn draw_in(s: State, mut b: view.Build<Msg>) {
     let beside = c.side.is_some() && c.shut_out() is .None
     let over = beside && c.shape is .Narrow
     b.el(.Row, "app") { mut b =>
+        // A browser shows it once it has the focus (host/web/site/base.css). In the program F6 does it.
+        if c.web.is_some() { kit.button(mut b, kit.Button { label: c.t(lang.landing.SKIP), look: "skip", key: 4 }, Msg.Skip) }
         if c.shape is .Phone {
-            b.el(.Col, "frame") { mut b =>
+            let slide = b.on(.SwipeEdge, Msg.Slide { by: "" })
+            b.node(view.Node { kind: .Col, look: "frame", on: [slide] }) { mut b =>
                 match c.level() { .Lists => lists(s, mut b), .Page => page(s, mut b), .Side => side(s, mut b) }
                 // The page of the call has its own controls.
                 if !(c.level() is .Page && c.room == c.calls.place()) { call_bar(s, mut b) }
@@ -114,15 +117,37 @@ fn lists(s: State, mut b: view.Build<Msg>) {
     b.leave()
 }
 
+const MAIN: str = "main"
+
 fn page(s: State, mut b: view.Build<Msg>) {
-    b.enter(view.Node { kind: .Main, look: "main-pane", key: 2 })
-    if s.core.place is .Settings { of, section } && s.core.shut_out() is .None { setting_page(s, of, section, mut b) } else { place_page(s, mut b) }
+    b.enter(view.Node { kind: .Main, look: "main-pane", key: 2, more: [.Mark { name: MAIN }] })
+    if s.core.crashed == .Some(s.core.place.clone()) { broken(s, mut b) } else if s.core.place is .Settings { of, section } && s.core.shut_out() is .None { setting_page(s, of, section, mut b) } else { place_page(s, mut b) }
     b.leave()
 }
 
 /// The arrow at the top left of a phone, and of the settings.
 fn back(c: app.base.Core, mut b: view.Build<Msg>) {
     kit.button(mut b, kit.Button { label: c.t(lang.BACK), tone: .Bare, icon: "back", words: false }, Msg.Up)
+}
+
+/// The arrow of a page on a phone. The lists under it are out of sight, so it counts what waits there.
+fn lists_button(c: app.base.Core, mut b: view.Build<Msg>) {
+    let all = c.total_badge()
+    if all.is_empty() {
+        back(c, mut b)
+        return
+    }
+    let up = b.on(.Press, Msg.Up)
+    b.enter(view.Node { kind: .Button, look: "lists-button", label: "${c.t(lang.BACK)}, ${lang.notify.badge(c.language, all.count, all.dot)}", on: [up] })
+    kit.icon(mut b, "back", 20)
+    if all.count > 0 { kit.badge(mut b, all.count.to_u64(), "") } else { kit.dot(mut b, true) }
+    b.leave()
+}
+
+/// The server that the open page belongs to. On a phone the column that marks it is out of sight.
+fn server_face(c: app.base.Core, mut b: view.Build<Msg>) {
+    let .Some(id) = c.place.server() else { return }
+    if c.server_at(id) is .Some(x) { b.part({ move x => Msg.Servers(move x) }) { mut b => app.servers.small_tile(c, x, mut b) } }
 }
 
 fn line(mut b: view.Build<Msg>) { b.leaf(view.Node { kind: .Col, look: "line-across", flags: view.QUIET }) }

@@ -56,7 +56,7 @@ fn settle_in(mut s: State, room: model.Id<model.Room>, mut c: app.base.Core) {
         c.fx.push(.Newest)
         return
     }
-    if !known && !c.histories.contains(room) { c.histories.insert(room, app.base.History {}) }
+    if !known && !c.histories.contains(room) { c.histories.insert(room, c.copy_of(room)) }
     ask_page(mut s, room, .Newest, move part, mut c)
 }
 
@@ -94,7 +94,7 @@ fn read(mut s: State, room: model.Id<model.Room>, side: Side, mut c: app.base.Co
         if !h.rows.is_empty() {
             match side { .Newest => {}, .Older => part = .Before(h.rows[0].message.id), .Newer => part = .After(h.rows[h.rows.len() - 1].message.id) }
         }
-    } else { c.histories.insert(room, app.base.History {}) }
+    } else { c.histories.insert(room, c.copy_of(room)) }
     ask_page(mut s, room, side, move part, mut c)
 }
 

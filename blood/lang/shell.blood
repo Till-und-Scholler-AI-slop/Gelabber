@@ -76,3 +76,5 @@ pub fn put_out(l: model.Language, name: str, banned: bool) -> str {
         .English => if banned { "You were banned from $name." } else { "You were removed from $name." }
     }
 }
+pub const BROKEN: lang.Text = lang.Text { de: "Diese Seite ist auf einen Fehler gestoßen.", en: "This page ran into an error." }
+pub const BROKEN_TEXT: lang.Text = lang.Text { de: "Der Rest von Gelabber läuft weiter. Lade neu, um die Seite wieder zu sehen.", en: "The rest of Gelabber keeps working. Reload to see the page again." }

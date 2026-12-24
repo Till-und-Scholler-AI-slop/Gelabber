@@ -106,7 +106,7 @@ test "VOX-091 a Live ends by its button and by the shortcut, without a question"
     p.press("Live beenden")
     assert !p.fake.calls[0].sitters[0].state.live && pictures(p).is_empty()
     p.press("Live gehen")
-    assert p.key(app.base.Key { key: "l", ctrl: true, shift: true })
+    assert p.key(app.base.Key { key: "l", code: "KeyL", ctrl: true, shift: true })
     assert live_orders(p) == [(true, true), (false, false), (true, true), (false, false)]
 }
 

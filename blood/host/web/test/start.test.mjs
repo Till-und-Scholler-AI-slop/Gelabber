@@ -114,6 +114,44 @@ everywhere(it => {
     assert.equal(await page.evaluate(() => sessionStorage.getItem('hung-up')), 'yes')
   })
 
+  it('a page that breaks shows an error in its place, and the lists beside it still lead everywhere', {}, async page => {
+    await page.addInitScript(() => {
+      const instantiate = WebAssembly.instantiate
+      WebAssembly.instantiate = async (...of) => {
+        const { exports } = await instantiate(...of)
+        return { exports: { ...exports, app_input: (...with_) => { if (globalThis.breaks) { breaks = false; throw new WebAssembly.RuntimeError('unreachable') } return exports.app_input(...with_) } } }
+      }
+    })
+    await enter(page)
+    await page.evaluate(() => new Promise(done => setTimeout(done, 5100)))
+    page.problems = []
+    await page.evaluate(() => { globalThis.breaks = true; dispatchEvent(new Event('online')) })
+    await page.getByText('Diese Seite ist auf einen Fehler gestoßen.').waitFor()
+    assert.equal(await card(page).count(), 0)
+    await control(page, 'pläne').click()
+    await control(page, 'Nachricht an #pläne').waitFor()
+    await page.goBack()
+    await page.getByRole('button', { name: 'Neu laden' }).click()
+    await control(page, 'Nachricht an #allgemein').waitFor()
+    page.problems = []
+  })
+
+  it('APP-016 the part for calls is there a few seconds after the start, and nothing happens when it cannot be loaded', {}, async page => {
+    const loaded = page.waitForResponse('**/calls/calls.wasm')
+    await enter(page)
+    await loaded
+    let asked = 0
+    await page.route('**/calls/calls.js', route => { asked++; return route.abort() })
+    await page.reload()
+    await control(page, 'Nachricht an #allgemein').waitFor()
+    await page.evaluate(() => { window.stays = true })
+    for (const end = Date.now() + 8000; !asked && Date.now() < end;) await page.waitForTimeout(50)
+    assert.ok(asked)
+    assert.ok(await page.evaluate(() => window.stays))
+    assert.equal(await card(page).count(), 0)
+    page.problems = []
+  })
+
   it('APP-250 a link that the system hands to the running app opens there, without loading the page again', {}, async page => {
     const manifest = JSON.parse(await readFile(`${OUT.pathname}/manifest.webmanifest`))
     assert.equal(manifest.handle_links, 'preferred')

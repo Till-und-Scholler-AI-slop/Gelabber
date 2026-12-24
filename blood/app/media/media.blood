@@ -312,8 +312,8 @@ fn State.uploaded(mut s: State, status: i64, body: str, mut c: app.base.Core) {
         s.sent = .Some((r.room, f.clone()))
         return
     }
-    let why: Option<model.Refusal> = if status == 0 { .None } else { (try std.json.decode<model.Refusal>(body)).ok() }
-    r.phase = .Failed(match why { .Some(x) => lang.refusal(c.language, x), .None => c.t(lang.files.UPLOAD_BROKE) })
+    let why = (try std.json.decode<model.Refusal>(body)).ok()
+    r.phase = .Failed(if status == 0 { c.why_lost() } else { match why { .Some(x) => lang.refusal(c.language, x), .None => c.t(lang.files.UPLOAD_BROKE) } })
     s.recording = .Some(move r)
 }
 

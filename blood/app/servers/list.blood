@@ -72,8 +72,7 @@ fn on_list(mut s: State, move m: ListMsg, mut c: app.base.Core) {
         .Link(id) => {
             let .Some(r) = c.room_at(id) else { return }
             let .Some(server) = r.server else { return }
-            c.fx.push(.Copy { text: "${c.public}${app.base.Place.Room { server, room: id }.path()}" })
-            c.say(c.t(lang.COPIED))
+            c.to_clipboard("${c.public}${app.base.Place.Room { server, room: id }.path()}")
         }
         .Settings(id) => {
             let .Some(r) = c.room_at(id) else { return }
@@ -261,7 +260,7 @@ fn draw_category(c: app.base.Core, x: model.Room, shut: bool, manage: bool, mut 
     }
     b.enter(view.Node { kind: .Item, look: "group", key: view.mix(x.id.n.to_u64(), 1) | 1, more, on })
     let fold = b.on(.Press, Msg.List(.Fold(x.id)))
-    b.enter(view.Node { kind: .Button, look: "group-fold", flags: if shut { 0 } else { view.EXPANDED }, label: name.clone(), more: grip, on: [fold] })
+    b.enter(view.Node { kind: .Button, look: "group-fold", flags: if shut { view.SHUT } else { view.EXPANDED }, label: name.clone(), more: grip, on: [fold] })
     kit.icon(mut b, if shut { "next" } else { "chevron" }, 16)
     b.words(.Para, "group-name", name)
     b.leave()

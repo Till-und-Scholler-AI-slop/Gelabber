@@ -190,7 +190,7 @@ test "ACC-192 ACC-195 a block says what happens, and the conversation then offer
 }
 
 test "ACC-196 the settings list who is blocked, the newest first, and end a block" {
-    let (p, s) = friendly("/settings/privacy", 1280)
+    let (p, s) = friendly("/settings/blocked", 1280)
     assert p.says("Du blockierst niemanden.")
     for user in [s.till, s.mira] {
         p.fake.now_ms += 1000
