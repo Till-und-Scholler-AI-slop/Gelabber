@@ -13,6 +13,7 @@ tools/native.sh
 tools/trim.sh .blood/*
 # Nine parts run at the same time, each may take 5 GB of memory. The next one starts when one is done, so the longest are first.
 started=0
+# A part with several commands joins them with &&: `set -e` does not work in here.
 part() {
     name=$1; shift
     while [ $((started - $(find .out/all -name '*.code' | wc -l))) -ge 9 ]; do sleep 1; done
@@ -47,12 +48,18 @@ bad_network="media.sim.five people on a bad network hear and see each other whil
 part sim-a blood --db .blood/sim-a test "--timeout=$bad_network=600" media/sim/long_tests.blood --seeds 0:4
 part sim-b blood --db .blood/sim-b test "--timeout=$bad_network=600" media/sim/long_tests.blood --seeds 4:4
 part deps env BLOOD_DB=.blood/deps python3 tools/deps.py
-rest() { plain rest store jobs host/gelabber model rights mark notice && blood --db .blood/rest test --tag tape edge/http_tests.blood; }
+# mark/ colours 16,000 letters in every language: 42 s in a plain program, 3 s in an optimised one.
+rest() {
+    plain rest store jobs host/gelabber model rights notice &&
+        blood --db .blood/rest test --tag tape edge/http_tests.blood &&
+        blood --db .blood/rest test --release --timeout 120 mark
+}
 part rest rest
 wait
 bad=0
 for l in .out/all/*.log; do
     name=$(basename "$l" .log); read -r code seconds < ".out/all/$name.code"
-    if [ "$code" = 0 ]; then echo "$name: $(tail -1 "$l"), ${seconds} s"; else bad=1; echo "$name FAILED"; grep -v '^  pass' "$l" | tail -40; fi
+    passed=$(grep '^ok ' "$l" | grep -o 'passed=[0-9]*' | awk -F= '{n += $2} END {if (n) print n " passed"}')
+    if [ "$code" = 0 ]; then echo "$name: ${passed:-$(tail -1 "$l")}, ${seconds} s"; else bad=1; echo "$name FAILED"; grep -v '^  pass' "$l" | tail -40; fi
 done
 exit $bad
