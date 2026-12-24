@@ -55,12 +55,12 @@ fn reactors(c: app.base.Core, r: Reactors, mut b: view.Build<Msg>) {
     }
 }
 
-/// Where a message can go: rooms of text in which this person may write.
+/// Where a message can go: rooms of text in which this person may write more than plain text.
 fn targets(c: app.base.Core, find: str) -> Vec<model.Room> {
     let out: Vec<model.Room> = []
     let want = std.text.lower(find.trim())
     for r in c.rooms {
-        if r.kind is .Forum || !may_write(c, r.id) { continue }
+        if r.kind is .Forum || !c.may(r.id, .Write(rights.Letter { plain: false })) { continue }
         if want.is_empty() || std.text.lower(place_name(c, r)).contains(want) { out.push(r.clone()) }
     }
     out
