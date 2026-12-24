@@ -73,6 +73,8 @@ pub enum Msg {
     FinderTake(u64)
     OpenKeys
     OpenSettings
+    /// The channel of the own call.
+    OpenCall
     /// Folds the list of channels away, or brings it back.
     Fold
     NextRoom(i64)
@@ -146,10 +148,7 @@ pub fn update(mut s: State, move m: Msg) {
         .Reset => s.core.news.push(.Discard)
         .Stay => s.core.leaving = .None
         .Leave => s.core.leave_anyway()
-        .Choose { key, tag } => {
-            s.core.shut_toast(key)
-            s.core.news.push(.Chosen { tag: move tag })
-        }
+        .Choose { key, tag } => s.core.press_notice(key, move tag)
         .ShutToast(key) => s.core.shut_toast(key)
         .Hurry => s.core.link.hurry(s.core.now_ms, mut s.core.fx)
         .Reload => s.core.fx.push(.Reload)
@@ -165,7 +164,9 @@ pub fn update(mut s: State, move m: Msg) {
         }
         .FinderTake(i) => s.open_hit(i)
         .OpenKeys => s.core.go(.Settings { of: .You, section: "keys" })
-        .OpenSettings => s.core.open_settings()
+        // In a call it is the sound that somebody wants to change in a hurry.
+        .OpenSettings => if s.core.calls.place().is_some() { s.core.go(.Settings { of: .You, section: "audio" }) } else { s.core.open_settings() }
+        .OpenCall => { if s.core.calls.place() is .Some(room) { s.core.open_room(room) } }
         .Fold => s.core.fold()
         .NextRoom(by) => s.next_room(by)
         .NextUnread { by, called } => s.next_unread(by, called)

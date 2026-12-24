@@ -386,22 +386,31 @@ fn Flow.tiles(mut f: Flow, n: view.Node, s: kit.Style, e: Env, l: f32, t: f32, i
 /// Children side by side, in as many lines as they need.
 fn Flow.wrap(mut f: Flow, n: view.Node, s: kit.Style, e: Env, l: f32, t: f32, iw: f32, mut kids: Vec<Kid>) -> f32 needs { TextHost } {
     let gap = s.gap.to_f32()
-    let x: f32 = 0.0
     let y: f32 = 0.0
-    let high: f32 = 0.0
-    for k in mut kids {
-        if k.s.w is .Fill { k.w = iw }
-        if x > 0.0 && x + k.w > iw {
-            y += high + gap
-            x = 0.0
-            high = 0.0
+    let first: u64 = 0
+    while first < kids.len() {
+        let x: f32 = 0.0
+        let high: f32 = 0.0
+        let end = first
+        while end < kids.len() {
+            if kids[end].s.w is .Fill { kids[end].w = iw }
+            if end > first && x + kids[end].w > iw { break }
+            kids[end].h = f.place(n.kids[kids[end].i], e, kids[end].w, -1.0)
+            x += kids[end].w + gap
+            high = std.num.max<f32>(high, kids[end].h)
+            end += 1
         }
-        k.h = f.place(n.kids[k.i], e, k.w, -1.0)
-        f.put(n.kids[k.i].id, ui.Rect.new(l + x, t + y, k.w, k.h))
-        x += k.w + gap
-        high = std.num.max<f32>(high, k.h)
+        x = 0.0
+        for i in first..end {
+            let k = kids[i]
+            let down = match s.align { .Center => (high - k.h) / 2.0, .End => high - k.h, _ => 0.0 }
+            f.put(n.kids[k.i].id, ui.Rect.new(l + x, t + y + down, k.w, k.h))
+            x += k.w + gap
+        }
+        y += high + if end < kids.len() { gap } else { 0.0 }
+        first = end
     }
-    y + high
+    y
 }
 
 fn Flow.col(mut f: Flow, n: view.Node, s: kit.Style, e: Env, l: f32, t: f32, iw: f32, ih: f32) -> f32 needs { TextHost } {

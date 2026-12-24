@@ -222,16 +222,20 @@ test "VOX-229 the eraser takes what is one's own, and everybody's only with the 
     }
 }
 
-test "VOX-230 the seven colours are names, so that everybody sees them in their own theme" {
+test "VOX-230 the seven colours are names, so that everybody sees them in their own theme, and no two are alike there" {
     let p = board(sample())
     assert p.key(letter("p"))
-    for (name, look) in [("Textfarbe", "text"), ("Akzentfarbe", "accent"), ("Rot", "red"), ("Orange", "amber"), ("Grün", "green"), ("Blau", "blue"), ("Violett", "violet")] {
+    for (name, look) in [("Textfarbe", "text"), ("Rosa", "pink"), ("Rot", "red"), ("Orange", "amber"), ("Grün", "green"), ("Blau", "blue"), ("Violett", "violet")] {
         p.press(name)
         p.pull("500 300 520 300", "")
         assert p.inks().contains("ink-$look 5: 0 0 20 0")
     }
     for t in [kit.derive(kit.LIGHT), kit.derive(kit.DARK)] {
-        for c in [kit.Color.Text, .AccentText, .DangerText, .WarningText, .SuccessText, .Role2, .Role5] { assert kit.contrast(t.get(c), t.get(.Bg)) >= 4.5 }
+        let seen: Set<u32> = Set.new()
+        for c in [kit.Color.Text, .Role4, .DangerText, .WarningText, .SuccessText, .Role2, .Role5] {
+            assert kit.contrast(t.get(c), t.get(.Bg)) >= 4.5
+            assert seen.insert(t.get(c))
+        }
     }
 }
 

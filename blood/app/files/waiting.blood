@@ -48,7 +48,6 @@ fn waiting(c: app.base.Core, a: Attached, mut b: view.Build<Msg>) {
     b.leave()
 }
 
-/// Name, words and cover of one file.
 /// The button of the composer that attaches files. A phone's browser asks first for what kind.
 pub fn draw_button(c: app.base.Core, label: str, mut b: view.Build<Msg>) {
     if !(c.browser && c.coarse) {
@@ -60,8 +59,8 @@ pub fn draw_button(c: app.base.Core, label: str, mut b: view.Build<Msg>) {
     }
     kit.menu_button(mut b, kit.Button { label: label.clone(), tone: .Bare, icon: "attach", words: false }, view.key_of(PICK)) { mut b =>
         pick_row(mut b, "picture", c.t(lang.files.PHOTOS), "image/*,video/*", Msg.Photos { json: "" })
-        pick_row(mut b, "camera", c.t(lang.files.TAKE_PHOTO), "image/*;environment", Msg.Photos { json: "" })
-        pick_row(mut b, "play", c.t(lang.files.TAKE_FILM), "video/*;environment", Msg.Photos { json: "" })
+        pick_row(mut b, "photo", c.t(lang.files.TAKE_PHOTO), "image/*;environment", Msg.Photos { json: "" })
+        pick_row(mut b, "camera", c.t(lang.files.TAKE_FILM), "video/*;environment", Msg.Photos { json: "" })
         pick_row(mut b, "file", c.t(lang.files.ANY_FILE), "", Msg.Picked { json: "" })
     }
 }
@@ -75,6 +74,7 @@ fn pick_row(mut b: view.Build<Msg>, icon: str, label: str, takes: str, move msg:
     b.leave()
 }
 
+/// Name, words and cover of one file.
 fn draw_edit(e: Edit, c: app.base.Core, mut b: view.Build<Msg>) {
     let phone = c.shape is .Phone
     let waits = e.of is .Waiting { .. }

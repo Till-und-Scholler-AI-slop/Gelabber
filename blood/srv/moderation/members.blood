@@ -41,10 +41,15 @@ priv fn sort_out(w: srv.live.World, who: srv.live.Actor, server: model.Id<model.
 
 priv fn clean_reason(reason: str) -> str fails { model.Refusal } { model.clean_line(.Reason, reason, model.REASON_MOST)? }
 
+priv fn tell_out(mut w: srv.live.World, server: model.Id<model.Server>, user: model.Id<model.User>, banned: bool) {
+    if w.servers.get_view(server) is .Some(c) { w.tell(.User(user), .Server(.PutOut { server, name: c.server.name.clone(), banned })) }
+}
+
 priv fn remove(mut w: srv.live.World, who: srv.live.Actor, server: model.Id<model.Server>, users: Vec<model.Id<model.User>>, reason: str) -> Vec<model.Id<model.User>> needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
     let why = clean_reason(reason)?
     let (fit, spared) = sort_out(w, who, server, users, .Remove)?
     for user in fit {
+        tell_out(mut w, server, user, false)
         w.drop_member(server, user)?
         w.audit(who, server, .MemberRemoved, srv.live.Entry { user: .Some(user), reason: why.clone() })?
     }
@@ -60,7 +65,10 @@ priv fn ban(mut w: srv.live.World, who: srv.live.Actor, server: model.Id<model.S
         if wipe_ms > 0 { w.wipe(server, user, now - wipe_ms)? }
         if srv.live.ban_of(server, user)? is .Some(_) { continue }
         let _ = sql"INSERT INTO bans(server, user, by, at_ms, reason) VALUES($server, $user, ${who.user}, $now, $why)".exec()?
-        if srv.live.is_member(w, user, server) { w.drop_member(server, user)? }
+        if srv.live.is_member(w, user, server) {
+            tell_out(mut w, server, user, true)
+            w.drop_member(server, user)?
+        }
         srv.servers.drop_invites_of(server, user)?
         w.audit(who, server, .MemberBanned, srv.live.Entry { user: .Some(user), reason: why.clone() })?
     }

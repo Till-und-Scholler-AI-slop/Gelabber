@@ -35,7 +35,6 @@ everywhere(it => {
     await page.waitForFunction(() => document.querySelector('video').playbackRate === 1.5)
     await film.evaluate(v => { v.volume = .25 })
     await page.waitForFunction(() => JSON.parse(localStorage.getItem('g.film'))?.volume === .25)
-    page.problems = page.problems.filter(p => !p.includes('404') && !p.includes('Failed to load'))
   })
 
   it('the recorder asks for the microphone of calls, never for all echo, and closes it', {}, async page => {

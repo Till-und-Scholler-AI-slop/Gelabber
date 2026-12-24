@@ -5,6 +5,7 @@ pub const ASK: lang.Text = lang.Text { de: "Beitritt anfragen", en: "Ask to join
 pub const SEND: lang.Text = lang.Text { de: "Anfrage senden", en: "Send request" }
 pub const MESSAGE: lang.Text = lang.Text { de: "Deine Nachricht", en: "Your message" }
 pub const MESSAGE_HINT: lang.Text = lang.Text { de: "Wer hier moderiert, liest sie und sieht dein Profil.", en: "The moderators read it and see your profile." }
+pub const NEEDS_ANSWER: lang.Text = lang.Text { de: "Dieser Server möchte eine Antwort.", en: "This server asks for an answer." }
 pub const ASKS_HINT: lang.Text = lang.Text { de: "Hier entscheiden Moderatoren, wer hereinkommt.", en: "Moderators decide who gets in here." }
 pub const SENT: lang.Text = lang.Text { de: "Anfrage gesendet.", en: "Request sent." }
 pub const WAITS: lang.Text = lang.Text { de: "Wartet auf Antwort", en: "Waiting for an answer" }

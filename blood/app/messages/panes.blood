@@ -68,7 +68,7 @@ fn targets(c: app.base.Core, find: str) -> Vec<model.Room> {
 }
 
 fn place_name(c: app.base.Core, r: model.Room) -> str {
-    if r.server is .Some(s) && c.server_at(s) is .Some(x) { "#${r.name} · ${x.name}" } else { "#${r.name}" }
+    if r.server is .Some(s) && c.server_at(s) is .Some(x) { "${c.title(r)} · ${x.name}" } else { c.title(r) }
 }
 
 fn forwarding(s: State, c: app.base.Core, f: Forwarding, mut b: view.Build<Msg>) {

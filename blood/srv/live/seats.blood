@@ -71,6 +71,20 @@ pub fn World.sittings(w: World) -> Vec<Sitting> {
     out
 }
 
+/// How many calls run, how many people are in them, and how many of those are live.
+pub fn World.call_counts(w: World) -> (u64, u64, u64) {
+    let rooms: Set<model.Id<model.Room>> = Set.new()
+    let people: Set<model.Id<model.User>> = Set.new()
+    let live: u64 = 0
+    for s in w.sittings() {
+        if s.joined_ms is .None { continue }
+        let _ = rooms.insert(s.seat.room)
+        let _ = people.insert(s.seat.user)
+        if s.state.live { live += 1 }
+    }
+    (rooms.len(), people.len(), live)
+}
+
 pub fn World.sitting(w: World, seat: model.Id<model.Seat>) -> Option<Sitting> {
     if w.seats.is_ending(seat) { return .None }
     w.seats.all.get_cloned(seat)
@@ -168,6 +182,7 @@ pub fn World.call_news(mut w: World, n: model.Call.News, now_ms: i64) {
             if w.sitting(seat.id) is .None { return }
             w.tell(.Room(seat.room), .Call(.Rose { seat: seat.clone(), why }))
             w.seats.changes.push(.Take { seat: seat.id, why, by_us: false })
+            if why is .Lost { w.meters.count("gelabber_call_lost_total") }
         }
         .Changed { seat, now } => {
             if w.sitting(seat.id) is .None { return }

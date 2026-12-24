@@ -135,12 +135,11 @@ test "OPS-013 OPS-014 the confirming mail goes out again, at most five times an 
         let rafi = s.rafi.user
         let neu: model.Id<model.User> = s.world.new_id()
         let _ = sql"INSERT INTO waiting(id, email, password, language, name, username, invite, made_ms) VALUES($neu, 'neu@example.org', '', 'en', 'Neu', 'neu', '', 0)".exec()?
-        // The one that the registration sent by itself counts too.
-        for _ in 0..6 { let _ = card_of(mut s, .MailConfirm { id: neu })? }
+        for _ in 0..5 { let _ = card_of(mut s, .MailConfirm { id: neu })? }
         assert (try card_of(mut s, .MailConfirm { id: neu })) is .Err(.TooOften { .. })
         let _ = card_of(mut s, .MailConfirm { id: rafi })?
         let mails = mailed()?
-        assert mails.len() == 7 && mails[0].address == "neu@example.org" && mails[6].address == "rafi@example.org"
+        assert mails.len() == 6 && mails[0].address == "neu@example.org" && mails[5].address == "rafi@example.org"
         assert (try card_of(mut s, .Confirm { id: neu })) is .Err(.Operator(.Waits))
         let _ = card_of(mut s, .Disable { id: rafi, bar: model.Bar { why: "Spam" } })?
         assert (try card_of(mut s, .Confirm { id: rafi })) is .Err(.Operator(.AccountDisabled))
@@ -262,5 +261,59 @@ test "OPS-020 OPS-021 an invitation is made with a note and an end, sent by mail
         assert (try ask(mut s, till, .Revoke { id: first.id })) is .Err(.Operator(.InvitationUsed))
         let .Operator(.Invited(gone)) = ask(mut s, till, .Revoke { id: second.id })? else { assert false }
         assert gone.state(now) is .Revoked
+    }
+}
+
+test "OPS-016 an operator deletes an account at once, after a decision about each of its servers" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = office()?
+        let till = s.till.clone()
+        let rafi = s.rafi.user
+        let server = s.server
+        let second: model.Id<model.Server> = s.world.new_id()
+        s.world.put_server(model.Server { id: second, name: "Second", owner: rafi })?
+        s.world.act<()>(.None) { mut w => srv.live.World.put_member(mut w, second, rafi, srv.live.now_ms())? }?
+        let _ = server_of(mut s, .HandOver { server, to: rafi, note: "x" })?
+        let _ = mailed()?
+        let drop = model.Operator.Fate { server: second, to: .None }
+        let give = model.Operator.Fate { server, to: .Some(till.user) }
+        let email = "rafi@example.org"
+        let none: Vec<model.Operator.Fate> = []
+        for (id, typed, note, fates) in [
+            (till.user, "till@example.org", "x", none.clone())
+            (rafi, "", "x", [drop.clone(), give.clone()])
+            (rafi, "other@example.org", "x", [drop.clone(), give.clone()])
+            (rafi, email.clone(), " ", [drop.clone(), give.clone()])
+            (rafi, email.clone(), "x", none.clone())
+            (rafi, email.clone(), "x", [drop.clone(), drop.clone()])
+            (rafi, email.clone(), "x", [drop.clone(), model.Operator.Fate { server, to: .Some(s.eva.user) }])
+        ] {
+            assert (try ask(mut s, till.clone(), .Delete { id, email: typed.clone(), note: note.clone(), fates: fates.clone() })) is .Err(_)
+        }
+        assert s.world.servers.contains(second) && mailed()?.is_empty()
+        assert ask(mut s, till.clone(), .Delete { id: rafi, email: " Rafi@example.org ", note: "Fraud", fates: [drop, give] })? == .Done
+        assert !s.world.servers.contains(second) && server_of(mut s, .Server { id: server })?.owner.id == till.user
+        assert listed(mut s, "rafi", .All)? == "" && srv.accounts.email_of(rafi)? is .None
+        let mails = mailed()?
+        assert mails.len() == 2 && mails.any({ m => m.user == .Some(till.user) && m.title_en == "You now own a server on Gelabber" }) && mails.any({ m => m.address == email })
+        assert audited()?.any({ a => a.act == "accounts.delete" && a.detail.starts_with("Fraud; ") && a.detail.contains("server ${second.n} deleted") })
+    }
+}
+
+test "ACC-225 whoever is disabled learns whom to ask: the contact the operator named, or else the imprint in their language" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = office()?
+        let rafi = s.rafi.user
+        let bar = model.Bar { why: "Spam" }
+        let _ = sql"UPDATE accounts SET language = 'en' WHERE user = $rafi".exec()?
+        let _ = mailed()?
+        for (contact, shown, back) in [("", "/en/imprint", "till@example.org"), ("help@example.org", "help@example.org", "help@example.org"), ("https://example.org/ask", "https://example.org/ask", "till@example.org")] {
+            s.world.set(.Contact, contact)?
+            let _ = card_of(mut s, .Disable { id: rafi, bar: bar.clone() })?
+            let got = mailed()?
+            assert got.len() == 1 && got[0].body_en.contains("Spam") && got[0].body_en.contains(shown) && got[0].reply_to == back
+            let _ = card_of(mut s, .Enable { id: rafi })?
+            let _ = mailed()?
+        }
     }
 }

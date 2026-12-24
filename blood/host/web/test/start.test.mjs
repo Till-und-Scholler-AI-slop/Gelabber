@@ -92,13 +92,23 @@ everywhere(it => {
     await control(page, 'Nachricht an #pläne').waitFor()
     const at = page.url()
     await page.evaluate(() => new Uint8Array(gelabber.memory.buffer).fill(0xff))
-    await page.getByRole('button', { name: 'allgemein', exact: true }).click()
+    // The page covers itself as soon as the pointer comes, so nobody waits here for a whole click.
+    await page.getByRole('button', { name: 'allgemein', exact: true }).dispatchEvent('click')
     await card(page).getByText('Gelabber ist auf einen Fehler gestoßen.').waitFor()
     assert.ok(await card(page).getByRole('button', { name: 'Neu laden' }).evaluate(el => el === document.activeElement))
     await page.keyboard.press('Enter')
     await control(page, 'Nachricht an #pläne').waitFor()
     assert.equal(page.url(), at)
     page.problems = []
+  })
+
+  it('the card over a client that stopped says that a call still runs, and its button asks nothing more', {}, async page => {
+    await enter(page)
+    await page.evaluate(() => broken(true, () => sessionStorage.setItem('hung-up', 'yes')))
+    await card(page).getByText('Dein Anruf läuft noch. Neu laden beendet ihn.').waitFor()
+    await card(page).getByRole('button', { name: 'Neu laden' }).click()
+    await control(page, 'Nachricht an #allgemein').waitFor()
+    assert.equal(await page.evaluate(() => sessionStorage.getItem('hung-up')), 'yes')
   })
 
   it('APP-250 a link that the system hands to the running app opens there, without loading the page again', {}, async page => {

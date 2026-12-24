@@ -90,3 +90,16 @@ test "the operator's page lists what the start fixed, and no password" {
     assert all.any({ f => f.name == "GELABBER_GIF_KEY" && f.hidden && f.given })
     assert !std.json.encode(all).contains("geheim")
 }
+
+test "OPS-144 OPS-232 OPS-233 the key that `push-key` makes turns pushes on, and only together with a contact" {
+    assert from([])?.live.push.is_none()
+    let key = "GELABBER_PUSH_KEY=${(provide { std.sys.Random.Fixed } { push.new_vapid() }).0}"
+    let s = from([key.clone(), "GELABBER_PUSH_CONTACT=mailto:admin@example.org"])?
+    assert s.live.push is .Some(p) && p.contact == "mailto:admin@example.org" && p.hosts.len() == 4 && p.hosts.contains("push.apple.com") && !p.public.is_empty()
+    assert !std.json.encode(s.live.fixed).contains(key[18..]) && s.live.fixed.any({ f => f.name == "GELABBER_PUSH_KEY" && f.given && f.hidden })
+    assert blamed(key) == "GELABBER_PUSH_CONTACT"
+    let wrong = try from(["GELABBER_PUSH_KEY=nonsense", "GELABBER_PUSH_CONTACT=mailto:admin@example.org"])
+    assert wrong is .Err(Wrong { name, .. }) && name == "GELABBER_PUSH_KEY"
+    let other = from([key.clone(), "GELABBER_PUSH_CONTACT=https://example.org", "GELABBER_PUSH_HOSTS=Push.Example.org, , other.example"])?
+    assert other.live.push is .Some(p) && p.hosts == ["push.example.org", "other.example"]
+}

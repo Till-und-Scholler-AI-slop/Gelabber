@@ -29,7 +29,7 @@ export const takeShare = owner => store('readwrite', async all => {
   if (!had) return null
   if (Date.now() - had.at >= KEPT_MS || (had.owner && had.owner !== owner)) { all.delete('waiting'); return null }
   if (!had.owner) all.put({ ...had, owner }, 'waiting')
-  return had
+  return { ...had, files: had.files.map(f => new File([f.bytes], f.name, { type: f.type })) }
 })
 
 /** Deletes this one, or with 0 whichever is there. A newer one in its place stays. */

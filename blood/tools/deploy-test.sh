@@ -69,5 +69,17 @@ url=http://localhost:$port; up
 expect "without our Caddy" server "$(docker compose ps --services)"
 expect "a proxy finds the server" 200 "$(get -o /dev/null -w '%{http_code}' -H "Host: localhost:$port" -H 'X-Forwarded-For: 203.0.113.9' "$url/health")"
 
-docker compose stop --timeout 15 >/dev/null 2>&1
+# The dashboard, and numbers in it.
+export COMPOSE_FILE="$COMPOSE_FILE:$PWD/compose.monitoring.yaml"
+expect "no dashboard without a password" '*GELABBER_GRAFANA_PASSWORD*' "$(docker compose config 2>&1 >/dev/null || :)"
+export GELABBER_GRAFANA_PASSWORD=pw GELABBER_GRAFANA_PORT="127.0.0.1:$((port + 1))"; up
+numbers() { docker compose exec -T prometheus wget -qO- "http://localhost:9090/api/v1/query?query=$1" 2>/dev/null || :; }
+for _ in $(seq 60); do case "$(numbers gelabber_people)" in *'"value":['*) break;; esac; sleep 1; done
+for n in gelabber_people gelabber_calls gelabber_call_people gelabber_call_sent_bytes_total gelabber_database_bytes gelabber_uploads_bytes gelabber_http_requests_total node_memory_MemTotal_bytes node_filesystem_avail_bytes; do
+    expect "Prometheus has $n" '*"value":[[]*' "$(numbers $n)"
+done
+for _ in $(seq 60); do get -o /dev/null "http://127.0.0.1:$((port + 1))/api/health" && break; sleep 1; done
+expect "whoever reaches Grafana sees the dashboard" '*"title":"Gelabber"*' "$(get "http://127.0.0.1:$((port + 1))/api/dashboards/uid/gelabber")"
+
+docker compose stop --timeout 15 server >/dev/null 2>&1
 expect "it says goodbye when it is stopped" '*stopped*' "$(docker compose logs --no-log-prefix server | tail -1)"

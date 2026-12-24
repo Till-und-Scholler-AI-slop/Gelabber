@@ -9,6 +9,42 @@ pub fn setting(s: model.Setting) -> SettingText {
             name: Text { de: "Kontakt", en: "Contact" }
             about: Text { de: "Eine E-Mail-Adresse oder ein Link. Steht in offiziellen Nachrichten und dort, wo ein Konto oder Server gesperrt ist. Ohne Angabe verweist Gelabber auf das Impressum.", en: "An email address or a link. It appears in official messages and wherever an account or a server is blocked. Without it Gelabber points to the imprint." }
         }
+        .InvitedOnly => SettingText {
+            name: Text { de: "Nur mit Einladung registrieren", en: "Register by invitation only" }
+            about: Text { de: "Ein Konto bekommt nur, wer eine Einladung von Betreibern hat. Sonst kann sich jeder registrieren.", en: "Only people with an invitation from an operator get an account. Otherwise everybody can register." }
+        }
+        .LeastAge => SettingText {
+            name: Text { de: "Mindestalter", en: "Minimum age" }
+            about: Text { de: "Wer sich registriert, muss bestätigen, so alt zu sein. 0: niemand wird gefragt.", en: "Whoever registers has to confirm this age. 0: nobody is asked." }
+        }
+        .SignInsPerMinute => SettingText {
+            name: Text { de: "Anmeldungen pro Minute", en: "Sign-ins per minute" }
+            about: Text { de: "So oft kann ein Anschluss sich in einer Minute anmelden, registrieren oder einen Link per Mail anfordern.", en: "How often one connection to the internet can sign in, register or ask for a link by mail in a minute." }
+        }
+        .WrongPasswords => SettingText {
+            name: Text { de: "Falsche Passwörter von einem Anschluss", en: "Wrong passwords from one connection" }
+            about: Text { de: "So viele falsche Passwörter gehen in 15 Minuten von einem Anschluss für ein Konto.", en: "How many wrong passwords one connection to the internet can try on one account in 15 minutes." }
+        }
+        .WrongPasswordsAll => SettingText {
+            name: Text { de: "Falsche Passwörter von überall", en: "Wrong passwords from everywhere" }
+            about: Text { de: "So viele gehen in 15 Minuten für ein Konto von allen Anschlüssen zusammen, die es nicht kennt.", en: "How many all connections together that the account does not know can try on it in 15 minutes." }
+        }
+        .SignInHours => SettingText {
+            name: Text { de: "Abmelden nach Stunden ohne Nutzung", en: "Sign out after hours without use" }
+            about: Text { de: "Wer sein Gerät so lange nicht nutzt, muss sich dort neu anmelden.", en: "Whoever does not use a device for so long has to sign in on it again." }
+        }
+        .SignInEndsHours => SettingText {
+            name: Text { de: "Abmelden nach Stunden, auch bei Nutzung", en: "Sign out after hours, also when in use" }
+            about: Text { de: "So lange nach der Anmeldung ist auf jeden Fall Schluss. Gilt sofort für alle. 0: nie.", en: "A sign-in ends after so long in any case. It holds at once for everybody. 0: never." }
+        }
+        .GraceDays => SettingText {
+            name: Text { de: "Gelöschte Konten behalten, in Tagen", en: "Keep deleted accounts, in days" }
+            about: Text { de: "So lange kann jemand sein gelöschtes Konto zurückholen. 0: Es ist sofort weg.", en: "How long somebody can bring a deleted account back. 0: it is gone at once." }
+        }
+        .UnusedDays => SettingText {
+            name: Text { de: "Ungenutzte Konten löschen, nach Tagen", en: "Delete unused accounts, after days" }
+            about: Text { de: "Vorher bekommt die Person zwei Mails. 0: Konten bleiben, auch wenn sie niemand nutzt.", en: "The person gets two mails before. 0: accounts stay, also when nobody uses them." }
+        }
         .PublicPages => SettingText {
             name: Text { de: "Öffentliche Seiten", en: "Public pages" }
             about: Text { de: "Wer nicht angemeldet ist, sieht zuerst eine Seite über Gelabber. Dazu kommen Impressum, Datenschutz, Nutzungsbedingungen und das Feedback-Formular.", en: "Visitors who are not signed in first see a page about Gelabber. The imprint, privacy policy, terms and feedback form appear as well." }
@@ -119,6 +155,7 @@ pub fn setting(s: model.Setting) -> SettingText {
 pub fn setting_group(g: model.Setting.Group) -> Text {
     match g {
         .People => Text { de: "Kontakt", en: "Contact" }
+        .Accounts => Text { de: "Konten", en: "Accounts" }
         .Pages => Text { de: "Öffentliche Seiten", en: "Public pages" }
         .Limits => Text { de: "Grenzen", en: "Limits" }
         .Uploads => Text { de: "Uploads", en: "Uploads" }
@@ -130,7 +167,7 @@ pub fn setting_group(g: model.Setting.Group) -> Text {
 /// What is wrong with a value, with what would be right.
 priv fn bad_setting(s: model.Setting, why: model.Why) -> Text {
     match (s.kind(), why) {
-        (.Number { least, .. }, .Short) => Text { de: "Mindestens $least.", en: "At least $least." }
+        (.Number { least, usual, .. }, .Short) => if usual < least { Text { de: "Mindestens $least, oder $usual.", en: "At least $least, or $usual." } } else { Text { de: "Mindestens $least.", en: "At least $least." } }
         (.Number { most, .. }, .Long) => Text { de: "Höchstens $most.", en: "At most $most." }
         (.Number { .. }, _) => Text { de: "Gib eine ganze Zahl ein.", en: "Enter a whole number." }
         (.Switch { .. }, _) => Text { de: "Wähle ein oder aus.", en: "Choose on or off." }

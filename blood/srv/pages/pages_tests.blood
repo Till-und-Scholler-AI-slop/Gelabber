@@ -6,7 +6,7 @@ fn world() -> srv.live.World needs { Test } fails { sql.Error, store.Mismatch } 
 
 fn world_with(office: Option<jobs.Office>) -> srv.live.World needs { Test } fails { sql.Error, store.Mismatch } {
     store.prepare()?
-    store.bring_up([store.tables(), srv.live.setup_tables(), srv.live.tables()])?
+    store.bring_up([store.tables(), srv.live.setup_tables(), srv.live.tables(), srv.live.blocked_tables(), srv.live.bond_tables(), srv.live.circle_tables()])?
     srv.live.World.open(srv.live.Settings { public: "https://chat.example.org", legal: "/legal", operators: ["till@example.org"], mail: office.clone() })?
 }
 

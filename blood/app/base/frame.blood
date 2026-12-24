@@ -313,6 +313,24 @@ pub fn Core.fault(mut c: Core, move text: str) { c.toast(Toast { text: move text
 /// Says something with a button such as "Rückgängig".
 pub fn Core.offer(mut c: Core, move text: str, move label: str, move tag: str) { c.toast(Toast { text: move text, key: 0, button: .Some((move label, move tag)) }, 10_000) }
 
+const REFERENCE: str = "reference."
+
+/// The server failed. Where it happened, a text says so; this has the digits for the operator.
+fn Core.failed(mut c: Core, reference: str) {
+    c.toast(Toast { text: lang.shell.failed(c.language, reference), key: 0, bad: true, button: .Some((c.t(lang.shell.COPY_REFERENCE), "$REFERENCE$reference")) }, 60_000)
+}
+
+/// Somebody pressed the button of a notice. Copies the digits of a failure, or tells the subjects.
+pub fn Core.press_notice(mut c: Core, key: u64, move tag: str) {
+    c.shut_toast(key)
+    if !tag.starts_with(REFERENCE) {
+        c.news.push(.Chosen { tag: move tag })
+        return
+    }
+    c.fx.push(.Copy { text: tag[REFERENCE.len()..].clone() })
+    c.say(c.t(lang.COPIED))
+}
+
 fn Core.toast(mut c: Core, move t: Toast, ms: i64) {
     // The same sentence twice is one notice that stays longer.
     c.toasts.retain { x => x.text != t.text }

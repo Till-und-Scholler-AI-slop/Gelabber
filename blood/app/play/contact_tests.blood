@@ -54,6 +54,21 @@ test "OPS-046 OPS-050 a person sends feedback, sees the answer and writes back" 
     assert p.fake.feedback[0].answers.len() == 2 && p.says("Gern")
 }
 
+test "OPS-051 a text for the operators waits while somebody looks elsewhere, and is gone once it is sent" {
+    let s = sample()
+    s.fake.run_it()
+    let p = visit("/settings/feedback", move s)
+    p.press("Lob")
+    p.type_into("Deine Nachricht", "Der Grillkanal ist")
+    p.tell(.Went { path: "/" })
+    assert !p.has("Deine Nachricht")
+    p.tell(.Went { path: "/settings/feedback" })
+    assert p.typed("Deine Nachricht") == "Der Grillkanal ist"
+    p.type_into("Deine Nachricht", "Der Grillkanal ist toll")
+    p.press("Senden")
+    assert p.fake.feedback[0].text == "Der Grillkanal ist toll" && p.fake.feedback[0].kind is .Praise && p.typed("Deine Nachricht") == ""
+}
+
 test "without an operator there is no feedback" {
     let p = visit("/settings", sample())
     assert !p.has("Feedback")
@@ -95,11 +110,21 @@ test "official messages have a place of their own without an answer, and count a
     assert p.app.s.core.contact.unread == 1
     p.tell(.Went { path: "/d/operator" })
     assert p.says("Betreiber von chat.example.test") && p.says("Offiziell") && p.says("ist wieder im Verzeichnis") && p.says("Hier kannst du nicht antworten.")
-    assert p.app.s.core.contact.unread == 0 && p.has("Betreiber kontaktieren")
+    assert p.app.s.core.contact.unread == 0 && p.link("Betreiber kontaktieren") == "mailto:hilfe@example.test"
     p.tell(.Front { front: false })
     p.fake.write_officially("Noch etwas.")
     p.wait(1)
     assert p.says("Noch etwas.") && p.app.s.core.contact.unread == 1
     p.tell(.Front { front: true })
     assert p.app.s.core.contact.unread == 0
+}
+
+test "ACC-225 without a contact the way to the operators is their imprint, in one's own language" {
+    for (reach, language, href) in [("", "de-DE", "/de/impressum"), ("", "en-GB", "/en/imprint"), ("https://example.test/hilfe", "de-DE", "https://example.test/hilfe")] {
+        let s = sample()
+        s.fake.contact.reach = reach.clone()
+        s.fake.write_officially("Hallo")
+        let p = Play.start(move s.fake, app.base.Begin { path: "/d/operator", language: language.clone(), ..begin_wide() })
+        assert p.link(if language == "de-DE" { "Betreiber kontaktieren" } else { "Contact the operators" }) == href
+    }
 }

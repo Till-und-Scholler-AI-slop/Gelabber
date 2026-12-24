@@ -22,19 +22,22 @@ fn composer(s: State, c: app.base.Core, room: model.Room, mut b: view.Build<Msg>
             return
         }
         b.part({ move x => Msg.Files(move x) }) { mut b => app.files.draw_button(c, c.t(lang.messages.ATTACH), mut b) }
-        b.part({ move x => Msg.Files(.Gifs(move x)) }) { mut b => app.gifs.draw_button(s.files.gifs, c, mut b) }
+        // A phone has room for the field only while each button stands there when it is of use.
+        let phone = c.shape is .Phone
+        let none = app.files.pile(s.files, room.id).is_empty()
+        let speaks = none && d.text.is_empty() && !d.waits
+        if !phone || d.text.is_empty() { b.part({ move x => Msg.Files(.Gifs(move x)) }) { mut b => app.gifs.draw_button(s.files.gifs, c, mut b) } }
         let field: Vec<view.On> = [b.on(.Input, Msg.Write { text: "" })]
         hears(s, c, .Draft, mut b, mut field)
         // Escape leaves what is being answered.
         if d.answers.is_some() { field.push(b.on(.Cancel, Msg.StopReply)) }
-        let none = app.files.pile(s.files, room.id).is_empty()
         if none && d.is_empty() { field.push(b.on(.Key, Msg.EditLast)) }
         b.leaf(view.Node { kind: .Area, look: "composer-text", text: d.text.text.clone(), label: label.clone(), hint: label.clone(), flags: if d.text.in_code() { view.BREAKS } else { 0 }, more: extras(c, d.text, "composer", c.may(room.id, .MentionCrowd)), on: move field })
-        kit.button(mut b, kit.Button { label: c.t(lang.messages.FORMATS), tone: .Bare, icon: "format", words: false, flags: if s.formats { view.SELECTED } else { 0 } }, Msg.Formats)
+        if !phone || !d.text.is_empty() || s.formats { kit.button(mut b, kit.Button { label: c.t(lang.messages.FORMATS), tone: .Bare, icon: "format", words: false, flags: if s.formats { view.SELECTED } else { 0 } }, Msg.Formats) }
         emoji_button(s, c, .Draft, mut b)
         // A voice message stands alone, so its button gives way to the one that sends.
-        if none && d.text.is_empty() && !d.waits { b.part({ move x => Msg.Files(.Media(move x)) }) { mut b => app.media.draw_button(s.files.media, c, mut b) } }
-        kit.button(mut b, kit.Button { label: c.t(if d.waits { lang.messages.SENDS_LATER } else { lang.messages.SEND }), tone: if go { .Main } else { .Bare }, icon: "send", words: false, flags: view.SENDS | (if d.waits { view.BUSY } else if go { 0 } else { view.DISABLED }) }, Msg.Send)
+        if speaks { b.part({ move x => Msg.Files(.Media(move x)) }) { mut b => app.media.draw_button(s.files.media, c, mut b) } }
+        if !phone || !speaks { kit.button(mut b, kit.Button { label: c.t(if d.waits { lang.messages.SENDS_LATER } else { lang.messages.SEND }), tone: if go { .Main } else { .Bare }, icon: "send", words: false, flags: view.SENDS | (if d.waits { view.BUSY } else if go { 0 } else { view.DISABLED }) }, Msg.Send) }
     }
     b.part({ move x => Msg.Files(.Media(move x)) }) { mut b => app.media.draw_hint(s.files.media, c, mut b) }
     count(c, d.text, mut b)

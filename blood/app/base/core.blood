@@ -54,6 +54,8 @@ pub enum News {
     Tell(Tell)
     /// `Core.may` changed, because the person answered or changed it in the browser.
     May
+    /// The browser signed up for pushes, or could not.
+    Following { endpoint: str, p256dh: str, auth: str }
     /// Somebody wants to set what notifies them there.
     Notices(model.Notify.Place)
     /// `Core.aim` is set for the room that is open.
@@ -149,6 +151,9 @@ pub struct Core {
     /// The program and system around the client. In a browser there is none.
     desk: Option<Desk> = .None
 
+    /// The server that the person is leaving right now, which needs no words.
+    quits: Option<model.Id<model.Server>> = .None
+
     /// The browser around the client. In a program of its own there is none.
     web: Option<Web> = .None
 
@@ -191,6 +196,8 @@ pub struct Core {
     /// Only rooms with something new. `badge` says what a list shows.
     unread: Map<model.Id<model.Room>, model.Unread> = Map.new()
     notice: notice.Settings = notice.Settings {}
+    /// What a browser signs up with for pushes. Empty when this server sends none.
+    push_key: str = ""
     /// Whether the system shows notices of the program.
     may: May = .No
     /// The browser holds back sounds until the person clicks somewhere.
@@ -434,6 +441,7 @@ pub fn Core.input(mut c: Core, now: i64, move i: Input) {
         .Text { text } => c.link.text(now, text, mut c.fx, mut heard)
         .Closed => c.link.closed(now, mut c.fx)
         .Http { tag, status, body } => {
+            if status == 500 && (try std.json.decode<model.Failure>(body)) is .Ok(f) { c.failed(f.reference) }
             c.news.push(.Http { tag: move tag, status, body: move body })
         }
         .Timer { tag } => {
@@ -496,6 +504,8 @@ pub fn Core.input(mut c: Core, now: i64, move i: Input) {
             c.may = may
             c.news.push(.May)
         }
+        .Following { endpoint, p256dh, auth } => c.news.push(.Following { endpoint, p256dh, auth })
+        .Unfollowed { endpoint } => c.ask(.Notify(.Unfollow { endpoint: move endpoint }))
         .Hushed { on } => c.hushed = on
         .Visit { path } => c.visit(path)
         .Desk(n) => {
@@ -531,6 +541,7 @@ fn Core.take(mut c: Core, move h: Heard) {
             if reply is .Notify(.Counted(u)) { c.note_unread(u) }
             c.news.push(.Yes { command: move command, reply: move reply })
         }
+        .Failed { reference } => c.failed(reference)
         .No { command, refusal } => c.news.push(.No { command: move command, refusal: move refusal })
         .SignedOut { why } => {
             c.ended = why
@@ -602,6 +613,7 @@ fn Core.begin(mut c: Core, move s: model.Start) {
     c.notice = notice.Settings { choices: s.notify.choices.clone(), usual: s.notify.usual.clone(), prefs: s.notify.prefs }
     c.blocked = Map.new()
     for b in s.servers.blocked { c.blocked.insert(b.server, b.bar.clone()) }
+    c.push_key = s.notify.push.clone()
     c.realms = Map.new()
     for i in 0..std.num.min(s.servers.boards.len(), s.servers.members.len()) {
         if c.server_at(s.servers.boards[i].server) is .Some(x) { c.found(x, s.servers.boards[i], s.servers.members[i]) }
@@ -642,7 +654,16 @@ fn Core.apply(mut c: Core, e: model.Event) {
             let _ = c.realms.modify(server, { mut r => let _ = r.members.remove(user) })
             c.rev += 1
         }
+        .Server(.PutOut { name, banned, .. }) => {
+            // `Left` could only say that the server is gone from the list.
+            let vague = lang.shell.server_gone(c.language, name)
+            c.toasts.retain { x => x.text != vague }
+            c.fault(lang.shell.put_out(c.language, name, banned))
+        }
         .Server(.Left(id)) => {
+            let open = c.place.server() == .Some(id) || c.server == .Some(id)
+            if open && c.quits != .Some(id) && c.server_at(id) is .Some(x) { c.fault(lang.shell.server_gone(c.language, x.name)) }
+            c.quits = .None
             c.servers.retain { s => s.id != id }
             c.rooms.retain { r => r.server != .Some(id) }
             let _ = c.realms.remove(id)
@@ -652,6 +673,7 @@ fn Core.apply(mut c: Core, e: model.Event) {
         .Server(.Room(r)) => c.put_room(r)
         .Server(.Confirmed(x)) => c.keep_confirmed(x)
         .Server(.RoomGone(id)) => {
+            if c.room == .Some(id) && c.room_at(id) is .Some(r) && c.quits.is_none() { c.fault(lang.shell.room_gone(c.language, r.name)) }
             c.rooms.retain { r => r.id != id }
             c.calls.running.retain { x => x.room != id }
             let _ = c.histories.remove(id)

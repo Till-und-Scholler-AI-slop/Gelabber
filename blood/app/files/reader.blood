@@ -53,17 +53,17 @@ fn text_card(s: State, c: app.base.Core, f: model.File, mut b: view.Build<Msg>) 
     b.enter(view.Node { kind: .Section, look: "files-text", key, label: f.name.clone() })
     b.el(.Row, "files-text-head") { mut b =>
         card_words(f, lang.size(c.language, f.size), mut b)
+    }
+    app.text.draw_code(mut b, "files-code", ending_of(f), if open { first_lines(whole ?? "", LINES_OPEN) } else { f.head.clone() })
+    // The tools of the message cover the upper corner while the pointer is over it.
+    b.el(.Row, "files-text-end") { mut b =>
+        b.el(.Row, "grow") { mut b =>
+            if goes_on(f) { kit.button(mut b, kit.Button { label: c.t(if open { lang.files.LESS } else { lang.files.MORE_LINES }), tone: .Bare, small: true, icon: if open { "up" } else { "down" }, flags: if s.loading.contains(key) { view.BUSY } else { 0 } }, Msg.Unfold(f.clone())) }
+        }
         kit.button(mut b, kit.Button { label: "${c.t(lang.files.READ)}: ${f.name}", tone: .Bare, icon: "expand", words: false, small: true }, Msg.Read(f.clone()))
         b.enter(view.Node { kind: .Link, look: "icon-button-sm", href: address(f, 9), label: "${c.t(lang.files.SAVE_AS)}: ${f.name}" })
         kit.icon(mut b, "download", 16)
         b.leave()
-    }
-    app.text.draw_code(mut b, "files-code", ending_of(f), if open { first_lines(whole ?? "", LINES_OPEN) } else { f.head.clone() })
-    if goes_on(f) {
-        let label = if open { lang.files.LESS } else { lang.files.MORE_LINES }
-        b.el(.Row, "files-text-end") { mut b =>
-            kit.button(mut b, kit.Button { label: c.t(label), tone: .Bare, small: true, icon: if open { "up" } else { "down" }, flags: if s.loading.contains(key) { view.BUSY } else { 0 } }, Msg.Unfold(f.clone()))
-        }
     }
     b.leave()
 }

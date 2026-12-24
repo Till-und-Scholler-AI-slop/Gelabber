@@ -39,7 +39,7 @@ pub fn Core.title(c: Core, r: model.Room) -> str {
             if c.talk(r.id) is .Some(t) { for id in t.people { if id != c.me { names.push(c.person(id)) } } }
             if names.is_empty() { c.person(c.me) } else { std.text.join(names, ", ") }
         }
-        _ => r.name.clone()
+        _ => c.room_name(r)
     }
 }
 

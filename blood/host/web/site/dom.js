@@ -543,7 +543,7 @@ export async function start(root, wasm, { carry = {}, begin = {}, machine } = {}
     if (dead) return
     dead = true
     console.error(error)
-    if (globalThis.broken) broken(true, theCall.runs()); else location.reload()
+    if (globalThis.broken) broken(true, theCall.runs() && theCall.unguard); else location.reload()
   }
 
   const canvas = canvases({ root, act })
@@ -818,8 +818,8 @@ export async function start(root, wasm, { carry = {}, begin = {}, machine } = {}
     letGo()
   }, true)
   addEventListener('pointercancel', letGo, true)
-  // The finger that opened a menu must not press what is now under it.
-  addEventListener('click', e => { if (Date.now() - late < 400) { e.preventDefault(); e.stopPropagation(); late = 0 } }, true)
+  // The finger that opened a menu must not press what is now under it, and a busy page gets both clicks of a double tap late.
+  addEventListener('click', e => { if (Date.now() - late < 400) { e.preventDefault(); e.stopPropagation() } }, true)
   root.addEventListener('contextmenu', e => {
     if (late && Date.now() - late < 1000) { e.preventDefault(); return }
     if (e.target.closest('a,input,textarea') || !getSelection().isCollapsed || !wants(e.target, CONTEXT)) return
@@ -904,6 +904,14 @@ export async function start(root, wasm, { carry = {}, begin = {}, machine } = {}
       const to = { ArrowRight: (at + 1) % n, ArrowDown: (at + 1) % n, ArrowLeft: (at + n - 1) % n, ArrowUp: (at + n - 1) % n, Home: 0, End: n - 1 }[e.key]
       if (to === undefined) return false
       all[to].focus(); all[to].click()
+      return true
+    }
+    if (el._kind === SLIDER) {
+      const { least, most, step, leap } = el._range, by = { ArrowRight: 1, ArrowUp: 1, ArrowLeft: -1, ArrowDown: -1 }[e.key]
+      if (!by) return false
+      el.value = Math.max(least, Math.min(most, Number(el.value) + by * (leap || step)))
+      fill(el)
+      act(el, INPUT, el.value)
       return true
     }
     if (el._kind === GRIP) {

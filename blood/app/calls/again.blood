@@ -74,8 +74,6 @@ enum Cause {
     Lost
     /// The server gave us a seat, but the one for the calls does not answer.
     Silent
-    /// Nothing gets through from here, and this program has no other way to try.
-    Blocked
     Unloaded
     /// The servers do not agree about our seat.
     Unsure
@@ -85,15 +83,14 @@ fn cause(s: State, h: app.base.Here, c: app.base.Core) -> Cause {
     if s.unloaded { return .Unloaded }
     if !(c.link.phase is .Live) { return .Lost }
     if s.silent { return .Silent }
-    // A browser has tried the way through the web server, too.
-    if h.number == 0 { if c.browser { .Silent } else { .Blocked } } else { .Lost }
+    // A call that never began has tried both ways, over UDP and through the web server.
+    if h.number == 0 { .Silent } else { .Lost }
 }
 
 fn cause_text(x: Cause) -> lang.Text {
     match x {
         .Lost => lang.calls.LOST
         .Silent => lang.calls.SILENT
-        .Blocked => lang.calls.WALLED
         .Unloaded => lang.calls.UNLOADED
         .Unsure => lang.calls.UNSURE
     }
