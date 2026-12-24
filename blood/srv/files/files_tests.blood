@@ -374,7 +374,7 @@ priv fn newest_for(mut s: srv.live.Stage, who: srv.live.Actor) -> Vec<str> needs
     [x.of.file.name.clone() for x in files]
 }
 
-test "SRV-033 the newest files of a server come from every channel the member may read, pictures or not, and from no other" {
+test "SRV-033 MSG-084 the newest files of a server come from every channel the member may read, pictures or not, and from no other" {
     provide { std.sys.Clock.Test, srv.live.Dice, std.sys.MemFs, sql.sqlite.Memory, store.Single } {
         let s = srv.live.Stage.open([srv.links.tables()])?
         let (till, rafi, eva, text, voice, server) = (s.till.clone(), s.rafi.clone(), s.eva.clone(), s.text, s.voice, s.server)

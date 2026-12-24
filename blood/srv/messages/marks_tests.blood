@@ -349,7 +349,7 @@ test "MSG-163 ACC-174 who is writing is heard at once, for six seconds, and neve
     }
 }
 
-test "MSG-164 others see that somebody writes the way that person chose" {
+test "MSG-164 ACC-207 APP-158 others see that somebody writes the way that person chose" {
     provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
         let s = stage()?
         let (till, rafi, room) = (s.till.clone(), s.rafi.clone(), s.text)
@@ -532,12 +532,12 @@ test "who writes or reacts is active" {
     }
 }
 
-test "MSG-132 ACC-205 ACC-206 what somebody wants to see of messages is kept, and told to all their devices" {
+test "MSG-132 ACC-205 ACC-206 APP-152 APP-153 APP-154 what somebody wants to see of messages is kept, and told to all their devices" {
     provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
         let s = stage()?
         let rafi = s.rafi.clone()
         assert taste(rafi.user)? == model.Message.Taste {}
-        let new = model.Message.Taste { plays: false, cards: false, dots: .Still, clock: .Half }
+        let new = model.Message.Taste { reactions: false, plays: false, cards: false, dots: .Still, clock: .Half }
         let _ = ask(mut s, rafi, .Like(new))?
         assert taste(rafi.user)? == new
         assert s.heard(rafi)?.any({ e => e is .Message(.Likes(t)) && t == new })
