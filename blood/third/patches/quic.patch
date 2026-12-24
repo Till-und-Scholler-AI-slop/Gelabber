@@ -46,10 +46,10 @@ index 0e94011..2a6e07d 100644
  
 diff --git a/quic/media_ext.blood b/quic/media_ext.blood
 new file mode 100644
-index 0000000..c8c75b8
+index 0000000..25ec421
 --- /dev/null
 +++ b/quic/media_ext.blood
-@@ -0,0 +1,109 @@
+@@ -0,0 +1,132 @@
 +/// Additions of the media-transport spike: a batched UDP socket for event loops that own their
 +/// connections, a packet writer into a reused buffer, and seeded randomness for simulations.
 +namespace quic
@@ -94,6 +94,7 @@ index 0000000..c8c75b8
 +
 +/// Receives up to 32 datagrams, then read them with `packet` and `from`.
 +pub fn UdpSocket.recv_batch(mut s: UdpSocket) -> u64 needs { Native, std.sys.Net } fails { Error } {
++    if std.os.target() is .Windows { return s.recv_each()? }
 +    let got = std.ffi.CSize.from_u64(0)
 +    let rc = Native.udp_recv_batch(
 +        s.sock.borrow().raw_fd(),
@@ -106,6 +107,28 @@ index 0000000..c8c75b8
 +    )
 +    if rc != BQ_OK { fail Error.IoError { detail: "UDP batch recv failed" } }
 +    got.to_u64()
++}
++
++/// The same with one call for each datagram. On Windows a descriptor of Blood is no socket that C could use.
++fn UdpSocket.recv_each(mut s: UdpSocket) -> u64 needs { std.sys.Net } fails { Error } {
++    let one = std.bytes.Bytes.with_capacity(RX_BATCH_STRIDE)
++    for i in 0..RX_BATCH_PACKETS {
++        one.clear()
++        let got = try std.sys.Net.recv_from(s.sock, mut one, RX_BATCH_STRIDE)
++        match got {
++            .Ok(info) => {
++                let base = i * RX_BATCH_STRIDE
++                s.buf.copy_from_slice(base, one.view_of(), 0, one.len())
++                s.lens[i] = one.len().to_u32()
++                s.addrs[i] = raw_addr_of(info.addr)
++            }
++            .Err(e) => {
++                if is_transient_udp_send_err(e) { return i }
++                fail io_err(e)
++            }
++        }
++    }
++    RX_BATCH_PACKETS
 +}
 +
 +/// Bytes of datagram `i` of the last batch.
@@ -126,7 +149,7 @@ index 0000000..c8c75b8
 +    buf: [u8],
 +    lens: [u32],
 +) -> bool needs { Native, std.sys.Net } fails { Error } {
-+    send_batch_udp(s.sock, true, false, remote, buf, lens)?
++    send_batch_udp(s.sock, !(std.os.target() is .Windows), false, remote, buf, lens)?
 +}
 +
 +pub fn UdpSocket.close(move s: UdpSocket) needs { std.sys.Net } {
@@ -159,8 +182,32 @@ index 0000000..c8c75b8
 +
 +/// Stream 0, the placeholder session of a native client.
 +pub fn StreamId.zero() -> StreamId { stream_id_unchecked(0u64) }
+diff --git a/quic/media_ext_tests.blood b/quic/media_ext_tests.blood
+new file mode 100644
+index 0000000..77a1915
+--- /dev/null
++++ b/quic/media_ext_tests.blood
+@@ -0,0 +1,18 @@
++namespace quic
++
++test "a socket that takes its datagrams one by one, as on Windows, gets the same as one that takes them together" {
++    provide { Native, std.sys.Host } {
++        let a = UdpSocket.bind(std.sys.SocketAddr.v4(std.sys.Ipv4Addr.from_bits(0x7F000001), 0))?
++        defer a.close()
++        for each in [false, true] {
++            let b = UdpSocket.bind(std.sys.SocketAddr.v4(std.sys.Ipv4Addr.from_bits(0x7F000001), 0))?
++            defer b.close()
++            assert (if each { b.recv_each()? } else { b.recv_batch()? }) == 0
++            assert a.send_batch(b.local_addr(), std.bytes.of_str("onethree").view_of(), [3u32, 0, 5])?
++            // Datagrams of this computer to itself are there when the sender returns.
++            assert (if each { b.recv_each()? } else { b.recv_batch()? }) == 3
++            assert b.packet(0) == std.bytes.of_str("one").view_of() && b.packet(1).len() == 0 && b.packet(2) == std.bytes.of_str("three").view_of()
++            for i in 0..3 { assert b.from(i) == .Some(a.local_addr()) }
++        }
++    }
++}
 diff --git a/quic/package.blood b/quic/package.blood
-index 6e5b4e7..3b83c91 100644
+index 6e5b4e7..da04d45 100644
 --- a/quic/package.blood
 +++ b/quic/package.blood
 @@ -56,12 +56,16 @@ Package {
@@ -183,8 +230,15 @@ index 6e5b4e7..3b83c91 100644
          }
          linux: Link {
              c_sources: ["quic_shim.c"]
-@@ -71,7 +75,7 @@ Package {
+@@ -69,9 +73,14 @@ Package {
+             libs: ["ngtcp2", "ngtcp2_crypto_ossl", "ssl", "crypto"]
+             ld_flags: ["-L/usr/local/lib"]
          }
++        windows: Link {
++            c_sources: ["quic_shim.c"]
++            c_flags: ["-std=c11", "-Wall", "-Wextra", "-O2", "-DNGTCP2_STATICLIB"]
++            libs: ["ngtcp2_crypto_ossl", "ngtcp2", "ssl", "crypto", "ws2_32", "crypt32", "bcrypt", "advapi32", "user32"]
++        }
      }
      batches: [
 -        Batch { name: "quic", include: ["pkg/quic/*.blood"], exclude: ["pkg/quic/*_tests.blood"] }
@@ -195,10 +249,36 @@ index 6e5b4e7..3b83c91 100644
  }
 \ No newline at end of file
 diff --git a/quic/quic_shim.c b/quic/quic_shim.c
-index 0bf5294..bf98e08 100644
+index 0bf5294..958ee69 100644
 --- a/quic/quic_shim.c
 +++ b/quic/quic_shim.c
-@@ -91,6 +91,7 @@
+@@ -18,17 +18,22 @@
+ #endif
+ #endif
+ 
++#ifdef _WIN32
++#include <winsock2.h>
++#include <ws2tcpip.h>
++#else
+ #include <arpa/inet.h>
+-#include <errno.h>
+-#include <limits.h>
+ #include <netinet/in.h>
+ #include <pthread.h>
++#include <sys/socket.h>
++#endif
++#include <errno.h>
++#include <limits.h>
+ #include <stdatomic.h>
+ #include <stddef.h>
+ #include <stdint.h>
+ #include <stdlib.h>
+ #include <string.h>
+-#include <sys/socket.h>
+ 
+ #include <ngtcp2/ngtcp2.h>
+ #include <ngtcp2/ngtcp2_crypto.h>
+@@ -91,6 +96,7 @@
  #define BQ_MAX_EVENTS             65536u
  #define BQ_MAX_TX_BUF_PER_STREAM  (8u * 1024u * 1024u)
  #define BQ_MAX_DGRAM_QUEUE        256u
@@ -206,7 +286,7 @@ index 0bf5294..bf98e08 100644
  
  /* -------------------------------------------------------------------------- */
  /* Flat C-ABI data structs                                                    */
-@@ -118,6 +119,7 @@ typedef struct {
+@@ -118,6 +124,7 @@ typedef struct {
      uint64_t handshake_timeout_ns;
      uint32_t cc_algo; /* 0 = Reno, 1 = Cubic, 2 = BBR */
      uint32_t grease_quic_bit;
@@ -214,7 +294,40 @@ index 0bf5294..bf98e08 100644
  } bq_transport_cfg;
  
  typedef struct {
-@@ -738,6 +740,7 @@ typedef struct {
+@@ -188,7 +195,11 @@ typedef struct {
+ /* One-time OpenSSL / ngtcp2_crypto_ossl initialization                       */
+ /* -------------------------------------------------------------------------- */
+ 
++#ifdef _WIN32
++static INIT_ONCE g_bq_init_once = INIT_ONCE_STATIC_INIT;
++#else
+ static pthread_once_t g_bq_init_once = PTHREAD_ONCE_INIT;
++#endif
+ static int g_bq_init_ok = 0;
+ 
+ static void bq_do_init(void) {
+@@ -197,8 +208,20 @@ static void bq_do_init(void) {
+     }
+ }
+ 
++#ifdef _WIN32
++static BOOL CALLBACK bq_do_init_once(PINIT_ONCE once, PVOID param, PVOID *context) {
++    (void)once; (void)param; (void)context;
++    bq_do_init();
++    return TRUE;
++}
++#endif
++
+ static int bq_ensure_init(void) {
++#ifdef _WIN32
++    InitOnceExecuteOnce(&g_bq_init_once, bq_do_init_once, NULL, NULL);
++#else
+     pthread_once(&g_bq_init_once, bq_do_init);
++#endif
+     return g_bq_init_ok ? 0 : -1;
+ }
+ 
+@@ -738,6 +761,7 @@ typedef struct {
      bq_dgram_node *dgram_tx_head;
      bq_dgram_node *dgram_tx_tail;
      uint32_t dgram_tx_count;
@@ -222,7 +335,7 @@ index 0bf5294..bf98e08 100644
      bq_dgram_node *dgram_rx_head;
      bq_dgram_node *dgram_rx_tail;
      uint32_t dgram_rx_count;
-@@ -919,7 +922,14 @@ static void bq_writable_remove(bq_conn *c, bq_stream *s) {
+@@ -919,7 +943,14 @@ static void bq_writable_remove(bq_conn *c, bq_stream *s) {
      s->in_writable = 0;
  }
  
@@ -237,7 +350,7 @@ index 0bf5294..bf98e08 100644
      if (!s->in_writable || c->writable_head == c->writable_tail) return;
      bq_writable_remove(c, s);
      bq_writable_add(c, s);
-@@ -1439,6 +1449,9 @@ static int bq_apply_settings_and_params(
+@@ -1439,6 +1470,9 @@ static int bq_apply_settings_and_params(
      if (cfg->handshake_timeout_ns > 0) {
          settings->handshake_timeout = cfg->handshake_timeout_ns;
      }
@@ -247,7 +360,7 @@ index 0bf5294..bf98e08 100644
      uint64_t max_win = cfg->initial_max_data * 2u;
      if (max_win < 32u * 1024u * 1024u) max_win = 32u * 1024u * 1024u;
      settings->max_window = max_win;
-@@ -1956,8 +1969,10 @@ static int32_t bq_write_one_pkt(
+@@ -1956,8 +1990,10 @@ static int32_t bq_write_one_pkt(
      ngtcp2_pkt_info pi;
      memset(&pi, 0, sizeof(pi));
  
@@ -260,7 +373,7 @@ index 0bf5294..bf98e08 100644
          bq_dgram_node *dn = c->dgram_tx_head;
          int accepted = 0;
          ngtcp2_ssize nwrite = ngtcp2_conn_write_datagram(
-@@ -1967,19 +1982,25 @@ static int32_t bq_write_one_pkt(
+@@ -1967,19 +2003,25 @@ static int32_t bq_write_one_pkt(
              out,
              pkt_cap,
              &accepted,
@@ -289,7 +402,7 @@ index 0bf5294..bf98e08 100644
          if (nwrite > 0) {
              *written_out = (size_t)nwrite;
              bq_copy_path_remote(&ps.path, remote_out);
-@@ -1988,10 +2009,9 @@ static int32_t bq_write_one_pkt(
+@@ -1988,10 +2030,9 @@ static int32_t bq_write_one_pkt(
          if (nwrite < 0) {
              return bq_map_ngtcp2_err((int)nwrite);
          }
@@ -301,7 +414,7 @@ index 0bf5294..bf98e08 100644
      for (;;) {
          bq_stream *s = c->handshake_completed ? c->writable_head : NULL;
          if (!s) {
-@@ -2710,11 +2730,20 @@ int32_t blood_quic_dgram_send(void *ptr, const uint8_t *data, size_t len) {
+@@ -2710,11 +2751,20 @@ int32_t blood_quic_dgram_send(void *ptr, const uint8_t *data, size_t len) {
      if (!rp || rp->max_datagram_frame_size == 0) {
          return BQ_ERR_INVALID_STATE;
      }
@@ -325,7 +438,49 @@ index 0bf5294..bf98e08 100644
      }
      bq_dgram_node *node = (bq_dgram_node *)malloc(sizeof(*node) + len);
      if (!node) return BQ_ERR_NOMEM;
-@@ -3066,4 +3095,48 @@ int32_t blood_quic_conn_recv_udp_batch(
+@@ -2792,6 +2842,24 @@ int32_t blood_quic_write_version_neg(
+     return BQ_OK;
+ }
+ 
++#define BQ_UDP_BATCH_MAX 64u
++
++#ifdef _WIN32
++/* A descriptor of Blood is a number in a table of its own there and no SOCKET. `UdpSocket` sends and receives with
++ * std.sys.Net instead. */
++int32_t blood_quic_tune_udp_fd(int32_t fd, uint32_t buf_bytes) {
++    (void)fd; (void)buf_bytes;
++    return BQ_OK;
++}
++int32_t blood_quic_udp_send_batch(int32_t fd, const bq_addr *remote, const uint8_t *buf, const uint32_t *lens, size_t count, size_t *sent_out) {
++    (void)fd; (void)remote; (void)buf; (void)lens; (void)count; (void)sent_out;
++    return BQ_ERR_INTERNAL;
++}
++int32_t blood_quic_udp_recv_batch(int32_t fd, uint8_t *buf, size_t slot_stride, uint32_t *lens_out, bq_addr *addrs_out, size_t max_pkts, size_t *recv_out) {
++    (void)fd; (void)buf; (void)slot_stride; (void)lens_out; (void)addrs_out; (void)max_pkts; (void)recv_out;
++    return BQ_ERR_INTERNAL;
++}
++#else
+ int32_t blood_quic_tune_udp_fd(int32_t fd, uint32_t buf_bytes) {
+     if (fd < 0) return BQ_ERR_INVALID_ARG;
+     int sz = (buf_bytes > (uint32_t)INT_MAX) ? INT_MAX : (int)buf_bytes;
+@@ -2805,8 +2873,6 @@ int32_t blood_quic_tune_udp_fd(int32_t fd, uint32_t buf_bytes) {
+     return BQ_OK;
+ }
+ 
+-#define BQ_UDP_BATCH_MAX 64u
+-
+ #ifdef __APPLE__
+ struct bq_msghdr_x {
+     void *msg_name;
+@@ -2990,6 +3056,7 @@ int32_t blood_quic_udp_recv_batch(
+     return BQ_OK;
+ #endif
+ }
++#endif
+ 
+ int32_t blood_quic_conn_recv_udp_batch(
+     int32_t fd,
+@@ -3066,4 +3133,48 @@ int32_t blood_quic_conn_recv_udp_batch(
          bq_wake_blocked_streams(c);
      }
      return BQ_OK;
