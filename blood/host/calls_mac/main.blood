@@ -32,7 +32,7 @@ priv fn read_args(argv: Vec<str>) -> Args {
     a
 }
 
-pub fn main() needs { std.sys.Env, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Stdio }
+pub fn main() needs { std.sys.Env, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Stdio, std.sys.Random }
     fails { quic.Error, opus.Error, std.sys.IoError, media.host.Trouble } {
     let argv = std.os.args()
     provide { quic.Native, opus.Native, media.mac.Native, media.mac.Mac } {
@@ -71,7 +71,7 @@ priv fn ask(http: u16, target: str) -> str needs { std.sys.Net } fails { std.sys
     text[from + 4..text.len()].clone()
 }
 
-priv fn join(args: Args) needs { quic.Native, opus.Native, media.host.Devices, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Stdio }
+priv fn join(args: Args) needs { quic.Native, opus.Native, media.host.Devices, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Stdio, std.sys.Random }
     fails { quic.Error, opus.Error, std.sys.IoError, media.host.Trouble } {
     let given = std.json.decode<Given>(ask(args.http, "/join?room=${args.room}")?) ?? {
         std.sys.Stdio.eprintln("no `calls serve` answers on port ${args.http}")

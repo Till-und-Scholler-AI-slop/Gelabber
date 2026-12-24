@@ -60,6 +60,9 @@ pub struct Client {
     pub call: Vec<host.call.Order> = []
     /// Counts the calls. News of an older one is dropped.
     called: u64 = 0
+    /// What the thread of the call knows of our boxes, and room for a picture that has to be copied.
+    boxes: Vec<host.call.Box> = []
+    pixels: Vec<u8> = []
     /// Loaded files lie here, and only this person can read them.
     loaded: str
     /// Counts the live connections. News of an older one is dropped.

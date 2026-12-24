@@ -8,6 +8,15 @@ pub struct Shot { seat: u16, source: media.wire.Source }
 /// The `href` of a `Stream` that shows it: `12 Live`.
 pub fn Shot.name(s: Shot) -> str { "${s.seat} ${match s.source { .Camera => "Camera", .Live => "Live" }}" }
 
+/// The other way round.
+pub fn Shot.read(name: str) -> Option<Shot> {
+    let parts = name.split(" ")
+    if parts.len() != 2 { return .None }
+    let seat = std.num.parse_u64(parts[0]) catch { std.Malformed { .. } => return .None, std.Overflow { .. } => return .None }
+    if seat > std.u16.MAX.to_u64() { return .None }
+    match parts[1] { "Camera" => .Some(Shot { seat: seat.to_u16(), source: .Camera }), "Live" => .Some(Shot { seat: seat.to_u16(), source: .Live }), _ => .None }
+}
+
 pub struct Pictures {
     look: model.Picture.Settings = model.Picture.Settings {}
     /// The camera that the person chose, by the name the host gave it; empty for the system's.

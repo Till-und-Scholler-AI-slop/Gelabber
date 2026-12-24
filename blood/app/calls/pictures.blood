@@ -20,6 +20,8 @@ pub struct Stage {
     resume: Vec<model.Id<model.User>> = []
     /// Who was live before we came. Their Lives do not count as new.
     before: Vec<model.Id<model.User>> = []
+    /// What the dialog offers for a Live. The host asks for it where the system has no such dialog.
+    offers: Option<Vec<app.base.CallScreen>> = .None
     /// Pictures that should have come by now, and those that are given up.
     waits: Vec<Wait> = []
 }
@@ -41,6 +43,9 @@ pub enum Scene {
     Live
     LiveEnd
     LiveSwitch
+    /// Shows this in the Live.
+    LiveFrom(app.base.CallFrom)
+    LiveShut
     LiveSound
     LiveSharp
     Watch(u16)
@@ -81,6 +86,11 @@ fn play(mut s: State, m: Scene, mut c: app.base.Core) {
         .AskFirst => c.set_look(model.Picture.Settings { ask_first: !look.ask_first, ..look })
         .Live => { if may_go_live(mut c) { live(true, mut c) } }
         .LiveSwitch => { if may_go_live(mut c) { live(true, mut c) } }
+        .LiveFrom(from) => {
+            s.stage.offers = .None
+            live(true, mut c, .Some(from))
+        }
+        .LiveShut => s.stage.offers = .None
         .LiveEnd => end_live(mut c)
         .LiveSound => {
             c.set_look(model.Picture.Settings { live_sound: .Some(!wants_sound(c)), ..look })
@@ -161,11 +171,11 @@ fn may_go_live(mut c: app.base.Core) -> bool {
 /// A browser sends the sound of a screen only when asked to, as it often holds the call itself.
 fn wants_sound(c: app.base.Core) -> bool { c.calls.pictures.look.live_sound ?? !c.browser }
 
-fn live(pick: bool, mut c: app.base.Core) {
+fn live(pick: bool, mut c: app.base.Core, from: Option<app.base.CallFrom> = .None) {
     let look = c.calls.pictures.look
     c.calls.pictures.live.air = true
     c.calls.pictures.live.opening = true
-    c.fx.push(.Call(.Live { want: .Some(app.base.CallLive { lines: look.live_lines, rate: look.live_rate, sound: wants_sound(c) }), pick }))
+    c.fx.push(.Call(.Live { want: .Some(app.base.CallLive { lines: look.live_lines, rate: look.live_rate, sound: wants_sound(c), from }), pick }))
 }
 
 fn end_live(mut c: app.base.Core) {
@@ -328,6 +338,11 @@ fn hear_pictures(mut s: State, news: app.base.News, mut c: app.base.Core) {
         .Call(.Camera { shows, why }) => {
             // In the dialog the reason stands where the picture would be.
             if !s.stage.confirms && why is .Some(w) { no_camera(w, shows.is_some(), mut c) }
+        }
+        .Call(.Screens { screens }) => {
+            // Nothing is live before the person has chosen.
+            c.calls.pictures.live.opening = false
+            s.stage.offers = .Some(screens.clone())
         }
         .Call(.Live { shows, why }) => { if why is .Some(w) { no_live(w, shows.is_some(), mut c) } }
         .Chosen { tag } => {
