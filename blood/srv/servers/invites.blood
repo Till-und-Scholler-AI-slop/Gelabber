@@ -53,7 +53,7 @@ pub fn handle_invite(mut w: srv.live.World, who: srv.live.Actor, move cmd: model
             .Yes(.Done)
         }
         .RevokeAll { server } => {
-            let _ = srv.live.need_server(w, who, server, .Manage)?
+            let _ = srv.live.need_server(w, who, server, .RevokeInvite { yours: false })?
             let rows = working(server)?
             for r in rows { drop_invite(r.code)? }
             .Yes(.Invite(.Revoked { count: rows.len().to_i64() }))
@@ -132,9 +132,10 @@ priv fn take(mut w: srv.live.World, who: srv.live.Actor, code: str) -> model.Inv
     let card = look(w, .Some(who.clone()), code)?
     if card.inside { return .In(card.server) }
     let .Some(r) = find_invite(code)? else { fail .Missing }
-    if gate(w, card.server, admits_directly(w, r))? == .AsksToJoin { fail .Denied(.AsksFirst) }
+    if srv.live.check_entry(w, who.user, card.server, admits_directly(w, r))? == .AsksToJoin { fail .Denied(.AsksFirst) }
     use_up(r)?
-    admit(mut w, who.user, card.server, given_now(w, r)?)?
+    let by: Option<model.Id<model.User>> = match card.maker { .Some(u) => .Some(u.id), .None => .None }
+    admit(mut w, who.user, card.server, given_now(w, r)?, .Link { code: r.code.clone(), by })?
     .In(card.server)
 }
 
@@ -163,6 +164,11 @@ priv fn given_now(w: srv.live.World, r: InviteRow) -> Vec<model.Id<model.Role>> 
     let .Some(maker) = (try srv.live.seat_of(w, r.maker, r.server)).ok() else { return out }
     for id in r.role_ids()? { if (try check_given(w, maker, r.server, [id])).is_ok() { out.push(id) } }
     out
+}
+
+/// Ends the links that a banned person made, so that they let nobody else in.
+pub fn drop_invites_of(server: model.Id<model.Server>, maker: model.Id<model.User>) needs { sql.Db } fails { sql.Error } {
+    for r in sql"SELECT code FROM invites WHERE server = $server AND maker = $maker".query_as<CodeRow>()? { drop_invite(r.code)? }
 }
 
 /// The links of a server that work now, the newest first.

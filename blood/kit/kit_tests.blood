@@ -18,7 +18,8 @@ fn same(p: Palette, want: [u32]) {
     let t = derive(p)
     let i: u64 = 0
     for (c, name) in COLORS {
-        if c is .Scrim { continue }
+        // The colours of roles are not in the designer's list.
+        if c is .Scrim || name.starts_with("role-") { continue }
         assert "$name ${hex(t.get(c))}" == "$name ${hex(want[i])}"
         i += 1
     }
@@ -36,6 +37,7 @@ test "text can be read on every surface in any palette" {
         assert contrast(t.get(.Text), t.get(on)) >= 4.5
         assert contrast(t.get(.Muted), t.get(on)) >= 4.5
         assert contrast(t.get(.AccentText), t.get(on)) >= 4.5
+        for c in ROLES { assert contrast(t.get(c), t.get(on)) >= 4.5 }
     }
 }
 

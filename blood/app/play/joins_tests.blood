@@ -222,10 +222,10 @@ test "SRV-144 SRV-145 SRV-146 the owner lists the server, says how strangers get
     p.press("Français")
     p.press("Bereich: Gemeinschaft")
     p.press("Musik")
-    assert p.sofa().listing == .Some(model.Listing { tongue: "fr", theme: .Music, open: true })
+    assert p.sofa_kept().listing == .Some(model.Listing { tongue: "fr", theme: .Music, open: true })
     assert p.says("5 Mitglieder · Français · Musik")
     p.press("Im Verzeichnis zeigen")
-    assert p.sofa().listing is .None && p.sofa().about == "Wir und unser Sofa."
+    assert p.sofa_kept().listing is .None && p.sofa_kept().about == "Wir und unser Sofa."
 }
 
 test "a server for adults and one that the operator took out cannot be listed" {
@@ -255,6 +255,6 @@ test "the tag of a server waits for the button and stands in the preview at once
     p.type_into("Emoji daneben", "🌊")
     assert p.says("🌊SEE") && p.says("Ungespeicherte Änderungen")
     p.press("Speichern")
-    assert p.sofa().listing is .Some(l) && l.tag == "SEE" && l.tag_icon == "🌊" && l.open
+    assert p.sofa_kept().listing is .Some(l) && l.tag == "SEE" && l.tag_icon == "🌊" && l.open
     assert !p.says("Ungespeicherte Änderungen")
 }

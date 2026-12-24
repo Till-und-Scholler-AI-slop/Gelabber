@@ -183,7 +183,7 @@ pub fn draw_rooms(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
     b.leaf(view.Node { kind: .Col, look: "line-across", flags: view.QUIET })
     b.enter(view.Node { kind: .Nav, look: "rooms", label: c.t(lang.servers.ROOMS) })
     let pins: Vec<model.Room> = []
-    for p in marked(c, PINS, id) { if c.room_at(p) is .Some(r) && r.server == .Some(id) { pins.push(r) } }
+    for p in marked(c, PINS, id) { if c.room_at(p) is .Some(r) && r.server == .Some(id) && c.shows(r) { pins.push(r) } }
     let texts = c.row_of(id, .None, false)
     let voices = c.row_of(id, .None, true)
     let categories = c.categories(id)

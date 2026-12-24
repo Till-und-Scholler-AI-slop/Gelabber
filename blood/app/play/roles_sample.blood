@@ -1,0 +1,30 @@
+namespace app.play
+
+/// The roles that `Sample.roles` made, the highest first.
+pub struct Roles { moderation: model.Id<model.Role>, games: model.Id<model.Role>, music: model.Id<model.Role>, news: model.Id<model.Role>, rest: model.Id<model.Room>, booth: model.Id<model.Room> }
+
+fn Sample.obey(mut s: Sample, c: model.Role.Command) -> Option<model.Id<model.Role>> {
+    let got: Option<model.Reply> = try s.fake.role(s.rafi, c)
+    if got is .Some(.Role(.Added(id))) { .Some(id) } else { .None }
+}
+
+fn Sample.role(mut s: Sample, name: str, edits: Vec<model.Role.Edit>, who: Vec<model.Id<model.User>>) -> model.Id<model.Role> {
+    let id = s.obey(.Add { key: name.clone(), server: s.sofa, name: name.clone() }) ?? model.Id<model.Role> { n: 0 }
+    let none: Vec<model.Id<model.User>> = []
+    let _ = s.obey(.Change { server: s.sofa, role: id, edits: edits.clone() })
+    let _ = s.obey(.Members { server: s.sofa, role: id, add: who.clone(), remove: move none })
+    id
+}
+
+/// Gives the server "Sofa" roles: Mira moderates, and two channels are not for everybody.
+pub fn Sample.roles(mut s: Sample) -> Roles {
+    let moderation = s.role("Moderation", [.Colour { first: 2, second: 0 }, .Apart(true), .Allow { flag: .ModerateMembers, on: true }, .Allow { flag: .ManageServer, on: true }, .Allow { flag: .ManageMessages, on: true }], [s.mira])
+    let games = s.role("Spielleitung", [.Colour { first: 3, second: 10 }, .Icon("🎲"), .Apart(true), .Mentionable(true)], [s.till, s.mira])
+    let music = s.role("Musik", [.Colour { first: 6, second: 0 }], [])
+    let news = s.role("Neuigkeiten", [.Colour { first: 0, second: 0 }, .About("Du wirst erwähnt, wenn etwas Neues ansteht."), .SelfAssignable(true)], [])
+    let rest = s.fake.add_room(s.sofa, .Text, "leitung")
+    let booth = s.fake.add_room(s.sofa, .Voice, "Bühne")
+    let _ = s.obey(.Access { room: rest, seen_by: .Some(model.Admits { roles: [moderation, games] }), used_by: .Some(model.Admits { roles: [moderation] }) })
+    let _ = s.obey(.Access { room: booth, seen_by: .None, used_by: .Some(model.Admits { roles: [music] }) })
+    Roles { moderation, games, music, news, rest, booth }
+}

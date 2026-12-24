@@ -1,0 +1,179 @@
+/// What moderators do to members, and what members set for themselves on a server.
+namespace srv.moderation
+
+pub fn handle(mut w: srv.live.World, who: srv.live.Actor, move cmd: model.Member.Command) -> srv.live.Answer needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    match cmd {
+        .Name { server, name } => rename(mut w, who, server, name)?
+        .Card { server, card } => set_card(w, who, server, card)?
+        .ReadCard { server, user } => return .Yes(.Member(.Card(read_card(w, who, server, user)?)))
+        .ResetName { server, user } => reset_name(mut w, who, server, user)?
+        .Remove { server, users, reason } => return .Yes(.Member(.Spared(remove(mut w, who, server, users, reason)?)))
+        .Ban { server, users, reason, wipe_ms } => return .Yes(.Member(.Spared(ban(mut w, who, server, users, reason, wipe_ms)?)))
+        .LiftBan { server, user } => lift_ban(mut w, who, server, user)?
+        .Bans { server } => return .Yes(.Member(bans(w, who, server)?))
+        .TimeOut { server, user, for_ms, reason } => time_out(mut w, who, server, user, for_ms, reason)?
+        .Came { server } => return .Yes(.Member(.Came(came(w, who, server)?)))
+        .Prune { server, idle_ms, with_roles, really } => return .Yes(.Member(.Pruned(prune(mut w, who, server, idle_ms, with_roles, really)?)))
+    }
+    .Yes(.Done)
+}
+
+priv fn rename(mut w: srv.live.World, who: srv.live.Actor, server: model.Id<model.Server>, name: str) needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    let _ = srv.live.need_server(w, who, server, .ChangeOwnProfile)?
+    let clean = model.Member.clean_name(name)?
+    if clean is .Some(n) && model.Safety.blocks(srv.live.blocked_words(server)?, n) { fail .Denied(.NameBlocked) }
+    let .Some(m) = w.member(server, who.user) else { fail .Missing }
+    if m.name != clean { w.change_member(server, model.Member { name: clean, ..m })? }
+}
+
+@derive(sql.Row)
+priv struct CardRow { about: str, pronouns: str, banner: Option<model.Id<model.File>> }
+
+priv fn card_of(server: model.Id<model.Server>, user: model.Id<model.User>) -> model.Member.Card needs { sql.Db } fails { sql.Error } {
+    for c in sql"SELECT about, pronouns, banner FROM cards WHERE server = $server AND user = $user".query_as<CardRow>()? {
+        return model.Member.Card { about: c.about.clone(), pronouns: c.pronouns.clone(), banner: c.banner }
+    }
+    model.Member.Card {}
+}
+
+priv fn set_card(w: srv.live.World, who: srv.live.Actor, server: model.Id<model.Server>, card: model.Member.Card) needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    let _ = srv.live.need_server(w, who, server, .ChangeOwnProfile)?
+    let c = card.clean()?
+    let _ = sql"INSERT INTO cards(server, user, about, pronouns, banner) VALUES($server, ${who.user}, ${c.about}, ${c.pronouns}, ${c.banner}) ON CONFLICT(server, user) DO UPDATE SET about = excluded.about, pronouns = excluded.pronouns, banner = excluded.banner".exec()?
+}
+
+priv fn read_card(w: srv.live.World, who: srv.live.Actor, server: model.Id<model.Server>, user: model.Id<model.User>) -> model.Member.Card needs { sql.Db } fails { sql.Error, model.Refusal } {
+    let _ = srv.live.seat_of(w, who.user, server)?
+    let _ = srv.live.seat_of(w, user, server)?
+    card_of(server, user)?
+}
+
+priv fn reset_name(mut w: srv.live.World, who: srv.live.Actor, server: model.Id<model.Server>, user: model.Id<model.User>) needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    srv.live.need_person(w, who, server, user, .ResetName)?
+    let .Some(m) = w.member(server, user) else { fail .Missing }
+    let .Some(old) = m.name.clone() else { return }
+    w.change_member(server, model.Member { name: .None, ..m })?
+    let changes = srv.live.changed([(.Name, .Text(old), .None)])
+    w.audit(who, server, .NicknameReset, srv.live.Entry { user: .Some(user), changes })?
+}
+
+/// Those among these that the moderator may do it to, and those they may not. For a single person the
+/// reason is the answer.
+priv fn sort_out(w: srv.live.World, who: srv.live.Actor, server: model.Id<model.Server>, users: Vec<model.Id<model.User>>, action: rights.PersonAction) -> (Vec<model.Id<model.User>>, Vec<model.Id<model.User>>) needs { std.sys.Clock } fails { model.Refusal } {
+    let _ = srv.live.need_server(w, who, server, .ManageJoins)?
+    let all = once(users)
+    if all.is_empty() { fail .Bad { field: .People, why: .Empty } }
+    if all.len() > model.MEMBERS_AT_ONCE { fail .Bad { field: .People, why: .Long } }
+    if all.len() == 1 { srv.live.need_person(w, who, server, all[0], action)? }
+    let fit: Vec<model.Id<model.User>> = []
+    let spared: Vec<model.Id<model.User>> = []
+    for u in all { if (try srv.live.need_person(w, who, server, u, action)).is_ok() { fit.push(u) } else { spared.push(u) } }
+    (fit, spared)
+}
+
+priv fn clean_reason(reason: str) -> str fails { model.Refusal } { model.clean_line(.Reason, reason, model.REASON_MOST)? }
+
+priv fn remove(mut w: srv.live.World, who: srv.live.Actor, server: model.Id<model.Server>, users: Vec<model.Id<model.User>>, reason: str) -> Vec<model.Id<model.User>> needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    let why = clean_reason(reason)?
+    let (fit, spared) = sort_out(w, who, server, users, .Remove)?
+    for user in fit {
+        w.drop_member(server, user)?
+        w.audit(who, server, .MemberRemoved, srv.live.Entry { user: .Some(user), reason: why.clone() })?
+    }
+    spared
+}
+
+priv fn ban(mut w: srv.live.World, who: srv.live.Actor, server: model.Id<model.Server>, users: Vec<model.Id<model.User>>, reason: str, wipe_ms: i64) -> Vec<model.Id<model.User>> needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    model.check_choice(model.WIPES, wipe_ms)?
+    let why = clean_reason(reason)?
+    let (fit, spared) = sort_out(w, who, server, users, .Ban)?
+    let now = srv.live.now_ms()
+    for user in fit {
+        if wipe_ms > 0 { w.wipe(server, user, now - wipe_ms)? }
+        if srv.live.ban_of(server, user)? is .Some(_) { continue }
+        let _ = sql"INSERT INTO bans(server, user, by, at_ms, reason) VALUES($server, $user, ${who.user}, $now, $why)".exec()?
+        if srv.live.is_member(w, user, server) { w.drop_member(server, user)? }
+        srv.servers.drop_invites_of(server, user)?
+        w.audit(who, server, .MemberBanned, srv.live.Entry { user: .Some(user), reason: why.clone() })?
+    }
+    srv.post.wipe(mut w)?
+    spared
+}
+
+priv fn lift_ban(mut w: srv.live.World, who: srv.live.Actor, server: model.Id<model.Server>, user: model.Id<model.User>) needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    let _ = srv.live.need_server(w, who, server, .ManageJoins)?
+    if srv.live.ban_of(server, user)? is .None { fail .Missing }
+    let _ = sql"DELETE FROM bans WHERE server = $server AND user = $user".exec()?
+    w.audit(who, server, .BanLifted, srv.live.Entry { user: .Some(user) })?
+}
+
+@derive(sql.Row)
+priv struct BanRow { user: model.Id<model.User>, by: model.Id<model.User>, at_ms: i64, reason: str }
+
+/// The newest first.
+priv fn bans(w: srv.live.World, who: srv.live.Actor, server: model.Id<model.Server>) -> model.Member.Reply needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    let _ = srv.live.need_server(w, who, server, .ManageJoins)?
+    let bans: Vec<model.Ban> = []
+    let ids: Vec<model.Id<model.User>> = []
+    for b in sql"SELECT user, by, at_ms, reason FROM bans WHERE server = $server".query_as<BanRow>()? {
+        ids.push(b.user)
+        ids.push(b.by)
+        bans.push(model.Ban { user: b.user, by: b.by, at_ms: b.at_ms, reason: b.reason.clone() })
+    }
+    bans.sort_by { a, b => b.at_ms.cmp(a.at_ms) }
+    .Bans { bans, people: w.people_of(ids) }
+}
+
+priv fn time_out(mut w: srv.live.World, who: srv.live.Actor, server: model.Id<model.Server>, user: model.Id<model.User>, for_ms: i64, reason: str) needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    if for_ms != 0 { model.check_choice(model.TIMEOUTS, for_ms)? }
+    let why = clean_reason(reason)?
+    srv.live.need_person(w, who, server, user, .TimeOut)?
+    let now = srv.live.now_ms()
+    if for_ms > 0 {
+        w.put_timeout(server, user, now + for_ms)?
+        let changes = srv.live.changed([(.TimeoutUntil, .None, .At { ms: now + for_ms })])
+        return w.audit(who, server, .TimedOut, srv.live.Entry { user: .Some(user), reason: why, changes })?
+    }
+    let running = match w.servers.get_view(server) { .Some(c) => (c.timeouts.lookup(user) ?? 0) > now, .None => false }
+    if !running { return }
+    w.put_timeout(server, user, 0)?
+    w.audit(who, server, .TimeoutLifted, srv.live.Entry { user: .Some(user) })?
+}
+
+@derive(sql.Row)
+priv struct CameRow { user: model.Id<model.User>, came: str }
+
+priv fn came(w: srv.live.World, who: srv.live.Actor, server: model.Id<model.Server>) -> Vec<model.CameIn> needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    let _ = srv.live.need_server(w, who, server, .ManageJoins)?
+    let out: Vec<model.CameIn> = []
+    for r in sql"SELECT user, came FROM members WHERE server = $server".query_as<CameRow>()? {
+        out.push(model.CameIn { user: r.user, came: std.json.decode<model.Came>(r.came) catch { std.json.Bad { .. } => fail sql.Error.Decode } })
+    }
+    out
+}
+
+/// Gives how many members did nothing for so long, and removes them if asked to.
+priv fn prune(mut w: srv.live.World, who: srv.live.Actor, server: model.Id<model.Server>, idle_ms: i64, with_roles: bool, really: bool) -> u64 needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    model.check_choice(model.PRUNES, idle_ms)?
+    let me = srv.live.need_server(w, who, server, .ManageJoins)?
+    let now = srv.live.now_ms()
+    let idle: Vec<model.Id<model.User>> = []
+    let .Some(c) = w.servers.get_view(server) else { fail .Missing }
+    for s in c.members.values_view() {
+        let last = std.num.max(s.member.joined_ms, s.marks.active_ms)
+        if last <= now - idle_ms && c.law.may_prune(me, s.is, with_roles, now) { idle.push(s.member.user) }
+    }
+    if really {
+        for user in idle {
+            w.drop_member(server, user)?
+            w.audit(who, server, .MemberPruned, srv.live.Entry { user: .Some(user) })?
+        }
+    }
+    idle.len()
+}
+
+priv fn once(users: Vec<model.Id<model.User>>) -> Vec<model.Id<model.User>> {
+    let out: Vec<model.Id<model.User>> = []
+    for u in users { if !out.contains(u) { out.push(u) } }
+    out
+}

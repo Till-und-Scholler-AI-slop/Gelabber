@@ -9,7 +9,10 @@ pub fn Core.room_name(c: Core, r: model.Room) -> str { match r.starter { .Some(s
 pub fn Core.row_of(c: Core, server: model.Id<model.Server>, parent: Option<model.Id<model.Room>>, voice: bool) -> Vec<model.Room> {
     let out: Vec<model.Room> = []
     for r in c.rooms {
-        if r.server != .Some(server) || r.kind == .Category || r.kind == .Post || r.parent != parent { continue }
+        if r.server != .Some(server) || r.kind == .Category || r.kind == .Post || !c.shows(r) { continue }
+        // A channel can be open to more people than its category. For them it stands on its own.
+        let under: Option<model.Id<model.Room>> = match r.parent { .Some(p) => match c.room_at(p) { .Some(x) => if c.shows(x) { r.parent } else { .None }, .None => .None }, .None => .None }
+        if under != parent { continue }
         if parent.is_some() || (r.kind == .Voice) == voice { out.push(r.clone()) }
     }
     out.sort_by { a, b => a.place.cmp(b.place).then(a.id.n.cmp(b.id.n)) }
@@ -18,7 +21,7 @@ pub fn Core.row_of(c: Core, server: model.Id<model.Server>, parent: Option<model
 
 pub fn Core.categories(c: Core, server: model.Id<model.Server>) -> Vec<model.Room> {
     let out: Vec<model.Room> = []
-    for r in c.rooms { if r.server == .Some(server) && r.kind == .Category { out.push(r.clone()) } }
+    for r in c.rooms { if r.server == .Some(server) && r.kind == .Category && c.shows(r) { out.push(r.clone()) } }
     out.sort_by { a, b => a.place.cmp(b.place).then(a.id.n.cmp(b.id.n)) }
     out
 }

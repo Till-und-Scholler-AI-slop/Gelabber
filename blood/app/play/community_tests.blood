@@ -7,7 +7,7 @@ fn Play.settings(mut p: Play, section: str) {
     p.press(section)
 }
 
-fn Play.sofa(p: Play) -> model.Server { p.fake.servers[0].clone() }
+fn Play.sofa_kept(p: Play) -> model.Server { p.fake.servers[0].clone() }
 
 test "SRV-007 SRV-008 name and description wait for the button, and a wrong one says why" {
     let s = sample()
@@ -16,10 +16,10 @@ test "SRV-007 SRV-008 name and description wait for the button, and a wrong one 
     p.type_into("Name", " ")
     p.type_into("Beschreibung", "Wir und unser Sofa")
     p.press("Speichern")
-    assert p.hint("Name") == "Gib einen Namen ein." && p.sofa().about.is_empty()
+    assert p.hint("Name") == "Gib einen Namen ein." && p.sofa_kept().about.is_empty()
     p.type_into("Name", "Sofa am See")
     p.press("Speichern")
-    assert p.sofa().name == "Sofa am See" && p.sofa().about == "Wir und unser Sofa"
+    assert p.sofa_kept().name == "Sofa am See" && p.sofa_kept().about == "Wir und unser Sofa"
     assert !p.says("Ungespeicherte Änderungen") && p.says("Sofa am See")
 }
 
@@ -47,13 +47,13 @@ test "SRV-013 a manager says where joins are announced, and is told when not eve
     p.settings("Allgemein")
     p.press("Beitritte melden in: Nirgends")
     p.press("pläne")
-    assert p.sofa().greet == .Some(plans) && p.says("Gespeichert") && p.says("Nicht alle sehen diesen Kanal.")
+    assert p.sofa_kept().greet == .Some(plans) && p.says("Gespeichert") && p.says("Nicht alle sehen diesen Kanal.")
     p.press("Beitritte melden in: pläne")
     p.press("allgemein")
     assert !p.says("Nicht alle sehen diesen Kanal.")
     p.press("Beitritte melden in: allgemein")
     p.press("Nirgends")
-    assert p.sofa().greet is .None && p.sofa().id == sofa
+    assert p.sofa_kept().greet is .None && p.sofa_kept().id == sofa
 }
 
 test "SRV-017 a server for adults asks once, for all its channels" {
@@ -61,7 +61,7 @@ test "SRV-017 a server for adults asks once, for all its channels" {
     let p = Play.start(move s.fake, begin_wide())
     p.settings("Allgemein")
     p.press("Nur ab 18")
-    assert p.sofa().adult
+    assert p.sofa_kept().adult
     p.press("Zurück")
     assert p.says("Dieser Server ist für Menschen ab 18 Jahren.") && !p.has("Nachricht an #allgemein")
     p.press("Ich bin 18 oder älter")
@@ -76,7 +76,7 @@ test "a switch that the server refuses goes back and says why" {
     p.settings("Allgemein")
     p.fake.refuse = .Some(.Denied(.Lacks(.ManageServer)))
     p.press("Nur ab 18")
-    assert !p.sofa().adult && p.says("Dafür brauchst du die Berechtigung „Server verwalten“.")
+    assert !p.sofa_kept().adult && p.says("Dafür brauchst du die Berechtigung „Server verwalten“.")
 }
 
 test "members read the rules, accept them and then write" {
@@ -107,7 +107,7 @@ test "the owner writes rules, asks everybody again, and closes the door behind a
     assert !p.has("Mitglieder müssen zustimmen")
     p.type_into("Text der Regeln", "Seid nett.")
     p.press("Speichern")
-    assert p.sofa().rules == "Seid nett."
+    assert p.sofa_kept().rules == "Seid nett."
     p.press("Alle erneut zustimmen lassen")
     p.press("Alle erneut zustimmen lassen")
     assert p.says("Alle Mitglieder werden erneut gefragt.")
@@ -116,7 +116,7 @@ test "the owner writes rules, asks everybody again, and closes the door behind a
     p.type_into("Frage an neue Mitglieder", "Woher kennst du uns?")
     p.press("Speichern")
     p.press("Antwort ist Pflicht")
-    assert p.sofa().asks && p.sofa().question == "Woher kennst du uns?" && p.sofa().must_answer
+    assert p.sofa_kept().asks && p.sofa_kept().question == "Woher kennst du uns?" && p.sofa_kept().must_answer
 }
 
 test "SRV-023 the owner hands the server over after typing its name, and is a member from then on" {
@@ -132,7 +132,7 @@ test "SRV-023 the owner hands the server over after typing its name, and is a me
     p.press_disabled("Server übergeben")
     p.type_into("Name des Servers zur Bestätigung", "Sofa")
     p.press("Server übergeben")
-    assert p.sofa().owner == mira
+    assert p.sofa_kept().owner == mira
     assert !p.has("Server löschen") && p.has("Server verlassen")
 }
 

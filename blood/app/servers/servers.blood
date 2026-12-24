@@ -53,6 +53,10 @@ pub enum Msg {
     Name { text: str }
     Create
     Shut
+    PickRoles
+    /// What members showed to the moderators.
+    Flags(model.Id<model.Server>)
+    Report(model.Id<model.Server>)
     Leave
     Settings(model.Id<model.Server>)
     Requests(model.Id<model.Server>)
@@ -111,6 +115,9 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
         .Ask(x) => on_ask(mut s, move x, mut c)
         .Find(x) => on_find(mut s, move x, mut c)
         .Home(x) => on_home(mut s, move x, mut c)
+        .PickRoles => c.news.push(.Chosen { tag: "roles.pick" })
+        .Flags(server) => c.go(.Settings { of: .Server { server }, section: "flags" })
+        .Report(server) => c.report(.Server(server), false)
         .Leave => { if c.server is .Some(server) && !s.busy {
             s.busy = true
             c.ask(.Server(.Leave { server }))

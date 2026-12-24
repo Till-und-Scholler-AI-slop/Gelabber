@@ -1,0 +1,180 @@
+/// What each right opens, asked the way a client asks: without it, with it, and after it is taken.
+namespace srv.app
+
+priv fn ask(mut s: srv.live.Stage, who: srv.live.Actor, cmd: model.Command) -> model.Reply needs { sql.Db, std.sys.Clock, std.sys.Random } fails { model.Refusal } {
+    let got = s.world.act<srv.live.Answer>(.None) { mut w => handle(mut w, who, cmd.clone())? } catch {
+        sql.Error.Connection | sql.Error.Busy | sql.Error.Timeout | sql.Error.UniqueViolation | sql.Error.ForeignKeyViolation | sql.Error.Constraint
+        | sql.Error.Syntax { .. } | sql.Error.NotFound | sql.Error.Decode | sql.Error.Transaction | sql.Error.MigrationMismatch { .. }
+        | sql.Error.Usage | sql.Error.Internal => fail model.Refusal.Broken
+        no => fail no
+    }
+    let .Yes(reply) = got else { fail .Broken }
+    reply
+}
+
+priv fn stage() -> srv.live.Stage needs { sql.Db, sql.sqlite.Sqlite, std.sys.Clock, std.sys.Random } fails { sql.Error, store.Mismatch } {
+    let s = srv.live.Stage.open([srv.post.tables(), srv.servers.invite_tables(), srv.servers.join_tables(), srv.reports.tables()])?
+    s.world.set(.MessagesPerMinute, "1000")?
+    s
+}
+
+/// Till takes a right from all members, or gives it to them.
+priv fn all_may(mut s: srv.live.Stage, flag: model.Flag, on: bool) needs { sql.Db, std.sys.Clock, std.sys.Random } fails { model.Refusal } {
+    let (till, server) = (s.till.clone(), s.server)
+    let _ = ask(mut s, till, .Role(.AllowAll { server, flag, on }))?
+}
+
+/// A role with these rights for one person.
+priv fn give(mut s: srv.live.Stage, who: srv.live.Actor, flags: [model.Flag]) -> model.Id<model.Role> needs { sql.Db, std.sys.Clock } fails { sql.Error } { s.role("Helpers", flags, [who.clone()])? }
+
+/// Takes the role away again.
+priv fn take(mut s: srv.live.Stage, who: srv.live.Actor, role: model.Id<model.Role>) needs { sql.Db, std.sys.Clock, std.sys.Random } fails { model.Refusal } {
+    let (till, server) = (s.till.clone(), s.server)
+    let _ = ask(mut s, till, .Role(.Members { server, role, add: [], remove: [who.user] }))?
+}
+
+priv fn write(mut s: srv.live.Stage, who: srv.live.Actor, key: str, text: str, files: Vec<model.Id<model.File>>) -> model.Message needs { sql.Db, std.sys.Clock, std.sys.Random } fails { model.Refusal } {
+    let room = s.text
+    let .Message(.Sent { message, .. }) = ask(mut s, who, .Message(.Send { key: key.clone(), room, text: text.clone(), files: files.clone() }))? else { fail .Broken }
+    message
+}
+
+priv fn texts(mut s: srv.live.Stage, who: srv.live.Actor, part: model.Message.Part) -> Vec<str> needs { sql.Db, std.sys.Clock, std.sys.Random } fails { model.Refusal } {
+    let room = s.text
+    let .Message(.Page { messages, .. }) = ask(mut s, who, .Message(.Read { room, part: part.clone() }))? else { fail .Broken }
+    messages.map({ m => m.text.clone() })
+}
+
+priv fn lacks(flag: model.Flag) -> Result<model.Reply, model.Refusal> { .Err(.Denied(.Lacks(flag))) }
+
+priv fn file(n: i64) -> model.File { model.File { id: model.Id<model.File> { n }, name: "cat.png", mime: "image/png", size: 5, width: 2, height: 1 } }
+
+test "SRV-084 whoever may not send messages reads and reacts, but writes and edits nowhere" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let (till, rafi, voice, text) = (s.till.clone(), s.rafi.clone(), s.voice, s.text)
+        let mine = write(mut s, rafi, "k1", "Hello", [])?
+        all_may(mut s, .SendMessages, false)?
+        for room in [text, voice] { assert (try ask(mut s, rafi, .Message(.Send { key: "k2", room, text: "Me" }))) == lacks(.SendMessages) }
+        assert (try ask(mut s, rafi, .Message(.Edit { id: mine.id, text: "Changed" }))) == lacks(.SendMessages)
+        assert texts(mut s, rafi, .Newest)? == ["Hello"]
+        assert ask(mut s, rafi, .Message(.React { id: mine.id, emoji: "👍" }))? == .Done
+        let role = give(mut s, rafi, [.SendMessages])?
+        let _ = ask(mut s, rafi, .Message(.Edit { id: mine.id, text: "Changed" }))?
+        assert ask(mut s, rafi, .Message(.Send { key: "k3", room: voice, text: "Me" }))? is .Message(.Sent { .. })
+        // The list of a channel holds on top of the right.
+        let _ = ask(mut s, till, .Role(.Access { room: text, seen_by: .None, used_by: .Some(model.Admits { roles: [], people: [] }) }))?
+        assert (try ask(mut s, rafi, .Message(.Send { key: "k4", room: text, text: "Me" }))) == .Err(.Denied(.NotListed))
+        take(mut s, rafi, role)?
+        assert (try ask(mut s, rafi, .Message(.Send { key: "k5", room: voice, text: "Me" }))) == lacks(.SendMessages)
+    }
+}
+
+test "SRV-085 whoever may not send files sends text, and a file stays with them" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let rafi = s.rafi.clone()
+        store.add_file(file(900), rafi.user, 0)?
+        all_may(mut s, .SendFiles, false)?
+        assert (try write(mut s, rafi, "k1", "Look", [file(900).id])) == .Err(.Denied(.Lacks(.SendFiles)))
+        assert write(mut s, rafi, "k2", "Look", [])?.files.is_empty()
+        let _ = give(mut s, rafi, [.SendFiles])?
+        assert write(mut s, rafi, "k3", "Look", [file(900).id])?.files == [file(900)]
+    }
+}
+
+test "SRV-086 reacting needs its right and no right to write, and one's own reaction is taken back without" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let (till, rafi) = (s.till.clone(), s.rafi.clone())
+        let m = write(mut s, till, "k1", "Hello", [])?
+        all_may(mut s, .SendMessages, false)?
+        assert ask(mut s, rafi, .Message(.React { id: m.id, emoji: "👍" }))? == .Done
+        all_may(mut s, .AddReactions, false)?
+        assert (try ask(mut s, rafi, .Message(.React { id: m.id, emoji: "🎉" }))) == lacks(.AddReactions)
+        assert ask(mut s, rafi, .Message(.Unreact { id: m.id, emoji: "👍", user: .None }))? == .Done
+        let _ = give(mut s, rafi, [.AddReactions])?
+        assert ask(mut s, rafi, .Message(.React { id: m.id, emoji: "🎉" }))? == .Done
+    }
+}
+
+test "SRV-083 @everyone, @here and a closed role stay text without the right to call them" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let (till, rafi, server) = (s.till.clone(), s.rafi.clone(), s.server)
+        let quiet = s.role("Quiet", [], [till.clone()])?
+        let loud = s.role("Loud", [], [till.clone()])?
+        let _ = ask(mut s, till, .Role(.Change { server, role: loud, edits: [.Mentionable(true)] }))?
+        for (key, text) in [("k1", "@everyone"), ("k2", "@here"), ("k3", "<@&${quiet.n}>")] { assert write(mut s, rafi, key, text, [])?.calls is .None }
+        assert write(mut s, rafi, "k4", "<@&${loud.n}>", [])?.calls is .Some(c) && c.roles == [loud]
+        let role = give(mut s, rafi, [.MentionEveryone])?
+        assert write(mut s, rafi, "k5", "@everyone", [])?.calls is .Some(all) && all.everyone
+        assert write(mut s, rafi, "k6", "@here", [])?.calls is .Some(here) && here.here == [till.user]
+        assert write(mut s, rafi, "k7", "<@&${quiet.n}>", [])?.calls is .Some(few) && few.roles == [quiet]
+        take(mut s, rafi, role)?
+        assert write(mut s, rafi, "k8", "@everyone", [])?.calls is .None
+    }
+}
+
+test "SRV-088 MSG-129 without the right to the history a room starts when somebody joined, pins and answers too" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let (till, eva, server, room) = (s.till.clone(), s.eva.clone(), s.server, s.text)
+        let old = write(mut s, till, "k1", "Before", [])?
+        let _ = ask(mut s, till, .Message(.Pin { id: old.id }))?
+        std.sys.Clock.sleep(std.time.seconds(1))
+        s.world.act<()>(.None) { mut w => w.put_member(server, eva.user, srv.live.now_ms())? }?
+        std.sys.Clock.sleep(std.time.seconds(1))
+        let _ = ask(mut s, till, .Message(.Send { key: "k2", room, text: "After", answers: .Some(model.Message.Answer { id: old.id }) }))?
+        assert texts(mut s, eva, .Newest)? == ["Before", "After"]
+        all_may(mut s, .ReadHistory, false)?
+        assert texts(mut s, eva, .Newest)? == ["After"]
+        assert (try ask(mut s, eva, .Message(.Read { room, part: .Around(old.id) }))) == .Err(.Missing)
+        assert (try ask(mut s, eva, .Message(.React { id: old.id, emoji: "👍" }))) == .Err(.Missing)
+        let .Message(.Page { messages, .. }) = ask(mut s, eva, .Message(.Read { room, part: .Newest }))? else { assert false }
+        assert messages[0].answers is .Some(a) && a.what == .Hidden && a.text == "" && a.author is .None
+        assert ask(mut s, eva, .Message(.Pins { room }))? is .Message(.Pins { messages: pins, .. }) && pins.is_empty()
+        let _ = give(mut s, eva, [.ReadHistory])?
+        assert texts(mut s, eva, .Newest)? == ["Before", "After"]
+        assert ask(mut s, eva, .Message(.Pins { room }))? is .Message(.Pins { messages: pins, .. }) && pins.len() == 1
+    }
+}
+
+test "deleting what others wrote, taking their reactions and pinning come with the right to delete messages" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let (till, rafi) = (s.till.clone(), s.rafi.clone())
+        let m = write(mut s, till, "k1", "Hello", [])?
+        for emoji in ["👍", "🎉"] { let _ = ask(mut s, till, .Message(.React { id: m.id, emoji: emoji.clone() }))? }
+        let steps: Vec<model.Command> = [
+            .Message(.Unreact { id: m.id, emoji: "👍", user: .Some(till.user) })
+            .Message(.ClearReaction { id: m.id, emoji: "🎉" })
+            .Message(.Pin { id: m.id })
+            .Message(.Unpin { id: m.id })
+            .Message(.Delete { id: m.id })
+        ]
+        for step in steps { assert (try ask(mut s, rafi, step)) is .Err(.Denied(.Lacks(_))) }
+        // Pinning alone has a right of its own.
+        let pins = give(mut s, rafi, [.PinMessages])?
+        assert ask(mut s, rafi, steps[2])? == .Done && ask(mut s, rafi, steps[3])? == .Done
+        assert (try ask(mut s, rafi, steps[4])) == lacks(.ManageMessages)
+        take(mut s, rafi, pins)?
+        let _ = give(mut s, rafi, [.ManageMessages])?
+        for step in steps { assert ask(mut s, rafi, step)? == .Done }
+        assert texts(mut s, till, .Newest)?.is_empty()
+    }
+}
+
+test "SRV-095 making a link needs its right, and a link goes on working when the right is taken" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let (rafi, eva, server) = (s.rafi.clone(), s.eva.clone(), s.server)
+        let make = model.Command.Invite(.Make { key: "a", server, terms: model.Invite.Terms {} })
+        let .Invite(.Made { invite, .. }) = ask(mut s, rafi, make)? else { assert false }
+        all_may(mut s, .CreateInvites, false)?
+        assert (try ask(mut s, rafi, .Invite(.Make { key: "b", server, terms: model.Invite.Terms {}, another: true }))) == lacks(.CreateInvites)
+        assert ask(mut s, eva, .Invite(.Take { code: invite.code.clone() }))? == .Invite(.In(server))
+        let _ = give(mut s, rafi, [.CreateInvites])?
+        assert ask(mut s, rafi, .Invite(.Make { key: "b", server, terms: model.Invite.Terms {}, another: true }))? is .Invite(.Made { fresh: true, .. })
+    }
+}

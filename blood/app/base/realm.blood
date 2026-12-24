@@ -13,6 +13,10 @@ pub struct Realm {
     holds: Vec<model.Hold> = []
 }
 
+/// Whose eyes a manager looks through.
+@derive(Eq, Show)
+pub struct ViewedAs { server: model.Id<model.Server>, role: model.Id<model.Role> }
+
 fn Realm.of(s: model.Server, b: model.Board) -> Realm { Realm { server: s.clone(), board: b.clone(), law: rights.Server.of(s, b) } }
 
 fn Realm.hold(r: Realm, user: model.Id<model.User>) -> model.Hold {
@@ -45,6 +49,7 @@ fn Core.rejudge(mut c: Core, id: model.Id<model.Server>, change: (mut Realm) -> 
     for s in old.values_view() { r.seat(s.member, c.is_bot(s.member.user)) }
     c.realms.insert(id, move r)
     c.rev += 1
+    c.check_view()
 }
 
 fn Core.put_seat(mut c: Core, id: model.Id<model.Server>, m: model.Member) {
@@ -53,8 +58,47 @@ fn Core.put_seat(mut c: Core, id: model.Id<model.Server>, m: model.Member) {
     c.rev += 1
 }
 
-/// What the person themselves is on a server.
-pub fn Core.mine(c: Core, server: model.Id<model.Server>) -> Option<rights.Member> { c.seat(server, c.me) }
+/// What the person themselves is on a server, or whom they look at it as.
+pub fn Core.mine(c: Core, server: model.Id<model.Server>) -> Option<rights.Member> {
+    if c.viewed_as is .Some(v) && v.server == server && c.realms.get_view(server) is .Some(r) {
+        return .Some(r.law.member(rights.MemberFacts { user: model.Id<model.User> { n: 0 }, roles: [v.role], accepted_rules: true }))
+    }
+    c.seat(server, c.me)
+}
+
+/// Shows a server as somebody sees it who has this role and no other. Nothing can be done meanwhile.
+pub fn Core.view_as(mut c: Core, server: model.Id<model.Server>, role: model.Id<model.Role>) {
+    c.viewed_as = .Some(ViewedAs { server, role })
+    c.rev += 1
+    c.open_server(server)
+}
+
+pub fn Core.view_normally(mut c: Core) {
+    if c.viewed_as.is_none() { return }
+    c.viewed_as = .None
+    c.rev += 1
+}
+
+/// Ends the look through a role when it is gone or its server is no longer on the screen.
+fn Core.check_view(mut c: Core) {
+    let .Some(v) = c.viewed_as else { return }
+    if c.server != .Some(v.server) || c.role(v.server, v.role).is_none() { c.view_normally() }
+}
+
+pub fn Core.role(c: Core, server: model.Id<model.Server>, role: model.Id<model.Role>) -> Option<model.Role> {
+    let .Some(r) = c.realms.get_view(server) else { return .None }
+    for x in r.board.roles { if x.id == role { return .Some(x.clone()) } }
+    .None
+}
+
+/// Whether a room of the list is there for whoever looks. The server names only those they see.
+pub fn Core.shows(c: Core, r: model.Room) -> bool {
+    if c.viewed_as.is_none() { return true }
+    (try c.access(r.id)) is .Ok(a) && a.sees
+}
+
+/// Whether a command leaves everything as others see it.
+fn only_reads(c: model.Command) -> bool { c is .Message(.Read { .. } | .Reactors { .. } | .Pins { .. } | .Crowd { .. }) | .Notify(.Seen { .. } | .Count { .. }) | .Search(_) }
 
 pub fn Core.seat(c: Core, server: model.Id<model.Server>, user: model.Id<model.User>) -> Option<rights.Member> {
     let .Some(r) = c.realms.get_view(server) else { return .None }
@@ -76,6 +120,7 @@ pub fn Core.members_of(c: Core, server: model.Id<model.Server>) -> Vec<model.Id<
 /// Whether to offer something that is done with the whole server.
 pub fn Core.can(c: Core, server: model.Id<model.Server>, action: rights.ServerAction) -> bool {
     let .Some(m) = c.mine(server) else { return false }
+    if c.viewed_as.is_some() { return false }
     let done = try m.check(action, c.now_ms)
     done.is_ok()
 }
@@ -89,7 +134,7 @@ pub fn Core.access(c: Core, room: model.Id<model.Room>) -> rights.Access fails {
     let forum: Option<model.Room> = if r.kind is .Post && r.parent is .Some(p) { c.room_at(p) } else { .None }
     let rule = realm.law.room_of(forum ?? r)
     let a = if r.kind is .Post { m.post_access(rule) } else { m.access(rule) }
-    a.sees = true
+    if c.viewed_as.is_none() { a.sees = true }
     a
 }
 
@@ -98,6 +143,7 @@ pub fn Core.may(c: Core, room: model.Id<model.Room>, action: rights.Action) -> b
 
 pub fn Core.why_not(c: Core, room: model.Id<model.Room>, action: rights.Action) -> Option<model.Refusal> {
     let a = c.access(room) catch { no => return .Some(no) }
+    if c.viewed_as.is_some() && !(action is .See) { return .Some(.Denied(.OnlyLooking)) }
     let done = try a.check(action, c.now_ms)
     done.err()
 }

@@ -135,6 +135,14 @@ test "SRV-060 a category moves by dragging, by keyboard and by menu" {
     assert list(p) == with(["[Archiv]", "[Projekte]", "garten", "Werkstatt"])
 }
 
+test "a channel that is open to more people than its category stands on its own" {
+    let y = yard()
+    // The server does not name rooms that somebody cannot see.
+    y.s.fake.rooms = y.s.fake.rooms.filter { r => r.id != y.projects }
+    let p = y.play()
+    assert !p.has("Projekte") && p.has("garten") && p.has("Werkstatt")
+}
+
 test "SRV-061 a deleted category leaves its channels" {
     let y = yard()
     let p = y.play()

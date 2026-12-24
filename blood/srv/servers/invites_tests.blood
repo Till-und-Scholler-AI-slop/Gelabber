@@ -176,3 +176,25 @@ test "nobody new comes in while joins are paused or the server is closed" {
         assert ask(mut s, eva, take_it(code))? == .Yes(.Invite(.In(server)))
     }
 }
+
+test "SRV-172 SRV-173 SRV-177 a link lets nobody in who is banned or has a blocked name, and nobody during a pause" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = open()?
+        let (till, eva, server) = (s.till.clone(), s.eva.clone(), s.server)
+        let code = link(mut s, till, model.Invite.Terms { uses: .Some(1) })?
+        let _ = sql"INSERT INTO bans(server, user, by, at_ms, reason) VALUES($server, ${eva.user}, ${till.user}, 1, 'Spam')".exec()?
+        assert (try ask(mut s, eva, take_it(code))) == .Err(.Banned { reason: "Spam" })
+        let _ = sql"DELETE FROM bans WHERE server = $server AND user = ${eva.user}".exec()?
+        let _ = sql"INSERT INTO blocked_words(server, words) VALUES($server, '[\"ev\"]')".exec()?
+        assert (try ask(mut s, eva, take_it(code))) == .Err(.Denied(.NameBlocked))
+        let _ = sql"DELETE FROM blocked_words WHERE server = $server".exec()?
+        let board = model.Board { server, base: model.Flags.usual(), safety: model.Safety { paused_until_ms: model.FOR_EVER } }
+        s.world.act<()>(.None) { mut w => w.put_board(board)? }?
+        assert (try ask(mut s, eva, take_it(code))) == .Err(.Denied(.JoinsPaused))
+        s.world.act<()>(.None) { mut w => w.put_board(model.Board { server, base: model.Flags.usual() })? }?
+        // Those who were turned away did not use the link up.
+        assert ask(mut s, eva, take_it(code))? == .Yes(.Invite(.In(server)))
+        let came = sql"SELECT came FROM members WHERE server = $server AND user = ${eva.user}".scalar<str>()?
+        assert std.json.decode<model.Came>(came)? == .Link { code, by: .Some(till.user) }
+    }
+}

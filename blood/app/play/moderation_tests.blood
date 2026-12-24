@@ -1,0 +1,273 @@
+namespace app.play
+
+/// The settings of "Sofa" at one section, as `me` sees them. Without `me` it is the owner.
+fn open_mod(section: str, width: i64, by_mira: bool) -> (Play, Crowd) {
+    let s = sample()
+    let w = s.moderation()
+    if by_mira { s.fake.me = .Some(s.mira) }
+    (Play.start(std.mem.replace(mut s.fake, app.fake.Fake.new(NOW)), app.base.Begin { path: "/s/${s.sofa.n}/settings/$section", width, coarse: width < 720, ..begin_wide() }), move w)
+}
+
+fn Play.sofa(p: Play) -> model.Id<model.Server> { p.app.s.core.server ?? model.Id<model.Server> { n: 0 } }
+
+fn Play.is_member(p: Play, u: model.Id<model.User>) -> bool { p.app.s.core.member(p.sofa(), u).is_some() }
+
+/// The names in the list of members, from top to bottom.
+fn Play.rows(p: Play) -> str {
+    let out: Vec<str> = []
+    let server = p.sofa()
+    for u in app.moderation.listed(p.app.s.moderation, p.app.s.core, server) { out.push(p.app.s.core.person(u)) }
+    std.text.join(out, ", ")
+}
+
+/// Chooses a row of a select.
+fn Play.choose_in(mut p: Play, select: str, row: str) {
+    p.press(select)
+    p.press(row)
+}
+
+test "SRV-117 the list of members is searched, sorted and filtered by role and invite" {
+    let (p, _) = open_mod("members", 1280, false)
+    assert p.says("6 Mitglieder")
+    assert p.rows().starts_with("Rafi, Mira Lang, Till")
+    p.choose_in("Sortierung: Älteste zuerst", "Name A–Z")
+    assert p.rows() == "Jo mit einem ziemlich langen Anzeigenamen, Lea, Mira Lang, Rafi, Till, Zugfahrerin"
+    // The name of the account finds somebody with a nickname too.
+    p.type_into("Mitglieder suchen", "ada")
+    assert p.rows() == "Zugfahrerin"
+    p.type_into("Mitglieder suchen", "niemand")
+    assert p.says("Keine Mitglieder gefunden.")
+    p.type_into("Mitglieder suchen", "")
+    p.choose_in("Rolle: Alle Rollen", "Spielleitung")
+    assert p.rows() == "Mira Lang, Till"
+    p.choose_in("Rolle: Spielleitung", "Keine Rolle")
+    assert p.rows() == "Jo mit einem ziemlich langen Anzeigenamen, Lea, Rafi, Zugfahrerin"
+    p.choose_in("Rolle: Keine Rolle", "Alle Rollen")
+    p.choose_in("Einladung: Alle Einladungen", "SEE2026")
+    assert p.rows() == "Mira Lang, Till"
+}
+
+test "SRV-118 a moderator sees how each member came" {
+    let (p, _) = open_mod("members", 1280, true)
+    for text in ["Hat den Server erstellt", "Einladung SEE2026 von Rafi", "Verzeichnis"] { assert p.says(text) }
+}
+
+test "SRV-111 the menu of a member gives a role and takes it" {
+    let (p, w) = open_mod("members", 1280, false)
+    p.press("Aktionen für Zugfahrerin")
+    p.press("Rollen")
+    p.press("Musik")
+    assert p.app.s.core.member(p.sofa(), w.ada) is .Some(m) && m.roles.contains(w.roles.music)
+}
+
+test "SRV-176 removing asks, takes a reason and says that it is done" {
+    for width in [1280i64, 390i64] {
+        let (p, w) = open_mod("members", width, true)
+        p.press("Aktionen für Zugfahrerin")
+        p.press("Vom Server entfernen …")
+        assert p.says("Mit einer neuen Einladung ist ein erneuter Beitritt möglich.")
+        assert p.is_member(w.ada)
+        p.type_into("Grund (optional)", "Auf Wunsch")
+        p.press("Entfernen")
+        assert !p.is_member(w.ada)
+        assert p.says("Entfernt.")
+        let (_, e) = p.fake.audit[p.fake.audit.len() - 1].clone()
+        assert e.action is .MemberRemoved && e.reason == "Auf Wunsch"
+    }
+}
+
+test "SRV-177 MSG-029 a ban asks what goes with it" {
+    let (p, w) = open_mod("members", 1280, true)
+    let before = p.fake.messages.len()
+    p.press("Aktionen für Zugfahrerin")
+    p.press("Sperren …")
+    p.press("Letzte 7 Tage")
+    p.press("Sperren")
+    assert !p.is_member(w.ada)
+    assert p.fake.messages.len() < before
+    p.press("Sperren")
+    assert p.says("Von Mira Lang gesperrt am")
+}
+
+test "SRV-180 several members are removed at once, and who stays is named" {
+    let (p, w) = open_mod("members", 1280, true)
+    p.press("Zugfahrerin auswählen")
+    p.press("Till auswählen")
+    assert !p.has("Rafi auswählen")
+    assert p.says("2 ausgewählt")
+    // Till becomes somebody whom Mira cannot remove while she chooses.
+    let _ = p.fake.role(p.fake.servers[0].owner, .Members { server: p.sofa(), role: w.roles.moderation, add: [p.fake.person("till")], remove: [] })?
+    p.press("Entfernen …")
+    p.press("Entfernen")
+    assert !p.is_member(w.ada)
+    assert p.is_member(p.fake.person("till"))
+    assert p.says("Nicht möglich bei: Till")
+}
+
+test "SRV-181 the list of bans says who, when and why, and lifting one asks" {
+    for width in [1280i64, 390i64] {
+        let (p, _) = open_mod("bans", width, true)
+        assert p.says("Kai") && p.says("Von Mira Lang gesperrt am") && p.says("Verkauft Konten")
+        p.press("Entsperren")
+        assert p.says("Kai wieder zulassen?")
+        assert p.fake.bans.len() == 1
+        p.press("Entsperren")
+        assert p.fake.bans.is_empty()
+        assert p.says("Niemand ist gesperrt.")
+    }
+}
+
+test "SRV-182 SRV-183 a timeout has a length, shows at the member and is lifted from the menu" {
+    let (p, w) = open_mod("members", 1280, true)
+    p.press("Aktionen für Zugfahrerin")
+    p.press("Auszeit geben …")
+    p.press("10 Minuten")
+    p.press("Auszeit geben")
+    assert app.moderation.timeout_of(p.app.s.core, p.sofa(), w.ada) == .Some(p.fake.now_ms + 600_000)
+    p.press("Aktionen für Zugfahrerin")
+    p.press("Auszeit aufheben")
+    assert app.moderation.timeout_of(p.app.s.core, p.sofa(), w.ada).is_none()
+}
+
+test "SRV-122 a moderator resets a nickname without a question" {
+    let (p, w) = open_mod("members", 1280, true)
+    p.press("Aktionen für Zugfahrerin")
+    p.press("Spitznamen zurücksetzen")
+    assert p.app.s.core.person(w.ada) == "Ada"
+    p.press("Aktionen für Ada")
+    assert !p.has("Spitznamen zurücksetzen")
+}
+
+test "SRV-185 removing the inactive says first how many they are" {
+    let (p, w) = open_mod("members", 1280, true)
+    p.press("Inaktive entfernen")
+    assert p.says("Das entfernt 1 Mitglied.")
+    p.press("90 Tage")
+    assert p.is_member(w.lea)
+    p.press("1 Mitglied entfernen")
+    assert !p.is_member(w.lea)
+    assert p.says("1 Mitglied entfernt.")
+}
+
+test "SRV-169 SRV-170 the waiting period and the age of an account apply at once" {
+    let (p, _) = open_mod("safety", 1280, false)
+    p.choose_in("Wartezeit für neue Mitglieder: Aus", "10 Minuten")
+    assert app.moderation.safety_of(p.app.s.core, p.sofa()).wait_ms == 600_000
+    assert p.says("Gespeichert")
+    p.choose_in("Konto muss älter sein als: Aus", "1 Tag")
+    assert app.moderation.safety_of(p.app.s.core, p.sofa()).account_age_ms == 86_400_000
+}
+
+test "SRV-171 SRV-172 the limit of mentions and the blocked words wait for the button" {
+    let (p, _) = open_mod("safety", 1280, false)
+    p.type_into("Erwähnungen pro Nachricht", "3")
+    assert p.says("Ungespeicherte Änderungen")
+    p.press("Speichern")
+    assert p.hint("Erwähnungen pro Nachricht") == "Gib eine Zahl von 5 bis 100 ein oder lass das Feld leer."
+    p.type_into("Erwähnungen pro Nachricht", "20")
+    p.type_into("Gesperrte Wörter in Namen", "casino\nwette")
+    p.press("Speichern")
+    assert !p.says("Ungespeicherte Änderungen")
+    assert app.moderation.safety_of(p.app.s.core, p.sofa()).mentions_most == 20
+    assert p.fake.words.len() == 1 && p.fake.words[0].1 == ["casino", "wette"].to_vec()
+}
+
+test "SRV-173 SRV-174 SRV-175 a pause is chosen with its length, shows everywhere and ends by the clock" {
+    let (p, _) = open_mod("safety", 1280, true)
+    p.press("Beitritte pausieren …")
+    p.press("1 Stunde")
+    p.press("Auch neue Direktnachrichten pausieren")
+    p.press("Beitritte pausieren")
+    let g = app.moderation.safety_of(p.app.s.core, p.sofa())
+    assert g.is_paused(p.fake.now_ms) && g.talks_paused
+    p.press("Zurück")
+    assert p.has("Wieder öffnen")
+    p.wait(3_600_100)
+    assert !p.has("Wieder öffnen")
+}
+
+test "SRV-175 a pause is ended from the strip above the conversation" {
+    let (p, _) = open_mod("safety", 1280, true)
+    p.press("Beitritte pausieren …")
+    p.press("Beitritte pausieren")
+    p.press("Zurück")
+    p.press("Wieder öffnen")
+    assert !app.moderation.safety_of(p.app.s.core, p.sofa()).is_paused(p.fake.now_ms)
+}
+
+test "SRV-194 SRV-195 the audit log says who did what to whom, and is filtered by person and kind" {
+    let (p, _) = open_mod("audit", 1280, true)
+    assert p.says("Kai") && p.says("Verkauft Konten") && p.says("Dreimal ermahnt")
+    p.choose_in("Person: Alle Personen", "Rafi")
+    assert !p.says("Verkauft Konten")
+    p.choose_in("Person: Rafi", "Mira Lang")
+    assert p.says("Verkauft Konten")
+}
+
+test "a member without rights finds no section of a server and none of its pages" {
+    let s = sample()
+    let _ = s.moderation()
+    s.fake.me = .Some(s.till)
+    let p = Play.start(std.mem.replace(mut s.fake, app.fake.Fake.new(NOW)), app.base.Begin { path: "/s/${s.sofa.n}/settings/members", ..begin_wide() })
+    assert !p.says("Mitglieder suchen")
+    assert p.says("Seite nicht gefunden")
+}
+
+test "the pages of the moderators name every control and draw only icons that exist" {
+    for width in [1280i64, 390i64] {
+        for section in ["members", "bans", "safety", "audit"] {
+            let (p, _) = open_mod(section, width, true)
+            assert p.app.screen.root.unnamed() == []
+            assert strange_icons(p.app.screen.root) == []
+        }
+    }
+}
+
+test "SRV-184 a member in a timeout sees until when in place of the composer, and it ends by the clock" {
+    for width in [1280i64, 390i64] {
+        let s = sample()
+        let w = s.moderation()
+        s.fake.me = .Some(w.lea)
+        let p = Play.start(std.mem.replace(mut s.fake, app.fake.Fake.new(NOW)), app.base.Begin { path: "/s/${s.sofa.n}/c/${s.general.n}", width, coarse: width < 720, ..begin_wide() })
+        assert p.says("Du hast eine Auszeit bis")
+        assert !p.has("Nachricht an #allgemein")
+        p.wait(3_600_100)
+        assert !p.says("Du hast eine Auszeit bis")
+        assert p.has("Nachricht an #allgemein")
+    }
+}
+
+test "SRV-184 moderators see the timeout of a member, and other members do not" {
+    let (p, w) = open_mod("members", 1280, true)
+    assert app.moderation.timeout_of(p.app.s.core, p.sofa(), w.lea).is_some()
+    let s = sample()
+    let v = s.moderation()
+    s.fake.me = .Some(s.till)
+    let q = Play.start(std.mem.replace(mut s.fake, app.fake.Fake.new(NOW)), begin_wide())
+    assert app.moderation.timeout_of(q.app.s.core, s.sofa, v.lea).is_none()
+}
+
+test "SRV-064 the composer of a limited channel says who writes there" {
+    let s = sample()
+    let r = s.roles()
+    let _ = s.fake.role(s.rafi, .Access { room: s.general, seen_by: .None, used_by: .Some(model.Admits { roles: [r.moderation, r.news] }) })?
+    s.fake.me = .Some(s.till)
+    let p = Play.start(std.mem.replace(mut s.fake, app.fake.Fake.new(NOW)), app.base.Begin { path: "/s/${s.sofa.n}/c/${s.general.n}", ..begin_wide() })
+    assert p.says("In diesem Kanal schreiben nur: Moderation, Neuigkeiten.")
+    assert !p.has("Nachricht an #allgemein")
+}
+
+test "SRV-254 a refused step names its reason and changes nothing" {
+    let (p, w) = open_mod("members", 1280, true)
+    p.press("Aktionen für Zugfahrerin")
+    p.press("Vom Server entfernen …")
+    p.fake.refuse = .Some(.Denied(.Rank))
+    p.press("Entfernen")
+    assert p.says(lang.refusal(.German, .Denied(.Rank)))
+    assert p.is_member(w.ada)
+    p.press("Abbrechen")
+    p.press("Aktionen für Zugfahrerin")
+    p.press("Spitznamen zurücksetzen")
+    assert p.says(lang.refusal(.German, .Denied(.Rank)))
+    assert p.app.s.core.person(w.ada) == "Zugfahrerin"
+}

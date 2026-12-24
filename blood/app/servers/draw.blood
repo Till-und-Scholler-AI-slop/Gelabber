@@ -79,9 +79,12 @@ fn server_menu(c: app.base.Core, here: model.Server, mut b: view.Build<Msg>) {
     }
     let waits = waiting(c, id).len()
     if c.can(id, .ManageJoins) && (here.asks || waits > 0) { kit.menu_item(mut b, "inbox", if waits == 0 { c.t(lang.joining.REQUESTS) } else { "${c.t(lang.joining.REQUESTS)} ($waits)" }, false, Msg.Requests(id)) }
+    if c.flags.lookup(id) is .Some(n) && n > 0 { kit.menu_item(mut b, "flag", lang.reports.open(c.language, n), false, Msg.Flags(id)) }
+    if offers_roles(c, id) { kit.menu_item(mut b, "shield", c.t(lang.roles.PICK_TITLE), false, Msg.PickRoles) }
     if !here.rules.is_empty() { kit.menu_item(mut b, "check", c.t(lang.community.RULES), false, Msg.New(.Rules)) }
     kit.menu_item(mut b, "settings", c.t(lang.community.SETTINGS), false, Msg.Settings(id))
     if c.can(id, .Leave) {
+        kit.menu_item(mut b, "flag", "${c.t(lang.reports.SERVER)} …", false, Msg.Report(id))
         kit.menu_line(mut b)
         kit.menu_item(mut b, "sign-out", c.t(lang.invites.LEAVE), true, Msg.New(.Leave))
     }
@@ -211,3 +214,9 @@ fn form(s: State, c: app.base.Core, phone: bool, label: str, hint: str, yes: str
     b.leave()
 }
 
+/// Whether members of this server give themselves roles.
+fn offers_roles(c: app.base.Core, id: model.Id<model.Server>) -> bool {
+    let .Some(r) = c.realms.get_view(id) else { return false }
+    for x in r.board.roles { if x.self_assignable { return c.viewed_as.is_none() } }
+    false
+}

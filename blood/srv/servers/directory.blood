@@ -26,9 +26,9 @@ pub fn handle_found(mut w: srv.live.World, who: srv.live.Actor, move cmd: model.
             need_found(w, who, server)?
             let .Some(c) = w.servers.get_view(server) else { fail .Missing }
             let open = c.server.listing is .Some(l) && l.open
-            if gate(w, server, false)? == .AsksToJoin || !open { fail .Denied(.AsksFirst) }
+            if srv.live.check_entry(w, who.user, server, false)? == .AsksToJoin || !open { fail .Denied(.AsksFirst) }
             w.limit("join", "${who.user.n}", JOINS_AN_HOUR)?
-            admit(mut w, who.user, server, [])?
+            admit(mut w, who.user, server, [], .Directory)?
             .Yes(.Found(.In(server)))
         }
         .Standing { server } => {

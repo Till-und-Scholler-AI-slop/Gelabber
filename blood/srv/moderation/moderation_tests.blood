@@ -1,0 +1,329 @@
+namespace srv.moderation
+
+priv fn ask(mut s: srv.live.Stage, who: srv.live.Actor, cmd: model.Member.Command) -> model.Reply needs { sql.Db, std.sys.Clock } fails { model.Refusal } {
+    let got = s.world.act<srv.live.Answer>(.None) { mut w => handle(mut w, who, cmd.clone())? } catch {
+        sql.Error.Connection | sql.Error.Busy | sql.Error.Timeout | sql.Error.UniqueViolation | sql.Error.ForeignKeyViolation | sql.Error.Constraint
+        | sql.Error.Syntax { .. } | sql.Error.NotFound | sql.Error.Decode | sql.Error.Transaction | sql.Error.MigrationMismatch { .. }
+        | sql.Error.Usage | sql.Error.Internal => fail model.Refusal.Broken
+        no => fail no
+    }
+    let .Yes(reply) = got else { fail .Broken }
+    reply
+}
+
+priv fn guard(mut s: srv.live.Stage, who: srv.live.Actor, cmd: model.Safety.Command) -> model.Reply needs { sql.Db, std.sys.Clock } fails { model.Refusal } {
+    let got = s.world.act<srv.live.Answer>(.None) { mut w => handle_safety(mut w, who, cmd.clone())? } catch {
+        sql.Error.Connection | sql.Error.Busy | sql.Error.Timeout | sql.Error.UniqueViolation | sql.Error.ForeignKeyViolation | sql.Error.Constraint
+        | sql.Error.Syntax { .. } | sql.Error.NotFound | sql.Error.Decode | sql.Error.Transaction | sql.Error.MigrationMismatch { .. }
+        | sql.Error.Usage | sql.Error.Internal => fail model.Refusal.Broken
+        no => fail no
+    }
+    let .Yes(reply) = got else { fail .Broken }
+    reply
+}
+
+/// Why somebody does not get in, or None.
+priv fn turned_away(s: srv.live.Stage, who: srv.live.Actor) -> Option<model.Refusal> needs { sql.Db, std.sys.Clock } {
+    let _ = srv.live.check_entry(s.world, who.user, s.server, false) catch {
+        sql.Error.Connection | sql.Error.Busy | sql.Error.Timeout | sql.Error.UniqueViolation | sql.Error.ForeignKeyViolation | sql.Error.Constraint
+        | sql.Error.Syntax { .. } | sql.Error.NotFound | sql.Error.Decode | sql.Error.Transaction | sql.Error.MigrationMismatch { .. }
+        | sql.Error.Usage | sql.Error.Internal => return .Some(.Broken)
+        no => return .Some(no)
+    }
+    .None
+}
+
+/// Till owns the server, Rafi moderates it, Eva is a member.
+priv fn staffed() -> srv.live.Stage needs { sql.Db, sql.sqlite.Sqlite, std.sys.Clock, std.sys.Random } fails { sql.Error, store.Mismatch, std.json.Bad } {
+    let s = srv.live.Stage.open([srv.post.tables(), srv.servers.invite_tables()])?
+    let (rafi, eva, server) = (s.rafi.clone(), s.eva.clone(), s.server)
+    let _ = s.role("Mods", [.ModerateMembers], [rafi.clone()])?
+    s.world.act<()>(.None) { mut w => w.put_member(server, eva.user, srv.live.now_ms())? }?
+    for who in [s.till.clone(), rafi, eva] { let _ = s.heard(who)? }
+    s
+}
+
+/// The log, the newest first.
+priv fn log(s: srv.live.Stage) -> Vec<model.Audit> needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    let .Yes(.Audit(.Page { entries, .. })) = srv.live.read_log(s.world, s.till, .Read { server: s.server, by: .None, kind: .Some(.Members), before: .None })? else { fail .Broken }
+    entries
+}
+
+test "SRV-119 SRV-122 a member has another name on one server, and a moderator takes it away" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = staffed()?
+        let (till, rafi, eva, server) = (s.till.clone(), s.rafi.clone(), s.eva.clone(), s.server)
+        assert ask(mut s, eva, .Name { server, name: " Evi " })? == .Done
+        assert s.world.member(server, eva.user) is .Some(m) && m.name == .Some("Evi")
+        assert s.heard(till)?[0] is .Server(.Member { member, .. }) && member.name == .Some("Evi")
+        assert (try ask(mut s, eva, .Name { server, name: "x".repeat(65) })) == .Err(.Bad { field: .Name, why: .Long })
+        assert (try ask(mut s, eva, .Name { server, name: "a\nb" })) == .Err(.Bad { field: .Name, why: .Letters })
+        for name in ["Eva (Operator)", "eva (BETREIBER)"] { assert (try ask(mut s, eva, .Name { server, name: name.clone() })) == .Err(.Bad { field: .Name, why: .Taken }) }
+        let _ = guard(mut s, till, .SetWords { server, words: ["Troll"] })?
+        assert (try ask(mut s, eva, .Name { server, name: "xXtrollXx" })) == .Err(.Denied(.NameBlocked))
+        assert (try ask(mut s, eva, .ResetName { server, user: rafi.user })) == .Err(.Denied(.Lacks(.ModerateMembers)))
+        assert ask(mut s, rafi, .ResetName { server, user: eva.user })? == .Done
+        assert s.world.member(server, eva.user) is .Some(m) && m.name == .None
+        let entry = log(s)?[0].clone()
+        assert entry.action == .NicknameReset && entry.by == rafi.user && entry.user == .Some(eva.user) && entry.changes[0].old == .Text("Evi")
+        // Without a name to take there is nothing to log.
+        let before = log(s)?.len()
+        let _ = ask(mut s, rafi, .ResetName { server, user: eva.user })?
+        assert log(s)?.len() == before
+        let _ = ask(mut s, eva, .Name { server, name: "Evi" })?
+        assert ask(mut s, eva, .Name { server, name: "" })? == .Done && s.world.member(server, eva.user) is .Some(m) && m.name == .None
+        let _ = ask(mut s, rafi, .TimeOut { server, user: eva.user, for_ms: 60_000, reason: "" })?
+        assert (try ask(mut s, eva, .Name { server, name: "Evi" })) is .Err(.Denied(.TimedOut { .. }))
+    }
+}
+
+test "SRV-120 a member writes about themselves on one server, and it goes with the membership" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = staffed()?
+        let (till, rafi, eva, server) = (s.till.clone(), s.rafi.clone(), s.eva.clone(), s.server)
+        let card = model.Member.Card { about: "Plays chess.\nAsk me.", pronouns: "she/her" }
+        assert ask(mut s, eva, .Card { server, card: card.clone() })? == .Done
+        assert ask(mut s, till, .ReadCard { server, user: eva.user })? == .Member(.Card(card.clone()))
+        assert ask(mut s, till, .ReadCard { server, user: rafi.user })? == .Member(.Card(model.Member.Card {}))
+        assert (try ask(mut s, eva, .Card { server, card: model.Member.Card { about: "x".repeat(301) } })) == .Err(.Bad { field: .Text, why: .Long })
+        assert (try ask(mut s, eva, .Card { server, card: model.Member.Card { pronouns: "x".repeat(41) } })) == .Err(.Bad { field: .Pronouns, why: .Long })
+        let _ = ask(mut s, rafi, .Remove { server, users: [eva.user], reason: "" })?
+        assert (try ask(mut s, till, .ReadCard { server, user: eva.user })) == .Err(.Missing) && (try ask(mut s, eva, .ReadCard { server, user: till.user })) == .Err(.Missing)
+        s.world.act<()>(.None) { mut w => w.put_member(server, eva.user, srv.live.now_ms())? }?
+        assert ask(mut s, till, .ReadCard { server, user: eva.user })? == .Member(.Card(model.Member.Card {}))
+    }
+}
+
+test "SRV-176 a moderator removes a member below them, with a reason for the log, and they may come back" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = staffed()?
+        let (till, rafi, eva, server) = (s.till.clone(), s.rafi.clone(), s.eva.clone(), s.server)
+        let remove: model.Member.Command = .Remove { server, users: [eva.user], reason: " Spam " }
+        assert (try ask(mut s, eva, .Remove { server, users: [rafi.user], reason: "" })) == .Err(.Denied(.Lacks(.ModerateMembers)))
+        assert (try ask(mut s, rafi, .Remove { server, users: [till.user], reason: "" })) == .Err(.Denied(.TheOwner))
+        assert (try ask(mut s, rafi, .Remove { server, users: [rafi.user], reason: "" })) == .Err(.Denied(.Oneself))
+        assert (try ask(mut s, rafi, .Remove { server, users: [eva.user], reason: "x".repeat(501) })) == .Err(.Bad { field: .Reason, why: .Long })
+        assert ask(mut s, rafi, remove)? == .Member(.Spared([]))
+        assert !srv.live.is_member(s.world, eva.user, server) && s.heard(eva)? == [.Server(.Left(server))]
+        assert s.heard(till)? == [.Server(.Gone { server, user: eva.user })]
+        let entry = log(s)?[0].clone()
+        assert entry.action == .MemberRemoved && entry.reason == "Spam" && entry.user == .Some(eva.user) && entry.by == rafi.user
+        assert turned_away(s, eva) == .None && (try ask(mut s, rafi, remove)) == .Err(.Missing)
+    }
+}
+
+test "SRV-177 SRV-179 SRV-181 a ban keeps somebody out, member or not, until a moderator lifts it" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = staffed()?
+        let (till, rafi, eva, server) = (s.till.clone(), s.rafi.clone(), s.eva.clone(), s.server)
+        let _ = ask(mut s, rafi, .Remove { server, users: [eva.user], reason: "" })?
+        // She is no member any more, and is banned all the same.
+        assert ask(mut s, rafi, .Ban { server, users: [eva.user], reason: "Again spam", wipe_ms: 0 })? == .Member(.Spared([]))
+        assert turned_away(s, eva) == .Some(.Banned { reason: "Again spam" })
+        // A second ban leaves the first as it is.
+        let _ = ask(mut s, till, .Ban { server, users: [eva.user], reason: "Other", wipe_ms: 0 })?
+        let .Member(.Bans { bans, people }) = ask(mut s, rafi, .Bans { server })? else { assert false }
+        assert bans.len() == 1 && bans[0].reason == "Again spam" && bans[0].by == rafi.user && people.len() == 2
+        assert (try ask(mut s, eva, .Bans { server })) == .Err(.Missing)
+        assert log(s)?[0].action == .MemberBanned && log(s)?[1].action == .MemberRemoved
+        assert ask(mut s, rafi, .LiftBan { server, user: eva.user })? == .Done && turned_away(s, eva) == .None && log(s)?[0].action == .BanLifted
+        assert (try ask(mut s, rafi, .LiftBan { server, user: eva.user })) == .Err(.Missing)
+        assert (try ask(mut s, rafi, .Ban { server, users: [till.user], reason: "", wipe_ms: 0 })) == .Err(.Denied(.TheOwner))
+        assert (try ask(mut s, rafi, .Ban { server, users: [model.Id<model.User> { n: 5000 }], reason: "", wipe_ms: 0 })) == .Err(.Missing)
+        // The ban of a member also ends the membership.
+        s.world.act<()>(.None) { mut w => w.put_member(server, eva.user, srv.live.now_ms())? }?
+        let _ = ask(mut s, till, .Ban { server, users: [eva.user], reason: "", wipe_ms: 3_600_000 })?
+        assert !srv.live.is_member(s.world, eva.user, server)
+        assert (try ask(mut s, till, .Ban { server, users: [eva.user], reason: "", wipe_ms: 5 })) == .Err(.Bad { field: .Choice, why: .Wrong })
+    }
+}
+
+test "SRV-177 the links that a banned person made let nobody in any more" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = staffed()?
+        let (till, eva, server) = (s.till.clone(), s.eva.clone(), s.server)
+        for who in [till.clone(), eva.clone()] {
+            let _ = s.world.act<srv.live.Answer>(.None) { mut w => srv.servers.handle_invite(mut w, who, .Make { key: "k", server, terms: model.Invite.Terms {}, another: false })? }?
+        }
+        let _ = ask(mut s, till, .Ban { server, users: [eva.user], reason: "", wipe_ms: 0 })?
+        let left = s.world.act<srv.live.Answer>(.None) { mut w => srv.servers.handle_invite(mut w, till, .List { server })? }?
+        assert left is .Yes(.Invite(.List(all))) && all.len() == 1 && all[0].maker.id == till.user
+    }
+}
+
+test "SRV-180 several people go at once, and who stands too high is named and stays" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = staffed()?
+        let (till, rafi, eva, server) = (s.till.clone(), s.rafi.clone(), s.eva.clone(), s.server)
+        assert ask(mut s, rafi, .Remove { server, users: [till.user, eva.user, eva.user], reason: "" })? == .Member(.Spared([till.user]))
+        assert srv.live.is_member(s.world, till.user, server) && !srv.live.is_member(s.world, eva.user, server)
+        assert (try ask(mut s, rafi, .Remove { server, users: [], reason: "" })) == .Err(.Bad { field: .People, why: .Empty })
+        let many: Vec<model.Id<model.User>> = []
+        for i in 0..51 { many.push(model.Id<model.User> { n: i.to_i64() + 1 }) }
+        assert (try ask(mut s, rafi, .Ban { server, users: many, reason: "", wipe_ms: 0 })) == .Err(.Bad { field: .People, why: .Long })
+    }
+}
+
+test "SRV-182 SRV-183 a timeout ends by itself, by a moderator or with a new one, and outlives leaving" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = staffed()?
+        let (rafi, eva, server, text) = (s.rafi.clone(), s.eva.clone(), s.server, s.text)
+        let start = srv.live.now_ms()
+        assert ask(mut s, rafi, .TimeOut { server, user: eva.user, for_ms: 600_000, reason: "Calm down" })? == .Done
+        let until = start + 600_000
+        assert (try srv.live.need_room(s.world, eva, text, .Write(rights.Letter {}))) == .Err(.Denied(.TimedOut { until_ms: until }))
+        assert (try srv.live.need_room(s.world, eva, s.voice, .Join { inside: 0, moved: false, back: false })) == .Err(.Denied(.TimedOut { until_ms: until }))
+        assert log(s)?[0].action == .TimedOut && log(s)?[0].reason == "Calm down"
+        let _ = ask(mut s, rafi, .Remove { server, users: [eva.user], reason: "" })?
+        s.world.act<()>(.None) { mut w => w.put_member(server, eva.user, srv.live.now_ms())? }?
+        assert (try srv.live.need_room(s.world, eva, text, .Write(rights.Letter {}))) == .Err(.Denied(.TimedOut { until_ms: until }))
+        // A new one replaces the end, an early end takes it away.
+        let _ = ask(mut s, rafi, .TimeOut { server, user: eva.user, for_ms: 60_000, reason: "" })?
+        std.sys.Clock.Test.advance(std.time.nanos(60_000 * 1_000_000))
+        let _ = srv.live.need_room(s.world, eva, text, .Write(rights.Letter {}))?
+        let _ = ask(mut s, rafi, .TimeOut { server, user: eva.user, for_ms: 0, reason: "" })?
+        assert log(s)?[0].action == .TimedOut
+        let _ = ask(mut s, rafi, .TimeOut { server, user: eva.user, for_ms: 604_800_000, reason: "" })?
+        assert ask(mut s, rafi, .TimeOut { server, user: eva.user, for_ms: 0, reason: "" })? == .Done && log(s)?[0].action == .TimeoutLifted
+        let _ = srv.live.need_room(s.world, eva, text, .Write(rights.Letter {}))?
+        assert (try ask(mut s, rafi, .TimeOut { server, user: eva.user, for_ms: 61_000, reason: "" })) == .Err(.Bad { field: .Choice, why: .Wrong })
+        assert (try ask(mut s, eva, .TimeOut { server, user: rafi.user, for_ms: 60_000, reason: "" })) is .Err(.Denied(.Lacks(.ModerateMembers)))
+    }
+}
+
+test "SRV-185 members who did nothing for long go, those with a role only when asked, and first they are counted" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = staffed()?
+        let (till, rafi, eva, server) = (s.till.clone(), s.rafi.clone(), s.eva.clone(), s.server)
+        let week = model.PRUNES[0]
+        let picked = model.Role { id: model.Id<model.Role> { n: 77 }, server, name: "Chess", flags: model.Flags.none(), self_assignable: true }
+        let .Some(c) = s.world.servers.get_view(server) else { assert false }
+        let board = c.board.clone()
+        board.roles.push(picked.clone())
+        s.world.act<()>(.None) { mut w =>
+            w.put_board(board)?
+            let .Some(m) = w.member(server, eva.user) else { return }
+            w.change_member(server, model.Member { roles: [picked.id], ..m })?
+        }?
+        std.sys.Clock.Test.advance(std.time.nanos((week - 1).to_u64() * 1_000_000))
+        assert ask(mut s, till, .Prune { server, idle_ms: week, with_roles: true, really: true })? == .Member(.Pruned(0))
+        std.sys.Clock.Test.advance(std.time.nanos(1_000_000))
+        // The role that Eva picked herself does not keep her, Rafi's does.
+        assert ask(mut s, till, .Prune { server, idle_ms: week, with_roles: false, really: false })? == .Member(.Pruned(1))
+        assert ask(mut s, till, .Prune { server, idle_ms: week, with_roles: true, really: false })? == .Member(.Pruned(2))
+        // A moderator never removes themselves or the owner.
+        assert ask(mut s, rafi, .Prune { server, idle_ms: week, with_roles: true, really: false })? == .Member(.Pruned(1))
+        assert srv.live.is_member(s.world, eva.user, server)
+        s.world.act<()>(.None) { mut w => w.note_active(server, eva.user)? }?
+        assert ask(mut s, till, .Prune { server, idle_ms: week, with_roles: false, really: true })? == .Member(.Pruned(0))
+        std.sys.Clock.Test.advance(std.time.nanos(week.to_u64() * 1_000_000))
+        assert ask(mut s, till, .Prune { server, idle_ms: week, with_roles: false, really: true })? == .Member(.Pruned(1))
+        assert !srv.live.is_member(s.world, eva.user, server) && log(s)?[0].action == .MemberPruned && turned_away(s, eva) == .None
+        assert (try ask(mut s, till, .Prune { server, idle_ms: 5, with_roles: false, really: false })) == .Err(.Bad { field: .Choice, why: .Wrong })
+    }
+}
+
+test "SRV-118 moderators see how everybody came in" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = staffed()?
+        let (till, rafi, eva, server) = (s.till.clone(), s.rafi.clone(), s.eva.clone(), s.server)
+        srv.live.put_came(server, eva.user, .Link { code: "abc", by: .Some(till.user) })?
+        let .Member(.Came(all)) = ask(mut s, rafi, .Came { server })? else { assert false }
+        assert all.len() == 3 && all.contains(model.CameIn { user: eva.user, came: .Link { code: "abc", by: .Some(till.user) } }) && all.contains(model.CameIn { user: till.user, came: .Unknown })
+        assert (try ask(mut s, eva, .Came { server })) == .Err(.Denied(.Lacks(.ModerateMembers)))
+    }
+}
+
+test "SRV-169 SRV-170 new members and young accounts only read for a while, unless they were given a role" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        std.sys.Clock.Test.advance(std.time.nanos(1_800_000_000_000_000_000))
+        let s = staffed()?
+        let (till, rafi, eva, server, text) = (s.till.clone(), s.rafi.clone(), s.eva.clone(), s.server, s.text)
+        let now = srv.live.now_ms()
+        assert guard(mut s, till, .Set { server, wait_ms: 600_000, account_age_ms: 0, mentions_most: 0 })? == .Done
+        assert (try srv.live.need_room(s.world, eva, text, .Write(rights.Letter {}))) == .Err(.Denied(.Waiting { until_ms: now + 600_000 }))
+        let _ = srv.live.need_room(s.world, rafi, text, .Write(rights.Letter {}))?
+        std.sys.Clock.Test.advance(std.time.nanos(600_000 * 1_000_000))
+        let _ = srv.live.need_room(s.world, eva, text, .Write(rights.Letter {}))?
+        let _ = guard(mut s, till, .Set { server, wait_ms: 600_000, account_age_ms: 86_400_000, mentions_most: 0 })?
+        assert (try srv.live.need_room(s.world, eva, text, .Write(rights.Letter {}))) is .Err(.Denied(.Waiting { .. }))
+        std.sys.Clock.Test.advance(std.time.nanos(86_400_000 * 1_000_000))
+        let _ = srv.live.need_room(s.world, eva, text, .Write(rights.Letter {}))?
+        let .Yes(.Audit(.Page { entries, .. })) = srv.live.read_log(s.world, till, .Read { server, by: .None, kind: .Some(.Server), before: .None })? else { assert false }
+        assert entries.len() == 2 && entries[0].action == .SafetyChanged && entries[0].changes == [model.Audit.Change { what: .AccountAge, old: .None, new: .Span { ms: 86_400_000 } }]
+        for (wait_ms, account_age_ms, mentions_most) in [(1i64, 0i64, 0i64), (0, 1, 0), (0, 0, 4), (0, 0, 101)] {
+            assert (try guard(mut s, till, .Set { server, wait_ms, account_age_ms, mentions_most })) == .Err(.Bad { field: .Choice, why: .Wrong })
+        }
+        assert (try guard(mut s, rafi, .Set { server, wait_ms: 0, account_age_ms: 0, mentions_most: 0 })) == .Err(.Denied(.Lacks(.ManageServer)))
+    }
+}
+
+test "SRV-172 a blocked word in a name keeps people out, and only those who guard the server read the words" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = staffed()?
+        let (till, rafi, eva, server) = (s.till.clone(), s.rafi.clone(), s.eva.clone(), s.server)
+        assert guard(mut s, till, .SetWords { server, words: [" EV ", "ev", "", "spam"] })? == .Done
+        assert guard(mut s, rafi, .Words { server })? == .Safety(.Words(["ev", "spam"]))
+        assert (try guard(mut s, eva, .Words { server })) == .Err(.Denied(.Lacks(.ManageServer))) && (try guard(mut s, rafi, .SetWords { server, words: [] })) is .Err(.Denied(_))
+        assert turned_away(s, eva) == .Some(.Denied(.NameBlocked)) && turned_away(s, rafi) == .None
+        let many: Vec<str> = []
+        for i in 0..101 { many.push("w$i") }
+        assert (try guard(mut s, till, .SetWords { server, words: many })) == .Err(.Bad { field: .Word, why: .Long })
+        assert (try guard(mut s, till, .SetWords { server, words: ["x".repeat(33)] })) == .Err(.Bad { field: .Word, why: .Long })
+    }
+}
+
+test "SRV-173 SRV-174 SRV-175 a pause closes every way in until its end or until somebody ends it" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = staffed()?
+        let (till, rafi, eva, server) = (s.till.clone(), s.rafi.clone(), s.eva.clone(), s.server)
+        assert (try guard(mut s, eva, .Pause { server, for_ms: 3_600_000, talks: false })) == .Err(.Denied(.Lacks(.ManageServer)))
+        assert guard(mut s, rafi, .Pause { server, for_ms: 3_600_000, talks: true })? == .Done
+        assert turned_away(s, eva) == .Some(.Denied(.JoinsPaused)) && s.world.pauses_talks(server)
+        // Every client hears until when.
+        assert s.heard(eva)?[0] is .Server(.Board(b)) && b.safety.paused_until_ms == srv.live.now_ms() + 3_600_000 && b.safety.talks_paused
+        std.sys.Clock.Test.advance(std.time.nanos(3_600_000 * 1_000_000))
+        assert turned_away(s, eva) == .None && !s.world.pauses_talks(server)
+        let _ = guard(mut s, till, .Pause { server, for_ms: 0, talks: false })?
+        std.sys.Clock.Test.advance(std.time.nanos(400 * 86_400_000 * 1_000_000))
+        assert turned_away(s, eva) == .Some(.Denied(.JoinsPaused)) && !s.world.pauses_talks(server)
+        assert guard(mut s, rafi, .Resume { server })? == .Done && turned_away(s, eva) == .None
+        let .Yes(.Audit(.Page { entries, .. })) = srv.live.read_log(s.world, till, .Read { server, by: .None, kind: .Some(.Server), before: .None })? else { assert false }
+        assert entries[0].action == .JoinsResumed && entries[1].action == .JoinsPaused && entries.len() == 3
+    }
+}
+
+test "MSG-029 a ban deletes what the person wrote on this server since then, however much, and nothing else" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        std.sys.Clock.Test.advance(std.time.nanos(1_800_000_000_000_000_000))
+        let s = srv.live.Stage.open([srv.post.tables(), srv.servers.invite_tables()])?
+        let (till, rafi, server, text) = (s.till.clone(), s.rafi.clone(), s.server, s.text)
+        let far = model.Id<model.Server> { n: 5 }
+        let room = model.Id<model.Room> { n: 6 }
+        let post = model.Id<model.Room> { n: 7 }
+        s.world.act<()>(.None) { mut w =>
+            w.put_server(model.Server { id: far, name: "Far", owner: rafi.user })?
+            w.put_room(model.Room { id: room, kind: .Text, name: "far", server: .Some(far) })?
+            w.put_room(model.Room { id: post, kind: .Post, name: "post", server: .Some(server), parent: .Some(text) })?
+        }?
+        let put: i64 = 0
+        let write: Vec<(srv.live.Actor, model.Id<model.Room>)> = [(rafi.clone(), text), (till.clone(), text)]
+        for (who, r) in write { s.world.act<()>(.None) { mut w => let _ = srv.post.send(mut w, who.user, r, srv.post.Letter { text: "old" }, "")? }? }
+        std.sys.Clock.Test.advance(std.time.nanos(3_600_001 * 1_000_000))
+        for i in 0..1_100 {
+            let id: model.Id<model.Message> = s.world.new_id()
+            put += 1
+            let r = if i % 100 == 0 { room } else if i == 1 { post } else { text }
+            let _ = sql"INSERT INTO messages(id, room, author, text, made_ms, pos) VALUES($id, $r, ${rafi.user}, 'new', 0, $id)".exec()?
+        }
+        s.world.act<()>(.None) { mut w => let _ = srv.post.send(mut w, till.user, text, srv.post.Letter { text: "new" }, "")? }?
+        let _ = ask(mut s, till, .Ban { server, users: [rafi.user], reason: "", wipe_ms: 3_600_000 })?
+        let left = sql"SELECT count(*) FROM messages WHERE author = ${rafi.user}".scalar<i64>()?
+        assert left > 12 && left < put
+        s.world.act<()>(.None) { mut w => srv.post.wipe(mut w)? }?
+        // The old one here and the eleven elsewhere stay, Till's do too.
+        assert sql"SELECT count(*) FROM messages WHERE author = ${rafi.user}".scalar<i64>()? == 12
+        assert sql"SELECT count(*) FROM messages WHERE author = ${till.user}".scalar<i64>()? == 2
+        assert s.world.rooms.get_view(post) is .None && s.world.rooms.get_view(room).is_some() && srv.live.next_wipe()? is .None
+    }
+}

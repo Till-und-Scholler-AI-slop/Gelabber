@@ -1,0 +1,76 @@
+/// Reports to the operator, flags for the moderators, and the notices about both.
+namespace lang.reports
+
+pub const REPORT: lang.Text = lang.Text { de: "Melden", en: "Report" }
+pub const FLAG: lang.Text = lang.Text { de: "An Moderation melden", en: "Flag to moderators" }
+pub const SERVER: lang.Text = lang.Text { de: "Server melden", en: "Report server" }
+pub const MESSAGE: lang.Text = lang.Text { de: "Nachricht melden", en: "Report message" }
+pub const REASON: lang.Text = lang.Text { de: "Grund", en: "Reason" }
+pub const NO_REASON: lang.Text = lang.Text { de: "Bitte einen Grund wählen.", en: "Please choose a reason." }
+pub const DETAILS: lang.Text = lang.Text { de: "Details", en: "Details" }
+pub const DETAILS_HINT: lang.Text = lang.Text { de: "Bei „Sonstiges“ nötig.", en: "Required for “Other”." }
+pub const DETAILS_MISSING: lang.Text = lang.Text { de: "Bei „Sonstiges“ bitte kurz beschreiben, worum es geht.", en: "For “Other”, please describe briefly what it is about." }
+pub const SENT: lang.Text = lang.Text { de: "Danke, der Betreiber sieht es sich an.", en: "Thanks, the operator will look at it." }
+pub const FLAGGED: lang.Text = lang.Text { de: "Danke, die Moderation sieht es sich an.", en: "Thanks, the moderators will look at it." }
+pub const FLAG_LEAD: lang.Text = lang.Text { de: "Die Moderation dieses Servers sieht die Meldung, nicht der Betreiber.", en: "This server's moderators see this, not the operator." }
+
+pub const FLAGS: lang.Text = lang.Text { de: "Meldungen", en: "Flags" }
+pub const NO_FLAGS: lang.Text = lang.Text { de: "Keine offenen Meldungen.", en: "No open flags." }
+pub const NO_FLAGS_TEXT: lang.Text = lang.Text { de: "Hier stehen Nachrichten, die Mitglieder der Moderation gemeldet haben.", en: "Messages that members flag to the moderators show up here." }
+pub const GO: lang.Text = lang.Text { de: "Zur Nachricht", en: "Go to message" }
+pub const GONE: lang.Text = lang.Text { de: "Gelöscht", en: "Deleted" }
+pub const DONE: lang.Text = lang.Text { de: "Erledigt", en: "Done" }
+pub const DROP: lang.Text = lang.Text { de: "Nachricht löschen", en: "Delete message" }
+pub const DROP_ASK: lang.Text = lang.Text { de: "Nachricht löschen?", en: "Delete the message?" }
+pub const DROP_TEXT: lang.Text = lang.Text { de: "Sie verschwindet für alle. Alle Meldungen zu ihr sind dann erledigt.", en: "It disappears for everyone. All flags about it are then done." }
+pub const NO_NAME: lang.Text = lang.Text { de: "Gemeldet, ohne Namen", en: "Flagged, name not shown" }
+pub const DISMISS: lang.Text = lang.Text { de: "Ausblenden", en: "Dismiss" }
+
+pub fn reason(r: model.Report.Reason) -> lang.Text {
+    match r {
+        .Spam => lang.Text { de: "Spam", en: "Spam" }
+        .Harassment => lang.Text { de: "Belästigung", en: "Harassment" }
+        .Sexual => lang.Text { de: "Sexuelle Inhalte", en: "Sexual content" }
+        .Illegal => lang.Text { de: "Rechtswidrige Inhalte", en: "Illegal content" }
+        .Other => lang.Text { de: "Sonstiges", en: "Other" }
+    }
+}
+
+pub fn person(l: model.Language, name: str) -> str { match l { .German => "$name melden", .English => "Report $name" } }
+
+/// Says who gets the report and what they see of it.
+pub fn lead(l: model.Language, about: model.Report.Kind, name: str) -> str {
+    match about {
+        .Server => match l { .German => "Meldung zu $name. Sie geht an den Betreiber.", .English => "Report about $name. It goes to the operator." }
+        .Message => match l {
+            .German => "Meldung zur Nachricht von $name. Sie geht an den Betreiber. Er sieht die Nachricht so, wie sie jetzt ist, auch wenn sie später geändert oder gelöscht wird."
+            .English => "Report about a message from $name. It goes to the operator, who sees the message as it is now, even if it is edited or deleted later."
+        }
+        .Person => match l {
+            .German => "Meldung zu $name. Sie geht an den Betreiber. Er sieht das Profil so, wie es jetzt ist."
+            .English => "Report about $name. It goes to the operator, who sees the profile as it is now."
+        }
+    }
+}
+
+pub fn open(l: model.Language, n: i64) -> str { match l { .German => if n == 1 { "1 offene Meldung" } else { "$n offene Meldungen" }, .English => if n == 1 { "1 open flag" } else { "$n open flags" } } }
+pub fn first(l: model.Language, n: u64) -> str { match l { .German => "Die ältesten $n stehen hier.", .English => "The oldest $n are listed." } }
+pub fn by(l: model.Language, name: str) -> str { match l { .German => "Gemeldet von $name", .English => "Flagged by $name" } }
+pub fn place(l: model.Language, room: str, when: str) -> str { match l { .German => "in #$room, $when", .English => "in #$room, $when" } }
+
+pub fn handled(l: model.Language, about: model.Report.Kind, name: str) -> str {
+    match about {
+        .Message => match l { .German => "Deine Meldung zur Nachricht von $name wurde bearbeitet.", .English => "Your report about the message from $name was handled." }
+        _ => match l { .German => "Deine Meldung zu $name wurde bearbeitet.", .English => "Your report about $name was handled." }
+    }
+}
+
+pub fn more(l: model.Language, n: u64) -> str { match l { .German => "Noch $n.", .English => "$n more." } }
+
+pub fn handled_mail(instance: str) -> lang.Letter {
+    lang.Letter.named(
+        "Deine Meldung wurde bearbeitet", "Your report was handled",
+        "der Betreiber von $instance hat sich deine Meldung angesehen und sie bearbeitet. Danke, dass du Bescheid gegeben hast."
+        "the operator of $instance has looked at your report and handled it. Thank you for letting us know."
+    )
+}

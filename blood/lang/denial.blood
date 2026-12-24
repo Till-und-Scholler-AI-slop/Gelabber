@@ -11,17 +11,22 @@ pub fn denial(l: model.Language, d: model.Denial) -> str {
             .German => "Du kannst „${flag(f).de}“ nicht vergeben oder nehmen, weil du es selbst nicht darfst."
             .English => "You cannot give or take “${flag(f).en}”, because you do not have it yourself."
         }
+        .TooManyMentions { most } => match l {
+            .German => "Eine Nachricht darf hier höchstens $most Leute und Rollen erwähnen."
+            .English => "A message here may mention at most $most people and roles."
+        }
         _ => plain(d).to(l)
     }
 }
 
 fn plain(d: model.Denial) -> Text {
     match d {
-        .Lacks(_) | .NotHeld(_) => FORBIDDEN
+        .Lacks(_) | .NotHeld(_) | .TooManyMentions { .. } => FORBIDDEN
         .ServerClosed => Text { de: "Der Betreiber hat diesen Server gesperrt.", en: "The operator has closed this server." }
         .TimedOut { .. } => Text { de: "Du hast gerade eine Auszeit auf diesem Server.", en: "You are timed out on this server at the moment." }
         .Rules => Text { de: "Nimm zuerst die Regeln des Servers an.", en: "Accept the rules of the server first." }
         .Waiting { .. } => Text { de: "Neue Mitglieder müssen hier noch etwas warten.", en: "New members have to wait a little here." }
+        .OnlyLooking => Text { de: "Du siehst dir den Server gerade nur an.", en: "You are only looking at the server at the moment." }
         .NotListed => Text { de: "In diesem Kanal dürfen das nur bestimmte Leute.", en: "Only certain people may do this in this channel." }
         .PostClosed => Text { de: "Dieser Beitrag ist geschlossen.", en: "This post is closed." }
         .WrongRoom => Text { de: "Das geht in dieser Art von Kanal nicht.", en: "This is not possible in this kind of channel." }
@@ -41,7 +46,7 @@ fn plain(d: model.Denial) -> Text {
         .NotForPicking => Text { de: "Diese Rolle kannst du dir nicht selbst geben.", en: "You cannot give yourself this role." }
         .Bot => Text { de: "Das geht mit Bots nicht.", en: "This does not work with bots." }
         .TooMany => Text { de: "Mehr geht nicht. Entferne zuerst etwas.", en: "There is no room for more. Remove something first." }
-        .Banned => Text { de: "Du bist von diesem Server gebannt.", en: "You are banned from this server." }
+        .Banned => Text { de: "Du bist auf diesem Server gesperrt.", en: "You are banned from this server." }
         .JoinsPaused => Text { de: "Der Server nimmt gerade niemanden auf.", en: "The server is not taking anyone at the moment." }
         .NameBlocked => Text { de: "Dein Name enthält ein Wort, das hier gesperrt ist.", en: "Your name contains a word that is blocked here." }
         .AsksFirst => Text { de: "Hier musst du erst um Aufnahme bitten.", en: "You have to ask to join here." }
@@ -67,10 +72,10 @@ pub fn flag(f: model.Flag) -> Text {
         .ManageServer => Text { de: "Server verwalten", en: "Manage server" }
         .ManageChannels => Text { de: "Kanäle verwalten", en: "Manage channels" }
         .ModerateMembers => Text { de: "Mitglieder moderieren", en: "Moderate members" }
-        .ManageMessages => Text { de: "Nachrichten verwalten", en: "Manage messages" }
+        .ManageMessages => Text { de: "Nachrichten löschen", en: "Delete messages" }
         .PinMessages => Text { de: "Nachrichten anheften", en: "Pin messages" }
         .CreateInvites => Text { de: "Einladungen erstellen", en: "Create invites" }
-        .MentionEveryone => Text { de: "Alle erwähnen", en: "Mention everyone" }
+        .MentionEveryone => Text { de: "@everyone und @here", en: "@everyone and @here" }
         .SendMessages => Text { de: "Nachrichten senden", en: "Send messages" }
         .SendFiles => Text { de: "Dateien senden", en: "Send files" }
         .AddReactions => Text { de: "Reaktionen hinzufügen", en: "Add reactions" }

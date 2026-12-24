@@ -44,7 +44,7 @@ fn server_here(c: app.base.Core) -> Option<model.Server> { match c.server { .Som
 /// Channels with something new, those that call the person first, then the newest.
 fn missed(c: app.base.Core, server: model.Id<model.Server>) -> Vec<model.Room> {
     let out: Vec<model.Room> = []
-    for r in c.rooms { if r.server == .Some(server) && !c.badge(r).is_empty() { out.push(r.clone()) } }
+    for r in c.rooms { if r.server == .Some(server) && c.shows(r) && !c.badge(r).is_empty() { out.push(r.clone()) } }
     out.sort_by { a, b => news_rank(c, b).cmp(news_rank(c, a)) }
     out
 }

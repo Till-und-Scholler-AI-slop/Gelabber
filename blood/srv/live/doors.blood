@@ -1,0 +1,62 @@
+/// Who gets into a server, whatever way they come.
+namespace srv.live
+
+@derive(sql.Row)
+priv struct BanRow { user: model.Id<model.User>, by: model.Id<model.User>, at_ms: i64, reason: str }
+
+pub fn ban_of(server: model.Id<model.Server>, user: model.Id<model.User>) -> Option<model.Ban> needs { sql.Db } fails { sql.Error } {
+    for b in sql"SELECT user, by, at_ms, reason FROM bans WHERE server = $server AND user = $user".query_as<BanRow>()? {
+        return .Some(model.Ban { user: b.user, by: b.by, at_ms: b.at_ms, reason: b.reason.clone() })
+    }
+    .None
+}
+
+/// The words that no name on the server may hold.
+pub fn blocked_words(server: model.Id<model.Server>) -> Vec<str> needs { sql.Db } fails { sql.Error } {
+    let .Some(words) = sql"SELECT words FROM blocked_words WHERE server = $server".scalar_opt<str>()? else { return [] }
+    read(words)?
+}
+
+/// Every way into a server asks here: a link, the directory, a request to join.
+/// `link_admits` says that the link is from somebody who may let people in.
+pub fn check_entry(w: World, user: model.Id<model.User>, server: model.Id<model.Server>, link_admits: bool) -> rights.Entry needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    let .Some(c) = w.servers.get_view(server) else { fail .Missing }
+    let .Some(u) = w.people.get_view(user) else { fail .Missing }
+    if c.board.safety.closed { fail .Denied(.ServerClosed) }
+    if ban_of(server, user)? is .Some(b) { fail .Banned { reason: b.reason.clone() } }
+    rights.Gate {
+        joins_paused: c.board.safety.is_paused(now_ms()), name_blocked: model.Safety.blocks(blocked_words(server)?, u.name)
+        asks_approval: c.server.asks, link_admits
+    }.check()?
+}
+
+/// Whether this server is one of those that let no strangers write to each other just now.
+pub fn World.pauses_talks(w: World, server: model.Id<model.Server>) -> bool needs { std.sys.Clock } {
+    let .Some(c) = w.servers.get_view(server) else { return false }
+    c.board.safety.talks_paused && c.board.safety.is_paused(now_ms())
+}
+
+/// How somebody became a member. For moderators only.
+pub fn put_came(server: model.Id<model.Server>, user: model.Id<model.User>, came: model.Came) needs { sql.Db } fails { sql.Error } {
+    let _ = sql"UPDATE members SET came = ${std.json.encode(came)} WHERE server = $server AND user = $user".exec()?
+}
+
+/// Deletes what somebody wrote on the server since then. `srv.post` works it off in
+/// parts, so that a long list holds up nobody.
+pub fn World.wipe(mut w: World, server: model.Id<model.Server>, user: model.Id<model.User>, since_ms: i64) needs { sql.Db } fails { sql.Error } {
+    let first = model.first_id<model.Message>(since_ms)
+    let _ = sql"INSERT INTO wipes(server, user, first) VALUES($server, $user, $first) ON CONFLICT(server, user) DO UPDATE SET first = min(first, excluded.first)".exec()?
+}
+
+@derive(Eq, Show, sql.Row)
+pub struct Wipe { server: model.Id<model.Server>, user: model.Id<model.User>, first: model.Id<model.Message> }
+
+pub fn next_wipe() -> Option<Wipe> needs { sql.Db } fails { sql.Error } { sql"SELECT server, user, first FROM wipes LIMIT 1".query_opt<Wipe>()? }
+
+/// What is left of it begins there. None is nothing.
+pub fn wiped(x: Wipe, rest: Option<model.Id<model.Message>>) needs { sql.Db } fails { sql.Error } {
+    match rest {
+        .Some(first) => { let _ = sql"UPDATE wipes SET first = $first WHERE server = ${x.server} AND user = ${x.user}".exec()? }
+        .None => { let _ = sql"DELETE FROM wipes WHERE server = ${x.server} AND user = ${x.user}".exec()? }
+    }
+}
