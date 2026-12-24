@@ -182,7 +182,7 @@ test "ACC-139 ACC-140 ACC-141 ACC-142 ACC-143 ACC-144 ACC-145 ACC-146 what a car
     }
 }
 
-test "ACC-151 on one server somebody has another name, picture, banner and text, and not during a timeout" {
+test "ACC-151 SRV-120 on one server somebody has another name, picture, banner and text, and not during a timeout" {
     provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
         let s = srv.live.Stage.open([tables()])?
         let (rafi, till, server) = (s.rafi.clone(), s.till.clone(), s.server)
@@ -194,6 +194,8 @@ test "ACC-151 on one server somebody has another name, picture, banner and text,
         assert s.world.member(server, rafi.user).and_then({ move m => m.picture }) == .Some(face)
         assert card_for(mut s, till, rafi, .Some(server))?.and_then({ move c => c.here }) == .Some(model.Profile.Here { about: "Only here", banner: .Some(banner) })
         assert card_for(mut s, till, rafi)?.and_then({ move c => c.here }) is .None
+        assert tried(mut s, rafi, .Here { server, name: "", pronouns: "x".repeat(41), about: "" })? == .Err(.Bad { field: .Pronouns, why: .Long })
+        assert tried(mut s, rafi, .Here { server, name: "", pronouns: "", about: "x".repeat(301) })? == .Err(.Bad { field: .Text, why: .Long })
         // An empty name goes back to the one of the account.
         fine(mut s, rafi, .Here { server, name: " ", pronouns: "", about: "" })?
         assert s.world.member(server, rafi.user).and_then({ move m => m.name }) is .None

@@ -1,0 +1,91 @@
+/// Reports to the operator and flags to the moderators.
+namespace app.fake
+
+fn Fake.server_of(f: Fake, room: model.Id<model.Room>) -> Option<model.Id<model.Server>> {
+    for r in f.rooms { if r.id == room { return r.server } }
+    .None
+}
+
+/// Shows a message to the moderators of its server, as `by` would.
+pub fn Fake.add_flag(mut f: Fake, by: model.Id<model.User>, message: model.Id<model.Message>, reason: model.Report.Reason, details: str) fails { model.Refusal } {
+    let .Some(m) = f.message(message) else { fail .Missing }
+    if m.author == by { fail .Denied(.Yours) }
+    let .Some(server) = f.server_of(m.room) else { fail .Denied(.WrongRoom) }
+    for (_, x) in f.flags { if x.by == .Some(by) && x.seen is .Message { message: old, .. } && old.id == message { return } }
+    let room = ""
+    for r in f.rooms { if r.id == m.room { room = r.name.clone() } }
+    let seen = model.Report.Seen.Message { message: m.clone(), author: f.user(m.author), room, server: f.servers[f.place(server)?].name.clone() }
+    f.flags.push((server, model.Report.Flag { id: model.Id<model.Report> { n: f.id() }, room: m.room, by: .Some(by), reason, details: details.clone(), seen, exists: true }))
+    f.tell_flags(server)
+}
+
+fn Fake.tell_flags(mut f: Fake, server: model.Id<model.Server>) {
+    let n: i64 = 0
+    for (at, _) in f.flags { if at == server { n += 1 } }
+    f.tell(.Report(.Open(model.Report.Open { server, flags: n })))
+}
+
+/// The person hears that a report of theirs was handled.
+pub fn Fake.add_notice(mut f: Fake, kind: model.Report.Kind, name: str, by_operator: bool) {
+    let n = model.Report.Notice { id: model.Id<model.Report> { n: f.id() }, kind, name: name.clone(), by_operator, at_ms: f.now_ms }
+    f.notices.push(n.clone())
+    f.tell(.Report(.Notice(n)))
+}
+
+fn Fake.may_look(f: Fake, server: model.Id<model.Server>, me: model.Id<model.User>) -> bool {
+    let m: Option<rights.Member> = try { f.seat(f.place(server)?, me)? }
+    m is .Some(s) && (s.held.has(.ModerateMembers) || s.held.has(.ManageMessages))
+}
+
+fn Fake.report(mut f: Fake, me: model.Id<model.User>, c: model.Report.Command) -> model.Reply fails { model.Refusal } {
+    match c {
+        .Send { reason, details, .. } => {
+            let _ = model.Report.clean(reason, details)?
+            f.reports.push(c.clone())
+        }
+        .Flag { message, reason, details } => f.add_flag(me, message, reason, model.Report.clean(reason, details)?)?
+        .Flags { server } => {
+            if !f.may_look(server, me) { fail .Denied(.Lacks(.ModerateMembers)) }
+            let flags: Vec<model.Report.Flag> = []
+            let people: Vec<model.User> = []
+            for (at, x) in f.flags {
+                if at != server { continue }
+                let y = x.clone()
+                if y.by is .Some(u) { people.push(f.user(u)) }
+                if y.seen is .Message { message, author, .. } {
+                    if author.id == me { y.by = .None }
+                    y.exists = f.message(message.id).is_some()
+                }
+                flags.push(y)
+            }
+            let total = flags.len().to_i64()
+            return .Report(.Flags { flags, people, total })
+        }
+        .Handled { flag, remove } => {
+            let i = f.flags.find_index({ x => x.1.id == flag }) ?? fail model.Refusal.Missing
+            let (server, x) = f.flags[i].clone()
+            if !f.may_look(server, me) { fail .Denied(.Lacks(.ModerateMembers)) }
+            if remove && x.seen is .Message { message, .. } {
+                let _ = f.delete(message.id)
+                f.flags = f.flags.filter({ y => !about(y.1, message.id) })
+            } else { f.flags = f.flags.filter({ y => y.1.id != flag }) }
+            f.tell_flags(server)
+        }
+        .Mine => {
+            let open: Vec<model.Report.Open> = []
+            for s in f.servers {
+                let n: i64 = 0
+                for (at, _) in f.flags { if at == s.id { n += 1 } }
+                if n > 0 && f.may_look(s.id, me) { open.push(model.Report.Open { server: s.id, flags: n }) }
+            }
+            return .Report(.Mine { open, notices: f.notices.clone() })
+        }
+        .Dismiss { notice } => {
+            f.notices = f.notices.filter({ n => n.id != notice })
+            f.tell(.Report(.Dismissed(notice)))
+        }
+    }
+    .Done
+}
+
+fn about(x: model.Report.Flag, id: model.Id<model.Message>) -> bool { x.seen is .Message { message, .. } && message.id == id }

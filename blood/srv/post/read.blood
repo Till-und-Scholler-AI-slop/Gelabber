@@ -179,7 +179,7 @@ priv fn people_in(w: srv.live.World, messages: Vec<model.Message>) -> Vec<model.
 
 /// The newest message of a room that this person sees.
 pub fn newest(w: srv.live.World, who: model.Id<model.User>, room: model.Id<model.Room>) -> Option<model.Message> needs { sql.Db } fails { sql.Error } {
-    let from = srv.live.reads_from(w, who, room) catch { _ => return .None }
+    let .Ok(from) = try srv.live.reads_from(w, who, room) else { return .None }
     let rows = before(who, room, std.i64.MAX, 1)?
     if rows.is_empty() || rows[0].made_ms < from { return .None }
     let all = dress(w, who, room, rows)?

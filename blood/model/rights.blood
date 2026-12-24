@@ -109,6 +109,8 @@ pub fn Flags.is_empty(s: Flags) -> bool { s.bits == 0 }
 
 pub fn Flags.union(s: Flags, other: Flags) -> Flags { Flags { bits: s.bits | other.bits } }
 
+pub fn Flags.with(s: Flags, f: Flag, on: bool) -> Flags { if on { s.union(Flags.of([f])) } else { s.minus(Flags.of([f])) } }
+
 pub fn Flags.both(s: Flags, other: Flags) -> Flags { Flags { bits: s.bits & other.bits } }
 
 pub fn Flags.minus(s: Flags, other: Flags) -> Flags { Flags { bits: s.bits & ~other.bits } }
@@ -200,6 +202,11 @@ pub enum Denial {
     Banned
     JoinsPaused
     NameBlocked
+
+    /// The server lets one message name only so many people and roles.
+    TooManyMentions { most: i64 }
+    /// Only the client says this: the person looks at the server as somebody else.
+    OnlyLooking
 
     /// They blocked the other person.
     Blocked

@@ -133,11 +133,11 @@ pub fn Profile.clean(p: Profile) -> Profile fails { Refusal } {
 
 pub fn Wear.check(w: Wear) fails { Refusal } {
     let _ = check_colour(w.accent)?
-    if w.ink > INKS { fail .Bad { field: .Colour, why: .Wrong } }
+    if w.ink > INKS { fail .Bad { field: .Colour, why: .Letters } }
 }
 
 fn check_colour(c: Option<u32>) -> Option<u32> fails { Refusal } {
-    if c is .Some(n) && n > 0xFFFFFF { fail .Bad { field: .Colour, why: .Wrong } }
+    if c is .Some(n) && n > 0xFFFFFF { fail .Bad { field: .Colour, why: .Letters } }
     c
 }
 

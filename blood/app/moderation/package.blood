@@ -1,0 +1,13 @@
+/// What moderators do: the menu and dialogs on a person, the pages for members, bans, safety and the
+/// audit log in the settings of a server, and the strip while joins are paused.
+Package {
+    name: "app.moderation"
+    deps: [
+        Dep { name: "model", caps: [.Clock] }
+        Dep { name: "lang", caps: [.Clock] }
+        Dep { name: "rights", caps: [.Clock] }
+        Dep { name: "view" }
+        Dep { name: "kit", caps: [.Clock] }
+        Dep { name: "app.base", caps: [.Clock] }
+    ]
+}

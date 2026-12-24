@@ -42,6 +42,20 @@ pub fn need_server(w: World, who: Actor, server: model.Id<model.Server>, action:
     m
 }
 
+/// Refuses unless this person may do it to somebody else, who may be no member any more.
+pub fn need_person(w: World, who: Actor, server: model.Id<model.Server>, user: model.Id<model.User>, action: rights.PersonAction) needs { std.sys.Clock } fails { model.Refusal } {
+    let me = seat_of(w, who.user, server)?
+    let .Some(c) = w.servers.get_view(server) else { fail .Missing }
+    match c.members.get_view(user) {
+        .Some(other) => me.check_person(other.is, action, now_ms())?
+        .None => {
+            me.check_outsider(action, now_ms())?
+            let .Some(u) = w.people.get_view(user) else { fail .Missing }
+            if u.bot { fail .Denied(.Bot) }
+        }
+    }
+}
+
 pub fn sees(w: World, user: model.Id<model.User>, room: model.Id<model.Room>) -> bool {
     let a: Option<rights.Access> = try access(w, user, room)
     a is .Some(_)
@@ -99,4 +113,13 @@ priv fn hears(w: World, who: model.Id<model.User>, audience: Audience) -> bool {
             m is .Some(x) && !x.held.both(any).is_empty()
         }
     }
+}
+
+/// Members call themselves on a server as they like, except with a word that it blocks.
+pub fn rename_member(mut w: World, who: Actor, server: model.Id<model.Server>, name: str) needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    let _ = need_server(w, who, server, .ChangeOwnProfile)?
+    let clean = model.Member.clean_name(name)?
+    if clean is .Some(n) && model.Safety.blocks(blocked_words(server)?, n) { fail .Denied(.NameBlocked) }
+    let .Some(m) = w.member(server, who.user) else { fail .Missing }
+    if m.name != clean { w.change_member(server, model.Member { name: clean, ..m })? }
 }

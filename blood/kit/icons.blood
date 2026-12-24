@@ -2,7 +2,7 @@
 /// as SVG symbols, the desktop as pictures of the same paths.
 namespace kit
 
-pub const ICONS: [(str, str); 57] = [
+pub const ICONS: [(str, str); 60] = [
     ("plus", "M12 5v14M5 12h14")
     ("close", "M6 6l12 12M18 6 6 18")
     ("back", "M19 12H5M11 18l-6-6 6-6")
@@ -46,6 +46,9 @@ pub const ICONS: [(str, str); 57] = [
     ("compass", "M3 12a9 9 0 1 0 18 0 9 9 0 1 0-18 0M15.5 8.5l-2 5-5 2 2-5 5-2Z")
     ("server", "M4 4h16v7H4zM4 13h16v7H4zM8 7.5h.01M8 16.5h.01")
     ("shield", "M12 3l8 3v6c0 4.5-3.3 7.8-8 9-4.7-1.2-8-4.5-8-9V6l8-3Z")
+    ("flag", "M5 21V4M5 4h13l-3 4.5 3 4.5H5")
+    ("list", "M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01")
+    ("ban", "M3 12a9 9 0 1 0 18 0 9 9 0 1 0-18 0M5.6 5.6l12.8 12.8")
     ("palette", "M12 3a9 9 0 1 0 0 18c1.5 0 2-1 1.5-2.2C13 17.3 14 16 15.5 16H18a3 3 0 0 0 3-3c0-5.5-4-10-9-10ZM7.5 12h.01M9.5 7.5h.01M14.5 7.5h.01")
     ("keyboard", "M3 6h18v12H3zM7 10h.01M11 10h.01M15 10h.01M8 14h8")
     ("mic", "M9 6a3 3 0 0 1 6 0v5a3 3 0 0 1-6 0V6ZM5 11a7 7 0 0 0 14 0M12 18v3")

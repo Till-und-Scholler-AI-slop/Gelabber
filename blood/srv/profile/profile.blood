@@ -34,19 +34,19 @@ pub fn handle(mut w: srv.live.World, who: srv.live.Actor, move cmd: model.Profil
             show(mut w, model.User { name: name.trim(), wear: if wear == plain { .None } else { .Some(wear) }, ..old.clone() })?
         }
         .Username(name) => username(mut w, me, name)?
-        .Picture { part, server, file, cut } => return picture(mut w, me, part, server, file, cut)?
-        .NoPicture { part, server } => put_picture(mut w, me, part, server, .None)?
+        .Picture { part, server, file, cut } => return picture(mut w, who, part, server, file, cut)?
+        .NoPicture { part, server } => put_picture(mut w, who, part, server, .None)?
         .Again(file) => {
             if !faces(me)?.contains(file) { fail .Missing }
-            put_picture(mut w, me, .Face, .None, .Some(file))?
+            put_picture(mut w, who, .Face, .None, .Some(file))?
         }
         .Forget(file) => {
             if !faces(me)?.contains(file) { fail .Missing }
-            if person(w, me)?.picture == .Some(file) { put_picture(mut w, me, .Face, .None, .None)? }
+            if person(w, me)?.picture == .Some(file) { put_picture(mut w, who, .Face, .None, .None)? }
             let _ = sql"DELETE FROM faces WHERE user = $me AND file = $file".exec()?
             store.drop_file(file)?
         }
-        .Here { server, name, pronouns, about } => here(mut w, me, server, name, pronouns, about)?
+        .Here { server, name, pronouns, about } => here(mut w, who, server, name, pronouns, about)?
         .Card { user, server } => return .Yes(.Profile(.Card(card(w, me, user, server)?)))
         .Mine { server } => {
             let kept: Vec<model.File> = []
@@ -100,8 +100,9 @@ priv fn username(mut w: srv.live.World, me: model.Id<model.User>, typed: str) ne
 }
 
 /// Cuts the picture first. The upload it comes from goes with the next clean-up.
-priv fn picture(mut w: srv.live.World, me: model.Id<model.User>, part: model.Profile.Part, server: Option<model.Id<model.Server>>, file: model.Id<model.File>, wanted: Option<model.Cut>) -> srv.live.Answer needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
-    if server is .Some(s) { may_change(w, me, s)? }
+priv fn picture(mut w: srv.live.World, who: srv.live.Actor, part: model.Profile.Part, server: Option<model.Id<model.Server>>, file: model.Id<model.File>, wanted: Option<model.Cut>) -> srv.live.Answer needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    let me = who.user
+    if server is .Some(s) { let _ = srv.live.need_server(w, who, s, .ChangeOwnProfile)? }
     let found = store.find_file(file)?
     let .Some(raw) = found else { fail .Missing }
     if raw.owner != me || raw.public || raw.banner || raw.room is .Some(_) { fail .Missing }
@@ -116,7 +117,7 @@ priv fn picture(mut w: srv.live.World, me: model.Id<model.User>, part: model.Pro
             store.add_file(made, me, srv.live.now_ms(), kept.small_mime)?
             store.drop_file(file)?
             if part is .Face { let _ = store.publish(id, me)? } else { store.publish_banner(id, me)? }
-            put_picture(mut w, me, part, server, .Some(id))?
+            put_picture(mut w, who, part, server, .Some(id))?
             .Yes(.Done)
         }
         _ => {
@@ -126,7 +127,8 @@ priv fn picture(mut w: srv.live.World, me: model.Id<model.User>, part: model.Pro
     }
 }
 
-priv fn put_picture(mut w: srv.live.World, me: model.Id<model.User>, part: model.Profile.Part, server: Option<model.Id<model.Server>>, file: Option<model.Id<model.File>>) needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+priv fn put_picture(mut w: srv.live.World, who: srv.live.Actor, part: model.Profile.Part, server: Option<model.Id<model.Server>>, file: Option<model.Id<model.File>>) needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    let me = who.user
     let .Some(s) = server else {
         match part {
             .Face => {
@@ -145,7 +147,7 @@ priv fn put_picture(mut w: srv.live.World, me: model.Id<model.User>, part: model
         }
         return
     }
-    may_change(w, me, s)?
+    let _ = srv.live.need_server(w, who, s, .ChangeOwnProfile)?
     let .Some(m) = w.member(s, me) else { fail .Missing }
     match part {
         .Face => {
@@ -178,21 +180,11 @@ priv fn faces(me: model.Id<model.User>) -> Vec<model.Id<model.File>> needs { sql
     store.ids<model.File>(sql"SELECT file AS id FROM faces WHERE user = $me ORDER BY used DESC")?
 }
 
-/// Members show themselves as they like, but not during a timeout.
-priv fn may_change(w: srv.live.World, me: model.Id<model.User>, server: model.Id<model.Server>) needs { std.sys.Clock } fails { model.Refusal } {
-    let .Some(c) = w.servers.get_view(server) else { fail .Missing }
-    if !c.members.contains(me) { fail .Missing }
-    if c.timeouts.lookup(me) is .Some(until) && until > srv.live.now_ms() { fail .Denied(.TimedOut { until_ms: until }) }
-}
-
-priv fn here(mut w: srv.live.World, me: model.Id<model.User>, server: model.Id<model.Server>, name: str, pronouns: str, about: str) needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
-    may_change(w, me, server)?
-    let .Some(m) = w.member(server, me) else { fail .Missing }
-    let own: Option<str> = if name.trim().is_empty() { .None } else { .Some(name.trim()) }
-    if own is .Some(n) { model.Account.check_name(n)? }
+priv fn here(mut w: srv.live.World, who: srv.live.Actor, server: model.Id<model.Server>, name: str, pronouns: str, about: str) needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    srv.live.rename_member(mut w, who, server, name)?
+    let me = who.user
     let old = here_of(server, me)? ?? model.Profile.Here {}
     let new = model.Profile.Here { pronouns: model.clean_pronouns(pronouns)?, about: model.clean_text(about, model.ABOUT_MOST)?, banner: old.banner }
-    if own != m.name { w.change_member(server, model.Member { name: own.clone(), ..m.clone() })? }
     put_here(mut w, server, me, new)?
 }
 

@@ -1,0 +1,112 @@
+/// Messages that members show to the moderators of a server, and what people report to the operator.
+namespace model
+
+pub const REPORT_DETAILS_MOST: u64 = 1000
+pub const REPORTS_AN_HOUR: u64 = 10
+/// What a list of flags or notices holds at once.
+pub const REPORTS_PAGE: i64 = 100
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum Report.Reason { Spam, Harassment, Sexual, Illegal, Other }
+
+pub const REPORT_REASONS: [Report.Reason; 5] = [.Spam, .Harassment, .Sexual, .Illegal, .Other]
+
+@derive(Eq, Show, std.Json)
+pub enum Report.About {
+    Server(Id<Server>)
+    Message(Id<Message>)
+    /// `on` is the server whose card was open.
+    Person { user: Id<User>, on: Option<Id<Server>> }
+}
+
+/// What the person saw, kept as it was, so that nobody can hide it by an edit.
+@derive(Eq, Show, std.Json)
+pub enum Report.Seen {
+    Server { server: Server, members: u64 }
+    Message { message: Message, author: User, room: str, server: str }
+    Person { user: User, member: Option<Member> }
+}
+
+/// A message that somebody showed to the moderators.
+@derive(Eq, Show, std.Json)
+pub struct Report.Flag {
+    id: Id<Report>
+    room: Id<Room>
+    /// Absent for who wrote the message.
+    by: Option<Id<User>>
+    reason: Report.Reason
+    details: str
+    seen: Report.Seen
+    /// The message is still there to go to.
+    exists: bool
+}
+
+/// The report itself. What the operator sees of it is in the part for operators.
+pub struct Report {}
+
+/// Tells somebody that what they reported was looked at. How it ended stays with who decided.
+@derive(Eq, Show, std.Json, sql.Row)
+pub struct Report.Notice {
+    id: Id<Report>
+    kind: Report.Kind
+    /// Of the server or the person it was about.
+    name: str
+    by_operator: bool
+    at_ms: i64
+}
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum Report.Kind { Server, Message, Person }
+
+@derive(Eq, Show, std.Json)
+pub enum Report.Command {
+    /// To the operator of the installation.
+    Send { about: Report.About, reason: Report.Reason, details: str }
+    /// To the moderators of the server.
+    Flag { message: Id<Message>, reason: Report.Reason, details: str }
+    Flags { server: Id<Server> }
+    /// `remove` deletes the message too, and then all its flags are done.
+    Handled { flag: Id<Report>, remove: bool }
+    /// What waits for this person: flags to look at, and their own notices.
+    Mine
+    Dismiss { notice: Id<Report> }
+}
+
+@derive(Eq, Show, std.Json)
+pub enum Report.Reply {
+    /// The oldest first, with how many there are in all.
+    Flags { flags: Vec<Report.Flag>, people: Vec<User>, total: i64 }
+    Mine { open: Vec<Report.Open>, notices: Vec<Report.Notice> }
+}
+
+/// How many open flags of a server this moderator sees.
+@derive(Eq, Show, std.Json)
+pub struct Report.Open { server: Id<Server>, flags: i64 }
+
+@derive(Eq, Show, std.Json)
+pub enum Report.Event {
+    Open(Report.Open)
+    Notice(Report.Notice)
+    Dismissed(Id<Report>)
+}
+
+/// The details as they are stored. "Other" says nothing without them.
+pub fn Report.clean(reason: Report.Reason, details: str) -> str fails { Refusal } {
+    let out = clean_text(details, REPORT_DETAILS_MOST)?
+    if out.is_empty() && reason == .Other { fail .Bad { field: .Reason, why: .Empty } }
+    out
+}
+
+priv const REPORT_KINDS: [(str, Report.Kind); 3] = [("server", .Server), ("message", .Message), ("person", .Person)]
+
+impl sql.Param for Report.Kind {
+    fn write_sql(x: Report.Kind, mut b: sql.QueryBuilder) { for (word, k) in REPORT_KINDS { if k == x { b.push_val(.Text(word.clone())) } } }
+}
+
+impl sql.FromVal for Report.Kind {
+    fn from_val(v: sql.Val) -> Report.Kind fails { sql.Error } {
+        let got: str = sql.FromVal.from_val(v)?
+        for (word, k) in REPORT_KINDS { if word == got { return k } }
+        fail .Decode
+    }
+}

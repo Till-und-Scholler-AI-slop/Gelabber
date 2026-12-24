@@ -261,7 +261,7 @@ fn store(mut e: Edit, mut c: app.base.Core) {
         (try model.clean_pronouns(now.profile.pronouns)).err(), (try model.clean_text(now.profile.about, model.ABOUT_MOST)).err()
     ]
     for x in checks { if x is .Some(no) { blame(mut e, no, c) } }
-    for typed in [now.own.ground.clone(), now.own.accent.clone()] { if !typed.trim().is_empty() && hue(typed) is .None { blame(mut e, .Bad { field: .Colour, why: .Wrong }, c) } }
+    for typed in [now.own.ground.clone(), now.own.accent.clone()] { if !typed.trim().is_empty() && hue(typed) is .None { blame(mut e, .Bad { field: .Colour, why: .Letters }, c) } }
     if !e.wrong.is_empty() { return }
     if now.username != was.username {
         e.storing += 1
