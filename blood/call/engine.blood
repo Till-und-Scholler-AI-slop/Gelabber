@@ -33,30 +33,75 @@ pub enum Do {
 }
 
 /// What the person at the screen should notice.
-@derive(Copy, Eq, Show, std.Json)
+@derive(Eq, Show, std.Json)
 pub enum Event {
     Joined { seat: u16 }
-    /// Somebody came or changed; see `Engine.people`.
-    Changed { seat: u16 }
+    /// Somebody else came or changed.
+    Changed { person: media.wire.Person }
     Gone { seat: u16 }
+    /// Also with the own seat.
     Speaks { seat: u16, on: bool }
     Rights(model.Call.Rights)
     /// Another noise filter runs than before, or the one that was chosen cannot.
     Cleaning(Cleaning)
-    /// The connection broke, and the engine tries to get it back.
+    /// The microphone is open and gives no sound at all, so that nobody hears this person.
+    Unheard { on: bool }
+    /// The own pictures are coded in another way than before.
+    Coded(Coded)
+    /// The connection broke, and the engine tries to get it back. `Joined` says that it is there.
     Broken
-    /// Over. With `Ticket` and `Lost` a new ticket opens a new call.
+    /// The seat is gone, because the server started anew or the network was away for too long. The
+    /// main server has a new ticket for `Engine.renew`. It is said again until that comes.
+    NeedsTicket
+    /// `Joined` came after the program itself stood still, as on a phone that was put away.
+    Returned
+    /// Over.
     Ended { why: model.Call.Why }
 }
 
 priv const TICK: i64 = 50 * MS
 /// Without a tick for this long, the program stood still.
 priv const STANDSTILL: i64 = 100 * MS
+/// A connection that takes longer to come, or is silent for longer, counts as broken.
+priv const ANSWERS_WITHIN: i64 = 10_000 * MS
+/// How often both sides say that they are there.
+priv const HERE_EVERY: i64 = 4_000 * MS
+priv const WAIT_FIRST: i64 = 250 * MS
+priv const WAIT_MOST: i64 = 4_000 * MS
+/// Tries to join before the person hears that it does not work: about 16 s.
+priv const TRIES_MOST: u64 = 7
+/// How long a call that was there is tried again.
+priv const AWAY_MOST: i64 = 180_000 * MS
+/// The server keeps a seat for 5 s without its client. After that it takes a new ticket.
+priv const SEAT_LASTS: i64 = 6_000 * MS
+/// After a standstill this long the connections may be gone without a sign of it.
+priv const PAUSE: i64 = 3_000 * MS
+/// They get this long to prove otherwise.
+priv const PROOF_WITHIN: i64 = 2_000 * MS
+/// A connection that turns out to be gone this soon after a pause is the doing of the pause.
+priv const PAUSE_SHOWS: i64 = 30_000 * MS
+
 @derive(Copy, Eq)
-priv enum Link { Off, Opening, Up, Waits(i64) }
+priv enum Link { Off, Opening(i64), Up, Waits(i64) }
 
 /// One connection as the engine sees it.
-priv struct Path { link: Link = .Off, sent: u32 = 0, ordered: media.wire.InOrder, tries: u64 = 0 }
+priv struct Path {
+    link: Link = .Off
+    sent: u32 = 0
+    ordered: media.wire.InOrder
+    tries: u64 = 0
+    /// When something came last, and when this side spoke last.
+    heard: i64 = 0
+    spoke: i64 = 0
+    /// Nothing but an answer by then keeps the connection.
+    proof_by: Option<i64> = .None
+}
+
+/// Twice as long each time, and a fifth more or less, so that not everybody comes back at once.
+priv fn waits(tries: u64, now_us: i64) -> i64 {
+    let base = std.num.min(WAIT_FIRST << std.num.min(tries, 10).to_i64(), WAIT_MOST)
+    base * (800 + std.i64.rem_floor(now_us / MS + tries.to_i64() * 151, 401)) / 1_000
+}
 
 pub linear struct Engine {
     priv ticket: str
@@ -65,6 +110,16 @@ pub linear struct Engine {
     priv seat: u16
     priv rights: model.Call.Rights
     priv ended: bool
+    /// Since when a call that was there is away.
+    priv away_since: Option<i64>
+    /// Whether a new ticket was asked for, and when to ask for one next.
+    priv asked: bool
+    priv ask_at: i64
+    /// The next `Welcome` is for another seat than the last.
+    priv renewed: bool
+    /// Until when a broken connection is the doing of a pause, and whether one was.
+    priv paused_until: i64
+    priv interrupted: bool
     priv people: Vec<media.wire.Person>
     priv mic: Mic
     priv live_sound: Sender
@@ -83,12 +138,18 @@ pub linear struct Engine {
     /// Sounds of the program itself that wait to be played.
     priv chime: Vec<f32>
     priv chimed: u64
+    priv tape: Tape
     priv mixer: dsp.Mixer
     priv out_delay: i64
     priv tiles: Vec<Tile>
     priv camera: Option<Sharing>
     priv live: Option<Sharing>
     priv layers: Vec<Layer>
+    priv look: model.Picture.Settings
+    priv gear: Gear
+    /// Ways to code that did not work.
+    priv failed: Vec<Coder>
+    priv coded: Coded
     priv uplink: Uplink
     priv next_tick: i64
     /// What arrives before this may have waited here and not on the way.
@@ -102,10 +163,10 @@ pub fn Engine.open(ticket: str, now_us: i64) -> Engine needs { opus.Native } fai
     errdefer mic.close()
     let live_sound = Sender.open(Sort { music: true, channels: 2 }, LIVE_BITS)?
     Engine {
-        ticket: ticket.clone(), main: Path { link: .Opening, ordered: media.wire.InOrder.new() }, sound: Path { link: .Opening, ordered: media.wire.InOrder.new() }
-        seat: 0, rights: model.Call.Rights { hear: false, speak: false, camera: false, live: false }, ended: false, people: [], mic: move mic
-        live_sound: move live_sound, cleaning: Cleaning {}, muted: false, deafened: false, repeats: false, ears: Vec.new_linear<Ear>(), gains: Map.new(), live_gains: Map.new(), settings: model.Voice.Settings {}, ducker: dsp.Ducker.new(), places: Map.new(), chime: [], chimed: 0, mixer: dsp.Mixer.new()
-        out_delay: 0, tiles: [], camera: .None, live: .None, layers: layers(), uplink: Uplink.new(), next_tick: now_us + TICK, stood_until: 0
+        ticket: ticket.clone(), main: Path { link: .Opening(now_us), ordered: media.wire.InOrder.new() }, sound: Path { link: .Opening(now_us), ordered: media.wire.InOrder.new() }
+        seat: 0, rights: model.Call.Rights { hear: false, speak: false, camera: false, live: false }, ended: false, away_since: .None, asked: false, ask_at: 0, renewed: false, paused_until: 0, interrupted: false, people: [], mic: move mic
+        live_sound: move live_sound, cleaning: Cleaning {}, muted: false, deafened: false, repeats: false, ears: Vec.new_linear<Ear>(), gains: Map.new(), live_gains: Map.new(), settings: model.Voice.Settings {}, ducker: dsp.Ducker.new(), places: Map.new(), chime: [], chimed: 0, tape: Tape {}, mixer: dsp.Mixer.new()
+        out_delay: 0, tiles: [], camera: .None, live: .None, layers: layers(), look: model.Picture.Settings {}, gear: Gear {}, failed: [], coded: Coded {}, uplink: Uplink.new(), next_tick: now_us + TICK, stood_until: 0
         todo: [.Connect { lane: .Main }, .Connect { lane: .Sound }]
     }
 }
@@ -166,11 +227,33 @@ pub fn Engine.tune(mut e: Engine, settings: model.Voice.Settings) {
     e.arrange()
 }
 
+/// Follows the picture settings of this device.
+pub fn Engine.look(mut e: Engine, look: model.Picture.Settings) {
+    if look.software != e.look.software || look.codec != e.look.codec { e.failed.clear() }
+    e.look = look.tidy()
+    e.arrange()
+}
+
+/// What this device can do with pictures. Until the host says it, no picture leaves.
+pub fn Engine.gear(mut e: Engine, move gear: Gear) {
+    e.gear = move gear
+    e.failed.clear()
+    e.say(.Shows { codecs: e.gear.shows.clone() })
+    e.arrange()
+}
+
+/// How the own pictures are coded.
+pub fn Engine.coded(e: Engine) -> Coded { e.coded }
+
 /// The key of push-to-talk went down or up. It counts only while `Settings.by_key` is on.
 pub fn Engine.talk(mut e: Engine, down: bool, now_us: i64) { e.mic.talk(down, now_us) }
 
-/// Most bits per second that the channel allows a microphone.
-pub fn Engine.voice_most(mut e: Engine, bits: u32) { e.mic.most = std.num.clamp(bits, 16_000, 510_000).to_i32() }
+/// What the channel allows a microphone, and whether it may be open without a key.
+fn Engine.follow(mut e: Engine, r: model.Call.Rights) {
+    e.mic.most = std.num.clamp(r.voice_most, 16_000, 510_000).to_i32()
+    e.mic.key_only = !r.open_mic
+    e.mic.tune(e.settings)
+}
 
 /// The host fetched a model it was asked for with `Do.Load`, or could not.
 pub fn Engine.loaded(mut e: Engine, model: Model, move bytes: Option<Vec<u8>>, now_us: i64) {
@@ -205,6 +288,14 @@ pub fn Engine.volume(mut e: Engine, user: model.Id<model.User>, gain: f32) { e.g
 /// The same for the sound of a person's Lives.
 pub fn Engine.live_volume(mut e: Engine, user: model.Id<model.User>, gain: f32) { e.live_gains.insert(user.n, std.num.clamp(gain, 0.0, 4.0)) }
 
+/// Everything that was set for single people, in place of what was set before.
+pub fn Engine.volumes(mut e: Engine, voices: Vec<(i64, f32)>, lives: Vec<(i64, f32)>) {
+    e.gains.clear()
+    e.live_gains.clear()
+    for v in voices { e.volume(model.Id<model.User> { n: v.0 }, v.1) }
+    for v in lives { e.live_volume(model.Id<model.User> { n: v.0 }, v.1) }
+}
+
 /// Where the people are on the screen, from -1 at the left to 1. Whoever is missing is in the middle.
 pub fn Engine.place(mut e: Engine, places: Vec<(u16, f32)>) {
     e.places.clear()
@@ -217,6 +308,12 @@ pub fn Engine.chime(mut e: Engine, move pcm: Vec<f32>) {
     e.chime = move pcm
     e.chimed = 0
 }
+
+/// Whether `play` still has to be called for a sound of the program.
+pub fn Engine.chimes(e: Engine) -> bool { e.chimed < e.chime.len() }
+
+/// What the microphone gave in the last 10 ms, before and after everything that works on it.
+pub fn Engine.gauge(e: Engine) -> Gauge { e.mic.gauge }
 
 /// How long the system takes from `play` until it sounds.
 pub fn Engine.speaker_delay(mut e: Engine, us: i64) { e.out_delay = std.num.clamp(us, 0, 500 * MS) }
@@ -271,10 +368,10 @@ fn Engine.finish(mut e: Engine, why: model.Call.Why) {
 }
 
 /// The connection for `lane` is there.
-pub fn Engine.up(mut e: Engine, lane: media.wire.Lane) {
+pub fn Engine.up(mut e: Engine, lane: media.wire.Lane, now_us: i64) {
     if e.ended { return }
     let hello = media.wire.write_control(0, media.wire.ToServer.Hello { version: media.wire.VERSION, ticket: e.ticket.clone(), lane })
-    let path = Path { link: .Up, sent: 1, ordered: media.wire.InOrder.new() }
+    let path = Path { link: .Up, sent: 1, ordered: media.wire.InOrder.new(), tries: if lane is .Main { e.main.tries } else { e.sound.tries }, heard: now_us, spoke: now_us }
     if lane is .Main { e.main = move path } else { e.sound = move path }
     e.todo.push(.Send { lane, sure: true, object: move hello })
 }
@@ -283,15 +380,102 @@ pub fn Engine.up(mut e: Engine, lane: media.wire.Lane) {
 pub fn Engine.down(mut e: Engine, lane: media.wire.Lane, now_us: i64) {
     if e.ended { return }
     let tries = if lane is .Main { e.main.tries } else { e.sound.tries }
-    let wait = Link.Waits(now_us + 200 * MS * (1u64 << std.num.min(tries, 5)).to_i64())
-    if lane is .Main {
-        if e.seat != 0 && e.main.link is .Up { e.todo.push(.Tell(.Broken)) }
-        e.main.link = wait
-        e.main.tries = tries + 1
-        for t in mut e.tiles { t.restart() }
-    } else {
+    let wait = Link.Waits(now_us + waits(tries, now_us))
+    if !(lane is .Main) {
         e.sound.link = wait
         e.sound.tries = tries + 1
+        return
+    }
+    e.main.link = wait
+    e.main.tries = tries + 1
+    for t in mut e.tiles { t.restart() }
+    if e.seat == 0 {
+        if e.away_since is .None && e.main.tries >= TRIES_MOST { e.finish(.Lost) }
+        return
+    }
+    e.goes_away(now_us)
+}
+
+/// The call that was there is away.
+fn Engine.goes_away(mut e: Engine, now_us: i64) {
+    if e.away_since.is_some() { return }
+    e.away_since = .Some(now_us)
+    e.asked = false
+    e.ask_at = now_us + SEAT_LASTS
+    e.interrupted = now_us < e.paused_until
+    e.todo.push(.Tell(.Broken))
+}
+
+/// Goes on with a new ticket: another seat in the same room, with the camera, the Live and all
+/// settings as they are.
+pub fn Engine.renew(mut e: Engine, ticket: str, now_us: i64) {
+    // Two answers to a question that was repeated: the first one was enough.
+    if e.ended || e.away_since is .None { return }
+    e.ticket = ticket.clone()
+    e.renewed = true
+    e.ask_at = now_us + ANSWERS_WITHIN
+    e.seat = 0
+    for lane in [media.wire.Lane.Main, .Sound] { e.open_again(lane, now_us) }
+    e.main.tries = 0
+    e.sound.tries = 0
+}
+
+fn Engine.open_again(mut e: Engine, lane: media.wire.Lane, now_us: i64) {
+    e.todo.push(.Disconnect { lane })
+    e.todo.push(.Connect { lane })
+    if lane is .Main { e.main.link = .Opening(now_us) } else { e.sound.link = .Opening(now_us) }
+}
+
+/// Looks after one connection.
+fn Engine.watch_over(mut e: Engine, lane: media.wire.Lane, now_us: i64) {
+    let main = lane is .Main
+    match if main { e.main.link } else { e.sound.link } {
+        .Waits(at) => if now_us >= at {
+            e.todo.push(.Connect { lane })
+            if main { e.main.link = .Opening(now_us) } else { e.sound.link = .Opening(now_us) }
+        }
+        .Opening(since) => if now_us >= since + ANSWERS_WITHIN { e.give_up(lane, now_us) }
+        .Up => {
+            let heard = if main { e.main.heard } else { e.sound.heard }
+            let proof = if main { e.main.proof_by } else { e.sound.proof_by }
+            if now_us >= heard + ANSWERS_WITHIN || proof is .Some(by) && now_us >= by {
+                e.give_up(lane, now_us)
+            } else if now_us >= (if main { e.main.spoke } else { e.sound.spoke }) + HERE_EVERY { e.greet(lane, now_us) }
+        }
+        .Off => ()
+    }
+}
+
+fn Engine.give_up(mut e: Engine, lane: media.wire.Lane, now_us: i64) {
+    e.todo.push(.Disconnect { lane })
+    e.down(lane, now_us)
+}
+
+fn Engine.greet(mut e: Engine, lane: media.wire.Lane, now_us: i64) {
+    let seq = if lane is .Main { e.main.sent } else { e.sound.sent }
+    if lane is .Main {
+        e.main.sent += 1
+        e.main.spoke = now_us
+    } else {
+        e.sound.sent += 1
+        e.sound.spoke = now_us
+    }
+    e.todo.push(.Send { lane, sure: true, object: media.wire.write_control(seq, media.wire.ToServer.Here) })
+}
+
+/// The program stood still. Whether the connections survived that shows at once.
+fn Engine.wakes(mut e: Engine, now_us: i64) {
+    e.paused_until = now_us + PAUSE_SHOWS
+    for lane in [media.wire.Lane.Main, .Sound] {
+        if (if lane is .Main { e.main.link } else { e.sound.link }) != .Up { continue }
+        e.greet(lane, now_us)
+        if lane is .Main {
+            e.main.heard = now_us
+            e.main.proof_by = .Some(now_us + PROOF_WITHIN)
+        } else {
+            e.sound.heard = now_us
+            e.sound.proof_by = .Some(now_us + PROOF_WITHIN)
+        }
     }
 }
 
@@ -314,6 +498,13 @@ pub fn Engine.receive(mut e: Engine, lane: media.wire.Lane, move object: std.byt
     if now_us > e.next_tick + STANDSTILL { e.stood_until = now_us + STANDSTILL }
     let .Some(h) = media.wire.Header.read(object.view_of()) else { return }
     if e.ended { return }
+    if lane is .Main {
+        e.main.heard = now_us
+        e.main.proof_by = .None
+    } else {
+        e.sound.heard = now_us
+        e.sound.proof_by = .None
+    }
     match h.kind {
         .Sound => e.hears(h, object.view_of(), now_us)?
         .Picture => {
@@ -335,7 +526,10 @@ pub fn Engine.receive(mut e: Engine, lane: media.wire.Lane, move object: std.byt
 
 fn Engine.told(mut e: Engine, m: media.wire.ToClient, now_us: i64) needs { opus.Native } {
     match m {
-        .Welcome { seat, rights, people } => e.welcome(seat, rights, people)
+        .Welcome { seat, rights, people } => {
+            e.follow(rights)
+            e.welcome(seat, rights, people)
+        }
         .Person(p) => e.meets(p)
         .Gone { seat } => e.misses(seat)
         .Speaks { seat, on } => {
@@ -344,6 +538,7 @@ fn Engine.told(mut e: Engine, m: media.wire.ToClient, now_us: i64) needs { opus.
         }
         .Rights(r) => {
             e.rights = r
+            e.follow(r)
             // The server has ended what is not allowed any more.
             if !r.camera { e.camera = .None }
             if !r.live { e.live = .None }
@@ -356,27 +551,53 @@ fn Engine.told(mut e: Engine, m: media.wire.ToClient, now_us: i64) needs { opus.
             } else if e.live is .Some(s) { e.live = .Some(Sharing { small, large, ..s }) }
             e.arrange()
         }
-        .Repeat { on } => e.repeats = on
-        .Bye { why } => e.finish(why)
+        .Repeat { on } => {
+            e.repeats = on
+            e.mic.narrow = on
+        }
+        .Here => ()
+        .Bye { why } => if (e.seat != 0 || e.away_since.is_some()) && why is .Ticket | .Lost | .Closing { e.loses_seat(now_us) } else { e.finish(why) }
     }
-    let _ = now_us
+}
+
+/// The server knows the seat no more.
+fn Engine.loses_seat(mut e: Engine, now_us: i64) {
+    for lane in [media.wire.Lane.Main, .Sound] { e.todo.push(.Disconnect { lane }) }
+    e.main.link = .Off
+    e.sound.link = .Off
+    e.goes_away(now_us)
+    e.seat = 0
+    // A server that refuses new tickets too is not asked for more of them at once.
+    if e.renewed { e.ask_at = now_us + WAIT_MOST } else if !e.asked { e.ask_ticket(now_us) }
+}
+
+fn Engine.ask_ticket(mut e: Engine, now_us: i64) {
+    e.asked = true
+    e.ask_at = now_us + WAIT_MOST
+    e.todo.push(.Tell(.NeedsTicket))
 }
 
 fn Engine.welcome(mut e: Engine, seat: u16, rights: model.Call.Rights, people: Vec<media.wire.Person>) needs { opus.Native } {
     let old = [p.seat for p in e.people]
-    for s in old { if !(people.any { p => p.seat == s }) { e.misses(s) } }
+    // Under a new seat the numbers of the others are new, too.
+    for s in old { if e.renewed || !(people.any { p => p.seat == s }) { e.misses(s) } }
+    e.renewed = false
+    e.away_since = .None
     e.seat = seat
     e.rights = rights
     e.main.tries = 0
     // Nobody looks at anything until the server says so again.
     if e.camera is .Some(s) { e.camera = .Some(Sharing { small: false, large: false, ..s }) }
     if e.live is .Some(s) { e.live = .Some(Sharing { small: false, large: false, ..s }) }
+    e.uplink.again()
     e.arrange()
-    e.uplink = Uplink.new()
+    e.say(.Shows { codecs: e.gear.shows.clone() })
     e.say(.Set { muted: e.muted, deafened: e.deafened })
     if e.camera is .Some(s) { e.say(.Share { source: .Camera, offer: .Some(s.offer) }) }
     if e.live is .Some(s) { e.say(.Share { source: .Live, offer: .Some(s.offer) }) }
     e.todo.push(.Tell(.Joined { seat }))
+    if e.interrupted { e.todo.push(.Tell(.Returned)) }
+    e.interrupted = false
     for p in people { e.meets(p) }
     for i in 0..e.tiles.len() { e.say(.Want { seat: e.tiles[i].seat, source: e.tiles[i].source, size: e.tiles[i].size }) }
 }
@@ -391,7 +612,8 @@ fn Engine.meets(mut e: Engine, p: media.wire.Person) needs { opus.Native } {
     if !known { e.people.push(p.clone()) }
     if p.camera is .None { e.blank(p.seat, .Camera) }
     if p.live is .None { e.blank(p.seat, .Live) }
-    e.todo.push(.Tell(.Changed { seat: p.seat }))
+    e.arrange()
+    e.todo.push(.Tell(.Changed { person: p.clone() }))
 }
 
 fn Engine.misses(mut e: Engine, seat: u16) needs { opus.Native } {
@@ -399,6 +621,7 @@ fn Engine.misses(mut e: Engine, seat: u16) needs { opus.Native } {
     e.blank(seat, .Live)
     e.drop_ear(seat, .Voice)
     e.people.retain() { p => p.seat != seat }
+    e.arrange()
     e.todo.push(.Tell(.Gone { seat }))
 }
 
@@ -432,16 +655,18 @@ pub fn Engine.next_deadline(e: Engine) -> i64 { if e.ended { std.i64.MAX } else 
 
 pub fn Engine.on_time(mut e: Engine, now_us: i64) {
     if e.ended || now_us < e.next_tick { return }
+    if now_us > e.next_tick + PAUSE { e.wakes(now_us) }
     e.next_tick = now_us + TICK
     for m in e.mic.wants(now_us) { e.todo.push(.Load { model: m }) }
     e.say_cleaning()
-    if e.main.link is .Waits(at) && now_us >= at {
-        e.main.link = .Opening
-        e.todo.push(.Connect { lane: .Main })
-    }
-    if e.sound.link is .Waits(at) && now_us >= at {
-        e.sound.link = .Opening
-        e.todo.push(.Connect { lane: .Sound })
+    e.watch_over(.Main, now_us)
+    e.watch_over(.Sound, now_us)
+    if e.away_since is .Some(since) {
+        if now_us >= since + AWAY_MOST {
+            e.finish(.Lost)
+            return
+        }
+        if now_us >= e.ask_at { e.ask_ticket(now_us) }
     }
     if e.seat == 0 || !(e.main.link is .Up) { return }
     for i in 0..e.ears.len() {
@@ -457,6 +682,6 @@ pub fn Engine.on_time(mut e: Engine, now_us: i64) {
         e.todo.push(.Forget { slot })
         e.todo.push(.Key { slot })
     }
-    e.uplink.look(worth_of(e.camera, e.live), now_us)
+    e.uplink.look(worth_of(e.camera, e.live, e.thrift()), now_us)
     e.arrange()
 }

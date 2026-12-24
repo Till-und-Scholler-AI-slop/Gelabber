@@ -35,6 +35,7 @@ priv fn handle(mut w: srv.live.World, who: srv.live.Actor, move cmd: model.Comma
         .Join(c) => srv.servers.handle_join(mut w, who, move c)?
         .Find(c) => srv.servers.handle_found(mut w, who, move c)?
         .Message(c) => srv.messages.handle(mut w, who, move c)?
+        .Call(c) => srv.calls.handle(mut w, who, move c)?
         .Role(c) => srv.roles.handle(mut w, who, move c)?
         .Member(c) => srv.moderation.handle(mut w, who, move c)?
         .Safety(c) => srv.moderation.handle_safety(mut w, who, move c)?
@@ -60,6 +61,7 @@ priv fn start(mut w: srv.live.World, who: srv.live.Actor) -> model.Start needs {
         joins: srv.servers.start_joins(w, who)?
         accounts: srv.accounts.start(w, who)
         servers: srv.servers.start(w, who)?
+        calls: srv.calls.start(w, who)
         notify: srv.notify.start(w, who)?
         contact: srv.contact.start(w, who)?
         operator: srv.operator.start(w, who)?
@@ -100,4 +102,9 @@ priv fn tick(mut w: srv.live.World) needs { sql.Db, std.sys.Clock, std.sys.Fs } 
     srv.messages.clear_graves()?
     srv.contact.tick(mut w)?
     srv.pages.load(mut w)
+}
+
+/// Once a second, for what has to happen at its time. It has to cost nothing while nothing is due.
+priv fn every_second(mut w: srv.live.World, now: i64) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    srv.calls.beat(mut w, now)?
 }

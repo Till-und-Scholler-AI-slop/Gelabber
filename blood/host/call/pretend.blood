@@ -1,0 +1,17 @@
+/// The machine of tests and of a window that somebody only wants to look at: a voice out of numbers,
+/// and no device of the real one.
+namespace host.call
+
+const BLOCK: u64 = 10_000_000
+
+/// Lets the time of the fake machine pass as fast as the real one, until `stop` closes.
+pub fn pretend(stop: std.sync.Channel<bool>) needs { media.host.World, std.sys.Clock } {
+    media.host.World.voice(.Speech { hz: 140.0, level: 0.25 })
+    let begin = std.sys.Clock.now()
+    let passed: u64 = 0
+    while std.sync.Channel.recv_timeout(stop, BLOCK) is .Err(.Timeout) {
+        let due = (std.sys.Clock.now() - begin) / BLOCK
+        media.host.World.pass_blocks(due - passed)
+        passed = due
+    }
+}

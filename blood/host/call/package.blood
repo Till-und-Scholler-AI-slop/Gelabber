@@ -1,0 +1,17 @@
+/// The call of the desktop program: a thread that holds the connections, the microphone and the
+/// loudspeaker, and carries out what `app.base.CallOrder` says.
+Package {
+    name: "host.call"
+    ffi: Ffi { symbols: [] }
+    deps: [
+        Dep { name: "app.base", caps: [.Clock] }
+        Dep { name: "host.net", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler], allow_ffi: true }
+        Dep { name: "model", caps: [.Clock] }
+        Dep { name: "media.wire", caps: [.Clock] }
+        Dep { name: "media.host" }
+        Dep { name: "media.client", allow_ffi: true, caps: [.Net, .Clock] }
+        Dep { name: "call", allow_ffi: true, caps: [.Clock] }
+        Dep { name: "opus", allow_ffi: true }
+        Dep { name: "quic", allow_ffi: true, caps: [.Net, .Clock] }
+    ]
+}

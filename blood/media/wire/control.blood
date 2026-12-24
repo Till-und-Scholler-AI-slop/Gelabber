@@ -31,8 +31,13 @@ pub enum ToServer {
     Share { source: Source, offer: Option<Offer> }
     /// The size a viewer needs for the tile it shows.
     Want { seat: u16, source: Source, size: Size }
+    /// What this device can show.
+    Shows { codecs: Vec<Codec> }
     /// How much of the voice of `seat` got lost on the whole way, in thousandths.
     Missing { seat: u16, permille: u64 }
+    /// Said every few seconds on each connection, and answered with the same, so that both sides
+    /// notice when the way between them is gone.
+    Here
     Leave
 }
 
@@ -46,6 +51,8 @@ pub struct Person {
     pub speaks: bool = false
     pub camera: Option<Offer> = .None
     pub live: Option<Offer> = .None
+    /// Empty until its client has said it.
+    pub shows: Vec<Codec> = []
 }
 
 @derive(Eq, Show, std.Json)
@@ -61,6 +68,7 @@ pub enum ToClient {
     Send { source: Source, small: bool, large: bool }
     /// Whether each packet of the client's voice should carry the one before it again.
     Repeat { on: bool }
+    Here
     /// The last word on a connection.
     Bye { why: model.Call.Why }
 }

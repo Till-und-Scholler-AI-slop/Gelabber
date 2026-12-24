@@ -9,10 +9,10 @@ struct Demo { play: app.play.Play, steps: str, patch: std.bytes.Bytes, fx: str =
 fn Demo.done(mut d: Demo) -> u32 {
     d.patch = std.mem.replace(mut d.play.patch, std.bytes.Bytes.new())
     d.patch.push_byte(view.OP_END)
-    // The fake has taken the file already.
+    // The fake has taken the file and the call already. The page must not open a second one.
     let fx = std.mem.replace(mut d.play.fake.done, [])
     // Nothing of it stays in the browser either, where the real client keeps its choices.
-    fx.retain { x => !(x is .Upload { .. } | .Save { .. }) }
+    fx.retain { x => !(x is .Upload { .. } | .Call(_) | .Save { .. }) }
     d.fx = std.json.encode<Vec<app.base.Fx>>(fx)
     d.patch.len().to_u32()
 }

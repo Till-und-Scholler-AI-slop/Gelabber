@@ -94,14 +94,22 @@ fn random() -> [u8; 32] needs { std.sys.Random } fails { http.FetchError } {
     out
 }
 
+/// The addresses behind the name of the server, only of version 4.
+pub fn find(at: Place) -> Vec<std.sys.SocketAddr> needs { Reach } fails { http.FetchError } {
+    let out: Vec<std.sys.SocketAddr> = []
+    for address in provide { http.DnsLookup } { http.HostLookup.resolve(at.host)? } {
+        if http.parse_ip(address) is .Some(.V4 { addr }) { out.push(std.sys.SocketAddr.v4(std.sys.Ipv4Addr.from_bits(addr), at.port)) }
+    }
+    out
+}
+
 fn open(at: Place, roots: tls.TrustStore, mut poller: std.sys.Poller, by: u64) -> http.Socket needs { Reach } fails { http.FetchError } {
-    let found = provide { http.DnsLookup } { http.HostLookup.resolve(at.host)? }
+    let found = find(at)?
     let seed = random()?
     defer std.mem.volatile_zero(mut seed)
     let last: http.FetchError = .NoAddress { host: at.host.clone() }
     for address in found {
-        let .Some(.V4 { addr }) = http.parse_ip(address) else { continue }
-        let got = try std.sys.Net.connect(std.sys.SocketAddr.v4(std.sys.Ipv4Addr.from_bits(addr), at.port), .Some(std.os.Timespec { sec: (DIAL_MS / 1000).to_i64(), nsec: 0 }))
+        let got = try std.sys.Net.connect(address, .Some(std.os.Timespec { sec: (DIAL_MS / 1000).to_i64(), nsec: 0 }))
         match move got {
             .Err(why) => last = .Network { err: why }
             .Ok(fd) => {

@@ -44,6 +44,8 @@ pub enum SoundMode {
 @derive(Copy)
 pub struct SoundConfig {
     pub mode: SoundMode = SoundMode.Voice
+    /// The microphone as it is, without the echo cancellation of `Voice`.
+    pub raw: bool = false
     /// `Device.id`, or 0 for the one the system prefers.
     pub microphone: u32 = 0
     pub speaker: u32 = 0
@@ -71,7 +73,11 @@ pub struct SoundStats {
 pub enum PixelFormat { Bgra, Nv12 }
 
 @derive(Copy, Eq, Show)
-pub enum VideoCodec { H264, Hevc, Av1 }
+pub enum VideoCodec { H264, Hevc, Av1, Vp9 }
+
+/// What the machine can do with a codec. Asking opens nothing.
+@derive(Copy, Eq, Show)
+pub struct VideoCan { pub shows: bool = false, pub codes: bool = false, pub codes_in_hardware: bool = false }
 
 @derive(Copy)
 pub struct VideoConfig {
@@ -81,6 +87,8 @@ pub struct VideoConfig {
     pub fps: u32 = 60
     pub bitrate: u32 = 8000000
     pub low_latency: bool = true
+    /// The processor does the work, not the hardware made for it.
+    pub software: bool = false
 }
 
 /// `len` 0: the encoder left the frame out to keep the bitrate.
@@ -137,6 +145,7 @@ pub shareable service Devices {
     fn frame_drop(frame: u32)
     fn frames_alive() -> u32
 
+    fn video_can(codec: VideoCodec) -> VideoCan
     fn encoder_open(c: VideoConfig) -> u32 fails { Trouble }
     fn encoder_push(encoder: u32, frame: u32, pts_us: i64, key: bool) fails { Trouble }
     /// Annex B into `out`, or `.None` on time-out.

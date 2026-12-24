@@ -62,6 +62,9 @@ pub struct Room {
     starter: Option<Starter> = .None
     /// A forum where every post begins with a picture or another file.
     gallery: bool = false
+    /// People at once in a voice channel. Zero is no limit.
+    most: i64 = 0
+    quality: Call.Quality = Call.Quality.Standard
 }
 
 /// What people confirm before they see a channel for the first time. Each one includes those before it.

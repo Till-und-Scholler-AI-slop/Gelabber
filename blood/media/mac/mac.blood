@@ -4,14 +4,14 @@ namespace media.mac
 @derive(Copy) @repr(C)
 priv struct RawDevice { id: u32, kind: u32, preferred: u32, reserved: u32, name: [u8; 112], key: [u8; 128] }
 @derive(Copy) @repr(C)
-priv struct RawSoundConfig { mode: u32, microphone: u32, speaker: u32, out_channels: u32, callback_frames: u32, ring_frames: u32 }
+priv struct RawSoundConfig { mode: u32, microphone: u32, speaker: u32, out_channels: u32, callback_frames: u32, ring_frames: u32, raw: u32 }
 @derive(Copy) @repr(C)
 priv struct RawSoundStats {
     callbacks: u64, played: u64, captured: u64, underrun: u64, overrun: u64, busiest_ns: u64
     device_rate: u32, device_frames: u32, latency_frames: u32, realtime: u32
 }
 @derive(Copy) @repr(C)
-priv struct RawVideoConfig { codec: u32, width: u32, height: u32, fps: u32, bitrate: u32, low_latency: u32 }
+priv struct RawVideoConfig { codec: u32, width: u32, height: u32, fps: u32, bitrate: u32, low_latency: u32, software: u32 }
 @derive(Copy) @repr(C)
 priv struct RawPacket { pts_us: i64, len: u32, key: u32, encode_us: u32, reserved: u32 }
 @derive(Copy) @repr(C)
@@ -43,6 +43,7 @@ pub shareable extern service Native {
     priv fn encoder_next(id: u32, mut out: [u8], mut p: RawPacket, timeout_ms: u32) -> i32 = "gab_encoder_next"
     priv fn encoder_bitrate(id: u32, bps: u32) -> i32 = "gab_encoder_bitrate"
     priv fn encoder_close(id: u32) -> i32 = "gab_encoder_close"
+    priv fn video_can(codec: u32) -> u32 = "gab_video_can"
     priv fn decoder_open(codec: u32, format: u32, mut error: i32) -> u32 = "gab_decoder_open"
     priv fn decoder_push(id: u32, data: [u8], pts_us: i64) -> i32 = "gab_decoder_push"
     priv fn decoder_next(id: u32, mut p: RawPicture, timeout_ms: u32) -> i32 = "gab_decoder_next"
@@ -88,7 +89,7 @@ priv fn opened(id: u32, code: i32, system: i32) -> u32 fails { media.host.Troubl
 }
 
 priv fn codec_tag(c: media.host.VideoCodec) -> u32 {
-    match c { .H264 => 0, .Hevc => 1, .Av1 => 2 }
+    match c { .H264 => 0, .Hevc => 1, .Av1 => 2, .Vp9 => 3 }
 }
 
 priv fn format_tag(f: media.host.PixelFormat) -> u32 {
@@ -128,6 +129,7 @@ pub layer Mac: media.host.Devices needs { Native } {
             out_channels: c.out_channels
             callback_frames: c.callback_frames
             ring_frames: c.ring_frames
+            raw: flag(c.raw)
         }
         let code: i32 = 0
         let system: i32 = 0
@@ -176,7 +178,7 @@ pub layer Mac: media.host.Devices needs { Native } {
     fn frames_alive() -> u32 { Native.frames_alive() }
 
     fn encoder_open(c: media.host.VideoConfig) -> u32 fails { media.host.Trouble } {
-        let raw = RawVideoConfig { codec: codec_tag(c.codec), width: c.width, height: c.height, fps: c.fps, bitrate: c.bitrate, low_latency: flag(c.low_latency) }
+        let raw = RawVideoConfig { codec: codec_tag(c.codec), width: c.width, height: c.height, fps: c.fps, bitrate: c.bitrate, low_latency: flag(c.low_latency), software: flag(c.software) }
         let code: i32 = 0
         let system: i32 = 0
         let id = Native.encoder_open(mut raw, mut code, mut system)
@@ -192,6 +194,10 @@ pub layer Mac: media.host.Devices needs { Native } {
     }
     fn encoder_bitrate(encoder: u32, bits_per_second: u32) fails { media.host.Trouble } { ok(Native.encoder_bitrate(encoder, bits_per_second))? }
     fn encoder_close(encoder: u32) { let _ = Native.encoder_close(encoder) }
+    fn video_can(codec: media.host.VideoCodec) -> media.host.VideoCan {
+        let bits = Native.video_can(codec_tag(codec))
+        media.host.VideoCan { shows: bits & 1 != 0, codes: bits & 2 != 0, codes_in_hardware: bits & 4 != 0 }
+    }
     fn decoder_open(codec: media.host.VideoCodec, format: media.host.PixelFormat) -> u32 fails { media.host.Trouble } {
         let code: i32 = 0
         let id = Native.decoder_open(codec_tag(codec), format_tag(format), mut code)

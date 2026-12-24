@@ -1,0 +1,460 @@
+/// Runs the network that finds a person, on one thread. It knows the operators of that model and no
+/// others. Pictures are rows, columns, channels, as TFLite keeps them.
+namespace veil
+
+/// The numbers of one output block, and the pixels that are computed at a time.
+const LANES: u64 = 8
+const TILE: u64 = 4
+
+@derive(Copy, Eq, Show)
+struct Shape { rows: u64, columns: u64, channels: u64 }
+fn Shape.size(s: Shape) -> u64 { s.rows * s.columns * s.channels }
+
+/// One step of the network.
+struct Step {
+    kind: Kind
+    /// The places of what it reads and writes in `Network.slots`.
+    first: u64
+    second: u64
+    output: u64
+    from: Shape
+    to: Shape
+    /// For `.Conv` and `.Grow` in blocks of `LANES` outputs: `[block][input][lane]`. For `.Depthwise`
+    /// `[row][column][channel]`.
+    weights: Vec<f32> = []
+    bias: Vec<f32> = []
+    /// Numbers that go into one output pixel, and come out.
+    inputs: u64 = 0
+    outputs: u64 = 0
+    /// The window, and how far it starts above and left of the picture.
+    high: u64 = 1
+    wide: u64 = 1
+    window: Window = Window {}
+    above: u64 = 0
+    left: u64 = 0
+    align_corners: bool = false
+    half_pixels: bool = false
+}
+
+struct Network {
+    steps: Vec<Step>
+    /// Pictures between the steps. One that is read no more is used again.
+    slots: Vec<Vec<f32>>
+    /// The windows of one row, one after the other.
+    windows: Vec<f32>
+    input: u64
+    output: u64
+    seen: Shape
+    said: Shape
+}
+
+fn broken(why: str) -> Broken { Broken { why: why.clone() } }
+
+// ---- from the file to the steps ----
+
+fn shape_of(g: Graph, tensor: u64) -> Shape fails { Broken } {
+    if tensor >= g.tensors.len() { fail broken("a missing tensor") }
+    let s = g.tensors[tensor].shape.view_of()
+    if s.len() != 4 || s[0] != 1 || s[1] == 0 || s[2] == 0 || s[3] == 0 { fail broken("not a picture") }
+    if s[1] > 4096 || s[2] > 4096 || s[3] > 4096 { fail broken("a picture that is too large") }
+    Shape { rows: s[1], columns: s[2], channels: s[3] }
+}
+
+/// `weights` is `[output][input]`.
+fn pack(weights: [f32], inputs: u64, outputs: u64) -> Vec<f32> {
+    let blocks = (outputs + LANES - 1) / LANES
+    let out: Vec<f32> = Vec.filled(blocks * inputs * LANES, 0.0)
+    for o in 0..outputs { for i in 0..inputs { out[(o / LANES * inputs + i) * LANES + o % LANES] = weights[o * inputs + i] } }
+    out
+}
+
+/// Pixels of a window that lie outside, of which the odd one goes to the end.
+fn outside(same: bool, before: u64, after: u64, stride: u64, kernel: u64) -> u64 fails { Broken } {
+    let covered = (after - 1) * stride + kernel
+    if covered <= before { return 0 }
+    if !same { fail broken("a window outside of the picture") }
+    (covered - before) / 2
+}
+
+fn Step.place(mut s: Step, high: u64, wide: u64) fails { Broken } {
+    s.high = high
+    s.wide = wide
+    s.above = outside(s.window.same, s.from.rows, s.to.rows, s.window.down, high)?
+    s.left = outside(s.window.same, s.from.columns, s.to.columns, s.window.across, wide)?
+}
+
+/// Takes the weights of a convolution from the file, and checks that they fit.
+fn Step.learn(mut s: Step, kernel: Tensor, bias: Tensor) fails { Broken } {
+    let wrong = "weights of another size"
+    if kernel.shape.len() != 4 { fail broken(wrong) }
+    let (a, high, wide, channels) = (kernel.shape[0], kernel.shape[1], kernel.shape[2], kernel.shape[3])
+    if channels != s.from.channels || kernel.values.len() != a * high * wide * channels || kernel.values.is_empty() { fail broken(wrong) }
+    match s.kind {
+        .Conv => {
+            if a != s.to.channels || bias.values.len() != a { fail broken(wrong) }
+            s.inputs = high * wide * channels
+            s.outputs = a
+            s.weights = pack(kernel.values.view_of(), s.inputs, a)
+            s.bias = Vec.filled((a + LANES - 1) / LANES * LANES, 0.0)
+            for i in 0..a { s.bias[i] = bias.values[i] }
+            s.place(high, wide)?
+        }
+        .Depthwise => {
+            if a != 1 || channels != s.to.channels || bias.values.len() != channels { fail broken(wrong) }
+            s.weights = kernel.values.clone()
+            s.bias = bias.values.clone()
+            s.place(high, wide)?
+        }
+        _ => {
+            // Each pixel becomes a square of one channel.
+            if a != 1 || high != wide || bias.values.len() != 1 || s.to != (Shape { rows: s.from.rows * high, columns: s.from.columns * high, channels: 1 }) { fail broken(wrong) }
+            s.high = high
+            s.inputs = channels
+            s.outputs = high * high
+            s.weights = pack(kernel.values.view_of(), channels, s.outputs)
+            s.bias = Vec.filled((s.outputs + LANES - 1) / LANES * LANES, bias.values[0])
+        }
+    }
+}
+
+/// Turns the graph into steps and gives every picture a slot.
+fn Network.new(g: Graph) -> Network fails { Broken } {
+    let count = g.tensors.len()
+    // Weights are stored as floats of 16 bits, and an operator unpacks them.
+    let stored = [i for i in 0..count]
+    let last: Vec<u64> = Vec.filled(count, 0)
+    for i in 0..g.operators.len() {
+        let o = g.operators[i]
+        if o.output >= count || o.inputs.is_empty() || o.inputs.any({ x => x >= count }) { fail broken("a missing tensor") }
+        for x in o.inputs { last[x] = i }
+        if o.kind is .Dequantize { stored[o.output] = o.inputs[0] }
+    }
+    let sizes: Vec<u64> = []
+    let free: Vec<u64> = []
+    let slot: Vec<Option<u64>> = Vec.filled(count, .None)
+    let steps: Vec<Step> = []
+    let seen = shape_of(g, g.input)?
+    let input = take_slot(mut sizes, mut free, seen.size())
+    slot[g.input] = .Some(input)
+    for i in 0..g.operators.len() {
+        let o = g.operators[i]
+        if o.kind is .Dequantize { continue }
+        let first = o.inputs[0]
+        let (from, to) = (shape_of(g, first)?, shape_of(g, o.output)?)
+        let s = Step { kind: o.kind, first: 0, second: 0, output: 0, from, to, window: o.window, align_corners: o.align_corners, half_pixels: o.half_pixels }
+        let second = first
+        let fits = match o.kind {
+            .Conv | .Depthwise | .Grow => {
+                if o.inputs.len() != 3 { fail broken("a convolution without its weights") }
+                s.learn(g.tensors[stored[o.inputs[1]]], g.tensors[stored[o.inputs[2]]])?
+                true
+            }
+            .Add | .Mul => {
+                if o.inputs.len() != 2 { fail broken("a missing input") }
+                second = o.inputs[1]
+                let other = shape_of(g, second)?
+                from == to && if o.kind is .Add { other == to } else { other == (Shape { rows: 1, columns: 1, channels: to.channels }) }
+            }
+            .Relu | .HardSwish | .Sigmoid => from == to
+            .Mean => to == (Shape { rows: 1, columns: 1, channels: from.channels })
+            .Resize => from.channels == to.channels
+            .Dequantize => false
+        }
+        if !fits { fail broken("pictures of different sizes") }
+        let .Some(a) = slot[first] else { fail broken("an input that nothing computes") }
+        let .Some(b) = slot[second] else { fail broken("an input that nothing computes") }
+        s.first = a
+        s.second = b
+        s.output = take_slot(mut sizes, mut free, to.size())
+        slot[o.output] = .Some(s.output)
+        steps.push(move s)
+        if last[first] == i && first != g.output { free.push(a) }
+        if second != first && last[second] == i && second != g.output { free.push(b) }
+    }
+    let .Some(output) = slot[g.output] else { fail broken("an output that nothing computes") }
+    Network { steps: move steps, slots: [Vec.filled(n, 0.0) for n in sizes], windows: [], input, output, seen, said: shape_of(g, g.output)? }
+}
+
+fn take_slot(mut sizes: Vec<u64>, mut free: Vec<u64>, size: u64) -> u64 {
+    let place = if (try free.pop()) is .Ok(p) { p } else {
+        sizes.push(0)
+        sizes.len() - 1
+    }
+    sizes[place] = std.num.max(sizes[place], size)
+    place
+}
+
+// ---- running it ----
+
+/// The picture in `slots[input]` goes through all steps. Its values are lost.
+fn Network.run(mut n: Network) {
+    for i in 0..n.steps.len() {
+        let output = std.mem.take(mut n.slots[n.steps[i].output])
+        n.steps[i].run(n.slots[n.steps[i].first].view_of(), n.slots[n.steps[i].second].view_of(), mut output.items.slice_mut(0, n.steps[i].to.size()), mut n.windows)
+        n.slots[n.steps[i].output] = move output
+    }
+}
+
+fn Step.run(s: Step, input: [f32], other: [f32], mut out: [f32], mut windows: Vec<f32>) {
+    let size = s.from.size()
+    match s.kind {
+        .Conv => if s.high == 1 && s.wide == 1 && s.window.down == 1 && s.window.across == 1 {
+            dense(s, input, 0, s.to.rows * s.to.columns, mut out, 0)
+        } else {
+            for row in 0..s.to.rows {
+                gather(s, input, row, mut windows)
+                dense(s, windows.view_of(), 0, s.to.columns, mut out, row * s.to.columns * s.outputs)
+            }
+        }
+        .Depthwise => depthwise(s, input, mut out)
+        .Grow => {
+            if windows.len() < s.from.columns * s.outputs { windows = Vec.filled(s.from.columns * s.outputs, 0.0) }
+            for row in 0..s.from.rows {
+                dense(s, input, row * s.from.columns * s.inputs, s.from.columns, mut windows.items.slice_mut(0, windows.len()), 0)
+                for column in 0..s.from.columns { for y in 0..s.high { for x in 0..s.high {
+                    out[(row * s.high + y) * s.to.columns + column * s.high + x] = windows[column * s.outputs + y * s.high + x]
+                } } }
+            }
+        }
+        .Add => each2(input, other, mut out, size, 0)
+        .Mul => scale(input, other, s.from.channels, mut out)
+        .Relu => {
+            let zero = std.simd.f32x4.splat(0.0)
+            let i: u64 = 0
+            while i + 4 <= size {
+                std.simd.f32x4.store_slice(std.simd.f32x4.max(std.simd.f32x4.load_slice(input, i), zero), mut out, i)
+                i += 4
+            }
+            while i < size {
+                out[i] = std.num.max(input[i], 0.0)
+                i += 1
+            }
+        }
+        .HardSwish => {
+            let (zero, three, six, sixth) = (std.simd.f32x4.splat(0.0), std.simd.f32x4.splat(3.0), std.simd.f32x4.splat(6.0), std.simd.f32x4.splat(1.0 / 6.0))
+            let i: u64 = 0
+            while i + 4 <= size {
+                let x = std.simd.f32x4.load_slice(input, i)
+                std.simd.f32x4.store_slice(x * std.simd.f32x4.min(std.simd.f32x4.max(x + three, zero), six) * sixth, mut out, i)
+                i += 4
+            }
+            while i < size {
+                out[i] = input[i] * std.num.clamp(input[i] + 3.0, 0.0, 6.0) / 6.0
+                i += 1
+            }
+        }
+        .Sigmoid => for i in 0..size { out[i] = 1.0 / (1.0 + std.f32.exp(0.0 - input[i])) }
+        .Mean => {
+            for c in 0..s.from.channels { out[c] = 0.0 }
+            for p in 0..s.from.rows * s.from.columns { for c in 0..s.from.channels { out[c] += input[p * s.from.channels + c] } }
+            for c in 0..s.from.channels { out[c] /= (s.from.rows * s.from.columns).to_f32() }
+        }
+        .Resize => resize(s, input, mut out)
+        .Dequantize => ()
+    }
+}
+
+fn each2(a: [f32], b: [f32], mut out: [f32], size: u64, from: u64) {
+    let i = from
+    while i + 4 <= size {
+        std.simd.f32x4.store_slice(std.simd.f32x4.load_slice(a, i) + std.simd.f32x4.load_slice(b, i), mut out, i)
+        i += 4
+    }
+    while i < size {
+        out[i] = a[i] + b[i]
+        i += 1
+    }
+}
+
+/// `by` is one number for each channel.
+fn scale(input: [f32], by: [f32], channels: u64, mut out: [f32]) {
+    let at: u64 = 0
+    while at < out.len() {
+        let c: u64 = 0
+        while c + 4 <= channels {
+            std.simd.f32x4.store_slice(std.simd.f32x4.load_slice(input, at + c) * std.simd.f32x4.load_slice(by, c), mut out, at + c)
+            c += 4
+        }
+        while c < channels {
+            out[at + c] = input[at + c] * by[c]
+            c += 1
+        }
+        at += channels
+    }
+}
+
+/// `pixels` times `s.inputs` numbers of `input` become as many times `s.outputs`.
+fn dense(s: Step, input: [f32], from: u64, pixels: u64, mut out: [f32], to: u64) {
+    let p: u64 = 0
+    while p + TILE <= pixels {
+        tile(s, input, from + p * s.inputs, mut out, to + p * s.outputs)
+        p += TILE
+    }
+    while p < pixels {
+        single(s, input, from + p * s.inputs, mut out, to + p * s.outputs)
+        p += 1
+    }
+}
+
+/// `a * b + c`, rounded twice. WebAssembly has no other way that is as fast.
+@inline(always)
+fn madd(a: simd<f32, 4>, b: simd<f32, 4>, c: simd<f32, 4>) -> simd<f32, 4> { a * b + c }
+
+/// The hot loop: four pixels and eight outputs at a time.
+fn tile(s: Step, input: [f32], from: u64, mut out: [f32], to: u64) {
+    let n = s.inputs
+    let w = s.weights.view_of()
+    let (x0, x1, x2, x3) = (input[from..from + n], input[from + n..from + 2 * n], input[from + 2 * n..from + 3 * n], input[from + 3 * n..from + 4 * n])
+    let block: u64 = 0
+    while block * LANES < s.outputs {
+        let (b0, b1) = (std.simd.f32x4.load_slice(s.bias, block * LANES), std.simd.f32x4.load_slice(s.bias, block * LANES + 4))
+        let (a0, a1, c0, c1, d0, d1, e0, e1) = (b0, b1, b0, b1, b0, b1, b0, b1)
+        let at = block * n * LANES
+        for i in 0..n {
+            let (w0, w1) = (std.simd.f32x4.load_slice(w, at + i * LANES), std.simd.f32x4.load_slice(w, at + i * LANES + 4))
+            let v0 = std.simd.f32x4.splat(x0[i])
+            a0 = madd(v0, w0, a0)
+            a1 = madd(v0, w1, a1)
+            let v1 = std.simd.f32x4.splat(x1[i])
+            c0 = madd(v1, w0, c0)
+            c1 = madd(v1, w1, c1)
+            let v2 = std.simd.f32x4.splat(x2[i])
+            d0 = madd(v2, w0, d0)
+            d1 = madd(v2, w1, d1)
+            let v3 = std.simd.f32x4.splat(x3[i])
+            e0 = madd(v3, w0, e0)
+            e1 = madd(v3, w1, e1)
+        }
+        let place = to + block * LANES
+        put(a0, a1, s.outputs, block, mut out, place)
+        put(c0, c1, s.outputs, block, mut out, place + s.outputs)
+        put(d0, d1, s.outputs, block, mut out, place + 2 * s.outputs)
+        put(e0, e1, s.outputs, block, mut out, place + 3 * s.outputs)
+        block += 1
+    }
+}
+
+fn single(s: Step, input: [f32], from: u64, mut out: [f32], to: u64) {
+    let w = s.weights.view_of()
+    let block: u64 = 0
+    while block * LANES < s.outputs {
+        let (a0, a1) = (std.simd.f32x4.load_slice(s.bias, block * LANES), std.simd.f32x4.load_slice(s.bias, block * LANES + 4))
+        let at = block * s.inputs * LANES
+        for i in 0..s.inputs {
+            let v = std.simd.f32x4.splat(input[from + i])
+            a0 = madd(v, std.simd.f32x4.load_slice(w, at + i * LANES), a0)
+            a1 = madd(v, std.simd.f32x4.load_slice(w, at + i * LANES + 4), a1)
+        }
+        put(a0, a1, s.outputs, block, mut out, to + block * LANES)
+        block += 1
+    }
+}
+
+/// Stores a block of outputs, of which the last may be narrower.
+@inline(always)
+fn put(a: simd<f32, 4>, b: simd<f32, 4>, outputs: u64, block: u64, mut out: [f32], at: u64) {
+    let left = outputs - block * LANES
+    if left >= LANES {
+        std.simd.f32x4.store_slice(a, mut out, at)
+        std.simd.f32x4.store_slice(b, mut out, at + 4)
+        return
+    }
+    let all: [f32; 8] = [0.0; 8]
+    std.simd.f32x4.store_slice(a, mut all, 0)
+    std.simd.f32x4.store_slice(b, mut all, 4)
+    for i in 0..left { out[at + i] = all[i] }
+}
+
+/// The windows of one output row, one after the other, with zeros outside of the picture.
+fn gather(s: Step, input: [f32], row: u64, mut windows: Vec<f32>) {
+    let line = s.wide * s.from.channels
+    let size = s.to.columns * s.high * line
+    if windows.len() != size { windows = Vec.filled(size, 0.0) } else { for i in 0..size { windows[i] = 0.0 } }
+    for column in 0..s.to.columns { for y in 0..s.high {
+        let from_row = row * s.window.down + y
+        if from_row < s.above || from_row - s.above >= s.from.rows { continue }
+        for x in 0..s.wide {
+            let at = column * s.window.across + x
+            if at < s.left || at - s.left >= s.from.columns { continue }
+            let from = ((from_row - s.above) * s.from.columns + at - s.left) * s.from.channels
+            let to = (column * s.high + y) * line + x * s.from.channels
+            for c in 0..s.from.channels { windows[to + c] = input[from + c] }
+        }
+    } }
+}
+
+/// One filter for each channel.
+fn depthwise(s: Step, input: [f32], mut out: [f32]) {
+    let channels = s.from.channels
+    let w = s.weights.view_of()
+    // Where the pixels of the window start in the picture, and their weights.
+    let taps: Vec<(u64, u64)> = Vec.with_capacity(s.high * s.wide)
+    for row in 0..s.to.rows { for column in 0..s.to.columns {
+        taps.clear()
+        for y in 0..s.high {
+            let line = row * s.window.down + y
+            if line < s.above || line - s.above >= s.from.rows { continue }
+            for x in 0..s.wide {
+                let at = column * s.window.across + x
+                if at < s.left || at - s.left >= s.from.columns { continue }
+                taps.push((((line - s.above) * s.from.columns + at - s.left) * channels, (y * s.wide + x) * channels))
+            }
+        }
+        let to = (row * s.to.columns + column) * channels
+        let c: u64 = 0
+        while c + 8 <= channels {
+            let (a, b) = (std.simd.f32x4.load_slice(s.bias, c), std.simd.f32x4.load_slice(s.bias, c + 4))
+            for t in taps {
+                a = madd(std.simd.f32x4.load_slice(input, t.0 + c), std.simd.f32x4.load_slice(w, t.1 + c), a)
+                b = madd(std.simd.f32x4.load_slice(input, t.0 + c + 4), std.simd.f32x4.load_slice(w, t.1 + c + 4), b)
+            }
+            std.simd.f32x4.store_slice(a, mut out, to + c)
+            std.simd.f32x4.store_slice(b, mut out, to + c + 4)
+            c += 8
+        }
+        while c < channels {
+            let sum = s.bias[c]
+            for t in taps { sum += input[t.0 + c] * w[t.1 + c] }
+            out[to + c] = sum
+            c += 1
+        }
+    } }
+}
+
+/// The two of `before` pixels that pixel `index` of `after` lies between, and how far from the first.
+fn between(s: Step, index: u64, before: u64, after: u64) -> (u64, u64, f32) {
+    let scale = if s.align_corners && after > 1 { (before - 1).to_f32() / (after - 1).to_f32() } else { before.to_f32() / after.to_f32() }
+    let at: f32 = if s.half_pixels { std.num.max((index.to_f32() + 0.5) * scale - 0.5, 0.0) } else { index.to_f32() * scale }
+    let first = std.num.min(at.to_u64(), before - 1)
+    (first, std.num.min(first + 1, before - 1), at - first.to_f32())
+}
+
+fn resize(s: Step, input: [f32], mut out: [f32]) {
+    let n = s.from.channels
+    let row = s.from.columns * n
+    let columns = [between(s, x, s.from.columns, s.to.columns) for x in 0..s.to.columns]
+    for y in 0..s.to.rows {
+        let (top, bottom, down) = between(s, y, s.from.rows, s.to.rows)
+        let by = std.simd.f32x4.splat(down)
+        for x in 0..s.to.columns {
+            let (left, right, across) = columns[x]
+            let over = std.simd.f32x4.splat(across)
+            let (a, b, c, d) = (top * row + left * n, top * row + right * n, bottom * row + left * n, bottom * row + right * n)
+            let to = (y * s.to.columns + x) * n
+            let i: u64 = 0
+            while i + 4 <= n {
+                let (p, q) = (std.simd.f32x4.load_slice(input, a + i), std.simd.f32x4.load_slice(input, c + i))
+                let upper = p + (std.simd.f32x4.load_slice(input, b + i) - p) * over
+                let lower = q + (std.simd.f32x4.load_slice(input, d + i) - q) * over
+                std.simd.f32x4.store_slice(upper + (lower - upper) * by, mut out, to + i)
+                i += 4
+            }
+            while i < n {
+                let upper = input[a + i] + (input[b + i] - input[a + i]) * across
+                let lower = input[c + i] + (input[d + i] - input[c + i]) * across
+                out[to + i] = upper + (lower - upper) * down
+                i += 1
+            }
+        }
+    }
+}

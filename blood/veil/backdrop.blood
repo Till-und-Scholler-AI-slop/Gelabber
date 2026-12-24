@@ -1,0 +1,56 @@
+/// The built-in backgrounds: calm gradients that are drawn here, so that there is no picture whose
+/// licence matters, and nothing to fetch.
+namespace veil
+
+@derive(Copy)
+struct Colour { r: f32, g: f32, b: f32 }
+
+/// A soft light on the gradient. `x` and `y` go from 0 to 1, `reach` counts in heights of the picture.
+@derive(Copy)
+struct Glow { x: f32, y: f32, reach: f32, colour: u32, strength: f32 }
+
+@derive(Copy)
+struct Scene { top: u32, middle: u32, bottom: u32, one: Glow, two: Glow }
+
+fn scene(b: model.Picture.Background) -> Scene {
+    match b {
+        .Dusk => Scene {
+            top: 0x1d2347, middle: 0x56437a, bottom: 0xb0708a
+            one: Glow { x: 0.22, y: 0.95, reach: 0.9, colour: 0xf0a98a, strength: 0.55 }, two: Glow { x: 0.85, y: 0.2, reach: 0.7, colour: 0x3a3f7a, strength: 0.5 }
+        }
+        .Sea => Scene {
+            top: 0x9fcfd8, middle: 0x4f9db0, bottom: 0x1c5670
+            one: Glow { x: 0.75, y: 0.05, reach: 0.8, colour: 0xe6f4ee, strength: 0.6 }, two: Glow { x: 0.15, y: 0.8, reach: 0.8, colour: 0x2f8291, strength: 0.5 }
+        }
+        .Forest => Scene {
+            top: 0x86a98a, middle: 0x4c7a5e, bottom: 0x22463a
+            one: Glow { x: 0.3, y: 0.1, reach: 0.8, colour: 0xd5dfae, strength: 0.5 }, two: Glow { x: 0.9, y: 0.75, reach: 0.7, colour: 0x2f6150, strength: 0.5 }
+        }
+        .Sand | .Blur | .Off => Scene {
+            top: 0xefe3d0, middle: 0xdcc5a6, bottom: 0xb5977a
+            one: Glow { x: 0.8, y: 0.15, reach: 0.8, colour: 0xfdf4e4, strength: 0.7 }, two: Glow { x: 0.1, y: 0.9, reach: 0.8, colour: 0xc9a98a, strength: 0.5 }
+        }
+    }
+}
+
+fn split(c: u32) -> Colour { Colour { r: (c >> 16 & 255).to_f32(), g: (c >> 8 & 255).to_f32(), b: (c & 255).to_f32() } }
+fn mix(a: Colour, b: Colour, share: f32) -> Colour { Colour { r: a.r + (b.r - a.r) * share, g: a.g + (b.g - a.g) * share, b: a.b + (b.b - a.b) * share } }
+fn smooth(t: f32) -> f32 { t * t * (3.0 - 2.0 * t) }
+
+/// Red, green and blue from 0 to 255 of the point `x`, `y`, both from 0 to 1. `aspect` is width by height.
+fn Scene.at(s: Scene, x: f32, y: f32, aspect: f32) -> Colour {
+    let c = if y < 0.5 { mix(split(s.top), split(s.middle), smooth(y * 2.0)) } else { mix(split(s.middle), split(s.bottom), smooth(y * 2.0 - 1.0)) }
+    s.two.over(s.one.over(c, x, y, aspect), x, y, aspect)
+}
+
+fn Glow.over(g: Glow, c: Colour, x: f32, y: f32, aspect: f32) -> Colour {
+    let (across, down) = ((x - g.x) * aspect, y - g.y)
+    let distance = std.f32.sqrt(across * across + down * down) / g.reach
+    mix(c, split(g.colour), smooth(std.num.clamp(1.0 - distance, 0.0, 1.0)) * g.strength)
+}
+
+/// The colour of a backdrop at a point, for the choice in the settings.
+pub fn sample(b: model.Picture.Background, x: f32, y: f32) -> u32 {
+    let c = scene(b).at(x, y, 16.0 / 9.0)
+    (c.r + 0.5).to_u32() << 16 | (c.g + 0.5).to_u32() << 8 | (c.b + 0.5).to_u32()
+}

@@ -43,7 +43,7 @@ blood/  workspace.blood   package.lock   blood-lint.json   tools/   docs/
   srv/NAME                    one subject on the server
   view  kit                   the vocabulary of screens and the building blocks of the look
   app/NAME                    one subject in the client; app/base is shared
-  sfu  call  dsp  opus        calls
+  sfu  call  dsp  veil  opus  calls
   sim                         server, clients and calls in one test
   host/NAME                   programs: gelabber (server), web, desk. Only here `main` opens anything
   third/NAME                  copies of Blood packages with our patches
@@ -401,6 +401,9 @@ the scenes `parts`, `parts-menu`, `parts-select`, `parts-ask` and `parts-card`.
   Teach `app/fake` your commands. Then add a scene to `app/play/scenes.blood` and look at it:
   `tools/web.sh demo && tools/build.sh tools.shot.main && tools/shot.sh /tmp/pictures my-scene`.
 - **Real browsers and programs:** `tools/web-test.sh` for a change in `host/web/site/dom.js`, `tools/live.sh` for both clients at the real server.
+- **Calls in tests** never open a device. A page needs `globalThis.gelabberSynthetic` before it loads (`host/web/test/site.mjs` and
+  `live.mjs` set it), the desktop program `GELABBER_SYNTHETIC=1`: a voice out of numbers speaks then. In `app/play` the fake is the
+  engine: `fake.sit`, `fake.speaks`, `fake.hold_calls`.
 
 **Colours, sizes and motion.** `app.settings` decides them (`State.put_on`), `Core.dress` holds them, and the hosts draw
 them. A look with `apart: true` and everything in it takes the colours that a theme can give the sidebars, and one with

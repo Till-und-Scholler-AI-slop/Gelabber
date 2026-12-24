@@ -48,6 +48,7 @@ pub enum Command {
     Join(Join.Command)
     Find(Found.Command)
     Message(Message.Command)
+    Call(Call.Command)
     Role(Role.Command)
     Member(Member.Command)
     Safety(Safety.Command)
@@ -70,6 +71,7 @@ pub enum Reply {
     Join(Join.Reply)
     Found(Found.Reply)
     Message(Message.Reply)
+    Call(Call.Reply)
     Role(Role.Reply)
     Member(Member.Reply)
     Safety(Safety.Reply)
@@ -89,6 +91,7 @@ pub enum Event {
     Server(Server.Event)
     Join(Join.Event)
     Message(Message.Event)
+    Call(Call.Event)
     Report(Report.Event)
     Notify(Notify.Event)
     Contact(Contact.Event)
@@ -107,6 +110,7 @@ pub struct Start {
     joins: Join.Start = Join.Start {}
     accounts: Account.Start
     servers: Server.Start
+    calls: Call.Start = Call.Start {}
     notify: Notify.Start = Notify.Start {}
     contact: Contact.Start = Contact.Start {}
     look: Look.Doc = Look.Doc {}
@@ -163,6 +167,7 @@ pub enum Field {
     Uses
     Reason
     End
+    Limit
     Setting(Setting)
     Theme
 }
