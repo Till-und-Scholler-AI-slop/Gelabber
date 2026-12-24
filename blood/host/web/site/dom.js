@@ -689,8 +689,8 @@ export async function start(root, wasm, { carry = {}, begin = {}, again = null, 
     dead = true
     console.error(error)
     const card = () => { if (globalThis.broken) broken(true, theCall.runs() && theCall.unguard); else location.reload() }
-    // A new client knows nothing of a call that runs. One that breaks at once would break again.
-    if (theCall.runs() || Date.now() - born < 5000) card(); else revive().catch(why => { console.error(why); card() })
+    // One that breaks at once would break again. A call goes on without its client, and the new one takes it over.
+    if (Date.now() - born < 5000) card(); else revive().catch(why => { console.error(why); card() })
   }
 
   const canvas = canvases({ root, act })
@@ -1287,6 +1287,7 @@ export async function start(root, wasm, { carry = {}, begin = {}, again = null, 
       fills: !!document.fullscreenEnabled,
       may: theNotices.may(),
       crashed,
+      in_call: theCall.runs(),
       ...begin,
     }))
     handle = x.app_begin(p, n)

@@ -3,7 +3,8 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { control, everywhere, focused, ORIGIN, scene, serve } from './site.mjs'
 
-const list = page => page.locator('[role=feed][aria-label=Nachrichten]')
+/** What is written in the open channel: messages, or a forum's posts. The members beside it are a list as well. */
+const list = page => page.locator('[role=feed]:is([aria-label=Nachrichten], [aria-label=Beiträge])')
 const place = page => list(page).evaluate(f => ({ top: f.scrollTop, end: f.scrollHeight - f.scrollTop - f.clientHeight, rows: f.childElementCount }))
 const other = (page, text) => page.evaluate(t => window.demo.write('app_other', t), text)
 

@@ -21,9 +21,19 @@ struct KeptCall {
     seat: Option<model.Id<model.Seat>> = .None
     muted: bool = false
     deafened: bool = false
+    /// The rest is only for a client that broke while its host kept the call.
+    held: bool = false
+    rights: model.Call.Rights = model.Call.Rights {}
+    camera: bool = false
+    live: bool = false
+    watched: Vec<KeptLive> = []
     /// The page was still there then. After a crash nobody can say more.
     at_ms: i64
 }
+
+/// A Live that played here.
+@derive(Copy, Eq, Show, std.Json)
+struct KeptLive { seat: u16, keep: media.wire.Keep }
 
 /// Writes down where we sit, so that the next page finds it.
 fn hold(mut s: State, mut c: app.base.Core) {
@@ -32,15 +42,28 @@ fn hold(mut s: State, mut c: app.base.Core) {
         s.kept = .None
         return
     }
-    let seat: Option<model.Id<model.Seat>> = if c.calls.here is .Some(h) { .Some(h.seat.id) } else { .None }
-    let now = KeptCall { user: c.me, room, seat, muted: c.calls.muted, deafened: c.calls.deafened, at_ms: c.now_ms }
+    let now = KeptCall { user: c.me, room, muted: c.calls.muted, deafened: c.calls.deafened, held: c.calls.held, at_ms: c.now_ms }
+    if c.calls.here is .Some(h) {
+        now.seat = .Some(h.seat.id)
+        now.rights = h.rights
+        now.camera = c.calls.pictures.camera.is_on()
+        now.live = c.calls.pictures.live.is_on()
+        now.watched = [KeptLive { seat: k.seat, keep: k.keep } for k in s.stage.lives if k.watched && k.gone_ms.is_none()]
+    }
     if s.kept is .Some(k) && c.now_ms < k.at_ms + KEPT_EVERY_MS && k == (KeptCall { at_ms: k.at_ms, ..now.clone() }) { return }
     c.save(KEPT, std.json.encode(now))
     s.kept = .Some(move now)
 }
 
-/// Goes back into the call that the page before this one was in, if that is not long ago.
+/// Goes back into the call that the client before this one was in, if that is not long ago.
 fn return_to_call(mut s: State, mut c: app.base.Core) {
+    let runs = std.mem.replace(mut c.calls.orphan, false)
+    find_back(runs, mut s, mut c)
+    // Nobody could hang up a call that no client knows of.
+    if runs && c.calls.place().is_none() { c.fx.push(.Call(.Leave)) }
+}
+
+fn find_back(runs: bool, mut s: State, mut c: app.base.Core) {
     let text = c.kept(KEPT) ?? ""
     if text.is_empty() || c.calls.place().is_some() { return }
     // Whatever comes of it, it counts once.
@@ -50,6 +73,10 @@ fn return_to_call(mut s: State, mut c: app.base.Core) {
     let .Some(room) = c.room_at(k.room) else { return }
     c.calls.muted = k.muted
     c.calls.deafened = k.deafened
+    if runs && k.seat is .Some(id) && (c.calls.sitting(c.me).any { x => x.seat.id == id && x.seat.room == k.room }) {
+        take_over(k, id, mut s, mut c)
+        return
+    }
     if (c.calls.sitting(c.me).any { x => k.seat != .Some(x.seat.id) }) {
         // The person was in there already, so this is all there is to ask.
         s.wish = .Some(Wish { room: k.room, when: .Runs, agreed: [.Warning, .Switch, .Blocked] })
@@ -59,6 +86,23 @@ fn return_to_call(mut s: State, mut c: app.base.Core) {
     c.note(.Asked)
     ask(k.room, k.seat, false, .Runs, mut c)
     c.offer(lang.calls.back_in(c.language, names(c, k.room).0), c.t(lang.calls.LEAVE), GET_OUT.clone())
+}
+
+/// Goes on with the call that the host has kept, in the same seat: nobody in it notices anything.
+fn take_over(k: KeptCall, id: model.Id<model.Seat>, mut s: State, mut c: app.base.Core) {
+    c.calls.here = .Some(app.base.Here { seat: model.Seat { id, room: k.room, user: k.user }, rights: k.rights })
+    c.calls.held = k.held
+    c.calls.pictures.camera.air = k.camera
+    c.calls.pictures.live.air = k.live
+    c.calls.pictures.watched = [x.seat for x in k.watched]
+    s.stage.kept = k.watched.clone()
+    s.stage.before = live_people(c, k.room)
+    s.barred = barred(c)
+    // Nobody came or switched anything on.
+    s.heard = .Some(seen(c, k.room, .None))
+    c.note(.Resumed)
+    c.fx.push(.Call(.Resume))
+    set(mut c)
 }
 
 /// What a button of our notices does.

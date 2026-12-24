@@ -86,7 +86,7 @@ test "MSG-063 an answer to a covered file does not tell its name" {
     }
 }
 
-test "MSG-002 the same key posts once, also when the text differs, and belongs to one room" {
+test "MSG-002 MSG-177 the same key posts once, also when the text differs, and belongs to one room" {
     provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
         let s = stage()?
         let rafi = s.rafi.clone()

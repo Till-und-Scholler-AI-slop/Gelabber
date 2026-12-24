@@ -479,7 +479,7 @@ have in this form.
 | `out.link` | What a mail link or another device opens: confirm the address, forgot and reset the password, approve a new device (its client, system and place) | the one button the link is for | link used or too old: says so and offers a new one |
 | `out.instance` | Desktop only: the address of the instance, checked while typed, and the ones used before | "Verbinden" | error in plain words, the technical detail folded |
 | `out.invite` | The server's banner, picture, name, description, members and who invites; a template shows its channels and roles; a friend link shows the person's card | "Beitreten", "Anfrage senden" or "Server erstellen" | invite no longer works: says so; signed out: "Anmelden" and "Konto erstellen", the invite waits; "In der App öffnen" |
-| `out.error` | 2.16 as a page: not found, this page crashed, a part could not be loaded after an update. The rest of the app and a call go on | "Zur Startseite", "Neu laden" | a server fault shows its reference with "Kopieren" |
+| `out.error` | 2.16 as a page: not found, this page crashed, a part could not be loaded after an update. The rest of the app and a call go on | "Zur Startseite", "Neu laden", in a call first "Erneut versuchen", which goes without a reload | a server fault shows its reference with "Kopieren" |
 | `out.public` | Landing, help, legal, accessibility, public feedback: pages without script. They take tokens and words from here, their layout is their own | | |
 
 ### 4.2 Frame, home, people

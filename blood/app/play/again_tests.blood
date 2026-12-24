@@ -34,6 +34,70 @@ test "VOX-164 nobody goes back into a call that they left, that is long ago, or 
     assert joins(reopened(p, sample(), 1_000)) == 0
 }
 
+/// The client broke, and the page starts another one. The engine of the call and the server know nothing of it.
+fn broke(move p: Play) -> Play {
+    let b = app.base.Begin { now_ms: p.fake.now_ms, saved: p.app.s.core.saved.clone(), path: p.app.s.core.address(), crashed: true, in_call: p.fake.seat.is_some(), browser: true, ..begin_wide() }
+    let Play { fake, .. } = move p
+    fake.done = []
+    fake.asked = []
+    Play.start(move fake, b)
+}
+
+test "APP-015 a client that breaks in a call says so in its place, and the next one goes on in the same seat with camera and Live" {
+    let s = sample()
+    s.fake.sit(s.mira, s.lounge, model.Call.State { live: true })
+    let p = in_call(move s.fake)
+    p.press("Mikrofon ausschalten")
+    p.press("Kamera einschalten")
+    p.press("Kamera einschalten")
+    p.press("Live gehen")
+    let seat = p.fake.person_seat(s.mira)
+    p.app.s.calls.stage.lives[0].keep = .Smooth
+    p.press("Zuschauen: Live von Mira Lang")
+    let mine = p.fake.seat.clone()
+    let there = p.fake.calls.clone()
+    let q = broke(move p)
+    let calls: view app.base.Calls = q.app.s.core.calls
+    assert q.says("Diese Seite ist auf einen Fehler gestoßen.") && q.says("Der Rest von Gelabber und dein Anruf laufen weiter.")
+    assert q.fake.seat == mine && q.fake.calls == there && joins(q) == 0
+    assert calls.here is .Some(h) && mine == .Some(h.seat) && h.reach is .In && h.people.any({ x => x.user == s.mira })
+    assert calls.muted && calls.pictures.camera.is_on() && calls.pictures.live.is_on() && calls.pictures.watched == [seat]
+    // The engine hears nothing that would open, close or load anything anew, and nobody hears that somebody came.
+    assert !(q.fake.done.any { x => x is .Call(.Join { .. } | .Renew { .. } | .Leave | .Camera { .. } | .Live { .. } | .Watch { .. } | .Chime { .. }) })
+    // It is a whole call again: everything can be switched off, and left.
+    q.press("Dein Live")
+    q.press("Beenden")
+    // The page comes back without a new start, which would end what we show.
+    q.press("Erneut versuchen")
+    assert !q.has("Neu laden") && q.fake.seat == mine
+    q.press("Kamera ausschalten")
+    assert q.fake.live.is_none() && q.fake.camera.is_none()
+    q.press("Verlassen")
+    assert q.fake.seat.is_none() && !q.has("Verlassen")
+}
+
+test "APP-015 a call that the server knows no more is joined anew, and one that nobody returns to is hung up" {
+    let s = sample()
+    let p = in_call(move s.fake)
+    let mine = p.fake.seat.clone()
+    p.fake.calls = []
+    let q = broke(move p)
+    assert joins(q) == 1 && q.fake.seat.is_some() && q.fake.seat != mine
+    q.app.s.core.saved = []
+    let r = broke(move q)
+    assert joins(r) == 0 && r.fake.seat.is_none() && r.app.s.core.calls.here.is_none()
+}
+
+test "APP-015 whoever has not opened the microphone since they may speak is not heard after the client broke" {
+    let s = sample()
+    let p = in_call(move s.fake)
+    p.app.s.core.calls.held = true
+    p.wait(1_000)
+    let q = broke(move p)
+    assert q.app.s.core.calls.held && q.app.s.core.is_quiet()
+    assert q.fake.done.any { x => x == .Call(.Set { muted: true, deafened: false }) }
+}
+
 test "VOX-164 a call that runs on another device by now is only taken over after a question" {
     let s = sample()
     let p = in_call(move s.fake)

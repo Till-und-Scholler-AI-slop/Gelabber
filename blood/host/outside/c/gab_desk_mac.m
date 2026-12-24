@@ -531,6 +531,11 @@ uint32_t gab_desk_keys(const uint8_t *lines, size_t len, uint8_t *out, size_t ca
     return g_key_count;
 }
 
+uint32_t gab_desk_emoji(const uint8_t *text, size_t len, uint32_t size, uint8_t *out, size_t cap) {
+    (void)text; (void)len; (void)size; (void)out; (void)cap;
+    return 0;
+}
+
 // ---- media controls -------------------------------------------------------------------------------
 static BOOL g_muted;
 

@@ -34,8 +34,14 @@ part edge plain edge edge
 part town plain town sim
 part hosts plain hosts host/net host/dbus host/outside host/system host/window host/stage tools/shot tools/site tools/ride tools/demo
 part app plain app app
+# What people start. The tests never link these two, so a function that is missing in C shows only here.
+programs() { GELABBER_DB="$PWD/.blood/programs" tools/build.sh gelabber.main --dev && GELABBER_DB="$PWD/.blood/programs" tools/build.sh host.window.main --dev; }
+part programs programs
 client() { blood --db .blood/client check && plain client lang view kit tools/progress tools/testkit; }
 part client client
+# The page in a real browser, with a server inside the page. It takes the optimised build: tools/web-test.sh says why.
+web() { GELABBER_DB="$PWD/.blood/web" tools/web.sh demo && BROWSERS=chromium tools/web-test.sh; }
+part web web
 part calls plain calls sfu call opus dsp veil media/wire media/host media/edge media/line media/client media/web media/wasm media/sim/sim_tests.blood
 # These two run on a clock of their own, so a busy computer only makes them slower.
 bad_network="media.sim.five people on a bad network hear and see each other while they come, go and lose rights"
