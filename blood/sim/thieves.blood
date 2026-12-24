@@ -81,9 +81,10 @@ fn changes() -> i64 needs { sql.Db } fails { sql.Error } {
 fn steal(mut t: Town, mut e: edge.Edge, at: u64) needs { Works, Fate } fails { sql.Error, std.sys.IoError } {
     let owner = t.devices[at].owner.clone()
     let me = t.devices[at].app.s.core.me
-    // The server may still be at work on something from before, and that is a change too.
+    // The server may still be at work on something from before, or clear up in the middle, and that is a change too.
+    e.app.clear_up()
     let before: i64 = -1
-    while changes()? != before {
+    while changes()? != before || e.app.jobs_waiting() > 0 {
         before = changes()?
         t.devices[at].tell(.Timer { tag: "sim" })
         if !rest(mut t, mut e)? { return }
