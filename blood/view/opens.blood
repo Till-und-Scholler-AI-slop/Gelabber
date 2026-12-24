@@ -16,6 +16,8 @@ pub enum Act<Msg> {
     Flip { key: u64 }
     /// Puts a text on the clipboard.
     Copy { text: str }
+    /// Hands an address to the menu with which a phone shares things.
+    Share { href: str }
 }
 
 struct Opened {
@@ -76,7 +78,7 @@ pub fn Opens.clear(mut o: Opens) {
 /// Carries out an act that is not for the subject.
 pub fn Opens.act<Msg>(mut o: Opens, a: Act<Msg>, text: str) {
     match a {
-        .Tell(_) | .Copy { .. } => return
+        .Tell(_) | .Copy { .. } | .Share { .. } => return
         .Open { key, keep, from } => {
             if o.place(key) is .Some(at) { o.stack.truncate(at) } else {
                 let through: Vec<u64> = []
@@ -152,6 +154,9 @@ pub fn Build.filters<Msg: std.Storable>(mut b: Build<Msg>, key: u64) -> On { b.r
 
 /// The reaction that copies `text`.
 pub fn Build.copies<Msg: std.Storable>(mut b: Build<Msg>, event: Event, text: str) -> On { b.reacts(event, .Copy { text: text.clone() }) }
+
+/// The reaction that shares an address.
+pub fn Build.shares<Msg: std.Storable>(mut b: Build<Msg>, event: Event, href: str) -> On { b.reacts(event, .Share { href: href.clone() }) }
 
 /// A fold that stays as it is while the app runs. It starts as not flipped.
 pub fn Build.flipped<Msg: std.Storable>(b: Build<Msg>, key: u64) -> bool { b.tree.open_now.flips.contains(key) }

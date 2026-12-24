@@ -77,6 +77,9 @@ pub fn Social.is_busy(s: Social) -> bool { s.mine.mode is .Busy }
 
 pub fn Social.blocks(s: Social, id: model.Id<model.User>) -> bool { s.blocks.any({ x => x.user == id }) }
 
+/// The menu of a message. What stands in the message and has a menu of its own leads there as well.
+pub fn message_menu(id: model.Id<model.Message>) -> u64 { view.mix(id.n.to_u64(), 0x6d736721) | 1 }
+
 /// The layers that hold the menu and the card of a person. Whoever draws a person opens them, with
 /// `b.opens(.Context, person_menu(id))` and `b.opens(.Press, person_card(id))`; the shell draws them.
 pub fn person_menu(id: model.Id<model.User>) -> u64 { view.mix(id.n.to_u64(), 0x6d656e75) | 1 }

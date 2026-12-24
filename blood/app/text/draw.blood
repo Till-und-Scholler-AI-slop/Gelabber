@@ -12,6 +12,8 @@ pub struct Reading {
     open: bool = false
     /// Emoji alone are drawn large.
     big: bool = true
+    /// The menu of what the text stands in, or 0. A link then has one of its own, which leads there.
+    menu: u64 = 0
 }
 
 /// Adds the text as blocks.
@@ -162,7 +164,11 @@ fn inline<Msg: std.Storable>(mut b: view.Build<Msg>, c: app.base.Core, d: mark.D
             let whole = to.clone()
             // Without marks of its own a long address is cut.
             let bare = i + 2 == n.next && d.nodes[i + 1].kind is .Text && real is .None
-            b.enter(view.Node { kind: .Link, href: move to, flags: view.FOREIGN, more: if hides { [.Tip { text: move whole }] } else { [] } })
+            // The browser has a menu for links, but on a touch screen it would hide the one of the message.
+            let menu = view.mix(view.mix(r.key, i), 0x6c696e6b) | 1
+            let on: Vec<view.On> = if r.menu != 0 && c.coarse { [b.opens(.Context, menu)] } else { [] }
+            if !on.is_empty() { link_menu(mut b, c, to, menu, r.menu) }
+            b.enter(view.Node { kind: .Link, href: move to, flags: view.FOREIGN, on: move on, more: if hides { [.Tip { text: move whole }] } else { [] } })
             if bare { b.run(mark.short_address(shown)) } else { inside(mut b, c, d, src, r, i + 1, n.next) }
             b.leave()
             // A text that looks like another address stands beside the one it leads to.
@@ -202,6 +208,25 @@ fn inline<Msg: std.Storable>(mut b: view.Build<Msg>, c: app.base.Core, d: mark.D
 }
 
 /// A name that leads somewhere in the app.
+/// What one can do with the address of a link.
+fn link_menu<Msg: std.Storable>(mut b: view.Build<Msg>, c: app.base.Core, href: str, key: u64, message: u64) {
+    b.layer(key, view.Node { kind: .Menu, look: "menu", label: mark.short_address(href) }) { mut b =>
+        let shut = b.shuts(.Press)
+        b.enter(view.Node { kind: .Link, look: "menu-item", href: href.clone(), flags: view.FOREIGN, label: c.t(lang.messages.OPEN_LINK), on: [shut] })
+        kit.icon(mut b, "link", 16)
+        b.words(.Para, "grow", c.t(lang.messages.OPEN_LINK))
+        b.leave()
+        let (done, copy) = (b.shuts(.Press), b.copies(.Press, href))
+        kit.menu_row_on(mut b, kit.Item { icon: "copy", label: c.t(lang.messages.COPY_ADDRESS) }, [done, copy])
+        if c.browser {
+            let (gone, share) = (b.shuts(.Press), b.shares(.Press, href))
+            kit.menu_row_on(mut b, kit.Item { icon: "send", label: c.t(lang.files.SHARE) }, [gone, share])
+        }
+        kit.menu_line(mut b)
+        kit.menu_open(mut b, kit.Item { icon: "more", label: c.t(lang.messages.MORE) }, message)
+    }
+}
+
 fn named<Msg: std.Storable>(mut b: view.Build<Msg>, to: str, name: str) {
     b.enter(view.Node { kind: .Link, look: "mention", href: to.clone() })
     b.run(name)

@@ -106,6 +106,7 @@ fn under(c: app.base.Core, t: model.Talk) -> str {
 fn preview(c: app.base.Core, t: model.Talk, m: model.Message) -> str {
     let what = c.gist(m)
     if m.line.is_some() { return what }
+    if c.folds(m.room, m.author, m.id) { return lang.messages.folded(c.language, 1) }
     if m.author == c.me { return "${c.t(lang.talks.YOU)}: $what" }
     if t.room.kind is .Group { "${c.person(m.author)}: $what" } else { what }
 }

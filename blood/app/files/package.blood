@@ -7,6 +7,7 @@ Package {
         Dep { name: "kit", caps: [.Clock] }
         Dep { name: "lang", caps: [.Clock] }
         Dep { name: "app.base", caps: [.Clock] }
+        Dep { name: "app.hits", caps: [.Clock] }
         Dep { name: "app.text", caps: [.Clock] }
         Dep { name: "app.gifs", caps: [.Clock] }
         Dep { name: "app.media", caps: [.Clock] }

@@ -189,6 +189,7 @@ pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
                 _ => { if cmd is .Leave { .. } | .AcceptRules { .. } { done(mut s) } else { kept(mut s, cmd, mut c) } }
             }
         }
+        .Invite(server) => update(mut s, .Invite(.Give(server)), mut c)
         .Yes { command: .Invite(cmd), reply } => hear_invite(mut s, cmd, reply, mut c)
         .No { command: .Invite(cmd), refusal } => hear_no_invite(mut s, cmd, refusal, mut c)
         .Yes { command: .Join(cmd), reply } => hear_join(mut s, cmd, reply, mut c)

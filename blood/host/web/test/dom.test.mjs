@@ -7,6 +7,15 @@ const list = page => page.locator('[role=feed]')
 const place = page => list(page).evaluate(f => ({ top: f.scrollTop, end: f.scrollHeight - f.scrollTop - f.clientHeight, rows: f.childElementCount }))
 const other = (page, text) => page.evaluate(t => window.demo.write('app_other', t), text)
 
+/** A finger rests on this until the menu is there, and is lifted over what stands there then. */
+const hold = where => where.evaluate(async e => {
+  const b = e.getBoundingClientRect(), at = { bubbles: true, cancelable: true, pointerType: 'touch', clientX: b.x + Math.min(100, b.width / 2), clientY: b.y + 10 }
+  e.dispatchEvent(new PointerEvent('pointerdown', at))
+  await new Promise(r => setTimeout(r, 600))
+  e.dispatchEvent(new PointerEvent('pointerup', at))
+  document.querySelector('[role=menu] button')?.dispatchEvent(new MouseEvent('click', at))
+})
+
 everywhere(it => {
   it('the real page signs in, talks over its WebSocket, uploads, and comes back after an interruption', {}, async page => {
     const cut = await serve(page)
@@ -451,15 +460,38 @@ everywhere(it => {
     }
   })
 
+  it('MSG-054 a right click on the name or the picture of an author opens the menu of the person, and Tab passes the picture', {}, async page => {
+    await scene(page, 'talk')
+    const row = page.locator('article', { hasText: 'Wer kommt am Samstag' })
+    const name = row.getByRole('link', { name: 'Mira Lang', exact: true })
+    for (const place of [name, row.locator('.message-face')]) {
+      await place.click({ button: 'right' })
+      await page.getByRole('menuitem', { name: 'Profil', exact: true }).waitFor()
+      await page.keyboard.press('Escape')
+      await page.getByRole('menu').waitFor({ state: 'detached' })
+    }
+    // A screen reader hears the author once.
+    assert.equal(await name.count(), 1)
+    assert.equal(await row.locator('.message-face').evaluate(el => el.tabIndex), -1)
+    await row.locator('.message-face').click()
+    await page.getByRole('complementary', { name: 'Profil' }).getByRole('heading', { name: 'Mira Lang' }).waitFor()
+  })
+
+  it('MSG-140 on a phone a long press on a link brings its own sheet, and opening it from there asks first', { width: 390, touch: true }, async page => {
+    await scene(page, 'talk', true)
+    await hold(page.getByRole('link', { name: 'https://bahn.example/see' }))
+    await page.getByRole('menuitem', { name: 'Adresse kopieren' }).waitFor()
+    for (const row of await page.getByRole('menuitem').all()) assert.ok((await row.boundingBox()).height >= 44, await row.innerText())
+    // A finger does not get there before the page listens to it again.
+    await page.waitForFunction(at => Date.now() > at, Date.now() + 450)
+    await page.getByRole('menuitem', { name: 'Link öffnen' }).click()
+    await page.getByRole('button', { name: 'Seite öffnen' }).waitFor()
+    assert.equal(await page.getByRole('menuitem', { name: 'Adresse kopieren' }).count(), 0)
+  })
+
   it('on a phone a long press opens the menu as a sheet and presses nothing in it', { width: 390, touch: true }, async page => {
     await scene(page, 'talk', true)
-    await page.locator('article').last().evaluate(async e => {
-      const b = e.getBoundingClientRect(), at = { bubbles: true, cancelable: true, pointerType: 'touch', clientX: b.x + 100, clientY: b.y + 10 }
-      e.dispatchEvent(new PointerEvent('pointerdown', at))
-      await new Promise(r => setTimeout(r, 600))
-      e.dispatchEvent(new PointerEvent('pointerup', at))
-      document.querySelector('[role=menu] button')?.dispatchEvent(new MouseEvent('click', at))
-    })
+    await hold(page.locator('article').last())
     const menu = await page.getByRole('menu').boundingBox()
     assert.equal(menu.width, 390)
     assert.ok(Math.abs(menu.y + menu.height - 800) < 5)

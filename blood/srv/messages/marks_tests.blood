@@ -322,3 +322,17 @@ test "who writes or reacts is active" {
         assert sql.scalar<i64>(active, [])? == srv.live.now_ms()
     }
 }
+
+test "MSG-132 ACC-206 what somebody wants to see of messages is kept, and told to all their devices" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let rafi = s.rafi.clone()
+        assert taste(rafi.user)? == model.Message.Taste {}
+        let new = model.Message.Taste { plays: false, cards: false, dots: .Still }
+        let _ = ask(mut s, rafi, .Like(new))?
+        assert taste(rafi.user)? == new
+        assert s.heard(rafi)?.any({ e => e is .Message(.Likes(t)) && t == new })
+        let _ = ask(mut s, rafi, .Like(model.Message.Taste { cards: false }))?
+        assert taste(rafi.user)? == model.Message.Taste { cards: false } && taste(s.till.user)? == model.Message.Taste {}
+    }
+}

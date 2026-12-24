@@ -73,6 +73,9 @@ pub fn scenes() -> Vec<str> {
         "chat-settings"
         "chat-settings-end"
         "pins"
+        "folded"
+        "room-start"
+        "link-menu"
         "emoji"
         "leave"
         "reactors"
@@ -435,6 +438,15 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
         s.fake.members[0].holds = [model.Hold { user: s.till, timeout_until_ms: NOW + 3_600_000 }]
     }
     if name == "airing" { s.fake.sit(s.mira, s.lounge, model.Call.State { live: true }) }
+    if name == "folded" {
+        s.fake.social.blocks.push(model.Blocked { user: s.mira, since_ms: NOW })
+        let first = s.fake.messages[0].id
+        let _ = s.fake.answer(s.till, first, "Wer fährt?")
+    }
+    if name == "room-start" {
+        for r in mut s.fake.rooms { if r.id == s.plans { r.topic = "Wohin am Samstag, und wer bringt was mit?"; r.seen_by = .Some(model.Admits { people: [s.mira, s.till] }) } }
+        let _ = s.fake.write(s.till, s.plans, "Ich schaue mir die Karte an.")
+    }
     if name == "talk-more" || name == "pins" || name == "reactors" { s.liven() }
     if name.starts_with("call") && name != "call-empty" && name != "call-test" && name != "call-numbers-none" {
         let shows = name == "call-pictures" || name == "call-live" || name == "call-watch"
@@ -547,6 +559,8 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
         "time" => [.Type { into: "Nachricht an #allgemein", text: "Los geht es @zei" }, .Press { name: "Zeit einfügen" }]
         "answer" => [.Menu { on: "Ich bin dabei" }, .Press { name: "Antworten" }]
         "forward" => [.Menu { on: "Ich bin dabei" }, .Press { name: "Weiterleiten" }, .Press { name: "#pläne · Sofa" }]
+        "room-start" => if b.width < 720 { [.Press { name: "Zurück" }, .Press { name: "pläne" }] } else { [.Press { name: "pläne" }] }
+        "link-menu" => [.Context { on: "https://bahn.example/see" }]
         "pins" => [.Press { name: "Angeheftete Nachrichten" }]
         "emoji" => [.Menu { on: "Passt mir auch" }, .Press { name: "Reagieren" }]
         "reactors" => [.Menu { on: "Ich habe Platz" }, .Press { name: "Reaktionen ansehen" }]

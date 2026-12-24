@@ -150,6 +150,8 @@ export async function start(root, wasm, { carry = {}, begin = {}, machine } = {}
     el._flags = f
     if ('disabled' in target) disable(el, target)
     attr(el, 'aria-hidden', f & QUIET || el._kind === ICON)
+    // A second way to the same place: the pointer can take it, and the keyboard has the first.
+    if (el._kind === LINK && f & QUIET) el.tabIndex = -1
     attr(el, 'aria-busy', f & BUSY)
     switch (el._kind) {
       case BUTTON:
@@ -415,7 +417,7 @@ export async function start(root, wasm, { carry = {}, begin = {}, machine } = {}
     if (el._kind === DIALOG) { el.removeAttribute('popover'); el.showModal(); return }
     const writing = document.activeElement
     const aside = el._flags & ASIDE, by = aside ? document.activeElement?.closest('form') : opener
-    if (el._kind === MENU) for (const b of el.querySelectorAll('button')) if (b.role !== 'radio') b.role = b.role === 'checkbox' || b.role === 'switch' ? 'menuitemcheckbox' : 'menuitem'; else b.role = 'menuitemradio'
+    if (el._kind === MENU) for (const b of el.querySelectorAll('button,a')) if (b.role !== 'radio') b.role = b.role === 'checkbox' || b.role === 'switch' ? 'menuitemcheckbox' : 'menuitem'; else b.role = 'menuitemradio'
     const sheet = innerWidth / (parseFloat(getComputedStyle(document.documentElement).fontSize) / 16) < 720 && !aside
     if (sheet) el.dataset.sheet = ''
     // Everything outside of a modal dialog is dead, so what opens over one has to be modal as well.
@@ -677,6 +679,7 @@ export async function start(root, wasm, { carry = {}, begin = {}, machine } = {}
         await navigator.share(navigator.canShare?.({ files: [file] }) ? { files: [file] } : { url: new URL(path, location.href).href })
       } catch {}
     },
+    ShareLink({ href }) { navigator.share?.({ url: href }).catch(() => {}) },
     async TakeShare({ tag, owner }) {
       let body = '', status = new URLSearchParams(asked).has('failed') ? 507 : 404
       try {
@@ -751,6 +754,8 @@ export async function start(root, wasm, { carry = {}, begin = {}, machine } = {}
     if (link && !(e.ctrlKey || e.metaKey || e.shiftKey || e.altKey)) {
       const href = link.getAttribute('href') ?? ''
       if (link._flags & FOREIGN || ours(href)) { e.preventDefault(); opener = link; tell({ Follow: { href } }) }
+      // A link in a menu closes it as well.
+      if (link._on >> PRESS & 1) act(link, PRESS)
       return
     }
     const el = wants(e.target, PRESS)
@@ -819,7 +824,7 @@ export async function start(root, wasm, { carry = {}, begin = {}, machine } = {}
     if (!inside && !give(taker(), e.dataTransfer.files)) tell('Stray')
   })
 
-  // Menus of a message. The browser's own menu stays for selected text, links and fields.
+  // Menus of a message. The browser's own menu stays for selected text, fields and links without a menu of ours.
   let held = false, press = null, late = 0, tapped = { at: 0, x: 0, y: 0 }
   const context = (target, at) => {
     const el = wants(target, CONTEXT)
@@ -896,7 +901,8 @@ export async function start(root, wasm, { carry = {}, begin = {}, machine } = {}
   addEventListener('click', e => { if (Date.now() - late < 400) { e.preventDefault(); e.stopPropagation() } }, true)
   root.addEventListener('contextmenu', e => {
     if (late && Date.now() - late < 1000) { e.preventDefault(); return }
-    if (e.target.closest('a,input,textarea') || !getSelection().isCollapsed || !wants(e.target, CONTEXT)) return
+    const own = e.target.closest('a,input,textarea')
+    if (own && !(own._on >> CONTEXT & 1) || !getSelection().isCollapsed || !wants(e.target, CONTEXT)) return
     e.preventDefault()
     if (e.pointerType === 'touch') { clearTimeout(press?.timer); press = null }
     const keyboard = e.button !== 2 && e.pointerType !== 'touch', at = keyboard || e.pointerType === 'touch' ? null : [e.clientX, e.clientY]
