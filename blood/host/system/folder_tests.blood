@@ -1,0 +1,24 @@
+namespace host.system
+
+test "APP-287 a folder shows folders first, then files with their size, by name and without hidden ones" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/home/x/Zoo")?
+        std.sys.Fs.make_dir_all("/home/x/.cache")?
+        std.sys.write_text("/home/x/b.txt", "12345")?
+        std.sys.write_text("/home/x/A.png", "1")?
+        std.sys.write_text("/home/x/.secret", "1")?
+        let all: Vec<app.base.FolderEntry> = [app.base.FolderEntry { name: "Zoo", size: .None }, app.base.FolderEntry { name: "A.png", size: .Some(1) }, app.base.FolderEntry { name: "b.txt", size: .Some(5) }]
+        assert look("", "/home/x") == .Folder { path: "/home/x", up: .Some("/home"), entries: all, more: false }
+        assert look("~/b.txt", "/home/x") == .File { path: "/home/x/b.txt" }
+        assert look("/home/x/c.txt", "/home/x") == .Nothing { path: "/home/x/c.txt" }
+        assert look("/", "/home/x") is .Folder { up, .. } && up is .None
+    }
+}
+
+test "of a folder with very many files only the first ones are shown, and that is said" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/d")?
+        for i in 0..FOLDER_MOST + 1 { std.sys.write_text("/d/$i", "")? }
+        assert look("/d", "/") is .Folder { entries, more, .. } && more && entries.len() == FOLDER_MOST
+    }
+}

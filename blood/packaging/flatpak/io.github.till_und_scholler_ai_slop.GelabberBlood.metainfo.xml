@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- repo.sh fills in the release (@VERSION@, @DATE@, @TYPE@) at build time. -->
+<component type="desktop-application">
+  <id>io.github.till_und_scholler_ai_slop.GelabberBlood</id>
+  <metadata_license>MIT</metadata_license>
+  <project_license>MIT</project_license>
+  <name>Gelabber</name>
+  <summary>Voice, chat and Live</summary>
+  <developer id="io.github.till_und_scholler_ai_slop">
+    <name>The Gelabber authors</name>
+  </developer>
+  <description>
+    <p>
+      The desktop app of Gelabber: chat, voice calls and live screen sharing
+      for a community, on a Gelabber server that the group runs itself or
+      that is run for it.
+    </p>
+    <ul>
+      <li>Text channels with messages, replies, reactions and attachments</li>
+      <li>Voice channels with camera, push-to-talk and noise suppression</li>
+      <li>Live: share a screen or window with everyone in the call, several at once</li>
+    </ul>
+  </description>
+  <launchable type="desktop-id">io.github.till_und_scholler_ai_slop.GelabberBlood.desktop</launchable>
+  <url type="homepage">https://github.com/Till-und-Scholler-AI-slop/Gelabber</url>
+  <url type="bugtracker">https://github.com/Till-und-Scholler-AI-slop/Gelabber/issues</url>
+  <url type="vcs-browser">https://github.com/Till-und-Scholler-AI-slop/Gelabber</url>
+  <content_rating type="oars-1.1">
+    <content_attribute id="social-chat">intense</content_attribute>
+    <content_attribute id="social-audio">intense</content_attribute>
+  </content_rating>
+  <supports>
+    <control>pointing</control>
+    <control>keyboard</control>
+  </supports>
+  <provides>
+    <binary>gelabber-blood</binary>
+  </provides>
+  <releases>
+    <release version="@VERSION@" date="@DATE@" type="@TYPE@"/>
+  </releases>
+</component>

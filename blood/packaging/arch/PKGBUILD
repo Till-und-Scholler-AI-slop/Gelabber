@@ -1,0 +1,33 @@
+# The desktop program for Arch Linux, from the archive of packaging/linux/tarball.sh. repo.sh fills in the version, where
+# the archive comes from and its checksum.
+pkgname=gelabber-blood
+pkgver=0
+pkgrel=1
+pkgdesc='Gelabber desktop app: voice, chat and Live'
+arch=('x86_64')
+url='https://github.com/Till-und-Scholler-AI-slop/Gelabber'
+license=('MIT' 'BSD-3-Clause')
+depends=('glibc' 'gcc-libs' 'wayland' 'libxkbcommon' 'libxcb' 'harfbuzz' 'fontconfig' 'freetype2' 'vulkan-icd-loader' 'xdg-desktop-portal')
+optdepends=(
+  'vulkan-driver: the window (nvidia-utils, vulkan-intel, vulkan-radeon)'
+  'vulkan-swrast: drawing without the graphics card'
+  'org.freedesktop.secrets: keeps the sign-in (gnome-keyring, kwallet)'
+  'xdg-desktop-portal-hyprland: screen share and call keys on Hyprland'
+  'xdg-desktop-portal-gnome: screen share and call keys on GNOME'
+  'xdg-desktop-portal-kde: screen share and call keys on KDE Plasma'
+)
+options=('!strip' '!debug')
+source=()
+sha256sums=()
+
+package() {
+  cd gelabber-blood-linux-x64
+  # The program finds libwgpu_native.so next to itself. host.system.PACKAGED names this folder.
+  install -Dm755 -t "$pkgdir/opt/gelabber-blood" gelabber-blood libwgpu_native.so
+  install -dm755 "$pkgdir/usr/bin"
+  ln -s /opt/gelabber-blood/gelabber-blood "$pkgdir/usr/bin/gelabber-blood"
+  install -Dm644 -t "$pkgdir/usr/share/doc/$pkgname" README.txt
+  install -Dm644 -t "$pkgdir/usr/share/licenses/$pkgname" THIRD-PARTY-NOTICES.txt
+  install -Dm644 -t "$pkgdir/usr/share/applications" gelabber-blood.desktop
+  install -Dm644 -t "$pkgdir/usr/share/icons/hicolor/256x256/apps" gelabber-blood.png
+}

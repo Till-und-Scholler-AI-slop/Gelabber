@@ -1,0 +1,18 @@
+namespace quic
+
+test "a socket that takes its datagrams one by one, as on Windows, gets the same as one that takes them together" {
+    provide { Native, std.sys.Host } {
+        let a = UdpSocket.bind(std.sys.SocketAddr.v4(std.sys.Ipv4Addr.from_bits(0x7F000001), 0))?
+        defer a.close()
+        for each in [false, true] {
+            let b = UdpSocket.bind(std.sys.SocketAddr.v4(std.sys.Ipv4Addr.from_bits(0x7F000001), 0))?
+            defer b.close()
+            assert (if each { b.recv_each()? } else { b.recv_batch()? }) == 0
+            assert a.send_batch(b.local_addr(), std.bytes.of_str("onethree").view_of(), [3u32, 0, 5])?
+            // Datagrams of this computer to itself are there when the sender returns.
+            assert (if each { b.recv_each()? } else { b.recv_batch()? }) == 3
+            assert b.packet(0) == std.bytes.of_str("one").view_of() && b.packet(1).len() == 0 && b.packet(2) == std.bytes.of_str("three").view_of()
+            for i in 0..3 { assert b.from(i) == .Some(a.local_addr()) }
+        }
+    }
+}
