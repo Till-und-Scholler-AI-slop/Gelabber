@@ -5,6 +5,6 @@ case " $* " in
   *" --version "*|*" -dumpmachine "*) ;;
   *" -c "*|*" -E "*|*" -S "*) case " $*" in *.c|*.c\ *) set -- -include "$(dirname "$(realpath "$0")")/old-wayland.h" "$@";; esac;;
   *" --target=x86_64-"*) set -- -fuse-ld=lld -L/usr/local/lib/x86_64-linux-gnu "$@" -lpthread -ldl;;
-  *) set -- "$@" -lpthread -ldl;;
+  *) set -- -fuse-ld=lld "$@" -lpthread -ldl;;
 esac
 exec clang-19 "$@"

@@ -1,7 +1,8 @@
 #!/bin/sh
-# usage: tools/native.sh [TRIPLE] : puts a static ngtcp2 with its OpenSSL backend into third/quic/native, for this computer
-# or for the target of `blood build --target`. It is built once per target and version in the user's cache; other worktrees
-# copy it from there. On a Mac OpenSSL comes from Homebrew, elsewhere it is built and linked statically too.
+# usage: tools/native.sh [TRIPLE] : a static ngtcp2 with its OpenSSL backend for this computer, or for the target of
+# `blood build --target`. It is built once per target and version in the user's cache. On a Mac it goes into
+# third/quic/native, and OpenSSL comes from Homebrew. In a Linux container both go to /usr/local, or to where the compiler
+# looks for the target: Blood lets a package name only its own folders and those of the system.
 set -eu
 here=$(cd "$(dirname "$0")/.." && pwd)
 version=1.25.0
@@ -12,9 +13,9 @@ sha256() { if command -v sha256sum >/dev/null; then sha256sum -c - >/dev/null; e
 caches=${XDG_CACHE_HOME:-$HOME/.cache}/gelabber-blood
 case ${1:-$(uname -s)-$(uname -m)} in
   Darwin-*) cache=$caches/ngtcp2-$version;;
-  Linux-aarch64|aarch64-*linux*) cache=$caches/ngtcp2-$version-linux-arm64 system=Linux cpu=aarch64 config=linux-aarch64 cc="clang --target=aarch64-linux-gnu";;
-  Linux-x86_64|x86_64-*linux*) cache=$caches/ngtcp2-$version-linux-x64 system=Linux cpu=x86_64 config=linux-x86_64 cc="clang --target=x86_64-linux-gnu";;
-  x86_64-*windows*) cache=$caches/ngtcp2-$version-windows-x64 system=Windows cpu=x86_64 config=mingw64 cc=x86_64-w64-mingw32-gcc;;
+  Linux-aarch64|aarch64-*linux*) cache=$caches/ngtcp2-$version-linux-arm64 system=Linux cpu=aarch64 config=linux-aarch64 lib=/usr/local/lib/aarch64-linux-gnu cc="clang --target=aarch64-linux-gnu";;
+  Linux-x86_64|x86_64-*linux*) cache=$caches/ngtcp2-$version-linux-x64 system=Linux cpu=x86_64 config=linux-x86_64 lib=/usr/local/lib/x86_64-linux-gnu cc="clang --target=x86_64-linux-gnu";;
+  x86_64-*windows*) cache=$caches/ngtcp2-$version-windows-x64 system=Windows cpu=x86_64 config=mingw64 lib=/usr/x86_64-w64-mingw32/lib cc=x86_64-w64-mingw32-gcc;;
   *) echo "no ngtcp2 for ${1:-this computer}" >&2; exit 1;;
 esac
 if [ ! -f "$cache/lib/libngtcp2_crypto_ossl.a" ]; then
@@ -47,5 +48,13 @@ if [ ! -f "$cache/lib/libngtcp2_crypto_ossl.a" ]; then
   # Two worktrees may build at once; the first one that finishes wins.
   mv -n "$work/out" "$cache"
 fi
-mkdir -p "$here/third/quic/native"
-cp -R "$cache/include" "$cache/lib" "$here/third/quic/native/"
+if [ -z "${system:-}" ]; then
+  mkdir -p "$here/third/quic/native"
+  cp -R "$cache/include" "$cache/lib" "$here/third/quic/native/"
+else
+  [ "$system-$cpu" != "$(uname -s)-$(uname -m)" ] || lib=/usr/local/lib
+  include=/usr/local/include; [ "$system" = Linux ] || include=/usr/x86_64-w64-mingw32/include
+  mkdir -p "$lib"
+  cp -R "$cache/include/." "$include/"
+  cp "$cache"/lib/*.a "$lib/"
+fi

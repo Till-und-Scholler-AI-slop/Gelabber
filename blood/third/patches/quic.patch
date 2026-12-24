@@ -160,10 +160,10 @@ index 0000000..c8c75b8
 +/// Stream 0, the placeholder session of a native client.
 +pub fn StreamId.zero() -> StreamId { stream_id_unchecked(0u64) }
 diff --git a/quic/package.blood b/quic/package.blood
-index 6e5b4e7..1e1d1eb 100644
+index 6e5b4e7..3b83c91 100644
 --- a/quic/package.blood
 +++ b/quic/package.blood
-@@ -56,22 +56,27 @@ Package {
+@@ -56,12 +56,16 @@ Package {
              "blood_quic_udp_send_batch",
              "blood_quic_udp_recv_batch",
              "blood_quic_conn_recv_udp_batch",
@@ -183,13 +183,7 @@ index 6e5b4e7..1e1d1eb 100644
          }
          linux: Link {
              c_sources: ["quic_shim.c"]
--            c_flags: ["-std=c11", "-Wall", "-Wextra", "-O2", "-I/usr/local/include"]
--            libs: ["ngtcp2", "ngtcp2_crypto_ossl", "ssl", "crypto"]
--            ld_flags: ["-L/usr/local/lib"]
-+            include_dirs: ["native/include"]
-+            lib_dirs: ["native/lib"]
-+            c_flags: ["-std=c11", "-Wall", "-Wextra", "-O2"]
-+            libs: ["ngtcp2_crypto_ossl", "ngtcp2", "ssl", "crypto"]
+@@ -71,7 +75,7 @@ Package {
          }
      }
      batches: [

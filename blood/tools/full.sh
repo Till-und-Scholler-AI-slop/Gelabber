@@ -9,5 +9,6 @@ COPYFILE_DISABLE=1 tar --no-xattrs --exclude .blood --exclude .out --exclude .gi
     [ ! -f package.lock ] || blood pkg fetch
     tools/native.sh
     blood check
-    blood test > /tmp/log || { grep -v "^  pass" /tmp/log | tail -60; exit 1; }
+    # What only a Mac has stays out.
+    blood test $(find . -name package.blood -not -path "./.blood/*" -not -path "./media/mac/*" -not -path "./host/calls_mac/*" -exec dirname {} +) > /tmp/log || { grep -v "^  pass" /tmp/log | tail -60; exit 1; }
     tail -1 /tmp/log'
