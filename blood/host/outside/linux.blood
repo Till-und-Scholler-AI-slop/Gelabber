@@ -74,7 +74,10 @@ fn talk(asks: std.sync.Channel<Ask>, signs: std.sync.Channel<host.system.Sign>, 
 }
 
 pub layer Linux(asks: std.sync.Channel<Ask>, picks: std.sync.Channel<Pick>, signs: std.sync.Channel<host.system.Sign>, wake: host.net.Bell, who: Who): host.system.Outside needs { Native, host.net.Pipes, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Unix } {
-    fn next() -> Option<host.system.Sign> { signs.try_recv().ok() }
+    fn next() -> Option<host.system.Sign> {
+        let said = signs.try_recv().ok()
+        if said.is_some() { said } else { told(.Linux) }
+    }
     fn attach(window: u64) { Native.attach(window) }
     fn tray(icon: host.system.Icon, tip: str, items: Vec<app.base.TrayItem>) -> Option<bool> {
         tell(asks, wake, .Tray { icon: icon.clone(), tip: tip.clone(), items: items.clone() })
@@ -98,6 +101,7 @@ pub layer Linux(asks: std.sync.Channel<Ask>, picks: std.sync.Channel<Pick>, sign
         tell(asks, wake, .Hotkeys(keys.clone()))
         .None
     }
+    fn listen(on: bool) { Native.listen(if on { 1 } else { 0 }) }
     fn draw_alone() -> bool { draw_alone() }
     fn choose(title: str, save_as: str) -> bool { picks.try_send(.Dialog(Dialog { title: title.clone(), save_as: save_as.clone() })).is_ok() }
     fn look(path: str) -> bool { picks.try_send(.Look { path: path.clone() }).is_ok() }

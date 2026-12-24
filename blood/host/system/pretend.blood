@@ -16,6 +16,7 @@ pub struct Seen {
     pub moved: Option<Place> = .None
     pub secrets: Vec<(str, str)> = []
     pub keys: Vec<app.base.Hotkey> = []
+    pub listens: bool = false
     pub draws_alone: bool = false
     pub chooses: Vec<(str, str)> = []
     pub looks: Vec<str> = []
@@ -135,10 +136,11 @@ pub layer Outside.Pretend: Outside, Stage {
             p.later
         })
     }
+    fn listen(on: bool) { std.sync.Shared.with_mutex<Pretended, ()>(all, |mut p: Pretended| { p.seen.listens = on }) }
     fn hotkeys(keys: Vec<app.base.Hotkey>) -> Option<Vec<app.base.Bound>> {
         std.sync.Shared.with_mutex<Pretended, ()>(all, |mut p: Pretended| { p.seen.keys = keys.clone() })
         let out: Vec<app.base.Bound> = []
-        for k in keys { out.push(app.base.Bound { act: k.act.clone(), shown: k.keys.clone(), wrong: if Key.read(k.keys) is .Some(_) { .None } else { .Some(.Unsupported) } }) }
+        for k in keys { out.push(app.base.Bound { act: k.act.clone(), wrong: if Key.read(k.keys) is .Some(_) { .None } else { .Some(.Unsupported) } }) }
         .Some(out)
     }
 }

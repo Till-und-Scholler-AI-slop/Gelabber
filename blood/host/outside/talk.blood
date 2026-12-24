@@ -212,11 +212,11 @@ fn Talk.let_go(mut t: Talk) {
 
 fn Talk.no_keys(mut t: Talk, why: app.base.Unbound) {
     let all: Vec<app.base.Bound> = []
-    for k in t.keys { all.push(app.base.Bound { act: k.act.clone(), shown: k.keys.clone(), wrong: .Some(why) }) }
+    for k in t.keys { all.push(app.base.Bound { act: k.act.clone(), wrong: .Some(why) }) }
     t.signs.push(.Bound { keys: move all })
 }
 
-/// What the desktop calls the keys. One that it does not name has none.
+/// What the desktop calls the keys. One without a name has none: the person has to give it one there.
 fn Talk.bound(t: Talk, list: Vec<host.dbus.Value>) -> host.system.Sign {
     let all: Vec<app.base.Bound> = []
     for k in t.keys {
@@ -225,7 +225,7 @@ fn Talk.bound(t: Talk, list: Vec<host.dbus.Value>) -> host.system.Sign {
             let of = l.items()
             if of.len() == 2 && of[0].str() == .Some(k.act.clone()) && of[1].at("trigger_description") is .Some(d) { shown = (d.str() ?? "").trim() }
         }
-        all.push(app.base.Bound { act: k.act.clone(), shown, wrong: if shown.is_empty() { .Some(.Taken) } else { .None } })
+        all.push(app.base.Bound { act: k.act.clone(), shown, wrong: if shown.is_empty() { .Some(.Unassigned) } else { .None } })
     }
     .Bound { keys: move all }
 }
@@ -336,7 +336,7 @@ fn Talk.response(mut t: Talk, what: Awaited, code: i64, results: host.dbus.Value
             let list: Vec<host.dbus.Value> = []
             for k in t.keys {
                 let about: Vec<(str, host.dbus.Value)> = [("description", text(k.label))]
-                if host.system.Key.read(k.keys) is .Some(key) { about.push(("preferred_trigger", text(key.portal()))) }
+                if host.system.Key.read(k.keys) is .Some(key) && key.portal(k.sign) is .Some(wish) { about.push(("preferred_trigger", text(wish))) }
                 list.push(.Struct([text(k.act), host.dbus.options(move about)]))
             }
             // No window is named, so the desktop's question stands on its own.

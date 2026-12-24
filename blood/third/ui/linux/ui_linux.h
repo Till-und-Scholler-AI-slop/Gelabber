@@ -24,6 +24,8 @@ typedef uint16_t blood_f16x2 __attribute__((vector_size(4)));
 #endif
 #include "../ui_host_abi.h"
 
+typedef void (*UiLinuxHand)(uint32_t code, uint32_t down, uint32_t mods, uint32_t sign);
+
 // Optional desktop headers: headless Linux hosts without -dev packages compile fail-closed stubs
 // (NULL / 0 / false with errno = ENOSYS) instead of failing the whole batch at C compile time.
 #if defined(__has_include)

@@ -52,6 +52,9 @@
 // displays with triple buffering while rejecting stale or bogus post-sleep/mock timestamps).
 #define UI_DISPLAY_LINK_MAX_LEAD_NS 100000000uLL
 
+// Sees every event before the shell does.
+void (*blood_mac_sees)(NSEvent *e);
+
 typedef struct {
     float x;
     float y;
@@ -2905,6 +2908,7 @@ static uint64_t blood_ui_poll_impl(
         NSEvent *e = [NSApp nextEventMatchingMask:NSEventMaskAny untilDate:until inMode:NSDefaultRunLoopMode dequeue:YES];
         while (e) {
             NSEventType t = e.type;
+            if (blood_mac_sees) blood_mac_sees(e);
             if (t != NSEventTypeApplicationDefined) {
                 uint64_t dst_handle = 0uLL;
                 MacShell *dst __attribute__((cleanup(shell_borrow_cleanup))) =

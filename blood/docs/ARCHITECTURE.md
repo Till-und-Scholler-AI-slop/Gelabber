@@ -170,6 +170,10 @@ operator opens one UDP port.
   viewer who falls behind waits for the next key frame and slows nobody else.
 - **Two sizes.** Cameras and Go Live are sent in a large and a small version whenever somebody needs
   the small one. Each viewer asks for the size of the tile they really show.
+- **A sharp Live gets fewer pictures before it gets smaller.** Its encoder marks every second picture as one that nothing
+  builds on. `sfu` leaves those out for a viewer whose connection does not carry all, and sends the small size only when half of
+  what the Live needs does not fit either. An encoder without such pictures (H.264 in WebKit, on Linux all but NVIDIA's) makes
+  that viewer wait for the next key frame.
 - **The sender finds its bitrate** from reports of frames that arrived whole. There is one estimator,
   in Blood, for all clients.
 - **Codecs:** Opus through the C library, linked in and compiled to Wasm for the browser, whose own
@@ -207,6 +211,11 @@ the call: first silence the callback, wait until it has left, then free and disp
 record the system's sound, and on 2026-12-23 the unanswered permission prompt stopped all sound on a
 Mac. A test checks the constraints we pass. Automatic tests use the fake host and never open a real
 device.
+
+**Call keys.** What somebody assigned works everywhere during a call: `app.calls` hands the keys to `host.system.Outside`, which
+answers for each whether the desktop holds it. Linux has the GlobalShortcuts portal, Windows a hook for keyboard and mouse, macOS
+hot keys and a monitor for the side buttons. What the desktop does not hold, the window watches by its place on the keyboard.
+macOS gives a key alone that people also type with only to a program that may read all typing, and Gelabber does not ask for that.
 
 **Open:** echo cancellation. The browser cancels the echo of sound it plays itself; whether it does
 so for sound that our engine mixes and plays through Web Audio has to be heard by a person with

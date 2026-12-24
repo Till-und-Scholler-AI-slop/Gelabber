@@ -1170,6 +1170,8 @@ UI_LINUX_INTERNAL void pump_x11(LinuxShell *s) {
     X11ClipState *cs = x11_clip_find(s);
     xcb_generic_event_t *ev;
     bool exposed = false;
+    // A key that repeats comes up and goes down in one moment, so one that came up waits for what follows.
+    uint32_t up = 0u;
     while ((ev = xcb_poll_for_event(s->xcb)) != NULL) {
         uint8_t type = ev->response_type & 0x7Fu;
         bool synthetic = (ev->response_type & 0x80u) != 0u;
@@ -1192,6 +1194,8 @@ UI_LINUX_INTERNAL void pump_x11(LinuxShell *s) {
             bool is_rep = x11_repeat_consume_press(
                 &s->x11_has_rel, s->x11_last_rel_detail, s->x11_last_rel_time,
                 synthetic, (uint8_t)kp->detail, (uint32_t)kp->time, (uint32_t)XCB_CURRENT_TIME);
+            if (up && !(is_rep && up == kp->detail)) hand(s, up - 8u, false);
+            up = 0u;
             if (!s->no_key && s->xkb_st) {
                 uint32_t eff_group = x11_effective_group(kp->state, s->x11_has_xkb, s->x11_mod_mode_switch);
                 xkb_state_update_mask(s->xkb_st, x11_state_mods(s, kp->state), 0, 0, 0, 0, eff_group);
@@ -1205,12 +1209,15 @@ UI_LINUX_INTERNAL void pump_x11(LinuxShell *s) {
                 } else {
                     key_down_repeat(s, kp->detail, is_rep);
                 }
+                if (!is_rep) hand(s, kp->detail - 8u, true);
             }
         } else if (type == XCB_KEY_RELEASE) {
             const xcb_key_release_event_t *kr = (const xcb_key_release_event_t *)ev;
             x11_repeat_record_release(
                 &s->x11_has_rel, &s->x11_last_rel_detail, &s->x11_last_rel_time,
                 s->no_key, synthetic, (uint8_t)kr->detail, (uint32_t)kr->time, (uint32_t)XCB_CURRENT_TIME);
+            if (up) hand(s, up - 8u, false);
+            up = s->no_key ? 0u : kr->detail;
         } else if (type == XCB_FOCUS_IN || type == XCB_FOCUS_OUT) {
             s->x11_has_rel = false;
             compose_reset(s);
@@ -1233,6 +1240,9 @@ UI_LINUX_INTERNAL void pump_x11(LinuxShell *s) {
                                bp->event_x / effective_scale(s), bp->event_y / effective_scale(s));
                 } else if (bp->detail == 3) {
                     push_right(s, type == XCB_BUTTON_PRESS ? EV_DOWN : EV_UP, bp->event_x / effective_scale(s), bp->event_y / effective_scale(s));
+                } else if (bp->detail == 8 || bp->detail == 9) {
+                    if (s->xkb_st) xkb_state_update_mask(s->xkb_st, x11_state_mods(s, bp->state), 0, 0, 0, 0, x11_effective_group(bp->state, s->x11_has_xkb, s->x11_mod_mode_switch));
+                    hand(s, bp->detail == 8 ? 0x113u : 0x114u, type == XCB_BUTTON_PRESS);
                 } else if (type == XCB_BUTTON_PRESS && (bp->detail == 4 || bp->detail == 5)) {
                     ui_linux_push(s, (HostEvent){ .kind = EV_SCROLL, .mods = x11_pointer_mods(s, bp->state),
                                                  .b = (bp->detail == 4 ? 24 : -24) * 16, .t_ns = mono_ns() });
@@ -1324,6 +1334,7 @@ UI_LINUX_INTERNAL void pump_x11(LinuxShell *s) {
         }
         free(ev);
     }
+    if (up) hand(s, up - 8u, false);
     if (exposed) ui_linux_request_repaint(s);
 }
 

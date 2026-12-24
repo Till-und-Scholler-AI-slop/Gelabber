@@ -345,7 +345,7 @@ fn hear_calls(mut s: State, news: app.base.News, mut c: app.base.Core) {
             .Open | .Quit => {}
         }
         .Desk(.Hotkey { act, down }) => { for x in app.base.CALL_ACTS { if x.sign() == act { pressed(mut s, x, down, mut c) } } }
-        .Desk(.Bound(keys)) => s.keys.bound = keys.clone()
+        .Desk(.Bound(keys)) => on_bound(mut s, keys)
         .Held { key, down } => held(mut s, key, down, mut c)
         .Started => {
             if c.calls.here.is_none() { remember(mut c) }
