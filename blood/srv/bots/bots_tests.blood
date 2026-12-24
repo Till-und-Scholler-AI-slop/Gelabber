@@ -324,3 +324,15 @@ test "SRV-231 each bot has limits of its own with the numbers of a person" {
         assert send(mut s, b, .Post, path, "{\"content\":\"again\"}").status == 201
     }
 }
+
+test "ACC-119 the archive names the bots a person made, without their token or its hash" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let (till, rafi) = (s.till.clone(), s.rafi.clone())
+        let b = robot(mut s, "Wetter")?
+        let words = srv.live.shared_words(share(till.user))?
+        assert words.contains("bots.json") && words.contains("\"name\":\"Wetter\"") && words.contains("\"server\":${s.server.n}")
+        assert !words.contains(b.token) && !words.contains(stamp(b.token))
+        assert !srv.live.shared_words(share(rafi.user))?.contains("Wetter")
+    }
+}

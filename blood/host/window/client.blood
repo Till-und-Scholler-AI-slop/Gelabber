@@ -397,8 +397,13 @@ fn Client.name_file(mut c: Client, path: str, size: i64) -> app.base.Picked {
 }
 
 /// Uploads to the window what it lacks. True if something was new.
-pub fn Client.dress(mut c: Client, mut win: ui.Window) -> bool needs { ui.WindowHost } {
+pub fn Client.dress(mut c: Client, mut win: ui.Window) -> bool needs { ui.WindowHost, host.system.Outside } {
     let fresh = c.desk.upload_icons(mut win)
+    for f in c.desk.faces() {
+        let drawn = host.system.Outside.emoji(f.text, f.px)
+        if drawn.is_some() { fresh = true }
+        c.desk.upload_face(mut win, f, drawn)
+    }
     for n in c.desk.needs(c.app.screen.root) {
         if c.pictures.get_view(n.href) is .Some(p) {
             c.desk.upload_picture(mut win, n, p)
