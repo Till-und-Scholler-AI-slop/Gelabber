@@ -255,11 +255,12 @@ fn airing(s: State, mut b: view.Build<Msg>) { b.part({ move x => Msg.Calls(move 
 /// The buttons in the header of a conversation, from left to right. Each opens or closes a side pane.
 fn room_tools(s: State, mut b: view.Build<Msg>) {
     if !(s.core.shape is .Phone) { airing(s, mut b) }
-    // During a call its own buttons need the room. A forum has no messages of its own to pin or to list files from. On a
-    // phone a post has both in its menu.
     let phone = s.core.shape is .Phone
-    let full = s.core.room is .Some(id) && (s.core.is_forum(id) || phone && (s.core.post(id).is_some() || s.core.calls.place() == .Some(id)))
-    if !full {
+    // During a call its own buttons need the room.
+    let full = phone && s.core.room is .Some(id) && s.core.calls.place() == .Some(id)
+    // A forum has no messages of its own to pin or to list files from. On a phone a post has both in its menu.
+    let without = s.core.room is .Some(id) && (s.core.is_forum(id) || phone && s.core.post(id).is_some())
+    if !full && !without {
         b.part({ move x => Msg.Messages(move x) }) { mut b => app.messages.draw_actions(s.messages, s.core, mut b) }
         b.part({ move x => Msg.Messages(.Files(move x)) }) { mut b => app.files.draw_pane_button(s.core, mut b) }
     }
