@@ -42,6 +42,8 @@ pub struct State {
     plans: Plans = Plans {}
     /// Picked for a new folder.
     ticked: Vec<model.Id<model.Server>> = []
+    /// Who sees what is made in a new category. None: everybody.
+    only: Option<Vec<model.Id<model.Role>>> = .None
     /// How the servers stood before what is not saved yet, and how many changes that is.
     rail_was: Option<model.Rail> = .None
     rail_sent: u64 = 0
@@ -62,6 +64,8 @@ pub enum Msg {
     Kind(model.RoomKind)
     Parent(Option<model.Id<model.Room>>)
     Outline(model.Outline)
+    Limit(bool)
+    LimitTo(model.Id<model.Role>)
     Name { text: str }
     Create
     Shut
@@ -111,12 +115,19 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
             s.outline = .Empty
             s.key = c.key()
             s.ticked = []
+            s.only = .None
             if s.form is .RenameFolder(id) && c.rail.folder(id) is .Some(f) { s.name = f.name.clone() }
             if s.form is .NewRoom { from: .Some(id), .. } && c.room_at(id) is .Some(r) { s.name = free_name(c, r) }
         }
         .Kind(kind) => { if s.form is .NewRoom { parent, from, .. } { s.form = .NewRoom { kind, parent, from } } }
         .Parent(parent) => { if s.form is .NewRoom { kind, from, .. } { s.form = .NewRoom { kind, parent, from } } }
         .Outline(o) => s.outline = o
+        .Limit(on) => s.only = if on { .Some([]) } else { .None }
+        .LimitTo(role) => {
+            let now = s.only.clone() ?? []
+            if now.contains(role) { now.retain { x => x != role } } else { now.push(role) }
+            s.only = .Some(move now)
+        }
         .Name { text } => s.name = move text
         .Create => create(mut s, mut c)
         .Shut => {
@@ -182,7 +193,7 @@ fn command(s: State, c: app.base.Core) -> model.Server.Command fails { model.Ref
             if from is .Some(id) && c.room_at(id) is .Some(r) { changes = [.Topic(r.topic.clone()), .Warning(r.warning), .SeenBy(r.seen_by.clone()), .UsedBy(r.used_by.clone())] }
             .AddRoom { key: s.key.clone(), server, kind, name: model.Room.clean_name(kind, s.name)?, parent, changes }
         }
-        .NewCategory => .AddRoom { key: s.key.clone(), server, kind: .Category, name: model.Room.clean_name(.Category, s.name)?, parent: .None }
+        .NewCategory => .AddRoom { key: s.key.clone(), server, kind: .Category, name: model.Room.clean_name(.Category, s.name)?, parent: .None, changes: match s.only { .Some(roles) => [.SeenBy(.Some(model.Admits { roles: roles.clone() }))], .None => [] } }
         _ => {
             model.check_line(.Name, s.name, model.SERVER_NAME_MOST)?
             .Create { key: s.key.clone(), name: s.name.trim().clone(), layout: if s.outline is .Empty { .None } else { .Some(lang.layouts.layout(c.language, s.outline)) } }

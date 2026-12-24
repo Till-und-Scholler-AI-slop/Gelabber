@@ -39,7 +39,7 @@ test "SRV-058 a new channel begins with the lists of its category, and the creat
     }
 }
 
-test "SRV-046 a channel is renamed and described by whoever manages channels and sees it" {
+test "SRV-045 SRV-046 a channel is renamed and described by whoever manages channels and sees it" {
     provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
         let s = open()?
         let till = s.till.clone()
@@ -72,7 +72,7 @@ test "SRV-046 a channel is renamed and described by whoever manages channels and
     }
 }
 
-test "a room that a starter made keeps no fixed name until somebody renames it" {
+test "SRV-004 a room that a starter made keeps no fixed name until somebody renames it" {
     provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
         let s = open()?
         let eva = s.eva.clone()
@@ -86,7 +86,7 @@ test "a room that a starter made keeps no fixed name until somebody renames it" 
     }
 }
 
-test "a layout makes roles, categories and channels with their lists, and a wrong one makes nothing" {
+test "SRV-002 a layout makes roles, categories and channels with their lists, and a wrong one makes nothing" {
     provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
         let s = open()?
         let eva = s.eva.clone()
@@ -116,7 +116,7 @@ test "a layout makes roles, categories and channels with their lists, and a wron
     }
 }
 
-test "channels move within a category, between categories and out of them, categories among themselves" {
+test "SRV-056 SRV-060 channels move within a category, between categories and out of them, categories among themselves" {
     provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
         let s = open()?
         let till = s.till.clone()
@@ -150,7 +150,7 @@ test "channels move within a category, between categories and out of them, categ
     }
 }
 
-test "SRV-055 a category is deleted without its channels, a channel with everything in it" {
+test "SRV-055 SRV-061 a category is deleted without its channels, a channel with everything in it" {
     provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
         let s = open()?
         let till = s.till.clone()
@@ -173,7 +173,7 @@ test "SRV-055 a category is deleted without its channels, a channel with everyth
     }
 }
 
-test "a warning is confirmed once per person, a stronger one again, and 18+ includes Spoiler" {
+test "SRV-017 SRV-052 SRV-053 a warning is confirmed once per person, a stronger one again, and 18+ includes Spoiler" {
     provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
         let s = open()?
         let till = s.till.clone()

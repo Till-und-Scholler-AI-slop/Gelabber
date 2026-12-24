@@ -23,7 +23,7 @@ priv fn newcomer(mut s: srv.live.Stage, name: str) -> srv.live.Actor needs { sql
 
 priv const LISTED: model.Listing = model.Listing { tongue: "en", theme: .Gaming, open: true }
 
-test "SRV-138 SRV-147 with approval on, a link leads to a request, which a moderator accepts or declines" {
+test "SRV-138 SRV-147 SRV-156 SRV-158 SRV-159 SRV-160 SRV-163 with approval on, a link leads to a request, which a moderator accepts or declines" {
     provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
         let s = open()?
         let till = s.till.clone()
@@ -120,7 +120,7 @@ test "SRV-138 the link of somebody who may answer requests lets people in at onc
     }
 }
 
-test "a person has at most ten open requests, and takes back their own" {
+test "SRV-156 SRV-157 a person has at most ten open requests, and takes back their own" {
     provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
         let s = open()?
         let till = s.till.clone()
@@ -186,7 +186,7 @@ test "SRV-165 SRV-166 SRV-167 SRV-168 new members accept the rules they read, an
     }
 }
 
-test "SRV-149 the directory shows listed servers to strangers, by size, text, language and theme" {
+test "SRV-008 SRV-017 SRV-143 SRV-144 SRV-145 SRV-146 SRV-149 SRV-150 SRV-151 SRV-152 the directory shows listed servers to strangers, by size, text, language and theme" {
     provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
         let s = open()?
         let till = s.till.clone()
@@ -213,6 +213,12 @@ test "SRV-149 the directory shows listed servers to strangers, by size, text, la
         assert (try ask(mut s, eva, .Find(.Join { server: small }))) == .Err(.Denied(.AsksFirst))
         assert ask(mut s, eva, .Find(.Join { server: home }))? == .Yes(.Found(.In(home)))
         assert ask(mut s, eva, asks(small, "", "Hello"))? is .Yes(.Join(.Asked(_)))
+        // Taken out by its owner it is gone from there, and the request waits on.
+        let .Some(kept) = s.world.servers.get_cloned(small) else { assert false }
+        let listed_as = kept.server.listing.clone()
+        let _ = ask(mut s, till, .Server(.Change { server: small, changes: [.Listing(.None)] }))?
+        assert (try ask(mut s, eva, .Find(.Look { server: small }))) == .Err(.Missing) && start_joins(s.world, eva)?.asked.len() == 1
+        let _ = ask(mut s, till, .Server(.Change { server: small, changes: [.Listing(listed_as)] }))?
         // A server for adults, one that the operator closed or took out is not there.
         s.world.act<()>(.None) { mut _ => delist(small, .Some(model.Delisted { reason: "Spam", until_ms: srv.live.now_ms() + HOUR }))? }?
         assert (try ask(mut s, eva, .Find(.Look { server: small }))) == .Err(.Missing)

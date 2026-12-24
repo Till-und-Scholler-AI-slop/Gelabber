@@ -4,7 +4,7 @@ priv fn set(server: model.Id<model.Server>, c: model.Server.Change) -> model.Com
 
 priv fn to(server: model.Id<model.Server>, user: model.Id<model.User>) -> model.Command { .Server(.Transfer { server, to: user }) }
 
-test "a manager changes the server field by field, and everybody hears it" {
+test "SRV-007 SRV-008 SRV-013 SRV-015 a manager changes the server field by field, and everybody hears it" {
     provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
         let s = open()?
         let till = s.till.clone()
@@ -29,7 +29,7 @@ test "a manager changes the server field by field, and everybody hears it" {
     }
 }
 
-test "SRV-024 the owner hands the server on and stays a member, and only an owner deletes it" {
+test "SRV-021 SRV-023 SRV-024 the owner hands the server on and stays a member, and only an owner deletes it" {
     provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
         let s = open()?
         let till = s.till.clone()
