@@ -14,6 +14,7 @@ ACC-107	merged	APP-024
 ACC-108	merged	APP-025
 ACC-109	merged	APP-023
 ACC-125	merged	OPS-113
+ACC-131	obsolete	Nobody gets a generated username any more: everyone picks one while registering, also with another provider
 ACC-150	merged	SRV-155
 ACC-152	merged	SRV-122
 ACC-157	merged	VOX-200

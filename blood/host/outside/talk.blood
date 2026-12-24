@@ -14,6 +14,8 @@ pub enum Ask {
     AutoStart { on: bool, reason: str }
     /// Whether the desktop has a service for notices.
     Notices
+    /// Whether somebody touched the computer in the last `ms`. Only GNOME answers this.
+    Hands { ms: i64 }
     Show { banner: app.base.Banner, face: Option<host.system.Icon> }
     Hide { tag: str }
     /// Keeps the screen on, or lets it go dark.
@@ -34,6 +36,7 @@ enum Awaited {
     Start
     Light
     Service
+    Rests { ms: i64 }
     Notice { tag: str, path: str }
 }
 
@@ -62,7 +65,11 @@ struct Talk {
     lit: bool = false
     light: str = ""
     lamp: Option<u32> = .None
+    /// Nobody here tells how long the computer rests.
+    blind: bool = false
 }
+
+const MONITOR: str = "org.gnome.Mutter.IdleMonitor"
 
 const NOTICES: str = "org.freedesktop.Notifications"
 const NOTICES_AT: str = "/org/freedesktop/Notifications"
@@ -142,6 +149,7 @@ fn Talk.ask(mut t: Talk, move a: Ask) {
                 t.light = request_at(t.name, "gelabber${t.asked}")
             } else { t.await(host.dbus.call(SAVER, SAVER_AT, SAVER, "Inhibit", [text("Gelabber"), text(reason)]), .Light) }
         }
+        .Hands { ms } => if !t.blind { t.await(host.dbus.call(MONITOR, "/org/gnome/Mutter/IdleMonitor/Core", MONITOR, "GetIdletime", []), .Rests { ms }) }
         .Notices => t.await(host.dbus.call(NOTICES, NOTICES_AT, NOTICES, "GetServerInformation", []), .Service)
         .Show { banner: b, face } => {
             let old: u32 = 0
@@ -251,6 +259,10 @@ fn Talk.answered(mut t: Talk, what: Awaited, m: host.dbus.Message) {
         } else if !t.flatpak && m.body.len() == 1 && m.body[0].number() is .Some(n) {
             // It may have been let go meanwhile.
             if t.lit { t.lamp = .Some(n.to_u32()) } else { let _ = t.say(host.dbus.call(SAVER, SAVER_AT, SAVER, "UnInhibit", [.U32(n.to_u32())])) }
+        }
+        .Rests { ms } => {
+            let rests: Option<i64> = if ok && m.body.len() == 1 { m.body[0].number() } else { .None }
+            if rests is .Some(n) { t.signs.push(.Hands { on: n < ms }) } else { t.blind = true }
         }
         .Service => t.signs.push(.Notices { may: if ok { .Yes } else { .No } })
         .Notice { tag, path } => if ok && m.body.len() == 1 && m.body[0].number() is .Some(id) {

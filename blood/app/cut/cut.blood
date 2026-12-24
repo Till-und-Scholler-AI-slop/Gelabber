@@ -6,7 +6,7 @@ pub struct Shape { tag: str, across: i64 = 256, down: i64 = 256, round: bool = t
 /// A picture on its way.
 @derive(Eq, Show)
 pub struct Fresh {
-    /// How the host calls the file while it is uploaded.
+    /// How the host calls the file while it is uploaded. Empty for one that the server fetches itself.
     from: str
     size: i64
     sent: i64 = 0
@@ -113,13 +113,19 @@ fn arrived(mut now: Option<Fresh>, status: i64, body: str, shape: Shape, mut c: 
         c.fault(match (try std.json.decode<model.Refusal>(body)).ok() { .Some(r) => lang.refusal(c.language, r), .None => c.t(lang.profile.UPLOAD_FAILED) })
         return .None
     }
+    came(mut now, file, shape, mut c)
+}
+
+/// The server has this file, wherever it comes from.
+pub fn came(mut now: Option<Fresh>, file: model.File, shape: Shape, mut c: app.base.Core) -> Option<Ready> {
+    let .Some(f) = now.clone() else { return .None }
     if !file.mime.starts_with("image/") || file.width == 0 {
         now = .None
         c.fault(c.t(lang.profile.NO_PICTURE))
         return .None
     }
-    if shape.moves && fits_moving(file) { return ready(mut now, Fresh { file: .Some(file), ..f.clone() }, .None) }
-    now = .Some(Fresh { crop: .Some(kit.Crop.of(file.width, file.height, shape.across, shape.down)), file: .Some(file), ..f.clone() })
+    if shape.moves && fits_moving(file) { return ready(mut now, Fresh { file: .Some(file.clone()), ..f.clone() }, .None) }
+    now = .Some(Fresh { crop: .Some(kit.Crop.of(file.width, file.height, shape.across, shape.down)), file: .Some(file.clone()), ..f.clone() })
     .None
 }
 
@@ -145,7 +151,7 @@ pub fn draw_pick(label: str, mut b: view.Build<Msg>) {
 
 pub fn draw_progress(now: Option<Fresh>, c: app.base.Core, mut b: view.Build<Msg>) {
     let .Some(f) = now else { return }
-    if f.crop is .Some(_) { return }
+    if f.crop is .Some(_) || f.from.is_empty() { return }
     let percent = f.sent * 100 / std.num.max(1i64, f.size)
     b.words(.Status, "field-hint", "${c.t(lang.profile.UPLOADING)}, $percent %")
     kit.progress(mut b, c.t(lang.profile.UPLOADING), percent.to_i32(), "$percent %")

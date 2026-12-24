@@ -63,6 +63,7 @@ pub const SPOILER_ABOUT: lang.Text = lang.Text { de: "Den Text verdecken", en: "
 pub const ME_ABOUT: lang.Text = lang.Text { de: "Den Text kursiv senden", en: "Send the text in italics" }
 pub const SHRUG_ABOUT: lang.Text = lang.Text { de: "¯\\_(ツ)_/¯ anhängen", en: "Add ¯\\_(ツ)_/¯" }
 pub const GIF_ABOUT: lang.Text = lang.Text { de: "Ein GIF suchen", en: "Search for a GIF" }
+pub const POLL_ABOUT: lang.Text = lang.Text { de: "Eine Umfrage starten", en: "Start a poll" }
 pub const MSG_ABOUT: lang.Text = lang.Text { de: "Jemandem eine Direktnachricht schreiben", en: "Write somebody a direct message" }
 pub const NO_COMMAND: lang.Text = lang.Text { de: "Diesen Befehl gibt es nicht. Mit // am Anfang wird der Text gesendet.", en: "There is no such command. Start with // to send the text." }
 pub const NEEDS_TEXT: lang.Text = lang.Text { de: "Dieser Befehl braucht einen Text.", en: "This command needs a text." }

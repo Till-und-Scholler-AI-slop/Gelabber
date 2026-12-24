@@ -10,6 +10,10 @@ fn draw_persons(s: State, mut b: view.Build<Msg>) {
         if b.wants(menu) {
             b.layer(menu, view.Node { kind: .Menu, look: "menu", label: c.person(id) }) { mut b =>
                 b.part({ move x => Msg.People(move x) }) { mut b => app.people.draw_menu(c, id, mut b) }
+                if id != c.me && c.server is .Some(server) && app.moderation.has_rows(c, server, id) {
+                    kit.menu_line(mut b)
+                    b.part({ move x => Msg.Moderation(move x) }) { mut b => app.moderation.person_rows(c, server, id, mut b) }
+                }
             }
         }
         if b.wants(card) {

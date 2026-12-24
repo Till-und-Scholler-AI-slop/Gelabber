@@ -1,0 +1,132 @@
+/// A device that nobody touches.
+namespace app.play
+
+const MINUTES: i64 = 60_000
+
+/// Whether the server was told that nobody is there, each time.
+fn told_away(p: Play) -> Vec<bool> {
+    let out: Vec<bool> = []
+    for x in p.fake.asked { if x is .People(.Idle { away }) { out.push(away) } }
+    out
+}
+
+fn mine(p: Play) -> model.Presence { p.app.s.core.social.presence(p.app.s.core.me) }
+
+fn on(b: app.base.Begin) -> Play {
+    let s = sample()
+    Play.start(move s.fake, b)
+}
+
+fn browsed(path: str, watches: bool) -> Play { on(app.base.Begin { browser: true, watches, path: path.clone(), ..begin_wide() }) }
+
+const SET: str = "/settings/notifications"
+const ALL: str = "Eingaben am ganzen Computer zählen"
+
+test "ACC-169 a page without input for 15 minutes counts as left, and any input brings the person back" {
+    let p = browsed("/", false)
+    p.wait(14 * MINUTES)
+    p.tell(.Used)
+    p.wait(MINUTES)
+    p.wait(13 * MINUTES)
+    assert told_away(p).is_empty()
+    p.wait(MINUTES)
+    assert told_away(p) == [true] && mine(p) == .Away
+    p.wait(60 * MINUTES)
+    assert told_away(p) == [true]
+    p.tell(.Used)
+    assert told_away(p) == [true, false] && mine(p) == .Online
+    p.wait(15 * MINUTES)
+    assert told_away(p) == [true, false, true]
+}
+
+test "ACC-169 with the browser's permission 5 minutes without input on the whole computer are enough" {
+    let p = browsed(SET, true)
+    p.press(ALL)
+    assert p.fake.done.any({ x => x == app.base.Fx.Watch { on: true } })
+    // The browser's own question is not answered yet.
+    assert !p.is_on(ALL)
+    p.tell(.Watching { on: true })
+    assert p.is_on(ALL) && p.app.s.core.kept("notify.watch") == .Some("yes")
+    p.wait(4 * MINUTES)
+    assert told_away(p).is_empty()
+    p.wait(MINUTES)
+    assert told_away(p) == [true]
+    p.press(ALL)
+    assert p.fake.done.any({ x => x == app.base.Fx.Watch { on: false } }) && !p.is_on(ALL) && p.app.s.core.kept("notify.watch") == .Some("no")
+    p.wait(5 * MINUTES)
+    assert told_away(p) == [true, false]
+}
+
+test "ACC-169 a browser that refuses says so, and one that cannot watch has no switch" {
+    let p = browsed(SET, true)
+    p.press(ALL)
+    p.tell(.Watching { on: false })
+    assert !p.is_on(ALL) && p.says("Der Browser erlaubt es nicht.")
+    let p = browsed(SET, false)
+    assert !p.has(ALL) && p.says("Du giltst nach 15 Minuten ohne Eingabe als abwesend")
+    let p = on(app.base.Begin { path: SET.clone(), ..begin_wide() })
+    assert !p.says("ohne Eingabe")
+}
+
+test "OPS-204 an operator chooses after how many minutes somebody counts as away" {
+    let s = sample()
+    s.fake.social.away_minutes = 2
+    let p = Play.start(move s.fake, begin_wide())
+    p.wait(MINUTES)
+    assert told_away(p).is_empty()
+    p.wait(MINUTES)
+    assert told_away(p) == [true]
+}
+
+test "ACC-170 the desktop program counts somebody as away after 5 minutes" {
+    let p = on(begin_wide())
+    p.wait(4 * MINUTES)
+    p.tell(.Used)
+    p.wait(MINUTES)
+    p.wait(3 * MINUTES)
+    assert told_away(p).is_empty()
+    p.wait(MINUTES)
+    assert told_away(p) == [true]
+}
+
+test "ACC-168 a device that was left says so again after its connection broke" {
+    let p = on(begin_wide())
+    p.wait(5 * MINUTES)
+    assert told_away(p) == [true]
+    p.fake.restart()
+    p.settle()
+    p.wait(MINUTES)
+    assert told_away(p) == [true, true] && mine(p) == .Away
+}
+
+test "ACC-171 whoever listens in a voice channel stays online, and the time starts when they deafen or leave" {
+    let (p, _) = with_mira(begin_wide())
+    p.wait(30 * MINUTES)
+    assert told_away(p).is_empty()
+    p.press("Ton ausschalten")
+    p.wait(4 * MINUTES)
+    assert told_away(p).is_empty()
+    p.wait(MINUTES)
+    assert told_away(p) == [true]
+    p.press("Ton einschalten")
+    assert told_away(p) == [true, false]
+    p.wait(30 * MINUTES)
+    p.press("Verlassen")
+    p.wait(5 * MINUTES)
+    assert told_away(p) == [true, false, true]
+}
+
+test "ACC-171 whoever a server moves to its channel for people who are away is away at once and stays so there" {
+    let (p, s) = with_mira(begin_wide())
+    for b in p.fake.boards.clone() { if b.server == s.sofa { p.fake.put_board(model.Board { away: .Some(model.Call.Away { room: s.kitchen, after_min: 5 }), ..b.clone() }) } }
+    p.settle()
+    p.fake.send(s.kitchen, .Away { min: 5 })
+    p.settle()
+    assert p.says("Sofa · Küche") && told_away(p) == [true]
+    p.wait(30 * MINUTES)
+    assert told_away(p) == [true]
+    p.tell(.Used)
+    assert told_away(p) == [true, false]
+    p.wait(5 * MINUTES)
+    assert told_away(p) == [true, false, true]
+}

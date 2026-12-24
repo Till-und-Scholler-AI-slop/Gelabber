@@ -1,0 +1,58 @@
+/// A compositor that is only written down here.
+namespace host.outside
+
+fn offers(mut h: Hands, name: u32, interface: str, version: u32) {
+    let a = args([name, interface.len().to_u32() + 1])
+    a.push_str(interface)
+    for _ in interface.len()..padded(interface.len() + 1) { a.push_byte(0) }
+    a.push_u32_le(version)
+    says(mut h, REGISTRY, 0, a)
+}
+
+/// In two pieces, as a socket may bring it.
+fn says(mut h: Hands, object: u32, op: u32, a: std.bytes.Bytes) {
+    let m = std.bytes.Bytes.new()
+    put(mut m, object, op, a)
+    h.hear(m.view_of()[..6])
+    h.hear(m.view_of()[6..])
+}
+
+fn told(mut h: Hands) -> Vec<host.system.Sign> { std.mem.replace(mut h.signs, []) }
+
+test "ACC-170 a compositor says when nobody touches the computer and when somebody is back" {
+    let h = Hands.begin()
+    assert h.out.len() == 24
+    h.out.clear()
+    offers(mut h, 3, "wl_compositor", 6)
+    offers(mut h, 7, "wl_seat", 9)
+    offers(mut h, 11, "ext_idle_notifier_v1", 2)
+    assert h.out.is_empty() && told(mut h).is_empty()
+    says(mut h, LISTED, 0, args([1]))
+    // Two bindings with the numbers from above, and the wish itself.
+    let d = h.out.view_of()
+    let first = (word(d, 4) >> 16).to_u64()
+    assert word(d, 0) == REGISTRY && word(d, 8) == 11 && word(d, first - 4) == NOTIFIER
+    let end = h.out.len() - 20
+    assert word(d, end) == NOTIFIER && word(d, end + 4) == (20 << 16 | 2) && word(d, end + 8) == NOTE && word(d, end + 12) == 30_000 && word(d, end + 16) == SEAT
+    assert told(mut h) == [.Hands { on: true }]
+    says(mut h, NOTE, 0, args([]))
+    assert told(mut h) == [.Hands { on: false }]
+    says(mut h, NOTE, 1, args([]))
+    assert told(mut h) == [.Hands { on: true }] && !h.over
+}
+
+test "ACC-170 a compositor that cannot tell is asked no further" {
+    let h = Hands.begin()
+    offers(mut h, 7, "wl_seat", 9)
+    says(mut h, LISTED, 0, args([1]))
+    assert h.over && told(mut h).is_empty()
+    let h = Hands.begin()
+    h.hear([1, 0, 0, 0, 0, 0, 0, 0])
+    assert h.over
+}
+
+test "the socket of a compositor" {
+    assert compositor(.Some("wayland-0"), .Some("/run/user/1000")) == .Some("/run/user/1000/wayland-0")
+    assert compositor(.Some("/tmp/w"), .None) == .Some("/tmp/w")
+    assert compositor(.None, .Some("/run/user/1000")) is .None && compositor(.Some(""), .Some("/run")) is .None
+}

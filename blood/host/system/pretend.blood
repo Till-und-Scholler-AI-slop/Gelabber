@@ -36,6 +36,8 @@ pub struct Pretended {
     pub later: bool = false
     pub place: Option<Place> = .None
     pub full: Option<bool> = .None
+    /// Somebody works in another program.
+    pub busy: bool = false
     pub signs: Vec<Sign> = []
     pub seen: Seen = Seen {}
 }
@@ -47,6 +49,7 @@ pub service Stage {
     fn answer_later();
     fn no_drawer();
     fn stand(p: Place);
+    fn work(on: bool);
     fn seen() -> Seen;
 }
 
@@ -57,6 +60,8 @@ pub layer Outside.Pretend: Outside, Stage {
     fn set(tray: bool, store: bool) { std.sync.Shared.with_mutex<Pretended, ()>(all, |mut p: Pretended| { p.tray = tray; p.store = store }) }
     fn answer_later() { std.sync.Shared.with_mutex<Pretended, ()>(all, |mut p: Pretended| { p.later = true }) }
     fn no_drawer() { std.sync.Shared.with_mutex<Pretended, ()>(all, |mut p: Pretended| { p.drawer = false }) }
+    fn work(on: bool) { std.sync.Shared.with_mutex<Pretended, ()>(all, |mut p: Pretended| { p.busy = on }) }
+    fn touched(ms: i64) -> bool { std.sync.Shared.with_mutex<Pretended, bool>(all, |mut p: Pretended| { p.busy }) }
     fn stand(at: Place) { std.sync.Shared.with_mutex<Pretended, ()>(all, |mut p: Pretended| { p.place = .Some(at) }) }
     fn seen() -> Seen { std.sync.Shared.with_mutex<Pretended, Seen>(all, |mut p: Pretended| { p.seen.clone() }) }
 

@@ -90,6 +90,8 @@ pub enum Msg {
     /// From the gallery or the camera of a phone.
     Photos { json: str }
     Choose
+    /// Asks something instead of sending a file.
+    Poll
     Remove { file: str }
     Again { file: str }
     Edit { file: str }
@@ -240,6 +242,7 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
     match move m {
         .Picked { json } => picked(mut s, json, false, mut c)
         .Photos { json } => picked(mut s, json, c.kept(app.base.SMALLER) == .Some("yes"), mut c)
+        .Poll => c.news.push(.StartPoll { question: "" })
         .Choose => c.wants.push(.Choose { mark: PICK.clone() })
         .Allowance => c.ask(.File(.Allowance))
         .Reload { path } => {
@@ -408,7 +411,7 @@ fn named(c: app.base.Core, p: app.base.Picked) -> str {
     if !p.name.is_empty() { return p.name.clone() }
     let ending = p.mime.split("/")
     let end = if ending.len() == 2 { ending[1].replace("jpeg", "jpg").replace("svg+xml", "svg") } else { "bin" }
-    "${c.t(lang.files.PICTURE)} ${lang.Moment.at(c.now_ms, c.zone_min).stamp()}.$end"
+    "${c.t(lang.files.PICTURE)} ${c.moment(c.now_ms).stamp()}.$end"
 }
 
 fn attach(mut s: State, room: model.Id<model.Room>, picked: Vec<app.base.Picked>, mut c: app.base.Core) {

@@ -343,6 +343,15 @@ pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
     app.files.hear(mut s.files, news, mut c)
     if app.files.take_alone(mut s.files) is .Some(room) { send(mut s, room, true, mut c) }
     match news {
+        .Mention(user) => {
+            let shown = "@${c.person(user)}"
+            change_text(mut s, mut c, .Draft) { mut w =>
+                if w.from > 0 && !(w.text.byte(w.from - 1) is ' ' | '\n') { w.space() }
+                w.add(shown, "<@${user.n}>")
+                w.space()
+            }
+            write_on(.Draft, mut c)
+        }
         .Planned(room) => {
             let _ = s.drafts.remove(room)
             let _ = app.files.take(mut s.files, room, mut c)

@@ -35,7 +35,7 @@ pub fn row<Msg: std.Storable>(mut b: view.Build<Msg>, c: app.base.Core, l: Line,
     b.enter(view.Node { kind: .Row, look: "hit-head" })
     b.words(.Para, "hit-name", who)
     if c.kind_of(l.author, l.hook) is .Some(kind) { kit.chip(mut b, kind) }
-    b.enter(view.Node { kind: .Time, look: "message-time", label: lang.Moment.at(l.made_ms, c.zone_min).full(c.language) })
+    b.enter(view.Node { kind: .Time, look: "message-time", label: c.moment(l.made_ms).full(c.language) })
     b.run(when)
     b.leave()
     b.leave()

@@ -30,6 +30,11 @@ pub const SYSTEM: lang.Text = lang.Text { de: "Wie das System", en: "Same as the
 pub const DARK: lang.Text = lang.Text { de: "Dunkel", en: "Dark" }
 pub const LIGHT: lang.Text = lang.Text { de: "Hell", en: "Light" }
 pub const LANGUAGE: lang.Text = lang.Text { de: "Sprache und Zeit", en: "Language and time" }
+pub const TONGUE_TEXT: lang.Text = lang.Text { de: "Gilt auch für Mails und Benachrichtigungen vom Server.", en: "Also for emails and notifications from the server." }
+pub const CLOCK: lang.Text = lang.Text { de: "Zeitformat", en: "Time format" }
+pub const CLOCK_USUAL: lang.Text = lang.Text { de: "Wie in der Sprache üblich", en: "As usual in the language" }
+pub const CLOCK_WHOLE: lang.Text = lang.Text { de: "24 Stunden", en: "24 hours" }
+pub const CLOCK_HALF: lang.Text = lang.Text { de: "12 Stunden", en: "12 hours" }
 pub const TONGUE: lang.Text = lang.Text { de: "Sprache", en: "Language" }
 
 pub const ADVANCED: lang.Text = lang.Text { de: "Erweitert", en: "Advanced" }

@@ -5,7 +5,13 @@ namespace lang
 const DAY_MS: i64 = 86_400_000
 
 @derive(Copy, Eq, Show)
-pub struct Moment { year: i64, month: i64, day: i64, hour: i64, minute: i64, weekday: i64, day_number: i64 }
+pub struct Moment { year: i64, month: i64, day: i64, hour: i64, minute: i64, weekday: i64, day_number: i64, half: bool = false }
+
+/// How a person reads a time: how far their clock is ahead of UTC, and whether it goes to 12 twice a day.
+@derive(Copy, Eq, Show)
+pub struct Zone { min: i64, half: bool = false }
+
+pub fn Zone.at(z: Zone, ms: i64) -> Moment { Moment { half: z.half, ..Moment.at(ms, z.min) } }
 
 /// The calendar of `ms`, after Howard Hinnant's `civil_from_days`.
 pub fn Moment.at(ms: i64, zone_min: i64) -> Moment {
@@ -35,7 +41,15 @@ const DAYS_EN: [str; 7] = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday
 /// For the name of a file, on every system: `2026-12-24 14.05`.
 pub fn Moment.stamp(m: Moment) -> str { "${m.year}-${two(m.month)}-${two(m.day)} ${two(m.hour)}.${two(m.minute)}" }
 
-pub fn Moment.clock(m: Moment) -> str { "${two(m.hour)}:${two(m.minute)}" }
+/// `14:05` or `2:05 PM`.
+pub fn Moment.clock(m: Moment) -> str {
+    if !m.half { return "${two(m.hour)}:${two(m.minute)}" }
+    let h = m.hour % 12
+    "${if h == 0 { 12 } else { h }}:${two(m.minute)} ${if m.hour < 12 { "AM" } else { "PM" }}"
+}
+
+/// The same within a sentence, where German adds a word.
+pub fn Moment.oclock(m: Moment, l: model.Language) -> str { if l is .German && !m.half { "${m.clock()} Uhr" } else { m.clock() } }
 
 /// The day as the line between two days of a conversation says it.
 pub fn Moment.day_name(m: Moment, l: model.Language, today: Moment) -> str {
@@ -69,6 +83,13 @@ pub fn Moment.brief(m: Moment, l: model.Language, today: Moment) -> str {
         .German => "${m.day}.${m.month}.$year"
         .English => "${"${m.day} ${MONTHS_EN[(m.month - 1).to_u64()][0..3]} $year".trim()}"
     }
+}
+
+/// Whether `now` is an anniversary of this day. One from the 29th of February comes on the 28th in most years.
+pub fn Moment.recurs(m: Moment, now: Moment) -> bool {
+    let leap = now.year % 4 == 0 && (now.year % 100 != 0 || now.year % 400 == 0)
+    let day = if m.month == 2 && m.day == 29 && !leap { 28 } else { m.day }
+    now.year > m.year && now.month == m.month && now.day == day
 }
 
 /// When something ends: only the time if that is today.
@@ -106,7 +127,7 @@ pub fn Moment.short_date(m: Moment, l: model.Language, today: Moment) -> str {
 
 /// Day and time in full, for a tooltip and for screen readers.
 pub fn Moment.full(m: Moment, l: model.Language) -> str {
-    match l { .German => "${m.date(l)}, ${m.clock()} Uhr", .English => "${m.date(l)}, ${m.clock()}" }
+    "${m.date(l)}, ${m.oclock(l)}"
 }
 
 /// The size of a file.

@@ -9,6 +9,7 @@ pub fn handle(mut w: srv.live.World, who: srv.live.Actor, move cmd: model.Accoun
     match cmd {
         .Speak { language } => {
             let _ = sql"UPDATE accounts SET language = ${language.code()} WHERE user = ${who.user}".exec()?
+            w.tell(.User(who.user), .Account(.Speaks(language)))
             .Yes(.Done)
         }
         .Look => .Yes(.Account(.Security(security(w, who, a)?)))

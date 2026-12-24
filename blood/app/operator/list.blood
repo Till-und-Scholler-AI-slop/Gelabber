@@ -52,7 +52,7 @@ fn back(label: lang.Text, c: app.base.Core, mut b: view.Build<Msg>) {
     if !(c.shape is .Phone) { b.el(.Row, "op-row") { mut b => kit.button(mut b, kit.Button { label: c.t(label), icon: "back", small: true }, Msg.List) } }
 }
 
-fn day(ms: i64, c: app.base.Core) -> str { lang.Moment.at(ms, c.zone_min).date(c.language) }
+fn day(ms: i64, c: app.base.Core) -> str { c.moment(ms).date(c.language) }
 
 /// `Bis 3. Mai 2027, 12:00` or that there is no end.
 fn ends(until_ms: Option<i64>, c: app.base.Core) -> str { match until_ms { .Some(ms) => lang.operator.until(c.language, when(ms, c)), .None => c.t(lang.operator.ENDLESS) } }

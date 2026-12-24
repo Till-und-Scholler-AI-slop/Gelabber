@@ -133,7 +133,7 @@ fn reading(n: model.Notice, l: model.Language, text: str, c: app.base.Core, mut 
     b.enter(view.Node { kind: .Row, look: if n.kind is .Outage { "notice-danger-in" } else { "notice-in" }, key: if l is .German { 1 } else { 2 } })
     kit.icon(mut b, if n.kind is .Outage { "warning" } else { "clock" }, 16)
     b.el(.Col, "contact-notice") { mut b =>
-        b.words(.Para, "contact-title", lang.contact.notice_title(l, n.kind, n.starts_ms, n.ends_ms, lang.Moment.at(c.now_ms, c.zone_min), c.zone_min))
+        b.words(.Para, "contact-title", lang.contact.notice_title(l, n.kind, n.starts_ms, n.ends_ms, c.moment(c.now_ms), c.zone()))
         b.words(.Para, "contact-text", text)
     }
     b.leave()

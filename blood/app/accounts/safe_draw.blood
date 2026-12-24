@@ -144,8 +144,8 @@ fn row_with(mut b: view.Build<SafeMsg>, key: u64, icon: str, name: str, text: st
     b.leave()
 }
 
-fn day(c: app.base.Core, ms: i64) -> str { lang.Moment.at(ms, c.zone_min).date(c.language) }
-fn when(c: app.base.Core, ms: i64) -> str { lang.Moment.at(ms, c.zone_min).full(c.language) }
+fn day(c: app.base.Core, ms: i64) -> str { c.moment(ms).date(c.language) }
+fn when(c: app.base.Core, ms: i64) -> str { c.moment(ms).full(c.language) }
 
 /// The first letter stays, and the part behind the `@`.
 pub fn hidden(email: str) -> str {
@@ -200,7 +200,7 @@ fn page_of(s: Safe, d: Deed, c: app.base.Core) -> Page {
         .SignOut { name, .. } => Page { title: lang.security.sign_out(l, name), yes: c.t(lang.security.SIGN_OUT) }
         .SignOutOthers => Page { title: c.t(lang.security.SIGN_OUT_OTHERS_TITLE), yes: c.t(lang.security.SIGN_OUT_OTHERS), text: c.t(lang.security.SIGN_OUT_OTHERS_TEXT) }
         .Code => Page { title: c.t(lang.security.LET_IN_TITLE), yes: c.t(lang.accounts.GO_ON), text: c.t(lang.security.LET_IN_TEXT) }
-        .LetIn { device, .. } => Page { title: c.t(lang.security.LET_IN_ASK), yes: c.t(lang.security.ALLOW), text: lang.security.let_in_ask(l, device_name(device, c), lang.Moment.at(device.made_ms, c.zone_min).clock()) }
+        .LetIn { device, .. } => Page { title: c.t(lang.security.LET_IN_ASK), yes: c.t(lang.security.ALLOW), text: lang.security.let_in_ask(l, device_name(device, c), c.moment(device.made_ms).clock()) }
         .Archive => Page { title: c.t(lang.security.ARCHIVE), yes: c.t(lang.security.ARCHIVE_ASK), text: c.t(if s.it is .Some(x) && x.archive is .Some(a) && a.is is .Ready { .. } { lang.security.ARCHIVE_CHOOSE_NEW } else { lang.security.ARCHIVE_CHOOSE }) }
         .Rest => Page { title: c.t(lang.security.REST_ASK), yes: c.t(lang.security.REST_YES), danger: true, text: c.t(lang.security.REST_TEXT) }
         .Delete => {

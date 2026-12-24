@@ -80,3 +80,41 @@ test "the language changes every word on the screen at once and is kept" {
     assert !p.says("(bearbeitet)")
     assert p.app.s.core.kept("language") == .Some("en")
 }
+
+test "APP-137 the language is the account's, a device that starts or listens takes it over" {
+    let s = sample()
+    let p = Play.start(move s.fake, app.base.Begin { path: "/settings/language", ..begin_wide() })
+    p.press("English")
+    assert p.fake.asked[p.fake.asked.len() - 1] is .Account(.Speak { language: .English })
+    assert p.says("Language and time")
+    p.fake.tell(.Account(.Speaks(.German)))
+    p.settle()
+    assert p.says("Sprache und Zeit")
+    p.press("English")
+    let other = Play.start(std.mem.replace(mut p.fake, app.fake.Fake.new(NOW)), app.base.Begin { path: "/settings/language", ..begin_wide() })
+    assert other.says("Language and time") && !other.says("Sprache und Zeit")
+}
+
+test "APP-137 a language that the server does not take goes back, with a notice" {
+    let s = sample()
+    let p = Play.start(move s.fake, app.base.Begin { path: "/settings/language", ..begin_wide() })
+    p.fake.refuse = .Some(.Broken)
+    p.press("English")
+    assert p.says("Sprache und Zeit") && p.says(lang.refusal(.German, .Broken))
+    assert p.app.s.core.kept("language") == .Some("de")
+}
+
+test "ACC-205 the clock goes to twelve or to twenty-four on all devices of the account" {
+    let s = sample()
+    let path = "/s/${s.sofa.n}/c/${s.plans.n}"
+    let p = Play.start(move s.fake, app.base.Begin { path: path.clone(), ..begin_wide() })
+    assert !p.says(" PM") && !p.says(" AM")
+    p.tell(.Follow { href: "https://chat.example/settings/language" })
+    p.press("12 Stunden")
+    assert p.fake.asked[p.fake.asked.len() - 1] is .Message(.Like(t)) && t.clock is .Half && t.reactions
+    p.tell(.Follow { href: "https://chat.example$path" })
+    assert p.says(" PM") || p.says(" AM")
+    p.fake.tell(.Message(.Likes(model.Message.Taste { clock: .Whole })))
+    p.settle()
+    assert !p.says(" PM") && !p.says(" AM")
+}

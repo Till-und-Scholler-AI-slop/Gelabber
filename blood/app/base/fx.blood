@@ -40,6 +40,10 @@ pub enum Input {
     Recorder { told: RecordTold }
     /// The window came to the front, or something else did.
     Front { front: bool }
+    /// Somebody touched the computer just now. The host tells it at most twice a minute while that goes on.
+    Used
+    /// Whether the browser watches for input in other programs, after `Fx.Watch`.
+    Watching { on: bool }
     /// Only a browser says this.
     Web(Web)
     /// Whether the system shows notices of the program. Told when it changes.
@@ -86,6 +90,8 @@ pub struct Begin {
     passkeys: bool = false
     /// The browser can read QR codes with the camera.
     scans: bool = false
+    /// The browser can watch for input in other programs.
+    watches: bool = false
     /// The browser can show others a screen. Phones cannot.
     screens: bool = true
     /// The host can fill the screen. An iPhone cannot.
@@ -208,6 +214,9 @@ pub enum Fx {
     Hide { tag: str }
     /// Lets the browser or the system ask the person. The answer comes as `Input.Notices`.
     AskNotices
+    /// Lets the browser watch for input in other programs, or no longer. It may ask the person first. Answers as
+    /// `Input.Watching` when `on` is true.
+    Watch { on: bool }
     /// Only the desktop program is asked this.
     Desk(DeskOrder)
 }

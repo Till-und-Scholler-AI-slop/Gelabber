@@ -7,6 +7,8 @@ priv const HOUR_MS: i64 = 3_600_000
 priv const PAGES_A_MINUTE: u64 = 120
 /// Each one opens a picture as a whole.
 priv const CUTS_A_MINUTE: u64 = 30
+/// Each one makes this server ask another site.
+priv const LOADS_AN_HOUR: u64 = 30
 
 /// Refuses before the first byte of the body is read.
 pub fn plan(mut w: srv.live.World, who: Option<srv.live.Actor>, r: srv.live.Request) -> Option<srv.live.Plan> needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
@@ -16,12 +18,18 @@ pub fn plan(mut w: srv.live.World, who: Option<srv.live.Actor>, r: srv.live.Requ
     if r.length > w.upload_most() { fail .File(.TooLarge { most: w.upload_most().to_i64() }) }
     let _ = voice_of(r)?
     let now = srv.live.now_ms()
-    let (often, day) = (w.number(.UploadsPerHour).to_u64(), w.upload_day_most())
-    if often > 0 && store.uploads_since(me.user, now - HOUR_MS)?.to_u64() >= often { fail .TooOften { wait_ms: 60_000 } }
-    if day > 0 && store.used_today(me.user, now)?.to_u64() + r.length > day { fail .File(.UsedUp { until_ms: store.day_end(now) }) }
+    check_room(w, me, r.length)?
     let id: model.Id<model.File> = w.new_id()
     store.plan_upload(id, me.user, r.length.to_i64(), now)?
     .Some(.Store { id, most: w.upload_most() })
+}
+
+/// Whether this person may still take in so many bytes now.
+priv fn check_room(w: srv.live.World, me: srv.live.Actor, bytes: u64) needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    let now = srv.live.now_ms()
+    let (often, day) = (w.number(.UploadsPerHour).to_u64(), w.upload_day_most())
+    if often > 0 && store.uploads_since(me.user, now - HOUR_MS)?.to_u64() >= often { fail .TooOften { wait_ms: 60_000 } }
+    if day > 0 && store.used_today(me.user, now)?.to_u64() + bytes > day { fail .File(.UsedUp { until_ms: store.day_end(now) }) }
 }
 
 pub fn request(mut w: srv.live.World, who: Option<srv.live.Actor>, r: srv.live.Request) -> Option<srv.live.Response> needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
@@ -120,6 +128,7 @@ pub fn handle(mut w: srv.live.World, who: srv.live.Actor, move cmd: model.File.C
             changed(mut w, held, model.File { spoiler, ..held.file.clone() })?
         }
         .Cut { id, how } => cut(mut w, who, id, how)?
+        .Load { address } => bring(mut w, who, address)?
         .Shared { room, kind, before } => {
             count_page(mut w, who)?
             .Yes(.File(shared(w, who, room, kind, before ?? std.i64.MAX)?))
@@ -164,6 +173,31 @@ priv fn cut(mut w: srv.live.World, who: srv.live.Actor, id: model.Id<model.File>
         .None => {
             w.limit("cut", "${who.user.n}", srv.live.Rate { most: CUTS_A_MINUTE, per_ms: srv.live.MINUTE_MS })?
             .Later(.Crop(jobs.CropOut { files: w.settings.files.clone(), from: held.body.n, id: w.new_id<model.File>().n, how }))
+        }
+    }
+}
+
+/// The other site sees this server once and never the people who look at the picture.
+priv fn bring(mut w: srv.live.World, who: srv.live.Actor, typed: str) -> srv.live.Answer needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    let url = model.File.clean_address(typed)?
+    match w.job_done() {
+        .Some(.Unfolded(jobs.Unfolded { found: .Some(found), .. })) => {
+            if found.pictures.is_empty() { fail .File(.NotWhatItSays) }
+            let (n, k) = found.pictures[0].clone()
+            let look = k.look.clone()
+            let id = model.Id<model.File> { n }
+            check_room(w, who, k.size.to_u64())?
+            let file = model.File { id, name: model.File.named_as(clean_name(found.page.title), look.mime), mime: look.mime.clone(), size: k.size, width: look.width, height: look.height, moves: look.moves, small: k.small, colour: look.colour }
+            let now = srv.live.now_ms()
+            store.add_file(file, who.user, now, k.small_mime)?
+            store.count_upload(id, who.user, k.size, now)?
+            .Yes(.File(.File(file.clone())))
+        }
+        .Some(_) => fail .File(.NotWhatItSays)
+        .None => {
+            check_room(w, who, 0)?
+            w.limit("load", "${who.user.n}", srv.live.Rate { most: LOADS_AN_HOUR, per_ms: HOUR_MS })?
+            .Later(.Unfold(jobs.Link { url, closed: srv.links.closed(w), files: w.settings.files.clone(), ids: [w.new_id<model.File>().n], bare: true }))
         }
     }
 }

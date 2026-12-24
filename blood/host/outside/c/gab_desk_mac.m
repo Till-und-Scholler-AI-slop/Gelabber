@@ -89,6 +89,12 @@ void gab_desk_alert(const uint8_t *title, size_t title_len, const uint8_t *text,
 }
 
 uint32_t gab_desk_can_hide(void) { return 1; }
+
+uint32_t gab_desk_rests(uint64_t *ms) {
+    *ms = (uint64_t)(CGEventSourceSecondsSinceLastEventType(kCGEventSourceStateCombinedSessionState, kCGAnyInputEventType) * 1000.0);
+    return 1;
+}
+
 // Metal has no device without a graphics card, and there is no Mac without one.
 uint32_t gab_desk_can_draw_alone(void) { return 0; }
 void gab_desk_draw_alone(void) {}

@@ -105,8 +105,8 @@ fn start_of_two(c: app.base.Core, user: model.Id<model.User>, mut b: view.Build<
     let name = c.person(user)
     if blocked { b.words(.Para, "feed-text", c.t(lang.talks.BLOCKED)) }
     if c.social.friend(user) is .Some(since) {
-        let (then, now) = (lang.Moment.at(since, c.zone_min), lang.Moment.at(c.now_ms, c.zone_min))
-        if then.month == now.month && then.day == now.day && now.year > then.year { b.words(.Para, "feed-text", lang.messages.friends_for(c.language, now.year - then.year)) }
+        let (then, now) = (c.moment(since), c.moment(c.now_ms))
+        if then.recurs(now) { b.words(.Para, "feed-text", lang.messages.friends_for(c.language, now.year - then.year)) }
         b.words(.Para, "feed-text", lang.people.friends_since(c.language, then.date(c.language)))
     }
     let ask = c.social.ask(user)
@@ -117,7 +117,7 @@ fn start_of_two(c: app.base.Core, user: model.Id<model.User>, mut b: view.Build<
                 kit.button(mut b, kit.Button { label: c.t(lang.people.ACCEPT_ASK), small: true, tone: .Main }, Msg.Person(.Answer { user, yes: true }))
                 kit.button(mut b, kit.Button { label: c.t(lang.people.DECLINE_ASK), small: true }, Msg.Person(.Answer { user, yes: false }))
             }
-        } else if !blocked && c.social.friend(user) is .None && !c.is_bot(user) { kit.button(mut b, kit.Button { label: c.t(lang.people.ADD_FRIEND), icon: "plus", small: true }, Msg.Person(.Ask(.User(user)))) }
+        } else if !blocked && c.social.friend(user) is .None && !c.is_bot(user) && c.social.takes_ask(user) == .Some(true) { kit.button(mut b, kit.Button { label: c.t(lang.people.ADD_FRIEND), icon: "plus", small: true }, Msg.Person(.Ask(.User(user)))) }
         let card = b.opens(.Press, app.base.person_card(user))
         kit.button_on(mut b, kit.Button { label: c.t(lang.people.PROFILE), icon: "person", small: true }, [card])
         if blocked { kit.button(mut b, kit.Button { label: c.t(lang.people.UNBLOCK), small: true }, Msg.Person(.Unblock { user })) } else {
@@ -178,7 +178,7 @@ fn stamp(s: State, c: app.base.Core, h: app.base.History, i: u64) -> u64 {
     x
 }
 
-fn day(c: app.base.Core, ms: i64) -> i64 { lang.Moment.at(ms, c.zone_min).day_number }
+fn day(c: app.base.Core, ms: i64) -> i64 { c.moment(ms).day_number }
 
 fn near(c: app.base.Core, who: model.Id<model.User>, ms: i64, next_who: model.Id<model.User>, next_ms: i64) -> bool {
     who == next_who && next_ms - ms < JOIN_MS && day(c, ms) == day(c, next_ms)
@@ -271,7 +271,7 @@ fn body(c: app.base.Core, m: model.Message, mut b: view.Build<Msg>) {
         app.text.draw(mut b, c, m.text, app.text.Reading { key: m.id.n.to_u64(), everyone, here, open: spoilers_open(c, m.room), menu: app.base.message_menu(m.id) })
     }
     if m.edited_ms is .Some(ms) {
-        b.enter(view.Node { kind: .Time, look: "message-mark", label: lang.Moment.at(ms, c.zone_min).full(c.language) })
+        b.enter(view.Node { kind: .Time, look: "message-mark", label: c.moment(ms).full(c.language) })
         b.run(c.t(lang.messages.EDITED))
         b.leave()
     }
@@ -359,7 +359,7 @@ fn new_line(c: app.base.Core, mut b: view.Build<Msg>) {
 fn day_line(c: app.base.Core, ms: i64, mut b: view.Build<Msg>) {
     b.el(.Row, "day") { mut b =>
         b.leaf(view.Node { kind: .Col, look: "day-line", flags: view.QUIET })
-        b.words(.Para, "day-name", lang.Moment.at(ms, c.zone_min).day_name(c.language, lang.Moment.at(c.now_ms, c.zone_min)))
+        b.words(.Para, "day-name", c.moment(ms).day_name(c.language, c.moment(c.now_ms)))
         b.leaf(view.Node { kind: .Col, look: "day-line", flags: view.QUIET })
     }
 }
@@ -379,7 +379,7 @@ fn side(c: app.base.Core, author: model.Id<model.User>, hook: Option<str>, ms: i
 }
 
 fn time(c: app.base.Core, ms: i64, look: str, mut b: view.Build<Msg>) {
-    let at = lang.Moment.at(ms, c.zone_min)
+    let at = c.moment(ms)
     b.enter(view.Node { kind: .Time, look: look.clone(), label: at.full(c.language) })
     b.run(at.clock())
     b.leave()

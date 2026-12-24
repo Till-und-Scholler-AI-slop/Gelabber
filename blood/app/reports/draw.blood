@@ -81,7 +81,7 @@ fn flag(c: app.base.Core, x: model.Report.Flag, mut b: view.Build<Msg>) {
         kit.avatar(mut b, name, author.id.n, 32)
         b.el(.Col, "flag-lines") { mut b =>
             b.words(.Para, "flag-name", name)
-            b.words(.Para, "field-hint", lang.reports.place(c.language, room, lang.Moment.at(m.made_ms, c.zone_min).full(c.language)))
+            b.words(.Para, "field-hint", lang.reports.place(c.language, room, c.moment(m.made_ms).full(c.language)))
         }
         kit.chip(mut b, c.t(lang.reports.reason(x.reason)))
     }

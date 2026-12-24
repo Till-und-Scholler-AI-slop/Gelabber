@@ -208,6 +208,21 @@ test "ACC-151 SRV-120 on one server somebody has another name, picture, banner a
     }
 }
 
+test "ACC-179 a card says whether this person may ask for a friendship" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = srv.live.Stage.open([tables()])?
+        let (rafi, till) = (s.rafi.clone(), s.till.clone())
+        assert card_for(mut s, till, rafi)? is .Some(a) && a.asks
+        for (from, asks) in [(model.FriendsFrom.Servers, true), (.Code, false), (.Nobody, false), (.Everyone, true)] {
+            s.world.put_manners(rafi.user, srv.live.Manners { let_in: model.LetIn { friends_from: from } })?
+            assert card_for(mut s, till, rafi)? is .Some(c) && c.asks == asks
+        }
+        assert card_for(mut s, till, till)? is .Some(own) && !own.asks
+        s.world.put_friends(till.user, rafi.user, 0)?
+        assert card_for(mut s, till, rafi)? is .Some(friend) && !friend.asks
+    }
+}
+
 test "ACC-154 ACC-162 a card is there for people near, and a small one for those who may not see all of it" {
     provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
         let s = srv.live.Stage.open([tables()])?
@@ -220,7 +235,7 @@ test "ACC-154 ACC-162 a card is there for people near, and a small one for those
         s.world.put_ask(eva.user, till.user, 0)?
         assert card_for(mut s, till, eva)? is .Some(_)
         s.world.put_manners(rafi.user, srv.live.Manners { let_in: model.LetIn { card_for_friends: true } })?
-        assert card_for(mut s, till, rafi)? == .Some(model.Profile.Card { user: model.User { id: rafi.user, name: "rafi", username: "rafi" }, profile: .None })
+        assert card_for(mut s, till, rafi)? == .Some(model.Profile.Card { user: model.User { id: rafi.user, name: "rafi", username: "rafi" }, profile: .None, asks: true })
         s.world.put_friends(till.user, rafi.user, 0)?
         assert card_for(mut s, till, rafi)? is .Some(c) && c.profile is .Some(_)
         s.world.drop_friends(till.user, rafi.user)?
@@ -230,7 +245,7 @@ test "ACC-154 ACC-162 a card is there for people near, and a small one for those
     }
 }
 
-test "OPS-009 a card says that somebody is an operator once they chose it, and not after their address left the list" {
+test "ACC-160 OPS-009 a card says that somebody is an operator once they chose it, and not after their address left the list" {
     provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
         let s = srv.live.Stage.open([srv.accounts.tables(), srv.operator.tables(), tables()])?
         let (rafi, till) = (s.rafi.clone(), s.till.clone())

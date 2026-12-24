@@ -129,7 +129,7 @@ fn draw_group(c: app.base.Core, people: Vec<model.User>, title: str, label: str,
         let card = b.opens(.Press, app.base.person_card(p.id))
         b.enter(view.Node { kind: .Button, look: "person", on: [card] })
         // A program is not there or away.
-        kit.face(mut b, kit.Face { presence: if p.bot { .None } else { .Some(app.people.dot(c.social.presence(p.id))) }, ..c.face(p.id, 32) })
+        kit.face(mut b, kit.Face { presence: if p.bot { .None } else { .Some(app.people.dot(c, p.id)) }, ..c.face(p.id, 32) })
         b.el(.Col, "grow") { mut b =>
             b.words(.Para, "person-name", c.person(p.id))
             b.words(.Para, "person-user", if p.bot { c.t(lang.bots.BOT) } else { app.people.under(c, p.id) })

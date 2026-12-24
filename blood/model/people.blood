@@ -115,6 +115,8 @@ pub struct People.Start {
     nicks: Vec<Nick> = []
     shown: Vec<Shown> = []
     mine: Mine = Mine {}
+    /// `Setting.AwayMinutes`.
+    away_minutes: i64 = 5
 }
 
 pub fn Status.clean(s: Status, now_ms: i64) -> Option<Status> fails { Refusal } {

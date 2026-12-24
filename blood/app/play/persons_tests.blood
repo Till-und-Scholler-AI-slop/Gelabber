@@ -1,0 +1,180 @@
+/// What can be done with a person, wherever they appear.
+namespace app.play
+
+/// Rafi looks at "allgemein" on "Sofa", which he owns. `change` comes before the client starts.
+fn at_sofa(change: (mut Sample) -> ()) -> (Play, Sample) {
+    let s = sample()
+    s.befriend()
+    change(mut s)
+    let p = Play.start(std.mem.replace(mut s.fake, app.fake.Fake.new(NOW)), app.base.Begin { path: "/s/${s.sofa.n}/c/${s.general.n}", ..begin_wide() })
+    (move p, move s)
+}
+
+/// Opens the menu of a person with the right button, and gives the words in it.
+fn menu_at(mut p: Play, name: str) -> str {
+    p.at(p.control(name), .Context, "")
+    match p.app.screen.root.at(p.app.top_layer()) { .Some(n) => n.words(), .None => "" }
+}
+
+/// Whether these stand one behind the other.
+fn in_order(words: str, rows: Vec<str>) -> bool {
+    let from: u64 = 0
+    for r in rows {
+        let at = words.find_from(r, from) catch { NotFound => return false }
+        from = at + r.len()
+    }
+    true
+}
+
+test "ACC-165 the menu of a person has their profile first and what a moderator may do last" {
+    let (p, _) = at_sofa({ _ => })
+    let words = menu_at(mut p, "Ada")
+    assert in_order(words, ["Profil", "Nachricht", "Erwähnen", "Freund hinzufügen", "Blockieren", "Melden", "Nachrichten ansehen", "Auszeit geben", "Vom Server entfernen", "Sperren"])
+    p.press("Erwähnen")
+    assert p.field(FIELD) == "@Ada " && p.app.screen.root.at(p.control(FIELD)) is .Some(_)
+    p.press("Senden")
+    assert p.fake.messages[p.fake.messages.len() - 1].text.starts_with("<@")
+    let _ = menu_at(mut p, "Ada")
+    p.press("Melden")
+    assert p.app.screen.root.count(.Dialog) == 1 && p.says("Ada")
+}
+
+test "ACC-165 who moderates nothing has no such rows, a friend can get another name, and one's own menu is short" {
+    let (p, s) = at_sofa({ mut s => s.fake.me = .Some(s.till) })
+    let words = menu_at(mut p, "Mira Lang")
+    assert in_order(words, ["Profil", "Nachricht", "Erwähnen", "Freundschaft beenden", "Spitzname", "Blockieren", "Melden"]) && !words.contains("Sperren")
+    p.press_away()
+    assert !menu_at(mut p, "Till").contains("Blockieren")
+    p.press_away()
+    // Outside of a server there is nobody to mention and nothing to moderate.
+    p.went("/d/friends")
+    assert !menu_at(mut p, "Nachricht an Mira Lang").contains("Erwähnen")
+    let _ = s
+}
+
+test "ACC-165 a bot is not written to, befriended or reported" {
+    let (p, _) = at_sofa({ mut s =>
+        let bot = s.fake.add_bot(s.sofa, s.rafi, "Wetterfrosch")
+        let _ = s.fake.write(bot, s.general, "Morgen wird es sonnig.")
+    })
+    let words = menu_at(mut p, "Wetterfrosch")
+    assert words.contains("Profil") && words.contains("Erwähnen")
+    for row in ["Freund hinzufügen", "Melden", "Vom Server entfernen", "Sperren"] { assert !words.contains(row) }
+}
+
+test "ACC-179 a friend request goes out from the menu and the card, unless the other one takes none" {
+    let (p, _) = at_sofa({ _ => })
+    let _ = menu_at(mut p, "Ada")
+    p.press("Freund hinzufügen")
+    assert p.says("Anfrage an Ada gesendet.")
+    assert menu_at(mut p, "Ada").contains("Anfrage zurückziehen")
+    let (q, _) = at_sofa({ mut s => s.fake.closed.push(s.fake.people[3].user.id) })
+    let _ = menu_at(mut q, "Ada")
+    q.press_disabled("Freund hinzufügen")
+    q.press("Profil")
+    assert q.says("@ada.b") && !q.has("Freund hinzufügen")
+}
+
+test "ACC-174 whoever is invisible sees a mark of their own on their picture" {
+    let (p, _) = friendly("/d/friends", 1280)
+    p.fake.tell(.People(.Mine(model.Mine { mode: .Invisible, ..p.app.s.core.social.mine })))
+    p.fake.tell(.People(.Shown(model.Shown { user: p.app.s.core.me, presence: .Offline })))
+    p.settle()
+    let me = p.app.s.core.me
+    assert app.people.dot(p.app.s.core, me) == .Hidden
+    p.fake.tell(.People(.Mine(model.Mine { mode: .Automatic, ..p.app.s.core.social.mine })))
+    p.settle()
+    assert app.people.dot(p.app.s.core, me) == .Offline
+}
+
+test "ACC-185 the own friend code can be copied, scanned and shared, and a link fills it in" {
+    let (p, _) = friendly("/d/friends", 1280)
+    p.press("Hinzufügen")
+    let link = "${p.app.s.core.public}/friend/${p.app.s.people.code}"
+    assert p.app.s.people.code != "" && p.says(p.app.s.people.code) && !p.has("Teilen")
+    assert p.app.screen.root.find(.Section, "QR-Code zum Link mit deinem Freundescode") != 0
+    p.press("Link kopieren")
+    assert p.app.s.core.fx.is_empty() && p.fake.done.any({ x => x == .Copy { text: link.clone() } })
+    let s = sample()
+    s.befriend()
+    let q = Play.start(move s.fake, app.base.Begin { path: "/friend/k7qx-m2pd", width: 390, coarse: true, browser: true, ..begin_wide() })
+    assert q.field("Benutzername oder Freundescode") == "K7QX-M2PD"
+    q.press("Teilen")
+    assert q.fake.done.any({ x => x == .ShareLink { href: link.clone() } })
+}
+
+test "ACC-187 the page of friends opens on who is online and says in which voice channel they sit" {
+    let s = sample()
+    s.befriend()
+    s.fake.sit(s.mira, s.lounge, model.Call.State {})
+    let p = Play.start(move s.fake, app.base.Begin { path: "/d/friends", ..begin_wide() })
+    assert p.says("Online · 2") && p.has("Alle") && p.has("Ausstehend, 1") && p.has("Hinzufügen")
+    assert p.says("🌲 Im Wald, abends wieder da") && p.says("Wohnzimmer")
+    p.press("Nachricht an Mira Lang")
+    assert p.app.s.core.place is .Talk(_)
+    let t = sample()
+    t.befriend()
+    for id in [t.mira, t.till] { t.fake.show(id, .Offline, .None) }
+    let q = Play.start(move t.fake, app.base.Begin { path: "/d/friends", ..begin_wide() })
+    assert q.says("Alle · 3")
+}
+
+test "ACC-191 a conversation tells of the anniversary of a friendship, every year on its day" {
+    for (since, now, says) in [("2024-12-23", "2026-12-23", true), ("2024-12-23", "2026-12-24", false), ("2024-02-29", "2026-02-28", true), ("2024-02-29", "2028-02-28", false), ("2024-02-29", "2028-02-29", true), ("2026-12-23", "2026-12-23", false)] {
+        assert day_of(since).recurs(day_of(now)) == says
+    }
+    let s = sample()
+    s.befriend()
+    let two_years = NOW - 730 * DAY
+    s.fake.social.friends = [model.Friend { user: s.till, since_ms: two_years }]
+    let p = Play.start(move s.fake, app.base.Begin { path: "/d", ..begin_wide() })
+    p.press("Till")
+    assert p.says("seit 2 Jahren befreundet")
+}
+
+/// The day of a date like 2026-12-23.
+fn day_of(day: str) -> lang.Moment {
+    let n = [std.num.parse_i64(x) ?? 0 for x in day.split("-")]
+    lang.Moment { year: n[0], month: n[1], day: n[2], hour: 12, minute: 0, weekday: 0, day_number: 0 }
+}
+
+test "MSG-167 a conversation in the list says when and what was written last, and that a draft waits in it" {
+    let (p, _) = friendly("/d", 1280)
+    assert p.says("Du: Ja, der liegt bei mir.") && p.says("Jo mit einem ziemlich langen Anzeigenamen: Ich kann erst ab Samstag.")
+    p.press("Mira Lang")
+    p.type_into("Nachricht an Mira Lang", "Bis mor")
+    assert !p.has("Mira Lang, Entwurf")
+    p.press("Till")
+    assert p.has("Mira Lang, Entwurf")
+    p.press("Neue Unterhaltung")
+    p.press("Letzte Nachricht zeigen")
+    assert !p.says("Du: Ja, der liegt bei mir.") && p.says("🌲 Im Wald, abends wieder da")
+}
+
+test "MSG-018 /poll opens the form of a poll with the question filled in, and not where only text goes" {
+    let (p, s) = at_sofa({ _ => })
+    p.type_into(FIELD, "/po")
+    assert p.has("/poll")
+    p.type_into(FIELD, "/poll Wohin fahren wir?")
+    p.press("Senden")
+    assert p.field("Frage") == "Wohin fahren wir?" && p.app.screen.root.count(.Dialog) == 1
+    p.press_away()
+    assert p.field(FIELD) == ""
+    let eva = p.fake.add_person("Eva", "eva")
+    let room = p.fake.add_talk(eva, .FromMe { sent: 1 })
+    p.went("/d/${room.n}")
+    p.type_into("Nachricht an Eva", "/poll Und du?")
+    assert p.says("Diesen Befehl gibt es nicht")
+    p.press("Mehr zur Nachricht")
+    assert !p.has("Umfrage starten")
+    let _ = s
+}
+
+test "MSG-059 the menu of files on a phone starts a poll as well" {
+    let s = sample()
+    let p = Play.start(move s.fake, app.base.Begin { path: "/s/${s.sofa.n}/c/${s.general.n}", ..phone_page() })
+    p.press("Datei anhängen")
+    for row in ["Fotos und Videos", "Foto aufnehmen", "Video aufnehmen"] { assert p.has(row) }
+    p.press("Umfrage starten")
+    assert p.has("Frage") && !p.has("Foto aufnehmen")
+}

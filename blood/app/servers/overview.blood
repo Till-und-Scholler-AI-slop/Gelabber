@@ -122,7 +122,7 @@ pub fn draw_overview(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
     let .Some(h) = server_here(c) else { return }
     b.el(.Col, "overview") { mut b =>
         b.el(.Col, "overview-head") { mut b =>
-            b.words(.Para, "overview-greeting", lang.overview.greeting(c.language, lang.Moment.at(c.now_ms, c.zone_min).hour, c.person(c.me)))
+            b.words(.Para, "overview-greeting", lang.overview.greeting(c.language, c.moment(c.now_ms).hour, c.person(c.me)))
             b.words(.Heading, "overview-name", h.name)
             if !h.about.is_empty() { b.words(.Para, "join-text", h.about) }
             b.words(.Para, "field-hint", lang.servers.member_count(c.language, c.members_of(h.id).len()))

@@ -82,7 +82,7 @@ fn Fake.people_act(mut f: Fake, me: model.Id<model.User>, c: model.People.Comman
             let clean: Option<model.Status> = if status is .Some(s) { s.clean(f.now_ms)? } else { .None }
             f.show(me, .Online, clean)
         }
-        .Idle { .. } => {}
+        .Idle { away } => if f.social.mine.mode is .Automatic { f.show(me, if away { .Away } else { .Online }, f.status_of(me)) }
     }
     .Done
 }

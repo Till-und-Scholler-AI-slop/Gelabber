@@ -114,6 +114,15 @@ void gab_desk_alert(const uint8_t *title, size_t title_len, const uint8_t *text,
 }
 
 uint32_t gab_desk_can_hide(void) { return 1; }
+
+uint32_t gab_desk_rests(uint64_t *ms) {
+    LASTINPUTINFO last = {.cbSize = sizeof last};
+    if (!GetLastInputInfo(&last)) return 0;
+    // Both clocks start anew after 49 days, and the difference is right all the same.
+    *ms = GetTickCount() - last.dwTime;
+    return 1;
+}
+
 // WARP comes with Windows.
 uint32_t gab_desk_can_draw_alone(void) { return 1; }
 void gab_desk_draw_alone(void) {

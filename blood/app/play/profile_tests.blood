@@ -137,6 +137,35 @@ test "ACC-153 ACC-161 badges stand on the card and say what they mean" {
     assert q.says("Betreibt diese Gelabber-Instanz.")
 }
 
+test "ACC-137 the picture may come from another site: an address that is none says so, and a good one leads to the frame" {
+    let (p, s) = profile()
+    let label = "Profilbild von einer Webadresse"
+    p.type_into(label, "http://see.example/ich.jpg")
+    p.press("Bild laden")
+    assert p.hint(label) == "Gib eine Adresse an, die mit https:// beginnt." && !p.fake.asked.any({ c => c is .File(.Load { .. }) })
+    p.type_into(label, "https://berg.example/ich.jpg")
+    p.press("Bild laden")
+    assert p.hint(label).starts_with("Unter dieser Adresse liegt kein Bild")
+    p.type_into(label, "https://see.example/ich.jpg")
+    p.submit(label)
+    assert p.typed(label) == "" && !p.has("Bild laden")
+    p.press("Speichern")
+    assert p.fake.asked.any({ c => c is .Profile(.Picture { part: .Face, cut: .Some(_), .. }) }) && p.fake.user(s.rafi).picture is .Some(_)
+}
+
+test "ACC-160 a press on a badge writes out what it means, and a deactivated account has none" {
+    let (p, s) = card_of_mira({ _ => })
+    assert !p.says("Betreibt diese Gelabber-Instanz.")
+    p.press("Betreiber")
+    assert p.says("Betreibt diese Gelabber-Instanz.")
+    p.press("Betreiber")
+    assert !p.says("Betreibt diese Gelabber-Instanz.")
+    for x in mut p.fake.people { if x.user.id == s.mira { x.user.state = .Resting } }
+    p.fake.tell(.Account(.Changed(p.fake.user(s.mira))))
+    p.settle()
+    assert !p.says("Betreiber")
+}
+
 test "ACC-155 ACC-156 a card says since when, and leads to servers and friends in common" {
     let (p, _) = card_of_mira({ _ => })
     assert p.says("Dabei seit ") && p.says("Befreundet seit ")

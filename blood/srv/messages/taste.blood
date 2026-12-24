@@ -5,21 +5,22 @@ namespace srv.messages
 pub fn tables() -> store.Tables {
     store.Tables {
         subject: "tastes"
-        steps: ["CREATE TABLE tastes(user INTEGER PRIMARY KEY REFERENCES people(id) ON DELETE CASCADE, reactions INTEGER NOT NULL, dots INTEGER NOT NULL);", "ALTER TABLE tastes ADD COLUMN plays INTEGER NOT NULL DEFAULT 1; ALTER TABLE tastes ADD COLUMN cards INTEGER NOT NULL DEFAULT 1;"]
+        steps: ["CREATE TABLE tastes(user INTEGER PRIMARY KEY REFERENCES people(id) ON DELETE CASCADE, reactions INTEGER NOT NULL, dots INTEGER NOT NULL);", "ALTER TABLE tastes ADD COLUMN plays INTEGER NOT NULL DEFAULT 1; ALTER TABLE tastes ADD COLUMN cards INTEGER NOT NULL DEFAULT 1;", "ALTER TABLE tastes ADD COLUMN clock INTEGER NOT NULL DEFAULT 0;"]
     }
 }
 
 @derive(sql.Row)
-priv struct Taste { reactions: i64, dots: i64, plays: i64, cards: i64 }
+priv struct Taste { reactions: i64, dots: i64, plays: i64, cards: i64, clock: i64 }
 
 pub fn taste(user: model.Id<model.User>) -> model.Message.Taste needs { sql.Db } fails { sql.Error } {
-    let .Some(t) = sql"SELECT reactions, dots, plays, cards FROM tastes WHERE user = $user".query_opt<Taste>()? else { return model.Message.Taste {} }
-    model.Message.Taste { reactions: t.reactions != 0, plays: t.plays != 0, cards: t.cards != 0, dots: match t.dots { 1 => .Pulsing, 2 => .Still, _ => .Moving } }
+    let .Some(t) = sql"SELECT reactions, dots, plays, cards, clock FROM tastes WHERE user = $user".query_opt<Taste>()? else { return model.Message.Taste {} }
+    model.Message.Taste { reactions: t.reactions != 0, plays: t.plays != 0, cards: t.cards != 0, dots: match t.dots { 1 => .Pulsing, 2 => .Still, _ => .Moving }, clock: match t.clock { 1 => .Half, 2 => .Whole, _ => .Usual } }
 }
 
 priv fn like(mut w: srv.live.World, user: model.Id<model.User>, t: model.Message.Taste) needs { sql.Db } fails { sql.Error } {
     let (reactions, plays, cards): (i64, i64, i64) = (if t.reactions { 1 } else { 0 }, if t.plays { 1 } else { 0 }, if t.cards { 1 } else { 0 })
     let dots: i64 = match t.dots { .Moving => 0, .Pulsing => 1, .Still => 2 }
-    let _ = sql"INSERT INTO tastes(user, reactions, dots, plays, cards) VALUES($user, $reactions, $dots, $plays, $cards) ON CONFLICT(user) DO UPDATE SET reactions = excluded.reactions, dots = excluded.dots, plays = excluded.plays, cards = excluded.cards".exec()?
+    let clock: i64 = match t.clock { .Usual => 0, .Half => 1, .Whole => 2 }
+    let _ = sql"INSERT INTO tastes(user, reactions, dots, plays, cards, clock) VALUES($user, $reactions, $dots, $plays, $cards, $clock) ON CONFLICT(user) DO UPDATE SET reactions = excluded.reactions, dots = excluded.dots, plays = excluded.plays, cards = excluded.cards, clock = excluded.clock".exec()?
     w.tell(.User(user), .Message(.Likes(t)))
 }

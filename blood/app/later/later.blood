@@ -101,6 +101,11 @@ impl view.Typed for Msg {
 
 const TICK: str = "later.tick"
 
+/// Whether somebody may start a poll there. An unanswered request takes nothing but text.
+pub fn may_start(c: app.base.Core, room: model.Id<model.Room>) -> bool { c.may(room, .Write(rights.Letter { plain: false })) }
+
+fn ask_all(mut s: State, question: str, mut c: app.base.Core) { if c.room is .Some(r) && may_start(c, r) { s.asking = .Some(Asking { room: r, key: c.key(), question: question.clone() }) } }
+
 pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
     match m {
         .Flip => c.flip_side(.Later)
@@ -141,7 +146,7 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
             s.asking = .None
             s.voters = .None
         }
-        .Ask => { if c.room is .Some(r) { s.asking = .Some(Asking { room: r, key: c.key() }) } }
+        .Ask => ask_all(mut s, "", mut c)
         .Question { text } => with_poll(mut s) { mut a => a.question = text.clone() }
         .Option { at, text } => with_poll(mut s) { mut a => if at < a.options.len() { a.options[at] = text.clone() } }
         .AddOption => with_poll(mut s) { mut a => if a.options.len() < model.POLL_OPTIONS_MOST { a.options.push("") } }
@@ -249,6 +254,7 @@ pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
     match news {
         .Went => { if c.side == .Some(.Later) && s.rows is .None { load(mut s, mut c) } }
         .Opened(_) => tick(mut s, mut c)
+        .StartPoll { question } => ask_all(mut s, question, mut c)
         .Event(.Message(.New { .. })) => tick(mut s, mut c)
         .Event(.Message(.Edited(m))) => { if s.rows is .Some(rows) { s.rows = .Some(rows.map { x => if x.id == m.id { m.clone() } else { x.clone() } }) } }
         .Event(.Message(.Deleted { id, .. })) => { if s.rows is .Some(rows) { s.rows = .Some(rows.filter { x => x.id != id }) } }

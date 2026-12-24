@@ -59,9 +59,15 @@ fn appearance(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
 }
 
 fn language(c: app.base.Core, mut b: view.Build<Msg>) {
-    kit.group(mut b, kit.Group { title: c.t(lang.settings.TONGUE), here: true, saved: c.is_done(LANGUAGE), mark: LANGUAGE }) { mut b =>
+    kit.group(mut b, kit.Group { title: c.t(lang.settings.TONGUE), text: c.t(lang.settings.TONGUE_TEXT), everywhere: true, saved: c.is_done(LANGUAGE), mark: LANGUAGE }) { mut b =>
         let of: Vec<kit.Choice> = [kit.Choice { label: "Deutsch" }, kit.Choice { label: "English" }]
         kit.radios(mut b, kit.Radios { label: c.t(lang.settings.TONGUE), of: move of, at: .Some(if c.language is .German { 0 } else { 1 }), shown: false }) { i => Msg.Language(if i == 0 { .German } else { .English }) }
+    }
+    kit.group(mut b, kit.Group { title: c.t(lang.settings.CLOCK), everywhere: true, saved: c.is_done(CLOCK), mark: CLOCK }) { mut b =>
+        let of: Vec<kit.Choice> = [kit.Choice { label: c.t(lang.settings.CLOCK_USUAL) }, kit.Choice { label: c.t(lang.settings.CLOCK_WHOLE), hint: "14:30" }, kit.Choice { label: c.t(lang.settings.CLOCK_HALF), hint: "2:30 PM" }]
+        let at: u64 = 0
+        for i in 0..CLOCKS.len() { if CLOCKS[i] == c.taste.clock { at = i } }
+        kit.radios(mut b, kit.Radios { label: c.t(lang.settings.CLOCK), of: move of, at: .Some(at), shown: false }) { i => Msg.Clock(i) }
     }
 }
 

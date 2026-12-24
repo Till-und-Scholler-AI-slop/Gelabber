@@ -48,3 +48,10 @@ test "a day in a field reads back as the same day, written as people write it wh
     assert m.day_field(.German, true) == "23.12.2026" && m.day_field(.German, false) == "2026-12-23" && m.day_field(.English, true) == "2026-12-23"
     for typed in [true, false] { assert read_day(m.day_field(.German, typed)) == .Some(m.day_number) }
 }
+
+test "ACC-205 a clock of twelve hours has no hour zero, and German adds its word only to one of twenty-four" {
+    let half = Zone { min: 0, half: true }
+    let table: [(i64, str); 4] = [(0, "12:00 AM"), (9, "9:00 AM"), (12, "12:00 PM"), (23, "11:00 PM")]
+    for (hour, text) in table { assert half.at(hour * 3_600_000).clock() == text }
+    assert half.at(0).oclock(.German) == "12:00 AM" && Zone { min: 60 }.at(0).oclock(.German) == "01:00 Uhr" && Zone { min: 60 }.at(0).oclock(.English) == "01:00"
+}

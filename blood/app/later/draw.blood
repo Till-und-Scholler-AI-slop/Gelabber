@@ -34,8 +34,8 @@ fn state_of(c: app.base.Core, s: model.Saved) -> str {
 }
 
 /// The rows of the menu beside the field for messages. `plan` is what stands in it, if it can be sent.
-pub fn draw_more(c: app.base.Core, plan: Option<Plan>, mut b: view.Build<Msg>) {
-    kit.menu_item(mut b, "poll", c.t(lang.later.START_POLL), false, Msg.Ask)
+pub fn draw_more(c: app.base.Core, room: model.Id<model.Room>, plan: Option<Plan>, mut b: view.Build<Msg>) {
+    if may_start(c, room) { kit.menu_item(mut b, "poll", c.t(lang.later.START_POLL), false, Msg.Ask) }
     let row = kit.Item { icon: "clock", label: c.t(lang.later.SCHEDULE) }
     match plan {
         .Some(p) => kit.menu_row(mut b, row, Msg.Plan(p.clone()))

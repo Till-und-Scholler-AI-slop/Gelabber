@@ -34,10 +34,10 @@ pub fn hours(l: model.Language, n: i64) -> str {
 pub fn uses(l: model.Language, n: i64) -> str { if n == 0 { (lang.Text { de: "Unbegrenzt", en: "No limit" }).to(l) } else { "$n" } }
 
 /// Until when the link works and how often it was used.
-pub fn state(l: model.Language, i: model.Invite, zone_min: i64) -> str {
+pub fn state(l: model.Language, i: model.Invite, zone: lang.Zone) -> str {
     let end = match i.ends_ms {
         .Some(ms) => {
-            let at = lang.Moment.at(ms, zone_min).full(l)
+            let at = zone.at(ms).full(l)
             match l { .German => "Gilt bis $at", .English => "Works until $at" }
         }
         .None => match l { .German => "Gilt, bis ihn jemand widerruft", .English => "Works until someone revokes it" }
@@ -50,8 +50,8 @@ pub fn state(l: model.Language, i: model.Invite, zone_min: i64) -> str {
     "$end · $used"
 }
 
-pub fn until(l: model.Language, ms: i64, zone_min: i64) -> str {
-    let at = lang.Moment.at(ms, zone_min).full(l)
+pub fn until(l: model.Language, ms: i64, zone: lang.Zone) -> str {
+    let at = zone.at(ms).full(l)
     match l { .German => "Gilt bis $at", .English => "Works until $at" }
 }
 pub fn title(l: model.Language, server: str) -> str { match l { .German => "Leute zu „$server“ einladen", .English => "Invite people to “$server”" } }

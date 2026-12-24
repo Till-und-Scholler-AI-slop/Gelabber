@@ -36,6 +36,10 @@ pub struct Around {
     media: bool = false
     /// Where new versions are asked for.
     updates: str = ""
+    /// The system says that somebody is at the computer, until it says otherwise.
+    hands: bool = false
+    /// When the system is asked for that again, by the clock that never goes back.
+    looks: i64 = 0
     /// A start in the background waits this long for a tray, by the clock that never goes back.
     waits: i64 = 0
     /// The system was asked to keep the screen on, and refused until this time.
@@ -47,6 +51,9 @@ pub struct Around {
 const TRAY_MS: i64 = 5000
 /// A system that does not keep the screen on is asked again after this long.
 const LIGHT_MS: i64 = 60_000
+
+/// How often the system is asked whether somebody is at the computer.
+const HANDS_MS: i64 = 30_000
 
 fn Around.logs_call(a: Around) -> bool { a.media && a.desk.log_verbose }
 
@@ -103,6 +110,14 @@ pub fn Around.tend(mut a: Around, mut c: Client, now: i64, clock: i64, front: bo
         }
         // Nobody could find the window without a tray, and nobody can sign in without a window.
         if c.app.s.core.session is .Out || (!a.desk.tray && clock >= a.waits) { a.show() }
+    }
+    if clock >= a.looks {
+        a.looks = clock + HANDS_MS
+        c.alarm("host.hands", HANDS_MS)
+        if host.system.Outside.touched(HANDS_MS) || a.hands {
+            c.app.input(now, .Used)
+            heard = true
+        }
     }
     let front = front && !a.hidden
     if front != a.front {
@@ -184,6 +199,11 @@ fn Around.sign(mut a: Around, mut c: Client, move s: host.system.Sign, now: i64)
         }
         .Notices { may } => {
             c.app.input(now, .Notices { may })
+            .None
+        }
+        .Hands { on } => {
+            a.hands = on
+            if on { a.looks = 0 }
             .None
         }
         .Notice { path } => {

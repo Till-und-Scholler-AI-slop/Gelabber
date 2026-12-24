@@ -37,7 +37,7 @@ priv fn is_friend(s: srv.live.Stage, a: srv.live.Actor, b: srv.live.Actor) -> bo
     start(s.world, a)?.friends.any({ f => f.user == b.user }) && start(s.world, b)?.friends.any({ f => f.user == a.user })
 }
 
-test "a friend request by username reaches somebody without a shared server, and a yes makes friends" {
+test "ACC-179 ACC-190 a friend request by username reaches somebody without a shared server, and a yes makes friends" {
     provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
         let s = srv.live.Stage.open([tables()])?
         let (till, eva) = (s.till.clone(), s.eva.clone())

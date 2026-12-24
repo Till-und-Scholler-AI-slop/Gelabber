@@ -19,6 +19,6 @@ pub const ROLES: lang.Text = lang.Text { de: "Rollen", en: "Roles" }
 pub const LIMITED: lang.Text = lang.Text { de: "nur für bestimmte Rollen", en: "for certain roles only" }
 
 pub fn from(l: model.Language, name: str) -> str { match l { .German => "Vorlage von „$name“", .English => "Template of “$name”" } }
-pub fn last(l: model.Language, ms: i64, zone_min: i64) -> str { let at = lang.Moment.at(ms, zone_min).full(l); match l { .German => "Zuletzt abgeglichen: $at", .English => "Last synced: $at" } }
+pub fn last(l: model.Language, ms: i64, zone: lang.Zone) -> str { let at = zone.at(ms).full(l); match l { .German => "Zuletzt abgeglichen: $at", .English => "Last synced: $at" } }
 /// The names are those of channels that not everybody sees.
 pub fn reveals(l: model.Language, names: str) -> str { match l { .German => "Der Link zeigt auch die Namen dieser beschränkten Kanäle: $names.", .English => "The link also shows the names of these limited channels: $names." } }

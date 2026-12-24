@@ -5,7 +5,7 @@ const HOUR_MS: i64 = 3_600_000
 
 /// The offered times with their names. The dialog adds "Anderer Zeitpunkt".
 fn offers(c: app.base.Core, of: Purpose) -> Vec<(lang.Text, i64)> {
-    let today = lang.Moment.at(c.now_ms, c.zone_min)
+    let today = c.moment(c.now_ms)
     let tomorrow = nine(c, today.day_number + 1)
     match of {
         .Remind(_) => [(lang.later.IN_30, c.now_ms + HOUR_MS / 2), (lang.later.IN_HOUR, c.now_ms + HOUR_MS), (lang.later.IN_3, c.now_ms + 3 * HOUR_MS), (lang.later.TOMORROW, tomorrow)]
@@ -19,7 +19,7 @@ fn offers(c: app.base.Core, of: Purpose) -> Vec<(lang.Text, i64)> {
 fn nine(c: app.base.Core, day: i64) -> i64 { (day * 1440 + 540 - c.zone_min) * 60_000 }
 
 fn open_when(c: app.base.Core, move of: Purpose, old: Option<i64>) -> When {
-    let at = lang.Moment.at(old ?? (c.now_ms / HOUR_MS + 2) * HOUR_MS, c.zone_min)
+    let at = c.moment(old ?? (c.now_ms / HOUR_MS + 2) * HOUR_MS)
     let pick = if old is .Some(_) { offers(c, of).len() } else { 0 }
     When { of: move of, pick, date: at.day_field(c.language, c.desk.is_some()), clock: at.clock() }
 }

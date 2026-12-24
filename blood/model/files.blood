@@ -5,6 +5,7 @@ namespace model
 /// The longest sides of the smaller versions.
 pub const SMALL_SIDES: [u64; 2] = [400, 800]
 pub const FILE_NAME_MOST: u64 = 255
+pub const ADDRESS_MOST: u64 = 2048
 pub const ALT_MOST: u64 = 1000
 /// Files of a conversation per page.
 pub const SHARED_PAGE: i64 = 30
@@ -56,6 +57,8 @@ pub enum File.Command {
     Cover { id: Id<File>, spoiler: bool }
     /// Makes another file out of a picture that is not sent yet. The first one stays, for another try.
     Cut { id: Id<File>, how: File.Cut }
+    /// Takes in the picture at an address of another site, as if this person had uploaded it.
+    Load { address: str }
     /// The newest first. `before` is the `at` of the last one that is known.
     Shared { room: Id<Room>, kind: File.Kind, before: Option<i64> }
     /// Links in the messages of a conversation, in the same order.
@@ -129,6 +132,14 @@ pub fn File.renamed(old: str, new: str) -> str fails { Refusal } {
     out.push(end)
     check_line(.Name, out, FILE_NAME_MOST)?
     out
+}
+
+/// The address of a picture on another site.
+pub fn File.clean_address(s: str) -> str fails { Refusal } {
+    let t = s.trim()
+    if t.len() > ADDRESS_MOST { fail .Bad { field: .Address, why: .Long } }
+    if !std.text.ascii_lower_str(t).starts_with("https://") || t.contains(" ") { fail .Bad { field: .Address, why: .Wrong } }
+    t
 }
 
 pub fn File.clean_alt(s: str) -> str fails { Refusal } { clean_text(s, ALT_MOST) catch {

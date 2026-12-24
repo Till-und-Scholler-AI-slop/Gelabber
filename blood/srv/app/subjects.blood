@@ -119,7 +119,7 @@ priv fn start(mut w: srv.live.World, who: srv.live.Actor) -> model.Start needs {
         public: w.settings.public.clone()
         directory: w.settings.directory
         joins: srv.servers.start_joins(w, who)?
-        accounts: srv.accounts.start(w, who)
+        accounts: srv.accounts.start(w, who)?
         servers: srv.servers.start(w, who)?
         social: srv.people.start(w, who)?
         talks: srv.talks.start(w, who, newest(w, who)?)

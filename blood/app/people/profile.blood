@@ -24,6 +24,9 @@ pub struct Edit {
     fresh: Option<app.cut.Fresh> = .None
     fresh_part: model.Profile.Part = .Face
     fresh_server: Option<model.Id<model.Server>> = .None
+    /// Where a picture lies on another site, and what is wrong with that.
+    address: str = ""
+    address_wrong: Option<str> = .None
     /// How many commands of a save have no answer yet.
     storing: u64 = 0
     wrong: Vec<(model.Field, str)> = []
@@ -41,6 +44,8 @@ pub enum Change {
     /// 0 is the profile for everywhere, the others are the servers in their order.
     Where(u64)
     Cut { part: model.Profile.Part, what: app.cut.Msg }
+    Address { text: str }
+    Load
     NoPicture(model.Profile.Part)
     Again(model.Id<model.File>)
     Forget(model.Id<model.File>)
@@ -57,6 +62,7 @@ impl view.Typed for Change {
             .Pronouns { .. } => .Pronouns { text: text.clone() }
             .About { .. } => .About { text: text.clone() }
             .OwnHue { accent, .. } => .OwnHue { accent, text: text.clone() }
+            .Address { .. } => .Address { text: text.clone() }
             .Cut { part, what } => .Cut { part, what: view.Typed.with_text(what.clone(), text) }
             _ => m
         }
@@ -117,6 +123,23 @@ pub fn change(mut e: Edit, move m: Change, mut c: app.base.Core) {
             }
             let step = app.cut.update(mut e.fresh, what, shape(part), mut c)
             keep(e, step, mut c)
+        }
+        .Address { text } => {
+            e.address = move text
+            e.address_wrong = .None
+        }
+        .Load => {
+            if e.fresh is .Some(_) { return }
+            let checked = try model.File.clean_address(e.address)
+            match checked {
+                .Err(no) => e.address_wrong = .Some(lang.refusal(c.language, no))
+                .Ok(address) => {
+                    e.fresh = .Some(app.cut.Fresh { from: "", size: 0 })
+                    e.fresh_part = .Face
+                    e.fresh_server = e.server
+                    c.ask(.File(.Load { address }))
+                }
+            }
         }
         .NoPicture(part) => c.ask(.Profile(.NoPicture { part, server: e.server }))
         .Again(id) => c.ask(.Profile(.Again(id)))
@@ -222,10 +245,20 @@ fn hear_profile(mut s: State, news: app.base.News, mut c: app.base.Core) -> bool
             let step = app.cut.hear(mut s.edit.fresh, news, shape(s.edit.fresh_part), mut c)
             keep(s.edit, step, mut c)
         }
+        .Yes { command: .File(.Load { .. }), reply: .File(.File(file)) } => {
+            s.edit.address = ""
+            let step = app.cut.came(mut s.edit.fresh, file, shape(.Face), mut c)
+            keep(s.edit, step, mut c)
+        }
+        .No { command: .File(.Load { .. }), refusal } => {
+            s.edit.fresh = .None
+            s.edit.address_wrong = .Some(if refusal is .File(.NotWhatItSays) { c.t(lang.profile.NOTHING_THERE) } else { lang.refusal(c.language, refusal) })
+        }
         .Yes { command: .Profile(.Mine { server }), reply: .Profile(.Mine(m)) } => told_mine(mut s.edit, m, server, c)
         .Yes { command: .Profile(.Card { user, server }), reply: .Profile(.Card(card)) } => {
             c.meet(card.user)
             for f in card.friends { c.meet(f) }
+            c.social.takes.insert(user, card.asks)
             s.cards.insert(user, Kept { server, card: card.clone() })
         }
         .Yes { command: .Profile(cmd), .. } => {
@@ -267,6 +300,16 @@ fn hear_profile(mut s: State, news: app.base.News, mut c: app.base.Core) -> bool
             s.edit.wrong = []
         }
         .Card(user) => ask_card(user, mut c)
+        // The first lines of a conversation offer to become friends.
+        .Opened(_) | .Started => {
+            if c.room is .Some(r) && c.partner(r) is .Some(user) && c.social.friend(user) is .None && !c.is_bot(user) { ask_card(user, mut c) }
+            return false
+        }
+        // What stood between the two decides whether one may ask the other.
+        .Event(.People(.AskGone { user } | .Parted { user } | .Unblocked { user })) => {
+            if c.social.takes.contains(user) { ask_card(user, mut c) }
+            return false
+        }
         // Whoever has the card of this person open sees at once what is new on it.
         .Event(.Account(.Changed(u))) => {
             if s.cards.contains(u.id) { ask_card(u.id, mut c) }

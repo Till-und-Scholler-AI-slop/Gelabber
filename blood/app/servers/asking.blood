@@ -186,8 +186,8 @@ fn draw_mine(c: app.base.Core, mut b: view.Build<Msg>) {
         kit.avatar(mut b, a.name, a.server.n, 40)
         b.el(.Col, "grow") { mut b =>
             b.words(.Para, "person-name", a.name)
-            b.words(.Para, "person-user", lang.joining.asked(c.language, a.made_ms, c.zone_min))
-            if a.state is .Declined { b.words(.Para, "join-text", "${c.t(lang.joining.DECLINED)}. ${lang.joining.again(c.language, a.again_ms, c.zone_min)}") } else { b.words(.Para, "join-text", c.t(lang.joining.WAITS)) }
+            b.words(.Para, "person-user", lang.joining.asked(c.language, a.made_ms, c.zone()))
+            if a.state is .Declined { b.words(.Para, "join-text", "${c.t(lang.joining.DECLINED)}. ${lang.joining.again(c.language, a.again_ms, c.zone())}") } else { b.words(.Para, "join-text", c.t(lang.joining.WAITS)) }
         }
         if a.state is .Open { kit.button(mut b, kit.Button { label: c.t(lang.joining.WITHDRAW), small: true }, Msg.Ask(.Withdraw(a.id))) }
         b.leave()
@@ -222,12 +222,12 @@ fn draw_join(c: app.base.Core, j: model.Join, mut b: view.Build<Msg>) {
     kit.avatar(mut b, j.person.name, j.person.id.n, 40)
     b.el(.Col, "grow") { mut b =>
         b.words(.Para, "person-name", j.person.name)
-        b.words(.Para, "person-user", "@${j.person.username} · ${lang.Moment.at(j.made_ms, c.zone_min).full(c.language)}")
+        b.words(.Para, "person-user", "@${j.person.username} · ${c.moment(j.made_ms).full(c.language)}")
         if !j.text.is_empty() { b.words(.Para, "join-text", j.text) }
         if j.invited_by is .Some(u) { b.words(.Para, "person-user", lang.joining.invited_by(c.language, u.name)) }
         if j.state != .Open {
             let by = match j.by { .Some(u) => u.name.clone(), .None => c.t(lang.SOMEBODY) }
-            let at = lang.Moment.at(j.decided_ms, c.zone_min).full(c.language)
+            let at = c.moment(j.decided_ms).full(c.language)
             b.words(.Para, "person-user", "${if j.state is .Accepted { lang.joining.accepted_by(c.language, by) } else { lang.joining.declined_by(c.language, by) }}, $at")
         }
         if j.state is .Open {
@@ -252,8 +252,8 @@ fn draw_links(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
         kit.avatar(mut b, i.maker.name, i.maker.id.n, 32)
         b.el(.Col, "grow") { mut b =>
             b.words(.Para, "person-name", i.code)
-            b.words(.Para, "person-user", lang.joining.made_by(c.language, i.maker.name, i.made_ms, c.zone_min))
-            b.words(.Para, "person-user", lang.invites.state(c.language, i, c.zone_min))
+            b.words(.Para, "person-user", lang.joining.made_by(c.language, i.maker.name, i.made_ms, c.zone()))
+            b.words(.Para, "person-user", lang.invites.state(c.language, i, c.zone()))
         }
         kit.button(mut b, kit.Button { label: c.t(lang.joining.REVOKE), small: true, key: view.key_of(i.code) }, Msg.Ask(.Revoke { code: i.code.clone() }))
         b.leave()

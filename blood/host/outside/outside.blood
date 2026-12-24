@@ -20,6 +20,7 @@ pub shareable extern service Native {
     priv fn badge(text: [u8]) = "gab_desk_badge"
     priv fn icon(rgba: [u8], size: u32) = "gab_desk_icon"
     priv fn flash() = "gab_desk_flash"
+    priv fn rests(mut ms: u64) -> u32 = "gab_desk_rests"
     priv fn raise() = "gab_desk_raise"
     priv fn full() -> u32 = "gab_desk_full"
     priv fn light(on: u32, reason: [u8]) -> u32 = "gab_desk_light"
@@ -99,6 +100,7 @@ pub layer Live(system: app.base.System): host.system.Outside needs { Native } {
     fn badge(text: str) { Native.badge(std.bytes.of_str(text).view_of()) }
     fn icon(icon: host.system.Icon) { Native.icon(icon.rgba.view_of(), icon.size) }
     fn flash() { Native.flash() }
+    fn touched(ms: i64) -> bool { (rests() ?? ms) < ms }
     fn raise() { Native.raise() }
     fn is_full() -> Option<bool> { full_now() }
     fn keep_light(on: bool, reason: str) -> bool { Native.light(if on { 1 } else { 0 }, std.bytes.of_str(reason).view_of()) == 1 }
@@ -137,6 +139,12 @@ pub layer Live(system: app.base.System): host.system.Outside needs { Native } {
     fn look(path: str) -> bool { false }
     fn reveal(path: str) -> bool { false }
     fn start_with(on: bool, reason: str) -> bool { false }
+}
+
+/// How long nobody has touched the computer, where the system says so when it is asked.
+fn rests() -> Option<i64> needs { Native } {
+    let ms: u64 = 0
+    if Native.rests(mut ms) == 1 { .Some(ms.to_i64()) } else { .None }
 }
 
 fn draw_emoji(text: str, px: u32) -> Option<Vec<u8>> needs { Native } {

@@ -29,7 +29,7 @@ fn draw_bans(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
         b.el(.Col, "mod-lines") { mut b =>
             b.words(.Para, "mod-name", name)
             let by = if c.people.contains(x.by) { c.person(x.by) } else { "" }
-            b.words(.Para, "field-hint", lang.moderation.banned_by(c.language, by, lang.Moment.at(x.at_ms, c.zone_min).date(c.language)))
+            b.words(.Para, "field-hint", lang.moderation.banned_by(c.language, by, c.moment(x.at_ms).date(c.language)))
             if !x.reason.is_empty() { b.words(.Para, "mod-small", lang.audit.reason(c.language, x.reason)) }
         }
         let key = view.mix(x.user.n.to_u64(), 63)

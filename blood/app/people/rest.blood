@@ -1,0 +1,65 @@
+/// Whether somebody is at this device. After a while without input the server hears that nobody is.
+namespace app.people
+
+const REST: str = "people.rest"
+
+struct Rest {
+    /// The last input that this device knows of. 0 before the first start.
+    used_ms: i64 = 0
+    /// The server counts the device as untouched.
+    away: bool = false
+    listens: bool = false
+}
+
+fn quiet_ms(c: app.base.Core) -> i64 { if c.browser && !c.watching { c.social.page_away_ms() } else { c.social.away_ms } }
+
+/// Whoever listens to a call is there without touching anything. In the channel for people who are away nobody does.
+fn listens(c: app.base.Core) -> bool {
+    let .Some(h) = c.calls.here else { return false }
+    if c.calls.deafened { return false }
+    let .Some(r) = c.room_at(h.seat.room) else { return true }
+    let .Some(server) = r.server else { return true }
+    let .Some(x) = c.realms.get_view(server) else { return true }
+    !(x.board.away is .Some(a) && a.room == r.id)
+}
+
+fn hear_rest(mut s: Rest, news: app.base.News, mut c: app.base.Core) {
+    if news is .Used { s.used_ms = c.now_ms }
+    if !(c.session is .In) { return }
+    match news {
+        .Started => {
+            if s.used_ms == 0 { s.used_ms = c.now_ms }
+            // The server takes every new connection for one that is in use.
+            if s.away { c.ask(.People(.Idle { away: true })) } else { wind(s, mut c) }
+        }
+        .Used => back(mut s, mut c)
+        .Watching => wind(s, mut c)
+        .Timer { tag } => if tag == REST && !s.listens { if c.now_ms - s.used_ms < quiet_ms(c) { wind(s, mut c) } else { leave(mut s, mut c) } }
+        _ => {}
+    }
+    let now = listens(c)
+    if now != s.listens {
+        s.listens = now
+        if now { back(mut s, mut c) } else {
+            s.used_ms = c.now_ms
+            wind(s, mut c)
+        }
+    }
+    if news is .Event(.Call(.Go { seat, why: .Away { .. }, .. })) && c.calls.here is .Some(h) && h.seat.id == seat { leave(mut s, mut c) }
+}
+
+/// Looks again when the time is up. One timer is enough: input only moves the end.
+fn wind(s: Rest, mut c: app.base.Core) { if !s.away { c.fx.push(.After { tag: REST.clone(), ms: std.num.max(s.used_ms + quiet_ms(c) - c.now_ms, 0) }) } }
+
+fn leave(mut s: Rest, mut c: app.base.Core) {
+    if s.away { return }
+    s.away = true
+    c.ask(.People(.Idle { away: true }))
+}
+
+fn back(mut s: Rest, mut c: app.base.Core) {
+    if !s.away { return }
+    s.away = false
+    c.ask(.People(.Idle { away: false }))
+    wind(s, mut c)
+}

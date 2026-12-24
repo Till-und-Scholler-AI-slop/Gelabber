@@ -188,8 +188,8 @@ fn row(c: app.base.Core, message: model.Id<model.Message>, author: model.Id<mode
     b.enter(view.Node { kind: .Item, look: "files-item" })
     what(mut b)
     b.el(.Row, "files-item-by") { mut b =>
-        let at = lang.Moment.at(made_ms, c.zone_min)
-        b.words(.Para, "files-size", "${c.person(author)} · ${at.day_name(c.language, lang.Moment.at(c.now_ms, c.zone_min))}")
+        let at = c.moment(made_ms)
+        b.words(.Para, "files-size", "${c.person(author)} · ${at.day_name(c.language, c.moment(c.now_ms))}")
         kit.button(mut b, kit.Button { label: c.t(lang.messages.TO_MESSAGE), tone: .Bare, icon: "next", words: false, small: true }, Msg.Seek(message))
     }
     b.leave()

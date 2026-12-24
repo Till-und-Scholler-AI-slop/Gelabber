@@ -24,7 +24,7 @@ fn composer(s: State, c: app.base.Core, room: model.Room, mut b: view.Build<Msg>
             b.part({ move x => Msg.Files(.Media(move x)) }) { mut b => app.media.draw_recorder(s.files.media, c, mut b) }
             return
         }
-        b.part({ move x => Msg.Files(move x) }) { mut b => app.files.draw_button(c, c.t(lang.messages.ATTACH), takes_files, mut b) }
+        b.part({ move x => Msg.Files(move x) }) { mut b => app.files.draw_button(c, c.t(lang.messages.ATTACH), takes_files, app.later.may_start(c, room.id), mut b) }
         // A phone has no room for all of them beside the field, so some stand in the menu.
         let phone = c.shape is .Phone
         let none = app.files.pile(s.files, room.id).is_empty()
@@ -57,7 +57,7 @@ fn more_button(s: State, c: app.base.Core, room: model.Room, d: Draft, mut b: vi
     kit.wide_menu_button(mut b, kit.Button { label: c.t(lang.messages.MORE_WAYS), tone: .Bare, icon: "more", words: false }, view.mix(room.id.n.to_u64(), 0x3e10) | 1) { mut b =>
         if c.shape is .Phone && c.gifs { kit.menu_item(mut b, "gif", c.t(lang.gifs.OPEN), false, Msg.Files(.Gifs(.Open))) }
         if c.shape is .Phone { kit.menu_row(mut b, kit.Item { icon: "format", label: c.t(lang.messages.FORMATS), on: .Some(s.formats) }, Msg.Formats) }
-        b.part({ move x => Msg.Later(move x) }) { mut b => app.later.draw_more(c, to_plan(s, c, room, d), mut b) }
+        b.part({ move x => Msg.Later(move x) }) { mut b => app.later.draw_more(c, room.id, to_plan(s, c, room, d), mut b) }
     }
 }
 
@@ -65,7 +65,7 @@ fn more_button(s: State, c: app.base.Core, room: model.Room, d: Draft, mut b: vi
 fn to_plan(s: State, c: app.base.Core, room: model.Room, d: Draft) -> Option<app.later.Plan> {
     let pile = app.files.pile(s.files, room.id)
     if !ready(s, room.id) || app.files.busy(pile) { return .None }
-    let .Say(words) = plan(converted(c, d.text.source()), !pile.is_empty(), c.gifs) else { return .None }
+    let .Say(words) = plan(converted(c, d.text.source()), !pile.is_empty(), ways(c)) else { return .None }
     let .Ok(text) = try model.Message.clean(words, pile.len()) else { return .None }
     let files: Vec<model.Id<model.File>> = []
     for f in pile { if f.made is .Some(x) { files.push(x.id) } }

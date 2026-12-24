@@ -189,13 +189,18 @@ fn run(move l: Life, lock: std.os.Fd) needs { Machine, host.call.Machine, Glass 
     defer std.sync.Channel.release(move signs)
     let uid = host.outside.user()
     let who = host.outside.Who { uid, flatpak, bus: std.sys.Env.var("DBUS_SESSION_BUS_ADDRESS") ?? "unix:path=/run/user/$uid/bus", home: own() }
+    let stop = host.net.Bell.new()?
+    let screen = host.outside.compositor(std.sys.Env.var("WAYLAND_DISPLAY"), std.sys.Env.var("XDG_RUNTIME_DIR"))
     scope {
+        let hands = fork { if screen is .Some(path) { host.outside.watch_hands(path, signs, stop, bells.news) } }
         let bus = fork { host.outside.keep_talking(asks, signs, wake, bells.news, who) }
         let dialogs = fork { host.outside.keep_choosing(picks, signs, bells.news, who) }
         defer {
             std.sync.Channel.close(asks)
             std.sync.Channel.close(picks)
             wake.ring()
+            stop.ring()
+            std.tasks.Task.join_ok(move hands)
             std.tasks.Task.join_ok(move bus)
             std.tasks.Task.join_ok(move dialogs)
         }

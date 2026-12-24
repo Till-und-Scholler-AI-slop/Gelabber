@@ -22,7 +22,7 @@ pub fn draw_door(s: Door, c: app.base.Core, mut b: view.Build<DoorMsg>) {
                 again_from_start(c, mut b)
             }
             .Leaving { gone_ms, .. } => {
-                let date: Option<str> = match gone_ms { .Some(ms) => .Some(lang.Moment.at(ms, c.zone_min).date(c.language)), .None => .None }
+                let date: Option<str> = match gone_ms { .Some(ms) => .Some(c.moment(ms).date(c.language)), .None => .None }
                 told(mut b, c.t(lang.accounts.LEAVING_TITLE), lang.accounts.leaving(c.language, date))
                 note(s, c, mut b)
                 kit.button(mut b, kit.Button { label: c.t(lang.accounts.RESTORE), tone: .Main, wide: true, flags: resting(s) }, DoorMsg.Restore)
@@ -285,7 +285,7 @@ fn inbox(s: Door, c: app.base.Core, mut b: view.Build<DoorMsg>) {
 
 /// In place of the form for an account that the operators have shut.
 fn blocked(s: Door, c: app.base.Core, mut b: view.Build<DoorMsg>, reason: str, until_ms: Option<i64>) {
-    let end = match until_ms { .Some(ms) => lang.accounts.blocked_until(c.language, lang.Moment.at(ms, c.zone_min).full(c.language)), .None => c.t(lang.accounts.BLOCKED_FOREVER) }
+    let end = match until_ms { .Some(ms) => lang.accounts.blocked_until(c.language, c.moment(ms).full(c.language)), .None => c.t(lang.accounts.BLOCKED_FOREVER) }
     told(mut b, c.t(lang.accounts.BLOCKED), end)
     if !reason.is_empty() { b.words(.Para, "dialog-text", lang.accounts.blocked_because(c.language, reason)) }
     if s.sight is .Some(x) { b.words(.Para, "dialog-text", whom(x, c).trim()) }
