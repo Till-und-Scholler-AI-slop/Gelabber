@@ -70,6 +70,8 @@ pub fn Client.tune(mut c: Client, settings: model.Voice.Settings, now_ns: u64) n
 }
 
 pub fn Client.sound(c: Client) -> Option<u32> { c.desk.sound }
+/// Whether nobody hears us because there is no microphone.
+pub fn Client.listens(c: Client) -> bool { c.desk.listens }
 pub fn Client.trouble(c: Client) -> Option<media.host.Trouble> { c.desk.trouble }
 
 /// Shows a camera or a Live to the others.

@@ -5,9 +5,12 @@
 #include <AVFoundation/AVFoundation.h>
 #include <AudioToolbox/AudioToolbox.h>
 #include <CoreAudio/CoreAudio.h>
+#include <mach/mach.h>
+#include <mach/thread_policy.h>
+#include <pthread.h>
 
 #define RATE 48000
-static uint64_t now_ns(void) { return clock_gettime_nsec_np(CLOCK_UPTIME_RAW); }
+static uint64_t now_ns(void) { return gab_now_ns(); }
 static void *gate_ref(gab_sound *s) { return (void *)(uintptr_t)s->gate; }
 static AudioObjectPropertyAddress at(AudioObjectPropertySelector sel, AudioObjectPropertyScope scope) { return (AudioObjectPropertyAddress){ sel, scope, kAudioObjectPropertyElementMain }; }
 
@@ -34,7 +37,7 @@ static OSStatus on_input(void *ref, AudioUnitRenderActionFlags *flags, const Aud
 /* The device went away, another one became the preferred one, or the service started anew. */
 static OSStatus on_change(AudioObjectID o, UInt32 n, const AudioObjectPropertyAddress *a, void *ref) {
     (void)o; (void)n; (void)a; uint32_t gate = (uint32_t)(uintptr_t)ref; gab_sound *s = gab_sound_enter(gate); if (!s) return noErr;
-    atomic_store(&s->gone, true); dispatch_semaphore_signal(s->ticked); gab_sound_leave(gate); return noErr;
+    atomic_store(&s->gone, true); gab_signal_give(&s->ticked); gab_sound_leave(gate); return noErr;
 }
 
 /* ---- devices ---- */
@@ -130,4 +133,9 @@ static int32_t mac_open(gab_sound *s, int32_t *system_error) {
     s->latency_frames = device_u32(s->speaker, kAudioDevicePropertyLatency, kAudioObjectPropertyScopeOutput) + device_u32(s->speaker, kAudioDevicePropertySafetyOffset, kAudioObjectPropertyScopeOutput);
     s->unit = u; watch(s, true); return GAB_OK;
 }
-const gab_sound_driver gab_core_audio = { mac_open, mac_start, mac_stop, mac_dispose, mac_list };
+const gab_sound_driver gab_system_sound = { mac_open, mac_start, mac_stop, mac_dispose, mac_list, true };
+bool gab_is_realtime(void) {
+    thread_time_constraint_policy_data_t p; mach_msg_type_number_t n = THREAD_TIME_CONSTRAINT_POLICY_COUNT; boolean_t def = FALSE;
+    kern_return_t rc = thread_policy_get(pthread_mach_thread_np(pthread_self()), THREAD_TIME_CONSTRAINT_POLICY, (thread_policy_t)&p, &n, &def);
+    return rc == KERN_SUCCESS && !def && p.computation > 0;
+}
