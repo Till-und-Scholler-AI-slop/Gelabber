@@ -10,6 +10,11 @@ pub const LEAVE: lang.Text = lang.Text { de: "Kino oder Vollbild verlassen", en:
 pub const MIC_THERE: lang.Text = lang.Text { de: "Mikrofon im Vollbild ein- oder ausschalten", en: "Turn the microphone on or off in full screen" }
 pub const CONTROLS: lang.Text = lang.Text { de: "Steuerung", en: "Controls" }
 
+pub const TABLE: lang.Text = lang.Text { de: "Raum", en: "Room" }
+pub const PLACES: lang.Text = lang.Text { de: "Plätze im Raum", en: "Seats in the room" }
+pub const PLACE_TAKEN: lang.Text = lang.Text { de: "Auf diesem Platz sitzt schon jemand.", en: "Somebody already sits there." }
+pub fn take_place(l: model.Language, n: i64) -> str { if l is .German { "Platz $n nehmen" } else { "Take seat $n" } }
+
 pub const LARGER: lang.Text = lang.Text { de: "Live vergrößern", en: "Zoom into the Live" }
 pub const SMALLER: lang.Text = lang.Text { de: "Live verkleinern", en: "Zoom out of the Live" }
 pub const ENTIRE: lang.Text = lang.Text { de: "Ganze Ansicht", en: "Whole picture" }

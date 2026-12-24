@@ -1,0 +1,94 @@
+/// A call without pictures as a table with seats.
+namespace app.play
+
+/// The names at the table from the first place on, "" for a free one.
+fn at_table(p: Play) -> Vec<str> {
+    let out: Vec<str> = []
+    for n in 1..=24 { if table_item(p.app.screen.root, "Platz $n nehmen") { out.push("$n") } }
+    out
+}
+
+fn table_item(n: view.Node, label: str) -> bool {
+    if n.kind is .Button && (n.label == label || n.words() == label) { return true }
+    for k in n.kids { if table_item(k, label) { return true } }
+    false
+}
+
+fn round(p: Play) -> bool { !with_look(p.app.screen.root, "table-places").is_empty() }
+fn listed(p: Play) -> bool { !with_look(p.app.screen.root, "table-list").is_empty() }
+
+fn choose_table(mut p: Play) {
+    p.press("Ansicht")
+    p.press("Raum")
+}
+
+test "VOX-135 a call without pictures becomes a table with numbered seats only when the person wants it" {
+    let s = sample()
+    s.fake.sit(s.mira, s.lounge, model.Call.State {})
+    s.fake.sit(s.till, s.lounge, model.Call.State { muted: true })
+    let p = joined(move s, begin_wide())
+    assert !round(p) && !listed(p)
+    choose_table(mut p)
+    // Mira, Till and we have the first three.
+    assert round(p) && at_table(p) == ["4", "5", "6", "7", "8", "9", "10", "11", "12"]
+    assert p.says("Mira Lang") && p.says("Till")
+    p.press("Mira Lang: Lautstärke und mehr")
+    assert p.has("Profil")
+    p.press_away()
+    p.press("Ansicht")
+    p.press("Kacheln")
+    assert !round(p)
+}
+
+test "VOX-135 pictures take the place of the table, and it comes back after them" {
+    let s = sample()
+    let mira = s.mira
+    let lounge = s.lounge
+    s.fake.sit(mira, lounge, model.Call.State {})
+    let p = joined(move s, begin_wide())
+    choose_table(mut p)
+    p.fake.sit(mira, lounge, model.Call.State { camera: true })
+    p.settle()
+    assert !round(p) && pictures(p).len() == 1
+    p.press("Ansicht")
+    assert !p.has("Raum")
+    p.press_away()
+    p.fake.sit(mira, lounge, model.Call.State {})
+    p.settle()
+    assert round(p)
+}
+
+test "VOX-135 where the table does not fit the seats are a list, and more people than seats get no table" {
+    let phone = joined(sample(), phone())
+    choose_table(mut phone)
+    assert listed(phone) && !round(phone) && at_table(phone).len() == 11
+    let narrow = joined(sample(), app.base.Begin { width: 900, ..begin_wide() })
+    choose_table(mut narrow)
+    assert listed(narrow)
+    for (people, seats) in [(12u64, 24u64), (23u64, 24u64), (24u64, 0u64)] {
+        let s = sample()
+        for i in 0..people { s.fake.sit(s.fake.add_person("Gast $i", "gast$i"), s.lounge, model.Call.State {}) }
+        let p = joined(move s, begin_wide())
+        p.press("Ansicht")
+        assert p.has("Raum") == (seats > 0)
+        if seats == 0 { continue }
+        p.press("Raum")
+        assert round(p) && at_table(p).len() == seats - people - 1
+    }
+}
+
+test "VOX-136 a press on a free seat moves there, and whoever comes too late reads why it did not work" {
+    let s = sample()
+    let (mira, lounge) = (s.mira, s.lounge)
+    s.fake.sit(mira, lounge, model.Call.State {})
+    let p = joined(move s, begin_wide())
+    choose_table(mut p)
+    p.press("Platz 4 nehmen")
+    assert at_table(p) == ["2", "3", "5", "6", "7", "8", "9", "10", "11", "12"]
+    p.fake.take_place(mira, lounge, 9)
+    p.settle()
+    assert at_table(p) == ["1", "2", "3", "5", "6", "7", "8", "10", "11", "12"]
+    p.fake.refuse = .Some(.Stale)
+    p.press("Platz 5 nehmen")
+    assert p.says("Auf diesem Platz sitzt schon jemand.") && at_table(p).contains("5")
+}

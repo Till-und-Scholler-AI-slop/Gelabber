@@ -5,6 +5,12 @@ namespace app.calls
 fn stage(s: State, c: app.base.Core, room: model.Room, people: Vec<app.base.Present>, mut b: view.Build<Msg>) {
     let all = shots(s.stage, c)
     if all.is_empty() {
+        let at = if s.stage.table { seated_at(people) } else { [] }
+        if !at.is_empty() {
+            draw_table(c, room, people, at, mut b)
+            hints(c, 0, mut b)
+            return
+        }
         if c.shape is .Phone { rows(c, room, people, mut b) } else { tiles(c, room, people, 0, mut b) }
         hints(c, 0, mut b)
         return
@@ -268,6 +274,11 @@ pub fn draw_tools(s: State, c: app.base.Core, room: model.Id<model.Room>, mut b:
     // The page of the call has no bar on a phone.
     if phone { line_button(c, mut b) }
     kit.menu_button(mut b, kit.Button { label: c.t(lang.pictures.VIEW), tone: .Bare, icon: "tiles", words: false }, 0x7135) { mut b =>
+        if all.is_empty() && !seated_at(c.present(room)).is_empty() {
+            kit.menu_row(mut b, kit.Item { label: c.t(lang.pictures.GRID), icon: "tiles", on: .Some(!s.stage.table), one_of: true }, Msg.Scene(.View(.Grid)))
+            kit.menu_row(mut b, kit.Item { label: c.t(lang.watching.TABLE), icon: "table", on: .Some(s.stage.table), one_of: true }, Msg.Scene(.View(.Table)))
+            kit.menu_line(mut b)
+        }
         if !phone && !all.is_empty() {
             let now = view_of(s.stage, c, all)
             kit.menu_row(mut b, kit.Item { label: c.t(lang.pictures.GRID), icon: "tiles", on: .Some(now is .Grid), one_of: true }, Msg.Scene(.View(.Grid)))

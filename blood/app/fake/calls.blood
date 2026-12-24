@@ -36,7 +36,7 @@ fn Fake.person_in(f: Fake, s: model.Call.Sitter) -> media.wire.Person {
 }
 
 fn Fake.seat_down(mut f: Fake, seat: model.Seat, state: model.Call.State) {
-    let sitter = model.Call.Sitter { seat: seat.clone(), state }
+    let sitter = model.Call.Sitter { seat: seat.clone(), spot: f.spot_of(seat), state }
     let fresh = true
     for call in mut f.calls {
         if call.room != seat.room { continue }
@@ -50,6 +50,34 @@ fn Fake.seat_down(mut f: Fake, seat: model.Seat, state: model.Call.State) {
         f.tell(.Call(.Now(move call)))
     } else { f.tell(.Call(.Sits(sitter.clone()))) }
     if f.seat is .Some(mine) && mine.room == seat.room && mine.id != seat.id { f.out.push(.Call(.Changed { person: f.person_in(sitter) })) }
+}
+
+/// The place of a seat, or the one it gets.
+fn Fake.spot_of(f: Fake, seat: model.Seat) -> i64 {
+    let taken: Set<i64> = Set.new()
+    for call in f.calls {
+        if call.room != seat.room { continue }
+        for s in call.sitters {
+            if s.seat.user == seat.user { return s.spot }
+            let _ = taken.insert(s.spot)
+        }
+    }
+    for n in 1i64..=model.SPOTS { if !taken.contains(n) { return n } }
+    0
+}
+
+/// Somebody moves at the table.
+pub fn Fake.take_place(mut f: Fake, who: model.Id<model.User>, room: model.Id<model.Room>, spot: i64) {
+    let moved: Vec<model.Call.Sitter> = []
+    for call in mut f.calls {
+        if call.room != room { continue }
+        for s in mut call.sitters {
+            if s.seat.user != who { continue }
+            s.spot = spot
+            moved.push(s.clone())
+        }
+    }
+    for s in moved { f.tell(.Call(.Sits(s.clone()))) }
 }
 
 fn without(call: model.Call, seat: model.Seat) -> Vec<model.Call.Sitter> { [s.clone() for s in call.sitters if s.seat.id != seat.id] }
@@ -284,6 +312,10 @@ fn Fake.call_act(mut f: Fake, me: model.Id<model.User>, c: model.Call.Command) -
             let seated = f.seats_of(me).any({ s => s.room == room })
             f.law_at(room, me)?.check(.SetStatus { seated }, f.now_ms)?
             f.write_status(room, text.trim())
+        }
+        .Sit { room, spot } => {
+            for call in f.calls { if call.room == room && call.sitters.any({ s => s.spot == spot && s.seat.user != me }) { fail .Stale } }
+            f.take_place(me, room, spot)
         }
         .Silence { server, user, muted, deafened } => {
             let i = f.place(server)?

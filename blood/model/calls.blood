@@ -119,7 +119,12 @@ pub struct Call.Sitter {
     /// Which still picture of their Live there is now, 0 for none. Whoever may join gets it under
     /// `/api/stills/<seat>.<still>`.
     still: i64 = 0
+    /// Their place at the table of the room, from 1 on, the same on all devices of a person. 0 when all were taken.
+    spot: i64 = 0
 }
+
+/// So many places has the table of a room.
+pub const SPOTS: i64 = 24
 
 /// A running call from outside. Nobody sits in a call that is over.
 @derive(Eq, Show, std.Json)
@@ -143,6 +148,8 @@ pub enum Call.Command {
     Leave { seat: Id<Seat> }
     /// An empty text takes the status away.
     SetStatus { room: Id<Room>, text: str }
+    /// Takes a free place at the table. When somebody was faster, the answer is `Stale`.
+    Sit { room: Id<Room>, spot: i64 }
     /// A moderator's word in every call of the server, until they take it back.
     Silence { server: Id<Server>, user: Id<User>, muted: bool, deafened: bool }
     /// Ends the calls that somebody has on this server.

@@ -235,6 +235,8 @@ fn Flow.place(mut f: Flow, n: view.Node, up: Env, w: f32, h: f32) -> f32 needs {
         p.layout(iw, f.book)
         content = p.h()
         f.texts.insert(n.id, move p)
+    } else if s.round {
+        content = f.round(n, e, l, t, iw, ih)
     } else if s.tiles {
         content = f.tiles(n, s, e, l, t, iw, ih)
     } else if s.row {
@@ -382,6 +384,20 @@ fn Flow.tiles(mut f: Flow, n: view.Node, s: kit.Style, e: Env, l: f32, t: f32, i
             x += w + gap
         }
         y += h + gap
+    }
+    all
+}
+
+/// Seats around a table, which is the first child.
+fn Flow.round(mut f: Flow, n: view.Node, e: Env, l: f32, t: f32, iw: f32, ih: f32) -> f32 needs { TextHost } {
+    let kids = f.kids(n)
+    if kids.is_empty() { return 0.0 }
+    let all: f32 = 0.0
+    let at = kit.seat_fit(kids.len() - 1, iw, ih)
+    for i in 0..kids.len() {
+        let _ = f.place(n.kids[kids[i].i], e, at[i].w, at[i].h)
+        f.put(n.kids[kids[i].i].id, ui.Rect.new(l + at[i].x, t + at[i].y, at[i].w, at[i].h))
+        all = std.num.max<f32>(all, at[i].y + at[i].h)
     }
     all
 }

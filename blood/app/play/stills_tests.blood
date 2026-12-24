@@ -16,15 +16,14 @@ fn made(p: Play) -> u64 { [o.clone() for o in orders(p) if o is .Still].len() }
 
 /// The version that the server has of our own picture.
 fn kept_still(p: Play) -> i64 {
-    for call in p.fake.calls { for s in call.sitters { if .Some(s.seat.user) == p.fake.me && s.still > 0 { return s.still } } }
+    for call in p.fake.calls { for s in call.sitters { if p.fake.me is .Some(me) && s.seat.user == me && s.still > 0 { return s.still } } }
     0
 }
 
 /// The switch in the menu of the own Live.
 fn flip_still(mut p: Play) {
-    if !p.has("Vorschaubild zeigen") { p.press("Dein Live") }
+    p.press("Dein Live")
     p.press("Vorschaubild zeigen")
-    p.press_away()
 }
 
 test "VOX-104 a preview picture goes out with the Live once the person wants that, again each minute, and is taken back at once" {

@@ -226,7 +226,7 @@ pub fn request(mut w: srv.live.World, who: Option<srv.live.Actor>, r: srv.live.R
         if a.status == 404 || a.status == 410 { fail .Missing }
         let mime = std.text.ascii_lower_str(a.kind.split(";")[0].trim())
         if a.status != 200 || !is_picture(mime) { fail .Gif(.Down) }
-        return .Some(.Picture { mime, bytes: a.body.clone() })
+        return .Some(.Picture { mime, bytes: a.body.clone(), keep_s: 3600 })
     }
     .Some(.Later(.Ask(jobs.Fetch { url: "${cards.GIF_FILES}$path", most: PICTURE_MOST, wait_ms: 10_000 })))
 }

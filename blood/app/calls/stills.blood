@@ -38,7 +38,7 @@ fn hear_still(mut s: State, news: app.base.News, mut c: app.base.Core) {
     match news {
         // Something else may be on the screen that is shown.
         .Call(.Live { shows: .Some(_), .. }) => if s.still.is_some() { order_still(mut c) }
-        .Call(.Still { jpeg }) => if s.still is .Some(seat) { post_still(SENT, seat, jpeg, mut c) }
+        .Call(.Still { jpeg }) => if s.still is .Some(seat) { post_still(SENT, seat, jpeg.clone(), mut c) }
         .Timer { tag } => if tag == STILL && s.still.is_some() { order_still(mut c) }
         .Http { tag, status, .. } => {
             if tag != SENT { return }

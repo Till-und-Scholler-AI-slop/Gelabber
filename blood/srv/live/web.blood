@@ -47,11 +47,9 @@ pub enum Response {
     Go { to: str }
     /// `path` is where its bytes lie, and `file.id` names them for ever.
     File { file: model.File, path: str }
-    /// A picture from elsewhere that we only hand on. The browser may keep it for an hour.
-    Picture { mime: str, bytes: Vec<u8> }
+    /// A picture that we only hand on. The browser may keep it for so many seconds, and with 0 nothing on the way may.
+    Picture { mime: str, bytes: Vec<u8>, keep_s: i64 = 0 }
     Page(Page)
-    /// Bytes that nothing between us and the client may keep.
-    Picture { mime: str, bytes: Vec<u8> }
     /// As in `Answer`.
     Later(jobs.Job)
 }

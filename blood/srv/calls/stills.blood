@@ -16,7 +16,7 @@ pub fn plan(who: Option<srv.live.Actor>, r: srv.live.Request) -> Option<srv.live
 pub fn request(mut w: srv.live.World, who: Option<srv.live.Actor>, r: srv.live.Request) -> Option<srv.live.Response> needs { std.sys.Clock } fails { model.Refusal } {
     if !r.path.starts_with(STILLS) { return .None }
     let .Some(me) = who else { fail .SignedOut }
-    let parts = r.path[STILLS.len()..].split(".")
+    let parts = r.path[STILLS.len()..].clone().split(".")
     let seat = model.Id<model.Seat> { n: std.num.parse_i64(parts[0]) ?? 0 }
     match r.method {
         .Post => take_still(mut w, me, seat, r.body)?

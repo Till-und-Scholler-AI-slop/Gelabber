@@ -2,7 +2,11 @@
 namespace app.calls
 
 @derive(Copy, Eq, Show)
-pub enum View { Grid, Focus }
+pub enum View {
+    Grid, Focus
+    /// Seats around a table, while nobody shows a picture.
+    Table
+}
 
 /// A Live of somebody else, also for a while after it ended.
 struct Known { user: model.Id<model.User>, seat: u16, watched: bool = false, stopped: bool = false, gone_ms: Option<i64> = .None, keep: media.wire.Keep = .AsSent }
@@ -10,6 +14,8 @@ struct Known { user: model.Id<model.User>, seat: u16, watched: bool = false, sto
 pub struct Stage {
     /// `.None`: the person chose no view in this call.
     view: Option<View> = .None
+    /// The person wants the table whenever there is no picture in this call.
+    table: bool = false
     pinned: Option<app.base.Shot> = .None
     /// The large one of the focus view.
     front: Option<app.base.Shot> = .None
@@ -66,6 +72,8 @@ pub enum Scene {
     Unpin
     Front(app.base.Shot)
     View(View)
+    /// Takes this place at the table.
+    Sit(i64)
     Hide { user: model.Id<model.User>, hide: bool }
     Profile(model.Id<model.User>)
     HideOwn
@@ -152,7 +160,8 @@ fn play(mut s: State, m: Scene, mut c: app.base.Core) {
         }
         .Unpin => s.stage.pinned = .None
         .Front(shot) => s.stage.front = .Some(shot)
-        .View(v) => s.stage.view = .Some(v)
+        .View(v) => { if v is .Table || shots(s.stage, c).is_empty() { s.stage.table = v is .Table } else { s.stage.view = .Some(v) } }
+        .Sit(spot) => { if c.calls.place() is .Some(room) { c.ask(.Call(.Sit { room, spot })) } }
         .Hide { user, hide } => c.hide_camera(user, hide)
         .Profile(user) => c.open_side(.Profile(user))
         .HideOwn => c.set_look(model.Picture.Settings { hide_own: !look.hide_own, ..look })

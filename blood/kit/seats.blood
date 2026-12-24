@@ -1,0 +1,45 @@
+/// Seats around a table, as a call without pictures can show its people. The browser's half is `sit` in
+/// `host/web/site/dom.js`.
+namespace kit
+
+/// A table has a row of so many seats, and a second one of as many behind it.
+pub const SEAT_ROW: u64 = 12
+pub const SEAT_LEAST: u16 = 84
+const SEAT_MOST: u16 = 148
+pub const SEAT_GAP: u16 = 8
+
+@derive(Copy, Eq, Show)
+pub struct Place { x: f32, y: f32, w: f32, h: f32 }
+
+/// Column of a seat, its row from the table and how far from the middle the ends of that row are, clockwise
+/// from the top.
+const INNER: [(f32, f32, f32); 12] = [
+    (3.0, -1.0, 2.0), (4.0, -1.0, 2.0), (5.0, -1.0, 2.0), (6.0, 0.0, 3.0), (5.0, 1.0, 2.0), (4.0, 1.0, 2.0)
+    (3.0, 1.0, 2.0), (2.0, 1.0, 2.0), (1.0, 1.0, 2.0), (0.0, 0.0, 3.0), (1.0, -1.0, 2.0), (2.0, -1.0, 2.0)
+]
+const OUTER: [(f32, f32, f32); 12] = [
+    (3.5, -2.0, 2.5), (4.5, -2.0, 2.5), (5.5, -2.0, 2.5), (5.5, 2.0, 2.5), (4.5, 2.0, 2.5), (3.5, 2.0, 2.5)
+    (2.5, 2.0, 2.5), (1.5, 2.0, 2.5), (0.5, 2.0, 2.5), (0.5, -2.0, 2.5), (1.5, -2.0, 2.5), (2.5, -2.0, 2.5)
+]
+
+/// Where the table is and then each of `seats`, in a box of `w` by `h`. In a smaller box they reach out of it.
+pub fn seat_fit(seats: u64, w: f32, h: f32) -> Vec<Place> {
+    let rows: f32 = if seats > SEAT_ROW { 5.0 } else { 3.0 }
+    let gap = SEAT_GAP.to_f32()
+    let (least, most) = (SEAT_LEAST.to_f32(), SEAT_MOST.to_f32())
+    let cw = std.num.clamp<f32>((w - 6.0 * gap) / 7.0, least, most)
+    let ch = std.num.clamp<f32>((h - (rows - 1.0) * gap) / rows, least, most)
+    let left = std.num.max<f32>(0.0, (w - 7.0 * cw - 6.0 * gap) / 2.0)
+    let top = std.num.max<f32>(0.0, (h - rows * ch - (rows - 1.0) * gap) / 2.0)
+    let middle = (rows - 1.0) / 2.0
+    // The ends of a row come forward around the table.
+    let bow = ch * 0.16
+    let out: Vec<Place> = [Place { x: left + cw * 1.25 + gap, y: top + middle * (ch + gap) + bow, w: cw * 4.5 + 4.0 * gap, h: ch - 2.0 * bow }]
+    for i in 0..seats {
+        let (column, row, reach) = if i < SEAT_ROW { INNER[i] } else { OUTER[i - SEAT_ROW] }
+        let off = (column - 3.0) / reach
+        let near: f32 = if row < 0.0 { bow } else if row > 0.0 { 0.0 - bow } else { 0.0 }
+        out.push(Place { x: left + column * (cw + gap), y: top + (middle + row) * (ch + gap) + near * off * off, w: cw, h: ch })
+    }
+    out
+}

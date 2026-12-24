@@ -5,7 +5,7 @@ namespace srv.live
 priv const STILL_LASTS_MS: i64 = 120_000
 
 /// What everybody hears about a seat who sees the room.
-priv fn sitter_of(s: Sitting) -> model.Call.Sitter { model.Call.Sitter { seat: s.seat.clone(), state: s.state, still: s.still_ms } }
+fn sitter_of(s: Sitting) -> model.Call.Sitter { model.Call.Sitter { seat: s.seat.clone(), state: s.state, still: s.still_ms, spot: s.spot } }
 
 /// Shows a newer picture of the Live of a seat, or none any more when it has no bytes.
 pub fn World.put_still(mut w: World, s: Sitting, move jpeg: Vec<u8>, now_ms: i64) {
@@ -21,6 +21,6 @@ pub fn World.still_of(w: World, s: Sitting, version: i64) -> Option<Vec<u8>> {
 }
 
 /// Takes away what was not renewed.
-priv fn World.tidy_stills(mut w: World, now_ms: i64) {
+fn World.tidy_stills(mut w: World, now_ms: i64) {
     for s in w.sittings() { if s.still_ms > 0 && now_ms - s.still_ms > STILL_LASTS_MS { w.put_still(s, [], now_ms) } }
 }

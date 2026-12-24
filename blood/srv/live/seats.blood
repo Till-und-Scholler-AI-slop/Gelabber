@@ -18,6 +18,8 @@ pub struct Sitting {
     speaks: bool = false
     /// When the still picture of the Live came, 0 without one.
     still_ms: i64 = 0
+    /// The place at the table, see `model.Call.Sitter`.
+    spot: i64 = 0
     /// The device was told to go to this channel, and has until then to do it.
     goes: Option<(model.Id<model.Room>, i64)> = .None
 }
@@ -42,6 +44,7 @@ priv enum SeatChange {
     Take { seat: model.Id<model.Seat>, why: model.Call.Why, by_us: bool }
     Go { seat: model.Id<model.Seat>, room: model.Id<model.Room>, until_ms: i64 }
     Status { room: model.Id<model.Room>, text: str }
+    Spot { room: model.Id<model.Room>, user: model.Id<model.User>, spot: i64 }
     /// Without bytes the seat has no still picture any more.
     Still { seat: model.Id<model.Seat>, jpeg: Vec<u8>, at_ms: i64 }
     /// For people whose app is closed.
@@ -136,6 +139,37 @@ pub fn World.send_seat(mut w: World, s: Sitting, room: model.Id<model.Room>, why
     w.seats.changes.push(.Go { seat: s.seat.id, room, until_ms: now_ms + FOLLOW_MS })
 }
 
+/// The place for a device that sits down: that of the person's other devices, the one it had, or the first
+/// free one. 0 when there is none.
+fn World.spot_for(w: World, s: Sitting) -> i64 {
+    let taken: Set<i64> = Set.new()
+    for x in w.sittings_in(s.seat.room) {
+        if x.joined_ms is .None || x.seat.id == s.seat.id { continue }
+        if x.seat.user == s.seat.user { return x.spot }
+        let _ = taken.insert(x.spot)
+    }
+    if s.spot > 0 && !taken.contains(s.spot) { return s.spot }
+    for n in 1i64..=model.SPOTS { if !taken.contains(n) { return n } }
+    0
+}
+
+/// Whoever found every place taken gets the first that is free again.
+fn World.seat_standing(mut w: World) {
+    for s in w.sittings() {
+        if s.joined_ms is .None || s.spot > 0 { continue }
+        let spot = w.spot_for(s)
+        if spot == 0 { continue }
+        let _ = w.seats.all.modify(s.seat.id) { mut x => x.spot = spot }
+        w.tell(.Room(s.seat.room), .Call(.Sits(sitter_of(Sitting { spot, ..s }))))
+    }
+}
+
+/// Moves somebody at the table, with all their devices.
+pub fn World.move_spot(mut w: World, room: model.Id<model.Room>, user: model.Id<model.User>, spot: i64) {
+    for s in w.sittings_in(room) { if s.seat.user == user && s.joined_ms.is_some() { w.tell(.Room(room), .Call(.Sits(sitter_of(Sitting { spot, ..s })))) } }
+    w.seats.changes.push(.Spot { room, user, spot })
+}
+
 /// What the people in a call write about it. It ends with the call.
 pub fn World.set_call_status(mut w: World, room: model.Id<model.Room>, text: str) {
     w.seats.changes.push(.Status { room, text: text.clone() })
@@ -176,7 +210,11 @@ pub fn World.call_news(mut w: World, n: model.Call.News, now_ms: i64) {
                 return
             }
             let runs = w.call_in(seat.room).is_some()
-            if s.joined_ms is .None { let _ = w.seats.all.modify(seat.id) { mut s => s.joined_ms = .Some(now_ms) } }
+            s.spot = w.spot_for(s)
+            let _ = w.seats.all.modify(seat.id) { mut x =>
+                x.spot = s.spot
+                if x.joined_ms is .None { x.joined_ms = .Some(now_ms) }
+            }
             if runs {
                 w.tell(.Room(seat.room), .Call(.Sits(sitter_of(s))))
             } else {
@@ -223,6 +261,7 @@ pub fn World.tidy_seats(mut w: World, now_ms: i64) {
         } else if s.goes is .Some((_, until)) && now_ms > until { w.take_seat(s.seat.id, .Removed) }
     }
     w.tidy_stills(now_ms)
+    w.seat_standing()
     w.seats.running.retain { _, r => r.lost_ms is .None || (r.lost_ms ?? 0) + CALL_LOST_MS >= now_ms }
 }
 
@@ -251,6 +290,9 @@ priv fn settle_seats(mut w: World, now_ms: i64) {
             }
             .Go { seat, room, until_ms } => { let _ = w.seats.all.modify(seat) { mut s => s.goes = .Some((room, until_ms)) } }
             .Push(news) => if !w.pushes.users.is_empty() { w.pushes.news.push(move news) }
+            .Spot { room, user, spot } => {
+                for id in [s.seat.id for s in w.sittings_in(room) if s.seat.user == user] { let _ = w.seats.all.modify(id) { mut s => s.spot = spot } }
+            }
             .Status { room, text } => { let _ = w.seats.running.modify(room) { mut r => r.status = text.clone() } }
             .Still { seat, jpeg, at_ms } => {
                 let _ = w.seats.all.modify(seat) { mut s => s.still_ms = at_ms }

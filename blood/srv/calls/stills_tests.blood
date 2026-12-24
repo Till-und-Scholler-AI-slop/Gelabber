@@ -26,6 +26,8 @@ priv fn version(s: srv.live.Stage, who: srv.live.Actor) -> i64 { start(s.world, 
 test "VOX-104 the picture of a Live comes from its own device, one in ten seconds, and is gone at once when it is taken back" {
     provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
         let s = stage()?
+        // A picture is known by its time, and 0 is none.
+        std.sys.Clock.Test.advance(std.time.nanos(1_000_000_000))
         let (till, rafi, voice) = (s.till.clone(), s.rafi.clone(), s.voice)
         let seat = sit(mut s, till, voice)?
         let at = "${seat.id.n}"
@@ -49,13 +51,14 @@ test "VOX-104 the picture of a Live comes from its own device, one in ten second
 test "VOX-105 whoever may join sees the picture until the Live ends or no newer one comes, and nobody else learns of it" {
     provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
         let s = stage()?
+        std.sys.Clock.Test.advance(std.time.nanos(1_000_000_000))
         let (till, rafi, eva, voice) = (s.till.clone(), s.rafi.clone(), s.eva.clone(), s.voice)
         let seat = sit(mut s, till, voice)?
         let live = model.Call.State { live: true }
         news(mut s, .Changed { seat: seat.clone(), now: live })?
         assert still(mut s, .Some(till.clone()), .Post, "${seat.id.n}", grey(640, 360)?) is .Ok(.Some(_))
         let path = "${seat.id.n}.${version(s, rafi)}"
-        assert still(mut s, .Some(rafi.clone()), .Get, path) is .Ok(.Some(.Picture { mime, bytes })) && mime == "image/jpeg" && !bytes.is_empty()
+        assert still(mut s, .Some(rafi.clone()), .Get, path) is .Ok(.Some(.Picture { mime, bytes, keep_s: 0 })) && mime == "image/jpeg" && !bytes.is_empty()
         assert still(mut s, .Some(eva.clone()), .Get, path) == .Err(.Missing) && still(mut s, .None, .Get, path) == .Err(.SignedOut)
         // The camera goes on or off beside it.
         news(mut s, .Changed { seat: seat.clone(), now: model.Call.State { camera: true, ..live } })?

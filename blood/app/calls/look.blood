@@ -69,6 +69,18 @@ fn own_looks() -> Vec<kit.Look> { [
     kit.Look { name: "stage-card", is: CARD }
     kit.Look { name: "stage-card-loud", is: kit.Style { line: .Online, ..CARD } }
     kit.Look { name: "stage-card-name", is: kit.Style { max_w: 120, text: .Label, cut: true } }
+    kit.Look { name: "table-places", is: kit.Style { round: true, w: .Fill, h: .Fill, scroll: true } }
+    kit.Look { name: "table-list", is: kit.Style { w: .Fill, h: .Fill, max_w: 480, gap: 4, scroll: true } }
+    kit.Look { name: "table-top", is: kit.Style { bg: .Field, line: .Line, radius: .Full } }
+    kit.Look { name: "table-place", is: kit.Style { align: .Stretch } }
+    kit.Look { name: "table-person", is: kit.Style { w: .Fill, h: .Fill, align: .Center, justify: .Center, radius: .Lg, ink: .Text, hover: kit.OVER, pressed: kit.DOWN } }
+    kit.Look { name: "table-name", is: kit.Style { row: true, w: .Fill, gap: 4, align: .Center, justify: .Center } }
+    kit.Look { name: "table-says", is: kit.Style { text: .Small, strong: true, cut: true } }
+    kit.Look { name: "table-words", is: kit.Style { row: true, w: .Fill, gap: 8, align: .Center } }
+    kit.Look { name: "table-free", is: kit.Style { w: .Fill, h: .Fill, align: .Center, justify: .Center, radius: .Lg, ink: .Muted, hover: kit.OVER, pressed: kit.DOWN } }
+    kit.Look { name: "table-ring", is: kit.Style { line: .Outline, radius: .Full } }
+    kit.Look { name: "table-row", is: TABLE_ROW }
+    kit.Look { name: "table-row-loud", is: kit.Style { bg: .Field, ..TABLE_ROW } }
     kit.Look { name: "stage-hint", is: kit.Style { row: true, w: .Fill, gap: 4, align: .Center, justify: .Center, ink: .Muted } }
     kit.Look { name: "shot-box", is: SHOT }
     kit.Look { name: "shot-box-loud", is: kit.Style { line: .Online, ..SHOT } }
@@ -160,5 +172,6 @@ const AFLOAT: kit.Style = kit.Style { bg: .Raised, ink: .Text, radius: .Lg, shad
 const FLOAT: kit.Style = kit.Style { line: .Outline, gap: 4, pad: kit.all(4), ..AFLOAT }
 /// The small view leaves the header of a page free, and at its end the place where somebody writes.
 const ROOM: kit.Pad = kit.Pad { t: 60, r: 16, b: 88, l: 16 }
+const TABLE_ROW: kit.Style = kit.Style { row: true, w: .Fill, h: .Px(48), pad: kit.sides(8, 0), gap: 12, align: .Center, radius: .Md, ink: .Text, hover: kit.OVER, pressed: kit.DOWN }
 const CARD: kit.Style = kit.Style { row: true, h: .Px(56), pad: kit.sides(12, 0), gap: 8, align: .Center, radius: .Lg, bg: .Field, ink: .Text, line: .Field, thick: true }
 const ROUND: kit.Style = kit.Style { row: true, w: .Px(56), h: .Px(56), align: .Center, justify: .Center, radius: .Full, bg: .Field, line: .Outline, ink: .Text, pressed: kit.DOWN }

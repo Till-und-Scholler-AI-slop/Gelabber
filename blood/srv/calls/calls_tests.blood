@@ -53,14 +53,14 @@ test "a ticket names the seat and what it may do, and the seat shows once the de
         assert t.seat == seat && t.rights == rights && t.seat.user == till.user && t.seat.room == voice
         assert s.heard(rafi)?.is_empty() && start(s.world, rafi).calls.is_empty()
         news(mut s, .Joined(seat.clone()))?
-        let call = model.Call { room: voice, since_ms: srv.live.now_ms(), sitters: [model.Call.Sitter { seat: seat.clone() }] }
+        let call = model.Call { room: voice, since_ms: srv.live.now_ms(), sitters: [model.Call.Sitter { seat: seat.clone(), spot: 1 }] }
         assert s.heard(rafi)? == [.Call(.Now(call.clone()))] && start(s.world, rafi).calls == [call]
         assert s.heard(eva)?.is_empty() && start(s.world, eva).calls.is_empty()
         // A second person joins the running call; what they do is seen by all.
         let other = sit(mut s, rafi, voice)?
         assert s.heard(till)?.len() == 2
         news(mut s, .Changed { seat: other.clone(), now: model.Call.State { muted: true } })?
-        assert s.heard(till)? == [.Call(.Sits(model.Call.Sitter { seat: other, state: model.Call.State { muted: true } }))]
+        assert s.heard(till)? == [.Call(.Sits(model.Call.Sitter { seat: other, state: model.Call.State { muted: true }, spot: 2 }))]
     }
 }
 
@@ -357,6 +357,52 @@ test "VOX-192 people in a call write a line about it that ends with the call" {
         let _ = ask(mut s, rafi, .Leave { seat: mine.id })?
         let _ = sit(mut s, rafi, voice)?
         assert start(s.world, till).calls[0].status == ""
+    }
+}
+
+priv fn places(s: srv.live.Stage, who: srv.live.Actor) -> Vec<(i64, i64)> {
+    let out: Vec<(i64, i64)> = []
+    for c in start(s.world, who).calls { for x in c.sitters { out.push((x.seat.user.n, x.spot)) } }
+    out
+}
+
+test "VOX-136 whoever joins gets the first free place, takes another one that is free, and everybody hears it" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let (till, rafi, voice) = (s.till.clone(), s.rafi.clone(), s.voice)
+        assert (try ask(mut s, rafi, .Sit { room: voice, spot: 3 })) == .Err(.Missing)
+        let _ = sit(mut s, rafi, voice)?
+        let _ = sit(mut s, till, voice)?
+        let (r, t) = (rafi.user.n, till.user.n)
+        assert places(s, till) == [(r, 1), (t, 2)]
+        let _ = s.heard(till)?
+        let _ = ask(mut s, rafi, .Sit { room: voice, spot: 4 })?
+        assert s.heard(till)?.any({ e => e is .Call(.Sits(x)) && x.seat.user == rafi.user && x.spot == 4 })
+        assert places(s, till) == [(r, 4), (t, 2)]
+        // The first of two gets it.
+        assert (try ask(mut s, till, .Sit { room: voice, spot: 4 })) == .Err(.Stale)
+        for wrong in [0i64, 25, -1] { assert (try ask(mut s, rafi, .Sit { room: voice, spot: wrong })) is .Err(.Bad { .. }) }
+        assert places(s, till) == [(r, 4), (t, 2)]
+        for i in 5i64..=13 { let _ = ask(mut s, rafi, .Sit { room: voice, spot: i })? }
+        assert (try ask(mut s, rafi, .Sit { room: voice, spot: 14 })) is .Err(.TooOften { .. })
+    }
+}
+
+test "VOX-136 all devices of a person have one place, and a device that comes back finds its own" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let (till, rafi, voice) = (s.till.clone(), s.rafi.clone(), s.voice)
+        let first = sit(mut s, rafi, voice)?
+        let _ = sit(mut s, rafi, voice)?
+        let _ = sit(mut s, till, voice)?
+        let (r, t) = (rafi.user.n, till.user.n)
+        assert places(s, till) == [(r, 1), (r, 1), (t, 2)]
+        let _ = ask(mut s, rafi, .Sit { room: voice, spot: 7 })?
+        assert places(s, till) == [(r, 7), (r, 7), (t, 2)]
+        let _ = ask(mut s, rafi, .Leave { seat: first.id })?
+        let _ = sit(mut s, rafi, voice)?
+        let all = places(s, till)
+        assert [p.1 for p in all if p.0 == r] == [7, 7] && [p.1 for p in all if p.0 == t] == [2]
     }
 }
 

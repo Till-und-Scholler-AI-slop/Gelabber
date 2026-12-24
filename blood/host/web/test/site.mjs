@@ -38,7 +38,7 @@ export async function open(browser, { width = 1280, height = 800, dark = true, t
     // What the scenes play, without a sound in it.
     const plays = pathname === '/api/files/9131' ? 'film' : /^\/api\/files\/913\d/.test(pathname) ? 'voice' : ''
     if (plays) return route.fulfill({ contentType: plays === 'film' ? 'video/webm' : 'audio/webm', body: await readFile(new URL(`${plays}.webm`, HERE)) })
-    if (/^\/api\/(files|gifs)\//.test(pathname)) return route.fulfill({ contentType: 'image/svg+xml', body: await readFile(new URL('see.svg', HERE)) })
+    if (/^\/api\/(files|gifs|stills)\//.test(pathname)) return route.fulfill({ contentType: 'image/svg+xml', body: await readFile(new URL('see.svg', HERE)) })
     const file = !extname(pathname) ? 'web/index.html' : pathname === '/demo.html' || pathname === '/demo.js' ? null : pathname === '/demo.wasm' ? 'demo.wasm' : `web${pathname}`
     try {
       const body = await readFile(file ? new URL(file, OUT) : new URL(`.${pathname}`, HERE))
@@ -73,7 +73,7 @@ export async function serve(page) {
   })
   const answer = async route => {
     const r = route.request(), url = new URL(r.url()), path = url.pathname + url.search
-    if (r.method() === 'GET' && /^\/api\/(files|gifs)\//.test(path)) return route.fallback()
+    if (r.method() === 'GET' && /^\/api\/(files|gifs|stills)\//.test(path)) return route.fallback()
     const [{ Http }] = pass(ask(path.startsWith('/api/files?') ? { Upload: { tag: '', file: '', path } } : { Http: { tag: '', method: r.method(), path, body: r.postData() ?? '' } }))
     await route.fulfill({ status: Http.status, contentType: 'application/json', body: Http.body })
   }

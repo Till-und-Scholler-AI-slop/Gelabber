@@ -353,6 +353,7 @@ fn hear_calls(mut s: State, news: app.base.News, mut c: app.base.Core) {
             c.note(.Seated)
             c.fx.push(.Call(.Join { join: join.clone(), muted: c.is_quiet(), deafened: c.calls.deafened, setup: c.calls.setup.sent() }))
         }
+        .No { command: .Call(.Sit { .. }), refusal } => c.fault(if refusal is .Stale { c.t(lang.watching.PLACE_TAKEN) } else { refused(c, refusal) })
         .No { command: .Call(.SetStatus { .. } | .Silence { .. } | .Remove { .. } | .Fetch { .. }), refusal } => c.fault(refused(c, refusal))
         .No { command: .Call(.Join { room, .. }), refusal } => {
             if c.calls.going == .Some(room) {

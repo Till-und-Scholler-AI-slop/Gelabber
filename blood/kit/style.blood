@@ -43,6 +43,9 @@ pub struct Style {
     /// Children are boxes of 16 to 9, all of one size, as large as they can be without scrolling. The name
     /// of such a look ends in `-tiles`: that is how the browser's script finds it.
     tiles: bool = false
+    /// The first child is a table and the others are seats around it, see `seat_fit`. The name of such a look
+    /// ends in `-places`.
+    round: bool = false
     w: Size = .Auto
     h: Size = .Auto
     max_w: u16 = 0

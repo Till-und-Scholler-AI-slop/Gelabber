@@ -190,7 +190,7 @@ fn Desk.skin(d: Desk, n: view.Node, s: kit.Style, at: ui.Rect, c: Ctx, mut v: ui
     let (bw, line) = d.border(n, s)
     if bg.a > 0.0 || bw > 0.0 { let _ = v.paint_rect(ui.PaintRect { at, fill: bg, radius: d.radius(s, at), border_w: bw, border_color: line }) }
     if n.kind is .Quote { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(at.x, at.y, QUOTE_BAR, at.h), fill: d.ink(.Outline) }) }
-    if n.kind is .Item && !s.row && s == (kit.Style {}) {
+    if n.look == "bullet" {
         let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(at.x - 13.0, at.y + 9.0, 5.0, 5.0), fill: d.ink(c.e.ink), radius: 2.5 })
     }
 }

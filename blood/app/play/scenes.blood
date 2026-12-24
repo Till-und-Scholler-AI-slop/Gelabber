@@ -127,6 +127,7 @@ pub fn scenes() -> Vec<str> {
         "invite-page"
         "invite-gone"
         "overview"
+        "overview-live"
         "rail"
         "rail-menu"
         "new-folder"
@@ -298,6 +299,7 @@ pub fn scenes() -> Vec<str> {
         "call-stage"
         "call-float"
         "call-stutter"
+        "call-table"
         "call-camera"
         "call-line"
         "call-numbers"
@@ -468,7 +470,11 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
         s.fake.me = .Some(s.till)
         s.fake.members[0].holds = [model.Hold { user: s.till, timeout_until_ms: NOW + 3_600_000 }]
     }
-    if name == "airing" { s.fake.sit(s.mira, s.lounge, model.Call.State { live: true }) }
+    if name == "airing" || name == "overview-live" {
+        s.fake.sit(s.mira, s.lounge, model.Call.State { live: true })
+        let seat = s.fake.person_seat(s.mira)
+        s.fake.put_still(seat.to_i64(), 1)
+    }
     if name == "folded" {
         s.fake.social.blocks.push(model.Blocked { user: s.mira, since_ms: NOW })
         let first = s.fake.messages[0].id
@@ -637,7 +643,7 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
         "directory" => [.Press { name: "Servermenü" }, .Press { name: "Servereinstellungen" }, .Press { name: "Verzeichnis" }]
         "ask" => [.Press { name: "Beitritt anfragen" }, .Press { name: "Anfrage senden" }]
         "my-requests" => [.Press { name: "Beitritt anfragen" }, .Type { into: "Was machst du am liebsten?", text: "Linolschnitt." }, .Press { name: "Anfrage senden" }, .Press { name: "Meine Anfragen, 1" }]
-        "overview" => [.Press { name: "Übersicht" }]
+        "overview" | "overview-live" => [.Press { name: "Übersicht" }]
         "rail-menu" => [.Context { on: "Werkstatt" }, .Press { name: "Zu Ordner hinzufügen" }]
         "new-folder" => [.Context { on: "Werkstatt" }, .Press { name: "Zu Ordner hinzufügen" }, .Press { name: "Neuer Ordner …" }, .Press { name: "Sofa" }]
         "rooms-faces" => [.Press { name: "Servermenü" }, .Press { name: "Teilnehmer nur als Avatare" }]
@@ -685,6 +691,7 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
         "call-watch" | "call-stutter" => [.Press { name: "Zuschauen: Live von Mira Lang" }]
         "call-cinema" => if b.width < 720 { [.Press { name: "Zuschauen: Live von Mira Lang" }] } else { [.Press { name: "Zuschauen: Live von Mira Lang" }, .Press { name: "Ansicht" }, .Press { name: "Kino" }] }
         "call-whole" => [.Press { name: "Zuschauen: Live von Mira Lang" }, .Press { name: "Vollbild: Live von Mira Lang" }]
+        "call-table" => [.Press { name: "Ansicht" }, .Press { name: "Raum" }, .Press { name: "Platz 7 nehmen" }]
         "call-stage" => if b.width < 720 { [.Press { name: "Zuschauen: Live von Mira Lang" }] } else { [.Press { name: "Zuschauen: Live von Mira Lang" }, .Press { name: "Ansicht" }, .Press { name: "Bühne im Vollbild" }] }
         "call-float" => if b.width < 720 { [.Press { name: "Zuschauen: Live von Mira Lang" }, .Press { name: "Zurück" }, .Press { name: "allgemein" }] } else { [.Press { name: "Zuschauen: Live von Mira Lang" }, .Press { name: "allgemein" }] }
         "call-live" => if b.width < 720 { [.Press { name: "Zuschauen: Live von Mira Lang" }] } else { [.Press { name: "Live gehen" }, .Press { name: "Dein Live" }] }
@@ -832,7 +839,7 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
             for x in ["Problem", "Diagnose des letzten Anrufs", "Diagnose ansehen"] { p.press(x) }
         }
     }
-    if name == "call-pictures" || name == "call-live" || watches(name) || name == "call-camera" || name == "call-offer" || name == "call-live-pane" {
+    if name == "call-pictures" || name == "call-live" || watches(name) || name == "call-camera" || name == "call-offer" || name == "call-live-pane" || name == "call-table" {
         p.press("Beitreten")
         p.app.s.core.set_look(model.Picture.Settings { numbers: name == "call-watch", ..p.app.s.core.calls.pictures.look })
         let seat = p.fake.person_seat(s.mira)
