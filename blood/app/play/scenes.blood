@@ -320,13 +320,26 @@ pub fn scenes() -> Vec<str> {
         "call-report"
         "call-numbers-none"
         "call-over"
+        "rung"
+        "fetch"
+        "active"
+        "room-calls"
+        "server-away"
+        "direct-call"
+        "direct-ringing"
+        "direct-runs"
     ]
 }
 
 /// These need somebody to be friends with.
-const FRIENDLY: [str; 23] = [
+const FRIENDLY: [str; 28] = [
     "person-menu-server"
     "my-hidden"
+    "active"
+    "rung"
+    "direct-call"
+    "direct-ringing"
+    "direct-runs"
     "profile"
     "profile-changed"
     "profile-crop"
@@ -369,8 +382,8 @@ priv fn address(name: str, entry: i64) -> str {
         "operator-feedback" => "/operator/feedback"
         "operator-entry" => "/operator/feedback-$entry"
         "operator-config" => "/operator/config"
-        "friends" | "friends-none" | "friends-pending" | "friends-add" | "friends-search" | "person-menu" | "person-card" | "block" => "/d/friends"
-        "direct" | "direct-blocked" | "direct-new" | "group" | "new-group" | "my-menu" | "my-hidden" | "status" => "/d"
+        "active" | "friends" | "friends-none" | "friends-pending" | "friends-add" | "friends-search" | "person-menu" | "person-card" | "block" => "/d/friends"
+        "direct-call" | "direct-ringing" | "direct-runs" | "direct" | "direct-blocked" | "direct-new" | "group" | "new-group" | "my-menu" | "my-hidden" | "status" => "/d"
         "asked" => "/d/requests"
         "privacy" => "/settings/privacy"
         "share" => "/share"
@@ -504,6 +517,17 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
         s.fake.sit(s.till, s.lounge, model.Call.State { muted: true, deafened: true })
         s.fake.sit(s.fake.people[3].user.id, s.lounge, model.Call.State { muted: true })
     }
+    if name == "active" {
+        s.fake.sit(s.mira, s.lounge, model.Call.State { live: true })
+        s.fake.sit(s.till, s.lounge, model.Call.State {})
+        s.fake.sit(s.fake.people[3].user.id, s.kitchen, model.Call.State {})
+        let jo = s.fake.people[4].user.id
+        for i in 0..5 {
+            let room = s.fake.add_room(s.sofa, .Voice, "Raum ${i + 1}")
+            s.fake.sit(jo, room, model.Call.State {})
+        }
+    }
+    if name == "direct-call" || name == "direct-runs" { for who in [s.mira, s.till] { s.fake.sit(who, s.group_talk(), model.Call.State { muted: who == s.till }) } }
     if name == "call-many" {
         for i in 0..7 {
             let id = s.fake.add_person("Gast ${i + 1}", "gast$i")
@@ -607,6 +631,18 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
             if name == "plan-edit" { steps.push(.Press { name: "Bearbeiten" }) }
             steps
         }
+        "fetch" => {
+            let out: Vec<Step> = [.Press { name: "Wohnzimmer" }, .Press { name: "Beitreten" }]
+            if b.width < 720 { out.push(.Press { name: "Ansicht" }) }
+            out.push(.Press { name: "Leute holen" })
+            out.push(.Press { name: "Mira Lang" })
+            out
+        }
+        "room-calls" => [.Press { name: "Allgemein" }]
+        "server-away" => [.Press { name: "Servermenü" }, .Press { name: "Servereinstellungen" }, .Press { name: "Allgemein" }, .Press { name: "AFK-Kanal: Keiner" }, .Press { name: "Küche" }]
+        "direct-call" => [.Press { name: "Wochenende am See" }, .Press { name: "Beitreten" }]
+        "direct-ringing" => [.Press { name: "Wochenende am See" }, .Press { name: "Anrufen" }]
+        "direct-runs" => [.Press { name: "Wochenende am See" }]
         "group" => [.Press { name: "Wochenende am See" }, .Press { name: "Mitglieder" }]
         "new-group" => [.Press { name: "Neue Unterhaltung" }, .Press { name: "Gruppe erstellen" }, .Press { name: "Mira Lang" }]
         "sign-in-wrong" => [.Type { into: "E-Mail-Adresse", text: "mira@example.test" }, .Type { into: "Passwort", text: "falsch" }, .Press { name: "Anmelden" }]
@@ -822,6 +858,8 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
         "new-from-template"
         "overview"
         "overview-new"
+        "fetch"
+        "server-away"
     ]
     let phone = b.width < 720
     let entry = if name.starts_with("office") {
@@ -840,6 +878,7 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
         "bots" | "bots-none" | "bot-token" | "bot-edit" => "$home/settings/bots"
         "hooks" | "hook-new" => "$home/settings/integrations"
         "hooks-room" => "$home/c/${s.general.n}/settings/integrations"
+        "room-calls" => "$home/c/${s.lounge.n}/settings"
         "bots-talk" => "$home/c/${s.general.n}?side=members"
         "roles-pick" => "/"
         "board" | "board-note" | "board-empty" | "board-full" | "board-held" | "board-clear" => "$home/whiteboard"
@@ -903,6 +942,13 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
         p.fake.tell(.People(.Mine(model.Mine { mode: .Invisible, ..p.app.s.core.social.mine })))
         p.fake.tell(.People(.Shown(model.Shown { user: s.rafi, presence: .Offline })))
         p.settle()
+    }
+    if name == "rung" {
+        for (who, room) in [(s.till, s.kitchen), (s.mira, s.mira_talk(p.fake))] {
+            p.fake.sit(who, room, model.Call.State {})
+            p.fake.ring(who, room)
+            p.settle()
+        }
     }
     if name == "cards" {
         for text in ["Kommst du am Samstag mit?", "Bring bitte die große Decke mit, die beim letzten Mal so praktisch war."] {

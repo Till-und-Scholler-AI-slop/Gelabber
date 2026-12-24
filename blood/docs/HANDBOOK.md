@@ -209,9 +209,17 @@ yours, queues your commit and waits. One of those who wait tests everybody's com
 (`tools/all.sh`) and moves the shared branch; when that fails, each is tested alone. So start it in the background, and do
 not run `tools/all.sh` yourself: on 24 December seven full runs at once filled the disk and starved each other for 40 minutes.
 
-Blood links one test program per package and compiles everything it reaches again for each. Thirty packages on one core made
-the server's 415 tests take 648 s. `tools/all.sh` therefore tests them through `tools/as-one.py srv`, which joins the packages
-in a mirror (`.out/one-srv`) and needs 203 s. The packages themselves stay, and `blood check` with `tools/deps.py` guards them.
+What makes a full run quick, measured on 24 December on a busy computer:
+
+- **Packages of one folder as one program.** Blood links one test program per package and compiles everything it reaches
+  again for each. `tools/as-one.py srv` joins the thirty packages of the server in a mirror (`.out/one-srv`): 203 s and
+  not 648 s. It does the same for `app/`. The packages themselves stay, and `blood check` with `tools/deps.py` guards them.
+- **Optimised tests where servers start.** A new database gets 250 tables and indexes, which takes 7 s in a plain program
+  and 0.7 s in an optimised one. So `edge/` and `app/real` run with `--release`: `edge/` takes
+  335 s and not 972 s. It keeps all checks of the language. It does not pay for the server's own tests, where compiling is the long part.
+- **Many parts at once.** `tools/all.sh` runs nine at a time, the longest first.
+
+A new folder of tests has to get into one of the parts in `tools/all.sh`.
 
 Land every finished piece, several times a day, never a week at once. Merge the shared branch into yours whenever you start
 a new piece. A test that fails after the merge is yours to put right, whoever wrote it; when the other side is wrong, fix

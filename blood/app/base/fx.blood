@@ -239,6 +239,13 @@ pub enum Fx {
     /// Lets the browser watch for input in other programs, or no longer. It may ask the person first. Answers as
     /// `Input.Watching` when `on` is true.
     Sense { on: bool }
+    /// The call as the media controls of the system name it, or none any more. Their keys come back as
+    /// `DeskNews.Tray`, in a browser too.
+    Named { card: Option<CallCard> }
     /// Only the desktop program is asked this.
     Desk(DeskOrder)
 }
+
+/// `place` is the server, or empty for a conversation; `picture` is the address of its icon.
+@derive(Eq, Show, std.Json)
+pub struct CallCard { title: str, place: str = "", picture: str = "", muted: bool = false }

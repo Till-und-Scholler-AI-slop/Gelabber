@@ -2,6 +2,7 @@
 #import <AppKit/AppKit.h>
 #import <Carbon/Carbon.h>
 #import <IOKit/pwr_mgt/IOPMLib.h>
+#import <MediaPlayer/MediaPlayer.h>
 #import <Security/Security.h>
 #import <UserNotifications/UserNotifications.h>
 #import <objc/runtime.h>
@@ -443,4 +444,33 @@ uint32_t gab_desk_keys(const uint8_t *lines, size_t len, uint8_t *out, size_t ca
 uint32_t gab_desk_emoji(const uint8_t *text, size_t len, uint32_t size, uint8_t *out, size_t cap) {
     (void)text; (void)len; (void)size; (void)out; (void)cap;
     return 0;
+}
+
+// ---- media controls -------------------------------------------------------------------------------
+static BOOL g_muted;
+
+static void on_media(MPRemoteCommand *c, BOOL (^wants)(void), NSString *act) {
+    [c removeTarget:nil];
+    c.enabled = act != nil;
+    if (act) [c addTargetWithHandler:^MPRemoteCommandHandlerStatus(MPRemoteCommandEvent *e) {
+        (void)e;
+        if (!wants || wants()) put(GAB_NEWS_MEDIA, act);
+        return MPRemoteCommandHandlerStatusSuccess;
+    }];
+}
+
+void gab_desk_call(const uint8_t *lines, size_t len) {
+    NSArray<NSString *> *l = [text_of(lines, len) componentsSeparatedByString:@"\n"];
+    BOOL here = l.count == 3;
+    MPRemoteCommandCenter *keys = MPRemoteCommandCenter.sharedCommandCenter;
+    NSString *mute = here ? @"mute" : nil;
+    on_media(keys.togglePlayPauseCommand, nil, mute);
+    on_media(keys.playCommand, ^{ return g_muted; }, mute);
+    on_media(keys.pauseCommand, ^{ return (BOOL)!g_muted; }, mute);
+    on_media(keys.stopCommand, nil, here ? @"leave" : nil);
+    MPNowPlayingInfoCenter *now = MPNowPlayingInfoCenter.defaultCenter;
+    g_muted = here && [l[2] isEqualToString:@"1"];
+    now.nowPlayingInfo = here ? @{MPMediaItemPropertyTitle: l[0], MPMediaItemPropertyArtist: l[1], MPNowPlayingInfoPropertyIsLiveStream: @YES} : nil;
+    // A microphone that is on counts as playing.
+    now.playbackState = !here ? MPNowPlayingPlaybackStateStopped : g_muted ? MPNowPlayingPlaybackStatePaused : MPNowPlayingPlaybackStatePlaying;
 }

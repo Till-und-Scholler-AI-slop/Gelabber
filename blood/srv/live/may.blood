@@ -127,6 +127,15 @@ pub fn is_member(w: World, user: model.Id<model.User>, server: model.Id<model.Se
     match w.servers.get_view(server) { .Some(c) => c.members.contains(user), .None => false }
 }
 
+/// Whether `who` can ring this member into a voice channel.
+pub fn may_be_rung(w: World, who: model.Id<model.User>, user: model.Id<model.User>, room: model.Id<model.Room>, now_ms: i64) -> bool {
+    let .Some(r) = w.rooms.get_view(room) else { return false }
+    let .Some(server) = r.server else { return false }
+    let .Some(rule) = w.rules.get_view(room) else { return false }
+    let seat: Option<rights.Member> = try seat_of(w, user, server)
+    seat is .Some(other) && rights.may_be_rung(other, rule, w.bond(who, user), w.doors(user).peer, now_ms)
+}
+
 /// What somebody who sits in the call of a room may do there. A refusal says why they may not be in it.
 pub fn seat_rights(w: World, who: model.Id<model.User>, room: model.Id<model.Room>, now_ms: i64) -> model.Call.Rights fails { model.Refusal } {
     let may = access(w, who, room)?.seat(now_ms)?

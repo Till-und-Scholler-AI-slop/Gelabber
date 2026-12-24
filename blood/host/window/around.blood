@@ -156,6 +156,7 @@ fn Around.sign(mut a: Around, mut c: Client, move s: host.system.Sign, now: i64)
             let act = t.items[line.to_u64()].act
             if act is .Some(x) { .Some(.Tray(x)) } else { .None }
         }
+        .Media { act } => .Some(.Tray(act))
         .TrayHere => {
             a.desk.tray = true
             .None

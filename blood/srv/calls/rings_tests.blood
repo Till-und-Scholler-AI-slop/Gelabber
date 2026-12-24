@@ -1,0 +1,327 @@
+namespace srv.calls
+
+/// A conversation of these people, or a group of more than two.
+priv fn talk(mut s: srv.live.Stage, people: Vec<srv.live.Actor>) -> model.Id<model.Room> needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let room: model.Id<model.Room> = s.world.new_id()
+    s.world.act<()>(.None) { mut w =>
+        w.put_room(model.Room { id: room, kind: if people.len() > 2 { .Group } else { .Direct }, name: "" })?
+        for p in people { w.put_chair(srv.live.Chair { room, user: p.user, added_ms: srv.live.now_ms() })? }
+    }?
+    for p in people { let _ = s.heard(p) catch { std.json.Bad { .. } => [] } }
+    room
+}
+
+priv fn pass_ms(ms: i64) needs { std.sys.Clock, std.sys.Clock.TestControl } { std.sys.Clock.Test.advance(std.time.nanos((ms * 1_000_000).to_u64())) }
+
+/// What somebody's devices heard about calls, without who sits where.
+priv fn rung(mut s: srv.live.Stage, who: srv.live.Actor) -> Vec<model.Call.Event> fails { std.json.Bad } {
+    let out: Vec<model.Call.Event> = []
+    for e in s.heard(who)? { if e is .Call(c) && !(c is .Now(_) | .Sits(_) | .Rose { .. }) { out.push(c.clone()) } }
+    out
+}
+
+/// The lines that calls left in a room, with their length.
+priv fn lines(mut s: srv.live.Stage, who: srv.live.Actor) -> Vec<Option<i64>> fails { std.json.Bad } {
+    let out: Vec<Option<i64>> = []
+    for e in s.heard(who)? { if e is .Message(.New { message, .. }) && message.line is .Some(.Call { lasted_ms }) { out.push(lasted_ms) } }
+    out
+}
+
+priv fn unread(s: srv.live.Stage, who: srv.live.Actor) -> i64 needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let n: i64 = 0
+    for u in srv.notify.start(s.world, who)?.unread { n += u.count }
+    n
+}
+
+priv fn leave(mut s: srv.live.Stage, who: srv.live.Actor, seat: model.Seat) needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    let _ = ask(mut s, who, .Leave { seat: seat.id })?
+    second(mut s)?
+}
+
+/// How the call goes for two people whom it rings.
+priv fn how(room: model.Id<model.Room>, who: (model.Id<model.User>, model.Id<model.User>), a: model.Call.Heard, b: model.Call.Heard) -> model.Call.Calling {
+    model.Call.Calling { room, people: [model.Call.Callee { user: who.0, now: a }, model.Call.Callee { user: who.1, now: b }] }
+}
+
+/// A new server on the same database, with these people back.
+priv fn restart(mut s: srv.live.Stage, people: Vec<srv.live.Actor>) needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error } {
+    s.world = srv.live.World.open(srv.live.Settings {})?
+    s.world.seats.door = .Some(media.wire.Door { signer: media.wire.Signer.with_key([1, 2, 3]), udp: 9, hashes: ["h"], certificates: "c" })
+    for who in people { let _ = s.world.enter(who.user.n.to_u64(), who.clone()) }
+    load(mut s.world)
+}
+
+test "VOX-209 a call in a conversation rings everybody else once for thirty seconds, and joining it rings nobody" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let (till, rafi, eva) = (s.till.clone(), s.rafi.clone(), s.eva.clone())
+        let room = talk(mut s, [till.clone(), rafi.clone(), eva.clone()])?
+        let at = srv.live.now_ms()
+        let mine = sit(mut s, till, room)?
+        let ring = model.Call.Ring { room, by: till.user, at_ms: at }
+        assert rung(mut s, rafi)? == [.Rings(ring.clone())] && rung(mut s, eva)? == [.Rings(ring.clone())]
+        // A device that starts now rings too.
+        assert start(s.world, rafi).rings == [ring] && start(s.world, till).rings.is_empty()
+        let _ = sit(mut s, eva, room)?
+        assert rung(mut s, eva)? == [.RingOver(room)] && rung(mut s, rafi)?.is_empty()
+        pass_ms(29_000)
+        second(mut s)?
+        assert rung(mut s, rafi)?.is_empty()
+        pass_ms(1_000)
+        second(mut s)?
+        assert rung(mut s, rafi)? == [.RingOver(room)] && start(s.world, rafi).rings.is_empty()
+        // The next call within two minutes rings none of them.
+        for x in s.world.sittings() { let _ = ask(mut s, if x.seat.user == till.user { till } else { eva }, .Leave { seat: x.seat.id })? }
+        second(mut s)?
+        let _ = rung(mut s, rafi)?
+        let again = sit(mut s, till, room)?
+        assert rung(mut s, rafi)?.is_empty() && again.id != mine.id
+        assert rung(mut s, till)? .contains(.Calling(model.Call.Calling { room, people: [model.Call.Callee { user: rafi.user, now: .TooSoon }, model.Call.Callee { user: eva.user, now: .TooSoon }] }))
+        leave(mut s, till, again)?
+        pass_ms(120_000)
+        let _ = sit(mut s, till, room)?
+        assert rung(mut s, rafi)?.len() == 1
+    }
+}
+
+test "VOX-210 a call is taken or declined once, for all devices of a person" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let (till, rafi) = (s.till.clone(), s.rafi.clone())
+        let room = talk(mut s, [till.clone(), rafi.clone()])?
+        let mine = sit(mut s, till, room)?
+        let _ = rung(mut s, rafi)?
+        // A join that the server refuses takes nothing.
+        let door = std.mem.replace(mut s.world.seats.door, .None)
+        assert (try ask(mut s, rafi, .Join { room, leaving: .None, alone: false, when: .Rung })) is .Err(.Broken)
+        s.world.seats.door = door
+        assert start(s.world, rafi).rings.len() == 1
+        let _ = ask(mut s, rafi, .Join { room, leaving: .None, alone: false, when: .Rung })?
+        assert rung(mut s, rafi)? == [.RingOver(room)]
+        // Another device that says no after that changes nothing.
+        let _ = ask(mut s, rafi, .Decline { room })?
+        assert rung(mut s, rafi)?.is_empty()
+        leave(mut s, till, mine)?
+        // An old notice begins no new call.
+        for x in s.world.sittings_of(rafi.user) { let _ = ask(mut s, rafi, .Leave { seat: x.seat.id })? }
+        second(mut s)?
+        assert (try ask(mut s, rafi, .Join { room, leaving: .None, alone: false, when: .Rung })) == .Err(.Missing)
+        pass_ms(120_000)
+        second(mut s)?
+        let _ = sit(mut s, till, room)?
+        let _ = rung(mut s, rafi)?
+        let _ = ask(mut s, rafi, .Decline { room })?
+        assert rung(mut s, rafi)? == [.RingOver(room)]
+    }
+}
+
+test "VOX-211 the caller sees who is rung, who said no and who does not answer, and nothing of a block" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let (till, rafi, eva) = (s.till.clone(), s.rafi.clone(), s.eva.clone())
+        let room = talk(mut s, [till.clone(), rafi.clone(), eva.clone()])?
+        s.world.act<()>(.None) { mut w => w.put_block(eva.user, till.user, srv.live.now_ms())? }?
+        let _ = sit(mut s, till, room)?
+        assert rung(mut s, till)? == [.Calling(how(room, (rafi.user, eva.user), .Rings, .Rings))] && rung(mut s, eva)?.is_empty()
+        assert start(s.world, till).calling == [how(room, (rafi.user, eva.user), .Rings, .Rings)]
+        let _ = ask(mut s, rafi, .Decline { room })?
+        assert rung(mut s, till)? == [.Calling(how(room, (rafi.user, eva.user), .Declined, .Rings))]
+        pass_ms(30_000)
+        second(mut s)?
+        assert rung(mut s, till)? == [.Calling(how(room, (rafi.user, eva.user), .Declined, .Silent))]
+        // Somebody who comes after all is in the call and not in this list.
+        let _ = sit(mut s, rafi, room)?
+        assert rung(mut s, till)? == [.Calling(model.Call.Calling { room, people: [model.Call.Callee { user: eva.user, now: .Silent }] })]
+    }
+}
+
+test "VOX-212 VOX-213 a call leaves one line, with its length or as missed, which is new only for who missed it" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let (till, rafi, eva) = (s.till.clone(), s.rafi.clone(), s.eva.clone())
+        let room = talk(mut s, [till.clone(), rafi.clone(), eva.clone()])?
+        let a = sit(mut s, till, room)?
+        let b = sit(mut s, rafi, room)?
+        for _ in 0..65 {
+            pass_ms(1_000)
+            second(mut s)?
+        }
+        // The caller goes, and the call goes on with the other one.
+        leave(mut s, till, a)?
+        assert lines(mut s, till)?.is_empty() && start(s.world, till).calls.len() == 1
+        // Whoever loses the connection has half a minute, which is not part of the length.
+        news(mut s, .Left { seat: b, why: .Lost })?
+        pass_ms(29_000)
+        second(mut s)?
+        assert lines(mut s, till)?.is_empty()
+        pass_ms(2_000)
+        second(mut s)?
+        assert lines(mut s, till)? == [.Some(65_000)]
+        assert unread(s, till)? == 0 && unread(s, rafi)? == 0 && unread(s, eva)? == 1
+        // Nobody comes: it was missed. Whoever said no has not missed it.
+        pass_ms(120_000)
+        let c = sit(mut s, till, room)?
+        let _ = ask(mut s, rafi, .Decline { room })?
+        leave(mut s, till, c)?
+        assert lines(mut s, till)? == [.None]
+        assert unread(s, rafi)? == 0 && unread(s, eva)? == 2
+        // A call that rang nobody and that nobody joined leaves nothing.
+        let d = sit(mut s, till, room)?
+        leave(mut s, till, d)?
+        assert lines(mut s, till)?.is_empty() && unread(s, eva)? == 2
+    }
+}
+
+test "VOX-213 a missed call brings a closed conversation back, and who had something unread keeps it" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let (till, rafi, eva) = (s.till.clone(), s.rafi.clone(), s.eva.clone())
+        let room = talk(mut s, [till.clone(), rafi.clone(), eva.clone()])?
+        s.world.act<()>(.None) { mut w =>
+            let _ = srv.post.send(mut w, eva.user, room, srv.post.Letter { text: "hello" }, "k") catch { _ => assert false }
+            let .Some(chair) = w.chair(room, rafi.user) else { return }
+            w.put_chair(srv.live.Chair { closed: true, ..chair })?
+        }?
+        let _ = s.heard(rafi)?
+        let mine = sit(mut s, till, room)?
+        assert s.world.chair(room, rafi.user) is .Some(c) && !c.closed
+        // A client that hears of a ring before it knows the conversation could show nothing.
+        let told = s.heard(rafi)?
+        let known = told.find_index({ e => e is .Talk(_) }) ?? told.len()
+        assert known < (told.find_index({ e => e is .Call(.Rings(_)) }) ?? 0)
+        let _ = ask(mut s, rafi, .Decline { room })?
+        leave(mut s, till, mine)?
+        // Rafi has not read what Eva wrote before the call.
+        assert unread(s, rafi)? == 2
+    }
+}
+
+test "VOX-214 a block ends the call of two people, and in a group only the ringing between them" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let (till, rafi, eva) = (s.till.clone(), s.rafi.clone(), s.eva.clone())
+        let two = talk(mut s, [till.clone(), rafi.clone()])?
+        let _ = sit(mut s, till, two)?
+        let _ = sit(mut s, rafi, two)?
+        s.world.act<()>(.None) { mut w => w.put_block(rafi.user, till.user, srv.live.now_ms())? }?
+        second(mut s)?
+        assert s.world.sittings().is_empty() && start(s.world, till).calls.is_empty()
+        assert (try seat(mut s, till, two, .None, false)) == .Err(.Denied(.NotTaken)) && (try seat(mut s, rafi, two, .None, false)) == .Err(.Denied(.Blocked))
+        let group = talk(mut s, [till.clone(), rafi.clone(), eva.clone()])?
+        let _ = sit(mut s, till, group)?
+        assert rung(mut s, rafi)?.is_empty() && rung(mut s, eva)?.len() == 1
+        s.world.act<()>(.None) { mut w => w.put_block(till.user, eva.user, srv.live.now_ms())? }?
+        second(mut s)?
+        assert rung(mut s, eva)? == [.RingOver(group)]
+        // The call goes on, and either of them may still come.
+        assert s.world.sittings().len() == 1
+        let _ = sit(mut s, eva, group)?
+        assert s.world.people_in(group).len() == 2
+    }
+}
+
+test "VOX-212 a call goes on after a restart of the server, rings nobody again and still leaves its line" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let (till, rafi) = (s.till.clone(), s.rafi.clone())
+        let room = talk(mut s, [till.clone(), rafi.clone()])?
+        let _ = sit(mut s, till, room)?
+        let _ = sit(mut s, rafi, room)?
+        let began = srv.live.now_ms()
+        for _ in 0..30 {
+            pass_ms(1_000)
+            second(mut s)?
+        }
+        restart(mut s, [till.clone(), rafi.clone()])?
+        let .Yes(.Call(.Seat { seat: back, .. })) = ask(mut s, rafi, .Join { room, leaving: .None, alone: false, when: .Runs })? else { assert false }
+        news(mut s, .Joined(back.clone()))?
+        assert rung(mut s, till)?.is_empty() && start(s.world, till).calls[0].since_ms == began
+        leave(mut s, rafi, back)?
+        // The second restart is one that nobody comes back from.
+        assert lines(mut s, till)? == [.Some(30_000)]
+        let _ = s.heard(rafi)?
+        let _ = sit(mut s, till, room)?
+        restart(mut s, [till.clone(), rafi.clone()])?
+        pass_ms(31_000)
+        second(mut s)?
+        assert start(s.world, till).calls.is_empty() && !s.world.has_call(room)
+    }
+}
+
+test "VOX-202 VOX-203 whoever sits in a voice channel rings members who may come, each once in two minutes" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let (till, rafi, eva, voice) = (s.till.clone(), s.rafi.clone(), s.eva.clone(), s.voice)
+        assert (try ask(mut s, till, .Ring { room: voice, user: rafi.user })) == .Err(.Forbidden)
+        assert (try ask(mut s, till, .Reach { room: voice })) == .Err(.Forbidden)
+        let _ = sit(mut s, till, voice)?
+        let _ = rung(mut s, rafi)?
+        assert ask(mut s, till, .Reach { room: voice })? == .Yes(.Call(.Reach([model.Call.Reach { user: rafi.user }])))
+        let at = srv.live.now_ms()
+        let _ = ask(mut s, till, .Ring { room: voice, user: rafi.user })?
+        assert rung(mut s, rafi)? == [.Rings(model.Call.Ring { room: voice, by: till.user, at_ms: at })]
+        pass_ms(20_000)
+        assert ask(mut s, till, .Reach { room: voice })? == .Yes(.Call(.Reach([model.Call.Reach { user: rafi.user, wait_ms: 100_000 }])))
+        assert (try ask(mut s, till, .Ring { room: voice, user: rafi.user })) == .Err(.TooOften { wait_ms: 100_000 })
+        // Oneself, a stranger and somebody whom the caller blocks are refused.
+        assert (try ask(mut s, till, .Ring { room: voice, user: till.user })) == .Err(.Denied(.Oneself))
+        assert (try ask(mut s, till, .Ring { room: voice, user: eva.user })) == .Err(.Denied(.NotTaken))
+        s.world.act<()>(.None) { mut w => w.put_block(till.user, rafi.user, srv.live.now_ms())? }?
+        assert (try ask(mut s, till, .Ring { room: voice, user: rafi.user })) == .Err(.Denied(.Blocked))
+        assert ask(mut s, till, .Reach { room: voice })? == .Yes(.Call(.Reach([])))
+    }
+}
+
+test "VOX-204 VOX-205 a ring into a voice channel can be answered for an hour, once, and only while the server knows it" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let (till, rafi, voice) = (s.till.clone(), s.rafi.clone(), s.voice)
+        let answer = model.Call.Command.Join { room: voice, leaving: .None, alone: false, when: .Rung }
+        let _ = sit(mut s, till, voice)?
+        assert (try ask(mut s, rafi, answer)) == .Err(.Missing)
+        let _ = ask(mut s, till, .Ring { room: voice, user: rafi.user })?
+        let _ = rung(mut s, rafi)?
+        pass_ms(3_599_000)
+        second(mut s)?
+        assert start(s.world, rafi).rings.len() == 1
+        let _ = ask(mut s, rafi, answer)?
+        assert rung(mut s, rafi)? == [.RingOver(voice)] && (try ask(mut s, rafi, answer)) == .Err(.Missing)
+        for x in s.world.sittings_of(rafi.user) { let _ = ask(mut s, rafi, .Leave { seat: x.seat.id })? }
+        let _ = ask(mut s, till, .Ring { room: voice, user: rafi.user })?
+        let _ = ask(mut s, rafi, .Decline { room: voice })?
+        assert rung(mut s, rafi)?.len() == 2 && start(s.world, rafi).rings.is_empty()
+        pass_ms(120_000)
+        let _ = ask(mut s, till, .Ring { room: voice, user: rafi.user })?
+        pass_ms(3_600_000)
+        second(mut s)?
+        assert start(s.world, rafi).rings.is_empty() && (try ask(mut s, rafi, answer)) == .Err(.Missing)
+    }
+}
+
+test "VOX-206 a ring from somebody who is blocked, or one too many, gets the usual answer and does not ring" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let (till, rafi, eva, voice) = (s.till.clone(), s.rafi.clone(), s.eva.clone(), s.voice)
+        let _ = sit(mut s, till, voice)?
+        s.world.act<()>(.None) { mut w => w.put_block(rafi.user, till.user, srv.live.now_ms())? }?
+        let _ = rung(mut s, rafi)?
+        assert ask(mut s, till, .Ring { room: voice, user: rafi.user })? == .Yes(.Done) && rung(mut s, rafi)?.is_empty()
+        assert (try ask(mut s, till, .Ring { room: voice, user: rafi.user })) is .Err(.TooOften { .. })
+        s.world.act<()>(.None) { mut w => w.drop_block(rafi.user, till.user)? }?
+        let _ = rung(mut s, rafi)?
+        // Till and Eva ring him in turn: the sixth ring within ten minutes is one too many.
+        let server = s.server
+        s.world.act<()>(.None) { mut w => w.put_member(server, eva.user, srv.live.now_ms())? }?
+        let _ = sit(mut s, eva, voice)?
+        let came: Vec<u64> = []
+        for _ in 0..3 {
+            pass_ms(120_000)
+            for who in [till.clone(), eva.clone()] {
+                let _ = rung(mut s, rafi)?
+                assert ask(mut s, who, .Ring { room: voice, user: rafi.user })? == .Yes(.Done)
+                came.push(rung(mut s, rafi)?.len())
+            }
+        }
+        assert came == [1, 1, 1, 1, 1, 0]
+    }
+}

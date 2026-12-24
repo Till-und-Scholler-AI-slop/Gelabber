@@ -41,6 +41,7 @@ pub enum Task {
     Notice { banner: app.base.Banner, face: Option<host.system.Icon> }
     NoNotice { tag: str }
     AskNotices
+    Named { card: Option<app.base.CallCard> }
     /// A screen reader says this, `now` even if it is speaking.
     Say { text: str, now: bool }
 }
@@ -391,6 +392,7 @@ fn Client.perform(mut c: Client, move f: app.base.Fx, now: i64) {
             c.tasks.push(.NoNotice { tag: move tag })
         }
         .AskNotices => c.tasks.push(.AskNotices)
+        .Named { card } => c.tasks.push(.Named { card: move card })
         .Choose { node } => { if node != 0 { c.tasks.push(.Choose { id: node }) } }
         .Announce { text, now } => c.tasks.push(.Say { text: move text, now })
         // `Begin.browser` is false here, so nobody asks. The program shows notices itself while it runs.
