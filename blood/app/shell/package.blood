@@ -16,7 +16,9 @@ Package {
         Dep { name: "app.roles", caps: [.Clock] }
         Dep { name: "app.moderation", caps: [.Clock] }
         Dep { name: "app.reports", caps: [.Clock] }
+        Dep { name: "app.hits", caps: [.Clock] }
         Dep { name: "app.notify", caps: [.Clock] }
+        Dep { name: "app.search", caps: [.Clock] }
         Dep { name: "app.parts", caps: [.Clock] }
         Dep { name: "app.desktop", caps: [.Clock] }
         Dep { name: "app.contact", caps: [.Clock] }
