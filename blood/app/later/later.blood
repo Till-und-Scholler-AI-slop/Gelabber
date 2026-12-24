@@ -252,6 +252,7 @@ fn load(mut s: State, mut c: app.base.Core) {
 
 pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
     match news {
+        .Waiting => update(mut s, .Planned, mut c)
         .Went => { if c.side == .Some(.Later) && s.rows is .None { load(mut s, mut c) } }
         .Opened(_) => tick(mut s, mut c)
         .StartPoll { question } => ask_all(mut s, question, mut c)

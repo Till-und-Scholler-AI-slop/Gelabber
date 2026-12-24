@@ -96,6 +96,8 @@ pub enum News {
     Chosen { tag: str }
     /// Somebody asked for the quick switcher.
     Find
+    /// Somebody asked for the messages that wait for their time.
+    Waiting
     /// A file that the app made, and words for it, look for a conversation to go to.
     Hand { name: str, mime: str, text: str, words: str }
     /// A theme out of a message: put it on for a look, or keep it among the own ones.

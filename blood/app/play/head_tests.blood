@@ -74,6 +74,45 @@ test "ACC-214 ACC-213 the account menu leads to profile, help and the program, a
     assert p.fake.done.any({ x => x is .Reload })
 }
 
+test "APP-088 the account menu leads to scheduled messages, feedback, shortcuts and the operator area with its open work, each only where it is of use" {
+    let s = sample()
+    let _ = s.fake.add_feedback(.Praise, "Toll", true, "")
+    s.fake.run_it()
+    let p = Play.start(move s.fake, begin_wide())
+    p.press("pläne")
+    p.type_into("Nachricht an #pläne", "Bis morgen")
+    p.press("Mehr zur Nachricht")
+    p.press("Senden planen …")
+    p.press("Planen")
+    // It is there from any page, also from the settings.
+    for from in ["allgemein", ""] {
+        if from.is_empty() { p.tell(.Went { path: "/settings/profile" }) } else { p.press(from) }
+        p.press("Dein Konto")
+        p.press("Geplante Nachrichten (1)")
+        assert p.app.s.core.side == .Some(app.base.Side.Later) && p.says("Bis morgen") && !p.has("Abmelden")
+        p.press("Dein Konto")
+        p.press("Geplante Nachrichten (1)")
+        assert p.app.s.core.side == .Some(app.base.Side.Later)
+        p.app.s.core.close_side()
+    }
+    p.press("Dein Konto")
+    p.press("Feedback")
+    assert p.where() == "/settings/feedback"
+    p.press("Dein Konto")
+    p.press("Tastenkürzel")
+    assert p.where() == "/settings/keys"
+    p.press("Dein Konto")
+    p.press("Betrieb (1)")
+    assert p.app.s.core.place is .Settings { of, .. } && of is .Operator
+    // Without feedback, on a touch screen, in the program and for everybody else these rows are missing.
+    let t = sample()
+    let q = Play.start(move t.fake, app.base.Begin { coarse: true, ..begin_wide() })
+    q.app.s.core.contact.feedback = .None
+    q.press("Dein Konto")
+    assert q.has("Geplante Nachrichten") && q.has("Abmelden")
+    for row in ["Feedback", "Tastenkürzel", "Betrieb", "Desktop-App"] { assert !q.has(row) }
+}
+
 test "APP-005 somebody without a server is greeted by name, and may create or join one, choose a picture and install the app" {
     let s = sample()
     let kim = s.fake.add_person("Kim", "kim")
