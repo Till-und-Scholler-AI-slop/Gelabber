@@ -65,6 +65,36 @@ pub struct Notify.Prefs {
 @derive(Eq, Show, std.Json)
 pub struct Notify.Usual { server: Id<Server>, level: Notify.Level }
 
+/// What something announces. Each device can leave some of them out.
+@derive(Copy, Eq, Hash, Show, std.Json)
+pub enum Notify.Kind {
+    /// Messages, reactions and events on a server.
+    Server
+    Direct
+    /// Friend requests, message requests, and requests to join.
+    Request
+    /// Calls and Lives.
+    Voice
+}
+
+pub const NOTIFY_KINDS: [Notify.Kind; 4] = [
+    .Direct
+    .Server
+    .Request
+    .Voice
+]
+
+/// Where one window of a person stands. Each tells it of itself.
+@derive(Eq, Show, std.Json)
+pub struct Notify.Window {
+    /// The person looks at it.
+    front: bool = false
+    /// The conversation that it shows.
+    room: Option<Id<Room>> = .None
+    /// The desktop app announces, so the browsers of the same person need not.
+    announces: bool = false
+}
+
 /// Where somebody stood in a room.
 @derive(Eq, Show, std.Json)
 pub struct Notify.Mark { room: Id<Room>, upto: Id<Message> }
@@ -89,10 +119,15 @@ pub enum Notify.Command {
     Prefs(Notify.Prefs)
     /// The level of members of a server who chose none.
     Usual(Notify.Usual)
+    /// Something about this window changed. It holds as long as the connection.
+    Window(Notify.Window)
     /// The newest unread lines of these rooms.
     Peek { rooms: Vec<Id<Room>> }
     /// Messages that called the person, newest first.
     Mentions { before: Option<Id<Message>> }
+    /// This browser gets notices while the app is closed.
+    Follow(Notify.Device)
+    Unfollow { endpoint: str }
 }
 
 @derive(Eq, Show, std.Json)
@@ -110,6 +145,11 @@ pub enum Notify.Event {
     Chosen(Notify.Choice)
     Prefs(Notify.Prefs)
     Usual(Notify.Usual)
+    /// About all windows of the person together: the conversations that are in front somewhere, and whether
+    /// a desktop app announces.
+    Windows { open: Vec<Id<Room>>, announces: bool }
+    /// Somebody reacted to a message of the person. `others` did so before.
+    Reacted { room: Id<Room>, message: Id<Message>, emoji: str, by: User, others: i64 }
 }
 
 @derive(Eq, Show, std.Json)
@@ -120,4 +160,6 @@ pub struct Notify.Start {
     /// Servers with another level than `All`.
     usual: Vec<Notify.Usual> = []
     prefs: Notify.Prefs = Notify.Prefs {}
+    /// What a browser signs up with for pushes. Empty when this server sends none.
+    push: str = ""
 }

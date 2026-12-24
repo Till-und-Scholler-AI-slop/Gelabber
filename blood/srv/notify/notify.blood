@@ -75,8 +75,16 @@ pub fn handle(mut w: srv.live.World, who: srv.live.Actor, move cmd: model.Notify
             w.tell(.Server(u.server), .Notify(.Usual(move u)))
             .Yes(.Done)
         }
+        .Window(x) => {
+            // A room that they cannot see would tell their other windows nothing.
+            w.limit("window", "${who.user.n}", srv.live.Rate { most: 240, per_ms: srv.live.MINUTE_MS })?
+            w.put_window(x)
+            .Yes(.Done)
+        }
         .Peek { rooms } => .Yes(.Notify(peek(w, who.user, rooms)?))
         .Mentions { before } => .Yes(.Notify(mentions(w, who.user, before)?))
+        // `srv.push` has them.
+        .Follow(_) | .Unfollow { .. } => fail .Missing
     }
 }
 
@@ -89,6 +97,7 @@ pub fn hear(mut w: srv.live.World, event: model.Event) needs { sql.Db, std.sys.C
             let _ = advance(mut w, message.author, message.room, message.id)?
         }
         .Message(.Edited(message)) => write_calls(w, message)?
+        .Message(.Reacted { room, id, emoji, user, on: true }) => reacted(mut w, room, id, emoji, user)?
         .Server(.RoomGone(id)) => drop_choices(id.n)?
         _ => {}
     }
@@ -149,4 +158,43 @@ priv fn choose(mut w: srv.live.World, who: srv.live.Actor, choice: model.Notify.
         let _ = sql"INSERT INTO notify_choices(user, place, choice) VALUES(${who.user}, $place, $text) ON CONFLICT(user, place) DO UPDATE SET choice = excluded.choice".exec()?
     }
     w.tell(.User(who.user), .Notify(.Chosen(kept)))
+}
+
+/// Somebody hears of reactions to a message at most once in this long. The next one counts the others.
+priv const REACTED: srv.live.Rate = srv.live.Rate { most: 1, per_ms: 600_000 }
+
+@derive(sql.Row)
+priv struct Author { author: model.Id<model.User>, made_ms: i64 }
+
+/// Tells whoever wrote the message, if they want to hear of it there.
+priv fn reacted(mut w: srv.live.World, room: model.Id<model.Room>, id: model.Id<model.Message>, emoji: str, by: model.Id<model.User>) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let .Some(m) = sql"SELECT author, made_ms FROM messages WHERE id = $id".query_opt<Author>()? else { return }
+    let author = m.author
+    let .Some(r) = w.rooms.get_cloned(room) else { return }
+    let .Some(from) = w.people.get_cloned(by) else { return }
+    if author == by || !srv.live.reads(w, author, room, m.made_ms) { return }
+    let wants = prefs(author)?.reactions
+    if wants is .Off || wants is .Direct && r.server.is_some() { return }
+    if !rule_of(author, r)?.announces(true) { return }
+    if w.is_limited("reaction-notice", "${id.n}", REACTED) { return }
+    let others = sql"SELECT count(DISTINCT user) FROM reactions WHERE room = $room AND message = $id AND user <> $author AND user <> $by".scalar_opt<i64>()? ?? 0
+    w.tell(.User(author), .Notify(.Reacted { room, message: id, emoji: emoji.clone(), by: from, others }))
+}
+
+/// What holds for a person in a room.
+pub fn rule_of(user: model.Id<model.User>, room: model.Room) -> notice.Rule needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let usual: Vec<model.Notify.Usual> = []
+    if room.server is .Some(id) {
+        for u in sql"SELECT server, level FROM notify_usual WHERE server = $id".query_as<Usual>()? {
+            if (try std.json.decode<model.Notify.Level>(u.level)) is .Ok(level) { usual.push(model.Notify.Usual { server: id, level }) }
+        }
+    }
+    notice.Settings { choices: choices(user)?, usual }.rule(room, srv.live.now_ms())
+}
+
+/// Whether this person themselves asked for every message there.
+pub fn chose_all(user: model.Id<model.User>, room: model.Room) -> bool needs { sql.Db } fails { sql.Error } {
+    let s = notice.Settings { choices: choices(user)? }
+    if s.of(.Room(room.id)).level is .Some(level) { return level is .All }
+    if room.server is .Some(id) { s.of(.Server(id)).level == .Some(.All) } else { false }
 }

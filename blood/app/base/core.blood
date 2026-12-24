@@ -38,10 +38,20 @@ pub enum News {
     /// The window came to the front or left it; `Core.front` has it already.
     Front
     Desk(DeskNews)
+    /// Somebody pressed a link that leads out of the app.
+    Follow { href: str }
+    /// Show this message in its place. `from` is the room that was open before.
+    Jump { room: model.Id<model.Room>, message: model.Id<model.Message>, from: Option<model.Id<model.Room>> }
     /// Another room is on the screen.
     Opened(model.Id<model.Room>)
     /// `Core.newest` changed.
     Newest
+    /// Something happened that the person may want to hear of.
+    Tell(Tell)
+    /// `Core.may` changed, because the person answered or changed it in the browser.
+    May
+    /// The browser signed up for pushes, or could not.
+    Following { endpoint: str, p256dh: str, auth: str }
     /// Somebody wants to set what notifies them there.
     Notices(model.Notify.Place)
     /// `Core.aim` is set for the room that is open.
@@ -74,6 +84,8 @@ pub enum Want {
     Focus { mark: str }
     Sight { mark: str }
     Row { list: u64, row: u64, still: bool = false }
+    /// The layer with this key, as if somebody had pressed its button.
+    Layer { key: u64 }
     /// Into sight as little as it takes, and the focus stays where it is.
     Near { mark: str }
 }
@@ -85,6 +97,8 @@ pub enum Aim {
     /// The first one behind this place.
     After { room: model.Id<model.Room>, id: model.Id<model.Message> }
 }
+
+pub struct Windows { open: Vec<model.Id<model.Room>> = [], announces: bool = false }
 
 pub struct Core {
     link: Link = Link {}
@@ -142,6 +156,14 @@ pub struct Core {
     /// Only rooms with something new. `badge` says what a list shows.
     unread: Map<model.Id<model.Room>, model.Unread> = Map.new()
     notice: notice.Settings = notice.Settings {}
+    /// What a browser signs up with for pushes. Empty when this server sends none.
+    push_key: str = ""
+    /// Whether the system shows notices of the program.
+    may: May = .No
+    /// The browser holds back sounds until the person clicks somewhere.
+    hushed: bool = false
+    /// The conversations in front in any window of this person, and whether a desktop app of theirs announces.
+    windows: Windows = Windows {}
     /// The open conversation is scrolled to its newest message.
     newest: bool = true
     /// The open conversation stays unread, because the person wants it.
@@ -176,6 +198,10 @@ pub struct Core {
     dropper: bool = false
     toasts: Vec<Toast> = []
     stored: Vec<str> = []
+    /// Rooms in which something waits to be sent.
+    drafted: Vec<model.Id<model.Room>> = []
+    /// Names of emoji, as soon as they are here.
+    emoji: Option<mark.EmojiTable> = .None
     /// `App` carries them out after the next frame.
     wants: Vec<Want> = []
     /// Changes with everything that many rows of a list show: names, language, width, the day.
@@ -200,13 +226,15 @@ pub fn Core.new(b: Begin) -> Core {
         home: b.home.clone()
         dropper: b.dropper
         screens: b.screens
+        may: b.may
     }
     c.shape = shape_of(b.width)
     let at = Address.of(b.path)
     c.place = at.place.clone()
     c.side = at.side
     c.mark = at.mark.clone()
-    if !(at.place is .Door(_)) && !at.mark.is_empty() { c.sight(at.mark) }
+    c.point(at.mark, .None)
+    if at.message is .Some(id) && at.place.room() is .Some(room) { c.aim = .Some(.At { room, id }) }
     c.language = if b.language.starts_with("de") { .German } else { .English }
     if c.kept("language") is .Some(l) { c.language = if l == "de" { .German } else { .English } }
     c
@@ -271,6 +299,12 @@ pub fn Core.bring(mut c: Core, list: u64, row: u64) { c.wants.push(.Row { list, 
 
 /// Tells a screen reader what others see happen.
 pub fn Core.announce(mut c: Core, move text: str) { c.fx.push(.Announce { text: move text, now: false }) }
+
+/// Puts a text on the clipboard and says so.
+pub fn Core.to_clipboard(mut c: Core, move text: str) {
+    c.fx.push(.Copy { text: move text })
+    c.say(c.t(lang.COPIED))
+}
 
 /// Opens the search of the server for everything that somebody wrote there. The one who asks has it checked
 /// that the person may moderate.
@@ -368,6 +402,7 @@ pub fn Core.input(mut c: Core, now: i64, move i: Input) {
         .Progress { tag, sent } => c.news.push(.Progress { tag: move tag, sent })
         .Call(t) => {
             c.calls.hear(t)
+            c.calls.write_down(t, now)
             c.news.push(.Call(move t))
         }
         .Newest { newest } => {
@@ -380,6 +415,7 @@ pub fn Core.input(mut c: Core, now: i64, move i: Input) {
             if to.side.is_none() && to.place == c.place && c.side.is_some() { c.keep_side("none") }
             c.travel(move to, .Told)
         }
+        .Follow { href } => c.follow(move href)
         .Kept { key, value } => {
             // Another tab changed what all of them keep.
             c.saved.retain { s => s.key != key }
@@ -392,6 +428,15 @@ pub fn Core.input(mut c: Core, now: i64, move i: Input) {
             c.front = front
             c.news.push(.Front)
         }
+        .Notices { may } => {
+            // Also when nothing changed: somebody may wait for the answer.
+            c.may = may
+            c.news.push(.May)
+        }
+        .Following { endpoint, p256dh, auth } => c.news.push(.Following { endpoint, p256dh, auth })
+        .Unfollowed { endpoint } => c.ask(.Notify(.Unfollow { endpoint: move endpoint }))
+        .Hushed { on } => c.hushed = on
+        .Visit { path } => c.visit(path)
         .Desk(n) => {
             if n is .Is(d) {
                 // Rows that stand already show a file differently inside the program.
@@ -447,6 +492,7 @@ pub fn Core.forget(mut c: Core) {
     c.flags = Map.new()
     c.unread = Map.new()
     c.notice = notice.Settings {}
+    c.windows = Windows {}
     c.server = .None
     c.room = .None
     c.guard = false
@@ -476,6 +522,7 @@ fn Core.begin(mut c: Core, move s: model.Start) {
     c.unread = Map.new()
     for u in s.notify.unread { c.note_unread(u) }
     c.notice = notice.Settings { choices: s.notify.choices.clone(), usual: s.notify.usual.clone(), prefs: s.notify.prefs }
+    c.push_key = s.notify.push.clone()
     c.realms = Map.new()
     for i in 0..std.num.min(s.servers.boards.len(), s.servers.members.len()) {
         if c.server_at(s.servers.boards[i].server) is .Some(x) { c.found(x, s.servers.boards[i], s.servers.members[i]) }

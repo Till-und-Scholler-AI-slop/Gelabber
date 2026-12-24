@@ -28,7 +28,16 @@ pub fn Core.turn(mut c: Core, move to: Place) { c.travel(c.whole(to), .Turn) }
 pub fn Core.back_to(mut c: Core, move to: Place) { c.travel(c.whole(to), .Back) }
 
 /// Goes to an address that came as text, such as that of a link.
-pub fn Core.visit(mut c: Core, path: str) { c.travel(Address.of(path), .Step) }
+pub fn Core.visit(mut c: Core, path: str) {
+    let to = Address.of(path)
+    if to.message is .Some(id) && to.place.room() is .Some(room) && c.room_at(room).is_some() { c.open_message(room, id) } else { c.travel(move to, .Step) }
+}
+
+/// The address of a conversation.
+pub fn Core.path_of(c: Core, room: model.Room) -> str {
+    let at: Place = match room.server { .Some(server) => .Room { server, room: room.id }, .None => .Talk(room.id) }
+    at.path()
+}
 
 /// Opens a pane beside the page. On a wide screen it stays open for this kind of place.
 pub fn Core.open_side(mut c: Core, move side: Side) {
@@ -83,7 +92,7 @@ fn Core.travel(mut c: Core, move to: Address, how: How) {
     if how is .Told && to.side.is_none() && to.place != c.place { to.side = c.whole(to.place).side }
     let path = to.path()
     if path == was {
-        if !to.mark.is_empty() { c.sight(to.mark) }
+        c.point(to.mark, c.room)
         return
     }
     if c.guard && to.place != c.place {
@@ -99,6 +108,26 @@ fn Core.travel(mut c: Core, move to: Address, how: How) {
         .Told => {}
     }
     c.arrive(move to)
+}
+
+/// Shows what stands behind the `#` of an address: a message of the open conversation, or a part of the page.
+fn Core.point(mut c: Core, mark: str, from: Option<model.Id<model.Room>>) {
+    // Behind the `#` of a door stands a secret.
+    if mark.is_empty() || c.place is .Door(_) { return }
+    if message_of(mark) is .Some(message) && conversation_of(c.place) is .Some(room) { c.news.push(.Jump { room, message, from }) } else { c.sight(mark) }
+}
+
+/// Somebody pressed a link. A place of ours is a step in the history, everything else is for the subject
+/// that asks before it leads away.
+fn Core.follow(mut c: Core, move href: str) {
+    let path = if !c.public.is_empty() && href.starts_with("${c.public}/") { href[c.public.len()..href.len()].clone() } else { href.clone() }
+    let to = Address.of(path)
+    if !path.starts_with("/") || path.starts_with("/api/") || to.place is .Lost { .. } {
+        c.news.push(.Follow { href: move href })
+        return
+    }
+    if to.side.is_none() { to.side = c.whole(to.place).side }
+    c.travel(move to, .Step)
 }
 
 /// What the person said after the question whether to lose what is not saved.
@@ -117,9 +146,14 @@ fn Core.arrive(mut c: Core, move to: Address) {
     c.place = to.place.clone()
     c.side = to.side
     c.mark = to.mark.clone()
-    if !(to.place is .Door(_)) && !to.mark.is_empty() { c.sight(to.mark) }
-    if c.session is .In { c.stand() }
+    if !(c.session is .In) {
+        c.point(to.mark, .None)
+        return
+    }
+    let from = c.room
+    c.stand()
     c.news.push(.Went)
+    c.point(to.mark, from)
 }
 
 /// Opens what the place shows. An open server or conversation stays behind the settings.

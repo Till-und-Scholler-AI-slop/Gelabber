@@ -8,8 +8,10 @@ pub service System {
     fn keep(text: str);
     fn copy(text: str);
     fn paste() -> Option<str>;
-    /// Lets the person choose files. Empty when they changed their mind.
-    fn choose() -> Vec<str>;
+    /// Lets the person choose files. Empty when they changed their mind, `.None` when the dialog does not open.
+    fn choose() -> Option<Vec<str>>;
+    /// What lies at a place that the client asked for.
+    fn look(path: str) -> app.base.Looked;
     fn size(path: str) -> i64;
     /// The text of a small file, or an empty one.
     fn read(path: str) -> str;
@@ -25,9 +27,9 @@ pub service System {
     fn show(path: str) -> bool;
     /// Shows a file in the folder that it lies in.
     fn reveal(path: str);
-    /// Opens the folder with the log.
     /// Forgets the files that were loaded to be opened.
     fn forget_files();
+    /// Opens the folder with the log.
     fn open_logs();
     /// Writes a line into the log.
     fn log(line: str);
@@ -54,20 +56,25 @@ pub struct Bells {
     line: host.net.Bell
     /// Orders for the call.
     call: host.net.Bell
+    /// What a call sends through the web server.
+    main: host.net.Bell
+    sound: host.net.Bell
 }
 
 pub fn Bells.new() -> Bells needs { host.net.Pipes } fails { std.os.Errno } {
     let news = host.net.Bell.new()?
     let line = host.net.Bell.new()?
     let call = host.net.Bell.new()?
-    Bells { news, line, call }
+    let main = host.net.Bell.new()?
+    let sound = host.net.Bell.new()?
+    Bells { news, line, call, main, sound }
 }
 
 /// Everything behind the window, until `hang_up`. Requests that are on their way then are waited for.
 pub fn network(at: host.net.Place, orders: std.sync.Channel<host.net.Order>, line: std.sync.Channel<host.net.LineOrder>, news: std.sync.Channel<host.net.News>, call: std.sync.Channel<host.call.Order>, told: std.sync.Channel<host.call.News>, bells: Bells) needs { host.call.Machine, std.tasks.Tasks } {
     scope {
         let talk = fork { host.net.hold_line(at, line, bells.line, news, bells.news) }
-        let voice = fork { host.call.hold(at, call, told, host.call.Bells { orders: bells.call, news: bells.news }) }
+        let voice = fork { host.call.hold(at, call, told, host.call.Bells { orders: bells.call, news: bells.news, main: bells.main, sound: bells.sound }) }
         // So many requests can be on their way at the same time.
         let a = fork { host.net.fetch(at, orders, news, bells.news) }
         let b = fork { host.net.fetch(at, orders, news, bells.news) }
@@ -89,6 +96,9 @@ pub fn hang_up(orders: std.sync.Channel<host.net.Order>, line: std.sync.Channel<
 
 fn now_ms() -> i64 needs { std.sys.Clock } { std.sys.Clock.wall().ns / 1_000_000 }
 
+/// The theme that the system draws the title bar in: the one the client wears, which need not be the system's own.
+fn title_bar(c: Client) -> ui.tokens.Theme { if c.desk.dark { .Dark } else { .Light } }
+
 /// Waits for the next thing to happen, a key or news, and deals with it. False when the window is closed.
 pub fn turn(mut r: ui.app.Runner<ui.app.Main, host.desk.Msg>, mut c: Client, mut a: Around, orders: std.sync.Channel<host.net.Order>, line: std.sync.Channel<host.net.LineOrder>, news: std.sync.Channel<host.net.News>, call: std.sync.Channel<host.call.Order>, told: std.sync.Channel<host.call.News>, bells: Bells) -> bool needs { ui.WindowHost, System, Glass, host.call.Wall, media.host.Devices, host.net.Pipes, host.system.Outside, std.sys.Clock } {
     let handle = r.window_handle(ui.app.MAIN)
@@ -103,7 +113,7 @@ pub fn turn(mut r: ui.app.Runner<ui.app.Main, host.desk.Msg>, mut c: Client, mut
     let open = provide { host.desk.TextHost.Live(handle) } {
         r.next(mut c,
             { c, mut sh =>
-                sh.window_with(ui.app.MAIN, if c.title.is_empty() { "Gelabber" } else { c.title }, ui.app.WindowSpec { theme: if c.desk.dark { .Dark } else { .Light }, kind: .Standard { initial_size: ui.app.Size.new(c.desk.w, c.desk.h), min: .Some(ui.app.Size.new(host.system.LEAST_W, host.system.LEAST_H)), close: .Ask, visible: !hidden } })
+                sh.window_with(ui.app.MAIN, if c.title.is_empty() { "Gelabber" } else { c.title }, ui.app.WindowSpec { theme: title_bar(c), kind: .Standard { initial_size: ui.app.Size.new(c.desk.w, c.desk.h), min: .Some(ui.app.Size.new(host.system.LEAST_W, host.system.LEAST_H)), close: .Ask, visible: !hidden } })
                 sh.on_close(.Closing)
                 sh.on_change { info => .Sized { w: info.w, h: info.h } }
                 sh.fd(bells.news.hears, .Bell)
@@ -136,6 +146,7 @@ pub fn turn(mut r: ui.app.Runner<ui.app.Main, host.desk.Msg>, mut c: Client, mut
             }
         )
     }
+    if handle == 0 && r.has_open_error(ui.app.MAIN) { a.no_window() }
     let clock = (r.now_ns() / 1_000_000).to_i64()
     let info = r.window(ui.app.MAIN)
     // What the client orders changes the desktop, and that is news again.
@@ -173,6 +184,10 @@ pub fn turn(mut r: ui.app.Runner<ui.app.Main, host.desk.Msg>, mut c: Client, mut
         if c.hang(mut win) { fresh = true }
     } }
     if fresh { r.invalidate(ui.app.MAIN) }
+    if a.ends is .Some(how) {
+        c.kept.quit(how)
+        System.keep(std.json.encode<Kept>(c.kept))
+    }
     open && a.ends is .None
 }
 
@@ -207,6 +222,9 @@ fn serve(mut r: ui.app.Runner<ui.app.Main, host.desk.Msg>, mut c: Client, mut a:
                 c.app.input(now_ms(), .Desk(.NotOpened { href: move href }))
             }
             .Order(o) => a.order(mut c, move o, now_ms())
+            .Notice(b) => host.system.Outside.show(b)
+            .NoNotice { tag } => host.system.Outside.hide(tag)
+            .AskNotices => host.system.Outside.ask_notices()
             .Call(call) => a.called(mut c, move call, now_ms())
             .Session => {
                 sign_in(mut c.kept, c.token)
@@ -220,8 +238,11 @@ fn serve(mut r: ui.app.Runner<ui.app.Main, host.desk.Msg>, mut c: Client, mut a:
             .Attach { id, paths } => attach(mut r, mut c, id, paths)
             .Read { tag, path } => c.app.input(now_ms(), .Http { tag: move tag, status: 200, body: System.read(path) })
             .Write { path, text } => if System.write(path, text) { save(mut c, mut a, path) } else { c.app.input(now_ms(), .Desk(.NotSaved)) }
-            .Install { path } => if System.install(path) { a.ends = .Some(.Quit) } else { c.app.input(now_ms(), .Desk(.Update(.Failed { why: .NotStored, detail: move path }))) }
-            .Choose { id } => if host.system.Outside.choose(c.app.s.core.t(lang.messages.ATTACH), "") { a.wishes.push(.Attach { id }) } else { attach(mut r, mut c, id, System.choose()) }
+            .Install { path } => if System.install(path) { a.ends = .Some(.Replaced) } else { c.app.input(now_ms(), .Desk(.Update(.Failed { why: .NotStored, detail: move path }))) }
+            .Choose { id } => if host.system.Outside.choose(c.app.s.core.t(lang.messages.ATTACH), "") { a.wishes.push(.Attach { id }) } else {
+                let paths = System.choose()
+                if paths is .Some(p) { attach(mut r, mut c, id, p) } else { a.browse(mut c, id, now_ms()) }
+            }
         }
     }
     if keep { System.keep(std.json.encode<Kept>(c.kept)) }

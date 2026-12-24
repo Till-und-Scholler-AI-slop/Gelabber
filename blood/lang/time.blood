@@ -80,6 +80,29 @@ pub fn size(l: model.Language, bytes: i64) -> str {
     "${n / 10}$dot${n % 10} ${units[u]}"
 }
 
+/// How far away a moment is: "in 5 Minuten", "vor 2 Tagen".
+pub fn distance(l: model.Language, ms: i64) -> str {
+    let far = if ms < 0 { -ms } else { ms }
+    let (n, one, many): (i64, Text, Text) = if far < 60_000 { return match l { .German => "jetzt", .English => "now" } }
+    else if far < 3_600_000 { (far / 60_000, Text { de: "Minute", en: "minute" }, Text { de: "Minuten", en: "minutes" }) }
+    else if far < 86_400_000 { (far / 3_600_000, Text { de: "Stunde", en: "hour" }, Text { de: "Stunden", en: "hours" }) }
+    else if far < 30 * 86_400_000 { (far / 86_400_000, Text { de: "Tag", en: "day" }, Text { de: "Tagen", en: "days" }) }
+    else if far < 365 * 86_400_000 { (far / (30 * 86_400_000), Text { de: "Monat", en: "month" }, Text { de: "Monaten", en: "months" }) }
+    else { (far / (365 * 86_400_000), Text { de: "Jahr", en: "year" }, Text { de: "Jahren", en: "years" }) }
+    let word = if n == 1 { one.to(l) } else { many.to(l) }
+    match l {
+        .German => if ms > 0 { "in $n $word" } else { "vor $n $word" }
+        .English => if ms > 0 { "in $n $word" } else { "$n $word ago" }
+    }
+}
+
+/// How long a call took: "12 min", "1 h 5 min".
+pub fn lasted(l: model.Language, ms: i64) -> str {
+    let min = ms / 60_000
+    if min < 1 { return match l { .German => "unter einer Minute", .English => "under a minute" } }
+    if min < 60 { "$min min" } else if min % 60 == 0 { "${min / 60} h" } else { "${min / 60} h ${min % 60} min" }
+}
+
 /// A stretch of time in its largest whole unit: "5 Minuten", "1 Tag".
 pub fn span(l: model.Language, ms: i64) -> str {
     let units: [(i64, str, str, str, str); 5] = [

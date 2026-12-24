@@ -18,7 +18,9 @@ pub enum Kind {
     Para, Pre, Quote
     /// Inline kinds. `Mention` and `Spoiler` react to `Press`, `Emoji` is a picture whose `label` is
     /// what copying gives.
-    Strong, Em, Strike, Code, Link, Mention, Spoiler, Emoji, Time
+    Strong, Em, Strike, Under, Code, Link, Mention, Spoiler, Emoji, Time
+    /// Text in a look of its own. `label` is said on hovering.
+    Span
     /// `text` is the icon's name in `kit`.
     Icon
     Button, Image, Video
@@ -56,6 +58,7 @@ pub fn Kind.code(k: Kind) -> u8 {
         .Icon => 25, .Button => 26, .Image => 27, .Video => 28, .Form => 29, .Field => 30, .Area => 31, .FilePick => 32
         .Dialog => 33, .Menu => 34, .Status => 35, .Alert => 36
         .Switch => 37, .Check => 38, .Group => 39, .Radio => 40, .Tabs => 41, .Tab => 42, .Slider => 43, .Progress => 44, .Grip => 45, .Popover => 46, .Stream => 47
+        .Under => 48, .Span => 49
     }
 }
 
@@ -82,18 +85,24 @@ pub enum Event {
     Walk, Take
     /// A plain key on a row that has the focus, such as `e` or `Delete`.
     Key
+    /// The pointer or the focus came onto the node or into it (`1`), or left it (`0`).
+    Stay
+    /// The cursor or the selection of a field moved without a change of its text. The text of the event
+    /// holds both ends as UTF-16 counts: `3 7`.
+    Caret
 }
 
 /// The events by the number a host sends.
-pub const EVENTS: [Event; 21] = [
+pub const EVENTS: [Event; 23] = [
     .Press, .Input, .Submit, .Context, .Files, .Dismiss, .Older, .Newer, .Cancel, .Settle
     .Drop, .Nudge, .SwipeLeft, .SwipeRight, .SwipeEdge, .Twice, .Hold, .Free, .Walk, .Take, .Key
+    .Stay, .Caret
 ]
 
 pub fn Event.bit(e: Event) -> u32 {
     match e {
         .Press => 1, .Input => 2, .Submit => 4, .Context => 8, .Files => 16, .Dismiss => 32, .Older => 64, .Newer => 128, .Cancel => 256, .Settle => 512
-        .Drop => 1024, .Nudge => 2048, .SwipeLeft => 4096, .SwipeRight => 8192, .SwipeEdge => 16384, .Twice => 32768, .Hold => 65536, .Free => 131072, .Walk => 262144, .Take => 524288, .Key => 1048576
+        .Drop => 1024, .Nudge => 2048, .SwipeLeft => 4096, .SwipeRight => 8192, .SwipeEdge => 16384, .Twice => 32768, .Hold => 65536, .Free => 131072, .Walk => 262144, .Take => 524288, .Key => 1048576, .Stay => 2097152, .Caret => 4194304
     }
 }
 
@@ -132,6 +141,11 @@ pub enum More {
     Takes { kinds: str, into: bool = false }
     /// A name for `Core.focus` and `Core.sight`.
     Mark { name: str }
+    /// Where the cursor of a field goes when the app changes its text, as UTF-16 counts.
+    Caret { from: u32, to: u32 }
+    /// How the text of a field looks: pieces from left to right, each `count` UTF-16 units long and with
+    /// the sum of the `INK_` bits.
+    Inks { of: Vec<(u32, u32)> }
     /// What a field is for: `search`, `number`, `code`, `date`, `time`.
     Typing { kind: str }
     /// Colours that somebody chose, as `0xRRGGBB`, in place of the look's: the fill and the text of the node
@@ -144,6 +158,17 @@ pub fn Node.tint(n: Node) -> (Option<u32>, Option<u32>) {
     for m in n.more { if m is .Tint { fill, ink, .. } { return (fill, ink) } }
     (.None, .None)
 }
+
+pub const INK_STRONG: u32 = 1
+pub const INK_EM: u32 = 2
+pub const INK_UNDER: u32 = 4
+pub const INK_STRIKE: u32 = 8
+pub const INK_SPOILER: u32 = 16
+pub const INK_CODE: u32 = 32
+/// Belongs to the formatting.
+pub const INK_MARK: u32 = 64
+/// A name or another piece that counts as one letter.
+pub const INK_UNIT: u32 = 128
 
 pub const DISABLED: u32 = 1
 pub const SELECTED: u32 = 2
@@ -171,6 +196,11 @@ pub const MIXED: u32 = 4096
 pub const ASIDE: u32 = 8192
 /// A field whose text can be selected but not changed.
 pub const FIXED: u32 = 16384
+
+/// A link that somebody wrote. The host tells the app, which asks before it leads away.
+pub const FOREIGN: u32 = 32768
+/// A field of several lines where Enter begins a new one now, as in an open code block.
+pub const BREAKS: u32 = 65536
 
 /// A node's reaction to an event. `act` is the number of what it does in the frame. (A generic struct
 /// that holds itself does not link in Blood 0.0.20, so a node cannot hold the message.)

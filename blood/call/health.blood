@@ -1,0 +1,154 @@
+/// Measures how the call runs: the way to the server and back, what gets lost, and what every sound
+/// and picture takes.
+namespace call
+
+priv const EVERY: i64 = model.CALL_MEASURED_EVERY_MS * MS
+
+@derive(Copy)
+priv struct Count { bytes: u64 = 0, objects: u64 = 0 }
+
+struct Meter {
+    next: i64 = 0
+    began: i64 = 0
+    pings: u32 = 0
+    /// When the ping went out that has no answer yet.
+    asked: Option<i64> = .None
+    ping: Option<i64> = .None
+    lost_up: Option<u64> = .None
+    /// Sound objects that came since the connection began. What the server says it passed on, and what
+    /// had come by then, at the last answers.
+    came: u64 = 0
+    marks: Vec<(u64, u64)> = []
+    way: model.Call.Way = .Udp
+    up: u64 = 0
+    down: u64 = 0
+    tracks: Map<media.wire.Track, Count> = Map.new()
+}
+
+/// Everything begins anew with a connection. The way stays: the host says it only when it changes.
+fn Meter.again(mut m: Meter, now_us: i64) { m = Meter { next: now_us, began: now_us, pings: m.pings, way: m.way } }
+
+fn Meter.count(mut m: Meter, h: media.wire.Header, bytes: u64, down: bool) {
+    if !(h.kind is .Sound | .Picture) { return }
+    if h.kind is .Sound && down { m.came += 1 }
+    let old = m.tracks.remove(h.track) ?? Count {}
+    m.tracks.insert(h.track, Count { bytes: old.bytes + bytes, objects: old.objects + 1 })
+}
+
+fn Meter.sent(mut m: Meter, object: [u8]) {
+    m.up += object.len()
+    if media.wire.Header.read(object) is .Some(h) { m.count(h, object.len(), false) }
+}
+
+/// Answers so far apart that a few packets on their way make no difference.
+priv const MARKS_KEPT: u64 = 4
+/// With fewer packets than this a loss is only chance.
+priv const PASSED_LEAST: u64 = 50
+
+/// Thousandths of what the server passed on that did not come. What a voice lost on its way to the
+/// server is not our connection's doing.
+fn Meter.lost_down(m: Meter) -> Option<u64> {
+    if m.marks.len() < 2 { return .None }
+    let (passed, came) = m.marks[m.marks.len() - 1]
+    let sent = passed - m.marks[0].0
+    if sent < PASSED_LEAST { return .None }
+    .Some((sent - std.num.min(came - m.marks[0].1, sent)) * 1_000 / sent)
+}
+
+fn Meter.pong(mut m: Meter, n: u32, lost: Option<u64>, passed: u64, now_us: i64) {
+    m.lost_up = lost
+    m.marks.push((passed, m.came))
+    if m.marks.len() > MARKS_KEPT { let _ = try m.marks.remove(0) }
+    if n != m.pings { return }
+    if m.asked is .Some(at) { m.ping = .Some(now_us - at) }
+    m.asked = .None
+}
+
+priv fn a_second(n: u64, span_us: i64) -> i64 { n.to_i64() * 1_000_000 / std.num.max(span_us, 1) }
+
+priv fn stream_of(s: media.wire.Slot) -> model.Call.Stream {
+    match s { .Voice => .Voice, .LiveSound => .LiveSound, .Camera => .Camera, .CameraSmall => .CameraSmall, .Live => .Live, .LiveSmall => .LiveSmall }
+}
+
+priv fn name_of(c: media.wire.Codec) -> str { match c { .H264 => "H.264", .Vp8 => "VP8", .Vp9 => "VP9", .Av1 => "AV1", .Hevc => "HEVC" } }
+
+/// How the objects of this client reach the server. The host knows it.
+pub fn Engine.way(mut e: Engine, way: model.Call.Way) { e.meter.way = way }
+
+fn Engine.measure(mut e: Engine, now_us: i64) {
+    if now_us < e.meter.next { return }
+    let span = now_us - e.meter.began
+    if span >= EVERY / 2 { e.todo.push(.Tell(.Health(e.health(span, now_us)))) }
+    e.meter.next = now_us + EVERY
+    e.meter.began = now_us
+    e.meter.up = 0
+    e.meter.down = 0
+    e.meter.tracks.clear()
+    if e.meter.asked is .None {
+        e.meter.pings += 1
+        e.meter.asked = .Some(now_us)
+        e.say(.Ping { n: e.meter.pings })
+    }
+}
+
+priv fn Engine.health(e: Engine, span: i64, now_us: i64) -> model.Call.Health {
+    let ping = if e.meter.asked is .Some(at) { Option.Some(std.num.max(now_us - at, e.meter.ping ?? 0)) } else { e.meter.ping }
+    let sends: Vec<model.Call.Flow> = []
+    let hears: Vec<model.Call.Flow> = []
+    e.meter.tracks.for_each() { t, n =>
+        let f = model.Call.Flow { stream: stream_of(t.slot), bits: a_second(n.bytes * 8, span) }
+        if t.seat == e.seat { sends.push(e.sends(t.slot, n, span, move f)) } else { hears.push(e.gets(t, n, span, move f)) }
+    }
+    model.Call.Health {
+        ping_ms: if ping is .Some(us) { .Some(us / MS) } else { .None }
+        lost_up: if e.meter.lost_up is .Some(l) { .Some(l.to_i64()) } else { .None }
+        lost_down: if e.meter.lost_down() is .Some(l) { .Some(l.to_i64()) } else { .None }
+        up: a_second(e.meter.up * 8, span), down: a_second(e.meter.down * 8, span), rate: std.num.min(e.uplink.rate(), e.thrift().most()).to_i64()
+        way: e.meter.way, sends: move sends, hears: move hears
+    }
+}
+
+priv fn Engine.sends(e: Engine, slot: media.wire.Slot, n: Count, span: i64, move f: model.Call.Flow) -> model.Call.Flow {
+    if !slot.is_picture() {
+        f.codec = "Opus"
+        f.most = (if slot is .Voice { e.mic.sender.bits } else { e.live_sound.bits }).to_i64()
+        if slot is .Voice && e.meter.lost_up is .Some(l) { f.lost = .Some(l.to_i64()) }
+        return f
+    }
+    f.fps = (n.objects.to_i64() * 1_000_000 + span / 2) / std.num.max(span, 1)
+    let .Some(c) = e.layers[place(slot)].coding else { return f }
+    f.codec = name_of(c.coder.codec)
+    f.most = c.bits.to_i64()
+    f.width = c.width.to_i64()
+    f.height = c.height.to_i64()
+    if (if slot.source() is .Some(.Camera) { e.camera } else { e.live }) is .Some(s) { f.narrow = !slot.is_small() && (c.height < s.offer.height || c.fps < s.fps) }
+    f
+}
+
+priv fn Engine.gets(e: Engine, t: media.wire.Track, n: Count, span: i64, move f: model.Call.Flow) -> model.Call.Flow {
+    for p in e.people { if p.seat == t.seat { f.user = .Some(p.user) } }
+    if !t.slot.is_picture() {
+        f.codec = "Opus"
+        if e.ear(t.seat, t.slot) is .Some(i) {
+            f.waits_ms = e.ears[i].buffer.stats().target_ms
+            let (lost, sent) = e.ears[i].lost_of
+            if sent >= 10 { f.lost = .Some((lost * 1_000 / sent).to_i64()) }
+        }
+        return f
+    }
+    f.fps = (n.objects.to_i64() * 1_000_000 + span / 2) / std.num.max(span, 1)
+    let source = t.slot.source() ?? return f
+    if e.tile(t.seat, source) is .Some(i) && e.tiles[i].codec is .Some(c) { f.codec = name_of(c) }
+    for p in e.people {
+        if p.seat != t.seat { continue }
+        let offer = if source is .Camera { p.camera } else { p.live }
+        if offer is .Some(o) && t.slot.is_small() && small_size(o, source) is .Some((w, h)) {
+            f.width = w.to_i64()
+            f.height = h.to_i64()
+        } else if offer is .Some(o) {
+            f.width = o.width.to_i64()
+            f.height = o.height.to_i64()
+        }
+    }
+    f
+}

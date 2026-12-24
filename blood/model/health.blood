@@ -1,0 +1,70 @@
+/// How well a call runs, in numbers alone: no address, no ticket, no name of a device.
+namespace model
+
+/// So often the call engine measures.
+pub const CALL_MEASURED_EVERY_MS: i64 = 2_000
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum Call.Stream { Voice, LiveSound, Camera, CameraSmall, Live, LiveSmall }
+
+/// How sound and pictures travel.
+@derive(Copy, Eq, Show, std.Json)
+pub enum Call.Way {
+    Udp
+    /// Through the web server, because UDP does not get through.
+    Web
+}
+
+/// One sound or picture as it was sent or received since the last measurement.
+@derive(Eq, Show, std.Json)
+pub struct Call.Flow {
+    stream: Call.Stream
+    /// Whose it is, `.None` for our own.
+    user: Option<Id<User>> = .None
+    codec: str = ""
+    /// Bits per second, measured.
+    bits: i64 = 0
+    /// What the encoder may use at most, 0 where nobody says it.
+    most: i64 = 0
+    /// Lost packets in thousandths: our own on the way to the server, those of others on the whole way.
+    lost: Option<i64> = .None
+    /// How long a sound waits here for packets that come unevenly.
+    waits_ms: i64 = 0
+    width: i64 = 0
+    height: i64 = 0
+    fps: i64 = 0
+    /// The line is too narrow for the whole picture.
+    narrow: bool = false
+}
+
+@derive(Eq, Show, std.Json)
+pub struct Call.Health {
+    /// To the server and back. While no answer comes it is as long as we wait.
+    ping_ms: Option<i64> = .None
+    /// How much sound got lost between us and the server, in thousandths: our voice on its way there,
+    /// and what the server passed on to us.
+    lost_up: Option<i64> = .None
+    lost_down: Option<i64> = .None
+    up: i64 = 0
+    down: i64 = 0
+    /// What the pictures of this device may use together.
+    rate: i64 = 0
+    way: Call.Way = .Udp
+    sends: Vec<Call.Flow> = []
+    hears: Vec<Call.Flow> = []
+}
+
+/// The worse of the two ways.
+pub fn Call.Health.lost(h: Call.Health) -> Option<i64> {
+    let up = h.lost_up ?? return h.lost_down
+    .Some(std.num.max(up, h.lost_down ?? 0))
+}
+
+/// Four bars for a good connection, one for a poor one. The worse of ping and loss decides.
+pub fn Call.Health.bars(h: Call.Health) -> Option<u64> {
+    let ping = h.ping_ms ?? return .None
+    let lost = h.lost() ?? 0
+    let steps: u64 = 0
+    for (ms, permille, n) in [(150i64, 20i64, 1u64), (300, 50, 2), (500, 100, 3)] { if ping >= ms || lost >= permille { steps = n } }
+    .Some(4 - steps)
+}

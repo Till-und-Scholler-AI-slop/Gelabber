@@ -1,0 +1,188 @@
+/// The page "Video" of the settings: camera, Live, what the stage shows, and the upload of pictures.
+namespace app.calls
+
+/// The section of the settings with everything about pictures.
+pub const VIDEO: str = "video"
+
+/// Which group says "Gespeichert".
+const FILM: str = "call-film"
+const LIVES: str = "call-live"
+const SEEN: str = "call-seen"
+const UPLOAD: str = "call-upload"
+const CODING: str = "call-coding"
+const VIDEO_RESET: u64 = 0xca11_0301
+
+/// What is chosen out of a list.
+@derive(Copy, Eq, Show)
+pub enum Pick { CameraLines, CameraRate, LiveLines, LiveRate, Background, Codec }
+
+/// What a switch of this page turns.
+@derive(Copy, Eq, Show)
+pub enum Flag { WatchNew, Float, Numbers, Still, Software }
+
+const BACKGROUNDS: [(model.Picture.Background, lang.Text); 6] = [
+    (.Off, lang.pictures.BG_OFF), (.Blur, lang.pictures.BG_BLUR), (.Dusk, lang.pictures.BG_DUSK)
+    (.Sea, lang.pictures.BG_SEA), (.Forest, lang.pictures.BG_FOREST), (.Sand, lang.pictures.BG_SAND)
+]
+const CODECS: [(model.Picture.Codec, str); 4] = [(.Automatic, ""), (.Vp8, "VP8"), (.H264, "H.264"), (.Av1, "AV1")]
+
+/// The number at a place of a list whose first entry is the automatic choice.
+fn number(at: u64, all: [u32; 5]) -> Option<u32> { if at == 0 || at > 5 { .None } else { .Some(all[at - 1]) } }
+
+fn pick(what: Pick, at: u64, mut c: app.base.Core) {
+    let look = c.calls.pictures.look
+    match what {
+        .CameraLines => look.camera_lines = number(at, model.PICTURE_LINES)
+        .CameraRate => look.camera_rate = number(at, model.PICTURE_RATES)
+        .LiveLines => look.live_lines = number(at, model.PICTURE_LINES)
+        .LiveRate => look.live_rate = number(at, model.PICTURE_RATES)
+        .Background => look.background = BACKGROUNDS[std.num.min(at, 5)].0
+        .Codec => look.codec = CODECS[std.num.min(at, 3)].0
+    }
+    if look == c.calls.pictures.look { return }
+    c.set_look(look)
+    c.done(match what { .CameraLines | .CameraRate | .Background => FILM, .LiveLines | .LiveRate => LIVES, .Codec => CODING })
+    if what is .CameraLines | .CameraRate { film_again(mut c) }
+    if what is .LiveLines | .LiveRate && c.calls.pictures.live.is_on() { live(false, mut c) }
+}
+
+/// The camera that is open changes at once. The old picture goes on until the new one is there.
+fn film_again(mut c: app.base.Core) {
+    let own = c.calls.pictures.camera
+    if own.opening || own.shot.is_some() { c.open_camera(own.air) }
+}
+
+fn flip(what: Flag, mut c: app.base.Core) {
+    let look = c.calls.pictures.look
+    match what {
+        .WatchNew => look.watch_new = !look.watch_new
+        .Float => look.float = !look.float
+        .Numbers => look.numbers = !look.numbers
+        .Still => look.still = !look.still
+        .Software => look.software = !look.software
+    }
+    c.set_look(look)
+    c.done(match what { .WatchNew | .Float | .Numbers => SEEN, .Still => LIVES, .Software => CODING })
+}
+
+fn video_section() -> app.base.Section {
+    app.base.Section {
+        key: VIDEO.clone(), title: lang.pictures.VIDEO, icon: "camera", group: lang.settings.GROUP_APP, rank: 241
+        holds: [
+            lang.pictures.CAMERA, lang.pictures.BACKGROUND, lang.pictures.PREVIEW_ALWAYS, lang.pictures.LINES, lang.pictures.RATE, lang.pictures.LIVE_TITLE, lang.pictures.LIVE_SHARP, lang.pictures.LIVE_SOUND
+            lang.pictures.WATCH_NEW, lang.pictures.HIDE_OWN, lang.pictures.ONLY_PICTURES, lang.pictures.UPLOAD, lang.pictures.CODEC, lang.pictures.SOFTWARE, lang.pictures.RESET
+        ]
+    }
+}
+
+fn quality(c: app.base.Core, lines: Option<u32>, rate: Option<u32>, of_live: bool, mut b: view.Build<Msg>) {
+    let sizes: Vec<kit.Choice> = [kit.Choice { label: c.t(lang.pictures.LINES_AUTO) }]
+    for n in model.PICTURE_LINES { sizes.push(kit.Choice { label: "${n}p" }) }
+    let rates: Vec<kit.Choice> = [kit.Choice { label: c.t(lang.pictures.RATE_AUTO) }]
+    for n in model.PICTURE_RATES { rates.push(kit.Choice { label: lang.pictures.per_second(c.language, n) }) }
+    kit.select(mut b, kit.Select { label: c.t(lang.pictures.LINES), of: move sizes, at: .Some(place_in(lines, model.PICTURE_LINES)), key: if of_live { 0xca11_0312 } else { 0xca11_0310 } }) { i => Msg.Scene(.Pick { what: if of_live { .LiveLines } else { .CameraLines }, at: i }) }
+    kit.select(mut b, kit.Select { label: c.t(lang.pictures.RATE), of: move rates, at: .Some(place_in(rate, model.PICTURE_RATES)), key: if of_live { 0xca11_0313 } else { 0xca11_0311 } }) { i => Msg.Scene(.Pick { what: if of_live { .LiveRate } else { .CameraRate }, at: i }) }
+}
+
+fn place_in(n: Option<u32>, all: [u32; 5]) -> u64 {
+    let .Some(x) = n else { return 0 }
+    for i in 0..5 { if all[i] == x { return i + 1 } }
+    0
+}
+
+/// The cameras to choose from, the one of the system first.
+fn cameras(c: app.base.Core) -> Vec<(str, str)> {
+    let all: Vec<(str, str)> = [("", lang.sound.preferred(c.language, ""))]
+    let n: u64 = 0
+    let known = if c.calls.pictures.cameras.is_empty() { [d.clone() for d in c.calls.devices.list if d.kind is .Camera] } else { c.calls.pictures.cameras.clone() }
+    for d in known {
+        n += 1
+        if d.key.is_empty() { continue }
+        all.push((d.key.clone(), if d.name.is_empty() { lang.pictures.nameless(c.language, n) } else { d.name.clone() }))
+    }
+    let chosen = c.calls.pictures.device.clone()
+    if !(all.any { x => x.0 == chosen }) { all.push((move chosen, c.t(lang.sound.GONE))) }
+    all
+}
+
+/// What the camera shows, for the person alone.
+fn draw_preview(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
+    let own: view app.base.Own = c.calls.pictures.camera
+    let on = s.stage.tries || own.is_on()
+    if on {
+        b.el(.Col, "shot-preview") { mut b =>
+            if own.shot.is_some() { b.leaf(view.Node { kind: .Stream, look: "shot", key: 1, href: "0 Camera", label: c.t(lang.pictures.PREVIEW) }) } else {
+                b.el(.Col, "shot-closed") { mut b =>
+                    b.words(if own.why.is_some() { .Alert } else { .Status }, "shot-says", c.t(if own.why is .Some(w) { camera_words(w) } else { lang.pictures.OPENING }))
+                    if own.why.is_some() { kit.button(mut b, kit.Button { label: c.t(lang.pictures.AGAIN), small: true }, Msg.Scene(.Look)) }
+                }
+            }
+        }
+        b.words(.Para, "field-hint", c.t(if own.air { lang.pictures.ON_AIR } else { lang.pictures.ONLY_YOU }))
+    }
+    if !own.is_on() { kit.button(mut b, kit.Button { label: c.t(if on { lang.pictures.TRY_END } else { lang.pictures.TRY }), icon: "camera" }, Msg.Scene(.Try { on: !on })) }
+}
+
+fn draw_video(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
+    let look = c.calls.pictures.look
+    kit.group(mut b, kit.Group { title: c.t(lang.pictures.CAMERA), here: true, saved: c.is_done(FILM) }) { mut b =>
+        draw_preview(s, c, mut b)
+        let all = cameras(c)
+        let at: Option<u64> = .None
+        for i in 0..all.len() { if all[i].0 == c.calls.pictures.device { at = .Some(i) } }
+        kit.select(mut b, kit.Select { label: c.t(lang.pictures.DEVICE), of: [kit.Choice { label: x.1.clone() } for x in all], at, key: 0xca11_0314 }) { i => Msg.Scene(.Device(all[i].0.clone())) }
+        quality(c, look.camera_lines, look.camera_rate, false, mut b)
+        let chosen: Option<u64> = .None
+        for i in 0..6 { if BACKGROUNDS[i].0 == look.background { chosen = .Some(i) } }
+        kit.radios(mut b, kit.Radios { label: c.t(lang.pictures.BACKGROUND), of: [kit.Choice { label: c.t(x.1) } for x in BACKGROUNDS], at: chosen }) { i => Msg.Scene(.Pick { what: .Background, at: i }) }
+        b.words(.Para, "field-hint", c.t(lang.pictures.BACKGROUND_HINT))
+        kit.switch(mut b, kit.Switch { label: c.t(lang.pictures.PREVIEW_ALWAYS), on: look.ask_first }, Msg.Scene(.AskFirst))
+    }
+    if c.screens {
+        kit.group(mut b, kit.Group { title: c.t(lang.pictures.LIVE_TITLE), here: true, saved: c.is_done(LIVES) }) { mut b =>
+            quality(c, look.live_lines, look.live_rate, true, mut b)
+            b.words(.Para, "field-hint", c.t(lang.pictures.QUALITY_HINT))
+            kit.switch(mut b, kit.Switch { label: c.t(lang.pictures.LIVE_SHARP), hint: c.t(if look.sharp { lang.pictures.SHARP_ON } else { lang.pictures.SHARP_OFF }), on: look.sharp }, Msg.Scene(.LiveSharp))
+            kit.switch(mut b, kit.Switch { label: c.t(lang.pictures.LIVE_SOUND), hint: c.t(lang.pictures.SOUND_HINT), on: wants_sound(c) }, Msg.Scene(.LiveSound))
+        }
+    }
+    kit.group(mut b, kit.Group { title: c.t(lang.pictures.WATCHING), here: true, saved: c.is_done(SEEN) }) { mut b =>
+        kit.switch(mut b, kit.Switch { label: c.t(lang.pictures.WATCH_NEW), hint: c.t(lang.pictures.WATCH_NEW_HINT), on: look.watch_new }, Msg.Scene(.Flip(.WatchNew)))
+        kit.switch(mut b, kit.Switch { label: c.t(lang.pictures.HIDE_OWN), on: look.hide_own }, Msg.Scene(.HideOwn))
+        kit.switch(mut b, kit.Switch { label: c.t(lang.pictures.ONLY_PICTURES), on: look.only_pictures }, Msg.Scene(.OnlyPictures))
+    }
+    draw_upload(c, mut b)
+    kit.group(mut b, kit.Group { title: c.t(lang.pictures.TROUBLE), here: true, saved: c.is_done(CODING) }) { mut b =>
+        kit.switch(mut b, kit.Switch { label: c.t(lang.pictures.SOFTWARE), hint: c.t(lang.pictures.SOFTWARE_HINT), on: look.software }, Msg.Scene(.Flip(.Software)))
+        let of: Vec<kit.Choice> = []
+        let at: Option<u64> = .None
+        for i in 0..4 {
+            of.push(kit.Choice { label: if i == 0 { c.t(lang.pictures.CODEC_AUTO) } else { CODECS[i].1.clone() } })
+            if CODECS[i].0 == look.codec { at = .Some(i) }
+        }
+        let name = if at is .Some(i) { CODECS[i].1.clone() } else { "" }
+        kit.radios(mut b, kit.Radios { label: c.t(lang.pictures.CODEC), of: move of, at }) { i => Msg.Scene(.Pick { what: .Codec, at: i }) }
+        if c.calls.here is .Some(h) && h.coded.declined is .Some(why) { b.words(.Status, "error", lang.pictures.declined(c.language, name, why is .NotHere)) }
+    }
+    kit.group(mut b, kit.Group { title: c.t(lang.pictures.RESET), text: c.t(lang.pictures.RESET_TEXT) }) { mut b =>
+        let on = b.opens(.Press, VIDEO_RESET)
+        kit.button_on(mut b, kit.Button { label: c.t(lang.pictures.RESET) }, [on])
+        kit.ask(mut b, VIDEO_RESET, kit.Ask { title: c.t(lang.pictures.RESET_ASK), text: c.t(lang.pictures.RESET_TEXT), yes: c.t(lang.sound.RESET_YES) }, Msg.Scene(.Defaults))
+    }
+}
+
+/// The slider goes in steps of half a megabit.
+const HALF_MEGABIT: u64 = 500_000
+const UPLOAD_FIRST: u64 = 10_000_000
+
+fn draw_upload(c: app.base.Core, mut b: view.Build<Msg>) {
+    let v = c.calls.setup.settings
+    kit.group(mut b, kit.Group { title: c.t(lang.pictures.UPLOAD), here: true, saved: c.is_done(UPLOAD) }) { mut b =>
+        let of: Vec<kit.Choice> = [kit.Choice { label: c.t(lang.pictures.NO_LIMIT) }, kit.Choice { label: c.t(lang.pictures.OWN_LIMIT), hint: c.t(lang.pictures.LIMIT_HINT) }]
+        kit.radios(mut b, kit.Radios { label: c.t(lang.pictures.LIMIT), of: move of, at: .Some(if v.upload.is_some() { 1 } else { 0 }) }) { i => Msg.Set(.Upload(i == 1)) }
+        if v.upload is .Some(bits) {
+            kit.slider(mut b, kit.Slider { label: c.t(lang.pictures.LIMIT_ALL), least: 1, most: (model.VOICE_UPLOAD_MOST / HALF_MEGABIT).to_i32(), value: (bits / HALF_MEGABIT).to_i32(), shown: lang.pictures.megabits(c.language, bits) }, .Set(.Slide { knob: .Upload, at: "" }), .Set(.Rest(.Upload)))
+        }
+        if v.economy { b.words(.Status, "field-hint", c.t(lang.pictures.ECONOMY_TOO)) }
+    }
+}

@@ -8,7 +8,8 @@ layer System.Live(window: u64, system: app.base.System, folder: str, program: st
     fn keep(text: str) { if (try std.sys.Fs.write_atomic("$folder/private/state.json", std.bytes.of_str(text))) is .Err(why) { note("The session and the settings are not kept, $folder/private cannot be written: ${std.text.show(why.kind)}") } }
     fn copy(text: str) { let _ = ui.engine.host_clipboard_write(window, text) }
     fn paste() -> Option<str> { ui.engine.host_clipboard_read(window) }
-    fn choose() -> Vec<str> { ((try ui.desktop.open_files(ui.desktop.OpenFileOptions { allows_multiple: true })).ok() ?? .None) ?? [] }
+    fn choose() -> Option<Vec<str>> { if (try ui.desktop.open_files(ui.desktop.OpenFileOptions { allows_multiple: true })) is .Ok(p) { .Some(p.clone() ?? []) } else { .None } }
+    fn look(path: str) -> app.base.Looked { host.system.look(path, own()) }
     fn size(path: str) -> i64 { if (try std.sys.Fs.stat(path)) is .Ok(s) { s.len.to_i64() } else { 0 } }
     fn read(path: str) -> str { (try std.sys.Fs.read_text(path)).ok() ?? "" }
     fn write(path: str, text: str) -> bool {
@@ -167,12 +168,13 @@ fn run_with_devices(move l: Life, lock: std.os.Fd) needs { Machine, quic.Native,
                 provide { host.call.Pins, Glass.Plain } { run(move l, lock)? }
             }
         }
-    } else if std.os.target() is .MacOs { provide { media.mac.Mac } { provide { host.call.Pins, Glass.Mac } { run(move l, lock)? } } } else { provide { media.host.Absent } { provide { host.call.Pins, Glass.Plain } { run(move l, lock)? } } }
+    } else if std.os.target() is .MacOs { provide { media.mac.Mac } { provide { host.call.Pins, Glass.Mac } { run(move l, lock)? } } } else { provide { media.mac.Mac } { provide { host.call.Pins, Glass.Plain } { run(move l, lock)? } } }
 }
 
 fn run(move l: Life, lock: std.os.Fd) needs { Machine, host.call.Machine, Glass } fails { std.sys.IoError, std.os.Errno } {
     let bells = Bells.new()?
-    host.outside.begin(bells.news.rings)
+    let flatpak = host.system.setup_of(l.system, l.program) is .Flatpak
+    host.outside.begin(bells.news.rings, flatpak)
     if !(l.system is .Linux) {
         provide { host.outside.Live(l.system) } { live(move l, bells, lock)? }
         return
@@ -185,7 +187,7 @@ fn run(move l: Life, lock: std.os.Fd) needs { Machine, host.call.Machine, Glass 
     let signs: std.sync.Channel<host.system.Sign> = std.sync.Channel.new(0)
     defer std.sync.Channel.release(move signs)
     let uid = host.outside.user()
-    let who = host.outside.Who { uid, flatpak: host.system.setup_of(l.system, l.program) is .Flatpak, bus: std.sys.Env.var("DBUS_SESSION_BUS_ADDRESS") ?? "unix:path=/run/user/$uid/bus", home: own() }
+    let who = host.outside.Who { uid, flatpak, bus: std.sys.Env.var("DBUS_SESSION_BUS_ADDRESS") ?? "unix:path=/run/user/$uid/bus", home: own() }
     scope {
         let bus = fork { host.outside.keep_talking(asks, signs, wake, bells.news, who) }
         let dialogs = fork { host.outside.keep_choosing(picks, signs, bells.news, who) }
@@ -211,8 +213,7 @@ fn live(move l: Life, bells: Bells, lock: std.os.Fd) needs { Machine, host.call.
     if system is .Windows { if !(host.outside.starts() is .Off) { let _ = host.outside.start_with(start_line(program)) } } else if listed { host.system.start_again(system, file, program) }
     let token = session(kept)
     let (w, h) = host.system.size_of(kept.place, host.system.Outside.screens())
-    let alone = (start.software || has(kept, app.desktop.SOFTWARE)) && host.outside.can_draw_alone()
-    if alone { host.outside.draw_alone() }
+    let alone = (start.software || has(kept, app.desktop.SOFTWARE)) && host.system.Outside.draw_alone()
     let a = Around {
         desk: app.base.Desk {
             system, setup, version: model.RELEASE.clone(), address: at.address()
@@ -251,6 +252,10 @@ fn live(move l: Life, bells: Bells, lock: std.os.Fd) needs { Machine, host.call.
         }
         r.close()
         let _ = try std.sys.Fs.remove("$folder/private/running")
+        if a.ends is .Some(.NoWindow) {
+            host.outside.alert("Gelabber", c.app.s.core.t(lang.desktop.NO_WINDOW))
+            std.sys.Process.exit(1)
+        }
         if a.ends is .Some(.Again { link }) {
             let _ = try std.sys.Fs.lock(lock, .Unlock)
             again(program, link)

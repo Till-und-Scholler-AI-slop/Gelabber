@@ -241,7 +241,7 @@ fn draw_section(s: State, by: By, of: app.base.Area, key: str, mut b: view.Build
     match by {
         .Security => b.part({ move x => Msg.Accounts(move x) }) { mut b => app.accounts.draw_section(s.accounts, s.core, mut b) }
         .Settings => b.part({ move x => Msg.Settings(move x) }) { mut b => app.settings.draw_section(s.settings, s.core, key, mut b) }
-        .Calls => b.part({ move x => Msg.Calls(move x) }) { mut b => app.calls.draw_section(s.calls, s.core, mut b) }
+        .Calls => b.part({ move x => Msg.Calls(move x) }) { mut b => app.calls.draw_section(s.calls, s.core, key, mut b) }
         .Notify => b.part({ move x => Msg.Notify(move x) }) { mut b => app.notify.draw_section(s.notify, s.core, key, mut b) }
         .Roles => b.part({ move x => Msg.Roles(move x) }) { mut b => app.roles.draw_section(s.roles, s.core, key, mut b) }
         .Moderation => b.part({ move x => Msg.Moderation(move x) }) { mut b => app.moderation.draw_section(s.moderation, s.core, key, mut b) }
@@ -274,6 +274,7 @@ fn stakes(s: State) -> Vec<str> {
 /// The shortcuts that work now. Of two with the same key the first one counts.
 pub fn shortcuts(s: State) -> Vec<app.base.Short<Msg>> {
     let out = own_shortcuts(s)
+    for x in app.messages.shortcuts(s.messages, s.core) { out.push(app.base.Short<Msg> { key: x.key.clone(), what: x.what.clone(), msg: .Messages(x.msg.clone()), anywhere: x.anywhere }) }
     for x in app.calls.shortcuts(s.calls, s.core) { out.push(app.base.Short<Msg> { key: x.key.clone(), what: x.what.clone(), msg: .Calls(x.msg.clone()) }) }
     for x in app.settings.shortcuts(s.settings, s.core) { out.push(app.base.Short<Msg> { key: x.key.clone(), what: x.what.clone(), msg: .Settings(x.msg.clone()), anywhere: x.anywhere }) }
     for x in app.notify.shortcuts(s.notify, s.core) { out.push(app.base.Short<Msg> { key: x.key.clone(), what: x.what.clone(), msg: .Notify(x.msg.clone()), anywhere: x.anywhere }) }
@@ -290,11 +291,12 @@ fn draw_layers(s: State, mut b: view.Build<Msg>) {
     b.part({ move x => Msg.Messages(move x) }) { mut b => app.messages.draw_layers(s.messages, s.core, mut b) }
     b.part({ move x => Msg.Calls(move x) }) { mut b => app.calls.draw_layers(s.calls, s.core, mut b) }
     b.part({ move x => Msg.Notify(move x) }) { mut b => app.notify.draw_layers(s.notify, s.core, mut b) }
-    b.part({ move x => Msg.Desktop(move x) }) { mut b => app.desktop.draw_layers(s.desktop, s.core, mut b) }
     b.part({ move x => Msg.Roles(move x) }) { mut b => app.roles.draw_layers(s.roles, s.core, mut b) }
     b.part({ move x => Msg.Moderation(move x) }) { mut b => app.moderation.draw_layers(s.moderation, s.core, mut b) }
     b.part({ move x => Msg.Reports(move x) }) { mut b => app.reports.draw_layers(s.reports, s.core, mut b) }
     b.part({ move x => Msg.Settings(move x) }) { mut b => app.settings.draw_layers(s.settings, s.core, mut b) }
+    // Files are chosen from within the others.
+    b.part({ move x => Msg.Desktop(move x) }) { mut b => app.desktop.draw_layers(s.desktop, s.core, mut b) }
 }
 
 /// All looks, for the style sheet and for the desktop.
@@ -303,12 +305,14 @@ pub fn looks() -> Vec<kit.Look> {
     for l in app.shell.own_looks() { out.push(l.clone()) }
     for l in app.accounts.looks() { out.push(l.clone()) }
     for l in app.servers.looks() { out.push(l.clone()) }
+    for l in app.text.looks() { out.push(l.clone()) }
     for l in app.messages.looks() { out.push(l.clone()) }
     for l in app.calls.looks() { out.push(l.clone()) }
     for l in app.roles.looks() { out.push(l.clone()) }
     for l in app.moderation.looks() { out.push(l.clone()) }
     for l in app.reports.looks() { out.push(l.clone()) }
     for l in app.notify.looks() { out.push(l.clone()) }
+    for l in app.desktop.looks() { out.push(l.clone()) }
     for l in app.search.looks() { out.push(l.clone()) }
     for l in app.hits.looks() { out.push(l.clone()) }
     for l in app.parts.looks() { out.push(l.clone()) }

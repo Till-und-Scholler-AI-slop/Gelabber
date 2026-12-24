@@ -129,3 +129,64 @@ pub const DOT: lang.Text = lang.Text { de: "Punkt für ungelesene Nachrichten an
 pub const DOT_HINT: lang.Text = lang.Text { de: "Im Titel und auf dem Symbol. Erwähnungen und Direktnachrichten zählen weiter.", en: "In the title and on the icon. Mentions and direct messages still count." }
 pub const COUNTS: lang.Text = lang.Text { de: "Ungelesenes", en: "Unread" }
 pub const ON: lang.Text = lang.Text { de: "An", en: "On" }
+
+// Cards and notices of the system.
+pub const A_MESSAGE: lang.Text = lang.Text { de: "Neue Nachricht", en: "New message" }
+pub fn mentioned(l: model.Language, name: str) -> str { match l { .German => "$name hat dich erwähnt", .English => "$name mentioned you" } }
+pub fn new_from(l: model.Language, name: str) -> str { match l { .German => "Neue Nachricht von $name", .English => "New message from $name" } }
+pub fn many(l: model.Language, count: i64) -> str { match l { .German => "${number(count)} neue Nachrichten", .English => "${number(count)} new messages" } }
+pub fn is_live(l: model.Language, name: str) -> str { match l { .German => "$name ist live", .English => "$name is live" } }
+pub fn reaction(l: model.Language, emoji: str, others: i64) -> str {
+    match l {
+        .German => if others == 0 { "Hat mit $emoji auf deine Nachricht reagiert" } else if others == 1 { "Hat mit $emoji auf deine Nachricht reagiert, wie eine weitere Person" } else { "Hat mit $emoji auf deine Nachricht reagiert, wie $others weitere" }
+        .English => if others == 0 { "Reacted to your message with $emoji" } else if others == 1 { "Reacted to your message with $emoji, as did one other person" } else { "Reacted to your message with $emoji, as did $others others" }
+    }
+}
+pub fn new_reaction(l: model.Language, name: str) -> str { match l { .German => "Neue Reaktion von $name", .English => "New reaction from $name" } }
+
+pub const OFFER: lang.Text = lang.Text { de: "Soll Gelabber dir Bescheid geben, wenn der Tab im Hintergrund ist? Dein Browser fragt gleich um Erlaubnis.", en: "Should Gelabber tell you when the tab is in the background? Your browser will ask for permission." }
+pub const OFFER_ALLOWED: lang.Text = lang.Text { de: "Soll Gelabber dir Bescheid geben, wenn der Tab im Hintergrund ist?", en: "Should Gelabber tell you when the tab is in the background?" }
+pub const OFFER_WAITS: lang.Text = lang.Text { de: "Warte auf den Browser…", en: "Waiting for the browser…" }
+pub const OFFER_ON: lang.Text = lang.Text { de: "Benachrichtigungen sind an. Ändern kannst du das unter Einstellungen → Benachrichtigungen.", en: "Notifications are on. You can change this under Settings → Notifications." }
+pub const OFFER_BLOCKED: lang.Text = lang.Text { de: "Dein Browser blockiert Benachrichtigungen. Wie du sie erlaubst, steht unter Einstellungen → Benachrichtigungen.", en: "Your browser blocks notifications. Settings → Notifications says how to allow them." }
+pub const TURN_ON: lang.Text = lang.Text { de: "Einschalten", en: "Turn on" }
+pub const NOT_NOW: lang.Text = lang.Text { de: "Nicht jetzt", en: "Not now" }
+
+// Settings of this device.
+pub const MESSAGES: lang.Text = lang.Text { de: "Nachrichten auf diesem Gerät", en: "Messages on this device" }
+pub const POPUPS: lang.Text = lang.Text { de: "Karte bei neuen Nachrichten in anderen Unterhaltungen", en: "Card for new messages in other conversations" }
+pub const BANNERS: lang.Text = lang.Text { de: "Benachrichtigung, wenn das Fenster nicht im Vordergrund ist", en: "Notification while the window is in the background" }
+pub const SOUND: lang.Text = lang.Text { de: "Ton bei neuen Nachrichten", en: "Sound for new messages" }
+pub const SOUND_HINT: lang.Text = lang.Text { de: "Bei Benachrichtigungen und bei der Karte einer Direktnachricht oder Erwähnung. Nie, während du taubgeschaltet bist.", en: "With notifications, and with the card of a direct message or mention. Never while you are deafened." }
+pub const SOUND_PHONE: lang.Text = lang.Text { de: "Auf dem Handy klingen Benachrichtigungen so, wie das Gerät eingestellt ist.", en: "On a phone, notifications sound the way the device is set." }
+pub const LISTEN: lang.Text = lang.Text { de: "Anhören", en: "Listen" }
+pub const SOUND_OPEN: lang.Text = lang.Text { de: "Ton für die geöffnete Unterhaltung", en: "Sound for the open conversation" }
+pub const SOUND_OPEN_HINT: lang.Text = lang.Text { de: "Auch Nachrichten in der Unterhaltung, die du gerade liest, spielen den Ton.", en: "Messages in the conversation you are reading play the sound too." }
+pub const HUSHED: lang.Text = lang.Text { de: "Der Browser hält Töne zurück. Klicke irgendwo, um sie zu erlauben.", en: "The browser holds sounds back. Click anywhere to allow them." }
+pub const ALLOW: lang.Text = lang.Text { de: "Benachrichtigungen erlauben", en: "Allow notifications" }
+pub const MAY_ASK: lang.Text = lang.Text { de: "Der Browser braucht noch deine Erlaubnis.", en: "The browser still needs your permission." }
+pub const MAY_BLOCKED: lang.Text = lang.Text { de: "Vom Browser blockiert. Klicke auf das Symbol links neben der Adresse und erlaube Benachrichtigungen.", en: "Blocked by the browser. Click the icon to the left of the address and allow notifications." }
+pub const MAY_BLOCKED_PHONE: lang.Text = lang.Text { de: "Vom Browser blockiert. Erlaube Benachrichtigungen in den Website-Einstellungen des Browsers, für die installierte App in ihren App-Einstellungen.", en: "Blocked by the browser. Allow notifications in its site settings, or for the installed app in its app settings." }
+pub const MAY_INSECURE: lang.Text = lang.Text { de: "Benachrichtigungen gibt es nur, wenn Gelabber über HTTPS geöffnet ist.", en: "Notifications only work when Gelabber is opened over HTTPS." }
+pub const MAY_INSTALL: lang.Text = lang.Text { de: "Auf iPhone und iPad gibt es Benachrichtigungen nur in der installierten App. Füge Gelabber über „Teilen“ zum Home-Bildschirm hinzu und öffne es von dort.", en: "On iPhone and iPad, notifications only work in the installed app. Add Gelabber to your Home Screen with “Share” and open it from there." }
+pub const MAY_NOT: lang.Text = lang.Text { de: "Dieser Browser zeigt hier keine Benachrichtigungen.", en: "This browser shows no notifications here." }
+pub const MAY_NOT_DESK: lang.Text = lang.Text { de: "Dieses System hat keinen Dienst für Benachrichtigungen.", en: "This system has no notification service." }
+pub const PUSH: lang.Text = lang.Text { de: "Auch, wenn Gelabber geschlossen ist", en: "Also while Gelabber is closed" }
+pub const PUSH_HINT: lang.Text = lang.Text { de: "Der Push-Dienst deines Browsers bringt sie auf dieses Gerät. Er sieht nicht, was darin steht.", en: "Your browser’s push service brings them to this device. It cannot see what they say." }
+pub const PUSH_FAILED: lang.Text = lang.Text { de: "Der Browser konnte dieses Gerät nicht anmelden. Versuche es später noch einmal.", en: "The browser could not sign up this device. Try again later." }
+/// `{count}` becomes the number of messages.
+pub const MANY: lang.Text = lang.Text { de: "{count} neue Nachrichten", en: "{count} new messages" }
+pub const DELETED: lang.Text = lang.Text { de: "Nachricht gelöscht", en: "Message deleted" }
+pub const OFFICIAL: lang.Text = lang.Text { de: "Nachricht der Betreiber", en: "Message from the operators" }
+pub const LAST_CALL: lang.Text = lang.Text { de: "Dieses Gerät wird bald abgemeldet", en: "This device will soon be signed out" }
+pub const LAST_CALL_TEXT: lang.Text = lang.Text { de: "Du hast Gelabber hier lange nicht geöffnet. Öffne es, um angemeldet zu bleiben und weiter Benachrichtigungen zu bekommen.", en: "You have not opened Gelabber here for a long time. Open it to stay signed in and keep getting notifications." }
+pub const LAST_CALL_FIXED: lang.Text = lang.Text { de: "Die Anmeldung läuft ab. Melde dich neu an, um weiter Benachrichtigungen zu bekommen.", en: "This sign-in is ending. Sign in again to keep getting notifications." }
+pub const KINDS: lang.Text = lang.Text { de: "Benachrichtigungen kommen für", en: "Notifications come for" }
+pub fn kind(k: model.Notify.Kind) -> lang.Text {
+    match k {
+        .Direct => lang.Text { de: "Direktnachrichten", en: "Direct messages" }
+        .Server => lang.Text { de: "Servernachrichten", en: "Server messages" }
+        .Request => lang.Text { de: "Freundschafts- und Nachrichtenanfragen", en: "Friend and message requests" }
+        .Voice => lang.Text { de: "Anrufe und Live", en: "Calls and Live" }
+    }
+}

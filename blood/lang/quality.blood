@@ -1,0 +1,100 @@
+/// How well a call runs, in words and numbers.
+namespace lang.quality
+
+pub const TITLE: lang.Text = lang.Text { de: "Verbindung", en: "Connection" }
+pub const MEASURING: lang.Text = lang.Text { de: "wird gemessen …", en: "measuring …" }
+pub const GOOD: lang.Text = lang.Text { de: "gut", en: "good" }
+pub const FAIR: lang.Text = lang.Text { de: "ordentlich", en: "fair" }
+pub const WEAK: lang.Text = lang.Text { de: "schwach", en: "weak" }
+pub const POOR: lang.Text = lang.Text { de: "schlecht", en: "poor" }
+pub const BROKEN: lang.Text = lang.Text { de: "unterbrochen", en: "lost" }
+pub const DIRECT: lang.Text = lang.Text { de: "Direkt verbunden", en: "Connected directly" }
+pub const BY_WEB: lang.Text = lang.Text { de: "Über den Webserver verbunden, weil UDP nicht durchkommt", en: "Connected through the web server, because UDP does not get through" }
+pub const PING: lang.Text = lang.Text { de: "Ping", en: "Ping" }
+pub const LOSS: lang.Text = lang.Text { de: "Paketverlust", en: "Packet loss" }
+pub const LOSS_UP: lang.Text = lang.Text { de: "Verlust auf dem Hinweg", en: "Loss on the way up" }
+pub const LOSS_DOWN: lang.Text = lang.Text { de: "Verlust auf dem Rückweg", en: "Loss on the way down" }
+pub const MINUTE: lang.Text = lang.Text { de: "Ping der letzten Minute", en: "Ping of the last minute" }
+pub const YOU_SEND: lang.Text = lang.Text { de: "Du sendest", en: "You send" }
+pub const YOU_GET: lang.Text = lang.Text { de: "Du empfängst", en: "You receive" }
+pub const FOR_PICTURES: lang.Text = lang.Text { de: "Für deine Bilder frei", en: "Free for your pictures" }
+pub const SETTINGS: lang.Text = lang.Text { de: "Einstellungen", en: "Settings" }
+pub const DETAILS: lang.Text = lang.Text { de: "Alle Details", en: "All details" }
+
+pub const NUMBERS: lang.Text = lang.Text { de: "Anrufdiagnose", en: "Call diagnostics" }
+pub const NONE_TITLE: lang.Text = lang.Text { de: "Noch nichts gemessen", en: "Nothing measured yet" }
+pub const NONE_TEXT: lang.Text = lang.Text { de: "Hier steht, wie gut dein Anruf läuft, sobald du in einem bist. Die Werte des letzten Anrufs bleiben bis zum nächsten.", en: "This page says how well your call runs once you are in one. The numbers of the last call stay until the next." }
+pub const RUNS: lang.Text = lang.Text { de: "Der Anruf läuft. Alle zwei Sekunden wird neu gemessen.", en: "The call is running. It is measured every two seconds." }
+pub const OVER: lang.Text = lang.Text { de: "Der Anruf ist vorbei. Das sind seine letzten Werte.", en: "The call is over. These are its last numbers." }
+pub const SENT: lang.Text = lang.Text { de: "Gesendet", en: "Sent" }
+pub const SENT_NONE: lang.Text = lang.Text { de: "Gerade sendest du nichts.", en: "You are sending nothing right now." }
+pub const HEARD: lang.Text = lang.Text { de: "Empfangen", en: "Received" }
+pub const HEARD_NONE: lang.Text = lang.Text { de: "Gerade kommt nichts an.", en: "Nothing is coming in right now." }
+pub const VOICE: lang.Text = lang.Text { de: "Stimme", en: "Voice" }
+pub const LIVE_SOUND: lang.Text = lang.Text { de: "Ton des Lives", en: "Sound of the Live" }
+pub const CAMERA: lang.Text = lang.Text { de: "Kamera", en: "Camera" }
+pub const CAMERA_SMALL: lang.Text = lang.Text { de: "Kamera, klein", en: "Camera, small" }
+pub const LIVE: lang.Text = lang.Text { de: "Live", en: "Live" }
+pub const LIVE_SMALL: lang.Text = lang.Text { de: "Live, klein", en: "Live, small" }
+pub const NARROW: lang.Text = lang.Text { de: "gebremst, weil die Leitung zu schmal ist", en: "held back, because the line is too narrow" }
+
+pub const MIC: lang.Text = lang.Text { de: "Verarbeitung", en: "Processing" }
+pub const FILTER: lang.Text = lang.Text { de: "Rauschfilter", en: "Noise filter" }
+pub const ECHO: lang.Text = lang.Text { de: "Echounterdrückung", en: "Echo cancellation" }
+pub const EVEN: lang.Text = lang.Text { de: "Lautstärke ausgleichen", en: "Even out the volume" }
+pub const PICTURES: lang.Text = lang.Text { de: "Bilder werden kodiert mit", en: "Pictures are encoded with" }
+pub const NO_CODEC: lang.Text = lang.Text { de: "Dieses Gerät kann keine Bilder senden", en: "This device cannot send pictures" }
+pub const HARDWARE: lang.Text = lang.Text { de: "Hardware", en: "hardware" }
+pub const SOFTWARE: lang.Text = lang.Text { de: "Prozessor", en: "processor" }
+pub const ON: lang.Text = lang.Text { de: "an", en: "on" }
+pub const OFF: lang.Text = lang.Text { de: "aus", en: "off" }
+
+pub const HISTORY: lang.Text = lang.Text { de: "Verlauf", en: "History" }
+pub const PING_TRACE: lang.Text = lang.Text { de: "Ping der letzten Messungen", en: "Ping of the last measurements" }
+pub const LOSS_TRACE: lang.Text = lang.Text { de: "Paketverlust der letzten Messungen", en: "Packet loss of the last measurements" }
+pub const COPY: lang.Text = lang.Text { de: "Kopieren", en: "Copy" }
+pub const KEEP: lang.Text = lang.Text { de: "Als Datei sichern", en: "Save as a file" }
+pub const TELL: lang.Text = lang.Text { de: "Problem melden", en: "Report a problem" }
+pub const PRIVATE: lang.Text = lang.Text { de: "In der Datei stehen nur Zahlen und Zustände: keine Namen, keine Adressen, kein Ton.", en: "The file holds only numbers and states: no names, no addresses, no sound." }
+
+pub const ASKED: lang.Text = lang.Text { de: "Beitreten gedrückt", en: "Join pressed" }
+pub const SEATED: lang.Text = lang.Text { de: "Der Server hat einen Platz vergeben", en: "The server gave out a seat" }
+pub const REFUSED: lang.Text = lang.Text { de: "Der Server hat abgelehnt", en: "The server refused" }
+pub const JOINED: lang.Text = lang.Text { de: "Verbunden", en: "Connected" }
+pub const LOST: lang.Text = lang.Text { de: "Verbindung unterbrochen", en: "Connection lost" }
+pub const SLEPT: lang.Text = lang.Text { de: "Das Programm stand still und ist wieder da", en: "The program stood still and is back" }
+pub const UNHEARD: lang.Text = lang.Text { de: "Das Mikrofon liefert kein Signal", en: "The microphone gives no signal" }
+pub const HEARD_AGAIN: lang.Text = lang.Text { de: "Das Mikrofon liefert wieder ein Signal", en: "The microphone gives a signal again" }
+
+/// The parts of a call, as the history names them.
+pub const PART_MIC: lang.Text = lang.Text { de: "Mikrofon", en: "Microphone" }
+pub const PART_SOUND: lang.Text = lang.Text { de: "Tonausgabe", en: "Sound output" }
+pub const PART_PICTURES: lang.Text = lang.Text { de: "Bilder", en: "Pictures" }
+pub const PART_ENGINE: lang.Text = lang.Text { de: "Programmteil für Anrufe", en: "Program part for calls" }
+pub const DENIED: lang.Text = lang.Text { de: "nicht erlaubt", en: "not allowed" }
+pub const MISSING: lang.Text = lang.Text { de: "nicht vorhanden", en: "not there" }
+pub const FAILS: lang.Text = lang.Text { de: "geht nicht", en: "does not work" }
+pub const WORKS: lang.Text = lang.Text { de: "geht wieder", en: "works again" }
+
+/// "0,4 %" out of thousandths.
+pub fn percent(l: model.Language, permille: i64) -> str { "${decimal(l, permille)}${match l { .German => " ", .English => "" }}%" }
+
+/// "64 kbit/s", "1,2 Mbit/s"
+pub fn rate(l: model.Language, bits: i64) -> str { if bits >= 1_000_000 { "${decimal(l, (bits + 50_000) / 100_000)} Mbit/s" } else { "${(bits + 500) / 1000} kbit/s" } }
+
+/// "64 von 128 kbit/s"
+pub fn rate_of(l: model.Language, bits: i64, most: i64) -> str {
+    if most <= 0 { return rate(l, bits) }
+    match l { .German => "${rate(l, bits)} von höchstens ${rate(l, most)}", .English => "${rate(l, bits)} of at most ${rate(l, most)}" }
+}
+
+/// Tenths with one digit behind the comma, and without it when that is 0.
+fn decimal(l: model.Language, tenths: i64) -> str {
+    if tenths % 10 == 0 { return "${tenths / 10}" }
+    "${tenths / 10}${match l { .German => ",", .English => "." }}${tenths % 10}"
+}
+
+pub fn waits(l: model.Language, ms: i64) -> str { match l { .German => "$ms ms Puffer", .English => "$ms ms buffer" } }
+pub fn loss(l: model.Language, permille: i64) -> str { match l { .German => "${percent(l, permille)} Verlust", .English => "${percent(l, permille)} loss" } }
+pub fn frames(l: model.Language, fps: i64) -> str { match l { .German => if fps == 1 { "1 Bild/s" } else { "$fps Bilder/s" }, .English => "$fps fps" } }
+pub fn between(l: model.Language, least: str, most: str) -> str { match l { .German => "zwischen $least und $most", .English => "between $least and $most" } }

@@ -4,19 +4,26 @@ namespace host.outside
 
 /// With `save_as` it asks where a file of that name should lie; without, for files to open.
 @derive(Eq, Show)
-pub struct Pick { title: str, save_as: str }
+pub struct Dialog { title: str, save_as: str }
 
-pub fn keep_choosing(picks: std.sync.Channel<Pick>, signs: std.sync.Channel<host.system.Sign>, window: host.net.Bell, who: Who) needs { host.net.Pipes, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Unix } {
+@derive(Eq, Show)
+pub enum Pick {
+    Dialog(Dialog)
+    /// The client chooses by itself and wants to know what lies there.
+    Look { path: str }
+}
+
+pub fn keep_choosing(picks: std.sync.Channel<Pick>, signs: std.sync.Channel<host.system.Sign>, window: host.net.Bell, who: Who) needs { host.net.Pipes, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Unix } {
     while true {
         let asked = try picks.recv()
         let .Ok(p) = move asked else { return }
-        let _ = signs.try_send(.Chosen { paths: pick(who, p) })
+        let _ = signs.try_send(match p { .Dialog(d) => .Chosen { paths: pick(who, d) }, .Look { path } => .Looked(host.system.look(path, who.home)) })
         window.ring()
     }
 }
 
 /// `.None`: there is no program to choose with.
-fn pick(who: Who, p: Pick) -> Option<Vec<str>> needs { std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Unix } {
+fn pick(who: Who, p: Dialog) -> Option<Vec<str>> needs { std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Unix } {
     if portal(who, p) is .Some(paths) { return .Some(paths) }
     for tool in tools(p, who.home) {
         let cmd = std.sys.command(tool.0)
@@ -32,7 +39,7 @@ fn pick(who: Who, p: Pick) -> Option<Vec<str>> needs { std.sys.Clock, std.sys.Ne
     .None
 }
 
-fn tools(p: Pick, home: str) -> Vec<(str, Vec<str>)> {
+fn tools(p: Dialog, home: str) -> Vec<(str, Vec<str>)> {
     if p.save_as.is_empty() { return [("zenity", ["--file-selection", "--title=${p.title}", "--multiple", "--separator=\n"]), ("kdialog", ["--title", p.title.clone(), "--multiple", "--separate-output", "--getopenfilename", "."])] }
     let to = "$home/Downloads/${p.save_as}"
     [("zenity", ["--file-selection", "--save", "--confirm-overwrite", "--title=${p.title}", "--filename=$to"]), ("kdialog", ["--title", p.title.clone(), "--getsavefilename", to.clone()])]
@@ -40,7 +47,7 @@ fn tools(p: Pick, home: str) -> Vec<(str, Vec<str>)> {
 
 const FILE_TOKEN: str = "gelabber_file"
 
-fn pick_call(p: Pick) -> host.dbus.Message {
+fn pick_call(p: Dialog) -> host.dbus.Message {
     let options: Vec<(str, host.dbus.Value)> = [("handle_token", text(FILE_TOKEN)), ("modal", .Bool(true))]
     if p.save_as.is_empty() { options.push(("multiple", .Bool(true))) } else { options.push(("current_name", text(p.save_as))) }
     host.dbus.call(PORTAL, PORTAL_AT, "org.freedesktop.portal.FileChooser", if p.save_as.is_empty() { "OpenFile" } else { "SaveFile" }, [text(""), text(p.title), host.dbus.options(move options)])
@@ -56,7 +63,7 @@ fn picked(m: host.dbus.Message) -> Vec<str> {
 }
 
 /// `.None` when there is no portal that can do it.
-fn portal(who: Who, p: Pick) -> Option<Vec<str>> needs { std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Unix } {
+fn portal(who: Who, p: Dialog) -> Option<Vec<str>> needs { std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Unix } {
     let dialed = dial(who)
     let .Some(b) = move dialed else { return .None }
     defer b.close()

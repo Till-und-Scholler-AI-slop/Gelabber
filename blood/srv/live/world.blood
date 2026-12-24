@@ -23,6 +23,8 @@ pub struct Settings {
     operators: Vec<str> = []
     /// None: this server sends no mail.
     mail: Option<jobs.Office> = .None
+    /// None: this server sends no pushes.
+    push: Option<Pusher> = .None
     /// What the start fixed, for the operator's page.
     fixed: Vec<model.Operator.Fixed> = []
     /// `Name <address>`
@@ -99,6 +101,8 @@ pub struct World {
     /// This run of a command follows one that waited for a job.
     priv again: bool
     priv limits: Limits
+    /// The connection whose command runs.
+    priv asking: Option<u64>
     /// Mails that a thread sends right now.
     priv mailing: Set<model.Id<Posted>>
     /// Nothing has to go out before.
@@ -107,6 +111,7 @@ pub struct World {
     mail_broke_ms: Option<i64>
     /// When a backup last failed, and none succeeded since.
     backup_broke_ms: Option<i64>
+    pushes: Pushes
     priv last_id: i64
     /// The one of `last_id` that is in the database.
     priv kept_id: i64
@@ -121,7 +126,8 @@ pub fn World.open(move settings: Settings) -> World needs { sql.Db, std.sys.Rand
         laws: 0, rules: Map.new(), stale: [], setup: Map.new(), proxy_silent: false, legal: Map.new(), archive_waits: true, sign_ins_ms: 0
         meters: Meters.new(), notes: [], seats: Seats {}
         sessions: [], texts: Tail.new(8192), out: [], told: [], done: .None, again: false
-        limits: Limits { salt: secret() }, mailing: Set.new(), mail_at: 0, mail_broke_ms: .None, backup_broke_ms: .None
+        limits: Limits { salt: secret() }, asking: .None, mailing: Set.new(), mail_at: 0, mail_broke_ms: .None, backup_broke_ms: .None
+        pushes: Pushes { users: Set.new(), news: [], out: [] }
         last_id: 0, kept_id: 0, touched: false
     }
     load(mut w)?

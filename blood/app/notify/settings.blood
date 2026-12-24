@@ -5,11 +5,27 @@ const SECTION: str = "notifications"
 
 pub fn sections(c: app.base.Core, of: app.base.Area) -> Vec<app.base.Section> {
     if !(of is .You) { return [] }
-    [app.base.Section { key: SECTION.clone(), title: lang.notify.TITLE, icon: "bell", group: lang.settings.GROUP_APP, rank: 210, holds: [lang.notify.COUNTS, lang.notify.DOT, lang.notify.SCREEN, lang.notify.HIDE, lang.notify.REACTIONS, lang.notify.LIVES, lang.notify.PLACES] }]
+    [app.base.Section { key: SECTION.clone(), title: lang.notify.TITLE, icon: "bell", group: lang.settings.GROUP_APP, rank: 210, holds: [lang.notify.MESSAGES, lang.notify.POPUPS, lang.notify.BANNERS, lang.notify.PUSH, lang.notify.SOUND, lang.notify.SOUND_OPEN, lang.notify.COUNTS, lang.notify.DOT, lang.notify.SCREEN, lang.notify.HIDE, lang.notify.REACTIONS, lang.notify.LIVES, lang.notify.PLACES] }]
 }
 
 pub fn draw_section(s: State, c: app.base.Core, key: str, mut b: view.Build<Msg>) {
-    kit.group(mut b, kit.Group { title: c.t(lang.notify.COUNTS), here: true }) { mut b =>
+    kit.group(mut b, kit.Group { title: c.t(lang.notify.MESSAGES), here: true }) { mut b =>
+        turn(POPUPS, true, lang.notify.POPUPS, "", c, mut b)
+        banners(c, mut b)
+        draw_push(s, c, mut b)
+        turn(SOUND, true, lang.notify.SOUND, c.t(if c.coarse { lang.notify.SOUND_PHONE } else { lang.notify.SOUND_HINT }), c, mut b)
+        if c.hushed { b.words(.Status, "field-hint", c.t(lang.notify.HUSHED)) }
+        b.enter(view.Node { kind: .Row, look: "choices" })
+        kit.button(mut b, kit.Button { label: c.t(lang.notify.LISTEN), icon: "voice-room", small: true }, Msg.Listen)
+        b.leave()
+        turn(SOUND_OPEN, false, lang.notify.SOUND_OPEN, c.t(lang.notify.SOUND_OPEN_HINT), c, mut b)
+    }
+    if banners_on(c) || push_on(c) {
+        kit.group(mut b, kit.Group { title: c.t(lang.notify.KINDS) }) { mut b =>
+            for k in model.NOTIFY_KINDS { turn(kind_key(k), true, lang.notify.kind(k), "", c, mut b) }
+        }
+    }
+    kit.group(mut b, kit.Group { title: c.t(lang.notify.COUNTS) }) { mut b =>
         kit.switch(mut b, kit.Switch { label: c.t(lang.notify.DOT), hint: c.t(lang.notify.DOT_HINT), on: !c.chose(NO_DOT, false), saved: c.is_done(DOTS) }, Msg.Dots)
     }
     kit.group(mut b, kit.Group { title: c.t(lang.notify.SCREEN) }) { mut b =>
@@ -33,4 +49,23 @@ pub fn draw_section(s: State, c: app.base.Core, key: str, mut b: view.Build<Msg>
         }
         if !any { b.words(.Para, "field-hint", c.t(lang.notify.PLACES_NONE)) }
     }
+}
+
+/// A switch that this device keeps under `key`.
+fn turn(key: str, otherwise: bool, label: lang.Text, hint: str, c: app.base.Core, mut b: view.Build<Msg>) {
+    kit.switch(mut b, kit.Switch { label: c.t(label), hint: hint.clone(), on: c.chose(key, otherwise), saved: c.is_done(key) }, Msg.Turn(key.clone()))
+}
+
+/// The switch of the system's notices, and what stands in their way.
+fn banners(c: app.base.Core, mut b: view.Build<Msg>) {
+    let hint: Option<lang.Text> = match c.may {
+        .Yes => .None
+        .Ask => .Some(lang.notify.MAY_ASK)
+        .Blocked => .Some(if c.coarse { lang.notify.MAY_BLOCKED_PHONE } else { lang.notify.MAY_BLOCKED })
+        .Insecure => .Some(lang.notify.MAY_INSECURE)
+        .Install => .Some(lang.notify.MAY_INSTALL)
+        .No => .Some(if c.desk.is_some() { lang.notify.MAY_NOT_DESK } else { lang.notify.MAY_NOT })
+    }
+    let can = c.may is .Yes | .Ask
+    kit.switch(mut b, kit.Switch { label: c.t(lang.notify.BANNERS), hint: match hint { .Some(h) => c.t(h), .None => "" }, on: banners_on(c), saved: c.is_done(BANNERS), flags: if can { 0 } else { view.DISABLED } }, Msg.Banners)
 }

@@ -9,8 +9,10 @@ pub enum Msg {
     Press { id: u32 }
     /// Something else than a press, for the nearest node around `id` that hears it.
     Does { id: u32, event: view.Event, text: str }
-    /// A link opens in the browser.
+    /// A link of ours: a place in the app, or something for the browser.
     Open { href: str }
+    /// A link that somebody wrote.
+    Follow { href: str }
     Edit { id: u32, op: EditOp }
     /// Enter and Escape in a field.
     Enter { id: u32 }
@@ -118,6 +120,8 @@ pub struct Desk {
     panes: Map<u32, f32> = Map.new()
     /// The control under the pointer, the one whose tooltip shows, and that tooltip.
     rest: u32 = 0
+    /// What stays because the pointer or the focus is on it.
+    stays: u32 = 0
     pub tip: u32 = 0
     tip_at: ui.Rect = ui.Rect.zero()
     tip_text: Vec<Rich> = []
@@ -276,6 +280,10 @@ pub fn Desk.effect(mut d: Desk, mut a: app.shell.App, now: i64, f: app.base.Fx) 
             d.asks.push(.Copy { text: text.clone() })
             return true
         }
+        .Visit { href } => {
+            d.asks.push(.Browse { href: href.clone() })
+            return true
+        }
         .Focus { node } => {
             d.want = first_in(a.screen.root, node)
             d.begin_edit(a.screen.root, d.want)
@@ -293,10 +301,6 @@ pub fn Desk.effect(mut d: Desk, mut a: app.shell.App, now: i64, f: app.base.Fx) 
             d.asks.push(.After { tag: SEEN.clone(), ms: 1500 })
         }
         .Near { node } => d.reach(a, node, false)
-        .Visit { href } => {
-            d.asks.push(.Browse { href: href.clone() })
-            return true
-        }
         .Go { path, replace } => {
             if replace && !d.past.is_empty() { let _ = d.past.try_pop() }
             d.past.push(path.clone())
@@ -336,7 +340,11 @@ pub fn Desk.on(mut d: Desk, mut a: app.shell.App, now: i64, move m: Msg) needs {
         }
         .Press { id } => d.press(mut a, now, id)
         .Does { id, event, text } => d.does(mut a, now, id, event, text)
-        .Open { href } => d.asks.push(.Browse { href: href.clone() })
+        .Open { href } => {
+            // Everything else that starts with "/" is a place in the app.
+            if href.starts_with("/") && !href.starts_with("/api/") { a.input(now, .Follow { href: href.clone() }) } else { d.asks.push(.Browse { href: href.clone() }) }
+        }
+        .Follow { href } => a.input(now, .Follow { href: href.clone() })
         .Edit { id, op } => d.edit(mut a, now, id, op)
         .Enter { id } => {
             let form = a.screen.root.hearer(id, .Submit)
@@ -349,6 +357,7 @@ pub fn Desk.on(mut d: Desk, mut a: app.shell.App, now: i64, move m: Msg) needs {
             d.reach(a, id, false)
             // The keyboard came here and not the pointer.
             d.tip = if d.rest == id { 0 } else { id }
+            d.stay(mut a, now)
         }
         .Blur { id } => {
             if d.flow.editor.id == id {
@@ -357,6 +366,7 @@ pub fn Desk.on(mut d: Desk, mut a: app.shell.App, now: i64, move m: Msg) needs {
             }
             if d.focus == id { d.focus = 0 }
             if d.tip == id { d.tip = 0 }
+            d.stay(mut a, now)
         }
         .Over { id, y } => {
             d.hover_row(a.screen.root, id, key_at(d.row_at(a.screen.root, id, y)))
@@ -368,12 +378,14 @@ pub fn Desk.on(mut d: Desk, mut a: app.shell.App, now: i64, move m: Msg) needs {
         }
         .Rest { id } => {
             d.rest = id
+            d.stay(mut a, now)
             d.asks.push(.After { tag: TIP.clone(), ms: if d.tip != 0 { 0 } else { 500 } })
             return
         }
         .Unrest { id } => {
             if d.rest == id { d.rest = 0 }
             d.tip = 0
+            d.stay(mut a, now)
         }
         .Context { id, x, y } => {
             d.point = .Some((x, y))
@@ -392,10 +404,10 @@ pub fn Desk.on(mut d: Desk, mut a: app.shell.App, now: i64, move m: Msg) needs {
             d.tip = 0
             d.scroll(a, id, dy)
         }
-        .Pages { id, n } => d.scroll(a, id, n.to_f32() * d.flow.at[id.to_u64()].h * 0.9)
-        .ToStart { id } => d.spot_at(a, id, false)
-        .ToEnd { id } => d.spot_at(a, id, true)
-        .Walk { id, by } => d.walk(a, id, by)
+        .Pages { id, n } => if d.stood(a.screen.root, id) != 0 { d.walk(a, id, n, true) } else { d.scroll(a, id, n.to_f32() * d.flow.at[id.to_u64()].h * 0.9) }
+        .ToStart { id } => d.stand_at(a, id, false)
+        .ToEnd { id } => d.stand_at(a, id, true)
+        .Walk { id, by } => d.walk(a, id, by, false)
         .Letter { id, key } => d.does(mut a, now, d.stood(a.screen.root, id), .Key, key)
         .Pick { id } => {
             let hit = d.stood(a.screen.root, id)
@@ -436,6 +448,17 @@ pub fn Desk.on(mut d: Desk, mut a: app.shell.App, now: i64, move m: Msg) needs {
         .Bell | .Closing => return
     }
     d.after(mut a, now)
+}
+
+/// Something that goes away by itself stays while the pointer or the focus is on it.
+fn Desk.stay(mut d: Desk, mut a: app.shell.App, now: i64) {
+    let on: u32 = 0
+    for id in [d.rest, d.focus] { if on == 0 && id != 0 { on = a.screen.root.hearer(id, .Stay) } }
+    if on == d.stays { return }
+    let was = d.stays
+    d.stays = on
+    if was != 0 && a.screen.root.at(was).is_some() { let _ = a.act(now, was, .Stay, "0") }
+    if on != 0 { let _ = a.act(now, on, .Stay, "1") }
 }
 
 /// Tells the nearest node around `id` that hears it.
@@ -509,11 +532,14 @@ fn Desk.edit(mut d: Desk, mut a: app.shell.App, now: i64, id: u32, op: EditOp) n
     if op is .Type { text: typed, shift } && a.screen.root.at(id) is .Some(n) && n.has(view.SECRET) { tell_caps(mut a, now, typed, shift) }
     d.begin_edit(a.screen.root, id)
     let ed = std.mem.replace(mut d.flow.editor, Editor {})
+    let was = ed.span()
     let done = Edited {}
     if d.flow.texts.get_view(id) is .Some(r) {
         done = if op is .Type { text: typed, .. } && single { ed.edit(text, r, .Type { text: typed.replace("\n", " ") }) } else { ed.edit(text, r, op) }
     }
+    if done.text is .Some(t) { ed.shown = t.clone() }
+    let (from, to) = ed.span()
     d.flow.editor = move ed
     if done.copy is .Some(t) { d.asks.push(.Copy { text: t.clone() }) }
-    if done.text is .Some(t) { d.does(mut a, now, id, .Input, t) }
+    if done.text is .Some(t) { d.does(mut a, now, id, .Input, t) } else if was != (from, to) && to <= text.len() { d.does(mut a, now, id, .Caret, "${units(text[0..from])} ${units(text[0..to])}") }
 }

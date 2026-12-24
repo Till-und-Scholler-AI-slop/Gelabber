@@ -1,0 +1,154 @@
+/// Moving around in the history, and out of the app.
+namespace app.messages
+
+const PLACES_MOST: u64 = 50
+
+/// The names of the list and of a row in it, for `Core.reveal`.
+pub fn feed_key(room: model.Id<model.Room>) -> u64 { view.mix(room.n.to_u64(), 3) | 1 }
+pub fn message_key(id: model.Id<model.Message>) -> u64 { view.mix(id.n.to_u64(), 5) | 1 }
+
+fn to_newest(mut s: State, mut c: app.base.Core) {
+    c.fx.push(.Newest)
+    c.aim = .None
+    if c.room is .Some(r) && c.histories.get_view(r) is .Some(h) && h.newer { read(mut s, r, .Newest, mut c) }
+}
+
+/// Shows a message in its place. `from` is where the person was, to come back to.
+fn jump(mut s: State, room: model.Id<model.Room>, to: model.Id<model.Message>, from: Option<Place>, mut c: app.base.Core) {
+    if c.room_at(room) is .None {
+        c.say(c.t(lang.messages.GONE))
+        return
+    }
+    if from is .Some(place) {
+        s.back.push(place)
+        if s.back.len() > PLACES_MOST { let _ = try s.back.remove(0) }
+    }
+    c.open_message(room, to)
+}
+
+fn go_back(mut s: State, mut c: app.base.Core) {
+    let .Some(p) = s.back.try_pop() else { return }
+    if c.room_at(p.room) is .None {
+        go_back(mut s, mut c)
+        return
+    }
+    if p.message is .Some(m) { c.open_message(p.room, m) } else {
+        c.open_room(p.room)
+        to_newest(mut s, mut c)
+    }
+}
+
+/// Asks for the page of the open room that lies before or after what we have.
+fn more(mut s: State, side: Side, mut c: app.base.Core) {
+    let .Some(r) = c.room else { return }
+    let .Some(h) = c.histories.get_view(r) else { return }
+    if s.stuck is .Some(x) && x.0 == side { return }
+    if (if side is .Older { h.older } else { h.newer }) && h.fresh { read(mut s, r, side, mut c) }
+}
+
+/// Shows the open room: at what `Core.aim` names, or else at its newest message.
+fn settle_in(mut s: State, room: model.Id<model.Room>, mut c: app.base.Core) {
+    if c.aim is .Some(.At { room: other, .. } | .After { room: other, .. }) && other != room { c.aim = .None }
+    if show_aim(room, mut c) { return }
+    let part = match c.aim { .Some(.At { id, .. }) => model.Message.Part.Around(id), .Some(.After { id, .. }) => model.Message.Part.At(id), .None => model.Message.Part.Newest }
+    let known = match c.histories.get_view(room) { .Some(h) => h.fresh, .None => false }
+    if part is .Newest && known {
+        c.fx.push(.Newest)
+        return
+    }
+    if !known && !c.histories.contains(room) { c.histories.insert(room, app.base.History {}) }
+    ask_page(mut s, room, .Newest, move part, mut c)
+}
+
+/// False if the message that `Core.aim` names is not among those we have.
+fn show_aim(room: model.Id<model.Room>, mut c: app.base.Core) -> bool {
+    let .Some(aim) = c.aim.clone() else { return false }
+    let .Some(h) = c.histories.get_view(room) else { return false }
+    if !h.fresh { return false }
+    let still = aim is .After { .. }
+    let at: Option<u64> = match aim {
+        .At { id, .. } => h.find(id)
+        .After { id, .. } => {
+            let i: u64 = 0
+            while i < h.rows.len() && h.rows[i].message.id.n <= id.n { i += 1 }
+            if i == h.rows.len() || i == 0 && h.older { .None } else { .Some(i) }
+        }
+    }
+    let .Some(i) = at else { return false }
+    let row = message_key(h.rows[i].message.id)
+    c.aim = .None
+    // Until the host has scrolled there and says where the end is.
+    c.newest = false
+    if still { c.bring(feed_key(room), row) } else {
+        c.reveal(feed_key(room), row)
+        // Whoever loads the page anew later wants to be where they are then.
+        c.fx.push(.Go { path: c.address(), replace: true })
+    }
+    true
+}
+
+fn read(mut s: State, room: model.Id<model.Room>, side: Side, mut c: app.base.Core) {
+    if s.loading.contains((room, side)) { return }
+    let part = model.Message.Part.Newest
+    if c.histories.get_view(room) is .Some(h) {
+        if !h.rows.is_empty() {
+            match side { .Newest => {}, .Older => part = .Before(h.rows[0].message.id), .Newer => part = .After(h.rows[h.rows.len() - 1].message.id) }
+        }
+    } else { c.histories.insert(room, app.base.History {}) }
+    ask_page(mut s, room, side, move part, mut c)
+}
+
+fn ask_page(mut s: State, room: model.Id<model.Room>, side: Side, move part: model.Message.Part, mut c: app.base.Core) {
+    if s.loading.contains((room, side)) { return }
+    s.loading.push((room, side))
+    c.ask(.Message(.Read { room, part }))
+}
+
+fn side_of(p: model.Message.Part) -> Side { match p { .Newest | .Around(_) | .At(_) => .Newest, .Before(_) => .Older, .After(_) => .Newer } }
+
+/// Whose page an address is, without `www.` at the front.
+pub fn host_of(href: str) -> Option<str> {
+    for scheme in ["https://", "http://"] {
+        if !href.starts_with(scheme) { continue }
+        let rest = href[scheme.len()..href.len()].clone()
+        let end = rest.len()
+        for x in ["/", "?", "#"] {
+            let at = rest.find(x) catch { NotFound { .. } => end }
+            end = std.num.min(end, at)
+        }
+        let host = std.text.lower(rest[0..end])
+        // What stands before the last `@` is a name to sign in with, and may look like another page.
+        let parts = host.split("@")
+        host = parts[parts.len() - 1].clone()
+        return .Some(if host.starts_with("www.") { host[4..host.len()].clone() } else { host })
+    }
+    .None
+}
+
+/// The pages this device opens without a question.
+pub fn trusted(c: app.base.Core) -> Vec<str> {
+    let out: Vec<str> = []
+    for x in (c.kept("trusted") ?? "").split(" ") { if !x.is_empty() { out.push(x.clone()) } }
+    out
+}
+
+pub fn trust(mut c: app.base.Core, host: str, on: bool) {
+    let list = trusted(c)
+    list.retain { x => x != host }
+    if on { list.push(host.clone()) }
+    list.sort()
+    c.save("trusted", std.text.join(list, " "))
+}
+
+/// Somebody pressed a link that leads out of the app.
+fn follow(mut s: State, href: str, mut c: app.base.Core) {
+    // Mail does not lead to another page.
+    if host_of(href) is .Some(h) && !trusted(c).contains(h) && host_of(c.public) != .Some(h.clone()) { s.leaving = .Some((href.clone(), false)) } else { c.fx.push(.Visit { href: href.clone() }) }
+}
+
+test "MSG-040 an address is trusted by its domain" {
+    assert host_of("https://www.Example.org/a?b") == .Some("example.org")
+    assert host_of("https://example.org@evil.test/") == .Some("evil.test")
+    assert host_of("http://a.example.org:8080#x") == .Some("a.example.org:8080")
+    assert host_of("mailto:a@b.test") is .None
+}

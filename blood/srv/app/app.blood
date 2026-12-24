@@ -7,6 +7,8 @@ pub const JOBS_MOST: u64 = 64
 /// How long a key protects against acting twice.
 pub const KEYS_KEPT_MS: i64 = 604_800_000
 priv const MAILS_AT_ONCE: i64 = 4
+/// So many pushes are with the threads at the same time.
+priv const PUSHES_AT_ONCE: u64 = 4
 
 /// `who` is there from the greeting on.
 priv struct Conn { who: srv.live.Actor, greeted: bool, frames: srv.live.Flow = srv.live.Flow.new() }
@@ -17,6 +19,7 @@ priv enum Waiting {
     Request { conn: u64, request: srv.live.Request }
     Mail(srv.live.Posted)
     Archive(Making)
+    Push(srv.live.Pushed)
 }
 
 pub struct App {
@@ -106,6 +109,7 @@ priv fn App.greet(mut a: App, conn: u64, who: srv.live.Actor, version: u32, afte
 }
 
 priv fn App.command(mut a: App, conn: u64, who: srv.live.Actor, id: u64, move command: model.Command, done: Option<jobs.Done>) needs { sql.Db, jobs.Jobs, std.sys.Clock, std.sys.Random } {
+    a.world.asked_on(conn)
     let got = try a.do_command(who, command, done)
     // It may have ended its own sign-in or been cut off while the job ran.
     if !a.conns.contains(conn) { return }
@@ -211,10 +215,30 @@ pub fn App.work_off(mut a: App) needs { sql.Db, jobs.Jobs, std.sys.Clock, std.sy
             .Request { conn, request } => a.answer(conn, request.clone(), .Some(done))
             .Mail(p) => a.mail_went(p, done)
             .Archive(m) => a.archive_went(move m, done)
+            .Push(p) => {
+                let status = if done is .Pushed(n) { n } else { 0 }
+                let _: Option<()> = try a.world.act<()>(.None) { mut w => srv.push.went(mut w, p, status)? }
+            }
         }
     }
     a.send_mails()
+    a.send_pushes()
     a.begin_archive()
+}
+
+/// Looks who has to hear of what happened, and gives the pushes to the threads a few at a time.
+priv fn App.send_pushes(mut a: App) needs { sql.Db, jobs.Jobs, std.sys.Clock } {
+    while !a.world.pushes.news.is_empty() {
+        let _: Option<bool> = try a.world.act<bool>(.None) { mut w => srv.push.next(mut w)? }
+    }
+    if a.world.pushes.out.is_empty() { return }
+    let busy: u64 = 0
+    for x in a.waiting.values_view() { if x is .Push(_) { busy += 1 } }
+    while busy < PUSHES_AT_ONCE && a.waiting.len() < JOBS_MOST {
+        let .Some(p) = a.world.pushes.out.try_remove(0) else { return }
+        let _ = a.submit(.Push(p.parcel.clone()), .Push(p))
+        busy += 1
+    }
 }
 
 /// Gives the mails that have to go out to the threads, a few at a time.

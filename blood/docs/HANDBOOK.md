@@ -199,7 +199,7 @@ or copy it only.
 `tools/gate.sh srv/messages` runs `blood check` (all packages), `tools/deps.py`, `blood lint srv/messages` and
 `blood test srv/messages`. Exit 0 means you are done. Before a merge the integrator runs `tools/full.sh`: all tests in a
 fresh Linux arm64 container (150,000 lines, 4,220 tests: about 1 minute). Build its image once:
-`docker build -t blood-linux:0.0.21 --target toolchain -f deploy/Dockerfile ..`.
+`docker build -t blood-linux:0.0.21 --target toolchain - < deploy/Dockerfile`.
 
 ### Landing
 
@@ -405,6 +405,8 @@ the scenes `parts`, `parts-menu`, `parts-select`, `parts-ask` and `parts-card`.
   `pictures.js` fills them. In the window the thread of the call hangs the newest frame of each on `host.call.Wall`, `Client.hang` takes it
   into a slot of the window, and `Client.measure` tells the thread which pictures have a box and how large. Our own camera and Live are
   opened by `host/call/studio.blood`, which `media.host.Fake` tests without a device.
+  Backgrounds are a layer over the devices, `host.call.Dressed`: whoever asks it for a camera picture cannot get one with the room in it.
+  They need the server's web folder, from which the network that finds the person is fetched.
 - **Calls in tests** never open a device. A page needs `globalThis.gelabberSynthetic` before it loads (`host/web/test/site.mjs` and
   `live.mjs` set it), the desktop program `GELABBER_SYNTHETIC=1`: a voice out of numbers speaks then. In `app/play` the fake is the
   engine: `fake.sit`, `fake.speaks`, `fake.hold_calls`.

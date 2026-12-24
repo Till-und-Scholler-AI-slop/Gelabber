@@ -9,7 +9,7 @@ Package {
         Dep { name: "app.shell", caps: [.Clock] }
         Dep { name: "app.play", caps: [.Clock] }
         Dep { name: "store", caps: [.Clock, .Fs, .Stdio] }
-        Dep { name: "jobs", caps: [.Clock] }
+        Dep { name: "jobs", caps: [.Clock, .Fs] }
         Dep { name: "srv.live", caps: [.Clock, .Fs, .Stdio] }
         Dep { name: "srv.accounts", caps: [.Clock, .Fs, .Stdio] }
         Dep { name: "srv.app", caps: [.Clock, .Fs, .Stdio] }

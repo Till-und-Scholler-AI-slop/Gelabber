@@ -18,17 +18,22 @@
 #endif
 #endif
 
+#ifdef _WIN32
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#else
 #include <arpa/inet.h>
-#include <errno.h>
-#include <limits.h>
 #include <netinet/in.h>
 #include <pthread.h>
+#include <sys/socket.h>
+#endif
+#include <errno.h>
+#include <limits.h>
 #include <stdatomic.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/socket.h>
 
 #include <ngtcp2/ngtcp2.h>
 #include <ngtcp2/ngtcp2_crypto.h>
@@ -190,7 +195,11 @@ typedef struct {
 /* One-time OpenSSL / ngtcp2_crypto_ossl initialization                       */
 /* -------------------------------------------------------------------------- */
 
+#ifdef _WIN32
+static INIT_ONCE g_bq_init_once = INIT_ONCE_STATIC_INIT;
+#else
 static pthread_once_t g_bq_init_once = PTHREAD_ONCE_INIT;
+#endif
 static int g_bq_init_ok = 0;
 
 static void bq_do_init(void) {
@@ -199,8 +208,20 @@ static void bq_do_init(void) {
     }
 }
 
+#ifdef _WIN32
+static BOOL CALLBACK bq_do_init_once(PINIT_ONCE once, PVOID param, PVOID *context) {
+    (void)once; (void)param; (void)context;
+    bq_do_init();
+    return TRUE;
+}
+#endif
+
 static int bq_ensure_init(void) {
+#ifdef _WIN32
+    InitOnceExecuteOnce(&g_bq_init_once, bq_do_init_once, NULL, NULL);
+#else
     pthread_once(&g_bq_init_once, bq_do_init);
+#endif
     return g_bq_init_ok ? 0 : -1;
 }
 
@@ -2821,6 +2842,24 @@ int32_t blood_quic_write_version_neg(
     return BQ_OK;
 }
 
+#define BQ_UDP_BATCH_MAX 64u
+
+#ifdef _WIN32
+/* A descriptor of Blood is a number in a table of its own there and no SOCKET. `UdpSocket` sends and receives with
+ * std.sys.Net instead. */
+int32_t blood_quic_tune_udp_fd(int32_t fd, uint32_t buf_bytes) {
+    (void)fd; (void)buf_bytes;
+    return BQ_OK;
+}
+int32_t blood_quic_udp_send_batch(int32_t fd, const bq_addr *remote, const uint8_t *buf, const uint32_t *lens, size_t count, size_t *sent_out) {
+    (void)fd; (void)remote; (void)buf; (void)lens; (void)count; (void)sent_out;
+    return BQ_ERR_INTERNAL;
+}
+int32_t blood_quic_udp_recv_batch(int32_t fd, uint8_t *buf, size_t slot_stride, uint32_t *lens_out, bq_addr *addrs_out, size_t max_pkts, size_t *recv_out) {
+    (void)fd; (void)buf; (void)slot_stride; (void)lens_out; (void)addrs_out; (void)max_pkts; (void)recv_out;
+    return BQ_ERR_INTERNAL;
+}
+#else
 int32_t blood_quic_tune_udp_fd(int32_t fd, uint32_t buf_bytes) {
     if (fd < 0) return BQ_ERR_INVALID_ARG;
     int sz = (buf_bytes > (uint32_t)INT_MAX) ? INT_MAX : (int)buf_bytes;
@@ -2833,8 +2872,6 @@ int32_t blood_quic_tune_udp_fd(int32_t fd, uint32_t buf_bytes) {
     }
     return BQ_OK;
 }
-
-#define BQ_UDP_BATCH_MAX 64u
 
 #ifdef __APPLE__
 struct bq_msghdr_x {
@@ -3019,6 +3056,7 @@ int32_t blood_quic_udp_recv_batch(
     return BQ_OK;
 #endif
 }
+#endif
 
 int32_t blood_quic_conn_recv_udp_batch(
     int32_t fd,

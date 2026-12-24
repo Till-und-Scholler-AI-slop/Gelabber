@@ -1,5 +1,6 @@
 // What a person does with mouse, keyboard and finger, in all three engines. `BROWSERS=webkit` picks one.
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { control, everywhere, focused, ORIGIN, scene, serve } from './site.mjs'
 
 const list = page => page.locator('[role=feed]')
@@ -63,11 +64,11 @@ everywhere(it => {
     await more.focus()
     await page.keyboard.press('Enter')
     await page.getByRole('menu').waitFor()
-    assert.equal(await focused(page), 'Bearbeiten')
+    assert.equal(await focused(page), 'Mit Daumen hoch reagieren')
     await page.keyboard.press('ArrowDown')
-    assert.equal(await focused(page), 'Text kopieren')
+    assert.equal(await focused(page), 'Mit rotes Herz reagieren')
     await page.keyboard.press('End')
-    assert.equal(await focused(page), 'Löschen')
+    assert.match(await focused(page), /^Löschen/)
     await page.keyboard.press('Escape')
     await page.getByRole('menu').waitFor({ state: 'detached' })
     assert.equal(await focused(page), 'Aktionen zur Nachricht')
@@ -102,19 +103,19 @@ everywhere(it => {
 
   it('a new message keeps the reader at the end, or where he reads', {}, async page => {
     await scene(page, 'talk-old')
-    await page.getByText('Zu den neuesten Nachrichten').click()
-    await page.getByText('Zu den neuesten Nachrichten').waitFor({ state: 'hidden' })
+    await page.locator('.to-newest-button').click()
+    await page.locator('.to-newest-button').waitFor({ state: 'hidden' })
     assert.ok((await place(page)).end < 2)
     await other(page, 'Neu am Ende')
     assert.ok((await place(page)).end < 2)
-    assert.equal(await page.getByText('Zu den neuesten Nachrichten').isVisible(), false)
+    assert.equal(await page.locator('.to-newest-button').isVisible(), false)
     await list(page).evaluate(f => { f.scrollTop -= 1500 })
-    await page.getByText('Zu den neuesten Nachrichten').waitFor()
+    await page.locator('.to-newest-button').waitFor()
     await page.waitForTimeout(100)
     const row = page.locator('article', { hasText: 'Nachricht 330' }), was = await row.evaluate(e => e.getBoundingClientRect().top)
     await other(page, 'Noch eine')
     assert.ok(Math.abs(await row.evaluate(e => e.getBoundingClientRect().top) - was) < 1)
-    await page.getByText('Zu den neuesten Nachrichten').click()
+    await page.locator('.to-newest-button').click()
     await page.getByText('Noch eine').waitFor()
     assert.ok((await place(page)).end < 2)
   })
@@ -146,7 +147,89 @@ everywhere(it => {
     await page.keyboard.press('ArrowUp')
     assert.ok((await focused(page)).includes('Mira Lang'))
     await page.keyboard.press('Enter')
-    assert.deepEqual(await page.getByRole('menuitem').allInnerTexts(), ['Text kopieren', 'Ab hier als ungelesen markieren', 'An Moderation melden …', 'Melden …'])
+    await page.getByRole('menuitem', { name: 'Antworten' }).first().waitFor()
+  })
+
+  it('page keys walk through messages by the page, and Alt+Enter makes one unread', {}, async page => {
+    await scene(page, 'talk-old')
+    const on = () => page.evaluate(() => Number(/Nachricht (\d+)/.exec(document.activeElement.textContent)?.[1]))
+    await list(page).focus()
+    await page.keyboard.press('ArrowUp')
+    const from = await on()
+    await page.keyboard.press('PageUp')
+    assert.ok(await on() < from - 4, `${from} to ${await on()}`)
+    const far = await on()
+    await page.keyboard.press('PageDown')
+    assert.ok(await on() > far + 4)
+    await page.keyboard.press('Alt+Enter')
+    await page.getByText('Als gelesen markieren').first().waitFor()
+  })
+
+  it('keys act on the message they stand on, and a letter that says nothing goes into the field', {}, async page => {
+    await scene(page, 'talk')
+    const box = control(page, 'Nachricht an #allgemein')
+    await box.click()
+    await page.keyboard.press('ArrowUp')
+    await page.waitForFunction(() => document.activeElement.closest('article') && document.activeElement.tagName === 'TEXTAREA')
+    assert.match(await page.evaluate(() => document.activeElement.value), /Passt mir auch/)
+    await page.keyboard.press('Escape')
+    await list(page).focus()
+    await page.keyboard.press('ArrowUp')
+    await page.waitForFunction(() => document.activeElement.tagName === 'ARTICLE')
+    await page.keyboard.press('r')
+    await page.getByText('Antwort an', { exact: false }).first().waitFor()
+    assert.equal(await focused(page), 'Nachricht an #allgemein')
+    await list(page).focus()
+    await page.keyboard.press('ArrowUp')
+    await page.waitForFunction(() => document.activeElement.tagName === 'ARTICLE')
+    await page.keyboard.press('z')
+    assert.equal(await focused(page), 'Nachricht an #allgemein')
+    assert.equal(await box.inputValue(), 'z')
+  })
+
+  it('a field suggests names at the cursor, and Enter takes the marked one and does not send', {}, async page => {
+    await scene(page, 'talk')
+    const box = control(page, 'Nachricht an #allgemein'), rows = await page.locator('article').count()
+    await box.click()
+    await page.keyboard.type('Hallo @ti wie geht es')
+    await page.getByRole('menu').waitFor({ state: 'detached' })
+    for (let i = 0; i < ' wie geht es'.length; i++) await page.keyboard.press('ArrowLeft')
+    await page.getByRole('menu').waitFor()
+    await page.keyboard.press('Enter')
+    await page.getByRole('menu').waitFor({ state: 'detached' })
+    assert.equal(await box.inputValue(), 'Hallo @Till wie geht es')
+    assert.equal(await box.evaluate(e => e.selectionStart), 'Hallo @Till '.length)
+    assert.equal(await page.locator('article').count(), rows)
+    await page.keyboard.press('ControlOrMeta+a')
+    await page.keyboard.press('Delete')
+    await page.keyboard.type('sehr gut')
+    await page.keyboard.press('Shift+Home')
+    await page.getByRole('button', { name: 'Fett' }).click()
+    assert.equal(await box.inputValue(), '**sehr gut**')
+    assert.equal(await focused(page), 'Nachricht an #allgemein')
+    assert.equal(await page.locator('.inks').evaluate(e => e.textContent.replace('\u200b', '')), '**sehr gut**')
+  })
+
+  it('a link that leaves the app asks first', {}, async page => {
+    await scene(page, 'talk')
+    await page.locator('article a[href^="https://bahn.example"]').click()
+    await page.getByRole('dialog').getByText('Gelabber verlassen?').waitFor()
+    assert.equal(page.context().pages().length, 1)
+  })
+
+  it('a hidden spoiler is not read until it is pressed', {}, async page => {
+    await scene(page, 'talk-more')
+    const spoiler = page.locator('.spoiler')
+    assert.notEqual(await spoiler.evaluate(e => getComputedStyle(e).color), await page.locator('article p').last().evaluate(e => getComputedStyle(e).color))
+    await spoiler.click()
+    await page.locator('.spoiler[data-shown]').waitFor()
+  })
+
+  it('on a phone two quick taps react to a message', { width: 390, touch: true }, async page => {
+    await scene(page, 'talk', true)
+    const { x, y } = await page.locator('article', { hasText: 'Passt mir auch' }).last().locator('p').last().boundingBox()
+    await Promise.all([page.touchscreen.tap(x + 20, y + 8), page.touchscreen.tap(x + 20, y + 8)])
+    await page.locator('article', { hasText: 'Passt mir auch' }).last().locator('.reaction-mine').waitFor()
   })
 
   it('a file is attached by choosing, pasting and dropping', {}, async page => {
@@ -165,6 +248,74 @@ everywhere(it => {
     await page.getByText('drei.png').waitFor()
     await control(page, 'Senden').click()
     await page.getByRole('button', { name: 'Bild drei.png' }).waitFor()
+  })
+
+  it('one window tells a notice, none while a window is in front, and a press on it leads into the client', {}, async page => {
+    // The browser's service worker is not part of this test, so what it is asked to show is only written down.
+    const pretend = () => {
+      window.shown = []
+      const worker = {
+        showNotification: async (title, o) => { shown = shown.filter(n => n.tag !== o.tag); shown.push({ title, ...o, close() { shown = shown.filter(n => n !== this) } }) },
+        getNotifications: async ({ tag } = {}) => shown.filter(n => !tag || n.tag === tag),
+        pushManager: {
+          getSubscription: async () => window.signed ?? null,
+          subscribe: async ({ applicationServerKey: key }) => {
+            if (window.refuses) throw new Error('no')
+            const bytes = Uint8Array.from(atob(key.replaceAll('-', '+').replaceAll('_', '/')), c => c.charCodeAt(0))
+            return window.signed = { options: { applicationServerKey: bytes.buffer }, endpoint: `https://push.example.org/${key}`, toJSON() { return { endpoint: this.endpoint, keys: { p256dh: 'p', auth: 'a' } } }, unsubscribe: async () => { window.signed = null } }
+          },
+        },
+      }
+      const heard = new EventTarget()
+      Object.defineProperty(navigator, 'serviceWorker', { value: Object.assign(heard, { register: async () => worker, ready: Promise.resolve(worker) }) })
+      window.Notification = class { static permission = 'default'; static async requestPermission() { this.permission = 'granted' } }
+    }
+    await page.addInitScript(pretend)
+    const other = await page.context().newPage()
+    await other.addInitScript(pretend)
+    await other.route('**/*', route => route.request().url().endsWith('.js') ? route.fulfill({ contentType: 'text/javascript', body: readFileSync(new URL('../site/notices.js', import.meta.url)) }) : route.fulfill({ contentType: 'text/html', body: '' }))
+    await other.goto(ORIGIN)
+    await scene(page, 'talk')
+    const begin = p => p.evaluate(async () => {
+      const { notices } = await import('/notices.js')
+      window.told = []
+      window.mine = notices(x => told.push(x), percent => told.push({ percent }))
+      await mine.orders.AskNotices()
+    })
+    await begin(page)
+    await begin(other)
+    assert.deepEqual(await page.evaluate(() => told), [{ Notices: { may: 'Yes' } }])
+    const show = (p, text, tag = 'room.4') => p.evaluate(([text, tag]) => mine.orders.Show([{ tag, title: 'Mira', text, path: '/d/4?m=7', picture: '', percent: 40, quiet: true }]), [text, tag])
+    const texts = p => p.evaluate(() => shown.map(n => n.body))
+    // The page itself is a window in front until now.
+    await page.evaluate(() => { document.hasFocus = () => false; dispatchEvent(new Event('blur')) })
+    await page.waitForFunction(async () => !(await navigator.locks.query()).held.some(l => l.name === 'gelabber-front'))
+    const both = [show(page, 'Hallo'), show(other, 'Hallo')]
+    await Promise.all(both)
+    assert.equal((await texts(page)).length + (await texts(other)).length, 1)
+    const teller = (await texts(page)).length ? page : other
+    assert.deepEqual(await teller.evaluate(() => [told.at(-1), shown[0].silent, shown[0].data.path]), [{ percent: 40 }, true, '/d/4?m=7'])
+    await teller.evaluate(() => mine.orders.Hide({ tag: 'room.5' }))
+    assert.equal((await texts(teller)).length, 1)
+    await teller.evaluate(() => mine.orders.Hide({ tag: '' }))
+    assert.equal((await texts(teller)).length, 0)
+    await other.evaluate(() => mine.front(true))
+    await other.waitForFunction(async () => (await navigator.locks.query()).held.some(l => l.name === 'gelabber-front'))
+    await show(page, 'Noch da?', 'room.6')
+    assert.deepEqual(await texts(page), [])
+    // What a push showed already is not shown again.
+    await other.evaluate(() => { shown = [{ tag: 'room.7', body: 'schon da', data: { message: 7 } }]; mine.front(false) })
+    await other.waitForFunction(async () => !(await navigator.locks.query()).held.some(l => l.name === 'gelabber-front'))
+    await show(other, 'Hallo', 'room.7')
+    assert.deepEqual(await texts(other), ['schon da'])
+    const follow = key => other.evaluate(async key => { await mine.orders.Follow({ key }); return told.at(-1) }, key)
+    // Another key of the server needs another subscription.
+    for (const key of ['AQ-_', 'AQ-_', 'BQ-_']) assert.deepEqual(await follow(key), { Following: { endpoint: `https://push.example.org/${key}`, p256dh: 'p', auth: 'a' } })
+    assert.deepEqual(await other.evaluate(async () => { await mine.orders.Unfollow(); return [told.at(-1), signed] }), [{ Unfollowed: { endpoint: 'https://push.example.org/BQ-_' } }, null])
+    await other.evaluate(() => { window.refuses = true })
+    assert.deepEqual(await follow('AQ-_'), { Following: { endpoint: '', p256dh: '', auth: '' } })
+    await page.evaluate(() => navigator.serviceWorker.dispatchEvent(new MessageEvent('message', { data: { visit: '/quatsch' } })))
+    await page.getByText('gibt es nicht').first().waitFor()
   })
 
   it('a screen reader finds landmarks, names and states', {}, async page => {
@@ -203,6 +354,6 @@ everywhere(it => {
     const menu = await page.getByRole('menu').boundingBox()
     assert.equal(menu.width, 390)
     assert.ok(Math.abs(menu.y + menu.height - 800) < 5)
-    for (const b of await page.getByRole('menuitem').all()) assert.ok((await b.boundingBox()).height >= 44)
+    for (const b of await page.getByRole('menuitem').all()) assert.ok((await b.boundingBox()).height >= 44, await b.innerText())
   })
 })

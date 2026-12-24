@@ -5,6 +5,8 @@ pub enum Order {
     Ask { tag: str, method: str, path: str, token: str, body: str }
     /// Sends the file at `from` as it is.
     Upload { tag: str, from: str, path: str, token: str }
+    /// Sends a text as a file.
+    Note { tag: str, text: str, path: str, token: str }
     Picture { href: str, token: str }
     /// Keeps the file under the name that the server says, in a new folder in `folder`.
     Download { href: str, token: str, folder: str, goal: Goal }

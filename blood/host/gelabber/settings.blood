@@ -3,7 +3,7 @@
 namespace gelabber
 
 /// Every variable the program reads. `main` fetches them, so that this file needs no environment.
-pub const NAMES: [str; 27] = [
+pub const NAMES: [str; 30] = [
     "GELABBER_ADDRESS"
     "GELABBER_DATA"
     "GELABBER_PUBLIC"
@@ -13,6 +13,9 @@ pub const NAMES: [str; 27] = [
     "GELABBER_OPERATORS"
     "GELABBER_MAIL"
     "GELABBER_MAIL_FROM"
+    "GELABBER_PUSH_KEY"
+    "GELABBER_PUSH_CONTACT"
+    "GELABBER_PUSH_HOSTS"
     "GELABBER_REGISTRATION"
     "GELABBER_LEAST_AGE"
     "GELABBER_SECRET"
@@ -96,6 +99,8 @@ pub fn read(vars: Map<str, str>) -> Settings fails { Wrong } {
     let mail: Option<jobs.Office> = match of(vars, "GELABBER_MAIL") { .Some(m) => .Some(office(m, host)?), .None => .None }
     let mail_from = of(vars, "GELABBER_MAIL_FROM") ?? "Gelabber <noreply@$host>"
     model.Account.check_email(jobs.bare(mail_from)) catch { _ => fail Wrong { name: "GELABBER_MAIL_FROM", advice: "write an address, such as Gelabber <noreply@example.org>" } }
+    let push_hosts = hosts(of(vars, "GELABBER_PUSH_HOSTS") ?? PUSH_HOSTS)
+    let push_to = pusher(vars, push_hosts)?
     let web = of(vars, "GELABBER_WEB") ?? ""
     let keep = std.num.parse_u64(of(vars, "GELABBER_BACKUPS_KEEP") ?? "14") ?? 0
     if keep == 0 { fail Wrong { name: "GELABBER_BACKUPS_KEEP", advice: "write how many daily backups to keep, such as 14" } }
@@ -115,11 +120,32 @@ pub fn read(vars: Map<str, str>) -> Settings fails { Wrong } {
             "GELABBER_BACKUPS" => of(vars, name) ?? ""
             "GELABBER_BACKUPS_KEEP" => "$keep"
             "GELABBER_MAIL_FROM" => mail_from.clone()
+            "GELABBER_PUSH_KEY" => ""
+            "GELABBER_PUSH_CONTACT" => of(vars, name) ?? ""
+            "GELABBER_PUSH_HOSTS" => std.text.join(push_hosts, ", ")
             _ => account_value(vars, name)
         }
-        fixed.push(model.Operator.Fixed { name: name.clone(), value, given: of(vars, name) is .Some(_), hidden: name.ends_with("SECRET") })
+        fixed.push(model.Operator.Fixed { name: name.clone(), value, given: of(vars, name) is .Some(_), hidden: name.ends_with("SECRET") || name.ends_with("KEY") })
     }
-    Settings { address: at, calls, data, web, proxies, daily, live: srv.live.Settings { log, operators, mail, mail_from, fixed, accounts: rules(vars)?, idle_ms: idle_ms(vars)?, ..live } }
+    Settings { address: at, calls, data, web, proxies, daily, live: srv.live.Settings { log, operators, mail, mail_from, push: push_to, fixed, accounts: rules(vars)?, idle_ms: idle_ms(vars)?, ..live } }
+}
+
+/// The services of Chrome, Firefox, Edge and Safari.
+priv const PUSH_HOSTS: str = "fcm.googleapis.com, push.services.mozilla.com, notify.windows.com, push.apple.com"
+
+priv fn hosts(list: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for part in list.split(",") { if !part.trim().is_empty() { out.push(std.text.lower(part.trim())) } }
+    out
+}
+
+/// Without a key the server sends no pushes, and the app does not speak of them.
+priv fn pusher(vars: Map<str, str>, hosts: Vec<str>) -> Option<srv.live.Pusher> fails { Wrong } {
+    let .Some(private) = of(vars, "GELABBER_PUSH_KEY") else { return .None }
+    let contact = of(vars, "GELABBER_PUSH_CONTACT") ?? ""
+    if !contact.starts_with("mailto:") && !contact.starts_with("https://") { fail Wrong { name: "GELABBER_PUSH_CONTACT", advice: "write where the operators of push services reach you, such as mailto:admin@example.org" } }
+    let .Some(v) = push.Vapid.read(private, contact) else { fail Wrong { name: "GELABBER_PUSH_KEY", advice: "write a key that `gelabber push-key` made" } }
+    .Some(srv.live.Pusher { private: private.trim(), public: v.public.clone(), contact, hosts: hosts.clone() })
 }
 
 /// Where mail goes, without the name and the password.

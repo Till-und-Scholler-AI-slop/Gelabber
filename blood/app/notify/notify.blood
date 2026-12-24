@@ -20,6 +20,11 @@ pub struct State {
     inbox: Inbox = Inbox {}
     /// The setting that is on its way to the server.
     saving: str = ""
+    telling: Telling = Telling {}
+    offer: Offer = .No
+    push: Push = .Rests
+    /// The person did not want the offer now. It comes back at a later start.
+    put_off: bool = false
 }
 
 /// Under these names a stored setting says so.
@@ -58,9 +63,24 @@ pub enum Msg {
     Reactions(u64)
     Lives
     Dots
+    /// One of the switches that this device keeps, by its name.
+    Turn(str)
+    /// Notices of the system: asks first where the person has not allowed them.
+    Banners
+    Listen
+    Open(u64)
+    ShutCard(u64)
+    /// The pointer or the focus came onto a card (`1`) or left it (`0`).
+    Stay { on: str }
+    TurnOn
+    Push
+    NotNow
+    ShutOffer
 }
 
-impl view.Typed for Msg { fn with_text(move m: Msg, text: str) -> Msg { m } }
+impl view.Typed for Msg {
+    fn with_text(move m: Msg, text: str) -> Msg { if m is .Stay { .. } { .Stay { on: text.clone() } } else { m } }
+}
 
 pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
     match m {
@@ -105,11 +125,40 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
             c.choose(NO_DOT, !c.chose(NO_DOT, false))
             c.done(DOTS)
         }
+        .Turn(key) => {
+            c.choose(key, !c.chose(key, key != SOUND_OPEN))
+            c.done(key)
+            if push_on(c) && model.NOTIFY_KINDS.any({ k => kind_key(k) == key }) { join(mut s, mut c) }
+        }
+        .Banners => {
+            // Whoever sets it by hand needs no offer any more.
+            never_again(mut c)
+            s.offer = .No
+            if c.may is .Ask { c.fx.push(.AskNotices) }
+            c.choose(BANNERS, c.may is .Ask || !c.chose(BANNERS, c.desk.is_some()))
+            c.done(BANNERS)
+            if !c.chose(BANNERS, false) { take_all(mut s.telling, mut c) }
+        }
+        .Push => flip_push(mut s, mut c)
+        .Listen => c.ring_anyway(.Message)
+        .Open(key) => {
+            let path: str = ""
+            for x in s.telling.cards { if x.key == key { path = x.tell.path.clone() } }
+            shut_card(mut s.telling, key)
+            if !path.is_empty() { c.visit(path) }
+        }
+        .ShutCard(key) => shut_card(mut s.telling, key)
+        .Stay { on } => stay(mut s.telling, on == "1", mut c)
+        .TurnOn => turn_on(mut s, mut c)
+        .NotNow => not_now(mut s, mut c)
+        .ShutOffer => s.offer = .No
     }
+    report(mut s.telling, mut c)
 }
 
 pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
     hear_inbox(mut s.inbox, news, mut c)
+    hear_telling(mut s, news, mut c)
     match news {
         .Started | .Opened(_) => {
             s.told = .None
@@ -200,4 +249,65 @@ fn read_on(mut s: State, mut c: app.base.Core) {
     if s.told == .Some(mark.clone()) { return }
     s.told = .Some(mark)
     c.ask(.Notify(.Seen { room, upto }))
+}
+
+fn hear_telling(mut s: State, news: app.base.News, mut c: app.base.Core) {
+    match news {
+        .Started => {
+            s.telling.window = .None
+            see_lives(mut s.telling, c)
+            // A subscription can end without a word, and this person may be another one than before.
+            if push_on(c) { join(mut s, mut c) }
+        }
+        .Following { endpoint, p256dh, auth } => joined(mut s, endpoint, p256dh, auth, mut c)
+        .Tell(t) => tell(mut s.telling, t, mut c)
+        .Event(.Message(.New { message, .. })) => if of_message(c, message) is .Some(t) {
+            if t.direct { offer(mut s, mut c) }
+            tell(mut s.telling, t, mut c)
+        }
+        .Event(.Notify(.Reacted { room, message, emoji, by, others })) => if c.room_at(room) is .Some(r) {
+            c.meet(by)
+            let name = c.person_in(r.server, by.id)
+            let direct = r.server.is_none()
+            tell(mut s.telling, app.base.Tell {
+                kind: if direct { .Direct } else { .Server }, tag: "reaction.${message.n}", title: name.clone(), place: if direct { "" } else { c.place_of(room) }
+                text: lang.notify.reaction(c.language, c.plain(emoji, r.server), others), hidden: lang.notify.new_reaction(c.language, name)
+                path: "${c.path_of(r)}?m=${message.n}", user: .Some(by.id), made_ms: c.now_ms, direct: true
+            }, mut c)
+        }
+        .Event(.Notify(.Prefs(p))) => if p.hide { take_all(mut s.telling, mut c) }
+        .Event(.Call(_)) => hear_lives(mut s.telling, mut c)
+        .Timer { tag } => {
+            if tag == CARDS && !s.telling.stays {
+                s.telling.cards.retain { x => x.ends_ms > c.now_ms }
+                wind_cards(s.telling, mut c)
+            }
+            if tag == DUE { show_due(mut s.telling, mut c) }
+            if tag == OFFER_END && s.offer is .On { s.offer = .No }
+        }
+        .May => {
+            answered(mut s, mut c)
+            push_answered(mut s, mut c)
+            // What was chosen while the browser asked holds only with its leave.
+            if c.may is .Blocked { c.choose(BANNERS, false) }
+        }
+        .SignedOut => {
+            s.telling.cards.clear()
+            take_all(mut s.telling, mut c)
+        }
+        // The conversation of a card is open now, so it has nothing more to say.
+        .Went => s.telling.cards.retain { x => !shows(c, x.tell) }
+        _ => {}
+    }
+    take_read(mut s.telling, mut c)
+    if !(news is .SignedOut) { report(mut s.telling, mut c) }
+}
+
+/// Says to the server what this window shows, so that the others know.
+fn report(mut s: Telling, mut c: app.base.Core) {
+    if !(c.session is .In) { return }
+    let now = model.Notify.Window { front: c.front, room: if c.place.is_settings() { .None } else { c.room }, announces: c.desk.is_some() && banners_on(c) }
+    if s.window == .Some(now.clone()) { return }
+    s.window = .Some(now.clone())
+    c.ask(.Notify(.Window(move now)))
 }

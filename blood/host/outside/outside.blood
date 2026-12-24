@@ -13,7 +13,7 @@ pub shareable extern service Native {
     priv fn can_hide() -> u32 = "gab_desk_can_hide"
     priv fn can_draw_alone() -> u32 = "gab_desk_can_draw_alone"
     priv fn draw_alone() = "gab_desk_draw_alone"
-    priv fn begin(bell: i32) = "gab_desk_begin"
+    priv fn begin(bell: i32, id: [u8]) = "gab_desk_begin"
     priv fn attach(window: u64) = "gab_desk_attach"
     priv fn take(mut out: [u8], mut len: u64) -> u32 = "gab_desk_take"
     priv fn tray(rgba: [u8], size: u32, tip: [u8], items: [u8]) -> u32 = "gab_desk_tray"
@@ -26,10 +26,13 @@ pub shareable extern service Native {
     priv fn secret_get(name: [u8], mut out: [u8], mut len: u64) -> i32 = "gab_desk_secret_get"
     priv fn secret_set(name: [u8], secret: [u8]) -> i32 = "gab_desk_secret_set"
     priv fn keys(lines: [u8], mut out: [u8]) -> u32 = "gab_desk_keys"
+    priv fn notice(lines: [u8]) = "gab_desk_notice"
+    priv fn unnotice(name: [u8]) = "gab_desk_unnotice"
+    priv fn ask_notices() = "gab_desk_ask_notices"
 }
 
 /// `bell` is the socket that wakes the window; it gets a byte for every sign.
-pub fn begin(bell: i32) needs { Native } { Native.begin(bell) }
+pub fn begin(bell: i32, flatpak: bool) needs { Native } { Native.begin(bell, std.bytes.of_str(app_id(flatpak)).view_of()) }
 
 /// Everything that goes to stderr, a crash too, lands at the end of this file from now on.
 pub fn log_to(file: str) -> bool needs { Native } { Native.log(std.bytes.of_str(file).view_of()) == 1 }
@@ -63,8 +66,12 @@ pub fn can_hide() -> bool needs { Native } { Native.can_hide() == 1 }
 /// There is a program that draws without a graphics card.
 pub fn can_draw_alone() -> bool needs { Native } { Native.can_draw_alone() == 1 }
 
-/// Has to come before the window.
-pub fn draw_alone() needs { Native } { Native.draw_alone() }
+/// Has to come before the window. False when there is no program for it.
+pub fn draw_alone() -> bool needs { Native } {
+    if !can_draw_alone() { return false }
+    Native.draw_alone()
+    true
+}
 
 const TEXT_MOST: u64 = 65536
 
@@ -109,7 +116,12 @@ pub layer Live(system: app.base.System): host.system.Outside needs { Native } {
         }
         .Some(all)
     }
+    fn draw_alone() -> bool { draw_alone() }
+    fn show(b: app.base.Banner) { Native.notice(std.bytes.of_str(notice_lines(b)).view_of()) }
+    fn hide(tag: str) { Native.unnotice(std.bytes.of_str(tag).view_of()) }
+    fn ask_notices() { Native.ask_notices() }
     fn choose(title: str, save_as: str) -> bool { false }
+    fn look(path: str) -> bool { false }
     fn reveal(path: str) -> bool { false }
     fn start_with(on: bool, reason: str) -> bool { false }
 }
@@ -139,6 +151,8 @@ fn sign(kind: u32, text: str) -> Option<host.system.Sign> {
         5 => if text.len() > 2 { .Some(.Hotkey { act: text[2..].clone(), down: text.starts_with("1") }) } else { .None }
         6 => .Some(.TrayGone)
         7 => .Some(.TrayHere)
+        8 => .Some(.Notices { may: match text { "1" => .Yes, "2" => .Ask, "3" => .Blocked, _ => .No } })
+        9 => .Some(.Notice { path: text.clone() })
         _ => .None
     }
 }
@@ -165,6 +179,11 @@ fn lines_of(items: Vec<app.base.TrayItem>) -> str {
     out
 }
 
+fn one_line(s: str) -> str { s.replace("\n", " ") }
+
+/// Its name, the address behind it, whether it makes no sound, its title and its text.
+fn notice_lines(b: app.base.Banner) -> str { std.text.join([one_line(b.tag), one_line(b.path), if b.quiet { "1" } else { "0" }, one_line(b.title), one_line(b.text)], "\n") }
+
 fn key_lines(system: app.base.System, keys: Vec<app.base.Hotkey>) -> str {
     let out = ""
     for k in keys {
@@ -179,6 +198,8 @@ test "what comes from the system is read, and nonsense is skipped" {
     assert sign(3, "12\t-4\n/a b/c.png\n/d") == .Some(.Dropped { x: 12.0, y: -4.0, paths: ["/a b/c.png", "/d"] })
     assert sign(3, "12") is .None
     assert sign(5, "0\tptt") == .Some(.Hotkey { act: "ptt", down: false })
+    assert sign(8, "3") == .Some(.Notices { may: .Blocked })
+    assert sign(9, "/d/4?m=7") == .Some(.Notice { path: "/d/4?m=7" })
     assert sign(99, "") is .None
 }
 

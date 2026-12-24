@@ -1,0 +1,30 @@
+namespace jobs
+
+fn has(f: Fetch, name: str, start: str) -> bool {
+    for (k, v) in f.headers { if k == name && v.starts_with(start) { return true } }
+    false
+}
+
+/// A push service that takes a push only if everything it asks for is there.
+layer Strict: Outside {
+    fn mail(by: Smtp, l: Letter) fails { Undelivered } {}
+    fn fetch(f: Fetch) -> Option<Fetched> {
+        let good = f.post && !f.private && f.url == "https://push.example.org/1" && !f.body.is_empty() && has(f, "Authorization", "vapid t=") && has(f, "Content-Encoding", "aes128gcm") && has(f, "TTL", "3600") && has(f, "Urgency", "high")
+        .Some(Fetched { status: if good { 201 } else { 400 } })
+    }
+}
+
+test "a push goes out sealed and signed, and its answer comes back" {
+    provide { std.sys.MemFs, std.sys.Random.Fixed } {
+        let p = push.Parcel {
+            endpoint: "https://push.example.org/1", p256dh: "BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4", auth: "BTBZMqHH6r4Tts7J_aSIgg"
+            private: push.new_vapid().0, contact: "mailto:admin@example.org", payload: "{}", keep_s: 3600, urgent: true, now_ms: 1_800_000_000_000
+        }
+        provide { Strict } {
+            assert run(.Push(p.clone()), 64) == .Pushed(201)
+            assert run(.Push(push.Parcel { auth: "short", ..p.clone() }), 64) == .Pushed(0)
+        }
+        // Without a network nothing came back.
+        assert alone(.Push(p)) == .Pushed(0)
+    }
+}

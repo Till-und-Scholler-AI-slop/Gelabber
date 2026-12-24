@@ -36,6 +36,9 @@ pub enum Task {
     /// The installer lies there.
     Install { path: str }
     Order(app.base.DeskOrder)
+    Notice(app.base.Banner)
+    NoNotice { tag: str }
+    AskNotices
 }
 
 /// Goes off `ms` after `Client.wind` set `at`, a time of the clock that never goes back, in milliseconds.
@@ -69,6 +72,8 @@ pub struct Client {
     turn: u64 = 0
     /// Where the files lie that wait to be sent, by the name the client knows them under.
     files: Map<str, str> = Map.new()
+    /// Texts that the client made files of.
+    notes: Map<str, str> = Map.new()
     named: u64 = 0
     /// Pictures that were asked for, and those that came, before they are brought to their size.
     asked: Set<str> = Set.new()
@@ -211,10 +216,15 @@ fn Client.perform(mut c: Client, move f: app.base.Fx) {
         }
         .Upload { tag, file, path } => {
             if c.files.lookup(file) is .Some(from) { c.orders.push(.Upload { tag: move tag, from, path: move path, token: c.token.clone() }) }
+            else if c.notes.lookup(file) is .Some(text) { c.orders.push(.Note { tag: move tag, text, path: move path, token: c.token.clone() }) }
+        }
+        .Note { file, text, .. } => { c.notes.insert(move file, move text) }
+        .Forget { file } => {
+            let _ = c.files.remove(file)
+            let _ = c.notes.remove(file)
         }
         .Keep { name, text, .. } => c.tasks.push(.Write { path: "${c.loaded}/$name", text: move text })
         .Read { tag, file } => { if c.files.remove(file) is .Some(path) { c.tasks.push(.Read { tag: move tag, path: move path }) } }
-        .Forget { file } => { let _ = c.files.remove(file) }
         .Save { key, value } => {
             c.kept.saved.retain { s => s.key != key }
             c.kept.saved.push(app.base.Saved { key: move key, value: move value })
@@ -232,6 +242,14 @@ fn Client.perform(mut c: Client, move f: app.base.Fx) {
         // A newer program is on the server's page.
         .Reload => c.tasks.push(.Browse { href: c.at.address() })
         .Desk(o) => c.tasks.push(.Order(move o))
+        .Show(b) => {
+            if b.percent > 0 { c.call.push(host.call.Order.Do { turn: c.called, what: .Chime { cue: .Message, percent: b.percent } }) }
+            c.tasks.push(.Notice(move b))
+        }
+        .Hide { tag } => c.tasks.push(.NoNotice { tag: move tag })
+        .AskNotices => c.tasks.push(.AskNotices)
+        // `Begin.browser` is false here, so nobody asks. The program shows notices itself while it runs.
+        .Follow { .. } | .Unfollow => {}
         // The window follows the system in this; `Desk` does the others.
         .Look { .. } | .Newest | .Write | .Copy { .. } | .Focus { .. } | .Sight { .. } | .Near { .. } | .Visit { .. } | .Announce { .. } | .Go { .. } | .Leave | .Dropper { .. } => {}
     }

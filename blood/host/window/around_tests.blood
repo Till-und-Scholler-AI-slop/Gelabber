@@ -7,7 +7,8 @@ layer Files: System {
     fn keep(text: str) {}
     fn copy(text: str) {}
     fn paste() -> Option<str> { .None }
-    fn choose() -> Vec<str> { [] }
+    fn choose() -> Option<Vec<str>> { .None }
+    fn look(path: str) -> app.base.Looked { .Nothing { path: path.clone() } }
     fn size(path: str) -> i64 { 0 }
     fn read(path: str) -> str { "" }
     fn write(path: str, text: str) -> bool { true }
@@ -201,6 +202,22 @@ test "a dialog that answers later leads to the message and the file it was opene
     }
 }
 
+test "APP-287 without a dialog of the system the client asks for folders, and its file goes where the dialog's would" {
+    provide { host.system.Outside.Pretend, Files } {
+        host.system.Stage.answer_later()
+        let a = Around { desk: a_desk() }
+        let c = start(wants([]))
+        a.wishes = [.Attach { id: 7 }]
+        host.system.Stage.feed(.Chosen { paths: .None })
+        go(mut a, mut c)
+        assert host.system.Stage.seen().looks == [""]
+        a.order(mut c, .Look { path: "/home/x/a.png" }, app.play.NOW)
+        assert host.system.Stage.seen().looks == ["", "/home/x/a.png"]
+        a.order(mut c, .Take { path: "/home/x/a.png" }, app.play.NOW)
+        assert c.tasks.contains(.Attach { id: 7, paths: ["/home/x/a.png"] }) && a.browses is .None
+    }
+}
+
 test "a desktop that keeps the list of what starts by itself has the last word" {
     provide { host.system.Outside.Pretend, Files } {
         host.system.Stage.answer_later()
@@ -214,5 +231,55 @@ test "a desktop that keeps the list of what starts by itself has the last word" 
         host.system.Stage.feed(.AutoStart { on: .None })
         go(mut a, mut c)
         assert a.desk.auto_start is .Refused && !c.kept.starts
+    }
+}
+
+test "VOX-164 whoever quits the program has left the call, and a new version goes back into it" {
+    let had: Vec<app.base.Saved> = [app.base.Saved { key: "tab.call", value: "{}" }, app.base.Saved { key: "muted", value: "yes" }]
+    for (how, left) in [(End.Quit, 1u64), (.Again { link: "" }, 1), (.Replaced, 2)] {
+        let k = Kept { saved: had.clone() }
+        k.quit(how)
+        assert k.saved.len() == left && k.saved[left - 1].key == "muted"
+    }
+}
+
+test "APP-285 a graphics card that fails at the start is gone round once, and the settings say so" {
+    provide { host.system.Outside.Pretend, Files } {
+        let a = Around { desk: a_desk() }
+        let c = start(wants([]))
+        go(mut a, mut c)
+        a.no_window()
+        assert a.ends is .None && host.system.Stage.seen().draws_alone
+        go(mut a, mut c)
+        assert c.app.s.core.desk is .Some(d) && d.drawing is .Failed
+        // The processor does not draw either.
+        a.no_window()
+        assert a.ends == .Some(.NoWindow)
+    }
+    provide { host.system.Outside.Pretend, Files } {
+        host.system.Stage.no_drawer()
+        let a = Around { desk: a_desk() }
+        a.no_window()
+        assert a.ends == .Some(.NoWindow) && a.desk.drawing is .Card
+    }
+}
+
+test "a notice goes to the system, and pressing it brings the window back at the message" {
+    provide { host.system.Outside.Pretend, Files } {
+        let a = Around { desk: a_desk() }
+        let c = start(wants([]))
+        go(mut a, mut c)
+        host.system.Outside.show(app.base.Banner { tag: "room.4", title: "Mira", text: "Hallo", path: "/d/4?m=7" })
+        host.system.Outside.show(app.base.Banner { tag: "room.4", title: "Mira", text: "Noch da?", path: "/d/4?m=8" })
+        assert host.system.Stage.seen().notices.len() == 1 && host.system.Stage.seen().notices[0].text == "Noch da?"
+        host.system.Stage.feed(.Notices { may: .Ask })
+        go(mut a, mut c)
+        assert c.app.s.core.may == .Ask
+        a.hidden = true
+        host.system.Stage.feed(.Notice { path: "/d/4?m=8" })
+        go(mut a, mut c)
+        assert !a.hidden && a.raise
+        host.system.Outside.hide("")
+        assert host.system.Stage.seen().notices.is_empty()
     }
 }

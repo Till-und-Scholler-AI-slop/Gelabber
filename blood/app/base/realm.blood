@@ -98,7 +98,7 @@ fn Core.shows(c: Core, r: model.Room) -> bool {
 }
 
 /// Whether a command leaves everything as others see it.
-fn only_reads(c: model.Command) -> bool { c is .Message(.Read { .. } | .Reactors { .. } | .Pins { .. } | .Crowd { .. }) | .Notify(.Seen { .. } | .Count { .. }) | .Search(_) }
+fn only_reads(c: model.Command) -> bool { c is .Message(.Read { .. } | .Reactors { .. } | .Pins { .. } | .Crowd { .. }) | .Notify(.Seen { .. } | .Count { .. } | .Window(_)) | .Search(_) }
 
 pub fn Core.seat(c: Core, server: model.Id<model.Server>, user: model.Id<model.User>) -> Option<rights.Member> {
     let .Some(r) = c.realms.get_view(server) else { return .None }
@@ -136,6 +136,18 @@ pub fn Core.access(c: Core, room: model.Id<model.Room>) -> rights.Access fails {
     let a = if r.kind is .Post { m.post_access(rule) } else { m.access(rule) }
     if c.viewed_as.is_none() { a.sees = true }
     a
+}
+
+/// The members of its server who see this room.
+pub fn Core.readers(c: Core, room: model.Id<model.Room>) -> Vec<model.Id<model.User>> {
+    let .Some(r) = c.room_at(room) else { return [] }
+    let .Some(server) = r.server else { return [] }
+    let .Some(realm) = c.realms.get_view(server) else { return [] }
+    let forum: Option<model.Room> = if r.kind is .Post && r.parent is .Some(p) { c.room_at(p) } else { .None }
+    let rule = realm.law.room_of(forum ?? r)
+    let out: Vec<model.Id<model.User>> = []
+    realm.members.for_each() { id, m => if m.is.sees(rule) { out.push(id) } }
+    out
 }
 
 /// Whether to offer something in a room. `why_not` gives the reason to show instead.
