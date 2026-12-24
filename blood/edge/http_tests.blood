@@ -453,7 +453,8 @@ test "a connection for the pictures and sound of a call leaves the loop with eve
                 e.turn(5)?
                 let guest = e.take_guest()
                 if move guest is .Some(g) {
-                    let (fd, bytes) = g.take()
+                    let (from, fd, bytes) = g.take()
+                    assert from == "127.0.0.1"
                     got = std.bytes.to_str(bytes.view_of()) ?? ""
                     // Whoever took it can answer on it.
                     let _ = try std.sys.Net.send(fd, std.bytes.of_str("HTTP/1.1 101 Switching Protocols\r\nContent-Length: 0\r\n\r\n"))

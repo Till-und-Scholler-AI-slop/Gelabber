@@ -133,14 +133,14 @@ priv struct NoCalls { why: str }
 
 priv fn open_calls(s: Settings, move waker: std.sys.Waker) -> (media.edge.Calls, std.sync.Channel<media.edge.Worker>)
     needs { quic.Native, media.edge.Crypto, Machine } fails { NoCalls } {
-    media.edge.Calls.open(media.edge.EdgeConfig { address: s.calls, host: s.live.calls_host.clone(), port: s.calls_port }, move waker) catch { _ => fail NoCalls { why: "the UDP port ${s.calls.text()} cannot be opened, or this machine makes no certificate" } }
+    media.edge.Calls.open(media.edge.EdgeConfig { address: s.calls, host: s.live.calls_host.clone(), port: s.calls_port, limits: s.call_limits }, move waker) catch { _ => fail NoCalls { why: "the UDP port ${s.calls.text()} cannot be opened, or this machine makes no certificate" } }
 }
 
 /// What goes between the thread of the calls and the rest of the server.
 priv fn serve_calls(mut e: edge.Edge, calls: media.edge.Calls) needs { sql.Db, Machine } {
     while e.take_guest() is .Some(g) {
-        let (fd, head) = g.take()
-        calls.adopt(move fd, move head)
+        let (from, fd, head) = g.take()
+        calls.adopt(from, move fd, move head)
     }
     if calls.numbers() is .Some(n) { e.gauges = n.gauges() }
     let news = calls.news()

@@ -18,7 +18,7 @@ fn World.carry(mut w: World) needs { quic.Native, opus.Native, media.host.Device
                         w.people[i].client.detour_down(lane, w.now_ns)?
                         continue
                     }
-                    let id = w.node.ws_opened()
+                    let id = w.node.ws_opened("${i}")
                     w.node.ws_received(id, std.bytes.of_str("GET /media HTTP/1.1\r\nHost: sim\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n"), w.now_ns)
                     w.tunnels.push(Tunnel { person: i, lane, id, up: false, got: std.bytes.Bytes.new() })
                 }

@@ -159,6 +159,21 @@ test "VOX-177 a line that is behind for a moment keeps the size of its picture" 
     assert s.sends(1, frame(a, .Camera, 3, false)) == [main_of(2), main_of(3)]
 }
 
+test "VOX-239 a server that does not try larger sizes again leaves a slow line with the small one" {
+    let s = stage()
+    s.r.limits.tries_again = false
+    let a = watched_camera(mut s)
+    let _ = s.sends(1, frame(a, .Camera, 1, true))
+    s.r.waits(main_of(2), .Some(s.now))
+    s.passes(400 * MS)
+    s.r.waits(main_of(2), .None)
+    s.passes(60 * SECOND)
+    // While only one size comes, everybody gets that one.
+    let _ = s.sends(1, frame(a, .CameraSmall, 1, true))
+    assert s.sends(1, frame(a, .Camera, 2, true)) == [main_of(3)] && s.r.tries == 0
+    assert s.sends(1, frame(a, .CameraSmall, 2, true)) == [main_of(2)]
+}
+
 test "OPS-082 VOX-178 a line that cannot carry the large size is tried ever more rarely, gets the small one between, and each try is counted" {
     let s = stage()
     let a = watched_camera(mut s)

@@ -20,11 +20,12 @@ pub struct EdgeConfig {
     /// Where clients find that from outside, as in `model.Call.Join`. Port 0 is the one of `address`.
     pub host: str = ""
     pub port: u16 = 0
+    pub limits: Limits = Limits {}
 }
 
 /// A TCP connection that asked for `/media` with an upgrade, and what was read of it so far, from
-/// the first byte of the request.
-priv linear struct Guest { fd: std.os.Fd, head: std.bytes.Bytes }
+/// the first byte of the request. `from` is the network it comes from.
+priv linear struct Guest { from: str, fd: std.os.Fd, head: std.bytes.Bytes }
 
 priv enum Order {
     Change { seat: model.Id<model.Seat>, rights: model.Call.Rights }
@@ -49,6 +50,7 @@ pub linear struct Calls {
 /// The side of the media thread.
 pub linear struct Worker {
     priv udp: quic.UdpSocket
+    priv limits: Limits
     priv poller: std.sys.Poller
     priv certificate: Certificate
     priv signer: media.wire.Signer
@@ -85,7 +87,7 @@ pub fn Calls.open(config: EdgeConfig, move heard: std.sys.Waker) -> (Calls, std.
     let outside = (config.host.clone(), if config.port == 0 { port } else { config.port })
     let calls = Calls { signer: signer.clone(), certificates: move certificates, port, outside: move outside, orders: orders.sink(), guests: guests.sink(), news: move news, numbers: move numbers, waker: move waker }
     let post: std.sync.Channel<Worker> = std.sync.Channel.unbounded()
-    match move post.try_send(Worker { udp: move udp, poller: move poller, certificate: move certificate, signer: move signer, orders: move orders, guests: move guests, news: move tell, numbers: move count, heard: move heard }) {
+    match move post.try_send(Worker { udp: move udp, limits: config.limits, poller: move poller, certificate: move certificate, signer: move signer, orders: move orders, guests: move guests, news: move tell, numbers: move count, heard: move heard }) {
         .Ok(_) => {}
         .Err(.Full { item }) | .Err(.Closed { item }) => item.close()
     }
@@ -117,9 +119,9 @@ pub fn Calls.remove(c: Calls, seat: model.Id<model.Seat>, why: model.Call.Why) {
 
 /// Hands over a TCP connection whose client asked for `/media` with an upgrade to WebSocket.
 /// `head` is what was read of it, from the first byte of the request. The ticket inside decides who
-/// it is, so the main server checks nothing.
-pub fn Calls.adopt(c: Calls, move fd: std.os.Fd, move head: std.bytes.Bytes) needs { std.sys.Net } {
-    match move c.guests.try_send(Guest { fd: move fd, head: move head }) {
+/// it is, so the main server checks nothing. `from` is the network of the client, for the limits.
+pub fn Calls.adopt(c: Calls, from: str, move fd: std.os.Fd, move head: std.bytes.Bytes) needs { std.sys.Net } {
+    match move c.guests.try_send(Guest { from: from.clone(), fd: move fd, head: move head }) {
         .Ok(_) => c.waker.wake()
         .Err(.Full { item }) | .Err(.Closed { item }) => item.turn_away()
     }
@@ -174,7 +176,7 @@ pub struct Broken { pub why: str }
 /// Serves until `Calls.stop`, or until the network of the machine fails.
 pub fn run(post: std.sync.Channel<Worker>) needs { quic.Native, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } fails { Broken } {
     let .Ok(w) = post.try_recv() else { fail Broken { why: "it ran already" } }
-    let Worker { udp, poller, certificate, signer, orders, guests, news, numbers, heard } = move w
+    let Worker { udp, limits, poller, certificate, signer, orders, guests, news, numbers, heard } = move w
     defer udp.close()
     defer { let _ = try std.sys.Poll.close(mut poller) }
     defer orders.release()
@@ -184,6 +186,7 @@ pub fn run(post: std.sync.Channel<Worker>) needs { quic.Native, std.sys.Net, std
     defer heard.release()
     let node = Node.new(certificate, move signer, udp.local_addr()) catch { e => fail Broken { why: "$e" } }
     defer node.close()
+    node.limit(limits)
     let peers = Vec.new_linear<Peer>()
     defer peers.drain_with { move p => p.close() }
     let events: Vec<std.sys.PollEvent> = Vec.with_capacity(64)
@@ -250,8 +253,12 @@ priv fn Peer.close(move p: Peer) needs { std.sys.Net } {
 }
 
 priv fn Node.welcome(mut n: Node, move g: Guest, mut peers: Vec<Peer>, mut poller: std.sys.Poller, now_ns: u64) needs { quic.Native, std.sys.Net, std.sys.Poll } {
-    let Guest { fd, head } = move g
-    let id = n.ws_opened()
+    if !n.ws_has_room(g.from) {
+        g.turn_away()
+        return
+    }
+    let Guest { from, fd, head } = move g
+    let id = n.ws_opened(from)
     let ready = (try std.sys.Net.set_nonblocking(fd, true)).is_ok()
         && (try std.sys.Poll.register_fd(mut poller, fd.borrow(), std.sys.Token { raw: id }, std.sys.Interest.of(.Readable))).is_ok()
     peers.push_linear(Peer { fd: move fd, id, wants_write: false, gone: !ready })

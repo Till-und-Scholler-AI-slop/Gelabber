@@ -87,6 +87,15 @@ test "OPS-276 calls can have an address and a port of their own that clients sen
     for bad in ["https://a.org", "a.org:0", "a.org:70000", "a.org:x", ":4433", "[::1]:4433", "a b"] { assert blamed("GELABBER_CALLS_PUBLIC=$bad") == "GELABBER_CALLS_PUBLIC" }
 }
 
+test "VOX-239 the operator limits connections without a call, silence and tries by variables, and a value that cannot work stops the start" {
+    assert from([])?.call_limits == media.edge.Limits {}
+    let l = from(["GELABBER_CALLS_JOIN_SECONDS=5", "GELABBER_CALLS_SILENT_SECONDS=30", "GELABBER_CALLS_WAITING=99", "GELABBER_CALLS_WAITING_EACH=7", "GELABBER_CALLS_TRY_LARGER=no"])?.call_limits
+    assert l == media.edge.Limits { unseated: 99, unseated_each: 7, rooms: sfu.Limits { hello_within: 5 * sfu.SECOND, silent_most: 30 * sfu.SECOND, tries_again: false } }
+    // Below the time between two signs of life everybody would be thrown out.
+    for bad in ["JOIN_SECONDS=0", "SILENT_SECONDS=4", "WAITING=0", "WAITING_EACH=x", "TRY_LARGER=maybe"] { assert blamed("GELABBER_CALLS_$bad") == "GELABBER_CALLS_${bad[..bad.find("=")?]}" }
+    for f in from([])?.live.fixed { if f.name.starts_with("GELABBER_CALLS_") && f.name != "GELABBER_CALLS_PUBLIC" { assert !f.value.is_empty() } }
+}
+
 test "the operator's page lists what the start fixed, and no password" {
     let all = from(["GELABBER_PUBLIC=https://chat.example.org", "GELABBER_MAIL=smtp://me:geheim@mail.example.org"])?.live.fixed
     assert all.len() == NAMES.len()

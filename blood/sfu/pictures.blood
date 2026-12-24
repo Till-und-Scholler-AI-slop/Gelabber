@@ -292,6 +292,7 @@ fn Rooms.relieve(mut r: Rooms, i: u64, now_ns: u64, mut out: Vec<Out>) {
 /// Gives one view the next larger size again when it is time to try, the smallest first.
 fn Rooms.look_after_views(mut r: Rooms, i: u64, now_ns: u64, mut out: Vec<Out>) {
     r.relieve(i, now_ns, mut out)
+    if !r.limits.tries_again { return }
     if now_ns < r.members[i].strain.retry_at || r.members[i].strain.waits_since is .Some(t) && now_ns > t + WAITS_MOST { return }
     let next: Option<Watched> = .None
     for w in r.members[i].views.keys() {

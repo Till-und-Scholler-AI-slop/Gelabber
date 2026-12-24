@@ -103,7 +103,7 @@ test "VOX-240 connections without a seat are limited, for one address and for al
             defer line.close()
             settle(mut node, mut line, local(port), mut now)
         }
-        assert node.connections() == PENDING_PER_ADDRESS
+        assert node.connections() == Limits {}.unseated_each
         assert node.stats.refused > 0
         // They have ten seconds to show a ticket; then others get their place.
         for _ in 0..12 {
@@ -162,7 +162,7 @@ fn Node.objects_for(mut n: Node, id: u64) -> Vec<std.bytes.Bytes> {
 /// A client over WebSocket that has shown its ticket, and the number it got.
 fn Node.joins_by_ws(mut n: Node, person: i64) -> (u64, u16) needs { quic.Native } {
     let ticket = n.ticket(a_seat(person), model.Call.Rights {}, NOW)
-    let id = n.ws_opened()
+    let id = n.ws_opened("a")
     n.ws_received(id, std.bytes.of_str(REQUEST), NOW)
     n.ws_received(id, frame(2, true, hello(ticket, .Main).view_of()).view_of(), NOW)
     for o in n.objects_for(id) { if media.wire.read_control<media.wire.ToClient>(o.view_of()) is .Some(.Welcome { seat, .. }) { return (id, seat) } }
@@ -293,6 +293,31 @@ test "over WebSocket a voice overtakes waiting pictures, and is dropped when nob
     w.forget(camera)
     w.left(w.outbox.len() - w.sent)
     assert w.backlog() == 0
+}
+
+test "VOX-240 VOX-239 connections over WebSocket without a seat are limited too, by what the operator set" {
+    provide { quic.Native, Crypto, std.sys.Clock.Live, std.sys.Random.Fixed } {
+        let node = Node.new(Certificate.new(unix_now())?, media.wire.Signer.with_key([1]), local(443))?
+        defer node.close()
+        node.limit(Limits { unseated_each: 2, unseated: 3, rooms: sfu.Limits { hello_within: 3 * 1_000 * MS } })
+        let (_, seated) = node.joins_by_ws(1)
+        assert seated != 0
+        for from in ["a", "a", "b"] {
+            assert node.ws_has_room(from)
+            let id = node.ws_opened(from)
+            node.ws_received(id, std.bytes.of_str(REQUEST), NOW)
+            if from == "a" { assert node.connections() < 4 || !node.ws_has_room("a") }
+        }
+        assert !node.ws_has_room("a") && !node.ws_has_room("c")
+        assert node.stats.refused == 2
+        // After three seconds without a word their places are free.
+        for s in 3u64..5 { node.on_time(NOW + s * 1_000 * MS) }
+        for id in WS_FIRST..WS_FIRST + 4 {
+            let _ = node.objects_for(id)
+            if node.ws_is_done(id) { node.ws_closed(id, NOW) }
+        }
+        assert node.connections() == 1 && node.ws_has_room("a")
+    }
 }
 
 test "what is no WebSocket is turned away" {
