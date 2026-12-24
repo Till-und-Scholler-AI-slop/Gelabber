@@ -68,7 +68,7 @@ fn History.show_original(mut h: History, o: model.Message.Original) {
 /// Joins a page that the server sent for `part` to what is there.
 pub fn History.page(mut h: History, part: model.Message.Part, move messages: Vec<model.Message>, older: bool, newer: bool) {
     match part {
-        .Newest | .Around(_) => {
+        .Newest | .Around(_) | .At(_) => {
             // What we had may be far away from this page, or hold messages that were deleted meanwhile.
             let before = std.mem.replace(mut h.rows, [])
             for m in messages {

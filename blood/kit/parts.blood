@@ -3,12 +3,17 @@
 namespace kit
 
 @derive(Copy, Eq, Show)
-pub enum Tone { Main, Quiet, Bare, Danger }
+pub enum Tone {
+    Main, Quiet, Bare, Danger
+    /// A control that is switched off, such as a muted microphone.
+    Off
+}
 
 /// A button. Without `words` it is square, and `label` is its name and its tooltip. `flags` takes
 /// `view.DISABLED`, `view.BUSY`, `view.SELECTED`, `view.SENDS`. `why` says in the tooltip why it is off,
-/// `keys` is its shortcut, `mark` a name for `Core.focus`.
-pub struct Button { label: str, tone: Tone = .Quiet, icon: str = "", words: bool = true, wide: bool = false, small: bool = false, flags: u32 = 0, key: u64 = 0, why: str = "", keys: str = "", mark: str = "" }
+/// `keys` is its shortcut, `mark` a name for `Core.focus`. `word` is what stands there when the label is
+/// too long for it.
+pub struct Button { label: str, tone: Tone = .Quiet, icon: str = "", words: bool = true, word: str = "", wide: bool = false, small: bool = false, flags: u32 = 0, key: u64 = 0, why: str = "", keys: str = "", mark: str = "" }
 
 pub fn button<Msg: std.Storable>(mut b: view.Build<Msg>, p: Button, move msg: Msg) {
     let on = b.on(.Press, move msg)
@@ -17,17 +22,18 @@ pub fn button<Msg: std.Storable>(mut b: view.Build<Msg>, p: Button, move msg: Ms
 
 /// A button with reactions of any kind, such as `b.opens(.Press, key)`.
 pub fn button_on<Msg: std.Storable>(mut b: view.Build<Msg>, p: Button, on: Vec<view.On>) {
-    let look = if !p.words { match p.tone { .Main => if p.small { "icon-button-main-sm" } else { "icon-button-main" }, .Danger => "icon-button-danger", _ => if p.small { "icon-button-sm" } else { "icon-button" } } } else {
+    let look = if !p.words { match p.tone { .Main => if p.small { "icon-button-main-sm" } else { "icon-button-main" }, .Danger => "icon-button-danger", .Off => "icon-button-off", _ => if p.small { "icon-button-sm" } else { "icon-button" } } } else {
         match p.tone {
             .Main => if p.wide { "main-wide" } else if p.small { "main-sm" } else { "main" }
             .Quiet => if p.wide { "quiet-wide" } else if p.small { "quiet-sm" } else { "quiet" }
             .Bare => if p.small { "bare-sm" } else { "bare" }
             .Danger => if p.wide { "danger-wide" } else { "danger" }
+            .Off => "off"
         }
     }
-    b.enter(view.Node { kind: .Button, look: look.clone(), key: p.key, flags: p.flags, label: if p.words { "" } else { p.label.clone() }, more: extras(p.why, p.keys, p.mark), on: on.clone() })
+    b.enter(view.Node { kind: .Button, look: look.clone(), key: p.key, flags: p.flags, label: if p.words && p.word.is_empty() { "" } else { p.label.clone() }, more: extras(p.why, p.keys, p.mark), on: on.clone() })
     if !p.icon.is_empty() { icon(mut b, p.icon, if p.small || p.words { 16 } else { 20 }) }
-    if p.words { b.run(p.label) }
+    if p.words { b.run(if p.word.is_empty() { p.label } else { p.word }) }
     b.leave()
 }
 

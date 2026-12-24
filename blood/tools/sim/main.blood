@@ -3,7 +3,7 @@ namespace tools.sim
 fn number(args: Vec<str>, i: u64, other: u64) -> u64 { if i < args.len() { std.num.parse_u64(args[i]) ?? other } else { other } }
 
 pub fn main() -> u8 {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, quic.Native, opus.Native } {
         let args = std.os.args()
         let from = number(args, 0, 0)
         let count = number(args, 1, 1)

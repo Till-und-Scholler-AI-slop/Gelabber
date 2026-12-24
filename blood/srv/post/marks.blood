@@ -32,6 +32,7 @@ pub fn react(mut w: srv.live.World, who: model.Id<model.User>, m: model.Message,
         let _ = sql"INSERT INTO tallies(room, message, emoji, count) VALUES(${m.room}, ${m.id}, $emoji, 1)".exec()?
     }
     let _ = sql"INSERT INTO reactions(room, message, emoji, user, at_ms) VALUES(${m.room}, ${m.id}, $emoji, $who, ${srv.live.now_ms()})".exec()?
+    note_active(mut w, who, m.room)?
     w.tell(readers(m), .Message(.Reacted { room: m.room, id: m.id, emoji: emoji.clone(), user: who, on: true }))
 }
 

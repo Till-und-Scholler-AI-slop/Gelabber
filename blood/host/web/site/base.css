@@ -110,9 +110,11 @@ button[aria-busy=true]::before { content: ""; width: 16px; height: 16px; border-
 @media (pointer: coarse) {
   /* `#_` only lifts these rules over the looks. */
   :is(button, label, #_) { min-height: 44px }
+  :is(.tabs, #_) { height: 44px }
+  :is(.tab-words, #_) { height: 42px }
   :is(.chip-x, .chip-choice, #_) { min-height: 32px }
   input[type=range] { height: 44px !important }
-  :is(.icon-button, .icon-button-sm, .icon-button-main, #_) { min-width: 44px }
+  :is(.icon-button, .icon-button-sm, .icon-button-main, .icon-button-off, .icon-button-danger, #_) { min-width: 44px }
   .message-tools { display: none }
   .message-late { visibility: hidden }
   article { user-select: none; -webkit-touch-callout: none }
@@ -125,3 +127,5 @@ dialog[open], dialog:popover-open, .toast { animation: rise .16s cubic-bezier(.2
 @keyframes rise { from { opacity: 0; translate: 0 4px } }
 [data-still] :is(*, ::before, ::after) { transition: none !important; animation: none !important }
 @media (forced-colors: active) { [aria-current], [aria-checked=true], [aria-selected=true] { outline: 2px solid Highlight } }
+[data-stream] { position: relative; min-height: 0; overflow: hidden }
+[data-stream] > * { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain }

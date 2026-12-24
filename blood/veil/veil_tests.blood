@@ -1,0 +1,141 @@
+namespace veil
+
+/// A drawn person before a striped wall: red, green and blue from 0 to 1 of a point.
+fn person(x: f32, y: f32) -> [f32; 3] {
+    if inside(x, y, 0.5, 0.26, 0.096, 0.12) { return [0.15, 0.1, 0.08] }
+    if inside(x, y, 0.5, 0.36, 0.085, 0.21) || inside(x, y, 0.5, 0.6, 0.045, 0.1) { return [0.85, 0.6, 0.5] }
+    if inside(x, y, 0.5, 1.02, 0.27, 0.4) { return [0.15, 0.2, 0.45] }
+    if (x * 16.0).to_u64() % 2 == 0 { [0.35, 0.4, 0.3] } else { [0.8, 0.75, 0.7] }
+}
+
+fn inside(x: f32, y: f32, cx: f32, cy: f32, rx: f32, ry: f32) -> bool {
+    let (a, b) = ((x - cx) / rx, (y - cy) / ry)
+    a * a + b * b < 1.0
+}
+
+fn pose(mut input: [f32]) {
+    for i in 0..SIDE * SIDE {
+        let c = person(((i % SIDE).to_f32() + 0.5) / SIDE.to_f32(), ((i / SIDE).to_f32() + 0.5) / SIDE.to_f32())
+        for k in 0u64..3 { input[i * 3 + k] = c[k] }
+    }
+}
+
+fn grey(mut input: [f32]) { for i in 0..input.len() { input[i] = 0.5 } }
+
+fn model_file() -> Vec<u8> needs { std.sys.Fs } fails { std.sys.IoError } { std.sys.Fs.read("veil/model/selfie_segmentation.tflite")? }
+
+/// The person above as a picture of a camera. `shade` moves the wall behind them.
+fn photo(format: Format, width: u64, height: u64, shade: f32) -> Vec<u8> {
+    let out: Vec<u8> = Vec.filled(size_of(format, width, height), 255)
+    let ps = planes(format, width, height)
+    for i in 0u64..3 {
+        let p = ps[i]
+        for y in 0..p.height { for x in 0..p.width {
+            let (fx, fy) = ((x.to_f32() + 0.5) / p.width.to_f32(), (y.to_f32() + 0.5) / p.height.to_f32())
+            let c = person(fx, fy)
+            if c == [0.35, 0.4, 0.3] || c == [0.8, 0.75, 0.7] { c = [c[0] * shade, c[1] * shade, c[2] * shade] }
+            let (r, g, b) = (c[0] * 255.0, c[1] * 255.0, c[2] * 255.0)
+            let v: f32 = if format is .Rgba | .Bgra { c[i] * 255.0 } else {
+                match i { 0 => 16.0 + 0.257 * r + 0.504 * g + 0.098 * b, 1 => 128.0 - 0.148 * r - 0.291 * g + 0.439 * b, _ => 128.0 + 0.439 * r - 0.368 * g - 0.071 * b }
+            }
+            out[p.at + y * p.stride + x * p.step] = (v + 0.5).to_u8()
+        } }
+    }
+    out
+}
+
+test "the network answers as TFLite's own runtime does" {
+    provide { std.sys.Host } {
+        // LiteRT (ai-edge-litert 2.5.0) for the same picture and file, in columns 112, 144 and 176 of
+        // every 32nd row from row 16 on. The other columns of that grid are 0.
+        let wish: [[f32; 3]; 8] = [
+            [0.0, 0.0, 0.0], [1.0, 1.0, 0.0], [1.0, 1.0, 0.0], [1.0, 1.0, 0.0]
+            [0.6407, 0.0498, 0.0], [0.0532, 0.2455, 0.0], [0.3080, 0.3585, 0.0], [0.3440, 0.4653, 0.3318]
+        ]
+        let f = Finder.open(model_file()?)?
+        f.look() { mut input => pose(mut input) }
+        // The first picture counts as it is.
+        for row in 0u64..8 { for column in 0u64..8 {
+            let w: f32 = if column >= 3 && column < 6 { wish[row][column - 3] } else { 0.0 }
+            assert std.f32.abs(f.smooth[(16 + 32 * row) * SIDE + 16 + 32 * column] - w) < 0.001
+        } }
+    }
+}
+
+test "VOX-081 doubt counts as background, and what vanishes goes faster than what appears" {
+    provide { std.sys.Host } {
+        let f = Finder.open(model_file()?)?
+        f.look() { mut input => pose(mut input) }
+        for i in 0..SIDE * SIDE { if f.smooth[i] <= 0.4 { assert f.mask[i] == 0 } else if f.smooth[i] >= 0.8 { assert f.mask[i] == 255 } }
+        let chest = SIDE * 100 + 128
+        assert f.mask[chest] == 255
+        f.look() { mut input => grey(mut input) }
+        assert f.smooth[chest] < 0.16
+        // Whoever has left is gone after two pictures.
+        f.look() { mut input => grey(mut input) }
+        assert f.mask.all { m => m == 0 }
+        f.look() { mut input => pose(mut input) }
+        assert f.smooth[chest] > 0.55 && f.smooth[chest] < 0.65
+    }
+}
+
+test "VOX-081 the blur leaves nothing of the room to recognise and keeps the person, in every format" {
+    provide { std.sys.Host } {
+        for format in [Format.I420, .Nv12, .Rgba, .Bgra] {
+            let v = Veil.open(model_file()?, .Blur)?
+            let p = photo(format, 322, 181, 1.0)
+            let before = p.clone()
+            v.draw(format, 322, 181, mut p.items.slice_mut(0, p.len()))?
+            let ps = planes(format, 322, 181)
+            // The stripes of the wall are 20 pixels wide and lie about 90 apart in brightness.
+            let row = ps[0].at + 20 * ps[0].stride
+            let (low, high): (u8, u8) = (255, 0)
+            for x in 10u64..100 {
+                low = std.num.min(low, p[row + x * ps[0].step])
+                high = std.num.max(high, p[row + x * ps[0].step])
+            }
+            assert high - low < 25
+            let face = ps[0].at + 70 * ps[0].stride + 161 * ps[0].step
+            assert std.i64.abs(p[face].to_i64() - before[face].to_i64()) <= 1
+        }
+    }
+}
+
+test "a built-in picture stands behind the person, whatever the room looks like" {
+    provide { std.sys.Host } {
+        for effect in [model.Picture.Background.Dusk, .Sea, .Forest, .Sand] {
+            let corners: Vec<u8> = []
+            for shade in [1.0f32, 0.6] {
+                let v = Veil.open(model_file()?, effect)?
+                let p = photo(.Rgba, 320, 180, shade)
+                v.draw(.Rgba, 320, 180, mut p.items.slice_mut(0, p.len()))?
+                let now = [p[(10 * 320 + 10) * 4 + c] for c in 0u64..3]
+                let wish = sample(effect, 10.5 / 320.0, 10.5 / 180.0)
+                for c in 0u64..3 { assert std.i64.abs(now[c].to_i64() - (wish >> (16 - 8 * c).to_u32() & 255).to_i64()) <= 1 }
+                if corners.is_empty() { corners = now.clone() } else { assert corners == now }
+            }
+        }
+    }
+}
+
+test "upright and odd pictures work, and one that is too short is refused" {
+    provide { std.sys.Host } {
+        let v = Veil.open(model_file()?, .Sea)?
+        for (w, h) in [(181u64, 321u64), (1u64, 1u64), (640u64, 360u64)] {
+            let p = photo(.I420, w, h, 1.0)
+            v.draw(.I420, w, h, mut p.items.slice_mut(0, p.len()))?
+        }
+        let short: Vec<u8> = Vec.filled(100, 0)
+        assert (try v.draw(.I420, 64, 64, mut short.items.slice_mut(0, 100))) is .Err(_)
+    }
+}
+
+test "a damaged model is refused and does not trap" {
+    provide { std.sys.Host } {
+        let file = model_file()?
+        for n in [0u64, 7, 100, file.len() / 2, file.len() - 1000] { assert (try Finder.open(file.view_of()[0..n])) is .Err(_) }
+        let other = file.clone()
+        other[4] = 88
+        assert (try Finder.open(other)) is .Err(_)
+    }
+}

@@ -47,15 +47,6 @@ test "only the owner sees the buttons that make channels" {
     assert p.has("Textkanal erstellen")
 }
 
-test "a voice channel says openly that calls are missing" {
-    let s = sample()
-    let p = Play.start(move s.fake, begin_wide())
-    p.press("Wohnzimmer")
-    assert p.says("Anrufe kann diese Version noch nicht.")
-    p.wait(5000)
-    assert !p.says("Anrufe kann diese Version noch nicht.")
-}
-
 test "coming back opens the server and the channel of the last time" {
     let s = sample()
     let p = Play.start(move s.fake, begin_wide())

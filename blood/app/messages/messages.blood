@@ -65,6 +65,7 @@ pub enum Msg {
     AskDelete(model.Id<model.Message>)
     Delete
     KeepIt
+    Report { id: model.Id<model.Message>, flag: bool }
     Picture(model.Id<model.Message>, u64)
     ClosePicture
     /// Only in the desktop program: the file opens in the program that the system has for it.
@@ -138,6 +139,10 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
         .StopEdit => {
             s.editing = .None
             c.fx.push(.Write)
+        }
+        .Report { id, flag } => {
+            s.menu = .None
+            c.report(.Message(id), flag)
         }
         .KeepUnread(id) => {
             s.menu = .None
@@ -293,6 +298,43 @@ fn more(mut s: State, side: Side, mut c: app.base.Core) {
     if (if side is .Older { h.older } else { h.newer }) && h.fresh { read(mut s, r, side, mut c) }
 }
 
+/// Shows the open room: at what `Core.aim` names, or else at its newest message.
+fn settle_in(mut s: State, room: model.Id<model.Room>, mut c: app.base.Core) {
+    if c.aim is .Some(.At { room: other, .. } | .After { room: other, .. }) && other != room { c.aim = .None }
+    if show_aim(room, mut c) { return }
+    let part = match c.aim { .Some(.At { id, .. }) => model.Message.Part.Around(id), .Some(.After { id, .. }) => model.Message.Part.At(id), .None => model.Message.Part.Newest }
+    let known = match c.histories.get_view(room) { .Some(h) => h.fresh, .None => false }
+    if part is .Newest && known {
+        c.fx.push(.Newest)
+        return
+    }
+    if !known && !c.histories.contains(room) { c.histories.insert(room, app.base.History {}) }
+    ask_page(mut s, room, .Newest, move part, mut c)
+}
+
+/// False if the message that `Core.aim` names is not among those we have.
+fn show_aim(room: model.Id<model.Room>, mut c: app.base.Core) -> bool {
+    let .Some(aim) = c.aim.clone() else { return false }
+    let .Some(h) = c.histories.get_view(room) else { return false }
+    if !h.fresh { return false }
+    let still = aim is .After { .. }
+    let at: Option<u64> = match aim {
+        .At { id, .. } => h.find(id)
+        .After { id, .. } => {
+            let i: u64 = 0
+            while i < h.rows.len() && h.rows[i].message.id.n <= id.n { i += 1 }
+            if i == h.rows.len() || i == 0 && h.older { .None } else { .Some(i) }
+        }
+    }
+    let .Some(i) = at else { return false }
+    let row = message_key(h.rows[i].message.id)
+    c.aim = .None
+    // Until the host has scrolled there and says where the end is.
+    c.newest = false
+    if still { c.bring(feed_key(room), row) } else { c.reveal(feed_key(room), row) }
+    true
+}
+
 fn read(mut s: State, room: model.Id<model.Room>, side: Side, mut c: app.base.Core) {
     if s.loading.contains((room, side)) { return }
     let part = model.Message.Part.Newest
@@ -301,11 +343,16 @@ fn read(mut s: State, room: model.Id<model.Room>, side: Side, mut c: app.base.Co
             match side { .Newest => {}, .Older => part = .Before(h.rows[0].message.id), .Newer => part = .After(h.rows[h.rows.len() - 1].message.id) }
         }
     } else { c.histories.insert(room, app.base.History {}) }
+    ask_page(mut s, room, side, move part, mut c)
+}
+
+fn ask_page(mut s: State, room: model.Id<model.Room>, side: Side, move part: model.Message.Part, mut c: app.base.Core) {
+    if s.loading.contains((room, side)) { return }
     s.loading.push((room, side))
     c.ask(.Message(.Read { room, part }))
 }
 
-fn side_of(p: model.Message.Part) -> Side { match p { .Newest | .Around(_) => .Newest, .Before(_) => .Older, .After(_) => .Newer } }
+fn side_of(p: model.Message.Part) -> Side { match p { .Newest | .Around(_) | .At(_) => .Newest, .Before(_) => .Older, .After(_) => .Newer } }
 
 pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
     match news {
@@ -314,17 +361,16 @@ pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
             s.editing = .None
             s.deleting = .None
             s.failed = .None
-            let known = match c.histories.get_view(room) { .Some(h) => h.fresh, .None => false }
-            if !known { read(mut s, room, .Newest, mut c) }
-            c.fx.push(.Newest)
+            settle_in(mut s, room, mut c)
             // On a phone the cursor would bring up the keyboard over the messages.
             if !c.coarse { c.fx.push(.Write) }
         }
         .Started => {
             // Pages for the old state of the room are of no use; the new one comes with the newest page.
             s.loading.clear()
-            if c.room is .Some(r) { read(mut s, r, .Newest, mut c) }
+            if c.room is .Some(r) { if c.histories.contains(r) { read(mut s, r, .Newest, mut c) } else { settle_in(mut s, r, mut c) } }
         }
+        .Aimed => { if c.room is .Some(r) { settle_in(mut s, r, mut c) } }
         .Yes { command: .Message(cmd), reply } => answered(mut s, cmd, reply, mut c)
         .No { command: .Message(cmd), refusal } => refused(mut s, cmd, refusal, mut c)
         .Event(.Message(.New { key, .. })) => { if !key.is_empty() { s.outgoing.retain { o => o.key != key } } }
@@ -355,6 +401,11 @@ fn answered(mut s: State, cmd: model.Message.Command, reply: model.Reply, mut c:
                 h.page(part, messages.clone(), older, newer)
                 h.new_pin = new_pin
                 c.histories.insert(room, move h)
+                if c.aim is .Some(_) && c.room == .Some(room) && !show_aim(room, mut c) && side_of(part) is .Newest {
+                    // Behind the place nothing is left.
+                    if part is .Around(_) | .At(_) { c.aim = .None }
+                    settle_in(mut s, room, mut c)
+                }
             }
         }
         .Send { key, .. } => {
@@ -379,6 +430,13 @@ fn refused(mut s: State, cmd: model.Message.Command, r: model.Refusal, mut c: ap
     match cmd {
         .Read { room, part } => {
             s.loading.retain { l => l != (room, side_of(part)) }
+            if part is .Around(_) && c.aim is .Some(_) {
+                // The conversation is there all the same.
+                c.aim = .None
+                c.fault(c.t(lang.messages.GONE))
+                if c.room == .Some(room) { settle_in(mut s, room, mut c) }
+                return
+            }
             if c.room == .Some(room) && side_of(part) is .Newest { s.failed = .Some(r.clone()) } else { c.say(lang.refusal(c.language, r)) }
         }
         .Send { key, .. } => for o in mut s.outgoing { if o.key == key { o.failed = .Some(r.clone()) } }

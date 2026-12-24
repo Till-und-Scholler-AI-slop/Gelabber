@@ -9,12 +9,13 @@ fn look(mut t: Town, mut e: edge.Edge) needs { Works, Fate } fails { sql.Error, 
     count(mut t.report.seen, "looks")
     check_store(mut t)?
     check_memory(mut t, e)?
+    check_calls(mut t, mut e)?
     for i in 0..t.devices.len() {
         if t.devices[i].app.s.core.session is .In { check_device(mut t, mut e, i)? }
         if !t.report.bad.is_empty() { return }
         try_out(mut t, mut e, i)?
     }
-    std.sim.Env.set_net_faults(weather(t.weather))
+    set_sky(mut t, t.weather)
 }
 
 /// Presses a few things one after the other while nobody else does anything. What the screen offers
@@ -70,7 +71,7 @@ fn check_memory(mut t: Town, e: edge.Edge) needs { sql.Db, std.sys.Random } fail
     for c in fresh.servers.values_view() {
         let .Some(l) = live.servers.get_view(c.server.id) else { continue }
         let same = l.server == c.server && l.board == c.board && l.law == c.law && l.members.len() == c.members.len() && c.members.keys_view().all({ u =>
-            l.members.get_view(u) is .Some(a) && c.members.get_view(u) is .Some(b) && a.member == b.member && a.accepted_rules == b.accepted_rules && a.is == b.is
+            l.members.get_view(u) is .Some(a) && c.members.get_view(u) is .Some(b) && a.member == b.member && a.marks.accepted_rules == b.marks.accepted_rules && a.marks.choosing == b.marks.choosing && a.is == b.is
         })
         if !same { t.report.bad.push("the server remembers ${c.server.name} otherwise than its database") }
     }
@@ -87,7 +88,7 @@ fn check_device(mut t: Town, mut e: edge.Edge, i: u64) needs { Works, Fate } fai
     t.devices[i].calm(srv.live.now_ms())
     let b = app.base.Begin { now_ms: srv.live.now_ms(), path: t.devices[i].path(), seed: t.devices[i].begin.seed + 1000, ..t.devices[i].begin.clone() }
     let at = t.devices.len()
-    t.devices.push_linear(Device.new(t.devices[i].owner, PORT, t.devices[i].token, b))
+    add_device(mut t, Device.new(t.devices[i].owner, PORT, t.devices[i].token, b))
     let from = t.devices[i].path()
     let _ = rest(mut t, mut e)?
     compare_core(mut t, i, at)
@@ -150,6 +151,8 @@ fn compare_core(mut t: Town, i: u64, at: u64) {
     let (mine, fresh) = (sorted(a.rooms.clone(), { r => r.id.n }), sorted(b.rooms.clone(), { r => r.id.n }))
     if std.text.show(mine) != std.text.show(fresh) { bad.push("$me has the rooms $mine and would have $fresh") }
     for u in b.people.values_view() { if a.people.lookup(u.id) != .Some(u.clone()) { bad.push("$me knows ${a.people.lookup(u.id)} and would know $u") } }
+    let (here, there) = (calls_words(a.calls.running), calls_words(b.calls.running))
+    if here != there { bad.push("$me knows of the calls $here and would know of $there") }
     let (left, unread) = (unread_words(a), unread_words(b))
     if left != unread { bad.push("$me has unread $left and would have $unread") }
     if std.text.show(a.notice.prefs) != std.text.show(b.notice.prefs) { bad.push("$me has other settings for notifications than a new start") }
@@ -164,6 +167,9 @@ fn compare_core(mut t: Town, i: u64, at: u64) {
 fn unread_words(c: app.base.Core) -> str {
     std.text.join(["${u.count} (${u.calls} calls) in ${u.room.n} since ${u.since_ms}" for u in sorted(c.unread.values_view().to_vec(), { u => u.room.n })], ", ")
 }
+
+/// Who sits where, whatever the order they came in.
+fn calls_words(all: Vec<model.Call>) -> str { std.text.show([model.Call { sitters: sorted(c.sitters.clone(), { s => s.seat.id.n }), ..c.clone() } for c in sorted(all.clone(), { c => c.room.n })]) }
 
 /// Everything a client knows about who may do what on a server.
 fn realm_words(c: app.base.Core, server: model.Id<model.Server>) -> str {
@@ -193,12 +199,16 @@ fn compare_history(mut t: Town, e: edge.Edge, i: u64, r: model.Room) needs { sql
 
 fn compare_screens(mut t: Town, i: u64, at: u64, room: str) needs { Air } {
     // Where the new messages begin stays as it was when this person came, so a new start has its line elsewhere.
-    t.devices[at].draw_line(srv.live.now_ms(), t.devices[i].app.s.core.line)
+    for d in [i, at] { t.devices[d].draw_line(srv.live.now_ms(), t.devices[i].app.s.core.line) }
     let (mine, fresh) = (Page.of(t.devices[i].app.screen.root), Page.of(t.devices[at].app.screen.root))
     let me = who(t, i)
-    if mine.frame != fresh.frame { t.report.bad.push("$me shows in $room\n    ${std.text.join(mine.frame, " | ")}\n  and a new start\n    ${std.text.join(fresh.frame, " | ")}") }
+    // Only the device itself shows its call.
+    let same = mine.frame == fresh.frame || t.devices[i].app.s.core.calls.place().is_some()
+    if !same { t.report.bad.push("$me shows in $room\n    ${std.text.join(mine.frame, " | ")}\n  and a new start\n    ${std.text.join(fresh.frame, " | ")}") }
     // The first message of a page always stands under its author's name.
-    let n = std.num.min(mine.rows.len(), fresh.rows.len())
+    // Whoever comes to many unread messages does not begin at the end.
+    let whole = !t.devices[i].begins_early() && !t.devices[at].begins_early()
+    let n = if whole { std.num.min(mine.rows.len(), fresh.rows.len()) } else { 0 }
     let (a, b) = (mine.rows.slice(mine.rows.len() - n, mine.rows.len()), fresh.rows.slice(fresh.rows.len() - n, fresh.rows.len()))
     for k in 1..n {
         count(mut t.report.seen, "messages compared")

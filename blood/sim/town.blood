@@ -9,7 +9,7 @@ const MS: u64 = 1_000_000
 const REST_MS: i64 = 120_000
 
 /// All the server needs. What is new here needs its stand-in in `Machine`.
-pub bundle Works = { edge.Callers, sql.Db, sql.sqlite.Sqlite, jobs.Jobs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Fs }
+pub bundle Works = { edge.Callers, sql.Db, sql.sqlite.Sqlite, jobs.Jobs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Fs, quic.Native, opus.Native, media.host.Devices, media.host.World }
 pub bundle Fate = { std.sim.NetCtrl, std.sim.TapeCtrl, std.sim.ClockCtrl, std.sim.Disk }
 layer Sims = { std.sim.SimTapeStore, std.sim.SimClockStore, std.sim.SimNetStore, std.sim.SimDisk }
 layer Machine = { std.sim.SimNet, std.sim.SimPoll, std.sim.SimClock, std.sim.SimRandom, std.sys.SimFs, store.Single, jobs.Jobs.Inline, edge.Callers.Local }
@@ -45,11 +45,20 @@ pub linear struct Town {
     /// The links from the beginning and what was copied last. Everybody can paste it.
     clips: Vec<str>
     weather: u64
+    /// The weather right now. For a look it is good for a while.
+    sky: u64
+    exchange: Exchange
     /// How often people did what.
     tried: Map<str, u64>
 }
 
 pub fn count(mut seen: Map<str, u64>, what: str) { seen.insert(what.clone(), (seen.lookup(what) ?? 0) + 1) }
+
+/// Every device has its own range of ports for calls, as if it had its own address.
+fn add_device(mut t: Town, move d: Device) {
+    d.first_port = first_port(t.devices.len())
+    t.devices.push_linear(move d)
+}
 
 fn begin(seed: u64, width: i64, language: str) -> app.base.Begin {
     app.base.Begin { seed: seed.to_i64(), now_ms: START_MS, zone_min: 60, width, coarse: width < 720, dark: true, language: language.clone(), saved: [app.base.Saved { key: "signed-in", value: "yes" }] }
@@ -66,11 +75,15 @@ pub const DEVICES: u64 = 4
 /// Lets the deeds happen to a new town and checks it in between and at the end, also after a
 /// last restart of the server. Of the real file system and clock it takes only the right to stand in
 /// for them; Blood asks everybody but a test for that.
-pub fn live(seed: u64, deeds: Vec<Deed>) -> Report needs { std.sys.Fs, std.sys.Clock } {
-    provide { Sims } {
+pub fn live(seed: u64, deeds: Vec<Deed>) -> Report needs { std.sys.Fs, std.sys.Clock, quic.Native, opus.Native } {
+    provide { Sims, media.host.Fake } {
         std.sim.Env.seed(seed)
+        media.host.World.voice(.Speech { hz: 160.0, level: 0.3 })
         std.sim.ClockCtrl.set_wall_base(START_MS * 1_000_000)
-        let t = Town { people: [], devices: Vec.new_linear<Device>(), report: Report { bad: [], story: [], trace: 0, seen: Map.new() }, ledger: Ledger {}, secrets: Secrets {}, marks: 0, clips: [], weather: 0, tried: Map.new() }
+        // Without it every run would have other keys and connection ids.
+        let seeded: Option<()> = try quic.seed_randomness((seed & 0xffff_ffff).to_u32())
+        let t = Town { people: [], devices: Vec.new_linear<Device>(), report: Report { bad: [], story: [], trace: 0, seen: Map.new() }, ledger: Ledger {}, secrets: Secrets {}, marks: 0, clips: [], weather: 0, sky: 0, exchange: Exchange.new(seed), tried: Map.new() }
+        if seeded.is_none() { t.report.bad.push("the library for QUIC takes no seed") }
         days(mut t, seed, deeds) catch {
             std.sys.IoError { kind, path } => t.report.bad.push("the server failed at $path: ${std.text.show(kind)}")
             store.Mismatch { subject, step } => t.report.bad.push("step $step of $subject does not fit the database")
@@ -81,7 +94,7 @@ pub fn live(seed: u64, deeds: Vec<Deed>) -> Report needs { std.sys.Fs, std.sys.C
 }
 
 /// From one start of the server to the next.
-fn days(mut t: Town, seed: u64, deeds: Vec<Deed>) needs { Fate, std.sys.Fs, std.sys.Clock } fails { sql.Error, store.Mismatch, std.sys.IoError } {
+fn days(mut t: Town, seed: u64, deeds: Vec<Deed>) needs { Fate, std.sys.Fs, std.sys.Clock, quic.Native, opus.Native, media.host.Devices, media.host.World } fails { sql.Error, store.Mismatch, std.sys.IoError } {
     provide { std.sim.SimClock, std.sys.SimFs } { std.sys.Fs.make_dir_all("/data/files")? }
     let at: u64 = 0
     let ends: u64 = 0
@@ -89,27 +102,34 @@ fn days(mut t: Town, seed: u64, deeds: Vec<Deed>) needs { Fate, std.sys.Fs, std.
         provide { Machine, sql.sqlite.Open("/data/gelabber.db", trusted: true) } {
             let e = open()?
             defer e.close()
+            open_calls(mut t, mut e, seed)
             if t.people.is_empty() { settle_in(mut t, mut e, seed)? }
             while at < deeds.len() && !deeds[at].ends_the_server() && t.report.bad.is_empty() {
                 happen(mut t, mut e, deeds[at])?
                 at += 1
             }
-            if !t.report.bad.is_empty() { return }
+            if !t.report.bad.is_empty() {
+                close_calls(mut t, false)
+                return
+            }
             if at < deeds.len() {
                 t.report.story.push("the server: ${deeds[at]}")
                 if deeds[at] is .PowerCut { std.sim.Env.disk_crash() }
+                close_calls(mut t, deeds[at] is .Restart)
                 count(mut t.report.seen, "stops")
                 at += 1
             } else {
                 look(mut t, mut e)?
+                close_calls(mut t, true)
                 ends += 1
             }
         }
     }
 }
 
-fn leave(move t: Town) -> Report needs { std.sys.Net } {
-    let Town { devices, report, .. } = move t
+fn leave(move t: Town) -> Report needs { Air } {
+    let Town { devices, report, exchange, .. } = move t
+    exchange.close()
     devices.drain_with { move d => d.close() }
     report
 }
@@ -123,6 +143,12 @@ fn weather(kind: u64) -> std.sim.NetFaults {
     }
 }
 
+/// The weather for every connection and every packet.
+fn set_sky(mut t: Town, kind: u64) needs { Fate } {
+    t.sky = kind
+    std.sim.Env.set_net_faults(weather(kind))
+}
+
 /// One round: every device does what is due, then the server. True if a device did something.
 pub fn turn(mut t: Town, mut e: edge.Edge, most_ms: i64) -> bool needs { Works } fails { std.sys.IoError } {
     let now = srv.live.now_ms()
@@ -132,8 +158,9 @@ pub fn turn(mut t: Town, mut e: edge.Edge, most_ms: i64) -> bool needs { Works }
         t.secrets.changes = n
         note_sight(mut t, e, now)
     }
+    serve_calls(mut t, mut e)
     let did = false
-    let wait = most_ms
+    let wait = if is_calling(t) { std.num.min(most_ms, 10) } else { most_ms }
     for i in 0..t.devices.len() {
         if t.devices[i].step(now) { did = true }
         if t.devices[i].listens() { wait = std.num.min(wait, 5) }
@@ -161,7 +188,7 @@ pub fn pass(mut t: Town, mut e: edge.Edge, ms: i64) needs { Works } fails { std.
 
 /// Good weather, no tunnels, and time until nobody waits for anything. False if that never comes.
 pub fn rest(mut t: Town, mut e: edge.Edge) -> bool needs { Works, Fate } fails { std.sys.IoError } {
-    std.sim.Env.set_net_faults(weather(0))
+    set_sky(mut t, 0)
     for i in 0..t.devices.len() { t.devices[i].drive(false) }
     let until = srv.live.now_ms() + REST_MS
     while srv.live.now_ms() < until {
@@ -205,10 +232,10 @@ fn settle_in(mut t: Town, mut e: edge.Edge, seed: u64) needs { Works, Fate } fai
     let till = register(mut t, mut e, "till")?
     let rafi = register(mut t, mut e, "rafi")?
     let eva = register(mut t, mut e, "eva")?
-    t.devices.push_linear(Device.new("till", PORT, till, begin(seed * 8 + 1, 1280, "de-DE")))
-    t.devices.push_linear(Device.new("till", PORT, till, begin(seed * 8 + 2, 390, "de-DE")))
-    t.devices.push_linear(Device.new("rafi", PORT, rafi, begin(seed * 8 + 3, 900, "en-GB")))
-    t.devices.push_linear(Device.new("eva", PORT, eva, begin(seed * 8 + 4, 1280, "en-GB")))
+    add_device(mut t, Device.new("till", PORT, till, begin(seed * 8 + 1, 1280, "de-DE")))
+    add_device(mut t, Device.new("till", PORT, till, begin(seed * 8 + 2, 390, "de-DE")))
+    add_device(mut t, Device.new("rafi", PORT, rafi, begin(seed * 8 + 3, 900, "en-GB")))
+    add_device(mut t, Device.new("eva", PORT, eva, begin(seed * 8 + 4, 1280, "en-GB")))
     let _ = rest(mut t, mut e)?
     for i in [0u64, 2, 3] { t.people.push(Citizen { name: t.devices[i].owner.clone(), user: t.devices[i].app.s.core.me }) }
     found(mut t, mut e, 0, "Home")?
@@ -311,18 +338,19 @@ fn happen(mut t: Town, mut e: edge.Edge, deed: Deed) needs { Works, Fate } fails
         }
         .Weather { kind } => {
             t.weather = kind
-            std.sim.Env.set_net_faults(weather(kind))
+            set_sky(mut t, kind)
         }
         .Wait { ms } => {
             // Everybody's computer sleeps through a long time and wakes up in another one.
-            let asleep: u64 = if ms > 100_000 { ms - 5000 } else { 0 }
+            // A call costs work in every moment, so with one they sleep earlier.
+            let asleep: u64 = if ms > 100_000 { ms - 5000 } else if ms > 4000 && is_calling(t) { ms - 2000 } else { 0 }
             std.sim.Env.advance_ns(asleep * MS)
             pass(mut t, mut e, (ms - asleep).to_i64())?
         }
         .Rule { which } => {
             line = rule(mut t, mut e, which)?
-            // The server tells what happened outside of a command within a second.
-            pass(mut t, mut e, 1100)?
+            // Everybody hears of it at once, as of any command.
+            e.carry_out()
         }
         .Look => look(mut t, mut e)?
         .Restart | .PowerCut => {}

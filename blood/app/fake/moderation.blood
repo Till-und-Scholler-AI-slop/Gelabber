@@ -1,0 +1,214 @@
+/// Moderating, the guard against raids and the audit log, with the refusals of `pkg rights`.
+namespace app.fake
+
+fn Fake.need(f: Fake, i: u64, me: model.Id<model.User>, action: rights.ServerAction) fails { model.Refusal } { f.seat(i, me)?.check(action, f.now_ms)? }
+
+/// Whether `me` may do this to somebody, who may be no member.
+fn Fake.need_person(f: Fake, i: u64, me: model.Id<model.User>, user: model.Id<model.User>, action: rights.PersonAction) fails { model.Refusal } {
+    if user == me { fail .Denied(.Oneself) }
+    let there: Option<rights.Member> = try f.seat(i, user)
+    match there {
+        .Some(other) => f.seat(i, me)?.check_person(other, action, f.now_ms)?
+        .None => f.seat(i, me)?.check_outsider(action, f.now_ms)?
+    }
+}
+
+/// Writes an entry into the log of a server.
+pub fn Fake.log_of(mut f: Fake, server: model.Id<model.Server>, by: model.Id<model.User>, action: model.Audit.Action, user: Option<model.Id<model.User>>, name: str, reason: str, changes: Vec<model.Audit.Change>) {
+    // An id says when it was made, so ids of the log count from the time.
+    let id = model.Id<model.Audit> { n: model.first_id<model.Audit>(f.now_ms).n + f.id() }
+    f.audit.push((server, model.Audit { id, by, action, user, name: name.clone(), reason: reason.clone(), changes: changes.clone() }))
+}
+
+fn Fake.read_log(f: Fake, me: model.Id<model.User>, server: model.Id<model.Server>, by: Option<model.Id<model.User>>, kind: Option<model.Audit.Kind>, before: Option<model.Id<model.Audit>>) -> model.Reply fails { model.Refusal } {
+    f.need(f.place(server)?, me, .ReadAuditLog)?
+    let entries: Vec<model.Audit> = []
+    let people: Vec<model.User> = []
+    let more = false
+    let n = f.audit.len()
+    for j in 0..n {
+        let (at, e) = f.audit[n - 1 - j].clone()
+        if at != server || by is .Some(u) && e.by != u || kind is .Some(k) && e.action.kind() != k || before is .Some(b) && e.id.n >= b.n { continue }
+        if entries.len().to_i64() == model.AUDIT_PAGE {
+            more = true
+            break
+        }
+        people.push(f.user(e.by))
+        if e.user is .Some(u) { people.push(f.user(u)) }
+        entries.push(e)
+    }
+    .Audit(.Page { entries, people, more })
+}
+
+fn Fake.sort_out(f: Fake, i: u64, me: model.Id<model.User>, users: Vec<model.Id<model.User>>, action: rights.PersonAction) -> (Vec<model.Id<model.User>>, Vec<model.Id<model.User>>) fails { model.Refusal } {
+    f.need(i, me, .ManageJoins)?
+    if users.len() == 1 { f.need_person(i, me, users[0], action)? }
+    let fit: Vec<model.Id<model.User>> = []
+    let spared: Vec<model.Id<model.User>> = []
+    for u in users { if (try f.need_person(i, me, u, action)).is_ok() { fit.push(u) } else { spared.push(u) } }
+    (fit, spared)
+}
+
+fn Fake.drop_member(mut f: Fake, i: u64, user: model.Id<model.User>) {
+    f.members[i].members = f.members[i].members.filter({ m => m.user != user })
+    f.tell(.Server(.Gone { server: f.servers[i].id, user }))
+}
+
+fn Fake.wipe(mut f: Fake, server: model.Id<model.Server>, user: model.Id<model.User>, since: i64) {
+    let ids: Vec<model.Id<model.Message>> = []
+    for m in f.messages { for r in f.rooms { if r.id == m.room && r.server == .Some(server) && m.author == user && m.made_ms >= since { ids.push(m.id) } } }
+    for id in ids { let _ = f.delete(id) }
+}
+
+pub fn Fake.member(mut f: Fake, me: model.Id<model.User>, c: model.Member.Command) -> model.Reply fails { model.Refusal } {
+    match c {
+        .Name { server, name } => {
+            let i = f.place(server)?
+            f.need(i, me, .ChangeOwnProfile)?
+            let clean = model.Member.clean_name(name)?
+            if clean is .Some(n) && model.Safety.blocks(f.words_of(server), n) { fail .Denied(.NameBlocked) }
+            f.put_name(i, me, clean)
+        }
+        .Card { .. } | .ReadCard { .. } => return .Member(.Card(model.Member.Card {}))
+        .ResetName { server, user } => {
+            let i = f.place(server)?
+            f.need_person(i, me, user, .ResetName)?
+            f.put_name(i, user, .None)
+            f.log_of(server, me, .NicknameReset, .Some(user), "", "", [])
+        }
+        .Remove { server, users, reason } => {
+            let i = f.place(server)?
+            let (fit, spared) = f.sort_out(i, me, users, .Remove)?
+            for u in fit {
+                f.drop_member(i, u)
+                f.log_of(server, me, .MemberRemoved, .Some(u), "", reason, [])
+            }
+            return .Member(.Spared(spared))
+        }
+        .Ban { server, users, reason, wipe_ms } => {
+            let i = f.place(server)?
+            let (fit, spared) = f.sort_out(i, me, users, .Ban)?
+            for u in fit {
+                f.drop_member(i, u)
+                if wipe_ms > 0 { f.wipe(server, u, f.now_ms - wipe_ms) }
+                f.bans.push((server, model.Ban { user: u, by: me, at_ms: f.now_ms, reason: reason.clone() }))
+                f.log_of(server, me, .MemberBanned, .Some(u), "", reason, [])
+            }
+            return .Member(.Spared(spared))
+        }
+        .LiftBan { server, user } => {
+            f.need(f.place(server)?, me, .ManageJoins)?
+            f.bans = f.bans.filter({ b => b.0 != server || b.1.user != user })
+            f.log_of(server, me, .BanLifted, .Some(user), "", "", [])
+        }
+        .Bans { server } => {
+            f.need(f.place(server)?, me, .ManageJoins)?
+            let bans: Vec<model.Ban> = []
+            let people: Vec<model.User> = []
+            for (at, b) in f.bans {
+                if at != server { continue }
+                people.push(f.user(b.user))
+                people.push(f.user(b.by))
+                bans.push(b.clone())
+            }
+            return .Member(.Bans { bans, people })
+        }
+        .TimeOut { server, user, for_ms, reason } => {
+            let i = f.place(server)?
+            f.need_person(i, me, user, .TimeOut)?
+            f.put_timeout(i, user, if for_ms == 0 { 0 } else { f.now_ms + for_ms })
+            f.log_of(server, me, if for_ms == 0 { .TimeoutLifted } else { .TimedOut }, .Some(user), "", reason, [])
+        }
+        .Came { server } => {
+            f.need(f.place(server)?, me, .ManageJoins)?
+            let out: Vec<model.CameIn> = []
+            for (at, x) in f.came { if at == server { out.push(x.clone()) } }
+            return .Member(.Came(out))
+        }
+        .Prune { server, with_roles, really, .. } => {
+            let i = f.place(server)?
+            f.need(i, me, .ManageJoins)?
+            let law = rights.Server.of(f.servers[i], f.boards[i])
+            let gone: Vec<model.Id<model.User>> = []
+            for m in f.members[i].members { if f.idle.contains(m.user) && law.may_prune(f.seat(i, me)?, f.seat(i, m.user)?, with_roles, f.now_ms) { gone.push(m.user) } }
+            if really {
+                for u in gone {
+                    f.drop_member(i, u)
+                    f.log_of(server, me, .MemberPruned, .Some(u), "", "", [])
+                }
+            }
+            return .Member(.Pruned(gone.len()))
+        }
+    }
+    .Done
+}
+
+/// What the client may know of timeouts and waiting: moderators of everybody, others of themselves.
+fn Fake.told_holds(f: Fake, i: u64) -> Vec<model.Hold> {
+    let .Some(me) = f.me else { return [] }
+    let all: Option<rights.Member> = try f.seat(i, me)
+    if all is .Some(m) && m.held.has(.ModerateMembers) { return f.members[i].holds.clone() }
+    f.members[i].holds.filter({ h => h.user == me })
+}
+
+/// Somebody gets a timeout, or loses it with zero.
+pub fn Fake.put_timeout(mut f: Fake, i: u64, user: model.Id<model.User>, until_ms: i64) {
+    let hold = model.Hold { user, timeout_until_ms: until_ms }
+    let rest: Vec<model.Hold> = []
+    for h in f.members[i].holds { if h.user == user { hold = model.Hold { timeout_until_ms: until_ms, ..h.clone() } } else { rest.push(h.clone()) } }
+    rest.push(move hold)
+    f.members[i].holds = move rest
+    f.tell(.Server(.Holds { server: f.servers[i].id, holds: f.told_holds(i) }))
+}
+
+fn Fake.put_name(mut f: Fake, i: u64, user: model.Id<model.User>, name: Option<str>) {
+    for at in 0..f.members[i].members.len() {
+        if f.members[i].members[at].user != user { continue }
+        f.members[i].members[at].name = name.clone()
+        f.tell(.Server(.Member { server: f.servers[i].id, member: f.members[i].members[at].clone() }))
+    }
+}
+
+fn Fake.words_of(f: Fake, server: model.Id<model.Server>) -> Vec<str> {
+    for (at, w) in f.words { if at == server { return w.clone() } }
+    []
+}
+
+pub fn Fake.safety(mut f: Fake, me: model.Id<model.User>, c: model.Safety.Command) -> model.Reply fails { model.Refusal } {
+    match c {
+        .Set { server, wait_ms, account_age_ms, mentions_most } => {
+            let i = f.place(server)?
+            f.need(i, me, .Manage)?
+            f.boards[i].safety = model.Safety { wait_ms, account_age_ms, mentions_most, ..f.boards[i].safety.clone() }
+            f.log_of(server, me, .SafetyChanged, .None, "", "", [])
+            f.tell_board(i)
+        }
+        .Words { server } => {
+            f.need(f.place(server)?, me, .ReadSafety)?
+            return .Safety(.Words(f.words_of(server)))
+        }
+        .SetWords { server, words } => {
+            f.need(f.place(server)?, me, .Manage)?
+            let clean = model.Safety.clean_words(words)?
+            f.words = f.words.filter({ w => w.0 != server })
+            f.words.push((server, clean))
+        }
+        .Pause { server, for_ms, talks } => {
+            let i = f.place(server)?
+            f.need(i, me, .PauseJoins)?
+            f.boards[i].safety.paused_until_ms = if for_ms == 0 { model.FOR_EVER } else { f.now_ms + for_ms }
+            f.boards[i].safety.talks_paused = talks
+            f.log_of(server, me, .JoinsPaused, .None, "", "", [])
+            f.tell_board(i)
+        }
+        .Resume { server } => {
+            let i = f.place(server)?
+            f.need(i, me, .PauseJoins)?
+            f.boards[i].safety.paused_until_ms = 0
+            f.boards[i].safety.talks_paused = false
+            f.log_of(server, me, .JoinsResumed, .None, "", "", [])
+            f.tell_board(i)
+        }
+    }
+    .Done
+}

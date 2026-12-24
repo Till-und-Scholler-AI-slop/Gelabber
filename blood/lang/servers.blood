@@ -4,6 +4,7 @@ pub const SERVERS: lang.Text = lang.Text { de: "Server", en: "Servers" }
 pub const NEW_SERVER: lang.Text = lang.Text { de: "Server erstellen", en: "Create server" }
 pub const ADD_SERVER: lang.Text = lang.Text { de: "Server hinzufügen", en: "Add a server" }
 pub const JOIN: lang.Text = lang.Text { de: "Beitreten", en: "Join" }
+pub const SETTINGS: lang.Text = lang.Text { de: "Servereinstellungen", en: "Server settings" }
 pub const SERVER_MENU: lang.Text = lang.Text { de: "Servermenü", en: "Server menu" }
 pub const NEW_TEXT_ROOM: lang.Text = lang.Text { de: "Textkanal erstellen", en: "Create text channel" }
 pub const NEW_VOICE_ROOM: lang.Text = lang.Text { de: "Sprachkanal erstellen", en: "Create voice channel" }
@@ -23,7 +24,6 @@ pub const HIDE_MEMBERS: lang.Text = lang.Text { de: "Mitglieder ausblenden", en:
 pub const NO_SERVER_TITLE: lang.Text = lang.Text { de: "Du bist noch auf keinem Server", en: "You are not on a server yet" }
 pub const NO_SERVER: lang.Text = lang.Text { de: "Erstelle einen Server für deine Gruppe oder lass dich auf einen einladen.", en: "Create a server for your group, or ask someone to invite you to theirs." }
 pub const NO_ROOM: lang.Text = lang.Text { de: "Dieser Server hat noch keinen Kanal.", en: "This server has no channel yet." }
-pub const VOICE_LATER: lang.Text = lang.Text { de: "Anrufe kann diese Version noch nicht.", en: "This version cannot make calls yet." }
 
 pub fn member_count(l: model.Language, n: u64) -> str {
     match l {

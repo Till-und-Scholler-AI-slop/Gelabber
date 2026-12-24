@@ -1,0 +1,50 @@
+namespace call
+
+priv fn gear(codes: Vec<Coder>) -> Gear { Gear { shows: [.H264, .Vp8, .Vp9, .Av1], codes: codes.clone() } }
+priv const ALL: [Coder; 6] = [Coder { codec: .Vp9 }, Coder { codec: .Av1 }, Coder { codec: .H264 }, Coder { codec: .H264, hardware: true }, Coder { codec: .Vp8 }, Coder { codec: .Av1, hardware: true }]
+priv fn all_ways() -> Vec<Coder> { [c for c in ALL] }
+priv fn takes(codes: Vec<Coder>, others: Vec<Vec<media.wire.Codec>>) -> Option<Coder> { choose(gear(codes), [], others, .Automatic, false).runs }
+
+test "VOX-173 pictures use a codec that everybody shows: hardware first, then what costs least" {
+    let everything: Vec<media.wire.Codec> = [.H264, .Vp8, .Vp9, .Av1, .Hevc]
+    assert takes(all_ways(), [everything.clone()]) == .Some(Coder { codec: .Av1, hardware: true })
+    assert takes(all_ways(), [everything.clone(), [.H264, .Vp8]]) == .Some(Coder { codec: .H264, hardware: true })
+    let slow = [c for c in ALL if !c.hardware]
+    assert takes(slow, [everything.clone()]) == .Some(Coder { codec: .Vp8 })
+    assert takes(slow, [everything.clone(), [.H264, .Vp9, .Av1]]) == .Some(Coder { codec: .H264 })
+    assert takes(slow, [everything.clone(), [.Vp9, .Av1]]) == .Some(Coder { codec: .Vp9 })
+    assert takes(slow, [everything.clone(), [.Av1]]) == .Some(Coder { codec: .Av1 })
+    // Nobody fits all: the one that most can show. Who has not said it yet does not count.
+    assert takes(slow, [[.H264], [.Vp9], [.Vp9], []]) == .Some(Coder { codec: .Vp9 })
+    assert takes([], [everything.clone()]) is .None
+}
+
+test "VOX-176 the person can force software or prefer a codec, and hears why that is not used" {
+    let others: Vec<Vec<media.wire.Codec>> = [[.H264, .Vp8]]
+    assert choose(gear(all_ways()), [], others, .Vp8, false) == Coded { runs: .Some(Coder { codec: .Vp8 }) }
+    assert choose(gear(all_ways()), [], others, .Av1, false) == Coded { runs: .Some(Coder { codec: .H264, hardware: true }), declined: .Some(.NotForAll) }
+    assert choose(gear([Coder { codec: .Vp8 }]), [], others, .H264, false) == Coded { runs: .Some(Coder { codec: .Vp8 }), declined: .Some(.NotHere) }
+    assert choose(gear(all_ways()), [], others, .Automatic, true) == Coded { runs: .Some(Coder { codec: .Vp8 }) }
+    assert choose(gear(all_ways()), [], others, .H264, true) == Coded { runs: .Some(Coder { codec: .H264 }) }
+}
+
+test "a way to code that fails is not taken again, and the call goes on with the next" {
+    provide { opus.Native } {
+        let e = joined(model.Call.Rights {})?
+        defer e.close()
+        e.gear(gear(all_ways()))
+        e.share(.Camera, .Some(CAM), 30)
+        e.receive(.Main, say(.Person(media.wire.Person { seat: 2, user: person(2).user, shows: [.H264, .Vp8] }), 1), 0)?
+        e.receive(.Main, say(.Send { source: .Camera, small: false, large: true }, 2), 0)?
+        let _ = e.take()
+        e.cannot_code(Coder { codec: .H264, hardware: true })
+        let todo = e.take()
+        assert told(todo) == [.Coded(Coded { runs: .Some(Coder { codec: .Vp8 }), hardware_failed: true })]
+        assert todo.any { d => d is .Code { coding, .. } && coding.coder == Coder { codec: .Vp8 } }
+        // Somebody comes who shows only H.264.
+        e.receive(.Main, say(.Person(media.wire.Person { seat: 3, user: person(3).user, shows: [.H264] }), 3), 0)?
+        assert e.coded().runs == .Some(Coder { codec: .H264 })
+        e.receive(.Main, say(.Gone { seat: 3 }, 4), 0)?
+        assert e.coded().runs == .Some(Coder { codec: .Vp8 })
+    }
+}

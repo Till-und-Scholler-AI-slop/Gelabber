@@ -1,0 +1,13 @@
+/// Calls: joining and leaving, the bar of the running call, the page of a voice channel, and what the
+/// others see of us there.
+Package {
+    name: "app.calls"
+    deps: [
+        Dep { name: "model", caps: [.Clock] }
+        Dep { name: "lang", caps: [.Clock] }
+        Dep { name: "view" }
+        Dep { name: "rights", caps: [.Clock] }
+        Dep { name: "kit", caps: [.Clock] }
+        Dep { name: "app.base", caps: [.Clock] }
+    ]
+}

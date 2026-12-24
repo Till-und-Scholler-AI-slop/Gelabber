@@ -1,0 +1,153 @@
+/// The log of a server in words.
+namespace lang.audit
+
+pub const TITLE: lang.Text = lang.Text { de: "Protokoll", en: "Audit log" }
+pub const HINT: lang.Text = lang.Text { de: "Wer was am Server geändert hat. Einträge bleiben 90 Tage.", en: "Who changed what on the server. Entries are kept for 90 days." }
+pub const PERSON: lang.Text = lang.Text { de: "Person", en: "Person" }
+pub const KIND: lang.Text = lang.Text { de: "Art", en: "Kind" }
+pub const ALL_PEOPLE: lang.Text = lang.Text { de: "Alle Personen", en: "Everybody" }
+pub const ALL_KINDS: lang.Text = lang.Text { de: "Alles", en: "Everything" }
+pub const EMPTY: lang.Text = lang.Text { de: "Noch keine Einträge.", en: "No entries yet." }
+pub const NONE_FOUND: lang.Text = lang.Text { de: "Keine Einträge für diese Auswahl.", en: "No entries for this choice." }
+pub const MORE: lang.Text = lang.Text { de: "Ältere laden", en: "Load older" }
+pub const GONE: lang.Text = lang.Text { de: "Gelöschtes Konto", en: "Deleted account" }
+pub const ON: lang.Text = lang.Text { de: "an", en: "on" }
+pub const OFF: lang.Text = lang.Text { de: "aus", en: "off" }
+pub const NOTHING: lang.Text = lang.Text { de: "nichts", en: "nothing" }
+
+/// What happened, with the names already put in.
+pub fn sentence(l: model.Language, a: model.Audit.Action, by: str, user: str, name: str) -> str {
+    // The names come last and one after the other, so that nothing in them is taken for a gap.
+    let out = ""
+    for part in template(a).to(l).split("{") {
+        if out.is_empty() && !part.contains("}") {
+            out.push(part)
+            continue
+        }
+        if part.starts_with("a}") { out.push(by) } else if part.starts_with("u}") { out.push(user) } else { out.push(name) }
+        out.push(part[2..part.len()])
+    }
+    out
+}
+
+pub fn reason(l: model.Language, why: str) -> str { match l { .German => "Grund: $why", .English => "Reason: $why" } }
+pub fn changed(l: model.Language, what: str) -> str { match l { .German => "$what geändert", .English => "$what changed" } }
+
+pub fn kind(k: model.Audit.Kind) -> lang.Text {
+    match k {
+        .Members => lang.Text { de: "Mitglieder", en: "Members" }
+        .Roles => lang.Text { de: "Rollen", en: "Roles" }
+        .Categories => lang.Text { de: "Kategorien", en: "Categories" }
+        .Rooms => lang.Text { de: "Kanäle", en: "Channels" }
+        .Invites => lang.Text { de: "Einladungen", en: "Invites" }
+        .Server => lang.Text { de: "Server", en: "Server" }
+        .Messages => lang.Text { de: "Nachrichten", en: "Messages" }
+    }
+}
+
+pub fn what(w: model.Audit.What) -> lang.Text {
+    match w {
+        .Name => lang.Text { de: "Name", en: "Name" }
+        .About => lang.Text { de: "Beschreibung", en: "Description" }
+        .Colour => lang.Text { de: "Farbe", en: "Colour" }
+        .Icon => lang.Text { de: "Symbol", en: "Icon" }
+        .Apart => lang.Text { de: "Getrennt angezeigt", en: "Listed separately" }
+        .Mentionable => lang.Text { de: "Erwähnbar", en: "Mentionable" }
+        .SelfAssignable => lang.Text { de: "Selbst wählbar", en: "Members can pick it" }
+        .Rights => lang.Text { de: "Rechte", en: "Permissions" }
+        .Order => lang.Text { de: "Reihenfolge", en: "Order" }
+        .Members => lang.Text { de: "Mitglieder", en: "Members" }
+        .SeenBy => lang.Text { de: "Wer den Kanal sieht", en: "Who sees the channel" }
+        .UsedBy => lang.Text { de: "Wer schreibt oder spricht", en: "Who writes or speaks" }
+        .Topic => lang.Text { de: "Thema", en: "Topic" }
+        .Category => lang.Text { de: "Kategorie", en: "Category" }
+        .Limit => lang.Text { de: "Personenlimit", en: "Limit of people" }
+        .Slow => lang.Text { de: "Langsamer Modus", en: "Slow mode" }
+        .Adult => lang.Text { de: "Inhaltswarnung", en: "Content warning" }
+        .Wait => lang.Text { de: "Wartezeit", en: "Waiting period" }
+        .AccountAge => lang.Text { de: "Mindestalter des Kontos", en: "Minimum account age" }
+        .MentionsMost => lang.Text { de: "Erwähnungen je Nachricht", en: "Mentions per message" }
+        .BlockedWords => lang.Text { de: "Gesperrte Wörter in Namen", en: "Blocked words in names" }
+        .PausedUntil => lang.Text { de: "Pausiert bis", en: "Paused until" }
+        .TalksPaused => lang.Text { de: "Neue Direktnachrichten pausiert", en: "New direct messages paused" }
+        .TimeoutUntil => lang.Text { de: "Auszeit bis", en: "Timeout until" }
+        .Rules => lang.Text { de: "Regeln", en: "Rules" }
+        .Welcome => lang.Text { de: "Begrüßung", en: "Welcome" }
+        .AwayRoom => lang.Text { de: "Kanal für Abwesende", en: "Channel for people who are away" }
+        .AwayAfter => lang.Text { de: "Abwesend nach", en: "Away after" }
+        .Listed => lang.Text { de: "Im Verzeichnis", en: "In the directory" }
+        .Approval => lang.Text { de: "Neue Mitglieder brauchen eine Freigabe", en: "New members need approval" }
+        .Tags => lang.Text { de: "Tags", en: "Tags" }
+        .Quality => lang.Text { de: "Tonqualität", en: "Sound quality" }
+        .Region => lang.Text { de: "Region", en: "Region" }
+        .Expires => lang.Text { de: "Gültig bis", en: "Valid until" }
+        .Uses => lang.Text { de: "Verwendungen", en: "Uses" }
+        .Owner => lang.Text { de: "Inhaber", en: "Owner" }
+        .Channel => lang.Text { de: "Kanal", en: "Channel" }
+    }
+}
+
+/// `{a}` is who did it, `{u}` to whom, `{n}` the name of the thing.
+fn template(a: model.Audit.Action) -> lang.Text {
+    match a {
+        .MemberRemoved => lang.Text { de: "{a} hat {u} vom Server entfernt", en: "{a} removed {u} from the server" }
+        .MemberBanned => lang.Text { de: "{a} hat {u} gesperrt", en: "{a} banned {u}" }
+        .BanLifted => lang.Text { de: "{a} hat die Sperre von {u} aufgehoben", en: "{a} lifted the ban of {u}" }
+        .MemberPruned => lang.Text { de: "{a} hat {u} wegen Inaktivität entfernt", en: "{a} removed {u} for inactivity" }
+        .TimedOut => lang.Text { de: "{a} hat {u} eine Auszeit gegeben", en: "{a} gave {u} a timeout" }
+        .TimeoutLifted => lang.Text { de: "{a} hat die Auszeit von {u} aufgehoben", en: "{a} lifted the timeout of {u}" }
+        .VoiceDisconnected => lang.Text { de: "{a} hat {u} vom Sprachkanal „{n}“ getrennt", en: "{a} disconnected {u} from the voice channel “{n}”" }
+        .VoiceMoved => lang.Text { de: "{a} hat {u} in den Sprachkanal „{n}“ verschoben", en: "{a} moved {u} to the voice channel “{n}”" }
+        .VoiceMuted => lang.Text { de: "{a} hat {u} für alle stummgeschaltet", en: "{a} muted {u} for everyone" }
+        .VoiceUnmuted => lang.Text { de: "{a} hat die Stummschaltung von {u} aufgehoben", en: "{a} unmuted {u} for everyone" }
+        .VoiceDeafened => lang.Text { de: "{a} hat {u} für alle taub geschaltet", en: "{a} deafened {u} for everyone" }
+        .VoiceUndeafened => lang.Text { de: "{a} hat die Taubschaltung von {u} aufgehoben", en: "{a} undeafened {u} for everyone" }
+        .NicknameReset => lang.Text { de: "{a} hat den Namen von {u} auf diesem Server zurückgesetzt", en: "{a} reset the name of {u} on this server" }
+        .RoleAdded => lang.Text { de: "{a} hat die Rolle „{n}“ erstellt", en: "{a} created the role “{n}”" }
+        .RoleChanged => lang.Text { de: "{a} hat die Rolle „{n}“ geändert", en: "{a} changed the role “{n}”" }
+        .RoleDeleted => lang.Text { de: "{a} hat die Rolle „{n}“ gelöscht", en: "{a} deleted the role “{n}”" }
+        .RolesOrdered => lang.Text { de: "{a} hat die Rollen neu geordnet", en: "{a} reordered the roles" }
+        .RoleGiven => lang.Text { de: "{a} hat {u} die Rolle „{n}“ gegeben", en: "{a} gave {u} the role “{n}”" }
+        .RoleTaken => lang.Text { de: "{a} hat {u} die Rolle „{n}“ genommen", en: "{a} took the role “{n}” from {u}" }
+        .CategoryAdded => lang.Text { de: "{a} hat die Kategorie „{n}“ erstellt", en: "{a} created the category “{n}”" }
+        .CategoryChanged => lang.Text { de: "{a} hat die Kategorie „{n}“ geändert", en: "{a} changed the category “{n}”" }
+        .CategoryDeleted => lang.Text { de: "{a} hat die Kategorie „{n}“ gelöscht", en: "{a} deleted the category “{n}”" }
+        .CategoryShared => lang.Text { de: "{a} hat den Zugriff der Kategorie „{n}“ auf ihre Kanäle übertragen", en: "{a} copied the access of the category “{n}” to its channels" }
+        .CategoryMoved => lang.Text { de: "{a} hat die Kategorie „{n}“ verschoben", en: "{a} moved the category “{n}”" }
+        .RoomAdded => lang.Text { de: "{a} hat den Kanal „{n}“ erstellt", en: "{a} created the channel “{n}”" }
+        .RoomChanged => lang.Text { de: "{a} hat den Kanal „{n}“ geändert", en: "{a} changed the channel “{n}”" }
+        .RoomDeleted => lang.Text { de: "{a} hat den Kanal „{n}“ gelöscht", en: "{a} deleted the channel “{n}”" }
+        .PostDeleted => lang.Text { de: "{a} hat den Beitrag „{n}“ von {u} gelöscht", en: "{a} deleted the post “{n}” by {u}" }
+        .RoomMoved => lang.Text { de: "{a} hat den Kanal „{n}“ verschoben", en: "{a} moved the channel “{n}”" }
+        .InviteAdded => lang.Text { de: "{a} hat die Einladung {n} erstellt", en: "{a} created the invite {n}" }
+        .InviteRevoked => lang.Text { de: "{a} hat die Einladung {n} widerrufen", en: "{a} revoked the invite {n}" }
+        .ServerChanged => lang.Text { de: "{a} hat den Server geändert", en: "{a} changed the server" }
+        .PictureSet => lang.Text { de: "{a} hat das Serverbild geändert", en: "{a} changed the server picture" }
+        .PictureRemoved => lang.Text { de: "{a} hat das Serverbild entfernt", en: "{a} removed the server picture" }
+        .BannerSet => lang.Text { de: "{a} hat das Banner geändert", en: "{a} changed the banner" }
+        .BannerRemoved => lang.Text { de: "{a} hat das Banner entfernt", en: "{a} removed the banner" }
+        .EmojiAdded => lang.Text { de: "{a} hat das Emoji {n} hinzugefügt", en: "{a} added the emoji {n}" }
+        .EmojiRenamed => lang.Text { de: "{a} hat das Emoji {n} umbenannt", en: "{a} renamed the emoji {n}" }
+        .EmojiDeleted => lang.Text { de: "{a} hat das Emoji {n} gelöscht", en: "{a} deleted the emoji {n}" }
+        .Transferred => lang.Text { de: "{a} hat den Server an {u} übergeben", en: "{a} transferred the server to {u}" }
+        .ListingChanged => lang.Text { de: "{a} hat den Eintrag im Verzeichnis geändert", en: "{a} changed the directory listing" }
+        .SafetyChanged => lang.Text { de: "{a} hat die Schutzeinstellungen geändert", en: "{a} changed the safety settings" }
+        .JoinsPaused => lang.Text { de: "{a} hat Beitritte pausiert", en: "{a} paused joins" }
+        .JoinsResumed => lang.Text { de: "{a} hat Beitritte wieder erlaubt", en: "{a} resumed joins" }
+        .TemplateAdded => lang.Text { de: "{a} hat einen Vorlagenlink erstellt", en: "{a} created a template link" }
+        .TemplateRenewed => lang.Text { de: "{a} hat den Vorlagenlink abgeglichen", en: "{a} synced the template link" }
+        .TemplateDeleted => lang.Text { de: "{a} hat den Vorlagenlink gelöscht", en: "{a} deleted the template link" }
+        .RulesAskedAgain => lang.Text { de: "{a} hat alle gebeten, die Regeln erneut anzunehmen", en: "{a} asked everybody to accept the rules again" }
+        .BoardCleared => lang.Text { de: "{a} hat das Whiteboard geleert", en: "{a} cleared the whiteboard" }
+        .BotAdded => lang.Text { de: "{a} hat den Bot „{n}“ erstellt", en: "{a} created the bot “{n}”" }
+        .BotChanged => lang.Text { de: "{a} hat den Bot „{n}“ bearbeitet", en: "{a} edited the bot “{n}”" }
+        .BotToken => lang.Text { de: "{a} hat dem Bot „{n}“ ein neues Token gegeben", en: "{a} gave the bot “{n}” a new token" }
+        .BotDeleted => lang.Text { de: "{a} hat den Bot „{n}“ gelöscht", en: "{a} deleted the bot “{n}”" }
+        .WebhookAdded => lang.Text { de: "{a} hat den Webhook „{n}“ erstellt", en: "{a} created the webhook “{n}”" }
+        .WebhookChanged => lang.Text { de: "{a} hat den Webhook „{n}“ bearbeitet", en: "{a} edited the webhook “{n}”" }
+        .WebhookToken => lang.Text { de: "{a} hat dem Webhook „{n}“ eine neue Adresse gegeben", en: "{a} gave the webhook “{n}” a new address" }
+        .WebhookDeleted => lang.Text { de: "{a} hat den Webhook „{n}“ gelöscht", en: "{a} deleted the webhook “{n}”" }
+        .ReactionRemoved => lang.Text { de: "{a} hat die Reaktion {n} von {u} entfernt", en: "{a} removed the reaction {n} of {u}" }
+        .ReactionsCleared => lang.Text { de: "{a} hat alle Reaktionen {n} entfernt", en: "{a} removed all reactions {n}" }
+    }
+}

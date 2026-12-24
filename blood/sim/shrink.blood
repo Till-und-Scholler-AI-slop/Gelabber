@@ -35,7 +35,7 @@ pub fn cut_down<T: std.Storable + std.Clone>(move all: Vec<T>, most: u64, fails_
 }
 
 /// The few deeds that still lead to the same failure.
-pub fn shrink(seed: u64, move deeds: Vec<Deed>, most: u64) -> Vec<Deed> needs { std.sys.Fs, std.sys.Clock } {
+pub fn shrink(seed: u64, move deeds: Vec<Deed>, most: u64) -> Vec<Deed> needs { std.sys.Fs, std.sys.Clock, quic.Native, opus.Native } {
     let kind = kind_of(live(seed, deeds))
     cut_down(move deeds, most) { less => kind_of(live(seed, less)) == kind }
 }

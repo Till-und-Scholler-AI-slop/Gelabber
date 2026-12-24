@@ -1,0 +1,123 @@
+namespace app.reports
+
+/// How many notices stand above the page at once.
+const SHOWN: u64 = 2
+
+/// Who the report is about, by name.
+fn called(c: app.base.Core, about: model.Report.About) -> (model.Report.Kind, str) {
+    match about {
+        .Server(id) => (.Server, match c.server_at(id) { .Some(s) => s.name.clone(), .None => "" })
+        .Message(id) => {
+            let author: Option<model.Id<model.User>> = .None
+            for h in c.histories.values_view() { if h.at(id) is .Some(m) { author = .Some(m.author) } }
+            (.Message, match author { .Some(u) => c.person(u), .None => c.t(lang.SOMEBODY) })
+        }
+        .Person { user, .. } => (.Person, c.person(user))
+    }
+}
+
+pub fn draw_layers(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
+    let .Some(f) = s.form else { return }
+    let phone = c.shape is .Phone
+    let (kind, name) = called(c, f.about)
+    let title = if f.flag { c.t(lang.reports.FLAG) } else { match kind { .Server => c.t(lang.reports.SERVER), .Message => c.t(lang.reports.MESSAGE), .Person => lang.reports.person(c.language, name) } }
+    kit.dialog(mut b, phone, title, Msg.Shut) { mut b =>
+        b.words(.Para, "dialog-text", if f.flag { c.t(lang.reports.FLAG_LEAD) } else { lang.reports.lead(c.language, kind, name) })
+        let on = b.on(.Submit, .Send)
+        b.enter(view.Node { kind: .Form, look: "form", label: title.clone(), on: [on] })
+        let of: Vec<kit.Choice> = []
+        let at: Option<u64> = .None
+        for i in 0..model.REPORT_REASONS.len() {
+            of.push(kit.Choice { label: c.t(lang.reports.reason(model.REPORT_REASONS[i])) })
+            if f.reason == .Some(model.REPORT_REASONS[i]) { at = .Some(i) }
+        }
+        kit.radios(mut b, kit.Radios { label: c.t(lang.reports.REASON), of: move of, at, error: if f.lacks { c.t(lang.reports.NO_REASON) } else { "" } }) { i => Msg.Reason(i) }
+        let error: Option<str> = match f.wrong {
+            .Some(.Bad { field: .Reason, why: .Empty }) => .Some(c.t(lang.reports.DETAILS_MISSING))
+            .Some(w) => .Some(lang.refusal(c.language, w))
+            .None => .None
+        }
+        kit.field(mut b, kit.Field { label: c.t(lang.reports.DETAILS), value: f.details.clone(), hint: c.t(lang.reports.DETAILS_HINT), error: move error, limit: model.REPORT_DETAILS_MOST, lines: true }, .Details { text: "" })
+        kit.dialog_end(mut b, phone, c.t(lang.CANCEL), Msg.Shut, kit.Button { label: c.t(lang.reports.REPORT), tone: .Main, flags: view.SENDS | (if f.busy { view.BUSY } else { 0 }) }, .Send)
+        b.leave()
+    }
+}
+
+/// Says that a report was looked at, until the person puts it away.
+pub fn draw_notice(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
+    for i in 0..std.num.min(s.notices.len(), SHOWN) {
+        let n: view model.Report.Notice = s.notices[i]
+        let text = lang.reports.handled(c.language, n.kind, n.name)
+        if i + 1 == SHOWN && s.notices.len() > SHOWN { text = "$text ${lang.reports.more(c.language, s.notices.len() - SHOWN)}" }
+        kit.notice(mut b, kit.Notice { text, icon: "flag", key: view.mix(n.id.n.to_u64(), 80) | 1 }) { mut b => kit.button(mut b, kit.Button { label: c.t(lang.reports.DISMISS), small: true }, .Dismiss(n.id)) }
+    }
+}
+
+pub fn draw_section(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
+    let .Some(f) = s.flags else { return }
+    if f.failed is .Some(no) {
+        kit.notice(mut b, kit.Notice { mood: .Danger, text: lang.refusal(c.language, no), inside: true, alert: true }) { mut b => kit.button(mut b, kit.Button { label: c.t(lang.TRY_AGAIN), small: true }, .Load) }
+        return
+    }
+    let .Some(all) = f.all else { return kit.skeleton(mut b, 4, true) }
+    if all.is_empty() {
+        b.el(.Col, "state") { mut b => kit.message(mut b, "flag", c.t(lang.reports.NO_FLAGS), c.t(lang.reports.NO_FLAGS_TEXT)) }
+        return
+    }
+    b.el(.Col, "flags-page") { mut b =>
+        if f.total > all.len().to_i64() { b.words(.Status, "field-hint", "${lang.reports.open(c.language, f.total)}. ${lang.reports.first(c.language, all.len())}") } else { b.words(.Status, "field-hint", lang.reports.open(c.language, f.total)) }
+        b.enter(view.Node { kind: .List, look: "flags", label: c.t(lang.reports.FLAGS) })
+        for x in all { flag(c, x, mut b) }
+        b.leave()
+    }
+}
+
+fn flag(c: app.base.Core, x: model.Report.Flag, mut b: view.Build<Msg>) {
+    let .Message { message: m, author, room, .. } = x.seen else { return }
+    let name = if c.people.contains(author.id) { c.person(author.id) } else { author.name.clone() }
+    let key = x.id.n.to_u64()
+    b.enter(view.Node { kind: .Item, look: "flag", key: view.mix(key, 1) | 1 })
+    b.el(.Row, "flag-head") { mut b =>
+        kit.avatar(mut b, name, author.id.n, 32)
+        b.el(.Col, "flag-lines") { mut b =>
+            b.words(.Para, "flag-name", name)
+            b.words(.Para, "field-hint", lang.reports.place(c.language, room, lang.Moment.at(m.made_ms, c.zone_min).full(c.language)))
+        }
+        kit.chip(mut b, c.t(lang.reports.reason(x.reason)))
+    }
+    if !m.text.is_empty() { b.words(.Para, "flag-text", m.text) }
+    for f in m.files {
+        b.el(.Row, "flag-file") { mut b =>
+            kit.icon(mut b, "file", 16)
+            b.words(.Para, "flag-name", f.name)
+        }
+    }
+    b.words(.Para, "field-hint", match x.by { .Some(u) => lang.reports.by(c.language, c.person(u)), .None => c.t(lang.reports.NO_NAME) })
+    if !x.details.is_empty() { b.words(.Para, "flag-details", x.details) }
+    b.el(.Row, "flag-end") { mut b =>
+        if x.exists {
+            kit.button(mut b, kit.Button { label: c.t(lang.reports.GO), small: true }, .Go { room: x.room, message: m.id })
+            if c.may(x.room, .Delete { yours: m.author == c.me }) {
+                let ask = view.mix(key, 81)
+                let open = b.opens(.Press, ask)
+                kit.button_on(mut b, kit.Button { label: "${c.t(lang.reports.DROP)} …", small: true }, [open])
+                kit.ask(mut b, ask, kit.Ask { title: c.t(lang.reports.DROP_ASK), text: c.t(lang.reports.DROP_TEXT), yes: c.t(lang.DELETE), danger: true }, .Drop(x.id))
+            }
+        } else { b.words(.Para, "field-hint", c.t(lang.reports.GONE)) }
+        kit.button(mut b, kit.Button { label: c.t(lang.reports.DONE), small: true, icon: "check" }, .Done(x.id))
+    }
+    b.leave()
+}
+
+pub fn looks() -> Vec<kit.Look> { [
+    kit.Look { name: "flags-page", is: kit.Style { w: .Fill, gap: 16 } }
+    kit.Look { name: "flags", is: kit.Style { w: .Fill, gap: 16 } }
+    kit.Look { name: "flag", is: kit.Style { w: .Fill, gap: 12, pad: kit.all(16), radius: .Lg, line: .Line } }
+    kit.Look { name: "flag-head", is: kit.Style { row: true, w: .Fill, gap: 12, align: .Center } }
+    kit.Look { name: "flag-lines", is: kit.Style { w: .Fill, gap: 2 } }
+    kit.Look { name: "flag-name", is: kit.Style { text: .Label, ink: .Text, cut: true } }
+    kit.Look { name: "flag-text", is: kit.Style { w: .Fill, pad: kit.sides(12, 8), radius: .Md, bg: .Field, text: .Body, ink: .Text, max_h: 240, scroll: true } }
+    kit.Look { name: "flag-file", is: kit.Style { row: true, w: .Fill, gap: 8, align: .Center, ink: .Muted } }
+    kit.Look { name: "flag-details", is: kit.Style { w: .Fill, text: .Body, ink: .Text } }
+    kit.Look { name: "flag-end", is: kit.Style { row: true, wrap: true, w: .Fill, gap: 8, align: .Center } }
+] }

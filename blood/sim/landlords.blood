@@ -85,6 +85,6 @@ fn rule(mut t: Town, mut e: edge.Edge, which: u64) -> str needs { Works } fails 
     }
 }
 
-fn put_board(mut e: edge.Edge, b: model.Board) needs { sql.Db } fails { sql.Error } { e.app.world.act<()>(.None) { mut w => w.put_board(b)? }? }
+fn put_board(mut e: edge.Edge, b: model.Board) needs { sql.Db, std.sys.Clock } fails { sql.Error } { e.app.world.act<()>(.None) { mut w => w.put_board(b)? }? }
 
 fn flipped(f: model.Flags, flag: model.Flag) -> model.Flags { f.changed(model.Flags.of([flag])) }

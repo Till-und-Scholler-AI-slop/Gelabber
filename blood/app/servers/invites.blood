@@ -42,7 +42,6 @@ fn InviteMsg.with_text(move m: InviteMsg, text: str) -> InviteMsg { match move m
 fn on_invite(mut s: State, move m: InviteMsg, mut c: app.base.Core) {
     match move m {
         .Give(id) => {
-            s.menu = false
             s.form = .Invite
             s.giving = Giving { server: .Some(id) }
             make(mut s, false, mut c)
@@ -66,7 +65,6 @@ fn on_invite(mut s: State, move m: InviteMsg, mut c: app.base.Core) {
         .Pasted { text } => s.into = Coming { typed: move text }
         .Check => check_pasted(mut s, mut c)
         .Follow { code } => {
-            s.menu = false
             s.form = .Join
             s.into = Coming { typed: move code }
             check_pasted(mut s, mut c)

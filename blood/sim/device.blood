@@ -3,7 +3,7 @@
 namespace sim
 
 /// What a device needs from the outside.
-pub bundle Air = { std.sys.Net, std.sys.Clock }
+pub bundle Air = { std.sys.Net, std.sys.Clock, quic.Native, opus.Native, media.host.Devices }
 
 priv struct Alarm { tag: str, at_ms: i64 }
 
@@ -58,18 +58,30 @@ pub linear struct Device {
     /// What must never happen on a line.
     faults: Vec<str>
     reloads: u64
+    /// The call it is in: none or one.
+    phones: Vec<Phone>
+    mail: Vec<Mail>
+    first_port: u64
+    /// How many calls it was in.
+    calls: u64
 }
 
 pub fn Device.new(owner: str, port: u16, token: str, b: app.base.Begin) -> Device {
     Device {
         owner: owner.clone(), port, app: app.shell.App.begin(b), begin: b.clone(), trail: [b.path.clone()], at: 0, token: token.clone(), line: .None, stands: false, errands: Vec.new_linear<Errand>(), alarms: [], inputs: []
         files: Map.new(), named: 0, tunnel: false, clip: "", said: [], refused: [], granted: [], open: Map.new(), came_ms: 0, went_ms: 0, up_ms: 0, faults: [], reloads: 0
+        phones: Vec.new_linear<Phone>(), mail: [], first_port: 0, calls: 0
     }
 }
 
-pub fn Device.close(move d: Device) needs { std.sys.Net } {
-    let Device { line, errands, .. } = move d
+pub fn Device.close(move d: Device) needs { Air } {
+    d.hang_up_call(false)
+    let Device { line, errands, phones, .. } = move d
     hang_up(move line)
+    phones.drain_with { move p =>
+        let Phone { client, .. } = move p
+        client.close()
+    }
     errands.drain_with { move e => end_errand(move e) }
 }
 
@@ -81,7 +93,8 @@ priv fn end_errand(move e: Errand) needs { std.sys.Net } {
 }
 
 /// The program starts anew, as after closing it or loading the page again.
-pub fn Device.restart(mut d: Device, now: i64) needs { std.sys.Net } {
+pub fn Device.restart(mut d: Device, now: i64) needs { Air } {
+    d.hang_up_call(false)
     hang_up(std.mem.replace(mut d.line, .None))
     d.take_errands().drain_with { move e => end_errand(move e) }
     d.stands = false
@@ -130,6 +143,7 @@ pub fn Device.step(mut d: Device, now: i64) -> bool needs { Air } {
         d.went_ms = d.up_ms
     }
     if d.stands { d.up_ms = now }
+    if d.hear_call(now) { busy = true }
     for a in std.mem.replace(mut d.alarms, []) {
         if a.at_ms <= now { d.inputs.push(.Timer { tag: a.tag.clone() }) } else { d.alarms.push(a.clone()) }
     }
@@ -147,6 +161,8 @@ pub fn Device.step(mut d: Device, now: i64) -> bool needs { Air } {
 pub fn Device.is_busy(d: Device) -> bool {
     let l = d.app.s.core.link
     if !d.inputs.is_empty() || d.errands.len() > 0 || !l.asked.is_empty() { return true }
+    let c = d.app.s.core.calls
+    if c.going is .Some(_) || c.here is .Some(h) && h.reach != .In { return true }
     !(l.phase is .Live | .SignedOut | .Outdated | .Off)
 }
 
@@ -228,7 +244,7 @@ priv fn Device.pump(mut d: Device) needs { std.sys.Net } {
     }
 }
 
-priv fn Device.carry_out(mut d: Device, now: i64) needs { Air } { for f in d.app.effects() { d.perform(now, f.clone()) } }
+fn Device.carry_out(mut d: Device, now: i64) needs { Air } { for f in d.app.effects() { d.perform(now, f.clone()) } }
 
 priv fn Device.perform(mut d: Device, now: i64, move f: app.base.Fx) needs { Air } {
     match move f {
@@ -280,6 +296,7 @@ priv fn Device.perform(mut d: Device, now: i64, move f: app.base.Fx) needs { Air
         .Copy { text } => d.clip = move text
         .Save { key, value } => d.keep(key, value)
         .Reload => d.restart(now)
+        .Call(order) => d.dial(order)
         // What only a real screen can do.
         _ => {}
     }
@@ -332,6 +349,8 @@ pub fn Device.calm(mut d: Device, now: i64) needs { Air } {
     d.app.input(now, .Timer { tag: "sim" })
     d.app.s.settings.edit = .None
     d.app.s.settings.shown = 0
+    d.app.s.calls.writes = .None
+    d.app.s.notify.inbox.tab = .Unread
     d.app.input(now, .Timer { tag: "sim" })
     d.carry_out(now)
     for _ in 0..12 {
@@ -375,6 +394,12 @@ pub fn Device.draw_line(mut d: Device, now: i64, upto: Option<model.Id<model.Mes
     d.app.s.core.line = upto
     d.app.input(now, .Timer { tag: "sim" })
     d.carry_out(now)
+}
+
+/// Whether the open conversation goes on after what the device has of it.
+fn Device.begins_early(d: Device) -> bool {
+    let .Some(room) = d.app.s.core.room else { return false }
+    if d.app.s.core.histories.get_view(room) is .Some(h) { h.newer } else { false }
 }
 
 pub fn Device.to_newest(mut d: Device, now: i64) needs { Air } {

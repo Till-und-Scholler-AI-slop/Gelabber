@@ -40,14 +40,20 @@ fn conversation(s: State, mut b: view.Build<Msg>) {
     b.el(.Row, "bar") { mut b =>
         if c.shape is .Phone { back(c, mut b) }
         if c.can_fold() { kit.button(mut b, kit.Button { label: c.t(if c.is_folded() { lang.shell.UNFOLD } else { lang.shell.FOLD }), tone: .Bare, icon: "sidebar", words: false, keys: c.key_name(app.base.Key { key: "s", alt: true, ..c.combo("", false) }) }, Msg.Fold) }
-        kit.icon(mut b, "text-room", 20)
+        kit.icon(mut b, if room.kind is .Voice { "voice-room" } else { "text-room" }, 20)
         b.words(.Heading, "bar-title", room.name)
         room_tools(s, mut b)
     }
     line(mut b)
     notices(s, mut b)
-    b.part({ move x => Msg.Notify(move x) }) { mut b => app.notify.draw_bar(c, mut b) }
-    b.part({ move x => Msg.Messages(move x) }) { mut b => app.messages.draw(s.messages, c, mut b) }
+    if room.kind is .Voice {
+        b.part({ move x => Msg.Calls(move x) }) { mut b => app.calls.draw_page(s.calls, c, room, mut b) }
+    } else {
+        b.el(.Col, "talk-frame") { mut b =>
+            b.part({ move x => Msg.Messages(move x) }) { mut b => app.messages.draw(s.messages, c, mut b) }
+            b.part({ move x => Msg.Notify(move x) }) { mut b => app.notify.draw_bar(c, mut b) }
+        }
+    }
 }
 
 /// What the operators wrote to this person.
@@ -66,6 +72,8 @@ fn official(s: State, mut b: view.Build<Msg>) {
 
 /// The buttons in the header of a conversation, from left to right. Each opens or closes a side pane.
 fn room_tools(s: State, mut b: view.Build<Msg>) {
+    b.part({ move x => Msg.Notify(move x) }) { mut b => app.notify.draw_inbox_button(s.core, mut b) }
+    if s.core.room is .Some(id) { b.part({ move x => Msg.Calls(move x) }) { mut b => app.calls.draw_tools(s.calls, s.core, id, mut b) } }
     b.part({ move x => Msg.Servers(move x) }) { mut b => app.servers.draw_people_button(s.core, mut b) }
 }
 
@@ -99,6 +107,7 @@ fn side_body(s: State, mut b: view.Build<Msg>) {
     line(mut b)
     match c.side ?? app.base.Side.Members {
         .Members => b.part({ move x => Msg.Servers(move x) }) { mut b => app.servers.draw_people(c, mut b) }
+        .Inbox => b.part({ move x => Msg.Notify(move x) }) { mut b => app.notify.draw_inbox(s.notify, c, mut b) }
         _ => b.el(.Col, "state") { mut b => kit.message(mut b, "info", c.t(lang.shell.MISSING), c.t(lang.shell.MISSING_TEXT)) }
     }
 }

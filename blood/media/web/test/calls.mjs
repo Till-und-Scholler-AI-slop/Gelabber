@@ -18,7 +18,7 @@ try {
   }
   // Where the sound service of a Mac hangs, WebKit has no H.264, because its graphics process waits
   // for that service. VP8 works without that process.
-  const codec = names.includes("webkit") ? "Vp8" : "H264";
+  const codec = names.includes("webkit") ? "Vp8" : undefined;
   await Promise.all(pages.map((page, i) => page.evaluate(async ([hears, voice, ws, codec]) => {
     const { Call } = await import("/calls.js");
     const { join } = await fetch("/join?room=1").then((r) => r.json());

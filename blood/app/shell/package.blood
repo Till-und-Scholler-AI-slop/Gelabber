@@ -5,12 +5,17 @@ Package {
     deps: [
         Dep { name: "model", caps: [.Clock] }
         Dep { name: "lang", caps: [.Clock] }
+        Dep { name: "notice", caps: [.Clock] }
         Dep { name: "view" }
         Dep { name: "kit", caps: [.Clock] }
         Dep { name: "app.base", caps: [.Clock] }
         Dep { name: "app.accounts", caps: [.Clock] }
         Dep { name: "app.servers", caps: [.Clock] }
         Dep { name: "app.messages", caps: [.Clock] }
+        Dep { name: "app.calls", caps: [.Clock] }
+        Dep { name: "app.roles", caps: [.Clock] }
+        Dep { name: "app.moderation", caps: [.Clock] }
+        Dep { name: "app.reports", caps: [.Clock] }
         Dep { name: "app.notify", caps: [.Clock] }
         Dep { name: "app.parts", caps: [.Clock] }
         Dep { name: "app.desktop", caps: [.Clock] }

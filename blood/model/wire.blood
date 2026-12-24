@@ -46,6 +46,12 @@ pub enum Command {
     Server(Server.Command)
     Invite(Invite.Command)
     Message(Message.Command)
+    Call(Call.Command)
+    Role(Role.Command)
+    Member(Member.Command)
+    Safety(Safety.Command)
+    Report(Report.Command)
+    Audit(Audit.Command)
     Notify(Notify.Command)
     Search(Search.Command)
     Contact(Contact.Command)
@@ -61,6 +67,12 @@ pub enum Reply {
     Server(Server.Reply)
     Invite(Invite.Reply)
     Message(Message.Reply)
+    Call(Call.Reply)
+    Role(Role.Reply)
+    Member(Member.Reply)
+    Safety(Safety.Reply)
+    Report(Report.Reply)
+    Audit(Audit.Reply)
     Notify(Notify.Reply)
     Search(Search.Reply)
     Contact(Contact.Reply)
@@ -74,6 +86,8 @@ pub enum Event {
     Account(Account.Event)
     Server(Server.Event)
     Message(Message.Event)
+    Call(Call.Event)
+    Report(Report.Event)
     Notify(Notify.Event)
     Contact(Contact.Event)
     Operator(Operator.Event)
@@ -88,6 +102,7 @@ pub struct Start {
     public: str = ""
     accounts: Account.Start
     servers: Server.Start
+    calls: Call.Start = Call.Start {}
     notify: Notify.Start = Notify.Start {}
     contact: Contact.Start = Contact.Start {}
     look: Look.Doc = Look.Doc {}
@@ -104,6 +119,8 @@ pub enum Refusal {
     /// It does not exist, or this person may not know that it does.
     Missing
     Forbidden
+    /// With what the moderator wrote for them, or nothing.
+    Banned { reason: str }
     /// They see it, but may not do this.
     Denied(Denial)
     TooOften { wait_ms: u64 }
@@ -129,12 +146,20 @@ pub enum Field {
     Key
     Code
     Emoji
+    Colour
+    Icon
+    Roles
+    People
+    Line
+    Word
+    Pronouns
+    Choice
     Alt
     Hours
     Uses
-    Roles
     Reason
     End
+    Limit
     Setting(Setting)
     Theme
 }

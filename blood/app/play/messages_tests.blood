@@ -98,7 +98,7 @@ test "the menu of somebody else's message has nothing that is not allowed" {
     let p = Play.start(move s.fake, begin_wide())
     p.context("Ich bin dabei")
     let menu = p.app.screen.root.at(p.app.screen.root.find(.Menu, "Aktionen zur Nachricht"))
-    assert menu is .Some(m) && m.words() == "Text kopierenAb hier als ungelesen markieren"
+    assert menu is .Some(m) && m.words() == "Text kopierenAb hier als ungelesen markierenAn Moderation melden …Melden …"
     p.press("Text kopieren")
     assert p.fake.done.contains(app.base.Fx.Copy { text: "Ich bin dabei, wenn wir vor zehn losfahren." })
 
@@ -216,9 +216,8 @@ test "whoever may not write reads why, and nothing offers to send, edit or invit
     s.fake.me = .Some(s.mira)
     s.fake.boards[0].base = model.Flags.of([.ViewChannels, .ReadHistory])
     let p = Play.start(move s.fake, begin_wide())
-    let no: model.Refusal = .Denied(.Lacks(.SendMessages))
-    assert p.says(lang.refusal(.German, no))
-    assert p.app.screen.root.at(p.app.screen.root.find(.FilePick, "Datei anhängen")) is .Some(n) && n.has(view.DISABLED)
+    assert p.says(lang.moderation.held(.German, .Lacks(.SendMessages), ""))
+    assert !p.has(COMPOSER) && !p.has("Datei anhängen")
     assert p.app.screen.root.find(.Button, "Bearbeiten") == 0
     p.press("Servermenü")
     assert p.app.screen.root.find(.Button, "Leute einladen") == 0 && p.app.screen.root.find(.Button, "Kanal erstellen") == 0
