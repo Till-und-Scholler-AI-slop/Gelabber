@@ -290,7 +290,7 @@ test "APP-068 MSG-151 unread channels out of sight are announced at that end of 
     says(mut p, photos, mira, "Rafi?", .Some(model.Message.Calls { people: [rafi] }))
     let all: Vec<str> = []
     edges(p.app.screen.root, mut all)
-    for x in ["up 1 Neue Nachrichten", "down 1 Neue Nachrichten", "up 2 Erwähnungen", "down 2 Erwähnungen"] { assert all.contains(x) }
+    for x in ["up 1 Neue Nachrichten", "down 1 Neue Nachrichten", "up 2 Neue Erwähnungen", "down 2 Neue Erwähnungen"] { assert all.contains(x) }
 }
 
 /// What the quick switcher lists for `typed`.

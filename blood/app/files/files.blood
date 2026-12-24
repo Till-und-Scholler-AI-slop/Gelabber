@@ -588,7 +588,7 @@ fn uploaded(mut s: State, file: str, status: i64, body: str, mut c: app.base.Cor
         c.fx.push(.After { tag: "$AGAIN$file", ms: 1000 * a.tries.to_i64() })
         return
     }
-    let why: Option<str> = if made.is_some() { .None } else if status == 0 && c.lost.is_some() { .Some(c.why_lost()) } else {
+    let why: Option<str> = if made.is_some() { .None } else if status == 0 && c.is_lost() { .Some(c.why_lost()) } else {
         let r = (try std.json.decode<model.Refusal>(body)).ok()
         .Some(match r { .Some(x) => lang.refusal(c.language, x), .None => c.t(lang.files.UPLOAD_BROKE) })
     }
