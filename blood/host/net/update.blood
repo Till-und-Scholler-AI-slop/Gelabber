@@ -6,7 +6,7 @@ const MANIFEST_MOST: u64 = 1024 * 1024
 const PART: u64 = 4 * 1024 * 1024
 
 fn newest(url: str, platform: str) -> News needs { http.Client } {
-    match get(url, .None, MANIFEST_MOST) {
+    match loaded(url, .None, MANIFEST_MOST) {
         .Ok(a) => {
             if a.status != 200 { return no(.Refused, "$url: ${a.status}") }
             let .Some(o) = host.system.Offer.read(std.text.from_utf8_lossy(a.body.view_of()), platform) else { return no(.Unreadable, url) }
@@ -18,7 +18,7 @@ fn newest(url: str, platform: str) -> News needs { http.Client } {
 
 fn no(why: app.base.NoUpdate, detail: str) -> News { .NoUpdate { why, detail: detail.clone() } }
 
-fn get(url: str, range: Option<(u64, u64)>, most: u64) -> Result<http.ClientResponse, http.ClientError> needs { http.Client } {
+fn loaded(url: str, range: Option<(u64, u64)>, most: u64) -> Result<http.ClientResponse, http.ClientError> needs { http.Client } {
     let r = http.ClientRequest.new(.Get, url).with_timeout(PATIENCE).with_max_response_bytes(most)
     if range is .Some((from, to)) {
         let part = try r.with_header("Range", "bytes=$from-$to")
@@ -43,7 +43,7 @@ fn installer(o: host.system.Offer, folder: str, key: str, news: std.sync.Channel
     let said: i64 = -1
     while true {
         let from = data.len()
-        let a = match get(p.url, .Some((from, from + PART - 1)), host.system.INSTALLER_MOST) {
+        let a = match loaded(p.url, .Some((from, from + PART - 1)), host.system.INSTALLER_MOST) {
             .Ok(a) => a
             .Err(why) => return no(if why is .Response { kind, .. } && kind is .BodyTooLarge { .. } { .TooLarge } else { .Offline }, "${p.url}: ${why.describe()}")
         }

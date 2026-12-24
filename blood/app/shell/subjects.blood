@@ -7,6 +7,7 @@ pub struct State {
     accounts: app.accounts.State = app.accounts.State {}
     servers: app.servers.State = app.servers.State {}
     messages: app.messages.State = app.messages.State {}
+    calls: app.calls.State = app.calls.State {}
     roles: app.roles.State = app.roles.State {}
     moderation: app.moderation.State = app.moderation.State {}
     reports: app.reports.State = app.reports.State {}
@@ -27,6 +28,7 @@ pub enum Msg {
     Accounts(app.accounts.Msg)
     Servers(app.servers.Msg)
     Messages(app.messages.Msg)
+    Calls(app.calls.Msg)
     Roles(app.roles.Msg)
     Moderation(app.moderation.Msg)
     Reports(app.reports.Msg)
@@ -87,6 +89,7 @@ impl view.Typed for Msg {
             .Parts(x) => .Parts(view.Typed.with_text(move x, text))
             .Desktop(x) => .Desktop(view.Typed.with_text(move x, text))
             .Settings(x) => .Settings(view.Typed.with_text(move x, text))
+            .Calls(x) => .Calls(view.Typed.with_text(move x, text))
             .Contact(x) => .Contact(view.Typed.with_text(move x, text))
             .Operator(x) => .Operator(view.Typed.with_text(move x, text))
             .Find { .. } => .Find { text: text.clone() }
@@ -103,8 +106,10 @@ pub fn update(mut s: State, move m: Msg) {
     s.core.guard = !(draft(s) is .None)
     match move m {
         .Accounts(x) => app.accounts.update(mut s.accounts, move x, mut s.core)
+        .Servers(.Call(x)) => app.calls.update(mut s.calls, x.clone(), mut s.core)
         .Servers(x) => app.servers.update(mut s.servers, move x, mut s.core)
         .Messages(x) => app.messages.update(mut s.messages, move x, mut s.core)
+        .Calls(x) => app.calls.update(mut s.calls, move x, mut s.core)
         .Roles(x) => app.roles.update(mut s.roles, move x, mut s.core)
         .Moderation(x) => app.moderation.update(mut s.moderation, move x, mut s.core)
         .Reports(x) => app.reports.update(mut s.reports, move x, mut s.core)
@@ -162,6 +167,7 @@ pub fn hear(mut s: State) {
             app.accounts.hear(mut s.accounts, n, mut s.core)
             app.servers.hear(mut s.servers, n, mut s.core)
             app.messages.hear(mut s.messages, n, mut s.core)
+            app.calls.hear(mut s.calls, n, mut s.core)
             app.notify.hear(mut s.notify, n, mut s.core)
             app.desktop.hear(mut s.desktop, n, mut s.core)
             app.roles.hear(mut s.roles, n, mut s.core)
@@ -197,6 +203,7 @@ struct Found { of: By, it: app.base.Section }
 @derive(Copy, Eq, Show)
 enum By {
     Settings
+    Calls
     Notify
     Roles
     Moderation
@@ -210,6 +217,7 @@ enum By {
 fn sections(s: State, of: app.base.Area) -> Vec<Found> {
     let out: Vec<Found> = []
     for x in app.settings.sections(s.core, of) { out.push(Found { of: .Settings, it: x.clone() }) }
+    for x in app.calls.sections(s.core, of) { out.push(Found { of: .Calls, it: x.clone() }) }
     for x in app.notify.sections(s.core, of) { out.push(Found { of: .Notify, it: x.clone() }) }
     for x in app.roles.sections(s.core, of) { out.push(Found { of: .Roles, it: x.clone() }) }
     for x in app.moderation.sections(s.core, of) { out.push(Found { of: .Moderation, it: x.clone() }) }
@@ -224,6 +232,7 @@ fn sections(s: State, of: app.base.Area) -> Vec<Found> {
 fn draw_section(s: State, by: By, of: app.base.Area, key: str, mut b: view.Build<Msg>) {
     match by {
         .Settings => b.part({ move x => Msg.Settings(move x) }) { mut b => app.settings.draw_section(s.settings, s.core, key, mut b) }
+        .Calls => b.part({ move x => Msg.Calls(move x) }) { mut b => app.calls.draw_section(s.calls, s.core, mut b) }
         .Notify => b.part({ move x => Msg.Notify(move x) }) { mut b => app.notify.draw_section(s.notify, s.core, key, mut b) }
         .Roles => b.part({ move x => Msg.Roles(move x) }) { mut b => app.roles.draw_section(s.roles, s.core, key, mut b) }
         .Moderation => b.part({ move x => Msg.Moderation(move x) }) { mut b => app.moderation.draw_section(s.moderation, s.core, key, mut b) }
@@ -249,6 +258,7 @@ fn draft(s: State) -> app.base.Draft {
 /// The shortcuts that work now. Of two with the same key the first one counts.
 pub fn shortcuts(s: State) -> Vec<app.base.Short<Msg>> {
     let out = own_shortcuts(s)
+    for x in app.calls.shortcuts(s.calls, s.core) { out.push(app.base.Short<Msg> { key: x.key.clone(), what: x.what.clone(), msg: .Calls(x.msg.clone()) }) }
     for x in app.settings.shortcuts(s.settings, s.core) { out.push(app.base.Short<Msg> { key: x.key.clone(), what: x.what.clone(), msg: .Settings(x.msg.clone()), anywhere: x.anywhere }) }
     for x in app.notify.shortcuts(s.notify, s.core) { out.push(app.base.Short<Msg> { key: x.key.clone(), what: x.what.clone(), msg: .Notify(x.msg.clone()), anywhere: x.anywhere }) }
     for x in app.parts.shortcuts(s.parts, s.core) { out.push(app.base.Short<Msg> { key: x.key.clone(), what: x.what.clone(), msg: .Parts(x.msg.clone()), anywhere: x.anywhere }) }
@@ -261,6 +271,7 @@ fn draw_layers(s: State, mut b: view.Build<Msg>) {
     b.part({ move x => Msg.Accounts(move x) }) { mut b => app.accounts.draw_layers(s.accounts, s.core, mut b) }
     b.part({ move x => Msg.Servers(move x) }) { mut b => app.servers.draw_layers(s.servers, s.core, mut b) }
     b.part({ move x => Msg.Messages(move x) }) { mut b => app.messages.draw_layers(s.messages, s.core, mut b) }
+    b.part({ move x => Msg.Calls(move x) }) { mut b => app.calls.draw_layers(s.calls, s.core, mut b) }
     b.part({ move x => Msg.Notify(move x) }) { mut b => app.notify.draw_layers(s.notify, s.core, mut b) }
     b.part({ move x => Msg.Desktop(move x) }) { mut b => app.desktop.draw_layers(s.desktop, s.core, mut b) }
     b.part({ move x => Msg.Roles(move x) }) { mut b => app.roles.draw_layers(s.roles, s.core, mut b) }
@@ -276,6 +287,7 @@ pub fn looks() -> Vec<kit.Look> {
     for l in app.accounts.looks() { out.push(l.clone()) }
     for l in app.servers.looks() { out.push(l.clone()) }
     for l in app.messages.looks() { out.push(l.clone()) }
+    for l in app.calls.looks() { out.push(l.clone()) }
     for l in app.roles.looks() { out.push(l.clone()) }
     for l in app.moderation.looks() { out.push(l.clone()) }
     for l in app.reports.looks() { out.push(l.clone()) }

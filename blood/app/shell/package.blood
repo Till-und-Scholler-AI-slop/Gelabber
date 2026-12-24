@@ -12,6 +12,7 @@ Package {
         Dep { name: "app.accounts", caps: [.Clock] }
         Dep { name: "app.servers", caps: [.Clock] }
         Dep { name: "app.messages", caps: [.Clock] }
+        Dep { name: "app.calls", caps: [.Clock] }
         Dep { name: "app.roles", caps: [.Clock] }
         Dep { name: "app.moderation", caps: [.Clock] }
         Dep { name: "app.reports", caps: [.Clock] }

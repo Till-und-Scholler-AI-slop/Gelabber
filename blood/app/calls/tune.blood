@@ -1,0 +1,303 @@
+/// What the person sets for their calls: on the page "Audio", in the small panes at the bar, and at
+/// single people.
+namespace app.calls
+
+const DEVICES: str = "call-devices"
+/// While the person may look at them, the devices are read this often.
+const DEVICES_EVERY_MS: i64 = 3_000
+const LEVEL: str = "call-level"
+/// A look at the level ends by itself, so that no microphone stays open behind a closed pane.
+const LEVEL_MS: i64 = 30_000
+/// The microphone gives nothing below this many dB, and that for so long.
+const NOTHING_DB: i32 = -80
+const NOTHING_MS: i64 = 8_000
+
+/// Which group says "Gespeichert".
+const INPUT: str = "call-input"
+const OUTPUT: str = "call-output"
+const FILTERS: str = "call-filters"
+const CUES: str = "call-cues"
+const LINE: str = "call-line"
+const NAMES: str = "call-names"
+
+/// What a slider changes.
+@derive(Eq, Show)
+pub enum Knob {
+    Microphone, Voices, Lives, Release, Gate, Cues
+    /// How loud one person is, for us alone, and how loud their Live.
+    Person(model.Id<model.User>)
+    Live(model.Id<model.User>)
+}
+
+/// What a switch turns.
+@derive(Copy, Eq, Show)
+pub enum Toggle {
+    Echo, EvenOut, SystemFilter, LivesOff, Duck, DuckForMe, Spatial, Economy
+    Cues, Presence, Controls, Others, LiveCues, Viewers, Keys
+    /// The list of channels names everybody, however many there are.
+    Names
+}
+
+@derive(Eq, Show)
+pub enum Change {
+    /// A slider moves, and is let go.
+    Slide { knob: Knob, at: str }
+    Rest(Knob)
+    Turn(Toggle)
+    ByKey(bool)
+    Filter(model.Voice.Filter)
+    Gate(u64)
+    Duck(u64)
+    Device { kind: app.base.CallKind, key: str }
+    /// The browser names the devices only once it was allowed the microphone.
+    Names
+    RetryFilter
+    Hear(model.Voice.Cue)
+    /// Looks at the level for a while.
+    Level { on: bool }
+    /// The same in a dialog, where nobody else hears us and we can record ourselves.
+    Test { on: bool }
+    Record { on: bool }
+    Replay { clean: bool }
+    ForgetTape
+    /// Mutes somebody for us alone, or gives them back.
+    Hush(model.Id<model.User>)
+    /// Everything about somebody as it was before.
+    Plain(model.Id<model.User>)
+    Defaults
+}
+
+fn on_change(mut s: State, m: Change, mut c: app.base.Core) {
+    match m {
+        .Slide { knob, at } => {
+            let read: Option<i64> = try std.num.parse_i64(at)
+            let .Some(n) = read else { return }
+            slide(knob, std.num.clamp(n, -1_000, 1_000).to_i32(), mut c)
+            push(false, mut c)
+        }
+        .Rest(knob) => {
+            store(mut c)
+            c.done(match knob { .Microphone | .Release | .Gate => INPUT, .Voices | .Lives => OUTPUT, .Cues => CUES, .Person(_) | .Live(_) => "" })
+        }
+        .Turn(t) => turn(t, mut c)
+        .ByKey(on) => {
+            c.calls.setup.settings.by_key = on
+            c.calls.talks = false
+            keep_input(mut c)
+        }
+        .Filter(f) => {
+            c.calls.setup.settings.filter = f
+            // A recording through another filter compares nothing any more.
+            if s.testing { c.fx.push(.Call(.ForgetTape)) }
+            store(mut c)
+            push(false, mut c)
+            c.done(FILTERS)
+        }
+        .Gate(i) => {
+            c.calls.setup.settings.gate = match i { 0 => .Automatic, 1 => .Above(GATE_FIRST), _ => .Always }
+            keep_input(mut c)
+        }
+        .Duck(i) => {
+            c.calls.setup.settings.duck_db = DUCKS[std.num.min(i, 2)]
+            store(mut c)
+            push(false, mut c)
+            c.done(OUTPUT)
+        }
+        .Device { kind, key } => {
+            if kind is .Speaker { c.calls.setup.speaker = key.clone() } else { c.calls.setup.microphone = key.clone() }
+            store(mut c)
+            push(false, mut c)
+            c.done(if kind is .Speaker { OUTPUT } else { INPUT })
+        }
+        .Names => c.fx.push(.Call(.Devices { ask: true }))
+        .RetryFilter => c.fx.push(.Call(.RetryFilter))
+        .Hear(cue) => c.ring_anyway(cue)
+        .Level { on } => {
+            level_on(on, mut s, mut c)
+            if on { c.fx.push(.After { tag: LEVEL.clone(), ms: LEVEL_MS }) }
+        }
+        .Test { on } => {
+            s.testing = on
+            c.calls.tested = on
+            level_on(on, mut s, mut c)
+            set(mut c)
+        }
+        .Record { on } => c.fx.push(.Call(.Record { on }))
+        .Replay { clean } => c.fx.push(.Call(.Replay { clean }))
+        .ForgetTape => c.fx.push(.Call(.ForgetTape))
+        .Hush(user) => {
+            let v = volume(c.calls.setup.voices, user)
+            put(mut c.calls.setup.voices, app.base.CallVolume { off: !v.off, ..v })
+            store(mut c)
+            push(false, mut c)
+        }
+        .Plain(user) => {
+            put(mut c.calls.setup.voices, app.base.CallVolume { user })
+            put(mut c.calls.setup.lives, app.base.CallVolume { user })
+            store(mut c)
+            push(false, mut c)
+        }
+        .Defaults => {
+            let old = c.calls.setup.settings
+            c.calls.setup.settings = model.Voice.Settings { by_key: old.by_key, release_ms: old.release_ms }
+            c.calls.setup.lives_off = false
+            c.calls.sounds = app.base.CallSounds {}
+            store(mut c)
+            push(false, mut c)
+            c.say(c.t(lang.sound.RESET_DONE))
+        }
+    }
+}
+
+const GATE_FIRST: i32 = -50
+/// Light, medium and strong, in dB.
+const DUCKS: [u32; 3] = [6, 12, 18]
+
+fn turn(t: Toggle, mut c: app.base.Core) {
+    let sounds = false
+    match t {
+        .Echo => c.calls.setup.settings.echo = !c.calls.setup.settings.echo
+        .EvenOut => c.calls.setup.settings.even_out = !c.calls.setup.settings.even_out
+        .SystemFilter => c.calls.setup.settings.system_filter = !c.calls.setup.settings.system_filter
+        .LivesOff => c.calls.setup.lives_off = !c.calls.setup.lives_off
+        .Duck => c.calls.setup.settings.duck_db = if c.calls.setup.settings.duck_db == 0 { DUCKS[1] } else { 0 }
+        .DuckForMe => c.calls.setup.settings.duck_for_me = !c.calls.setup.settings.duck_for_me
+        .Spatial => c.calls.setup.settings.spatial = !c.calls.setup.settings.spatial
+        .Economy => c.calls.setup.settings.economy = !c.calls.setup.settings.economy
+        .Names => {
+            c.choose(NAMES, !c.chose(NAMES, false))
+            c.done(NAMES)
+            return
+        }
+        _ => sounds = true
+    }
+    if sounds {
+        match t {
+            .Cues => c.calls.sounds.on = !c.calls.sounds.on
+            .Presence => c.calls.sounds.presence = !c.calls.sounds.presence
+            .Controls => c.calls.sounds.controls = !c.calls.sounds.controls
+            .Others => c.calls.sounds.others = !c.calls.sounds.others
+            .LiveCues => c.calls.sounds.lives = !c.calls.sounds.lives
+            .Viewers => c.calls.sounds.viewers = !c.calls.sounds.viewers
+            _ => c.calls.sounds.keys = !c.calls.sounds.keys
+        }
+        store(mut c)
+        c.done(CUES)
+        return
+    }
+    store(mut c)
+    push(false, mut c)
+    c.done(match t { .Echo | .EvenOut | .SystemFilter => FILTERS, .Economy => LINE, _ => OUTPUT })
+}
+
+fn slide(knob: Knob, at: i32, mut c: app.base.Core) {
+    let up = std.num.max(at, 0).to_u32()
+    match knob {
+        .Microphone => c.calls.setup.settings.microphone = up
+        .Voices => c.calls.setup.settings.voices = percent_at(at)
+        .Lives => c.calls.setup.settings.lives = percent_at(at)
+        .Release => c.calls.setup.settings.release_ms = up
+        .Gate => c.calls.setup.settings.gate = .Above(at)
+        .Cues => c.calls.sounds.percent = std.num.min(up, 100)
+        .Person(user) => {
+            // Who moves the slider wants to hear them.
+            put(mut c.calls.setup.voices, app.base.CallVolume { user, percent: percent_at(at) })
+        }
+        .Live(user) => put(mut c.calls.setup.lives, app.base.CallVolume { user, percent: std.num.min(up, LIVE_MOST) })
+    }
+}
+
+/// One Live alone is not made louder than this.
+const LIVE_MOST: u32 = 200
+
+/// The left half of a volume slider goes to 100 %, the right half from there to 400 %.
+pub fn percent_at(at: i32) -> u32 {
+    let x = std.num.clamp(at, 0, 200)
+    (if x <= 100 { x } else { 100 + (x - 100) * 3 }).to_u32()
+}
+
+pub fn place_of(percent: u32) -> i32 {
+    let p = std.num.min(percent, model.VOICE_LOUDEST).to_i32()
+    if p <= 100 { p } else { 100 + (p - 100) / 3 }
+}
+
+/// What is set for somebody, or the ordinary volume.
+pub fn volume(of: Vec<app.base.CallVolume>, user: model.Id<model.User>) -> app.base.CallVolume {
+    for v in of { if v.user == user { return v.clone() } }
+    app.base.CallVolume { user }
+}
+
+fn put(mut of: Vec<app.base.CallVolume>, move v: app.base.CallVolume) {
+    of.retain { x => x.user != v.user }
+    if v.off || v.percent != 100 { of.push(move v) }
+}
+
+fn keep_input(mut c: app.base.Core) {
+    store(mut c)
+    push(false, mut c)
+    set(mut c)
+    c.done(INPUT)
+}
+
+/// Opens the microphone for a look at its level, or lets go of it.
+fn level_on(on: bool, mut s: State, mut c: app.base.Core) {
+    if on == c.calls.trial.is_some() { return }
+    c.calls.trial = if on { .Some(app.base.CallGauge {}) } else { .None }
+    s.heard_ms = c.now_ms
+    c.fx.push(.Call(.Test { on, setup: c.calls.setup.sent() }))
+}
+
+/// Nothing at all came from the microphone that is looked at.
+fn is_dead(s: State, c: app.base.Core) -> bool { c.calls.trial.is_some() && c.now_ms >= s.heard_ms + NOTHING_MS }
+
+/// Tells the host what is set now.
+fn push(reopen: bool, mut c: app.base.Core) {
+    c.calls.setup.settings = c.calls.setup.settings.tidy()
+    c.fx.push(.Call(.Tune { setup: c.calls.setup.sent(), reopen }))
+}
+
+/// What stays on the device, for whoever is signed in there.
+@derive(std.Json)
+struct Stored { settings: model.Voice.Settings, microphone: str = "", speaker: str = "", lives_off: bool = false, sounds: app.base.CallSounds = app.base.CallSounds {} }
+
+/// How loud the others are, for one account.
+@derive(std.Json)
+struct Volumes { voices: Vec<app.base.CallVolume> = [], lives: Vec<app.base.CallVolume> = [] }
+
+fn store(mut c: app.base.Core) {
+    c.calls.setup.settings = c.calls.setup.settings.tidy()
+    let x = c.calls.setup.clone()
+    c.save("call-settings", std.json.encode(Stored { settings: x.settings, microphone: x.microphone.clone(), speaker: x.speaker.clone(), lives_off: x.lives_off, sounds: c.calls.sounds }))
+    c.save("call-volumes.${c.me.n}", std.json.encode(Volumes { voices: x.voices.clone(), lives: x.lives.clone() }))
+}
+
+fn remember(mut c: app.base.Core) {
+    c.calls.muted = c.kept("muted") == .Some("yes")
+    c.calls.deafened = c.kept("deafened") == .Some("yes")
+    if c.kept("call-settings") is .Some(text) && (try std.json.decode<Stored>(text)) is .Ok(x) {
+        c.calls.setup.settings = x.settings.tidy()
+        c.calls.setup.microphone = x.microphone.clone()
+        c.calls.setup.speaker = x.speaker.clone()
+        c.calls.setup.lives_off = x.lives_off
+        c.calls.sounds = x.sounds
+    }
+    if c.kept("call-volumes.${c.me.n}") is .Some(text) && (try std.json.decode<Volumes>(text)) is .Ok(x) {
+        c.calls.setup.voices = x.voices.clone()
+        c.calls.setup.lives = x.lives.clone()
+    }
+}
+
+/// Whether the person can see something that lists the devices.
+fn shows_devices(s: State, c: app.base.Core) -> bool {
+    if !(c.session is .In) { return false }
+    if s.testing || c.calls.here.is_some() { return true }
+    if c.place is .Settings { section, .. } { return section == AUDIO }
+    c.room is .Some(id) && c.room_at(id) is .Some(r) && r.kind is .Voice
+}
+
+fn read_devices(mut s: State, mut c: app.base.Core) {
+    if s.reading || !shows_devices(s, c) { return }
+    s.reading = true
+    c.fx.push(.Call(.Devices { ask: false }))
+    c.fx.push(.After { tag: DEVICES.clone(), ms: DEVICES_EVERY_MS })
+}

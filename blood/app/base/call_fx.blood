@@ -1,0 +1,247 @@
+/// What goes between the client and the call engine of its host. The engine, its connections and its
+/// devices belong to the host; the client says what the person wants and hears what happened.
+namespace app.base
+
+/// What the person set on this device, for the call and for a test of the microphone.
+@derive(Eq, Show, std.Json)
+pub struct CallSetup {
+    settings: model.Voice.Settings = model.Voice.Settings {}
+    /// `CallDevice.key`, empty for the one the system prefers.
+    microphone: str = ""
+    speaker: str = ""
+    /// How loud single people are. Whoever is missing is at 100.
+    voices: Vec<CallVolume> = []
+    lives: Vec<CallVolume> = []
+    /// No Live is heard at all.
+    lives_off: bool = false
+}
+
+/// `off` is silent and keeps the volume for later.
+@derive(Eq, Show, std.Json)
+pub struct CallVolume { user: model.Id<model.User>, percent: u32 = 100, off: bool = false }
+
+/// For the host, which knows only volumes: what is off is at 0.
+pub fn CallSetup.sent(s: CallSetup) -> CallSetup {
+    let out = s.clone()
+    for v in mut out.voices { if v.off { v.percent = 0 } }
+    if s.lives_off { out.settings.lives = 0 }
+    out
+}
+
+/// Something the host should do with its call. There is at most one, and without one the host skips
+/// what is about it.
+@derive(Eq, Show, std.Json)
+pub enum CallOrder {
+    /// Opens the devices and joins, after ending the call before.
+    Join { join: model.Call.Join, muted: bool, deafened: bool, setup: CallSetup }
+    /// Goes on in another seat, after `CallTold.NeedsTicket`. Devices, camera and Live stay as they are.
+    Renew { join: model.Call.Join }
+    /// A sound of the program that began just before is still played to its end.
+    Leave
+    Set { muted: bool, deafened: bool }
+    /// Settings, devices or volumes are others now. The same devices again are opened anew, and a new
+    /// one that does not open leaves the old one in place.
+    Tune { setup: CallSetup, reopen: bool }
+    /// The key of push-to-talk.
+    Talk { down: bool }
+    /// Plays a sound of the program and cuts the one before. It is heard without a call, too.
+    Chime { cue: model.Voice.Cue, percent: u32 }
+    /// Loads the noise filter again, or tries the one again that was too slow.
+    RetryFilter
+    /// The browser lets the sound start now, because somebody pressed something.
+    StartSound
+    /// Tells `Devices` as they are now. `ask`: the browser may ask for the microphone, to learn the names.
+    Devices { ask: bool }
+    /// Opens the microphone without a call, or watches that of the call, and tells `Gauge`.
+    Test { on: bool, setup: CallSetup }
+    /// The recording of a test.
+    Record { on: bool }
+    Replay { clean: bool }
+    ForgetTape
+    /// Opens the camera, or changes the one that is open; `.None` closes it. Without `air` only we see it.
+    /// The host answers with `CallTold.Camera`. This works without a call, too.
+    Camera { want: Option<CallCamera>, air: bool }
+    /// Goes live, or changes the Live that runs; `.None` ends it. With `pick` the person chooses first what
+    /// to show. The host answers with `CallTold.Live`.
+    Live { want: Option<CallLive>, pick: bool }
+    /// The Lives that play here. The others neither come over the network nor are heard.
+    Watch { seats: Vec<u16> }
+    /// Asks for a picture anew that does not come.
+    Reload { seat: u16, source: media.wire.Source }
+    /// How pictures are sent and shown, for this call and the next ones.
+    Look { settings: model.Picture.Settings }
+}
+
+/// What the camera should be like. What is `.None` is up to the host.
+@derive(Eq, Show, std.Json)
+pub struct CallCamera { device: str, lines: Option<u32> = .None, rate: Option<u32> = .None }
+
+@derive(Copy, Eq, Show, std.Json)
+pub struct CallLive { lines: Option<u32> = .None, rate: Option<u32> = .None, sound: bool = false }
+
+/// What the host tells of its call. After `Leave`, or a new `Join`, it tells nothing more of the
+/// old one.
+@derive(Eq, Show, std.Json)
+pub enum CallTold {
+    /// We are in, also after a broken connection. `seat` is our number among the seats of this call.
+    Joined { seat: u16 }
+    /// Somebody else came or changed.
+    Changed { person: media.wire.Person }
+    Gone { seat: u16 }
+    Speaks { seat: u16, on: bool }
+    Rights { rights: model.Call.Rights }
+    /// Another noise filter runs than before, or the one that was chosen cannot.
+    Cleaning { cleaning: CallCleaning }
+    /// The own pictures are coded in another way than before.
+    Coded { coded: CallCoded }
+    /// The connection broke. The engine tries to get it back.
+    Broken
+    /// Our seat is gone while the engine tries, so `CallOrder.Renew` has to bring another one. It is
+    /// said again until then.
+    NeedsTicket
+    /// We are in again after the program itself stood still, as on a phone that was put away.
+    Returned
+    Ended { why: model.Call.Why }
+    Trouble { what: CallPart, how: CallFault, why: str }
+    /// What was in trouble is fine again.
+    Works { what: CallPart }
+    /// The microphone is open and gives no sound at all, or does so again.
+    Unheard { on: bool }
+    /// The browser holds the sound back until somebody presses something.
+    Blocked { on: bool }
+    Devices { devices: CallDevices }
+    Gauge { gauge: CallGauge }
+    /// The own camera shows this now, `.None` when it is closed. `why` says what did not work: with a picture
+    /// the old one goes on.
+    Camera { shows: Option<CallShot>, why: Option<CallNo> }
+    Live { shows: Option<CallShot>, why: Option<CallNo> }
+    /// The cameras of this device, once it may name them.
+    Cameras { cameras: Vec<CallDevice> }
+    /// Pictures of somebody arrive, or none do any more.
+    Seen { seat: u16, source: media.wire.Source, on: bool }
+}
+
+/// What a camera or a shared screen of ours gives.
+@derive(Copy, Eq, Show, std.Json)
+pub struct CallShot {
+    width: u32
+    height: u32
+    /// Pictures per second, 0 while unknown.
+    rate: u32 = 0
+    sound: CallSound = .Off
+    /// The sound carries what the others say back to them.
+    echoes: bool = false
+}
+
+/// Whether a Live has sound, and if not, why.
+@derive(Copy, Eq, Show, std.Json)
+pub enum CallSound {
+    /// Nobody asked for it.
+    Off
+    On
+    /// The person or the system gave only the picture.
+    NotGiven
+    Ended
+}
+
+/// Why a camera or a Live is not as it was asked for.
+@derive(Copy, Eq, Show, std.Json)
+pub enum CallNo {
+    /// The person closed the choice. Nothing has changed.
+    Cancelled
+    NotFound
+    Blocked
+    /// Another program has it.
+    Busy
+    /// It cannot do this size or rate.
+    Quality
+    /// It does so now only with the next Live.
+    NextTime
+    /// It was unplugged, or ended from outside.
+    Gone
+    /// The effect behind the person was too slow, came too late, or broke.
+    EffectSlow, EffectLate, EffectBroken
+    Broken
+}
+
+/// What is plugged in.
+@derive(Eq, Show, std.Json)
+pub struct CallDevices {
+    list: Vec<CallDevice> = []
+    /// The browser tells no names before it was allowed the microphone.
+    named: bool = true
+    /// Somebody else, the browser or the phone, decides where the sound comes out.
+    speakers: bool = true
+}
+
+@derive(Eq, Show, std.Json)
+pub struct CallDevice { kind: CallKind, key: str, name: str, preferred: bool = false }
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum CallKind { Microphone, Speaker, Camera }
+
+/// The microphone a few times a second, in dB of full scale from -100 to 0.
+@derive(Copy, Eq, Show, std.Json)
+pub struct CallGauge {
+    raw: i32 = -100
+    /// As others hear it.
+    clean: i32 = -100
+    /// What the threshold of the gate is compared with.
+    before_gate: i32 = -100
+    open: bool = false
+    records: bool = false
+    taped_ms: i64 = 0
+    /// The recording, or a sound of the program, is playing.
+    plays: bool = false
+}
+
+/// Why a part of the call does not work.
+@derive(Copy, Eq, Show, std.Json)
+pub enum CallFault { Denied, Missing, Broken }
+
+/// How our camera and Live are coded.
+@derive(Copy, Eq, Show, std.Json)
+pub struct CallCoded {
+    /// `.None`: this device cannot code pictures at all.
+    codec: Option<media.wire.Codec> = .None
+    hardware: bool = false
+    /// Set while that is not the codec that was chosen.
+    declined: Option<CallDeclined> = .None
+    /// The hardware failed in this call, so the processor does its work.
+    hardware_failed: bool = false
+}
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum CallDeclined {
+    /// This device cannot code it.
+    NotHere
+    /// Somebody in the call cannot show it.
+    NotForAll
+}
+
+/// What cleans the microphone right now.
+@derive(Copy, Eq, Show, std.Json)
+pub struct CallCleaning {
+    /// `.None`: no filter.
+    runs: Option<CallFilter> = .None
+    /// Set while that is not what was chosen.
+    why: Option<CallWithout> = .None
+}
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum CallFilter { Standard, Strong }
+
+/// Why the filter that was chosen does not run.
+@derive(Copy, Eq, Show, std.Json)
+pub enum CallWithout { Loading, NotLoaded, Damaged, Slow }
+
+/// The part of a call that does not work, while the rest goes on.
+@derive(Copy, Eq, Show, std.Json)
+pub enum CallPart {
+    Microphone
+    /// The loudspeaker, and with it the microphone.
+    Sound
+    Pictures
+    /// The engine itself did not start.
+    Engine
+}

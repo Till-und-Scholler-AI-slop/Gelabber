@@ -29,6 +29,21 @@ pub fn open(ticket: [u8], now: f64) -> u64 {
     }
 }
 
+/// An engine without a call, or 0.
+@export("call_alone")
+pub fn alone(now: f64) -> u64 {
+    provide { opus.Native } {
+        let .Ok(b) = (try media.web.Bridge.alone(now.to_i64())) else { return 0 }
+        match move std.hot.try_box_new<media.web.Bridge>(move b) {
+            .Ok(h) => h
+            .Err(back) => {
+                back.close()
+                0
+            }
+        }
+    }
+}
+
 @export("call_close")
 pub fn close(h: u64) {
     provide { opus.Native } { if std.hot.try_box_into_inner<media.web.Bridge>(h) is .Some(b) { b.close() } }
@@ -45,9 +60,9 @@ pub fn records(h: u64, mut out: [u8]) -> u32 {
 }
 
 @export("call_up")
-pub fn up(h: u64, lane: u32) -> u32 {
+pub fn up(h: u64, lane: u32, now: f64) -> u32 {
     let .Some(b) = std.hot.try_box_take<media.web.Bridge>(h) else { return 0 }
-    b.up(LANES[lane.to_u64()])
+    b.up(LANES[lane.to_u64()], now.to_i64())
     waiting(h, move b)
 }
 

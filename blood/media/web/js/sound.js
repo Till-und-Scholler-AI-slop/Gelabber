@@ -1,6 +1,7 @@
 // The sound devices of a page. Everything that was opened is closed on every path, in this order:
 // silence the worklets and wait until they have left, stop the devices, then drop the context.
 const ANSWERS_WITHIN = 3000;
+const FAULTS = { NotAllowedError: "Denied", SecurityError: "Denied", NotFoundError: "Missing", OverconstrainedError: "Missing" };
 
 const within = (promise, ms = ANSWERS_WITHIN) => {
   let timer;
@@ -22,6 +23,7 @@ export class Sound {
       play.connect(context.destination);
       // Waits for a click where the browser wants one; the call goes on meanwhile.
       context.resume().catch(() => {});
+      context.onstatechange = () => this.#look();
     } catch (e) {
       await this.close();
       throw e;
@@ -38,9 +40,25 @@ export class Sound {
       return { heard: null };
     } catch (e) {
       if (this.closed) await this.close();
-      return { heard: `${e.name}: ${e.message}` };
+      return { heard: { how: FAULTS[e.name] ?? "Broken", why: `${e.name}: ${e.message}` } };
     }
   }
+
+  // Called with whether the browser holds the sound back until somebody presses something.
+  set onBlocked(hear) {
+    this.hear = hear;
+    // A context that may run needs a moment to start.
+    this.wait = setTimeout(() => this.#look(), 500);
+  }
+
+  #look() {
+    const blocked = this.context?.state === "suspended";
+    if (this.closed || Boolean(this.blocked) === blocked) return;
+    this.blocked = blocked;
+    this.hear?.(blocked);
+  }
+
+  start() { return this.context?.resume(); }
 
   // The sound of a shown screen joins the running context.
   live(stream) { if (this.context && !this.closed && stream.getAudioTracks().length) this.record(stream, "LiveSound", 2); }
@@ -66,6 +84,7 @@ export class Sound {
 
   async close() {
     this.closed = true;
+    clearTimeout(this.wait);
     const { context, ends, streams } = this;
     Object.assign(this, { context: null, ends: [], streams: [] });
     for (const node of ends) {
