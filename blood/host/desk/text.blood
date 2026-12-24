@@ -94,7 +94,7 @@ fn face_of(s: ui.tokens.TextStyle) -> u8 {
     if s.flags & EMOJI != 0 { return FACE_EMOJI }
     if s.font is .Mono { return ui.FACE_MONO }
     if s.is_italic() { return if s.weight >= 600 { FACE_BOLD_ITALIC } else { FACE_ITALIC } }
-    if s.weight >= 700 { ui.FACE_BOLD } else if s.weight >= 600 { ui.FACE_SEMIBOLD } else if s.weight >= 500 { ui.FACE_MEDIUM } else { ui.FACE_REGULAR }
+    if s.weight >= 700 { ui.FACE_BOLD } else if s.weight >= 600 { ui.FACE_SEMIBOLD } else if s.weight >= 500 { ui.FACE_MEDIUM } else if s.weight < 400 { ui.FACE_LIGHT } else { ui.FACE_REGULAR }
 }
 
 fn size_key(s: ui.tokens.TextStyle) -> u16 { s.size.raw.to_u16() }

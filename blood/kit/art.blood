@@ -1,0 +1,193 @@
+/// What people put around their picture and on their card. The browser draws it by the rules written here, the window by
+/// hand from the same tables.
+namespace kit
+
+@derive(Copy, Eq, Show)
+pub enum Art {
+    /// Around a picture: a line, a light that fades outwards, all colours, and a line with two stars.
+    Ring, Glow, Rainbow, Spark
+    /// On the edge of a card.
+    Line, Double, Gradient
+    /// Over the top of a card. They play once and then rest.
+    Shimmer, Stars, Confetti
+}
+
+pub const ARTS: [Art; 10] = [.Ring, .Glow, .Rainbow, .Spark, .Line, .Double, .Gradient, .Shimmer, .Stars, .Confetti]
+
+pub fn Art.look(a: Art) -> str {
+    match a { .Ring => "art-ring", .Glow => "art-glow", .Rainbow => "art-rainbow", .Spark => "art-spark", .Line => "art-line", .Double => "art-double", .Gradient => "art-gradient", .Shimmer => "art-shimmer", .Stars => "art-stars", .Confetti => "art-confetti" }
+}
+
+/// What a node of the kind `Art` draws, told by its look.
+pub fn art_of(look: str) -> Option<Art> {
+    for a in ARTS { if a.look() == look { return .Some(a) } }
+    .None
+}
+
+/// Whether it moves when it appears.
+pub fn Art.plays(a: Art) -> bool { a is .Shimmer | .Stars | .Confetti }
+
+/// After so long it rests.
+pub const ART_MS: i64 = 2600
+
+fn arts() -> Vec<Look> {
+    let out: Vec<Look> = []
+    for a in ARTS { out.push(Look { name: a.look(), is: Style { pin: .Cover, radius: match a { .Ring | .Glow | .Rainbow | .Spark => .Full, .Line | .Double | .Gradient => .Lg, _ => .Md } } }) }
+    out
+}
+
+fn art_node(a: Art, line: u32, first: u32, second: Option<u32>) -> view.Node { view.Node { kind: .Art, look: a.look(), w: line, flags: view.QUIET, more: [.Tint { fill: .Some(first), to: second }] } }
+
+/// The drawing around a picture of that size, how thick its line is, and the room between both. In a small one nothing but a line
+/// can be told apart.
+fn ring_of(r: model.Ring, size: u32) -> (Art, u32, u32) {
+    if size < 24 { return (.Ring, 1, 1) }
+    if size < 32 { return (.Ring, 2, 0) }
+    let large = size >= 64
+    match r {
+        .Glow => (.Glow, if large { 8 } else { 4 }, 0)
+        .Rainbow => (.Rainbow, if large { 4 } else { 2 }, if large { 2 } else { 1 })
+        .Stars => (.Spark, if large { 2 } else { 1 }, if large { 3 } else { 2 })
+        _ => (.Ring, if large { 3 } else { 2 }, if large { 2 } else { 1 })
+    }
+}
+
+/// The frame on the edge of a card. It goes into the box that is the card.
+pub fn card_edge<Msg: std.Storable>(mut b: view.Build<Msg>, e: model.Edge, accent: u32) {
+    match e {
+        .None => {}
+        .Line => b.leaf(art_node(.Line, 2, accent, .None))
+        .Double => b.leaf(art_node(.Double, 6, accent, .None))
+        .Gradient => b.leaf(art_node(.Gradient, 3, accent, .Some(further(accent))))
+    }
+}
+
+/// What plays over the box it goes into. Somebody who chooses another one sees that one play.
+pub fn effect<Msg: std.Storable>(mut b: view.Build<Msg>, e: model.Effect) {
+    let a: Art = match e { .None => return, .Shimmer => .Shimmer, .Stars => .Stars, .Confetti => .Confetti }
+    b.enter(view.Node { key: view.key_of(a.look()), ..art_node(a, 0, 0xffffff, .None) })
+    for _ in a.bits() { b.leaf(view.Node { kind: .Art, look: "art-bit", flags: view.QUIET }) }
+    if a is .Shimmer { b.leaf(view.Node { kind: .Art, look: "art-bit", flags: view.QUIET }) }
+    b.leave()
+}
+
+/// One piece where it rests: its middle in percent of the box, how large it is, when it starts, how it is turned, and
+/// its colour as a place in `RAINBOW`: these show on a light card and on a dark one.
+@derive(Copy)
+pub struct Bit { x: i32, y: i32, size: i32, wait: i32, turn: i32, colour: u64 }
+
+/// All keep off the picture in the lower left corner and off the ends, so that nobody's face is covered and nothing is cut.
+const STARS: [Bit; 10] = [
+    Bit { x: 8, y: 14, size: 14, wait: 0, turn: 0, colour: 1 }
+    Bit { x: 23, y: 25, size: 9, wait: 500, turn: 0, colour: 2 }
+    Bit { x: 36, y: 12, size: 11, wait: 200, turn: 0, colour: 2 }
+    Bit { x: 45, y: 58, size: 13, wait: 750, turn: 0, colour: 1 }
+    Bit { x: 52, y: 28, size: 18, wait: 350, turn: 0, colour: 2 }
+    Bit { x: 62, y: 78, size: 9, wait: 100, turn: 0, colour: 2 }
+    Bit { x: 70, y: 16, size: 10, wait: 900, turn: 0, colour: 1 }
+    Bit { x: 78, y: 54, size: 20, wait: 600, turn: 0, colour: 2 }
+    Bit { x: 88, y: 24, size: 14, wait: 250, turn: 0, colour: 1 }
+    Bit { x: 93, y: 76, size: 11, wait: 1000, turn: 0, colour: 2 }
+]
+const CONFETTI: [Bit; 16] = [
+    Bit { x: 5, y: 22, size: 9, wait: 120, turn: 24, colour: 4 }
+    Bit { x: 14, y: 9, size: 8, wait: 420, turn: -38, colour: 0 }
+    Bit { x: 22, y: 27, size: 9, wait: 0, turn: 62, colour: 2 }
+    Bit { x: 33, y: 13, size: 8, wait: 260, turn: 12, colour: 5 }
+    Bit { x: 38, y: 66, size: 9, wait: 540, turn: -20, colour: 0 }
+    Bit { x: 43, y: 34, size: 9, wait: 80, turn: 75, colour: 3 }
+    Bit { x: 50, y: 88, size: 8, wait: 330, turn: 40, colour: 4 }
+    Bit { x: 53, y: 10, size: 9, wait: 620, turn: -64, colour: 1 }
+    Bit { x: 60, y: 48, size: 10, wait: 180, turn: 18, colour: 0 }
+    Bit { x: 66, y: 22, size: 8, wait: 470, turn: -48, colour: 4 }
+    Bit { x: 70, y: 80, size: 9, wait: 30, turn: 55, colour: 2 }
+    Bit { x: 77, y: 38, size: 9, wait: 380, turn: -12, colour: 5 }
+    Bit { x: 82, y: 12, size: 8, wait: 220, turn: 82, colour: 0 }
+    Bit { x: 86, y: 66, size: 10, wait: 580, turn: -30, colour: 3 }
+    Bit { x: 93, y: 30, size: 9, wait: 100, turn: 36, colour: 1 }
+    Bit { x: 95, y: 90, size: 8, wait: 440, turn: -70, colour: 4 }
+]
+
+pub fn Art.bits(a: Art) -> Vec<Bit> {
+    match a {
+        .Stars => [x for x in STARS]
+        .Confetti => [x for x in CONFETTI]
+        _ => []
+    }
+}
+
+const TWINKLE_MS: i64 = 900
+const FALL_MS: i64 = 1800
+const SWEEP_MS: i64 = 1800
+/// How far a piece falls, in points, and how far it turns on the way, in degrees.
+const FALL: i32 = 200
+const TUMBLE: i32 = 240
+
+/// Where a piece is on its way: how far above its place, how large, how turned and how clear.
+@derive(Copy)
+pub struct Pose { up: f32 = 0.0, scale: f32 = 1.0, turn: f32 = 0.0, clear: f32 = 1.0 }
+
+fn part_of(t: i64, wait: i64, long: i64) -> f32 { std.num.clamp<f32>((t - wait).to_f32() / long.to_f32(), 0.0, 1.0) }
+
+/// Fast at first and slow at the end, as `EASE` tells a browser.
+fn eased(k: f32) -> f32 { 1.0 - (1.0 - k) * (1.0 - k) * (1.0 - k) }
+const EASE: str = "cubic-bezier(.33,1,.68,1)"
+
+/// The piece `t` milliseconds after the card opened.
+pub fn Bit.at(x: Bit, a: Art, t: i64) -> Pose {
+    if a is .Stars {
+        let k = part_of(t, x.wait.to_i64(), TWINKLE_MS)
+        return Pose { scale: if k < 0.5 { eased(k * 2.0) * 1.3 } else { 1.3 - 0.3 * eased(k * 2.0 - 1.0) }, clear: std.num.min<f32>(1.0, k * 2.0) }
+    }
+    let k = part_of(t, x.wait.to_i64(), FALL_MS)
+    let left = 1.0 - eased(k)
+    Pose { up: FALL.to_f32() * left, turn: x.turn.to_f32() - TUMBLE.to_f32() * left, clear: std.num.min<f32>(1.0, k * 10.0) }
+}
+
+/// The light that runs over a card and fades towards its lower end: where its middle is, from 0 to 1 across the box, and how bright it is.
+pub fn sweep(t: i64) -> (f32, f32) {
+    let k = eased(part_of(t, 0, SWEEP_MS))
+    (REST_X.to_f32() / 100.0 - 1.1 * (1.0 - k), (BRIGHT + (GLARE - BRIGHT) * (1.0 - k)))
+}
+/// Half as wide as the light, in percent of the box; where it rests, and how bright it is then and at first.
+pub const HALF: i32 = 16
+const REST_X: i32 = 66
+const BRIGHT: f32 = 0.28
+const GLARE: f32 = 0.6
+
+/// All colours, once around.
+pub const RAINBOW: [u32; 7] = [0xff5f6d, 0xff9f45, 0xf0c22e, 0x4fd18b, 0x4fb3ff, 0xa07cff, 0xff5f6d]
+
+fn art_css(mut out: str) {
+    out.push("[class^=art-]{pointer-events:none}\n")
+    out.push(".art-ring{box-shadow:inset 0 0 0 var(--art-w) var(--art-a)}\n")
+    let hole = "calc(100% - var(--art-w))"
+    out.push(".art-glow{background:radial-gradient(closest-side,transparent calc($hole - .5px),var(--art-a) $hole,transparent)}\n")
+    out.push(".art-rainbow{background:conic-gradient(")
+    for i in 0..RAINBOW.len() { out.push("${if i > 0 { "," } else { "" }}${hex(RAINBOW[i])}") }
+    out.push(");mask:radial-gradient(closest-side,transparent calc($hole - .5px),#000 $hole)}\n")
+    out.push(".art-spark{box-shadow:inset 0 0 0 var(--art-w) var(--art-a)}\n.art-spark::before,.art-spark::after{content:\"\";position:absolute;background:var(--art-a);clip-path:$STAR}\n")
+    out.push(".art-spark::before{inset:0 0 66% 66%}\n.art-spark::after{inset:72% 72% 2% 2%}\n")
+    out.push(".art-line{border:var(--art-w) solid var(--art-a)}\n.art-double{border:var(--art-w) double var(--art-a)}\n")
+    out.push(".art-gradient{padding:var(--art-w);background:linear-gradient(135deg,var(--art-a),var(--art-b));mask:linear-gradient(#000 0 0) content-box exclude,linear-gradient(#000 0 0)}\n")
+    out.push(".art-shimmer,.art-stars,.art-confetti{overflow:hidden}\n.art-bit{position:absolute}\n")
+    out.push(".art-shimmer>*{inset:-10% auto -10% ${REST_X - HALF}%;width:${HALF * 2}%;transform:skewX(-18deg);background:linear-gradient(90deg,transparent,#fff,transparent);mask:linear-gradient(#000,transparent);opacity:$BRIGHT;animation:art-sweep ${SWEEP_MS}ms $EASE both}\n")
+    out.push("@keyframes art-sweep{from{left:${REST_X - HALF - 110}%;opacity:$GLARE}}\n")
+    out.push("@keyframes art-twinkle{from{transform:scale(0);opacity:0}50%{transform:scale(1.3);opacity:1}}\n")
+    out.push("@keyframes art-fall{from{transform:translateY(-${FALL}px) rotate(calc(var(--turn) - ${TUMBLE}deg));opacity:0}10%{opacity:1}}\n")
+    out.push(".art-stars>*{clip-path:$STAR;animation:art-twinkle ${TWINKLE_MS}ms $EASE both}\n")
+    out.push(".art-confetti>*{border-radius:2px;transform:rotate(var(--turn));animation:art-fall ${FALL_MS}ms $EASE both}\n")
+    for a in [Art.Stars, .Confetti] {
+        let all = a.bits()
+        for i in 0..all.len() {
+            let x = all[i]
+            let high = if a is .Confetti { x.size * 6 / 10 } else { x.size }
+            out.push(".${a.look()}>:nth-child(${i + 1}){left:calc(${x.x}% - ${x.size / 2}px);top:calc(${x.y}% - ${high / 2}px);width:${x.size}px;height:${high}px;background:${hex(RAINBOW[x.colour])};animation-delay:${x.wait}ms")
+            if x.turn != 0 { out.push(";--turn:${x.turn}deg") }
+            out.push("}\n")
+        }
+    }
+}
+
+/// A star of four points.
+const STAR: str = "polygon(50% 0,61% 39%,100% 50%,61% 61%,50% 100%,39% 61%,0 50%,39% 39%)"

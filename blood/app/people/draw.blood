@@ -98,7 +98,7 @@ pub fn dot(c: app.base.Core, id: model.Id<model.User>) -> kit.Presence {
 fn who(c: app.base.Core, id: model.Id<model.User>, line: str, mut b: view.Build<Msg>) {
     kit.face(mut b, kit.Face { presence: .Some(dot(c, id)), on: .Bg, ..c.face(id, 32) })
     b.el(.Col, "grow") { mut b =>
-        b.words(.Para, "friend-name", c.person(id))
+        c.sign(id, "friend-name", mut b)
         b.words(.Para, "friend-under", line)
     }
 }

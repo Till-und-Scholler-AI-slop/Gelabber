@@ -326,8 +326,13 @@ fn original(c: app.base.Core, o: model.Message.Original, from: Option<model.Id<m
     b.enter(view.Node { kind: if there { .Button } else { .Row }, look: "answers", label: if there { lang.messages.answers(c.language, if o.author is .Some(a) { c.writer(a, o.hook) } else { "" }, text) } else { "" }, on: move on })
     kit.icon(mut b, "reply", 16)
     if there && o.author is .Some(a) {
-        kit.avatar(mut b, c.writer(a, o.hook), a.n, 16)
-        b.words(.Para, "answers-name", c.writer(a, o.hook))
+        if o.hook.is_some() {
+            kit.avatar(mut b, c.writer(a, o.hook), a.n, 16)
+            b.words(.Para, "answers-name", c.writer(a, o.hook))
+        } else {
+            kit.face(mut b, c.face(a, 16))
+            c.sign(a, "answers-name", mut b)
+        }
     }
     b.words(.Para, "answers-text", text)
     b.leave()

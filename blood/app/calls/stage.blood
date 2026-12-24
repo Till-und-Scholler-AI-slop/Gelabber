@@ -114,14 +114,14 @@ fn shot(s: State, c: app.base.Core, x: app.base.Shot, small: bool, mut b: view.B
         if !small { late_words(s, c, x, mut b) }
     } else {
         b.el(.Col, "shot-closed") { mut b =>
-            if !small { kit.avatar(mut b, name, user.n, 40) }
+            if !small { kit.face(mut b, c.face(user, 40)) }
             kit.button(mut b, kit.Button { label: "${c.t(lang.pictures.WATCH)}: $title", word: c.t(lang.pictures.WATCH), tone: .Main, small }, Msg.Scene(.Watch(x.seat)))
         }
     }
     b.el(.Row, "call-label") { mut b =>
         if s.stage.pinned == .Some(x) { kit.icon(mut b, "pin", 16) }
         if x.source is .Camera { for p in c.present(c.calls.place() ?? model.Id<model.Room> { n: 0 }) { if p.user == user { marks(c, p, 16, mut b) } } }
-        b.words(.Para, "call-label-name", name)
+        kit.name(mut b, .Para, "call-label-name", name, kit.Hand { colour: 0, ..c.hand(user) })
     }
     if x.source is .Live { b.el(.Row, "shot-chip") { mut b =>
         kit.live(mut b)
@@ -230,8 +230,8 @@ fn card(c: app.base.Core, room: model.Room, p: app.base.Present, mut b: view.Bui
     b.enter(view.Node { kind: .Item, look: "stage-item", key: key_of(p), label: described(c, p) })
     enter_person(c, p, ON_STAGE, if p.speaks { "stage-card-loud" } else { "stage-card" }, mut b)
     let name = c.person(p.user)
-    kit.avatar(mut b, name, p.user.n, 40)
-    b.words(.Para, "stage-card-name", name)
+    kit.face(mut b, c.face(p.user, 40))
+    c.sign(p.user, "stage-card-name", mut b)
     marks(c, p, 16, mut b)
     b.leave()
     pane(c, room, p, ON_STAGE, mut b)

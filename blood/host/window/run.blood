@@ -115,6 +115,7 @@ pub fn turn(mut r: ui.app.Runner<ui.app.Main, host.desk.Msg>, mut c: Client, mut
         if c.kept.place is .Some(p) && host.system.is_reachable(p, host.system.Outside.screens()) { host.system.Outside.move_to(p) }
     }
     let hidden = a.hidden
+    let moves = c.desk.tick((r.now_ns() / 1_000_000).to_i64())
     let open = provide { host.desk.TextHost.Live(handle) } {
         r.next(mut c,
             { c, mut sh =>
@@ -123,7 +124,8 @@ pub fn turn(mut r: ui.app.Runner<ui.app.Main, host.desk.Msg>, mut c: Client, mut
                 sh.on_change { info => .Sized { w: info.w, h: info.h } }
                 sh.fd(bells.news.hears, .Bell)
                 for l in c.alarms { sh.at(l.tag, l.at.to_u64() * 1_000_000, .Timer { tag: l.tag.clone() }) }
-                // `Desk` moves nothing by itself, so a frame is only due when something came in.
+                // Beside an effect on a card nothing moves by itself, so a frame is only due when something came in.
+                if moves { sh.frame() }
             },
             { _w, c, mut v => c.desk.draw(c.app, mut v) },
             { mut c, move m, mut cmds =>

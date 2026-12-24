@@ -4,18 +4,56 @@ namespace kit
 /// The name of a person in the colour of their role, or in two: the first half in one and the rest
 /// in the other. Zero leaves the ink as it is. The icon of a role stands behind the name.
 @derive(Eq, Show)
-pub struct Tint { first: u32 = 0, second: u32 = 0, icon: str = "" }
+pub struct Tint { first: u32 = 0, second: u32 = 0, icon: str = "", font: model.Font = .Normal }
+
+/// How the name of a person is written: their font, and the number of a colour in `ROLES`, or 0 for that of the text.
+@derive(Copy, Eq, Show)
+pub struct Hand { font: model.Font = .Normal, colour: u32 = 0 }
+
+/// The look of the letters, empty for a name like any other text.
+fn Hand.look(h: Hand) -> str {
+    let font = match h.font { .Normal => "", .Italic => "-italic", .Bold => "-bold", .Light => "-light" }
+    if h.colour > 0 { "name$font-${h.colour}" } else if font.is_empty() { "" } else { "name$font" }
+}
+
+fn hands() -> Vec<Look> {
+    let out: Vec<Look> = []
+    for font in [model.Font.Normal, .Italic, .Bold, .Light] {
+        for colour in 0..=ROLES.len().to_u32() {
+            let name = Hand { font, colour }.look()
+            if name.is_empty() { continue }
+            out.push(Look { name, is: Style { lean: font is .Italic, weight: match font { .Bold => 800, .Light => 300, _ => 0 }, ink: if colour == 0 { .None } else { ROLES[colour.to_u64() - 1] } } })
+        }
+    }
+    out
+}
+
+fn letters<Msg: std.Storable>(mut b: view.Build<Msg>, text: str, h: Hand) {
+    let look = h.look()
+    if look.is_empty() { return b.run(text) }
+    b.enter(view.Node { kind: .Span, look })
+    b.run(text)
+    b.leave()
+}
+
+/// The name of a person as they chose to write it, in a text with a look of its own.
+pub fn name<Msg: std.Storable>(mut b: view.Build<Msg>, kind: view.Kind, look: str, text: str, h: Hand) {
+    b.enter(view.Node { kind, look: look.clone() })
+    letters(mut b, text, h)
+    b.leave()
+}
 
 pub fn tinted<Msg: std.Storable>(mut b: view.Build<Msg>, name: str, t: Tint) {
-    if t.first == 0 && t.icon.is_empty() { return b.words(.Heading, "tint", name) }
+    let hand = Hand { font: t.font }
+    if t.first == 0 && t.icon.is_empty() { return kit.name(mut b, .Heading, "tint", name, hand) }
     b.enter(view.Node { kind: .Heading, look: "tint-row", label: if t.icon.is_empty() { name.clone() } else { "$name ${t.icon}" } })
     let at = if t.second == 0 { name.len() } else { name.floor_char_boundary((name.len() + 1) / 2) }
     b.enter(view.Node { kind: .Para, look: if t.first == 0 { "tint" } else { "tint-${t.first}" }, flags: view.QUIET })
-    b.run(name[0..at])
+    letters(mut b, name[0..at], hand)
     b.leave()
     if at < name.len() {
         b.enter(view.Node { kind: .Para, look: "tint-${t.second}", flags: view.QUIET })
-        b.run(name[at..])
+        letters(mut b, name[at..], hand)
         b.leave()
     }
     if !t.icon.is_empty() {
@@ -29,4 +67,27 @@ pub fn tinted<Msg: std.Storable>(mut b: view.Build<Msg>, name: str, t: Tint) {
 /// The dot of a role in a list.
 pub fn swatch<Msg: std.Storable>(mut b: view.Build<Msg>, colour: u32) {
     b.leaf(view.Node { kind: .Col, look: if colour == 0 { "role-dot" } else { "role-dot-$colour" }, flags: view.QUIET })
+}
+
+/// The colour of a card that takes on a little of `accent`: at most a fifth, and less where the text on it could not be
+/// read otherwise. None in a theme with high contrast. `colors` are those of the theme, `name` that of the name on the card.
+pub fn soaked(colors: Vec<u32>, accent: u32, name: Color) -> Option<u32> {
+    if colors.is_empty() || promises(colors) { return .None }
+    let raised = colors[place(.Raised)]
+    for share in 0..=15 {
+        let ground = mix(raised, accent, (20 - share).to_f64() / 100.0)
+        let worst: f64 = 100.0
+        for c in [Color.Text, .Muted, .AccentText, name] { worst = std.num.min<f64>(worst, contrast(colors[place(c)], ground)) }
+        if worst >= 4.5 { return .Some(ground) }
+    }
+    .None
+}
+
+/// Whether the colours are those of a theme with high contrast, as `is_strong` tells it of the theme itself.
+fn promises(colors: Vec<u32>) -> bool {
+    for c in [Color.Bg, .Panel, .Field, .Rail] {
+        let on = colors[place(c)]
+        if contrast(colors[place(.Text)], on) < 7.0 || contrast(colors[place(.Muted)], on) < 7.0 || contrast(colors[place(.Line)], on) < 4.5 { return false }
+    }
+    true
 }
