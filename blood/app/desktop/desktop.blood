@@ -36,8 +36,12 @@ pub struct State {
     /// The next attempt after the one that `silent` is about.
     looked: i64 = 0
     picker: Option<Picker> = .None
+    /// The field whose menu is open.
+    field: Option<app.base.Field> = .None
     /// What the tray shows now.
     shown: Option<app.base.Tray> = .None
+    /// The dialog on how to install the page as an app is open.
+    tells: bool = false
 }
 
 @derive(Eq, Show)
@@ -58,8 +62,14 @@ pub enum Msg {
     OpenLogs
     Verbose
     Pick(Pick)
+    ShutField
+    Edit(app.base.FieldAct)
     /// In a browser: takes the server's address or a command to the clipboard.
     Copy { text: str }
+    /// Opens the browser's question whether to install the page as an app.
+    ToSystem
+    /// Opens and closes the dialog about that.
+    Tell(bool)
 }
 
 impl view.Typed for Msg {
@@ -119,7 +129,14 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
         .WithSystem => if c.desk is .Some(d) { c.fx.push(.Desk(.AutoStart { on: !(d.auto_start is .On) })) }
         .OpenLogs => c.fx.push(.Desk(.OpenLogs))
         .Verbose => if c.desk is .Some(d) { c.fx.push(.Desk(.VerboseLog { on: !d.log_verbose })) }
+        .ToSystem => c.fx.push(.ToSystem)
+        .Tell(on) => s.tells = on
         .Pick(p) => pick(mut s, move p, mut c)
+        .ShutField => s.field = .None
+        .Edit(act) => {
+            s.field = .None
+            c.fx.push(.Desk(.Edit(act)))
+        }
         .Copy { text } => {
             c.fx.push(.Copy { text: move text })
             c.say(c.t(lang.COPIED))
@@ -165,10 +182,10 @@ pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
         .Desk(.Saved { path }) => c.offer(lang.desktop.saved(c.language, name_of(path)), c.t(lang.desktop.IN_FOLDER), "$REVEAL$path")
         .Desk(.NotSaved) => c.say(c.t(lang.desktop.NOT_SAVED))
         .Desk(.Looked(l)) => looked(mut s, l, mut c)
+        .Desk(.Field(f)) => s.field = .Some(f)
         _ => {}
     }
     c.newer = match waiting(s, c) { .Some(n) => n.version.clone(), .None => "" }
-    show(mut s, mut c)
 }
 
 fn name_of(path: str) -> str {
@@ -281,15 +298,16 @@ fn is_direct(c: app.base.Core, room: model.Id<model.Room>) -> bool {
     match c.room_at(room) { .Some(r) => r.kind is .Direct | .Group, .None => false }
 }
 
-/// Tells the program what tray and taskbar show, if that changed.
-fn show(mut s: State, mut c: app.base.Core) {
+/// Tells the program what tray and taskbar show, if that changed. The shell calls it after every turn,
+/// because the language and the mark's colouring change without news.
+pub fn show(mut s: State, mut c: app.base.Core) {
     let .Some(d) = c.desk else { return }
     // After each attempt that failed at the start, so that the page can say why.
-    if c.session is .Unknown && !d.address.is_empty() && c.link.unreached() is .Some(at) && at != s.looked {
+    if !d.address.is_empty() && c.link.unreached() is .Some(at) && at != s.looked {
         s.looked = at
         c.fx.push(.Desk(.Probe { address: d.address.clone() }))
     }
-    let t = tray(c.language, .None, .None)
+    let t = tray(c.language, c.dress.icon, .None, .None)
     if s.shown is .Some(old) && old == t { return }
     c.fx.push(.Desk(.Tray(t.clone())))
     s.shown = .Some(move t)

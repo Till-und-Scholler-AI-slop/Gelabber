@@ -1,7 +1,7 @@
 #!/bin/sh
 # usage: tools/deploy-test.sh : runs the image `gelabber:latest` with our Compose file under a name of its own and
 # uses it as deploy/ and docs/HOSTING.md say: HTTPS, health, a crash, both kinds of backup, both restores.
-# Needs Docker, age and the image (docker compose build in deploy/), and a folder that Docker can see: with
+# Needs Docker, age and the image (tools/image.sh), and a folder that Docker can see: with
 # colima one in your home. Leaves nothing behind.
 set -eu
 cd "$(dirname "$0")/../deploy"

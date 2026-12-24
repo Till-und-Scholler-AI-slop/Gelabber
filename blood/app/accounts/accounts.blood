@@ -8,6 +8,8 @@ pub struct State {
     adding: bool = false
     /// Who else is signed in on this browser, for the menu.
     here: Vec<model.User> = []
+    /// Which of them gets the pushes of this browser.
+    pushed: Option<model.Id<model.User>> = .None
     /// The question before a sign-out or a change of the account.
     leaving: Option<Leaving> = .None
 }
@@ -78,7 +80,7 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
         .Go(to) => {
             s.menu = false
             if to is .To(user) && user == c.me { return }
-            let asks = !c.stakes.is_empty() || !(to is .To(_)) && !c.chose(QUIETLY, false)
+            let asks = !lost(to, c).is_empty() || !(to is .To(_)) && !c.chose(QUIETLY, false)
             s.leaving = .Some(Leaving { to })
             if !asks { leave(mut s, mut c) }
         }
@@ -122,6 +124,12 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
     }
 }
 
+fn lost(to: Going, c: app.base.Core) -> Vec<str> {
+    let out = c.stakes.clone()
+    if !(to is .To(_)) { for x in c.written_here { out.push(x.clone()) } }
+    out
+}
+
 fn look_here(mut c: app.base.Core) { c.fx.push(.Http { tag: HERE.clone(), method: "POST", path: "/api/door", body: std.json.encode(model.Door.Ask.Look) }) }
 
 fn leave(mut s: State, mut c: app.base.Core) {
@@ -153,6 +161,7 @@ pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
                 "accounts.here" => {
                     if (try std.json.decode<model.Door.Reply>(body)) is .Ok(.Sight(x)) {
                         s.here = x.here.clone()
+                        s.pushed = x.pushed
                         s.door.sight = .Some(x.clone())
                     }
                 }

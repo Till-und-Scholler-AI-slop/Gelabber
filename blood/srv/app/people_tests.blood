@@ -89,7 +89,7 @@ test "ACC-119 every table that names a person is in their archive, or stays out 
 priv fn is_kept_out(name: str) -> bool {
     match name {
         // These are in it as a text of their own.
-        "accounts" | "looks" | "notify_prefs" => true
+        "accounts" | "looks" | "notify_prefs" | "tastes" => true
         // Whoever finds the archive must not get into the account with it.
         "push_devices" | "spare_codes" | "links" | "halves" | "new_devices" | "asks" | "keys" => true
         // Work that waits, and counters for a limit.

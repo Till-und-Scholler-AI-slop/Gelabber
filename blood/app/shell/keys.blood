@@ -16,6 +16,7 @@ fn own_shortcuts(s: State) -> Vec<app.base.Short<Msg>> {
         app.base.Short<Msg> { key: c.combo("7", true), what: c.t(lang.shell.KEYS), msg: .OpenKeys }
         app.base.Short<Msg> { key: app.base.Key { key: ",", ctrl: true }, what: c.t(lang.settings.TITLE), msg: .OpenSettings }
         app.base.Short<Msg> { key: app.base.Key { key: "s", ..both.clone() }, what: c.t(lang.shell.FOLD), msg: .Fold }
+        app.base.Short<Msg> { key: app.base.Key { key: "v", ..both.clone() }, what: c.t(lang.shell.TO_CALL), msg: .OpenCall }
         app.base.Short<Msg> { key: app.base.Key { key: "y", ..both.clone() }, what: c.t(lang.servers.MEMBERS), msg: .Side(.Members) }
         app.base.Short<Msg> { key: app.base.Key { key: "ArrowUp", ..alt.clone() }, what: c.t(lang.shell.ROOM_UP), msg: .NextRoom(-1) }
         app.base.Short<Msg> { key: app.base.Key { key: "ArrowDown", ..alt.clone() }, what: c.t(lang.shell.ROOM_DOWN), msg: .NextRoom(1) }

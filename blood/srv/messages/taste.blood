@@ -1,0 +1,24 @@
+/// What a person wants to see of conversations, and how others see that they write. The same on all their
+/// devices.
+namespace srv.messages
+
+pub fn tables() -> store.Tables {
+    store.Tables {
+        subject: "tastes"
+        steps: ["CREATE TABLE tastes(user INTEGER PRIMARY KEY REFERENCES people(id) ON DELETE CASCADE, reactions INTEGER NOT NULL, dots INTEGER NOT NULL);"]
+    }
+}
+
+@derive(sql.Row)
+priv struct Taste { reactions: i64, dots: i64 }
+
+pub fn taste(user: model.Id<model.User>) -> model.Message.Taste needs { sql.Db } fails { sql.Error } {
+    let .Some(t) = sql"SELECT reactions, dots FROM tastes WHERE user = $user".query_opt<Taste>()? else { return model.Message.Taste {} }
+    model.Message.Taste { reactions: t.reactions != 0, dots: match t.dots { 1 => .Pulsing, 2 => .Still, _ => .Moving } }
+}
+
+priv fn like(mut w: srv.live.World, user: model.Id<model.User>, t: model.Message.Taste) needs { sql.Db } fails { sql.Error } {
+    let (reactions, dots): (i64, i64) = (if t.reactions { 1 } else { 0 }, match t.dots { .Moving => 0, .Pulsing => 1, .Still => 2 })
+    let _ = sql"INSERT INTO tastes(user, reactions, dots) VALUES($user, $reactions, $dots) ON CONFLICT(user) DO UPDATE SET reactions = excluded.reactions, dots = excluded.dots".exec()?
+    w.tell(.User(user), .Message(.Likes(t)))
+}

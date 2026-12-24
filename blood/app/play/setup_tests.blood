@@ -70,6 +70,7 @@ test "ACC-102 a server that does not answer at the start is asked again after 5,
         t.wait(1)
         assert t.p.fake.attempts == before + 1
     }
+    assert t.asked(.Probe { address: "https://chat.example.org" }) == 6
     t.tell(found_at("https://chat.example.org", .No { why: .Refused, detail: "" }))
     assert t.p.says("Die Instanz antwortet nicht. Stimmen Adresse und Port?")
     let before = t.p.fake.attempts
@@ -96,6 +97,10 @@ test "ACC-103 the account menu and Ctrl+Shift+S lead to another server, a call a
 
     t.press("Wohnzimmer")
     t.press("Beitreten")
+    t.press("Dein Konto")
+    t.press("Abmelden")
+    assert t.p.says("Dein Platz im Anruf")
+    t.press("Abbrechen")
     assert t.p.key(app.base.Key { key: "s", ctrl: true, shift: true })
     assert t.p.says("Anruf verlassen und Instanz wechseln?") && !t.p.has(ADDRESS_FIELD)
     t.press("Abbrechen")

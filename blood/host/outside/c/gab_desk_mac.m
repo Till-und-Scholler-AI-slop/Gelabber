@@ -249,6 +249,15 @@ uint32_t gab_desk_tray(const uint8_t *rgba, size_t rgba_len, uint32_t size, cons
 }
 
 // ---- the window from outside ----------------------------------------------------------------------
+void gab_desk_icon(const uint8_t *rgba, size_t rgba_len, uint32_t size) {
+    if ((size_t)size * size * 4u != rgba_len || size == 0) return;
+    NSBitmapImageRep *rep = [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL pixelsWide:size pixelsHigh:size bitsPerSample:8 samplesPerPixel:4 hasAlpha:YES isPlanar:NO colorSpaceName:NSDeviceRGBColorSpace bitmapFormat:NSBitmapFormatAlphaNonpremultiplied bytesPerRow:size * 4 bitsPerPixel:32];
+    if (!rep) return;
+    memcpy(rep.bitmapData, rgba, rgba_len);
+    NSImage *image = [[NSImage alloc] initWithSize:NSMakeSize(size, size)];
+    [image addRepresentation:rep];
+    NSApp.applicationIconImage = image;
+}
 void gab_desk_badge(const uint8_t *text, size_t len) { NSApp.dockTile.badgeLabel = len ? text_of(text, len) : nil; }
 void gab_desk_flash(void) { if (!NSApp.isActive) [NSApp requestUserAttention:NSInformationalRequest]; }
 void gab_desk_raise(void) {

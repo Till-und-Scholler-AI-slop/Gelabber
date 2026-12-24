@@ -58,3 +58,7 @@ pub fn drawn(l: model.Language, size: str) -> str {
         .English => "The window is too narrow for this. It shows $size."
     }
 }
+pub const ICON: lang.Text = lang.Text { de: "App-Symbol", en: "App icon" }
+pub const AMBER: lang.Text = lang.Text { de: "Bernstein", en: "Amber" }
+pub const ICON_WEB: lang.Text = lang.Text { de: "Beim Start, beim Anmelden und im Tab des Browsers. Das Symbol der installierten App bleibt gleich.", en: "At the start, at the sign-in and in the browser’s tab. The icon of the installed app stays the same." }
+pub const ICON_DESK: lang.Text = lang.Text { de: "Beim Start, beim Anmelden, am Fenster und im Infobereich.", en: "At the start, at the sign-in, on the window and in the notification area." }

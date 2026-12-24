@@ -83,7 +83,7 @@ pub enum Mark {
 
 /// All that the tray and the taskbar show. The program shows exactly this, whatever it showed before.
 @derive(Eq, Show, std.Json)
-pub struct Tray { call: TrayCall = .None, mark: Mark = .None, tip: str = "", items: Vec<TrayItem> = [] }
+pub struct Tray { icon: str = "amber", call: TrayCall = .None, mark: Mark = .None, tip: str = "", items: Vec<TrayItem> = [] }
 
 /// Why there is no new version, or why it does not get in.
 @derive(Copy, Eq, Show, std.Json)
@@ -180,12 +180,23 @@ pub enum DeskNews {
     /// What lies at the place that `Look` asked for. It also comes by itself, with the person's folder, when
     /// they want to choose a file and the system has no dialog for that.
     Looked(Looked)
+    /// Somebody asked for the menu of a text field.
+    Field(Field)
     /// No program took the address. It is on the clipboard now.
     NotOpened { href: str }
 }
 
+/// What a text field allows now.
+@derive(Copy, Eq, Show, std.Json)
+pub struct Field { marked: bool, filled: bool, fixed: bool }
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum FieldAct { Cut, Copy, Paste, All }
+
 @derive(Eq, Show, std.Json)
 pub enum DeskOrder {
+    /// Does this in the field whose menu is open.
+    Edit(FieldAct)
     /// Shows the window and brings it to the front.
     Raise
     Quit

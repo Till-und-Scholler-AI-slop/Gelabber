@@ -129,9 +129,9 @@ pub fn State.put_on(s: State, mut c: app.base.Core) {
         side: match x.side { .Some(y) => y.colors.clone(), .None => [] }
         stripes: move stripes
         corners: match x.corners { .Clear => "clear", .Soft => "soft", .Terminal => "terminal" }
-        size: drawn(c), dense: match c.kept(DENSE) { .Some("-4") => -4, .Some("4") => 4, _ => 0 }
+        size: drawn(c), read: c.reading(), dense: match c.kept(DENSE) { .Some("-4") => -4, .Some("4") => 4, _ => 0 }
         still: match c.kept(MOTION) { .Some("still") => true, .Some("full") => false, _ => c.system_still }
-        icon: c.dress.icon.clone()
+        icon: icon_of(c)
     }
     if s.server.revision > 0 { c.save("looks", std.json.encode<model.Look.Doc>(s.server)) }
     c.look()
@@ -213,3 +213,10 @@ fn State.refused_by(mut s: State, refusal: model.Refusal, mut c: app.base.Core) 
 }
 
 pub fn theme_name(c: app.base.Core, t: model.Theme) -> str { if t.name.is_empty() { c.t(lang.themes.name(t.id)) } else { t.name.clone() } }
+
+/// The colouring of the mark that this device wants.
+fn icon_of(c: app.base.Core) -> str {
+    let wanted = c.kept(ICON) ?? ""
+    for l in kit.LOGOS { if l.0 == wanted { return wanted } }
+    kit.LOGOS[0].0.clone()
+}

@@ -19,6 +19,7 @@ priv fn tables() -> Vec<store.Tables> {
     all.push(srv.contact.tables())
     all.push(srv.operator.tables())
     all.push(srv.looks.tables())
+    all.push(srv.messages.tables())
     all
 }
 
@@ -77,6 +78,7 @@ priv fn start(mut w: srv.live.World, who: srv.live.Actor) -> model.Start needs {
         contact: srv.contact.start(w, who)?
         operator: srv.operator.start(w, who)?
         look: srv.looks.start(who)?
+        taste: srv.messages.taste(who.user)?
     }
 }
 
@@ -151,6 +153,7 @@ priv fn shares(w: srv.live.World, user: model.Id<model.User>, p: model.Account.P
         all.append_cloned(srv.servers.share_invites(user))
         all.append_cloned(srv.looks.share(user)?)
         all.append_cloned(srv.notify.share(user)?)
+        all.append_cloned(srv.messages.share(user)?)
         all.append_cloned(srv.contact.share(user))
         all.append_cloned(srv.reports.share(user))
         if !p.files { all.append_cloned(srv.files.share_pictures(user)) }

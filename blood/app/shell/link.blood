@@ -24,7 +24,10 @@ fn notices(s: State, mut b: view.Build<Msg>) {
         .None => {}
     }
     if c.browser && is_new(c) {
-        kit.notice(mut b, kit.Notice { icon: "download", text: c.t(lang.NEW_VERSION), key: 82 }) { mut b => kit.button(mut b, kit.Button { label: c.t(lang.RELOAD), small: true }, Msg.Reload) }
+        kit.notice(mut b, kit.Notice { icon: "download", text: c.t(lang.NEW_VERSION), key: 82 }) { mut b =>
+            // Loading the page again would end the call.
+            if c.calls.place().is_none() { kit.button(mut b, kit.Button { label: c.t(lang.RELOAD), small: true }, Msg.Reload) }
+        }
     }
 }
 
@@ -50,8 +53,9 @@ fn starting(s: State, mut b: view.Build<Msg>) {
             now_button(c, mut b)
             b.part({ move x => Msg.Desktop(move x) }) { mut b => app.desktop.draw_other(c, mut b) }
         } else {
-            b.words(.Heading, "enter-title", lang.APP)
-            b.words(.Status, "state-text", c.t(lang.CONNECTING))
+            kit.icon(mut b, "logo-${c.dress.icon}", 64)
+            b.words(.Heading, "start-name", lang.APP)
+            b.words(.Status, "start-word", c.t(lang.CONNECTING))
         }
     }
     b.leave()

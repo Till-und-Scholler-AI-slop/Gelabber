@@ -99,8 +99,12 @@ priv fn limit_mail(mut w: srv.live.World, kind: str, email: str) needs { std.sys
 
 priv fn look(w: srv.live.World, r: srv.live.Request) -> srv.live.Response needs { sql.Db, std.sys.Clock } fails { sql.Error } {
     let ids: Vec<model.Id<model.User>> = []
-    for (_, who) in keepers(w, r.token)?.1 { ids.push(who.user) }
-    answer(200, .Sight(model.Door.Sight { invited_only: w.is_on(.InvitedOnly), least_age: w.number(.LeastAge), mail: w.sends_mail(), contact: w.line(.Contact), here: w.people_of(ids), providers: offered(w), passkeys: passkey_host(w.settings) is .Some(_), pages: published(w) }), .None)
+    let pushed: Option<model.Id<model.User>> = .None
+    for (_, who) in keepers(w, r.token)?.1 {
+        ids.push(who.user)
+        if pushed.is_none() && w.gets_pushes(who)? { pushed = .Some(who.user) }
+    }
+    answer(200, .Sight(model.Door.Sight { invited_only: w.is_on(.InvitedOnly), least_age: w.number(.LeastAge), mail: w.sends_mail(), contact: w.line(.Contact), here: w.people_of(ids), pushed, providers: offered(w), passkeys: passkey_host(w.settings) is .Some(_), pages: published(w) }), .None)
 }
 
 priv fn published(w: srv.live.World) -> Vec<model.Door.Page> {

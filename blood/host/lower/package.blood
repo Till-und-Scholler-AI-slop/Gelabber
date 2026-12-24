@@ -1,0 +1,7 @@
+/// `host.lower`: turns other programs down while somebody speaks in a call, and gives them back exactly.
+Package {
+    name: "host.lower"
+    caps: []
+    test_caps: [.Fs]
+    deps: [Dep { name: "media.host" }]
+}
