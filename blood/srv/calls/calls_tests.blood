@@ -253,7 +253,7 @@ test "SRV-067 who loses a right loses it in the call at once, and who no longer 
     }
 }
 
-test "somebody who begins to see a channel learns of the call in it" {
+test "VOX-198 VOX-200 somebody who begins to see a channel learns of the call in it" {
     provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
         let s = stage()?
         let (till, rafi, eva, voice, server) = (s.till.clone(), s.rafi.clone(), s.eva.clone(), s.voice, s.server)
