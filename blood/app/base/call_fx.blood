@@ -61,6 +61,9 @@ pub enum CallOrder {
     Join { join: model.Call.Join, muted: bool, deafened: bool, setup: CallSetup }
     /// Goes on in another seat, after `CallTold.NeedsTicket`. Devices, camera and Live stay as they are.
     Renew { join: model.Call.Join }
+    /// Says again how the call stands that `Begin.in_call` was about: who is there and what of ours runs. Nothing
+    /// in it changes, only what the client before this one alone looked at is closed.
+    Resume
     /// A sound of the program that began just before is still played to its end.
     Leave
     Set { muted: bool, deafened: bool }

@@ -212,6 +212,13 @@ record the system's sound, and on 2026-12-23 the unanswered permission prompt st
 Mac. A test checks the constraints we pass. Automatic tests use the fake host and never open a real
 device.
 
+**A client that breaks in a call.** In a browser the engine, its worker, camera and Live belong to the page and not to the
+client, so a trap in the client ends none of them. The page notes what the engine tells (`standing` in `call.js`), also
+while no client listens. The next client is told `Begin.in_call`, finds its seat in what the one before it kept
+(`KeptCall`), and asks for the notes with `CallOrder.Resume`. The server and the others in the call notice nothing. If the
+server has given the seat away meanwhile, the client joins anew; if nobody returns to the call, it is hung up. The desktop
+program is one process: a trap ends it with its call, and the next start joins the call again.
+
 **Call keys.** What somebody assigned works everywhere during a call: `app.calls` hands the keys to `host.system.Outside`, which
 answers for each whether the desktop holds it. Linux has the GlobalShortcuts portal, Windows a hook for keyboard and mouse, macOS
 hot keys and a monitor for the side buttons. What the desktop does not hold, the window watches by its place on the keyboard.

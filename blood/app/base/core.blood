@@ -351,6 +351,7 @@ pub fn Core.new(b: Begin) -> Core {
     let at = Address.of(b.path)
     c.place = at.place.clone()
     if b.crashed { c.crashed = .Some(at.place.clone()) }
+    c.calls.orphan = b.in_call
     c.side = at.side
     c.find = at.find
     c.mark = at.mark.clone()

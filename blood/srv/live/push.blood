@@ -63,8 +63,9 @@ pub struct Pushes {
 priv fn note_push(mut w: World, t: Told) {
     if w.pushes.users.is_empty() { return }
     match t.event {
-        // A line that the server wrote only counts as unread.
-        .Message(.New { message, .. }) => if message.line is .None { w.pushes.news.push(.Said(message.clone())) }
+        // A line that the server wrote only counts as unread. An answer is told in two parts, for those who may
+        // read the original and for the others, and is one message all the same.
+        .Message(.New { message, .. }) => if message.line is .None && !w.pushes.news.any({ x => x is .Said(m) && m.id == message.id }) { w.pushes.news.push(.Said(message.clone())) }
         .Message(.Deleted { room, id }) => w.pushes.news.push(.Gone { room, message: id })
         .Notify(.Unread(u)) => if t.audience is .User(user) && w.pushes.users.contains(user) { w.pushes.news.push(.Read { user, room: u.room, upto: u.upto }) }
         .Notify(.Reacted { room, message, emoji, by, others }) => if t.audience is .User(to) && w.pushes.users.contains(to) {

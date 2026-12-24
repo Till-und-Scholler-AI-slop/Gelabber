@@ -248,6 +248,12 @@ export function pictures(tell, synthetic) {
         if (old !== (s.background ?? 'Off') && camera?.stream) { if (!camera.air) dress(); else mirror() }
       },
     },
+    /** For a client that takes the call over. A camera that only its person saw in a dialog is closed: the dialog is gone. */
+    resume() {
+      if (camera?.air) told()
+      else if (camera) { turn++; dark() }
+      if (live) liveTold()
+    },
     /** Another call, or none. */
     join(next) {
       call = next

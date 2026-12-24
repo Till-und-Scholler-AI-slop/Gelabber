@@ -1,7 +1,7 @@
 // usage: node live.mjs SERVER : two people, each in a Chromium of their own, at the real server program, which runs on
 // a free port with an empty folder. Leaves nothing behind; OUT=folder keeps pictures.
 import assert from 'node:assert/strict'
-import { launch, control } from './site.mjs'
+import { launch, control, brittle } from './site.mjs'
 import { serve } from './program.mjs'
 
 const { url, start, stop } = await serve(process.argv[2], port => ({ GELABBER_CALLS: `[::1]:${port}`, GELABBER_CALLS_PUBLIC: `calls.localhost:${port}` }))
@@ -26,6 +26,7 @@ async function person(name, language, before = () => {}) {
   // A voice out of numbers: no test opens a microphone or a loudspeaker.
   await page.addInitScript(how => { globalThis.gelabberSynthetic = how }, { voice: VOICES[name], hears: Object.values(VOICES), camera: { width: 640, height: 360, fps: 15 }, live: { width: 1280, height: 720, fps: 10 } })
   await page.addInitScript(before)
+  await brittle(page)
   page.setDefaultTimeout(8000)
   page.on('pageerror', e => problems.push(`${name}: ${e}`))
   page.on('console', m => { if (m.type() === 'error' && !/ERR_CONNECTION_REFUSED|ERR_QUIC_PROTOCOL_ERROR|QUIC_TLS_CERTIFICATE_UNKNOWN|WebSocket connection|status of 409/.test(m.text())) problems.push(`${name}: ${m.text()}`) })
@@ -177,6 +178,68 @@ await step('OPS-080 OPS-276 a call at an address of its own: join, hear, count, 
   await till.getByText('Noch niemand hier').waitFor()
   await press(till, 'neue-fotos')
   await press(rafi, 'neue-fotos')
+})
+await step('APP-015 a client that breaks in a call says so in its place, and the call goes on with camera and Live', async () => {
+  await press(till, 'Küche')
+  await press(till, 'Beitreten')
+  await press(till, 'Kamera einschalten')
+  await till.getByRole('dialog').getByRole('button', { name: 'Kamera einschalten' }).click()
+  await press(till, 'Live gehen')
+  await press(rafi, 'Küche')
+  await press(rafi, 'Join')
+  await press(rafi, 'Turn microphone on')
+  await press(rafi, 'Watch: Live of Till')
+  await plays(rafi, 'Live')
+  await plays(rafi, 'Camera')
+  await hears(till, 'rafi')
+  // Whoever breaks within five seconds of their start gets the card of the whole page.
+  for (const page of [till, rafi]) await page.waitForFunction(() => performance.now() > 5500)
+  // The numbers of the seats are in the names of the pictures. Whoever came anew would have another one.
+  const boxes = () => rafi.evaluate(() => [...document.querySelectorAll('[data-stream]')].map(el => el.dataset.stream).sort())
+  const before = await boxes()
+  await rafi.evaluate(() => { for (const el of document.querySelectorAll('[data-stream]')) el.stays = true })
+  const crash = async (page, said) => {
+    await page.evaluate(() => { gelabberCall.stays = true; globalThis.breaks = true; dispatchEvent(new Event('online')) })
+    await page.getByText(said).waitFor()
+    assert.ok(await page.evaluate(() => gelabberCall.stays))
+  }
+  await crash(till, 'Der Rest von Gelabber und dein Anruf laufen weiter.')
+  await control(till, 'Dein Live: 1 schaut zu').waitFor()
+  await picture(till, 'broken-in-call')
+  await hears(till, 'rafi')
+  await hears(rafi, 'till')
+  await plays(rafi, 'Live')
+  assert.deepEqual(await boxes(), before)
+  assert.ok(await rafi.evaluate(() => [...document.querySelectorAll('[data-stream]')].every(el => el.stays)))
+  // The one who watches goes on watching, without another press.
+  await press(rafi, 'neue-fotos')
+  await rafi.locator('[data-corner] [data-stream$=Live]').waitFor()
+  await crash(rafi, 'The rest of Gelabber and your call keep going.')
+  await press(rafi, 'Küche')
+  await plays(rafi, 'Live')
+  await plays(rafi, 'Camera')
+  assert.deepEqual(await boxes(), before)
+  await hears(rafi, 'till')
+  await picture(rafi, 'after-a-crash')
+  // The new client has the whole call in its hands.
+  await press(till, 'Erneut versuchen')
+  await till.locator('main [data-stream="0 Live"]').waitFor()
+  await press(till, 'Dein Live: 1 schaut zu')
+  await press(till, 'Beenden')
+  await press(till, 'Kamera ausschalten')
+  await rafi.waitForFunction(() => !document.querySelector('[data-stream]'))
+  await press(rafi, 'Turn microphone off')
+  await hears(till, 'rafi', false)
+  await press(rafi, 'Leave')
+  await press(till, 'Verlassen')
+  await till.getByText('Noch niemand hier').waitFor()
+  // The new client sends a picture of the Live at once, which may be too soon after the last one. It tries again.
+  problems.splice(0, problems.length, ...problems.filter(p => !/RuntimeError: unreachable|status of 429/.test(p)))
+  await press(till, 'neue-fotos')
+  // Without a call a reload costs nothing, and it is the way back to the page that broke.
+  await press(rafi, 'neue-fotos')
+  await press(rafi, 'Reload')
+  await rafi.locator('main textarea').waitFor()
 })
 await step('VOX-159 VOX-164 the browser asks before a call is closed, and a reload comes back into the call', async () => {
   const asked = []

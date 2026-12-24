@@ -429,6 +429,23 @@ test "VOX-099 the desktop app sends the sound of all programs or of one with a L
     assert hears(p) == ""
 }
 
+test "VOX-152 everything about a Live is set from its button, before it starts and while it runs" {
+    let p = joined_on_desktop()
+    p.fake.plugged = app.base.CallDevices { can: app.base.CallCan { hears: true }, programs: [app.base.CallProgram { app: "music", name: "Musik" }] }
+    let parts = ["Ton mitsenden", "Text scharf halten", "Vorschaubild zeigen", "Alle außer Gelabber"]
+    p.press("Live einstellen")
+    p.wait(3_000)
+    for x in parts { assert p.has(x) }
+    assert p.has("Auflösung: Automatisch (bis 1080p)") && !p.has("Etwas anderes zeigen")
+    p.press("Live gehen")
+    p.wait(3_000)
+    p.press("Bildschirm 1")
+    p.press("Dein Live")
+    for x in parts { assert p.has(x) }
+    p.press("Etwas anderes zeigen")
+    assert p.has("Bildschirm 1")
+}
+
 test "VOX-100 a window brings the sound of its program along, and a choice during the Live wins" {
     let p = joined_on_desktop()
     p.fake.screens[1].program = .Some(app.base.CallProgram { app: "game.exe", name: "Spiel" })
