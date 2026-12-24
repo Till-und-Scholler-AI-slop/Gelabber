@@ -17,6 +17,10 @@ pub struct Calls {
     pictures: Pictures = Pictures {}
     /// The person may speak since a moment ago. Nobody hears them before they open the microphone.
     held: bool = false
+    /// What the person chose as keys of a call.
+    binds: Vec<Bind> = []
+    /// The next key is for this action, and does nothing else.
+    records: Option<CallAct> = .None
     /// The key of push-to-talk is down.
     talks: bool = false
     /// What the host uses. It changes only through `app.calls`, which tells the host.

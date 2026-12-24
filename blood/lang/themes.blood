@@ -121,3 +121,6 @@ pub fn copy_of(l: model.Language, name: str) -> str {
         .English => "$name (copy)"
     }
 }
+pub const ACCENTS: lang.Text = lang.Text { de: "Farben der Server", en: "Server colours" }
+pub const ACCENTS_ON: lang.Text = lang.Text { de: "Akzentfarbe des Servers übernehmen", en: "Use the server's accent colour" }
+pub const ACCENTS_TEXT: lang.Text = lang.Text { de: "Solange du auf einem Server bist, ersetzt seine Akzentfarbe die deines Themes.", en: "While you are on a server, its accent colour replaces the one of your theme." }

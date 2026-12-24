@@ -1,6 +1,8 @@
 namespace app.settings
 
 pub struct State {
+    /// The server's colour that is on the screen now.
+    tinted: Option<u32> = .None
     /// What the server has, and what was changed here since.
     server: model.Look.Doc = model.Look.Doc {}
     ops: Vec<Op> = []
@@ -38,6 +40,9 @@ pub enum Spot { Background, Panel, Surface, Rail, Text, Muted, Accent, Border, S
 
 @derive(Eq, Show)
 pub enum Msg {
+    /// Keeps the last conversations on this device, or deletes them.
+    Copies
+    Accents(bool)
     /// 0 the system decides, 1 dark, 2 light.
     Scheme(u64)
     Language(model.Language)
@@ -100,6 +105,7 @@ impl view.Typed for Msg {
 }
 
 pub const SCHEME: str = "scheme"
+const ACCENTS: str = "accents"
 pub const LANGUAGE: str = "language"
 /// The names under which this device keeps its choices.
 pub const SIZE: str = "size"
@@ -125,6 +131,14 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
             s.trying = .None
             s.change(.Apply(id), mut c)
             c.done(SCHEME)
+        }
+        .Accents(on) => {
+            s.change(.Accents(on), mut c)
+            c.done(ACCENTS)
+        }
+        .Copies => {
+            c.keep_copies(!c.keeps_copies())
+            c.done(app.base.COPIES)
         }
         .Language(l) => {
             c.language = l
@@ -166,12 +180,10 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
             s.keep(ALONE, id, mut c)
         }
         .CopyId => {
-            c.fx.push(.Copy { text: "${c.me.n}" })
-            c.say(c.t(lang.COPIED))
+            c.to_clipboard("${c.me.n}")
         }
         .CopyText(t) => {
-            c.fx.push(.Copy { text: move t })
-            c.say(c.t(lang.COPIED))
+            c.to_clipboard(move t)
         }
         .HideHint => {
             c.choose(NO_HINT, true)
@@ -221,16 +233,18 @@ pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
             if !c.system_strong { c.choose(NO_HINT, false) }
             s.put_on(mut c)
         }
-        .Timer { tag } => { if tag == NEWS { s.tells_news(mut c) } }
+        .Timer { tag } => if tag == NEWS { s.tells_news(mut c) } else if tag == PAGES { s.asks_pages(mut c) }
         .Chosen { tag } => { if tag == NEWS { c.visit("/settings/about#whats-new") } }
+        .Event(.Server(_)) => s.tint(mut c)
         .Went => {
+            s.tint(mut c)
             s.asks_pages(mut c)
             if s.edit.is_some() && !(c.place is .Settings { of: .You, .. }) {
                 s.edit = .None
                 s.put_on(mut c)
             }
         }
-        .Http { tag, status, body } => if tag == PAGES { s.brought_pages(body) } else { s.brought(tag, status, body, mut c) }
+        .Http { tag, status, body } => if tag == PAGES { s.brought_pages(body, mut c) } else { s.brought(tag, status, body, mut c) }
         .Store => { if s.edit.is_some() { s.store(mut c) } }
         .Discard => s.discard(mut c)
         .SignedOut => {
@@ -248,9 +262,9 @@ pub fn sections(c: app.base.Core, of: app.base.Area) -> Vec<app.base.Section> {
     if !(of is .You) { return [] }
     let out: Vec<app.base.Section> = [
         app.base.Section { key: "appearance", title: lang.settings.APPEARANCE, icon: "light", group: lang.settings.GROUP_APP, rank: 200, holds: [lang.settings.SCHEME, lang.settings.SIZE, lang.settings.DENSE, lang.settings.BRIGHT, lang.settings.MOTION, lang.settings.ICON] }
-        app.base.Section { key: "themes", title: lang.themes.TITLE, icon: "palette", group: lang.settings.GROUP_APP, rank: 210, holds: [lang.themes.GALLERY, lang.themes.PAIR, lang.themes.OWN, lang.themes.ALONE] }
-        app.base.Section { key: "language", title: lang.settings.LANGUAGE, icon: "language", group: lang.settings.GROUP_APP, rank: 220, holds: [lang.settings.TONGUE] }
-        app.base.Section { key: "advanced", title: lang.settings.ADVANCED, icon: "settings", group: lang.settings.GROUP_APP, rank: 290, holds: [lang.settings.ID] }
+        app.base.Section { key: "themes", title: lang.themes.TITLE, icon: "palette", group: lang.settings.GROUP_APP, rank: 220, holds: [lang.themes.GALLERY, lang.themes.PAIR, lang.themes.ACCENTS, lang.themes.OWN, lang.themes.ALONE] }
+        app.base.Section { key: "language", title: lang.settings.LANGUAGE, icon: "language", group: lang.settings.GROUP_APP, rank: 205, holds: [lang.settings.TONGUE] }
+        app.base.Section { key: "advanced", title: lang.settings.ADVANCED, icon: "settings", group: lang.settings.GROUP_APP, rank: 280, holds: [lang.settings.ID] }
         app.base.Section { key: "about", title: lang.about.TITLE, icon: "info", group: lang.settings.GROUP_APP, rank: 299, holds: [lang.about.VERSION, lang.about.NEWS, lang.about.INSTANCE, lang.about.LICENCES] }
     ]
     // Nobody has these keys on glass.

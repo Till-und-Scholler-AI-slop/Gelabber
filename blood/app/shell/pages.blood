@@ -58,7 +58,10 @@ fn top(c: app.base.Core, icon: str, title: str, mut b: view.Build<Msg>) {
 /// A page of the servers' subject under its own title.
 fn plain(s: State, title: lang.Text, mut b: view.Build<Msg>, body: (mut view.Build<app.servers.Msg>) -> ()) {
     b.el(.Row, "bar") { mut b =>
-        if s.core.shape is .Phone { back(s.core, mut b) }
+        if s.core.shape is .Phone {
+            lists_button(s.core, mut b)
+            server_face(s.core, mut b)
+        }
         b.words(.Heading, "bar-title", s.core.t(title))
     }
     line(mut b)
@@ -81,7 +84,7 @@ fn shared(s: State, mut b: view.Build<Msg>) {
 fn nothing(s: State, icon: str, title: lang.Text, text: lang.Text, mut b: view.Build<Msg>) {
     let c = s.core
     if c.shape is .Phone {
-        b.el(.Row, "bar") { mut b => back(c, mut b) }
+        b.el(.Row, "bar") { mut b => lists_button(c, mut b) }
         line(mut b)
     }
     notices(s, mut b)
@@ -91,16 +94,34 @@ fn nothing(s: State, icon: str, title: lang.Text, text: lang.Text, mut b: view.B
     }
 }
 
+/// In place of the page that broke. The lists beside it lead to every other page.
+fn broken(s: State, mut b: view.Build<Msg>) {
+    let c = s.core
+    if c.shape is .Phone {
+        b.el(.Row, "bar") { mut b => lists_button(c, mut b) }
+        line(mut b)
+    }
+    notices(s, mut b)
+    b.el(.Col, "state") { mut b =>
+        b.words(.Alert, "state-title", c.t(lang.shell.BROKEN))
+        b.words(.Para, "state-text", c.t(lang.shell.BROKEN_TEXT))
+        kit.button(mut b, kit.Button { label: c.t(lang.RELOAD), tone: .Main }, Msg.Reload)
+    }
+}
+
 fn conversation(s: State, mut b: view.Build<Msg>) {
     let c = s.core
     let .Some(id) = c.room else { return }
     let .Some(room) = c.room_at(id) else { return }
     b.el(.Row, "bar") { mut b =>
-        if c.shape is .Phone { back(c, mut b) }
+        if c.shape is .Phone {
+            lists_button(c, mut b)
+            server_face(c, mut b)
+        }
         if c.can_fold() { kit.button(mut b, kit.Button { label: c.t(if c.is_folded() { lang.shell.UNFOLD } else { lang.shell.FOLD }), tone: .Bare, icon: "sidebar", words: false, keys: c.key_name(app.base.Key { key: "s", alt: true, ..c.combo("", false) }) }, Msg.Fold) }
         if room.server.is_none() { b.part({ move x => Msg.Talks(move x) }) { mut b => app.talks.draw_bar(c, id, mut b) } } else {
             kit.icon(mut b, app.base.room_icon(room), 20)
-            b.words(.Heading, "bar-title", c.room_name(room))
+            b.part({ move x => Msg.Servers(move x) }) { mut b => app.servers.draw_name(c, room, mut b) }
         }
         if room.kind is .Voice && room.server is .Some(server) { kit.button(mut b, kit.Button { label: c.t(lang.whiteboard.TITLE), tone: .Bare, icon: "whiteboard", words: false }, Msg.Go(.Board(server))) }
         room_tools(s, mut b)
@@ -159,7 +180,7 @@ fn chat_button(c: app.base.Core, room: model.Room, mut b: view.Build<Msg>) {
 fn official(s: State, mut b: view.Build<Msg>) {
     let c = s.core
     b.el(.Row, "bar") { mut b =>
-        if c.shape is .Phone { back(c, mut b) }
+        if c.shape is .Phone { lists_button(c, mut b) }
         kit.icon(mut b, "shield", 20)
         b.words(.Heading, "bar-title", lang.contact.operators_of(c.language, c.contact.instance))
         kit.chip(mut b, c.t(lang.contact.OFFICIAL))
@@ -198,7 +219,9 @@ fn room_tools(s: State, mut b: view.Build<Msg>) {
     // On a phone it stands under the list of channels, and here the name needs the room.
     if !(s.core.shape is .Phone) { b.part({ move x => Msg.Notify(move x) }) { mut b => app.notify.draw_inbox_button(s.core, mut b) } }
     let voice = s.core.room is .Some(id) && s.core.is_voice(id)
-    if !full && !(voice && s.core.shape is .Phone) { b.part({ move x => Msg.Search(move x) }) { mut b => app.search.draw_button(s.core, mut b) } }
+    // The messages of a voice channel stand beside the call, under a header of their own.
+    if !voice && !full { b.part({ move x => Msg.Search(move x) }) { mut b => app.search.draw_button(s.core, mut b) } }
+    if !(s.core.shape is .Phone) && s.core.room is .Some(id) { b.part({ move x => Msg.Notify(move x) }) { mut b => app.notify.draw_bell(s.core, id, mut b) } }
     if s.core.room is .Some(id) { b.part({ move x => Msg.Calls(move x) }) { mut b => app.calls.draw_tools(s.calls, s.core, id, mut b) } }
     if s.core.room is .Some(id) && s.core.room_at(id) is .Some(room) && voice { chat_button(s.core, room, mut b) }
     b.part({ move x => Msg.Servers(move x) }) { mut b => app.servers.draw_people_button(s.core, mut b) }

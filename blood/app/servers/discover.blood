@@ -83,7 +83,7 @@ fn on_find(mut s: State, move m: FindMsg, mut c: app.base.Core) {
             s.finding.joining = .Some(id)
             c.ask(.Find(.Join { server: id }))
         }
-        .Open(id) => c.open_server(id)
+        .Open(id) => c.go(.Server(id))
         .Tab(i) => c.turn(if i == 0 { .Discover {} } else { .JoinRequests })
         .List(x) => on_edit(mut s, .Set(.Listing(.Some(move x))), mut c)
         .Unlist => on_edit(mut s, .Set(.Listing(.None)), mut c)

@@ -1,0 +1,40 @@
+/// Questions before something is lost.
+namespace app.play
+
+test "APP-032 what destroys something asks first, names what is lost, begins on Cancel, and Escape changes nothing" {
+    for (name, title, loss, yes) in [
+        ("delete", "Nachricht löschen?", "Sie verschwindet für alle.", "Löschen")
+        ("server-delete", "Server löschen", "Alle Kanäle, Nachrichten, Dateien und Mitgliedschaften gehen für immer verloren.", "Server löschen")
+        ("mod-ban", "Till", "Ein erneuter Beitritt ist dann nicht möglich", "Sperren")
+        ("security-delete", "Konto löschen", "", "Konto löschen")
+    ] {
+        let (p, steps) = scene(name, begin_wide())
+        for s in steps { p.step(s) }
+        let open = dialogs(p.app.screen.root)
+        assert open.len() == 1
+        assert open[0].words().contains(title) && open[0].words().contains(loss)
+        assert first_focus(open[0]) == "Abbrechen"
+        let danger: Vec<str> = []
+        destroyers(open[0], mut danger)
+        assert danger == [yes.clone()]
+        let asked = p.fake.asked.len()
+        p.press_away()
+        assert dialogs(p.app.screen.root).is_empty() && p.fake.asked.len() == asked
+    }
+    // A harmless question begins on its answer.
+    let (p, steps) = scene("leave", begin_wide())
+    for s in steps { p.step(s) }
+    assert first_focus(dialogs(p.app.screen.root)[0]) == "Seite öffnen"
+    p.press_away()
+    assert dialogs(p.app.screen.root).is_empty()
+}
+
+test "a page that broke says so in its place, and every other page is there" {
+    let s = sample()
+    let plans = s.plans
+    let path = "/s/${s.sofa.n}/c/${s.general.n}"
+    let p = Play.start(move s.fake, app.base.Begin { path, crashed: true, browser: true, ..begin_wide() })
+    assert p.says("Diese Seite ist auf einen Fehler gestoßen.") && !p.has("Nachricht an #allgemein") && p.has("Neu laden")
+    p.press("pläne")
+    assert p.app.s.core.room == .Some(plans) && p.has("Nachricht an #pläne") && !p.has("Neu laden")
+}

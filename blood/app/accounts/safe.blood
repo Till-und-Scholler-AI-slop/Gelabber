@@ -228,7 +228,7 @@ pub fn Safe.update(mut s: Safe, move m: SafeMsg, mut c: app.base.Core) {
             s.send(mut c, .Renew { provider })
         }
         .CopyCodes => {
-            if s.deed is .Some(.Codes(list)) { c.fx.push(.Copy { text: std.text.join(list, "\n") }) }
+            if s.deed is .Some(.Codes(list)) { c.to_clipboard(std.text.join(list, "\n")) }
             s.kept = true
         }
         .KeepCodes => {
@@ -236,7 +236,7 @@ pub fn Safe.update(mut s: Safe, move m: SafeMsg, mut c: app.base.Core) {
             s.kept = true
         }
         .CopyKey => {
-            if s.deed is .Some(.CodesScan { key, .. }) { c.fx.push(.Copy { text: key.clone() }) }
+            if s.deed is .Some(.CodesScan { key, .. }) { c.to_clipboard(key.clone()) }
             s.kept = true
         }
         .Scan => c.fx.push(.Scan { tag: SCAN.clone(), title: c.t(lang.security.LET_IN_SCAN), shut: c.t(lang.CANCEL) })

@@ -206,15 +206,30 @@ fn draw_tile(c: app.base.Core, x: model.Server, mut b: view.Build<Msg>) {
     enter_row(of, view.mix(x.id.n.to_u64(), 1) | 1, key, mut b)
     draw_mark(here, !badge.is_empty(), mut b)
     let on = b.on(.Press, Msg.Open(x.id))
-    b.enter(view.Node { kind: .Button, look: if here { "rail-here" } else { "rail-tile" }, flags: if here { view.SELECTED } else { 0 }, label: named(c, x.name, badge), more: grip(of), on: [on] })
+    let stir = stir_of(c, x.id)
+    let lines = lines_about(c, x, badge)
+    let more = grip(of)
+    more.push(.Tip { text: "${x.name}\n${std.text.join(lines, "\n")}" })
+    if badge.count > 0 || stir is .Live { more.push(.Calls { rank: 1 }) }
+    b.enter(view.Node { kind: .Button, look: if here { "rail-here" } else if is_silenced(c, x.id) { "rail-dim" } else { "rail-tile" }, flags: if here { view.SELECTED } else { 0 }, label: named(c, x.name, badge), more, on: [on] })
     b.run(letters(x.name))
+    draw_stir(stir, mut b)
+    draw_joins(asks_for(c, x.id), mut b)
     draw_count(badge, mut b)
     b.leave()
-    b.layer(key, view.Node { kind: .Menu, look: "menu", label: x.name.clone() }) { mut b => tile_menu(c, x, mut b) }
+    b.layer(key, view.Node { kind: .Menu, look: "menu", label: x.name.clone() }) { mut b => tile_menu(c, x, lines, mut b) }
     b.leave()
 }
 
-fn tile_menu(c: app.base.Core, x: model.Server, mut b: view.Build<Msg>) {
+fn tile_menu(c: app.base.Core, x: model.Server, lines: Vec<str>, mut b: view.Build<Msg>) {
+    // No finger can rest on the tile to read this.
+    if c.coarse {
+        b.el(.Col, "tile-lines") { mut b =>
+            b.words(.Para, "tile-name", x.name)
+            for line in lines { b.words(.Para, "tile-line", line) }
+        }
+        kit.menu_line(mut b)
+    }
     notify_rows(c, .Server(x.id), mut b)
     if c.can(x.id, .Invite) { kit.menu_item(mut b, "people", c.t(lang.invites.INVITE), false, Msg.Invite(.Give(x.id))) }
     draw_moves(c, .Server(x.id), mut b)
@@ -244,20 +259,26 @@ fn draw_folder(c: app.base.Core, f: model.Rail.Folder, open: bool, mut b: view.B
     let of = model.Rail.Spot.Folder(f.id)
     let badge = notice.Badge {}
     let here = false
+    let stir = Stir.Quiet
+    let joins: u64 = 0
     if !open {
         for id in f.servers {
             let x = c.server_badge(.Some(id))
             badge.count += x.count
             if x.dot { badge.dot = true }
             if c.server == .Some(id) { here = true }
+            stir = stir.or(stir_of(c, id))
+            joins += asks_for(c, id)
         }
     }
     let key = view.mix(f.id.to_u64(), 23) | 1
     enter_row(of, view.mix(f.id.to_u64(), 24) | 1, key, mut b)
     draw_mark(here, !badge.is_empty(), mut b)
     let on = b.on(.Press, Msg.Rail(.Fold(f.id)))
+    let more = grip(of)
+    if badge.count > 0 || stir is .Live { more.push(.Calls { rank: 1 }) }
     let name = lang.rail.folder(c.language, folder_label(c, f))
-    b.enter(view.Node { kind: .Button, look: if here { "rail-here" } else { "rail-tile" }, flags: if open { view.EXPANDED } else { 0 }, label: named(c, name, badge), more: grip(of), on: [on] })
+    b.enter(view.Node { kind: .Button, look: if here { "rail-here" } else { "rail-tile" }, flags: if open { view.EXPANDED } else { view.SHUT }, label: named(c, name, badge), more, on: [on] })
     if open {
         b.enter(view.Node { kind: .Row, look: if f.colour == 0 { "rail-folder" } else { "tint-${f.colour}" }, flags: view.QUIET })
         kit.icon(mut b, "folder", 24)
@@ -275,6 +296,8 @@ fn draw_folder(c: app.base.Core, f: model.Rail.Folder, open: bool, mut b: view.B
         }
         b.leave()
     }
+    draw_stir(stir, mut b)
+    draw_joins(joins, mut b)
     draw_count(badge, mut b)
     b.leave()
     b.layer(key, view.Node { kind: .Menu, look: "menu", label: name.clone() }) { mut b =>

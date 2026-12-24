@@ -29,6 +29,13 @@ pub fn rows<Msg: std.Storable>(mut b: view.Build<Msg>, c: app.base.Core, place: 
     kit.menu_row(mut b, kit.Item { icon: "bell", label: c.t(lang.notify.MORE) }, tell(.More))
 }
 
+/// The button over a conversation that says whether it is muted, and opens what the person is told of it.
+pub fn draw_bell(c: app.base.Core, id: model.Id<model.Room>, mut b: view.Build<Msg>) {
+    let .Some(r) = c.room_at(id) else { return }
+    let muted = c.rule(r).muted_ms > 0
+    kit.button(mut b, kit.Button { label: c.t(if muted { lang.notify.BELL_MUTED } else { lang.notify.BELL }), tone: .Bare, icon: if muted { "bell-off" } else { "bell" }, words: false }, Msg.In { place: .Room(id), a: .More })
+}
+
 fn number(p: model.Notify.Place) -> u64 { match p { .Server(id) => id.n.to_u64(), .Room(id) => id.n.to_u64() } }
 
 /// Whether anything there is unread.

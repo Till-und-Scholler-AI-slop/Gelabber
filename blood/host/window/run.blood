@@ -6,7 +6,7 @@ namespace host.window
 pub service System {
     /// Writes the file that `Kept` lives in.
     fn keep(text: str);
-    fn copy(text: str);
+    fn copy(text: str) -> bool;
     fn paste() -> Option<str>;
     /// Lets the person choose files. Empty when they changed their mind, `.None` when the dialog does not open.
     fn choose() -> Option<Vec<str>>;
@@ -235,10 +235,10 @@ fn serve(mut r: ui.app.Runner<ui.app.Main, host.desk.Msg>, mut c: Client, mut a:
     for t in move tasks {
         match move t {
             .Keep => keep = true
-            .Copy { text } => System.copy(text)
+            .Copy { text } => c.app.input(now_ms(), .Copied { ok: System.copy(text) })
             .Paste { id } => if System.paste() is .Some(text) { tell(mut r, mut c, .Edit { id, op: .Type { text } }) }
             .Browse { href } => if may_browse(href) && !System.browse(href) {
-                System.copy(href)
+                let _ = System.copy(href)
                 c.app.input(now_ms(), .Desk(.NotOpened { href: move href }))
             }
             .Drop { path } => System.drop(path)
@@ -247,6 +247,7 @@ fn serve(mut r: ui.app.Runner<ui.app.Main, host.desk.Msg>, mut c: Client, mut a:
             .NoNotice { tag } => host.system.Outside.hide(tag)
             .AskNotices => host.system.Outside.ask_notices()
             .Named { card } => host.system.Outside.name_call(card)
+            .Say { text, now } => { let _ = ui.WindowHost.a11y_announce(r.window_handle(ui.app.MAIN), std.bytes.of_str(text), if now { 0 } else { 1 }) }
             .Call(call) => a.called(mut c, move call, now_ms())
             .Session => {
                 sign_in(mut c.kept, c.token)

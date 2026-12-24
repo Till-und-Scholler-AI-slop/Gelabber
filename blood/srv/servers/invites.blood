@@ -82,7 +82,7 @@ priv fn make_invite(mut w: srv.live.World, who: srv.live.Actor, key: str, server
     terms.check()?
     if !terms.roles.is_empty() { check_given(w, me, server, terms.roles)? }
     let roles = std.json.encode(terms.roles)
-    // Sent twice, the second one finds the link of the first, which has the same terms.
+    // Sent twice, the second one finds the link of the first, which has the same terms. If that is over by now, a new one is due.
     let twice = store.made_before(who.user, key)?.is_some()
     let rows = working(server)?
     if !another || twice {
@@ -93,7 +93,7 @@ priv fn make_invite(mut w: srv.live.World, who: srv.live.Actor, key: str, server
     let ends: Option<i64> = match terms.hours { .Some(h) => .Some(now + h * 3_600_000), .None => .None }
     let code = new_code()
     let _ = sql"INSERT INTO invites(code, server, maker, made_ms, hours, ends_ms, uses_most, roles) VALUES($code, $server, ${who.user}, $now, ${terms.hours}, $ends, ${terms.uses}, $roles)".exec()?
-    store.remember(who.user, key, 0, now)?
+    if !twice { store.remember(who.user, key, 0, now)? }
     w.audit(who, server, .InviteAdded, srv.live.Entry { name: code.clone() })?
     let .Some(made) = find_invite(code)? else { fail .Broken }
     .Made { invite: invite_of(w, made)?, fresh: true }

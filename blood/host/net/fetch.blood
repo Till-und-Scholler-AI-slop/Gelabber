@@ -85,7 +85,7 @@ fn ask(move r: http.ClientRequest, move tag: str) -> News needs { http.Client } 
             if a.header("Set-Cookie") is .Some(c) { set = session(c) }
             .Answer { tag, status: a.status.to_i64(), body: std.text.from_utf8_lossy(a.body.view_of()), token: set }
         }
-        .Err(_) => .Answer { tag, status: 0, body: "", token: .None }
+        .Err(why) => .Answer { tag, status: 0, body: "", token: .None, lost: .Some(lost_answer(why)) }
     }
 }
 

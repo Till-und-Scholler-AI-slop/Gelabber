@@ -96,6 +96,13 @@ pub fn Core.up(mut c: Core) {
     }
 }
 
+/// A finger moved the whole page: to the right it uncovers the lists, to the left the page comes back.
+pub fn Core.slide(mut c: Core, by: str) {
+    if !(c.shape is .Phone) || c.place.is_settings() && c.level() is .Lists { return }
+    if by == "1" && !(c.level() is .Lists) { c.up() }
+    if by == "-1" && c.level() is .Lists && c.under.clone() is .Some(page) && c.is_there(page) { c.go(page.clone()) }
+}
+
 enum How { Step, Turn, Back, Told }
 
 /// `Told`: the browser is at the new address already.
@@ -155,11 +162,14 @@ pub fn Core.leave_anyway(mut c: Core) {
 fn Core.arrive(mut c: Core, move to: Address) {
     let settings = to.place.is_settings()
     if settings && !c.place.is_settings() { c.behind = c.place.clone() }
+    let page = c.level() is .Page && !c.place.is_settings()
+    let was = c.place.clone()
     // The pane of the last place does not fit the next one.
     c.place = to.place.clone()
     c.side = to.side
     c.find = to.find
     c.mark = to.mark.clone()
+    if page && c.level() is .Lists && !settings { c.under = .Some(move was) }
     let from = c.room
     if c.session is .In { c.stand() }
     c.news.push(.Went)
@@ -242,27 +252,44 @@ fn Core.show(mut c: Core, room: Option<model.Id<model.Room>>) {
     c.line = .None
     if room is .Some(id) {
         // Coming back to a server opens a conversation, not the page of a call.
-        if c.room_at(id) is .Some(r) && r.server is .Some(s) && r.kind is .Text { c.save("room.${s.n}", "${id.n}") }
+        if c.room_at(id) is .Some(r) && r.server is .Some(s) && r.kind is .Text { c.save(c.last_key(s), "${id.n}") }
         if c.unread.get_view(id) is .Some(u) {
             c.line = .Some(u.upto)
             if c.aim.is_none() { c.aim = .Some(.After { room: id, id: u.upto }) }
         }
+        c.copy_opened(id)
         c.news.push(.Opened(id))
     }
+}
+
+fn Core.last_key(c: Core, server: model.Id<model.Server>) -> str { "room.${c.me.n}.${server.n}" }
+
+/// The channel that was open last in a server, if it is still there.
+fn Core.kept_room(c: Core, id: model.Id<model.Server>) -> Option<model.Id<model.Room>> {
+    let last = c.kept(c.last_key(id)) ?? ""
+    for r in c.rooms_of(id, .Text) { if "${r.id.n}" == last { return .Some(r.id) } }
+    .None
 }
 
 /// The channel that was open last in a server, or else its first one.
 fn Core.last_room(c: Core, id: model.Id<model.Server>) -> Option<model.Id<model.Room>> {
     if c.blocked.contains(id) { return .None }
+    if c.kept_room(id) is .Some(room) { return .Some(room) }
     let rooms = c.rooms_of(id, .Text)
-    let last = c.kept("room.${id.n}") ?? ""
-    for r in rooms { if "${r.id.n}" == last { return .Some(r.id) } }
     if rooms.is_empty() { .None } else { .Some(rooms[0].id) }
 }
 
-/// Shows a server and, where there is space for it, the channel that was open there before.
+/// The channel to which a press on a server leads. None means its overview: on the first visit, and while people
+/// talk there, because the overview shows who.
+pub fn Core.landing(c: Core, id: model.Id<model.Server>) -> Option<model.Id<model.Room>> {
+    if c.rooms.any({ r => r.server == .Some(id) && r.kind is .Voice && !c.present(r.id).is_empty() }) { return .None }
+    c.kept_room(id)
+}
+
+/// Shows a server. A phone shows its channels first.
 pub fn Core.open_server(mut c: Core, id: model.Id<model.Server>) {
-    if !(c.shape is .Phone) && c.last_room(id) is .Some(room) { c.go(.Room { server: id, room }) } else { c.go(.Server(id)) }
+    if c.shape is .Phone || c.blocked.contains(id) { return c.go(.Server(id)) }
+    c.go(match c.landing(id) { .Some(room) => .Room { server: id, room }, .None => .Overview(id) })
 }
 
 pub fn Core.open_room(mut c: Core, id: model.Id<model.Room>) {
@@ -373,13 +400,12 @@ fn Core.failed(mut c: Core, reference: str) {
 
 /// Somebody pressed the button of a notice. Copies the digits of a failure, or tells the subjects.
 pub fn Core.press_notice(mut c: Core, key: u64, move tag: str) {
-    c.shut_toast(key)
     if !tag.starts_with(REFERENCE) {
+        c.shut_toast(key)
         c.news.push(.Chosen { tag: move tag })
         return
     }
-    c.fx.push(.Copy { text: tag[REFERENCE.len()..].clone() })
-    c.say(c.t(lang.COPIED))
+    c.copy_from(key, tag[REFERENCE.len()..].clone())
 }
 
 fn Core.toast(mut c: Core, move t: Toast, ms: i64) {

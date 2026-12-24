@@ -5,6 +5,8 @@ const SEEN: str = "news-seen"
 const NEWS: str = "whats-new"
 const NEWS_MS: i64 = 3_000
 const PAGES: str = "about-pages"
+/// So long after a question for them that got no answer comes the next one.
+const AGAIN_MS: i64 = 5000
 const RELEASE_PAGE: str = "https://github.com/Till-und-Scholler-AI-slop/Gelabber/releases/tag/v"
 
 /// The newest note that this version has and that is newer than `seen`. Nothing seen yet is a first
@@ -43,8 +45,8 @@ fn State.asks_pages(s: State, mut c: app.base.Core) {
     }
 }
 
-fn State.brought_pages(mut s: State, body: str) {
-    if (try std.json.decode<model.Door.Reply>(body)) is .Ok(.Sight(x)) { s.pages = .Some(x.pages.clone()) }
+fn State.brought_pages(mut s: State, body: str, mut c: app.base.Core) {
+    if (try std.json.decode<model.Door.Reply>(body)) is .Ok(.Sight(x)) { s.pages = .Some(x.pages.clone()) } else { c.fx.push(.After { tag: PAGES.clone(), ms: AGAIN_MS }) }
 }
 
 /// Where this runs, as it helps in a report about a fault.

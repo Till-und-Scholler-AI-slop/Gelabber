@@ -215,6 +215,8 @@ await step('VOX-208 VOX-209 VOX-210 VOX-213 a call in a conversation: ring, answ
 })
 await step('VOX-166 a call whose program does not load says so', async () => {
   await till.route('**/calls/calls.js', r => r.abort())
+  // It was loaded soon after the start.
+  await till.reload()
   await press(till, 'Küche')
   await press(till, 'Beitreten')
   await till.getByText('Der Teil für Anrufe ließ sich nicht laden', { exact: false }).waitFor()

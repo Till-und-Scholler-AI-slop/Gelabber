@@ -131,6 +131,9 @@ fn own_looks() -> Vec<kit.Look> { [
     kit.Look { name: "call-hint", is: kit.Style { text: .Body, ink: .Muted, center: true } }
 
     kit.Look { name: "call-pair", is: kit.Style { row: true, align: .Center } }
+    kit.Look { name: "call-bind", is: kit.Style { row: true, w: .Fill, min_h: 36, gap: 8, align: .Center, text: .Body, ink: .Text } }
+    kit.Look { name: "call-key-name", is: kit.Style { text: .Label, ink: .Text } }
+    kit.Look { name: "call-key-none", is: kit.Style { text: .Label, ink: .Muted } }
     kit.Look { name: "call-note", is: kit.Style { row: true, w: .Fill, pad: kit.sides(12, 6), gap: 8, align: .Center, bg: .TintAccent, ink: .Text, text: .Body } }
     kit.Look { name: "call-faces", is: kit.Style { row: true, h: .Px(44), pad: kit.sides(8, 0), gap: 4, align: .Center, radius: .Md, hover: kit.OVER, pressed: kit.DOWN } }
     kit.Look { name: "call-face", is: kit.Style { row: true, align: .Center, justify: .Center } }
