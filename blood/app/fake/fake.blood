@@ -75,6 +75,8 @@ pub struct Fake {
     hold_uploads: bool = false
     /// Every command that changes something is refused with this.
     refuse: Option<model.Refusal> = .None
+    /// Pages of messages do not come.
+    refuse_reads: bool = false
     /// What the card for people who are not signed in shows.
     door: model.Door.Sight = model.Door.Sight { passkeys: true }
     /// What the next requests around signing in get instead of the usual answer.
@@ -140,6 +142,10 @@ pub fn Fake.add_server(mut f: Fake, name: str, people: Vec<model.Id<model.User>>
     f.members.push(model.Server.Members { server: id, members: move members })
     f.boards.push(model.Board { server: id, base: model.Flags.usual() })
     id
+}
+
+pub fn Fake.add_member(mut f: Fake, server: model.Id<model.Server>, user: model.Id<model.User>) {
+    for m in mut f.members { if m.server == server { m.members.push(model.Member { user, joined_ms: f.now_ms }) } }
 }
 
 pub fn Fake.add_room(mut f: Fake, server: model.Id<model.Server>, kind: model.RoomKind, name: str) -> model.Id<model.Room> {
@@ -362,6 +368,12 @@ fn no(status: i64, r: model.Refusal) -> (i64, str) { (status, std.json.encode(r)
 
 fn Fake.http(mut f: Fake, path: str, body: str) -> (i64, str) {
     if !f.up { return (0, "") }
+    if path == "/emoji.txt" { return (200, mark.EMOJI_DATA.clone()) }
+    if path.starts_with("/api/files?name=") {
+        let made = model.File { id: model.Id<model.File> { n: f.id() }, name: path.replace("/api/files?name=", ""), mime: "application/json", size: body.len().to_i64() }
+        f.files.push(made.clone())
+        return (200, std.json.encode(made))
+    }
     let look = path.starts_with("/api/door") && (try std.json.decode<model.Door.Ask>(body)) is .Ok(.Look)
     if !look && path != "/api/sign-out" && f.door_says.try_remove(0) is .Some(r) { return (200, std.json.encode(r)) }
     if !look && path != "/api/sign-out" && f.door_no is .Some(r) { return no(403, r) }
@@ -472,6 +484,7 @@ fn Fake.obey(mut f: Fake, c: model.Command) -> model.Reply fails { model.Refusal
         _ => ""
     }
     if f.refuse is .Some(r) && !(c is .Message(.Read { .. }) | .Notify(.Seen { .. } | .Window(_))) { fail r.clone() }
+    if f.refuse_reads && c is .Message(.Read { .. }) { fail .Broken }
     if !key.is_empty() && f.keys.lookup(key) is .Some(r) { return r }
     let r = f.act(c)?
     if !key.is_empty() { f.keys.insert(move key, r.clone()) }

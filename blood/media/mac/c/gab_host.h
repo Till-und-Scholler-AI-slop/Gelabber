@@ -20,12 +20,17 @@ int32_t  gab_device_list(gab_device *out, size_t n);
 enum { GAB_SOUND_VOICE = 0,     /* microphone and speaker through the system's echo cancellation, or past it with `raw` */
        GAB_SOUND_OUTPUT = 1,    /* speaker only */
        GAB_SOUND_LOOPBACK = 2 };/* speaker clock; what is played comes back as captured, speaker silent */
-typedef struct { uint32_t mode, microphone, speaker, out_channels, callback_frames, ring_frames, raw; } gab_sound_config;
+typedef struct { uint32_t mode, microphone, speaker, out_channels, callback_frames, ring_frames, raw;
+                 uint32_t bare,   /* the microphone without the effects of Windows and its driver, where it can */
+                 all_echo;        /* takes out what every program plays, where the system tells it (Windows) */
+} gab_sound_config;
 typedef struct { uint64_t callbacks, played, captured, underrun, overrun, busiest_ns;
-                 uint32_t device_rate, device_frames, latency_frames, realtime; } gab_sound_stats;
+                 uint32_t device_rate, device_frames, latency_frames, realtime;
+                 uint32_t bare, all_echo; } gab_sound_stats;   /* what of the two the device agreed to */
 uint32_t gab_sound_open(gab_sound_config *c, int32_t *error, int32_t *system_error);
 int32_t  gab_sound_write(uint32_t id, const float *pcm, size_t n);      /* samples taken */
 int32_t  gab_sound_read(uint32_t id, float *pcm, size_t n);             /* samples given */
+int32_t  gab_sound_heard(uint32_t id, float *mono, size_t n);            /* what was played meanwhile, or GAB_NOT_SUPPORTED where the system takes the echo out */
 int32_t  gab_sound_wait(uint32_t id, uint32_t readable, uint32_t writable, uint32_t timeout_ms);
 int32_t  gab_sound_get_stats(uint32_t id, gab_sound_stats *s);
 int32_t  gab_sound_close(uint32_t id);

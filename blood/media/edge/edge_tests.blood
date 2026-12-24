@@ -90,7 +90,7 @@ test "clients that joined before a new certificate still connect after it, and s
     }
 }
 
-test "connections without a seat are limited, for one address and for all" {
+test "VOX-240 connections without a seat are limited, for one address and for all" {
     provide { quic.Native, Crypto, std.sys.Clock.Live, std.sys.Random.Fixed } {
         let c = Certificate.new(unix_now())?
         let node = Node.new(c, media.wire.Signer.with_key([1]), local(443))?
@@ -169,7 +169,7 @@ fn Node.joins_by_ws(mut n: Node, person: i64) -> (u64, u16) needs { quic.Native 
     (id, 0)
 }
 
-test "a client whose network blocks UDP joins over WebSocket, and both ways hear each other" {
+test "VOX-183 a client whose network blocks UDP joins over WebSocket, and each way gets the other's sound byte for byte" {
     provide { quic.Native, Crypto, std.sys.Clock.Live, std.sys.Random.Fixed } {
         let c = Certificate.new(unix_now())?
         let node = Node.new(c, media.wire.Signer.with_key([1]), local(443))?

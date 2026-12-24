@@ -31,6 +31,10 @@ pub fn fetch(at: Place, orders: std.sync.Channel<Order>, news: std.sync.Channel<
                         .Err(_) => .Answer { tag: move tag, status: 0, body: "", token: .None }
                     }
                 }
+                .Note { tag, text, path, token } => {
+                    let typed = try request(at, .Post, path, token).with_bytes_body(std.bytes.of_str(text)).with_header("Content-Type", "text/plain; charset=utf-8")
+                    ask(if move typed is .Ok(good) { move good } else { request(at, .Post, path, token) }, move tag)
+                }
                 .Download { href, token, folder, goal } => .Downloaded { path: download(at, href, token, folder), goal }
                 .Newest { url, platform } => newest(url, platform)
                 .Installer { offer, folder } => installer(offer, folder, host.system.RELEASE_KEY, news, bell)

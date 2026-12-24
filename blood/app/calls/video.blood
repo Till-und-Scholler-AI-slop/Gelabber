@@ -6,7 +6,7 @@ pub const VIDEO: str = "video"
 
 /// Which group says "Gespeichert".
 const FILM: str = "call-film"
-const SHOWN: str = "call-live"
+const LIVES: str = "call-live"
 const SEEN: str = "call-seen"
 const UPLOAD: str = "call-upload"
 const CODING: str = "call-coding"
@@ -41,7 +41,7 @@ fn pick(what: Pick, at: u64, mut c: app.base.Core) {
     }
     if look == c.calls.pictures.look { return }
     c.set_look(look)
-    c.done(match what { .CameraLines | .CameraRate | .Background => FILM, .LiveLines | .LiveRate => SHOWN, .Codec => CODING })
+    c.done(match what { .CameraLines | .CameraRate | .Background => FILM, .LiveLines | .LiveRate => LIVES, .Codec => CODING })
     if what is .CameraLines | .CameraRate { film_again(mut c) }
     if what is .LiveLines | .LiveRate && c.calls.pictures.live.is_on() { live(false, mut c) }
 }
@@ -62,7 +62,7 @@ fn flip(what: Flag, mut c: app.base.Core) {
         .Software => look.software = !look.software
     }
     c.set_look(look)
-    c.done(match what { .WatchNew | .Float | .Numbers => SEEN, .Still => SHOWN, .Software => CODING })
+    c.done(match what { .WatchNew | .Float | .Numbers => SEEN, .Still => LIVES, .Software => CODING })
 }
 
 fn video_section() -> app.base.Section {
@@ -139,7 +139,7 @@ fn draw_video(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
         kit.switch(mut b, kit.Switch { label: c.t(lang.pictures.PREVIEW_ALWAYS), on: look.ask_first }, Msg.Scene(.AskFirst))
     }
     if c.screens {
-        kit.group(mut b, kit.Group { title: c.t(lang.pictures.LIVE_TITLE), here: true, saved: c.is_done(SHOWN) }) { mut b =>
+        kit.group(mut b, kit.Group { title: c.t(lang.pictures.LIVE_TITLE), here: true, saved: c.is_done(LIVES) }) { mut b =>
             quality(c, look.live_lines, look.live_rate, true, mut b)
             b.words(.Para, "field-hint", c.t(lang.pictures.QUALITY_HINT))
             kit.switch(mut b, kit.Switch { label: c.t(lang.pictures.LIVE_SHARP), hint: c.t(if look.sharp { lang.pictures.SHARP_ON } else { lang.pictures.SHARP_OFF }), on: look.sharp }, Msg.Scene(.LiveSharp))

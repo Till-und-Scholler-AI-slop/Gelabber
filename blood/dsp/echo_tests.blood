@@ -1,0 +1,89 @@
+/// A room made of numbers: the loudspeaker reaches the microphone late, and again and again from the walls.
+namespace dsp
+
+priv struct Dice { state: u64 }
+@overflow(wrap)
+priv fn Dice.next(mut d: Dice) -> f64 {
+    d.state = d.state * 6364136223846793005 + 1442695040888963407
+    (d.state >> 33).to_f64() / 1073741824.0 - 1.0
+}
+
+/// Somebody speaks: noise and a tone in syllables, the same for the same `seed`.
+priv fn talk(seed: u64, blocks: u64) -> Vec<f32> {
+    let d = Dice { state: seed }
+    let low: f64 = 0.0
+    let out: Vec<f32> = []
+    for i in 0..blocks * BLOCK {
+        let t = i.to_f64() / 48000.0
+        let loud = std.num.max(0.0, std.f64.sin(2.0 * std.f64.PI * (2.0 + (seed % 3).to_f64() * 0.4) * t))
+        low = 0.7 * low + 0.3 * d.next()
+        out.push((loud * (0.25 * low + 0.12 * std.f64.sin(2.0 * std.f64.PI * (140.0 + 30.0 * (seed % 5).to_f64()) * t))).to_f32())
+    }
+    out
+}
+
+/// The way from the loudspeaker to the microphone: `late` samples, then walls for 80 ms.
+priv fn room(seed: u64, late: u64) -> Vec<(u64, f32)> {
+    let d = Dice { state: seed }
+    let taps: Vec<(u64, f32)> = [(late, 0.5)]
+    for i in 1u64..60 { taps.push((late + i * 64 + seed * 13 % 50, (0.35 * d.next() * std.f64.exp(-(i.to_f64()) / 15.0)).to_f32())) }
+    taps
+}
+
+priv fn through(way: [(u64, f32)], sound: [f32]) -> Vec<f32> {
+    let out = Vec.filled(sound.len(), 0.0f32)
+    for (late, gain) in way { for i in late..sound.len() { out[i] = out[i] + gain * sound[i - late] } }
+    out
+}
+
+/// Loudness in dB of the blocks from `a` to `b`.
+priv fn loud(x: [f32], a: u64, b: u64) -> f64 { 10.0 * std.f64.log10((dot(x[a * BLOCK..b * BLOCK], x[a * BLOCK..b * BLOCK], (b - a) * BLOCK) / ((b - a) * BLOCK).to_f32()).to_f64() + 1e-12) }
+
+priv fn clean(played: [f32], heard: [f32]) -> Vec<f32> {
+    let e = Echo.new()
+    let out: Vec<f32> = [x for x in heard]
+    for b in 0..heard.len() / BLOCK { e.process(played[b * BLOCK..(b + 1) * BLOCK], mut out.items.slice_mut(b * BLOCK, (b + 1) * BLOCK)) }
+    out
+}
+
+test "the echo of the loudspeaker goes away, however late it comes" (late: u64) {
+    let far = talk(1, 500)
+    let heard = through(room(7, late % 7000), far)
+    let out = clean(far, heard)
+    // After a second it is gone for the ear, and stays so.
+    let gain = loud(heard, 100, 500) - loud(out, 100, 500)
+    assert gain > 20.0
+}
+
+test "a voice in the room stays, also while others speak" {
+    let far = talk(1, 600)
+    let near: Vec<f32> = [x * 0.7 for x in talk(2, 600)]
+    let echo = through(room(3, 1200), far)
+    // The room is quiet for two seconds, then both speak.
+    let heard: Vec<f32> = [echo[i] + (if i < 200 * BLOCK { 0.0 } else { near[i] }) for i in 0..echo.len()]
+    let out = clean(far, heard)
+    let wrong: Vec<f32> = [if i < BLOCK { 0.0 } else { out[i] - near[i - BLOCK] } for i in 0..out.len()]
+    let clear = loud(near, 250, 600) - loud(wrong, 250, 600)
+    let before = loud(near, 250, 600) - loud(echo, 250, 600)
+    assert clear > before + 8.0
+    let kept = loud(out, 250, 600) - loud(near, 250, 600)
+    assert std.f64.abs(kept) < 2.0
+}
+
+test "a loudspeaker that is moved is learned again" {
+    let far = talk(4, 1000)
+    let one = through(room(3, 900), far)
+    let other = through(room(11, 2500), far)
+    let heard: Vec<f32> = [if i < 500 * BLOCK { one[i] } else { other[i] } for i in 0..one.len()]
+    let out = clean(far, heard)
+    let gain = loud(heard, 700, 1000) - loud(out, 700, 1000)
+    assert gain > 17.0
+}
+
+test "without a sound from the loudspeaker the microphone stays as it is" {
+    let near = talk(2, 100)
+    let out = clean(Vec.filled(near.len(), 0.0f32), near)
+    let most: f32 = 0.0
+    for i in BLOCK..out.len() { most = std.num.max(most, std.f32.abs(out[i] - near[i - BLOCK])) }
+    assert most < 1e-4
+}

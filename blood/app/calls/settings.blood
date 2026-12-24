@@ -11,14 +11,15 @@ pub fn sections(c: app.base.Core, of: app.base.Area) -> Vec<app.base.Section> {
             lang.sound.MICROPHONE, lang.sound.GAIN, lang.sound.SEND, lang.sound.BY_KEY, lang.sound.RELEASE, lang.sound.GATE, lang.sound.FILTER, lang.sound.ECHO, lang.sound.EVEN
             lang.sound.SPEAKER, lang.sound.VOICES, lang.sound.LIVES, lang.sound.DUCK, lang.sound.SPATIAL, lang.sound.CUES, lang.sound.ECONOMY, lang.sound.NAMES, lang.sound.TEST, lang.sound.RESET
         ]
-    }]
+    }
+    app.base.Section { key: NUMBERS.clone(), title: lang.quality.NUMBERS, icon: "signal", group: lang.settings.GROUP_APP, rank: 242, holds: [lang.quality.TITLE, lang.quality.PING, lang.quality.LOSS, lang.quality.HISTORY] }]
 }
 
 pub fn draw_section(s: State, c: app.base.Core, key: str, mut b: view.Build<Msg>) {
-    if key == VIDEO {
-        draw_video(s, c, mut b)
-        return
-    }
+    if key == VIDEO { draw_video(s, c, mut b) } else if key == NUMBERS { draw_numbers(c, mut b) } else { draw_audio(s, c, mut b) }
+}
+
+fn draw_audio(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
     let v = c.calls.setup.settings
     kit.group(mut b, kit.Group { title: c.t(lang.sound.INPUT), here: true, saved: c.is_done(INPUT) }) { mut b =>
         device(c, .Microphone, false, mut b)

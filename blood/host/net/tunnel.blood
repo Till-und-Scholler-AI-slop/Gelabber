@@ -1,0 +1,133 @@
+/// A connection that carries the objects of a call through the web server, for a network that lets no
+/// UDP through. One thread holds one.
+namespace host.net
+
+pub enum TunnelOrder {
+    /// `turn` counts the connections, so that nothing is heard of an old one.
+    Open { turn: u64 }
+    /// What is not `sure` is worth nothing when it comes late.
+    Say { object: std.bytes.Bytes, sure: bool, picture: Option<u64> }
+    Forget { picture: u64 }
+    /// What was said before still leaves.
+    Hang
+}
+
+pub enum TunnelTold { Opened, Object { object: std.bytes.Bytes }, Closed }
+pub struct TunnelNews { pub which: u64, pub turn: u64, pub what: TunnelTold }
+
+/// So many sounds may wait for a slow line: about a second of a voice.
+const SOUNDS_MOST: u64 = 50
+/// So many objects are read before it is our turn to speak.
+const READ_MOST: u64 = 64
+
+/// Runs until `orders` closes. `hears` rings after an order was sent. All news carries `which`.
+pub fn hold_tunnel(at: Place, which: u64, orders: std.sync.Channel<TunnelOrder>, hears: Bell, news: std.sync.Channel<TunnelNews>, bell: Bell) needs { Reach } {
+    // It can only fail when the system has nothing left; the call then has only the way over UDP.
+    let opened = try std.sys.Poll.open()
+    let .Ok(poller) = move opened else { return refuse_tunnels(which, orders, news, bell) }
+    defer { let _ = try std.sys.Poll.close(mut poller) }
+    if (try std.sys.Poll.register(mut poller, hears.hears, std.sys.Token { raw: ORDERS }, std.sys.Interest.of(.Readable))) is .Err(_) { return refuse_tunnels(which, orders, news, bell) }
+    let next: Option<u64> = .None
+    while true {
+        if next is .None {
+            let got = try orders.recv()
+            let .Ok(o) = move got else { return }
+            if o is .Open { turn } { next = .Some(turn) }
+        }
+        if std.mem.replace(mut next, .None) is .Some(turn) {
+            next = carry(at, mut poller, which, turn, orders, hears, news, bell)
+            tell_tunnel(news, bell, which, turn, .Closed)
+        }
+    }
+}
+
+fn refuse_tunnels(which: u64, orders: std.sync.Channel<TunnelOrder>, news: std.sync.Channel<TunnelNews>, bell: Bell) needs { Pipes } {
+    while true {
+        let got = try orders.recv()
+        let .Ok(o) = move got else { return }
+        if o is .Open { turn } { tell_tunnel(news, bell, which, turn, .Closed) }
+    }
+}
+
+fn tell_tunnel(news: std.sync.Channel<TunnelNews>, bell: Bell, which: u64, turn: u64, move what: TunnelTold) needs { Pipes } {
+    let _ = news.try_send(TunnelNews { which, turn, what: move what })
+    bell.ring()
+}
+
+/// What waits to be sent.
+struct Outbox { first: Vec<(std.bytes.Bytes, bool)> = [], pictures: Vec<(u64, std.bytes.Bytes)> = [] }
+
+/// One connection from its start to its end. Answers the turn of the next one if that was asked for.
+fn carry(at: Place, mut poller: std.sys.Poller, which: u64, turn: u64, orders: std.sync.Channel<TunnelOrder>, hears: Bell, news: std.sync.Channel<TunnelNews>, bell: Bell) -> Option<u64> needs { Reach } {
+    let roots = if at.secure { (try tls.TrustStore.system()).ok() ?? tls.TrustStore.new() } else { tls.TrustStore.new() }
+    let dialed = try dial(at, "/media", roots, mut poller, "")
+    let .Ok(c) = move dialed else { return .None }
+    defer c.abort()
+    tell_tunnel(news, bell, which, turn, .Opened)
+    let out = Outbox {}
+    let events: Vec<std.sys.PollEvent> = []
+    while true {
+        let read: u64 = 0
+        while read < READ_MOST {
+            let got = try c.next_event(std.sys.Clock.now() + MS)
+            match move got {
+                .Ok(.Some(.Message(.Binary(data)))) => {
+                    let object = std.bytes.Bytes.with_capacity(data.len())
+                    object.push_bytes(data.view_of())
+                    tell_tunnel(news, bell, which, turn, .Object { object: move object })
+                    read += 1
+                }
+                .Ok(.Some(.Closed(_))) => return .None
+                .Ok(.None) => return .None
+                .Ok(_) => read += 1
+                .Err(why) => {
+                    if why is .Transport(.Timeout {}) { break }
+                    return .None
+                }
+            }
+        }
+        hears.quiet()
+        let next: Option<u64> = .None
+        let over = false
+        while !over {
+            let got = orders.try_recv()
+            match move got {
+                .Ok(.Say { object, sure, picture }) => { if picture is .Some(p) { out.pictures.push((p, move object)) } else { out.first.push((move object, sure)) } }
+                .Ok(.Forget { picture }) => out.pictures.retain() { p => p.0 != picture }
+                .Ok(.Open { turn: t }) => {
+                    next = .Some(t)
+                    over = true
+                }
+                .Ok(.Hang) | .Err(.Closed) => over = true
+                .Err(.Empty) => break
+            }
+        }
+        if !out.send_first(mut c) { return next }
+        if over { return next }
+        if !out.pictures.is_empty() {
+            // One at a time, so that a voice waits for no more than that.
+            let (_, picture) = out.pictures.remove(0) ?? { return .None }
+            if (try c.send_binary(picture.view_of(), std.sys.Clock.now() + DIAL_MS * MS)) is .Err(_) { return .None }
+            continue
+        }
+        if read == READ_MOST { continue }
+        events.clear()
+        if (try std.sys.Poll.wait(mut poller, mut events, .None)) is .Err(_) { return .None }
+    }
+    .None
+}
+
+/// Sends everything but the pictures, without the sounds that are too old. `false` when the connection is gone.
+fn Outbox.send_first(mut o: Outbox, mut c: http.WsConn) -> bool needs { Reach } {
+    let sounds: u64 = 0
+    for x in o.first { if !x.1 { sounds += 1 } }
+    for x in o.first {
+        if !x.1 {
+            sounds -= 1
+            if sounds >= SOUNDS_MOST { continue }
+        }
+        if (try c.send_binary(x.0.view_of(), std.sys.Clock.now() + DIAL_MS * MS)) is .Err(_) { return false }
+    }
+    o.first.clear()
+    true
+}

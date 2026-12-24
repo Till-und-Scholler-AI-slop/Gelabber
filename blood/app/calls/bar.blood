@@ -15,13 +15,11 @@ pub fn draw_bar(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
     notes(s, c, mut b)
     b.enter(view.Node { kind: .Section, look: if phone { "call-bar-phone" } else { "call-bar" }, label: c.t(lang.calls.CALL) })
     b.el(.Row, "call-side") { mut b =>
+        line_button(c, mut b)
         let on = b.on(.Press, Msg.Show)
         let (name, server) = names(c, room)
         let line = status(c, room)
         b.enter(view.Node { kind: .Button, look: "call-place", label: "${c.t(lang.calls.SHOW)}: $name, $line", on: [on] })
-        b.enter(view.Node { kind: .Col, look: if is_good(c) { "call-good" } else { "call-weak" }, flags: view.QUIET })
-        kit.icon(mut b, "signal", 20)
-        b.leave()
         b.el(.Col, "grow") { mut b =>
             b.words(.Para, "call-name", if phone || server.is_empty() { name } else { "$server · $name" })
             b.words(.Para, "call-time", line)
@@ -35,13 +33,13 @@ pub fn draw_bar(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
     b.el(.Row, "call-controls") { mut b =>
         if holds(c) { push_button(c, false, mut b) }
         b.el(.Row, "call-pair") { mut b =>
-            mic(c, c.shape is .Wide, mut b)
-            if !phone { kit.popover_button(mut b, kit.Button { label: c.t(lang.sound.MIC_PANE), tone: .Bare, icon: "up", words: false, small: true }, MIC_PANE) { mut b => mic_pane(s, c, mut b) } }
+            mic(c, is_roomy(c), mut b)
+            if !phone { kit.popover_button(mut b, kit.Button { label: c.t(lang.sound.MIC_PANE), tone: .Bare, icon: "chevron-up", words: false, small: true }, MIC_PANE) { mut b => mic_pane(s, c, mut b) } }
         }
         if !phone {
             b.el(.Row, "call-pair") { mut b =>
-                ears(c, c.shape is .Wide, mut b)
-                kit.popover_button(mut b, kit.Button { label: c.t(lang.sound.EARS_PANE), tone: .Bare, icon: "up", words: false, small: true }, EARS_PANE) { mut b => ears_pane(c, mut b) }
+                ears(c, is_roomy(c), mut b)
+                kit.popover_button(mut b, kit.Button { label: c.t(lang.sound.EARS_PANE), tone: .Bare, icon: "chevron-up", words: false, small: true }, EARS_PANE) { mut b => ears_pane(c, mut b) }
             }
         }
         if !phone {
@@ -53,8 +51,6 @@ pub fn draw_bar(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
     if !phone { b.el(.Row, "call-side-end") { mut b => kit.button(mut b, kit.Button { label: c.t(lang.calls.LEAVE), tone: .Danger, icon: "hang-up" }, Msg.Leave) } }
     b.leave()
 }
-
-fn is_good(c: app.base.Core) -> bool { c.calls.here is .Some(h) && h.reach is .In && c.calls.going.is_none() }
 
 /// Up to three faces of the others, who speaks first, and behind them how loud everybody is.
 fn faces(c: app.base.Core, id: model.Id<model.Room>, mut b: view.Build<Msg>) {
@@ -111,6 +107,9 @@ fn push_button(c: app.base.Core, large: bool, mut b: view.Build<Msg>) {
     let up = b.on(.Free, Msg.Talk { down: false })
     kit.button_on(mut b, kit.Button { label: c.t(if c.calls.talks { lang.calls.PUSHED } else { lang.calls.PUSH }), icon: "mic", tone: if c.calls.talks { .Main } else { .Quiet }, wide: large, words: large, key: 43 }, [down, up])
 }
+
+/// Whether the buttons of the bar have room for their words.
+fn is_roomy(c: app.base.Core) -> bool { c.points() >= 1400 }
 
 fn names(c: app.base.Core, room: model.Id<model.Room>) -> (str, str) {
     let .Some(r) = c.room_at(room) else { return ("", "") }

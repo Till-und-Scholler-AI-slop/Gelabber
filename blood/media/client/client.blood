@@ -2,8 +2,8 @@
 /// calls `tick` whenever the sound device has moved on, and sends what `write_udp` answers.
 namespace media.client
 
-/// How long a connection may take before it counts as failed.
-priv const OPENS_WITHIN: u64 = 5_000_000_000
+/// How long a connection may take. Where a firewall swallows UDP nothing ever answers.
+priv const OPENS_WITHIN: u64 = 2_500_000_000
 
 /// The connection for one lane, if there is one.
 priv linear struct Cable { lane: media.wire.Lane, line: media.line.Line, up: bool, opened: u64 }
@@ -21,6 +21,11 @@ pub linear struct Client {
     priv events: Vec<call.Event>
     priv loads: Vec<call.Model>
     priv trouble: Option<media.host.Trouble>
+    /// The connections that go through the web server, and what is to be done with them.
+    priv sides: Vec<Side>
+    priv detours: Vec<Detour>
+    /// UDP does not get through here.
+    priv blocked: bool
 }
 
 /// Joins with what the main server gave out.
@@ -31,7 +36,7 @@ pub fn Client.join(j: model.Call.Join, move address: Address, now_ns: u64) -> Cl
     engine.gear(gear())
     Client {
         engine: move engine, desk: Desk.new(), tls: move tls, address: move address
-        cables: Vec.new_linear<Cable>(), last: [], events: [], loads: [], trouble: .None
+        cables: Vec.new_linear<Cable>(), last: [], events: [], loads: [], trouble: .None, sides: [], detours: [], blocked: false
     }
 }
 
@@ -45,7 +50,7 @@ pub fn Client.renew(mut c: Client, j: model.Call.Join, move address: Address, no
     c.obey(now_ns)?
 }
 
-priv fn us(now_ns: u64) -> i64 { (now_ns / 1_000).to_i64() }
+fn us(now_ns: u64) -> i64 { (now_ns / 1_000).to_i64() }
 
 /// Closes the devices first, then the connections. `engine.leave` before it tells the others.
 pub fn Client.close(move c: Client) needs { quic.Native, opus.Native, media.host.Devices } {
@@ -70,6 +75,8 @@ pub fn Client.tune(mut c: Client, settings: model.Voice.Settings, now_ns: u64) n
 }
 
 pub fn Client.sound(c: Client) -> Option<u32> { c.desk.sound }
+/// Whether nobody hears us because there is no microphone.
+pub fn Client.listens(c: Client) -> bool { c.desk.listens }
 pub fn Client.trouble(c: Client) -> Option<media.host.Trouble> { c.desk.trouble }
 
 /// Shows a camera or a Live to the others.
@@ -127,6 +134,7 @@ priv fn Client.listen(mut c: Client, i: u64, now_ns: u64) needs { quic.Native, o
     let lane = c.cables[i].lane
     if !c.cables[i].up && c.cables[i].line.is_up() {
         c.cables[i].up = true
+        c.engine.way(.Udp)
         c.engine.up(lane, us(now_ns))
     }
     for object in move c.cables[i].line.take() { c.engine.receive(lane, move object, us(now_ns))? }
@@ -155,8 +163,9 @@ pub fn Client.on_time(mut c: Client, now_ns: u64) needs { quic.Native, opus.Nati
         let slow = !c.cables[i].up && now_ns > c.cables[i].opened + OPENS_WITHIN
         if c.cables[i].line.is_broken() || slow {
             let lane = c.cables[i].lane
+            let answered = c.cables[i].up
             c.unplug(lane, .None)
-            c.engine.down(lane, us(now_ns))
+            if answered { c.engine.down(lane, us(now_ns)) } else { c.go_round(lane) }
         } else { i += 1 }
     }
     c.engine.on_time(us(now_ns))
@@ -189,19 +198,26 @@ priv fn Client.keep(mut c: Client, lane: media.wire.Lane, i: u64, b: media.line.
 }
 
 /// Does what the engine asks for.
-priv fn Client.obey(mut c: Client, now_ns: u64) needs { quic.Native, opus.Native, media.host.Devices, std.sys.Random } fails { opus.Error } {
+fn Client.obey(mut c: Client, now_ns: u64) needs { quic.Native, opus.Native, media.host.Devices, std.sys.Random } fails { opus.Error } {
     for d in move c.engine.take() {
         match move d {
             .Connect { lane } => {
+                if c.blocked {
+                    c.go_round(lane)
+                    continue
+                }
                 let local = if lane is .Main { c.address.local_main } else { c.address.local_sound }
                 match move (try media.line.Line.open(c.tls, local, c.address.server, now_ns)) {
                     .Ok(line) => c.cables.push_linear(Cable { lane, line: move line, up: false, opened: now_ns })
-                    .Err(_) => c.engine.down(lane, us(now_ns))
+                    .Err(_) => c.go_round(lane)
                 }
             }
-            .Disconnect { lane } => c.unplug(lane, .Some(now_ns))
-            .Send { lane, sure, object } => if c.cable(lane) is .Some(i) { c.cables[i].line.send(sure, object.view_of()) }
-            .Forget { slot } => if c.cable(.Main) is .Some(i) { c.cables[i].line.forget(slot) }
+            .Disconnect { lane } => {
+                c.unplug(lane, .Some(now_ns))
+                c.end_detour(lane)
+            }
+            .Send { lane, sure, object } => if c.cable(lane) is .Some(i) { c.cables[i].line.send(sure, object.view_of()) } else { c.send_round(lane, sure, move object) }
+            .Forget { slot } => if c.cable(.Main) is .Some(i) { c.cables[i].line.forget(slot) } else if c.side(.Main).is_some() { c.detours.push(.Forget { slot }) }
             .Code { slot, coding } => if !c.desk.code(slot, coding) { c.engine.cannot_code(coding.coder) }
             .Key { slot } => c.desk.key(slot)
             .Stop { slot } => c.desk.stop(slot)
