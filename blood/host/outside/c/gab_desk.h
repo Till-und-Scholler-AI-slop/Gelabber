@@ -13,6 +13,8 @@ enum {
     GAB_NEWS_KEY = 5,    // "1\tACT" when it goes down, "0\tACT" when it comes up
     GAB_NEWS_TRAY_GONE = 6,
     GAB_NEWS_TRAY_HERE = 7,
+    GAB_NEWS_NOTICES = 8, // whether notices can be shown: "0" there is no service, "1" yes, "2" the person is not asked yet, "3" they said no
+    GAB_NEWS_NOTICE = 9,  // the address of the notice that was pressed
 };
 
 // Everything that the program writes to stderr goes to the end of this file from now on, a crash too.
@@ -69,3 +71,11 @@ int32_t gab_desk_secret_set(const uint8_t *name, size_t name_len, const uint8_t 
 // 2 (Shift), 4 (Alt) and 8 (Meta), and CODE as the system numbers its keys (`keys.blood`). Answers a digit
 // per line in `out`: 1 works, 2 taken, 3 not possible.
 uint32_t gab_desk_keys(const uint8_t *lines, size_t len, uint8_t *out, size_t cap);
+
+// Shows a notice of the system. Five lines: its name, the address behind it, "1" when it shall make no sound,
+// its title and its text. One with the same name takes the place of the one before.
+void gab_desk_notice(const uint8_t *lines, size_t len);
+// Takes the notice with this name away, and all of them without a name.
+void gab_desk_unnotice(const uint8_t *name, size_t len);
+// Lets the system ask the person; the answer is news.
+void gab_desk_ask_notices(void);

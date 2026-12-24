@@ -1,5 +1,6 @@
 // What a person does with mouse, keyboard and finger, in all three engines. `BROWSERS=webkit` picks one.
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { control, everywhere, focused, ORIGIN, scene, serve } from './site.mjs'
 
 const list = page => page.locator('[role=feed]')
@@ -247,6 +248,55 @@ everywhere(it => {
     await page.getByText('drei.png').waitFor()
     await control(page, 'Senden').click()
     await page.getByRole('button', { name: 'Bild drei.png' }).waitFor()
+  })
+
+  it('one window tells a notice, none while a window is in front, and a press on it leads into the client', {}, async page => {
+    // The browser's service worker is not part of this test, so what it is asked to show is only written down.
+    const pretend = () => {
+      window.shown = []
+      const worker = {
+        showNotification: async (title, o) => { shown = shown.filter(n => n.tag !== o.tag); shown.push({ title, ...o, close() { shown = shown.filter(n => n !== this) } }) },
+        getNotifications: async ({ tag } = {}) => shown.filter(n => !tag || n.tag === tag),
+      }
+      const heard = new EventTarget()
+      Object.defineProperty(navigator, 'serviceWorker', { value: Object.assign(heard, { register: async () => worker, ready: Promise.resolve(worker) }) })
+      window.Notification = class { static permission = 'default'; static async requestPermission() { this.permission = 'granted' } }
+    }
+    await page.addInitScript(pretend)
+    const other = await page.context().newPage()
+    await other.addInitScript(pretend)
+    await other.route('**/*', route => route.request().url().endsWith('.js') ? route.fulfill({ contentType: 'text/javascript', body: readFileSync(new URL('../site/notices.js', import.meta.url)) }) : route.fulfill({ contentType: 'text/html', body: '' }))
+    await other.goto(ORIGIN)
+    await scene(page, 'talk')
+    const begin = p => p.evaluate(async () => {
+      const { notices } = await import('/notices.js')
+      window.told = []
+      window.mine = notices(x => told.push(x), percent => told.push({ percent }))
+      await mine.orders.AskNotices()
+    })
+    await begin(page)
+    await begin(other)
+    assert.deepEqual(await page.evaluate(() => told), [{ Notices: { may: 'Yes' } }])
+    const show = (p, text, tag = 'room.4') => p.evaluate(([text, tag]) => mine.orders.Show([{ tag, title: 'Mira', text, path: '/d/4?m=7', picture: '', percent: 40, quiet: true }]), [text, tag])
+    const texts = p => p.evaluate(() => shown.map(n => n.body))
+    // The page itself is a window in front until now.
+    await page.evaluate(() => { document.hasFocus = () => false; dispatchEvent(new Event('blur')) })
+    await page.waitForFunction(async () => !(await navigator.locks.query()).held.some(l => l.name === 'gelabber-front'))
+    const both = [show(page, 'Hallo'), show(other, 'Hallo')]
+    await Promise.all(both)
+    assert.equal((await texts(page)).length + (await texts(other)).length, 1)
+    const teller = (await texts(page)).length ? page : other
+    assert.deepEqual(await teller.evaluate(() => [told.at(-1), shown[0].silent, shown[0].data.path]), [{ percent: 40 }, true, '/d/4?m=7'])
+    await teller.evaluate(() => mine.orders.Hide({ tag: 'room.5' }))
+    assert.equal((await texts(teller)).length, 1)
+    await teller.evaluate(() => mine.orders.Hide({ tag: '' }))
+    assert.equal((await texts(teller)).length, 0)
+    await other.evaluate(() => mine.front(true))
+    await other.waitForFunction(async () => (await navigator.locks.query()).held.some(l => l.name === 'gelabber-front'))
+    await show(page, 'Noch da?', 'room.6')
+    assert.deepEqual(await texts(page), [])
+    await page.evaluate(() => navigator.serviceWorker.dispatchEvent(new MessageEvent('message', { data: { visit: '/quatsch' } })))
+    await page.getByText('gibt es nicht').first().waitFor()
   })
 
   it('a screen reader finds landmarks, names and states', {}, async page => {

@@ -70,11 +70,11 @@ pub fn looks() -> Vec<kit.Look> { [
     kit.Look { name: "composer", is: kit.Style { w: .Fill, bg: .Field, line: .Outline, radius: .Lg } }
     kit.Look { name: "composer-row", is: kit.Style { row: true, w: .Fill, pad: kit.all(4), gap: 4, align: .End } }
     kit.Look { name: "formats", is: kit.Style { row: true, gap: 2, pad: kit.sides(4, 2) } }
-    kit.Look { name: "offers", is: kit.Style { w: .Px(360), pad: kit.all(4), bg: .Raised, radius: .Lg, shadow: 1 } }
-    kit.Look { name: "offer", is: OFFER }
-    kit.Look { name: "offer-here", is: kit.Style { bg: .Selected, ..OFFER } }
-    kit.Look { name: "offer-name", is: kit.Style { text: .Label, ink: .Text, cut: true } }
-    kit.Look { name: "offer-more", is: kit.Style { w: .Fill, text: .Small, ink: .Muted, cut: true } }
+    kit.Look { name: "suggestions", is: kit.Style { w: .Px(360), pad: kit.all(4), bg: .Raised, radius: .Lg, shadow: 1 } }
+    kit.Look { name: "suggestion", is: OFFER }
+    kit.Look { name: "suggestion-here", is: kit.Style { bg: .Selected, ..OFFER } }
+    kit.Look { name: "suggestion-name", is: kit.Style { text: .Label, ink: .Text, cut: true } }
+    kit.Look { name: "suggestion-more", is: kit.Style { w: .Fill, text: .Small, ink: .Muted, cut: true } }
     kit.Look { name: "composer-text", is: kit.Style { w: .Fill, min_h: 36, max_h: 240, pad: kit.sides(4, 7), text: .Read, ink: .Text } }
     kit.Look { name: "composer-files", is: kit.Style { row: true, w: .Fill, pad: kit.all(8), gap: 8, wrap: true } }
     kit.Look { name: "attached", is: ATTACHED }
