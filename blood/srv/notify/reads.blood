@@ -49,6 +49,9 @@ priv fn count(w: srv.live.World, user: model.Id<model.User>, room: model.Id<mode
     let out = model.Unread { room, upto: model.Id<model.Message> { n: after } }
     let .Ok(from) = (try srv.live.reads_from(w, user, room)) else { return out }
     let after = std.num.max(after, model.first_id<model.Message>(from).n - 1)
+    let post = is_post(w, room)
+    // Replies are news only for whoever follows the post, and to them each one is like a mention.
+    if post && !srv.live.follows(user, room)? { return out }
     let first: i64 = 0
     for m in sql"SELECT id, author FROM messages WHERE room = $room AND pos > $after AND alone = 0 ORDER BY pos LIMIT $LOOK_MOST".query_as<Late>()? {
         if m.author == user.n { continue }
@@ -57,6 +60,10 @@ priv fn count(w: srv.live.World, user: model.Id<model.User>, room: model.Id<mode
     }
     if out.count == 0 { return out }
     out.since_ms = sql"SELECT made_ms FROM messages WHERE id = $first".scalar<i64>()?
+    if post {
+        out.calls = out.count
+        return out
+    }
     let server: Option<model.Id<model.Server>> = match w.rooms.get_view(room) { .Some(r) => r.server, .None => .None }
     let quiet = match server { .Some(s) => choice_of(user, s.n)?.no_everyone, .None => false }
     // Many entries can stand for one message, so this reads a little more than it counts.
@@ -96,11 +103,19 @@ priv fn put_back(mut w: srv.live.World, user: model.Id<model.User>, m: model.Not
     w.tell(.User(user), .Notify(.Unread(count(w, user, m.room, at)?)))
 }
 
-/// Every room with messages that this person sees.
-priv fn rooms_seen(w: srv.live.World, user: model.Id<model.User>) -> Vec<model.Room> {
+priv fn is_post(w: srv.live.World, room: model.Id<model.Room>) -> bool { w.rooms.get_view(room) is .Some(r) && r.kind is .Post }
+
+/// Every room in which something can be new for this person. Of the posts these are the ones they follow.
+priv fn rooms_seen(w: srv.live.World, user: model.Id<model.User>) -> Vec<model.Room> needs { sql.Db, std.sys.Clock } fails { sql.Error } {
     let out: Vec<model.Room> = []
-    for r in w.rooms.values_view() { if !(r.kind is .Category) && srv.live.sees(w, user, r.id) { out.push(r.clone()) } }
+    for r in w.rooms.values_view() { if !(r.kind is .Category | .Forum | .Post) && srv.live.sees(w, user, r.id) { out.push(r.clone()) } }
+    for id in srv.live.followed(w, user, srv.live.now_ms())? { if w.rooms.get_cloned(id) is .Some(r) { out.push(r) } }
     out
+}
+
+/// Everything that stands in a room now is read.
+pub fn read_room(mut w: srv.live.World, user: model.Id<model.User>, room: model.Id<model.Room>) needs { sql.Db } fails { sql.Error } {
+    let _ = advance(mut w, user, room, model.Id<model.Message> { n: newest(room)? })?
 }
 
 priv fn inside(area: model.Notify.Area, r: model.Room) -> bool {
@@ -113,9 +128,9 @@ priv fn inside(area: model.Notify.Area, r: model.Room) -> bool {
 }
 
 /// Marks as read and gives where the person stood, for "Rückgängig".
-priv fn read_all(mut w: srv.live.World, user: model.Id<model.User>, area: model.Notify.Area) -> Vec<model.Notify.Mark> needs { sql.Db } fails { sql.Error } {
+priv fn read_all(mut w: srv.live.World, user: model.Id<model.User>, area: model.Notify.Area) -> Vec<model.Notify.Mark> needs { sql.Db, std.sys.Clock } fails { sql.Error } {
     let out: Vec<model.Notify.Mark> = []
-    for r in rooms_seen(w, user) {
+    for r in rooms_seen(w, user)? {
         if !inside(area, r) { continue }
         let from = upto(w, user, r.id)?
         let to = newest(r.id)?
@@ -127,12 +142,12 @@ priv fn read_all(mut w: srv.live.World, user: model.Id<model.User>, area: model.
 }
 
 /// What a client needs for its first screen.
-pub fn start(w: srv.live.World, who: srv.live.Actor) -> model.Notify.Start needs { sql.Db } fails { sql.Error } {
+pub fn start(w: srv.live.World, who: srv.live.Actor) -> model.Notify.Start needs { sql.Db, std.sys.Clock } fails { sql.Error } {
     let user = who.user
     let out = model.Notify.Start {}
     let known: Map<model.Id<model.Room>, i64> = Map.new()
     for r in sql"SELECT room, upto FROM reads WHERE user = $user".query_as<Read>()? { known.insert(r.room, r.upto) }
-    for r in rooms_seen(w, user) {
+    for r in rooms_seen(w, user)? {
         let u = count(w, user, r.id, known.lookup(r.id) ?? floor(w, user, r.id))?
         // A read room is worth a word too: the client asks from its position whether a message is new.
         if u.count > 0 { out.unread.push(move u) }

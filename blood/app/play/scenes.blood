@@ -115,6 +115,7 @@ pub fn scenes() -> Vec<str> {
         "server-danger"
         "server-delete"
         "rules"
+        "topic"
         "requests"
         "decided"
         "invites"
@@ -515,9 +516,10 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
         let id = s.fake.add_person("Kim", "kim")
         s.fake.me = .Some(id)
     }
+    if name == "topic" { for r in mut s.fake.rooms { if r.id == s.general { r.topic = "Alles, was **alle** angeht: Verabredungen, Fundsachen, Fahrten.\nFotos bitte in den eigenen Kanal, siehe https://berge.example/regeln" } } }
     if name == "rules" {
         s.fake.me = .Some(s.mira)
-        for x in mut s.fake.servers { if x.id == s.sofa { x.rules = "1. Seid nett zueinander.\n2. Keine Werbung.\n3. Was hier geschrieben wird, bleibt hier." } }
+        for x in mut s.fake.servers { if x.id == s.sofa { x.rules = "Kurz und **wichtig**:\n1. Seid nett zueinander.\n2. Keine Werbung.\n3. Was hier geschrieben wird, bleibt hier." } }
         s.fake.hold(s.sofa, [model.Hold { user: s.mira, rules_open: true }])
     }
     if name == "notice" || name == "operator-notice" { s.fake.contact.notice = .Some(model.Notice { id: model.Id<model.Notice> { n: 1 }, kind: .Maintenance, german: "Wir spielen ein Update ein. Anrufe brechen kurz ab und verbinden sich wieder.", english: "We are installing an update. Calls drop for a moment and reconnect.", starts_ms: .Some(NOW + 6 * 3_600_000), ends_ms: .Some(NOW + 7 * 3_600_000) }) }
@@ -622,6 +624,7 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
         "server-rules" => [.Press { name: "Servermenü" }, .Press { name: "Servereinstellungen" }, .Press { name: "Regeln" }, .Type { into: "Text der Regeln", text: "1. Seid nett zueinander.\n2. Keine Werbung." }, .Press { name: "Speichern" }]
         "server-danger" => [.Press { name: "Servermenü" }, .Press { name: "Servereinstellungen" }, .Press { name: "Gefahrenzone" }]
         "server-delete" => [.Press { name: "Servermenü" }, .Press { name: "Servereinstellungen" }, .Press { name: "Gefahrenzone" }, .Press { name: "Server löschen" }, .Type { into: "Name des Servers zur Bestätigung", text: "Sofa" }]
+        "topic" => [.Press { name: "Thema" }]
         "rules" => [.Press { name: "Regeln lesen" }]
         "requests" => [.Press { name: "Servermenü" }, .Press { name: "Beitrittsanfragen (3)" }]
         "decided" => [.Press { name: "Servermenü" }, .Press { name: "Beitrittsanfragen (3)" }, .Press { name: "Ablehnen" }, .Press { name: "Annehmen" }, .Press { name: "Entschieden" }]

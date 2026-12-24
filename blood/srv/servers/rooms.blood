@@ -30,9 +30,25 @@ priv fn apply(w: srv.live.World, mut r: model.Room, changes: Vec<model.Room.Chan
                 if list is .Some(a) && !a.people.is_empty() { fail .Bad { field: .Roles, why: .Wrong } }
                 r.used_by = list.clone()
             }
+            .Tag(tag) => {
+                need_forum(r)?
+                let emoji = tag.emoji.trim()
+                if !emoji.is_empty() && mark.emoji_end(emoji, 0) != emoji.len() { fail .Bad { field: .Icon, why: .Wrong } }
+                r.tags.put(tag)?
+            }
+            .DropTag(n) => {
+                need_forum(r)?
+                r.tags.all.retain { t => t.n != n }
+            }
+            .MustTag(on) => {
+                need_forum(r)?
+                r.tags.required = on
+            }
         }
     }
 }
+
+priv fn need_forum(r: model.Room) fails { model.Refusal } { if r.kind != .Forum { fail .Bad { field: .Room, why: .Wrong } } }
 
 priv fn check_list(w: srv.live.World, r: model.Room, list: Option<model.Admits>) fails { model.Refusal } {
     let .Some(a) = list else { return }
@@ -97,6 +113,7 @@ priv fn change_room(mut w: srv.live.World, who: srv.live.Actor, id: model.Id<mod
     let r = old.clone()
     apply(w, mut r, changes)?
     if r == old { return }
+    for t in old.tags.all { if !r.tags.all.any({ x => x.n == t.n }) { w.drop_tag(id, t.n)? } }
     w.put_room(r)?
     log_room(mut w, who, old, r)?
 }

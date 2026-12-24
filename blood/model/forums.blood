@@ -1,0 +1,149 @@
+/// Forums. A post is a room of its own: its name is the title, its parent the forum, and its first message what
+/// somebody asks or shows there.
+namespace model
+
+pub const TAGS_MOST: u64 = 20
+pub const TAG_NAME_MOST: u64 = 32
+pub const POST_TITLE_MOST: u64 = 100
+/// So much of the first message stands in the list.
+pub const POST_BEGINS_MOST: u64 = 280
+/// Replies are counted up to here.
+pub const REPLIES_MOST: i64 = 1000
+pub const POST_PINS_MOST: u64 = 50
+pub const POSTS_PAGE: u64 = 30
+/// Posts that a client asks about at once.
+pub const POSTS_AT_ONCE: u64 = 100
+pub const FOLLOWS_MOST: u64 = 200
+/// A followed post in which nobody wrote for so long is not among what is new until somebody does.
+pub const QUIET_MS: i64 = 2_592_000_000
+
+/// `n` is its own only inside the forum.
+@derive(Eq, Show, std.Json)
+pub struct Tag { n: i64, name: str, emoji: str = "" }
+
+@derive(Eq, Show, std.Json)
+pub struct Tags {
+    /// In the order in which they were made.
+    all: Vec<Tag> = []
+    /// Every new post has one.
+    required: bool = false
+    /// The number given last. A deleted one does not come back, or old posts would show the new tag.
+    last: i64 = 0
+}
+
+impl sql.Param for Tags {
+    fn write_sql(x: Tags, mut b: sql.QueryBuilder) { b.push_val(.Text(std.json.encode(x))) }
+}
+
+impl sql.FromVal for Tags {
+    /// What a newer server wrote is no reason not to start.
+    fn from_val(v: sql.Val) -> Tags fails { sql.Error } {
+        let text: str = sql.FromVal.from_val(v)?
+        std.json.decode<Tags>(text) catch { std.json.Bad { .. } => Tags {} }
+    }
+}
+
+/// The tag as it is stored. `n` zero is a new one.
+pub fn Tags.put(mut t: Tags, tag: Tag) fails { Refusal } {
+    check_line(.Name, tag.name.trim(), TAG_NAME_MOST)?
+    let name = tag.name.trim()
+    let emoji = tag.emoji.trim()
+    let low = std.text.lower(name)
+    if t.all.any({ x => x.n != tag.n && std.text.lower(x.name) == low }) { fail .Bad { field: .Name, why: .Taken } }
+    if tag.n == 0 {
+        if t.all.len() >= TAGS_MOST { fail .Denied(.TooMany) }
+        t.last += 1
+        t.all.push(Tag { n: t.last, name, emoji })
+        return
+    }
+    for i in 0..t.all.len() {
+        if t.all[i].n != tag.n { continue }
+        t.all[i] = Tag { n: tag.n, name, emoji }
+        return
+    }
+    fail .Missing
+}
+
+/// Everything about a post that stands outside of its messages.
+@derive(Eq, Show, std.Json)
+pub struct Post {
+    room: Id<Room>
+    forum: Id<Room>
+    server: Id<Server>
+    /// Empty only in a media channel.
+    title: str
+    author: Id<User>
+    /// When somebody last wrote.
+    active_ms: i64
+    /// None once it was deleted.
+    first: Option<Id<Message>> = .None
+    /// How the first message begins, on one line and with its tokens.
+    @std.Json(omit_empty: true)
+    text: str = ""
+    /// Those of the first message.
+    @std.Json(omit_empty: true)
+    files: Vec<File> = []
+    @std.Json(omit_empty: true)
+    tags: Vec<i64> = []
+    /// Never more than `REPLIES_MOST`.
+    replies: i64 = 0
+    @std.Json(omit_empty: true)
+    pinned_ms: Option<i64> = .None
+    closed: bool = false
+}
+
+pub fn Post.as_room(p: Post) -> Room { Room { id: p.room, kind: .Post, name: p.title.clone(), server: .Some(p.server), parent: .Some(p.forum) } }
+
+/// The title as it is stored. A media channel can do without one.
+pub fn Post.clean_title(title: str, gallery: bool) -> str fails { Refusal } {
+    let out = title.trim()
+    if !gallery || !out.is_empty() { check_line(.Title, out, POST_TITLE_MOST)? }
+    out
+}
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum Post.Sort { Active, Newest }
+
+/// Where a page ended: the time by which it is sorted, and the post.
+@derive(Eq, Show, std.Json)
+pub struct Post.Edge { ms: i64, room: Id<Room> }
+
+pub fn Post.edge(p: Post, sort: Post.Sort) -> Post.Edge { Post.Edge { ms: match sort { .Active => p.active_ms, .Newest => p.room.made_ms() }, room: p.room } }
+
+@derive(Eq, Show, std.Json)
+pub enum Post.Change { Title(str), Tags(Vec<i64>), Pinned(bool), Closed(bool) }
+
+/// `key` is made up by the client. The same command sent twice then acts once.
+@derive(Eq, Show, std.Json)
+pub enum Post.Command {
+    /// The posts with any of these tags, or all. The pinned ones stand in front of the first page.
+    Read { forum: Id<Room>, sort: Post.Sort, tags: Vec<i64> = [], after: Option<Post.Edge> = .None }
+    /// The posts behind these addresses, as far as they are there for the reader.
+    Know { posts: Vec<Id<Room>> }
+    Open { key: str, forum: Id<Room>, title: str, text: str, files: Vec<Id<File>> = [], tags: Vec<i64> = [] }
+    Change { post: Id<Room>, change: Post.Change }
+    /// Who follows hears of every reply. Authors and whoever replies follow until they stop.
+    Follow { post: Id<Room>, on: bool }
+    /// With all replies, as a moderator.
+    Delete { post: Id<Room> }
+}
+
+@derive(Eq, Show, std.Json)
+pub enum Post.Reply {
+    /// `follows` are those among them that the reader follows.
+    Page { posts: Vec<Post>, people: Vec<User>, follows: Vec<Id<Room>>, more: bool }
+    Opened { post: Post, notice: Option<Message.Notice> }
+}
+
+@derive(Eq, Show, std.Json)
+pub enum Post.Event {
+    /// New, or changed.
+    Post(Post)
+    Gone { forum: Id<Room>, post: Id<Room> }
+    /// This person follows it now, or no longer.
+    Follows { post: Post, on: bool }
+}
+
+/// The posts that this person follows and in which somebody wrote lately.
+@derive(Eq, Show, std.Json)
+pub struct Post.Start { follows: Vec<Post> = [], people: Vec<User> = [] }

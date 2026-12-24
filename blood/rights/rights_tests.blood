@@ -302,8 +302,10 @@ test "everyone changes and deletes their own, moderators delete the rest" {
 test "a closed post takes no answers but still reactions and changes" {
     let post = Room { kind: .Post }
     let m = a_member(2, [])
-    assert asked(m, post, .Write(Letter { closed: true })) == "PostClosed"
-    assert asked(a_member(1, []), post, .Write(Letter { closed: true })) == "PostClosed"
+    let shut = Access { closed: true, ..m.post_access(Room { kind: .Forum }) }
+    assert told(try shut.check(.Write(Letter {}), NOW)) == "PostClosed"
+    assert told(try Access { closed: true, ..a_member(1, []).access(post) }.check(.Write(Letter {}), NOW)) == "PostClosed"
+    assert shut.may(.React, NOW) && shut.may(.Edit { yours: true, fixed: false }, NOW) && shut.may(.Delete { yours: true }, NOW)
     assert asked(m, post, .React) == "yes" && asked(m, post, .Edit { yours: true, fixed: false }) == "yes"
     assert asked(m, post, .RenamePost { yours: true }) == "yes"
     assert asked(a_member(3, [12]), post, .RenamePost { yours: false }) == "NotYours"
