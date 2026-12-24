@@ -352,6 +352,7 @@ pub fn Engine.show(mut e: Engine, seat: u16, source: media.wire.Source, size: me
     } else if at is .Some(i) {
         if e.tiles[i].size == size { return }
         e.tiles[i].size = size
+        e.tiles[i].hope()
     } else {
         e.tiles.push(Tile.new(seat, source, size))
     }
