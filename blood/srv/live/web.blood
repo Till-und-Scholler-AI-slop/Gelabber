@@ -2,7 +2,7 @@
 namespace srv.live
 
 @derive(Copy, Eq, Show)
-pub enum Method { Get, Post, Put, Delete, Other }
+pub enum Method { Get, Post, Put, Patch, Delete, Other }
 
 /// `path` and `query` are as they were sent; `asked` reads one value of the query.
 @derive(Eq, Show)
@@ -12,6 +12,8 @@ pub struct Request {
     query: str = ""
     /// The session cookie.
     token: str = ""
+    /// The token of a bot, from `Authorization: Bot …`.
+    program: str = ""
     kind: str = ""
     length: u64 = 0
     body: str = ""

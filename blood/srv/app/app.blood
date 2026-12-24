@@ -13,6 +13,9 @@ priv const PUSHES_AT_ONCE: u64 = 4
 /// `who` is there from the greeting on.
 priv struct Conn { who: srv.live.Actor, greeted: bool, frames: srv.live.Flow = srv.live.Flow.new() }
 
+/// The live connection of a bot. Its texts are not those of `model.FromClient`.
+priv struct Program { bot: model.Id<model.User>, frames: srv.live.Flow = srv.live.Flow.new() }
+
 /// Who waits for a job, with all it takes to run them again.
 priv enum Waiting {
     Command { conn: u64, who: srv.live.Actor, id: u64, command: model.Command }
@@ -20,6 +23,7 @@ priv enum Waiting {
     Mail(srv.live.Posted)
     /// The address of a page that messages link to.
     Page(str)
+    Archive(Making)
     Push(srv.live.Pushed)
 }
 
@@ -28,9 +32,12 @@ pub struct App {
     /// While a backup runs, no upload may go away.
     backing_up: bool
     priv conns: Map<u64, Conn>
+    priv programs: Map<u64, Program>
     priv waiting: Map<u64, Waiting>
     priv tickets: u64
     priv answers: Vec<(u64, srv.live.Response)>
+    /// One archive is being made.
+    priv archiving: bool = false
     /// What the media thread told and nobody has worked on yet.
     priv call_news: Vec<model.Call.News>
 }
@@ -41,7 +48,7 @@ pub fn App.open(move settings: srv.live.Settings) -> App needs { sql.Db, sql.sql
     store.bring_up(tables())?
     let w = srv.live.World.open(move settings)?
     prepare(mut w)?
-    App { world: w, backing_up: false, conns: Map.new(), waiting: Map.new(), tickets: 0, answers: [], call_news: [] }
+    App { world: w, backing_up: false, conns: Map.new(), programs: Map.new(), waiting: Map.new(), tickets: 0, answers: [], call_news: [] }
 }
 
 /// Who a session cookie stands for, or why it stands for nobody. The edge asks before it opens a connection.
@@ -59,8 +66,20 @@ pub fn App.who(mut a: App, token: str) -> srv.live.Actor needs { sql.Db, std.sys
 /// A client's live connection is open. `conn` is the edge's number for it, never used twice.
 pub fn App.connect(mut a: App, conn: u64, who: srv.live.Actor) { a.conns.insert(conn, Conn { who: who.clone(), greeted: false }) }
 
+/// A bot wants a live connection. A refusal is its answer, and then there is none.
+pub fn App.connect_bot(mut a: App, conn: u64, r: srv.live.Request) needs { sql.Db, std.sys.Clock } fails { model.Refusal } {
+    let bot = a.world.act<model.Id<model.User>>(.None) { mut w => srv.bots.enter(mut w, conn, r)? } catch {
+        sql.Error.Connection | sql.Error.Busy | sql.Error.Timeout | sql.Error.UniqueViolation | sql.Error.ForeignKeyViolation | sql.Error.Constraint
+        | sql.Error.Syntax { .. } | sql.Error.NotFound | sql.Error.Decode | sql.Error.Transaction | sql.Error.MigrationMismatch { .. }
+        | sql.Error.Usage | sql.Error.Internal => fail model.Refusal.Broken
+        no => fail no
+    }
+    a.programs.insert(conn, Program { bot })
+}
+
 /// A live connection is gone.
 pub fn App.leave(mut a: App, conn: u64) needs { std.sys.Clock } {
+    if a.programs.remove(conn).is_some() { return a.world.leave_gate(conn) }
     let .Some(c) = a.conns.remove(conn) else { return }
     a.world.leave(conn)
     a.world.announce(c.who.user)
@@ -75,8 +94,17 @@ pub fn App.take_answers(mut a: App) -> Vec<(u64, srv.live.Response)> { std.mem.r
 /// A text from a client. One that breaks the protocol loses its connection. 0 when the text is taken.
 /// Otherwise the client was too fast, and the same text has to come again after that many milliseconds.
 pub fn App.hear(mut a: App, conn: u64, text: str) -> u64 needs { sql.Db, jobs.Jobs, std.sys.Clock, std.sys.Random } {
+    let pace = srv.live.Pace { per_minute: a.world.number(.FramesPerMinute), burst: a.world.number(.FramesBurst) }
+    if a.programs.get_cloned(conn) is .Some(p) {
+        let wait = p.frames.pass(pace)
+        if wait > 0 { return wait }
+        let bot = p.bot
+        a.programs.insert(conn, p)
+        srv.bots.hear_frame(mut a.world, conn, bot, text)
+        return 0
+    }
     let .Some(c) = a.conns.get_cloned(conn) else { return 0 }
-    let wait = c.frames.pass(srv.live.Pace { per_minute: a.world.number(.FramesPerMinute), burst: a.world.number(.FramesBurst) })
+    let wait = c.frames.pass(pace)
     if wait > 0 { return wait }
     let who = c.who.clone()
     let greeted = c.greeted
@@ -139,6 +167,7 @@ priv fn kind_of(c: model.Command) -> str {
 
 /// What to do with the body of a request whose head has arrived.
 pub fn App.expect(mut a: App, r: srv.live.Request) -> srv.live.Plan needs { sql.Db, std.sys.Clock } fails { model.Refusal } {
+    if srv.bots.is_program(r) { return .Read { most: srv.bots.POST_MOST } }
     a.world.act<srv.live.Plan>(.None) { mut w =>
         let who = srv.accounts.who(w, r.token)?
         plan(mut w, who, r)? ?? .Read { most: 65_536 }
@@ -156,9 +185,15 @@ pub fn App.receive(mut a: App, conn: u64, move r: srv.live.Request) needs { sql.
 priv fn App.answer(mut a: App, conn: u64, move r: srv.live.Request, done: Option<jobs.Done>) needs { sql.Db, jobs.Jobs, std.sys.Clock, std.sys.Random } {
     let got = try a.do_request(r, done)
     match got {
-        .Ok(.Later(job)) => { if !a.submit(job, Waiting.Request { conn, request: r }) { a.answers.push((conn, refused(busy()))) } }
+        .Ok(.Later(job)) => { if !a.submit(job, Waiting.Request { conn, request: r.clone() }) {
+            let answer = a.decline(r, busy())
+            a.answers.push((conn, answer))
+        } }
         .Ok(answer) => a.answers.push((conn, answer.clone()))
-        .Err(no) => a.answers.push((conn, a.decline(r, no)))
+        .Err(no) => {
+            let answer = a.decline(r, no)
+            a.answers.push((conn, answer))
+        }
     }
 }
 
@@ -170,8 +205,9 @@ priv fn App.failed(mut a: App, reference: str, what: str, which: str) -> str nee
 
 /// The answer to a request that is refused, or that the server failed at.
 pub fn App.decline(mut a: App, r: srv.live.Request, no: model.Refusal) -> srv.live.Response needs { std.sys.Clock, std.sys.Random } {
-    if !(no is .Broken) { return refused(no) }
-    .Json { status: 500, body: std.json.encode(model.Failure { reference: a.failed(if r.id.is_empty() { srv.live.reference() } else { r.id }, "request", srv.live.plain_path(r.path)) }) }
+    let reference = if no is .Broken { a.failed(if r.id.is_empty() { srv.live.reference() } else { r.id }, "request", srv.live.plain_path(r.path)) } else { "" }
+    if srv.bots.is_program(r) { return srv.bots.refused(r, no, reference) }
+    if no is .Broken { .Json { status: 500, body: std.json.encode(model.Failure { reference }) } } else { refused(no) }
 }
 
 priv fn App.do_command(mut a: App, who: srv.live.Actor, command: model.Command, done: Option<jobs.Done>) -> srv.live.Answer needs { sql.Db, std.sys.Clock, std.sys.Random } fails { model.Refusal } {
@@ -190,8 +226,10 @@ priv fn App.do_command(mut a: App, who: srv.live.Actor, command: model.Command, 
 
 priv fn App.do_request(mut a: App, r: srv.live.Request, done: Option<jobs.Done>) -> srv.live.Response needs { sql.Db, std.sys.Clock, std.sys.Random } fails { model.Refusal } {
     a.world.act<srv.live.Response>(done) { mut w =>
-        let who = srv.accounts.who(w, r.token)?
-        let .Some(answer) = request(mut w, who, r)? else { fail model.Refusal.Missing }
+        let answer = if srv.bots.is_program(r) { srv.bots.request(mut w, r)? } else {
+            let who = srv.accounts.who(w, r.token)?
+            request(mut w, who, r)? ?? fail model.Refusal.Missing
+        }
         pass_on(mut w)?
         answer
     } catch {
@@ -211,7 +249,7 @@ pub fn refused(no: model.Refusal) -> srv.live.Response {
 priv fn busy() -> model.Refusal { .TooOften { wait_ms: 1000 } }
 
 /// False when too much is waiting already.
-priv fn App.submit(mut a: App, job: jobs.Job, move who: Waiting) -> bool needs { jobs.Jobs } {
+fn App.submit(mut a: App, job: jobs.Job, move who: Waiting) -> bool needs { jobs.Jobs } {
     if a.waiting.len() >= JOBS_MOST { return false }
     a.tickets += 1
     a.waiting.insert(a.tickets, move who)
@@ -231,6 +269,7 @@ pub fn App.work_off(mut a: App) needs { sql.Db, jobs.Jobs, std.sys.Clock, std.sy
             .Mail(p) => a.mail_went(p, done)
             // If the database does not take it, the page is asked once more.
             .Page(page) => { let _: Option<()> = try a.world.act<()>(.None) { mut w => srv.links.arrived(mut w, page, done)? } }
+            .Archive(m) => a.archive_went(move m, done)
             .Push(p) => {
                 let status = if done is .Pushed(n) { n } else { 0 }
                 let _: Option<()> = try a.world.act<()>(.None) { mut w => srv.push.went(mut w, p, status)? }
@@ -240,6 +279,7 @@ pub fn App.work_off(mut a: App) needs { sql.Db, jobs.Jobs, std.sys.Clock, std.sy
     a.send_mails()
     a.ask_pages()
     a.send_pushes()
+    a.begin_archive()
 }
 
 /// Gives the pages that messages link to to the threads.
@@ -345,8 +385,8 @@ pub fn App.clear_up(mut a: App) needs { sql.Db, std.sys.Clock, std.sys.Fs } {
 /// Lets every subject hear what this command told, also what they tell while they hear.
 priv fn pass_on(mut w: srv.live.World) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
     let i: u64 = 0
-    while w.told_at(i) is .Some((_, event)) {
-        hear(mut w, event)?
+    while w.told_at(i) is .Some((audience, event)) {
+        hear(mut w, audience, event)?
         i += 1
     }
 }

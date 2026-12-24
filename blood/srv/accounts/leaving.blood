@@ -125,7 +125,8 @@ priv fn tick_unused(mut w: srv.live.World, period: i64, now: i64) -> bool needs 
         let .Some(a) = account(user)? else { continue }
         if a.away == "leaving" { continue }
         let .Some(p) = sql"SELECT user, used_ms, unused_gone_ms, warned FROM accounts WHERE user = $user".query_opt<Plan>()? else { continue }
-        let held = operators.contains(user)
+        // Whoever has an archive waiting is about to come for it.
+        let held = operators.contains(user) || archive_of(user)? is .Some(_)
         if !held && p.unused_gone_ms > 0 && p.unused_gone_ms <= now && p.used_ms + period <= now && (!mails || p.warned == 2) {
             if !has_room(mut w, "unused accounts", UNUSED_RATE) { continue }
             w.note(.Info, "an unused account was deleted", [("user", "${user.n}")].to_vec())

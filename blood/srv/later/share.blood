@@ -1,0 +1,9 @@
+namespace srv.later
+
+/// What the person saved and what still waits to be sent. A saved message of somebody else is only a number.
+pub fn share(user: model.Id<model.User>) -> Vec<srv.live.Share> {
+    [
+        .Rows { path: "saved.json", of: sql"SELECT message AS id, NULL AS room, json_object('channel', room, 'message', message, 'at', ${srv.live.stamp_of(sql"saved_ms")}, 'remind_at', ${srv.live.stamp_of(sql"remind_ms")}) AS text FROM saved WHERE user = $user", by: sql"message" }
+        .Rows { path: "scheduled.json", of: sql"SELECT id, NULL AS room, json_object('channel', room, 'send_at', ${srv.live.stamp_of(sql"at_ms")}, 'text', text, 'files', json(files)) AS text FROM scheduled WHERE user = $user", by: sql"id" }
+    ]
+}

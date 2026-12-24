@@ -27,6 +27,9 @@ pub fn code_in(r: srv.live.Request) -> Option<str> {
 /// `guest`: `code_in` is a valid invite to one of the servers here.
 pub fn request(mut w: srv.live.World, who: Option<srv.live.Actor>, r: srv.live.Request, guest: bool) -> Option<srv.live.Response> needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, model.Refusal } {
     if r.method is .Get && r.path.starts_with(BACK) && r.path.ends_with("/callback") { return .Some(returned(mut w, r)?) }
+    if r.method is .Get && r.path == model.ARCHIVE_PATH { return .Some(send_archive(w, who)?) }
+    // The desktop program asks this way whether Gelabber answers at an address.
+    if r.method is .Get && r.path == "/api/door" { return .Some(look(w, r)?) }
     if !(r.method is .Post) { return .None }
     let ours = r.path == "/api/register" || r.path == "/api/sign-in" || r.path == "/api/sign-out" || r.path == "/api/door"
     if !ours { return .None }
@@ -96,8 +99,20 @@ priv fn limit_mail(mut w: srv.live.World, kind: str, email: str) needs { std.sys
 
 priv fn look(w: srv.live.World, r: srv.live.Request) -> srv.live.Response needs { sql.Db, std.sys.Clock } fails { sql.Error } {
     let ids: Vec<model.Id<model.User>> = []
-    for (_, who) in keepers(w, r.token)?.1 { ids.push(who.user) }
-    answer(200, .Sight(model.Door.Sight { invited_only: w.is_on(.InvitedOnly), least_age: w.number(.LeastAge), mail: w.sends_mail(), contact: w.line(.Contact), here: w.people_of(ids), providers: offered(w), passkeys: passkey_host(w.settings) is .Some(_) }), .None)
+    let pushed: Option<model.Id<model.User>> = .None
+    for (_, who) in keepers(w, r.token)?.1 {
+        ids.push(who.user)
+        if pushed.is_none() && w.gets_pushes(who)? { pushed = .Some(who.user) }
+    }
+    answer(200, .Sight(model.Door.Sight { invited_only: w.is_on(.InvitedOnly), least_age: w.number(.LeastAge), mail: w.sends_mail(), contact: w.line(.Contact), here: w.people_of(ids), pushed, providers: offered(w), passkeys: passkey_host(w.settings) is .Some(_), pages: published(w) }), .None)
+}
+
+priv fn published(w: srv.live.World) -> Vec<model.Door.Page> {
+    let out: Vec<model.Door.Page> = []
+    if srv.pages.is_published(w, .Legal(.Imprint)) { out.push(.Imprint) }
+    if srv.pages.is_published(w, .Legal(.Privacy)) { out.push(.Privacy) }
+    if srv.pages.is_published(w, .Legal(.Terms)) { out.push(.Terms) }
+    out
 }
 
 priv fn sign_out(mut w: srv.live.World, who: Option<srv.live.Actor>, r: srv.live.Request) -> srv.live.Response needs { sql.Db, std.sys.Clock } fails { sql.Error } {

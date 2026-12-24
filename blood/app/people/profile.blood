@@ -9,21 +9,6 @@ pub struct Sketch { name: str = "", username: str = "", wear: model.Wear = model
 @derive(Eq, Show)
 pub struct Hues { ground: str = "", accent: str = "" }
 
-/// A picture on its way to becoming the one of the profile.
-@derive(Eq, Show)
-pub struct Fresh {
-    part: model.Profile.Part
-    server: Option<model.Id<model.Server>> = .None
-    /// How the host calls the file while it is uploaded.
-    from: str
-    size: i64
-    sent: i64 = 0
-    /// What the server made of it, and the part that is chosen.
-    file: Option<model.File> = .None
-    crop: Option<kit.Crop> = .None
-    busy: bool = false
-}
-
 pub struct Edit {
     /// As the server has it; None until it told.
     was: Option<Sketch> = .None
@@ -35,7 +20,10 @@ pub struct Edit {
     here_name_was: str = ""
     here_name: str = ""
     faces: Vec<model.File> = []
-    fresh: Option<Fresh> = .None
+    /// A picture that somebody picked, and what it becomes of which profile.
+    fresh: Option<app.cut.Fresh> = .None
+    fresh_part: model.Profile.Part = .Face
+    fresh_server: Option<model.Id<model.Server>> = .None
     /// How many commands of a save have no answer yet.
     storing: u64 = 0
     wrong: Vec<(model.Field, str)> = []
@@ -52,16 +40,10 @@ pub enum Change {
     OwnHue { accent: bool, text: str }
     /// 0 is the profile for everywhere, the others are the servers in their order.
     Where(u64)
-    Files { part: model.Profile.Part, json: str }
-    /// What a hand did to the picture under the frame.
-    Moved { text: str }
-    Zoomed { text: str }
-    Take
-    Shut
+    Cut { part: model.Profile.Part, what: app.cut.Msg }
     NoPicture(model.Profile.Part)
     Again(model.Id<model.File>)
     Forget(model.Id<model.File>)
-    Rest
 }
 
 const FRESH: str = "people.picture"
@@ -75,9 +57,7 @@ impl view.Typed for Change {
             .Pronouns { .. } => .Pronouns { text: text.clone() }
             .About { .. } => .About { text: text.clone() }
             .OwnHue { accent, .. } => .OwnHue { accent, text: text.clone() }
-            .Files { part, .. } => .Files { part, json: text.clone() }
-            .Moved { .. } => .Moved { text: text.clone() }
-            .Zoomed { .. } => .Zoomed { text: text.clone() }
+            .Cut { part, what } => .Cut { part, what: view.Typed.with_text(what.clone(), text) }
             _ => m
         }
     }
@@ -93,8 +73,7 @@ pub fn draft(s: State) -> app.base.Draft {
     if e.was is .Some(was) && was != e.now { .Changed } else { .None }
 }
 
-/// The shape of the frame: a round face, or a banner. It fits a phone.
-fn frame(part: model.Profile.Part) -> (i64, i64) { match part { .Face => (256, 256), .Banner => (288, 96) } }
+fn shape(part: model.Profile.Part) -> app.cut.Shape { match part { .Face => app.cut.Shape { tag: FRESH.clone() }, .Banner => app.cut.Shape { tag: FRESH.clone(), across: 288, down: 96, round: false, moves: false } } }
 
 pub fn change(mut e: Edit, move m: Change, mut c: app.base.Core) {
     let here = e.server is .Some(_)
@@ -130,31 +109,24 @@ pub fn change(mut e: Edit, move m: Change, mut c: app.base.Core) {
             e.wrong = []
             ask_mine(e, mut c)
         }
-        .Files { part, json } => take(mut e, part, json, mut c)
-        .Moved { text } => crop(mut e) { x => x.heard(text) }
-        .Zoomed { text } => crop(mut e) { x => x.zoomed((std.num.parse_i64(text) ?? 100) * 10) }
-        .Take => {
-            let .Some(f) = e.fresh.clone() else { return }
-            if f.busy { return }
-            if f.crop is .Some(at) { keep(mut e, f, .Some(model.Cut { x: at.x / 100, y: at.y / 100, w: at.w / 100 }), mut c) }
+        .Cut { part, what } => {
+            // It becomes part of the profile that is open while somebody picks it.
+            if what is .Files { .. } {
+                e.fresh_part = part
+                e.fresh_server = e.server
+            }
+            let step = app.cut.update(mut e.fresh, what, shape(part), mut c)
+            keep(e, step, mut c)
         }
-        .Shut => e.fresh = .None
         .NoPicture(part) => c.ask(.Profile(.NoPicture { part, server: e.server }))
         .Again(id) => c.ask(.Profile(.Again(id)))
         .Forget(id) => c.ask(.Profile(.Forget(id)))
-        .Rest => {}
     }
 }
 
 fn clear(mut e: Edit, f: model.Field) { e.wrong.retain { x => x.0 != f } }
 
 fn paint(mut s: Sketch, accent: bool, to: Option<u32>) { if accent { s.wear.accent = to } else { s.profile.colour = to } }
-
-fn crop(mut e: Edit, to: (kit.Crop) -> kit.Crop) {
-    let .Some(f) = e.fresh.clone() else { return }
-    if f.busy { return }
-    if f.crop is .Some(now) { e.fresh = .Some(Fresh { crop: .Some(to(now)), ..f.clone() }) }
-}
 
 /// `3366ff` with or without a `#` before it.
 fn hue(text: str) -> Option<u32> {
@@ -169,49 +141,8 @@ fn hue(text: str) -> Option<u32> {
     .Some(n)
 }
 
-/// Uploads what somebody picked. The server looks whether it really is a picture.
-fn take(mut e: Edit, part: model.Profile.Part, json: str, mut c: app.base.Core) {
-    let .Ok(picked) = try std.json.decode<Vec<app.base.Picked>>(json) else { return }
-    if picked.is_empty() { return }
-    for i in 1..picked.len() { c.fx.push(.Forget { file: picked[i].file.clone() }) }
-    let p = picked[0].clone()
-    let wrong: Option<str> = if !p.mime.starts_with("image/") || p.mime == "image/svg+xml" { .Some(c.t(lang.profile.NO_PICTURE)) }
-        else if p.size > model.RAW_PICTURE_MOST { .Some(lang.refusal(c.language, .File(.TooLarge { most: model.RAW_PICTURE_MOST }))) } else { .None }
-    if wrong is .Some(why) {
-        c.fx.push(.Forget { file: p.file.clone() })
-        return c.fault(why)
-    }
-    e.fresh = .Some(Fresh { part, server: e.server, from: p.file.clone(), size: p.size })
-    c.fx.push(.Upload { tag: FRESH.clone(), file: p.file.clone(), path: "/api/files?name=picture.${p.mime[6..].clone()}" })
-}
-
-/// The upload is there. A small square that moves is taken as it is; everything else gets a frame.
-fn arrived(mut e: Edit, status: i64, body: str, mut c: app.base.Core) {
-    let .Some(f) = e.fresh.clone() else { return }
-    c.fx.push(.Forget { file: f.from.clone() })
-    let made: Option<model.File> = if status == 201 { (try std.json.decode<model.File>(body)).ok() } else { .None }
-    let .Some(file) = made else {
-        e.fresh = .None
-        return c.fault(match (try std.json.decode<model.Refusal>(body)).ok() { .Some(r) => lang.refusal(c.language, r), .None => c.t(lang.profile.UPLOAD_FAILED) })
-    }
-    if !file.mime.starts_with("image/") || file.width == 0 {
-        e.fresh = .None
-        return c.fault(c.t(lang.profile.NO_PICTURE))
-    }
-    if f.part is .Face && fits_moving(file) { return keep(mut e, Fresh { file: .Some(file), ..f.clone() }, .None, mut c) }
-    let (across, down) = frame(f.part)
-    e.fresh = .Some(Fresh { crop: .Some(kit.Crop.of(file.width, file.height, across, down)), file: .Some(file), ..f.clone() })
-}
-
-/// Whether the server may take it as it moves. Only it can count the frames.
-fn fits_moving(f: model.File) -> bool {
-    f.moves && f.mime != "image/png" && f.width == f.height && f.width <= model.MOVING_SIDE_MOST && f.size <= model.MOVING_MOST
-}
-
-fn keep(mut e: Edit, f: Fresh, cut: Option<model.Cut>, mut c: app.base.Core) {
-    let .Some(file) = f.file.clone() else { return }
-    c.ask(.Profile(.Picture { part: f.part, server: f.server, file: file.id, cut }))
-    e.fresh = .Some(Fresh { busy: true, ..f.clone() })
+fn keep(e: Edit, step: Option<app.cut.Ready>, mut c: app.base.Core) {
+    if step is .Some(x) { c.ask(.Profile(.Picture { part: e.fresh_part, server: e.fresh_server, file: x.file, cut: x.cut })) }
 }
 
 fn ask_mine(e: Edit, mut c: app.base.Core) { c.ask(.Profile(.Mine { server: e.server })) }
@@ -286,10 +217,10 @@ fn blame(mut e: Edit, no: model.Refusal, c: app.base.Core) -> bool {
 /// What the page and the cards make of a piece of news. True when it was only theirs.
 fn hear_profile(mut s: State, news: app.base.News, mut c: app.base.Core) -> bool {
     match news {
-        .Http { tag, status, body } => { if tag == FRESH { arrived(mut s.edit, status, body, mut c) } else { return false } }
-        .Progress { tag, sent } => {
+        .Http { tag, .. } | .Progress { tag, .. } => {
             if tag != FRESH { return false }
-            if s.edit.fresh.clone() is .Some(f) { s.edit.fresh = .Some(Fresh { sent, ..f.clone() }) }
+            let step = app.cut.hear(mut s.edit.fresh, news, shape(s.edit.fresh_part), mut c)
+            keep(s.edit, step, mut c)
         }
         .Yes { command: .Profile(.Mine { server }), reply: .Profile(.Mine(m)) } => told_mine(mut s.edit, m, server, c)
         .Yes { command: .Profile(.Card { user, server }), reply: .Profile(.Card(card)) } => {
@@ -319,15 +250,7 @@ fn hear_profile(mut s: State, news: app.base.News, mut c: app.base.Core) -> bool
         // Nobody near any more: what everybody sees of them is on the card.
         .No { command: .Profile(.Card { .. }), .. } => {}
         .No { command: .Profile(cmd), refusal } => {
-            if cmd is .Picture { .. } {
-                let old = std.mem.replace(mut s.edit.fresh, .None)
-                // Too many frames. Then its first one gets a frame like any other picture.
-                if refusal is .File(.Moves) && old is .Some(f) && f.file is .Some(file) {
-                    let (across, down) = frame(f.part)
-                    s.edit.fresh = .Some(Fresh { busy: false, crop: .Some(kit.Crop.of(file.width, file.height, across, down)), ..f.clone() })
-                    return true
-                }
-            }
+            if cmd is .Picture { part, .. } && app.cut.refused(mut s.edit.fresh, refusal, shape(part)) { return true }
             if cmd is .Save { .. } | .Username(_) | .Here { .. } { s.edit.storing = s.edit.storing.saturating_sub(1) }
             if cmd is .Username(_) && refusal is .TooOften { wait_ms } {
                 clear(mut s.edit, .Username)

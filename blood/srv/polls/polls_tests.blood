@@ -132,3 +132,14 @@ test "ACC-116 the votes of a deleted account no longer count" {
         assert s.world.act<bool>(.None) { mut w => srv.post.forget(mut w, rafi.user, true)? }?
     }
 }
+
+test "ACC-119 the archive has the polls a person made and what they voted for, and no votes of others" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = srv.live.Stage.open([srv.post.tables(), srv.links.tables()])?
+        let (till, rafi) = (s.till.clone(), s.rafi.clone())
+        let m = begun(mut s, till, false)?
+        let _ = ask(mut s, rafi, .Vote { id: m.id, picks: [1] })?
+        assert srv.live.shared_words(share(till.user))?.contains("\"answers\":[\"Sea\",\"Hills\",\"Home\"],\"votes\":[0,1,0]") && !srv.live.shared_words(share(till.user))?.contains("poll_votes")
+        assert srv.live.shared_words(share(rafi.user))?.contains("poll_votes.json") && srv.live.shared_words(share(rafi.user))?.contains("\"answer\":1}")
+    }
+}

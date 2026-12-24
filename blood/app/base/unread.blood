@@ -19,11 +19,14 @@ fn Core.my_roles(c: Core, server: Option<model.Id<model.Server>>) -> Vec<model.I
 
 /// What the entry of a room shows. Nothing for the one that is being read.
 pub fn Core.badge(c: Core, room: model.Room) -> notice.Badge {
-    if c.unread.get_view(room.id) is .Some(u) && !(c.room == .Some(room.id) && c.is_reading()) { c.rule(room).badge(u) } else { notice.Badge {} }
+    let .Some(u) = c.unread.get_view(room.id) else { return notice.Badge {} }
+    // A request counts as one, however much was written in it.
+    if c.room == .Some(room.id) && c.is_reading() || room.server.is_none() && c.talk(room.id) is .Some(t) && t.request is .ToMe { return notice.Badge {} }
+    c.rule(room).badge(u)
 }
 
 /// Whether the newest messages of the open room are in front of the person.
-pub fn Core.is_reading(c: Core) -> bool { c.front && c.newest && !c.held && !c.place.is_settings() && (!(c.shape is .Phone) || c.level() is .Page) }
+pub fn Core.is_reading(c: Core) -> bool { c.front && c.newest && !c.held && c.shows_talk() }
 
 /// All badges of the rooms of a server; without one, of the direct conversations.
 pub fn Core.server_badge(c: Core, server: Option<model.Id<model.Server>>) -> notice.Badge {
@@ -43,11 +46,11 @@ pub fn Core.total_badge(c: Core) -> notice.Badge {
 pub const NO_DOT: str = "notify.no-dot"
 
 /// What waits for this person, as the title of the window, its icon and the tray show it. Messages of the
-/// operators count like direct ones.
+/// operators count like direct ones, and so do requests of others.
 pub fn Core.mark(c: Core) -> Mark {
     if !(c.session is .In) { return .None }
     let badge = c.total_badge()
-    let n = badge.count + c.contact.unread
+    let n = badge.count + c.contact.unread + (c.requests().len() + c.social.waiting()).to_i64()
     if n > 0 { .Count { n } } else if badge.outside && !c.chose(NO_DOT, false) { .Some } else { .None }
 }
 

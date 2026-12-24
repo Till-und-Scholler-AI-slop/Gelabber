@@ -184,6 +184,13 @@ APP-286	merged	VOX-121
 APP-288	merged	MSG-058
 APP-290	merged	VOX-164
 APP-291	merged	MSG-011
+APP-298	manual	`host/system/update_tests.blood` and `app/play/desktop_tests.blood` play every step but the installer's; `packaging/windows/test/test.sh` updates with the program's own arguments in Wine; the whole way waits for a real Windows (`packaging/README.md`, step 7)
+APP-301	manual	`packaging/windows/test/test.sh` installs the setup in Wine without a question and looks at files, entries, links and the registry
+APP-302	manual	`packaging/windows/test/test.sh` removes it silently and by hand, with settings and without
+APP-303	manual	`packaging/arch/test.sh` installs from the signed repository by hand and with `install.sh`, starts, updates and removes it in Arch Linux
+APP-304	manual	`packaging/linux/test.sh` unpacks, starts, updates, moves and removes the archive in Debian
+APP-305	manual	`packaging/flatpak/test.sh` builds, installs, starts, updates and removes the Flatpak
+APP-306	manual	`packaging/notices.py --check`; the tests of all four packages look for the licences
 APP-307	merged	OPS-046
 APP-308	merged	OPS-049
 APP-309	merged	OPS-050
@@ -370,7 +377,7 @@ OPS-268	obsolete	The media service has no database or Redis to wait for
 OPS-269	merged	VOX-239
 OPS-270	merged	VOX-239
 OPS-271	merged	VOX-239
-OPS-272	merged	VOX-239
+OPS-272	obsolete	Clients say every four seconds that they are there, and the server only listens; the time of silence is VOX-239
 OPS-273	merged	VOX-239
 OPS-275	obsolete	Only needed for several mediasoup workers
 OPS-277	obsolete	No mediasoup workers
@@ -496,6 +503,8 @@ VOX-035	merged	APP-129
 VOX-036	merged	APP-130
 VOX-037	merged	APP-130
 VOX-038	merged	APP-130
+VOX-067	manual	`media/mac/c/gab_sound_win.c` takes the default device, not the one for communications, and asks Windows to leave the others alone; only a real Windows shows that others stay as loud as they are (`packaging/README.md`)
+VOX-107	manual	the portal of Linux is asked for the pointer, macOS and Windows draw it by themselves; only a person at a screen sees it (`packaging/README.md`)
 VOX-156	merged	APP-280
 VOX-158	merged	APP-282
 VOX-189	merged	SRV-196

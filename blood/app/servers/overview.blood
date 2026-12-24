@@ -226,7 +226,7 @@ fn draw_missed_room(s: State, c: app.base.Core, r: model.Room, most: u64, mut b:
 
 /// One message in one line.
 fn draw_line(c: app.base.Core, m: model.Message, mut b: view.Build<Msg>) {
-    let who = match c.people.get_view(m.author) { .Some(u) => u.name.clone(), .None => c.t(lang.SOMEBODY) }
+    let who = c.writer(m.author, m.hook)
     b.el(.Row, "missed-line") { mut b =>
         kit.avatar(mut b, who, m.author.n, 24)
         b.words(.Para, "missed-who", who)

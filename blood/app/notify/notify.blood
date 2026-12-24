@@ -35,19 +35,14 @@ const DOTS: str = "notify.dots"
 const USUAL: str = "notify.usual"
 
 @derive(Eq, Show)
-pub struct Ask { place: model.Notify.Place, a: Act }
-@derive(Eq, Show)
-pub struct Pick { place: model.Notify.Place, i: u64 }
-
-@derive(Eq, Show)
 pub enum Msg {
     /// Marks as read, and offers to undo it.
     Read(model.Notify.Area)
     /// To the first new message of the open room.
     ToFirst
-    In(Ask)
+    In { place: model.Notify.Place, a: Act }
     /// One of `LEVELS`.
-    Level(Pick)
+    Level { place: model.Notify.Place, i: u64 }
     NoEveryone(model.Id<model.Server>)
     Calls(model.Id<model.Server>)
     LivesOf(model.Id<model.Server>)
@@ -70,6 +65,8 @@ pub enum Msg {
     Listen
     Open(u64)
     ShutCard(u64)
+    /// Ends the previews of a voice channel's chat, from one of them.
+    NoPreview(u64)
     /// The pointer or the focus came onto a card (`1`) or left it (`0`).
     Stay { on: str }
     TurnOn
@@ -86,10 +83,10 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
     match m {
         .Read(area) => c.mark_read(area.clone())
         .ToFirst => c.open_new()
-        .In(x) => act(x.a, x.place, mut c)
-        .Level(p) => {
-            let level = LEVELS[p.i]
-            change(p.place, mut c) { mut x => x.level = level }
+        .In { place, a } => act(a, place, mut c)
+        .Level { place, i } => {
+            let level = LEVELS[i]
+            change(place, mut c) { mut x => x.level = level }
             s.saving = LEVEL.clone()
         }
         .NoEveryone(id) => {
@@ -152,6 +149,11 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
             if !path.is_empty() { c.visit(path) }
         }
         .ShutCard(key) => shut_card(mut s.telling, key)
+        .NoPreview(key) => {
+            shut_card(mut s.telling, key)
+            c.choose(PREVIEW, false)
+            c.say(c.t(lang.notify.PREVIEW_IS_OFF))
+        }
         .Stay { on } => stay(mut s.telling, on == "1", mut c)
         .TurnOn => turn_on(mut s, mut c)
         .NotNow => not_now(mut s, mut c)
@@ -279,6 +281,12 @@ fn hear_telling(mut s: State, news: app.base.News, mut c: app.base.Core) {
                 path: "${c.path_of(r)}?m=${message.n}", user: .Some(by.id), made_ms: c.now_ms, direct: true
             }, mut c)
         }
+        .Event(.Later(.Due { saved, message: .Some(m), person: .Some(author) })) => if c.room_at(m.room) is .Some(r) {
+            tell(mut s.telling, app.base.Tell {
+                kind: .Direct, tag: "due.${saved.message.n}", title: lang.notify.reminder(c.language, c.writer_in(r.server, author.id, m.hook)), text: c.line_of(m), hidden: c.t(lang.notify.REMINDER)
+                path: "${c.path_of(r)}?m=${m.id.n}", user: .Some(author.id), made_ms: c.now_ms, direct: true, hold_ms: app.base.HOLD_LONG_MS, always: true
+            }, mut c)
+        }
         .Event(.Notify(.Prefs(p))) => if p.hide { take_all(mut s.telling, mut c) }
         .Event(.Call(_)) => hear_lives(mut s.telling, mut c)
         .Timer { tag } => {
@@ -310,7 +318,7 @@ fn hear_telling(mut s: State, news: app.base.News, mut c: app.base.Core) {
 /// Says to the server what this window shows, so that the others know.
 fn report(mut s: Telling, mut c: app.base.Core) {
     if !(c.session is .In) { return }
-    let now = model.Notify.Window { front: c.front, room: if c.place.is_settings() { .None } else { c.room }, announces: c.desk.is_some() && banners_on(c) }
+    let now = model.Notify.Window { front: c.front, room: if c.shows_talk() { c.room } else { .None }, announces: c.desk.is_some() && banners_on(c) }
     if s.window == .Some(now.clone()) { return }
     s.window = .Some(now.clone())
     c.ask(.Notify(.Window(move now)))

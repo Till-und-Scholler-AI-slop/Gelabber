@@ -6,7 +6,7 @@ pub fn draw_friends(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
         let tab = s.shown_tab(c)
         let tabs: Vec<kit.Tab> = [
             kit.Tab { label: c.t(lang.people.ONLINE_TAB) }, kit.Tab { label: c.t(lang.people.ALL_TAB) }
-            kit.Tab { label: c.t(lang.people.PENDING_TAB), count: waiting(c) }, kit.Tab { label: c.t(lang.people.ADD_TAB) }
+            kit.Tab { label: c.t(lang.people.PENDING_TAB), count: c.social.waiting() }, kit.Tab { label: c.t(lang.people.ADD_TAB) }
         ]
         let at: u64 = 0
         for i in 0..TABS.len() { if TABS[i] == tab { at = i } }

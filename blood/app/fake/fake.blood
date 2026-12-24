@@ -62,6 +62,8 @@ pub struct Fake {
     texts: Map<str, str> = Map.new()
     /// The files that the client offered, each with its name and its text.
     offered: Vec<(str, str)> = []
+    /// The requests over plain HTTP, each with its path and its body.
+    posted: Vec<(str, str)> = []
     /// What the dropper finds on the screen.
     under: str = "#336699"
     contact: model.Contact.Start = model.Contact.Start { instance: "chat.example.test" }
@@ -76,6 +78,8 @@ pub struct Fake {
     /// What operators wrote to single people.
     letters: Vec<Letter> = []
     installed: Vec<model.Operator.Server> = []
+    /// Servers of ours that an operator blocked.
+    shut: Vec<model.Server.Blocked> = []
     invitations: Vec<model.Invitation> = []
     /// What was reported to the operators, from old to new.
     reported: Vec<model.Operator.Report> = []
@@ -109,6 +113,9 @@ pub struct Fake {
     /// Reports to the operator as they came.
     reports: Vec<model.Report.Command> = []
     flags: Vec<(model.Id<model.Server>, model.Report.Flag)> = []
+    bots: Vec<(model.Id<model.Server>, model.Bot)> = []
+    hooks: Vec<Hooked> = []
+    priv secrets: u64 = 0
     notices: Vec<model.Report.Notice> = []
     /// While false every attempt to connect fails, and what is said gets lost.
     up: bool = true
@@ -261,7 +268,7 @@ pub fn Fake.answer(mut f: Fake, who: model.Id<model.User>, to: model.Id<model.Me
 
 fn Fake.original(f: Fake, id: model.Id<model.Message>) -> model.Message.Original {
     let .Some(m) = f.message(id) else { return model.Message.Original { id, what: .Deleted } }
-    model.Message.Original { id, what: if m.line.is_some() { .Line } else if m.text.is_empty() { .Picture } else { .Text }, author: .Some(m.author), text: mark.excerpt(m.text, mark.REPLY_MOST) }
+    model.Message.Original { id, what: if m.line.is_some() { .Line } else if m.text.is_empty() { .Picture } else { .Text }, author: .Some(m.author), hook: m.hook.clone(), text: mark.excerpt(m.text, mark.REPLY_MOST) }
 }
 
 pub fn Fake.message(f: Fake, id: model.Id<model.Message>) -> Option<model.Message> {
@@ -385,6 +392,7 @@ fn Fake.perform(mut f: Fake, x: app.base.Fx) {
             f.greeted = false
         }
         .Http { tag, path, body, .. } => {
+            f.posted.push((path.clone(), body.clone()))
             let (status, answer) = f.http(path, body)
             f.out.push(.Http { tag: tag.clone(), status, body: move answer })
         }
@@ -539,7 +547,7 @@ fn Fake.greet(mut f: Fake, after: Option<model.Seen>) {
         mine.push(f.servers[i].clone())
         members.push(model.Server.Members { server: f.servers[i].id, members: f.members[i].members.clone(), holds: f.told_holds(i) })
         boards.push(f.boards[i].clone())
-        for r in f.rooms { if r.server == .Some(f.servers[i].id) { rooms.push(r.clone()) } }
+        if !f.shut.any({ x => x.server == f.servers[i].id }) { for r in f.rooms { if r.server == .Some(f.servers[i].id) { rooms.push(r.clone()) } } }
         for m in f.members[i].members { if m.user != me { people.push(f.user(m.user)) } }
     }
     f.push(.Welcome { session: SESSION.clone(), seq: f.seq, release: f.release.clone(), start: model.Start { look: f.look.clone(), taste: f.taste,
@@ -549,7 +557,7 @@ fn Fake.greet(mut f: Fake, after: Option<model.Seen>) {
         directory: f.directory
         joins: f.start_joins(me)
         accounts: model.Account.Start { me, people: move people }
-        servers: model.Server.Start { servers: move mine, rooms: move rooms, boards: move boards, members: move members, confirmed: f.confirmed.clone() }
+        servers: model.Server.Start { servers: move mine, rooms: move rooms, boards: move boards, members: move members, confirmed: f.confirmed.clone(), blocked: f.shut.clone() }
         social: f.social.clone()
         talks: f.talks_start()
         later: f.later.clone()
@@ -564,6 +572,8 @@ fn Fake.obey(mut f: Fake, c: model.Command) -> model.Reply fails { model.Refusal
     let key = match c {
         .Server(.Create { key, .. } | .AddRoom { key, .. }) => key.clone()
         .Role(.Add { key, .. } | .Copy { key, .. }) => key.clone()
+        .Bot(.Add { key, .. }) => key.clone()
+        .Hook(.Add { key, .. }) => key.clone()
         .Invite(.Make { key, .. }) => key.clone()
         .Contact(.Feedback(.Send { key, .. })) => key.clone()
         .Message(.Send { key, .. } | .Forward { key, .. }) => key.clone()
@@ -620,6 +630,8 @@ fn Fake.act(mut f: Fake, c: model.Command) -> model.Reply fails { model.Refusal 
         .Poll(p) => f.poll_act(me, p)?
         .Later(l) => f.later_act(me, l)?
         .Role(r) => f.role(me, r)?
+        .Bot(x) => f.bot_act(me, x)?
+        .Hook(x) => f.hook_act(me, x)?
         .Audit(.Read { server, by, kind, before }) => f.read_log(me, server, by, kind, before)?
         .Member(x) => f.member(me, x)?
         .Safety(x) => f.safety(me, x)?
@@ -701,8 +713,12 @@ fn Fake.page(f: Fake, room: model.Id<model.Room>, part: model.Message.Part) -> m
         .Around(_) | .At(_) => (if at > n / 2 { at - n / 2 } else { 0 }, std.num.min(at + n / 2, all.len()))
     }
     let page: Vec<model.Message> = []
-    for m in all.slice(first, end) { page.push(f.dressed(m)) }
-    .Page { messages: page, people: [], older: first > 0, newer: end < all.len(), new_pin: false }
+    let people: Vec<model.User> = []
+    for m in all.slice(first, end) {
+        page.push(f.dressed(m))
+        if !people.any({ u => u.id == m.author }) { people.push(f.user(m.author)) }
+    }
+    .Page { messages: page, people, older: first > 0, newer: end < all.len(), new_pin: false }
 }
 
 /// Makes a link of this person.

@@ -58,3 +58,20 @@ seen the program run on Windows yet. Somebody with one should go through this li
 7. With a signed setup of a newer version in a release: the notice loads it, the program restarts, and a call that was
    running goes on. A setup with a wrong signature is refused, and the notice says so.
 8. The uninstaller asks about settings and sign-in. After Yes, `%APPDATA%\gelabber-blood` is gone.
+
+## Calls and Live on real devices
+
+No test opens a real microphone, loudspeaker, camera or screen. They run the logic against stand-ins, and on Linux
+against the sound server and test pictures of a container: `tools/linux/call.py` lets two windows call each other. So on
+each system a person has to try:
+
+1. A call over loudspeakers, both sides talking at once: nobody hears their own voice back.
+2. Changing the microphone and the loudspeaker during a call, and pulling the plug of the one in use.
+3. Music in another program stays as loud as before while a call runs on Windows.
+4. Sharing a screen with its sound: the others hear the computer and not themselves, and see the pointer.
+5. Sharing one window or, on Windows and macOS, the sound of one program only.
+6. Each camera the program lists, and a camera that another program holds.
+7. A Live with 60 pictures a second for some minutes: the log says that the graphics card codes them, and somebody who
+   joins later sees a picture within a second or two.
+8. On Linux the same on GNOME, KDE Plasma and Hyprland, whose portals differ. The window must also find its launcher entry
+   under Wayland, where the tests only saw X11.

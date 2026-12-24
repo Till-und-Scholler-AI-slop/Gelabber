@@ -68,20 +68,12 @@ fn pictures(e: Edit, c: app.base.Core, mut b: view.Build<Msg>) {
             pick(c, .Banner, mut b)
             if banner is .Some(_) { kit.button(mut b, kit.Button { label: c.t(lang.profile.DROP_BANNER), tone: .Bare, icon: "delete" }, Msg.Edit(.NoPicture(.Banner))) }
         }
-        if e.fresh is .Some(f) && f.crop is .None {
-            let percent = f.sent * 100 / std.num.max(1i64, f.size)
-            b.words(.Status, "field-hint", "${c.t(lang.profile.UPLOADING)}, $percent %")
-            kit.progress(mut b, c.t(lang.profile.UPLOADING), percent.to_i32(), "$percent %")
-        }
+        b.part({ move x => Msg.Edit(.Cut { part: .Face, what: move x }) }) { mut b => app.cut.draw_progress(e.fresh, c, mut b) }
     }
 }
 
 fn pick(c: app.base.Core, part: model.Profile.Part, mut b: view.Build<Msg>) {
-    let on = b.on(.Files, Msg.Edit(.Files { part, json: "" }))
-    b.enter(view.Node { kind: .FilePick, look: "pick-button", label: c.t(if part is .Face { lang.profile.PICK_FACE } else { lang.profile.PICK_BANNER }), on: [on] })
-    kit.icon(mut b, "attach", 20)
-    b.words(.Para, "pick-words", c.t(if part is .Face { lang.profile.PICK_FACE } else { lang.profile.PICK_BANNER }))
-    b.leave()
+    b.part({ move x => Msg.Edit(.Cut { part, what: move x }) }) { mut b => app.cut.draw_pick(c.t(if part is .Face { lang.profile.PICK_FACE } else { lang.profile.PICK_BANNER }), mut b) }
 }
 
 fn words(e: Edit, c: app.base.Core, mut b: view.Build<Msg>) {
@@ -162,13 +154,8 @@ fn badge_row(icon: str, name: str, how: str, mut b: view.Build<Msg>) {
 
 /// The dialog that chooses the part of a fresh picture.
 fn draw_fresh(e: Edit, c: app.base.Core, phone: bool, mut b: view.Build<Msg>) {
-    let .Some(f) = e.fresh.clone() else { return }
-    let .Some(at) = f.crop else { return }
-    let .Some(file) = f.file.clone() else { return }
-    let face = f.part is .Face
-    kit.dialog(mut b, phone, c.t(if face { lang.profile.CUT_FACE } else { lang.profile.CUT_BANNER }), Msg.Edit(.Shut)) { mut b =>
-        b.words(.Para, "dialog-text", c.t(if file.moves { lang.profile.CUT_FIRST } else { lang.profile.CUT_HOW }))
-        kit.cutter(mut b, kit.Cutter { label: c.t(if face { lang.profile.CUT_FACE } else { lang.profile.CUT_BANNER }), picture: "/api/files/${file.id.n}?small=1", at, round: face, zoom: c.t(lang.profile.ZOOM) }, Msg.Edit(.Moved { text: "" }), Msg.Edit(.Zoomed { text: "" }), Msg.Edit(.Rest))
-        kit.dialog_end(mut b, phone, c.t(lang.CANCEL), Msg.Edit(.Shut), kit.Button { label: c.t(lang.SAVE), tone: .Main, flags: if f.busy { view.BUSY } else { 0 } }, Msg.Edit(.Take))
+    let part = e.fresh_part
+    b.part({ move x => Msg.Edit(.Cut { part, what: move x }) }) { mut b =>
+        let _ = app.cut.draw_frame(e.fresh, shape(part), c, phone, c.t(if part is .Face { lang.profile.CUT_FACE } else { lang.profile.CUT_BANNER }), mut b)
     }
 }

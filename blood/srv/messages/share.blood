@@ -1,0 +1,7 @@
+namespace srv.messages
+
+/// How the person wants to see conversations.
+pub fn share(user: model.Id<model.User>) -> Vec<srv.live.Share> needs { sql.Db } fails { sql.Error } {
+    let had = sql"SELECT count(*) FROM tastes WHERE user = $user".scalar<i64>()? > 0
+    if had { [.Text { path: "message_settings.json", text: "${std.json.encode(taste(user)?)}\n" }] } else { [] }
+}

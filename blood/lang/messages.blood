@@ -36,6 +36,8 @@ pub fn to_newest(l: model.Language, new: i64) -> str {
 }
 pub const UPLOAD_FAILED: lang.Text = lang.Text { de: "Hochladen fehlgeschlagen", en: "Upload failed" }
 
+pub const MESSAGE: lang.Text = lang.Text { de: "Nachricht", en: "Message" }
+pub const START_VOICE: lang.Text = lang.Text { de: "Hier beginnt der Chat dieses Sprachkanals.", en: "This is the start of this voice channel’s chat." }
 pub fn start(l: model.Language, room: str) -> str { match l { .German => "Hier beginnt #$room.", .English => "This is the start of #$room." } }
 
 pub const REPLY: lang.Text = lang.Text { de: "Antworten", en: "Reply" }

@@ -50,6 +50,9 @@ pub fn tables() -> store.Tables {
             CREATE INDEX votes_option ON votes(message, option);
             CREATE INDEX votes_of ON votes(user);
             """
+            "CREATE INDEX pins_by ON pins(by_user);"
+            // The name a webhook gave itself for this message. Empty: its own.
+            "ALTER TABLE messages ADD COLUMN hook TEXT;"
         ]
     }
 }

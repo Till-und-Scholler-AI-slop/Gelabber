@@ -7,12 +7,17 @@ pub fn draw(s: State, mut b: view.Build<Msg>) {
         toasts(s.core, mut b)
         return
     }
+    if s.desktop.sets_up(s.core) {
+        b.part({ move x => Msg.Desktop(move x) }) { mut b => app.desktop.draw_setup(s.desktop, s.core, mut b) }
+        return
+    }
     if s.core.link.phase is .Outdated {
         too_old(s.core, mut b)
         return
     }
-    if s.core.session is .Unknown {
-        starting(s.core, mut b)
+    // A program that reaches no server may be set up for a wrong one, so a form to sign in would mislead.
+    if s.core.session is .Unknown || s.core.desk is .Some(_) && s.core.link.unheard() {
+        starting(s, mut b)
         return
     }
     if !app.accounts.covers(s.core) { draw_in(s, mut b) } else {
@@ -32,7 +37,8 @@ pub fn draw(s: State, mut b: view.Build<Msg>) {
 
 fn draw_in(s: State, mut b: view.Build<Msg>) {
     let c = s.core
-    let over = c.side.is_some() && c.shape is .Narrow
+    let beside = c.side.is_some() && c.shut_out() is .None
+    let over = beside && c.shape is .Narrow
     b.el(.Row, "app") { mut b =>
         if c.shape is .Phone {
             b.el(.Col, "frame") { mut b =>
@@ -46,7 +52,7 @@ fn draw_in(s: State, mut b: view.Build<Msg>) {
             b.el(.Col, "frame") { mut b =>
                 b.el(.Row, "frame-page") { mut b =>
                     page(s, mut b)
-                    if c.side.is_some() && !over {
+                    if beside && !over {
                         edge(c, true, mut b)
                         side(s, mut b)
                     }
@@ -57,7 +63,7 @@ fn draw_in(s: State, mut b: view.Build<Msg>) {
     }
     if over {
         let on = b.on(.Dismiss, Msg.CloseSide)
-        b.enter(view.Node { kind: .Dialog, look: "side-over", key: 5, label: side_title(s), on: [on] })
+        b.enter(view.Node { kind: .Dialog, look: if c.side == .Some(.Chat) { "side-over-chat" } else { "side-over" }, key: 5, label: side_title(s), on: [on] })
         side_body(s, mut b)
         b.leave()
     }
@@ -70,7 +76,8 @@ fn edge(c: app.base.Core, right: bool, mut b: view.Build<Msg>) {
     b.leaf(view.Node { kind: .Col, look: "line-down", flags: view.QUIET, key: if right { 12 } else { 11 } })
     if c.coarse { return }
     let value = if right { c.side_width() } else if c.is_folded() { 0 } else { c.rooms_width() }
-    let g = kit.Grip { label: c.t(if right { lang.shell.SIDE_WIDTH } else { lang.shell.ROOMS_WIDTH }), least: app.base.PANE_LEAST.to_i32(), most: app.base.PANE_MOST.to_i32(), value: value.to_i32(), leftwards: right, key: if right { 14 } else { 13 } }
+    let pane = if right { c.side_pane() } else { app.base.rooms_pane() }
+    let g = kit.Grip { label: c.t(if right { if pane.name == "chat" { lang.shell.CHAT_WIDTH } else { lang.shell.SIDE_WIDTH } } else { lang.shell.ROOMS_WIDTH }), least: pane.least.to_i32(), most: pane.most.to_i32(), value: value.to_i32(), leftwards: right, key: if right { 14 } else { 13 } }
     if right { kit.grip(mut b, g, Msg.SideWidth { to: "" }, Msg.SideWidth { to: "" }) } else { kit.grip_on(mut b, g, Msg.RoomsWidth { to: "" }, Msg.RoomsWidth { to: "" }, if c.can_fold() { .Some(Msg.Fold) } else { .None }) }
 }
 
@@ -79,7 +86,7 @@ fn lists(s: State, mut b: view.Build<Msg>) {
     let phone = s.core.shape is .Phone
     b.enter(view.Node { kind: .Row, look: if phone { "lists-phone" } else { "lists" }, w: if phone { 0 } else { (app.base.RAIL_W + (if s.core.is_folded() { 0 } else { s.core.rooms_width() })).to_u32() }, key: 1 })
     b.enter(view.Node { kind: .Nav, look: "rail", label: s.core.t(lang.servers.SERVERS) })
-    b.part({ move x => Msg.Talks(move x) }) { mut b => app.talks.draw_home(s.core, app.people.waiting(s.core), mut b) }
+    b.part({ move x => Msg.Talks(move x) }) { mut b => app.talks.draw_home(s.core, mut b) }
     b.part({ move x => Msg.Servers(move x) }) { mut b => app.servers.draw_rail(s.servers, s.core, mut b) }
     b.leave()
     if !phone && s.core.is_folded() {
@@ -89,9 +96,9 @@ fn lists(s: State, mut b: view.Build<Msg>) {
     b.node(view.Node { kind: .Col, look: if phone { "rooms-pane-phone" } else { "rooms-pane" }, w: if phone { 0 } else { s.core.rooms_width().to_u32() } }) { mut b =>
         if phone { notices(s, mut b) }
         b.enter(view.Node { kind: .Col, look: "rooms-top" })
-        if s.core.place is .Settings { of, section } { setting_list(s, of, section, mut b) }
+        if s.core.place is .Settings { of, section } && s.core.shut_out() is .None { setting_list(s, of, section, mut b) }
         else if phone && s.core.place is .Start { b.part({ move x => Msg.Servers(move x) }) { mut b => app.servers.draw_empty(s.core, mut b) } }
-        else if s.core.server.is_none() { b.part({ move x => Msg.Talks(move x) }) { mut b => app.talks.draw_list(s.talks, s.core, app.people.waiting(s.core), mut b) } }
+        else if s.core.server.is_none() { b.part({ move x => Msg.Talks(move x) }) { mut b => app.talks.draw_list(s.talks, s.core, mut b) } }
         else { b.part({ move x => Msg.Servers(move x) }) { mut b => app.servers.draw_rooms(s.servers, s.core, mut b) }
         }
         b.leave()
@@ -109,7 +116,7 @@ fn lists(s: State, mut b: view.Build<Msg>) {
 
 fn page(s: State, mut b: view.Build<Msg>) {
     b.enter(view.Node { kind: .Main, look: "main-pane", key: 2 })
-    if s.core.place is .Settings { of, section } { setting_page(s, of, section, mut b) } else { place_page(s, mut b) }
+    if s.core.place is .Settings { of, section } && s.core.shut_out() is .None { setting_page(s, of, section, mut b) } else { place_page(s, mut b) }
     b.leave()
 }
 

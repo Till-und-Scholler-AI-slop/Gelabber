@@ -99,13 +99,28 @@ priv fn username(mut w: srv.live.World, me: model.Id<model.User>, typed: str) ne
     show(mut w, model.User { username: name, ..old.clone() })?
 }
 
+/// A picture on its way from an upload to what people see.
+pub enum Cutting { First(jobs.Job), Ready(model.Id<model.File>) }
+
 /// Cuts the picture first. The upload it comes from goes with the next clean-up.
 priv fn picture(mut w: srv.live.World, who: srv.live.Actor, part: model.Profile.Part, server: Option<model.Id<model.Server>>, file: model.Id<model.File>, wanted: Option<model.Cut>) -> srv.live.Answer needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
     let me = who.user
     if server is .Some(s) { let _ = srv.live.need_server(w, who, s, .ChangeOwnProfile)? }
+    match cut_upload(mut w, me, me, part, file, wanted)? {
+        .First(job) => .Later(job)
+        .Ready(id) => {
+            put_picture(mut w, who, part, server, .Some(id))?
+            .Yes(.Done)
+        }
+    }
+}
+
+/// Makes an upload of `who` a picture that belongs to `owner`: to themselves, or to a bot or webhook of theirs.
+/// `Ready` comes when the same command runs again after the job.
+pub fn cut_upload(mut w: srv.live.World, who: model.Id<model.User>, owner: model.Id<model.User>, part: model.Profile.Part, file: model.Id<model.File>, wanted: Option<model.Cut>) -> Cutting needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
     let found = store.find_file(file)?
     let .Some(raw) = found else { fail .Missing }
-    if raw.owner != me || raw.public || raw.banner || raw.room is .Some(_) { fail .Missing }
+    if raw.owner != who || raw.public || raw.banner || raw.room is .Some(_) { fail .Missing }
     if raw.file.size > model.RAW_PICTURE_MOST { fail .File(.TooLarge { most: model.RAW_PICTURE_MOST }) }
     if wanted is .None && part is .Banner { fail .File(.Moves) }
     match w.job_done() {
@@ -114,15 +129,14 @@ priv fn picture(mut w: srv.live.World, who: srv.live.Actor, part: model.Profile.
             let id = model.Id<model.File> { n }
             let look = kept.look.clone()
             let made = model.File { id, name: raw.file.name.clone(), mime: look.mime.clone(), size: kept.size, width: look.width, height: look.height, moves: look.moves, small: kept.small, colour: look.colour }
-            store.add_file(made, me, srv.live.now_ms(), kept.small_mime)?
+            store.add_file(made, owner, srv.live.now_ms(), kept.small_mime)?
             store.drop_file(file)?
-            if part is .Face { let _ = store.publish(id, me)? } else { store.publish_banner(id, me)? }
-            put_picture(mut w, who, part, server, .Some(id))?
-            .Yes(.Done)
+            if part is .Face { let _ = store.publish(id, owner)? } else { store.publish_banner(id, owner)? }
+            .Ready(id)
         }
         _ => {
             let id: model.Id<model.File> = w.new_id()
-            .Later(.Cut { id: id.n, from: w.settings.file_path(raw.body), to: w.settings.file_path(id), part, cut: wanted })
+            .First(.Cut { id: id.n, from: w.settings.file_path(raw.body), to: w.settings.file_path(id), part, cut: wanted })
         }
     }
 }

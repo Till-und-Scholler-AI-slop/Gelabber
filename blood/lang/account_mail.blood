@@ -1,6 +1,14 @@
 /// The mails about an account. `base` is the address of the server, `instance` its name.
 namespace lang.mail
 
+/// The archive waits on the page about security. The mail holds no key to it.
+pub fn archive(base: str, instance: str, until_ms: i64) -> lang.Letter {
+    let at = lang.Moment.at(until_ms, 0)
+    lang.Letter.new(lang.Text { de: "Dein Gelabber-Datenexport ist bereit", en: "Your Gelabber data export is ready" }
+        "dein Datenexport auf $instance ist fertig. Melde dich an und lade das Archiv hier herunter:\n\n$base/settings/security\n\nEs steht bis ${at.date(.German)}, ${at.clock()} UTC bereit und wird danach gelöscht.\n\nHast du keinen Export angefordert? Dann melde dich an und ändere dein Passwort."
+        "Your data export on $instance is ready. Sign in and download the archive here:\n\n$base/settings/security\n\nIt is available until ${at.date(.English)}, ${at.clock()} UTC and is deleted afterwards.\n\nDidn't ask for an export? Then sign in and change your password.")
+}
+
 pub fn confirm(base: str, instance: str, link: str) -> lang.Letter {
     lang.Letter.new(lang.Text { de: "Bestätige deine E-Mail-Adresse für Gelabber", en: "Confirm your email address for Gelabber" }
         "mit dieser Adresse wurde auf $instance ein Gelabber-Konto angelegt. Öffne diesen Link, um die Adresse zu bestätigen:\n\n$base/verify-email#$link\n\nDer Link gilt 24 Stunden und nur einmal.\n\nWarst du das nicht? Dann ignoriere diese Mail. Ohne Bestätigung lässt sich das Konto nicht benutzen."

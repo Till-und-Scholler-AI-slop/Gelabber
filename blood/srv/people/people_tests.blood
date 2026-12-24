@@ -313,3 +313,19 @@ test "names and codes can be tried twenty times an hour" {
         done(mut s, till, .Ask(.User(rafi.user)))?
     }
 }
+
+test "ACC-119 the archive has friends, requests, blocks, nicknames, privacy and conversations of the person alone" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = srv.live.Stage.open([tables()])?
+        let (till, rafi, eva) = (s.till.clone(), s.rafi.clone(), s.eva.clone())
+        s.world.put_friends(till.user, rafi.user, 5000)?
+        done(mut s, till, .Nick { user: rafi.user, name: "Raf" })?
+        done(mut s, till, .LetIn(model.LetIn { card_for_friends: true }))?
+        s.world.put_ask(eva.user, till.user, 5000)?
+        let words = srv.live.shared_words(share(till.user))?
+        for x in ["friends.json", "friend_requests_received.json", "nicknames.json", "privacy_and_status.json", "\"username\":\"rafi\"", "\"username\":\"eva\"", "\"nickname\":\"Raf\"", "1970-01-01T00:00:05Z"] { assert words.contains(x) }
+        assert !srv.live.shared_words(share(rafi.user))?.contains("Raf\"")
+        s.world.put_block(till.user, eva.user, 5000)?
+        assert srv.live.shared_words(share(till.user))?.contains("blocked.json") && !srv.live.shared_words(share(eva.user))?.contains("block")
+    }
+}

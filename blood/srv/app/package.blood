@@ -30,6 +30,7 @@ Package {
         Dep { name: "push", caps: [.Fs] }
         Dep { name: "srv.push", caps: [.Clock, .Fs, .Stdio] }
         Dep { name: "srv.search", caps: [.Clock, .Fs, .Stdio] }
+        Dep { name: "srv.bots", caps: [.Clock, .Fs, .Stdio] }
         Dep { name: "srv.servers", caps: [.Clock, .Fs, .Stdio] }
         Dep { name: "srv.talks", caps: [.Clock, .Fs, .Stdio] }
         Dep { name: "sql", source: .Blood, caps: [.Clock] }

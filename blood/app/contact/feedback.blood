@@ -11,6 +11,7 @@ pub struct New {
     wrong: Option<model.Refusal> = .None
     /// The numbers of the last call go along with a problem.
     details: bool = false
+    looks: bool = false
     busy: bool = false
 }
 

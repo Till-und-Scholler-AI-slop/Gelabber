@@ -44,6 +44,7 @@ priv fn gauges(e: Edge) -> Vec<(str, u64)> needs { sql.Db } {
     if pages is .Some(n) && size is .Some(each) { out.push(("gelabber_database_bytes", (n * each).to_u64())) }
     let uploads: Option<i64> = try sql"SELECT COALESCE(SUM(bytes), 0) FROM weights".scalar<i64>()
     if uploads is .Some(n) { out.push(("gelabber_uploads_bytes", n.to_u64())) }
+    for g in e.gauges { out.push(g.clone()) }
     out
 }
 
@@ -101,6 +102,7 @@ priv fn common_fields(s: srv.live.Settings) -> str {
 priv fn policy_of(s: srv.live.Settings) -> str {
     let host = s.public[(s.public.find("//") ?? 0) + 2..].clone()
     let name = host[..host.find_from(":", host.find("]") ?? 0) ?? host.len()]
+    let more = if s.calls_host.is_empty() || s.calls_host == name { "" } else { " https://${s.calls_host}:*" }
     let calls = if s.is_local() { "http://$name:* ws://$name:* https://$name:* wss://$name:*" } else { "https://$name:* wss://$name:*" }
-    "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' https: data: blob:; media-src 'self' https: data: blob:; connect-src 'self' $calls; frame-src https://www.youtube-nocookie.com; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+    "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' https: data: blob:; media-src 'self' https: data: blob:; connect-src 'self' $calls$more; frame-src https://www.youtube-nocookie.com; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
 }

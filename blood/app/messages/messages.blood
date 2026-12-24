@@ -153,14 +153,18 @@ fn writes_in(mut s: State, at: Where) {
     s.row = 0
 }
 
-/// What is lost when the person signs out.
-pub fn stakes(s: State, c: app.base.Core) -> Vec<str> {
+/// Whether nothing is written in the field of a room, and no file waits there.
+pub fn is_blank(s: State, room: model.Id<model.Room>) -> bool { !app.files.waits_in(s.files, .Some(room)) && (if s.drafts.get_view(room) is .Some(d) { d.is_empty() } else { true }) }
+
+/// What is lost when the person signs out. A change of the account keeps it.
+pub fn written_here(s: State, c: app.base.Core) -> Vec<str> {
     let out: Vec<str> = []
     if !s.outgoing.is_empty() { out.push(c.t(lang.messages.LOSE_UNSENT)) }
     if !c.drafted.is_empty() { out.push(c.t(lang.messages.LOSE_DRAFTS)) }
-    if !s.edits.is_empty() { out.push(c.t(lang.messages.LOSE_EDIT)) }
     out
 }
+
+pub fn is_editing(s: State) -> bool { !s.edits.is_empty() }
 
 const NEWEST_KEY: app.base.Key = app.base.Key { key: "PageDown", shift: true }
 
@@ -345,7 +349,7 @@ pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
             give_share(mut s, room, mut c)
             follow_pins(mut s, mut c)
             // On a phone the cursor would bring up the keyboard over the messages.
-            if !c.coarse { c.fx.push(.Write) }
+            if !c.coarse && c.shows_talk() { c.fx.push(.Write) }
         }
         .Went => {
             follow_pins(mut s, mut c)
@@ -398,8 +402,12 @@ pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
         }
         .Follow { href } => follow(mut s, href, mut c)
         .SignedOut => {
-            if s.owner != 0 { for what in ["drafts", "outbox"] { c.save("$what.${s.owner}", "") } }
-            c.fx.push(.DropShare { at_ms: 0 })
+            // After a change of the account the session is unknown, not over: the other account keeps what it wrote.
+            if !(c.session is .Out) { keep(s, mut c) } else {
+                if s.owner != 0 { for what in ["drafts", "outbox"] { c.save("$what.${s.owner}", "") } }
+                c.fx.push(.DropShare { at_ms: 0 })
+            }
+            c.drafted = []
             s = State {}
         }
         _ => {}

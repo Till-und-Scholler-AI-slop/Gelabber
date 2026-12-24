@@ -46,6 +46,23 @@ pub const ALL_PLACES: lang.Text = lang.Text { de: "Alle Unterhaltungen", en: "Al
 pub const SHOWN: lang.Text = lang.Text { de: "Angezeigt", en: "Shown" }
 pub const OLDER: lang.Text = lang.Text { de: "Ältere laden", en: "Load older ones" }
 pub fn read_place(l: model.Language, place: str) -> str { match l { .German => "$place als gelesen markieren", .English => "Mark $place as read" } }
+pub fn asks_friend(l: model.Language, name: str) -> str { match l { .German => "$name hat dir eine Freundschaftsanfrage geschickt", .English => "$name sent you a friend request" } }
+pub fn friend_yes(l: model.Language, name: str) -> str { match l { .German => "$name hat deine Freundschaftsanfrage angenommen", .English => "$name accepted your friend request" } }
+pub fn asks_to_write(l: model.Language, name: str) -> str { match l { .German => "$name möchte dir schreiben", .English => "$name wants to message you" } }
+pub fn may_write(l: model.Language, name: str) -> str { match l { .German => "$name hat deine Nachrichtenanfrage angenommen", .English => "$name accepted your message request" } }
+pub const JOIN_YES: lang.Text = lang.Text { de: "Deine Beitrittsanfrage wurde angenommen", en: "Your request to join was accepted" }
+pub const JOIN_NO: lang.Text = lang.Text { de: "Deine Beitrittsanfrage wurde nicht angenommen", en: "Your request to join was not accepted" }
+/// `person` is there when only one asked.
+pub fn asks_to_join(l: model.Language, person: Option<model.User>, count: i64) -> str {
+    if person is .Some(p) { return match l { .German => "${p.name} möchte beitreten", .English => "${p.name} wants to join" } }
+    match l {
+        .German => if count == 1 { "1 neue Beitrittsanfrage" } else { "$count neue Beitrittsanfragen" }
+        .English => if count == 1 { "1 new request to join" } else { "$count new requests to join" }
+    }
+}
+pub fn reminder(l: model.Language, author: str) -> str { match l { .German => "Erinnerung: Nachricht von $author", .English => "Reminder: message from $author" } }
+pub const REMINDER: lang.Text = lang.Text { de: "Erinnerung an eine gespeicherte Nachricht", en: "Reminder of a saved message" }
+
 pub const TITLE: lang.Text = lang.Text { de: "Benachrichtigungen", en: "Notifications" }
 pub const MORE: lang.Text = lang.Text { de: "Benachrichtigungen…", en: "Notifications…" }
 pub const MUTE: lang.Text = lang.Text { de: "Stummschalten", en: "Mute" }
@@ -162,6 +179,10 @@ pub const NOT_NOW: lang.Text = lang.Text { de: "Nicht jetzt", en: "Not now" }
 
 // Settings of this device.
 pub const MESSAGES: lang.Text = lang.Text { de: "Nachrichten auf diesem Gerät", en: "Messages on this device" }
+pub const PREVIEW: lang.Text = lang.Text { de: "Chat-Vorschau im Sprachkanal", en: "Chat preview in a voice channel" }
+pub const PREVIEW_HINT: lang.Text = lang.Text { de: "Zeigt neue Nachrichten kurz auf der Seite des Sprachkanals, solange sein Chat geschlossen ist.", en: "Shows new messages for a moment on the page of the voice channel while its chat is closed." }
+pub const PREVIEW_OFF: lang.Text = lang.Text { de: "Vorschau ausschalten", en: "Turn off preview" }
+pub const PREVIEW_IS_OFF: lang.Text = lang.Text { de: "Die Vorschau ist aus. Du kannst sie unter „Benachrichtigungen“ wieder einschalten.", en: "The preview is off. You can turn it on again under “Notifications”." }
 pub const POPUPS: lang.Text = lang.Text { de: "Karte bei neuen Nachrichten in anderen Unterhaltungen", en: "Card for new messages in other conversations" }
 pub const BANNERS: lang.Text = lang.Text { de: "Benachrichtigung, wenn das Fenster nicht im Vordergrund ist", en: "Notification while the window is in the background" }
 pub const SOUND: lang.Text = lang.Text { de: "Ton bei neuen Nachrichten", en: "Sound for new messages" }

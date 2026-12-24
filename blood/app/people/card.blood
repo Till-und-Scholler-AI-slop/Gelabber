@@ -83,7 +83,7 @@ fn top(c: app.base.Core, f: Face, live: bool, mut b: view.Build<Msg>) {
         let ground = if p.colour.is_some() { p.colour } else { accent }
         if ground is .Some(n) { b.leaf(view.Node { kind: .Col, look: "card-ground", flags: view.QUIET, more: [.Tint { fill: .Some(n) }] }) }
     }
-    let face = kit.Face { name: f.name.clone(), id: id.n, size: 80, picture: f.picture.clone(), presence: .Some(dot(c.social.presence(id))), on: .Raised }
+    let face = kit.Face { name: f.name.clone(), id: id.n, size: 80, picture: f.picture.clone(), presence: if f.user.bot { .None } else { .Some(dot(c.social.presence(id))) }, on: .Raised }
     if live && !f.picture.is_empty() {
         let on = b.on(.Press, Msg.Enlarge(id))
         b.enter(view.Node { kind: .Button, look: "card-face", label: c.t(lang.profile.ENLARGE), on: [on] })
@@ -92,7 +92,8 @@ fn top(c: app.base.Core, f: Face, live: bool, mut b: view.Build<Msg>) {
     } else { kit.face(mut b, face) }
     b.words(.Heading, "card-name", f.name)
     if f.user.name != f.name { b.words(.Para, "friend-under", f.user.name) }
-    if !f.user.username.is_empty() {
+    if f.user.bot { b.el(.Row, "card-user") { mut b => kit.chip(mut b, c.t(lang.bots.BOT)) } }
+    if !f.user.username.is_empty() && !f.user.bot {
         b.el(.Row, "card-user") { mut b =>
             b.words(.Para, "friend-under", if p.pronouns.is_empty() { "@${f.user.username}" } else { "@${f.user.username} · ${p.pronouns}" })
             if live { kit.button(mut b, kit.Button { label: c.t(lang.people.COPY_NAME), tone: .Bare, icon: "copy", words: false, small: true }, Msg.CopyName(id)) }
@@ -100,7 +101,7 @@ fn top(c: app.base.Core, f: Face, live: bool, mut b: view.Build<Msg>) {
     }
     badges(c, f, mut b)
     if f.user.state is .Resting { return b.words(.Para, "card-status", c.t(lang.profile.RESTING)) }
-    if c.social.status(id) is .Some(s) { b.words(.Para, "card-status", status_line(s)) } else { b.words(.Para, "friend-under", c.t(lang.people.presence(c.social.presence(id)))) }
+    if c.social.status(id) is .Some(s) { b.words(.Para, "card-status", status_line(s)) } else if !f.user.bot { b.words(.Para, "friend-under", c.t(lang.people.presence(c.social.presence(id)))) }
     if !p.about.is_empty() { draw_about(c, p.about, "card-about", mut b) }
     let days: Vec<str> = []
     if f.card is .Some(x) && f.server.is_some() && x.here is .Some(h) && (h != model.Profile.Here {}) { days.push(c.t(lang.profile.HERE)) }

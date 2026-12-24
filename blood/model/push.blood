@@ -23,7 +23,9 @@ pub enum Notify.Push {
         /// One notice stands for everything with the same tag.
         tag: str
         title: str
+        /// Only the device knows what time it is where it is, so a time in here is written as `push_time` does.
         body: str = ""
+        language: model.Language = .German
         /// Where a click leads.
         path: str
         /// The address of the sender's picture, or empty.
@@ -41,3 +43,6 @@ pub enum Notify.Push {
     /// The conversation was read up to here on another device.
     Read { tag: str, upto: i64 }
 }
+
+/// A time in the text of a push. The service worker puts the words of its own time zone there.
+pub fn push_time(at_s: i64, clock_only: bool) -> str { "\u{fffc}$at_s${if clock_only { "c" } else { "d" }};" }

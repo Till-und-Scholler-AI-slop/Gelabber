@@ -20,7 +20,7 @@ if ! docker image inspect $image >/dev/null 2>&1; then
     docker commit "$box" $image >/dev/null
     docker rm -f "$box" >/dev/null
 fi
-box=$(docker run -d --init --platform linux/amd64 -u person -e WINEDEBUG=-all -e DISPLAY=:89 $image sleep 3600)
+box=$(docker run -d --init --platform linux/amd64 -u person -e WINEDEBUG=-all -e DISPLAY=:89 $image sleep 9000)
 trap 'docker rm -f "$box" >/dev/null' EXIT
 docker cp "$here/test.py" "$box:/t/"; docker cp "$here/secret.c" "$box:/t/"
 docker exec "$box" x86_64-w64-mingw32-gcc -o /t/secret.exe /t/secret.c -ladvapi32

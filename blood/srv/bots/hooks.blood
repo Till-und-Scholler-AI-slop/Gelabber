@@ -1,0 +1,126 @@
+/// Webhooks: what managers do with them, and what arrives at their addresses.
+namespace srv.bots
+
+priv const POSTS_A_MINUTE: u64 = 30
+/// From one network to all webhooks together, also to addresses that do not exist.
+priv const CALLS_A_MINUTE: u64 = 60
+pub const POST_MOST: u64 = 65_536
+priv const HOOK_PATH: str = "/api/webhooks/"
+
+pub fn handle_hooks(mut w: srv.live.World, who: srv.live.Actor, move cmd: model.Hook.Command) -> srv.live.Answer needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, model.Refusal } {
+    match cmd {
+        .List { server } => {
+            let _ = srv.live.need_server(w, who, server, .Manage)?
+            let hooks: Vec<model.Hook> = []
+            let people: Vec<model.Id<model.User>> = []
+            for user in w.programs_of(server, true) {
+                let .Some(p) = w.programs.lookup(user) else { continue }
+                let room = p.room ?? continue
+                if !srv.live.sees(w, who.user, room) { continue }
+                let .Some(k) = key_of(user)? else { continue }
+                hooks.push(model.Hook { user, room, calls: p.calls, end: k.tail.clone(), by: k.by, made_ms: k.made_ms })
+                people.push(user)
+                if k.by is .Some(by) { people.push(by) }
+            }
+            hooks.sort_by { a, b => a.user.cmp(b.user) }
+            return .Yes(.Hook(.All { hooks, people: w.people_of(people) }))
+        }
+        .Add { key, room, name } => return .Yes(.Hook(add_hook(mut w, who, key, room, name)?))
+        .Change { hook, name, calls } => {
+            let (server, p) = srv.live.need_hook(w, who, hook)?
+            rename(mut w, who, server, hook, name, .WebhookChanged)?
+            if calls == p.calls { return .Yes(.Done) }
+            // Whoever has the address calls everybody then. So who turns it on has to be allowed to.
+            if calls { srv.live.need_address(w, who, p.room ?? fail model.Refusal.Missing, true)? }
+            let .Some(u) = w.people.get_cloned(hook) else { fail .Missing }
+            w.put_program(u, srv.live.Program { calls, ..p })?
+            w.audit(who, server, .WebhookChanged, srv.live.Entry { changes: srv.live.changed([(.HookCalls, .Is(p.calls), .Is(calls))]), ..about(w, hook) })?
+        }
+        .Picture { hook, file, cut } => {
+            let (server, _) = srv.live.need_hook(w, who, hook)?
+            return picture(mut w, who, server, hook, file, cut, .WebhookChanged)?
+        }
+        .NoPicture { hook } => {
+            let (server, _) = srv.live.need_hook(w, who, hook)?
+            put_picture(mut w, who, server, hook, .None, .WebhookChanged)?
+        }
+        .Renew { hook } => {
+            let (server, p) = srv.live.need_hook(w, who, hook)?
+            srv.live.need_address(w, who, p.room ?? fail model.Refusal.Missing, p.calls)?
+            let reply = address(hook, renew_key(hook)?)
+            w.audit(who, server, .WebhookToken, about(w, hook))?
+            return .Yes(.Hook(reply))
+        }
+        .Delete { hook } => {
+            let (server, _) = srv.live.need_hook(w, who, hook)?
+            w.audit(who, server, .WebhookDeleted, about(w, hook))?
+            end(mut w, server, hook)?
+        }
+    }
+    .Yes(.Done)
+}
+
+priv fn address(hook: model.Id<model.User>, secret: str) -> model.Hook.Reply { .Address { hook, path: "$HOOK_PATH${hook.n}/$secret" } }
+
+priv fn add_hook(mut w: srv.live.World, who: srv.live.Actor, key: str, room: model.Id<model.Room>, name: str) -> model.Hook.Reply needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, model.Refusal } {
+    let server = srv.live.need_address(w, who, room, false)?
+    if store.made_before(who.user, key)? is .Some(n) {
+        let hook = model.Id<model.User> { n }
+        let (_, p) = srv.live.need_hook(w, who, hook)?
+        srv.live.need_address(w, who, room, p.calls)?
+        return address(hook, renew_key(hook)?)
+    }
+    model.Account.check_name(name)?
+    let all = w.programs_of(server, true)
+    let here = all.filter({ u => w.programs.lookup(u) is .Some(p) && p.room == .Some(room) })
+    if all.len() >= model.HOOKS_MOST || here.len() >= model.HOOKS_MOST_IN_ROOM { fail .Denied(.TooMany) }
+    let now = srv.live.now_ms()
+    let hook = make(mut w, name, srv.live.Program { server, room: .Some(room) })?
+    let secret = put_key(hook, who.user, now)?
+    store.remember(who.user, key, hook.n, now)?
+    w.audit(who, server, .WebhookAdded, about(w, hook))?
+    address(hook, secret)
+}
+
+priv fn is_hook(r: srv.live.Request) -> bool { r.path.starts_with(HOOK_PATH) }
+
+/// The body of a post. Services send much more, and all of that is ignored.
+@derive(std.Json)
+priv struct Post { content: Option<str>, username: Option<str> }
+
+/// A service posts something. The address is all that says who it is.
+priv fn receive(mut w: srv.live.World, r: srv.live.Request) -> srv.live.Response needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    // Counted first, so that nobody tries out addresses faster than this.
+    w.limit("webhook addresses", srv.live.network_of(r.from), srv.live.Rate { most: CALLS_A_MINUTE, per_ms: srv.live.MINUTE_MS })?
+    let parts = r.path[HOOK_PATH.len()..].clone().split("/")
+    if !(r.method is .Post) || parts.len() != 2 { fail .Missing }
+    let .Some(hook) = program_with(w, parts[1])? else { fail .Missing }
+    if parts[0] != "${hook.n}" { fail .Missing }
+    let .Some(p) = w.programs.lookup(hook) else { fail .Missing }
+    let room = p.room ?? fail model.Refusal.Missing
+    if w.blocked(p.server) is .Some(b) { fail .Blocked(b.clone()) }
+    let got: Option<Post> = if r.body.trim().starts_with("{") { try std.json.decode<Post>(r.body) } else { .None }
+    let .Some(post) = got else { return no(400, "bad_request", "The body must be a JSON object with the text \"content\" and, if wanted, the text \"username\".") }
+    let text = post.content ?? ""
+    match try model.Message.clean(text, 0) {
+        .Ok(_) => ()
+        .Err(.Bad { why: .Long, .. }) => return no(413, "too_large", "\"content\" can have up to ${model.MESSAGE_TEXT_MOST} characters.")
+        .Err(.Bad { why: .Empty, .. }) => return no(400, "bad_request", "\"content\" is missing or empty.")
+        .Err(_) => return no(400, "bad_request", "\"content\" has control characters.")
+    }
+    let name = ""
+    if post.username is .Some(typed) {
+        name = typed.trim()
+        if (try model.Account.check_name(name)).is_err() || model.length(name) > HOOK_NAME_MOST { return no(400, "bad_request", "\"username\" must be a name of 1 to $HOOK_NAME_MOST characters.") }
+    }
+    w.limit("webhook", "${hook.n}", srv.live.Rate { most: POSTS_A_MINUTE, per_ms: srv.live.MINUTE_MS })?
+    // Nobody in the channel knows its author, who is no member.
+    if w.people.get_cloned(hook) is .Some(u) { w.tell(.Room(room), .Account(.Changed(u))) }
+    let made: model.Id<model.Message> = w.new_id()
+    let reply = srv.messages.send(mut w, actor(hook), "hook ${made.n}", room, srv.post.Letter { text, hook: .Some(name) })?
+    let .Sent { message, .. } = reply else { fail .Broken }
+    .Json { status: 201, body: "{\"id\":\"${message.id.n}\"}" }
+}
+
+/// Of the name that a post brings.
+priv const HOOK_NAME_MOST: u64 = 32

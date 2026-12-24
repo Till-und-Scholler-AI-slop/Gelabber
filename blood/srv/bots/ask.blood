@@ -1,0 +1,150 @@
+/// Requests of programs. Each one becomes the command of a person, and its answer gets the shape that
+/// programs know.
+namespace srv.bots
+
+pub const PAGE_MOST: i64 = 100
+priv const PAGE_USUAL: i64 = 50
+
+/// Answers a request for which `is_program` is true.
+pub fn request(mut w: srv.live.World, r: srv.live.Request) -> srv.live.Response needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    if is_hook(r) { return receive(mut w, r)? }
+    if !r.token.is_empty() { return no(400, "bad_request", "Send a bot token or a session cookie, not both.") }
+    let .Some(me) = who(w, r.program)? else { fail .SignedOut }
+    if !(r.method is .Get) { w.limit("changes", "${me.user.n}", w.per_minute(.ChangesPerMinute))? }
+    let p = r.path.split("/")
+    // `/api/servers/7` has an empty piece in front.
+    let kind = if p.len() > 2 && p[1] == "api" { p[2].clone() } else { "" }
+    let leaf = if p.len() > 4 { p[4].clone() } else { "" }
+    match (kind, p.len(), r.method) {
+        ("servers", 3, .Get) => {
+            let .Some(program) = w.programs.lookup(me.user) else { fail .SignedOut }
+            let all: Vec<Home> = [home(w, me.user, program.server)?]
+            json(200, all)
+        }
+        ("servers", 4, .Get) => json(200, detail(w, me.user, id_from<model.Server>(p[3]) ?? fail model.Refusal.Missing)?)
+        ("channels", 5, .Get) if leaf == "messages" => page(w, me, r, room_from(p[3])?)?
+        ("channels", 5, .Post) if leaf == "messages" => post(mut w, me, r, room_from(p[3])?)?
+        ("channels", 5, .Get) if leaf == "pins" => pins(mut w, me, room_from(p[3])?)?
+        ("channels", 6, .Put) if leaf == "pins" => pin(mut w, me, room_from(p[3])?, message_from(p[5])?, true)?
+        ("channels", 6, .Delete) if leaf == "pins" => pin(mut w, me, room_from(p[3])?, message_from(p[5])?, false)?
+        ("messages", 4, .Patch) => edit(mut w, me, r, message_from(p[3])?)?
+        ("messages", 4, .Delete) => remove(mut w, me, message_from(p[3])?)?
+        ("messages", 6, .Put) if leaf == "reactions" => react(mut w, me, message_from(p[3])?, p[5], true)?
+        ("messages", 6, .Delete) if leaf == "reactions" => react(mut w, me, message_from(p[3])?, p[5], false)?
+        _ => fail .Forbidden
+    }
+}
+
+priv fn json<T: std.Json>(status: u16, x: T) -> srv.live.Response { .Json { status, body: std.json.encode(x) } }
+priv fn nothing() -> srv.live.Response { .Json { status: 204, body: "" } }
+priv fn room_from(text: str) -> model.Id<model.Room> fails { model.Refusal } { id_from<model.Room>(text) ?? fail model.Refusal.Missing }
+priv fn message_from(text: str) -> model.Id<model.Message> fails { model.Refusal } { id_from<model.Message>(text) ?? fail model.Refusal.Missing }
+
+/// Gives the command to whom people give theirs.
+priv fn ask(mut w: srv.live.World, me: srv.live.Actor, cmd: model.Message.Command) needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } { let _ = srv.messages.handle(mut w, me, cmd.clone())? }
+
+priv fn page(w: srv.live.World, me: srv.live.Actor, r: srv.live.Request, room: model.Id<model.Room>) -> srv.live.Response needs { sql.Db } fails { sql.Error, model.Refusal } {
+    let most = PAGE_USUAL
+    if r.asked("limit") is .Some(text) {
+        most = std.num.parse_i64(text) ?? 0
+        if most < 1 || most > PAGE_MOST { return wrong("limit", "invalid") }
+    }
+    let part: model.Message.Part = .Newest
+    if r.asked("before") is .Some(text) {
+        let .Some(id) = id_from<model.Message>(text) else { return wrong("before", "invalid") }
+        part = .Before(id)
+    }
+    if r.asked("after") is .Some(text) {
+        let .Some(id) = id_from<model.Message>(text) else { return wrong("after", "invalid") }
+        if part is .Before(_) { return wrong("before", "invalid") }
+        part = .After(id)
+    }
+    let (messages, more) = srv.post.page(w, me.user, room, part, most)?
+    json(200, Page { messages: [written(w, m, "") for m in messages], has_more: more })
+}
+
+/// What a program sends. Everything else in it is ignored.
+@derive(std.Json)
+priv struct Sent { content: Option<str>, reply_to: Option<str>, reply_mention: Option<bool>, nonce: Option<str> }
+
+priv fn sent(r: srv.live.Request) -> Option<Sent> {
+    if !r.body.trim().starts_with("{") { return .None }
+    try std.json.decode<Sent>(r.body)
+}
+
+priv fn unreadable() -> srv.live.Response { no(400, "bad_request", "Request body could not be read.") }
+
+priv fn post(mut w: srv.live.World, me: srv.live.Actor, r: srv.live.Request, room: model.Id<model.Room>) -> srv.live.Response needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    let .Some(got) = sent(r) else { return unreadable() }
+    let answers: Option<model.Message.Answer> = .None
+    if got.reply_to is .Some(text) {
+        let .Some(id) = id_from<model.Message>(text) else { return wrong("reply_to", "invalid") }
+        answers = .Some(model.Message.Answer { id, call: got.reply_mention ?? true })
+    }
+    let nonce = ""
+    if got.nonce is .Some(text) {
+        if !is_uuid(text) { return wrong("nonce", "invalid") }
+        nonce = text.clone()
+    }
+    let own: model.Id<model.Message> = w.new_id()
+    let key = if nonce.is_empty() { "bot ${own.n}" } else { nonce.clone() }
+    let answer = srv.messages.handle(mut w, me, .Send { key, room, text: got.content ?? "", files: [], answers })?
+    let .Yes(.Message(.Sent { message, .. })) = answer else { fail .Broken }
+    json(201, written(w, message, nonce))
+}
+
+/// `8-4-4-4-12` hexadecimal digits.
+priv fn is_uuid(s: str) -> bool {
+    if s.len() != 36 { return false }
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        let dash = i == 8 || i == 13 || i == 18 || i == 23
+        if dash != (c == '-') { return false }
+        if !dash && !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f' || c >= 'A' && c <= 'F') { return false }
+    }
+    true
+}
+
+/// The message as it is now, with every name under its reactions.
+priv fn whole(w: srv.live.World, me: srv.live.Actor, id: model.Id<model.Message>) -> srv.live.Response needs { sql.Db } fails { sql.Error, model.Refusal } {
+    json(200, written(w, srv.post.in_full(w, me.user, id)?, ""))
+}
+
+priv fn edit(mut w: srv.live.World, me: srv.live.Actor, r: srv.live.Request, id: model.Id<model.Message>) -> srv.live.Response needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    let .Some(got) = sent(r) else { return unreadable() }
+    let .Some(text) = got.content else { return wrong("content", "required") }
+    ask(mut w, me, .Edit { id, text })?
+    whole(w, me, id)?
+}
+
+/// Only its own, whatever its roles allow: moderating is for people. One that is gone already is no failure,
+/// so a program can send this twice.
+priv fn remove(mut w: srv.live.World, me: srv.live.Actor, id: model.Id<model.Message>) -> srv.live.Response needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    let m = srv.post.seen(w, me.user, id) catch {
+        model.Refusal.Missing => return nothing()
+        other => fail other
+    }
+    if m.author != me.user { fail .Denied(.NotYours) }
+    ask(mut w, me, .Delete { id })?
+    nothing()
+}
+
+priv fn react(mut w: srv.live.World, me: srv.live.Actor, id: model.Id<model.Message>, sent: str, on: bool) -> srv.live.Response needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    let emoji = ""
+    std.enc.push_percent_decode_lossy(mut emoji, sent)
+    ask(mut w, me, if on { .React { id, emoji } } else { .Unreact { id, emoji, user: .None } })?
+    whole(w, me, id)?
+}
+
+priv fn pins(mut w: srv.live.World, me: srv.live.Actor, room: model.Id<model.Room>) -> srv.live.Response needs { sql.Db } fails { sql.Error, model.Refusal } {
+    let .Pins { messages, .. } = srv.post.pins(mut w, me.user, room)? else { fail .Broken }
+    let all: Vec<Pinned> = []
+    for m in messages { all.push(Pinned { message: written(w, srv.post.name_all(m)?, ""), pinned_at: time_of(m.pinned_ms ?? 0) }) }
+    json(200, PinList { pins: all, unseen: false })
+}
+
+priv fn pin(mut w: srv.live.World, me: srv.live.Actor, room: model.Id<model.Room>, id: model.Id<model.Message>, on: bool) -> srv.live.Response needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    if srv.post.seen(w, me.user, id)?.room != room { fail .Missing }
+    ask(mut w, me, if on { .Pin { id } } else { .Unpin { id } })?
+    nothing()
+}

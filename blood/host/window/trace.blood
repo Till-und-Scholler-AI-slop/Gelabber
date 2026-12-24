@@ -10,6 +10,7 @@ fn ordered(o: host.net.Order) -> str {
         .Picture { href, .. } => "picture ${bare(href)}"
         .Sound { href, .. } => "sound ${bare(href)}"
         .Download { href, goal, .. } => "download ${bare(href)} to ${if goal is .Open { "open" } else { "save" }} it"
+        .Probe { address } => "look for a server at $address"
         .Newest { url, platform } => "search for a new version for $platform at $url"
         .Installer { offer, .. } => "load the installer of ${offer.version}"
     }
@@ -33,6 +34,7 @@ fn heard(n: host.net.News) -> str {
         .Sound { href, bytes } => "sound ${bare(href)} ${if bytes is .Some(_) { "is here" } else { "did not come" }}"
         .Downloaded { path, .. } => if path is .Some(_) { "a file is here" } else { "a file did not come" }
         .Called(_) => "the program was started again"
+        .Probed { found, .. } => "what is there: ${if found is .No { why, detail } { "${std.text.show(why)} $detail" } else { "a server" }}"
         .Newest(offer) => "the newest version is ${offer.version}"
         .Loading { percent } => "$percent % of the installer are here"
         .Installer { .. } => "the installer is here"

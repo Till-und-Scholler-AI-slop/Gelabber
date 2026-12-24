@@ -154,6 +154,10 @@ pub fn keep_file(id: model.Id<model.File>, owner: model.Id<model.User>) -> Optio
     .Some(held.file.clone())
 }
 
+/// Whether a row of `files` is something this person uploaded and nobody deleted. A forwarded file belongs to
+/// whoever uploaded it.
+pub fn is_upload_of(owner: model.Id<model.User>) -> sql.Query { sql"owner = $owner AND body = id AND state <> $DROPPED" }
+
 /// Nobody uses this file any more. Its bytes go with the next clean-up.
 pub fn drop_file(id: model.Id<model.File>) needs { sql.Db } fails { sql.Error } {
     let _ = sql"UPDATE files SET state = $DROPPED, room = NULL, message = NULL WHERE id = $id".exec()?

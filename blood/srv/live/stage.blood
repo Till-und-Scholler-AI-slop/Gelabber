@@ -16,7 +16,7 @@ pub struct Stage {
 /// `own` are the tables of the subject under test.
 pub fn Stage.open(own: Vec<store.Tables>) -> Stage needs { sql.Db, sql.sqlite.Sqlite, std.sys.Clock, std.sys.Random } fails { sql.Error, store.Mismatch } {
     store.prepare()?
-    let all: Vec<store.Tables> = [store.tables(), setup_tables(), tables(), blocked_tables(), bond_tables(), circle_tables()]
+    let all: Vec<store.Tables> = [store.tables(), setup_tables(), tables(), blocked_tables(), bond_tables(), circle_tables(), program_tables()]
     all.append_cloned(own)
     store.bring_up(all)?
     let w = World.open(Settings {})?
@@ -94,4 +94,17 @@ pub layer Dice: std.sys.Random {
         calls.store(call + 1, .Relaxed)
         std.rand.stream_bytes(call, n)
     }
+}
+
+/// The lists that an archive would hold, one after the other, for a test. All of it has to be JSON.
+pub fn shared_words(all: Vec<Share>) -> str needs { sql.Db } fails { sql.Error, std.json.Bad } {
+    let out = ""
+    for s in all {
+        let .Rows { path, of, by } = s else { continue }
+        for e in shared(of, by, 0, 100)? {
+            let _ = std.json.format_pretty(e.text)?
+            out.push("$path ${e.text}\n")
+        }
+    }
+    out
 }

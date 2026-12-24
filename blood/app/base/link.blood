@@ -38,6 +38,8 @@ pub struct Link {
     /// When the client asked whether anybody is there, without an answer yet.
     priv beat_ms: i64 = 0
     priv seen: Option<model.Seen> = .None
+    /// This is the desktop program, not a page in a browser.
+    alone: bool = false
     priv next: u64 = 1
     priv random: u64 = 1
 }
@@ -51,6 +53,8 @@ const PAUSE_FIRST: i64 = 200
 const PAUSE_MOST: i64 = 2000
 /// Before the server ever answered. The person sees how long it takes.
 const START_PAUSES: [i64; 4] = [2000, 5000, 15_000, 30_000]
+/// A program that starts with the system may be long before the network, and nobody watches it.
+const DESK_PAUSES: [i64; 4] = [5000, 10_000, 30_000, 60_000]
 /// A short break is nobody's business.
 const QUIET_MS: i64 = 3000
 pub const TIMER: str = "link"
@@ -95,6 +99,9 @@ pub fn Link.trouble(l: Link, now: i64) -> Trouble {
     if l.gone_ms > 0 { return if now - l.gone_ms >= QUIET_MS { .Broken } else { .None } }
     if l.back_ms > 0 && now - l.back_ms < QUIET_MS { .Restored } else { .None }
 }
+
+/// Whether attempts to reach the server failed since the client started, and none succeeded.
+pub fn Link.unheard(l: Link) -> bool { l.seen is .None && l.tries > 0 && l.phase is .Waiting { .. } | .Opening }
 
 /// Whether the server has not answered since the client started, and when it is asked again.
 pub fn Link.unreached(l: Link) -> Option<i64> { if l.seen is .None && l.tries > 0 && l.phase is .Waiting { at_ms } { .Some(at_ms) } else { .None } }
@@ -176,7 +183,8 @@ fn Link.pause(mut l: Link, now: i64, mut fx: Vec<Fx>) {
     let tries = l.tries
     l.tries += 1
     if l.seen is .None {
-        let ms = START_PAUSES[std.num.min(tries, START_PAUSES.len() - 1)]
+        let at = std.num.min(tries, START_PAUSES.len() - 1)
+        let ms = if l.alone { DESK_PAUSES[at] } else { START_PAUSES[at] }
         l.phase = .Waiting { at_ms: now + ms }
         fx.push(.After { tag: TIMER.clone(), ms })
         fx.push(.After { tag: SHOWN.clone(), ms: 1000 })

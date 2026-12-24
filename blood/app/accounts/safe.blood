@@ -29,6 +29,8 @@ pub enum Deed {
     LetIn { code: str, device: model.Account.Device }
     Rest
     Delete
+    /// Chooses what an archive holds.
+    Archive
 }
 
 /// What a dialog asks for before it does anything.
@@ -58,6 +60,7 @@ pub struct Safe {
     /// The passkey that stands in for a code.
     key: Option<model.Passkey.Answer> = .None
     keep: bool = true
+    parts: model.Account.Parts = model.Account.Parts {}
     /// The recovery codes were copied or stored.
     kept: bool = false
     warned: bool = false
@@ -77,6 +80,7 @@ pub enum SafeMsg {
     Email { text: str }
     Name { text: str }
     Keep(bool)
+    Parts(model.Account.Parts)
     Do
     /// A passkey in place of the code.
     Passkey
@@ -115,7 +119,7 @@ pub fn sections(c: app.base.Core, of: app.base.Area) -> Vec<app.base.Section> {
     if !(of is .You) { return [] }
     [app.base.Section {
         key: SECTION.clone(), title: lang.security.TITLE, icon: "lock", group: lang.settings.GROUP_ACCOUNT, rank: 120
-        holds: [lang.accounts.EMAIL, lang.accounts.PASSWORD, lang.security.SECOND, lang.security.PASSKEYS, lang.security.PROVIDERS, lang.security.DEVICES, lang.files.TODAY, lang.security.REST, lang.security.DELETE]
+        holds: [lang.accounts.EMAIL, lang.accounts.PASSWORD, lang.security.SECOND, lang.security.PASSKEYS, lang.security.PROVIDERS, lang.security.DEVICES, lang.files.TODAY, lang.security.ARCHIVE, lang.security.REST, lang.security.DELETE]
     }]
 }
 
@@ -153,7 +157,7 @@ pub fn proofs(d: Deed) -> Proofs {
         .PasskeyAdd | .PasskeyDrop { .. } => .Light
         .CodesOff | .CodesAfresh | .CodesScan { .. } | .Code => .Code
         .LetIn { .. } => .Light
-        .EmailTwice | .EmailMailed | .Codes(_) | .Disconnect { .. } => .None
+        .EmailTwice | .EmailMailed | .Codes(_) | .Disconnect { .. } | .Archive => .None
     }
 }
 
@@ -192,6 +196,10 @@ pub fn Safe.update(mut s: Safe, move m: SafeMsg, mut c: app.base.Core) {
         .Email { text } => s.email = move text
         .Name { text } => s.name = move text
         .Keep(keep) => s.keep = keep
+        .Parts(parts) => {
+            s.parts = parts
+            s.wrong = .None
+        }
         .Do => s.act(mut c)
         .Passkey => { if !s.busy { s.send(mut c, .PasskeyProof) } }
         .Renew(provider) => {
@@ -283,6 +291,7 @@ fn Safe.act(mut s: Safe, mut c: app.base.Core) {
         .LetIn { code: shown, .. } => s.send(mut c, .LetIn { code: shown.clone(), proof })
         .Rest => s.send(mut c, .Rest { proof })
         .Delete => s.send(mut c, .Delete { proof, email: s.email.clone(), keep_messages: s.keep })
+        .Archive => { if s.parts.is_empty() { s.wrong = .Some(.Bad { field: .Choice, why: .Empty }) } else { s.send(mut c, .Archive { parts: s.parts }) } }
         .Codes(_) => {}
     }
 }

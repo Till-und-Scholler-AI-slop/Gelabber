@@ -1,0 +1,14 @@
+/// The account in the archive of its person. Passwords, secrets, tokens and codes stay out: whoever finds the
+/// archive must not get into the account with it.
+namespace srv.accounts
+
+pub fn share(user: model.Id<model.User>) -> Vec<srv.live.Share> needs { sql.Db } fails { sql.Error } {
+    let account = sql"SELECT json_object('id', p.id, 'name', p.name, 'username', p.username, 'picture', p.picture, 'email', a.email, 'created_at', ${srv.live.stamp_of(sql"a.made_ms")}, 'email_confirmed_at', ${srv.live.stamp_of(sql"a.confirmed_ms")}, 'age_confirmed_at', ${srv.live.stamp_of(sql"a.adult_ms")}, 'terms_accepted_at', ${srv.live.stamp_of(sql"a.terms_ms")}, 'language', a.language, 'last_used_at', iif(a.used_ms > 0, ${srv.live.stamp_of(sql"a.used_ms")}, NULL), 'has_password', iif(a.password <> '', json('true'), json('false')), 'second_factor_since', iif(a.second <> '', ${srv.live.stamp_of(sql"a.second_ms")}, NULL)) FROM accounts a JOIN people p ON p.id = a.user WHERE a.user = $user".scalar_opt<str>()?
+    [
+        .Text { path: "account.json", text: "${account ?? "{}"}\n" }
+        .Rows { path: "devices.json", of: sql"SELECT id, NULL AS room, json_object('program', program, 'system', system, 'version', version, 'signed_in_at', ${srv.live.stamp_of(sql"made_ms")}, 'last_used_at', ${srv.live.stamp_of(sql"seen_ms")}) AS text FROM sign_ins WHERE user = $user AND ended_ms IS NULL", by: sql"id" }
+        .Rows { path: "passkeys.json", of: sql"SELECT id, NULL AS room, json_object('name', name, 'made_at', ${srv.live.stamp_of(sql"made_ms")}, 'last_used_at', ${srv.live.stamp_of(sql"used_ms")}) AS text FROM passkeys WHERE user = $user", by: sql"id" }
+        .Rows { path: "connected_accounts.json", of: sql"SELECT id, NULL AS room, json_object('provider', provider, 'email', email, 'connected_at', ${srv.live.stamp_of(sql"made_ms")}) AS text FROM identities WHERE user = $user", by: sql"id" }
+        .Rows { path: "account_invitations.json", of: sql"SELECT id, NULL AS room, json_object('email', email, 'note', note, 'made_at', ${srv.live.stamp_of(sql"made_ms")}, 'valid_until', ${srv.live.stamp_of(sql"until_ms")}, 'revoked_at', ${srv.live.stamp_of(sql"revoked_ms")}, 'used_at', ${srv.live.stamp_of(sql"used_ms")}) AS text FROM invitations WHERE made_by = $user", by: sql"id" }
+    ]
+}

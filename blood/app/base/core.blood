@@ -72,6 +72,8 @@ pub enum News {
     Chosen { tag: str }
     /// Somebody asked for the quick switcher.
     Find
+    /// Somebody wants to go to another server with the desktop program.
+    OtherServer
     /// The bar "Ungespeicherte Änderungen": store what is changed, or forget it. Every subject with a
     /// draft does it for its own.
     Store
@@ -231,8 +233,10 @@ pub struct Core {
     /// Set by `app.shell` while something typed is not saved. `leaving` is where the person wants to go
     /// all the same.
     guard: bool = false
-    /// What a sign-out loses, one sentence each. Also set by `app.shell`.
+    /// What ends or gets lost with this session, one line each. Also set by `app.shell`.
     stakes: Vec<str> = []
+    /// What only a sign-out loses on top, because this device keeps it for each account.
+    written_here: Vec<str> = []
     leaving: Option<str> = .None
     /// As in `Begin`, and whether this is a browser.
     system: str = "linux"
@@ -255,7 +259,7 @@ pub struct Core {
 
 pub fn Core.new(b: Begin) -> Core {
     let c = Core {
-        link: Link.new(b.seed.to_u64())
+        link: Link { alone: !b.browser, ..Link.new(b.seed.to_u64()) }
         now_ms: b.now_ms
         zone_min: b.zone_min
         system_dark: b.dark
@@ -382,8 +386,21 @@ pub fn Core.person_in(c: Core, server: Option<model.Id<model.Server>>, id: model
     match c.people.get_view(id) { .Some(u) => u.name.clone(), .None => c.t(lang.SOMEBODY) }
 }
 
+/// Who wrote a message. A webhook can give itself a name for every one.
+pub fn Core.writer(c: Core, author: model.Id<model.User>, hook: Option<str>) -> str { c.writer_in(c.server, author, hook) }
+
+pub fn Core.writer_in(c: Core, server: Option<model.Id<model.Server>>, author: model.Id<model.User>, hook: Option<str>) -> str {
+    match hook { .Some(own) if !own.is_empty() => own.clone(), _ => c.person_in(server, author) }
+}
+
+/// What stands beside the name of whoever is no person.
+pub fn Core.kind_of(c: Core, author: model.Id<model.User>, hook: Option<str>) -> Option<str> {
+    if hook.is_some() { .Some(c.t(lang.bots.HOOK)) } else if c.is_bot(author) { .Some(c.t(lang.bots.BOT)) } else { .None }
+}
+
 /// The line under a name: the username, or that the account rests.
 pub fn Core.handle(c: Core, u: model.User) -> str {
+    if u.bot { return c.t(lang.bots.BOT) }
     match u.state { .Here => "@${u.username}", .Resting => c.t(lang.security.RESTING_PERSON), .Gone => "" }
 }
 
@@ -697,7 +714,7 @@ fn Core.apply(mut c: Core, e: model.Event) {
                 .Some(b) => {
                     c.blocked.insert(server, b.clone())
                     // What was open there is shut, so its page says why.
-                    if c.server == .Some(server) && c.place.room() is .Some(_) { c.turn(.Server(server)) }
+                    if c.place.server() == .Some(server) { c.turn(.Server(server)) }
                 }
                 .None => { let _ = c.blocked.remove(server) }
             }
@@ -765,6 +782,7 @@ fn Core.apply_join(mut c: Core, e: model.Join.Event) {
             if a.state != .Accepted { c.joins.asked.push(a.clone()) }
         }
         .Withdrawn(id) => c.joins.asked.retain { x => x.id != id }
+        .Waiting { .. } => {}
     }
 }
 

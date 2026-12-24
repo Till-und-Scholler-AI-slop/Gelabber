@@ -1,0 +1,14 @@
+/// The bots and webhooks of a server, for whoever may manage it.
+Package {
+    name: "app.bots"
+    deps: [
+        Dep { name: "model", caps: [.Clock] }
+        Dep { name: "lang", caps: [.Clock] }
+        Dep { name: "rights", caps: [.Clock] }
+        Dep { name: "view" }
+        Dep { name: "kit", caps: [.Clock] }
+        Dep { name: "app.base", caps: [.Clock] }
+        Dep { name: "app.cut", caps: [.Clock] }
+        Dep { name: "app.moderation", caps: [.Clock] }
+    ]
+}
