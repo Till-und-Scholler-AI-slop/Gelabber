@@ -41,6 +41,8 @@ struct Desk {
     written: u64 = 0
     /// There is no microphone, so only the others are heard.
     listens: bool = false
+    /// What was asked of the device and it does not do.
+    refused: media.host.SoundCan = media.host.SoundCan {}
     /// Why there is no sound, or no picture.
     trouble: Option<media.host.Trouble> = .None
     coders: Vec<Coder> = []
@@ -98,6 +100,8 @@ fn Desk.open_sound(mut d: Desk, config: media.host.SoundConfig, now_us: i64) nee
         .Ok(id) => {
             d.sound = .Some(id)
             d.trouble = .None
+            let got = (try media.host.Devices.sound_stats(id)).ok() ?? media.host.SoundStats {}
+            d.refused = media.host.SoundCan { bare: !d.listens && d.config.bare && !got.bare, all_echo: !d.listens && d.config.all_echo && !got.all_echo }
         }
         .Err(t) => {
             // The device that worked goes on.

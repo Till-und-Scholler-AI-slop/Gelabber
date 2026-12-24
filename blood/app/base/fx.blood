@@ -141,6 +141,8 @@ pub enum Fx {
     /// status 403 without a camera, and with 0 when the person closed it.
     Scan { tag: str, title: str, shut: str }
     Title { text: str }
+    /// What the icon of the tab and of the installed app shows. Only a browser is asked this.
+    Mark(Mark)
     Look { dress: Dress, language: str }
     /// Puts the focus on a node, or scrolls it into sight. `App` makes these from `Core.focus` and `Core.sight`.
     Focus { node: u32 }

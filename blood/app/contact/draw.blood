@@ -121,15 +121,22 @@ fn draw_picture(n: New, c: app.base.Core, mut b: view.Build<Msg>) {
     b.leave()
 }
 
-/// The list of what goes along, for the person before and for the operator afterwards.
-pub fn draw_about<Any: std.Storable>(a: model.Feedback.About, c: app.base.Core, mut b: view.Build<Any>) {
+/// What goes along, for the person before and for the operator afterwards.
+pub fn about_lines(a: model.Feedback.About, c: app.base.Core) -> Vec<(str, str)> {
     let app = if a.program == "web" { c.t(lang.contact.WEB_APP) } else if a.program == "desktop" { c.t(lang.contact.DESKTOP_APP) } else { a.program.clone() }
     let system = match a.system { "mac" => "macOS", "windows" => "Windows", "linux" => "Linux", "android" => "Android", _ => a.system.clone() }
+    let out: Vec<(str, str)> = []
+    for (what, value) in [(lang.contact.APP, app.clone()), (lang.contact.SYSTEM, system.clone()), (lang.contact.VERSION, a.version.clone()), (lang.contact.LANGUAGE, if a.language is .German { "Deutsch" } else { "English" }), (lang.contact.PAGE, a.page.clone())] {
+        if !value.is_empty() { out.push((c.t(what), value.clone())) }
+    }
+    out
+}
+
+fn draw_about(a: model.Feedback.About, c: app.base.Core, mut b: view.Build<Msg>) {
     b.el(.List, "contact-about") { mut b =>
-        for (what, value) in [(lang.contact.APP, app.clone()), (lang.contact.SYSTEM, system.clone()), (lang.contact.VERSION, a.version.clone()), (lang.contact.LANGUAGE, if a.language is .German { "Deutsch" } else { "English" }), (lang.contact.PAGE, a.page.clone())] {
-            if value.is_empty() { continue }
+        for (what, value) in about_lines(a, c) {
             b.el(.Item, "contact-fact") { mut b =>
-                b.words(.Para, "contact-what", c.t(what))
+                b.words(.Para, "contact-what", what)
                 b.words(.Para, "grow", value)
             }
         }

@@ -1,0 +1,300 @@
+namespace host.lower
+
+/// The side of the system: the programs that play, and the volume it keeps under a name of each for the next sound, as
+/// Windows and WirePlumber do.
+struct Radio {
+    playing: Vec<media.host.Program> = []
+    kept: Map<str, Vec<f32>> = Map.new()
+    /// Sets that are on their way for so many looks at a volume.
+    delay: u32 = 0
+    way: Vec<(u32, Vec<f32>, u32)> = []
+    /// So many of the next sets are taken and never arrive.
+    loses: u32 = 0
+    sets: u32 = 0
+    next: u32 = 0
+}
+
+fn Radio.arrive(mut r: Radio, id: u32, volumes: Vec<f32>) {
+    for i in 0..r.playing.len() {
+        if r.playing[i].id != id { continue }
+        r.kept.insert(r.playing[i].kept.clone(), volumes.clone())
+        r.playing[i].volumes = volumes.clone()
+    }
+}
+
+shareable service Tuner {
+    /// `program` plays at the volume that the system kept under `kept`, else at `volumes`.
+    fn starts(program: str, volumes: Vec<f32>, kept: str) -> u32
+    fn closes(id: u32)
+    fn person_sets(id: u32, volumes: Vec<f32>)
+    fn of(id: u32) -> Vec<f32>
+    fn late(by: u32)
+    fn loses(so_many: u32)
+    fn sets() -> u32
+}
+
+layer OnAir: media.host.Programs, Tuner {
+    let radio: std.sync.Shared<std.sync.Mutex<Radio>> = std.sync.Shared.new_mutex<Radio>(Radio {})
+
+    fn starts(program: str, volumes: Vec<f32>, kept: str) -> u32 {
+        radio.with_mutex { mut r =>
+            r.next += 1
+            r.playing.push(media.host.Program { id: r.next, app: program.clone(), name: program.clone(), kept: kept.clone(), volumes: r.kept.lookup(kept) ?? volumes.clone() })
+            r.next
+        }
+    }
+    fn closes(id: u32) { radio.with_mutex { mut r => r.playing.retain { p => p.id != id } } }
+    fn person_sets(id: u32, volumes: Vec<f32>) { radio.with_mutex { mut r => r.arrive(id, volumes) } }
+    fn of(id: u32) -> Vec<f32> { radio.with_mutex { mut r => [p.volumes.clone() for p in r.playing if p.id == id][0].clone() } }
+    fn late(by: u32) { radio.with_mutex { mut r => r.delay = by } }
+    fn loses(so_many: u32) { radio.with_mutex { mut r => r.loses = so_many } }
+    fn sets() -> u32 { radio.with_mutex { mut r => r.sets } }
+    fn list() -> Vec<media.host.Program> fails { media.host.Trouble } { radio.with_mutex { mut r => r.playing.clone() } }
+    fn volumes(id: u32) -> Vec<f32> fails { media.host.Trouble } {
+        radio.with_mutex { mut r =>
+            let on: Vec<(u32, Vec<f32>, u32)> = []
+            for (i, v, looks) in std.mem.take(mut r.way) { if looks <= 1 { r.arrive(i, v) } else { on.push((i, v.clone(), looks - 1)) } }
+            r.way = move on
+            for p in r.playing { if p.id == id { return p.volumes.clone() } }
+            fail .NoDevice
+        }
+    }
+    fn set(id: u32, volumes: [f32]) fails { media.host.Trouble } {
+        radio.with_mutex { mut r =>
+            r.sets += 1
+            if !r.playing.any({ p => p.id == id }) { fail .NoDevice }
+            if r.loses > 0 { r.loses -= 1 } else if r.delay == 0 { r.arrive(id, volumes.to_vec()) } else { r.way.push((id, volumes.to_vec(), r.delay)) }
+        }
+    }
+    fn rest() {}
+}
+
+fn plays(program: str, volumes: Vec<f32>, kept: str = "") -> u32 needs { Tuner } { Tuner.starts(program, volumes, if kept.is_empty() { program } else { kept }) }
+fn closes(id: u32) needs { Tuner } { Tuner.closes(id) }
+fn of(id: u32) -> Vec<f32> needs { Tuner } { Tuner.of(id) }
+/// How far down the first channel is, in dB, against `from`.
+fn down(id: u32, from: f64) -> f64 needs { Tuner } { -20.0 * std.f64.log10(of(id)[0].to_f64() / from) }
+fn near(a: f64, b: f64) -> bool { std.f64.abs(a - b) < 0.01 }
+
+const FILE: str = "/program-volumes.json"
+
+/// A run of the program, with a clock of its own.
+struct Run { l: Lowering, now: i64 = 0 }
+
+fn started() -> Run needs { std.sys.Fs } { Run { l: Lowering.new(FILE, 0) } }
+
+/// Runs for so many milliseconds while the call wants `w`.
+fn Run.passes(mut r: Run, ms: i64, w: Wanted) needs { media.host.Programs, std.sys.Fs } {
+    let end = r.now + ms * 1_000
+    while r.now < end {
+        let wait = r.l.step(r.now, w)
+        r.now = std.num.min(end, r.now + (wait ?? end))
+    }
+}
+/// It is gone without a word and starts again.
+fn Run.crashes(mut r: Run) needs { std.sys.Fs } { r.l = Lowering.new(FILE, r.now) }
+
+fn speech(db: u32) -> Wanted { Wanted { db } }
+fn is_written() -> bool needs { std.sys.Fs } { (try std.sys.Fs.exists(FILE)) is .Ok(true) }
+
+test "VOX-063 other programs go down quickly while somebody speaks, and up slowly after a pause" {
+    provide { OnAir, std.sys.MemFs } {
+        let r = started()
+        let game = plays("game", [0.837291, 0.4])
+        r.passes(100, speech(12))
+        assert near(down(game, 0.837291), 12.0)
+        r.passes(400, speech(0))
+        assert near(down(game, 0.837291), 12.0)
+        r.passes(300, speech(0))
+        assert down(game, 0.837291) > 2.0 && down(game, 0.837291) < 11.5
+        r.passes(2_000, speech(0))
+        assert of(game) == [0.837291, 0.4] && !is_written()
+        // Never by more than this.
+        r.passes(100, speech(60))
+        assert near(down(game, 0.837291), 18.0)
+    }
+}
+
+test "VOX-063 the program whose sound goes into the own Live is spared, also when it goes there while it is lowered" {
+    provide { OnAir, std.sys.MemFs } {
+        let r = started()
+        let (game, music, off) = (plays("game", [0.6]), plays("music", [0.5]), plays("off", [0.0]))
+        r.passes(500, Wanted { spared: "game", ..speech(12) })
+        assert of(game) == [0.6] && near(down(music, 0.5), 12.0) && of(off) == [0.0]
+        r.passes(600, Wanted { spared: "music", ..speech(12) })
+        assert of(music) == [0.5] && near(down(game, 0.6), 12.0)
+    }
+}
+
+test "VOX-064 the end of a call gives every volume back at once, without a pause" {
+    provide { OnAir, std.sys.MemFs } {
+        let r = started()
+        let (game, music) = (plays("game", [0.6]), plays("music", [0.25]))
+        r.passes(500, speech(18))
+        r.passes(1, nothing())
+        assert of(game) == [0.6] && of(music) == [0.25] && !is_written()
+    }
+}
+
+test "VOX-064 the originals are in a file before the first change, and the start after a crash gives them back" {
+    provide { OnAir, std.sys.MemFs } {
+        let r = started()
+        let (game, music) = (plays("game.exe", [0.6]), plays("music.exe", [0.25, 0.3]))
+        r.passes(15, speech(18))
+        // No name that a system keeps a volume under is written down.
+        assert std.sys.Fs.read_text(FILE)? == "[{\"kept\":12890678230755901353,\"volumes\":[0.6]},{\"kept\":5035260717546026346,\"volumes\":[0.25,0.3]}]"
+        assert of(game) != [0.6]
+        r.crashes()
+        r.passes(1, nothing())
+        assert of(game) == [0.6] && of(music) == [0.25, 0.3] && !is_written()
+    }
+}
+
+test "VOX-064 nothing is lowered that a crash could not undo" {
+    provide { OnAir, std.sys.MemFs } {
+        // A folder is in the way of the file.
+        std.sys.Fs.make_dir_all("$FILE/in the way")?
+        let r = started()
+        let game = plays("game", [0.6])
+        r.passes(1_000, speech(18))
+        assert of(game) == [0.6] && Tuner.sets() == 0
+    }
+}
+
+test "VOX-064 a program that was closed while lowered is put right when it plays again, in this run or the next" {
+    provide { OnAir, std.sys.MemFs } {
+        for crash in [false, true] {
+            let r = started()
+            let (first, music) = (plays("game $crash", [0.6]), plays("music", [0.25]))
+            r.passes(500, speech(12))
+            closes(first)
+            r.passes(1_000, speech(12))
+            r.passes(10, nothing())
+            assert of(music) == [0.25]
+            if crash { r.crashes() }
+            r.passes(10, nothing())
+            // The system kept it lowered.
+            let game = plays("game $crash", [])
+            assert of(game)[0] < 0.2
+            r.passes(6_000, nothing())
+            assert of(game) == [0.6] && !is_written()
+        }
+    }
+}
+
+test "VOX-064 a closed program is put right next to another one of the same binary, whatever that one does" {
+    for other_at in [0.6f32, 0.3, 0.0] {
+        for (before, crash) in [(true, false), (false, false), (true, true), (false, true)] {
+            provide { OnAir, std.sys.MemFs } {
+                let r = started()
+                let other = if before { plays("wine", [other_at], "launcher") } else { 0 }
+                let game = plays("wine", [0.6], "game")
+                r.passes(500, speech(12))
+                closes(game)
+                r.passes(1_000, speech(12))
+                if !before { other = plays("wine", [other_at], "launcher") }
+                r.passes(1_000, speech(12))
+                r.passes(10, nothing())
+                if crash { r.crashes() }
+                r.passes(6_000, nothing())
+                assert of(other) == [other_at]
+                let again = plays("wine", [], "game")
+                assert of(again)[0] < 0.2
+                r.passes(6_000, nothing())
+                assert of(again) == [0.6] && !is_written()
+            }
+        }
+    }
+}
+
+test "VOX-064 another program that the system gives the lowered volume does not stay lowered" {
+    for first_closes in [false, true] {
+        provide { OnAir, std.sys.MemFs } {
+            let r = started()
+            let first = plays("chat", [0.6], "Chromium")
+            r.passes(500, speech(12))
+            if first_closes { closes(first) }
+            let second = plays("music", [], "Chromium")
+            assert of(second)[0] < 0.2
+            r.passes(1_000, speech(12))
+            // Not twice.
+            assert near(down(second, 0.6), 12.0)
+            r.passes(3_000, speech(0))
+            assert of(second) == [0.6] && !is_written()
+        }
+    }
+}
+
+test "VOX-064 a volume that the person changed meanwhile is theirs, also over a crash" {
+    provide { OnAir, std.sys.MemFs } {
+        let r = started()
+        let game = plays("game", [0.6])
+        r.passes(500, speech(12))
+        Tuner.person_sets(game, [0.4])
+        r.passes(1_000, speech(12))
+        assert of(game) == [0.4]
+        r.passes(3_000, speech(0))
+        assert of(game) == [0.4]
+        // The next speech lowers from there.
+        r.passes(500, speech(6))
+        assert near(down(game, 0.4), 6.0)
+        r.crashes()
+        Tuner.person_sets(game, [0.5])
+        r.passes(10, nothing())
+        assert of(game) == [0.5]
+        closes(game)
+        r.passes(6_000, nothing())
+        let again = plays("game", [])
+        r.passes(6_000, nothing())
+        assert of(again) == [0.5] && !is_written()
+    }
+}
+
+test "VOX-064 a volume that arrives late, or after the fade turned round, does not look like one the person changed" {
+    let turns = [(500i64, 500 + 25 * k.to_i64(), speech(0)) for k in 0..16]
+    for k in 2..16 { turns.push((5 * k.to_i64(), 1i64, nothing())) }
+    for (sinks, rises, w) in turns {
+        provide { OnAir, std.sys.MemFs } {
+            Tuner.late(5)
+            let r = started()
+            let game = plays("game", [0.7])
+            r.passes(sinks, speech(12))
+            r.passes(rises, w)
+            r.passes(1_500, speech(12))
+            assert near(down(game, 0.7), 12.0) && is_written()
+            r.passes(4_000, speech(0))
+            assert of(game) == [0.7] && !is_written()
+        }
+    }
+}
+
+test "VOX-064 a volume that never arrives is set again" {
+    provide { OnAir, std.sys.MemFs } {
+        let r = started()
+        let game = plays("game", [0.7])
+        Tuner.loses(1_000_000)
+        r.passes(500, speech(12))
+        assert of(game) == [0.7]
+        Tuner.loses(0)
+        r.passes(1_500, speech(12))
+        assert near(down(game, 0.7), 12.0)
+        Tuner.loses(1_000_000)
+        r.passes(1, nothing())
+        Tuner.loses(0)
+        assert is_written()
+        r.passes(1_500, nothing())
+        assert of(game) == [0.7] && !is_written()
+    }
+}
+
+test "VOX-064 the end of the program gives the volumes back before it is over" {
+    provide { OnAir, std.sys.MemFs, std.sys.Clock.Test } {
+        let game = plays("game", [0.6])
+        let wishes: std.sync.Channel<Wanted> = std.sync.Channel.new(0)
+        let _ = wishes.try_send(speech(18))
+        std.sync.Channel.close(wishes)
+        keep(FILE, wishes)
+        std.sync.Channel.release(move wishes)
+        assert of(game) == [0.6] && !is_written()
+    }
+}

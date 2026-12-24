@@ -277,7 +277,7 @@ fn is_direct(c: app.base.Core, room: model.Id<model.Room>) -> bool {
 /// because the language and the mark's colouring change without news.
 pub fn show(mut s: State, mut c: app.base.Core) {
     if c.desk is .None { return }
-    let t = tray(c.language, c.dress.icon, .None, .None)
+    let t = tray(c.language, c.dress.icon, c.mark(), .None)
     if s.shown is .Some(old) && old == t { return }
     c.fx.push(.Desk(.Tray(t.clone())))
     s.shown = .Some(move t)

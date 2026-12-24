@@ -77,6 +77,9 @@ pub fn Client.tune(mut c: Client, settings: model.Voice.Settings, now_ns: u64) n
 pub fn Client.sound(c: Client) -> Option<u32> { c.desk.sound }
 /// Whether nobody hears us because there is no microphone.
 pub fn Client.listens(c: Client) -> bool { c.desk.listens }
+/// Whether the microphone could not be opened without the effects of the system, and whether the echo of the other
+/// programs stays in it, though both were asked for.
+pub fn Client.refused(c: Client) -> media.host.SoundCan { c.desk.refused }
 pub fn Client.trouble(c: Client) -> Option<media.host.Trouble> { c.desk.trouble }
 
 /// Shows a camera or a Live to the others.

@@ -32,11 +32,23 @@ pub fn Core.server_badge(c: Core, server: Option<model.Id<model.Server>>) -> not
     sum
 }
 
-/// What the title of the window, the icon and the tray count.
+/// All badges of all rooms.
 pub fn Core.total_badge(c: Core) -> notice.Badge {
     let sum = notice.Badge {}
     for r in c.rooms { sum = sum.plus(c.badge(r)) }
     sum
+}
+
+/// Under this name a device keeps that unread messages without a number put no dot on the title and the icon.
+pub const NO_DOT: str = "notify.no-dot"
+
+/// What waits for this person, as the title of the window, its icon and the tray show it. Messages of the
+/// operators count like direct ones.
+pub fn Core.mark(c: Core) -> Mark {
+    if !(c.session is .In) { return .None }
+    let badge = c.total_badge()
+    let n = badge.count + c.contact.unread
+    if n > 0 { .Count { n } } else if badge.outside && !c.chose(NO_DOT, false) { .Some } else { .None }
 }
 
 fn Core.note_unread(mut c: Core, u: model.Unread) { if u.count > 0 { c.unread.insert(u.room, u.clone()) } else { let _ = c.unread.remove(u.room) } }

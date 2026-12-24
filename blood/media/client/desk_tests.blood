@@ -91,3 +91,16 @@ test "VOX-026 a call goes on with the microphone the system prefers when its own
         assert dsp.rms(media.host.World.heard(only)) > 0.05
     }
 }
+
+test "VOX-045 VOX-046 the call goes on with a device that keeps its effects or hears only the call, and says so" {
+    provide { media.host.Fake } {
+        let d = Desk.new()
+        defer d.close()
+        let wish = media.host.SoundConfig { bare: true, all_echo: true }
+        d.open_sound(wish, 0)
+        assert d.sound.is_some() && d.trouble is .None && d.refused == media.host.SoundCan { bare: true, all_echo: true }
+        media.host.World.system(media.host.SoundCan { bare: true, all_echo: true })
+        d.open_sound(wish, 0)
+        assert d.sound.is_some() && d.refused == media.host.SoundCan {}
+    }
+}

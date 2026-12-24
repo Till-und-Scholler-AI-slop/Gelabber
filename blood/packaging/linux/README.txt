@@ -13,6 +13,8 @@ It needs a processor with AVX2 (x64: Intel from 2013, AMD from 2015) or ARMv8.2 
 newer, a Vulkan driver (without a graphics card: Mesa's lavapipe) and the libraries
 wayland-client, xkbcommon, xcb, xcb-randr, harfbuzz, fontconfig and freetype.
 It uses the desktop's portals for files, links and keys, else zenity or kdialog.
+Calls need libpulse (PipeWire or PulseAudio). Cameras and Live need GStreamer 1.18 or newer with its good, bad, ugly and
+libav plugins, and sharing the screen the plugin of PipeWire and a portal for your desktop.
 
 Settings and the log are in ~/.config/gelabber-blood, or in the folder that GELABBER_CONFIG_DIR names.
 A new version is a new archive: unpack it over this folder.

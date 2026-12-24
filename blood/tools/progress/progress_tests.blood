@@ -21,6 +21,13 @@ test "a function is open until a test or a decision covers it" {
     assert all[1].name == "operator" && all[1].open.is_empty()
 }
 
+test "a function merged into another is as far as that one" {
+    let decided = decisions("ACC-001\tmerged\tACC-002\nACC-002\tmanual\tseen by hand\nACC-003\tmerged\tACC-004\nACC-004\tmerged\tACC-003\n")
+    let all = slices(functions(LIST), Map.new(), Set.new(), decided)
+    assert all[0].decided == 2
+    assert all[0].open == ["ACC-003  A cache is warmed.  (with ACC-004)", "ACC-004  Someone signs out.  (with ACC-003)"]
+}
+
 test "a function without an owner is shown as nobody's" {
     let all = slices(functions(LIST), Map.new(), Set.new(), Map.new())
     assert all.len() == 1

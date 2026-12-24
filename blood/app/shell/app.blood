@@ -7,6 +7,7 @@ pub struct App {
     priv build: view.Build<Msg>
     pub screen: view.Screen<Msg>
     priv title: str = ""
+    priv mark: app.base.Mark = .None
 }
 
 pub fn App.begin(b: app.base.Begin) -> App {
@@ -29,6 +30,9 @@ fn App.show(mut a: App) {
         a.s.core.fx.push(.Title { text: title.clone() })
         a.title = move title
     }
+    let mark = a.s.core.mark()
+    if mark != a.mark && a.s.core.browser { a.s.core.fx.push(.Mark(mark)) }
+    a.mark = mark
     a.build.tree.tongue = if a.s.core.language is .German { 0 } else { 1 }
     a.build.tree.caps = a.s.core.caps
     a.build.tree.phone = a.s.core.shape is .Phone
@@ -78,8 +82,11 @@ pub fn row_of(n: view.Node, list: u64, row: u64) -> u32 {
 /// The name of the window: how much is unread, what is open, then the app.
 fn name(c: app.base.Core) -> str {
     let out = ""
-    let badge = c.total_badge()
-    if badge.count > 0 { out.push("(${lang.notify.number(badge.count)}) ") } else if badge.outside && c.kept(app.notify.NO_DOT) != .Some("yes") { out.push("• ") }
+    match c.mark() {
+        .Count { n } => out.push("(${lang.notify.number(n)}) ")
+        .Some => out.push("• ")
+        .None => {}
+    }
     if c.room is .Some(id) && c.room_at(id) is .Some(r) {
         out.push(if r.server.is_some() { "#${r.name} · " } else { "${r.name} · " })
         if r.server is .Some(s) && c.server_at(s) is .Some(x) { out.push("${x.name} – ") }

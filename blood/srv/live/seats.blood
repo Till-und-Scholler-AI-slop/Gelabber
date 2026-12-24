@@ -40,6 +40,8 @@ priv enum SeatChange {
     Take { seat: model.Id<model.Seat>, why: model.Call.Why, by_us: bool }
     Go { seat: model.Id<model.Seat>, room: model.Id<model.Room>, until_ms: i64 }
     Status { room: model.Id<model.Room>, text: str }
+    /// For people whose app is closed.
+    Push(PushNews)
 }
 
 @derive(Eq, Show)
@@ -174,7 +176,10 @@ pub fn World.call_news(mut w: World, n: model.Call.News, now_ms: i64) {
                 w.tell(.Room(seat.room), .Call(.Sits(model.Call.Sitter { seat: seat.clone(), state: s.state })))
             } else {
                 let back = w.seats.running.lookup(seat.room) is .Some(r) && r.lost_ms is .Some(at) && now_ms - at <= CALL_LOST_MS
-                if back { let _ = w.seats.running.modify(seat.room) { mut r => r.lost_ms = .None } } else { w.seats.running.insert(seat.room, Running { since_ms: now_ms }) }
+                if back { let _ = w.seats.running.modify(seat.room) { mut r => r.lost_ms = .None } } else {
+                    w.seats.running.insert(seat.room, Running { since_ms: now_ms })
+                    w.seats.changes.push(.Push(.CallBegan { room: seat.room, by: seat.user }))
+                }
                 if w.call_in(seat.room) is .Some(c) { w.tell(.Room(seat.room), .Call(.Now(c))) }
             }
         }
@@ -185,10 +190,9 @@ pub fn World.call_news(mut w: World, n: model.Call.News, now_ms: i64) {
             if why is .Lost { w.meters.count("gelabber_call_lost_total") }
         }
         .Changed { seat, now } => {
-            if w.sitting(seat.id) is .None { return }
-            let _ = w.seats.all.modify(seat.id) { mut s =>
-                s.state = now
-            }
+            let .Some(was) = w.sitting(seat.id) else { return }
+            if now.live && !was.state.live { w.seats.changes.push(.Push(.WentLive { room: seat.room, by: seat.user })) }
+            let _ = w.seats.all.modify(seat.id) { mut s => s.state = now }
             w.note_awake(seat.user, now_ms)
             w.tell(.Room(seat.room), .Call(.Sits(model.Call.Sitter { seat: seat.clone(), state: now })))
         }
@@ -234,6 +238,7 @@ priv fn settle_seats(mut w: World, now_ms: i64) {
                 w.seats.orders.push(.Change { seat, rights })
             }
             .Go { seat, room, until_ms } => { let _ = w.seats.all.modify(seat) { mut s => s.goes = .Some((room, until_ms)) } }
+            .Push(news) => if !w.pushes.users.is_empty() { w.pushes.news.push(move news) }
             .Status { room, text } => { let _ = w.seats.running.modify(room) { mut r => r.status = text.clone() } }
             .Take { seat, why, by_us } => {
                 if by_us { w.seats.orders.push(.Remove { seat, why }) }
