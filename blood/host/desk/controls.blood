@@ -168,7 +168,7 @@ fn typed(id: u32, many: bool, move e: ui.InputEvent, x: f32, y: f32) -> ui.Reply
     match e.kind {
         .Down { button: .Left, clicks } => .Send(.Edit { id, op: .Click { x: e.x - x, y: e.y - y, extend: e.mods.shift, clicks } })
         .Move => .Send(.Edit { id, op: .DragTo { x: e.x - x, y: e.y - y } })
-        .Text { text } => .Send(.Edit { id, op: .Type { text: text.clone() } })
+        .Text { text } => .Send(.Edit { id, op: .Type { text: text.clone(), shift: e.mods.shift } })
         .Composing { text, caret } => .Send(.Edit { id, op: .Preedit { text: text.clone(), caret } })
         .Focus => .Send(.Focus { id })
         .Blur => .Send(.Blur { id })

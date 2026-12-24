@@ -91,7 +91,12 @@ pub struct Door.Sight {
     here: Vec<User> = []
     providers: Vec<Door.Provider> = []
     passkeys: bool = false
+    /// The pages that whoever runs this server has published.
+    pages: Vec<Door.Page> = []
 }
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum Door.Page { Imprint, Privacy, Terms }
 
 /// What a refusal about an account says.
 @derive(Eq, Show, std.Json)

@@ -95,6 +95,15 @@ pub fn tables() -> store.Tables {
             );
             ALTER TABLE sign_ins ADD COLUMN proved_ms INTEGER NOT NULL DEFAULT 0;
             """
+            """
+            CREATE TABLE forgetting(user INTEGER PRIMARY KEY, keep INTEGER NOT NULL);
+            ALTER TABLE accounts ADD COLUMN used_ms INTEGER NOT NULL DEFAULT 0;
+            ALTER TABLE accounts ADD COLUMN unused_gone_ms INTEGER NOT NULL DEFAULT 0;
+            ALTER TABLE accounts ADD COLUMN warned INTEGER NOT NULL DEFAULT 0;
+            UPDATE accounts SET used_ms = made_ms;
+            CREATE INDEX accounts_used ON accounts(unused_gone_ms, used_ms);
+            CREATE INDEX servers_owner ON servers(owner);
+            """
         ]
     }
 }
@@ -144,12 +153,12 @@ priv fn shut(a: Holder, now: i64) -> Option<model.Refusal> {
 
 /// Shuts an account out, or changes why and for how long. `until_ms` is absent when there is no end.
 pub fn bar(mut w: srv.live.World, user: model.Id<model.User>, why: str, until_ms: Option<i64>) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
-    let _ = sql"UPDATE accounts SET barred = 1, barred_why = $why, barred_until_ms = $until_ms WHERE user = $user".exec()?
+    let _ = sql"UPDATE accounts SET unused_gone_ms = -1, warned = 0, barred = 1, barred_why = $why, barred_until_ms = $until_ms WHERE user = $user".exec()?
     end_all(mut w, user, .None, .Disabled)?
 }
 
 pub fn unbar(user: model.Id<model.User>) needs { sql.Db } fails { sql.Error } {
-    let _ = sql"UPDATE accounts SET barred = 0, barred_why = '', barred_until_ms = NULL WHERE user = $user".exec()?
+    let _ = sql"UPDATE accounts SET unused_gone_ms = 0, barred = 0, barred_why = '', barred_until_ms = NULL WHERE user = $user".exec()?
 }
 
 /// The part of the first picture that shows people.
@@ -174,6 +183,7 @@ priv fn check_new_password(s: str) fails { model.Refusal } {
 pub fn tick(mut w: srv.live.World) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
     let now = srv.live.now_ms()
     tick_sign_ins(mut w, now)?
+    tick_leaving(mut w, now)?
     for id in store.ids<Link>(sql"SELECT id FROM links WHERE until_ms < $now")? { drop_link(id)? }
     for id in store.ids<Step>(sql"SELECT id FROM halves WHERE until_ms < $now")? { let _ = sql"DELETE FROM halves WHERE id = $id".exec()? }
     for id in store.ids<Newcomer>(sql"SELECT id FROM new_devices WHERE until_ms < ${now - srv.live.HOUR_MS}")? { let _ = sql"DELETE FROM new_devices WHERE id = $id".exec()? }

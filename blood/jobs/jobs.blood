@@ -16,6 +16,10 @@ pub enum Job {
     Unfold(Link)
     /// Asks the GIF service about one GIF and loads it.
     Gif(GifPick)
+    /// Writes texts into a folder.
+    Note { folder: str, notes: Vec<Note> }
+    /// Makes an archive of files, unless they are more than `most` together.
+    Pack { pieces: Vec<Piece>, to: str, most: u64, at_ms: i64 }
 }
 
 /// Whether the job waits for others and not for this computer. Such jobs have threads of their own, so
@@ -36,6 +40,9 @@ pub enum Done {
     Told(Option<Fetched>)
     Unfolded(Unfolded)
     Gif(GifCame)
+    /// False when the disk refused.
+    Noted(bool)
+    Packed(Packed)
 }
 
 /// `memory_kib` is what a new password hash costs.
@@ -51,6 +58,8 @@ pub fn run(job: Job, memory_kib: u32) -> Done needs { std.sys.Fs, Outside } {
         .Ask(f) => .Told(Outside.fetch(f))
         .Unfold(l) => .Unfolded(unfold(l))
         .Gif(p) => .Gif(pick(p))
+        .Note { folder, notes } => .Noted(note(folder, notes))
+        .Pack { pieces, to, most, at_ms } => .Packed(pack(pieces, to, most, at_ms, WIDE))
         .Keep { part, path, claimed } => {
             let got = try keep(part, path, claimed)
             match got {

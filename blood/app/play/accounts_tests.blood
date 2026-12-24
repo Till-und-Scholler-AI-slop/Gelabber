@@ -15,7 +15,7 @@ test "a new person registers and lands on the empty start page" {
     assert p.fake.people[0].user.name == "Neu Hier"
     assert p.says("Du bist noch auf keinem Server")
     assert p.says("@neu")
-    assert p.app.s.accounts.password == ""
+    assert p.app.s.accounts.door.password == ""
 }
 
 test "a form names the wrong field before anything is sent, and keeps what was typed" {
@@ -58,6 +58,7 @@ test "signing out shows the form and forgets the conversation" {
     let p = Play.start(move s.fake, begin_wide())
     assert p.says("Wer kommt am Samstag")
     p.press("Dein Konto")
+    p.press("Abmelden")
     p.press("Abmelden")
     assert !p.says("Wer kommt am Samstag")
     assert p.has("Anmelden")

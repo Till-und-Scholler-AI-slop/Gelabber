@@ -3,7 +3,7 @@
 namespace gelabber
 
 /// Every variable the program reads. `main` fetches them, so that this file needs no environment.
-pub const NAMES: [str; 25] = [
+pub const NAMES: [str; 26] = [
     "GELABBER_ADDRESS"
     "GELABBER_DATA"
     "GELABBER_PUBLIC"
@@ -22,6 +22,7 @@ pub const NAMES: [str; 25] = [
     "GELABBER_SIGN_IN_HOURS"
     "GELABBER_SIGN_IN_ENDS_HOURS"
     "GELABBER_DELETE_DAYS"
+    "GELABBER_UNUSED_DAYS"
     "GELABBER_GOOGLE_CLIENT"
     "GELABBER_GOOGLE_SECRET"
     "GELABBER_GOOGLE_ISSUER"

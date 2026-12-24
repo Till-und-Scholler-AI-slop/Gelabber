@@ -146,6 +146,11 @@ fn plain() -> Vec<Look> { [
     Look { name: "menu-find", is: Style { w: .Fill, h: .Px(32), pad: sides(8, 0), radius: .Md, bg: .Field, text: .Body, ink: .Text } }
     Look { name: "popover", is: Style { w: .Px(360), pad: all(16), gap: 12, bg: .Raised, radius: .Lg, shadow: 1, ink: .Text, text: .Body } }
 
+    Look { name: "qr", is: Style { bg: .OnMedia, pad: all(16), radius: .Md } }
+    Look { name: "qr-row", is: Style { row: true } }
+    Look { name: "qr-dark", is: Style { bg: .Media } }
+    Look { name: "qr-light", is: Style {} }
+
     Look { name: "face", is: Style { radius: .Full } }
     Look { name: "seat", is: Style {} }
     Look { name: "speaks", is: Style { bg: .Online, ..DOT } }

@@ -4,6 +4,9 @@
 import { hands } from './hands.js'
 import { sounds } from './sound.js'
 import { canvases } from './canvas.js'
+import { passkey } from './passkey.js'
+import { scan, scans } from './scan.js'
+
 import { calls } from './call.js'
 
 // By `Kind.code`.
@@ -653,6 +656,17 @@ export async function start(root, wasm, { carry = {}, begin = {}, machine } = {}
     Visit({ href }) { open(href, '_blank', 'noopener,noreferrer') },
     Write() { root.querySelector('main textarea')?.focus({ preventScroll: true }) },
     Reload() { location.reload() },
+    Depart({ href }) { location.assign(href) },
+    async Passkey({ tag, ask }) {
+      let status = 0, body = ''
+      try { body = JSON.stringify(await passkey(ask)); status = 200 } catch {}
+      tell({ Http: { tag, status, body } })
+    },
+    async Scan({ tag, title, shut }) {
+      let status = 0, body = ''
+      try { body = await scan(title, shut); if (body) status = 200 } catch { status = 403 }
+      tell({ Http: { tag, status, body } })
+    },
     Call: theCall.order,
     ...carry,
   }
@@ -768,6 +782,14 @@ export async function start(root, wasm, { carry = {}, begin = {}, machine } = {}
     turn(() => { const [p, n] = put(JSON.stringify({ key, ctrl: e.ctrlKey, meta: e.metaKey, alt: e.altKey, shift: e.shiftKey, repeat: e.repeat, typing: writes(e.target) })); const len = x.app_key(handle, Date.now(), p, n); used = len > 0; return len })
     return used
   }
+  let caps = false
+  const lock = e => {
+    if (!e.target._secret || !e.getModifierState) return
+    // The key itself changes the state only after its event on some systems.
+    const on = e.getModifierState('CapsLock')
+    if (e.key !== 'CapsLock' && on !== caps) tell({ Caps: { on: caps = on } })
+  }
+  addEventListener('keydown', lock); addEventListener('keyup', lock)
   addEventListener('keydown', e => {
     if (e.isComposing || e.keyCode === 229 || e.defaultPrevented) return
     const el = e.target, layer = el.closest?.(LAYERS), top = [...root.querySelectorAll('dialog:popover-open')].at(-1)
@@ -875,6 +897,7 @@ export async function start(root, wasm, { carry = {}, begin = {}, machine } = {}
   addEventListener('resize', () => { if (innerWidth !== width) { width = innerWidth; sized() } })
   for (const m of Object.values(asks)) m.addEventListener('change', sized)
   addEventListener('popstate', () => tell({ Went: { path: here() } }))
+  addEventListener('storage', e => { if (e.key?.startsWith('g.') && e.newValue !== null) tell({ Kept: { key: e.key.slice(2), value: e.newValue } }) })
   addEventListener('offline', () => tell({ Network: { up: false } }))
   addEventListener('online', () => tell({ Network: { up: true } }))
   addEventListener('focus', sight)
@@ -887,7 +910,21 @@ export async function start(root, wasm, { carry = {}, begin = {}, machine } = {}
   const [p, n] = put(JSON.stringify({
     // As far as a number goes in JSON.
     seed: Number(crypto.getRandomValues(new BigUint64Array(1))[0] >> 11n),
-    now_ms: Date.now(), zone_min: -new Date().getTimezoneOffset(), width: wide(), ...wishes(), language: navigator.languages.find(l => /^(de|en)/i.test(l)) ?? navigator.language, saved, path: here(), system, browser: true, dropper: 'EyeDropper' in window, screens: !!navigator.mediaDevices?.getDisplayMedia, ...begin,
+    now_ms: Date.now(),
+    zone_min: -new Date().getTimezoneOffset(),
+    width: wide(),
+    ...wishes(),
+    language: navigator.languages.find(l => /^(de|en)/i.test(l)) ?? navigator.language,
+    saved,
+    path: here(),
+    home: location.origin,
+    system,
+    browser: true,
+    passkeys: !!globalThis.PublicKeyCredential,
+    scans: scans(),
+    dropper: 'EyeDropper' in window,
+    screens: !!navigator.mediaDevices?.getDisplayMedia,
+    ...begin,
   }))
   hands({ root, act, wants, context: (target, at) => context(target, at), opened: () => !!root.querySelector(LAYERS) })
   const handle = x.app_begin(p, n)
