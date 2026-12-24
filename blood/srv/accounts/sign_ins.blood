@@ -36,7 +36,7 @@ priv fn who_of(w: srv.live.World, token: str) -> Option<srv.live.Actor> needs { 
     let now = srv.live.now_ms()
     let .Some(s) = find(token)? else { return .None }
     if s.over(w, now) is .Some(_) { return .None }
-    if now - s.seen_ms > SEEN_EVERY_MS { note_use(s.id, now)? }
+    if now - s.seen_ms > SEEN_EVERY_MS { note_use(s.id, s.user, now)? }
     .Some(srv.live.Actor { user: s.user, sign_in: s.id })
 }
 
@@ -61,8 +61,9 @@ priv fn keepers(w: srv.live.World, cookie: str) -> (Option<str>, Vec<(str, srv.l
     (first, all)
 }
 
-priv fn note_use(id: model.Id<model.Account.SignIn>, now: i64) needs { sql.Db } fails { sql.Error } {
+priv fn note_use(id: model.Id<model.Account.SignIn>, user: model.Id<model.User>, now: i64) needs { sql.Db } fails { sql.Error } {
     let _ = sql"UPDATE sign_ins SET seen_ms = $now WHERE id = $id".exec()?
+    note_life(user, now)?
 }
 
 priv fn end(mut w: srv.live.World, id: model.Id<model.Account.SignIn>, why: model.Account.End) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
@@ -78,10 +79,11 @@ priv fn end_all(mut w: srv.live.World, user: model.Id<model.User>, but: Option<m
 
 /// An open connection is use. Everything unused for too long goes.
 priv fn tick_sign_ins(mut w: srv.live.World, now: i64) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let fixed = w.settings.accounts.fixed_ms
     for id in w.connected() {
-        let _ = sql"UPDATE sign_ins SET seen_ms = $now WHERE id = $id AND seen_ms < ${now - SEEN_EVERY_MS}".exec()?
-        let fixed = w.settings.accounts.fixed_ms
-        if fixed > 0 && sql"SELECT made_ms FROM sign_ins WHERE id = $id".scalar_opt<i64>()? is .Some(made) && now - made > fixed { end(mut w, id, .Unused)? }
+        let .Some(s) = sql"SELECT id, user, made_ms, seen_ms, ended FROM sign_ins WHERE id = $id".query_opt<SignedIn>()? else { continue }
+        if now - s.seen_ms > SEEN_EVERY_MS { note_use(id, s.user, now)? }
+        if fixed > 0 && now - s.made_ms > fixed { end(mut w, id, .Unused)? }
     }
     // Two questions, because the database would read the whole table for both at once.
     let old = store.ids<model.Account.SignIn>(sql"SELECT id FROM sign_ins WHERE seen_ms < ${now - w.settings.idle_ms - REASON_KEPT_MS}")?
@@ -100,6 +102,7 @@ priv fn sign_in_here(mut w: srv.live.World, r: srv.live.Request, status: u16, us
         let _ = sql"UPDATE new_devices SET user = $user, until_ms = ${now + PICK_UP_MS} WHERE id = ${d.id}".exec()?
         return answer(200, .Handed, .None)
     }
+    note_life(user, now)?
     let cookie = srv.live.secret()
     let (_, others) = keepers(w, r.token)?
     let count: u64 = 1

@@ -13,6 +13,7 @@ pub struct Tree {
     /// For parts with words of their own and for layers: 0 is German, and a phone shows one pane at a time.
     pub tongue: u8 = 0
     pub phone: bool = false
+    pub caps: bool = false
     /// Layers drawn in this frame. They stand over the rest, wherever their button is.
     priv layers: Vec<(u64, Node)> = []
     /// Rows and memos drawn, and those kept from the last frame.

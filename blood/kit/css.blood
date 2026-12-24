@@ -119,7 +119,7 @@ pub fn Style.css(s: Style, name: str, mut out: str) {
     if s.pad != (Pad {}) { out.push("padding:${px(s.pad.t)} ${px(s.pad.r)} ${px(s.pad.b)} ${px(s.pad.l)};") }
     if s.gap > 0 { out.push("gap:${px(s.gap)};") }
     match s.align { .Stretch => {}, .Start => out.push("align-items:flex-start;"), .Center => out.push("align-items:center;"), .End => out.push("align-items:flex-end;"), .Baseline => out.push("align-items:baseline;") }
-    match s.justify { .Start => {}, .Center => out.push("justify-content:center;"), .End => out.push("justify-content:flex-end;"), .Between => out.push("justify-content:space-between;") }
+    match s.justify { .Start => {}, .Center => out.push("justify-content:safe center;"), .End => out.push("justify-content:flex-end;"), .Between => out.push("justify-content:space-between;") }
     if !(s.bg is .None) { out.push("background:${fill_of(s.bg)};") }
     if !(s.ink is .None) { out.push("color:${var_of(s.ink)};") }
     if !(s.line is .None) { out.push("border:${if s.thick { "2px" } else { "1px" }} solid ${var_of(s.line)};") }

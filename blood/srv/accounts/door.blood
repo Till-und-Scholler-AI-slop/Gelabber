@@ -158,7 +158,7 @@ priv fn settle(mut w: srv.live.World, p: Waiting, confirmed: bool) -> model.Id<m
     let user: model.Id<model.User> = w.new_id()
     let confirmed_ms: Option<i64> = if confirmed { .Some(now) } else { .None }
     w.put_person(model.User { id: user, name: p.name.clone(), username: p.username.clone() })?
-    let _ = sql"INSERT INTO accounts(user, email, password, language, made_ms, confirmed_ms, adult_ms, terms_ms) VALUES($user, ${p.email}, ${p.password}, ${p.language}, $now, $confirmed_ms, ${p.adult_ms}, ${p.terms_ms})".exec()?
+    let _ = sql"INSERT INTO accounts(user, email, password, language, made_ms, used_ms, confirmed_ms, adult_ms, terms_ms) VALUES($user, ${p.email}, ${p.password}, ${p.language}, $now, $now, $confirmed_ms, ${p.adult_ms}, ${p.terms_ms})".exec()?
     spend_invite(w, p.invite, user)?
     let _ = sql"DELETE FROM waiting WHERE id = ${p.id}".exec()?
     user
@@ -247,6 +247,7 @@ priv fn sign_in(mut w: srv.live.World, r: srv.live.Request, s: model.Account.Sig
     let right = match compare(mut w, s.password, stored)? { .Later(job) => return .Later(job), .Is(yes) => yes }
     if !right { fail WRONG }
     forgive(mut w, email, r.from)
+    if s.quiet && w.sends_mail() && !(known is .Some(a) && a.confirmed_ms is .Some(_)) { return but_kept(.Account(.Unconfirmed)) }
     if known is .Some(a) { return go_in(mut w, r, a, .Password, [])? }
     let .Some(p) = new else { fail WRONG }
     remind(mut w, .Waiting(p.id), email, p.language)?

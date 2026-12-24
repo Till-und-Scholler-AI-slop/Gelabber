@@ -151,6 +151,15 @@ fn writes_in(mut s: State, at: Where) {
     s.row = 0
 }
 
+/// What is lost when the person signs out.
+pub fn stakes(s: State, c: app.base.Core) -> Vec<str> {
+    let out: Vec<str> = []
+    if !s.outgoing.is_empty() { out.push(c.t(lang.messages.LOSE_UNSENT)) }
+    if !c.drafted.is_empty() { out.push(c.t(lang.messages.LOSE_DRAFTS)) }
+    if !s.edits.is_empty() { out.push(c.t(lang.messages.LOSE_EDIT)) }
+    out
+}
+
 const NEWEST_KEY: app.base.Key = app.base.Key { key: "PageDown", shift: true }
 
 /// The keys for formats while somebody writes, and the way to the newest message.
