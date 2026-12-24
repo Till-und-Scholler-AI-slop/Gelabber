@@ -12,6 +12,8 @@ priv const RESULT_MINUTES: i64 = 5
 priv const NAMES_MINUTES: i64 = 30
 /// Clocks differ.
 priv const LEEWAY_S: i64 = 60
+/// So long ago somebody may have signed in at the provider for it to count as new.
+priv const JUST_NOW_S: i64 = 600
 
 /// What waits while the person is at the provider.
 @derive(std.Json)
@@ -139,6 +141,8 @@ priv fn claims(p: srv.live.Provider, f: Flow, told: Option<jobs.Fetched>, now_s:
         // Google also writes its name without `https://`.
         if issuer != p.issuer && "https://$issuer" != p.issuer { return .None }
         if !is_for(c.field("aud")?, p.client)? || c.field("nonce")?.as_str()? != f.nonce || c.field("exp")?.as_i64()? + LEEWAY_S < now_s { return .None }
+        // The browser can take the wish to sign in anew out of the address. Not every provider says when it was.
+        if f.what == "renew" && c.opt_field("auth_time")? is .Some(at) && at.as_i64()? + JUST_NOW_S < now_s { return .None }
         let subject = c.field("sub")?.as_str()?
         if subject.is_empty() || subject.len() > 255 { return .None }
         let vouched = match c.opt_field("email_verified")? {

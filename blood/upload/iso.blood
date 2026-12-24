@@ -16,7 +16,7 @@ priv fn boxes(b: [u8], from: u64, to: u64) -> Vec<Part> fails { Odd } {
             n = big(b, at + 8, 8)?
             head = 16
         }
-        if n < head || n > to - at { fail Odd {} }
+        if n < head || n > to - at || out.len() == PARTS_MOST { fail Odd {} }
         out.push(Part { name: at + 4, body: at + head, end: at + n })
         at += n
     }
@@ -52,6 +52,7 @@ priv fn notes_of(b: [u8], p: Part) -> Metas fails { Odd } {
         let wide: u64 = if version == 2 { 2 } else { 4 }
         let id = big(b, i.body + 4, wide)?
         let kind = i.body + 4 + wide + 2
+        if m.exif.len() + m.xmp.len() == NOTES_MOST { fail Odd {} }
         if is_at(b, kind, "Exif") { m.exif.push(id) }
         if is_at(b, kind, "mime") {
             let at = kind + 4
@@ -62,6 +63,8 @@ priv fn notes_of(b: [u8], p: Part) -> Metas fails { Odd } {
     m
 }
 
+/// More notes than any camera writes. Each place in the file is compared with all of them.
+priv const NOTES_MOST: u64 = 64
 /// More pieces than any real note has.
 priv const PIECES_MOST: u64 = 1024
 
@@ -81,6 +84,7 @@ priv fn wipe_notes(mut out: Vec<u8>, p: Part, m: Metas) fails { Odd } {
     let count = big(out, at, wide)?
     at += wide
     let pieces: u64 = 0
+    let wiped: u64 = 0
     for _ in 0..count {
         let id = big(out, at, wide)?
         at += wide
@@ -108,6 +112,9 @@ priv fn wipe_notes(mut out: Vec<u8>, p: Part, m: Metas) fails { Odd } {
             at += index + offset + length
             if from > out.len() || start > out.len() || size == 0 { fail Odd {} }
             let _ = part(out, start + from, size)?
+            // Pieces that lie on each other would be wiped again and again.
+            wiped += size
+            if wiped > out.len() { fail Odd {} }
             for k in 0..size {
                 out[start + from + k] = if is_exif && done < empty.len() { empty.view_of()[done] } else { 0 }
                 done += 1

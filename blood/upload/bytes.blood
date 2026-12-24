@@ -5,6 +5,9 @@ namespace upload
 @derive(Copy, Eq, Show)
 pub struct Odd {}
 
+/// Many times the pieces of any real file. Each one costs more memory than its bytes in the file.
+priv const PARTS_MOST: u64 = 100_000
+
 /// `n` bytes from `at` on, or a failure when the file ends before.
 priv fn part(b: [u8], at: u64, n: u64) -> [u8] from { b } fails { Odd } {
     if at > b.len() || n > b.len() - at { fail Odd {} }

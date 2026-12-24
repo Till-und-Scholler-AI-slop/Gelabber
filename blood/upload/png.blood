@@ -9,6 +9,7 @@ priv fn png_chunks(b: [u8]) -> Vec<Chunk> fails { Odd } {
     while at < b.len() {
         let n = big(b, at, 4)?
         let _ = part(b, at, n + 12)?
+        if out.len() == PARTS_MOST { fail Odd {} }
         out.push(Chunk { name: at + 4, body: at + 8, end: at + 8 + n, to: at + 12 + n })
         if is_at(b, at + 4, "IEND") { return out }
         at += 12 + n
