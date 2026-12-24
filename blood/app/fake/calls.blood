@@ -284,13 +284,13 @@ pub fn Fake.silence(mut f: Fake, server: model.Id<model.Server>, user: model.Id<
 pub fn Fake.put_board(mut f: Fake, b: model.Board) {
     let i = f.boards.find_index({ x => x.server == b.server }) ?? return
     f.boards[i] = b.clone()
-    f.tell(.Server(.Board(b.clone())))
+    f.tell_board(i)
     f.review()
 }
 
 pub fn Fake.put_room(mut f: Fake, r: model.Room) {
     for x in mut f.rooms { if x.id == r.id { x = r.clone() } }
-    f.tell(.Server(.Room(r.clone())))
+    f.tell_room(r.clone())
     f.review()
 }
 

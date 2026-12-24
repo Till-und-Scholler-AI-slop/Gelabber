@@ -13,6 +13,7 @@ pub const MORE: lang.Text = lang.Text { de: "Ältere laden", en: "Load older" }
 pub const GONE: lang.Text = lang.Text { de: "Gelöschtes Konto", en: "Deleted account" }
 pub const ON: lang.Text = lang.Text { de: "an", en: "on" }
 pub const OFF: lang.Text = lang.Text { de: "aus", en: "off" }
+pub const UNLIMITED: lang.Text = lang.Text { de: "unbegrenzt", en: "unlimited" }
 pub const NOTHING: lang.Text = lang.Text { de: "nichts", en: "nothing" }
 
 /// What happened, with the names already put in.
@@ -86,6 +87,8 @@ pub fn what(w: model.Audit.What) -> lang.Text {
         .Uses => lang.Text { de: "Verwendungen", en: "Uses" }
         .Owner => lang.Text { de: "Inhaber", en: "Owner" }
         .Channel => lang.Text { de: "Kanal", en: "Channel" }
+        .MustAccept => lang.Text { de: "Regeln müssen angenommen werden", en: "Rules must be accepted" }
+        .Question => lang.Text { de: "Frage an neue Mitglieder", en: "Question to new members" }
     }
 }
 

@@ -91,6 +91,8 @@ fn first_life() -> Vec<Do> {
         // Somebody else becomes a friend and is called.
         .Press { name: "Direktnachrichten" }, .Server { what: "friend" }, .Press { name: "Freunde, 1 wartet" }, .Press { name: "Ausstehend, 1" }, .Press { name: "Annehmen: Rafi" }, .Press { name: "Alle" }
         .Press { name: "Nachricht: Rafi" }, .Press { name: "Anrufen" }, .Says { text: "Rafi: Klingelt" }, .Press { name: "Mikrofon einschalten" }, .Lists { name: "Rafi, spricht" }, .Silent { text: "Klingelt" }, .Shot { name: "talk" }
+        // The other one hangs up at this, and not before we heard them.
+        .Press { name: "Mikrofon ausschalten" }
         .Silent { text: "spricht" }, .Press { name: "Verlassen" }, .Says { text: "weniger als eine Minute" }, .Server { what: "friend-gone" }
         .Press { name: "Sofa" }, .Press { name: "neue-fotos" }, .Has { name: BOX.clone() }
     ]
@@ -116,7 +118,7 @@ fn friend_life() -> Vec<Do> {
         .Press { name: "Konto erstellen" }, .Type { into: "E-Mail-Adresse", text: "rafi@example.org" }, .Type { into: "Anzeigename", text: "Rafi" }
         .Type { into: "Passwort", text: "right horse" }, .Press { name: "Konto erstellen" }
         .Says { text: "Du bist noch auf keinem Server" }, .Press { name: "Freunde" }, .Press { name: "Hinzufügen" }, .Type { into: "Benutzername oder Freundescode", text: "till" }, .Press { name: "Anfrage senden" }
-        .Says { text: "Till ruft an" }, .Shot { name: "rung" }, .Press { name: "Annehmen" }, .Lists { name: "Till, spricht" }, .Silent { text: "Till ruft an" }
+        .Says { text: "Till ruft an" }, .Shot { name: "rung" }, .Press { name: "Annehmen" }, .Lists { name: "Till, spricht" }, .Silent { text: "Till ruft an" }, .Lists { name: "Till, stumm" }
         .Press { name: "Verlassen" }, .Says { text: "weniger als eine Minute" }
     ]
 }

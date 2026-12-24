@@ -77,7 +77,7 @@ test "VOX-084 a camera that does not open says why where its picture would be, a
     assert !p.says("blockiert") && pictures(p) == ["0 Camera"]
 }
 
-test "VOX-075 a role that loses the right to show a camera has it turned off" {
+test "VOX-075 SRV-091 a role that loses the right to show a camera has it turned off" {
     let p = joined(sample(), begin_wide())
     p.press("Kamera einschalten")
     p.press("Kamera einschalten")
@@ -85,7 +85,7 @@ test "VOX-075 a role that loses the right to show a camera has it turned off" {
     assert camera_order(p) == .Some((false, false)) && p.says("In diesem Kanal darfst du keine Kamera zeigen.")
 }
 
-test "VOX-088 who may not go live reads why before anything is asked" {
+test "VOX-088 SRV-093 who may not go live reads why before anything is asked" {
     let p = joined(sample(), begin_wide())
     p.tell(.Call(.Rights { rights: model.Call.Rights { hear: true, speak: true, open_mic: true, camera: true, live: false } }))
     p.press("Live gehen")
@@ -618,6 +618,11 @@ test "APP-042 the header names a Live on this server and leads to it" {
         s.fake.sit(mira, s.lounge, model.Call.State { live: true })
         let p = Play.start(move s.fake, b)
         p.press("allgemein")
+        // Beside the open list of members there is no room for all of it.
+        if b.width > 720 {
+            assert !p.says("Mira Lang ist live in Wohnzimmer") && p.has("Zuschauen")
+            p.press("Mitglieder ausblenden")
+        }
         assert p.says("Mira Lang ist live in Wohnzimmer")
         p.press("Zuschauen")
         assert joins(p) == 1 && watched(p) == [p.fake.person_seat(mira)] && p.has("Mikrofon einschalten")

@@ -132,7 +132,7 @@ fn row(s: State, c: app.base.Core, server: model.Id<model.Server>, realm: app.ba
             if owner { kit.chip(mut b, c.t(lang.moderation.OWNER)) }
             if bot { kit.chip(mut b, c.t(lang.bots.BOT)) }
             if blocked(s, c, m) { mark(mut b, "warning", c.t(lang.moderation.BLOCKED_NAME)) }
-            if timeout_of(c, server, user) is .Some(end) { mark(mut b, "clock", lang.moderation.timeout_until(c.language, c.when(end))) }
+            if c.timeout_of(server, user) is .Some(end) { mark(mut b, "clock", lang.moderation.timeout_until(c.language, c.when(end))) }
         }
         if c.people.get_view(user) is .Some(p) { b.words(.Para, "field-hint", "@${p.username}") }
     }

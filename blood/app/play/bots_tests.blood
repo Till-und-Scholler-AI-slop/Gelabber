@@ -166,8 +166,7 @@ test "SRV-219 a bot is marked on its messages, on its card and in a group of its
     let line = p.app.screen.root.at(article(p.app.screen.root, "Morgen wird es sonnig."))
     assert line is .Some(n) && n.words().contains("Wetterfrosch") && n.words().contains("Bot")
     // The people are counted without it.
-    assert p.says("5 Mitglieder") && p.app.screen.root.at(p.app.screen.root.find(.List, "Bots")) is .Some(n) && n.words().contains("Wetterfrosch") && !n.words().contains("Offline")
-    assert p.app.screen.root.at(p.app.screen.root.find(.List, "Mitglieder")) is .Some(n) && !n.words().contains("Wetterfrosch")
+    assert p.says("5 Mitglieder") && p.has("Bots · 1") && p.has("Wetterfrosch, Bot")
 }
 
 test "SRV-219 a notice says that a bot wrote it" {

@@ -32,7 +32,9 @@ async function person(name, language) {
   return page
 }
 const press = (page, name) => control(page, name).click()
-const says = (page, text) => page.getByRole('feed').getByText(text, { exact: true })
+/** The conversation; the list of members beside it is a feed as well. */
+const feed = page => page.getByRole('feed', { name: /^(Nachrichten|Messages)$/ })
+const says = (page, text) => feed(page).getByText(text, { exact: true })
 const write = async (page, text) => { await page.locator('main textarea').last().fill(text); await page.keyboard.press('Enter') }
 
 const till = await person('till', 'de-DE'), rafi = await person('rafi', 'en-GB')
@@ -68,7 +70,7 @@ await step('create a server and join it', async () => {
   await rafi.keyboard.press('Enter')
   await rafi.getByText('Till invites you.').waitFor()
   await press(rafi, 'Join')
-  await rafi.getByRole('feed').waitFor()
+  await feed(rafi).waitFor()
   await till.getByText('2 Mitglieder').waitFor()
 })
 await step('create a channel', async () => {
@@ -244,7 +246,7 @@ await step('messages, edited and deleted', async () => {
   await says(till, 'Zweite').click({ button: 'right', force: true })
   // The tools of the message have a button of the same name.
   await till.getByRole('menuitem', { name: 'Bearbeiten' }).click()
-  await till.getByRole('feed').locator('textarea').fill('Zweite, besser')
+  await feed(till).locator('textarea').fill('Zweite, besser')
   await till.keyboard.press('Enter')
   await says(rafi, 'Zweite, besser').waitFor()
   await says(till, 'Zweite, besser').click({ button: 'right', force: true })
@@ -285,7 +287,7 @@ await step('MSG-071 OPS-151 a picture, which only the people of its channel can 
   await control(till, 'Senden').and(till.locator(':enabled')).waitFor()
   await write(till, 'Mit Bild')
   // A conversation loads the small version, not the original.
-  const img = till.getByRole('feed').locator('img')
+  const img = feed(till).locator('img')
   await img.waitFor()
   await till.waitForFunction(() => [...document.querySelectorAll('[role=feed] img')].every(i => i.complete && i.naturalWidth === 800))
   await picture(till, 'picture')
@@ -309,7 +311,7 @@ await step('110 messages and back up to the first', async () => {
   await press(till, 'neue-fotos')
   await says(till, 'Nummer 110').waitFor()
   assert.equal(await says(till, 'Nummer 1').count(), 0)
-  for (let i = 0; i < 40 && !await says(till, 'Nummer 1').count(); i++) { await till.getByRole('feed').evaluate(f => { f.scrollTop -= 700 }); await till.waitForTimeout(40) }
+  for (let i = 0; i < 40 && !await says(till, 'Nummer 1').count(); i++) { await feed(till).evaluate(f => { f.scrollTop -= 700 }); await till.waitForTimeout(40) }
   await says(till, 'Nummer 1').waitFor()
 })
 await step('the server goes away and comes back, and a message written meanwhile arrives once', async () => {

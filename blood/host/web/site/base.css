@@ -176,6 +176,8 @@ kbd { font: inherit; font-weight: 400; color: var(--lr-muted); margin-inline-sta
 .skip:not(:focus) { clip-path: inset(50%); pointer-events: none }
 .unseen { position: fixed; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap }
 
+/* Its text never wraps, so by itself it is as wide as that. */
+:is(.bar-heading > .bar-name, #_) { max-width: min(100%, 30rem) }
 /* With large text the buttons of a header give way before one of them leaves the window. */
 :is(.bar > .icon-button, .bar > .pins-button, .pins-button > .icon-button, #_) { flex-shrink: 1; min-width: 36px }
 .bar { container-type: inline-size }

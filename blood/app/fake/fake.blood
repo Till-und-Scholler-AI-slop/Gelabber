@@ -122,6 +122,8 @@ pub struct Fake {
     /// How many people `@everyone` would call.
     crowd: i64 = 4
     bans: Vec<(model.Id<model.Server>, model.Ban)> = []
+    /// Channels that the client does not know of, because its person may not see them.
+    hidden: Set<model.Id<model.Room>> = Set.new()
     came: Vec<(model.Id<model.Server>, model.CameIn)> = []
     /// Members who did nothing for a long time.
     idle: Vec<model.Id<model.User>> = []
@@ -239,14 +241,14 @@ pub fn Fake.add_room(mut f: Fake, server: model.Id<model.Server>, kind: model.Ro
     let id = model.Id<model.Room> { n: f.id() }
     let r = model.Room { id, kind, name: name.clone(), server: .Some(server), place: f.rooms.len().to_i64() }
     f.rooms.push(r.clone())
-    f.tell(.Server(.Room(move r)))
+    f.tell_room(r)
     id
 }
 
 fn Fake.tell_joined(mut f: Fake, i: u64) {
     let id = f.servers[i].id
     let rooms: Vec<model.Room> = []
-    for r in f.rooms { if r.server == .Some(id) && !(r.kind is .Post) { rooms.push(r.clone()) } }
+    for r in f.rooms { if r.server == .Some(id) && !(r.kind is .Post) && !f.hides(r) { rooms.push(r.clone()) } }
     let people: Vec<model.User> = []
     for m in f.members[i].members { people.push(f.user(m.user)) }
     f.tell(.Server(.Joined { server: f.servers[i].clone(), board: f.boards[i].clone(), members: f.members[i].clone(), rooms: move rooms, people: move people }))
@@ -587,12 +589,14 @@ fn Fake.greet(mut f: Fake, after: Option<model.Seen>) {
     let boards: Vec<model.Board> = []
     let rooms: Vec<model.Room> = []
     let people: Vec<model.User> = [f.user(me)]
+    f.hidden = Set.new()
+    for r in f.rooms.clone() { if f.hides(r) { let _ = f.hidden.insert(r.id) } }
     for i in 0..f.servers.len() {
         if !f.members[i].members.any({ m => m.user == me }) { continue }
         mine.push(f.servers[i].clone())
         members.push(model.Server.Members { server: f.servers[i].id, members: f.members[i].members.clone(), holds: f.told_holds(i) })
         boards.push(f.boards[i].clone())
-        if !f.shut.any({ x => x.server == f.servers[i].id }) { for r in f.rooms { if r.server == .Some(f.servers[i].id) && !(r.kind is .Post) { rooms.push(r.clone()) } } }
+        if !f.shut.any({ x => x.server == f.servers[i].id }) { for r in f.rooms { if r.server == .Some(f.servers[i].id) && !(r.kind is .Post) && !f.hides(r) { rooms.push(r.clone()) } } }
         for m in f.members[i].members { if m.user != me { people.push(f.user(m.user)) } }
     }
     f.push(.Welcome { session: SESSION.clone(), seq: f.seq, release: f.release.clone(), start: model.Start { look: f.look.clone(), taste: f.taste,
@@ -761,7 +765,8 @@ fn Fake.act(mut f: Fake, c: model.Command) -> model.Reply fails { model.Refusal 
 
 fn Fake.page(f: Fake, room: model.Id<model.Room>, part: model.Message.Part) -> model.Message.Reply {
     let all: Vec<model.Message> = []
-    for m in f.messages { if m.room == room { all.push(m.clone()) } }
+    let from = f.history_from(room)
+    for m in f.messages { if m.room == room && m.made_ms >= from { all.push(m.clone()) } }
     let n = model.MESSAGE_PAGE.to_u64()
     let at = all.len()
     match part { .Before(id) | .After(id) | .Around(id) => { for i in 0..all.len() { if all[i].id == id { at = i } } }, .At(id) => at = all.filter({ m => m.id.n < id.n }).len(), .Newest => {} }

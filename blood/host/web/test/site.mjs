@@ -119,7 +119,7 @@ export function everywhere(body) {
     let browser
     before(async () => { browser = await launch(name) })
     after(() => browser.close())
-    body((title, options, run) => test(title, { timeout: 30_000 }, async () => {
+    body((title, options, run = options) => test(title, { timeout: 30_000 }, async () => {
       const page = await open(browser, options)
       try { await run(page); assert.deepEqual(page.problems, []) } finally { await page.context().close() }
     }), name)
