@@ -102,6 +102,8 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
         .Shut => {
             take_back(mut s, mut c)
             s.form = .None
+            // The form had the invitation for itself that the page behind it shows.
+            if c.place is .Invite { .. } { enter(mut s, mut c) }
         }
         .Settings(server) => c.go(.Settings { of: .Server { server }, section: "" })
         .Requests(server) => c.go(.Settings { of: .Server { server }, section: "requests" })

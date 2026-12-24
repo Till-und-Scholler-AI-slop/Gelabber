@@ -29,6 +29,16 @@ test "a link of a server that one is in already leads there" {
     assert p.says("Wer kommt am Samstag")
 }
 
+test "the page of an invitation is as before after somebody looked into the dialog for a new server" {
+    let s = sample()
+    let code = s.fake.add_invite(s.sofa, s.mira, model.Invite.Terms {}).code
+    let _ = stranger(mut s)
+    let p = at(move s.fake, "/invite/$code")
+    p.press("Server hinzufügen")
+    p.press("Abbrechen")
+    assert p.says("Mira Lang lädt dich ein.") && p.has("Beitreten")
+}
+
 test "SRV-134 a link that never worked and one that was revoked say the same" {
     let s = sample()
     let code = s.fake.add_invite(s.sofa, s.mira, model.Invite.Terms {}).code
