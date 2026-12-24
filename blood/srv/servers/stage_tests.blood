@@ -2,7 +2,7 @@ namespace srv.servers
 
 /// The usual small community, with the tables of this package.
 priv fn open() -> srv.live.Stage needs { sql.Db, sql.sqlite.Sqlite, std.sys.Clock, std.sys.Random } fails { sql.Error, store.Mismatch } {
-    srv.live.Stage.open([srv.post.tables(), invite_tables(), join_tables()])?
+    srv.live.Stage.open([srv.post.tables(), invite_tables(), join_tables(), template_tables(), plan_tables(), rail_tables()])?
 }
 
 /// Runs a command as the server does: all of it or nothing.
@@ -12,6 +12,8 @@ priv fn ask(mut s: srv.live.Stage, who: srv.live.Actor, cmd: model.Command) -> s
             .Server(c) => handle(mut w, who, move c)?
             .Invite(c) => handle_invite(mut w, who, move c)?
             .Join(c) => handle_join(mut w, who, move c)?
+            .Template(c) => handle_template(mut w, who, move c)?
+            .Plan(c) => handle_plan(mut w, who, move c)?
             .Find(c) => handle_found(mut w, who, move c)?
             _ => fail model.Refusal.Missing
         }

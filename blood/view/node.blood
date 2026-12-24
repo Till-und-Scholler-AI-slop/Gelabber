@@ -55,6 +55,8 @@ pub enum Kind {
     /// A picture that is moved and made larger under a frame; `w` and `h` are the frame, `More.Window` says what is
     /// in it. An `Input` is `move 3 -5` in points of the screen, or `zoom 1100` in thousandths of what it is.
     Cutter
+    /// A page of another site that is shown in its place. Only a browser has it.
+    Frame
 }
 
 /// Whether the node stands over the rest.
@@ -71,6 +73,7 @@ pub fn Kind.code(k: Kind) -> u8 {
         .Under => 48, .Span => 49
         .Canvas => 50, .Ink => 51, .Plane => 52
         .Cutter => 53
+        .Frame => 54
     }
 }
 
@@ -178,8 +181,8 @@ pub enum More {
     Typing { kind: str }
     /// How loud the sound is that a slider moves through, one hex digit for each bar. They stand in place of the track.
     Wave { bars: str }
-    /// A `Video` that a person plays, with the host's controls. `rate` is in percent.
-    Film { rate: i32 }
+    /// A `Video` that a person plays, with the host's controls. `rate` is in percent. `runs`: they have pressed play already.
+    Film { rate: i32, runs: bool = false }
     /// Colours that somebody chose, as `0xRRGGBB`, in place of the look's: the fill and the text of the node
     /// and of what is in it. Text needs `kit.readable` first. `to` and `angle` let the fill run into another.
     Tint { fill: Option<u32> = .None, ink: Option<u32> = .None, to: Option<u32> = .None, angle: u16 = 0 }

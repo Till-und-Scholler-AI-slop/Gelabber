@@ -1,0 +1,42 @@
+namespace srv.servers
+
+test "SRV-005 SRV-035 a person's own order of servers is kept with the account and new servers go last" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = open()?
+        let till = s.till.clone()
+        let rafi = s.rafi.clone()
+        let ids: Vec<model.Id<model.Server>> = [s.server]
+        for name in ["Zwei", "Drei"] {
+            let .Yes(.Server(.Created(id))) = ask(mut s, till, .Server(.Create { key: name.clone(), name: name.clone() }))? else { assert false }
+            ids.push(id)
+        }
+        assert start(s.world, till)?.rail.order() == ids
+        let _ = s.heard(till)?
+        let _ = s.heard(rafi)?
+        let turned = model.Rail {}.fitted([ids[2], ids[0], ids[1]])
+        let _ = ask(mut s, till, .Server(.Arrange { rail: turned.clone() }))?
+        // Their other devices hear of it and nobody else does.
+        let heard = s.heard(till)?
+        assert heard.len() == 1 && heard[0] is .Server(.Arranged(r)) && r == turned
+        assert s.heard(rafi)?.is_empty()
+        assert start(s.world, till)?.rail == turned
+        let .Yes(.Server(.Created(four))) = ask(mut s, till, .Server(.Create { key: "four", name: "Vier" }))? else { assert false }
+        assert start(s.world, till)?.rail.order() == [ids[2], ids[0], ids[1], four]
+        assert start(s.world, rafi)?.rail.order() == [ids[0]]
+    }
+}
+
+test "a rail holds only servers of its person, and a folder that loses all but one is gone" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = open()?
+        let till = s.till.clone()
+        let .Yes(.Server(.Created(two))) = ask(mut s, till, .Server(.Create { key: "two", name: "Zwei" }))? else { assert false }
+        let foreign = model.Id<model.Server> { n: 987_654 }
+        let made = model.Rail { items: [.Folder(model.Rail.Folder { id: 1, name: "Beide", colour: 3, servers: [two, foreign, s.server] })] }
+        let _ = ask(mut s, till, .Server(.Arrange { rail: made }))?
+        assert start(s.world, till)?.rail.folder(1) is .Some(f) && f.servers == [two, s.server] && f.name == "Beide" && f.colour == 3
+        assert (try ask(mut s, till, .Server(.Arrange { rail: model.Rail { items: [.Folder(model.Rail.Folder { id: 1, colour: 99, servers: [two, s.server] })] } }))) is .Err(.Bad { .. })
+        let _ = ask(mut s, till, .Server(.Delete { server: two }))?
+        assert start(s.world, till)?.rail.items == [.Server(s.server)]
+    }
+}

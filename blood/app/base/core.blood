@@ -31,6 +31,8 @@ pub enum News {
     Http { tag: str, status: i64, body: str }
     Timer { tag: str }
     Progress { tag: str, sent: i64 }
+    /// The picture at this address did not come.
+    Lost { path: str }
     Player(PlayTold)
     Recorder(RecordTold)
     /// Another tab of this browser saved something under this key; `Core.kept` has it already.
@@ -120,6 +122,9 @@ pub enum Aim {
     After { room: model.Id<model.Room>, id: model.Id<model.Message> }
 }
 
+/// Whether moving pictures rest until somebody asks for one.
+pub fn Core.at_rest(c: Core) -> bool { !c.taste.plays || c.dress.still }
+
 pub struct Windows { open: Vec<model.Id<model.Room>> = [], announces: bool = false }
 
 pub struct Core {
@@ -171,6 +176,8 @@ pub struct Core {
     /// Only for somebody who runs this instance.
     operator: Option<model.Operator.Start> = .None
     servers: Vec<model.Server> = []
+    /// The same servers as they stand on the rail, with their folders.
+    rail: model.Rail = model.Rail {}
     rooms: Vec<model.Room> = []
     /// The installation has a search for moving pictures.
     gifs: bool = false
@@ -556,6 +563,7 @@ pub fn Core.input(mut c: Core, now: i64, move i: Input) {
             c.dragged = .No
             if c.session is .In { c.say(c.t(lang.files.NOT_TAKEN)) }
         }
+        .Lost { path } => c.news.push(.Lost { path: move path })
         .Player { told } => c.news.push(.Player(move told))
         .Recorder { told } => c.news.push(.Recorder(move told))
         .Went { path } => {
@@ -579,7 +587,7 @@ pub fn Core.input(mut c: Core, now: i64, move i: Input) {
         }
         .Held { key, down } => c.news.push(.Held { key: move key, down })
         .Copied { ok } => c.copied(ok)
-        .Lost { why, detail } => c.lost = .Some((why, move detail))
+        .Failed { why, detail } => c.lost = .Some((why, move detail))
         .Web(w) => {
             c.web = .Some(move w)
             c.show_copies()
@@ -648,6 +656,7 @@ pub fn Core.forget(mut c: Core) {
     c.last = Map.new()
     c.later = Later {}
     c.servers = []
+    c.rail = model.Rail {}
     c.rooms = []
     c.realms = Map.new()
     c.blocked = Map.new()
@@ -695,6 +704,7 @@ fn Core.begin(mut c: Core, move s: model.Start) {
     c.later = Later { saved: s.later.saved.clone(), scheduled: s.later.scheduled.clone() }
     for m in s.talks.last { c.last.insert(m.room, m.clone()) }
     c.servers = s.servers.servers.clone()
+    c.put_rail(s.servers.rail)
     c.rooms = s.servers.rooms.clone()
     c.confirmed = s.servers.confirmed.clone()
     for t in c.talks { c.rooms.push(t.room.clone()) }
@@ -756,6 +766,7 @@ fn Core.apply(mut c: Core, e: model.Event) {
             if open && c.quits != .Some(id) && c.server_at(id) is .Some(x) { c.fault(lang.shell.server_gone(c.language, x.name)) }
             c.quits = .None
             c.servers.retain { s => s.id != id }
+            c.put_rail(c.rail.clone())
             c.rooms.retain { r => r.server != .Some(id) }
             let _ = c.realms.remove(id)
             let _ = c.blocked.remove(id)
@@ -767,6 +778,8 @@ fn Core.apply(mut c: Core, e: model.Event) {
             if c.place is .Server(id) && r.server == .Some(id) && !(c.shape is .Phone) { c.stand() }
         }
         .Server(.Confirmed(x)) => c.keep_confirmed(x)
+        // `app.servers` knows whether a change of our own is still on its way.
+        .Server(.Arranged(_)) => {}
         .Server(.RoomGone(id)) => {
             if c.room == .Some(id) && c.room_at(id) is .Some(r) && c.quits.is_none() { c.fault(lang.shell.room_gone(c.language, c.room_name(r))) }
             c.rooms.retain { r => r.id != id }
@@ -814,7 +827,7 @@ fn Core.apply(mut c: Core, e: model.Event) {
         }
         .Join(x) => c.apply_join(x)
         .Call(x) => c.calls.apply(x)
-        .Report(_) | .Notify(_) | .Look(_) => {}
+        .Report(_) | .Notify(_) | .Look(_) | .Plan(_) => {}
         .Contact(x) => match x {
             .Notice(n) => c.contact.notice = n.clone()
             .Reach(r) => c.contact.reach = r.clone()
@@ -929,6 +942,16 @@ fn Core.put_server(mut c: Core, server: model.Server) {
         }
     }
     c.servers.push(server.clone())
+    c.put_rail(c.rail.clone())
+}
+
+/// Arranges the servers of the person. Those that `rail` does not name come last.
+pub fn Core.put_rail(mut c: Core, rail: model.Rail) {
+    c.rail = rail.fitted([s.id for s in c.servers])
+    let row: Vec<model.Server> = []
+    for id in c.rail.order() { if c.server_at(id) is .Some(s) { row.push(move s) } }
+    c.servers = move row
+    c.rev += 1
 }
 
 fn Core.put_room(mut c: Core, room: model.Room) {

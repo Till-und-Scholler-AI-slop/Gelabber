@@ -103,3 +103,8 @@ fn alert<M: std.Storable>(mut b: view.Build<M>, text: str) {
 pub fn draw_section(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
     b.part({ move x => Msg.Safe(move x) }) { mut b => draw_safe(s.safe, c, mut b) }
 }
+
+/// The last group of the page: to deactivate or delete the account.
+pub fn draw_end(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
+    if s.safe.it is .Some(_) { b.part({ move x => Msg.Safe(move x) }) { mut b => draw_leaving(c, mut b) } }
+}

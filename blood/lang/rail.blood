@@ -1,0 +1,28 @@
+/// The servers on the rail and their folders.
+namespace lang.rail
+
+pub const ADD_TO: lang.Text = lang.Text { de: "Zu Ordner hinzufügen", en: "Add to folder" }
+pub const NEW: lang.Text = lang.Text { de: "Neuer Ordner …", en: "New folder …" }
+pub const NEW_TITLE: lang.Text = lang.Text { de: "Neuer Ordner", en: "New folder" }
+pub const OUT: lang.Text = lang.Text { de: "Aus Ordner entfernen", en: "Remove from folder" }
+pub const RENAME: lang.Text = lang.Text { de: "Umbenennen …", en: "Rename …" }
+pub const RENAME_TITLE: lang.Text = lang.Text { de: "Ordner umbenennen", en: "Rename folder" }
+pub const COLOUR: lang.Text = lang.Text { de: "Farbe", en: "Colour" }
+pub const UNGROUP: lang.Text = lang.Text { de: "Ordner auflösen", en: "Ungroup" }
+pub const NAME: lang.Text = lang.Text { de: "Name (optional)", en: "Name (optional)" }
+pub const NAME_HINT: lang.Text = lang.Text { de: "Ohne Namen heißt der Ordner nach seinen Servern.", en: "Without a name, the folder is called after its servers." }
+pub const CREATE: lang.Text = lang.Text { de: "Ordner erstellen", en: "Create folder" }
+pub const NOT_SAVED: lang.Text = lang.Text { de: "Die Reihenfolge wurde nicht gespeichert.", en: "The order was not saved." }
+
+pub fn together(l: model.Language, name: str) -> str { match l { .German => "Zusammen mit $name", .English => "Together with $name" } }
+pub fn folder(l: model.Language, name: str) -> str { match l { .German => "Ordner $name", .English => "Folder $name" } }
+
+/// What a folder without a name is called.
+pub fn unnamed(l: model.Language, names: Vec<str>) -> str {
+    let and = match l { .German => "und", .English => "and" }
+    if names.len() == 2 { return "${names[0]} $and ${names[1]}" }
+    if names.len() == 3 { return "${names[0]}, ${names[1]} $and ${names[2]}" }
+    if names.len() < 2 { return std.text.join(names, "") }
+    let more = names.len() - 2
+    match l { .German => "${names[0]}, ${names[1]} und $more weitere", .English => "${names[0]}, ${names[1]} and $more more" }
+}

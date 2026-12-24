@@ -12,7 +12,7 @@ const OUT = new URL('../../../.out/', import.meta.url)
 const HERE = new URL('./', import.meta.url)
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.wasm': 'application/wasm', '.woff2': 'font/woff2', '.svg': 'image/svg+xml' }
 // What the server sends too: nothing inline, nothing from elsewhere.
-const CSP = "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' blob: data:; media-src 'self' blob: data:; font-src 'self'; connect-src 'self' wss://gelabber.test; manifest-src 'self'; base-uri 'none'; form-action 'self'"
+const CSP = "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' blob: data:; media-src 'self' https: blob: data:; frame-src https://www.youtube-nocookie.com; font-src 'self'; connect-src 'self' wss://gelabber.test; manifest-src 'self'; base-uri 'none'; form-action 'self'"
 
 export const launch = name => engines[name].launch({ headless: true, args: name === 'chromium' ? ['--mute-audio'] : [] })
 
@@ -32,7 +32,9 @@ export async function open(browser, { width = 1280, height = 800, dark = true, t
   page.on('console', m => { if (m.type() === 'error' && m.text() !== unknownHint && !m.text().startsWith('Button failed to load')) page.problems.push(m.text()) })
   page.setDefaultTimeout(8000)
   await page.route('**/*', async route => {
-    const { pathname } = new URL(route.request().url())
+    const { pathname, hostname } = new URL(route.request().url())
+    if (hostname === 'www.youtube-nocookie.com') return route.fulfill({ contentType: 'text/html', body: '<!doctype html><title>video</title>' })
+    if (hostname.endsWith('.example')) return route.fulfill({ contentType: 'video/webm', body: await readFile(new URL('film.webm', HERE)) })
     // What the scenes play, without a sound in it.
     const plays = pathname === '/api/files/9131' ? 'film' : /^\/api\/files\/913\d/.test(pathname) ? 'voice' : ''
     if (plays) return route.fulfill({ contentType: plays === 'film' ? 'video/webm' : 'audio/webm', body: await readFile(new URL(`${plays}.webm`, HERE)) })
@@ -129,6 +131,6 @@ export const focused = page => page.evaluate(() => { const e = document.activeEl
 
 /** The topmost control with this name. The tools of a message count only while the pointer is over it. */
 export const control = (page, name) => page.locator('button:not(article:not(:hover, :focus-within) .message-tools > *),a,input,textarea').and(page.getByRole('button', { name, exact: true })
-  .or(page.getByRole('menuitem', { name, exact: true })).or(page.getByRole('menuitemradio', { name, exact: true })).or(page.getByRole('textbox', { name, exact: true })).or(page.getByRole('link', { name, exact: true }))
+  .or(page.getByRole('menuitem', { name, exact: true })).or(page.getByRole('menuitemcheckbox', { name, exact: true })).or(page.getByRole('menuitemradio', { name, exact: true })).or(page.getByRole('menuitemradio', { name, exact: true })).or(page.getByRole('textbox', { name, exact: true })).or(page.getByRole('link', { name, exact: true }))
   .or(page.getByRole('tab', { name, exact: true })).or(page.getByRole('switch', { name, exact: true })).or(page.getByRole('checkbox', { name, exact: true })).or(page.getByRole('radio', { name, exact: true }))
   .or(page.getByLabel(name, { exact: true }))).filter({ visible: true }).last()

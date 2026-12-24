@@ -1,0 +1,37 @@
+/// The fake server's side of templates.
+namespace app.fake
+
+fn Fake.template_act(mut f: Fake, me: model.Id<model.User>, c: model.Template.Command) -> model.Reply fails { model.Refusal } {
+    match c {
+        .Get { server } => {
+            let _ = f.owned(me, server)?
+            for t in f.templates { if t.0.server == server { return .Template(.Own(.Some(t.0.clone()))) } }
+            .Template(.Own(.None))
+        }
+        .Keep { server } => {
+            let s = f.owned(me, server)?
+            let old: Option<model.Template> = .None
+            for t in f.templates { if t.0.server == server { old = .Some(t.0.clone()) } }
+            let t = model.Template { synced_ms: f.now_ms, ..old ?? model.Template { code: "temp23456789", server, made_ms: f.now_ms, synced_ms: 0 } }
+            f.templates.retain { x => x.0.server != server }
+            f.templates.push((t.clone(), model.Template.Card { code: t.code.clone(), name: s.name.clone(), layout: f.layout_of(server) }))
+            .Template(.Own(.Some(t)))
+        }
+        .Drop { server } => {
+            let _ = f.owned(me, server)?
+            f.templates.retain { x => x.0.server != server }
+            .Done
+        }
+        .Look { code } => {
+            for t in f.templates { if t.0.code == code { return .Template(.Card(t.1.clone())) } }
+            fail .Missing
+        }
+    }
+}
+
+fn Fake.layout_of(f: Fake, server: model.Id<model.Server>) -> model.Layout {
+    let out = model.Layout { base: model.Flags.usual() }
+    for b in f.boards { if b.server == server { for r in b.roles { out.roles.push(model.Layout.Role { name: r.name.clone(), flags: r.flags, colour: r.colour }) } } }
+    for r in f.rooms { if r.server == .Some(server) && r.parent is .None { out.rooms.push(model.Layout.Room { kind: r.kind, name: r.name.clone(), starter: r.starter, seen_by: if r.seen_by is .Some(_) { .Some([]) } else { .None } }) } }
+    out
+}

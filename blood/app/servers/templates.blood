@@ -1,0 +1,169 @@
+/// The structure of a server as a link: the owner's page about it, and the page behind the link.
+namespace app.servers
+
+struct Templates {
+    /// Of the server whose settings are open. None while it is not known.
+    own: Option<Option<model.Template>> = .None
+    busy: bool = false
+    /// The code of the page that is open.
+    code: str = ""
+    card: Option<model.Template.Card> = .None
+    refused: Option<model.Refusal> = .None
+    /// What somebody pasted while creating a server.
+    pasted: str = ""
+}
+
+@derive(Eq, Show)
+pub enum TemplateMsg { Keep, Drop, Copy, Pasted { text: str }, Create }
+
+fn TemplateMsg.with_text(move m: TemplateMsg, text: str) -> TemplateMsg { if m is .Pasted { .. } { .Pasted { text: text.clone() } } else { m } }
+
+/// Opens the page of a link. What was typed as the name of the new server stays.
+fn open_template(mut s: State, code: str, mut c: app.base.Core) {
+    if s.templates.code != code {
+        s.templates.code = code.clone()
+        s.templates.card = .None
+        s.templates.refused = .None
+    }
+    // Nobody answers a question from before signing in.
+    if s.templates.card is .None && !(c.session is .Out) {
+        s.wrong = .None
+        s.key = c.key()
+        c.ask(.Template(.Look { code: code.clone() }))
+    }
+}
+
+fn on_template(mut s: State, move m: TemplateMsg, mut c: app.base.Core) {
+    match move m {
+        .Keep => {
+            if open_server(c) is .Some(h) && !s.templates.busy {
+                s.templates.busy = true
+                c.ask(.Template(.Keep { server: h.id }))
+            }
+        }
+        .Drop => { if open_server(c) is .Some(h) { c.ask(.Template(.Drop { server: h.id })) } }
+        .Copy => {
+            if s.templates.own is .Some(.Some(t)) {
+                c.fx.push(.Copy { text: model.Template.link(c.public, t.code) })
+                c.say(c.t(lang.COPIED))
+            }
+        }
+        .Pasted { text } => {
+            s.templates.pasted = move text
+            s.wrong = .None
+        }
+        .Create => {
+            let .Some(card) = s.templates.card.clone() else { return }
+            if s.busy { return }
+            s.wrong = .None
+            let fits = try model.check_line(.Name, s.name, model.SERVER_NAME_MOST)
+            if fits is .Err(no) {
+                s.wrong = .Some(no)
+                return
+            }
+            s.busy = true
+            c.ask(.Server(.Create { key: s.key.clone(), name: s.name.trim().clone(), layout: .Some(card.layout.clone()) }))
+        }
+    }
+}
+
+/// Whether the form for a new server leads on to the page of a template instead.
+fn takes_template(mut s: State, mut c: app.base.Core) -> bool {
+    if s.templates.pasted.trim().is_empty() { return false }
+    let .Some(code) = model.Template.read(c.public, s.templates.pasted) else {
+        s.wrong = .Some(.Bad { field: .Code, why: .Wrong })
+        return true
+    }
+    let name = s.name.clone()
+    done(mut s)
+    s.templates.pasted = ""
+    s.name = move name
+    c.go(.Template { code })
+    true
+}
+
+fn hear_template(mut s: State, cmd: model.Template.Command, reply: model.Reply, mut c: app.base.Core) {
+    s.templates.busy = false
+    match reply {
+        .Template(.Own(t)) => {
+            s.templates.own = .Some(t.clone())
+            if cmd is .Keep { .. } { c.say(c.t(lang.templates.SYNCED)) }
+        }
+        .Template(.Card(card)) => { if cmd is .Look { code } && code == s.templates.code { s.templates.card = .Some(card.clone()) } }
+        _ => { if cmd is .Drop { .. } { s.templates.own = .Some(.None) } }
+    }
+}
+
+fn hear_no_template(mut s: State, cmd: model.Template.Command, no: model.Refusal, mut c: app.base.Core) {
+    s.templates.busy = false
+    if cmd is .Look { .. } { s.templates.refused = .Some(no.clone()) } else { c.fault(lang.refusal(c.language, no)) }
+}
+
+/// The owner's page.
+fn draw_own_template(s: State, c: app.base.Core, h: model.Server, mut b: view.Build<Msg>) {
+    b.el(.Col, "set-group") { mut b =>
+        b.words(.Para, "dialog-text", c.t(lang.templates.ABOUT))
+        let .Some(own) = s.templates.own.clone() else {
+            b.words(.Status, "field-hint", c.t(lang.LOADING))
+            return
+        }
+        let limited: Vec<str> = []
+        for r in c.rooms { if r.server == .Some(h.id) && r.seen_by.is_some() { limited.push(c.room_name(r)) } }
+        if !limited.is_empty() { b.words(.Para, "field-hint", lang.templates.reveals(c.language, std.text.join(limited, ", "))) }
+        let busy: u32 = if s.templates.busy { view.BUSY } else { 0 }
+        let .Some(t) = own else {
+            b.el(.Row, "set-row") { mut b => kit.button(mut b, kit.Button { label: c.t(lang.templates.MAKE), tone: .Main, flags: busy }, Msg.Template(.Keep)) }
+            return
+        }
+        b.words(.Para, "join-text", model.Template.link(c.public, t.code))
+        b.words(.Para, "field-hint", "${lang.templates.last(c.language, t.synced_ms, c.zone_min)}. ${c.t(lang.templates.SYNC_TEXT)}")
+        b.el(.Row, "set-row") { mut b =>
+            kit.button(mut b, kit.Button { label: c.t(lang.templates.COPY), icon: "copy", tone: .Main }, Msg.Template(.Copy))
+            kit.button(mut b, kit.Button { label: c.t(lang.templates.SYNC), flags: busy }, Msg.Template(.Keep))
+        }
+        ask_button(mut b, kit.Button { label: c.t(lang.templates.DROP) }, 86, kit.Ask { title: "${c.t(lang.templates.DROP)}?", text: c.t(lang.templates.DROP_TEXT), yes: c.t(lang.templates.DROP) }, Msg.Template(.Drop))
+    }
+}
+
+/// The page behind a link: what the new server gets, and its name.
+pub fn draw_template_page(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
+    let .Some(card) = s.templates.card.clone() else {
+        b.el(.Col, "state") { mut b =>
+            if s.templates.refused is .Some(no) { kit.message(mut b, "link", c.t(lang.templates.GONE), if no is .Missing { c.t(lang.templates.GONE_TEXT) } else { lang.refusal(c.language, no) }) }
+            else { b.words(.Status, "state-text", c.t(lang.LOADING)) }
+        }
+        return
+    }
+    b.el(.Col, "overview") { mut b =>
+        b.el(.Col, "overview-head") { mut b =>
+            b.words(.Heading, "overview-name", lang.templates.from(c.language, card.name))
+            if !card.about.is_empty() { b.words(.Para, "join-text", card.about) }
+        }
+        let on = b.on(.Submit, Msg.Template(.Create))
+        b.enter(view.Node { kind: .Form, look: "form", label: c.t(lang.servers.NEW_SERVER), on: [on] })
+        let error: Option<str> = match s.wrong { .Some(no) => .Some(lang.refusal(c.language, no)), .None => .None }
+        kit.field(mut b, kit.Field { label: c.t(lang.servers.SERVER_NAME), value: s.name.clone(), error: move error, key: 1 }, Msg.Name { text: "" })
+        b.el(.Row, "set-row") { mut b => kit.button(mut b, kit.Button { label: c.t(lang.servers.NEW_SERVER), tone: .Main, flags: view.SENDS | (if s.busy { view.BUSY } else { 0 }) }, Msg.Template(.Create)) }
+        b.leave()
+        b.enter(view.Node { kind: .List, look: "template-rooms", label: c.t(lang.servers.ROOMS) })
+        for i in 0..card.layout.rooms.len() {
+            let r = card.layout.rooms[i]
+            let name = match r.starter { .Some(x) => lang.layouts.starter(c.language, x), .None => r.name.clone() }
+            b.enter(view.Node { kind: .Item, look: if r.kind is .Category { "template-group" } else { "template-room" }, key: i + 1 })
+            if !(r.kind is .Category) { kit.icon(mut b, app.base.room_icon(model.Room { id: model.Id<model.Room> { n: 0 }, kind: r.kind, name: "", gallery: r.gallery }), 16) }
+            b.words(.Para, "room-name", name)
+            if r.seen_by.is_some() {
+                kit.icon(mut b, "lock", 16)
+                b.words(.Para, "field-hint", c.t(lang.templates.LIMITED))
+            }
+            b.leave()
+        }
+        b.leave()
+        if !card.layout.roles.is_empty() {
+            b.enter(view.Node { kind: .Section, look: "overview-part", label: c.t(lang.templates.ROLES) })
+            b.words(.Heading, "overview-title", c.t(lang.templates.ROLES))
+            b.el(.Row, "template-roles") { mut b => for r in card.layout.roles { kit.chip(mut b, r.name) } }
+            b.leave()
+        }
+    }
+}

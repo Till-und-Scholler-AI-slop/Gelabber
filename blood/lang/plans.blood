@@ -1,0 +1,43 @@
+/// Events on a server.
+namespace lang.plans
+
+pub const TITLE: lang.Text = lang.Text { de: "Events", en: "Events" }
+pub const NEW: lang.Text = lang.Text { de: "Event planen", en: "Plan an event" }
+pub const EDIT: lang.Text = lang.Text { de: "Event bearbeiten", en: "Edit event" }
+pub const CANCEL: lang.Text = lang.Text { de: "Event absagen", en: "Cancel event" }
+pub const CANCEL_TEXT: lang.Text = lang.Text { de: "Alle, die dabei sind, erfahren davon.", en: "Everybody who is going is told." }
+pub const NONE: lang.Text = lang.Text { de: "Kein Event geplant.", en: "No event planned." }
+pub const NAME: lang.Text = lang.Text { de: "Titel", en: "Title" }
+pub const ABOUT: lang.Text = lang.Text { de: "Beschreibung (optional)", en: "Description (optional)" }
+pub const ROOM: lang.Text = lang.Text { de: "Sprachkanal", en: "Voice channel" }
+pub const START_DAY: lang.Text = lang.Text { de: "Beginnt am", en: "Starts on" }
+pub const START_TIME: lang.Text = lang.Text { de: "Beginnt um", en: "Starts at" }
+pub const END_DAY: lang.Text = lang.Text { de: "Endet am (optional)", en: "Ends on (optional)" }
+pub const END_TIME: lang.Text = lang.Text { de: "Endet um (optional)", en: "Ends at (optional)" }
+pub const PLAN: lang.Text = lang.Text { de: "Planen", en: "Plan" }
+pub const RUNNING: lang.Text = lang.Text { de: "Läuft", en: "Now" }
+pub const GO: lang.Text = lang.Text { de: "Ich bin dabei", en: "I'm going" }
+pub const GOING: lang.Text = lang.Text { de: "Wer dabei ist", en: "Who is going" }
+pub const NEEDS_DAY: lang.Text = lang.Text { de: "Diesen Tag gibt es nicht.", en: "That day does not exist." }
+pub const NEEDS_TIME: lang.Text = lang.Text { de: "Schreib die Uhrzeit wie 18:30.", en: "Write the time as 18:30." }
+pub const PAST: lang.Text = lang.Text { de: "Der Beginn muss in der Zukunft liegen.", en: "The start has to be in the future." }
+pub const FAR: lang.Text = lang.Text { de: "Ein Event beginnt höchstens 366 Tage im Voraus.", en: "An event starts at most 366 days ahead." }
+pub const ENDS_BEFORE: lang.Text = lang.Text { de: "Das Ende muss nach dem Beginn liegen.", en: "The end has to be after the start." }
+pub const ENDS_LATE: lang.Text = lang.Text { de: "Ein Event dauert höchstens 14 Tage.", en: "An event lasts at most 14 days." }
+pub const HIDDEN: lang.Text = lang.Text { de: "Neues zu einem Event", en: "News about an event" }
+
+pub fn cancel_title(l: model.Language, title: str) -> str { match l { .German => "„$title“ absagen?", .English => "Cancel “$title”?" } }
+pub fn by(l: model.Language, name: str) -> str { match l { .German => "von $name", .English => "by $name" } }
+pub fn going(l: model.Language, n: u64) -> str { match l { .German => if n == 1 { "1 Person ist dabei" } else { "$n Personen sind dabei" }, .English => if n == 1 { "1 person is going" } else { "$n people are going" } } }
+
+/// What somebody who is going is told.
+pub fn news(l: model.Language, n: model.Plan.News, title: str) -> str {
+    match (l, n) {
+        (.German, .Begins) => "„$title“ beginnt jetzt"
+        (.German, .Moved) => "„$title“ wurde verschoben"
+        (.German, .Cancelled) => "„$title“ wurde abgesagt"
+        (.English, .Begins) => "“$title” starts now"
+        (.English, .Moved) => "“$title” was moved"
+        (.English, .Cancelled) => "“$title” was cancelled"
+    }
+}

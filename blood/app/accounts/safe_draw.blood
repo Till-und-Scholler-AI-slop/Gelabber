@@ -35,6 +35,9 @@ fn draw_safe(s: Safe, c: app.base.Core, mut b: view.Build<SafeMsg>) {
     if !x.providers.is_empty() || !x.connected.is_empty() { connections(x, c, mut b) }
     devices(x, c, mut b)
     archive(x, c, mut b)
+}
+
+fn draw_leaving(c: app.base.Core, mut b: view.Build<SafeMsg>) {
     kit.group(mut b, kit.Group { title: c.t(lang.security.END), mark: "delete-account" }) { mut b =>
         b.el(.Row, "safe-end") { mut b =>
             kit.button(mut b, kit.Button { label: c.t(lang.security.REST) }, SafeMsg.Open(.Rest))

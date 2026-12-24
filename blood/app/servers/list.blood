@@ -15,6 +15,8 @@ pub enum ListMsg {
     Step { of: Spot, up: bool }
     Into { room: model.Id<model.Room>, parent: Option<model.Id<model.Room>> }
     Delete(model.Id<model.Room>)
+    /// Switches one of the choices for this list on or off.
+    Turn(str)
 }
 
 /// A row of the list.
@@ -31,6 +33,9 @@ pub enum Spot {
 const UP: str = "-1"
 const PINS: str = "pins"
 const FOLDS: str = "folds"
+/// Choices of this person for the list of one server on this device.
+const HIDE_MUTED: str = "hide-muted"
+const FACES_ONLY: str = "faces"
 
 fn ListMsg.with_text(move m: ListMsg, text: str) -> ListMsg {
     match move m {
@@ -86,6 +91,7 @@ fn on_list(mut s: State, move m: ListMsg, mut c: app.base.Core) {
             c.focus("room:${room.n}")
         }
         .Delete(room) => c.ask(.Server(.DeleteRoom { room }))
+        .Turn(what) => { if c.server is .Some(id) { c.save(own(c, what, id), if chose(c, what, id) { "" } else { "yes" }) } }
     }
 }
 
@@ -190,9 +196,18 @@ pub fn draw_rooms(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
     b.enter(view.Node { kind: .Nav, look: "rooms", label: c.t(lang.servers.ROOMS) })
     let pins: Vec<model.Room> = []
     for p in marked(c, PINS, id) { if c.room_at(p) is .Some(r) && r.server == .Some(id) && c.shows(r) { pins.push(r) } }
-    let texts = c.row_of(id, .None, false)
-    let voices = c.row_of(id, .None, true)
-    let categories = c.categories(id)
+    let folds = marked(c, FOLDS, id)
+    let bald = chose(c, HIDE_MUTED, id)
+    let texts = c.row_of(id, .None, false).filter({ r => !bald || !is_put_away(c, r) })
+    let voices = c.row_of(id, .None, true).filter({ r => !bald || !is_put_away(c, r) })
+    let categories: Vec<Group> = []
+    for x in c.categories(id) {
+        let all = c.row_of(id, .Some(x.id), false)
+        let rooms = all.filter({ r => !bald || !is_put_away(c, r) })
+        // One that is empty anyway stays, or nobody could fill it.
+        if rooms.is_empty() && !all.is_empty() { continue }
+        categories.push(Group { of: x.clone(), rooms: rooms.clone() })
+    }
     b.enter(view.Node { kind: .List, look: "room-list" })
     draw_way(c, id, mut b)
     if !pins.is_empty() {
@@ -207,16 +222,27 @@ pub fn draw_rooms(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
     for r in texts { draw_room(c, r, .Room(r.id), manage, mut b) }
     if bare || !voices.is_empty() { draw_loose(c, .Voice, manage, mut b) }
     for r in voices { draw_room(c, r, .Room(r.id), manage, mut b) }
-    let folds = marked(c, FOLDS, id)
-    for x in categories {
-        let shut = folds.contains(x.id)
-        draw_category(c, x, shut, manage, mut b)
-        for r in c.row_of(id, .Some(x.id), false) { if !shut || stays(c, r) { draw_room(c, r, .Room(r.id), manage, mut b) } }
+    for g in categories {
+        let shut = folds.contains(g.of.id)
+        draw_category(c, g.of, shut, manage, mut b)
+        for r in g.rooms { if !shut || stays(c, r) { draw_room(c, r, .Room(r.id), manage, mut b) } }
     }
     b.leave()
-    if !manage && texts.is_empty() && voices.is_empty() && categories.is_empty() { b.words(.Para, "rooms-none", c.t(lang.rooms.NONE)) }
+    if texts.is_empty() && voices.is_empty() && categories.is_empty() {
+        let any = c.rooms.any({ r => r.server == .Some(id) && !(r.kind is .Category) && c.shows(r) })
+        if any { b.words(.Para, "rooms-none", c.t(lang.rooms.ALL_HIDDEN)) } else if !manage { b.words(.Para, "rooms-none", c.t(lang.rooms.NONE)) }
+    }
     b.leave()
 }
+
+/// A category with those of its channels that the list shows.
+struct Group { of: model.Room, rooms: Vec<model.Room> }
+
+fn chose(c: app.base.Core, what: str, server: model.Id<model.Server>) -> bool { c.kept(own(c, what, server)) == .Some("yes") }
+
+/// Whether a muted channel leaves the list of somebody who hides those. One that calls them, that they are
+/// looking at or where people talk stays.
+fn is_put_away(c: app.base.Core, r: model.Room) -> bool { c.rule(r).muted_ms > 0 && c.badge(r).count == 0 && c.room != .Some(r.id) && c.present(r.id).is_empty() }
 
 /// The first row leads to the page about the whole server.
 fn draw_way(c: app.base.Core, id: model.Id<model.Server>, mut b: view.Build<Msg>) {
@@ -232,7 +258,7 @@ fn draw_way(c: app.base.Core, id: model.Id<model.Server>, mut b: view.Build<Msg>
 }
 
 /// Whether a channel shows although its category is folded.
-fn stays(c: app.base.Core, r: model.Room) -> bool { c.room == .Some(r.id) || !c.badge(r).is_empty() }
+fn stays(c: app.base.Core, r: model.Room) -> bool { c.room == .Some(r.id) || !c.badge(r).is_empty() || !c.present(r.id).is_empty() }
 
 fn draw_loose(c: app.base.Core, kind: model.RoomKind, manage: bool, mut b: view.Build<Msg>) {
     let voice = kind is .Voice
@@ -316,6 +342,8 @@ fn draw_room(c: app.base.Core, r: model.Room, of: Spot, manage: bool, mut b: vie
     let badge = c.badge(r)
     let pen = !here && c.drafted.contains(r.id)
     let label = if voice { app.calls.row_label(c, r) } else { named(c, name, badge) }
+    let faces = voice && r.server is .Some(server) && chose(c, FACES_ONLY, server)
+    if faces && !c.present(r.id).is_empty() { label.push(", ${app.calls.names_in(c, r.id)}") }
     if pen { label.push(", ${c.t(lang.servers.DRAFT)}") }
     let look = if here { "room-here" } else if !badge.is_empty() { "room-new" } else if c.rule(r).muted_ms > 0 { "room-muted" } else { "room" }
     b.enter(view.Node { kind: .Button, look, flags: if here { view.SELECTED } else { 0 }, label, more: grip, on: press })
@@ -328,7 +356,7 @@ fn draw_room(c: app.base.Core, r: model.Room, of: Spot, manage: bool, mut b: vie
     if voice { b.part({ move x => Msg.Call(move x) }) { mut b => app.calls.draw_row_end(c, r, mut b) } }
     b.leave()
     b.el(.Row, "room-more") { mut b => kit.menu_button(mut b, kit.Button { label: lang.rooms.menu_of(c.language, name), tone: .Bare, icon: "more", words: false, small: true }, key) { mut b => room_menu(c, r, of, manage, mut b) } }
-    if voice { b.part({ move x => Msg.Call(move x) }) { mut b => app.calls.draw_below(c, r, mut b) } }
+    if voice { b.part({ move x => Msg.Call(move x) }) { mut b => app.calls.draw_below(c, r, faces, mut b) } }
     b.leave()
 }
 

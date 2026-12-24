@@ -1,0 +1,80 @@
+/// Events on the first page of a server.
+namespace app.play
+
+priv fn at_overview(move s: Sample) -> Play {
+    let path = "/s/${s.sofa.n}/overview"
+    Play.start(move s.fake, app.base.Begin { path, ..begin_wide() })
+}
+
+
+test "SRV-199 SRV-202 SRV-203 an event is planned, changed and cancelled on the overview, and the form says what is wrong" {
+    let s = sample()
+    let p = at_overview(move s)
+    assert p.says("Kein Event geplant.")
+    p.press("Event planen")
+    p.press("Planen")
+    assert p.says("Schreib die Uhrzeit wie 18:30.")
+    p.type_into("Titel", "Spieleabend")
+    p.type_into("Beginnt am", "2026-12-23")
+    p.type_into("Beginnt um", "10:00")
+    p.press("Planen")
+    assert p.says("Der Beginn muss in der Zukunft liegen.") && p.fake.plans.is_empty()
+    p.type_into("Beginnt um", "18:30")
+    p.type_into("Endet um (optional)", "18:00")
+    p.press("Planen")
+    assert p.says("Das Ende muss nach dem Beginn liegen.")
+    p.type_into("Endet um (optional)", "21:00")
+    p.press("Planen")
+    assert p.fake.plans.len() == 1 && p.fake.plans[0].text.end_ms == .Some(p.fake.plans[0].text.start_ms + 150 * 60_000)
+    assert p.says("Heute, 18:30–21:00") && !p.has("Planen")
+    p.press("Menü von Spieleabend")
+    p.press("Event bearbeiten")
+    p.type_into("Beginnt am", "2026-12-24")
+    p.type_into("Endet am (optional)", "")
+    p.press("Speichern")
+    assert p.says("Morgen, 18:30–21:00")
+    p.press("Menü von Spieleabend")
+    p.press("Event absagen")
+    assert p.says("„Spieleabend“ absagen?") && p.fake.plans.len() == 1
+    p.press("Event absagen")
+    assert p.fake.plans.is_empty() && p.says("Kein Event geplant.")
+}
+
+test "SRV-200 SRV-201 the overview shows who planned what and who is going, and the person joins them" {
+    let s = sample()
+    let (mira, till, lounge, rafi) = (s.mira, s.till, s.lounge, s.rafi)
+    let id = s.fake.add_plan(mira, lounge, model.Plan.Text { title: "Lesekreis", about: "Kapitel 3", start_ms: NOW + HOUR_MS })
+    let p = at_overview(move s)
+    for x in ["Lesekreis", "Kapitel 3", "Heute, 15:20", "Wohnzimmer · von Mira Lang", "1 Person ist dabei"] { assert p.says(x) }
+    p.press("Ich bin dabei")
+    assert p.fake.plans[0].going == [mira, rafi] && p.says("2 Personen sind dabei")
+    p.fake.goes(id, till, true)
+    p.settle()
+    assert p.says("3 Personen sind dabei")
+    p.press("Ich bin dabei")
+    assert p.fake.plans[0].going == [mira, till]
+    // While it runs, the way into the channel stands there.
+    assert !p.says("Läuft")
+    p.wait(HOUR_MS)
+    assert p.says("Läuft")
+    p.press("Beitreten")
+    assert p.app.s.core.calls.place() == .Some(lounge)
+    p.wait(2 * HOUR_MS)
+    p.tell(.Went { path: "/" })
+    assert !p.says("Lesekreis")
+}
+
+test "whoever is going is told that an event begins, was moved or cancelled" {
+    let s = sample()
+    let (mira, lounge) = (s.mira, s.lounge)
+    let id = s.fake.add_plan(mira, lounge, model.Plan.Text { title: "Lesekreis", start_ms: NOW + HOUR_MS })
+    let p = Play.start(move s.fake, begin_wide())
+    p.tell(.Front { front: true })
+    let .Some(plan) = p.fake.plan(id) else { assert false }
+    for (news, words) in [(model.Plan.News.Moved, "„Lesekreis“ wurde verschoben"), (.Cancelled, "„Lesekreis“ wurde abgesagt"), (.Begins, "„Lesekreis“ beginnt jetzt")] {
+        let at_ms = p.fake.now_ms
+        p.fake.tell(.Plan(.Told { plan: plan.clone(), news, at_ms }))
+        p.settle()
+        assert p.says(words)
+    }
+}

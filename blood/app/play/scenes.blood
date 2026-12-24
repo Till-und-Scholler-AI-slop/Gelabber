@@ -126,6 +126,15 @@ pub fn scenes() -> Vec<str> {
         "invite-page"
         "invite-gone"
         "overview"
+        "rail"
+        "rail-menu"
+        "new-folder"
+        "rooms-faces"
+        "plans"
+        "new-plan"
+        "template"
+        "own-template"
+        "new-from-template"
         "blocked-server"
         "blocked-server-own"
         "overview-new"
@@ -499,6 +508,9 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
     if name == "requests" || name == "decided" { s.queue() }
     if name == "invites" { for n in [1i64, 24, 168] { let _ = s.fake.add_invite(s.sofa, if n == 24 { s.mira } else { s.rafi }, model.Invite.Terms { hours: .Some(n), uses: if n == 1 { .Some(5) } else { .None } }) } }
     if name == "overview" { s.miss() }
+    if name.starts_with("rail") || name == "new-folder" { s.sort() }
+    if name.starts_with("plans") || name == "new-plan" || name == "rooms-faces" { s.plan() }
+    if name.contains("template") { s.share_layout() }
     if name == "invite-page" {
         s.queue()
         let id = s.fake.add_person("Kim", "kim")
@@ -619,6 +631,11 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
         "ask" => [.Press { name: "Beitritt anfragen" }, .Press { name: "Anfrage senden" }]
         "my-requests" => [.Press { name: "Beitritt anfragen" }, .Type { into: "Was machst du am liebsten?", text: "Linolschnitt." }, .Press { name: "Anfrage senden" }, .Press { name: "Meine Anfragen, 1" }]
         "overview" => [.Press { name: "Übersicht" }]
+        "rail-menu" => [.Context { on: "Werkstatt" }, .Press { name: "Zu Ordner hinzufügen" }]
+        "new-folder" => [.Context { on: "Werkstatt" }, .Press { name: "Zu Ordner hinzufügen" }, .Press { name: "Neuer Ordner …" }, .Press { name: "Sofa" }]
+        "rooms-faces" => [.Press { name: "Servermenü" }, .Press { name: "Teilnehmer nur als Avatare" }]
+        "new-plan" => [.Press { name: "Event planen" }, .Type { into: "Titel", text: "Spieleabend" }, .Type { into: "Beginnt um", text: "10:00" }, .Press { name: "Planen" }]
+        "new-from-template" => [.Press { name: "Server hinzufügen" }, .Type { into: "Name des Servers", text: "Turnverein" }, .Type { into: "Vorlage (optional)", text: "hallo" }, .Press { name: "Erstellen" }]
         "overview-new" => [.Press { name: "Server hinzufügen" }, .Type { into: "Name des Servers", text: "Spieleabend" }, .Press { name: "Erstellen" }, .Press { name: "Schließen" }]
         "talk-old" => [.Up]
         "parts-menu" => [.Press { name: "Mehr" }]
@@ -725,6 +742,14 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
         "my-requests"
         "invite-page"
         "invite-gone"
+        "rail"
+        "rail-menu"
+        "new-folder"
+        "rooms-faces"
+        "plans"
+        "new-plan"
+        "own-template"
+        "new-from-template"
         "overview"
         "overview-new"
     ]
@@ -749,6 +774,9 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
         "roles-pick" => "/"
         "board" | "board-note" | "board-empty" | "board-full" | "board-held" | "board-clear" => "$home/whiteboard"
         "invite-page" => "/invite/$code"
+        "plans" | "new-plan" => "$home/overview"
+        "template" => "/template/temp23456789"
+        "own-template" => "$home/settings/template"
         _ => if name.starts_with("roles") { "$home/settings/roles" } else { address(name, entry) }
     }
     let p = Play.start(std.mem.replace(mut s.fake, app.fake.Fake.new(NOW)), app.base.Begin { browser: b.browser || name == "app-offer", path, ..b.clone() })

@@ -31,6 +31,8 @@ pub enum Input {
     Drag { over: bool }
     /// Files were dropped where nothing takes them.
     Stray
+    /// The picture at this address did not come.
+    Lost { path: str }
     Call(CallTold)
     /// Whether the open conversation is scrolled to its newest message. Told when it changes.
     Newest { newest: bool }
@@ -43,7 +45,7 @@ pub enum Input {
     /// Whether `Fx.Copy` did it.
     Copied { ok: bool }
     /// Why the `Http` without an answer or the `Closed` that comes next. `detail` is what the system says.
-    Lost { why: Lost, detail: str = "" }
+    Failed { why: Lost, detail: str = "" }
     /// Only a browser says this.
     Web(Web)
     /// Whether the system shows notices of the program. Told when it changes.

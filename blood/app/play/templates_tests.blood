@@ -1,0 +1,53 @@
+/// The structure of a server as a link.
+namespace app.play
+
+test "SRV-139 SRV-140 SRV-141 the owner makes, syncs and deletes the template link in the settings, and nobody else sees the page" {
+    let s = sample()
+    let (sofa, mira) = (s.sofa, s.mira)
+    for r in mut s.fake.rooms { if r.id == s.photos { r.seen_by = .Some(model.Admits { people: [mira] }) } }
+    let path = "/s/${sofa.n}/settings/template"
+    let p = Play.start(move s.fake, app.base.Begin { path: path.clone(), ..begin_wide() })
+    assert p.says("Der Link zeigt auch die Namen dieser beschränkten Kanäle: fotos-vom-letzten-ausflug-ans-meer.")
+    p.press("Vorlagenlink erstellen")
+    assert p.says("https://chat.example/template/temp23456789") && p.says("Zuletzt abgeglichen: 23. Dezember 2026, 14:20 Uhr")
+    p.press("Link kopieren")
+    assert p.fake.done.any({ x => x is .Copy { text } && text == "https://chat.example/template/temp23456789" })
+    p.wait(3_600_000)
+    p.press("Abgleichen")
+    assert p.says("15:20 Uhr")
+    p.press("Vorlagenlink löschen")
+    assert p.says("Server, die daraus entstanden sind, bleiben.")
+    p.press("Vorlagenlink löschen")
+    assert p.fake.templates.is_empty() && p.has("Vorlagenlink erstellen")
+    let t = sample()
+    t.fake.me = .Some(t.mira)
+    let q = Play.start(move t.fake, app.base.Begin { path, ..begin_wide() })
+    assert !q.has("Vorlagenlink erstellen") && !q.has("Servervorlage")
+}
+
+test "SRV-142 SRV-002 a template link shows channels and roles and makes a server from them, also from the dialog for a new one" {
+    let s = sample()
+    let sofa = s.sofa
+    let layout = model.Layout { base: model.Flags.usual(), roles: [model.Layout.Role { name: "Team" }], rooms: [model.Layout.Room { kind: .Text, name: "werkzeug" }, model.Layout.Room { kind: .Voice, name: "Halle", seen_by: .Some([0]) }] }
+    s.fake.templates.push((model.Template { code: "temp23456789", server: sofa, made_ms: NOW, synced_ms: NOW }, model.Template.Card { code: "temp23456789", name: "Verein", layout }))
+    let p = Play.start(move s.fake, begin_wide())
+    p.press("Server hinzufügen")
+    p.type_into("Name des Servers", "Turnverein")
+    p.type_into("Vorlage (optional)", "hallo")
+    p.press("Erstellen")
+    assert p.says("Das ist kein Link zu einer Vorlage.")
+    p.type_into("Vorlage (optional)", "https://chat.example/template/TEMP23456789")
+    p.press("Erstellen")
+    assert p.address() == "/template/temp23456789"
+    for x in ["Vorlage von „Verein“", "werkzeug", "Halle", "nur für bestimmte Rollen", "Team"] { assert p.says(x) }
+    p.press("Server erstellen")
+    let made = p.fake.servers[p.fake.servers.len() - 1].clone()
+    assert made.name == "Turnverein" && p.app.s.core.server == .Some(made.id)
+    assert p.fake.rooms.any({ r => r.server == .Some(made.id) && r.name == "werkzeug" })
+}
+
+test "a template that is gone says so" {
+    let s = sample()
+    let p = Play.start(move s.fake, app.base.Begin { path: "/template/temp23456789", ..begin_wide() })
+    assert p.says("Diese Vorlage gibt es nicht")
+}

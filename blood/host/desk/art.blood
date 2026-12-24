@@ -92,7 +92,7 @@ fn Desk.stripe(d: Desk, n: view.Node, s: kit.Style, r: ui.Rect, mut v: ui.View<M
     }
 }
 
-/// A picture on the screen that the window does not have yet.
+/// A picture on the screen that the window does not have yet. Without a size it is wanted in its own.
 pub struct Need { href: str, w: f32, h: f32, cover: bool }
 
 pub fn Desk.needs(d: Desk, root: view.Node) -> Vec<Need> {
@@ -104,15 +104,22 @@ pub fn Desk.needs(d: Desk, root: view.Node) -> Vec<Need> {
 fn Desk.gather_needs(d: Desk, n: view.Node, mut out: Vec<Need>) {
     if n.kind is .Cutter && whole_size(n) is .Some((w, h)) && !d.pictures.contains(picture_key(n.href, w, h)) { out.push(Need { href: n.href.clone(), w, h, cover: false }) }
     if n.kind is .Image && n.id.to_u64() < d.flow.at.len() {
-        let r = d.flow.at[n.id.to_u64()]
+        let r = if n.spot().is_some() { ui.Rect.zero() } else { d.flow.at[n.id.to_u64()] }
         if !d.pictures.contains(picture_key(n.href, r.w, r.h)) { out.push(Need { href: n.href.clone(), w: r.w, h: r.h, cover: !(d.flow.style(n).h is .Fill) }) }
     }
     for k in n.kids { d.gather_needs(k, mut out) }
 }
 
+/// The longest side of a picture in its own size, in pixels.
+const OWN_MOST: f64 = 4096.0
+
 /// Takes the file that `n` needs.
 pub fn Desk.upload_picture(mut d: Desk, mut win: ui.Window, n: Need, file: image.Image) needs { ui.WindowHost } {
-    if fit_image(file, n.w.to_u32() * SCALE, n.h.to_u32() * SCALE, n.cover) is .Some(i) {
+    let (w, h) = if n.w > 0.0 { (n.w.to_u32() * SCALE, n.h.to_u32() * SCALE) } else {
+        let by = std.num.min<f64>(1.0, OWN_MOST / std.num.max(file.w, file.h).to_f64())
+        (std.num.max(1u32, (file.w.to_f64() * by).to_u32()), std.num.max(1u32, (file.h.to_f64() * by).to_u32()))
+    }
+    if fit_image(file, w, h, n.cover) is .Some(i) {
         d.pictures.insert(picture_key(n.href, n.w, n.h), win.upload_image(i.pixels, i.w.to_u64(), i.h.to_u64()))
     }
 }

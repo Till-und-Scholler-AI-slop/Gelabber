@@ -1,0 +1,20 @@
+/// Events that begin, move or are cancelled, for people whose app is closed.
+namespace srv.push
+
+priv fn server_name(w: srv.live.World, server: model.Id<model.Server>) -> str { if w.servers.get_view(server) is .Some(c) { c.server.name.clone() } else { "" } }
+
+/// To somebody who is going to an event. The channel of a cancelled one may be gone by now.
+priv fn planned(mut w: srv.live.World, to: model.Id<model.User>, p: model.Plan, news: model.Plan.News) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    if w.windows(to).any({ x => x.front }) || !w.has_push_room(.Other) { return }
+    let room = w.rooms.get_cloned(p.room)
+    if room is .Some(r) && !srv.notify.rule_of(to, r)?.announces(true) { return }
+    let hides = srv.notify.prefs(to)?.hide
+    let place = if room is .Some(r) { place_of(w, r) } else { server_name(w, p.server) }
+    let path = if room is .Some(r) && news is .Begins { path_of(r) } else { "/s/${p.server.n}/overview" }
+    for t in targets(w, to)? {
+        if !kinds_of(t.kinds).contains(.Server) { continue }
+        let l = model.Language.read(t.language)
+        let title = if hides { lang.plans.HIDDEN.to(l) } else { lang.plans.news(l, news, p.text.title) }
+        put(mut w, t, .Show { tag: "plan.${p.id.n}", title, body: if hides { "" } else { place.clone() }, path: path.clone() }, About { class: .Other, number: p.id.n })
+    }
+}
