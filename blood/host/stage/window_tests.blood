@@ -317,7 +317,7 @@ test "a window that gets narrower keeps its text in it" {
 }
 
 test "SRV-219 the bots stand right below the members" {
-    let t = win("bots-talk", 1280.0, 800.0)
+    let t = win("members", 1280.0, 800.0)
     let bots = ui.Rect.zero()
     for n in t.seen() { if n.role == "button" && n.label.starts_with("Bots · ") { bots = n.at } }
     assert bots.h > 0.0
