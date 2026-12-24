@@ -37,6 +37,10 @@ pub enum News {
     Kept { key: str }
     /// Applied to `Core.calls` already.
     Call(CallTold)
+    /// The window fills the screen now, or no longer.
+    Whole { on: bool }
+    /// The window is wider or narrower now.
+    Width
     /// The window came to the front or left it; `Core.front` has it already.
     Front
     Desk(DeskNews)
@@ -242,6 +246,8 @@ pub struct Core {
     passkeys: bool = false
     scans: bool = false
     screens: bool = true
+    /// The host can fill the screen.
+    fills: bool = true
     dropper: bool = false
     toasts: Vec<Toast> = []
     stored: Vec<str> = []
@@ -274,6 +280,7 @@ pub fn Core.new(b: Begin) -> Core {
         dropper: b.dropper
         bright: b.bright
         screens: b.screens
+        fills: b.fills
         may: b.may
     }
     c.shape = shape_of(b.width)
@@ -472,6 +479,7 @@ pub fn Core.input(mut c: Core, now: i64, move i: Input) {
             c.system_dark = dark
             c.system_strong = strong
             c.system_still = still
+            if width != c.width { c.news.push(.Width) }
             c.width = width
             c.shape = shape_of(c.points())
             if c.shape != was || coarse != c.coarse { c.rev += 1 }
@@ -525,6 +533,7 @@ pub fn Core.input(mut c: Core, now: i64, move i: Input) {
         .Following { endpoint, p256dh, auth } => c.news.push(.Following { endpoint, p256dh, auth })
         .Unfollowed { endpoint } => c.ask(.Notify(.Unfollow { endpoint: move endpoint }))
         .Hushed { on } => c.hushed = on
+        .Whole { on } => c.news.push(.Whole { on })
         .Visit { path } => c.visit(path)
         .Desk(n) => {
             if n is .Is(d) {

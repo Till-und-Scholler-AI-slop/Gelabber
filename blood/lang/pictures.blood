@@ -28,6 +28,9 @@ pub const NO_LIVE_HERE: lang.Text = lang.Text { de: "Live gehen geht nur am Comp
 pub const ECHOES: lang.Text = lang.Text { de: "Andere hören ihre Stimmen in deinem Live.", en: "Others hear their own voices in your Live." }
 pub const SOUND_OFF: lang.Text = lang.Text { de: "Ton ausschalten", en: "Turn the sound off" }
 pub const WITH_SOUND: lang.Text = lang.Text { de: "Mit Ton", en: "With sound" }
+pub fn silent(l: model.Language, program: str) -> str { if l is .German { "Kein Ton von „$program“" } else { "No sound from “$program”" } }
+pub const STANDING: lang.Text = lang.Text { de: "Die Videowiedergabe ist blockiert.", en: "Video playback is blocked." }
+pub const START: lang.Text = lang.Text { de: "Wiedergabe starten", en: "Start playback" }
 pub const NO_SOUND: lang.Text = lang.Text { de: "Ohne Ton", en: "Without sound" }
 pub const NOT_GIVEN: lang.Text = lang.Text { de: "Ohne Ton: nicht freigegeben", en: "Without sound: not shared" }
 pub const SOUND_ENDED: lang.Text = lang.Text { de: "Ohne Ton: der Ton ist zu Ende", en: "Without sound: the sound has ended" }

@@ -42,6 +42,16 @@ pub fn draw_airing(c: app.base.Core, mut b: view.Build<Msg>) {
     b.leave()
 }
 
+/// The way to the Live of somebody whose profile is on the screen, on whichever server they are live.
+pub fn draw_watch(c: app.base.Core, user: model.Id<model.User>, look: str, mut b: view.Build<Msg>) {
+    for x in c.calls.sitting(user) {
+        if !x.state.live { continue }
+        let .Some(room) = c.room_at(x.seat.room) else { continue }
+        if way(c, Airing { room: room.clone(), people: [user] }) is .None || user == c.me { return }
+        for p in c.present(room.id) { if p.user == user { return b.el(.Col, look) { mut b => watch_button(c, room, p, mut b) } } }
+    }
+}
+
 /// The way to somebody's Live, at the person themselves.
 fn watch_button(c: app.base.Core, room: model.Room, p: app.base.Present, mut b: view.Build<Msg>) {
     if !p.state.live || p.user == c.me { return }

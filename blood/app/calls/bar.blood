@@ -28,6 +28,7 @@ pub fn draw_bar(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
         // The state is news to a screen reader only when the call breaks or comes back, not each second.
         b.enter(view.Node { kind: .Status, look: "" , key: 41, label: if c.calls.here is .Some(h) && h.reach is .Broken { c.t(lang.calls.BROKEN) } else { "" } })
         b.leave()
+        float_back(s, c, mut b)
         if !phone { faces(c, room, mut b) }
     }
     b.el(.Row, "call-controls") { mut b =>
@@ -133,6 +134,8 @@ fn notes(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
     let .Some(h) = c.calls.here else { return }
     if h.blocked {
         note(c, lang.calls.BLOCKED, 51, mut b) { mut b => kit.button(mut b, kit.Button { label: c.t(lang.calls.START_SOUND), tone: .Main, small: true }, Msg.StartSound) }
+    } else if c.calls.pictures.standing {
+        note(c, lang.pictures.STANDING, 57, mut b) { mut b => kit.button(mut b, kit.Button { label: c.t(lang.pictures.START), tone: .Main, small: true }, Msg.StartPictures) }
     } else if h.deaf is .Some(_) {
         note(c, lang.calls.NO_SOUND, 52, mut b) { mut b => kit.button(mut b, kit.Button { label: c.t(lang.RETRY), small: true }, Msg.Again) }
     } else if h.fault is .Some(f) && h.rights.speak {

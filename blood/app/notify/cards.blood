@@ -16,7 +16,8 @@ fn card(x: Card, c: app.base.Core, mut b: view.Build<Msg>) {
     let hides = c.notice.prefs.hide
     let title = if hides { t.hidden.clone() } else { t.title.clone() }
     let stay = b.on(.Stay, Msg.Stay { on: "" })
-    b.enter(view.Node { kind: .Row, look: "card", key: x.key, on: [stay] })
+    b.enter(view.Node { kind: .Col, look: "card", key: x.key, on: [stay] })
+    b.enter(view.Node { kind: .Row, look: "card-line" })
     let open = b.on(.Press, Msg.Open(x.key))
     b.enter(view.Node { kind: .Button, look: "card-body", key: 1, label: words(c, x), on: [open] })
     if t.user is .Some(id) { kit.face(mut b, kit.Face { name: c.person(id), id: id.n, size: 40, picture: c.picture_of(id), on: .Raised }) }
@@ -31,6 +32,10 @@ fn card(x: Card, c: app.base.Core, mut b: view.Build<Msg>) {
     b.leave()
     if is_preview(c, t) { kit.button(mut b, kit.Button { label: c.t(lang.notify.PREVIEW_OFF), tone: .Bare, icon: "bell-off", words: false, small: true }, Msg.NoPreview(x.key)) }
     kit.button(mut b, kit.Button { label: c.t(lang.CLOSE), tone: .Bare, icon: "close", words: false, small: true }, Msg.ShutCard(x.key))
+    b.leave()
+    if t.button is .Some(way) {
+        b.el(.Row, "card-way") { mut b => kit.button(mut b, kit.Button { label: way.0.clone(), icon: "eye", small: true, wide: true }, Msg.Choose(x.key)) }
+    }
     b.leave()
 }
 
