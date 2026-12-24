@@ -15,7 +15,7 @@ export async function serve(program, vars = () => ({})) {
   const start = async () => {
     server = spawn(program, { env, stdio: ['ignore', 'ignore', 'inherit'] })
     for (let i = 0; i < 100; i++) try { await fetch(url); return } catch { await new Promise(ok => setTimeout(ok, 50)) }
-    throw Error('the server does not start')
+    throw Error('the server does not start within 5 seconds. Built with GELABBER_QUICK it takes 15: build it without')
   }
   const stop = () => new Promise(ok => { server.once('exit', ok); server.kill('SIGKILL') })
   await start()

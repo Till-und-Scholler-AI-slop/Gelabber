@@ -211,7 +211,8 @@ fn link<M: std.Storable>(mut b: view.Build<M>, words: str, href: str) {
     b.leave()
 }
 
-fn Door.offers_passkeys(s: Door) -> bool { s.sight is .Some(x) && x.passkeys }
+/// Most servers do. So the button is there before the server answered, and nothing moves away under a finger.
+fn Door.offers_passkeys(s: Door) -> bool { match s.sight { .Some(x) => x.passkeys, .None => true } }
 fn Door.is_old(s: Door) -> bool { s.wrong is .Some(.Account(.Old)) }
 fn resting(s: Door) -> u32 { if s.busy { view.DISABLED } else { 0 } }
 
