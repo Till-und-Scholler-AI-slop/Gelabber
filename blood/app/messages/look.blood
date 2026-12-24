@@ -50,7 +50,7 @@ pub fn looks() -> Vec<kit.Look> { [
     kit.Look { name: "message-side", is: kit.Style { w: .Px(40), align: .Center } }
     kit.Look { name: "message-late", is: kit.Style { h: .Px(22), pad: kit.Pad { t: 4 }, text: .Small, ink: .Muted, reveal: true } }
     kit.Look { name: "message-body", is: kit.Style { w: .Fill, gap: 4, align: .Start } }
-    kit.Look { name: "message-head", is: kit.Style { row: true, gap: 8, align: .Baseline } }
+    kit.Look { name: "message-head", is: kit.Style { row: true, gap: 8, align: .Center } }
     kit.Look { name: "message-time", is: kit.Style { text: .Small, ink: .Muted } }
     kit.Look { name: "message-mark", is: kit.Style { text: .Small, ink: .Muted } }
     kit.Look { name: "message-waits", is: kit.Style { gap: 4, align: .Start, ink: .Muted } }
@@ -65,6 +65,8 @@ pub fn looks() -> Vec<kit.Look> { [
     kit.Look { name: "editor", is: kit.Style { w: .Fill, gap: 8, pad: kit.sides(0, 4) } }
     kit.Look { name: "editor-text", is: kit.Style { w: .Fill, min_h: 44, max_h: 320, pad: kit.sides(12, 10), radius: .Md, bg: .Field, line: .Outline, text: .Read, ink: .Text } }
     kit.Look { name: "composer-pane", is: kit.Style { w: .Fill, pad: kit.Pad { t: 0, r: 16, b: 4, l: 16 }, gap: 4 } }
+    kit.Look { name: "composer-held", is: kit.Style { row: true, w: .Fill, min_h: 48, pad: kit.sides(16, 12), gap: 12, align: .Center, bg: .Field, radius: .Lg, ink: .Muted } }
+    kit.Look { name: "composer-why", is: kit.Style { w: .Fill, text: .Body, ink: .Muted } }
     kit.Look { name: "composer", is: kit.Style { w: .Fill, bg: .Field, line: .Outline, radius: .Lg } }
     kit.Look { name: "composer-row", is: kit.Style { row: true, w: .Fill, pad: kit.all(4), gap: 4, align: .End } }
     kit.Look { name: "formats", is: kit.Style { row: true, gap: 2, pad: kit.sides(4, 2) } }
@@ -80,7 +82,6 @@ pub fn looks() -> Vec<kit.Look> { [
     kit.Look { name: "attached-picture", is: kit.Style { radius: .Sm } }
 
     kit.Look { name: "composer-count", is: kit.Style { pad: kit.Pad { r: 12, b: 6, l: 12 }, text: .Small, ink: .Muted } }
-    kit.Look { name: "composer-shut", is: kit.Style { w: .Fill, pad: kit.sides(12, 12), radius: .Lg, bg: .Field, text: .Body, ink: .Muted } }
     kit.Look { name: "answer-bar", is: kit.Style { row: true, w: .Fill, h: .Px(40), pad: kit.sides(12, 0), gap: 8, align: .Center, ink: .Muted } }
     kit.Look { name: "answer-to", is: kit.Style { w: .Fill, text: .Label, cut: true } }
     kit.Look { name: "answer-call", is: kit.Style { row: true, h: .Px(32), gap: 8, align: .Center, text: .Small, ink: .Muted } }

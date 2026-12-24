@@ -82,6 +82,7 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
         .CopyText(id) => { if message(c, id) is .Some(m) { c.to_clipboard(mark.with_names(mark.mask_spoilers(m.text), c)) } }
         .CopyLink(id) => { if c.room is .Some(r) { c.to_clipboard("${c.public}${c.room_path(r, .Some(id))}") } }
         .KeepUnread(id) => c.keep_unread(id)
+        .Report { id, flag } => c.report(.Message(id), flag)
         .Edit(id) => edit(mut s, id, mut c)
         .EditLast => {
             if draft_of(s, c).is_empty() && last_own(c, { m => c.may(m.room, .Edit { yours: true, fixed: m.is_fixed() }) }) is .Some(m) { edit(mut s, m.id, mut c) }

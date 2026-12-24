@@ -15,6 +15,9 @@ Package {
         Dep { name: "srv.operator", caps: [.Clock, .Fs, .Stdio] }
         Dep { name: "srv.looks", caps: [.Clock, .Fs, .Stdio] }
         Dep { name: "srv.messages", caps: [.Clock, .Fs, .Stdio] }
+        Dep { name: "srv.moderation", caps: [.Clock, .Fs, .Stdio] }
+        Dep { name: "srv.reports", caps: [.Clock, .Fs, .Stdio] }
+        Dep { name: "srv.roles", caps: [.Clock, .Fs, .Stdio] }
         Dep { name: "srv.notify", caps: [.Clock, .Fs, .Stdio] }
         Dep { name: "srv.search", caps: [.Clock, .Fs, .Stdio] }
         Dep { name: "srv.servers", caps: [.Clock, .Fs, .Stdio] }

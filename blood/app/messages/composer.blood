@@ -8,10 +8,6 @@ fn composer(s: State, c: app.base.Core, room: model.Room, mut b: view.Build<Msg>
     let failed: u64 = 0
     for o in s.outgoing { if o.room == room.id && o.failed.is_some() { failed += 1 } }
     if failed > 0 { kit.button(mut b, kit.Button { label: lang.messages.unsent(c.language, failed), icon: "warning", tone: .Bare, small: true, key: 5 }, Msg.ToFailed) }
-    if c.why_not(room.id, .Write(rights.Letter {})) is .Some(r) {
-        b.words(.Para, "composer-shut", c.why(r))
-        return
-    }
     let d = draft_of(s, c)
     let label = lang.messages.write_to(c.language, room.name)
     let go = ready(d)

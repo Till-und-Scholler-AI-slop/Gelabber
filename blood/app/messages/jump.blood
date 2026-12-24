@@ -32,7 +32,7 @@ fn go(mut s: State, room: model.Id<model.Room>, to: model.Id<model.Message>, mut
     if !(c.shape is .Wide) { c.close_side() }
     s.goal = .Some(to)
     arrive(mut s, room, mut c)
-    if s.goal is .None || s.loading.contains((room, .Newest)) && c.histories.get_view(room) is .Some(h) && !h.fresh { return }
+    if s.goal is .None { return }
     s.loading.push((room, .Newest))
     c.ask(.Message(.Read { room, part: .Around(to) }))
 }

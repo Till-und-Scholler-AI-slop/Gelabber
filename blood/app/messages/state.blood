@@ -158,6 +158,8 @@ pub enum Msg {
     CopyLink(model.Id<model.Message>)
     /// It and all after it are new again.
     KeepUnread(model.Id<model.Message>)
+    /// To the operator, or with `flag` to the moderators.
+    Report { id: model.Id<model.Message>, flag: bool }
     Edit(model.Id<model.Message>)
     EditText { id: model.Id<model.Message>, text: str }
     EditFile(model.Id<model.Message>, model.Id<model.File>)
