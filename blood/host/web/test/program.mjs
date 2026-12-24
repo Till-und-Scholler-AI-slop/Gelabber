@@ -14,7 +14,8 @@ export async function serve(program, vars = () => ({})) {
   process.on('exit', () => { server?.kill('SIGKILL'); rmSync(folder, { recursive: true, force: true }) })
   const start = async () => {
     server = spawn(program, { env, stdio: ['ignore', 'ignore', 'inherit'] })
-    for (let i = 0; i < 100; i++) try { await fetch(url); return } catch { await new Promise(ok => setTimeout(ok, 50)) }
+    // It packs the web client first, and that of a quick build takes five seconds on a busy computer.
+    for (let i = 0; i < 400 && server.exitCode === null; i++) try { await fetch(url); return } catch { await new Promise(ok => setTimeout(ok, 50)) }
     throw Error('the server does not start')
   }
   const stop = () => new Promise(ok => { server.once('exit', ok); server.kill('SIGKILL') })
