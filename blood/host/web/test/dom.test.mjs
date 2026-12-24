@@ -146,7 +146,7 @@ everywhere(it => {
     await page.keyboard.press('ArrowUp')
     assert.ok((await focused(page)).includes('Mira Lang'))
     await page.keyboard.press('Enter')
-    assert.deepEqual(await page.getByRole('menuitem').allInnerTexts(), ['Text kopieren', 'Ab hier als ungelesen markieren'])
+    assert.deepEqual(await page.getByRole('menuitem').allInnerTexts(), ['Text kopieren', 'Ab hier als ungelesen markieren', 'An Moderation melden …', 'Melden …'])
   })
 
   it('a file is attached by choosing, pasting and dropping', {}, async page => {
