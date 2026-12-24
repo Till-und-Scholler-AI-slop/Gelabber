@@ -53,7 +53,7 @@ test "VOX-162 a call that never came about says who is to blame, and leads to th
         p.press("Wohnzimmer")
         p.press("Beitreten")
         p.tell(.Call(.Ended { why: .Lost }))
-        assert p.says(if browser { "Der Server für Anrufe antwortet nicht." } else { "ob UDP erlaubt ist" })
+        assert p.says("Der Server für Anrufe antwortet nicht.")
         assert p.has("Erneut beitreten")
         p.press("Anrufdiagnose")
         assert p.says("Der Anruf ist vorbei")
