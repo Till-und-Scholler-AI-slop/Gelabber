@@ -1,0 +1,47 @@
+#!/usr/bin/env python3
+"""blood for everybody who sourced tools/env.sh : at most GELABBER_TURNS (3) commands that compile run at a time on this computer.
+
+One of them takes 2 to 8 GB of memory and all the cores it gets. Ten at once filled the memory and the disk with swap, and every one
+of them took many times as long. The landing does not wait, and a command inside of one that has its turn does not either."""
+import fcntl, os, sys, time
+
+HEAVY = {"check", "test", "build", "bench", "lint", "profile"}
+WITH_VALUE = {"--db", "--store-branch", "--color", "--format", "--self-profile-trace"}
+
+def real():
+    # Another worktree's copy of this script may stand in PATH too. Two that start each other would never end.
+    for d in os.environ.get("PATH", "").split(os.pathsep):
+        p = os.path.join(d, "blood")
+        if d and os.access(p, os.X_OK) and not os.path.realpath(d).endswith("/tools/bin"): return p
+    sys.exit("blood is not installed")
+
+def verb(args):
+    skip = False
+    for a in args:
+        if skip: skip = False
+        elif a in WITH_VALUE: skip = True
+        elif not a.startswith("-"): return a
+    return ""
+
+args, program = sys.argv[1:], real()
+if verb(args) in HEAVY and not {"-h", "--help", "--list"} & set(args) and not os.environ.get("GELABBER_LANDING") and not os.environ.get("GELABBER_TURN"):
+    folder = os.path.expanduser("~/.cache/gelabber-turns"); os.makedirs(folder, exist_ok=True)
+    slots = [os.open(f"{folder}/{i}", os.O_CREAT | os.O_RDWR, 0o600) for i in range(int(os.environ.get("GELABBER_TURNS", "3")))]
+    def free():
+        for s in slots:
+            try: fcntl.flock(s, fcntl.LOCK_EX | fcntl.LOCK_NB); return s
+            except BlockingIOError: pass
+    # Whoever came first is the only one who looks for a free slot; the others stand behind.
+    line = os.open(f"{folder}/line", os.O_CREAT | os.O_RDWR, 0o600)
+    try: fcntl.flock(line, fcntl.LOCK_EX | fcntl.LOCK_NB); mine = free()
+    except BlockingIOError: mine = None
+    if mine is None:
+        print(f"blood: waiting for a turn, {len(slots)} others compile", file=sys.stderr, flush=True)
+        since = time.monotonic(); fcntl.flock(line, fcntl.LOCK_EX)
+        while (mine := free()) is None: time.sleep(0.5)
+        print(f"blood: its turn after {time.monotonic() - since:.0f} s", file=sys.stderr, flush=True)
+    os.close(line)
+    # The turn lasts as long as this process, which becomes `blood`. What it starts and leaves behind must not hold it.
+    os.set_inheritable(mine, True)
+    os.environ["GELABBER_TURN"] = "1"
+os.execv(program, [program, *args])
