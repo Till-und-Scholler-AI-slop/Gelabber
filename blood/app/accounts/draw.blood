@@ -45,6 +45,7 @@ fn account_menu(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
     kit.menu(mut b, c.t(lang.accounts.MINE), Msg.Shut) { mut b =>
         kit.menu_item(mut b, "search", c.t(lang.shell.FINDER), false, Msg.Find)
         kit.menu_item(mut b, "person", c.t(lang.people.PROFILE), false, Msg.Visit(.Settings { of: .You, section: "profile" }))
+        kit.menu_row(mut b, kit.Item { icon: "clock", label: with_count(c.t(lang.later.WAITING), c.later.scheduled.len().to_i64()) }, Msg.Waiting)
         kit.menu_item(mut b, "settings", c.t(lang.settings.TITLE), false, Msg.Settings)
         if c.contact.feedback is .Some(_) {
             kit.menu_row(mut b, kit.Item { icon: "chat", label: with_count(c.t(lang.contact.FEEDBACK), c.contact.feedback ?? 0) }, Msg.Visit(.Settings { of: .You, section: "feedback" }))

@@ -1,0 +1,70 @@
+/// What somebody chose while using the app, and finds again at the next start on this device.
+namespace app.play
+
+test "APP-292 choices made while using the app are there again at the next start, without a page in the settings" {
+    let s = sample()
+    s.miss()
+    let h = s.open_forums()
+    let (mira, rafi, sofa, general) = (s.mira, s.rafi, s.sofa, s.general)
+    s.fake.sit(mira, s.lounge, model.Call.State { live: true })
+    let begin = app.base.Begin { browser: true, ..begin_wide() }
+    let p = joined(move s, begin)
+    // How loud one person and her Live are, and that she is silent for us.
+    p.press("Mira Lang: Lautstärke und mehr")
+    slide(mut p, "Lautstärke", "150")
+    slide(mut p, "Lautstärke des Lives", "180")
+    p.press("Für mich stummschalten")
+    p.press_away()
+    // The chat beside the call and its width.
+    p.press("Chat öffnen")
+    p.at(p.control("Breite des Chats"), .Input, "500")
+    let wide = p.app.s.core.side_width()
+    // The sound of the own Live, which a browser begins without.
+    p.press("Live gehen")
+    assert !last_look(p).live_sound.is_some()
+    p.press("Dein Live")
+    p.press("Ton mitsenden")
+    p.press("Zuschauen: $HERS")
+    // Corner and size of the Live on other pages.
+    p.press("allgemein")
+    p.press("Position, Größe und Ton")
+    p.press("Oben links")
+    p.press("Groß")
+    p.press_away()
+    p.press("Übersicht")
+    p.press("Willkommen")
+    assert !p.says("Schön, dass du da bist.")
+    p.tell(.Went { path: "/s/${sofa.n}/c/${h.forum.n}" })
+    p.press("Letzte Aktivität")
+    p.press("Neueste")
+    p.tell(.Went { path: "/s/${sofa.n}/c/${general.n}" })
+    p.press("Nachrichten suchen")
+    find(mut p, "see")
+    p.press("Server")
+    p.tell(.Went { path: "/settings/chat" })
+    p.press("👍🏽 Mittel")
+    p.tell(.Went { path: "/s/${sofa.n}/c/${general.n}" })
+    p.key_on("Ich bin dabei", "+")
+    p.type_into("Emoji suchen", "party")
+    p.press("Konfettibombe")
+    let next = sample()
+    next.miss()
+    let again_hall = next.open_forums()
+    next.fake.sit(mira, next.lounge, model.Call.State { live: true })
+    let q = Play.start(std.mem.replace(mut next.fake, app.fake.Fake.new(NOW)), app.base.Begin { saved: p.app.s.core.saved.clone(), path: "/s/${sofa.n}/overview", ..begin })
+    let c: view app.base.Core = q.app.s.core
+    let set = c.calls.setup.clone()
+    assert set.voices == [app.base.CallVolume { user: mira, percent: 250, off: true }] && set.lives == [app.base.CallVolume { user: mira, percent: 180 }]
+    let look = c.calls.pictures.look
+    assert look.live_sound == .Some(true) && look.float_corner is .TopLeft && look.float_large
+    assert c.kept("tone.${rafi.n}") == .Some("3") && c.kept("search.where") == .Some("server")
+    assert !q.says("Schön, dass du da bist.")
+    q.tell(.Went { path: "/s/${sofa.n}/c/${again_hall.forum.n}" })
+    assert q.has("Neueste") && !q.has("Letzte Aktivität")
+    q.tell(.Went { path: "/s/${sofa.n}/c/${general.n}" })
+    q.key_on("Ich bin dabei", "+")
+    assert shelf(q, OFTEN) == ["🎉"]
+    q.press_away()
+    q.tell(.Went { path: "/s/${sofa.n}/c/${next.lounge.n}" })
+    assert q.app.s.core.side == .Some(app.base.Side.Chat) && q.app.s.core.side_width() == wide
+}

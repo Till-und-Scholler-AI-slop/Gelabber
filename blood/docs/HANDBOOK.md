@@ -371,7 +371,8 @@ the scenes `parts`, `parts-menu`, `parts-select`, `parts-ask` and `parts-card`.
 - **Sliders** tell `Input` at every step and `Settle` when the hand lets go. Send the server only the second.
 - **Dragging:** the row that moves gets `more: [.Drag { name: "room:12" }]`, what takes it `more: [.Takes { kinds: "room" }]`
   and `.Drop`; `view.Dropped.of(text)` reads what landed where. Give the same row `.Nudge` for the keyboard.
-- **Other gestures** are events too: `.Hold` and `.Free` (as long as pressed), `.SwipeLeft`, `.SwipeRight`, `.Twice`.
+- **Other gestures** are events too: `.Hold` and `.Free` (as long as pressed), `.SwipeLeft`, `.SwipeRight`, `.Twice`,
+  and `.SwipeEdge` for a page that a finger moves from the left edge of a phone.
 - **After a change:** `c.focus("name")` puts the focus on the node with `more: [.Mark { name: "name" }]`, `c.sight` scrolls it
   to the top, `c.reveal(list, row)` brings a row of a feed into the middle, `c.announce(text)` tells a screen reader.
 - **Shortcuts:** `pub fn shortcuts(s, c) -> Vec<app.base.Short<Msg>>` in your subject and a line in `app/shell/subjects.blood`.
