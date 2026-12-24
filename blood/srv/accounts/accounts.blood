@@ -159,6 +159,11 @@ pub fn bar(mut w: srv.live.World, user: model.Id<model.User>, why: str, until_ms
     end_all(mut w, user, .None, .Disabled)?
 }
 
+/// Everybody whose account is shut now.
+pub fn barred(now: i64) -> Vec<model.Id<model.User>> needs { sql.Db } fails { sql.Error } {
+    store.ids<model.User>(sql"SELECT user AS id FROM accounts WHERE barred = 1 AND (barred_until_ms IS NULL OR barred_until_ms > $now)")?
+}
+
 pub fn unbar(user: model.Id<model.User>) needs { sql.Db } fails { sql.Error } {
     let _ = sql"UPDATE accounts SET unused_gone_ms = 0, barred = 0, barred_why = '', barred_until_ms = NULL WHERE user = $user".exec()?
 }

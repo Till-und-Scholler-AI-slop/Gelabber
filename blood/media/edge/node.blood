@@ -172,6 +172,15 @@ pub fn Node.connections(n: Node) -> u64 { n.links.len() + n.ws.len() }
 
 // ---- UDP in ----
 
+/// Whether two addresses belong to one household. Each has a whole /64 of IPv6.
+priv fn is_one_network(a: std.sys.IpAddr, b: std.sys.IpAddr) -> bool {
+    let .V6(x) = a else { return a == b }
+    let .V6(y) = b else { return false }
+    let (first, second) = (x.octets(), y.octets())
+    for i in 0..8u64 { if first[i] != second[i] { return false } }
+    true
+}
+
 /// Whether another connection from `from` may begin. Those without a seat are limited.
 priv fn Node.has_room(n: Node, from: std.sys.SocketAddr) -> bool {
     let pending: u64 = 0
@@ -179,7 +188,7 @@ priv fn Node.has_room(n: Node, from: std.sys.SocketAddr) -> bool {
     for i in 0..n.links.len() {
         if n.rooms.at(sfu.Line { id: n.links[i].id }).is_some() { continue }
         pending += 1
-        if n.links[i].remote.ip() == from.ip() { same += 1 }
+        if is_one_network(n.links[i].remote.ip(), from.ip()) { same += 1 }
     }
     pending < n.limits.unseated && same < n.limits.unseated_each
 }
@@ -273,6 +282,8 @@ priv fn Node.on_small(mut n: Node, from: sfu.Line, object: [u8], now_ns: u64) ne
     let .Some(h) = media.wire.Header.read(object) else { return }
     match h.kind {
         .Sound => {
+            // Over a stream or a WebSocket it could be of any size, and each one goes to everybody.
+            if object.len() > media.wire.DATAGRAM_MOST { return }
             n.stats.sounds_in += 1
             n.to.clear()
             n.rooms.sound(from, h, now_ns, mut n.to, mut n.todo)
@@ -458,7 +469,7 @@ pub fn Node.on_time(mut n: Node, now_ns: u64) needs { quic.Native } {
     }
     let over: Vec<u64> = []
     n.ws.for_each() { id, w => if w.ends is .Some(at) && now_ns >= at { over.push(id) } }
-    for id in over { let _ = n.ws.modify(id) { mut w => w.link.close() } }
+    for id in over { let _ = n.ws.modify(id) { mut w => w.link.give_up() } }
 }
 
 priv fn Node.drop_link(mut n: Node, slot: u64, now_ns: u64) needs { quic.Native } {
@@ -560,6 +571,14 @@ pub fn Node.ws_received(mut n: Node, id: u64, data: [u8], now_ns: u64) needs { q
     let .Some(w) = n.ws.remove(id) else { return }
     let opened = false
     let objects = w.link.receive(data, mut opened)
+    // Nothing else ends a client that never asks for a WebSocket, or that does not read its last words.
+    if w.link.is_closed() {
+        w.ends = .Some(std.num.min(w.ends ?? std.u64.MAX, now_ns + LAST_WORDS))
+    } else if opened {
+        w.ends = .None
+    } else if w.link.phase is .Upgrade && w.ends is .None {
+        w.ends = .Some(now_ns + n.limits.rooms.hello_within)
+    }
     n.ws.insert(id, move w)
     let line = sfu.Line { id }
     if opened { n.rooms.opened(line, now_ns) }
