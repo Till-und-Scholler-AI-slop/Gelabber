@@ -7,7 +7,8 @@ Package {
     deps: [
         Dep { name: "model", caps: [.Clock] }
         Dep { name: "store", caps: [.Clock, .Fs, .Stdio] }
-        Dep { name: "jobs", caps: [.Clock] }
+        Dep { name: "push", caps: [.Fs] }
+        Dep { name: "jobs", caps: [.Clock, .Fs] }
         Dep { name: "outside", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
         Dep { name: "srv.live", caps: [.Clock, .Fs, .Stdio] }
         Dep { name: "srv.app", caps: [.Clock, .Fs, .Stdio] }

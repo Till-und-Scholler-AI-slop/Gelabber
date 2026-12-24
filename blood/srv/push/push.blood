@@ -1,0 +1,327 @@
+/// Tells people of new things while the app is closed. `next` works off what `srv.live` noted, one thing
+/// at a time, after the command that caused it is done.
+namespace srv.push
+
+/// How long a push service holds a push for a phone that is off.
+priv const KEEP_S: i64 = 3600
+/// So long a push is known, so that it can be taken back.
+priv const RECEIPTS_KEPT_MS: i64 = 604_800_000
+/// A device whose pushes fail for this long is forgotten.
+priv const SILENT_MS: i64 = 2_592_000_000
+/// More members than this are not paged by @everyone, nor by the level that the server chose for them.
+pub const CROWD: u64 = 500
+priv const EVERYONE: srv.live.Rate = srv.live.Rate { most: 5, per_ms: 600_000 }
+/// A lively channel is one buzz, not one for each line.
+priv const ORDINARY: srv.live.Rate = srv.live.Rate { most: 1, per_ms: 30_000 }
+priv const TEXT_MOST: u64 = 180
+/// So long before a sign-in ends for want of use, its device says so.
+priv const LAST_CALL_MS: i64 = 172_800_000
+priv const LAST_CALL_EVERY_MS: i64 = 900_000
+
+pub fn tables() -> store.Tables {
+    store.Tables {
+        subject: "push"
+        steps: [
+            """
+            CREATE TABLE push_devices(
+                id INTEGER PRIMARY KEY, user INTEGER NOT NULL REFERENCES people(id) ON DELETE CASCADE, sign_in INTEGER NOT NULL REFERENCES sign_ins(id) ON DELETE CASCADE,
+                endpoint TEXT NOT NULL UNIQUE, p256dh TEXT NOT NULL, auth TEXT NOT NULL, kinds TEXT NOT NULL, language TEXT NOT NULL,
+                made_ms INTEGER NOT NULL, ok_ms INTEGER NOT NULL, warned_ms INTEGER NOT NULL DEFAULT 0
+            );
+            CREATE INDEX push_devices_user ON push_devices(user);
+            CREATE INDEX push_devices_sign_in ON push_devices(sign_in);
+            CREATE TABLE push_receipts(
+                user INTEGER NOT NULL REFERENCES people(id) ON DELETE CASCADE, room INTEGER NOT NULL, message INTEGER NOT NULL, device INTEGER NOT NULL REFERENCES push_devices(id) ON DELETE CASCADE, made_ms INTEGER NOT NULL,
+                PRIMARY KEY(user, room, message, device)
+            ) WITHOUT ROWID;
+            CREATE INDEX push_receipts_message ON push_receipts(message);
+            CREATE INDEX push_receipts_device ON push_receipts(device);
+            CREATE INDEX push_receipts_made ON push_receipts(made_ms);
+            CREATE TABLE push_key(id INTEGER PRIMARY KEY, public TEXT NOT NULL);
+            """
+        ]
+    }
+}
+
+/// Once at the start. A browser is bound to the key it subscribed with, so with another key all begin anew.
+pub fn load(mut w: srv.live.World) needs { sql.Db } fails { sql.Error } {
+    let public = match w.settings.push { .Some(p) => p.public.clone(), .None => "" }
+    if public.is_empty() { return }
+    let before = sql"SELECT public FROM push_key WHERE id = 1".scalar_opt<str>()? ?? ""
+    if before != public {
+        for id in store.ids<srv.live.PushDevice>(sql"SELECT id FROM push_devices")? { drop(id)? }
+        let _ = sql"INSERT INTO push_key(id, public) VALUES(1, $public) ON CONFLICT(id) DO UPDATE SET public = excluded.public".exec()?
+    }
+    for user in store.ids<model.User>(sql"SELECT DISTINCT user AS id FROM push_devices")? { let _ = w.pushes.users.insert(user) }
+}
+
+/// The key that browsers subscribe with, or empty when this server sends none.
+pub fn key(w: srv.live.World) -> str { match w.settings.push { .Some(p) => p.public.clone(), .None => "" } }
+
+priv fn drop(id: model.Id<srv.live.PushDevice>) needs { sql.Db } fails { sql.Error } { let _ = sql"DELETE FROM push_devices WHERE id = $id".exec()? }
+
+@derive(sql.Row)
+priv struct Kept { id: model.Id<srv.live.PushDevice>, user: model.Id<model.User>, p256dh: str, auth: str, kinds: str }
+
+/// Signs up this browser, or changes what it wants to hear of.
+pub fn follow(mut w: srv.live.World, who: srv.live.Actor, d: model.Notify.Device) needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    let .Some(p) = w.settings.push else { fail .Missing }
+    let hosts = p.hosts.clone()
+    if d.endpoint.len() > model.PUSH_ENDPOINT_MOST || push.origin(d.endpoint, hosts) is .None { fail .Bad { field: .Text, why: .Wrong } }
+    if push.Receiver.read(d.p256dh, d.auth) is .None { fail .Bad { field: .Code, why: .Wrong } }
+    let now = srv.live.now_ms()
+    let had = sql"SELECT id, user, p256dh, auth, kinds FROM push_devices WHERE endpoint = ${d.endpoint}".query_opt<Kept>()?
+    let kinds = model.NOTIFY_KINDS.to_vec()
+    if had is .Some(h) {
+        // Whoever knows only the address cannot take a browser over.
+        if h.user != who.user && (h.p256dh != d.p256dh || h.auth != d.auth) { fail .Missing }
+        if h.user == who.user { kinds = kinds_of(h.kinds) }
+        drop(h.id)?
+    }
+    if d.kinds is .Some(k) { kinds = k.clone() }
+    let id: model.Id<srv.live.PushDevice> = w.new_id()
+    let _ = sql"INSERT INTO push_devices(id, user, sign_in, endpoint, p256dh, auth, kinds, language, made_ms, ok_ms) VALUES($id, ${who.user}, ${who.sign_in}, ${d.endpoint}, ${d.p256dh}, ${d.auth}, ${std.json.encode(kinds)}, ${d.language.code()}, $now, $now)".exec()?
+    let all = store.ids<srv.live.PushDevice>(sql"SELECT id FROM push_devices WHERE user = ${who.user} ORDER BY id DESC")?
+    for i in 0..all.len() { if i.to_i64() >= model.PUSH_DEVICES_MOST { drop(all[i])? } }
+    let _ = w.pushes.users.insert(who.user)
+}
+
+pub fn unfollow(who: srv.live.Actor, endpoint: str) needs { sql.Db } fails { sql.Error } {
+    for id in store.ids<srv.live.PushDevice>(sql"SELECT id FROM push_devices WHERE endpoint = $endpoint AND user = ${who.user}")? { drop(id)? }
+}
+
+priv fn kinds_of(text: str) -> Vec<model.Notify.Kind> { (try std.json.decode<Vec<model.Notify.Kind>>(text)).ok() ?? [] }
+
+@derive(sql.Row)
+priv struct Target { id: model.Id<srv.live.PushDevice>, user: model.Id<model.User>, endpoint: str, p256dh: str, auth: str, kinds: str, language: str, seen_ms: i64, made_ms: i64 }
+
+/// The devices of a person whose sign-in still holds.
+priv fn targets(w: srv.live.World, user: model.Id<model.User>) -> Vec<Target> needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let oldest = srv.live.now_ms() - w.settings.idle_ms
+    sql"SELECT d.id, d.user, d.endpoint, d.p256dh, d.auth, d.kinds, d.language, s.seen_ms, s.made_ms FROM push_devices d JOIN sign_ins s ON s.id = d.sign_in WHERE d.user = $user AND s.ended_ms IS NULL AND s.seen_ms > $oldest".query_as<Target>()?
+}
+
+/// What a push is about, beside what it says.
+priv struct About { class: srv.live.PushClass, number: i64, keep_s: i64 = KEEP_S, topic: str = "", warns: bool = false }
+
+priv fn put(mut w: srv.live.World, t: Target, what: model.Notify.Push, a: About) needs { std.sys.Clock } {
+    let .Some(p) = w.settings.push else { return }
+    let parcel = push.Parcel {
+        endpoint: t.endpoint.clone(), p256dh: t.p256dh.clone(), auth: t.auth.clone(), private: p.private.clone(), contact: p.contact.clone()
+        payload: std.json.encode(what), keep_s: a.keep_s, urgent: a.class is .Direct | .Called, topic: a.topic.clone(), now_ms: srv.live.now_ms()
+    }
+    w.pushes.out.push(srv.live.Pushed { device: t.id, class: a.class, about: a.number, warns: a.warns, parcel })
+}
+
+/// The same name as the app gives its own notices of this conversation, so that one replaces the other.
+priv fn tag_of(room: model.Id<model.Room>) -> str { "room.${room.n}" }
+
+/// Apple counts a push that shows nothing against the app, so nothing is taken back there.
+priv fn is_apple(endpoint: str) -> bool { push.origin(endpoint, ["push.apple.com"]) is .Some(_) }
+
+/// Works off one thing. False when there is none.
+pub fn next(mut w: srv.live.World) -> bool needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let .Some(news) = w.pushes.news.try_remove(0) else { return false }
+    match move news {
+        .Said(m) => said(mut w, m)?
+        .Gone { room, message } => gone(mut w, room, message)?
+        .Read { user, room, upto } => read(mut w, user, room, upto)?
+        .Reacted { to, room, message, emoji, by, others } => reacted(mut w, to, room, message, emoji, by, others)?
+        .Official { to, text, id } => official(mut w, to, text, id.n)?
+    }
+    true
+}
+
+priv fn said(mut w: srv.live.World, m: model.Message) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let .Some(room) = w.rooms.get_cloned(m.room) else { return }
+    let crowded = false
+    if room.server is .Some(s) && w.servers.get_view(s) is .Some(c) { crowded = c.members.len() > CROWD }
+    let calls = m.calls.clone() ?? model.Message.Calls {}
+    let everyone = calls.everyone || !calls.here.is_empty()
+    let quiet = everyone && (crowded || w.is_limited("push-everyone", "${(room.server ?? model.Id<model.Server> { n: 0 }).n}", EVERYONE))
+    let ordinary: Option<bool> = .None
+    for user in w.pushes.users.items_view().to_vec() {
+        if user == m.author || !srv.live.reads(w, user, m.room, m.made_ms) { continue }
+        let windows = w.windows(user)
+        if windows.any({ x => x.front && x.room == .Some(m.room) }) { continue }
+        let rule = srv.notify.rule_of(user, room)?
+        let called = rule.direct || notice.calls_them(calls, user, w.roles_of(user, room.server), quiet || rule.no_everyone)
+        if !rule.announces(called) { continue }
+        if !called {
+            if windows.any({ x => x.front }) || crowded && !srv.notify.chose_all(user, room)? { continue }
+            if ordinary is .None { ordinary = .Some(!w.is_limited("push-ordinary", "${m.room.n}", ORDINARY)) }
+            if ordinary == .Some(false) { continue }
+        }
+        let class: srv.live.PushClass = if rule.direct { .Direct } else if called { .Called } else { .Ordinary }
+        if !w.has_push_room(class) && !w.pushes.out.any({ x => x.class == class && x.about == m.id.n }) { continue }
+        let hides = srv.notify.prefs(user)?.hide
+        for t in targets(w, user)? {
+            if !kinds_of(t.kinds).contains(if rule.direct { .Direct } else { .Server }) { continue }
+            put(mut w, t, message_push(w, t, m, room, called, hides), About { class, number: m.id.n })
+            let _ = sql"INSERT INTO push_receipts(user, room, message, device, made_ms) VALUES($user, ${m.room}, ${m.id}, ${t.id}, ${srv.live.now_ms()}) ON CONFLICT DO NOTHING".exec()?
+        }
+    }
+}
+
+priv fn message_push(w: srv.live.World, t: Target, m: model.Message, room: model.Room, called: bool, hides: bool) -> model.Notify.Push {
+    let l = model.Language.read(t.language)
+    let name = name_in(w, m.author, room.server)
+    let place = place_of(w, room)
+    let title = if hides { lang.notify.new_from(l, name) } else if place.is_empty() { name.clone() } else { "${if called { lang.notify.mentioned(l, name) } else { name.clone() }} · $place" }
+    let text = plain(w, m.text, room.server, t.user, l)
+    if text.is_empty() {
+        let names: Vec<str> = []
+        for f in m.files { names.push(f.name.clone()) }
+        text = std.text.join(names, ", ")
+    }
+    .Show {
+        tag: tag_of(m.room), title, body: if hides { "" } else { short(text) }, path: "${path_of(room)}?m=${m.id.n}"
+        picture: if w.people.get_view(m.author) is .Some(p) && p.picture is .Some(f) && !hides { "/api/files/${f.n}" } else { "" }
+        message: m.id.n, room: m.room.n, many: lang.notify.MANY.to(l), read: lang.notify.MARK_READ.to(l)
+    }
+}
+
+priv fn short(text: str) -> str { if text.len() <= TEXT_MOST { text.clone() } else { "${text[0..text.floor_char_boundary(TEXT_MOST - 3)]}…" } }
+
+priv fn path_of(room: model.Room) -> str { match room.server { .Some(s) => "/s/${s.n}/c/${room.id.n}", .None => "/d/${room.id.n}" } }
+
+/// `#pläne · Sofa`, or the name of a group. Nothing for a conversation of two.
+priv fn place_of(w: srv.live.World, room: model.Room) -> str {
+    if room.server is .Some(s) { return "#${room.name} · ${if w.servers.get_view(s) is .Some(c) { c.server.name.clone() } else { "" }}" }
+    room.name.clone()
+}
+
+priv fn name_in(w: srv.live.World, user: model.Id<model.User>, server: Option<model.Id<model.Server>>) -> str {
+    if server is .Some(s) && w.servers.get_view(s) is .Some(c) && c.members.get_view(user) is .Some(seat) && seat.member.name is .Some(own) { return own.clone() }
+    if w.people.get_view(user) is .Some(p) { p.name.clone() } else { "" }
+}
+
+/// What the names in a text stand for, gathered before the text is made plain.
+priv struct Known { names: Map<i64, str>, somebody: str }
+
+impl mark.Names for Known {
+    fn person(n: Self, id: model.Id<model.User>) -> str { "@${n.names.lookup(id.n) ?? n.somebody.clone()}" }
+    fn role(n: Self, id: model.Id<model.Role>) -> str { "@${n.names.lookup(id.n) ?? "?"}" }
+    fn room(n: Self, id: model.Id<model.Room>) -> str { "#${n.names.lookup(id.n) ?? "?"}" }
+    // The server does not know what time it is where the reader is.
+    fn time(_n: Self, _at_s: i64, _style: mark.TimeStyle) -> str { "…" }
+    fn emoji(_n: Self, _id: i64, name: str) -> str { ":$name:" }
+}
+
+priv fn plain(w: srv.live.World, text: str, server: Option<model.Id<model.Server>>, to: model.Id<model.User>, l: model.Language) -> str {
+    let k = Known { names: Map.new(), somebody: lang.SOMEBODY.to(l).clone() }
+    if text.contains("<") {
+        for x in mark.parse(text).nodes {
+            match x.kind {
+                .Person(n) => k.names.insert(n, name_in(w, model.Id<model.User> { n }, server))
+                .Role(n) => if server is .Some(s) && w.servers.get_view(s) is .Some(c) { for role in c.board.roles { if role.id.n == n { k.names.insert(n, role.name.clone()) } } }
+                // The reader may not see every channel, and its name would tell them of it.
+                .Room(n) => if w.rooms.get_view(model.Id<model.Room> { n }) is .Some(r) && srv.live.sees(w, to, r.id) { k.names.insert(n, r.name.clone()) }
+                _ => {}
+            }
+        }
+    }
+    mark.plain_text(text, k)
+}
+
+/// Who got a push of this message hears that it is gone.
+priv fn gone(mut w: srv.live.World, room: model.Id<model.Room>, message: model.Id<model.Message>) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let users = store.ids<model.User>(sql"SELECT DISTINCT user AS id FROM push_receipts WHERE message = $message")?
+    for user in users {
+        let had = store.ids<srv.live.PushDevice>(sql"SELECT device AS id FROM push_receipts WHERE user = $user AND room = $room AND message = $message")?
+        for t in targets(w, user)? {
+            if !had.contains(t.id) || is_apple(t.endpoint) { continue }
+            put(mut w, t, .Gone { tag: tag_of(room), message: message.n, title: lang.notify.DELETED.to(model.Language.read(t.language)) }, About { class: .Other, number: message.n })
+        }
+        for device in had { let _ = sql"DELETE FROM push_receipts WHERE user = $user AND room = $room AND message = $message AND device = $device".exec()? }
+    }
+}
+
+@derive(sql.Row)
+priv struct Got { message: i64, device: model.Id<srv.live.PushDevice> }
+
+/// Whatever was read on one device goes away on the others.
+priv fn read(mut w: srv.live.World, user: model.Id<model.User>, room: model.Id<model.Room>, upto: model.Id<model.Message>) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let got = sql"SELECT message, device FROM push_receipts WHERE user = $user AND room = $room AND message <= $upto".query_as<Got>()?
+    if got.is_empty() { return }
+    for t in targets(w, user)? {
+        if !got.any({ g => g.device == t.id }) || is_apple(t.endpoint) { continue }
+        put(mut w, t, .Read { tag: tag_of(room), upto: upto.n }, About { class: .Other, number: upto.n })
+    }
+    for g in got { let _ = sql"DELETE FROM push_receipts WHERE user = $user AND room = $room AND message = ${g.message} AND device = ${g.device}".exec()? }
+}
+
+priv fn reacted(mut w: srv.live.World, to: model.Id<model.User>, id: model.Id<model.Room>, message: model.Id<model.Message>, emoji: str, by: model.User, others: i64) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let .Some(room) = w.rooms.get_cloned(id) else { return }
+    if w.windows(to).any({ x => x.front }) || !w.has_push_room(.Other) { return }
+    let hides = srv.notify.prefs(to)?.hide
+    let kind: model.Notify.Kind = if room.server is .None { .Direct } else { .Server }
+    let name = name_in(w, by.id, room.server)
+    let place = place_of(w, room)
+    for t in targets(w, to)? {
+        if !kinds_of(t.kinds).contains(kind) { continue }
+        let l = model.Language.read(t.language)
+        let title = if hides { lang.notify.new_reaction(l, name) } else if place.is_empty() { name.clone() } else { "$name · $place" }
+        put(mut w, t, .Show { tag: "reaction.${message.n}", title, body: if hides { "" } else { lang.notify.reaction(l, plain(w, emoji, room.server, to, l), others) }, path: "${path_of(room)}?m=${message.n}" }, About { class: .Other, number: message.n })
+    }
+}
+
+/// A message of the operators comes as a direct one.
+priv fn official(mut w: srv.live.World, to: model.Id<model.User>, text: str, number: i64) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    if w.windows(to).any({ x => x.front }) || !w.has_push_room(.Direct) { return }
+    let hides = srv.notify.prefs(to)?.hide
+    for t in targets(w, to)? {
+        if !kinds_of(t.kinds).contains(.Direct) { continue }
+        let l = model.Language.read(t.language)
+        put(mut w, t, .Show { tag: "official", title: lang.notify.OFFICIAL.to(l), body: if hides { "" } else { short(plain(w, text, .None, to, l)) }, path: "/d/operator" }, About { class: .Direct, number })
+    }
+}
+
+/// What a push service answered. 0 stands for no answer.
+pub fn went(mut w: srv.live.World, p: srv.live.Pushed, status: u16) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let now = srv.live.now_ms()
+    if status >= 200 && status < 300 {
+        w.pushes.ok_ms = now
+        let _ = sql"UPDATE push_devices SET ok_ms = $now WHERE id = ${p.device}".exec()?
+        return
+    }
+    if status == 404 || status == 410 {
+        drop(p.device)?
+        return
+    }
+    if p.warns { let _ = sql"UPDATE push_devices SET warned_ms = 0 WHERE id = ${p.device}".exec()? }
+    // When nothing goes out at all the fault is here, and no phone may pay for it.
+    if now - w.pushes.ok_ms > LAST_CALL_EVERY_MS { return }
+    for id in store.ids<srv.live.PushDevice>(sql"SELECT id FROM push_devices WHERE id = ${p.device} AND ok_ms < ${now - SILENT_MS}")? { drop(id)? }
+}
+
+/// Once a minute.
+pub fn tick(mut w: srv.live.World) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    if w.pushes.users.is_empty() { return }
+    let now = srv.live.now_ms()
+    if now - w.pushes.checked_ms < LAST_CALL_EVERY_MS { return }
+    w.pushes.checked_ms = now
+    for r in sql"SELECT user, room, message, device FROM push_receipts WHERE made_ms < ${now - RECEIPTS_KEPT_MS} LIMIT 2000".query_as<Old>()? {
+        let _ = sql"DELETE FROM push_receipts WHERE user = ${r.user} AND room = ${r.room} AND message = ${r.message} AND device = ${r.device}".exec()?
+    }
+    last_call(mut w, now)?
+}
+
+@derive(sql.Row)
+priv struct Old { user: i64, room: i64, message: i64, device: i64 }
+
+/// Tells devices whose sign-in ends soon for want of use, once until it is used again.
+priv fn last_call(mut w: srv.live.World, now: i64) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let ahead = std.num.min(LAST_CALL_MS, w.settings.idle_ms / 4)
+    let (from, to) = (now - w.settings.idle_ms, now - w.settings.idle_ms + ahead)
+    let due = sql"SELECT d.id, d.user, d.endpoint, d.p256dh, d.auth, d.kinds, d.language, s.seen_ms, s.made_ms FROM sign_ins s JOIN push_devices d ON d.sign_in = s.id WHERE s.seen_ms > $from AND s.seen_ms <= $to AND s.ended_ms IS NULL AND d.warned_ms <= s.seen_ms LIMIT 200".query_as<Target>()?
+    for t in due {
+        let l = model.Language.read(t.language)
+        let left = t.seen_ms + w.settings.idle_ms - now
+        // Opening the app does not help a sign-in that has a fixed end.
+        let fixed = w.settings.accounts.fixed_ms
+        let last = fixed > 0 && t.made_ms + fixed <= now + ahead
+        put(mut w, t, .Show { tag: "last-call", title: lang.notify.LAST_CALL.to(l), body: (if last { lang.notify.LAST_CALL_FIXED } else { lang.notify.LAST_CALL_TEXT }).to(l), path: "/" }, About { class: .Other, number: t.id.n, keep_s: std.num.max(left / 1000, 60), warns: true })
+        let _ = sql"UPDATE push_devices SET warned_ms = $now WHERE id = ${t.id}".exec()?
+    }
+}

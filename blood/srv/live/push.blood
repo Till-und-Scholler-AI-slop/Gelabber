@@ -1,0 +1,67 @@
+/// What `srv.push` has to look at after a command, and what waits for its way out.
+namespace srv.live
+
+/// How pushes go out. Without it there are none.
+pub struct Pusher {
+    /// Both halves as `push.new_vapid` gives them.
+    private: str
+    public: str
+    /// A `mailto:` or `https:` address where a push service reaches the operator.
+    contact: str
+    /// Only these hosts and what lies under them get a push.
+    hosts: Vec<str>
+}
+
+@derive(Eq, Show)
+pub enum PushNews {
+    Said(model.Message)
+    Gone { room: model.Id<model.Room>, message: model.Id<model.Message> }
+    Read { user: model.Id<model.User>, room: model.Id<model.Room>, upto: model.Id<model.Message> }
+    Reacted { to: model.Id<model.User>, room: model.Id<model.Room>, message: model.Id<model.Message>, emoji: str, by: model.User, others: i64 }
+    Official { to: model.Id<model.User>, text: str, id: model.Id<model.Official> }
+}
+
+/// Each class has its own room in the queue, so that a lively channel holds up nobody's direct messages.
+@derive(Copy, Eq, Hash, Show)
+pub enum PushClass { Direct, Called, Ordinary, Other }
+
+pub struct PushDevice {}
+
+@derive(Eq, Show)
+pub struct Pushed { device: model.Id<PushDevice>, class: PushClass, about: i64, warns: bool = false, parcel: push.Parcel }
+
+/// So many messages of one class are on their way at once. More are dropped: the app shows them anyway.
+pub const PUSHES_MOST: u64 = 16
+
+/// The part of `World` that belongs to pushes.
+pub struct Pushes {
+    /// Who has a device. Everybody else costs nothing.
+    users: Set<model.Id<model.User>>
+    news: Vec<PushNews>
+    out: Vec<Pushed>
+    /// A push service last took something then.
+    ok_ms: i64 = 0
+    checked_ms: i64 = 0
+}
+
+/// Notes what somebody may have to hear of while their app is closed.
+priv fn note_push(mut w: World, t: Told) {
+    if w.pushes.users.is_empty() { return }
+    match t.event {
+        .Message(.New { message, .. }) => w.pushes.news.push(.Said(message.clone()))
+        .Message(.Deleted { room, id }) => w.pushes.news.push(.Gone { room, message: id })
+        .Notify(.Unread(u)) => if t.audience is .User(user) && w.pushes.users.contains(user) { w.pushes.news.push(.Read { user, room: u.room, upto: u.upto }) }
+        .Notify(.Reacted { room, message, emoji, by, others }) => if t.audience is .User(to) && w.pushes.users.contains(to) {
+            w.pushes.news.push(.Reacted { to, room, message, emoji: emoji.clone(), by: by.clone(), others })
+        }
+        .Contact(.Official(o)) => if t.audience is .User(to) && w.pushes.users.contains(to) { w.pushes.news.push(.Official { to, text: o.text.clone(), id: o.id }) }
+        _ => {}
+    }
+}
+
+/// Whether one more message of this class may go out now.
+pub fn World.has_push_room(w: World, class: PushClass) -> bool {
+    let about: Set<i64> = Set.new()
+    for p in w.pushes.out { if p.class == class { let _ = about.insert(p.about) } }
+    about.len() < PUSHES_MOST
+}
