@@ -253,3 +253,43 @@ test "the windows of a person know what is in front in the others, until those a
         assert windows(mut a, 2)? == .Some(([], true))
     }
 }
+
+test "MSG-213 the script that shows notices marks a conversation as read with the cookie alone, and may do nothing else" {
+    provide { std.sys.Clock.Test, srv.live.Dice, std.sys.MemFs, sql.sqlite.Memory, store.Single, jobs.Jobs.Inline } {
+        std.sys.Clock.Test.advance(std.time.nanos(1_800_000_000_000_000_000))
+        let (private, public) = push.new_vapid()
+        let a = App.open(srv.live.Settings { push: .Some(srv.live.Pusher { private, public: public.clone(), contact: "mailto:admin@example.org", hosts: ["push.example.org"] }) })?
+        let (anna, ben) = (register(mut a, "anna"), register(mut a, "ben"))
+        let (her, him) = (a.who(anna)?, a.who(ben)?)
+        let server: model.Id<model.Server> = a.world.new_id()
+        let room: model.Id<model.Room> = a.world.new_id()
+        a.world.act<()>(.None) { mut w =>
+            w.put_server(model.Server { id: server, name: "Home", owner: her.user })?
+            w.put_member(server, her.user, srv.live.now_ms())?
+            w.put_member(server, him.user, srv.live.now_ms())?
+            w.put_room(model.Room { id: room, kind: .Text, name: "general", server: .Some(server), place: 1 })?
+        }?
+        a.connect(1, her.clone())
+        a.hear(1, hello(.None))
+        assert std.json.decode<model.FromServer>(heard(mut a, 1)[0])? is .Welcome { start, .. } && start.notify.push == public
+        // As `host/web/site/sw.js` writes it.
+        let follow = r#"{"Follow":{"0":{"endpoint":"https://push.example.org/1","p256dh":"BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4","auth":"BTBZMqHH6r4Tts7J_aSIgg","language":"German"}}}"#
+        assert post(mut a, "/api/push", "", follow).0 == 401
+        assert post(mut a, "/api/push", anna, follow).0 == 200
+        a.connect(2, him.clone())
+        a.hear(2, hello(.None))
+        std.sys.Clock.Test.advance(std.time.nanos(1_000_000_000))
+        a.hear(2, asked(1, .Message(.Send { room, text: "Hallo", key: "k1" })))
+        let .Some(id) = sql"SELECT id FROM messages".scalar_opt<i64>()? else { assert false }
+        a.work_off()
+        // It went to a thread, and without a network it is over then.
+        assert a.jobs_waiting() == 1 && a.world.pushes.out.is_empty()
+        a.work_off()
+        assert a.jobs_waiting() == 0
+        assert sql"SELECT count(*) FROM push_receipts WHERE message = $id".scalar<i64>()? == 1
+        assert post(mut a, "/api/push", anna, "{\"Seen\":{\"room\":${room.n},\"upto\":$id}}").0 == 200
+        assert sql"SELECT upto FROM reads WHERE user = ${her.user}".scalar<i64>()? == id
+        assert post(mut a, "/api/push", anna, std.json.encode(model.Notify.Command.Prefs(model.Notify.Prefs { hide: true }))).0 == 404
+        assert post(mut a, "/api/push", anna, "x").0 == 404
+    }
+}

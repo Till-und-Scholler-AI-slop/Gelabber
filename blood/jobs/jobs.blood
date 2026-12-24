@@ -18,6 +18,7 @@ pub enum Job {
     Unfold(Link)
     /// Asks the GIF service about one GIF and loads it.
     Gif(GifPick)
+    Push(push.Parcel)
     /// Writes texts into a folder.
     Note { folder: str, notes: Vec<Note> }
     /// Makes an archive of files, unless they are more than `most` together.
@@ -43,13 +44,15 @@ pub enum Done {
     Told(Option<Fetched>)
     Unfolded(Unfolded)
     Gif(GifCame)
+    /// The status that the push service answered, 0 when no answer came.
+    Pushed(u16)
     /// False when the disk refused.
     Noted(bool)
     Packed(Packed)
 }
 
 /// `memory_kib` is what a new password hash costs.
-pub fn run(job: Job, memory_kib: u32) -> Done needs { std.sys.Fs, Outside } {
+pub fn run(job: Job, memory_kib: u32) -> Done needs { std.sys.Fs, std.sys.Random, Outside } {
     match job {
         .Hash { password, salt } => .Hashed(hash_password(password, salt, memory_kib))
         .Check { password, stored } => .Checked { stored: stored.clone(), right: check_password(password, stored) }
@@ -68,6 +71,7 @@ pub fn run(job: Job, memory_kib: u32) -> Done needs { std.sys.Fs, Outside } {
         .Ask(f) => .Told(Outside.fetch(f))
         .Unfold(l) => .Unfolded(unfold(l))
         .Gif(p) => .Gif(pick(p))
+        .Push(p) => .Pushed(deliver_push(p))
         .Note { folder, notes } => .Noted(note(folder, notes))
         .Pack { pieces, to, most, at_ms } => .Packed(pack(pieces, to, most, at_ms, WIDE))
         .Keep { part, path, claimed } => {
@@ -99,16 +103,17 @@ pub layer Jobs.Inline(): Jobs needs { std.sys.Fs } {
 }
 
 /// Runs a job without a network and with cheap password hashes, for a test.
-pub fn alone(job: Job) -> Done needs { std.sys.Fs } { provide { Alone } { run(job, 64) } }
+pub fn alone(job: Job) -> Done needs { std.sys.Fs } { provide { Alone, std.sys.Random.Fixed } { run(job, 64) } }
 
-/// Hands jobs to the threads that run `work`, those that wait for other servers through `far`.
-pub layer Jobs.Threads(todo: std.sync.Channel<(u64, Job)>, far: std.sync.Channel<(u64, Job)>, done: std.sync.Channel<(u64, Done)>): Jobs {
-    fn submit(ticket: u64, move job: Job) { let _ = if job.is_outside() { far.try_send((ticket, move job)) } else { todo.try_send((ticket, move job)) } }
+/// Hands jobs to the threads that run `work`: those that wait for other servers through `far`, and pushes, of
+/// which there can be many at once, through `pushes`.
+pub layer Jobs.Threads(todo: std.sync.Channel<(u64, Job)>, far: std.sync.Channel<(u64, Job)>, pushes: std.sync.Channel<(u64, Job)>, done: std.sync.Channel<(u64, Done)>): Jobs {
+    fn submit(ticket: u64, move job: Job) { let _ = if job is .Push(_) { pushes.try_send((ticket, move job)) } else if job.is_outside() { far.try_send((ticket, move job)) } else { todo.try_send((ticket, move job)) } }
     fn finished() -> Option<(u64, Done)> { done.try_recv().ok() }
 }
 
 /// One worker thread. `waker` ends the wait of the loop's `turn`.
-pub fn work(todo: std.sync.Channel<(u64, Job)>, done: std.sync.Channel<(u64, Done)>, waker: std.sys.Waker) needs { std.sys.Fs, Outside } {
+pub fn work(todo: std.sync.Channel<(u64, Job)>, done: std.sync.Channel<(u64, Done)>, waker: std.sys.Waker) needs { std.sys.Fs, std.sys.Random, Outside } {
     loop {
         let next: Option<(u64, Job)> = try todo.recv()
         let .Some((ticket, job)) = next else { break }

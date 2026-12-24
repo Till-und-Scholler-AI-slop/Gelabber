@@ -81,6 +81,8 @@ pub struct Fake {
     /// Up to where the client's person has read. Rooms without an entry are read.
     reads: Vec<model.Notify.Mark> = []
     notice: notice.Settings = notice.Settings {}
+    /// The key for pushes, as `Notify.Start.push`.
+    push: str = ""
     /// The client was there once.
     priv met: bool = false
     /// What is on the whiteboards. The fake has one for all servers.
