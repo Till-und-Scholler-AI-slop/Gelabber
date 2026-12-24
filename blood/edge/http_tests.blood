@@ -570,7 +570,6 @@ test "a connection for the pictures and sound of a call leaves the loop with eve
     }
 }
 
-@tag("tape")
 test "tape: a part of a file never lies outside of it, whatever is asked for" (_seed: u64, mut t: std.Tape) {
     let bits: [str; 9] = ["bytes=", "-", "0", "7", "18446744073709551615", "99999999999999999999", " ", ",", "+1"]
     let text = if t.bool() { "bytes=" } else { "" }
