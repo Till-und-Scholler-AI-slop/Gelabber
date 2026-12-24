@@ -1,6 +1,5 @@
 /* Screens, windows and the sound of programs through ScreenCaptureKit, cameras through AVFoundation.
- * Nothing here raises a permission dialog: without the permission opening answers GAB_DENIED, and
- * the interface asks. Opening and closing run on a thread of their own, like those of sound. */
+ * Only gab_ask_for raises a permission dialog; without the permission opening answers GAB_DENIED. Opening and closing run on a thread of their own, like those of sound. */
 #include "gab_frames.h"
 #include "gab_worker.h"
 #import <AVFoundation/AVFoundation.h>
@@ -156,6 +155,14 @@ int32_t gab_device_list(gab_device *out, size_t n) {
     rc = k->job.error; if (rc > 0) memcpy(out + sounds, k->cameras, (size_t)rc * sizeof *out);
     undo_lists(&k->job); return rc < 0 ? rc : sounds + rc;
 }
+int32_t gab_ask_for(uint32_t what) { @autoreleasepool {
+    /* The answer about the screen counts from the next start, so nobody waits for it. */
+    if (what == GAB_ASK_SCREEN) { if (!CGPreflightScreenCaptureAccess()) CGRequestScreenCaptureAccess(); return 0; }
+    AVMediaType kind = what == GAB_ASK_CAMERA ? AVMediaTypeVideo : AVMediaTypeAudio;
+    if ([AVCaptureDevice authorizationStatusForMediaType:kind] != AVAuthorizationStatusNotDetermined) return 0;
+    static _Atomic bool asked[2]; if (!atomic_exchange(&asked[what], true)) [AVCaptureDevice requestAccessForMediaType:kind completionHandler:^(BOOL yes) { (void)yes; }];
+    return 1;
+} }
 int32_t gab_screen_allowed(void) { return CGPreflightScreenCaptureAccess(); }
 int32_t gab_screen_list(uint32_t which, gab_source *out, size_t n) {
     if (which == GAB_LIST_ALL && !CGPreflightScreenCaptureAccess()) return GAB_DENIED;

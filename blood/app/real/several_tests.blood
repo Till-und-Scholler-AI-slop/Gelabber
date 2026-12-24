@@ -1,0 +1,109 @@
+namespace app.real
+
+test "ACC-094 ACC-095 ACC-097 ACC-098 several accounts live side by side, and one button changes between them" {
+    provide { World } {
+        let t = Town.open(settings())?
+        advance(NOW)
+        let a = t.visit(browser("/"))
+        t.join(a, "Anna")?
+        for name in ["Bert", "Cora", "Dora", "Emil"] {
+            t.press(a, "Dein Konto")
+            t.press(a, "Konto hinzufügen")
+            assert t.has(a, "Weiter als Anna") && t.has(a, "Passwort vergessen?")
+            t.press(a, "Zurück")
+            assert !t.has(a, "Passwort vergessen?")
+            t.press(a, "Dein Konto")
+            t.press(a, "Konto hinzufügen")
+            t.wait(61_000)
+            t.join(a, name)?
+            assert t.says(a, "@${std.text.lower(name)}")
+        }
+        t.press(a, "Dein Konto")
+        assert t.is_off(a, "Konto hinzufügen") && t.has(a, "Anna (@anna)") && !t.has(a, "Emil (@emil)")
+        t.press(a, "Anna (@anna)")
+        assert t.says(a, "@anna")
+        // An account whose session ended meanwhile leaves the list with a word.
+        let b = t.visit(browser("/login"))
+        t.sign_in(b, "Bert")
+        t.load(b, "/settings/security")
+        t.press(a, "Dein Konto")
+        t.press(b, "Alle anderen abmelden")
+        t.type_into(b, PASSWORD_NOW, "right horse")
+        t.press(b, "Alle anderen abmelden")
+        t.press(a, "Bert (@bert)")
+        assert t.says(a, "Dieses Konto ist hier nicht mehr angemeldet.") && t.says(a, "@anna")
+        t.press(a, "Dein Konto")
+        assert !t.has(a, "Bert (@bert)")
+        t.press(a, "Alle Konten abmelden")
+        assert t.says(a, "Alle Konten abmelden?")
+        t.press(a, "Abmelden")
+        assert t.has(a, "Passwort vergessen?") && !t.has(a, "Weiter als Cora")
+    }
+}
+
+test "ACC-083 ACC-084 ACC-085 signing out names what is lost, and says when the server did not confirm it" {
+    provide { World } {
+        let t = Town.open(settings())?
+        advance(NOW)
+        let a = t.visit(browser("/"))
+        t.join(a, "Anna")?
+        let b = t.visit(browser("/login"))
+        t.sign_in(b, "Anna")
+        t.found(a)
+        t.type_into(a, "Nachricht an #ideen", "ein Entwurf")
+        t.press(a, "Dein Konto")
+        t.press(a, "Abmelden")
+        assert t.says(a, "Das geht dabei verloren:")
+        t.on[a].app.input(srv.live.now_ms(), .Http { tag: "accounts.leave", status: 0, body: "" })
+        t.settle()
+        assert t.says(a, "Der Server hat die Abmeldung nicht bestätigt.") && t.says(a, "ideen")
+        t.press(a, "Erneut versuchen")
+        assert t.has(a, "Passwort vergessen?") && !t.says(a, "ideen") && t.on[a].conn == 0
+        assert t.says(b, "@anna")
+        // With nothing to lose the question can be turned off.
+        t.sign_in(a, "Anna")
+        for _ in 0..1 {
+            t.press(a, "Dein Konto")
+            t.press(a, "Abmelden")
+            t.press(a, "Nicht mehr fragen, wenn nichts verloren geht")
+            t.press(a, "Abmelden")
+        }
+        t.sign_in(a, "Anna")
+        t.press(a, "Dein Konto")
+        t.press(a, "Abmelden")
+        assert t.has(a, "Passwort vergessen?")
+    }
+}
+
+test "ACC-088 the other tabs of a browser follow a sign-in, a change of the account and a sign-out" {
+    provide { World } {
+        let t = Town.open(settings())?
+        advance(NOW)
+        let a = t.visit(browser("/"))
+        let b = t.visit(browser("/"))
+        t.join(a, "Anna")?
+        t.follow(a, b)
+        assert t.says(b, "@anna")
+        t.press(a, "Dein Konto")
+        t.press(a, "Konto hinzufügen")
+        t.wait(61_000)
+        t.join(a, "Bert")?
+        t.follow(a, b)
+        assert t.says(b, "@bert")
+        t.press(a, "Dein Konto")
+        t.press(a, "Anna (@anna)")
+        t.follow(a, b)
+        assert t.says(b, "@anna")
+        t.press(a, "Dein Konto")
+        t.press(a, "Alle Konten abmelden")
+        t.press(a, "Abmelden")
+        t.follow(a, b)
+        assert t.has(b, "Passwort vergessen?") && !t.says(b, "@anna")
+    }
+}
+
+/// What the browser does for the tab `b`: it has the cookie of `a`, and hears what `a` has saved.
+fn Town.follow(mut t: Town, a: u64, b: u64) needs { sql.Db, jobs.Jobs, std.sys.Clock, std.sys.Random, std.sys.Fs } {
+    t.on[b].cookie = t.on[a].cookie.clone()
+    t.tell(b, .Kept { key: "account", value: t.on[a].app.s.core.kept("account") ?? "" })
+}

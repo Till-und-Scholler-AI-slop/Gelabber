@@ -1,0 +1,395 @@
+/// The page "Sicherheit" of the settings: the address, the password, the second factor, passkeys,
+/// providers, devices, and the end of the account. Whatever matters asks for a proof in its dialog.
+namespace app.accounts
+
+pub const SECTION: str = "security"
+
+/// What the open dialog is about.
+@derive(Eq, Show)
+pub enum Deed {
+    Password
+    Email
+    /// Without mail nobody can check the address, so it stands there once more before it counts.
+    EmailTwice
+    EmailMailed
+    CodesStart
+    /// The app gets its secret and shows its first code.
+    CodesScan { key: str, address: str }
+    CodesOff
+    CodesAfresh
+    /// The recovery codes, shown this once.
+    Codes(Vec<str>)
+    PasskeyAdd
+    PasskeyDrop { id: model.Id<model.Passkey>, name: str }
+    Connect { provider: str }
+    Disconnect { provider: str }
+    SignOut { id: model.Id<model.Account.SignIn>, name: str }
+    SignOutOthers
+    Code
+    LetIn { code: str, device: model.Account.Device }
+    Rest
+    Delete
+}
+
+/// What a dialog asks for before it does anything.
+@derive(Copy, Eq, Show)
+pub enum Proofs {
+    None
+    /// The password and the code, as far as the account has them.
+    Both
+    /// The code if the second factor is on, otherwise the password.
+    Light
+    Code
+}
+
+pub struct Safe {
+    /// None until the server answered.
+    it: Option<model.Account.Security> = .None
+    asked: bool = false
+    failed: bool = false
+    /// The whole address is on the screen.
+    shown: bool = false
+    deed: Option<Deed> = .None
+    password: str = ""
+    code: str = ""
+    new: str = ""
+    email: str = ""
+    name: str = ""
+    /// The passkey that stands in for a code.
+    key: Option<model.Passkey.Answer> = .None
+    keep: bool = true
+    /// The recovery codes were copied or stored.
+    kept: bool = false
+    warned: bool = false
+    busy: bool = false
+    wrong: Option<model.Refusal> = .None
+}
+
+@derive(Eq, Show)
+pub enum SafeMsg {
+    Retry
+    Show
+    Open(Deed)
+    Shut
+    Password { text: str }
+    Code { text: str }
+    New { text: str }
+    Email { text: str }
+    Name { text: str }
+    Keep(bool)
+    Do
+    /// A passkey in place of the code.
+    Passkey
+    /// Signs in once more at the provider, so that the sign-in is fresh.
+    Renew(str)
+    CopyCodes
+    KeepCodes
+    CopyKey
+    /// Looks for a QR code with the camera.
+    Scan
+    /// The desktop program leaves this to the browser.
+    InBrowser
+    Server(model.Id<model.Server>)
+}
+
+impl view.Typed for SafeMsg {
+    fn with_text(move m: SafeMsg, text: str) -> SafeMsg {
+        match m {
+            .Password { .. } => .Password { text: text.clone() }
+            .Code { .. } => .Code { text: text.clone() }
+            .New { .. } => .New { text: text.clone() }
+            .Email { .. } => .Email { text: text.clone() }
+            .Name { .. } => .Name { text: text.clone() }
+            _ => m
+        }
+    }
+}
+
+const PROOF: str = "safe.proof"
+const MAKE: str = "safe.make"
+const SCAN: str = "safe.scan"
+/// The dialog to open again when the person comes back from a provider.
+const RESUME: str = "security.resume"
+
+pub fn sections(c: app.base.Core, of: app.base.Area) -> Vec<app.base.Section> {
+    if !(of is .You) { return [] }
+    [app.base.Section {
+        key: SECTION.clone(), title: lang.security.TITLE, icon: "lock", group: lang.settings.GROUP_ACCOUNT, rank: 120
+        holds: [lang.accounts.EMAIL, lang.accounts.PASSWORD, lang.security.SECOND, lang.security.PASSKEYS, lang.security.PROVIDERS, lang.security.DEVICES, lang.security.REST, lang.security.DELETE]
+    }]
+}
+
+/// On a wide screen the settings open with one of the sections, perhaps this one.
+fn is_here(c: app.base.Core) -> bool { c.place is .Settings { of: .You, section } && (section == SECTION || section.is_empty()) }
+
+/// Asks for the page anew.
+pub fn Safe.look(mut s: Safe, mut c: app.base.Core) {
+    if !is_here(c) || !(c.session is .In) { return }
+    s.asked = true
+    c.ask(.Account(.Look))
+}
+
+pub fn Safe.went(mut s: Safe, mut c: app.base.Core) {
+    if !is_here(c) {
+        if s.asked { s = Safe {} }
+        return
+    }
+    if !s.asked { s.look(mut c) }
+}
+
+/// In a browser the person may have changed something meanwhile.
+pub fn Safe.wake(mut s: Safe, mut c: app.base.Core) { if c.front && !c.browser { s.look(mut c) } }
+
+pub fn Safe.open_stranger(mut s: Safe, code: str, mut c: app.base.Core) {
+    s.open(.Code)
+    s.code = code.clone()
+    if model.Account.device_code(code) is .Some(x) { c.ask(.Account(.Stranger { code: x })) }
+}
+
+fn Safe.open(mut s: Safe, move d: Deed) {
+    s = Safe { it: s.it.clone(), asked: s.asked, shown: s.shown, deed: .Some(move d) }
+}
+
+pub fn proofs(d: Deed) -> Proofs {
+    match d {
+        .Password | .Email | .CodesStart | .Connect { .. } | .SignOut { .. } | .SignOutOthers | .Rest | .Delete => .Both
+        .PasskeyAdd | .PasskeyDrop { .. } => .Light
+        .CodesOff | .CodesAfresh | .CodesScan { .. } | .Code => .Code
+        .LetIn { .. } => .Light
+        .EmailTwice | .EmailMailed | .Codes(_) | .Disconnect { .. } => .None
+    }
+}
+
+fn Safe.has_password(s: Safe) -> bool { s.it is .Some(x) && x.password }
+fn Safe.has_codes(s: Safe) -> bool { s.it is .Some(x) && x.second.is_some() }
+
+pub fn Safe.asks_password(s: Safe, d: Deed) -> bool { s.has_password() && match proofs(d) { .Both => true, .Light => !s.has_codes() && !(d is .LetIn { .. }), _ => false } }
+pub fn Safe.asks_code(s: Safe, d: Deed) -> bool { proofs(d) is .Code || s.has_codes() && proofs(d) is .Both | .Light }
+
+/// The account has nothing to ask for, and the sign-in is too old to do without.
+pub fn Safe.is_stale(s: Safe, d: Deed) -> bool {
+    let .Some(x) = s.it else { return false }
+    !x.password && !x.recent && (proofs(d) is .Both || proofs(d) is .Light && !s.has_codes() && !(d is .LetIn { .. })) || s.wrong is .Some(.Account(.Recent))
+}
+
+pub fn Safe.update(mut s: Safe, move m: SafeMsg, mut c: app.base.Core) {
+    match move m {
+        .Retry => s.look(mut c)
+        .Show => s.shown = !s.shown
+        .Open(d) => {
+            s.open(move d)
+            // The server knows best how old the sign-in is.
+            if !s.has_password() { s.look(mut c) }
+        }
+        .Shut => {
+            // Codes that nobody has kept would be gone.
+            if s.deed is .Some(.Codes(_)) && !s.kept && !s.warned {
+                s.warned = true
+                return
+            }
+            s = Safe { it: s.it.clone(), asked: s.asked, shown: s.shown }
+        }
+        .Password { text } => s.password = move text
+        .Code { text } => s.code = move text
+        .New { text } => s.new = move text
+        .Email { text } => s.email = move text
+        .Name { text } => s.name = move text
+        .Keep(keep) => s.keep = keep
+        .Do => s.act(mut c)
+        .Passkey => { if !s.busy { s.send(mut c, .PasskeyProof) } }
+        .Renew(provider) => {
+            if !c.browser {
+                s.in_browser(mut c)
+                return
+            }
+            c.save(RESUME, if s.deed is .Some(.Delete) { "delete" } else if s.deed is .Some(.Rest) { "rest" } else { "password" })
+            s.send(mut c, .Renew { provider })
+        }
+        .CopyCodes => {
+            if s.deed is .Some(.Codes(list)) { c.fx.push(.Copy { text: std.text.join(list, "\n") }) }
+            s.kept = true
+        }
+        .KeepCodes => {
+            if s.deed is .Some(.Codes(list)) { c.fx.push(.Keep { name: "gelabber-codes.txt", mime: "text/plain", text: "${std.text.join(list, "\n")}\n" }) }
+            s.kept = true
+        }
+        .CopyKey => {
+            if s.deed is .Some(.CodesScan { key, .. }) { c.fx.push(.Copy { text: key.clone() }) }
+            s.kept = true
+        }
+        .Scan => c.fx.push(.Scan { tag: SCAN.clone(), title: c.t(lang.security.LET_IN_SCAN), shut: c.t(lang.CANCEL) })
+        .InBrowser => s.in_browser(mut c)
+        .Server(id) => {
+            s = Safe { it: s.it.clone(), asked: s.asked, shown: s.shown }
+            c.go(.Settings { of: .Server { server: id }, section: "" })
+        }
+    }
+}
+
+fn Safe.in_browser(mut s: Safe, mut c: app.base.Core) {
+    s = Safe { it: s.it.clone(), asked: s.asked, shown: s.shown }
+    c.fx.push(.Depart { href: "${c.home}/settings/security" })
+}
+
+fn Safe.send(mut s: Safe, mut c: app.base.Core, move x: model.Account.Command) {
+    s.busy = true
+    s.wrong = .None
+    c.ask(.Account(move x))
+}
+
+/// The person pressed the button of the dialog.
+fn Safe.act(mut s: Safe, mut c: app.base.Core) {
+    let .Some(d) = s.deed.clone() else { return }
+    if s.busy { return }
+    if d is .Codes(_) {
+        s.update(.Shut, mut c)
+        return
+    }
+    let code = s.code.trim().clone()
+    if s.asks_password(d) && s.password.is_empty() {
+        s.wrong = .Some(.Bad { field: .Password, why: .Empty })
+        return
+    }
+    if s.asks_code(d) && code.is_empty() && s.key.is_none() {
+        s.wrong = .Some(.Bad { field: .Code, why: .Empty })
+        return
+    }
+    let proof = model.Account.Proof { password: s.password.clone(), code: code.clone(), passkey: s.key.clone() }
+    match d {
+        .Password => {
+            s.wrong = (try model.Account.check_password(s.new)).err()
+            if s.wrong.is_none() { s.send(mut c, .ChangePassword { proof, new: s.new.clone() }) }
+        }
+        .Email => {
+            s.wrong = (try model.Account.check_email(s.email)).err()
+            if s.wrong.is_some() { return }
+            if s.it is .Some(x) && !x.mail { s.deed = .Some(.EmailTwice) } else { s.send(mut c, .ChangeEmail { proof, email: s.email.trim().clone() }) }
+        }
+        .EmailTwice => s.send(mut c, .ChangeEmail { proof, email: s.email.trim().clone() })
+        .EmailMailed => s = Safe { it: s.it.clone(), asked: s.asked, shown: s.shown }
+        .CodesStart => s.send(mut c, .CodesStart { proof })
+        .CodesScan { .. } => s.send(mut c, .CodesOn { code })
+        .CodesOff => s.send(mut c, .CodesOff { code })
+        .CodesAfresh => s.send(mut c, .CodesAfresh { code })
+        .PasskeyAdd => {
+            s.wrong = (try model.Account.check_passkey_name(s.name)).err()
+            if s.wrong.is_none() { s.send(mut c, .PasskeyStart { proof }) }
+        }
+        .PasskeyDrop { id, .. } => s.send(mut c, .PasskeyDrop { proof, id })
+        .Connect { provider } => s.send(mut c, .Connect { proof, provider: provider.clone() })
+        .Disconnect { provider } => s.send(mut c, .Disconnect { provider: provider.clone() })
+        .SignOut { id, .. } => s.send(mut c, .SignOutDevice { proof, id })
+        .SignOutOthers => s.send(mut c, .SignOutOthers { proof })
+        .Code => {
+            if model.Account.device_code(code) is .Some(x) { s.send(mut c, .Stranger { code: x }) } else { s.wrong = .Some(.Account(.Old)) }
+        }
+        .LetIn { code: shown, .. } => s.send(mut c, .LetIn { code: shown.clone(), proof })
+        .Rest => s.send(mut c, .Rest { proof })
+        .Delete => s.send(mut c, .Delete { proof, email: s.email.clone(), keep_messages: s.keep })
+        .Codes(_) => {}
+    }
+}
+
+/// An answer to one of the commands of this page.
+pub fn Safe.yes(mut s: Safe, x: model.Account.Command, r: model.Reply, mut c: app.base.Core) {
+    if x is .Look {
+        if r is .Account(.Security(it)) {
+            s.it = .Some(it.clone())
+            s.failed = false
+            s.resume(mut c)
+        }
+        return
+    }
+    if s.deed.is_none() { return }
+    s.busy = false
+    match r {
+        .Account(.Secret { key, address }) => {
+            s.deed = .Some(.CodesScan { key: key.clone(), address: address.clone() })
+            s.code = ""
+            c.focus("safe.code")
+        }
+        .Account(.Codes(list)) => {
+            s.deed = .Some(.Codes(list.clone()))
+            s.code = ""
+            s.kept = false
+        }
+        .Account(.Stranger(device)) => {
+            let code = if x is .Stranger { code } { code.clone() } else { "" }
+            s.deed = .Some(.LetIn { code, device: device.clone() })
+            s.code = ""
+        }
+        .Account(.Mailed) => s.deed = .Some(.EmailMailed)
+        .Account(.Passkey(ask)) => {
+            s.busy = true
+            c.fx.push(.Passkey { tag: if x is .PasskeyProof { PROOF.clone() } else { MAKE.clone() }, ask: ask.clone() })
+        }
+        .Account(.Go { address, wait }) => {
+            s.busy = true
+            c.save(PROVIDER, "$wait ")
+            c.fx.push(.Depart { href: address.clone() })
+        }
+        .Done => {
+            let word: Option<lang.Text> = match x {
+                .ChangePassword { .. } => .Some(lang.security.PASSWORD_DONE)
+                .ChangeEmail { .. } => .Some(lang.security.EMAIL_DONE)
+                .CodesOff { .. } => .Some(lang.security.SECOND_GONE)
+                .PasskeyAdd { .. } => .Some(lang.security.PASSKEY_DONE)
+                .LetIn { .. } => .Some(lang.security.LET_IN)
+                .SignOutDevice { .. } | .SignOutOthers { .. } => .Some(lang.security.SIGNED_OUT)
+                _ => .None
+            }
+            if word is .Some(t) { c.say(c.t(t)) }
+            s = Safe { it: s.it.clone(), asked: s.asked, shown: s.shown }
+        }
+        _ => {}
+    }
+}
+
+/// Goes on where the person was when they had to sign in once more.
+fn Safe.resume(mut s: Safe, mut c: app.base.Core) {
+    let what = c.kept(RESUME) ?? ""
+    if what.is_empty() || !(s.it is .Some(x) && x.recent) { return }
+    c.save(RESUME, "")
+    s.open(match what { "delete" => .Delete, "rest" => .Rest, _ => .Password })
+}
+
+pub fn Safe.no(mut s: Safe, x: model.Account.Command, no: model.Refusal, mut c: app.base.Core) {
+    if x is .Look {
+        s.failed = s.it.is_none()
+        return
+    }
+    if s.deed.is_none() { return }
+    s.busy = false
+    s.key = .None
+    s.wrong = .Some(no.clone())
+    // A code is good for one attempt.
+    if !(no is .Bad { field: .Password, .. }) { s.code = if s.deed is .Some(.Code) { s.code.clone() } else { "" } }
+}
+
+/// Whether the answer belongs to this page: what a passkey or the camera brought.
+pub fn Safe.http(mut s: Safe, tag: str, status: i64, body: str, mut c: app.base.Core) -> bool {
+    if tag != PROOF && tag != MAKE && tag != SCAN { return false }
+    s.busy = false
+    if status != 200 {
+        if tag == SCAN && status == 403 { s.wrong = .Some(.Forbidden) }
+        return true
+    }
+    match tag {
+        "safe.proof" => {
+            if (try std.json.decode<model.Passkey.Answer>(body)) is .Ok(answer) {
+                s.key = .Some(answer.clone())
+                s.act(mut c)
+            }
+        }
+        "safe.make" => {
+            if (try std.json.decode<model.Passkey.New>(body)) is .Ok(new) { s.send(mut c, .PasskeyAdd { name: s.name.trim().clone(), new: new.clone() }) }
+        }
+        _ => {
+            // The address of `Way.Device`, or the letters alone.
+            let at = body.find("#") catch { NotFound => body.len() }
+            s.code = if at < body.len() { body[at + 1..].clone() } else { body.clone() }
+            s.act(mut c)
+        }
+    }
+    true
+}

@@ -125,9 +125,9 @@ fn Core.arrive(mut c: Core, move to: Address) {
     // The pane of the last place does not fit the next one.
     c.place = to.place.clone()
     c.side = to.side
-    if !to.mark.is_empty() { c.sight(to.mark) }
-    if !(c.session is .In) { return }
-    c.stand()
+    c.mark = to.mark.clone()
+    if !(to.place is .Door(_)) && !to.mark.is_empty() { c.sight(to.mark) }
+    if c.session is .In { c.stand() }
     c.news.push(.Went)
 }
 
@@ -161,7 +161,7 @@ fn Core.stand(mut c: Core) {
             c.show(.None)
         }
     }
-    if !(c.place is .Settings { .. } | .Start | .Lost { .. } | .Parts | .Invite { .. } | .Template { .. } | .Friend { .. } | .Share) {
+    if !(c.place is .Settings { .. } | .Start | .Lost { .. } | .Parts | .Door(_) | .Invite { .. } | .Template { .. } | .Friend { .. } | .Share) {
         c.save("$LAST.${c.me.n}", c.place.path())
         if c.place is .Room { .. } | .Talk(_) | .Overview(_) { c.was_here(c.place) }
     }

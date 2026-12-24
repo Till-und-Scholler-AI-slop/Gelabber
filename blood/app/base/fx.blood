@@ -21,6 +21,10 @@ pub enum Input {
     Network { up: bool }
     /// A file that a `FilePick`, a drop or a paste brought is on its way: `sent` of `size` bytes.
     Progress { tag: str, sent: i64 }
+    /// Another tab of this browser did `Fx.Save`.
+    Kept { key: str, value: str }
+    /// Caps lock went on or off while a secret was typed.
+    Caps { on: bool }
     Call(CallTold)
     /// Whether the open conversation is scrolled to its newest message. Told when it changes.
     Newest { newest: bool }
@@ -55,10 +59,16 @@ pub struct Begin {
     saved: Vec<Saved> = []
     /// Where the browser stands, such as `/s/12/c/34`.
     path: str = "/"
+    /// The address of the server, such as `https://chat.example.org`.
+    home: str = ""
     /// `mac`, `windows`, `linux`, `android`, or `other` for one that our own window does not run on.
     system: str = "linux"
     /// A browser, not our own window.
     browser: bool = false
+    /// The browser can ask for passkeys.
+    passkeys: bool = false
+    /// The browser can read QR codes with the camera.
+    scans: bool = false
     /// The browser can show others a screen. Phones cannot.
     screens: bool = true
     /// The host can take a colour from the screen.
@@ -103,6 +113,14 @@ pub enum Fx {
     /// Only where `Begin.dropper` is true.
     Dropper { tag: str }
     Copy { text: str }
+    /// Leaves the app for another page. The desktop program opens it in the person's browser and stays.
+    Depart { href: str }
+    /// Asks the browser for a passkey, or for a new one if `ask` has an owner. Answers as `Input.Http` with
+    /// status 200 and a `Passkey.Answer` or `Passkey.New`, or with status 0 if none came.
+    Passkey { tag: str, ask: model.Passkey.Ask }
+    /// Shows what the camera sees until it finds a QR code. Answers as `Input.Http` with its text, with
+    /// status 403 without a camera, and with 0 when the person closed it.
+    Scan { tag: str, title: str, shut: str }
     Title { text: str }
     Look { dress: Dress, language: str }
     /// Puts the focus on a node, or scrolls it into sight. `App` makes these from `Core.focus` and `Core.sight`.
@@ -123,7 +141,7 @@ pub enum Fx {
     Write
     Reload
     Call(CallOrder)
-    /// Opens an address outside of the app.
+    /// Opens an address outside of the app, which stays.
     Visit { href: str }
     /// Scrolls the node into sight as little as it takes, without giving it the focus.
     Near { node: u32 }

@@ -7,7 +7,8 @@ pub enum Go { Left, Right, WordLeft, WordRight, Up, Down, LineStart, LineEnd, St
 
 @derive(Eq, Show)
 pub enum EditOp {
-    Type { text: str }
+    /// `shift` was held beside it.
+    Type { text: str, shift: bool = false }
     /// What an input method shows before it commits.
     Preedit { text: str, caret: u64 }
     Move { to: Go, extend: bool }

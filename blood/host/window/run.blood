@@ -13,6 +13,7 @@ pub service System {
     fn size(path: str) -> i64;
     /// The text of a small file, or an empty one.
     fn read(path: str) -> str;
+    /// Writes a small file into our own folder of loaded files.
     fn write(path: str, text: str) -> bool;
     /// Asks where the file should stay and puts it there.
     fn put(path: str) -> Put;
@@ -89,7 +90,7 @@ pub fn hang_up(orders: std.sync.Channel<host.net.Order>, line: std.sync.Channel<
 fn now_ms() -> i64 needs { std.sys.Clock } { std.sys.Clock.wall().ns / 1_000_000 }
 
 /// Waits for the next thing to happen, a key or news, and deals with it. False when the window is closed.
-pub fn turn(mut r: ui.app.Runner<ui.app.Main, host.desk.Msg>, mut c: Client, mut a: Around, orders: std.sync.Channel<host.net.Order>, line: std.sync.Channel<host.net.LineOrder>, news: std.sync.Channel<host.net.News>, call: std.sync.Channel<host.call.Order>, told: std.sync.Channel<host.call.News>, bells: Bells) -> bool needs { ui.WindowHost, System, host.net.Pipes, host.system.Outside, std.sys.Clock } {
+pub fn turn(mut r: ui.app.Runner<ui.app.Main, host.desk.Msg>, mut c: Client, mut a: Around, orders: std.sync.Channel<host.net.Order>, line: std.sync.Channel<host.net.LineOrder>, news: std.sync.Channel<host.net.News>, call: std.sync.Channel<host.call.Order>, told: std.sync.Channel<host.call.News>, bells: Bells) -> bool needs { ui.WindowHost, System, Glass, host.call.Wall, media.host.Devices, host.net.Pipes, host.system.Outside, std.sys.Clock } {
     let handle = r.window_handle(ui.app.MAIN)
     if handle != 0 && !c.shown {
         c.shown = true
@@ -159,6 +160,7 @@ pub fn turn(mut r: ui.app.Runner<ui.app.Main, host.desk.Msg>, mut c: Client, mut
         for o in move said { let _ = line.try_send(move o) }
         bells.line.ring()
     }
+    c.measure()
     let called = std.mem.replace(mut c.call, [])
     if !called.is_empty() {
         for o in move called { let _ = call.try_send(move o) }
@@ -168,6 +170,7 @@ pub fn turn(mut r: ui.app.Runner<ui.app.Main, host.desk.Msg>, mut c: Client, mut
     let _ = r.with_window(ui.app.MAIN) { mut win => {
         if c.desk.size != c.desk.scale && win.set_ui_scale(c.desk.size.to_u64()) { c.desk.scale = std.f32.round(win.ui_scale() * 1000.0).to_i64() }
         fresh = c.dress(mut win)
+        if c.hang(mut win) { fresh = true }
     } }
     if fresh { r.invalidate(ui.app.MAIN) }
     open && a.ends is .None
@@ -219,7 +222,7 @@ fn serve(mut r: ui.app.Runner<ui.app.Main, host.desk.Msg>, mut c: Client, mut a:
             .Put { path, to } => tell_put(mut c, System.put_at(path, to))
             .Attach { id, paths } => attach(mut r, mut c, id, paths)
             .Read { tag, path } => c.app.input(now_ms(), .Http { tag: move tag, status: 200, body: System.read(path) })
-            .Write { path, text } => if System.write(path, text) { save(mut c, mut a, path) }
+            .Write { path, text } => if System.write(path, text) { save(mut c, mut a, path) } else { c.app.input(now_ms(), .Desk(.NotSaved)) }
             .Install { path } => if System.install(path) { a.ends = .Some(.Quit) } else { c.app.input(now_ms(), .Desk(.Update(.Failed { why: .NotStored, detail: move path }))) }
             .Choose { id } => if host.system.Outside.choose(c.app.s.core.t(lang.messages.ATTACH), "") { a.wishes.push(.Attach { id }) } else { attach(mut r, mut c, id, System.choose()) }
         }

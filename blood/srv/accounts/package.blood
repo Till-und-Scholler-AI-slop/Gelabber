@@ -4,11 +4,15 @@ Package {
     deps: [
         Dep { name: "model", caps: [.Clock] }
         Dep { name: "lang", caps: [.Clock] }
+        Dep { name: "rights", caps: [.Clock] }
         Dep { name: "store", caps: [.Clock, .Fs, .Stdio] }
         Dep { name: "jobs", caps: [.Clock] }
         Dep { name: "srv.live", caps: [.Clock, .Fs, .Stdio] }
         Dep { name: "srv.passkeys", caps: [.Fs] }
         Dep { name: "sql", source: .Blood, caps: [.Clock] }
     ]
-    test_deps: [Dep { name: "sql.sqlite", source: .Blood, caps: [.Clock, .Fs, .Stdio] }]
+    test_deps: [
+        Dep { name: "sql.sqlite", source: .Blood, caps: [.Clock, .Fs, .Stdio] }
+        Dep { name: "srv.pretend", caps: [.Clock, .Fs, .Stdio] }
+    ]
 }

@@ -1,0 +1,139 @@
+/// The page "Sicherheit" and its dialogs.
+namespace lang.security
+
+pub const TITLE: lang.Text = lang.Text { de: "Sicherheit", en: "Security" }
+pub const SHOW: lang.Text = lang.Text { de: "Zeigen", en: "Show" }
+pub const HIDE: lang.Text = lang.Text { de: "Verbergen", en: "Hide" }
+pub const CHANGE: lang.Text = lang.Text { de: "Ändern", en: "Change" }
+pub const UNCONFIRMED: lang.Text = lang.Text { de: "Noch nicht bestätigt", en: "Not confirmed yet" }
+pub const REMOVE: lang.Text = lang.Text { de: "Entfernen", en: "Remove" }
+pub const LOAD_FAILED: lang.Text = lang.Text { de: "Diese Seite lässt sich gerade nicht laden.", en: "This page cannot be loaded right now." }
+
+pub const PASSWORD_SET: lang.Text = lang.Text { de: "Passwort festlegen", en: "Set a password" }
+pub const PASSWORD_CHANGE: lang.Text = lang.Text { de: "Passwort ändern", en: "Change password" }
+pub const PASSWORD_NONE: lang.Text = lang.Text { de: "Dein Konto hat noch kein Passwort.", en: "Your account has no password yet." }
+pub const PASSWORD_NOW: lang.Text = lang.Text { de: "Aktuelles Passwort", en: "Current password" }
+pub const PASSWORD_TEXT: lang.Text = lang.Text { de: "Alle anderen Geräte werden dabei abgemeldet.", en: "All other devices will be signed out." }
+pub const PASSWORD_DONE: lang.Text = lang.Text { de: "Dein neues Passwort gilt.", en: "Your new password is set." }
+
+pub const EMAIL_CHANGE: lang.Text = lang.Text { de: "E-Mail-Adresse ändern", en: "Change email address" }
+pub const EMAIL_NEW: lang.Text = lang.Text { de: "Neue E-Mail-Adresse", en: "New email address" }
+pub const EMAIL_DONE: lang.Text = lang.Text { de: "Deine neue Adresse gilt.", en: "Your new address is set." }
+pub const EMAIL_TWICE: lang.Text = lang.Text { de: "Stimmt die Adresse?", en: "Is the address right?" }
+pub fn email_twice(l: model.Language, email: str) -> str { match l {
+    .German => "Du meldest dich ab sofort mit $email an. Dieser Server kann die Adresse nicht mit einer Mail prüfen."
+    .English => "From now on you sign in with $email. This server cannot check the address with an email."
+} }
+pub const EMAIL_MAILED: lang.Text = lang.Text { de: "Sieh in dein neues Postfach", en: "Check your new inbox" }
+pub fn email_mailed(l: model.Language, email: str) -> str { match l {
+    .German => "Wir haben einen Link an $email geschickt. Die neue Adresse gilt, sobald du ihn öffnest. Er gilt 24 Stunden."
+    .English => "We sent a link to $email. The new address counts once you open it. It works for 24 hours."
+} }
+
+pub const SECOND: lang.Text = lang.Text { de: "Zwei-Faktor-Anmeldung", en: "Two-factor sign-in" }
+pub const SECOND_TEXT: lang.Text = lang.Text { de: "Nach dem Passwort fragt Gelabber nach einem Code aus einer Authenticator-App.", en: "After the password Gelabber asks for a code from an authenticator app." }
+pub fn second_on(l: model.Language, since: str, left: i64) -> str { match (l, left) {
+    (.German, 1) => "An seit $since. Noch 1 Wiederherstellungscode."
+    (.German, _) => "An seit $since. Noch $left Wiederherstellungscodes."
+    (.English, 1) => "On since $since. 1 recovery code left."
+    (.English, _) => "On since $since. $left recovery codes left."
+} }
+pub const TURN_ON: lang.Text = lang.Text { de: "Einschalten", en: "Turn on" }
+pub const TURN_OFF: lang.Text = lang.Text { de: "Ausschalten", en: "Turn off" }
+pub const SECOND_ON: lang.Text = lang.Text { de: "Zwei-Faktor-Anmeldung einschalten", en: "Turn on two-factor sign-in" }
+pub const SECOND_OFF: lang.Text = lang.Text { de: "Zwei-Faktor-Anmeldung ausschalten?", en: "Turn off two-factor sign-in?" }
+pub const SECOND_OFF_TEXT: lang.Text = lang.Text { de: "Danach reicht zum Anmelden wieder das Passwort.", en: "After that the password is enough to sign in again." }
+pub const SECOND_GONE: lang.Text = lang.Text { de: "Die Zwei-Faktor-Anmeldung ist aus.", en: "Two-factor sign-in is off." }
+pub const SCAN_TEXT: lang.Text = lang.Text { de: "Scanne den QR-Code mit deiner Authenticator-App oder gib dort den Schlüssel ein. Gib dann den Code ein, den die App zeigt.", en: "Scan the QR code with your authenticator app, or enter the key there. Then enter the code that the app shows." }
+pub const SCAN_LABEL: lang.Text = lang.Text { de: "QR-Code für die Authenticator-App", en: "QR code for the authenticator app" }
+pub const KEY: lang.Text = lang.Text { de: "Schlüssel", en: "Key" }
+pub const COPY_KEY: lang.Text = lang.Text { de: "Schlüssel kopieren", en: "Copy key" }
+pub const CODE: lang.Text = lang.Text { de: "Code", en: "Code" }
+pub const CODE_HINT: lang.Text = lang.Text { de: "Aus der Authenticator-App oder ein Wiederherstellungscode", en: "From the authenticator app, or a recovery code" }
+pub const CODES: lang.Text = lang.Text { de: "Wiederherstellungscodes", en: "Recovery codes" }
+pub const CODES_TEXT: lang.Text = lang.Text { de: "Mit einem dieser Codes kommst du ohne deine App in dein Konto. Jeder gilt einmal. Bewahre sie sicher auf, du siehst sie nur jetzt.", en: "With one of these codes you get into your account without your app. Each works once. Keep them safe; you see them only now." }
+pub const CODES_WARN: lang.Text = lang.Text { de: "Du hast die Codes noch nicht kopiert oder gespeichert. Ohne sie kommst du nicht mehr in dein Konto, wenn du dein Telefon verlierst.", en: "You have not copied or saved the codes yet. Without them you cannot get into your account if you lose your phone." }
+pub const CODES_NEW: lang.Text = lang.Text { de: "Neue Codes", en: "New codes" }
+pub const CODES_NEW_TITLE: lang.Text = lang.Text { de: "Neue Wiederherstellungscodes?", en: "New recovery codes?" }
+pub const CODES_NEW_TEXT: lang.Text = lang.Text { de: "Die alten Codes gelten danach nicht mehr.", en: "The old codes stop working." }
+pub const COPY: lang.Text = lang.Text { de: "Kopieren", en: "Copy" }
+pub const STORE: lang.Text = lang.Text { de: "Als Datei speichern", en: "Save as a file" }
+pub const DONE: lang.Text = lang.Text { de: "Fertig", en: "Done" }
+
+pub const PASSKEYS: lang.Text = lang.Text { de: "Passkeys", en: "Passkeys" }
+pub const PASSKEYS_TEXT: lang.Text = lang.Text { de: "Damit meldest du dich mit Fingerabdruck, Gesicht oder einem Sicherheitsschlüssel an, ohne Passwort und Code.", en: "They sign you in with a fingerprint, your face or a security key, without a password or a code." }
+pub const PASSKEY_ADD: lang.Text = lang.Text { de: "Passkey hinzufügen", en: "Add a passkey" }
+pub const PASSKEY_NAME: lang.Text = lang.Text { de: "Name", en: "Name" }
+pub const PASSKEY_NAME_HINT: lang.Text = lang.Text { de: "Zum Beispiel das Gerät, auf dem er liegt", en: "For example the device it is on" }
+pub const PASSKEY_DONE: lang.Text = lang.Text { de: "Der Passkey ist hinzugefügt.", en: "The passkey was added." }
+pub const PASSKEY_FULL: lang.Text = lang.Text { de: "Mehr als 20 gehen nicht.", en: "20 is the most." }
+pub const PASSKEY_NOT_HERE: lang.Text = lang.Text { de: "Dieser Browser kann keine Passkeys anlegen.", en: "This browser cannot create passkeys." }
+pub const IN_BROWSER: lang.Text = lang.Text { de: "Im Browser hinzufügen", en: "Add it in the browser" }
+pub fn passkey_drop(l: model.Language, name: str) -> str { match l { .German => "Passkey „$name“ entfernen?", .English => "Remove the passkey “$name”?" } }
+pub const PASSKEY_DROP_TEXT: lang.Text = lang.Text { de: "Damit kannst du dich dann nicht mehr anmelden. Angemeldete Geräte bleiben angemeldet.", en: "You can no longer sign in with it. Devices that are signed in stay signed in." }
+pub fn passkey_line(l: model.Language, made: str, used: Option<str>) -> str { match (l, used) {
+    (.German, .Some(u)) => "Hinzugefügt $made, zuletzt benutzt $u"
+    (.German, .None) => "Hinzugefügt $made, noch nie benutzt"
+    (.English, .Some(u)) => "Added $made, last used $u"
+    (.English, .None) => "Added $made, never used"
+} }
+
+pub const PROVIDERS: lang.Text = lang.Text { de: "Andere Konten", en: "Other accounts" }
+pub const PROVIDERS_TEXT: lang.Text = lang.Text { de: "Ein verbundenes Konto öffnet auch dieses hier.", en: "A connected account opens this one too." }
+pub const CONNECT: lang.Text = lang.Text { de: "Verbinden", en: "Connect" }
+pub const DISCONNECT: lang.Text = lang.Text { de: "Trennen", en: "Disconnect" }
+pub fn connect(l: model.Language, name: str) -> str { match l { .German => "$name verbinden", .English => "Connect $name" } }
+pub fn connect_text(l: model.Language, name: str) -> str { match l { .German => "Du meldest dich gleich bei $name an und kommst dann hierher zurück.", .English => "You will sign in at $name and then come back here." } }
+pub fn disconnect(l: model.Language, name: str) -> str { match l { .German => "$name trennen?", .English => "Disconnect $name?" } }
+pub fn disconnect_text(l: model.Language, name: str) -> str { match l { .German => "Mit $name kannst du dich hier dann nicht mehr anmelden.", .English => "You can no longer sign in here with $name." } }
+pub const NOT_CONNECTED: lang.Text = lang.Text { de: "Nicht verbunden", en: "Not connected" }
+
+pub const STALE: lang.Text = lang.Text { de: "Dein Konto hat kein Passwort, nach dem wir fragen können. Melde dich deshalb noch einmal an, dann geht es hier weiter.", en: "Your account has no password to ask for. So sign in once more, and then you go on here." }
+
+pub const DEVICES: lang.Text = lang.Text { de: "Angemeldete Geräte", en: "Signed-in devices" }
+pub const THIS_ONE: lang.Text = lang.Text { de: "Dieses Gerät", en: "This device" }
+pub const FRESH: lang.Text = lang.Text { de: "Neu", en: "New" }
+pub fn device_line(l: model.Language, made: str, seen: str) -> str { match l { .German => "Angemeldet $made, zuletzt aktiv $seen", .English => "Signed in $made, last active $seen" } }
+pub const SIGN_OUT: lang.Text = lang.Text { de: "Abmelden", en: "Sign out" }
+pub fn sign_out(l: model.Language, name: str) -> str { match l { .German => "$name abmelden?", .English => "Sign out $name?" } }
+pub fn sign_out_button(l: model.Language, name: str) -> str { match l { .German => "$name abmelden", .English => "Sign out $name" } }
+pub const SIGN_OUT_OTHERS: lang.Text = lang.Text { de: "Alle anderen abmelden", en: "Sign out all others" }
+pub const SIGN_OUT_OTHERS_TITLE: lang.Text = lang.Text { de: "Alle anderen Geräte abmelden?", en: "Sign out all other devices?" }
+pub const SIGN_OUT_OTHERS_TEXT: lang.Text = lang.Text { de: "Dieses Gerät bleibt angemeldet.", en: "This device stays signed in." }
+pub const SIGNED_OUT: lang.Text = lang.Text { de: "Abgemeldet.", en: "Signed out." }
+
+pub const LET_IN_TITLE: lang.Text = lang.Text { de: "Neues Gerät anmelden", en: "Sign in a new device" }
+pub const LET_IN_TEXT: lang.Text = lang.Text { de: "Öffne Gelabber auf dem neuen Gerät und wähle „Mit einem anderen Gerät anmelden“. Gib den Code ein, der dort steht.", en: "Open Gelabber on the new device and choose “Sign in with another device”. Enter the code it shows." }
+pub const LET_IN_CODE: lang.Text = lang.Text { de: "Code des neuen Geräts", en: "Code of the new device" }
+pub const LET_IN_SCAN: lang.Text = lang.Text { de: "QR-Code scannen", en: "Scan the QR code" }
+pub const NO_CAMERA: lang.Text = lang.Text { de: "Gelabber darf die Kamera nicht benutzen. Gib den Code ein.", en: "Gelabber may not use the camera. Enter the code." }
+pub const LET_IN_ASK: lang.Text = lang.Text { de: "Ist das dein Gerät?", en: "Is this your device?" }
+pub fn let_in_ask(l: model.Language, name: str, time: str) -> str { match l {
+    .German => "$name möchte sich seit $time Uhr bei deinem Konto anmelden. Erlaube das nur, wenn das Gerät gerade vor dir steht."
+    .English => "$name has been asking to sign in to your account since $time. Allow it only if that device is in front of you."
+} }
+pub const ALLOW: lang.Text = lang.Text { de: "Anmelden", en: "Sign it in" }
+pub const LET_IN: lang.Text = lang.Text { de: "Das Gerät wird angemeldet.", en: "The device is being signed in." }
+
+pub const END: lang.Text = lang.Text { de: "Konto beenden", en: "End the account" }
+pub const REST: lang.Text = lang.Text { de: "Konto deaktivieren", en: "Deactivate account" }
+pub const REST_ASK: lang.Text = lang.Text { de: "Konto deaktivieren?", en: "Deactivate your account?" }
+pub const REST_TEXT: lang.Text = lang.Text { de: "Du wirst überall abgemeldet, und andere sehen dein Konto als deaktiviert. Sobald du dich wieder anmeldest, kannst du es wiederherstellen.", en: "You will be signed out everywhere, and others see your account as deactivated. Once you sign in again you can restore it." }
+pub const REST_YES: lang.Text = lang.Text { de: "Deaktivieren", en: "Deactivate" }
+pub const DELETE: lang.Text = lang.Text { de: "Konto löschen", en: "Delete account" }
+pub const DELETE_ASK: lang.Text = lang.Text { de: "Konto löschen?", en: "Delete your account?" }
+pub fn delete_text(l: model.Language, date: Option<str>) -> str { match (l, date) {
+    (.German, .Some(d)) => "Dein Konto ist am $d endgültig gelöscht. Bis dahin kannst du dich anmelden und es wiederherstellen. Wenn du deine Daten behalten willst, fordere vorher ein Archiv an."
+    (.German, .None) => "Dein Konto wird sofort und endgültig gelöscht. Wenn du deine Daten behalten willst, fordere vorher ein Archiv an."
+    (.English, .Some(d)) => "Your account will be gone for good on $d. Until then you can sign in and restore it. If you want to keep your data, ask for an archive first."
+    (.English, .None) => "Your account will be deleted at once and for good. If you want to keep your data, ask for an archive first."
+} }
+pub const MESSAGES: lang.Text = lang.Text { de: "Deine Nachrichten", en: "Your messages" }
+pub const KEEP: lang.Text = lang.Text { de: "Bleiben stehen, unter „Gelöschter Nutzer“", en: "Stay, under “Deleted user”" }
+pub const DROP: lang.Text = lang.Text { de: "Werden auch gelöscht", en: "Are deleted too" }
+pub const TYPE_EMAIL: lang.Text = lang.Text { de: "Deine E-Mail-Adresse, zur Bestätigung", en: "Your email address, to confirm" }
+pub const OWNER: lang.Text = lang.Text { de: "Dir gehören noch diese Server. Übergib sie an jemanden oder lösche sie, dann geht es weiter.", en: "You still own these servers. Hand them over or delete them, then you can go on." }
+
+/// For somebody whose account is gone or put to rest.
+pub const GONE_PERSON: lang.Text = lang.Text { de: "Gelöschter Nutzer", en: "Deleted user" }
+pub const RESTING_PERSON: lang.Text = lang.Text { de: "Deaktiviert", en: "Deactivated" }

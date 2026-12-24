@@ -1,0 +1,59 @@
+/// The moving pictures of a call: which slot of the window holds which of them, and how they stand in their
+/// boxes. `host.window` fills the slots.
+namespace host.desk
+
+/// `name` is the `href` of the node that shows it, `w` and `h` are the size of the picture itself.
+pub struct Stream { pub name: str, pub slot: ui.ExternalSlot, pub w: f32, pub h: f32 }
+
+/// The slot for a picture of this size, a free one when it is new. `.None`: all are taken.
+pub fn Desk.slot(mut d: Desk, name: str, w: f32, h: f32) -> Option<ui.ExternalSlot> {
+    for s in mut d.streams {
+        if s.name != name { continue }
+        s.w = w
+        s.h = h
+        return .Some(s.slot)
+    }
+    for n in 1..=ui.MAX_EXTERNAL {
+        if d.streams.any({ s => s.slot.raw == n }) { continue }
+        let .Some(slot) = ui.ExternalSlot.new(n) else { continue }
+        d.streams.push(Stream { name: name.clone(), slot, w, h })
+        return .Some(slot)
+    }
+    .None
+}
+
+/// Forgets a picture. Answers the slot that is free now.
+pub fn Desk.unslot(mut d: Desk, name: str) -> Option<ui.ExternalSlot> {
+    let slot: Option<ui.ExternalSlot> = .None
+    for s in d.streams { if s.name == name { slot = .Some(s.slot) } }
+    d.streams.retain { s => s.name != name }
+    slot
+}
+
+/// The names of the pictures that have a box now, and how wide each box is on the screen.
+pub fn Desk.boxes(d: Desk, root: view.Node) -> Vec<(str, f32)> {
+    let out: Vec<(str, f32)> = []
+    d.gather_boxes(root, mut out)
+    out
+}
+
+fn Desk.gather_boxes(d: Desk, n: view.Node, mut out: Vec<(str, f32)>) {
+    if n.kind is .Stream && n.id.to_u64() < d.flow.at.len() { out.push((n.href.clone(), d.flow.at[n.id.to_u64()].w * d.scale.to_f32() / 1000.0)) }
+    for k in n.kids { d.gather_boxes(k, mut out) }
+}
+
+/// The whole picture, as large as its box allows.
+fn Desk.stream(d: Desk, n: view.Node, s: kit.Style, r: ui.Rect, mut v: ui.View<Msg>) {
+    let mask = v.style(ui.Style { bg: .Some(d.ink(s.bg)), radius: d.radius(s, r), clip_children: true, transition: .Snap })
+    let g = v.open_stack("b", ui.Box { w: .Fixed { pt: r.w }, h: .Fixed { pt: r.h }, style: mask })
+    for x in d.streams {
+        if x.name != n.href || x.w <= 0.0 || x.h <= 0.0 { continue }
+        let k = std.num.min<f32>(r.w / x.w, r.h / x.h)
+        let none = v.style(ui.Style {})
+        let at = place_at(mut v, 1, (r.w - x.w * k) / 2.0, (r.h - x.h * k) / 2.0, none)
+        v.image("i", ui.Size { w: x.w * k, h: x.h * k }, ui.ImageId.external(x.slot))
+        v.describe(0, n.label)
+        v.end(at)
+    }
+    v.end(g)
+}

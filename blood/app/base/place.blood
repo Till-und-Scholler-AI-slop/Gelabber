@@ -12,6 +12,41 @@ pub enum Area {
     Operator
 }
 
+/// What the card shows that stands in place of the app for somebody who is not signed in.
+@derive(Copy, Eq, Show)
+pub enum Way {
+    SignIn
+    Register
+    Forgot
+    /// Links from mails: a new password, a first confirmation, another address.
+    Reset
+    Verify
+    Move
+    /// Back from a provider.
+    Back
+    /// The desktop app sent the browser here, to be signed in by it.
+    App
+    /// Another device shows a code and wants in. That takes somebody who is signed in.
+    Device
+}
+
+pub fn Way.path(w: Way) -> str {
+    match w {
+        .SignIn => "/login", .Register => "/register", .Forgot => "/forgot-password", .Reset => "/reset-password", .Verify => "/verify-email"
+        .Move => "/confirm-email", .Back => "/sign-in/back", .App => "/sign-in/app", .Device => "/approve-device"
+    }
+}
+
+fn Way.of(path: str) -> Option<Way> {
+    for w in [Way.SignIn, .Register, .Forgot, .Reset, .Verify, .Move, .Back, .App, .Device] { if w.path() == path { return .Some(w) } }
+    match path {
+        "/passkey-sign-in" => .Some(.App)
+        // Steps of a sign-in that the browser cannot come back to.
+        "/sign-in/name" | "/sign-in/code" => .Some(.SignIn)
+        _ => .None
+    }
+}
+
 @derive(Eq, Show)
 pub enum Place {
     /// `/`: wherever the person was last, or the welcome page of somebody without a server.
@@ -36,6 +71,7 @@ pub enum Place {
     Invite { code: str }
     Template { code: str }
     Friend { code: str }
+    Door(Way)
     /// Every part of `kit` on one page.
     Parts
     /// Nothing has this address.
@@ -94,6 +130,7 @@ priv fn place_of(path: str) -> Place {
     let lost = Place.Lost { path: path.clone() }
     let n = parts.len()
     if n == 0 { return .Start }
+    if Way.of("/${std.text.join(parts, "/")}") is .Some(w) { return .Door(w) }
     match parts[0] {
         "d" => {
             if n == 1 { return .Home }
@@ -166,6 +203,7 @@ pub fn Place.path(p: Place) -> str {
         .Invite { code } => "/invite/$code"
         .Template { code } => "/template/$code"
         .Friend { code } => "/friend/$code"
+        .Door(w) => w.path()
         .Parts => "/parts"
         .Lost { path } => path.clone()
     }
