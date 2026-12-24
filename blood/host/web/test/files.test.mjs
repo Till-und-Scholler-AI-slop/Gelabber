@@ -4,6 +4,12 @@ import assert from 'node:assert/strict'
 import { control, everywhere, ORIGIN, scene, serve } from './site.mjs'
 
 everywhere(it => {
+  it('MSG-063 the right button on a file in a message opens the menu of the file', {}, async page => {
+    await scene(page, 'files')
+    await page.getByText('900 B').click({ button: 'right' })
+    await page.getByRole('menu', { name: 'Aktionen zur Datei' }).getByText('Link kopieren').waitFor()
+  })
+
   it('the large view of a picture listens to plain keys', {}, async page => {
     await scene(page, 'viewer')
     await page.getByText('2/5').waitFor()
