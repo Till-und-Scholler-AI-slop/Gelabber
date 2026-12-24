@@ -75,12 +75,12 @@ fn first_life() -> Vec<Do> {
         .Press { name: "Konto erstellen" }, .Type { into: "E-Mail-Adresse", text: "till@example.org" }, .Type { into: "Anzeigename", text: "Till" }
         .Type { into: "Benutzername", text: "till" }, .Type { into: "Passwort", text: "right horse" }, .Press { name: "Konto erstellen" }
         .Says { text: "Du bist noch auf keinem Server" }, .Press { name: "Server erstellen" }, .Type { into: "Name des Servers", text: "Sofa" }, .Press { name: "Erstellen" }
-        .Press { name: "Textkanal erstellen" }, .Type { into: "Name des Kanals", text: "Neue Fotos" }, .Press { name: "Erstellen" }, .Has { name: BOX.clone() }
+        .Press { name: "Schließen" }, .Press { name: "Kanal in „Textkanäle“ erstellen" }, .Type { into: "Name des Kanals", text: "Neue Fotos" }, .Press { name: "Erstellen" }, .Has { name: BOX.clone() }
         .Write { text: "Hallo **zusammen**" }, .Says { text: "zusammen" }
         .Write { text: "Zweite" }, .Menu { on: "Zweite" }, .Press { name: "Löschen" }, .Press { name: "Löschen" }, .Silent { text: "Zweite" }
         .Press { name: "Datei anhängen" }, .Says { text: "bild.png" }, .Type { into: BOX.clone(), text: "Mit Bild" }, .Press { name: "Senden" }, .Pictures, .Shot { name: "picture" }
         // The voice is one out of numbers, which goes through the call engine and the server.
-        .Press { name: "Sprachkanal erstellen" }, .Type { into: "Name des Kanals", text: "Küche" }, .Press { name: "Erstellen" }, .Press { name: "Küche" }
+        .Press { name: "Kanal in „Sprachkanäle“ erstellen" }, .Press { name: "Sprache" }, .Type { into: "Name des Kanals", text: "Küche" }, .Press { name: "Erstellen" }, .Press { name: "Küche" }
         .Press { name: "Beitreten" }, .Lists { name: "Till, spricht" }, .Shot { name: "call" }, .Press { name: "Mikrofon ausschalten" }, .Lists { name: "Till, stumm" }
         .Press { name: "Kamera einschalten" }, .Streams { count: 1 }, .Shot { name: "camera" }, .Press { name: "Kamera einschalten" }, .Silent { text: "Noch sieht dich niemand" }
         // The settings put a background behind the person, whom this camera does not have.
