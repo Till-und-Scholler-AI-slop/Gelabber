@@ -50,6 +50,10 @@ pub enum Audit.What {
     SeenBy, UsedBy, Topic, Category, Limit, Slow, Adult
     Wait, AccountAge, MentionsMost, BlockedWords, PausedUntil, TalksPaused, TimeoutUntil
     Rules, Welcome, AwayRoom, AwayAfter, Listed, Approval, Tags, Quality, Region, Expires, Uses, Owner, Channel
+    /// Members who chose no level hear of every message.
+    AllNotify
+    /// The messages of a webhook may call everybody.
+    HookCalls
 }
 
 @derive(Eq, Show, std.Json)

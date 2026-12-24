@@ -24,6 +24,8 @@ pub enum Msg {
     Files { json: str }
     PictureOff
     Details
+    /// Shows or hides the numbers that would go along.
+    LookAtDetails
     Send
     More
     Open(model.Id<model.Feedback>)
@@ -58,6 +60,7 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
         .Files { json } => attach(mut s.new, json, mut c)
         .PictureOff => drop_picture(mut s.new, mut c)
         .Details => s.new.details = !s.new.details
+        .LookAtDetails => s.new.looks = !s.new.looks
         .Send => send(mut s.new, mut c)
         .More => if s.mine is .Some(p) { c.ask(.Contact(.Feedback(.Mine { skip: p.entries.len().to_i64() }))) }
         .Open(id) => open(mut s, id, mut c)

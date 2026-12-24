@@ -1,0 +1,23 @@
+namespace srv.messages
+
+test "the messages of a deleted channel go bit by bit, and those of others stay" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = srv.live.Stage.open([srv.post.tables(), srv.links.tables()])?
+        let voice = s.voice
+        let text = s.text
+        for i in 0..BURIED_MOST + 20 {
+            let id = i.to_i64() + 1
+            let _ = sql"INSERT INTO messages(id, room, author, text, made_ms, pos) VALUES($id, ${if i % 100 == 99 { voice } else { text }}, ${s.till.user}, 'x', 0, $id)".exec()?
+        }
+        store.add_file(model.File { id: model.Id<model.File> { n: 1 }, name: "a", mime: "x/y", size: 1 }, s.till.user, 0)?
+        let _ = store.attach(model.Id<model.Message> { n: 1 }, text, s.till.user, [model.Id<model.File> { n: 1 }])?
+        let _ = sql"INSERT INTO tallies(id, room, message, emoji, count) VALUES(1, $text, 1, 'x', 1)".exec()?
+        s.world.act<()>(.None) { mut w => w.drop_room(text)? }?
+        clear_graves()?
+        let left = sql"SELECT count(*) FROM messages".scalar<i64>()?
+        assert left == 20 && srv.live.buried()? == [text] && store.find_file(model.Id<model.File> { n: 1 })? is .None
+        clear_graves()?
+        assert sql"SELECT count(*) FROM messages WHERE room = $voice".scalar<i64>()? == 5 && sql"SELECT count(*) FROM messages".scalar<i64>()? == 5
+        assert srv.live.buried()?.is_empty() && sql"SELECT count(*) FROM tallies".scalar<i64>()? == 0
+    }
+}

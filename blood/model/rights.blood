@@ -175,6 +175,8 @@ pub enum Denial {
     Yours
     /// A poll, a forwarded message or a line of the app does not change.
     Fixed
+    /// Nobody votes in a poll that is over.
+    PollEnded
 
     OwnerOnly
     /// Nobody does this to the owner of the server.
@@ -200,6 +202,10 @@ pub enum Denial {
     Banned
     JoinsPaused
     NameBlocked
+    /// The way in is a request that a moderator answers.
+    AsksFirst
+    /// The rules are no longer those that they read.
+    RulesChanged
 
     /// The server lets one message name only so many people and roles.
     TooManyMentions { most: i64 }
@@ -220,5 +226,6 @@ pub enum Denial {
     /// The only shared servers have paused messages between strangers.
     DirectPaused
     AlreadyFriends
+    NotFriends
     AskedLately { until_ms: i64 }
 }

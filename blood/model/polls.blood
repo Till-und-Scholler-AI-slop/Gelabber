@@ -1,0 +1,82 @@
+/// Questions with answers to pick. A poll is a message that holds nothing else.
+namespace model
+
+pub const POLL_QUESTION_MOST: u64 = 300
+pub const POLL_OPTIONS_LEAST: u64 = 2
+pub const POLL_OPTIONS_MOST: u64 = 10
+pub const POLL_OPTION_MOST: u64 = 55
+/// How long a poll can run, in hours.
+pub const POLL_HOURS: [i64; 4] = [1, 24, 72, 168]
+
+@derive(Eq, Show, std.Json)
+pub struct Poll {
+    question: str
+    options: Vec<str>
+    /// People may pick more than one answer.
+    many: bool = false
+    ends_ms: i64
+    ended: bool = false
+    /// Votes of each option.
+    counts: Vec<i64>
+    voters: i64 = 0
+    /// The options the reader picked.
+    @std.Json(omit_empty: true)
+    mine: Vec<u64> = []
+}
+
+@derive(Eq, Show, std.Json)
+pub enum Poll.Command {
+    /// The answer is `Message.Reply.Sent`.
+    Start { key: str, room: Id<Room>, question: str, options: Vec<str>, many: bool, hours: i64 }
+    /// In place of what this person picked before. Nothing picked takes the vote back.
+    Vote { id: Id<Message>, picks: Vec<u64> }
+    Voters { id: Id<Message>, option: u64 }
+    End { id: Id<Message> }
+}
+
+@derive(Eq, Show, std.Json)
+pub enum Poll.Reply {
+    /// The people whom the reader blocks are only counted.
+    Voters { people: Vec<User>, blocked: i64 }
+}
+
+@derive(Eq, Show, std.Json)
+pub enum Poll.Event {
+    Counted { room: Id<Room>, id: Id<Message>, counts: Vec<i64>, voters: i64, ended: bool }
+    /// What the reader picked, for their other devices.
+    Picked { room: Id<Room>, id: Id<Message>, picks: Vec<u64> }
+}
+
+/// The options with the most votes; several when they tie, none when nobody voted.
+pub fn Poll.winners(p: Poll) -> Vec<u64> {
+    let most: i64 = 0
+    for n in p.counts { most = std.num.max(most, n) }
+    let out: Vec<u64> = []
+    if most == 0 { return out }
+    for i in 0..p.counts.len() { if p.counts[i] == most { out.push(i) } }
+    out
+}
+
+/// How many of a hundred who voted picked this option.
+pub fn Poll.share(p: Poll, option: u64) -> i64 { if p.voters == 0 { 0 } else { (p.counts[option] * 100 + p.voters / 2) / p.voters } }
+
+/// A new poll as it is stored.
+pub fn Poll.fresh(question: str, options: Vec<str>, many: bool, hours: i64, now_ms: i64) -> Poll fails { Refusal } {
+    let asked = question.trim()
+    check_line(.Question, asked, POLL_QUESTION_MOST)?
+    let all: Vec<str> = []
+    for o in options {
+        let one = o.trim()
+        check_line(.Option, one, POLL_OPTION_MOST)?
+        if all.any({ x => std.text.lower(x) == std.text.lower(one) }) { fail .Bad { field: .Option, why: .Taken } }
+        all.push(one)
+    }
+    if all.len() < POLL_OPTIONS_LEAST { fail .Bad { field: .Option, why: .Short } }
+    if all.len() > POLL_OPTIONS_MOST { fail .Bad { field: .Option, why: .Long } }
+    let fits = false
+    for h in POLL_HOURS { if h == hours { fits = true } }
+    if !fits { fail .Bad { field: .Time, why: .Wrong } }
+    let counts: Vec<i64> = []
+    for _ in all { counts.push(0) }
+    Poll { question: asked, options: all, many, ends_ms: now_ms + hours * 3_600_000, counts }
+}

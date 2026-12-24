@@ -22,7 +22,7 @@ priv fn overview(w: srv.live.World) -> model.Operator.Overview needs { sql.Db, s
     let today = model.first_id<model.Message>(now - now % srv.live.DAY_MS).n
     model.Operator.Overview {
         accounts
-        servers: model.Operator.Servers { all: w.servers.len().to_i64(), blocked: .Some(blocked) }
+        servers: model.Operator.Servers { all: w.servers.len().to_i64(), blocked: .Some(blocked), unlisted: .Some(srv.servers.delisted()?.len().to_i64()) }
         messages: model.Operator.Messages { day: day_all, week: week_all, direct_week }
         files: model.Operator.Files {
             count: sql"SELECT COALESCE(SUM(files), 0) FROM weights".scalar<i64>()?

@@ -61,7 +61,8 @@ pub struct Call.Away { room: Id<Room>, after_min: i64 }
 @derive(Eq, Show, std.Json)
 pub struct Call.Join {
     ticket: str
-    /// Port for QUIC and WebTransport, on the host the client reached the server under.
+    /// Name or address for QUIC and WebTransport. Empty: the host the client reached the server under.
+    host: str = ""
     udp: u16
     /// SHA-256 of the certificates that count now, in base64, for `serverCertificateHashes`.
     hashes: Vec<str>

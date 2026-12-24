@@ -52,7 +52,7 @@ fn wants_live(c: app.base.Core, r: Runs) -> bool {
     let .Some(room) = c.room_at(r.room) else { return false }
     // Whoever sits in the same call sees it there.
     if c.calls.here is .Some(h) && (c.calls.deafened || h.seat.room == r.room) { return false }
-    c.notice.wants_lives(r.server, c.now_ms) && c.rule(room).muted_ms == 0
+    c.notice.wants_lives(room, c.now_ms)
 }
 
 fn of_live(c: app.base.Core, r: Runs) -> app.base.Tell {

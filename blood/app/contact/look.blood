@@ -19,6 +19,8 @@ pub fn looks() -> Vec<kit.Look> { [
     kit.Look { name: "contact-about", is: kit.Style { w: .Fill, gap: 4 } }
     kit.Look { name: "contact-fact", is: kit.Style { row: true, w: .Fill, gap: 12, text: .Body, ink: .Text } }
     kit.Look { name: "contact-what", is: kit.Style { w: .Px(96), text: .Body, ink: .Muted } }
+    kit.Look { name: "contact-look", is: kit.Style { row: true, w: .Fill } }
+    kit.Look { name: "contact-report", is: kit.Style { w: .Fill, max_h: 240, pad: kit.sides(12, 8), radius: .Md, bg: .Field, text: .Small, scroll: true } }
     kit.Look { name: "contact-entry", is: kit.Style { w: .Fill, pad: kit.all(12), gap: 8, align: .Start, radius: .Md, line: .Line } }
     kit.Look { name: "contact-head", is: kit.Style { row: true, wrap: true, w: .Fill, gap: 8, align: .Center } }
     kit.Look { name: "contact-thread", is: kit.Style { w: .Fill, gap: 8 } }

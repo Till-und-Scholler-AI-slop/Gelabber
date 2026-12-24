@@ -35,6 +35,8 @@ pub struct Device {
     person: srv.pretend.Person = srv.pretend.Person { subject: "a-1", email: "anna@example.org" }
     /// What the camera sees.
     seen: Option<str> = .None
+    /// The last file that it downloaded, and where the server has it.
+    got: Option<(model.File, str)> = .None
 }
 
 fn Device.wind(mut d: Device, tag: str) { d.timers.retain { x => x.0 != tag } }
@@ -116,6 +118,10 @@ pub fn Town.settle(mut t: Town) needs { sql.Db, jobs.Jobs, std.sys.Clock, std.sy
                     if cookie is .Some(c) { t.on[a.by].cookie = c.clone() }
                     (status.to_i64(), body.clone())
                 }
+                .File { file, path } => {
+                    t.on[a.by].got = .Some((file.clone(), path.clone()))
+                    (200i64, "")
+                }
                 _ => (500i64, "")
             }
             t.on[a.by].app.input(srv.live.now_ms(), .Http { tag: a.tag.clone(), status, body })
@@ -195,6 +201,13 @@ fn Town.perform(mut t: Town, d: u64, x: app.base.Fx) needs { sql.Db, jobs.Jobs, 
     }
 }
 
+/// The browser downloads what a link leads to.
+pub fn Town.fetch(mut t: Town, d: u64, path: str) needs { sql.Db, jobs.Jobs, std.sys.Clock, std.sys.Random, std.sys.Fs } {
+    t.on[d].got = .None
+    t.perform(d, .Http { tag: "", method: "GET", path: path.clone(), body: "" })
+    t.settle()
+}
+
 /// A browser leaves for this page. The desktop program only asks the system to open it.
 fn Town.go(mut t: Town, d: u64, address: str) needs { sql.Db, jobs.Jobs, std.sys.Clock, std.sys.Random, std.sys.Fs } {
     t.on[d].visited.push(address.clone())
@@ -272,6 +285,8 @@ pub fn Town.says(t: Town, d: u64, text: str) -> bool { t.words(d).contains(text)
 pub fn Town.has(t: Town, d: u64, name: str) -> bool { app.play.control(t.on[d].app.screen.root, name) != 0 }
 /// Whether the control is there and refuses to be pressed.
 pub fn Town.is_off(t: Town, d: u64, name: str) -> bool { t.on[d].app.screen.root.at(app.play.control(t.on[d].app.screen.root, name)) is .Some(n) && n.has(view.DISABLED) }
+/// The address behind a link.
+pub fn Town.leads(t: Town, d: u64, name: str) -> str { match t.on[d].app.screen.root.at(app.play.control(t.on[d].app.screen.root, name)) { .Some(n) => n.href.clone(), .None => "" } }
 pub fn Town.hint(t: Town, d: u64, label: str) -> str { match t.on[d].app.screen.root.at(app.play.control(t.on[d].app.screen.root, label)) { .Some(n) => n.hint.clone(), .None => "" } }
 pub fn Town.value(t: Town, d: u64, label: str) -> str { match t.on[d].app.screen.root.at(app.play.control(t.on[d].app.screen.root, label)) { .Some(n) => n.text.clone(), .None => "" } }
 
@@ -345,7 +360,8 @@ pub fn Town.found(mut t: Town, d: u64) needs { sql.Db, jobs.Jobs, std.sys.Clock,
     t.press(d, "Server erstellen")
     t.type_into(d, "Name des Servers", "Sofa")
     t.press(d, "Erstellen")
-    t.press(d, "Textkanal erstellen")
+    t.press(d, "Schließen")
+    t.press(d, "Kanal in „Textkanäle“ erstellen")
     t.type_into(d, "Name des Kanals", "ideen")
     t.press(d, "Erstellen")
     t.press(d, "ideen")

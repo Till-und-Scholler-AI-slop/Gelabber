@@ -1,0 +1,27 @@
+/// A message in one line of plain words, for lists, replies and notifications.
+namespace app.base
+
+/// What a message says: its text without marks, or what it is when it has none.
+pub fn Core.gist(c: Core, m: model.Message) -> str {
+    if m.line is .Some(line) { return c.line(line, m.author) }
+    if m.poll is .Some(p) { return "${c.t(lang.talks.POLL)}: ${p.question}" }
+    let text = mark.plain_text(m.text, c)
+    if !text.is_empty() { return text }
+    if m.files.is_empty() { return "" }
+    let f: view model.File = m.files[0]
+    let what = if f.voice is .Some(_) { lang.talks.VOICE } else if f.mime.starts_with("image/") { lang.talks.PICTURE } else if f.mime.starts_with("video/") { lang.talks.VIDEO } else if f.mime.starts_with("audio/") { lang.talks.SOUND } else { lang.talks.FILE }
+    if m.files.len() == 1 { c.t(what) } else { lang.talks.files(c.language, m.files.len()) }
+}
+
+/// A line that the app wrote. `who` is the person it happened to.
+pub fn Core.line(c: Core, line: model.Message.Line, who: model.Id<model.User>) -> str {
+    let name = c.person(who)
+    match line {
+        .Joined => lang.talks.joined(c.language, name)
+        .Call { lasted_ms } => match lasted_ms { .Some(ms) => lang.talks.call(c.language, name, ms), .None => lang.talks.missed(c.language, name) }
+        .PollEnded { question, won, .. } => lang.talks.poll_ended(c.language, question, won)
+        .GroupNamed { name: title } => lang.talks.named(c.language, name, title)
+        .GroupAdded { by } => lang.talks.added(c.language, name, c.person(by))
+        .GroupLeft => lang.talks.gone(c.language, name)
+    }
+}

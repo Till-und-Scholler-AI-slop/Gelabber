@@ -1,0 +1,191 @@
+/// A person in front of a screen who tries whatever it offers.
+namespace sim
+
+/// One thing that happens in the town. The numbers choose among what is there at that moment, so a
+/// list of deeds still runs when some of them are taken out.
+@derive(Copy, Eq, Show)
+pub enum Deed {
+    /// Types a text into the largest field in front and sends it.
+    Write { device: u64, how: u64 }
+    /// Uses any control on the screen.
+    Use { device: u64, which: u64, how: u64 }
+    Scroll { device: u64, older: bool }
+    Tunnel { device: u64, on: bool }
+    /// The connections break without the device knowing why.
+    Cut { device: u64 }
+    Reload { device: u64 }
+    /// The browser's back and forward.
+    Walk { device: u64, back: bool }
+    Resize { device: u64, width: u64 }
+    /// The network of everybody: 0 is good.
+    Weather { kind: u64 }
+    Wait { ms: u64 }
+    /// Whoever runs a server changes something about it.
+    Rule { which: u64 }
+    /// Everybody stops, and what must hold is checked.
+    Look
+    /// The server stops and starts in good order.
+    Restart
+    PowerCut
+}
+
+priv const WIDTHS: [u64; 3] = [390, 900, 1280]
+priv const PAUSES: [u64; 5] = [100, 1000, 7000, 70_000, 900_000]
+
+/// What a town of `devices` devices goes through under this seed.
+pub fn plan(seed: u64, length: u64, devices: u64) -> Vec<Deed> {
+    let r = std.rand.seeded(seed)
+    let out: Vec<Deed> = []
+    for _ in 0..length {
+        let device = r.below(devices)
+        let k = r.below(220)
+        out.push(
+            if k < 60 { .Write { device, how: r.below(1_000_000) } }
+            else if k < 150 { .Use { device, which: r.below(1_000_000), how: r.below(1_000_000) } }
+            else if k < 156 { .Scroll { device, older: r.below(3) > 0 } }
+            else if k < 164 { .Tunnel { device, on: r.below(3) == 0 } }
+            else if k < 169 { .Cut { device } }
+            else if k < 173 { .Reload { device } }
+            else if k < 176 { .Resize { device, width: WIDTHS[r.below(3)] } }
+            else if k < 181 { .Weather { kind: r.below(4) } }
+            else if k < 195 { .Wait { ms: PAUSES[r.below(5)] } }
+            else if k < 197 { .Look }
+            else if k < 198 { .Restart }
+            else if k < 199 { .PowerCut }
+            else if k < 200 { .Wait { ms: 90_000_000 } }
+            else if k < 208 { .Walk { device, back: r.below(3) > 0 } }
+            else { .Rule { which: r.below(1_000_000) } }
+        )
+    }
+    out
+}
+
+pub fn Deed.ends_the_server(d: Deed) -> bool { d is .Restart | .PowerCut }
+
+/// Something a person can do right now.
+pub struct Chance { id: u32, event: view.Event, name: str }
+
+/// What it would be to do this, whatever the text and the numbers on it are.
+fn Chance.act(c: Chance) -> str {
+    let kind = c.name.split(" ")[0]
+    if !marks_in(c.name).is_empty() { return "${c.event} $kind" }
+    let out = "${c.event} "
+    for ch in c.name.chars() { if ch < 48 || ch > 57 { std.text.push_scalar(mut out, ch) } }
+    out
+}
+
+/// Two times out of three something that was done least often so far. By chance alone nobody would find
+/// the way through a menu and a question often enough.
+fn choose(all: Vec<Chance>, mut tried: Map<str, u64>, which: u64) -> Chance {
+    let least = std.u64.MAX
+    for c in all { least = std.num.min(least, tried.lookup(c.act()) ?? 0) }
+    let rare = all.filter({ c => (tried.lookup(c.act()) ?? 0) == least })
+    let c = if which % 3 > 0 { rare[which / 3 % rare.len()].clone() } else { all[which / 3 % all.len()].clone() }
+    tried.insert(c.act(), (tried.lookup(c.act()) ?? 0) + 1)
+    c
+}
+
+/// The topmost layer: an open dialog or menu keeps everything else out of reach.
+pub fn front(root: view.Node) -> view view.Node {
+    for i in 0..root.kids.len() {
+        let at = root.kids.len() - 1 - i
+        if has_layer(root.kids[at]) { return front(root.kids[at]) }
+    }
+    root
+}
+
+/// Whether a dialog or a menu is open.
+pub fn is_layered(root: view.Node) -> bool { has_layer(root) }
+
+priv fn has_layer(n: view.Node) -> bool {
+    if n.kind is .Dialog | .Menu { return true }
+    n.kids.any({ k => has_layer(k) })
+}
+
+/// Everything that can be done below `n`, in reading order.
+pub fn chances(n: view.Node, mut out: Vec<Chance>) {
+    if !n.has(view.DISABLED) {
+        for e in view.EVENTS {
+            if n.hears(e) && !(e is .Older | .Newer) { out.push(Chance { id: n.id, event: e, name: "${n.kind} ${name_of(n)}" }) }
+        }
+    }
+    for kid in n.kids { chances(kid, mut out) }
+}
+
+priv fn name_of(n: view.Node) -> str {
+    let s = n.name()
+    let end = s.floor_char_boundary(std.num.min(s.len(), 60))
+    s[..end].clone().replace("\n", " ")
+}
+
+/// The first text field of several lines, or else of one line.
+priv fn writes_into(n: view.Node, kind: view.Kind) -> u32 {
+    if n.kind == kind && !n.has(view.DISABLED) && n.hears(.Input) { return n.id }
+    for kid in n.kids {
+        let id = writes_into(kid, kind)
+        if id != 0 { return id }
+    }
+    0
+}
+
+/// Types into a node what fits it.
+priv fn type_into(mut d: Device, now: i64, id: u32, how: u64, mark: str, clips: Vec<str>) -> str needs { Air } {
+    let .Some(n) = d.app.screen.root.at(id) else { return "" }
+    let long = n.kind is .Area
+    // Often it is what somebody copied: people send each other links.
+    let pastes = !clips.is_empty() && !n.has(view.SECRET) && how / 24 % (if long { 6u64 } else { 2 }) == 0
+    let text = if pastes { clips[how / 144 % clips.len()].clone() } else if long { long_text(how, mark, d.owner) } else { short_text(how, mark, n) }
+    let _ = d.act(now, id, .Input, text)
+    text
+}
+
+/// What the person does, and in words what it was.
+pub fn use_hands(mut d: Device, mut tried: Map<str, u64>, now: i64, deed: Deed, mark: str, clips: Vec<str>) -> str needs { Air } {
+    match deed {
+        .Write { how, .. } => {
+            let area = writes_into(front(d.app.screen.root), .Area)
+            let id = if area != 0 { area } else { writes_into(front(d.app.screen.root), .Field) }
+            if id == 0 { return "finds nothing to write into" }
+            let text = type_into(mut d, now, id, how, mark, clips)
+            let form = d.app.screen.root.hearer(id, .Submit)
+            if form == 0 { return "types ${std.json.encode(text)}" }
+            let _ = d.act(now, form, .Submit, "")
+            "writes ${std.json.encode(text)}"
+        }
+        .Use { which, how, .. } => {
+            let all: Vec<Chance> = []
+            chances(front(d.app.screen.root), mut all)
+            if all.is_empty() { return "finds nothing to do" }
+            let c = choose(all, mut tried, which)
+            match c.event {
+                .Input => "types ${std.json.encode(type_into(mut d, now, c.id, how, mark, clips))} into ${c.name}"
+                .Files => {
+                    let json = d.pick([some_file(how, mark)])
+                    let _ = d.act(now, c.id, .Files, json)
+                    "picks a file for ${c.name}"
+                }
+                _ => {
+                    let _ = d.act(now, c.id, c.event, "")
+                    "does ${c.event} on ${c.name}"
+                }
+            }
+        }
+        .Scroll { older, .. } => {
+            let e: view.Event = if older { .Older } else { .Newer }
+            let id = first_feed(d.app.screen.root)
+            if id == 0 { return "has nothing to scroll" }
+            let _ = d.act(now, id, e, "")
+            "scrolls to $e"
+        }
+        _ => ""
+    }
+}
+
+priv fn first_feed(n: view.Node) -> u32 {
+    if n.kind is .Feed { return n.id }
+    for kid in n.kids {
+        let id = first_feed(kid)
+        if id != 0 { return id }
+    }
+    0
+}

@@ -54,6 +54,17 @@ test "every icon has an outline" {
     }
 }
 
+/// Picks out one picture, whatever the keys of `view` are made of.
+@overflow(wrap)
+fn sum(s: str) -> u64 {
+    let h: u64 = 0xcbf29ce484222325
+    for i in 0..s.len() {
+        h = (h ^ (s.byte(i).to_u64() + 1)) * 0x9E3779B97F4A7C15
+        h ^= h >> 29
+    }
+    h | 1
+}
+
 fn picture(text: str) -> str {
     let .Some(q) = Qr.of(text) else { return "" }
     let out = ""
@@ -90,9 +101,9 @@ test "a QR code is one that a camera reads, and a text that does not fit has non
         #######.#.#..#.#.....
 
         """
-    assert view.key_of(picture("otpauth://totp/Gelabber:lena%40example.org?secret=JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP&issuer=Gelabber%20chat.example.org&algorithm=SHA1&digits=6&period=30")) == 15371783310996202333
+    assert sum(picture("otpauth://totp/Gelabber:lena%40example.org?secret=JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP&issuer=Gelabber%20chat.example.org&algorithm=SHA1&digits=6&period=30")) == 15371783310996202333
     let long = "https://example.org/"
     while long.len() < 330 { long.push("${long.len()}") }
-    assert view.key_of(picture(long[..331])) == 1301854399727324969
+    assert sum(picture(long[..331])) == 1301854399727324969
     assert Qr.of(long).is_some() == (long.len() <= 331) && Qr.of("$long more") is .None
 }

@@ -1,0 +1,17 @@
+/// What is left of rooms that were deleted.
+namespace srv.messages
+
+/// Messages that one clean-up deletes, so that nobody waits long for it.
+priv const BURIED_MOST: u64 = 500
+
+/// Deletes the messages of rooms that are gone, and then the rooms.
+pub fn clear_graves() needs { sql.Db } fails { sql.Error } {
+    let left = BURIED_MOST
+    for room in srv.live.buried()? {
+        let ids = store.ids<model.Message>(sql"SELECT id FROM messages WHERE room = $room ORDER BY pos LIMIT ${left.to_i64()}")?
+        for id in ids { srv.post.erase(room, id)? }
+        left -= ids.len()
+        if left == 0 { return }
+        srv.live.forget_room(room)?
+    }
+}

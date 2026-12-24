@@ -159,9 +159,9 @@ fn Desk.slide(mut d: Desk, mut a: app.shell.App, now: i64, id: u32, x: f32) {
 const KNOB: f32 = 16.0
 
 fn Desk.slide_key(mut d: Desk, mut a: app.shell.App, now: i64, id: u32, key: ui.KeyIn, far: bool) {
-    let (grip, range) = match a.screen.root.at(id) { .Some(n) => (n.kind is .Grip, n.range()), .None => return }
+    let (grip, range, leap) = match a.screen.root.at(id) { .Some(n) => (n.kind is .Grip, n.range(), n.leap()), .None => return }
     let .Some((least, most, value, step)) = range else { return }
-    let one = if grip { if step < 0 { -16 } else { 16 } } else { step } * (if far { 10 } else { 1 })
+    let one = if grip { if step < 0 { -16 } else { 16 } } else { leap } * (if far { 10 } else { 1 })
     let to = match key { .Home => least, .End => most, .Left | .Down => value - one, _ => value + one }
     to = std.num.clamp<i32>(to, least, most)
     if to == value { return }
@@ -183,8 +183,13 @@ fn dragged(root: view.Node, id: u32) -> Option<(u32, str)> {
     hit
 }
 
+/// How far a hand may shake while it clicks.
+const SHAKE: f32 = 4.0
+
 fn Desk.drag(mut d: Desk, a: app.shell.App, id: u32, x: f32, y: f32) {
     if d.held is .None {
+        let .Some((x0, y0)) = d.grab else { return }
+        if std.f32.abs(x - x0) < SHAKE && std.f32.abs(y - y0) < SHAKE { return }
         let .Some((from, name)) = dragged(a.screen.root, id) else { return }
         let r = d.rect_of(a.screen.root, from) ?? ui.Rect.zero()
         d.held = .Some(Held { id: from, name, dx: x - r.x, dy: y - r.y, x, y })
@@ -201,8 +206,14 @@ fn Desk.drag(mut d: Desk, a: app.shell.App, id: u32, x: f32, y: f32) {
     if d.pane_at(a.screen.root, x, y) is .Some((pane, r)) { if y < r.y + 24.0 { d.scroll(a, pane, -12.0) } else if y > r.y + r.h - 24.0 { d.scroll(a, pane, 12.0) } }
 }
 
-fn Desk.drop(mut d: Desk, mut a: app.shell.App, now: i64) {
+/// Lets go. What never moved away from its place was clicked.
+fn Desk.drop(mut d: Desk, mut a: app.shell.App, now: i64, id: u32) {
+    let grab = std.mem.replace(mut d.grab, .None)
     let h = std.mem.replace(mut d.held, .None)
+    if h is .None {
+        if grab.is_some() { d.press(mut a, now, id) }
+        return
+    }
     if move h is .Some(done) && done.goal is .Some((id, at)) {
         let _ = a.act(now, id, .Drop, "${done.name} ${match at { .Before => "before", .After => "after", .Into => "into" }}")
     }

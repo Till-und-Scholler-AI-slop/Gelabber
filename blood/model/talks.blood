@@ -1,0 +1,71 @@
+/// Direct conversations and groups. Each is a `Room` without a server, so messages, calls and
+/// notifications treat it like any other.
+namespace model
+
+/// With the one who starts it.
+pub const GROUP_MOST: u64 = 10
+pub const GROUP_LEAST: u64 = 3
+pub const GROUP_NAME_MOST: u64 = 50
+
+/// Whether a direct conversation still waits for the yes of the one it was written to.
+@derive(Copy, Eq, Show, std.Json)
+pub enum Talk.Request {
+    None
+    ToMe
+    /// `sent` messages wait for the answer.
+    FromMe { sent: u64 }
+}
+
+/// One conversation as one of its people sees it.
+@derive(Eq, Show, std.Json)
+pub struct Talk {
+    room: Room
+    /// Everybody in it, also the one who sees this.
+    people: Vec<Id<User>>
+    request: Talk.Request = .None
+    /// When it was put to the top of the list.
+    pinned_ms: Option<i64> = .None
+    /// It left the list until somebody writes or it is opened.
+    closed: bool = false
+}
+
+@derive(Eq, Show, std.Json)
+pub enum Talk.Command {
+    /// The direct conversation with somebody, made if there is none, and back in the list.
+    Open { user: Id<User> }
+    Group { key: str, people: Vec<Id<User>>, name: str }
+    Add { room: Id<Room>, people: Vec<Id<User>> }
+    /// An empty name: the group goes by the names of its people.
+    Rename { room: Id<Room>, name: str }
+    Leave { room: Id<Room> }
+    Pin { room: Id<Room>, on: bool }
+    Close { room: Id<Room> }
+    /// The answer to a message request.
+    Answer { room: Id<Room>, yes: bool }
+}
+
+@derive(Eq, Show, std.Json)
+pub enum Talk.Reply { Opened(Id<Room>) }
+
+@derive(Eq, Show, std.Json)
+pub enum Talk.Event {
+    /// Also a new one. `people` are those whom the client may not know.
+    Changed { talk: Talk, people: Vec<User> }
+    Gone(Id<Room>)
+    /// The newest message is another one now, without a new one having come.
+    Last { room: Id<Room>, last: Option<Message> }
+    /// `by` wrote for the first time, and `Changed` came before. What they wrote waits for the answer.
+    Asked { room: Id<Room>, by: Id<User> }
+    /// `by` said yes to the request of the one who hears this.
+    Accepted { room: Id<Room>, by: Id<User> }
+}
+
+@derive(Eq, Show, std.Json)
+pub struct Talk.Start { talks: Vec<Talk> = [], people: Vec<User> = [], last: Vec<Message> = [] }
+
+/// The name of a group as it is stored; empty is fine.
+pub fn Talk.clean_name(name: str) -> str fails { Refusal } {
+    let out = name.trim()
+    if !out.is_empty() { check_line(.Name, out, GROUP_NAME_MOST)? }
+    out
+}

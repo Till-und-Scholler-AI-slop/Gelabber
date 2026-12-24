@@ -1,0 +1,105 @@
+/// Asking to join, deciding about it, and the directory of servers.
+namespace lang.joining
+
+pub const ASK: lang.Text = lang.Text { de: "Beitritt anfragen", en: "Ask to join" }
+pub const SEND: lang.Text = lang.Text { de: "Anfrage senden", en: "Send request" }
+pub const MESSAGE: lang.Text = lang.Text { de: "Deine Nachricht", en: "Your message" }
+pub const MESSAGE_HINT: lang.Text = lang.Text { de: "Wer hier moderiert, liest sie und sieht dein Profil.", en: "The moderators read it and see your profile." }
+pub const NEEDS_ANSWER: lang.Text = lang.Text { de: "Dieser Server möchte eine Antwort.", en: "This server asks for an answer." }
+pub const ASKS_HINT: lang.Text = lang.Text { de: "Hier entscheiden Moderatoren, wer hereinkommt.", en: "Moderators decide who gets in here." }
+pub const SENT: lang.Text = lang.Text { de: "Anfrage gesendet.", en: "Request sent." }
+pub const WAITS: lang.Text = lang.Text { de: "Wartet auf Antwort", en: "Waiting for an answer" }
+pub const DECLINED: lang.Text = lang.Text { de: "Abgelehnt", en: "Declined" }
+pub const WITHDRAW: lang.Text = lang.Text { de: "Zurückziehen", en: "Withdraw" }
+pub const MINE: lang.Text = lang.Text { de: "Meine Anfragen", en: "My requests" }
+pub const NONE_MINE: lang.Text = lang.Text { de: "Keine Anfragen", en: "No requests" }
+pub const NONE_MINE_TEXT: lang.Text = lang.Text { de: "Hier steht, wo du um Aufnahme gebeten hast.", en: "This is where you see which servers you asked to join." }
+
+pub const REQUESTS: lang.Text = lang.Text { de: "Beitrittsanfragen", en: "Join requests" }
+pub const OPEN: lang.Text = lang.Text { de: "Offen", en: "Open" }
+pub const DECIDED: lang.Text = lang.Text { de: "Entschieden", en: "Decided" }
+pub const NONE_OPEN: lang.Text = lang.Text { de: "Gerade wartet niemand auf eine Antwort.", en: "Nobody is waiting for an answer." }
+pub const NONE_DECIDED: lang.Text = lang.Text { de: "In den letzten 30 Tagen wurde nichts entschieden.", en: "Nothing was decided in the last 30 days." }
+pub const ACCEPT: lang.Text = lang.Text { de: "Annehmen", en: "Accept" }
+pub const DECLINE: lang.Text = lang.Text { de: "Ablehnen", en: "Decline" }
+pub const DECLINE_ALL: lang.Text = lang.Text { de: "Alle ablehnen", en: "Decline all" }
+pub const DECLINE_ALL_TEXT: lang.Text = lang.Text { de: "Sie können in 7 Tagen erneut fragen. Neue Anfragen, die gerade ankommen, bleiben offen.", en: "They can ask again in 7 days. New requests that arrive just now stay open." }
+pub const MORE: lang.Text = lang.Text { de: "Weitere laden", en: "Load more" }
+
+pub const DISCOVER: lang.Text = lang.Text { de: "Entdecken", en: "Discover" }
+pub const FIND: lang.Text = lang.Text { de: "Server suchen", en: "Find a server" }
+pub const TONGUE: lang.Text = lang.Text { de: "Sprache", en: "Language" }
+pub const THEME: lang.Text = lang.Text { de: "Bereich", en: "Topic" }
+pub const ANY: lang.Text = lang.Text { de: "Alle", en: "All" }
+pub const NOTHING: lang.Text = lang.Text { de: "Kein Server gefunden", en: "No server found" }
+pub const NOTHING_TEXT: lang.Text = lang.Text { de: "Versuche andere Wörter oder nimm einen Filter weg.", en: "Try other words or remove a filter." }
+pub const OFF: lang.Text = lang.Text { de: "Kein Verzeichnis", en: "No directory" }
+pub const OFF_TEXT: lang.Text = lang.Text { de: "Auf dieser Installation gibt es kein Verzeichnis. Auf einen Server kommst du mit einer Einladung.", en: "This installation has no directory. You get into a server with an invite." }
+
+pub const LISTING: lang.Text = lang.Text { de: "Verzeichnis", en: "Directory" }
+pub const LISTED: lang.Text = lang.Text { de: "Im Verzeichnis zeigen", en: "Show in the directory" }
+pub const LISTED_HINT: lang.Text = lang.Text { de: "Alle auf dieser Installation finden den Server unter „Entdecken“.", en: "Everybody on this installation finds the server under “Discover”." }
+pub const NEEDS_ABOUT: lang.Text = lang.Text { de: "Schreibe zuerst unter „Allgemein“ eine Beschreibung.", en: "Write a description under “General” first." }
+pub const NOT_ADULT: lang.Text = lang.Text { de: "Ein Server ab 18 steht nicht im Verzeichnis.", en: "A server for adults is not in the directory." }
+pub const DOOR: lang.Text = lang.Text { de: "Wer beitreten kann", en: "Who can join" }
+pub const DOOR_OPEN: lang.Text = lang.Text { de: "Alle, sofort", en: "Everybody, at once" }
+pub const DOOR_ASKS: lang.Text = lang.Text { de: "Auf Anfrage", en: "On request" }
+pub const DOOR_FIXED: lang.Text = lang.Text { de: "Solange neue Mitglieder eine Freigabe brauchen, geht es nur auf Anfrage.", en: "While new members need approval, people can only ask." }
+pub const TAG: lang.Text = lang.Text { de: "Kürzel", en: "Tag" }
+pub const TAG_TEXT: lang.Text = lang.Text { de: "Mitglieder können es hinter ihrem Namen tragen.", en: "Members can wear it behind their name." }
+pub const TAG_FIELD: lang.Text = lang.Text { de: "2 bis 4 Buchstaben oder Ziffern", en: "2 to 4 letters or digits" }
+pub const TAG_ICON: lang.Text = lang.Text { de: "Emoji daneben", en: "Emoji beside it" }
+pub const PREVIEW: lang.Text = lang.Text { de: "Vorschau", en: "Preview" }
+
+pub const INVITES: lang.Text = lang.Text { de: "Einladungen", en: "Invites" }
+pub const NO_INVITES: lang.Text = lang.Text { de: "Kein Einladungslink ist gültig.", en: "No invite link works at the moment." }
+pub const REVOKE: lang.Text = lang.Text { de: "Widerrufen", en: "Revoke" }
+pub const REVOKE_ALL: lang.Text = lang.Text { de: "Alle widerrufen", en: "Revoke all" }
+pub const REVOKE_ALL_TEXT: lang.Text = lang.Text { de: "Danach kommt niemand mehr mit einem dieser Links herein. Mitglieder bleiben.", en: "After that nobody gets in with any of these links. Members stay." }
+
+pub fn theme(l: model.Language, t: model.Subject) -> str {
+    let out = match t {
+        .Gaming => lang.Text { de: "Spiele", en: "Gaming" }
+        .Music => lang.Text { de: "Musik", en: "Music" }
+        .Art => lang.Text { de: "Kunst", en: "Art" }
+        .Tech => lang.Text { de: "Technik", en: "Tech" }
+        .Study => lang.Text { de: "Lernen", en: "Study" }
+        .Community => lang.Text { de: "Gemeinschaft", en: "Community" }
+        .Other => lang.Text { de: "Anderes", en: "Other" }
+    }
+    out.to(l)
+}
+
+/// A language in its own words, as the people who look for it write it.
+pub fn tongue(code: str) -> str {
+    match code { "de" => "Deutsch", "en" => "English", "es" => "Español", "fr" => "Français", "it" => "Italiano", "nl" => "Nederlands", "pl" => "Polski", "pt" => "Português", "tr" => "Türkçe", "uk" => "Українська", _ => code.clone() }
+}
+
+pub fn again(l: model.Language, ms: i64, zone_min: i64) -> str {
+    let at = lang.Moment.at(ms, zone_min).full(l)
+    match l { .German => "Du kannst ab $at erneut fragen.", .English => "You can ask again from $at." }
+}
+pub fn asked(l: model.Language, ms: i64, zone_min: i64) -> str {
+    let at = lang.Moment.at(ms, zone_min).full(l)
+    match l { .German => "Angefragt am $at", .English => "Asked on $at" }
+}
+pub fn invited_by(l: model.Language, name: str) -> str { match l { .German => "Mit einem Link von $name", .English => "With a link from $name" } }
+pub fn accepted_by(l: model.Language, name: str) -> str { match l { .German => "Angenommen von $name", .English => "Accepted by $name" } }
+pub fn declined_by(l: model.Language, name: str) -> str { match l { .German => "Abgelehnt von $name", .English => "Declined by $name" } }
+pub fn all_title(l: model.Language, n: u64) -> str { match l { .German => if n == 1 { "1 Anfrage ablehnen?" } else { "$n Anfragen ablehnen?" }, .English => if n == 1 { "Decline 1 request?" } else { "Decline $n requests?" } } }
+pub fn count(l: model.Language, n: u64) -> str { match l { .German => if n == 1 { "1 Server" } else { "$n Server" }, .English => if n == 1 { "1 server" } else { "$n servers" } } }
+pub fn made_by(l: model.Language, name: str, ms: i64, zone_min: i64) -> str {
+    let at = lang.Moment.at(ms, zone_min).full(l)
+    match l { .German => "Von $name, $at", .English => "By $name, $at" }
+}
+pub fn revoked(l: model.Language, n: i64) -> str { match l { .German => if n == 1 { "1 Link widerrufen." } else { "$n Links widerrufen." }, .English => if n == 1 { "Revoked 1 link." } else { "Revoked $n links." } } }
+pub fn listed(l: model.Language, open: bool) -> str {
+    match l { .German => if open { "Steht unter „Entdecken“, alle können beitreten." } else { "Steht unter „Entdecken“, Beitritt auf Anfrage." }, .English => if open { "Listed in Discover, open to join." } else { "Listed in Discover, by request." } }
+}
+pub fn delisted(l: model.Language, d: model.Delisted, zone_min: i64) -> str {
+    let end = if d.until_ms == model.FOR_EVER { "" } else {
+        let at = lang.Moment.at(d.until_ms, zone_min).full(l)
+        match l { .German => " Bis $at.", .English => " Until $at." }
+    }
+    match l { .German => "Der Betreiber hat den Server aus dem Verzeichnis genommen: ${d.reason}$end", .English => "The operator took the server out of the directory: ${d.reason}$end" }
+}

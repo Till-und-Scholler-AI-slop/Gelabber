@@ -34,6 +34,14 @@ priv fn reply(mut e: Edge, i: u64, r: srv.live.Response) needs { std.sys.Fs, std
             e.peers[i].mode = next_mode(e.peers[i])
         }
         .File { file: f, path } => file(mut e, i, f, path)
+        .Picture { mime, bytes } => {
+            start(mut e, i, 200)
+            field(mut e.peers[i].tx, "Content-Type", mime)
+            field(mut e.peers[i].tx, "Cache-Control", "private, max-age=3600")
+            finish(mut e, i, bytes.len())
+            if !e.peers[i].head_only { e.peers[i].tx.push_bytes(bytes) }
+            e.peers[i].mode = next_mode(e.peers[i])
+        }
         .Page(p) => text_page(mut e, i, p)
         // `srv.app` waits for jobs itself.
         .Later(_) => refuse(mut e, i, .Broken)
@@ -192,8 +200,8 @@ priv fn range_of(text: str, size: u64) -> Option<(u64, u64)> {
 /// connection waits for.
 priv fn settle(mut e: Edge, i: u64) needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock } {
     if e.fds[i] is .None { return }
-    if e.peers[i].mode is .Guest(_) {
-        if std.mem.replace(mut e.peers[i].mode, .Waiting) is .Guest(head) { hand_to_media(mut e, i, head.clone()) }
+    if e.peers[i].mode is .Guest { .. } {
+        if std.mem.replace(mut e.peers[i].mode, .Waiting) is .Guest { from, head } { hand_to_media(mut e, i, from, head.clone()) }
         return
     }
     loop {

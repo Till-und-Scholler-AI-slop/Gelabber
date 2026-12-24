@@ -1,0 +1,262 @@
+/// Coming in: through a link, from the directory, or by a request that a moderator answers.
+namespace srv.servers
+
+pub fn join_tables() -> store.Tables {
+    store.Tables {
+        subject: "joins"
+        steps: [
+            """
+            CREATE TABLE joins(
+                id INTEGER PRIMARY KEY, server INTEGER NOT NULL REFERENCES servers(id) ON DELETE CASCADE, person INTEGER NOT NULL REFERENCES people(id) ON DELETE CASCADE,
+                text TEXT NOT NULL, made_ms INTEGER NOT NULL, code TEXT, invited_by INTEGER REFERENCES people(id) ON DELETE SET NULL,
+                state TEXT NOT NULL, by INTEGER REFERENCES people(id) ON DELETE SET NULL, decided_ms INTEGER NOT NULL DEFAULT 0, told INTEGER NOT NULL DEFAULT 0
+            );
+            CREATE INDEX joins_server ON joins(server, state, id);
+            CREATE INDEX joins_person ON joins(person, server);
+            CREATE INDEX joins_inviter ON joins(invited_by);
+            CREATE INDEX joins_by ON joins(by);
+            CREATE INDEX joins_old ON joins(decided_ms);
+            CREATE TABLE delisted(server INTEGER PRIMARY KEY REFERENCES servers(id) ON DELETE CASCADE, reason TEXT NOT NULL, until_ms INTEGER NOT NULL);
+            """
+        ]
+    }
+}
+
+@derive(sql.Row)
+priv struct JoinRow {
+    id: model.Id<model.Join>
+    server: model.Id<model.Server>
+    person: model.Id<model.User>
+    text: str
+    made_ms: i64
+    code: Option<str>
+    invited_by: Option<model.Id<model.User>>
+    state: str
+    by: Option<model.Id<model.User>>
+    decided_ms: i64
+}
+
+priv const OPEN: str = "open"
+priv const ACCEPTED: str = "accepted"
+priv const DECLINED: str = "declined"
+
+priv fn JoinRow.stands(r: JoinRow) -> model.JoinState { if r.state == OPEN { .Open } else if r.state == ACCEPTED { .Accepted } else { .Declined } }
+
+priv fn columns_of_join() -> sql.Query { sql"id, server, person, text, made_ms, code, invited_by, state, by, decided_ms" }
+
+priv fn someone(w: srv.live.World, id: Option<model.Id<model.User>>) -> Option<model.User> {
+    let .Some(i) = id else { return .None }
+    w.people.get_cloned(i)
+}
+
+priv fn join_of(w: srv.live.World, r: JoinRow) -> model.Join {
+    let person = w.people.get_cloned(r.person) ?? model.User { id: r.person, name: "", username: "" }
+    model.Join {
+        id: r.id, server: r.server, person, text: r.text.clone(), made_ms: r.made_ms, invited_by: someone(w, r.invited_by)
+        state: r.stands(), by: someone(w, r.by), decided_ms: r.decided_ms
+    }
+}
+
+priv fn asked_of(w: srv.live.World, r: JoinRow) -> model.Asked {
+    let s = match w.servers.get_view(r.server) { .Some(c) => c.server.clone(), .None => model.Server { id: r.server, name: "", owner: r.person } }
+    model.Asked { id: r.id, server: r.server, name: s.name.clone(), picture: s.picture, made_ms: r.made_ms, state: r.stands(), again_ms: if r.state == DECLINED { r.decided_ms + model.ASK_AGAIN_MS } else { 0 } }
+}
+
+priv fn find_join(id: model.Id<model.Join>) -> Option<JoinRow> needs { sql.Db } fails { sql.Error } {
+    sql"SELECT ${columns_of_join()} FROM joins WHERE id = $id".query_opt<JoinRow>()?
+}
+
+priv fn drop_join(id: model.Id<model.Join>) needs { sql.Db } fails { sql.Error } {
+    let _ = sql"DELETE FROM joins WHERE id = $id".exec()?
+}
+
+pub fn handle_join(mut w: srv.live.World, who: srv.live.Actor, move cmd: model.Join.Command) -> srv.live.Answer needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    match cmd {
+        .Ask { server, code, text } => .Yes(.Join(.Asked(ask_to_join(mut w, who, server, code, text)?)))
+        .Withdraw { id } => {
+            let .Some(r) = find_join(id)? else { fail .Missing }
+            if r.person != who.user || r.state != OPEN { fail .Missing }
+            drop_join(id)?
+            tell_settled(mut w, r)
+            w.tell(.User(who.user), .Join(.Withdrawn(id)))
+            .Yes(.Done)
+        }
+        .Accept { id } => {
+            accept(mut w, who, id)?
+            .Yes(.Done)
+        }
+        .Decline { ids } => {
+            if ids.len().to_i64() > model.JOINS_MOST { fail .Denied(.TooMany) }
+            let count: i64 = 0
+            for id in ids { if decline(mut w, who, id)? { count += 1 } }
+            .Yes(.Join(.Declined { count }))
+        }
+        .Decided { server, before } => {
+            let _ = srv.live.need_server(w, who, server, .ManageJoins)?
+            let least = before ?? model.Id<model.Join> { n: std.i64.MAX }
+            let rows: Vec<JoinRow> = []
+            for state in [ACCEPTED, DECLINED] {
+                rows.append_cloned(sql"SELECT ${columns_of_join()} FROM joins WHERE server = $server AND state = $state AND id < $least ORDER BY id DESC LIMIT ${model.DECIDED_PAGE + 1}".query_as<JoinRow>()?)
+            }
+            rows.sort_by { a, b => b.id.cmp(a.id) }
+            let more = rows.len().to_i64() > model.DECIDED_PAGE
+            rows.truncate(model.DECIDED_PAGE.to_u64())
+            let joins: Vec<model.Join> = []
+            for r in rows { joins.push(join_of(w, r)) }
+            .Yes(.Join(.Decided { joins, more }))
+        }
+    }
+}
+
+/// Makes somebody a member. Open requests of theirs are done with.
+priv fn admit(mut w: srv.live.World, user: model.Id<model.User>, server: model.Id<model.Server>, roles: Vec<model.Id<model.Role>>, came: model.Came) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    w.put_member(server, user, srv.live.now_ms())?
+    w.introduce(user, server)
+    srv.live.put_came(server, user, came)?
+    if !roles.is_empty() && w.member(server, user) is .Some(m) { w.change_member(server, model.Member { roles: roles.clone(), ..m })? }
+    for r in requests_of(user, server)? {
+        if r.state != OPEN && r.state != DECLINED { continue }
+        drop_join(r.id)?
+        if r.state == OPEN { tell_settled(mut w, r) }
+        w.tell(.User(user), .Join(.Withdrawn(r.id)))
+    }
+    greet(mut w, user, server)?
+}
+
+/// Lines about newcomers in one minute. A crowd that comes in at once would push the conversation away.
+const GREETED_MOST: u64 = 10
+
+/// Says in the channel for it that somebody joined, once a day for the same person.
+priv fn greet(mut w: srv.live.World, user: model.Id<model.User>, server: model.Id<model.Server>) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let .Some(c) = w.servers.get_view(server) else { return }
+    let .Some(room) = c.server.greet else { return }
+    if w.is_limited("greeted", "${server.n} ${user.n}", srv.live.Rate { most: 1, per_ms: 24 * 3_600_000 }) { return }
+    if w.is_limited("greetings", "${server.n}", srv.live.Rate { most: GREETED_MOST, per_ms: srv.live.MINUTE_MS }) { return }
+    let _ = srv.post.note(mut w, user, room, .Joined)?
+}
+
+priv fn requests_of(user: model.Id<model.User>, server: model.Id<model.Server>) -> Vec<JoinRow> needs { sql.Db } fails { sql.Error } {
+    sql"SELECT ${columns_of_join()} FROM joins WHERE person = $user AND server = $server".query_as<JoinRow>()?
+}
+
+priv fn tell_settled(mut w: srv.live.World, r: JoinRow) {
+    w.tell(.Holders { server: r.server, any: model.Flags.of([.ModerateMembers]) }, .Join(.Settled { server: r.server, id: r.id }))
+}
+
+priv fn ask_to_join(mut w: srv.live.World, who: srv.live.Actor, server: model.Id<model.Server>, code: Option<str>, text: str) -> model.Asked needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    let now = srv.live.now_ms()
+    let link: Option<InviteRow> = .None
+    if code is .Some(c) {
+        let .Some(r) = find_invite(c)? else { fail .Missing }
+        if !r.works(now) || r.server != server { fail .Missing }
+        link = .Some(r)
+    }
+    let .Some(c) = w.servers.get_view(server) else { fail .Missing }
+    let s = c.server.clone()
+    if c.members.contains(who.user) { fail .Denied(.Yours) }
+    let direct = match link {
+        .Some(r) => admits_directly(w, r)
+        .None => {
+            need_found(w, who, server)?
+            s.listing is .Some(l) && l.open
+        }
+    }
+    if link is .None && !direct { let _ = srv.live.check_entry(w, who.user, server, true)? } else if srv.live.check_entry(w, who.user, server, direct)? == .Joins { fail .Bad { field: .Room, why: .Wrong } }
+    for r in requests_of(who.user, server)? {
+        if r.state == OPEN { return asked_of(w, r) }
+        if r.state == DECLINED && r.decided_ms + model.ASK_AGAIN_MS > now { fail .Denied(.AskedLately { until_ms: r.decided_ms + model.ASK_AGAIN_MS }) }
+    }
+    if !text.trim().is_empty() { model.check_line(.Text, text, model.ANSWER_MOST)? } else if s.must_answer { fail .Bad { field: .Text, why: .Empty } }
+    let mine = sql"SELECT count(*) FROM joins WHERE person = ${who.user} AND state = $OPEN".scalar<i64>()?
+    let there = sql"SELECT count(*) FROM joins WHERE server = $server AND state = $OPEN".scalar<i64>()?
+    if mine >= model.ASKS_MOST || there >= model.JOINS_MOST { fail .Denied(.TooMany) }
+    w.limit("join", "${who.user.n}", JOINS_AN_HOUR)?
+    for r in requests_of(who.user, server)? { if r.state == DECLINED { drop_join(r.id)? } }
+    let r = JoinRow {
+        id: w.new_id(), server, person: who.user, text: text.trim().clone(), made_ms: now, code: link.clone().map({ move l => l.code.clone() })
+        invited_by: link.map({ move l => l.maker }), state: OPEN.clone(), by: .None, decided_ms: 0
+    }
+    let _ = sql"INSERT INTO joins(id, server, person, text, made_ms, code, invited_by, state) VALUES(${r.id}, $server, ${who.user}, ${r.text}, $now, ${r.code}, ${r.invited_by}, $OPEN)".exec()?
+    w.tell(.Holders { server, any: model.Flags.of([.ModerateMembers]) }, .Join(.New(join_of(w, r))))
+    if w.is_limited("joins", "${server.n}", CALLED) { w.late_joins.push(r.id) } else { call_moderators(mut w, server, [r.clone()]) }
+    let asked = asked_of(w, r)
+    w.tell(.User(who.user), .Join(.Mine(asked.clone())))
+    asked
+}
+
+/// The request and whether this person may answer it. For all others it does not exist.
+priv fn open_join(w: srv.live.World, who: srv.live.Actor, id: model.Id<model.Join>) -> Option<JoinRow> needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    let .Some(r) = find_join(id)? else { return .None }
+    if !srv.live.is_member(w, who.user, r.server) { return .None }
+    let _ = srv.live.need_server(w, who, r.server, .ManageJoins)?
+    if r.state == OPEN { .Some(r) } else { .None }
+}
+
+priv fn accept(mut w: srv.live.World, who: srv.live.Actor, id: model.Id<model.Join>) needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    let .Some(r) = open_join(w, who, id)? else { fail .Missing }
+    // While joins are paused the request waits.
+    let _ = srv.live.check_entry(w, r.person, r.server, true)?
+    settle(mut w, who, r, ACCEPTED)?
+    let roles: Vec<model.Id<model.Role>> = []
+    if r.code is .Some(code) && find_invite(code)? is .Some(link) {
+        roles = given_now(w, link)?
+        use_up(link)?
+    }
+    admit(mut w, r.person, r.server, roles, .Asked)?
+}
+
+priv fn decline(mut w: srv.live.World, who: srv.live.Actor, id: model.Id<model.Join>) -> bool needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    let .Some(r) = open_join(w, who, id)? else { return false }
+    settle(mut w, who, r, DECLINED)?
+    true
+}
+
+priv fn settle(mut w: srv.live.World, who: srv.live.Actor, r: JoinRow, state: str) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let now = srv.live.now_ms()
+    let _ = sql"UPDATE joins SET state = $state, by = ${who.user}, decided_ms = $now WHERE id = ${r.id}".exec()?
+    tell_settled(mut w, r)
+    w.tell(.User(r.person), .Join(.Mine(asked_of(w, JoinRow { state: state.clone(), decided_ms: now, ..r.clone() }))))
+}
+
+/// What a client shows of requests from the start.
+pub fn start_joins(w: srv.live.World, who: srv.live.Actor) -> model.Join.Start needs { sql.Db } fails { sql.Error } {
+    let out = model.Join.Start {}
+    for s in w.servers_of(who.user) {
+        let .Some(me) = (try srv.live.seat_of(w, who.user, s.id)).ok() else { continue }
+        if !me.held.has(.ModerateMembers) { continue }
+        for r in sql"SELECT ${columns_of_join()} FROM joins WHERE server = ${s.id} AND state = $OPEN ORDER BY id".query_as<JoinRow>()? { out.open.push(join_of(w, r)) }
+    }
+    for r in sql"SELECT ${columns_of_join()} FROM joins WHERE person = ${who.user} AND state <> $ACCEPTED".query_as<JoinRow>()? { out.asked.push(asked_of(w, r)) }
+    out
+}
+
+/// The first request is told at once, and what follows within this time together.
+priv const CALLED: srv.live.Rate = srv.live.Rate { most: 1, per_ms: 300_000 }
+
+priv fn call_moderators(mut w: srv.live.World, server: model.Id<model.Server>, rows: Vec<JoinRow>) {
+    let person: Option<model.User> = if rows.len() == 1 { w.people.get_cloned(rows[0].person) } else { .None }
+    w.tell(.Holders { server, any: model.Flags.of([.ModerateMembers]) }, .Join(.Waiting { server, count: rows.len().to_i64(), person }))
+}
+
+/// Tells of the requests for which it was too soon, if they still wait.
+priv fn call_late(mut w: srv.live.World) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let late = std.mem.replace(mut w.late_joins, [])
+    let of: Map<model.Id<model.Server>, Vec<JoinRow>> = Map.new()
+    for id in late {
+        let .Some(r) = find_join(id)? else { continue }
+        if r.state != OPEN { continue }
+        let rows = of.remove(r.server) ?? []
+        rows.push(r.clone())
+        of.insert(r.server, move rows)
+    }
+    for server in of.keys_view().to_vec() {
+        let rows = of.lookup(server) ?? []
+        if w.is_limited("joins", "${server.n}", CALLED) { for r in rows { w.late_joins.push(r.id) } } else { call_moderators(mut w, server, rows) }
+    }
+}
+
+pub fn tick_joins(mut w: srv.live.World) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    call_late(mut w)?
+    let before = srv.live.now_ms() - model.DECIDED_KEPT_MS
+    for id in store.ids<model.Join>(sql"SELECT id FROM joins WHERE decided_ms > 0 AND decided_ms < $before LIMIT 500")? { drop_join(id)? }
+}

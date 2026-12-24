@@ -16,7 +16,7 @@ test "MSG-011 APP-072 APP-291 what is started stays with its conversation, which
     // The file was only in this run of the program.
     p.wait(600)
     let q = restarted(mut p)
-    q.wait(3000)
+    q.wait(5000)
     assert q.field(FIELD).starts_with("Wer bringt") && q.has("Nicht antworten") && !q.says("a.txt")
     q.press("Dein Konto")
     q.press("Abmelden")

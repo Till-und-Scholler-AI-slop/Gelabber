@@ -4,17 +4,65 @@ namespace srv.servers
 /// Every change of a server is seen by all of its members at once.
 pub fn handle(mut w: srv.live.World, who: srv.live.Actor, move cmd: model.Server.Command) -> srv.live.Answer needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
     match cmd {
-        .Create { key, name, language } => .Yes(.Server(.Created(create(mut w, who, key, name, language)?)))
+        .Create { key, name, layout } => .Yes(.Server(.Created(create(mut w, who, key, name, layout)?)))
         .Leave { server } => {
-            leave(mut w, who, server)?
+            srv.live.any_seat_of(w, who.user, server)?.check(.Leave, srv.live.now_ms())?
+            w.drop_member(server, who.user)?
             .Yes(.Done)
         }
-        .AddRoom { key, server, kind, name, parent } => .Yes(.Server(.Added(add_room(mut w, who, key, server, kind, name, parent)?)))
+        .Change { server, changes } => {
+            change_server(mut w, who, server, changes)?
+            .Yes(.Done)
+        }
+        .Transfer { server, to } => {
+            transfer(mut w, who, server, to)?
+            .Yes(.Done)
+        }
+        .Delete { server } => {
+            srv.live.any_seat_of(w, who.user, server)?.check(.Delete, srv.live.now_ms())?
+            w.drop_server(server)?
+            .Yes(.Done)
+        }
+        .AddRoom { key, server, kind, name, parent, gallery, changes } => {
+            let r = model.Room { id: model.Id<model.Room> { n: 0 }, kind, name, server: .Some(server), parent, gallery }
+            .Yes(.Server(.Added(add_room(mut w, who, key, move r, changes)?)))
+        }
+        .ChangeRoom { room, changes } => {
+            change_room(mut w, who, room, changes)?
+            .Yes(.Done)
+        }
+        .MoveRoom { room, parent, before } => {
+            move_room(mut w, who, room, parent, before)?
+            .Yes(.Done)
+        }
+        .DeleteRoom { room } => {
+            delete_room(mut w, who, room)?
+            .Yes(.Done)
+        }
+        .AcceptRules { server, rules_ms } => {
+            let _ = srv.live.need_server(w, who, server, .AcceptRules)?
+            let .Some(c) = w.servers.get_view(server) else { fail .Missing }
+            if c.server.rules_ms != rules_ms { fail .Denied(.RulesChanged) }
+            w.put_accepted(server, who.user, true)?
+            .Yes(.Done)
+        }
+        .AskRulesAgain { server } => {
+            let _ = srv.live.need_server(w, who, server, .ManageAsOwner)?
+            let .Some(c) = w.servers.get_view(server) else { fail .Missing }
+            if !c.board.safety.has_rules { fail .Bad { field: .Text, why: .Empty } }
+            w.put_all_accepted(server, false)?
+            w.put_accepted(server, who.user, true)?
+            .Yes(.Done)
+        }
+        .Confirm { server, room, warning } => {
+            confirm(mut w, who, model.Confirmed { server, room, warning })?
+            .Yes(.Done)
+        }
     }
 }
 
 /// The part of the first picture that shows servers.
-pub fn start(w: srv.live.World, who: srv.live.Actor) -> model.Server.Start {
+pub fn start(w: srv.live.World, who: srv.live.Actor) -> model.Server.Start needs { sql.Db } fails { sql.Error } {
     let servers = w.servers_of(who.user)
     let rooms: Vec<model.Room> = []
     let boards: Vec<model.Board> = []
@@ -26,10 +74,10 @@ pub fn start(w: srv.live.World, who: srv.live.Actor) -> model.Server.Start {
         members.push(w.members_seen(who.user, s.id))
         if w.blocked(s.id) is .Some(bar) { blocked.push(model.Server.Blocked { server: s.id, bar }) }
     }
-    model.Server.Start { servers, rooms, boards, members, blocked }
+    model.Server.Start { servers, rooms, boards, members, confirmed: srv.live.confirmed(who.user)?, blocked }
 }
 
-priv fn create(mut w: srv.live.World, who: srv.live.Actor, key: str, name: str, language: model.Language) -> model.Id<model.Server> needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+priv fn create(mut w: srv.live.World, who: srv.live.Actor, key: str, name: str, layout: Option<model.Layout>) -> model.Id<model.Server> needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
     if store.made_before(who.user, key)? is .Some(made) {
         let id = model.Id<model.Server> { n: made }
         if !w.servers.contains(id) { fail .Bad { field: .Key, why: .Taken } }
@@ -41,54 +89,89 @@ priv fn create(mut w: srv.live.World, who: srv.live.Actor, key: str, name: str, 
     w.put_server(model.Server { id, name: name.trim().clone(), owner: who.user })?
     w.put_member(id, who.user, now)?
     srv.live.put_came(id, who.user, .Founder)?
-    let (texts, general, voices, living_room) = match language {
-        .German => ("Textkanäle", "allgemein", "Sprachkanäle", "Wohnzimmer")
-        .English => ("Text channels", "general", "Voice channels", "Living room")
-    }
-    let _ = put_group(mut w, id, 1, texts, .Text, general)?
-    let _ = put_group(mut w, id, 3, voices, .Voice, living_room)?
+    furnish(mut w, id, layout ?? model.Layout.usual())?
     store.remember(who.user, key, id.n, now)?
     id
 }
 
-/// A category with one room in it.
-priv fn put_group(mut w: srv.live.World, server: model.Id<model.Server>, place: i64, category: str, kind: model.RoomKind, name: str) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
-    let parent: model.Id<model.Room> = w.new_id()
-    w.put_room(model.Room { id: parent, kind: .Category, name: category.clone(), server: .Some(server), place })?
-    w.put_room(model.Room { id: w.new_id(), kind, name: name.clone(), server: .Some(server), parent: .Some(parent), place: place + 1 })?
+priv fn change_server(mut w: srv.live.World, who: srv.live.Actor, id: model.Id<model.Server>, changes: Vec<model.Server.Change>) needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    let of_owner = changes.any({ x => x is .Asks(_) | .Question { .. } | .Listing(_) })
+    let _ = srv.live.need_server(w, who, id, if of_owner { .ManageAsOwner } else { .Manage })?
+    let .Some(c) = w.servers.get_view(id) else { fail .Missing }
+    let old = c.server.clone()
+    let old_board = c.board.clone()
+    let board = old_board.clone()
+    let s = old.clone()
+    for x in changes {
+        match x {
+            .Name(name) => {
+                model.check_line(.Name, name, model.SERVER_NAME_MOST)?
+                s.name = name.trim().clone()
+            }
+            .About(about) => {
+                if !about.trim().is_empty() { model.check_line(.Text, about, model.SERVER_ABOUT_MOST)? }
+                s.about = about.trim().clone()
+            }
+            .Welcome(text) => s.welcome = model.clean_text(text, model.WELCOME_MOST)?
+            .Accent(colour) => {
+                if colour is .Some(rgb) && rgb > 0xFFFFFF { fail .Bad { field: .Text, why: .Wrong } }
+                s.accent = colour
+            }
+            .Adult(adult) => s.adult = adult
+            .Greet(room) => {
+                if room is .Some(r) {
+                    let fits = srv.live.sees(w, who.user, r) && w.rooms.get_view(r) is .Some(x) && x.kind == .Text && x.server == .Some(id)
+                    if !fits { fail .Bad { field: .Room, why: .Wrong } }
+                }
+                s.greet = room
+            }
+            .Rules(text) => {
+                let clean = model.clean_text(text, model.RULES_MOST)?
+                if clean == s.rules { continue }
+                // New rules are there to be accepted, unless somebody switches that off.
+                if s.rules.is_empty() { board.safety.has_rules = true }
+                if clean.is_empty() { board.safety.has_rules = false }
+                s.rules = clean
+                s.rules_ms = srv.live.now_ms()
+            }
+            .MustAccept(on) => {
+                if on && s.rules.is_empty() { fail .Bad { field: .Text, why: .Empty } }
+                board.safety.has_rules = on
+            }
+            .Asks(on) => s.asks = on
+            .Question { text, must_answer } => {
+                if !text.trim().is_empty() { model.check_line(.Text, text, model.QUESTION_MOST)? }
+                s.question = text.trim().clone()
+                s.must_answer = must_answer
+            }
+            .Listing(listing) => {
+                if listing is .Some(l) { check_listing(w, s, l)? }
+                s.listing = listing.clone()
+            }
+        }
+    }
+    // What strangers read in the directory is never empty, and never about a server for adults.
+    if s.adult { s.listing = .None }
+    if s.listing is .Some(_) && s.about.is_empty() { fail .Bad { field: .Text, why: .Empty } }
+    if s != old { w.put_server(s)? }
+    if board != old_board {
+        // Whoever was there before the rules is not held up by them.
+        if board.safety.has_rules { w.put_all_accepted(id, true)? }
+        w.put_board(board)?
+    }
 }
 
-/// Makes somebody a member. Whether they may is asked before.
-priv fn admit(mut w: srv.live.World, user: model.Id<model.User>, server: model.Id<model.Server>) needs { sql.Db, std.sys.Clock } fails { sql.Error } { w.put_member(server, user, srv.live.now_ms())? }
-
-priv fn leave(mut w: srv.live.World, who: srv.live.Actor, server: model.Id<model.Server>) needs { sql.Db } fails { sql.Error, model.Refusal } {
-    if srv.live.any_seat_of(w, who.user, server)?.owner { fail .Denied(.TheOwner) }
-    w.drop_member(server, who.user)?
-}
-
-priv fn add_room(mut w: srv.live.World, who: srv.live.Actor, key: str, server: model.Id<model.Server>, kind: model.RoomKind, name: str, parent: Option<model.Id<model.Room>>) -> model.Id<model.Room> needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
-    let _ = srv.live.need_server(w, who, server, .ManageRooms)?
-    if store.made_before(who.user, key)? is .Some(made) {
-        let id = model.Id<model.Room> { n: made }
-        if w.rooms.get_view(id) is .Some(r) && r.server == .Some(server) { return id }
-        fail .Bad { field: .Key, why: .Taken }
-    }
-    // Forums have no server side yet, and the other kinds are no rooms of a server.
-    if !(kind is .Text | .Voice | .Category) { fail .Bad { field: .Room, why: .Wrong } }
-    let clean = model.Room.clean_name(kind, name)?
-    if parent is .Some(p) {
-        let fits = w.rooms.get_view(p) is .Some(r) && r.server == .Some(server) && r.kind is .Category
-        if !fits || kind is .Category { fail .Bad { field: .Room, why: .Wrong } }
-    }
-    // The access of its category, as it is now. Later changes there are handed on only on request.
-    let (seen_by, used_by): (Option<model.Admits>, Option<model.Admits>) = match parent {
-        .Some(p) => match w.rooms.get_view(p) { .Some(c) => (c.seen_by.clone(), c.used_by.clone()), .None => (.None, .None) }
-        .None => (.None, .None)
-    }
-    let place: i64 = 1
-    for r in w.rooms_of(server) { place = std.num.max(place, r.place + 1) }
-    let room = model.Room { id: w.new_id(), kind, name: clean, server: .Some(server), parent, place, seen_by, used_by }
-    w.put_room(room)?
-    store.remember(who.user, key, room.id.n, srv.live.now_ms())?
-    room.id
+/// The former owner stays a member with their own roles. A timeout of the new one ends, because an
+/// owner has none.
+priv fn transfer(mut w: srv.live.World, who: srv.live.Actor, id: model.Id<model.Server>, to: model.Id<model.User>) needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    let _ = srv.live.need_server(w, who, id, .Transfer)?
+    if to == who.user { fail .Denied(.Oneself) }
+    if !srv.live.is_member(w, to, id) { fail .Missing }
+    if w.people.get_view(to) is .Some(u) && u.bot { fail .Denied(.Bot) }
+    let .Some(c) = w.servers.get_view(id) else { fail .Missing }
+    let s = c.server.clone()
+    w.put_timeout(id, to, 0)?
+    // Whoever owned the server is not held up by its rules now.
+    w.put_accepted(id, who.user, true)?
+    w.put_server(model.Server { owner: to, ..s })?
 }

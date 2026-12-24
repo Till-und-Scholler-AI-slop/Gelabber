@@ -1,0 +1,534 @@
+/// Files, pictures and link cards in conversations: those somebody is about to send, those in messages,
+/// and the large view of a picture.
+namespace app.files
+
+/// A file somebody is about to send. What they say about it waits here, so that nothing has to go back
+/// if they change their mind.
+@derive(Eq, Show)
+pub struct Attached {
+    from: app.base.Picked
+    name: str
+    alt: str = ""
+    spoiler: bool = false
+    sent: i64 = 0
+    tries: u8 = 0
+    made: Option<model.File> = .None
+    /// When it had arrived, by the clock of this device. Zero if this device never had the file itself.
+    up_ms: i64 = 0
+    failed: Option<str> = .None
+    /// The picture as it was uploaded, if `made` is a part of it.
+    whole: Option<model.File> = .None
+}
+
+/// What the dialog about one file changes: one that waits in the composer, or one in a message.
+@derive(Eq, Show)
+pub enum Subject { Waiting { room: model.Id<model.Room>, file: str }, Sent(model.File) }
+
+pub struct Edit { of: Subject, was: str, name: str, alt: str, spoiler: bool, wrong: Option<model.Refusal> = .None, busy: bool = false }
+
+/// A picture in the large view, and the message it came with.
+@derive(Eq, Show)
+pub struct Shown { file: model.File, by: Option<By> = .None }
+
+@derive(Eq, Show)
+pub struct By { message: model.Id<model.Message>, author: model.Id<model.User>, made_ms: i64 }
+
+/// Pictures that belong together, one of them large. `zoom` is in percent of what fits.
+pub struct Viewer { all: Vec<Shown>, at: u64, zoom: u32 = 100 }
+
+pub struct State {
+    piles: Map<model.Id<model.Room>, Vec<Attached>> = Map.new()
+    /// Files that were not taken, by their names, and why.
+    wrong: Vec<(str, model.Refusal)> = []
+    edit: Option<Edit> = .None
+    cut: Option<Cutting> = .None
+    viewer: Option<Viewer> = .None
+    /// Spoilers that this person has opened, by file or by card.
+    opened: Set<u64> = Set.new()
+    /// Moving pictures that do the other thing than the setting says.
+    turned: Set<u64> = Set.new()
+    /// What may still be uploaded, once the server has said it.
+    allowance: Option<model.File.Allowance> = .None
+    gifs: app.gifs.State = app.gifs.State {}
+    media: app.media.State = app.media.State {}
+    shared: Shared = Shared {}
+    /// Text files that are here as a whole, and those on their way.
+    texts: Map<u64, str> = Map.new()
+    loading: Set<u64> = Set.new()
+    unfolded: Set<u64> = Set.new()
+    reader: Option<Reader> = .None
+    /// Changes with everything here that a row of the conversation shows.
+    rev: u64 = 0
+}
+
+@derive(Eq, Show)
+pub enum Msg {
+    Picked { json: str }
+    /// From the gallery or the camera of a phone.
+    Photos { json: str }
+    Choose
+    Remove { file: str }
+    Again { file: str }
+    Edit { file: str }
+    EditSent(model.File)
+    Name { text: str }
+    Alt { text: str }
+    Cover
+    Save
+    StopEdit
+    Uncover(u64)
+    /// Only in the desktop program: with the program that the system has for it.
+    Open(model.File)
+    Play(u64)
+    Look { message: model.Id<model.Message>, at: u64 }
+    LookAt { all: Vec<Shown>, at: u64 }
+    Step(i64)
+    Zoom(i64)
+    Whole
+    Close
+    CopyPicture(model.File)
+    CopyLink(model.File)
+    Share(model.File)
+    Cut(CutMsg)
+    Gifs(app.gifs.Msg)
+    Media(app.media.Msg)
+    /// The files of the whole conversation, beside it.
+    Pane
+    Tab(u64)
+    More
+    Seek(model.Id<model.Message>)
+    /// More or less of a text file in its message.
+    Unfold(model.File)
+    Read(model.File)
+    CloseText
+    Wrap
+    Formatted
+}
+
+impl view.Typed for Msg {
+    fn with_text(move m: Msg, text: str) -> Msg {
+        match m {
+            .Picked { .. } => .Picked { json: text.clone() }
+            .Photos { .. } => .Photos { json: text.clone() }
+            .Name { .. } => .Name { text: text.clone() }
+            .Alt { .. } => .Alt { text: text.clone() }
+            .Cut(.Pen { .. }) => .Cut(.Pen { text: text.clone() })
+            .Cut(.Key { name, .. }) => .Cut(.Key { name: name.clone(), key: text.clone() })
+            .Gifs(x) => .Gifs(view.Typed.with_text(x.clone(), text))
+            .Media(x) => .Media(view.Typed.with_text(x.clone(), text))
+            _ => m
+        }
+    }
+}
+
+const UPLOAD: str = "files.upload."
+const SMALL: str = "files.small."
+/// The button that opens the file dialog.
+const PICK: str = "attach"
+/// Photos of a phone are far larger than a screen.
+const PHOTO_SIDE: i64 = 2048
+const PHOTO_QUALITY: i64 = 80
+const AGAIN: str = "files.again."
+/// The server deletes what nobody sends within an hour.
+const KEPT_MS: i64 = 50 * 60_000
+/// A broken upload starts again by itself this often.
+const TRIES: u8 = 3
+pub const ZOOMS: [u32; 7] = [100, 150, 200, 300, 400, 600, 800]
+
+/// The address of a file; `small` is 0 or 1 for a smaller version of a picture, 9 for the file itself.
+pub fn address(f: model.File, small: u64) -> str { if small < f.small.to_u64() { "/api/files/${f.id.n}?small=$small" } else { "/api/files/${f.id.n}" } }
+
+/// A picture that both hosts can draw. Everything else, also SVG, is a file to download.
+pub fn is_picture(f: model.File) -> bool { f.width > 0 && f.height > 0 && f.mime.starts_with("image/") && f.mime != "image/svg+xml" }
+
+pub fn is_open(s: State, key: u64) -> bool { s.opened.contains(key) }
+pub fn key_of(f: model.File) -> u64 { f.id.n.to_u64() }
+
+/// The files that wait in a room's composer.
+pub fn pile(s: State, room: model.Id<model.Room>) -> Vec<Attached> { s.piles.lookup(room) ?? [] }
+
+/// Whether files wait in this room.
+pub fn waits_in(s: State, room: Option<model.Id<model.Room>>) -> bool { match room { .Some(r) => !pile(s, r).is_empty(), .None => false } }
+
+/// The rooms in which files wait.
+pub fn rooms(s: State) -> Vec<model.Id<model.Room>> {
+    let out: Vec<model.Id<model.Room>> = []
+    s.piles.for_each { room, all => if !all.is_empty() { out.push(room) } }
+    out
+}
+
+/// Puts files that are with the server back into a composer.
+pub fn give_back(mut s: State, room: model.Id<model.Room>, files: Vec<model.File>) {
+    let all = s.piles.remove(room) ?? []
+    for f in files { if all.len() < model.MESSAGE_FILES_MOST { all.push(ready_file("sent.${f.id.n}", f)) } }
+    s.piles.insert(room, move all)
+}
+
+fn ready_file(file: str, f: model.File) -> Attached {
+    let from = app.base.Picked { file: file.clone(), name: f.name.clone(), size: f.size, mime: f.mime.clone() }
+    Attached { from, name: f.name.clone(), alt: f.alt.clone(), spoiler: f.spoiler, made: .Some(f.clone()) }
+}
+
+pub fn busy(all: Vec<Attached>) -> bool { all.any({ a => a.made is .None && a.failed is .None }) }
+pub fn broken(all: Vec<Attached>) -> bool { all.any({ a => a.failed is .Some(_) }) }
+
+/// Uploads once more what has waited so long in a room's composer that the server has forgotten it.
+pub fn renew(mut s: State, room: model.Id<model.Room>, mut c: app.base.Core) {
+    for a in pile(s, room) {
+        if a.made is .None || a.up_ms == 0 || c.now_ms - a.up_ms < KEPT_MS { continue }
+        put(mut s, Attached { made: .None, ..a.clone() })
+        start(mut s, a.from.file, 0, mut c)
+    }
+}
+
+/// Takes the files out of a room's composer to send them, and tells the server what was said about them.
+pub fn take(mut s: State, room: model.Id<model.Room>, mut c: app.base.Core) -> Vec<model.File> {
+    let out: Vec<model.File> = []
+    for a in s.piles.remove(room) ?? [] {
+        c.fx.push(.Forget { file: a.from.file.clone() })
+        let .Some(f) = a.made.clone() else { continue }
+        // Commands arrive in this order, and the message comes last.
+        if a.name != f.name { c.ask(.File(.Rename { id: f.id, name: a.name.clone() })) }
+        if a.alt != f.alt { c.ask(.File(.Describe { id: f.id, alt: a.alt.clone() })) }
+        if a.spoiler != f.spoiler { c.ask(.File(.Cover { id: f.id, spoiler: a.spoiler })) }
+        out.push(model.File { name: a.name.clone(), alt: a.alt.clone(), spoiler: a.spoiler, ..f })
+    }
+    s.wrong = []
+    out
+}
+
+pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
+    match move m {
+        .Picked { json } => picked(mut s, json, false, mut c)
+        .Photos { json } => picked(mut s, json, c.kept(app.base.SMALLER) == .Some("yes"), mut c)
+        .Choose => c.wants.push(.Choose { mark: PICK.clone() })
+        .Remove { file } => {
+            s.wrong = []
+            if room_of(s, file) is .Some(room) {
+                let all = s.piles.remove(room) ?? []
+                s.piles.insert(room, all.filter { a => a.from.file != file })
+            }
+            c.fx.push(.Forget { file: file.clone() })
+            if s.edit is .Some(e) && e.of is .Waiting { file: f, .. } && f == file { s.edit = .None }
+        }
+        .Again { file } => start(mut s, file, 0, mut c)
+        .Edit { file } => {
+            let .Some(room) = c.room else { return }
+            if one(s, file) is .Some(a) { s.edit = .Some(Edit { of: .Waiting { room, file: file.clone() }, was: a.from.name.clone(), name: a.name.clone(), alt: a.alt.clone(), spoiler: a.spoiler }) }
+        }
+        .Open(f) => c.fx.push(.Desk(.OpenFile { href: address(f, 9), name: f.name.clone() }))
+        .EditSent(f) => s.edit = .Some(Edit { of: .Sent(f.clone()), was: f.name.clone(), name: f.name.clone(), alt: f.alt.clone(), spoiler: f.spoiler })
+        .Name { text } => { if move std.mem.take(mut s.edit) is .Some(e) { s.edit = .Some(Edit { name: text.clone(), wrong: .None, ..e }) } }
+        .Alt { text } => { if move std.mem.take(mut s.edit) is .Some(e) { s.edit = .Some(Edit { alt: text.clone(), wrong: .None, ..e }) } }
+        .Cover => { if move std.mem.take(mut s.edit) is .Some(e) { s.edit = .Some(Edit { spoiler: !e.spoiler, ..e }) } }
+        .Save => save(mut s, mut c)
+        .Cut(x) => cut(mut s, move x, mut c)
+        .StopEdit => s.edit = .None
+        .Uncover(key) => {
+            let _ = s.opened.insert(key)
+            s.rev += 1
+        }
+        .Play(key) => {
+            if !s.turned.remove(key) { let _ = s.turned.insert(key) }
+            s.rev += 1
+        }
+        .Look { message, at } => {
+            let .Some(m) = find(c, message) else { return }
+            let all: Vec<Shown> = []
+            let by = By { message: m.id, author: m.author, made_ms: m.made_ms }
+            let place: u64 = 0
+            for i in 0..m.files.len() {
+                if !is_picture(m.files[i]) { continue }
+                if i == at { place = all.len() }
+                all.push(Shown { file: m.files[i].clone(), by: .Some(by.clone()) })
+            }
+            if !all.is_empty() { s.viewer = .Some(Viewer { all: move all, at: place }) }
+        }
+        .LookAt { all, at } => { if at < all.len() { s.viewer = .Some(Viewer { all: all.clone(), at }) } }
+        .Step(by) => step(mut s, by)
+        .Zoom(by) => zoom(mut s, by)
+        .Whole => { if move std.mem.take(mut s.viewer) is .Some(v) { s.viewer = .Some(Viewer { zoom: if v.zoom == 100 { 200 } else { 100 }, ..v }) } }
+        .Close => s.viewer = .None
+        .Unfold(f) => {
+            if !s.unfolded.remove(key_of(f)) {
+                let _ = s.unfolded.insert(key_of(f))
+                load(mut s, f, mut c)
+            }
+            s.rev += 1
+        }
+        .Read(f) => {
+            s.reader = .Some(Reader { file: f.clone() })
+            load(mut s, f, mut c)
+            s.rev += 1
+        }
+        .CloseText => s.reader = .None
+        .Wrap => { if move std.mem.take(mut s.reader) is .Some(r) { s.reader = .Some(Reader { wraps: !r.wraps, ..r }) } }
+        .Formatted => { if move std.mem.take(mut s.reader) is .Some(r) { s.reader = .Some(Reader { formatted: !r.formatted, ..r }) } }
+        .Pane => c.flip_side(.Files)
+        .Tab(at) => {
+            s.shared.tab = [Tab.Pictures, .Others, .Links][at]
+            if c.room is .Some(room) { s.shared.begin(room, mut c) }
+        }
+        .More => s.shared.more_of(mut c)
+        .Seek(id) => {
+            s.viewer = .None
+            if c.room is .Some(room) { c.news.push(.Jump { room, message: id, from: .None }) }
+        }
+        .Media(x) => {
+            let was = s.media.rev
+            app.media.update(mut s.media, move x, mut c)
+            if s.media.rev != was { s.rev += 1 }
+        }
+        .Gifs(x) => {
+            if x is .Pick { .. } && c.room is .Some(room) && !pile(s, room).is_empty() {
+                s.gifs.wrong = .Some(.File(.GifAlone))
+                return
+            }
+            app.gifs.update(mut s.gifs, move x, mut c)
+        }
+        .CopyPicture(f) => c.fx.push(.CopyPicture { path: address(f, 9), tag: COPIED.clone() })
+        .CopyLink(f) => c.to_clipboard("${c.public}${address(f, 9)}")
+        .Share(f) => c.fx.push(.Share { path: address(f, 9), name: f.name.clone(), mime: f.mime.clone() })
+    }
+}
+
+const COPIED: str = "files.copied"
+
+/// The picture that the viewer shows.
+pub fn shown(s: State) -> Option<model.File> { match s.viewer { .Some(v) => .Some(v.all[v.at].file.clone()), .None => .None } }
+
+fn step(mut s: State, by: i64) {
+    let .Some(v) = move std.mem.take(mut s.viewer) else { return }
+    let last = v.all.len().to_i64() - 1
+    let at = std.num.clamp(v.at.to_i64() + by, 0, last).to_u64()
+    s.viewer = .Some(Viewer { zoom: if at == v.at { v.zoom } else { 100 }, at, ..v })
+}
+
+fn zoom(mut s: State, by: i64) {
+    let .Some(v) = move std.mem.take(mut s.viewer) else { return }
+    let at: i64 = 0
+    for i in 0..ZOOMS.len() { if ZOOMS[i] <= v.zoom { at = i.to_i64() } }
+    s.viewer = .Some(Viewer { zoom: ZOOMS[std.num.clamp(at + by, 0, ZOOMS.len().to_i64() - 1).to_u64()], ..v })
+}
+
+/// A message of the open room.
+fn find(c: app.base.Core, id: model.Id<model.Message>) -> Option<model.Message> {
+    let .Some(r) = c.room else { return .None }
+    let .Some(h) = c.histories.get_view(r) else { return .None }
+    match h.find(id) { .Some(at) => .Some(h.rows[at].message.clone()), .None => .None }
+}
+
+/// The room in whose composer a file waits.
+fn room_of(s: State, file: str) -> Option<model.Id<model.Room>> {
+    let out: Option<model.Id<model.Room>> = .None
+    s.piles.for_each { room, all => if all.any({ a => a.from.file == file }) { out = .Some(room) } }
+    out
+}
+
+fn one(s: State, file: str) -> Option<Attached> {
+    let .Some(room) = room_of(s, file) else { return .None }
+    for a in pile(s, room) { if a.from.file == file { return .Some(a.clone()) } }
+    .None
+}
+
+fn put(mut s: State, move a: Attached) {
+    let .Some(room) = room_of(s, a.from.file) else { return }
+    let all = s.piles.remove(room) ?? []
+    for x in mut all { if x.from.file == a.from.file { x = a.clone() } }
+    s.piles.insert(room, move all)
+}
+
+fn picked(mut s: State, json: str, smaller: bool, mut c: app.base.Core) {
+    let .Some(room) = c.room else { return }
+    let .Ok(all) = (try std.json.decode<Vec<app.base.Picked>>(json)) else { return }
+    if s.media.recording.is_some() {
+        for p in all { c.fx.push(.Forget { file: p.file.clone() }) }
+        c.say(c.t(lang.media.ALONE))
+        return
+    }
+    let whole: Vec<app.base.Picked> = []
+    for p in all {
+        if smaller && is_photo(p.mime) {
+            c.fx.push(.Shrink { tag: "$SMALL${room.n}", file: p.file.clone(), side: PHOTO_SIDE, quality: PHOTO_QUALITY })
+        } else { whole.push(p.clone()) }
+    }
+    if !whole.is_empty() { attach(mut s, room, whole, mut c) }
+}
+
+/// Not one that could move.
+fn is_photo(mime: str) -> bool { mime == "image/jpeg" || mime == "image/png" || mime == "image/heic" || mime == "image/heif" }
+
+/// A picture out of the clipboard has no name, so it gets the time.
+fn named(c: app.base.Core, p: app.base.Picked) -> str {
+    if !p.name.is_empty() { return p.name.clone() }
+    let ending = p.mime.split("/")
+    let end = if ending.len() == 2 { ending[1].replace("jpeg", "jpg").replace("svg+xml", "svg") } else { "bin" }
+    "${c.t(lang.files.PICTURE)} ${lang.Moment.at(c.now_ms, c.zone_min).stamp()}.$end"
+}
+
+fn attach(mut s: State, room: model.Id<model.Room>, picked: Vec<app.base.Picked>, mut c: app.base.Core) {
+    s.wrong = []
+    let all = s.piles.remove(room) ?? []
+    let names: Vec<str> = []
+    for p in picked {
+        let no = refused(s, c.now_ms, all, p)
+        if no is .Some(r) {
+            s.wrong.push((p.name.clone(), r.clone()))
+            c.fx.push(.Forget { file: p.file.clone() })
+            continue
+        }
+        let name = named(c, p)
+        all.push(Attached { from: app.base.Picked { name: name.clone(), ..p.clone() }, name })
+        names.push(p.file.clone())
+    }
+    s.piles.insert(room, move all)
+    for n in names { start(mut s, n, 0, mut c) }
+    c.fx.push(.Write)
+}
+
+/// Why this file will not be taken, for a file that nobody attached yet.
+pub fn too_large(s: State, p: app.base.Picked) -> Option<model.Refusal> { refused(s, 0, [], p) }
+
+/// Why a file is not even uploaded. The server checks all of it again.
+fn refused(s: State, now_ms: i64, all: Vec<Attached>, p: app.base.Picked) -> Option<model.Refusal> {
+    if all.len() >= model.MESSAGE_FILES_MOST { return .Some(.Bad { field: .Files, why: .Long }) }
+    // An empty one is often a folder.
+    if p.size == 0 { return .Some(.File(.Empty)) }
+    let .Some(a) = s.allowance else { return .None }
+    if p.size > a.file_most { return .Some(.File(.TooLarge { most: a.file_most })) }
+    let together = p.size
+    let coming = p.size
+    for x in all {
+        together += x.from.size
+        if x.made is .None { coming += x.from.size }
+    }
+    if together > a.message_most { return .Some(.File(.TooLargeTogether { most: a.message_most })) }
+    if now_ms < a.until_ms && a.most is .Some(most) && a.used + coming > most { return .Some(.File(.UsedUp { until_ms: a.until_ms })) }
+    .None
+}
+
+fn start(mut s: State, file: str, tries: u8, mut c: app.base.Core) {
+    let .Some(a) = one(s, file) else { return }
+    c.fx.push(.Upload { tag: "$UPLOAD$file", file: file.clone(), path: "/api/files?name=${query(a.from.name)}" })
+    put(mut s, Attached { tries: tries + 1, sent: 0, failed: .None, ..a })
+}
+
+/// `s` as a value in an address.
+fn query(s: str) -> str {
+    let out = ""
+    std.enc.push_percent(mut out, s, .Component)
+    out
+}
+
+fn save(mut s: State, mut c: app.base.Core) {
+    let .Some(e) = move std.mem.take(mut s.edit) else { return }
+    let checked = try checked_edit(e)
+    match checked {
+        .Err(r) => s.edit = .Some(Edit { wrong: .Some(r.clone()), ..e })
+        .Ok((name, alt)) => {
+            match e.of {
+                .Waiting { room, file } => {
+                    let all = s.piles.remove(room) ?? []
+                    for a in mut all {
+                        if a.from.file == file {
+                            a.name = name.clone()
+                            a.alt = alt.clone()
+                            a.spoiler = e.spoiler
+                        }
+                    }
+                    s.piles.insert(room, move all)
+                    c.fx.push(.Write)
+                }
+                .Sent(f) => {
+                    if alt != f.alt { c.ask(.File(.Describe { id: f.id, alt: alt.clone() })) }
+                    if e.spoiler != f.spoiler { c.ask(.File(.Cover { id: f.id, spoiler: e.spoiler })) }
+                    // The event about the file brings the change onto the screen, here as everywhere.
+                }
+            }
+        }
+    }
+}
+
+fn checked_edit(e: Edit) -> (str, str) fails { model.Refusal } {
+    (if e.of is .Sent(_) { e.was.clone() } else { model.File.renamed(e.was, e.name)? }, model.File.clean_alt(e.alt)?)
+}
+
+/// The room in which a picked GIF or a voice message is ready to be sent. It stands in the pile then.
+pub fn take_alone(mut s: State) -> Option<model.Id<model.Room>> {
+    let .Some((room, f)) = move (if s.gifs.picked.is_some() { std.mem.take(mut s.gifs.picked) } else { std.mem.take(mut s.media.sent) }) else { return .None }
+    let all = s.piles.remove(room) ?? []
+    all.push(ready_file("alone.${f.id.n}", f))
+    s.piles.insert(room, move all)
+    .Some(room)
+}
+
+pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
+    let kept = s.gifs.rev
+    app.gifs.hear(mut s.gifs, news, mut c)
+    let played = s.media.rev
+    app.media.hear(mut s.media, news, mut c)
+    if s.gifs.rev != kept || s.media.rev != played { s.rev += 1 }
+    s.shared.hear(news, mut c)
+    match news {
+        .Opened(_) => {
+            s.viewer = .None
+            s.reader = .None
+            s.edit = .None
+            s.cut = .None
+            s.wrong = []
+            if s.allowance is .None { c.ask(.File(.Allowance)) }
+        }
+        .Http { tag, status, body } => {
+            if tag.starts_with(UPLOAD) { uploaded(mut s, tag[UPLOAD.len()..tag.len()].clone(), status, body, mut c) }
+            if tag.starts_with(LOADED) { loaded(mut s, tag, status, body, mut c) }
+            if tag.starts_with(SMALL) && (try std.json.decode<app.base.Picked>(body)) is .Ok(p) {
+                attach(mut s, model.Id<model.Room> { n: std.num.parse_i64(tag[SMALL.len()..tag.len()]) ?? 0 }, [p.clone()], mut c)
+            }
+            if tag == COPIED { c.say(c.t(if status == 200 { lang.COPIED } else { lang.files.NOT_COPIED })) }
+        }
+        .Timer { tag } => {
+            if tag.starts_with(AGAIN) {
+                let file = tag[AGAIN.len()..tag.len()].clone()
+                if one(s, file) is .Some(a) { start(mut s, file, a.tries, mut c) }
+            }
+        }
+        .Progress { tag, sent } => {
+            if tag.starts_with(UPLOAD) {
+                let file = tag[UPLOAD.len()..tag.len()].clone()
+                if one(s, file) is .Some(a) { put(mut s, Attached { sent, ..a }) }
+            }
+        }
+        // The operator may have changed the limits.
+        .Started => { if s.allowance is .Some(_) { c.ask(.File(.Allowance)) } }
+        .Yes { command: .File(.Cut { how, .. }), reply: .File(.File(f)) } => cut_done(mut s, how, f, mut c)
+        .No { command: .File(.Cut { .. }), refusal } => cut_failed(mut s, refusal)
+        .Yes { reply: .File(.Allowance(a)), .. } => s.allowance = .Some(a.clone())
+        .Event(.File(.Changed { file, .. })) => {
+            if move std.mem.take(mut s.viewer) is .Some(v) {
+                let all = v.all.clone()
+                for x in mut all { if x.file.id == file.id { x.file = file.clone() } }
+                s.viewer = .Some(Viewer { all, ..v })
+            }
+        }
+        .Event(.Message(.Deleted { id, .. })) => { if s.viewer is .Some(v) && v.all[v.at].by is .Some(by) && by.message == id { s.viewer = .None } }
+        .No { command: .File(.Rename { .. } | .Describe { .. } | .Cover { .. }), refusal } => c.say(lang.refusal(c.language, refusal))
+        .SignedOut => s = State {}
+        _ => {}
+    }
+}
+
+fn uploaded(mut s: State, file: str, status: i64, body: str, mut c: app.base.Core) {
+    let made: Option<model.File> = if status / 100 == 2 { (try std.json.decode<model.File>(body)).ok() } else { .None }
+    let .Some(a) = one(s, file) else { return }
+    // No answer at all, or one of a server that is just starting. A refusal would only repeat itself.
+    if made is .None && (status == 0 || status >= 502) && a.tries < TRIES {
+        c.fx.push(.After { tag: "$AGAIN$file", ms: 1000 * a.tries.to_i64() })
+        return
+    }
+    let why: Option<str> = if made.is_some() { .None } else {
+        let r: Option<model.Refusal> = if status == 0 { .None } else { (try std.json.decode<model.Refusal>(body)).ok() }
+        .Some(match r { .Some(x) => lang.refusal(c.language, x), .None => c.t(lang.files.UPLOAD_BROKE) })
+    }
+    if made is .Some(f) && s.allowance is .Some(was) { s.allowance = .Some(model.File.Allowance { used: was.used + f.size, ..was }) }
+    put(mut s, Attached { made, up_ms: c.now_ms, failed: why, ..a })
+}

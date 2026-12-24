@@ -39,7 +39,7 @@ test "VOX-164 a call that runs on another device by now is only taken over after
     let p = in_call(move s.fake)
     let t = sample()
     // Every sample counts its ids anew, and this seat is another one than ours was.
-    for _ in 0..100 { let _ = t.fake.id() }
+    let _ = t.fake.seat_id()
     t.fake.sit(t.rafi, t.kitchen, model.Call.State {})
     let q = reopened(p, move t, 1_000)
     assert joins(q) == 0 && q.has("Zusätzlich beitreten")

@@ -1,0 +1,52 @@
+/// What becomes of the bytes of files once nobody can see them any more.
+namespace srv.app
+
+/// Of the five files, those that still lie on the disk.
+priv fn on_disk() -> Vec<i64> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let there: Vec<i64> = []
+    for i in 1..=5 {
+        let n = i.to_i64()
+        if std.sys.Fs.exists("files/$n")? { there.push(n) }
+    }
+    there
+}
+
+test "MSG-228 the files of a deleted message, channel, server and account leave the disk, and one that cannot go is tried again" {
+    provide { std.sys.Clock.Test, srv.live.Dice, std.sys.MemFs, sql.sqlite.Memory, store.Single } {
+        let all = tables()
+        let s = srv.live.Stage.open(all.slice(3, all.len()))?
+        let (rafi, till, server) = (s.rafi.clone(), s.till.clone(), s.server)
+        std.sys.Fs.make_dir_all("files")?
+        let owners = [rafi.user, rafi.user, till.user, rafi.user, till.user]
+        for i in 0..owners.len() {
+            let n = i.to_i64() + 1
+            store.add_file(file(n), owners[i], 0)?
+            std.sys.write_text("files/$n", "bytes")?
+        }
+        let .Server(.Added(side)) = ask(mut s, till, .Server(.AddRoom { key: "r", server, kind: .Text, name: "side", parent: .None }))? else { fail model.Refusal.Broken }
+        let first = write(mut s, rafi, "a", "", [file(1).id])?
+        let _ = write(mut s, till, "b", "", [file(3).id])?
+        let _ = ask(mut s, rafi, .Message(.Send { key: "c", room: side, text: "", files: [file(2).id] }))?
+        tick(mut s.world)?
+        assert on_disk()? == [1, 2, 3, 4, 5]
+        let _ = ask(mut s, rafi, .Message(.Delete { id: first.id }))?
+        tick(mut s.world)?
+        assert on_disk()? == [2, 3, 4, 5]
+        let _ = ask(mut s, till, .Server(.DeleteRoom { room: side }))?
+        tick(mut s.world)?
+        assert on_disk()? == [3, 4, 5]
+        assert forget(mut s.world, rafi.user, false)?
+        tick(mut s.world)?
+        assert on_disk()? == [3, 5]
+        // A folder in the place of the file is something `remove` refuses.
+        std.sys.Fs.remove("files/3")?
+        std.sys.Fs.make_dir_all("files/3/in")?
+        let _ = ask(mut s, till, .Server(.Delete { server }))?
+        tick(mut s.world)?
+        assert on_disk()? == [3, 5]
+        std.sys.Fs.remove_tree("files/3")?
+        std.sys.write_text("files/3", "bytes")?
+        tick(mut s.world)?
+        assert on_disk()? == [5]
+    }
+}

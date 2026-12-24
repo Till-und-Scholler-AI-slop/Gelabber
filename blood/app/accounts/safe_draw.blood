@@ -34,6 +34,7 @@ fn draw_safe(s: Safe, c: app.base.Core, mut b: view.Build<SafeMsg>) {
     if x.passkeys_on || !x.passkeys.is_empty() { passkeys(x, c, mut b) }
     if !x.providers.is_empty() || !x.connected.is_empty() { connections(x, c, mut b) }
     devices(x, c, mut b)
+    archive(x, c, mut b)
     kit.group(mut b, kit.Group { title: c.t(lang.security.END) }) { mut b =>
         b.el(.Row, "safe-end") { mut b =>
             kit.button(mut b, kit.Button { label: c.t(lang.security.REST) }, SafeMsg.Open(.Rest))
@@ -91,6 +92,35 @@ fn devices(x: model.Account.Security, c: app.base.Core, mut b: view.Build<SafeMs
         b.el(.Row, "safe-end") { mut b =>
             kit.button(mut b, kit.Button { label: c.t(lang.security.LET_IN_TITLE), icon: "plus" }, SafeMsg.Open(.Code))
             if x.devices.len() > 1 { kit.button(mut b, kit.Button { label: c.t(lang.security.SIGN_OUT_OTHERS) }, SafeMsg.Open(.SignOutOthers)) }
+        }
+    }
+}
+
+fn archive(x: model.Account.Security, c: app.base.Core, mut b: view.Build<SafeMsg>) {
+    let l = c.language
+    let after = c.t(if x.mail { lang.security.ARCHIVE_MAIL } else { lang.security.ARCHIVE_NO_MAIL })
+    let runs = x.archive is .Some(a) && a.is is .Building
+    let (text, ask) = match x.archive {
+        .None => ("${c.t(lang.security.ARCHIVE_TEXT)} $after", lang.security.ARCHIVE_ASK)
+        .Some(a) => match a.is {
+            .Building => ("${c.t(lang.security.ARCHIVE_RUNS)} $after", lang.security.ARCHIVE_ASK)
+            .Ready { bytes, until_ms } => {
+                let next = if a.again_ms > c.now_ms { " ${lang.security.archive_next(l, when(c, a.again_ms))}" } else { "" }
+                ("${lang.security.archive_ready(l, when(c, until_ms), lang.size(l, bytes))}$next", lang.security.ARCHIVE_NEW)
+            }
+            .TooLarge => (lang.security.archive_too_large(l, lang.size(l, x.archive_most), a.parts.files), lang.security.ARCHIVE_AGAIN)
+            .Failed => (c.t(lang.security.ARCHIVE_FAILED), lang.security.ARCHIVE_AGAIN)
+        }
+    }
+    let early = x.archive is .Some(a) && a.again_ms > c.now_ms
+    kit.group(mut b, kit.Group { title: c.t(lang.security.ARCHIVE), text }) { mut b =>
+        b.el(.Row, "safe-end") { mut b =>
+            if x.archive is .Some(a) && a.is is .Ready { .. } {
+                b.enter(view.Node { kind: .Link, look: "main", href: model.ARCHIVE_PATH.clone() })
+                b.run(c.t(lang.security.ARCHIVE_GET))
+                b.leave()
+            }
+            if !early { kit.button(mut b, kit.Button { label: c.t(ask), flags: if runs { view.BUSY } else { 0 } }, SafeMsg.Open(.Archive)) }
         }
     }
 }
@@ -168,6 +198,7 @@ fn page_of(s: Safe, d: Deed, c: app.base.Core) -> Page {
         .SignOutOthers => Page { title: c.t(lang.security.SIGN_OUT_OTHERS_TITLE), yes: c.t(lang.security.SIGN_OUT_OTHERS), text: c.t(lang.security.SIGN_OUT_OTHERS_TEXT) }
         .Code => Page { title: c.t(lang.security.LET_IN_TITLE), yes: c.t(lang.accounts.GO_ON), text: c.t(lang.security.LET_IN_TEXT) }
         .LetIn { device, .. } => Page { title: c.t(lang.security.LET_IN_ASK), yes: c.t(lang.security.ALLOW), text: lang.security.let_in_ask(l, device_name(device, c), lang.Moment.at(device.made_ms, c.zone_min).clock()) }
+        .Archive => Page { title: c.t(lang.security.ARCHIVE), yes: c.t(lang.security.ARCHIVE_ASK), text: c.t(if s.it is .Some(x) && x.archive is .Some(a) && a.is is .Ready { .. } { lang.security.ARCHIVE_CHOOSE_NEW } else { lang.security.ARCHIVE_CHOOSE }) }
         .Rest => Page { title: c.t(lang.security.REST_ASK), yes: c.t(lang.security.REST_YES), danger: true, text: c.t(lang.security.REST_TEXT) }
         .Delete => {
             let days = if s.it is .Some(x) { x.grace_days } else { 0 }
@@ -232,6 +263,13 @@ fn body(s: Safe, d: Deed, c: app.base.Core, mut b: view.Build<SafeMsg>) {
         }
         .PasskeyAdd => kit.field(mut b, kit.Field { label: c.t(lang.security.PASSKEY_NAME), value: s.name.clone(), hint: c.t(lang.security.PASSKEY_NAME_HINT), error: at_field(s, c, .Name), flags: view.AUTOFOCUS, key: 13 }, SafeMsg.Name { text: "" })
         .Code => if c.scans { kit.button(mut b, kit.Button { label: c.t(lang.security.LET_IN_SCAN), icon: "camera", wide: true }, SafeMsg.Scan) }
+        .Archive => {
+            let p = s.parts
+            kit.check(mut b, kit.Check { label: c.t(lang.security.PART_ACCOUNT), on: p.account, key: 31 }, SafeMsg.Parts(model.Account.Parts { account: !p.account, ..p }))
+            kit.check(mut b, kit.Check { label: c.t(lang.security.PART_MESSAGES), on: p.messages, key: 32 }, SafeMsg.Parts(model.Account.Parts { messages: !p.messages, ..p }))
+            kit.check(mut b, kit.Check { label: c.t(lang.security.PART_FILES), on: p.files, key: 33 }, SafeMsg.Parts(model.Account.Parts { files: !p.files, ..p }))
+            kit.check(mut b, kit.Check { label: c.t(lang.security.PART_SERVERS), on: p.servers, key: 34 }, SafeMsg.Parts(model.Account.Parts { servers: !p.servers, ..p }))
+        }
         .Delete => {
             kit.radios(mut b, kit.Radios { label: c.t(lang.security.MESSAGES), of: [kit.Choice { label: c.t(lang.security.KEEP) }, kit.Choice { label: c.t(lang.security.DROP) }], at: .Some(if s.keep { 0 } else { 1 }), key: 14 }) { i => SafeMsg.Keep(i == 0) }
             if !s.has_password() { kit.field(mut b, kit.Field { label: c.t(lang.security.TYPE_EMAIL), value: s.email.clone(), error: at_field(s, c, .Email), key: 15 }, SafeMsg.Email { text: "" }) }
@@ -266,6 +304,10 @@ fn problem(s: Safe, d: Deed, c: app.base.Core, mut b: view.Build<SafeMsg>) {
     if r is .Account(.Owner(servers)) {
         alert(mut b, c.t(lang.security.OWNER))
         for x in c.servers { if servers.contains(x.id) { kit.button(mut b, kit.Button { label: x.name.clone(), icon: "server", wide: true, key: x.id.n.to_u64() }, SafeMsg.Server(x.id)) } }
+        return
+    }
+    if r is .Bad { field: .Choice, .. } {
+        alert(mut b, c.t(lang.security.ARCHIVE_NOTHING))
         return
     }
     if d is .Code && r is .Forbidden {

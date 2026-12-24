@@ -7,11 +7,14 @@ priv const FORGET_AT_ONCE: i64 = 300
 @derive(sql.Row)
 priv struct Reacted { room: model.Id<model.Room>, message: model.Id<model.Message>, emoji: str }
 
-/// Takes the reactions of a person away, and without `keep` their messages. True once nothing is left.
+/// Takes the reactions and votes of a person away, and without `keep` their messages. True once nothing is left.
 pub fn forget(mut w: srv.live.World, user: model.Id<model.User>, keep: bool) -> bool needs { sql.Db } fails { sql.Error } {
     let marks = sql"SELECT room, message, emoji FROM reactions WHERE user = $user LIMIT $FORGET_AT_ONCE".query_as<Reacted>()?
     for r in marks { unreact(mut w, user, model.Message { id: r.message, room: r.room, author: user, text: "", made_ms: r.message.made_ms() }, r.emoji)? }
     if !marks.is_empty() { return false }
+    let polls = store.ids<model.Message>(sql"SELECT DISTINCT message AS id FROM votes WHERE user = $user LIMIT $FORGET_AT_ONCE")?
+    for id in polls { unvote(mut w, user, id)? }
+    if !polls.is_empty() { return false }
     if !keep {
         let ids = store.ids<model.Message>(sql"SELECT id FROM messages WHERE author = $user LIMIT $FORGET_AT_ONCE")?
         for id in ids { if row_at(id)? is .Some(r) { remove(mut w, model.Message { id, room: r.room, author: user, text: "", made_ms: r.made_ms })? } }

@@ -1,0 +1,148 @@
+namespace app.people
+
+/// The page of friends: who is there, who asked, and how to find somebody.
+pub fn draw_friends(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
+    b.el(.Col, "friends") { mut b =>
+        let tab = s.shown_tab(c)
+        let tabs: Vec<kit.Tab> = [
+            kit.Tab { label: c.t(lang.people.ONLINE_TAB) }, kit.Tab { label: c.t(lang.people.ALL_TAB) }
+            kit.Tab { label: c.t(lang.people.PENDING_TAB), count: c.social.waiting() }, kit.Tab { label: c.t(lang.people.ADD_TAB) }
+        ]
+        let at: u64 = 0
+        for i in 0..TABS.len() { if TABS[i] == tab { at = i } }
+        kit.tabs(mut b, c.t(lang.people.FRIENDS), tabs, at) { n => Msg.Tab(TABS[n]) }
+        match tab {
+            .Add => draw_add(s, c, mut b)
+            .Pending => draw_pending(c, mut b)
+            .Online | .All => draw_list(s, c, tab is .Online, mut b)
+        }
+    }
+}
+
+/// Those whose name, nickname or username holds what is typed, by name. A leading @ looks at usernames only.
+pub fn found(c: app.base.Core, typed: str, ids: Vec<model.Id<model.User>>) -> Vec<model.Id<model.User>> {
+    let want = std.text.lower(typed.trim())
+    let handle = want.starts_with("@")
+    if handle { want = want[1..].clone() }
+    let out: Vec<(str, model.Id<model.User>)> = []
+    for id in ids {
+        let name = std.text.lower(c.person(id))
+        let (real, user): (str, str) = match c.people.get_view(id) { .Some(u) => (std.text.lower(u.name), u.username.clone()), .None => ("", "") }
+        if user.contains(want) || !handle && (name.contains(want) || real.contains(want)) { out.push((name, id)) }
+    }
+    out.sort_by { x, y => x.0.cmp(y.0) }
+    let sorted: Vec<model.Id<model.User>> = []
+    for (_, id) in out { sorted.push(id) }
+    sorted
+}
+
+fn draw_list(s: State, c: app.base.Core, online: bool, mut b: view.Build<Msg>) {
+    if c.social.friends.is_empty() { return empty(c, c.t(lang.people.NO_FRIENDS), c.t(lang.people.NO_FRIENDS_TEXT), true, mut b) }
+    kit.search(mut b, kit.Search { label: c.t(lang.people.SEARCH), value: s.search.clone(), key: 5 }, Msg.Search { text: "" })
+    let ids: Vec<model.Id<model.User>> = []
+    for f in c.social.friends { if !online || c.social.presence(f.user) != .Offline { ids.push(f.user) } }
+    let hits = found(c, s.search, ids)
+    if hits.is_empty() { return empty(c, c.t(if s.search.trim().is_empty() { lang.people.NOBODY_ONLINE } else { lang.people.NOBODY_FOUND }), "", false, mut b) }
+    b.words(.Heading, "friends-count", "${c.t(if online { lang.people.ONLINE_TAB } else { lang.people.ALL_TAB })} · ${hits.len()}")
+    b.enter(view.Node { kind: .List, look: "friends-list", label: c.t(lang.people.FRIENDS) })
+    for id in hits {
+        let more = b.opens(.Context, app.base.person_menu(id))
+        b.enter(view.Node { kind: .Item, look: "friend", key: view.mix(id.n.to_u64(), 1) | 1, on: [more] })
+        let open = b.on(.Press, Msg.Write(id))
+        b.enter(view.Node { kind: .Button, look: "friend-open", label: lang.people.message_to(c.language, c.person(id)), hint: under(c, id), on: [open] })
+        who(c, id, under(c, id), mut b)
+        b.leave()
+        kit.button(mut b, kit.Button { label: "${c.t(lang.people.MESSAGE)}: ${c.person(id)}", tone: .Bare, icon: "chat", words: false }, Msg.Write(id))
+        more_button(c, id, mut b)
+        b.leave()
+    }
+    b.leave()
+}
+
+/// "…" for the menu of a person.
+fn more_button(c: app.base.Core, id: model.Id<model.User>, mut b: view.Build<Msg>) {
+    let key = app.base.person_menu(id)
+    let on = b.opens(.Press, key)
+    kit.button_on(mut b, kit.Button { label: "${c.t(lang.people.MORE)}: ${c.person(id)}", tone: .Bare, icon: "more", words: false, flags: if b.is_open(key) { view.EXPANDED } else { 0 } }, [on])
+}
+
+/// The second line of a person: their status, or else whether they are there.
+pub fn under(c: app.base.Core, id: model.Id<model.User>) -> str {
+    if c.people.get_view(id) is .Some(u) && !(u.state is .Here) { return c.handle(u) }
+    if c.social.status(id) is .Some(s) { return status_line(s) }
+    c.t(lang.people.presence(c.social.presence(id)))
+}
+
+pub fn status_line(s: model.Status) -> str { "${s.emoji} ${s.text}".trim().clone() }
+
+pub fn dot(p: model.Presence) -> kit.Presence { match p { .Online => .Online, .Away => .Away, .Busy => .Busy, .Offline => .Offline } }
+
+/// The face, the name and one line of a person, in a row.
+fn who(c: app.base.Core, id: model.Id<model.User>, line: str, mut b: view.Build<Msg>) {
+    kit.face(mut b, kit.Face { presence: .Some(dot(c.social.presence(id))), on: .Bg, ..c.face(id, 32) })
+    b.el(.Col, "grow") { mut b =>
+        b.words(.Para, "friend-name", c.person(id))
+        b.words(.Para, "friend-under", line)
+    }
+}
+
+fn draw_pending(c: app.base.Core, mut b: view.Build<Msg>) {
+    if c.social.asks.is_empty() { return empty(c, c.t(lang.people.NOTHING_PENDING), "", true, mut b) }
+    b.enter(view.Node { kind: .List, look: "friends-list", label: c.t(lang.people.PENDING_TAB) })
+    // Whoever waits for us comes first.
+    for mine in [false, true] {
+        for a in c.social.asks {
+            if a.mine != mine { continue }
+            let name = c.person(a.user)
+            let more = b.opens(.Context, app.base.person_menu(a.user))
+            b.enter(view.Node { kind: .Item, look: "friend", key: view.mix(a.user.n.to_u64(), 2) | 1, on: [more] })
+            who(c, a.user, "@${username(c, a.user)} · ${c.t(if mine { lang.people.YOU_ASKED } else { lang.people.ASKED_YOU })}", mut b)
+            if mine { kit.button(mut b, kit.Button { label: "${c.t(lang.people.WITHDRAW)}: $name", icon: "close", words: false, tone: .Bare }, Msg.Withdraw(a.user)) } else {
+                kit.button(mut b, kit.Button { label: "${c.t(lang.people.ACCEPT)}: $name", tone: .Main, icon: "check", words: false }, Msg.Answer { user: a.user, yes: true })
+                kit.button(mut b, kit.Button { label: "${c.t(lang.people.DECLINE)}: $name", tone: .Bare, icon: "close", words: false }, Msg.Answer { user: a.user, yes: false })
+            }
+            b.leave()
+        }
+    }
+    b.leave()
+}
+
+fn username(c: app.base.Core, id: model.Id<model.User>) -> str { match c.people.get_view(id) { .Some(u) => u.username.clone(), .None => "" } }
+
+const NEW_CODE: u64 = 0x6e657763
+
+fn draw_add(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
+    let send = b.on(.Submit, Msg.Ask)
+    b.enter(view.Node { kind: .Form, look: "friends-add", label: c.t(lang.people.ADD_FRIEND), on: [send] })
+    let error: Option<str> = match s.wrong {
+        .Some(.Missing) => .Some(c.t(lang.people.NOBODY_LIKE_THIS))
+        .Some(r) => .Some(lang.refusal(c.language, r))
+        .None => .None
+    }
+    kit.field(mut b, kit.Field { label: c.t(lang.people.WHO), value: s.whom.clone(), hint: c.t(lang.people.WHO_HINT), error: move error, flags: view.AUTOFOCUS }, Msg.Whom { text: "" })
+    b.el(.Row, "friends-buttons") { mut b =>
+        kit.button(mut b, kit.Button { label: c.t(lang.people.ASK), tone: .Main, flags: view.SENDS | (if s.busy { view.BUSY } else { 0 }) }, Msg.Ask)
+    }
+    b.leave()
+    b.el(.Section, "friends-code") { mut b =>
+        b.words(.Heading, "friends-title", c.t(lang.people.OWN_CODE))
+        b.words(.Para, "friends-text", c.t(lang.people.OWN_CODE_TEXT))
+        if s.code.is_empty() { b.words(.Status, "friends-text", c.t(lang.LOADING)) } else {
+            b.words(.Para, "friends-code-text", s.code)
+            b.el(.Row, "friends-buttons") { mut b =>
+                kit.button(mut b, kit.Button { label: c.t(lang.people.COPY_LINK), icon: "link" }, Msg.CopyLink)
+                kit.button(mut b, kit.Button { label: c.t(lang.people.COPY_CODE), icon: "copy" }, Msg.CopyCode)
+                let fresh = b.opens(.Press, NEW_CODE)
+                kit.button_on(mut b, kit.Button { label: c.t(lang.people.NEW_CODE), tone: .Bare, icon: "retry" }, [fresh])
+            }
+            kit.ask(mut b, NEW_CODE, kit.Ask { title: c.t(lang.people.NEW_CODE_TITLE), text: c.t(lang.people.NEW_CODE_TEXT), yes: c.t(lang.people.NEW_CODE) }, Msg.NewCode)
+        }
+    }
+}
+
+fn empty(c: app.base.Core, title: str, text: str, add: bool, mut b: view.Build<Msg>) {
+    b.el(.Col, "state") { mut b =>
+        kit.message(mut b, "people", title, text)
+        if add { kit.button(mut b, kit.Button { label: c.t(lang.people.ADD_FRIEND), tone: .Main }, Msg.Tab(.Add)) }
+    }
+}

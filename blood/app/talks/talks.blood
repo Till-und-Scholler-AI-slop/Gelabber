@@ -1,0 +1,188 @@
+/// Direct conversations, groups and message requests, for the client.
+namespace app.talks
+
+@derive(Eq, Show)
+pub enum Form {
+    None
+    /// Finds somebody to write to.
+    Find
+    /// Makes a group, or with a room adds to that one.
+    Group { room: Option<model.Id<model.Room>> }
+    Rename(model.Id<model.Room>)
+}
+
+pub struct State {
+    form: Form = .None
+    search: str = ""
+    name: str = ""
+    picked: Vec<model.Id<model.User>> = []
+    /// Made when the form opens, so that pressing twice creates one group.
+    key: str = ""
+    busy: bool = false
+    wrong: Option<model.Refusal> = .None
+}
+
+@derive(Eq, Show)
+pub enum Msg {
+    Home
+    /// Opens or closes the pane that tells who is in the conversation.
+    Who
+    Go(app.base.Place)
+    Open(model.Id<model.Room>)
+    Write(model.Id<model.User>)
+    Form(Form)
+    /// From the search that found nobody to the page that asks for a name or a code.
+    AddFriend
+    Discover
+    Shut
+    Search { text: str }
+    Name { text: str }
+    Pick(model.Id<model.User>)
+    Do
+    Pin { room: model.Id<model.Room>, on: bool }
+    Close(model.Id<model.Room>)
+    Leave(model.Id<model.Room>)
+    Answer { room: model.Id<model.Room>, yes: bool }
+    DeclineAndBlock { room: model.Id<model.Room>, user: model.Id<model.User> }
+    Unblock(model.Id<model.User>)
+    Hello
+    /// Shows or hides the beginning of the last message in the list.
+    Preview
+}
+
+impl view.Typed for Msg {
+    fn with_text(move m: Msg, text: str) -> Msg {
+        match m { .Search { .. } => .Search { text: text.clone() }, .Name { .. } => .Name { text: text.clone() }, _ => m }
+    }
+}
+
+const PREVIEW: str = "talks.preview"
+/// The conversation that was open last.
+const LAST: str = "talks.last"
+/// Starts the tag of the notice that takes the closing back.
+const REOPEN: str = "talks.open."
+
+pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
+    match move m {
+        .Home => {
+            let last = c.kept(LAST) ?? ""
+            for t in c.talks { if !t.closed && "${t.room.id.n}" == last && !(c.shape is .Phone) { return c.go(.Talk(t.room.id)) } }
+            c.go(.Home)
+        }
+        .Go(p) => c.go(p)
+        .Who => { if who(c) is .Some(side) { c.flip_side(side) } }
+        .Open(room) => c.go(.Talk(room))
+        .Write(user) => c.ask(.Talk(.Open { user }))
+        .Form(f) => {
+            s.search = ""
+            s.picked = []
+            s.wrong = .None
+            s.busy = false
+            s.key = c.key()
+            s.name = if f is .Rename(room) && c.room_at(room) is .Some(r) { r.name.clone() } else { "" }
+            s.form = move f
+        }
+        .Discover => {
+            s.form = .None
+            c.go(.Discover)
+        }
+        .AddFriend => {
+            s.form = .None
+            c.news.push(.AddFriend)
+        }
+        .Shut => s.form = .None
+        .Search { text } => s.search = move text
+        .Name { text } => {
+            s.name = move text
+            s.wrong = .None
+        }
+        .Pick(user) => {
+            s.wrong = .None
+            if s.picked.contains(user) { s.picked.retain { x => x != user } } else { s.picked.push(user) }
+        }
+        .Do => carry_out(mut s, mut c)
+        .Pin { room, on } => c.ask(.Talk(.Pin { room, on }))
+        .Close(room) => {
+            if c.room == .Some(room) { c.turn(.Home) }
+            c.ask(.Talk(.Close { room }))
+        }
+        .Leave(room) => c.ask(.Talk(.Leave { room }))
+        .Answer { room, yes } => c.ask(.Talk(.Answer { room, yes }))
+        .DeclineAndBlock { room, user } => {
+            c.ask(.Talk(.Answer { room, yes: false }))
+            c.ask(.People(.Block { user }))
+        }
+        .Unblock(user) => c.ask(.People(.Unblock { user }))
+        .Hello => { if c.room is .Some(room) { c.ask(.Message(.Send { key: c.key(), room, text: "👋" })) } }
+        .Preview => c.choose(PREVIEW, !shows_preview(c))
+    }
+}
+
+/// Whether the list shows the beginning of the last message. Otherwise the status of the person stands there.
+pub fn shows_preview(c: app.base.Core) -> bool { c.chose(PREVIEW, true) }
+
+/// Friends who can still be picked for the form.
+pub fn pickable(c: app.base.Core, f: Form) -> Vec<model.Id<model.User>> {
+    let there: Vec<model.Id<model.User>> = if f is .Group { room: .Some(id) } && c.talk(id) is .Some(t) { t.people.clone() } else { [] }
+    let out: Vec<model.Id<model.User>> = []
+    for x in c.social.friends { if !there.contains(x.user) { out.push(x.user) } }
+    out
+}
+
+pub fn shortcuts(c: app.base.Core) -> Vec<app.base.Short<Msg>> {
+    let .Some(side) = who(c) else { return [] }
+    let key = app.base.Key { alt: true, ..c.combo("y", false) }
+    [app.base.Short<Msg> { key: move key, what: c.t(if side is .Members { lang.talks.MEMBERS } else { lang.people.PROFILE }), msg: .Who }]
+}
+
+fn carry_out(mut s: State, mut c: app.base.Core) {
+    if s.busy { return }
+    match s.form {
+        .None | .Find => return
+        .Group { room } => {
+            let there: u64 = if room is .Some(id) && c.talk(id) is .Some(t) { t.people.len() } else { 1 }
+            let all = s.picked.len() + there
+            if all > model.GROUP_MOST { s.wrong = .Some(.Bad { field: .People, why: .Long }) }
+            else if s.picked.is_empty() || all < model.GROUP_LEAST { s.wrong = .Some(.Bad { field: .People, why: .Short }) }
+            else {
+                match room {
+                    .Some(id) => c.ask(.Talk(.Add { room: id, people: s.picked.clone() }))
+                    .None => c.ask(.Talk(.Group { key: s.key.clone(), people: s.picked.clone(), name: s.name.clone() }))
+                }
+                s.busy = true
+            }
+        }
+        .Rename(room) => {
+            c.ask(.Talk(.Rename { room, name: s.name.clone() }))
+            s.busy = true
+        }
+    }
+}
+
+pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
+    match news {
+        .Yes { command: .Talk(cmd), reply } => {
+            s.busy = false
+            if reply is .Talk(.Opened(room)) {
+                s.form = .None
+                c.go(.Talk(room))
+            }
+            if cmd is .Add { .. } | .Rename { .. } { s.form = .None }
+            if cmd is .Close { room } && c.partner(room) is .Some(user) { c.offer(c.t(lang.talks.CLOSED), c.t(lang.talks.UNDO), "$REOPEN${user.n}") }
+        }
+        .Chosen { tag } => { if tag.starts_with(REOPEN) { c.ask(.Talk(.Open { user: model.Id<model.User> { n: std.num.parse_i64(tag[REOPEN.len()..]) ?? 0 } })) } }
+        .Went => match c.place { .Talk(room) => c.save(LAST, "${room.n}"), .Friends | .Requests => c.save(LAST, ""), _ => {} }
+        .No { command: .Talk(_), refusal } => {
+            s.busy = false
+            if s.form is .Group { .. } | .Rename(_) { s.wrong = .Some(refusal.clone()) } else { c.fault(lang.refusal(c.language, refusal)) }
+        }
+        .Event(.Talk(.Asked { room, by })) => tell(mut c, "request.${room.n}", lang.notify.asks_to_write(c.language, c.person(by)), .Requests, by)
+        .Event(.Talk(.Accepted { room, by })) => tell(mut c, "yes.${room.n}", lang.notify.may_write(c.language, c.person(by)), .Talk(room), by)
+        .SignedOut => s = State {}
+        _ => {}
+    }
+}
+
+fn tell(mut c: app.base.Core, tag: str, title: str, to: app.base.Place, user: model.Id<model.User>) {
+    c.tell(app.base.Tell { kind: .Request, tag: tag.clone(), title: title.clone(), hidden: title.clone(), path: to.path(), user: .Some(user), made_ms: c.now_ms, direct: true })
+}

@@ -124,14 +124,14 @@ priv fn give_notice(mut w: srv.live.World, user: model.Id<model.User>, kind: mod
     let id: model.Id<model.Report> = w.new_id()
     let at_ms = srv.live.now_ms()
     let _ = sql"INSERT INTO report_notices(id, user, kind, name, by_operator, at_ms) VALUES($id, $user, $kind, $name, $by_operator, $at_ms)".exec()?
-    let old = store.ids<model.Report>(sql"SELECT id FROM report_notices INDEXED BY report_notices_user WHERE user = $user ORDER BY id DESC LIMIT 100 OFFSET ${model.REPORTS_PAGE}")?
+    let old = store.ids<model.Report>(sql"SELECT id FROM report_notices WHERE user = $user ORDER BY id DESC LIMIT 100 OFFSET ${model.REPORTS_PAGE}")?
     for x in old { let _ = sql"DELETE FROM report_notices WHERE id = $x".exec()? }
     w.tell(.User(user), .Report(.Notice(model.Report.Notice { id, kind, name: name.clone(), by_operator, at_ms })))
 }
 
 /// The newest first.
 priv fn notices_of(user: model.Id<model.User>) -> Vec<model.Report.Notice> needs { sql.Db } fails { sql.Error } {
-    sql"SELECT id, kind, name, by_operator, at_ms FROM report_notices INDEXED BY report_notices_user WHERE user = $user ORDER BY id DESC LIMIT ${model.REPORTS_PAGE}".query_as<model.Report.Notice>()?
+    sql"SELECT id, kind, name, by_operator, at_ms FROM report_notices WHERE user = $user ORDER BY id DESC LIMIT ${model.REPORTS_PAGE}".query_as<model.Report.Notice>()?
 }
 
 priv fn dismiss(mut w: srv.live.World, who: srv.live.Actor, notice: model.Id<model.Report>) needs { sql.Db } fails { sql.Error, model.Refusal } {

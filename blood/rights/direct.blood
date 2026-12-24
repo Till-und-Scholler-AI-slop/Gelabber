@@ -83,10 +83,6 @@ priv fn check_direct(a: Access, action: Action) fails { model.Refusal } {
     }
 }
 
-/// Who may send somebody a friend request.
-@derive(Copy, Eq, Show, std.Json)
-pub enum FriendsFrom { Everyone, Servers, Code, Nobody }
-
 /// What a person lets in from others.
 @derive(Copy, Eq, Show)
 pub struct Doors {
@@ -94,7 +90,7 @@ pub struct Doors {
     bot: bool = false
     /// Takes message requests from people in the same servers.
     message_requests: bool = true
-    friends_from: FriendsFrom = .Everyone
+    friends_from: model.FriendsFrom = .Everyone
     /// Only friends see more than name and picture.
     card_for_friends: bool = false
 }

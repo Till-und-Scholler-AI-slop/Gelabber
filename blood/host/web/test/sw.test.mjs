@@ -84,3 +84,18 @@ test('a browser that gives the device another address tells the server', async (
   await w.renew({ newSubscription: { toJSON: () => ({ endpoint: 'https://push.example.org/2', keys: { p256dh: 'p', auth: 'a' } }) } })
   assert.deepEqual(w.asked, [['/api/push', { Follow: { 0: { endpoint: 'https://push.example.org/2', p256dh: 'p', auth: 'a', language: 'German' } } }]])
 })
+
+test('MSG-212 a time in a push is the time where the device is, in the language of the notice', async () => {
+  const w = worker(), at = Date.UTC(2026, 10, 15, 17, 30) / 1000
+  const zone = process.env.TZ
+  try {
+    for (const [tz, language, day, clock] of [['Europe/Berlin', 'German', '15. November 2026, 18:30 Uhr', '18:30'], ['America/New_York', 'English', '15 November 2026, 12:30', '12:30'], ['Asia/Tokyo', 'German', '16. November 2026, 02:30 Uhr', '02:30']]) {
+      process.env.TZ = tz
+      await w.push(show(0, `Am \ufffc${at}d; oder um \ufffc${at}c;?`, { language, many: '' }))
+      assert.equal(w.shown[0].body, `Am ${day} oder um ${clock}?`)
+    }
+    // The text was too long, and its end is in the middle of a time.
+    await w.push(show(0, 'Bis \ufffc17947…', { language: 'German', many: '' }))
+    assert.equal(w.shown[0].body, 'Bis …')
+  } finally { if (zone === undefined) delete process.env.TZ; else process.env.TZ = zone }
+})

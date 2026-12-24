@@ -1,0 +1,124 @@
+/// What managers do with the bots of a server.
+namespace srv.bots
+
+pub fn handle(mut w: srv.live.World, who: srv.live.Actor, move cmd: model.Bot.Command) -> srv.live.Answer needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, model.Refusal } {
+    match cmd {
+        .List { server } => {
+            let _ = srv.live.need_server(w, who, server, .Manage)?
+            let bots: Vec<model.Bot> = []
+            let people: Vec<model.Id<model.User>> = []
+            for user in w.programs_of(server, false) {
+                let .Some(k) = key_of(user)? else { continue }
+                bots.push(model.Bot { user, by: k.by, made_ms: k.made_ms, used_ms: k.used_ms })
+                people.push(user)
+                if k.by is .Some(by) { people.push(by) }
+            }
+            bots.sort_by { a, b => a.user.cmp(b.user) }
+            return .Yes(.Bot(.All { bots, people: w.people_of(people) }))
+        }
+        .Add { key, server, name } => return .Yes(.Bot(add(mut w, who, key, server, name)?))
+        .Rename { bot, name } => {
+            let server = srv.live.need_bot(w, who, bot)?
+            rename(mut w, who, server, bot, name, .BotChanged)?
+        }
+        .Picture { bot, file, cut } => {
+            let server = srv.live.need_bot(w, who, bot)?
+            return picture(mut w, who, server, bot, file, cut, .BotChanged)?
+        }
+        .NoPicture { bot } => {
+            let server = srv.live.need_bot(w, who, bot)?
+            put_picture(mut w, who, server, bot, .None, .BotChanged)?
+        }
+        .Renew { bot } => {
+            let server = srv.live.need_token(w, who, bot)?
+            let token = renew_key(bot)?
+            w.shut_gates(bot, .NewToken)
+            w.audit(who, server, .BotToken, about(w, bot))?
+            return .Yes(.Bot(.Token { bot, token }))
+        }
+        .Delete { bot } => {
+            let server = srv.live.need_bot(w, who, bot)?
+            w.audit(who, server, .BotDeleted, about(w, bot))?
+            end(mut w, server, bot)?
+        }
+    }
+    .Yes(.Done)
+}
+
+priv fn add(mut w: srv.live.World, who: srv.live.Actor, key: str, server: model.Id<model.Server>, name: str) -> model.Bot.Reply needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, model.Refusal } {
+    let _ = srv.live.need_server(w, who, server, .Manage)?
+    if store.made_before(who.user, key)? is .Some(n) {
+        let bot = model.Id<model.User> { n }
+        let _ = srv.live.need_token(w, who, bot)?
+        return .Token { bot, token: renew_key(bot)? }
+    }
+    model.Account.check_name(name)?
+    if w.programs_of(server, false).len() >= model.BOTS_MOST { fail .Denied(.TooMany) }
+    let now = srv.live.now_ms()
+    let bot = make(mut w, name, srv.live.Program { server })?
+    w.put_member(server, bot, now)?
+    // It holds what everybody here holds. Its maker might not, during a timeout for one.
+    let _ = srv.live.need_token(w, who, bot)?
+    let token = put_key(bot, who.user, now)?
+    store.remember(who.user, key, bot.n, now)?
+    w.audit(who, server, .BotAdded, about(w, bot))?
+    .Token { bot, token }
+}
+
+/// The account of a program. Its username is none that a person can have.
+priv fn make(mut w: srv.live.World, name: str, p: srv.live.Program) -> model.Id<model.User> needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let id: model.Id<model.User> = w.new_id()
+    w.put_program(model.User { id, name: name.trim(), username: "~${id.n}", bot: true }, p)?
+    id
+}
+
+priv fn about(w: srv.live.World, program: model.Id<model.User>) -> srv.live.Entry {
+    srv.live.Entry { user: .Some(program), name: match w.people.get_view(program) { .Some(u) => u.name.clone(), .None => "" } }
+}
+
+priv fn rename(mut w: srv.live.World, who: srv.live.Actor, server: model.Id<model.Server>, program: model.Id<model.User>, name: str, action: model.Audit.Action) needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    model.Account.check_name(name)?
+    let .Some(old) = w.people.get_cloned(program) else { fail .Missing }
+    let new = name.trim()
+    if new == old.name { return }
+    show(mut w, model.User { name: new, ..old.clone() })?
+    w.audit(who, server, action, srv.live.Entry { changes: srv.live.changed([(.Name, .Text(old.name.clone()), .Text(name.trim()))]), ..about(w, program) })?
+}
+
+/// Everybody who can meet the program hears how it looks now.
+priv fn show(mut w: srv.live.World, move u: model.User) needs { sql.Db } fails { sql.Error } {
+    w.put_person(u)?
+    let .Some(p) = w.programs.lookup(u.id) else { return }
+    w.tell(.Server(p.server), .Account(.Changed(move u)))
+}
+
+/// Makes an upload of the manager the picture of a program, which owns it from then on.
+priv fn picture(mut w: srv.live.World, who: srv.live.Actor, server: model.Id<model.Server>, program: model.Id<model.User>, file: model.Id<model.File>, cut: Option<model.Cut>, action: model.Audit.Action) -> srv.live.Answer needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    match srv.profile.cut_upload(mut w, who.user, program, .Face, file, cut)? {
+        .Ready(made) => {
+            put_picture(mut w, who, server, program, .Some(made), action)?
+            .Yes(.Done)
+        }
+        .First(job) => .Later(job)
+    }
+}
+
+priv fn put_picture(mut w: srv.live.World, who: srv.live.Actor, server: model.Id<model.Server>, program: model.Id<model.User>, file: Option<model.Id<model.File>>, action: model.Audit.Action) needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    let .Some(old) = w.people.get_cloned(program) else { fail .Missing }
+    if old.picture == file { return }
+    if old.picture is .Some(before) { store.drop_file(before)? }
+    show(mut w, model.User { picture: file, ..old.clone() })?
+    w.audit(who, server, action, about(w, program))?
+}
+
+/// The program works no more. Its messages stay, under its name.
+priv fn end(mut w: srv.live.World, server: model.Id<model.Server>, program: model.Id<model.User>) needs { sql.Db } fails { sql.Error } {
+    let _ = sql"DELETE FROM program_keys WHERE user = $program".exec()?
+    w.end_program(program)?
+    if w.people.get_cloned(program) is .Some(u) { w.tell(.Server(server), .Account(.Changed(u))) }
+}
+
+/// Once a minute: takes the accounts out that nothing names any more.
+pub fn tick(mut w: srv.live.World) needs { sql.Db } fails { sql.Error } {
+    for user in srv.live.programs_left()? { if !srv.post.has_written(user)? { w.forget_program(user)? } }
+}

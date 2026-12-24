@@ -1,0 +1,11 @@
+namespace srv.reports
+
+/// What the person reported, and what they were told about it. What moderators and operators wrote for each
+/// other and copies of other people's messages stay out.
+pub fn share(user: model.Id<model.User>) -> Vec<srv.live.Share> {
+    [
+        .Rows { path: "reports.json", of: sql"SELECT id, NULL AS room, json_object('about', json(about), 'reason', json(reason), 'details', details, 'done_at', ${srv.live.stamp_of(sql"done_ms")}) AS text FROM reports WHERE by = $user", by: sql"id" }
+        .Rows { path: "reports_to_moderators.json", of: sql"SELECT id, NULL AS room, json_object('server', server, 'channel', room, 'message', message, 'reason', json(reason), 'details', details) AS text FROM flags WHERE by = $user", by: sql"id" }
+        .Rows { path: "report_answers.json", of: sql"SELECT id, NULL AS room, json_object('at', ${srv.live.stamp_of(sql"at_ms")}, 'name', name) AS text FROM report_notices WHERE user = $user", by: sql"id" }
+    ]
+}

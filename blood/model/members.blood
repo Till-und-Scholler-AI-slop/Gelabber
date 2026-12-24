@@ -2,8 +2,6 @@
 namespace model
 
 pub const MEMBERS_AT_ONCE: u64 = 50
-pub const SERVER_ABOUT_MOST: u64 = 300
-pub const PRONOUNS_MOST: u64 = 40
 pub const BLOCKED_WORDS_MOST: u64 = 100
 pub const BLOCKED_WORD_MOST: u64 = 32
 
@@ -51,16 +49,10 @@ pub struct Ban {
     reason: str
 }
 
-/// What somebody shows on one server in place of their account's.
-@derive(Eq, Show, std.Json)
-pub struct Member.Card { about: str = "", pronouns: str = "", banner: Option<Id<File>> = .None }
-
 @derive(Eq, Show, std.Json)
 pub enum Member.Command {
     /// The person's own name on a server. Empty goes back to that of the account.
     Name { server: Id<Server>, name: str }
-    Card { server: Id<Server>, card: Member.Card }
-    ReadCard { server: Id<Server>, user: Id<User> }
 
     ResetName { server: Id<Server>, user: Id<User> }
     Remove { server: Id<Server>, users: Vec<Id<User>>, reason: str }
@@ -78,7 +70,6 @@ pub enum Member.Command {
 
 @derive(Eq, Show, std.Json)
 pub enum Member.Reply {
-    Card(Member.Card)
     /// Those it was not done to, because they stand too high.
     Spared(Vec<Id<User>>)
     /// `people` are the banned ones and those who banned them.
@@ -135,7 +126,3 @@ pub fn Member.clean_name(name: str) -> Option<str> fails { Refusal } {
     .Some(out)
 }
 
-pub fn Member.Card.clean(c: Member.Card) -> Member.Card fails { Refusal } {
-    let about = clean_text(c.about, SERVER_ABOUT_MOST)?
-    Member.Card { about, pronouns: clean_line(.Pronouns, c.pronouns, PRONOUNS_MOST)?, banner: c.banner }
-}

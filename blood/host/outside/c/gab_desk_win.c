@@ -264,9 +264,9 @@ uint32_t gab_desk_tray(const uint8_t *rgba, size_t rgba_len, uint32_t size, cons
 }
 
 // ---- notices --------------------------------------------------------------------------------------
-static void balloon(const char *title, const char *text, bool quiet) {
+static void balloon(const char *title, const char *text, bool quiet, HICON picture) {
     if (!g_shown) return;
-    NOTIFYICONDATAW n = {.cbSize = sizeof n, .hWnd = g_small, .uID = 1, .uFlags = NIF_INFO, .dwInfoFlags = NIIF_USER | NIIF_LARGE_ICON | (quiet ? NIIF_NOSOUND : 0), .hBalloonIcon = g_icon};
+    NOTIFYICONDATAW n = {.cbSize = sizeof n, .hWnd = g_small, .uID = 1, .uFlags = NIF_INFO, .dwInfoFlags = NIIF_USER | NIIF_LARGE_ICON | (quiet ? NIIF_NOSOUND : 0), .hBalloonIcon = picture ? picture : g_icon};
     wchar_t *a = wide((const uint8_t *)title, strlen(title)), *b = wide((const uint8_t *)text, strlen(text));
     if (a) wcsncpy(n.szInfoTitle, a, sizeof n.szInfoTitle / sizeof *n.szInfoTitle - 1);
     // An empty text takes the notice away.
@@ -276,7 +276,7 @@ static void balloon(const char *title, const char *text, bool quiet) {
     Shell_NotifyIconW(NIM_MODIFY, &n);
 }
 
-void gab_desk_notice(const uint8_t *lines, size_t len) {
+void gab_desk_notice(const uint8_t *lines, size_t len, const uint8_t *rgba, size_t rgba_len, uint32_t size) {
     char *all = malloc(len + 1), *l[5];
     if (!all) return;
     memcpy(all, lines, len);
@@ -293,7 +293,9 @@ void gab_desk_notice(const uint8_t *lines, size_t len) {
         free(g_notice_path);
         g_notice_name = _strdup(l[0]);
         g_notice_path = _strdup(l[1]);
-        balloon(l[3], l[4], l[2][0] == '1');
+        HICON picture = size && (size_t)size * size * 4u == rgba_len ? icon_of(rgba, size) : NULL;
+        balloon(l[3], l[4], l[2][0] == '1', picture);
+        if (picture) DestroyIcon(picture);
     }
     free(all);
 }
@@ -303,7 +305,7 @@ void gab_desk_unnotice(const uint8_t *name, size_t len) {
     free(g_notice_name);
     free(g_notice_path);
     g_notice_name = g_notice_path = NULL;
-    balloon("", "", true);
+    balloon("", "", true, NULL);
 }
 
 void gab_desk_ask_notices(void) {}

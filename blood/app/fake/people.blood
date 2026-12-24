@@ -1,0 +1,115 @@
+/// Friends, blocks and presence as the server keeps them for the person of the client.
+namespace app.fake
+
+/// The two are friends from now on, whoever asked.
+pub fn Fake.befriend(mut f: Fake, user: model.Id<model.User>, loud: bool) {
+    f.social.asks.retain { a => a.user != user }
+    let friend = model.Friend { user, since_ms: f.now_ms }
+    f.social.friends.push(friend.clone())
+    f.social.people.push(f.user(user))
+    f.tell(.People(.AskGone { user }))
+    f.tell(.People(.Befriended { friend, person: f.user(user), loud }))
+}
+
+/// `user` wants to be a friend.
+pub fn Fake.asks(mut f: Fake, user: model.Id<model.User>) {
+    let ask = model.Ask { user, mine: false, at_ms: f.now_ms }
+    f.social.asks.push(ask.clone())
+    f.social.people.push(f.user(user))
+    f.tell(.People(.Asked { ask, person: f.user(user), loud: true }))
+}
+
+pub fn Fake.show(mut f: Fake, user: model.Id<model.User>, presence: model.Presence, status: Option<model.Status>) {
+    let s = model.Shown { user, presence, status: status.clone() }
+    f.social.shown.retain { x => x.user != user }
+    f.social.shown.push(s.clone())
+    f.tell(.People(.Shown(s)))
+}
+
+fn Fake.people_act(mut f: Fake, me: model.Id<model.User>, c: model.People.Command) -> model.Reply fails { model.Refusal } {
+    match c {
+        .Ask(whom) => {
+            let user = f.named(whom)?
+            if user == me { fail .Denied(.Oneself) }
+            if f.social.friends.any({ x => x.user == user }) { fail .Denied(.AlreadyFriends) }
+            if f.social.asks.any({ a => a.user == user && !a.mine }) {
+                f.befriend(user, false)
+                return .People(.Asked { user, friends: true })
+            }
+            let ask = model.Ask { user, mine: true, at_ms: f.now_ms }
+            f.social.asks.push(ask.clone())
+            f.tell(.People(.Asked { ask, person: f.user(user), loud: false }))
+            return .People(.Asked { user, friends: false })
+        }
+        .Answer { user, yes } => {
+            if yes { f.befriend(user, false) } else { f.forget_ask(user) }
+        }
+        .Withdraw { user } => f.forget_ask(user)
+        .Part { user } => f.part(user)
+        .Block { user } => {
+            f.part(user)
+            f.forget_ask(user)
+            let blocked = model.Blocked { user, since_ms: f.now_ms }
+            f.social.blocks.push(blocked.clone())
+            f.tell(.People(.Blocked { blocked, person: f.user(user) }))
+        }
+        .Unblock { user } => {
+            f.social.blocks.retain { x => x.user != user }
+            f.tell(.People(.Unblocked { user }))
+        }
+        .Nick { user, name } => {
+            f.social.nicks.retain { n => n.user != user }
+            let n = model.Nick { user, name: name.trim().clone() }
+            if !n.name.is_empty() { f.social.nicks.push(n.clone()) }
+            f.tell(.People(.Nick(n)))
+        }
+        .Code { fresh } => {
+            if fresh { f.code = "NEWC-DE22" }
+            return .People(.Code(f.code.clone()))
+        }
+        .LetIn(l) => {
+            f.social.mine.let_in = l
+            f.tell(.People(.Mine(f.social.mine)))
+        }
+        .Mode { mode, until_ms } => {
+            f.social.mine.mode = mode
+            f.social.mine.mode_until_ms = until_ms
+            f.tell(.People(.Mine(f.social.mine)))
+            let presence = match mode { .Automatic => model.Presence.Online, .Away => model.Presence.Away, .Busy => model.Presence.Busy, .Invisible => model.Presence.Offline }
+            f.show(me, presence, f.status_of(me))
+        }
+        .Status(status) => {
+            let clean: Option<model.Status> = if status is .Some(s) { s.clean(f.now_ms)? } else { .None }
+            f.show(me, .Online, clean)
+        }
+        .Idle { .. } => {}
+    }
+    .Done
+}
+
+fn Fake.status_of(f: Fake, user: model.Id<model.User>) -> Option<model.Status> {
+    for x in f.social.shown { if x.user == user { return x.status.clone() } }
+    .None
+}
+
+fn Fake.named(f: Fake, whom: model.Whom) -> model.Id<model.User> fails { model.Refusal } {
+    match whom {
+        .User(id) => return id
+        .Name(name) => { for p in f.people { if p.user.username == name.trim().replace("@", "") { return p.user.id } } }
+        // Everybody but the person of the client shares one code.
+        .Code(code) => { if model.clean_code(code) == .Some("K7QX-M2PD") && f.people.len() > 0 { return f.people[f.people.len() - 1].user.id } }
+    }
+    fail .Missing
+}
+
+fn Fake.forget_ask(mut f: Fake, user: model.Id<model.User>) {
+    if !f.social.asks.any({ a => a.user == user }) { return }
+    f.social.asks.retain { a => a.user != user }
+    f.tell(.People(.AskGone { user }))
+}
+
+fn Fake.part(mut f: Fake, user: model.Id<model.User>) {
+    if !f.social.friends.any({ x => x.user == user }) { return }
+    f.social.friends.retain { x => x.user != user }
+    f.tell(.People(.Parted { user }))
+}

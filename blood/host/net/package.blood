@@ -8,6 +8,7 @@ Package {
     }
     deps: [
         Dep { name: "app.base", caps: [.Clock] }
+        Dep { name: "model", caps: [.Clock] }
         Dep { name: "host.system", caps: [.Clock, .Fs, .Net, .Random] }
         Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
         Dep { name: "tls", source: .Blood, caps: [.Fs] }

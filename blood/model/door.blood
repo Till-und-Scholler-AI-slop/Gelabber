@@ -89,6 +89,8 @@ pub struct Door.Sight {
     contact: str = ""
     /// Signed in on this browser, the current one first.
     here: Vec<User> = []
+    /// Which of them gets the pushes of this browser.
+    pushed: Option<Id<User>> = .None
     providers: Vec<Door.Provider> = []
     passkeys: bool = false
     /// The pages that whoever runs this server has published.
@@ -115,6 +117,8 @@ pub enum Account.No {
     /// Only shortly after signing in, because the account has no password to ask for.
     Recent
     LastWay
+    /// An archive is being made already.
+    ArchiveRuns
     /// These servers need another owner first.
     Owner { servers: Vec<Id<Server>> }
     Full

@@ -44,6 +44,10 @@ pub struct Account.Security {
     connected: Vec<Account.Connected> = []
     /// The sign-in is young enough for a change that would ask for a password if there were one.
     recent: bool = false
+    /// None: there is no archive, or no longer.
+    archive: Option<Account.Archive> = .None
+    /// How large an archive may get.
+    archive_most: i64 = 0
 }
 
 @derive(Copy, Eq, Show, std.Json)

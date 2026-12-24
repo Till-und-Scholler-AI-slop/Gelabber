@@ -45,6 +45,14 @@ pub fn setting(s: model.Setting) -> SettingText {
             name: Text { de: "Ungenutzte Konten löschen, nach Tagen", en: "Delete unused accounts, after days" }
             about: Text { de: "Vorher bekommt die Person zwei Mails. 0: Konten bleiben, auch wenn sie niemand nutzt.", en: "The person gets two mails before. 0: accounts stay, also when nobody uses them." }
         }
+        .ExportHours => SettingText {
+            name: Text { de: "Datenexport behalten, in Stunden", en: "Keep data exports, in hours" }
+            about: Text { de: "So lange kann eine Person das Archiv mit ihren Daten herunterladen.", en: "How long people can download the archive of their data." }
+        }
+        .ExportMegabytes => SettingText {
+            name: Text { de: "Größe eines Datenexports, in MB", en: "Size of a data export, in MB" }
+            about: Text { de: "Was größer wird, muss die Person in Teilen anfordern.", en: "People have to ask for anything larger in parts." }
+        }
         .PublicPages => SettingText {
             name: Text { de: "Öffentliche Seiten", en: "Public pages" }
             about: Text { de: "Wer nicht angemeldet ist, sieht zuerst eine Seite über Gelabber. Dazu kommen Impressum, Datenschutz, Nutzungsbedingungen und das Feedback-Formular.", en: "Visitors who are not signed in first see a page about Gelabber. The imprint, privacy policy, terms and feedback form appear as well." }
@@ -105,6 +113,46 @@ pub fn setting(s: model.Setting) -> SettingText {
             name: Text { de: "Anfragen auf einmal", en: "Requests at once" }
             about: Text { de: "So viele Anfragen darf eine Verbindung stellen, bevor die Grenze pro Minute gilt.", en: "How many requests a connection may send before the limit per minute applies." }
         }
+        .UploadMb => SettingText {
+            name: Text { de: "Größte Datei in MiB", en: "Largest file in MiB" }
+            about: Text { de: "Größere Dateien nimmt der Server nicht an. Der Proxy davor muss mindestens so viel durchlassen.", en: "The server takes no larger files. The proxy in front of it has to let at least as much through." }
+        }
+        .UploadDayMb => SettingText {
+            name: Text { de: "Uploads pro Konto und Tag in MiB", en: "Uploads per account and day in MiB" }
+            about: Text { de: "Der Tag beginnt um Mitternacht (UTC). 0 schaltet die Grenze aus.", en: "The day starts at midnight (UTC). 0 turns the limit off." }
+        }
+        .UploadsPerHour => SettingText {
+            name: Text { de: "Uploads pro Konto und Stunde", en: "Uploads per account and hour" }
+            about: Text { de: "Zählt Dateien, Profilbilder, Banner und Symbole. 0 schaltet die Grenze aus.", en: "Counts files, profile pictures, banners and icons. 0 turns the limit off." }
+        }
+        .LinkCards => SettingText {
+            name: Text { de: "Linkvorschau", en: "Link previews" }
+            about: Text { de: "Der Server ruft verlinkte Seiten ab und zeigt Titel, Text und Bild. Die verlinkte Seite sieht die Adresse des Servers.", en: "The server fetches linked pages and shows their title, text and picture. The linked page sees the server's address." }
+        }
+        .LinkCardsClosed => SettingText {
+            name: Text { de: "Hosts ohne Linkvorschau", en: "Hosts without link previews" }
+            about: Text { de: "Mit Kommas getrennt, etwa example.org, example.com. Gilt auch für ihre Unterdomains. Adressen in privaten Netzen ruft der Server nie ab.", en: "Separated by commas, such as example.org, example.com. Their subdomains count too. The server never fetches addresses in private networks." }
+        }
+        .LinkCardsPerMinute => SettingText {
+            name: Text { de: "Linkvorschauen pro Konto und Minute", en: "Link previews per account and minute" }
+            about: Text { de: "Ein Server bekommt das Sechsfache. Darüber bleibt die Vorschau weg. 0 schaltet die Grenze aus.", en: "A server gets six times as many. Beyond that there is no preview. 0 turns the limit off." }
+        }
+        .GifFilter => SettingText {
+            name: Text { de: "Filter der GIF-Suche", en: "Filter of the GIF search" }
+            about: Text { de: "off, low, medium oder high. Ohne Angabe gilt medium.", en: "off, low, medium or high. Without a value it is medium." }
+        }
+        .GifKeptMinutes => SettingText {
+            name: Text { de: "GIF-Ergebnisse behalten, in Minuten", en: "Keep GIF results, in minutes" }
+            about: Text { de: "So lange gilt eine Antwort des GIF-Dienstes für alle. 0 fragt jedes Mal neu.", en: "How long an answer of the GIF service serves everybody. 0 asks every time." }
+        }
+        .GifsPerMinute => SettingText {
+            name: Text { de: "GIF-Suchen pro Konto und Minute", en: "GIF searches per account and minute" }
+            about: Text { de: "0 schaltet die Grenze aus.", en: "0 turns the limit off." }
+        }
+        .GifPicturesPerMinute => SettingText {
+            name: Text { de: "GIF-Bilder pro Konto und Minute", en: "GIF pictures per account and minute" }
+            about: Text { de: "Die Bilder der Suche lädt der Server selbst. 0 schaltet die Grenze aus.", en: "The server loads the pictures of the search itself. 0 turns the limit off." }
+        }
         .TypingSeconds => SettingText {
             name: Text { de: "Tipphinweis in Sekunden", en: "Typing notice in seconds" }
             about: Text { de: "So lange steht da, dass jemand schreibt, nachdem die letzte Taste gedrückt wurde.", en: "How long it says that somebody is typing after their last key." }
@@ -118,6 +166,9 @@ pub fn setting_group(g: model.Setting.Group) -> Text {
         .Accounts => Text { de: "Konten", en: "Accounts" }
         .Pages => Text { de: "Öffentliche Seiten", en: "Public pages" }
         .Limits => Text { de: "Grenzen", en: "Limits" }
+        .Uploads => Text { de: "Uploads", en: "Uploads" }
+        .Links => Text { de: "Links", en: "Links" }
+        .Gifs => Text { de: "GIFs", en: "GIFs" }
     }
 }
 
@@ -132,6 +183,8 @@ priv fn bad_setting(s: model.Setting, why: model.Why) -> Text {
         (.Line { shape: .Email, .. }, _) => Text { de: "Das ist keine E-Mail-Adresse.", en: "This is not an email address." }
         (.Line { shape: .Link, .. }, _) => Text { de: "Gib einen Link ein, der mit https:// beginnt.", en: "Enter a link that starts with https://." }
         (.Line { shape: .Contact, .. }, _) => Text { de: "Gib eine E-Mail-Adresse oder einen Link ein, der mit https:// beginnt.", en: "Enter an email address or a link that starts with https://." }
+        (.Line { shape: .Hosts, .. }, _) => Text { de: "Schreib nur Namen von Hosts, etwa example.org, example.com.", en: "Write names of hosts only, such as example.org, example.com." }
+        (.Line { shape: .Filter, .. }, _) => Text { de: "Schreib off, low, medium oder high.", en: "Write off, low, medium or high." }
         (.Line { shape: .Any, .. }, _) => Text { de: "Der Text enthält Zeichen, die nicht erlaubt sind.", en: "The text contains characters that are not allowed." }
     }
 }

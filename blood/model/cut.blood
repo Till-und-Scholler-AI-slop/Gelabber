@@ -1,0 +1,41 @@
+/// A part of a picture. It is turned first, by quarters to the right, and cut then: the other numbers are points of
+/// the turned picture.
+namespace model
+
+/// The smallest part is this many times smaller than the largest one, along each side.
+pub const CUT_MOST: i64 = 10
+pub const PICTURES_CUT: [str; 3] = ["image/jpeg", "image/png", "image/webp"]
+
+@derive(Copy, Eq, Show, std.Json)
+pub struct File.Cut { turns: u8 = 0, x: i64 = 0, y: i64 = 0, w: i64, h: i64 }
+
+/// Whether the server can cut it. What moves would lose its movement.
+pub fn File.can_cut(f: File) -> bool { !f.moves && f.width > 0 && f.height > 0 && f.gif.is_empty() && PICTURES_CUT.any({ m => m == f.mime }) }
+
+/// Width and height after so many quarters.
+pub fn File.turned(f: File, turns: u8) -> (i64, i64) { if turns % 2 == 0 { (f.width, f.height) } else { (f.height, f.width) } }
+
+pub fn File.Cut.whole(f: File, turns: u8) -> File.Cut {
+    let (w, h) = f.turned(turns)
+    File.Cut { turns, w, h }
+}
+
+pub fn File.Cut.fits(c: File.Cut, f: File) -> bool {
+    let (w, h) = f.turned(c.turns)
+    c.turns < 4 && c.x >= 0 && c.y >= 0 && c.w > 0 && c.h > 0 && c.w <= w && c.h <= h && c.x <= w - c.w && c.y <= h - c.h
+}
+
+/// The name of a picture whose bytes are of another type now.
+pub fn File.named_as(name: str, mime: str) -> str {
+    let now = std.text.lower(File.ending(name))
+    let (end, fine): (str, bool) = match mime {
+        "image/jpeg" => (".jpg", now == ".jpg" || now == ".jpeg")
+        "image/png" => (".png", now == ".png")
+        "image/webp" => (".webp", now == ".webp")
+        _ => ("", true)
+    }
+    if fine { return name.clone() }
+    let bare = name[0..name.len() - File.ending(name).len()].clone()
+    while bare.len() + end.len() > FILE_NAME_MOST { bare = bare[0..bare.floor_char_boundary(bare.len() - 1)].clone() }
+    "$bare$end"
+}

@@ -52,7 +52,7 @@ fn person(c: app.base.Core, server: Option<model.Id<model.Server>>, id: model.Id
     b.words(.Para, "menu-words", name)
 }
 
-fn kind_icon(k: model.Search.Kind) -> str { match k { .File => "file", .Image => "image", .Video => "video", .Link => "link" } }
+fn kind_icon(k: model.Search.Kind) -> str { match k { .File => "file", .Image => "picture", .Video => "play", .Link => "link" } }
 
 /// The filters that hold, each with a button that takes it away, and the menus for more of them.
 fn filters(s: State, c: app.base.Core, mut b: view.Build<Msg>) {

@@ -158,3 +158,9 @@ priv fn clean_webp(b: [u8]) -> Vec<u8> fails { Odd } {
 }
 
 priv fn webp_moves(b: [u8]) -> bool { is_at(b, 12, "VP8X") && b.len() > 20 && (b[20] & WEBP_MOVES) != 0 }
+
+priv fn webp_frames(b: [u8]) -> u64 fails { Odd } {
+    let n: u64 = 0
+    for c in webp_chunks(b)? { if is_at(b, c.name, "ANMF") { n += 1 } }
+    n
+}

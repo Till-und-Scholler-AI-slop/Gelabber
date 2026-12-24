@@ -8,17 +8,28 @@ priv fn tables() -> Vec<store.Tables> {
     all.push(store.tables())
     all.push(srv.live.setup_tables())
     all.push(srv.live.tables())
-    all.push(srv.live.blocked_tables())
+    all.push(srv.live.bond_tables())
+    all.push(srv.live.circle_tables())
+    all.push(srv.live.program_tables())
     all.push(srv.accounts.tables())
     all.push(srv.post.tables())
+    all.push(srv.people.tables())
+    all.push(srv.profile.tables())
+    all.push(srv.later.tables())
+    all.push(srv.live.blocked_tables())
+    all.push(srv.links.tables())
+    all.push(srv.gifs.tables())
     all.push(srv.reports.tables())
     all.push(srv.notify.tables())
     all.push(srv.push.tables())
     all.push(srv.search.tables())
     all.push(srv.servers.invite_tables())
+    all.push(srv.whiteboard.tables())
+    all.push(srv.servers.join_tables())
     all.push(srv.contact.tables())
     all.push(srv.operator.tables())
     all.push(srv.looks.tables())
+    all.push(srv.bots.tables())
     all.push(srv.messages.tables())
     all
 }
@@ -33,9 +44,16 @@ priv fn prepare(mut w: srv.live.World) needs { sql.Db, std.sys.Clock, std.sys.Fs
 priv fn handle(mut w: srv.live.World, who: srv.live.Actor, move cmd: model.Command) -> srv.live.Answer needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, model.Refusal } {
     match move cmd {
         .Account(c) => srv.accounts.handle(mut w, who, move c)?
+        .Profile(c) => srv.profile.handle(mut w, who, move c)?
         .Server(c) => srv.servers.handle(mut w, who, move c)?
         .Invite(c) => srv.servers.handle_invite(mut w, who, move c)?
+        .Join(c) => srv.servers.handle_join(mut w, who, move c)?
+        .Find(c) => srv.servers.handle_found(mut w, who, move c)?
         .Message(c) => srv.messages.handle(mut w, who, move c)?
+        .People(c) => srv.people.handle(mut w, who, move c)?
+        .Talk(c) => srv.talks.handle(mut w, who, move c)?
+        .Poll(c) => srv.polls.handle(mut w, who, move c)?
+        .Later(c) => srv.later.handle(mut w, who, move c)?
         .Call(c) => srv.calls.handle(mut w, who, move c)?
         .Role(c) => srv.roles.handle(mut w, who, move c)?
         .Member(c) => srv.moderation.handle(mut w, who, move c)?
@@ -60,19 +78,44 @@ priv fn handle(mut w: srv.live.World, who: srv.live.Actor, move cmd: model.Comma
         .Contact(c) => srv.contact.handle(mut w, who, move c)?
         .Operator(c) => srv.operator.handle(mut w, who, move c)?
         .File(c) => srv.files.handle(mut w, who, move c)?
+        .Gif(c) => srv.gifs.handle(mut w, who, move c)?
+        .Drawing(c) => srv.whiteboard.handle(mut w, who, move c)?
         .Look(c) => srv.looks.handle(mut w, who, move c)?
+        .Bot(c) => srv.bots.handle(mut w, who, move c)?
+        .Hook(c) => srv.bots.handle_hooks(mut w, who, move c)?
     }
 }
 
-/// Reading is not limited by the number of changes.
-priv fn only_reads(cmd: model.Command) -> bool { cmd is .Message(.Read { .. }) | .Notify(.Seen { .. } | .Count { .. } | .Peek { .. } | .Mentions { .. } | .Window(_)) | .Contact(.Official | .Feedback(.Mine { .. })) | .Operator(_) }
+/// Reading is not limited by the number of changes. The whiteboard counts its own.
+priv fn only_reads(cmd: model.Command) -> bool {
+    match cmd {
+        .Message(.Read { .. }) => true
+        .File(.Shared { .. } | .Links { .. } | .Allowance) => true
+        .Gif(.Trending { .. } | .Search { .. } | .Kept) => true
+        .Notify(.Seen { .. } | .Count { .. } | .Peek { .. } | .Mentions { .. } | .Window(_)) => true
+        .Profile(.Card { .. } | .Mine { .. }) => true
+        .Drawing(_) => true
+        .Contact(.Official | .Feedback(.Mine { .. })) => true
+        .Operator(_) => true
+        .Later(.Read) => true
+        .Poll(.Voters { .. }) => true
+        .Bot(.List { .. }) | .Hook(.List { .. }) => true
+        _ => false
+    }
+}
 
 /// What a client needs for its first screen.
 priv fn start(mut w: srv.live.World, who: srv.live.Actor) -> model.Start needs { sql.Db, std.sys.Clock } fails { sql.Error } {
     model.Start {
         public: w.settings.public.clone()
+        directory: w.settings.directory
+        joins: srv.servers.start_joins(w, who)?
         accounts: srv.accounts.start(w, who)
-        servers: srv.servers.start(w, who)
+        servers: srv.servers.start(w, who)?
+        social: srv.people.start(w, who)?
+        talks: srv.talks.start(w, who, newest(w, who)?)
+        later: srv.later.start(who)?
+        gifs: srv.gifs.start(w)
         calls: srv.calls.start(w, who)
         notify: model.Notify.Start { push: srv.push.key(w), ..srv.notify.start(w, who)? }
         contact: srv.contact.start(w, who)?
@@ -82,10 +125,18 @@ priv fn start(mut w: srv.live.World, who: srv.live.Actor) -> model.Start needs {
     }
 }
 
+/// The newest message of each conversation, for the list of them.
+priv fn newest(w: srv.live.World, who: srv.live.Actor) -> Vec<model.Message> needs { sql.Db } fails { sql.Error } {
+    let out: Vec<model.Message> = []
+    for room in w.talks_of(who.user) { if srv.post.newest(w, who.user, room)? is .Some(m) { out.push(m.clone()) } }
+    out
+}
+
 /// What a command told, before it is kept. A subject takes what it knows and may tell more.
-priv fn hear(mut w: srv.live.World, event: model.Event) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+priv fn hear(mut w: srv.live.World, audience: srv.live.Audience, event: model.Event) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
     srv.notify.hear(mut w, event)?
     srv.search.hear(event)?
+    srv.bots.hear(mut w, audience, event)?
 }
 
 /// What to do with the body of a request. None when no subject knows better.
@@ -99,6 +150,7 @@ priv fn request(mut w: srv.live.World, who: Option<srv.live.Actor>, r: srv.live.
     if srv.contact.request(mut w, r)? is .Some(a) { return .Some(a) }
     if srv.accounts.request(mut w, who, r, srv.accounts.code_in(r) is .Some(code) && srv.servers.invite_works(w, code)?)? is .Some(a) { return .Some(a) }
     if srv.files.request(mut w, who, r)? is .Some(a) { return .Some(a) }
+    if srv.gifs.request(mut w, who, r)? is .Some(a) { return .Some(a) }
     if srv.servers.request(w, who, r)? is .Some(a) { return .Some(a) }
     if r.path == "/api/push" && r.method is .Post { return .Some(from_worker(mut w, who, r)?) }
     .None
@@ -124,19 +176,66 @@ priv fn forget(mut w: srv.live.World, user: model.Id<model.User>, keep: bool) ->
 /// Once a minute.
 priv fn tick(mut w: srv.live.World) needs { sql.Db, std.sys.Clock, std.sys.Fs } fails { sql.Error } {
     srv.accounts.tick(mut w)?
+    srv.accounts.tick_archives(mut w)?
     for l in srv.accounts.leftovers()? { if forget(mut w, l.user, l.keep)? { srv.accounts.forgotten(l.user)? } }
-    srv.files.tick(mut w)?
+    srv.people.tick(mut w)?
+    srv.profile.tick()?
+    srv.later.tick(mut w)?
+    srv.links.tick(mut w)?
+    srv.gifs.tick(mut w)?
     srv.live.tick()?
     srv.post.wipe(mut w)?
     srv.search.tick(w)?
+    srv.whiteboard.tick()?
     srv.servers.tick()?
+    srv.servers.tick_joins(mut w)?
+    srv.messages.clear_graves()?
+    // Behind those that delete messages, so that the bytes go in the same minute.
+    srv.files.tick(mut w)?
     srv.contact.tick(mut w)?
     srv.operator.tick(mut w)?
     srv.push.tick(mut w)?
+    srv.bots.tick(mut w)?
     srv.pages.load(mut w)
 }
 
 /// Once a second, for what has to happen at its time. It has to cost nothing while nothing is due.
-priv fn every_second(mut w: srv.live.World, now: i64) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
-    srv.calls.beat(mut w, now)?
+priv fn every_second(mut w: srv.live.World, now_ms: i64) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    srv.people.beat(mut w, now_ms)?
+    srv.polls.beat(mut w, now_ms)?
+    srv.later.beat(mut w, now_ms)?
+    srv.calls.beat(mut w, now_ms)?
+    srv.push.beat(mut w)?
+    srv.accounts.beat(mut w, now_ms)?
+    srv.bots.beat(mut w, now_ms)?
+}
+
+/// What the archive of a person holds. A subject that keeps something of a person adds a line, and
+/// `people_tests` names every table that has none.
+priv fn shares(w: srv.live.World, user: model.Id<model.User>, p: model.Account.Parts) -> Vec<srv.live.Share> needs { sql.Db } fails { sql.Error } {
+    let all: Vec<srv.live.Share> = [.Text { path: "README.txt", text: lang.archive_readme(w.settings.instance()) }]
+    if p.account {
+        all.append_cloned(srv.accounts.share(user)?)
+        all.append_cloned(srv.live.share_memberships(w, user))
+        all.append_cloned(srv.servers.share_invites(user))
+        all.append_cloned(srv.servers.share_joins(user))
+        all.append_cloned(srv.people.share(user))
+        all.append_cloned(srv.profile.share(user)?)
+        all.append_cloned(srv.gifs.share(user))
+        all.append_cloned(srv.whiteboard.share(user))
+        all.append_cloned(srv.looks.share(user)?)
+        all.append_cloned(srv.notify.share(user)?)
+        all.append_cloned(srv.messages.share(user)?)
+        all.append_cloned(srv.contact.share(user))
+        all.append_cloned(srv.reports.share(user))
+        if !p.files { all.append_cloned(srv.files.share_pictures(user)) }
+    }
+    if p.messages {
+        all.append_cloned(srv.post.share(user))
+        all.append_cloned(srv.polls.share(user))
+        all.append_cloned(srv.later.share(user))
+    }
+    if p.files { all.append_cloned(srv.files.share(user)) }
+    if p.servers { all.append_cloned(srv.servers.share(w, user)?) }
+    all
 }

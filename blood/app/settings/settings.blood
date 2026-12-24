@@ -46,6 +46,8 @@ pub enum Msg {
     Dense(u64)
     Bright(u64)
     Motion(u64)
+    Smaller
+    Calm
     Icon(u64)
     /// Ctrl or ⌘ with +, − and 0: 1, -1 or 0.
     Step(i64)
@@ -133,6 +135,8 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
         .Size(i) => s.keep(SIZE, "${SIZES[std.num.min(i, SIZES.len() - 1)]}", mut c)
         .Dense(i) => s.keep(DENSE, match i { 0 => "-4", 2 => "4", _ => "" }, mut c)
         .Bright(i) => s.keep(BRIGHT, "${BRIGHTS[std.num.min(i, BRIGHTS.len() - 1)]}", mut c)
+        .Smaller => s.keep(app.base.SMALLER, if c.kept(app.base.SMALLER) == .Some("yes") { "" } else { "yes" }, mut c)
+        .Calm => s.keep(app.base.CALM, if c.kept(app.base.CALM) == .Some("yes") { "" } else { "yes" }, mut c)
         .Motion(i) => s.keep(MOTION, match i { 1 => "still", 2 => "full", _ => "" }, mut c)
         .Icon(i) => s.keep(ICON, kit.LOGOS[std.num.min(i, kit.LOGOS.len() - 1)].0, mut c)
         .Step(by) => {

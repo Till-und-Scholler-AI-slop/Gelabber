@@ -39,12 +39,18 @@ fn Desk.button(d: Desk, n: view.Node, s: kit.Style, c: Ctx, r: ui.Rect, mut v: u
         radius: d.radius(s, r), color: .Some(ui.Color.clear()), font: ui.Font.sized(1.0, ui.FACE_REGULAR), pad: ui.Insets.zero(), skip_text_measure: true, transition: .Snap
     })
     let me = v.scope_id().child("b")
-    let msg = if n.kind is .Link && !n.href.is_empty() { Msg.Open { href: n.href.clone() } } else { Msg.Press { id: n.id } }
+    // What the pointer does on a note is for its canvas.
+    let noted = n.spot().is_some()
+    let msg = if n.kind is .Link && !n.href.is_empty() { Msg.Open { href: n.href.clone() } } else if noted { Msg.Focus { id: n.id } } else { Msg.Press { id: n.id } }
     v.button_box("b", n.name(), .Fixed { pt: r.w }, .Fixed { pt: r.h }, st, move msg)
     if n.kind is .Switch | .Check && !off { v.describe_switch(n.has(view.CHECKED)) } else {
         v.describe((if on { ui.SELECTED } else { 0 }) | (if n.has(view.EXPANDED) { ui.EXPANDED } else { 0 }) | (if off { ui.DISABLED } else { 0 }), if off { why_off(n) } else { "" })
     }
-    d.reacts(n, c, mut v)
+    if noted {
+        let id = n.id
+        let ears = n.bits
+        v.on_input() { move e => note_input(id, ears, e) }
+    } else { d.reacts(n, c, mut v) }
     let inner = Ctx { hot: !off && v.is_hovered(me), mute: true, ..c }
     let over = v.style(ui.Style { clip_children: !(s.radius is .Full) })
     let g = v.open_stack("c", ui.Box { w: .Fixed { pt: r.w }, h: .Fixed { pt: r.h }, style: over })
@@ -68,13 +74,14 @@ fn Desk.reacts(d: Desk, n: view.Node, c: Ctx, mut v: ui.View<Msg>) {
     let resting = d.rest == id
     let ears = c.ears | n.bits
     v.on_input() { move e => button_input(id, ears, c, holds, resting, move e) }
-    // A control with a drag handler has no clicks after the pointer moved on it, so only those that can be dragged get one.
+    // A control with a drag handler gets no clicks from the pointer, so only those that can be dragged have one, and
+    // `Desk.drop` makes the click.
     if ears & DRAGS != 0 {
         v.on_drag() { e => match e.kind {
+            .Start => .Some(.Grab { x: e.x, y: e.y })
             .Move => .Some(.Drag { id, x: e.x, y: e.y })
-            .End => .Some(.Drop)
+            .End => .Some(.Drop { id })
             .Cancel => .Some(.Undrag)
-            _ => .None
         } }
     }
 }
@@ -142,7 +149,7 @@ fn Desk.text_field(d: Desk, n: view.Node, s: kit.Style, c: Ctx, r: ui.Rect, mut 
     let asks = n.hears(.Walk)
     v.on_input() { move e =>
         if off { .Pass } else if e.kind is .Wheel { dy, .. } { if c.pane != 0 { .Send(.Scroll { id: c.pane, dy }) } else { .Pass } }
-        else if asks && offered(id, e) is .Some(m) { .Send(m) } else if many && breaks && e.kind is .Key { key: .Enter, .. } { .Send(.Edit { id, op: .Type { text: "\n" } }) }
+        else if asks && offered(id, e) is .Some(m) { .Send(m) } else if many && breaks && !(e.mods.cmd || e.mods.ctrl) && e.kind is .Key { key: .Enter, .. } { .Send(.Edit { id, op: .Type { text: "\n" } }) }
         else if calls && plain(e.mods) && e.kind is .Key { key: .Up, .. } { .Send(.Does { id, event: .Key, text: "ArrowUp" }) } else { typed(id, many, move e, x, y) }
     }
 }
@@ -345,6 +352,17 @@ fn Desk.slider(d: Desk, n: view.Node, s: kit.Style, c: Ctx, r: ui.Rect, mut v: u
     let x = part * (r.w - KNOB)
     let g = v.open_stack("c", ui.Box { w: .Fixed { pt: r.w }, h: .Fixed { pt: r.h } })
     let mid = r.h / 2.0
+    let bars = n.wave()
+    if !bars.is_empty() {
+        let step = r.w / bars.len().to_f32()
+        for i in 0..bars.len() {
+            let digit = bars.byte(i).to_u32()
+            let high = 2.0 + (if digit >= 'a' { digit - 'a' + 10 } else { digit - '0' }).to_f32() * 2.0 * r.h / 32.0
+            let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(i.to_f32() * step, mid - high / 2.0, step * 2.0 / 3.0, high), fill: d.ink(if i.to_f32() < part * bars.len().to_f32() { .AccentText } else { .Outline }) })
+        }
+        v.end(g)
+        return
+    }
     let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0, mid - 2.0, r.w, 4.0), fill: d.ink(.Field), radius: 2.0 })
     let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0, mid - 2.0, x + KNOB / 2.0, 4.0), fill: d.ink(if off { .Disabled } else { .AccentText }), radius: 2.0 })
     let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x, mid - KNOB / 2.0, KNOB, KNOB), fill: d.ink(if off { .Disabled } else { .Text }), radius: KNOB / 2.0 })
@@ -411,4 +429,52 @@ fn Desk.over_all(d: Desk, root: view.Node, mut v: ui.View<Msg>) {
         }
         v.end(g)
     }
+}
+
+/// The size of the whole picture at its smallest, when its shorter side just fills the frame.
+pub fn whole_size(n: view.Node) -> Option<(f32, f32)> {
+    for m in n.more {
+        if m is .Window { width, height, .. } {
+            let (w, h) = (width.to_f32(), height.to_f32())
+            let by = std.num.max<f32>(n.w.to_f32() / w, n.h.to_f32() / h)
+            return .Some((std.f32.round(w * by), std.f32.round(h * by)))
+        }
+    }
+    .None
+}
+
+/// A picture that the hand moves under a frame.
+fn Desk.cutter(d: Desk, n: view.Node, s: kit.Style, c: Ctx, r: ui.Rect, mut v: ui.View<Msg>) {
+    let mask = v.style(ui.Style { bg: .Some(d.ink(.Field)), radius: d.radius(s, r), clip_children: true, transition: .Snap })
+    // Padding cannot be negative, but what is aligned to the end of a box that is too small begins before it.
+    let g = v.open_col("m", ui.Box { w: .Fixed { pt: r.w }, h: .Fixed { pt: r.h }, style: mask, align: .End, justify: .End })
+    for m in n.more {
+        if m is .Window { width, height, x, y, w } && whole_size(n) is .Some((ww, wh)) && d.pictures.lookup(picture_key(n.href, ww, wh)) is .Some(id) {
+            let by = r.w / w.to_f32()
+            let plain = v.style(ui.Style {})
+            let at = v.open_stack("p", ui.Box { w: .Fixed { pt: r.w + x.to_f32() * by }, h: .Fixed { pt: r.h + y.to_f32() * by }, style: plain })
+            v.image("i", ui.Size { w: width.to_f32() * by, h: height.to_f32() * by }, id)
+            v.end(at)
+        }
+    }
+    v.end(g)
+    let st = v.style(ui.Style { bg: .Some(ui.Color.clear()), color: .Some(ui.Color.clear()), radius: d.radius(s, r), font: ui.Font.sized(1.0, ui.FACE_REGULAR), pad: ui.Insets.zero(), skip_text_measure: true, transition: .Snap })
+    let id = n.id
+    v.button_box("b", n.label, .Fixed { pt: r.w }, .Fixed { pt: r.h }, st, Msg.Focus { id })
+    v.on_input() { move e => match e.kind {
+        .Down { button: .Left, .. } => .Send(.Seize { id, x: e.rect.x + e.x, y: e.rect.y + e.y })
+        .Move => if d.sliding == id { .Send(.Shift { id, x: e.rect.x + e.x, y: e.rect.y + e.y }) } else { .Pass }
+        .Up { .. } | .Cancel => .Send(.Slid { id })
+        .Wheel { dy, .. } => .Send(.Zoom { id, by: if dy < 0.0 { 1080 } else { 926 } })
+        .Focus => .Send(.Focus { id })
+        .Blur => .Send(.Blur { id })
+        .Key { key, .. } => match key {
+            .Left => .Send(.Nudged { id, dx: 16, dy: 0 })
+            .Right => .Send(.Nudged { id, dx: -16, dy: 0 })
+            .Up => .Send(.Nudged { id, dx: 0, dy: 16 })
+            .Down => .Send(.Nudged { id, dx: 0, dy: -16 })
+            _ => .Pass
+        }
+        _ => .Pass
+    } }
 }

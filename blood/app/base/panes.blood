@@ -3,44 +3,52 @@
 namespace app.base
 
 pub const RAIL_W: i64 = 64
-pub const PANE_LEAST: i64 = 200
-pub const PANE_MOST: i64 = 360
-const ROOMS_USUAL: i64 = 240
-const SIDE_USUAL: i64 = 280
+
+/// A pane whose edge can be pulled. Its width is kept under `name`.
+@derive(Eq, Show)
+pub struct Pane { name: str, least: i64, most: i64, usual: i64 }
+
+pub fn rooms_pane() -> Pane { Pane { name: "rooms", least: 200, most: 360, usual: 240 } }
+
+/// What stands at the right of the page. A conversation needs more room than a list.
+pub fn Core.side_pane(c: Core) -> Pane { if c.side == .Some(.Chat) { Pane { name: "chat", least: 272, most: 560, usual: 340 } } else { Pane { name: "side", least: 200, most: 360, usual: 280 } } }
+
 /// What a page keeps. The pane on the right gives way first.
 const PAGE_LEAST: i64 = 440
 /// So far beyond its least width the edge of the list has to be pulled to fold it.
 const FOLD_BY: i64 = 60
 
-fn Core.kept_width(c: Core, pane: str, usual: i64) -> i64 {
-    let n = match c.kept("width.$pane") { .Some(x) => (try std.num.parse_i64(x)).ok() ?? usual, .None => usual }
-    std.num.clamp<i64>(n, PANE_LEAST, PANE_MOST)
+fn Core.kept_width(c: Core, p: Pane) -> i64 {
+    let n = match c.kept("width.${p.name}") { .Some(x) => (try std.num.parse_i64(x)).ok() ?? p.usual, .None => p.usual }
+    std.num.clamp<i64>(n, p.least, p.most)
 }
 
 /// The width of the list of channels.
 pub fn Core.rooms_width(c: Core) -> i64 {
-    let beside: i64 = if c.side.is_some() && c.shape is .Wide { PANE_LEAST } else { 0 }
-    std.num.max<i64>(PANE_LEAST, std.num.min<i64>(c.kept_width("rooms", ROOMS_USUAL), c.points() - RAIL_W - PAGE_LEAST - beside))
+    let beside: i64 = if c.side.is_some() && c.shape is .Wide { c.side_pane().least } else { 0 }
+    let own = rooms_pane()
+    std.num.max<i64>(own.least, std.num.min<i64>(c.kept_width(own), c.points() - RAIL_W - PAGE_LEAST - beside))
 }
 
 /// The width of what stands at the right of the page.
 pub fn Core.side_width(c: Core) -> i64 {
     let left = if c.is_folded() { 0 } else { c.rooms_width() }
-    std.num.max<i64>(PANE_LEAST, std.num.min<i64>(c.kept_width("side", SIDE_USUAL), c.points() - RAIL_W - left - PAGE_LEAST))
+    let own = c.side_pane()
+    std.num.max<i64>(own.least, std.num.min<i64>(c.kept_width(own), c.points() - RAIL_W - left - PAGE_LEAST))
 }
 
-pub fn Core.widen(mut c: Core, pane: str, to: str) {
+pub fn Core.widen(mut c: Core, p: Pane, to: str) {
     if to.is_empty() {
-        c.save("width.$pane", "")
+        c.save("width.${p.name}", "")
         return
     }
     let n = (try std.num.parse_i64(to)).ok() ?? 0
-    if pane == "rooms" && c.can_fold() {
-        let away = n < PANE_LEAST - FOLD_BY
+    if p.name == "rooms" && c.can_fold() {
+        let away = n < p.least - FOLD_BY
         if away != c.is_folded() { c.fold() }
         if away { return }
     }
-    c.save("width.$pane", "${std.num.clamp<i64>(n, PANE_LEAST, PANE_MOST)}")
+    c.save("width.${p.name}", "${std.num.clamp<i64>(n, p.least, p.most)}")
 }
 
 /// Whether the list of channels is folded away. Only beside a conversation, whose header can bring it back.

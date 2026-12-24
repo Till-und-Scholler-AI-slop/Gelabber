@@ -39,6 +39,11 @@ pub fn tables() -> Tables {
             CREATE INDEX upload_plans_user ON upload_plans(user, at_ms);
             CREATE INDEX upload_plans_age ON upload_plans(at_ms);
             """
+            """
+            ALTER TABLE files ADD COLUMN gif TEXT NOT NULL DEFAULT '';
+            CREATE INDEX files_gif ON files(gif) WHERE gif <> '';
+            """
+            "ALTER TABLE files ADD COLUMN head TEXT NOT NULL DEFAULT ''"
         ]
     }
 }

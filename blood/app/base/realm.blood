@@ -29,7 +29,7 @@ fn Realm.seat(mut r: Realm, m: model.Member, bot: bool) {
     r.members.insert(m.user, Seat { member: m.clone(), is })
 }
 
-fn Core.is_bot(c: Core, user: model.Id<model.User>) -> bool { match c.people.get_view(user) { .Some(u) => u.bot, .None => false } }
+pub fn Core.is_bot(c: Core, user: model.Id<model.User>) -> bool { match c.people.get_view(user) { .Some(u) => u.bot, .None => false } }
 
 /// Takes in the members of a server that has just come.
 fn Core.found(mut c: Core, s: model.Server, b: model.Board, m: model.Server.Members) {
@@ -92,7 +92,7 @@ pub fn Core.role(c: Core, server: model.Id<model.Server>, role: model.Id<model.R
 }
 
 /// Whether a room of the list is there for whoever looks. The server names only those they see.
-fn Core.shows(c: Core, r: model.Room) -> bool {
+pub fn Core.shows(c: Core, r: model.Room) -> bool {
     if c.viewed_as.is_none() { return true }
     (try c.access(r.id)) is .Ok(a) && a.sees
 }
@@ -125,10 +125,23 @@ pub fn Core.can(c: Core, server: model.Id<model.Server>, action: rights.ServerAc
     done.is_ok()
 }
 
+/// The roles that the person may take and drop by themselves now.
+pub fn Core.pickable(c: Core, server: model.Id<model.Server>) -> Vec<model.Role> {
+    let .Some(m) = c.mine(server) else { return [] }
+    let .Some(realm) = c.realms.get_view(server) else { return [] }
+    if c.viewed_as.is_some() { return [] }
+    let out: Vec<model.Role> = []
+    for i in 0..realm.board.roles.len() {
+        let fits = try realm.law.check_pick(m, i, c.now_ms)
+        if fits.is_ok() { out.push(realm.board.roles[i].clone()) }
+    }
+    out
+}
+
 /// What decides about the person in a room. The server names only rooms that they see.
 pub fn Core.access(c: Core, room: model.Id<model.Room>) -> rights.Access fails { model.Refusal } {
     let .Some(r) = c.room_at(room) else { fail .Missing }
-    let .Some(server) = r.server else { fail .Missing }
+    let .Some(server) = r.server else { return c.talk_access(room)? }
     let .Some(realm) = c.realms.get_view(server) else { fail .Missing }
     let .Some(m) = c.mine(server) else { fail .Missing }
     let forum: Option<model.Room> = if r.kind is .Post && r.parent is .Some(p) { c.room_at(p) } else { .None }
@@ -141,7 +154,7 @@ pub fn Core.access(c: Core, room: model.Id<model.Room>) -> rights.Access fails {
 /// The members of its server who see this room.
 pub fn Core.readers(c: Core, room: model.Id<model.Room>) -> Vec<model.Id<model.User>> {
     let .Some(r) = c.room_at(room) else { return [] }
-    let .Some(server) = r.server else { return [] }
+    let .Some(server) = r.server else { return match c.talk(room) { .Some(t) => t.people.clone(), .None => [] } }
     let .Some(realm) = c.realms.get_view(server) else { return [] }
     let forum: Option<model.Room> = if r.kind is .Post && r.parent is .Some(p) { c.room_at(p) } else { .None }
     let rule = realm.law.room_of(forum ?? r)

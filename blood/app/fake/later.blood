@@ -1,0 +1,145 @@
+/// Polls, saved and scheduled messages as the server keeps them for the person of the client.
+namespace app.fake
+
+fn Fake.poll_act(mut f: Fake, me: model.Id<model.User>, c: model.Poll.Command) -> model.Reply fails { model.Refusal } {
+    match c {
+        .Start { key, room, question, options, many, hours } => {
+            let poll = model.Poll.fresh(question, options, many, hours, f.now_ms)?
+            return .Message(.Sent { message: f.put(model.Message { id: model.Id<model.Message> { n: f.id() }, room, author: me, text: "", made_ms: f.now_ms, poll: .Some(poll) }, key), notice: .None })
+        }
+        .Vote { id, picks } => f.vote(me, id, picks)?
+        .Voters { id, option } => {
+            let people: Vec<model.User> = []
+            for v in f.votes { if v.0 == id && v.2 == option { people.push(f.user(v.1)) } }
+            return .Poll(.Voters { people, blocked: 0 })
+        }
+        .End { id } => f.end_poll(id)?
+    }
+    .Done
+}
+
+/// Somebody votes, in place of what they picked before.
+pub fn Fake.vote(mut f: Fake, who: model.Id<model.User>, id: model.Id<model.Message>, picks: Vec<u64>) fails { model.Refusal } {
+    let .Some(m) = f.message(id) else { fail .Missing }
+    let .Some(p) = m.poll else { fail .Missing }
+    if p.ended { fail .Denied(.PollEnded) }
+    f.votes.retain { v => v.0 != id || v.1 != who }
+    for n in picks { f.votes.push((id, who, n)) }
+    f.count_votes(m, p, false)
+    if f.me == .Some(who) {
+        let mine = picks.clone()
+        f.alter(id) { mut x => if x.poll is .Some(q) { x.poll = .Some(model.Poll { mine: mine.clone(), ..q.clone() }) } }
+        f.tell(.Poll(.Picked { room: m.room, id, picks: picks.clone() }))
+    }
+}
+
+pub fn Fake.end_poll(mut f: Fake, id: model.Id<model.Message>) fails { model.Refusal } {
+    let .Some(m) = f.message(id) else { fail .Missing }
+    let .Some(p) = m.poll else { fail .Missing }
+    f.count_votes(m, p, true)
+    let won: Vec<str> = []
+    if f.message(id) is .Some(now) && now.poll is .Some(q) { for n in q.winners() { won.push(q.options[n].clone()) } }
+    let _ = f.put(model.Message { id: model.Id<model.Message> { n: f.id() }, room: m.room, author: m.author, text: "", made_ms: f.now_ms, line: .Some(.PollEnded { poll: id, question: p.question.clone(), won }) }, "")
+}
+
+fn Fake.count_votes(mut f: Fake, m: model.Message, p: model.Poll, ended: bool) {
+    let counts: Vec<i64> = []
+    for _ in p.options { counts.push(0) }
+    let who: Vec<model.Id<model.User>> = []
+    for v in f.votes {
+        if v.0 != m.id { continue }
+        counts[v.2] += 1
+        if !who.contains(v.1) { who.push(v.1) }
+    }
+    let voters = who.len().to_i64()
+    f.alter(m.id) { mut x => if x.poll is .Some(q) { x.poll = .Some(model.Poll { counts: counts.clone(), voters, ended, ..q.clone() }) } }
+    f.tell(.Poll(.Counted { room: m.room, id: m.id, counts, voters, ended }))
+}
+
+fn Fake.later_act(mut f: Fake, me: model.Id<model.User>, c: model.Later.Command) -> model.Reply fails { model.Refusal } {
+    match c {
+        .Save { message } => { if !f.later.saved.any({ s => s.message == message }) { f.save(message, .None)? } }
+        .Unsave { message } => {
+            f.later.saved.retain { s => s.message != message }
+            f.tell(.Later(.Unsaved { message }))
+        }
+        .Remind { message, at_ms } => {
+            if at_ms is .Some(at) { model.check_later(at, f.now_ms, model.REMIND_MOST_MS)? }
+            f.save(message, at_ms)?
+        }
+        .Read => {
+            let messages: Vec<model.Message> = []
+            let people: Vec<model.User> = []
+            let all = f.later.saved.clone()
+            all.sort_by { a, b => b.saved_ms.cmp(a.saved_ms) }
+            for s in all {
+                if f.message(s.message) is .Some(m) {
+                    people.push(f.user(m.author))
+                    messages.push(m.clone())
+                }
+            }
+            return .Later(.Saved { messages, people })
+        }
+        .Schedule { room, text, files, answers, at_ms, .. } => {
+            model.check_later(at_ms, f.now_ms, model.SCHEDULE_MOST_MS)?
+            let clean = model.Message.clean(text, files.len())?
+            let own: Vec<model.File> = []
+            for x in f.files { if files.contains(x.id) { own.push(x.clone()) } }
+            let s = model.Scheduled { id: model.Id<model.Scheduled> { n: f.id() }, room, text: clean, files: own, answers: answers.clone(), at_ms }
+            f.later.scheduled.push(s.clone())
+            f.tell(.Later(.Scheduled(s.clone())))
+            return .Later(.Scheduled(s))
+        }
+        .Change { id, text, at_ms } => {
+            let s = f.scheduled(id)?
+            model.check_later(at_ms, f.now_ms, model.SCHEDULE_MOST_MS)?
+            f.put_scheduled(model.Scheduled { text: model.Message.clean(text, s.files.len())?, at_ms, failed: .None, ..s })
+        }
+        .SendNow { id } => f.send_scheduled(me, id)?
+        .Drop { id } => {
+            let _ = f.scheduled(id)?
+            f.later.scheduled.retain { s => s.id != id }
+            f.tell(.Later(.Unscheduled { id }))
+        }
+    }
+    .Done
+}
+
+fn Fake.save(mut f: Fake, message: model.Id<model.Message>, remind_ms: Option<i64>) fails { model.Refusal } {
+    let .Some(m) = f.message(message) else { fail .Missing }
+    let s = model.Saved { message, room: m.room, saved_ms: f.now_ms, remind_ms }
+    f.later.saved.retain { x => x.message != message }
+    f.later.saved.push(s.clone())
+    f.tell(.Later(.Saved(s)))
+}
+
+/// The time of a reminder has come.
+pub fn Fake.remind(mut f: Fake, message: model.Id<model.Message>) {
+    let m = f.message(message)
+    for s in f.later.saved.clone() {
+        if s.message != message { continue }
+        let due = model.Saved { due: true, ..s.clone() }
+        f.later.saved.retain { x => x.message != message }
+        f.later.saved.push(due.clone())
+        f.tell(.Later(.Due { saved: due, message: m.clone(), person: match m { .Some(x) => .Some(f.user(x.author)), .None => .None } }))
+    }
+}
+
+fn Fake.scheduled(f: Fake, id: model.Id<model.Scheduled>) -> model.Scheduled fails { model.Refusal } {
+    for s in f.later.scheduled { if s.id == id { return s.clone() } }
+    fail .Missing
+}
+
+/// Puts a scheduled message in place of its older state, for example one that could not go out.
+pub fn Fake.put_scheduled(mut f: Fake, s: model.Scheduled) {
+    f.later.scheduled.retain { x => x.id != s.id }
+    f.later.scheduled.push(s.clone())
+    f.tell(.Later(.Scheduled(s.clone())))
+}
+
+pub fn Fake.send_scheduled(mut f: Fake, me: model.Id<model.User>, id: model.Id<model.Scheduled>) fails { model.Refusal } {
+    let s = f.scheduled(id)?
+    f.later.scheduled.retain { x => x.id != id }
+    let _ = f.post_answer(me, s.room, s.text.clone(), s.files.clone(), "later-${id.n}", s.answers)
+    f.tell(.Later(.Unscheduled { id }))
+}
