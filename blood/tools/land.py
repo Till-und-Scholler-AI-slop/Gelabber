@@ -12,6 +12,7 @@ os.chdir(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 def out(*a, **k): return subprocess.run(a, stdout=subprocess.PIPE, text=True, check=True, **k).stdout.strip()
 def ok(*a, **k): return subprocess.run(a, **k).returncode == 0
 def stop(why): print(why); sys.exit(1)
+if len(sys.argv) > 1: stop(__doc__)
 branch = out("git", "branch", "--show-current")
 if not branch.startswith("experimental/blood-") or branch == SHARED: stop(f"run it in your own worktree, not on {branch!r}")
 if out("git", "status", "--porcelain"): stop("commit first: the worktree has changes")
