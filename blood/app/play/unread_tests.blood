@@ -43,6 +43,19 @@ test "MSG-149 a channel shows a dot for messages and a number for mentions, and 
     assert p.has("pläne") && p.has("Sofa")
 }
 
+test "a channel that comes back, because its server is open again, still shows what is unread in it" {
+    let s = sample()
+    let (mira, rafi, plans, sofa) = (s.mira, s.rafi, s.plans, s.sofa)
+    let p = Play.start(move s.fake, begin_wide())
+    says(mut p, plans, mira, "Rafi?", .Some(model.Message.Calls { people: [rafi] }))
+    p.fake.block(sofa, .Some(model.Bar { why: "Werbung" }))
+    p.settle()
+    assert !p.has("pläne, 1 ungelesene Benachrichtigung")
+    p.fake.block(sofa, .None)
+    p.settle()
+    assert p.has("pläne, 1 ungelesene Benachrichtigung")
+}
+
 test "MSG-147 a room is read only while its newest message is on the screen and the window in front, and on all devices" {
     let s = sample()
     let (mira, general, plans) = (s.mira, s.general, s.plans)
