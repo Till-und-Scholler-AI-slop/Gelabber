@@ -13,6 +13,7 @@ edge="store jobs edge edge/client host/gelabber model rights mark notice"
 client="lang view kit app host/net host/dbus host/outside host/system host/window host/stage tools/progress tools/shot tools/site tools/ride tools/demo tools/testkit"
 mkdir -p .out/all; rm -f .out/all/*
 python3 tools/deps.py; tools/native.sh
+tools/trim.sh .blood/*
 part() {
     name=$1; shift
     if [ ! -d ".blood/$name" ] && [ -d .blood/store-main ]; then
