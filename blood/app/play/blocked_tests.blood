@@ -39,6 +39,18 @@ test "MSG-142 ACC-194 messages of somebody blocked are one line with their numbe
     assert p.says("eins") && p.says("fünf") && !p.says("blockierte")
 }
 
+test "a message that somebody was led to is folded with the others when they block its author" {
+    let s = sample()
+    let (mira, plans) = (s.mira, s.plans)
+    let first = s.fake.write(mira, plans, "eins")
+    let _ = s.fake.write(mira, plans, "zwei")
+    let p = plans_of(mut s, "#m${first.n}")
+    assert p.says("eins")
+    p.fake.tell(.People(.Blocked { blocked: model.Blocked { user: mira, since_ms: NOW }, person: p.fake.user(mira) }))
+    p.settle()
+    assert p.says("2 blockierte Nachrichten") && !p.says("eins")
+}
+
 test "MSG-142 the lines of the day and of what is new stand over blocked messages too" {
     let s = sample()
     against_mira(mut s)

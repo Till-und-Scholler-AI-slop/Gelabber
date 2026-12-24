@@ -48,7 +48,8 @@ test "friends open an ordinary conversation, and the other one notices nothing b
         let room = opened(mut s, till, .Open { user: eva.user })?
         assert opened(mut s, till, .Open { user: eva.user })? == room
         assert s.heard(eva)?.is_empty()
-        assert list(s, eva)[0].closed && !list(s, till)[0].closed
+        // Neither does a start of her client tell that Till has thought about writing.
+        assert list(s, eva).is_empty() && !list(s, till)[0].closed
         write(mut s, till, room)?
         let told = s.heard(eva)?
         assert told.len() == 1 && told[0] is .Talk(.Changed { talk, .. }) && talk.room.id == room && !talk.closed && talk.request is .None

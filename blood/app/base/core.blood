@@ -748,6 +748,8 @@ fn Core.apply(mut c: Core, e: model.Event) {
         .Later(l) => c.take_later(l)
         .People(p) => {
             match p { .Asked { person, .. } | .Befriended { person, .. } | .Blocked { person, .. } => c.meet(person), _ => {} }
+            // What of theirs was opened before folds like the rest.
+            if p is .Blocked { .. } { c.unfolded.clear() }
             c.social.apply(p)
             // Names and marks of people stand in the rows of a conversation.
             if !(p is .Shown(_)) { c.rev += 1 }

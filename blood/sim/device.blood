@@ -378,6 +378,9 @@ pub fn Device.calm(mut d: Device, now: i64) needs { Air } {
     d.app.s.core.calls.log = .None
     // The app lets go of the microphone by itself after half a minute.
     d.app.s.calls.testing = false
+    app.calls.update(mut d.app.s.calls, .Scene(.Try { on: false }), mut d.app.s.core)
+    d.app.s.core.unfolded.clear()
+    d.app.s.core.rev += 1
     d.app.input(now, .Timer { tag: "call-level" })
     d.app.s.roles.undo = .None
     d.app.s.roles.role = .None
