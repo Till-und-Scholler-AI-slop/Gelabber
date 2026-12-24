@@ -135,7 +135,7 @@ input[type=range]:disabled { opacity: .5; cursor: default }
 
 /* The surface that people draw on. */
 [data-canvas] { overflow: hidden; touch-action: none; user-select: none; outline: none; cursor: grab }
-[data-canvas] > div:first-child { position: absolute; inset: 0 auto auto 0; width: 0; height: 0; transform-origin: 0 0 }
+[data-canvas] > div:first-child:not([data-stands]) { position: absolute; inset: 0 auto auto 0; width: 0; height: 0; transform-origin: 0 0 }
 [data-ink] { position: absolute; inset: 0 auto auto 0; width: 1px; height: 1px; overflow: visible; pointer-events: none }
 [data-stands] { position: absolute; inset: 0 auto auto 0 }
 [data-stands][aria-hidden] { pointer-events: none; transition: translate .12s linear }
@@ -146,6 +146,13 @@ input[type=range]:disabled { opacity: .5; cursor: default }
 .note-mine { cursor: move }
 .note, .note-mine, .note-held, .note-writing { overflow: hidden; white-space: normal }
 .board-low { margin-block-end: 12px }
+.cut-stage, .cut-stage-phone { cursor: default }
+:is(.cut-stage, .cut-stage-phone) [data-stands] { transition: none }
+.cut-box { cursor: move }
+.cut-grip-nw, .cut-grip-se { cursor: nwse-resize }
+.cut-grip-ne, .cut-grip-sw { cursor: nesw-resize }
+.cut-grip-n, .cut-grip-s { cursor: ns-resize }
+.cut-grip-e, .cut-grip-w { cursor: ew-resize }
 .board-hint { pointer-events: none }
 
 /* What floats over everything: the tooltip, what is being dragged, and where it would land */
@@ -168,7 +175,6 @@ kbd { font: inherit; font-weight: 400; color: var(--lr-muted); margin-inline-sta
 /* A picker is a label over the browser's own field for files. */
 label input { position: absolute; inset: 0; opacity: 0; cursor: pointer; font-size: 0 }
 label:has(:focus-visible) { outline: 2px solid var(--lr-focus); outline-offset: 2px }
-[data-drop] { outline: 2px dashed var(--lr-accent-text); outline-offset: -2px }
 
 button[aria-busy=true] { pointer-events: none }
 /* Around the cards the window can still be pressed. */
@@ -192,9 +198,11 @@ button[aria-busy=true]::before { content: ""; width: 16px; height: 16px; border-
   .message-late { visibility: hidden }
   article { user-select: none; -webkit-touch-callout: none }
   input, textarea { font-size: 1rem !important }
+  :is(.composer-text, #_) { padding-block: 11px }
 }
 dialog[open], dialog:popover-open, .toast { animation: rise .16s cubic-bezier(.2, .8, .2, 1) }
 .seen { animation: seen 1.5s ease-out }
+[data-calm] :is(img, video) { dynamic-range-limit: standard }
 [data-still] .seen { background: var(--lr-tint-accent) }
 @keyframes seen { from, 40% { background: var(--lr-tint-accent) } }
 @keyframes rise { from { opacity: 0; translate: 0 4px } }

@@ -4,6 +4,7 @@
 # as .out/web/demo for the page that visitors see first.
 set -eu
 cd "$(dirname "$0")/.."
+for f in host/web/site/*.js; do node --check --input-type=module < "$f"; done
 export BLOOD_WASM_LD="${BLOOD_WASM_LD:-$(brew --prefix lld@22 2>/dev/null)/bin/wasm-ld}"
 tools/build.sh host.web --target wasm32-unknown-unknown --emit cdylib
 tools/build.sh tools.site

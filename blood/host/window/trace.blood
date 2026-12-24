@@ -8,6 +8,7 @@ fn ordered(o: host.net.Order) -> str {
         .Upload { path, .. } => "upload to ${bare(path)}"
         .Note { path, text, .. } => "upload ${text.len()} bytes of text to ${bare(path)}"
         .Picture { href, .. } => "picture ${bare(href)}"
+        .Sound { href, .. } => "sound ${bare(href)}"
         .Download { href, goal, .. } => "download ${bare(href)} to ${if goal is .Open { "open" } else { "save" }} it"
         .Probe { address } => "look for a server at $address"
         .Newest { url, platform } => "search for a new version for $platform at $url"
@@ -30,6 +31,7 @@ fn heard(n: host.net.News) -> str {
         .Line { turn, what: .Closed } => "the connection is closed, turn $turn"
         .Answer { tag, status, body, .. } => "answer $status to ${bare(tag)} with ${body.len()} bytes"
         .Picture { href, picture } => "picture ${bare(href)} ${if picture is .Some(_) { "is here" } else { "did not come" }}"
+        .Sound { href, bytes } => "sound ${bare(href)} ${if bytes is .Some(_) { "is here" } else { "did not come" }}"
         .Downloaded { path, .. } => if path is .Some(_) { "a file is here" } else { "a file did not come" }
         .Called(_) => "the program was started again"
         .Probed { found, .. } => "what is there: ${if found is .No { why, detail } { "${std.text.show(why)} $detail" } else { "a server" }}"

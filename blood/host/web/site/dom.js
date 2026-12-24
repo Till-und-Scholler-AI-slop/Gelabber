@@ -6,6 +6,7 @@ import { sounds } from './sound.js'
 import { canvases } from './canvas.js'
 import { passkey } from './passkey.js'
 import { scan, scans } from './scan.js'
+import { dropShare, takeShare, told as toldBy } from './share.js'
 
 import { calls } from './call.js'
 import { notices } from './notices.js'
@@ -333,6 +334,7 @@ export async function start(root, wasm, { carry = {}, begin = {}, machine } = {}
         case 11: el._hint = str(); hinted(el); break
         case 12: {
           const s = str()
+          if (el._kind === PICK) { const [types, camera] = s.split(';'); attr(el._input, 'accept', types, types); attr(el._input, 'capture', camera, camera); break }
           el.autocomplete = el.name = s
           if (s === 'email') { el.inputMode = 'email'; el.autocomplete = 'username' }
           if (s === 'email' || s === 'nickname') { el.autocapitalize = 'none'; el.spellcheck = false }
@@ -582,6 +584,8 @@ export async function start(root, wasm, { carry = {}, begin = {}, machine } = {}
   const wishes = () => Object.fromEntries(Object.entries(asks).map(([name, m]) => [name, m.matches]))
   const hang = () => { if (socket) { socket.onopen = socket.onclose = socket.onmessage = null; socket.close(); socket = null } }
   let named = 0
+  // The worker says so in the address when it could not keep a share.
+  const asked = location.search
   const keep = f => { const file = `f${++named}`; files.set(file, f); return { file, name: f.name, size: f.size, mime: f.type } }
   const sound = sounds({ root, tell, keep, machine })
   const theCall = calls(tell)
@@ -673,11 +677,29 @@ export async function start(root, wasm, { carry = {}, begin = {}, machine } = {}
         await navigator.share(navigator.canShare?.({ files: [file] }) ? { files: [file] } : { url: new URL(path, location.href).href })
       } catch {}
     },
+    async TakeShare({ tag, owner }) {
+      let body = '', status = new URLSearchParams(asked).has('failed') ? 507 : 404
+      try {
+        const had = await takeShare(owner)
+        if (had) { status = 200; body = JSON.stringify({ at_ms: had.at, text: toldBy(had), files: had.files.map(keep) }) }
+      } catch (e) { console.warn('nothing shared can be read', e) }
+      tell({ Http: { tag, status, body } })
+    },
+    DropShare({ at_ms }) { dropShare(at_ms).catch(() => {}) },
     Title({ text }) { document.title = text },
     Look({ dress, language }) { wear(dress, language) },
     async Undrawn({ tag, emoji }) { const none = await undrawn(emoji); tell({ Http: { tag, status: none === null ? 0 : 200, body: none ?? '' } }) },
     Newest() { for (const f of feeds()) if (sticky(f)) { f._stay = true; f.scrollTop = f.scrollHeight; away(f) } },
     Focus({ node }) { const el = nodes[node]; if (usable(el)) { el.focus(); el.scrollIntoView({ block: 'nearest' }) } },
+    Choose({ node }) { nodes[node]?._input?.click() },
+    async Shrink({ tag, file, side, quality }) {
+      try {
+        const old = files.get(file), small = await smaller(old, side, quality / 100)
+        if (small && small.size < old.size) files.set(file, small)
+      } catch {}
+      const f = files.get(file)
+      tell({ Http: { tag, status: 200, body: JSON.stringify({ file, name: f.name, size: f.size, mime: f.type }) } })
+    },
     Near({ node }) { nodes[node]?.scrollIntoView({ block: 'nearest' }) },
     Sight({ node, still }) {
       const el = nodes[node]
@@ -780,10 +802,22 @@ export async function start(root, wasm, { carry = {}, begin = {}, machine } = {}
   root.addEventListener('pointerleave', () => stay(null))
   root.addEventListener('focusin', e => stay(e.target))
   root.addEventListener('focusout', e => { if (!e.relatedTarget) stay(null) })
-  root.addEventListener('paste', e => { if (e.clipboardData.files.length && give(taker(), e.clipboardData.files)) e.preventDefault() })
-  root.addEventListener('dragover', e => { if (e.dataTransfer.types.includes('Files')) { e.preventDefault(); taker()?.setAttribute('data-drop', '') } })
-  root.addEventListener('dragleave', e => { if (!e.relatedTarget) taker()?.removeAttribute('data-drop') })
-  root.addEventListener('drop', e => { if (e.dataTransfer.files.length) { e.preventDefault(); taker()?.removeAttribute('data-drop'); give(taker(), e.dataTransfer.files) } })
+  // A copied picture is always called `image.png`. Without a name the client gives it one.
+  const unnamed = f => f.type.startsWith('image/') && /^(image\.\w+)?$/.test(f.name) ? new File([f], '', { type: f.type }) : f
+  root.addEventListener('paste', e => { if (e.clipboardData.files.length && give(taker(), [...e.clipboardData.files].map(unnamed))) e.preventDefault() })
+  // A picture dragged from the page itself carries a file too, but nobody means to attach it.
+  let inside = false, over = false
+  const drags = on => { if (on !== over) { over = on; tell({ Drag: { over } }) } }
+  addEventListener('dragstart', () => { inside = true })
+  addEventListener('dragend', () => { inside = false })
+  addEventListener('dragover', e => { if (e.dataTransfer.types.includes('Files')) { e.preventDefault(); if (!inside) drags(true) } })
+  addEventListener('dragleave', e => { if (!e.relatedTarget) drags(false) })
+  addEventListener('drop', e => {
+    if (!e.dataTransfer.files.length) return
+    e.preventDefault()
+    drags(false)
+    if (!inside && !give(taker(), e.dataTransfer.files)) tell('Stray')
+  })
 
   // Menus of a message. The browser's own menu stays for selected text, links and fields.
   let held = false, press = null, late = 0, tapped = { at: 0, x: 0, y: 0 }
@@ -858,8 +892,8 @@ export async function start(root, wasm, { carry = {}, begin = {}, machine } = {}
     if ((e.clientX - now.x) * now.by >= TRAVEL) act(now.row, now.by < 0 ? SWIPE_LEFT : SWIPE_RIGHT)
   }, true)
   addEventListener('pointercancel', goBack, true)
-  // The finger that opened a menu must not press what is now under it.
-  addEventListener('click', e => { if (Date.now() - late < 400) { e.preventDefault(); e.stopPropagation(); late = 0 } }, true)
+  // The finger that opened a menu must not press what is now under it, and a busy page gets both clicks of a double tap late.
+  addEventListener('click', e => { if (Date.now() - late < 400) { e.preventDefault(); e.stopPropagation() } }, true)
   root.addEventListener('contextmenu', e => {
     if (late && Date.now() - late < 1000) { e.preventDefault(); return }
     if (e.target.closest('a,input,textarea') || !getSelection().isCollapsed || !wants(e.target, CONTEXT)) return
@@ -948,6 +982,14 @@ export async function start(root, wasm, { carry = {}, begin = {}, machine } = {}
       const to = { ArrowRight: (at + 1) % n, ArrowDown: (at + 1) % n, ArrowLeft: (at + n - 1) % n, ArrowUp: (at + n - 1) % n, Home: 0, End: n - 1 }[e.key]
       if (to === undefined) return false
       all[to].focus(); all[to].click()
+      return true
+    }
+    if (el._kind === SLIDER) {
+      const { least, most, step, leap } = el._range, by = { ArrowRight: 1, ArrowUp: 1, ArrowLeft: -1, ArrowDown: -1 }[e.key]
+      if (!by) return false
+      el.value = Math.max(least, Math.min(most, Number(el.value) + by * (leap || step)))
+      fill(el)
+      act(el, INPUT, el.value)
       return true
     }
     if (el._kind === GRIP) {
@@ -1059,7 +1101,7 @@ export async function start(root, wasm, { carry = {}, begin = {}, machine } = {}
     browser: true,
     passkeys: !!globalThis.PublicKeyCredential,
     scans: scans(),
-    dropper: 'EyeDropper' in window,
+    dropper: 'EyeDropper' in window, bright: matchMedia('(dynamic-range: high)').matches && CSS.supports('dynamic-range-limit', 'standard'),
     screens: !!navigator.mediaDevices?.getDisplayMedia,
     may: theNotices.may(),
     ...begin,
@@ -1077,4 +1119,14 @@ export async function start(root, wasm, { carry = {}, begin = {}, machine } = {}
     read: name => text.decode(take((p, n) => x[name](handle, p, n))),
     write: (name, s) => turn(() => { const [p, n] = put(s); return x[name](handle, p, n) }),
   }
+}
+
+/** The picture at most `side` wide and high, upright. Fails with one that the browser cannot read. */
+async function smaller(file, side, quality) {
+  const picture = await createImageBitmap(file), scale = Math.min(1, side / Math.max(picture.width, picture.height))
+  const c = Object.assign(document.createElement('canvas'), { width: Math.round(picture.width * scale), height: Math.round(picture.height * scale) })
+  c.getContext('2d').drawImage(picture, 0, 0, c.width, c.height)
+  // Only a PNG can be clear in places, which JPEG shows black.
+  const blob = await new Promise(ok => c.toBlob(ok, file.type === 'image/png' ? 'image/webp' : 'image/jpeg', quality))
+  return blob && new File([blob], `${file.name.replace(/\.\w+$/, '')}.${blob.type.slice(6).replace('jpeg', 'jpg')}`, { type: blob.type })
 }

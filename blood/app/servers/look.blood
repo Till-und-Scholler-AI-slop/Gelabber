@@ -36,6 +36,7 @@ pub fn looks() -> Vec<kit.Look> { [
     kit.Look { name: "filter", is: kit.Style { w: .Px(240) } }
     kit.Look { name: "discover", is: kit.Style { w: .Fill, max_w: 768, pad: kit.sides(24, 24), gap: 16 } }
     kit.Look { name: "filters", is: kit.Style { row: true, wrap: true, w: .Fill, gap: 12 } }
+    kit.Look { name: "overview-ways", is: kit.Style { row: true, wrap: true, gap: 8 } }
     kit.Look { name: "server-cards", is: kit.Style { w: .Fill, gap: 8 } }
     kit.Look { name: "found", is: kit.Style { row: true, w: .Fill, pad: kit.all(12), gap: 12, align: .Center, radius: .Lg, line: .Line } }
     kit.Look { name: "found-head", is: kit.Style { row: true, w: .Fill, gap: 8, align: .Center } }

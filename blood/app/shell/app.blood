@@ -68,9 +68,10 @@ fn App.want(mut a: App) {
             .Sight { mark } => .Sight { node: a.screen.root.marked(mark) }
             .Row { list, row, still } => .Sight { node: row_of(a.screen.root, list, row), still, list, row }
             .Near { mark } => .Near { node: a.screen.root.marked(mark) }
+            .Choose { mark } => .Choose { node: a.screen.root.marked(mark) }
             .Layer { .. } => continue
         }
-        if !(fx is .Focus { node: 0 } | .Sight { node: 0, .. } | .Near { node: 0 }) { a.s.core.fx.push(move fx) }
+        if !(fx is .Focus { node: 0 } | .Sight { node: 0, .. } | .Near { node: 0 } | .Choose { node: 0 }) { a.s.core.fx.push(move fx) }
     }
 }
 
@@ -110,6 +111,7 @@ pub fn App.input(mut a: App, now: i64, move i: app.base.Input) {
         a.s.core.fx.push(.Go { path: a.s.core.address(), replace: false })
         if a.act(now, a.top_layer(), .Dismiss, "") { return }
     }
+    if i is .Drag { over: true } { a.s.core.dragged = if taker(a.screen.root) != 0 { .Taken } else { .Refused } }
     a.s.core.guard = !(draft(a.s) is .None)
     a.s.core.input(now, move i)
     hear(mut a.s)
@@ -121,6 +123,16 @@ fn open_card(a: App) -> Option<model.Id<model.User>> {
     if !a.build.tree.open_now.any() { return .None }
     for id in a.s.core.people.keys_view() { if a.build.tree.open_now.place(app.base.person_card(id)) is .Some(_) { return .Some(id) } }
     .None
+}
+
+/// The form that takes files, wherever on the window somebody drops them, or 0.
+pub fn taker(n: view.Node) -> u32 {
+    if n.kind is .Form { for on in n.on { if on.event is .Files { return n.id } } }
+    for k in n.kids {
+        let id = taker(k)
+        if id != 0 { return id }
+    }
+    0
 }
 
 /// The dialog, menu or popover over everything else, or 0.

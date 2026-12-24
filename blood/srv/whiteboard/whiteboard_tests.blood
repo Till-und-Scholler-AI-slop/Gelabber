@@ -53,6 +53,9 @@ test "VOX-224 members share one board that stays, and nobody else knows of it" {
     }
 }
 
+@derive(sql.Row)
+priv struct Who { by: model.Id<model.User> }
+
 test "VOX-233 only connections that have the board open hear of it, and pointers are never repeated" {
     provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
         let s = open()?
@@ -69,6 +72,12 @@ test "VOX-233 only connections that have the board open hear of it, and pointers
         assert told.len() == 10 && told[0] == model.Event.Drawing(.Pointed { server, user: till.user, at })
         let _ = ask(mut s, till, .Point { server, at: .Some(model.Drawing.Spot { x: model.EDGE + 1, y: 0 }) })?
         assert s.heard(rafi)?.is_empty()
+        // Who chose to be invisible has no pointer.
+        s.world.put_manners(till.user, srv.live.Manners { mode: .Invisible, ..s.world.manners_of(till.user) })?
+        later(1_000)
+        let _ = ask(mut s, till, .Point { server, at })?
+        assert !s.heard(rafi)?.any({ e => e is .Drawing(_) })
+        s.world.put_manners(till.user, srv.live.Manners { mode: .Automatic, ..s.world.manners_of(till.user) })?
         // Leaving the board takes the pointer away, however fast it moved before.
         let _ = ask(mut s, till, .Close { server })?
         assert s.heard(rafi)? == [model.Event.Drawing(.Pointed { server, user: till.user, at: .None })]
@@ -119,6 +128,7 @@ test "VOX-235 clearing the board takes the right to manage the server" {
         let _ = board(mut s, rafi)?
         let _ = ask(mut s, till, .Clear { server })?
         assert s.heard(rafi)? == [model.Event.Drawing(.Cleared { server })]
+        assert sql"SELECT by FROM server_log WHERE server = $server".query_as<Who>()?.len() == 1
         assert board(mut s, rafi)?.is_empty()
         assert (try ask(mut s, rafi, .Back { server, ids: [id] })) is .Err(.Missing)
     }

@@ -2,11 +2,11 @@ namespace app.whiteboard
 
 const TOOL: kit.Style = kit.Style { row: true, w: .Px(36), h: .Px(36), align: .Center, justify: .Center, radius: .Md, ink: .Muted, hover: kit.Paint { bg: .Hover, ink: .Text }, pressed: kit.DOWN, selected: kit.Paint { bg: .Selected, ink: .Text } }
 const NOTE: kit.Style = kit.Style { row: true, w: .Px(200), bg: .Raised, line: .Outline, radius: .Md, ink: .Text, text: .Body }
-const BAR: kit.Style = kit.Style { w: .Px(4), h: .Fill }
+const BAR: kit.Style = kit.Style { w: .Px(4) }
 const LABEL: kit.Style = kit.Style { row: true, pad: kit.sides(12, 8), gap: 8, align: .Center, bg: .Raised, line: .Outline, radius: .Lg, shadow: 1, text: .Body, ink: .Text }
 
 /// The colours of the board by the ends of the looks' names.
-const INKS: [(str, kit.Color); 7] = [("text", .Text), ("accent", .AccentText), ("red", .DangerText), ("amber", .WarningText), ("green", .SuccessText), ("blue", .Role2), ("violet", .Role5)]
+const INKS: [(str, kit.Color); 7] = [("text", .Text), ("pink", .Role4), ("red", .DangerText), ("amber", .WarningText), ("green", .SuccessText), ("blue", .Role2), ("violet", .Role5)]
 
 pub fn looks() -> Vec<kit.Look> {
     let out: Vec<kit.Look> = [
@@ -30,8 +30,8 @@ pub fn looks() -> Vec<kit.Look> {
         kit.Look { name: "board-size-thick", is: kit.Style { w: .Px(14), h: .Px(14), bg: .Text, radius: .Full } }
         kit.Look { name: "board-note", is: LABEL }
         kit.Look { name: "board-why", is: kit.Style { max_w: 480, text: .Body, ink: .Text } }
-        kit.Look { name: "board-hint", is: kit.Style { pad: kit.all(16), pin: .TopStart } }
-        kit.Look { name: "board-hint-text", is: kit.Style { max_w: 360, text: .Body, ink: .Muted } }
+        kit.Look { name: "board-hint", is: kit.Style { pad: kit.all(16), align: .Center, pin: .Middle } }
+        kit.Look { name: "board-hint-text", is: kit.Style { max_w: 360, text: .Body, ink: .Muted, center: true } }
         kit.Look { name: "board-name", is: kit.Style { max_w: 160, pad: kit.sides(6, 2), bg: .Raised, line: .Outline, radius: .Sm, text: .Small, cut: true } }
         kit.Look { name: "note", is: NOTE }
         kit.Look { name: "note-mine", is: NOTE }

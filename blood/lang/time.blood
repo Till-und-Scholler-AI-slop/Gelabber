@@ -32,6 +32,9 @@ const MONTHS_EN: [str; 12] = ["January", "February", "March", "April", "May", "J
 const DAYS_DE: [str; 7] = ["Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag"]
 const DAYS_EN: [str; 7] = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
 
+/// For the name of a file, on every system: `2026-12-24 14.05`.
+pub fn Moment.stamp(m: Moment) -> str { "${m.year}-${two(m.month)}-${two(m.day)} ${two(m.hour)}.${two(m.minute)}" }
+
 pub fn Moment.clock(m: Moment) -> str { "${two(m.hour)}:${two(m.minute)}" }
 
 /// The day as the line between two days of a conversation says it.

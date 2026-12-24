@@ -171,6 +171,22 @@ test "MSG-072 OPS-153 a large picture gets versions of 400 and 800 as it is show
     assert back.w == 400 && back.h == 80 && back.pixels[3] == 0 && back.pixels[back.pixels.len() - 1] == 255
 }
 
+test "MSG-064 a picture is turned first and cut then, keeps its type, and what is clear stays clear" {
+    // Red on the left, blue on the right; after a turn to the right the red half is on top.
+    let png = image.png_encode(halves(40, 20))?
+    let top = crop(png, model.File.Cut { turns: 1, x: 5, y: 0, w: 10, h: 20 })?
+    assert top.look.mime == "image/png" && top.look.width == 10 && top.look.height == 20
+    let p = image.decode(top.bytes, image.Caps.default())?
+    assert p.pixels[0] == 250 && p.pixels[p.pixels.len() - 2] == 0
+    let blue = image.decode(crop(png, model.File.Cut { turns: 3, x: 0, y: 0, w: 20, h: 20 })?.bytes, image.Caps.default())?
+    assert blue.pixels[0] == 0 && blue.pixels[2] == 250
+    assert crop(image.jpeg_encode(halves(40, 20), 90)?, model.File.Cut { w: 20, h: 20 })?.look.mime == "image/jpeg"
+    let clear = halves(40, 20)
+    clear.pixels[3] = 0
+    assert crop(image.webp_encode(clear)?, model.File.Cut { w: 10, h: 10 })?.look.mime == "image/webp"
+    assert (try crop(png, model.File.Cut { turns: 1, x: 0, y: 0, w: 40, h: 20 })) is .Err(_)
+}
+
 test "a smaller version keeps the profile that says what its colours mean" {
     let b = image.jpeg_encode(halves(500, 100), 90)?
     let profile: Vec<u8> = b"\xff\xe2\x00\x13ICC_PROFILE\x00\x01\x01abc"

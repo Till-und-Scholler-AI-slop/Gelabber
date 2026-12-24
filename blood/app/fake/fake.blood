@@ -95,6 +95,8 @@ pub struct Fake {
     priv erased: Vec<model.Drawing> = []
     board_full: bool = false
     priv called: Option<model.Message.Calls> = .None
+    /// What lies at an address: files that somebody reads.
+    bodies: Map<str, str> = Map.new()
     /// The devices of the machine.
     plugged: app.base.CallDevices = app.base.CallDevices {}
     /// Who put which emoji under which message, in the order in which they did.
@@ -120,6 +122,8 @@ pub struct Fake {
     hold_uploads: bool = false
     /// Every command that changes something is refused with this.
     refuse: Option<model.Refusal> = .None
+    /// What another app shared, as the browser hands it over.
+    shared: Option<str> = .None
     /// Only new texts are refused, with this.
     refuse_texts: Option<model.Refusal> = .None
     /// Pages of messages do not come.
@@ -389,6 +393,18 @@ fn Fake.perform(mut f: Fake, x: app.base.Fx) {
             let text = f.texts.remove(file)
             f.out.push(.Http { tag: tag.clone(), status: if text.is_some() { 200 } else { 0 }, body: text ?? "" })
         }
+        .Shrink { tag, file, .. } => {
+            f.done.push(x.clone())
+            f.out.push(.Http { tag: tag.clone(), status: 200, body: std.json.encode(app.base.Picked { file: file.clone(), name: "zwei.jpg", size: 400_000, mime: "image/jpeg" }) })
+        }
+        .TakeShare { tag, .. } => {
+            f.done.push(x.clone())
+            f.out.push(.Http { tag: tag.clone(), status: if f.shared.is_some() { 200 } else { 404 }, body: f.shared.clone() ?? "" })
+        }
+        .DropShare { .. } => {
+            f.done.push(x.clone())
+            f.shared = .None
+        }
         .Dropper { tag } => f.out.push(.Http { tag: tag.clone(), status: 200, body: f.under.clone() })
         .After { tag, ms } => {
             f.timers.retain { t => t.tag != tag }
@@ -423,6 +439,7 @@ fn no(status: i64, r: model.Refusal) -> (i64, str) { (status, std.json.encode(r)
 
 fn Fake.http(mut f: Fake, path: str, body: str) -> (i64, str) {
     if !f.up { return (0, "") }
+    if f.bodies.lookup(path) is .Some(x) { return (200, x) }
     if path.starts_with("/api/") && std.mem.replace(mut f.breaks, .None) is .Some(reference) { return (500, std.json.encode(model.Failure { reference })) }
     if path == "/emoji.txt" { return (200, mark.EMOJI_DATA.clone()) }
     if path.starts_with("/api/files?name=") {

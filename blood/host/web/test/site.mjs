@@ -12,7 +12,7 @@ const OUT = new URL('../../../.out/', import.meta.url)
 const HERE = new URL('./', import.meta.url)
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.wasm': 'application/wasm', '.woff2': 'font/woff2', '.svg': 'image/svg+xml' }
 // What the server sends too: nothing inline, nothing from elsewhere.
-const CSP = "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' blob: data:; media-src 'self' blob: data:; font-src 'self'; connect-src 'self' wss://gelabber.test; base-uri 'none'; form-action 'self'"
+const CSP = "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' blob: data:; media-src 'self' blob: data:; font-src 'self'; connect-src 'self' wss://gelabber.test; manifest-src 'self'; base-uri 'none'; form-action 'self'"
 
 export const launch = name => engines[name].launch({ headless: true, args: name === 'chromium' ? ['--mute-audio'] : [] })
 
@@ -23,18 +23,24 @@ export async function open(browser, { width = 1280, height = 800, dark = true, t
   page.problems = []
   // No test opens a microphone or a loudspeaker.
   await page.addInitScript(() => { globalThis.gelabberSynthetic = { voice: 440, hears: [440] } })
+  // Even a silent file opens the loudspeaker of a Mac. In the container there is none.
+  if (process.platform === 'darwin') await page.addInitScript(() => { HTMLMediaElement.prototype.play = async function () { this.dispatchEvent(new Event('play')) } })
   page.on('pageerror', e => page.problems.push(String(e)))
   // WebKit reports the hint that keeps the composer above the keyboard in the other two as an error.
+  // Without a screen it has no pictures for its own buttons of a film.
   const unknownHint = 'Viewport argument key "interactive-widget" not recognized and ignored.'
-  page.on('console', m => { if (m.type() === 'error' && m.text() !== unknownHint) page.problems.push(m.text()) })
+  page.on('console', m => { if (m.type() === 'error' && m.text() !== unknownHint && !m.text().startsWith('Button failed to load')) page.problems.push(m.text()) })
   page.setDefaultTimeout(8000)
   await page.route('**/*', async route => {
     const { pathname } = new URL(route.request().url())
+    // What the scenes play, without a sound in it.
+    const plays = pathname === '/api/files/9131' ? 'film' : /^\/api\/files\/913\d/.test(pathname) ? 'voice' : ''
+    if (plays) return route.fulfill({ contentType: plays === 'film' ? 'video/webm' : 'audio/webm', body: await readFile(new URL(`${plays}.webm`, HERE)) })
     if (/^\/api\/(files|gifs)\//.test(pathname)) return route.fulfill({ contentType: 'image/svg+xml', body: await readFile(new URL('see.svg', HERE)) })
     const file = !extname(pathname) ? 'web/index.html' : pathname === '/demo.html' || pathname === '/demo.js' ? null : pathname === '/demo.wasm' ? 'demo.wasm' : `web${pathname}`
     try {
       const body = await readFile(file ? new URL(file, OUT) : new URL(`.${pathname}`, HERE))
-      await route.fulfill({ body, headers: { 'content-type': TYPES[extname(pathname)] ?? 'text/html', 'content-security-policy': CSP } })
+      await route.fulfill({ body, headers: { 'content-type': TYPES[extname(pathname)] ?? 'text/html', 'content-security-policy': CSP, 'cache-control': 'no-store' } })
     } catch { await route.fulfill({ status: 404, body: '' }) }
   })
   return page
@@ -74,8 +80,24 @@ export async function serve(page) {
   return () => { x.fake_cut(fake); socket.close(); socket = null }
 }
 
+/** Leaves in the browser what another app shared, as the service worker does it. */
+async function share(page) {
+  await page.goto(`${ORIGIN}/base.css`)
+  await page.evaluate(() => new Promise((ok, no) => {
+    const open = indexedDB.open('gelabber-share', 1), file = (name, type, size) => ({ name, type, bytes: new ArrayBuffer(size) })
+    open.onupgradeneeded = () => open.result.createObjectStore('shares')
+    open.onerror = () => no(open.error)
+    open.onsuccess = () => {
+      const all = open.result.transaction('shares', 'readwrite')
+      all.oncomplete = () => { open.result.close(); ok() }
+      all.objectStore('shares').put({ at: Date.now(), text: 'Hier ist die Stelle am Wasser:', url: 'https://karte.example/see', files: [file('steg.jpg', 'image/jpeg', 2_410_000), file('Anfahrt mit allen Umwegen über die Dörfer am Wasser.mp4', 'video/mp4', 9_100_000)] }, 'waiting')
+    }
+  }))
+}
+
 /** Opens a scene of `app/play/scenes.blood` and does its steps with the real mouse and keyboard. */
 export async function scene(page, name, coarse = false) {
+  if (name === 'share') await share(page)
   await page.goto(`${ORIGIN}/demo.html?scene=${name}${coarse ? '&coarse' : ''}`)
   await page.waitForFunction(() => window.demo)
   for (const step of await page.evaluate(() => window.demo.steps)) {

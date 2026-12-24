@@ -1,6 +1,7 @@
 namespace app.gifs
 
-const COLUMN: i64 = 190
+/// How wide a GIF stands in the picker. On a phone two of them share the width of the screen.
+fn column(c: app.base.Core) -> i64 { if c.shape is .Phone { std.num.clamp((c.width - 32) / 2, 120, 340) } else { 190 } }
 /// Favourites before "all": two rows, so that the topics stay in reach.
 const FIRST: u64 = 6
 
@@ -59,7 +60,7 @@ fn grid(s: State, c: app.base.Core, all: Vec<model.Gif>, mut b: view.Build<Msg>)
     let place: Vec<u64> = []
     for g in all {
         let at: u64 = if high[0] <= high[1] { 0 } else { 1 }
-        high[at] += height(g) + 8
+        high[at] += height(c, g) + 8
         place.push(at)
     }
     b.el(.Row, "gifs-grid") { mut b =>
@@ -67,10 +68,10 @@ fn grid(s: State, c: app.base.Core, all: Vec<model.Gif>, mut b: view.Build<Msg>)
     }
 }
 
-fn height(g: model.Gif) -> i64 { std.num.clamp(COLUMN * std.num.max(g.height, 1) / std.num.max(g.width, 1), 40, 400) }
+fn height(c: app.base.Core, g: model.Gif) -> i64 { std.num.clamp(column(c) * std.num.max(g.height, 1) / std.num.max(g.width, 1), 40, 400) }
 
 fn tile(s: State, c: app.base.Core, g: model.Gif, mut b: view.Build<Msg>) {
-    let (w, h) = (COLUMN.to_u32(), height(g).to_u32())
+    let (w, h) = (column(c).to_u32(), height(c, g).to_u32())
     let title = if g.title.is_empty() { "GIF" } else { g.title.clone() }
     b.enter(view.Node { kind: .Col, look: "gifs-seat", key: view.key_of(g.slug), w, h })
     let on = b.on(.Press, Msg.Pick { slug: g.slug.clone() })

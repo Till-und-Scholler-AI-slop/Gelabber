@@ -4,8 +4,10 @@ namespace app.files
 /// Dialogs of this subject.
 pub fn draw_layers(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
     if s.edit is .Some(e) { draw_edit(e, c, mut b) }
+    if s.cut is .Some(k) { draw_cut(c, k, mut b) }
     b.part({ move x => Msg.Gifs(move x) }) { mut b => app.gifs.draw_layers(s.gifs, c, mut b) }
     if s.viewer is .Some(v) { viewer(s, c, v, mut b) }
+    if s.reader is .Some(r) { reader(s, c, r, mut b) }
 }
 
 fn tool(mut b: view.Build<Msg>, label: str, icon: str, off: bool, keys: str, move msg: Msg) {
@@ -61,7 +63,27 @@ fn large(c: app.base.Core, v: Viewer, f: model.File, many: bool, mut b: view.Bui
     b.leave()
 }
 
-/// What can be done with the picture. The own program has no way yet to give a picture to another one.
+/// What can be done with a picture, wherever it stands. The own program has no way yet to give a picture to another one.
+fn picture_rows(c: app.base.Core, f: model.File, author: Option<model.Id<model.User>>, mut b: view.Build<Msg>) {
+    if c.browser { kit.menu_item(mut b, "copy", c.t(lang.files.COPY_PICTURE), false, Msg.CopyPicture(f.clone())) }
+    kit.menu_item(mut b, "link", c.t(lang.files.COPY_LINK), false, Msg.CopyLink(f.clone()))
+    if c.browser && c.coarse { kit.menu_item(mut b, "send", c.t(lang.files.SHARE), false, Msg.Share(f.clone())) }
+    if author == .Some(c.me) { kit.menu_item(mut b, "edit", c.t(lang.files.WORDS), false, Msg.EditSent(f.clone())) }
+}
+
+/// The menu on a picture in a message.
+fn picture_menu(c: app.base.Core, f: model.File, m: model.Message, at: u64, key: u64, mut b: view.Build<Msg>) {
+    b.layer(key, view.Node { kind: .Menu, look: "menu", label: c.t(lang.files.MORE) }) { mut b =>
+        kit.menu_item(mut b, "expand", c.t(lang.files.READ), false, Msg.Look { message: m.id, at })
+        b.enter(view.Node { kind: .Link, look: "menu-item", href: address(f, 9), label: c.t(lang.files.SAVE_AS) })
+        kit.icon(mut b, "download", 16)
+        b.words(.Para, "grow", c.t(lang.files.SAVE_AS))
+        b.leave()
+        picture_rows(c, f, .Some(m.author), mut b)
+    }
+}
+
+/// The tools beside the picture in the large view.
 fn actions(c: app.base.Core, v: Viewer, f: model.File, mut b: view.Build<Msg>) {
     let key: u64 = 0xF11E5
     b.enter(view.Node { kind: .Link, look: "files-tool", href: address(f, 9), label: c.t(lang.files.SAVE_AS), more: kit.extras("", "", "") })
@@ -72,11 +94,8 @@ fn actions(c: app.base.Core, v: Viewer, f: model.File, mut b: view.Build<Msg>) {
     kit.icon(mut b, "more", 20)
     b.leave()
     b.layer(key, view.Node { kind: .Menu, look: "menu", label: c.t(lang.files.MORE) }) { mut b =>
-        if c.browser { kit.menu_item(mut b, "copy", c.t(lang.files.COPY_PICTURE), false, Msg.CopyPicture) }
-        kit.menu_item(mut b, "link", c.t(lang.files.COPY_LINK), false, Msg.CopyLink)
-        if c.browser && c.coarse { kit.menu_item(mut b, "send", c.t(lang.files.SHARE), false, Msg.Share) }
+        picture_rows(c, f, if v.all[v.at].by is .Some(by) { .Some(by.author) } else { .None }, mut b)
         if v.all[v.at].by is .Some(by) { kit.menu_item(mut b, "next", c.t(lang.messages.TO_MESSAGE), false, Msg.Seek(by.message)) }
-        if v.all[v.at].by is .Some(by) && by.author == c.me { kit.menu_item(mut b, "edit", c.t(lang.files.WORDS), false, Msg.EditSent(f.clone())) }
     }
 }
 
@@ -84,6 +103,7 @@ fn actions(c: app.base.Core, v: Viewer, f: model.File, mut b: view.Build<Msg>) {
 pub fn shortcuts(s: State, c: app.base.Core) -> Vec<app.base.Short<Msg>> {
     let out: Vec<app.base.Short<Msg>> = []
     for x in app.gifs.shortcuts(c) { out.push(app.base.Short<Msg> { key: x.key.clone(), what: x.what.clone(), msg: .Gifs(x.msg.clone()) }) }
+    if s.viewer is .None && c.room.is_some() && !c.place.is_settings() { out.push(app.base.Short<Msg> { key: app.base.Key { alt: true, ..c.combo("a", false) }, what: c.t(lang.messages.ATTACH), msg: .Choose }) }
     if s.viewer is .None || s.edit is .Some(_) { return out }
     for (key, what, msg) in [("ArrowLeft", lang.files.BEFORE, Msg.Step(-1)), ("ArrowRight", lang.files.AFTER, Msg.Step(1)), ("+", lang.files.LARGER, Msg.Zoom(1)), ("-", lang.files.SMALLER, Msg.Zoom(-1)), ("0", lang.files.WHOLE, Msg.Zoom(-9))] {
         out.push(app.base.Short<Msg> { key: app.base.Key { key: key.clone() }, what: c.t(what), msg: msg.clone(), anywhere: true })

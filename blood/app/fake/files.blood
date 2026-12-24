@@ -9,6 +9,13 @@ fn Fake.file_act(mut f: Fake, c: model.File.Command) -> model.File.Reply fails {
         }
         .Describe { id, alt } => .File(f.keep_file(model.File { alt: model.File.clean_alt(alt)?, ..f.file(id)? }))
         .Cover { id, spoiler } => .File(f.keep_file(model.File { spoiler, ..f.file(id)? }))
+        .Cut { id, how } => {
+            let old = f.file(id)?
+            if !old.can_cut() || !how.fits(old) { fail .Bad { field: .Files, why: .Wrong } }
+            let new = model.File { id: model.Id<model.File> { n: f.id() }, width: how.w, height: how.h, size: old.size / 2, ..old.clone() }
+            f.files.push(new.clone())
+            .File(new)
+        }
         .Shared { room, kind, before } => f.shared(room, kind, before ?? std.i64.MAX)
         .Links { room, before } => f.links(room, before ?? std.i64.MAX)
         .Allowance => .Allowance(model.File.Allowance { file_most: 26_214_400, message_most: 104_857_600, used: 212_000_000, most: .Some(1_073_741_824), until_ms: (f.now_ms / 86_400_000 + 1) * 86_400_000 })

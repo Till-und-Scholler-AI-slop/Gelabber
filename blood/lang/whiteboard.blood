@@ -15,7 +15,7 @@ pub const UNDO: lang.Text = lang.Text { de: "Rückgängig", en: "Undo" }
 
 pub const COLOUR: lang.Text = lang.Text { de: "Farbe", en: "Colour" }
 pub const TEXT: lang.Text = lang.Text { de: "Textfarbe", en: "Text colour" }
-pub const ACCENT: lang.Text = lang.Text { de: "Akzentfarbe", en: "Accent colour" }
+pub const PINK: lang.Text = lang.Text { de: "Rosa", en: "Pink" }
 pub const RED: lang.Text = lang.Text { de: "Rot", en: "Red" }
 pub const AMBER: lang.Text = lang.Text { de: "Orange", en: "Orange" }
 pub const GREEN: lang.Text = lang.Text { de: "Grün", en: "Green" }

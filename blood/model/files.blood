@@ -35,6 +35,8 @@ pub struct File {
     voice: Option<Voice> = .None
     /// The name under which the search service knows it, for a GIF that came from there.
     gif: str = ""
+    /// The first lines of a short text file, so that a message can show them at once.
+    head: str = ""
 }
 
 /// What makes a sound file a voice message.
@@ -52,6 +54,8 @@ pub enum File.Command {
     /// Before it is sent or later; the message does not count as edited.
     Describe { id: Id<File>, alt: str }
     Cover { id: Id<File>, spoiler: bool }
+    /// Makes another file out of a picture that is not sent yet. The first one stays, for another try.
+    Cut { id: Id<File>, how: File.Cut }
     /// The newest first. `before` is the `at` of the last one that is known.
     Shared { room: Id<Room>, kind: File.Kind, before: Option<i64> }
     /// Links in the messages of a conversation, in the same order.
