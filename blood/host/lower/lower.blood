@@ -1,0 +1,335 @@
+/// Other programs go down while somebody in the call speaks, and come back exactly as they were.
+///
+/// A volume only takes values on a ladder: the original, lowered by whole decibels. That is how a volume found in the
+/// system is told apart: on the ladder it is ours, anywhere else the person moved it meanwhile, and theirs stays. So the
+/// originals are written to a file once, before the first change, and whoever reads that file later, after a crash or when
+/// a program was closed while it was lowered (Windows and WirePlumber keep the last volume of a program and give it back),
+/// can undo the lowering.
+namespace host.lower
+
+/// The most a volume goes down, in dB.
+pub const MOST: u32 = 18
+/// Down by `DOWN` dB every `DOWN_EVERY`, up by one every `UP_EVERY`. Times are in microseconds.
+const DOWN: u32 = 3
+const DOWN_EVERY: i64 = 10_000
+const UP_EVERY: i64 = 50_000
+/// Nobody has to speak this long before the volumes come back.
+const PAUSE: i64 = 500_000
+/// How often the programs are listed while they are lowered, and while only one that was closed lowered is waited for.
+const LOOK_EVERY: i64 = 500_000
+const WAIT_FOR_CLOSED: i64 = 5_000_000
+/// The volumes of PipeWire arrive some time after they were set: how often to look, and when to set one again.
+const CONFIRM_EVERY: i64 = 20_000
+const SET_AGAIN: i64 = 1_000_000
+/// The end of the program waits this long for the volumes.
+const CLOSE_WAIT: i64 = 500_000
+
+/// What the call wants of the other programs.
+@derive(Eq, Show)
+pub struct Wanted {
+    /// How far down they go, in dB; 0 brings them back after a pause.
+    pub db: u32 = 0
+    /// Without a pause and a fade: the call ended, or nothing may be lowered.
+    pub at_once: bool = false
+    /// The program whose sound goes into the own Live, by `media.host.Program.app`: it keeps its volume.
+    pub spared: str = ""
+}
+
+/// Every volume as it was.
+fn nothing() -> Wanted { Wanted { at_once: true } }
+
+/// An original volume, as the file has it.
+@derive(Eq, Show, std.Json)
+struct Original {
+    /// Of `Program.kept` only a print: it may be a path or the title of what plays.
+    kept: u64
+    volumes: Vec<f32>
+}
+
+/// FNV-1a, the same in every version of the program, as the file outlives it.
+@overflow(wrap)
+fn print_of(text: str) -> u64 {
+    let hash: u64 = 0xcbf2_9ce4_8422_2325
+    for b in std.bytes.of_str(text) { hash = (hash ^ b.to_u64()) * 0x0100_0000_01b3 }
+    hash
+}
+
+fn gain(db: u32) -> f32 { std.f64.pow(10.0, -db.to_f64() / 20.0).to_f32() }
+
+/// This original `db` down, for a sound of so many channels. A program may come back with other channels; that has an
+/// answer only where all of them were equally loud.
+fn Original.lowered(o: Original, db: u32, channels: u64) -> Option<Vec<f32>> {
+    let by: f32 = if db == 0 { 1.0 } else { gain(db) }
+    if channels == o.volumes.len() { return .Some([v * by for v in o.volumes]) }
+    if o.volumes.is_empty() || o.volumes.any({ v => v != o.volumes[0] }) { return .None }
+    .Some(Vec.filled(channels, o.volumes[0] * by))
+}
+
+/// Whether `volumes` are this original `db` down. The system may keep them as text with six decimals.
+fn Original.is_at(o: Original, db: u32, volumes: Vec<f32>) -> bool {
+    let .Some(want) = o.lowered(db, volumes.len()) else { return false }
+    for i in 0..want.len() { if std.f32.abs(want[i] - volumes[i]) > want[i] * 0.0005 + 0.000002 { return false } }
+    true
+}
+
+/// A sound that is changed, or about to be.
+struct Held {
+    program: media.host.Program
+    original: Original
+    /// The step that was read back last, and those set since that may still arrive, in their order.
+    confirmed: u32
+    on_the_way: Vec<u32> = []
+    set_at: i64
+}
+
+fn Held.is_original(h: Held) -> bool { h.confirmed == 0 && h.on_the_way.is_empty() }
+
+/// The step that was set last.
+fn Held.at(h: Held) -> u32 { if h.on_the_way.is_empty() { h.confirmed } else { h.on_the_way[h.on_the_way.len() - 1] } }
+
+/// Takes in what the system says the volume is; false when that is neither the last step read nor one on its way: the
+/// person moved it.
+fn Held.is_ours(mut h: Held, now: i64, volumes: Vec<f32>) -> bool {
+    if h.original.is_at(h.confirmed, volumes) {
+        // After a fade that turned round, this may be the step from before it or the same one set again. Time tells.
+        if h.at() == h.confirmed && now - h.set_at >= SET_AGAIN { h.on_the_way.clear() }
+        return true
+    }
+    for i in 0..h.on_the_way.len() {
+        if !h.original.is_at(h.on_the_way[i], volumes) { continue }
+        h.confirmed = h.on_the_way[i]
+        h.on_the_way = h.on_the_way.slice(i + 1, h.on_the_way.len())
+        return true
+    }
+    false
+}
+
+/// What is lowered, how far, and what is still to be undone.
+pub struct Lowering {
+    file: str
+    /// What the file holds.
+    saved: Vec<Original>
+    held: Vec<Held> = []
+    /// Originals of programs that were closed while lowered, or of the last run.
+    owed: Vec<Original>
+    /// Sounds that the person moved while they were lowered: not touched again before everything is back.
+    left_alone: Vec<u32> = []
+    /// Where the fade is, in dB down, and since when.
+    level: u32 = 0
+    moved_at: i64
+    /// The last strength that was asked for, and when nobody spoke any more.
+    strength: u32 = 0
+    quiet_since: Option<i64> = .None
+    looked_at: Option<i64> = .None
+    /// The sounds of the last look, `.None` before the first one.
+    seen: Option<Vec<u32>> = .None
+}
+
+/// Starts with what the last run left in `file`: after a crash its programs are still lowered.
+pub fn Lowering.new(file: str, now: i64) -> Lowering needs { std.sys.Fs } {
+    let saved = read(file)
+    Lowering { file: file.clone(), owed: saved.clone(), saved, moved_at: now }
+}
+
+/// Goes on towards `w`. Answers how long to wait, or `.None` once there is nothing to do until something else is wanted.
+pub fn Lowering.step(mut l: Lowering, now: i64, w: Wanted) -> Option<i64> needs { media.host.Programs, std.sys.Fs } {
+    let target = l.target(now, w)
+    if l.is_done(target) { return .None }
+    l.read_back(now)
+    let every = if target == 0 && l.level == 0 { WAIT_FOR_CLOSED } else { LOOK_EVERY }
+    // The first word: who plays now, not at the last look.
+    let begins = target > 0 && l.level == 0 && l.held.is_empty()
+    if begins || !(l.looked_at is .Some(at) && now - at < every) {
+        l.looked_at = .Some(now)
+        l.look(now, w, target)
+    }
+    l.fade(now, target, w.at_once)
+    // Nothing changes before its original is in the file.
+    if !l.save() { l.held.retain { h => !h.is_original() } }
+    l.apply(now, w)
+    l.read_back(now)
+    let lowers = l.level > 0
+    l.held.retain { h => !h.is_original() || lowers && !spares(w, h.program) }
+    let _ = l.save()
+    if l.is_back() { l.left_alone.clear() }
+    if l.is_done(target) {
+        l.looked_at = .None
+        media.host.Programs.rest()
+        return .None
+    }
+    .Some(l.next(now, target))
+}
+
+fn spares(w: Wanted, p: media.host.Program) -> bool { !w.spared.is_empty() && w.spared == p.app }
+
+/// Whether every volume that can be set is back.
+pub fn Lowering.is_back(l: Lowering) -> bool { l.held.is_empty() && l.level == 0 }
+
+fn Lowering.is_done(l: Lowering, target: u32) -> bool { target == 0 && l.is_back() && l.owed.is_empty() }
+
+/// How far down now: as asked for while somebody speaks, and still for `PAUSE` after.
+fn Lowering.target(mut l: Lowering, now: i64, w: Wanted) -> u32 {
+    if w.db > 0 {
+        l.strength = std.num.min(w.db, MOST)
+        l.quiet_since = .None
+        return l.strength
+    }
+    let since = l.quiet_since ?? now
+    l.quiet_since = .Some(since)
+    if w.at_once || now - since >= PAUSE { l.strength = 0 }
+    l.strength
+}
+
+/// Reads where the held volumes are, and lets go of those the person moved.
+fn Lowering.read_back(mut l: Lowering, now: i64) needs { media.host.Programs } {
+    let kept: Vec<Held> = []
+    std.mem.take(mut l.held).drain_with { move h =>
+        // One that is gone is found out by the next look.
+        let ours = if (try media.host.Programs.volumes(h.program.id)) is .Ok(v) { h.is_ours(now, v) } else { true }
+        if ours { kept.push(move h) } else { l.left_alone.push(h.program.id) }
+    }
+    l.held = move kept
+}
+
+/// Lists the programs: which are gone, which came back lowered, which are new.
+fn Lowering.look(mut l: Lowering, now: i64, w: Wanted, target: u32) needs { media.host.Programs } {
+    let .Ok(all) = (try media.host.Programs.list()) else {
+        l.seen = .None
+        return
+    }
+    let ids = [p.id for p in all]
+    let seen = std.mem.replace(mut l.seen, .Some(ids.clone()))
+    l.left_alone.retain { id => ids.contains(id) }
+    let there: Vec<Held> = []
+    std.mem.take(mut l.held).drain_with { move h =>
+        if ids.contains(h.program.id) {
+            there.push(move h)
+            return
+        }
+        if h.is_original() { return }
+        let _ = try media.host.Programs.set(h.program.id, h.original.volumes)
+        if !l.owed.contains(h.original) { l.owed.push(h.original.clone()) }
+    }
+    l.held = move there
+    // A sound starts at the volume that the system kept: those that a volume we owe explains, and those that it does not.
+    // One that played before says nothing about what is kept.
+    let known: Vec<u64> = []
+    let strange: Vec<u64> = []
+    for p in all {
+        if l.left_alone.contains(p.id) || l.held.any({ h => h.program.id == p.id }) { continue }
+        let kept = print_of(p.kept)
+        let played = seen is .Some(old) && old.contains(p.id)
+        let started = seen.is_some() && !played
+        let origin: Option<(Original, u32)> = if played { .None } else { l.origin(kept, p.volumes) }
+        if started { if origin.is_some() { known.push(kept) } else { strange.push(kept) } }
+        let (original, at) = origin ?? (Original { kept, volumes: p.volumes.clone() }, 0)
+        if at > 0 || started { l.owed.retain { o => o != original } }
+        let audible = p.volumes.any { v => v > 0.0 }
+        if at > 0 || target > 0 && audible && !spares(w, p) { l.held.push(Held { program: p.clone(), original, confirmed: at, set_at: now }) }
+    }
+    // The system keeps another volume by now, that of the person or of another sound it keeps under the same name.
+    l.owed.retain { o => known.contains(o.kept) || !strange.contains(o.kept) }
+}
+
+/// The original that the volume of a new sound comes from, and how far down it is: the last volume that was kept under its
+/// name, which we had lowered.
+fn Lowering.origin(l: Lowering, kept: u64, volumes: Vec<f32>) -> Option<(Original, u32)> {
+    let from = [o.clone() for o in l.owed if o.kept == kept]
+    for h in l.held { if h.original.kept == kept { from.push(h.original.clone()) } }
+    for i in 1..=MOST + 1 {
+        let db = i % (MOST + 1)
+        for o in from { if o.is_at(db, volumes) { return .Some((o.clone(), db)) } }
+    }
+    .None
+}
+
+fn Lowering.fade(mut l: Lowering, now: i64, target: u32, at_once: bool) {
+    let passed = now - l.moved_at
+    if at_once && target == 0 { l.level = 0 } else if target > l.level && (l.level == 0 || passed >= DOWN_EVERY) { l.level = std.num.min(l.level + DOWN, target) } else if target < l.level && passed >= UP_EVERY { l.level -= 1 } else { return }
+    l.moved_at = now
+}
+
+/// Sets every held volume to where it belongs.
+fn Lowering.apply(mut l: Lowering, now: i64, w: Wanted) needs { media.host.Programs } {
+    for i in 0..l.held.len() {
+        let db = if spares(w, l.held[i].program) { 0 } else { l.level }
+        let late = !l.held[i].on_the_way.is_empty() && now - l.held[i].set_at >= SET_AGAIN
+        if l.held[i].at() == db && !late { continue }
+        let .Some(volumes) = l.held[i].original.lowered(db, l.held[i].program.volumes.len()) else { continue }
+        if (try media.host.Programs.set(l.held[i].program.id, volumes)) is .Err(_) {
+            // Gone, or changed under this: look who is there.
+            l.looked_at = .None
+            continue
+        }
+        if late { l.held[i].on_the_way.clear() }
+        l.held[i].on_the_way.push(db)
+        l.held[i].set_at = now
+    }
+}
+
+/// Writes what is to be undone, if it changed; whether the file has it.
+fn Lowering.save(mut l: Lowering) -> bool needs { std.sys.Fs } {
+    let all = l.owed.clone()
+    for h in l.held { if !all.contains(h.original) { all.push(h.original.clone()) } }
+    if all == l.saved { return true }
+    if !write(l.file, all) { return false }
+    l.saved = all
+    true
+}
+
+/// How long until the next step.
+fn Lowering.next(l: Lowering, now: i64, target: u32) -> i64 {
+    let next = LOOK_EVERY
+    if target > l.level { next = DOWN_EVERY } else if target < l.level { next = UP_EVERY } else if l.held.is_empty() && target == 0 { next = WAIT_FOR_CLOSED }
+    if l.held.any({ h => !h.on_the_way.is_empty() }) { next = std.num.min(next, CONFIRM_EVERY) }
+    if target > 0 && l.quiet_since is .Some(since) { next = std.num.min(next, std.num.max(0, since + PAUSE - now)) }
+    next
+}
+
+/// The originals that the last run left; none where there is no file, or nothing of ours in it.
+fn read(file: str) -> Vec<Original> needs { std.sys.Fs } {
+    let .Ok(bytes) = (try std.sys.Fs.read(file)) else { return [] }
+    let .Ok(all) = (try std.json.decode<Vec<Original>>(std.text.from_utf8_lossy(bytes.view_of()))) else {
+        let _ = try std.sys.Fs.remove(file)
+        return []
+    }
+    [o.clone() for o in all if !o.volumes.is_empty() && !o.volumes.any({ v => !(v >= 0.0 && v <= 1000.0) })]
+}
+
+/// Writes whole or not at all; nothing to undo is no file.
+fn write(file: str, all: Vec<Original>) -> bool needs { std.sys.Fs } {
+    if all.is_empty() { return (try std.sys.Fs.remove(file)).is_ok() || (try std.sys.Fs.exists(file)) is .Ok(false) }
+    (try std.sys.Fs.write_atomic(file, std.bytes.of_str(std.json.encode(all)))).is_ok()
+}
+
+/// Looks after the volumes until `wishes` closes, and then gives them back before it ends. It also undoes what a crashed
+/// run left lowered.
+pub fn keep(file: str, wishes: std.sync.Channel<Wanted>) needs { media.host.Programs, std.sys.Clock, std.sys.Fs } {
+    let l = Lowering.new(file, now_us())
+    let w = nothing()
+    let ends: Option<i64> = .None
+    while true {
+        let now = now_us()
+        let wait = l.step(now, w)
+        if ends is .Some(at) {
+            if l.is_back() || now >= at { return }
+            std.sys.Clock.sleep(std.time.nanos(((wait ?? 0) * 1_000).to_u64()))
+            continue
+        }
+        let got = if wait is .Some(us) { wishes.recv_timeout((us * 1_000).to_u64()) } else { waited(wishes) }
+        match got {
+            .Ok(next) => w = next.clone()
+            .Err(.Timeout) => {}
+            .Err(.Closed) => {
+                w = nothing()
+                ends = .Some(now + CLOSE_WAIT)
+            }
+        }
+    }
+}
+
+fn waited(wishes: std.sync.Channel<Wanted>) -> std.Result<Wanted, std.sync.RecvTimeoutError> {
+    match (try wishes.recv()) { .Ok(w) => .Ok(w.clone()), .Err(_) => .Err(.Closed) }
+}
+
+fn now_us() -> i64 needs { std.sys.Clock } { (std.sys.Clock.now() / 1_000).to_i64() }

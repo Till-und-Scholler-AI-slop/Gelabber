@@ -29,8 +29,8 @@ fn Studio.turn(mut s: Studio, now: i64 = NOW) needs { media.host.Devices, Wall, 
         match w {
             .Model(_) | .Person => {}
             .Camera { n, want } => s.found(.Camera { n, got: try open_camera(want), cameras: cameras() }, now)
-            .Screens { n } => s.found(.Screens { n, got: try screens() }, now)
-            .Screen { n, want, from } => s.found(.Screen { n, got: try open_screen(want, from) }, now)
+            .Screens { n } => s.found(asked(n), now)
+            .Screen { n, want, from, known, hears } => s.found(.Screen { n, got: try open_screen(want, from, known, hears) }, now)
         }
     }
     s.tick(now)
@@ -184,4 +184,92 @@ test "a source that was closed before it opened is thrown away, and in the end n
         let _ = on_wall()
         assert media.host.World.left_open() == 0
     }
+}
+
+/// How large the capture of the Live was asked to be, and whose sound goes with it.
+fn Studio.sends(s: Studio) -> Option<(u32, u32, str)> needs { media.host.Devices, media.host.World } {
+    let .Some(x) = s.live.open else { return .None }
+    .Some((x.width, x.height, media.host.World.hears(x.id)))
+}
+
+test "VOX-092 a Live ends by itself when its window closes, and says why" {
+    provide { media.host.Fake, Pins, Naked, std.sys.Clock.Fixed } {
+        let s = Studio {}
+        s.order(live(2, true))
+        s.turn()
+        assert s.live.open.is_some()
+        media.host.World.end_captures()
+        // The client of the call has the capture, and says this of it.
+        s.live.gone(.NoDevice, mut s.out)
+        assert s.last() == .Live { shows: .None, why: .Some(.Gone) } && s.live.open is .None
+    }
+}
+
+test "VOX-108 where the system has a dialog of its own for the screen, that one asks, and what was chosen there goes live" {
+    provide { media.host.Fake, Pins, Naked, std.sys.Clock.Fixed } {
+        let s = Studio {}
+        media.host.World.dialog(.Some(2))
+        s.order(.Live { want: .Some(app.base.CallLive { lines: .Some(720), sound: true }), pick: true })
+        s.turn()
+        s.turn()
+        assert s.last() == .Live { shows: .Some(app.base.CallShot { width: 1280, height: 720, rate: 30, sound: .On }), why: .None }
+        // Another quality needs no second question.
+        s.order(.Live { want: .Some(app.base.CallLive { lines: .Some(360), sound: true }), pick: false })
+        s.turn()
+        assert s.last() is .Live { shows: .Some(x), why: .None } && x.height == 360
+        // Closing the dialog leaves the Live as it is.
+        media.host.World.dialog(.None)
+        s.order(.Live { want: .Some(app.base.CallLive {}), pick: true })
+        s.turn()
+        assert s.last() is .Live { shows: .Some(x), why: .Some(.Cancelled) } && x.height == 360
+    }
+}
+
+test "what is chosen in the dialog after the Live was called off shows nothing" {
+    provide { media.host.Fake, Pins, Naked, std.sys.Clock.Fixed } {
+        let s = Studio {}
+        media.host.World.dialog(.Some(1))
+        s.order(.Live { want: .Some(app.base.CallLive {}), pick: true })
+        s.order(.Live { want: .None, pick: false })
+        s.turn()
+        s.turn()
+        assert s.live.open is .None && media.host.World.left_open() == 0
+    }
+}
+
+test "VOX-099 a Live has the sound of one program from its first moment, and of another one without a new start" {
+    provide { media.host.Fake, Pins, Naked, std.sys.Clock.Fixed } {
+        let s = Studio {}
+        s.hear("music")
+        s.order(live(1, false))
+        s.turn()
+        assert s.sends() == .Some((1920, 1080, "music"))
+        let .Some(before) = s.live.open else { assert false }
+        s.hear("game.exe")
+        assert s.sends() == .Some((1920, 1080, "game.exe")) && s.live.open is .Some(x) && x.id == before.id
+        s.hear("")
+        assert s.sends() == .Some((1920, 1080, ""))
+    }
+}
+
+test "VOX-063 other programs go down while somebody in the call speaks, except the one that the Live sends" {
+    let e = Errands.new()
+    let h = Hush {}
+    let said: Vec<host.lower.Wanted> = []
+    let s = app.base.CallSystem { lower_db: 12, hears: app.base.CallProgram { app: "music", name: "Musik" } }
+    // Nothing is said twice.
+    for speaks in [false, true, true, false] { h.say(e, speaks, s) }
+    h.end(e)
+    while true {
+        let got = e.wishes.try_recv()
+        let .Ok(w) = move got else { break }
+        said.push(w)
+    }
+    assert said == [
+        host.lower.Wanted { spared: "music" }
+        host.lower.Wanted { db: 12, spared: "music" }
+        host.lower.Wanted { spared: "music" }
+        host.lower.Wanted { at_once: true }
+    ]
+    e.release()
 }

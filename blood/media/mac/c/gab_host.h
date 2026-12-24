@@ -13,10 +13,12 @@ enum { GAB_OK = 0, GAB_BAD_HANDLE = -1, GAB_NO_MEMORY = -2, GAB_NOT_SUPPORTED = 
 
 /* ---- devices ---- */
 enum { GAB_MICROPHONE = 0, GAB_SPEAKER = 1, GAB_CAMERA = 2 };
-typedef struct { uint32_t id, kind, preferred, reserved; char name[112], key[128]; } gab_device;
+typedef struct { uint32_t id, kind, preferred, bare; char name[112], key[128]; } gab_device;
 int32_t  gab_device_list(gab_device *out, size_t n);
 
 /* ---- sound ---- */
+enum { GAB_CAN_BARE = 1, GAB_CAN_ALL_ECHO = 2 };
+uint32_t gab_sound_can(void);             /* bits of the above; `gab_device.bare` says which microphone */
 enum { GAB_SOUND_VOICE = 0,     /* microphone and speaker through the system's echo cancellation, or past it with `raw` */
        GAB_SOUND_OUTPUT = 1,    /* speaker only */
        GAB_SOUND_LOOPBACK = 2 };/* speaker clock; what is played comes back as captured, speaker silent */
@@ -71,17 +73,31 @@ int32_t  gab_decoder_close(uint32_t id);
 /* ---- screens, windows and cameras ---- */
 enum { GAB_LIST_ALL = 0, GAB_LIST_OWN = 1 };
 enum { GAB_FROM_DISPLAY = 0, GAB_FROM_WINDOW = 1, GAB_FROM_OWN_WINDOW = 2, GAB_FROM_CAMERA = 3 };
-typedef struct { uint32_t id, kind, width, height; char title[112]; } gab_source;   /* kind: 0 display, 1 window */
+typedef struct { uint32_t id, kind, width, height; char title[112], app[128], program[112]; } gab_source;   /* kind: 0 display, 1 window. The program as in gab_program, where the system can give its sound alone */
+enum { GAB_HEAR_NOTHING = 0, GAB_HEAR_ALL = 1 };
 typedef struct { uint32_t source, from, width, height, fps, sound; } gab_capture_config;
 typedef struct { uint64_t delivered, idle, replaced, sound_samples; int32_t stopped_with, reserved; } gab_capture_stats;
 uint64_t gab_clock_us(void);
 int32_t  gab_screen_allowed(void);                       /* never prompts */
 int32_t  gab_screen_list(uint32_t which, gab_source *out, size_t n);
+int32_t  gab_screen_pick(gab_source *out);               /* the system's own dialog, until it is answered: GAB_DENIED when closed; GAB_NOT_SUPPORTED: take the list */
+void     gab_screen_pick_end(void);                     /* takes that dialog back, from any thread */
 uint32_t gab_capture_open(gab_capture_config *c, int32_t *error, int32_t *system_error);
 int32_t  gab_capture_next(uint32_t id, gab_picture *p, uint32_t timeout_ms);   /* newest only */
 int32_t  gab_capture_sound(uint32_t id, float *stereo, size_t n);
+int32_t  gab_capture_hear(uint32_t id, const char *app, size_t n);   /* from now on this program (as in gab_program), n 0 for all but ours */
 int32_t  gab_capture_get_stats(uint32_t id, gab_capture_stats *s);
 int32_t  gab_capture_close(uint32_t id);
+
+/* ---- how loud the other programs are, where the system lets a program change it ---- */
+#define GAB_PROGRAM_CHANNELS 8
+typedef struct { uint32_t id, channels; float volumes[GAB_PROGRAM_CHANNELS];   /* linear */
+                 char app[128], name[112], kept[128];   /* the program; what a person knows it as; what the system keeps the volume under */
+} gab_program;
+int32_t  gab_programs_list(gab_program *out, size_t n);
+int32_t  gab_programs_volume(uint32_t id, float *volumes, size_t n);     /* channels */
+int32_t  gab_programs_set(uint32_t id, const float *volumes, size_t n);
+void     gab_programs_rest(void);                        /* nothing to do for a while */
 
 /* ---- a stand-in for CoreAudio, so that tests open, hang and unplug without touching a device ---- */
 typedef struct { uint32_t units, running, requests, late; } gab_stand_in_state;
@@ -89,6 +105,7 @@ void gab_stand_in(uint32_t deadline_ms);     /* from now on nothing in this proc
 void gab_stand_in_hang(uint32_t on);         /* the sound service answers nothing */
 void gab_stand_in_rude(uint32_t on);         /* the device calls back once more after its stop */
 void gab_stand_in_unplug(void);
+void gab_stand_in_pictures(uint32_t on);     /* cameras and screens give a test picture */
 int32_t gab_stand_in_settled(uint32_t timeout_ms);   /* waits until the device thread is idle */
 void gab_stand_in_get(gab_stand_in_state *s);
 #endif
