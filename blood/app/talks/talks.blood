@@ -171,6 +171,10 @@ pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
             if cmd is .Close { room } && c.partner(room) is .Some(user) { c.offer(c.t(lang.talks.CLOSED), c.t(lang.talks.UNDO), "$REOPEN${user.n}") }
         }
         .Chosen { tag } => { if tag.starts_with(REOPEN) { c.ask(.Talk(.Open { user: model.Id<model.User> { n: std.num.parse_i64(tag[REOPEN.len()..]) ?? 0 } })) } }
+        .WriteTo { name } => {
+            update(mut s, .Form(.Find), mut c)
+            s.search = name.clone()
+        }
         .Went => match c.place { .Talk(room) => c.save(LAST, "${room.n}"), .Friends | .Requests => c.save(LAST, ""), _ => {} }
         .No { command: .Talk(_), refusal } => {
             s.busy = false

@@ -185,3 +185,69 @@ test "APP-154 reactions can be hidden for the account, and one can still react" 
     p.settle()
     assert p.has("Daumen hoch, 2 Reaktionen")
 }
+
+test "MSG-132 ACC-206 APP-152 moving pictures wait for a press when the account does not want them to play" {
+    let small = model.File { moves: true, mime: "image/gif", ..picture(71, "tanz.gif") }
+    let p = with_files([small], [], "")
+    let home = p.address()
+    assert hrefs(p).contains("/api/files/71")
+    go(mut p, CHAT)
+    p.press("GIFs automatisch abspielen")
+    assert p.fake.asked[p.fake.asked.len() - 1] is .Message(.Like(t)) && !t.plays && t.cards && t.reactions
+    go(mut p, home)
+    assert !hrefs(p).contains("/api/files/71")
+    p.press("Abspielen")
+    assert hrefs(p).contains("/api/files/71")
+}
+
+test "MSG-132 ACC-206 APP-153 without previews a message shows its link alone, on every device at once" {
+    let site = model.Card { url: "https://see.example/", kind: .Page, title: "Der See", site: "see.example" }
+    let shot = model.Card { url: "https://see.example/a.png", kind: .Picture, pictures: [picture(72, "a.png")] }
+    let p = with_files([], [site, shot], "https://see.example/")
+    assert p.says("Der See")
+    p.fake.tell(.Message(.Likes(model.Message.Taste { cards: false })))
+    p.settle()
+    assert !p.says("Der See") && p.says("see.example") && !hrefs(p).any({ x => x.contains("/72") })
+    // An address that a picture stood for is a text again.
+    let q = with_files([], [model.Card { url: "https://see.example/a.png", kind: .Picture, pictures: [picture(72, "a.png")] }], "https://see.example/a.png")
+    assert !q.says("see.example/a.png")
+    go(mut q, CHAT)
+    q.press("Linkvorschau anzeigen")
+    let back = "/s/${q.app.s.core.servers[0].id.n}/c/${q.fake.messages[q.fake.messages.len() - 1].room.n}"
+    go(mut q, back)
+    assert q.says("see.example/a.png")
+}
+
+test "MSG-140 a long press on a link offers to open, copy and share it, and leads on to the message" {
+    let s = sample()
+    let room = s.plans
+    let _ = s.fake.write(s.mira, room, "Schau: https://see.example/karte")
+    let path = "/s/${s.sofa.n}/c/${room.n}"
+    let p = Play.start(std.mem.replace(mut s.fake, app.fake.Fake.new(NOW)), app.base.Begin { path, width: 390, coarse: true, browser: true, ..begin_wide() })
+    press_long(mut p, "https://see.example/karte")
+    assert p.link("Link öffnen") == "https://see.example/karte" && !p.has("Text kopieren")
+    p.press("Adresse kopieren")
+    assert p.fake.done.contains(app.base.Fx.Copy { text: "https://see.example/karte" }) && !p.has("Adresse kopieren")
+    press_long(mut p, "https://see.example/karte")
+    p.press("Teilen")
+    assert p.fake.done.contains(app.base.Fx.ShareLink { href: "https://see.example/karte" })
+    press_long(mut p, "https://see.example/karte")
+    p.press("Aktionen zur Nachricht")
+    assert p.has("Text kopieren") && !p.has("Adresse kopieren")
+}
+
+test "MSG-140 a long press on a picture offers the same, and leads on to the message" {
+    let p = shown_in(app.base.Begin { width: 390, coarse: true, browser: true, ..begin_wide() }, [picture(73, "see.png")], [], "")
+    press_long(mut p, "Bild see.png")
+    assert p.link("Herunterladen") == "/api/files/73" && p.has("Link kopieren")
+    p.press("Teilen")
+    assert p.fake.done.any({ x => x is .Share { name, .. } && name == "see.png" })
+    press_long(mut p, "Bild see.png")
+    p.press("Aktionen zur Nachricht")
+    assert p.has("Antworten")
+}
+
+fn press_long(mut p: Play, name: str) {
+    p.at(p.control(name), .Context, "")
+    p.settle()
+}

@@ -16,10 +16,13 @@ pub fn Line.of(c: app.base.Core, m: model.Message, place: str) -> Line {
 pub fn looks() -> Vec<kit.Look> { [
     // A side pane is narrow, so the name and the time stand over the text.
     kit.Look { name: "hit", is: kit.Style { w: .Fill, pad: kit.sides(8, 6), gap: 2, radius: .Md, text: .Body, ink: .Text, hover: kit.OVER, pressed: kit.DOWN } }
+    kit.Look { name: "hit-folded", is: kit.Style { w: .Fill, pad: kit.sides(8, 6) } }
     kit.Look { name: "hit-head", is: kit.Style { row: true, w: .Fill, gap: 8, align: .Center } }
     kit.Look { name: "hit-name", is: kit.Style { text: .Label, strong: true, ink: .Text, cut: true } }
     kit.Look { name: "hit-place", is: kit.Style { w: .Fill, text: .Small, ink: .Muted, cut: true } }
     kit.Look { name: "hit-text", is: kit.Style { w: .Fill, text: .Body, ink: .Text } }
+    kit.Look { name: "folded", is: kit.Style { row: true, wrap: true, gap: 8, align: .Center, text: .Small, ink: .Muted } }
+    kit.Look { name: "folded-text", is: kit.Style { text: .Small } }
     kit.Look { name: "hit-mark", is: kit.Style { bg: .TintAccent, ink: .AccentText } }
 ] }
 
@@ -47,6 +50,25 @@ pub fn row<Msg: std.Storable>(mut b: view.Build<Msg>, c: app.base.Core, l: Line,
     if at < text.len() { b.run(text[at..]) }
     b.leave()
     b.leave()
+}
+
+/// Stands where messages of blocked people are, and `open` shows them.
+pub fn folded<Msg: std.Storable>(mut b: view.Build<Msg>, c: app.base.Core, words: str, move open: Msg) {
+    b.enter(view.Node { kind: .Row, look: "folded" })
+    b.words(.Para, "folded-text", words)
+    kit.button(mut b, kit.Button { label: "$words: ${c.t(lang.messages.UNFOLD)}", word: c.t(lang.messages.UNFOLD), tone: .Bare, small: true }, move open)
+    b.leave()
+}
+
+/// The messages of blocked people that stand together from `at` on in a list.
+pub fn run(c: app.base.Core, at: u64, len: u64, one: (u64) -> (model.Id<model.Room>, model.Id<model.User>, model.Id<model.Message>)) -> Vec<model.Id<model.Message>> {
+    let out: Vec<model.Id<model.Message>> = []
+    for i in at..len {
+        let (room, author, id) = one(i)
+        if !c.folds(room, author, id) { break }
+        out.push(id)
+    }
+    out
 }
 
 /// The part of a long text that shows the first marked word, with the marks inside of it.

@@ -433,6 +433,33 @@ test "MSG-016 a slash lists the commands, and an unknown one is not sent" {
     assert last_sent(p) == "/gibtsnicht"
 }
 
+test "MSG-017 /gif opens the search with the words behind it, where there is one" {
+    let s = sample()
+    let p = open(mut s)
+    p.type_into(FIELD, "/gif dance")
+    p.press("Senden")
+    assert p.typed("Search KLIPY") == "dance" && p.has("Happy dance") && !p.has("Hello there")
+    assert p.field(FIELD) == ""
+    let other = sample()
+    other.fake.has_gifs = false
+    let q = open(mut other)
+    q.type_into(FIELD, "/")
+    assert q.has("/spoiler") && !q.has("/gif")
+    q.type_into(FIELD, "/gif dance")
+    assert q.says("Diesen Befehl gibt es nicht")
+}
+
+test "MSG-020 /msg opens the search for somebody to write to, with the name filled in" {
+    let s = sample()
+    let mira = s.mira
+    let p = open(mut s)
+    p.type_into(FIELD, "/msg @Mira")
+    p.press("Senden")
+    assert p.typed("Name, Benutzername oder Spitzname") == "Mira" && p.field(FIELD) == ""
+    p.submit("Name, Benutzername oder Spitzname")
+    assert p.fake.asked.any({ x => x is .Talk(.Open { user }) && user == mira })
+}
+
 test "MSG-019 /spoiler, /me and /shrug change the text on its way" {
     let s = sample()
     let p = open(mut s)

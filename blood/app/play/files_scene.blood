@@ -39,7 +39,7 @@ fn Sample.show_texts(mut s: Sample) {
         }
         """
     let note = "# Wochenende am See\n\nTreffpunkt ist **Gleis 7** um 9:48 Uhr.\n\n- Zelt\n- Decke\n- Brötchen\n\n> Wer zu spät kommt, nimmt den nächsten Zug."
-    for (n, name, text) in [(9140i64, "fahrplan.rs", code.clone()), (9141, "lies-mich.md", note.clone())] {
+    for (n, name, text) in [(9140i64, "fahrplan.rs", code), (9141, "lies-mich.md", note)] {
         s.message(s.mira, "", [model.File { id: model.Id<model.File> { n }, name: name.clone(), mime: "text/plain", size: text.len().to_i64(), head: text.clone() }], [])
         s.fake.bodies.insert("/api/files/$n", text.clone())
     }
