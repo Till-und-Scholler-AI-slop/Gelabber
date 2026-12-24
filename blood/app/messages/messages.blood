@@ -37,6 +37,7 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
             change_text(mut s, mut c, at) { mut w => w.toggle(format) }
             write_on(at, mut c)
         }
+        .OpenEmoji => c.wants.push(.Layer { key: emoji_layer(if s.edits.is_empty() { .Draft } else { s.at }) })
         .AddEmoji { at, emoji } => {
             use_emoji(mut s, mut c, emoji)
             change_text(mut s, mut c, at) { mut w => w.add(emoji, "") }
@@ -168,6 +169,8 @@ const NEWEST_KEY: app.base.Key = app.base.Key { key: "PageDown", shift: true }
 pub fn shortcuts(s: State, c: app.base.Core) -> Vec<app.base.Short<Msg>> {
     let out: Vec<app.base.Short<Msg>> = []
     if c.room.is_some() && !c.place.is_settings() { out.push(app.base.Short<Msg> { key: NEWEST_KEY, what: c.t(lang.messages.TO_NEWEST), msg: .ToNewest }) }
+    let writes = c.room is .Some(r) && !c.place.is_settings() && may_write(c, r)
+    if writes { out.push(app.base.Short<Msg> { key: app.base.Key { alt: true, ..c.combo("o", false) }, what: c.t(lang.messages.OPEN_EMOJI), msg: .OpenEmoji }) }
     let written = written(s, c, s.at) ?? app.text.Written {}
     if written.is_empty() {
         // In a text these keys go to its end.
@@ -351,8 +354,17 @@ pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
         .Event(.Message(e)) => happened(mut s, e, mut c)
         .Http { tag, status, body } => {
             if tag.starts_with(UPLOAD) { uploaded(mut s, tag[UPLOAD.len()..tag.len()].clone(), status, body, c) }
+            if tag == UNDRAWN && status == 200 {
+                if std.mem.replace(mut c.emoji, .None) is .Some(t) {
+                    t.leave_out(body)
+                    c.emoji = .Some(move t)
+                }
+                c.rev += 1
+            }
             if tag == EMOJI && status == 200 {
-                c.emoji = .Some(mark.EmojiTable.read(body))
+                let table = mark.EmojiTable.read(body)
+                c.fx.push(.Undrawn { tag: UNDRAWN.clone(), emoji: table.doubtful() })
+                c.emoji = .Some(move table)
                 c.rev += 1
             }
         }
@@ -384,6 +396,8 @@ pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
 }
 
 const EMOJI: str = "messages.emoji"
+/// Of these the host says which it cannot draw.
+const UNDRAWN: str = "messages.undrawn"
 
 fn happened(mut s: State, e: model.Message.Event, mut c: app.base.Core) {
     match e {
