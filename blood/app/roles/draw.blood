@@ -313,7 +313,7 @@ fn ask(c: app.base.Core, a: Ask, phone: bool, mut b: view.Build<Msg>) {
         .Flip(f) => match f.flag {
             .Administrator => (lang.roles.grant_title(c.language, name_of(c, f.role)), c.t(lang.roles.GRANT_TEXT), c.t(lang.roles.GRANT), false)
             .ManageServer => (c.t(lang.roles.OWN), c.t(lang.roles.OWN_TEXT), c.t(lang.roles.SWITCH_OFF), true)
-            _ => (c.t(lang.roles.BLIND), if f.role.is_none() { c.t(lang.roles.BLIND_ALL) } else { lang.roles.blind_text(c.language, blinded(c, f)) }, c.t(lang.roles.SWITCH_OFF), true)
+            _ => (c.t(lang.roles.BLIND), if f.role.is_none() { lang.roles.blind_all(c.language, blinded(c, f)) } else { lang.roles.blind_text(c.language, blinded(c, f)) }, c.t(lang.roles.SWITCH_OFF), true)
         }
     }
     kit.dialog(mut b, phone, title, Msg.Shut) { mut b =>

@@ -49,7 +49,6 @@ pub const GRANT_TEXT: lang.Text = lang.Text { de: "Wer diese Rolle hat, bekommt 
 pub const OWN: lang.Text = lang.Text { de: "„Server verwalten“ an deiner eigenen Rolle ausschalten?", en: "Turn off “Manage server” on your own role?" }
 pub const OWN_TEXT: lang.Text = lang.Text { de: "Du hast diese Rolle selbst. „Server verwalten“ behältst du danach nur über deine anderen Rollen.", en: "You hold this role yourself. Afterwards you keep “Manage server” only through your other roles." }
 pub const BLIND: lang.Text = lang.Text { de: "„Kanäle sehen“ ausschalten?", en: "Turn off “View channels”?" }
-pub const BLIND_ALL: lang.Text = lang.Text { de: "Mitglieder ohne eine Rolle mit „Kanäle sehen“ sehen dann keinen Kanal mehr, auch neue.", en: "Members without a role that has “View channels” then see no channel, new ones included." }
 
 pub const NOBODY: lang.Text = lang.Text { de: "Noch niemand hat diese Rolle.", en: "Nobody has this role yet." }
 pub const ADD_PEOPLE: lang.Text = lang.Text { de: "Mitglieder hinzufügen", en: "Add members" }
@@ -93,6 +92,12 @@ pub fn blind_text(l: model.Language, n: u64) -> str {
         .German => if n == 1 { "1 Mitglied sieht dann keinen Kanal mehr." } else { "$n Mitglieder sehen dann keinen Kanal mehr." }
         .English => if n == 1 { "1 member then sees no channel." } else { "$n members then see no channel." }
     }
+}
+
+/// The same for everybody, where it also meets whoever joins later.
+pub fn blind_all(l: model.Language, n: u64) -> str {
+    let later = match l { .German => "Neue Mitglieder sehen ohne eine Rolle mit „Kanäle sehen“ auch keinen.", .English => "Without a role that has “View channels”, new members see none either." }
+    "${blind_text(l, n)} $later"
 }
 
 /// What just changed, beside the button that takes it back.

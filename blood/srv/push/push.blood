@@ -169,7 +169,7 @@ priv fn said(mut w: srv.live.World, m: model.Message, only: Option<Vec<model.Id<
             if ordinary == .Some(false) { continue }
         }
         let class: srv.live.PushClass = if rule.direct { .Direct } else if called { .Called } else { .Ordinary }
-        if !w.has_push_room(class) && !w.pushes.out.any({ x => x.class == class && x.about == m.id.n }) { continue }
+        if !w.pushes.out.any({ x => x.class == class && x.about == m.id.n }) && !w.takes_push(class) { continue }
         let hides = srv.notify.prefs(user)?.hide
         for t in targets(w, user)? {
             if !kinds_of(t.kinds).contains(if rule.direct { .Direct } else { .Server }) { continue }
@@ -283,7 +283,7 @@ priv fn read(mut w: srv.live.World, user: model.Id<model.User>, room: model.Id<m
 
 priv fn reacted(mut w: srv.live.World, to: model.Id<model.User>, id: model.Id<model.Room>, message: model.Id<model.Message>, emoji: str, by: model.User, others: i64) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
     let .Some(room) = w.rooms.get_cloned(id) else { return }
-    if w.is_busy(to) || w.blocks(to, by.id) || w.windows(to).any({ x => x.front }) || !w.has_push_room(.Other) { return }
+    if w.is_busy(to) || w.blocks(to, by.id) || w.windows(to).any({ x => x.front }) || !w.takes_push(.Other) { return }
     let hides = srv.notify.prefs(to)?.hide
     let kind: model.Notify.Kind = if room.server is .None { .Direct } else { .Server }
     let name = name_in(w, by.id, room.server)
@@ -298,7 +298,7 @@ priv fn reacted(mut w: srv.live.World, to: model.Id<model.User>, id: model.Id<mo
 
 /// A message of the operators comes as a direct one.
 priv fn official(mut w: srv.live.World, to: model.Id<model.User>, text: str, number: i64) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
-    if w.is_busy(to) || w.windows(to).any({ x => x.front }) || !w.has_push_room(.Direct) { return }
+    if w.is_busy(to) || w.windows(to).any({ x => x.front }) || !w.takes_push(.Direct) { return }
     let hides = srv.notify.prefs(to)?.hide
     for t in targets(w, to)? {
         if !kinds_of(t.kinds).contains(.Direct) { continue }

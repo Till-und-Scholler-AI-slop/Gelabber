@@ -27,7 +27,7 @@ priv fn told(mut w: srv.live.World, audience: srv.live.Audience, event: model.Ev
             let .Some(n) = note_of(w, user, event, l)? else { break }
             if n.by is .Some(who) && w.blocks(user, who) { break }
             if n.server is .Some(s) && !srv.notify.settings_of(user, n.server)?.server_rule(s, srv.live.now_ms()).announces(true) { break }
-            if n.kind is .Some(kind) && (!kinds_of(t.kinds).contains(kind) || !w.has_push_room(.Other)) { continue }
+            if n.kind is .Some(kind) && (!kinds_of(t.kinds).contains(kind) || !w.takes_push(.Other)) { continue }
             let title = if hides && !n.hidden.is_empty() { n.hidden.clone() } else { n.title.clone() }
             let picture = if !hides && n.by is .Some(who) { picture_of(w, who) } else { "" }
             put(mut w, t, .Show { tag: n.tag.clone(), title, body: if hides { "" } else { short(n.body) }, language: l, path: n.path.clone(), picture }, About { class: if n.kind is .None { .Direct } else { .Other }, number: n.number })

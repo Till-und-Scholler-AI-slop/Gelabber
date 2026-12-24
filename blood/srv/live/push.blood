@@ -91,6 +91,13 @@ pub fn World.has_push_room(w: World, class: PushClass) -> bool {
     about.len() < PUSHES_MOST
 }
 
+/// The same before one goes out: a push that finds no room is dropped, and the operator can see how many were.
+pub fn World.takes_push(mut w: World, class: PushClass) -> bool {
+    if w.has_push_room(class) { return true }
+    w.meters.count("gelabber_rate_limited_total{bucket=\"push_dropped\"}")
+    false
+}
+
 /// Whether the browser of this sign-in gets the person's pushes.
 pub fn World.gets_pushes(w: World, who: Actor) -> bool needs { sql.Db } fails { sql.Error } {
     w.pushes.users.contains(who.user) && sql"SELECT count(*) FROM push_devices WHERE sign_in = ${who.sign_in}".scalar<i64>()? > 0

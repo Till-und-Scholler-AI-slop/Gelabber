@@ -260,7 +260,7 @@ test "MSG-211 a mention goes out at once, an ordinary message twice a minute and
     }
 }
 
-test "MSG-211 in a crowd only a name pages, and an ordinary message those who chose it; one message waits at most 16 times in its class" {
+test "MSG-211 OPS-077 in a crowd only a name pages, and an ordinary message those who chose it; of one class at most 16 messages wait, and the operator sees how many were dropped" {
     provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
         let s = stage()?
         let (till, rafi) = (s.till.clone(), s.rafi.clone())
@@ -277,15 +277,11 @@ test "MSG-211 in a crowd only a name pages, and an ordinary message those who ch
         s.world.act<()>(.None) { mut w => let _ = srv.notify.handle(mut w, rafi, .Choose(model.Notify.Choice { place: place.clone(), level: .Some(.All) }))? }?
         pass(30)
         assert post(mut s, till, "ordinary", .None)?.1.len() == 1
-        let kept: Vec<srv.live.Pushed> = []
-        for _ in 0..20 {
-            kept.append_cloned(post(mut s, till, "you", for_rafi(s))?.1)
-            s.world.pushes.out = kept.clone()
-            kept = kept.clone()
-            if s.world.pushes.out.len() == srv.live.PUSHES_MOST { break }
-        }
-        s.world.pushes.out = kept
+        for _ in 0..srv.live.PUSHES_MOST { s.world.pushes.out = post(mut s, till, "you", for_rafi(s))?.1 }
         assert !s.world.has_push_room(.Called) && s.world.has_push_room(.Direct)
+        assert !s.world.meters.text([]).contains("push_dropped")
+        assert post(mut s, till, "you", for_rafi(s))?.1.len() == srv.live.PUSHES_MOST
+        assert s.world.meters.text([]).contains("gelabber_rate_limited_total{bucket=\"push_dropped\"} 1\n")
     }
 }
 

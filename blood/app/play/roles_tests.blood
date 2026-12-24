@@ -108,7 +108,7 @@ test "a right with consequences asks first, and every change can be taken back f
     let (p, r) = open_roles(1280)
     p.press("Alle Mitglieder, 5 Mitglieder")
     p.press("Kanäle sehen")
-    assert p.says("Mitglieder ohne eine Rolle mit „Kanäle sehen“")
+    assert p.says("Mitglieder sehen dann keinen Kanal mehr. Neue Mitglieder sehen ohne eine Rolle mit „Kanäle sehen“ auch keinen.")
     p.press("Abbrechen")
     assert p.is_on("Kanäle sehen")
     p.press("Kanäle sehen")
