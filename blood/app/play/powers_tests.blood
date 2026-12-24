@@ -263,3 +263,14 @@ test "SRV-059 SRV-066 a channel starts with the access of its category, and a ma
     p.press("Zugriff übernehmen")
     assert p.app.s.core.room_at(garden) is .Some(x) && x.seen_by is .Some(b) && b.roles == [r.games].to_vec()
 }
+
+test "SRV-087 a link whose author may not have previews stays a link that opens, and offers no preview to remove" {
+    let s = sample()
+    let _ = s.fake.write(s.till, s.general, "Karte: https://karte.example/see")
+    s.fake.me = .Some(s.till)
+    for b in mut s.fake.boards { if b.server == s.sofa { b.base = b.base.with(.EmbedLinks, false) } }
+    let p = Play.start(std.mem.replace(mut s.fake, app.fake.Fake.new(NOW)), begin_wide())
+    assert p.link("https://karte.example/see") == "https://karte.example/see"
+    let menu = menu_of(mut p, "Karte:")
+    assert menu.contains("Bearbeiten") && !menu.contains("Linkvorschau entfernen")
+}
