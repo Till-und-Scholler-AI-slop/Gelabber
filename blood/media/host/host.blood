@@ -31,6 +31,8 @@ pub enum Trouble {
     /// The person has not allowed the microphone or the screen: ask in the interface.
     Denied
     BadArgument
+    /// The picture behind the person cannot be made: too slowly, not in time, or not at all.
+    EffectSlow, EffectLate, EffectBroken
     /// The system did not answer within `ANSWERS_WITHIN_MS`. What was asked is undone when it does.
     NotResponding
     System { code: i32 }
@@ -158,6 +160,8 @@ pub shareable service Devices {
     fn frame_share(frame: u32) -> u32 fails { Trouble }
     /// Copies the picture in BGRA, row after row without a gap. `mirrored` swaps left and right.
     fn frame_read(frame: u32, mirrored: bool, mut bgra: [u8]) fails { Trouble }
+    /// Fills a new picture with BGRA, row after row without a gap.
+    fn frame_write(frame: u32, bgra: [u8]) fails { Trouble }
     fn frames_alive() -> u32
 
     fn video_can(codec: VideoCodec) -> VideoCan

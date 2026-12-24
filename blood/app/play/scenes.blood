@@ -79,6 +79,8 @@ pub fn scenes() -> Vec<str> {
         "call-many"
         "call-test"
         "audio"
+        "video"
+        "airing"
         "app"
         "app-update"
         "app-offer"
@@ -309,6 +311,7 @@ priv fn address(name: str, entry: i64) -> str {
         "reset" => "/reset-password#abc"
         "verify" | "old-link" => "/verify-email#abc"
         "audio" | "call-test" => "/settings/audio"
+        "video" => "/settings/video"
         "call-numbers-none" => "/settings/call-numbers"
         "themes" | "theme-menu" | "theme-edit" | "theme-color" | "theme-try" => "/settings/themes"
         "keys" => "/settings/keys"
@@ -358,6 +361,7 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
         s.fake.me = .Some(s.till)
         s.fake.members[0].holds = [model.Hold { user: s.till, timeout_until_ms: NOW + 3_600_000 }]
     }
+    if name == "airing" { s.fake.sit(s.mira, s.lounge, model.Call.State { live: true }) }
     if name == "talk-more" || name == "pins" || name == "reactors" { s.liven() }
     if name.starts_with("call") && name != "call-empty" && name != "call-test" && name != "call-numbers-none" {
         let shows = name == "call-pictures" || name == "call-live"
@@ -531,6 +535,7 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
         "search-none" => [.Press { name: "Nachrichten suchen" }, .Type { into: "Nachrichten suchen", text: "Mondfahrt " }, .Press { name: "Server" }]
         "inbox" => [.Press { name: "Eingang öffnen" }]
         "inbox-mentions" => [.Press { name: "Eingang öffnen" }, .Press { name: "Erwähnungen" }]
+        "video" => [.Press { name: "Vorschau zeigen" }, .Press { name: "Meer" }, .Press { name: "Eigenes Limit" }]
         "call-camera" => [.Press { name: "Kamera einschalten" }]
         "call-pictures" => [.Press { name: "Kamera einschalten" }, .Press { name: "Kamera einschalten" }]
         "call-live" => if b.width < 720 { [.Press { name: "Zuschauen: Live von Mira Lang" }] } else { [.Press { name: "Live gehen" }, .Press { name: "Dein Live" }] }
