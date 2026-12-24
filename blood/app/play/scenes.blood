@@ -330,7 +330,7 @@ pub fn scenes() -> Vec<str> {
 }
 
 /// These need somebody to be friends with.
-const FRIENDLY: [str; 26] = [
+const FRIENDLY: [str; 27] = [
     "active"
     "rung"
     "direct-call"
