@@ -175,6 +175,7 @@ pub fn scenes() -> Vec<str> {
         "call-pictures"
         "call-live"
         "call-offer"
+        "call-live-pane"
         "audio-system"
         "call-watch"
         "call-camera"
@@ -264,7 +265,7 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
     }
     if name == "blocked" || name == "old-link" { s.fake.door_no = .Some(if name == "blocked" { model.Refusal.Disabled { reason: "Werbung in mehreren Kanälen.", until_ms: .Some(NOW + 3 * DAY) } } else { model.Refusal.Account(.Old) }) }
     // What only the desktop program shows.
-    if name == "audio-system" || name == "call-live" || name == "call-offer" {
+    if name == "audio-system" || name == "call-live" || name == "call-live-pane" || name == "call-offer" {
         s.fake.plugged = app.base.CallDevices {
             list: [app.base.CallDevice { kind: .Microphone, key: "", name: "Eingebautes Mikrofon", preferred: true, bare: true }]
             can: app.base.CallCan { bare: true, all_echo: true, lower: .Some(true), hears: true }
@@ -387,6 +388,7 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
         "feedback-thread" => [.Press { name: "Verlauf ansehen" }]
         "members" => if b.width < 1120 { [.Press { name: "Mitglieder anzeigen" }] } else { [] }
         "call-chat-empty" => [.Press { name: "Chat öffnen" }]
+        "call-live-pane" => if b.width < 720 { [] } else { [.Press { name: "Live einstellen" }] }
         "call-person" => [.Press { name: "Mira Lang: Lautstärke und mehr" }]
         "call-line" => [.Press { name: "Verbindung: gut · 53 ms · 0,4 % Verlust" }]
         "call-pane" => if b.width < 720 { [] } else { [.Press { name: "Mikrofon einstellen" }] }
