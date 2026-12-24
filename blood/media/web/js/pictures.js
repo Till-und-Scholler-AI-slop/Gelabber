@@ -15,8 +15,11 @@ const config = ({ codec, hardware }, size) => ({
   codec: NAMES[codec](size), width: size.width, height: size.height, framerate: size.fps, bitrate: size.bits,
   latencyMode: "realtime", bitrateMode: "constant", hardwareAcceleration: hardware ? "prefer-hardware" : software[codec] ?? "no-preference",
   ...(codec === "H264" && { avc: { format: "annexb" } }),
+  // Nothing builds on every second picture. A browser that does not know the mode codes them all alike.
+  ...(size.spares && layers.has(`${codec} ${hardware}`) && { scalabilityMode: "L1T2" }),
 });
 const software = {};
+const layers = new Set();
 
 // Whether the largest Live plays without a hitch. Every browser with this codec shows it somehow, and a
 // weak device then stutters for the whole call.
@@ -40,6 +43,11 @@ export async function gear() {
     const hardware = await can({ codec, hardware: true });
     software[codec] = "prefer-software";
     if (!(await can({ codec, hardware: false }))) software[codec] = "no-preference";
+    for (const how of [true, false]) {
+      const name = `${codec} ${how}`;
+      layers.add(name);
+      if (!(await yes(VideoEncoder.isConfigSupported(config({ codec, hardware: how }, { ...size, spares: true }))))) layers.delete(name);
+    }
     return [hardware && { codec, hardware: true }, (await can({ codec, hardware: false })) && { codec, hardware: false }];
   }));
   return { shows, codes: codes.flat().filter(Boolean) };
@@ -66,7 +74,7 @@ export class Coder {
 
   code(size) {
     const old = this.size;
-    const same = old && ["width", "height", "fps"].every((k) => old[k] === size[k]) && old.coder.codec === size.coder.codec && old.coder.hardware === size.coder.hardware;
+    const same = old && ["width", "height", "fps", "spares"].every((k) => old[k] === size[k]) && old.coder.codec === size.coder.codec && old.coder.hardware === size.coder.hardware;
     this.size = size;
     if (same && this.encoder?.state === "configured") this.encoder.configure(config(size.coder, size));
     else this.start();
@@ -78,12 +86,12 @@ export class Coder {
     this.asked = this.answered = 0;
     const { coder } = this.size;
     const mine = (this.encoder = new VideoEncoder({
-      output: (chunk) => {
+      output: (chunk, about) => {
         if (this.encoder !== mine) return;
         this.answered = now();
         const data = new Uint8Array(chunk.byteLength);
         chunk.copyTo(data);
-        this.onPicture(this.slot, coder.codec, chunk.type === "key", chunk.timestamp + this.base, data);
+        this.onPicture(this.slot, coder.codec, chunk.type === "key", about?.svc?.temporalLayerId > 0, chunk.timestamp + this.base, data);
       },
       error: (e) => { if (this.encoder === mine) this.failed(e); },
     }));

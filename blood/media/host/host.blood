@@ -119,11 +119,13 @@ pub struct VideoConfig {
     pub low_latency: bool = true
     /// The processor does the work, not the hardware made for it.
     pub software: bool = false
+    /// Nothing builds on every second picture. An encoder that cannot do that codes them all alike.
+    pub spares: bool = false
 }
 
-/// `len` 0: the encoder left the frame out to keep the bitrate.
+/// `len` 0: the encoder left the frame out to keep the bitrate. `spare`: no later packet builds on it.
 @derive(Copy, Eq, Show)
-pub struct Packet { pub pts_us: i64, pub len: u64, pub key: bool, pub encode_us: u32 }
+pub struct Packet { pub pts_us: i64, pub len: u64, pub key: bool, pub spare: bool = false, pub encode_us: u32 }
 
 /// `frame` is the taker's to drop. `age_us` says how long ago a camera or a screen saw it, because
 /// the clock behind `pts_us` is the host's own there.

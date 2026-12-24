@@ -161,6 +161,8 @@ static void run_encoder(gab_job *j) { @autoreleasepool {
         VTSessionSetProperty(e->vt, kVTCompressionPropertyKey_PrioritizeEncodingSpeedOverQuality, kCFBooleanTrue);
         VTSessionSetProperty(e->vt, kVTCompressionPropertyKey_ProfileLevel, c->codec == GAB_HEVC ? kVTProfileLevel_HEVC_Main_AutoLevel : c->low_latency && !c->software ? kVTProfileLevel_H264_ConstrainedHigh_AutoLevel : kVTProfileLevel_H264_High_AutoLevel);
         set_number(e->vt, kVTCompressionPropertyKey_ExpectedFrameRate, c->fps); set_number(e->vt, kVTCompressionPropertyKey_MaxKeyFrameInterval, 1 << 20);
+        /* An encoder without this mode codes all pictures alike. */
+        if (c->spares) { NSNumber *half = @0.5, *more = @0.6; if (!VTSessionSetProperty(e->vt, kVTCompressionPropertyKey_BaseLayerFrameRateFraction, half)) VTSessionSetProperty(e->vt, kVTCompressionPropertyKey_BaseLayerBitRateFraction, more); }
         rc = set_bitrate(e, c->bitrate); if (!rc) rc = VTCompressionSessionPrepareToEncodeFrames(e->vt);
     }
     if (rc) { j->error = GAB_NOT_SUPPORTED; j->system_error = rc; }
@@ -188,6 +190,10 @@ static bool is_key(CMSampleBufferRef sb) {
     CFArrayRef a = CMSampleBufferGetSampleAttachmentsArray(sb, false); if (!a || !CFArrayGetCount(a)) return true;
     return !CFDictionaryContainsKey(CFArrayGetValueAtIndex(a, 0), kCMSampleAttachmentKey_NotSync);
 }
+static bool is_spare(CMSampleBufferRef sb) {
+    CFArrayRef a = CMSampleBufferGetSampleAttachmentsArray(sb, false); if (!a || !CFArrayGetCount(a)) return false;
+    return CFDictionaryGetValue(CFArrayGetValueAtIndex(a, 0), kCMSampleAttachmentKey_IsDependedOnByOthers) == kCFBooleanFalse;
+}
 /* Annex B: parameter sets before each key frame, and each 4-byte length turned into a start code. */
 static int64_t write_annex_b(encoder *e, CMSampleBufferRef sb, bool key, uint8_t *out, size_t cap) {
     static const uint8_t start[4] = {0, 0, 0, 1}; size_t at = 0; CMFormatDescriptionRef f = CMSampleBufferGetFormatDescription(sb);
@@ -208,7 +214,7 @@ int32_t gab_encoder_next(uint32_t id, uint8_t *out, size_t cap, gab_packet *p, u
     if (queue_peek(&e->done, &it, timeout_ms)) {
         if (!it.obj) { queue_drop(&e->done); *p = (gab_packet){ 0, 0, 0, it.us, 0 }; gab_table_done(&encoders, id); return (int32_t)it.pts_us; }
         CMSampleBufferRef sb = it.obj; bool key = is_key(sb); int64_t n = write_annex_b(e, sb, key, out, cap);
-        if (n >= 0) { *p = (gab_packet){ it.pts_us, (uint32_t)n, key, it.us, 0 }; rc = GAB_OK; } else rc = (int32_t)n;
+        if (n >= 0) { *p = (gab_packet){ it.pts_us, (uint32_t)n, key, it.us, !key && (is_spare(sb) || gab_stream_is_spare(e->codec, out, (size_t)n)) }; rc = GAB_OK; } else rc = (int32_t)n;
         if (rc != GAB_TOO_SMALL) { queue_drop(&e->done); CFRelease(sb); }   /* too small: the packet stays for a bigger buffer */
     }
     gab_table_done(&encoders, id); return rc;

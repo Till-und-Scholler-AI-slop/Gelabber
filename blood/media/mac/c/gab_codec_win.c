@@ -12,6 +12,7 @@
 #define KNOB(name, ...) KNOB_(name, __VA_ARGS__)
 KNOB(RATE_KIND, STATIC_CODECAPI_AVEncCommonRateControlMode) KNOB(BITS, STATIC_CODECAPI_AVEncCommonMeanBitRate) KNOB(FROM_FUTURE, STATIC_CODECAPI_AVEncMPVDefaultBPictureCount)
 KNOB(KEY_EVERY, STATIC_CODECAPI_AVEncMPVGOPSize) KNOB(AT_ONCE, STATIC_CODECAPI_AVLowLatencyMode) KNOB(KEY_NOW, STATIC_CODECAPI_AVEncVideoForceKeyFrame)
+KNOB(LAYERS, STATIC_CODECAPI_AVEncVideoTemporalLayerCount)
 
 gab_mf_calls gab_mf;
 static BOOL CALLBACK mf_load(PINIT_ONCE once, PVOID with, PVOID *out) {
@@ -126,7 +127,7 @@ static bool begin(coder *c, bool encodes, bool on_card) {
     if (encodes && SUCCEEDED(rc)) {
         IMFMediaType_SetUINT32(packed, &MF_MT_AVG_BITRATE, c->config.bitrate); if (c->config.codec == GAB_H264) IMFMediaType_SetUINT32(packed, &MF_MT_MPEG2_PROFILE, eAVEncH264VProfile_Main);
         knob(c, &RATE_KIND, eAVEncCommonRateControlMode_CBR, false); knob(c, &BITS, c->config.bitrate, false); c->set_bits = c->config.bitrate;
-        knob(c, &FROM_FUTURE, 0, false); knob(c, &KEY_EVERY, 0x7fffffff, false); knob(c, &AT_ONCE, 1, true);
+        knob(c, &FROM_FUTURE, 0, false); knob(c, &KEY_EVERY, 0x7fffffff, false); knob(c, &AT_ONCE, 1, true); if (c->config.spares) knob(c, &LAYERS, 2, false);
         if (SUCCEEDED(rc = IMFTransform_SetOutputType(c->t, c->to, packed, 0))) rc = plain ? IMFTransform_SetInputType(c->t, c->from, plain, 0) : E_OUTOFMEMORY;
     } else if (SUCCEEDED(rc)) rc = IMFTransform_SetInputType(c->t, c->from, packed, 0);
     DROP(packed); DROP(plain); if (FAILED(rc)) return false;
@@ -244,7 +245,7 @@ int32_t gab_encoder_push(uint32_t id, uint32_t frame, int64_t pts_us, uint32_t k
 int32_t gab_encoder_next(uint32_t id, uint8_t *out, size_t cap, gab_packet *k, uint32_t timeout_ms) {
     coder *c = gab_table_use(&encoders, id); if (!c) return GAB_BAD_HANDLE;
     int32_t rc; gab_mutex_take(&c->lock); piece *p = coder_next(c, timeout_ms, &rc);
-    if (p && p->n > cap) rc = GAB_TOO_SMALL; else if (p) { memcpy(out, p->data, p->n); *k = (gab_packet){ p->pts_us, (uint32_t)p->n, p->key && p->n, p->took_us, 0 }; piece_free(take(&c->out)); }
+    if (p && p->n > cap) rc = GAB_TOO_SMALL; else if (p) { memcpy(out, p->data, p->n); *k = (gab_packet){ p->pts_us, (uint32_t)p->n, p->key && p->n, p->took_us, gab_stream_is_spare(c->config.codec, p->data, p->n) }; piece_free(take(&c->out)); }
     gab_mutex_give(&c->lock); gab_table_done(&encoders, id); return rc;
 }
 int32_t gab_encoder_bitrate(uint32_t id, uint32_t bits) { coder *c = gab_table_use(&encoders, id); if (!c) return GAB_BAD_HANDLE; atomic_store(&c->bits, bits); gab_table_done(&encoders, id); return GAB_OK; }

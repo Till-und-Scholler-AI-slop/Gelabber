@@ -32,6 +32,7 @@ test "tape: no bytes from outside upset the readers" (_seed: u64, mut t: std.Tap
             if s.now is .Some(p) { parts.push(p) }
         }
         let _ = picture_codec(whole)
+        if picture_base(whole, h.seq) is .Some(base) { assert base < h.seq }
         let _ = read_control<ToServer>(whole)
         let _ = read_control<ToClient>(whole)
     }
@@ -53,10 +54,17 @@ test "sound carries the packet before it, or only the news that the voice ended"
 
 test "a picture names its codec and how long it took to code" {
     let h = Header { kind: .Picture, flags: FLAG_KEY, track: Track { seat: 3, slot: .LiveSmall }, seq: 1 }
-    let p = write_picture(h, .Vp8, 5_000, [7])
+    let p = write_picture(h, .Vp8, 1, 5_000, [7])
     assert picture_codec(p.view_of()) == .Some(.Vp8)
     assert number(p.view_of(), 18, 2) == 50
     assert p.view_of()[20] == 7
+}
+
+test "a picture says on which one it builds, and one that names something before the first is damaged" {
+    let h = Header { kind: .Picture, track: Track { seat: 3, slot: .Live }, seq: 9 }
+    for (back, base) in [(1u8, Option.Some(8u32)), (2, .Some(7)), (0, .Some(8)), (9, .Some(0)), (10, .None)] {
+        assert picture_base(write_picture(h, .H264, back, 0, [7]).view_of(), h.seq) == base
+    }
 }
 
 test "control messages read back as they were written" {

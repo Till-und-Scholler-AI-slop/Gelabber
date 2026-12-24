@@ -33,6 +33,12 @@ priv struct View {
     skipped_small: Option<u32> = .None
     skipped_large: Option<u32> = .None
     keep: media.wire.Keep = .AsSent
+    /// It gets only the pictures on which others build: half of them, in the same size.
+    thin: bool = false
+    /// Since when its line carries far too little for it, each time that was looked at.
+    poor_since: Option<u64> = .None
+    /// It was let go, and its large size is not tried again before this.
+    let_go_until: u64 = 0
     /// How often it kept its size on a line that was behind, and when that was last.
     stays: u64 = 0
     stayed_at: u64 = 0
@@ -48,7 +54,77 @@ priv struct Strain {
     /// When to try a larger size again, and when that was done last.
     retry_at: u64 = 0
     raised_at: Option<u64> = .None
+    /// Bytes that reached the member so far, and how many had while its line was behind, by the time.
+    delivered: u64 = 0
+    times: [u64; 8] = [0; 8]
+    sums: [u64; 8] = [0; 8]
+    marked: u64 = 0
 }
+
+/// Notes what has reached the member by now, every `TICK`.
+fn Strain.mark(mut s: Strain, now_ns: u64) {
+    if s.waits_since is .None {
+        s.marked = 0
+        return
+    }
+    s.times[s.marked % 8] = now_ns
+    s.sums[s.marked % 8] = s.delivered
+    s.marked += 1
+}
+
+/// Bits per second that its line carries. Only while pictures queue does that show.
+fn Strain.carries(s: Strain) -> Option<u64> {
+    if s.marked < 4 { return .None }
+    let to = (s.marked - 1) % 8
+    let from = if s.marked < 8 { 0 } else { s.marked % 8 }
+    .Some((s.sums[to] - s.sums[from]) * 8 * SECOND / std.num.max(s.times[to] - s.times[from], 1))
+}
+
+/// A larger size, or more pictures, did not work out.
+fn Strain.setback(mut s: Strain, now_ns: u64) -> bool {
+    let failed = s.raised_at is .Some(t) && now_ns <= t + PROVEN
+    if s.raised_at.is_some() { s.failures = if failed { std.num.min(s.failures + 1, RETRY_DOUBLINGS) } else { 0 } }
+    s.raised_at = .None
+    s.retry_at = now_ns + (RETRY_FIRST << s.failures)
+    failed
+}
+
+/// The bits per second of the pictures on which others build, by the half second.
+@derive(Copy)
+struct Flow { began: u64 = 0, bytes: u64 = 0, rates: [u64; 20] = [0; 20], count: u64 = 0, spare_at: Option<u64> = .None }
+
+priv const FLOW_EVERY: u64 = 500 * MS
+/// What a line has to carry for a sharp Live in full size: its need in the last ten seconds and a tenth more, within these.
+priv const NEEDS_LEAST: u64 = 300_000
+priv const NEEDS_MOST: u64 = 3_000_000
+
+fn Flow.add(mut f: Flow, bytes: u64, now_ns: u64) {
+    if now_ns >= f.began + FLOW_EVERY {
+        if f.bytes > 0 {
+            f.rates[f.count % 20] = f.bytes * 8 * SECOND / (now_ns - f.began)
+            f.count += 1
+        }
+        f.began = now_ns
+        f.bytes = 0
+    }
+    f.bytes += bytes
+}
+
+fn Flow.need(f: Flow) -> u64 {
+    let most: u64 = 0
+    for r in f.rates { most = std.num.max(most, r) }
+    std.num.clamp(most * 110 / 100, NEEDS_LEAST, NEEDS_MOST)
+}
+
+/// How well a line carries what a Live needs, out of ten.
+fn score(carries: u64, need: u64) -> u64 { std.num.min(carries * 10 / need, 10) }
+/// A line with this score or less for `POOR_FOR` cannot carry the Live in full size.
+const POOR: u64 = 5
+priv const POOR_FOR: u64 = 10 * SECOND
+/// Then it gets the small one for so long.
+priv const LET_GO_FOR: u64 = 30 * SECOND
+/// What had queued before the first pictures were left out takes a while to leave.
+priv const THINNED: u64 = SECOND
 
 /// A try costs the room a key frame, so they get rarer: after 4, 8 … 64 s.
 priv const RETRY_FIRST: u64 = 4 * SECOND
@@ -150,7 +226,7 @@ fn Rooms.tell_watch(mut r: Rooms, i: u64, source: media.wire.Source, mut out: Ve
 }
 
 fn Rooms.drop_unfinished(r: Rooms, i: u64, seat: u16, slot: Option<media.wire.Slot>, mut out: Vec<Out>) {
-    if r.members[i].main is .Some(line) && slot is .Some(s) { out.push(.DropUnfinished { line, track: media.wire.Track { seat, slot: s } }) }
+    if r.members[i].main is .Some(line) && slot is .Some(s) { out.push(.DropUnfinished { line, track: media.wire.Track { seat, slot: s }, spares: false }) }
 }
 
 /// Tells member `owner` which sizes anybody looks at, when that changed.
@@ -200,6 +276,7 @@ pub fn Rooms.picture(mut r: Rooms, line: Line, h: media.wire.Header, now_ns: u64
     let is_key = h.has(media.wire.FLAG_KEY)
     let newest = if r.members[i].seen.lookup(slot) is .Some(l) { std.num.max(l.seq, h.seq) } else { h.seq }
     r.members[i].seen.insert(slot, Latest { at: now_ns, seq: newest })
+    if slot is .Live && h.has(media.wire.FLAG_SPARE) { r.members[i].flow.spare_at = .Some(now_ns) }
     let w = Watched { seat: h.track.seat, source }
     let need_key = false
     let switched = false
@@ -210,6 +287,10 @@ pub fn Rooms.picture(mut r: Rooms, line: Line, h: media.wire.Header, now_ns: u64
         let .Some(at) = r.members[m].main else { continue }
         if v.given == .Some(slot) {
             if h.seq < v.key {
+                r.left_out += 1
+                continue
+            }
+            if h.has(media.wire.FLAG_SPARE) && v.thin {
                 r.left_out += 1
                 continue
             }
@@ -235,14 +316,17 @@ pub fn Rooms.picture(mut r: Rooms, line: Line, h: media.wire.Header, now_ns: u64
     if switched { r.tell_sizes(i, source, mut out) }
 }
 
-/// A picture of member `line` is here whole: its sender hears how long that took.
-pub fn Rooms.arrived(r: Rooms, line: Line, h: media.wire.Header, mut out: Vec<Out>) {
-    if r.sender(line, h) is .None { return }
+/// A picture of member `line` is here whole, with so many bytes: its sender hears how long that took.
+pub fn Rooms.arrived(mut r: Rooms, line: Line, h: media.wire.Header, bytes: u64, now_ns: u64, mut out: Vec<Out>) {
+    let .Some(i) = r.sender(line, h) else { return }
+    if h.track.slot is .Live && !h.has(media.wire.FLAG_SPARE) { r.members[i].flow.add(bytes, now_ns) }
     out.push(.Send { to: line, object: media.wire.Header { kind: .Report, track: h.track, seq: h.seq, time_us: h.time_us }.alone() })
 }
 
-/// Picture `seq` was chosen for `line` but does not get there whole.
-pub fn Rooms.lost(mut r: Rooms, line: Line, track: media.wire.Track, seq: u32) {
+/// Picture `h` was chosen for `line` but does not get there whole. One on which nothing builds is no loss.
+pub fn Rooms.lost(mut r: Rooms, line: Line, h: media.wire.Header) {
+    if h.has(media.wire.FLAG_SPARE) { return }
+    let (track, seq) = (h.track, h.seq)
     let .Some(i) = r.member(line) else { return }
     let .Some(source) = track.slot.source() else { return }
     let w = Watched { seat: track.seat, source }
@@ -252,9 +336,13 @@ pub fn Rooms.lost(mut r: Rooms, line: Line, track: media.wire.Track, seq: u32) {
     r.members[i].views.insert(w, v)
 }
 
-/// Since when `line` is behind: its oldest unsent picture waits, or packets queue on the way.
-pub fn Rooms.waits(mut r: Rooms, line: Line, since: Option<u64>) {
-    if r.member(line) is .Some(i) && r.members[i].main == .Some(line) { r.members[i].strain.waits_since = since }
+/// Since when `line` is behind: its oldest unsent picture waits, or packets queue on the way. `delivered` is how many
+/// bytes have reached the other end since the line opened.
+pub fn Rooms.waits(mut r: Rooms, line: Line, since: Option<u64>, delivered: u64) {
+    let .Some(i) = r.member(line) else { return }
+    if r.members[i].main != .Some(line) { return }
+    r.members[i].strain.waits_since = since
+    r.members[i].strain.delivered = delivered
 }
 
 /// After a new connection every view needs a key frame.
@@ -264,6 +352,7 @@ fn Rooms.restart_views(mut r: Rooms, i: u64) {
         if r.find(i, w.seat) is .Some(owner) { r.members[i].views.insert(w, r.fresh(owner, w.source, v.want, v.most)) }
     }
     r.members[i].strain.waits_since = .None
+    r.members[i].strain.marked = 0
 }
 
 /// Member `i` gets one picture less, so what failed before may fit now.
@@ -272,7 +361,23 @@ fn Rooms.eased(mut r: Rooms, i: u64, now_ns: u64) {
     r.members[i].strain.retry_at = std.num.min(r.members[i].strain.retry_at, now_ns + SECOND)
 }
 
-/// Takes a size from member `i` when its line is behind: from the picture that costs most.
+/// Whether the Live of member `owner` has pictures that can be left out one by one.
+fn Rooms.has_spares(r: Rooms, owner: u64, now_ns: u64) -> bool { r.members[owner].flow.spare_at is .Some(t) && now_ns < t + SILENT_AFTER }
+
+/// Whether member `i` should have the Live `w` in full size as long as its line carries that.
+fn Rooms.is_held(r: Rooms, i: u64, w: Watched, v: View, was: media.wire.Slot) -> bool {
+    if !(w.source is .Live) || !(v.most is .Large) || was.is_small() { return false }
+    match v.keep { .Sharp => true, .Smooth => false, .AsSent => r.find(i, w.seat) is .Some(o) && r.offer(o, w.source) is .Some(x) && x.sharp }
+}
+
+/// How well the line of member `i` carries the Live of `owner`, out of ten. `.None` until that shows.
+fn Rooms.score(r: Rooms, i: u64, owner: u64) -> Option<u64> {
+    let .Some(c) = r.members[i].strain.carries() else { return .None }
+    .Some(score(c, r.members[owner].flow.need()))
+}
+
+/// Takes something from member `i` when its line is behind: from the picture that costs most. A sharp Live first
+/// loses every second picture, and while the line carries what is left of it, the others have to give way.
 fn Rooms.relieve(mut r: Rooms, i: u64, now_ns: u64, mut out: Vec<Out>) {
     let s = r.members[i].strain
     if !(s.waits_since is .Some(t) && now_ns > t + WAITS_MOST) || now_ns < s.calm_until { return }
@@ -284,6 +389,7 @@ fn Rooms.relieve(mut r: Rooms, i: u64, now_ns: u64, mut out: Vec<Out>) {
         let .Some(o) = r.offer(owner, w.source) else { continue }
         let .Some(given) = v.given else { continue }
         let c = std.num.min(o.width, 16_384).to_u64() * std.num.min(o.height, 16_384).to_u64() / (if given.is_small() { 16 } else { 1 }) + 1
+        if v.thin && r.is_held(i, w, v, given) && r.score(i, owner) == .Some(10) { c = 1 }
         if c > cost {
             cost = c
             worst = .Some(w)
@@ -292,14 +398,29 @@ fn Rooms.relieve(mut r: Rooms, i: u64, now_ns: u64, mut out: Vec<Out>) {
     let .Some(w) = worst else { return }
     let v = r.members[i].views.lookup(w) ?? return
     let .Some(was) = v.given else { return }
+    let .Some(owner) = r.find(i, w.seat) else { return }
     if now_ns > v.stayed_at + PROVEN { v.stays = 0 }
-    let sharp = match v.keep { .Sharp => true, .Smooth => false, .AsSent => r.find(i, w.seat) is .Some(o) && r.offer(o, w.source) is .Some(x) && x.sharp }
-    let stays = sharp && w.source is .Live && v.most is .Large && !was.is_small() && v.stays < STAYS_MOST
+    let held = r.is_held(i, w, v, was)
+    if held && !v.thin && r.has_spares(owner, now_ns) {
+        v.thin = true
+        r.members[i].views.insert(w, v)
+        if s.setback(now_ns) { r.tries_failed += 1 }
+        s.calm_until = now_ns + THINNED
+        r.members[i].strain = s
+        if r.members[i].main is .Some(line) { out.push(.DropUnfinished { line, track: media.wire.Track { seat: w.seat, slot: was }, spares: true }) }
+        return
+    }
+    let poor = held && r.score(i, owner) is .Some(n) && n <= POOR
+    v.poor_since = if poor { .Some(v.poor_since ?? now_ns) } else { .None }
+    let let_go = v.poor_since is .Some(t) && now_ns >= t + POOR_FOR
+    let stays = held && !let_go && v.stays < STAYS_MOST
     if stays {
         v.stays += 1
         v.stayed_at = now_ns
     } else {
         v.stays = 0
+        v.poor_since = .None
+        if held { v.let_go_until = now_ns + LET_GO_FOR }
         v.most = if v.most is .Large && !was.is_small() { .Small } else { .Off }
     }
     v.given = .None
@@ -314,23 +435,16 @@ fn Rooms.relieve(mut r: Rooms, i: u64, now_ns: u64, mut out: Vec<Out>) {
         r.members[i].asks_at.insert(w, s.calm_until)
         return
     }
-    if s.raised_at is .Some(t) {
-        let held = now_ns > t + PROVEN
-        if !held { r.tries_failed += 1 }
-        s.failures = if held { 0 } else { std.num.min(s.failures + 1, RETRY_DOUBLINGS) }
-    }
-    s.raised_at = .None
-    s.retry_at = now_ns + (RETRY_FIRST << s.failures)
+    if s.setback(now_ns) { r.tries_failed += 1 }
     s.calm_until = now_ns + CALM
     r.members[i].strain = s
-    if r.find(i, w.seat) is .Some(owner) {
-        r.tell_sizes(owner, w.source, mut out)
-        if v.target(w.source) is .Some(slot) { r.ask_key(owner, slot, now_ns, mut out) }
-    }
+    r.tell_sizes(owner, w.source, mut out)
+    if v.target(w.source) is .Some(slot) { r.ask_key(owner, slot, now_ns, mut out) }
 }
 
-/// Gives one view the next larger size again when it is time to try, the smallest first.
+/// Gives one view the next larger size again when it is time to try, the smallest first, and at last all pictures.
 fn Rooms.look_after_views(mut r: Rooms, i: u64, now_ns: u64, mut out: Vec<Out>) {
+    r.members[i].strain.mark(now_ns)
     r.relieve(i, now_ns, mut out)
     for w in r.members[i].asks_at.keys() {
         if now_ns < (r.members[i].asks_at.lookup(w) ?? 0) { continue }
@@ -342,12 +456,13 @@ fn Rooms.look_after_views(mut r: Rooms, i: u64, now_ns: u64, mut out: Vec<Out>) 
     let next: Option<Watched> = .None
     for w in r.members[i].views.keys() {
         let v = r.members[i].views.lookup(w) ?? continue
-        if v.most is .Off || (v.most is .Small && next is .None) { next = .Some(w) }
+        if v.most is .Off || (v.most is .Small && now_ns >= v.let_go_until && next is .None) { next = .Some(w) }
         if v.most is .Off { break }
     }
+    if next is .None { for w in r.members[i].views.keys() { if r.members[i].views.lookup(w) is .Some(v) && v.thin && v.most is .Large { next = .Some(w) } } }
     let .Some(w) = next else { return }
     let v = r.members[i].views.lookup(w) ?? return
-    v.most = if v.most is .Off { .Small } else { .Large }
+    if v.most is .Large { v.thin = false } else { v.most = if v.most is .Off { .Small } else { .Large } }
     r.members[i].views.insert(w, v)
     r.members[i].strain.raised_at = .Some(now_ns)
     r.tries += 1

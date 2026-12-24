@@ -22,7 +22,7 @@ fn aired(mut e: Engine, seconds: i64, nth: i64, left_out: bool) -> (Vec<(i64, Op
         let now = t * 10 * SMS
         if t % 3 == 0 && e.wants_picture(.Live, now) {
             n += 1
-            if n % nth == 0 { e.picture(.Live, .H264, true, now, [1], now) } else if left_out { e.left_out(.Live) }
+            if n % nth == 0 { e.picture(.Live, .H264, true, false, now, [1], now) } else if left_out { e.left_out(.Live) }
         }
         e.on_time(now)
         for d in e.take() {

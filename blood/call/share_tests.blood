@@ -72,3 +72,11 @@ test "no more pictures are coded than wanted, and a camera that trembles loses n
         assert taken >= least && taken <= most
     }
 }
+
+test "only the large picture of a Live has pictures that can be left out, and not when there are few of them" {
+    let both = Option.Some(Sharing { offer: FULL, fps: 30, small: true, large: true })
+    for p in divide(50_000_000, both, both, Thrift {}, HERE, []) { assert p.1.spares == (p.0 is .Live) }
+    // With so few bits a sharp Live shows seven pictures a second.
+    let few = divide(300_000, .None, looked_at(FULL, 30), Thrift { sharp: true }, HERE, [])
+    assert few[0].0 is .Live && few[0].1.fps < 10 && !few[0].1.spares
+}

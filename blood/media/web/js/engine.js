@@ -94,8 +94,8 @@ export class Engine {
   }
   liveSound(pcm) { return this.acts(this.wasm.call_live_sound(this.call, this.samples(pcm), pcm.length, now())); }
   wantsPicture(slot) { return this.wasm.call_wants_picture(this.call, SLOTS.indexOf(slot), now()) !== 0; }
-  picture(slot, codec, key, taken, data) {
-    return this.acts(this.wasm.call_picture(this.call, SLOTS.indexOf(slot), CODECS.indexOf(codec), key ? 1 : 0, taken, this.bytes(data), data.length, now()));
+  picture(slot, codec, key, spare, taken, data) {
+    return this.acts(this.wasm.call_picture(this.call, SLOTS.indexOf(slot), CODECS.indexOf(codec), key ? 1 : 0, spare ? 1 : 0, taken, this.bytes(data), data.length, now()));
   }
   broke(seat, source) { return this.acts(this.wasm.call_broke(this.call, seat, SOURCES.indexOf(source), now())); }
   onTime() { return this.acts(this.wasm.call_on_time(this.call, now())); }

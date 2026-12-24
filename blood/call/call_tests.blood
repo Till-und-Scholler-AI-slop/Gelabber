@@ -75,7 +75,7 @@ test "pictures that nobody looks at get nothing, and the parts never exceed the 
 
 fn shot(slot: media.wire.Slot, seq: u32, key: bool, taken: i64) -> (media.wire.Header, std.bytes.Bytes) {
     let h = media.wire.Header { kind: .Picture, flags: if key { media.wire.FLAG_KEY } else { 0 }, track: media.wire.Track { seat: 2, slot }, seq, time_us: taken.to_u64() }
-    (h, media.wire.write_picture(h, .H264, 0, [1]))
+    (h, media.wire.write_picture(h, .H264, 1, 0, [1]))
 }
 
 fn shown(out: Vec<Do>) -> Vec<(u64, bool, i64)> {
@@ -101,6 +101,49 @@ test "pictures that overtake each other are decoded in order, from a key frame o
     assert all[all.len() - 1].0 == 60 * 33_000
     // A key frame that arrives early takes the place of the few before it.
     assert all.len() >= 54
+}
+
+/// A picture of a Live in which nothing builds on the even ones.
+fn half(seq: u32, taken: i64) -> (media.wire.Header, std.bytes.Bytes) {
+    let spare = seq % 2 == 0
+    let flags = if seq == 1 { media.wire.FLAG_KEY } else if spare { media.wire.FLAG_SPARE } else { 0 }
+    let h = media.wire.Header { kind: .Picture, flags, track: media.wire.Track { seat: 2, slot: .Live }, seq, time_us: taken.to_u64() }
+    (h, media.wire.write_picture(h, .H264, if spare { 1 } else { 2 }, 0, [1]))
+}
+
+test "a viewer who gets only the pictures on which others build sees each of them in time, and asks for nothing" {
+    let t = Tile.new(2, .Live, .Large)
+    let out: Vec<Do> = []
+    for n in 1u32..=60 {
+        if n % 2 == 0 && n > 10 { continue }
+        let taken = n.to_i64() * 33 * SMS
+        let now = taken + (if n % 3 == 0 { 70 } else { 50 }) * SMS
+        t.release(.None, now, mut out)
+        let (h, b) = half(n, taken)
+        t.put(h, move b, .None, now, mut out)
+        if t.next_deadline() < now + 33 * SMS { t.release(.None, t.next_deadline(), mut out) }
+        assert t.look(now) is .None
+    }
+    let all = shown(out)
+    assert all.len() == 35
+    for i in 1..all.len() { assert all[i].0 > all[i - 1].0 && all[i].2 - all[i].0.to_i64() <= 75 * SMS }
+}
+
+test "a picture on which nothing builds is waited for until the next one is due, and shown when it comes by then" {
+    for (late, seen) in [(60i64, [1u64, 2, 3, 4, 5]), (200, [1, 2, 3, 5, 0])] {
+        let t = Tile.new(2, .Live, .Large)
+        let out: Vec<Do> = []
+        // The first one came late, so there is time.
+        for (n, way) in [(1u32, 120i64), (2, 87), (3, 54), (5, 21)] {
+            let (h, b) = half(n, n.to_i64() * 33 * SMS)
+            t.put(h, move b, .None, (n.to_i64() * 33 + way) * SMS, mut out)
+        }
+        let come = (4 * 33 + late) * SMS
+        if t.next_deadline() < come { t.release(.None, t.next_deadline(), mut out) }
+        let (h, b) = half(4, 4 * 33 * SMS)
+        t.put(h, move b, .None, come, mut out)
+        assert [x.0 / 33_000 for x in shown(out)] == [n for n in seen if n > 0]
+    }
 }
 
 test "the other size takes over at its key frame, and the old one never comes back over it" {
@@ -335,9 +378,9 @@ test "an encoder runs only while somebody looks, starts with a key frame, and st
         e.receive(.Main, say(.Send { source: .Live, small: false, large: true }, 1), 0)?
         let started = e.take()
         assert started.len() == 1 && started[0] is .Code { slot, coding } && slot == .Live && coding.bits == 5_000_000 && coding.fps == 60
-        e.picture(.Live, .H264, false, 0, [1], 0)
+        e.picture(.Live, .H264, false, false, 0, [1], 0)
         assert e.take()[0] is .Key { .. }
-        e.picture(.Live, .H264, true, 0, [1], 0)
+        e.picture(.Live, .H264, true, false, 0, [1], 0)
         assert e.take()[0] is .Send { sure, .. } && sure
         e.receive(.Main, say(.Rights(model.Call.Rights { live: false }), 2), 0)?
         assert e.take()[0] is .Stop { slot } && slot == .Live
@@ -383,7 +426,7 @@ test "damaged objects from the network change nothing" (seed: u64) {
 fn seen_of(mut e: Engine, seq: u32, now: i64) -> Vec<(u16, media.wire.Source)> needs { opus.Native } fails { opus.Error } {
     for (seat, slot) in [(2u16, media.wire.Slot.Camera), (2, .Live), (3, .Camera)] {
         let h = media.wire.Header { kind: .Picture, flags: media.wire.FLAG_KEY, track: media.wire.Track { seat, slot }, seq, time_us: now.to_u64() }
-        e.receive(.Main, media.wire.write_picture(h, .H264, 0, [1]), now)?
+        e.receive(.Main, media.wire.write_picture(h, .H264, 1, 0, [1]), now)?
     }
     let all: Vec<(u16, media.wire.Source)> = []
     for d in e.take() { if d is .Decode { seat, source, .. } { all.push((seat, source)) } }

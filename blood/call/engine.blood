@@ -688,10 +688,21 @@ fn Engine.drop_ear(mut e: Engine, seat: u16, slot: media.wire.Slot) needs { opus
 
 // ---- time ----
 
-pub fn Engine.next_deadline(e: Engine) -> i64 { if e.ended { std.i64.MAX } else { e.next_tick } }
+pub fn Engine.next_deadline(e: Engine) -> i64 {
+    if e.ended { return std.i64.MAX }
+    let at = e.next_tick
+    for t in e.tiles { at = std.num.min(at, t.next_deadline()) }
+    at
+}
 
 pub fn Engine.on_time(mut e: Engine, now_us: i64) {
-    if e.ended || now_us < e.next_tick { return }
+    if e.ended { return }
+    for i in 0..e.tiles.len() {
+        if now_us < e.tiles[i].next_deadline() { continue }
+        let sound = e.sound_of(e.tiles[i].seat, e.tiles[i].source, now_us)
+        e.tiles[i].release(sound, now_us, mut e.todo)
+    }
+    if now_us < e.next_tick { return }
     if now_us > e.next_tick + PAUSE { e.wakes(now_us) }
     e.next_tick = now_us + TICK
     for m in e.mic.wants(now_us) { e.todo.push(.Load { model: m }) }
