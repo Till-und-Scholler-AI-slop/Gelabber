@@ -157,6 +157,10 @@ fn Screen.more<Msg: std.Storable + std.Clone>(mut s: Screen<Msg>, n: Node) {
                     s.out.push_u32_le(look)
                 }
             }
+            .Zoom { percent, x, y } => {
+                s.out.push_byte(14)
+                for n in [percent, x, y] { s.out.push_u32_le(n.cast_unsigned()) }
+            }
             .Typing { kind } => {
                 s.out.push_byte(5)
                 s.str(kind)
@@ -180,11 +184,11 @@ fn Screen.more<Msg: std.Storable + std.Clone>(mut s: Screen<Msg>, n: Node) {
                 s.str(name)
             }
             .Calls { rank } => {
-                s.out.push_byte(14)
+                s.out.push_byte(15)
                 s.out.push_u32_le(rank)
             }
             .Edge { up, rank } => {
-                s.out.push_byte(15)
+                s.out.push_byte(16)
                 s.out.push_byte(if up { 1 } else { 0 })
                 s.out.push_u32_le(rank)
             }

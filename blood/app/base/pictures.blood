@@ -18,6 +18,8 @@ pub fn Shot.read(name: str) -> Option<Shot> {
 }
 
 pub struct Pictures {
+    /// The browser holds the own pictures back.
+    standing: bool = false
     look: model.Picture.Settings = model.Picture.Settings {}
     /// The camera that the person chose, by the name the host gave it; empty for the system's.
     device: str = ""
@@ -41,6 +43,8 @@ pub struct Own {
     /// The others get it. Before that only we see it.
     air: bool = false
     why: Option<CallNo> = .None
+    /// Its sound is on, and there has been nothing to hear for some seconds.
+    silent: bool = false
 }
 
 pub fn Own.is_on(o: Own) -> bool { o.air && (o.opening || o.shot.is_some()) }
@@ -117,6 +121,8 @@ fn Pictures.hear(mut p: Pictures, t: CallTold) {
     match t {
         .Camera { shows, why } => p.camera = told(p.camera, shows, why)
         .Live { shows, why } => p.live = told(p.live, shows, why)
+        .LiveSilent { on } => p.live.silent = on
+        .Standing { on } => p.standing = on
         .Cameras { cameras } => p.cameras = cameras.clone()
         .Seen { seat, source, on } => {
             let shot = Shot { seat, source }
@@ -131,7 +137,7 @@ fn Pictures.hear(mut p: Pictures, t: CallTold) {
     }
 }
 
-fn told(o: Own, shows: Option<CallShot>, why: Option<CallNo>) -> Own { Own { opening: false, shot: shows, air: o.air && shows.is_some(), why } }
+fn told(o: Own, shows: Option<CallShot>, why: Option<CallNo>) -> Own { Own { opening: false, shot: shows, air: o.air && shows.is_some(), why, silent: o.silent && shows.is_some() } }
 
 /// The address of a person's picture, or empty.
 pub fn Core.picture_of(c: Core, id: model.Id<model.User>) -> str {

@@ -55,9 +55,11 @@ pub fn handle(mut w: srv.live.World, who: srv.live.Actor, move cmd: model.Drawin
             .Yes(.Done)
         }
         .Point { server, at } => {
-            let _ = seat(w, who, server)?
+            let m = seat(w, who, server)?
+            // Who may not draw has no pointer either: one can write with it.
+            let free = try m.check(.Draw, srv.live.now_ms())
             // One that comes too soon is dropped, because the next one says more.
-            if at is .None || !w.is_spent("point", "${who.user.n}", POINTS) {
+            if at is .None || free.is_ok() && !w.is_spent("point", "${who.user.n}", POINTS) {
                 if at is .Some(_) { w.limit("point", "${who.user.n}", POINTS)? }
                 point(mut w, who, server, at)
             }

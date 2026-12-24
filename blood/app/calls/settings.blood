@@ -164,7 +164,7 @@ fn filters(c: app.base.Core, hints: bool, mut b: view.Build<Msg>) {
 fn volumes(c: app.base.Core, mut b: view.Build<Msg>) {
     let v = c.calls.setup.settings
     kit.slider(mut b, kit.Slider { label: c.t(lang.sound.VOICES), hint: c.t(lang.sound.LOUDER), most: 200, step: 5, value: place_of(v.voices), shown: "${v.voices} %" }, .Set(.Slide { knob: .Voices, at: "" }), .Set(.Rest(.Voices)))
-    kit.slider(mut b, kit.Slider { label: c.t(lang.sound.LIVES), most: 200, step: 5, value: place_of(v.lives), shown: "${v.lives} %" }, .Set(.Slide { knob: .Lives, at: "" }), .Set(.Rest(.Lives)))
+    all_lives_loudness(c, mut b)
     kit.switch(mut b, kit.Switch { label: c.t(lang.sound.LIVES_OFF), on: c.calls.setup.lives_off }, .Set(.Turn(.LivesOff)))
 }
 
@@ -254,3 +254,9 @@ fn draw_test(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
 
 /// From here on the microphone is too loud for its own converter.
 const CLIPS_DB: i32 = -1
+
+/// How loud all Lives are together.
+fn all_lives_loudness(c: app.base.Core, mut b: view.Build<Msg>) {
+    let v = c.calls.setup.settings
+    kit.slider(mut b, kit.Slider { label: c.t(lang.sound.LIVES), most: 200, step: 5, value: place_of(v.lives), shown: "${v.lives} %" }, .Set(.Slide { knob: .Lives, at: "" }), .Set(.Rest(.Lives)))
+}

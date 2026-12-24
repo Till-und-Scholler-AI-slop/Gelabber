@@ -77,6 +77,16 @@ pub fn Core.fixed_keys(c: Core) -> Vec<(lang.Text, Vec<Fixed>)> {
             Fixed { key: Key { key: "+" }, what: lang.whiteboard.IN }
             Fixed { key: Key { key: "-" }, what: lang.whiteboard.OUT }
         ])
+        (lang.pictures.PICTURES, [
+            Fixed { key: Key { key: "K" }, what: lang.watching.CINEMA }
+            Fixed { key: Key { key: "M" }, what: lang.watching.MIC_THERE }
+            Fixed { key: Key { key: " " }, what: lang.watching.MIC_THERE }
+            Fixed { key: Key { key: "Escape" }, what: lang.watching.LEAVE }
+            Fixed { key: Key { key: "+" }, what: lang.watching.LARGER }
+            Fixed { key: Key { key: "-" }, what: lang.watching.SMALLER }
+            Fixed { key: Key { key: "0" }, what: lang.watching.ENTIRE }
+            Fixed { key: Key { key: "ArrowLeft" }, what: lang.watching.MOVE }
+        ])
         (lang.shell.LISTS, [
             Fixed { key: Key { key: "ArrowUp" }, what: lang.shell.ROW_UP }
             Fixed { key: Key { key: "ArrowDown" }, what: lang.shell.ROW_DOWN }

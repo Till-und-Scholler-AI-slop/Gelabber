@@ -111,16 +111,24 @@ pub enum Event {
     Stay
     /// A press with Shift held, for what can be done several times in a row. Who does not hear it is pressed.
     Again
+    /// A wheel with Ctrl or two fingers on something with `More.Zoom`: how many percent more, and where in
+    /// the box in ten-thousandths (`25 5000 5000`).
+    Zoom
+    /// It is pulled by so many ten-thousandths of the box: `-120 40`.
+    Pan
+    /// Something that can be put into any corner of its pane was dropped near this one: `TopLeft`.
+    Corner
 }
 
 /// The events by the number a host sends.
-pub const EVENTS: [Event; 25] = [
+pub const EVENTS: [Event; 28] = [
     .Press, .Input, .Submit, .Context, .Files, .Dismiss, .Older, .Newer, .Cancel, .Settle
     .Drop, .Nudge, .SwipeLeft, .SwipeRight, .SwipeEdge, .Twice, .Hold, .Free, .Walk, .Take, .Key
     .Caret
     .Pen
     .Stay
     .Again
+    .Zoom, .Pan, .Corner
 ]
 
 pub fn Event.bit(e: Event) -> u32 {
@@ -131,6 +139,7 @@ pub fn Event.bit(e: Event) -> u32 {
         .Pen => 4194304
         .Stay => 8388608
         .Again => 16777216
+        .Zoom => 33554432, .Pan => 67108864, .Corner => 134217728
     }
 }
 
@@ -195,6 +204,9 @@ pub enum More {
     /// A button over one end of the box around it. It shows only while something in there with this `rank`,
     /// and nothing more urgent, calls from beyond that end. Pressed, it brings the nearest of those into sight.
     Edge { up: bool, rank: u32 }
+    /// How far a picture is enlarged, 100 for the whole of it, and where the middle of the visible part lies,
+    /// in ten-thousandths of the picture.
+    Zoom { percent: i32, x: i32, y: i32 }
 }
 
 /// What `More.Edge` says.
@@ -326,6 +338,12 @@ pub fn Node.tip(n: Node) -> Option<(str, str)> {
     for m in n.more { if m is .Tip { text, keys } { return .Some((text.clone(), keys.clone())) } }
     .None
 }
+/// How far a picture is enlarged, and the middle of what shows, as `More.Zoom` says it.
+pub fn Node.zoom(n: Node) -> Option<(i32, i32, i32)> {
+    for m in n.more { if m is .Zoom { percent, x, y } { return .Some((percent, x, y)) } }
+    .None
+}
+
 /// Whether the node reacts to `e`.
 pub fn Node.hears(n: Node, e: Event) -> bool { n.bits & e.bit() != 0 }
 

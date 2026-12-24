@@ -2,7 +2,7 @@
 import { off } from './dom.js'
 import { alone, ios } from './install.js'
 
-const INPUT = 1, SETTLE = 9, DROP = 10, EDGE = 14, CANCEL = 8, HOLD = 16, FREE = 17, KEY = 20
+const INPUT = 1, CANCEL = 8, SETTLE = 9, DROP = 10, EDGE = 14, HOLD = 16, FREE = 17, KEY = 20, ZOOM = 25, PAN = 26, CORNER = 27
 const GRIP = 45, AWAY = 40
 
 export function hands({ root, act, wants, opened, slides, tell }) {
@@ -250,5 +250,113 @@ export function hands({ root, act, wants, opened, slides, tell }) {
   }, true)
   addEventListener('blur', letGo)
   root.addEventListener('focusout', e => { if (e.target._on >> KEY & 1 && e.target.tagName === 'BUTTON' && document.hasFocus()) act(e.target, CANCEL) })
-  return { watch(keys) { letGo(); watched = keys } }
+
+  // ---- an enlarged picture -----------------------------------------------------------------
+  const STEP = 25
+  let rest = 0 // of a pinch, which moves by less than a percent
+  const zoom = (el, percent, x, y) => {
+    const b = el.getBoundingClientRect(), whole = Math.round(rest += percent)
+    if (!whole) return
+    rest -= whole
+    act(el, ZOOM, `${whole} ${Math.round((x - b.left) / b.width * 10000)} ${Math.round((y - b.top) / b.height * 10000)}`)
+  }
+  const pan = (el, dx, dy) => act(el, PAN, `${Math.round(dx / el.clientWidth * 10000)} ${Math.round(dy / el.clientHeight * 10000)}`)
+  root.addEventListener('wheel', e => {
+    if (!e.ctrlKey && !e.metaKey) return
+    const el = wants(e.target, ZOOM)
+    if (!el) return
+    e.preventDefault()
+    // Fingers on a trackpad send many small turns, a wheel few large ones.
+    const wheel = e.deltaMode || Math.abs(e.deltaY) >= 40
+    zoom(el, wheel ? -Math.sign(e.deltaY) * STEP : el._zoom[0] * (Math.exp(-e.deltaY / 100) - 1), e.clientX, e.clientY)
+  }, { passive: false })
+  const touches = new Map()
+  let pulled = null
+  root.addEventListener('pointerdown', e => {
+    const el = !e.button && wants(e.target, PAN)
+    if (!el) return
+    if (e.pointerType === 'touch') touches.set(e.pointerId, { x: e.clientX, y: e.clientY })
+    pulled = el
+    if (e.pointerType !== 'touch') touches.clear()
+  })
+  addEventListener('pointermove', e => {
+    if (!pulled?.isConnected) return
+    if (e.pointerType !== 'touch') { if (e.buttons & 1 && pulled._zoom?.[0] > 100) pan(pulled, e.movementX, e.movementY); return }
+    const was = touches.get(e.pointerId)
+    if (!was) return
+    const other = [...touches].find(([id]) => id !== e.pointerId)?.[1], now = { x: e.clientX, y: e.clientY }
+    touches.set(e.pointerId, now)
+    if (!other) { if (pulled._zoom?.[0] > 100 && pulled.closest('main[class^=cover]')) pan(pulled, now.x - was.x, now.y - was.y); return }
+    const far = p => Math.hypot(p.x - other.x, p.y - other.y)
+    zoom(pulled, pulled._zoom[0] * (far(now) / (far(was) || 1) - 1), (now.x + other.x) / 2, (now.y + other.y) / 2)
+    // Each of the two fingers moves the middle between them by half of its own way.
+    pan(pulled, (now.x - was.x) / 2, (now.y - was.y) / 2)
+  })
+  const loose = e => { touches.delete(e.pointerId); if (!touches.size) pulled = null }
+  addEventListener('pointerup', loose)
+  addEventListener('pointercancel', loose)
+
+  // ---- a view that sticks to a corner ------------------------------------------------------
+  const GLIDE = 180
+  let flown = null, stood = null
+  root.addEventListener('pointerdown', e => {
+    const el = !e.button && wants(e.target, CORNER)
+    if (el && !e.target.closest('button,a,input,dialog')) flown = { el, x: e.clientX, y: e.clientY }
+  })
+  addEventListener('pointermove', e => {
+    if (!flown) return
+    const dx = e.clientX - flown.x, dy = e.clientY - flown.y
+    if (!flown.goes && Math.hypot(dx, dy) < 4) return
+    flown.goes = true
+    flown.el.style.translate = `${dx}px ${dy}px`
+  })
+  const land = done => {
+    const f = flown
+    flown = null
+    if (!f?.goes) return
+    addEventListener('click', eat, { capture: true, once: true })
+    setTimeout(() => removeEventListener('click', eat, true))
+    const b = f.el.getBoundingClientRect(), pane = f.el.parentElement.getBoundingClientRect()
+    f.el.style.translate = ''
+    stood = { el: f.el, box: b }
+    const at = `${b.top + b.height / 2 < pane.top + pane.height / 2 ? 'Top' : 'Bottom'}${b.left + b.width / 2 < pane.left + pane.width / 2 ? 'Left' : 'Right'}`
+    if (done) act(f.el, CORNER, at)
+    glide()
+  }
+  addEventListener('pointerup', () => land(true))
+  addEventListener('pointercancel', () => land(false))
+  /** From where the view stood to where it stands now. */
+  function glide() {
+    const el = root.querySelector('[data-corner]')
+    if (!el || flown?.goes) return
+    const box = el.getBoundingClientRect(), was = stood
+    stood = { el, box }
+    if (was?.el !== el || document.documentElement.hasAttribute('data-still')) return
+    const dx = was.box.left - box.left, dy = was.box.top - box.top
+    if (Math.hypot(dx, dy) > 1) el.animate([{ translate: `${dx}px ${dy}px` }, { translate: '0px' }], { duration: GLIDE, easing: 'ease-out' })
+  }
+
+  // ---- resting -----------------------------------------------------------------------------
+  // Controls over a large picture go when nobody moves, and the pointer with them.
+  const REST = 3000
+  let covered = false, idle = 0, spot = ''
+  function wake() {
+    clearTimeout(idle)
+    document.documentElement.removeAttribute('data-rests')
+    if (covered) idle = setTimeout(() => document.documentElement.setAttribute('data-rests', ''), REST)
+  }
+  // A browser also sends a move when something else comes to lie under a pointer that stands still.
+  addEventListener('pointermove', e => { const at = `${e.clientX} ${e.clientY}`; if (at !== spot) { spot = at; wake() } }, true)
+  for (const name of ['pointerdown', 'keydown', 'focusin']) addEventListener(name, wake, true)
+
+  return {
+    /** The keys of a call that count now. */
+    watch(keys) { letGo(); watched = keys },
+    /** After every change of the page. */
+    look() {
+      glide()
+      const now = !!root.querySelector('main[class^=cover]')
+      if (now !== covered) { covered = now; wake() }
+    },
+  }
 }

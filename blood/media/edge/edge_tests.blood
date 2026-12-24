@@ -339,3 +339,65 @@ test "what is no WebSocket is turned away" {
         assert w.is_closed()
     }
 }
+
+test "a client over WebSocket that never reads is given up, with everything that waits for it" {
+    provide { quic.Native, Crypto, std.sys.Clock.Live, std.sys.Random.Fixed } {
+        let node = Node.new(Certificate.new(unix_now())?, media.wire.Signer.with_key([1]), local(443))?
+        defer node.close()
+        // Nobody has asked this one for a ticket yet.
+        let id = node.ws_opened("a")
+        node.ws_received(id, std.bytes.of_str(REQUEST), NOW)
+        let pings = std.bytes.Bytes.new()
+        for _ in 0..100 { pings.push_bytes(frame(9, true, Vec.filled(125, 1u8)).view_of()) }
+        for _ in 0..400 { node.ws_received(id, pings.view_of(), NOW) }
+        assert node.ws_waiting(id) <= SURE_BACKLOG + 200
+        // One with a ticket stops reading in the middle of a picture.
+        let (viewer, _) = node.joins_by_ws(1)
+        let _ = node.ws.modify(viewer) { mut w => { let _ = w.link.send_picture(media.wire.Track { seat: 9, slot: .Live }, Vec.filled(3_000_000, 9u8), NOW) } }
+        for s in 1u64..=20 { node.on_time(NOW + s * 1_000 * MS) }
+        for x in [id, viewer] { assert node.ws_is_done(x) && node.ws_waiting(x) == 0 }
+    }
+}
+
+test "somebody in a call cannot drown the others in changes of themselves, or in sound of any size" {
+    provide { quic.Native, Crypto, std.sys.Clock.Live, std.sys.Random.Fixed } {
+        let node = Node.new(Certificate.new(unix_now())?, media.wire.Signer.with_key([1]), local(443))?
+        defer node.close()
+        let (loud, seat) = node.joins_by_ws(1)
+        let (other, _) = node.joins_by_ws(2)
+        let _ = node.objects_for(other)
+        let _ = node.news()
+        for n in 0u32..2_001 { node.ws_received(loud, frame(2, true, media.wire.write_control(n + 1, media.wire.ToServer.Set { muted: n % 2 == 0, deafened: false }).view_of()).view_of(), NOW) }
+        let told = node.objects_for(other).len()
+        assert told > 0 && told <= 50 && node.news().len() <= 50
+        // What they are at the end is told a little later.
+        for s in 1u64..=11 { node.on_time(NOW + s * 100 * MS) }
+        let last = false
+        for o in node.objects_for(other) { if media.wire.read_control<media.wire.ToClient>(o.view_of()) is .Some(.Person(p)) { last = p.muted } }
+        assert last
+        node.ws_received(loud, frame(2, true, media.wire.write_control(2_002, media.wire.ToServer.Set { muted: false, deafened: false }).view_of()).view_of(), NOW + 3_000 * MS)
+        let _ = node.objects_for(other)
+        let h = media.wire.Header { kind: .Sound, track: media.wire.Track { seat, slot: .Voice }, seq: 1 }
+        node.ws_received(loud, frame(2, true, media.wire.write_sound(h, [], Vec.filled(60_000, 1u8)).view_of()).view_of(), NOW + 3_000 * MS)
+        assert node.objects_for(other).is_empty()
+    }
+}
+
+test "one household has the places of one, also with many addresses of IPv6" {
+    provide { quic.Native, Crypto, std.sys.Clock.Live, std.sys.Random.Fixed } {
+        let c = Certificate.new(unix_now())?
+        let node = Node.new(c, media.wire.Signer.with_key([1]), local(443))?
+        defer node.close()
+        node.limit(Limits { unseated_each: 3 })
+        let now = NOW
+        let tls = media.line.trust(std.bytes.to_str(c.cert_pem.view_of())?)?
+        defer tls.close()
+        for n in 1..=8 {
+            let at = std.sys.SocketAddr.parse(if n < 8 { "[2001:db8:1:2::$n]:5000" } else { "[2001:db8:1:3::1]:5000" })?
+            let line = media.line.Line.open(tls, at, local(443), now)?
+            defer line.close()
+            settle(mut node, mut line, at, mut now)
+        }
+        assert node.connections() == 4
+    }
+}

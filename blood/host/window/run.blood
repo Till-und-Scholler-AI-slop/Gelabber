@@ -169,6 +169,12 @@ pub fn turn(mut r: ui.app.Runner<ui.app.Main, host.desk.Msg>, mut c: Client, mut
         tell(mut r, mut c, .Bell)
     }
     c.wind(clock)
+    if handle != 0 && (c.whole || !(c.fill is .No)) {
+        let wanted = c.whole
+        if c.fill(host.system.Outside.is_full(), now_ms()) { let _ = ui.WindowHost.toggle_fullscreen(handle) }
+        // The person left it, and the client has to draw that.
+        if wanted && !c.whole { tell(mut r, mut c, .Bell) }
+    }
     if a.raise && handle != 0 {
         a.raise = false
         host.system.Outside.raise()

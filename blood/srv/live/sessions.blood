@@ -8,6 +8,8 @@ pub const WINDOWS_MOST: u64 = 16
 pub const CATCH_UP_MOST: u64 = 1_048_576
 /// How long a session waits for its client to come back.
 pub const SESSION_WAITS_MS: i64 = 300_000
+/// Live connections of one person, on all their devices together. As many sessions are kept for them.
+pub const CONNECTIONS_MOST: u64 = 32
 
 /// One client from its first text until it is gone for good. It outlives its connections.
 priv struct Session {
@@ -46,6 +48,7 @@ pub fn World.close(mut w: World, conn: u64) { w.out.push(.Close { conn }) }
 /// Starts a session on a connection. From here on it hears events, so its first picture of the
 /// world has to be made before the next command runs.
 pub fn World.enter(mut w: World, conn: u64, move who: Actor) -> str needs { std.sys.Random } {
+    w.make_place(who.user)
     let name = secret()
     let servers: Set<model.Id<model.Server>> = Set.new()
     let rooms: Map<model.Id<model.Room>, model.Id<model.Server>> = Map.new()
@@ -57,6 +60,14 @@ pub fn World.enter(mut w: World, conn: u64, move who: Actor) -> str needs { std.
     }
     w.sessions.push(Session { name: name.clone(), who, conn: .Some(conn), events: Tail.new(w.number(.MissedEvents).to_u64()), left_ms: 0, servers, rooms, holds, window: model.Notify.Window {} })
     name
+}
+
+/// Forgets the oldest sessions that wait for a client of this person when there are too many.
+priv fn World.make_place(mut w: World, user: model.Id<model.User>) {
+    while w.sessions.filter({ s => s.who.user == user }).len() >= CONNECTIONS_MOST {
+        let .Some(i) = w.sessions.find_index({ s => s.who.user == user && s.conn is .None }) else { return }
+        let _ = try w.sessions.remove(i)
+    }
 }
 
 /// Goes on with a session on a new connection and sends what the client missed. False when that

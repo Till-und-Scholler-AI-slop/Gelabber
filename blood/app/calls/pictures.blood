@@ -5,7 +5,7 @@ namespace app.calls
 pub enum View { Grid, Focus }
 
 /// A Live of somebody else, also for a while after it ended.
-struct Known { user: model.Id<model.User>, seat: u16, watched: bool = false, stopped: bool = false, gone_ms: Option<i64> = .None }
+struct Known { user: model.Id<model.User>, seat: u16, watched: bool = false, stopped: bool = false, gone_ms: Option<i64> = .None, keep: media.wire.Keep = .AsSent }
 
 pub struct Stage {
     /// `.None`: the person chose no view in this call.
@@ -26,6 +26,14 @@ pub struct Stage {
     offers: Option<Vec<app.base.CallScreen>> = .None
     /// Pictures that should have come by now, and those that are given up.
     waits: Vec<Wait> = []
+    cinema: bool = false
+    /// A picture over the whole screen, and under it perhaps the stage.
+    whole: Option<app.base.Shot> = .None
+    whole_stage: bool = false
+    zoom: Option<Zoom> = .None
+    float: Float = Float {}
+    /// Hints that the person closed. They come back with the next Live.
+    shut: Vec<(u16, Stutter)> = []
 }
 
 struct Wait { shot: app.base.Shot, since_ms: i64 }
@@ -69,6 +77,9 @@ pub enum Scene {
     Flip(Flag)
     Defaults
     Reload(app.base.Shot)
+    See(See)
+    Prefer { seat: u16, keep: media.wire.Keep }
+    ShutHint { seat: u16, hint: Stutter }
 }
 
 /// So many Lives start to play by themselves.
@@ -108,6 +119,11 @@ fn play(mut s: State, m: Scene, mut c: app.base.Core) {
             c.set_look(model.Picture.Settings { live_sound: .Some(!wants_sound(c)), ..look })
             if c.calls.pictures.live.shot.is_some() { live(false, mut c) }
         }
+        .Prefer { seat, keep } => {
+            for k in mut s.stage.lives { if k.seat == seat { k.keep = keep } }
+            c.fx.push(.Call(.Prefer { seat, keep }))
+        }
+        .ShutHint { seat, hint } => s.stage.shut.push((seat, hint))
         .LiveSharp => c.set_look(model.Picture.Settings { sharp: !look.sharp, ..look })
         .Watch(seat) => {
             s.stage.front = .Some(app.base.Shot { seat, source: .Live })
@@ -128,6 +144,7 @@ fn play(mut s: State, m: Scene, mut c: app.base.Core) {
             s.stage.resume = live_people(c, room)
             join(mut s, room, mut c)
         }
+        .See(x) => see(mut s, x, mut c)
         .Pin(shot) => {
             s.stage.pinned = .Some(shot)
             s.stage.front = .Some(shot)
@@ -268,6 +285,7 @@ fn lives(mut s: State, mut c: app.base.Core) {
         } else if s.stage.resume.contains(user) { starts = true } else {
             starts = c.calls.pictures.look.watch_new && !s.stage.before.contains(user) && c.calls.pictures.watched.len() < ALONE_MOST
         }
+        if known.keep != .AsSent { c.fx.push(.Call(.Prefer { seat, keep: known.keep })) }
         s.stage.lives.push(move known)
         if starts { watch(mut s, seat, mut c) }
     }
@@ -320,7 +338,10 @@ fn sight(s: Stage, c: app.base.Core, shot: app.base.Shot) -> Sight {
 
 /// Runs after everything that may change the pictures: forgets what is gone and times what is awaited.
 fn follow(mut s: State, mut c: app.base.Core) {
-    if c.calls.here.is_none() { return }
+    if c.calls.here.is_none() {
+        tell_light(mut s, mut c)
+        return
+    }
     lives(mut s, mut c)
     let all = shots(s.stage, c)
     if s.stage.pinned is .Some(x) && !all.contains(x) { s.stage.pinned = .None }
@@ -330,6 +351,7 @@ fn follow(mut s: State, mut c: app.base.Core) {
         s.stage.waits.push(Wait { shot: x, since_ms: c.now_ms })
         c.fx.push(.After { tag: LATE, ms: LOADING_MS })
     }
+    follow_view(mut s, mut c)
 }
 
 /// The next moment at which a picture that is awaited changes what it says.
@@ -351,6 +373,7 @@ fn put_away(mut s: State, room: model.Id<model.Room>, mut c: app.base.Core) {
     c.calls.pictures.live = app.base.Own {}
     c.calls.pictures.watched.clear()
     c.calls.pictures.seen.clear()
+    tell_whole(mut s, mut c)
 }
 
 fn hear_pictures(mut s: State, news: app.base.News, mut c: app.base.Core) {
@@ -389,6 +412,7 @@ fn hear_pictures(mut s: State, news: app.base.News, mut c: app.base.Core) {
         }
         .Call(.Live { shows, why }) => { if why is .Some(w) { no_live(w, shows.is_some(), mut c) } }
         .Chosen { tag } => {
+            if tag.starts_with(app.base.WATCH) { return play(mut s, .WatchIn(model.Id<model.Room> { n: std.num.parse_i64(tag[app.base.WATCH.len()..]) ?? 0 }), mut c) }
             if tag != NO_EFFECT || c.calls.here.is_none() { return }
             c.set_look(model.Picture.Settings { background: .Off, ..c.calls.pictures.look })
             c.open_camera(true)
@@ -397,9 +421,11 @@ fn hear_pictures(mut s: State, news: app.base.News, mut c: app.base.Core) {
         .SignedOut => {
             s.last = .None
             s.stage = Stage {}
+            tell_whole(mut s, mut c)
         }
         _ => {}
     }
+    hear_view(mut s, news, mut c)
     follow(mut s, mut c)
 }
 

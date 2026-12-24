@@ -156,6 +156,7 @@ fn draw_video(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
     }
     kit.group(mut b, kit.Group { title: c.t(lang.pictures.WATCHING), here: true, saved: c.is_done(SEEN) }) { mut b =>
         kit.switch(mut b, kit.Switch { label: c.t(lang.pictures.WATCH_NEW), hint: c.t(lang.pictures.WATCH_NEW_HINT), on: look.watch_new }, Msg.Scene(.Flip(.WatchNew)))
+        kit.switch(mut b, kit.Switch { label: c.t(lang.watching.ELSEWHERE), hint: c.t(lang.watching.ELSEWHERE_HINT), on: look.float }, Msg.Scene(.Flip(.Float)))
         kit.switch(mut b, kit.Switch { label: c.t(lang.pictures.HIDE_OWN), on: look.hide_own }, Msg.Scene(.HideOwn))
         kit.switch(mut b, kit.Switch { label: c.t(lang.pictures.ONLY_PICTURES), on: look.only_pictures }, Msg.Scene(.OnlyPictures))
         kit.switch(mut b, kit.Switch { label: c.t(lang.pictures.NUMBERS), hint: c.t(lang.pictures.NUMBERS_HINT), on: look.numbers }, Msg.Scene(.Flip(.Numbers)))

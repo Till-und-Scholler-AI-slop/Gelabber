@@ -43,6 +43,9 @@ priv fn person(mut w: World, name: str) -> Actor needs { sql.Db, std.sys.Clock, 
     who
 }
 
+/// Forgets what was counted against the limits, for a test that tries more than a person may.
+pub fn World.forgive(mut w: World) { w.limits.counts.clear() }
+
 /// The connection of a person's client is numbered like the person.
 priv fn conn_of(who: Actor) -> u64 { who.user.n.to_u64() }
 

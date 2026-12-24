@@ -66,7 +66,13 @@ pub fn App.who(mut a: App, token: str) -> srv.live.Actor needs { sql.Db, std.sys
 }
 
 /// A client's live connection is open. `conn` is the edge's number for it, never used twice.
-pub fn App.connect(mut a: App, conn: u64, who: srv.live.Actor) { a.conns.insert(conn, Conn { who: who.clone(), greeted: false }) }
+pub fn App.connect(mut a: App, conn: u64, who: srv.live.Actor) {
+    // Each one gets every event, so one person could make the server work for thousands.
+    let open: u64 = 0
+    for c in a.conns.values_view() { if c.who.user == who.user { open += 1 } }
+    if open >= srv.live.CONNECTIONS_MOST { return a.world.close(conn) }
+    a.conns.insert(conn, Conn { who: who.clone(), greeted: false })
+}
 
 /// A bot wants a live connection. A refusal is its answer, and then there is none.
 pub fn App.connect_bot(mut a: App, conn: u64, r: srv.live.Request) needs { sql.Db, std.sys.Clock } fails { model.Refusal } {
@@ -388,7 +394,9 @@ pub fn App.beat(mut a: App) needs { sql.Db, std.sys.Clock } {
         let now = srv.live.now_ms()
         every_second(mut w, now)?
     }
-    let _: Option<()> = try srv.later.send_out(mut a.world, srv.live.now_ms())
+    let shut: Option<Vec<model.Id<model.User>>> = try srv.accounts.barred(srv.live.now_ms())
+    let .Some(shut) = shut else { return }
+    let _: Option<()> = try srv.later.send_out(mut a.world, srv.live.now_ms(), shut)
 }
 
 /// Clears up. The edge calls it once a minute.

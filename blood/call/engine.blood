@@ -46,12 +46,16 @@ pub enum Event {
     Cleaning(Cleaning)
     /// The microphone is open and gives no sound at all, so that nobody hears this person.
     Unheard { on: bool }
+    /// What the own Live records gives no sound at all, or does so again.
+    LiveSilent { on: bool }
     /// The own pictures are coded in another way than before.
     Coded(Coded)
     /// Every `model.CALL_MEASURED_EVERY_MS` while the connection is there.
     Health(model.Call.Health)
     /// Every `model.CALL_PICTURES_EVERY_MS` while we are live or want to read the numbers of pictures.
     Pictures(Vec<model.Call.Flow>)
+    /// The Lives that are held back now, all of them.
+    Limits(Vec<model.Call.Limited>)
     /// The connection broke, and the engine tries to get it back. `Joined` says that it is there.
     Broken
     /// The seat is gone, because the server started anew or the network was away for too long. The
@@ -127,6 +131,9 @@ pub linear struct Engine {
     priv people: Vec<media.wire.Person>
     priv mic: Mic
     priv live_sound: Sender
+    /// When something was last heard in it, and whether that is too long ago.
+    priv live_heard: Option<i64>
+    priv live_silent: bool
     priv cleaning: Cleaning
     priv muted: bool
     priv deafened: bool
@@ -158,6 +165,9 @@ pub linear struct Engine {
     priv coded: Coded
     priv uplink: Uplink
     priv meter: Meter
+    priv limits: Limits
+    priv limited: Vec<model.Call.Limited>
+    priv keeps: Map<u16, media.wire.Keep>
     priv next_tick: i64
     /// What arrives before this may have waited here and not on the way.
     priv stood_until: i64
@@ -172,8 +182,8 @@ pub fn Engine.open(ticket: str, now_us: i64) -> Engine needs { opus.Native } fai
     Engine {
         ticket: ticket.clone(), main: Path { link: .Opening(now_us), ordered: media.wire.InOrder.new() }, sound: Path { link: .Opening(now_us), ordered: media.wire.InOrder.new() }
         seat: 0, rights: model.Call.Rights { hear: false, speak: false, camera: false, live: false }, ended: false, away_since: .None, asked: false, ask_at: 0, renewed: false, paused_until: 0, interrupted: false, people: [], mic: move mic
-        live_sound: move live_sound, cleaning: Cleaning {}, muted: false, deafened: false, repeats: false, ears: Vec.new_linear<Ear>(), gains: Map.new(), live_gains: Map.new(), settings: model.Voice.Settings {}, ducker: dsp.Ducker.new(), places: Map.new(), chime: [], chimed: 0, tape: Tape {}, mixer: dsp.Mixer.new()
-        out_delay: 0, tiles: [], camera: .None, live: .None, layers: layers(), look: model.Picture.Settings {}, gear: Gear {}, failed: [], coded: Coded {}, uplink: Uplink.new(), meter: Meter {}, next_tick: now_us + TICK, stood_until: 0
+        live_sound: move live_sound, live_heard: .None, live_silent: false, cleaning: Cleaning {}, muted: false, deafened: false, repeats: false, ears: Vec.new_linear<Ear>(), gains: Map.new(), live_gains: Map.new(), settings: model.Voice.Settings {}, ducker: dsp.Ducker.new(), places: Map.new(), chime: [], chimed: 0, tape: Tape {}, mixer: dsp.Mixer.new()
+        out_delay: 0, tiles: [], camera: .None, live: .None, layers: layers(), look: model.Picture.Settings {}, gear: Gear {}, failed: [], coded: Coded {}, uplink: Uplink.new(), meter: Meter {}, limits: Limits {}, limited: [], keeps: Map.new(), next_tick: now_us + TICK, stood_until: 0
         todo: [.Connect { lane: .Main }, .Connect { lane: .Sound }]
     }
 }
@@ -240,7 +250,9 @@ pub fn Engine.tune(mut e: Engine, settings: model.Voice.Settings) {
 /// Follows the picture settings of this device.
 pub fn Engine.look(mut e: Engine, look: model.Picture.Settings) {
     if look.software != e.look.software || look.codec != e.look.codec { e.failed.clear() }
+    let other = look.sharp != e.look.sharp
     e.look = look.tidy()
+    if other && e.live is .Some(s) { e.share(.Live, .Some(s.offer), s.fps) }
     e.arrange()
 }
 
@@ -334,10 +346,11 @@ pub fn Engine.share(mut e: Engine, source: media.wire.Source, offer: Option<medi
     let old = if source is .Camera { e.camera } else { e.live }
     let new: Option<Sharing> = if offer is .Some(o) {
         if o.width == 0 || o.height == 0 || fps == 0 { return }
-        if old is .Some(s) { .Some(Sharing { offer: o, fps, ..s }) } else { .Some(Sharing { offer: o, fps }) }
+        let meant = media.wire.Offer { sharp: source is .Live && e.look.sharp, ..o }
+        if old is .Some(s) { .Some(Sharing { offer: meant, fps, ..s }) } else { .Some(Sharing { offer: meant, fps }) }
     } else { .None }
     if source is .Camera { e.camera = new } else { e.live = new }
-    e.say(.Share { source, offer })
+    e.say(.Share { source, offer: if new is .Some(s) { .Some(s.offer) } else { .None } })
     e.arrange()
 }
 
@@ -357,6 +370,7 @@ pub fn Engine.show(mut e: Engine, seat: u16, source: media.wire.Source, size: me
         e.tiles.push(Tile.new(seat, source, size))
     }
     e.say(.Want { seat, source, size })
+    if at is .None { e.say_keep(seat, source) }
 }
 
 /// Leaves for good.
@@ -617,7 +631,12 @@ fn Engine.welcome(mut e: Engine, seat: u16, rights: model.Call.Rights, people: V
     if e.interrupted { e.todo.push(.Tell(.Returned)) }
     e.interrupted = false
     for p in people { e.meets(p) }
-    for i in 0..e.tiles.len() { e.say(.Want { seat: e.tiles[i].seat, source: e.tiles[i].source, size: e.tiles[i].size }) }
+    for i in 0..e.tiles.len() {
+        e.say(.Want { seat: e.tiles[i].seat, source: e.tiles[i].source, size: e.tiles[i].size })
+        e.say_keep(e.tiles[i].seat, e.tiles[i].source)
+    }
+    // A server that starts anew knows nothing of it.
+    e.limits.said = .None
 }
 
 fn Engine.meets(mut e: Engine, p: media.wire.Person) needs { opus.Native } {

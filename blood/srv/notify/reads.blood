@@ -28,7 +28,7 @@ priv fn newest(room: model.Id<model.Room>) -> i64 needs { sql.Db } fails { sql.E
 }
 
 @derive(sql.Row)
-priv struct Late { id: i64, author: i64 }
+priv struct Late { id: i64, author: i64, alone: bool }
 
 /// So many messages are looked at. One's own do not count, and they lie here only after "mark as
 /// unread", because whoever writes has read the room. So a full count can end a little below the most.
@@ -44,14 +44,30 @@ priv fn means(w: srv.live.World, user: model.Id<model.User>, server: Option<mode
     w.roles_of(user, server).contains(model.Id<model.Role> { n: who })
 }
 
-/// Counts what lies behind `after`.
+/// The oldest messages behind `after`. Those that only their author sees are left out here: with a condition
+/// outside the index the database reads the whole room before it takes a hundred.
+priv fn heard(room: model.Id<model.Room>, after: i64) -> Vec<Late> needs { sql.Db } fails { sql.Error } {
+    let out: Vec<Late> = []
+    let from = after
+    while out.len() < LOOK_MOST.to_u64() {
+        let rows = sql"SELECT id, author, alone FROM messages WHERE room = $room AND pos > $from ORDER BY pos LIMIT $LOOK_MOST".query_as<Late>()?
+        for m in rows { if !m.alone && out.len() < LOOK_MOST.to_u64() { out.push(m.clone()) } }
+        if rows.len() < LOOK_MOST.to_u64() { break }
+        from = rows[rows.len() - 1].id
+    }
+    out
+}
+
+/// Counts what lies behind `after` and what this person may read.
 priv fn count(w: srv.live.World, user: model.Id<model.User>, room: model.Id<model.Room>, after: i64) -> model.Unread needs { sql.Db } fails { sql.Error } {
     let out = model.Unread { room, upto: model.Id<model.Message> { n: after } }
+    let .Ok(from) = (try srv.live.reads_from(w, user, room)) else { return out }
+    let after = std.num.max(after, model.first_id<model.Message>(from).n - 1)
     let post = is_post(w, room)
     // Replies are news only for whoever follows the post, and to them each one is like a mention.
     if post && !srv.live.follows(user, room)? { return out }
     let first: i64 = 0
-    for m in sql"SELECT id, author FROM messages WHERE room = $room AND pos > $after ORDER BY pos LIMIT $LOOK_MOST".query_as<Late>()? {
+    for m in heard(room, after)? {
         if m.author == user.n { continue }
         if out.count == 0 { first = m.id }
         out.count += 1

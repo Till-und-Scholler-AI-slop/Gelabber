@@ -56,7 +56,7 @@ fn arranged(o: host.call.Order) -> Option<str> {
         .Talk { down } => "the key of push-to-talk is ${if down { "down" } else { "up" }}"
         .Chime { cue, .. } => "play ${std.text.show(cue)}"
         .RetryFilter => "load the noise filter again"
-        .StartSound | .Devices { .. } => return .None
+        .StartSound | .StartPictures | .Devices { .. } => return .None
         .Test { on, .. } => "test of the microphone $on"
         .Record { on } => "record $on"
         .Replay { .. } => "play the recording"
@@ -64,6 +64,7 @@ fn arranged(o: host.call.Order) -> Option<str> {
         .Camera { want, air } => if want is .Some(w) { "camera with ${wish(w.lines, w.rate)}, for ${if air { "all" } else { "its person" }}" } else { "camera off" }
         .Live { want, pick } => if want is .Some(w) { "Live with ${wish(w.lines, w.rate)}, sound ${w.sound}, choose $pick" } else { "Live off" }
         .Watch { seats } => "watch ${seats.len()} Lives"
+        .Prefer { seat, keep } => "the Live of seat $seat gives up ${std.text.show(keep)}"
         .Reload { seat, source } => "ask anew for ${std.text.show(source)} of seat $seat"
         .Look { settings } => "pictures: ${std.text.show(settings)}"
     }

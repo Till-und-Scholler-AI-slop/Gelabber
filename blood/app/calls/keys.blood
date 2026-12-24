@@ -142,7 +142,7 @@ fn is_everywhere(s: State, act: app.base.CallAct) -> Option<str> {
 }
 
 pub fn shortcuts(s: State, c: app.base.Core) -> Vec<app.base.Short<Msg>> {
-    let out: Vec<app.base.Short<Msg>> = []
+    let out = view_keys(s, c)
     if c.calls.place() is .None { return out }
     for act in app.base.CALL_ACTS {
         if act is .Talk || is_everywhere(s, act).is_some() { continue }

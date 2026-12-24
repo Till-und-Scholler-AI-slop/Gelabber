@@ -40,6 +40,7 @@ pub fn keep_talking(asks: std.sync.Channel<Ask>, signs: std.sync.Channel<host.sy
             .AutoStart { .. } => .Some(.AutoStart { on: .None })
             .Notices => .Some(.Notices { may: .No })
             .Show { .. } | .Hide { .. } => .None
+            .Light { on, .. } => if on { .Some(.Dark) } else { .None }
         }
         if move nothing is .Some(s) {
             let _ = signs.try_send(move s)
@@ -83,6 +84,11 @@ pub layer Linux(asks: std.sync.Channel<Ask>, picks: std.sync.Channel<Pick>, sign
     fn badge(text: str) { tell(asks, wake, .Launcher { count: std.text.parse_i64(text.replace("+", "")) ?? 0, urgent: false }) }
     fn flash() { Native.flash() }
     fn raise() { Native.raise() }
+    fn is_full() -> Option<bool> { full_now() }
+    fn keep_light(on: bool, reason: str) -> bool {
+        tell(asks, wake, .Light { on, reason: reason.clone() })
+        true
+    }
     fn place() -> Option<host.system.Place> { place_of() }
     fn move_to(p: host.system.Place) { move_window(p) }
     fn screens() -> Vec<host.system.Rect> { all_screens() }

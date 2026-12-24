@@ -137,6 +137,8 @@ pub struct Here {
     health: Option<model.Call.Health> = .None
     /// What each picture is now, while somebody reads it.
     flows: Option<Vec<model.Call.Flow>> = .None
+    /// The Lives that something here holds back.
+    limits: Vec<model.Call.Limited> = []
 }
 
 pub fn Calls.at(c: Calls, room: model.Id<model.Room>) -> Option<model.Call> {
@@ -267,9 +269,10 @@ fn Calls.hear(mut c: Calls, t: CallTold) {
         .Coded { coded } => h.coded = coded
         .Health { health } => h.health = .Some(health.clone())
         .Pictures { flows } => h.flows = .Some(flows.clone())
+        .Limits { limits } => h.limits = limits.clone()
         // The numbers of an old Live are not those of the next.
         .Live { shows, .. } => { if shows is .None { h.flows = .None } }
-        .Ended { .. } | .Devices { .. } | .Gauge { .. } | .NeedsTicket | .Returned | .Camera { .. } | .Cameras { .. } | .Screens { .. } | .Seen { .. } | .Refused { .. } => {}
+        .Ended { .. } | .Devices { .. } | .Gauge { .. } | .NeedsTicket | .Returned | .Camera { .. } | .Cameras { .. } | .Screens { .. } | .Seen { .. } | .Standing { .. } | .Refused { .. } | .LiveSilent { .. } => {}
     }
     c.here = .Some(move h)
 }

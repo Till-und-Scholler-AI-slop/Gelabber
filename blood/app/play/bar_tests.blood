@@ -318,7 +318,6 @@ test "APP-093 ACC-202 ACC-212 APP-102 the quick switcher finds servers, channels
     assert found_for(mut p, "KAPTEN")[0].contains("@till") && found_for(mut p, "till")[0].contains("Käpten")
     // Somebody one writes with is there once, as the conversation, also by the username.
     let writes = found_for(mut p, "@mira")
-    let _ = dbg("MIRA $writes")
     assert writes.len() == 1 && writes[0].contains("Mira Lang")
     p.at(p.control("Wohin?"), .Take, "")
     assert p.where() == "/d/${talk.n}"
@@ -327,7 +326,9 @@ test "APP-093 ACC-202 ACC-212 APP-102 the quick switcher finds servers, channels
     assert found_for(mut p, "@ada").is_empty()
     // The start of a name, then of a word, then inside, then single letters.
     let ranked = found_for(mut p, "#plan")
-    assert ranked[0].contains("planung") && ranked[1].contains("projekt-plan") && ranked[2].contains("umplanen") && ranked[3].contains("paula-lang")
+    let starts = "${ranked[0]} ${ranked[1]}"
+    assert starts.contains("pläne") && starts.contains("planung")
+    assert ranked[2].contains("projekt-plan") && ranked[3].contains("umplanen") && ranked[4].contains("paula-lang")
     // Unread first among equals.
     p.press_away()
     says(mut p, plans, till, "Hallo", .None)
@@ -369,7 +370,6 @@ test "APP-094 the first character narrows the quick switcher to one kind" {
     assert found_for(mut p, "!").all({ x => x.contains("Wohnzimmer") || x.contains("Küche") })
     assert found_for(mut p, "*").len() == p.app.s.core.servers.len()
     let who = std.text.join(found_for(mut p, "@"), "|")
-    let _ = dbg("WHO $who")
     assert who.contains("Mira Lang") && who.contains("Till") && !who.contains("allgemein") && !who.contains("Sofa")
 }
 

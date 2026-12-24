@@ -184,3 +184,31 @@ test "a notice takes the place of the one before, leads somewhere when it is pre
     t.ask(.Show { banner: notice("Noch eine", false), face: .None })
     assert said(t, "Notify").body[1] == .U32(0)
 }
+
+test "VOX-121 the desktop keeps the screen on until it is let go, also when its answer comes late" {
+    let t = starting()
+    t.ask(.Light { on: true, reason: "a Live" })
+    assert said(t, "Inhibit").body == [text("Gelabber"), text("a Live")]
+    answers(mut t, "Inhibit", [.U32(7)])
+    t.ask(.Light { on: false, reason: "" })
+    assert said(t, "UnInhibit").body == [.U32(7)] && takes(mut t).is_empty()
+    let late = starting()
+    late.ask(.Light { on: true, reason: "a Live" })
+    late.ask(.Light { on: false, reason: "" })
+    answers(mut late, "Inhibit", [.U32(8)])
+    assert said(late, "UnInhibit").body == [.U32(8)]
+    let no = starting()
+    no.ask(.Light { on: true, reason: "a Live" })
+    fails(mut no, "Inhibit")
+    assert takes(mut no) == [.Dark]
+}
+
+test "VOX-121 in a Flatpak the portal keeps the screen on, and closing its request ends that" {
+    let t = Talk.begin(":1.42", true)
+    t.out.clear()
+    t.ask(.Light { on: true, reason: "a Live" })
+    assert said(t, "Inhibit").to == PORTAL && t.requests.len() == 1
+    let at = t.requests[0].0.clone()
+    t.ask(.Light { on: false, reason: "" })
+    assert said(t, "Close").path == at
+}
