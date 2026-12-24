@@ -307,6 +307,11 @@ pub fn EmojiTable.convert(t: EmojiTable, src: str, language: model.Language, own
         if !(node.kind is .Text) || is_escaped(src, node.at.from) { continue }
         let i = node.at.from
         while i < node.at.to {
+            // Neither a name nor a smiley starts inside of a letter.
+            if !src.is_char_boundary(i) {
+                i += 1
+                continue
+            }
             let free = i == copied || i == 0 || !blocks_name(char_before(src, i))
             let end = if src.byte(i) == ':' && free { code_end(src, i, node.at.to) } else { 0 }
             if end > 0 {

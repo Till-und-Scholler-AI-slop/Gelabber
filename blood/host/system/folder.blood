@@ -1,0 +1,41 @@
+/// What lies in the person's folders, for the picker that the client has where the system has no dialog.
+namespace host.system
+
+/// More rows are slow to draw and nobody reads them.
+const FOLDER_MOST: u64 = 500
+
+/// An empty path is the person's folder, and `~` at the start stands for it.
+pub fn look(path: str, home: str) -> app.base.Looked needs { std.sys.Fs } {
+    let at = if path.is_empty() || path == "~" { home.clone() } else if path.starts_with("~/") { std.path.join(home, path[2..].clone()) } else { path.clone() }
+    let .Some(s) = what(at) else { return .Nothing { path: at } }
+    if !(s.kind is .Dir) { return if s.kind is .File { .File { path: at } } else { .Nothing { path: at } } }
+    let .Ok(all) = (try std.sys.Fs.list(at)) else { return .Closed { path: at } }
+    let folders: Vec<(str, app.base.FolderEntry)> = []
+    let files: Vec<(str, app.base.FolderEntry)> = []
+    for e in all {
+        if e.hidden || e.name.starts_with(".") { continue }
+        let .Some(is) = what(std.path.join(at, e.name)) else { continue }
+        match is.kind {
+            .Dir => folders.push((std.text.lower(e.name), app.base.FolderEntry { name: e.name.clone(), size: .None }))
+            .File => files.push((std.text.lower(e.name), app.base.FolderEntry { name: e.name.clone(), size: .Some(is.len.to_i64()) }))
+            _ => {}
+        }
+    }
+    folders.sort_by { a, b => a.0.cmp(b.0) }
+    files.sort_by { a, b => a.0.cmp(b.0) }
+    let entries: Vec<app.base.FolderEntry> = []
+    for x in folders { entries.push(x.1.clone()) }
+    for x in files { entries.push(x.1.clone()) }
+    let more = entries.len() > FOLDER_MOST
+    if more { entries = entries.slice(0, FOLDER_MOST) }
+    let up = (try std.path.parent(at)).ok()
+    .Folder { path: at.clone(), up: if up == .Some(at.clone()) || up == .Some("") { .None } else { up }, entries: move entries, more }
+}
+
+/// A link counts as what it leads to.
+fn what(path: str) -> Option<std.sys.Stat> needs { std.sys.Fs } {
+    let .Ok(s) = (try std.sys.Fs.stat(path)) else { return .None }
+    if !(s.kind is .Symlink) { return .Some(s) }
+    let .Ok(to) = (try std.sys.Fs.resolve(path)) else { return .None }
+    (try std.sys.Fs.stat(to)).ok()
+}

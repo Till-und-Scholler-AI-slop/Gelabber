@@ -1,34 +1,32 @@
+/// The conversation of the open room: the list, one row, and what stands around them.
 namespace app.messages
 
 /// Messages of one person within this time stand together under one name.
-const JOIN_MS: i64 = 7 * 60_000
+const JOIN_MS: i64 = 5 * 60_000
 const PICTURE_W: i64 = 480
 const PICTURE_H: i64 = 360
 
-/// The conversation of the open room and the composer under it.
 pub fn draw(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
     let .Some(id) = c.room else { return }
     let .Some(room) = c.room_at(id) else { return }
     b.el(.Col, "talk") { mut b =>
         if s.failed is .Some(r) {
             b.el(.Col, "state") { mut b =>
-                kit.message(mut b, "warning", c.t(lang.messages.NOT_LOADED), lang.refusal(c.language, r))
+                kit.message(mut b, "warning", c.t(lang.messages.NOT_LOADED), c.why(r))
                 kit.button(mut b, kit.Button { label: c.t(lang.TRY_AGAIN) }, Msg.Retry)
             }
         } else if c.histories.get_view(id) is .Some(h) && (h.fresh || !h.rows.is_empty()) {
             feed(s, c, room, h, mut b)
             // The host shows it only while the newest message is out of sight.
-            let on = b.on(.Press, Msg.ToNewest)
-            b.enter(view.Node { kind: .Button, look: "to-newest", on: [on] })
-            kit.icon(mut b, "down", 16)
-            b.run(c.t(lang.messages.TO_NEWEST))
-            b.leave()
-        } else {
-            b.el(.Col, "state") { mut b => b.words(.Status, "state-text", c.t(lang.LOADING)) }
-        }
+            b.el(.Row, "to-newest") { mut b =>
+                if !s.back.is_empty() { kit.button(mut b, kit.Button { label: c.t(lang.messages.BACK_THERE), icon: "back", small: true, look: "to-newest-button", key: 2 }, Msg.Back) }
+                kit.button(mut b, kit.Button { label: lang.messages.to_newest(c.language, arrived(c, id)), icon: "down", small: true, look: "to-newest-button", key: 1, keys: c.key_name(NEWEST_KEY) }, Msg.ToNewest)
+            }
+        } else { b.el(.Col, "state") { mut b => b.words(.Status, "state-text", c.t(lang.LOADING)) } }
     }
     b.el(.Col, "composer-pane") { mut b =>
-        match c.why_not(id, .Write(rights.Letter {})) { .Some(.Denied(d)) => held(c, room, d, mut b), _ => composer(s, c, room, mut b) }
+        match c.why_not(room.id, .Write(rights.Letter {})) { .Some(.Denied(d)) => held(c, room, d, mut b), .Some(r) => b.words(.Status, "composer-why", c.why(r)), .None => composer(s, c, room, mut b) }
+        writers(s, c, room.id, mut b)
     }
 }
 
@@ -40,12 +38,9 @@ fn feed(s: State, c: app.base.Core, room: model.Room, h: app.base.History, mut b
     let newer = b.on(.Newer, Msg.Newer)
     let node = view.Node { kind: .Feed, look: "feed", key: feed_key(room.id), flags: view.STICKY, label: c.t(lang.messages.MESSAGES), on: [older, newer] }
     b.feed(move node, n + 1 + waiting.len(), { i => row_key(h, waiting, i) }, { i => row_stamp(s, c, h, waiting, i) }) { i, mut b =>
-        if i == 0 { top(c, room, h, mut b) } else if i <= n { row(s, c, h, i - 1, mut b) } else { outgoing(c, waiting[i - n - 1], joined(c, h, waiting, i - 1), mut b) }
+        if i == 0 { top(s, c, room, h, mut b) } else if i <= n { row(s, c, h, i - 1, mut b) } else { outgoing(c, waiting[i - n - 1], joined(c, h, waiting, i - 1), mut b) }
     }
 }
-
-fn feed_key(room: model.Id<model.Room>) -> u64 { view.mix(room.n.to_u64(), 3) | 1 }
-fn message_key(id: model.Id<model.Message>) -> u64 { view.mix(id.n.to_u64(), 5) | 1 }
 
 /// Row 0 says where the room begins, or that older messages are coming. Then come the messages, and
 /// last the ones that wait.
@@ -56,15 +51,19 @@ fn row_key(h: app.base.History, waiting: Vec<Outgoing>, i: u64) -> u64 {
 
 fn row_stamp(s: State, c: app.base.Core, h: app.base.History, waiting: Vec<Outgoing>, i: u64) -> u64 {
     let n = h.rows.len()
-    if i == 0 { return view.mix(c.rev, if h.older { 1 } else { 2 }) }
+    if i == 0 { return view.mix(c.rev, (if h.older { 1 } else { 2 }) + (if s.stuck.is_some() { 4 } else { 0 })) }
     if i <= n { return stamp(s, c, h, i - 1) }
     let o = waiting[i - n - 1]
-    view.mix(view.mix(c.rev, if o.failed.is_none() { 2 } else if sends_again(c, o) { 1 } else { 3 }), if joined(c, h, waiting, i - 1) { 1 } else { 2 })
+    let state: u64 = (if o.failed.is_some() { 1 } else { 0 }) + (if o.slow { 2 } else { 0 }) + (if c.link.phase is .Live { 4 } else { 0 }) + (if joined(c, h, waiting, i - 1) { 8 } else { 0 })
+    view.mix(c.rev, state)
 }
 
-fn top(c: app.base.Core, room: model.Room, h: app.base.History, mut b: view.Build<Msg>) {
+fn top(s: State, c: app.base.Core, room: model.Room, h: app.base.History, mut b: view.Build<Msg>) {
     b.el(.Col, "feed-top") { mut b =>
-        if h.older { b.words(.Status, "state-text", c.t(lang.LOADING)) } else {
+        if s.stuck is .Some(x) {
+            b.words(.Alert, "field-error", "${c.t(lang.messages.NOT_LOADED)}. ${c.why(x.1)}")
+            kit.button(mut b, kit.Button { label: c.t(lang.TRY_AGAIN), small: true, icon: "retry" }, Msg.More(x.0))
+        } else if h.older { b.words(.Status, "state-text", c.t(lang.LOADING)) } else {
             kit.icon(mut b, "text-room", 24)
             b.words(.Heading, "feed-start", lang.messages.start(c.language, room.name))
         }
@@ -75,12 +74,11 @@ fn top(c: app.base.Core, room: model.Room, h: app.base.History, mut b: view.Buil
 fn stamp(s: State, c: app.base.Core, h: app.base.History, i: u64) -> u64 {
     let id = h.rows[i].message.id
     let x = view.mix(view.mix(c.rev, h.rows[i].rev), if follows(c, h, i) { 1 } else { 2 })
-    // A timeout ends without any news.
-    if h.rows[i].message.author == c.me && edits(c, h.rows[i].message) { x = view.mix(x, 7) }
-    if s.menu == .Some(id) { x = view.mix(x, 3) }
     if first_new(c, h, i) { x = view.mix(x, 6) }
-    if s.editing is .Some(e) && e.id == id {
-        x = view.mix(view.mix(x, view.key_of(e.text)), if e.busy { 4 } else { 5 })
+    for e in s.edits {
+        if e.id != id { continue }
+        x = view.mix(view.mix(x, view.key_of(e.text.text)), if e.busy { 4 } else { 5 })
+        x = view.mix(x, e.without.len())
         if e.wrong is .Some(r) { x = view.mix(x, view.key_of("$r")) }
     }
     x
@@ -92,18 +90,22 @@ fn near(c: app.base.Core, who: model.Id<model.User>, ms: i64, next_who: model.Id
     who == next_who && next_ms - ms < JOIN_MS && day(c, ms) == day(c, next_ms)
 }
 
-/// Whether row `i` stands under the name of the row before it.
+/// Whether row `i` stands under the name of the row before it. An answer shows its author, because
+/// the line above it is somebody else's.
 fn follows(c: app.base.Core, h: app.base.History, i: u64) -> bool {
     if i == 0 || first_new(c, h, i) { return false }
-    near(c, h.rows[i - 1].message.author, h.rows[i - 1].message.made_ms, h.rows[i].message.author, h.rows[i].message.made_ms)
+    let m = h.rows[i].message
+    let before = h.rows[i - 1].message
+    m.answers.is_none() && m.line.is_none() && before.line.is_none() && near(c, before.author, before.made_ms, m.author, m.made_ms)
 }
 
 /// The same for a message that waits. `i` counts the rows of the history first.
 fn joined(c: app.base.Core, h: app.base.History, waiting: Vec<Outgoing>, i: u64) -> bool {
     if i == 0 { return false }
     let n = h.rows.len()
+    if waiting[i - n].answers.is_some() { return false }
     if i > n { return near(c, c.me, waiting[i - n - 1].made_ms, c.me, waiting[i - n].made_ms) }
-    near(c, h.rows[i - 1].message.author, h.rows[i - 1].message.made_ms, c.me, waiting[i - n].made_ms)
+    h.rows[i - 1].message.line.is_none() && near(c, h.rows[i - 1].message.author, h.rows[i - 1].message.made_ms, c.me, waiting[i - n].made_ms)
 }
 
 fn row(s: State, c: app.base.Core, h: app.base.History, i: u64, mut b: view.Build<Msg>) {
@@ -112,23 +114,112 @@ fn row(s: State, c: app.base.Core, h: app.base.History, i: u64, mut b: view.Buil
     if i == 0 && !h.older || i > 0 && day(c, h.rows[i - 1].message.made_ms) != day(c, m.made_ms) { day_line(c, m.made_ms, mut b) }
     if first_new(c, h, i) { new_line(c, mut b) }
     let joins = follows(c, h, i)
-    let context = b.on(.Context, Msg.Menu(m.id))
-    b.enter(view.Node { kind: .Article, look: if joins { "message-next" } else { "message" }, on: [context] })
-    side(c, m.author, m.made_ms, joins, mut b)
-    b.el(.Col, "message-body") { mut b =>
-        if !joins { who(c, m.author, m.made_ms, mut b) }
-        if s.editing is .Some(e) && e.id == m.id { editor(c, e, edits(c, m), mut b) } else {
-            if !m.text.is_empty() { markdown(mut b, m.text) }
-            if m.edited_ms.is_some() { b.words(.Para, "message-mark", c.t(lang.messages.EDITED)) }
+    let menu = layer_of(m.id, MENU)
+    let context = b.opens(.Context, menu)
+    let on: Vec<view.On> = [context]
+    on.push(b.on(.Key, Msg.Key { id: m.id, key: "" }))
+    if c.coarse && may(c, m).react { on.push(b.on(.Twice, Msg.Twice { id: m.id, by: "" })) }
+    if c.coarse && may_write(c, m.room) { on.push(b.on(.SwipeLeft, Msg.Reply { id: m.id, call: true })) }
+    let look = if c.is_called(m) { "message-called" } else { "message" }
+    b.enter(view.Node { kind: .Article, look: if joins { "$look-next" } else { look }, on: move on })
+    if m.line is .Some(l) { app_line(c, m, l, mut b) } else {
+        side(c, m.author, m.made_ms, joins, mut b)
+        b.el(.Col, "message-body") { mut b =>
+            if m.answers is .Some(o) { original(c, o, .Some(m.id), mut b) }
+            if !joins { who(c, m.author, m.made_ms, mut b) }
+            if m.forwarded is .Some(f) { from_where(c, m.id, f, mut b) }
+            let editing = false
+            for e in s.edits {
+                if e.id != m.id { continue }
+                editing = true
+                editor(s, c, m, e, mut b)
+            }
+            if !editing {
+                body(c, m, mut b)
+                for n in 0..m.files.len() { file(c, m, n, mut b) }
+            }
+            reactions(s, c, m, mut b)
         }
-        for n in 0..m.files.len() { file(c, m, n, mut b) }
     }
-    b.el(.Row, "message-tools") { mut b =>
-        if edits(c, m) { kit.button(mut b, kit.Button { label: c.t(lang.messages.EDIT), tone: .Bare, icon: "edit", words: false, small: true }, Msg.Edit(m.id)) }
-        kit.button(mut b, kit.Button { label: c.t(lang.messages.MORE), tone: .Bare, icon: "more", words: false, small: true, flags: if s.menu == .Some(m.id) { view.EXPANDED } else { 0 } }, Msg.Menu(m.id))
-    }
+    tools(s, c, m, menu, mut b)
     b.leave()
     b.leave()
+}
+
+/// The text with its marks.
+fn body(c: app.base.Core, m: model.Message, mut b: view.Build<Msg>) {
+    if !m.text.is_empty() {
+        let (everyone, here) = match m.calls { .Some(x) => (x.everyone, !x.here.is_empty()), .None => (false, false) }
+        app.text.draw(mut b, c, m.text, app.text.Reading { key: m.id.n.to_u64(), everyone, here, open: spoilers_open(c, m.room) })
+    }
+    if m.edited_ms is .Some(ms) {
+        b.enter(view.Node { kind: .Time, look: "message-mark", label: lang.Moment.at(ms, c.zone_min).full(c.language) })
+        b.run(c.t(lang.messages.EDITED))
+        b.leave()
+    }
+    if m.pinned_ms.is_some() {
+        b.el(.Row, "message-pinned") { mut b =>
+            kit.icon(mut b, "pin", 16)
+            b.run(c.t(lang.messages.PINNED))
+        }
+    }
+}
+
+/// Whether spoilers are shown without a click.
+fn spoilers_open(c: app.base.Core, room: model.Id<model.Room>) -> bool {
+    match c.kept("spoilers") ?? "" { "always" => true, "mine" => c.may(room, .Delete { yours: false }), _ => false }
+}
+
+/// What a message answers, on one line. `from` is the message it stands in, or none in the composer.
+fn original(c: app.base.Core, o: model.Message.Original, from: Option<model.Id<model.Message>>, mut b: view.Build<Msg>) {
+    let there = !(o.what is .Deleted | .Hidden)
+    let text = match o.what {
+        .Text => mark.with_names(o.text, c)
+        .Picture => c.t(lang.messages.A_PICTURE)
+        .File => c.t(lang.messages.A_FILE)
+        .Line => c.t(lang.messages.A_LINE)
+        .Deleted => c.t(lang.messages.WAS_DELETED)
+        .Hidden => c.t(lang.messages.NOT_YOURS_TO_READ)
+    }
+    let on: Vec<view.On> = []
+    if there { on.push(b.on(.Press, Msg.Jump { to: o.id, from })) }
+    b.enter(view.Node { kind: if there { .Button } else { .Row }, look: "answers", label: if there { lang.messages.answers(c.language, if o.author is .Some(a) { c.person(a) } else { "" }, text) } else { "" }, on: move on })
+    kit.icon(mut b, "reply", 16)
+    if there && o.author is .Some(a) {
+        kit.avatar(mut b, c.person(a), a.n, 16)
+        b.words(.Para, "answers-name", c.person(a))
+    }
+    b.words(.Para, "answers-text", text)
+    b.leave()
+}
+
+fn from_where(c: app.base.Core, id: model.Id<model.Message>, f: model.Message.Origin, mut b: view.Build<Msg>) {
+    b.el(.Row, "message-pinned") { mut b =>
+        kit.icon(mut b, "forward", 16)
+        b.run(c.t(lang.messages.FORWARDED))
+        if f is .From { room, message: to } && c.room_at(room) is .Some(r) {
+            kit.button(mut b, kit.Button { label: "#${r.name}", tone: .Bare, small: true, look: "place-link" }, Msg.JumpTo { room, message: to, from: .Some(id) })
+        }
+    }
+}
+
+/// Something that happened, said by the app.
+fn app_line(c: app.base.Core, m: model.Message, l: model.Message.Line, mut b: view.Build<Msg>) {
+    let name = c.person(m.author)
+    let icon = match l { .Joined | .GroupAdded { .. } | .GroupLeft => "people", .Call { .. } => "voice-room", .PollEnded { .. } => "check", .GroupNamed { .. } => "edit" }
+    b.el(.Col, "message-side") { mut b => kit.icon(mut b, icon, 20) }
+    b.el(.Col, "message-body") { mut b =>
+        b.el(.Row, "line-words") { mut b =>
+            b.words(.Para, "line-text", lang.messages.line(c.language, l, name, if l is .GroupAdded { by } { c.person(by) } else { "" }))
+            time(c, m.made_ms, "message-time", mut b)
+        }
+    }
+}
+
+/// How many messages of others came while the end of the room was out of sight.
+fn arrived(c: app.base.Core, room: model.Id<model.Room>) -> i64 {
+    if c.newest { return 0 }
+    match c.unread.get_view(room) { .Some(u) => u.count, .None => 0 }
 }
 
 /// Whether the new messages begin with row `i`.
@@ -170,7 +261,9 @@ fn time(c: app.base.Core, ms: i64, look: str, mut b: view.Build<Msg>) {
 
 fn who(c: app.base.Core, author: model.Id<model.User>, ms: i64, mut b: view.Build<Msg>) {
     b.el(.Row, "message-head") { mut b =>
+        b.enter(view.Node { kind: .Link, look: "message-name", label: c.person(author), href: c.person_path(author) })
         kit.tinted(mut b, c.person(author), c.tint(author))
+        b.leave()
         time(c, ms, "message-time", mut b)
     }
 }
@@ -236,35 +329,47 @@ fn outgoing(c: app.base.Core, o: Outgoing, joins: bool, mut b: view.Build<Msg>) 
     b.enter(view.Node { kind: .Article, look: if joins { "message-next" } else { "message" }, flags: if o.failed.is_none() { view.BUSY } else { 0 } })
     side(c, c.me, o.made_ms, joins, mut b)
     b.el(.Col, "message-body") { mut b =>
+        if o.answers is .Some(a) && message(c, a.id) is .Some(m) { original(c, original_of(m), .None, mut b) }
         if !joins { who(c, c.me, o.made_ms, mut b) }
         b.el(.Col, "message-waits") { mut b =>
-            if !o.text.is_empty() { markdown(mut b, o.text) }
+            if !o.text.is_empty() { app.text.draw(mut b, c, o.text, app.text.Reading { key: view.key_of(o.key) }) }
             for f in o.files { b.words(.Para, "file-size", f.name) }
         }
+        let key = o.key.clone()
         if o.failed is .Some(r) {
-            b.words(.Alert, "field-error", "${c.t(lang.messages.NOT_SENT)}. ${lang.refusal(c.language, r)}")
+            b.words(.Alert, "field-error", "${c.t(lang.messages.NOT_SENT)}. ${c.why(r)}")
             b.el(.Row, "message-again") { mut b =>
-                kit.button(mut b, kit.Button { label: c.t(lang.messages.SEND_AGAIN), small: true, icon: "retry", flags: if sends_again(c, o) { 0 } else { view.DISABLED } }, Msg.Again { key: o.key.clone() })
-                kit.button(mut b, kit.Button { label: c.t(lang.messages.DISCARD), tone: .Bare, small: true }, Msg.Discard { key: o.key.clone() })
+                if helps(r) { kit.button(mut b, kit.Button { label: c.t(lang.messages.SEND_AGAIN), small: true, icon: "retry" }, Msg.Again { key: key.clone() }) }
+                kit.button(mut b, kit.Button { label: c.t(lang.messages.EDIT), small: true, tone: .Bare, icon: "edit" }, Msg.TakeBack { key: key.clone() })
+                kit.button(mut b, kit.Button { label: c.t(lang.messages.DISCARD), tone: .Bare, small: true }, Msg.Discard { key: key.clone() })
             }
-        }
+        } else if !(c.link.phase is .Live) {
+            b.el(.Row, "message-again") { mut b =>
+                b.words(.Status, "message-mark", c.t(lang.messages.WAITING))
+                kit.button(mut b, kit.Button { label: c.t(lang.messages.DISCARD), tone: .Bare, small: true }, Msg.Discard { key: key.clone() })
+            }
+        } else if o.slow { b.words(.Status, "message-mark", c.t(lang.messages.SENDING)) }
     }
     b.leave()
     b.leave()
 }
 
-fn editor(c: app.base.Core, e: Editing, may: bool, mut b: view.Build<Msg>) {
-    let submit = b.on(.Submit, Msg.Save)
-    let cancel = b.on(.Cancel, Msg.StopEdit)
-    b.enter(view.Node { kind: .Form, look: "editor", label: c.t(lang.messages.EDITING), on: [submit, cancel] })
-    let input = b.on(.Input, Msg.EditText { text: "" })
-    b.leaf(view.Node { kind: .Area, look: "editor-text", flags: view.AUTOFOCUS | (if e.wrong.is_some() { view.INVALID } else { 0 }), text: e.text.clone(), label: c.t(lang.messages.EDITING), on: [input] })
-    if e.wrong is .Some(r) { b.words(.Alert, "field-error", lang.refusal(c.language, r)) }
-    b.el(.Row, "message-again") { mut b =>
-        kit.button(mut b, kit.Button { label: c.t(lang.CANCEL), small: true }, Msg.StopEdit)
-        kit.button(mut b, kit.Button { label: c.t(lang.SAVE), tone: .Main, flags: view.SENDS | (if e.busy { view.BUSY } else if !may { view.DISABLED } else { 0 }) }, Msg.Save)
+/// A message as an answer to it shows it.
+fn original_of(m: model.Message) -> model.Message.Original {
+    let what: model.Message.Shape = if m.line.is_some() { .Line } else if !m.text.is_empty() { .Text } else if !m.files.is_empty() && drawable(m.files[0]) { .Picture } else { .File }
+    model.Message.Original { id: m.id, what, author: .Some(m.author), text: mark.excerpt(m.text, mark.REPLY_MOST) }
+}
+
+/// Who writes now, in a line that always takes its room.
+fn writers(s: State, c: app.base.Core, room: model.Id<model.Room>, mut b: view.Build<Msg>) {
+    let names: Vec<str> = []
+    for w in s.writers { if w.room == room && w.until_ms > c.now_ms { names.push(c.person(w.user)) } }
+    b.el(.Status, "writers") { mut b =>
+        if !names.is_empty() {
+            b.leaf(view.Node { kind: .Col, look: "writers-dots", flags: view.QUIET })
+            b.run(lang.messages.writing(c.language, names))
+        }
     }
-    b.leave()
 }
 
 /// Stands in place of the composer and says who writes here, or from when on.
@@ -280,91 +385,4 @@ fn held(c: app.base.Core, room: model.Room, d: model.Denial, mut b: view.Build<M
     kit.icon(mut b, match d { .TimedOut { .. } | .Waiting { .. } => "clock", .OnlyLooking => "eye", _ => "lock" }, 16)
     b.words(.Status, "composer-why", text)
     b.leave()
-}
-
-fn composer(s: State, c: app.base.Core, room: model.Room, mut b: view.Build<Msg>) {
-    let d = s.drafts.lookup(room.id) ?? Draft {}
-    let label = lang.messages.write_to(c.language, room.name)
-    let no = c.why_not(room.id, .Write(rights.Letter { files: !d.files.is_empty() }))
-    let takes_files = c.may(room.id, .Write(rights.Letter { files: true }))
-    let on: Vec<view.On> = [b.on(.Submit, Msg.Send)]
-    if takes_files { on.push(b.on(.Files, Msg.Files { json: "" })) }
-    b.enter(view.Node { kind: .Form, look: "composer", key: view.mix(room.id.n.to_u64(), 9) | 1, label: label.clone(), on: move on })
-    if !d.files.is_empty() {
-        b.el(.List, "composer-files") { mut b => for f in d.files { attached(c, f, mut b) } }
-        b.leaf(view.Node { kind: .Col, look: "line-across", flags: view.QUIET })
-    }
-    b.el(.Row, "composer-row") { mut b =>
-        let pick = b.on(.Files, Msg.Files { json: "" })
-        b.enter(view.Node { kind: .FilePick, look: "icon-button", label: c.t(lang.messages.ATTACH), flags: if takes_files { 0 } else { view.DISABLED }, on: [pick] })
-        kit.icon(mut b, "attach", 20)
-        b.leave()
-        let input = b.on(.Input, Msg.Write { text: "" })
-        b.leaf(view.Node { kind: .Area, look: "composer-text", text: d.text.clone(), label: label.clone(), hint: label.clone(), on: [input] })
-        kit.button(mut b, kit.Button { label: c.t(lang.messages.SEND), tone: if ready(d) { .Main } else { .Bare }, icon: "send", words: false, flags: view.SENDS | (if ready(d) && no.is_none() { 0 } else { view.DISABLED }) }, Msg.Send)
-    }
-    if d.wrong is .Some(r) { b.words(.Alert, "field-error", lang.refusal(c.language, r)) } else if no is .Some(r) { b.words(.Para, "field-hint", lang.refusal(c.language, r)) }
-    b.leave()
-}
-
-fn sends_again(c: app.base.Core, o: Outgoing) -> bool { c.may(o.room, .Write(rights.Letter { files: !o.files.is_empty() })) }
-
-/// Whether to offer editing a message to this person.
-fn edits(c: app.base.Core, m: model.Message) -> bool { c.may(m.room, .Edit { yours: m.author == c.me, fixed: false }) }
-
-fn attached(c: app.base.Core, f: Attached, mut b: view.Build<Msg>) {
-    b.enter(view.Node { kind: .Item, look: "attached", key: view.key_of(f.from.file) })
-    let picture = if f.made is .Some(m) && drawable(m) { address(m) } else { "" }
-    if picture.is_empty() { kit.icon(mut b, "file", 24) } else {
-        b.leaf(view.Node { kind: .Image, look: "attached-picture", href: move picture, label: lang.messages.picture(c.language, f.from.name), w: 48, h: 48 })
-    }
-    b.el(.Col, "grow") { mut b =>
-        b.words(.Para, "file-name", f.from.name)
-        if f.failed is .Some(why) { b.words(.Alert, "field-error", why) }
-        else if f.made.is_some() { b.words(.Para, "file-size", lang.size(c.language, f.from.size)) }
-        else { b.words(.Status, "file-size", lang.messages.uploading(c.language, if f.from.size > 0 { f.sent * 100 / f.from.size } else { 0 })) }
-    }
-    kit.button(mut b, kit.Button { label: c.t(lang.messages.REMOVE_FILE), tone: .Bare, icon: "close", words: false, small: true }, Msg.RemoveFile { file: f.from.file.clone() })
-    b.leave()
-}
-
-pub fn draw_layers(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
-    if s.menu is .Some(id) && message(c, id) is .Some(m) {
-        kit.menu(mut b, c.t(lang.messages.MORE), Msg.CloseMenu) { mut b =>
-            if edits(c, m) { kit.menu_item(mut b, "edit", c.t(lang.messages.EDIT), false, Msg.Edit(id)) }
-            if !m.text.is_empty() { kit.menu_item(mut b, "copy", c.t(lang.messages.COPY_TEXT), false, Msg.CopyText(id)) }
-            if m.author != c.me { kit.menu_item(mut b, "unread", c.t(lang.notify.MARK_UNREAD), false, Msg.KeepUnread(id)) }
-            if c.may(m.room, .Delete { yours: m.author == c.me }) { kit.menu_item(mut b, "delete", c.t(lang.DELETE), true, Msg.AskDelete(id)) }
-            if m.author != c.me && m.line.is_none() && c.viewed_as.is_none() {
-                kit.menu_line(mut b)
-                if c.may(m.room, .Report { yours: false }) { kit.menu_item(mut b, "flag", "${c.t(lang.reports.FLAG)} …", false, Msg.Report { id, flag: true }) }
-                kit.menu_item(mut b, "flag", "${c.t(lang.reports.REPORT)} …", false, Msg.Report { id, flag: false })
-            }
-        }
-    }
-    if s.deleting is .Some(id) && message(c, id) is .Some(m) {
-        let phone = c.shape is .Phone
-        kit.dialog(mut b, phone, c.t(lang.messages.DELETE_TITLE), Msg.KeepIt) { mut b =>
-            b.words(.Para, "dialog-text", c.t(lang.messages.DELETE_TEXT))
-            if !m.text.is_empty() { b.words(.Para, "dialog-quote", m.text) }
-            kit.dialog_end(mut b, phone, c.t(lang.CANCEL), Msg.KeepIt, kit.Button { label: c.t(lang.DELETE), tone: .Danger }, Msg.Delete)
-        }
-    }
-    if s.picture is .Some(f) {
-        let on = b.on(.Dismiss, Msg.ClosePicture)
-        let name = lang.messages.picture(c.language, f.name)
-        b.enter(view.Node { kind: .Dialog, look: "viewer", key: 6, label: name.clone(), on: [on] })
-        b.el(.Row, "viewer-head") { mut b =>
-            b.words(.Para, "viewer-name", f.name)
-            b.enter(view.Node { kind: .Link, look: "viewer-button", href: address(f), label: c.t(lang.messages.DOWNLOAD) })
-            kit.icon(mut b, "download", 20)
-            b.leave()
-            let close = b.on(.Press, Msg.ClosePicture)
-            b.enter(view.Node { kind: .Button, look: "viewer-button", label: c.t(lang.CLOSE), on: [close] })
-            kit.icon(mut b, "close", 20)
-            b.leave()
-        }
-        b.leaf(view.Node { kind: .Image, look: "viewer-image", href: address(f), label: move name, w: f.width.to_u32(), h: f.height.to_u32() })
-        b.leave()
-    }
 }

@@ -8,6 +8,8 @@ pub enum End {
     Quit
     /// Ends and starts anew, and opens this address.
     Again { link: str }
+    /// The system has nothing that can draw one.
+    NoWindow
 }
 
 /// What the files are for that the person is choosing.
@@ -23,6 +25,8 @@ pub struct Around {
     raise: bool = false
     /// Dialogs that are open, the oldest first.
     pub wishes: Vec<Wish> = []
+    /// The client's own picker is open, and this is what the file is for.
+    browses: Option<u32> = .None
     shown: Option<app.base.Tray> = .None
     pub ends: Option<End> = .None
     front: bool = true
@@ -56,6 +60,17 @@ fn Around.show(mut a: Around) {
     a.raise = true
 }
 
+/// The window did not open. The graphics card is one reason that can be gone round, once.
+pub fn Around.no_window(mut a: Around) needs { host.system.Outside, System } {
+    if a.desk.drawing is .Card && host.system.Outside.draw_alone() {
+        System.log("The graphics card draws no window, the processor tries it now")
+        a.desk.drawing = .Failed
+        return
+    }
+    System.log("No window opens")
+    a.ends = .Some(.NoWindow)
+}
+
 /// Everything that came since the last turn. True when the client heard something.
 pub fn Around.tend(mut a: Around, mut c: Client, now: i64, clock: i64, front: bool) -> bool needs { host.system.Outside } {
     let heard = false
@@ -87,7 +102,7 @@ pub fn Around.tend(mut a: Around, mut c: Client, now: i64, clock: i64, front: bo
     true
 }
 
-fn Around.sign(mut a: Around, mut c: Client, move s: host.system.Sign, now: i64) -> Option<app.base.DeskNews> {
+fn Around.sign(mut a: Around, mut c: Client, move s: host.system.Sign, now: i64) -> Option<app.base.DeskNews> needs { host.system.Outside } {
     match move s {
         .Tray { line } => {
             if line < 0 { return .Some(.Tray(.Open)) }
@@ -117,6 +132,7 @@ fn Around.sign(mut a: Around, mut c: Client, move s: host.system.Sign, now: i64)
             if a.wishes.is_empty() { return .None }
             a.chosen(mut c, move paths)
         }
+        .Looked(l) => .Some(.Looked(move l))
         .AutoStart { on } => {
             let now: app.base.AutoStart = match on {
                 .Some(is) => if is { .On } else { .Off }
@@ -140,11 +156,16 @@ fn Around.sign(mut a: Around, mut c: Client, move s: host.system.Sign, now: i64)
     }
 }
 
-fn Around.chosen(mut a: Around, mut c: Client, move paths: Option<Vec<str>>) -> Option<app.base.DeskNews> {
+fn Around.chosen(mut a: Around, mut c: Client, move paths: Option<Vec<str>>) -> Option<app.base.DeskNews> needs { host.system.Outside } {
     let wish = a.wishes.try_remove(0)
     match move wish {
         .Some(.Attach { id }) => {
-            let .Some(p) = move paths else { return .Some(.NoChooser) }
+            let .Some(p) = move paths else {
+                // The client gets the person's folder with the next sign and lets them choose there.
+                a.browses = .Some(id)
+                let _ = host.system.Outside.look("")
+                return .None
+            }
             if !p.is_empty() { c.tasks.push(.Attach { id, paths: move p }) }
         }
         .Some(.Save { path }) => {
@@ -159,6 +180,14 @@ fn Around.chosen(mut a: Around, mut c: Client, move paths: Option<Vec<str>>) -> 
     }
     .None
 }
+
+/// The system has no dialog, so the client gets the person's folder and lets them choose there.
+fn Around.browse(mut a: Around, mut c: Client, id: u32, now: i64) needs { host.system.Outside, System } {
+    a.browses = .Some(id)
+    a.look(mut c, "", now)
+}
+
+fn Around.look(mut a: Around, mut c: Client, path: str, now: i64) needs { host.system.Outside, System } { if !host.system.Outside.look(path) { c.app.input(now, .Desk(.Looked(System.look(path)))) } }
 
 /// Another copy of the program was started.
 pub fn Around.called(mut a: Around, mut c: Client, move call: host.system.Call, now: i64) {
@@ -197,6 +226,8 @@ pub fn Around.order(mut a: Around, mut c: Client, move o: app.base.DeskOrder, no
             c.fetch(move href, if opens { .Open } else { .Save })
         }
         .Reveal { path } => if !host.system.Outside.reveal(path) { System.reveal(path) }
+        .Look { path } => a.look(mut c, path, now)
+        .Take { path } => if std.mem.replace(mut a.browses, .None) is .Some(id) && !path.is_empty() { c.tasks.push(.Attach { id, paths: [path.clone()] }) }
         .CheckUpdate => c.orders.push(.Newest { url: a.updates.clone(), platform: host.system.platform(a.desk.system) })
         .InstallUpdate => c.load_update()
     }

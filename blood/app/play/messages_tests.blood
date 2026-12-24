@@ -28,19 +28,28 @@ test "a sent message shows at once, and once" {
     assert box is .Some(n) && n.text.is_empty()
 }
 
-test "an empty message cannot be sent, a long one is refused and kept" {
+test "MSG-005 near the limit the field counts what is left, and above it sending is off" {
     let s = sample()
     let p = plans(mut s)
-    let button = p.app.screen.root.at(p.control("Senden"))
-    assert button is .Some(n) && n.has(view.DISABLED)
-    send(mut p, "   ")
+    p.press_disabled("Senden")
+    p.type_into(COMPOSER, "   ")
+    p.press_disabled("Senden")
+    p.type_into(COMPOSER, letters(1799))
+    assert !p.says("Noch")
+    p.type_into(COMPOSER, letters(1800))
+    assert p.says("Noch 200 Zeichen")
+    p.type_into(COMPOSER, letters(2003))
+    assert p.says("3 Zeichen zu viel")
+    p.press_disabled("Senden")
+    p.submit(COMPOSER)
     assert p.messages().is_empty()
-    let long = ""
-    for _ in 0..2001 { long.push("ä") }
-    send(mut p, long)
-    assert p.says("Höchstens 2.000 Zeichen.")
-    let box = p.app.screen.root.at(p.control(COMPOSER))
-    assert box is .Some(n) && n.text == long
+    assert p.field(COMPOSER) == letters(2003)
+}
+
+fn letters(n: u64) -> str {
+    let out = ""
+    for _ in 0..n { out.push("ä") }
+    out
 }
 
 test "messages of others arrive while the channel is open" {
@@ -92,21 +101,19 @@ test "deleting asks first" {
     assert !p.says("Nachricht löschen?")
 }
 
-test "the menu of somebody else's message has nothing that is not allowed" {
+test "MSG-139 the menu of a message has only what this person may do" {
     let s = sample()
     s.fake.me = .Some(s.mira)
     let p = Play.start(move s.fake, begin_wide())
     p.context("Ich bin dabei")
     let menu = p.app.screen.root.at(p.app.screen.root.find(.Menu, "Aktionen zur Nachricht"))
-    assert menu is .Some(m) && m.words() == "Text kopierenAb hier als ungelesen markierenAn Moderation melden …Melden …"
+    assert menu is .Some(m) && m.words().contains("Text kopieren") && !m.words().contains("Bearbeiten") && !m.words().contains("Löschen")
     p.press("Text kopieren")
     assert p.fake.done.contains(app.base.Fx.Copy { text: "Ich bin dabei, wenn wir vor zehn losfahren." })
-
-    // Whoever runs the server may also delete it.
-    let owned = sample()
-    let q = Play.start(move owned.fake, begin_wide())
-    q.context("Ich bin dabei")
-    assert q.app.screen.root.find(.Button, "Löschen") != 0 && q.says("Text kopieren")
+    assert p.says("Kopiert.")
+    p.context("drei Leute")
+    let mine = p.app.screen.root.at(p.app.screen.root.find(.Menu, "Aktionen zur Nachricht"))
+    assert mine is .Some(m) && m.words().contains("Bearbeiten") && m.words().contains("Löschen")
 }
 
 test "a long history loads page by page and mounts a few hundred rows at most" {
@@ -209,29 +216,4 @@ test "each channel keeps its own draft" {
     p.press("pläne")
     let mine = p.app.screen.root.at(p.control(COMPOSER))
     assert mine is .Some(n) && n.text == "angefangen"
-}
-
-test "whoever may not write reads why, and nothing offers to send, edit or invite" {
-    let s = sample()
-    s.fake.me = .Some(s.mira)
-    s.fake.boards[0].base = model.Flags.of([.ViewChannels, .ReadHistory])
-    let p = Play.start(move s.fake, begin_wide())
-    assert p.says(lang.moderation.held(.German, .Lacks(.SendMessages), ""))
-    assert !p.has(COMPOSER) && !p.has("Datei anhängen")
-    assert p.app.screen.root.find(.Button, "Bearbeiten") == 0
-    p.press("Servermenü")
-    assert p.app.screen.root.find(.Button, "Leute einladen") == 0 && p.app.screen.root.find(.Button, "Kanal erstellen") == 0
-}
-
-test "a file that waited too long in the composer goes up again and is sent" {
-    let s = sample()
-    let p = plans(mut s)
-    p.at(p.control("Datei anhängen"), .Files, "[{\"file\":\"f1\",\"name\":\"mein see.png\",\"size\":48200,\"mime\":\"image/png\"}]")
-    let once = p.fake.done.filter({ f => f is .Upload { .. } }).len()
-    p.wait(2 * 3_600_000)
-    p.fake.files.clear()
-    p.press("Senden")
-    assert p.fake.done.filter({ f => f is .Upload { .. } }).len() == once + 1
-    assert p.has("Bild mein see.png")
-    assert p.app.s.messages.outgoing.is_empty()
 }

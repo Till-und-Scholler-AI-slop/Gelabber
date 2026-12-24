@@ -216,7 +216,7 @@ test "APP-284 starting in the background needs the start with the system and a t
     assert !t.on(label) && t.switch(label, "desktop.hidden")
 }
 
-test "the page has a switch for drawing without the graphics card and says how the window is drawn now" {
+test "APP-285 the page has a switch for drawing without the graphics card and says how the window is drawn now" {
     let label = "Ohne Grafikkarte zeichnen"
     let t = page(facts())
     assert !t.on(label) && t.switch(label, "desktop.software") && t.p.says("Gilt ab dem nächsten Start.")
@@ -337,4 +337,28 @@ test "APP-289 a file under a message opens in the system's program and can still
     t.press("Packliste für das Wochenende.pdf, 48 KB")
     assert t.asked(.OpenFile { href: "/api/files/9002", name: "Packliste für das Wochenende.pdf" }) == 1
     assert t.p.has("Herunterladen: Packliste für das Wochenende.pdf")
+}
+
+test "APP-287 the picker of the window goes through folders, takes a typed path and says when there is no file" {
+    let t = seat(facts())
+    let home: app.base.Looked = .Folder { path: "/home/x", up: .Some("/home"), entries: [app.base.FolderEntry { name: "Pictures", size: .None }, app.base.FolderEntry { name: "a.png", size: .Some(2048) }], more: false }
+    t.tell(.Looked(home.clone()))
+    assert t.p.says("Datei auswählen") && t.p.says("/home/x")
+    t.press("Pictures")
+    assert t.asked(.Look { path: "/home/x/Pictures" }) == 1
+    t.tell(.Looked(.Folder { path: "/home/x/Pictures", up: .Some("/home/x"), entries: [], more: false }))
+    assert t.p.says("Dieser Ordner ist leer.") && !t.p.says("a.png")
+    t.press("Ordner darüber")
+    assert t.asked(.Look { path: "/home/x" }) == 1
+    t.p.type_into("Pfad", "/tmp/b.png")
+    t.press("Öffnen")
+    t.tell(.Looked(.Nothing { path: "/tmp/b.png" }))
+    assert t.p.says("Dort liegt keine Datei.")
+    t.tell(.Looked(.Closed { path: "/root" }))
+    assert t.p.says("Dieser Ordner lässt sich nicht lesen.")
+    t.press("Ordner darüber")
+    assert t.asked(.Look { path: "/home/x/Pictures" }) == 2
+    t.tell(.Looked(home))
+    t.press("Abbrechen")
+    assert !t.p.says("Datei auswählen") && t.asked(.Take { path: "" }) == 1
 }

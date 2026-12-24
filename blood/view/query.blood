@@ -14,8 +14,20 @@ fn gather(n: Node, mut out: str) {
     for kid in n.kids { gather(kid, mut out) }
 }
 
-/// The accessible name: the label, or the text inside.
-pub fn Node.name(n: Node) -> str { if n.label.is_empty() { n.words() } else { n.label.clone() } }
+/// The accessible name: the label, or the text inside without what a screen reader skips.
+pub fn Node.name(n: Node) -> str {
+    if !n.label.is_empty() { return n.label.clone() }
+    let out = ""
+    gather_spoken(n, mut out)
+    out
+}
+
+fn gather_spoken(n: Node, mut out: str) {
+    if n.flags & QUIET != 0 { return }
+    if n.kind is .Run { out.push(n.text) }
+    if n.kind is .Emoji { out.push(n.label) }
+    for kid in n.kids { gather_spoken(kid, mut out) }
+}
 
 /// The id of the first node of `kind` with the accessible name `name`, or 0. The topmost layer comes
 /// first, as for a person who sees a dialog over the rest.

@@ -9,8 +9,10 @@ pub enum Msg {
     Press { id: u32 }
     /// Something else than a press, for the nearest node around `id` that hears it.
     Does { id: u32, event: view.Event, text: str }
-    /// A link opens in the browser.
+    /// A link of ours: a place in the app, or something for the browser.
     Open { href: str }
+    /// A link that somebody wrote.
+    Follow { href: str }
     Edit { id: u32, op: EditOp }
     /// Enter and Escape in a field.
     Enter { id: u32 }
@@ -278,6 +280,10 @@ pub fn Desk.effect(mut d: Desk, mut a: app.shell.App, now: i64, f: app.base.Fx) 
             d.asks.push(.Copy { text: text.clone() })
             return true
         }
+        .Visit { href } => {
+            d.asks.push(.Browse { href: href.clone() })
+            return true
+        }
         .Focus { node } => {
             d.want = first_in(a.screen.root, node)
             d.begin_edit(a.screen.root, d.want)
@@ -295,10 +301,6 @@ pub fn Desk.effect(mut d: Desk, mut a: app.shell.App, now: i64, f: app.base.Fx) 
             d.asks.push(.After { tag: SEEN.clone(), ms: 1500 })
         }
         .Near { node } => d.reach(a, node, false)
-        .Visit { href } => {
-            d.asks.push(.Browse { href: href.clone() })
-            return true
-        }
         .Go { path, replace } => {
             if replace && !d.past.is_empty() { let _ = d.past.try_pop() }
             d.past.push(path.clone())
@@ -338,7 +340,11 @@ pub fn Desk.on(mut d: Desk, mut a: app.shell.App, now: i64, move m: Msg) needs {
         }
         .Press { id } => d.press(mut a, now, id)
         .Does { id, event, text } => d.does(mut a, now, id, event, text)
-        .Open { href } => d.asks.push(.Browse { href: href.clone() })
+        .Open { href } => {
+            // Everything else that starts with "/" is a place in the app.
+            if href.starts_with("/") && !href.starts_with("/api/") { a.input(now, .Follow { href: href.clone() }) } else { d.asks.push(.Browse { href: href.clone() }) }
+        }
+        .Follow { href } => a.input(now, .Follow { href: href.clone() })
         .Edit { id, op } => d.edit(mut a, now, id, op)
         .Enter { id } => {
             let form = a.screen.root.hearer(id, .Submit)
@@ -398,10 +404,10 @@ pub fn Desk.on(mut d: Desk, mut a: app.shell.App, now: i64, move m: Msg) needs {
             d.tip = 0
             d.scroll(a, id, dy)
         }
-        .Pages { id, n } => d.scroll(a, id, n.to_f32() * d.flow.at[id.to_u64()].h * 0.9)
-        .ToStart { id } => d.spot_at(a, id, false)
-        .ToEnd { id } => d.spot_at(a, id, true)
-        .Walk { id, by } => d.walk(a, id, by)
+        .Pages { id, n } => if d.stood(a.screen.root, id) != 0 { d.walk(a, id, n, true) } else { d.scroll(a, id, n.to_f32() * d.flow.at[id.to_u64()].h * 0.9) }
+        .ToStart { id } => d.stand_at(a, id, false)
+        .ToEnd { id } => d.stand_at(a, id, true)
+        .Walk { id, by } => d.walk(a, id, by, false)
         .Letter { id, key } => d.does(mut a, now, d.stood(a.screen.root, id), .Key, key)
         .Pick { id } => {
             let hit = d.stood(a.screen.root, id)
@@ -526,11 +532,14 @@ fn Desk.edit(mut d: Desk, mut a: app.shell.App, now: i64, id: u32, op: EditOp) n
     if op is .Type { text: typed, shift } && a.screen.root.at(id) is .Some(n) && n.has(view.SECRET) { tell_caps(mut a, now, typed, shift) }
     d.begin_edit(a.screen.root, id)
     let ed = std.mem.replace(mut d.flow.editor, Editor {})
+    let was = ed.span()
     let done = Edited {}
     if d.flow.texts.get_view(id) is .Some(r) {
         done = if op is .Type { text: typed, .. } && single { ed.edit(text, r, .Type { text: typed.replace("\n", " ") }) } else { ed.edit(text, r, op) }
     }
+    if done.text is .Some(t) { ed.shown = t.clone() }
+    let (from, to) = ed.span()
     d.flow.editor = move ed
     if done.copy is .Some(t) { d.asks.push(.Copy { text: t.clone() }) }
-    if done.text is .Some(t) { d.does(mut a, now, id, .Input, t) }
+    if done.text is .Some(t) { d.does(mut a, now, id, .Input, t) } else if was != (from, to) && to <= text.len() { d.does(mut a, now, id, .Caret, "${units(text[0..from])} ${units(text[0..to])}") }
 }
