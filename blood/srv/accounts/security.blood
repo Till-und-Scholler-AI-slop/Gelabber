@@ -129,7 +129,7 @@ priv fn security(w: srv.live.World, who: srv.live.Actor, a: Holder) -> model.Acc
     model.Account.Security {
         email: a.email.clone(), confirmed: a.confirmed_ms is .Some(_), password: !a.password.is_empty(), codes: !w.settings.accounts.key.is_empty()
         second: if a.second.is_empty() { .None } else { .Some(model.Account.Second { since_ms: a.second_ms, left }) }
-        devices: devices(w, who)?, grace_days: w.settings.accounts.grace_days, mail: w.sends_mail()
+        devices: devices(w, who)?, grace_days: w.number(.GraceDays), mail: w.sends_mail()
         passkeys_on: passkey_host(w.settings) is .Some(_), passkeys: sql"SELECT id, name, made_ms, used_ms FROM passkeys WHERE user = ${who.user}".query_as<model.Account.Passkey>()?
         providers: offered(w), connected: connected(w, who.user)?, recent: is_recent(who)?
     }
@@ -155,7 +155,7 @@ priv fn prove(mut w: srv.live.World, who: srv.live.Actor, a: Holder, proof: mode
         }
     } else {
         if model.length(proof.password) > model.PASSWORD_MOST { fail WRONG }
-        w.limit("password", "$me at ${who.sign_in.n}", srv.live.Rate { most: w.settings.accounts.wrong_here, per_ms: GUESSES_MS })?
+        w.limit("password", "$me at ${who.sign_in.n}", srv.live.Rate { most: w.number(.WrongPasswords).to_u64(), per_ms: GUESSES_MS })?
         let right = match w.job_done() {
             .Some(.Checked { stored, right }) if stored == a.password && new.is_empty() => right
             .Some(.Rehashed { stored, hash: made }) if stored == a.password && !new.is_empty() => {
@@ -216,7 +216,7 @@ priv fn change_email(mut w: srv.live.World, who: srv.live.Actor, a: Holder, proo
         let _ = sql"UPDATE accounts SET email = $email, confirmed_ms = NULL WHERE user = ${who.user}".exec()?
         return changed(mut w, who)
     }
-    if w.is_limited("mail to", email, srv.live.Rate { most: 6, per_ms: srv.live.HOUR_MS }) { fail .TooOften { wait_ms: srv.live.HOUR_MS.to_u64() } }
+    if !may_mail(mut w, "move", email) { return .Yes(.Account(.Mailed)) }
     // Who asks does not learn that somebody else has the address; its owner does.
     if other is .Some(o) { w.mail(.Person(o.user), lang.mail.address_in_use(w.settings.public, w.settings.instance()))? } else {
         let (id, link) = new_link(mut w, "move", .Person(who.user), email, 24)?
@@ -254,11 +254,11 @@ priv fn leave(mut w: srv.live.World, who: srv.live.Actor, a: Holder, proof: mode
     for s in w.servers_of(who.user) { if s.owner == who.user { owned.push(s.id) } }
     if !owned.is_empty() { fail .Account(.Owner { servers: owned }) }
     if prove(mut w, who, a, proof, "")? is .Later(job) { return .Later(job) }
-    let gone_ms: Option<i64> = if delete is .Some(_) { .Some(srv.live.now_ms() + w.settings.accounts.grace_days * srv.live.DAY_MS) } else { .None }
+    let gone_ms: Option<i64> = if delete is .Some(_) { .Some(srv.live.now_ms() + w.number(.GraceDays) * srv.live.DAY_MS) } else { .None }
     let away = if delete is .Some(_) { "leaving" } else { "resting" }
     let _ = sql"UPDATE accounts SET away = $away, gone_ms = $gone_ms, keep = ${delete ?? true} WHERE user = ${who.user}".exec()?
     show_away(mut w, who.user, .Resting)?
-    if gone_ms is .Some(at) && w.settings.accounts.grace_days > 0 { w.mail(.Person(who.user), lang.mail.leaving(w.settings.public, w.settings.instance(), at))? }
+    if gone_ms is .Some(at) && w.number(.GraceDays) > 0 { w.mail(.Person(who.user), lang.mail.leaving(w.settings.public, w.settings.instance(), at))? }
     drop_open(who.user)?
     end_all(mut w, who.user, .None, if delete is .Some(_) { .Deleted } else { .Resting })?
     .Yes(.Done)

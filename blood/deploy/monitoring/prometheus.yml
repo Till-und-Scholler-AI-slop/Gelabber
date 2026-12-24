@@ -1,0 +1,10 @@
+global:
+  scrape_interval: 15s
+
+scrape_configs:
+  - job_name: gelabber
+    static_configs:
+      - targets: ["server:8080"]
+  - job_name: machine
+    static_configs:
+      - targets: ["machine:9100"]

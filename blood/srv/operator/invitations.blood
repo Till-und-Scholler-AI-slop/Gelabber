@@ -1,0 +1,36 @@
+/// Invitations to make an account here.
+namespace srv.operator
+
+priv const DAYS_MOST: i64 = 365
+
+priv fn invitations(w: srv.live.World, which: model.Operator.WhichInvitations, skip: i64) -> model.Operator.Reply needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let ids = srv.accounts.invitations_that(which)?
+    let from = std.num.min(std.num.max(skip, 0).to_u64(), ids.len())
+    let rows: Vec<model.Invitation> = []
+    for id in ids.slice(from, std.num.min(from + model.OPERATOR_PAGE.to_u64(), ids.len())) { if srv.accounts.invitation_at(w, id)? is .Some(i) { rows.push(i) } }
+    .Invitations { rows, all: ids.len().to_i64() }
+}
+
+priv fn invite(mut w: srv.live.World, me: Operator, key: str, email: str, note: str, days: Option<i64>, mail: bool) -> model.Operator.Reply needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, model.Refusal } {
+    if store.made_before(me.user, key)? is .Some(made) {
+        if srv.accounts.invitation_at(w, model.Id<srv.accounts.Invitation> { n: made })? is .Some(i) { return .Invited(i) }
+        fail .Bad { field: .Key, why: .Taken }
+    }
+    let clean = model.clean_text(note, model.NOTE_MOST) catch { _ => fail .Bad { field: .Note, why: .Long } }
+    if days is .Some(n) && (n < 1 || n > DAYS_MOST) { fail .Bad { field: .End, why: .Wrong } }
+    let now = srv.live.now_ms()
+    let until: Option<i64> = if days is .Some(n) { .Some(now + n * srv.live.DAY_MS) } else { .None }
+    if mail {
+        if !w.sends_mail() { fail .Operator(.NoMail) }
+        model.Account.check_email(email)?
+        if srv.accounts.is_taken(email)? { fail .Bad { field: .Email, why: .Taken } }
+    }
+    let made = srv.accounts.invite(mut w, me.user, email, clean, until)?
+    store.remember(me.user, key, made.id.n, now)?
+    if mail {
+        w.limit("invitation mail", made.email, srv.live.Rate { most: 5, per_ms: srv.live.HOUR_MS })?
+        w.mail(.Address { address: made.email.clone(), language: srv.accounts.language_of(me.user)? }, lang.mail.invited(w.settings.instance(), model.Invitation.link(w.settings.public, made.code), until))?
+    }
+    record(mut w, me, "invitations.create", made.id.n, made.email)?
+    .Invited(srv.accounts.invitation_at(w, made.id)? ?? fail .Missing)
+}

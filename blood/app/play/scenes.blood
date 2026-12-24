@@ -73,6 +73,8 @@ pub fn scenes() -> Vec<str> {
         "call-many"
         "call-test"
         "audio"
+        "video"
+        "airing"
         "app"
         "app-update"
         "app-offer"
@@ -110,6 +112,15 @@ pub fn scenes() -> Vec<str> {
         "operator-feedback"
         "operator-entry"
         "operator-config"
+        "office-accounts"
+        "office-account"
+        "office-disable"
+        "office-delete"
+        "office-servers"
+        "office-server"
+        "office-invitations"
+        "office-reports"
+        "office-report"
         "roles"
         "roles-look"
         "roles-rights"
@@ -161,7 +172,7 @@ pub fn scenes() -> Vec<str> {
     ]
 }
 
-/// The address at which a scene starts. `entry` is the feedback it opens.
+/// The address at which a scene starts. `entry` is what it opens in the operator area.
 priv fn address(name: str, entry: i64) -> str {
     match name {
         "parts" | "parts-menu" | "parts-select" | "parts-ask" | "parts-card" => "/parts"
@@ -177,12 +188,20 @@ priv fn address(name: str, entry: i64) -> str {
         "operator-feedback" => "/operator/feedback"
         "operator-entry" => "/operator/feedback-$entry"
         "operator-config" => "/operator/config"
+        "office-accounts" => "/operator/accounts"
+        "office-servers" => "/operator/servers"
+        "office-invitations" => "/operator/invitations"
+        "office-reports" => "/operator/reports"
+        "office-account" | "office-disable" | "office-delete" => "/operator/accounts-$entry"
+        "office-server" => "/operator/servers-$entry"
+        "office-report" => "/operator/reports-$entry"
         "security" | "security-second" | "security-codes" | "security-delete" | "security-device" => "/settings/security"
         "register-full" => "/register"
         "forgot" => "/forgot-password"
         "reset" => "/reset-password#abc"
         "verify" | "old-link" => "/verify-email#abc"
         "audio" | "call-test" => "/settings/audio"
+        "video" => "/settings/video"
         "call-numbers-none" => "/settings/call-numbers"
         "themes" | "theme-menu" | "theme-edit" | "theme-color" | "theme-try" => "/settings/themes"
         "keys" => "/settings/keys"
@@ -217,6 +236,7 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
     }
     if name == "finder-unread" { s.leave_unread() }
     if name == "talk-old" { s.fill(400) }
+    if name == "airing" { s.fake.sit(s.mira, s.lounge, model.Call.State { live: true }) }
     if name == "talk-more" || name == "pins" || name == "reactors" { s.liven() }
     if name.starts_with("call") && name != "call-empty" && name != "call-test" && name != "call-numbers-none" {
         let shows = name == "call-pictures" || name == "call-live"
@@ -329,6 +349,7 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
         "search-none" => [.Press { name: "Nachrichten suchen" }, .Type { into: "Nachrichten suchen", text: "Mondfahrt " }, .Press { name: "Server" }]
         "inbox" => [.Press { name: "Eingang öffnen" }]
         "inbox-mentions" => [.Press { name: "Eingang öffnen" }, .Press { name: "Erwähnungen" }]
+        "video" => [.Press { name: "Vorschau zeigen" }, .Press { name: "Meer" }, .Press { name: "Eigenes Limit" }]
         "call-camera" => [.Press { name: "Kamera einschalten" }]
         "call-pictures" => [.Press { name: "Kamera einschalten" }, .Press { name: "Kamera einschalten" }]
         "call-live" => if b.width < 720 { [.Press { name: "Zuschauen: Live von Mira Lang" }] } else { [.Press { name: "Live gehen" }, .Press { name: "Dein Live" }] }
@@ -349,6 +370,8 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
         "report-flag" => [.Menu { on: "Zug ab Hauptbahnhof" }, .Press { name: "An Moderation melden …" }, .Press { name: "Sonstiges" }, .Press { name: "Melden" }]
         "server-menu" => [.Press { name: "Servermenü" }]
         "account" => [.Press { name: "Dein Konto" }]
+        "office-disable" => [.Press { name: "Konto sperren" }]
+        "office-delete" => [.Press { name: "Konto löschen" }]
         _ => []
     }
     let on_lists: Vec<str> = [
@@ -375,7 +398,10 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
         "server-menu"
     ]
     let phone = b.width < 720
-    let entry = if s.fake.feedback.len() > 1 { s.fake.feedback[1].id.n } else { 0 }
+    let entry = if name.starts_with("office") {
+        let o = s.office()
+        match name { "office-server" => o.chess.n, "office-report" => o.about_text.n, _ => o.lena.n }
+    } else if s.fake.feedback.len() > 1 { s.fake.feedback[1].id.n } else { 0 }
     let home = "/s/${s.sofa.n}"
     let path = match name {
         "access" => "$home/c/${limited.n}/settings/access"
