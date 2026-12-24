@@ -100,6 +100,8 @@ priv fn is_kept_out(name: str) -> bool {
         "mails" | "push_receipts" | "report_mails" | "forgetting" | "wipes" | "archives" | "upload_days" | "upload_plans" | "asked_before" | "username_changes" | "card_work" => true
         // Addresses that stand in the messages themselves, and pictures that go in as files.
         "room_links" | "faces" => true
+        // Who waits to be let in: `join_requests.json` has the whole request.
+        "applicants" => true
         // How far somebody read, for whom that is on their screen.
         "reads" | "pins_seen" | "crowds" => true
         // Known devices and networks: `devices.json` has the first, and the second are not readable.

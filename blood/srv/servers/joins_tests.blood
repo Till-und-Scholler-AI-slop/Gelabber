@@ -266,3 +266,60 @@ test "SRV-014 a newcomer is announced once a day, at most ten in a minute, and c
         assert !s.heard(till)?.any({ e => e is .Message(.New { .. }) })
     }
 }
+
+test "SRV-162 whoever answers a request sees the card of the person and may write to them, until it is settled" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = open()?
+        let (till, rafi, eva, server) = (s.till.clone(), s.rafi.clone(), s.eva.clone(), s.server)
+        set_all(mut s, [.Asks(true)])?
+        let code = link(mut s, rafi, model.Invite.Terms {})?
+        assert !reaches(s.world, till, eva)
+        let id = asked(mut s, eva, code, "")?
+        // Only those who decide, and not the other way round.
+        assert reaches(s.world, till, eva) && !reaches(s.world, rafi, eva) && !reaches(s.world, eva, till)
+        s.world = srv.live.World.open(srv.live.Settings {})?
+        assert reaches(s.world, till, eva)
+        s.world.act<()>(.None) { mut w => w.put_board(model.Board { server, base: model.Flags.usual(), safety: model.Safety { paused_until_ms: srv.live.now_ms() + HOUR, talks_paused: true } })? }?
+        assert !reaches(s.world, till, eva)
+        s.world.act<()>(.None) { mut w => w.put_board(model.Board { server, base: model.Flags.usual() })? }?
+        let _ = ask(mut s, till, .Join(.Decline { ids: [id] }))?
+        assert !reaches(s.world, till, eva)
+        wait(model.ASK_AGAIN_MS)
+        let again = asked(mut s, eva, link(mut s, rafi, model.Invite.Terms {})?, "")?
+        assert reaches(s.world, till, eva)
+        let _ = ask(mut s, eva, .Join(.Withdraw { id: again }))?
+        assert !reaches(s.world, till, eva)
+    }
+}
+
+/// Whether the first may read the card of the second and begin a conversation with them.
+priv fn reaches(w: srv.live.World, a: srv.live.Actor, b: srv.live.Actor) -> bool {
+    let talk = try rights.open_direct(w.bond(a.user, b.user), w.doors(b.user))
+    talk.is_ok() && srv.live.sees_card(w, a.user, b.user)
+}
+
+test "SRV-161 a moderator declines all the requests they see at once, and those that came in meanwhile stay open" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = open()?
+        let (till, rafi) = (s.till.clone(), s.rafi.clone())
+        set_all(mut s, [.Asks(true)])?
+        // A link of somebody who may answer lets people in at once.
+        let code = link(mut s, rafi, model.Invite.Terms {})?
+        let ids: Vec<model.Id<model.Join>> = []
+        for i in 0..3 {
+            let who = newcomer(mut s, "fred$i")?
+            ids.push(asked(mut s, who, code, "")?)
+        }
+        let late = newcomer(mut s, "late")?
+        let last = asked(mut s, late, code, "")?
+        assert (try ask(mut s, rafi, .Join(.Decline { ids: ids.clone() }))) == .Err(.Denied(.Lacks(.ModerateMembers)))
+        // Another moderator was faster with one of them.
+        let _ = ask(mut s, till, .Join(.Accept { id: ids[0] }))?
+        assert ask(mut s, till, .Join(.Decline { ids }))? == .Yes(.Join(.Declined { count: 2 }))
+        let open = start_joins(s.world, till)?.open
+        assert open.len() == 1 && open[0].id == last
+        let many: Vec<model.Id<model.Join>> = []
+        for i in 0..model.JOINS_MOST + 1 { many.push(model.Id<model.Join> { n: i + 1 }) }
+        assert (try ask(mut s, till, .Join(.Decline { ids: many }))) == .Err(.Denied(.TooMany))
+    }
+}

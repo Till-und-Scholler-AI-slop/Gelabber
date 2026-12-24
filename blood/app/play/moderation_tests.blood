@@ -214,13 +214,17 @@ test "an audit log that was asked for twice shows every entry once" {
     assert once > 0 && p.app.s.moderation.log.entries.len() == once
 }
 
-test "a member without rights finds no section of a server and none of its pages" {
+test "a member without rights reads the list of members, and finds none of the pages for moderators" {
     let s = sample()
     let _ = s.moderation()
     s.fake.me = .Some(s.till)
     let p = Play.start(std.mem.replace(mut s.fake, app.fake.Fake.new(NOW)), app.base.Begin { path: "/s/${s.sofa.n}/settings/members", ..begin_wide() })
-    assert !p.says("Mitglieder suchen")
-    assert p.says("Seite nicht gefunden")
+    assert p.says("Mitglieder") && p.says("@mira") && !p.has("Inaktive entfernen")
+    for x in p.app.screen.root.words().split("\n") { assert !x.contains("auswählen") }
+    for section in ["bans", "safety", "audit"] {
+        p.tell(.Went { path: "/s/${s.sofa.n}/settings/$section" })
+        assert p.says("Seite nicht gefunden")
+    }
 }
 
 test "the pages of the moderators name every control and draw only icons that exist" {

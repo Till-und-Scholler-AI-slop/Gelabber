@@ -70,6 +70,7 @@ priv fn ban(mut w: srv.live.World, who: srv.live.Actor, server: model.Id<model.S
             w.drop_member(server, user)?
         }
         srv.servers.drop_invites_of(server, user)?
+        srv.servers.drop_joins_of(mut w, server, user)?
         w.audit(who, server, .MemberBanned, srv.live.Entry { user: .Some(user), reason: why.clone() })?
     }
     srv.post.wipe(mut w)?

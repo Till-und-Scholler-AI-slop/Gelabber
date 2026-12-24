@@ -35,7 +35,7 @@ priv fn turned_away(s: srv.live.Stage, who: srv.live.Actor) -> Option<model.Refu
 
 /// Till owns the server, Rafi moderates it, Eva is a member.
 priv fn staffed() -> srv.live.Stage needs { sql.Db, sql.sqlite.Sqlite, std.sys.Clock, std.sys.Random } fails { sql.Error, store.Mismatch, std.json.Bad } {
-    let s = srv.live.Stage.open([srv.post.tables(), srv.links.tables(), srv.servers.invite_tables()])?
+    let s = srv.live.Stage.open([srv.post.tables(), srv.links.tables(), srv.servers.invite_tables(), srv.servers.join_tables()])?
     let (rafi, eva, server) = (s.rafi.clone(), s.eva.clone(), s.server)
     let _ = s.role("Mods", [.ModerateMembers], [rafi.clone()])?
     s.world.act<()>(.None) { mut w => w.put_member(server, eva.user, srv.live.now_ms())? }?
@@ -120,6 +120,23 @@ test "SRV-177 SRV-179 SRV-181 a ban keeps somebody out, member or not, until a m
         let _ = ask(mut s, till, .Ban { server, users: [eva.user], reason: "", wipe_ms: 3_600_000 })?
         assert !srv.live.is_member(s.world, eva.user, server)
         assert (try ask(mut s, till, .Ban { server, users: [eva.user], reason: "", wipe_ms: 5 })) == .Err(.Bad { field: .Choice, why: .Wrong })
+    }
+}
+
+test "SRV-162 a ban ends the request of somebody who waits to be let in" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = staffed()?
+        let (till, eva, server) = (s.till.clone(), s.eva.clone(), s.server)
+        s.world.act<()>(.None) { mut w =>
+            w.drop_member(server, eva.user)?
+            let _ = sql"INSERT INTO joins(id, server, person, text, made_ms, state) VALUES(5, $server, ${eva.user}, '', 1, 'open')".exec()?
+            w.put_applicant(eva.user, server)?
+        }?
+        assert srv.servers.start_joins(s.world, till)?.open.len() == 1
+        let _ = s.heard(till)?
+        let _ = ask(mut s, till, .Ban { server, users: [eva.user], reason: "", wipe_ms: 0 })?
+        assert srv.servers.start_joins(s.world, till)?.open.is_empty() && srv.servers.start_joins(s.world, eva)?.asked.is_empty()
+        assert s.heard(till)?.any({ e => e is .Join(.Settled { .. }) })
     }
 }
 
@@ -281,7 +298,7 @@ test "SRV-173 SRV-174 SRV-175 a pause closes every way in until its end or until
 test "MSG-029 a ban deletes what the person wrote on this server since then, however much, and nothing else" {
     provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
         std.sys.Clock.Test.advance(std.time.nanos(1_800_000_000_000_000_000))
-        let s = srv.live.Stage.open([srv.post.tables(), srv.links.tables(), srv.servers.invite_tables()])?
+        let s = srv.live.Stage.open([srv.post.tables(), srv.links.tables(), srv.servers.invite_tables(), srv.servers.join_tables()])?
         let (till, rafi, server, text) = (s.till.clone(), s.rafi.clone(), s.server, s.text)
         let far = model.Id<model.Server> { n: 5 }
         let room = model.Id<model.Room> { n: 6 }

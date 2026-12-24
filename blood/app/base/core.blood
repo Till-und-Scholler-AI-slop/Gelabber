@@ -656,6 +656,7 @@ fn Core.begin(mut c: Core, move s: model.Start) {
     c.people = Map.new()
     for u in s.accounts.people { c.people.insert(u.id, u.clone()) }
     for u in s.social.people { c.people.insert(u.id, u.clone()) }
+    for j in s.joins.open { c.people.insert(j.person.id, j.person.clone()) }
     c.social = Social.of(s.social)
     for u in s.talks.people { c.people.insert(u.id, u.clone()) }
     c.talks = s.talks.talks.clone()
@@ -833,6 +834,7 @@ fn Core.apply_join(mut c: Core, e: model.Join.Event) {
         .New(j) => {
             c.joins.open.retain { x => x.id != j.id }
             c.joins.open.push(j.clone())
+            c.meet(j.person.clone())
         }
         .Settled { id, .. } => c.joins.open.retain { x => x.id != id }
         .Mine(a) => {
