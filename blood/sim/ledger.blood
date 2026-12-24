@@ -71,9 +71,11 @@ fn listen(mut t: Town, i: u64, now: i64) {
                 count(mut t.report.seen, "asks ${wish(command)}")
                 t.ledger.doom(command, now)
             }
-            .Heard(.No { refusal, .. }) => {
+            .Heard(.No { id, refusal, .. }) => {
                 count(mut t.report.seen, "refusals")
-                t.devices[i].refused.push(refusal.clone())
+                // Whoever blocks somebody or takes no requests looks like nobody, so no screen can know it before.
+                let vague = refusal is .Missing && t.devices[i].open.remove(id) is .Some(.People(.Ask(_)))
+                if !vague { t.devices[i].refused.push(refusal.clone()) }
                 if refusal is .Broken { t.report.bad.push("the server broke at a command of ${who(t, i)}") }
             }
             .Heard(.Yes { id, reply }) => {
