@@ -41,6 +41,15 @@ async function free(page) {
   return [mine, () => context.close()]
 }
 
+/** The client of this page stops at the next input once `breaks` is set. */
+const brittle = page => page.addInitScript(() => {
+  const instantiate = WebAssembly.instantiate
+  WebAssembly.instantiate = async (...of) => {
+    const { exports } = await instantiate(...of)
+    return { exports: { ...exports, app_input: (...with_) => { if (globalThis.breaks) { breaks = false; throw new WebAssembly.RuntimeError('unreachable') } return exports.app_input(...with_) } } }
+  }
+})
+
 everywhere(it => {
   it('APP-001 the mark and the name are there before the client, and say after a moment that it connects', {}, async page => {
     await serve(page)
@@ -90,13 +99,12 @@ everywhere(it => {
   })
 
   it('a client that stops says so in place of its last picture, and a new one goes on at the same place', {}, async page => {
+    await brittle(page)
     await enter(page)
     await page.getByRole('button', { name: 'pläne', exact: true }).click()
     await control(page, 'Nachricht an #pläne').waitFor()
     const at = page.url()
-    await page.evaluate(() => new Uint8Array(gelabber.memory.buffer).fill(0xff))
-    // The page covers itself as soon as the pointer comes, so nobody waits here for a whole click.
-    await page.getByRole('button', { name: 'allgemein', exact: true }).dispatchEvent('click')
+    await page.evaluate(() => { globalThis.breaks = true; dispatchEvent(new Event('online')) })
     await card(page).getByText('Gelabber ist auf einen Fehler gestoßen.').waitFor()
     assert.ok(await card(page).getByRole('button', { name: 'Neu laden' }).evaluate(el => el === document.activeElement))
     await page.keyboard.press('Enter')
@@ -115,13 +123,7 @@ everywhere(it => {
   })
 
   it('a page that breaks shows an error in its place, and the lists beside it still lead everywhere', {}, async page => {
-    await page.addInitScript(() => {
-      const instantiate = WebAssembly.instantiate
-      WebAssembly.instantiate = async (...of) => {
-        const { exports } = await instantiate(...of)
-        return { exports: { ...exports, app_input: (...with_) => { if (globalThis.breaks) { breaks = false; throw new WebAssembly.RuntimeError('unreachable') } return exports.app_input(...with_) } } }
-      }
-    })
+    await brittle(page)
     await enter(page)
     await page.evaluate(() => new Promise(done => setTimeout(done, 5100)))
     page.problems = []
