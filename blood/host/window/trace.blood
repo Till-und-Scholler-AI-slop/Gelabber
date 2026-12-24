@@ -6,6 +6,7 @@ fn ordered(o: host.net.Order) -> str {
     match o {
         .Ask { method, path, .. } => "$method ${bare(path)}"
         .Upload { path, .. } => "upload to ${bare(path)}"
+        .Note { path, text, .. } => "upload ${text.len()} bytes of text to ${bare(path)}"
         .Picture { href, .. } => "picture ${bare(href)}"
         .Download { href, goal, .. } => "download ${bare(href)} to ${if goal is .Open { "open" } else { "save" }} it"
         .Newest { url, platform } => "search for a new version for $platform at $url"

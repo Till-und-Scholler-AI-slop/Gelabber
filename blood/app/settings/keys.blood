@@ -35,6 +35,24 @@ fn fixed(c: app.base.Core) -> Vec<(lang.Text, Vec<Fixed>)> {
         (lang.shell.WRITING, [
             Fixed { key: app.base.Key { key: "Enter" }, what: lang.messages.SEND }
             Fixed { key: app.base.Key { key: "Enter", shift: true }, what: lang.shell.NEW_LINE }
+            Fixed { key: app.base.Key { key: "ArrowUp" }, what: lang.shell.EDIT_LAST }
+            Fixed { key: c.combo("b", false), what: lang.messages.BOLD }
+            Fixed { key: c.combo("i", false), what: lang.messages.ITALIC }
+            Fixed { key: c.combo("u", false), what: lang.messages.UNDERLINE }
+        ])
+        (lang.shell.ON_MESSAGE, [
+            Fixed { key: app.base.Key { key: "R" }, what: lang.messages.REPLY }
+            Fixed { key: app.base.Key { key: "R", shift: true }, what: lang.messages.REPLY_QUIET }
+            Fixed { key: app.base.Key { key: "E" }, what: lang.messages.EDIT }
+            Fixed { key: app.base.Key { key: "C" }, what: lang.messages.COPY_TEXT }
+            Fixed { key: app.base.Key { key: "+" }, what: lang.messages.REACT }
+            Fixed { key: app.base.Key { key: "Delete" }, what: lang.DELETE }
+            Fixed { key: app.base.Key { key: "Delete", shift: true }, what: lang.shell.DELETE_AT_ONCE }
+            Fixed { key: app.base.Key { key: "Enter", alt: true }, what: lang.notify.MARK_UNREAD }
+            Fixed { key: app.base.Key { key: "PageUp" }, what: lang.shell.PAGE_UP }
+            Fixed { key: app.base.Key { key: "PageDown" }, what: lang.shell.PAGE_DOWN }
+            Fixed { key: app.base.Key { key: "PageDown", shift: true }, what: lang.messages.TO_NEWEST }
+            Fixed { key: c.combo("End", false), what: lang.messages.TO_NEWEST }
         ])
         (lang.shell.LISTS, [
             Fixed { key: app.base.Key { key: "ArrowUp" }, what: lang.shell.ROW_UP }

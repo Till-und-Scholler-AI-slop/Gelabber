@@ -1,0 +1,9 @@
+/// Names of what a reader may not know.
+namespace lang.places
+
+pub const NO_ROOM: lang.Text = lang.Text { de: "unbekannter Kanal", en: "unknown channel" }
+pub const NO_ROLE: lang.Text = lang.Text { de: "unbekannte Rolle", en: "unknown role" }
+
+pub fn until(l: model.Language, when: str) -> str { match l { .German => "Bis $when.", .English => "Until $when." } }
+pub const COPY_CODE: lang.Text = lang.Text { de: "Code kopieren", en: "Copy code" }
+pub const CLOSED: lang.Text = lang.Text { de: "Diesen Kanal gibt es nicht mehr, oder du siehst ihn nicht.", en: "This channel is gone, or you cannot see it." }

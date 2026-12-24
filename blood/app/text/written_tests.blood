@@ -1,0 +1,45 @@
+namespace app.text
+
+fn names() -> app.base.Core {
+    let c = app.base.Core.new(app.base.Begin { seed: 1, now_ms: 0, zone_min: 0, width: 1280, coarse: false, dark: true, language: "de" })
+    c.meet(model.User { id: model.Id<model.User> { n: 7 }, name: "Mira Lang", username: "mira" })
+    c
+}
+
+test "names in a field are sent as tokens, and an edit shows them again" {
+    let w = Written.of("Hallo <@7>, `<@7>` bleibt", names())
+    assert w.text == "Hallo @Mira Lang, `<@7>` bleibt" && w.source() == "Hallo <@7>, `<@7>` bleibt"
+    w.typed("Oh, hallo @Mira Lang, `<@7>` bleibt")
+    assert w.source() == "Oh, hallo <@7>, `<@7>` bleibt"
+    w.typed("Oh, hallo @Mira Lang! `<@7>` bleibt")
+    assert w.source() == "Oh, hallo <@7>! `<@7>` bleibt"
+}
+
+test "Backspace behind a name takes all of it, and a change inside makes it text" {
+    let w = Written {}
+    w.typed("Hi ")
+    w.add("@Mira Lang", "<@7>")
+    assert w.source() == "Hi <@7>" && w.from == w.text.len()
+    let inside = w.clone()
+    w.typed("Hi @Mira Lan")
+    assert w.text == "Hi " && w.units.is_empty() && w.from == 3
+    inside.typed("Hi @Mirka Lang")
+    assert inside.source() == "Hi @Mirka Lang"
+}
+
+test "the cursor counts as the field counts" {
+    let w = Written {}
+    w.typed("aä😀b")
+    assert w.caret() == (5, 5)
+    w.moved("4 5")
+    assert w.text[w.from..w.to] == "b"
+}
+
+test "formats go around the selection and names stay whole" {
+    let w = Written.of("Hi <@7> da", names())
+    w.moved("0 13")
+    w.toggle(.Bold)
+    assert w.source() == "**Hi <@7>** da" && w.has(.Bold)
+    w.toggle(.Bold)
+    assert w.source() == "Hi <@7> da"
+}
