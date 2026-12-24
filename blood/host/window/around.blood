@@ -211,6 +211,8 @@ const DOCK: u32 = 256
 
 pub fn Around.order(mut a: Around, mut c: Client, move o: app.base.DeskOrder, now: i64) needs { host.system.Outside, System } {
     match move o {
+        // The window did it before it got here.
+        .Edit(_) => {}
         .Raise => a.show()
         .Quit => a.ends = .Some(.Quit)
         .Tray(t) => {

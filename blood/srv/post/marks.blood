@@ -37,20 +37,22 @@ pub fn react(mut w: srv.live.World, who: model.Id<model.User>, m: model.Message,
 }
 
 /// Takes one person's reaction back. One that is not there is no failure.
-pub fn unreact(mut w: srv.live.World, who: model.Id<model.User>, m: model.Message, emoji: str) needs { sql.Db } fails { sql.Error } {
-    let .Some(id) = reaction_of(m, who, emoji)? else { return }
+pub fn unreact(mut w: srv.live.World, who: model.Id<model.User>, m: model.Message, emoji: str) -> bool needs { sql.Db } fails { sql.Error } {
+    let .Some(id) = reaction_of(m, who, emoji)? else { return false }
     let _ = sql"DELETE FROM reactions WHERE id = $id".exec()?
     if tally_of(m, emoji)? is .Some(t) {
         let _ = if t.count > 1 { sql"UPDATE tallies SET count = ${t.count - 1} WHERE id = ${t.id}".exec()? } else { sql"DELETE FROM tallies WHERE id = ${t.id}".exec()? }
     }
     w.tell(readers(m), .Message(.Reacted { room: m.room, id: m.id, emoji: emoji.clone(), user: who, on: false }))
+    true
 }
 
-pub fn clear_reaction(mut w: srv.live.World, m: model.Message, emoji: str) needs { sql.Db } fails { sql.Error } {
-    let .Some(t) = tally_of(m, emoji)? else { return }
+pub fn clear_reaction(mut w: srv.live.World, m: model.Message, emoji: str) -> bool needs { sql.Db } fails { sql.Error } {
+    let .Some(t) = tally_of(m, emoji)? else { return false }
     drop_reactions(sql"SELECT id FROM reactions WHERE room = ${m.room} AND message = ${m.id} AND emoji = $emoji")?
     let _ = sql"DELETE FROM tallies WHERE id = ${t.id}".exec()?
     w.tell(readers(m), .Message(.ReactionCleared { room: m.room, id: m.id, emoji: emoji.clone() }))
+    true
 }
 
 priv fn drop_reactions(which: sql.Query) needs { sql.Db } fails { sql.Error } {
