@@ -46,7 +46,7 @@ pub struct Desk {
     system: System
     setup: Setup
     version: str
-    /// The server, as people type it: `https://chat.example.org`.
+    /// The server, as people type it: `https://chat.example.org`. Empty before there is one.
     address: str
     /// A tray is on the screen.
     tray: bool = false
@@ -119,6 +119,33 @@ pub enum Unbound {
     Refused
 }
 
+/// Why a server cannot be used.
+@derive(Copy, Eq, Show, std.Json)
+pub enum NoServer {
+    NotFound
+    Refused
+    Late
+    Offline
+    Unreached
+    Certificate
+    /// No encrypted connection came about, for another reason.
+    Secure
+    /// Something answers there, and it is not Gelabber.
+    Stranger
+    Trouble
+}
+
+/// What is at an address.
+@derive(Eq, Show, std.Json)
+pub enum Found {
+    /// `address` is https where the server leads there from http.
+    Here { address: str }
+    /// It leads to another address, which the program does not follow by itself.
+    Elsewhere { address: str }
+    /// `detail` is what the system said.
+    No { why: NoServer, detail: str }
+}
+
 @derive(Eq, Show, std.Json)
 pub enum DeskNews {
     /// Comes first, and again whenever something of it changes.
@@ -134,6 +161,7 @@ pub enum DeskNews {
     NotSaved
     /// There is no program on this computer to choose files with.
     NoChooser
+    Probed { address: str, found: Found }
     /// No program took the address. It is on the clipboard now.
     NotOpened { href: str }
 }
@@ -151,6 +179,8 @@ pub enum DeskOrder {
     InstallUpdate
     /// Exactly these work from now on. None at all gives them back to the system.
     Hotkeys(Vec<Hotkey>)
+    /// Looks whether Gelabber answers there. `Probed` says so.
+    Probe { address: str }
     /// Goes to another server, with its own session, and opens `path` there.
     Switch { address: str, path: str }
     OpenLogs

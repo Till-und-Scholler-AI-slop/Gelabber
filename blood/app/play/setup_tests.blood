@@ -1,0 +1,110 @@
+/// The desktop program and the server it belongs to.
+namespace app.play
+
+const FIELD: str = "Adresse der Instanz"
+
+fn found_at(address: str, found: app.base.Found) -> app.base.DeskNews { .Probed { address: address.clone(), found: found.clone() } }
+
+test "ACC-100 the program asks for an address at its first start and keeps it only after Gelabber answered there" {
+    let t = seat(app.base.Desk { address: "", ..facts() })
+    assert t.p.says("Mit welcher Gelabber-Instanz soll sich die App verbinden?") && !t.p.says("Zurück zu")
+    t.press("Verbinden")
+    assert t.p.hint(FIELD) == "Gib die Adresse deiner Gelabber-Instanz ein."
+    for (typed, meant) in [("Chat.Example.org", "https://chat.example.org"), ("  chat.example.org:8443/s/1 ", "https://chat.example.org:8443"), ("http://192.168.0.7:8080", "http://192.168.0.7:8080")] {
+        t.orders = []
+        t.p.type_into(FIELD, typed)
+        t.press("Verbinden")
+        assert t.orders.len() == 1 && t.asked(.Probe { address: meant.clone() }) == 1
+        t.tell(found_at(meant, .No { why: .Stranger, detail: "HTTP 404" }))
+        assert t.p.hint(FIELD) == "Unter dieser Adresse läuft keine Gelabber-Instanz." && t.orders.len() == 1
+    }
+    t.press("Verbinden")
+    t.tell(found_at("http://192.168.0.7:8080", .Here { address: "https://192.168.0.7:8080" }))
+    assert t.asked(.Switch { address: "https://192.168.0.7:8080", path: "/" }) == 1
+}
+
+test "ACC-100 what cannot be an address is not even asked" {
+    for typed in ["ftp://chat.example.org", "chat example", "https://", "a..b", "till@evil.org"] {
+        let t = seat(app.base.Desk { address: "", ..facts() })
+        t.p.type_into(FIELD, typed)
+        t.press("Verbinden")
+        assert t.p.hint(FIELD) == "Gib eine Webadresse ein, zum Beispiel gelabber.example.org." && t.orders.all({ o => !(o is .Probe { .. }) })
+    }
+}
+
+test "ACC-101 the page says why an address does not work, with the technical words below, and offers where it leads" {
+    let t = seat(app.base.Desk { address: "", ..facts() })
+    let whys = [
+        (app.base.NoServer.NotFound, "chat.example.org wurde nicht gefunden.")
+        (.Refused, "Die Instanz antwortet nicht.")
+        (.Late, "Keine Antwort von der Instanz.")
+        (.Offline, "Kein Netzwerk.")
+        (.Unreached, "Die Instanz ist von hier aus nicht erreichbar.")
+        (.Certificate, "Ihr Zertifikat wird nicht anerkannt.")
+        (.Secure, "Keine sichere Verbindung zur Instanz möglich.")
+        (.Stranger, "Unter dieser Adresse läuft keine Gelabber-Instanz.")
+        (.Trouble, "Die Instanz hat gerade ein Problem.")
+    ]
+    t.p.type_into(FIELD, "chat.example.org")
+    for (why, words) in whys {
+        t.press("Verbinden")
+        t.tell(found_at("https://chat.example.org", .No { why, detail: "os error 61" }))
+        assert t.p.hint(FIELD).contains(words) && t.p.says("Details: os error 61")
+    }
+    t.press("Verbinden")
+    t.tell(found_at("https://chat.example.org", .Elsewhere { address: "https://new.example.org" }))
+    assert t.p.hint(FIELD).contains("Die Instanz leitet auf new.example.org weiter.") && t.asked(.Probe { address: "https://new.example.org" }) == 0
+    t.press("new.example.org verwenden")
+    assert t.asked(.Probe { address: "https://new.example.org" }) == 1 && t.asked(.Switch { address: "https://new.example.org", path: "/" }) == 0
+}
+
+test "ACC-102 a server that does not answer at the start is asked again after 5, 10, 30 and 60 s, or at once, or another one is taken" {
+    let s = sample()
+    s.fake.up = false
+    let t = Seat { p: Play.start(std.mem.replace(mut s.fake, app.fake.Fake.new(NOW)), begin_wide()), orders: [] }
+    t.tell(.Is(facts()))
+    for pause in [5_000i64, 10_000, 30_000, 60_000, 60_000] {
+        let before = t.p.fake.attempts
+        t.wait(pause - 1)
+        assert t.p.fake.attempts == before
+        t.wait(1)
+        assert t.p.fake.attempts == before + 1
+    }
+    t.tell(found_at("https://chat.example.org", .No { why: .Refused, detail: "" }))
+    assert t.p.says("Die Instanz antwortet nicht. Stimmen Adresse und Port?")
+    let before = t.p.fake.attempts
+    t.press("Erneut verbinden")
+    assert t.p.fake.attempts == before + 1
+    t.press("Andere Instanz verwenden")
+    assert t.p.says("Instanz wechseln") && t.p.has("Erneut verbinden mit chat.example.org")
+    t.press("Erneut verbinden mit chat.example.org")
+    assert t.p.has("Andere Instanz verwenden")
+    // Once it answers, there is the form to sign in, with a way to another one.
+    t.p.fake.up = true
+    t.p.fake.me = .None
+    t.press("Erneut verbinden")
+    assert t.p.has("Instanz wechseln …")
+}
+
+test "ACC-103 the account menu and Ctrl+Shift+S lead to another server, a call asks first, and the way back stays" {
+    let t = seat(facts())
+    t.press("Dein Konto")
+    t.press("Instanz wechseln …")
+    assert t.p.has(FIELD)
+    t.press("Zurück zu chat.example.org")
+    assert !t.p.has(FIELD) && t.p.has("allgemein")
+
+    t.press("Wohnzimmer")
+    t.press("Beitreten")
+    assert t.p.key(app.base.Key { key: "s", ctrl: true, shift: true })
+    assert t.p.says("Anruf verlassen und Instanz wechseln?") && !t.p.has(FIELD)
+    t.press("Abbrechen")
+    assert !t.p.says("Instanz wechseln?") && !t.p.has(FIELD)
+    let _ = t.p.key(app.base.Key { key: "s", ctrl: true, shift: true })
+    t.press("Instanz wechseln")
+    assert t.p.has(FIELD)
+    t.p.type_into(FIELD, "other.example.org")
+    t.press("Verbinden")
+    t.tell(found_at("https://other.example.org", .Here { address: "https://other.example.org" }))
+    assert t.asked(.Switch { address: "https://other.example.org", path: "/" }) == 1
+}

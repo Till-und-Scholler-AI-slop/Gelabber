@@ -1,5 +1,6 @@
 /// usage: gelabber [ADDRESS | --server ADDRESS | gelabber://…] [--autostart] [--software-render]
-/// ADDRESS is the server, such as https://chat.example.org; it is kept for the next start.
+/// ADDRESS is the server, such as https://chat.example.org; it is kept for the next start. Without it the
+/// one in GELABBER_SERVER counts, then the one of the last time, and otherwise the window asks for it.
 namespace host.window
 
 /// The person's own window, clipboard, files and programs. Everything of ours lies in `folder`.
@@ -284,6 +285,26 @@ fn again(program: str, link: str) needs { std.sys.Clock, std.sys.Process, std.sy
     }
 }
 
+/// The server for this start. After a change of the server the program starts itself with a link, and then the
+/// one that was chosen counts and not the environment's.
+fn place_for(start: host.system.Start, env: str, kept: str) -> host.net.Place {
+    let named = if !start.server.is_empty() { start.server.clone() } else if !env.is_empty() && (start.link.is_empty() || kept.is_empty()) { env.clone() } else { kept.clone() }
+    host.net.Place.read(named) ?? host.net.Place.NOWHERE
+}
+
+test "APP-272 the server comes from --server, then from the environment, then from the last time, and otherwise the window asks" {
+    let own = host.system.Start.read(["--server", "one.example.org"])
+    let short = host.system.Start.read(["--server=one.example.org"])
+    let plain = host.system.Start.read([])
+    assert place_for(own, "two.example.org", "https://three.example.org").address() == "https://one.example.org"
+    assert place_for(short, "two.example.org", "").address() == "https://one.example.org"
+    assert place_for(plain, "two.example.org", "https://three.example.org").address() == "https://two.example.org"
+    assert place_for(plain, "", "https://three.example.org").address() == "https://three.example.org"
+    assert place_for(plain, "", "").address() == ""
+    let link = host.system.Start.read(["gelabber://three.example.org/"])
+    assert place_for(link, "two.example.org", "https://three.example.org").address() == "https://three.example.org"
+}
+
 fn failed() -> u8 needs { std.sys.Clock, std.sys.Stdio } {
     note("Gelabber does not start: the system has no more files or no random numbers to give")
     1
@@ -323,11 +344,7 @@ pub fn main() -> u8 {
                 let _ = host.outside.log_to("$folder/gelabber.log")
                 host.system.empty("$own/loaded")
                 let kept = read_kept("$own/state.json")
-                if !start.server.is_empty() { kept.address = start.server.clone() }
-                let .Some(at) = host.net.Place.read(kept.address) else {
-                    note("There is no server: start it once with its address, such as https://chat.example.org")
-                    return 2
-                }
+                let at = place_for(start, std.sys.Env.var("GELABBER_SERVER") ?? "", kept.address)
                 kept.address = at.address()
                 run_with_devices(Life { at, kept: move kept, start, system, folder, program }, lock)?
                 0

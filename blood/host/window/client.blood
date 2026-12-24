@@ -138,6 +138,7 @@ pub fn Client.hear(mut c: Client, move n: host.net.News, now: i64) {
             if goal is .Open && host.system.may_open(p) { c.tasks.push(.Show { path: move p }) } else { c.tasks.push(.Save { path: move p }) }
         }
         .Called(call) => c.tasks.push(.Call(move call))
+        .Probed { address, found } => c.app.input(now, .Desk(.Probed { address: move address, found: move found }))
         .Newest(o) => {
             c.app.input(now, .Desk(.Update(.Newest { version: o.version.clone(), page: o.page.clone(), installs: c.installs && o.package.is_some() })))
             c.offer = .Some(move o)
@@ -194,6 +195,8 @@ fn Client.alarm(mut c: Client, move tag: str, ms: i64) {
 fn Client.perform(mut c: Client, move f: app.base.Fx) {
     match move f {
         .Open => {
+            // Before there is a server the page asks for one, and a connection would lead nowhere.
+            if c.at.host.is_empty() { return }
             c.turn += 1
             c.line.push(.Open { turn: c.turn, token: c.token.clone() })
         }

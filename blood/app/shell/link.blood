@@ -38,14 +38,17 @@ fn seconds(c: app.base.Core, at: i64) -> i64 { std.num.max<i64>((at - c.now_ms +
 fn now_button(c: app.base.Core, mut b: view.Build<Msg>) { kit.button(mut b, kit.Button { label: c.t(lang.CONNECT_NOW), small: true }, Msg.Hurry) }
 
 /// Before the server ever answered. Nobody is signed out by that.
-fn starting(c: app.base.Core, mut b: view.Build<Msg>) {
+fn starting(s: State, mut b: view.Build<Msg>) {
+    let c = s.core
     b.enter(view.Node { kind: .Main, look: "app-out" })
     b.el(.Col, "state") { mut b =>
         if c.link.unreached() is .Some(at) {
-            kit.message(mut b, "offline", c.t(no_answer(c)), c.t(lang.NO_ANSWER_TEXT))
+            kit.message(mut b, "offline", c.t(no_answer(c)), c.t(if c.session is .Unknown { lang.NO_ANSWER_TEXT } else { lang.KEEPS_TRYING }))
+            b.part({ move x => Msg.Desktop(move x) }) { mut b => app.desktop.draw_silent(s.desktop, c, mut b) }
             // Not a status: a screen reader would read every second.
             b.words(.Para, "state-text", lang.next_try(c.language, seconds(c, at)))
             now_button(c, mut b)
+            b.part({ move x => Msg.Desktop(move x) }) { mut b => app.desktop.draw_other(c, mut b) }
         } else {
             b.words(.Heading, "enter-title", lang.APP)
             b.words(.Status, "state-text", c.t(lang.CONNECTING))

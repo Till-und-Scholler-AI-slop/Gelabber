@@ -27,12 +27,21 @@ pub struct State {
     later: str = ""
     /// The same for a server whose version does not fit.
     unfit_later: str = ""
+    /// The page with the address of the server is open.
+    setup: Option<Setup> = .None
+    /// The question whether to leave the call for it.
+    leaves: bool = false
+    /// Why the server did not answer since the start.
+    silent: Option<Wrong> = .None
+    /// The next attempt after the one that `silent` is about.
+    looked: i64 = 0
     /// What the tray shows now.
     shown: Option<app.base.Tray> = .None
 }
 
 @derive(Eq, Show)
 pub enum Msg {
+    Setup(SetupMsg)
     Check
     Install
     Later
@@ -51,7 +60,7 @@ pub enum Msg {
     Copy { text: str }
 }
 
-impl view.Typed for Msg { fn with_text(move m: Msg, text: str) -> Msg { m } }
+impl view.Typed for Msg { fn with_text(move m: Msg, text: str) -> Msg { if m is .Setup(.Address { .. }) { .Setup(.Address { text: text.clone() }) } else { m } } }
 
 const OFFER: str = "desktop.offer"
 /// Once in the life of a browser.
@@ -75,6 +84,7 @@ pub const FLASH: str = "desktop.flash"
 
 pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
     match m {
+        .Setup(x) => set_up(mut s, move x, mut c)
         .Check => {
             s.by_hand = true
             search(mut s, mut c)
@@ -138,6 +148,8 @@ pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
         }
         .Event(.Message(.New { message: m, .. })) => if c.desk.is_some() && !c.front && m.author != c.me && c.chose(FLASH, true) && is_direct(c, m.room) { c.fx.push(.Desk(.Flash)) }
         .Desk(.Update(u)) => updated(mut s, u, mut c)
+        .OtherServer => set_up(mut s, .Ask, mut c)
+        .Desk(.Probed { address, found }) => probed(mut s, address, found, mut c)
         .Desk(.Link { href }) => follow(mut s, href, mut c)
         .Desk(.Tray(.Quit)) => c.fx.push(.Desk(.Quit))
         .Desk(.Tray(.Open)) => c.fx.push(.Desk(.Raise))
@@ -263,7 +275,12 @@ fn is_direct(c: app.base.Core, room: model.Id<model.Room>) -> bool {
 
 /// Tells the program what tray and taskbar show, if that changed.
 fn show(mut s: State, mut c: app.base.Core) {
-    if c.desk is .None { return }
+    let .Some(d) = c.desk else { return }
+    // After each attempt that failed at the start, so that the page can say why.
+    if c.session is .Unknown && !d.address.is_empty() && c.link.unreached() is .Some(at) && at != s.looked {
+        s.looked = at
+        c.fx.push(.Desk(.Probe { address: d.address.clone() }))
+    }
     let t = tray(c.language, .None, .None)
     if s.shown is .Some(old) && old == t { return }
     c.fx.push(.Desk(.Tray(t.clone())))

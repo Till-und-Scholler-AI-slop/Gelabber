@@ -11,6 +11,7 @@ pub fn draw(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
         kit.button(mut b, kit.Button { label: other_language(c), tone: .Bare, small: true, icon: "language" }, Msg.Language)
         kit.button(mut b, kit.Button { label: other_mode(c), tone: .Bare, small: true, icon: if c.is_dark() { "light" } else { "dark" } }, Msg.Dark)
         if s.door.sight is .Some(x) { for p in x.pages { page_link(c, p, mut b) } }
+        if c.desk is .Some(_) { kit.button(mut b, kit.Button { label: c.t(lang.desktop.SETUP_ITEM), tone: .Bare, small: true, icon: "server" }, Msg.OtherServer) }
         if c.browser && !c.coarse && c.system != "android" { link(mut b, c.t(lang.accounts.TO_APP), APP_PAGE) }
     }
     b.leave()
@@ -65,6 +66,7 @@ fn account_menu(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
         }
         let full = s.here.len() >= model.ACCOUNTS_MOST
         kit.menu_row(mut b, kit.Item { icon: "plus", label: c.t(lang.accounts.ADD), flags: if full { view.DISABLED } else { 0 }, why: if full { c.t(lang.accounts.FULL) } else { "" }, key: 1 }, Msg.Add)
+        if c.desk is .Some(_) { kit.menu_row(mut b, kit.Item { icon: "server", label: c.t(lang.desktop.SETUP_ITEM), key: 4 }, Msg.OtherServer) }
         kit.menu_line(mut b)
         kit.menu_row(mut b, kit.Item { icon: "sign-out", label: c.t(lang.accounts.SIGN_OUT), danger: true, key: 2 }, Msg.Go(.Out))
         if s.here.len() > 1 { kit.menu_row(mut b, kit.Item { icon: "sign-out", label: c.t(lang.accounts.SIGN_OUT_ALL), danger: true, key: 3 }, Msg.Go(.AllOut)) }

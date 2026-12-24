@@ -3,11 +3,12 @@ namespace app.shell
 
 fn own_shortcuts(s: State) -> Vec<app.base.Short<Msg>> {
     let c = s.core
-    if !(c.session is .In) { return [] }
+    let other = app.base.Short<Msg> { key: c.combo("s", true), what: c.t(lang.desktop.SETUP_OTHER), msg: .Desktop(.Setup(.Ask)) }
+    if !(c.session is .In) { return if c.desk is .Some(_) { [move other] } else { [] } }
     let ctrl = c.combo("", false)
     let alt = app.base.Key { key: "", alt: true }
     let both = app.base.Key { alt: true, ..ctrl.clone() }
-    [
+    let all: Vec<app.base.Short<Msg>> = [
         app.base.Short<Msg> { key: c.combo("k", false), what: c.t(lang.shell.FINDER), msg: .OpenFinder }
         app.base.Short<Msg> { key: c.combo("/", false), what: c.t(lang.shell.KEYS), msg: .OpenKeys }
         // Where "/" is above the 7.
@@ -25,6 +26,8 @@ fn own_shortcuts(s: State) -> Vec<app.base.Short<Msg>> {
         app.base.Short<Msg> { key: app.base.Key { key: "ArrowUp", ..both.clone() }, what: c.t(lang.shell.SERVER_UP), msg: .NextServer(-1) }
         app.base.Short<Msg> { key: app.base.Key { key: "ArrowDown", ..both.clone() }, what: c.t(lang.shell.SERVER_DOWN), msg: .NextServer(1) }
     ]
+    if c.desk is .Some(_) { all.push(move other) }
+    all
 }
 
 /// The channel before or after the open one, in the order of the list. It stops at the ends.

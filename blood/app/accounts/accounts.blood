@@ -40,6 +40,7 @@ pub enum Msg {
     Visit(app.base.Place)
     Dark
     Language
+    OtherServer
 }
 
 impl view.Typed for Msg {
@@ -96,6 +97,10 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
         .Dark => {
             c.choose(app.base.OUT_DARK, !c.is_dark())
             c.news.push(.Dress)
+        }
+        .OtherServer => {
+            s.menu = false
+            c.news.push(.OtherServer)
         }
         .Language => {
             c.language = match c.language { .German => .English, .English => .German }
