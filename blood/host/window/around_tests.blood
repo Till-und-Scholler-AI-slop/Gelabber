@@ -7,7 +7,8 @@ layer Files: System {
     fn keep(text: str) {}
     fn copy(text: str) {}
     fn paste() -> Option<str> { .None }
-    fn choose() -> Vec<str> { [] }
+    fn choose() -> Option<Vec<str>> { .None }
+    fn look(path: str) -> app.base.Looked { .Nothing { path: path.clone() } }
     fn size(path: str) -> i64 { 0 }
     fn read(path: str) -> str { "" }
     fn write(path: str, text: str) -> bool { true }
@@ -198,6 +199,22 @@ test "a dialog that answers later leads to the message and the file it was opene
         // The second one was closed. For the third there was no dialog, so it goes where downloads go.
         assert did == [.Attach { id: 7, paths: ["/x", "/y"] }, .Put { path: "/l/b.png", to: "" }]
         assert a.wishes == [.Attach { id: 8 }]
+    }
+}
+
+test "APP-287 without a dialog of the system the client asks for folders, and its file goes where the dialog's would" {
+    provide { host.system.Outside.Pretend, Files } {
+        host.system.Stage.answer_later()
+        let a = Around { desk: a_desk() }
+        let c = start(wants([]))
+        a.wishes = [.Attach { id: 7 }]
+        host.system.Stage.feed(.Chosen { paths: .None })
+        go(mut a, mut c)
+        assert host.system.Stage.seen().looks == [""]
+        a.order(mut c, .Look { path: "/home/x/a.png" }, app.play.NOW)
+        assert host.system.Stage.seen().looks == ["", "/home/x/a.png"]
+        a.order(mut c, .Take { path: "/home/x/a.png" }, app.play.NOW)
+        assert c.tasks.contains(.Attach { id: 7, paths: ["/home/x/a.png"] }) && a.browses is .None
     }
 }
 

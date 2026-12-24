@@ -8,8 +8,10 @@ pub service System {
     fn keep(text: str);
     fn copy(text: str);
     fn paste() -> Option<str>;
-    /// Lets the person choose files. Empty when they changed their mind.
-    fn choose() -> Vec<str>;
+    /// Lets the person choose files. Empty when they changed their mind, `.None` when the dialog does not open.
+    fn choose() -> Option<Vec<str>>;
+    /// What lies at a place that the client asked for.
+    fn look(path: str) -> app.base.Looked;
     fn size(path: str) -> i64;
     /// The text of a small file, or an empty one.
     fn read(path: str) -> str;
@@ -222,7 +224,10 @@ fn serve(mut r: ui.app.Runner<ui.app.Main, host.desk.Msg>, mut c: Client, mut a:
             .Read { tag, path } => c.app.input(now_ms(), .Http { tag: move tag, status: 200, body: System.read(path) })
             .Write { path, text } => if System.write(path, text) { save(mut c, mut a, path) }
             .Install { path } => if System.install(path) { a.ends = .Some(.Quit) } else { c.app.input(now_ms(), .Desk(.Update(.Failed { why: .NotStored, detail: move path }))) }
-            .Choose { id } => if host.system.Outside.choose(c.app.s.core.t(lang.messages.ATTACH), "") { a.wishes.push(.Attach { id }) } else { attach(mut r, mut c, id, System.choose()) }
+            .Choose { id } => if host.system.Outside.choose(c.app.s.core.t(lang.messages.ATTACH), "") { a.wishes.push(.Attach { id }) } else {
+                let paths = System.choose()
+                if paths is .Some(p) { attach(mut r, mut c, id, p) } else { a.browse(mut c, id, now_ms()) }
+            }
         }
     }
     if keep { System.keep(std.json.encode<Kept>(c.kept)) }

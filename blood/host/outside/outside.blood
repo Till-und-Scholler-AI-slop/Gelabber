@@ -115,6 +115,7 @@ pub layer Live(system: app.base.System): host.system.Outside needs { Native } {
     }
     fn draw_alone() -> bool { draw_alone() }
     fn choose(title: str, save_as: str) -> bool { false }
+    fn look(path: str) -> bool { false }
     fn reveal(path: str) -> bool { false }
     fn start_with(on: bool, reason: str) -> bool { false }
 }

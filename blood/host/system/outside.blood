@@ -18,6 +18,8 @@ pub enum Sign {
     /// The files after `choose`, or none when the person changed their mind. `.None`: there is nothing
     /// to choose with.
     Chosen { paths: Option<Vec<str>> }
+    /// What `look` found.
+    Looked(app.base.Looked)
     /// What the desktop decided after `start_with`. `.None`: it does not let the program in.
     AutoStart { on: Option<bool> }
 }
@@ -58,6 +60,9 @@ pub service Outside {
     /// Asks for files to open, or for the place of a file called `save_as`, and tells with a sign. False
     /// when `ui.desktop` has the dialogs of this system.
     fn choose(title: str, save_as: str) -> bool;
+    /// Looks what lies at this place and tells with a sign. A folder on a computer far away takes its time, so this
+    /// has to wait elsewhere. False as above.
+    fn look(path: str) -> bool;
     /// Shows a file in its folder. False as above.
     fn reveal(path: str) -> bool;
     /// Puts the program into the list of what starts by itself, or out of it, and tells with a sign. False

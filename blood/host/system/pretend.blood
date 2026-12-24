@@ -14,6 +14,7 @@ pub struct Seen {
     pub keys: Vec<app.base.Hotkey> = []
     pub draws_alone: bool = false
     pub chooses: Vec<(str, str)> = []
+    pub looks: Vec<str> = []
     pub starts: Option<bool> = .None
 }
 
@@ -89,6 +90,12 @@ pub layer Outside.Pretend: Outside, Stage {
     fn choose(title: str, save_as: str) -> bool {
         std.sync.Shared.with_mutex<Pretended, bool>(all, |mut p: Pretended| {
             if p.later { p.seen.chooses.push((title.clone(), save_as.clone())) }
+            p.later
+        })
+    }
+    fn look(path: str) -> bool {
+        std.sync.Shared.with_mutex<Pretended, bool>(all, |mut p: Pretended| {
+            if p.later { p.seen.looks.push(path.clone()) }
             p.later
         })
     }

@@ -7,7 +7,8 @@ layer Pretend(folder: str): host.window.System needs { std.sys.Fs } {
     fn keep(text: str) { let _ = try std.sys.write_text("$folder/state.json", text) }
     fn copy(text: str) { let _ = try std.sys.write_text("$folder/clipboard", text) }
     fn paste() -> Option<str> { try std.sys.Fs.read_text("$folder/clipboard") }
-    fn choose() -> Vec<str> { ["$folder/bild.png"] }
+    fn choose() -> Option<Vec<str>> { .Some(["$folder/bild.png"]) }
+    fn look(path: str) -> app.base.Looked { host.system.look(path, folder) }
     fn size(path: str) -> i64 { if (try std.sys.Fs.stat(path)) is .Ok(s) { s.len.to_i64() } else { 0 } }
     fn read(path: str) -> str { (try std.sys.Fs.read_text(path)).ok() ?? "" }
     fn write(path: str, text: str) -> bool {
