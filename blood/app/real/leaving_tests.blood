@@ -42,10 +42,10 @@ test "half ACC-116 ACC-114 after the waiting period the account is gone, its mes
         t.delete_account(a, true)
         assert t.says(b, "Deaktiviert")
         let _ = t.mails()?
-        t.wait(13 * DAY_MS)
+        t.days(13)
         t.minute()
         assert t.says(b, "Deaktiviert") && t.mails()?.is_empty()
-        t.wait(DAY_MS)
+        t.days(1)
         t.minute()
         assert t.says(b, "Hallo zusammen") && t.says(b, "Gelöschter Nutzer") && !t.says(b, "Anna") && !t.says(b, "Deaktiviert")
         let mail = t.mails()?
@@ -69,7 +69,7 @@ test "half ACC-116 ACC-111 without its messages an account takes them along" {
         t.hand_to_bert()?
         t.delete_account(a, false)
         assert t.says(b, "Hallo zusammen")
-        t.wait(14 * DAY_MS)
+        t.days(14)
         for _ in 0..3 { t.minute() }
         assert !t.says(b, "Hallo zusammen") && t.says(b, "Hallo Anna")
     }

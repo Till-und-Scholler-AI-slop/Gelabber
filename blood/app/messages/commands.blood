@@ -107,8 +107,8 @@ fn react_last(mut s: State, emoji: str, mut c: app.base.Core) {
 }
 
 /// What the field says about a command that cannot go out like this.
-fn command_note(c: app.base.Core, d: Draft) -> Option<str> {
-    match plan(d.text.source(), !d.files.is_empty()) {
+fn command_note(s: State, c: app.base.Core, d: Draft) -> Option<str> {
+    match plan(d.text.source(), app.files.waits_in(s.files, c.room)) {
         .Unknown => {
             // Whoever is still typing the name gets suggestions instead.
             let word = std.text.lower(command_word(d.text.text) ?? "")

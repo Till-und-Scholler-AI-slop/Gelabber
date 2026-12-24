@@ -21,6 +21,8 @@ pub struct Tell {
     /// It is for this person in particular: it stays longer and has a sound.
     direct: bool = false
     hold_ms: i64 = HOLD_MS
+    /// Also while the screen shows where it leads: a message of long ago is nowhere in sight there.
+    always: bool = false
 }
 
 pub const HOLD_MS: i64 = 6000

@@ -101,7 +101,8 @@ fn hear_no_template(mut s: State, cmd: model.Template.Command, no: model.Refusal
 
 /// The owner's page.
 fn draw_own_template(s: State, c: app.base.Core, h: model.Server, mut b: view.Build<Msg>) {
-    kit.group(mut b, kit.Group { title: c.t(lang.templates.TITLE), text: c.t(lang.templates.ABOUT) }) { mut b =>
+    b.el(.Col, "set-group") { mut b =>
+        b.words(.Para, "dialog-text", c.t(lang.templates.ABOUT))
         let .Some(own) = s.templates.own.clone() else {
             b.words(.Status, "field-hint", c.t(lang.LOADING))
             return

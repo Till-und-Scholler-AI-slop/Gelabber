@@ -1,0 +1,39 @@
+/// What people write about themselves, with its marks and links.
+namespace app.people
+
+fn draw_about(c: app.base.Core, src: str, look: str, mut b: view.Build<Msg>) {
+    let doc = mark.parse_profile(src)
+    b.enter(view.Node { kind: .Para, look: look.clone() })
+    marks(c, doc, src, 0, doc.nodes.len(), mut b)
+    b.leave()
+}
+
+fn marks(c: app.base.Core, doc: mark.Doc, src: str, from: u64, to: u64, mut b: view.Build<Msg>) {
+    let at = from
+    while at < to {
+        let n = doc.nodes[at]
+        let words = src[n.inner.from..n.inner.to].clone()
+        match n.kind {
+            .Text => b.run(words)
+            .Strong => around(c, doc, src, at, view.Node { kind: .Strong }, mut b)
+            .Em | .Underline => around(c, doc, src, at, view.Node { kind: .Em }, mut b)
+            .Strike => around(c, doc, src, at, view.Node { kind: .Strike }, mut b)
+            .Code => {
+                b.enter(view.Node { kind: .Code })
+                b.run(words)
+                b.leave()
+            }
+            .Link { .. } => around(c, doc, src, at, view.Node { kind: .Link, href: doc.address(at, src) }, mut b)
+            .Person(id) => b.run("@${c.person(model.Id<model.User> { n: id })}")
+            .Time { .. } | .Emoji { .. } | .Role(_) | .Room(_) | .Everyone | .Here | .CodeBlock { .. } => b.run(src[n.at.from..n.at.to].clone())
+            _ => marks(c, doc, src, at + 1, n.next, mut b)
+        }
+        at = n.next
+    }
+}
+
+fn around(c: app.base.Core, doc: mark.Doc, src: str, at: u64, move node: view.Node, mut b: view.Build<Msg>) {
+    b.enter(move node)
+    marks(c, doc, src, at + 1, doc.nodes[at].next, mut b)
+    b.leave()
+}

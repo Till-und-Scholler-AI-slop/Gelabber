@@ -20,8 +20,16 @@ pub enum PushNews {
     Reacted { to: model.Id<model.User>, room: model.Id<model.Room>, message: model.Id<model.Message>, emoji: str, by: model.User, others: i64 }
     Official { to: model.Id<model.User>, text: str, id: model.Id<model.Official> }
     Planned { to: model.Id<model.User>, plan: model.Plan, news: model.Plan.News }
-    Wanted { server: model.Id<model.Server>, by: model.User }
+    /// Somebody sat down in a voice channel where nobody was.
+    CallBegan { room: model.Id<model.Room>, by: model.Id<model.User> }
+    WentLive { room: model.Id<model.Room>, by: model.Id<model.User> }
+    /// A request, its answer, or a reminder: whatever is told beside messages.
+    Told { audience: Audience, event: model.Event }
 }
+
+/// A device that was told of a call, or of a Live of `live`, and has to hear when it is over.
+@derive(Eq, Show)
+pub struct Rang { room: model.Id<model.Room>, live: Option<model.Id<model.User>>, tag: str, user: model.Id<model.User>, device: model.Id<PushDevice> }
 
 /// Each class has its own room in the queue, so that a lively channel holds up nobody's direct messages.
 @derive(Copy, Eq, Hash, Show)
@@ -35,20 +43,16 @@ pub struct Pushed { device: model.Id<PushDevice>, class: PushClass, about: i64, 
 /// So many messages of one class are on their way at once. More are dropped: the app shows them anyway.
 pub const PUSHES_MOST: u64 = 16
 
-/// Requests to join one server: when one was told, and how many came since.
-@derive(Copy, Eq, Show)
-pub struct AskedPushes { told_ms: i64, waiting: i64 = 0 }
-
 /// The part of `World` that belongs to pushes.
 pub struct Pushes {
     /// Who has a device. Everybody else costs nothing.
     users: Set<model.Id<model.User>>
     news: Vec<PushNews>
     out: Vec<Pushed>
+    rang: Vec<Rang> = []
     /// A push service last took something then.
     ok_ms: i64 = 0
     checked_ms: i64 = 0
-    asked: Map<model.Id<model.Server>, AskedPushes> = Map.new()
 }
 
 /// Notes what somebody may have to hear of while their app is closed.
@@ -63,7 +67,8 @@ priv fn note_push(mut w: World, t: Told) {
         }
         .Contact(.Official(o)) => if t.audience is .User(to) && w.pushes.users.contains(to) { w.pushes.news.push(.Official { to, text: o.text.clone(), id: o.id }) }
         .Plan(.Told { plan, news, .. }) => if t.audience is .User(to) && w.pushes.users.contains(to) { w.pushes.news.push(.Planned { to, plan: plan.clone(), news }) }
-        .Join(.New(j)) => w.pushes.news.push(.Wanted { server: j.server, by: j.person.clone() })
+        .People(.Asked { loud: true, .. } | .Befriended { loud: true, .. }) | .Talk(.Asked { .. } | .Accepted { .. }) | .Join(.Waiting { .. } | .Mine(_)) | .Later(.Due { .. }) =>
+            w.pushes.news.push(.Told { audience: t.audience.clone(), event: t.event.clone() })
         _ => {}
     }
 }
@@ -73,4 +78,9 @@ pub fn World.has_push_room(w: World, class: PushClass) -> bool {
     let about: Set<i64> = Set.new()
     for p in w.pushes.out { if p.class == class { let _ = about.insert(p.about) } }
     about.len() < PUSHES_MOST
+}
+
+/// Whether the browser of this sign-in gets the person's pushes.
+pub fn World.gets_pushes(w: World, who: Actor) -> bool needs { sql.Db } fails { sql.Error } {
+    w.pushes.users.contains(who.user) && sql"SELECT count(*) FROM push_devices WHERE sign_in = ${who.sign_in}".scalar<i64>()? > 0
 }

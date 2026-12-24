@@ -158,12 +158,13 @@ test "a notice takes the place of the one before, leads somewhere when it is pre
     t.ask(.Notices)
     answers(mut t, "GetServerInformation", [text("dunst")])
     assert takes(mut t) == [.Notices { may: .Yes }]
-    t.ask(.Show(notice("a < b", false)))
+    t.ask(.Show { banner: notice("a < b", false), face: .None })
     let first = said(t, "Notify").body
-    assert first[1] == .U32(0) && first[3] == text("Mira") && first[4] == text("a &lt; b")
+    assert first[6].at("image-data") is .None && first[1] == .U32(0) && first[3] == text("Mira") && first[4] == text("a &lt; b")
     answers(mut t, "Notify", [.U32(9)])
     t.out.clear()
-    t.ask(.Show(notice("2 neue Nachrichten", true)))
+    t.ask(.Show { banner: notice("2 neue Nachrichten", true), face: .Some(host.system.Icon { size: 1, rgba: [1, 2, 3, 255] }) })
+    assert said(t, "Notify").body[6].at("image-data") is .Some(face) && face.items() == [.I32(1), .I32(1), .I32(4), .Bool(true), .I32(8), .I32(4), .Bytes([1, 2, 3, 255])]
     assert said(t, "Notify").body[1] == .U32(9) && said(t, "Notify").body[6].at("suppress-sound") is .Some(q) && q.number() == .Some(1)
     answers(mut t, "Notify", [.U32(9)])
     t.hear(host.dbus.signal(NOTICES_AT, NOTICES, "ActionInvoked", [.U32(8), text("default")]))
@@ -176,10 +177,10 @@ test "a notice takes the place of the one before, leads somewhere when it is pre
     assert said(t, "CloseNotification").body == [.U32(9)]
     t.out.clear()
     // Whoever closed it themselves gets a new one next time.
-    t.ask(.Show(notice("Neu", false)))
+    t.ask(.Show { banner: notice("Neu", false), face: .None })
     answers(mut t, "Notify", [.U32(10)])
     t.hear(host.dbus.signal(NOTICES_AT, NOTICES, "NotificationClosed", [.U32(10), .U32(2)]))
     t.out.clear()
-    t.ask(.Show(notice("Noch eine", false)))
+    t.ask(.Show { banner: notice("Noch eine", false), face: .None })
     assert said(t, "Notify").body[1] == .U32(0)
 }

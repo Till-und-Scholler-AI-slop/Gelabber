@@ -1,0 +1,33 @@
+/// What a message shows about the pages it links to. The server asks the pages, so no reader's address gets there.
+namespace model
+
+/// How a link shows itself. Empty texts are what the page does not say.
+@derive(Eq, Show, std.Json)
+pub struct Card {
+    /// As `mark` reads it from the message.
+    url: str
+    kind: Card.Kind
+    title: str = ""
+    text: str = ""
+    site: str = ""
+    author: str = ""
+    /// The page's own day, `2026-12-23`.
+    day: str = ""
+    /// The page's colour as 0xRRGGBB.
+    colour: Option<u32> = .None
+    pictures: Vec<File> = []
+    /// The id of a YouTube video, which can play in place.
+    video: str = ""
+    /// The link stands in a spoiler, so the card is covered too.
+    hidden: bool = false
+}
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum Card.Kind {
+    Page
+    /// The link leads to a picture, which is `pictures[0]`.
+    Picture
+    /// The link leads to a file that a player loads from its own site, once somebody asks for it.
+    Film
+    Sound
+}

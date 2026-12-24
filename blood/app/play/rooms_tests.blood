@@ -286,7 +286,7 @@ test "APP-070 SRV-070 muted channels leave the list of whoever hides them, but n
     let p = y.play()
     assert list(p) == with(["[Projekte]", "garten", "Werkstatt", "[Archiv]"])
     p.press("Servermenü")
-    p.press("Stummgeschaltete Kanäle ausblenden")
+    p.press("Stumme Kanäle ausblenden")
     // "Projekte" would be empty and goes too. "Archiv" was empty before.
     let left = ["[Textkanäle]", "allgemein", "fotos-vom-letzten-ausflug-ans-meer", "[Sprachkanäle]", "Wohnzimmer", "Küche", "[Archiv]"]
     assert list(p) == left
@@ -297,7 +297,7 @@ test "APP-070 SRV-070 muted channels leave the list of whoever hides them, but n
     p.settle()
     assert list(p).contains("Werkstatt") && list(p).contains("[Projekte]")
     p.press("Servermenü")
-    p.press("Stummgeschaltete Kanäle ausblenden")
+    p.press("Stumme Kanäle ausblenden")
     assert list(p) == with(["[Projekte]", "garten", "Werkstatt", "[Archiv]"])
 }
 
@@ -307,7 +307,7 @@ test "APP-070 a list with nothing but muted channels says why it is empty" {
     s.fake.notice.choices = [model.Notify.Choice { place: .Room(r.id), muted_ms: .Some(model.FOR_EVER) } for r in s.fake.rooms if r.server == .Some(sofa)]
     let p = Play.start(move s.fake, app.base.Begin { path: "/s/${sofa.n}/overview", ..begin_wide() })
     p.press("Servermenü")
-    p.press("Stummgeschaltete Kanäle ausblenden")
+    p.press("Stumme Kanäle ausblenden")
     assert p.says("Alle Kanäle sind stummgeschaltet und ausgeblendet.")
 }
 

@@ -51,6 +51,7 @@ fn security() -> model.Account.Security {
         devices: [model.Account.Device { here: true, ..device(1, .Firefox, .Linux, 30) }, model.Account.Device { fresh: true, ..device(2, .Safari, .Ios, 0) }, model.Account.Device { version: "0.4", ..device(3, .Desktop, .Windows, 12) }]
         passkeys_on: true, passkeys: [model.Account.Passkey { id: model.Id<model.Passkey> { n: 1 }, name: "Laptop", made_ms: NOW - 20 * DAY, used_ms: .Some(NOW - DAY) }]
         providers: [model.Door.Provider { id: "google", name: "Google" }], connected: [model.Account.Connected { provider: "google", name: "Rafi", email: "rafi@example.test", made_ms: NOW - 9 * DAY }]
+        archive: .Some(model.Account.Archive { parts: model.Account.Parts {}, is: .Ready { bytes: 184_300_000, until_ms: NOW + 6 * DAY }, asked_ms: NOW - DAY, again_ms: NOW }), archive_most: 10_000_000_000
     }
 }
 
@@ -209,4 +210,64 @@ fn Sample.share_layout(mut s: Sample) {
         ]
     }
     s.fake.templates.push((model.Template { code: "temp23456789", server: s.sofa, made_ms: NOW, synced_ms: NOW }, model.Template.Card { code: "temp23456789", name: "Turnverein", about: "Kanäle für einen Verein mit Training und Terminen.", layout }))
+}
+
+/// Gives Rafi friends, a request of each kind, conversations and a group.
+pub fn Sample.befriend(mut s: Sample) {
+    let f = std.mem.replace(mut s.fake, app.fake.Fake.new(NOW))
+    f.now_ms = NOW - 200 * DAY
+    let ada = f.people[3].user.id
+    let jo = f.people[4].user.id
+    for id in [s.mira, s.till, jo] { f.befriend(id, false) }
+    f.now_ms = NOW - 3 * DAY
+    let nele = f.add_person("Nele", "nele.k")
+    f.asks(nele)
+    f.show(s.mira, .Online, .Some(model.Status { emoji: "🌲", text: "Im Wald, abends wieder da" }))
+    f.show(s.till, .Busy, .None)
+    f.show(ada, .Away, .None)
+    f.show(s.rafi, .Online, .Some(model.Status { emoji: "🎬", text: "Im Kino" }))
+    let _ = f.add_talk(s.till, .None)
+    let mira = f.add_talk(s.mira, .None)
+    let group = f.add_group("Wochenende am See", [s.mira, s.till, jo])
+    f.now_ms = NOW - DAY
+    let _ = f.write(jo, group, "Ich kann erst ab **Samstag**.")
+    let _ = f.write(s.mira, mira, "Hast du den Schlüssel noch?")
+    f.now_ms = NOW - 50 * MINUTE
+    let _ = f.write(s.rafi, mira, "Ja, der liegt bei mir. Ich bringe ihn morgen mit.")
+    let ask = f.add_talk(ada, .ToMe)
+    let _ = f.write(ada, ask, "Hallo Rafi, kann ich am Samstag bei euch mitfahren?")
+    f.now_ms = NOW
+    s.fake = move f
+}
+
+/// Gives Mira and Rafi something on their cards.
+pub fn Sample.introduce(mut s: Sample) {
+    for (user, pronouns, about, colour) in [(s.mira, "sie/ihr", "Bergsteigerin, Brotbäckerin.\nTouren stehen auf https://berge.example/mira", 0x2F8F8Bu32), (s.rafi, "er/ihm", "Baut *Dinge* aus Holz.", 0x7E57C2u32)] {
+        s.fake.write_card(user, model.Wear {}, model.Profile { pronouns: pronouns.clone(), about: about.clone(), colour: .Some(colour) })
+    }
+    s.fake.badges.push(s.mira)
+    s.fake.common.insert(s.mira, [s.till])
+}
+
+/// The client of Rafi with friends and conversations, opened at an address.
+fn friendly(path: str, width: i64) -> (Play, Sample) {
+    let s = sample()
+    s.befriend()
+    let p = Play.start(std.mem.replace(mut s.fake, app.fake.Fake.new(NOW)), app.base.Begin { path: path.clone(), width, coarse: width < 720, ..begin_wide() })
+    (move p, move s)
+}
+
+/// Two bots and two webhooks, which have written something.
+pub fn Sample.programs(mut s: Sample) {
+    let frog = s.fake.add_bot(s.sofa, s.rafi, "Wetterfrosch")
+    let _ = s.fake.add_bot(s.sofa, s.mira, "Quizmaster 3000")
+    let _ = s.role("Ansagen", [.Colour { first: 4, second: 0 }], [frog])
+    let old = s.fake.bots[0].1.clone()
+    s.fake.bots[0] = (s.sofa, model.Bot { made_ms: NOW - 40 * DAY, used_ms: .Some(NOW - 4 * MINUTE), ..old })
+    let site = s.fake.add_hook(s.general, s.rafi, "Baustelle")
+    let _ = s.fake.add_hook(s.plans, s.mira, "Kalender der Familie")
+    s.fake.hooks[0].hook.calls = true
+    let _ = s.fake.write(frog, s.general, "Samstag am See: **24 Grad**, kaum Wind, kein Regen.")
+    let _ = s.fake.write_as(site, s.general, "", "Der Parkplatz am Nordufer ist bis Freitag gesperrt.")
+    let _ = s.fake.write_as(site, s.general, "Kran 3", "Fertig um 14 Uhr.")
 }

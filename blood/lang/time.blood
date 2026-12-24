@@ -32,6 +32,9 @@ const MONTHS_EN: [str; 12] = ["January", "February", "March", "April", "May", "J
 const DAYS_DE: [str; 7] = ["Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag"]
 const DAYS_EN: [str; 7] = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
 
+/// For the name of a file, on every system: `2026-12-24 14.05`.
+pub fn Moment.stamp(m: Moment) -> str { "${m.year}-${two(m.month)}-${two(m.day)} ${two(m.hour)}.${two(m.minute)}" }
+
 pub fn Moment.clock(m: Moment) -> str { "${two(m.hour)}:${two(m.minute)}" }
 
 /// The day as the line between two days of a conversation says it.
@@ -54,10 +57,44 @@ pub fn Moment.coming(m: Moment, l: model.Language, today: Moment) -> str {
     m.day_name(l, today)
 }
 
+/// For a narrow column: the time of today, the name of a day of this week, or the date.
+pub fn Moment.brief(m: Moment, l: model.Language, today: Moment) -> str {
+    let ago = today.day_number - m.day_number
+    if ago <= 0 { return m.clock() }
+    if ago == 1 { return m.day_name(l, today) }
+    let wd = m.weekday.to_u64()
+    if ago < 7 { return match l { .German => DAYS_DE[wd][0..2].clone(), .English => DAYS_EN[wd][0..3].clone() } }
+    let year = if m.year == today.year { "" } else { "${m.year}" }
+    match l {
+        .German => "${m.day}.${m.month}.$year"
+        .English => "${"${m.day} ${MONTHS_EN[(m.month - 1).to_u64()][0..3]} $year".trim()}"
+    }
+}
+
+/// When something ends: only the time if that is today.
+pub fn Moment.end(m: Moment, l: model.Language, today: Moment) -> str { if m.day_number == today.day_number { m.clock() } else { "${m.brief_day(l, today)}, ${m.clock()}" } }
+
+fn Moment.brief_day(m: Moment, l: model.Language, today: Moment) -> str {
+    if m.day_number == today.day_number + 1 { return match l { .German => "morgen", .English => "tomorrow" } }
+    match l { .German => "${m.day}. ${MONTHS_DE[(m.month - 1).to_u64()]}", .English => "${m.day} ${MONTHS_EN[(m.month - 1).to_u64()]}" }
+}
+
 /// The day with its year, for a sentence that is read on another day.
 pub fn Moment.date(m: Moment, l: model.Language) -> str {
     let mo = (m.month - 1).to_u64()
     match l { .German => "${m.day}. ${MONTHS_DE[mo]} ${m.year}", .English => "${m.day} ${MONTHS_EN[mo]} ${m.year}" }
+}
+
+/// `2026-12-23` in words, and nothing for what is no day.
+pub fn day_words(l: model.Language, day: str) -> Option<str> {
+    let parts = day.split("-")
+    if parts.len() != 3 { return .None }
+    let y = std.num.parse_i64(parts[0]) catch { std.Malformed { .. } => return .None, std.Overflow { .. } => return .None }
+    let m = std.num.parse_i64(parts[1]) catch { std.Malformed { .. } => return .None, std.Overflow { .. } => return .None }
+    let d = std.num.parse_i64(parts[2]) catch { std.Malformed { .. } => return .None, std.Overflow { .. } => return .None }
+    if m < 1 || m > 12 || d < 1 || d > 31 { return .None }
+    let mo = (m - 1).to_u64()
+    .Some(match l { .German => "$d. ${MONTHS_DE[mo]} $y", .English => "$d ${MONTHS_EN[mo]} $y" })
 }
 
 /// The day, with its year only when it is not this one.

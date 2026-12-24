@@ -1,0 +1,170 @@
+namespace srv.links
+
+priv const HOUR: i64 = 3_600_000
+
+priv fn message(s: srv.live.Stage, id: i64, text: str) -> model.Message { model.Message { id: model.Id<model.Message> { n: id }, room: s.text, author: s.rafi.user, text: text.clone(), made_ms: 0 } }
+priv fn follow_it(mut s: srv.live.Stage, m: model.Message) -> Vec<model.Card> needs { sql.Db, std.sys.Clock } fails { sql.Error } { s.world.act<Vec<model.Card>>(.None) { mut w => follow(mut w, m, true)? }? }
+
+/// The pages that are asked now. Each is answered with `found`.
+priv fn ask(mut s: srv.live.Stage, found: Option<jobs.Found>, dead: str = "") -> Vec<str> needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let asked: Vec<str> = []
+    let next = s.world.act<Vec<(str, jobs.Job)>>(.None) { mut w => due(mut w)? }?
+    for (page, _) in next {
+        s.world.act<()>(.None) { mut w => arrived(mut w, page, .Unfolded(jobs.Unfolded { found: found.clone(), dead: dead.clone() }))? }?
+        asked.push(page.clone())
+    }
+    asked
+}
+
+priv fn page(title: str) -> Option<jobs.Found> { .Some(jobs.Found { kind: .Page, page: cards.Page { title: title.clone() } }) }
+priv fn later(ms: i64) needs { std.sys.Clock.TestControl } { std.sys.Clock.Test.advance(std.time.nanos((ms * 1_000_000).to_u64())) }
+priv fn titles(cards: Vec<model.Card>) -> str {
+    let out: Vec<str> = []
+    for c in cards { out.push(if c.hidden { "(${c.title})" } else { c.title.clone() }) }
+    std.text.join(out, " ")
+}
+priv fn shown(s: srv.live.Stage, m: model.Message) -> str needs { sql.Db } fails { sql.Error } {
+    let out: Vec<model.Card> = []
+    for (_, c) in between(m.room, m.id, m.id)? { out.push(c.clone()) }
+    titles(out)
+}
+
+test "MSG-105 MSG-109 three links get cards, each at its place, one in a spoiler is covered" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = srv.live.Stage.open([tables()])?
+        s.world.settings.public = "https://chat.example"
+        let m = message(s, 5, "https://a.example/#x `https://code.example` <https://quiet.example> ||https://b.example|| https://c.example https://d.example")
+        assert follow_it(mut s, m)?.is_empty()
+        assert ask(mut s, page("P"))? == ["https://a.example/", "https://b.example/", "https://c.example/"]
+        let till = s.till.clone()
+        let heard = s.heard(till)?
+        assert heard[heard.len() - 1] is .Message(.Cards { id, cards, .. }) && id == m.id && cards[0].url == "https://a.example/#x"
+        assert shown(s, m)? == "P (P) P"
+        // The instance does not ask itself.
+        let _ = follow_it(mut s, message(s, 7, "https://chat.example/m/1"))?
+        assert ask(mut s, page("P"))?.is_empty()
+        // The same address again needs nobody to ask.
+        assert titles(follow_it(mut s, message(s, 6, "https://a.example/"))?) == "P"
+        assert ask(mut s, page("Q"))?.is_empty()
+    }
+}
+
+test "MSG-105 OPS-235 without the right or with cards switched off a link stays a link" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = srv.live.Stage.open([tables()])?
+        let m = message(s, 5, "https://a.example")
+        let _ = s.world.act<Vec<model.Card>>(.None) { mut w => follow(mut w, m, false)? }?
+        assert ask(mut s, page("P"))?.is_empty()
+        s.world.set(.LinkCards, "no")?
+        let _ = follow_it(mut s, m)?
+        assert ask(mut s, page("P"))?.is_empty()
+        // It is still in the list of links.
+        assert listed(m.room, std.i64.MAX, model.Id<model.Message> { n: 0 }, 9)?.len() == 1
+    }
+}
+
+test "MSG-112 a page is asked again after a day, or an hour if it gave nothing, and keeps what it said before" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = srv.live.Stage.open([tables()])?
+        let _ = follow_it(mut s, message(s, 5, "https://a.example"))?
+        assert ask(mut s, .None)?.len() == 1
+        later(HOUR - 60_000)
+        let _ = follow_it(mut s, message(s, 6, "https://a.example"))?
+        assert ask(mut s, page("one"))?.is_empty()
+        later(60_000)
+        let _ = follow_it(mut s, message(s, 7, "https://a.example"))?
+        assert ask(mut s, page("one"))?.len() == 1 && shown(s, message(s, 7, ""))? == "one"
+        later(23 * HOUR)
+        assert titles(follow_it(mut s, message(s, 8, "https://a.example"))?) == "one"
+        later(HOUR)
+        let _ = follow_it(mut s, message(s, 9, "https://a.example"))?
+        assert ask(mut s, .None)?.len() == 1
+        assert shown(s, message(s, 9, ""))? == "one"
+        assert shown(s, message(s, 5, ""))? == ""
+    }
+}
+
+test "MSG-110 removed cards stay away, also after an edit" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = srv.live.Stage.open([tables()])?
+        let m = message(s, 5, "https://a.example https://b.example")
+        let _ = follow_it(mut s, m)?
+        let _ = ask(mut s, page("P"))?
+        assert shown(s, m)? == "P P"
+        // An edit keeps what is there and drops what is gone.
+        assert titles(follow_it(mut s, message(s, 5, "see https://b.example"))?) == "P"
+        remove(m)?
+        assert shown(s, m)? == "" && follow_it(mut s, m)?.is_empty() && ask(mut s, page("P"))?.is_empty()
+        // Whoever removes them before they are there gets none either.
+        let n = message(s, 6, "https://c.example")
+        let _ = follow_it(mut s, n)?
+        remove(n)?
+        let _ = ask(mut s, page("P"))?
+        assert shown(s, n)? == ""
+    }
+}
+
+test "MSG-111 OPS-236 OPS-237 a person makes the server ask ten pages a minute, and never a site that is excluded or dead" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = srv.live.Stage.open([tables()])?
+        s.world.set(.LinkCardsClosed, "other.example, Shut.example")?
+        let _ = follow_it(mut s, message(s, 1, "https://www.shut.example https://dead.example/1"))?
+        assert ask(mut s, .None, "dead.example")? == ["https://dead.example/1"]
+        let _ = follow_it(mut s, message(s, 2, "https://dead.example/2"))?
+        assert ask(mut s, page("P"))?.is_empty()
+        later(600_000)
+        let _ = follow_it(mut s, message(s, 3, "https://dead.example/2"))?
+        assert ask(mut s, page("P"))?.len() == 1
+        for i in 0..20 { let _ = follow_it(mut s, message(s, 10 + i.to_i64(), "https://site$i.example"))? }
+        let asked: u64 = 0
+        while true {
+            let n = ask(mut s, page("P"))?.len()
+            if n == 0 { break }
+            asked += n
+        }
+        assert asked == 9
+        s.world.set(.LinkCardsPerMinute, "0")?
+        let _ = follow_it(mut s, message(s, 40, "https://free.example"))?
+        assert ask(mut s, page("P"))?.len() == 1
+    }
+}
+
+test "MSG-112 a card goes a week after its last message, with its pictures" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = srv.live.Stage.open([tables()])?
+        let m = message(s, 5, "https://a.example/cat.png")
+        let _ = follow_it(mut s, m)?
+        let kept = jobs.Kept { look: upload.Look { mime: "image/png", width: 3, height: 2 }, size: 100 }
+        let _ = ask(mut s, .Some(jobs.Found { kind: .Picture, page: cards.Page { title: "cat.png" }, pictures: [(77, kept)] }))?
+        let picture = model.Id<model.File> { n: 77 }
+        assert between(m.room, m.id, m.id)?[0].1.pictures[0].id == picture && store.find_file(picture)? is .Some(h) && h.public
+        // The one who posted it pays for it.
+        assert store.used_today(s.rafi.user, srv.live.now_ms())? == 100
+        for _ in 0..10 {
+            later(24 * HOUR)
+            s.world.act<()>(.None) { mut w => tick(mut w)? }?
+        }
+        assert store.find_file(picture)? is .Some(_)
+        drop(m.room, m.id)?
+        for i in 0..9 {
+            later(24 * HOUR)
+            s.world.act<()>(.None) { mut w => tick(mut w)? }?
+            if i == 5 { assert store.find_file(picture)? is .Some(_) }
+        }
+        assert store.find_file(picture)? is .None && listed(m.room, std.i64.MAX, model.Id<model.Message> { n: 0 }, 9)?.is_empty()
+    }
+}
+
+test "MSG-083 the links of a conversation, the newest first, with the title of their page" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = srv.live.Stage.open([tables()])?
+        let _ = follow_it(mut s, message(s, 5, "https://a.example `https://code.example` mail@a.example"))?
+        let _ = ask(mut s, page("A page"))?
+        let _ = follow_it(mut s, message(s, 6, "<https://b.example/1> https://b.example/2"))?
+        let all = listed(s.text, std.i64.MAX, model.Id<model.Message> { n: 0 }, 9)?
+        let urls: Vec<str> = []
+        for l in all { urls.push("${l.url} ${l.title}") }
+        assert urls == ["https://b.example/1 ", "https://b.example/2 ", "https://a.example/ A page"]
+        assert listed(s.text, all[0].at, model.Id<model.Message> { n: 6 }, 9)?.len() == 1
+    }
+}

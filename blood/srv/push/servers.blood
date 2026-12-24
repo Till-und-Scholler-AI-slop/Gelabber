@@ -1,8 +1,5 @@
-/// Events that begin and requests to join, for people whose app is closed.
+/// Events that begin, move or are cancelled, for people whose app is closed.
 namespace srv.push
-
-/// The first request is told at once, later ones of the same server together after this time.
-priv const REQUESTS_EVERY_MS: i64 = 300_000
 
 priv fn server_name(w: srv.live.World, server: model.Id<model.Server>) -> str { if w.servers.get_view(server) is .Some(c) { c.server.name.clone() } else { "" } }
 
@@ -19,46 +16,5 @@ priv fn planned(mut w: srv.live.World, to: model.Id<model.User>, p: model.Plan, 
         let l = model.Language.read(t.language)
         let title = if hides { lang.plans.HIDDEN.to(l) } else { lang.plans.news(l, news, p.text.title) }
         put(mut w, t, .Show { tag: "plan.${p.id.n}", title, body: if hides { "" } else { place.clone() }, path: path.clone() }, About { class: .Other, number: p.id.n })
-    }
-}
-
-/// A new request. Within the pause after one that was told it is only counted.
-priv fn wanted(mut w: srv.live.World, server: model.Id<model.Server>, by: model.User) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
-    let now = srv.live.now_ms()
-    if w.pushes.asked.lookup(server) is .Some(a) && now - a.told_ms < REQUESTS_EVERY_MS {
-        w.pushes.asked.insert(server, srv.live.AskedPushes { told_ms: a.told_ms, waiting: a.waiting + 1 })
-        return
-    }
-    w.pushes.asked.insert(server, srv.live.AskedPushes { told_ms: now })
-    tell_wanted(mut w, server, .Some(by.clone()), 1)?
-}
-
-/// What came during a pause that is over.
-priv fn wanted_later(mut w: srv.live.World, now: i64) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
-    for server in w.pushes.asked.keys_view().to_vec() {
-        let .Some(a) = w.pushes.asked.lookup(server) else { continue }
-        if now - a.told_ms < REQUESTS_EVERY_MS { continue }
-        if a.waiting == 0 {
-            let _ = w.pushes.asked.remove(server)
-            continue
-        }
-        w.pushes.asked.insert(server, srv.live.AskedPushes { told_ms: now })
-        tell_wanted(mut w, server, .None, a.waiting)?
-    }
-}
-
-priv fn tell_wanted(mut w: srv.live.World, server: model.Id<model.Server>, by: Option<model.User>, count: i64) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
-    if !w.has_push_room(.Other) { return }
-    let name = server_name(w, server)
-    for user in w.pushes.users.items_view().to_vec() {
-        let decides = if (try srv.live.seat_of(w, user, server)) is .Ok(m) { (try m.check(.ManageJoins, srv.live.now_ms())).is_ok() } else { false }
-        if !decides || w.windows(user).any({ x => x.front }) || srv.notify.is_muted(user, server)? { continue }
-        let hides = srv.notify.prefs(user)?.hide
-        for t in targets(w, user)? {
-            if !kinds_of(t.kinds).contains(.Request) { continue }
-            let l = model.Language.read(t.language)
-            let title = if hides { lang.joining.HIDDEN.to(l) } else if by is .Some(u) { lang.joining.wants(l, u.name) } else { lang.joining.more_want(l, count) }
-            put(mut w, t, .Show { tag: "joins.${server.n}", title, body: if hides { "" } else { name.clone() }, path: "/s/${server.n}/settings/requests" }, About { class: .Other, number: server.n })
-        }
     }
 }

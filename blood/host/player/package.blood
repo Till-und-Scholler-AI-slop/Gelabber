@@ -1,0 +1,12 @@
+/// The player and the recorder of the desktop program: a thread that turns files into sound and what a
+/// microphone hears into a file. The machine behind it is `media.host.Devices`, so tests need none.
+Package {
+    name: "host.player"
+    ffi: Ffi { symbols: [] }
+    deps: [
+        Dep { name: "app.base", caps: [.Clock] }
+        Dep { name: "media.host" }
+        Dep { name: "opus", allow_ffi: true }
+        Dep { name: "flac", source: .Blood }
+    ]
+}

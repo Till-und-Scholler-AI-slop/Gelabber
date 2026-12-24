@@ -18,9 +18,6 @@ pub fn Meters.count(mut m: Meters, series: str) {
     m.counts.insert(series.clone(), n + 1)
 }
 
-/// The same for something that is counted elsewhere, and comes as the whole number.
-pub fn Meters.counted(mut m: Meters, series: str, n: u64) { m.counts.insert(series.clone(), n) }
-
 pub fn Meters.took(mut m: Meters, name: str, us: u64) {
     let t = m.times.lookup(name) ?? Times { buckets: [0; 11], count: 0, sum_us: 0 }
     for i in 0..ENDS_MS.len() { if us <= ENDS_MS[i] * 1000 { t.buckets[i] += 1 } }
@@ -41,10 +38,11 @@ pub fn Meters.sum(m: Meters, name: str) -> u64 {
 
 priv fn name_of(series: str) -> str { series[..series.find("{") ?? series.len()].clone() }
 
-/// Everything as `GET /metrics` answers it. `gauges` are values of this moment.
+/// Everything as `GET /metrics` answers it. `gauges` are values of this moment; one whose name ends in
+/// `_total` counts since the start.
 pub fn Meters.text(m: Meters, gauges: Vec<(str, u64)>) -> str {
     let out = ""
-    for (name, value) in gauges { out.push("# TYPE ${name_of(name)} gauge\n$name $value\n") }
+    for (name, value) in gauges { out.push("# TYPE ${name_of(name)} ${if name.ends_with("_total") { "counter" } else { "gauge" }}\n$name $value\n") }
     let lines: Vec<(str, u64)> = []
     m.counts.for_each { series, count => lines.push((series.clone(), count)) }
     lines.sort_by { a, b => a.0.cmp(b.0) }

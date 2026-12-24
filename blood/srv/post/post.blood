@@ -7,6 +7,8 @@ pub struct Letter {
     text: str
     files: Vec<model.Id<model.File>> = []
     answers: Option<model.Message.Answer> = .None
+    /// A webhook writes it, under this name or, when it is empty, under its own.
+    hook: Option<str> = .None
 }
 
 /// What decides whether the letter may go out.
@@ -28,7 +30,8 @@ pub fn count(mut w: srv.live.World, who: model.Id<model.User>) needs { std.sys.C
 pub fn send(mut w: srv.live.World, author: model.Id<model.User>, room: model.Id<model.Room>, letter: Letter, key: str) -> model.Message.Reply needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
     let clean = model.Message.clean(letter.text, letter.files.len())?
     let now = srv.live.now_ms()
-    let m = model.Message { id: w.new_id(), room, author, text: clean, made_ms: now }
+    let m = model.Message { id: w.new_id(), room, author, text: clean, made_ms: now, hook: letter.hook.clone() }
+    let alone = w.writes_alone(room, author)
     let old: Option<Row> = .None
     if letter.answers is .Some(a) {
         old = row_at(a.id)?
@@ -42,35 +45,55 @@ pub fn send(mut w: srv.live.World, author: model.Id<model.User>, room: model.Id<
         })
     }
     let told: Option<model.Id<model.User>> = if letter.answers is .Some(a) && a.call && old is .Some(o) && o.line.is_none() { .Some(o.author) } else { .None }
-    let reach = reach_of(mut w, author, room, m.text, told, .None)?
+    let reach = if alone { Reach { calls: .None, notice: .None } } else { reach_of(mut w, author, room, m.text, told, .None)? }
     m.calls = reach.calls.clone()
-    insert(m, .None)?
+    insert(m, .None, alone)?
     m.files = store.attach(m.id, room, author, letter.files)?
-    model.File.check_together(m.files, m.text, w.settings.message_most().to_i64())?
+    model.File.check_together(m.files, m.text, w.message_most().to_i64())?
+    m.cards = cards_of(mut w, m)?
     note_active(mut w, author, room)?
-    tell_new(mut w, m, key, old)
+    w.note_written(room, author, alone)?
+    tell_new(mut w, m, key, old, alone)
     .Sent { message: m, notice: reach.notice }
 }
 
 priv struct From { message: model.Id<model.Message>, room: model.Id<model.Room>, made_ms: i64 }
 
-priv fn insert(m: model.Message, from: Option<From>) needs { sql.Db } fails { sql.Error } {
+/// `alone`: only the author ever sees it, and does not learn that.
+priv fn insert(m: model.Message, from: Option<From>, alone: bool) needs { sql.Db } fails { sql.Error } {
     let answers: Option<i64> = match m.answers { .Some(o) => .Some(o.id.n), .None => .None }
     let line: Option<str> = match m.line { .Some(l) => .Some(std.json.encode(l)), .None => .None }
     let calls: Option<str> = match m.calls { .Some(c) => .Some(std.json.encode(c)), .None => .None }
     let (origin, origin_room, origin_ms): (Option<i64>, Option<i64>, Option<i64>) = match from { .Some(f) => (.Some(f.message.n), .Some(f.room.n), .Some(f.made_ms)), .None => (.None, .None, .None) }
-    let _ = sql"INSERT INTO messages(id, room, author, text, made_ms, pos, answers, origin, origin_room, origin_ms, line, calls) VALUES(${m.id}, ${m.room}, ${m.author}, ${m.text}, ${m.made_ms}, ${m.id.n}, $answers, $origin, $origin_room, $origin_ms, $line, $calls)".exec()?
+    let _ = sql"INSERT INTO messages(id, room, author, text, made_ms, pos, answers, origin, origin_room, origin_ms, line, calls, alone, hook) VALUES(${m.id}, ${m.room}, ${m.author}, ${m.text}, ${m.made_ms}, ${m.id.n}, $answers, $origin, $origin_room, $origin_ms, $line, $calls, $alone, ${m.hook})".exec()?
 }
 
 /// Readers who may not read the original hear only that there is one.
-priv fn tell_new(mut w: srv.live.World, m: model.Message, key: str, old: Option<Row>) {
+priv fn tell_new(mut w: srv.live.World, m: model.Message, key: str, old: Option<Row>, alone: bool) {
+    if alone {
+        w.tell(.User(m.author), .Message(.New { message: m.clone(), key: key.clone() }))
+        return
+    }
     if old is .Some(o) {
+        if o.alone {
+            for id in w.circle(m.room) {
+                let message = if id == m.author { m.clone() } else { model.Message { answers: .Some(hidden(o.id)), ..m.clone() } }
+                w.tell(.User(id), .Message(.New { message, key: key.clone() }))
+            }
+            return
+        }
         let written = srv.live.Written { room: o.room, made_ms: o.made_ms }
         w.tell(.Readers { room: m.room, of: [written.clone()], not: .None }, .Message(.New { message: m.clone(), key: key.clone() }))
         w.tell(.Readers { room: m.room, of: [], not: .Some(written) }, .Message(.New { message: model.Message { answers: .Some(hidden(o.id)), ..m.clone() }, key: key.clone() }))
         return
     }
     w.tell(.Room(m.room), .Message(.New { message: m.clone(), key: key.clone() }))
+}
+
+/// Notes the links of a text and gives the cards that are known already, if its author may show any there.
+priv fn cards_of(mut w: srv.live.World, m: model.Message) -> Vec<model.Card> needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let may = (try srv.live.access(w, m.author, m.room)) is .Ok(a) && a.may(.ShowPreviews, srv.live.now_ms())
+    srv.links.follow(mut w, m, may)?
 }
 
 priv fn note_active(mut w: srv.live.World, who: model.Id<model.User>, room: model.Id<model.Room>) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
@@ -80,27 +103,35 @@ priv fn note_active(mut w: srv.live.World, who: model.Id<model.User>, room: mode
 /// Copies a message into another room, in the name of who forwards it. A copy of a copy names the
 /// first original.
 pub fn forward(mut w: srv.live.World, who: model.Id<model.User>, m: model.Message, room: model.Id<model.Room>, key: str) -> model.Message.Reply needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
-    if m.line.is_some() { fail .Denied(.Fixed) }
+    if m.line.is_some() || m.poll.is_some() { fail .Denied(.Fixed) }
     let .Some(r) = row_at(m.id)? else { fail .Missing }
     let from = if r.origin is .Some(message) && r.origin_room is .Some(place) { From { message, room: place, made_ms: r.origin_ms ?? 0 } } else { From { message: m.id, room: m.room, made_ms: m.made_ms } }
     let now = srv.live.now_ms()
     let copy = model.Message { id: w.new_id(), room, author: who, text: m.text.clone(), made_ms: now, forwarded: .Some(.Elsewhere) }
-    insert(copy, .Some(from.clone()))?
+    let alone = w.writes_alone(room, who)
+    insert(copy, .Some(from.clone()), alone)?
     let ids: Vec<model.Id<model.File>> = []
     for _ in m.files { ids.push(w.new_id()) }
-    copy.files = store.attach_copies(m.files, ids, copy.id, room, who, now)?
+    for i in 0..ids.len() { store.copy_file(m.files[i].id, ids[i], who, now)? }
+    copy.files = store.attach(copy.id, room, who, ids)?
+    copy.cards = cards_of(mut w, copy)?
     let place = srv.live.Written { room: from.room, made_ms: from.made_ms }
     let open = model.Message { forwarded: .Some(.From { room: from.room, message: from.message }), ..copy.clone() }
-    w.tell(.Readers { room, of: [], not: .Some(place.clone()) }, .Message(.New { message: copy.clone(), key: key.clone() }))
-    w.tell(.Readers { room, of: [place], not: .None }, .Message(.New { message: open.clone(), key: key.clone() }))
-    .Sent { message: if srv.live.reads(w, who, from.room, from.made_ms) { open } else { copy }, notice: .None }
+    w.note_written(room, who, alone)?
+    let mine = if srv.live.reads(w, who, from.room, from.made_ms) { open.clone() } else { copy.clone() }
+    if alone { w.tell(.User(who), .Message(.New { message: mine.clone(), key: key.clone() })) } else {
+        w.tell(.Readers { room, of: [], not: .Some(place.clone()) }, .Message(.New { message: copy.clone(), key: key.clone() }))
+        w.tell(.Readers { room, of: [place], not: .None }, .Message(.New { message: open.clone(), key: key.clone() }))
+    }
+    .Sent { message: mine, notice: .None }
 }
 
 /// Says in a room that something happened. `about` is the person it happened to.
 pub fn note(mut w: srv.live.World, about: model.Id<model.User>, room: model.Id<model.Room>, move line: model.Message.Line) -> model.Message needs { sql.Db, std.sys.Clock } fails { sql.Error } {
     let m = model.Message { id: w.new_id(), room, author: about, text: "", made_ms: srv.live.now_ms(), line: .Some(line) }
-    insert(m, .None)?
-    w.tell(.Room(room), .Message(.New { message: m.clone(), key: "" }))
+    let alone = w.writes_alone(room, about)
+    insert(m, .None, alone)?
+    tell_new(mut w, m, "", .None, alone)
     m
 }
 
@@ -109,14 +140,16 @@ pub fn change(mut w: srv.live.World, old: model.Message, text: str, keep: Option
     let files: Vec<model.File> = []
     for f in old.files { if keep is .Some(ids) && !ids.contains(f.id) { store.drop_file(f.id)? } else { files.push(f.clone()) } }
     let clean = model.Message.clean(text, files.len())?
-    model.File.check_together(files, clean, w.settings.message_most().to_i64())?
+    model.File.check_together(files, clean, w.message_most().to_i64())?
     if clean == old.text && files.len() == old.files.len() { return }
-    let reach = reach_of(mut w, old.author, old.room, clean, answered(old)?, old.calls)?
+    let hearers = readers(old)?
+    let reach = if hearers is .User(_) { Reach { calls: .None, notice: .None } } else { reach_of(mut w, old.author, old.room, clean, answered(old)?, old.calls)? }
     let now = srv.live.now_ms()
     let calls: Option<str> = match reach.calls { .Some(c) => .Some(std.json.encode(c)), .None => .None }
     let _ = sql"UPDATE messages SET text = $clean, edited_ms = $now, calls = $calls WHERE id = ${old.id}".exec()?
     let m = model.Message { text: clean, edited_ms: .Some(now), calls: reach.calls, files, ..old.clone() }
-    w.tell(readers(old), .Message(.Edited(move m)))
+    m.cards = cards_of(mut w, m)?
+    w.tell(hearers, .Message(.Edited(move m)))
 }
 
 /// The author of the original, if the message called them for the answer. What it named stays called.
@@ -128,17 +161,29 @@ priv fn answered(m: model.Message) -> Option<model.Id<model.User>> needs { sql.D
 }
 
 /// Who hears what happens to a message.
-priv fn readers(m: model.Message) -> srv.live.Audience { .Readers { room: m.room, of: [srv.live.Written { room: m.room, made_ms: m.made_ms }], not: .None } }
+priv fn readers(m: model.Message) -> srv.live.Audience needs { sql.Db } fails { sql.Error } {
+    if row_at(m.id)? is .Some(r) && r.alone { return .User(m.author) }
+    .Readers { room: m.room, of: [srv.live.Written { room: m.room, made_ms: m.made_ms }], not: .None }
+}
 
 /// Deletes a message with everything that hangs on it, and tells nobody.
 pub fn erase(room: model.Id<model.Room>, id: model.Id<model.Message>) needs { sql.Db } fails { sql.Error } {
     let _ = sql"DELETE FROM messages WHERE id = $id".exec()?
     drop_marks(room, id)?
     store.drop_files(room, id)?
+    srv.links.drop(room, id)?
+    let _ = sql"DELETE FROM polls WHERE message = $id".exec()?
 }
 
 /// Takes a message out, and tells everybody who could see it.
 pub fn remove(mut w: srv.live.World, m: model.Message) needs { sql.Db } fails { sql.Error } {
+    let hearers = readers(m)?
     erase(m.room, m.id)?
-    w.tell(readers(m), .Message(.Deleted { room: m.room, id: m.id }))
+    w.tell(hearers, .Message(.Deleted { room: m.room, id: m.id }))
+    // The list of conversations shows the newest message of each.
+    for id in w.circle(m.room) {
+        let last = newest(w, id, m.room)?
+        if last is .Some(l) && l.id.n > m.id.n { continue }
+        w.tell(.User(id), .Talk(.Last { room: m.room, last }))
+    }
 }

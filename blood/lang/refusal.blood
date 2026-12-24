@@ -17,6 +17,7 @@ pub fn refusal(l: model.Language, r: model.Refusal) -> str {
         .Forbidden => FORBIDDEN.to(l)
         .Banned { reason } => if reason.is_empty() { denial(l, .Banned) } else { "${denial(l, .Banned)} $reason" }
         .Denied(d) => denial(l, d)
+        .Person { why, .. } => denial(l, why)
         .TooOften { wait_ms } => {
             let s = (wait_ms + 999) / 1000
             match l { .German => "Das war zu oft. Warte $s s.", .English => "That was too often. Wait $s s." }
@@ -24,6 +25,8 @@ pub fn refusal(l: model.Language, r: model.Refusal) -> str {
         .Account(no) => account(l, no)
         .Bad { field, why } => bad(field, why).to(l)
         .File(p) => lang.files.problem(l, p)
+        .Gif(p) => lang.files.gif_problem(l, p)
+        .BoardFull => lang.whiteboard.FULL.to(l)
         .Operator(no) => operator_no(no).to(l)
         .Blocked(b) => blocked(l, b)
         .Stale => STALE.to(l)
@@ -57,9 +60,28 @@ fn bad(field: model.Field, why: model.Why) -> Text {
         (.Files, _) => Text { de: "Diese Datei kann nicht angehängt werden.", en: "This file cannot be attached." }
         (.Alt, .Long) => Text { de: "Die Beschreibung ist zu lang. Höchstens 1.000 Zeichen.", en: "The description is too long. At most 1,000 characters." }
         (.Alt, _) => Text { de: "Die Beschreibung enthält Zeichen, die nicht erlaubt sind.", en: "The description contains characters that are not allowed." }
+        (.Search, .Empty) => Text { de: "Gib ein Suchwort ein.", en: "Enter something to search for." }
+        (.Search, .Long) => Text { de: "Der Suchtext ist zu lang. Höchstens 100 Zeichen.", en: "The search text is too long. At most 100 characters." }
+        (.Search, _) => Text { de: "Der Suchtext enthält Zeichen, die nicht erlaubt sind.", en: "The search text contains characters that are not allowed." }
+        (.Sticky, .Empty) => Text { de: "Schreib etwas auf die Notiz.", en: "Write something on the note." }
+        (.Sticky, .Long) => Text { de: "Die Notiz ist zu lang. Höchstens 500 Zeichen.", en: "The note is too long. At most 500 characters." }
+        (.Sticky, _) => Text { de: "Die Notiz enthält Zeichen, die nicht erlaubt sind.", en: "The note contains characters that are not allowed." }
+        (.Drawing, _) => Text { de: "Das liegt außerhalb des Whiteboards.", en: "This is outside the whiteboard." }
         (.Room, _) => Text { de: "Dieser Kanal passt hier nicht.", en: "This channel does not fit here." }
+        (.Time, .Short) => Text { de: "Diese Zeit ist schon vorbei oder zu nah.", en: "This time is over or too close." }
+        (.Time, .Long) => Text { de: "Diese Zeit ist zu weit weg.", en: "This time is too far away." }
+        (.Time, _) => Text { de: "Diese Zeit geht nicht.", en: "This time does not work." }
+        (.Question, .Empty) => Text { de: "Stell eine Frage.", en: "Ask a question." }
+        (.Question, _) => Text { de: "Die Frage hat höchstens 300 Zeichen.", en: "The question has at most 300 characters." }
+        (.Option, .Taken) => Text { de: "Diese Antwort gibt es schon.", en: "This answer is there already." }
+        (.Option, .Short) => Text { de: "Eine Umfrage braucht mindestens zwei Antworten.", en: "A poll needs at least two answers." }
+        (.Option, .Empty) => Text { de: "Schreib eine Antwort.", en: "Write an answer." }
+        (.Option, _) => Text { de: "Diese Antwort geht nicht.", en: "This answer does not work." }
+        (.People, .Short) => Text { de: "Wähle mindestens zwei Leute.", en: "Pick at least two people." }
         (.Emoji, _) => Text { de: "Darauf lässt sich nicht damit reagieren.", en: "This cannot be used as a reaction." }
         (.Hours, _) => Text { de: "Ein Link gilt zwischen 1 Stunde und einem Jahr.", en: "A link works for between 1 hour and a year." }
+        (.Colour, .Letters) => Text { de: "Diese Farbe gibt es nicht.", en: "There is no such colour." }
+        (.Address, _) => Text { de: "Gib eine Adresse an, die mit https:// beginnt.", en: "Enter an address that starts with https://." }
         (.Uses, _) => Text { de: "Ein Link gilt für 1 bis 10.000 Leute.", en: "A link works for 1 to 10,000 people." }
         (.Roles, _) => Text { de: "Diese Rollen passen hier nicht.", en: "These roles do not fit here." }
         (.Key, _) => BROKEN

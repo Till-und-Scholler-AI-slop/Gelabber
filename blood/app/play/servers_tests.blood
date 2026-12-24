@@ -67,5 +67,52 @@ test "a new member appears in the list without loading" {
     p.fake.tell(.Server(.Arrived { server: sofa, member: model.Member { user: jule, joined_ms: 0 }, user: model.User { id: jule, name: "Jule", username: "jule" } }))
     p.settle()
     assert p.says("6 Mitglieder")
-    assert p.says("@jule")
+    assert p.says("Jule")
+}
+
+/// The page of a blocked server, and nothing of what is in it.
+fn is_shut(p: Play) -> bool {
+    p.says("Dieser Server ist gesperrt") && p.says("Grund: Werbung") && p.link("Betreiber kontaktieren") == "mailto:hilfe@example.test" && !p.has("pläne") && !p.has("Servermenü") && !p.has("Übersicht") && !p.says("gibt es nicht mehr")
+}
+
+test "SRV-026 a blocked server says why, until when and whom to ask, and leaves only the way out" {
+    for wide in [true, false] {
+        let s = sample()
+        s.fake.me = .Some(s.mira)
+        s.fake.contact.reach = "hilfe@example.test"
+        let (sofa, plans, mira) = (s.sofa, s.plans, s.mira)
+        let begin = if wide { begin_wide() } else { app.base.Begin { width: 400, coarse: true, ..begin_wide() } }
+        let p = Play.start(move s.fake, begin)
+        for path in ["/s/${sofa.n}/c/${plans.n}", "/s/${sofa.n}/settings/general"] {
+            p.tell(.Went { path: path.clone() })
+            p.fake.block(sofa, .Some(model.Bar { why: "Werbung", until_ms: .Some(NOW + 86_400_000) }))
+            p.settle()
+            assert is_shut(p) && p.says("Die Sperre endet am")
+            // The same for somebody who comes back to the old address.
+            p = Play.start(std.mem.replace(mut p.fake, app.fake.Fake.new(NOW)), app.base.Begin { path: path.clone(), ..begin.clone() })
+            assert is_shut(p)
+            p.fake.block(sofa, .None)
+            p.settle()
+            assert !p.says("Dieser Server ist gesperrt")
+        }
+        p.fake.block(sofa, .Some(model.Bar { why: "Werbung" }))
+        p.settle()
+        assert is_shut(p) && p.says("Die Sperre hat kein Ende.") && !p.has("Server löschen")
+        p.press("Server verlassen")
+        p.press("Server verlassen")
+        assert !p.fake.members[0].members.any({ m => m.user == mira }) && !p.says("Dieser Server ist gesperrt")
+    }
+}
+
+test "SRV-026 the owner of a blocked server can only delete it" {
+    let s = sample()
+    let sofa = s.sofa
+    let p = Play.start(move s.fake, begin_wide())
+    p.fake.block(sofa, .Some(model.Bar { why: "Werbung" }))
+    p.settle()
+    assert !p.has("Server verlassen")
+    p.press("Server löschen")
+    p.type_into("Name des Servers zur Bestätigung", "Sofa")
+    p.press("Server löschen")
+    assert !p.says("Dieser Server ist gesperrt") && !p.app.s.core.servers.any({ x => x.id == sofa })
 }

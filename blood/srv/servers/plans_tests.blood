@@ -121,3 +121,16 @@ test "SRV-205 whoever is going hears once that an event begins, and past ones di
         assert sql"SELECT count(*) FROM plans".scalar<i64>()? == 0 && sql"SELECT count(*) FROM going".scalar<i64>()? == 0
     }
 }
+
+test "the archive of a person holds their events, those they are going to and the order of their servers" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = open()?
+        let till = s.till.clone()
+        let id = plan(mut s, till, "a", model.Plan.Text { title: "Spieleabend", about: "Bringt Chips mit.", start_ms: srv.live.now_ms() + HOUR })?
+        let _ = ask(mut s, till, .Plan(.Go { id, on: true }))?
+        let _ = ask(mut s, till, .Server(.Arrange { rail: model.Rail {}.fitted([s.server]) }))?
+        let found: Vec<str> = []
+        for x in share_plans(till.user) { if x is .Rows { of, by, path } { for r in srv.live.shared(of, by, 0, 10)? { found.push("$path ${r.text}") } } }
+        assert found.len() == 3 && found[0].contains("events.json {") && found[0].contains("Spieleabend") && found[1].contains("\"event\":${id.n}") && found[2].contains("${s.server.n}")
+    }
+}

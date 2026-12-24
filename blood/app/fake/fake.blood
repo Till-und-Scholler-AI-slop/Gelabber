@@ -4,6 +4,8 @@ pub struct Person { user: model.User, email: str, password: str }
 
 priv struct Timer { tag: str, at_ms: i64 }
 
+/// The address of the installation the fake server plays.
+pub const PUBLIC: str = "https://chat.example"
 pub struct Fake {
     now_ms: i64
     people: Vec<Person> = []
@@ -27,6 +29,24 @@ pub struct Fake {
     rail: model.Rail = model.Rail {}
     messages: Vec<model.Message> = []
     files: Vec<model.File> = []
+    has_gifs: bool = true
+    gifs_kept: Vec<model.Gif> = []
+    /// How `me` stands to the others.
+    social: model.People.Start = model.People.Start {}
+    code: str = "ABCD-2345"
+    cards: Map<model.Id<model.User>, model.Profile> = Map.new()
+    here: Map<(model.Id<model.Server>, model.Id<model.User>), model.Profile.Here> = Map.new()
+    /// The pictures `me` used.
+    faces: Vec<model.Id<model.File>> = []
+    /// Who shows `me` only the small card, who is an operator, and which friends somebody has in common with `me`.
+    shy: Vec<model.Id<model.User>> = []
+    badges: Vec<model.Id<model.User>> = []
+    common: Map<model.Id<model.User>, Vec<model.Id<model.User>>> = Map.new()
+    priv renamed: i64 = 0
+    /// The conversations of `me`.
+    talks: Vec<model.Talk> = []
+    later: model.Later.Start = model.Later.Start {}
+    votes: Vec<(model.Id<model.Message>, model.Id<model.User>, u64)> = []
     calls: Vec<model.Call> = []
     /// The seat that the call engine of the client's host has a ticket for or sits on.
     seat: Option<model.Seat> = .None
@@ -46,6 +66,8 @@ pub struct Fake {
     texts: Map<str, str> = Map.new()
     /// The files that the client offered, each with its name and its text.
     offered: Vec<(str, str)> = []
+    /// The requests over plain HTTP, each with its path and its body.
+    posted: Vec<(str, str)> = []
     /// What the dropper finds on the screen.
     under: str = "#336699"
     contact: model.Contact.Start = model.Contact.Start { instance: "chat.example.test" }
@@ -60,6 +82,8 @@ pub struct Fake {
     /// What operators wrote to single people.
     letters: Vec<Letter> = []
     installed: Vec<model.Operator.Server> = []
+    /// Servers of ours that an operator blocked.
+    shut: Vec<model.Server.Blocked> = []
     invitations: Vec<model.Invitation> = []
     /// What was reported to the operators, from old to new.
     reported: Vec<model.Operator.Report> = []
@@ -70,7 +94,13 @@ pub struct Fake {
     push: str = ""
     /// The client was there once.
     priv met: bool = false
+    /// What is on the whiteboards. The fake has one for all servers.
+    drawings: Vec<model.Drawing> = []
+    priv erased: Vec<model.Drawing> = []
+    board_full: bool = false
     priv called: Option<model.Message.Calls> = .None
+    /// What lies at an address: files that somebody reads.
+    bodies: Map<str, str> = Map.new()
     /// The devices of the machine.
     plugged: app.base.CallDevices = app.base.CallDevices {}
     /// Who put which emoji under which message, in the order in which they did.
@@ -87,6 +117,9 @@ pub struct Fake {
     /// Reports to the operator as they came.
     reports: Vec<model.Report.Command> = []
     flags: Vec<(model.Id<model.Server>, model.Report.Flag)> = []
+    bots: Vec<(model.Id<model.Server>, model.Bot)> = []
+    hooks: Vec<Hooked> = []
+    priv secrets: u64 = 0
     notices: Vec<model.Report.Notice> = []
     /// While false every attempt to connect fails, and what is said gets lost.
     up: bool = true
@@ -96,6 +129,8 @@ pub struct Fake {
     hold_uploads: bool = false
     /// Every command that changes something is refused with this.
     refuse: Option<model.Refusal> = .None
+    /// What another app shared, as the browser hands it over.
+    shared: Option<str> = .None
     /// Only new texts are refused, with this.
     refuse_texts: Option<model.Refusal> = .None
     /// Pages of messages do not come.
@@ -137,7 +172,6 @@ pub struct Fake {
 }
 
 const SESSION: str = "fake"
-pub const PUBLIC: str = "https://chat.example"
 
 pub fn Fake.new(now_ms: i64) -> Fake { Fake { now_ms, release: model.RELEASE.clone() } }
 
@@ -217,6 +251,7 @@ fn Fake.post_answer(mut f: Fake, who: model.Id<model.User>, room: model.Id<model
 /// Adds a message as it is.
 pub fn Fake.put(mut f: Fake, move m: model.Message, key: str) -> model.Message {
     f.messages.push(m.clone())
+    f.note_written(m.author, m.room)
     // Until somebody says otherwise the person has read what is there.
     if f.me == .Some(m.author) || !f.met { f.read(m.room, m.id) }
     f.tell(.Message(.New { message: m.clone(), key: key.clone() }))
@@ -232,7 +267,7 @@ pub fn Fake.answer(mut f: Fake, who: model.Id<model.User>, to: model.Id<model.Me
 
 fn Fake.original(f: Fake, id: model.Id<model.Message>) -> model.Message.Original {
     let .Some(m) = f.message(id) else { return model.Message.Original { id, what: .Deleted } }
-    model.Message.Original { id, what: if m.line.is_some() { .Line } else if m.text.is_empty() { .Picture } else { .Text }, author: .Some(m.author), text: mark.excerpt(m.text, mark.REPLY_MOST) }
+    model.Message.Original { id, what: if m.line.is_some() { .Line } else if m.text.is_empty() { .Picture } else { .Text }, author: .Some(m.author), hook: m.hook.clone(), text: mark.excerpt(m.text, mark.REPLY_MOST) }
 }
 
 pub fn Fake.message(f: Fake, id: model.Id<model.Message>) -> Option<model.Message> {
@@ -356,6 +391,7 @@ fn Fake.perform(mut f: Fake, x: app.base.Fx) {
             f.greeted = false
         }
         .Http { tag, path, body, .. } => {
+            f.posted.push((path.clone(), body.clone()))
             let (status, answer) = f.http(path, body)
             f.out.push(.Http { tag: tag.clone(), status, body: move answer })
         }
@@ -363,6 +399,18 @@ fn Fake.perform(mut f: Fake, x: app.base.Fx) {
         .Read { tag, file } => {
             let text = f.texts.remove(file)
             f.out.push(.Http { tag: tag.clone(), status: if text.is_some() { 200 } else { 0 }, body: text ?? "" })
+        }
+        .Shrink { tag, file, .. } => {
+            f.done.push(x.clone())
+            f.out.push(.Http { tag: tag.clone(), status: 200, body: std.json.encode(app.base.Picked { file: file.clone(), name: "zwei.jpg", size: 400_000, mime: "image/jpeg" }) })
+        }
+        .TakeShare { tag, .. } => {
+            f.done.push(x.clone())
+            f.out.push(.Http { tag: tag.clone(), status: if f.shared.is_some() { 200 } else { 404 }, body: f.shared.clone() ?? "" })
+        }
+        .DropShare { .. } => {
+            f.done.push(x.clone())
+            f.shared = .None
         }
         .Dropper { tag } => f.out.push(.Http { tag: tag.clone(), status: 200, body: f.under.clone() })
         .After { tag, ms } => {
@@ -380,12 +428,15 @@ fn Fake.perform(mut f: Fake, x: app.base.Fx) {
 }
 
 fn Fake.upload(mut f: Fake, tag: str, file: str, path: str) {
-    let name = path.replace("/api/files?name=", "")
+    let asked = path.replace("/api/files?name=", "").split("&")
+    let name = asked[0].clone()
+    let voice: Option<model.Voice> = if asked.len() == 3 { .Some(model.Voice { ms: std.num.parse_i64(asked[1].replace("voice=", "")) ?? 0, bars: asked[2].replace("bars=", "") }) } else { .None }
     let done = if !f.up { app.base.Input.Http { tag: tag.clone(), status: 0, body: "" } } else {
-        let picture = name.ends_with(".png") || name.ends_with(".jpg")
-        let made = model.File { id: model.Id<model.File> { n: f.id() }, name: name.replace("%20", " "), mime: if picture { "image/png" } else { "application/octet-stream" }, size: 48_200, width: if picture { 960 } else { 0 }, height: if picture { 600 } else { 0 } }
+        let moves = name.ends_with(".gif")
+        let picture = moves || name.ends_with(".png") || name.ends_with(".jpg")
+        let made = model.File { id: model.Id<model.File> { n: f.id() }, name: name.replace("%20", " "), voice: voice.clone(), moves, mime: if moves { "image/gif" } else if picture { "image/png" } else if voice.is_some() { "audio/webm" } else { "application/octet-stream" }, size: 48_200, width: if picture { 960 } else { 0 }, height: if picture { 600 } else { 0 } }
         f.files.push(made.clone())
-        app.base.Input.Http { tag: tag.clone(), status: 200, body: std.json.encode(made) }
+        app.base.Input.Http { tag: tag.clone(), status: 201, body: std.json.encode(made) }
     }
     if f.hold_uploads { f.held.push(move done) } else { f.out.push(move done) }
     f.done.push(.Upload { tag: tag.clone(), file: file.clone(), path: path.clone() })
@@ -395,6 +446,7 @@ fn no(status: i64, r: model.Refusal) -> (i64, str) { (status, std.json.encode(r)
 
 fn Fake.http(mut f: Fake, path: str, body: str) -> (i64, str) {
     if !f.up { return (0, "") }
+    if f.bodies.lookup(path) is .Some(x) { return (200, x) }
     if path.starts_with("/api/") && std.mem.replace(mut f.breaks, .None) is .Some(reference) { return (500, std.json.encode(model.Failure { reference })) }
     if path == "/emoji.txt" { return (200, mark.EMOJI_DATA.clone()) }
     if path.starts_with("/api/files?name=") {
@@ -494,16 +546,23 @@ fn Fake.greet(mut f: Fake, after: Option<model.Seen>) {
         mine.push(f.servers[i].clone())
         members.push(model.Server.Members { server: f.servers[i].id, members: f.members[i].members.clone(), holds: f.told_holds(i) })
         boards.push(f.boards[i].clone())
-        for r in f.rooms { if r.server == .Some(f.servers[i].id) { rooms.push(r.clone()) } }
+        if !f.shut.any({ x => x.server == f.servers[i].id }) { for r in f.rooms { if r.server == .Some(f.servers[i].id) { rooms.push(r.clone()) } } }
         for m in f.members[i].members { if m.user != me { people.push(f.user(m.user)) } }
     }
     f.push(.Welcome { session: SESSION.clone(), seq: f.seq, release: f.release.clone(), start: model.Start { look: f.look.clone(), taste: f.taste,
         calls: model.Call.Start { calls: f.calls.clone() },
         public: PUBLIC.clone()
+        gifs: model.Gif.Start { on: f.has_gifs }
         directory: f.directory
         joins: f.start_joins(me)
-        accounts: model.Account.Start { me, people: move people }, servers: model.Server.Start { servers: move mine, rooms: move rooms, boards: move boards, members: move members, confirmed: f.confirmed.clone(), rail: f.rail.clone() }, notify: f.notify_start(me)
-        contact: f.contact.clone(), operator: f.operator.clone()
+        accounts: model.Account.Start { me, people: move people }
+        servers: model.Server.Start { servers: move mine, rooms: move rooms, boards: move boards, members: move members, confirmed: f.confirmed.clone(), rail: f.rail.clone(), blocked: f.shut.clone() }
+        social: f.social.clone()
+        talks: f.talks_start()
+        later: f.later.clone()
+        notify: f.notify_start(me)
+        contact: f.contact.clone()
+        operator: f.operator.clone()
     } })
 }
 
@@ -512,6 +571,8 @@ fn Fake.obey(mut f: Fake, c: model.Command) -> model.Reply fails { model.Refusal
     let key = match c {
         .Server(.Create { key, .. } | .AddRoom { key, .. }) => key.clone()
         .Role(.Add { key, .. } | .Copy { key, .. }) => key.clone()
+        .Bot(.Add { key, .. }) => key.clone()
+        .Hook(.Add { key, .. }) => key.clone()
         .Invite(.Make { key, .. }) => key.clone()
         .Contact(.Feedback(.Send { key, .. })) => key.clone()
         .Message(.Send { key, .. } | .Forward { key, .. }) => key.clone()
@@ -529,12 +590,7 @@ fn Fake.obey(mut f: Fake, c: model.Command) -> model.Reply fails { model.Refusal
 fn Fake.act(mut f: Fake, c: model.Command) -> model.Reply fails { model.Refusal } {
     let .Some(me) = f.me else { fail .SignedOut }
     match c {
-        .Account(.Rename { name }) => {
-            model.check_line(.Name, name, model.PERSON_NAME_MOST)?
-            for p in mut f.people { if p.user.id == me { p.user.name = name.clone() } }
-            f.tell(.Account(.Changed(f.user(me))))
-            .Done
-        }
+        .Profile(c) => f.profile_act(me, c)?
         .Account(.Look) => if f.security is .Some(x) { .Account(.Security(x.clone())) } else { fail .Broken }
         .Account(.CodesAfresh { .. }) => .Account(.Codes(["Q7ZM-4KPX-2RTC-9DHV", "M3XW-8JNB-6QLF-5SGA", "T9RK-2VCH-7PMD-3XWQ", "H4LJ-6ZTN-8BKS-2RFM", "W8PC-3GQX-5VHD-7JTL", "B2FN-9MSR-4XLK-6CZP", "D6VT-7HWG-3NQJ-8KBX", "X5SM-2LRP-9CFT-4GHN", "J7KQ-5BDZ-6WMV-3TPS", "R3HG-8XNC-2JLT-9QFW"]))
         .Account(_) => fail .Broken
@@ -565,8 +621,18 @@ fn Fake.act(mut f: Fake, c: model.Command) -> model.Reply fails { model.Refusal 
             if !f.delete(id) { fail .Missing }
             .Done
         }
+        .Message(.DropCards { id }) => {
+            f.put_cards(id, [])
+            .Done
+        }
         .Message(.Read { room, part }) => .Message(f.page(room, part))
+        .People(p) => f.people_act(me, p)?
+        .Talk(t) => f.talks_act(me, t)?
+        .Poll(p) => f.poll_act(me, p)?
+        .Later(l) => f.later_act(me, l)?
         .Role(r) => f.role(me, r)?
+        .Bot(x) => f.bot_act(me, x)?
+        .Hook(x) => f.hook_act(me, x)?
         .Audit(.Read { server, by, kind, before }) => f.read_log(me, server, by, kind, before)?
         .Member(x) => f.member(me, x)?
         .Safety(x) => f.safety(me, x)?
@@ -624,6 +690,8 @@ fn Fake.act(mut f: Fake, c: model.Command) -> model.Reply fails { model.Refusal 
         .Contact(x) => f.contact_act(me, x)?
         .Operator(x) => f.operate(x)?
         .File(c) => .File(f.file_act(c)?)
+        .Gif(c) => .Gif(f.gif_act(c)?)
+        .Drawing(c) => f.draw_act(c)?
         .Look(.Put { doc }) => {
             doc.check()?
             if doc.revision != f.look.revision { fail .Stale }
@@ -646,8 +714,12 @@ fn Fake.page(f: Fake, room: model.Id<model.Room>, part: model.Message.Part) -> m
         .Around(_) | .At(_) => (if at > n / 2 { at - n / 2 } else { 0 }, std.num.min(at + n / 2, all.len()))
     }
     let page: Vec<model.Message> = []
-    for m in all.slice(first, end) { page.push(f.dressed(m)) }
-    .Page { messages: page, people: [], older: first > 0, newer: end < all.len(), new_pin: false }
+    let people: Vec<model.User> = []
+    for m in all.slice(first, end) {
+        page.push(f.dressed(m))
+        if !people.any({ u => u.id == m.author }) { people.push(f.user(m.author)) }
+    }
+    .Page { messages: page, people, older: first > 0, newer: end < all.len(), new_pin: false }
 }
 
 /// Makes a link of this person.

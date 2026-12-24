@@ -1,0 +1,12 @@
+/// The whiteboard of a server.
+Package {
+    name: "app.whiteboard"
+    deps: [
+        Dep { name: "model", caps: [.Clock] }
+        Dep { name: "rights", caps: [.Clock] }
+        Dep { name: "view", caps: [.Clock] }
+        Dep { name: "kit", caps: [.Clock] }
+        Dep { name: "lang", caps: [.Clock] }
+        Dep { name: "app.base", caps: [.Clock] }
+    ]
+}

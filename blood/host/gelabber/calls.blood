@@ -1,0 +1,51 @@
+/// What the operator decides about calls.
+namespace gelabber
+
+/// Host and port that clients send sound and pictures to, when they are not those of the website.
+priv fn outside_address(vars: Map<str, str>) -> (str, u16) fails { Wrong } {
+    let .Some(text) = of(vars, "GELABBER_CALLS_PUBLIC") else { return ("", 0) }
+    let wrong = Wrong { name: "GELABBER_CALLS_PUBLIC", advice: "write the name or IPv4 address that calls reach from outside, such as 203.0.113.7 or calls.example.org:4433" }
+    let at = text.find(":") ?? text.len()
+    let port: u64 = 0
+    if at < text.len() {
+        port = std.num.parse_u64(text[at + 1..]) ?? 0
+        if port == 0 || port > 65_535 { fail wrong }
+    }
+    if !is_host(text[..at]) { fail wrong }
+    (text[..at].clone(), port.to_u16())
+}
+
+priv fn call_limits(vars: Map<str, str>) -> media.edge.Limits fails { Wrong } {
+    let tries_again = match of(vars, "GELABBER_CALLS_TRY_LARGER") {
+        .None | .Some("yes") => true
+        .Some("no") => false
+        _ => fail Wrong { name: "GELABBER_CALLS_TRY_LARGER", advice: "write yes or no" }
+    }
+    // Clients say every four seconds that they are there.
+    let silent = number(vars, "GELABBER_CALLS_SILENT_SECONDS", 15, 9, 600)?.to_u64()
+    media.edge.Limits {
+        unseated: number(vars, "GELABBER_CALLS_WAITING", 1_024, 1, 65_536)?.to_u64()
+        unseated_each: number(vars, "GELABBER_CALLS_WAITING_EACH", 64, 1, 65_536)?.to_u64()
+        rooms: sfu.Limits { hello_within: number(vars, "GELABBER_CALLS_JOIN_SECONDS", 10, 1, 600)?.to_u64() * sfu.SECOND, silent_most: silent * sfu.SECOND, tries_again }
+    }
+}
+
+/// What holds for one of the variables here, for the operator's page.
+priv fn call_value(vars: Map<str, str>, name: str) -> Option<str> {
+    let usual = match name {
+        "GELABBER_CALLS_JOIN_SECONDS" => "10"
+        "GELABBER_CALLS_SILENT_SECONDS" => "15"
+        "GELABBER_CALLS_WAITING" => "1024"
+        "GELABBER_CALLS_WAITING_EACH" => "64"
+        "GELABBER_CALLS_TRY_LARGER" => "yes"
+        _ => return .None
+    }
+    .Some(of(vars, name) ?? usual)
+}
+
+priv fn number(vars: Map<str, str>, name: str, usual: i64, least: i64, most: i64) -> i64 fails { Wrong } {
+    let .Some(text) = of(vars, name) else { return usual }
+    let n: Option<i64> = try std.num.parse_i64(text)
+    if n is .Some(x) && x >= least && x <= most { return x }
+    fail Wrong { name: name.clone(), advice: "write a number from $least to $most" }
+}

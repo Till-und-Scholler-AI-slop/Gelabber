@@ -1,0 +1,67 @@
+/// How a program reads that something did not work: one code that it can act on, and a sentence for
+/// whoever writes the program.
+namespace srv.bots
+
+@derive(std.Json)
+priv struct Failed {
+    error: str
+    message: str
+    @std.Json(omit_empty: true)
+    fields: Map<str, str> = Map.new()
+    @std.Json(omit_empty: true)
+    retry_after: Option<u64> = .None
+    @std.Json(omit_empty: true)
+    until: Option<str> = .None
+    @std.Json(omit_empty: true)
+    request_id: Option<str> = .None
+}
+
+/// Whether a request comes from a program, which brings its own secret. A browser never sends one by
+/// itself, so another site cannot use it, and the answer has the shapes of this package.
+pub fn is_program(r: srv.live.Request) -> bool { is_hook(r) || r.path == SOCKET || !r.program.is_empty() }
+
+/// Where bots open their live connection.
+pub const SOCKET: str = "/ws"
+
+priv fn no(status: u16, move code: str, move message: str) -> srv.live.Response { .Json { status, body: std.json.encode(Failed { error: code, message }) } }
+
+priv fn wrong(field: str, why: str) -> srv.live.Response {
+    let fields: Map<str, str> = Map.new()
+    fields.insert(field.clone(), why.clone())
+    .Json { status: 422, body: std.json.encode(Failed { error: "validation_failed", message: "Some fields are invalid.", fields }) }
+}
+
+/// The answer to a request of a program that is refused. `reference` names it in the log when the server failed.
+pub fn refused(r: srv.live.Request, why: model.Refusal, reference: str) -> srv.live.Response {
+    let hook = is_hook(r)
+    match why {
+        .SignedOut => no(401, "unauthenticated", "Sign in required.")
+        .Missing => no(404, "not_found", if hook { "There is no such webhook. Its address may have been replaced." } else { "Not found." })
+        .Blocked(_) => no(403, "server_blocked", "This server has been blocked by the operator.")
+        .TooOften { wait_ms } => {
+            let s = std.num.max(1u64, (wait_ms + 999) / 1000)
+            .Json { status: 429, body: std.json.encode(Failed { error: "rate_limited", message: "Too many requests. Try again in a moment.", retry_after: .Some(s) }), wait_ms }
+        }
+        .Denied(.TooManyMentions { most }) => {
+            let text = "A message in this server can mention up to $most people and roles."
+            if hook { no(400, "bad_request", text) } else { no(422, "too_many_mentions", text) }
+        }
+        .Denied(.TimedOut { until_ms }) => .Json { status: 403, body: std.json.encode(Failed { error: "timed_out", message: "You have a timeout in this server.", until: .Some(time_of(until_ms)) }) }
+        .Denied(.PostClosed) => no(409, "post_closed", "This post is closed and takes no replies.")
+        .Denied(.TooMany) => if r.path.contains("/pins/") { no(409, "pins_full", "This channel already has ${model.PINS_MOST} pinned messages. Unpin one first.") } else { wrong("emoji", "limit") }
+        .Denied(.Lacks(flag)) => no(403, "forbidden", "You need the ${word(flag)} permission.")
+        .Denied(.WrongRoom) => no(403, "forbidden", "Messages go into the posts of a forum, not into the forum itself.")
+        .Denied(.NotYours) => no(403, "forbidden", "You can only change your own messages.")
+        .Denied(.NotListed) => no(403, "forbidden", "Only some roles can write in this channel.")
+        .Denied(_) => no(403, "forbidden", "This is not possible here.")
+        .Bad { .. } if r.path == SOCKET => no(400, "bad_request", "This address takes WebSocket connections with a bot token and without a cookie.")
+        .Bad { field: .Emoji, .. } => wrong("emoji", "invalid")
+        .Bad { field: .Key, .. } => wrong("nonce", "invalid")
+        .Bad { why: .Empty, .. } => wrong("content", "required")
+        // Before the body is read, only its length is known.
+        .Bad { why: .Long, .. } => if r.body.is_empty() { no(413, "too_large", "The body is over $POST_MOST bytes.") } else { wrong("content", "too_long") }
+        .Bad { .. } => wrong("content", "invalid")
+        .Broken => .Json { status: 500, body: std.json.encode(Failed { error: "internal", message: "Something went wrong on our side.", request_id: .Some(reference.clone()) }) }
+        _ => no(403, "forbidden", "Bots cannot use this route.")
+    }
+}

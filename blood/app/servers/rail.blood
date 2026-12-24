@@ -161,7 +161,6 @@ fn spot_label(c: app.base.Core, of: model.Rail.Spot) -> str {
 }
 
 pub fn draw_rail(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
-    b.enter(view.Node { kind: .Nav, look: "rail", label: c.t(lang.servers.SERVERS) })
     b.el(.Col, "rail-list") { mut b =>
         let shut = closed(c)
         for i in c.rail.items {
@@ -169,14 +168,15 @@ pub fn draw_rail(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
                 .Server(id) => { if c.server_at(id) is .Some(x) { draw_tile(c, x, mut b) } }
                 .Folder(f) => {
                     let open = !shut.contains(f.id)
+                    b.enter(view.Node { kind: .Col, look: if open { "rail-group" } else { "rail-shut" }, key: view.mix(f.id.to_u64(), 3) | 1 })
                     draw_folder(c, f, open, mut b)
                     if open { for id in f.servers { if c.server_at(id) is .Some(x) { draw_tile(c, x, mut b) } } }
+                    b.leave()
                 }
             }
         }
     }
     draw_rail_end(c, mut b)
-    b.leave()
 }
 
 /// What drags, takes drops and moves by the keyboard.

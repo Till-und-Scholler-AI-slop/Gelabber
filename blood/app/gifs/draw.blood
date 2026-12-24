@@ -1,0 +1,94 @@
+namespace app.gifs
+
+/// How wide a GIF stands in the picker. On a phone two of them share the width of the screen.
+fn column(c: app.base.Core) -> i64 { if c.shape is .Phone { std.num.clamp((c.width - 32) / 2, 120, 340) } else { 190 } }
+/// Favourites before "all": two rows, so that the topics stay in reach.
+const FIRST: u64 = 6
+
+/// The button in the composer. Nothing where the instance has no search.
+pub fn draw_button(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
+    if !c.gifs { return }
+    let on = b.on(.Press, Msg.Open)
+    kit.button_on(mut b, kit.Button { label: c.t(lang.gifs.OPEN), tone: .Bare, icon: "gif", words: false, keys: c.key_name(key(c)), flags: if s.open { view.EXPANDED } else { 0 } }, [on])
+}
+
+fn key(c: app.base.Core) -> app.base.Key { app.base.Key { alt: true, ..c.combo("g", false) } }
+
+pub fn shortcuts(c: app.base.Core) -> Vec<app.base.Short<Msg>> {
+    if !c.gifs || c.room is .None { return [] }
+    [app.base.Short<Msg> { key: key(c), what: c.t(lang.gifs.OPEN), msg: Msg.Open }]
+}
+
+/// The picker while it is open.
+pub fn draw_layers(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
+    if !s.open { return }
+    let shut = b.on(.Dismiss, Msg.Close)
+    b.enter(view.Node { kind: .Popover, look: if c.shape is .Phone { "gifs-phone" } else { "gifs" }, key: 0x61F5, label: c.t(lang.gifs.OPEN), on: [shut] })
+    kit.search(mut b, kit.Search { label: c.t(lang.gifs.SEARCH), value: s.text.clone(), flags: view.AUTOFOCUS }, Msg.Type { text: "" })
+    if s.picking.is_some() { b.words(.Status, "gifs-line", c.t(lang.messages.SENDING)) } else if s.wrong is .Some(r) && (r is .Gif(.KeptTooMany) || !s.gifs.is_empty()) { b.words(.Alert, "gifs-wrong", lang.refusal(c.language, r)) }
+    b.el(.Col, "gifs-body") { mut b => body(s, c, mut b) }
+    b.words(.Para, "gifs-credit", c.t(lang.gifs.CREDIT))
+    b.leave()
+}
+
+fn body(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
+    if s.asked.is_empty() {
+        if !s.kept.is_empty() {
+            b.words(.Heading, "gifs-head", c.t(lang.gifs.KEPT))
+            let shown = if s.all { s.kept.clone() } else { s.kept.slice(0, std.num.min(FIRST, s.kept.len())) }
+            grid(s, c, shown, mut b)
+            if s.kept.len() > FIRST { kit.button(mut b, kit.Button { label: if s.all { c.t(lang.gifs.FEWER) } else { lang.gifs.all(c.language, s.kept.len()) }, small: true }, Msg.All) }
+        }
+        b.words(.Heading, "gifs-head", c.t(lang.gifs.TOPIC))
+        b.el(.Row, "gifs-topics") { mut b => for t in lang.gifs.TOPICS { kit.button(mut b, kit.Button { label: c.t(t), small: true }, Msg.Topic { text: c.t(t) }) } }
+        b.words(.Heading, "gifs-head", c.t(lang.gifs.TRENDING))
+    }
+    if s.gifs.is_empty() {
+        if s.wrong is .Some(r) {
+            kit.message(mut b, "warning", lang.refusal(c.language, r), "")
+            kit.button(mut b, kit.Button { label: c.t(lang.TRY_AGAIN) }, Msg.Retry)
+        } else if s.loading { kit.skeleton(mut b, 4, false) } else { kit.message(mut b, "search", c.t(lang.gifs.NONE), c.t(lang.gifs.NONE_TEXT)) }
+        return
+    }
+    grid(s, c, s.gifs, mut b)
+    if s.more { kit.button(mut b, kit.Button { label: c.t(lang.gifs.MORE), wide: true, flags: if s.loading { view.BUSY } else { 0 } }, Msg.More) }
+}
+
+/// Two columns, each GIF in the shorter one.
+fn grid(s: State, c: app.base.Core, all: Vec<model.Gif>, mut b: view.Build<Msg>) {
+    let high: [i64; 2] = [0, 0]
+    let place: Vec<u64> = []
+    for g in all {
+        let at: u64 = if high[0] <= high[1] { 0 } else { 1 }
+        high[at] += height(c, g) + 8
+        place.push(at)
+    }
+    b.el(.Row, "gifs-grid") { mut b =>
+        for col in 0u64..2 { b.el(.Col, "gifs-column") { mut b => for i in 0..all.len() { if place[i] == col { tile(s, c, all[i], mut b) } } } }
+    }
+}
+
+fn height(c: app.base.Core, g: model.Gif) -> i64 { std.num.clamp(column(c) * std.num.max(g.height, 1) / std.num.max(g.width, 1), 40, 400) }
+
+fn tile(s: State, c: app.base.Core, g: model.Gif, mut b: view.Build<Msg>) {
+    let (w, h) = (column(c).to_u32(), height(c, g).to_u32())
+    let title = if g.title.is_empty() { "GIF" } else { g.title.clone() }
+    b.enter(view.Node { kind: .Col, look: "gifs-seat", key: view.key_of(g.slug), w, h })
+    let on = b.on(.Press, Msg.Pick { slug: g.slug.clone() })
+    b.enter(view.Node { kind: .Button, look: "gifs-tile", w, h, label: title.clone(), on: [on] })
+    b.leaf(view.Node { kind: .Image, look: "gifs-image", href: if c.kept(app.base.STILL) == .Some("yes") && !g.still.is_empty() { g.still.clone() } else { g.path.clone() }, w, h, flags: view.QUIET })
+    b.leave()
+    draw_star(s, c, g.slug, title, mut b)
+    b.leave()
+}
+
+/// The star in a corner of a GIF, in the picker as in a message.
+pub fn draw_star(s: State, c: app.base.Core, slug: str, title: str, mut b: view.Build<Msg>) {
+    let kept = is_kept(s, slug)
+    let full = !kept && s.kept.len().to_i64() >= model.GIFS_KEPT_MOST
+    b.el(.Row, "gifs-star") { mut b =>
+        b.el(.Row, "gifs-ground") { mut b =>
+            kit.button(mut b, kit.Button { label: lang.gifs.star(c.language, title, kept), icon: if kept { "star-full" } else { "star" }, words: false, small: true, flags: if full { view.DISABLED } else { 0 }, why: if full { c.t(lang.gifs.FULL) } else { "" } }, Msg.Star { slug: slug.clone(), keep: !kept })
+        }
+    }
+}

@@ -18,6 +18,7 @@ layer Files: System {
     fn show(path: str) -> bool { true }
     fn reveal(path: str) {}
     fn forget_files() {}
+    fn drop(path: str) {}
     fn open_logs() {}
     fn log(line: str) {}
     fn start_with(on: bool) -> app.base.AutoStart { if on { .On } else { .Off } }
@@ -269,8 +270,8 @@ test "a notice goes to the system, and pressing it brings the window back at the
         let a = Around { desk: a_desk() }
         let c = start(wants([]))
         go(mut a, mut c)
-        host.system.Outside.show(app.base.Banner { tag: "room.4", title: "Mira", text: "Hallo", path: "/d/4?m=7" })
-        host.system.Outside.show(app.base.Banner { tag: "room.4", title: "Mira", text: "Noch da?", path: "/d/4?m=8" })
+        host.system.Outside.show(app.base.Banner { tag: "room.4", title: "Mira", text: "Hallo", path: "/d/4?m=7" }, .None)
+        host.system.Outside.show(app.base.Banner { tag: "room.4", title: "Mira", text: "Noch da?", path: "/d/4?m=8" }, .None)
         assert host.system.Stage.seen().notices.len() == 1 && host.system.Stage.seen().notices[0].text == "Noch da?"
         host.system.Stage.feed(.Notices { may: .Ask })
         go(mut a, mut c)

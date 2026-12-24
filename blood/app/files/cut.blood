@@ -1,0 +1,295 @@
+/// Turning and cutting a picture that waits in the composer. The server does it, always from the picture as it was
+/// uploaded, so nothing gets worse from trying.
+namespace app.files
+
+const CUT_EDGE: i32 = 20
+/// Points of the screen that one press of an arrow key moves an edge, and with Shift.
+const CUT_STEP: f64 = 4.0
+const CUT_LEAP: f64 = 40.0
+
+/// In points of the picture as it is turned now.
+@derive(Copy, Eq, Show)
+pub struct CutBox { x: f64, y: f64, w: f64, h: f64 }
+
+/// What the pointer holds, with the box as it was then. `name` is of an edge, a corner, or `box`.
+@derive(Eq, Show)
+struct CutHold { name: str, x: i32, y: i32, was: CutBox }
+
+@derive(Copy, Eq, Show)
+enum CutWait { No, Turn, Done }
+
+pub struct Cutting {
+    /// The waiting file by the name it was picked under.
+    file: str
+    whole: model.File
+    /// `whole`, turned.
+    shown: model.File
+    turns: u8
+    box: CutBox
+    square: bool = false
+    /// Of the place for the picture on the screen, once it is known.
+    w: i32 = 0
+    h: i32 = 0
+    hold: Option<CutHold> = .None
+    wait: CutWait = .No
+    wrong: Option<model.Refusal> = .None
+}
+
+@derive(Eq, Show)
+pub enum CutMsg {
+    Open { file: str }
+    Pen { text: str }
+    Key { name: str, key: str }
+    Turn
+    Square
+    Reset
+    Take
+    Close
+}
+
+fn all_of(f: model.File) -> CutBox { CutBox { x: 0.0, y: 0.0, w: f.width.to_f64(), h: f.height.to_f64() } }
+
+/// The smallest width and height of a box.
+fn Cutting.least(k: Cutting) -> (f64, f64) {
+    let (w, h) = (k.shown.width.to_f64() / model.CUT_MOST.to_f64(), k.shown.height.to_f64() / model.CUT_MOST.to_f64())
+    if k.square { w = std.num.min<f64>(w, h) }
+    (std.num.max<f64>(w, 1.0), std.num.max<f64>(if k.square { w } else { h }, 1.0))
+}
+
+/// How large a point of the picture is on the screen, and where the picture begins.
+fn Cutting.place(k: Cutting) -> (f64, f64, f64) {
+    let room = (std.num.max<i32>(k.w - 2 * CUT_EDGE, 1).to_f64(), std.num.max<i32>(k.h - 2 * CUT_EDGE, 1).to_f64())
+    let zoom = std.num.min<f64>(room.0 / k.shown.width.to_f64(), room.1 / k.shown.height.to_f64())
+    // A small picture is worked on larger than it is, but not without end.
+    zoom = std.num.min<f64>(zoom, 4.0)
+    ((k.w.to_f64() - k.shown.width.to_f64() * zoom) / 2.0, (k.h.to_f64() - k.shown.height.to_f64() * zoom) / 2.0, zoom)
+}
+
+fn within(x: f64, least: f64, most: f64) -> f64 { std.num.max<f64>(least, std.num.min<f64>(x, most)) }
+
+/// The box after what `name` names moved by so many points of the picture.
+fn Cutting.moved(k: Cutting, was: CutBox, name: str, dx: f64, dy: f64) -> CutBox {
+    let (full_w, full_h) = (k.shown.width.to_f64(), k.shown.height.to_f64())
+    if name == "box" { return CutBox { x: within(was.x + dx, 0.0, full_w - was.w), y: within(was.y + dy, 0.0, full_h - was.h), ..was } }
+    let (least_w, least_h) = k.least()
+    let (left, right, top, low) = (name.contains("w"), name.contains("e"), name.contains("n"), name.contains("s"))
+    let (end_x, end_y) = (was.x + was.w, was.y + was.h)
+    if k.square {
+        // Its corners stay a square together: the one across holds still, and the hand is followed where it went further.
+        let wants = std.num.max<f64>(was.w + (if left { -dx } else { dx }), was.h + (if top { -dy } else { dy }))
+        let most = std.num.min<f64>(if left { end_x } else { full_w - was.x }, if top { end_y } else { full_h - was.y })
+        let side = within(wants, least_w, most)
+        return CutBox { x: if left { end_x - side } else { was.x }, y: if top { end_y - side } else { was.y }, w: side, h: side }
+    }
+    let now = was
+    if left {
+        now.x = within(was.x + dx, 0.0, end_x - least_w)
+        now.w = end_x - now.x
+    }
+    if right { now.w = within(was.w + dx, least_w, full_w - was.x) }
+    if top {
+        now.y = within(was.y + dy, 0.0, end_y - least_h)
+        now.h = end_y - now.y
+    }
+    if low { now.h = within(was.h + dy, least_h, full_h - was.y) }
+    now
+}
+
+/// The same place of the picture after one more quarter to the right. `h` is the height it had.
+fn CutBox.turned(b: CutBox, h: f64) -> CutBox { CutBox { x: h - (b.y + b.h), y: b.x, w: b.h, h: b.w } }
+
+/// The largest square around the middle of the box that lies within it.
+fn CutBox.squared(b: CutBox) -> CutBox {
+    let side = std.num.min<f64>(b.w, b.h)
+    CutBox { x: b.x + (b.w - side) / 2.0, y: b.y + (b.h - side) / 2.0, w: side, h: side }
+}
+
+/// The box around the same middle, so many times as large.
+fn Cutting.grown(k: Cutting, by: f64) -> CutBox {
+    let (least_w, least_h) = k.least()
+    let (full_w, full_h) = (k.shown.width.to_f64(), k.shown.height.to_f64())
+    let few = std.num.max<f64>(least_w / k.box.w, least_h / k.box.h)
+    let many = std.num.min<f64>(full_w / k.box.w, full_h / k.box.h)
+    let part = within(by, few, std.num.max<f64>(few, many))
+    let (w, h) = (k.box.w * part, k.box.h * part)
+    CutBox { x: within(k.box.x + (k.box.w - w) / 2.0, 0.0, full_w - w), y: within(k.box.y + (k.box.h - h) / 2.0, 0.0, full_h - h), w, h }
+}
+
+fn near(f: f64) -> i64 { std.f64.round(f).to_i64() }
+
+fn Cutting.cut(k: Cutting) -> model.File.Cut {
+    let (x, y) = (near(k.box.x), near(k.box.y))
+    // The far edges are rounded and not the size, so that the box never leaves the picture.
+    let (w, h) = (near(k.box.x + k.box.w) - x, near(k.box.y + k.box.h) - y)
+    if k.square { h = std.num.min<i64>(w, h) }
+    if k.square { w = h }
+    model.File.Cut { turns: k.turns, x, y, w: std.num.max<i64>(w, 1), h: std.num.max<i64>(h, 1) }
+}
+
+fn cut(mut s: State, move m: CutMsg, mut c: app.base.Core) {
+    if m is .Open { file } {
+        let .Some(a) = one(s, file) else { return }
+        let .Some(f) = a.made else { return }
+        let whole = a.whole ?? f.clone()
+        s.cut = .Some(Cutting { file: file.clone(), whole: whole.clone(), shown: whole.clone(), turns: 0, box: all_of(whole) })
+        return
+    }
+    let .Some(k) = move std.mem.take(mut s.cut) else { return }
+    if m is .Close { return }
+    if !(k.wait is .No) && !(m is .Pen { .. }) {
+        s.cut = .Some(k)
+        return
+    }
+    match move m {
+        .Pen { text } => { if view.Pen.of(text) is .Some(p) { cut_pen(mut k, p) } }
+        .Key { name, key } => {
+            let (_, _, zoom) = k.place()
+            let by = (if key.starts_with("Shift+") { CUT_LEAP } else { CUT_STEP }) / zoom
+            let (dx, dy): (f64, f64) = match key.replace("Shift+", "") { "ArrowLeft" => (-by, 0.0), "ArrowRight" => (by, 0.0), "ArrowUp" => (0.0, -by), "ArrowDown" => (0.0, by), _ => (0.0, 0.0) }
+            k.box = k.moved(k.box, name, dx, dy)
+        }
+        .Turn => {
+            k.wrong = .None
+            k.wait = .Turn
+            c.ask(.File(.Cut { id: k.whole.id, how: model.File.Cut.whole(k.whole, (k.turns + 1) % 4) }))
+        }
+        .Square => {
+            k.square = !k.square
+            if k.square { k.box = k.box.squared() }
+        }
+        .Reset => k = Cutting { shown: k.whole.clone(), turns: 0, box: all_of(k.whole), square: false, wrong: .None, hold: .None, ..k }
+        .Take => {
+            let how = k.cut()
+            // Nothing to cut: the turned picture is here already.
+            if how == model.File.Cut.whole(k.whole, k.turns) {
+                keep_cut(mut s, k.file, k.shown, if k.turns == 0 { .None } else { .Some(k.whole.clone()) })
+                c.fx.push(.Write)
+                return
+            }
+            k.wrong = .None
+            k.wait = .Done
+            c.ask(.File(.Cut { id: k.whole.id, how }))
+        }
+        _ => {}
+    }
+    s.cut = .Some(k)
+}
+
+fn cut_pen(mut k: Cutting, p: view.Pen) {
+    match p {
+        .Size { w, h } => {
+            k.w = w
+            k.h = h
+        }
+        .Down { x, y, name, .. } => { if k.wait is .No && !name.is_empty() { k.hold = .Some(CutHold { name: name.clone(), x, y, was: k.box }) } }
+        .Move { points, .. } => {
+            let .Some(h) = k.hold.clone() else { return }
+            let (_, _, zoom) = k.place()
+            let (x, y) = (points[points.len() - 2], points[points.len() - 1])
+            k.box = k.moved(h.was, h.name, (x - h.x).to_f64() / zoom, (y - h.y).to_f64() / zoom)
+        }
+        .Up => k.hold = .None
+        .Stop => {
+            if k.hold.clone() is .Some(h) { k.box = h.was }
+            k.hold = .None
+        }
+        .Zoom { permille, .. } => { if k.wait is .No && k.hold is .None { k.box = k.grown(1000.0 / std.num.max<i32>(permille, 1).to_f64()) } }
+        _ => {}
+    }
+}
+
+/// Puts the cut picture in the place of the one that waits. What was said about it stays.
+fn keep_cut(mut s: State, file: str, f: model.File, whole: Option<model.File>) {
+    let .Some(a) = one(s, file) else { return }
+    put(mut s, Attached { name: model.File.named_as(a.name, f.mime), made: .Some(f.clone()), from: app.base.Picked { size: f.size, name: f.name.clone(), mime: f.mime.clone(), ..a.from.clone() }, whole: whole.clone(), ..a })
+}
+
+fn cut_done(mut s: State, how: model.File.Cut, f: model.File, mut c: app.base.Core) {
+    let .Some(k) = move std.mem.take(mut s.cut) else { return }
+    match k.wait {
+        .Turn => {
+            // The answer to a dialog that was closed meanwhile means nothing to the one that is open now.
+            if how.turns == (k.turns + 1) % 4 {
+                let h = k.shown.height.to_f64()
+                k = Cutting { box: k.box.turned(h), shown: f.clone(), turns: how.turns, wait: .No, hold: .None, ..k }
+            }
+        }
+        .Done => if how == k.cut() {
+            keep_cut(mut s, k.file, f, .Some(k.whole.clone()))
+            c.fx.push(.Write)
+            return
+        }
+        .No => {}
+    }
+    s.cut = .Some(k)
+}
+
+fn cut_failed(mut s: State, why: model.Refusal) {
+    if move std.mem.take(mut s.cut) is .Some(k) { s.cut = .Some(Cutting { wait: .No, wrong: .Some(why.clone()), ..k }) }
+}
+
+// ---- drawing --------------------------------------------------------------------------------
+
+/// The grips by their names, with the place in the box in halves of its size.
+const GRIPS: [(str, i32, i32, lang.Text); 8] = [
+    ("nw", 0, 0, lang.files.GRIP_NW), ("n", 1, 0, lang.files.GRIP_N), ("ne", 2, 0, lang.files.GRIP_NE), ("e", 2, 1, lang.files.GRIP_E)
+    ("se", 2, 2, lang.files.GRIP_SE), ("s", 1, 2, lang.files.GRIP_S), ("sw", 0, 2, lang.files.GRIP_SW), ("w", 0, 1, lang.files.GRIP_W)
+]
+/// A grip is small to see and large to hit.
+const GRIP: i32 = 32
+
+fn draw_cut(c: app.base.Core, k: Cutting, mut b: view.Build<Msg>) {
+    let phone = c.shape is .Phone
+    let away = b.on(.Dismiss, Msg.Cut(.Close))
+    b.enter(view.Node { kind: .Dialog, look: if phone { "cut-sheet" } else { "cut-dialog" }, key: 8, label: c.t(lang.files.CUT), on: [away] })
+    b.words(.Heading, "dialog-title", c.t(lang.files.CUT))
+    cut_stage(c, k, mut b)
+    let busy = !(k.wait is .No)
+    let off = if busy { view.DISABLED } else { 0 }
+    let how = k.cut()
+    b.el(.Row, "cut-tools") { mut b =>
+        kit.button(mut b, kit.Button { label: c.t(lang.files.TURN), icon: "turn", tone: .Bare, flags: if k.wait is .Turn { view.BUSY } else { off } }, Msg.Cut(.Turn))
+        kit.button(mut b, kit.Button { label: c.t(lang.files.SQUARE), icon: "rectangle", tone: .Bare, flags: off | (if k.square { view.SELECTED } else { 0 }) }, Msg.Cut(.Square))
+        kit.button(mut b, kit.Button { label: c.t(lang.files.RESET), icon: "undo", tone: .Bare, flags: if how == model.File.Cut.whole(k.whole, 0) { view.DISABLED } else { off } }, Msg.Cut(.Reset))
+        b.words(.Status, "cut-size", "${how.w} × ${how.h}")
+    }
+    if k.wrong is .Some(r) { b.words(.Alert, "field-error", lang.refusal(c.language, r)) }
+    kit.dialog_end(mut b, phone, c.t(lang.CANCEL), Msg.Cut(.Close), kit.Button { label: c.t(lang.files.TAKE_CUT), tone: .Main, flags: if k.wait is .Done { view.BUSY } else { off } }, Msg.Cut(.Take))
+    b.leave()
+}
+
+fn cut_stage(c: app.base.Core, k: Cutting, mut b: view.Build<Msg>) {
+    let on = b.on(.Pen, Msg.Cut(.Pen { text: "" }))
+    b.enter(view.Node { kind: .Canvas, look: if c.shape is .Phone { "cut-stage-phone" } else { "cut-stage" }, key: 1, label: c.t(lang.files.CUT_STAGE), on: [on] })
+    if k.w > 0 {
+        let (left, top, zoom) = k.place()
+        let (full_w, full_h) = (k.shown.width.to_f64(), k.shown.height.to_f64())
+        let (x0, y0, x1, y1) = (spot(left + zoom * 0.0), spot(top + zoom * 0.0), spot(left + zoom * full_w), spot(top + zoom * full_h))
+        let (bx0, by0, bx1, by1) = (spot(left + zoom * k.box.x), spot(top + zoom * k.box.y), spot(left + zoom * (k.box.x + k.box.w)), spot(top + zoom * (k.box.y + k.box.h)))
+        b.leaf(view.Node { kind: .Image, look: "cut-picture", key: view.mix(key_of(k.shown), 3) | 1, href: address(k.shown, 1), w: (x1 - x0).to_u32(), h: (y1 - y0).to_u32(), flags: view.QUIET, more: [.Spot { x: x0, y: y0, name: "" }] })
+        // What is cut away lies in the dark.
+        shade(11, x0, y0, x1, by0, mut b)
+        shade(12, x0, by1, x1, y1, mut b)
+        shade(13, x0, by0, bx0, by1, mut b)
+        shade(14, bx1, by0, x1, by1, mut b)
+        let move_on = b.on(.Key, Msg.Cut(.Key { name: "box", key: "" }))
+        b.leaf(view.Node { kind: .Button, look: "cut-box", key: 15, label: c.t(lang.files.CUT_BOX), w: std.num.max<i32>(bx1 - bx0, 1).to_u32(), h: std.num.max<i32>(by1 - by0, 1).to_u32(), more: [.Spot { x: bx0, y: by0, name: "box" }], on: [move_on] })
+        for i in 0..GRIPS.len() {
+            let (name, gx, gy, said) = GRIPS[i].clone()
+            if k.square && name.len() == 1 { continue }
+            let on = b.on(.Key, Msg.Cut(.Key { name: name.clone(), key: "" }))
+            let (x, y) = (bx0 + (bx1 - bx0) * gx / 2 - GRIP / 2, by0 + (by1 - by0) * gy / 2 - GRIP / 2)
+            b.enter(view.Node { kind: .Button, look: "cut-grip-$name", key: 20 + i, label: c.t(said), w: GRIP.to_u32(), h: GRIP.to_u32(), more: [.Spot { x, y, name: name.clone() }], on: [on] })
+            b.leaf(view.Node { kind: .Col, look: "cut-dot", flags: view.QUIET })
+            b.leave()
+        }
+    }
+    b.leave()
+}
+
+fn spot(f: f64) -> i32 { std.f64.round(f).to_i32() }
+
+fn shade(key: u64, x0: i32, y0: i32, x1: i32, y1: i32, mut b: view.Build<Msg>) {
+    if x1 <= x0 || y1 <= y0 { return }
+    b.leaf(view.Node { kind: .Col, look: "cut-shade", key, w: (x1 - x0).to_u32(), h: (y1 - y0).to_u32(), flags: view.QUIET, more: [.Spot { x: x0, y: y0, name: "" }] })
+}

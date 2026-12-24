@@ -129,7 +129,9 @@ pub fn next(mut w: srv.live.World) -> bool needs { sql.Db, std.sys.Clock } fails
         .Reacted { to, room, message, emoji, by, others } => reacted(mut w, to, room, message, emoji, by, others)?
         .Official { to, text, id } => official(mut w, to, text, id.n)?
         .Planned { to, plan, news } => planned(mut w, to, plan, news)?
-        .Wanted { server, by } => wanted(mut w, server, by)?
+        .CallBegan { room, by } => in_voice(mut w, room, by, false)?
+        .WentLive { room, by } => in_voice(mut w, room, by, true)?
+        .Told { audience, event } => told(mut w, audience, event)?
     }
     true
 }
@@ -143,7 +145,9 @@ priv fn said(mut w: srv.live.World, m: model.Message) needs { sql.Db, std.sys.Cl
     let quiet = everyone && (crowded || w.is_limited("push-everyone", "${(room.server ?? model.Id<model.Server> { n: 0 }).n}", EVERYONE))
     let ordinary: Option<bool> = .None
     for user in w.pushes.users.items_view().to_vec() {
-        if user == m.author || !srv.live.reads(w, user, m.room, m.made_ms) { continue }
+        // Of a request only its beginning is told, without a word of what a stranger wrote.
+        if w.knock(m.room) is .Some(k) && k.asker != user { continue }
+        if user == m.author || w.is_busy(user) || w.blocks(user, m.author) || !srv.live.reads(w, user, m.room, m.made_ms) { continue }
         let windows = w.windows(user)
         if windows.any({ x => x.front && x.room == .Some(m.room) }) { continue }
         let rule = srv.notify.rule_of(user, room)?
@@ -167,21 +171,26 @@ priv fn said(mut w: srv.live.World, m: model.Message) needs { sql.Db, std.sys.Cl
 
 priv fn message_push(w: srv.live.World, t: Target, m: model.Message, room: model.Room, called: bool, hides: bool) -> model.Notify.Push {
     let l = model.Language.read(t.language)
-    let name = name_in(w, m.author, room.server)
+    let name = writer(w, m, room.server, l)
     let place = place_of(w, room)
     let title = if hides { lang.notify.new_from(l, name) } else if place.is_empty() { name.clone() } else { "${if called { lang.notify.mentioned(l, name) } else { name.clone() }} · $place" }
-    let text = plain(w, m.text, room.server, t.user, l)
-    if text.is_empty() {
-        let names: Vec<str> = []
-        for f in m.files { names.push(f.name.clone()) }
-        text = std.text.join(names, ", ")
-    }
     .Show {
-        tag: tag_of(m.room), title, body: if hides { "" } else { short(text) }, path: "${path_of(room)}?m=${m.id.n}"
-        picture: if w.people.get_view(m.author) is .Some(p) && p.picture is .Some(f) && !hides { "/api/files/${f.n}" } else { "" }
+        tag: tag_of(m.room), title, body: if hides { "" } else { short(line_of(w, m, room.server, t.user, l)) }, language: l, path: "${path_of(room)}?m=${m.id.n}"
+        picture: if hides { "" } else { picture_of(w, m.author) }
         message: m.id.n, room: m.room.n, many: lang.notify.MANY.to(l), read: lang.notify.MARK_READ.to(l)
     }
 }
+
+/// The text of a message, or the names of its files.
+priv fn line_of(w: srv.live.World, m: model.Message, server: Option<model.Id<model.Server>>, to: model.Id<model.User>, l: model.Language) -> str {
+    let text = plain(w, m.text, server, to, l)
+    if !text.is_empty() { return text }
+    let names: Vec<str> = []
+    for f in m.files { names.push(f.name.clone()) }
+    std.text.join(names, ", ")
+}
+
+priv fn picture_of(w: srv.live.World, user: model.Id<model.User>) -> str { if w.people.get_view(user) is .Some(p) && p.picture is .Some(f) { "/api/files/${f.n}" } else { "" } }
 
 priv fn short(text: str) -> str { if text.len() <= TEXT_MOST { text.clone() } else { "${text[0..text.floor_char_boundary(TEXT_MOST - 3)]}…" } }
 
@@ -191,6 +200,13 @@ priv fn path_of(room: model.Room) -> str { match room.server { .Some(s) => "/s/$
 priv fn place_of(w: srv.live.World, room: model.Room) -> str {
     if room.server is .Some(s) { return "#${room.name} · ${if w.servers.get_view(s) is .Some(c) { c.server.name.clone() } else { "" }}" }
     room.name.clone()
+}
+
+/// Behind "Bot" stands a program and not a person.
+priv fn writer(w: srv.live.World, m: model.Message, server: Option<model.Id<model.Server>>, l: model.Language) -> str {
+    if m.hook is .Some(own) && !own.is_empty() { return own.clone() }
+    let name = name_in(w, m.author, server)
+    if m.hook.is_none() && w.people.get_view(m.author) is .Some(p) && p.bot { "${lang.bots.BOT.to(l)} $name" } else { name }
 }
 
 priv fn name_in(w: srv.live.World, user: model.Id<model.User>, server: Option<model.Id<model.Server>>) -> str {
@@ -205,8 +221,8 @@ impl mark.Names for Known {
     fn person(n: Self, id: model.Id<model.User>) -> str { "@${n.names.lookup(id.n) ?? n.somebody.clone()}" }
     fn role(n: Self, id: model.Id<model.Role>) -> str { "@${n.names.lookup(id.n) ?? "?"}" }
     fn room(n: Self, id: model.Id<model.Room>) -> str { "#${n.names.lookup(id.n) ?? "?"}" }
-    // The server does not know what time it is where the reader is.
-    fn time(_n: Self, _at_s: i64, _style: mark.TimeStyle) -> str { "…" }
+    // A distance to now would be wrong as soon as the notice has stood there for a while.
+    fn time(_n: Self, at_s: i64, style: mark.TimeStyle) -> str { model.push_time(at_s, style is .Clock) }
     fn emoji(_n: Self, _id: i64, name: str) -> str { ":$name:" }
 }
 
@@ -255,7 +271,7 @@ priv fn read(mut w: srv.live.World, user: model.Id<model.User>, room: model.Id<m
 
 priv fn reacted(mut w: srv.live.World, to: model.Id<model.User>, id: model.Id<model.Room>, message: model.Id<model.Message>, emoji: str, by: model.User, others: i64) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
     let .Some(room) = w.rooms.get_cloned(id) else { return }
-    if w.windows(to).any({ x => x.front }) || !w.has_push_room(.Other) { return }
+    if w.is_busy(to) || w.blocks(to, by.id) || w.windows(to).any({ x => x.front }) || !w.has_push_room(.Other) { return }
     let hides = srv.notify.prefs(to)?.hide
     let kind: model.Notify.Kind = if room.server is .None { .Direct } else { .Server }
     let name = name_in(w, by.id, room.server)
@@ -270,12 +286,12 @@ priv fn reacted(mut w: srv.live.World, to: model.Id<model.User>, id: model.Id<mo
 
 /// A message of the operators comes as a direct one.
 priv fn official(mut w: srv.live.World, to: model.Id<model.User>, text: str, number: i64) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
-    if w.windows(to).any({ x => x.front }) || !w.has_push_room(.Direct) { return }
+    if w.is_busy(to) || w.windows(to).any({ x => x.front }) || !w.has_push_room(.Direct) { return }
     let hides = srv.notify.prefs(to)?.hide
     for t in targets(w, to)? {
         if !kinds_of(t.kinds).contains(.Direct) { continue }
         let l = model.Language.read(t.language)
-        put(mut w, t, .Show { tag: "official", title: lang.notify.OFFICIAL.to(l), body: if hides { "" } else { short(plain(w, text, .None, to, l)) }, path: "/d/operator" }, About { class: .Direct, number })
+        put(mut w, t, .Show { tag: "official", title: lang.notify.OFFICIAL.to(l), body: if hides { "" } else { short(plain(w, text, .None, to, l)) }, language: l, path: "/d/operator" }, About { class: .Direct, number })
     }
 }
 
@@ -301,7 +317,6 @@ pub fn went(mut w: srv.live.World, p: srv.live.Pushed, status: u16) needs { sql.
 pub fn tick(mut w: srv.live.World) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
     if w.pushes.users.is_empty() { return }
     let now = srv.live.now_ms()
-    wanted_later(mut w, now)?
     if now - w.pushes.checked_ms < LAST_CALL_EVERY_MS { return }
     w.pushes.checked_ms = now
     for r in sql"SELECT user, room, message, device FROM push_receipts WHERE made_ms < ${now - RECEIPTS_KEPT_MS} LIMIT 2000".query_as<Old>()? {
@@ -319,6 +334,7 @@ priv fn last_call(mut w: srv.live.World, now: i64) needs { sql.Db, std.sys.Clock
     let (from, to) = (now - w.idle_ms(), now - w.idle_ms() + ahead)
     let due = sql"SELECT d.id, d.user, d.endpoint, d.p256dh, d.auth, d.kinds, d.language, s.seen_ms, s.made_ms FROM sign_ins s JOIN push_devices d ON d.sign_in = s.id WHERE s.seen_ms > $from AND s.seen_ms <= $to AND s.ended_ms IS NULL AND d.warned_ms <= s.seen_ms LIMIT 200".query_as<Target>()?
     for t in due {
+        if w.is_busy(t.user) { continue }
         let l = model.Language.read(t.language)
         let left = t.seen_ms + w.idle_ms() - now
         // Opening the app does not help a sign-in that has a fixed end.

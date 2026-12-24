@@ -102,6 +102,8 @@ fn load_past(mut s: State, before: Option<model.Id<model.Join>>, mut c: app.base
 
 /// Another place is open. Loads what its page shows.
 fn enter(mut s: State, mut c: app.base.Core) {
+    // A server answers only people who are signed in. `Started` comes here again.
+    if !(c.session is .In) { return }
     match c.place.clone() {
         .Settings { of: .Server { server }, section } => {
             s.desk = Desk {}
@@ -178,7 +180,7 @@ fn draw_mine(c: app.base.Core, mut b: view.Build<Msg>) {
         b.el(.Col, "state") { mut b => kit.message(mut b, "inbox", c.t(lang.joining.NONE_MINE), c.t(lang.joining.NONE_MINE_TEXT)) }
         return
     }
-    b.enter(view.Node { kind: .List, look: "card-list", label: c.t(lang.joining.MINE) })
+    b.enter(view.Node { kind: .List, look: "server-cards", label: c.t(lang.joining.MINE) })
     for a in c.joins.asked {
         b.enter(view.Node { kind: .Item, look: "join-row", key: a.id.n.to_u64() })
         kit.avatar(mut b, a.name, a.server.n, 40)
@@ -244,7 +246,7 @@ fn draw_links(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
         b.words(.Para, "dialog-text", c.t(lang.joining.NO_INVITES))
         return
     }
-    b.enter(view.Node { kind: .List, look: "card-list", label: c.t(lang.joining.INVITES) })
+    b.enter(view.Node { kind: .List, look: "server-cards", label: c.t(lang.joining.INVITES) })
     for i in s.desk.invites {
         b.enter(view.Node { kind: .Item, look: "join-row", key: view.key_of(i.code) })
         kit.avatar(mut b, i.maker.name, i.maker.id.n, 32)
@@ -258,4 +260,25 @@ fn draw_links(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
     }
     b.leave()
     ask_button(mut b, kit.Button { label: c.t(lang.joining.REVOKE_ALL) }, 85, kit.Ask { title: "${c.t(lang.joining.REVOKE_ALL)}?", text: c.t(lang.joining.REVOKE_ALL_TEXT), yes: c.t(lang.joining.REVOKE_ALL) }, Msg.Ask(.RevokeAll))
+}
+
+/// Tells moderators of new requests, and whoever asked of the answer.
+fn hear_joins(e: model.Join.Event, mut c: app.base.Core) {
+    match e {
+        .Waiting { server, count, person } => {
+            let .Some(at) = c.server_at(server) else { return }
+            if !c.notice.server_rule(server, c.now_ms).announces(true) { return }
+            let title = lang.notify.asks_to_join(c.language, person, count)
+            c.tell(app.base.Tell {
+                kind: .Server, tag: "joins.${server.n}", title: title.clone(), place: at.name.clone(), hidden: title, path: app.base.Place.Settings { of: .Server { server }, section: "requests" }.path()
+                user: match person { .Some(p) => .Some(p.id), .None => .None }, made_ms: c.now_ms, direct: true
+            })
+        }
+        .Mine(a) => {
+            if a.state is .Open { return }
+            let (title, to) = if a.state is .Accepted { (c.t(lang.notify.JOIN_YES), app.base.Place.Overview(a.server)) } else { (c.t(lang.notify.JOIN_NO), app.base.Place.JoinRequests) }
+            c.tell(app.base.Tell { kind: .Request, tag: "joined.${a.server.n}", title: title.clone(), place: a.name.clone(), hidden: title, path: to.path(), made_ms: c.now_ms, direct: true })
+        }
+        .New(_) | .Settled { .. } | .Withdrawn(_) => {}
+    }
 }

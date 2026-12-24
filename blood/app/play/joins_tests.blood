@@ -70,12 +70,12 @@ test "SRV-159 SRV-160 whoever asked is told of the answer, and when to ask again
     assert p.says("Wartet auf Antwort")
     p.fake.settle_join(first, mira, .Declined)
     p.settle()
-    assert p.says("Sofa hat deine Anfrage abgelehnt.") && p.says("Du kannst ab 30. Dezember 2026")
+    assert p.says("Du kannst ab 30. Dezember 2026")
     assert !p.says("Mira") && !p.has("Zurückziehen")
     let next = p.fake.add_join(s.sofa, kim, "Hallo").id
     p.fake.settle_join(next, mira, .Accepted)
     p.settle()
-    assert p.says("Sofa hat dich aufgenommen.") && p.has("Sofa") && p.says("Keine Anfragen")
+    assert p.has("Deine Beitrittsanfrage wurde angenommen · Sofa") && p.has("Sofa") && p.says("Keine Anfragen")
 }
 
 test "SRV-158 SRV-163 a moderator sees who waits, decides, and finds it again among the decided" {
@@ -98,6 +98,31 @@ test "SRV-158 SRV-163 a moderator sees who waits, decides, and finds it again am
     let _ = p.fake.add_join(s.sofa, id, "")
     p.settle()
     assert p.says("@pia")
+}
+
+test "SRV-164 a moderator is told of new requests with the way to them, unless the server is muted" {
+    let s = sample()
+    s.queue()
+    let p = Play.start(move s.fake, begin_wide())
+    let elsewhere = "/s/${s.sofa.n}/c/${s.plans.n}"
+    let first = p.app.s.core.joins.open[0].person.clone()
+    p.fake.tell(.Join(.Waiting { server: s.sofa, count: 1, person: .Some(first.clone()) }))
+    p.settle()
+    p.press("Jule möchte beitreten · Sofa")
+    assert p.says("Mira hat mir vom Ausflug erzählt.") && !p.has("Jule möchte beitreten · Sofa")
+    // Where they stand on the screen nothing pops up.
+    p.fake.tell(.Join(.Waiting { server: s.sofa, count: 2, person: .None }))
+    p.settle()
+    assert !p.has("2 neue Beitrittsanfragen · Sofa")
+    p.tell(.Went { path: elsewhere })
+    p.fake.tell(.Join(.Waiting { server: s.sofa, count: 2, person: .None }))
+    p.settle()
+    assert p.has("2 neue Beitrittsanfragen · Sofa")
+    p.wait(10_000)
+    p.fake.set_choice(model.Notify.Choice { place: .Server(s.sofa), level: .Some(.Nothing) })
+    p.fake.tell(.Join(.Waiting { server: s.sofa, count: 1, person: .Some(first) }))
+    p.settle()
+    assert !p.has("Jule möchte beitreten · Sofa")
 }
 
 fn Play.sofa_has(p: Play, username: str) -> bool {
@@ -259,21 +284,24 @@ test "the tag of a server waits for the button and stands in the preview at once
     assert !p.says("Ungespeicherte Änderungen")
 }
 
-test "SRV-164 a moderator is told of a request at once, and of those that follow together after five minutes" {
+test "SRV-164 a request appears in the list by itself, and is told only when the server says so, later ones together" {
     let s = sample()
     let sofa = s.sofa
     let names = ["Kim", "Lou", "Max"]
     let people = [s.fake.add_person(n, std.text.lower(n)) for n in names]
     let p = Play.start(move s.fake, begin_wide())
     p.tell(.Front { front: true })
-    let _ = p.fake.add_join(sofa, people[0], "")
+    let first = p.fake.add_join(sofa, people[0], "")
+    p.fake.tell(.Join(.Waiting { server: sofa, count: 1, person: .Some(first.person.clone()) }))
     p.settle()
     assert p.says("Kim möchte beitreten")
     p.wait(60_000)
     for i in 1..3 { let _ = p.fake.add_join(sofa, people[i], "") }
     p.settle()
-    assert !p.says("Lou möchte beitreten") && !p.says("2 neue Beitrittsanfragen · Sofa")
+    assert !p.says("Lou möchte beitreten") && !p.says("2 neue Beitrittsanfragen") && p.app.s.core.joins.open.len() == 3
     p.wait(240_000)
+    p.fake.tell(.Join(.Waiting { server: sofa, count: 2, person: .None }))
+    p.settle()
     assert p.says("2 neue Beitrittsanfragen")
 }
 
@@ -284,7 +312,8 @@ test "SRV-164 nobody is told of requests on a server that they muted" {
     s.fake.notice.choices = [model.Notify.Choice { place: .Server(sofa), muted_ms: .Some(model.FOR_EVER) }]
     let p = Play.start(move s.fake, begin_wide())
     p.tell(.Front { front: true })
-    let _ = p.fake.add_join(sofa, kim, "")
+    let j = p.fake.add_join(sofa, kim, "")
+    p.fake.tell(.Join(.Waiting { server: sofa, count: 1, person: .Some(j.person.clone()) }))
     p.settle()
-    assert !p.says("Kim möchte beitreten")
+    assert !p.says("Kim möchte beitreten") && p.app.s.core.joins.open.len() == 1
 }

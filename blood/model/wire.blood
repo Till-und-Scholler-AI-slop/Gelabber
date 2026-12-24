@@ -43,6 +43,7 @@ pub enum FromServer {
 @derive(Eq, Show, std.Json)
 pub enum Command {
     Account(Account.Command)
+    Profile(Profile.Command)
     Server(Server.Command)
     Invite(Invite.Command)
     Join(Join.Command)
@@ -50,6 +51,10 @@ pub enum Command {
     Plan(Plan.Command)
     Find(Found.Command)
     Message(Message.Command)
+    People(People.Command)
+    Talk(Talk.Command)
+    Poll(Poll.Command)
+    Later(Later.Command)
     Call(Call.Command)
     Role(Role.Command)
     Member(Member.Command)
@@ -61,13 +66,18 @@ pub enum Command {
     Contact(Contact.Command)
     Operator(Operator.Command)
     File(File.Command)
+    Gif(Gif.Command)
+    Drawing(Drawing.Command)
     Look(Look.Command)
+    Bot(Bot.Command)
+    Hook(Hook.Command)
 }
 
 @derive(Eq, Show, std.Json)
 pub enum Reply {
     Done
     Account(Account.Reply)
+    Profile(Profile.Reply)
     Server(Server.Reply)
     Invite(Invite.Reply)
     Join(Join.Reply)
@@ -75,6 +85,10 @@ pub enum Reply {
     Plan(Plan.Reply)
     Found(Found.Reply)
     Message(Message.Reply)
+    People(People.Reply)
+    Talk(Talk.Reply)
+    Poll(Poll.Reply)
+    Later(Later.Reply)
     Call(Call.Reply)
     Role(Role.Reply)
     Member(Member.Reply)
@@ -86,7 +100,11 @@ pub enum Reply {
     Contact(Contact.Reply)
     Operator(Operator.Reply)
     File(File.Reply)
+    Gif(Gif.Reply)
+    Drawing(Drawing.Reply)
     Look(Look.Reply)
+    Bot(Bot.Reply)
+    Hook(Hook.Reply)
 }
 
 @derive(Eq, Show, std.Json)
@@ -96,12 +114,18 @@ pub enum Event {
     Join(Join.Event)
     Plan(Plan.Event)
     Message(Message.Event)
+    People(People.Event)
+    Talk(Talk.Event)
+    Poll(Poll.Event)
+    Later(Later.Event)
     Call(Call.Event)
     Report(Report.Event)
     Notify(Notify.Event)
     Contact(Contact.Event)
     Operator(Operator.Event)
     File(File.Event)
+    Gif(Gif.Event)
+    Drawing(Drawing.Event)
     Look(Look.Event)
 }
 
@@ -115,6 +139,10 @@ pub struct Start {
     joins: Join.Start = Join.Start {}
     accounts: Account.Start
     servers: Server.Start
+    social: People.Start = People.Start {}
+    talks: Talk.Start = Talk.Start {}
+    later: Later.Start = Later.Start {}
+    gifs: Gif.Start = Gif.Start {}
     calls: Call.Start = Call.Start {}
     notify: Notify.Start = Notify.Start {}
     contact: Contact.Start = Contact.Start {}
@@ -141,6 +169,8 @@ pub enum Refusal {
     Banned { reason: str }
     /// They see it, but may not do this.
     Denied(Denial)
+    /// One of the people they named stands in the way.
+    Person { user: Id<User>, why: Denial }
     TooOften { wait_ms: u64 }
     /// Another device changed it since this one read it.
     Stale
@@ -149,6 +179,9 @@ pub enum Refusal {
     /// An operator blocked the server. Leaving it is all that is left.
     Blocked(Bar)
     File(File.Problem)
+    Gif(Gif.Problem)
+    /// The whiteboard holds no more.
+    BoardFull
     Bad { field: Field, why: Why }
     /// The server failed. Trying again may help.
     Broken
@@ -167,10 +200,13 @@ pub enum Field {
     Key
     Code
     Emoji
+    Time
+    People
+    Question
+    Option
     Colour
     Icon
     Roles
-    People
     Line
     Word
     Pronouns
@@ -180,9 +216,14 @@ pub enum Field {
     Uses
     Reason
     End
+    Address
     Note
     Limit
     Setting(Setting)
+    Search
+    /// The words of a note on the whiteboard.
+    Sticky
+    Drawing
     Theme
 }
 

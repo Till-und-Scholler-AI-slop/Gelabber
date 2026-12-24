@@ -18,6 +18,10 @@ pub fn looks() -> Vec<kit.Look> {
         kit.Look { name: "code-frame", is: kit.Style { max_w: 720 } }
         kit.Look { name: "code", is: kit.Style { pad: kit.Pad { t: 8, r: 40, b: 8, l: 12 }, radius: .Md, bg: .Field, text: .Label, reads: true } }
         kit.Look { name: "code-copy", is: kit.Style { row: true, w: .Px(28), h: .Px(28), align: .Center, justify: .Center, radius: .Sm, ink: .Muted, pin: .TopEnd, hover: kit.Paint { bg: .Hover, ink: .Text }, pressed: kit.DOWN } }
+        kit.Look { name: "code-lines", is: kit.Style { w: .Fill } }
+        kit.Look { name: "code-line", is: kit.Style { row: true, w: .Fill, gap: 12 } }
+        kit.Look { name: "code-count", is: kit.Style { w: .Px(40), text: .Label, ink: .Muted } }
+        kit.Look { name: "code-words", is: kit.Style { w: .Fill, text: .Label } }
         kit.Look { name: "code-word", is: kit.Style { ink: .AccentText } }
         kit.Look { name: "code-text", is: kit.Style { ink: .SuccessText } }
         kit.Look { name: "code-number", is: kit.Style { ink: .WarningText } }

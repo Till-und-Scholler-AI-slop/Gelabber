@@ -1,7 +1,6 @@
 namespace app.servers
 
-/// The narrow column with one tile per server.
-/// What adds a server, below the person's own.
+/// What adds a server, below the servers of the person.
 fn draw_rail_end(c: app.base.Core, mut b: view.Build<Msg>) {
     b.enter(view.Node { kind: .Row, look: "rail-row" })
     b.leaf(view.Node { kind: .Col, look: "rail-mark", flags: view.QUIET })
@@ -69,8 +68,8 @@ fn draw_head(c: app.base.Core, here: model.Server, mut b: view.Build<Msg>) {
 fn server_menu(c: app.base.Core, here: model.Server, mut b: view.Build<Msg>) {
     let id = here.id
     notify_rows(c, .Server(id), mut b)
-    kit.menu_row(mut b, kit.Item { label: c.t(lang.rooms.HIDE_MUTED), on: .Some(chose(c, HIDE_MUTED, id)) }, Msg.List(.Turn(HIDE_MUTED.clone())))
-    kit.menu_row(mut b, kit.Item { label: c.t(lang.rooms.FACES_ONLY), on: .Some(chose(c, FACES_ONLY, id)) }, Msg.List(.Turn(FACES_ONLY.clone())))
+    kit.menu_row(mut b, kit.Item { label: c.t(lang.rooms.HIDE_MUTED), icon: "eye-off", on: .Some(chose(c, HIDE_MUTED, id)) }, Msg.List(.Turn(HIDE_MUTED.clone())))
+    kit.menu_row(mut b, kit.Item { label: c.t(lang.rooms.FACES_ONLY), icon: "people", on: .Some(chose(c, FACES_ONLY, id)) }, Msg.List(.Turn(FACES_ONLY.clone())))
     kit.menu_line(mut b)
     if c.can(id, .Invite) { kit.menu_item(mut b, "people", c.t(lang.invites.INVITE), false, Msg.Invite(.Give(id))) }
     if c.can(id, .ManageRooms) {
@@ -80,8 +79,9 @@ fn server_menu(c: app.base.Core, here: model.Server, mut b: view.Build<Msg>) {
     let waits = waiting(c, id).len()
     if c.can(id, .ManageJoins) && (here.asks || waits > 0) { kit.menu_item(mut b, "inbox", if waits == 0 { c.t(lang.joining.REQUESTS) } else { "${c.t(lang.joining.REQUESTS)} ($waits)" }, false, Msg.Requests(id)) }
     if c.flags.lookup(id) is .Some(n) && n > 0 { kit.menu_item(mut b, "flag", lang.reports.open(c.language, n), false, Msg.Flags(id)) }
-    if offers_roles(c, id) { kit.menu_item(mut b, "shield", c.t(lang.roles.PICK_TITLE), false, Msg.PickRoles) }
+    if !c.pickable(id).is_empty() { kit.menu_item(mut b, "shield", c.t(lang.roles.PICK_TITLE), false, Msg.PickRoles) }
     if !here.rules.is_empty() { kit.menu_item(mut b, "check", c.t(lang.community.RULES), false, Msg.New(.Rules)) }
+    kit.menu_item(mut b, "whiteboard", c.t(lang.whiteboard.TITLE), false, Msg.Whiteboard(id))
     kit.menu_item(mut b, "settings", c.t(lang.community.SETTINGS), false, Msg.Settings(id))
     if c.can(id, .Leave) {
         kit.menu_item(mut b, "flag", "${c.t(lang.reports.SERVER)} …", false, Msg.Report(id))
@@ -111,16 +111,28 @@ pub fn draw_people_button(c: app.base.Core, mut b: view.Build<Msg>) {
 
 pub fn draw_people(c: app.base.Core, mut b: view.Build<Msg>) {
     let .Some(id) = c.server else { return }
-    let people = people_of(c, id)
-    b.words(.Heading, "people-title", lang.servers.member_count(c.language, people.len()))
-    b.enter(view.Node { kind: .List, look: "people-list", label: c.t(lang.servers.MEMBERS) })
+    let all = people_of(c, id)
+    let people = all.filter({ p => !p.bot })
+    let bots = all.filter({ p => p.bot })
+    draw_group(c, people, lang.servers.member_count(c.language, people.len()), c.t(lang.servers.MEMBERS), mut b)
+    if !bots.is_empty() { draw_group(c, bots, c.t(lang.bots.BOTS), c.t(lang.bots.BOTS), mut b) }
+}
+
+fn draw_group(c: app.base.Core, people: Vec<model.User>, title: str, label: str, mut b: view.Build<Msg>) {
+    b.words(.Heading, "people-title", title)
+    b.enter(view.Node { kind: .List, look: "people-list", label: label.clone() })
     for p in people {
-        b.enter(view.Node { kind: .Item, look: "person", key: view.mix(p.id.n.to_u64(), 1) | 1 })
-        kit.avatar(mut b, p.name, p.id.n, 32)
+        let more = b.opens(.Context, app.base.person_menu(p.id))
+        b.enter(view.Node { kind: .Item, look: "person-item", key: view.mix(p.id.n.to_u64(), 1) | 1, on: [more] })
+        let card = b.opens(.Press, app.base.person_card(p.id))
+        b.enter(view.Node { kind: .Button, look: "person", on: [card] })
+        // A program is not there or away.
+        kit.face(mut b, kit.Face { presence: if p.bot { .None } else { .Some(app.people.dot(c.social.presence(p.id))) }, ..c.face(p.id, 32) })
         b.el(.Col, "grow") { mut b =>
-            b.words(.Para, "person-name", p.name)
-            b.words(.Para, "person-user", c.handle(p))
+            b.words(.Para, "person-name", c.person(p.id))
+            b.words(.Para, "person-user", if p.bot { c.t(lang.bots.BOT) } else { app.people.under(c, p.id) })
         }
+        b.leave()
         b.leave()
     }
     b.leave()
@@ -218,11 +230,4 @@ fn form(s: State, c: app.base.Core, phone: bool, label: str, hint: str, yes: str
     kit.field(mut b, kit.Field { label: label.clone(), value: s.name.clone(), hint: hint.clone(), error: move error, flags: view.AUTOFOCUS, key: view.key_of(label) }, Msg.Name { text: "" })
     kit.dialog_end(mut b, phone, c.t(lang.CANCEL), Msg.Shut, kit.Button { label: yes.clone(), tone: .Main, flags: view.SENDS | (if s.busy { view.BUSY } else { 0 }) }, Msg.Create)
     b.leave()
-}
-
-/// Whether members of this server give themselves roles.
-fn offers_roles(c: app.base.Core, id: model.Id<model.Server>) -> bool {
-    let .Some(r) = c.realms.get_view(id) else { return false }
-    for x in r.board.roles { if x.self_assignable { return c.viewed_as.is_none() } }
-    false
 }

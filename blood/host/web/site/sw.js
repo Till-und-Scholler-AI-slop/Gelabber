@@ -12,8 +12,35 @@ self.addEventListener('activate', e => e.waitUntil((async () => {
   await self.clients.claim()
 })()))
 
+// Another app shares something to the installed one. It waits in the browser until the page has asked for the
+// conversation (share.js reads it, under the same names).
+async function keepShare(request) {
+  const form = await request.formData(), text = name => typeof form.get(name) === 'string' ? form.get(name) : ''
+  // A private window of Safari keeps bytes, but no files.
+  const files = await Promise.all(form.getAll('files').filter(f => typeof f !== 'string').map(async f => ({ name: f.name, type: f.type, bytes: await f.arrayBuffer() })))
+  const share = { at: Date.now(), text: text('text'), url: text('url'), files }
+  const db = await new Promise((ok, no) => {
+    const open = indexedDB.open('gelabber-share', 1)
+    open.onupgradeneeded = () => open.result.createObjectStore('shares')
+    open.onsuccess = () => ok(open.result)
+    open.onerror = () => no(open.error)
+  })
+  try {
+    await new Promise((ok, no) => {
+      const all = db.transaction('shares', 'readwrite')
+      all.oncomplete = ok
+      all.onabort = () => no(all.error)
+      all.objectStore('shares').put(share, 'waiting')
+    })
+  } finally { db.close() }
+}
+
 self.addEventListener('fetch', e => {
   const url = new URL(e.request.url)
+  if (e.request.mode === 'navigate' && e.request.method === 'POST' && url.origin === self.location.origin && url.pathname === '/share') {
+    const to = path => Response.redirect(new URL(path, url).href, 303)
+    return e.respondWith(keepShare(e.request).then(() => to('/share'), () => to('/share?failed=1')))
+  }
   if (e.request.mode === 'navigate' && e.request.method === 'GET' && !url.pathname.startsWith('/api/')) {
     e.respondWith(fetch(e.request).catch(async error => await caches.match('/offline.html') ?? Promise.reject(error)))
   } else if (e.request.method === 'GET' && PARTS.includes(url.pathname)) {
@@ -64,9 +91,23 @@ const soon = path => Promise.race([picture(path).catch(() => {}), new Promise(do
 // The newest message that a notice stands for. Those of an open window have it in their address.
 const newest = n => n.data?.message || Number(new URLSearchParams(n.data?.path?.split('?')[1]).get('m'))
 
+// The server marks a time in a text and leaves the words to the device, which knows its time zone. What
+// was cut off in the middle of a mark goes.
+function timed(text, language) {
+  const locale = language === 'English' ? 'en-GB' : 'de'
+  return text.replace(/\ufffc(\d*)([cd]?);?/g, (_, at, kind) => {
+    const time = new Date(at * 1000)
+    if (!at || !kind || isNaN(time)) return ''
+    const clock = time.toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
+    if (kind === 'c') return clock
+    return `${time.toLocaleDateString(locale, { day: 'numeric', month: 'long', year: 'numeric' })}, ${clock}${locale === 'de' ? ' Uhr' : ''}`
+  })
+}
+
 const pushed = {
   // Every push shows something: a browser ends the subscription of one that does not.
-  async Show({ tag, title, body, path, picture: face, message, room, many, read }) {
+  async Show({ tag, title, body: raw, language, path, picture: face, message, room, many, read }) {
+    const body = timed(raw, language)
     const icon = await soon(face)
     const there = await self.registration.getNotifications({ tag })
     const newer = message && there.find(n => newest(n) >= message)

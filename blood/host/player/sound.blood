@@ -1,0 +1,248 @@
+/// Sound files, taken apart: Opus in Ogg and WebM, WAV and FLAC. And a voice message, put together as Ogg.
+namespace host.player
+
+pub const RATE: u64 = 48_000
+/// Decoded FLAC in memory. A file that would become more is only offered to keep.
+const PLAIN_MOST: u64 = 512 * 1024 * 1024
+/// What libopus needs before the first sample is right.
+const SKIP: u64 = 312
+
+/// Why a file cannot be played here.
+@derive(Copy, Eq, Show)
+pub enum Bad { Unknown, Damaged }
+
+@derive(Copy, Eq, Show)
+pub struct Span { from: u64, len: u64, frame: u64 }
+
+/// Either `packets` of Opus or plain samples of `bits` each, the channels in turn.
+pub struct Sound {
+    bytes: Vec<u8>
+    packets: Vec<Span> = []
+    channels: u64
+    rate: u64 = RATE
+    /// Frames at its own rate, without `skip`.
+    frames: u64
+    /// Frames of Opus at the start that nobody should hear.
+    skip: u64 = 0
+    bits: u64 = 16
+    float: bool = false
+    from: u64 = 0
+}
+
+pub fn Sound.ms(s: Sound) -> i64 { (s.frames * 1000 / s.rate).to_i64() }
+
+pub fn Sound.read(move bytes: Vec<u8>) -> Sound fails { Bad } {
+    if starts(bytes, 0, "OggS") { return ogg(bytes)? }
+    if starts(bytes, 0, "RIFF") && starts(bytes, 8, "WAVE") { return wav(move bytes)? }
+    if starts(bytes, 0, "fLaC") {
+        let a = flac.decode(bytes, PLAIN_MOST) catch { _ => fail Bad.Damaged }
+        let (channels, rate, bits) = (a.format.channels.to_u64(), a.format.sample_rate.to_u64(), a.format.bits_per_sample.to_u64())
+        return Sound { frames: a.pcm_le.len() * 8 / (bits * channels), bytes: a.pcm_le.clone(), channels, rate, bits }
+    }
+    if bytes.len() > 4 && bytes[0] == 0x1a && bytes[1] == 0x45 { return webm(bytes)? }
+    fail Bad.Unknown
+}
+
+fn starts(b: [u8], at: u64, s: str) -> bool {
+    if b.len() < at + s.len() { return false }
+    for i in 0..s.len() { if b[at + i] != s.byte(i) { return false } }
+    true
+}
+
+/// Puts the packets of an Opus stream together.
+struct Pile { bytes: Vec<u8> = [], packets: Vec<Span> = [], frames: u64 = 0 }
+
+fn Pile.add(mut p: Pile, packet: [u8]) {
+    let n = frames_of(packet)
+    if n == 0 { return }
+    p.packets.push(Span { from: p.bytes.len(), len: packet.len(), frame: p.frames })
+    for x in packet { p.bytes.push(x) }
+    p.frames += n
+}
+
+/// The length of a packet by its first bytes (RFC 6716, section 3.1).
+pub fn frames_of(p: [u8]) -> u64 {
+    if p.is_empty() { return 0 }
+    let kind = (p[0] / 8).to_u64()
+    let one: u64 = if kind < 12 { [480u64, 960, 1920, 2880][kind % 4] } else if kind < 16 { [480u64, 960][kind % 2] } else { [120u64, 240, 480, 960][kind % 4] }
+    let many: u64 = match p[0] % 4 { 0 => 1, 1 | 2 => 2, _ => if p.len() < 2 { 0 } else { (p[1] % 64).to_u64() } }
+    std.num.min(one * many, 5760)
+}
+
+fn opus_sound(move p: Pile, head: [u8], last: Option<u64>) -> Sound fails { Bad } {
+    if head.len() < 19 || !starts(head, 0, "OpusHead") || head[9] == 0 || head[9] > 2 { fail Bad.Unknown }
+    let skip = std.bytes.load_u16_le(head, 10).to_u64()
+    if p.frames <= skip { fail Bad.Damaged }
+    let end = std.num.min(last ?? p.frames, p.frames)
+    Sound { channels: head[9].to_u64(), skip, frames: if end > skip { end - skip } else { p.frames - skip }, bytes: p.bytes.clone(), packets: p.packets.clone() }
+}
+
+fn ogg(b: [u8]) -> Sound fails { Bad } {
+    let pile = Pile {}
+    let head: Vec<u8> = []
+    let last: Option<u64> = .None
+    let open: Vec<u8> = []
+    let count: u64 = 0
+    let at: u64 = 0
+    while at + 27 <= b.len() && starts(b, at, "OggS") {
+        let segments = b[at + 26].to_u64()
+        let data = at + 27 + segments
+        if data > b.len() { break }
+        let granule = std.bytes.load_u64_le(b, at + 6)
+        for i in 0..segments {
+            let n = b[at + 27 + i].to_u64()
+            // The end of the file is missing.
+            if data + n > b.len() { return opus_sound(move pile, head, .None)? }
+            for x in b[data..data + n] { open.push(x) }
+            data += n
+            if n == 255 { continue }
+            if count == 0 { head = open.clone() } else if count > 1 { pile.add(open) }
+            count += 1
+            open.clear()
+        }
+        if granule != std.u64.MAX && count > 2 { last = .Some(granule) }
+        at = data
+    }
+    opus_sound(move pile, head, last)?
+}
+
+/// An EBML number at `at`: its value, and how many bytes it takes. `whole` keeps the length mark, as ids do.
+fn number(b: [u8], at: u64, whole: bool) -> Option<(u64, u64)> {
+    if at >= b.len() || b[at] == 0 { return .None }
+    let len: u64 = 1
+    let mark: u64 = 128
+    while b[at].to_u64() < mark {
+        len += 1
+        mark /= 2
+    }
+    if at + len > b.len() { return .None }
+    let v = if whole { b[at].to_u64() } else { b[at].to_u64() - mark }
+    for i in 1..len { v = v * 256 + b[at + i].to_u64() }
+    .Some((v, len))
+}
+
+/// Containers are only entered and never measured: a recorder that writes while it listens does not know
+/// how long they will be.
+fn webm(b: [u8]) -> Sound fails { Bad } {
+    let pile = Pile {}
+    let head: Vec<u8> = []
+    let (track, wanted): (u64, Option<u64>) = (0, .None)
+    let at: u64 = 0
+    while at < b.len() {
+        let .Some((id, a)) = number(b, at, true) else { break }
+        let .Some((size, n)) = number(b, at + a, false) else { break }
+        let from = at + a + n
+        // Segment, Tracks, TrackEntry, Cluster, BlockGroup.
+        if id == 0x18538067 || id == 0x1654ae6b || id == 0xae || id == 0x1f43b675 || id == 0xa0 {
+            at = from
+            continue
+        }
+        if size > b.len() - from { break }
+        let end = from + size
+        if id == 0xd7 && size > 0 { track = b[end - 1].to_u64() }
+        if id == 0x63a2 && wanted is .None && starts(b, from, "OpusHead") {
+            head = b[from..end].to_vec()
+            wanted = .Some(track)
+        }
+        if id == 0xa3 || id == 0xa1 {
+            if number(b, from, false) is .Some((t, k)) && wanted == .Some(t) && from + k + 3 <= end && b[from + k + 2] / 2 % 4 == 0 { pile.add(b[from + k + 3..end]) }
+        }
+        at = end
+    }
+    opus_sound(move pile, head, .None)?
+}
+
+fn wav(move b: Vec<u8>) -> Sound fails { Bad } {
+    let form: Option<(u64, u64, u64, bool)> = .None
+    let at: u64 = 12
+    while at + 8 <= b.len() {
+        let size = std.bytes.load_u32_le(b, at + 4).to_u64()
+        let from = at + 8
+        if starts(b, at, "fmt ") && size >= 16 && from + size <= b.len() {
+            let kind = std.bytes.load_u16_le(b, from)
+            if kind == 0xfffe && size >= 26 { kind = std.bytes.load_u16_le(b, from + 24) }
+            let (channels, rate, bits) = (std.bytes.load_u16_le(b, from + 2).to_u64(), std.bytes.load_u32_le(b, from + 4).to_u64(), std.bytes.load_u16_le(b, from + 14).to_u64())
+            let known = kind == 1 && (bits == 8 || bits == 16 || bits == 24 || bits == 32) || kind == 3 && bits == 32
+            if !known || channels == 0 || rate < 4000 || rate > 768_000 { fail Bad.Unknown }
+            form = .Some((channels, rate, bits, kind == 3))
+        }
+        if starts(b, at, "data") {
+            let .Some((channels, rate, bits, float)) = form else { fail Bad.Damaged }
+            let len = std.num.min(size, b.len() - from)
+            return Sound { frames: len / (channels * bits / 8), channels, rate, bits, float, from, bytes: move b }
+        }
+        at = from + size + size % 2
+    }
+    fail Bad.Damaged
+}
+
+/// One sample of plain sound, -1 to 1. Outside there is silence.
+fn Sound.sample(s: Sound, frame: i64, channel: u64) -> f32 {
+    if frame < 0 || frame.to_u64() >= s.frames { return 0.0 }
+    let i = s.from + (frame.to_u64() * s.channels + channel) * s.bits / 8
+    match s.bits {
+        8 => (s.bytes[i].to_f32() - 128.0) / 128.0
+        16 => std.bytes.load_i16_le(s.bytes, i).to_f32() / 32768.0
+        24 => std.bytes.load_i24_le(s.bytes, i).to_f32() / 8388608.0
+        _ => if s.float { std.f32.from_bits(std.bytes.load_u32_le(s.bytes, i)) } else { std.bytes.load_i32_le(s.bytes, i).to_f32() / 2147483648.0 }
+    }
+}
+
+/// A voice message as an Ogg file, page after page.
+pub struct Ogg { out: std.bytes.Bytes = std.bytes.Bytes.new(), page: u32 = 0, frames: u64 = 0 }
+
+pub fn Ogg.begin() -> Ogg {
+    let o = Ogg {}
+    let head = std.bytes.Bytes.new()
+    head.push_str("OpusHead")
+    head.push_byte(1)
+    head.push_byte(1)
+    head.push_u16_le(SKIP.to_u16())
+    head.push_u32_le(RATE.to_u32())
+    head.push_u16_le(0)
+    head.push_byte(0)
+    o.put(head.view_of(), 2, 0)
+    let tags = std.bytes.Bytes.new()
+    tags.push_str("OpusTags")
+    tags.push_u32_le(8)
+    tags.push_str("Gelabber")
+    tags.push_u32_le(0)
+    o.put(tags.view_of(), 0, 0)
+    o
+}
+
+/// One packet per page wastes some bytes and needs no buffer.
+pub fn Ogg.packet(mut o: Ogg, p: [u8], last: bool, frames: u64) {
+    o.frames += frames
+    o.put(p, if last { 4 } else { 0 }, o.frames + SKIP)
+}
+
+fn Ogg.put(mut o: Ogg, p: [u8], flags: u8, granule: u64) {
+    let b = std.bytes.Bytes.new()
+    b.push_str("OggS")
+    b.push_byte(0)
+    b.push_byte(flags)
+    b.push_u64_le(granule)
+    b.push_u32_le(1)
+    b.push_u32_le(o.page)
+    b.push_u32_le(0)
+    b.push_byte((p.len() / 255 + 1).to_u8())
+    for _ in 0..p.len() / 255 { b.push_byte(255) }
+    b.push_byte((p.len() % 255).to_u8())
+    b.push_bytes(p)
+    let sum = crc(b.view_of())
+    let whole = std.bytes.Bytes.into_vec(move b)
+    for i in 0u64..4 { whole[22 + i] = (sum >> (8 * i.to_u32()) & 255).to_u8() }
+    o.out.push_bytes(whole)
+    o.page += 1
+}
+
+@overflow(wrap)
+fn crc(b: [u8]) -> u32 {
+    let sum: u32 = 0
+    for x in b {
+        sum = sum ^ x.to_u32() << 24
+        for _ in 0..8 { sum = if sum >= 0x80000000 { sum << 1 ^ 0x04c11db7 } else { sum << 1 } }
+    }
+    sum
+}

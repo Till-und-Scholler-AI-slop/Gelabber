@@ -1,0 +1,412 @@
+namespace app.play
+
+fn picked(all: Vec<(str, str, i64)>) -> str {
+    let out: Vec<app.base.Picked> = []
+    for (file, name, size) in all { out.push(app.base.Picked { file: file.clone(), name: name.clone(), size, mime: if name.ends_with(".png") || name.ends_with(".jpg") { "image/png" } else { "" } }) }
+    std.json.encode<Vec<app.base.Picked>>(out)
+}
+
+fn attach(mut p: Play, all: Vec<(str, str, i64)>) { p.at(p.control("Datei anhängen"), .Files, picked(all)) }
+
+fn finish(mut p: Play) { for i in p.fake.finish_uploads() { p.tell(i.clone()) } }
+
+fn uploads(p: Play) -> Vec<str> {
+    let out: Vec<str> = []
+    for x in p.fake.done { if x is .Upload { path, .. } { out.push(path.clone()) } }
+    out
+}
+
+/// A message with these files stands in the open room.
+fn with_files(files: Vec<model.File>, cards: Vec<model.Card>, text: str) -> Play { shown_in(begin_wide(), files, cards, text) }
+
+fn shown_in(host: app.base.Begin, files: Vec<model.File>, cards: Vec<model.Card>, text: str) -> Play {
+    let s = sample()
+    let id = s.fake.write(s.mira, s.plans, text)
+    for m in mut s.fake.messages {
+        if m.id == id {
+            m.files = files.clone()
+            m.cards = cards.clone()
+        }
+    }
+    let p = Play.start(std.mem.replace(mut s.fake, app.fake.Fake.new(NOW)), host)
+    p.press("pläne")
+    p
+}
+
+fn picture(n: i64, name: str) -> model.File { model.File { id: model.Id<model.File> { n }, name: name.clone(), mime: "image/png", size: 48_200, width: 1600, height: 900, small: 2 } }
+
+test "MSG-057 files go with a message, up to ten, and none that is empty or too large" {
+    let s = sample()
+    let p = plans(mut s)
+    let some: Vec<(str, str, i64)> = [("a", "liste.pdf", 48_200), ("b", "leer", 0), ("c", "film.mkv", 30_000_000)]
+    attach(mut p, some)
+    // The reason of the last one stands there.
+    assert p.says("Die Datei ist zu groß. Höchstens 26 MB.")
+    assert uploads(p) == ["/api/files?name=liste.pdf"]
+    p.press("Senden")
+    assert p.has("liste.pdf, 48 KB")
+    assert p.app.s.messages.outgoing.is_empty()
+    let many: Vec<(str, str, i64)> = []
+    for i in 0..11 { many.push(("m$i", "bild$i.png", 1000)) }
+    attach(mut p, many)
+    assert p.says("Höchstens 10 Dateien pro Nachricht.")
+    assert uploads(p).len() == 11
+}
+
+test "MSG-066 an upload shows how far it is, can be cancelled, and tries again by itself" {
+    let s = sample()
+    let p = plans(mut s)
+    p.fake.hold_uploads = true
+    let two: Vec<(str, str, i64)> = [("a", "see.png", 48_200), ("b", "wald.png", 48_200)]
+    attach(mut p, two)
+    p.tell(.Progress { tag: "files.upload.a", sent: 24_100 })
+    assert p.says("50 % von 48 KB")
+    p.press("Hochladen von wald.png abbrechen")
+    assert !p.says("wald.png")
+    assert p.fake.done.contains(app.base.Fx.Forget { file: "b" })
+    p.tell(.Http { tag: "files.upload.a", status: 0, body: "" })
+    assert !p.says("Hochladen fehlgeschlagen")
+    p.wait(1000)
+    p.tell(.Http { tag: "files.upload.a", status: 502, body: "" })
+    p.wait(2000)
+    assert uploads(p).len() == 4
+    p.tell(.Http { tag: "files.upload.a", status: 0, body: "" })
+    assert p.says("Hochladen fehlgeschlagen")
+    p.press_disabled("Senden")
+    p.press("Erneut versuchen: see.png")
+    assert !p.says("Hochladen fehlgeschlagen")
+    finish(mut p)
+    p.press("Senden")
+    assert p.has("Bild see.png")
+}
+
+test "a message sent during an upload goes once the file has arrived" {
+    let s = sample()
+    let p = plans(mut s)
+    p.fake.hold_uploads = true
+    let one: Vec<(str, str, i64)> = [("a", "see.png", 48_200)]
+    attach(mut p, one)
+    p.type_into("Nachricht an #pläne", "Der See")
+    p.press("Senden")
+    assert p.messages() == []
+    assert p.has("Wird gesendet, sobald die Dateien hochgeladen sind")
+    finish(mut p)
+    assert p.messages() == ["Der See"]
+    assert p.has("Bild see.png")
+    assert !p.says("Angehängte Dateien")
+}
+
+test "MSG-060 waiting files show their picture, name and size, and can be taken out" {
+    let s = sample()
+    let p = plans(mut s)
+    let two: Vec<(str, str, i64)> = [("a", "see.png", 48_200), ("b", "liste.pdf", 2_400)]
+    attach(mut p, two)
+    assert p.has("Bild see.png")
+    assert p.says("48 KB")
+    assert p.says("liste.pdf")
+    assert p.says("2,4 KB")
+    p.press("liste.pdf entfernen")
+    assert !p.says("liste.pdf")
+    p.press("Senden")
+    assert p.has("Bild see.png")
+    assert !p.has("liste.pdf, 2,4 KB")
+}
+
+test "what is said about a file before it is sent goes along with it" {
+    let s = sample()
+    let p = plans(mut s)
+    let one: Vec<(str, str, i64)> = [("a", "IMG_1234.png", 48_200)]
+    attach(mut p, one)
+    p.press("IMG_1234.png bearbeiten")
+    p.type_into("Name", "")
+    p.press("Speichern")
+    assert p.hint("Name") == "Gib einen Namen ein."
+    p.type_into("Name", "see")
+    p.type_into("Bildbeschreibung", "Ein See im Nebel")
+    p.press("Als Spoiler verdecken")
+    p.press("Speichern")
+    assert p.says("see.png")
+    p.press("Senden")
+    assert p.has("Spoiler anzeigen")
+    assert !p.has("Bild: Ein See im Nebel")
+    assert p.fake.messages[p.fake.messages.len() - 1].files[0].name == "see.png"
+    p.press("Spoiler anzeigen")
+    assert p.has("Bild, Spoiler")
+}
+
+test "MSG-074 a picture opens large, with the next one, a zoom and who sent it" {
+    let p = with_files([picture(71, "eins.png"), model.File { id: model.Id<model.File> { n: 72 }, name: "liste.pdf", mime: "application/pdf", size: 9 }, picture(73, "zwei.png")], [], "Am See")
+    p.press("Bild eins.png")
+    assert p.says("eins.png · 1/2")
+    assert p.says("Mira Lang · 23. Dezember 2026")
+    p.press_disabled("Vorheriges Bild")
+    assert p.key(app.base.Key { key: "+" })
+    assert p.says("150 %")
+    for _ in 0..9 { let _ = p.key(app.base.Key { key: "+" }) }
+    assert p.says("800 %")
+    assert p.key(app.base.Key { key: "0" })
+    assert p.says("100 %")
+    assert p.key(app.base.Key { key: "ArrowRight" })
+    assert p.says("zwei.png · 2/2")
+    p.press_disabled("Nächstes Bild")
+    p.press("Schließen")
+    assert !p.has("Vorheriges Bild")
+}
+
+test "MSG-073 a moving picture stops and starts at a press, and a large one waits for the large view" {
+    let small = model.File { moves: true, mime: "image/gif", ..picture(71, "tanz.gif") }
+    let p = with_files([small.clone()], [], "")
+    assert hrefs(p).contains("/api/files/71")
+    p.press("Anhalten")
+    assert !hrefs(p).contains("/api/files/71")
+    p.press("Abspielen")
+    assert hrefs(p).contains("/api/files/71")
+    let large = with_files([model.File { size: 5_242_881, ..small }], [], "")
+    assert !large.has("Abspielen") && !large.has("Anhalten")
+    assert !hrefs(large).contains("/api/files/71")
+    large.press("Bild tanz.gif")
+    assert hrefs(large).contains("/api/files/71")
+}
+
+fn hrefs(p: Play) -> Vec<str> {
+    let out: Vec<str> = []
+    gather_hrefs(p.app.screen.root, mut out)
+    out
+}
+
+fn gather_hrefs(n: view.Node, mut out: Vec<str>) {
+    if n.kind is .Image { out.push(n.href.clone()) }
+    for k in n.kids { gather_hrefs(k, mut out) }
+}
+
+test "MSG-082 a file shows its name and size and is saved under its name" {
+    let p = with_files([model.File { id: model.Id<model.File> { n: 72 }, name: "liste.pdf", mime: "application/pdf", size: 48_200 }], [], "")
+    assert p.app.screen.root.at(p.control("liste.pdf, 48 KB")) is .Some(n) && n.href == "/api/files/72"
+}
+
+fn card(kind: model.Card.Kind) -> model.Card { model.Card { url: "https://www.garten.example/beet", kind, title: "Das Beet", text: "Was im Dezember wächst", site: "Garten", author: "Ada", day: "2026-12-01", pictures: [picture(81, "")] } }
+
+test "a link shows what it leads to, and asks nobody else for it" {
+    let p = with_files([], [card(.Page)], "Schau: https://www.garten.example/beet")
+    assert p.says("Garten · Ada")
+    assert p.says("Was im Dezember wächst")
+    assert p.says("1. Dezember 2026")
+    for h in hrefs(p) { assert h.starts_with("/api/") }
+    p.press("Bild: Das Beet")
+    assert p.has("Schließen")
+}
+
+test "MSG-109 the card of a link in a spoiler is covered until it is pressed" {
+    let p = with_files([], [model.Card { hidden: true, ..card(.Page) }], "||https://www.garten.example/beet||")
+    assert !p.says("Das Beet")
+    p.press("Spoiler anzeigen")
+    assert p.says("Das Beet")
+}
+
+test "a link that is only a picture shows the picture instead of its address" {
+    let p = with_files([], [card(.Picture)], "https://www.garten.example/beet")
+    assert !p.says("garten.example")
+    assert p.has("Bild: Das Beet")
+    let more = with_files([], [card(.Picture)], "Schau: https://www.garten.example/beet")
+    assert more.says("garten.example")
+}
+
+test "a film plays on its own site, and nothing of that site loads before" {
+    let p = with_files([], [model.Card { video: "dQw4w9WgXcQ", ..card(.Page) }], "https://www.garten.example/beet")
+    assert p.app.screen.root.at(p.control("Auf Garten abspielen")) is .Some(n) && n.href == "https://www.garten.example/beet"
+    for h in hrefs(p) { assert h.starts_with("/api/") }
+}
+
+test "the author takes the card off a link for everybody" {
+    let s = sample()
+    let id = s.fake.write(s.rafi, s.plans, "Schau: https://www.garten.example/beet")
+    s.fake.put_cards(id, [card(.Page)])
+    let p = plans(mut s)
+    assert p.says("Das Beet")
+    p.context("Schau")
+    p.press("Linkvorschau entfernen")
+    assert !p.says("Das Beet")
+    assert p.fake.messages[p.fake.messages.len() - 1].cards.is_empty()
+}
+
+/// Thirty-three pictures, a list and a link stand in the open room, the pictures under 60 other messages.
+fn full_room(mut s: Sample) -> Play {
+    for i in 0i64..33 {
+        let id = s.fake.write(s.mira, s.plans, if i == 0 { "Das erste Bild" } else { "" })
+        for m in mut s.fake.messages { if m.id == id { m.files = [picture(100 + i, "bild$i.png")] } }
+    }
+    s.fill(60)
+    let id = s.fake.write(s.till, s.plans, "Alles steht auf https://garten.example/plan")
+    for m in mut s.fake.messages { if m.id == id { m.files = [model.File { id: model.Id<model.File> { n: 72 }, name: "liste.pdf", mime: "application/pdf", size: 9 }] } }
+    plans(mut s)
+}
+
+test "MSG-083 the pictures, files and links of a conversation stand beside it, the newest first, and lead to their messages" {
+    let s = sample()
+    let (room, till) = (s.plans, s.till)
+    let p = full_room(mut s)
+    p.press("Dateien anzeigen")
+    assert p.has("Bild bild32.png") && !p.has("Bild bild0.png")
+    p.press("Mehr laden")
+    assert p.has("Bild bild0.png") && !p.has("Mehr laden")
+    assert !p.says("Das erste Bild")
+    p.press("Bild bild0.png")
+    assert p.says("bild0.png · 33/33")
+    p.press("Aktionen zum Bild")
+    p.press("Zur Nachricht")
+    assert !p.has("Vorheriges Bild")
+    assert p.says("Das erste Bild")
+    p.press("Dateien")
+    assert p.has("liste.pdf, 9 B")
+    p.press("Links")
+    assert p.says("garten.example")
+    let _ = p.fake.write(till, room, "Neu: https://neu.example/")
+    p.settle()
+    assert p.says("neu.example")
+    p.press("Dateien ausblenden")
+    assert !p.has("Mehr laden")
+}
+
+test "a conversation without files says so" {
+    let s = sample()
+    let p = plans(mut s)
+    p.press("Dateien anzeigen")
+    assert p.says("Noch keine Bilder")
+    p.press("Links")
+    assert p.says("Noch keine Links")
+}
+
+fn phone_page() -> app.base.Begin { app.base.Begin { width: 390, coarse: true, browser: true, ..begin_wide() } }
+
+fn json_of(file: str, name: str, mime: str, size: i64) -> str { std.json.encode<Vec<app.base.Picked>>([app.base.Picked { file: file.clone(), name: name.clone(), mime: mime.clone(), size }]) }
+
+fn last_fx(p: Play) -> app.base.Fx { p.fake.done[p.fake.done.len() - 1].clone() }
+
+test "MSG-058 files come by a key, a paste or a drop anywhere, and where nothing takes them the app says so" {
+    let s = sample()
+    let p = plans(mut s)
+    assert p.key(app.base.Key { key: "a", ctrl: true, alt: true })
+    assert last_fx(p) is .Choose { node } && node == p.control("Datei anhängen")
+    p.at(p.control("Datei anhängen"), .Files, json_of("a", "", "image/png", 1000))
+    assert p.says("Bild 2026-12-23 14.20.png") && uploads(p)[0].contains("Bild%202026-12-23%2014.20.png")
+    attach(mut p, [("b", "leer.txt", 0), ("c", "film.mkv", 30_000_000), ("d", "wald.png", 9)])
+    assert p.says("leer.txt: Die Datei ist leer") && p.says("film.mkv: Die Datei ist zu groß") && p.has("wald.png bearbeiten")
+    p.tell(.Drag { over: true })
+    assert p.says("Loslassen zum Anhängen")
+    p.tell(.Drag { over: false })
+    assert !p.says("Loslassen zum Anhängen")
+    p.went("/settings/appearance")
+    p.tell(.Drag { over: true })
+    assert p.says("Öffne eine Unterhaltung, um Dateien anzuhängen")
+    p.tell(.Stray)
+    assert !p.says("Öffne eine Unterhaltung, um Dateien anzuhängen") && p.says("Nichts angehängt.")
+}
+
+test "MSG-059 a phone asks what to attach: from the gallery, the camera or any file" {
+    let s = sample()
+    let p = Play.start(std.mem.replace(mut s.fake, app.fake.Fake.new(NOW)), phone_page())
+    p.press("pläne")
+    for (name, takes) in [("Fotos und Videos", "image/*,video/*"), ("Foto aufnehmen", "image/*;environment"), ("Video aufnehmen", "video/*;environment"), ("Datei", "")] {
+        p.press("Datei anhängen")
+        assert p.app.screen.root.at(p.control(name)) is .Some(n) && n.kind is .FilePick && n.fill == takes
+        p.at(p.control(name), .Files, json_of(name, "$name.png", "image/png", 1000))
+        // The menu closes, and the file waits.
+        assert !p.has(name) && p.has("$name.png bearbeiten")
+    }
+}
+
+test "MSG-065 photos get smaller before they go up when this device wants it, files never" {
+    let s = sample()
+    let p = Play.start(std.mem.replace(mut s.fake, app.fake.Fake.new(NOW)), phone_page())
+    p.press("pläne")
+    p.press("Datei anhängen")
+    p.at(p.control("Fotos und Videos"), .Files, json_of("a", "eins.jpg", "image/jpeg", 9_000_000))
+    assert p.fake.done.all({ x => !(x is .Shrink { .. }) })
+    p.app.s.core.save(app.base.SMALLER, "yes")
+    p.press("Datei anhängen")
+    p.at(p.control("Foto aufnehmen"), .Files, json_of("b", "zwei.jpg", "image/jpeg", 9_000_000))
+    assert p.fake.done.any({ x => x is .Shrink { file, side: 2048, quality: 80, .. } && file == "b" })
+    assert p.has("zwei.jpg bearbeiten") && uploads(p).len() == 2
+    p.press("Datei anhängen")
+    p.at(p.control("Datei"), .Files, json_of("c", "drei.jpg", "image/jpeg", 9_000_000))
+    assert p.fake.done.all({ x => !(x is .Shrink { file, .. } && file == "c") })
+}
+
+test "MSG-234 the brightness of pictures is limited on a device that can show more, if its owner wants it" {
+    let s = sample()
+    let other = sample()
+    let plain = Play.start(std.mem.replace(mut other.fake, app.fake.Fake.new(NOW)), begin_wide())
+    plain.went("/settings/appearance")
+    assert !plain.has("Helligkeit von HDR-Bildern begrenzen")
+    let p = Play.start(std.mem.replace(mut s.fake, app.fake.Fake.new(NOW)), app.base.Begin { bright: true, browser: true, ..begin_wide() })
+    p.went("/settings/appearance")
+    assert !p.app.s.core.dress.calm
+    p.press("Helligkeit von HDR-Bildern begrenzen")
+    assert p.app.s.core.dress.calm && p.app.s.core.kept("files.calm") == .Some("yes")
+}
+
+fn asked(p: Play) -> Vec<app.base.Fx> {
+    let out: Vec<app.base.Fx> = []
+    for x in p.fake.done { if x is .CopyPicture { .. } | .Copy { .. } | .Share { .. } { out.push(x.clone()) } }
+    out
+}
+
+test "MSG-075 a picture is copied, linked, saved and found again, from its menu and from the large view" {
+    let p = shown_in(app.base.Begin { browser: true, ..begin_wide() }, [picture(71, "eins.png")], [], "Am See")
+    p.at(p.control("Bild eins.png"), .Context, "")
+    p.press("Bild kopieren")
+    assert asked(p) == [.CopyPicture { tag: "files.copied", path: "/api/files/71" }]
+    p.at(p.control("Bild eins.png"), .Context, "")
+    p.press("Link kopieren")
+    assert asked(p)[1] is .Copy { text } && text.ends_with("/api/files/71")
+    p.at(p.control("Bild eins.png"), .Context, "")
+    assert p.app.screen.root.at(p.control("Herunterladen")) is .Some(n) && n.href == "/api/files/71"
+    p.press("Groß anzeigen")
+    p.press("Aktionen zum Bild")
+    p.press("Bild kopieren")
+    assert asked(p).len() == 3
+    p.press("Aktionen zum Bild")
+    p.press("Zur Nachricht")
+    assert !p.has("Vorheriges Bild") && p.says("Am See")
+}
+
+test "MSG-076 a phone hands a picture to its own share menu" {
+    let p = shown_in(phone_page(), [picture(71, "eins.png")], [], "")
+    p.at(p.control("Bild eins.png"), .Context, "")
+    p.press("Teilen")
+    assert asked(p) == [.Share { path: "/api/files/71", name: "eins.png", mime: "image/png" }]
+    // A computer has no such menu.
+    let wide = shown_in(app.base.Begin { browser: true, ..begin_wide() }, [picture(71, "eins.png")], [], "")
+    wide.at(wide.control("Bild eins.png"), .Context, "")
+    assert !wide.has("Teilen")
+}
+
+fn text_file(name: str, head: str, size: i64) -> model.File { model.File { id: model.Id<model.File> { n: 81 }, name: name.clone(), mime: "text/plain", size, head: head.clone() } }
+
+test "MSG-080 a text file shows its first lines, a hundred once unfolded, and all of it in a large window" {
+    let whole = ""
+    for i in 1..=120 { whole.push("let zeile$i = $i;\n") }
+    let head = "let zeile1 = 1;\nlet zeile2 = 2;"
+    let p = with_files([text_file("main.rs", head, whole.len().to_i64())], [], "")
+    assert p.says("zeile2") && !p.says("zeile3")
+    p.fake.bodies.insert("/api/files/81", whole.clone())
+    p.press("Mehr Zeilen")
+    assert p.says("zeile100 ") && !p.says("zeile101")
+    p.press("Weniger Zeilen")
+    assert !p.says("zeile3")
+    p.press("Groß anzeigen: main.rs")
+    assert p.says("zeile120") && p.has("Lange Zeilen umbrechen") && !p.has("Formatiert")
+    // The numbers stand before the lines.
+    assert p.app.screen.root.words().contains("120")
+    p.press("Lange Zeilen umbrechen")
+    assert p.says("zeile120")
+    p.press("Schließen")
+    assert !p.says("zeile120")
+    let note = with_files([text_file("lies.md", "# Titel", 7)], [], "")
+    note.fake.bodies.insert("/api/files/81", "# Titel")
+    assert !note.has("Mehr Zeilen")
+    note.press("Groß anzeigen: lies.md")
+    assert note.has("Formatiert") && !note.has("Lange Zeilen umbrechen")
+    note.press("Formatiert")
+    assert note.has("Lange Zeilen umbrechen")
+}

@@ -1,0 +1,26 @@
+/// Programs that take part: bots with a token, and services that write through a webhook.
+///
+/// What a program can call from outside keeps the addresses and shapes it had in Gelabber v0.32
+/// (`docs/BOTS.md` and `docs/WEBHOOKS.md`), so a bot or a service that runs today only needs its new
+/// token or address. These paths belong to nobody else here, since our own clients talk over
+/// `/api/socket`, so keeping them costs a translation and nothing more. One thing differs: ids are digits
+/// and no UUIDs. The guide always called them text, and a second name for every message would cost
+/// each reader something so that few programs save a line.
+///
+/// Whatever a program asks for becomes the command that a person would give, in the name of the bot or
+/// the webhook. So `srv.live.access` decides for them as for people, and there is no second set of rules.
+Package {
+    name: "srv.bots"
+    deps: [
+        Dep { name: "model", caps: [.Clock] }
+        Dep { name: "rights", caps: [.Clock] }
+        Dep { name: "store", caps: [.Clock, .Fs, .Stdio] }
+        Dep { name: "jobs", caps: [.Clock, .Fs] }
+        Dep { name: "srv.live", caps: [.Clock, .Fs, .Stdio] }
+        Dep { name: "srv.post", caps: [.Clock, .Fs, .Stdio] }
+        Dep { name: "srv.profile", caps: [.Clock, .Fs, .Stdio] }
+        Dep { name: "srv.messages", caps: [.Clock, .Fs, .Stdio] }
+        Dep { name: "sql", source: .Blood, caps: [.Clock] }
+    ]
+    test_deps: [Dep { name: "sql.sqlite", source: .Blood, caps: [.Clock, .Fs, .Stdio] }, Dep { name: "srv.links", caps: [.Clock, .Fs, .Stdio] }, Dep { name: "upload", caps: [.Clock] }]
+}

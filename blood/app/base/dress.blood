@@ -19,6 +19,8 @@ pub struct Dress {
     dense: i64 = 0
     /// Nothing moves.
     still: bool = false
+    /// Pictures and films are no brighter than the interface.
+    calm: bool = false
     /// `amber`, `light` or `dark`.
     icon: str = "amber"
 }

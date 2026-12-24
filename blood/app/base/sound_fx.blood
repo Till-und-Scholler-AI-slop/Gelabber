@@ -1,0 +1,49 @@
+/// What goes between the client and the player and recorder of its host.
+namespace app.base
+
+/// The loudspeaker and the microphone that calls use, as the host names them. Empty is the system's choice.
+pub const SPEAKER: str = "speaker"
+pub const MICROPHONE: str = "microphone"
+
+/// The host plays one sound at a time. A new `Play` ends the one before without a word about it.
+@derive(Eq, Show, std.Json)
+pub enum PlayOrder {
+    /// The file at `path` from `at_ms` on.
+    Play { path: str, at_ms: i64, speaker: str }
+    Pause
+    Go { at_ms: i64 }
+    End
+}
+
+@derive(Eq, Show, std.Json)
+pub enum PlayTold {
+    /// Several times a second while it plays. `of_ms` is 0 while the length is not known.
+    At { path: str, ms: i64, of_ms: i64 }
+    /// It stands still because something else began to play.
+    Paused { path: str }
+    Ended { path: str }
+    /// The file does not load, or this host cannot play it.
+    Failed { path: str }
+}
+
+/// `Stop` ends with `Done`, `Drop` with nothing.
+@derive(Eq, Show, std.Json)
+pub enum RecordOrder { Start { microphone: str }, Stop, Drop }
+
+@derive(Eq, Show, std.Json)
+pub enum RecordTold {
+    /// The microphone is open.
+    Runs
+    /// How loud the last tenth of a second was, 0 to 100.
+    Loud { level: i64 }
+    Done { file: Picked, ms: i64 }
+    No { why: NoRecording }
+}
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum NoRecording {
+    /// The person or the system does not allow the microphone.
+    Blocked
+    NoMicrophone
+    Broken
+}

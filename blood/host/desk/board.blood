@@ -1,0 +1,284 @@
+/// A `view.Canvas`: lines and notes under a lens, and what the pointer does on them.
+namespace host.desk
+
+/// A line that was read once from the text of its node.
+struct Inked { text: str, points: Vec<f32>, box: ui.Rect, turn: u64 = 0 }
+
+/// The canvas on the screen, its size as the client knows it, and what is pressed on it.
+struct Board { id: u32 = 0, w: i32 = 0, h: i32 = 0, held: bool = false, space: bool = false }
+
+/// What the pointer did, at a place of the window.
+@derive(Copy, Eq, Show)
+pub enum PenDid {
+    Down { pan: bool }
+    Move
+    Up
+    Stop
+    Out
+    Drift { dx: f32, dy: f32 }
+    Zoom { permille: i32 }
+}
+
+fn numbers(text: str) -> Vec<f32> {
+    let out: Vec<f32> = []
+    let n: i32 = 0
+    let less = false
+    let some = false
+    for i in 0..text.len() {
+        let ch = text.byte(i)
+        if ch == '-' { less = true } else if ch >= '0' && ch <= '9' {
+            n = n * 10 + (ch - '0').to_i32()
+            some = true
+        } else {
+            if some { out.push((if less { -n } else { n }).to_f32()) }
+            n = 0
+            less = false
+            some = false
+        }
+    }
+    if some { out.push((if less { -n } else { n }).to_f32()) }
+    out
+}
+
+fn Inked.of(text: str) -> Inked {
+    let p = numbers(text)
+    let x0: f32 = 1e9
+    let y0: f32 = 1e9
+    let x1: f32 = -1e9
+    let y1: f32 = -1e9
+    for i in 0..p.len() / 2 {
+        x0 = std.num.min<f32>(x0, p[i * 2])
+        x1 = std.num.max<f32>(x1, p[i * 2])
+        y0 = std.num.min<f32>(y0, p[i * 2 + 1])
+        y1 = std.num.max<f32>(y1, p[i * 2 + 1])
+    }
+    Inked { text: text.clone(), points: p, box: ui.Rect.new(x0, y0, x1 - x0, y1 - y0) }
+}
+
+/// Lays out what stands on a canvas: notes under the lens in its size, the rest as it is.
+fn Flow.board(mut f: Flow, n: view.Node, up: Env, w: f32, h: f32) needs { TextHost } {
+    for k in n.kids {
+        if k.kind is .Plane {
+            let (lx, ly, zoom) = k.lens()
+            let part = zoom.to_f32() / 1000.0
+            f.put(k.id, ui.Rect.new(0.0, 0.0, w, h))
+            let e = up.enter(k, f.style(k))
+            for x in k.kids {
+                if x.kind is .Ink {
+                    f.ink(x)
+                    continue
+                }
+                if zoom != 1000 { f.shrink(x, zoom) }
+                f.stand(x, e, lx.to_f32(), ly.to_f32(), part)
+            }
+        } else { f.stand(k, up, 0.0, 0.0, 1.0) }
+    }
+}
+
+fn Flow.stand(mut f: Flow, n: view.Node, up: Env, x: f32, y: f32, zoom: f32) needs { TextHost } {
+    let (sx, sy, _) = n.spot() ?? (0, 0, "")
+    let w = f.wide(n, up)
+    let h = f.place(n, up, w, -1.0)
+    f.put(n.id, ui.Rect.new(x + sx.to_f32() * zoom, y + sy.to_f32() * zoom, w, h))
+}
+
+/// Notes the size of everything below a lens. The styles of these nodes are scaled by it.
+fn Flow.shrink(mut f: Flow, n: view.Node, zoom: i32) {
+    f.zooms.insert(n.id, zoom)
+    for k in n.kids { f.shrink(k, zoom) }
+}
+
+fn Flow.ink(mut f: Flow, n: view.Node) {
+    let old = move f.inks.remove(n.id)
+    let l = if move old is .Some(x) && x.text == n.text { move x } else { Inked.of(n.text) }
+    l.turn = f.turn
+    f.inks.insert(n.id, move l)
+}
+
+fn times(n: u16, zoom: i32) -> u16 { if n == 0 { 0 } else { std.num.max<i32>(1, (n.to_i32() * zoom + 500) / 1000).to_u16() } }
+
+fn sized(n: kit.Size, zoom: i32) -> kit.Size { match n { .Px(x) => .Px(times(x, zoom)), _ => n } }
+
+/// A style in another size.
+fn scaled(s: kit.Style, zoom: i32) -> kit.Style {
+    kit.Style {
+        w: sized(s.w, zoom), h: sized(s.h, zoom), max_w: times(s.max_w, zoom), min_h: times(s.min_h, zoom), max_h: times(s.max_h, zoom), gap: times(s.gap, zoom)
+        pad: kit.Pad { t: times(s.pad.t, zoom), r: times(s.pad.r, zoom), b: times(s.pad.b, zoom), l: times(s.pad.l, zoom) }, ..s
+    }
+}
+
+const SEGMENTS: u64 = 256
+
+@derive(Copy)
+struct Segment { a: ui.canvas.Pt, b: ui.canvas.Pt, w: f32, ink: ui.Color }
+
+fn Desk.board(d: Desk, n: view.Node, s: kit.Style, c: Ctx, r: ui.Rect, mut v: ui.View<Msg>) {
+    let st = v.style(ui.Style { bg: .Some(d.ink(s.bg)), clip_children: true, transition: .Snap })
+    let g = v.open_stack("b", ui.Box { w: .Fixed { pt: r.w }, h: .Fixed { pt: r.h }, style: st })
+    v.describe(0, n.label)
+    let some: Vec<Segment> = []
+    let chunk: u64 = 0
+    for k in n.kids {
+        if !(k.kind is .Plane) {
+            d.box(k, d.flow.style(k), c, mut v)
+            continue
+        }
+        let (lx, ly, zoom) = k.lens()
+        let part = zoom.to_f32() / 1000.0
+        let inner = c.into(k, d.flow.style(k), ui.Rect.zero())
+        for x in k.kids {
+            if x.kind is .Ink {
+                d.trace(x, lx.to_f32(), ly.to_f32(), part, r, mut some)
+                while some.len() >= SEGMENTS {
+                    lines(some.slice(0, SEGMENTS), chunk, r, mut v)
+                    some = some.slice(SEGMENTS, some.len())
+                    chunk += 1
+                }
+                continue
+            }
+            let at = d.flow.at[x.id.to_u64()]
+            if at.x > r.w || at.y > r.h || at.x + at.w < 0.0 || at.y + at.h < 0.0 {
+                // The Tab key reaches it also out of sight.
+                if x.id != d.focus && x.id != d.want { continue }
+            }
+            if !some.is_empty() {
+                lines(some, chunk, r, mut v)
+                some.clear()
+                chunk += 1
+            }
+            d.box(x, d.flow.style(x), inner, mut v)
+        }
+        if !some.is_empty() {
+            lines(some, chunk, r, mut v)
+            some.clear()
+            chunk += 1
+        }
+    }
+    v.end(g)
+    let id = n.id
+    v.on_input() { move e => pen_input(id, e) }
+}
+
+/// The parts of a line that are in sight. Places closer than a pixel and a half are one.
+fn Desk.trace(d: Desk, n: view.Node, x: f32, y: f32, zoom: f32, r: ui.Rect, mut out: Vec<Segment>) {
+    let .Some(l) = d.flow.inks.get_view(n.id) else { return }
+    let w = std.num.max<f32>(1.0, n.w.to_f32() * zoom)
+    if l.points.len() < 2 || x + l.box.x * zoom - w > r.w || y + l.box.y * zoom - w > r.h || x + (l.box.x + l.box.w) * zoom + w < 0.0 || y + (l.box.y + l.box.h) * zoom + w < 0.0 { return }
+    let ink = d.ink(d.flow.style(n).ink)
+    let many = l.points.len() / 2
+    let a = ui.canvas.Pt.new(x + l.points[0] * zoom, y + l.points[1] * zoom)
+    for i in 1..many {
+        let b = ui.canvas.Pt.new(x + l.points[i * 2] * zoom, y + l.points[i * 2 + 1] * zoom)
+        let last = i + 1 == many
+        if !last && ui.canvas.Pt.dist(a, b) < 1.5 { continue }
+        // A dot is a line without a length, and a line needs some to be drawn.
+        if last && a.x == b.x && a.y == b.y { b.x += 0.01 }
+        let out_of_sight = std.num.min<f32>(a.x, b.x) - w > r.w || std.num.max<f32>(a.x, b.x) + w < 0.0 || std.num.min<f32>(a.y, b.y) - w > r.h || std.num.max<f32>(a.y, b.y) + w < 0.0
+        if !out_of_sight { out.push(Segment { a, b, w, ink }) }
+        a = b
+    }
+}
+
+fn lines(all: Vec<Segment>, chunk: u64, r: ui.Rect, mut v: ui.View<Msg>) {
+    let g = place_at(mut v, view.mix(chunk + 1, 77), 0.0, 0.0, v.style(ui.Style { blocks_input: false }))
+    v.canvas_static("lines", ui.Size { w: r.w, h: r.h }) { mut ctx =>
+        for s in all { ctx.line(s.a, s.b, ui.canvas.StrokeStyle { width: s.w, caps: ui.CAP_ROUND, ..ui.canvas.StrokeStyle.plain(s.ink) }) }
+    }
+    v.decorative()
+    v.end(g)
+}
+
+/// What the pointer means on a canvas, and on a note that lies on it. `id` is the node under it.
+fn pen_input(id: u32, e: ui.InputEvent) -> ui.Reply<Msg> {
+    let x = e.rect.x + e.x
+    let y = e.rect.y + e.y
+    match e.kind {
+        .Down { button, .. } => if button is .Right { .Pass } else { .Send(.Pen { id, did: .Down { pan: button is .Middle }, x, y }) }
+        .Move => .Send(.Pen { id, did: .Move, x, y })
+        .Up { .. } => .Send(.Pen { id, did: .Up, x, y })
+        .Cancel => .Send(.Pen { id, did: .Stop, x, y })
+        .Leave => .Send(.Pen { id, did: .Out, x, y })
+        .Wheel { dx, dy, .. } => .Send(.Pen { id, x, y, did: if e.mods.cmd || e.mods.ctrl { .Zoom { permille: (1000.0 * std.f32.exp(-std.num.clamp<f32>(dy, -50.0, 50.0) / 200.0)).to_i32() } } else if e.mods.shift && dx == 0.0 { .Drift { dx: -dy, dy: 0.0 } } else { .Drift { dx: -dx, dy: -dy } } })
+        .Key { key: .Space, .. } => .Send(.PenSpace { on: true })
+        .KeyUp { key: .Space } => .Send(.PenSpace { on: false })
+        _ => .Pass
+    }
+}
+
+/// A note on a canvas: the pointer belongs to the canvas, the keyboard to the note.
+fn note_input(id: u32, ears: u32, e: ui.InputEvent) -> ui.Reply<Msg> {
+    match e.kind {
+        .Focus => .Send(.Focus { id })
+        .Blur => .Send(.Blur { id })
+        .Key { key, .. } if !(key is .Space) => {
+            if key is .Enter && plain(e.mods) { return if ears & view.Event.Press.bit() != 0 { .Send(.Press { id }) } else { .Pass } }
+            if ears & view.Event.Key.bit() == 0 || e.mods.cmd || e.mods.ctrl || e.mods.opt { return .Pass }
+            let name = match key { .Left => "ArrowLeft", .Right => "ArrowRight", .Up => "ArrowUp", .Down => "ArrowDown", .Delete => "Delete", .Backspace => "Backspace", _ => return .Pass }
+            .Send(.Does { id, event: .Key, text: if e.mods.shift { "Shift+$name" } else { name.clone() } })
+        }
+        _ => pen_input(id, e)
+    }
+}
+
+/// Tells the client what the pointer did on its canvas, as `view.Pen` says it.
+fn Desk.pen(mut d: Desk, mut a: app.shell.App, now: i64, from: u32, did: PenDid, x: f32, y: f32) {
+    let id = around(a.screen.root, from, { k => k is .Canvas })
+    let .Some(r) = d.rect_of(a.screen.root, id) else { return }
+    let px = std.f32.round(x - r.x).to_i32()
+    let py = std.f32.round(y - r.y).to_i32()
+    let name = match a.screen.root.at(id) { .Some(n) => d.named_at(n, x - r.x, y - r.y), .None => return }
+    let p: view.Pen = match did {
+        .Down { pan } => {
+            d.board.held = true
+            .Down { x: px, y: py, pan: pan || d.board.space, name }
+        }
+        .Move => if d.board.held { .Move { points: [px, py], name } } else { .Over { x: px, y: py } }
+        .Up => {
+            if !d.board.held { return }
+            d.board.held = false
+            .Up
+        }
+        .Stop => {
+            d.board.held = false
+            .Stop
+        }
+        .Out => {
+            if d.board.held { return }
+            .Out
+        }
+        .Drift { dx, dy } => .Drift { x: std.f32.round(dx).to_i32(), y: std.f32.round(dy).to_i32() }
+        .Zoom { permille } => .Zoom { x: px, y: py, permille }
+    }
+    let _ = a.act(now, id, .Pen, p.text())
+}
+
+/// The name of the topmost thing at a place of the canvas.
+fn Desk.named_at(d: Desk, n: view.Node, x: f32, y: f32) -> str {
+    for k in n.kids {
+        if !(k.kind is .Plane) { continue }
+        let i = k.kids.len()
+        while i > 0 {
+            i -= 1
+            if k.kids[i].spot() is .Some((_, _, name)) && !name.is_empty() {
+                let at = d.flow.at[k.kids[i].id.to_u64()]
+                if x >= at.x && y >= at.y && x < at.x + at.w && y < at.y + at.h { return name.clone() }
+            }
+        }
+    }
+    ""
+}
+
+/// Tells the client how large its canvas is, if that is new.
+fn Desk.size_board(mut d: Desk, mut a: app.shell.App, now: i64) -> bool {
+    let id = find_kind(a.screen.root, .Canvas)
+    if id == 0 {
+        d.board = Board {}
+        return false
+    }
+    let r = d.flow.at[id.to_u64()]
+    let (w, h) = (r.w.to_i32(), r.h.to_i32())
+    if d.board.id == id && d.board.w == w && d.board.h == h || w <= 0 || h <= 0 { return false }
+    d.board = Board { id, w, h, ..d.board }
+    let _ = a.act(now, id, .Pen, view.Pen.Size { w, h }.text())
+    true
+}

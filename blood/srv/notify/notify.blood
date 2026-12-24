@@ -70,7 +70,12 @@ pub fn handle(mut w: srv.live.World, who: srv.live.Actor, move cmd: model.Notify
         }
         .Usual(u) => {
             let _ = srv.live.need_server(w, who, u.server, .Manage)?
+            // Silence is for each person to choose.
+            if u.level is .Nothing { fail .Bad { field: .Choice, why: .Wrong } }
+            let was = settings_of(who.user, .Some(u.server))?.usual_of(u.server)
+            if was == u.level { return .Yes(.Done) }
             let text = std.json.encode(u.level)
+            w.audit(who, u.server, .ServerChanged, srv.live.Entry { changes: srv.live.changed([(.AllNotify, .Is(was is .All), .Is(u.level is .All))]) })?
             let _ = sql"INSERT INTO notify_usual(server, level) VALUES(${u.server}, $text) ON CONFLICT(server) DO UPDATE SET level = excluded.level".exec()?
             w.tell(.Server(u.server), .Notify(.Usual(move u)))
             .Yes(.Done)
@@ -182,20 +187,17 @@ priv fn reacted(mut w: srv.live.World, room: model.Id<model.Room>, id: model.Id<
 }
 
 /// What holds for a person in a room.
-pub fn rule_of(user: model.Id<model.User>, room: model.Room) -> notice.Rule needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+pub fn rule_of(user: model.Id<model.User>, room: model.Room) -> notice.Rule needs { sql.Db, std.sys.Clock } fails { sql.Error } { settings_of(user, room.server)?.rule(room, srv.live.now_ms()) }
+
+/// All that a person chose, with what one server chose for its members.
+pub fn settings_of(user: model.Id<model.User>, server: Option<model.Id<model.Server>>) -> notice.Settings needs { sql.Db } fails { sql.Error } {
     let usual: Vec<model.Notify.Usual> = []
-    if room.server is .Some(id) {
+    if server is .Some(id) {
         for u in sql"SELECT server, level FROM notify_usual WHERE server = $id".query_as<Usual>()? {
             if (try std.json.decode<model.Notify.Level>(u.level)) is .Ok(level) { usual.push(model.Notify.Usual { server: id, level }) }
         }
     }
-    notice.Settings { choices: choices(user)?, usual }.rule(room, srv.live.now_ms())
-}
-
-/// Whether this person muted the whole server.
-pub fn is_muted(user: model.Id<model.User>, server: model.Id<model.Server>) -> bool needs { sql.Db, std.sys.Clock } fails { sql.Error } {
-    let now = srv.live.now_ms()
-    choices(user)?.any({ c => c.place == .Server(server) && c.muted_ms is .Some(until) && until > now })
+    notice.Settings { choices: choices(user)?, usual, prefs: prefs(user)? }
 }
 
 /// Whether this person themselves asked for every message there.

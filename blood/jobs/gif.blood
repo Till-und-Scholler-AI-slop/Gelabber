@@ -1,0 +1,32 @@
+/// Takes a GIF of the search service in, so that a message shows it from our own server for ever.
+namespace jobs
+
+pub const GIF_MOST: u64 = 16_777_216
+
+/// `ask` is the question about the GIF `slug`, `tell` lets the service know that somebody sends it, as it
+/// wants. The bytes go into `files` under the name `id`.
+@derive(Eq, Show)
+pub struct GifPick { ask: Fetch, tell: Fetch, slug: str, files: str, id: i64 }
+
+@derive(Eq, Show)
+pub enum GifCame {
+    Here { id: i64, title: str, kept: Kept }
+    /// The service refuses more questions for now. `wait` is what it says, in seconds.
+    Paused { wait: str }
+    /// It does not know this GIF any more.
+    Gone
+    Down
+}
+
+priv fn pick(p: GifPick) -> GifCame needs { std.sys.Fs, Outside } {
+    let .Some(a) = Outside.fetch(p.ask) else { return .Down }
+    if a.status == 429 { return .Paused { wait: a.wait.clone() } }
+    if a.status != 200 { return if a.status == 404 { .Gone } else { .Down } }
+    let .Some(all) = cards.read_gifs(a.body) else { return .Down }
+    let .Some(hit) = cards.find_gif(all, p.slug) else { return .Gone }
+    let .Some(b) = Outside.fetch(Fetch { url: hit.url.clone(), most: GIF_MOST, wait_ms: 30_000 }) else { return .Down }
+    if b.status != 200 { return if b.status == 404 || b.status == 410 { .Gone } else { .Down } }
+    let .Some(kept) = store_as(p.files, p.id, b.body, PICTURE_SIDE_MOST) else { return .Down }
+    let _ = Outside.fetch(p.tell)
+    .Here { id: p.id, title: hit.gif.title.clone(), kept }
+}

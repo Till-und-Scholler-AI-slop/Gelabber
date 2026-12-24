@@ -38,8 +38,6 @@ pub struct State {
     home: Overview = Overview {}
     giving: Giving = Giving {}
     into: Coming = Coming {}
-    /// Requests to join that were told, by server.
-    told: Map<model.Id<model.Server>, Told> = Map.new()
     templates: Templates = Templates {}
     plans: Plans = Plans {}
     /// Picked for a new folder.
@@ -66,6 +64,7 @@ pub enum Msg {
     Create
     Shut
     PickRoles
+    Whiteboard(model.Id<model.Server>)
     /// What members showed to the moderators.
     Flags(model.Id<model.Server>)
     Report(model.Id<model.Server>)
@@ -122,6 +121,7 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
             take_back(mut s, mut c)
             s.form = .None
         }
+        .Whiteboard(server) => c.go(.Board(server))
         .Settings(server) => c.go(.Settings { of: .Server { server }, section: "" })
         .Requests(server) => c.go(.Settings { of: .Server { server }, section: "requests" })
         .Confirm { room, warning, whole } => {
@@ -232,9 +232,7 @@ pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
         .Event(.Message(.New { message, .. })) => { if c.place is .Overview(_) && message.author != c.me { s.home.news.push(message.clone()) } }
         .Timer { tag } => {
             if tag == FIND { search(mut s, mut c) }
-            if tag == TOLD { tell_later(mut s, mut c) }
         }
-        .Event(.Join(.New(j))) => hear_wish(mut s, j, mut c)
         .No { command: .Server(cmd), refusal } => {
             s.busy = false
             match cmd {
@@ -262,13 +260,7 @@ pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
             if s.coming == .Some(server.id) { arrive(mut s, server.id, mut c) }
             else if c.place is .Start { c.open_server(server.id) }
         }
-        .Event(.Join(.Mine(a))) => {
-            match a.state {
-                .Accepted => c.say(lang.joining.taken_in(c.language, a.name))
-                .Declined => c.say(lang.joining.turned_down(c.language, a.name))
-                .Open => {}
-            }
-        }
+        .Event(.Join(e)) => hear_joins(e, mut c)
         .SignedOut => s = State {}
         _ => {}
     }

@@ -44,7 +44,8 @@ test "with approval on, a link leads to a request, which a moderator accepts or 
         // Only moderators hear of it, with the name of who made the link.
         assert s.heard(rafi)?.is_empty()
         let heard = s.heard(till)?
-        assert heard.len() == 1 && heard[0] is .Join(.New(j)) && j.text == "Till" && j.person.id == eva.user && j.invited_by is .Some(u) && u.id == rafi.user
+        assert heard.len() == 2 && heard[0] is .Join(.New(j)) && j.text == "Till" && j.person.id == eva.user && j.invited_by is .Some(u) && u.id == rafi.user
+        assert heard[1] is .Join(.Waiting { server: at, count: 1, person: .Some(p) }) && at == server && p.id == eva.user
         assert start_joins(s.world, till)?.open.len() == 1 && start_joins(s.world, rafi)?.open.is_empty() && start_joins(s.world, eva)?.asked.len() == 1
         assert (try ask(mut s, rafi, .Join(.Accept { id }))) == .Err(.Denied(.Lacks(.ModerateMembers)))
         assert (try ask(mut s, eva, .Join(.Accept { id }))) == .Err(.Missing)
@@ -72,8 +73,31 @@ test "with approval on, a link leads to a request, which a moderator accepts or 
         let .Yes(.Join(.Decided { joins, more: false })) = ask(mut s, till, .Join(.Decided { server, before: .None }))? else { assert false }
         assert joins.len() == 1 && joins[0].state == .Accepted && joins[0].by is .Some(by) && by.id == till.user
         wait(model.DECIDED_KEPT_MS + 1)
-        tick_joins()?
+        tick_joins(mut s.world)?
         assert ask(mut s, till, .Join(.Decided { server, before: .None }))? == .Yes(.Join(.Decided { joins: [], more: false }))
+    }
+}
+
+test "SRV-164 moderators hear of the first request at once, and of those that still wait together after five minutes" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = open()?
+        let (till, rafi, eva) = (s.till.clone(), s.rafi.clone(), s.eva.clone())
+        set_all(mut s, [.Asks(true)])?
+        let code = link(mut s, rafi, model.Invite.Terms {})?
+        let calls: Vec<(i64, bool)> = []
+        let _ = asked(mut s, eva, code, "")?
+        for name in ["fred", "gina", "hugo"] {
+            let who = newcomer(mut s, name)?
+            let id = asked(mut s, who, code, "")?
+            if name == "hugo" { let _ = ask(mut s, who, .Join(.Withdraw { id }))? }
+        }
+        for minute in 0..12i64 {
+            s.world.act<()>(.None) { mut w => tick_joins(mut w)? }?
+            assert !s.heard(rafi)?.any({ e => e is .Join(.Waiting { .. }) })
+            for e in s.heard(till)? { if e is .Join(.Waiting { count, person, .. }) { calls.push((count, person.is_some())); assert count == 1 || minute == 5 } }
+            wait(60_000)
+        }
+        assert calls == [(1, true), (2, false)]
     }
 }
 

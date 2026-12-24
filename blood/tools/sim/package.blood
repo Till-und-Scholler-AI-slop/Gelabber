@@ -1,0 +1,13 @@
+/// `tools.sim FROM [COUNT] [LENGTH] [TRIES]`: plays the town under many seeds, or tells the story of one. A failure is cut down to the few
+/// deeds that cause it and told as a story.
+Package {
+    name: "tools.sim"
+    entry: "tools.sim.main"
+    ffi: Ffi {}
+    caps: [.Clock, .Fs, .Env, .Stdio, .Net, .Random, .Process, .Scheduler]
+    deps: [
+        Dep { name: "sim", allow_ffi: true, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
+        Dep { name: "quic", allow_ffi: true, caps: [.Net, .Clock] }
+        Dep { name: "opus", allow_ffi: true }
+    ]
+}

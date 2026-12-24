@@ -86,6 +86,17 @@ everywhere(it => {
     await page.getByRole('menu').waitFor({ state: 'detached' })
   })
 
+  it('a menu that opens from a row of a menu stands where that row was', {}, async page => {
+    await scene(page, 'rail')
+    await page.getByRole('navigation', { name: 'Server' }).getByRole('button', { name: /^Chor/ }).first().click({ button: 'right' })
+    const row = page.getByRole('menuitem', { name: /^In Ordner/ })
+    const was = await row.boundingBox()
+    await row.click()
+    await row.waitFor({ state: 'detached' })
+    const now = await page.getByRole('menu').boundingBox()
+    assert.ok(Math.abs(now.x - was.x) < 2 && now.y >= was.y, `the menu stands at ${now.x}, ${now.y}, the row was at ${was.x}, ${was.y}`)
+  })
+
   it('APP-033 a dialog keeps the focus inside, starts on the harmless button and gives it back', {}, async page => {
     await scene(page, 'delete')
     assert.equal(await focused(page), 'Abbrechen')
@@ -371,6 +382,46 @@ everywhere(it => {
     await page.getByText('gibt es nicht').first().waitFor()
   })
 
+  it('APP-252 APP-268 the icon of the tab gets a red dot, and the installed app a number', {}, async page => {
+    await page.addInitScript(() => {
+      window.badges = []
+      navigator.setAppBadge = async n => { badges.push(n) }
+      navigator.clearAppBadge = async () => { badges.push(0) }
+    })
+    await scene(page, 'talk')
+    await page.evaluate(async () => {
+      const link = document.querySelector('link[rel="icon"]') ?? document.head.appendChild(Object.assign(document.createElement('link'), { rel: 'icon' }))
+      link.href = '/api/files/1'
+      window.icon = () => link.href
+      const { notices } = await import('/notices.js')
+      window.mine = notices(() => {}, () => {})
+    })
+    const mark = m => page.evaluate(m => mine.orders.Mark({ 0: m }), m)
+    // The corner where the dot stands.
+    const corner = () => page.evaluate(async () => {
+      const picture = new Image(), pen = document.createElement('canvas').getContext('2d')
+      picture.src = icon()
+      await picture.decode()
+      pen.drawImage(picture, 0, 0, 64, 64)
+      return [...pen.getImageData(46, 46, 1, 1).data]
+    })
+    const dotted = page.waitForFunction.bind(page, () => icon().startsWith('data:'))
+    await mark('Some')
+    await dotted()
+    assert.deepEqual(await corner(), [0xe5, 0x48, 0x4d, 255])
+    // Another icon that the person chooses gets the dot too.
+    await page.evaluate(() => { document.querySelector('link[rel="icon"]').href = '/api/files/2' })
+    await dotted()
+    await mark({ Count: { n: 3 } })
+    await mark('None')
+    await page.waitForFunction(() => icon().endsWith('/api/files/2'))
+    // Read again before the picture was drawn: no dot may stay.
+    await page.evaluate(() => { mine.orders.Mark({ 0: 'Some' }); mine.orders.Mark({ 0: 'None' }) })
+    await page.waitForTimeout(200)
+    assert.match(await page.evaluate(() => icon()), /files\/2$/)
+    assert.deepEqual(await page.evaluate(() => badges), [0, 3, 0, 0, 0])
+  })
+
   it('a screen reader finds landmarks, names and states', {}, async page => {
     await scene(page, 'talk')
     for (const [role, name] of [['navigation', 'Server'], ['navigation', 'Kanäle'], ['main'], ['complementary', 'Mitglieder'], ['feed', 'Nachrichten'], ['textbox', 'Nachricht an #allgemein'], ['heading', 'allgemein']]) {
@@ -391,7 +442,7 @@ everywhere(it => {
       await scene(page, 'talk')
       // Whoever reads further up also has the button to the newest messages.
       await page.evaluate(z => { document.documentElement.style.fontSize = `${16 * z}px`; document.querySelector('.to-newest').parentElement.setAttribute('data-away', '') }, zoom)
-      const out = await page.evaluate(() => [...document.querySelectorAll('#app *')].filter(e => e.checkVisibility() && e.getBoundingClientRect().right > innerWidth + 1).map(e => `${e.tagName}.${e.getAttribute('class')}`))
+      const out = await page.evaluate(() => [...document.querySelectorAll('#app *:not(svg *)')].filter(e => e.checkVisibility() && e.getBoundingClientRect().right > innerWidth + 1).map(e => `${e.tagName}.${e.getAttribute('class')}`))
       assert.deepEqual(out, [], `at ${width} times ${zoom}`)
       const words = await page.locator('.composer-text').evaluate(el => el.clientWidth / parseFloat(getComputedStyle(el).fontSize))
       assert.ok(words > 4.5, `room for only ${words} em of text at ${width} times ${zoom}`)

@@ -1,0 +1,59 @@
+/// Servers in the archive of a person.
+namespace srv.servers
+
+pub fn share_invites(user: model.Id<model.User>) -> Vec<srv.live.Share> {
+    [.Rows { path: "invites.json", of: sql"SELECT n AS id, NULL AS room, text FROM (SELECT row_number() OVER (ORDER BY made_ms, code) AS n, json_object('code', code, 'server', server, 'made_at', ${srv.live.stamp_of(sql"made_ms")}, 'valid_until', ${srv.live.stamp_of(sql"ends_ms")}, 'uses_most', uses_most, 'uses', uses) AS text FROM invites WHERE maker = $user) WHERE n > 0", by: sql"n" }]
+}
+
+/// The applications of the person to servers. Who decided about them stays out.
+pub fn share_joins(user: model.Id<model.User>) -> Vec<srv.live.Share> {
+    [.Rows { path: "join_requests.json", of: sql"SELECT id, NULL AS room, json_object('server', server, 'at', ${srv.live.stamp_of(sql"made_ms")}, 'text', text, 'state', state) AS text FROM joins WHERE person = $user", by: sql"id" }]
+}
+
+/// The events that the person made, those they are going to, and how they arranged their servers.
+pub fn share_plans(user: model.Id<model.User>) -> Vec<srv.live.Share> {
+    [
+        .Rows { path: "events.json", of: sql"SELECT id, room, json_object('server', server, 'title', title, 'text', about, 'starts_at', ${srv.live.stamp_of(sql"start_ms")}, 'ends_at', ${srv.live.stamp_of(sql"end_ms")}) AS text FROM plans WHERE maker = $user", by: sql"id" }
+        .Rows { path: "events_going.json", of: sql"SELECT plan AS id, NULL AS room, json_object('event', plan, 'since', ${srv.live.stamp_of(sql"at_ms")}) AS text FROM going WHERE user = $user", by: sql"plan" }
+        .Rows { path: "server_order.json", of: sql"SELECT user AS id, NULL AS room, rail AS text FROM rails WHERE user = $user", by: sql"user" }
+    ]
+}
+
+/// One file for each server that the person owns: how it is set up. Other members do not appear in it, a
+/// channel only says how many of them it names.
+pub fn share(w: srv.live.World, user: model.Id<model.User>) -> Vec<srv.live.Share> needs { sql.Db } fails { sql.Error } {
+    let out: Vec<srv.live.Share> = []
+    for s in w.servers_of(user) {
+        if s.owner != user { continue }
+        let .Some(c) = w.servers.get_view(s.id) else { continue }
+        let roles: Vec<RoleSheet> = []
+        for r in c.board.roles { roles.push(RoleSheet { id: r.id, name: r.name.clone(), about: r.about.clone(), may: names_of(r.flags), colour: r.colour, second_colour: r.second, icon: r.icon.clone(), shown_apart: r.apart, self_assignable: r.self_assignable, mentionable: r.mentionable }) }
+        let rooms: Vec<RoomSheet> = []
+        for r in w.rooms_of(s.id) { rooms.push(RoomSheet { id: r.id, kind: r.kind, name: r.name.clone(), category: r.parent, place: r.place, seen_by: admitted(c.board, r.seen_by), used_by: admitted(c.board, r.used_by) }) }
+        let sheet = ServerSheet { id: s.id, name: s.name.clone(), picture: s.picture, everyone_may: names_of(c.board.base), safety: c.board.safety.clone(), blocked_words: srv.live.blocked_words(s.id)?, roles, channels: rooms, members: c.members.len() }
+        out.push(.Text { path: "owned_servers/${srv.live.share_name(s.name)}-${s.id.n}.json", text: "${std.json.encode(sheet)}\n" })
+    }
+    out
+}
+
+@derive(std.Json)
+priv struct ServerSheet { id: model.Id<model.Server>, name: str, picture: Option<model.Id<model.File>>, everyone_may: Vec<model.Flag>, safety: model.Safety, blocked_words: Vec<str>, roles: Vec<RoleSheet>, channels: Vec<RoomSheet>, members: u64 }
+@derive(std.Json)
+priv struct RoleSheet { id: model.Id<model.Role>, name: str, about: str, may: Vec<model.Flag>, colour: u32, second_colour: u32, icon: str, shown_apart: bool, self_assignable: bool, mentionable: bool }
+@derive(std.Json)
+priv struct RoomSheet { id: model.Id<model.Room>, kind: model.RoomKind, name: str, category: Option<model.Id<model.Room>>, place: i64, seen_by: Option<Admitted>, used_by: Option<Admitted> }
+@derive(std.Json)
+priv struct Admitted { roles: Vec<str>, members: u64 }
+
+priv fn names_of(f: model.Flags) -> Vec<model.Flag> {
+    let out: Vec<model.Flag> = []
+    for x in model.FLAGS { if f.has(x) { out.push(x) } }
+    out
+}
+
+priv fn admitted(b: model.Board, a: Option<model.Admits>) -> Option<Admitted> {
+    let .Some(x) = a else { return .None }
+    let roles: Vec<str> = []
+    for r in b.roles { if x.roles.contains(r.id) { roles.push(r.name.clone()) } }
+    .Some(Admitted { roles, members: x.people.len() })
+}

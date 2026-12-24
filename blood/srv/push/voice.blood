@@ -1,0 +1,62 @@
+/// Pushes about voice channels: somebody went live, or sat down where nobody was.
+namespace srv.push
+
+priv const CALL: srv.live.Rate = srv.live.Rate { most: 1, per_ms: 600_000 }
+priv const LIVE: srv.live.Rate = srv.live.Rate { most: 1, per_ms: 1_800_000 }
+/// Whoever hears of it later than this comes too late.
+priv const VOICE_KEEP_S: i64 = 600
+
+priv fn in_voice(mut w: srv.live.World, id: model.Id<model.Room>, by: model.Id<model.User>, live: bool) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let .Some(room) = w.rooms.get_cloned(id) else { return }
+    let .Some(server) = room.server else { return }
+    let .Some(c) = w.servers.get_view(server) else { return }
+    let (server_name, crowded) = (c.server.name.clone(), c.members.len() > CROWD)
+    if live { if w.is_limited("push-live", "${server.n}:${by.n}", LIVE) { return } } else if w.is_limited("push-call", "${id.n}", CALL) { return }
+    let class: srv.live.PushClass = if live { .Other } else { .Called }
+    if !w.has_push_room(class) { return }
+    let now = srv.live.now_ms()
+    let name = name_in(w, by, .Some(server))
+    let tag = if live { "live.${server.n}.${by.n}" } else { "call.${id.n}" }
+    for user in w.pushes.users.items_view().to_vec() {
+        if user == by || w.is_busy(user) || w.blocks(user, by) || (try srv.live.seat_rights(w, user, id, now)).is_err() { continue }
+        // Their app is open: in front, or in a call where they see it.
+        if w.windows(user).any({ x => x.front }) || sits_on(w, user, server) { continue }
+        let s = srv.notify.settings_of(user, .Some(server))?
+        if live && !s.wants_lives(room, now) || !live && !s.wants_calls(room, now) { continue }
+        let mine = s.of(.Server(server))
+        if crowded && live && mine.lives.is_none() && !srv.notify.chose_all(user, room)? { continue }
+        for t in targets(w, user)? {
+            if !kinds_of(t.kinds).contains(.Voice) { continue }
+            let l = model.Language.read(t.language)
+            let title = if !s.prefs.hide { "$name · $server_name" } else if live { lang.notify.is_live(l, name) } else { lang.notify.began_a_call(l, name) }
+            let body = if s.prefs.hide { "" } else if live { lang.notify.live_in(l, room.name) } else { lang.notify.call_began(l, room.name) }
+            put(mut w, t, .Show { tag: tag.clone(), title, body, path: path_of(room) }, About { class, number: id.n, keep_s: VOICE_KEEP_S })
+            w.pushes.rang.retain { r => r.tag != tag || r.device != t.id }
+            w.pushes.rang.push(srv.live.Rang { room: id, live: if live { .Some(by) } else { .None }, tag: tag.clone(), user, device: t.id })
+        }
+    }
+}
+
+priv fn sits_on(w: srv.live.World, user: model.Id<model.User>, server: model.Id<model.Server>) -> bool {
+    w.sittings_of(user).any { s => w.rooms.get_view(s.seat.room) is .Some(r) && r.server == .Some(server) }
+}
+
+priv fn goes_on(w: srv.live.World, r: srv.live.Rang) -> bool {
+    match r.live {
+        .Some(by) => w.sittings_of(by).any { s => s.state.live && s.seat.room == r.room }
+        .None => w.call_in(r.room).is_some()
+    }
+}
+
+/// Once a second. Takes back what was said of calls and Lives that are over.
+pub fn beat(mut w: srv.live.World) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    if w.pushes.rang.is_empty() { return }
+    let over: Vec<srv.live.Rang> = [r.clone() for r in w.pushes.rang if !goes_on(w, r)]
+    if over.is_empty() { return }
+    w.pushes.rang.retain { r => !over.contains(r) }
+    for r in over {
+        for t in targets(w, r.user)? {
+            if t.id == r.device && !is_apple(t.endpoint) { put(mut w, t, .Read { tag: r.tag.clone(), upto: 0 }, About { class: .Other, number: r.room.n }) }
+        }
+    }
+}
