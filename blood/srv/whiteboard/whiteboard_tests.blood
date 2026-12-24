@@ -87,7 +87,7 @@ test "VOX-233 only connections that have the board open hear of it, and pointers
     }
 }
 
-test "a member changes and erases only their own, a manager erases everybody's" {
+test "VOX-227 VOX-228 VOX-229 a member changes, moves and erases only their own, a manager erases everybody's" {
     provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
         let s = open()?
         let (till, rafi) = (s.till.clone(), s.rafi.clone())
@@ -97,6 +97,9 @@ test "a member changes and erases only their own, a manager erases everybody's" 
         let line = draw_it(mut s, rafi, "c", stroke())?
         let _ = ask(mut s, rafi, .Change { id: mine, shape: note("drei") })?
         assert board(mut s, rafi)?[0].shape == note("drei")
+        let there: model.Drawing.Shape = .Note { colour: .Amber, x: -300, y: 80, text: "drei" }
+        let _ = ask(mut s, rafi, .Change { id: mine, shape: there.clone() })?
+        assert board(mut s, rafi)?[0].shape == there
         assert (try ask(mut s, rafi, .Change { id: theirs, shape: note("x") })) is .Err(.Forbidden)
         assert (try ask(mut s, till, .Change { id: mine, shape: note("x") })) is .Err(.Forbidden)
         assert (try ask(mut s, rafi, .Change { id: line, shape: note("x") })) is .Err(.Bad { .. })
@@ -115,6 +118,56 @@ test "a member changes and erases only their own, a manager erases everybody's" 
         tick()?
         assert (try ask(mut s, rafi, .Back { server, ids: [line] })) is .Err(.Missing)
         assert board(mut s, rafi)?.map({ d => d.id }) == [theirs]
+    }
+}
+
+test "VOX-225 VOX-226 strokes, rectangles and arrows are kept as they were drawn, within the edges of the board" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = open()?
+        let rafi = s.rafi.clone()
+        let long: Vec<i32> = Vec.filled(2_000, 0)
+        let right: Vec<model.Drawing.Shape> = [
+            .Stroke { colour: .Text, size: .Thin, points: long.clone() }
+            .Stroke { colour: .Violet, size: .Thick, points: [-100_000, 100_000] }
+            .Rectangle { colour: .Blue, size: .Medium, x: -5, y: 7, w: 90, h: 40 }
+            .Arrow { colour: .Green, size: .Thick, x: 3, y: 4, to_x: -50, to_y: 60 }
+        ]
+        for i in 0..right.len() { let _ = draw_it(mut s, rafi, "k$i", right[i])? }
+        assert board(mut s, rafi)?.map({ d => d.shape.clone() }) == right
+        long.push(0)
+        long.push(0)
+        let wrong: Vec<model.Drawing.Shape> = [
+            .Stroke { colour: .Text, size: .Thin, points: long }
+            .Stroke { colour: .Text, size: .Thin, points: [] }
+            .Stroke { colour: .Text, size: .Thin, points: [1] }
+            .Stroke { colour: .Text, size: .Thin, points: [0, 100_001] }
+            .Rectangle { colour: .Text, size: .Thin, x: 0, y: 0, w: 0, h: 5 }
+            .Rectangle { colour: .Text, size: .Thin, x: 99_999, y: 0, w: 2, h: 5 }
+            .Arrow { colour: .Text, size: .Thin, x: 0, y: 0, to_x: -100_001, to_y: 0 }
+            .Note { colour: .Text, x: 100_001, y: 0, text: "x" }
+        ]
+        for x in wrong { assert (try draw_it(mut s, rafi, "b", x)) == Result.Err(model.Refusal.Bad { field: .Drawing, why: .Wrong }) }
+    }
+}
+
+test "VOX-234 whoever opens the board again after a break gets everything that happened meanwhile, and hears the rest" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = open()?
+        let (till, rafi) = (s.till.clone(), s.rafi.clone())
+        let server = s.server
+        let gone = draw_it(mut s, till, "a", stroke())?
+        let kept = draw_it(mut s, till, "b", note("eins"))?
+        assert board(mut s, rafi)?.len() == 2
+        // A connection that broke off has left the board.
+        let _ = ask(mut s, rafi, .Close { server })?
+        let _ = ask(mut s, till, .Erase { server, ids: [gone] })?
+        let _ = ask(mut s, till, .Change { id: kept, shape: note("zwei") })?
+        let fresh = draw_it(mut s, till, "c", stroke())?
+        assert s.heard(rafi)?.is_empty()
+        let now = board(mut s, rafi)?
+        assert now.map({ d => d.id }) == [kept, fresh] && now[0].shape == note("zwei")
+        let last = draw_it(mut s, till, "d", stroke())?
+        assert s.heard(rafi)? == [model.Event.Drawing(.Put { server, drawings: [model.Drawing { id: last, by: till.user, shape: stroke() }] })]
     }
 }
 
@@ -153,18 +206,7 @@ test "VOX-237 a board, a stroke, a note and a minute hold only so much" {
         let s = open()?
         let (till, rafi) = (s.till.clone(), s.rafi.clone())
         let server = s.server
-        let long: Vec<i32> = []
-        for i in 0..2_000 { long.push(0) }
-        let _ = draw_it(mut s, rafi, "a", .Stroke { colour: .Text, size: .Thin, points: long.clone() })?
-        long.push(0)
-        long.push(0)
-        let wrong: Vec<model.Drawing.Shape> = [
-            .Stroke { colour: .Text, size: .Thin, points: long }, .Stroke { colour: .Text, size: .Thin, points: [] }, .Stroke { colour: .Text, size: .Thin, points: [1] }
-            .Stroke { colour: .Text, size: .Thin, points: [0, 100_001] }, .Rectangle { colour: .Text, size: .Thin, x: 0, y: 0, w: 0, h: 5 }
-            .Rectangle { colour: .Text, size: .Thin, x: 99_999, y: 0, w: 2, h: 5 }, .Arrow { colour: .Text, size: .Thin, x: 0, y: 0, to_x: -100_001, to_y: 0 }
-            .Note { colour: .Text, x: 100_001, y: 0, text: "x" }
-        ]
-        for x in wrong { assert (try draw_it(mut s, rafi, "b", x)) == Result.Err(model.Refusal.Bad { field: .Drawing, why: .Wrong }) }
+        let _ = draw_it(mut s, rafi, "a", stroke())?
         assert (try draw_it(mut s, rafi, "b", note("ä".repeat(501)))) == Result.Err(model.Refusal.Bad { field: .Sticky, why: .Long })
         assert (try draw_it(mut s, rafi, "b", note(" \n"))) == Result.Err(model.Refusal.Bad { field: .Sticky, why: .Empty })
         let _ = draw_it(mut s, rafi, "b", note("ä".repeat(500)))?

@@ -25,3 +25,18 @@ test "SRV-204 MSG-207 whoever is going gets a push when the event begins, with t
         assert planned_to(mut s, rafi, p, .Begins)?.is_empty()
     }
 }
+
+test "SRV-054 a push of a channel with a warning says nothing of its text or its files until the person confirmed it" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let (till, rafi, server, text) = (s.till.clone(), s.rafi.clone(), s.server, s.text)
+        follows(mut s, rafi, device("push.example.org/1"))?
+        let calls = for_rafi(s)
+        s.world.act<()>(.None) { mut w => w.put_room(model.Room { warning: .Spoiler, ..w.rooms.get_cloned(text) ?? model.Room { id: text, kind: .Text, name: "" } })? }?
+        let (_, got) = post(mut s, till, "The butler did it", calls)?
+        assert got.len() == 1 && says(got[0])? is .Show { title, body, .. } && title.starts_with("till") && body == lang.overview.VEILED.en
+        srv.live.confirm(rafi.user, model.Confirmed { server, room: .Some(text), warning: .Spoiler })?
+        let (_, open) = post(mut s, till, "The butler did it", calls)?
+        assert open.len() == 1 && says(open[0])? is .Show { body, .. } && body == "The butler did it"
+    }
+}

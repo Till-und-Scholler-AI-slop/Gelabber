@@ -19,7 +19,7 @@ pub fn wipe(mut w: srv.live.World) needs { sql.Db } fails { sql.Error } {
             let .Some(m) = find(p.id)? else { continue }
             remove(mut w, m)?
             // A post in a forum is nothing without its messages.
-            if r.kind == .Post && sql"SELECT id FROM messages WHERE room = ${r.id} LIMIT 1".scalar_opt<i64>()? is .None { w.drop_room(r.id)? }
+            drop_empty(mut w, r.id)?
         }
         let rest: Option<model.Id<model.Message>> = .None
         if page.len().to_i64() == WIPE_PAGE { rest = .Some(model.Id<model.Message> { n: page[page.len() - 1].id.n + 1 }) }

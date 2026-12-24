@@ -19,12 +19,12 @@ const TAGS = [
   'svg', 'button', 'img', 'video', 'form', 'input', 'textarea', 'label',
   'dialog', 'dialog', 'div', 'div',
   'button', 'button', 'div', 'button', 'div', 'button', 'input', 'div', 'div', 'dialog', 'div', 'u', 'span',
-  'div', 'svg', 'div',
+  'div', 'svg', 'div', 'div', 'iframe',
 ]
 const FEED = 8, LINK = 20, MENTION = 21, SPOILER = 22, EMOJI = 23, TIME = 24, ICON = 25, BUTTON = 26, IMAGE = 27,
   VIDEO = 28, FORM = 29, FIELD = 30, AREA = 31, PICK = 32, DIALOG = 33, MENU = 34, STATUS = 35, ALERT = 36,
   SWITCH = 37, CHECK = 38, GROUP = 39, RADIO = 40, TABS = 41, TAB = 42, SLIDER = 43, PROGRESS = 44, GRIP = 45, POPOVER = 46, STREAM = 47, SPAN = 49,
-  CANVAS = 50, INK = 51, CUTTER = 53
+  CANVAS = 50, INK = 51, CUTTER = 53, FRAME = 54
 const ROLES = { [FEED]: 'feed', [MENU]: 'menu', [STATUS]: 'status', [ALERT]: 'alert', [SWITCH]: 'switch', [CHECK]: 'checkbox', [GROUP]: 'radiogroup',
   [RADIO]: 'radio', [TABS]: 'tablist', [TAB]: 'tab', [PROGRESS]: 'progressbar', [GRIP]: 'separator', [CUTTER]: 'application' }
 // By the place in `EVENTS`.
@@ -136,6 +136,8 @@ export async function start(root, wasm, { carry = {}, begin = {}, machine } = {}
       case SLIDER: el.type = 'range'; break
       case PROGRESS: el.append(el._bar = document.createElement('i')); break
       case CANVAS: el.role = 'group'; canvas(el); break
+      // The site has to learn where it is shown, or it plays nothing. It learns no more than our address.
+      case FRAME: el.allow = 'autoplay; encrypted-media; picture-in-picture; fullscreen'; el.referrerPolicy = 'strict-origin-when-cross-origin'; break
       case CUTTER: el.tabIndex = 0; el.append(el._img = new Image()); el._img.alt = ''; el._img.draggable = false; break
       case GRIP: el.tabIndex = 0; el.setAttribute('aria-orientation', 'vertical'); break
     }
@@ -209,7 +211,7 @@ export async function start(root, wasm, { carry = {}, begin = {}, machine } = {}
       case 14: el._zoom = [i32(), i32(), i32()]; break
       case 8: inks = Array.from({ length: i32() }, () => [i32(), i32()]); break
       case 9: wave(el, str()); break
-      case 10: sound.film(el, i32()); break
+      case 10: sound.film(el, i32(), !!u8()); break
       case 11: el.style.transform = `translate(${i32()}px, ${i32()}px) scale(${i32() / 1000})`; break
       case 12: {
         el.style.translate = `${i32()}px ${i32()}px`
@@ -815,6 +817,7 @@ export async function start(root, wasm, { carry = {}, begin = {}, machine } = {}
     const [from, to] = el._caret ?? [-1, -1]
     if (el.selectionStart !== from || el.selectionEnd !== to) { el._caret = [el.selectionStart, el.selectionEnd]; act(el, CARET, el._caret.join(' ')) }
   })
+  root.addEventListener('error', e => { if (e.target._kind === IMAGE) tell({ Lost: { path: e.target.getAttribute('src') } }) }, true)
   root.addEventListener('input', e => { const el = e.target; if (el.type === 'file') return; if (el._kind === SLIDER) fill(el); grow(el); use(el, INPUT, el.value) })
 
   function give(target, list) {

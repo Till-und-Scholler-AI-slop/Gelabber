@@ -194,6 +194,7 @@ fn cut_pen(mut k: Cutting, p: view.Pen) {
             k.hold = .None
         }
         .Zoom { permille, .. } => { if k.wait is .No && k.hold is .None { k.box = k.grown(1000.0 / std.num.max<i32>(permille, 1).to_f64()) } }
+        .Wheel { by_y, .. } => { if k.wait is .No && k.hold is .None { k.box = k.grown(1.0 / turned(by_y)) } }
         _ => {}
     }
 }

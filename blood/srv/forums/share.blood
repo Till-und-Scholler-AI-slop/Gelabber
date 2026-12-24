@@ -1,0 +1,10 @@
+namespace srv.forums
+
+/// The posts that the person opened, and those they follow or stopped to follow. What they wrote there is
+/// among their messages.
+pub fn share(user: model.Id<model.User>) -> Vec<srv.live.Share> {
+    [
+        .Rows { path: "posts.json", of: sql"SELECT t.room AS id, NULL AS room, json_object('post', t.room, 'forum', r.parent, 'server', r.server, 'title', r.name) AS text FROM threads t JOIN rooms r ON r.id = t.room WHERE t.author = $user AND r.kind = 'post'", by: sql"t.room" }
+        .Rows { path: "followed_posts.json", of: sql"SELECT f.room AS id, NULL AS room, json_object('post', f.room, 'forum', r.parent, 'server', r.server, 'following', json(iif(f.follows, 'true', 'false'))) AS text FROM follows f JOIN rooms r ON r.id = f.room WHERE f.user = $user AND r.kind = 'post'", by: sql"f.room" }
+    ]
+}

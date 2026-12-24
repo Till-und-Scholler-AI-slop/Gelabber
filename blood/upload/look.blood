@@ -152,7 +152,7 @@ priv fn take_picture(b: [u8], mime: str) -> Taken fails { model.Refusal } {
     let look = Look { mime: mime.clone(), width: w.to_i64(), height: h.to_i64(), moves: s.moves }
     let made: Option<Made> = if mime == "image/avif" || mime == "image/heic" { .None } else { try smaller(b, mime, s.w, s.h, s.turn) }
     match move made {
-        .Some(m) => Taken { look: Look { colour: .Some(m.colour), ..look }, bytes: s.clean.clone(), small: m.all.clone() }
+        .Some(m) => Taken { look: Look { colour: m.colour, ..look }, bytes: s.clean.clone(), small: m.all.clone() }
         // Its head is fine but its body is not. A browser shows what there is of it.
         .None => Taken { look, bytes: s.clean.clone(), small: [] }
     }

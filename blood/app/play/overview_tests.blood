@@ -116,3 +116,26 @@ priv fn in_article(p: Play, name: str, button: str) -> u32 {
     for n in all { if n.label.starts_with(name) { return control(n, button) } }
     0
 }
+
+test "SRV-148 every member sees that the server is in the directory, and how strangers get in" {
+    for (asks, says) in [(false, "Steht unter „Entdecken“, alle können beitreten."), (true, "Steht unter „Entdecken“, Beitritt auf Anfrage.")] {
+        let s = sample()
+        s.publish()
+        s.fake.me = .Some(s.mira)
+        for x in mut s.fake.servers { if x.id == s.sofa { x.asks = asks } }
+        let sofa = s.sofa
+        let p = Play.start(move s.fake, app.base.Begin { path: "/s/${sofa.n}/overview", ..begin_wide() })
+        assert p.says(says)
+    }
+}
+
+test "SRV-165 the rules stand on the overview, with their marks" {
+    let s = sample()
+    s.fake.me = .Some(s.mira)
+    for x in mut s.fake.servers { if x.id == s.sofa { x.rules = "Seid **nett**."; x.welcome = "Hallo *du*." } }
+    let sofa = s.sofa
+    let p = Play.start(move s.fake, app.base.Begin { path: "/s/${sofa.n}/overview", ..begin_wide() })
+    assert p.says("Hallo du.")
+    p.press("Regeln")
+    assert p.says("Seid nett.") && !p.has("Zustimmen")
+}

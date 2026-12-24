@@ -30,6 +30,11 @@ pub struct Fake {
     /// How that person arranged their servers.
     rail: model.Rail = model.Rail {}
     messages: Vec<model.Message> = []
+    /// Of all forums. `rooms` has a room for each. What changes with the messages is worked out when somebody asks.
+    posts: Vec<model.Post> = []
+    /// What the client's person follows, and what they stopped to follow.
+    follows: Vec<model.Id<model.Room>> = []
+    unfollowed: Vec<model.Id<model.Room>> = []
     files: Vec<model.File> = []
     has_gifs: bool = true
     gifs_kept: Vec<model.Gif> = []
@@ -137,6 +142,11 @@ pub struct Fake {
     refuse_texts: Option<model.Refusal> = .None
     /// Pages of messages do not come.
     refuse_reads: bool = false
+    /// How much was uploaded today, and how much may be.
+    used: i64 = 212_000_000
+    used_most: Option<i64> = .Some(1_073_741_824)
+    /// The server does not say how much that is.
+    refuse_allowance: bool = false
     /// What the card for people who are not signed in shows.
     door: model.Door.Sight = model.Door.Sight { passkeys: true }
     /// What the next requests around signing in get instead of the usual answer.
@@ -221,7 +231,7 @@ pub fn Fake.add_room(mut f: Fake, server: model.Id<model.Server>, kind: model.Ro
 fn Fake.tell_joined(mut f: Fake, i: u64) {
     let id = f.servers[i].id
     let rooms: Vec<model.Room> = []
-    for r in f.rooms { if r.server == .Some(id) { rooms.push(r.clone()) } }
+    for r in f.rooms { if r.server == .Some(id) && !(r.kind is .Post) { rooms.push(r.clone()) } }
     let people: Vec<model.User> = []
     for m in f.members[i].members { people.push(f.user(m.user)) }
     f.tell(.Server(.Joined { server: f.servers[i].clone(), board: f.boards[i].clone(), members: f.members[i].clone(), rooms: move rooms, people: move people }))
@@ -256,6 +266,7 @@ pub fn Fake.put(mut f: Fake, move m: model.Message, key: str) -> model.Message {
     f.note_written(m.author, m.room)
     // Until somebody says otherwise the person has read what is there.
     if f.me == .Some(m.author) || !f.met { f.read(m.room, m.id) }
+    f.note_post(m)
     f.tell(.Message(.New { message: m.clone(), key: key.clone() }))
     if f.me == .Some(m.author) && f.met { f.stand(m.author, m.room, m.id) }
     m
@@ -269,7 +280,7 @@ pub fn Fake.answer(mut f: Fake, who: model.Id<model.User>, to: model.Id<model.Me
 
 fn Fake.original(f: Fake, id: model.Id<model.Message>) -> model.Message.Original {
     let .Some(m) = f.message(id) else { return model.Message.Original { id, what: .Deleted } }
-    model.Message.Original { id, what: if m.line.is_some() { .Line } else if m.text.is_empty() { .Picture } else { .Text }, author: .Some(m.author), hook: m.hook.clone(), text: mark.excerpt(m.text, mark.REPLY_MOST) }
+    model.Message.Original { id, what: if m.line.is_some() { .Line } else if m.text.is_empty() { if m.files.any({ f => f.spoiler }) { .Covered } else { .Picture } } else { .Text }, author: .Some(m.author), hook: m.hook.clone(), text: mark.excerpt(m.text, mark.REPLY_MOST) }
 }
 
 pub fn Fake.message(f: Fake, id: model.Id<model.Message>) -> Option<model.Message> {
@@ -548,7 +559,7 @@ fn Fake.greet(mut f: Fake, after: Option<model.Seen>) {
         mine.push(f.servers[i].clone())
         members.push(model.Server.Members { server: f.servers[i].id, members: f.members[i].members.clone(), holds: f.told_holds(i) })
         boards.push(f.boards[i].clone())
-        if !f.shut.any({ x => x.server == f.servers[i].id }) { for r in f.rooms { if r.server == .Some(f.servers[i].id) { rooms.push(r.clone()) } } }
+        if !f.shut.any({ x => x.server == f.servers[i].id }) { for r in f.rooms { if r.server == .Some(f.servers[i].id) && !(r.kind is .Post) { rooms.push(r.clone()) } } }
         for m in f.members[i].members { if m.user != me { people.push(f.user(m.user)) } }
     }
     f.push(.Welcome { session: SESSION.clone(), seq: f.seq, release: f.release.clone(), start: model.Start { look: f.look.clone(), taste: f.taste,
@@ -561,6 +572,7 @@ fn Fake.greet(mut f: Fake, after: Option<model.Seen>) {
         servers: model.Server.Start { servers: move mine, rooms: move rooms, boards: move boards, members: move members, confirmed: f.confirmed.clone(), rail: f.rail.clone(), blocked: f.shut.clone() }
         social: f.social.clone()
         talks: f.talks_start()
+        posts: f.post_start()
         later: f.later.clone()
         notify: f.notify_start(me)
         contact: f.contact.clone()
@@ -578,9 +590,10 @@ fn Fake.obey(mut f: Fake, c: model.Command) -> model.Reply fails { model.Refusal
         .Invite(.Make { key, .. }) => key.clone()
         .Contact(.Feedback(.Send { key, .. })) => key.clone()
         .Message(.Send { key, .. } | .Forward { key, .. }) => key.clone()
+        .Post(.Open { key, .. }) => key.clone()
         _ => ""
     }
-    if f.refuse is .Some(r) && !(c is .Message(.Read { .. }) | .Notify(.Seen { .. } | .Window(_))) { fail r.clone() }
+    if f.refuse is .Some(r) && !(c is .Message(.Read { .. }) | .Post(.Read { .. } | .Know { .. }) | .Notify(.Seen { .. } | .Window(_))) { fail r.clone() }
     if f.refuse_texts is .Some(r) && c is .Message(.Send { .. }) { fail r.clone() }
     if f.refuse_reads && c is .Message(.Read { .. }) { fail .Broken }
     if !key.is_empty() && f.keys.lookup(key) is .Some(r) { return r }
@@ -609,7 +622,9 @@ fn Fake.act(mut f: Fake, c: model.Command) -> model.Reply fails { model.Refusal 
         .Find(x) => f.find_act(me, x)?
         .Call(c) => f.call_act(me, c)?
         .Invite(x) => f.invite(me, x)?
+        .Post(x) => f.forum_act(me, x)?
         .Message(.Send { key, room, text, files, answers }) => {
+            if f.is_closed(room) { fail .Denied(.PostClosed) }
             let clean = model.Message.clean(text, files.len())?
             let with: Vec<model.File> = []
             for id in files { for x in f.files { if x.id == id { with.push(x.clone()) } } }

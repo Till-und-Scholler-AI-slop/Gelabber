@@ -105,6 +105,7 @@ fn conversation(s: State, mut b: view.Build<Msg>) {
         room_tools(s, mut b)
     }
     line(mut b)
+    if room.server.is_some() && room.kind is .Text && !room.topic.is_empty() && c.veil(id) is .None { b.part({ move x => Msg.Servers(move x) }) { mut b => app.servers.draw_topic(c, room, mut b) } }
     if c.shape is .Phone {
         airing(s, mut b)
         float(s, mut b)

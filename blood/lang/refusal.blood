@@ -105,6 +105,11 @@ fn bad(field: model.Field, why: model.Why) -> Text {
         (.Limit, _) => Text { de: "Diese Zahl ist hier nicht möglich.", en: "This number is not possible here." }
         (.Theme, .Long) => Text { de: "Höchstens 50 eigene Farbschemas.", en: "At most 50 themes of your own." }
         (.Theme, _) => Text { de: "Dieses Farbschema ist ungültig.", en: "This theme is not valid." }
+        (.Title, .Empty) => Text { de: "Gib dem Beitrag einen Titel.", en: "Give the post a title." }
+        (.Title, .Long) => Text { de: "Der Titel darf höchstens 100 Zeichen haben.", en: "The title may have at most 100 characters." }
+        (.Title, _) => Text { de: "Der Titel enthält Zeichen, die nicht erlaubt sind.", en: "The title contains characters that are not allowed." }
+        (.Tags, .Empty) => Text { de: "Wähle mindestens einen Tag.", en: "Choose at least one tag." }
+        (.Tags, _) => Text { de: "Ein gewählter Tag wurde inzwischen gelöscht.", en: "A chosen tag has been deleted in the meantime." }
         (.Setting(s), _) => bad_setting(s, why)
     }
 }

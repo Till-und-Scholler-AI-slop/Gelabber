@@ -49,3 +49,17 @@ test "SRV-142 looking at templates is limited to 30 a minute, so nobody finds on
         assert (try look_behind(mut s, eva, "abcdefghjkmn")) is .Err(.TooOften { .. })
     }
 }
+
+test "SRV-139 a template takes the tags of a forum along and whether a post needs one" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = open()?
+        let (till, eva, server) = (s.till.clone(), s.eva.clone(), s.server)
+        let changes: Vec<model.Room.Change> = [.Tag(model.Tag { n: 0, name: "Idea" }), .MustTag(true)]
+        let _ = ask(mut s, till, .Server(.AddRoom { key: "f", server, kind: .Forum, name: "ideas", parent: .None, changes }))?
+        let .Some(t) = own_link(mut s, till, .Keep { server })? else { assert false }
+        let layout = look_behind(mut s, eva, t.code)?.layout
+        let .Yes(.Server(.Created(made))) = ask(mut s, eva, .Server(.Create { key: "e", name: "Evas", layout: .Some(layout) }))? else { assert false }
+        let forums = s.world.rooms_of(made).filter({ r => r.kind is .Forum })
+        assert forums.len() == 1 && forums[0].tags.required && forums[0].tags.all.len() == 1 && forums[0].tags.all[0].name == "Idea"
+    }
+}

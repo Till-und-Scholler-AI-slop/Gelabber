@@ -108,9 +108,11 @@ fn name_of_role(c: app.base.Core, id: model.Id<model.Role>) -> Option<str> {
 
 fn adder_of(c: app.base.Core, room: model.Id<model.Room>, uses: bool, now: model.Admits, key: u64, mut b: view.Build<Msg>) {
     let .Some(server) = c.server else { return }
+    // Writing goes by roles alone, and so does what new channels of a category begin with.
+    let by_roles = uses || c.room_at(room) is .Some(r) && r.kind is .Category
     let typed = b.filters(key)
     let text = b.filter(key)
-    kit.search_on(mut b, kit.Search { label: c.t(if uses { lang.roles.ONLY_ROLES } else { lang.roles.ROLES_AND_PEOPLE }), value: text.clone(), flags: view.AUTOFOCUS }, [typed], [])
+    kit.search_on(mut b, kit.Search { label: c.t(if by_roles { lang.roles.ONLY_ROLES } else { lang.roles.ROLES_AND_PEOPLE }), value: text.clone(), flags: view.AUTOFOCUS }, [typed], [])
     let find = std.text.lower(text.trim())
     b.enter(view.Node { kind: .List, look: "roles-adder", label: c.t(lang.roles.ADD_ACCESS) })
     let n: u64 = 0
@@ -122,8 +124,7 @@ fn adder_of(c: app.base.Core, room: model.Id<model.Room>, uses: bool, now: model
         kit.check(mut b, kit.Check { label: r.name.clone(), on }, .Admit { room, uses, who: .Role(r.id), on: !on })
         b.leave()
     }
-    // Writing goes by roles alone.
-    if !uses {
+    if !by_roles {
         let people = c.members_of(server)
         by_name(c, mut people)
         for id in people {
