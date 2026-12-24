@@ -11,6 +11,18 @@ test "MSG-134 one press says hello in an empty conversation" {
     assert p.messages() == ["👋"] && !p.has("👋 Sag Hallo")
 }
 
+test "an empty conversation with somebody blocked offers no hello, and offers it again once they are not" {
+    let (p, s) = friendly("/d", 1280)
+    p.press("Till")
+    p.fake.tell(.People(.Blocked { blocked: model.Blocked { user: s.till, since_ms: NOW }, person: p.fake.user(s.till) }))
+    p.settle()
+    assert p.has("Entsperren")
+    assert !p.has("👋 Sag Hallo")
+    p.fake.tell(.People(.Unblocked { user: s.till }))
+    p.settle()
+    assert p.has("👋 Sag Hallo")
+}
+
 test "MSG-166 somebody to write to is found by name, username and nickname, known ones first" {
     let (p, s) = friendly("/d", 1280)
     p.fake.tell(.People(.Nick(model.Nick { user: s.till, name: "Tiger" })))
