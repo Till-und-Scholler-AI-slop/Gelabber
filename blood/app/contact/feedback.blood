@@ -9,12 +9,15 @@ pub struct New {
     /// About the picture alone.
     picture_wrong: Option<lang.Text> = .None
     wrong: Option<model.Refusal> = .None
+    /// The numbers of the last call go along with a problem.
+    details: bool = false
     busy: bool = false
 }
 
 pub struct Attached { from: app.base.Picked, made: Option<model.File> = .None }
 
 const UPLOAD: str = "feedback.upload:"
+const DETAILS: str = "feedback.details"
 
 fn attach(mut n: New, json: str, mut c: app.base.Core) {
     let .Ok(picked) = try std.json.decode<Vec<app.base.Picked>>(json) else { return }
@@ -61,9 +64,30 @@ fn send(mut n: New, mut c: app.base.Core) {
     } }
     n.busy = true
     n.wrong = .None
+    // The numbers are a file of their own, and have to be with the server first.
+    if n.details && n.kind is .Problem && c.call_report() is .Some(report) {
+        c.fx.push(.Http { tag: DETAILS.clone(), method: "POST", path: "/api/files?name=gelabber-call.json", body: move report })
+        return
+    }
+    send_with(n, .None, mut c)
+}
+
+/// The server has the numbers of the call, or does not.
+fn detailed(mut n: New, status: i64, body: str, mut c: app.base.Core) {
+    if !n.busy { return }
+    let made: Option<model.File> = try std.json.decode<model.File>(body)
+    if status >= 200 && status < 300 && made is .Some(f) {
+        send_with(n, .Some(f.id), mut c)
+    } else {
+        n.busy = false
+        n.wrong = .Some(.Broken)
+    }
+}
+
+fn send_with(n: New, details: Option<model.Id<model.File>>, mut c: app.base.Core) {
     let picture: Option<model.Id<model.File>> = .None
     if n.picture is .Some(p) && p.made is .Some(f) { picture = .Some(f.id) }
-    c.ask(.Contact(.Feedback(.Send { key: c.key(), kind: n.kind, text: n.text.clone(), about: about(c), picture })))
+    c.ask(.Contact(.Feedback(.Send { key: c.key(), kind: n.kind, text: n.text.clone(), about: about(c), picture, details })))
 }
 
 /// All that goes along. The form shows exactly this.

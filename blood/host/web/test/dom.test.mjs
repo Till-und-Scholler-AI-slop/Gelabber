@@ -257,6 +257,14 @@ everywhere(it => {
       const worker = {
         showNotification: async (title, o) => { shown = shown.filter(n => n.tag !== o.tag); shown.push({ title, ...o, close() { shown = shown.filter(n => n !== this) } }) },
         getNotifications: async ({ tag } = {}) => shown.filter(n => !tag || n.tag === tag),
+        pushManager: {
+          getSubscription: async () => window.signed ?? null,
+          subscribe: async ({ applicationServerKey: key }) => {
+            if (window.refuses) throw new Error('no')
+            const bytes = Uint8Array.from(atob(key.replaceAll('-', '+').replaceAll('_', '/')), c => c.charCodeAt(0))
+            return window.signed = { options: { applicationServerKey: bytes.buffer }, endpoint: `https://push.example.org/${key}`, toJSON() { return { endpoint: this.endpoint, keys: { p256dh: 'p', auth: 'a' } } }, unsubscribe: async () => { window.signed = null } }
+          },
+        },
       }
       const heard = new EventTarget()
       Object.defineProperty(navigator, 'serviceWorker', { value: Object.assign(heard, { register: async () => worker, ready: Promise.resolve(worker) }) })
@@ -295,6 +303,17 @@ everywhere(it => {
     await other.waitForFunction(async () => (await navigator.locks.query()).held.some(l => l.name === 'gelabber-front'))
     await show(page, 'Noch da?', 'room.6')
     assert.deepEqual(await texts(page), [])
+    // What a push showed already is not shown again.
+    await other.evaluate(() => { shown = [{ tag: 'room.7', body: 'schon da', data: { message: 7 } }]; mine.front(false) })
+    await other.waitForFunction(async () => !(await navigator.locks.query()).held.some(l => l.name === 'gelabber-front'))
+    await show(other, 'Hallo', 'room.7')
+    assert.deepEqual(await texts(other), ['schon da'])
+    const follow = key => other.evaluate(async key => { await mine.orders.Follow({ key }); return told.at(-1) }, key)
+    // Another key of the server needs another subscription.
+    for (const key of ['AQ-_', 'AQ-_', 'BQ-_']) assert.deepEqual(await follow(key), { Following: { endpoint: `https://push.example.org/${key}`, p256dh: 'p', auth: 'a' } })
+    assert.deepEqual(await other.evaluate(async () => { await mine.orders.Unfollow(); return [told.at(-1), signed] }), [{ Unfollowed: { endpoint: 'https://push.example.org/BQ-_' } }, null])
+    await other.evaluate(() => { window.refuses = true })
+    assert.deepEqual(await follow('AQ-_'), { Following: { endpoint: '', p256dh: '', auth: '' } })
     await page.evaluate(() => navigator.serviceWorker.dispatchEvent(new MessageEvent('message', { data: { visit: '/quatsch' } })))
     await page.getByText('gibt es nicht').first().waitFor()
   })

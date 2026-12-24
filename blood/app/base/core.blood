@@ -50,6 +50,8 @@ pub enum News {
     Tell(Tell)
     /// `Core.may` changed, because the person answered or changed it in the browser.
     May
+    /// The browser signed up for pushes, or could not.
+    Following { endpoint: str, p256dh: str, auth: str }
     /// Somebody wants to set what notifies them there.
     Notices(model.Notify.Place)
     /// `Core.aim` is set for the room that is open.
@@ -157,6 +159,8 @@ pub struct Core {
     /// Only rooms with something new. `badge` says what a list shows.
     unread: Map<model.Id<model.Room>, model.Unread> = Map.new()
     notice: notice.Settings = notice.Settings {}
+    /// What a browser signs up with for pushes. Empty when this server sends none.
+    push_key: str = ""
     /// Whether the system shows notices of the program.
     may: May = .No
     /// The browser holds back sounds until the person clicks somewhere.
@@ -401,6 +405,7 @@ pub fn Core.input(mut c: Core, now: i64, move i: Input) {
         .Progress { tag, sent } => c.news.push(.Progress { tag: move tag, sent })
         .Call(t) => {
             c.calls.hear(t)
+            c.calls.write_down(t, now)
             c.news.push(.Call(move t))
         }
         .Newest { newest } => {
@@ -431,6 +436,8 @@ pub fn Core.input(mut c: Core, now: i64, move i: Input) {
             c.may = may
             c.news.push(.May)
         }
+        .Following { endpoint, p256dh, auth } => c.news.push(.Following { endpoint, p256dh, auth })
+        .Unfollowed { endpoint } => c.ask(.Notify(.Unfollow { endpoint: move endpoint }))
         .Hushed { on } => c.hushed = on
         .Visit { path } => c.visit(path)
         .Desk(n) => {
@@ -521,6 +528,7 @@ fn Core.begin(mut c: Core, move s: model.Start) {
     c.unread = Map.new()
     for u in s.notify.unread { c.note_unread(u) }
     c.notice = notice.Settings { choices: s.notify.choices.clone(), usual: s.notify.usual.clone(), prefs: s.notify.prefs }
+    c.push_key = s.notify.push.clone()
     c.realms = Map.new()
     for i in 0..std.num.min(s.servers.boards.len(), s.servers.members.len()) {
         if c.server_at(s.servers.boards[i].server) is .Some(x) { c.found(x, s.servers.boards[i], s.servers.members[i]) }

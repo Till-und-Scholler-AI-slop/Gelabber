@@ -28,6 +28,7 @@ pub linear struct Person {
     down: Pipe
     up_free: u64
     down_free: u64
+    web: bool
 }
 
 priv fn Person.take_measure(mut p: Person, now_ns: u64) needs { media.host.World } {
@@ -50,6 +51,7 @@ pub linear struct World {
     priv flights: std.BTreeMap<u64, Flight>
     priv flown: u64
     priv rng: std.rand.Rng
+    priv tunnels: Vec<Tunnel>
 }
 
 priv fn server_address() -> std.sys.SocketAddr { std.sys.SocketAddr.localhost(443) }
@@ -65,7 +67,7 @@ pub fn World.new(seed: u64) -> World needs { quic.Native, std.sys.Random, media.
     World {
         node: media.edge.Node.new(test_certificate(), media.wire.Signer.with_key([1, 2, 3]), server_address())?
         people: Vec.new_linear<Person>(), now_ns: START, news: [], trace: 0, next_block: START + BLOCK_NS, flights: std.BTreeMap.new(), flown: 0
-        rng: std.rand.seeded(seed)
+        rng: std.rand.seeded(seed), tunnels: []
     }
 }
 
@@ -90,7 +92,7 @@ pub fn World.joins(mut w: World, rights: model.Call.Rights, up: Pipe, down: Pipe
     let address = media.client.Address { local_main: address(i, .Main), local_sound: address(i, .Sound), server: server_address() }
     let client = media.client.Client.join(join, move address, w.now_ns)?
     client.open_sound(media.host.SoundConfig {}, w.now_ns)
-    w.people.push_linear(Person { client: move client, seat, measure: Measure.new(), up, down, up_free: 0, down_free: 0 })
+    w.people.push_linear(Person { client: move client, seat, measure: Measure.new(), up, down, up_free: 0, down_free: 0, web: false })
     i
 }
 
@@ -159,6 +161,7 @@ priv fn World.flush(mut w: World) needs { quic.Native } {
 /// Runs until `until`, from one event to the next.
 pub fn World.run(mut w: World, until: u64) needs { quic.Native, opus.Native, media.host.Devices, media.host.World, std.sys.Random } fails { opus.Error } {
     loop {
+        w.carry()?
         w.flush()
         let next = std.num.min(w.node.next_deadline() ?? std.u64.MAX, w.next_block)
         for i in 0..w.people.len() { next = std.num.min(next, w.people[i].client.next_deadline()) }
