@@ -3,7 +3,7 @@
 namespace media.mac
 
 @derive(Copy) @repr(C)
-priv struct RawDevice { id: u32, kind: u32, preferred: u32, reserved: u32, name: [u8; 112], key: [u8; 128] }
+priv struct RawDevice { id: u32, kind: u32, preferred: u32, bare: u32, name: [u8; 112], key: [u8; 128] }
 @derive(Copy) @repr(C)
 priv struct RawSoundConfig { mode: u32, microphone: u32, speaker: u32, out_channels: u32, callback_frames: u32, ring_frames: u32, raw: u32, bare: u32, all_echo: u32 }
 @derive(Copy) @repr(C)
@@ -18,14 +18,18 @@ priv struct RawPacket { pts_us: i64, len: u32, key: u32, encode_us: u32, reserve
 @derive(Copy) @repr(C)
 priv struct RawPicture { pts_us: i64, age_us: i64, frame: u32, decode_us: u32 }
 @derive(Copy) @repr(C)
-priv struct RawSource { id: u32, kind: u32, width: u32, height: u32, title: [u8; 112] }
+priv struct RawSource { id: u32, kind: u32, width: u32, height: u32, title: [u8; 112], app: [u8; 128], program: [u8; 112] }
 @derive(Copy) @repr(C)
 priv struct RawCaptureConfig { source: u32, from: u32, width: u32, height: u32, fps: u32, sound: u32 }
 @derive(Copy) @repr(C)
 priv struct RawCaptureStats { delivered: u64, idle: u64, replaced: u64, sound_samples: u64, stopped_with: i32, reserved: i32 }
 
+@derive(Copy) @repr(C)
+priv struct RawProgram { id: u32, channels: u32, volumes: [f32; 8], app: [u8; 128], name: [u8; 112], kept: [u8; 128] }
+
 pub shareable extern service Native {
     priv fn device_list(mut out: [RawDevice]) -> i32 = "gab_device_list"
+    priv fn sound_can() -> u32 = "gab_sound_can"
     priv fn sound_open(mut c: RawSoundConfig, mut error: i32, mut system_error: i32) -> u32 = "gab_sound_open"
     priv fn sound_write(id: u32, pcm: [f32]) -> i32 = "gab_sound_write"
     priv fn sound_read(id: u32, mut pcm: [f32]) -> i32 = "gab_sound_read"
@@ -56,11 +60,18 @@ pub shareable extern service Native {
     priv fn decoder_close(id: u32) -> i32 = "gab_decoder_close"
     priv fn screen_allowed() -> i32 = "gab_screen_allowed"
     priv fn screen_list(which: u32, mut out: [RawSource]) -> i32 = "gab_screen_list"
+    priv fn screen_pick(mut out: RawSource) -> i32 = "gab_screen_pick"
+    priv fn screen_pick_end() = "gab_screen_pick_end"
     priv fn capture_open(mut c: RawCaptureConfig, mut error: i32, mut system_error: i32) -> u32 = "gab_capture_open"
     priv fn capture_next(id: u32, mut p: RawPicture, timeout_ms: u32) -> i32 = "gab_capture_next"
     priv fn capture_sound(id: u32, mut stereo: [f32]) -> i32 = "gab_capture_sound"
+    priv fn capture_hear(id: u32, app: [u8]) -> i32 = "gab_capture_hear"
     priv fn capture_stats(id: u32, mut s: RawCaptureStats) -> i32 = "gab_capture_get_stats"
     priv fn capture_close(id: u32) -> i32 = "gab_capture_close"
+    priv fn programs_list(mut out: [RawProgram]) -> i32 = "gab_programs_list"
+    priv fn programs_volume(id: u32, mut volumes: [f32]) -> i32 = "gab_programs_volume"
+    priv fn programs_set(id: u32, volumes: [f32]) -> i32 = "gab_programs_set"
+    priv fn programs_rest() = "gab_programs_rest"
     priv fn clock_us() -> u64 = "gab_clock_us"
 }
 
@@ -116,6 +127,18 @@ priv fn title_of(t: [u8]) -> str {
     std.text.from_utf8_lossy(t[0..n])
 }
 
+priv fn source_of(raw: RawSource) -> media.host.Source {
+    media.host.Source {
+        id: raw.id
+        kind: if raw.kind == 0 { media.host.SourceKind.Display } else { media.host.SourceKind.Window }
+        width: raw.width
+        height: raw.height
+        title: title_of(raw.title)
+        app: title_of(raw.app)
+        program: title_of(raw.program)
+    }
+}
+
 /// Takes the echo out of one microphone.
 priv struct Cleaner { sound: u32, echo: dsp.Echo, played: Vec<f32> }
 
@@ -136,7 +159,7 @@ pub layer Mac: media.host.Devices needs { Native } {
     let cleaners: std.sync.Shared<std.sync.Mutex<Vec<Cleaner>>> = std.sync.Shared.new_mutex<Vec<Cleaner>>([])
 
     fn list() -> Vec<media.host.Device> fails { media.host.Trouble } {
-        let raw = Vec.filled(128, RawDevice { id: 0, kind: 0, preferred: 0, reserved: 0, name: [0; 112], key: [0; 128] })
+        let raw = Vec.filled(128, RawDevice { id: 0, kind: 0, preferred: 0, bare: 0, name: [0; 112], key: [0; 128] })
         let n = count(Native.device_list(mut raw))?
         [media.host.Device {
             id: raw[i].id
@@ -144,7 +167,12 @@ pub layer Mac: media.host.Devices needs { Native } {
             name: title_of(raw[i].name)
             key: title_of(raw[i].key)
             preferred: raw[i].preferred != 0
+            bare: raw[i].bare != 0
         } for i in 0..n]
+    }
+    fn sound_can() -> media.host.SoundCan {
+        let bits = Native.sound_can()
+        media.host.SoundCan { bare: bits & 1 != 0, all_echo: bits & 2 != 0 }
     }
     fn sound_open(c: media.host.SoundConfig) -> u32 fails { media.host.Trouble } {
         let raw = RawSoundConfig {
@@ -258,16 +286,16 @@ pub layer Mac: media.host.Devices needs { Native } {
 
     fn screen_allowed() -> bool { Native.screen_allowed() != 0 }
     fn screen_sources(own: bool) -> Vec<media.host.Source> fails { media.host.Trouble } {
-        let raw = Vec.filled(64, RawSource { id: 0, kind: 0, width: 0, height: 0, title: [0; 112] })
+        let raw = Vec.filled(64, RawSource { id: 0, kind: 0, width: 0, height: 0, title: [0; 112], app: [0; 128], program: [0; 112] })
         let n = count(Native.screen_list(flag(own), mut raw))?
-        [media.host.Source {
-            id: raw[i].id
-            kind: if raw[i].kind == 0 { media.host.SourceKind.Display } else { media.host.SourceKind.Window }
-            width: raw[i].width
-            height: raw[i].height
-            title: title_of(raw[i].title)
-        } for i in 0..n]
+        [source_of(raw[i]) for i in 0..n]
     }
+    fn screen_pick() -> media.host.Source fails { media.host.Trouble } {
+        let raw = RawSource { id: 0, kind: 0, width: 0, height: 0, title: [0; 112], app: [0; 128], program: [0; 112] }
+        ok(Native.screen_pick(mut raw))?
+        source_of(raw)
+    }
+    fn screen_pick_end() { Native.screen_pick_end() }
     fn capture_open(c: media.host.CaptureConfig) -> u32 fails { media.host.Trouble } {
         let (from, source): (u32, u32) = match c.what { .Display(id) => (0, id), .Window(id) => (1, id), .OwnWindow(id) => (2, id), .Camera(id) => (3, id) }
         let raw = RawCaptureConfig { source, from, width: c.width, height: c.height, fps: c.fps, sound: flag(c.sound) }
@@ -282,6 +310,9 @@ pub layer Mac: media.host.Devices needs { Native } {
         picture(rc, p)?
     }
     fn capture_sound(screen: u32, mut stereo: [f32]) -> u64 fails { media.host.Trouble } { count(Native.capture_sound(screen, mut stereo))? }
+    fn capture_hear(screen: u32, app: str) fails { media.host.Trouble } {
+        ok(Native.capture_hear(screen, std.bytes.of_str(app)))?
+    }
     fn capture_stats(screen: u32) -> media.host.CaptureStats fails { media.host.Trouble } {
         let s = RawCaptureStats { delivered: 0, idle: 0, replaced: 0, sound_samples: 0, stopped_with: 0, reserved: 0 }
         ok(Native.capture_stats(screen, mut s))?
@@ -290,4 +321,20 @@ pub layer Mac: media.host.Devices needs { Native } {
     fn capture_close(screen: u32) { let _ = Native.capture_close(screen) }
 
     fn clock_us() -> u64 { Native.clock_us() }
+}
+
+/// The other programs, through the same host.
+pub layer MacPrograms: media.host.Programs needs { Native } {
+    fn list() -> Vec<media.host.Program> fails { media.host.Trouble } {
+        let raw = Vec.filled(64, RawProgram { id: 0, channels: 0, volumes: [0.0; 8], app: [0; 128], name: [0; 112], kept: [0; 128] })
+        let n = count(Native.programs_list(mut raw))?
+        [media.host.Program { id: p.id, app: title_of(p.app), name: title_of(p.name), kept: title_of(p.kept), volumes: [p.volumes[k] for k in 0..p.channels.to_u64()] } for p in raw[0..n]]
+    }
+    fn volumes(id: u32) -> Vec<f32> fails { media.host.Trouble } {
+        let out: Vec<f32> = Vec.filled(8, 0.0)
+        let n = count(Native.programs_volume(id, mut out))?
+        out.slice(0, n)
+    }
+    fn set(id: u32, volumes: [f32]) fails { media.host.Trouble } { ok(Native.programs_set(id, volumes))? }
+    fn rest() { Native.programs_rest() }
 }

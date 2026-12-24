@@ -23,7 +23,7 @@ priv fn stage() -> srv.live.Stage needs { sql.Db, sql.sqlite.Sqlite, std.sys.Clo
     s
 }
 
-@derive(sql.Row)
+@derive(Eq, Show, sql.Row)
 priv struct Audited { address: str, act: str, target: i64, detail: str }
 
 priv fn audited() -> Vec<Audited> needs { sql.Db } fails { sql.Error } { sql"SELECT address, act, target, detail FROM audit ORDER BY id".query_as<Audited>()? }

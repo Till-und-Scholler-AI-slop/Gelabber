@@ -10,8 +10,10 @@ fn composer(s: State, c: app.base.Core, room: model.Room, mut b: view.Build<Msg>
     if failed > 0 { kit.button(mut b, kit.Button { label: lang.messages.unsent(c.language, failed), icon: "warning", tone: .Bare, small: true, key: 5 }, Msg.ToFailed) }
     let d = draft_of(s, c)
     let label = lang.people.message_to(c.language, c.title(room))
-    let go = ready(s, room.id)
-    let on: Vec<view.On> = [b.on(.Submit, Msg.Send), b.on(.Files, Msg.Files(.Picked { json: "" }))]
+    let takes_files = c.may(room.id, .Write(rights.Letter { files: true }))
+    let go = ready(s, room.id) && (takes_files || !app.files.waits_in(s.files, .Some(room.id)))
+    let on: Vec<view.On> = [b.on(.Submit, Msg.Send)]
+    if takes_files { on.push(b.on(.Files, Msg.Files(.Picked { json: "" }))) }
     b.enter(view.Node { kind: .Form, look: "composer", key: view.mix(room.id.n.to_u64(), 9) | 1, label: label.clone(), on: move on })
     if d.answers is .Some(a) { answer_bar(c, a, mut b) }
     b.part({ move x => Msg.Files(move x) }) { mut b => app.files.draw_waiting(s.files, c, mut b) }
@@ -21,11 +23,11 @@ fn composer(s: State, c: app.base.Core, room: model.Room, mut b: view.Build<Msg>
             b.part({ move x => Msg.Files(.Media(move x)) }) { mut b => app.media.draw_recorder(s.files.media, c, mut b) }
             return
         }
-        b.part({ move x => Msg.Files(move x) }) { mut b => app.files.draw_button(c, c.t(lang.messages.ATTACH), mut b) }
+        b.part({ move x => Msg.Files(move x) }) { mut b => app.files.draw_button(c, c.t(lang.messages.ATTACH), takes_files, mut b) }
         // A phone has room for the field only while each button stands there when it is of use.
         let phone = c.shape is .Phone
         let none = app.files.pile(s.files, room.id).is_empty()
-        let speaks = none && d.text.is_empty() && !d.waits
+        let speaks = takes_files && none && d.text.is_empty() && !d.waits
         if !phone || d.text.is_empty() { b.part({ move x => Msg.Files(.Gifs(move x)) }) { mut b => app.gifs.draw_button(s.files.gifs, c, mut b) } }
         let field: Vec<view.On> = [b.on(.Input, Msg.Write { text: "" })]
         hears(s, c, .Draft, mut b, mut field)
@@ -41,7 +43,7 @@ fn composer(s: State, c: app.base.Core, room: model.Room, mut b: view.Build<Msg>
     }
     b.part({ move x => Msg.Files(.Media(move x)) }) { mut b => app.media.draw_hint(s.files.media, c, mut b) }
     count(c, d.text, mut b)
-    if kit.count(d.text.source()) > model.MESSAGE_TEXT_MOST && c.may(room.id, .Write(rights.Letter { files: true })) { kit.button(mut b, kit.Button { label: c.t(lang.messages.AS_FILE), icon: "file", small: true }, Msg.AsFile) }
+    if kit.count(d.text.source()) > model.MESSAGE_TEXT_MOST && takes_files { kit.button(mut b, kit.Button { label: c.t(lang.messages.AS_FILE), icon: "file", small: true }, Msg.AsFile) }
     if command_note(s, c, d) is .Some(note) { b.words(.Status, "field-error", note) }
     if d.wrong is .Some(r) { b.words(.Alert, "field-error", c.why(r)) }
     b.leave()
@@ -148,7 +150,7 @@ fn editor(s: State, c: app.base.Core, m: model.Message, e: Editing, mut b: view.
     if e.wrong is .Some(r) { b.words(.Alert, "field-error", c.why(r)) }
     b.el(.Row, "message-again") { mut b =>
         kit.button(mut b, kit.Button { label: c.t(lang.CANCEL), small: true }, Msg.StopEdit(e.id))
-        let sends = view.SENDS | (if e.busy { view.BUSY } else { 0 })
+        let sends = view.SENDS | (if e.busy { view.BUSY } else if !may(c, m).edit { view.DISABLED } else { 0 })
         kit.button_on(mut b, kit.Button { label: c.t(lang.SAVE), tone: .Main, small: true, flags: sends }, [])
     }
     kit.ask(mut b, delete, kit.Ask { title: c.t(lang.messages.DELETE_TITLE), text: c.t(lang.messages.NOTHING_LEFT), yes: c.t(lang.DELETE) }, Msg.Delete(e.id))

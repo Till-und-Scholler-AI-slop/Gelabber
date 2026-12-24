@@ -132,6 +132,8 @@ pub fn Style.css(s: Style, name: str, mut out: str) {
     }
     if s.strong { out.push("font-weight:600;") }
     if s.center { out.push("text-align:center;") }
+    // `--tile` is the width of the tile. The factor makes one point too few hide everything.
+    if s.roomy > 0 { out.push("overflow:hidden;max-width:calc((var(--tile,0px) - ${px(s.roomy - 1)})*999);") }
     if s.cut { out.push("display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;") }
     if s.scroll { out.push("overflow-y:auto;overscroll-behavior:contain;") }
     match s.pin {

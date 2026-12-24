@@ -49,15 +49,15 @@ fn waiting(c: app.base.Core, a: Attached, mut b: view.Build<Msg>) {
 }
 
 /// The button of the composer that attaches files. A phone's browser asks first for what kind.
-pub fn draw_button(c: app.base.Core, label: str, mut b: view.Build<Msg>) {
+pub fn draw_button(c: app.base.Core, label: str, takes: bool, mut b: view.Build<Msg>) {
     if !(c.browser && c.coarse) {
         let pick = b.on(.Files, Msg.Picked { json: "" })
-        b.enter(view.Node { kind: .FilePick, look: "icon-button", label: label.clone(), more: [.Mark { name: PICK.clone() }], on: [pick] })
+        b.enter(view.Node { kind: .FilePick, look: "icon-button", label: label.clone(), flags: if takes { 0 } else { view.DISABLED }, more: [.Mark { name: PICK.clone() }], on: [pick] })
         kit.icon(mut b, "attach", 20)
         b.leave()
         return
     }
-    kit.menu_button(mut b, kit.Button { label: label.clone(), tone: .Bare, icon: "attach", words: false }, view.key_of(PICK)) { mut b =>
+    kit.menu_button(mut b, kit.Button { label: label.clone(), tone: .Bare, icon: "attach", words: false, flags: if takes { 0 } else { view.DISABLED } }, view.key_of(PICK)) { mut b =>
         pick_row(mut b, "picture", c.t(lang.files.PHOTOS), "image/*,video/*", Msg.Photos { json: "" })
         pick_row(mut b, "photo", c.t(lang.files.TAKE_PHOTO), "image/*;environment", Msg.Photos { json: "" })
         pick_row(mut b, "camera", c.t(lang.files.TAKE_FILM), "video/*;environment", Msg.Photos { json: "" })

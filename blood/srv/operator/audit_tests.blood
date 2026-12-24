@@ -1,0 +1,86 @@
+/// What operators did is written down.
+namespace srv.operator
+
+priv const WHY: model.Bar = model.Bar { why: "Spam" }
+
+/// What a command left in the audit: "act target", one after the other.
+priv fn trace(mut s: srv.live.Stage, cmd: model.Operator.Command) -> str needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, model.Refusal } {
+    let before = audited()?.len()
+    let till = s.till.clone()
+    let _ = ask(mut s, till, cmd)?
+    let all = audited()?
+    let out: Vec<str> = []
+    for a in all.slice(before, all.len()) { out.push("${a.act} ${a.target}") }
+    std.text.join(out, ", ")
+}
+
+test "OPS-007 every action of an operator leaves a line that stays, one that was refused leaves none, and what ends by itself was the system" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = office()?
+        let (till, rafi, eva, home) = (s.till.user, s.rafi.user, s.eva.user, s.server)
+        let from = s.rafi.clone()
+        report(mut s, from, .Server(home))?
+        report(mut s, from, .Person { user: eva, on: .None })?
+        let _ = s.world.act<()>(.None) { mut w =>
+            let _ = srv.contact.handle(mut w, from, .Feedback(.Send { key: "1", kind: .Idea, text: "More colours", about: model.Feedback.About { program: "web" } }))?
+        }?
+        let reports = shown(mut s, .Reports {})?.0
+        let .Operator(.Feedback(page)) = ask(mut s, s.till.clone(), .Feedback(.List {}))? else { assert false }
+        let entry = page.entries[0].id
+        let neu: model.Id<model.User> = s.world.new_id()
+        let _ = sql"INSERT INTO waiting(id, email, password, language, name, username, invite, made_ms) VALUES($neu, 'neu@example.org', '', 'de', 'Neu', 'neu', '', 0)".exec()?
+        let _ = sql"UPDATE accounts SET confirmed_ms = NULL WHERE user = $eva".exec()?
+        for (cmd, act) in [
+            (model.Operator.Command.Overview, "usage.read 0")
+            (.Accounts {}, "accounts.list 0")
+            (.Servers {}, "servers.list 0")
+            (.Reports {}, "reports.list 0")
+            (.Invitations {}, "invitations.list 0")
+            (.Feedback(.List {}), "feedback.list 0")
+            (.Feedback(.Open { id: entry }), "feedback.read ${entry.n}")
+            (.Feedback(.Answer { id: entry, text: "Soon" }), "feedback.reply ${entry.n}")
+            (.Feedback(.Finish { id: entry, done: true }), "feedback.done ${entry.n}")
+            (.Feedback(.Finish { id: entry, done: false }), "feedback.reopen ${entry.n}")
+            (.Feedback(.Delete { id: entry }), "feedback.delete ${entry.n}")
+            (.Set { values: [model.Setting.Value { of: .Contact, value: "help@example.org" }].to_vec() }, "settings.change 0")
+            (.Write { to: rafi, text: "Hello" }, "accounts.message ${rafi.n}")
+            (.Written { to: rafi }, "accounts.messages ${rafi.n}")
+            (.Confirm { id: eva }, "accounts.confirm ${eva.n}")
+            (.MailConfirm { id: neu }, "accounts.resend ${neu.n}")
+            (.CodesOff { id: rafi }, "accounts.totp_off ${rafi.n}")
+            (.Disable { id: rafi, bar: WHY }, "accounts.disable ${rafi.n}")
+            (.Enable { id: rafi }, "accounts.enable ${rafi.n}")
+            (.HandOver { server: home, to: rafi, note: "Asked for it" }, "servers.transfer ${home.n}")
+            (.Block { server: home, bar: WHY }, "servers.block ${home.n}, reports.resolve ${reports[0].id.n}")
+            (.Unblock { server: home }, "servers.unblock ${home.n}")
+            (.Close { id: reports[1].id, acted: false }, "reports.resolve ${reports[1].id.n}")
+            (.Delete { id: eva, email: "eva@example.org", note: "Asked for it", fates: [] }, "accounts.delete ${eva.n}")
+        ] {
+            let got = trace(mut s, cmd.clone())?
+            assert got == act
+        }
+        let .Operator(.Invited(i)) = ask(mut s, s.till.clone(), .Invite { key: "k", email: "new@example.org" })? else { assert false }
+        assert trace(mut s, .Revoke { id: i.id })? == "invitations.revoke ${i.id.n}"
+        let notice = model.Notice { id: model.Id<model.Notice> { n: 0 }, kind: .Outage, german: "Kaputt", english: "Broken" }
+        assert trace(mut s, .PutNotice(notice))?.starts_with("notice.publish ")
+        assert trace(mut s, .DropNotice)?.starts_with("notice.remove ")
+        let all = audited()?
+        assert all.any({ a => a.act == "invitations.create" && a.target == i.id.n && a.detail == "new@example.org" })
+        assert all.all({ a => a.address == "till@example.org" })
+        // Who it was and when.
+        assert store.ids<Audited>(sql"SELECT id FROM audit WHERE operator = $till AND at_ms = ${srv.live.now_ms()}")?.len() == all.len()
+        // Nothing happened, so there is nothing to write down.
+        assert (try ask(mut s, s.till.clone(), .Disable { id: till, bar: WHY })) is .Err(.Operator(.AnOperator))
+        assert (try ask(mut s, s.till.clone(), .Block { server: home, bar: model.Bar { why: "" } })) is .Err(_)
+        assert audited()?.len() == all.len()
+        let soon = model.Bar { why: "Spam", until_ms: .Some(srv.live.now_ms() + srv.live.DAY_MS) }
+        let _ = ask(mut s, s.till.clone(), .Disable { id: rafi, bar: soon.clone() })?
+        let _ = ask(mut s, s.till.clone(), .Block { server: home, bar: soon })?
+        later(2)
+        s.world.act<()>(.None) { mut w => tick(mut w)? }?
+        let ended = audited()?
+        assert ended.len() == all.len() + 4
+        assert ended[all.len() + 2] == Audited { address: "system", act: "accounts.enable", target: rafi.n, detail: "" }
+        assert ended[all.len() + 3] == Audited { address: "system", act: "servers.unblock", target: home.n, detail: "" }
+    }
+}

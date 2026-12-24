@@ -384,6 +384,49 @@ test "VOX-137 without a picture the stage shows people as tiles with what they d
     assert p.app.screen.root.find(.Item, "Till, spricht") != 0
 }
 
+/// The program whose sound the host was told last to put into the Live.
+fn hears(p: Play) -> str { setup(p).system.hears.app.clone() }
+
+test "VOX-099 the desktop app sends the sound of all programs or of one with a Live, and a quiet one stays chosen" {
+    let p = joined_on_desktop()
+    p.fake.plugged = app.base.CallDevices { can: app.base.CallCan { hears: true }, programs: [app.base.CallProgram { app: "music", name: "Musik" }] }
+    p.press("Live gehen")
+    p.wait(3_000)
+    assert hears(p) == "" && p.has("Alle außer Gelabber")
+    p.press("Musik")
+    assert hears(p) == "music"
+    p.press("Bildschirm 1")
+    // Its music has stopped.
+    p.fake.plugged.programs.clear()
+    p.wait(3_000)
+    p.press("Dein Live")
+    assert p.has("Musik (gerade still)")
+    p.press("Alle außer Gelabber")
+    assert hears(p) == ""
+}
+
+test "VOX-100 a window brings the sound of its program along, and a choice during the Live wins" {
+    let p = joined_on_desktop()
+    p.fake.screens[1].program = .Some(app.base.CallProgram { app: "game.exe", name: "Spiel" })
+    p.fake.plugged = app.base.CallDevices { can: app.base.CallCan { hears: true }, programs: [app.base.CallProgram { app: "game.exe", name: "Spiel" }, app.base.CallProgram { app: "music", name: "Musik" }] }
+    p.press("Live gehen")
+    p.press("Urlaub.txt")
+    assert hears(p) == "game.exe"
+    p.wait(3_000)
+    p.press("Dein Live")
+    p.press("Musik")
+    assert hears(p) == "music"
+    // The next window has its own again, and a whole screen what was chosen for good.
+    p.press("Dein Live")
+    p.press("Etwas anderes zeigen")
+    p.press("Urlaub.txt")
+    assert hears(p) == "game.exe"
+    p.press("Dein Live")
+    p.press("Etwas anderes zeigen")
+    p.press("Bildschirm 1")
+    assert hears(p) == "music"
+}
+
 /// The settings, open at the page "Video".
 fn at_video(mut p: Play) { p.visit(.Settings { of: .You, section: "video" }) }
 
@@ -572,5 +615,51 @@ test "VOX-141 the tile of another person opens all that can be done with them, b
             p.press("Profil")
             assert p.app.s.core.side == .Some(app.base.Side.Profile(mira))
         }
+    }
+}
+
+test "VOX-102 the own Live says what it really sends, or that nobody receives it" {
+    let p = joined(sample(), begin_wide())
+    p.press("Live gehen")
+    assert !p.says("niemand empfängt es")
+    p.tell(.Call(.Pictures { flows: [] }))
+    assert p.says("niemand empfängt es")
+    p.tell(.Call(.Pictures { flows: [pixels(0, .LiveSmall, 360, 300_000), pixels(0, .Live, 1080, 2_100_000)] }))
+    assert p.says("1920 × 1080 · 30 Bilder/s") && !p.says("niemand empfängt es") && !p.says("H.264")
+}
+
+test "VOX-124 large pictures show size, rate, codec and bits, once the person wants that, also in the next run" {
+    let s = sample()
+    let mira = s.mira
+    s.fake.sit(mira, s.lounge, model.Call.State { camera: true })
+    let p = joined(move s, begin_wide())
+    p.press("Kamera einschalten")
+    p.press("Kamera einschalten")
+    let flows: Vec<model.Call.Flow> = [pixels(0, .CameraSmall, 180, 200_000), pixels(0, .Camera, 720, 1_300_000), pixels(p.fake.person_seat(mira), .Camera, 540, 900_000)]
+    p.tell(.Call(.Pictures { flows: flows.clone() }))
+    assert !p.says("H.264")
+    p.press("Ansicht")
+    p.press("Technische Angaben")
+    assert last_look(p).numbers
+    p.tell(.Call(.Pictures { flows }))
+    assert p.says("1280 × 720 · 30 Bilder/s · H.264 · 1,5 Mbit/s") && p.says("960 × 540 · 30 Bilder/s · H.264 · 900 kbit/s")
+    let again = Play.start(sample().fake.clone(), app.base.Begin { saved: p.app.s.core.saved.clone(), ..begin_wide() })
+    assert again.app.s.core.calls.pictures.look.numbers
+}
+
+test "VOX-134 the view and the pin last for the call, and the next call or another channel begins without them" {
+    for moves in [false, true] {
+        let s = sample()
+        let (mira, lounge, kitchen) = (s.mira, s.lounge, s.kitchen)
+        for room in [lounge, kitchen] { s.fake.sit(mira, room, model.Call.State { camera: true }) }
+        let p = joined(move s, begin_wide())
+        p.press("Anheften: Kamera von Mira Lang")
+        p.press("allgemein")
+        p.press("Wohnzimmer")
+        assert p.app.s.calls.stage.view is .Some(.Focus) && p.has("Lösen: Kamera von Mira Lang")
+        if !moves { p.press("Verlassen") }
+        p.press(if moves { "Küche" } else { "Wohnzimmer" })
+        p.press("Beitreten")
+        assert p.app.s.calls.stage.view is .None && p.has("Anheften: Kamera von Mira Lang")
     }
 }

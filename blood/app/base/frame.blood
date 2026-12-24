@@ -93,7 +93,8 @@ enum How { Step, Turn, Back, Told }
 /// `Told`: the browser is at the new address already.
 fn Core.travel(mut c: Core, move to: Address, how: How) {
     let was = c.address()
-    if how is .Told && to.side.is_none() && to.place != c.place { to.side = c.whole(to.place).side }
+    let filled = how is .Told && to.side.is_none() && to.place != c.place
+    if filled { to.side = c.whole(to.place).side }
     let path = to.path()
     if path == was {
         c.point(to.mark, c.room)
@@ -109,7 +110,7 @@ fn Core.travel(mut c: Core, move to: Address, how: How) {
         .Step => c.fx.push(.Go { path: path.clone(), replace: false })
         .Turn => c.fx.push(.Go { path: path.clone(), replace: true })
         .Back => c.fx.push(.Leave { to: path.clone() })
-        .Told => {}
+        .Told => if filled && to.side.is_some() { c.fx.push(.Go { path: path.clone(), replace: true }) }
     }
     c.arrive(move to)
 }

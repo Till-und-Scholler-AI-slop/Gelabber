@@ -79,8 +79,9 @@ fn own_looks() -> Vec<kit.Look> { [
     kit.Look { name: "live-offer-name", is: kit.Style { w: .Fill, text: .Body, cut: true } }
     kit.Look { name: "offer-size", is: kit.Style { text: .Small, ink: .Muted } }
     kit.Look { name: "shot-says", is: kit.Style { text: .Label, center: true } }
-    kit.Look { name: "shot-chip", is: kit.Style { row: true, pin: .TopStart } }
-    kit.Look { name: "shot-tools", is: kit.Style { row: true, gap: 4, pin: .TopEnd, reveal: true } }
+    kit.Look { name: "shot-chip", is: kit.Style { row: true, gap: 4, align: .Center, pin: .TopStart } }
+    kit.Look { name: "shot-numbers", is: kit.Style { row: true, pin: .BottomEnd, roomy: 480 } }
+    kit.Look { name: "shot-tools", is: kit.Style { row: true, gap: 4, bg: .Raised, radius: .Lg, pin: .TopEnd, reveal: true } }
     kit.Look { name: "shot-foot", is: kit.Style { row: true, gap: 8, align: .Center, pin: .BottomEnd } }
     kit.Look { name: "shot-fact", is: kit.Style { pad: kit.sides(8, 4), radius: .Lg, bg: .Scrim, ink: .OnMedia, text: .Small } }
     kit.Look { name: "call-enter", is: kit.Style { w: .Fill, gap: 8, align: .Center } }
@@ -93,6 +94,7 @@ fn own_looks() -> Vec<kit.Look> { [
     kit.Look { name: "call-loudness", is: kit.Style { row: true, w: .Fill, gap: 12, align: .Center } }
     kit.Look { name: "call-who", is: kit.Style { row: true, w: .Fill, gap: 8, align: .Center } }
     kit.Look { name: "call-caps", is: kit.Style { w: .Fill, text: .Caps, ink: .Muted } }
+    kit.Look { name: "live-caps", is: kit.Style { w: .Fill, pad: kit.sides(8, 4), text: .Caps, ink: .Muted } }
     kit.Look { name: "call-item", is: kit.Style { w: .Fill } }
     kit.Look { name: "call-free", is: kit.Style { line: .Outline, gap: 8, ink: .Muted, hover: kit.Paint { bg: .Hover, ink: .Text }, ..TILE } }
     kit.Look { name: "call-status", is: kit.Style { row: true, w: .Fill, gap: 4, align: .Center, justify: .Center } }

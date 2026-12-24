@@ -195,4 +195,5 @@ priv fn every_second(mut w: srv.live.World, now_ms: i64) needs { sql.Db, std.sys
     srv.polls.beat(mut w, now_ms)?
     srv.later.beat(mut w, now_ms)?
     srv.calls.beat(mut w, now_ms)?
+    srv.push.beat(mut w)?
 }

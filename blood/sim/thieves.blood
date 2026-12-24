@@ -1,0 +1,115 @@
+/// Somebody who sends what no screen offers: a client of their own, with the ids of other people's
+/// rooms, messages and files. All they may get is a refusal, and nothing may change.
+namespace sim
+
+/// What people asked for lately, a few of every kind.
+pub struct Loot { by: str, command: model.Command }
+
+const OF_A_KIND: u64 = 2
+
+fn Ledger.remember(mut l: Ledger, by: str, c: model.Command) {
+    let kind = "$by ${wish(c)}"
+    let some = l.loot.remove(kind) ?? []
+    some.push(Loot { by: by.clone(), command: c.clone() })
+    if some.len() > OF_A_KIND { some = some.slice(1, some.len()) }
+    l.loot.insert(kind, move some)
+}
+
+/// All numbers that are long enough for an id, without those in texts: a link that somebody writes
+/// names a room too.
+fn ids_in(json: str) -> Vec<i64> {
+    let out: Vec<i64> = []
+    let run = ""
+    let inside = false
+    let escaped = false
+    for c in "$json ".chars() {
+        if c == '"' && !escaped { inside = !inside }
+        escaped = c == '\\' && !escaped
+        if inside { continue }
+        if c >= 48 && c <= 57 {
+            std.text.push_scalar(mut run, c)
+            continue
+        }
+        if run.len() > 11 { out.push(std.num.parse_i64(run) ?? 0) }
+        run.clear()
+    }
+    out
+}
+
+/// Where a thing is, whatever it is.
+fn place_of(e: edge.Edge, id: i64) -> Option<Spot> needs { sql.Db } fails { sql.Error } {
+    let room = model.Id<model.Room> { n: id }
+    if e.app.world.rooms.contains(room) { return .Some(.Room(room)) }
+    let server = model.Id<model.Server> { n: id }
+    if e.app.world.servers.contains(server) { return .Some(.Server(server)) }
+    for r in sql"SELECT room AS id FROM messages WHERE id = $id UNION ALL SELECT room FROM files WHERE id = $id AND room IS NOT NULL".query_as<Within>()? { return .Some(.Room(r.id)) }
+    .None
+}
+
+@derive(sql.Row)
+struct Within { id: model.Id<model.Room> }
+
+/// Whether a command names something this person may not even see.
+fn is_foreign(e: edge.Edge, user: model.Id<model.User>, c: model.Command) -> bool needs { sql.Db } fails { sql.Error } {
+    for id in ids_in(std.json.encode(c)) { if place_of(e, id)? is .Some(spot) && !sees(e, user, spot) { return true } }
+    false
+}
+
+/// The same with a key nobody used, so that it is not taken for a repetition.
+fn anew(c: model.Command, key: str) -> model.Command {
+    let json = std.json.encode(c)
+    let mark = "\"key\":\""
+    let .Some(at) = (try json.find(mark)).ok() else { return c.clone() }
+    let from = at + mark.len()
+    let end = json.find_from("\"", from) ?? json.len()
+    (try std.json.decode<model.Command>("${json[..from]}$key${json[end..]}")).ok() ?? c.clone()
+}
+
+@derive(sql.Row)
+struct Changes { n: i64 }
+
+fn changes() -> i64 needs { sql.Db } fails { sql.Error } {
+    for c in sql"SELECT total_changes() AS n".query_as<Changes>()? { return c.n }
+    0
+}
+
+/// Sends from device `at`, whose owner is at rest, what others asked for in places its owner cannot see.
+fn steal(mut t: Town, mut e: edge.Edge, at: u64) needs { Works, Fate } fails { sql.Error, std.sys.IoError } {
+    let owner = t.devices[at].owner.clone()
+    let me = t.devices[at].app.s.core.me
+    let before = changes()?
+    t.devices[at].granted.clear()
+    t.devices[at].refused.clear()
+    let tries: u64 = 0
+    for kind in t.ledger.loot.keys_view().to_vec() {
+        for l in t.ledger.loot.lookup(kind) ?? [] {
+            if l.by == owner || !is_foreign(e, me, l.command)? { continue }
+            let key = t.devices[at].app.s.core.key()
+            for c in [l.command.clone(), anew(l.command, key)] {
+                t.devices[at].app.s.core.ask(c.clone())
+                tries += 1
+                count(mut t.report.seen, "thefts")
+            }
+        }
+    }
+    if tries == 0 { return }
+    // The client sends with the next thing that happens.
+    t.devices[at].tell(.Timer { tag: "sim" })
+    if !rest(mut t, mut e)? { return }
+    for c in t.devices[at].granted {
+        // These pass over what the person cannot see, without a word about it.
+        if c is .Notify(.ReadAll(_) | .Restore { .. } | .Peek { .. } | .Window(_)) { continue }
+        t.report.bad.push("$owner may not see it and still gets an answer: $c")
+    }
+    if t.devices[at].refused.contains(.Forbidden) { t.report.bad.push("$owner learns that something is there that $owner may not see") }
+    for id in t.secrets.files.keys_view().to_vec() {
+        let .Some(spot) = place_of(e, id.n)? else { continue }
+        if sees(e, me, spot) { continue }
+        count(mut t.report.seen, "thefts")
+        for token in [t.devices[at].token.clone(), ""] {
+            let a = request(mut e, "GET", "/api/files/${id.n}", token, "")?
+            if a.status < 400 { t.report.bad.push("$owner may not see file ${id.n} and still gets it") }
+        }
+    }
+    if changes()? != before { t.report.bad.push("something changed although $owner was refused everything") }
+}

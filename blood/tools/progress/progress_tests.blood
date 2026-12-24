@@ -4,14 +4,14 @@ const LIST: str = "id\tsurface\tfunction\trules\tsource\nACC-001\tserver\tSomeon
 
 test "a test title names the functions it covers" {
     let seen: Set<str> = Set.new()
-    tested("test \"ACC-001 ACC-002 someone registers\" {\n    // ACC-004 is only mentioned\n}\ntest('MSG-010 sends', async () => {\nawait step('VOX-159 asks', async () => {\n", mut seen)
-    assert seen.len() == 4 && seen.contains("VOX-159")
+    tested("test \"ACC-001 ACC-002 someone registers\" {\n    // ACC-004 is only mentioned\n}\ntest('MSG-010 sends', async () => {\nawait step('VOX-159 asks', async () => {\n", "./srv/accounts/a_tests.blood", mut seen)
+    assert seen.len() == 8 && seen.contains("VOX-159")
     assert seen.contains("ACC-001") && seen.contains("ACC-002") && seen.contains("MSG-010")
 }
 
 test "a function is open until a test or a decision covers it" {
     let seen: Set<str> = Set.new()
-    tested("test \"ACC-001 someone registers\" {", mut seen)
+    tested("test \"ACC-001 someone registers\" {", "srv/a_tests.blood", mut seen)
     let decided = decisions("ACC-002\tmerged\tACC-001\nACC-003\tobsolete\tthere is no cache\nACC-004\tmerged\tACC-009\n")
     let owner = owners("id\tslice\nACC-001\taccounts\nACC-002\taccounts\nACC-003\toperator\nACC-004\taccounts\n")
     let all = slices(functions(LIST), owner, seen, decided)
@@ -21,8 +21,28 @@ test "a function is open until a test or a decision covers it" {
     assert all[1].name == "operator" && all[1].open.is_empty()
 }
 
+test "a function merged into another is as far as that one" {
+    let decided = decisions("ACC-001\tmerged\tACC-002\nACC-002\tmanual\tseen by hand\nACC-003\tmerged\tACC-004\nACC-004\tmerged\tACC-003\n")
+    let all = slices(functions(LIST), Map.new(), Set.new(), decided)
+    assert all[0].decided == 2
+    assert all[0].open == ["ACC-003  A cache is warmed.  (with ACC-004)", "ACC-004  Someone signs out.  (with ACC-003)"]
+}
+
 test "a function without an owner is shown as nobody's" {
     let all = slices(functions(LIST), Map.new(), Set.new(), Map.new())
     assert all.len() == 1
     assert all[0].name == "nobody" && all[0].open.len() == 4
+}
+
+test "a function of both sides stays open until each has a test" {
+    let list = functions("id\tsurface\tfunction\nMSG-001\tserver+client\tSomeone writes.\n")
+    let title = "test \"MSG-001 someone writes\" {"
+    let seen: Set<str> = Set.new()
+    tested(title, "./srv/messages/a_tests.blood", mut seen)
+    assert slices(list, Map.new(), seen, Map.new())[0].open == ["MSG-001  Someone writes.  (no test of the client)"]
+    tested(title, "./app/play/a_tests.blood", mut seen)
+    assert slices(list, Map.new(), seen, Map.new())[0].tested == 1
+    let whole: Set<str> = Set.new()
+    tested(title, "./tools/smoke.test.mjs", mut whole)
+    assert slices(list, Map.new(), whole, Map.new())[0].tested == 1
 }

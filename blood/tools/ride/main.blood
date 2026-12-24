@@ -84,7 +84,7 @@ fn first_life() -> Vec<Do> {
         .Press { name: "Kamera einschalten" }, .Streams { count: 1 }, .Shot { name: "camera" }, .Press { name: "Kamera einschalten" }, .Silent { text: "Noch sieht dich niemand" }
         // The settings put a background behind the person, whom this camera does not have.
         .Press { name: "Dein Konto" }, .Press { name: "Einstellungen" }, .Press { name: "Video" }, .Press { name: "Meer" }, .Dressed, .Shot { name: "sea" }, .Press { name: "Aus" }, .Press { name: "Zurück" }
-        .Press { name: "Live gehen" }, .Has { name: "Bildschirm 1" }, .Shot { name: "choose" }, .Press { name: "Bildschirm 1" }, .Streams { count: 2 }, .Shot { name: "live" }, .Server { what: "guest" }
+        .Press { name: "Live gehen" }, .Has { name: "Bildschirm 1" }, .Shot { name: "choose" }, .Press { name: "Bildschirm 1" }, .Streams { count: 2 }, .Shot { name: "live" }, .Server { what: "guest" }, .Says { text: "niemand empfängt es" }
         .Press { name: "Verlassen" }, .Has { name: "Beitreten" }, .Press { name: "neue-fotos" }, .Has { name: BOX.clone() }
     ]
     for i in 1..=TALK { out.push(.Write { text: hello(i) }) }
@@ -98,7 +98,7 @@ fn first_life() -> Vec<Do> {
 fn guest_life() -> Vec<Do> {
     [
         .Type { into: "E-Mail-Adresse", text: "till@example.org" }, .Type { into: "Passwort", text: "right horse" }, .Press { name: "Anmelden" }
-        .Press { name: "Küche" }, .Press { name: "Beitreten" }, .Press { name: "Zusätzlich beitreten" }, .Streams { count: 1 }, .Press { name: "Zuschauen: Live von Till" }, .Streams { count: 2 }, .Shot { name: "watch" }
+        .Press { name: "Küche" }, .Press { name: "Beitreten" }, .Press { name: "Zusätzlich beitreten" }, .Streams { count: 1 }, .Press { name: "Zuschauen: Live von Till" }, .Streams { count: 2 }, .Press { name: "Ansicht" }, .Press { name: "Technische Angaben" }, .Says { text: "Bilder/s" }, .Shot { name: "watch" }
     ]
 }
 
@@ -198,7 +198,7 @@ fn live(at: host.net.Place, folder: str, name: str, steps: Vec<Do>, seen: bool) 
             std.sync.Channel.close(stop)
             std.tasks.Task.join_ok(move time)
         }
-        let net = fork { host.window.network(at, orders, line, news, call, told, bells) }
+        let net = fork { host.window.network(at, folder, orders, line, news, call, told, bells) }
         defer {
             host.window.hang_up(orders, line, call, bells)
             std.tasks.Task.join_ok(move net)
@@ -236,7 +236,7 @@ fn live(at: host.net.Place, folder: str, name: str, steps: Vec<Do>, seen: bool) 
 }
 
 pub fn main() -> u8 {
-    provide { ui.WindowHost, host.net.Pipes, std.sys.Host, std.tasks.PoolTasks, quic.Native, opus.Native, media.host.Fake } {
+    provide { ui.WindowHost, host.net.Pipes, std.sys.Host, std.tasks.PoolTasks, quic.Native, opus.Native, media.host.Fake, media.host.NoPrograms } {
         let args = std.os.args()
         if args.len() < 2 { return 2 }
         let seen = args.len() > 2 && args[2] == "window"

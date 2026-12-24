@@ -16,7 +16,7 @@ pub struct Box { pub shot: app.base.Shot, pub size: media.wire.Size }
 pub struct News { pub turn: u64, pub what: app.base.CallTold }
 
 /// What the thread needs of the machine.
-pub bundle Machine = { quic.Native, opus.Native, media.host.Devices, host.net.Reach, Wall }
+pub bundle Machine = { quic.Native, opus.Native, media.host.Devices, media.host.Programs, host.net.Reach, Wall }
 
 const MAIN: u64 = 0
 const SOUND: u64 = 1
@@ -47,9 +47,12 @@ linear struct Running {
 @derive(Copy)
 pub struct Bells { pub orders: host.net.Bell, pub news: host.net.Bell, pub main: host.net.Bell, pub sound: host.net.Bell }
 
-/// Runs until `orders` closes. `bells.orders` rings after an order was sent.
-pub fn hold(at: host.net.Place, orders: std.sync.Channel<Order>, news: std.sync.Channel<News>, bells: Bells) needs { Machine, std.tasks.Tasks } {
-    let wants: std.sync.Channel<Want> = std.sync.Channel.new(0)
+/// Runs until `orders` closes. `bells.orders` rings after an order was sent. `folder` is that of the program.
+pub fn hold(at: host.net.Place, folder: str, orders: std.sync.Channel<Order>, news: std.sync.Channel<News>, bells: Bells) needs { Machine, std.tasks.Tasks } {
+    let errands = Errands.new()
+    let wants: view std.sync.Channel<Want> = errands.library
+    let dialogs: view std.sync.Channel<u64> = errands.dialogs
+    let wishes: view std.sync.Channel<host.lower.Wanted> = errands.wishes
     let wakes: std.sync.Channel<bool> = std.sync.Channel.new(0)
     let round = Round { main: std.sync.Channel.new(0), sound: std.sync.Channel.new(0), news: std.sync.Channel.new(0) }
     let to_main: view std.sync.Channel<host.net.TunnelOrder> = round.main
@@ -58,12 +61,14 @@ pub fn hold(at: host.net.Place, orders: std.sync.Channel<Order>, news: std.sync.
     provide { Hooks(wakes) } {
         scope {
             let tailor = fork { dress(wakes) }
+            let asks = fork { keep_asking(dialogs, orders, bells) }
+            let lowers = fork { host.lower.keep("$folder/private/program-volumes.json", wishes) }
             let main = fork { host.net.hold_tunnel(at, MAIN, to_main, bells.main, told, bells.orders) }
             let sound = fork { host.net.hold_tunnel(at, SOUND, to_sound, bells.sound, told, bells.orders) }
             provide { Dressed } {
                 let library = fork { fetch(at, wants, orders, bells) }
-                run(at, orders, wants, news, bells, round)
-                std.sync.Channel.close(wants)
+                run(at, orders, errands, news, bells, round)
+                errands.close()
                 std.tasks.Task.join_ok(move library)
             }
             std.sync.Channel.close(wakes)
@@ -73,16 +78,18 @@ pub fn hold(at: host.net.Place, orders: std.sync.Channel<Order>, news: std.sync.
             bells.main.ring()
             bells.sound.ring()
             std.tasks.Task.join_ok(move tailor)
+            std.tasks.Task.join_ok(move asks)
+            std.tasks.Task.join_ok(move lowers)
             std.tasks.Task.join_ok(move main)
             std.tasks.Task.join_ok(move sound)
         }
     }
     std.sync.Channel.release(move wakes)
-    std.sync.Channel.release(move wants)
+    errands.release()
     round.release()
 }
 
-fn run(at: host.net.Place, orders: std.sync.Channel<Order>, wants: std.sync.Channel<Want>, news: std.sync.Channel<News>, bells: Bells, round: Round) needs { Machine, Wardrobe } {
+fn run(at: host.net.Place, orders: std.sync.Channel<Order>, errands: Errands, news: std.sync.Channel<News>, bells: Bells, round: Round) needs { Machine, Wardrobe } {
     let opened = try std.sys.Poll.open()
     let .Ok(poller) = move opened else { return refuse(orders, news, bells) }
     defer { let _ = try std.sys.Poll.close(mut poller) }
@@ -97,7 +104,7 @@ fn run(at: host.net.Place, orders: std.sync.Channel<Order>, wants: std.sync.Chan
         if first is .None {
             studio.tick(now_us())
             studio.hands_off()
-            studio.speak(turn, wants, news, bells)
+            studio.speak(turn, errands, news, bells)
             let got = if studio.works() { std.sync.Channel.recv_timeout(orders, PREVIEW) } else { waited(orders) }
             if got is .Err(.Timeout) { continue }
             if got is .Err(.Closed) { return }
@@ -120,7 +127,7 @@ fn run(at: host.net.Place, orders: std.sync.Channel<Order>, wants: std.sync.Chan
                         tune(mut c.client.engine, setup)
                         c.client.engine.look(look)
                         c.boxes = boxes.clone()
-                        let run = try serve(at, mut c, setup, mut look, mut studio, mut poller, orders, wants, news, bells, round)
+                        let run = try serve(at, mut c, setup, mut look, mut studio, mut poller, orders, errands, news, bells, round)
                         boxes = c.boxes.clone()
                         for shot in c.hung { Wall.hang(shot, .None) }
                         studio.left()
@@ -135,7 +142,7 @@ fn run(at: host.net.Place, orders: std.sync.Channel<Order>, wants: std.sync.Chan
             }
             .Devices { .. } => tell(news, bells, turn, .Devices { devices: devices() })
             .Chime { .. } | .Test { on: true, .. } => {
-                let run = try alone(o, mut look, mut boxes, mut studio, mut poller, orders, wants, news, bells)
+                let run = try alone(o, mut look, mut boxes, mut studio, mut poller, orders, errands, news, bells)
                 match move run {
                     .Ok(o) => next = move o
                     .Err(why) => tell(news, bells, turn, .Trouble { what: .Engine, how: .Broken, why: "$why" })
@@ -153,9 +160,9 @@ fn waited(orders: std.sync.Channel<Order>) -> std.Result<Order, std.sync.RecvTim
 }
 
 /// Sends on what the studio has to say and to ask.
-fn Studio.speak(mut s: Studio, turn: u64, wants: std.sync.Channel<Want>, news: std.sync.Channel<News>, bells: Bells) needs { host.net.Pipes } {
+fn Studio.speak(mut s: Studio, turn: u64, errands: Errands, news: std.sync.Channel<News>, bells: Bells) needs { host.net.Pipes } {
     std.mem.take(mut s.out.told).drain_with { move t => tell(news, bells, turn, move t) }
-    std.mem.take(mut s.out.wants).drain_with { move w => let _ = wants.try_send(move w) }
+    std.mem.take(mut s.out.wants).drain_with { move w => errands.ask(move w) }
 }
 
 fn tell(news: std.sync.Channel<News>, bells: Bells, turn: u64, move what: app.base.CallTold) needs { host.net.Pipes } {
@@ -212,11 +219,16 @@ fn Running.renew(mut c: Running, at: host.net.Place, join: model.Call.Join) need
 }
 
 /// The call from its start to its end. Answers an order that came in between and is not for it.
-fn serve(at: host.net.Place, mut c: Running, setup: app.base.CallSetup, mut look: model.Picture.Settings, mut studio: Studio, mut poller: std.sys.Poller, orders: std.sync.Channel<Order>, wants: std.sync.Channel<Want>, news: std.sync.Channel<News>, bells: Bells, round: Round) -> Option<Order> needs { Machine, Wardrobe } fails { opus.Error } {
+fn serve(at: host.net.Place, mut c: Running, setup: app.base.CallSetup, mut look: model.Picture.Settings, mut studio: Studio, mut poller: std.sys.Poller, orders: std.sync.Channel<Order>, errands: Errands, news: std.sync.Channel<News>, bells: Bells, round: Round) -> Option<Order> needs { Machine, Wardrobe } fails { opus.Error } {
     // The connections start first, as the devices may take a while to open.
     c.client.on_time(std.sys.Clock.now())?
     c.write(round, bells)
     c.client.open_sound(voice(setup), std.sys.Clock.now())
+    studio.hear(setup.system.hears.app)
+    let system = setup.system.clone()
+    let refused = media.host.SoundCan {}
+    let hush = Hush {}
+    defer hush.end(errands)
     let trouble: Option<media.host.Trouble> = .None
     let listens = false
     let gauge = Gauge {}
@@ -268,6 +280,8 @@ fn serve(at: host.net.Place, mut c: Running, setup: app.base.CallSetup, mut look
                 .Ok(.Do { what: .Test { on, .. }, .. }) => gauge.on = on
                 .Ok(.Do { what: .Tune { setup, reopen }, .. }) => {
                     tune(mut c.client.engine, setup)
+                    system = setup.system.clone()
+                    studio.hear(system.hears.app)
                     if reopen { c.client.open_sound(voice(setup), std.sys.Clock.now()) }
                 }
                 .Ok(.Do { what, .. }) => simple(mut c.client.engine, what)
@@ -284,10 +298,10 @@ fn serve(at: host.net.Place, mut c: Running, setup: app.base.CallSetup, mut look
         for (source, why) in c.client.lost() { if source is .Camera { studio.camera.gone(why, mut studio.out) } else { studio.live.gone(why, mut studio.out) } }
         // What ended is closed already.
         studio.out.hands.clear()
-        studio.speak(c.turn, wants, news, bells)
+        studio.speak(c.turn, errands, news, bells)
         c.pictures(news, bells)
         c.write(round, bells)
-        for m in c.client.loads() { let _ = wants.try_send(.Model(m)) }
+        for m in c.client.loads() { errands.ask(.Model(m)) }
         if c.client.trouble() != trouble {
             trouble = c.client.trouble()
             // The sound is tried again all the time, so the answer only has to come.
@@ -298,6 +312,11 @@ fn serve(at: host.net.Place, mut c: Running, setup: app.base.CallSetup, mut look
             listens = !listens
             tell(news, bells, c.turn, if listens { .Trouble { what: .Microphone, how: .Missing, why: "NoDevice" } } else { .Works { what: .Microphone } })
         }
+        if c.client.refused() != refused {
+            refused = c.client.refused()
+            tell(news, bells, c.turn, .Refused { bare: refused.bare, all_echo: refused.all_echo })
+        }
+        hush.say(errands, c.client.engine.spoken && !left, system)
         gauge.say(c.client.engine, c.turn, news, bells)
         let over = false
         for e in c.client.events() {
@@ -323,7 +342,7 @@ fn now_us() -> i64 needs { std.sys.Clock } { (std.sys.Clock.now() / 1_000).to_i6
 
 /// The devices without a call, for a test of the microphone or a sound of the program. Answers an
 /// order that is not for it.
-fn alone(first: Order, mut look: model.Picture.Settings, mut boxes: Vec<Box>, mut studio: Studio, mut poller: std.sys.Poller, orders: std.sync.Channel<Order>, wants: std.sync.Channel<Want>, news: std.sync.Channel<News>, bells: Bells) -> Option<Order> needs { Machine, Wardrobe } fails { opus.Error } {
+fn alone(first: Order, mut look: model.Picture.Settings, mut boxes: Vec<Box>, mut studio: Studio, mut poller: std.sys.Poller, orders: std.sync.Channel<Order>, errands: Errands, news: std.sync.Channel<News>, bells: Bells) -> Option<Order> needs { Machine, Wardrobe } fails { opus.Error } {
     let a = media.client.Alone.open(std.sys.Clock.now())?
     defer a.close()
     let turn: u64 = 0
@@ -376,6 +395,7 @@ fn alone(first: Order, mut look: model.Picture.Settings, mut boxes: Vec<Box>, mu
                         }
                         .Tune { setup, reopen } => {
                             tune(mut a.engine, setup)
+                            studio.hear(setup.system.hears.app)
                             if gauge.on && reopen { a.open_sound(voice(setup), std.sys.Clock.now()) }
                         }
                         .Chime { .. } => {
@@ -393,9 +413,9 @@ fn alone(first: Order, mut look: model.Picture.Settings, mut boxes: Vec<Box>, mu
         }
         studio.tick(now_us())
         studio.hands_off()
-        studio.speak(turn, wants, news, bells)
+        studio.speak(turn, errands, news, bells)
         a.tick(std.sys.Clock.now())?
-        for m in a.loads() { let _ = wants.try_send(.Model(m)) }
+        for m in a.loads() { errands.ask(.Model(m)) }
         if a.trouble() != trouble {
             trouble = a.trouble()
             if gauge.on { tell(news, bells, turn, sound_news(trouble)) }
@@ -426,7 +446,7 @@ fn Gauge.say(mut g: Gauge, e: call.Engine, turn: u64, news: std.sync.Channel<New
 }
 
 /// The orders that concern nothing but the engine.
-fn simple(mut e: call.Engine, what: app.base.CallOrder) needs { std.sys.Clock } {
+pub fn simple(mut e: call.Engine, what: app.base.CallOrder) needs { std.sys.Clock } {
     match what {
         .Talk { down } => e.talk(down, now_us())
         .Chime { cue, percent } => e.chime(call.cue_at(cue, percent))
@@ -438,7 +458,8 @@ fn simple(mut e: call.Engine, what: app.base.CallOrder) needs { std.sys.Clock } 
     }
 }
 
-fn tune(mut e: call.Engine, s: app.base.CallSetup) {
+/// Settings and volumes.
+pub fn tune(mut e: call.Engine, s: app.base.CallSetup) {
     e.tune(s.settings)
     e.volumes(gains(s.voices), gains(s.lives))
 }
@@ -446,8 +467,8 @@ fn tune(mut e: call.Engine, s: app.base.CallSetup) {
 fn gains(all: Vec<app.base.CallVolume>) -> Vec<(i64, f32)> { [(v.user.n, v.percent.to_f32() / 100.0) for v in all] }
 
 /// The devices the person chose, or those the system prefers while a chosen one is not there.
-fn voice(s: app.base.CallSetup) -> media.host.SoundConfig needs { media.host.Devices } {
-    let c = media.host.SoundConfig {}
+pub fn voice(s: app.base.CallSetup) -> media.host.SoundConfig needs { media.host.Devices } {
+    let c = media.host.SoundConfig { bare: s.system.bare, all_echo: s.system.all_echo }
     if s.microphone.is_empty() && s.speaker.is_empty() { return c }
     for d in (try media.host.Devices.list()).ok() ?? [] {
         if d.key.is_empty() { continue }
@@ -457,11 +478,18 @@ fn voice(s: app.base.CallSetup) -> media.host.SoundConfig needs { media.host.Dev
     c
 }
 
-fn devices() -> app.base.CallDevices needs { media.host.Devices } {
-    let out = app.base.CallDevices {}
+/// All that the system has, in the words of the app.
+pub fn devices() -> app.base.CallDevices needs { media.host.Devices, media.host.Programs } {
+    let can = media.host.Devices.sound_can()
+    let programs = try media.host.Programs.list()
+    let plays = programs is .Ok(_)
+    // macOS has no volumes of single programs, and nothing there could change that.
+    let lower: Option<bool> = if std.os.target() is .MacOs { .None } else { .Some(plays) }
+    let out = app.base.CallDevices { can: app.base.CallCan { bare: can.bare, all_echo: can.all_echo, lower, hears: plays } }
+    for p in programs.ok() ?? [] { out.programs.push(app.base.CallProgram { app: p.app.clone(), name: p.name.clone() }) }
     for d in (try media.host.Devices.list()).ok() ?? [] {
         let kind: app.base.CallKind = match d.kind { .Microphone => .Microphone, .Speaker => .Speaker, .Camera => .Camera }
-        out.list.push(app.base.CallDevice { kind, key: d.key.clone(), name: d.name.clone(), preferred: d.preferred })
+        out.list.push(app.base.CallDevice { kind, key: d.key.clone(), name: d.name.clone(), preferred: d.preferred, bare: d.bare })
     }
     out
 }
@@ -528,7 +556,8 @@ fn Running.pictures(mut c: Running, news: std.sync.Channel<News>, bells: Bells) 
     if fresh { bells.news.ring() }
 }
 
-fn told(e: call.Event) -> app.base.CallTold {
+/// The same in the words of the app.
+pub fn told(e: call.Event) -> app.base.CallTold {
     match e {
         .Joined { seat } => .Joined { seat }
         .Changed { person } => .Changed { person: person.clone() }
@@ -538,6 +567,7 @@ fn told(e: call.Event) -> app.base.CallTold {
         .Cleaning(c) => .Cleaning { cleaning: app.base.CallCleaning { runs: filter(c.runs), why: without(c.why) } }
         .Unheard { on } => .Unheard { on }
         .Health(health) => .Health { health: health.clone() }
+        .Pictures(flows) => .Pictures { flows: flows.clone() }
         .Coded(c) => .Coded { coded: app.base.CallCoded { codec: if c.runs is .Some(r) { .Some(r.codec) } else { .None }, hardware: c.runs is .Some(r) && r.hardware, declined: declined(c.declined), hardware_failed: c.hardware_failed } }
         .Broken => .Broken
         .NeedsTicket => .NeedsTicket

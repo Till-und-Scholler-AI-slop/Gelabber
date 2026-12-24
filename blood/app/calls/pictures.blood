@@ -96,7 +96,10 @@ fn play(mut s: State, m: Scene, mut c: app.base.Core) {
         .Live => { if may_go_live(mut c) { live(true, mut c) } }
         .LiveSwitch => { if may_go_live(mut c) { live(true, mut c) } }
         .LiveFrom(from) => {
+            let program: Option<app.base.CallProgram> = .None
+            if s.stage.offers is .Some(all) { for x in all { if x.from == from { program = x.program.clone() } } }
             s.stage.offers = .None
+            hear_window(program, mut c)
             live(true, mut c, .Some(from))
         }
         .LiveShut => s.stage.offers = .None
@@ -210,7 +213,12 @@ fn live(pick: bool, mut c: app.base.Core, from: Option<app.base.CallFrom> = .Non
 fn end_live(mut c: app.base.Core) {
     if !c.calls.pictures.live.is_on() { return }
     c.calls.pictures.live = app.base.Own {}
+    c.calls.setup.system.hears_now = .None
     c.fx.push(.Call(.Live { want: .None, pick: false }))
+    if std.mem.replace(mut c.calls.here, .None) is .Some(h) {
+        h.flows = .None
+        c.calls.here = .Some(move h)
+    }
 }
 
 fn live_people(c: app.base.Core, room: model.Id<model.Room>) -> Vec<model.Id<model.User>> {

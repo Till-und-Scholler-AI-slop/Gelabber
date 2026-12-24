@@ -13,6 +13,8 @@ pub struct Draft {
     waits: bool = false
     /// When it changed last. Text and answer are kept for a week from then.
     at_ms: i64 = 0
+    /// Goes off by itself as soon as its files are there.
+    leaves: bool = false
 }
 
 /// Whether there is something that must not get lost.

@@ -13,6 +13,8 @@ pub struct Attached {
     sent: i64 = 0
     tries: u8 = 0
     made: Option<model.File> = .None
+    /// When it had arrived, by the clock of this device. Zero if this device never had the file itself.
+    up_ms: i64 = 0
     failed: Option<str> = .None
     /// The picture as it was uploaded, if `made` is a part of it.
     whole: Option<model.File> = .None
@@ -127,6 +129,8 @@ const PICK: str = "attach"
 const PHOTO_SIDE: i64 = 2048
 const PHOTO_QUALITY: i64 = 80
 const AGAIN: str = "files.again."
+/// The server deletes what nobody sends within an hour.
+const KEPT_MS: i64 = 50 * 60_000
 /// A broken upload starts again by itself this often.
 const TRIES: u8 = 3
 pub const ZOOMS: [u32; 7] = [100, 150, 200, 300, 400, 600, 800]
@@ -167,6 +171,15 @@ fn ready_file(file: str, f: model.File) -> Attached {
 
 pub fn busy(all: Vec<Attached>) -> bool { all.any({ a => a.made is .None && a.failed is .None }) }
 pub fn broken(all: Vec<Attached>) -> bool { all.any({ a => a.failed is .Some(_) }) }
+
+/// Uploads once more what has waited so long in a room's composer that the server has forgotten it.
+pub fn renew(mut s: State, room: model.Id<model.Room>, mut c: app.base.Core) {
+    for a in pile(s, room) {
+        if a.made is .None || a.up_ms == 0 || c.now_ms - a.up_ms < KEPT_MS { continue }
+        put(mut s, Attached { made: .None, ..a.clone() })
+        start(mut s, a.from.file, 0, mut c)
+    }
+}
 
 /// Takes the files out of a room's composer to send them, and tells the server what was said about them.
 pub fn take(mut s: State, room: model.Id<model.Room>, mut c: app.base.Core) -> Vec<model.File> {
@@ -517,5 +530,5 @@ fn uploaded(mut s: State, file: str, status: i64, body: str, mut c: app.base.Cor
         .Some(match r { .Some(x) => lang.refusal(c.language, x), .None => c.t(lang.files.UPLOAD_BROKE) })
     }
     if made is .Some(f) && s.allowance is .Some(was) { s.allowance = .Some(model.File.Allowance { used: was.used + f.size, ..was }) }
-    put(mut s, Attached { made, failed: why, ..a })
+    put(mut s, Attached { made, up_ms: c.now_ms, failed: why, ..a })
 }

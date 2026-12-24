@@ -5,9 +5,6 @@ const SETTLE_MS: i64 = 2000
 const SETTLE: str = "notify.settle"
 const UNDO: str = "notify.undo"
 
-/// Under this name a device keeps that unread messages without a number put no dot on the title and the icon.
-pub const NO_DOT: str = "notify.no-dot"
-
 pub struct State {
     /// Up to where we told the server that the open room is read.
     told: Option<model.Notify.Mark> = .None
@@ -35,6 +32,7 @@ const LIVES: str = "notify.lives"
 const HIDE: str = "notify.hide"
 const REACTIONS: str = "notify.reactions"
 const DOTS: str = "notify.dots"
+const USUAL: str = "notify.usual"
 
 @derive(Eq, Show)
 pub struct Ask { place: model.Notify.Place, a: Act }
@@ -53,6 +51,8 @@ pub enum Msg {
     NoEveryone(model.Id<model.Server>)
     Calls(model.Id<model.Server>)
     LivesOf(model.Id<model.Server>)
+    /// The level of a server for members who chose none.
+    Usual(model.Notify.Usual)
     /// The place follows the one around it again.
     Reset(model.Notify.Place)
     Shut
@@ -108,6 +108,10 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
             }
             s.saving = LIVES.clone()
         }
+        .Usual(u) => {
+            c.ask(.Notify(.Usual(u.clone())))
+            s.saving = USUAL.clone()
+        }
         .Reset(place) => {
             c.offer(lang.notify.follows_again(c.language, c.place_name(place)), c.t(lang.notify.UNDO), before(c, place))
             c.ask(.Notify(.Choose(model.Notify.Choice { place: place.clone() })))
@@ -122,7 +126,7 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
         .Reactions(i) => prefer(mut s, REACTIONS, mut c) { mut p => p.reactions = REACT[i] }
         .Lives => prefer(mut s, LIVES, mut c) { mut p => p.lives = !p.lives }
         .Dots => {
-            c.choose(NO_DOT, !c.chose(NO_DOT, false))
+            c.choose(app.base.NO_DOT, !c.chose(app.base.NO_DOT, false))
             c.done(DOTS)
         }
         .Turn(key) => {
@@ -206,7 +210,7 @@ pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
             s.marks = marks.clone()
             c.offer(lang.notify.marked(c.language, marks.len()), c.t(lang.notify.UNDO), UNDO.clone())
         }
-        .Yes { command: .Notify(.Choose(_) | .Prefs(_)), .. } => { if !s.saving.is_empty() { c.done(std.mem.replace(mut s.saving, "")) } }
+        .Yes { command: .Notify(.Choose(_) | .Prefs(_) | .Usual(_)), .. } => { if !s.saving.is_empty() { c.done(std.mem.replace(mut s.saving, "")) } }
         .No { command: .Notify(_), refusal } => c.fault(lang.refusal(c.language, refusal))
         .SignedOut => s = State {}
         _ => {}

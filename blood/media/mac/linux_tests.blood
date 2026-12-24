@@ -1,0 +1,40 @@
+namespace media.mac
+
+// These run where GStreamer is, with test pictures in place of cameras and screens. On a Mac an encoder would
+// ask the sound service, see `video_tests.blood`.
+fn on_mac() -> bool needs { std.sys.Fs } { (try std.sys.Fs.exists("/System/Library")) is .Ok(true) }
+
+/// Cameras and screens give a test picture.
+shareable extern service Pretend { fn pictures(on: u32) = "gab_stand_in_pictures" }
+
+@timeout(secs: 60)
+test "Linux codes and shows pictures, and a picture that got lost costs only those up to the next key frame" {
+    provide { Native, Mac, std.sys.Host } {
+        if on_mac() { return }
+        assert media.host.Devices.video_can(.H264).codes
+        assert media.host.check_video()? == .None
+        assert media.host.Devices.frames_alive() == 0
+    }
+}
+
+@timeout(secs: 60)
+test "Linux gives the pictures of a screen that the person chose in the dialog of the desktop, in the size asked for" {
+    provide { Native, Mac, Pretend, std.sys.Host } {
+        if on_mac() { return }
+        Pretend.pictures(1)
+        defer Pretend.pictures(0)
+        let s = media.host.Devices.screen_pick()?
+        assert s.width == 1280 && s.height == 720
+        let c = media.host.Devices.capture_open(media.host.CaptureConfig { what: .Display(s.id), width: 640, height: 360, fps: 30 })?
+        let seen: u64 = 0
+        while seen < 10 {
+            let .Some(p) = media.host.Devices.capture_next(c, 5_000)? else { assert false }
+            assert media.host.Devices.frame_size(p.frame)? == (640, 360)
+            media.host.Devices.frame_drop(p.frame)
+            seen += 1
+        }
+        media.host.Devices.capture_close(c)
+        assert (try media.host.Devices.capture_next(c, 0)) is .Err(.StaleHandle)
+        assert media.host.Devices.frames_alive() == 0
+    }
+}

@@ -129,10 +129,10 @@ fn draw_entry(w: Work, failed: bool, c: app.base.Core, mut b: view.Build<Msg>) {
             if e.inside is .Some(i) {
                 fact(c.t(lang.operator.FROM), if i.author is .Some(u) { "${u.name} (@${u.username})" } else if i.visitor { c.t(lang.operator.VISITOR) } else { c.t(lang.operator.ACCOUNT_GONE) }, mut b)
                 if !i.email.is_empty() { fact(c.t(lang.operator.EMAIL), i.email, mut b) }
+                for (what, value) in app.contact.about_lines(i.about, c) { fact(what, value, mut b) }
             }
         }
         if e.inside is .Some(i) {
-            app.contact.draw_about(i.about, c, mut b)
             if i.details is .Some(f) {
                 b.enter(view.Node { kind: .Link, look: "quiet-sm", href: "/api/files/${f.id.n}" })
                 kit.icon(mut b, "download", 16)
