@@ -182,7 +182,7 @@ test "ACC-139 ACC-140 ACC-141 ACC-142 ACC-143 ACC-144 ACC-145 ACC-146 what a car
     }
 }
 
-test "ACC-151 SRV-120 on one server somebody has another name, picture, banner and text, and not during a timeout" {
+test "ACC-151 SRV-120 SRV-121 on one server somebody has another name, picture, banner and text, and not during a timeout" {
     provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
         let s = srv.live.Stage.open([tables()])?
         let (rafi, till, server) = (s.rafi.clone(), s.till.clone(), s.server)

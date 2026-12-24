@@ -64,7 +64,6 @@ pub enum Msg {
     CopyLink
     CopyName(model.Id<model.User>)
     Mention(model.Id<model.User>)
-    Report(model.Id<model.User>)
     NewCode
     /// For how many minutes; 0 until it is changed.
     Mode { mode: model.Mode, minutes: i64 }
@@ -75,6 +74,8 @@ pub enum Msg {
     Enlarge(model.Id<model.User>)
     Badge(str)
     Unlarge
+    /// Opens one's own profile for this server.
+    Here(model.Id<model.Server>)
     /// Goes to a server that both are on.
     Visit(model.Id<model.Server>)
 }
@@ -180,13 +181,17 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
         .CopyLink => copy(link(c, s.code), mut c)
         .CopyName(user) => { if c.people.get_view(user) is .Some(u) { copy(u.username.clone(), mut c) } }
         .Mention(user) => c.news.push(.Mention(user))
-        .Report(user) => c.report(.Person { user, on: c.server }, false)
         .NewCode => c.ask(.People(.Code { fresh: true }))
         .Mode { mode, minutes } => c.ask(.People(.Mode { mode, until_ms: if minutes == 0 { .None } else { .Some(c.now_ms + minutes * MINUTE_MS) } }))
         .Edit(x) => change(mut s.edit, move x, mut c)
         .Enlarge(id) => s.large = .Some(id)
         .Badge(sign) => s.badge = if s.badge == sign { "" } else { move sign }
         .Unlarge => s.large = .None
+        .Here(server) => {
+            s.edit.server = .Some(server)
+            s.edit.wrong = []
+            c.go(.Settings { of: .You, section: "profile" })
+        }
         .Visit(server) => c.go(.Server(server))
         .LetRequests => let_in(mut s, 0, model.LetIn { message_requests: !c.social.mine.let_in.message_requests, ..c.social.mine.let_in }, mut c)
         .LetFriends(n) => let_in(mut s, 2, model.LetIn { friends_from: LET_FRIENDS[n], ..c.social.mine.let_in }, mut c)

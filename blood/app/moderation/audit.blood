@@ -81,11 +81,15 @@ pub fn change(c: app.base.Core, x: model.Audit.Change) -> str {
         }
         return "$what: ${std.text.join(parts, "; ")}"
     }
-    "$what: ${value(c, x.old)} → ${value(c, x.new)}"
+    "$what: ${value(c, x.what, x.old)} → ${value(c, x.what, x.new)}"
 }
 
-fn value(c: app.base.Core, v: model.Audit.Value) -> str {
+fn value(c: app.base.Core, what: model.Audit.What, v: model.Audit.Value) -> str {
     match v {
+        .Count(0) | .None if what is .Limit | .MentionsMost => c.t(lang.audit.UNLIMITED)
+        .Count(n) if what is .Quality => lang.quality.rate(c.language, n)
+        // A role has a colour from the list, a server any.
+        .Colours { first, .. } if first > model.ROLE_COLOURS => kit.hex(first)
         .None | .Long => c.t(lang.audit.NOTHING)
         .Text(t) => if t.is_empty() { c.t(lang.audit.NOTHING) } else { t.clone() }
         .Is(on) => c.t(if on { lang.audit.ON } else { lang.audit.OFF })

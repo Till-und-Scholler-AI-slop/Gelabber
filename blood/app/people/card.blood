@@ -1,7 +1,7 @@
 /// What a press or a right click on a person shows, wherever they appear.
 namespace app.people
 
-/// The rows of the menu of a person: only what works. What a moderator may do comes behind them.
+/// The rows of the menu of a person: only what works. What a moderator may do and the report come behind them.
 pub fn draw_menu(c: app.base.Core, id: model.Id<model.User>, mut b: view.Build<Msg>) {
     kit.menu_open(mut b, kit.Item { icon: "person", label: c.t(lang.people.PROFILE) }, app.base.person_card(id))
     if id == c.me {
@@ -21,7 +21,6 @@ pub fn draw_menu(c: app.base.Core, id: model.Id<model.User>, mut b: view.Build<M
     if blocked { kit.menu_item(mut b, "check", c.t(lang.people.UNBLOCK), false, Msg.Unblock(id)) } else {
         kit.menu_ask(mut b, "warning", c.t(lang.people.BLOCK), view.mix(id.n.to_u64(), 12) | 1, kit.Ask { title: lang.people.block_title(c.language, name), text: c.t(lang.people.BLOCK_TEXT), yes: c.t(lang.people.BLOCK) }, Msg.Block(id))
     }
-    if !user.bot { kit.menu_item(mut b, "flag", c.t(lang.reports.REPORT), true, Msg.Report(id)) }
 }
 
 fn friendship(c: app.base.Core, id: model.Id<model.User>, friend: bool, mut b: view.Build<Msg>) {

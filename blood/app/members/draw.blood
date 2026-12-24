@@ -1,0 +1,150 @@
+/// The pane with the members of the open server.
+namespace app.members
+
+/// Where somebody sits in a call of this server, over all their devices.
+@derive(Eq, Show)
+struct Sits { room: model.Id<model.Room>, live: bool, muted: bool, deafened: bool }
+
+fn sitters(c: app.base.Core, server: model.Id<model.Server>) -> Map<model.Id<model.User>, Sits> {
+    let out: Map<model.Id<model.User>, Sits> = Map.new()
+    for call in c.calls.running {
+        let .Some(room) = c.room_at(call.room) else { continue }
+        if room.server != .Some(server) { continue }
+        for p in c.present(call.room) {
+            let live = p.state.live || out.lookup(p.user) is .Some(x) && x.live
+            out.insert(p.user, Sits { room: call.room, live, muted: p.state.muted, deafened: p.state.deafened })
+        }
+    }
+    out
+}
+
+pub fn draw(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
+    let .Some(server) = c.server else { return }
+    if c.realms.get_view(server) is .None { return kit.skeleton(mut b, 8, true) }
+    b.el(.Col, "members-top") { mut b =>
+        b.words(.Status, "members-count", lang.servers.member_count(c.language, s.people))
+        if limited(c) is .Some(room) {
+            b.el(.Row, "members-access") { mut b =>
+                kit.icon(mut b, "lock", 14)
+                b.words(.Para, "grow", access(c, server, room))
+            }
+        }
+    }
+    let sits = sitters(c, server)
+    let feed = view.Node { kind: .Feed, look: "members", key: view.mix(server.n.to_u64(), 91) | 1, label: c.t(lang.servers.MEMBERS) }
+    b.feed(move feed, s.rows.len(), { i => key_of(s.rows[i]) }, { i => stamp(c, server, sits, s.rows[i]) }) { i, mut b =>
+        match s.rows[i] {
+            .Head { group, name, count, open } => head(group, name, count, open, mut b)
+            .Person(user) => person(c, server, user, sits.lookup(user), mut b)
+        }
+    }
+}
+
+fn key_of(r: Row) -> u64 {
+    match r {
+        .Head { group, .. } => match group { .Role(id) => view.mix(id.n.to_u64(), 2) | 1, .Online => 3, .Away => 5, .Bots => 7, .Offline => 9 }
+        .Person(user) => view.mix(user.n.to_u64(), 1) | 1
+    }
+}
+
+/// Covers everything that `head` and `person` read.
+fn stamp(c: app.base.Core, server: model.Id<model.Server>, sits: Map<model.Id<model.User>, Sits>, r: Row) -> u64 {
+    match r {
+        .Head { name, count, open, .. } => view.mix(view.key_of(name), count * 2 + (if open { 1 } else { 0 }))
+        .Person(user) => {
+            let x = view.mix(c.rev, match c.social.presence(user) { .Online => 1, .Away => 2, .Busy => 3, .Offline => 4 })
+            if c.social.status(user) is .Some(st) { x = view.mix(x, view.key_of(app.people.status_line(st))) }
+            if sits.lookup(user) is .Some(p) { x = view.mix(x, view.mix(p.room.n.to_u64(), (if p.live { 1 } else { 0 }) + (if p.muted { 2 } else { 0 }) + (if p.deafened { 4 } else { 0 }))) }
+            if c.timeout_of(server, user) is .Some(end) { x = view.mix(x, end.to_u64()) }
+            x
+        }
+    }
+}
+
+/// Who sees the channel: its roles, then single people. Without any it is whoever sees every channel.
+fn access(c: app.base.Core, server: model.Id<model.Server>, room: model.Room) -> str {
+    let names: Vec<str> = []
+    if room.seen_by is .Some(list) && c.realms.get_view(server) is .Some(realm) {
+        for r in realm.board.roles { if list.roles.contains(r.id) { names.push(r.name.clone()) } }
+        for u in list.people { if c.member(server, u) is .Some(_) { names.push(c.person(u)) } }
+    }
+    lang.servers.access(c.language, if names.is_empty() { c.t(lang.servers.ONLY_ADMINS) } else { std.text.join(names, ", ") })
+}
+
+fn head(group: Group, name: str, count: u64, open: bool, mut b: view.Build<Msg>) {
+    b.el(.Heading, "members-head") { mut b =>
+        let on = b.on(.Press, .Fold(group.clone()))
+        b.enter(view.Node { kind: .Button, look: "members-fold", flags: if open { view.EXPANDED } else { 0 }, on: [on] })
+        kit.icon(mut b, if open { "chevron" } else { "next" }, 16)
+        b.words(.Para, "members-title", "$name · $count")
+        b.leave()
+    }
+}
+
+fn person(c: app.base.Core, server: model.Id<model.Server>, user: model.Id<model.User>, at: Option<Sits>, mut b: view.Build<Msg>) {
+    let .Some(u) = c.people.lookup(user) else { return b.leaf(view.Node { kind: .Row, look: "members-item" }) }
+    let owner = c.server_at(server) is .Some(s) && s.owner == user
+    let presence = c.social.presence(user)
+    let resting = !(u.state is .Here)
+    let status: Option<str> = match c.social.status(user) { .Some(st) => .Some(app.people.status_line(st)), .None => .None }
+    let timeout = c.timeout_of(server, user)
+    let sits: Option<str> = match at {
+        .Some(p) => {
+            let room = match c.room_at(p.room) { .Some(r) => c.room_name(r), .None => "" }
+            .Some(if p.live { lang.servers.live_in(c.language, room) } else { room })
+        }
+        .None => .None
+    }
+    // What the marks say, in words.
+    let label = c.person(user)
+    if user == c.me { label.push(", ${c.t(lang.servers.YOU)}") }
+    if u.bot { label.push(", ${c.t(lang.bots.BOT)}") } else if !resting { label.push(", ${c.t(lang.people.presence(presence))}") }
+    if owner { label.push(", ${c.t(lang.moderation.OWNER)}") }
+    if resting { label.push(", ${c.t(lang.servers.RESTING)}") }
+    if timeout is .Some(end) { label.push(", ${lang.moderation.timeout_until(c.language, c.when(end))}") }
+    if sits is .Some(x) { label.push(", $x") }
+    if at is .Some(p) { if p.deafened { label.push(", ${c.t(lang.calls.DEAFENED)}") } else if p.muted { label.push(", ${c.t(lang.calls.MUTED)}") } }
+    if status is .Some(x) { label.push(", $x") }
+
+    let menu = b.opens(.Context, app.base.person_menu(user))
+    b.enter(view.Node { kind: .Row, look: "members-item", on: [menu] })
+    let card = b.opens(.Press, app.base.person_card(user))
+    b.enter(view.Node { kind: .Button, look: "members-one", label, on: [card] })
+    // A program is not there or away.
+    kit.face(mut b, kit.Face { presence: if u.bot { .None } else { .Some(app.people.dot(c, user)) }, ..c.face(user, 32) })
+    b.el(.Col, "grow") { mut b =>
+        b.el(.Row, "members-name") { mut b =>
+            kit.tinted(mut b, c.person(user), c.tint(user))
+            if owner { mark(mut b, "crown", c.t(lang.moderation.OWNER)) }
+            if timeout is .Some(end) { mark(mut b, "clock", lang.moderation.timeout_until(c.language, c.when(end))) }
+            if user == c.me { b.words(.Para, "members-count", c.t(lang.servers.YOU)) }
+            if u.bot { kit.chip(mut b, c.t(lang.bots.BOT)) }
+        }
+        under(c, at, sits, status, if resting { c.t(lang.servers.RESTING) } else if presence is .Busy { c.t(lang.people.BUSY) } else { "" }, mut b)
+    }
+    if at is .Some(p) {
+        if p.deafened { mark(mut b, "ears-off", c.t(lang.calls.DEAFENED)) } else if p.muted { mark(mut b, "mic-off", c.t(lang.calls.MUTED)) }
+        if p.live { kit.live(mut b) }
+    }
+    b.leave()
+    b.leave()
+}
+
+/// The second line: where the person is in a call, then what they say about themselves. The heading says
+/// who is there, so a row without either has one line.
+fn under(c: app.base.Core, at: Option<Sits>, sits: Option<str>, status: Option<str>, otherwise: str, mut b: view.Build<Msg>) {
+    let rest = status ?? otherwise.clone()
+    if sits is .None && rest.is_empty() { return }
+    b.el(.Row, "members-under") { mut b =>
+        if at is .Some(p) && sits is .Some(x) {
+            kit.icon(mut b, "voice-room", 12)
+            b.words(.Para, if p.live { "members-live" } else { "members-words" }, if rest.is_empty() { x.clone() } else { "$x · $rest" })
+        } else { b.words(.Para, "members-words", rest) }
+    }
+}
+
+fn mark(mut b: view.Build<Msg>, icon: str, what: str) {
+    b.enter(view.Node { kind: .Row, look: "members-mark", more: [.Tip { text: what.clone() }] })
+    kit.icon(mut b, icon, 14)
+    b.leave()
+}

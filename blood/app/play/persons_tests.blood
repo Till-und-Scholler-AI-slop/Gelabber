@@ -26,16 +26,16 @@ fn in_order(words: str, rows: Vec<str>) -> bool {
     true
 }
 
-test "ACC-165 the menu of a person has their profile first and what a moderator may do last" {
+test "ACC-165 the menu of a person has their profile first, then what a moderator may do, and the report last" {
     let (p, _) = at_sofa({ _ => })
     let words = menu_at(mut p, "Ada")
-    assert in_order(words, ["Profil", "Nachricht", "Erwähnen", "Freund hinzufügen", "Blockieren", "Melden", "Nachrichten ansehen", "Auszeit geben", "Vom Server entfernen", "Sperren"])
+    assert in_order(words, ["Profil", "Nachricht", "Erwähnen", "Freund hinzufügen", "Blockieren", "Nachrichten ansehen", "Auszeit geben", "Vom Server entfernen", "Sperren", "Melden"])
     p.press("Erwähnen")
     assert p.field(FIELD) == "@Ada " && p.app.screen.root.at(p.control(FIELD)) is .Some(_)
     p.press("Senden")
     assert p.fake.messages[p.fake.messages.len() - 1].text.starts_with("<@")
     let _ = menu_at(mut p, "Ada")
-    p.press("Melden")
+    p.press("Melden …")
     assert p.app.screen.root.count(.Dialog) == 1 && p.says("Ada")
 }
 

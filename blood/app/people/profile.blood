@@ -322,6 +322,12 @@ fn hear_profile(mut s: State, news: app.base.News, mut c: app.base.Core) -> bool
     true
 }
 
+/// The row of a server's menu that leads to one's own profile there.
+pub fn here_row(c: app.base.Core, server: model.Id<model.Server>, mut b: view.Build<Msg>) {
+    if c.viewed_as.is_some() || c.member(server, c.me).is_none() { return }
+    kit.menu_row(mut b, kit.Item { icon: "person", label: c.t(lang.profile.HERE_ROW) }, .Here(server))
+}
+
 fn ask_card(user: model.Id<model.User>, mut c: app.base.Core) { c.ask(.Profile(.Card { user, server: c.server })) }
 
 /// A page or a side pane was opened.

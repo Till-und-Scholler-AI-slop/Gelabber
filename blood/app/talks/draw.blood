@@ -283,7 +283,7 @@ fn answers(c: app.base.Core, room: model.Id<model.Room>, user: model.Id<model.Us
 /// A line above the composer: how many messages are left until a yes, or a button that says hello.
 pub fn draw_above(c: app.base.Core, room: model.Id<model.Room>, mut b: view.Build<Msg>) {
     let .Some(t) = c.talk(room) else { return }
-    let empty = c.histories.get_view(room) is .Some(h) && h.fresh && h.rows.is_empty() && !h.older
+    let empty = c.histories.get_view(room) is .Some(h) && h.fresh && h.rows.is_empty() && !h.older && c.may(room, .Write(rights.Letter {}))
     let left: Option<u64> = if t.request is .FromMe { sent } { .Some(rights.REQUEST_MESSAGES_MOST - sent) } else { .None }
     if !empty && left is .None { return }
     b.el(.Row, "talk-above") { mut b =>
