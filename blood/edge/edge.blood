@@ -31,7 +31,8 @@ priv enum Mode {
     Body(srv.live.Request)
     /// The body of a program, which came without its length.
     Pieces { request: srv.live.Request, decoder: http.ChunkedDecoder, body: std.bytes.Bytes, most: u64 }
-    Upload { request: srv.live.Request, left: u64 }
+    /// `ends`: when the person's allowance stops counting it, so that it has to be here.
+    Upload { request: srv.live.Request, left: u64, ends: u64 }
     /// The application works on the answer.
     Waiting
     Sending
