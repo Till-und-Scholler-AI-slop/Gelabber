@@ -253,6 +253,12 @@ pub fn scenes() -> Vec<str> {
         "office-invitations"
         "office-reports"
         "office-report"
+        "members-limited"
+        "member-menu"
+        "member-held"
+        "report-sent"
+        "role-chip"
+        "roles-cut"
         "roles"
         "roles-look"
         "roles-rights"
@@ -587,7 +593,26 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
         s.fake.me = .Some(s.till)
     }
     let hall: Option<Hall> = if name.starts_with("forum") || name.starts_with("post") || name.starts_with("media") { .Some(s.open_forums()) } else { .None }
-    let limited = if name == "access" { s.roles().rest } else { s.plans }
+    let limited = if name == "access" || name == "members-limited" { s.roles().rest } else { s.plans }
+    if name == "members" {
+        let _ = s.roles()
+        let voice = s.fake.add_room(s.sofa, .Voice, "Sofaecke")
+        s.fake.sit(s.mira, voice, model.Call.State { live: true })
+        s.fake.sit(s.till, voice, model.Call.State { muted: true })
+    }
+    if name == "member-held" {
+        s.fake.me = .Some(s.till)
+        let _ = try s.fake.member(s.rafi, .TimeOut { server: s.sofa, user: s.till, for_ms: 3_600_000, reason: "" })
+    }
+    if name == "role-chip" { let _ = s.fake.write(s.mira, s.general, "Hallo <@&${s.roles().games.n}>, um acht geht es los.") }
+    if name == "roles-cut" {
+        let voice = s.fake.add_room(s.sofa, .Voice, "Sofaecke")
+        for who in [s.mira, s.till] { s.fake.sit(who, voice, model.Call.State {}) }
+    }
+    if name.starts_with("member") {
+        s.befriend()
+        let _ = s.fake.add_bot(s.sofa, s.rafi, "Wetterfrosch")
+    }
     if name.starts_with("mod-") { let _ = s.moderation() }
     let steps: Vec<Step> = match name {
         "friends-pending" => [.Press { name: "Ausstehend, 1" }]
@@ -751,6 +776,11 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
         "call-float" => if b.width < 720 { [.Press { name: "Zuschauen: Live von Mira Lang" }, .Press { name: "Zurück" }, .Press { name: "allgemein" }] } else { [.Press { name: "Zuschauen: Live von Mira Lang" }, .Press { name: "allgemein" }] }
         "call-live" => if b.width < 720 { [.Press { name: "Zuschauen: Live von Mira Lang" }] } else { [.Press { name: "Live gehen" }, .Press { name: "Dein Live" }] }
         "roles-look" => [.Press { name: "Spielleitung, 2 Mitglieder" }]
+        "member-menu" => [.Context { on: "Mira Lang, Online, 🌲 Im Wald, abends wieder da" }]
+        "member-held" => [.Press { name: "Profil für: Überall" }, .Press { name: "Sofa" }]
+        "report-sent" => [.Menu { on: "Zug ab Hauptbahnhof" }, .Press { name: "Melden …" }, .Press { name: "Spam" }, .Press { name: "Melden" }]
+        "role-chip" => [.Press { name: "@Spielleitung" }]
+        "roles-cut" => [.Press { name: "Alle Mitglieder, 5 Mitglieder" }, .Press { name: "Sprachkanälen beitreten" }]
         "roles-rights" => [.Press { name: "Moderation, 1 Mitglied" }, .Press { name: "Rechte" }, .Press { name: "Sprechen" }]
         "roles-members" => [.Press { name: "Spielleitung, 2 Mitglieder" }, .Press { name: "Mitglieder, 2" }]
         "roles-rooms" => [.Press { name: "Spielleitung, 2 Mitglieder" }, .Press { name: "Sichtbarkeit" }]
@@ -850,6 +880,9 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
         "hooks-room" => "$home/c/${s.general.n}/settings/integrations"
         "room-calls" => "$home/c/${s.lounge.n}/settings"
         "bots-talk" => "$home/c/${s.general.n}?side=members"
+        "member-menu" => "$home/c/${s.general.n}?side=members"
+        "member-held" => "/settings/profile"
+        "members-limited" => "$home/c/${limited.n}?side=members"
         "roles-pick" => "/"
         "board" | "board-note" | "board-empty" | "board-full" | "board-held" | "board-clear" => "$home/whiteboard"
         "invite-page" => "/invite/$code"

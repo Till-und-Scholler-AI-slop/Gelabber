@@ -721,7 +721,8 @@ fn Core.begin(mut c: Core, move s: model.Start) {
     for u in s.accounts.people { c.people.insert(u.id, u.clone()) }
     for u in s.social.people { c.people.insert(u.id, u.clone()) }
     for j in s.joins.open { c.people.insert(j.person.id, j.person.clone()) }
-    c.social = Social.of(s.social)
+    let seen = c.social.seen + 1
+    c.social = Social { seen, ..Social.of(s.social) }
     for u in s.talks.people { c.people.insert(u.id, u.clone()) }
     c.talks = s.talks.talks.clone()
     c.last = Map.new()
@@ -802,6 +803,8 @@ fn Core.apply(mut c: Core, e: model.Event) {
         }
         .Server(.Room(r)) => {
             c.put_room(r)
+            // Names of channels and what is allowed in them stand in messages and beside them.
+            c.rev += 1
             // It may be the first channel that this person sees here.
             if c.place is .Server(id) && r.server == .Some(id) && !(c.shape is .Phone) { c.stand() }
             // Or the one that the address has named since before it was there.
@@ -822,6 +825,7 @@ fn Core.apply(mut c: Core, e: model.Event) {
             c.rooms.retain { r => r.id != id }
             c.calls.running.retain { x => x.room != id }
             let _ = c.histories.remove(id)
+            c.rev += 1
             if c.room == .Some(id) {
                 c.room = .None
                 if c.place.is_settings() && c.behind is .Room { server, .. } { c.behind = .Server(server) }

@@ -153,13 +153,6 @@ fn names_of(c: app.base.Core, room: model.Room, id: model.Id<model.User>) -> Vec
     out
 }
 
-/// How many members hold the role.
-fn holders(c: app.base.Core, id: model.Id<model.Role>) -> u64 {
-    let n: u64 = 0
-    for r in c.realms.values_view() { for m in r.members.values_view() { if m.member.roles.contains(id) { n += 1 } } }
-    n
-}
-
 /// Moves the mark in the list, round its ends.
 fn walk(mut s: State, by: str, mut c: app.base.Core) {
     let .Some(o) = offer(s, c) else { return }
@@ -231,7 +224,7 @@ fn draw_offers(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
             .Role(id) => {
                 kit.icon(mut b, "shield", 16)
                 b.words(.Para, "suggestion-name", mark.Names.role(c, id))
-                b.words(.Para, "suggestion-more", lang.messages.holders(c.language, holders(c, id)))
+                b.words(.Para, "suggestion-more", lang.messages.holders(c.language, c.holders(id)))
             }
             .Crowd { here } => {
                 kit.icon(mut b, "people", 16)

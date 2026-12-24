@@ -96,6 +96,8 @@ pub enum Msg {
     Write(model.Id<model.User>)
     /// What a moderator does from here. `app.shell` hands it on.
     Moderate(app.moderation.Msg)
+    /// Something about people from the menu of a server. `app.shell` hands it on.
+    Person(app.people.Msg)
     /// Something with the call of a channel in the list. `app.shell` hands it on.
     Call(app.calls.Msg)
     /// What tells the person of new things in a place.
@@ -171,7 +173,7 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
         } }
         .Invite(x) => on_invite(mut s, move x, mut c)
         .Write(user) => c.ask(.Talk(.Open { user }))
-        .Call(_) | .Moderate(_) => {}
+        .Call(_) | .Moderate(_) | .Person(_) => {}
         .Notify(place, a) => {
             app.notify.act(a, place, mut c)
         }

@@ -235,6 +235,7 @@ pub fn candidates(s: State, c: app.base.Core, role: model.Id<model.Role>) -> Vec
 /// What to ask before a right is switched. Most need no question.
 fn asks(c: app.base.Core, f: Flip) -> bool {
     if f.on { return f.flag is .Administrator }
+    if thrown_out(c, f) > 0 { return true }
     match f.flag {
         .ViewChannels => f.role.is_none() || blinded(c, f) > 0
         .ManageServer => match (f.role, c.member(f.server, c.me), c.mine(f.server)) { (.Some(r), .Some(m), .Some(me)) => !me.owner && m.roles.contains(r), _ => false }
@@ -242,15 +243,39 @@ fn asks(c: app.base.Core, f: Flip) -> bool {
     }
 }
 
-/// How many members would see no channel any more.
-pub fn blinded(c: app.base.Core, f: Flip) -> u64 {
-    let .Some(realm) = c.realms.get_view(f.server) else { return 0 }
+/// The rights of the server once the switch is made.
+fn law_after(realm: app.base.Realm, f: Flip) -> rights.Server {
     let after = realm.board.clone()
     match f.role {
         .None => after.base = after.base.with(f.flag, f.on)
         .Some(id) => for r in mut after.roles { if r.id == id { r.flags = r.flags.with(f.flag, f.on) } }
     }
-    let law = rights.Server.of(realm.server, after)
+    rights.Server.of(realm.server, after)
+}
+
+/// How many people in voice channels would lose their seat.
+pub fn thrown_out(c: app.base.Core, f: Flip) -> u64 {
+    let .Some(realm) = c.realms.get_view(f.server) else { return 0 }
+    let law = law_after(realm, f)
+    let out: Set<model.Id<model.User>> = Set.new()
+    for call in c.calls.running {
+        let .Some(room) = c.room_at(call.room) else { continue }
+        if room.server != .Some(f.server) { continue }
+        for s in call.sitters {
+            let .Some(seat) = realm.members.get_view(s.seat.user) else { continue }
+            let hold = model.Hold { user: s.seat.user }
+            let before = try realm.law.member_of(seat.member, hold, seat.is.bot).access(realm.law.room_of(room)).seat(c.now_ms)
+            let after = try law.member_of(seat.member, hold, seat.is.bot).access(law.room_of(room)).seat(c.now_ms)
+            if before.is_ok() && after.is_err() { let _ = out.insert(s.seat.user) }
+        }
+    }
+    out.len()
+}
+
+/// How many members would see no channel any more.
+pub fn blinded(c: app.base.Core, f: Flip) -> u64 {
+    let .Some(realm) = c.realms.get_view(f.server) else { return 0 }
+    let law = law_after(realm, f)
     let n: u64 = 0
     for seat in realm.members.values_view() {
         if seat.is.held.has(f.flag) && !law.member_of(seat.member, model.Hold { user: seat.member.user }, seat.is.bot).held.has(f.flag) { n += 1 }

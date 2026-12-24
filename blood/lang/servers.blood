@@ -25,6 +25,11 @@ pub const VOICE_ROOMS: lang.Text = lang.Text { de: "Sprachkanäle", en: "Voice c
 pub const MEMBERS: lang.Text = lang.Text { de: "Mitglieder", en: "Members" }
 pub const SHOW_MEMBERS: lang.Text = lang.Text { de: "Mitglieder anzeigen", en: "Show members" }
 pub const HIDE_MEMBERS: lang.Text = lang.Text { de: "Mitglieder ausblenden", en: "Hide members" }
+/// Behind the own name in a list of people.
+pub const YOU: lang.Text = lang.Text { de: "du", en: "you" }
+pub const RESTING: lang.Text = lang.Text { de: "Deaktiviertes Konto", en: "Deactivated account" }
+/// Who sees a channel that no role is let into.
+pub const ONLY_ADMINS: lang.Text = lang.Text { de: "Nur Inhaber und Administratoren", en: "Only the owner and administrators" }
 pub const NO_SERVER_TITLE: lang.Text = lang.Text { de: "Du bist noch auf keinem Server", en: "You are not on a server yet" }
 pub const WITH_INVITE: lang.Text = lang.Text { de: "Mit Einladung beitreten", en: "Join with an invite" }
 pub const SET_PICTURE: lang.Text = lang.Text { de: "Profilbild wählen", en: "Choose a profile picture" }
@@ -39,3 +44,7 @@ pub fn member_count(l: model.Language, n: u64) -> str {
         .English => if n == 1 { "1 member" } else { "$n members" }
     }
 }
+
+/// Who sees the open channel, by role and by name.
+pub fn access(l: model.Language, who: str) -> str { match l { .German => "Zugriff: $who", .English => "Access: $who" } }
+pub fn live_in(l: model.Language, room: str) -> str { match l { .German => "Live in $room", .English => "Live in $room" } }

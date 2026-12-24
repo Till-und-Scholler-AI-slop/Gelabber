@@ -43,19 +43,22 @@ fn log_room(mut w: srv.live.World, who: srv.live.Actor, old: model.Room, new: mo
     w.audit(who, server, if category { .CategoryChanged } else { .RoomChanged }, srv.live.Entry { name: new.name.clone(), changes })?
 }
 
-fn log_server(mut w: srv.live.World, who: srv.live.Actor, old: model.Server, new: model.Server) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+fn log_server(mut w: srv.live.World, who: srv.live.Actor, old: model.Server, new: model.Server, accept: (bool, bool)) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
     if old.listing != new.listing {
         let changes = srv.live.changed([(.Listed, .Is(old.listing.is_some()), .Is(new.listing.is_some()))])
         w.audit(who, new.id, .ListingChanged, srv.live.Entry { changes })?
     }
-    if (model.Server { listing: .None, ..old.clone() }) == (model.Server { listing: .None, ..new.clone() }) { return }
+    if (model.Server { listing: .None, ..old.clone() }) == (model.Server { listing: .None, ..new.clone() }) && accept.0 == accept.1 { return }
     let changes = srv.live.changed([
         (.Name, .Text(old.name.clone()), .Text(new.name.clone()))
         (.Adult, .Is(old.adult), .Is(new.adult))
         (.Channel, name_of(w, old.greet), name_of(w, new.greet))
         (.Approval, .Is(old.asks), .Is(new.asks))
         (.Colour, colours(old.accent), colours(new.accent))
+        (.MustAccept, .Is(accept.0), .Is(accept.1))
     ])
+    if old.must_answer != new.must_answer && old.question == new.question { changes.push(model.Audit.Change { what: .Question, old: .Long, new: .Long }) }
+    note_text(mut changes, .Question, old.question, new.question)
     note_text(mut changes, .About, old.about, new.about)
     note_text(mut changes, .Welcome, old.welcome, new.welcome)
     note_text(mut changes, .Rules, old.rules, new.rules)

@@ -1,0 +1,132 @@
+/// Who stands in the list of members, in which group and in which order. A server can have thousands of
+/// members, so the order is kept, and a frame draws only the rows in sight.
+namespace app.members
+
+/// With more people than this the group "Offline" starts folded.
+const OFFLINE_OPEN: u64 = 100
+
+@derive(Eq, Show)
+pub enum Group {
+    /// A role that is shown separately.
+    Role(model.Id<model.Role>)
+    Online
+    Away
+    Bots
+    Offline
+}
+
+@derive(Eq, Show)
+pub enum Row {
+    Head { group: Group, name: str, count: u64, open: bool }
+    Person(model.Id<model.User>)
+}
+
+/// What the order was worked out for.
+@derive(Eq, Show)
+struct Of { server: model.Id<model.Server>, room: Option<model.Id<model.Room>>, rev: u64, language: model.Language }
+
+struct Known { user: model.Id<model.User>, name: str, bot: bool, role: Option<u64> }
+
+pub struct State {
+    of: Option<Of> = .None
+    /// `Social.seen` when the groups were made.
+    seen: u64 = 0
+    /// Everybody in the list, by the name they are shown with.
+    all: Vec<Known> = []
+    /// The roles that have a group, the highest first.
+    apart: Vec<model.Role> = []
+    /// What stands on the screen: headings, and the people of the groups that are open.
+    rows: Vec<Row> = []
+    /// Members without the bots.
+    people: u64 = 0
+}
+
+@derive(Eq, Show)
+pub enum Msg { Fold(Group) }
+
+fn kept_as(server: model.Id<model.Server>, g: Group) -> str {
+    let name = match g { .Role(r) => "${r.n}", .Online => "online", .Away => "away", .Bots => "bots", .Offline => "offline" }
+    "members.${server.n}.$name"
+}
+
+pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
+    match move m {
+        .Fold(g) => {
+            let .Some(of) = s.of.clone() else { return }
+            for r in s.rows { if r is .Head { group, open, .. } && group == g { c.choose(kept_as(of.server, g), !open) } }
+            group(mut s, c, of.server)
+        }
+    }
+}
+
+/// The channel whose list of admitted people holds for the open room, if not everybody sees it.
+pub fn limited(c: app.base.Core) -> Option<model.Room> {
+    let .Some(id) = c.room else { return .None }
+    let .Some(r) = c.room_at(id) else { return .None }
+    let forum: Option<model.Room> = if r.kind is .Post && r.parent is .Some(p) { c.room_at(p) } else { .None }
+    let of = forum ?? r
+    if of.seen_by.is_some() { .Some(of) } else { .None }
+}
+
+/// Brings the list up to date while it is on the screen. It costs next to nothing if nothing has changed.
+pub fn show(mut s: State, c: app.base.Core) {
+    let open: Option<model.Id<model.Server>> = if c.side == .Some(.Members) { c.server } else { .None }
+    let .Some(server) = open else {
+        if s.of.is_some() { s = State {} }
+        return
+    }
+    let of = Of { server, room: match limited(c) { .Some(r) => .Some(r.id), .None => .None }, rev: c.rev, language: c.language }
+    let same = s.of == .Some(of.clone())
+    if same && s.seen == c.social.seen { return }
+    if !same { sort(mut s, c, of) }
+    group(mut s, c, server)
+}
+
+fn sort(mut s: State, c: app.base.Core, of: Of) {
+    s.of = .Some(of.clone())
+    s.all.clear()
+    s.apart.clear()
+    s.people = 0
+    let .Some(realm) = c.realms.get_view(of.server) else { return }
+    for r in realm.board.roles { if r.apart { s.apart.push(r.clone()) } }
+    let users = if of.room is .Some(room) { c.readers(room) } else { c.members_of(of.server) }
+    for user in users {
+        let .Some(seat) = realm.members.get_view(user) else { continue }
+        let role: Option<u64> = .None
+        for i in 0..s.apart.len() {
+            if seat.member.roles.contains(s.apart[i].id) {
+                role = .Some(i)
+                break
+            }
+        }
+        let bot = c.is_bot(user)
+        if !bot { s.people += 1 }
+        s.all.push(Known { user, name: app.base.folded(c.person(user)), bot, role })
+    }
+    s.all.sort_by { a, b => match a.name.cmp(b.name) { .Equal => a.user.n.cmp(b.user.n), other => other } }
+}
+
+/// Puts everybody into their group. The order inside a group is that of `all`.
+fn group(mut s: State, c: app.base.Core, server: model.Id<model.Server>) {
+    s.seen = c.social.seen
+    let groups: Vec<(Group, str, Vec<model.Id<model.User>>)> = []
+    for r in s.apart { groups.push((.Role(r.id), r.name.clone(), [])) }
+    let first = groups.len()
+    groups.push((.Online, c.t(lang.people.ONLINE), []))
+    groups.push((.Away, c.t(lang.people.AWAY), []))
+    groups.push((.Bots, c.t(lang.bots.BOTS), []))
+    groups.push((.Offline, c.t(lang.people.OFFLINE), []))
+    for x in s.all {
+        let presence = c.social.presence(x.user)
+        // A program is not there or away.
+        let at = if x.bot { first + 2 } else if presence is .Offline { first + 3 } else if x.role is .Some(i) { i } else if presence is .Away { first + 1 } else { first }
+        groups[at].2.push(x.user)
+    }
+    s.rows.clear()
+    for (g, name, users) in groups {
+        if users.is_empty() { continue }
+        let open = c.chose(kept_as(server, g), !(g is .Offline && users.len() > OFFLINE_OPEN))
+        s.rows.push(.Head { group: g.clone(), name: name.clone(), count: users.len(), open })
+        if open { for u in users { s.rows.push(.Person(u)) } }
+    }
+}

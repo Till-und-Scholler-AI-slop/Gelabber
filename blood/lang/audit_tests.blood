@@ -1,0 +1,35 @@
+namespace lang.audit
+
+priv const MEMBERS: [model.Audit.Action; 13] = [
+    .MemberRemoved, .MemberBanned, .BanLifted, .MemberPruned, .TimedOut, .TimeoutLifted, .VoiceDisconnected, .VoiceMoved, .VoiceMuted
+    .VoiceUnmuted, .VoiceDeafened, .VoiceUndeafened, .NicknameReset
+]
+
+/// What the entries about a thing name: a role, a channel, a bot.
+priv const NAMED: [model.Audit.Action; 24] = [
+    .RoleAdded, .RoleChanged, .RoleDeleted, .RoleGiven, .RoleTaken, .CategoryAdded, .CategoryChanged, .CategoryDeleted, .CategoryShared
+    .CategoryMoved, .RoomAdded, .RoomChanged, .RoomDeleted, .PostDeleted, .RoomMoved, .InviteAdded, .InviteRevoked
+    .BotAdded, .BotChanged, .BotToken, .BotDeleted, .WebhookAdded, .WebhookChanged, .WebhookDeleted
+]
+
+test "an entry about a member names who did it and to whom, each kind in words of its own" {
+    for l in [model.Language.German, .English] {
+        let seen: Set<str> = Set.new()
+        for a in MEMBERS {
+            let line = sentence(l, a, "Mira", "Kai", "Sofaecke")
+            assert line.starts_with("Mira ") && line.contains("Kai") && !line.contains("{")
+            assert line.contains("Sofaecke") == (a == .VoiceDisconnected || a == .VoiceMoved)
+            assert seen.insert(line)
+        }
+    }
+}
+
+test "an entry about a thing names it, also when its name looks like a gap" {
+    for l in [model.Language.German, .English] {
+        let seen: Set<str> = Set.new()
+        for a in NAMED {
+            assert sentence(l, a, "Mira", "Kai", "{u}").contains("{u}")
+            assert seen.insert(sentence(l, a, "Mira", "Kai", "Musik"))
+        }
+    }
+}
