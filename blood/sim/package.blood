@@ -17,6 +17,9 @@ Package {
         Dep { name: "edge", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
         Dep { name: "edge.client", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
         Dep { name: "app.base", caps: [.Clock] }
+        Dep { name: "app.accounts", caps: [.Clock] }
+        Dep { name: "app.moderation", caps: [.Clock] }
+        Dep { name: "app.search", caps: [.Clock] }
         Dep { name: "app.shell", caps: [.Clock] }
         Dep { name: "call", allow_ffi: true, caps: [.Clock] }
         Dep { name: "quic", allow_ffi: true, caps: [.Net, .Clock] }

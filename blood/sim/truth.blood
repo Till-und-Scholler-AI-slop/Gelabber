@@ -96,6 +96,8 @@ fn check_device(mut t: Town, mut e: edge.Edge, i: u64) needs { Works, Fate } fai
     if path != thinks { t.report.bad.push("$me is at $thinks, and the browser says $path") }
     let leads = t.devices[at].path()
     if leads != path { t.report.bad.push("$me is at $path, and a new start at $from leads to $leads") }
+    for d in [i, at] { t.devices[d].to_newest(srv.live.now_ms()) }
+    if !rest(mut t, mut e)? { return }
     compare_screens(mut t, i, at, path)
     for r in t.devices[at].app.s.core.rooms.clone() {
         if !t.report.bad.is_empty() { break }

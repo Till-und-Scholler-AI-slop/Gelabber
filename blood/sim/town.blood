@@ -89,7 +89,7 @@ pub fn live(seed: u64, deeds: Vec<Deed>) -> Report needs { std.sys.Fs, std.sys.C
             store.Mismatch { subject, step } => t.report.bad.push("step $step of $subject does not fit the database")
             no => t.report.bad.push("the database failed: $no")
         }
-        provide { std.sim.SimNet } { leave(move t) }
+        provide { std.sim.SimNet, std.sim.SimRandom } { leave(move t) }
     }
 }
 

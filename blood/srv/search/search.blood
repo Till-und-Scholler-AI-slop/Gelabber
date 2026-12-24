@@ -40,7 +40,14 @@ priv fn areas(w: srv.live.World, user: model.Id<model.User>, place: model.Search
         }
         if inside && begins(w, user, r.id) is .Some(first) { out.push(Area { room: r.id, first }) }
     }
-    if out.is_empty() && !(place is .Directs) { fail .Missing }
+    if out.is_empty() {
+        match place {
+            .Room(_) => fail .Missing
+            // A member who may read no channel searches all the same, and finds nothing.
+            .Server(id) => { let _ = srv.live.seat_of(w, user, id)? }
+            .Directs => {}
+        }
+    }
     out
 }
 

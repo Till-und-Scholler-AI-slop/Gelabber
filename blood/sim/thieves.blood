@@ -91,8 +91,8 @@ fn steal(mut t: Town, mut e: edge.Edge, at: u64) needs { Works, Fate } fails { s
     t.devices[at].tell(.Timer { tag: "sim" })
     if !rest(mut t, mut e)? { return }
     for c in t.devices[at].granted {
-        // These take a list and pass over what the person cannot see, without a word about it.
-        if c is .Notify(.ReadAll(_) | .Restore { .. } | .Peek { .. }) { continue }
+        // These pass over what the person cannot see, without a word about it.
+        if c is .Notify(.ReadAll(_) | .Restore { .. } | .Peek { .. } | .Window(_)) { continue }
         t.report.bad.push("$owner may not see it and still gets an answer: $c")
     }
     if t.devices[at].refused.contains(.Forbidden) { t.report.bad.push("$owner learns that something is there that $owner may not see") }

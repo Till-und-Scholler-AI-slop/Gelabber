@@ -3,7 +3,7 @@
 namespace sim
 
 /// What a device needs from the outside.
-pub bundle Air = { std.sys.Net, std.sys.Clock, quic.Native, opus.Native, media.host.Devices }
+pub bundle Air = { std.sys.Net, std.sys.Clock, std.sys.Random, quic.Native, opus.Native, media.host.Devices }
 
 priv struct Alarm { tag: str, at_ms: i64 }
 
@@ -181,6 +181,7 @@ pub fn Device.next_ms(d: Device) -> Option<i64> {
 
 /// Does something to the node `id`. False if nothing there reacts to it.
 pub fn Device.act(mut d: Device, now: i64, id: u32, e: view.Event, text: str) -> bool needs { Air } {
+    if e is .Older { d.app.input(now, .Newest { newest: false }) }
     let done = d.app.act(now, id, e, text)
     d.carry_out(now)
     done
@@ -292,11 +293,25 @@ priv fn Device.perform(mut d: Device, now: i64, move f: app.base.Fx) needs { Air
             d.alarms.push(Alarm { tag: move tag, at_ms: now + ms })
         }
         .Go { path, replace } => if replace { d.trail[d.at] = move path } else { d.stride(move path) }
+        .Newest => d.inputs.push(.Newest { newest: true })
+        // Up to eight messages fit on the screen.
+        .Sight { .. } => {
+            let .Some(room) = d.app.s.core.room else { return }
+            if d.app.s.core.histories.get_view(room) is .Some(h) { d.inputs.push(.Newest { newest: h.rows.len() <= 8 && !h.newer }) }
+        }
         .Leave { to } => if d.at > 0 && d.trail[d.at - 1] == to { d.at -= 1 } else { d.stride(move to) }
         .Copy { text } => d.clip = move text
         .Save { key, value } => d.keep(key, value)
         .Reload => d.restart(now)
         .Call(order) => d.dial(order)
+        .Read { tag, file } => {
+            let text: Option<str> = if d.files.get_view(file) is .Some(p) { (try std.text.from_utf8_slice(p.bytes)).ok() } else { .None }
+            let _ = d.files.remove(file)
+            d.inputs.push(.Http { tag: move tag, status: if text.is_some() { 200 } else { 0 }, body: text ?? "" })
+        }
+        // There is no key, no camera and nothing to take a colour from.
+        .Passkey { tag, .. } | .Scan { tag, .. } | .Dropper { tag } => d.inputs.push(.Http { tag: move tag, status: 0, body: "" })
+        .AskNotices => d.inputs.push(.Notices { may: .No })
         // What only a real screen can do.
         _ => {}
     }
@@ -344,13 +359,21 @@ pub fn Device.calm(mut d: Device, now: i64) needs { Air } {
     d.granted.clear()
     // A theme that somebody tries or edits, and whatever else is not stored yet.
     d.app.s.settings.trying = .None
+    d.app.s.core.toasts = []
     d.app.s.core.news.push(.Discard)
     d.app.s.core.leaving = .None
     d.app.input(now, .Timer { tag: "sim" })
     d.app.s.settings.edit = .None
     d.app.s.settings.shown = 0
+    if d.app.s.accounts.adding { app.accounts.update(mut d.app.s.accounts, .NoAdd, mut d.app.s.core) }
     d.app.s.calls.writes = .None
+    d.app.s.calls.over = .None
+    d.app.s.roles.undo = .None
+    d.app.s.roles.ticked = []
+    d.app.s.moderation.members = app.moderation.Members { came: d.app.s.moderation.members.came.clone() }
+    d.app.s.search = app.search.State { recent: d.app.s.search.recent.clone() }
     d.app.s.notify.inbox.tab = .Unread
+    d.app.s.notify.telling.cards = []
     d.app.input(now, .Timer { tag: "sim" })
     d.carry_out(now)
     for _ in 0..12 {

@@ -147,6 +147,17 @@ test "only what somebody may read is found, and what is changed or deleted leave
     }
 }
 
+test "a member who may read no channel searches the server and finds nothing" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let (till, rafi, server, text, voice) = (s.till.clone(), s.rafi.clone(), s.server, s.text, s.voice)
+        let _ = says(mut s, till, "Geheimnis")?
+        for room in [text, voice] { s.limit(room, [], [till.user])? }
+        assert found(mut s, rafi, model.Search { place: .Server(server), text: "geheimnis" })? == Got { texts: [], count: .Some(0), more: false }
+        assert refusal(mut s, rafi, model.Search { place: .Room(text), text: "geheimnis" })? == .Some(.Missing)
+    }
+}
+
 test "a room that is gone leaves the index within minutes" {
     provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
         let s = stage()?
