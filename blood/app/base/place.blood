@@ -92,9 +92,9 @@ pub enum Side {
     Chat
 }
 
-/// A whole address. `mark` is what stood behind `#`.
+/// A whole address. `mark` is what stood behind `#`, `find` what a list there is searched for.
 @derive(Eq, Show)
-pub struct Address { place: Place, side: Option<Side> = .None, mark: str = "" }
+pub struct Address { place: Place, side: Option<Side> = .None, mark: str = "", find: str = "" }
 
 pub fn Address.of(path: str) -> Address {
     let (rest, mark) = cut(path, "#")
@@ -111,8 +111,9 @@ pub fn Address.of(path: str) -> Address {
             _ => {}
         }
     }
-    let place: Place = match place_of(way) { .Discover { .. } => .Discover { find, tongue, theme }, other => other }
-    Address { place, side, mark }
+    // The directory keeps its words itself, together with its filters.
+    if place_of(way) is .Discover { .. } { return Address { place: .Discover { find, tongue, theme }, side, mark } }
+    Address { place: place_of(way), side, mark, find }
 }
 
 /// What stands before the first `at` in `s`, and after it.
@@ -257,6 +258,10 @@ pub fn Side.of(name: str) -> Option<Side> {
 pub fn Address.path(a: Address) -> str {
     let out = a.place.path()
     if a.side is .Some(s) { out.push("${if out.contains("?") { "&" } else { "?" }}side=${s.name()}") }
+    if !a.find.is_empty() {
+        out.push(if out.contains("?") { "&find=" } else { "?find=" })
+        std.enc.push_percent(mut out, a.find, .Component)
+    }
     if !a.mark.is_empty() { out.push("#${a.mark}") }
     out
 }

@@ -301,7 +301,7 @@ fn write(mut s: State, id: model.Id<model.Drawing>, c: app.base.Core) {
     if own_note(s, c, id) is .Some(d) && d.shape is .Note { colour, x, y, text } { s.writing = .Some(Writing { id: .Some(id), colour, at: model.Drawing.Spot { x, y }, text: text.clone() }) }
 }
 
-fn too_long(w: Writing) -> bool { kit.count(w.text.trim()) > model.NOTE_MOST }
+fn too_long(w: Writing) -> bool { kit.count(w.text.trim()) > model.STICKY_MOST }
 
 /// Ends the writing. An empty note is not made, or goes. False while the text is too long.
 fn finish(mut s: State, mut c: app.base.Core) -> bool {

@@ -146,7 +146,7 @@ fn paper(c: app.base.Core, w: Writing, mut b: view.Build<Msg>) {
     b.leaf(view.Node { kind: .Col, look: "note-bar-${colour_name(w.colour)}", flags: view.QUIET })
     b.enter(view.Node { kind: .Col, look: "note-sheet" })
     b.leaf(view.Node { kind: .Area, look: "note-area", key: 1, flags: view.AUTOFOCUS | view.BREAKS | (if too_long(w) { view.INVALID } else { 0 }), text: w.text.clone(), label: c.t(lang.whiteboard.WRITE), hint: c.t(lang.whiteboard.WRITE), on: [on] })
-    if n * 5 >= model.NOTE_MOST * 4 { b.words(if too_long(w) { .Alert } else { .Para }, if too_long(w) { "note-over" } else { "note-count" }, "$n / ${model.NOTE_MOST}") }
+    if n * 5 >= model.STICKY_MOST * 4 { b.words(if too_long(w) { .Alert } else { .Para }, if too_long(w) { "note-over" } else { "note-count" }, "$n / ${model.STICKY_MOST}") }
     b.leave()
     b.leave()
 }

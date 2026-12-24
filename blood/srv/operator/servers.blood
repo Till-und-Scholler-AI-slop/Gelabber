@@ -1,0 +1,90 @@
+/// Operators and the servers of people.
+namespace srv.operator
+
+@derive(sql.Row)
+priv struct RoomWeight { room: model.Id<model.Room>, bytes: i64 }
+
+/// What was attached to messages, by the server it is on. Reads a row for each room, so ask once.
+priv fn weights(w: srv.live.World) -> Map<model.Id<model.Server>, i64> needs { sql.Db } fails { sql.Error } {
+    let out: Map<model.Id<model.Server>, i64> = Map.new()
+    for r in sql"SELECT room, bytes FROM weights".query_as<RoomWeight>()? {
+        let server: Option<model.Id<model.Server>> = if w.rooms.get_view(r.room) is .Some(room) { room.server } else { .None }
+        if server is .Some(s) { out.insert(s, (out.lookup(s) ?? 0) + r.bytes) }
+    }
+    out
+}
+
+priv fn seen(w: srv.live.World, id: model.Id<model.Server>, weighed: Map<model.Id<model.Server>, i64>) -> Option<model.Operator.Server> needs { sql.Db } fails { sql.Error } {
+    let .Some(c) = w.servers.get_view(id) else { return .None }
+    let s = c.server
+    let owner = w.people.get_cloned(s.owner) ?? model.User { id: s.owner, name: "", username: "", state: .Gone }
+    .Some(model.Operator.Server {
+        server: id, name: s.name.clone(), picture: s.picture, owner, owner_email: srv.accounts.email_of(s.owner)? ?? "", members: c.members.len().to_i64()
+        bytes: weighed.lookup(id) ?? 0, blocked: c.blocked.clone(), reports: srv.reports.open_about(id)?.len().to_i64()
+    })
+}
+
+priv fn servers(w: srv.live.World, find: str, which: model.Operator.WhichServers, skip: i64) -> model.Operator.Reply needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    let text = clean_find(find)?
+    let ids: Vec<model.Id<model.Server>> = []
+    let reported = srv.reports.reported()?
+    for c in w.servers.values_view() {
+        let fits = match which {
+            .All => true
+            .Listed => false
+            .Reported => reported.contains(c.server.id)
+            .Blocked => c.blocked.is_some()
+        }
+        if !fits { continue }
+        let s = c.server
+        let owned = w.people.get_view(s.owner) is .Some(u) && (std.text.lower(u.name).contains(text) || u.username.contains(text))
+        if text.is_empty() || owned || std.text.lower(s.name).contains(text) || "${s.id.n}" == text { ids.push(s.id) }
+    }
+    ids.sort_by { a, b => b.cmp(a) }
+    let from = std.num.min(std.num.max(skip, 0).to_u64(), ids.len())
+    let rows: Vec<model.Operator.Server> = []
+    let weighed = weights(w)?
+    for id in ids.slice(from, std.num.min(from + model.OPERATOR_PAGE.to_u64(), ids.len())) { if seen(w, id, weighed)? is .Some(x) { rows.push(x) } }
+    .Servers { rows, all: ids.len().to_i64() }
+}
+
+priv fn server_card(w: srv.live.World, id: model.Id<model.Server>) -> model.Operator.Server needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    let .Some(x) = seen(w, id, weights(w)?)? else { fail .Missing }
+    x
+}
+
+/// Members who could take the server, by name.
+priv fn heirs(w: srv.live.World, server: model.Id<model.Server>, find: str) -> model.Operator.Reply needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    let text = clean_find(find)?
+    let .Some(c) = w.servers.get_view(server) else { fail .Missing }
+    let people: Vec<model.User> = []
+    let all: i64 = 0
+    for id in c.members.keys_view() {
+        let .Some(u) = w.people.get_view(id) else { continue }
+        if id == c.server.owner || !(text.is_empty() || std.text.lower(u.name).contains(text) || u.username.contains(text)) || !srv.accounts.can_own(w, id)? { continue }
+        all += 1
+        if people.len() < model.PICK_MOST { people.push(u.to_owned()) }
+    }
+    .Heirs { people, all }
+}
+
+/// Gives the server to another member and tells both owners.
+priv fn give(mut w: srv.live.World, id: model.Id<model.Server>, to: model.Id<model.User>) needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    let .Some(c) = w.servers.get_view(id) else { fail .Missing }
+    let s = c.server.clone()
+    if to == s.owner || !c.members.contains(to) || !srv.accounts.can_own(w, to)? { fail .Operator(.NoOwner) }
+    w.put_server(model.Server { owner: to, ..s.clone() })?
+    for (who, yours) in [(s.owner, false), (to, true)] {
+        w.mail_with(.Person(who), lang.mail.server_moved(w.settings.public, w.settings.instance(), s.name, yours, contact(w, srv.accounts.language_of(who)?)), reply_to(w), 0)?
+    }
+}
+
+priv fn block(mut w: srv.live.World, me: Operator, id: model.Id<model.Server>, wanted: model.Bar, tell: bool) needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    let was = server_card(w, id)?
+    let bar = wanted.clean(srv.live.now_ms())?
+    if was.blocked == .Some(bar.clone()) { return }
+    w.block(id, .Some(bar.clone()))?
+    tell_person(mut w, me, was.owner.id, .Blocked { server: was.name.clone() }, bar, tell)?
+    record(mut w, me, "servers.block", id.n, std.json.encode(bar))?
+    close_about(mut w, me, id, bar.why)?
+}

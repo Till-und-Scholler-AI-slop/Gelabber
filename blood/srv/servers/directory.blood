@@ -62,7 +62,7 @@ pub fn delist(server: model.Id<model.Server>, d: Option<model.Delisted>) needs {
 priv fn found_of(who: srv.live.Actor, c: srv.live.Community) -> Option<model.Found> {
     let s = c.server
     let .Some(listing) = s.listing.clone() else { return .None }
-    if s.adult || c.board.safety.closed { return .None }
+    if s.adult || c.board.safety.closed || c.blocked.is_some() { return .None }
     .Some(model.Found {
         server: s.id, name: s.name.clone(), about: s.about.clone(), picture: s.picture, banner: s.banner, accent: s.accent, members: people_in(c)
         asks: s.asks || !listing.open, question: s.question.clone(), must_answer: s.must_answer, inside: c.members.contains(who.user), listing

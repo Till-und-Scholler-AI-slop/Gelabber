@@ -155,8 +155,8 @@ test "VOX-237 a board, a stroke, a note and a minute hold only so much" {
             .Note { colour: .Text, x: 100_001, y: 0, text: "x" }
         ]
         for x in wrong { assert (try draw_it(mut s, rafi, "b", x)) == Result.Err(model.Refusal.Bad { field: .Drawing, why: .Wrong }) }
-        assert (try draw_it(mut s, rafi, "b", note("ä".repeat(501)))) == Result.Err(model.Refusal.Bad { field: .Note, why: .Long })
-        assert (try draw_it(mut s, rafi, "b", note(" \n"))) == Result.Err(model.Refusal.Bad { field: .Note, why: .Empty })
+        assert (try draw_it(mut s, rafi, "b", note("ä".repeat(501)))) == Result.Err(model.Refusal.Bad { field: .Sticky, why: .Long })
+        assert (try draw_it(mut s, rafi, "b", note(" \n"))) == Result.Err(model.Refusal.Bad { field: .Sticky, why: .Empty })
         let _ = draw_it(mut s, rafi, "b", note("ä".repeat(500)))?
         sql.tx_write<()> { mut tx =>
             for i in 2..model.DRAWINGS_MOST { let _ = tx.exec(sql"INSERT INTO drawings(id, server, by, shape, size) VALUES(${FILLER + i}, $server, ${till.user}, ${std.json.encode(stroke())}, 60)")? }

@@ -26,6 +26,8 @@ pub fn refusal(l: model.Language, r: model.Refusal) -> str {
         .File(p) => lang.files.problem(l, p)
         .Gif(p) => lang.files.gif_problem(l, p)
         .BoardFull => lang.whiteboard.FULL.to(l)
+        .Operator(no) => operator_no(no).to(l)
+        .Blocked(b) => blocked(l, b)
         .Stale => STALE.to(l)
         .Broken => BROKEN.to(l)
     }
@@ -60,9 +62,9 @@ fn bad(field: model.Field, why: model.Why) -> Text {
         (.Search, .Empty) => Text { de: "Gib ein Suchwort ein.", en: "Enter something to search for." }
         (.Search, .Long) => Text { de: "Der Suchtext ist zu lang. Höchstens 100 Zeichen.", en: "The search text is too long. At most 100 characters." }
         (.Search, _) => Text { de: "Der Suchtext enthält Zeichen, die nicht erlaubt sind.", en: "The search text contains characters that are not allowed." }
-        (.Note, .Empty) => Text { de: "Schreib etwas auf die Notiz.", en: "Write something on the note." }
-        (.Note, .Long) => Text { de: "Die Notiz ist zu lang. Höchstens 500 Zeichen.", en: "The note is too long. At most 500 characters." }
-        (.Note, _) => Text { de: "Die Notiz enthält Zeichen, die nicht erlaubt sind.", en: "The note contains characters that are not allowed." }
+        (.Sticky, .Empty) => Text { de: "Schreib etwas auf die Notiz.", en: "Write something on the note." }
+        (.Sticky, .Long) => Text { de: "Die Notiz ist zu lang. Höchstens 500 Zeichen.", en: "The note is too long. At most 500 characters." }
+        (.Sticky, _) => Text { de: "Die Notiz enthält Zeichen, die nicht erlaubt sind.", en: "The note contains characters that are not allowed." }
         (.Drawing, _) => Text { de: "Das liegt außerhalb des Whiteboards.", en: "This is outside the whiteboard." }
         (.Room, _) => Text { de: "Dieser Kanal passt hier nicht.", en: "This channel does not fit here." }
         (.Emoji, _) => Text { de: "Darauf lässt sich nicht damit reagieren.", en: "This cannot be used as a reaction." }
@@ -71,6 +73,7 @@ fn bad(field: model.Field, why: model.Why) -> Text {
         (.Roles, _) => Text { de: "Diese Rollen passen hier nicht.", en: "These roles do not fit here." }
         (.Key, _) => BROKEN
         (.Code, _) => Text { de: "Der Code stimmt nicht.", en: "The code is wrong." }
+        (.Note, _) => Text { de: "Die Notiz ist zu lang. Höchstens 200 Zeichen.", en: "The note is too long. At most 200 characters." }
         (.Colour, _) => Text { de: "Ein Verlauf braucht zwei verschiedene Farben.", en: "A gradient needs two different colours." }
         (.Icon, _) => Text { de: "Das Zeichen muss ein einzelnes Emoji sein.", en: "The icon has to be a single emoji." }
         (.People, .Long) => Text { de: "Das sind zu viele Leute auf einmal.", en: "These are too many people at once." }
@@ -93,3 +96,24 @@ fn bad(field: model.Field, why: model.Why) -> Text {
     }
 }
 
+
+fn operator_no(n: model.Operator.No) -> Text {
+    match n {
+        .AnOperator => Text { de: "Das geht nicht bei einem Betreiber. Wer dazugehört, steht in der Umgebungsvariable GELABBER_OPERATORS.", en: "This does not work on an operator. The environment variable GELABBER_OPERATORS says who is one." }
+        .NoMail => Text { de: "Ohne Mailserver geht das nicht.", en: "This does not work without a mail server." }
+        .Confirmed => Text { de: "Die Adresse ist schon bestätigt.", en: "The address is confirmed already." }
+        .Waits => Text { de: "Diese Registrierung ist noch kein Konto. Sie wartet auf den Link in der Mail.", en: "This registration is no account yet. It waits for the link in the email." }
+        .AccountDisabled => Text { de: "Das Konto ist gesperrt. Entsperre es zuerst.", en: "The account is disabled. Enable it first." }
+        .Undecided => Text { de: "Entscheide erst über jeden Server dieses Kontos.", en: "Decide about every server of this account first." }
+        .NoOwner => Text { de: "Diese Person kann den Server nicht übernehmen.", en: "This person cannot take over the server." }
+        .InvitationUsed => Text { de: "Mit dieser Einladung wurde schon ein Konto angelegt.", en: "An account was already created with this invitation." }
+        .Closed => Text { de: "Diese Meldung ist schon abgeschlossen.", en: "This report is already closed." }
+    }
+}
+
+const BLOCKED: Text = Text { de: "Die Betreiber haben diesen Server gesperrt.", en: "The operators have blocked this server." }
+
+fn blocked(l: model.Language, b: model.Bar) -> str {
+    let end = if b.until_ms is .Some(ms) { match l { .German => " Bis ${Moment.at(ms, 0).date(l)}.", .English => " Until ${Moment.at(ms, 0).date(l)}." } } else { "" }
+    "${BLOCKED.to(l)} ${b.why}$end"
+}

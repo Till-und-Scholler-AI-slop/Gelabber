@@ -142,6 +142,9 @@ pub enum Refusal {
     /// Another device changed it since this one read it.
     Stale
     Account(Account.No)
+    Operator(Operator.No)
+    /// An operator blocked the server. Leaving it is all that is left.
+    Blocked(Bar)
     File(File.Problem)
     Gif(Gif.Problem)
     /// The whiteboard holds no more.
@@ -177,10 +180,12 @@ pub enum Field {
     Uses
     Reason
     End
+    Note
     Limit
     Setting(Setting)
     Search
-    Note
+    /// The words of a note on the whiteboard.
+    Sticky
     Drawing
     Theme
 }

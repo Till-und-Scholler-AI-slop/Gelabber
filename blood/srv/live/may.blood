@@ -9,6 +9,7 @@ pub fn access(w: World, user: model.Id<model.User>, room: model.Id<model.Room>) 
     let .Some(server) = r.server else { fail .Missing }
     let .Some(c) = w.servers.get_view(server) else { fail .Missing }
     let .Some(s) = c.members.get_view(user) else { fail .Missing }
+    if c.blocked is .Some(b) { fail .Blocked(b.clone()) }
     let ruled = if r.kind == .Post { r.parent ?? room } else { room }
     let .Some(rule) = w.rules.get_view(ruled) else { fail .Missing }
     let a = if r.kind == .Post { s.is.post_access(rule) } else { s.is.access(rule) }
@@ -30,6 +31,13 @@ pub fn need_room(w: World, who: Actor, room: model.Id<model.Room>, action: right
 
 /// What a person is on a server. For everybody else the server does not exist.
 pub fn seat_of(w: World, user: model.Id<model.User>, server: model.Id<model.Server>) -> rights.Member fails { model.Refusal } {
+    let seat = any_seat_of(w, user, server)?
+    if w.blocked(server) is .Some(b) { fail .Blocked(b.clone()) }
+    seat
+}
+
+/// The same on a server that an operator blocked. Only for the way out of it.
+pub fn any_seat_of(w: World, user: model.Id<model.User>, server: model.Id<model.Server>) -> rights.Member fails { model.Refusal } {
     let .Some(c) = w.servers.get_view(server) else { fail .Missing }
     let .Some(s) = c.members.get_view(user) else { fail .Missing }
     s.is.clone()
@@ -37,7 +45,8 @@ pub fn seat_of(w: World, user: model.Id<model.User>, server: model.Id<model.Serv
 
 /// Refuses unless this person may do it with the server.
 pub fn need_server(w: World, who: Actor, server: model.Id<model.Server>, action: rights.ServerAction) -> rights.Member needs { std.sys.Clock } fails { model.Refusal } {
-    let m = seat_of(w, who.user, server)?
+    // Nobody is held on a blocked server, and its owner may end it.
+    let m = if action is .Leave | .Delete { any_seat_of(w, who.user, server)? } else { seat_of(w, who.user, server)? }
     m.check(action, now_ms())?
     m
 }

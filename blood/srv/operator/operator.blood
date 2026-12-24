@@ -11,9 +11,37 @@ pub fn tables() -> store.Tables {
             );
             CREATE TABLE choices(user INTEGER PRIMARY KEY REFERENCES people(id) ON DELETE CASCADE, report_mail INTEGER NOT NULL, badge INTEGER NOT NULL);
             """
+            // On tables of others, because only the lists of operators ask like this.
+            """
+            CREATE INDEX accounts_barred ON accounts(barred_until_ms) WHERE barred = 1;
+            CREATE INDEX accounts_away ON accounts(user) WHERE away = 'resting';
+            CREATE INDEX accounts_unconfirmed ON accounts(user) WHERE confirmed_ms IS NULL;
+            """
+            "CREATE TABLE report_mails(user INTEGER PRIMARY KEY REFERENCES people(id) ON DELETE CASCADE, upto INTEGER NOT NULL, at_ms INTEGER NOT NULL);"
+            // What is attached in each room, kept up by the database: counting it reads every file there is.
+            """
+            CREATE TABLE weights(room INTEGER PRIMARY KEY, files INTEGER NOT NULL, bytes INTEGER NOT NULL);
+            INSERT INTO weights(room, files, bytes) SELECT room, COUNT(*), SUM(size) FROM files WHERE message IS NOT NULL AND room IS NOT NULL GROUP BY room;
+            """
+            """
+            CREATE TRIGGER weights_put AFTER UPDATE OF message ON files WHEN NEW.message IS NOT NULL AND OLD.message IS NULL BEGIN
+                INSERT OR IGNORE INTO weights(room, files, bytes) VALUES(NEW.room, 0, 0);
+                UPDATE weights SET files = files + 1, bytes = bytes + NEW.size WHERE room = NEW.room;
+            END;
+            CREATE TRIGGER weights_new AFTER INSERT ON files WHEN NEW.message IS NOT NULL BEGIN
+                INSERT OR IGNORE INTO weights(room, files, bytes) VALUES(NEW.room, 0, 0);
+                UPDATE weights SET files = files + 1, bytes = bytes + NEW.size WHERE room = NEW.room;
+            END;
+            CREATE TRIGGER weights_drop AFTER UPDATE OF message ON files WHEN NEW.message IS NULL AND OLD.message IS NOT NULL BEGIN
+                UPDATE weights SET files = files - 1, bytes = bytes - OLD.size WHERE room = OLD.room;
+            END;
+            """
         ]
     }
 }
+
+/// What ends by itself is written down under this name.
+priv const SYSTEM: Operator = Operator { user: model.Id<model.User> { n: 0 }, email: "system" }
 
 /// An operator, with the address that made them one.
 priv struct Operator { user: model.Id<model.User>, email: str }
@@ -23,7 +51,7 @@ priv fn operator(w: srv.live.World, who: srv.live.Actor) -> Option<Operator> nee
     .Some(Operator { user: who.user, email: srv.accounts.email_of(who.user)? ?? "" })
 }
 
-pub fn handle(mut w: srv.live.World, who: srv.live.Actor, move cmd: model.Operator.Command) -> srv.live.Answer needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+pub fn handle(mut w: srv.live.World, who: srv.live.Actor, move cmd: model.Operator.Command) -> srv.live.Answer needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, model.Refusal } {
     let .Some(me) = operator(w, who)? else { fail .Missing }
     match cmd {
         .Overview => {
@@ -37,6 +65,8 @@ pub fn handle(mut w: srv.live.World, who: srv.live.Actor, move cmd: model.Operat
         }
         .Choose(c) => {
             let _ = sql"INSERT INTO choices(user, report_mail, badge) VALUES(${me.user}, ${c.report_mail}, ${c.badge}) ON CONFLICT(user) DO UPDATE SET report_mail = excluded.report_mail, badge = excluded.badge".exec()?
+            // Whoever switches the mails on hears of what comes from now on.
+            if c.report_mail { skip_mails(me.user, srv.reports.newest()?, 0)? }
             w.tell(.User(me.user), .Operator(.Choices(c)))
             .Yes(.Done)
         }
@@ -72,13 +102,100 @@ pub fn handle(mut w: srv.live.World, who: srv.live.Actor, move cmd: model.Operat
             record(mut w, me, act, target, "")?
             .Yes(.Operator(reply))
         }
+        .Accounts { find, which, skip } => {
+            let got = accounts(w, find, which, skip)?
+            record(mut w, me, "accounts.list", 0, "")?
+            .Yes(.Operator(got))
+        }
+        .Account { id } => .Yes(.Operator(card(w, id)?))
+        .Disable { id, bar, tell } => {
+            disable(mut w, me, id, bar, tell)?
+            .Yes(.Operator(card(w, id)?))
+        }
+        .Enable { id } => {
+            srv.accounts.unbar(id)?
+            did(mut w, me, "accounts.enable", id)?
+        }
+        .MailConfirm { id } => {
+            srv.accounts.mail_again(mut w, id)?
+            did(mut w, me, "accounts.resend", id)?
+        }
+        .Confirm { id } => {
+            srv.accounts.confirm_by_hand(id)?
+            did(mut w, me, "accounts.confirm", id)?
+        }
+        .CodesOff { id } => {
+            if id == me.user { fail .Operator(.AnOperator) }
+            if srv.accounts.drop_codes(mut w, id)? {
+                w.mail_with(.Person(id), lang.mail.codes_off(w.settings.public, w.settings.instance(), contact(w, srv.accounts.language_of(id)?)), reply_to(w), 0)?
+            }
+            did(mut w, me, "accounts.totp_off", id)?
+        }
+        .Delete { .. } => fail .Missing
+        .Servers { find, which, skip } => {
+            let got = servers(w, find, which, skip)?
+            record(mut w, me, "servers.list", 0, "")?
+            .Yes(.Operator(got))
+        }
+        .Server { id } => .Yes(.Operator(.Server(server_card(w, id)?)))
+        .Heirs { server, find } => .Yes(.Operator(heirs(w, server, find)?))
+        .Delist { .. } | .Relist { .. } => fail .Missing
+        .Block { server, bar, tell } => {
+            block(mut w, me, server, bar, tell)?
+            .Yes(.Operator(.Server(server_card(w, server)?)))
+        }
+        .Unblock { server } => {
+            if w.blocked(server).is_some() {
+                w.block(server, .None)?
+                record(mut w, me, "servers.unblock", server.n, "")?
+            }
+            .Yes(.Operator(.Server(server_card(w, server)?)))
+        }
+        .HandOver { server, to, note } => {
+            let why = model.Operator.reason(note, true)?
+            give(mut w, server, to)?
+            record(mut w, me, "servers.transfer", server.n, "to ${to.n}: $why")?
+            .Yes(.Operator(.Server(server_card(w, server)?)))
+        }
+        .Reports { done, about, skip } => {
+            let got = reports(w, done, about, skip)?
+            record(mut w, me, "reports.list", 0, "")?
+            .Yes(.Operator(got))
+        }
+        .Report { id } => .Yes(.Operator(.Report(srv.reports.report_at(w, id)? ?? fail .Missing)))
+        .Close { id, acted, note } => {
+            close(mut w, me, id, acted, note)?
+            tell_waiting(mut w)?
+            .Yes(.Operator(.Report(srv.reports.report_at(w, id)? ?? fail .Missing)))
+        }
+        .Invitations { which, skip } => {
+            let got = invitations(w, which, skip)?
+            record(mut w, me, "invitations.list", 0, "")?
+            .Yes(.Operator(got))
+        }
+        .Invite { key, email, note, days, mail } => .Yes(.Operator(invite(mut w, me, key, email, note, days, mail)?))
+        .Revoke { id } => {
+            let i = model.Id<srv.accounts.Invitation> { n: id.n }
+            let .Some(was) = srv.accounts.invitation_at(w, i)? else { fail .Missing }
+            if was.used is .Some(_) { fail .Operator(.InvitationUsed) }
+            srv.accounts.revoke(i)?
+            record(mut w, me, "invitations.revoke", id.n, "")?
+            .Yes(.Operator(.Invited(srv.accounts.invitation_at(w, i)? ?? fail .Missing)))
+        }
     }
+}
+
+/// Something small done to an account. Shows how it stands now.
+priv fn did(mut w: srv.live.World, me: Operator, act: str, id: model.Id<model.User>) -> srv.live.Answer needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    let now = card(w, id)?
+    record(mut w, me, act, id.n, "")?
+    .Yes(.Operator(now))
 }
 
 /// None for everybody who is no operator.
 pub fn start(w: srv.live.World, who: srv.live.Actor) -> Option<model.Operator.Start> needs { sql.Db } fails { sql.Error } {
     if operator(w, who)? is .None { return .None }
-    .Some(model.Operator.Start { waiting: model.Operator.Waiting { feedback: srv.contact.open_feedback()? }, choices: choices(who.user)?, mail: w.sends_mail(), warnings: warnings(w) })
+    .Some(model.Operator.Start { waiting: model.Operator.Waiting { reports: srv.reports.count_reports()?, feedback: srv.contact.open_feedback()? }, choices: choices(who.user)?, mail: w.sends_mail(), invited_only: w.settings.accounts.invited_only, warnings: warnings(w) })
 }
 
 @derive(sql.Row)
