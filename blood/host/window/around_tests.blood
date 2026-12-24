@@ -214,3 +214,24 @@ test "a desktop that keeps the list of what starts by itself has the last word" 
         assert a.desk.auto_start is .Refused && !c.kept.starts
     }
 }
+
+test "APP-285 a graphics card that fails at the start is gone round once, and the settings say so" {
+    provide { host.system.Outside.Pretend, Files } {
+        let a = Around { desk: a_desk() }
+        let c = start(wants([]))
+        go(mut a, mut c)
+        a.no_window()
+        assert a.ends is .None && host.system.Stage.seen().draws_alone
+        go(mut a, mut c)
+        assert c.app.s.core.desk is .Some(d) && d.drawing is .Failed
+        // The processor does not draw either.
+        a.no_window()
+        assert a.ends == .Some(.NoWindow)
+    }
+    provide { host.system.Outside.Pretend, Files } {
+        host.system.Stage.no_drawer()
+        let a = Around { desk: a_desk() }
+        a.no_window()
+        assert a.ends == .Some(.NoWindow) && a.desk.drawing is .Card
+    }
+}

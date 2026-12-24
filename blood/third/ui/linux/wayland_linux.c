@@ -837,7 +837,8 @@ UI_LINUX_INTERNAL bool open_wayland(LinuxShell *s) {
     if (!s->xdg_top) goto fail;
     xdg_toplevel_add_listener(s->xdg_top, &top_l, s);
     char app_id[256];
-    app_id_of(s->title, app_id, sizeof(app_id));
+    if (g_app_id[0]) memcpy(app_id, g_app_id, sizeof(app_id));
+    else app_id_of(s->title, app_id, sizeof(app_id));
     xdg_toplevel_set_title(s->xdg_top, s->title);
     xdg_toplevel_set_app_id(s->xdg_top, app_id);
     if (s->deco_mgr) {

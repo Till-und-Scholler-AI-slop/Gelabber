@@ -330,6 +330,15 @@ static xcb_atom_t intern(xcb_connection_t *c, const char *name) {
     return a;
 }
 
+// The title bar is the window manager's. GNOME, Cinnamon and others draw it dark or light after this property.
+static void x11_set_theme(LinuxShell *s) {
+    const char *variant = s->theme_light ? "light" : "dark";
+    xcb_atom_t name = intern(s->xcb, "_GTK_THEME_VARIANT"), utf8 = intern(s->xcb, "UTF8_STRING");
+    if (name == XCB_ATOM_NONE || utf8 == XCB_ATOM_NONE) return;
+    xcb_change_property(s->xcb, XCB_PROP_MODE_REPLACE, s->xwin, name, utf8, 8, (uint32_t)strlen(variant), variant);
+    xcb_flush(s->xcb);
+}
+
 static void x11_set_identity(LinuxShell *s) {
     // EWMH §5.13 requires WM_CLIENT_MACHINE (no trailing NUL) whenever _NET_WM_PID is published.
     char host[256];
@@ -359,7 +368,7 @@ static void x11_set_identity(LinuxShell *s) {
     // ICCCM WM_CLASS: two consecutive NUL-terminated STRINGs (instance\0Class\0) derived from the
     // executable name so multiple windows of the same app share a stable class.
     char buf[512];
-    size_t pos = x11_format_wm_class(inst, buf);
+    size_t pos = x11_format_wm_class(g_app_id[0] ? g_app_id : inst, buf);
     xcb_change_property(s->xcb, XCB_PROP_MODE_REPLACE, s->xwin, XCB_ATOM_WM_CLASS, XCB_ATOM_STRING, 8u, (uint32_t)pos, buf);
 }
 

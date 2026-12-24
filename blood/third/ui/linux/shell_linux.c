@@ -4,9 +4,16 @@
 // and public blood_linux_* / blood_ui_* entry points; delegates protocol specifics to
 // wayland_linux.c (Wayland xdg-shell + text-input-v3) and x11_linux.c (XCB + RandR).
 #define _POSIX_C_SOURCE 200809L
+#include <stdio.h>
 #include "ui_linux.h"
 #include "../ui_ime.h"
 #include "../ui_inbox.h"
+
+static char g_app_id[256];
+
+// The name of the program's launcher entry, before its first window. Without it a window is called after its
+// title on Wayland and after the program file on X11.
+void blood_linux_app_id(const char *id) { snprintf(g_app_id, sizeof(g_app_id), "%s", id); }
 
 #if UI_LINUX_HAS_SHELL
 UI_LINUX_DEP_LIB("wayland-client");
@@ -1785,7 +1792,8 @@ uint64_t blood_ui_set_theme(uint64_t host, uint64_t light) {
     BORROW_SHELL(s, host);
     if (!s || s->dead || light > 1uLL) return 0u;
     s->theme_light = light != 0uLL;
-    return s->kind == UI_SURFACE_HEADLESS ? 1u : 0u;
+    if (s->kind == UI_SURFACE_XCB) x11_set_theme(s);
+    return s->kind == UI_SURFACE_WAYLAND ? 0u : 1u;
 }
 
 uint64_t blood_ui_set_window_level(uint64_t host, uint64_t level) {

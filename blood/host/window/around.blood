@@ -8,6 +8,8 @@ pub enum End {
     Quit
     /// Ends and starts anew, and opens this address.
     Again { link: str }
+    /// The system has nothing that can draw one.
+    NoWindow
 }
 
 /// What the files are for that the person is choosing.
@@ -54,6 +56,17 @@ pub fn Around.close(mut a: Around, c: Client) { if a.stays(c) { a.hidden = true 
 fn Around.show(mut a: Around) {
     a.hidden = false
     a.raise = true
+}
+
+/// The window did not open. The graphics card is one reason that can be gone round, once.
+pub fn Around.no_window(mut a: Around) needs { host.system.Outside, System } {
+    if a.desk.drawing is .Card && host.system.Outside.draw_alone() {
+        System.log("The graphics card draws no window, the processor tries it now")
+        a.desk.drawing = .Failed
+        return
+    }
+    System.log("No window opens")
+    a.ends = .Some(.NoWindow)
 }
 
 /// Everything that came since the last turn. True when the client heard something.

@@ -1,0 +1,72 @@
+diff -ru a/pkg/ui/linux/shell_linux.c b/pkg/ui/linux/shell_linux.c
+--- a/pkg/ui/linux/shell_linux.c	2026-12-24 00:37:24
++++ b/pkg/ui/linux/shell_linux.c	2026-12-24 01:27:25
+@@ -4,10 +4,17 @@
+ // and public blood_linux_* / blood_ui_* entry points; delegates protocol specifics to
+ // wayland_linux.c (Wayland xdg-shell + text-input-v3) and x11_linux.c (XCB + RandR).
+ #define _POSIX_C_SOURCE 200809L
++#include <stdio.h>
+ #include "ui_linux.h"
+ #include "../ui_ime.h"
+ #include "../ui_inbox.h"
+ 
++static char g_app_id[256];
++
++// The name of the program's launcher entry, before its first window. Without it a window is called after its
++// title on Wayland and after the program file on X11.
++void blood_linux_app_id(const char *id) { snprintf(g_app_id, sizeof(g_app_id), "%s", id); }
++
+ #if UI_LINUX_HAS_SHELL
+ UI_LINUX_DEP_LIB("wayland-client");
+ UI_LINUX_DEP_LIB("xkbcommon");
+@@ -1785,7 +1792,8 @@
+     BORROW_SHELL(s, host);
+     if (!s || s->dead || light > 1uLL) return 0u;
+     s->theme_light = light != 0uLL;
+-    return s->kind == UI_SURFACE_HEADLESS ? 1u : 0u;
++    if (s->kind == UI_SURFACE_XCB) x11_set_theme(s);
++    return s->kind == UI_SURFACE_WAYLAND ? 0u : 1u;
+ }
+ 
+ uint64_t blood_ui_set_window_level(uint64_t host, uint64_t level) {
+diff -ru a/pkg/ui/linux/wayland_linux.c b/pkg/ui/linux/wayland_linux.c
+--- a/pkg/ui/linux/wayland_linux.c	2026-12-24 00:37:24
++++ b/pkg/ui/linux/wayland_linux.c	2026-12-24 01:27:25
+@@ -837,7 +837,8 @@
+     if (!s->xdg_top) goto fail;
+     xdg_toplevel_add_listener(s->xdg_top, &top_l, s);
+     char app_id[256];
+-    app_id_of(s->title, app_id, sizeof(app_id));
++    if (g_app_id[0]) memcpy(app_id, g_app_id, sizeof(app_id));
++    else app_id_of(s->title, app_id, sizeof(app_id));
+     xdg_toplevel_set_title(s->xdg_top, s->title);
+     xdg_toplevel_set_app_id(s->xdg_top, app_id);
+     if (s->deco_mgr) {
+diff -ru a/pkg/ui/linux/x11_linux.c b/pkg/ui/linux/x11_linux.c
+--- a/pkg/ui/linux/x11_linux.c	2026-12-24 00:37:24
++++ b/pkg/ui/linux/x11_linux.c	2026-12-24 01:27:25
+@@ -330,6 +330,15 @@
+     return a;
+ }
+ 
++// The title bar is the window manager's. GNOME, Cinnamon and others draw it dark or light after this property.
++static void x11_set_theme(LinuxShell *s) {
++    const char *variant = s->theme_light ? "light" : "dark";
++    xcb_atom_t name = intern(s->xcb, "_GTK_THEME_VARIANT"), utf8 = intern(s->xcb, "UTF8_STRING");
++    if (name == XCB_ATOM_NONE || utf8 == XCB_ATOM_NONE) return;
++    xcb_change_property(s->xcb, XCB_PROP_MODE_REPLACE, s->xwin, name, utf8, 8, (uint32_t)strlen(variant), variant);
++    xcb_flush(s->xcb);
++}
++
+ static void x11_set_identity(LinuxShell *s) {
+     // EWMH §5.13 requires WM_CLIENT_MACHINE (no trailing NUL) whenever _NET_WM_PID is published.
+     char host[256];
+@@ -359,7 +368,7 @@
+     // ICCCM WM_CLASS: two consecutive NUL-terminated STRINGs (instance\0Class\0) derived from the
+     // executable name so multiple windows of the same app share a stable class.
+     char buf[512];
+-    size_t pos = x11_format_wm_class(inst, buf);
++    size_t pos = x11_format_wm_class(g_app_id[0] ? g_app_id : inst, buf);
+     xcb_change_property(s->xcb, XCB_PROP_MODE_REPLACE, s->xwin, XCB_ATOM_WM_CLASS, XCB_ATOM_STRING, 8u, (uint32_t)pos, buf);
+ }
+ 

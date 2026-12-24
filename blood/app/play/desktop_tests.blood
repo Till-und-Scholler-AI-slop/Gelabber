@@ -213,7 +213,7 @@ test "APP-284 starting in the background needs the start with the system and a t
     assert !t.on(label) && t.switch(label, "desktop.hidden")
 }
 
-test "the page has a switch for drawing without the graphics card and says how the window is drawn now" {
+test "APP-285 the page has a switch for drawing without the graphics card and says how the window is drawn now" {
     let label = "Ohne Grafikkarte zeichnen"
     let t = page(facts())
     assert !t.on(label) && t.switch(label, "desktop.software") && t.p.says("Gilt ab dem nächsten Start.")

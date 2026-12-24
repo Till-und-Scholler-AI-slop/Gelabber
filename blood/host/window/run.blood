@@ -21,9 +21,9 @@ pub service System {
     fn show(path: str) -> bool;
     /// Shows a file in the folder that it lies in.
     fn reveal(path: str);
-    /// Opens the folder with the log.
     /// Forgets the files that were loaded to be opened.
     fn forget_files();
+    /// Opens the folder with the log.
     fn open_logs();
     /// Writes a line into the log.
     fn log(line: str);
@@ -120,6 +120,7 @@ pub fn turn(mut r: ui.app.Runner<ui.app.Main, host.desk.Msg>, mut c: Client, mut
             }
         )
     }
+    if handle == 0 && r.has_open_error(ui.app.MAIN) { a.no_window() }
     let clock = (r.now_ns() / 1_000_000).to_i64()
     let info = r.window(ui.app.MAIN)
     // What the client orders changes the desktop, and that is news again.

@@ -41,8 +41,8 @@ uint32_t gab_desk_can_hide(void);
 uint32_t gab_desk_can_draw_alone(void);
 void gab_desk_draw_alone(void);
 
-// `bell` is a socket to write one byte to.
-void gab_desk_begin(int32_t bell);
+// `bell` is a socket to write one byte to. `id` names the program's entry in the launcher of a Linux desktop.
+void gab_desk_begin(int32_t bell, const uint8_t *id, size_t id_len);
 void gab_desk_attach(uint64_t host);
 // The oldest news: its kind, with the text in `out`. A text that does not fit is dropped whole.
 uint32_t gab_desk_take(uint8_t *out, size_t cap, uint64_t *len);

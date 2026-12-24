@@ -19,6 +19,7 @@
 #include "gab_desk.h"
 
 extern char **environ;
+extern void blood_linux_app_id(const char *id);
 extern uint32_t blood_linux_x11_window(uint64_t host, void **connection, float *scale);
 
 static uint64_t g_host;
@@ -162,7 +163,12 @@ void gab_desk_draw_alone(void) {
 }
 
 // Everything that happens comes over the bus.
-void gab_desk_begin(int32_t bell) { (void)bell; }
+void gab_desk_begin(int32_t bell, const uint8_t *id, size_t id_len) {
+    (void)bell;
+    char *name = text_of(id, id_len);
+    blood_linux_app_id(name);
+    free(name);
+}
 void gab_desk_attach(uint64_t host) { g_host = host; }
 uint32_t gab_desk_take(uint8_t *out, size_t cap, uint64_t *len) {
     (void)out; (void)cap;
