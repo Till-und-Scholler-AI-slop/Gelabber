@@ -255,6 +255,16 @@ disturb a circle in `busy` with a bar across; offline a ring in `offline`. Speak
 the avatar, 2 away. Says: the name and the presence in words ("Lena, abwesend"); in a row that already says the name,
 only the presence.
 
+What a person chose for their look (`kit/art.blood`) shares the room of the avatar and never makes a row larger:
+
+- **Frame of the picture**: a ring or a glow in their accent colour, a rainbow, or a line with two gold stars. Below 32
+  every frame is a plain ring. It stands still, everywhere.
+- **Name**: normal, italic, bold or light, in one of the first eight role colours. The colour of a role comes first.
+- **Card**: a line, a double line or a gradient on its edge; at most a fifth of the accent colour as its ground, less
+  where the text would fall below 4.5 to 1 and none in a theme with high contrast; shimmer, stars or confetti over the
+  banner. That effect is the one motion that decorates: it plays once when the card opens, under 3 s, then rests as a
+  still picture, which is all that reduced motion shows. It never covers the picture or text.
+
 ### 2.10 Badge, chip, tooltip, toast, notice
 
 - **Badge**: a count on `accent` in `on-accent`, `small` 700, 18 high, at least 18 wide, radius full, "99+" above 99. A

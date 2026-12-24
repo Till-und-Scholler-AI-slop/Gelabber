@@ -82,7 +82,7 @@ fn voters_dialog(c: app.base.Core, v: Voters, mut b: view.Build<Msg>) {
                 for u in people {
                     b.enter(view.Node { kind: .Item, look: "voter", key: u.n.to_u64() })
                     kit.face(mut b, c.face(u, 32))
-                    b.words(.Para, "friend-name", c.person(u))
+                    c.sign(u, "friend-name", mut b)
                     b.leave()
                 }
             }

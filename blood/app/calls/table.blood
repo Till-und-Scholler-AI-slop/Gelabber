@@ -38,10 +38,9 @@ fn draw_table(c: app.base.Core, room: model.Room, people: Vec<app.base.Present>,
 fn at_table(c: app.base.Core, room: model.Room, p: app.base.Present, round: bool, mut b: view.Build<Msg>) {
     b.enter(view.Node { kind: .Item, look: if round { "table-place" } else { "call-item" }, key: key_of(p), label: described(c, p) })
     enter_person(c, p, ON_STAGE, if round { "table-person" } else if p.speaks { "table-row-loud" } else { "table-row" }, mut b)
-    let name = c.person(p.user)
     face(c, p, if round { 56 } else { 36 }, .Bg, mut b)
     b.el(.Row, if round { "table-name" } else { "table-words" }) { mut b =>
-        b.words(.Para, if round { "table-says" } else { "call-name" }, name)
+        c.sign(p.user, if round { "table-says" } else { "call-name" }, mut b)
         marks(c, p, if round { 12 } else { 20 }, mut b)
         if p.state.live { kit.live(mut b) }
     }

@@ -1,0 +1,87 @@
+/// How somebody looks everywhere: the frame of their picture, their name, and what their card has beside its colours.
+namespace app.people
+
+const RINGS: [(model.Ring, lang.Text); 5] = [(.None, lang.profile.NO_FRAME), (.Plain, lang.profile.RING), (.Glow, lang.profile.GLOW), (.Rainbow, lang.profile.RAINBOW), (.Stars, lang.profile.STARS)]
+const FONTS: [(model.Font, lang.Text); 4] = [(.Normal, lang.profile.NORMAL), (.Italic, lang.profile.ITALIC), (.Bold, lang.profile.BOLD), (.Light, lang.profile.LIGHT)]
+const EDGES: [(model.Edge, lang.Text); 4] = [(.None, lang.profile.NO_FRAME), (.Line, lang.profile.LINE), (.Double, lang.profile.DOUBLE), (.Gradient, lang.profile.GRADIENT)]
+const EFFECTS: [(model.Effect, lang.Text); 4] = [(.None, lang.profile.NO_EFFECT), (.Shimmer, lang.profile.SHIMMER), (.Stars, lang.profile.STARS), (.Confetti, lang.profile.CONFETTI)]
+
+/// How the name and the picture look wherever others see them.
+fn draw_style(e: Edit, c: app.base.Core, mut b: view.Build<Msg>) {
+    let w = e.now.wear
+    let hand = c.hand_on(.None, c.me, w)
+    kit.group(mut b, kit.Group { title: c.t(lang.profile.STYLE) }) { mut b =>
+        offer(mut b, c.t(lang.profile.RING_OF)) { mut b =>
+            for (ring, name) in RINGS {
+                pick_one(mut b, "style-face", c.t(lang.profile.RING_OF), c.t(name), w.ring == ring, .Ring(ring)) { mut b =>
+                    let (face, _) = worn(e, c)
+                    let sample = kit.Face { name: c.person(c.me), id: c.me.n, size: 48, picture: if face is .Some(f) { picture_at(f, true) } else { "" }, on: .Panel }
+                    c.frame(model.Wear { ring, ..w }, mut sample)
+                    kit.face(mut b, sample)
+                }
+            }
+        }
+        kit.line(mut b)
+        offer(mut b, c.t(lang.profile.FONT_OF)) { mut b =>
+            for (font, name) in FONTS { pick_name(mut b, c.t(lang.profile.FONT_OF), c.t(name), w.font == font, .Font(font), kit.Hand { font, ..hand }) }
+        }
+        offer(mut b, c.t(lang.profile.INK_OF)) { mut b =>
+            for n in 0..=model.INKS {
+                let name = if n == 0 { c.t(lang.profile.USUAL) } else { c.t(lang.roles.colour(n.to_u32())) }
+                let on = b.on(.Press, Msg.Edit(.Ink(n)))
+                let here = w.ink == n
+                b.enter(view.Node { kind: .Radio, look: if here { "hue-on" } else { "hue" }, key: n.to_u64() + 1, label: "${c.t(lang.profile.INK_OF)}: $name", flags: if here { view.CHECKED } else { 0 }, on: [on], more: kit.extras(name, "", "") })
+                b.leaf(view.Node { kind: .Col, look: if n == 0 { "role-dot-large" } else { "role-dot-large-$n" }, flags: view.QUIET })
+                b.leave()
+            }
+        }
+        b.words(.Para, "field-hint", c.t(lang.profile.INK_HINT))
+    }
+}
+
+/// What only the card has. Whoever may not see the whole card sees none of it.
+fn draw_card_style(e: Edit, c: app.base.Core, mut b: view.Build<Msg>) {
+    let p: view model.Profile = e.now.profile
+    let accent = c.shown(e.now.wear.accent ?? c.colour(.Accent))
+    kit.switch(mut b, kit.Switch { label: c.t(lang.profile.TINT), hint: c.t(if e.now.wear.accent is .None { lang.profile.TINT_NEEDS } else { lang.profile.TINT_HINT }), on: p.tint, key: 0x74696e74 }, Msg.Edit(.Tint))
+    kit.line(mut b)
+    offer(mut b, c.t(lang.profile.EDGE_OF)) { mut b =>
+        for (edge, name) in EDGES {
+            pick_one(mut b, "style-face", c.t(lang.profile.EDGE_OF), c.t(name), p.edge == edge, .Edge(edge)) { mut b =>
+                b.enter(view.Node { kind: .Col, look: "style-card", w: 56, h: 40, flags: view.QUIET })
+                kit.card_edge(mut b, edge, accent)
+                b.leave()
+            }
+        }
+    }
+    kit.line(mut b)
+    offer(mut b, c.t(lang.profile.EFFECT_OF)) { mut b =>
+        for (effect, name) in EFFECTS { pick_name(mut b, c.t(lang.profile.EFFECT_OF), c.t(name), p.effect == effect, .Effect(effect), kit.Hand {}) }
+    }
+    b.words(.Para, "field-hint", c.t(lang.profile.EFFECT_HINT))
+}
+
+fn offer(mut b: view.Build<Msg>, label: str, body: (mut view.Build<Msg>) -> ()) {
+    b.enter(view.Node { kind: .Col, look: "field", key: view.key_of(label) })
+    b.words(.Para, "field-label", label)
+    b.enter(view.Node { kind: .Group, look: "style-row", label: label.clone() })
+    body(mut b)
+    b.leave()
+    b.leave()
+}
+
+/// A choice that shows what it does, with its name below.
+fn pick_one(mut b: view.Build<Msg>, look: str, of: str, name: str, here: bool, move to: Change, sample: (mut view.Build<Msg>) -> ()) {
+    let on = b.on(.Press, Msg.Edit(move to))
+    b.enter(view.Node { kind: .Radio, look: look.clone(), key: view.key_of(name), label: "$of: $name", flags: if here { view.CHECKED } else { 0 }, on: [on] })
+    sample(mut b)
+    b.words(.Para, "style-name", name)
+    b.leave()
+}
+
+fn pick_name(mut b: view.Build<Msg>, of: str, name: str, here: bool, move to: Change, hand: kit.Hand) {
+    let on = b.on(.Press, Msg.Edit(move to))
+    b.enter(view.Node { kind: .Radio, look: "style-word", key: view.key_of(name), label: "$of: $name", flags: if here { view.CHECKED } else { 0 }, on: [on] })
+    kit.name(mut b, .Para, "badge-words", name, hand)
+    b.leave()
+}

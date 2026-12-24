@@ -527,13 +527,59 @@ pub fn Core.picture(c: Core, id: model.Id<model.User>, small: bool = true) -> st
 
 /// The face of a person, for `kit.face`.
 pub fn Core.face(c: Core, id: model.Id<model.User>, size: u32) -> kit.Face {
-    kit.Face { name: c.person(id), id: id.n, size, picture: c.picture(id) }
+    let out = kit.Face { name: c.person(id), id: id.n, size, picture: c.picture(id) }
+    if c.wear(id) is .Some(w) { c.frame(w, mut out) }
+    out
 }
 
-/// The highest role of somebody on the open server that has a colour, and the highest that has an icon.
+/// What somebody wears. Whoever is gone wears nothing any more.
+pub fn Core.wear(c: Core, id: model.Id<model.User>) -> Option<model.Wear> { if c.people.get_view(id) is .Some(u) && !(u.state is .Gone) { u.wear } else { .None } }
+
+/// Puts what `w` says around a picture.
+pub fn Core.frame(c: Core, w: model.Wear, mut f: kit.Face) {
+    if w.ring is .None { return }
+    f.ring = w.ring
+    f.accent = c.shown(if w.ring is .Stars { GOLD } else { w.accent ?? c.colour(.Accent) })
+}
+
+const GOLD: u32 = 0xe9b949
+
+/// A colour of the theme that is on now.
+pub fn Core.colour(c: Core, of: kit.Color) -> u32 { c.dress.colors.get_cloned(kit.place(of)) ?? 0 }
+
+/// A colour that somebody chose, so that a line in it shows on every surface of the theme that is on now.
+pub fn Core.shown(c: Core, rgb: u32) -> u32 {
+    if c.dress.colors.is_empty() { return rgb }
+    let on: Vec<u32> = [c.colour(.Bg), c.colour(.Panel), c.colour(.Rail), c.colour(.Field), c.colour(.Raised)]
+    if !c.dress.side.is_empty() { for x in [kit.Color.Bg, .Panel, .Rail] { on.push(c.dress.side[kit.place(x)]) } }
+    kit.ensure(rgb, on, 2.0)
+}
+
+/// How the name of somebody is written here. The colour of their highest role comes before their own.
+pub fn Core.hand(c: Core, id: model.Id<model.User>) -> kit.Hand { c.hand_on(c.server, id, c.wear(id) ?? model.Wear {}) }
+
+/// The same on some server, for somebody who wears `w`.
+pub fn Core.hand_on(c: Core, server: Option<model.Id<model.Server>>, id: model.Id<model.User>, w: model.Wear) -> kit.Hand {
+    let role = c.role_tint(server, id).first
+    kit.Hand { font: w.font, colour: if role != 0 { role } else { std.num.min(w.ink, model.INKS).to_u32() } }
+}
+
+/// The name of somebody in a paragraph with this look, written as they chose.
+pub fn Core.sign<Msg: std.Storable>(c: Core, id: model.Id<model.User>, look: str, mut b: view.Build<Msg>) { kit.name(mut b, .Para, look, c.person(id), c.hand(id)) }
+
+/// The colours and the icon of somebody's roles on the open server, and what they wear themselves.
 pub fn Core.tint(c: Core, id: model.Id<model.User>) -> kit.Tint {
+    let out = c.role_tint(c.server, id)
+    let .Some(w) = c.wear(id) else { return out }
+    out.font = w.font
+    if out.first == 0 { out.first = std.num.min(w.ink, model.INKS).to_u32() }
+    out
+}
+
+/// The highest role of somebody on a server that has a colour, and the highest that has an icon.
+fn Core.role_tint(c: Core, server: Option<model.Id<model.Server>>, id: model.Id<model.User>) -> kit.Tint {
     let out = kit.Tint {}
-    let .Some(s) = c.server else { return out }
+    let .Some(s) = server else { return out }
     let .Some(m) = c.member(s, id) else { return out }
     let .Some(realm) = c.realms.get_view(s) else { return out }
     for r in realm.board.roles {

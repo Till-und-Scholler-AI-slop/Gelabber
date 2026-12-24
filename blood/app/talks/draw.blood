@@ -133,7 +133,8 @@ fn row(c: app.base.Core, t: model.Talk, mut b: view.Build<Msg>) {
     face(c, t, 32, .Panel, mut b)
     b.el(.Col, "grow") { mut b =>
         b.el(.Row, "talk-top") { mut b =>
-            b.words(.Para, if badge.is_empty() { "talk-name" } else { "talk-name-new" }, title)
+            let look = if badge.is_empty() { "talk-name" } else { "talk-name-new" }
+            if c.partner(id) is .Some(user) { c.sign(user, look, mut b) } else { b.words(.Para, look, title) }
             if t.pinned_ms is .Some(_) { kit.icon(mut b, "pin", 12) }
             if pen { kit.icon(mut b, "edit", 12) }
             if c.last.get_view(id) is .Some(m) { b.words(.Para, "talk-time", c.moment(m.made_ms).brief(c.language, c.moment(c.now_ms))) }
@@ -152,11 +153,10 @@ fn row(c: app.base.Core, t: model.Talk, mut b: view.Build<Msg>) {
 
 /// The other one's face, or the first letter of a group.
 fn face(c: app.base.Core, t: model.Talk, size: u32, on: kit.On, mut b: view.Build<Msg>) {
-    let title = c.title(t.room)
-    let presence: Option<kit.Presence> = match c.partner(t.room.id) { .Some(id) => .Some(app.people.dot(c, id)), .None => .None }
-    let id = match c.partner(t.room.id) { .Some(user) => user.n, .None => t.room.id.n }
-    let picture = match c.partner(t.room.id) { .Some(user) => c.picture(user), .None => "" }
-    kit.face(mut b, kit.Face { name: title, id, size, picture, presence, on })
+    match c.partner(t.room.id) {
+        .Some(id) => kit.face(mut b, kit.Face { presence: .Some(app.people.dot(c, id)), on, ..c.face(id, size) })
+        .None => kit.face(mut b, kit.Face { name: c.title(t.room), id: t.room.id.n, size, on })
+    }
 }
 
 /// The beginning of the last message, or the status of the other one.
@@ -235,7 +235,7 @@ pub fn draw_members(c: app.base.Core, mut b: view.Build<Msg>) {
         let on = b.opens(.Press, app.base.person_card(id))
         b.enter(view.Node { kind: .Button, look: "person", on: [on] })
         kit.face(mut b, kit.Face { presence: .Some(app.people.dot(c, id)), on: .Panel, ..c.face(id, 32) })
-        b.words(.Para, "person-name", c.person(id))
+        c.sign(id, "person-name", mut b)
         b.leave()
         app.text.server_tag(mut b, c, id)
         b.leave()
@@ -309,7 +309,7 @@ pub fn draw_requests(c: app.base.Core, mut b: view.Build<Msg>) {
         b.enter(view.Node { kind: .Button, look: "friend-open", label: lang.talks.read(c.language, c.person(user)), on: [on] })
         face(c, t, 40, .Bg, mut b)
         b.el(.Col, "grow") { mut b =>
-            b.words(.Para, "friend-name", c.person(user))
+            c.sign(user, "friend-name", mut b)
             let shared = in_common(c, user)
             if !shared.is_empty() { b.words(.Para, "friend-under", shared) }
             if c.last.get_view(room) is .Some(m) { b.words(.Para, "request-text", c.gist(m)) }
