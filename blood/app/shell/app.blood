@@ -83,8 +83,11 @@ pub fn row_of(n: view.Node, list: u64, row: u64) -> u32 {
 /// The name of the window: how much is unread, what is open, then the app.
 fn name(c: app.base.Core) -> str {
     let out = ""
-    let badge = c.total_badge()
-    if badge.count > 0 { out.push("(${lang.notify.number(badge.count)}) ") } else if badge.outside && c.kept(app.notify.NO_DOT) != .Some("yes") { out.push("• ") }
+    match mark(c) {
+        .Count { n } => out.push("(${lang.notify.number(n)}) ")
+        .Some => out.push("• ")
+        .None => {}
+    }
     if c.room is .Some(id) && c.room_at(id) is .Some(r) {
         out.push("${c.place_name(.Room(id))} · ")
         if r.server is .Some(s) && c.server_at(s) is .Some(x) { out.push("${x.name} – ") }

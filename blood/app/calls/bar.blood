@@ -76,7 +76,7 @@ fn faces(c: app.base.Core, id: model.Id<model.Room>, mut b: view.Build<Msg>) {
 }
 
 /// Why the microphone cannot be opened now, or nothing.
-fn lock_of(c: app.base.Core, own: app.base.OwnMic) -> str {
+pub fn lock_of(c: app.base.Core, own: app.base.OwnMic) -> str {
     match own {
         .Tested => c.t(lang.calls.TESTED)
         .Locked { why } => locked(c, why)

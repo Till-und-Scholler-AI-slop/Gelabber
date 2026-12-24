@@ -1,6 +1,7 @@
 // mingw-w64 13 spells three D3D12 macros that return a struct with one argument less than the
 // Windows SDK does; the Windows ABI returns the struct through the hidden second argument.
 #pragma once
+#define COBJMACROS
 #include <windows.h>
 #include <d3d12.h>
 #undef ID3D12DescriptorHeap_GetCPUDescriptorHandleForHeapStart
