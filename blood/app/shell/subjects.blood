@@ -221,7 +221,7 @@ pub fn hear(mut s: State) {
 /// Our call as the tray shows it.
 fn our_call(c: app.base.Core) -> Option<app.desktop.Talk> {
     let .Some(h) = c.calls.here else { return .None }
-    let room = match c.room_at(h.seat.room) { .Some(r) => r.name.clone(), .None => "" }
+    let room = match c.room_at(h.seat.room) { .Some(r) => c.room_name(r), .None => "" }
     .Some(app.desktop.Talk { room, muted: c.is_quiet(), deafened: c.calls.deafened, mute_locked: app.calls.lock_of(c, c.own_mic()) })
 }
 

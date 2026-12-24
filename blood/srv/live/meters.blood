@@ -18,6 +18,7 @@ pub fn Meters.count(mut m: Meters, series: str) {
     m.counts.insert(series.clone(), n + 1)
 }
 
+/// `name` may have labels too, as in `count`.
 pub fn Meters.took(mut m: Meters, name: str, us: u64) {
     let t = m.times.lookup(name) ?? Times { buckets: [0; 11], count: 0, sum_us: 0 }
     for i in 0..ENDS_MS.len() { if us <= ENDS_MS[i] * 1000 { t.buckets[i] += 1 } }
@@ -53,10 +54,17 @@ pub fn Meters.text(m: Meters, gauges: Vec<(str, u64)>) -> str {
         last = name
         out.push("$series $count\n")
     }
-    m.times.for_each { name, t =>
-        out.push("# TYPE $name histogram\n")
-        for i in 0..ENDS_MS.len() { out.push("${name}_bucket{le=\"${seconds(ENDS_MS[i] * 1000)}\"} ${t.buckets[i]}\n") }
-        out.push("${name}_bucket{le=\"+Inf\"} ${t.count}\n${name}_sum ${seconds(t.sum_us)}\n${name}_count ${t.count}\n")
+    let all: Vec<(str, Times)> = []
+    m.times.for_each { series, t => all.push((series.clone(), t.clone())) }
+    all.sort_by { a, b => a.0.cmp(b.0) }
+    for (series, t) in all {
+        let name = name_of(series)
+        let labels = series[name.len()..].clone()
+        let within = if labels.is_empty() { "" } else { "${labels[1..labels.len() - 1]}," }
+        if name != last { out.push("# TYPE $name histogram\n") }
+        last = name.clone()
+        for i in 0..ENDS_MS.len() { out.push("${name}_bucket{${within}le=\"${seconds(ENDS_MS[i] * 1000)}\"} ${t.buckets[i]}\n") }
+        out.push("${name}_bucket{${within}le=\"+Inf\"} ${t.count}\n${name}_sum$labels ${seconds(t.sum_us)}\n${name}_count$labels ${t.count}\n")
     }
     out
 }

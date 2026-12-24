@@ -192,3 +192,18 @@ test "VOX-165 a call that broke while the page was paused says that it is back, 
         }
     }
 }
+
+test "rights that changed while the connection was gone are told when it is back" {
+    provide { opus.Native } {
+        let e = joined(model.Call.Rights {})?
+        defer e.close()
+        let less = model.Call.Rights { hear: false }
+        for (rights, tells) in [(model.Call.Rights {}, false), (less, true), (less, false)] {
+            e.down(.Main, 0)
+            e.up(.Main, 500 * SMS)
+            let _ = e.take()
+            e.receive(.Main, say(.Welcome { seat: 1, rights, people: [] }, 0), 500 * SMS)?
+            assert told(e.take()).contains(.Rights(rights)) == tells
+        }
+    }
+}

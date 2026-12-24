@@ -69,6 +69,7 @@ fn draw_server(s: State, failed: bool, c: app.base.Core, mut b: view.Build<Msg>)
         }
         b.el(.Row, "op-row") { mut b =>
             kit.button(mut b, kit.Button { label: c.t(lang.operator.OPEN_ACCOUNT) }, Msg.Visit { section: "accounts", id: o.owner.id.n })
+            if o.owner.id != c.me { kit.button(mut b, kit.Button { label: c.t(lang.operator.WRITE_OWNER) }, Msg.Direct(o.owner.id)) }
             begins(lang.operator.WRITE, .Write(o.owner.id), c, mut b)
             if o.reports > 0 { kit.button(mut b, kit.Button { label: c.t(lang.operator.SEE_REPORTS) }, Msg.ReportsAbout(id)) }
             begins(lang.operator.HAND_OVER, .HandOver(id), c, mut b)

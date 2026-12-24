@@ -62,6 +62,8 @@ pub const EVERYONE_ABOUT: lang.Text = lang.Text { de: "Alle, die den Kanal sehen
 pub const SPOILER_ABOUT: lang.Text = lang.Text { de: "Den Text verdecken", en: "Hide the text" }
 pub const ME_ABOUT: lang.Text = lang.Text { de: "Den Text kursiv senden", en: "Send the text in italics" }
 pub const SHRUG_ABOUT: lang.Text = lang.Text { de: "¯\\_(ツ)_/¯ anhängen", en: "Add ¯\\_(ツ)_/¯" }
+pub const GIF_ABOUT: lang.Text = lang.Text { de: "Ein GIF suchen", en: "Search for a GIF" }
+pub const MSG_ABOUT: lang.Text = lang.Text { de: "Jemandem eine Direktnachricht schreiben", en: "Write somebody a direct message" }
 pub const NO_COMMAND: lang.Text = lang.Text { de: "Diesen Befehl gibt es nicht. Mit // am Anfang wird der Text gesendet.", en: "There is no such command. Start with // to send the text." }
 pub const NEEDS_TEXT: lang.Text = lang.Text { de: "Dieser Befehl braucht einen Text.", en: "This command needs a text." }
 pub const LAST_WAITS: lang.Text = lang.Text { de: "Deine letzte Nachricht ist noch nicht gesendet.", en: "Your last message is not sent yet." }
@@ -129,6 +131,8 @@ pub const LEFT_OUT: lang.Text = lang.Text { de: "Gesendet. Es waren mehr Persone
 pub const CROWD_TOO_OFTEN: lang.Text = lang.Text { de: "Gesendet, aber ohne alle zu benachrichtigen: Das war in den letzten Minuten zu oft.", en: "Sent, but without notifying everyone: that was too often in the last minutes." }
 pub const LEAVE_TITLE: lang.Text = lang.Text { de: "Gelabber verlassen?", en: "Leave Gelabber?" }
 pub const LEAVE_TEXT: lang.Text = lang.Text { de: "Dieser Link führt zu einer anderen Seite:", en: "This link leads to another site:" }
+pub const OPEN_LINK: lang.Text = lang.Text { de: "Link öffnen", en: "Open link" }
+pub const COPY_ADDRESS: lang.Text = lang.Text { de: "Adresse kopieren", en: "Copy address" }
 pub const OPEN_PAGE: lang.Text = lang.Text { de: "Seite öffnen", en: "Open site" }
 
 pub fn answers(l: model.Language, who: str, text: str) -> str { match l { .German => "Antwort auf $who: $text", .English => "Reply to $who: $text" } }
@@ -137,6 +141,20 @@ pub fn by(l: model.Language, who: str) -> str { match l { .German => "Von $who:"
 pub fn trust(l: model.Language, host: str) -> str { match l { .German => "$host immer vertrauen", .English => "Always trust $host" } }
 pub fn react_with(l: model.Language, name: str) -> str { match l { .German => "Mit $name reagieren", .English => "React with $name" } }
 pub fn take_off(l: model.Language, who: str) -> str { match l { .German => "Reaktion von $who entfernen", .English => "Remove $who's reaction" } }
+pub const ASKED_FRIEND: lang.Text = lang.Text { de: "Deine Freundschaftsanfrage wartet auf eine Antwort.", en: "Your friend request is waiting for an answer." }
+pub fn asks_friend(l: model.Language, name: str) -> str { match l { .German => "$name möchte mit dir befreundet sein.", .English => "$name wants to be friends with you." } }
+/// On the day of the year on which they became friends.
+pub fn friends_for(l: model.Language, years: i64) -> str { match l { .German => if years == 1 { "Heute seid ihr seit 1 Jahr befreundet. 🎉" } else { "Heute seid ihr seit $years Jahren befreundet. 🎉" }, .English => if years == 1 { "You became friends 1 year ago today. 🎉" } else { "You became friends $years years ago today. 🎉" } } }
+/// `names` are roles and people. The owner of the server always comes in.
+pub fn only_for(l: model.Language, names: Vec<str>) -> str { if names.is_empty() { match l { .German => "Diesen Kanal sieht nur, wem der Server gehört.", .English => "Only the owner of the server sees this channel." } } else { match l { .German => "Diesen Kanal sehen nur: ${std.text.join(names, ", ")}", .English => "Only these see this channel: ${std.text.join(names, ", ")}" } } }
+pub fn only_used_by(l: model.Language, names: Vec<str>, speaks: bool) -> str {
+    if names.is_empty() { return match l { .German => if speaks { "Sprechen darf hier nur, wem der Server gehört." } else { "Schreiben darf hier nur, wem der Server gehört." }, .English => if speaks { "Only the owner of the server may speak here." } else { "Only the owner of the server may write here." } } }
+    let all = std.text.join(names, ", ")
+    match l { .German => if speaks { "Sprechen dürfen hier nur: $all" } else { "Schreiben dürfen hier nur: $all" }, .English => if speaks { "Only these may speak here: $all" } else { "Only these may write here: $all" } }
+}
+pub const UNFOLD: lang.Text = lang.Text { de: "Anzeigen", en: "Show" }
+pub const FOLDED_ANSWER: lang.Text = lang.Text { de: "Antwort auf eine blockierte Nachricht", en: "Reply to a blocked message" }
+pub fn folded(l: model.Language, n: u64) -> str { match l { .German => if n == 1 { "1 blockierte Nachricht" } else { "$n blockierte Nachrichten" }, .English => if n == 1 { "1 blocked message" } else { "$n blocked messages" } } }
 pub fn files(l: model.Language, n: u64) -> str { match l { .German => if n == 1 { "1 Datei" } else { "$n Dateien" }, .English => if n == 1 { "1 file" } else { "$n files" } } }
 pub fn reaction(l: model.Language, name: str, n: i64) -> str { match l { .German => if n == 1 { "$name, 1 Reaktion" } else { "$name, $n Reaktionen" }, .English => if n == 1 { "$name, 1 reaction" } else { "$name, $n reactions" } } }
 pub fn unsent(l: model.Language, n: u64) -> str { match l { .German => if n == 1 { "1 Nachricht nicht gesendet" } else { "$n Nachrichten nicht gesendet" }, .English => if n == 1 { "1 message not sent" } else { "$n messages not sent" } } }

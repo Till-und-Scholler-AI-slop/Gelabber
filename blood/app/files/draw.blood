@@ -55,7 +55,7 @@ pub fn draw(s: State, c: app.base.Core, m: model.Message, mut b: view.Build<Msg>
         }
     }
     for f in m.files { if !is_picture(f) { file(s, c, f, mut b) } }
-    for i in 0..m.cards.len() { card(s, c, m, i, mut b) }
+    if c.taste.cards { for i in 0..m.cards.len() { card(s, c, m, i, mut b) } }
 }
 
 /// One picture of a message. `more` is how many further ones the last tile stands for.
@@ -100,8 +100,7 @@ fn picture(s: State, c: app.base.Core, m: model.Message, n: u64, w: u32, h: u32,
 /// Whether a moving picture moves in the message.
 pub fn moves_now(s: State, c: app.base.Core, f: model.File) -> bool {
     if !f.moves || f.size > PLAYS_MOST { return false }
-    let usual = c.kept(app.base.STILL) != .Some("yes")
-    usual != s.turned.contains(key_of(f))
+    c.taste.plays != s.turned.contains(key_of(f))
 }
 
 fn cover(c: app.base.Core, key: u64, w: u32, h: u32, mut b: view.Build<Msg>) {
@@ -224,6 +223,6 @@ pub fn host_of(url: str) -> str {
 }
 
 /// Whether the text of a message is only the address of the picture that its card shows.
-pub fn only_picture(m: model.Message) -> bool {
-    m.cards.len() == 1 && m.cards[0].kind is .Picture && !m.cards[0].hidden && !m.cards[0].pictures.is_empty() && (m.text.trim() == m.cards[0].url || "${m.text.trim()}/" == m.cards[0].url)
+pub fn only_picture(c: app.base.Core, m: model.Message) -> bool {
+    c.taste.cards && m.cards.len() == 1 && m.cards[0].kind is .Picture && !m.cards[0].hidden && !m.cards[0].pictures.is_empty() && (m.text.trim() == m.cards[0].url || "${m.text.trim()}/" == m.cards[0].url)
 }

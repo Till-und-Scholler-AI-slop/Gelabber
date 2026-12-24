@@ -185,7 +185,7 @@ button[aria-busy=true]::before { content: ""; width: 16px; height: 16px; border-
 
 @media (pointer: coarse) {
   /* `#_` only lifts these rules over the looks. */
-  :is(button, label, textarea, input:not([type=file], [type=range]), #_) { min-height: 44px }
+  :is(button, a.menu-item, label, textarea, input:not([type=file], [type=range]), #_) { min-height: 44px }
   /* The box around a field without a line of its own. */
   :is(:has(> .field-bare), #_) { min-height: 46px }
   :is(.chip-x, .chip-choice, .reaction, .reaction-mine, .reaction-add, #_) { min-height: 32px }

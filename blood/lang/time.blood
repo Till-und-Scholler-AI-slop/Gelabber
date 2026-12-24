@@ -51,6 +51,12 @@ pub fn Moment.day_name(m: Moment, l: model.Language, today: Moment) -> str {
     }
 }
 
+/// A day that lies ahead.
+pub fn Moment.coming(m: Moment, l: model.Language, today: Moment) -> str {
+    if m.day_number == today.day_number + 1 { return match l { .German => "Morgen", .English => "Tomorrow" } }
+    m.day_name(l, today)
+}
+
 /// For a narrow column: the time of today, the name of a day of this week, or the date.
 pub fn Moment.brief(m: Moment, l: model.Language, today: Moment) -> str {
     let ago = today.day_number - m.day_number

@@ -179,6 +179,12 @@ pub enum Msg {
     Unpin(model.Id<model.Message>)
     Pins
     LoadPins
+    /// From the start of a conversation.
+    EditRoom
+    Invite
+    Person(model.People.Command)
+    /// Shows these messages of blocked people.
+    Unfold(Vec<model.Id<model.Message>>)
     /// From a message, so that one can go back to it.
     Jump { to: model.Id<model.Message>, from: Option<model.Id<model.Message>> }
     JumpTo { room: model.Id<model.Room>, message: model.Id<model.Message>, from: Option<model.Id<model.Message>> }

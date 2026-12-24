@@ -19,7 +19,7 @@ if (!again) {
     check("the other one hears a message with a picture", (await b.heard(e => e.Message?.New?.message.files?.length && e.Message.New)).message.id === sent.id)
     await a.ask({ Message: { 0: { Edit: { id: sent.id, text: "Look here" } } } })
     check("and its change", (await b.heard(e => e.Message?.Edited)).text === "Look here")
-    const first = (await b.heard(e => e.Message?.New)).message
+    const first = (await b.heard(e => e.Message?.New?.message.text === "nr 0" && e.Message.New)).message
     await a.ask({ Message: { 0: { Delete: { id: first.id } } } })
     check("and that one is gone", (await b.heard(e => e.Message?.Deleted)).id === first.id)
 }
@@ -29,7 +29,7 @@ const room = home.rooms.find(r => r.kind === "Text").id
 const twice = await b.ask({ Message: { 0: { Send: { key: "k5", room, text: "nr 5" } } } })
 const newest = (await b.ask({ Message: { 0: { Read: { room, part: "Newest" } } } })).Message.Page
 const older = (await b.ask({ Message: { 0: { Read: { room, part: { Before: { 0: newest.messages[0].id } } } } } })).Message.Page
-const all = [...older.messages, ...newest.messages]
+const all = [...older.messages, ...newest.messages].filter(m => !m.line)
 check("60 messages in two pages, each once", all.length === 60 && newest.messages.length === 50 && !older.older && all.at(-1).text === "Look here")
 check("the same key makes nothing new", all.find(m => m.text === "nr 5").id === twice.Message.Sent.message.id)
 process.exit(0)

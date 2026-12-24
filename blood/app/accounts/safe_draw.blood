@@ -219,6 +219,10 @@ fn deed(s: Safe, d: Deed, c: app.base.Core, mut b: view.Build<SafeMsg>) {
             stale(s, c, phone, mut b)
             return
         }
+        if !s.owned(c).is_empty() {
+            settle(s, c, phone, mut b)
+            return
+        }
         let on = b.on(.Submit, SafeMsg.Do)
         b.enter(view.Node { kind: .Form, look: "form", key: 1, label: p.title.clone(), on: [on] })
         body(s, d, c, mut b)
@@ -230,6 +234,59 @@ fn deed(s: Safe, d: Deed, c: app.base.Core, mut b: view.Build<SafeMsg>) {
         } else { kit.dialog_end(mut b, phone, c.t(lang.CANCEL), SafeMsg.Shut, yes, SafeMsg.Do) }
         b.leave()
     }
+}
+
+/// The servers that are in the way. Each goes to another member or ends, and leaves the list.
+fn settle(s: Safe, c: app.base.Core, phone: bool, mut b: view.Build<SafeMsg>) {
+    alert(mut b, c.t(lang.security.OWNER))
+    b.enter(view.Node { kind: .List, look: "safe-owned", label: c.t(lang.security.OWNED) })
+    for h in s.owned(c) {
+        let key = h.id.n.to_u64()
+        b.enter(view.Node { kind: .Item, look: "safe-own", key, label: h.name.clone() })
+        let heirs = heirs(c, h.id)
+        b.words(.Para, "safe-name", h.name)
+        b.words(.Para, "me-user", if heirs.is_empty() { c.t(lang.security.NO_HEIR) } else { lang.operator.members(c.language, c.members_of(h.id).len().to_i64()) })
+        if !(s.settling is .Some(x) && x.server == h.id) {
+            b.el(.Row, "safe-end") { mut b =>
+                kit.button(mut b, kit.Button { label: c.t(lang.community.TRANSFER), flags: if heirs.is_empty() { view.DISABLED } else { 0 }, why: if heirs.is_empty() { c.t(lang.security.NO_HEIR) } else { "" } }, SafeMsg.Settle { server: h.id, ends: false })
+                kit.button(mut b, kit.Button { label: c.t(lang.community.DELETE), tone: .Danger }, SafeMsg.Settle { server: h.id, ends: true })
+            }
+        }
+        if s.settling is .Some(x) && x.server == h.id { settling(x, h, heirs, c, phone, mut b) }
+        b.leave()
+    }
+    b.leave()
+    if s.settling.is_none() { b.el(.Row, if phone { "sheet-end" } else { "dialog-end" }) { mut b => kit.button(mut b, kit.Button { label: c.t(lang.CANCEL), wide: phone }, SafeMsg.Shut) } }
+}
+
+fn settling(x: Settling, h: model.Server, heirs: Vec<model.User>, c: app.base.Core, phone: bool, mut b: view.Build<SafeMsg>) {
+    let label = c.t(if x.ends { lang.community.DELETE } else { lang.community.TRANSFER })
+    let error: Option<str> = match x.wrong { .Some(r) => .Some(lang.refusal(c.language, r)), .None => .None }
+    let on = b.on(.Submit, SafeMsg.Settled)
+    b.enter(view.Node { kind: .Form, look: "form", key: 2, label: "$label: ${h.name}", on: [on] })
+    b.words(.Para, "", c.t(if x.ends { lang.community.DELETE_TEXT } else { lang.community.TRANSFER_TEXT }))
+    if x.ends {
+        kit.field(mut b, kit.Field { label: c.t(lang.community.TYPE_NAME), value: x.name.clone(), hint: lang.community.type_name(c.language, h.name), error, flags: view.AUTOFOCUS, key: 41 }, SafeMsg.ServerName { text: "" })
+    } else {
+        let of: Vec<kit.Choice> = []
+        let at: Option<u64> = .None
+        for i in 0..heirs.len() {
+            of.push(kit.Choice { label: "${heirs[i].name} (@${heirs[i].username})", icon: "person" })
+            if x.to == .Some(heirs[i].id) { at = .Some(i) }
+        }
+        kit.select(mut b, kit.Select { label: c.t(lang.community.TRANSFER_TO), of: move of, at, key: 42, error: error ?? "" }) { i => SafeMsg.Heir(heirs[i].id) }
+    }
+    let ready = if x.ends { x.name.trim() == h.name } else { x.to.is_some() }
+    kit.dialog_end(mut b, phone, c.t(lang.BACK), SafeMsg.NotSettled, kit.Button { label, tone: .Danger, flags: view.SENDS | (if ready { 0 } else { view.DISABLED }) | (if x.busy { view.BUSY } else { 0 }) }, SafeMsg.Settled)
+    b.leave()
+}
+
+/// Who may get the server: its other members by name, without bots.
+fn heirs(c: app.base.Core, server: model.Id<model.Server>) -> Vec<model.User> {
+    let out: Vec<model.User> = []
+    for id in c.members_of(server) { if id != c.me && c.people.lookup(id) is .Some(p) && !p.bot { out.push(p) } }
+    out.sort_by { x, y => std.text.lower(x.name).cmp(std.text.lower(y.name)) }
+    out
 }
 
 /// Without a password the sign-in has to be fresh: the providers of this account renew it.
@@ -301,9 +358,9 @@ fn at_field(s: Safe, c: app.base.Core, field: model.Field) -> Option<str> {
 /// What is wrong with no single field of this dialog.
 fn problem(s: Safe, d: Deed, c: app.base.Core, mut b: view.Build<SafeMsg>) {
     let .Some(r) = s.wrong else { return }
-    if r is .Account(.Owner(servers)) {
-        alert(mut b, c.t(lang.security.OWNER))
-        for x in c.servers { if servers.contains(x.id) { kit.button(mut b, kit.Button { label: x.name.clone(), icon: "server", wide: true, key: x.id.n.to_u64() }, SafeMsg.Server(x.id)) } }
+    if r is .Account(.Owner(_)) {
+        // Every one of them has gone to somebody else by now.
+        b.words(.Para, "", c.t(lang.security.OWNS_NONE))
         return
     }
     if r is .Bad { field: .Choice, .. } {

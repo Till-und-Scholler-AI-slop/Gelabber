@@ -41,6 +41,9 @@ pub fn scenes() -> Vec<str> {
         "security-second"
         "security-codes"
         "security-delete"
+        "security-owned"
+        "security-hand-over"
+        "security-end-server"
         "security-device"
         "security-archive"
         "sign-out"
@@ -73,6 +76,9 @@ pub fn scenes() -> Vec<str> {
         "chat-settings"
         "chat-settings-end"
         "pins"
+        "folded"
+        "room-start"
+        "link-menu"
         "emoji"
         "leave"
         "reactors"
@@ -120,6 +126,15 @@ pub fn scenes() -> Vec<str> {
         "invite-page"
         "invite-gone"
         "overview"
+        "rail"
+        "rail-menu"
+        "new-folder"
+        "rooms-faces"
+        "plans"
+        "new-plan"
+        "template"
+        "own-template"
+        "new-from-template"
         "blocked-server"
         "blocked-server-own"
         "overview-new"
@@ -283,6 +298,7 @@ pub fn scenes() -> Vec<str> {
         "call-pictures"
         "call-live"
         "call-offer"
+        "call-live-pane"
         "audio-system"
         "call-watch"
         "call-camera"
@@ -351,7 +367,7 @@ priv fn address(name: str, entry: i64) -> str {
         "office-account" | "office-disable" | "office-delete" => "/operator/accounts-$entry"
         "office-server" => "/operator/servers-$entry"
         "office-report" => "/operator/reports-$entry"
-        "security" | "security-second" | "security-codes" | "security-delete" | "security-device" | "security-archive" => "/settings/security"
+        "security" | "security-second" | "security-codes" | "security-delete" | "security-owned" | "security-hand-over" | "security-end-server" | "security-device" | "security-archive" => "/settings/security"
         "register-full" => "/register"
         "forgot" => "/forgot-password"
         "reset" => "/reset-password#abc"
@@ -370,6 +386,18 @@ priv fn address(name: str, entry: i64) -> str {
         "invite-gone" => "/invite/aaaaaaaaaaaa"
         _ => "/"
     }
+}
+
+/// The dialog that ends the account, while its person still owns servers.
+fn owned(more: Vec<Step>) -> Vec<Step> {
+    let out: Vec<Step> = [
+        .Press { name: "Konto löschen" }
+        .Type { into: "Aktuelles Passwort", text: "correct horse" }
+        .Type { into: "Code", text: "123456" }
+        .Press { name: "Konto löschen" }
+    ]
+    for x in more { out.push(x.clone()) }
+    out
 }
 
 /// The client in front of the scene, and the steps that lead into it. An unknown name gives `talk`.
@@ -408,7 +436,7 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
     }
     if name == "blocked" || name == "old-link" { s.fake.door_no = .Some(if name == "blocked" { model.Refusal.Disabled { reason: "Werbung in mehreren Kanälen.", until_ms: .Some(NOW + 3 * DAY) } } else { model.Refusal.Account(.Old) }) }
     // What only the desktop program shows.
-    if name == "audio-system" || name == "call-live" || name == "call-offer" {
+    if name == "audio-system" || name == "call-live" || name == "call-live-pane" || name == "call-offer" {
         s.fake.plugged = app.base.CallDevices {
             list: [app.base.CallDevice { kind: .Microphone, key: "", name: "Eingebautes Mikrofon", preferred: true, bare: true }]
             can: app.base.CallCan { bare: true, all_echo: true, lower: .Some(true), hears: true }
@@ -444,6 +472,15 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
         s.fake.members[0].holds = [model.Hold { user: s.till, timeout_until_ms: NOW + 3_600_000 }]
     }
     if name == "airing" { s.fake.sit(s.mira, s.lounge, model.Call.State { live: true }) }
+    if name == "folded" {
+        s.fake.social.blocks.push(model.Blocked { user: s.mira, since_ms: NOW })
+        let first = s.fake.messages[0].id
+        let _ = s.fake.answer(s.till, first, "Wer fährt?")
+    }
+    if name == "room-start" {
+        for r in mut s.fake.rooms { if r.id == s.plans { r.topic = "Wohin am Samstag, und wer bringt was mit?"; r.seen_by = .Some(model.Admits { people: [s.mira, s.till] }) } }
+        let _ = s.fake.write(s.till, s.plans, "Ich schaue mir die Karte an.")
+    }
     if name == "talk-more" || name == "pins" || name == "reactors" { s.liven() }
     if name.starts_with("call") && name != "call-empty" && name != "call-test" && name != "call-numbers-none" {
         let shows = name == "call-pictures" || name == "call-live" || name == "call-watch"
@@ -479,6 +516,9 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
     if name == "requests" || name == "decided" { s.queue() }
     if name == "invites" { for n in [1i64, 24, 168] { let _ = s.fake.add_invite(s.sofa, if n == 24 { s.mira } else { s.rafi }, model.Invite.Terms { hours: .Some(n), uses: if n == 1 { .Some(5) } else { .None } }) } }
     if name == "overview" { s.miss() }
+    if name.starts_with("rail") || name == "new-folder" { s.sort() }
+    if name.starts_with("plans") || name == "new-plan" || name == "rooms-faces" { s.plan() }
+    if name.contains("template") { s.share_layout() }
     if name == "invite-page" {
         s.queue()
         let id = s.fake.add_person("Kim", "kim")
@@ -564,6 +604,9 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
         "security-second" => [.Press { name: "Neue Codes" }]
         "security-codes" => [.Press { name: "Neue Codes" }, .Type { into: "Code", text: "123456" }, .Press { name: "Neue Codes" }]
         "security-delete" => [.Press { name: "Konto löschen" }]
+        "security-owned" => owned([])
+        "security-hand-over" => owned([.Press { name: "Server übergeben" }])
+        "security-end-server" => owned([.Press { name: "Server löschen" }])
         "security-device" => [.Press { name: "Neues Gerät anmelden" }]
         "security-archive" => [.Press { name: "Neuer Export" }]
         "write" => [.Type { into: "Nachricht an #allgemein", text: "Ich bringe den Grill mit.\nWer hat noch Kohle?" }]
@@ -578,6 +621,8 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
         "time" => [.Type { into: "Nachricht an #allgemein", text: "Los geht es @zei" }, .Press { name: "Zeit einfügen" }]
         "answer" => [.Menu { on: "Ich bin dabei" }, .Press { name: "Antworten" }]
         "forward" => [.Menu { on: "Ich bin dabei" }, .Press { name: "Weiterleiten" }, .Press { name: "#pläne · Sofa" }]
+        "room-start" => if b.width < 720 { [.Press { name: "Zurück" }, .Press { name: "pläne" }] } else { [.Press { name: "pläne" }] }
+        "link-menu" => [.Context { on: "https://bahn.example/see" }]
         "pins" => [.Press { name: "Angeheftete Nachrichten" }]
         "emoji" => [.Menu { on: "Passt mir auch" }, .Press { name: "Reagieren" }]
         "reactors" => [.Menu { on: "Ich habe Platz" }, .Press { name: "Reaktionen ansehen" }]
@@ -616,6 +661,11 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
         "ask" => [.Press { name: "Beitritt anfragen" }, .Press { name: "Anfrage senden" }]
         "my-requests" => [.Press { name: "Beitritt anfragen" }, .Type { into: "Was machst du am liebsten?", text: "Linolschnitt." }, .Press { name: "Anfrage senden" }, .Press { name: "Meine Anfragen, 1" }]
         "overview" => [.Press { name: "Übersicht" }]
+        "rail-menu" => [.Context { on: "Werkstatt" }, .Press { name: "Zu Ordner hinzufügen" }]
+        "new-folder" => [.Context { on: "Werkstatt" }, .Press { name: "Zu Ordner hinzufügen" }, .Press { name: "Neuer Ordner …" }, .Press { name: "Sofa" }]
+        "rooms-faces" => [.Press { name: "Servermenü" }, .Press { name: "Teilnehmer nur als Avatare" }]
+        "new-plan" => [.Press { name: "Event planen" }, .Type { into: "Titel", text: "Spieleabend" }, .Type { into: "Beginnt um", text: "10:00" }, .Press { name: "Planen" }]
+        "new-from-template" => [.Press { name: "Server hinzufügen" }, .Type { into: "Name des Servers", text: "Turnverein" }, .Type { into: "Vorlage (optional)", text: "hallo" }, .Press { name: "Erstellen" }]
         "overview-new" => [.Press { name: "Server hinzufügen" }, .Type { into: "Name des Servers", text: "Spieleabend" }, .Press { name: "Erstellen" }, .Press { name: "Schließen" }]
         "talk-old" => [.Up]
         "parts-menu" => [.Press { name: "Mehr" }]
@@ -636,6 +686,7 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
         "feedback-thread" => [.Press { name: "Verlauf ansehen" }]
         "members" => if b.width < 1120 { [.Press { name: "Mitglieder anzeigen" }] } else { [] }
         "call-chat-empty" => [.Press { name: "Chat öffnen" }]
+        "call-live-pane" => if b.width < 720 { [] } else { [.Press { name: "Live einstellen" }] }
         "call-person" => [.Press { name: "Mira Lang: Lautstärke und mehr" }]
         "call-line" => [.Press { name: "Verbindung: gut · 31 ms · 0,4 % Verlust" }]
         "call-pane" => if b.width < 720 { [] } else { [.Press { name: "Mikrofon einstellen" }] }
@@ -721,6 +772,14 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
         "my-requests"
         "invite-page"
         "invite-gone"
+        "rail"
+        "rail-menu"
+        "new-folder"
+        "rooms-faces"
+        "plans"
+        "new-plan"
+        "own-template"
+        "new-from-template"
         "overview"
         "overview-new"
     ]
@@ -745,6 +804,9 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
         "roles-pick" => "/"
         "board" | "board-note" | "board-empty" | "board-full" | "board-held" | "board-clear" => "$home/whiteboard"
         "invite-page" => "/invite/$code"
+        "plans" | "new-plan" => "$home/overview"
+        "template" => "/template/temp23456789"
+        "own-template" => "$home/settings/template"
         _ => if name.starts_with("roles") { "$home/settings/roles" } else { address(name, entry) }
     }
     let p = Play.start(std.mem.replace(mut s.fake, app.fake.Fake.new(NOW)), app.base.Begin { browser: b.browser || name == "app-offer", path, ..b.clone() })
@@ -789,7 +851,7 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
             for x in ["Problem", "Diagnose des letzten Anrufs", "Diagnose ansehen"] { p.press(x) }
         }
     }
-    if name == "call-pictures" || name == "call-live" || name == "call-watch" || name == "call-camera" || name == "call-offer" {
+    if name == "call-pictures" || name == "call-live" || name == "call-watch" || name == "call-camera" || name == "call-offer" || name == "call-live-pane" {
         p.press("Beitreten")
         p.app.s.core.set_look(model.Picture.Settings { numbers: name == "call-watch", ..p.app.s.core.calls.pictures.look })
         let seat = p.fake.person_seat(s.mira)
@@ -802,6 +864,8 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
             p.settle()
         }
         let _ = p.fake.write_to(s.till, s.photos, "Die Bilder vom Meer sind da.", mentions(s.rafi))
+        p.settle()
+        p.fake.write_officially("Heute Nacht spielen wir ein **Update** ein.")
         p.settle()
     }
     if name == "cards-asks" {

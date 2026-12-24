@@ -1,0 +1,51 @@
+namespace srv.servers
+
+priv fn look_behind(mut s: srv.live.Stage, who: srv.live.Actor, code: str) -> model.Template.Card needs { sql.Db, std.sys.Clock, std.sys.Random } fails { model.Refusal } {
+    let .Yes(.Template(.Card(card))) = ask(mut s, who, .Template(.Look { code: code.clone() }))? else { fail .Broken }
+    card
+}
+
+priv fn own_link(mut s: srv.live.Stage, who: srv.live.Actor, cmd: model.Template.Command) -> Option<model.Template> needs { sql.Db, std.sys.Clock, std.sys.Random } fails { model.Refusal } {
+    let .Yes(.Template(.Own(t))) = ask(mut s, who, .Template(cmd.clone()))? else { fail .Broken }
+    t
+}
+
+test "SRV-139 SRV-140 SRV-141 SRV-142 a template link holds roles, channels and their lists, follows only a sync, and makes a server that stays" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = open()?
+        let till = s.till.clone()
+        let rafi = s.rafi.clone()
+        let eva = s.eva.clone()
+        let server = s.server
+        let team = s.role("Team", [.ManageMessages], [rafi.clone()])?
+        s.limit(s.text, [team], [rafi.user])?
+        let _ = ask(mut s, till, .Server(.AddRoom { key: "c", server, kind: .Category, name: "Projekte", parent: .None }))?
+        assert (try own_link(mut s, rafi, .Keep { server })) is .Err(.Denied(_))
+        assert own_link(mut s, till, .Get { server })? is .None
+        let .Some(t) = own_link(mut s, till, .Keep { server })? else { assert false }
+        let card = look_behind(mut s, eva, t.code)?
+        assert card.name == "Home" && [r.name.clone() for r in card.layout.roles] == ["Team"] && [r.name.clone() for r in card.layout.rooms] == ["general", "Living room", "Projekte"]
+        // The single person on the list does not come along.
+        assert card.layout.rooms[0].seen_by == .Some([0]) && card.layout.rooms[1].seen_by is .None
+        let _ = ask(mut s, till, .Server(.AddRoom { key: "d", server, kind: .Text, name: "neu", parent: .None }))?
+        assert look_behind(mut s, eva, t.code)?.layout.rooms.len() == 3
+        assert own_link(mut s, till, .Keep { server })? is .Some(again) && again.code == t.code
+        assert look_behind(mut s, eva, t.code)?.layout.rooms.len() == 4
+        let layout = look_behind(mut s, eva, t.code)?.layout
+        let .Yes(.Server(.Created(made))) = ask(mut s, eva, .Server(.Create { key: "e", name: "Evas", layout: .Some(layout) }))? else { assert false }
+        assert s.world.servers.get_view(made) is .Some(c) && c.server.owner == eva.user && c.board.roles.len() == 1 && c.board.roles[0].flags.has(.ManageMessages)
+        for r in s.world.rooms_of(made) { if r.name == "general" { assert r.seen_by is .Some(a) && a.people.is_empty() && a.roles.len() == 1 && a.roles[0] != team } }
+        let _ = ask(mut s, till, .Template(.Drop { server }))?
+        assert (try look_behind(mut s, eva, t.code)) == .Err(.Missing) && s.world.servers.contains(made)
+        assert own_link(mut s, till, .Get { server })? is .None
+    }
+}
+
+test "SRV-142 looking at templates is limited to 30 a minute, so nobody finds one by trying" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = open()?
+        let eva = s.eva.clone()
+        for _ in 0..30 { assert (try look_behind(mut s, eva, "abcdefghjkmn")) == .Err(.Missing) }
+        assert (try look_behind(mut s, eva, "abcdefghjkmn")) is .Err(.TooOften { .. })
+    }
+}

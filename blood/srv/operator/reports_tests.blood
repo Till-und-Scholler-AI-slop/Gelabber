@@ -19,7 +19,7 @@ priv fn shown(mut s: srv.live.Stage, cmd: model.Operator.Command) -> (Vec<model.
     (rows, all)
 }
 
-test "OPS-035 OPS-036 reports come from old to new with what was seen, close once, and the closed ones are listed from new to old" {
+test "OPS-004 OPS-035 OPS-036 reports come from old to new with what was seen, close once, and the closed ones are listed from new to old" {
     provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
         let s = office()?
         let rafi = s.rafi.clone()

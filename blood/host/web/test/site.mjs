@@ -106,7 +106,7 @@ export async function scene(page, name, coarse = false) {
     if (kind === 'Type') await control(page, s.into).fill(s.text)
     if (kind === 'Pick') await page.getByLabel(s.with, { exact: true }).setInputFiles({ name: s.name, mimeType: s.name.endsWith('.png') ? 'image/png' : 'text/plain', buffer: Buffer.alloc(48_200) })
     if (step === 'Up') await page.getByRole('feed').first().evaluate(el => { el.scrollTop -= 2000 })
-    if (kind === 'Context') await page.getByRole('button', { name: s.on, exact: true }).first().click({ button: 'right' })
+    if (kind === 'Context') await page.getByRole('button', { name: s.on, exact: true }).or(page.getByRole('link', { name: s.on, exact: true })).first().click({ button: 'right' })
     if (kind === 'Menu') await page.locator('article', { hasText: s.on }).last().click({ button: 'right', position: { x: 200, y: 12 } })
   }
 }
@@ -129,6 +129,6 @@ export const focused = page => page.evaluate(() => { const e = document.activeEl
 
 /** The topmost control with this name. The tools of a message count only while the pointer is over it. */
 export const control = (page, name) => page.locator('button:not(article:not(:hover, :focus-within) .message-tools > *),a,input,textarea').and(page.getByRole('button', { name, exact: true })
-  .or(page.getByRole('menuitem', { name, exact: true })).or(page.getByRole('menuitemradio', { name, exact: true })).or(page.getByRole('textbox', { name, exact: true })).or(page.getByRole('link', { name, exact: true }))
+  .or(page.getByRole('menuitem', { name, exact: true })).or(page.getByRole('menuitemcheckbox', { name, exact: true })).or(page.getByRole('menuitemradio', { name, exact: true })).or(page.getByRole('menuitemradio', { name, exact: true })).or(page.getByRole('textbox', { name, exact: true })).or(page.getByRole('link', { name, exact: true }))
   .or(page.getByRole('tab', { name, exact: true })).or(page.getByRole('switch', { name, exact: true })).or(page.getByRole('checkbox', { name, exact: true })).or(page.getByRole('radio', { name, exact: true }))
   .or(page.getByLabel(name, { exact: true }))).filter({ visible: true }).last()

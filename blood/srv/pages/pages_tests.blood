@@ -186,12 +186,16 @@ test "OPS-188 search engines find the pages in both languages, and neither the f
     }
 }
 
-test "OPS-185 the form for visitors needs somebody who reads it and mail to confirm it" {
+test "OPS-053 OPS-185 the form for visitors asks for a kind, up to 4000 characters and an address, and needs somebody who reads it and mail to confirm it" {
     provide { std.sys.Clock.Test, srv.live.Dice, std.sys.MemFs, sql.sqlite.Memory, store.Single } {
         let w = world_with(.None)?
         w.set(.PublicPages, "yes")?
         assert sent_to(w, "/de/feedback") == "/" && !body(w, "/de/").contains("/de/feedback")
         w.settings.mail = .Some(.Folder { path: "/mail" })
+        for path in ["/de/feedback", "/en/feedback"] {
+            let form = body(w, path)
+            for part in ["method=\"post\" action=\"/api/public/feedback\"", "value=\"idea\" checked", "value=\"problem\"", "value=\"praise\"", "name=\"text\" required maxlength=\"4000\"", "name=\"email\" type=\"email\" required"] { assert form.contains(part) }
+        }
         for (path, words) in [("/de/feedback/gesendet", lang.public.FEEDBACK_SENT_TITLE.de), ("/en/feedback/thanks", lang.public.FEEDBACK_THANKS_TITLE.en), ("/de/feedback/abgelaufen", lang.public.FEEDBACK_EXPIRED_TITLE.de), ("/de/feedback/fehler", lang.public.FEEDBACK_ERROR_TITLE.de)] {
             assert see(w, path) is .Some(p) && p.status == 200 && p.hidden && p.body.contains(plain(words))
         }

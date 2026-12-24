@@ -404,7 +404,13 @@ pub fn Device.calm(mut d: Device, now: i64) needs { Air } {
         if next.is_none() && d.app.screen.root.count(.Dialog) > 0 { next = all.find({ c => c.event is .Press }) }
         let .Some(c) = next else {
             let id = searched(d.app.screen.root)
-            if id == 0 { return }
+            if id == 0 {
+                // An emptied field may have been one of a page with settings.
+                d.app.s.core.news.push(.Discard)
+                d.app.input(now, .Timer { tag: "sim" })
+                d.carry_out(now)
+                return
+            }
             let _ = d.act(now, id, .Input, "")
             continue
         }

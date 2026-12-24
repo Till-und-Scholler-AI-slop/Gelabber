@@ -1,0 +1,25 @@
+/// The order of a person's servers and their folders. Only they ever read it, so it is one text.
+namespace srv.servers
+
+pub fn rail_tables() -> store.Tables {
+    store.Tables {
+        subject: "rails"
+        steps: ["CREATE TABLE rails(user INTEGER PRIMARY KEY REFERENCES people(id) ON DELETE CASCADE, rail TEXT NOT NULL);"]
+    }
+}
+
+/// The servers of this person, those they never put anywhere last.
+fn rail_of(w: srv.live.World, user: model.Id<model.User>) -> model.Rail needs { sql.Db } fails { sql.Error } {
+    let kept = model.Rail {}
+    if sql"SELECT rail FROM rails WHERE user = $user".scalar_opt<str>()? is .Some(text) { kept = (try std.json.decode<model.Rail>(text)).ok() ?? model.Rail {} }
+    kept.fitted(ids_of(w, user))
+}
+
+priv fn ids_of(w: srv.live.World, user: model.Id<model.User>) -> Vec<model.Id<model.Server>> { [s.id for s in w.servers_of(user)] }
+
+priv fn arrange(mut w: srv.live.World, who: srv.live.Actor, rail: model.Rail) needs { sql.Db } fails { sql.Error, model.Refusal } {
+    let next = rail.checked()?.fitted(ids_of(w, who.user))
+    let text = std.json.encode(next)
+    let _ = sql"INSERT INTO rails(user, rail) VALUES(${who.user}, $text) ON CONFLICT(user) DO UPDATE SET rail = excluded.rail".exec()?
+    w.tell(.User(who.user), .Server(.Arranged(next)))
+}

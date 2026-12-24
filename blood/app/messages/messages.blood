@@ -117,6 +117,10 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
         .Unpin(id) => c.ask(.Message(.Unpin { id }))
         .Pins => c.flip_side(.Pins)
         .LoadPins => load_pins(mut s, mut c)
+        .Unfold(all) => c.unfold(all)
+        .EditRoom => { if c.room is .Some(id) && c.server is .Some(server) { c.go(.Settings { of: .Room { server, room: id }, section: "" }) } }
+        .Invite => { if c.server is .Some(server) { c.news.push(.Invite(server)) } }
+        .Person(ask) => c.ask(.People(move ask))
         .Jump { to, from } => { if c.room is .Some(r) { jump(mut s, r, to, .Some(Place { room: r, message: from }), mut c) } }
         .JumpTo { room, message: to, from } => jump(mut s, room, to, match c.room { .Some(r) => .Some(Place { room: r, message: from }), .None => .None }, mut c)
         .Back => go_back(mut s, mut c)
@@ -345,6 +349,7 @@ pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
             keep(s, mut c)
         }
         .Opened(room) => {
+            c.unfolded.clear()
             s.failed = .None
             s.stuck = .None
             s.pins = .None
@@ -466,7 +471,14 @@ fn Editing.flip(mut e: Editing, file: model.Id<model.File>) {
 }
 
 fn Forwarding.pick(mut f: Forwarding, room: model.Id<model.Room>) {
-    if f.to.contains(room) { f.to.retain { r => r != room } } else if f.to.len() < model.FORWARD_MOST { f.to.push(room) }
+    let .Some(at) = f.to.find_index({ r => r == room }) else {
+        if f.to.len() < model.FORWARD_MOST { f.to.push(room) }
+        return
+    }
+    let _ = try f.to.remove(at)
+    // What was already tried for this place goes with it, or the next one would take over its keys.
+    if at < f.state.len() { let _ = try f.state.remove(at) }
+    if at < f.keys.len() { let _ = try f.keys.remove(at) }
 }
 
 fn change_pins(mut s: State, change: (mut Vec<model.Message>) -> ()) {
