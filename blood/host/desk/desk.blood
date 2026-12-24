@@ -64,6 +64,8 @@ pub enum Msg {
     /// is down it moves the view.
     Pen { id: u32, did: PenDid, x: f32, y: f32 }
     PenSpace { on: bool }
+    /// The pointer moved over a picture whose controls rest, at this time of the window.
+    Stir { at: u64 }
     Short { key: app.base.Key }
     /// The Tab key. The toolkit would only know what is in sight.
     Next { by: i64 }
@@ -148,6 +150,10 @@ pub struct Desk {
     /// What is being dragged.
     pub held: Option<Held> = .None
     board: Board = Board {}
+    /// A node with controls that rest is there, they do so now, and when the pointer moved last.
+    covered: bool = false
+    rests: bool = false
+    stirred: u64 = 0
     /// Where the pointer went down on something that can be dragged.
     grab: Option<(f32, f32)> = .None
     /// The row that was just looked up.
@@ -164,6 +170,9 @@ pub struct Desk {
 
 const TIP: str = "desk.tip"
 const SEEN: str = "desk.seen"
+const REST: str = "desk.rest"
+/// Controls over a picture go when nobody did anything for so long.
+const REST_MS: i64 = 3000
 
 /// Whether a timer belongs to the window and not to the client.
 pub fn own_timer(tag: str) -> bool { tag.starts_with("desk.") }
@@ -249,6 +258,11 @@ pub fn Desk.after(mut d: Desk, mut a: app.shell.App, now: i64) needs { TextHost 
     if !(a.screen.root.at(d.flow.editor.id) is .Some(n) && n.kind is .Field | .Area) { d.flow.editor = Editor {} }
     if a.screen.root.at(d.tip).is_none() { d.tip = 0 }
     d.begin_edit(a.screen.root, d.want)
+    let covered = d.has_rests(a.screen.root)
+    if covered != d.covered {
+        d.covered = covered
+        d.stir()
+    }
     d.settle(mut a)
     if d.want != 0 {
         d.reach(a, d.want, false)
@@ -256,6 +270,19 @@ pub fn Desk.after(mut d: Desk, mut a: app.shell.App, now: i64) needs { TextHost 
     }
     if d.size_board(mut a, now) { d.settle(mut a) }
     d.more(mut a, now)
+}
+
+/// Something happened: controls over a picture show, and wait again.
+fn Desk.stir(mut d: Desk) {
+    d.rests = false
+    if d.covered { d.asks.push(.After { tag: REST.clone(), ms: REST_MS }) }
+}
+
+fn Desk.has_rests(d: Desk, n: view.Node) -> bool {
+    // They stand over a picture, which is no list of messages and no pane beside it.
+    if n.kind is .Feed | .Nav { return false }
+    for k in n.kids { if d.flow.style(k).rests || d.has_rests(k) { return true } }
+    false
 }
 
 fn Desk.begin_edit(mut d: Desk, root: view.Node, id: u32) {
@@ -378,6 +405,7 @@ fn Desk.leave(mut d: Desk, mut a: app.shell.App, now: i64) {
 
 /// Does what `m` says. The effects of the client wait in `a` afterwards.
 pub fn Desk.on(mut d: Desk, mut a: app.shell.App, now: i64, move m: Msg) needs { TextHost } {
+    if d.covered && !(m is .Timer { .. } | .Bell | .Unrest { .. } | .Blur { .. }) { d.stir() }
     match m {
         .Sized { w, h } => {
             if w <= 0.0 || h <= 0.0 { return }
@@ -502,7 +530,7 @@ pub fn Desk.on(mut d: Desk, mut a: app.shell.App, now: i64, move m: Msg) needs {
             d.sliding = 0
             d.slid(mut a, now, id)
         }
-        .Drag { id, x, y } => d.drag(a, id, x, y)
+        .Drag { id, x, y } => d.drag(mut a, now, id, x, y)
         .Drop { id } => d.drop(mut a, now, id)
         .Grab { x, y } => d.grab = .Some((x, y))
         .Undrag => {
@@ -512,6 +540,10 @@ pub fn Desk.on(mut d: Desk, mut a: app.shell.App, now: i64, move m: Msg) needs {
         .Pen { id, did, x, y } => d.pen(mut a, now, id, did, x, y)
         .PenSpace { on } => {
             d.board.space = on
+            return
+        }
+        .Stir { at } => {
+            d.stirred = at
             return
         }
         .Short { key } => { let _ = a.key(now, key) }
@@ -525,7 +557,7 @@ pub fn Desk.on(mut d: Desk, mut a: app.shell.App, now: i64, move m: Msg) needs {
         .Back => d.leave(mut a, now)
         .Files { id, json } => d.does(mut a, now, id, .Files, json)
         .Timer { tag } => {
-            if tag == TIP { d.tip = d.rest } else if tag == SEEN { d.seen = 0 } else { return }
+            if tag == TIP { d.tip = d.rest } else if tag == SEEN { d.seen = 0 } else if tag == REST { d.rests = d.covered } else { return }
         }
         .Bell | .Closing => return
     }
