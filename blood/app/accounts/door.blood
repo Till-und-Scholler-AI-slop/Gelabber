@@ -40,8 +40,6 @@ pub struct Door {
     code: str = ""
     /// What this server offers. None until it answered.
     sight: Option<model.Door.Sight> = .None
-    /// It did not say so, and the card stands without knowing.
-    unsaid: bool = false
     /// The app that waits for this page to sign it in.
     guest: Option<model.Account.Device> = .None
     busy: bool = false
@@ -366,18 +364,12 @@ pub fn Door.hear(mut s: Door, tag: str, status: i64, body: str, mut c: app.base.
         // Whoever closes the browser's window for passkeys knows that they did.
         if tag == ENTER || tag == AGAIN || tag == SWITCH { s.offline = true }
         if tag == WAIT { c.fx.push(.After { tag: WAIT.clone(), ms: WAIT_MS }) }
-        if tag == LOOK {
-            s.unsaid = true
-            c.fx.push(.After { tag: LOOK.clone(), ms: 5000 })
-        }
+        if tag == LOOK { c.fx.push(.After { tag: LOOK.clone(), ms: 5000 }) }
         return true
     }
     if status / 100 == 2 {
         let got = try std.json.decode<model.Door.Reply>(body)
-        if got is .Ok(r) { s.take(tag, r, mut c) } else {
-            s.wrong = .Some(.Broken)
-            if tag == LOOK { s.unsaid = true }
-        }
+        if got is .Ok(r) { s.take(tag, r, mut c) } else { s.wrong = .Some(.Broken) }
     } else { s.refused(tag, (try std.json.decode<model.Refusal>(body)).ok() ?? model.Refusal.Broken, mut c) }
     true
 }
@@ -449,10 +441,7 @@ fn Door.cool(mut s: Door, mut c: app.base.Core, ms: i64) {
 }
 
 fn Door.refused(mut s: Door, tag: str, no: model.Refusal, mut c: app.base.Core) {
-    if tag == LOOK {
-        s.unsaid = true
-        return
-    }
+    if tag == LOOK { return }
     // The page of the app cannot name it, but a sign-in there will say the same.
     if tag == GUEST && !(no is .Account(.Old)) { return }
     if tag == WAIT {
