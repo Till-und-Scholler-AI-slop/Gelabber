@@ -1,0 +1,6 @@
+namespace srv.whiteboard
+
+/// What the person drew and nobody erased.
+pub fn share(user: model.Id<model.User>) -> Vec<srv.live.Share> {
+    [.Rows { path: "drawings.json", of: sql"SELECT id, NULL AS room, json_object('server', server, 'drawing', json(shape)) AS text FROM drawings WHERE by = $user AND erased_ms IS NULL", by: sql"id" }]
+}

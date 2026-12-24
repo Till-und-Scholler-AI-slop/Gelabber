@@ -20,6 +20,7 @@ priv enum Waiting {
     Mail(srv.live.Posted)
     /// The address of a page that messages link to.
     Page(str)
+    Archive(Making)
     Push(srv.live.Pushed)
 }
 
@@ -31,6 +32,8 @@ pub struct App {
     priv waiting: Map<u64, Waiting>
     priv tickets: u64
     priv answers: Vec<(u64, srv.live.Response)>
+    /// One archive is being made.
+    priv archiving: bool = false
     /// What the media thread told and nobody has worked on yet.
     priv call_news: Vec<model.Call.News>
 }
@@ -211,7 +214,7 @@ pub fn refused(no: model.Refusal) -> srv.live.Response {
 priv fn busy() -> model.Refusal { .TooOften { wait_ms: 1000 } }
 
 /// False when too much is waiting already.
-priv fn App.submit(mut a: App, job: jobs.Job, move who: Waiting) -> bool needs { jobs.Jobs } {
+fn App.submit(mut a: App, job: jobs.Job, move who: Waiting) -> bool needs { jobs.Jobs } {
     if a.waiting.len() >= JOBS_MOST { return false }
     a.tickets += 1
     a.waiting.insert(a.tickets, move who)
@@ -231,6 +234,7 @@ pub fn App.work_off(mut a: App) needs { sql.Db, jobs.Jobs, std.sys.Clock, std.sy
             .Mail(p) => a.mail_went(p, done)
             // If the database does not take it, the page is asked once more.
             .Page(page) => { let _: Option<()> = try a.world.act<()>(.None) { mut w => srv.links.arrived(mut w, page, done)? } }
+            .Archive(m) => a.archive_went(move m, done)
             .Push(p) => {
                 let status = if done is .Pushed(n) { n } else { 0 }
                 let _: Option<()> = try a.world.act<()>(.None) { mut w => srv.push.went(mut w, p, status)? }
@@ -240,6 +244,7 @@ pub fn App.work_off(mut a: App) needs { sql.Db, jobs.Jobs, std.sys.Clock, std.sy
     a.send_mails()
     a.ask_pages()
     a.send_pushes()
+    a.begin_archive()
 }
 
 /// Gives the pages that messages link to to the threads.

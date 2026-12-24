@@ -119,6 +119,7 @@ impl view.Typed for Msg {
 pub fn update(mut s: State, move m: Msg) {
     s.core.guard = !(draft(s) is .None)
     s.core.stakes = stakes(s)
+    s.core.written_here = app.messages.written_here(s.messages, s.core)
     match move m {
         .Accounts(x) => app.accounts.update(mut s.accounts, move x, mut s.core)
         .Servers(.Call(x)) => app.calls.update(mut s.calls, x.clone(), mut s.core)
@@ -291,10 +292,10 @@ fn draft(s: State) -> app.base.Draft {
     .None
 }
 
-/// What is lost when the person signs out now, in whole sentences.
 fn stakes(s: State) -> Vec<str> {
     let out: Vec<str> = []
-    for x in app.messages.stakes(s.messages, s.core) { out.push(x.clone()) }
+    if s.core.calls.here.is_some() { out.push(s.core.t(lang.accounts.LOSE_CALL)) }
+    if app.messages.is_editing(s.messages) { out.push(s.core.t(lang.messages.LOSE_EDIT)) }
     out
 }
 

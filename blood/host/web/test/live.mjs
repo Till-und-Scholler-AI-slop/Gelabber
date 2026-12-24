@@ -1,26 +1,10 @@
 // usage: node live.mjs SERVER : two people, each in a Chromium of their own, at the real server program, which runs on
 // a free port with an empty folder. Leaves nothing behind; OUT=folder keeps pictures.
 import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
-import { mkdtempSync, rmSync } from 'node:fs'
-import { createServer } from 'node:net'
-import { tmpdir } from 'node:os'
 import { launch, control } from './site.mjs'
+import { serve } from './program.mjs'
 
-const [program] = process.argv.slice(2)
-const folder = mkdtempSync(`${tmpdir()}/gelabber-live-`)
-const port = await new Promise(ok => { const s = createServer().listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => ok(port)) }) })
-const url = `http://localhost:${port}`
-let server
-async function start() {
-  const env = { ...process.env, GELABBER_ADDRESS: `127.0.0.1:${port}`, GELABBER_DATA: `${folder}/data`, GELABBER_WEB: new URL('../../../.out/web', import.meta.url).pathname }
-  server = spawn(program, { env, stdio: ['ignore', 'ignore', 'inherit'] })
-  for (let i = 0; i < 100; i++) try { await fetch(url); return } catch { await new Promise(ok => setTimeout(ok, 50)) }
-  throw Error('the server does not start')
-}
-const stop = () => new Promise(ok => { server.once('exit', ok); server.kill('SIGKILL') })
-process.on('exit', () => { server?.kill('SIGKILL'); rmSync(folder, { recursive: true, force: true }) })
-await start()
+const { url, start, stop } = await serve(process.argv[2])
 setTimeout(() => { console.error('FAILED: not done within 50 seconds'); process.exit(1) }, 50_000)
 const browser = await launch('chromium')
 const problems = []
@@ -205,15 +189,16 @@ await step('VOX-166 a call whose program does not load says so', async () => {
   await press(till, 'Verlassen')
   await press(till, 'neue-fotos')
 })
+// `force`, because on a Mac the menu opens with the press and then lies under the pointer when it is let go.
 await step('messages, edited and deleted', async () => {
   await write(till, 'Hallo **zusammen**')
   await says(rafi, 'zusammen').waitFor()
   await write(till, 'Zweite')
-  await says(till, 'Zweite').click({ button: 'right' })
+  await says(till, 'Zweite').click({ button: 'right', force: true })
   await press(till, 'Bearbeiten')
   await till.getByRole('feed').locator('textarea').fill('Zweite, besser')
   await till.keyboard.press('Enter')
-  await says(till, 'Zweite, besser').click({ button: 'right' })
+  await says(till, 'Zweite, besser').click({ button: 'right', force: true })
   await press(till, 'Löschen')
   await press(till, 'Löschen')
   await says(till, 'Zweite, besser').waitFor({ state: 'detached' })

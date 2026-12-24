@@ -7,12 +7,17 @@ pub fn draw(s: State, mut b: view.Build<Msg>) {
         toasts(s.core, mut b)
         return
     }
+    if s.desktop.sets_up(s.core) {
+        b.part({ move x => Msg.Desktop(move x) }) { mut b => app.desktop.draw_setup(s.desktop, s.core, mut b) }
+        return
+    }
     if s.core.link.phase is .Outdated {
         too_old(s.core, mut b)
         return
     }
-    if s.core.session is .Unknown {
-        starting(s.core, mut b)
+    // A program that reaches no server may be set up for a wrong one, so a form to sign in would mislead.
+    if s.core.session is .Unknown || s.core.desk is .Some(_) && s.core.link.unheard() {
+        starting(s, mut b)
         return
     }
     if !app.accounts.covers(s.core) { draw_in(s, mut b) } else {

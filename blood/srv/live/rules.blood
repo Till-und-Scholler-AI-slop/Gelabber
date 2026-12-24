@@ -18,6 +18,9 @@ pub struct Provider { id: str, name: str, issuer: str, client: str, secret: str 
 /// A sign-in ends this long after it was made, used or not; 0 for never.
 pub fn World.fixed_ms(w: World) -> i64 { w.number(.SignInEndsHours) * HOUR_MS }
 
+/// How large an archive of somebody's data may be.
+pub fn World.archive_most(w: World) -> u64 { w.number(.ExportMegabytes).to_u64() * 1_048_576 }
+
 /// After how long without use a sign-in ends. It cannot outlast the end that every sign-in has.
 pub fn World.idle_ms(w: World) -> i64 {
     let idle = w.number(.SignInHours) * HOUR_MS

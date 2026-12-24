@@ -106,6 +106,10 @@ pub fn handle(mut w: srv.live.World, who: srv.live.Actor, move cmd: model.Accoun
             if a.password.is_empty() && srv.live.plain_email(email) != a.email { fail .Bad { field: .Email, why: .Wrong } }
             leave(mut w, who, a, proof, .Some(keep_messages))?
         }
+        .Archive { parts } => {
+            ask_archive(mut w, who.user, parts)?
+            changed(mut w, who)
+        }
     }
 }
 
@@ -125,6 +129,7 @@ priv fn security(w: srv.live.World, who: srv.live.Actor, a: Holder) -> model.Acc
         devices: devices(w, who)?, grace_days: w.number(.GraceDays), mail: w.sends_mail()
         passkeys_on: passkey_host(w.settings) is .Some(_), passkeys: sql"SELECT id, name, made_ms, used_ms FROM passkeys WHERE user = ${who.user}".query_as<model.Account.Passkey>()?
         providers: offered(w), connected: connected(w, who.user)?, recent: is_recent(who)?
+        archive: archive_of(who.user)?, archive_most: w.archive_most().to_i64()
     }
 }
 

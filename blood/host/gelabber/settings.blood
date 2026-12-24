@@ -59,7 +59,7 @@ pub fn read(vars: Map<str, str>) -> Settings fails { Wrong } {
     let url = of(vars, "GELABBER_PUBLIC") ?? "http://localhost:${at.port()}"
     if url.ends_with("/") { url = url[..url.len() - 1].clone() }
     // Browsers send the cookie of a session only over HTTPS, except to one's own computer.
-    let live = srv.live.Settings { public: url.clone(), files: "$data/files", legal: "$data/legal" }
+    let live = srv.live.Settings { public: url.clone(), files: "$data/files", archives: "$data/archives", legal: "$data/legal" }
     let plain = may_be_plain(vars)? && url.starts_with("http://") && is_host(url[7..])
     if !live.is_local() && !plain && !(url.starts_with("https://") && is_host(url[8..])) {
         fail Wrong { name: "GELABBER_PUBLIC", advice: "write the address people type, such as https://chat.example.org; plain http works only for localhost" }

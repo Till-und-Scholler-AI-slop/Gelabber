@@ -85,6 +85,7 @@ fn fixed(c: app.base.Core) -> Vec<(lang.Text, Vec<Fixed>)> {
             Fixed { key: c.combo("ArrowDown", true), what: lang.shell.MOVE_DOWN }
         ])
     ]
+    if c.desk is .Some(_) { all[0].1.push(Fixed { key: c.combo("s", true), what: lang.desktop.SETUP_OTHER }) }
     if !c.browser {
         all[0].1.push(Fixed { key: c.combo("+", false), what: lang.settings.LARGER })
         all[0].1.push(Fixed { key: c.combo("-", false), what: lang.settings.SMALLER })

@@ -50,6 +50,7 @@ pub fn tables() -> store.Tables {
             CREATE INDEX votes_option ON votes(message, option);
             CREATE INDEX votes_of ON votes(user);
             """
+            "CREATE INDEX pins_by ON pins(by_user);"
         ]
     }
 }

@@ -1,0 +1,9 @@
+namespace srv.notify
+
+/// How the person wants to be told of things. The addresses of their devices stay out.
+pub fn share(user: model.Id<model.User>) -> Vec<srv.live.Share> needs { sql.Db } fails { sql.Error } {
+    let out: Vec<srv.live.Share> = [.Rows { path: "notifications_by_place.json", of: sql"SELECT place AS id, NULL AS room, json_object('place', place, 'choice', json(choice)) AS text FROM notify_choices WHERE user = $user", by: sql"place" }]
+    let prefs = sql"SELECT prefs FROM notify_prefs WHERE user = $user".scalar_opt<str>()?
+    if prefs is .Some(text) { out.push(.Text { path: "notifications.json", text: text.clone() }) }
+    out
+}
