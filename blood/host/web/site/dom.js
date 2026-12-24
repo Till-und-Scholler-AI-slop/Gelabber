@@ -758,7 +758,7 @@ export async function start(root, wasm, { carry = {}, begin = {}, again = null, 
       line.textContent = text
       // A line of its own each time, so that two in a row are both spoken.
       document.getElementById(now ? 'say-now' : 'say')?.append(line)
-      setTimeout(() => line.remove(), 10_000)
+      setTimeout(() => line.remove(), 3000)
     },
     // Each step knows where it came from, so that closing something and going back are the same step.
     Go({ path, replace }) { if (path !== here()) replace ? history.replaceState(history.state, '', path) : history.pushState({ from: here() }, '', path) },
