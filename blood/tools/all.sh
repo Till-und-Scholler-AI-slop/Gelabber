@@ -11,7 +11,7 @@ free=$(df -Pk . | awk 'NR==2 {print int($4/1048576)}')
 mkdir -p .out/all; rm -f .out/all/*
 tools/native.sh
 tools/trim.sh .blood/*
-# Two parts run at the same time, because one takes up to 14 GB of memory: nine at once took the whole computer down.
+# Two parts run at the same time, because one takes several GB of memory: nine at once took the whole computer down.
 started=0
 # A part with several commands joins them with &&: `set -e` does not work in here.
 part() {

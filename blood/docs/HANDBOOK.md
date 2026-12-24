@@ -214,9 +214,9 @@ What makes a full run quick, measured on 24 December on a busy computer:
 - **Packages of one folder as one program.** Blood links one test program per package and compiles everything it reaches
   again for each. `tools/as-one.py srv` joins the thirty packages of the server in a mirror (`.out/one-srv`): 203 s and
   not 648 s. The packages themselves stay, and `blood check` with `tools/deps.py` guards them. For `app/` it gains nothing.
-- **Two parts at a time.** One takes up to 14 GB of memory while it compiles. Nine at once, next to three agents and
-  another project, used up all 64 GB on 24 December, and macOS restarted. `tools/bin/blood` lets nothing start while less than
-  45 % of the memory is free.
+- **Two parts at a time.** One takes several GB of memory while it compiles. Nine at once, next to three agents and another
+  project, used up all 64 GB on 24 December, and macOS restarted. `tools/bin/blood` lets nothing start while less than 14 GB
+  are available.
 - **No `--release`.** The tests themselves run ten times as fast with it, but a change in a package that everybody uses
   means optimising everything again: `edge/` took 754 s in a full run and 603 s without. For one package alone, tested again
   and again, it pays: `blood test --release edge` took 335 s and not 972 s.
