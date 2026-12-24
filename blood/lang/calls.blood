@@ -23,7 +23,6 @@ pub const OUT: lang.Text = lang.Text { de: "Anruf verlassen", en: "Left the call
 /// Why a call ended that nobody left.
 pub const LOST: lang.Text = lang.Text { de: "Die Verbindung zum Anruf ist abgebrochen.", en: "The connection to the call was lost." }
 pub const SILENT: lang.Text = lang.Text { de: "Der Server für Anrufe antwortet nicht. Versuche es später noch einmal.", en: "The server for calls does not answer. Try again later." }
-pub const WALLED: lang.Text = lang.Text { de: "Die Verbindung wird wahrscheinlich in deinem Netz blockiert. Prüfe Firewall und VPN und ob UDP erlaubt ist.", en: "The connection is probably blocked in your network. Check your firewall and VPN, and whether UDP is allowed." }
 pub const UNLOADED: lang.Text = lang.Text { de: "Der Teil für Anrufe ließ sich nicht laden. Lade Gelabber neu und tritt dann noch einmal bei.", en: "The part for calls could not be loaded. Reload Gelabber, then join again." }
 pub const UNSURE: lang.Text = lang.Text { de: "Der Server hat dir deinen Platz im Anruf mehrmals wieder genommen. Tritt noch einmal bei, und sag dem Betreiber Bescheid, wenn das wieder passiert.", en: "The server took your seat in the call away several times. Join again, and tell the operator if it happens again." }
 pub const RETURNED: lang.Text = lang.Text { de: "Der Anruf war unterbrochen. Du bist wieder dabei.", en: "The call was interrupted. You are back in it." }

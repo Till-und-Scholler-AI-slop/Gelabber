@@ -1,0 +1,60 @@
+/// How a call uses the connections through the web server, where UDP does not get through.
+namespace host.call
+
+/// The orders for the two tunnels, and what they tell.
+linear struct Round { main: std.sync.Channel<host.net.TunnelOrder>, sound: std.sync.Channel<host.net.TunnelOrder>, news: std.sync.Channel<host.net.TunnelNews> }
+
+fn Round.release(move r: Round) {
+    let Round { main, sound, news } = move r
+    std.sync.Channel.release(move main)
+    std.sync.Channel.release(move sound)
+    std.sync.Channel.release(move news)
+}
+
+fn Round.order(r: Round, bells: Bells, lane: media.wire.Lane, move o: host.net.TunnelOrder) needs { host.net.Pipes } {
+    if lane is .Main {
+        let _ = r.main.try_send(move o)
+        bells.main.ring()
+    } else {
+        let _ = r.sound.try_send(move o)
+        bells.sound.ring()
+    }
+}
+
+/// Does what the client wants of its connections through the web server.
+fn Running.send_round(mut c: Running, round: Round, bells: Bells) needs { Machine } {
+    for d in move c.client.detours() {
+        match move d {
+            .Open { lane } => {
+                // The time is a number that no earlier call had.
+                let turn = std.sys.Clock.now()
+                c.turns[if lane is .Main { MAIN } else { SOUND }] = turn
+                round.order(bells, lane, .Open { turn })
+            }
+            .Send { lane, sure, picture, object } => round.order(bells, lane, .Say { object: move object, sure, picture: if picture is .Some(s) { .Some(s.number().to_u64()) } else { .None } })
+            .Forget { slot } => round.order(bells, .Main, .Forget { picture: slot.number().to_u64() })
+            .Close { lane } => round.order(bells, lane, .Hang)
+        }
+    }
+}
+
+fn Running.hear_round(mut c: Running, round: Round) needs { Machine } fails { opus.Error } {
+    while true {
+        let got = round.news.try_recv()
+        let .Ok(n) = move got else { return }
+        if n.turn != c.turns[n.which] { continue }
+        let lane: media.wire.Lane = if n.which == MAIN { .Main } else { .Sound }
+        let now = std.sys.Clock.now()
+        match move n.what {
+            .Opened => c.client.detour_up(lane, now)?
+            .Object { object } => c.client.detour_object(lane, move object, now)?
+            .Closed => c.client.detour_down(lane, now)?
+        }
+    }
+}
+
+/// Ends what is still open.
+fn Running.hang_round(c: Running, round: Round, bells: Bells) needs { Machine } {
+    round.order(bells, .Main, .Hang)
+    round.order(bells, .Sound, .Hang)
+}

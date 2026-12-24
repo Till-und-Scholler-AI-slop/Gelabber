@@ -39,25 +39,41 @@ linear struct Running {
     main: quic.UdpSocket
     sound: quic.UdpSocket
     server: std.sys.SocketAddr
+    /// The connection through the web server that each lane has now.
+    turns: [u64; 2]
 }
 
 /// The threads of the window and of the call, and how they wake each other.
 @derive(Copy)
-pub struct Bells { pub orders: host.net.Bell, pub news: host.net.Bell }
+pub struct Bells { pub orders: host.net.Bell, pub news: host.net.Bell, pub main: host.net.Bell, pub sound: host.net.Bell }
 
 /// Runs until `orders` closes. `bells.orders` rings after an order was sent.
 pub fn hold(at: host.net.Place, orders: std.sync.Channel<Order>, news: std.sync.Channel<News>, bells: Bells) needs { Machine, std.tasks.Tasks } {
     let wants: std.sync.Channel<Want> = std.sync.Channel.new(0)
+    let round = Round { main: std.sync.Channel.new(0), sound: std.sync.Channel.new(0), news: std.sync.Channel.new(0) }
+    let to_main: view std.sync.Channel<host.net.TunnelOrder> = round.main
+    let to_sound: view std.sync.Channel<host.net.TunnelOrder> = round.sound
+    let told: view std.sync.Channel<host.net.TunnelNews> = round.news
     scope {
         let library = fork { fetch(at, wants, orders, bells) }
-        run(at, orders, wants, news, bells)
+        let main = fork { host.net.hold_tunnel(at, MAIN, to_main, bells.main, told, bells.orders) }
+        let sound = fork { host.net.hold_tunnel(at, SOUND, to_sound, bells.sound, told, bells.orders) }
+        run(at, orders, wants, news, bells, round)
         std.sync.Channel.close(wants)
+        std.sync.Channel.close(round.main)
+        std.sync.Channel.close(round.sound)
+        // A tunnel may still wait for the network, not for orders.
+        bells.main.ring()
+        bells.sound.ring()
         std.tasks.Task.join_ok(move library)
+        std.tasks.Task.join_ok(move main)
+        std.tasks.Task.join_ok(move sound)
     }
     std.sync.Channel.release(move wants)
+    round.release()
 }
 
-fn run(at: host.net.Place, orders: std.sync.Channel<Order>, wants: std.sync.Channel<Want>, news: std.sync.Channel<News>, bells: Bells) needs { Machine } {
+fn run(at: host.net.Place, orders: std.sync.Channel<Order>, wants: std.sync.Channel<Want>, news: std.sync.Channel<News>, bells: Bells, round: Round) needs { Machine } {
     let opened = try std.sys.Poll.open()
     let .Ok(poller) = move opened else { return refuse(orders, news, bells) }
     defer { let _ = try std.sys.Poll.close(mut poller) }
@@ -95,7 +111,7 @@ fn run(at: host.net.Place, orders: std.sync.Channel<Order>, wants: std.sync.Chan
                         tune(mut c.client.engine, setup)
                         c.client.engine.look(look)
                         c.boxes = boxes.clone()
-                        let run = try serve(at, mut c, setup, mut look, mut studio, mut poller, orders, wants, news, bells)
+                        let run = try serve(at, mut c, setup, mut look, mut studio, mut poller, orders, wants, news, bells, round)
                         boxes = c.boxes.clone()
                         for shot in c.hung { Wall.hang(shot, .None) }
                         studio.left()
@@ -103,6 +119,7 @@ fn run(at: host.net.Place, orders: std.sync.Channel<Order>, wants: std.sync.Chan
                             .Ok(o) => next = move o
                             .Err(why) => give_up(news, bells, c.turn, "$why")
                         }
+                        c.hang_round(round, bells)
                         end(move c)
                     }
                 }
@@ -166,7 +183,7 @@ fn begin(at: host.net.Place, join: model.Call.Join, turn: u64, mut poller: std.s
     sound.register(mut poller, SOUND) catch { _ => fail NoCall { why: "the system does not watch a socket" } }
     let address = media.client.Address { local_main: main.local_addr(), local_sound: sound.local_addr(), server: found[0] }
     let client = media.client.Client.join(join, move address, std.sys.Clock.now()) catch { _ => fail NoCall { why: "the engine does not start with the ticket of the server" } }
-    Running { turn, client: move client, main: move main, sound: move sound, server: found[0] }
+    Running { turn, client: move client, main: move main, sound: move sound, server: found[0], turns: [0, 0] }
 }
 
 fn end(move c: Running) needs { Machine } {
@@ -186,10 +203,10 @@ fn Running.renew(mut c: Running, at: host.net.Place, join: model.Call.Join) need
 }
 
 /// The call from its start to its end. Answers an order that came in between and is not for it.
-fn serve(at: host.net.Place, mut c: Running, setup: app.base.CallSetup, mut look: model.Picture.Settings, mut studio: Studio, mut poller: std.sys.Poller, orders: std.sync.Channel<Order>, wants: std.sync.Channel<Want>, news: std.sync.Channel<News>, bells: Bells) -> Option<Order> needs { Machine } fails { opus.Error } {
+fn serve(at: host.net.Place, mut c: Running, setup: app.base.CallSetup, mut look: model.Picture.Settings, mut studio: Studio, mut poller: std.sys.Poller, orders: std.sync.Channel<Order>, wants: std.sync.Channel<Want>, news: std.sync.Channel<News>, bells: Bells, round: Round) -> Option<Order> needs { Machine } fails { opus.Error } {
     // The connections start first, as the devices may take a while to open.
     c.client.on_time(std.sys.Clock.now())?
-    c.write()
+    c.write(round, bells)
     c.client.open_sound(voice(setup), std.sys.Clock.now())
     let trouble: Option<media.host.Trouble> = .None
     let gauge = Gauge {}
@@ -200,6 +217,7 @@ fn serve(at: host.net.Place, mut c: Running, setup: app.base.CallSetup, mut look
     while true {
         c.read(events)?
         bells.orders.quiet()
+        c.hear_round(round)?
         while true {
             let got = orders.try_recv()
             match move got {
@@ -229,11 +247,11 @@ fn serve(at: host.net.Place, mut c: Running, setup: app.base.CallSetup, mut look
                 .Ok(.Do { what: .Camera { want, air }, .. }) => studio.order(.Camera { want: want.clone(), air })
                 .Ok(.Do { what: .Live { want, pick }, .. }) => studio.order(.Live { want, pick })
                 .Ok(.Do { what: .Leave, .. }) => {
-                    c.leave()?
+                    c.leave(round, bells)?
                     left = true
                 }
                 .Ok(.Do { what: .Join { join, muted, deafened, setup }, turn }) => {
-                    if !left { c.leave()? }
+                    if !left { c.leave(round, bells)? }
                     return .Some(.Do { turn, what: .Join { join: join.clone(), muted, deafened, setup: setup.clone() } })
                 }
                 .Ok(.Do { what: .Devices { .. }, turn }) => tell(news, bells, turn, .Devices { devices: devices() })
@@ -245,7 +263,7 @@ fn serve(at: host.net.Place, mut c: Running, setup: app.base.CallSetup, mut look
                 .Ok(.Do { what, .. }) => simple(mut c.client.engine, what)
                 .Err(.Empty) => break
                 .Err(.Closed) => {
-                    if !left { c.leave()? }
+                    if !left { c.leave(round, bells)? }
                     return .None
                 }
             }
@@ -258,7 +276,7 @@ fn serve(at: host.net.Place, mut c: Running, setup: app.base.CallSetup, mut look
         studio.out.hands.clear()
         studio.speak(c.turn, wants, news, bells)
         c.pictures(news, bells)
-        c.write()
+        c.write(round, bells)
         for m in c.client.loads() { let _ = wants.try_send(.Model(m)) }
         if c.client.trouble() != trouble {
             trouble = c.client.trouble()
@@ -541,7 +559,8 @@ fn Running.read(mut c: Running, events: Vec<std.sys.PollEvent>) needs { Machine 
     }
 }
 
-fn Running.write(mut c: Running) needs { Machine } {
+fn Running.write(mut c: Running, round: Round, bells: Bells) needs { Machine } {
+    c.send_round(round, bells)
     while c.client.write_udp(std.sys.Clock.now()) is .Some((lane, packets)) {
         for p in packets {
             // What a network without a way swallows is lost like any other packet.
@@ -551,8 +570,8 @@ fn Running.write(mut c: Running) needs { Machine } {
 }
 
 /// Says goodbye, so that the others see it at once.
-fn Running.leave(mut c: Running) needs { Machine } fails { opus.Error } {
+fn Running.leave(mut c: Running, round: Round, bells: Bells) needs { Machine } fails { opus.Error } {
     c.client.engine.leave()
     c.client.on_time(std.sys.Clock.now())?
-    c.write()
+    c.write(round, bells)
 }
