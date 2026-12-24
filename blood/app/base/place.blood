@@ -93,10 +93,10 @@ pub enum Side {
 }
 
 /// A whole address. `mark` is what stood behind `#`, `find` what a list there is searched for. `message` is the
-/// one to show in the conversation; it comes from outside, as in a notice of the system, and does not stay in
-/// the address.
+/// one to show in the conversation, and `answer` takes the call there. Both come from outside, as in a notice of
+/// the system, and do not stay in the address.
 @derive(Eq, Show)
-pub struct Address { place: Place, side: Option<Side> = .None, mark: str = "", find: str = "", message: Option<model.Id<model.Message>> = .None }
+pub struct Address { place: Place, side: Option<Side> = .None, mark: str = "", find: str = "", message: Option<model.Id<model.Message>> = .None, answer: bool = false }
 
 pub fn Address.of(path: str) -> Address {
     let (rest, mark) = cut(path, "#")
@@ -104,6 +104,7 @@ pub fn Address.of(path: str) -> Address {
     let side: Option<Side> = .None
     let (find, tongue, theme) = ("", "", "")
     let message: Option<model.Id<model.Message>> = .None
+    let answer = false
     for q in query.split("&") {
         let (key, value) = cut(q, "=")
         match key {
@@ -112,12 +113,13 @@ pub fn Address.of(path: str) -> Address {
             "language" => tongue = words(value)
             "topic" => theme = words(value)
             "m" => { if number(value) > 0 { message = .Some(model.Id<model.Message> { n: number(value) }) } }
+            "answer" => answer = value == "1"
             _ => {}
         }
     }
     // The directory keeps its words itself, together with its filters.
     if place_of(way) is .Discover { .. } { return Address { place: .Discover { find, tongue, theme }, side, mark, message } }
-    Address { place: place_of(way), side, mark, find, message }
+    Address { place: place_of(way), side, mark, find, message, answer }
 }
 
 /// What stands before the first `at` in `s`, and after it.

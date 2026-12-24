@@ -1,0 +1,179 @@
+/// Ringing on this device: who wants the person in a call, and how it goes with those whom they call.
+namespace app.calls
+
+/// A call in a conversation sounds this often while it rings. Into a voice channel it sounds once.
+const CHIME: str = "ring-chime"
+const CHIME_EVERY_MS: i64 = 6_000
+const RING_END: str = "ring-end"
+
+/// A ring that this device shows until then.
+struct Rung { ring: model.Call.Ring, ends_ms: i64 }
+
+fn tag_of(room: model.Id<model.Room>) -> str { "ring.${room.n}" }
+
+fn is_talk(c: app.base.Core, room: model.Id<model.Room>) -> bool { c.talk(room).is_some() }
+
+/// They want no sound and no notice from there now. The card in the window comes all the same.
+fn is_silent(c: app.base.Core, room: model.Room) -> bool {
+    let rule = c.rule(room)
+    c.social.is_busy() || rule.muted_ms > 0 || rule.direct && rule.level is .Nothing
+}
+
+fn hear_rings(mut s: State, news: app.base.News, mut c: app.base.Core) {
+    match news {
+        .Started => {
+            let known = std.mem.replace(mut s.rung, [])
+            for r in c.calls.rings.clone() {
+                if known.find_index({ x => x.ring == r }) is .Some(i) { s.rung.push(Rung { ring: r.clone(), ends_ms: known[i].ends_ms }) } else { take(mut s, r, r.at_ms, mut c) }
+            }
+            for x in known { if !s.rung.any({ y => y.ring.room == x.ring.room }) { c.fx.push(.Hide { tag: tag_of(x.ring.room) }) } }
+            if std.mem.replace(mut s.answers, .None) is .Some(room) {
+                // Loading the page once more is no second answer.
+                c.fx.push(.Go { path: c.address(), replace: true })
+                answer(mut s, room, mut c)
+            }
+        }
+        // The clocks of the two may differ, so what is new counts from now.
+        .Event(.Call(.Rings(r))) => take(mut s, r, c.now_ms, mut c)
+        .Event(.Call(.RingOver(room))) => put_down(mut s, room, mut c)
+        .Answer(room) => { if c.session is .In { answer(mut s, room, mut c) } else { s.answers = .Some(room) } }
+        .Front => for x in s.rung { if c.front { c.fx.push(.Hide { tag: tag_of(x.ring.room) }) } else { show(x.ring, mut c) } }
+        .Timer { tag } => {
+            if tag == CHIME && s.rung.any({ x => is_talk(c, x.ring.room) && c.room_at(x.ring.room) is .Some(r) && !is_silent(c, r) }) { chime(true, mut c) }
+            if tag == RING_END { for x in [x.ring.room for x in s.rung if x.ends_ms <= c.now_ms] { put_down(mut s, x, mut c) } }
+        }
+        _ => {}
+    }
+    if s.rung.any({ x => c.room_at(x.ring.room).is_none() }) { s.rung.retain { x => c.room_at(x.ring.room).is_some() } }
+}
+
+/// Begins to ring here.
+fn take(mut s: State, r: model.Call.Ring, from_ms: i64, mut c: app.base.Core) {
+    let .Some(room) = c.room_at(r.room) else { return }
+    let ends = std.num.min(from_ms, c.now_ms) + (if room.server.is_none() { model.RING_MS } else { model.RING_CARD_MS })
+    if ends <= c.now_ms || c.calls.place() == .Some(r.room) { return }
+    s.rung.retain { x => x.ring.room != r.room }
+    s.rung.push(Rung { ring: r.clone(), ends_ms: ends })
+    let next = ends
+    for x in s.rung { next = std.num.min(next, x.ends_ms) }
+    c.fx.push(.After { tag: RING_END.clone(), ms: next - c.now_ms })
+    let (name, place) = ring_words(c, r)
+    c.announce(if place.is_empty() { name } else { "$name. $place" })
+    if !is_silent(c, room) { chime(room.server.is_none(), mut c) }
+    if !c.front { show(r, mut c) }
+}
+
+fn put_down(mut s: State, room: model.Id<model.Room>, mut c: app.base.Core) {
+    if !s.rung.any({ x => x.ring.room == room }) { return }
+    s.rung.retain { x => x.ring.room != room }
+    c.fx.push(.Hide { tag: tag_of(room) })
+}
+
+fn chime(again: bool, mut c: app.base.Core) {
+    if c.chose(app.base.SOUND, true) && !c.calls.deafened { c.ring_anyway(.Message) }
+    if again { c.fx.push(.After { tag: CHIME.clone(), ms: CHIME_EVERY_MS }) }
+}
+
+/// Who rings, and where they want the person.
+fn ring_words(c: app.base.Core, r: model.Call.Ring) -> (str, str) {
+    let .Some(room) = c.room_at(r.room) else { return ("", "") }
+    let name = c.person_in(room.server, r.by)
+    if room.server.is_none() { return (lang.notify.calls_you(c.language, name), if room.kind is .Group && !c.notice.prefs.hide { c.title(room) } else { "" }) }
+    (lang.notify.wants_you(c.language, name), if c.notice.prefs.hide { "" } else { c.place_of(r.room) })
+}
+
+/// The same as a notice of the system, while the window is behind others.
+fn show(r: model.Call.Ring, mut c: app.base.Core) {
+    let .Some(room) = c.room_at(r.room) else { return }
+    if is_silent(c, room) || !c.shows_banners() || !c.chose(app.base.VOICE_NOTICES, true) { return }
+    let (title, text) = ring_words(c, r)
+    c.fx.push(.Show(app.base.Banner { tag: tag_of(r.room), title, text, path: "${c.path_of(room)}?answer=1", picture: if c.notice.prefs.hide { "" } else { c.picture_of(r.by) }, quiet: !c.coarse || !c.chose(app.base.SOUND, true) }))
+}
+
+/// The person takes the call. The page of its room opens, whatever has to be asked before.
+fn answer(mut s: State, room: model.Id<model.Room>, mut c: app.base.Core) {
+    if c.room_at(room).is_none() || c.calls.place() == .Some(room) { return }
+    c.open_room(room)
+    want(mut s, room, .Rung, mut c)
+}
+
+pub fn has_rings(s: State) -> bool { !s.rung.is_empty() }
+
+/// The cards of those who ring, above all other cards.
+pub fn draw_rings(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
+    for x in s.rung {
+        let .Some(room) = c.room_at(x.ring.room) else { continue }
+        let talk = room.server.is_none()
+        let (title, text) = ring_words(c, x.ring)
+        b.enter(view.Node { kind: .Section, look: "ring-card", key: view.mix(x.ring.room.n.to_u64(), 0x72696e67) | 1, label: title.clone() })
+        b.el(.Row, "ring-who") { mut b =>
+            kit.face(mut b, kit.Face { name: c.person_in(room.server, x.ring.by), id: x.ring.by.n, size: 40, picture: c.picture_of(x.ring.by), on: .Raised })
+            b.el(.Col, "ring-words") { mut b =>
+                b.words(.Para, "ring-title", title)
+                if !text.is_empty() { b.words(.Para, "ring-place", text) }
+            }
+        }
+        b.el(.Row, "ring-buttons") { mut b =>
+            kit.button(mut b, kit.Button { label: c.t(if talk { lang.calls.DECLINE } else { lang.calls.LATER }), icon: if talk { "hang-up" } else { "" }, tone: .Quiet, wide: true }, Msg.Decline(x.ring.room))
+            kit.button(mut b, kit.Button { label: c.t(if talk { lang.calls.ACCEPT } else { lang.calls.JOIN }), icon: if talk { "call" } else { "voice-room" }, tone: .Main, wide: true }, Msg.Answer(x.ring.room))
+        }
+        b.leave()
+    }
+}
+
+/// What becomes of those whom this call rings.
+fn callees(c: app.base.Core, room: model.Id<model.Room>, mut b: view.Build<Msg>) {
+    let i = c.calls.calling.find_index({ x => x.room == room }) ?? return
+    b.enter(view.Node { kind: .List, look: "callees", key: 62, label: c.t(lang.calls.CALLED) })
+    for x in c.calls.calling[i].people {
+        let name = c.person(x.user)
+        b.enter(view.Node { kind: .Item, look: "callee", key: view.mix(x.user.n.to_u64(), 3) | 1 })
+        kit.face(mut b, kit.Face { name: name.clone(), id: x.user.n, size: 24, picture: c.picture(x.user) })
+        b.words(.Status, "callee-words", "$name: ${c.t(match x.now { .Rings => lang.calls.RINGS, .Silent => lang.calls.NO_ANSWER, .Declined => lang.calls.DECLINED, .TooSoon => lang.calls.TOO_SOON })}")
+        b.leave()
+    }
+    b.leave()
+}
+
+/// The button in the header of a conversation that begins a call.
+fn call_button(c: app.base.Core, room: model.Room, mut b: view.Build<Msg>) {
+    if c.calls.at(room.id).is_some() || c.calls.place() == .Some(room.id) { return }
+    let no = gate(c, room)
+    if no is .Some(.Denied(.PersonGone) | .Missing) { return }
+    kit.button(mut b, kit.Button { label: c.t(lang.calls.CALL_THEM), tone: .Bare, icon: "call", words: false, flags: if no.is_some() { view.DISABLED } else { 0 }, why: if no is .Some(r) { refused(c, r) } else { "" } }, Msg.Join(room.id))
+}
+
+/// The call of a conversation, above its messages: the stage of whoever is in it, and for everybody else
+/// that it runs.
+pub fn draw_talk(s: State, c: app.base.Core, room: model.Room, mut b: view.Build<Msg>) {
+    let phone = c.shape is .Phone
+    let people = c.present(room.id)
+    if c.calls.place() == .Some(room.id) {
+        if phone { notes(s, c, mut b) }
+        let pictures = !shots(s.stage, c).is_empty()
+        b.enter(view.Node { kind: .Section, look: if pictures { "talk-stage-pictures" } else if phone { "talk-stage-phone" } else { "talk-stage" }, key: 61, label: c.t(lang.calls.CALL) })
+        echo_notice(c, mut b)
+        if phone && !pictures {
+            b.enter(view.Node { kind: .List, look: "stage-row", key: 24, label: c.t(lang.calls.PEOPLE) })
+            for p in people { card(c, room, p, mut b) }
+            b.leave()
+        } else { stage(s, c, room, people, mut b) }
+        callees(c, room.id, mut b)
+        b.leave()
+        if phone { sheet(c, mut b) }
+        b.leaf(view.Node { kind: .Col, look: "line-across", flags: view.QUIET })
+        return
+    }
+    let failed = s.over is .Some(o) && o.room == room.id
+    if people.is_empty() && !failed { return }
+    let no = gate(c, room)
+    b.enter(view.Node { kind: .Section, look: "talk-runs", key: 63, label: c.t(lang.calls.CALL) })
+    b.el(.Col, "grow") { mut b =>
+        if !people.is_empty() { b.words(.Para, "call-name", "${c.t(lang.calls.CALL)} · ${lang.calls.people(c.language, people.len())} · ${time(c, room.id)}") }
+        if s.over is .Some(o) && o.room == room.id { b.words(.Alert, "error", o.text) } else if no is .Some(r) { b.words(.Para, "call-time", refused(c, r)) } else { b.words(.Para, "call-time", lang.calls.summary(c.language, [c.person(p.user) for p in people])) }
+    }
+    if no.is_none() { kit.button(mut b, kit.Button { label: c.t(if people.is_empty() { lang.calls.CALL_AGAIN } else { lang.calls.JOIN }), icon: "call", tone: .Main, small: true }, Msg.Join(room.id)) }
+    if failed { kit.button(mut b, kit.Button { label: c.t(lang.CLOSE), tone: .Bare, icon: "close", words: false, small: true }, Msg.ShutOver) }
+    b.leave()
+    b.leaf(view.Node { kind: .Col, look: "line-across", flags: view.QUIET })
+}

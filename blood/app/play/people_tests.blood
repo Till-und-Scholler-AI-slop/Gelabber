@@ -109,6 +109,7 @@ test "ACC-166 a nickname shows wherever the person appears, for its owner only" 
     p.press("Speichern")
     assert p.has("Mehr: Mirabelle") && !p.has("Mehr: Mira Lang")
     p.press("Sofa")
+    p.press("allgemein")
     assert p.says("Mirabelle") && !p.says("Mira Lang")
     assert p.fake.people.any({ x => x.user.id == s.mira && x.user.name == "Mira Lang" })
 }
@@ -190,7 +191,7 @@ test "ACC-192 ACC-195 a block says what happens, and the conversation then offer
 }
 
 test "ACC-196 the settings list who is blocked, the newest first, and end a block" {
-    let (p, s) = friendly("/settings/privacy", 1280)
+    let (p, s) = friendly("/settings/blocked", 1280)
     assert p.says("Du blockierst niemanden.")
     for user in [s.till, s.mira] {
         p.fake.now_ms += 1000

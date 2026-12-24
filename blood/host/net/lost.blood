@@ -1,0 +1,39 @@
+/// Why nothing came from the server: the kind that a person gets words for, and what the system says.
+namespace host.net
+
+fn lost_answer(e: http.ClientError) -> (app.base.Lost, str) {
+    let .Request { kind, .. } = e else { return (.Cut, e.describe()) }
+    match kind {
+        .Tls { detail, .. } => (.Insecure, detail.clone())
+        .Insecure | .Downgrade { .. } => (.Insecure, e.describe())
+        .Timeout { .. } => (.Late, "")
+        .Transport { detail } | .BodyRead { detail } => (.Cut, detail.clone())
+        .Connect { detail } => (.Unreached, detail.clone())
+        .Dns { host, detail } => (.Unreached, "$host: $detail")
+        _ => (.Unreached, e.describe())
+    }
+}
+
+fn lost_line(e: http.WsConnError) -> (app.base.Lost, str) {
+    match e {
+        .Transport(.Tls { err }) => (.Insecure, std.text.show(err))
+        .Transport(.Timeout {}) => (.Late, "")
+        .Transport(.Network { err }) => (if err.kind is .TimedOut { .Late } else { .Unreached }, std.text.show(err.kind))
+        .Transport(.NoAddress { host }) => (.Unreached, host.clone())
+        // Something answers there, but it is not our server or it is not ready.
+        _ => (.Unreached, "")
+    }
+}
+
+test "a failed request is told apart by what stopped it" {
+    let of = [
+        (http.RequestError.Connect { detail: "refused" }, app.base.Lost.Unreached, "refused")
+        (.Dns { host: "chat.example", detail: "unknown" }, .Unreached, "chat.example: unknown")
+        (.Tls { kind: .Handshake, detail: "expired" }, .Insecure, "expired")
+        (.Timeout { phase: .Header }, .Late, "")
+        (.Transport { detail: "reset" }, .Cut, "reset")
+    ]
+    for (kind, why, detail) in of { assert lost_answer(.Request { method: .Get, url: "https://chat.example/", kind: kind.clone() }) == (why, detail.clone()) }
+    assert lost_line(.Transport(.Network { err: std.sys.IoError { kind: .TimedOut, path: "" } })).0 == .Late
+    assert lost_line(.Transport(.NoAddress { host: "chat.example" })) == (.Unreached, "chat.example")
+}

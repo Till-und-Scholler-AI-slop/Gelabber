@@ -5,7 +5,7 @@ fn a_desk() -> app.base.Desk { app.base.Desk { system: .Linux, setup: .Archive, 
 
 layer Files: System {
     fn keep(text: str) {}
-    fn copy(text: str) {}
+    fn copy(text: str) -> bool { true }
     fn paste() -> Option<str> { .None }
     fn choose() -> Option<Vec<str>> { .None }
     fn look(path: str) -> app.base.Looked { .Nothing { path: path.clone() } }

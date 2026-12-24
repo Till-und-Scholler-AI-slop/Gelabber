@@ -48,6 +48,44 @@ pub fn Desk.away(d: Desk, n: view.Node) -> bool {
     false
 }
 
+/// The edge buttons that something calls beyond, each with the nearest of the most urgent rows there.
+fn Desk.beyond(d: Desk, root: view.Node) -> Map<u32, u32> {
+    let out: Map<u32, u32> = Map.new()
+    d.beyond_in(root, root, mut out)
+    out
+}
+
+fn Desk.beyond_in(d: Desk, root: view.Node, n: view.Node, mut out: Map<u32, u32>) {
+    for k in n.kids {
+        let .Some((up, rank)) = k.edge() else {
+            d.beyond_in(root, k, mut out)
+            continue
+        }
+        let .Some(box) = d.rect_of(root, n.id) else { continue }
+        let rows: Vec<(u32, u32)> = []
+        callers(n, mut rows)
+        let best: u32 = 0
+        let row: u32 = 0
+        let near: f32 = 0.0
+        for (id, urgent) in rows {
+            let .Some(r) = d.rect_of(root, id) else { continue }
+            let middle = r.y + r.h / 2.0
+            let far = if up { box.y - middle } else { middle - box.y - box.h }
+            if far <= 0.0 || urgent < best || urgent == best && far >= near { continue }
+            best = urgent
+            row = id
+            near = far
+        }
+        if best == rank { out.insert(k.id, row) }
+    }
+}
+
+fn callers(n: view.Node, mut out: Vec<(u32, u32)>) {
+    if n.kind.is_layer() { return }
+    if n.calls() > 0 { out.push((n.id, n.calls())) }
+    for k in n.kids { callers(k, mut out) }
+}
+
 /// Places the rows of all lists. True if a list needs other rows than the drawn ones; the client has
 /// drawn them then.
 fn Desk.roll_all(mut d: Desk, mut a: app.shell.App) -> bool {

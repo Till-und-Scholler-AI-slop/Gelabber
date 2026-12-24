@@ -408,3 +408,39 @@ test "MSG-213 the script that shows notices marks a conversation as read with th
         assert post(mut a, "/api/push", anna, "x").0 == 404
     }
 }
+
+test "APP-019 one account has 16 live connections, the next window is told so, and it gets in when one is closed" {
+    provide { std.sys.Clock.Test, srv.live.Dice, std.sys.MemFs, sql.sqlite.Memory, store.Single, jobs.Jobs.Inline } {
+        let a = open()?
+        let anna = register(mut a, "anna")
+        let who = a.who(anna)?
+        let first: Option<model.Seen> = .None
+        for conn in 1u64..=16 {
+            a.connect(conn, who.clone())
+            a.hear(conn, hello(.None))
+            let got = heard(mut a, conn)
+            let .Welcome { session, seq, .. } = std.json.decode<model.FromServer>(got[0])? else { assert false }
+            if conn == 1 { first = .Some(model.Seen { session: session.clone(), seq }) }
+        }
+        a.connect(17, who.clone())
+        a.hear(17, hello(.None))
+        assert heard(mut a, 17) == [std.json.encode(model.FromServer.Full), "closed"]
+        a.leave(17)
+        // Another account has its own places, and a window whose line broke keeps the one it had, also when
+        // the server has not noticed the break and the window has to start afresh.
+        let ben = register(mut a, "ben")
+        a.connect(18, a.who(ben)?)
+        a.hear(18, hello(.None))
+        assert std.json.decode<model.FromServer>(heard(mut a, 18)[0])? is .Welcome { .. }
+        for (conn, seq) in [(19u64, 0u64), (20, 99)] {
+            a.connect(conn, who.clone())
+            a.hear(conn, hello(match first { .Some(s) => .Some(model.Seen { session: s.session.clone(), seq }), .None => .None }))
+            assert !heard(mut a, conn).contains("closed")
+        }
+        a.leave(5)
+        a.leave(6)
+        a.connect(21, who)
+        a.hear(21, hello(.None))
+        assert std.json.decode<model.FromServer>(heard(mut a, 21)[0])? is .Welcome { .. }
+    }
+}

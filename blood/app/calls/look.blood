@@ -36,6 +36,23 @@ fn own_looks() -> Vec<kit.Look> { [
     kit.Look { name: "airing-words-strip", is: kit.Style { w: .Fill, text: .Small, cut: true } }
     kit.Look { name: "airing-more", is: kit.Style { text: .Small, ink: .Muted } }
 
+    kit.Look { name: "ring-card", is: kit.Style { w: .Fill, pad: kit.all(16), gap: 16, radius: .Lg, bg: .Raised, line: .Line, shadow: 2, ink: .Text } }
+    kit.Look { name: "ring-who", is: kit.Style { row: true, w: .Fill, gap: 12, align: .Center } }
+    kit.Look { name: "ring-words", is: kit.Style { w: .Fill, gap: 2 } }
+    kit.Look { name: "ring-title", is: kit.Style { w: .Fill, text: .Label, strong: true, ink: .Text } }
+    kit.Look { name: "ring-place", is: kit.Style { w: .Fill, text: .Small, ink: .Muted, cut: true } }
+    kit.Look { name: "ring-buttons", is: kit.Style { row: true, w: .Fill, gap: 8 } }
+    kit.Look { name: "talk-stage", is: kit.Style { w: .Fill, h: .Px(264), pad: kit.all(16), gap: 12, bg: .Panel } }
+    kit.Look { name: "talk-stage-pictures", is: kit.Style { w: .Fill, h: .Fill, pad: kit.all(16), gap: 12, bg: .Panel } }
+    kit.Look { name: "talk-stage-phone", is: kit.Style { w: .Fill, pad: kit.sides(16, 8), gap: 8, bg: .Panel } }
+    kit.Look { name: "talk-runs", is: kit.Style { row: true, w: .Fill, pad: kit.sides(16, 8), gap: 12, align: .Center, bg: .Panel } }
+    kit.Look { name: "callees", is: kit.Style { row: true, wrap: true, w: .Fill, gap: 12, align: .Center, justify: .Center } }
+    kit.Look { name: "callee", is: kit.Style { row: true, gap: 8, align: .Center } }
+    kit.Look { name: "callee-words", is: kit.Style { text: .Small, ink: .Muted } }
+
+    kit.Look { name: "active", is: kit.Style { w: .Fill, pad: kit.sides(16, 12), gap: 8 } }
+    kit.Look { name: "active-row", is: kit.Style { row: true, w: .Fill, pad: kit.sides(8, 6), gap: 12, align: .Center, radius: .Md } }
+    kit.Look { name: "active-faces", is: kit.Style { row: true, gap: 2, align: .Center } }
     kit.Look { name: "call-page", is: kit.Style { w: .Fill, h: .Fill, pad: kit.all(16), gap: 16 } }
     kit.Look { name: "call-tiles", is: kit.Style { tiles: true, w: .Fill, h: .Fill, gap: 8, justify: .Center } }
     kit.Look { name: "call-box", is: BOX }
@@ -140,6 +157,9 @@ fn own_looks() -> Vec<kit.Look> { [
     kit.Look { name: "call-hint", is: kit.Style { text: .Body, ink: .Muted, center: true } }
 
     kit.Look { name: "call-pair", is: kit.Style { row: true, align: .Center } }
+    kit.Look { name: "call-bind", is: kit.Style { row: true, w: .Fill, min_h: 36, gap: 8, align: .Center, text: .Body, ink: .Text } }
+    kit.Look { name: "call-key-name", is: kit.Style { text: .Label, ink: .Text } }
+    kit.Look { name: "call-key-none", is: kit.Style { text: .Label, ink: .Muted } }
     kit.Look { name: "call-note", is: kit.Style { row: true, w: .Fill, pad: kit.sides(12, 6), gap: 8, align: .Center, bg: .TintAccent, ink: .Text, text: .Body } }
     kit.Look { name: "call-faces", is: kit.Style { row: true, h: .Px(44), pad: kit.sides(8, 0), gap: 4, align: .Center, radius: .Md, hover: kit.OVER, pressed: kit.DOWN } }
     kit.Look { name: "call-face", is: kit.Style { row: true, align: .Center, justify: .Center } }

@@ -24,7 +24,7 @@ fn never_again(mut c: app.base.Core) { c.save(asked_key(c), "done") }
 /// A message came that is for this person.
 fn offer(mut s: State, mut c: app.base.Core) {
     if !(s.offer is .No) || s.put_off || !c.browser || c.kept(asked_key(c)) == .Some("done") { return }
-    if c.may is .Ask || c.may is .Yes && !c.chose(BANNERS, false) { s.offer = .Asks }
+    if c.may is .Ask || c.may is .Yes && !c.chose(app.base.BANNERS, false) { s.offer = .Asks }
 }
 
 fn turn_on(mut s: State, mut c: app.base.Core) {
@@ -37,7 +37,7 @@ fn turn_on(mut s: State, mut c: app.base.Core) {
 }
 
 fn accepted(mut s: State, mut c: app.base.Core) {
-    c.choose(BANNERS, true)
+    c.choose(app.base.BANNERS, true)
     never_again(mut c)
     s.offer = .On
     c.fx.push(.After { tag: OFFER_END.clone(), ms: OFFER_MS })

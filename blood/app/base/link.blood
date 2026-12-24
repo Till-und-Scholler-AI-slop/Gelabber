@@ -28,6 +28,8 @@ pub struct Link {
     tries: u64 = 0
     /// The version of the server, empty before its first answer.
     release: str = ""
+    /// The server has no place for one more window of this person.
+    full: bool = false
     /// Whether the device has a network, as far as it knows.
     up: bool = true
     /// When the connection broke, when it stood again after a break that was shown, and when the server
@@ -51,6 +53,8 @@ const BEAT_MS: i64 = 15_000
 /// The first attempt after a break starts at once, and each later one after twice the time.
 const PAUSE_FIRST: i64 = 200
 const PAUSE_MOST: i64 = 2000
+/// Another window has to be closed first.
+const FULL_MS: i64 = 30_000
 /// Before the server ever answered. The person sees how long it takes.
 const START_PAUSES: [i64; 4] = [2000, 5000, 15_000, 30_000]
 /// A program that starts with the system may be long before the network, and nobody watches it.
@@ -182,6 +186,7 @@ pub fn Link.closed(mut l: Link, now: i64, mut fx: Vec<Fx>) {
 fn Link.pause(mut l: Link, now: i64, mut fx: Vec<Fx>) {
     let tries = l.tries
     l.tries += 1
+    l.full = false
     if l.seen is .None {
         let at = std.num.min(tries, START_PAUSES.len() - 1)
         let ms = if l.alone { DESK_PAUSES[at] } else { START_PAUSES[at] }
@@ -205,8 +210,11 @@ fn Link.pause(mut l: Link, now: i64, mut fx: Vec<Fx>) {
     fx.push(.After { tag: TIMER.clone(), ms })
 }
 
+/// When the server is asked again for a place, if it had none.
+pub fn Link.refused(l: Link) -> Option<i64> { if l.full && l.phase is .Waiting { at_ms } { .Some(at_ms) } else { .None } }
+
 /// The seconds until the next attempt go by.
-pub fn Link.shown(mut l: Link, mut fx: Vec<Fx>) { if l.unreached().is_some() { fx.push(.After { tag: SHOWN.clone(), ms: 1000 }) } }
+pub fn Link.shown(mut l: Link, mut fx: Vec<Fx>) { if l.unreached().is_some() || l.refused().is_some() { fx.push(.After { tag: SHOWN.clone(), ms: 1000 }) } }
 
 fn Link.give_up(mut l: Link, now: i64, mut fx: Vec<Fx>) {
     fx.push(.Hang)
@@ -247,6 +255,14 @@ pub fn Link.text(mut l: Link, now: i64, text: str, mut fx: Vec<Fx>, mut out: Vec
             fx.push(.Hang)
             l.phase = .Outdated
         }
+        .Full => {
+            fx.push(.Hang)
+            l.full = true
+            l.tries += 1
+            l.phase = .Waiting { at_ms: now + FULL_MS }
+            fx.push(.After { tag: TIMER.clone(), ms: FULL_MS })
+            fx.push(.After { tag: SHOWN.clone(), ms: 1000 })
+        }
         .Yes { id, reply } => { if l.take(id) is .Some(a) { out.push(.Yes { command: a.command.clone(), reply: move reply }) } }
         .No { id: 0, refusal, .. } => {
             l.leave(mut fx)
@@ -285,6 +301,7 @@ fn Link.live(mut l: Link, now: i64, mut fx: Vec<Fx>) {
     }
     l.phase = .Live
     l.tries = 0
+    l.full = false
     l.gone_ms = 0
     for a in mut l.asked {
         a.sent_ms = now

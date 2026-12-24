@@ -1,0 +1,35 @@
+/// The call in the media controls of the system.
+namespace app.play
+
+fn named(p: Play) -> Vec<Option<app.base.CallCard>> {
+    let out: Vec<Option<app.base.CallCard>> = []
+    for x in p.fake.done { if x is .Named { card } { out.push(card.clone()) } }
+    out
+}
+
+test "VOX-022 the media controls name the channel and its server while the call runs, and their keys mute and hang up" {
+    let s = sample()
+    let p = Play.start(move s.fake, begin_wide())
+    assert named(p).is_empty()
+    p.press("Wohnzimmer")
+    p.press("Beitreten")
+    p.settle()
+    let card = app.base.CallCard { title: "Wohnzimmer", place: "Sofa" }
+    assert named(p) == [.Some(card.clone())]
+    p.tell(.Desk(.Tray(.Mute)))
+    assert named(p).len() == 2 && named(p)[1] == .Some(app.base.CallCard { muted: true, ..card })
+    p.tell(.Desk(.Tray(.Leave)))
+    p.settle()
+    assert named(p).len() == 3 && named(p)[2] is .None
+    assert p.app.s.core.calls.here is .None
+}
+
+test "VOX-022 a locked screen says only that a call runs when notices hide their content" {
+    let s = sample()
+    let p = Play.start(move s.fake, begin_wide())
+    p.app.s.core.notice.prefs.hide = true
+    p.press("Wohnzimmer")
+    p.press("Beitreten")
+    p.settle()
+    assert named(p) == [.Some(app.base.CallCard { title: "Anruf in Gelabber" })]
+}

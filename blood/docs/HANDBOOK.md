@@ -185,7 +185,7 @@ Linux tests start in a fresh container.
   `let r = try f()` and look at `r`.
 - `needs { ... }` comes before `fails { ... }`, both after the return type.
 - A slice of a text you keep needs `.clone()`: `s[a..b].clone()`. `str` has no `.to_owned()`.
-- `view Vec<T>` given to a generic that wants `[T]` needs `.view_of()` (still so on 0.0.21).
+- `view Vec<T>` given to a generic that wants `[T]` needs `.view_of()` (still so on 0.0.22).
 - A closure that ends a `for` or `if` header needs parentheses. Closures cannot sit in locals or fields.
 - Live layers are called `std.sys.Clock.Live`. `sql.sqlite.Memory` needs `std.sys.Clock` (new in 0.0.20, read).
 - `host effects require native execution`: a test with a `std.Tape` parameter runs in the VM, which has no SIMD, and
@@ -209,9 +209,17 @@ yours, queues your commit and waits. One of those who wait tests everybody's com
 (`tools/all.sh`) and moves the shared branch; when that fails, each is tested alone. So start it in the background, and do
 not run `tools/all.sh` yourself: on 24 December seven full runs at once filled the disk and starved each other for 40 minutes.
 
-Blood links one test program per package and compiles everything it reaches again for each. Thirty packages on one core made
-the server's 415 tests take 648 s. `tools/all.sh` therefore tests them through `tools/as-one.py srv`, which joins the packages
-in a mirror (`.out/one-srv`) and needs 203 s. The packages themselves stay, and `blood check` with `tools/deps.py` guards them.
+What makes a full run quick, measured on 24 December on a busy computer:
+
+- **Packages of one folder as one program.** Blood links one test program per package and compiles everything it reaches
+  again for each. `tools/as-one.py srv` joins the thirty packages of the server in a mirror (`.out/one-srv-a`): 203 s and
+  not 648 s. The packages themselves stay, and `blood check` with `tools/deps.py` guards them. For `app/` it gains nothing.
+- **Many parts at once.** `tools/all.sh` runs nine at a time, the longest first.
+- **No `--release`.** The tests themselves run ten times as fast with it, but a change in a package that everybody uses
+  means optimising everything again: `edge/` took 754 s in a full run and 603 s without. For one package alone, tested again
+  and again, it pays: `blood test --release edge` took 335 s and not 972 s.
+
+A new folder of tests has to get into one of the parts in `tools/all.sh`.
 
 Land every finished piece, several times a day, never a week at once. Merge the shared branch into yours whenever you start
 a new piece. A test that fails after the merge is yours to put right, whoever wrote it; when the other side is wrong, fix

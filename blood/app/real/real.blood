@@ -185,7 +185,10 @@ fn Town.perform(mut t: Town, d: u64, x: app.base.Fx) needs { sql.Db, jobs.Jobs, 
             t.on[d].timers.push((tag.clone(), now + ms))
         }
         .Depart { href } => t.go(d, href)
-        .Copy { text } => t.on[d].copied = text.clone()
+        .Copy { text } => {
+            t.on[d].copied = text.clone()
+            t.on[d].app.input(now, .Copied { ok: true })
+        }
         .Keep { name, text, .. } => t.on[d].kept.push((name.clone(), text.clone()))
         .Passkey { tag, ask } => {
             let body: Option<str> = .None

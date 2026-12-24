@@ -267,7 +267,9 @@ fn screen(c: app.base.Core, mut b: view.Build<Msg>) {
 
 /// How the stage looks, in the header of the channel. A phone keeps going live here, too.
 pub fn draw_tools(s: State, c: app.base.Core, room: model.Id<model.Room>, mut b: view.Build<Msg>) {
+    if c.room_at(room) is .Some(r) && is_talk(c, room) { call_button(c, r, mut b) }
     if c.calls.place() != .Some(room) { return }
+    if !(c.shape is .Phone) && c.room_at(room) is .Some(r) { fetch_button(c, r, mut b) }
     let look = c.calls.pictures.look
     let all = shots(s.stage, c)
     let phone = c.shape is .Phone
@@ -293,6 +295,7 @@ pub fn draw_tools(s: State, c: app.base.Core, room: model.Id<model.Room>, mut b:
         if phone {
             kit.menu_line(mut b)
             kit.menu_item(mut b, "screen", c.t(lang.pictures.LIVE), false, Msg.Scene(.Live))
+            if c.room_at(room) is .Some(r) && r.kind is .Voice { kit.menu_item(mut b, "people", c.t(lang.calls.FETCH), false, Msg.Fetching(.Open(room))) }
         }
     }
 }

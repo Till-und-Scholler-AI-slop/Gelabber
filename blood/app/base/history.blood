@@ -20,6 +20,8 @@ pub struct History {
     newer: bool = false
     /// The newest page arrived since the connection last started afresh.
     fresh: bool = false
+    /// This device kept it, and the server has not said yet how it is now.
+    copy: bool = false
     /// Somebody pinned a message since this person looked at the pins.
     new_pin: bool = false
 }
@@ -81,6 +83,7 @@ pub fn History.page(mut h: History, part: model.Message.Part, move messages: Vec
             h.older = older
             h.newer = newer
             h.fresh = true
+            h.copy = false
         }
         .Before(id) => {
             // The answer to a question about a history that has been replaced since.

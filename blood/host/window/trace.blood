@@ -28,6 +28,7 @@ fn heard(n: host.net.News) -> str {
     match n {
         .Line { turn, what: .Opened } => "the connection is open, turn $turn"
         .Line { turn, what: .Text { text } } => "heard ${text.len()} bytes, turn $turn"
+        .Line { turn, what: .Lost { why, .. } } => "no connection: ${std.text.show(why)}, turn $turn"
         .Line { turn, what: .Closed } => "the connection is closed, turn $turn"
         .Answer { tag, status, body, .. } => "answer $status to ${bare(tag)} with ${body.len()} bytes"
         .Picture { href, picture } => "picture ${bare(href)} ${if picture is .Some(_) { "is here" } else { "did not come" }}"

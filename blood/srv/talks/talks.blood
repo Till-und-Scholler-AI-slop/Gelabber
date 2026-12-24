@@ -43,7 +43,7 @@ pub fn handle(mut w: srv.live.World, who: srv.live.Actor, move cmd: model.Talk.C
         .Answer { room, yes } => {
             let chair = chair_of(w, me, room)?
             let .Some(k) = w.knock(room) else { fail .Missing }
-            if k.asker == me { fail .Missing }
+            if k.is_of(me) { fail .Missing }
             if yes {
                 w.drop_knock(room)?
                 w.tell(.User(k.asker), .Talk(.Accepted { room, by: me }))
@@ -76,7 +76,7 @@ priv fn open(mut w: srv.live.World, me: model.Id<model.User>, user: model.Id<mod
             // Whoever said no and comes back sees the request again. Where nothing was written yet, it is ours to ask.
             if k.sent == 0 { ask_or_talk(mut w, me, user, room)? } else { w.put_knock(srv.live.Knock { declined: false, ..k })? }
         }
-        w.put_chair(srv.live.Chair { closed: false, ..chair })?
+        w.put_chair(srv.live.Chair { closed: false, unseen: false, ..chair })?
         w.tell_talk_to(room, me)
         return room
     }
@@ -86,8 +86,7 @@ priv fn open(mut w: srv.live.World, me: model.Id<model.User>, user: model.Id<mod
     let now = srv.live.now_ms()
     w.put_room(model.Room { id: room, kind: .Direct, name: "" })?
     w.put_chair(srv.live.Chair { room, user: me, added_ms: now })?
-    // The other one notices nothing until there is something to read.
-    w.put_chair(srv.live.Chair { room, user, added_ms: now, closed: true })?
+    w.put_chair(srv.live.Chair { room, user, added_ms: now, closed: true, unseen: true })?
     if how is .Request { w.put_knock(srv.live.Knock { room, asker: me, sent: 0 })? }
     w.tell_talk_to(room, me)
     room
@@ -134,6 +133,7 @@ priv fn add(mut w: srv.live.World, me: model.Id<model.User>, room: model.Id<mode
     let now = srv.live.now_ms()
     for id in new { w.put_chair(srv.live.Chair { room, user: id, added_ms: now })? }
     w.tell_talk(room)
+    if w.call_in(room) is .Some(c) { for id in new { w.tell(.User(id), .Call(.Now(c.clone()))) } }
     for id in new { let _ = srv.post.note(mut w, id, room, .GroupAdded { by: me })? }
 }
 
@@ -153,8 +153,7 @@ pub fn start(w: srv.live.World, who: srv.live.Actor, move last: Vec<model.Messag
     for room in w.talks_of(who.user) {
         if w.talk_for(room, who.user) is .Some(t) {
             for id in t.people { ids.push(id) }
-            // A request without a message would tell that somebody has thought about writing.
-            if !(w.knock(room) is .Some(k) && k.asker != who.user && k.sent == 0) { out.talks.push(t.clone()) }
+            out.talks.push(t.clone())
         }
     }
     out.people = w.people_of(ids)
