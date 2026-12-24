@@ -167,16 +167,16 @@ fn card(c: app.base.Core, room: model.Room, p: app.base.Present, mut b: view.Bui
 /// The camera in the bar of the call.
 fn eye(c: app.base.Core, mut b: view.Build<Msg>) {
     let on = c.calls.pictures.camera.is_on()
-    kit.button(mut b, kit.Button { label: c.t(if on { lang.pictures.CAMERA_OFF } else { lang.pictures.CAMERA_ON }), tone: if on { .Main } else { .Quiet }, icon: "camera", words: c.shape is .Wide, word: c.t(lang.pictures.CAMERA), flags: if c.calls.pictures.camera.opening && on { view.BUSY } else { 0 } }, Msg.Scene(.Camera))
+    kit.button(mut b, kit.Button { label: c.t(if on { lang.pictures.CAMERA_OFF } else { lang.pictures.CAMERA_ON }), tone: if on { .Main } else { .Quiet }, icon: "camera", words: is_roomy(c), word: c.t(lang.pictures.CAMERA), flags: if c.calls.pictures.camera.opening && on { view.BUSY } else { 0 } }, Msg.Scene(.Camera))
 }
 
 fn screen(c: app.base.Core, mut b: view.Build<Msg>) {
     let p: view app.base.Pictures = c.calls.pictures
     if !p.live.is_on() {
-        kit.button(mut b, kit.Button { label: c.t(lang.pictures.LIVE), icon: "screen", words: c.shape is .Wide }, Msg.Scene(.Live))
+        kit.button(mut b, kit.Button { label: c.t(lang.pictures.LIVE), icon: "screen", words: is_roomy(c) }, Msg.Scene(.Live))
         return
     }
-    kit.menu_button(mut b, kit.Button { label: c.t(lang.pictures.LIVE_MENU), tone: .Main, icon: "screen", words: c.shape is .Wide }, 0x11FE) { mut b =>
+    kit.menu_button(mut b, kit.Button { label: c.t(lang.pictures.LIVE_MENU), tone: .Main, icon: "screen", words: is_roomy(c) }, 0x11FE) { mut b =>
         kit.menu_item(mut b, "screen", c.t(lang.pictures.LIVE_SWITCH), false, Msg.Scene(.LiveSwitch))
         kit.menu_row(mut b, kit.Item { icon: "ears", label: c.t(lang.pictures.LIVE_SOUND), on: .Some(wants_sound(c)) }, Msg.Scene(.LiveSound))
         kit.menu_row(mut b, kit.Item { icon: "eye", label: c.t(lang.pictures.LIVE_SHARP), on: .Some(p.look.sharp) }, Msg.Scene(.LiveSharp))
@@ -191,6 +191,8 @@ pub fn draw_tools(s: State, c: app.base.Core, room: model.Id<model.Room>, mut b:
     let look = c.calls.pictures.look
     let all = shots(s.stage, c)
     let phone = c.shape is .Phone
+    // The page of the call has no bar on a phone.
+    if phone { line_button(c, mut b) }
     kit.menu_button(mut b, kit.Button { label: c.t(lang.pictures.VIEW), tone: .Bare, icon: "tiles", words: false }, 0x7135) { mut b =>
         if !phone && !all.is_empty() {
             let now = view_of(s.stage, c, all)

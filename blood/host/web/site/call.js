@@ -45,7 +45,7 @@ export function calls(tell) {
   const told = {
     Joined: ({ seat }) => ({ seat }), Changed: ({ person }) => ({ person }), Gone: ({ seat }) => ({ seat }), Speaks: ({ seat, on }) => ({ seat, on }),
     Rights: rights => ({ rights }), Cleaning: cleaning => ({ cleaning }), Broken: () => null, NeedsTicket: () => null, Returned: () => null, Ended: ({ why }) => ({ why }), Unheard: ({ on }) => ({ on }),
-    Coded: ({ runs, declined, hardware_failed }) => ({ coded: { codec: runs?.codec ?? null, hardware: runs?.hardware ?? false, declined, hardware_failed } }),
+    Health: health => ({ health }), Coded: ({ runs, declined, hardware_failed }) => ({ coded: { codec: runs?.codec ?? null, hardware: runs?.hardware ?? false, declined, hardware_failed } }),
     Trouble: ({ what, how, why }) => ({ what: PARTS[what] ?? 'Engine', how: how ?? 'Broken', why: String(why) }),
     Works: ({ what }) => ({ what: PARTS[what] }), Blocked: ({ blocked }) => ({ on: blocked }),
     Gauge: ({ gauge, records, taped_ms, plays }) => ({ gauge: { ...gauge, records, taped_ms, plays } }),

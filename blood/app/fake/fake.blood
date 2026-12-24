@@ -350,6 +350,11 @@ fn no(status: i64, r: model.Refusal) -> (i64, str) { (status, std.json.encode(r)
 
 fn Fake.http(mut f: Fake, path: str, body: str) -> (i64, str) {
     if !f.up { return (0, "") }
+    if path.starts_with("/api/files?name=") {
+        let made = model.File { id: model.Id<model.File> { n: f.id() }, name: path.replace("/api/files?name=", ""), mime: "application/json", size: body.len().to_i64() }
+        f.files.push(made.clone())
+        return (200, std.json.encode(made))
+    }
     if path == "/api/sign-out" {
         f.me = .None
         f.cut(true)

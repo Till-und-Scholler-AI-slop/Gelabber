@@ -1,0 +1,240 @@
+/// How well the call runs: four bars at its name, the pane behind them, and the page with every number.
+namespace app.calls
+
+const LINE_PANE: u64 = 0xca11_0105
+/// The section of the settings with everything that was measured.
+pub const NUMBERS: str = "call-numbers"
+/// The pane shows the pings of a minute.
+const SHOWN: u64 = 30
+const BARS: u64 = 4
+const STEPS: u64 = 8
+
+fn health_of(c: app.base.Core) -> Option<model.Call.Health> { if c.calls.here is .Some(h) { h.health.clone() } else { .None } }
+
+/// "gut", "wird gemessen …"
+fn verdict(c: app.base.Core) -> str {
+    if c.calls.here is .Some(h) && h.reach is .Broken { return c.t(lang.quality.BROKEN) }
+    let h = health_of(c) ?? return c.t(lang.quality.MEASURING)
+    c.t(match h.bars() { .Some(4) => lang.quality.GOOD, .Some(3) => lang.quality.FAIR, .Some(2) => lang.quality.WEAK, .Some(_) => lang.quality.POOR, .None => lang.quality.MEASURING })
+}
+
+fn tone(bars: u64) -> str { if bars >= 3 { "good" } else if bars == 2 { "weak" } else { "poor" } }
+
+fn bars(n: Option<u64>, mut b: view.Build<Msg>) {
+    b.enter(view.Node { kind: .Row, look: "line-bars", flags: view.QUIET })
+    for i in 1u64..=BARS { b.leaf(view.Node { kind: .Col, look: if n is .Some(on) && i <= on { "line-bar-$i-${tone(on)}" } else { "line-bar-$i-none" } }) }
+    b.leave()
+}
+
+/// The bars in the bar of the call. They open the pane.
+fn line_button(c: app.base.Core, mut b: view.Build<Msg>) {
+    let h = health_of(c)
+    let label = "${c.t(lang.quality.TITLE)}: ${verdict(c)}"
+    if h is .Some(x) && x.ping_ms is .Some(ms) { label.push(" · $ms ms · ${lang.quality.loss(c.language, x.lost() ?? 0)}") }
+    let on = b.opens(.Press, LINE_PANE)
+    b.enter(view.Node { kind: .Button, look: "call-line", label, flags: if b.is_open(LINE_PANE) { view.EXPANDED } else { 0 }, on: [on], more: kit.extras(label, "", "") })
+    bars(if h is .Some(x) { x.bars() } else { .None }, mut b)
+    b.leave()
+    b.layer(LINE_PANE, view.Node { kind: .Popover, look: "popover", label: c.t(lang.quality.TITLE) }) { mut b => line_pane(c, h, mut b) }
+}
+
+fn line_pane(c: app.base.Core, health: Option<model.Call.Health>, mut b: view.Build<Msg>) {
+    b.el(.Row, "line-verdict") { mut b =>
+        bars(if health is .Some(h) { h.bars() } else { .None }, mut b)
+        b.words(.Heading, "call-name", "${c.t(lang.quality.TITLE)}: ${verdict(c)}")
+    }
+    if health is .Some(h) {
+        b.words(.Para, "field-hint", c.t(way_of(h.way)))
+        b.el(.List, "line-facts") { mut b =>
+            fact(c.t(lang.quality.PING), ping_of(c, h), mut b)
+            fact(c.t(lang.quality.LOSS), loss_of(c, h.lost()), mut b)
+            fact(c.t(lang.quality.YOU_SEND), lang.quality.rate(c.language, h.up), mut b)
+            fact(c.t(lang.quality.YOU_GET), lang.quality.rate(c.language, h.down), mut b)
+        }
+    }
+    if c.calls.log is .Some(l) {
+        let from = l.points.len() - std.num.min(SHOWN, l.points.len())
+        trace(c, c.t(lang.quality.MINUTE), l.points.slice(from, l.points.len()), false, mut b)
+    }
+    let settings = b.on(.Press, Msg.Settings)
+    let details = b.on(.Press, Msg.Numbers)
+    let shut = b.shuts(.Press)
+    b.el(.Row, "line-end") { mut b =>
+        kit.button_on(mut b, kit.Button { label: c.t(lang.quality.SETTINGS), icon: "settings" }, [settings, shut])
+        kit.button_on(mut b, kit.Button { label: c.t(lang.quality.DETAILS) }, [details, shut])
+    }
+}
+
+fn way_of(w: model.Call.Way) -> lang.Text { match w { .Udp => lang.quality.DIRECT, .Web => lang.quality.BY_WEB } }
+fn ping_of(c: app.base.Core, h: model.Call.Health) -> str { if h.ping_ms is .Some(ms) { "$ms ms" } else { c.t(lang.quality.MEASURING) } }
+fn loss_of(c: app.base.Core, lost: Option<i64>) -> str { if lost is .Some(l) { lang.quality.percent(c.language, l) } else { "–" } }
+
+fn fact(what: str, value: str, mut b: view.Build<Msg>) {
+    b.el(.Item, "line-fact") { mut b =>
+        b.words(.Para, "line-what", what)
+        b.words(.Para, "line-value", value)
+    }
+}
+
+/// One stick for each measurement, the newest at the end, and in words what the smallest and the
+/// largest was. Where the connection was broken stands a gap.
+fn trace(c: app.base.Core, title: str, points: Vec<app.base.CallPoint>, loss: bool, mut b: view.Build<Msg>) {
+    let least: Option<i64> = .None
+    let most: i64 = 0
+    for p in points {
+        let v = (if loss { p.lost } else { p.ping_ms }) ?? continue
+        least = .Some(std.num.min(least ?? v, v))
+        most = std.num.max(most, v)
+    }
+    let .Some(low) = least else { return }
+    let say = if loss { (lang.quality.percent(c.language, low), lang.quality.percent(c.language, most)) } else { ("$low", "$most ms") }
+    b.enter(view.Node { kind: .Col, look: "line-trace", key: if loss { 62 } else { 61 } })
+    b.words(.Para, "line-what", title)
+    b.enter(view.Node { kind: .Row, look: "line-sticks", flags: view.QUIET })
+    for p in points {
+        let v: Option<i64> = if loss { p.lost } else { p.ping_ms }
+        let look = if v is .Some(x) {
+            // The scale ends where the worst of the four bars begins.
+            let step = (x * STEPS.to_i64() / (if loss { 100 } else { 500 }) + 1).to_u64()
+            let alone = if loss { model.Call.Health { ping_ms: .Some(0), lost_up: .Some(x) } } else { model.Call.Health { ping_ms: .Some(x) } }
+            "line-stick-${std.num.min(step, STEPS)}-${tone(alone.bars() ?? 1)}"
+        } else { "line-stick-1-none" }
+        b.leaf(view.Node { kind: .Col, look })
+    }
+    b.leave()
+    b.words(.Para, "field-hint", lang.quality.between(c.language, say.0, say.1))
+    b.leave()
+}
+
+fn quality_looks() -> Vec<kit.Look> {
+    let out = [
+        kit.Look { name: "call-line", is: kit.Style { row: true, w: .Px(44), h: .Px(44), align: .Center, justify: .Center, radius: .Md, hover: kit.OVER, pressed: kit.DOWN } }
+        kit.Look { name: "line-bars", is: kit.Style { row: true, w: .Px(20), h: .Px(20), gap: 2, align: .End, justify: .Center } }
+        kit.Look { name: "line-verdict", is: kit.Style { row: true, w: .Fill, gap: 8, align: .Center } }
+        kit.Look { name: "line-facts", is: kit.Style { w: .Fill, gap: 4 } }
+        kit.Look { name: "line-fact", is: kit.Style { row: true, wrap: true, w: .Fill, gap: 8, justify: .Between, text: .Body, ink: .Text } }
+        kit.Look { name: "line-what", is: kit.Style { text: .Body, ink: .Muted } }
+        kit.Look { name: "line-value", is: kit.Style { text: .Body, ink: .Text } }
+        kit.Look { name: "line-trace", is: kit.Style { w: .Fill, gap: 4 } }
+        kit.Look { name: "line-sticks", is: kit.Style { row: true, w: .Fill, h: .Px(36), gap: 2, align: .End } }
+        kit.Look { name: "line-end", is: kit.Style { row: true, wrap: true, w: .Fill, gap: 8 } }
+        kit.Look { name: "line-flow", is: kit.Style { w: .Fill, gap: 2, text: .Body, ink: .Text } }
+        kit.Look { name: "line-moment", is: kit.Style { row: true, w: .Fill, gap: 12, text: .Body, ink: .Text } }
+        kit.Look { name: "line-time", is: kit.Style { w: .Px(64), text: .Body, ink: .Muted } }
+    ]
+    for (name, bg) in [("good", kit.Color.Online), ("weak", kit.Color.Idle), ("poor", kit.Color.Danger), ("none", kit.Color.Outline)] {
+        for i in 1u64..=BARS { out.push(kit.Look { name: "line-bar-$i-$name", is: kit.Style { w: .Px(3), h: .Px((4 * i).to_u16()), radius: .Sm, bg } }) }
+        for i in 1u64..=STEPS { out.push(kit.Look { name: "line-stick-$i-$name", is: kit.Style { w: .Fill, max_w: 8, h: .Px((4 * i).to_u16()), radius: .Sm, bg } }) }
+    }
+    out
+}
+
+/// The page "Anrufdiagnose".
+fn draw_numbers(c: app.base.Core, mut b: view.Build<Msg>) {
+    let .Some(l) = c.calls.log else {
+        b.el(.Col, "state") { mut b => kit.message(mut b, "signal", c.t(lang.quality.NONE_TITLE), c.t(lang.quality.NONE_TEXT)) }
+        return
+    }
+    let runs = l.ended_ms.is_none()
+    kit.group(mut b, kit.Group { title: c.t(lang.quality.TITLE), text: c.t(if runs { lang.quality.RUNS } else { lang.quality.OVER }) }) { mut b =>
+        if runs {
+            b.el(.Row, "line-verdict") { mut b =>
+                bars(if health_of(c) is .Some(h) { h.bars() } else { .None }, mut b)
+                b.words(.Status, "call-name", verdict(c))
+            }
+        }
+        if l.last is .Some(h) {
+            b.words(.Para, "field-hint", c.t(way_of(h.way)))
+            b.el(.List, "line-facts") { mut b =>
+                fact(c.t(lang.quality.PING), ping_of(c, h), mut b)
+                fact(c.t(lang.quality.LOSS_UP), loss_of(c, h.lost_up), mut b)
+                fact(c.t(lang.quality.LOSS_DOWN), loss_of(c, h.lost_down), mut b)
+                fact(c.t(lang.quality.YOU_SEND), lang.quality.rate(c.language, h.up), mut b)
+                fact(c.t(lang.quality.YOU_GET), lang.quality.rate(c.language, h.down), mut b)
+                fact(c.t(lang.quality.FOR_PICTURES), lang.quality.rate(c.language, h.rate), mut b)
+            }
+        }
+    }
+    if l.last is .Some(h) {
+        flows(c, lang.quality.SENT, lang.quality.SENT_NONE, h.sends, mut b)
+        flows(c, lang.quality.HEARD, lang.quality.HEARD_NONE, h.hears, mut b)
+    }
+    let v = c.calls.setup.settings
+    kit.group(mut b, kit.Group { title: c.t(lang.quality.MIC) }) { mut b =>
+        b.el(.List, "line-facts") { mut b =>
+            fact(c.t(lang.quality.FILTER), filter_of(c, l.cleaning), mut b)
+            fact(c.t(lang.quality.ECHO), c.t(if v.echo { lang.quality.ON } else { lang.quality.OFF }), mut b)
+            fact(c.t(lang.quality.EVEN), c.t(if v.even_out { lang.quality.ON } else { lang.quality.OFF }), mut b)
+            fact(c.t(lang.quality.PICTURES), coded_of(c, l.coded), mut b)
+        }
+    }
+    kit.group(mut b, kit.Group { title: c.t(lang.quality.HISTORY) }) { mut b =>
+        trace(c, c.t(lang.quality.PING_TRACE), l.points, false, mut b)
+        trace(c, c.t(lang.quality.LOSS_TRACE), l.points, true, mut b)
+        b.el(.List, "line-facts") { mut b =>
+            for m in l.moments {
+                b.el(.Item, "line-moment") { mut b =>
+                    b.words(.Para, "line-time", lang.calls.length(m.at_ms))
+                    b.words(.Para, "grow", happened(c, m.what))
+                }
+            }
+        }
+    }
+    b.words(.Para, "field-hint", c.t(lang.quality.PRIVATE))
+    b.el(.Row, "line-end") { mut b =>
+        kit.button(mut b, kit.Button { label: c.t(lang.quality.KEEP), icon: "download", tone: .Main }, Msg.KeepNumbers)
+        kit.button(mut b, kit.Button { label: c.t(lang.quality.COPY), icon: "copy" }, Msg.CopyNumbers)
+        // Without an operator there is nobody to tell.
+        if c.contact.feedback.is_some() { kit.button(mut b, kit.Button { label: c.t(lang.quality.TELL) }, Msg.TellNumbers) }
+    }
+}
+
+/// Every sound and picture: whose it is, how it is coded, what it takes and what holds it back.
+fn flows(c: app.base.Core, title: lang.Text, none: lang.Text, all: Vec<model.Call.Flow>, mut b: view.Build<Msg>) {
+    kit.group(mut b, kit.Group { title: c.t(title) }) { mut b =>
+        if all.is_empty() { b.words(.Para, "field-hint", c.t(none)) }
+        b.enter(view.Node { kind: .List, look: "line-facts" })
+        for f in all {
+            let name = c.t(match f.stream { .Voice => lang.quality.VOICE, .LiveSound => lang.quality.LIVE_SOUND, .Camera => lang.quality.CAMERA, .CameraSmall => lang.quality.CAMERA_SMALL, .Live => lang.quality.LIVE, .LiveSmall => lang.quality.LIVE_SMALL })
+            let parts: Vec<str> = []
+            if !f.codec.is_empty() { parts.push(f.codec.clone()) }
+            parts.push(lang.quality.rate_of(c.language, f.bits, f.most))
+            if f.width > 0 { parts.push("${f.width}×${f.height}") }
+            if f.fps > 0 { parts.push(lang.quality.frames(c.language, f.fps)) }
+            if f.lost is .Some(l) { parts.push(lang.quality.loss(c.language, l)) }
+            if f.waits_ms > 0 { parts.push(lang.quality.waits(c.language, f.waits_ms)) }
+            if f.narrow { parts.push(c.t(lang.quality.NARROW)) }
+            b.el(.Item, "line-flow") { mut b =>
+                b.words(.Para, "line-value", if f.user is .Some(u) { "${c.person(u)} · $name" } else { name })
+                b.words(.Para, "field-hint", std.text.join(parts, " · "))
+            }
+        }
+        b.leave()
+    }
+}
+
+fn filter_of(c: app.base.Core, x: app.base.CallCleaning) -> str { match x.runs { .Some(.Standard) => c.t(lang.sound.STANDARD), .Some(.Strong) => c.t(lang.sound.STRONG), .None => c.t(lang.quality.OFF) } }
+
+fn coded_of(c: app.base.Core, x: app.base.CallCoded) -> str {
+    let codec = x.codec ?? return c.t(lang.quality.NO_CODEC)
+    let name = match codec { .H264 => "H.264", .Vp8 => "VP8", .Vp9 => "VP9", .Av1 => "AV1", .Hevc => "HEVC" }
+    "$name (${c.t(if x.hardware { lang.quality.HARDWARE } else { lang.quality.SOFTWARE })})"
+}
+
+fn part_name(p: app.base.CallPart) -> lang.Text { match p { .Microphone => lang.quality.PART_MIC, .Sound => lang.quality.PART_SOUND, .Pictures => lang.quality.PART_PICTURES, .Engine => lang.quality.PART_ENGINE } }
+
+fn happened(c: app.base.Core, what: app.base.CallHappened) -> str {
+    match what {
+        .Asked => c.t(lang.quality.ASKED)
+        .Seated => c.t(lang.quality.SEATED)
+        .Refused { why } => "${c.t(lang.quality.REFUSED)}: $why"
+        .Joined => c.t(lang.quality.JOINED)
+        .Broken => c.t(lang.quality.LOST)
+        .Slept => c.t(lang.quality.SLEPT)
+        .Trouble { what, how } => "${c.t(part_name(what))}: ${c.t(match how { .Denied => lang.quality.DENIED, .Missing => lang.quality.MISSING, .Broken => lang.quality.FAILS })}"
+        .Works { what } => "${c.t(part_name(what))}: ${c.t(lang.quality.WORKS)}"
+        .Unheard { on } => c.t(if on { lang.quality.UNHEARD } else { lang.quality.HEARD_AGAIN })
+        .Way { way } => c.t(way_of(way))
+        .Ended { why } => lang.calls.ended(c.language, why)
+    }
+}

@@ -116,6 +116,9 @@ pub fn scenes() -> Vec<str> {
         "call-pictures"
         "call-live"
         "call-camera"
+        "call-line"
+        "call-numbers"
+        "call-numbers-none"
     ]
 }
 
@@ -136,6 +139,7 @@ priv fn address(name: str, entry: i64) -> str {
         "operator-entry" => "/operator/feedback-$entry"
         "operator-config" => "/operator/config"
         "audio" | "call-test" => "/settings/audio"
+        "call-numbers-none" => "/settings/call-numbers"
         "themes" | "theme-menu" | "theme-edit" | "theme-color" | "theme-try" => "/settings/themes"
         "keys" => "/settings/keys"
         "advanced" => "/settings/advanced"
@@ -154,7 +158,7 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
         s.fake.me = .Some(id)
     }
     if name == "talk-old" { s.fill(400) }
-    if name.starts_with("call") && name != "call-empty" && name != "call-test" {
+    if name.starts_with("call") && name != "call-empty" && name != "call-test" && name != "call-numbers-none" {
         let shows = name == "call-pictures" || name == "call-live"
         s.fake.sit(s.mira, s.lounge, model.Call.State { camera: shows, live: name == "call-live" })
         s.fake.sit(s.till, s.lounge, model.Call.State { muted: true, deafened: true })
@@ -290,7 +294,7 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
     }
     let p = Play.start(std.mem.replace(mut s.fake, app.fake.Fake.new(NOW)), app.base.Begin { browser: name == "app-offer", path, ..b.clone() })
     if name == "talk-old" || name == "empty-room" { p.press("pläne") } else if phone && !name.starts_with("call") && p.has("allgemein") && !on_lists.contains(name) { p.press("allgemein") }
-    if name.starts_with("call") && name != "call-test" {
+    if name.starts_with("call") && name != "call-test" && name != "call-numbers-none" {
         p.press(if name == "call-many" { "Wohnzimmer, 10/12" } else { "Wohnzimmer" })
     }
     if name == "call-person" || name == "call-pane" || name == "call" || name == "call-elsewhere" {
@@ -303,6 +307,13 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
             if phone { p.press("Zurück") }
             p.press("allgemein")
         }
+    }
+    if name == "call-line" || name == "call-numbers" {
+        p.press("Beitreten")
+        for i in 0u64..40 { p.measure(if i == 17 { model.Call.Health { ping_ms: .Some(420) } } else { measured(i, s.mira) }) }
+        if name == "call-numbers" {
+            p.tell(.Went { path: "/settings/call-numbers" })
+        } else { p.press("Verbindung: gut · ${measured(39, s.mira).ping_ms ?? 0} ms · 0,4 % Verlust") }
     }
     if name == "call-pictures" || name == "call-live" || name == "call-camera" {
         p.press("Beitreten")

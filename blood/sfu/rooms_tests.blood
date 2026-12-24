@@ -223,3 +223,24 @@ test "a client that says nothing for fifteen seconds is gone, although nobody cl
     assert s.r.seats() == 1
     assert s.hears(main_of(1)).any { m => m is .Gone { .. } }
 }
+
+test "VOX-148 the server answers a ping at once, with how much of the voice did not reach it" {
+    let s = stage()
+    let seat = s.joins(1, model.Call.Rights {})
+    let _ = s.joins(2, model.Call.Rights {})
+    s.out.clear()
+    s.says(main_of(1), .Ping { n: 7 })
+    assert s.hears(main_of(1)) == [.Pong { n: 7, lost: .None, passed: 0 }]
+    // Every tenth packet is missing.
+    for seq in 1u32..=200 {
+        if seq % 10 != 0 { let _ = s.sends(1, media.wire.Header { kind: .Sound, track: media.wire.Track { seat, slot: .Voice }, seq }) }
+        s.passes(20 * MS)
+    }
+    s.out.clear()
+    s.says(main_of(1), .Ping { n: 8 })
+    let answers = s.hears(main_of(1))
+    assert answers.len() == 1 && answers[0] is .Pong { n, lost, passed } && n == 8 && passed == 0 && lost is .Some(l) && l >= 80 && l <= 120
+    s.out.clear()
+    s.says(main_of(2), .Ping { n: 1 })
+    assert s.hears(main_of(2)) == [.Pong { n: 1, lost: .None, passed: 180 }]
+}

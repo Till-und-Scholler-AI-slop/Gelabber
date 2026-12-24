@@ -54,6 +54,8 @@ pub enum Wish {
     Record { on: bool }
     Replay { clean: bool }
     ForgetTape
+    /// How the connection reaches the server.
+    Way { way: model.Call.Way }
     /// A new ticket, after `NeedsTicket`.
     Renew { ticket: str }
     Leave
@@ -232,6 +234,7 @@ pub fn Bridge.wish(mut b: Bridge, json: str, now_us: i64) needs { opus.Native } 
         }
         .Show { seat, source, size } => b.engine.show(seat, source, size)
         .SpeakerDelay { us } => b.engine.speaker_delay(us)
+        .Way { way } => b.engine.way(way)
         .Renew { ticket } => b.engine.renew(ticket, now_us)
         .RetryFilter => b.engine.retry_filter()
         .Chime { cue, percent } => b.engine.chime(call.cue_at(cue, percent))

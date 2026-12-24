@@ -1,0 +1,22 @@
+/// What a call engine could have measured, for tests and pictures.
+namespace app.play
+
+/// The measurement number `i` of a call that runs well, but not evenly.
+fn measured(i: u64, mira: model.Id<model.User>) -> model.Call.Health {
+    model.Call.Health {
+        ping_ms: .Some(24 + (view.mix(i, 11) % 30).to_i64()), lost_up: .Some(4), lost_down: .Some(0), up: 1_240_000, down: 1_890_000, rate: 4_000_000
+        sends: [
+            model.Call.Flow { stream: .Voice, codec: "Opus", bits: 41_000, most: 128_000, lost: .Some(4) }
+            model.Call.Flow { stream: .Camera, codec: "H.264", bits: 1_180_000, most: 2_500_000, width: 960, height: 540, fps: 30, narrow: true }
+        ]
+        hears: [
+            model.Call.Flow { stream: .Voice, user: .Some(mira), codec: "Opus", bits: 38_000, lost: .Some(0), waits_ms: 40 }
+            model.Call.Flow { stream: .Live, user: .Some(mira), codec: "AV1", bits: 1_840_000, width: 1920, height: 1080, fps: 30 }
+        ]
+    }
+}
+
+fn Play.measure(mut p: Play, move health: model.Call.Health) {
+    p.wait(model.CALL_MEASURED_EVERY_MS)
+    p.tell(.Call(.Health { health: move health }))
+}

@@ -109,6 +109,8 @@ pub enum CallTold {
     Unheard { on: bool }
     /// The browser holds the sound back until somebody presses something.
     Blocked { on: bool }
+    /// Every `model.CALL_MEASURED_EVERY_MS` while we are in.
+    Health { health: model.Call.Health }
     Devices { devices: CallDevices }
     Gauge { gauge: CallGauge }
     /// The own camera shows this now, `.None` when it is closed. `why` says what did not work: with a picture
