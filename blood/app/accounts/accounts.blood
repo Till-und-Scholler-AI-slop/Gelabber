@@ -43,6 +43,8 @@ pub enum Msg {
     /// Where the person was in the settings last.
     Settings
     Find
+    /// To the messages that wait for their time.
+    Waiting
     /// To a place of the menu.
     Visit(app.base.Place)
     Help
@@ -126,6 +128,10 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
         .Find => {
             s.menu = false
             c.news.push(.Find)
+        }
+        .Waiting => {
+            s.menu = false
+            c.news.push(.Waiting)
         }
         .Visit(to) => {
             s.menu = false
