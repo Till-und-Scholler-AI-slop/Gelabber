@@ -644,7 +644,8 @@ export async function start(root, wasm, { carry = {}, begin = {} } = {}) {
   function shortcut(e) {
     if (!(e.ctrlKey || e.metaKey || e.altKey || e.key.length > 1) || /^(Control|Shift|Alt|Meta|Tab|Enter|Arrow.*)$/.test(e.key) && !(e.ctrlKey || e.metaKey || e.altKey)) return false
     // With Alt a Mac types other letters, so the key itself counts there.
-    const key = e.altKey && /^Key[A-Z]$/.test(e.code) && !/^[a-z]$/i.test(e.key) ? e.code[3].toLowerCase() : e.key.length === 1 ? e.key.toLowerCase() : e.key
+    // A German one has Y where others have Z, and only what it writes tells.
+    const key = e.metaKey && e.altKey && /^Key[A-Z]$/.test(e.code) && !/^[a-z]$/i.test(e.key) ? e.key === '\u00a5' ? 'y' : e.code[3].toLowerCase() : e.key.length === 1 ? e.key.toLowerCase() : e.key
     let used = false
     turn(() => { const [p, n] = put(JSON.stringify({ key, ctrl: e.ctrlKey, meta: e.metaKey, alt: e.altKey, shift: e.shiftKey, repeat: e.repeat, typing: writes(e.target) })); const len = x.app_key(handle, Date.now(), p, n); used = len > 0; return len })
     return used
