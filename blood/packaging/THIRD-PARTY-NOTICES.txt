@@ -1,7 +1,7 @@
 Third-party software in the desktop app of Gelabber (Blood)
 ==============================================================================
 
-1. Blood: The language's library and its packages, among them the drawing of the window, version 0.0.21, partly changed (third/).
+1. Blood: The language's library and its packages, among them the drawing of the window, version 0.0.22, partly changed (third/).
 2. Software in Blood: What the notices of the Blood distribution name. Not all of it is in this program.
 3. Opus: The sound of calls.
 4. ngtcp2: The connection of calls (QUIC).

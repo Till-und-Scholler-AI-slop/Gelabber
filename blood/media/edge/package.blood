@@ -3,7 +3,7 @@
 /// that runs it all in the process of the main server.
 Package {
     name: "media.edge"
-    caps: [.Net, .Clock, .Random, .Scheduler]
+    caps: [.Net, .Clock, .Random, .Scheduler, .Fs]
     ffi: Ffi {
         symbols: ["gab_cert_new"]
         macos: Link {
@@ -22,9 +22,9 @@ Package {
     deps: [
         Dep { name: "model", caps: [.Clock] }
         Dep { name: "media.wire", caps: [.Clock] }
-        Dep { name: "media.line", allow_ffi: true, caps: [.Net, .Clock] }
+        Dep { name: "media.line", allow_ffi: true, caps: [.Net, .Clock, .Fs] }
         Dep { name: "sfu", caps: [.Clock] }
-        Dep { name: "quic", allow_ffi: true, caps: [.Net, .Clock] }
-        Dep { name: "h3", allow_ffi: true, caps: [.Net, .Clock] }
+        Dep { name: "quic", allow_ffi: true, caps: [.Net, .Clock, .Fs] }
+        Dep { name: "h3", allow_ffi: true, caps: [.Net, .Clock, .Fs] }
     ]
 }
