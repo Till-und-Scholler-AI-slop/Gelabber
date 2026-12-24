@@ -47,8 +47,8 @@ everywhere(it => {
     const held = await view.boundingBox()
     assert.ok(held.x < pane.x + 100, String(held.x))
     await page.mouse.up()
-    // Right after the pointer went up nothing moves yet.
-    await page.waitForFunction(end => { const el = document.querySelector('[data-corner]'); return el.getBoundingClientRect().x < end && !el.getAnimations().length }, pane.x + 40)
+    // Right after the pointer went up the view still stands where the hand left it, and nothing moves yet.
+    await page.waitForFunction(end => { const el = document.querySelector('[data-corner]'); return !el.style.translate && el.getBoundingClientRect().x < end && !el.getAnimations().length }, pane.x + 40)
     const now = await view.boundingBox()
     assert.ok(now.x < pane.x + 40 && now.y > pane.y + pane.height / 2 && now.y + now.height <= field.y, JSON.stringify([now, field]))
     // It was dragged and not pressed, so the page is still this one.

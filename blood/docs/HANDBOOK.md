@@ -416,7 +416,7 @@ the scenes `parts`, `parts-menu`, `parts-select`, `parts-ask` and `parts-card`.
 - **Tests** click and type: `p.press("Textkanal erstellen")`, `p.type_into("Name des Kanals", "Neue Fotos")`, `assert p.says(...)`.
   Teach `app/fake` your commands. Then add a scene to `app/play/scenes.blood` and look at it:
   `export GELABBER_QUICK=1; tools/web.sh demo && tools/build.sh tools.shot.main && tools/shot.sh /tmp/pictures my-scene`. Quick builds are not
-  optimised: 34 s instead of 112 s for `tools.shot`. Use them for pictures and for tests in browsers, never for what people get or for a measurement.
+  optimised: 34 s instead of 112 s for `tools.shot`. Use them for pictures and for one test file in a browser, never for all of `tools/web-test.sh` (it needs over 20 GB then), for what people get or for a measurement.
 - **Real browsers and programs:** `tools/web-test.sh` for a change in `host/web/site/dom.js`, `tools/live.sh` for both clients at the real server.
 - **Pictures of a call** are nodes of kind `.Stream` whose `href` is `Shot.name()`, such as `12 Live`; the seat 0 is our own. In the page
   `pictures.js` fills them. In the window the thread of the call hangs the newest frame of each on `host.call.Wall`, `Client.hang` takes it

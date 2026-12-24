@@ -15,11 +15,12 @@ test "APP-011 links of invitations, templates and friends open their own page, a
     // The invitation stays known from one page of the door to the other, and is open after it.
     s.fake.me = .None
     let p = at(move s.fake, "/invite/$code")
-    assert p.has("Passwort") && p.says(lang.accounts.YOU_ARE_INVITED.de)
+    assert p.says("Sofa") && p.has("Anmelden")
+    let goes_on = lang.accounts.invited_to(.German, "Sofa")
     p.press("Konto erstellen")
-    assert p.address().starts_with("/register") && p.says(lang.accounts.YOU_ARE_INVITED.de)
+    assert p.address().starts_with("/register") && p.says(goes_on)
     p.went("/login")
-    assert p.says(lang.accounts.YOU_ARE_INVITED.de)
+    assert p.has("Passwort") && p.says(goes_on)
     signs_in(mut p)
     assert p.address() == "/invite/$code" && p.says("Mira Lang lädt dich ein.")
     // A template needs somebody who is signed in, and shows what it holds.

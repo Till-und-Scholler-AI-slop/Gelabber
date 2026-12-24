@@ -44,7 +44,7 @@ fn own_looks() -> Vec<kit.Look> { [
     kit.Look { name: "head", is: kit.Style { row: true, w: .Fill, h: .Px(48), pad: kit.sides(16, 0), gap: 8, align: .Center } }
     kit.Look { name: "head-title", is: kit.Style { w: .Fill, text: .Head, ink: .Text, cut: true } }
     kit.Look { name: "server-top", is: kit.Style { w: .Fill, h: .Px(80) } }
-    kit.Look { name: "server-banner", is: kit.Style { w: .Fill, h: .Px(80) } }
+    kit.Look { name: "banner-top", is: kit.Style { w: .Fill, h: .Px(80) } }
     // The name stands on a ground of its own, because nobody knows how bright the picture is.
     kit.Look { name: "server-head-over", is: kit.Style { row: true, h: .Px(36), max_w: 224, pad: kit.sides(12, 0), gap: 8, align: .Center, radius: .Md, bg: .Raised, hover: kit.OVER, pressed: kit.DOWN, pin: .BottomStart } }
     kit.Look { name: "server-head", is: kit.Style { row: true, w: .Fill, h: .Px(48), pad: kit.sides(16, 0), gap: 8, align: .Center, hover: kit.OVER, pressed: kit.DOWN } }
@@ -70,8 +70,6 @@ fn own_looks() -> Vec<kit.Look> { [
     kit.Look { name: "server-look-words", is: kit.Style { w: .Fill, gap: 4 } }
     kit.Look { name: "server-look-do", is: kit.Style { row: true, wrap: true, gap: 8, align: .Center } }
     kit.Look { name: "banner-look", is: kit.Style { radius: .Md } }
-    kit.Look { name: "banner-rooms", is: kit.Style { w: .Fill, h: .Px(75), radius: .Md } }
-    kit.Look { name: "over-rooms", is: kit.Style { w: .Fill, pad: kit.Pad { b: 8 } } }
     kit.Look { name: "banner-card", is: kit.Style { w: .Fill, h: .Px(104), radius: .Md } }
     kit.Look { name: "banner-page", is: kit.Style { w: .Fill, h: .Px(240), radius: .Xl } }
     kit.Look { name: "banner-page-small", is: kit.Style { w: .Fill, h: .Px(114), radius: .Lg } }
