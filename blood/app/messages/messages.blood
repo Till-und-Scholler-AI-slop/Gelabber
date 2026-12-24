@@ -446,7 +446,14 @@ fn Editing.flip(mut e: Editing, file: model.Id<model.File>) {
 }
 
 fn Forwarding.pick(mut f: Forwarding, room: model.Id<model.Room>) {
-    if f.to.contains(room) { f.to.retain { r => r != room } } else if f.to.len() < model.FORWARD_MOST { f.to.push(room) }
+    let .Some(at) = f.to.find_index({ r => r == room }) else {
+        if f.to.len() < model.FORWARD_MOST { f.to.push(room) }
+        return
+    }
+    let _ = try f.to.remove(at)
+    // What was already tried for this place goes with it, or the next one would take over its keys.
+    if at < f.state.len() { let _ = try f.state.remove(at) }
+    if at < f.keys.len() { let _ = try f.keys.remove(at) }
 }
 
 fn change_pins(mut s: State, change: (mut Vec<model.Message>) -> ()) {
